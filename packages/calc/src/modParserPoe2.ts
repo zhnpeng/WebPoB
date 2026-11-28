@@ -1554,15 +1554,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^Has (\d+) Charm Slots?$/i,
     build: (m, src) => [mkMod('CharmSlots', 'BASE', Number(m[1]), src)],
   },
-  {
-    pattern: /^\+(\d+) to Spirit for each of your empty Charm slots$/i,
-    build: (m, src) => [
-      {
-        ...mkMod('Spirit', 'BASE', Number(m[1]), src),
-        tags: [{ type: 'PerStat', stat: 'EmptyCharms', div: 1 }],
-      },
-    ],
-  },
 
   // Conditional Damage (check canonical parseConditionalSuffix first so Elemental Ailment / Exposure / Herald of Blood
   // stay distinct, then fall back to compositionalModParser; return [] for unmatched more/less so later rules run!)

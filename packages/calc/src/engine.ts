@@ -4296,7 +4296,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     const activeCharms = (['Charm 1', 'Charm 2', 'Charm 3'] as const).filter(
       (s) => Boolean(build.activeFlaskSlots?.[s] && build.equipped[s]),
     ).length;
-    db.setStat('EmptyCharms', Math.max(0, totalCharmSlots - activeCharms));
+    const emptyCharmCount = Math.max(0, totalCharmSlots - activeCharms);
+    db.setStat('EmptyCharms', emptyCharmCount);
+    db.setMultiplier('EmptyCharmSlot', emptyCharmCount);
   }
   db.setMultiplier('CorruptedItem', corruptedEquippedCount);
   const distinctMasteryTypes = new Set<string>();
