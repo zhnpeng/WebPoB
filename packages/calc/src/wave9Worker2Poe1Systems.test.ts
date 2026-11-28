@@ -23,12 +23,12 @@ describe('Wave 9 Worker 2 — Vaal Haste ownership', () => {
     const chilling = gemDef('chilling', 'Synthetic Chilling Area', { skillTypes: ['Spell', 'ChillingArea'] });
     db.addMods(parseModLines(['37% increased Damage with Hits against Chilled Enemies'], 'Synthetic Gloves'));
     db.setCondition('EnemyChilled', false);
-    expect(db.sum('INC', 'Damage', ModFlag.Hit)).toBe(0);
+    expect(db.sum('INC', 'Damage', ModFlag.Hit, KeywordFlag.Hit)).toBe(0);
     evaluatePersistentBuffAndStanceSkills([
       { id: 'chill', label: 'Chill', enabled: true, gems: [gem(chilling.id)] },
     ], 1, 'poe1', db, enemy, (id) => id === chilling.id ? chilling : undefined);
     db.setCondition('EnemyChilled', false);
-    expect(db.sum('INC', 'Damage', ModFlag.Hit)).toBe(37);
+    expect(db.sum('INC', 'Damage', ModFlag.Hit, KeywordFlag.Hit)).toBe(37);
     expect(enemy.flag('Condition:Chilled')).toBe(true);
   });
 
