@@ -111,9 +111,6 @@ function isItemCorrupted(item: Item): boolean {
 
 function getActiveEquippedItemsForAnoints(build: Build): Item[] {
   const items: Item[] = [];
-  const hasSwap = Boolean(
-    build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap'],
-  );
 
   for (const [slot, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
@@ -126,7 +123,6 @@ function getActiveEquippedItemsForAnoints(build: Build): Item[] {
       }
       if (
         build.activeWeaponSet === 2 &&
-        hasSwap &&
         (slot === 'Weapon 1' || slot === 'Weapon 2')
       ) {
         continue;

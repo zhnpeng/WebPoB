@@ -5,8 +5,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   createSamplePoe1Build,
   createSamplePoe2Build,
+  getTreeForGame,
+  hydrateCompactTree,
+  registerBaseItems,
   registerGemsData,
+  registerTreeData,
+  type CompactBaseItemsPayload,
   type CompactGemsPayload,
+  type CompactTreePayload,
 } from '@webpob/data';
 import {
   calculateBuild,
@@ -3041,6 +3047,364 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       // Enemy Lightning Resist becomes player's negative Lightning Resist instead of +40%, and Lightning Penetration is zeroed
       expect(outDoryani.offence.averageHit).toBeGreaterThan(outPlain.offence.averageHit * 2);
       expect(outDoryaniWithPen.offence.averageHit).toBeCloseTo(outDoryani.offence.averageHit, 4);
+    });
+  });
+
+  describe('Wave 2 Oracle Parity & Engine Regression Locks (v0.3.2)', () => {
+    beforeAll(() => {
+      const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+      const dataDir = path.join(repoRoot, 'apps/web/public/data');
+      registerTreeData(
+        hydrateCompactTree(
+          JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-tree-3_30.json'), 'utf8')) as CompactTreePayload,
+        ),
+      );
+      registerTreeData(
+        hydrateCompactTree(
+          JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-tree-0_5.json'), 'utf8')) as CompactTreePayload,
+        ),
+      );
+      registerGemsData(
+        'poe1',
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8')) as CompactGemsPayload,
+      );
+      registerGemsData(
+        'poe2',
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8')) as CompactGemsPayload,
+      );
+      registerBaseItems(
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-bases.json'), 'utf8')) as CompactBaseItemsPayload,
+      );
+    });
+
+    it('PoE 2 Gemling Legionnaire: Essence of Virtue (Virtuous Barrier) active-gem motes vs support-only Thaumaturgical Infusion', () => {
+      const s2 = createSamplePoe2Build();
+      const tree2 = getTreeForGame('poe2');
+      const eovId = Object.values(tree2.nodes).find((n) => n.name.en === 'Essence of Virtue')?.id;
+      const tiId = Object.values(tree2.nodes).find((n) => n.name.en === 'Thaumaturgical Infusion')?.id;
+      expect(eovId).toBeDefined();
+      expect(tiId).toBeDefined();
+      const chest: Item = {
+        id: 'gemling_chest',
+        name: 'Iron Plate',
+        baseName: 'Full Plate',
+        rarity: 'RARE',
+        slotType: 'Body Armour',
+        quality: 0,
+        armourStats: { armour: 500 },
+        implicits: [],
+        explicits: ['+100 to maximum Life'],
+        localStatsPrecomputed: true,
+      };
+      const baseGemling: Build = {
+        ...s2,
+        classId: 'Mercenary',
+        ascendancyId: 'Gemling Legionnaire',
+        items: { [chest.id]: chest },
+        equipped: { 'Body Armour': chest.id },
+        tree: { ...s2.tree, allocatedNodeIds: [50986], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg1',
+            label: 'Earthshatter',
+            enabled: true,
+            gems: [
+              { instanceId: 'a1', gemId: 'poe2_earthshatter', level: 20, quality: 0, enabled: true },
+              { instanceId: 's1', gemId: 'poe2_brutalitysupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's1b', gemId: 'poe2_brutalitysupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's1c', gemId: 'poe2_brutalitysupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's2', gemId: 'poe2_rapidattackssupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's2b', gemId: 'poe2_rapidattackssupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's2c', gemId: 'poe2_rapidattackssupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's3', gemId: 'poe2_concentratedareasupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's3b', gemId: 'poe2_concentratedareasupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's3c', gemId: 'poe2_concentratedareasupport', level: 1, quality: 0, enabled: true },
+            ],
+          },
+          {
+            id: 'sg2',
+            label: 'Lightning Arrow',
+            enabled: true,
+            gems: [{ instanceId: 'a2', gemId: 'poe2_lightningarrow', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg1',
+      };
+      const withoutAsc = calculateBuild(baseGemling);
+      const withEov = calculateBuild({
+        ...baseGemling,
+        tree: { ...baseGemling.tree, allocatedNodeIds: [50986, eovId!] },
+      });
+      // Str active Earthshatter (+2 -> 5 Str motes => +10% Life), Dex active Lightning Arrow (+2 -> 5 Dex motes => +25% Armour)
+      expect(withEov.defence.life).toBeGreaterThan(withoutAsc.defence.life);
+      expect(withEov.defence.armour).toBeGreaterThan(withoutAsc.defence.armour);
+
+      const withTi = calculateBuild({
+        ...baseGemling,
+        tree: { ...baseGemling.tree, allocatedNodeIds: [50986, tiId!] },
+      });
+      // Support gems ONLY (3 Red, 3 Green, 3 Blue -> +1% max Fire/Cold/Lightning each, NOT inflated by active gem motes)
+      expect(withTi.defence.fireMaxResist).toBe(withoutAsc.defence.fireMaxResist + 1);
+      expect(withTi.defence.coldMaxResist).toBe(withoutAsc.defence.coldMaxResist + 1);
+      expect(withTi.defence.lightningMaxResist).toBe(withoutAsc.defence.lightningMaxResist + 1);
+    });
+
+    it('PoE 2 Weapon Set 2 Unarmed ignores Set 1 Weapon/Shield when Swap slots are empty', () => {
+      const s2 = createSamplePoe2Build();
+      const shield: Item = {
+        id: 'set1_shield',
+        name: 'Tower Wall',
+        baseName: 'Tower Shield',
+        rarity: 'RARE',
+        slotType: 'Weapon 2',
+        quality: 0,
+        armourStats: { armour: 600, blockChance: 25 },
+        implicits: [],
+        explicits: ['+60 to maximum Life'],
+        localStatsPrecomputed: true,
+      };
+      const base: Build = {
+        ...s2,
+        items: { [shield.id]: shield },
+        equipped: { 'Weapon 2': shield.id },
+        tree: { ...s2.tree, allocatedNodeIds: [44683], socketedJewels: {} },
+      };
+      const noShield = calculateBuild({ ...base, equipped: {}, activeWeaponSet: 1 });
+      const set1 = calculateBuild({ ...base, activeWeaponSet: 1 });
+      const set2 = calculateBuild({ ...base, activeWeaponSet: 2 });
+      expect(set1.defence.armour).toBeGreaterThanOrEqual(600);
+      expect(set2.defence.armour).toBe(0);
+      expect(set2.defence.life).toBe(noShield.defence.life);
+    });
+
+    it('PoE 2 Necromantic Talisman strips Amulet bonuses from player defences', () => {
+      const s2 = createSamplePoe2Build();
+      const tree2 = getTreeForGame('poe2');
+      const ntId = Object.values(tree2.nodes).find((n) => n.name.en === 'Necromantic Talisman')?.id;
+      expect(ntId).toBeDefined();
+      const amulet: Item = {
+        id: 'nt_amulet',
+        name: 'Bone Charm',
+        baseName: 'Amber Amulet',
+        rarity: 'RARE',
+        slotType: 'Amulet',
+        quality: 0,
+        implicits: ['+25 to Strength'],
+        explicits: ['+80 to maximum Life', '+35% to Fire Resistance'],
+      };
+      const base: Build = {
+        ...s2,
+        items: { [amulet.id]: amulet },
+        equipped: { Amulet: amulet.id },
+        tree: { ...s2.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+      };
+      const noAmulet = calculateBuild({ ...base, equipped: {} });
+      const withAmulet = calculateBuild(base);
+      const withNt = calculateBuild({
+        ...base,
+        tree: { ...base.tree, allocatedNodeIds: [54447, ntId!] },
+      });
+      expect(withAmulet.defence.fireResist).toBe(noAmulet.defence.fireResist + 35);
+      expect(withNt.defence.fireResist).toBe(noAmulet.defence.fireResist);
+      expect(withNt.defence.life).toBe(noAmulet.defence.life);
+    });
+
+    it('PoE 2 Druid Shaman Sacred Flow grants Spirit per empty Charm slot and Smith Coal Stoker converts +10% campaign Fire Res', () => {
+      const s2 = createSamplePoe2Build();
+      const tree2 = getTreeForGame('poe2');
+      const sacredFlowId = Object.values(tree2.nodes).find((n) => n.name.en === 'Sacred Flow')?.id;
+      const coalStokerId = Object.values(tree2.nodes).find((n) => n.name.en === 'Coal Stoker')?.id;
+      expect(sacredFlowId).toBeDefined();
+      expect(coalStokerId).toBeDefined();
+
+      const belt: Item = {
+        id: 'druid_belt',
+        name: 'Plain Belt',
+        baseName: 'Rawhide Belt',
+        rarity: 'RARE',
+        slotType: 'Belt',
+        quality: 0,
+        implicits: ['Has 1 Charm Slot'],
+        explicits: [],
+      };
+      const druidBase: Build = {
+        ...s2,
+        classId: 'Druid',
+        ascendancyId: 'Shaman',
+        items: { [belt.id]: belt },
+        equipped: { Belt: belt.id },
+        tree: { ...s2.tree, allocatedNodeIds: [61525], socketedJewels: {} },
+      };
+      const druidWithout = calculateBuild(druidBase);
+      const druidWithSacredFlow = calculateBuild({
+        ...druidBase,
+        tree: { ...druidBase.tree, allocatedNodeIds: [61525, sacredFlowId!] },
+      });
+      expect(druidWithSacredFlow.defence.spirit).toBe(druidWithout.defence.spirit + 40);
+
+      const smithBase: Build = {
+        ...s2,
+        classId: 'Warrior',
+        ascendancyId: 'Smith of Kitava',
+        items: {},
+        equipped: {},
+        tree: { ...s2.tree, allocatedNodeIds: [47175], socketedJewels: {} },
+      };
+      const smithPlain = calculateBuild(smithBase);
+      const smithCoal = calculateBuild({
+        ...smithBase,
+        tree: { ...smithBase.tree, allocatedNodeIds: [47175, coalStokerId!] },
+      });
+      // Net campaign elemental resists without Coal Stoker remain -50%
+      expect(smithPlain.defence.coldResist).toBe(-50);
+      // Coal Stoker converts 50% of the +10% campaign Fire Quest reward -> +5% Cold & Lightning
+      expect(smithCoal.defence.coldResist).toBe(-45);
+      expect(smithCoal.defence.lightningResist).toBe(-45);
+    });
+
+    it('PoE 2 Crossbow local Attack Speed scales ReloadTime (Item.lua:2510) and Flameblast defaults to 1 stage without fabricating +750%', () => {
+      const s2 = createSamplePoe2Build();
+      const baseXbow: Item = {
+        id: 'xbow_base',
+        name: 'Plain Crossbow',
+        baseName: 'Dyad Crossbow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['100% increased Physical Damage'],
+        localStatsPrecomputed: false,
+      };
+      const fastXbow: Item = {
+        ...baseXbow,
+        id: 'xbow_fast',
+        explicits: ['100% increased Physical Damage', '15% increased Attack Speed'],
+      };
+      const xbowBuildBase: Build = {
+        ...s2,
+        classId: 'Mercenary',
+        ascendancyId: '',
+        tree: { ...s2.tree, allocatedNodeIds: [50986], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_rs',
+            label: 'Rapid Shot',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe2_rapidshot', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_rs',
+      };
+      const slowOut = calculateBuild({
+        ...xbowBuildBase,
+        items: { [baseXbow.id]: baseXbow },
+        equipped: { 'Weapon 1': baseXbow.id },
+      });
+      const fastOut = calculateBuild({
+        ...xbowBuildBase,
+        items: { [fastXbow.id]: fastXbow },
+        equipped: { 'Weapon 1': fastXbow.id },
+      });
+      // Both firing rate AND local reload time scale by 1.15 -> ratio is strictly ~1.15x (not damped by unscaled 1.1s reload)
+      expect(fastOut.offence.speed / slowOut.offence.speed).toBeGreaterThan(1.14);
+
+      const fbBase: Build = {
+        ...s2,
+        classId: 'Sorceress',
+        ascendancyId: '',
+        items: {},
+        equipped: {},
+        tree: { ...s2.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_fb',
+            label: 'Flameblast',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe2_flameblast', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_fb',
+      };
+      const fbDefault = calculateBuild(fbBase);
+      const fbMaxStages = calculateBuild({
+        ...fbBase,
+        skills: [
+          {
+            ...fbBase.skills[0]!,
+            stageCount: 10,
+          },
+        ],
+      });
+      // Default 1 stage (1.75x) vs 10 stages (8.5x) -> ratio ~4.857x, and cooldown rate stays 0.1/s (not divided by stages)
+      expect(fbMaxStages.offence.averageHit / fbDefault.offence.averageHit).toBeCloseTo(8.5 / 1.75, 1);
+      expect(fbDefault.offence.totalDps / fbDefault.offence.averageHit).toBeCloseTo(0.1, 2);
+    });
+
+    it('PoE 1 Revelry enemy-only Aura Effect isolation, Commander of Darkness single Speed count, Storm Brand default TargetingBrandedEnemy, and Opportunistic gating', () => {
+      const s1 = createSamplePoe1Build();
+      const basePoe1: Build = {
+        ...s1,
+        items: {},
+        equipped: {},
+        tree: { ...s1.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+      };
+      // 1. Enemy-only aura effect must NOT inflate player Grace Evasion
+      const graceBuild: Build = {
+        ...basePoe1,
+        skills: [
+          {
+            id: 'sg_arc',
+            label: 'Arc',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_grace',
+            label: 'Grace',
+            enabled: true,
+            gems: [{ instanceId: 'g2', gemId: 'poe1_grace', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_arc',
+      };
+      const graceBase = calculateBuild(graceBuild);
+      const graceWithEnemyAuraEff = calculateBuild(
+        withCustomMods(graceBuild, '10% increased Effect of Non-Curse Auras from your Skills on Enemies'),
+      );
+      expect(graceWithEnemyAuraEff.defence.evasion).toBe(graceBase.defence.evasion);
+
+      // 2. Storm Brand defaults TargetingBrandedEnemy = true (1.8x vs explicit false)
+      const brandBuild: Build = {
+        ...basePoe1,
+        skills: [
+          {
+            id: 'sg_sb',
+            label: 'Storm Brand',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe1_stormbrand', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_sb',
+      };
+      const brandDefault = calculateBuild(brandBuild);
+      const brandUntargeted = calculateBuild({
+        ...brandBuild,
+        config: { ...brandBuild.config, rawInputs: { targetBrandedEnemy: false } },
+      });
+      expect(brandDefault.offence.averageHit / brandUntargeted.offence.averageHit).toBeCloseTo(1.8, 1);
+
+      // 3. Opportunistic 25% more Damage is gated by AtMostOneNearbyRareOrUniqueEnemy (inactive by default)
+      const oppBuild = withCustomMods(
+        graceBuild,
+        '25% more Damage while there is at most one Rare or Unique Enemy nearby',
+      );
+      const oppPlain = calculateBuild(oppBuild);
+      const oppActive = calculateBuild({
+        ...oppBuild,
+        config: { ...oppBuild.config, rawInputs: { multiplierNearbyEnemies: 1 } },
+      });
+      expect(oppPlain.offence.averageHit).toBeCloseTo(graceBase.offence.averageHit, 2);
+      expect(oppActive.offence.averageHit / oppPlain.offence.averageHit).toBeCloseTo(1.25, 2);
     });
   });
 });

@@ -1070,11 +1070,20 @@ describe('multiPartAndMetaRuntime', () => {
     const fbRes = resolveActiveSkillPartAndStats(fb, makeGemInst({ gemId: fb.id, level: 20 }), makeGroup(), 20, {
       game: 'poe2',
     });
+    // PoB 2 Data/Skills/act_int.lua:8529 keeps stage scaling on `Multiplier:FlameblastStage`
+    // (0 when unset, +75% MORE per configured stage without fabricating unconditional +750%).
     expect(fbRes.compiledMods).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ name: 'Damage', type: 'MORE', value: 750, flags: ModFlag.Spell }),
+        expect.objectContaining({
+          name: 'Damage',
+          type: 'MORE',
+          value: 75,
+          flags: ModFlag.Spell,
+          tags: [{ type: 'Multiplier', var: 'FlameblastStage' }],
+        }),
       ]),
     );
+    expect(fbRes.compiledMods.some((m) => m.name === 'Damage' && m.type === 'MORE' && m.value === 750)).toBe(false);
   });
 
   it('evaluates PoE 2 Charge Regulation persistent Spirit buff gated by active Frenzy/Power/Endurance charges', () => {

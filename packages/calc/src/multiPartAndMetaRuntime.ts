@@ -485,28 +485,6 @@ export function resolveActiveSkillPartAndStats(
         delete baseDamage[k];
       }
     }
-  } else if (game === 'poe2' && skillKey === 'flameblast') {
-    // PoB 2 Data/Skills/act_int.lua:8461 (`FlameblastPlayer`):
-    // Max 10 stages, +75% MORE Spell Damage per stage (+750% MORE at max stages -> 8.5x Hit & Ignite).
-    const maxStageMod = compiledMods.find(
-      (m) => m.name === 'Multiplier:FlameblastMaxStages' && typeof m.value === 'number',
-    );
-    const maxStages = typeof maxStageMod?.value === 'number' && maxStageMod.value > 0 ? maxStageMod.value : 10;
-    const perStageMod = compiledMods.find(
-      (m) =>
-        m.name === 'Damage' &&
-        m.type === 'MORE' &&
-        typeof m.value === 'number' &&
-        m.tags?.some((t) => t.type === 'Multiplier' && t.var === 'FlameblastStage'),
-    );
-    const perStagePct = typeof perStageMod?.value === 'number' ? perStageMod.value : 75;
-    compiledMods.push({
-      name: 'Damage',
-      type: 'MORE',
-      value: maxStages * perStagePct,
-      flags: ModFlag.Spell,
-      keywordFlags: 0,
-    });
   } else if (skillKey === 'earthquake of amplification') {
     if (/aftershock/i.test(partNameLower) || partIndex === 2) {
       const baseDurationSec =

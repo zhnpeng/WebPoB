@@ -751,7 +751,7 @@ function applyPoe1PreStatAscendancies(
           flags: 0,
           keywordFlags: 0,
           source: src,
-          tags: [{ type: 'Condition', var: 'TwoRareOrUniqueNearby', neg: true }],
+          tags: [{ type: 'Condition', var: 'AtMostOneNearbyRareOrUniqueEnemy' }],
         });
       }
     }
@@ -1470,9 +1470,9 @@ function applyPoe2PostLifeAscendancies(
   if (nodes.has('thaumaturgical infusion')) {
     const src = 'Ascendancy: Thaumaturgical Infusion';
     const mults = db.getEvalContext().multipliers;
-    const redGems = Math.max(0, mults.StrengthMoteSkillCount ?? 0);
-    const greenGems = Math.max(0, mults.DexterityMoteSkillCount ?? 0);
-    const blueGems = Math.max(0, mults.IntelligenceMoteSkillCount ?? 0);
+    const redGems = Math.max(0, mults.RedSupportGems ?? mults.StrengthMoteSkillCount ?? 0);
+    const greenGems = Math.max(0, mults.GreenSupportGems ?? mults.DexterityMoteSkillCount ?? 0);
+    const blueGems = Math.max(0, mults.BlueSupportGems ?? mults.IntelligenceMoteSkillCount ?? 0);
     const fireBonus = Math.floor(redGems / 3);
     const lightBonus = Math.floor(greenGems / 3);
     const coldBonus = Math.floor(blueGems / 3);

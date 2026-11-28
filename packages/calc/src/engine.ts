@@ -20,6 +20,7 @@ import {
 import {
   findShortestPathToNode,
   getAscendancyStartNodeId,
+  getBaseItemStats,
   getClassDef,
   getClusterNotable,
   getGemById,
@@ -110,15 +111,14 @@ function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; it
   const ruleset = getRuleset(build.game);
 
   for (const slot of ruleset.equipmentSlots) {
-    // Handle PoE 2 Weapon Set 1 vs Weapon Set 2 slots cleanly
+    // Handle PoE 2 Weapon Set 1 vs Weapon Set 2 slots cleanly (PoB2 ItemsTab.lua:233-244).
+    // Note: Weapon Set 2 with empty swap slots is intentionally Unarmed (e.g. Hollow Palm Technique).
     if (build.game === 'poe2') {
       if (build.activeWeaponSet === 1 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) {
         continue;
       }
       if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) {
-        // Only skip Weapon 1/2 if swap weapon is actually equipped
-        const hasSwap = Boolean(build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap']);
-        if (hasSwap) continue;
+        continue;
       }
     }
 
@@ -232,15 +232,12 @@ export function hasCantUseBodyArmour(build: Build): boolean {
 
 function getActiveWeapons(build: Build): { main?: Item; off?: Item } {
   if (build.game === 'poe2' && build.activeWeaponSet === 2) {
-    const hasSwap = Boolean(build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap']);
-    if (hasSwap) {
-      const mId = build.equipped['Weapon 1 Swap'];
-      const oId = build.equipped['Weapon 2 Swap'];
-      return {
-        main: mId ? build.items[mId] : undefined,
-        off: oId ? build.items[oId] : undefined,
-      };
-    }
+    const mId = build.equipped['Weapon 1 Swap'];
+    const oId = build.equipped['Weapon 2 Swap'];
+    return {
+      main: mId ? build.items[mId] : undefined,
+      off: oId ? build.items[oId] : undefined,
+    };
   }
   const mId = build.equipped['Weapon 1'];
   const oId = build.equipped['Weapon 2'];
@@ -629,9 +626,21 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
   }
 
   // Endgame campaign resistance penalties
-  db.addMod({ name: 'FireResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
-  db.addMod({ name: 'ColdResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
-  db.addMod({ name: 'LightningResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+  // In PoE 2, net -50% elemental resistance comes from -60% shared Campaign Penalty
+  // plus three separate Act 1-3 +10% elemental quest rewards (so Smith of Kitava's
+  // Coal Stoker converts 50% of the +10% Fire quest reward -> +5% Cold/Lightning).
+  if (build.game === 'poe2' && ruleset.endgameResistPenalty === -50) {
+    db.addMod({ name: 'FireResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    db.addMod({ name: 'ColdResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    db.addMod({ name: 'LightningResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    db.addMod({ name: 'FireResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Fire' });
+    db.addMod({ name: 'ColdResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Cold' });
+    db.addMod({ name: 'LightningResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Lightning' });
+  } else {
+    db.addMod({ name: 'FireResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    db.addMod({ name: 'ColdResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    db.addMod({ name: 'LightningResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+  }
   if (ruleset.endgameChaosResistPenalty !== 0) {
     db.addMod({ name: 'ChaosResist', type: 'BASE', value: ruleset.endgameChaosResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
   }
@@ -1373,11 +1382,22 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   const equippedItems = getActiveEquippedItems(build);
   // PoE 2 Shaman ascendancy ("Shaman" / 萨满) unlocks Bonded ("Bonded:" / "羁绊：") modifiers on all items.
   // Items with "gain the benefits of their Bonded modifiers" unlock Bonded modifiers locally on that item only.
-  const allowBonded = build.game === 'poe2' && build.ascendancyId.trim().toLowerCase() === 'shaman';
+  // Per PoB2 CalcSetup.lua:1143 (`canUseBonded = nodesModsList:Flag(nil, "CanUseBonded")`), global Bonded
+  // modifiers require Druid Shaman's `Wisdom of the Maji` notable (not merely choosing the Shaman ascendancy).
+  const allowBonded =
+    build.game === 'poe2' &&
+    allAllocatedNodeDefs.some(
+      (n) =>
+        n.name.en.trim().toLowerCase() === 'wisdom of the maji' ||
+        (n.stats ?? []).some((s) => /gain the benefits of bonded modifiers/i.test(s)),
+    );
   const itemModOpts = allowBonded ? { allowBonded: true } : undefined;
   const hasNecromanticAegis =
     build.game === 'poe1' &&
     allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'necromantic aegis');
+  const hasNecromanticTalisman =
+    build.game === 'poe2' &&
+    allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'necromantic talisman');
   const necromanticAegisMods: Mod[] = [];
   const nonFlaskEquippedForUniques: Array<{ slot: string; item: Item }> = [];
   let bodyLocalArmour = 0;
@@ -1472,6 +1492,15 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       necromanticAegisMods.push(
         ...parseModLines(aegisResolved.globalImplicits, `${aegisSrc} [Implicit]`),
         ...parseModLines(aegisResolved.globalExplicits, aegisSrc),
+      );
+      continue;
+    }
+    if (hasNecromanticTalisman && slot === 'Amulet') {
+      const talismanSrc = `Necromantic Talisman (Amulet): ${item.name}`;
+      const talismanResolved = resolveItemEffectiveStats(item, build.game, itemModOpts);
+      necromanticAegisMods.push(
+        ...parseModLines(talismanResolved.globalImplicits, `${talismanSrc} [Implicit]`),
+        ...parseModLines(talismanResolved.globalExplicits, talismanSrc),
       );
       continue;
     }
@@ -2642,6 +2671,14 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     if (risingTempestCount > 0) {
       db.setMultiplier('DifferentElementalSkillUsedRecently', risingTempestCount);
     }
+  }
+  // PoB 1 ConfigOptions.lua:342: `targetBrandedEnemy` (`Condition:TargetingBrandedEnemy`) has `defaultState = true`.
+  if (
+    build.game === 'poe1' &&
+    cfg.rawInputs?.targetBrandedEnemy !== false &&
+    cfg.rawInputs?.brandAttachedToEnemy !== false
+  ) {
+    db.setCondition('TargetingBrandedEnemy', true);
   }
   // Pre-set stance & stage multipliers from enabled persistent skills before evaluateAurasAndWatchersEye
   for (const grp of build.skills) {
@@ -3817,7 +3854,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     db.setCondition('CompanionInPresence', true);
   }
   const isBloodMageAsc =
-    build.game === 'poe2' && build.ascendancyId.trim().toLowerCase() === 'blood mage';
+    build.game === 'poe2' && (build.ascendancyId ?? '').trim().toLowerCase() === 'blood mage';
   if (isBloodMageAsc || db.flag('BloodMagic') || db.sum('BASE', 'ManaCostConvertToLife') > 0) {
     db.setCondition('SpellCostsLife', true);
   }
@@ -4119,24 +4156,108 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     'EnergyShieldOnAllArmourItems',
     bodyLocalEs + helmetLocalEs + glovesLocalEs + bootsLocalEs + shieldLocalEs + focusLocalEs,
   );
-  // Count all socketed gem colors across enabled skills (PoE 2 Gemling Virtuous Barrier / Thaumaturgical Infusion)
-  let totalStrMoteGems = 0;
-  let totalDexMoteGems = 0;
-  let totalIntMoteGems = 0;
+  // PoE 2 Gemling Legionnaire Virtuous Barrier (`CalcSetup.lua:1839,2270-2285`) & Support-Gem Socket Counts (`CalcSetup.lua:2545-2601`):
+  // - `StrengthMoteSkillCount / DexterityMoteSkillCount / IntelligenceMoteSkillCount` start at 3 each and add +2 for single-attribute
+  //   active skill gems (+1 per required attribute for hybrid active gems), skipping Tree/Item/Default/VirtuousBarrier granted skills.
+  // - `RedSupportGems / GreenSupportGems / BlueSupportGems` count enabled support gems only (for Thaumaturgical Infusion, Gem Studded, Unnatural Resilience).
+  let totalStrMoteGems = build.game === 'poe2' ? 3 : 0;
+  let totalDexMoteGems = build.game === 'poe2' ? 3 : 0;
+  let totalIntMoteGems = build.game === 'poe2' ? 3 : 0;
+  let redSupportGems = 0;
+  let greenSupportGems = 0;
+  let blueSupportGems = 0;
+  let hasVirtuousBarrierSkill = false;
+  let virtuousBarrierEnabled = false;
   for (const grp of build.skills) {
+    const grpIsGranted = Boolean(grp.source && /^(?:Tree|Item):/i.test(grp.source));
+    for (const gm of grp.gems) {
+      if (/virtuousbarrier/i.test(gm.gemId)) {
+        hasVirtuousBarrierSkill = true;
+        if (grp.enabled && gm.enabled && gm.enableGlobal1 !== false) {
+          virtuousBarrierEnabled = true;
+        }
+      }
+    }
     if (!grp.enabled) continue;
     for (const gm of grp.gems) {
       if (!gm.enabled) continue;
       const gd = getGemById(build.game, gm.gemId);
       if (!gd) continue;
-      if (gd.color === 'red') totalStrMoteGems++;
-      else if (gd.color === 'green') totalDexMoteGems++;
-      else if (gd.color === 'blue') totalIntMoteGems++;
+      if (gd.category === 'support') {
+        if (gd.color === 'red') redSupportGems++;
+        else if (gd.color === 'green') greenSupportGems++;
+        else if (gd.color === 'blue') blueSupportGems++;
+        continue;
+      }
+      if (build.game === 'poe2') {
+        if (grpIsGranted || /^poe2_playerdefault/i.test(gd.id) || /virtuousbarrier/i.test(gd.id)) {
+          continue;
+        }
+        if (gm.enableGlobal1 === false && (gd.tags.includes('aura') || gd.tags.includes('persistent'))) {
+          continue;
+        }
+        const reqAttrs: Array<'Str' | 'Dex' | 'Int'> = [];
+        if (gd.tags.includes('strength')) reqAttrs.push('Str');
+        if (gd.tags.includes('dexterity')) reqAttrs.push('Dex');
+        if (gd.tags.includes('intelligence')) reqAttrs.push('Int');
+        if (reqAttrs.length === 0) {
+          if (gd.color === 'red') reqAttrs.push('Str');
+          else if (gd.color === 'green') reqAttrs.push('Dex');
+          else if (gd.color === 'blue') reqAttrs.push('Int');
+        }
+        const moteValue = reqAttrs.length === 1 ? 2 : 1;
+        for (const attr of reqAttrs) {
+          if (attr === 'Str') totalStrMoteGems += moteValue;
+          else if (attr === 'Dex') totalDexMoteGems += moteValue;
+          else if (attr === 'Int') totalIntMoteGems += moteValue;
+        }
+      }
     }
   }
   db.setMultiplier('StrengthMoteSkillCount', totalStrMoteGems);
   db.setMultiplier('DexterityMoteSkillCount', totalDexMoteGems);
   db.setMultiplier('IntelligenceMoteSkillCount', totalIntMoteGems);
+  db.setMultiplier('RedSupportGems', redSupportGems);
+  db.setMultiplier('GreenSupportGems', greenSupportGems);
+  db.setMultiplier('BlueSupportGems', blueSupportGems);
+  if (build.game === 'poe2') {
+    if (redSupportGems > greenSupportGems && redSupportGems > blueSupportGems) {
+      db.setCondition('MajorityRedSocketedSupports', true);
+    } else if (greenSupportGems > redSupportGems && greenSupportGems > blueSupportGems) {
+      db.setCondition('MajorityGreenSocketedSupports', true);
+    } else if (blueSupportGems > redSupportGems && blueSupportGems > greenSupportGems) {
+      db.setCondition('MajorityBlueSocketedSupports', true);
+    }
+    if (redSupportGems >= greenSupportGems && redSupportGems >= blueSupportGems) {
+      db.setCondition('MostNumerousRedSocketedSupports', true);
+    }
+    if (greenSupportGems >= redSupportGems && greenSupportGems >= blueSupportGems) {
+      db.setCondition('MostNumerousGreenSocketedSupports', true);
+    }
+    if (blueSupportGems >= redSupportGems && blueSupportGems >= greenSupportGems) {
+      db.setCondition('MostNumerousBlueSocketedSupports', true);
+    }
+    // Gemling Legionnaire `Essence of Virtue` -> `Virtuous Barrier` (`other.lua:19687-19716`):
+    // 2% inc Life per Str Mote; 5% inc Armour/Evasion/ES per Dex Mote; 5% inc Life/Mana Regen per Int Mote.
+    const hasEssenceOfVirtue = allAllocatedNodeDefs.some(
+      (n) => n.name.en.trim().toLowerCase() === 'essence of virtue',
+    );
+    if ((hasEssenceOfVirtue && (!hasVirtuousBarrierSkill || virtuousBarrierEnabled)) || virtuousBarrierEnabled) {
+      const vbSrc = 'Skill: Virtuous Barrier (Essence of Virtue)';
+      if (totalStrMoteGems > 0) {
+        db.addMod({ name: 'Life', type: 'INC', value: totalStrMoteGems * 2, flags: 0, keywordFlags: 0, source: vbSrc });
+      }
+      if (totalDexMoteGems > 0) {
+        db.addMod({ name: 'Armour', type: 'INC', value: totalDexMoteGems * 5, flags: 0, keywordFlags: 0, source: vbSrc });
+        db.addMod({ name: 'Evasion', type: 'INC', value: totalDexMoteGems * 5, flags: 0, keywordFlags: 0, source: vbSrc });
+        db.addMod({ name: 'EnergyShield', type: 'INC', value: totalDexMoteGems * 5, flags: 0, keywordFlags: 0, source: vbSrc });
+      }
+      if (totalIntMoteGems > 0) {
+        db.addMod({ name: 'LifeRegen', type: 'INC', value: totalIntMoteGems * 5, flags: 0, keywordFlags: 0, source: vbSrc });
+        db.addMod({ name: 'ManaRegen', type: 'INC', value: totalIntMoteGems * 5, flags: 0, keywordFlags: 0, source: vbSrc });
+      }
+    }
+  }
   if (build.game === 'poe2') {
     let passiveCharmSlots = 0;
     for (const nd of allAllocatedNodeDefs) {
@@ -4177,8 +4298,18 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'commander of darkness')
   ) {
     const speedBonus = activeAuraCount * 3;
-    db.addMod({ name: 'Speed', type: 'INC', value: speedBonus, flags: ModFlag.Attack, keywordFlags: 0, source: 'Ascendancy: Commander of Darkness' });
-    db.addMod({ name: 'Speed', type: 'INC', value: speedBonus, flags: ModFlag.Spell, keywordFlags: 0, source: 'Ascendancy: Commander of Darkness' });
+    let hasParsedCommanderSpeed = false;
+    for (const [key, list] of db.entriesByPrefix('Speed')) {
+      if (key !== 'Speed') continue;
+      if (list.some((m) => m.source.toLowerCase().includes('commander of darkness'))) {
+        hasParsedCommanderSpeed = true;
+        break;
+      }
+    }
+    if (!hasParsedCommanderSpeed) {
+      db.addMod({ name: 'Speed', type: 'INC', value: speedBonus, flags: ModFlag.Attack, keywordFlags: 0, source: 'Ascendancy: Commander of Darkness' });
+      db.addMod({ name: 'Speed', type: 'INC', value: speedBonus, flags: ModFlag.Spell, keywordFlags: 0, source: 'Ascendancy: Commander of Darkness' });
+    }
     db.addMod({ name: 'MinionSpeed', type: 'INC', value: speedBonus, flags: 0, keywordFlags: 0, source: 'Ascendancy: Commander of Darkness' });
   }
 
@@ -6414,7 +6545,13 @@ function computeGroupOffence(
     if (!gemInst.enabled) continue;
     const def = getGemById(build.game, gemInst.gemId);
     if (!def) continue;
-    if (def.category === 'active' && !def.isAuraOrBuff) {
+    const isDamagingMineSkill =
+      def.tags.some((t) => t.toLowerCase() === 'mine') ||
+      (def.skillTypes ?? []).some((t) => {
+        const tl = t.toLowerCase();
+        return tl === 'remotemined' || tl === 'mine';
+      });
+    if (def.category === 'active' && (!def.isAuraOrBuff || isDamagingMineSkill)) {
       if (build.game === 'poe1' && /^Vaal\s+/i.test(def.name.en)) {
         // In PoB 1 Data/Gems.lua, Vaal gems expose [1] Vaal <Skill> (enableGlobal1) and [2] Base <Skill> (enableGlobal2)
         // Keep `baseDef` free of `'vaal'` so Multistrike / Spell Echo / Warcry Exertion are NOT falsely excluded!
@@ -7194,7 +7331,20 @@ function computeGroupOffence(
     );
     const skillSrc = `Skill: ${activeDef.name.en}`;
     if (activeCmods && activeCmods.length > 0) {
-      injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, activeCmods, skillSrc, {
+      const lowerActive = activeDef.name.en.trim().toLowerCase();
+      // Avoid double-applying enemy aura/debuff mods (e.g. Pyroclast Mine FireExposure)
+      // when evaluateAurasAndWatchersEye already injected the exact same skill into groupEnemyDb.
+      let alreadyInEnemyDb = false;
+      for (const [, list] of groupEnemyDb.entriesByPrefix('')) {
+        if (list.some((m) => m.source.toLowerCase().includes(lowerActive))) {
+          alreadyInEnemyDb = true;
+          break;
+        }
+      }
+      const dedupedActiveCmods = alreadyInEnemyDb
+        ? activeCmods.filter((cm) => cm.target !== 'enemy')
+        : activeCmods;
+      injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, dedupedActiveCmods, skillSrc, {
         game: build.game,
       });
     } else {
@@ -8253,7 +8403,7 @@ function computeGroupOffence(
     let effStages =
       xmlExplicitStages !== undefined
         ? Math.max(1, Math.min(effMaxCap, xmlExplicitStages))
-        : build.game === 'poe2' && activeNameLower === 'supercharged slam'
+        : build.game === 'poe2' && (activeNameLower === 'supercharged slam' || activeNameLower === 'flameblast')
           ? 1
           : effMaxCap;
     if (activeNameLower === 'penance brand of dissipation' && xmlExplicitStages === undefined) {
@@ -11109,8 +11259,11 @@ function computeGroupOffence(
   const speedInc =
     (build.game === 'poe1' && isMineSkill
       ? skillDb.sum('INC', 'MineLayingSpeed', speedQueryFlags, kwFlags)
-      : skillDb.sum('INC', 'Speed', speedQueryFlags, kwFlags) +
-        (isMineSkill ? skillDb.sum('INC', 'MineLayingSpeed', speedQueryFlags, kwFlags) : 0)) +
+      : build.game === 'poe1' && isTrapSkill
+        ? skillDb.sum('INC', 'TrapThrowingSpeed', speedQueryFlags, kwFlags)
+        : skillDb.sum('INC', 'Speed', speedQueryFlags, kwFlags) +
+          (isMineSkill ? skillDb.sum('INC', 'MineLayingSpeed', speedQueryFlags, kwFlags) : 0) +
+          (isTrapSkill ? skillDb.sum('INC', 'TrapThrowingSpeed', speedQueryFlags, kwFlags) : 0)) +
     specialSkillDmg.hitRateIncPct;
   const isPoe2Flicker = build.game === 'poe2' && activeNameLower === 'flicker strike';
   const skillTimeDiv = isAttack
@@ -11119,8 +11272,11 @@ function computeGroupOffence(
   const speedMore =
     (build.game === 'poe1' && isMineSkill
       ? skillDb.more('MineLayingSpeed', speedQueryFlags, kwFlags)
-      : (skillDb.more('Speed', speedQueryFlags, kwFlags) / skillTimeDiv) *
-        (isMineSkill ? skillDb.more('MineLayingSpeed', speedQueryFlags, kwFlags) : 1)) *
+      : build.game === 'poe1' && isTrapSkill
+        ? skillDb.more('TrapThrowingSpeed', speedQueryFlags, kwFlags)
+        : (skillDb.more('Speed', speedQueryFlags, kwFlags) / skillTimeDiv) *
+          (isMineSkill ? skillDb.more('MineLayingSpeed', speedQueryFlags, kwFlags) : 1) *
+          (isTrapSkill ? skillDb.more('TrapThrowingSpeed', speedQueryFlags, kwFlags) : 1)) *
     (isPoe2Flicker ? 1 : specialSkillDmg.hitRateMoreMult);
   const combinedSpeedMult =
     build.game === 'poe2'
@@ -11423,10 +11579,24 @@ function computeGroupOffence(
     'desolate crossbow': 0.8,
     'elegant crossbow': 0.85,
   };
-  const weaponCrossbowReload =
+  const rawWeaponCrossbowReload =
     activeWeapons.main?.baseName
       ? crossbowBaseReloadTable[activeWeapons.main.baseName.trim().toLowerCase()]
       : undefined;
+  let weaponCrossbowReload = rawWeaponCrossbowReload;
+  if (rawWeaponCrossbowReload && activeWeapons.main && weaponStats) {
+    // PoB 2 Classes/Item.lua:2510-2513:
+    // weaponData.ReloadSpeedInc = calcLocal(modList, "ReloadSpeed", "INC", ModFlag.Attack) + weaponData.AttackSpeedInc
+    // weaponData.ReloadTime = round(ReloadTimeBase / (1 + ReloadSpeedInc / 100), 2)
+    const rawBaseAps = getBaseItemStats(activeWeapons.main.baseName, 0, 'poe2')?.weapon?.attacksPerSecond;
+    const localAsMult =
+      rawBaseAps && rawBaseAps > 0 && weaponStats.attacksPerSecond > 0
+        ? weaponStats.attacksPerSecond / rawBaseAps
+        : 1;
+    if (localAsMult > 0 && Math.abs(localAsMult - 1) > 1e-4) {
+      weaponCrossbowReload = Math.round((rawWeaponCrossbowReload / localAsMult) * 100) / 100;
+    }
+  }
   const crossbowBaseReload =
     build.game === 'poe2' &&
     weaponStats?.weaponType === 'Crossbow' &&
@@ -11662,6 +11832,7 @@ function computeGroupOffence(
   } else if (
     build.game === 'poe2' &&
     Boolean(activeSkillData?.channelRelease) &&
+    !effCooldown &&
     typeof activeSkillData?.minChannelTime === 'number' &&
     activeSkillData.minChannelTime > 0 &&
     speedExact > 0
@@ -11673,7 +11844,6 @@ function computeGroupOffence(
     hitRateForDps = 1 / Math.max(activeSkillData.minChannelTime, chStages / speedExact);
   } else if (
     build.game === 'poe2' &&
-    !isShowAvgSkill &&
     typeof activeSkillData?.channelPercentOfAttackTime === 'number' &&
     activeSkillData.channelPercentOfAttackTime > 0
   ) {

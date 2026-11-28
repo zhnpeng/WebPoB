@@ -1780,7 +1780,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           name: 'Life',
           type: 'INC',
           value: 5,
-          tags: [{ type: 'Condition', var: 'MultiplierThreshold:StrengthMoteSkillCount:10' }],
+          tags: [{ type: 'Condition', var: 'MultiplierThreshold:RedSupportGems:10' }],
         }),
       ]);
       expect(
@@ -1793,7 +1793,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           name: 'Mana',
           type: 'INC',
           value: 5,
-          tags: [{ type: 'Condition', var: 'MultiplierThreshold:IntelligenceMoteSkillCount:10' }],
+          tags: [{ type: 'Condition', var: 'MultiplierThreshold:BlueSupportGems:10' }],
         }),
       ]);
       expect(
@@ -1806,7 +1806,20 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           name: 'MovementSpeed',
           type: 'INC',
           value: 5,
-          tags: [{ type: 'Condition', var: 'MultiplierThreshold:DexterityMoteSkillCount:10' }],
+          tags: [{ type: 'Condition', var: 'MultiplierThreshold:GreenSupportGems:10' }],
+        }),
+      ]);
+      expect(
+        parseModLine(
+          '+2% to Maximum Fire Resistance if you have at least 5 Red Support Gems Socketed',
+          'Tree: Unnatural Resilience',
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'FireResistMax',
+          type: 'BASE',
+          value: 2,
+          tags: [{ type: 'Condition', var: 'MultiplierThreshold:RedSupportGems:5' }],
         }),
       ]);
       expect(parseModLine('2% increased Spirit per socketed Grand Spectrum', 'Item: Grand Spectrum')).toEqual([
