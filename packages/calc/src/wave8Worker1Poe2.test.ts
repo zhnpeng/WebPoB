@@ -176,7 +176,7 @@ describe('PoE 2 offence mechanism regressions', () => {
     build.tree.treeVersion = 'wave8_weapon_sets';
     build.tree.weaponSet2NodeIds = [900001, 900002];
     build.config.enemyIsBoss = 'Pinnacle';
-    build.skills.push({ id: 'warcry', label: 'Synthetic warcry', enabled: true, weaponSets: [1, 2],
+    build.skills.push({ id: 'warcry', label: 'Synthetic warcry', enabled: true, weaponSets: [2],
       gems: [{ instanceId: 'warcry', gemId: 'wave8_infernal_cry', level: 20, quality: 0, enabled: true }] });
     const weapon: Item = { id: 'weapon', name: 'Synthetic Fast Weapon', baseName: 'Test Mace',
       rarity: 'RARE', slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],

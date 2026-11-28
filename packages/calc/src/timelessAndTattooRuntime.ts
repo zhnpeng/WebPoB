@@ -2468,7 +2468,7 @@ function getSocketedEffectMultipliers(item: Item): {
       continue;
     }
     m = line.match(
-      /^(\d+)% increased effect of Socketed (?:Runes and Soul Cores|Augment Items|Items)$/i,
+      /^(\d+)% increased effect of Socketed (?:Runes and Soul Cores|Augment Items)$/i,
     );
     if (m) {
       runePct += Number(m[1]);

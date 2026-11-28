@@ -3531,6 +3531,20 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         const cmods = def.compiledMods ?? [];
         const isKnownAllEleExposure = lowerName === 'frost bomb' || lowerName === 'primal strikes';
         for (const el of ['Fire', 'Cold', 'Lightning'] as const) {
+          // Quality augments this skill's exposure before competing with other
+          // sources; it is not a separate exposure whose magnitude is MAXed.
+          const qualityExposure = (def.qualityCompiledMods ?? []).filter((m) =>
+            m.name === `${el}Exposure` && m.type === 'BASE' && m.target === 'enemy' && typeof m.value === 'number');
+          if (qualityExposure.length > 0) {
+            const bonus = resolveGemBonuses(def, db, []);
+            const levelMods = resolveGemLevelEntry(def, Math.min(40, Math.max(1, inst.level + bonus.levelBonus)))?.compiledMods ?? cmods;
+            const base = levelMods.filter((m) => m.name === `${el}Exposure` && m.type === 'BASE' && m.target === 'enemy')
+              .reduce((sum, m) => sum + Number(m.value), 0);
+            const quality = Math.max(0, inst.quality + bonus.qualityBonus);
+            const magnitude = base + Math.trunc(qualityExposure.reduce((sum, m) => sum + Number(m.value), 0) * quality);
+            auraEnemyDb.addMod({ name: `${el}Exposure`, type: 'MAX', value: magnitude,
+              flags: 0, keywordFlags: 0, source: `Skill: ${def.name.en}` });
+          }
           if (
             isKnownAllEleExposure ||
             cmods.some((m) => m.name === `${el}Exposure` && m.target === 'enemy')
@@ -6017,6 +6031,16 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       keywordFlags: 0,
       source: 'Unholy Might',
     });
+  }
+  if (build.game === 'poe2') {
+    // Upstream derives EnemyInPresence on the player from distance and the
+    // player's Presence radius. Mirror it to enemy-targeted conditional mods.
+    const radius = (40 + db.sum('BASE', 'PresenceRadius')) *
+      Math.max(0, 1 + db.sum('INC', 'PresenceRadius') / 100) * db.more('PresenceRadius');
+    const areaMultiplier = Math.max(0, 1 + db.sum('INC', 'PresenceAreaOfEffect') / 100) * db.more('PresenceAreaOfEffect');
+    const inPresence = effEnemyDist <= Math.floor(radius * Math.sqrt(areaMultiplier));
+    db.setCondition('EnemyInPresence', inPresence);
+    auraEnemyDb.setCondition('EnemyInPresence', inPresence);
   }
   if (build.game === 'poe2' && db.flag('ExposureInPresence') &&
     auraEnemyDb.getEvalContext().conditions.EnemyInPresence) {
@@ -10163,7 +10187,7 @@ function computeGroupOffence(
     !effectiveSkillTypeSet.has('otherthingusesskill') &&
     activeNameLower !== 'mace strike';
   if (isPoe2ExertableMelee) {
-    let infernalCryGem: { def: GemDefinition; level: number; quality: number; extraEmpowers: number; extraCdr: number } | undefined;
+    let infernalCryGem: { def: GemDefinition; level: number; quality: number; extraCdr: number; cdrMore: number } | undefined;
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       const icInst = grp.gems.find((g) => {
@@ -10173,22 +10197,24 @@ function computeGroupOffence(
       });
       if (icInst) {
         const icDef = getGemById('poe2', icInst.gemId)!;
-        let extraEmpowers = 0;
         let extraCdr = 0;
+        let cdrMore = 1;
         for (const sg of grp.gems) {
           if (!sg.enabled) continue;
           const sd = getGemById('poe2', sg.gemId);
           if (!sd || sd.category !== 'support') continue;
-          const sn = sd.name.en.trim().toLowerCase();
-          if (sn.startsWith('echoing cry')) extraEmpowers += 1;
-          if (sn.startsWith('cooldown recovery')) extraCdr += sn.includes('ii') ? 35 : 25;
+          for (const mod of sd.compiledMods ?? []) {
+            if (mod.name !== 'CooldownRecovery' || typeof mod.value !== 'number') continue;
+            if (mod.type === 'INC') extraCdr += mod.value;
+            if (mod.type === 'MORE') cdrMore *= 1 + mod.value / 100;
+          }
         }
-        infernalCryGem = { def: icDef, level: icInst.level, quality: icInst.quality ?? 0, extraEmpowers, extraCdr };
+        infernalCryGem = { def: icDef, level: icInst.level, quality: icInst.quality ?? 0, extraCdr, cdrMore };
         break;
       }
     }
     const fixedAttackTime = offHandAttackTimeMs ??
-      (typeof activeSkillData?.attackTime === 'number' ? activeSkillData.attackTime : undefined);
+      (isShieldOffHandAttack && typeof activeSkillData?.attackTime === 'number' ? activeSkillData.attackTime : undefined);
     const estWepAps = fixedAttackTime && fixedAttackTime > 0
       ? 1000 / fixedAttackTime
       : weaponStats?.attacksPerSecond ?? 1.2;
@@ -10231,30 +10257,19 @@ function computeGroupOffence(
         return passiveDb;
       };
       const activePassives = passiveDbForSet(build.activeWeaponSet);
-      let warcrySpdInc = cryDb.sum('INC', speedStats, 0, warcryKeywords);
-      let cdrInc = cryDb.sum('INC', cdrStats, 0, warcryKeywords) + infernalCryGem.extraCdr;
-      let bestCycle = Infinity;
-      // A persistent warcry buff can be cast with either enabled weapon set.
-      // Evaluate its cooldown/cast time in that set, keeping the attacking
-      // skill's own fixed attack time for empowered-attack consumption.
+      // SkillsTab:GetSocketGroupWeaponSet uses the active weapon set for a
+      // group enabled in both sets, or its explicitly selected set otherwise.
       const cryWeaponSets = build.skills.find((grp) => grp.enabled && grp.gems.some(
         (gem) => gem.enabled && gem.gemId === infernalCryGem!.def.id))?.weaponSets;
-      for (const weaponSet of cryWeaponSets?.length ? cryWeaponSets : [build.activeWeaponSet]) {
-        const passives = passiveDbForSet(weaponSet);
-        const candidateSpeed = cryDb.sum('INC', speedStats, 0, warcryKeywords) -
-          activePassives.sum('INC', speedStats, 0, warcryKeywords) + passives.sum('INC', speedStats, 0, warcryKeywords);
-        const candidateCdr = cryDb.sum('INC', cdrStats, 0, warcryKeywords) + infernalCryGem.extraCdr -
-          activePassives.sum('INC', cdrStats, 0, warcryKeywords) + passives.sum('INC', cdrStats, 0, warcryKeywords);
-        const cycle = baseCd / Math.max(0.1, 1 + candidateCdr / 100) +
-          0.8 / Math.max(0.1, 1 + candidateSpeed / 100);
-        if (cycle < bestCycle) {
-          bestCycle = cycle;
-          warcrySpdInc = candidateSpeed;
-          cdrInc = candidateCdr;
-        }
-      }
+      const cryWeaponSet = cryWeaponSets?.includes(build.activeWeaponSet) || !cryWeaponSets?.length
+        ? build.activeWeaponSet : cryWeaponSets[0]!;
+      const passives = passiveDbForSet(cryWeaponSet);
+      const warcrySpdInc = cryDb.sum('INC', speedStats, 0, warcryKeywords) -
+        activePassives.sum('INC', speedStats, 0, warcryKeywords) + passives.sum('INC', speedStats, 0, warcryKeywords);
+      const cdrInc = cryDb.sum('INC', cdrStats, 0, warcryKeywords) + infernalCryGem.extraCdr -
+        activePassives.sum('INC', cdrStats, 0, warcryKeywords) + passives.sum('INC', cdrStats, 0, warcryKeywords);
       const hasWarcryNoCooldown = skillDb.flag('WarcryNoCooldown');
-      const rawIcCd = baseCd / Math.max(0.1, 1 + cdrInc / 100);
+      const rawIcCd = baseCd / Math.max(0.1, (1 + cdrInc / 100) * infernalCryGem.cdrMore);
       const effIcCd = hasWarcryNoCooldown ? 0 : Math.ceil(rawIcCd / 0.033 - 1e-9) * 0.033;
       const effIcCast = 0.8 / Math.max(0.1, 1 + warcrySpdInc / 100);
       // PoB2 CalcPerform.lua:2201-2211 & CalcOffence.lua:3487,3505:
@@ -10281,7 +10296,6 @@ function computeGroupOffence(
         basePowerEmpowers + directInfernalEmpowers > 0
           ? (basePowerEmpowers +
               directInfernalEmpowers +
-              infernalCryGem.extraEmpowers +
               skillDb.sum('BASE', 'ExtraEmpoweredAttacks')) *
             skillDb.more('ExtraEmpoweredAttacks')
           : 0;
@@ -11676,7 +11690,7 @@ function computeGroupOffence(
   const rawFixedAttackTime = activeSkillData?.attackTime ?? activeDef.skillData?.attackTime;
   const skillFixedAttackTimeMs =
     offHandAttackTimeMs ??
-    (typeof rawFixedAttackTime === 'number' && rawFixedAttackTime > 0
+    ((build.game !== 'poe2' || isShieldOffHandAttack) && typeof rawFixedAttackTime === 'number' && rawFixedAttackTime > 0
       ? rawFixedAttackTime
       : undefined);
   const sdataAtkSpeedMult =

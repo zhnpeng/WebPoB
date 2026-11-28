@@ -379,7 +379,7 @@ function scaleRuneLineByEffect(line: string, mult: number): string {
  * 1. `"This item gains bonuses from Socketed Soul Cores as though it was also a <SlotType>"`
  *    (e.g. `Atziri's Splendour` -> `Helmet`): injects Soul Core lines for that additional slot type
  *    when they are absent from the item's exported `{rune}` implicits.
- * 2. `"X% increased effect of Socketed (Augment Items|Items|Runes|Soul Cores)"`:
+ * 2. `"X% increased effect of Socketed (Augment Items|Runes|Soul Cores)"`:
  *    scales `{rune}` lines whose numeric values match the raw unscaled sum of socketed runes
  *    (leaving already-scaled in-game item copies untouched so there is zero double-scaling).
  */
@@ -411,7 +411,7 @@ function applyPoe2SocketedAugmentBonuses(
       extraSoulCoreTypes.add(mSc[1]!.trim().toLowerCase());
       continue;
     }
-    let mEff = clean.match(/^(\d+)% increased effect of Socketed (?:Augment )?Items$/i);
+    let mEff = clean.match(/^(\d+)% increased effect of Socketed Augment Items$/i);
     if (mEff) {
       augmentEffectPct += Number(mEff[1]);
       continue;

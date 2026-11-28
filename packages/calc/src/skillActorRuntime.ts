@@ -902,6 +902,9 @@ function normalizeEnemyStat(mod: Mod, game: GameId = 'poe1'): Mod[] {
     return [{ ...mod, name: 'ChaosDamageTaken', type: 'INC', value: stacks * perStack }];
   }
   if (name === 'FireExposure' || name === 'ColdExposure' || name === 'LightningExposure') {
+    // PoE 2 chooses the strongest exposure and scales it by the target's
+    // exposure effect later. Keep its magnitude until that resolution step.
+    if (game === 'poe2') return [{ ...mod, value: Math.abs(Number(mod.value)) }];
     const el = name.replace('Exposure', '');
     const pen = typeof mod.value === 'number' ? -Math.abs(mod.value) : mod.value === true ? -10 : 0;
     return pen !== 0 ? [{ ...mod, name: `${el}Resist`, type: 'BASE', value: pen }] : [];
