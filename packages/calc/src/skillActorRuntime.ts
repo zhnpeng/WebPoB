@@ -2187,7 +2187,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       const poisonsAppliedRecently =
         configuredRecentPoisons !== undefined
           ? Math.max(0, configuredRecentPoisons)
-          : poisonChanceFrac > 0 && effectiveHitRate > 0
+          : game === 'poe2' && poisonChanceFrac > 0 && effectiveHitRate > 0
             ? Math.floor(effectiveHitRate * poisonChanceFrac * additionalPoisonStacks * 4)
             : 0;
       const perRecentPoisonPct = game === 'poe2' ? 10 : 5;

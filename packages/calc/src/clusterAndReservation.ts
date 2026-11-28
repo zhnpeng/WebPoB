@@ -588,6 +588,30 @@ export interface SocketedClusterJewel {
 
 export type ClusterNotableLookupFn = (name: string) => ClusterNotableDef | undefined;
 
+/** Cluster descriptions belong to the selected tree version, just like ordinary passives. */
+export function createTreeClusterNotableLookup(
+  nodes: Readonly<Record<number, PassiveNode>>,
+  fallback: ClusterNotableLookupFn = getClusterNotable,
+  treeVersion?: string,
+): ClusterNotableLookupFn {
+  const byName = new Map(Object.values(nodes)
+    .filter((node) => node.kind === 'notable' && node.stats.length > 0)
+    .map((node) => [node.name.en.trim().toLowerCase(), node]));
+  return (name) => {
+    const node = byName.get(name.trim().toLowerCase());
+    const def = fallback(name);
+    // Compact historical trees can omit unconnected cluster-only nodes. Preserve
+    // the upstream pre-3.30 description rather than substituting modern distance semantics.
+    const version = treeVersion?.match(/^(\d+)[_.](\d+)/);
+    if (!node && def && name.trim().toLowerCase() === 'eye to eye' && version &&
+      Number(version[1]) === 3 && Number(version[2]) < 30) {
+      return { ...def, st: ['25% increased Projectile Damage',
+        'Projectiles deal 35% increased Damage with Hits against nearby Enemies'] };
+    }
+    return node ? { ...def, en: node.name.en, st: node.stats } : def;
+  };
+}
+
 export interface EvaluatedClusterJewelEntry {
   nodeId: number;
   jewelName: string;
@@ -2838,6 +2862,22 @@ export function evaluateAurasAndWatchersEye(
     const groupSocketedRules = slotItem
       ? parseSocketedGemBonuses([...slotItem.implicits, ...slotItem.explicits])
       : [];
+    const socketColorByGem = new Map<string, string>();
+    if (build.game === 'poe1' && slotItem) {
+      let colors: string[] = slotItem.sockets?.toUpperCase().match(/[RGBWA]/g) ?? [];
+      if (!slotItem.sockets) {
+        const armour = slotItem.armourStats;
+        const weapon = slotItem.weaponStats?.weaponType;
+        const dominant = armour
+          ? (armour.armour ?? 0) >= Math.max(armour.evasion ?? 0, armour.energyShield ?? 0) && (armour.armour ?? 0) > 0
+            ? 'R' : (armour.evasion ?? 0) >= (armour.energyShield ?? 0) && (armour.evasion ?? 0) > 0 ? 'G' : (armour.energyShield ?? 0) > 0 ? 'B' : undefined
+          : weapon ? /^(Wand|Staff)$/.test(weapon) ? 'B' : /^(Bow|Claw|Dagger)$/.test(weapon) ? 'G' : 'R' : undefined;
+        if (dominant) colors = Array<string>(6).fill(dominant);
+      }
+      group.gems.filter((gem) => !gem.fromItem).forEach((gem, index) => {
+        if (colors[index]) socketColorByGem.set(gem.instanceId, colors[index]!);
+      });
+    }
     const slotAuraInfo = inspectSlotItemAuraModifiers(slotItem);
 
     let groupEmpowerBonus = 0;
@@ -2882,8 +2922,8 @@ export function evaluateAurasAndWatchersEye(
         const qualBonus = Math.trunc(Math.max(0, effQuality) * 0.25);
         groupCurseEffectInc += basePenalty + qualBonus;
       } else if (lower === 'hextouch' || lower === 'awakened hextouch') {
-        // PoE 1 3.20+: Hextouch & Awakened Hextouch no longer apply a reduced Curse Effect penalty
-        // (only reduced Curse Duration; Awakened Hextouch Lv5+ grants +1 Curse Limit).
+        // The curse-support variant applies 35% LESS curse effect (separate from duration).
+        if (build.game === 'poe1') groupCurseEffectMoreMult *= 0.65;
       } else if (lower === 'blasphemy' || lower === 'awakened blasphemy') {
         const isAwk = lower === 'awakened blasphemy';
         const basePenalty = isAwk ? -(22 - Math.floor(effLevel / 2)) : -(25 - Math.floor(effLevel / 4));
@@ -3403,7 +3443,8 @@ export function evaluateAurasAndWatchersEye(
           40,
           Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus),
         );
-        const effQuality = Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus);
+        const matchingBloodRageQuality = isBloodRageBuff && socketColorByGem.get(gemInst.instanceId) === 'G' ? 10 : 0;
+        const effQuality = Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingBloodRageQuality);
 
         const candidate: CandidateAura = {
           def,
@@ -3985,7 +4026,18 @@ export function evaluateAurasAndWatchersEye(
         (baseCompiledMods?.find((m) => m.name === 'EnemyChillEffect' && typeof m.value === 'number')?.value as number | undefined) ??
         Math.min(20, Math.floor(effLevel));
       const totalSkitterAilInc =
-        playerDb.sum('INC', 'SkitterbotAilmentEffect') + cand.groupSkitterbotAilmentEffectInc;
+        playerDb.sum('INC', ['SkitterbotAilmentEffect', 'SkitterbotsAilmentEffect']) + cand.groupSkitterbotAilmentEffectInc;
+      if (playerDb.flag('ScorchingSkitterbot')) {
+        const scorchEff = Math.min(30, Math.floor(10 * Math.max(0, 1 + totalSkitterAilInc / 100)));
+        const configuredScorch = build.config.rawInputs?.conditionEnemyScorched
+          ? Number(build.config.rawInputs?.conditionScorchedEffect ?? 10) : 0;
+        if (scorchEff > configuredScorch) {
+          enemyDb.addMod({ name: 'ElementalResist', type: 'BASE', value: -(scorchEff - configuredScorch),
+            flags: 0, keywordFlags: 0, source: 'Scorching Skitterbot' });
+        }
+        playerDb.setCondition('EnemyScorched', true);
+        enemyDb.setCondition('Scorched', true);
+      }
       const shockEff = Math.floor(15 * Math.max(0, 1 + (skitterShockInc + totalSkitterAilInc) / 100));
       const bonechillChillEffInc = cand.groupHasBonechill ? cand.groupBonechillColdTakenInc : 0;
       const chillEff = Math.floor(

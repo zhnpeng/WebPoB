@@ -2795,6 +2795,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('SkitterbotsAffectPlayer', 'FLAG', true, src)],
   },
   {
+    pattern: /^Summon Skitterbots also summons a Scorching Skitterbot$/i,
+    build: (_, src) => [mkMod('ScorchingSkitterbot', 'FLAG', true, src)],
+  },
+  {
     pattern: /^(\d+)% increased Effect of Non-Damaging Ailments inflicted by Summoned Skitterbots$/i,
     build: (m, src) => [mkMod('SkitterbotsAilmentEffect', 'INC', Number(m[1]), src)],
   },
@@ -3325,6 +3329,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     },
   },
   // Wave 7I: Shard-C 10-build audit passives & uniques
+  {
+    pattern: /^Projectiles deal (\d+)% increased Damage with Hits against nearby Enemies$/i,
+    build: (m, src) => [mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Projectile | ModFlag.Hit)],
+  },
   {
     pattern: /^\+(\d+) to maximum number of Sacred Wisps$/i,
     build: (m, src) => [mkMod('SacredWispsAdditionalMaxCount', 'BASE', Number(m[1]), src)],

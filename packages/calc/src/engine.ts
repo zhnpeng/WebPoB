@@ -68,6 +68,7 @@ import {
 import {
   applyPoolZeroingAndKeystoneRules,
   buildClusterSubgraphAdjacency,
+  createTreeClusterNotableLookup,
   evaluateAllocatedClusterJewels,
   evaluateAurasAndWatchersEye,
 } from './clusterAndReservation.js';
@@ -689,7 +690,7 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
   const allJewelItems = activeSocketedJewels.map((j) => j.jewel);
   const clusterEval =
     build.game === 'poe1'
-      ? evaluateAllocatedClusterJewels(activeSocketedJewels, activeTreeNodes, getClusterNotable)
+      ? evaluateAllocatedClusterJewels(activeSocketedJewels, activeTreeNodes, createTreeClusterNotableLookup(tree.nodes, getClusterNotable, build.tree.treeVersion))
       : null;
 
   // Build synthetic Cluster Jewel subgraph adjacency so Split Personality inside expansion sockets computes exact BFS distance
@@ -2240,7 +2241,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     db.setCondition('UsingFlask', true);
   }
   if (flaskEval.modLines.length > 0) {
-    db.addMods(parseModLines(flaskEval.modLines, 'Active Flasks', itemModOpts));
+    for (let index = 0; index < flaskEval.modLines.length; index++) {
+      db.addMods(parseModLines([flaskEval.modLines[index]!], flaskEval.sources[index] ?? 'Active Flask', itemModOpts));
+    }
   }
 
   // Special Meta Unique Mechanics (Widowhail, Melding of the Flesh, Ralakesh, Prism of Belief, Sacred Flame, Aegis, Svalinn)
@@ -4648,29 +4651,36 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       });
     }
   }
+  const convertsFrenzyToAffliction = build.game === 'poe1' && db.flag('AfflictionChargesInsteadOfFrenzy');
+  const countsAsMaxFrenzy = uniqueGearResult.ralakeshCharges.frenzy || db.flag('CountAsMaxFrenzyCharges');
+  const ordinaryFrenzy = convertsFrenzyToAffliction && !countsAsMaxFrenzy ? 0 : activeFrenzy;
   if (build.game === 'poe1' && activeFrenzy > 0) {
-    if (db.flag('AfflictionChargesInsteadOfFrenzy')) {
+    // Gaining alternate charges is independent of Ralakesh's counted ordinary charges.
+    if (convertsFrenzyToAffliction && cfg.useFrenzyCharges) {
       db.setMultiplier('AfflictionCharge', activeFrenzy);
       db.addMod({
         name: 'Damage',
         type: 'MORE',
         value: activeFrenzy * 8,
-        flags: ModFlag.Ailment | ModFlag.Dot,
-        keywordFlags: 0,
+        flags: 0,
+        keywordFlags: KeywordFlag.Ailment,
         source: `Affliction Charges (${activeFrenzy})`,
       });
-    } else {
-      db.addMod({ name: 'Speed', type: 'INC', value: activeFrenzy * 4, flags: ModFlag.Attack, keywordFlags: 0, source: `Frenzy Charges (${activeFrenzy})` });
-      db.addMod({ name: 'Speed', type: 'INC', value: activeFrenzy * 4, flags: ModFlag.Spell, keywordFlags: 0, source: `Frenzy Charges (${activeFrenzy})` });
-      db.addMod({ name: 'Damage', type: 'MORE', value: activeFrenzy * 4, flags: 0, keywordFlags: 0, source: `Frenzy Charges (${activeFrenzy})` });
     }
+    if (ordinaryFrenzy > 0) {
+      db.addMod({ name: 'Speed', type: 'INC', value: ordinaryFrenzy * 4, flags: ModFlag.Attack, keywordFlags: 0, source: `Frenzy Charges (${ordinaryFrenzy})` });
+      db.addMod({ name: 'Speed', type: 'INC', value: ordinaryFrenzy * 4, flags: ModFlag.Spell, keywordFlags: 0, source: `Frenzy Charges (${ordinaryFrenzy})` });
+      db.addMod({ name: 'Damage', type: 'MORE', value: ordinaryFrenzy * 4, flags: 0, keywordFlags: 0, source: `Frenzy Charges (${ordinaryFrenzy})` });
+    }
+    db.setMultiplier('FrenzyCharge', ordinaryFrenzy);
+    db.setStat('FrenzyCharges', ordinaryFrenzy);
   }
   if (build.game === 'poe1' && activeEndurance > 0) {
     // Official PoE 1 3.25+ / 3.30 Endurance Charges: +4% Phys & Ele Damage Reduction per charge (no longer +4% Ele Res)
     db.addMod({ name: 'PhysDamageReduction', type: 'BASE', value: activeEndurance * 4, flags: 0, keywordFlags: 0, source: `Endurance Charges (${activeEndurance})` });
   }
   injectChargeScaling(db, 'Power', activePower);
-  injectChargeScaling(db, 'Frenzy', activeFrenzy);
+  injectChargeScaling(db, 'Frenzy', ordinaryFrenzy);
   injectChargeScaling(db, 'Endurance', activeEndurance);
 
   if (cfg.enemyTaunted) {
@@ -9363,7 +9373,7 @@ function computeGroupOffence(
         name: 'Damage',
         type: 'MORE',
         value: gcLessDmg,
-        flags: ModFlag.Attack,
+        flags: 0,
         keywordFlags: 0,
         source: `General's Cry (Lv.${gcLv})`,
       });

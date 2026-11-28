@@ -2487,7 +2487,7 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     expect(db.sum('INC', 'InfusionEffect')).toBe(50);
   });
 
-  it('does not apply pre-3.20 reduced Curse Effect penalty to PoE 1 Hextouch or Awakened Hextouch', () => {
+  it('applies Hextouch less Curse Effect independently of its duration penalty', () => {
     const flamDef: GemDefinition = {
       id: 'poe1_flammability',
       name: { en: 'Flammability', zh: '易燃' },
@@ -2537,8 +2537,8 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
       },
       maxMana: 1000,
     });
-    // PoE 1 3.20+: Awakened Hextouch applies 0% reduced Curse Effect -> Flammability keeps full -36% FireResist
-    expect(res.enemyDb.sum('BASE', 'FireResist')).toBe(-36);
+    // The curse-support variant has 35% less effect: floor(36 * 0.65) = 23.
+    expect(res.enemyDb.sum('BASE', 'FireResist')).toBe(-23);
   });
 
   it('emits PoE 1 Flame Surge 30% Burning Ground and consumes ModDB HeraldBuffEffect:<Herald> with dedupe', () => {
