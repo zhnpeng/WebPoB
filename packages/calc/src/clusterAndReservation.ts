@@ -4526,11 +4526,36 @@ export function evaluateAurasAndWatchersEye(
           ]);
         } else if (key === 'kudukuhigh') {
           // Perfect Spirit of Fortune: Wrath (18% MORE Spell Lightning Damage, 12-190 Attack Lightning)
+          // + AllyModifier LightningLuckHits (Lightning Damage with Hits is Lucky).
           applySpectreAura('Wrath', 'Spectre: Wrath (Perfect Spirit of Fortune)', [
             { name: 'LightningDamage', type: 'MORE', value: 18, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
             { name: 'LightningMin', type: 'BASE', value: 12, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
             { name: 'LightningMax', type: 'BASE', value: 190, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
           ]);
+          if (playerDb.sum('BASE', 'LightningLuckyHitsChance') < 100) {
+            playerDb.addMod({
+              name: 'LightningLuckyHitsChance',
+              type: 'BASE',
+              value: 100,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Spectre: Perfect Spirit of Fortune (Lucky Lightning)',
+            });
+          }
+        } else if (key === 'vikinghigh') {
+          // Perfect Forest Warrior: AllyModifier Condition:Onslaught (+20% Attack/Cast/Move Speed, unscalable).
+          const hasActiveOnslaught = playerDb
+            .calcStat('MovementSpeed')
+            .sources.some((s) => s.type === 'INC' && /onslaught/i.test(s.source));
+          playerDb.setCondition('Onslaught', true);
+          if (!hasActiveOnslaught) {
+            const src = 'Spectre: Onslaught (Perfect Forest Warrior)';
+            playerDb.addMods([
+              { name: 'Speed', type: 'INC', value: 20, flags: ModFlag.Attack, keywordFlags: 0, source: src },
+              { name: 'Speed', type: 'INC', value: 20, flags: ModFlag.Cast, keywordFlags: 0, source: src },
+              { name: 'MovementSpeed', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: src },
+            ]);
+          }
         } else if (key === 'turtlehigh') {
           // Perfect Guardian Turtle: Determination (44% MORE Armour, +1440 BASE Armour) + 5% PDR
           applySpectreAura('Determination', 'Spectre: Determination (Perfect Guardian Turtle)', [
@@ -4548,7 +4573,8 @@ export function evaluateAurasAndWatchersEye(
         } else if (key === 'tigerhigh') {
           // Perfect Forest Tiger: Haste (19% INC Attack/Cast Speed, 13% INC Movement Speed)
           applySpectreAura('Haste', 'Spectre: Haste (Perfect Forest Tiger)', [
-            { name: 'Speed', type: 'INC', value: 19, flags: ModFlag.Attack | ModFlag.Cast, keywordFlags: 0, source: '' },
+            { name: 'Speed', type: 'INC', value: 19, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
+            { name: 'Speed', type: 'INC', value: 19, flags: ModFlag.Cast, keywordFlags: 0, source: '' },
             { name: 'MovementSpeed', type: 'INC', value: 13, flags: 0, keywordFlags: 0, source: '' },
           ]);
         } else if (key === 'hydrahigh_' || key === 'hydrahigh') {

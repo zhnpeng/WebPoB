@@ -3550,8 +3550,30 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     evaluateAurasAndWatchersEye({ build: b1, playerDb: db1, getGemByIdFn: lookup, maxMana: 1000 });
     expect(db1.more('Damage', ModFlag.Spell)).toBeCloseTo(1.12, 4);
     expect(db1.more('LightningDamage', ModFlag.Spell)).toBeCloseTo(1.18, 4);
+    expect(db1.sum('BASE', 'LightningLuckyHitsChance')).toBe(100);
     expect(db1.getEvalContext().conditions.AffectedByZealotry).toBe(true);
     expect(db1.getEvalContext().conditions.AffectedByWrath).toBe(true);
+
+    // Case 1b: Perfect Forest Warrior (VikingHigh) grants Onslaught (+20% Speed/MoveSpeed) without double-counting
+    const dbViking = new ModDB();
+    const bViking = mkBuild({
+      game: 'poe1',
+      skills: [
+        {
+          id: 'sg-rs-v',
+          label: 'Spectres',
+          enabled: true,
+          gems: [{ instanceId: 'rv1', gemId: 'poe1_raisespectre', level: 20, quality: 0, enabled: true }],
+        },
+      ],
+    });
+    bViking.config.rawInputs = {
+      spectreIds: 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/VikingHigh',
+    };
+    evaluateAurasAndWatchersEye({ build: bViking, playerDb: dbViking, getGemByIdFn: lookup, maxMana: 1000 });
+    expect(dbViking.getEvalContext().conditions.Onslaught).toBe(true);
+    expect(dbViking.sum('INC', 'Speed', ModFlag.Attack)).toBe(20);
+    expect(dbViking.sum('INC', 'MovementSpeed')).toBe(20);
 
     // Case 2: Player already casts Wrath -> Spectre Wrath must NOT double-count (remains 1.21, not 1.21*1.18)
     const db2 = new ModDB();
