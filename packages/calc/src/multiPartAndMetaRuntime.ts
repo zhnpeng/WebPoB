@@ -1069,6 +1069,29 @@ export function resolvePoe2MetaGemGroup(
 // 3. Persistent Spirit Buffs (PoE 2), Stances, Vaal Gating & Herald of Agony (PoE 1)
 // ============================================================================
 
+/** Resolve buff gem levels with the same socketed/global and linked Empower bonuses as active skills. */
+export function resolveEffectiveBuffGemLevel(
+  def: GemDefinition,
+  gem: GemInstance,
+  group: SkillGroup,
+  db: ModDB,
+  lookupGem: GemDefLookup,
+  item?: Item,
+): number {
+  const socketed = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
+  const bonus = resolveGemBonuses(def, db, socketed);
+  let linkedLevel = 0;
+  for (const instance of group.gems) {
+    if (!instance.enabled) continue;
+    const support = lookupGem(instance.gemId);
+    if (support?.category !== 'support') continue;
+    const ownBonus = resolveGemBonuses(support, db, socketed);
+    const level = Math.max(1, Math.min(40, instance.level + ownBonus.levelBonus));
+    linkedLevel = Math.max(linkedLevel, resolveSupportGemLevelBonus(support, def, level).levelBonus);
+  }
+  return Math.max(1, Math.min(40, gem.level + bonus.levelBonus + linkedLevel));
+}
+
 /** Local timing modifiers used when averaging a Warcry buff over its cooldown. */
 export function resolveWarcryBuffTiming(
   def: GemDefinition,

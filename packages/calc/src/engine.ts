@@ -88,6 +88,7 @@ import {
   isPoe2MetaGemDefinition,
   resolveActiveSkillPartAndStats,
   resolveEffectiveWeaponSetForSkill,
+  resolveEffectiveBuffGemLevel,
   resolvePoe2MetaGemGroup,
   resolveWarcryBuffTiming,
 } from './multiPartAndMetaRuntime.js';
@@ -1011,6 +1012,9 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
   // Mastery effects chosen on PoE 1 mastery nodes
   for (const [nodeIdStr, statText] of Object.entries(build.tree.masteryEffects ?? {})) {
     if (!statText) continue;
+    // Runegrafts replace the node's chosen mastery; its original effect no
+    // longer applies alongside the replacement stats parsed above.
+    if (build.game === 'poe1' && build.tree.nodeOverrides?.[Number(nodeIdStr)]) continue;
     const node = tree.nodes[Number(nodeIdStr)];
     const label = node ? node.name.en : `Mastery ${nodeIdStr}`;
     const masterySrc = `Mastery: ${label}`;
@@ -1278,6 +1282,7 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
       hasDoubledDwBonuses ||
       db.flag('DoubledInherentDualWieldingSpeed') ||
       Object.entries(build.tree.masteryEffects ?? {}).some(([nodeIdStr, effVal]) => {
+        if (build.game === 'poe1' && build.tree.nodeOverrides?.[Number(nodeIdStr)]) return false;
         if (typeof effVal === 'string' && matchesDoubledDwMastery(effVal)) {
           return true;
         }
@@ -2853,7 +2858,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         Number(cfg.rawInputs?.frostShieldStages ?? 0) > 0
       ) {
         const fsStages = Math.min(4, Math.max(0, Math.round(Number(cfg.rawInputs?.frostShieldStages ?? 0))));
-        const fsLvl = resolveGemLevelEntry(gd, Math.max(1, Math.min(40, gm.level)));
+        const buffItem = grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
+        const fsLvl = resolveGemLevelEntry(gd, resolveEffectiveBuffGemLevel(gd, gm, grp, db,
+          (id) => getGemById('poe1', id), buffItem));
         const fsCmods = fsLvl?.compiledMods ?? gd.compiledMods ?? [];
         const critMod = fsCmods.find((m) => m.name === 'CritChance' && m.type === 'BASE' && typeof m.value === 'number');
         if (critMod && typeof critMod.value === 'number' && fsStages > 0) {
@@ -2872,7 +2879,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         Number(cfg.rawInputs?.sigilOfPowerStages ?? 0) > 0
       ) {
         const spStages = Math.min(4, Math.max(0, Math.round(Number(cfg.rawInputs?.sigilOfPowerStages ?? 0))));
-        const spLvl = resolveGemLevelEntry(gd, Math.max(1, Math.min(40, gm.level)));
+        const buffItem = grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
+        const spLvl = resolveGemLevelEntry(gd, resolveEffectiveBuffGemLevel(gd, gm, grp, db,
+          (id) => getGemById('poe1', id), buffItem));
         const spCmods = spLvl?.compiledMods ?? gd.compiledMods ?? [];
         const lMinMod = spCmods.find((m) => m.name === 'LightningMin' && m.type === 'BASE' && typeof m.value === 'number');
         const lMaxMod = spCmods.find((m) => m.name === 'LightningMax' && m.type === 'BASE' && typeof m.value === 'number');
@@ -5153,6 +5162,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       const mNodeId = Number(masteryNodeIdStr);
       if (
         !activeTreeNodes.has(mNodeId) ||
+        build.tree.nodeOverrides?.[mNodeId] ||
         tree.nodes[mNodeId]?.kind !== 'mastery' ||
         typeof rawMastery !== 'string'
       ) {
@@ -10675,8 +10685,8 @@ function computeGroupOffence(
       highImpactMineDd = Math.floor(minePerDd * effMines * mineAuraMult + 1e-9);
     }
     const mineTakenCap = skillDb.sum('BASE', 'MineNearbyEnemyDmgTakenCap', flags, kwFlags);
-    if (mineTakenCap > 0 && (effMines > 0 || isMineEarly)) {
-      mineNearbyTakenInc = Math.min(mineTakenCap, Math.max(1, effMines || 5) * 2);
+    if (mineTakenCap > 0 && effMines > 0) {
+      mineNearbyTakenInc = Math.min(mineTakenCap, effMines * 2);
     }
   }
   const baseDoubleDamagePct = skillDb.sum('BASE', 'DoubleDamageChance', flags, kwFlags) + highImpactMineDd;

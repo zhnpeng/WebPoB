@@ -1825,6 +1825,15 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       },
     ],
   },
+  // Replica Heatshiver scales extra cold damage from the magnitude on the enemy,
+  // rather than the player's increased effect of Shock modifiers.
+  {
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Lightning Damage as Extra Cold Damage per (\d+(?:\.\d+)?)% Shock Effect on Enemy$/i,
+    build: (m, src) => [{
+      ...mkMod('LightningDamageGainAsCold', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Multiplier' as const, var: 'EnemyShockEffect', div: Number(m[2]) }],
+    }],
+  },
   // Wave 4V: Elementalist Shaper of Storms (ShockMinimum wired natively in engine.ts:5728)
   {
     pattern: /^(\d+)% increased Damage with Non-Vaal Skills during Soul Gain Prevention$/i,
