@@ -3618,6 +3618,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         ],
         mainSkillGroupId: 'sg_arc',
       };
+      shaperBase.config = { ...shaperBase.config, enemyShocked: true };
       const shaper25 = calculateBuild(
         withCustomMods(shaperBase, 'Shocks from your Hits always increase Damage taken by at least 25%'),
       );

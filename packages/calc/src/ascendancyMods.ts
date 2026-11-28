@@ -1114,6 +1114,13 @@ function applyPoe1PreStatAscendancies(
   }
 
   // --- PoE 1 Trickster ---
+  const soulDrinker = nodes.get('soul drinker');
+  if (soulDrinker && soulDrinker.stats.some((line) =>
+    /^Energy Shield Leech effects(?: from Attacks)? are not removed (?:when Energy Shield is Filled|at Full Energy Shield)$/i.test(line.trim()))) {
+    // Forbidden jewels grant the notable without visiting the allocated-tree
+    // stat fallback that exposes its persistent Energy Shield leech flag.
+    addMod(db, 'CanLeechEnergyShieldOnFullEnergyShield', 'FLAG', true, 'Ascendancy: Soul Drinker');
+  }
   if (nodes.has('one step ahead')) {
     const src = 'Ascendancy: One Step Ahead';
     if (!db.flag('OneStepAhead')) {

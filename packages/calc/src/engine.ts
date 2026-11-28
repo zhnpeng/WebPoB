@@ -6400,15 +6400,16 @@ function computeOffence(
             'INC',
             build.game === 'poe2'
               ? ['ShockEffect', 'EnemyShockEffect', 'EnemyShockMagnitude', 'AilmentMagnitude', 'ShockMagnitude']
-              : ['ShockEffect', 'EnemyShockEffect'],
+              : ['ShockEffect', 'EnemyShockEffect', 'NonDamagingAilmentEffect'],
           ) /
             100,
       ) *
       globalDb.more(
         build.game === 'poe2'
           ? ['ShockEffect', 'EnemyShockEffect', 'EnemyShockMagnitude', 'AilmentMagnitude', 'ShockMagnitude']
-          : ['ShockEffect', 'EnemyShockEffect'],
+          : ['ShockEffect', 'EnemyShockEffect', 'NonDamagingAilmentEffect'],
       );
+    // Keep potential magnitude for Lightning Conduit even without Shocked.
     const scaledDefaultShock = build.config.enemyShocked
       ? build.game === 'poe2'
         ? Math.max(build.config.shockValue, Math.floor(defaultShock * shockEffMult + 1e-9))
@@ -6426,15 +6427,18 @@ function computeOffence(
         : Math.min(100, 50 + Math.max(0, globalDb.sum('BASE', ['ShockMax', 'MaximumShock', 'ShockMaxEffect'])));
     if (rawShockVal > 0) {
       const effShockPct = Math.max(0, Math.min(maxShock, rawShockVal * shockStacks));
-      baseBuses.playerDb.setCondition('EnemyShocked', true);
-      baseBuses.enemyDb.setCondition('Shocked', true);
+      const applyShock = build.game === 'poe2' || build.config.enemyShocked || shockOverrideVal > 0;
+      if (applyShock) {
+        baseBuses.playerDb.setCondition('EnemyShocked', true);
+        baseBuses.enemyDb.setCondition('Shocked', true);
+      }
       baseBuses.enemyDb.setMultiplier('ShockEffect', effShockPct);
       baseBuses.playerDb.setMultiplier('EnemyShockEffect', effShockPct);
       baseBuses.playerDb.setMultiplier('ShockEffect', effShockPct / 5);
       baseBuses.enemyDb.addMod({
         name: 'DamageTaken',
         type: 'INC',
-        value: effShockPct,
+        value: applyShock ? effShockPct : 0,
         flags: 0,
         keywordFlags: 0,
         source: 'Shock',
@@ -7765,6 +7769,18 @@ function computeGroupOffence(
     ...(activeLevelEntry?.skillData ?? {}),
     ...(usePartOverride && resolvedPartStats ? resolvedPartStats.skillData : {}),
   };
+  if (build.game === 'poe1' && usePartOverride && resolvedPartStats?.selectedPart &&
+    !Object.keys(resolvedPartStats.selectedPart.levels ?? {}).length) {
+    // A part with no level table inherits the skill's level-scaled values.
+    // Shared exported level-20 defaults must not replace those values, while
+    // constants that differ for this part (e.g. duration) remain authoritative.
+    const partDefaults = resolvedPartStats.selectedPart.skillData ?? {};
+    for (const [key, value] of Object.entries(activeLevelEntry?.skillData ?? {})) {
+      if (partDefaults[key] === activeDef.skillData?.[key]) {
+        mergedActiveSkillData[key] = value;
+      }
+    }
+  }
   const activeSkillData: Record<string, number | boolean | string> | undefined =
     Object.keys(mergedActiveSkillData).length > 0 ? mergedActiveSkillData : undefined;
   // Upstream PoB 2 SkillStatMap.lua:1321-1324 (`display_fake_attack_hit_poison`):
@@ -7928,7 +7944,10 @@ function computeGroupOffence(
     (build.game === 'poe2' && /\bconcoction\b/i.test(activeDef.name.en));
   const weaponModFlags =
     isAttack && !isShieldOffHandEarly && !isUnarmedConcoctionEarly
-      ? weaponTypeToModFlags(weaponStats?.weaponType, weaponStats?.twoHanded)
+      ? weaponTypeToModFlags(weaponStats?.weaponType, weaponStats?.twoHanded) |
+        (build.game === 'poe1' && skillDb.flag('CountsAsAllOneHandedMeleeWeaponTypes')
+          ? ModFlag.Weapon1H | ModFlag.Sword | ModFlag.Axe | ModFlag.Mace | ModFlag.Dagger | ModFlag.Claw
+          : 0)
       : 0;
   let partModFlags = activeDef.modFlags;
   if (usePartOverride && resolvedPartStats) {
@@ -8286,12 +8305,16 @@ function computeGroupOffence(
       });
     }
   }
-  // PoE 1 Mastery 9471: "Nearby Enemies are Intimidated while you have Rage"
+  // Intimidate is a non-stacking enemy debuff, supplied by Rage mastery or
+  // on-hit modifiers such as Awakened Melee Physical Damage level 5+.
   if (
     build.game === 'poe1' &&
-    skillDb.flag('EnemyIntimidatedWhileRage') &&
-    (skillDb.getEvalContext().multipliers.Rage ?? 0) > 0 &&
-    !build.config.enemyIntimidated
+    (((skillDb.flag('EnemyIntimidatedWhileRage') || groupEnemyDb.flag('IntimidatedWhileRage')) &&
+      (skillDb.getEvalContext().multipliers.Rage ?? 0) > 0) ||
+      skillDb.sum('BASE', ['IntimidateOnHitChance', 'ChanceToIntimidateOnHit'], flags, kwFlags) > 0 ||
+      skillDb.flag('IntimidateOnHit', flags, kwFlags)) &&
+    !build.config.enemyIntimidated &&
+    !groupEnemyDb.getEvalContext().conditions.Intimidated
   ) {
     groupEnemyDb.addMod({
       name: 'DamageTaken',
@@ -8299,8 +8322,9 @@ function computeGroupOffence(
       value: 10,
       flags: ModFlag.Attack,
       keywordFlags: 0,
-      source: 'Intimidated (Rage Mastery)',
+      source: 'Intimidated',
     });
+    groupEnemyDb.setCondition('Intimidated', true);
   }
   // PoE 1 Oscillating Sceptre / Keystone Elemental Overload (NoCritExtraDamage before crit calc; +40% MORE gated on CritInPast8Sec at line 10410)
   if (

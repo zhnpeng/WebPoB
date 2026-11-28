@@ -1506,6 +1506,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^Melee Hits Fortify$/i,
     build: (_, src) => [mkMod('MeleeHitsFortify', 'FLAG', true, src)],
   },
+  {
+    pattern: /^Counts as all One Handed Melee Weapon Types$/i,
+    build: (_, src) => [mkMod('CountsAsAllOneHandedMeleeWeaponTypes', 'FLAG', true, src)],
+  },
   // Wave 4T: PoE 1 Bloodline Notable ModParser Rules (aligned with upstream PoB 1 ModParser.lua:3105-3176)
   // 1. The Unseen Hand & Toad's Price (Ritualist Bloodline)
   {
