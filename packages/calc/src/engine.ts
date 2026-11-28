@@ -795,6 +795,21 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
       effectiveStats,
       `Tree: ${tattooOverride?.name ?? node.name.en}`,
     );
+    if (
+      build.game === 'poe1' &&
+      node.kind === 'keystone' &&
+      (tattooOverride?.name ?? node.name.en).trim().toLowerCase() === 'elemental overload' &&
+      !parsedNodeMods.some((m) => m.name === 'ElementalOverload')
+    ) {
+      db.addMod({
+        name: 'ElementalOverload',
+        type: 'FLAG',
+        value: true,
+        flags: 0,
+        keywordFlags: 0,
+        source: `Tree: ${tattooOverride?.name ?? node.name.en}`,
+      });
+    }
     const isAttributeTravelSmall =
       node.kind === 'small' &&
       !node.ascendancyId &&

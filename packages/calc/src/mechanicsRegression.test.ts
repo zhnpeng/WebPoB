@@ -2911,6 +2911,42 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(withStaleShield.defence.armour).toBe(withoutShield.defence.armour);
       expect(withStaleShield.defence.str).toBe(withoutShield.defence.str);
     });
+
+    it('auto-activates PoE 1 Elemental Overload (+40% MORE Elemental Damage) when critChance > 0 and conditionCritInPast8Sec is unset', () => {
+      const base = createSamplePoe1Build();
+      const sceptre: Item = {
+        id: 'eo_auto_sceptre',
+        name: 'Test Oscillating Sceptre',
+        baseName: 'Oscillating Sceptre',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        sockets: '',
+        implicits: ['Elemental Overload'],
+        explicits: [],
+      };
+      const mkEoBuild = (critFlag: boolean | undefined): Build => ({
+        ...base,
+        items: { ...base.items, [sceptre.id]: sceptre },
+        equipped: { ...base.equipped, 'Weapon 1': sceptre.id },
+        skills: [
+          {
+            id: 'sg_arc_eo_auto',
+            label: 'Arc',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_arc_eo_auto',
+        config: {
+          ...base.config,
+          rawInputs: critFlag === undefined ? {} : { conditionCritInPast8Sec: critFlag },
+        },
+      });
+      const outDefault = calculateBuild(mkEoBuild(undefined));
+      const outFalse = calculateBuild(mkEoBuild(false));
+      expect(outDefault.offence.averageHit / outFalse.offence.averageHit).toBeCloseTo(1.4, 2);
+    });
   });
 
   describe('Layer-2 Oracle Expansion Regression Coverage (PoE 1 & PoE 2)', () => {
