@@ -1628,5 +1628,34 @@ describe('parseConditionalSuffix', () => {
     expect(
       evaluateModTags(makeMod({ value: 20, tags: [{ type: 'Multiplier', var: 'BlueSupportGem' }] }), gemColorCtx),
     ).toEqual({ active: true, scale: 1 });
+
+    // Wave 7F: SoulEater, BeenHitRecently multiplier fallback, and AilmentRecently symmetric aliases
+    const w7fCtx: ModEvalContext = {
+      conditions: {
+        ShockedEnemyRecently: true,
+        EnemyChilledRecently: true,
+        IgnitedEnemyRecently: true,
+      },
+      multipliers: {
+        BeenHitRecently: 5,
+        SoulEater: 45,
+      },
+      stats: {},
+    };
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'BeenHitRecently' }] }), w7fCtx).active).toBe(
+      true,
+    );
+    expect(
+      evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'EnemyShockedRecently' }] }), w7fCtx).active,
+    ).toBe(true);
+    expect(
+      evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'ChilledEnemyRecently' }] }), w7fCtx).active,
+    ).toBe(true);
+    expect(
+      evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'EnemyIgnitedRecently' }] }), w7fCtx).active,
+    ).toBe(true);
+    expect(
+      evaluateModTags(makeMod({ value: 5, tags: [{ type: 'Multiplier', var: 'SoulEaterStacks' }] }), w7fCtx),
+    ).toEqual({ active: true, scale: 45 });
   });
 });

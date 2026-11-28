@@ -416,7 +416,25 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
     return Boolean(ctx.conditions.HeavyStunned);
   }
   if (varExpr === 'BeenHitRecently') {
-    return Boolean(ctx.conditions.HitRecently);
+    return Boolean(ctx.conditions.HitRecently || (ctx.multipliers.BeenHitRecently ?? 0) > 0);
+  }
+  if (varExpr === 'ShockedEnemyRecently') {
+    return Boolean(ctx.conditions.EnemyShockedRecently);
+  }
+  if (varExpr === 'EnemyShockedRecently') {
+    return Boolean(ctx.conditions.ShockedEnemyRecently);
+  }
+  if (varExpr === 'ChilledEnemyRecently') {
+    return Boolean(ctx.conditions.EnemyChilledRecently);
+  }
+  if (varExpr === 'EnemyChilledRecently') {
+    return Boolean(ctx.conditions.ChilledEnemyRecently);
+  }
+  if (varExpr === 'IgnitedEnemyRecently') {
+    return Boolean(ctx.conditions.EnemyIgnitedRecently);
+  }
+  if (varExpr === 'EnemyIgnitedRecently') {
+    return Boolean(ctx.conditions.IgnitedEnemyRecently);
   }
   if (varExpr === 'OnFullLife') {
     return Boolean(ctx.conditions.FullLife);
@@ -615,6 +633,15 @@ function resolveMultiplierValue(varName: string, ctx?: ModEvalContext): number {
       ctx.multipliers.BlueSupportGems ??
       ctx.multipliers.ConnectedBlueSupportGem ??
       ctx.stats.BlueSupportGem ??
+      0
+    );
+  }
+  if (varName === 'SoulEater' || varName === 'SoulEaterStacks' || varName === 'SoulEaterCount') {
+    return (
+      ctx.multipliers.SoulEater ??
+      ctx.multipliers.SoulEaterStacks ??
+      ctx.multipliers.SoulEaterCount ??
+      ctx.stats.SoulEater ??
       0
     );
   }
