@@ -1184,6 +1184,16 @@ export function evaluateAllocatedClusterJewels(
             jewelMods.push({ ...mkMod('LightningResistMax', 'BASE', v, notableSrc), tags });
             continue;
           }
+          // Introspection & self-only Aura Effect cluster notables:
+          // "Auras from your Skills have 10% increased Effect on you"
+          // or "10% increased effect of (Non-Curse) Auras from your Skills on you"
+          const mAuraOnSelf =
+            jLine.match(/^(?:Non-Curse )?Auras from your Skills have (\d+)% increased Effect on you$/i) ??
+            jLine.match(/^(\d+)% increased effect of (?:Non-Curse )?Auras from your Skills on you$/i);
+          if (mAuraOnSelf) {
+            jewelMods.push(mkMod('AuraEffectOnSelf', 'INC', Number(mAuraOnSelf[1]), notableSrc));
+            continue;
+          }
           // Savage Response
           const mSavageResp = jLine.match(
             /^\+(\d+)% to Critical Strike Multiplier if you've taken a Savage Hit Recently$/i,

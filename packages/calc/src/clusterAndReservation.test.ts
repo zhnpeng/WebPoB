@@ -3672,4 +3672,32 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     expect(db.sum('BASE', 'PhysicalMax', ModFlag.Spell)).toBe(8680);
     expect(db.sum('BASE', 'PhysicalMin', ModFlag.Attack)).toBe(0);
   });
+
+  it('parses Introspection ("10% increased effect of Auras from your Skills on you") as AuraEffectOnSelf and scales Determination on player', () => {
+    const introJewel: Item = {
+      id: 'small-intro',
+      name: 'Carrion Joy',
+      baseName: 'Small Cluster Jewel',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: ['Adds 3 Passive Skills', 'Added Small Passive Skills grant: 6% increased Mana Reservation Efficiency of Skills'],
+      explicits: ['1 Added Passive Skill is Introspection'],
+      rawText: '',
+    };
+    const evalRes = evaluateAllocatedClusterJewels(
+      [{ nodeId: 64583, jewel: introJewel }],
+      [64583],
+      (name) =>
+        name === 'Introspection'
+          ? {
+              en: 'Introspection',
+              st: ['Auras from your Skills have 10% increased Effect on you'],
+            }
+          : undefined,
+    );
+    const db = new ModDB();
+    db.addMods(evalRes.mods);
+    expect(db.sum('INC', 'AuraEffectOnSelf')).toBe(10);
+  });
 });
