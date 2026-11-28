@@ -4561,7 +4561,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     if (bestPoe1Berserk) {
       const alreadyHasBerserkRageEff = db
         .calcStat('RageEffect')
-        .sources.some((s) => s.type === 'INC' && /berserk/i.test(s.source));
+        .sources.some((s) => s.type === 'INC' && /\bberserk\b/i.test(s.source));
       if (!alreadyHasBerserkRageEff) {
         const bLv = Math.min(40, Math.max(1, bestPoe1Berserk.level));
         const bEff = 40 + (bLv - 1) + Math.floor(Math.max(0, bestPoe1Berserk.quality) * 0.5);
@@ -6687,6 +6687,14 @@ function computeGroupOffence(
                   JSON.stringify(bm.tags ?? []) === qmTagsKey,
               );
               if (matchingBase && typeof matchingBase.value === 'number') {
+                if (build.game === 'poe1' && sourcePrefix === 'Skill' && overrideBaseCmods &&
+                    matchingBase.tags?.some((tag) => tag.type === 'Multiplier' || tag.type === 'PerStat')) {
+                  // Active cmods are copied for this calculation. Merge before
+                  // dynamic stack scaling: (base + quality) * stacks, rather
+                  // than multiplying independently scaled MORE modifiers.
+                  matchingBase.value += v;
+                  return null;
+                }
                 const effRelMore = ((100 + matchingBase.value + v) / (100 + matchingBase.value) - 1) * 100;
                 return { ...qm, value: effRelMore };
               }
@@ -7515,10 +7523,10 @@ function computeGroupOffence(
     const hasPartOverride = Boolean(
       resolvedPartStats.selectedPart || resolvedPartStats.corpseExplosionDamageType,
     );
-    const activeCmods =
+    const activeCmods = (
       hasPartOverride && resolvedPartStats.compiledMods.length > 0
         ? resolvedPartStats.compiledMods
-        : (chosenLevelEntry?.compiledMods ?? activeDef.compiledMods);
+        : (chosenLevelEntry?.compiledMods ?? activeDef.compiledMods))?.map((mod) => ({ ...mod }));
     const chosenEffectiveStats = chosenLevelEntry?.stats ?? activeDef.stats;
     activeQuality = applyGemQualityStats(
       activeDef,
@@ -8020,7 +8028,7 @@ function computeGroupOffence(
       const desiredBerserkEff = rawBerserkRageEff + Math.floor(bQual * 0.5);
       const alreadyAppliedBerserkEff = skillDb
         .calcStat('RageEffect')
-        .sources.filter((s) => s.type === 'INC' && typeof s.value === 'number' && /berserk/i.test(s.source))
+        .sources.filter((s) => s.type === 'INC' && typeof s.value === 'number' && /\bberserk\b/i.test(s.source))
         .reduce((acc, s) => acc + (s.value as number), 0);
       const missingBerserkEff = desiredBerserkEff - alreadyAppliedBerserkEff;
       if (missingBerserkEff > 0) {
@@ -8802,9 +8810,8 @@ function computeGroupOffence(
         skillDb.more('Speed', flags, kwFlags);
       const repeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
       traumaStacks = Math.max(1, Math.floor((estAps / repeats) * effTraumaDur));
-      if (activeNameLower === 'boneshatter of complex trauma') {
-        traumaStacks = Math.min(9, traumaStacks);
-      }
+      // The skill's Multiplier tag enforces TraumaStacksMax. The hit that
+      // reaches the cap still receives its damage bonus before stacks clear.
     }
     skillDb.setMultiplier('TraumaStacks', traumaStacks);
     skillDb.setMultiplier('SustainableTraumaStacks', traumaStacks);
@@ -8862,6 +8869,10 @@ function computeGroupOffence(
       skillDb.getEvalContext().conditions.Lifetap ||
       skillDb.flag('Condition:Lifetap'),
     ));
+  }
+  if (build.game === 'poe1' && skillDb.flag('CostLifeInsteadOfMana', flags, kwFlags)) {
+    skillDb.addMod({ name: 'HybridManaAndLifeCost_Life', type: 'BASE', value: 100,
+      flags: 0, keywordFlags: 0, source: 'Life Cost Conversion' });
   }
   if (compatibleSupportNames.has('inspiration') || compatibleSupportNames.has('awakened inspiration')) {
     const maxInsp = Math.max(5, 5 + skillDb.sum('BASE', 'InspirationMaxCharges', flags, kwFlags));
@@ -9085,6 +9096,26 @@ function computeGroupOffence(
           const cryItem = grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
           const cryItemLines = cryItem ? [...cryItem.implicits, ...cryItem.explicits] : [];
           const crySocketRules = parseSocketedGemBonuses(cryItemLines);
+          const crySocketColours: string[] = cryItem?.sockets?.toUpperCase().match(/[RGBWA]/g) ?? [];
+          if (cryItem && crySocketColours.length === 0) {
+            const armour = cryItem.armourStats;
+            let defaultColour: string | undefined;
+            if (armour) {
+              const values = { R: armour.armour ?? 0, G: armour.evasion ?? 0, B: armour.energyShield ?? 0 };
+              const dominant = Object.entries(values).sort((a, b) => b[1] - a[1])[0]!;
+              if (dominant[1] > 0) defaultColour = dominant[0];
+            } else if (cryItem.weaponStats) {
+              const type = cryItem.weaponStats.weaponType;
+              defaultColour = /Wand|Staff/.test(type) ? 'B' : /Bow|Claw|Dagger/.test(type) ? 'G' : 'R';
+            }
+            if (defaultColour) crySocketColours.push(...Array<string>(6).fill(defaultColour));
+          }
+          const cryMatchingQuality = (def: GemDefinition, instance: GemInstance) => {
+            if (instance.fromItem) return 0;
+            const index = grp.gems.filter((g) => !g.fromItem).indexOf(instance);
+            const colour = def.color === 'red' ? 'R' : def.color === 'green' ? 'G' : def.color === 'blue' ? 'B' : undefined;
+            return colour && crySocketColours[index] === colour ? 10 : 0;
+          };
           // Socketed modifiers are deliberately excluded from the global bus.
           // Reintroduce them only for this item's warcries (e.g. extra stored uses).
           cryDb.addMods(parseModLines(cryItemLines, `Warcry Item: ${cryItem?.name ?? ''}`, { game: 'poe1' })
@@ -9104,7 +9135,7 @@ function computeGroupOffence(
               cryDb.addMod({ ...mod, value: Math.trunc(mod.value * quality + 1e-9), flags: mod.flags ?? 0, keywordFlags: mod.keywordFlags ?? 0, source: `Warcry Quality: ${def.name.en}` });
             }
           };
-          addCryMods(gd, cryLevel, gm.quality + cryBonus.qualityBonus);
+          addCryMods(gd, cryLevel, gm.quality + cryBonus.qualityBonus + cryMatchingQuality(gd, gm));
           let autoexerted = false;
           for (const support of grp.gems) {
             if (!support.enabled) continue;
@@ -9115,7 +9146,7 @@ function computeGroupOffence(
               ? getGemById('poe1', 'poe1_supportautoexertion') : gemDef;
             if (!def || def.category !== 'support') continue;
             const bonus = resolveGemBonuses(def, baseBuses.playerDb, crySocketRules);
-            addCryMods(def, Math.min(40, Math.max(1, support.level + bonus.levelBonus)), support.quality + bonus.qualityBonus);
+            addCryMods(def, Math.min(40, Math.max(1, support.level + bonus.levelBonus)), support.quality + bonus.qualityBonus + cryMatchingQuality(def, support));
             if (def.name.en.toLowerCase() === 'autoexertion') autoexerted = true;
           }
           const exertMod = cryMods.find((m) => m.name.endsWith('ExertedAttacks') && typeof m.value === 'number');
