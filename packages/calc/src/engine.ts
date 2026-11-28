@@ -1742,8 +1742,15 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     if (resolved.armourStats?.blockChance) {
       db.addMod({ name: 'BlockChance', type: 'BASE', value: resolved.armourStats.blockChance, flags: 0, keywordFlags: 0, source: src });
     }
-    const parsedImpMods = parseModLines(effectiveImplicits, `${src} [Implicit]`, thisItemModOpts);
-    const parsedExpMods = parseModLines(effectiveExplicits, src, thisItemModOpts);
+    // Imported virtual/unknown weapons may have cached local damage text without
+    // weaponStats. Bare local damage must not become global added spell damage.
+    const unresolvedWeapon = /^Weapon [12](?: Swap)?$/.test(slot) &&
+      !resolved.weaponStats && !resolved.armourStats && !/shield|buckler|quiver|focus/i.test(item.baseName);
+    const keepGlobalWeaponMod = (mod: Mod): boolean => !(unresolvedWeapon &&
+      mod.type === 'BASE' && mod.flags === 0 && mod.keywordFlags === 0 &&
+      /^(Physical|Lightning|Cold|Fire|Chaos)(Min|Max)$/.test(mod.name));
+    const parsedImpMods = parseModLines(effectiveImplicits, `${src} [Implicit]`, thisItemModOpts).filter(keepGlobalWeaponMod);
+    const parsedExpMods = parseModLines(effectiveExplicits, src, thisItemModOpts).filter(keepGlobalWeaponMod);
     const isPoe2QuiverOffensiveStat = (name: string): boolean =>
       /^(?:CritChance|CritDamageBonusInc|CritDamageBonusFlat|CritMultiplier|Speed|Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|BowDamage|AttackDamage|ProjectileDamage|ProjectileSpeed|Accuracy|PierceChance|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max))$/.test(
         name,
@@ -3938,7 +3945,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       db.setCondition(`AffectedBy${hKey}`, true);
     }
   }
-  const activeAuraCount = auraEval.auras.filter((a) => a.isAura && a.appliesToPlayer).length;
+  const activeAuraCount = auraEval.auraCountAffectingPlayer;
   const hasLifeResActive = auraEval.lifeReservations.some(
     (r) => !r.zeroedByBlessing && (r.basePct > 0 || r.baseFlat > 0),
   );
@@ -8159,28 +8166,6 @@ function computeGroupOffence(
       source: `${activeDef.name.en} (Cast on Frostbolt)`,
     });
   }
-  // PoE 1 Pact of Beidat (`BeidatAdditionalBeamChains` & uptime-scaled MORE Spell Damage for Arc / beam skills)
-  if (build.game === 'poe1' && !isAttack) {
-    const beidatGem = build.skills
-      .filter((g) => g.enabled)
-      .flatMap((g) => g.gems)
-      .find((gm) => gm.enabled && getGemById('poe1', gm.gemId)?.id === 'poe1_pactofbeidat');
-    if (beidatGem) {
-      const bDef = getGemById('poe1', beidatGem.gemId)!;
-      const bCmods = resolveGemLevelEntry(bDef, Math.min(40, Math.max(1, beidatGem.level)))?.compiledMods ?? bDef.compiledMods ?? [];
-      const extraChains = (bCmods.find((m) => m.name === 'BeidatAdditionalBeamChains' && typeof m.value === 'number')?.value as number | undefined) ?? 4;
-      if (activeNameLower === 'arc' || activeNameLower === 'arc of oscillating') {
-        skillDb.addMod({
-          name: 'ChainCountMax',
-          type: 'BASE',
-          value: extraChains,
-          flags: 0,
-          keywordFlags: 0,
-          source: 'Pact of Beidat',
-        });
-      }
-    }
-  }
   // PoE 1 Delirium % enemy damage reduction (`deliriousPercentage="100Percent"` -> -80% MORE DamageTaken)
   if (build.game === 'poe1' && build.config.rawInputs?.deliriousPercentage) {
     const rawDelirium = String(build.config.rawInputs.deliriousPercentage);
@@ -8472,7 +8457,8 @@ function computeGroupOffence(
       const pactMode = String(build.config.rawInputs?.pactMode ?? 'AVERAGE').toUpperCase();
       const effectMult = pactMode === 'MAX' ? 1 : uptime;
       if (pactDef.id === 'poe1_pactofbeidat' && activeNameLower.startsWith('arc')) {
-        pactBeidatExtraChains = 4 * effectMult;
+        const sharedEffect = skillDb.calcStat('BeidatPactEffect');
+        pactBeidatExtraChains = 4 * (sharedEffect.sources.length ? sharedEffect.base : effectMult);
       }
       if (pactDef.id === 'poe1_pactofghorr') {
         const fleshrendStacks = Number(build.config.rawInputs?.fleshrendStacks ?? 0);
@@ -9291,16 +9277,17 @@ function computeGroupOffence(
     }
   }
 
-  // Crown of Eyes / Kinetic Blast (200%) / Kinetic Fusillade (150%) / Battlemage's Cry / Wandslinger (CalcOffence.lua:655-669)
+  // Spell-to-attack increases use the strongest MAX modifier, not a sum.
   const hasCrownOfEyes = Boolean(postUniqueRes && postUniqueRes.crownOfEyesAttackInc !== 0);
   const hasSpellDmgToAtk =
     isAttack &&
     (skillDb.flag('SpellDamageAppliesToAttacks', flags, kwFlags) || hasCrownOfEyes);
   if (hasSpellDmgToAtk) {
-    const dbImproved = skillDb.sum('BASE', 'ImprovedSpellDamageAppliesToAttacks', flags, kwFlags);
+    const dbImproved = skillDb.max('ImprovedSpellDamageAppliesToAttacks', flags, kwFlags) ??
+      skillDb.sum('BASE', 'ImprovedSpellDamageAppliesToAttacks', flags, kwFlags);
     const skillIntrinsicPct =
       build.game === 'poe1' && activeNameLower === 'kinetic blast'
-        ? 200
+        ? 150
         : build.game === 'poe1' && activeNameLower === 'heavy strike of trarthus'
           ? 150 + Math.max(0, activeQuality)
           : build.game === 'poe1' &&
@@ -9973,7 +9960,21 @@ function computeGroupOffence(
     }
   }
 
-  // PoE 1 Spellblade Support (adds 116..135% of 1H melee weapon / Energy Blade damage to supported Spells)
+  // Battlemage uses the resolved weapon, including an active Energy Blade transform.
+  if (build.game === 'poe1' && !isAttack && mainWeaponStats && skillDb.flag('Battlemage')) {
+    const ratio = (skillDb.max('MainHandWeaponDamageAppliesToSpells', flags, kwFlags) ?? 100) / 100;
+    baseMin.Physical += Math.floor(mainWeaponStats.physicalMin * ratio) * effectiveness;
+    baseMax.Physical += Math.floor(mainWeaponStats.physicalMax * ratio) * effectiveness;
+    for (const dt of ['Lightning', 'Cold', 'Fire', 'Chaos'] as const) {
+      const range = mainWeaponStats.elementalDamage?.[dt];
+      if (range) {
+        baseMin[dt] += Math.floor(range[0] * ratio) * effectiveness;
+        baseMax[dt] += Math.floor(range[1] * ratio) * effectiveness;
+      }
+    }
+  }
+
+  // PoE 1 Spellblade Support (adds 1H melee weapon / Energy Blade damage to Spells)
   if (
     build.game === 'poe1' &&
     !isAttack &&
@@ -12372,17 +12373,39 @@ function computeGroupOffence(
     }
     if (partIdxForDps === 3 || partIdxForDps === 5 || partIdxForDps === 6) {
       // Official PoB1 `act_str.lua:8024-8081` Molten Strike / Zenith ball overlap & 5th-strike weighted average
-      const aoeInc =
-        skillDb.sum('INC', 'AreaOfEffect', flags, kwFlags) +
-        (Boolean(activeSkillData?.projectileSpeedAppliesToMSAreaOfEffect)
-          ? skillDb.sum('INC', 'ProjectileSpeed', flags, kwFlags)
-          : 0);
-      const aoeMore = skillDb.more('AreaOfEffect', flags, kwFlags);
-      const radiusScale = Math.sqrt(Math.max(0.1, 1 + aoeInc / 100) * aoeMore);
-      const enemyRadius = skillDb.override('EnemyRadius', flags, kwFlags) ?? (skillDb.sum('BASE', 'EnemyRadius', flags, kwFlags) || 2);
-      const ballRadius = Math.floor(9 * radiusScale);
-      const innerRadius = 2;
-      const outerRadius = Math.max(innerRadius + 1, Math.floor(25 * radiusScale));
+      const areaMod = (scope: string): number => {
+        const names = ['AreaOfEffect', scope];
+        const inc = Math.round(100 + skillDb.sum('INC', names, flags, kwFlags));
+        const more = Math.round(100 * skillDb.more(names, flags, kwFlags));
+        return Math.max(0, Math.trunc(inc * more / 100)) / 100;
+      };
+      const radiusMod = Math.max(0, 1 + skillDb.sum('INC', 'AreaOfEffectRadius', flags, kwFlags) / 100) *
+        skillDb.more('AreaOfEffectRadius', flags, kwFlags);
+      const radius = (base: number, area: number): number =>
+        Math.floor(base * Math.floor(Math.floor(100 * Math.sqrt(area)) * radiusMod) / 100);
+      // ConfigOptions defaults to the Medium preset (3); explicit radius overrides it.
+      const radiusInput = build.config.rawInputs?.enemyRadius;
+      const numericRadius = Number(radiusInput);
+      const presetRadii: Record<string, number> = { Small: 2, Medium: 3, Large: 5, Huge: 11 };
+      const presetRadius = presetRadii[String(build.config.rawInputs?.enemySizePreset ?? 'Medium')] ?? 3;
+      const enemyRadius = skillDb.override('EnemyRadius', flags, kwFlags) ??
+        (radiusInput !== undefined && Number.isFinite(numericRadius) ? Math.max(1, numericRadius) :
+          skillDb.sum('BASE', 'EnemyRadius', flags, kwFlags) || presetRadius);
+      const extraRadius = Number(activeSkillData?.radiusExtra ?? 0);
+      const baseInner = Number(activeSkillData?.radiusSecondary ?? 2);
+      const baseOuter = Number(activeSkillData?.radiusTertiary ?? 25) + extraRadius;
+      const ballRadius = radius(Number(activeSkillData?.radius ?? 9) + extraRadius +
+        skillDb.sum('BASE', 'AreaOfEffect', flags, kwFlags), areaMod('AreaOfEffectPrimary'));
+      const innerRadius = radius(baseInner + extraRadius, areaMod('AreaOfEffectSecondary'));
+      // Projectile speed changes travel distance after AoE scaling around the deadzone.
+      // It does not enlarge the ball explosion or the minimum travel radius.
+      const tertiaryArea = areaMod('AreaOfEffectTertiary');
+      const speedMod = activeSkillData?.projectileSpeedAppliesToMSAreaOfEffect
+        ? Math.round(100 * Math.max(0, 1 + skillDb.sum('INC', 'ProjectileSpeed', flags, kwFlags) / 100) *
+          skillDb.more('ProjectileSpeed', flags, kwFlags)) / 100 : 1;
+      const maxDistance = Math.sqrt(Math.max(0,
+        baseOuter * baseOuter * tertiaryArea - baseInner * baseInner * (tertiaryArea - 1)));
+      const outerRadius = Math.max(innerRadius + 1, Math.floor((maxDistance - baseInner) * speedMod + baseInner));
       const overlapChance = Math.min(1, Math.max(0, (enemyRadius + ballRadius - innerRadius) / (outerRadius - innerRadius)));
       if (activeNameLower === 'molten strike of the zenith' && partIdxForDps === 6) {
         // PoB1 `act_str.lua:8060-8062`: 5th strike deals (600 + 10*Q)% MORE damage (800% at Q20, 830% at Q23)

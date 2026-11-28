@@ -2119,6 +2119,8 @@ export interface AuraAndWatchersEyeResult {
   activeAurasAffectingMinions: Set<string>;
   activeAurasAll: Set<string>;
   auras: EvaluatedAuraEntry[];
+  /** Unique Aura skills affecting self; excludes reservation-only buffs and duplicate Vaal/base effects. */
+  auraCountAffectingPlayer: number;
   manaReservations: AuraReservationEntry[];
   lifeReservations: AuraReservationEntry[];
   totalManaReservedPct: number;
@@ -4236,11 +4238,11 @@ export function evaluateAurasAndWatchersEye(
         const spiderWebStacks =
           build.game === 'poe1' && lowerAuraName === 'aspect of the spider'
             ? Math.max(
-                1,
+                0,
                 Number(
                   build.config.rawInputs?.aspectOfTheSpiderWebStacks ??
                     enemyDb.getEvalContext().multipliers.SpiderWeb ??
-                    1,
+                    0,
                 ),
               )
             : 1;
@@ -5160,16 +5162,20 @@ export function evaluateAurasAndWatchersEye(
             );
             spellSpdInc += frenzyCount * 4;
           }
-          const hasSpellEcho = Boolean(
-            mainGrp?.gems.some((g) => {
-              if (!g.enabled) return false;
-              const sd = lookupGem('poe1', g.gemId);
-              const sn = sd ? stripSupportSuffix(sd.name.en) : '';
-              return sn === 'spell echo' || sn === 'awakened spell echo';
-            }),
-          );
-          const echoSpeedMult = hasSpellEcho ? 1.54 : 1;
-          const repeats = hasSpellEcho ? 2 : 1;
+          let echoSpeedMult = 1;
+          let repeats = 1;
+          for (const gem of mainGrp?.gems ?? []) {
+            if (!gem.enabled) continue;
+            const def = lookupGem('poe1', gem.gemId);
+            const name = def ? stripSupportSuffix(def.name.en) : '';
+            if (!def || !['spell echo', 'awakened spell echo', 'greater spell echo'].includes(name)) continue;
+            const level = gem.level + resolveGemBonuses(def, playerDb, []).levelBonus;
+            const mods = resolveAuraLevelCompiledMods(def, level) ?? [];
+            const speed = mods.filter((m) => m.name === 'Speed' && m.type === 'MORE' && typeof m.value === 'number');
+            echoSpeedMult *= speed.length ? speed.reduce((mult, m) => mult * (1 + Number(m.value) / 100), 1) : 1.54;
+            const count = mods.find((m) => m.name === 'RepeatCount' && m.type === 'BASE');
+            repeats += typeof count?.value === 'number' ? count.value : name === 'greater spell echo' ? 2 : 1;
+          }
           const estMainSpeed =
             (1 / baseCastTime) *
             Math.max(0.1, 1 + spellSpdInc / 100) *
@@ -5177,7 +5183,7 @@ export function evaluateAurasAndWatchersEye(
             actionSpeedMult *
             echoSpeedMult;
           const empoweredUseRate = estMainSpeed / repeats;
-          const pactMaxHit = Boolean(build.config.rawInputs?.conditionPactMaxHit);
+          const pactMaxHit = Boolean(build.config.rawInputs?.conditionPactMaxHit) || build.config.rawInputs?.pactMode === 'MAX';
 
           const appliedPactKeys = new Set<string>();
           for (const pact of activePacts) {
@@ -5211,6 +5217,9 @@ export function evaluateAurasAndWatchersEye(
                 ? 1
                 : Math.min(1, count / empoweredUseRate / (cooldown + pactCastTime));
             const effectMult = pactMaxHit ? 1 : uptime;
+            if (pact.key === 'Beidat') {
+              playerDb.addMod(mkMod('BeidatPactEffect', 'BASE', effectMult, 'Pact of Beidat uptime'));
+            }
             const rawMore =
               pact.key === 'Beidat'
                 ? 15 + pact.effLevel
@@ -5236,6 +5245,13 @@ export function evaluateAurasAndWatchersEye(
     }
   }
 
+  const countedAuraNames = new Set(auras.filter((aura) => {
+    if (!aura.isAura || !aura.appliesToPlayer) return false;
+    const def = lookupGem(build.game, aura.gemId);
+    return build.game !== 'poe1' || !def?.skillTypes?.length ||
+      def.skillTypes.some((type) => type.toLowerCase() === 'aura');
+  }).map((aura) => (aura.canonicalAuraName ?? aura.gemName).replace(/^Vaal\s+/i, '').toLowerCase()));
+
   return {
     playerDb,
     minionDb,
@@ -5245,6 +5261,7 @@ export function evaluateAurasAndWatchersEye(
     activeAurasAffectingMinions,
     activeAurasAll,
     auras,
+    auraCountAffectingPlayer: countedAuraNames.size,
     manaReservations,
     lifeReservations,
     totalManaReservedPct: Math.round(totalManaReservedPct * 100) / 100,
