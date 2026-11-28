@@ -4983,6 +4983,99 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     }
   }
 
+  // PoE 1 Weapon-Socket-Scoped Masteries (`Two Hand Mastery` & `Staff Mastery`):
+  // `parseModLines` binds `per Red/Green/Blue Socket on Main Hand Weapon / equipped Staff` to global
+  // `RedSocket`/`GreenSocket`/`BlueSocket` multipliers; compensate non-Main-Hand sockets before pool eval.
+  if (build.game === 'poe1' && build.tree.masteryEffects) {
+    const mults = db.getEvalContext().multipliers;
+    const totalR = mults.RedSocket ?? 0;
+    const totalG = mults.GreenSocket ?? 0;
+    const totalB = mults.BlueSocket ?? 0;
+    const w1Slot =
+      build.activeWeaponSet === 2 && build.equipped['Weapon 1 Swap'] ? 'Weapon 1 Swap' : 'Weapon 1';
+    const w1Item = build.equipped[w1Slot] ? build.items[build.equipped[w1Slot]!] : undefined;
+    const w1R = mults[`RedSocketIn${w1Slot}`] ?? mults['RedSocketInWeapon 1'] ?? 0;
+    const w1G = mults[`GreenSocketIn${w1Slot}`] ?? mults['GreenSocketInWeapon 1'] ?? 0;
+    const w1B = mults[`BlueSocketIn${w1Slot}`] ?? mults['BlueSocketInWeapon 1'] ?? 0;
+    const w1IsStaff = Boolean(
+      w1Item &&
+        (w1Item.weaponStats?.weaponType === 'Staff' ||
+          /\b(?:staff|warstaff|quarterstaff)\b/i.test(w1Item.baseName)),
+    );
+    for (const [masteryNodeIdStr, rawMastery] of Object.entries(build.tree.masteryEffects)) {
+      const mNodeId = Number(masteryNodeIdStr);
+      if (
+        !activeTreeNodes.has(mNodeId) ||
+        tree.nodes[mNodeId]?.kind !== 'mastery' ||
+        typeof rawMastery !== 'string'
+      ) {
+        continue;
+      }
+      for (const rawLine of rawMastery.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        let m = line.match(/^(\d+)% increased Armour per Red Socket on Main Hand Weapon$/i);
+        if (m) {
+          const excess = Math.max(0, totalR - w1R);
+          if (excess > 0) {
+            db.addMod({
+              name: 'Armour',
+              type: 'INC',
+              value: -Number(m[1]) * excess,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Mastery: Two Hand Mastery (Main Hand socket scope)',
+            });
+          }
+          continue;
+        }
+        m = line.match(/^(\d+)% increased Evasion Rating per Green Socket on Main Hand Weapon$/i);
+        if (m) {
+          const excess = Math.max(0, totalG - w1G);
+          if (excess > 0) {
+            db.addMod({
+              name: 'Evasion',
+              type: 'INC',
+              value: -Number(m[1]) * excess,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Mastery: Two Hand Mastery (Main Hand socket scope)',
+            });
+          }
+          continue;
+        }
+        m = line.match(/^(\d+)% increased maximum Life per Red Socket on equipped Staff$/i);
+        if (m) {
+          const excess = Math.max(0, totalR - (w1IsStaff ? w1R : 0));
+          if (excess > 0) {
+            db.addMod({
+              name: 'Life',
+              type: 'INC',
+              value: -Number(m[1]) * excess,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Mastery: Staff Mastery (Staff socket scope)',
+            });
+          }
+          continue;
+        }
+        m = line.match(/^(\d+)% increased maximum Mana per Blue Socket on equipped Staff$/i);
+        if (m) {
+          const excess = Math.max(0, totalB - (w1IsStaff ? w1B : 0));
+          if (excess > 0) {
+            db.addMod({
+              name: 'Mana',
+              type: 'INC',
+              value: -Number(m[1]) * excess,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Mastery: Staff Mastery (Staff socket scope)',
+            });
+          }
+        }
+      }
+    }
+  }
+
   // Evaluate Life & Mana FIRST and expose them in ModEvalContext BEFORE ES / Spirit / Armour / Evasion
   // so PerStat:Life (PoE 2 Prism Guardian Spirit) and PerStat:Mana evaluate against real pool totals!
   const lifeEval = db.calcStat('Life');

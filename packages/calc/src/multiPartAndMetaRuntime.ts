@@ -1152,16 +1152,10 @@ export function evaluatePersistentBuffAndStanceSkills(
               source: 'Vaal Haste',
             });
           } else if (lower === 'vaal grace') {
+            // PoB 1 Data/Skills/act_dex.lua:9012-9031 (`VaalGrace`): grants +15% additive chance to Evade Attacks
+            // (`EvadeChance` BASE 15, NOT 15% MORE Evasion Rating!).
             addPlayerMod({
-              name: 'Evasion',
-              type: 'MORE',
-              value: 15,
-              flags: 0,
-              keywordFlags: 0,
-              source: 'Vaal Grace',
-            });
-            addPlayerMod({
-              name: 'SpellSuppressionChance',
+              name: 'EvadeChance',
               type: 'BASE',
               value: 15,
               flags: 0,

@@ -622,3 +622,148 @@ describe('localItem — resolveItemEffectiveStats', () => {
     expect(aRes.globalImplicits).toEqual(['+10 to maximum Life']);
   });
 });
+
+describe('Wave 7G Defence Pipeline (Vaal Grace EvadeChance + Weapon-Socket Mastery Scope)', () => {
+  it('grants additive EvadeChance (not MORE Evasion Rating) for PoE 1 Vaal Grace', async () => {
+    const { evaluatePersistentBuffAndStanceSkills } = await import('./multiPartAndMetaRuntime.js');
+    const { ModDB } = await import('./modDb.js');
+    const playerDb = new ModDB();
+    const enemyDb = new ModDB();
+    evaluatePersistentBuffAndStanceSkills(
+      [
+        {
+          id: 'g1',
+          label: 'Vaal Grace',
+          enabled: true,
+          gems: [
+            {
+              instanceId: 'vg',
+              gemId: 'poe1_vaalgrace',
+              level: 15,
+              quality: 0,
+              enabled: true,
+              enableGlobal1: false,
+              enableGlobal2: true,
+            },
+          ],
+        },
+      ],
+      1,
+      'poe1',
+      playerDb,
+      enemyDb,
+      () => ({
+        id: 'poe1_vaalgrace',
+        game: 'poe1',
+        name: { en: 'Vaal Grace', zh: '瓦尔·优雅' },
+        category: 'active',
+        color: 'green',
+        tags: ['Spell', 'Aura', 'Vaal'],
+        modFlags: 0,
+        keywordFlags: 0,
+        stats: [],
+        levels: {},
+      }),
+    );
+    expect(playerDb.more('Evasion')).toBe(1);
+    expect(playerDb.sum('BASE', 'EvadeChance')).toBe(15);
+  });
+
+  it('scopes Two Hand Mastery and Staff Mastery socket-color bonuses strictly to Main Hand Weapon / equipped Staff', async () => {
+    const { calculateBuild } = await import('./engine.js');
+    const { registerTreeData } = await import('@webpob/data');
+    const testTreeVersion = '3_99_w7g_test';
+    registerTreeData({
+      game: 'poe1',
+      version: testTreeVersion,
+      bounds: { minX: -100, maxX: 100, minY: -100, maxY: 100 },
+      classStartNodeIds: { Templar: 1 },
+      groups: {},
+      nodes: {
+        1: { id: 1, name: { en: 'Templar', zh: '圣堂武僧' }, kind: 'start', x: 0, y: 0, stats: [], adjacent: [9999], classStartId: 'Templar' },
+        9999: { id: 9999, name: { en: 'Test Mastery', zh: '测试专精' }, kind: 'mastery', x: 50, y: 0, stats: [], adjacent: [1] },
+      },
+    });
+    const baseBuild = {
+      id: 'b-socket-mastery',
+      name: 'SocketMastery',
+      game: 'poe1' as const,
+      level: 90,
+      classId: 'Templar',
+      ascendancyId: 'Inquisitor',
+      activeWeaponSet: 1 as const,
+      tree: {
+        title: 'Default',
+        treeVersion: testTreeVersion,
+        allocatedNodeIds: [1, 9999],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+        masteryEffects: {
+          9999: [
+            '10% increased Armour per Red Socket on Main Hand Weapon',
+            '10% increased Evasion Rating per Green Socket on Main Hand Weapon',
+            '3% increased maximum Life per Red Socket on equipped Staff',
+            '5% increased maximum Mana per Blue Socket on equipped Staff',
+          ].join('\n'),
+        },
+      },
+      items: {
+        staff: {
+          id: 'staff',
+          name: 'Test Staff',
+          baseName: 'Maelstrom Staff',
+          rarity: 'RARE' as const,
+          slotType: 'Weapon 1' as const,
+          quality: 0,
+          sockets: 'R-R-B',
+          weaponStats: {
+            weaponType: 'Staff' as const,
+            twoHanded: true,
+            physicalMin: 50,
+            physicalMax: 100,
+            critChance: 7,
+            attacksPerSecond: 1.25,
+          },
+          implicits: [],
+          explicits: [],
+          localStatsPrecomputed: false,
+        },
+        body: {
+          id: 'body',
+          name: 'Test Body',
+          baseName: 'Royal Plate',
+          rarity: 'RARE' as const,
+          slotType: 'Body Armour' as const,
+          quality: 0,
+          sockets: 'R-R-R-G-G-B',
+          armourStats: { armour: 1000, evasion: 1000 },
+          implicits: [],
+          explicits: [],
+          localStatsPrecomputed: true,
+        },
+      },
+      equipped: { 'Weapon 1': 'staff', 'Body Armour': 'body' },
+      skills: [],
+      config: { customMods: '' },
+    };
+    const res = calculateBuild(baseBuild as unknown as import('@webpob/core').Build);
+    const evaBd = res.breakdowns.find((b) => b.label === 'Evasion Rating');
+    const lifeBd = res.breakdowns.find((b) => b.label === 'Maximum Life');
+    const manaBd = res.breakdowns.find((b) => b.label === 'Maximum Mana');
+    // Staff has 0 Green sockets (body has 2 Green) -> net Mastery Evasion INC must be 0%
+    const masteryEva = (evaBd?.sources ?? [])
+      .filter((s) => s.type === 'INC' && /^Mastery:/i.test(s.source))
+      .reduce((acc, s) => acc + Number(s.value), 0);
+    expect(masteryEva).toBe(0);
+    // Staff has 2 Red sockets (body has 3 Red) -> net Mastery Life INC must be 6% (not 15%)
+    const masteryLife = (lifeBd?.sources ?? [])
+      .filter((s) => s.type === 'INC' && /^Mastery:/i.test(s.source))
+      .reduce((acc, s) => acc + Number(s.value), 0);
+    expect(masteryLife).toBe(6);
+    // Staff has 1 Blue socket (body has 1 Blue) -> net Mastery Mana INC must be 5% (not 10%)
+    const masteryMana = (manaBd?.sources ?? [])
+      .filter((s) => s.type === 'INC' && /^Mastery:/i.test(s.source))
+      .reduce((acc, s) => acc + Number(s.value), 0);
+    expect(masteryMana).toBe(5);
+  });
+});
