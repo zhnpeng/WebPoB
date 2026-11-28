@@ -954,9 +954,13 @@ describe('ascendancyMods', () => {
           mkNode('Master Toxicist', [], 'Pathfinder', 2),
         ],
       });
-      expect(dbPf.sum('INC', 'FlaskEffect')).toBe(30);
+      expect(dbPf.sum('INC', 'FlaskEffect')).toBe(0);
+      expect(dbPf.sum('INC', 'MagicUtilityFlaskEffect')).toBe(30);
       expect(dbPf.flag('PoisonProliferation')).toBe(true);
-      expect(dbPf.more('Damage', ModFlag.Ailment | ModFlag.Dot, KeywordFlag.Poison)).toBeCloseTo(1.2, 5);
+      expect(dbPf.more('Damage', ModFlag.Ailment | ModFlag.Dot, KeywordFlag.Poison)).toBe(1);
+      expect(dbPf.sum('BASE', 'PoisonDoubleDamageChance')).toBe(0);
+      dbPf.setCondition('UsingFlask', true);
+      expect(dbPf.sum('BASE', 'PoisonDoubleDamageChance')).toBe(20);
     });
 
     it('exports complete metadata registry covering all 62 PoE 1 & PoE 2 ascendancy notables', () => {

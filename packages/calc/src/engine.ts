@@ -2441,6 +2441,60 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     }
   }
   const prideMaxEffect = cfg.rawInputs?.prideEffect === 'MAX';
+  if (build.game === 'poe1') {
+    // PoB1 CalcPerform publishes active minion limits before evaluating
+    // per-minion player modifiers (including the Umbral Army bloodline).
+    const neededLimits = new Set<string>();
+    for (const [, mods] of db.entriesByPrefix('')) {
+      for (const mod of mods) {
+        for (const tag of mod.tags ?? []) {
+          if (tag.type === 'PerStat' && /^Active(?:RagingSpirit|Skeleton|Zombie|Spectre|Phantasm)Limit$/.test(tag.stat)) {
+            neededLimits.add(tag.stat);
+          }
+        }
+      }
+    }
+    const activeLimits = new Map<string, number>();
+    if (neededLimits.size > 0) {
+      for (const group of build.skills) {
+        if (!group.enabled) continue;
+        if (group.slot?.includes('Weapon') && group.slot.includes('Swap') !== (build.activeWeaponSet === 2)) continue;
+        const item = group.slot && build.equipped[group.slot] ? build.items[build.equipped[group.slot]!] : undefined;
+        const socketed = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
+        for (const gem of group.gems) {
+          if (!gem.enabled) continue;
+          const def = getGemById('poe1', gem.gemId);
+          if (!def) continue;
+          const bonus = resolveGemBonuses(def, db, socketed);
+          const level = Math.max(1, Math.min(40, gem.level + bonus.levelBonus));
+          const compiled = resolveGemLevelEntry(def, level)?.compiledMods ?? def.compiledMods ?? [];
+          const limitMods = compiled.filter((m) => neededLimits.has(m.name));
+          if (limitMods.length === 0) continue;
+          const limitDb = db.clone();
+          for (const support of group.gems) {
+            if (!support.enabled) continue;
+            const supportDef = getGemById('poe1', support.gemId);
+            if (!supportDef || supportDef.category !== 'support') continue;
+            const supportBonus = resolveGemBonuses(supportDef, db, socketed);
+            const supportLevel = Math.max(1, Math.min(40, support.level + supportBonus.levelBonus));
+            const supportMods = (resolveGemLevelEntry(supportDef, supportLevel)?.compiledMods ?? supportDef.compiledMods ?? [])
+              .filter((m) => m.name === 'ActiveMinionLimit');
+            injectCompiledGemMods(limitDb, new ModDB(), new ModDB(), supportMods, 'Minion Limit Support', { game: 'poe1' });
+          }
+          const quality = Math.max(0, gem.quality + bonus.qualityBonus);
+          const qualityMods = (def.qualityCompiledMods ?? [])
+            .filter((m) => neededLimits.has(m.name) && typeof m.value === 'number')
+            .map((m) => ({ ...m, value: Number(m.value) * quality }));
+          injectCompiledGemMods(limitDb, new ModDB(), new ModDB(), [...limitMods, ...qualityMods], 'Active Minion Limits', { game: 'poe1' });
+          for (const stat of new Set(limitMods.map((m) => m.name))) {
+            const count = Math.max(0, Math.floor(limitDb.calcStat(stat).total * limitDb.more('ActiveMinionLimit')));
+            activeLimits.set(stat, Math.max(activeLimits.get(stat) ?? 0, count));
+          }
+        }
+      }
+      for (const stat of neededLimits) db.setStat(stat, activeLimits.get(stat) ?? 0);
+    }
+  }
   db.setCondition('PrideMaxEffect', prideMaxEffect);
   auraEnemyDb.setCondition('PrideMaxEffect', prideMaxEffect);
   if (db.sum('BASE', 'FewerEnemiesToBeSurrounded') >= 5) {
@@ -2461,7 +2515,18 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
           }
           db.setCondition(`Enemy${enemyVar}`, rawVal);
           auraEnemyDb.setCondition(enemyVar, rawVal);
-          if (enemyVar === 'Ignited' && rawVal) {
+          if (enemyVar === 'OnProfaneGround' && rawVal && build.game === 'poe1') {
+            auraEnemyDb.addMod({
+              name: 'CurseEffectOnSelf', type: 'INC', value: 10,
+              flags: 0, keywordFlags: 0, source: 'Profane Ground',
+              tags: [{ type: 'Condition', var: 'OnProfaneGround' }],
+            });
+            auraEnemyDb.addMod({
+              name: 'SelfCritChance', type: 'INC', value: 100,
+              flags: 0, keywordFlags: 0, source: 'Profane Ground',
+              tags: [{ type: 'Condition', var: 'OnProfaneGround' }],
+            });
+          } else if (enemyVar === 'Ignited' && rawVal) {
             db.setCondition('EnemyBurning', true);
             auraEnemyDb.setCondition('Burning', true);
           } else if (enemyVar === 'CriticalWeakness' && rawVal && build.game === 'poe2') {
@@ -10691,8 +10756,10 @@ function computeGroupOffence(
       }
     }
   }
-  const critInc = skillDb.sum('INC', 'CritChance', flags, kwFlags);
-  const critMore = skillDb.more('CritChance', flags, kwFlags);
+  const critInc = skillDb.sum('INC', 'CritChance', flags, kwFlags) +
+    (build.game === 'poe1' ? groupEnemyDb.sum('INC', 'SelfCritChance', flags, kwFlags) : 0);
+  const critMore = skillDb.more('CritChance', flags, kwFlags) *
+    (build.game === 'poe1' ? groupEnemyDb.more('SelfCritChance', flags, kwFlags) : 1);
   const hasGarukhansResolve = linkedSupportNames.has("garukhan's resolve");
   const hasBifurcatedCrit = hasGarukhansResolve || skillDb.flag('BifurcateCrit', flags, kwFlags);
   const critChanceCapOverride =

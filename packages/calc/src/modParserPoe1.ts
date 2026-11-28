@@ -1557,6 +1557,20 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   // 4. Bitter Heresy (Profane Ground -> Malediction / Chaotic Might)
   {
+    pattern: /^(\d+)% chance to create Profane Ground on Critical Strike,? if Intelligence is (?:among your highest Attributes|your highest Attribute)$/i,
+    build: (_, src) => [{
+      ...mkMod('Condition:CreateProfaneGround', 'FLAG', true, src),
+      tags: [{ type: 'Condition' as const, var: 'IntHighestAttribute' }],
+    }],
+  },
+  {
+    pattern: /^You have Consecrated Ground around you while stationary if Strength is (?:among your highest Attributes|your highest Attribute)$/i,
+    build: (_, src) => [{
+      ...mkMod('ConsecratedGroundWhileStationary', 'FLAG', true, src),
+      tags: [{ type: 'Condition' as const, var: 'StrHighestAttribute' }],
+    }],
+  },
+  {
     pattern: /^Create Profane Ground instead of Consecrated Ground$/i,
     build: (_, src) => [mkMod('CreateProfaneGround', 'FLAG', true, src)],
   },

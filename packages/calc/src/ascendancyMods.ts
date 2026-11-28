@@ -1167,14 +1167,29 @@ function applyPoe1PreStatAscendancies(
   }
 
   // --- PoE 1 Pathfinder ---
-  if (nodes.has("nature's boon")) {
-    addMod(db, 'FlaskEffect', 'INC', 30, "Ascendancy: Nature's Boon");
+  const naturesBoon = nodes.get("nature's boon");
+  if (naturesBoon) {
+    const src = "Ascendancy: Nature's Boon";
+    const effect = extractNumberFromStats(
+      naturesBoon.stats,
+      /Magic Utility Flasks applied to you have (\d+)% increased Effect/i,
+      naturesBoon.stats?.length ? 0 : 30,
+    );
+    if (effect > 0 && !hasRawSourceMod(db, 'MagicUtilityFlaskEffect', "nature's boon")) {
+      addMod(db, 'MagicUtilityFlaskEffect', 'INC', effect, src);
+    }
   }
 
   if (nodes.has('master toxicist')) {
     const src = 'Ascendancy: Master Toxicist';
     addMod(db, 'PoisonProliferation', 'FLAG', true, src);
-    addMod(db, 'Damage', 'MORE', 20, src, ModFlag.Ailment | ModFlag.Dot, KeywordFlag.Poison);
+    if (!hasRawSourceMod(db, 'PoisonDoubleDamageChance', 'master toxicist')) {
+      db.addMod({
+        name: 'PoisonDoubleDamageChance', type: 'BASE', value: 20,
+        flags: 0, keywordFlags: 0, source: src,
+        tags: [{ type: 'Condition', var: 'UsingFlask' }],
+      });
+    }
   }
 
   // --- PoE 1 Berserker ---
@@ -1611,6 +1626,13 @@ function applyPoe1PostLifeAscendancies(
   str: number,
 ): void {
   const { db } = input;
+
+  // Attribute ties satisfy "among your highest", as in PoB1 CalcPerform.
+  db.setCondition('StrHighestAttribute', input.str >= input.dex && input.str >= input.int);
+  db.setCondition('DexHighestAttribute', input.dex >= input.str && input.dex >= input.int);
+  db.setCondition('IntHighestAttribute', input.int >= input.str && input.int >= input.dex);
+  db.setCondition('DexSingleHighestAttribute', input.dex > input.str && input.dex > input.int);
+  db.setCondition('IntSingleHighestAttribute', input.int > input.str && input.int > input.dex);
 
   // --- Chieftain: Valako, Storm's Embrace ---
   // Modifiers to Maximum Fire Resistance also apply to Maximum Cold and Lightning Resistances.
