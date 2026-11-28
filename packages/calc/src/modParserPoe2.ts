@@ -1620,6 +1620,17 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
+    pattern: /^All Attacks count as Empowered Attacks$/i,
+    build: (_, src) => [
+      mkMod('Condition:Empowered', 'FLAG', true, src, ModFlag.Attack),
+      mkMod('MaxEmpoweredUptimeRatio', 'FLAG', true, src, ModFlag.Attack),
+    ],
+  },
+  {
+    pattern: /^Crushes Enemies on Hit$/i,
+    build: (_, src) => [mkMod('CrushesEnemiesOnHit', 'FLAG', true, src)],
+  },
+  {
     pattern: /^(Empowered Attacks|Ancestrally Boosted Attacks|Attack Skills|Channelling Skills|Triggered Spells|Invocated Spells|Herald Skills|Projectiles) deal (\d+)% increased (?:Spell )?Damage(?: .+)?$/i,
     build: (m, src) => {
       const subject = m[1]!.toLowerCase();
@@ -1627,7 +1638,12 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       // PoB 2 ModParser.lua:2705-2707 — MUST route Empowered & Ancestrally Boosted BEFORE compositionalModParser
       // so they scale exerted/boosted multipliers instead of leaking as unconditional Damage INC!
       if (subject === 'empowered attacks') {
-        return [mkMod('EmpoweredIncrease', 'INC', val, src, ModFlag.Attack)];
+        return [
+          {
+            ...mkMod('EmpoweredIncrease', 'INC', val, src, ModFlag.Attack),
+            tags: [{ type: 'Condition', var: 'Empowered' }],
+          },
+        ];
       }
       if (subject === 'ancestrally boosted attacks') {
         return [mkMod('AncestralBoostIncrease', 'INC', val, src, ModFlag.Attack)];
@@ -1636,7 +1652,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
         return [
           {
             ...mkMod('Damage', 'INC', val, src),
-            tags: [{ type: 'Condition', var: 'Channelling' }],
+            tags: [{ type: 'SkillType', skillType: 'Channel' }],
           },
         ];
       }

@@ -42,6 +42,8 @@ export interface CompactTreeNode {
   cs?: string;
   asc?: string;
   me?: Array<{ id: number; st: string[]; sz?: string[] }>;
+  /** PoE 2 class/ascendancy-switched starting/ascendancy node variants (`tree.lua` `options`). */
+  co?: Record<string, { en: string; st: string[] }>;
 }
 
 export interface CompactTreePayload {
@@ -386,6 +388,13 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
         stats: m.st,
         statsZh: m.sz,
       })),
+      ...(cn.co
+        ? {
+            classOptions: Object.fromEntries(
+              Object.entries(cn.co).map(([cls, opt]) => [cls, { name: opt.en, stats: opt.st }]),
+            ),
+          }
+        : {}),
     };
   }
 

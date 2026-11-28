@@ -502,6 +502,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           type: 'INC',
           value: 16,
           flags: ModFlag.Attack,
+          tags: [{ type: 'Condition', var: 'Empowered' }],
         }),
       ]);
       expect(parseModLine('Ancestrally Boosted Attacks deal 30% increased Damage', 'Tree: Guided Hand')).toEqual([
@@ -692,7 +693,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           name: 'Damage',
           type: 'INC',
           value: 25,
-          tags: [{ type: 'Condition', var: 'Channelling' }],
+          tags: [{ type: 'SkillType', skillType: 'Channel' }],
         }),
       ]);
       expect(parseModLine('3% increased Skill Speed with Channelling Skills', 'Tree: Channelling Speed')).toEqual([

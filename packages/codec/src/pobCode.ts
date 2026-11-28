@@ -1182,12 +1182,18 @@ export function xmlToBuild(xml: string): Build {
     const elemTag = inputMatch[1]!.toLowerCase();
     const attrs = parseAttributes(inputMatch[2]!);
     const key = attrs.name;
-    // Official PoB <Placeholder> only stores UI placeholder hints (except WebPoB's legacy customMods serialization)
+    // Official PoB <Placeholder> only stores UI placeholder hints (except WebPoB's legacy customMods
+    // serialization and PoB 2's enemyDistance fallback used by CalcActiveSkill.lua:688).
     if (elemTag === 'placeholder') {
       if (key === 'customMods' && attrs.string) {
         const decoded = decodeCustomModString(attrs.string).trim();
         if (decoded && !collectedCustomModInputs.includes(decoded)) {
           collectedCustomModInputs.push(decoded);
+        }
+      } else if (key === 'enemyDistance' && attrs.number !== undefined) {
+        const parsedDist = Number(attrs.number);
+        if (Number.isFinite(parsedDist) && parsedDist >= 0) {
+          rawInputs.enemyDistancePlaceholder = parsedDist;
         }
       }
       continue;

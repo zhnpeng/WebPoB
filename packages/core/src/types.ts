@@ -175,6 +175,8 @@ export interface PassiveNode {
   ascendancyId?: string;
   /** Mastery effect choices for PoE 1 mastery nodes. */
   masteryEffects?: MasteryEffect[];
+  /** PoE 2 class/ascendancy-specific node overrides (`isSwitchable` starting/ascendancy nodes). */
+  classOptions?: Record<string, { name: string; stats: string[] }>;
   /** Optional icon tag for canvas badge rendering. */
   iconTag?: string;
 }

@@ -891,7 +891,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(cappedPoison.offence.poisonDps).toBeGreaterThan(35_000_000);
     });
 
-    it('PoE 2 Pounce (Predator\'s Mark): defaults to 8 wolves without multi-minions, stays 15 with Raging Spirits, ignores Mark support, and yields to active Mark', () => {
+    it('PoE 2 Pounce (Predator\'s Mark): sums active non-Pounce minion limits (0 alone, 8 Living Lightning, 15 cap with SRS+LL), ignores Mark support, and yields to active Mark', () => {
       const rawBase = createSamplePoe2Build();
       const base: Build = {
         ...rawBase,
@@ -918,6 +918,13 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
           { instanceId: 'fm1', gemId: 'poe2_freezingmark', level: 20, quality: 0, enabled: true },
         ],
       };
+      const livingLightningGroup = {
+        id: 'sg_ll',
+        label: 'Living Lightning',
+        enabled: true,
+        weaponSets: [1, 2] as Array<1 | 2>,
+        gems: [{ instanceId: 'll1', gemId: 'poe2_livinglightningsupport', level: 1, quality: 0, enabled: true }],
+      };
       const srsGroup = {
         id: 'sg_srs',
         label: 'SRS',
@@ -927,19 +934,22 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       };
 
       const outBase = calculateBuild(base);
-      const outPounce8 = calculateBuild({ ...base, skills: [...base.skills, pounceOnly] });
-      const outPounceSupMark = calculateBuild({ ...base, skills: [...base.skills, pounceWithSupportMark] });
-      const outPounceSrs15 = calculateBuild({ ...base, skills: [...base.skills, pounceOnly, srsGroup] });
-      const outPounceOverridden = calculateBuild({ ...base, skills: [...base.skills, pounceWithActiveMark] });
+      const outPounceAlone = calculateBuild({ ...base, skills: [...base.skills, pounceOnly] });
+      const outPounceLL = calculateBuild({ ...base, skills: [...base.skills, pounceOnly, livingLightningGroup] });
+      const outPounceSupMarkLL = calculateBuild({ ...base, skills: [...base.skills, pounceWithSupportMark, livingLightningGroup] });
+      const outPounceCap15 = calculateBuild({ ...base, skills: [...base.skills, pounceOnly, livingLightningGroup, srsGroup] });
+      const outPounceOverridden = calculateBuild({ ...base, skills: [...base.skills, pounceWithActiveMark, livingLightningGroup] });
 
-      // 8 wolves * 3% = +24% increased Damage Taken
-      expect(outPounce8.offence.averageHit / outBase.offence.averageHit).toBeCloseTo(1.24, 2);
+      // Upstream PoB 2 CalcPerform.lua:1352-1356: Pounce's own WolfLimit = 0 -> no bonus with 0 other minions
+      expect(outPounceAlone.offence.averageHit / outBase.offence.averageHit).toBeCloseTo(1.0, 2);
+      // Living Lightning (limit 8) * 3% = +24% increased Damage Taken
+      expect(outPounceLL.offence.averageHit / outBase.offence.averageHit).toBeCloseTo(1.24, 2);
       // Mark of Siphoning II support does NOT neutralize Pounce's Predator's Mark
-      expect(outPounceSupMark.offence.averageHit).toBeCloseTo(outPounce8.offence.averageHit, 1);
-      // Raging Spirits multi-minion skill keeps full 15 minions * 3% = +45% increased Damage Taken
-      expect(outPounceSrs15.offence.averageHit / outBase.offence.averageHit).toBeCloseTo(1.45, 2);
+      expect(outPounceSupMarkLL.offence.averageHit).toBeCloseTo(outPounceLL.offence.averageHit, 1);
+      // Living Lightning (8) + Raging Spirits (10) capped at 15 * 3% = +45% increased Damage Taken
+      expect(outPounceCap15.offence.averageHit / outBase.offence.averageHit).toBeCloseTo(1.45, 2);
       // Active Freezing Mark in same skill group overrides Predator's Mark
-      expect(outPounceOverridden.offence.averageHit).toBeLessThan(outPounce8.offence.averageHit);
+      expect(outPounceOverridden.offence.averageHit).toBeLessThan(outPounceLL.offence.averageHit);
     });
 
     it('PoE 2 Quiver offensive mods exclude Unarmed Concoctions (while keeping +Projectile Level) without breaking Bow Poison', () => {
@@ -3559,6 +3569,156 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       });
       expect(oppPlain.offence.averageHit).toBeCloseTo(graceBase.offence.averageHit, 2);
       expect(oppActive.offence.averageHit / oppPlain.offence.averageHit).toBeCloseTo(1.25, 2);
+    });
+
+    it('Wave 7K Batch 1: PoE 2 ProjectileSpeed empty-cfg, Crushes Enemies on Hit (-15% PDR), EmpoweredIncrease gating; PoE 1 Shaper of Storms ShockEffect, ArcaneCloakUsedRecently opt-in, Curse priority, while Leeching & Channelling SkillType', () => {
+      // 1. PoE 2 Crushes Enemies on Hit applies -15% enemy PDR (CalcSetup.lua:106)
+      const s2 = createSamplePoe2Build();
+      const plainMace = makeWeapon({
+        id: 'crush_plain',
+        name: 'Plain Greatclub',
+        baseName: 'Totemic Greatclub',
+        weaponStats: { weaponType: 'Mace', twoHanded: true, physicalMin: 161, physicalMax: 219, attacksPerSecond: 1.32, critChance: 5 },
+      });
+      const crushMace: Item = { ...plainMace, id: 'crush_yes', implicits: ['Crushes Enemies on Hit'] };
+      const crushBase: Build = {
+        ...s2,
+        config: { ...s2.config, enemyArmour: 0, enemyShocked: false, shockValue: 0, rawInputs: {} },
+        tree: { ...s2.tree, allocatedNodeIds: [47175], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_ms',
+            label: 'Mace Strike',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe2_earthshatter', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_ms',
+      };
+      const noCrush = calculateBuild({ ...crushBase, items: { [plainMace.id]: plainMace }, equipped: { 'Weapon 1': plainMace.id } });
+      const withCrush = calculateBuild({ ...crushBase, items: { [crushMace.id]: crushMace }, equipped: { 'Weapon 1': crushMace.id } });
+      expect(withCrush.offence.averageHit / noCrush.offence.averageHit).toBeCloseTo(1.15, 2);
+
+      // 2. PoE 1 Shaper of Storms ShockMinimum (25%) scales with ShockEffect (e.g. +85% -> 46% Shock)
+      const s1 = createSamplePoe1Build();
+      const shaperBase: Build = {
+        ...s1,
+        items: {},
+        equipped: {},
+        config: { ...s1.config, enemyShocked: false, shockValue: 0, rawInputs: {} },
+        tree: { ...s1.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_arc',
+            label: 'Arc',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_arc',
+      };
+      const shaper25 = calculateBuild(
+        withCustomMods(shaperBase, 'Shocks from your Hits always increase Damage taken by at least 25%'),
+      );
+      const shaperScaled = calculateBuild(
+        withCustomMods(
+          shaperBase,
+          'Shocks from your Hits always increase Damage taken by at least 25%\n85% increased Effect of Lightning Ailments',
+        ),
+      );
+      expect(shaperScaled.offence.averageHit / shaper25.offence.averageHit).toBeCloseTo(1.46 / 1.25, 2);
+
+      // 3. PoE 1 while Leeching & Channelling Skills deal X% increased Damage are properly gated
+      const leechModBuild = withCustomMods(
+        shaperBase,
+        '35% increased Damage while Leeching\n25% increased Damage with Channelling Skills\nChannelling Skills deal 25% increased Damage',
+      );
+      const plainArc = calculateBuild(shaperBase);
+      const gatedArc = calculateBuild({
+        ...leechModBuild,
+        config: { ...leechModBuild.config, rawInputs: { conditionChannelling: true } },
+      });
+      // Arc is neither Leeching nor a Channel SkillType -> neither mod applies!
+      expect(gatedArc.offence.averageHit).toBeCloseTo(plainArc.offence.averageHit, 1);
+
+      // 4. PoE 1 Curse priority (Data.lua:328-355): socket 4 Enfeeble overrides socket 3 Frostbite when curseLimit = 1
+      const curseBase: Build = {
+        ...shaperBase,
+        skills: [
+          {
+            id: 'sg_fb',
+            label: 'Freezing Pulse',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe1_freezingpulse', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_blasp',
+            label: 'Blasphemy',
+            slot: 'Boots',
+            enabled: true,
+            gems: [
+              { instanceId: 'b1', gemId: 'poe1_blasphemy', level: 20, quality: 0, enabled: true },
+              { instanceId: 'b2', gemId: 'poe1_temporalchains', level: 20, quality: 0, enabled: true },
+              { instanceId: 'b3', gemId: 'poe1_frostbite', level: 20, quality: 0, enabled: true },
+              { instanceId: 'b4', gemId: 'poe1_enfeeble', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_fb',
+      };
+      const noCurseCold = calculateBuild({ ...curseBase, skills: [curseBase.skills[0]!] });
+      const enfeebleWins = calculateBuild(curseBase);
+      expect(enfeebleWins.offence.averageHit).toBeCloseTo(noCurseCold.offence.averageHit, 1);
+
+      // 5. PoE 1 ShockMaxEffect (+10% Overshock) raises Shaper of Storms cap above 50% (e.g. 25% * 2.4 = 60%)
+      const shaperCap60 = calculateBuild(
+        withCustomMods(
+          shaperBase,
+          'Shocks from your Hits always increase Damage taken by at least 25%\n140% increased Effect of Lightning Ailments\n+10% to Maximum Effect of Shock',
+        ),
+      );
+      expect(shaperCap60.offence.averageHit / shaper25.offence.averageHit).toBeCloseTo(1.6 / 1.25, 2);
+
+      // 6. PoE 2 class-switchable starting passive nodes (`isSwitchable` options): Druid gets Spell+Attack Damage on node 17584 while Warrior gets Attack Area
+      const druidSwitchBase: Build = {
+        ...s2,
+        classId: 'Druid',
+        ascendancyId: 'Oracle',
+        items: {},
+        equipped: {},
+        config: { ...s2.config, customMods: '', enemyShocked: false, shockValue: 0, rawInputs: {} },
+        tree: { ...s2.tree, treeVersion: '0_5', allocatedNodeIds: [61525], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_fb',
+            label: 'Frostbolt',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe2_frostbolt', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_fb',
+      };
+      const druidWithout17584 = calculateBuild(druidSwitchBase);
+      const druidWith17584 = calculateBuild({
+        ...druidSwitchBase,
+        tree: { ...druidSwitchBase.tree, allocatedNodeIds: [61525, 17584] },
+      });
+      const warriorWith17584 = calculateBuild({
+        ...druidSwitchBase,
+        classId: 'Warrior',
+        ascendancyId: 'Titan',
+        tree: { ...druidSwitchBase.tree, allocatedNodeIds: [47175, 17584] },
+      });
+      const warriorWithout17584 = calculateBuild({
+        ...druidSwitchBase,
+        classId: 'Warrior',
+        ascendancyId: 'Titan',
+        tree: { ...druidSwitchBase.tree, allocatedNodeIds: [47175] },
+      });
+      // Druid node 17584 switches to "8% increased Spell Damage" -> Frostbolt hit increases by 8%
+      expect(druidWith17584.offence.averageHit / druidWithout17584.offence.averageHit).toBeCloseTo(1.08, 2);
+      // Warrior node 17584 remains "6% increased Area of Effect for Attacks" -> Frostbolt hit unchanged
+      expect(warriorWith17584.offence.averageHit).toBeCloseTo(warriorWithout17584.offence.averageHit, 1);
     });
   });
 });

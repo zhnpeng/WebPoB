@@ -1,4 +1,4 @@
-import { KeywordFlag, ModFlag, type Mod, type ModType } from '@webpob/core';
+import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 
 export interface ModRule {
@@ -450,28 +450,79 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^Attack Skills deal (\d+)% increased Damage(?: with Hits and Ailments)? while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
-    build: (m, src) => [mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Attack)],
+    build: (m, src) => {
+      const cond = m[2]!.toLowerCase();
+      const varName = cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff';
+      return [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Attack), tags: [{ type: 'Condition', var: varName }] }];
+    },
   },
   {
     pattern: /^(\d+)% increased Attack Speed while (Dual Wielding|holding a Shield|wielding a Staff|Leeching)$/i,
-    build: (m, src) => [mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack)],
+    build: (m, src) => {
+      const cond = m[2]!.toLowerCase();
+      const varName = cond.includes('dual')
+        ? 'DualWielding'
+        : cond.includes('shield')
+          ? 'UsingShield'
+          : cond.includes('staff')
+            ? 'UsingStaff'
+            : 'Leeching';
+      return [{ ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack), tags: [{ type: 'Condition', var: varName }] }];
+    },
   },
   {
     pattern: /^(\d+)% increased Cast Speed while (Dual Wielding|holding a Shield|wielding a Staff|Leeching)$/i,
-    build: (m, src) => [mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Spell)],
+    build: (m, src) => {
+      const cond = m[2]!.toLowerCase();
+      const varName = cond.includes('dual')
+        ? 'DualWielding'
+        : cond.includes('shield')
+          ? 'UsingShield'
+          : cond.includes('staff')
+            ? 'UsingStaff'
+            : 'Leeching';
+      return [{ ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Spell), tags: [{ type: 'Condition', var: varName }] }];
+    },
   },
   {
-    pattern: /^(\d+)% increased Attack and Cast Speed (?:while (?:Channelling|Dual Wielding|holding a Shield|Leeching)|with (?:Chaos|Fire|Cold|Lightning|Physical|Elemental) Skills)$/i,
-    build: (m, src) => [
-      mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack),
-      mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Spell),
-    ],
+    pattern: /^(\d+)% increased Attack and Cast Speed (?:while (Channelling|Dual Wielding|holding a Shield|Leeching)|with (Chaos|Fire|Cold|Lightning|Physical|Elemental) Skills)$/i,
+    build: (m, src) => {
+      const cond = m[2]?.toLowerCase();
+      const kw = m[3] ? elementKeywordFlag(m[3]) : 0;
+      const tags: ModTag[] | undefined = cond
+        ? [
+            {
+              type: 'Condition',
+              var: cond.includes('dual')
+                ? 'DualWielding'
+                : cond.includes('shield')
+                  ? 'UsingShield'
+                  : cond.includes('channel')
+                    ? 'Channelling'
+                    : 'Leeching',
+            },
+          ]
+        : undefined;
+      return [
+        { ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack, kw), ...(tags ? { tags } : {}) },
+        { ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Spell, kw), ...(tags ? { tags } : {}) },
+      ];
+    },
   },
   {
-    pattern: /^(\d+)% increased (?:Attack |Global )?Physical(?: Attack)? Damage(?: while (?:holding a Shield|Dual Wielding|wielding a Staff))?$/i,
+    pattern: /^(\d+)% increased (?:Attack |Global )?Physical(?: Attack)? Damage(?: while (holding a Shield|Dual Wielding|wielding a Staff))?$/i,
     build: (m, src) => {
       const isAtk = /attack|shield|wielding/i.test(m[0]);
-      return [mkMod('PhysicalDamage', 'INC', Number(m[1]), src, isAtk ? ModFlag.Attack : 0)];
+      const cond = m[2]?.toLowerCase();
+      const tags: ModTag[] | undefined = cond
+        ? [
+            {
+              type: 'Condition',
+              var: cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff',
+            },
+          ]
+        : undefined;
+      return [{ ...mkMod('PhysicalDamage', 'INC', Number(m[1]), src, isAtk ? ModFlag.Attack : 0), ...(tags ? { tags } : {}) }];
     },
   },
   {
@@ -484,11 +535,28 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(\d+)% increased Spell Damage while (Dual Wielding|holding a Shield|wielding a Staff|wielding a Wand)$/i,
-    build: (m, src) => [mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Spell)],
+    build: (m, src) => {
+      const cond = m[2]!.toLowerCase();
+      const varName = cond.includes('dual')
+        ? 'DualWielding'
+        : cond.includes('shield')
+          ? 'UsingShield'
+          : cond.includes('staff')
+            ? 'UsingStaff'
+            : 'UsingWand';
+      return [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Spell), tags: [{ type: 'Condition', var: varName }] }];
+    },
   },
   {
-    pattern: /^(\d+)% increased Damage while (?:wielding a (?:Wand|Staff|Bow|Sword|Axe|Claw|Dagger|Mace)|holding a Shield|Dual Wielding|Leeching)$/i,
-    build: (m, src) => [mkMod('Damage', 'INC', Number(m[1]), src)],
+    pattern: /^(\d+)% increased Damage while (wielding a (?:Wand|Staff|Bow|Sword|Axe|Claw|Dagger|Mace)|holding a Shield|Dual Wielding|Leeching)$/i,
+    build: (m, src) => {
+      const cond = m[2]!.toLowerCase();
+      let varName = 'Leeching';
+      if (cond.includes('dual')) varName = 'DualWielding';
+      else if (cond.includes('shield')) varName = 'UsingShield';
+      else if (cond.startsWith('wielding a ')) varName = `Using${capFirst(cond.slice('wielding a '.length))}`;
+      return [{ ...mkMod('Damage', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: varName }] }];
+    },
   },
   {
     pattern: /^(\d+)% increased Damage if you have Consumed a corpse Recently$/i,
@@ -589,7 +657,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       if (kind === 'trap') return [mkMod('Damage', 'INC', val, src, 0, KeywordFlag.Trap)];
       if (kind === 'mine') return [mkMod('Damage', 'INC', val, src, 0, KeywordFlag.Mine)];
       if (kind === 'channelling') {
-        return [{ ...mkMod('Damage', 'INC', val, src), tags: [{ type: 'Condition', var: 'Channelling' }] }];
+        return [{ ...mkMod('Damage', 'INC', val, src), tags: [{ type: 'SkillType', skillType: 'Channel' }] }];
       }
       return [{ ...mkMod('Damage', 'INC', val, src), tags: [{ type: 'SkillType', skillType: capFirst(kind) }] }];
     },
@@ -603,7 +671,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       if (kind === 'trap') return [mkMod('Damage', 'INC', val, src, 0, KeywordFlag.Trap)];
       if (kind === 'mine') return [mkMod('Damage', 'INC', val, src, 0, KeywordFlag.Mine)];
       if (kind === 'channelling') {
-        return [{ ...mkMod('Damage', 'INC', val, src), tags: [{ type: 'Condition', var: 'Channelling' }] }];
+        return [{ ...mkMod('Damage', 'INC', val, src), tags: [{ type: 'SkillType', skillType: 'Channel' }] }];
       }
       return [{ ...mkMod('Damage', 'INC', val, src), tags: [{ type: 'SkillType', skillType: capFirst(kind) }] }];
     },

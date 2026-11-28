@@ -2748,6 +2748,9 @@ export function evaluateAurasAndWatchersEye(
     groupHasAtziriCommunion: boolean;
     localResEffPct: number;
     enlightenMult: number;
+    slotName?: string;
+    socketIndex: number;
+    isAuraCurse: boolean;
   }
 
   const deduped = new Map<string, CandidateAura>();
@@ -3148,7 +3151,14 @@ export function evaluateAurasAndWatchersEye(
     }
 
     // Evaluate active auras / buffs / curses in this skill group
-    for (const gemInst of group.gems) {
+    const groupHasBlasphemy = group.gems.some((gm) => {
+      if (!gm.enabled) return false;
+      const gd = lookupGem(build.game, gm.gemId);
+      const ln = gd?.name.en.trim().toLowerCase() ?? '';
+      return ln === 'blasphemy' || ln === 'awakened blasphemy' || ln === 'eldritch blasphemy';
+    });
+    for (let gemIdx = 0; gemIdx < group.gems.length; gemIdx++) {
+      const gemInst = group.gems[gemIdx]!;
       if (!gemInst.enabled) continue;
       if (poe2DeadeyeMetaWinnerGemId && gemInst.gemId !== poe2DeadeyeMetaWinnerGemId) {
         const maybeMark = lookupGem('poe2', gemInst.gemId);
@@ -3262,7 +3272,9 @@ export function evaluateAurasAndWatchersEye(
             (build.config.activeGuardSkill !== 'MoltenShell' &&
               build.config.activeGuardSkill !== 'Steelskin' &&
               build.config.rawInputs?.arcaneCloakUsedRecentlyCheck !== false));
-        if (isArcaneCloakBuff) {
+        // Upstream PoB 1 ConfigOptions.lua:263: `arcaneCloakUsedRecentlyCheck` defaults to false;
+        // never auto-enable `ArcaneCloakUsedRecently` unless explicitly checked in Config!
+        if (isArcaneCloakBuff && build.config.rawInputs?.arcaneCloakUsedRecentlyCheck === true) {
           playerDb.setCondition('ArcaneCloakUsedRecently', true);
         }
         const explicitSigilZero =
@@ -3406,6 +3418,9 @@ export function evaluateAurasAndWatchersEye(
           groupHasAtziriCommunion,
           localResEffPct: slotAuraInfo.localReservationEfficiencyPct,
           enlightenMult: groupEnlightenMult,
+          slotName: group.slot,
+          socketIndex: Math.min(gemIdx + 1, 8),
+          isAuraCurse: groupHasBlasphemy || tags.has('aura'),
         };
 
         const prev = deduped.get(def.id);
@@ -3604,9 +3619,45 @@ export function evaluateAurasAndWatchersEye(
   let appliedMarkCount = 0;
   const appliedCurseNamesLower = new Set<string>();
 
-  const hexPriority = (cand: CandidateAura): number => {
-    if (!cand.isCurseOrMark || cand.isMark) return 0;
+  // Upstream PoB 1 Data.lua:328-355 & CalcPerform.lua:601-631 exact curse priority (higher wins).
+  const POB1_CURSE_BASE_PRIORITY: Record<string, number> = {
+    'temporal chains': 1,
+    enfeeble: 2,
+    vulnerability: 3,
+    'elemental weakness': 4,
+    flammability: 5,
+    frostbite: 6,
+    conductivity: 7,
+    despair: 8,
+    punishment: 9,
+    "warlord's mark": 10,
+    "assassin's mark": 11,
+    "sniper's mark": 12,
+    "poacher's mark": 13,
+  };
+  const POB1_CURSE_SLOT_PRIORITY: Record<string, number> = {
+    'Weapon 1': 1000,
+    Amulet: 2000,
+    Helmet: 3000,
+    'Weapon 2': 4000,
+    'Body Armour': 5000,
+    Gloves: 6000,
+    Boots: 7000,
+    'Ring 1': 8000,
+    'Ring 2': 9000,
+    'Ring 3': 10000,
+  };
+  const determineCursePriority = (cand: CandidateAura): number => {
     const nm = cand.def.name.en.trim().toLowerCase();
+    if (build.game === 'poe1') {
+      const basePrio = POB1_CURSE_BASE_PRIORITY[nm] ?? 0;
+      const socketPrio = cand.socketIndex * 100;
+      const cleanSlot = (cand.slotName ?? '').replace(/ \(Swap\)$/i, '');
+      const slotPrio = POB1_CURSE_SLOT_PRIORITY[cleanSlot] ?? 0;
+      const sourcePrio = cand.isAuraCurse ? 20000 : 0;
+      return basePrio + socketPrio + slotPrio + sourcePrio;
+    }
+    if (cand.isMark) return 100;
     if (
       nm === 'elemental weakness' ||
       nm === 'conductivity' ||
@@ -3616,9 +3667,9 @@ export function evaluateAurasAndWatchersEye(
       nm === 'vulnerability' ||
       nm === 'punishment'
     ) {
-      return 1;
+      return 50;
     }
-    return 2;
+    return 10;
   };
   const rawNonCurseCandidates = allCandidates.filter((c) => !c.isCurseOrMark);
   // Deduplicate Sigil of Power candidates (e.g. Chiming Staff item-granted + gem slot in PoE 2):
@@ -3639,7 +3690,7 @@ export function evaluateAurasAndWatchersEye(
   );
   const curseCandidates = allCandidates
     .filter((c) => c.isCurseOrMark)
-    .sort((a, b) => hexPriority(a) - hexPriority(b));
+    .sort((a, b) => determineCursePriority(b) - determineCursePriority(a));
 
   let curseLimit = 1;
 
@@ -3692,20 +3743,67 @@ export function evaluateAurasAndWatchersEye(
       if (build.game === 'poe2' && lowerCurseMark === 'pounce') {
         const capVal = 45 + Math.floor(Math.max(0, effQuality) * 0.75);
         const perVal = 3 + Math.max(0, effQuality) * 0.05;
-        const rawMinions =
-          typeof build.config.rawInputs?.multiplierMinionsInPresence === 'number'
-            ? build.config.rawInputs.multiplierMinionsInPresence
-            : build.skills.some(
-                  (grp) =>
-                    grp.enabled &&
-                    grp.gems.some((gm) => {
-                      if (!gm.enabled) return false;
-                      const gd = lookupGem('poe2', gm.gemId);
-                      return Boolean(gd && (gd.minionBase || gd.tags.some((t) => /minion|companion/i.test(t))));
-                    }),
-                )
-              ? 15
-              : 8;
+        // Upstream PoB 2 CalcPerform.lua:1352-1356 (`Multiplier:MinionPresenceCount`):
+        // Sum active minion limits across enabled non-Pounce minion skills (`WolfLimit` on Pounce itself is 0).
+        let rawMinions: number;
+        if (typeof build.config.rawInputs?.multiplierMinionsInPresence === 'number') {
+          rawMinions = build.config.rawInputs.multiplierMinionsInPresence;
+        } else if (typeof build.config.rawInputs?.multiplierSummonedMinion === 'number') {
+          rawMinions = build.config.rawInputs.multiplierSummonedMinion;
+        } else {
+          const limitByKind = new Map<string, number>();
+          for (const grp of build.skills) {
+            if (!grp.enabled) continue;
+            if (grp.weaponSets && grp.weaponSets.length > 0 && !grp.weaponSets.includes(build.activeWeaponSet)) {
+              continue;
+            }
+            for (const gm of grp.gems) {
+              if (!gm.enabled) continue;
+              const gd = lookupGem('poe2', gm.gemId);
+              if (!gd) continue;
+              const gn = gd.name.en.trim().toLowerCase();
+              if (gn === 'pounce' || gn === 'summon wolf') continue;
+              if (gn.includes('living lightning')) {
+                limitByKind.set('living_lightning', Math.max(limitByKind.get('living_lightning') ?? 0, 8));
+              } else if (gn.includes('cackling companions')) {
+                limitByKind.set('hyena', Math.max(limitByKind.get('hyena') ?? 0, 8));
+              } else if (gn.includes('wolf pack')) {
+                limitByKind.set('wolf_pack', Math.max(limitByKind.get('wolf_pack') ?? 0, 4));
+              } else if (gn.includes('ancestral spirits')) {
+                limitByKind.set('ancestral_spirits', Math.max(limitByKind.get('ancestral_spirits') ?? 0, 2));
+              } else if (gn.includes('raging spirits')) {
+                limitByKind.set('srs', Math.max(limitByKind.get('srs') ?? 0, 10));
+              } else if (gn.includes('unearth')) {
+                limitByKind.set('unearth', Math.max(limitByKind.get('unearth') ?? 0, 12));
+              } else if (gn.includes('raise zombie')) {
+                limitByKind.set('zombie', Math.max(limitByKind.get('zombie') ?? 0, 6));
+              } else if (
+                gn.includes('skeletal') ||
+                gn.includes('skeleton') ||
+                gn.includes('spectre') ||
+                gn.includes('arsonist') ||
+                gn.includes('sniper') ||
+                gn.includes('reaver') ||
+                gn.includes('brute') ||
+                gn.includes('cleric') ||
+                gn.includes('frost mage') ||
+                gn.includes('storm mage')
+              ) {
+                const cnt = typeof gm.count === 'number' && gm.count > 0 ? gm.count : 4;
+                limitByKind.set(gn, Math.max(limitByKind.get(gn) ?? 0, cnt));
+              } else if (
+                gn.includes('companion') ||
+                gn.includes('tame beast') ||
+                gn.includes('rhoa mount') ||
+                gd.tags.some((t) => t.toLowerCase() === 'companion')
+              ) {
+                limitByKind.set('companion', Math.max(limitByKind.get('companion') ?? 0, 1));
+              }
+            }
+          }
+          rawMinions = 0;
+          for (const v of limitByKind.values()) rawMinions += v;
+        }
         const markEffInc =
           baseMarkEffectPct + cand.groupCurseEffectInc + playerDb.sum('INC', 'MarkEffect');
         const rawPredTaken = Math.min(capVal, Math.floor(rawMinions * perVal + 1e-9));

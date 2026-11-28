@@ -768,6 +768,13 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
 
   const attrOverrides = build.tree.attributeOverrides ?? {};
   const nodeOverrides = build.tree.nodeOverrides ?? {};
+  const resolvePoe2ClassOption = (node: { classOptions?: Record<string, { name: string; stats: string[] }> }) => {
+    if (build.game !== 'poe2' || !node.classOptions) return undefined;
+    return (
+      (build.ascendancyId ? node.classOptions[build.ascendancyId] : undefined) ??
+      (build.classId ? node.classOptions[build.classId] : undefined)
+    );
+  };
   for (const nodeId of activeTreeNodes) {
     if (radiusJewelEval.suppressedNodeIds.has(nodeId) || timelessEval.suppressedNodeIds.has(nodeId)) {
       continue;
@@ -775,7 +782,12 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
     const node = tree.nodes[nodeId];
     if (!node) continue;
     const tattooOverride = nodeOverrides[nodeId];
-    const rawNodeStats = tattooOverride ? tattooOverride.stats : node.stats;
+    const poe2ClassOpt = !tattooOverride ? resolvePoe2ClassOption(node) : undefined;
+    const rawNodeStats = tattooOverride
+      ? tattooOverride.stats
+      : poe2ClassOpt
+        ? poe2ClassOpt.stats
+        : node.stats;
     const chosenAttr = attrOverrides[nodeId];
     const rawEffectiveStats = chosenAttr
       ? rawNodeStats.map((line) => {
@@ -3065,8 +3077,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       }
     }
     // PoE 2 Pounce (Predator's Mark):
-    // 1. Neutralize when Pounce shares its skill group with another ACTIVE Mark skill (e.g. Freezing Mark, NOT Mark of Siphoning II support!).
-    // 2. Otherwise default MinionsInPresence to 8 (wolves) when unset and no true multi-minion summon (Raging Spirits/Skeletons/etc.) is active.
+    // Neutralize when Pounce shares its skill group with another ACTIVE Mark skill (e.g. Freezing Mark,
+    // NOT Mark of Siphoning II support!). MinionPresenceCount itself is computed directly in
+    // clusterAndReservation.ts following PoB 2 CalcPerform.lua:1352-1356.
     const pounceGroups = build.skills.filter(
       (grp) =>
         grp.enabled &&
@@ -3083,27 +3096,12 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
           return gn !== 'pounce' && /\bmark\b/i.test(gn);
         }),
       );
-      const hasMultiMinionSkill = build.skills.some(
-        (grp) =>
-          grp.enabled &&
-          (!grp.weaponSets || grp.weaponSets.length === 0 || grp.weaponSets.includes(build.activeWeaponSet)) &&
-          grp.gems.some((gm) => {
-            if (!gm.enabled) return false;
-            const gd = getGemById('poe2', gm.gemId);
-            if (!gd || gd.category !== 'active') return false;
-            const gn = gd.name.en.trim().toLowerCase();
-            if (gn === 'pounce') return false;
-            return /\b(?:raging spirits|skeletal|skeleton|zombie|spectre|unearthed|arsonist|sniper|reaver|brute|cleric|frost mage|storm mage)\b/i.test(
-              gn,
-            );
-          }),
-      );
-      const predSources = auraEnemyDb
-        .calcStat('DamageTaken')
-        .sources.filter((s) => s.type === 'INC' && typeof s.value === 'number' && s.source.startsWith("Predator's Mark (Pounce"));
-      for (const s of predSources) {
-        const applied = s.value as number;
-        if (pounceHasActiveOverrideMark) {
+      if (pounceHasActiveOverrideMark) {
+        const predSources = auraEnemyDb
+          .calcStat('DamageTaken')
+          .sources.filter((s) => s.type === 'INC' && typeof s.value === 'number' && s.source.startsWith("Predator's Mark (Pounce"));
+        for (const s of predSources) {
+          const applied = s.value as number;
           auraEnemyDb.addMod({
             name: 'DamageTaken',
             type: 'INC',
@@ -3112,26 +3110,6 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
             keywordFlags: 0,
             source: 'Pounce Active Mark Override Adjustment',
           });
-        } else if (
-          typeof cfg.rawInputs?.multiplierMinionsInPresence !== 'number' &&
-          !hasMultiMinionSkill &&
-          applied > 0
-        ) {
-          const mQ = s.source.match(/Q(\d+)/);
-          const q = mQ ? Number(mQ[1]) : 0;
-          const baseDesired = Math.floor(8 * (3 + q * 0.05) + 1e-9);
-          const markEffInc = db.sum('INC', ['CurseEffect', 'MarkEffect']);
-          const desired = Math.floor(baseDesired * Math.max(0, 1 + markEffInc / 100) + 1e-9);
-          if (desired < applied) {
-            auraEnemyDb.addMod({
-              name: 'DamageTaken',
-              type: 'INC',
-              value: desired - applied,
-              flags: 0,
-              keywordFlags: 0,
-              source: 'Pounce Default Minion Count Adjustment',
-            });
-          }
         }
       }
     }
@@ -3939,7 +3917,12 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     'UsingSpear',
     (wtMain as string | undefined) === 'Spear' || Boolean(mainHandItemForCond && /spear/i.test(mainHandItemForCond.baseName)),
   );
-  const rawCfgEnemyDist = Number(cfg.rawInputs?.enemyDistance ?? cfg.rawInputs?.projectileDistance ?? 20);
+  const rawCfgEnemyDist = Number(
+    cfg.rawInputs?.enemyDistance ??
+      cfg.rawInputs?.projectileDistance ??
+      (build.game === 'poe2' ? cfg.rawInputs?.enemyDistancePlaceholder : undefined) ??
+      20,
+  );
   const effEnemyDist = Number.isFinite(rawCfgEnemyDist) && rawCfgEnemyDist >= 0 ? rawCfgEnemyDist : 20;
   db.setStat('EnemyDistance', effEnemyDist);
   db.setMultiplier('enemyDistance', effEnemyDist);
@@ -6159,12 +6142,9 @@ function computeOffence(
   const baseBuses = splitModDBIntoActorBuses(globalDb, { game: build.game });
   if (auraMinionDb) mergeModDbInto(baseBuses.minionDb, auraMinionDb);
   if (auraEnemyDb) mergeModDbInto(baseBuses.enemyDb, auraEnemyDb);
-  const skitterOrBaseShockOverride = Math.max(
-    0,
-    globalDb.sum('BASE', 'ShockOverride'),
-    globalDb.sum('BASE', 'ShockMinimum'),
-  );
-  if (build.config.enemyShocked || skitterOrBaseShockOverride > 0) {
+  const shockOverrideVal = Math.max(0, globalDb.sum('BASE', 'ShockOverride'));
+  const shockMinBase = Math.max(0, globalDb.sum('BASE', 'ShockMinimum'));
+  if (build.config.enemyShocked || shockOverrideVal > 0 || shockMinBase > 0) {
     const defaultShock = build.game === 'poe2' ? 20 : 15;
     const shockEffMult =
       Math.max(
@@ -6190,12 +6170,14 @@ function computeOffence(
           ? build.config.shockValue
           : Math.floor(defaultShock * shockEffMult + 1e-9)
       : 0;
-    const rawShockVal = Math.max(scaledDefaultShock, skitterOrBaseShockOverride);
+    // Upstream PoB 1 CalcOffence.lua (Shaper of Storms): ShockMinimum (25%) scales with ShockEffect!
+    const scaledShockMin = shockMinBase > 0 ? Math.floor(shockMinBase * shockEffMult + 1e-9) : 0;
+    const rawShockVal = Math.max(scaledDefaultShock, shockOverrideVal, scaledShockMin);
     const shockStacks = Math.max(1, Number(build.config.rawInputs?.ShockStacks ?? 1));
     const maxShock =
       build.game === 'poe2' || shockStacks > 1
         ? 100
-        : Math.min(100, 50 + Math.max(0, globalDb.sum('BASE', ['ShockMax', 'MaximumShock'])));
+        : Math.min(100, 50 + Math.max(0, globalDb.sum('BASE', ['ShockMax', 'MaximumShock', 'ShockMaxEffect'])));
     if (rawShockVal > 0) {
       const effShockPct = Math.max(0, Math.min(maxShock, rawShockVal * shockStacks));
       baseBuses.playerDb.setCondition('EnemyShocked', true);
@@ -9049,11 +9031,13 @@ function computeGroupOffence(
   }
 
   // PoE 2 Projectile Acceleration III (`ProjSpeedAppliesToProjectileDamage` / `ProjectileSpeedAppliesToProjectileDamage`)
+  // Upstream PoB 2 CalcOffence.lua:997-1002 tabulates ProjectileSpeed with an EMPTY cfg `{}`
+  // (so ModFlag.Spell-scoped Projectile Speed nodes do NOT convert to Projectile Damage).
   if (
     skillDb.flag('ProjSpeedAppliesToProjectileDamage', flags, kwFlags) ||
     skillDb.flag('ProjectileSpeedAppliesToProjectileDamage', flags, kwFlags)
   ) {
-    const projSpeedInc = skillDb.sum('INC', 'ProjectileSpeed', flags, kwFlags);
+    const projSpeedInc = skillDb.sum('INC', 'ProjectileSpeed', 0, 0);
     if (projSpeedInc !== 0) {
       skillDb.addMod({
         name: 'Damage',
@@ -10304,6 +10288,7 @@ function computeGroupOffence(
       const rawEnemyDist = Number(
         build.config.rawInputs?.enemyDistance ??
           build.config.rawInputs?.projectileDistance ??
+          build.config.rawInputs?.enemyDistancePlaceholder ??
           20,
       );
       const distUnits = Number.isFinite(rawEnemyDist) ? rawEnemyDist : 20;
@@ -10938,9 +10923,17 @@ function computeGroupOffence(
               Math.max(0, 1 + groupEnemyDb.sum('INC', 'Armour') / 100) *
               groupEnemyDb.more('Armour'),
           );
+      const isEnemyCrushed =
+        build.game === 'poe2' &&
+        (skillDb.flag('CrushesEnemiesOnHit', flags, kwFlags) ||
+          Boolean(build.config.rawInputs?.conditionEnemyCrushed) ||
+          Boolean(groupEnemyDb.getEvalContext().conditions.Crushed));
+      // Upstream PoB 2 CalcSetup.lua:106: Crushed enemies have -15% Physical Damage Reduction
+      const crushedPdr = isEnemyCrushed ? -15 : 0;
       const baseEnemyPdr =
         (groupEnemyDb.sum('BASE', 'PhysicalDamageReduction', flags, kwFlags) +
-          skillDb.sum('BASE', 'EnemyPhysicalDamageReduction', flags, kwFlags)) /
+          skillDb.sum('BASE', 'EnemyPhysicalDamageReduction', flags, kwFlags) +
+          crushedPdr) /
         100;
       const pdrFloor = build.game === 'poe2' ? -1.0 : -0.75;
       const pdrCap = 0.75;
