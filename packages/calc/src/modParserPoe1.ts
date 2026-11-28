@@ -117,6 +117,14 @@ function dmgModName(raw?: string): string {
  * combat, defences, block, reservation, flasks, ailments, and endgame tree/cluster/unique mods.
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
+  {
+    pattern: /^Life Leech effects are not removed (?:at Full Life|when Unreserved Life is Filled)$/i,
+    build: (_, src) => [mkMod('CanLeechLifeOnFullLife', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(Attack )?Skills Cost Life instead of (\d+)% of Mana Cost$/i,
+    build: (m, src) => [mkMod('HybridManaAndLifeCost_Life', 'BASE', Number(m[2]), src, m[1] ? ModFlag.Attack : 0)],
+  },
   // =========================================================================
   // 1. Confirmed P0 Bugfixes & Keystones
   // =========================================================================
@@ -422,7 +430,8 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(\d+)% increased (Physical |Elemental |Fire |Cold |Lightning |Chaos )?Damage with (Two Handed Melee Weapons|Two Handed Weapons|One Handed Melee Weapons|One Handed Weapons|Maces or Sceptres|Maces, Sceptres or Staves|Axes?|Swords?|Claws?|Daggers?|Bows?|Wands?|Staves|Staff|Melee Weapons|Weapons)$/i,
-    build: (m, src) => [mkMod(dmgModName(m[2]), 'INC', Number(m[1]), src, weaponFlags(m[3]!))],
+    build: (m, src) => [mkMod(dmgModName(m[2]), 'INC', Number(m[1]), src,
+      weaponFlags(m[3]!) | (/^Bows?$/i.test(m[3]!) ? ModFlag.Hit | (m[2] ? 0 : ModFlag.Ailment) : 0))],
   },
   {
     pattern: /^(Mace or Sceptre|Axe|Sword|Claw|Dagger|Bow|Staff|Wand) Attacks deal (\d+)% increased Damage with Hits and Ailments$/i,
@@ -995,8 +1004,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% increased Damage with (?:Poison|Bleeding|Ailments from Attack Skills)$/i,
-    build: (m, src) => [mkMod('DotDamage', 'INC', Number(m[1]), src)],
+    pattern: /^(\d+)% increased Damage with (Poison|Bleeding|Ailments from Attack Skills)$/i,
+    build: (m, src) => [mkMod('DotDamage', 'INC', Number(m[1]), src, ModFlag.Ailment,
+      m[2]!.toLowerCase() === 'poison' ? KeywordFlag.Poison :
+        m[2]!.toLowerCase() === 'bleeding' ? KeywordFlag.Bleed : KeywordFlag.Attack)],
   },
   {
     pattern: /^(\d+)% increased Damage with Hits and Ailments against Marked Enemy$/i,

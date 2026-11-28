@@ -5977,6 +5977,12 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   db.setCondition('FullLife', derivedFullLife);
   if (build.game === 'poe1') {
     const canLeechEsOnFull = db.flag('CanLeechEnergyShieldOnFullEnergyShield');
+    if ((db.flag('CanLeechLifeOnFullLife') || db.flag('Overleech')) && !db.flag('GhostReaver')) {
+      // PoB1 CalcPerform.lua:922-925: overleech keeps the life-leech
+      // conditions active even when unreserved life is full.
+      db.setCondition('Leeching', true);
+      db.setCondition('LeechingLife', true);
+    }
     if (canLeechEsOnFull) {
       // PoB1 CalcPerform.lua:926-928 (Trickster Soul Drinker / Ghost Reaver): always leeching ES
       db.setCondition('Leeching', true);
@@ -6701,6 +6707,12 @@ function computeGroupOffence(
       const baseCmods = overrideBaseCmods ?? def.compiledMods ?? [];
       const scaledQMods = def.qualityCompiledMods
         .map((qm) => {
+          if (build.game === 'poe1' && sourcePrefix === 'Skill' && overrideBaseCmods) {
+            qm = { ...qm, tags: qm.tags?.map((tag) =>
+              (tag.type === 'Multiplier' && tag.var === 'ShockEffect') ||
+              (tag.type === 'PerStat' && tag.stat === 'ShockEffect' && tag.div === 5)
+                ? { type: 'PerStat' as const, stat: 'EnemyShockEffect', div: 5 } : tag) };
+          }
           if (typeof qm.value === 'number') {
             const v = Math.trunc(qm.value * effectiveQuality + Math.sign(qm.value) * 1e-9);
             if (v === 0) return null;
@@ -7574,7 +7586,19 @@ function computeGroupOffence(
     const activeCmods = (
       hasPartOverride && resolvedPartStats.compiledMods.length > 0
         ? resolvedPartStats.compiledMods
-        : (chosenLevelEntry?.compiledMods ?? activeDef.compiledMods))?.map((mod) => ({ ...mod }));
+        : (chosenLevelEntry?.compiledMods ?? activeDef.compiledMods))?.filter((mod) =>
+          build.game !== 'poe1' || mod.target !== 'player' ||
+          !skillDb.calcStat(mod.name).sources.some((source) =>
+            source.source.toLowerCase().startsWith(`aura/buff: ${chosen.def.name.en.toLowerCase()}`)))
+      .map((mod) => build.game === 'poe1' && chosen.def.id === 'poe1_shieldcharge' &&
+        mod.tags?.some((tag) => tag.type === 'Condition' && tag.var === 'DistanceRamp')
+        ? { ...mod, flags: ModFlag.Hit, tags: mod.tags.map((tag) =>
+            tag.type === 'Condition' && tag.var === 'DistanceRamp'
+              ? { ...tag, var: 'DistanceRamp:0:0,60:1' } : tag) }
+        : { ...mod, tags: mod.tags?.map((tag) => build.game === 'poe1' &&
+            ((tag.type === 'Multiplier' && tag.var === 'ShockEffect') ||
+             (tag.type === 'PerStat' && tag.stat === 'ShockEffect' && tag.div === 5))
+              ? { type: 'PerStat' as const, stat: 'EnemyShockEffect', div: 5 } : tag) });
     const chosenEffectiveStats = chosenLevelEntry?.stats ?? activeDef.stats;
     activeQuality = applyGemQualityStats(
       activeDef,
@@ -8841,7 +8865,7 @@ function computeGroupOffence(
 
   // Boneshatter / Complex Trauma sustainable TraumaStacks (CalcOffence.lua:2890-2928)
   if (build.game === 'poe1' && skillDb.flag('HasTrauma', flags, kwFlags)) {
-    const explicitTrauma = Number(build.config.rawInputs?.multiplierTraumaStacks ?? 0);
+    const explicitTrauma = Number(build.config.rawInputs?.traumaStacks ?? build.config.rawInputs?.multiplierTraumaStacks ?? 0);
     let traumaStacks = explicitTrauma > 0 ? Math.round(explicitTrauma) : 0;
     if (traumaStacks <= 0) {
       const baseTraumaDur = Math.max(1, skillDb.sum('BASE', 'TraumaDuration', flags, kwFlags) || 6);
@@ -8851,13 +8875,33 @@ function computeGroupOffence(
       const effTraumaDur = baseTraumaDur * durMult;
       const wAps = weaponStats?.attacksPerSecond ?? 1.2;
       const atkSpdMult = activeDef.attackSpeedMultiplier ?? 0.85;
-      const estAps =
+      const minActionSpeed = skillDb.max('MinimumActionSpeed', flags, kwFlags) ??
+        (skillDb.flag('OneStepAhead', flags, kwFlags) ? 105 : 0);
+      const actionSpeed = Math.max(minActionSpeed, 100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags), 1) / 100;
+      const speedPerTrauma = skillDb.sum('INC', 'SpeedPerTrauma', flags, kwFlags);
+      const speedInc = skillDb.sum('INC', 'Speed', flags, kwFlags);
+      const rateBeforeInc =
         wAps *
         atkSpdMult *
-        Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
-        skillDb.more('Speed', flags, kwFlags);
+        skillDb.more('Speed', flags, kwFlags) * actionSpeed;
       const repeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
-      traumaStacks = Math.max(1, Math.floor((estAps / repeats) * effTraumaDur));
+      const traumaPerAttack = 1 + Math.min(skillDb.sum('BASE', 'ExtraTrauma', flags, kwFlags), 100) / 100;
+      const accuracy = Math.max(1, skillDb.calcStat('Accuracy', flags, kwFlags).total * skillDb.more('AccuracyVsEnemy', flags, kwFlags));
+      const enemyEvasion = Math.max(1, (build.config.enemyEvasion + groupEnemyDb.sum('BASE', 'Evasion')) *
+        Math.max(0.1, 1 + groupEnemyDb.sum('INC', 'Evasion') / 100) * groupEnemyDb.more('Evasion') *
+        (build.config.enemyBlinded || skillDb.getEvalContext().conditions.EnemyBlinded || groupEnemyDb.getEvalContext().conditions.Blinded
+          ? Math.max(0.1, 1 - 0.2 * Math.max(0, 1 + skillDb.sum('INC', 'BlindEffect') / 100)) : 1));
+      const hitChance = skillDb.flag('HitsCantBeEvaded', flags, kwFlags) || skillDb.flag('CannotBeEvaded', flags, kwFlags) || activeSkillData?.cannotBeEvaded
+        ? 1 : Math.min(100, Math.max(5, Math.round(125 * accuracy / (accuracy + Math.pow(enemyEvasion / 5, 0.9))) *
+          Math.max(0, 1 + skillDb.sum('INC', 'HitChance', flags, kwFlags) / 100) * skillDb.more('HitChance', flags, kwFlags))) / 100;
+      const traumaRate = traumaPerAttack * hitChance * rateBeforeInc / repeats;
+      // Solve the feedback from attack speed per Trauma; upstream retains the
+      // fractional sustainable count and floors only when a modifier asks for it.
+      traumaStacks = traumaRate * Math.max(0.05, 1 + speedInc / 100) /
+        (1 / effTraumaDur - traumaRate * speedPerTrauma / 100);
+      if (traumaStacks < 0 || rateBeforeInc * (1 + (speedInc + speedPerTrauma * traumaStacks) / 100) > repeats / 0.033) {
+        traumaStacks = traumaPerAttack * hitChance * effTraumaDur / 0.033;
+      }
       // The skill's Multiplier tag enforces TraumaStacksMax. The hit that
       // reaches the cap still receives its damage bonus before stacks clear.
     }

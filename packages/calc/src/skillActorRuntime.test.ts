@@ -1431,7 +1431,7 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
     expect(srsRes.perMinion.critChance).toBe(100);
   });
 
-  it('emits PoE 1 Infused Channelling 10% MORE Infusion buff gated on InfusionActive without double-counting on quality pass', () => {
+  it('keeps PoE 1 Infused Channelling damage limited to its compiled MORE modifier', () => {
     const icBuses = createActorModBuses();
     injectCompiledGemMods(
       icBuses.playerDb,
@@ -1443,10 +1443,10 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
     );
     // Without InfusionActive condition -> only 29% MORE
     expect(icBuses.playerDb.more('Damage')).toBeCloseTo(1.29, 2);
-    // With InfusionActive=true -> 1.29 * 1.10 = 1.419 -> 1.42 (ModDB rounds MORE to 2 decimals)
+    // Upstream sup_int.lua:3880+: Infusion changes damage taken, not damage dealt.
     icBuses.playerDb.setCondition('InfusionActive', true);
-    expect(icBuses.playerDb.more('Damage')).toBeCloseTo(1.42, 2);
-    // Re-injecting (e.g. quality pass) must NOT double-count the 10% Infusion buff
+    expect(icBuses.playerDb.more('Damage')).toBeCloseTo(1.29, 2);
+    // A quality pass must not fabricate an additional damage multiplier.
     injectCompiledGemMods(
       icBuses.playerDb,
       icBuses.enemyDb,
@@ -1455,7 +1455,7 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       'Support: Infused Channelling (Q20)',
       { game: 'poe1' },
     );
-    expect(icBuses.playerDb.more('Damage')).toBeCloseTo(1.42, 2);
+    expect(icBuses.playerDb.more('Damage')).toBeCloseTo(1.29, 2);
   });
 
   it('reads cmods-injected BASE PhysicalDot/FireDot (Exsanguinate of Transmission) and applies Multistrike repeat multipliers to PoE 1 Ailments', () => {
