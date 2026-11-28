@@ -4447,15 +4447,19 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   db.setMultiplier('CorruptedItem', corruptedEquippedCount);
   const distinctMasteryTypes = new Set<string>();
   let allocatedLifeMasteryCount = 0;
-  for (const [mIdStr, mText] of Object.entries(build.tree.masteryEffects ?? {})) {
-    if (!mText) continue;
+  const activeMasteryEntries = Object.entries(build.tree.masteryEffects ?? {}).filter(([id]) =>
+    build.game !== 'poe1' || !build.tree.nodeOverrides?.[Number(id)]);
+  // An unresolved description still represents a selected mastery; use its
+  // node id when the historical mastery type is unavailable.
+  for (const [mIdStr, mText] of activeMasteryEntries) {
+    if (build.game !== 'poe1' && !mText) continue;
     const mn = tree.nodes[Number(mIdStr)]?.name.en ?? mIdStr;
     distinctMasteryTypes.add(mn);
     if (mn.toLowerCase().includes('life mastery')) {
       allocatedLifeMasteryCount++;
     }
   }
-  db.setMultiplier('AllocatedMastery', Object.keys(build.tree.masteryEffects ?? {}).length);
+  db.setMultiplier('AllocatedMastery', activeMasteryEntries.length);
   db.setMultiplier('AllocatedMasteryType', distinctMasteryTypes.size);
   db.setMultiplier('AllocatedLifeMastery', allocatedLifeMasteryCount);
   db.setCondition('AtLeast6LifeMasteries', allocatedLifeMasteryCount >= 6);
@@ -4764,7 +4768,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   }
   const moreDamagePerMastery = db.sum('BASE', 'MoreDamagePerMastery');
   if (moreDamagePerMastery > 0) {
-    const masteryCount = Object.keys(build.tree.masteryEffects ?? {}).length;
+    const masteryCount = build.game === 'poe1'
+      ? distinctMasteryTypes.size
+      : Object.keys(build.tree.masteryEffects ?? {}).length;
     if (masteryCount > 0) {
       db.addMod({
         name: 'Damage',
@@ -7194,6 +7200,7 @@ function computeGroupOffence(
       compatibleSupportNames.add(lower);
       if (lower === 'spell totem' || lower === 'ballista totem') {
         spellTotemEffLevel = effSupLevel;
+        if (build.game === 'poe1') effectiveSkillTypeSet.add('totem');
       }
 
       // PoE 2 Support Gem Level & Quality grants (Cold/Lightning/Fire/Chaos/Physical Mastery +1, Uhtred's Omen +2, Dialla's Desire +1/+5%Q, etc.)

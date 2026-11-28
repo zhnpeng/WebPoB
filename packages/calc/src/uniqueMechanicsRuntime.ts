@@ -1219,7 +1219,7 @@ function joinWrappedItemLines(lines: readonly string[]): string[] {
     let cur = lines[i]!;
     while (
       i + 1 < lines.length &&
-      /\b(?:for|with|and|of|to|on|while|if|per|from|in|or|when|your|apply|dealing|melee|spell|attack|weapon)$/i.test(cur) &&
+      /\b(?:for|with|and|of|to|on|while|if|per|from|in|or|when|your|apply|dealing|melee|spell|attack|weapon|missing)$/i.test(cur) &&
       !/^(?:Left|Right) ring slot:/i.test(lines[i + 1]!)
     ) {
       i += 1;
@@ -1549,7 +1549,8 @@ export function evaluatePreStatBuildEnablingUniques(
       const mVaalDmg = line.match(/^(\d+)% increased Damage with Vaal Skills$/i);
       if (mVaalDmg) {
         const val = Number(mVaalDmg[1]);
-        if (val > 0 && !hasStatSource(db, 'Damage', 'INC', src, val)) {
+        if (val > 0 && !hasStatSource(db, 'Damage', 'INC', src, val) &&
+          !hasStatSource(db, 'Damage', 'INC', src.replace(/^Unique /, 'Item '), val)) {
           db.addMod({
             ...mkMod('Damage', 'INC', val, src),
             tags: [{ type: 'SkillType', skillType: 'Vaal' }],
@@ -1561,7 +1562,8 @@ export function evaluatePreStatBuildEnablingUniques(
       const mVaalCrit = line.match(/^(\d+)% increased Critical Strike Chance with Vaal Skills$/i);
       if (mVaalCrit) {
         const val = Number(mVaalCrit[1]);
-        if (val > 0 && !hasStatSource(db, 'CritChance', 'INC', src, val)) {
+        if (val > 0 && !hasStatSource(db, 'CritChance', 'INC', src, val) &&
+          !hasStatSource(db, 'CritChance', 'INC', src.replace(/^Unique /, 'Item '), val)) {
           db.addMod({
             ...mkMod('CritChance', 'INC', val, src),
             tags: [{ type: 'SkillType', skillType: 'Vaal' }],
@@ -1888,6 +1890,7 @@ export function evaluatePostPoolBuildEnablingUniques(
   let ephemeralEdgeLightningMax = 0;
   let energyBladeResult: EnergyBladeTransformResult | null = null;
   let enemyLightningResistOverride: number | null = null;
+  const missingResistanceDamage = new Map<string, { value: number; cap: number }>();
 
   const appliedSources: string[] = [];
 
@@ -2303,6 +2306,27 @@ export function evaluatePostPoolBuildEnablingUniques(
         continue;
       }
 
+      // Missing resistance is the gap between the maximum and the capped
+      // resistance. The damage cap is shared across copies of the modifier.
+      const missingRes = line.match(/^(\d+)% increased (Elemental|Fire|Cold|Lightning) Damage per (\d+)% Missing (Fire, Cold, or Lightning|Fire|Cold|Lightning) Resistance, up to a maximum of (\d+)%$/i);
+      if (missingRes) {
+        const elements: Array<'Fire' | 'Cold' | 'Lightning'> = missingRes[4]!.includes(',')
+          ? ['Fire', 'Cold', 'Lightning']
+          : [missingRes[4]!.charAt(0).toUpperCase() + missingRes[4]!.slice(1).toLowerCase()] as Array<'Fire' | 'Cold' | 'Lightning'>;
+        const missing = elements.reduce((sum, element) => {
+          const maxRes = Math.min(90, db.override(`${element}ResistMax`) ??
+            Math.round(db.sum('BASE', `${element}ResistMax`) || 75));
+          return sum + Math.max(0, maxRes - getCappedPlayerEleResist(element));
+        }, 0);
+        const stat = `${missingRes[2]!.charAt(0).toUpperCase()}${missingRes[2]!.slice(1).toLowerCase()}Damage`;
+        const previous = missingResistanceDamage.get(stat);
+        missingResistanceDamage.set(stat, {
+          value: (previous?.value ?? 0) + Math.floor(missing / Math.max(1, Number(missingRes[3]))) * Number(missingRes[1]),
+          cap: Math.max(previous?.cap ?? 0, Number(missingRes[5])),
+        });
+        continue;
+      }
+
       // 12. Nebulis (Elemental Damage per 1% Fire/Cold/Lightning Resistance above 75%, & classic Cold/Lightning variant)
       const hasPerStatResOver75 =
         db.getEvalContext().stats.FireResistOver75 !== undefined ||
@@ -2508,6 +2532,14 @@ export function evaluatePostPoolBuildEnablingUniques(
       db.addMod(mkMod('DealNoFire', 'FLAG', true, src));
       db.addMod(mkMod('DealNoCold', 'FLAG', true, src));
       db.addMod(mkMod('DealNoLightning', 'FLAG', true, src));
+    }
+  }
+
+  for (const [stat, { value, cap }] of missingResistanceDamage) {
+    const source = `${stat} from Missing Resistance`;
+    if (value > 0 && !hasStatSource(db, stat, 'INC', source)) {
+      db.addMod(mkMod(stat, 'INC', Math.min(cap, value), source));
+      appliedSources.push(source);
     }
   }
 
