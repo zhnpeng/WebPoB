@@ -663,6 +663,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       return [
         mkMod('Speed', type, value, src, ModFlag.Attack),
         mkMod('Speed', type, value, src, ModFlag.Spell),
+        mkMod('WarcrySpeed', type, value, src, 0, KeywordFlag.Warcry),
       ];
     },
   },
@@ -1003,7 +1004,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Aura Skills have (\d+)% increased Magnitudes?$/i,
-    build: (m, src) => [mkMod('AuraEffect', 'INC', Number(m[1]), src)],
+    build: (m, src) => [
+      mkMod('AuraEffect', 'INC', Number(m[1]), src),
+      mkMod('AuraMagnitude', 'INC', Number(m[1]), src),
+    ],
   },
   {
     pattern: /^Banner Skills have (\d+)% increased Aura Magnitudes?$/i,
@@ -1587,31 +1591,36 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
           /^\d+% (?:increased|reduced|more|less) (?:(Attack|Spell|Melee|Projectile|Area|Elemental|Fire|Cold|Lightning|Physical|Chaos) )?Damage( with Hits)?$/i,
         );
         if (baseMatch) {
-          const hitFlag = baseMatch[2] ? ModFlag.Hit : 0;
+          const hitKeyword = baseMatch[2] ? KeywordFlag.Hit : 0;
           if (scope === 'attack') {
-            return [{ ...mkMod('Damage', type, value, src, ModFlag.Attack | hitFlag), tags }];
+            return [{ ...mkMod('Damage', type, value, src, ModFlag.Attack, hitKeyword), tags }];
           }
           if (scope === 'spell') {
-            return [{ ...mkMod('Damage', type, value, src, ModFlag.Spell | hitFlag), tags }];
+            return [{ ...mkMod('Damage', type, value, src, ModFlag.Spell, hitKeyword), tags }];
           }
           if (scope === 'melee') {
-            return [{ ...mkMod('Damage', type, value, src, ModFlag.Melee | hitFlag), tags }];
+            return [{ ...mkMod('Damage', type, value, src, ModFlag.Melee, hitKeyword), tags }];
           }
           if (scope === 'projectile') {
-            return [{ ...mkMod('Damage', type, value, src, ModFlag.Projectile | hitFlag), tags }];
+            return [{ ...mkMod('Damage', type, value, src, ModFlag.Projectile, hitKeyword), tags }];
           }
           if (scope === 'area') {
-            return [{ ...mkMod('Damage', type, value, src, ModFlag.Area | hitFlag), tags }];
+            return [{ ...mkMod('Damage', type, value, src, ModFlag.Area, hitKeyword), tags }];
           }
           if (scope) {
             const cap = scope.charAt(0).toUpperCase() + scope.slice(1);
-            return [{ ...mkMod(`${cap}Damage`, type, value, src, hitFlag), tags }];
+            return [{ ...mkMod(`${cap}Damage`, type, value, src, 0, hitKeyword), tags }];
           }
-          return [{ ...mkMod('Damage', type, value, src, hitFlag), tags }];
+          return [{ ...mkMod('Damage', type, value, src, 0, hitKeyword), tags }];
         }
       }
       const comp = parseModCompositional(m[0]!, src);
-      if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) return comp;
+      if (comp.length > 0 && comp.every((c) => (c.tags?.length ?? 0) > 0)) {
+        return /Damage with Hits\b/i.test(m[0]!)
+          ? comp.map((mod) => ({ ...mod, flags: mod.flags & ~ModFlag.Hit,
+              keywordFlags: mod.keywordFlags | KeywordFlag.Hit }))
+          : comp;
+      }
       // Only absorb unmatched "increased" lines into ConditionalDamage; let specialized more/less/reduced rules match below
       if (m[2]!.toLowerCase() !== 'increased') return [];
       if (scope === 'attack') return [mkMod('ConditionalDamage', type, value, src, ModFlag.Attack)];
@@ -1957,6 +1966,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
         keywordFlags: 0,
         source: src,
         target: 'enemy' as const,
+        tags: [{ type: 'Condition' as const, var: 'EnemyInPresence' }],
       })),
   },
   {
@@ -3152,7 +3162,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^(\d+)% increased Effect of Poison you inflict on targets that are not Poisoned$/i,
     build: (m, src) => [
       {
-        ...mkMod('PoisonMagnitude', 'INC', Number(m[1]), src),
+        ...mkMod('AilmentEffect', 'INC', Number(m[1]), src, 0, KeywordFlag.Poison),
         tags: [{ type: 'Condition', var: 'EnemyPoisoned', neg: true }],
       },
     ],

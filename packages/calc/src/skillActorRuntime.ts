@@ -2161,11 +2161,15 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         (skillData?.poisonDurationIsSkillDuration ? rawSkillDuration : undefined) ??
         2.0,
     );
+    // PoB 2 only shares skill duration with poison when the skill explicitly
+    // uses its duration for poison (e.g. Poison Burst). A Duration tag alone
+    // also describes unrelated effects and must not extend ordinary poison.
+    const poisonUsesSkillDuration = game === 'poe2'
+      ? Boolean(skillData?.poisonDurationIsSkillDuration)
+      : input.skillHasDurationTag || skillData?.durationAppliesToPoison ||
+        Boolean(skillData?.poisonDurationIsSkillDuration) || Boolean(skillData?.poisonIsSkillEffect);
     const poisonDurStats =
-      input.skillHasDurationTag ||
-      skillData?.durationAppliesToPoison ||
-      Boolean(skillData?.poisonDurationIsSkillDuration) ||
-      Boolean(skillData?.poisonIsSkillEffect)
+      poisonUsesSkillDuration
         ? [
             'PoisonDuration',
             'AilmentDuration',

@@ -1,5 +1,24 @@
 import type { DamageType, GameId } from '@webpob/core';
 
+/** PoB 2 hidden Blasphemy support: quality grants CurseEffect, while aura
+ * magnitude scales the resulting curse multiplicatively (CalcPerform.lua). */
+export function computePoe2BlasphemyCurseMultiplier(game: GameId, opts: {
+  level: number;
+  quality: number;
+  curseEffectIncPct: number;
+  auraMagnitudeIncPct: number;
+  bossMultiplier: number;
+}): number {
+  if (game === 'poe2') {
+    const level = Math.max(1, Math.min(40, Math.round(opts.level)));
+    const lessPct = 50 - Math.floor((level - 1) / 2);
+    return Math.max(0, 1 + (opts.curseEffectIncPct + opts.quality) / 100) *
+      (1 - lessPct / 100) * Math.max(0, 1 + opts.auraMagnitudeIncPct / 100) *
+      opts.bossMultiplier;
+  }
+  return 1;
+}
+
 // ============================================================================
 // 1. PoE 2 Crit Damage Bonus, Lucky / Bifurcated Crit & Base Crit Overrides
 // ============================================================================

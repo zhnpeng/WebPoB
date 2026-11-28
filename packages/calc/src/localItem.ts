@@ -572,6 +572,10 @@ function unlockSocketedIdolBondedLines(
 
   const runeNames = extractItemRuneNames(item);
   if (runeNames.length === 0) {
+    // Imported PoB text can contain baked rune lines without identifying the
+    // augments. The local Idol unlock does not prove those lines came from
+    // Idols: preserve Bonded gating unless their provenance is known.
+    if (item.rawText) return [...lines];
     // Synthetic / manually constructed item with explicit Fox Idol unlock line and no `Rune:` metadata
     return lines.map((rawLine) => {
       const stripped = rawLine.replace(/\{[^}]*\}/g, '').trim();

@@ -230,6 +230,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
       ]);
       expect(parseModLine('Aura Skills have 19% increased Magnitudes', 'item')).toEqual([
         expect.objectContaining({ name: 'AuraEffect', type: 'INC', value: 19 }),
+        expect.objectContaining({ name: 'AuraMagnitude', type: 'INC', value: 19 }),
       ]);
       expect(parseModLine('+3 to Level of all Earthshatter Skills', 'jewel')).toEqual([
         expect.objectContaining({ name: 'GemLevel:earthshatter', type: 'BASE', value: 3 }),
@@ -2144,7 +2145,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
         parseModLine('50% increased Effect of Poison you inflict on targets that are not Poisoned', 'Tree:0_2'),
       ).toEqual([
         expect.objectContaining({
-          name: 'PoisonMagnitude',
+          name: 'AilmentEffect',
           type: 'INC',
           value: 50,
           tags: [{ type: 'Condition', var: 'EnemyPoisoned', neg: true }],

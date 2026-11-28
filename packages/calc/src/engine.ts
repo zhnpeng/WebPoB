@@ -59,6 +59,7 @@ import {
 } from './equipmentAndFlasks.js';
 import {
   computeArchmageBonus,
+  computePoe2BlasphemyCurseMultiplier,
   computeEffectiveEnemyResistance,
   computePoe2CritMultiplier,
   computeSkillSpecialDamage,
@@ -3484,9 +3485,16 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   // 2. Neutralize Support: Potent Exposure if it came from a skill group with no enabled active skill.
   // 3. Apply Blasphemy's `-(50 - floor((lv - 1) / 2))%` less Curse Effect to PoE 2 curses socketed with Blasphemy.
   if (build.game === 'poe2') {
+    // Marks (including Predator's Mark applied by Pounce) are curses. Some mark
+    // skill handlers return after their buff, so synchronize the shared curse
+    // condition before evaluating passives such as Decrepifying Curse.
+    if (db.getEvalContext().conditions.EnemyMarked || auraEnemyDb.getEvalContext().conditions.Marked) {
+      db.setCondition('EnemyCursed', true);
+      db.setCondition('Cursed', true);
+      auraEnemyDb.setCondition('Cursed', true);
+    }
     const exposureSkillSources = new Map<string, Set<'Fire' | 'Cold' | 'Lightning'>>();
-    const blasphemyCurseLessBySource = new Map<string, number>();
-    const curseSupportExtraIncBySource = new Map<string, number>();
+    const poe2CurseScalingBySource = new Map<string, { multiplier: number; baseMods: NonNullable<GemDefinition['compiledMods']>; relative?: boolean }>();
     let hasLinkedPotentExposure = false;
     let hasUnlinkedPotentExposure = false;
     for (const grp of build.skills) {
@@ -3512,7 +3520,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
           }
         }
       }
-      for (const { def } of enabledDefs) {
+      for (const { def, inst } of enabledDefs) {
         const lowerName = def.name.en.trim().toLowerCase();
         const cmods = def.compiledMods ?? [];
         const isKnownAllEleExposure = lowerName === 'frost bomb' || lowerName === 'primal strikes';
@@ -3532,12 +3540,26 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         const isHex = def.tags.some((t) => t.toLowerCase() === 'curse') && !def.tags.some((t) => t.toLowerCase() === 'mark');
         if (isHex) {
           if (blasphemyGem) {
-            const bLv = Math.max(1, Math.min(40, Math.round(blasphemyGem.inst.level || 20)));
-            const lessPct = 50 - Math.floor((bLv - 1) / 2); // Lv1=50%, Lv19-20=41%, Lv21-22=40%
-            blasphemyCurseLessBySource.set(lowerName, lessPct);
-          }
-          if (groupExtraCurseInc !== 0) {
-            curseSupportExtraIncBySource.set(lowerName, Math.max(curseSupportExtraIncBySource.get(lowerName) ?? 0, groupExtraCurseInc));
+            const bBonus = resolveGemBonuses(blasphemyGem.def, db, []);
+            const bLv = Math.max(1, Math.min(40, Math.round(blasphemyGem.inst.level + bBonus.levelBonus)));
+            const curseBonus = resolveGemBonuses(def, db, []);
+            const quality = Math.max(0, inst.quality + curseBonus.qualityBonus);
+            const curseLevel = Math.min(40, Math.max(1, inst.level + curseBonus.levelBonus));
+            poe2CurseScalingBySource.set(lowerName, {
+              multiplier: computePoe2BlasphemyCurseMultiplier(build.game, {
+                level: bLv, quality: blasphemyGem.inst.quality + bBonus.qualityBonus,
+                curseEffectIncPct: db.sum('INC', 'CurseEffect', ModFlag.Spell, KeywordFlag.Curse) + Math.trunc(quality * 0.5) + groupExtraCurseInc,
+                auraMagnitudeIncPct: db.sum('INC', 'AuraMagnitude'),
+                bossMultiplier: cfg.enemyIsBoss === 'None' ? 1 : 0.5,
+              }),
+              baseMods: resolveGemLevelEntry(def, curseLevel)?.compiledMods ?? def.compiledMods ?? [],
+            });
+          } else if (groupExtraCurseInc !== 0) {
+            const baseCurseInc = db.sum('INC', 'CurseEffect', ModFlag.Spell, KeywordFlag.Curse);
+            poe2CurseScalingBySource.set(lowerName, {
+              multiplier: (100 + baseCurseInc + groupExtraCurseInc) / Math.max(1, 100 + baseCurseInc),
+              baseMods: [], relative: true,
+            });
           }
         }
       }
@@ -3565,8 +3587,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         }
       }
     }
-    if (blasphemyCurseLessBySource.size > 0 || curseSupportExtraIncBySource.size > 0) {
-      const basePlayerCurseInc = db.sum('INC', 'CurseEffect', ModFlag.Spell, KeywordFlag.Curse);
+    if (poe2CurseScalingBySource.size > 0) {
       for (const resStat of ['ChaosResist', 'FireResist', 'ColdResist', 'LightningResist', 'ElementalResist'] as const) {
         const resSources = auraEnemyDb.calcStat(resStat).sources;
         for (const s of resSources) {
@@ -3574,13 +3595,11 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
           const mSrc = s.source.match(/^Aura\/Buff:\s*(.+?)(?:\s*\(Lv\.\d+\))?$/i);
           if (!mSrc) continue;
           const curseKey = mSrc[1]!.trim().toLowerCase();
-          const lessPct = blasphemyCurseLessBySource.get(curseKey) ?? 0;
-          const extraInc = curseSupportExtraIncBySource.get(curseKey) ?? 0;
-          if (lessPct === 0 && extraInc === 0) continue;
-          // s.value already reflects (1 + basePlayerCurseInc/100) * bossMore; scale to include extraInc & blasphemy lessPct
-          const incRatio = (100 + basePlayerCurseInc + extraInc) / Math.max(1, 100 + basePlayerCurseInc);
-          const blasMult = Math.max(0, 1 - lessPct / 100);
-          const scaledVal = -Math.floor(Math.abs(s.value) * incRatio * blasMult + 1e-9);
+          const scaling = poe2CurseScalingBySource.get(curseKey);
+          if (!scaling) continue;
+          const baseValue = scaling.baseMods.find((m) => m.name === resStat && m.type === 'BASE' && typeof m.value === 'number')?.value;
+          if (typeof baseValue !== 'number' && !scaling.relative) continue;
+          const scaledVal = -Math.floor(Math.abs(scaling.relative ? s.value : baseValue as number) * scaling.multiplier + 1e-9);
           const delta = scaledVal - s.value;
           if (delta !== 0) {
             auraEnemyDb.addMod({
@@ -3593,6 +3612,16 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
             });
           }
         }
+      }
+      for (const s of auraEnemyDb.calcStat('BuffExpireFaster').sources) {
+        if (s.type !== 'MORE' || typeof s.value !== 'number' || s.value >= 0) continue;
+        const curseKey = s.source.match(/^Aura\/Buff:\s*(.+?)(?:\s*\(Lv\.\d+\))?$/i)?.[1]?.trim().toLowerCase();
+        const scaling = curseKey ? poe2CurseScalingBySource.get(curseKey) : undefined;
+        if (!scaling || scaling.relative) continue;
+        const target = -Math.floor(Math.abs(s.value) * scaling.multiplier + 1e-9);
+        const correction = ((1 + target / 100) / (1 + s.value / 100) - 1) * 100;
+        auraEnemyDb.addMod({ name: 'BuffExpireFaster', type: 'MORE', value: correction,
+          flags: 0, keywordFlags: 0, source: `PoE2 Curse Scaling (${curseKey})` });
       }
     }
   }
@@ -5982,7 +6011,8 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       source: 'Unholy Might',
     });
   }
-  if (build.game === 'poe2' && db.flag('ExposureInPresence')) {
+  if (build.game === 'poe2' && db.flag('ExposureInPresence') &&
+    auraEnemyDb.getEvalContext().conditions.EnemyInPresence) {
     auraEnemyDb.addMod({ name: 'FireExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
     auraEnemyDb.addMod({ name: 'ColdExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
     auraEnemyDb.addMod({ name: 'LightningExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
@@ -7822,10 +7852,15 @@ function computeGroupOffence(
     (effectiveSkillTypeSet.has('mine') || effectiveSkillTypeSet.has('remotemined')
       ? KeywordFlag.Mine
       : 0);
-  const kwFlags =
+  const kwFlags = (
     (isAttack
       ? activeDef.keywordFlags | KeywordFlag.Attack | KeywordFlag.Hit
-      : activeDef.keywordFlags | KeywordFlag.Spell | KeywordFlag.Hit) | proxyKwFlags;
+      : activeDef.keywordFlags | KeywordFlag.Spell | KeywordFlag.Hit) | proxyKwFlags) &
+    // PoB 2 sustained ground channels do not have the `hit` base flag.
+    // Keep their source damage available for ignite without hit keywords.
+    (build.game === 'poe2' && effectiveSkillTypeSet.has('sustained') &&
+      effectiveSkillTypeSet.has('createsgroundeffect') && effectiveSkillTypeSet.has('damageovertime')
+      ? ~KeywordFlag.Hit : ~0);
 
   // Populate dynamic skill stats & combat multipliers on skillDb for ModTag evaluation
   const noSpaceSkill = activeDef.name.en.replace(/\s+/g, '');
@@ -10120,7 +10155,11 @@ function computeGroupOffence(
         break;
       }
     }
-    const estWepAps = weaponStats?.attacksPerSecond ?? 1.2;
+    const fixedAttackTime = offHandAttackTimeMs ??
+      (typeof activeSkillData?.attackTime === 'number' ? activeSkillData.attackTime : undefined);
+    const estWepAps = fixedAttackTime && fixedAttackTime > 0
+      ? 1000 / fixedAttackTime
+      : weaponStats?.attacksPerSecond ?? 1.2;
     const estAtkSpd =
       estWepAps *
       (activeDef.attackSpeedMultiplier ?? 1) *
@@ -10138,11 +10177,53 @@ function computeGroupOffence(
       // PoB2 CalcPerform.lua:1413 & CalcOffence.lua:3504: InfernalExtraFireDamage = base + quality (not scaled by power/10)
       const infernalExtraFire = basePerPower + qualPerPower;
       const baseCd = typeof infernalCryGem.def.skillData?.cooldown === 'number' ? infernalCryGem.def.skillData.cooldown : 8;
-      const cdrInc =
-        skillDb.sum('INC', ['CooldownRecovery', 'WarcryCooldownRecovery']) + infernalCryGem.extraCdr;
+      const cryDb = baseBuses.playerDb;
+      const warcryKeywords = KeywordFlag.Warcry;
+      const speedStats = ['WarcrySpeed', 'Speed'];
+      const cdrStats = ['CooldownRecovery', 'WarcryCooldownRecovery', 'WarcryCooldownRecoveryRate'];
+      const cryTree = getTreeForGame(build.game, build.tree.treeVersion);
+      const crySmallPassiveMult = computeSmallPassiveEffectMultiplier(build.tree.allocatedNodeIds
+        .map((id) => cryTree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)));
+      const passiveDbForSet = (weaponSet: number) => {
+        const passiveDb = new ModDB();
+        const shared = new Set(build.tree.allocatedNodeIds);
+        const ids = weaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds;
+        for (const id of new Set(ids)) {
+          if (shared.has(id)) continue;
+          const node = cryTree.nodes[id];
+          if (!node) continue;
+          const mods = parseModLines(build.tree.nodeOverrides?.[id]?.stats ?? node.stats, `Warcry passive: ${id}`);
+          passiveDb.addMods(node.kind === 'small' && !node.ascendancyId
+            ? scaleSmallPassiveMods(mods, crySmallPassiveMult) : mods);
+        }
+        return passiveDb;
+      };
+      const activePassives = passiveDbForSet(build.activeWeaponSet);
+      let warcrySpdInc = cryDb.sum('INC', speedStats, 0, warcryKeywords);
+      let cdrInc = cryDb.sum('INC', cdrStats, 0, warcryKeywords) + infernalCryGem.extraCdr;
+      let bestCycle = Infinity;
+      // A persistent warcry buff can be cast with either enabled weapon set.
+      // Evaluate its cooldown/cast time in that set, keeping the attacking
+      // skill's own fixed attack time for empowered-attack consumption.
+      const cryWeaponSets = build.skills.find((grp) => grp.enabled && grp.gems.some(
+        (gem) => gem.enabled && gem.gemId === infernalCryGem!.def.id))?.weaponSets;
+      for (const weaponSet of cryWeaponSets?.length ? cryWeaponSets : [build.activeWeaponSet]) {
+        const passives = passiveDbForSet(weaponSet);
+        const candidateSpeed = cryDb.sum('INC', speedStats, 0, warcryKeywords) -
+          activePassives.sum('INC', speedStats, 0, warcryKeywords) + passives.sum('INC', speedStats, 0, warcryKeywords);
+        const candidateCdr = cryDb.sum('INC', cdrStats, 0, warcryKeywords) + infernalCryGem.extraCdr -
+          activePassives.sum('INC', cdrStats, 0, warcryKeywords) + passives.sum('INC', cdrStats, 0, warcryKeywords);
+        const cycle = baseCd / Math.max(0.1, 1 + candidateCdr / 100) +
+          0.8 / Math.max(0.1, 1 + candidateSpeed / 100);
+        if (cycle < bestCycle) {
+          bestCycle = cycle;
+          warcrySpdInc = candidateSpeed;
+          cdrInc = candidateCdr;
+        }
+      }
       const hasWarcryNoCooldown = skillDb.flag('WarcryNoCooldown');
-      const effIcCd = hasWarcryNoCooldown ? 0 : baseCd / Math.max(0.1, 1 + cdrInc / 100);
-      const warcrySpdInc = skillDb.sum('INC', 'WarcrySpeed');
+      const rawIcCd = baseCd / Math.max(0.1, 1 + cdrInc / 100);
+      const effIcCd = hasWarcryNoCooldown ? 0 : Math.ceil(rawIcCd / 0.033 - 1e-9) * 0.033;
       const effIcCast = 0.8 / Math.max(0.1, 1 + warcrySpdInc / 100);
       // PoB2 CalcPerform.lua:2201-2211 & CalcOffence.lua:3487,3505:
       // baseEmpowers = floor(min(warcryPower, 50) / 10); Boss/Pinnacle grants 20 WarcryPower (2 empowers), Normal=0.
