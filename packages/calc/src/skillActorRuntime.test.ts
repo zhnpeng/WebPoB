@@ -848,7 +848,7 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
     // Player mods routed via routeModToActorBuses:
     // - "with Hits and Ailments" (Hit|Ailment) applies to BOTH
     // - "+25% PhysicalDotMultiplier with Attack Skills" (Attack) applies to Attack bleed
-    // - "30% inc PhysicalDamage with Axes" (Attack|Axe) applies to Axe bleed
+    // - "30% inc PhysicalDamage with Axes" (Attack|Axe) applies only to hits
     // - "100% inc Attack Damage" (bare Damage with Attack) must NOT double-dip into bleed!
     routeModToActorBuses(buses, mkMod('Damage', 'INC', 50, ModFlag.Hit | ModFlag.Ailment));
     routeModToActorBuses(buses, mkMod('PhysicalDotMultiplier', 'BASE', 25, ModFlag.Attack));
@@ -873,12 +873,12 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
     });
 
     // Expected Bleed:
-    // base=1000, INC = 50% (Hits & Ailments) + 30% (Axe) = +80% (1.8x) — Attack 100% NOT included!
+    // base=1000, INC = 50% (Hits & Ailments); typed Axe and bare Attack damage do not scale bleed.
     // MORE = 1.44 (Deadly Ailments) * 1.49 (MeleePhys ailment cmod) = 2.15 (rounded per-bucket by ModDB: round(1.44*1.49*100)/100 = 2.15)
     // Conc Effect 1.39 & MeleePhys hit 1.49 NOT included!
     // DotMulti = 1.25 (+25% with Attack Skills)
-    // 0.70 * 1000 * 1.80 * 2.15 * 1.25 = 3386.25
-    expect(bleedRes.bleed.totalDps).toBeCloseTo(3386.25, 1);
+    // 0.70 * 1000 * 1.50 * 2.15 * 1.25 = 2821.875
+    expect(bleedRes.bleed.totalDps).toBeCloseTo(2821.875, 1);
   });
 
   it('applies PoE 1 IgniteBurnFaster, Temporal Chains BuffExpireFaster, Eye of Malice resist INC, DamageTakenOverTime, EO, and Blackflame Burning Ground', () => {

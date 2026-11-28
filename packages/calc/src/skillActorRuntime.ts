@@ -1143,12 +1143,13 @@ function expandPlayerModFlags(mod: Mod): Mod[] {
     !hasDeliveryNonWeapon &&
     (mod.flags & ModFlag.Attack) !== 0 &&
     (mod.flags & ModFlag.WeaponMelee) === 0 &&
-    ((mod.flags & WEAPON_MOD_FLAGS) !== 0 ||
+    ((mod.name === 'Damage' && (mod.flags & WEAPON_MOD_FLAGS) !== 0) ||
       (mod.name === 'ElementalDamage' && mod.flags === ModFlag.Attack))
   ) {
-    // PoB1 parity for parser-emitted weapon mods ("30% inc Phys Damage with Axes", "Axe Attacks deal X% with Hits & Ailments")
-    // and WED ("35% inc Elemental Damage with Attack Skills"): use KeywordFlag.Attack so they scale both Hits and Attack Ailments
-    // without allowing generic Attack/Melee/Area/Projectile hit mods to double-dip into ailments.
+    // Generic weapon damage ("Axe Attacks deal X% with Hits & Ailments")
+    // and WED apply to attack ailments. Typed weapon hit damage (e.g.
+    // "Physical Damage with Axes") must retain Attack: the separate ailment
+    // line on those passives supplies their bleed/poison damage bonus.
     results.push({
       ...mod,
       flags: mod.flags & ~ModFlag.Attack,
@@ -2503,6 +2504,16 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         (skillData?.bleedDurationIsSkillDuration ? rawSkillDuration : undefined) ??
         5.0,
     );
+    // Legacy PoE 1 parser entries use the full "Bleeding" stat spelling.
+    // Keep both spellings in this game's rate/duration evaluation.
+    const poe1BleedFasterMult = game === 'poe1'
+      ? computeAilmentRateMod(
+          ['AilmentFaster', 'BleedFaster', 'BleedingFaster', 'AilmentDealDamageFaster', 'DamageFaster'],
+          ['AilmentSlower', 'BleedSlower', 'BleedingSlower'],
+          ['SelfBleedFaster'],
+          bleedKw,
+        )
+      : bleedFasterMult;
     const bleedDurStats = skillData?.bleedIsSkillEffect
       ? [
           'BleedDuration',
@@ -2521,8 +2532,10 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
           'DamagingAilmentDuration',
           'DurationofDamagingAilmentsDuration',
         ];
-    const bleedDurInc = skillDb.sum('INC', bleedDurStats, ailmentUtilityFlags, bleedKw);
-    const bleedDurMore = skillDb.more(bleedDurStats, ailmentUtilityFlags, bleedKw);
+    const bleedDurInc = skillDb.sum('INC', bleedDurStats, ailmentUtilityFlags, bleedKw) +
+      (game === 'poe1' ? skillDb.sum('INC', 'BleedingDuration', ailmentUtilityFlags, bleedKw) : 0);
+    const bleedDurMore = skillDb.more(bleedDurStats, ailmentUtilityFlags, bleedKw) *
+      (game === 'poe1' ? skillDb.more('BleedingDuration', ailmentUtilityFlags, bleedKw) : 1);
     const enemyBleedDurMod =
       Math.max(0, 1 + enemyDb.sum('INC', ['SelfBleedDuration', 'SelfAilmentDuration']) / 100) *
       enemyDb.more(['SelfBleedDuration', 'SelfAilmentDuration']);
@@ -2534,7 +2547,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     const effectiveBleedDurationSec =
       ((bleedBaseDuration * Math.max(0.05, 1 + bleedDurInc / 100) * bleedDurMore * enemyBleedDurMod) /
         enemyBleedExpireRate /
-        bleedFasterMult) *
+        poe1BleedFasterMult) *
       debuffDurationMult;
 
     let maxBleedStacks = isCrimsonDance ? 8 : 1;
@@ -2719,7 +2732,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             ruthlessBlowAilmentEffect *
             bleedRepeatMult *
             bleedEffectMod *
-            bleedFasterMult *
+            poe1BleedFasterMult *
             enemyPhysTakenMult;
         }
       }

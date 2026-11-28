@@ -40,7 +40,7 @@ describe('Wave 8 Worker 3: PoE 1 exertions and Master of Metal', () => {
     const uptime = 2 / (avg.offence.speed * (8.019 + 0.8 / 1.38));
     expect(avg.offence.averageHit / plain.offence.averageHit).toBeCloseTo(1 + uptime, 3);
     expect(max.offence.averageHit / plain.offence.averageHit).toBeCloseTo(2, 3);
-    expect(max.offence.hitDps).toBe(max.offence.averageHit);
+    expect(max.offence.hitDps).toBeGreaterThan(max.offence.averageHit);
     expect(max.offence.totalDps).toBe(max.offence.averageHit);
     expect(avg.offence.totalDps).toBeGreaterThan(avg.offence.averageHit);
   });
@@ -131,5 +131,121 @@ describe('Wave 8 Worker 3: PoE 1 exertions and Master of Metal', () => {
     const explicit = calculateBuild(meleeBuild([], '100% chance to Impale Enemies on Hit with Attacks\nImpales you inflict last 1 additional Hit\nAdds 36 to 72 Physical Damage to Attacks'));
     expect(champion.offence.averageHit).toBeCloseTo(explicit.offence.averageHit, 1);
     expect(champion.offence.totalDps).toBeCloseTo(explicit.offence.totalDps, 1);
+  });
+
+  it('applies Ruthless to bleeding once using the upstream rounded 33% blow chance', () => {
+    const build = meleeBuild([], '100% chance to cause Bleeding');
+    const plain = calculateBuild(build);
+    build.skills[0]!.gems.push(gem('poe1_supportruthless'));
+    const ruthless = calculateBuild(build);
+    expect(plain.offence.bleedDps).toBeGreaterThan(0);
+    expect(ruthless.offence.bleedDps / plain.offence.bleedDps).toBeCloseTo(1 + .33 * .98, 3);
+  });
+
+  it('uses Fist of War cooldown uptime in AVG and the full ancestral boost in MAX', () => {
+    const plainBuild = meleeBuild([], '100% chance to cause Bleeding');
+    const plain = calculateBuild(plainBuild);
+    const supportedBuild = meleeBuild([], '100% chance to cause Bleeding');
+    supportedBuild.skills[0]!.gems.push(gem('poe1_supportfistofwar'));
+    const avg = calculateBuild(supportedBuild);
+    const max = calculateBuild({ ...supportedBuild, config: { ...supportedBuild.config, rawInputs: { warcryMode: 'MAX' } } });
+    const expectedAverage = 1 + .98 * Math.min(1, 1 / (plain.offence.speed * 1.8));
+    expect(avg.offence.averageHit / plain.offence.averageHit).toBeCloseTo(expectedAverage, 3);
+    expect(max.offence.averageHit / plain.offence.averageHit).toBeCloseTo(1.98, 3);
+    expect(max.offence.bleedDps / plain.offence.bleedDps).toBeCloseTo(1.98, 3);
+  });
+
+  it('honors the PoE 1 BleedingFaster alias without applying the faster rate twice', () => {
+    const plain = calculateBuild(meleeBuild([], '100% chance to cause Bleeding'));
+    const faster = calculateBuild(meleeBuild([], '100% chance to cause Bleeding\nBleeding you inflict deals Damage 20% Faster'));
+    expect(faster.offence.bleedDps / plain.offence.bleedDps).toBeCloseTo(1.2, 3);
+    expect(faster.offence.averageHit).toBe(plain.offence.averageHit);
+  });
+
+  it('honors BleedingDuration when calculating unsaturated Crimson Dance stacks', () => {
+    const build = meleeBuild([], '10% chance to cause Bleeding');
+    build.tree.allocatedNodeIds = [17818];
+    const plain = calculateBuild(build);
+    const longer = calculateBuild({ ...build, config: { ...build.config, customMods: `${build.config.customMods}\n50% increased Bleeding Duration on Enemies` } });
+    expect(plain.offence.bleedDps).toBeGreaterThan(0);
+    expect(longer.offence.bleedDps / plain.offence.bleedDps).toBeCloseTo(1.5, 3);
+  });
+
+  it('keeps typed weapon hit damage separate from the matching ailment passive', () => {
+    const bleed = '100% chance to cause Bleeding';
+    const plain = calculateBuild(meleeBuild([], bleed));
+    const hitOnly = calculateBuild(meleeBuild([], `${bleed}\n100% increased Physical Damage with Axes`));
+    const ailmentOnly = calculateBuild(meleeBuild([], `${bleed}\nAxe Attacks deal 100% increased Damage with Ailments`));
+    const both = calculateBuild(meleeBuild([], `${bleed}\n100% increased Physical Damage with Axes\nAxe Attacks deal 100% increased Damage with Ailments`));
+    expect(hitOnly.offence.averageHit).toBeGreaterThan(plain.offence.averageHit * 1.5);
+    expect(hitOnly.offence.bleedDps).toBe(plain.offence.bleedDps);
+    expect(ailmentOnly.offence.averageHit).toBe(plain.offence.averageHit);
+    expect(ailmentOnly.offence.bleedDps / plain.offence.bleedDps).toBeCloseTo(2, 3);
+    expect(both.offence.averageHit).toBe(hitOnly.offence.averageHit);
+    expect(both.offence.bleedDps).toBe(ailmentOnly.offence.bleedDps);
+  });
+
+  it('preserves explicit Hits and Ailments scope for two-handed melee passives', () => {
+    const bleed = '100% chance to cause Bleeding';
+    const plain = calculateBuild(meleeBuild([], bleed));
+    const combined = calculateBuild(meleeBuild([], `${bleed}\nAttacks with Two Handed Melee Weapons deal 100% increased Damage with Hits and Ailments`));
+    expect(combined.offence.averageHit).toBeGreaterThan(plain.offence.averageHit * 1.5);
+    expect(combined.offence.bleedDps / plain.offence.bleedDps).toBeCloseTo(2, 3);
+  });
+
+  it('requires the configured Lifetap buff for the support damage bonus', () => {
+    const build = meleeBuild([], '100% chance to cause Bleeding');
+    const plain = calculateBuild(build);
+    build.skills[0]!.gems.push(gem('poe1_supportlifetap'));
+    const unbuffed = calculateBuild(build);
+    const buffed = calculateBuild({ ...build, config: { ...build.config, rawInputs: { buffLifetap: true } } });
+    expect(unbuffed.offence.averageHit).toBe(plain.offence.averageHit);
+    expect(unbuffed.offence.bleedDps).toBe(plain.offence.bleedDps);
+    expect(buffed.offence.averageHit / plain.offence.averageHit).toBeCloseTo(1.19, 3);
+    expect(buffed.offence.bleedDps / plain.offence.bleedDps).toBeCloseTo(1.19, 3);
+  });
+
+  it('applies enabled Phase Run to melee hits without increasing bleeding', () => {
+    const build = meleeBuild([[gem('poe1_phaserun', 10)]], '100% chance to cause Bleeding');
+    const buffed = calculateBuild(build);
+    build.skills[1]!.gems[0]!.enabled = false;
+    const plain = calculateBuild(build);
+    expect(buffed.offence.averageHit / plain.offence.averageHit).toBeCloseTo(1.25, 3);
+    expect(buffed.offence.bleedDps).toBe(plain.offence.bleedDps);
+    build.skills[1]!.gems[0]!.enabled = true;
+    build.skills[1]!.gems[0]!.enableGlobal1 = false;
+    expect(calculateBuild(build).offence.averageHit).toBe(plain.offence.averageHit);
+    build.skills[1]!.gems[0]!.enableGlobal1 = true;
+    build.skills[1]!.weaponSets = [2];
+    expect(calculateBuild(build).offence.averageHit).toBe(plain.offence.averageHit);
+  });
+
+  it('averages the chance to ignore physical reduction and honors MIN/MAX modes', () => {
+    const build = meleeBuild([], '100% chance to cause Bleeding');
+    build.config.enemyArmour = 100000;
+    const plain = calculateBuild(build);
+    const chanceBuild = { ...build, config: { ...build.config, customMods: `${build.config.customMods}\nHits have 50% chance to ignore Enemy Physical Damage Reduction` } };
+    const average = calculateBuild(chanceBuild);
+    const max = calculateBuild({ ...chanceBuild, config: { ...chanceBuild.config, rawInputs: { ChanceToIgnoreEnemyPhysicalDamageReductionMode: 'MAX' } } });
+    const min = calculateBuild({ ...chanceBuild, config: { ...chanceBuild.config, rawInputs: { ChanceToIgnoreEnemyPhysicalDamageReductionMode: 'MIN' } } });
+    expect(average.offence.averageHit / plain.offence.averageHit).toBeCloseTo(2.5, 3);
+    expect(max.offence.averageHit / plain.offence.averageHit).toBeCloseTo(4, 3);
+    expect(min.offence.averageHit).toBe(plain.offence.averageHit);
+    expect(average.offence.bleedDps).toBe(plain.offence.bleedDps);
+  });
+
+  it('evaluates armour against the boosted Fist of War hit', () => {
+    const build = meleeBuild([], '', 'MAX');
+    build.config.enemyArmour = 1000;
+    build.config.enemyShocked = false;
+    const plain = calculateBuild(build);
+    build.skills[0]!.gems.push(gem('poe1_supportfistofwar'));
+    const boosted = calculateBuild(build);
+    // A stronger hit is reduced less by armour, so the gain exceeds the
+    // nominal 98% boost that would result from multiplying after mitigation.
+    expect(boosted.offence.averageHit).toBeGreaterThan(plain.offence.averageHit * 1.98);
+    const unarmoured = calculateBuild({ ...build, config: { ...build.config, enemyArmour: 0 } });
+    const expected = unarmoured.offence.averageHit * (1 - 1000 / (1000 + 5 * unarmoured.offence.averageHit));
+    expect(boosted.offence.averageHit).toBeCloseTo(expected, 1);
   });
 });

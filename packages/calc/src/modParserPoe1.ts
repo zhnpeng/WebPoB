@@ -426,7 +426,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(Mace or Sceptre|Axe|Sword|Claw|Dagger|Bow|Staff|Wand) Attacks deal (\d+)% increased Damage with Hits and Ailments$/i,
-    build: (m, src) => [mkMod('Damage', 'INC', Number(m[2]), src, weaponFlags(m[1]!))],
+    build: (m, src) => [mkMod('Damage', 'INC', Number(m[2]), src, weaponFlags(m[1]!) | ModFlag.Hit | ModFlag.Ailment)],
   },
   {
     pattern: /^(Mace or Sceptre|Axe|Sword|Claw|Dagger|Bow|Staff|Wand) Attacks deal (\d+)% increased Damage with Ailments$/i,
@@ -442,7 +442,8 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^Attacks with (Two Handed Melee Weapons|Two Handed Weapons|One Handed Melee Weapons|One Handed Weapons|Melee Weapons) deal (\d+)% increased Damage(?: with Hits and Ailments)?$/i,
-    build: (m, src) => [mkMod('Damage', 'INC', Number(m[2]), src, weaponFlags(m[1]!))],
+    build: (m, src) => [mkMod('Damage', 'INC', Number(m[2]), src, weaponFlags(m[1]!) |
+      (/with Hits and Ailments$/i.test(m[0]) ? ModFlag.Hit | ModFlag.Ailment : 0))],
   },
   {
     pattern: /^Attack Skills deal (\d+)% increased Damage with Ailments while (Dual Wielding|holding a Shield|wielding a Staff)$/i,

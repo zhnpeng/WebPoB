@@ -8839,9 +8839,13 @@ function computeGroupOffence(
   if (skillDb.flag('Cruelty') && skillDb.getEvalContext().multipliers.Cruelty === undefined) {
     skillDb.setMultiplier('Cruelty', 40);
   }
-  // Lifetap buff auto-active when Lifetap support is linked
+  // Linking Lifetap converts the cost; its damage buff is configured separately.
   if (compatibleSupportNames.has('lifetap')) {
-    skillDb.setCondition('Lifetap', true);
+    skillDb.setCondition('Lifetap', build.game !== 'poe1' || Boolean(
+      build.config.rawInputs?.buffLifetap === true ||
+      skillDb.getEvalContext().conditions.Lifetap ||
+      skillDb.flag('Condition:Lifetap'),
+    ));
   }
   if (compatibleSupportNames.has('inspiration') || compatibleSupportNames.has('awakened inspiration')) {
     const maxInsp = Math.max(5, 5 + skillDb.sum('BASE', 'InspirationMaxCharges', flags, kwFlags));
@@ -8955,22 +8959,38 @@ function computeGroupOffence(
     skillDb.addMod({
       name: 'Damage',
       type: 'MORE',
-      value: ruthlessHitMult / ruthlessBlowPeriod,
+      value: ruthlessHitMult * Math.round(100 / ruthlessBlowPeriod) / 100,
       flags: ModFlag.Hit,
       keywordFlags: 0,
       source: 'Ruthless (Average)',
     });
   }
-  const ruthlessAilMult = skillDb.sum('BASE', 'RuthlessBlowAilmentMultiplier', flags, kwFlags);
-  if (ruthlessAilMult > 0) {
-    skillDb.addMod({
-      name: 'Damage',
-      type: 'MORE',
-      value: ruthlessAilMult / ruthlessBlowPeriod,
-      flags: ModFlag.Ailment | ModFlag.Dot,
-      keywordFlags: 0,
-      source: 'Ruthless (Ailment Average)',
-    });
+  // The ailment pass applies RuthlessBlowAilmentMultiplier itself. Injecting
+  // another Damage MORE here would apply the same bonus twice to bleeding.
+
+  // Phase Run's secondary buff applies to self-used melee physical hits.
+  if (build.game === 'poe1' && isAttack && (flags & ModFlag.Melee) !== 0 &&
+      !effectiveSkillTypeSet.has('summonstotem') && !effectiveSkillTypeSet.has('totem')) {
+    let phaseRunMore = 0;
+    for (const group of build.skills) {
+      if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet))) continue;
+      const item = group.slot && build.equipped[group.slot] ? build.items[build.equipped[group.slot]!] : undefined;
+      const rules = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
+      for (const instance of group.gems) {
+        if (!instance.enabled || instance.enableGlobal1 === false) continue;
+        const def = getGemById('poe1', instance.gemId);
+        if (def?.id !== 'poe1_phaserun') continue;
+        const bonus = resolveGemBonuses(def, baseBuses.playerDb, rules);
+        const entry = resolveGemLevelEntry(def, Math.min(40, Math.max(1, instance.level + bonus.levelBonus)));
+        const physicalMore = (entry?.compiledMods ?? def.compiledMods ?? []).find((m) => m.name === 'PhysicalDamage' && m.type === 'MORE');
+        if (typeof physicalMore?.value === 'number') phaseRunMore = Math.max(phaseRunMore, physicalMore.value);
+      }
+    }
+    if (phaseRunMore > 0) {
+      skillDb.addMod({ name: 'PhysicalDamage', type: 'MORE', value: phaseRunMore *
+        Math.max(0, 1 + skillDb.sum('INC', 'BuffEffect') / 100) * skillDb.more('BuffEffect'),
+        flags: ModFlag.Melee, keywordFlags: 0, source: 'Skill: Phase Run' });
+    }
   }
 
   // PoE 1 Warcry Exerted Attacks (Overexertion, Intimidating Cry, Rallying Cry, War Bringer, Echoes of Creation — CalcOffence.lua:2888-2950)
@@ -8988,6 +9008,7 @@ function computeGroupOffence(
     !effectiveSkillTypeSet.has('totem') &&
     !compatibleSupportNames.has('multistrike') &&
     !compatibleSupportNames.has('awakened multistrike');
+  let poe1FistOfWarHitEffect = 1;
   if (isExertableMelee) {
     const exertingWarcries = new Map<string, number>();
     const warcryModeMax = Boolean(
@@ -9016,6 +9037,12 @@ function computeGroupOffence(
     ) / 100;
     const exertAttackRate = exertActionSpeed / Math.max(0.001,
       exertBaseTime / exertSpeed + Math.max(0, skillDb.sum('BASE', 'TotalAttackTime', flags, kwFlags)));
+    if (effectiveSkillTypeSet.has('slam')) {
+      const fistDamage = skillDb.sum('BASE', 'FistOfWarDamageMultiplier', flags, kwFlags);
+      const fistCooldown = Math.max(0.1, skillDb.sum('BASE', 'FistOfWarCooldown', flags, kwFlags) || 1.8);
+      const fistUptime = warcryModeMax ? 1 : Math.min(1, 1 / (exertAttackRate * fistCooldown));
+      poe1FistOfWarHitEffect = 1 + fistDamage / 100 * fistUptime;
+    }
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       if (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
@@ -11291,13 +11318,35 @@ function computeGroupOffence(
       const pdrFloor = build.game === 'poe2' ? -1.0 : -0.75;
       const pdrCap = 0.75;
       if ((eArm > 0 || baseEnemyPdr !== 0) && rawAvg > 0) {
-        const armPdrNonCrit = eArm > 0 ? eArm / (eArm + ruleset.armourFormulaFactor * rawAvg * doubleDamageMult) : 0;
-        const pdrNonCrit = Math.max(pdrFloor, Math.min(pdrCap, armPdrNonCrit + baseEnemyPdr));
+        // Fist of War modifies the physical hit before armour is evaluated.
+        // Its damage multiplier is applied after this pass, so scale only the
+        // hit used by the armour formula here, using the same exert attack rate.
+        const armourHit = rawAvg * doubleDamageMult * poe1FistOfWarHitEffect;
+        const armPdrNonCrit = eArm > 0 ? eArm / (eArm + ruleset.armourFormulaFactor * armourHit) : 0;
+        let ignorePdrChance = build.game === 'poe1'
+          ? Math.min(100, Math.max(0, skillDb.sum('BASE',
+              ['ChanceToIgnoreEnemyPhysicalDamageReduction', 'EnemyPhysicalDamageReductionIgnoreChance'], flags, kwFlags) +
+              groupEnemyDb.sum('BASE', 'PhysicalDamageReductionIgnoreChance', flags, kwFlags)))
+          : 0;
+        if (build.game === 'poe1' && ignorePdrChance > 0 && ignorePdrChance < 100) {
+          const mode = build.config.rawInputs?.ChanceToIgnoreEnemyPhysicalDamageReductionMode;
+          if (mode === 'MAX') ignorePdrChance = 100;
+          else if (mode === 'MIN') ignorePdrChance = 0;
+        }
+        const fullyIgnorePdr = build.game === 'poe1' && skillDb.flag('IgnoreEnemyPhysicalDamageReduction', flags, kwFlags);
+        const partialIgnore = build.game === 'poe1'
+          ? skillDb.sum('BASE', 'PartialIgnoreEnemyPhysicalDamageReduction', flags, kwFlags) : 0;
+        const effectivePdr = (armourPdr: number) => {
+          if (fullyIgnorePdr || ignorePdrChance >= 100) return 0;
+          const pdr = Math.max(pdrFloor, Math.min(pdrCap, armourPdr + baseEnemyPdr));
+          return pdr > 0 ? pdr * Math.max(0, 1 - (partialIgnore + ignorePdrChance) / 100) : pdr;
+        };
+        const pdrNonCrit = effectivePdr(armPdrNonCrit);
         const critFactor = neverCrit || noCritExtra ? 1 : Math.max(1, critMultiplier / 100);
         const critFrac = neverCrit || noCritExtra ? 0 : critChance / 100;
         if (eArm > 0 && critFrac > 0 && critFactor > 1) {
-          const armPdrCrit = eArm / (eArm + ruleset.armourFormulaFactor * rawAvg * doubleDamageMult * critFactor);
-          const pdrCrit = Math.max(pdrFloor, Math.min(pdrCap, armPdrCrit + baseEnemyPdr));
+          const armPdrCrit = eArm / (eArm + ruleset.armourFormulaFactor * armourHit * critFactor);
+          const pdrCrit = effectivePdr(armPdrCrit);
           const weightedPhys = (1 - critFrac) * (1 - pdrNonCrit) + critFrac * critFactor * (1 - pdrCrit);
           enemyFactor = weightedPhys / effectiveCritMultiplier;
         } else {
@@ -12120,8 +12169,12 @@ function computeGroupOffence(
   let fowAvgMult = 1;
   if (fowDmgMult > 0 && speedExact > 0) {
     const fowCd = Math.max(0.1, skillDb.sum('BASE', 'FistOfWarCooldown', flags, kwFlags) || 1.8);
-    const fowUptime = Math.min(1, (1 / speedExact) / fowCd);
-    fowAvgMult = 1 + (fowDmgMult / 100) * fowUptime;
+    const maxFistOfWar = build.game === 'poe1' && Boolean(
+      skillDb.getEvalContext().conditions.WarcryMaxHit ||
+      String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
+    );
+    const fowUptime = maxFistOfWar ? 1 : Math.min(1, (1 / speedExact) / fowCd);
+    fowAvgMult = poe1FistOfWarHitEffect > 1 ? poe1FistOfWarHitEffect : 1 + (fowDmgMult / 100) * fowUptime;
   }
 
   // Dynamic PoB `preDamageFunc` multi-projectile & sequence `dpsMultiplier` rules
@@ -12405,12 +12458,8 @@ function computeGroupOffence(
   const avgHitWithCrit = effectiveCanHit
     ? Math.round(totalAvgHit * effectiveCritMultiplier * doubleDamageMult * fowAvgMult * 100) / 100
     : 0;
-  const poe1WarcryMaxHit = isExertableMelee && Boolean(
-    skillDb.getEvalContext().conditions.WarcryMaxHit ||
-    String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
-  );
   const hitDps = effectiveCanHit
-    ? Math.round(avgHitWithCrit * (poe1WarcryMaxHit ? 1 : hitRateForDps) * dpsMult * (hitChance / 100) * 100) / 100
+    ? Math.round(avgHitWithCrit * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100
     : 0;
 
   // Impale DPS (PoB 1 CalcOffence.lua:5648-5680: 10% stored PRE-MITIGATION phys hit * (1 + impaleEffect) * impaleStacks,
