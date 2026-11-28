@@ -2650,6 +2650,11 @@ export function evaluateAurasAndWatchersEye(
   // Honor explicit `rawInputs.bloodSandStance` case-insensitively (e.g. "SAND" / "BLOOD" / 1 / 2),
   // and otherwise mirror whatever stance engine.ts already resolved from `skillPart` onto enemyDb.
   if (build.game === 'poe1') {
+    // Match PoB's config producer: only an explicit INC state adds the poison penalty.
+    const plagueState = build.config.rawInputs?.plagueBearerState;
+    const plagueStateKey = typeof plagueState === 'string' ? plagueState.trim().toUpperCase() : '';
+    playerDb.setCondition('PlagueBearerIncubating', plagueStateKey === 'INC');
+    playerDb.setCondition('PlagueBearerInfecting', plagueStateKey === 'INF');
     const pConds = playerDb.getEvalContext().conditions;
     const rawStance = build.config.rawInputs?.bloodSandStance;
     const rawStanceStr = typeof rawStance === 'string' ? rawStance.trim().toLowerCase() : '';

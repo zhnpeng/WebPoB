@@ -3306,6 +3306,14 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   // Wave 7I: Shard-C 10-build audit passives & uniques
   {
+    pattern: /^\+(\d+) to maximum number of Sacred Wisps$/i,
+    build: (m, src) => [mkMod('SacredWispsAdditionalMaxCount', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^\+(\d+) to number of Sacred Wisps Summoned$/i,
+    build: (m, src) => [mkMod('SacredWispsAdditionalSummonedCount', 'BASE', Number(m[1]), src)],
+  },
+  {
     pattern: /^Enemy Monsters within \d+ metres have at least (\d+)% of Life Reserved$/i,
     build: (m, src) => [mkMod('EnemyLifeReservedPct', 'MAX', Number(m[1]), src)],
   },

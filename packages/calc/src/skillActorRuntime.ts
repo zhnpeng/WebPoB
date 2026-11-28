@@ -2371,42 +2371,48 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             ? poisonChanceOnHitPct / effPoisonChanceOnHitPct
             : 1;
 
-        let scaledBase = 0;
-        if (baseChaos > 0) {
-          const names = ['Damage', 'ChaosDamage', 'DotDamage', 'PoisonDamage'];
-          const inc = skillDb.sum('INC', names, ailmentDamageFlags, poisonKw);
-          const more = skillDb.more(names, ailmentDamageFlags, poisonKw);
-          scaledBase += baseChaos * Math.max(0, 1 + inc / 100) * more;
-        }
-        if (basePhys > 0) {
-          const names = ['Damage', 'PhysicalDamage', 'ChaosDamage', 'DotDamage', 'PoisonDamage'];
-          const inc = skillDb.sum('INC', names, ailmentDamageFlags, poisonKw);
-          const more = skillDb.more(names, ailmentDamageFlags, poisonKw);
-          scaledBase += basePhys * nonChaosWeight * Math.max(0, 1 + inc / 100) * more;
-        }
-        if (!dealNoEle) {
-          for (const el of ['Fire', 'Cold', 'Lightning'] as const) {
-            if (dealNoNonFire && el !== 'Fire') continue;
-            if ((el === 'Fire' && dealNoFire) || (el === 'Cold' && dealNoCold) || (el === 'Lightning' && dealNoLight)) {
-              continue;
+        const scaledBaseForCrit = (isCrit: boolean): number =>
+          withTemporaryCondition(skillDb, 'CriticalStrike', isCrit, () => {
+            let scaledBase = 0;
+            if (baseChaos > 0) {
+              const names = ['Damage', 'ChaosDamage', 'DotDamage', 'PoisonDamage'];
+              const inc = skillDb.sum('INC', names, ailmentDamageFlags, poisonKw);
+              const more = skillDb.more(names, ailmentDamageFlags, poisonKw);
+              scaledBase += baseChaos * Math.max(0, 1 + inc / 100) * more;
             }
-            if (!allCanPoison && !skillDb.flag(`${el}CanPoison`, flags, poisonKw)) continue;
-            const baseEl = getPoe1ScaledBaseForAilment(el, 0.5);
-            if (baseEl <= 0) continue;
-            const names = ['Damage', 'ElementalDamage', `${el}Damage`, 'ChaosDamage', 'DotDamage', 'PoisonDamage'];
-            const inc = skillDb.sum('INC', names, ailmentDamageFlags, poisonKw);
-            const more = skillDb.more(names, ailmentDamageFlags, poisonKw);
-            scaledBase += baseEl * nonChaosWeight * Math.max(0, 1 + inc / 100) * more;
-          }
-        }
+            if (basePhys > 0) {
+              const names = ['Damage', 'PhysicalDamage', 'ChaosDamage', 'DotDamage', 'PoisonDamage'];
+              const inc = skillDb.sum('INC', names, ailmentDamageFlags, poisonKw);
+              const more = skillDb.more(names, ailmentDamageFlags, poisonKw);
+              scaledBase += basePhys * nonChaosWeight * Math.max(0, 1 + inc / 100) * more;
+            }
+            if (!dealNoEle) {
+              for (const el of ['Fire', 'Cold', 'Lightning'] as const) {
+                if (dealNoNonFire && el !== 'Fire') continue;
+                if ((el === 'Fire' && dealNoFire) || (el === 'Cold' && dealNoCold) || (el === 'Lightning' && dealNoLight)) {
+                  continue;
+                }
+                if (!allCanPoison && !skillDb.flag(`${el}CanPoison`, flags, poisonKw)) continue;
+                const baseEl = getPoe1ScaledBaseForAilment(el, 0.5);
+                if (baseEl <= 0) continue;
+                const names = ['Damage', 'ElementalDamage', `${el}Damage`, 'ChaosDamage', 'DotDamage', 'PoisonDamage'];
+                const inc = skillDb.sum('INC', names, ailmentDamageFlags, poisonKw);
+                const more = skillDb.more(names, ailmentDamageFlags, poisonKw);
+                scaledBase += baseEl * nonChaosWeight * Math.max(0, 1 + inc / 100) * more;
+              }
+            }
 
-        if (scaledBase > 0) {
+            return scaledBase;
+          });
+        const nonCritScaledBase = scaledBaseForCrit(false);
+        const critScaledBase = scaledBaseForCrit(true);
+        if (nonCritScaledBase > 0 || critScaledBase > 0) {
           const weightedSource = weightByCrit(
             effPoisonChanceOnHitPct,
             effPoisonChanceOnCritPct,
             critFrac,
-            scaledBase * nonCritMulti,
-            scaledBase * critMulti,
+            nonCritScaledBase * nonCritMulti,
+            critScaledBase * critMulti,
           );
           const poisonRepeatMult = cannotPoisonAlreadyPoisoned
             ? finalRepeatAilmentMult

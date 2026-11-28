@@ -1707,10 +1707,11 @@ export function evaluatePersistentBuffAndStanceSkills(
         addPlayerMod({
           name: 'Damage',
           type: 'MORE',
-          value: 20,
+          value: game === 'poe1' ? -20 : 20,
           flags: 0,
           keywordFlags: KeywordFlag.Poison,
           source: 'Plague Bearer',
+          ...(game === 'poe1' ? { tags: [{ type: 'Condition' as const, var: 'PlagueBearerIncubating' }] } : {}),
         });
         appliedSkills.push('Plague Bearer');
         continue;
