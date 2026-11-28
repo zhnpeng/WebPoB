@@ -1069,6 +1069,17 @@ export function resolvePoe2MetaGemGroup(
 // 3. Persistent Spirit Buffs (PoE 2), Stances, Vaal Gating & Herald of Agony (PoE 1)
 // ============================================================================
 
+/** PoB1's limit includes the base totem, linked supports, and ballista-only additions. */
+export function resolvePoe1TotemLimit(db: ModDB, flags: number, keywordFlags: number, ballista: boolean): number {
+  const override = db.override('ActiveTotemLimit', flags, keywordFlags);
+  if (override !== null) return Math.max(0, Math.floor(override));
+  const stats = ['ActiveTotemLimit', ...(ballista ? ['ActiveBallistaLimit', 'ActiveBallistaTotemsLimit'] : [])];
+  const hasBondLimit = db.calcStat('ActiveTotemLimit', flags, keywordFlags).sources
+    .some((source) => /ancestral bond/i.test(source.source));
+  const grantedBondLimit = db.flag('AncestralBond') && !hasBondLimit ? 1 : 0;
+  return Math.max(1, Math.floor(1 + grantedBondLimit + db.sum('BASE', stats, flags, keywordFlags)));
+}
+
 /** Resolve buff gem levels with the same socketed/global and linked Empower bonuses as active skills. */
 export function resolveEffectiveBuffGemLevel(
   def: GemDefinition,

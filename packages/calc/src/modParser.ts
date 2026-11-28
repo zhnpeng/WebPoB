@@ -23,7 +23,7 @@ function capWord(s: string): string {
 interface ParserRule {
   pattern: RegExp;
   poe1Only?: boolean;
-  build: (match: RegExpMatchArray, source: string) => Mod[];
+  build: (match: RegExpMatchArray, source: string, opts?: ParseModOptions) => Mod[];
 }
 
 function mapSlotTokens(rawSlots: string): Array<'BodyArmour' | 'Shield' | 'Helmet' | 'Focus' | 'Boots' | 'Gloves'> {
@@ -1360,13 +1360,15 @@ const PARSER_RULES: ParserRule[] = [
   // Speed (including element-specific Cast/Attack speed on official trees)
   {
     pattern: /^(\d+)% (increased|more|less) Attack and Cast Speed$/i,
-    build: (m, src) => {
+    build: (m, src, opts) => {
       const val = m[2]!.toLowerCase() === 'less' ? -Number(m[1]) : Number(m[1]);
       const type: ModType = m[2]!.toLowerCase() === 'increased' ? 'INC' : 'MORE';
-      return [
+      if (opts?.game !== 'poe1') return [
         mkMod('Speed', type, val, src, ModFlag.Attack),
         mkMod('Speed', type, val, src, ModFlag.Spell),
       ];
+      // A shared increase applies once when cast speed also applies to attacks.
+      return [mkMod('Speed', type, val, src)];
     },
   },
   {
@@ -1531,10 +1533,14 @@ const PARSER_RULES: ParserRule[] = [
     build: (m, src) => [mkMod('DotMultiplier', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% (increased|more|less) (?:Burning|Ignite) Damage$/i,
-    build: (m, src) => {
+    pattern: /^(\d+)% (increased|more|less) (Burning|Ignite) Damage$/i,
+    build: (m, src, opts) => {
       const val = m[2]!.toLowerCase() === 'less' ? -Number(m[1]) : Number(m[1]);
-      return [mkMod('IgniteDamage', m[2]!.toLowerCase() === 'increased' ? 'INC' : 'MORE', val, src)];
+      const type = m[2]!.toLowerCase() === 'increased' ? 'INC' : 'MORE';
+      if (m[3]!.toLowerCase() === 'burning' && opts?.game !== 'poe2') {
+        return [mkMod('FireDamage', type, val, src, ModFlag.Dot)];
+      }
+      return [mkMod('IgniteDamage', type, val, src)];
     },
   },
   {
@@ -2613,7 +2619,7 @@ export function parseModLine(rawLine: string, source: string, opts?: ParseModOpt
     const match = canonical.match(rule.pattern);
     if (match) {
       if (rule.poe1Only && opts?.game === 'poe2') return [];
-      const built = rule.build(match, source);
+      const built = rule.build(match, source, opts);
       if (built.length > 0) return built;
     }
   }

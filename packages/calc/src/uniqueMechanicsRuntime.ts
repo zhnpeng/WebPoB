@@ -2467,7 +2467,9 @@ export function evaluatePostPoolBuildEnablingUniques(
 
       // 16. Wilma's Requital ("Increases and Reductions to Cast Speed apply to Attack Speed")
       if (/^Increases and Reductions to Cast Speed apply to Attack Speed$/i.test(line)) {
-        if (!hasStatSource(db, 'Speed', 'INC', "Wilma's Requital")) {
+        // The canonical flag lets the skill query cast-speed increases directly,
+        // including modifiers added after this phase. Only mirror for unparsed callers.
+        if (!db.flag('CastSpeedAppliesToAttackSpeed') && !hasStatSource(db, 'Speed', 'INC', "Wilma's Requital")) {
           const castSpeedMods = getRawModsForStat(db, 'Speed').filter(
             (m) =>
               m.type === 'INC' &&

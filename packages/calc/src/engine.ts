@@ -1,3 +1,4 @@
+import { normalizeStatLineToEn } from '@webpob/i18n';
 import {
   DAMAGE_TYPES,
   KeywordFlag,
@@ -91,6 +92,7 @@ import {
   resolveEffectiveWeaponSetForSkill,
   resolveEffectiveBuffGemLevel,
   resolvePoe2MetaGemGroup,
+  resolvePoe1TotemLimit,
   resolveWarcryBuffTiming,
 } from './multiPartAndMetaRuntime.js';
 import {
@@ -810,10 +812,14 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
         .map((s) => s.trim())
         .filter(Boolean),
     );
-    const parsedNodeMods = parseModLines(
-      effectiveStats,
-      `Tree: ${tattooOverride?.name ?? node.name.en}`,
-    );
+    // Supply game context only for the changed speed/burning rules, preserving
+    // legacy passive parsing for unrelated game-exclusive phrasing.
+    const gameAwareStats = effectiveStats.filter((line) => /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage)$/i.test(normalizeStatLineToEn(line)));
+    const nodeSource = `Tree: ${tattooOverride?.name ?? node.name.en}`;
+    const parsedNodeMods = [
+      ...parseModLines(effectiveStats.filter((line) => !gameAwareStats.includes(line)), nodeSource),
+      ...parseModLines(gameAwareStats, nodeSource, { game: build.game }),
+    ];
     if (
       build.game === 'poe1' &&
       node.kind === 'keystone' &&
@@ -10820,6 +10826,20 @@ function computeGroupOffence(
     finalBaseAvg[dt] = (finalBaseMin[dt] + finalBaseMax[dt]) / 2;
   }
 
+  if (build.game === 'poe1' && (kwFlags & KeywordFlag.Totem) !== 0) {
+    const configured = build.config.rawInputs?.TotemsSummoned;
+    const limit = resolvePoe1TotemLimit(skillDb, flags, kwFlags,
+      compatibleSupportNames.has('ballista totem') || effectiveSkillTypeSet.has('totemsareballistae'));
+    const summoned = typeof configured === 'number' && Number.isFinite(configured)
+      ? Math.max(0, Math.floor(configured))
+      : Math.max(limit, skillDb.getEvalContext().multipliers.SummonedTotem ?? 0);
+    skillDb.setStat('ActiveTotemLimit', limit);
+    for (const name of ['SummonedTotem', 'TotemsSummoned', 'ActiveTotem']) {
+      skillDb.setMultiplier(name, summoned);
+      groupEnemyDb.setMultiplier(name, summoned);
+    }
+  }
+
   // Step C: Enemy mitigation & DamageTaken from groupEnemyDb (with Double & Triple Damage + High-Impact Mine aura)
   const ruleset = getRuleset(build.game);
   let highImpactMineDd = 0;
@@ -10861,7 +10881,8 @@ function computeGroupOffence(
 
   // DamageTakenConsecratedGround applies ONLY when the ENEMY is on Consecrated Ground (not player-only conditionOnConsecratedGround!).
   const enemyOnConsecGround = Boolean(
-    groupEnemyDb.getEvalContext().conditions.OnConsecratedGround ||
+    (build.game === 'poe1' ? groupEnemyDb.flag('Condition:OnConsecratedGround')
+      : groupEnemyDb.getEvalContext().conditions.OnConsecratedGround) ||
       skillDb.getEvalContext().conditions.EnemyOnConsecratedGround ||
       build.config.rawInputs?.conditionEnemyOnConsecratedGround,
   );
@@ -11060,12 +11081,14 @@ function computeGroupOffence(
       }
     }
     if (skillDb.flag('PointBlank', flags, kwFlags) && (flags & ModFlag.Projectile) !== 0) {
-      const projDist = Number(build.config.rawInputs?.projectileDistance ?? 0);
-      if (projDist > 0) {
+      // PoB1 ConfigOptions defaults travel distance to 40; zero is an explicit
+      // point-blank hit, and the penalty reaches its cap at 120 units.
+      const projDist = Number(build.config.rawInputs?.projectileDistance ?? 40);
+      if (Number.isFinite(projDist) && projDist >= 0) {
         let pbMore = 0;
         if (projDist <= 10) pbMore = 30;
         else if (projDist <= 35) pbMore = 30 * (1 - (projDist - 10) / 25);
-        else pbMore = -30 * Math.min(1, (projDist - 35) / 115);
+        else pbMore = -30 * Math.min(1, (projDist - 35) / 85);
         if (pbMore !== 0) {
           skillDb.addMod({
             name: 'Damage',
@@ -12102,6 +12125,8 @@ function computeGroupOffence(
           (isTrapSkill ? skillDb.sum('INC', 'TrapThrowingSpeed', speedQueryFlags, kwFlags) : 0)) +
     specialSkillDmg.hitRateIncPct;
   const isPoe2Flicker = build.game === 'poe2' && activeNameLower === 'flicker strike';
+  // Wilma redirects increases/reductions, not more/less cast-speed multipliers.
+  const speedMoreQueryFlags = build.game === 'poe1' ? baseSpeedQueryFlags : speedQueryFlags;
   const skillTimeDiv = isAttack
     ? Math.max(0.1, skillDb.more('SkillAttackTime', speedQueryFlags, kwFlags))
     : 1;
@@ -12110,7 +12135,7 @@ function computeGroupOffence(
       ? skillDb.more('MineLayingSpeed', speedQueryFlags, kwFlags)
       : build.game === 'poe1' && isTrapSkill
         ? skillDb.more('TrapThrowingSpeed', speedQueryFlags, kwFlags)
-        : (skillDb.more('Speed', speedQueryFlags, kwFlags) / skillTimeDiv) *
+        : (skillDb.more('Speed', speedMoreQueryFlags, kwFlags) / skillTimeDiv) *
           (isMineSkill ? skillDb.more('MineLayingSpeed', speedQueryFlags, kwFlags) : 1) *
           (isTrapSkill ? skillDb.more('TrapThrowingSpeed', speedQueryFlags, kwFlags) : 1)) *
     (isPoe2Flicker ? 1 : specialSkillDmg.hitRateMoreMult);
