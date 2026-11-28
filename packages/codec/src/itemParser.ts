@@ -37,12 +37,12 @@ const SLOT_KEYWORDS: Array<{ pattern: RegExp; slot: EquipmentSlotId | 'Any'; wea
   { pattern: /\b(?:flask|tincture)\b|药剂|酊剂/i, slot: 'Flask 1' },
   { pattern: /\bcharm\b|咒符|护符/i, slot: 'Charm 1' },
   // Jewellery & specific armour slots BEFORE Body Armour (so "Plate Greaves", "Leather Belt", "Chainmail Gauntlets" never match "Plate"/"Leather"/"Mail")
-  { pattern: /\b(?:belt|vise|sash)\b|腰带|束带/i, slot: 'Belt' },
+  { pattern: /\b(?:belt|vise|sash|obi)\b|腰带|束带/i, slot: 'Belt' },
   { pattern: /\b(?:ring|signet)\b|戒指|指环/i, slot: 'Ring 1' },
   { pattern: /\b(?:amulet|talisman)\b|项链|护颈|护身符/i, slot: 'Amulet' },
-  { pattern: /\b(?:gloves|gauntlets|mitts|bracers|wraps|cuffs|manchettes|handwraps|vambraces|knuckles|fists of stone)\b|手套|护手|手甲|护腕/i, slot: 'Gloves' },
+  { pattern: /\b(?:gloves|gauntlets|mitts|bracers|wraps|cuffs|manchettes|handwraps|vambraces|knuckles|gages|fists of stone)\b|手套|护手|手甲|护腕|石拳/i, slot: 'Gloves' },
   { pattern: /\b(?:boots|greaves|sandals|shoes|slippers|sabatons|leggings|sollerets|calkins|buskins|treads|moccasins|footwraps|striders)\b|鞋子|长靴|战靴|便鞋|行靴|护胫|靴/i, slot: 'Boots' },
-  { pattern: /\b(?:helmet|circlet|crown|tiara|helm|mask|hood|cap|burgonet|pelt|bascinet|sallet|coif|visage|casque|tricorne|cage|greathelm|barbute|guise|veil|diadem|hat|skullcap)\b|头盔|头环|王冠|冠冕|头冠|帽|面具|兜帽/i, slot: 'Helmet' },
+  { pattern: /\b(?:helmet|circlet|crown|tiara|helm|mask|hood|cap|burgonet|pelt|bascinet|sallet|coif|visage|casque|tricorne|cage|greathelm|barbute|guise|veil|diadem|hat|skullcap)\b|头盔|头环|王冠|冠冕|头冠|之冠|帽|面具|兜帽/i, slot: 'Helmet' },
   { pattern: /\b(?:shield|buckler|focus|quiver|targe|aegis)\b|盾|法器|箭袋/i, slot: 'Weapon 2' },
   // Weapons (strict English word boundaries so "Daggerfoot Shoes" or "Ornate Ringmail" never collide)
   { pattern: /\b(?:wands?|horns?)\b|法杖|魔杖/i, slot: 'Weapon 1', weaponType: 'Wand', twoHanded: false },
@@ -51,16 +51,16 @@ const SLOT_KEYWORDS: Array<{ pattern: RegExp; slot: EquipmentSlotId | 'Any'; wea
   { pattern: /\b(?:crossbows?|arbalests?|cannons?)\b|战弩|十字弓|弩/i, slot: 'Weapon 1', weaponType: 'Crossbow', twoHanded: true },
   { pattern: /\b(?:bows?|longbow|shortbow|recurve)\b|长弓|弓/i, slot: 'Weapon 1', weaponType: 'Bow', twoHanded: true },
   { pattern: /\bspears?\b|\bglaives?\b|\bpikes?\b|\blances?\b|\bharpoons?\b|\btridents?\b|\bpartisans?\b|战矛|长矛/i, slot: 'Weapon 1', weaponType: 'Sword', twoHanded: false },
-  { pattern: /\b(?:daggers?|ambushers?|kris|sai|poignard|stiletto|dirk|skean|knife)\b|匕首/i, slot: 'Weapon 1', weaponType: 'Dagger', twoHanded: false },
-  { pattern: /\b(?:claws?|paws?|stabbers?|fists?|katar|talon|awl|gouger)\b|爪/i, slot: 'Weapon 1', weaponType: 'Claw', twoHanded: false },
-  { pattern: /\b(?:two[\s-]hand(?:ed)? sword|greatsword|claymore|bastard sword|exquisite blade)\b|双手剑/i, slot: 'Weapon 1', weaponType: 'Sword', twoHanded: true },
-  { pattern: /\b(?:swords?|rapier|foil|estoc|sabre|cutlass|scimitar|gladius|falchion|blade)\b|剑/i, slot: 'Weapon 1', weaponType: 'Sword', twoHanded: false },
-  { pattern: /\b(?:two[\s-]hand(?:ed)? axe|greataxe|chopper|labrys|fleshripper|poleaxe|halberd|bardiche)\b|双手斧/i, slot: 'Weapon 1', weaponType: 'Axe', twoHanded: true },
+  { pattern: /\b(?:daggers?|ambushers?|kris|sai|poignard|stiletto|dirk|skean|knife|trisula)\b|匕首/i, slot: 'Weapon 1', weaponType: 'Dagger', twoHanded: false },
+  { pattern: /\b(?:claws?|paws?|stabbers?|fists?|katar|talon|awl|gouger|ripper)\b|爪/i, slot: 'Weapon 1', weaponType: 'Claw', twoHanded: false },
+  { pattern: /\b(?:two[\s-]hand(?:ed)? sword|greatsword|longsword|claymore|bastard sword|exquisite blade)\b|双手剑/i, slot: 'Weapon 1', weaponType: 'Sword', twoHanded: true },
+  { pattern: /\b(?:swords?|rapier|foil|estoc|sabre|cutlass|scimitar|gladius|falchion|blade|spiritblade|spike)\b|剑/i, slot: 'Weapon 1', weaponType: 'Sword', twoHanded: false },
+  { pattern: /\b(?:two[\s-]hand(?:ed)? axe|greataxe|chopper|labrys|fleshripper|poleaxe|halberd|bardiche|woodsplitter)\b|双手斧/i, slot: 'Weapon 1', weaponType: 'Axe', twoHanded: true },
   { pattern: /\b(?:axes?|cleaver|hatchet|tomahawk)\b|斧/i, slot: 'Weapon 1', weaponType: 'Axe', twoHanded: false },
-  { pattern: /\b(?:two[\s-]hand(?:ed)? mace|greatmace|greatclub|greathammer|maul|sledgehammer|piledriver|meatgrinder)\b|双手锤/i, slot: 'Weapon 1', weaponType: 'Mace', twoHanded: true },
-  { pattern: /\b(?:maces?|sceptres?|flails?|hammers?|clubs?|gavel|cudgel|bludgeon|morningstar|fetish|sekhem)\b|权杖|短杖|连枷|锤/i, slot: 'Weapon 1', weaponType: 'Mace', twoHanded: false },
+  { pattern: /\b(?:two[\s-]hand(?:ed)? mace|greatmace|greatclub|greathammer|maul|sledgehammer|sledge|piledriver|meatgrinder)\b|双手锤/i, slot: 'Weapon 1', weaponType: 'Mace', twoHanded: true },
+  { pattern: /\b(?:maces?|sceptres?|flails?|hammers?|clubs?|gavel|cudgel|bludgeon|morning\s*star|fetish|sekhem|veridical chain)\b|权杖|短杖|连枷|锤/i, slot: 'Weapon 1', weaponType: 'Mace', twoHanded: false },
   // Body Armour (checked after Gloves/Boots/Helmet/Belt/Shield/Weapons)
-  { pattern: /\b(?:body armour|robe|garb|plate|regalia|vestments?|vest|coat|tunic|brigandine|doublet|jacket|cuirass|armour|hauberk|lamellar|lamellae|chainmail|ringmail|scalemail|mail|mantle|raiment|leather|dragonscale|wyrmscale|garment|markings|jerkin|silks|corselet|breastplate|kaftan|shroud|toga|surcoat)\b|胸甲|长袍|战甲|法衣|背心|外衣|护胸|盔甲/i, slot: 'Body Armour' },
+  { pattern: /\b(?:body armour|robe|garb|plate|regalia|vestments?|vest|coat|tunic|brigandine|doublet|jacket|cuirass|armour|hauberk|lamellar|lamellae|chainmail|ringmail|scalemail|mail|mantle|raiment|leather|dragonscale|wyrmscale|wyvernscale|garment|markings|jerkin|silks|corselet|breastplate|kaftan|shroud|toga|surcoat)\b|胸甲|长袍|战甲|法衣|背心|外衣|护胸|盔甲|束衣/i, slot: 'Body Armour' },
 ];
 
 function inferSlotAndWeapon(hintText: string, game: GameId = 'poe1'): {
@@ -121,7 +121,11 @@ export function parseItemText(
   game: GameId = 'poe1',
   options?: ParseItemOptions,
 ): Item | null {
-  const trimmed = rawText.trim();
+  const trimmed = rawText
+    .trim()
+    .replace(/&apos;|&#39;/gi, "'")
+    .replace(/&quot;/gi, '"')
+    .replace(/&amp;/gi, '&');
   if (!trimmed) return null;
 
   const modRanges = extractModRanges(trimmed);
