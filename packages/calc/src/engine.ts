@@ -4489,7 +4489,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   const hasMasterfulForm = allAllocatedNodeDefs.some(
     (n) => n.name.en.trim().toLowerCase() === 'masterful form',
   );
-  const hasBadgeOfBrotherhood = nonFlaskEquippedForUniques.some(
+  const hasBadgeOfBrotherhood = (build.game === 'poe1' && db.flag('BadgeOfTheBrotherhood')) || nonFlaskEquippedForUniques.some(
     (e) => e.item.name.trim().toLowerCase() === 'badge of the brotherhood',
   );
   const chargesAndRage = resolveEffectiveChargesAndRage({

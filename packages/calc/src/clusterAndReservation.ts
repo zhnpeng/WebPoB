@@ -603,6 +603,10 @@ export function createTreeClusterNotableLookup(
     // Compact historical trees can omit unconnected cluster-only nodes. Preserve
     // the upstream pre-3.30 description rather than substituting modern distance semantics.
     const version = treeVersion?.match(/^(\d+)[_.](\d+)/);
+    if (!node && def && name.trim().toLowerCase() === 'follow-through' && version &&
+      Number(version[1]) === 3 && Number(version[2]) < 28) {
+      return { ...def, st: ['Projectiles deal 15% increased Damage with Hits and Ailments for each remaining Chain'] };
+    }
     if (!node && def && name.trim().toLowerCase() === 'eye to eye' && version &&
       Number(version[1]) === 3 && Number(version[2]) < 30) {
       return { ...def, st: ['25% increased Projectile Damage',
@@ -2820,6 +2824,21 @@ export function evaluateAurasAndWatchersEye(
   }> = [];
   const resolvedMainIdx = build.skills.findIndex((g) => g.id === build.mainSkillGroupId);
   const mainGroupIndex = resolvedMainIdx >= 0 ? resolvedMainIdx : 0;
+  if (build.game === 'poe1') {
+    const mainDef = build.skills[mainGroupIndex]?.gems
+      .filter((gem) => gem.enabled)
+      .map((gem) => lookupGem('poe1', gem.gemId))
+      .find((gem) => gem?.category === 'active');
+    const mainTypes = new Set(mainDef?.skillTypes?.map((type) => type.toLowerCase()));
+    const mainTags = new Set(mainDef?.tags.map((tag) => tag.toLowerCase()));
+    const usedTemporaryMinionSkill = mainTags.has('minion') && mainTypes.has('duration') &&
+      !['triggered', 'trapped', 'remotemined', 'summonstotem', 'permanentminion'].some((type) => mainTypes.has(type)) &&
+      !mainTags.has('herald') && !mainTags.has('aura');
+    if (usedTemporaryMinionSkill || playerDb.getEvalContext().conditions.UsedMinionSkillRecently) {
+      playerDb.setCondition('UsedMinionSkillRecently', true);
+      minionDb.setCondition('UsedMinionSkillRecently', true);
+    }
+  }
   // PoE 2 `Ice Bite I/II` GlobalEffect support buff:
   // Only applies when linked to an Attack/Warcry active skill (never spells like Orb of Storms / Ice Nova),
   // never stacks across multiple skill groups (keep single highest tier), and must NOT re-inject into
@@ -2838,8 +2857,22 @@ export function evaluateAurasAndWatchersEye(
     return null;
   };
 
-  for (let groupIdx = 0; groupIdx < build.skills.length; groupIdx++) {
-    const group = build.skills[groupIdx]!;
+  const auraSkillGroups = [...build.skills];
+  if (build.game === 'poe1') {
+    for (const { slot, item } of equipped) {
+      if (!slot.startsWith('Flask ') || !build.activeFlaskSlots?.[slot]) continue;
+      for (const line of collectCleanItemLines(item)) {
+        const grant = line.match(/^Grants Level (\d+) (.+?) Curse Aura during Effect$/i);
+        if (!grant) continue;
+        const curse = resolveGemFromPobRef('poe1', { nameSpec: grant[2]! });
+        if (!curse) continue;
+        auraSkillGroups.push({ id: `flask-curse-${slot}`, label: 'Flask Curse Aura', enabled: true, slot,
+          gems: [{ instanceId: `flask-curse-${slot}`, gemId: curse.id, level: Number(grant[1]), quality: 0, enabled: true, fromItem: true }] });
+      }
+    }
+  }
+  for (let groupIdx = 0; groupIdx < auraSkillGroups.length; groupIdx++) {
+    const group = auraSkillGroups[groupIdx]!;
     if (!group.enabled) continue;
     if (
       build.game === 'poe2' &&
@@ -3312,6 +3345,7 @@ export function evaluateAurasAndWatchersEye(
           (lowerGemName === 'righteous fire' || lowerGemName === 'righteous fire of arcane devotion');
         const isSmiteBuff = build.game === 'poe1' && lowerGemName === 'smite';
         const isBloodRageBuff = build.game === 'poe1' && lowerGemName === 'blood rage';
+        const isOfferingBuff = build.game === 'poe1' && def.skillTypes?.some((type) => type.toLowerCase() === 'offering');
         const isFlameSurgeBuff = build.game === 'poe1' && lowerGemName === 'flame surge';
         const isFlameWallBuff =
           build.game === 'poe2' &&
@@ -3411,6 +3445,7 @@ export function evaluateAurasAndWatchersEye(
           (isSmiteBuff || tags.has('aura') || (def.manaReservationPct ?? 0) > 0 || canonicalAuraName !== null);
         const isGlobalBuff =
           Boolean(def.isAuraOrBuff) ||
+          isOfferingBuff ||
           (build.game === 'poe1' && lowerGemName === 'thirst for blood') ||
           isHerald ||
           isGolemBuff ||
@@ -3444,7 +3479,8 @@ export function evaluateAurasAndWatchersEye(
           40,
           Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus),
         );
-        const matchingBloodRageQuality = isBloodRageBuff && socketColorByGem.get(gemInst.instanceId) === 'G' ? 10 : 0;
+        const buffColor = def.color === 'green' ? 'G' : def.color === 'red' ? 'R' : def.color === 'blue' ? 'B' : undefined;
+        const matchingBloodRageQuality = (isBloodRageBuff || isOfferingBuff) && buffColor && socketColorByGem.get(gemInst.instanceId) === buffColor ? 10 : 0;
         const effQuality = Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingBloodRageQuality);
 
         const candidate: CandidateAura = {
@@ -3895,11 +3931,17 @@ export function evaluateAurasAndWatchersEye(
     let qualCurseEffInc = 0;
     let qualGolemBuffEffInc = 0;
     let qualArcaneCloakBuffEffInc = 0;
+    let qualOfferingBuffEffInc = 0;
+    const isOfferingBuff = build.game === 'poe1' && Boolean(def.skillTypes?.some((type) => type.toLowerCase() === 'offering'));
     const isArcaneCloakCand = build.game === 'poe1' && lowerAuraName === 'arcane cloak';
     const scaledQualityMods =
       effQuality > 0 && def.qualityCompiledMods
         ? def.qualityCompiledMods
             .map((qm) => {
+              if (isOfferingBuff && qm.name === 'BuffEffect' && qm.type === 'INC' && typeof qm.value === 'number') {
+                qualOfferingBuffEffInc += qm.value * effQuality;
+                return null;
+              }
               if (qm.name === 'CurseEffect' && qm.type === 'INC' && typeof qm.value === 'number') {
                 qualCurseEffInc += Math.trunc(qm.value * effQuality + Math.sign(qm.value) * 1e-9);
                 return null;
@@ -4085,10 +4127,11 @@ export function evaluateAurasAndWatchersEye(
     if (affectedByPhrecia) blockedFromPlayerBy.push('The Hand of Phrecia');
     if (isEnemyOnlyAura) blockedFromPlayerBy.push('EnemyOnlyAura');
 
-    const appliesToPlayer = isAura
+    const appliesToPlayer = isOfferingBuff ? playerDb.flag('OfferingsAffectPlayer') : isAura
       ? !affectedByGenerosity && !affectedByPhrecia && !isEnemyOnlyAura
       : true;
-    const appliesToMinions = isAura && !isEnemyOnlyAura && !supremeEgo;
+    const appliesToMinions = isOfferingBuff || (isAura && !isEnemyOnlyAura && !supremeEgo);
+    const offeringEffectMult = Math.max(0, 1 + (qualOfferingBuffEffInc + playerDb.sum('INC', 'OfferingEffect')) / 100);
 
     const isBannerAura =
       build.game === 'poe1' &&
@@ -4432,7 +4475,9 @@ export function evaluateAurasAndWatchersEye(
             bannerValourMult = 0;
           }
         }
-        const playerMult = isAura
+        const playerMult = isOfferingBuff
+          ? Math.max(0, offeringEffectMult + playerDb.sum('INC', 'OfferingEffectOnSelf') / 100)
+          : isAura
           ? (1 + auraEffectPctForPlayer / 100) * supremeEgoMoreMult * bannerValourMult
           : isHerald
             ? heraldEffectMult
@@ -4525,7 +4570,7 @@ export function evaluateAurasAndWatchersEye(
         }));
         injectCompiledGemMods(tmpMinion, tmpUnused, tmpUnused, forcedMinionTarget, minionSource, {
           game: build.game,
-          effectMultiplier: 1 + auraEffectPctForMinions / 100,
+          effectMultiplier: isOfferingBuff ? offeringEffectMult : 1 + auraEffectPctForMinions / 100,
           scaleMore: true,
         });
         minionMods = collectModsFromDb(tmpMinion);
@@ -5181,7 +5226,7 @@ export function evaluateAurasAndWatchersEye(
     // 5. Feeding Frenzy Support on minion groups (+10% more Minion Damage, +10% inc Minion Speed)
     if (
       hasFeedingFrenzyMinionGroup &&
-      !build.config.rawInputs?.buffFeedingFrenzy &&
+      build.config.rawInputs?.buffFeedingFrenzy === true &&
       !hasStatSource(minionDb, 'Damage', 'MORE', 'Feeding Frenzy')
     ) {
       minionDb.addMod(mkMod('Damage', 'MORE', 10, 'Buff: Feeding Frenzy'));

@@ -3312,6 +3312,17 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   // Wave 7I: Shard-C 10-build audit passives & uniques
   {
+    pattern: /^Projectiles deal (\d+)% increased Damage with Hits and Ailments for each remaining Chain(?:, up to a maximum of (\d+)%)?$/i,
+    build: (m, src) => {
+      const value = Number(m[1]);
+      const tags: ModTag[] = [
+        { type: 'PerStat', stat: 'ChainRemaining', div: 1, ...(m[2] ? { limit: Number(m[2]) / value } : {}) },
+        { type: 'SkillType', skillType: 'Projectile' },
+      ];
+      return [ModFlag.Hit, ModFlag.Ailment].map((flags) => ({ ...mkMod('Damage', 'INC', value, src, flags), tags }));
+    },
+  },
+  {
     pattern: /^Projectiles deal (\d+)% increased Damage with Hits against nearby Enemies$/i,
     build: (m, src) => [mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Projectile | ModFlag.Hit)],
   },
