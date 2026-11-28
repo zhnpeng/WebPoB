@@ -1606,4 +1606,87 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
     // Profile attackTime = 1.3 -> 1/1.3 = 0.77 APS
     expect(hoagRes.perMinion.speed).toBeCloseTo(1 / 1.3, 2);
   });
+
+  it('applies PoE 1 Holy Relic L30 spell scaling, Ranged Animate Weapon default wand stats, SRS 100% Phys->Fire conversion, and PoE 2 high-level minion growth', () => {
+    // 1. PoE 1 Holy Relic Lv.30: 1235..1853 * 1.1445^10 ≈ 4762..7143
+    const hrRes = computeMinionGroupOffence({
+      game: 'poe1',
+      minionBase: {
+        physicalMin: 1235,
+        physicalMax: 1853,
+        attacksPerSecond: 1,
+        critChance: 5,
+        critMultiplier: 130,
+        limitStat: 'ActiveHolyRelicLimit',
+      },
+      minionDb: new ModDB(),
+      enemyDb: new ModDB(),
+      effLevel: 30,
+      gemInst: { gemId: 'poe1_summonholyrelicaltx', level: 30, quality: 20 },
+    });
+    expect(hrRes.perMinion.damageByType.Physical.min).toBeGreaterThan(4700);
+    expect(hrRes.perMinion.damageByType.Physical.max).toBeGreaterThan(7050);
+
+    // 2. PoE 1 Animate Weapon of Ranged Arms: default Wand 25..47 phys, 1.5 APS, 8% crit
+    const awRes = computeMinionGroupOffence({
+      game: 'poe1',
+      minionBase: {
+        physicalMin: 0,
+        physicalMax: 0,
+        attacksPerSecond: 1,
+        critChance: 5,
+        critMultiplier: 130,
+        limitStat: 'ActiveAnimatedWeaponLimit',
+      },
+      minionDb: new ModDB(),
+      enemyDb: new ModDB(),
+      effLevel: 20,
+      gemInst: { gemId: 'poe1_animateweaponalty', level: 20, quality: 0 },
+    });
+    expect(awRes.perMinion.speed).toBeCloseTo(1.5, 2);
+    expect(awRes.perMinion.critChance).toBe(8);
+    expect(awRes.perMinion.damageByType.Physical.average).toBeCloseTo(36, 0);
+
+    // 3. PoE 1 SRS: inherent 100% Phys->Fire conversion converts added flat Physical to Fire
+    const srsDb = new ModDB();
+    srsDb.addMod(mkMod('PhysicalMin', 'BASE', 40));
+    srsDb.addMod(mkMod('PhysicalMax', 'BASE', 60));
+    const srsRes = computeMinionGroupOffence({
+      game: 'poe1',
+      minionBase: {
+        physicalMin: 0,
+        physicalMax: 0,
+        elementalDamage: { Fire: [158, 237] },
+        attacksPerSecond: 2.456,
+        critChance: 5,
+        critMultiplier: 130,
+        limitStat: 'ActiveRagingSpiritLimit',
+      },
+      minionDb: srsDb,
+      enemyDb: new ModDB(),
+      effLevel: 20,
+      gemInst: { gemId: 'poe1_summonragingspirit', level: 20, quality: 0 },
+    });
+    expect(srsRes.perMinion.damageByType.Physical.average).toBe(0);
+    expect(srsRes.perMinion.damageByType.Fire.average).toBeCloseTo((158 + 237) / 2 + 50, 0);
+
+    // 4. PoE 2 Skeletal Sniper Lv.32: 164..304 * 1.1192^12 ≈ 632..1171
+    const sniperRes = computeMinionGroupOffence({
+      game: 'poe2',
+      minionBase: {
+        physicalMin: 164,
+        physicalMax: 304,
+        attacksPerSecond: 0.667,
+        critChance: 5,
+        critMultiplier: 200,
+        limitStat: 'ActiveSkeletonLimit',
+      },
+      minionDb: new ModDB(),
+      enemyDb: new ModDB(),
+      effLevel: 32,
+      gemInst: { gemId: 'poe2_skeletalsniper', level: 32, quality: 20 },
+    });
+    expect(sniperRes.perMinion.damageByType.Physical.min).toBeGreaterThan(620);
+    expect(sniperRes.perMinion.damageByType.Physical.max).toBeGreaterThan(1150);
+  });
 });

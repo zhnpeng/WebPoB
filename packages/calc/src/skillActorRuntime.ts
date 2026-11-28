@@ -3554,9 +3554,6 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   const ruleset = getRuleset(game);
   const effLevel = clamp(Math.floor(input.effLevel ?? input.gemInst?.level ?? 20), 1, 40);
   const baseLevel = minionBase.baseLevel ?? 20;
-  const levelDamageScale =
-    effLevel !== baseLevel ? Math.pow(POB_MINION_DAMAGE_GROWTH_PER_LEVEL, effLevel - baseLevel) : 1;
-
   // Upstream PoB1 `Data/Minions.lua` + `Data/Skills/minion.lua` profile overrides for core summoned minions
   const gemIdLower = (input.gemInst?.gemId ?? '').toLowerCase();
   const isPoe1HolyRelic =
@@ -3568,6 +3565,28 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     game === 'poe1' && gemIdLower === 'poe1_heraldofagony';
   const isPoe1RangedAnimateWeapon =
     game === 'poe1' && gemIdLower === 'poe1_animateweaponalty';
+  const isPoe1RagingSpirit =
+    game === 'poe1' &&
+    (gemIdLower === 'poe1_summonragingspirit' ||
+      gemIdLower === 'poe1_summonragingspiritaltx' ||
+      minionBase.limitStat === 'ActiveRagingSpiritLimit');
+
+  // Level-based base damage scaling:
+  // - PoE 1 Holy Relic (`RelicTriggeredNova`, minion.lua:1013): spell effectiveness scales +2 reqLv/gemLv for L20..30 (~1.1445/lv) and +1 reqLv/gemLv above L30 (~1.07/lv).
+  // - PoE 2 minions (Data/Misc.lua monsterDamageTable): ~1.1192^(effLevel - baseLevel) above Lv.20.
+  // - Default PoE 1 attack minions: POB_MINION_DAMAGE_GROWTH_PER_LEVEL (1.095).
+  let levelDamageScale: number;
+  if (effLevel === baseLevel) {
+    levelDamageScale = 1;
+  } else if (isPoe1HolyRelic && effLevel > baseLevel) {
+    const lv20To30 = Math.min(effLevel, 30) - Math.min(baseLevel, 30);
+    const lvAbove30 = Math.max(0, effLevel - 30) - Math.max(0, baseLevel - 30);
+    levelDamageScale = Math.pow(1.1445, lv20To30) * Math.pow(1.07, lvAbove30);
+  } else if (game === 'poe2' && effLevel > baseLevel) {
+    levelDamageScale = Math.pow(1.1192, effLevel - baseLevel);
+  } else {
+    levelDamageScale = Math.pow(POB_MINION_DAMAGE_GROWTH_PER_LEVEL, effLevel - baseLevel);
+  }
 
   // Sync parent VirulenceStack multiplier onto minionDb for Herald of Agony (`actor = "parent"` in PoB1 act_dex.lua)
   if (isPoe1HeraldOfAgony && input.playerDb) {
@@ -3609,6 +3628,10 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   } else if (minionBase.baseDamage?.Physical) {
     baseMin.Physical += minionBase.baseDamage.Physical[0] * levelDamageScale;
     baseMax.Physical += minionBase.baseDamage.Physical[1] * levelDamageScale;
+  } else if (isPoe1RangedAnimateWeapon) {
+    // Upstream PoB1 default animated ranged weapon (Wand/Lingering Blade: 25-47 base phys, 1.5 APS, 8% crit)
+    baseMin.Physical += 25;
+    baseMax.Physical += 47;
   }
 
   for (const dt of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
@@ -3660,7 +3683,12 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     if (srcEntries.length === 0) return;
 
     // Skill-inherent minion conversions take priority, then external minionDb conversions fill remaining up to 100%
-    const skillConvs = targets.map((t) => Math.max(0, minionBase.conversions?.[`${source}To${t}`] ?? 0));
+    const skillConvs = targets.map((t) => {
+      const explicitConv = minionBase.conversions?.[`${source}To${t}`] ?? 0;
+      if (explicitConv > 0) return explicitConv;
+      if (isPoe1RagingSpirit && source === 'Physical' && t === 'Fire') return 100;
+      return 0;
+    });
     const skillSum = skillConvs.reduce((a, b) => a + b, 0);
     const skillScale = skillSum > 100 ? 100 / skillSum : 1;
     const scaledSkillConvs = skillConvs.map((v) => v * skillScale);
@@ -3780,7 +3808,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   const enemyCritMulti = enemyDb.sum('BASE', 'SelfCritMultiplier', flags, kwFlags);
   const baseCrit = Math.max(
     0,
-    minionBase.critChance +
+    (isPoe1RangedAnimateWeapon && minionBase.critChance === 5 ? 8 : minionBase.critChance) +
       minionDb.sum('BASE', ['BaseCritChance', 'CritChance'], flags, kwFlags) +
       enemyCritBonus,
   );
@@ -4005,7 +4033,9 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     const profileAttackRate =
       isPoe1HeraldOfAgony && POE1_MINION_PROFILES.HeraldOfAgonySpiderPlated?.attackTime
         ? 1 / POE1_MINION_PROFILES.HeraldOfAgonySpiderPlated.attackTime
-        : undefined;
+        : isPoe1RangedAnimateWeapon && minionBase.attacksPerSecond === 1
+          ? 1.5
+          : undefined;
     const baseRate =
       isSpell && minionBase.castTime && minionBase.castTime > 0
         ? 1 / minionBase.castTime
