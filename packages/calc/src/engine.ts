@@ -8320,49 +8320,70 @@ function computeGroupOffence(
     }
   }
 
-  // Wintertide Brand Part 1 average stage + Wintertide's End multiplier (PoB1 act_int.lua:21275)
-  if (activeNameLower === 'wintertide brand' && (resolvedPartStats?.partIndex ?? 1) === 1) {
+  // Wintertide Brand Part 1 (Average Damage) & Part 2 (Manual Stages) stage multiplier (PoB1 act_int.lua:21275)
+  if (activeNameLower === 'wintertide brand') {
     const wbMaxStages = Math.max(1, Math.round(skillDb.sum('BASE', 'Multiplier:WintertideBrandMaxStages') || 20));
     const wbDmgPerStage = skillDb.sum('BASE', 'Multiplier:WintertideBrandDamagePerStage') || 20;
-    const repFreq =
-      typeof activeSkillData?.repeatFrequency === 'number' && activeSkillData.repeatFrequency > 0
-        ? activeSkillData.repeatFrequency
-        : 0.25;
-    const actRate =
-      (1 + skillDb.sum('INC', ['Speed', 'BrandActivationFrequency'], flags, kwFlags) / 100) *
-      skillDb.more('BrandActivationFrequency', flags, kwFlags);
-    const hitInterval = repFreq / Math.max(0.05, actRate);
-    const baseDur =
-      typeof activeSkillData?.duration === 'number' && activeSkillData.duration > 0
-        ? activeSkillData.duration
-        : 3.0;
-    const durMult =
-      Math.max(0.1, 1 + skillDb.sum('INC', 'Duration', flags, kwFlags) / 100) *
-      skillDb.more('Duration', flags, kwFlags);
-    const effDur = baseDur * durMult;
-    const reachedStages = Math.min(Math.floor(effDur / Math.max(0.01, hitInterval)), wbMaxStages);
-    const timeToMax = reachedStages * hitInterval;
-    const timeAtMax = Math.max(0, effDur - timeToMax);
-    const avgStages =
-      effDur > 0
-        ? ((reachedStages * (reachedStages - 1) * 0.5) * hitInterval + reachedStages * timeAtMax) / effDur
-        : reachedStages;
-    const avgDmgMult = avgStages * wbDmgPerStage;
-    const endBase = typeof activeSkillData?.durationTertiary === 'number' ? activeSkillData.durationTertiary : 1.0;
-    const endDur = endBase * durMult;
-    const endUptime = effDur > 0 ? Math.min(1, endDur / effDur) : 0;
-    const attachedLimit = Math.max(1, Math.round(skillDb.sum('BASE', 'BrandsAttachedLimit', flags, kwFlags)));
-    const endDmgMult = reachedStages * wbDmgPerStage;
-    const wbTotalMore = attachedLimit * (100 + avgDmgMult) + endUptime * (100 + endDmgMult) - 100;
-    if (wbTotalMore !== 0) {
-      skillDb.addMod({
-        name: 'Damage',
-        type: 'MORE',
-        value: wbTotalMore,
-        flags: ModFlag.Dot,
-        keywordFlags: 0,
-        source: 'Wintertide Brand Average Multiplier',
-      });
+    const wbPartIdx = resolvedPartStats?.partIndex ?? 1;
+    if (wbPartIdx === 1) {
+      const repFreq =
+        typeof activeSkillData?.repeatFrequency === 'number' && activeSkillData.repeatFrequency > 0
+          ? activeSkillData.repeatFrequency
+          : 0.25;
+      const actRate =
+        (1 + skillDb.sum('INC', ['Speed', 'BrandActivationFrequency'], flags, kwFlags) / 100) *
+        skillDb.more('BrandActivationFrequency', flags, kwFlags);
+      const hitInterval = repFreq / Math.max(0.05, actRate);
+      const baseDur =
+        typeof activeSkillData?.duration === 'number' && activeSkillData.duration > 0
+          ? activeSkillData.duration
+          : 3.0;
+      const durMult =
+        Math.max(0.1, 1 + skillDb.sum('INC', 'Duration', flags, kwFlags) / 100) *
+        skillDb.more('Duration', flags, kwFlags);
+      const effDur = baseDur * durMult;
+      const reachedStages = Math.min(Math.floor(effDur / Math.max(0.01, hitInterval)), wbMaxStages);
+      const timeToMax = reachedStages * hitInterval;
+      const timeAtMax = Math.max(0, effDur - timeToMax);
+      const avgStages =
+        effDur > 0
+          ? ((reachedStages * (reachedStages - 1) * 0.5) * hitInterval + reachedStages * timeAtMax) / effDur
+          : reachedStages;
+      const avgDmgMult = avgStages * wbDmgPerStage;
+      const endBase = typeof activeSkillData?.durationTertiary === 'number' ? activeSkillData.durationTertiary : 1.0;
+      const endDur = endBase * durMult;
+      const endUptime = effDur > 0 ? Math.min(1, endDur / effDur) : 0;
+      const attachedLimit = Math.max(1, Math.round(skillDb.sum('BASE', 'BrandsAttachedLimit', flags, kwFlags)));
+      const endDmgMult = reachedStages * wbDmgPerStage;
+      const wbTotalMore = attachedLimit * (100 + avgDmgMult) + endUptime * (100 + endDmgMult) - 100;
+      if (wbTotalMore !== 0) {
+        skillDb.addMod({
+          name: 'Damage',
+          type: 'MORE',
+          value: wbTotalMore,
+          flags: ModFlag.Dot,
+          keywordFlags: 0,
+          source: 'Wintertide Brand Average Multiplier',
+        });
+      }
+    } else if (wbPartIdx === 2 && wbDmgPerStage > 20) {
+      // Part 2 cmods already apply base 20% MORE per stage; apply only the quality delta (+0.25%/Q per stage)
+      const manualStages = Math.min(wbMaxStages, Math.max(0, xmlExplicitStages ?? wbMaxStages));
+      if (manualStages > 0) {
+        const baseMult = 100 + manualStages * 20;
+        const qualMult = 100 + manualStages * wbDmgPerStage;
+        const qualDeltaMore = (qualMult / baseMult - 1) * 100;
+        if (qualDeltaMore > 0) {
+          skillDb.addMod({
+            name: 'Damage',
+            type: 'MORE',
+            value: qualDeltaMore,
+            flags: ModFlag.Dot,
+            keywordFlags: 0,
+            source: `Wintertide Brand Quality (${manualStages} Stages)`,
+          });
+        }
+      }
     }
   }
 
@@ -8676,14 +8697,30 @@ function computeGroupOffence(
         });
       }
       if (hasRallyingCry) {
-        skillDb.addMod({
-          name: 'Damage',
-          type: 'MORE',
-          value: 15,
-          flags: ModFlag.Attack,
-          keywordFlags: 0,
-          source: 'Rallying Cry (Exerted)',
-        });
+        // PoB1 act_str.lua: Rallying Cry exerts for 5% MORE Attack Damage per nearby ally (max 25% at 5 allies; 0% with 0 allies)
+        const rawAllies =
+          build.config.rawInputs?.multiplierNearbyAlly ??
+          build.config.rawInputs?.multiplierNearbyAllies ??
+          build.config.rawInputs?.nearbyAllies ??
+          build.config.rawInputs?.alliesInPresence;
+        const warcryModeMax = String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX';
+        const nearbyAllies = Math.max(
+          0,
+          Math.min(
+            5,
+            Math.round(Number(rawAllies ?? (warcryModeMax ? 5 : 0)) || 0),
+          ),
+        );
+        if (nearbyAllies > 0) {
+          skillDb.addMod({
+            name: 'Damage',
+            type: 'MORE',
+            value: nearbyAllies * 5,
+            flags: ModFlag.Attack,
+            keywordFlags: 0,
+            source: `Rallying Cry (Exerted, ${nearbyAllies} Allies)`,
+          });
+        }
       }
     }
   }

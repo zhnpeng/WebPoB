@@ -2793,6 +2793,39 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       });
       expect(out.offence.totalDps).toBeGreaterThan(0);
     });
+
+    it('scales Rallying Cry exerted MORE damage strictly by nearby allies (0% at 0 allies, 25% at 5 allies)', () => {
+      const base = createSamplePoe1Build();
+      const weapon = makeWeapon({ id: 'rc_axe', name: 'Test Axe', baseName: 'Vaal Axe' });
+      const mkRcBuild = (nearbyAllies: number): Build => ({
+        ...base,
+        items: { ...base.items, [weapon.id]: weapon },
+        equipped: { ...base.equipped, 'Weapon 1': weapon.id },
+        skills: [
+          {
+            id: 'sg_slam',
+            label: 'Ground Slam',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe1_groundslam', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_rc',
+            label: 'Rallying Cry',
+            enabled: true,
+            gems: [{ instanceId: 'g2', gemId: 'poe1_rallyingcry', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_slam',
+        config: {
+          ...base.config,
+          enemyArmour: 0,
+          rawInputs: { ...base.config.rawInputs, multiplierNearbyAlly: nearbyAllies },
+        },
+      });
+      const out0 = calculateBuild(mkRcBuild(0));
+      const out5 = calculateBuild(mkRcBuild(5));
+      expect(out5.offence.averageHit / out0.offence.averageHit).toBeCloseTo(1.25, 2);
+    });
   });
 
   describe('Layer-2 Oracle Expansion Regression Coverage (PoE 1 & PoE 2)', () => {
