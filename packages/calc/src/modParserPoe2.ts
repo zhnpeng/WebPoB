@@ -3467,6 +3467,20 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^Grants (\d+) additional Skill Slots?$/i,
     build: (m, src) => [mkMod('AdditionalSkillSlots', 'BASE', Number(m[1]), src)],
   },
+  // Wave 7H: Estra's Path ("+X% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier")
+  {
+    pattern: /^\+(\d+)% to (Fire|Cold|Lightning) and (Fire|Cold|Lightning) Resistances per Equipped Item with a (Fire|Cold|Lightning) Resistance Modifier$/i,
+    build: (m, src) => {
+      const r1 = m[2]!.charAt(0).toUpperCase() + m[2]!.slice(1).toLowerCase();
+      const r2 = m[3]!.charAt(0).toUpperCase() + m[3]!.slice(1).toLowerCase();
+      const cond = m[4]!.charAt(0).toUpperCase() + m[4]!.slice(1).toLowerCase();
+      const tags: ModTag[] = [{ type: 'Multiplier', var: `EquippedItemWith${cond}Resist` }];
+      return [
+        { ...mkMod(`${r1}Resist`, 'BASE', Number(m[1]), src), tags },
+        { ...mkMod(`${r2}Resist`, 'BASE', Number(m[1]), src), tags },
+      ];
+    },
+  },
 
   // =========================================================================
   // 5. PoE 2 Skill-Specific & Tag Gem Level Scaling (+X to Level of all <SkillName|Nova|...> Skills)

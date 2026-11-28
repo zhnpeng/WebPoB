@@ -2424,6 +2424,26 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
       expect(parseModLine('Grants 1 additional Skill Slot', 'Item:1')).toEqual([
         expect.objectContaining({ name: 'AdditionalSkillSlots', type: 'BASE', value: 1 }),
       ]);
+      // Wave 7H: Estra's Path
+      expect(
+        parseModLine(
+          '+10% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier',
+          'Tree:EstrasPath',
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'FireResist',
+          type: 'BASE',
+          value: 10,
+          tags: [{ type: 'Multiplier', var: 'EquippedItemWithLightningResist' }],
+        }),
+        expect.objectContaining({
+          name: 'ColdResist',
+          type: 'BASE',
+          value: 10,
+          tags: [{ type: 'Multiplier', var: 'EquippedItemWithLightningResist' }],
+        }),
+      ]);
     });
   });
 });
