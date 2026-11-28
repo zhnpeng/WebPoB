@@ -2642,6 +2642,18 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       return [mkMod('VaalSoulCost', 'MORE', val, src)];
     },
   },
+  // Projectile restrictions affect both projectile counts and conversions to chains/splits.
+  {
+    pattern: /^Fire at most 1 Projectile$/i,
+    build: (_, src) => [mkMod('SingleProjectile', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Modifiers to number of Projectiles instead apply to the number of targets Projectiles Split towards$/i,
+    build: (_, src) => [
+      mkMod('NoAdditionalProjectiles', 'FLAG', true, src),
+      mkMod('AdditionalProjectilesAddSplitsInstead', 'FLAG', true, src),
+    ],
+  },
   // Wave 6F: Frequency-sorted PoE 1 >5% build sweep (AdditionalPoisonChance, Onslaught on Hit, Doryani's Prototype, Aegis Aurora, Triad Grip, Legacy of Fury)
   {
     pattern: /^(\d+)% chance to inflict an additional Poison on the same Target when you inflict Poison$/i,

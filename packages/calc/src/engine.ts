@@ -8457,24 +8457,32 @@ function computeGroupOffence(
   }
   const rawChainBase =
     skillDb.sum('BASE', 'ChainCountMax', flags, kwFlags) +
-    skillDb.sum('BASE', 'ChainCount', flags, kwFlags) +
     arcQualChains +
     pactBeidatExtraChains +
-    (addProjAsChains ? rawExtraProj : 0);
+    (addProjAsChains && !skillDb.flag('SingleProjectile', flags, kwFlags)
+      ? Math.floor(rawExtraProj * skillDb.more('ProjectileCount', flags, kwFlags))
+      : 0);
   const chainMax = Math.max(
     0,
     Math.floor(rawChainBase * skillDb.more('ChainCountMax', flags, kwFlags)),
   );
   const skillChainsUsed = Math.max(
     0,
-    Math.round(Number(build.config.rawInputs?.skillChainCount ?? 0)),
+    Math.min(
+      chainMax,
+      Number(build.config.rawInputs?.skillChainCount ?? skillDb.sum('BASE', 'ChainCount', flags, kwFlags)),
+    ),
   );
   const chainRemaining = Math.max(0, chainMax - skillChainsUsed);
   skillDb.setStat('ChainMax', chainMax);
   skillDb.setMultiplier('ChainMax', chainMax);
   skillDb.setStat('ChainRemaining', chainRemaining);
   skillDb.setMultiplier('ChainRemaining', chainRemaining);
-  const projCount = addProjAsChains ? 1 : Math.max(1, 1 + rawExtraProj);
+  const projCount =
+    addProjAsChains || skillDb.flag('NoAdditionalProjectiles', flags, kwFlags) ||
+    skillDb.flag('SingleProjectile', flags, kwFlags)
+      ? 1
+      : Math.max(1, Math.floor((1 + rawExtraProj) * skillDb.more('ProjectileCount', flags, kwFlags)));
   skillDb.setStat('ProjectileCount', projCount);
   skillDb.setMultiplier('ProjectileCount', projCount);
 
@@ -9479,23 +9487,20 @@ function computeGroupOffence(
         (resolvedPartStats?.partIndex ?? 2) !== 1
       ) {
         let bestFlaskLife = 0;
-        // Official PoB1 (CalcSetup.lua): Life Flask recovery amount scales with `FlaskRecovery` / `FlaskLifeRecovery`
-        // (single-counted via `skillDb`, NOT `FlaskEffect` which only scales utility flask buffs).
-        const flaskRecInc = skillDb.sum('INC', ['FlaskRecovery', 'FlaskLifeRecovery']);
+        // CalcSetup uses Item.flaskData.lifeTotal, computed from local recovery and quality.
+        // Global recovery/effect modifiers change recovery on use, not the flask's item amount.
+        const lifeBases: Record<string, number> = {
+          small: 70, medium: 150, large: 250, greater: 360, grand: 640,
+          giant: 830, colossal: 1000, sacred: 1200, hallowed: 1990,
+          sanctified: 1460, divine: 2400, eternal: 2080,
+        };
         for (const fSlot of ['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] as const) {
           const fId = build.equipped[fSlot];
           const fItem = fId ? build.items[fId] : undefined;
           if (!fItem || !/life flask/i.test(fItem.baseName)) continue;
           const bn = fItem.baseName.toLowerCase();
-          const rawBase = bn.includes('divine')
-            ? 2400
-            : bn.includes('eternal')
-              ? 2080
-              : bn.includes('hallowed')
-                ? 1990
-                : bn.includes('sanctified')
-                  ? 1460
-                  : 1200;
+          const baseType = bn.match(/\b(\w+) life flask\b/)?.[1] ?? '';
+          const rawBase = lifeBases[baseType] ?? 0;
           let localRecInc = 0;
           for (const fl of [...fItem.implicits, ...fItem.explicits]) {
             const mInc = fl.match(/(\d+)%\s+increased\s+(?:Amount\s+Recovered|Life\s+Recovered)/i);
@@ -9504,7 +9509,7 @@ function computeGroupOffence(
             if (mRed) localRecInc -= Number(mRed[1]);
           }
           const qualMult = 1 + Math.max(0, fItem.quality || 0) / 100;
-          const totalRec = rawBase * qualMult * Math.max(0, 1 + localRecInc / 100) * Math.max(0, 1 + flaskRecInc / 100);
+          const totalRec = rawBase * qualMult * Math.max(0, 1 + localRecInc / 100);
           if (totalRec > bestFlaskLife) bestFlaskLife = totalRec;
         }
         if (bestFlaskLife > 0) {
@@ -12478,7 +12483,9 @@ function computeGroupOffence(
     ...(build.game === 'poe1' ? { rawCritMultiplierPct: rawPoe1CritMulti } : {}),
     hitsPerUse: hitsPerUseForAilments,
     isAttack,
-    skillHasDurationTag: effectiveSkillTypeSet.has('duration'),
+    // PoB1 applies generic skill duration to poison only for poisonIsSkillEffect
+    // (e.g. Viper Strike), not merely because the skill has a duration (Caustic Arrow).
+    skillHasDurationTag: build.game !== 'poe1' && effectiveSkillTypeSet.has('duration'),
     skillData:
       Object.keys(mergedSkillData).length > 0
         ? {
