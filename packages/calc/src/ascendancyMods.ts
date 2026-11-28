@@ -1303,7 +1303,9 @@ function applyPoe1PreStatAscendancies(
   if (nodes.has('centerpiece') && !hasRawSourceMod(db, 'GemQuality:all', 'centerpiece')) {
     addMod(db, 'GemQuality:all', 'BASE', 20, 'Ascendancy: Centerpiece');
   }
-  if (nodes.has('light of divinity') && !hasRawSourceMod(db, 'ElementalDamageTaken', 'light of divinity')) {
+  // The ordinary Templar notable shares this name with Phrecia's Paladin
+  // ascendancy, but has no enemy damage-taken modifier.
+  if (nodes.get('light of divinity')?.ascendancyId && !hasRawSourceMod(db, 'ElementalDamageTaken', 'light of divinity')) {
     db.addMod({
       name: 'ElementalDamageTaken',
       type: 'INC',

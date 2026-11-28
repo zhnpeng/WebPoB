@@ -1827,6 +1827,14 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   // Wave 4V: Elementalist Shaper of Storms (ShockMinimum wired natively in engine.ts:5728)
   {
+    pattern: /^(\d+)% increased Damage with Non-Vaal Skills during Soul Gain Prevention$/i,
+    build: (m, src) => [{
+      ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'SoulGainPrevention' },
+        { type: 'SkillType' as const, skillType: 'Vaal', neg: true }],
+    }],
+  },
+  {
     pattern: /^Projectiles gain Damage as they travel farther, dealing up to (\d+)% more Damage with Hits and Ailments$/i,
     build: (m, src) => [{
       ...mkMod('Damage', 'MORE', Number(m[1]), src, 0, KeywordFlag.Hit | KeywordFlag.Ailment),

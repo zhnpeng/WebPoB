@@ -16,7 +16,7 @@ import {
   type WeaponSetId,
 } from '@webpob/core';
 import { ModDB } from './modDb.js';
-import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
+import { parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
 
 export type GemDefLookup = (gemId: string) => GemDefinition | undefined;
@@ -1069,6 +1069,47 @@ export function resolvePoe2MetaGemGroup(
 // 3. Persistent Spirit Buffs (PoE 2), Stances, Vaal Gating & Herald of Agony (PoE 1)
 // ============================================================================
 
+/** Local timing modifiers used when averaging a Warcry buff over its cooldown. */
+export function resolveWarcryBuffTiming(
+  def: GemDefinition,
+  gem: GemInstance,
+  group: SkillGroup,
+  db: ModDB,
+  lookupGem: GemDefLookup,
+  item?: Item,
+): { duration: number; cooldown: number; durationInc: number; durationMore: number; cooldownInc: number; cooldownMore: number } {
+  const socketed = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
+  const bonus = resolveGemBonuses(def, db, socketed);
+  const supports = group.gems.filter((g) => g.enabled).flatMap((inst) => {
+    const support = lookupGem(inst.gemId);
+    if (!support || support.category !== 'support') return [];
+    const ownBonus = resolveGemBonuses(support, db, socketed);
+    const level = Math.max(1, Math.min(40, inst.level + ownBonus.levelBonus));
+    return [{ def: support, level, quality: inst.quality + ownBonus.qualityBonus }];
+  });
+  const linked = supports.map((s) => resolveSupportGemLevelBonus(s.def, def, s.level));
+  const level = Math.max(1, Math.min(40, gem.level + bonus.levelBonus + Math.max(0, ...linked.map((b) => b.levelBonus))));
+  const quality = gem.quality + bonus.qualityBonus + Math.max(0, ...linked.map((b) => b.qualityBonus));
+  const levelEntry = resolveLevelFromMap(def.levelScaling, level);
+  const local = new ModDB();
+  for (const entry of [{ def, level, quality }, ...supports]) {
+    const mods = resolveLevelFromMap(entry.def.levelScaling, entry.level)?.compiledMods ?? entry.def.compiledMods ?? [];
+    for (const mod of [...mods, ...(entry.def.qualityCompiledMods ?? []).map((m) => ({ ...m,
+      value: typeof m.value === 'number' ? m.value * entry.quality : m.value }))]) {
+      if (!['Duration', 'WarcryDuration', 'CooldownRecovery', 'WarcryCooldownRecoveryRate'].includes(mod.name) || typeof mod.value !== 'number') continue;
+      local.addMod({ ...mod, flags: mod.flags ?? 0, keywordFlags: mod.keywordFlags ?? 0,
+        source: 'Warcry Local Timing' });
+    }
+  }
+  const data = { ...def.skillData, ...levelEntry?.skillData };
+  return { duration: typeof data.duration === 'number' ? data.duration : 3.4,
+    cooldown: typeof data.cooldown === 'number' ? data.cooldown : 8,
+    durationInc: local.sum('INC', ['Duration', 'WarcryDuration'], def.modFlags, def.keywordFlags),
+    durationMore: local.more(['Duration', 'WarcryDuration'], def.modFlags, def.keywordFlags),
+    cooldownInc: local.sum('INC', ['CooldownRecovery', 'WarcryCooldownRecoveryRate'], def.modFlags, def.keywordFlags),
+    cooldownMore: local.more(['CooldownRecovery', 'WarcryCooldownRecoveryRate'], def.modFlags, def.keywordFlags) };
+}
+
 export interface PersistentBuffEvalResult {
   appliedSkills: string[];
   activeStance?: 'Blood' | 'Sand';
@@ -1205,15 +1246,19 @@ export function evaluatePersistentBuffAndStanceSkills(
               source: 'Vaal Discipline',
             });
           } else if (lower === 'vaal righteous fire') {
-            const spellMore = 29 + Math.min(12, Math.floor((level - 1) * 0.5));
-            addPlayerMod({
-              name: 'Damage',
-              type: 'MORE',
-              value: spellMore,
-              flags: ModFlag.Spell,
-              keywordFlags: 0,
-              source: 'Vaal Righteous Fire',
-            });
+            const auraAlreadyApplied = playerDb.calcStat('Damage', ModFlag.Spell).sources
+              .some((s) => s.source.startsWith('Aura/Buff: Vaal Righteous Fire'));
+            if (!auraAlreadyApplied) {
+              const bonus = resolveGemBonuses(def, playerDb, []);
+              const buffLevel = Math.max(1, Math.min(40, level + bonus.levelBonus));
+              const compiled = resolveLevelFromMap(def.levelScaling, buffLevel)?.compiledMods ?? def.compiledMods ?? [];
+              const spellMod = compiled.find((m) => m.name === 'Damage' && m.type === 'MORE' && typeof m.value === 'number');
+              const baseSpellMore = typeof spellMod?.value === 'number' ? spellMod.value : 10 + Math.floor((buffLevel - 1) / 2);
+              const buffEffect = Math.max(0, 1 + playerDb.sum('INC', ['BuffEffect', 'BuffEffectOnSelf']) / 100) *
+                playerDb.more(['BuffEffect', 'BuffEffectOnSelf']);
+              addPlayerMod({ name: 'Damage', type: 'MORE', value: Math.floor(baseSpellMore * buffEffect + 1e-9),
+                flags: ModFlag.Spell, keywordFlags: 0, source: 'Vaal Righteous Fire' });
+            }
           } else if (lower === 'vaal molten shell') {
             addPlayerMod({
               name: 'GuardShield',

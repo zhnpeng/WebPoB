@@ -89,6 +89,7 @@ import {
   resolveActiveSkillPartAndStats,
   resolveEffectiveWeaponSetForSkill,
   resolvePoe2MetaGemGroup,
+  resolveWarcryBuffTiming,
 } from './multiPartAndMetaRuntime.js';
 import {
   applyPoolConversionsAndKeystones,
@@ -2957,12 +2958,10 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
           continue;
         }
         appliedWarcryBuffs.add(gn);
-        const lvEntry = resolveGemLevelEntry(gd, Math.max(1, Math.min(40, gm.level)));
-        const sd = lvEntry?.skillData ?? gd.skillData ?? {};
-        const baseDur = typeof sd.duration === 'number' && sd.duration > 0 ? sd.duration : 3.4;
-        const baseCd = typeof sd.cooldown === 'number' && sd.cooldown > 0 ? sd.cooldown : 8;
-        const fullDur = baseDur * Math.max(0, 1 + globalDurInc / 100) * globalDurMore;
-        const actualCd = baseCd / Math.max(0.1, 1 + globalCdrInc / 100);
+        const slotItem = grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
+        const timing = resolveWarcryBuffTiming(gd, gm, grp, db, (id) => getGemById('poe1', id), slotItem);
+        const fullDur = timing.duration * Math.max(0, 1 + (globalDurInc + timing.durationInc) / 100) * globalDurMore * timing.durationMore;
+        const actualCd = timing.cooldown / Math.max(0.1, 1 + (globalCdrInc + timing.cooldownInc) / 100) / timing.cooldownMore;
         const uptime = Math.min(1, fullDur / Math.max(0.1, actualCd));
         const powerCap = gn === 'ancestral cry' ? 15 : gn === "battlemage's cry" ? 30 : 25;
         const powerBonus = Math.floor(Math.min(warcryPower, powerCap) / 5);
@@ -5257,7 +5256,8 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     }
   }
   const lifeUnreserved = Math.max(0, life - totalLifeReservedFlat);
-  db.setStat('LifeReserved', totalLifeReservedFlat);
+  const lifeReservedForStats = Math.min(life, totalLifeReservedFlat);
+  db.setStat('LifeReserved', lifeReservedForStats);
   db.setStat('LifeUnreserved', lifeUnreserved);
   // The Ivory Tower: "+30 to maximum Energy Shield per 100 Reserved Life" (applied BEFORE ES calc & Energy Blade!)
   if (totalLifeReservedFlat > 0) {
@@ -5268,7 +5268,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         if (mIvory) {
           const perVal = Number(mIvory[1]);
           const perDiv = Math.max(1, Number(mIvory[2]));
-          const bonusEs = Math.floor((totalLifeReservedFlat / perDiv) * perVal);
+          const bonusEs = Math.floor(lifeReservedForStats / perDiv) * perVal;
           if (bonusEs > 0) {
             db.addMod({
               name: 'EnergyShield',
