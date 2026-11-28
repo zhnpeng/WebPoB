@@ -3346,6 +3346,42 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^Body Armour grants Unaffected by Damaging Ailments$/i,
     build: (_, src) => [mkMod('UnaffectedByDamagingAilments', 'FLAG', true, src)],
   },
+  // Wave 7D: Remaining PoE 2 Bonded rune modifiers
+  {
+    pattern: /^(\d+)% chance to gain an additional random Charge when you gain a Charge$/i,
+    build: (m, src) => [mkMod('AdditionalRandomChargeOnGainChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Leeches (\d+(?:\.\d+)?)% of maximum Life when you Cast a Spell$/i,
+    build: (m, src) => [mkMod('LifeLeechOnSpellCastPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance for Damage of Enemies Hitting you to be Unlucky$/i,
+    build: (m, src) => [mkMod('EnemyDamageUnluckyChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Guard gained$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('GuardGained', type, value, src)];
+    },
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Runic Ward Regeneration Rate if you've dealt a Critical Hit Recently$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [
+        {
+          ...mkMod('RunicWardRegen', type, value, src),
+          tags: [{ type: 'Condition', var: 'CritRecently' }],
+        },
+      ];
+    },
+  },
+  {
+    pattern: /^Temporary Minion Skills have \+(\d+) to Limit of Minions summoned$/i,
+    build: (m, src) => [mkMod('ActiveMinionLimit', 'BASE', Number(m[1]), src, 0, KeywordFlag.Minion)],
+  },
 
   // =========================================================================
   // 5. PoE 2 Skill-Specific & Tag Gem Level Scaling (+X to Level of all <SkillName|Nova|...> Skills)

@@ -2300,6 +2300,43 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
       expect(parseModLine('Body Armour grants Unaffected by Damaging Ailments', 'Tree:25438')).toEqual([
         expect.objectContaining({ name: 'UnaffectedByDamagingAilments', type: 'FLAG', value: true }),
       ]);
+      // Wave 7D: Remaining PoE 2 Bonded rune modifiers (gated by allowBonded)
+      expect(
+        parseModLine('Bonded: 8% chance to gain an additional random Charge when you gain a Charge', 'Rune'),
+      ).toEqual([]);
+      expect(
+        parseModLine('Bonded: 8% chance to gain an additional random Charge when you gain a Charge', 'Rune', {
+          allowBonded: true,
+        }),
+      ).toEqual([expect.objectContaining({ name: 'AdditionalRandomChargeOnGainChance', type: 'BASE', value: 8 })]);
+      expect(
+        parseModLine('Bonded: Leeches 3% of maximum Life when you Cast a Spell', 'Rune', { allowBonded: true }),
+      ).toEqual([expect.objectContaining({ name: 'LifeLeechOnSpellCastPct', type: 'BASE', value: 3 })]);
+      expect(
+        parseModLine('Bonded: 30% chance for Damage of Enemies Hitting you to be Unlucky', 'Rune', {
+          allowBonded: true,
+        }),
+      ).toEqual([expect.objectContaining({ name: 'EnemyDamageUnluckyChance', type: 'BASE', value: 30 })]);
+      expect(parseModLine('Bonded: 8% increased Guard gained', 'Rune', { allowBonded: true })).toEqual([
+        expect.objectContaining({ name: 'GuardGained', type: 'INC', value: 8 }),
+      ]);
+      expect(
+        parseModLine("Bonded: 20% increased Runic Ward Regeneration Rate if you've dealt a Critical Hit Recently", 'Rune', {
+          allowBonded: true,
+        }),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'RunicWardRegen',
+          type: 'INC',
+          value: 20,
+          tags: [{ type: 'Condition', var: 'CritRecently' }],
+        }),
+      ]);
+      expect(
+        parseModLine('Bonded: Temporary Minion Skills have +2 to Limit of Minions summoned', 'Rune', {
+          allowBonded: true,
+        }),
+      ).toEqual([expect.objectContaining({ name: 'ActiveMinionLimit', type: 'BASE', value: 2 })]);
     });
   });
 });
