@@ -2337,6 +2337,44 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           allowBonded: true,
         }),
       ).toEqual([expect.objectContaining({ name: 'ActiveMinionLimit', type: 'BASE', value: 2 })]);
+      // Wave 7E: Sacred Flow, Wyvern's Breath, Melting Flames, Controlled Chaos
+      expect(parseModLine('+40 to Spirit for each of your empty Charm slots', 'Tree:16204')).toEqual([
+        expect.objectContaining({
+          name: 'Spirit',
+          type: 'BASE',
+          value: 40,
+          tags: [{ type: 'Multiplier', var: 'EmptyCharmSlot' }],
+        }),
+      ]);
+      expect(
+        parseModLine(
+          '40% increased Elemental Ailment Application if you have Shapeshifted to an Animal form Recently',
+          'Tree:35417',
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'ElementalAilmentChance',
+          type: 'INC',
+          value: 40,
+          tags: [{ type: 'Condition', var: 'ShapeshiftedToAnimalRecently' }],
+        }),
+      ]);
+      expect(
+        parseModLine(
+          'Enemies Ignited by you permanently take 1% increased Fire Damage for each second they have ever been Ignited by you, up to a maximum of 10%',
+          'Tree:43939',
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'EnemyFireDamageTaken',
+          type: 'INC',
+          value: 1,
+          tags: [{ type: 'Multiplier', var: 'EnemyIgnitedSeconds', limit: 10, limitTotal: true }],
+        }),
+      ]);
+      expect(parseModLine('Maximum Volatility is 30', 'Tree:30748')).toEqual([
+        expect.objectContaining({ name: 'VolatilityMax', type: 'OVERRIDE', value: 30 }),
+      ]);
     });
   });
 });

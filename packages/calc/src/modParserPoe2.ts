@@ -3382,6 +3382,41 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^Temporary Minion Skills have \+(\d+) to Limit of Minions summoned$/i,
     build: (m, src) => [mkMod('ActiveMinionLimit', 'BASE', Number(m[1]), src, 0, KeywordFlag.Minion)],
   },
+  // Wave 7E: Sacred Flow, Wyvern's Breath, Melting Flames, Controlled Chaos
+  {
+    pattern: /^\+(\d+) to Spirit for each of your empty Charm slots$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('Spirit', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'EmptyCharmSlot' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Elemental Ailment Application if you have Shapeshifted to an Animal form Recently$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [
+        {
+          ...mkMod('ElementalAilmentChance', type, value, src),
+          tags: [{ type: 'Condition', var: 'ShapeshiftedToAnimalRecently' }],
+        },
+      ];
+    },
+  },
+  {
+    pattern: /^Enemies Ignited by you permanently take (\d+)% increased Fire Damage for each second they have ever been Ignited by you, up to a maximum of (\d+)%$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('EnemyFireDamageTaken', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'EnemyIgnitedSeconds', limit: Number(m[2]), limitTotal: true } as ModTag],
+      },
+    ],
+  },
+  {
+    pattern: /^Maximum Volatility is (\d+)$/i,
+    build: (m, src) => [mkMod('VolatilityMax', 'OVERRIDE', Number(m[1]), src)],
+  },
 
   // =========================================================================
   // 5. PoE 2 Skill-Specific & Tag Gem Level Scaling (+X to Level of all <SkillName|Nova|...> Skills)
