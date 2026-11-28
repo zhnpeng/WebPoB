@@ -2616,8 +2616,11 @@ export function parseModLines(
     if (parts.length === 0) continue;
     if (parts.length > 1) {
       // If a continuation line starts with a lowercase word (mid-sentence wrap like "dealing up\nto 30%..."
-      // or "you\nand nearby Allies..."), test joining the whole entry first.
-      const hasLowercaseWrap = parts.slice(1).some((p) => /^[a-z]/.test(p));
+      // or "you\nand nearby Allies...") or a digit after a trailing preposition ("per\n200 Mana..."),
+      // test joining the whole entry first.
+      const hasLowercaseWrap =
+        parts.slice(1).some((p) => /^[a-z]/.test(p)) ||
+        (/\b(?:per|for|of|to|by|at|with|in|on|up)$/i.test(parts[0]!) && /^\d/.test(parts[1]!));
       if (hasLowercaseWrap) {
         const joinedWhole = parts.join(' ');
         const wholeMods = parseModLine(joinedWhole, source, opts);

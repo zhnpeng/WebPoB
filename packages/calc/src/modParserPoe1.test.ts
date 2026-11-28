@@ -2069,4 +2069,41 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       expect.objectContaining({ name: 'MaxDivineCharges', type: 'BASE', value: 10 }),
     ]);
   });
+
+  it('Wave 7G: Reliquarian Burden of Shadows & Black Cane, Arcane Capacitor 2-line wrap, and 2nd-pass passives/masteries', () => {
+    expect(
+      parseModLine('Spells deal added Chaos Damage equal to 20% of your maximum Life', 'Tree: The Burden of Shadows'),
+    ).toEqual([
+      expect.objectContaining({ name: 'ChaosMin', type: 'BASE', value: 0.2, tags: [{ type: 'PerStat', stat: 'Life', div: 1 }] }),
+      expect.objectContaining({ name: 'ChaosMax', type: 'BASE', value: 0.2, tags: [{ type: 'PerStat', stat: 'Life', div: 1 }] }),
+    ]);
+    expect(parseModLine('Each Summoned Phantasm grants you Phantasmal Might', 'Tree: The Black Cane')).toEqual([
+      expect.objectContaining({ name: 'PhantasmalMight', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLines(['10% increased Effect of Arcane Surge on you per\n200 Mana spent Recently, up to 50%'], 'Tree: Arcane Capacitor'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'ArcaneSurgeEffect',
+        type: 'INC',
+        value: 10,
+        tags: [{ type: 'PerStat', stat: 'ManaSpentRecently', div: 200, limit: 5 }],
+      }),
+    ]);
+    expect(parseModLine('Enemies Cannot Leech Life From you', 'Tree')).toEqual([
+      expect.objectContaining({ name: 'EnemyCannotLeechLife', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('Your Offering Skills also affect you', 'Tree: Mistress of Sacrifice')).toEqual([
+      expect.objectContaining({ name: 'OfferingsAffectPlayer', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('Chance to Suppress Spell Damage is Lucky', 'Mastery')).toEqual([
+      expect.objectContaining({ name: 'SpellSuppressionIsLucky', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine('Increases and reductions to Maximum Mana also apply to Shock Effect at 30% of their value', 'Mastery'),
+    ).toEqual([expect.objectContaining({ name: 'ManaIncAppliesToShockEffectPct', type: 'BASE', value: 30 })]);
+    expect(parseModLine('15% chance to Intimidate Enemies for 4 seconds on Hit with Attacks', 'Mastery')).toEqual([
+      expect.objectContaining({ name: 'IntimidateOnHitChance', type: 'BASE', value: 15 }),
+    ]);
+  });
 });

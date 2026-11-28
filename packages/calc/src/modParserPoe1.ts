@@ -3027,6 +3027,80 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^You gain Divinity for \d+ seconds on reaching maximum Divine Charges$/i,
     build: (_, src) => [mkMod('CanGainDivinity', 'FLAG', true, src)],
   },
+  // Wave 7G: Reliquarian unique powers (The Burden of Shadows, The Black Cane), Arcane Capacitor wrap, & 2nd-pass passives/masteries sweep
+  {
+    pattern: /^Spells deal added Chaos Damage equal to (\d+(?:\.\d+)?)% of your maximum Life$/i,
+    build: (m, src) => {
+      const pctPerPoint = Number(m[1]) / 100;
+      const tags = [{ type: 'PerStat' as const, stat: 'Life', div: 1 }];
+      return [
+        { ...mkMod('ChaosMin', 'BASE', pctPerPoint, src, ModFlag.Spell), tags },
+        { ...mkMod('ChaosMax', 'BASE', pctPerPoint, src, ModFlag.Spell), tags },
+      ];
+    },
+  },
+  {
+    pattern: /^Each Summoned Phantasm grants you Phantasmal Might$/i,
+    build: (_, src) => [mkMod('PhantasmalMight', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Effect of Arcane Surge on you per (\d+) Mana spent Recently(?:,\s*up to (\d+)%)?$/i,
+    build: (m, src) => {
+      const per = Number(m[1]);
+      const div = Math.max(1, Number(m[2]));
+      const lim = m[3] ? Math.round(Number(m[3]) / Math.max(1, per)) : undefined;
+      return [
+        {
+          ...mkMod('ArcaneSurgeEffect', 'INC', per, src),
+          tags: [{ type: 'PerStat' as const, stat: 'ManaSpentRecently', div, ...(lim !== undefined ? { limit: lim } : {}) }],
+        },
+      ];
+    },
+  },
+  {
+    pattern: /^Enemies Cannot Leech Life From you$/i,
+    build: (_, src) => [mkMod('EnemyCannotLeechLife', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% chance to gain Arcane Surge when you Kill an Enemy$/i,
+    build: (m, src) => [mkMod('ArcaneSurgeOnKillChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Critical Strikes do not inherently Ignite$/i,
+    build: (_, src) => [mkMod('CritDoesNotInherentlyIgnite', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Your Offering Skills also affect you$/i,
+    build: (_, src) => [mkMod('OfferingsAffectPlayer', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Melee Strike Skills deal Splash Damage to surrounding targets$/i,
+    build: (_, src) => [mkMod('MeleeSplash', 'FLAG', true, src, ModFlag.Melee)],
+  },
+  {
+    pattern: /^Crush Enemies for \d+ seconds when you Hit them while they are on Full Life$/i,
+    build: (_, src) => [mkMod('CrushOnFullLifeHit', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Chance to Suppress Spell Damage is Lucky$/i,
+    build: (_, src) => [mkMod('SpellSuppressionIsLucky', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Increases and reductions to Maximum Mana also apply to Shock Effect at (\d+)% of their value$/i,
+    build: (m, src) => [mkMod('ManaIncAppliesToShockEffectPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Summoned Golems are Immune to Elemental Damage$/i,
+    build: (_, src) => [mkMod('MinionElementalImmune', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Every \d+ seconds, Regenerate (\d+)% of Life over one second$/i,
+    build: (m, src) => [mkMod('PeriodicLifeRegenPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance to Intimidate Enemies for \d+ seconds on Hit with Attacks$/i,
+    build: (m, src) => [mkMod('IntimidateOnHitChance', 'BASE', Number(m[1]), src, ModFlag.Attack)],
+  },
 ];
 
 /**
