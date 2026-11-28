@@ -3334,6 +3334,18 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       ];
     },
   },
+  // Wave 7C: Smith of Kitava Body Armour grants (Dedication to Kitava, Flowing Metal, Heatproofing)
+  {
+    pattern: /^Body Armour grants \+(\d+)% of Armour also applies to (Chaos|Elemental) Damage$/i,
+    build: (m, src) => {
+      const dmgType = m[2]!.charAt(0).toUpperCase() + m[2]!.slice(1).toLowerCase();
+      return [mkMod(`ArmourAppliesTo${dmgType}Damage`, 'BASE', Number(m[1]), src)];
+    },
+  },
+  {
+    pattern: /^Body Armour grants Unaffected by Damaging Ailments$/i,
+    build: (_, src) => [mkMod('UnaffectedByDamagingAilments', 'FLAG', true, src)],
+  },
 
   // =========================================================================
   // 5. PoE 2 Skill-Specific & Tag Gem Level Scaling (+X to Level of all <SkillName|Nova|...> Skills)

@@ -2290,6 +2290,16 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           tags: [{ type: 'Multiplier', var: 'BlueSupportGem' }],
         }),
       ]);
+      // Wave 7C: Smith of Kitava Body Armour grants (Dedication to Kitava, Flowing Metal, Heatproofing)
+      expect(
+        parseModLine('Body Armour grants +100% of Armour also applies to Chaos Damage', 'Tree:64962'),
+      ).toEqual([expect.objectContaining({ name: 'ArmourAppliesToChaosDamage', type: 'BASE', value: 100 })]);
+      expect(
+        parseModLine('Body Armour grants +50% of Armour also applies to Elemental Damage', 'Tree:13772'),
+      ).toEqual([expect.objectContaining({ name: 'ArmourAppliesToElementalDamage', type: 'BASE', value: 50 })]);
+      expect(parseModLine('Body Armour grants Unaffected by Damaging Ailments', 'Tree:25438')).toEqual([
+        expect.objectContaining({ name: 'UnaffectedByDamagingAilments', type: 'FLAG', value: true }),
+      ]);
     });
   });
 });
