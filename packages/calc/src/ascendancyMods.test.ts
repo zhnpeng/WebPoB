@@ -679,12 +679,12 @@ describe('ascendancyMods', () => {
         allocatedNodes: nodes,
         config: { conditionLowLife: false },
       });
-      // Opportunistic ("at most one Rare or Unique Enemy") is active unless TwoRareOrUniqueNearby is set
-      expect(db.more('Damage')).toBeCloseTo(1.25, 5);
-      db.setCondition('TwoRareOrUniqueNearby', true);
+      // Opportunistic ("at most one Rare or Unique Enemy") is gated by Condition:AtMostOneNearbyRareOrUniqueEnemy (PoB1 ModParser.lua:2557)
       expect(db.more('Damage')).toBeCloseTo(1, 5);
-      db.setCondition('TwoRareOrUniqueNearby', false);
+      db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', true);
       expect(db.more('Damage')).toBeCloseTo(1.25, 5);
+      db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', false);
+      expect(db.more('Damage')).toBeCloseTo(1, 5);
       expect(db.sum('BASE', 'CritMultiplier')).toBe(100);
       expect(3 + db.sum('BASE', 'MaxPowerCharges')).toBe(8); // 3 base + 4 + 1 Unstable Infusion
 
@@ -1090,7 +1090,7 @@ describe('ascendancyMods', () => {
         allocatedNodes: [oppNode, tdNode],
         config: { rawInputs: {} },
       });
-      dbAss2.setCondition('EnemyRareOrUnique', true);
+      dbAss2.setCondition('AtMostOneNearbyRareOrUniqueEnemy', true);
       expect(dbAss2.more('Damage')).toBeCloseTo(1.25, 5);
       expect(dbAss2.sum('BASE', 'ToxicDeliveryPoisonDurCap')).toBe(100);
     });

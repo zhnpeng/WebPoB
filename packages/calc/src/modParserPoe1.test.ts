@@ -575,7 +575,7 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         name: 'Damage',
         type: 'MORE',
         value: 25,
-        tags: [{ type: 'Condition', var: 'TwoRareOrUniqueNearby', neg: true }],
+        tags: [{ type: 'Condition', var: 'AtMostOneNearbyRareOrUniqueEnemy' }],
       }),
     ]);
     expect(parseModLine('Damage cannot be Reflected', 'Tree: Opportunistic')).toEqual([

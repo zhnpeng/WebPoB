@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createSamplePoe1Build,
   createSamplePoe2Build,
+  getTreeForGame,
   hydrateCompactTree,
   registerTreeData,
   registerUniques,
@@ -849,22 +850,45 @@ describe('@webpob/calc', () => {
     expect(nonShamanWithBonded.defence.lightningResist).toBe(nonShamanEmptyChest.defence.lightningResist);
     void nonShamanBase;
 
-    // Shaman MUST gain both Bonded +40 Life and +12% All Res
-    const shamanEmptyChest = calculateBuild({
-      ...base,
-      classId: 'Druid',
-      ascendancyId: 'Shaman',
-      equipped: { ...base.equipped, 'Body Armour': undefined },
-    });
-    const shamanWithBonded = calculateBuild({
+    // Shaman WITHOUT Wisdom of the Maji must NOT gain Bonded modifiers (PoB 2 CalcSetup.lua)
+    const shamanNoWisdom = calculateBuild({
       ...base,
       classId: 'Druid',
       ascendancyId: 'Shaman',
       items: { ...base.items, [bondedItem.id]: bondedItem },
       equipped: { ...base.equipped, 'Body Armour': bondedItem.id },
     });
-    expect(shamanWithBonded.defence.life).toBeGreaterThanOrEqual(shamanEmptyChest.defence.life + 40);
-    expect(shamanWithBonded.defence.lightningResist).toBe(shamanEmptyChest.defence.lightningResist + 12);
+    const shamanEmptyChest = calculateBuild({
+      ...base,
+      classId: 'Druid',
+      ascendancyId: 'Shaman',
+      equipped: { ...base.equipped, 'Body Armour': undefined },
+    });
+    expect(shamanNoWisdom.defence.life).toBe(shamanEmptyChest.defence.life);
+    expect(shamanNoWisdom.defence.lightningResist).toBe(shamanEmptyChest.defence.lightningResist);
+
+    // Shaman WITH Wisdom of the Maji MUST gain both Bonded +40 Life and +12% All Res
+    const wisdomNodeId = Object.values(getTreeForGame('poe2').nodes).find(
+      (n) => n.name.en.trim().toLowerCase() === 'wisdom of the maji',
+    )?.id;
+    expect(wisdomNodeId).toBeDefined();
+    const shamanWithWisdomEmpty = calculateBuild({
+      ...base,
+      classId: 'Druid',
+      ascendancyId: 'Shaman',
+      tree: { ...base.tree, allocatedNodeIds: [...base.tree.allocatedNodeIds, wisdomNodeId!] },
+      equipped: { ...base.equipped, 'Body Armour': undefined },
+    });
+    const shamanWithBonded = calculateBuild({
+      ...base,
+      classId: 'Druid',
+      ascendancyId: 'Shaman',
+      tree: { ...base.tree, allocatedNodeIds: [...base.tree.allocatedNodeIds, wisdomNodeId!] },
+      items: { ...base.items, [bondedItem.id]: bondedItem },
+      equipped: { ...base.equipped, 'Body Armour': bondedItem.id },
+    });
+    expect(shamanWithBonded.defence.life).toBeGreaterThanOrEqual(shamanWithWisdomEmpty.defence.life + 40);
+    expect(shamanWithBonded.defence.lightningResist).toBe(shamanWithWisdomEmpty.defence.lightningResist + 12);
   });
 
   it("mirrors the opposite ring for Kalandra's Touch and scales Morior Invictus per-Socket-filled mods", () => {

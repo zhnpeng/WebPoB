@@ -60,7 +60,7 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
   });
 
   it('has official LuaJIT golden snapshots loaded', () => {
-    expect(snapshots.length).toBeGreaterThanOrEqual(180);
+    expect(snapshots.length).toBeGreaterThanOrEqual(250);
   });
 
   for (const snap of snapshots) {

@@ -1893,6 +1893,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod('MercenaryAuraEffect', 'INC', Number(m[1]), src)],
   },
   {
+    pattern: /^(\d+)% increased Effect of Non-Curse Auras from your Skills on Enemies$/i,
+    build: (m, src) => [mkMod('EnemyAuraEffect', 'INC', Number(m[1]), src)],
+  },
+  {
     pattern: /^Your Mercenary and their Minions deal (\d+)% increased Damage$/i,
     build: (m, src) => [mkMod('MercenaryDamage', 'INC', Number(m[1]), src)],
   },

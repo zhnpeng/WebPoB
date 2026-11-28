@@ -2739,13 +2739,13 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^Transforms all Cold and Lightning modifiers on (?:this|the) item into equivalent Fire modifiers$/i,
     build: (_, src) => [mkMod('ItemTransformsColdLightToFire', 'FLAG', true, src)],
   },
-  // Gemling Legionnaire (Gem Studded): "5% increased Maximum Life/Mana/Movement Speed if you have at least 10 Red/Blue/Green Support Gems Socketed"
+  // Gemling Legionnaire (Gem Studded) & Unnatural Resilience: Support Gem color count thresholds (CalcSetup.lua:2571-2573)
   {
     pattern: /^(\d+)% increased Maximum Life if you have at least (\d+) Red Support Gems Socketed$/i,
     build: (m, src) => [
       {
         ...mkMod('Life', 'INC', Number(m[1]), src),
-        tags: [{ type: 'Condition', var: `MultiplierThreshold:StrengthMoteSkillCount:${m[2]}` }],
+        tags: [{ type: 'Condition', var: `MultiplierThreshold:RedSupportGems:${m[2]}` }],
       },
     ],
   },
@@ -2754,7 +2754,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [
       {
         ...mkMod('Mana', 'INC', Number(m[1]), src),
-        tags: [{ type: 'Condition', var: `MultiplierThreshold:IntelligenceMoteSkillCount:${m[2]}` }],
+        tags: [{ type: 'Condition', var: `MultiplierThreshold:BlueSupportGems:${m[2]}` }],
       },
     ],
   },
@@ -2763,9 +2763,26 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [
       {
         ...mkMod('MovementSpeed', 'INC', Number(m[1]), src),
-        tags: [{ type: 'Condition', var: `MultiplierThreshold:DexterityMoteSkillCount:${m[2]}` }],
+        tags: [{ type: 'Condition', var: `MultiplierThreshold:GreenSupportGems:${m[2]}` }],
       },
     ],
+  },
+  {
+    pattern: /^\+(\d+)% to Maximum (Fire|Cold|Lightning) Resistance if you have at least (\d+) (Red|Green|Blue) Support Gems Socketed$/i,
+    build: (m, src) => {
+      const colorVar =
+        m[4]!.toLowerCase() === 'red'
+          ? 'RedSupportGems'
+          : m[4]!.toLowerCase() === 'green'
+            ? 'GreenSupportGems'
+            : 'BlueSupportGems';
+      return [
+        {
+          ...mkMod(`${m[2]}ResistMax`, 'BASE', Number(m[1]), src),
+          tags: [{ type: 'Condition', var: `MultiplierThreshold:${colorVar}:${m[3]}` }],
+        },
+      ];
+    },
   },
   // Grand Spectrum Spirit jewel: "2% increased Spirit per socketed Grand Spectrum"
   {
