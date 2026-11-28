@@ -3411,6 +3411,7 @@ export function evaluateAurasAndWatchersEye(
           (isSmiteBuff || tags.has('aura') || (def.manaReservationPct ?? 0) > 0 || canonicalAuraName !== null);
         const isGlobalBuff =
           Boolean(def.isAuraOrBuff) ||
+          (build.game === 'poe1' && lowerGemName === 'thirst for blood') ||
           isHerald ||
           isGolemBuff ||
           isStanceBuff ||
@@ -4272,6 +4273,22 @@ export function evaluateAurasAndWatchersEye(
       supremeEgo && isAura && effectiveReservedPctForSupremeEgo > 0
         ? 1 + Math.floor(effectiveReservedPctForSupremeEgo / 2) / 100
         : 1;
+
+    if (build.game === 'poe1' && isAura && appliesToPlayer) {
+      // Aura-granted speed is magnified by each aura's effect before it reaches
+      // the player. The generic per-aura multiplier already supplies the base.
+      for (const [, mods] of playerDb.entriesByPrefix('Speed')) {
+        for (const mod of [...mods]) {
+          if (mod.name !== 'Speed' || mod.type !== 'INC' || typeof mod.value !== 'number' ||
+            !mod.tags?.some((tag) => tag.type === 'Multiplier' && tag.var === 'AuraAffectingSelf')) continue;
+          const scaled = Math.floor(mod.value * (1 + auraEffectPctForPlayer / 100) * supremeEgoMoreMult + 1e-9);
+          const delta = scaled - mod.value;
+          if (delta !== 0) playerDb.addMod({ ...mod, value: delta,
+            tags: mod.tags.filter((tag) => !(tag.type === 'Multiplier' && tag.var === 'AuraAffectingSelf')),
+            source: `${mod.source} (${def.name.en} Aura Effect)` });
+        }
+      }
+    }
 
     let playerMods: Mod[] = [];
     let minionMods: Mod[] = [];

@@ -659,6 +659,7 @@ function mergeAltIds(
 
 function hydrateLevelScaling(
   ls?: Record<string, CompactGemLevelEntry>,
+  baseLevel?: NonNullable<GemDefinition['levelScaling']>[number],
 ): GemDefinition['levelScaling'] | undefined {
   if (!ls) return undefined;
   const out: NonNullable<GemDefinition['levelScaling']> = {};
@@ -679,6 +680,7 @@ function hydrateLevelScaling(
     };
     count++;
   }
+  if (count > 0 && baseLevel && !out[20]) out[20] = baseLevel;
   return count > 0 ? out : undefined;
 }
 
@@ -1131,7 +1133,15 @@ function synthesizeGemDefinition(
     return Object.keys(merged).length > 0 ? merged : undefined;
   })();
   const minionBase = hydrateMinionBase(entry.mb);
-  const rawLevelScaling = hydrateLevelScaling(entry.ls);
+  const rawLevelScaling = hydrateLevelScaling(entry.ls, game === 'poe1' ? {
+    baseDamage: entry.bd,
+    attackDamageMultiplierPct: isAttack ? entry.am ?? 100 : entry.am,
+    damageEffectivenessPct: isAttack ? entry.de ?? entry.am ?? 100 : entry.de,
+    manaCost: entry.mc,
+    stats: entry.st,
+    compiledMods,
+    skillData,
+  } : undefined);
   const rawParts = hydrateSkillParts(entry.parts);
   const {
     compiledMods: patchedCompiledMods,
@@ -1228,8 +1238,8 @@ function synthesizeGemDefinition(
             return {
               ...(entry.bd ? { baseDamage: entry.bd } : {}),
               ...(entry.cc !== undefined ? { baseCritChance: entry.cc } : {}),
-              attackDamageMultiplierPct: entry.am ?? (hasIntrinsicBaseDmg ? 100 : 145),
-              damageEffectivenessPct: entry.de ?? entry.am ?? (hasIntrinsicBaseDmg ? 100 : 145),
+              attackDamageMultiplierPct: entry.am ?? (game === 'poe1' || hasIntrinsicBaseDmg ? 100 : 145),
+              damageEffectivenessPct: entry.de ?? entry.am ?? (game === 'poe1' || hasIntrinsicBaseDmg ? 100 : 145),
               attackSpeedMultiplier: entry.asm ?? 1.0,
               manaCost: entry.mc ?? 12,
               stats: officialStats,

@@ -44,6 +44,32 @@ describe('Structured Gem SkillStatMap Contract, Hydrator & Transfigured Gem Look
     setRegisteredGems('poe2', initialPoe2Gems);
   });
 
+  it('uses the upstream 100% default for PoE 1 attacks with omitted damage multipliers', () => {
+    const gems = registerGemsData('poe1', { game: 'poe1', count: 2, gems: [
+      { id: 'poe1_synthetic_default_attack', en: 'Synthetic Default Attack', cat: 'active', color: 'blue', tags: ['attack'] },
+      { id: 'poe1_synthetic_scaled_attack', en: 'Synthetic Scaled Attack', cat: 'active', color: 'blue', tags: ['attack'], am: 200, de: 150 },
+    ] });
+    const ordinary = gems.find((gem) => gem.id === 'poe1_synthetic_default_attack')!;
+    expect(ordinary.attackDamageMultiplierPct).toBe(100);
+    expect(ordinary.damageEffectivenessPct).toBe(100);
+    const scaled = gems.find((gem) => gem.id === 'poe1_synthetic_scaled_attack')!;
+    expect(scaled.attackDamageMultiplierPct).toBe(200);
+    expect(scaled.damageEffectivenessPct).toBe(150);
+  });
+
+  it('anchors sparse PoE 1 level maps at the exported level 20 base', () => {
+    const gems = registerGemsData('poe1', { game: 'poe1', count: 1, gems: [
+      { id: 'poe1_synthetic_sparse_attack', en: 'Synthetic Sparse Attack', cat: 'active', color: 'blue', tags: ['attack'],
+        cmods: [{ n: 'PhysicalMin', t: 'BASE', v: 15 }],
+        ls: { '19': { cmods: [{ n: 'PhysicalMin', t: 'BASE', v: 14 }] },
+          '25': { cmods: [{ n: 'PhysicalMin', t: 'BASE', v: 16 }] } } },
+    ] });
+    const gem = gems.find((entry) => entry.id === 'poe1_synthetic_sparse_attack')!;
+    expect(gem.levelScaling?.[19]?.compiledMods?.[0]?.value).toBe(14);
+    expect(gem.levelScaling?.[20]?.compiledMods?.[0]?.value).toBe(15);
+    expect(gem.levelScaling?.[25]?.compiledMods?.[0]?.value).toBe(16);
+  });
+
   it('hydrates cmods, sdata, stypes, reqTypes, addTypes, excTypes, altIds, mb, and per-level ls entries', () => {
     const sampleMod: Mod = {
       name: 'Damage',

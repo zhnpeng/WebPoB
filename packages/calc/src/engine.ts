@@ -6947,6 +6947,11 @@ function computeGroupOffence(
     // Two-pass PoB RPN SkillType compatibility filtering across linked supports.
     // Merge PoE 2 Meta wrapper `addedSkillTypes` (e.g. Spell Totem -> Totem/UsedByTotem/SummonsTotem)
     // BEFORE compatibility filtering so totem/meta supports like Urgent Totems III are accepted.
+    const usedByGeneralsCry = build.game === 'poe1' && activeDef.tags.some((tag) => tag.toLowerCase() === 'attack') &&
+      (activeDef.modFlags & ModFlag.Melee) !== 0 &&
+      !activeDef.tags.some((tag) => tag.toLowerCase() === 'channelling') &&
+      !(activeDef.skillTypes ?? []).some((type) => type.toLowerCase() === 'channel') &&
+      mainGroup.gems.some((gem) => gem.enabled && getGemById('poe1', gem.gemId)?.name.en === "General's Cry");
     const activeDefForSupportCompat =
       poe2MetaResolution?.addedSkillTypes && poe2MetaResolution.addedSkillTypes.length > 0
         ? {
@@ -6955,7 +6960,9 @@ function computeGroupOffence(
               ...new Set([...(activeDef.skillTypes ?? []), ...poe2MetaResolution.addedSkillTypes]),
             ],
           }
-        : activeDef;
+        : usedByGeneralsCry
+          ? { ...activeDef, skillTypes: [...(activeDef.skillTypes ?? []), 'NonRepeatable', 'OtherThingUsesSkill'] }
+          : activeDef;
     const supportResolution = resolveCompatibleSupports(activeDefForSupportCompat, supportCandidates);
     effectiveSkillTypeSet = supportResolution.effectiveSkillTypes;
     if (poe2MetaResolution?.addedSkillTypes) {
@@ -9368,6 +9375,7 @@ function computeGroupOffence(
         })
       : undefined;
   if (linkedGeneralsCryGem) {
+    skillDb.addMod({ name: 'ForceMainHand', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: "General's Cry" });
     const gcDef = getGemById('poe1', linkedGeneralsCryGem.gemId)!;
     const gcLv = Math.min(40, Math.max(1, linkedGeneralsCryGem.level));
     const gcEntry = resolveGemLevelEntry(gcDef, gcLv);
@@ -9646,9 +9654,25 @@ function computeGroupOffence(
   const baseMin: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
   const baseMax: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
 
+  const forceMainHand = build.game === 'poe1' && skillDb.flag('ForceMainHand', flags, kwFlags);
   const doubleHitsDualWield = Boolean(
-    build.game === 'poe1' && isDualWield && activeSkillData?.doubleHitsWhenDualWielding,
+    build.game === 'poe1' && isDualWield && !forceMainHand && activeSkillData?.doubleHitsWhenDualWielding,
   );
+  const mainHandDamageScale = (dt: DamageType): number => {
+    if (!doubleHitsDualWield && !forceMainHand) return 1;
+    const names = ['Damage', `${dt}Damage`, ...(['Fire', 'Cold', 'Lightning'].includes(dt) ? ['ElementalDamage'] : [])];
+    const conditions = skillDb.getEvalContext().conditions;
+    const previousMain = Boolean(conditions.MainHandAttack);
+    const previousOff = Boolean(conditions.OffHandAttack);
+    skillDb.setCondition('MainHandAttack', false);
+    skillDb.setCondition('OffHandAttack', false);
+    const ordinary = skillDb.more(names, flags, kwFlags);
+    skillDb.setCondition('MainHandAttack', true);
+    const main = skillDb.more(names, flags, kwFlags);
+    skillDb.setCondition('MainHandAttack', previousMain);
+    skillDb.setCondition('OffHandAttack', previousOff);
+    return ordinary > 0 ? main / ordinary : 1;
+  };
   if (build.game === 'poe2' && isDualWield && activeSkillData?.doubleHitsWhenDualWielding) {
     skillDb.addMod({
       name: 'DPS',
@@ -9795,15 +9819,17 @@ function computeGroupOffence(
         }
       }
     } else if (isDualWield && mainWeaponStats && offWeaponStats) {
-      const dwDiv = doubleHitsDualWield ? 1 : 2;
-      baseMin.Physical += ((mainWeaponStats.physicalMin + offWeaponStats.physicalMin) / dwDiv) * atkMult;
-      baseMax.Physical += ((mainWeaponStats.physicalMax + offWeaponStats.physicalMax) / dwDiv) * atkMult;
+      const dwDiv = doubleHitsDualWield || forceMainHand ? 1 : 2;
+      const mainPhysicalScale = mainHandDamageScale('Physical');
+      baseMin.Physical += ((mainWeaponStats.physicalMin * mainPhysicalScale + (forceMainHand ? 0 : offWeaponStats.physicalMin)) / dwDiv) * atkMult;
+      baseMax.Physical += ((mainWeaponStats.physicalMax * mainPhysicalScale + (forceMainHand ? 0 : offWeaponStats.physicalMax)) / dwDiv) * atkMult;
       for (const dt of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
         const mRange = mainWeaponStats.elementalDamage?.[dt];
-        const oRange = offWeaponStats.elementalDamage?.[dt];
+        const oRange = forceMainHand ? undefined : offWeaponStats.elementalDamage?.[dt];
         if (mRange || oRange) {
-          baseMin[dt] += (((mRange?.[0] ?? 0) + (oRange?.[0] ?? 0)) / dwDiv) * atkMult;
-          baseMax[dt] += (((mRange?.[1] ?? 0) + (oRange?.[1] ?? 0)) / dwDiv) * atkMult;
+          const mainScale = mainHandDamageScale(dt);
+          baseMin[dt] += (((mRange?.[0] ?? 0) * mainScale + (oRange?.[0] ?? 0)) / dwDiv) * atkMult;
+          baseMax[dt] += (((mRange?.[1] ?? 0) * mainScale + (oRange?.[1] ?? 0)) / dwDiv) * atkMult;
         }
       }
     } else {
@@ -10175,8 +10201,10 @@ function computeGroupOffence(
   for (const dt of DAMAGE_TYPES) {
     const addMin = skillDb.sum('BASE', `${dt}Min`, flags, kwFlags);
     const addMax = skillDb.sum('BASE', `${dt}Max`, flags, kwFlags);
-    baseMin[dt] += addMin * flatEffectiveness;
-    baseMax[dt] += addMax * flatEffectiveness;
+    const handEffectiveness = forceMainHand ? effectiveness * mainHandDamageScale(dt)
+      : doubleHitsDualWield ? effectiveness * (1 + mainHandDamageScale(dt)) : flatEffectiveness;
+    baseMin[dt] += addMin * handEffectiveness;
+    baseMax[dt] += addMax * handEffectiveness;
   }
   // PoE 1 Champion: Master of Metal (`You and nearby Allies deal 6 to 12 added Physical Damage for each Impale on Enemy`)
   if (build.game === 'poe1' && isAttack && skillDb.sum('BASE', 'ImpaleChance', flags, kwFlags) > 0) {
@@ -11775,6 +11803,10 @@ function computeGroupOffence(
   const weaponBaseAps =
     build.game === 'poe2' && isUnarmedConcoction
       ? 1.65
+      : forceMainHand && mainWeaponStats
+        ? mainWeaponStats.attacksPerSecond
+      : build.game === 'poe1' && isDualWield && offWeaponStats && skillDb.flag('UseOffhandAttackSpeed', flags, kwFlags)
+        ? offWeaponStats.attacksPerSecond
       : isDualWield && mainWeaponStats && offWeaponStats
         ? 2 / (1 / Math.max(0.1, mainWeaponStats.attacksPerSecond) + 1 / Math.max(0.1, offWeaponStats.attacksPerSecond))
         : (weaponStats?.attacksPerSecond ?? (build.game === 'poe2' ? 1.65 : 1.2));
