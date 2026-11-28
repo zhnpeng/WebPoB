@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   createEmptyBuild,
@@ -2380,6 +2383,50 @@ Implicits: 1
       db.addMod({ name: 'MaxRes', type: 'MAX', value: 78, flags: 0, keywordFlags: 0, source: 'A' });
       db.addMod({ name: 'MaxRes', type: 'MAX', value: 82, flags: 0, keywordFlags: 0, source: 'B' });
       expect(db.max('MaxRes')).toBe(82);
+    });
+
+    it('Wave 7I: maintains exact upstream PoB1/PoB2 L1..L40 level scaling for multi-part PoE 2 skills and PoE 1 L31..L39 gaps', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      const poe1Raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8'));
+      const poe2Raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8'));
+      const byId1 = new Map<string, any>(poe1Raw.gems.map((g: any) => [g.id, g]));
+      const byId2 = new Map<string, any>(poe2Raw.gems.map((g: any) => [g.id, g]));
+
+      // PoE 2 non-L20 primary spells match upstream PoB2 calcLib.buildSkillInstanceStats to the integer
+      expect(byId2.get('poe2_grimpillars')?.ls?.['27']?.bd?.Cold).toEqual([252, 379]);
+      expect(byId2.get('poe2_grimpillars')?.ls?.['32']?.bd?.Cold).toEqual([495, 743]);
+      expect(byId2.get('poe2_essencedrain')?.ls?.['24']?.bd?.Chaos).toEqual([230, 428]);
+      expect(byId2.get('poe2_comet')?.ls?.['34']?.bd?.Cold).toEqual([5627, 8440]);
+      expect(byId2.get('poe2_comet')?.ls?.['39']?.bd?.Cold).toEqual([11808, 17713]);
+      expect(byId2.get('poe2_volcano')?.ls?.['32']?.bd?.Fire).toEqual([560, 840]);
+      expect(byId2.get('poe2_frostbolt')?.ls?.['18']?.bd?.Cold).toEqual([112, 168]);
+
+      // PoE 2 restored multi-part L1..L40 scaling (8 statSets) & Void Illusion / Shield Block AM
+      const skyfallPart2 = byId2.get('poe2_skyfall')?.parts?.find((p: any) => p.idx === 2);
+      expect(skyfallPart2?.ls?.['24']?.bd?.Physical).toEqual([962, 1443]);
+      expect(skyfallPart2?.ls?.['32']?.bd?.Cold).toEqual([2958, 4438]);
+      const fireballPart2 = byId2.get('poe2_fireball')?.parts?.find((p: any) => p.idx === 2);
+      expect(fireballPart2?.ls?.['24']?.bd?.Fire).toEqual([364, 546]);
+      expect(fireballPart2?.ls?.['32']?.bd?.Fire).toEqual([956, 1434]);
+      const emberPart2 = byId2.get('poe2_emberfusillade')?.parts?.find((p: any) => p.idx === 2);
+      expect(emberPart2?.ls?.['24']?.bd?.Fire).toEqual([325, 488]);
+      expect(emberPart2?.ls?.['32']?.bd?.Fire).toEqual([905, 1357]);
+      const fireboltPart2 = byId2.get('poe2_firebolt')?.parts?.find((p: any) => p.idx === 2);
+      expect(fireboltPart2?.ls?.['24']?.bd?.Fire?.[0]).toBeGreaterThan(0);
+      expect(fireboltPart2?.ls?.['32']?.bd?.Fire?.[0]).toBeGreaterThan(fireboltPart2?.ls?.['24']?.bd?.Fire?.[0]);
+      expect(byId2.get('poe2_voidillusion')?.am).toBe(1268);
+      expect(byId2.get('poe2_voidillusion')?.ls?.['1']?.am).toBe(350);
+      expect(byId2.get('poe2_voidillusion')?.ls?.['32']?.am).toBeGreaterThan(2500);
+      expect(byId2.get('poe2_parry')?.ls?.['1']?.am).toBe(65);
+      expect(byId2.get('poe2_shieldblock')?.ls?.['1']?.am).toBe(80);
+
+      // PoE 1 restored L31..L34 & L36..L39 entries + Power Siphon of the Archmage AM
+      expect(byId1.get('poe1_combust')?.ls?.['31']?.am).toBe(324.2);
+      expect(byId1.get('poe1_combust')?.ls?.['39']?.am).toBe(363.2);
+      expect(byId1.get('poe1_powersiphonaltx')?.ls?.['1']?.am).toBe(60);
+      expect(byId1.get('poe1_powersiphonaltx')?.ls?.['28']?.am).toBe(60);
+      expect(byId1.get('poe1_arc')?.ls?.['21']?.bd?.Lightning).toEqual([219, 1242]);
+      expect(byId1.get('poe1_arc')?.ls?.['28']?.bd?.Lightning).toEqual([442, 2503]);
     });
   });
 });
