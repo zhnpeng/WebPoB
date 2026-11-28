@@ -2810,6 +2810,7 @@ export function evaluateAurasAndWatchersEye(
 
     let groupEmpowerBonus = 0;
     let groupEnhanceQualityBonus = 0;
+    const groupSupportedGemLevelByTag = new Map<string, number>();
     let groupAwakenedGenAuraLevelBonus = 0;
     let groupEnlightenMult = 1;
     let groupHasGenerosity = false;
@@ -2934,6 +2935,25 @@ export function evaluateAurasAndWatchersEye(
       const supStats = resolveAuraLevelStats(supDef, effSupLevel);
       applySupportByName(supDef.name.en, effSupLevel, effSupQuality, supStats);
       if (build.game === 'poe2') {
+        // Apply PoE 2 support-granted SupportedGemLevel / SupportedGemQuality (e.g. Dialla's Desire, Uhtred's Augury/Omen/Exodus, Elemental Mastery)
+        if (supDef.compiledMods) {
+          for (const cm of supDef.compiledMods) {
+            if (cm.type !== 'BASE' || typeof cm.value !== 'number') continue;
+            if (cm.name === 'SupportedGemLevel') {
+              groupEmpowerBonus += cm.value;
+            } else if (cm.name === 'SupportedGemQuality') {
+              groupEnhanceQualityBonus += cm.value;
+            } else if (cm.name.startsWith('SupportedGemLevel:')) {
+              const reqTag = cm.name.slice('SupportedGemLevel:'.length).trim().toLowerCase();
+              if (reqTag) {
+                groupSupportedGemLevelByTag.set(
+                  reqTag,
+                  (groupSupportedGemLevelByTag.get(reqTag) ?? 0) + cm.value,
+                );
+              }
+            }
+          }
+        }
         const supNameL = stripSupportSuffix(supDef.name.en);
         if (supNameL === 'fire exposure') {
           enemyDb.addMod({ name: 'FireExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Support: Fire Exposure' });
@@ -3330,9 +3350,13 @@ export function evaluateAurasAndWatchersEye(
             : def;
         const gemBon = resolveGemBonuses(defForBonus, playerDb, groupSocketedRules);
         const awakenedBonus = isAura && !isEnemyOnlyAura ? groupAwakenedGenAuraLevelBonus : 0;
+        let groupTaggedLevelBonus = 0;
+        for (const [reqTag, bonus] of groupSupportedGemLevelByTag.entries()) {
+          if (tags.has(reqTag)) groupTaggedLevelBonus += bonus;
+        }
         const effLevel = Math.min(
           40,
-          Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + awakenedBonus),
+          Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus),
         );
         const effQuality = Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus);
 

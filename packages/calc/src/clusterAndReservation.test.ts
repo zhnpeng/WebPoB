@@ -3360,4 +3360,100 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     // 58 * 0.75 = 43.5 -> truncated to 43
     expect(eDb.sum('INC', 'DamageTaken')).toBe(43);
   });
+
+  it('applies PoE 2 linked SupportedGemLevel / SupportedGemQuality supports (Dialla Desire, Uhtred Augury, Lightning Mastery) to persistent buffs like Elemental Conflux', () => {
+    const confluxDef: GemDefinition = {
+      id: 'poe2_elementalconflux',
+      name: { en: 'Elemental Conflux', zh: '元素汇聚' },
+      category: 'active',
+      game: 'poe2',
+      color: 'blue',
+      tags: ['buff', 'cold', 'duration', 'fire', 'lightning', 'persistent'],
+      modFlags: 0,
+      keywordFlags: 0,
+      spiritReservation: 60,
+      stats: [],
+    };
+    const diallaDef: GemDefinition = {
+      id: 'poe2_diallasdesiresupport',
+      name: { en: "Dialla's Desire", zh: '迪亚拉的渴望' },
+      category: 'support',
+      game: 'poe2',
+      color: 'white',
+      tags: ['support'],
+      modFlags: 0,
+      keywordFlags: 0,
+      stats: [],
+      compiledMods: [
+        { name: 'SupportedGemLevel', type: 'BASE', value: 1, flags: 0, keywordFlags: 0 },
+        { name: 'SupportedGemQuality', type: 'BASE', value: 5, flags: 0, keywordFlags: 0 },
+      ],
+    };
+    const lightMastDef: GemDefinition = {
+      id: 'poe2_lightningmasterysupport',
+      name: { en: 'Lightning Mastery', zh: '闪电专精' },
+      category: 'support',
+      game: 'poe2',
+      color: 'blue',
+      tags: ['support'],
+      modFlags: 0,
+      keywordFlags: 0,
+      stats: [],
+      compiledMods: [
+        { name: 'SupportedGemLevel:Lightning', type: 'BASE', value: 1, flags: 0, keywordFlags: 0 },
+      ],
+    };
+    const uhtredDef: GemDefinition = {
+      id: 'poe2_uhtredaugurysupport',
+      name: { en: "Uhtred's Augury", zh: '乌特雷德的预兆' },
+      category: 'support',
+      game: 'poe2',
+      color: 'white',
+      tags: ['support'],
+      modFlags: 0,
+      keywordFlags: 0,
+      stats: [],
+      compiledMods: [
+        { name: 'SupportedGemLevel', type: 'BASE', value: 2, flags: 0, keywordFlags: 0 },
+      ],
+    };
+    const lookup = (_g: 'poe1' | 'poe2', id: string) =>
+      id === 'poe2_elementalconflux'
+        ? confluxDef
+        : id === 'poe2_diallasdesiresupport'
+          ? diallaDef
+          : id === 'poe2_lightningmasterysupport'
+            ? lightMastDef
+            : id === 'poe2_uhtredaugurysupport'
+              ? uhtredDef
+              : undefined;
+
+    const db = new ModDB();
+    const res = evaluateAurasAndWatchersEye({
+      build: mkBuild({
+        game: 'poe2',
+        skills: [
+          {
+            id: 'sg-conflux',
+            label: 'Conflux',
+            enabled: true,
+            gems: [
+              { instanceId: 'c1', gemId: 'poe2_elementalconflux', level: 21, quality: 23, enabled: true },
+              { instanceId: 's1', gemId: 'poe2_diallasdesiresupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's2', gemId: 'poe2_lightningmasterysupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's3', gemId: 'poe2_uhtredaugurysupport', level: 1, quality: 0, enabled: true },
+            ],
+          },
+        ],
+      }),
+      playerDb: db,
+      getGemByIdFn: lookup,
+      maxMana: 1000,
+    });
+    // lv 21 + 1 + 1 + 2 = 25 -> base 64; q 23 + 5 = 28 -> +14 -> fullMore 78 -> avg 26.0% MORE
+    expect(res.auras[0]?.level).toBe(25);
+    expect(db.more('ColdDamage')).toBeCloseTo(1.26, 4);
+    expect(db.more('FireDamage')).toBeCloseTo(1.26, 4);
+    expect(db.more('LightningDamage')).toBeCloseTo(1.26, 4);
+  });
 });
