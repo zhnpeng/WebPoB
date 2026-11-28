@@ -1,6 +1,7 @@
 import type { GameId } from '@webpob/core';
 import { POE2_EXPANSION_BENCHMARKS } from './poe2ExpansionBenchmarks.js';
 import { WAVE2_EXPANSION_BENCHMARKS } from './wave2ExpansionBenchmarks.js';
+import { V032_ORACLE_BENCHMARKS } from './v032OracleBenchmarks.js';
 
 export interface OracleBenchmarkCase {
   id: string;
@@ -5257,4 +5258,5 @@ Implicits: 0
   },
   ...POE2_EXPANSION_BENCHMARKS,
   ...WAVE2_EXPANSION_BENCHMARKS,
+  ...V032_ORACLE_BENCHMARKS,
 ];

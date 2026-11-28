@@ -1,0 +1,1914 @@
+import type { OracleBenchmarkCase } from './benchmarks.js';
+
+/**
+ * Layer-2 upstream PathOfBuilding (PoE 1 3.30 @ 5606cc6 & PoE 2 0.5 @ 601768b) LuaJIT
+ * golden regression benchmarks covering v0.3.2 calculation accuracy fixes.
+ */
+export const V032_ORACLE_BENCHMARKS: OracleBenchmarkCase[] = [
+  {
+    id: "poe1_w8w3_intimidating-average",
+    title: "PoE 1 intimidating-average",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemGroundSlam" skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" mainActiveSkill="1" slot="Helmet"><Gem gemId="Metadata/Items/Gems/SkillGemIntimidatingCry" skillId="IntimidatingCry" nameSpec="Intimidating Cry" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="customMods" string="Your Hits can't be Evaded&#10;Never deal Critical Strikes&#10;" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3_intimidating-max",
+    title: "PoE 1 intimidating-max",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemGroundSlam" skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" mainActiveSkill="1" slot="Helmet"><Gem gemId="Metadata/Items/Gems/SkillGemIntimidatingCry" skillId="IntimidatingCry" nameSpec="Intimidating Cry" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="MAX" /><Input name="customMods" string="Your Hits can't be Evaded&#10;Never deal Critical Strikes&#10;" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3_intimidating-auto",
+    title: "PoE 1 intimidating-auto",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemGroundSlam" skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" mainActiveSkill="1" slot="Helmet"><Gem gemId="Metadata/Items/Gems/SkillGemIntimidatingCry" skillId="IntimidatingCry" nameSpec="Intimidating Cry" level="20" quality="0" enabled="true" /><Gem gemId="Metadata/Items/Gems/SkillGemAutoexertion" skillId="Autoexertion" nameSpec="Autoexertion" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="customMods" string="Your Hits can't be Evaded&#10;Never deal Critical Strikes&#10;" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3_seismic-overexertion-max",
+    title: "PoE 1 seismic-overexertion-max",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemGroundSlam" skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem gemId="Metadata/Items/Gems/SupportGemOverexertion" skillId="SupportOverexertion" nameSpec="Overexertion" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" mainActiveSkill="1" slot="Helmet"><Gem gemId="Metadata/Items/Gems/SkillGemSeismicCry" skillId="SeismicCry" nameSpec="Seismic Cry" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="MAX" /><Input name="customMods" string="Your Hits can't be Evaded&#10;Never deal Critical Strikes&#10;" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_bleed-baseline",
+    title: "PoE 1 bleed-baseline",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_ruthless-bleed",
+    title: "PoE 1 ruthless-bleed",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /><Gem skillId="SupportRuthless" nameSpec="Ruthless" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_fist-of-war-average",
+    title: "PoE 1 fist-of-war-average",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /><Gem skillId="SupportFistofWar" nameSpec="Fist of War" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_fist-of-war-max",
+    title: "PoE 1 fist-of-war-max",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /><Gem skillId="SupportFistofWar" nameSpec="Fist of War" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="MAX" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_typed-axe-hit-only",
+    title: "PoE 1 typed-axe-hit-only",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="customMods" string="100% increased Physical Damage with Axes" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_two-handed-hits-and-ailments",
+    title: "PoE 1 two-handed-hits-and-ailments",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="customMods" string="Attacks with Two Handed Melee Weapons deal 100% increased Damage with Hits and Ailments" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_bleeding-faster",
+    title: "PoE 1 bleeding-faster",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="customMods" string="Bleeding you inflict deals Damage 20% Faster" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_bleeding-duration",
+    title: "PoE 1 bleeding-duration",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="customMods" string="50% increased Bleeding Duration on Enemies" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_lifetap-unbuffed",
+    title: "PoE 1 lifetap-unbuffed",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /><Gem skillId="SupportLifetap" nameSpec="Lifetap" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_lifetap-buffed",
+    title: "PoE 1 lifetap-buffed",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /><Gem skillId="SupportLifetap" nameSpec="Lifetap" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="buffLifetap" boolean="true" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_phase-run",
+    title: "PoE 1 phase-run",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" mainActiveSkill="1" slot="Helmet"><Gem skillId="PhaseRun" nameSpec="Phase Run" level="10" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_ignore-pdr-average",
+    title: "PoE 1 ignore-pdr-average",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="enemyArmour" number="100000" /><Input name="customMods" string="Hits have 50% chance to ignore Enemy Physical Damage Reduction" /><Input name="ChanceToIgnoreEnemyPhysicalDamageReductionMode" string="AVERAGE" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_ignore-pdr-max",
+    title: "PoE 1 ignore-pdr-max",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="enemyArmour" number="100000" /><Input name="customMods" string="Hits have 50% chance to ignore Enemy Physical Damage Reduction" /><Input name="ChanceToIgnoreEnemyPhysicalDamageReductionMode" string="MAX" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_ignore-pdr-min",
+    title: "PoE 1 ignore-pdr-min",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="enemyArmour" number="100000" /><Input name="customMods" string="Hits have 50% chance to ignore Enemy Physical Damage Reduction" /><Input name="ChanceToIgnoreEnemyPhysicalDamageReductionMode" string="MIN" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_fist-of-war-armour-average",
+    title: "PoE 1 fist-of-war-armour-average",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /><Gem skillId="SupportFistofWar" nameSpec="Fist of War" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="AVERAGE" /><Input name="enemyArmour" number="1000" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w8w3b_fist-of-war-armour-max",
+    title: "PoE 1 fist-of-war-armour-max",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /><Gem skillId="SupportFistofWar" nameSpec="Fist of War" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="warcryMode" string="MAX" /><Input name="enemyArmour" number="1000" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w9w3_trauma-default",
+    title: "PoE 1 trauma-default",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="BoneshatterAltX" nameSpec="Boneshatter of Complex Trauma" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+100% increased Attack Speed
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w9w3_trauma-quality20",
+    title: "PoE 1 trauma-quality20",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="BoneshatterAltX" nameSpec="Boneshatter of Complex Trauma" level="20" quality="20" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+100% increased Attack Speed
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w9w3_trauma-quality30",
+    title: "PoE 1 trauma-quality30",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="BoneshatterAltX" nameSpec="Boneshatter of Complex Trauma" level="20" quality="30" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+100% increased Attack Speed
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w9w3_life-cost",
+    title: "PoE 1 life-cost",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportLifetap" nameSpec="Lifetap" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="customMods" string="40% increased Damage with Skills that Cost Life" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w9w3_berserker-name",
+    title: "PoE 1 berserker-name",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" mainActiveSkill="1" slot="Helmet"><Gem skillId="Berserk" nameSpec="Berserk" level="10" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    <Slot name="Gloves" itemId="2" /></ItemSet>
+  <Item id="2">
+Rarity: RARE
+Will of the Berserker
+Iron Gauntlets
+Implicits: 0
+50% increased Rage Effect
+Gain 1 Rage on Melee Hit
+</Item></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="multiplierRage" number="8" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w9w3_cry-matching",
+    title: "PoE 1 cry-matching",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Weapon 1"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem skillId="IntimidatingCry" nameSpec="Intimidating Cry" level="20" quality="0" enabled="true" /><Gem skillId="Autoexertion" nameSpec="Autoexertion" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    <Slot name="Body Armour" itemId="2" /></ItemSet>
+  <Item id="2">
+Rarity: RARE
+Synthetic Plate
+Titan Plate
+Sockets: R-R
+Implicits: 0
+</Item></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="warcryMode" string="AVERAGE" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w9w3_cry-white",
+    title: "PoE 1 cry-white",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Weapon 1"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem skillId="IntimidatingCry" nameSpec="Intimidating Cry" level="20" quality="0" enabled="true" /><Gem skillId="Autoexertion" nameSpec="Autoexertion" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    <Slot name="Body Armour" itemId="2" /></ItemSet>
+  <Item id="2">
+Rarity: RARE
+Synthetic Plate
+Titan Plate
+Sockets: W-W
+Implicits: 0
+</Item></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="warcryMode" string="AVERAGE" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_overleech",
+    title: "PoE 1 overleech",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+Life Leech effects are not removed when Unreserved Life is Filled
+68% increased Damage while Leeching
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_partial-life-cost",
+    title: "PoE 1 partial-life-cost",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+Attack Skills Cost Life instead of 10% of Mana Cost
+40% increased Damage with Skills that Cost Life
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_trauma-action-speed",
+    title: "PoE 1 trauma-action-speed",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="Boneshatter" nameSpec="Boneshatter" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+100% increased Action Speed
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_infusion-off",
+    title: "PoE 1 infusion-off",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="Cyclone" nameSpec="Cyclone" level="20" quality="0" enabled="true" /><Gem skillId="SupportInfusedChannelling" nameSpec="Infused Channelling" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="infusedChannellingInfusion" boolean="false" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_infusion-on",
+    title: "PoE 1 infusion-on",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="Cyclone" nameSpec="Cyclone" level="20" quality="0" enabled="true" /><Gem skillId="SupportInfusedChannelling" nameSpec="Infused Channelling" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="infusedChannellingInfusion" boolean="true" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_bow-ground-base",
+    title: "PoE 1 bow-ground-base",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="CausticArrow" nameSpec="Caustic Arrow" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Imperial Bow
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_bow-ground-attack",
+    title: "PoE 1 bow-ground-attack",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="CausticArrow" nameSpec="Caustic Arrow" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Imperial Bow
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+12% increased Damage with Bows
+Bow Attacks deal 20% increased Damage
+12% increased Damage with Ailments from Attack Skills
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_bow-ground-dot",
+    title: "PoE 1 bow-ground-dot",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="CausticArrow" nameSpec="Caustic Arrow" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Imperial Bow
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+12% increased Damage Over Time with Bow Skills
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_smite-buff",
+    title: "PoE 1 smite-buff",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="Smite" nameSpec="Smite" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Karui Maul
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_shield-distance",
+    title: "PoE 1 shield-distance",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="ShieldCharge" nameSpec="Shield Charge" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Driftwood Club
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    <Slot name="Weapon 2" itemId="2" /></ItemSet>
+  <Item id="2">
+Rarity: RARE
+Synthetic Shield
+Twig Spirit Shield
+Implicits: 0
+</Item></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="enemyDistance" number="15" /><Input name="customMods" string="Adds 10000 to 10000 Physical Damage to Attacks" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_conduit_q0",
+    title: "PoE 1 Lightning Conduit additive shock quality",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="LightningConduit" nameSpec="Lightning Conduit" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionEnemyShocked" boolean="true" /><Input name="conditionShockEffect" number="55" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_conduit_q20",
+    title: "PoE 1 Lightning Conduit additive shock quality",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="LightningConduit" nameSpec="Lightning Conduit" level="20" quality="20" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionEnemyShocked" boolean="true" /><Input name="conditionShockEffect" number="55" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w11w3_conduit_q30",
+    title: "PoE 1 Lightning Conduit additive shock quality",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="LightningConduit" nameSpec="Lightning Conduit" level="20" quality="30" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionEnemyShocked" boolean="true" /><Input name="conditionShockEffect" number="55" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w12w3_bleed-multistrike",
+    title: "PoE 1 bleed-multistrike",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportMultistrike" nameSpec="Multistrike" level="20" quality="0" enabled="true" /><Gem skillId="SupportChanceToBleed" nameSpec="Chance to Bleed" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w12w3_bleed-count-two",
+    title: "PoE 1 bleed-count-two",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+
+
+100% chance to cause Bleeding
+You can inflict Bleeding on an Enemy up to 8 times
+Your Bleeding does not deal extra Damage while the Enemy is moving and cannot be Aggravated
+50% less Damage with Bleeding
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="multiplierBleedsOnEnemy" number="2" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w12w3_admonisher",
+    title: "PoE 1 admonisher",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+15% increased Damage for each time you've Warcried Recently
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="multiplierWarcryUsedRecently" number="5" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w12w3_rage-no-gain",
+    title: "PoE 1 rage-no-gain",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="multiplierRage" number="30" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w12w3_rage-gain",
+    title: "PoE 1 rage-gain",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+Gain 1 Rage on Melee Hit
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="multiplierRage" number="30" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w12w3_distiller-bismuth",
+    title: "PoE 1 distiller-bismuth",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+If Bismuth Flask Charges are consumed, Penetrate 30% Elemental Resistances
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    <Slot name="Flask 1" itemId="2" active="true" /></ItemSet>
+  <Item id="2">
+Rarity: NORMAL
+Bismuth Flask
+</Item></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w12w3_distiller-no-flask",
+    title: "PoE 1 distiller-no-flask",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+If Bismuth Flask Charges are consumed, Penetrate 30% Elemental Resistances
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w13w3_crit-ailments-disabled",
+    title: "PoE 1 crit-ailments-disabled",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+Adds 10000 to 10000 Physical Damage
+
+100% chance to cause Bleeding
+
+Never deal Critical Strikes
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="ailmentMode" string="CRIT" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w13w3_crit-ailments-enabled",
+    title: "PoE 1 crit-ailments-enabled",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+Adds 10000 to 10000 Physical Damage
+
+100% chance to cause Bleeding
+
+Hits can't be Evaded
+100% increased Critical Strike Chance
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /><Input name="ailmentMode" string="CRIT" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_w13w3_ruthless-self",
+    title: "PoE 1 ruthless-self",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Impale Cyclone" />
+  <Tree activeSpec="1">
+    <Spec title="RT" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175,31628,9511,23881,26523,6446,10221,50422,50570,29353,63282,31961" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="GroundSlam" nameSpec="Ground Slam" level="20" quality="0" enabled="true" /><Gem skillId="SupportRuthless" nameSpec="Ruthless" level="20" quality="0" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Doom Reaver
+Vaal Axe
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+
+Adds 10000 to 10000 Physical Damage
+
+100% chance to cause Bleeding
+</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0" /></ConfigSet></Config>
+  <Notes />
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_v032_awakened_spell_echo_dd",
+    title: "PoE 1 \u2014 Awakened Spell Echo Lv.5 RepeatFinalDoubleDamageChance (Arc)",
+    game: "poe1",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Awakened Spell Echo DD"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemSpellEchoPlus" skillId="SupportAwakenedSpellEcho" variantId="SupportAwakenedSpellEcho" nameSpec="Awakened Spell Echo" level="5" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_v032_awakened_added_fire_phys_lvl",
+    title: "PoE 1 \u2014 Awakened Added Fire Damage Lv.5 (+1 Physical Gem Level on Ethereal Knives)",
+    game: "poe1",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Awakened Added Fire +1 Phys"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="EK">
+        <Gem gemId="Metadata/Items/Gems/SkillGemEtherealKnives" skillId="EtherealKnives" nameSpec="Ethereal Knives" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemAddedFireDamagePlus" skillId="SupportAwakenedAddedFireDamage" variantId="SupportAwakenedAddedFireDamage" nameSpec="Awakened Added Fire Damage" level="5" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_v032_socketed_low_life_more",
+    title: "PoE 1 \u2014 Helmet Socketed Gems deal 30% more Damage while on Low Life",
+    game: "poe1",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Socketed Low Life More"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Helmet" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Crown
+Hubris Circlet
+Quality: 0
+Implicits: 0
+Socketed Gems deal 30% more Damage while on Low Life
+    </Item>
+    <ItemSet id="1"><Slot name="Helmet" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1"><Input name="conditionLowLife" boolean="true"/></ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_v032_plague_bearer_infecting",
+    title: "PoE 1 \u2014 Plague Bearer Infecting (No Poison Multiplier) w/ Viper Strike",
+    game: "poe1",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Shadow" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Plague Bearer Infecting"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="6" ascendClassId="0" nodes="44683"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Viper Strike">
+        <Gem gemId="Metadata/Items/Gems/SkillGemViperStrike" skillId="ViperStrike" nameSpec="Viper Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Boots" label="Plague Bearer">
+        <Gem gemId="Metadata/Items/Gems/SkillGemCorrosiveShroud" skillId="CorrosiveShroud" nameSpec="Plague Bearer" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Claw
+Imperial Claw
+Quality: 0
+Implicits: 0
+50% increased Physical Damage
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1"><Input name="plagueBearerState" string="INF"/></ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_v032_replica_nebulis_missing_res",
+    title: "PoE 1 \u2014 Replica Nebulis Missing Fire Resistance Scaling (Arc)",
+    game: "poe1",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Replica Nebulis"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Replica Nebulis
+Void Sceptre
+Quality: 0
+Implicits: 1
+40% increased Elemental Damage
+15% increased Fire Damage per 1% Missing Fire Resistance, up to a maximum of 300%
+15% increased Lightning Damage per 1% Missing Cold Resistance, up to a maximum of 300%
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe2_v032_spark_rune_cast_speed",
+    title: "PoE 2 \u2014 Spark w/ Wand Rune Cast Speed (Bare Socketed Items Does Not Double)",
+    game: "poe2",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Spark Rune"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Wand
+Attuned Wand
+Quality: 0
+Sockets: S
+Rune: Greater Iron Rune
+Implicits: 0
+40% increased Spell Damage
+15% increased Cast Speed
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: "poe2_v032_exposure_presence_boss",
+    title: "PoE 2 \u2014 Spark w/ Fire/Lightning Exposure Boss Scaling Once",
+    game: "poe2",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Exposure Boss"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyIsBoss" string="Pinnacle"/>
+      <Input name="conditionEnemyLightningExposure" boolean="true"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: "poe1_v032_ir_basalt_stibnite_flasks",
+    title: "PoE 1 \u2014 Iron Reflexes w/ Independent Basalt & Stibnite Flask Provenance",
+    game: "poe1",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: IR Basalt + Stibnite"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Vest
+Zodiac Leather
+Quality: 0
+Implicits: 0
++200 to Evasion Rating
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Test Helm
+Royal Burgonet
+Quality: 0
+Implicits: 0
++200 to Armour
+    </Item>
+    <Item id="3">
+Rarity: MAGIC
+Basalt Flask
+Quality: 0
+Implicits: 0
+    </Item>
+    <Item id="4">
+Rarity: MAGIC
+Stibnite Flask
+Quality: 0
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+      <Slot name="Helmet" itemId="2"/>
+      <Slot name="Flask 1" itemId="3" active="true"/>
+      <Slot name="Flask 2" itemId="4" active="true"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1"><Input name="customMods" string="Iron Reflexes"/></ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_v032_plague_bearer_incubating",
+    title: "PoE 1 \u2014 Plague Bearer Incubating (-20% less Poison) w/ Viper Strike",
+    game: "poe1",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Shadow" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Plague Bearer Incubating"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="6" ascendClassId="0" nodes="44683"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Viper Strike">
+        <Gem gemId="Metadata/Items/Gems/SkillGemViperStrike" skillId="ViperStrike" nameSpec="Viper Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Boots" label="Plague Bearer">
+        <Gem gemId="Metadata/Items/Gems/SkillGemCorrosiveShroud" skillId="CorrosiveShroud" nameSpec="Plague Bearer" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Claw
+Imperial Claw
+Quality: 0
+Implicits: 0
+50% increased Physical Damage
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1"><Input name="plagueBearerState" string="INC"/></ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: "poe1_v032_shaper_of_storms_unshocked",
+    title: "PoE 1 \u2014 Elementalist Shaper of Storms (enemyShocked=false does not inject DamageTaken)",
+    game: "poe1",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="Elementalist" mainSocketGroup="1" buildName="Oracle: Shaper of Storms Unshocked"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="3" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1"><Input name="customMods" string="Hits always Shock&#10;Shocks from your Hits always increase Damage taken by at least 25%"/></ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+];
