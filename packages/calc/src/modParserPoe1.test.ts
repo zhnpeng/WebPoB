@@ -1972,5 +1972,15 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         tags: [{ type: 'Condition', var: 'BlockedRecently' }],
       }),
     ]);
+    expect(
+      parseModLine('114% increased Critical Strike Chance against enemies on Consecrated Ground', 'Custom'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'CritChance',
+        type: 'INC',
+        value: 114,
+        tags: [{ type: 'Condition', var: 'EnemyOnConsecratedGround' }],
+      }),
+    ]);
   });
 });

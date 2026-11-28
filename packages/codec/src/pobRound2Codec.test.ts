@@ -563,5 +563,37 @@ Bismuth Flask
     expect(cometGem.level).toBe(21);
     expect(cometGem.quality).toBe(23);
     expect((cometGem as unknown as { corrupted?: boolean }).corrupted).toBe(false);
+
+    // Wave 7B: <ConfigSet><Input name="customMods" string="..."/> (with XML-escaped newlines) + <Build><Spectre id="..."/> round-trip
+    const spectreCustomXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build className="Templar" ascendClassName="Inquisitor" level="98" mainSocketGroup="1">
+    <Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/CasterDemonHigh"/>
+    <Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/KudukuHigh"/>
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" nodes="1" /></Tree>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1"><Skill enabled="true"><Gem nameSpec="Arc" level="20" quality="20" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items />
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="You and nearby allies deal 17% more Spell Damage&#10;114% increased Critical Strike Chance against enemies on Consecrated Ground" />
+    </ConfigSet>
+  </Config>
+</PathOfBuilding>`;
+    const decodedSpectreBuild = xmlToBuild(spectreCustomXml);
+    expect(decodedSpectreBuild.config.customMods).toBe(
+      'You and nearby allies deal 17% more Spell Damage\n114% increased Critical Strike Chance against enemies on Consecrated Ground',
+    );
+    expect(decodedSpectreBuild.config.rawInputs?.spectreIds).toBe(
+      'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/CasterDemonHigh,Metadata/Monsters/LeagueAzmeri/SpecialCorpses/KudukuHigh',
+    );
+    const roundTrippedSpectreXml = buildToPobXml(decodedSpectreBuild);
+    expect(roundTrippedSpectreXml).toContain('<Input name="customMods"');
+    expect(roundTrippedSpectreXml).toContain('Metadata/Monsters/LeagueAzmeri/SpecialCorpses/CasterDemonHigh');
+    const reDecodedSpectre = xmlToBuild(roundTrippedSpectreXml);
+    expect(reDecodedSpectre.config.customMods).toBe(decodedSpectreBuild.config.customMods);
+    expect(reDecodedSpectre.config.rawInputs?.spectreIds).toBe(decodedSpectreBuild.config.rawInputs?.spectreIds);
   });
 });

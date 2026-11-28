@@ -2904,6 +2904,16 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       },
     ],
   },
+  // Wave 7B: Intercept Consecrated Ground CritChance into canonical CritChance INC (before PoE 2 dead ConditionalCritChance)
+  {
+    pattern: /^(\d+)% increased Critical Strike Chance against Enemies on Consecrated Ground$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('CritChance', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Condition' as const, var: 'EnemyOnConsecratedGround' }],
+      },
+    ],
+  },
 ];
 
 /**

@@ -154,9 +154,24 @@ export function buildToPobXml(build: Build): string {
   lines.push(`<${rootTag}>`);
 
   // <Build>
-  lines.push(
-    `  <Build level="${build.level}" targetVersion="${targetVersion}" className="${escapeXml(build.classId)}" ascendClassName="${escapeXml(build.ascendancyId)}" ascendancyName="${escapeXml(build.ascendancyId)}" mainSocketGroup="${mainIdx}" activeWeaponSet="${build.activeWeaponSet}" bandit="${escapeXml(build.bandit ?? 'None')}" buildName="${escapeXml(build.name)}" />`,
-  );
+  const rawSpectreIds = build.config.rawInputs?.spectreIds;
+  const spectreIdsToWrite =
+    typeof rawSpectreIds === 'string' && rawSpectreIds.trim().length > 0
+      ? rawSpectreIds
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+  const buildOpenAttrs = `level="${build.level}" targetVersion="${targetVersion}" className="${escapeXml(build.classId)}" ascendClassName="${escapeXml(build.ascendancyId)}" ascendancyName="${escapeXml(build.ascendancyId)}" mainSocketGroup="${mainIdx}" activeWeaponSet="${build.activeWeaponSet}" bandit="${escapeXml(build.bandit ?? 'None')}" buildName="${escapeXml(build.name)}"`;
+  if (spectreIdsToWrite.length > 0) {
+    lines.push(`  <Build ${buildOpenAttrs}>`);
+    for (const sid of spectreIdsToWrite) {
+      lines.push(`    <Spectre id="${escapeXml(sid)}" />`);
+    }
+    lines.push(`  </Build>`);
+  } else {
+    lines.push(`  <Build ${buildOpenAttrs} />`);
+  }
 
   // Pre-assign numeric item IDs so both <Tree><Spec><Sockets> and <Items> share exact IDs
   const itemEntries = Object.values(build.items);
@@ -413,7 +428,7 @@ export function buildToPobXml(build: Build): string {
     lines.push(`      <Input name="pantheonMinorGod" string="${escapeXml(cfg.pantheonMinor)}" />`);
   }
   if (cfg.customMods.trim()) {
-    lines.push(`      <Placeholder name="customMods" string="${escapeXml(cfg.customMods)}" />`);
+    lines.push(`      <Input name="customMods" string="${escapeXml(cfg.customMods)}" />`);
   }
   lines.push(`    </ConfigSet>`);
   lines.push(`  </Config>`);
@@ -1132,6 +1147,34 @@ export function xmlToBuild(xml: string): Build {
   let explicitEnemyEvasion = false;
   const questCustomModLines: string[] = [...activeSpecPhreciaModLines];
   const rawInputs: Record<string, boolean | number | string> = {};
+  const spectreIds: string[] = [];
+  const buildSectionMatch = trimmedXml.match(/<Build\b[^>]*>([\s\S]*?)<\/Build>/i);
+  const spectreSearchBlocks = [
+    ...(buildSectionMatch ? [buildSectionMatch[1]!] : []),
+    ...Array.from(trimmedXml.matchAll(/<Spectres\b[^>]*>([\s\S]*?)<\/Spectres>/gi), (m) => m[1]!),
+  ];
+  for (const sBlock of spectreSearchBlocks) {
+    const spRegex = /<Spectre\b([^>]*)\/?>/gi;
+    let spm: RegExpExecArray | null;
+    while ((spm = spRegex.exec(sBlock)) !== null) {
+      const spAttrs = parseAttributes(spm[1]!);
+      const sid = spAttrs.id?.trim();
+      if (sid && !spectreIds.includes(sid)) {
+        spectreIds.push(sid);
+      }
+    }
+  }
+  if (spectreIds.length > 0) {
+    rawInputs.spectreIds = spectreIds.join(',');
+  }
+  const decodeCustomModString = (raw: string): string =>
+    raw
+      .replace(/&#x0*a;/gi, '\n')
+      .replace(/&#0*10;/g, '\n')
+      .replace(/&#x0*d;/gi, '')
+      .replace(/&#0*13;/g, '')
+      .replace(/\r\n/g, '\n');
+  const collectedCustomModInputs: string[] = [];
   let selfCurseCount = 0;
   const activeConfigXml = extractActiveConfigSetXml(xml);
   const inputRegex = /<(Input|Placeholder)\b([^>]*)\/?>/gi;
@@ -1140,10 +1183,13 @@ export function xmlToBuild(xml: string): Build {
     const elemTag = inputMatch[1]!.toLowerCase();
     const attrs = parseAttributes(inputMatch[2]!);
     const key = attrs.name;
-    // Official PoB <Placeholder> only stores UI placeholder hints (except WebPoB's own customMods serialization)
+    // Official PoB <Placeholder> only stores UI placeholder hints (except WebPoB's legacy customMods serialization)
     if (elemTag === 'placeholder') {
       if (key === 'customMods' && attrs.string) {
-        config.customMods = attrs.string;
+        const decoded = decodeCustomModString(attrs.string).trim();
+        if (decoded && !collectedCustomModInputs.includes(decoded)) {
+          collectedCustomModInputs.push(decoded);
+        }
       }
       continue;
     }
@@ -1335,12 +1381,19 @@ export function xmlToBuild(xml: string): Build {
         config.pantheonMinor = attrs.string;
       }
     }
-    if (key === 'customMods' && attrs.string) config.customMods = attrs.string;
+    if (key === 'customMods' && attrs.string) {
+      const decoded = decodeCustomModString(attrs.string).trim();
+      if (decoded && !collectedCustomModInputs.includes(decoded)) {
+        collectedCustomModInputs.push(decoded);
+      }
+    }
   }
   const customModifierBlocks = extractCustomModifierBlocks(activeConfigXml);
   const customModParts: string[] = [];
-  if (config.customMods.trim()) {
-    customModParts.push(config.customMods.trim());
+  for (const part of collectedCustomModInputs) {
+    if (!customModParts.includes(part)) {
+      customModParts.push(part);
+    }
   }
   for (const block of customModifierBlocks) {
     if (!customModParts.includes(block)) {
