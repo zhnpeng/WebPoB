@@ -216,6 +216,17 @@ describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
       ['粉碎的护甲提高 13%', '13% increased Armour Break'],
       ['每 100 点生命上限使增益技能的精魂保留效能提高 1%', '1% increased Spirit Reservation Efficiency of Buff Skills per 100 maximum Life'],
       ['受到伤害的 5% 穿透能量护盾', '5% of Damage taken bypasses Energy Shield'],
+      // Wave 7H remaining live WeGame combat, defence, ailment, ward & minion CN rules
+      ['敌人每受到一种元素异常状态影响，伤害提高 24%', '24% increased Damage for each type of Elemental Ailment on the Enemy'],
+      ['物理伤害的 8.41% 转化为魔力偷取', '8.41% of Physical Damage Leeched as Mana'],
+      ['节杖的攻击速度提高 2%', '2% increased Attack Speed with Quarterstaves'],
+      ['获得相当于生命上限 5% 的额外符文结界上限', 'Gain 5% of Maximum Life as Extra Maximum Ward'],
+      ['每击败一名敌人获得 75 点生命', 'Gain 75 Life per Enemy Killed'],
+      ['攻击技能的效果区域提高 19%', '19% increased Area of Effect of Attack Skills'],
+      ['你造成的非伤害性异常状态强度提高 30%', '30% increased Magnitude of Non-Damaging Ailments you inflict'],
+      ['Bonded: 伙伴技能的保留效能提高 15%', 'Bonded: Companion Skills have 15% increased Reservation Efficiency'],
+      ['Bonded: 召唤生物的效果区域提高 30%', 'Bonded: Minions have 30% increased Area of Effect'],
+      ['获得额外异常状态阈值，相当于能量护盾上限的 10%', 'Gain Ailment Threshold equal to 10% of Maximum Energy Shield'],
     ];
 
     for (const [zh, en] of cases) {

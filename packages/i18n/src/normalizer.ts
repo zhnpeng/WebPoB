@@ -1362,6 +1362,68 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     zhPattern: /^受到伤害的\s*(\d+)%\s*穿透能量护盾$/,
     toEn: (_, v) => `${v}% of Damage taken bypasses Energy Shield`,
   },
+  // Wave 7H remaining live WeGame combat, defence, ailment, ward & minion CN rules
+  {
+    zhPattern: /^敌人每受到一种元素异常状态影响[，,]?\s*伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Damage for each type of Elemental Ailment on the Enemy`,
+  },
+  {
+    zhPattern: /^(物理|火焰|冰霜|冰冷|闪电|混沌)伤害的\s*(\d+(?:\.\d+)?)%\s*转化为(生命|魔力)偷取$/,
+    toEn: (_, el, v, res) =>
+      `${v}% of ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage Leeched as ${res === '生命' ? 'Life' : 'Mana'}`,
+  },
+  {
+    zhPattern: /^在场每有一种不同的伙伴[，,]?\s*伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Damage per different Companion in your Presence`,
+  },
+  {
+    zhPattern: /^(?:节杖|细杖)的攻击速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Attack Speed with Quarterstaves`,
+  },
+  {
+    zhPattern: /^奔跑时闪避值(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Evasion Rating while Sprinting`,
+  },
+  {
+    zhPattern: /^奔跑时移动速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Movement Speed while Sprinting`,
+  },
+  {
+    zhPattern: /^获得相当于(?:最大生命|生命上限)\s*(\d+)%\s*的额外符文结界上限$/,
+    toEn: (_, v) => `Gain ${v}% of Maximum Life as Extra Maximum Ward`,
+  },
+  {
+    zhPattern: /^每击败一名敌人获得\s*(\d+)\s*点?(生命|魔力)$/,
+    toEn: (_, v, res) => `Gain ${v} ${res === '生命' ? 'Life' : 'Mana'} per Enemy Killed`,
+  },
+  {
+    zhPattern: /^攻击技能的效果区域(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Area of Effect of Attack Skills`,
+  },
+  {
+    zhPattern: /^你造成的非伤害性异常状态强度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Magnitude of Non-Damaging Ailments you inflict`,
+  },
+  {
+    zhPattern: /^伙伴技能的保留效能(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Companion Skills have ${v}% increased Reservation Efficiency`,
+  },
+  {
+    zhPattern: /^药剂的生命回复(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Life Recovery from Flasks`,
+  },
+  {
+    zhPattern: /^获得的(?:咒|护)符充能(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Charm Charges gained`,
+  },
+  {
+    zhPattern: /^召唤生物的效果区域(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Minions have ${v}% increased Area of Effect`,
+  },
+  {
+    zhPattern: /^获得额外异常状态阈值[，,]?\s*相当于(?:最大能量护盾|能量护盾上限)的\s*(\d+)%$/,
+    toEn: (_, v) => `Gain Ailment Threshold equal to ${v}% of Maximum Energy Shield`,
+  },
 ];
 
 const EN_TO_ZH_RULES: EnToZhRule[] = [
