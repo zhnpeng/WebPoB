@@ -873,10 +873,25 @@ export function resolveActiveSocketedJewels(
             isClusterJewelItem(directParentItem) &&
             !(expInfo.socketSize === 0 && /small cluster/i.test(directParentItem.baseName)),
         );
-        if (!hasParentCluster && expInfo.socketSize === 0 && expInfo.mediumSocketIndex === 0 && !directParentItem) {
+        if (!hasParentCluster && expInfo.socketSize === 0 && !directParentItem) {
           const outerItemId = socketed[outerSocketId];
           const outerItem = outerItemId ? build.items[outerItemId] : undefined;
-          hasParentCluster = Boolean(outerItem && isClusterJewelItem(outerItem));
+          const outerHasJewelSocket = Boolean(
+            outerItem &&
+              [...outerItem.implicits, ...outerItem.explicits].some((l) =>
+                /Added Passive Skills? (?:is|are) (?:a )?Jewel Sockets?/i.test(l),
+              ),
+          );
+          const hasEnoughClusterNodes =
+            !Array.isArray(build.tree.clusterNodeIds) || build.tree.clusterNodeIds.length >= 3;
+          hasParentCluster = Boolean(
+            outerItem &&
+              isClusterJewelItem(outerItem) &&
+              (expInfo.mediumSocketIndex === 0 ||
+                (/medium cluster/i.test(outerItem.baseName) &&
+                  outerHasJewelSocket &&
+                  hasEnoughClusterNodes)),
+          );
         }
         if (!hasParentCluster) {
           continue;

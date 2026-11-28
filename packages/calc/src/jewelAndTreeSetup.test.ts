@@ -1741,4 +1741,55 @@ describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives',
       if (prevDataset) registerTimelessJewelData('poe1', prevDataset);
     }
   });
+
+  it('retains a Small expansion sub-socket (e.g. 41876) when a Medium Cluster Jewel is socketed directly into an outer Large socket (21984)', () => {
+    const nodes: Record<number, PassiveNode> = {};
+    for (let i = 1; i <= 60; i++) {
+      nodes[i] = mkNode(i, `Node ${i}`, 'small', i * 10, 0);
+    }
+    nodes[21984] = mkNode(21984, 'Outer Jewel Socket', 'jewel', 0, 0);
+    const tree: PassiveTreeData = {
+      game: 'poe1',
+      version: '3_26',
+      bounds: { minX: -1000, maxX: 1000, minY: -1000, maxY: 1000 },
+      nodes,
+      groups: {},
+      classStartNodeIds: { Templar: 1 },
+    };
+    const medCluster = mkItem({
+      id: 'med-cluster',
+      name: 'Ghoul Spark',
+      baseName: 'Medium Cluster Jewel',
+      rarity: 'RARE',
+      explicits: ['Adds 4 Passive Skills', '1 Added Passive Skill is a Jewel Socket'],
+    });
+    const splitPers = mkItem({
+      id: 'sp-41876',
+      name: 'Split Personality',
+      baseName: 'Crimson Jewel',
+      rarity: 'UNIQUE',
+      explicits: ['+5 to Intelligence', '+5 to maximum Mana'],
+    });
+    const build = {
+      id: 'b-med-sub',
+      name: 'Test',
+      game: 'poe1',
+      level: 95,
+      classId: 'Templar',
+      ascendancyId: 'Hierophant',
+      activeWeaponSet: 1,
+      tree: {
+        title: 'Main',
+        treeVersion: '3_26',
+        allocatedNodeIds: [1, 21984],
+        socketedJewels: { 21984: 'med-cluster', 41876: 'sp-41876' },
+      },
+      items: { 'med-cluster': medCluster, 'sp-41876': splitPers },
+      equipped: {},
+      skills: [],
+      config: {} as Build['config'],
+    } as unknown as Build;
+    const resolved = resolveActiveSocketedJewels(build, tree, new Set([1, 21984]));
+    expect(resolved.some((r) => r.nodeId === 41876 && r.jewel.id === 'sp-41876')).toBe(true);
+  });
 });

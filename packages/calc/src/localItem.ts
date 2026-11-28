@@ -767,12 +767,13 @@ export function resolveItemEffectiveStats(
   const globalExplicits: string[] = [];
 
   // PoE 1 Harvest Alternate Quality enchants on both Armour and Weapons (`ModParser.lua:5958-5972`):
-  // "Grants <stat> per <N>% Quality" (e.g. "+1 to Strength per 2% Quality",
-  // "1% increased Elemental Damage per 2% Quality", "1% increased Accuracy per 2% Quality",
-  // "1% increased Area of Effect per 4% Quality").
+  // "[Grants ]<stat> per <N>% Quality" (e.g. "Grants +1 to Strength per 2% Quality",
+  // "1% increased Elemental Damage per 2% Quality", "1% increased Area of Effect per 4% Quality").
+  // Local weapon enchants (Attack Speed / Crit Chance / Weapon Range per Quality) are already
+  // consumed by `tryConsumeLocalWeaponMod` before `expandQualityGrant` runs.
   const expandQualityGrant = (rawLine: string): string => {
     const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
-    const mGrant = clean.match(/^Grants\s+(.+?)\s+per\s+(\d+)%\s+Quality$/i);
+    const mGrant = clean.match(/^(?:Grants\s+)?(.+?)\s+per\s+(\d+)%\s+Quality$/i);
     if (!mGrant) return rawLine;
     const step = Number(mGrant[2]);
     const steps = step > 0 && item.quality > 0 ? Math.floor(item.quality / step) : 0;
