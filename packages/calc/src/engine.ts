@@ -7264,7 +7264,7 @@ function computeGroupOffence(
       if (build.game === 'poe1' && effSupLevel >= 5) {
         const activeTagsLower = new Set(chosen.def.tags.map((t) => t.toLowerCase()));
         const awkBonus = effSupLevel >= 10 ? 2 : 1;
-        if (lower === 'awakened added fire damage' && (activeTagsLower.has('fire') || (chosen.def.keywordFlags & KeywordFlag.Fire) !== 0)) {
+        if (lower === 'awakened added fire damage' && (activeTagsLower.has('physical') || (chosen.def.keywordFlags & KeywordFlag.Physical) !== 0)) {
           awakenedSupActiveLevelBonus += awkBonus;
         } else if (lower === 'awakened added cold damage' && (activeTagsLower.has('cold') || (chosen.def.keywordFlags & KeywordFlag.Cold) !== 0)) {
           awakenedSupActiveLevelBonus += awkBonus;
@@ -7372,7 +7372,21 @@ function computeGroupOffence(
       }
 
       const levelEntry = resolveGemLevelEntry(def, effSupLevel);
-      const supCmods = levelEntry?.compiledMods ?? def.compiledMods;
+      // Text-only levels override the matching compiled stat, while retaining
+      // semantic support mechanics that have no exported display text.
+      const supCmods = levelEntry?.compiledMods ??
+        (build.game === 'poe1' && levelEntry?.stats !== undefined
+          ? (() => {
+              const parsed = parseModLines(levelEntry.stats, `Support: ${def.name.en}`);
+              return def.compiledMods?.map((base) => {
+                const matches = parsed.filter((mod) =>
+                  !mod.tags?.length && mod.name === base.name && mod.type === base.type &&
+                  mod.flags === (base.flags ?? 0) && mod.keywordFlags === (base.keywordFlags ?? 0));
+                const override = !base.tags?.length && matches.length === 1 ? matches[0] : undefined;
+                return override ? { ...base, value: override.value } : base;
+              });
+            })()
+          : def.compiledMods);
       const effectiveStats = levelEntry?.stats ?? def.stats;
       const supSrc = `Support: ${def.name.en}`;
 
