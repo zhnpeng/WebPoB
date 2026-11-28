@@ -709,18 +709,17 @@ export function xmlToBuild(xml: string): Build {
     const specInner = spMatch[2] ?? '';
     const specTree = getTreeForGame(game, specAttrs.treeVersion);
     const specStartNodeId = specTree.classStartNodeIds[classDef.id] ?? defaultStartNodeId;
+    const isFullSpecTree = Object.keys(specTree.nodes).length >= 500;
+    const keepSpecNode = (id: number): boolean =>
+      isFullSpecTree ? Boolean(specTree.nodes[id]) : id > 0 && id < 65536;
     const ws1ChildMatch = specInner.match(/<WeaponSet1\b[^>]*\bnodes="([^"]*)"/i);
     const ws2ChildMatch = specInner.match(/<WeaponSet2\b[^>]*\bnodes="([^"]*)"/i);
-    const weaponSet1NodeIds = parseNodeList(ws1ChildMatch?.[1] ?? specAttrs.weaponSet1Nodes).filter((id) =>
-      Boolean(specTree.nodes[id]),
-    );
-    const weaponSet2NodeIds = parseNodeList(ws2ChildMatch?.[1] ?? specAttrs.weaponSet2Nodes).filter((id) =>
-      Boolean(specTree.nodes[id]),
-    );
+    const weaponSet1NodeIds = parseNodeList(ws1ChildMatch?.[1] ?? specAttrs.weaponSet1Nodes).filter(keepSpecNode);
+    const weaponSet2NodeIds = parseNodeList(ws2ChildMatch?.[1] ?? specAttrs.weaponSet2Nodes).filter(keepSpecNode);
     const wsExclusiveSet = new Set<number>([...weaponSet1NodeIds, ...weaponSet2NodeIds]);
     const rawSpecNodes = parseNodeList(specAttrs.nodes);
     let allocatedNodeIds = rawSpecNodes.filter(
-      (id) => Boolean(specTree.nodes[id]) && !wsExclusiveSet.has(id),
+      (id) => keepSpecNode(id) && !wsExclusiveSet.has(id),
     );
     const phreciaModLines: string[] = [];
     if (game === 'poe1' && /_alternate$/i.test(specAttrs.treeVersion ?? '')) {

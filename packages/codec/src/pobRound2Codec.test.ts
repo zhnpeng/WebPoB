@@ -595,5 +595,29 @@ Bismuth Flask
     const reDecodedSpectre = xmlToBuild(roundTrippedSpectreXml);
     expect(reDecodedSpectre.config.customMods).toBe(decodedSpectreBuild.config.customMods);
     expect(reDecodedSpectre.config.rawInputs?.spectreIds).toBe(decodedSpectreBuild.config.rawInputs?.spectreIds);
+
+    // Wave 7D: PoE 2 historical treeVersion="0_3" <WeaponSet1/2> and <AttributeOverride> survive xmlToBuild without being dropped by stub/mismatched trees
+    const poe2WsOverrideXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build className="Monk" ascendClassName="Invoker" level="95" mainSocketGroup="1" />
+  <Tree activeSpec="1">
+    <Spec title="0.3 Spec" treeVersion="0_3" nodes="61333,4346,15358,61403,2582">
+      <WeaponSet1 nodes="61333,4346" />
+      <WeaponSet2 nodes="15358" />
+      <Overrides>
+        <AttributeOverride strNodes="61403" dexNodes="2582" intNodes="" />
+      </Overrides>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true"><Gem nameSpec="Flicker Strike" level="20" quality="20" enabled="true" /></Skill></SkillSet></Skills>
+  <Items />
+  <Config />
+</PathOfBuilding2>`;
+    const decodedPoe2Ws = xmlToBuild(poe2WsOverrideXml);
+    expect(decodedPoe2Ws.tree.weaponSet1NodeIds).toEqual([61333, 4346]);
+    expect(decodedPoe2Ws.tree.weaponSet2NodeIds).toEqual([15358]);
+    expect(decodedPoe2Ws.tree.allocatedNodeIds).toContain(61403);
+    expect(decodedPoe2Ws.tree.allocatedNodeIds).toContain(2582);
+    expect(decodedPoe2Ws.tree.attributeOverrides).toEqual({ 61403: 'str', 2582: 'dex' });
   });
 });
