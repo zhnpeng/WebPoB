@@ -3294,6 +3294,46 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       return [mkMod(`${from}${to}`, 'BASE', Number(m[1]), src)];
     },
   },
+  // Wave 7A: PoE 2 Shard-B tree rules (Consumed Charge Recently defence + Gemling Integrated Efficiency)
+  {
+    pattern: /^(\d+)% (increased|reduced) (Armour|Evasion(?: Rating)?|Energy Shield) if you've consumed an? (Power|Frenzy|Endurance) Charge Recently$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      const stat =
+        m[3]!.toLowerCase().startsWith('armour')
+          ? 'Armour'
+          : m[3]!.toLowerCase().startsWith('evasion')
+            ? 'Evasion'
+            : 'EnergyShield';
+      const charge = m[4]!.charAt(0).toUpperCase() + m[4]!.slice(1).toLowerCase();
+      return [
+        {
+          ...mkMod(stat, type, value, src),
+          tags: [{ type: 'Condition', var: `Consumed${charge}ChargeRecently` }],
+        },
+      ];
+    },
+  },
+  {
+    pattern: /^Skills (?:deal|have) (\d+)% (increased|reduced) (Damage|Skill Speed|Critical Hit Chance) per Connected (Red|Green|Blue) Support Gem$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      const statLower = m[3]!.toLowerCase();
+      const stat =
+        statLower === 'damage'
+          ? 'Damage'
+          : statLower === 'skill speed'
+            ? 'Speed'
+            : 'CritChance';
+      const color = m[4]!.charAt(0).toUpperCase() + m[4]!.slice(1).toLowerCase();
+      return [
+        {
+          ...mkMod(stat, type, value, src),
+          tags: [{ type: 'Multiplier', var: `${color}SupportGem` }],
+        },
+      ];
+    },
+  },
 
   // =========================================================================
   // 5. PoE 2 Skill-Specific & Tag Gem Level Scaling (+X to Level of all <SkillName|Nova|...> Skills)

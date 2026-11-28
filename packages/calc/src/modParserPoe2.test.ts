@@ -2249,6 +2249,47 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
       expect(
         parseModLine('*Supercharged Slam gains 25% of Physical damage as extra Cold damage', 'Custom Modifiers'),
       ).toEqual([expect.objectContaining({ name: 'PhysicalDamageGainAsCold', type: 'BASE', value: 25 })]);
+      // Wave 7A: Shard-B tree rules (Consumed Charge Recently defence + Integrated Efficiency)
+      expect(
+        parseModLine("10% increased Armour if you've consumed an Endurance Charge Recently", 'Tree:41701'),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'Armour',
+          type: 'INC',
+          value: 10,
+          tags: [{ type: 'Condition', var: 'ConsumedEnduranceChargeRecently' }],
+        }),
+      ]);
+      expect(
+        parseModLine('Skills deal 20% increased Damage per Connected Red Support Gem', 'Tree:57819'),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'Damage',
+          type: 'INC',
+          value: 20,
+          tags: [{ type: 'Multiplier', var: 'RedSupportGem' }],
+        }),
+      ]);
+      expect(
+        parseModLine('Skills have 6% increased Skill Speed per Connected Green Support Gem', 'Tree:57819'),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'Speed',
+          type: 'INC',
+          value: 6,
+          tags: [{ type: 'Multiplier', var: 'GreenSupportGem' }],
+        }),
+      ]);
+      expect(
+        parseModLine('Skills have 20% increased Critical Hit Chance per Connected Blue Support Gem', 'Tree:57819'),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'CritChance',
+          type: 'INC',
+          value: 20,
+          tags: [{ type: 'Multiplier', var: 'BlueSupportGem' }],
+        }),
+      ]);
     });
   });
 });
