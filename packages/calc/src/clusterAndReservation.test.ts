@@ -3623,4 +3623,53 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     expect(adj.has(41876)).toBe(true);
     expect((adj.get(41876) ?? []).length).toBeGreaterThan(0);
   });
+
+  it('wires PoE 1 Phantasmal Might (The Black Cane / Reliquarian) with Soulwrest, Summon Phantasm, Congregation, and The Dark Monarch', () => {
+    const db = new ModDB();
+    db.addMod({ name: 'PhantasmalMight', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'The Black Cane' });
+    const darkMonarch: Item = {
+      id: 'helm1',
+      name: 'The Dark Monarch',
+      baseName: "Lich's Circlet",
+      rarity: 'UNIQUE',
+      slotType: 'Helmet',
+      quality: 20,
+      implicits: [],
+      explicits: ['Maximum number of Summoned Phantasms is Doubled'],
+    };
+    const build = mkBuild({
+      game: 'poe1',
+      items: { helm1: darkMonarch },
+      equipped: { Helmet: 'helm1' },
+      skills: [
+        {
+          id: 'sg-ph1',
+          label: 'Phantasm',
+          slot: 'Weapon 1',
+          enabled: true,
+          gems: [{ instanceId: 'p1', gemId: 'SupportSummonPhantasm', level: 21, quality: 20, enabled: true }],
+        },
+        {
+          id: 'sg-ph2',
+          label: 'Triggered Phantasm',
+          slot: 'Weapon 1',
+          enabled: true,
+          gems: [{ instanceId: 'p2', gemId: 'TriggeredSummonGhostOnKill', level: 25, quality: 0, enabled: true }],
+        },
+        {
+          id: 'sg-cong',
+          label: 'Congregation',
+          slot: 'Weapon 1',
+          enabled: true,
+          gems: [{ instanceId: 'c1', gemId: 'Congregation', level: 4, quality: 0, enabled: true }],
+        },
+      ],
+    });
+    evaluateAurasAndWatchersEye({ build, playerDb: db, maxMana: 1000 });
+    // (11 + 11) * 2 (Dark Monarch) * 1.42 (Congregation L4) = 62 Phantasms
+    // (44 + 48) * 62 = 5704 Spell PhysicalMin; (66 + 74) * 62 = 8680 Spell PhysicalMax
+    expect(db.sum('BASE', 'PhysicalMin', ModFlag.Spell)).toBe(5704);
+    expect(db.sum('BASE', 'PhysicalMax', ModFlag.Spell)).toBe(8680);
+    expect(db.sum('BASE', 'PhysicalMin', ModFlag.Attack)).toBe(0);
+  });
 });

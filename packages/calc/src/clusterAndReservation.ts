@@ -4605,6 +4605,161 @@ export function evaluateAurasAndWatchersEye(
     }
   }
 
+  // PoE 1 Phantasmal Might (`The Black Cane` / Reliquarian ascendancy: `Each Summoned Phantasm grants you Phantasmal Might`):
+  // Matches upstream PoB 1 `Data/Skills/sup_int.lua` (`SupportSummonPhantasm`) & `other.lua` (`TriggeredSummonGhostOnKill`):
+  // Each active Summon Phantasm / Triggered Summon Phantasm source grants Spell PhysicalMin/PhysicalMax per ActivePhantasmLimit,
+  // scaled by BuffEffectOnSelf, with Congregation (`ActiveMinionLimit MORE`) & The Dark Monarch (`ActivePhantasmLimit MORE 100`).
+  if (build.game === 'poe1' && playerDb.flag('PhantasmalMight')) {
+    const PHANTASM_TABLE: ReadonlyArray<readonly [limit: number, min: number, max: number]> = [
+      [5, 2, 3],    // L1
+      [5, 3, 5],    // L2
+      [5, 5, 8],    // L3
+      [6, 6, 11],   // L4
+      [6, 9, 14],   // L5
+      [6, 12, 18],  // L6
+      [7, 14, 21],  // L7
+      [7, 17, 26],  // L8
+      [7, 20, 29],  // L9
+      [8, 21, 33],  // L10
+      [8, 24, 36],  // L11
+      [8, 26, 41],  // L12
+      [9, 29, 44],  // L13
+      [9, 32, 48],  // L14
+      [9, 33, 51],  // L15
+      [9, 35, 53],  // L16
+      [10, 36, 56], // L17
+      [10, 39, 59], // L18
+      [10, 41, 62], // L19
+      [10, 42, 65], // L20
+      [11, 44, 66], // L21
+      [11, 45, 68], // L22
+      [11, 47, 69], // L23
+      [11, 47, 72], // L24
+      [11, 48, 74], // L25
+      [12, 50, 75], // L26
+      [12, 51, 77], // L27
+      [12, 53, 80], // L28
+      [12, 54, 81], // L29
+      [12, 54, 83], // L30
+      [12, 56, 84], // L31
+      [13, 56, 84], // L32
+      [13, 57, 86], // L33
+      [13, 57, 87], // L34
+    ];
+    const CONGREGATION_MORE_BY_LV = [30, 34, 38, 42, 44, 46, 48, 50];
+    let basePhantasmLimit = 0;
+    let totalMinPerPhantasm = 0;
+    let totalMaxPerPhantasm = 0;
+    let hasTriggeredPhantasmGem = false;
+    const phantasmSlots = new Set<string>();
+    const congregationBySlot = new Map<string, number>();
+
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      if (grp.slot) {
+        const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+        const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+        if (build.activeWeaponSet === 1 && isSwapSlot) continue;
+        if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+      }
+      const slotKey = grp.slot ?? grp.id;
+      for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
+        const gd = lookupGem('poe1', gm.gemId);
+        const nameLower = (gd?.name.en ?? gm.gemId).toLowerCase();
+        if (nameLower === 'congregation' || /congregation/i.test(gm.gemId)) {
+          const cLv = Math.max(1, Math.min(CONGREGATION_MORE_BY_LV.length, gm.level || 1));
+          const cMore = CONGREGATION_MORE_BY_LV[cLv - 1] ?? 30;
+          congregationBySlot.set(slotKey, Math.max(congregationBySlot.get(slotKey) ?? 0, cMore));
+        }
+        const isTriggered =
+          nameLower === 'triggered summon phantasm' || /triggered.*(?:phantasm|ghost)/i.test(gm.gemId);
+        const isSupportPhantasm =
+          !isTriggered &&
+          (nameLower === 'summon phantasm' ||
+            nameLower === 'summon phantasm support' ||
+            /summon(?:phantasm|ghostonkill)/i.test(gm.gemId));
+        if (isTriggered || isSupportPhantasm) {
+          if (isTriggered) hasTriggeredPhantasmGem = true;
+          const lv = Math.max(1, Math.min(PHANTASM_TABLE.length, gm.level || 20));
+          const [lim, pMin, pMax] = PHANTASM_TABLE[lv - 1]!;
+          basePhantasmLimit += lim;
+          totalMinPerPhantasm += pMin;
+          totalMaxPerPhantasm += pMax;
+          phantasmSlots.add(slotKey);
+        }
+      }
+    }
+
+    // Fallback: Soulwrest equipped item line (`Trigger Level 25 Summon Phantasm Skill...`) if no explicit skill group was decoded
+    let hasDarkMonarchDouble = false;
+    for (const [slot, itemId] of Object.entries(build.equipped)) {
+      if (!itemId) continue;
+      if (build.activeWeaponSet === 1 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) continue;
+      if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) continue;
+      const item = build.items[itemId];
+      if (!item) continue;
+      for (const line of collectCleanItemLines(item)) {
+        if (/Maximum number of Summoned Phantasms is Doubled/i.test(line)) {
+          hasDarkMonarchDouble = true;
+        }
+        if (!hasTriggeredPhantasmGem) {
+          const mTrig = line.match(/Trigger Level (\d+) Summon Phantasm Skill/i);
+          if (mTrig) {
+            hasTriggeredPhantasmGem = true;
+            const lv = Math.max(1, Math.min(PHANTASM_TABLE.length, Number(mTrig[1]) || 25));
+            const [lim, pMin, pMax] = PHANTASM_TABLE[lv - 1]!;
+            basePhantasmLimit += lim;
+            totalMinPerPhantasm += pMin;
+            totalMaxPerPhantasm += pMax;
+            phantasmSlots.add(slot);
+          }
+        }
+      }
+    }
+
+    if (basePhantasmLimit > 0 && totalMaxPerPhantasm > 0) {
+      const dbBaseLim = playerDb.sum('BASE', 'ActivePhantasmLimit');
+      let moreMult = playerDb.more('ActivePhantasmLimit');
+      if (hasDarkMonarchDouble && moreMult < 1.99) {
+        moreMult *= 2;
+      }
+      let bestCongMore = 0;
+      for (const sk of phantasmSlots) {
+        bestCongMore = Math.max(bestCongMore, congregationBySlot.get(sk) ?? 0);
+      }
+      if (bestCongMore > 0) {
+        moreMult *= 1 + bestCongMore / 100;
+      }
+      const activePhantasmLimit = Math.floor((basePhantasmLimit + dbBaseLim) * moreMult + 1e-9);
+      if (activePhantasmLimit > 0) {
+        const buffEffect =
+          Math.max(0, 1 + playerDb.sum('INC', 'BuffEffectOnSelf') / 100) *
+          playerDb.more('BuffEffectOnSelf');
+        const addedMin = Math.floor(totalMinPerPhantasm * activePhantasmLimit * buffEffect + 1e-9);
+        const addedMax = Math.floor(totalMaxPerPhantasm * activePhantasmLimit * buffEffect + 1e-9);
+        playerDb.addMods([
+          {
+            name: 'PhysicalMin',
+            type: 'BASE',
+            value: addedMin,
+            flags: ModFlag.Spell,
+            keywordFlags: 0,
+            source: 'Phantasmal Might',
+          },
+          {
+            name: 'PhysicalMax',
+            type: 'BASE',
+            value: addedMax,
+            flags: ModFlag.Spell,
+            keywordFlags: 0,
+            source: 'Phantasmal Might',
+          },
+        ]);
+      }
+    }
+  }
+
   // PASS 2: Watcher's Eye & Sublime Vision conditional jewel lines BEFORE CurseLimit resolution
   const watchersEyeLines: WatchersEyeEvaluatedLine[] = [];
   const watchersEyeMods: Mod[] = [];
