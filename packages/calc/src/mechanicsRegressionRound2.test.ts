@@ -2314,5 +2314,72 @@ Implicits: 1
         setRegisteredGems('poe2', prevPoe2);
       }
     });
+
+    it('locks in PoE 2 Advanced/Expert base parsing, post-catalyst non-double-scaling, SLOT_KEYWORDS, XML entity decoding, and ModDB Projectile+Dot/Max semantics (Wave 7E)', () => {
+      // 1. PoE 2 0.1 Expert base items parse cleanly without dropping stats
+      const expertMitts = parseItemText(
+        [
+          'Rarity: RARE',
+          'Loath Mitts',
+          'Expert Bolstered Mitts',
+          'Armour: 161',
+          'Quality: 20',
+          'Implicits: 0',
+          '+33 to Strength',
+        ].join('\n'),
+        undefined,
+        'poe2',
+      );
+      expect(expertMitts?.slotType).toBe('Gloves');
+      expect(expertMitts?.explicits).toContain('+33 to Strength');
+
+      // 2. Post-catalyst PoE 2 Quality (Attribute Modifiers): +50% Breach Ring without {tags:} is NOT double-scaled
+      const breachRing = parseItemText(
+        [
+          'Rarity: RARE',
+          'Behemoth Turn',
+          'Breach Ring',
+          'Implicits: 1',
+          'Maximum Quality is 50%',
+          'Quality (Attribute Modifiers): +50%',
+          '+21 to Strength',
+          '+49 to Dexterity',
+        ].join('\n'),
+        undefined,
+        'poe2',
+      );
+      expect(breachRing?.slotType).toBe('Ring 1');
+      expect(breachRing?.explicits).toEqual(['+21 to Strength', '+49 to Dexterity']);
+
+      // 3. Newly covered SLOT_KEYWORDS bases & XML entity decoding (&apos;)
+      const spiritblade = parseItemText(
+        'Rarity: RARE\nMorbid Barb\nAnarchic Spiritblade\nPhysical Damage: 40-80\nImplicits: 0\n+20 to Strength',
+        undefined,
+        'poe1',
+      );
+      expect(spiritblade?.slotType).toBe('Weapon 1');
+      expect(spiritblade?.weaponStats?.weaponType).toBe('Sword');
+      expect(parseItemText('Rarity: RARE\nTest\nGut Ripper\nImplicits: 0', undefined, 'poe1')?.slotType).toBe('Weapon 1');
+      expect(parseItemText('Rarity: RARE\nNightgrip\nRunic Gages\nImplicits: 0', undefined, 'poe1')?.slotType).toBe('Gloves');
+      expect(parseItemText('Rarity: RARE\nGloom Curtain\nFull Wyvernscale\nImplicits: 0', undefined, 'poe1')?.slotType).toBe('Body Armour');
+      expect(parseItemText('Rarity: RARE\n圣礼束衣\n圣礼束衣\nImplicits: 0', undefined, 'poe2')?.slotType).toBe('Body Armour');
+
+      const tincture = parseItemText(
+        "Rarity: MAGIC\nOakbranch Tincture of Hail\nImplicits: 0\nWeapon Attacks fire 2 additional Projectiles if you&apos;ve been Hit Recently",
+        undefined,
+        'poe1',
+      );
+      expect(tincture?.slotType).toBe('Flask 1');
+      expect(tincture?.explicits[0]).toBe("Weapon Attacks fire 2 additional Projectiles if you've been Hit Recently");
+
+      // 4. ModDB Projectile + Dot filtering, negative MORE clamping, MAX, and first-active OVERRIDE
+      const db = new ModDB();
+      db.addMod({ name: 'Damage', type: 'MORE', value: -15, flags: ModFlag.Projectile, keywordFlags: 0, source: 'Arrow Nova' });
+      expect(db.more('Damage', ModFlag.Projectile | ModFlag.Dot, 0)).toBeCloseTo(0.85, 4);
+      expect(db.more('Damage', ModFlag.Area | ModFlag.Dot, 0)).toBe(1);
+      db.addMod({ name: 'MaxRes', type: 'MAX', value: 78, flags: 0, keywordFlags: 0, source: 'A' });
+      db.addMod({ name: 'MaxRes', type: 'MAX', value: 82, flags: 0, keywordFlags: 0, source: 'B' });
+      expect(db.max('MaxRes')).toBe(82);
+    });
   });
 });

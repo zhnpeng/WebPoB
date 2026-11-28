@@ -1730,4 +1730,15 @@ function applyPoe1PostLifeAscendancies(
       addMod(db, 'LightningMax', 'BASE', addedLight, src, ModFlag.Attack);
     }
   }
+
+  // --- PoE 1 3.30 Reliquarian: The Scales of Justice (4 to 8 added Fire Damage per 100 of lower of Max Life or Max Mana) ---
+  if (nodes.has('the scales of justice') && !hasRawSourceMod(db, 'FireMin', 'the scales of justice')) {
+    const lowerPool = Math.max(0, Math.min(input.maxLife, input.maxMana));
+    const steps = Math.floor(lowerPool / 100);
+    if (steps > 0) {
+      const src = 'Ascendancy: The Scales of Justice';
+      addMod(db, 'FireMin', 'BASE', steps * 4, src);
+      addMod(db, 'FireMax', 'BASE', steps * 8, src);
+    }
+  }
 }

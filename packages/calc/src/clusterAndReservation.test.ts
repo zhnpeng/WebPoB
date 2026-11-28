@@ -3360,4 +3360,316 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     // 58 * 0.75 = 43.5 -> truncated to 43
     expect(eDb.sum('INC', 'DamageTaken')).toBe(43);
   });
+
+  it('applies PoE 2 linked SupportedGemLevel / SupportedGemQuality supports (Dialla Desire, Uhtred Augury, Lightning Mastery) to persistent buffs like Elemental Conflux', () => {
+    const confluxDef: GemDefinition = {
+      id: 'poe2_elementalconflux',
+      name: { en: 'Elemental Conflux', zh: '元素汇聚' },
+      category: 'active',
+      game: 'poe2',
+      color: 'blue',
+      tags: ['buff', 'cold', 'duration', 'fire', 'lightning', 'persistent'],
+      modFlags: 0,
+      keywordFlags: 0,
+      spiritReservation: 60,
+      stats: [],
+    };
+    const diallaDef: GemDefinition = {
+      id: 'poe2_diallasdesiresupport',
+      name: { en: "Dialla's Desire", zh: '迪亚拉的渴望' },
+      category: 'support',
+      game: 'poe2',
+      color: 'white',
+      tags: ['support'],
+      modFlags: 0,
+      keywordFlags: 0,
+      stats: [],
+      compiledMods: [
+        { name: 'SupportedGemLevel', type: 'BASE', value: 1, flags: 0, keywordFlags: 0 },
+        { name: 'SupportedGemQuality', type: 'BASE', value: 5, flags: 0, keywordFlags: 0 },
+      ],
+    };
+    const lightMastDef: GemDefinition = {
+      id: 'poe2_lightningmasterysupport',
+      name: { en: 'Lightning Mastery', zh: '闪电专精' },
+      category: 'support',
+      game: 'poe2',
+      color: 'blue',
+      tags: ['support'],
+      modFlags: 0,
+      keywordFlags: 0,
+      stats: [],
+      compiledMods: [
+        { name: 'SupportedGemLevel:Lightning', type: 'BASE', value: 1, flags: 0, keywordFlags: 0 },
+      ],
+    };
+    const uhtredDef: GemDefinition = {
+      id: 'poe2_uhtredaugurysupport',
+      name: { en: "Uhtred's Augury", zh: '乌特雷德的预兆' },
+      category: 'support',
+      game: 'poe2',
+      color: 'white',
+      tags: ['support'],
+      modFlags: 0,
+      keywordFlags: 0,
+      stats: [],
+      compiledMods: [
+        { name: 'SupportedGemLevel', type: 'BASE', value: 2, flags: 0, keywordFlags: 0 },
+      ],
+    };
+    const lookup = (_g: 'poe1' | 'poe2', id: string) =>
+      id === 'poe2_elementalconflux'
+        ? confluxDef
+        : id === 'poe2_diallasdesiresupport'
+          ? diallaDef
+          : id === 'poe2_lightningmasterysupport'
+            ? lightMastDef
+            : id === 'poe2_uhtredaugurysupport'
+              ? uhtredDef
+              : undefined;
+
+    const db = new ModDB();
+    const res = evaluateAurasAndWatchersEye({
+      build: mkBuild({
+        game: 'poe2',
+        skills: [
+          {
+            id: 'sg-conflux',
+            label: 'Conflux',
+            enabled: true,
+            gems: [
+              { instanceId: 'c1', gemId: 'poe2_elementalconflux', level: 21, quality: 23, enabled: true },
+              { instanceId: 's1', gemId: 'poe2_diallasdesiresupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's2', gemId: 'poe2_lightningmasterysupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 's3', gemId: 'poe2_uhtredaugurysupport', level: 1, quality: 0, enabled: true },
+            ],
+          },
+        ],
+      }),
+      playerDb: db,
+      getGemByIdFn: lookup,
+      maxMana: 1000,
+    });
+    // lv 21 + 1 + 1 + 2 = 25 -> base 64; q 23 + 5 = 28 -> +14 -> fullMore 78 -> avg 26.0% MORE
+    expect(res.auras[0]?.level).toBe(25);
+    expect(db.more('ColdDamage')).toBeCloseTo(1.26, 4);
+    expect(db.more('FireDamage')).toBeCloseTo(1.26, 4);
+    expect(db.more('LightningDamage')).toBeCloseTo(1.26, 4);
+  });
+
+  it('activates PoE 2 Electrocuting Arrow player quality buff (DamageGainAsLightning from qualityCompiledMods)', () => {
+    const elecArrowDef: GemDefinition = {
+      id: 'poe2_electrocutingarrow',
+      name: { en: 'Electrocuting Arrow', zh: '电殛箭' },
+      category: 'active',
+      game: 'poe2',
+      color: 'green',
+      tags: ['attack', 'projectile', 'lightning'],
+      modFlags: ModFlag.Attack | ModFlag.Projectile,
+      keywordFlags: KeywordFlag.Attack | KeywordFlag.Lightning,
+      stats: [],
+      compiledMods: [
+        { name: 'SkillPhysicalDamageConvertToLightning', type: 'BASE', value: 80, flags: 0, keywordFlags: 0 },
+      ],
+      qualityCompiledMods: [
+        { name: 'DamageGainAsLightning', type: 'BASE', value: 0.5, flags: 0, keywordFlags: 0, target: 'player' },
+      ],
+    };
+    const db = new ModDB();
+    evaluateAurasAndWatchersEye({
+      build: mkBuild({
+        game: 'poe2',
+        skills: [
+          {
+            id: 'sg-ea',
+            label: 'Electrocuting Arrow',
+            enabled: true,
+            gems: [{ instanceId: 'ea1', gemId: 'poe2_electrocutingarrow', level: 18, quality: 20, enabled: true }],
+          },
+        ],
+      }),
+      playerDb: db,
+      getGemByIdFn: (_g, id) => (id === 'poe2_electrocutingarrow' ? elecArrowDef : undefined),
+      maxMana: 500,
+    });
+    // 20% quality * 0.5% = +10% DamageGainAsLightning
+    expect(db.sum('BASE', 'DamageGainAsLightning')).toBe(10);
+  });
+
+  it('wires PoE 1 support Spectre auras (Perfect Pain Artist Zealotry & Perfect Spirit of Fortune Wrath) when Raise Spectre is active without double-counting player auras', () => {
+    const rsDef: GemDefinition = {
+      id: 'poe1_raisespectre',
+      name: { en: 'Raise Spectre', zh: '召唤灵体' },
+      category: 'active',
+      game: 'poe1',
+      color: 'blue',
+      tags: ['minion', 'spell'],
+      modFlags: ModFlag.Spell,
+      keywordFlags: KeywordFlag.Minion | KeywordFlag.Spell,
+      stats: [],
+    };
+    const wrathDef: GemDefinition = {
+      id: 'poe1_wrath',
+      name: { en: 'Wrath', zh: '雷霆' },
+      category: 'active',
+      game: 'poe1',
+      color: 'blue',
+      tags: ['aura', 'spell', 'aoe', 'lightning'],
+      modFlags: ModFlag.Spell | ModFlag.Area,
+      keywordFlags: KeywordFlag.Aura,
+      manaReservationPct: 50,
+      isAuraOrBuff: true,
+      stats: [],
+      compiledMods: [
+        { name: 'LightningDamage', type: 'MORE', value: 21, flags: ModFlag.Spell, keywordFlags: 0, target: 'player' },
+      ],
+    };
+    const lookup = (_g: 'poe1' | 'poe2', id: string) =>
+      id === 'poe1_raisespectre' ? rsDef : id === 'poe1_wrath' ? wrathDef : undefined;
+
+    // Case 1: 2 Raise Spectre gems active with CasterDemonHigh + KudukuHigh, no player Wrath -> both apply!
+    const db1 = new ModDB();
+    const b1 = mkBuild({
+      game: 'poe1',
+      skills: [
+        {
+          id: 'sg-rs',
+          label: 'Spectres',
+          enabled: true,
+          gems: [
+            { instanceId: 'r1', gemId: 'poe1_raisespectre', level: 20, quality: 0, enabled: true },
+            { instanceId: 'r2', gemId: 'poe1_raisespectre', level: 20, quality: 0, enabled: true },
+          ],
+        },
+      ],
+    });
+    b1.config.rawInputs = {
+      spectreIds:
+        'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/CasterDemonHigh,Metadata/Monsters/LeagueAzmeri/SpecialCorpses/KudukuHigh',
+    };
+    evaluateAurasAndWatchersEye({ build: b1, playerDb: db1, getGemByIdFn: lookup, maxMana: 1000 });
+    expect(db1.more('Damage', ModFlag.Spell)).toBeCloseTo(1.12, 4);
+    expect(db1.more('LightningDamage', ModFlag.Spell)).toBeCloseTo(1.18, 4);
+    expect(db1.sum('BASE', 'LightningLuckyHitsChance')).toBe(100);
+    expect(db1.getEvalContext().conditions.AffectedByZealotry).toBe(true);
+    expect(db1.getEvalContext().conditions.AffectedByWrath).toBe(true);
+
+    // Case 1b: Perfect Forest Warrior (VikingHigh) grants Onslaught (+20% Speed/MoveSpeed) without double-counting
+    const dbViking = new ModDB();
+    const bViking = mkBuild({
+      game: 'poe1',
+      skills: [
+        {
+          id: 'sg-rs-v',
+          label: 'Spectres',
+          enabled: true,
+          gems: [{ instanceId: 'rv1', gemId: 'poe1_raisespectre', level: 20, quality: 0, enabled: true }],
+        },
+      ],
+    });
+    bViking.config.rawInputs = {
+      spectreIds: 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/VikingHigh',
+    };
+    evaluateAurasAndWatchersEye({ build: bViking, playerDb: dbViking, getGemByIdFn: lookup, maxMana: 1000 });
+    expect(dbViking.getEvalContext().conditions.Onslaught).toBe(true);
+    expect(dbViking.sum('INC', 'Speed', ModFlag.Attack)).toBe(20);
+    expect(dbViking.sum('INC', 'MovementSpeed')).toBe(20);
+
+    // Case 2: Player already casts Wrath -> Spectre Wrath must NOT double-count (remains 1.21, not 1.21*1.18)
+    const db2 = new ModDB();
+    const b2 = mkBuild({
+      game: 'poe1',
+      skills: [
+        {
+          id: 'sg-rs',
+          label: 'Spectres',
+          enabled: true,
+          gems: [
+            { instanceId: 'r1', gemId: 'poe1_raisespectre', level: 20, quality: 0, enabled: true },
+            { instanceId: 'r2', gemId: 'poe1_raisespectre', level: 20, quality: 0, enabled: true },
+            { instanceId: 'w1', gemId: 'poe1_wrath', level: 20, quality: 0, enabled: true },
+          ],
+        },
+      ],
+    });
+    b2.config.rawInputs = b1.config.rawInputs;
+    evaluateAurasAndWatchersEye({ build: b2, playerDb: db2, getGemByIdFn: lookup, maxMana: 1000 });
+    expect(db2.more('Damage', ModFlag.Spell)).toBeCloseTo(1.12, 4);
+    expect(db2.more('LightningDamage', ModFlag.Spell)).toBeCloseTo(1.21, 4);
+  });
+
+  it('links outer-socketed Medium Cluster Jewel position 6 to the Large Socket mediumIndex=1 Small sub-socket (e.g. 41876)', () => {
+    const outerMedJewel: Item = {
+      id: 'med-outer',
+      name: 'Medium Cluster Jewel',
+      baseName: 'Medium Cluster Jewel',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        'Adds 5 Passive Skills',
+        '1 Added Passive Skill is a Jewel Socket',
+        'Added Small Passive Skills grant: +4 to Intelligence',
+      ],
+      rawText: '',
+    };
+    // Socket 21984 is outer Large Socket index 5; its mediumIndex=1 Small sub-socket is 41876
+    const evalRes = evaluateAllocatedClusterJewels(
+      [{ nodeId: 21984, jewel: outerMedJewel }],
+      [21984, 41876],
+    );
+    const adj = buildClusterSubgraphAdjacency(evalRes.entries, new Set([21984, 41876]));
+    expect(adj.has(41876)).toBe(true);
+    expect((adj.get(41876) ?? []).length).toBeGreaterThan(0);
+  });
+
+  it('wires PoE 1 Phantasmal Might (The Black Cane / Reliquarian) with Soulwrest, Summon Phantasm, Congregation, and The Dark Monarch', () => {
+    const db = new ModDB();
+    db.addMod({ name: 'PhantasmalMight', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'The Black Cane' });
+    const darkMonarch: Item = {
+      id: 'helm1',
+      name: 'The Dark Monarch',
+      baseName: "Lich's Circlet",
+      rarity: 'UNIQUE',
+      slotType: 'Helmet',
+      quality: 20,
+      implicits: [],
+      explicits: ['Maximum number of Summoned Phantasms is Doubled'],
+    };
+    const build = mkBuild({
+      game: 'poe1',
+      items: { helm1: darkMonarch },
+      equipped: { Helmet: 'helm1' },
+      skills: [
+        {
+          id: 'sg-ph1',
+          label: 'Phantasm',
+          slot: 'Weapon 1',
+          enabled: true,
+          gems: [{ instanceId: 'p1', gemId: 'SupportSummonPhantasm', level: 21, quality: 20, enabled: true }],
+        },
+        {
+          id: 'sg-ph2',
+          label: 'Triggered Phantasm',
+          slot: 'Weapon 1',
+          enabled: true,
+          gems: [{ instanceId: 'p2', gemId: 'TriggeredSummonGhostOnKill', level: 25, quality: 0, enabled: true }],
+        },
+        {
+          id: 'sg-cong',
+          label: 'Congregation',
+          slot: 'Weapon 1',
+          enabled: true,
+          gems: [{ instanceId: 'c1', gemId: 'Congregation', level: 4, quality: 0, enabled: true }],
+        },
+      ],
+    });
+    evaluateAurasAndWatchersEye({ build, playerDb: db, maxMana: 1000 });
+    // (11 + 11) * 2 (Dark Monarch) * 1.42 (Congregation L4) = 62 Phantasms
+    // (44 + 48) * 62 = 5704 Spell PhysicalMin; (66 + 74) * 62 = 8680 Spell PhysicalMax
+    expect(db.sum('BASE', 'PhysicalMin', ModFlag.Spell)).toBe(5704);
+    expect(db.sum('BASE', 'PhysicalMax', ModFlag.Spell)).toBe(8680);
+    expect(db.sum('BASE', 'PhysicalMin', ModFlag.Attack)).toBe(0);
+  });
 });

@@ -2799,6 +2799,160 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       });
       expect(out.offence.totalDps).toBeGreaterThan(0);
     });
+
+    it('scales Rallying Cry exerted MORE damage strictly by nearby allies (0% at 0 allies, 25% at 5 allies)', () => {
+      const base = createSamplePoe1Build();
+      const weapon = makeWeapon({ id: 'rc_axe', name: 'Test Axe', baseName: 'Vaal Axe' });
+      const mkRcBuild = (nearbyAllies: number): Build => ({
+        ...base,
+        items: { ...base.items, [weapon.id]: weapon },
+        equipped: { ...base.equipped, 'Weapon 1': weapon.id },
+        skills: [
+          {
+            id: 'sg_slam',
+            label: 'Ground Slam',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe1_groundslam', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_rc',
+            label: 'Rallying Cry',
+            enabled: true,
+            gems: [{ instanceId: 'g2', gemId: 'poe1_rallyingcry', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_slam',
+        config: {
+          ...base.config,
+          enemyArmour: 0,
+          rawInputs: { ...base.config.rawInputs, multiplierNearbyAlly: nearbyAllies },
+        },
+      });
+      const out0 = calculateBuild(mkRcBuild(0));
+      const out5 = calculateBuild(mkRcBuild(5));
+      expect(out5.offence.averageHit / out0.offence.averageHit).toBeCloseTo(1.25, 2);
+    });
+
+    it('includes unbaked PoE 2 local accuracy runes (e.g. Greater Vision Rune) in Amazon Penetrate added physical damage', () => {
+      const s2 = createSamplePoe2Build();
+      const mkBuild = (withRunes: boolean): Build => ({
+        ...s2,
+        items: {
+          w1: {
+            id: 'w1',
+            name: 'Test Spear',
+            baseName: 'Seaglass Spear',
+            slotType: 'Weapon 1',
+            rarity: 'RARE',
+            quality: 20,
+            implicits: withRunes ? ['+220 to Accuracy Rating'] : [],
+            explicits: ['+300 to Accuracy Rating'],
+            rawText: withRunes
+              ? 'Rarity: RARE\nTest Spear\nSeaglass Spear\nQuality: 20\nSockets: S S\nRune: Greater Vision Rune\nRune: Greater Vision Rune\nImplicits: 1\n{enchant}{rune}+220 to Accuracy Rating\n+300 to Accuracy Rating'
+              : 'Rarity: RARE\nTest Spear\nSeaglass Spear\nQuality: 20\n+300 to Accuracy Rating',
+          },
+        },
+        equipped: { 'Weapon 1': 'w1' },
+        skills: [
+          {
+            id: 'sg_ls',
+            label: 'Lightning Spear',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe2_lightningspear', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_ls',
+        config: {
+          ...s2.config,
+          customMods: 'Attacks using your Weapons have Added Physical Damage equal to 25% of the Accuracy Rating on the Weapon',
+        },
+      });
+      const withoutRunes = calculateBuild(mkBuild(false));
+      const withRunes = calculateBuild(mkBuild(true));
+      // 2x Greater Vision Rune adds +240 local weapon accuracy => +60 flat physical damage
+      expect(withRunes.offence.averageHit).toBeGreaterThan(withoutRunes.offence.averageHit * 1.15);
+    });
+
+    it('disables off-hand Shield Armour and attributes when a Two-Handed weapon is equipped in Weapon 1', () => {
+      const s2 = createSamplePoe2Build();
+      const staff: Item = {
+        id: 'w1_staff',
+        name: 'Test Quarterstaff',
+        baseName: 'Gothic Quarterstaff',
+        slotType: 'Weapon 1',
+        rarity: 'RARE',
+        quality: 0,
+        weaponStats: {
+          weaponType: 'Quarterstaff',
+          twoHanded: true,
+          physicalMin: 50,
+          physicalMax: 100,
+          attacksPerSecond: 1.4,
+          critChance: 10,
+        },
+        implicits: [],
+        explicits: [],
+      };
+      const shield: Item = {
+        id: 'w2_shield',
+        name: 'Test Shield',
+        baseName: 'Braced Tower Shield',
+        slotType: 'Weapon 2',
+        rarity: 'RARE',
+        quality: 0,
+        implicits: [],
+        explicits: ['+40 to Strength'],
+        rawText: 'Rarity: RARE\nTest Shield\nBraced Tower Shield\nArmour: 200\n+40 to Strength',
+      };
+      const withoutShield = calculateBuild({
+        ...s2,
+        items: { [staff.id]: staff },
+        equipped: { 'Weapon 1': staff.id },
+      });
+      const withStaleShield = calculateBuild({
+        ...s2,
+        items: { [staff.id]: staff, [shield.id]: shield },
+        equipped: { 'Weapon 1': staff.id, 'Weapon 2': shield.id },
+      });
+      expect(withStaleShield.defence.armour).toBe(withoutShield.defence.armour);
+      expect(withStaleShield.defence.str).toBe(withoutShield.defence.str);
+    });
+
+    it('auto-activates PoE 1 Elemental Overload (+40% MORE Elemental Damage) when critChance > 0 and conditionCritInPast8Sec is unset', () => {
+      const base = createSamplePoe1Build();
+      const sceptre: Item = {
+        id: 'eo_auto_sceptre',
+        name: 'Test Oscillating Sceptre',
+        baseName: 'Oscillating Sceptre',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        sockets: '',
+        implicits: ['Elemental Overload'],
+        explicits: [],
+      };
+      const mkEoBuild = (critFlag: boolean | undefined): Build => ({
+        ...base,
+        items: { ...base.items, [sceptre.id]: sceptre },
+        equipped: { ...base.equipped, 'Weapon 1': sceptre.id },
+        skills: [
+          {
+            id: 'sg_arc_eo_auto',
+            label: 'Arc',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_arc_eo_auto',
+        config: {
+          ...base.config,
+          rawInputs: critFlag === undefined ? {} : { conditionCritInPast8Sec: critFlag },
+        },
+      });
+      const outDefault = calculateBuild(mkEoBuild(undefined));
+      const outFalse = calculateBuild(mkEoBuild(false));
+      expect(outDefault.offence.averageHit / outFalse.offence.averageHit).toBeCloseTo(1.4, 2);
+    });
   });
 
   describe('Layer-2 Oracle Expansion Regression Coverage (PoE 1 & PoE 2)', () => {

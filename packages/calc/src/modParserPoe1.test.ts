@@ -1949,4 +1949,161 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       expect.objectContaining({ name: 'WitherOnHit', type: 'FLAG', value: true }),
     ]);
   });
+
+  it('Wave 7A: Shard-C Reliquarian Festering Resentment & Gladiator More Than Skill', () => {
+    expect(parseModLine('Triggered Spells Poison on Hit', 'Tree: Festering Resentment')).toEqual([
+      expect.objectContaining({ name: 'PoisonChance', type: 'BASE', value: 100 }),
+    ]);
+    expect(parseModLine('All Damage with Triggered Spells can Poison', 'Tree: Festering Resentment')).toEqual([
+      expect.objectContaining({ name: 'AllDamageCanPoison', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine('Unaffected by Ignite or Shock if Maximum Life and Maximum Mana are within 500', 'Tree: The Scales of Justice'),
+    ).toEqual([
+      expect.objectContaining({ name: 'UnaffectedByIgniteAndShock', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine("Chance to Block Attack or Spell Damage is Lucky if you've Blocked Recently", 'Tree: More Than Skill'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'BlockIsLucky',
+        type: 'FLAG',
+        value: true,
+        tags: [{ type: 'Condition', var: 'BlockedRecently' }],
+      }),
+    ]);
+    expect(
+      parseModLine('114% increased Critical Strike Chance against enemies on Consecrated Ground', 'Custom'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'CritChance',
+        type: 'INC',
+        value: 114,
+        tags: [{ type: 'Condition', var: 'EnemyOnConsecratedGround' }],
+      }),
+    ]);
+  });
+
+  it('Wave 7C: Champion Fortify-on-hit, First to Strike Full-Life Intimidate, and Fortitude ally share', () => {
+    expect(parseModLine('Melee Hits from Strike Skills Fortify', 'Item')).toEqual([
+      expect.objectContaining({ name: 'FortifyOnHit', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('Melee Hits which Stun Fortify', 'Item')).toEqual([
+      expect.objectContaining({ name: 'FortifyOnHit', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine('Your Hits permanently Intimidate Enemies that are on Full Life', 'Tree: First to Strike, Last to Fall'),
+    ).toEqual([expect.objectContaining({ name: 'IntimidateOnFullLife', type: 'FLAG', value: true })]);
+    expect(
+      parseModLine('Allies within 6 metres count as having Fortification equal to yours', 'Tree: Fortitude'),
+    ).toEqual([expect.objectContaining({ name: 'AlliesShareFortification', type: 'FLAG', value: true })]);
+  });
+
+  it('Wave 7E: Warden Tincture & Chieftain Hinekora Ascendancy notables', () => {
+    expect(parseModLine('You can have an additional Tincture active', 'Tree: Experienced Herbalist')).toEqual([
+      expect.objectContaining({ name: 'MaxActiveTinctures', type: 'BASE', value: 1 }),
+    ]);
+    expect(
+      parseModLine('50% increased Projectile Speed while you have an active Tincture', 'Tree: Seasoned Hunter'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'ProjectileSpeed',
+        type: 'INC',
+        value: 50,
+        tags: [{ type: 'Condition', var: 'ActiveTincture' }],
+      }),
+    ]);
+    expect(parseModLine('Tincture Effects also apply to Ranged Weapons', 'Tree: Seasoned Hunter')).toEqual([
+      expect.objectContaining({ name: 'TinctureAppliesToRangedWeapons', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine(
+        'Tincture Effects Linger on you for 0.5 seconds per Mana Burn on you when the Tincture was deactivated, up to a maximum of 6 seconds',
+        'Tree: Enduring Suffusion',
+      ),
+    ).toEqual([expect.objectContaining({ name: 'TinctureLingerMaxSec', type: 'BASE', value: 6 })]);
+    expect(
+      parseModLine(
+        'Enemies you or your Totems Kill have 10% chance to Explode, dealing 250% of their maximum Life as Fire Damage',
+        "Tree: Hinekora, Death's Fury",
+      ),
+    ).toEqual([expect.objectContaining({ name: 'EnemyExplodeFireChance', type: 'BASE', value: 10 })]);
+  });
+
+  it('Wave 7F: Corpus-wide Top-50 PoE 1 combat & defence lines (Safeguard, Divine Shield, Zealots Oath, Progenesis, Melding, Unstoppable, Ghost Dance)', () => {
+    expect(parseModLine('Recover 50 Energy Shield when you Block Spell Damage', 'Tree: Safeguard')).toEqual([
+      expect.objectContaining({ name: 'EsRecoverOnSpellBlock', type: 'BASE', value: 50 }),
+    ]);
+    expect(
+      parseModLine('3% of Physical Damage prevented from Hits Recently is Regenerated as Energy Shield per second', 'Tree: Divine Shield'),
+    ).toEqual([expect.objectContaining({ name: 'DivineShieldRegenPct', type: 'BASE', value: 3 })]);
+    expect(parseModLine('Life Regeneration is applied to Energy Shield instead', "Tree: Zealot's Oath")).toEqual([
+      expect.objectContaining({ name: 'ZealotsOath', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('Energy Shield Recharge instead applies to Life', 'Tree: Eternal Youth')).toEqual([
+      expect.objectContaining({ name: 'EternalYouth', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine('When Hit during effect, 25% of Life loss from Damage taken occurs over 4 seconds instead', 'Flask: Progenesis'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'ProgenesisDamagePreventedPct',
+        type: 'BASE',
+        value: 25,
+        tags: [{ type: 'Condition', var: 'UsingFlask' }],
+      }),
+    ]);
+    expect(parseModLine('Action Speed cannot be modified to below Base Value', 'Tree: Unstoppable')).toEqual([
+      expect.objectContaining({ name: 'MinimumActionSpeed', type: 'MAX', value: 100 }),
+    ]);
+    expect(
+      parseModLine('Elemental Resistances are capped by your highest Maximum Elemental Resistance instead', 'Item: Melding of the Flesh'),
+    ).toEqual([expect.objectContaining({ name: 'MeldingOfTheFlesh', type: 'FLAG', value: true })]);
+    expect(
+      parseModLine('Modifiers to Chance to Suppress Spell Damage also apply to Chance to Avoid Elemental Ailments at 50% of their Value', 'Item: Ancestral Vision'),
+    ).toEqual([expect.objectContaining({ name: 'SpellSuppressionAppliesToAilmentAvoidPct', type: 'BASE', value: 50 })]);
+    expect(parseModLine('Drops Brittle Ground while moving, lasting 2 seconds', 'Item')).toEqual([
+      expect.objectContaining({ name: 'DropsBrittleGround', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('+10 to maximum Divine Charges', 'Item')).toEqual([
+      expect.objectContaining({ name: 'MaxDivineCharges', type: 'BASE', value: 10 }),
+    ]);
+  });
+
+  it('Wave 7G: Reliquarian Burden of Shadows & Black Cane, Arcane Capacitor 2-line wrap, and 2nd-pass passives/masteries', () => {
+    expect(
+      parseModLine('Spells deal added Chaos Damage equal to 20% of your maximum Life', 'Tree: The Burden of Shadows'),
+    ).toEqual([
+      expect.objectContaining({ name: 'ChaosMin', type: 'BASE', value: 0.2, tags: [{ type: 'PerStat', stat: 'Life', div: 1 }] }),
+      expect.objectContaining({ name: 'ChaosMax', type: 'BASE', value: 0.2, tags: [{ type: 'PerStat', stat: 'Life', div: 1 }] }),
+    ]);
+    expect(parseModLine('Each Summoned Phantasm grants you Phantasmal Might', 'Tree: The Black Cane')).toEqual([
+      expect.objectContaining({ name: 'PhantasmalMight', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLines(['10% increased Effect of Arcane Surge on you per\n200 Mana spent Recently, up to 50%'], 'Tree: Arcane Capacitor'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'ArcaneSurgeEffect',
+        type: 'INC',
+        value: 10,
+        tags: [{ type: 'PerStat', stat: 'ManaSpentRecently', div: 200, limit: 5 }],
+      }),
+    ]);
+    expect(parseModLine('Enemies Cannot Leech Life From you', 'Tree')).toEqual([
+      expect.objectContaining({ name: 'EnemyCannotLeechLife', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('Your Offering Skills also affect you', 'Tree: Mistress of Sacrifice')).toEqual([
+      expect.objectContaining({ name: 'OfferingsAffectPlayer', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('Chance to Suppress Spell Damage is Lucky', 'Mastery')).toEqual([
+      expect.objectContaining({ name: 'SpellSuppressionIsLucky', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine('Increases and reductions to Maximum Mana also apply to Shock Effect at 30% of their value', 'Mastery'),
+    ).toEqual([expect.objectContaining({ name: 'ManaIncAppliesToShockEffectPct', type: 'BASE', value: 30 })]);
+    expect(parseModLine('15% chance to Intimidate Enemies for 4 seconds on Hit with Attacks', 'Mastery')).toEqual([
+      expect.objectContaining({ name: 'IntimidateOnHitChance', type: 'BASE', value: 15 }),
+    ]);
+  });
 });

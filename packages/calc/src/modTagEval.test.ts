@@ -1607,5 +1607,94 @@ describe('parseConditionalSuffix', () => {
         { ...negCapCtx, multipliers: { ...negCapCtx.multipliers, SecondsSinceInevitableCrit: 10 } },
       ),
     ).toEqual({ active: true, scale: 5 });
+
+    // Wave 7B: Gemling Integrated Efficiency support gem color multiplier resolution & aliases
+    const gemColorCtx: ModEvalContext = {
+      conditions: {},
+      multipliers: {
+        RedSupportGem: 2,
+        ConnectedGreenSupportGem: 3,
+      },
+      stats: {
+        BlueSupportGem: 1,
+      },
+    };
+    expect(
+      evaluateModTags(makeMod({ value: 20, tags: [{ type: 'Multiplier', var: 'RedSupportGem' }] }), gemColorCtx),
+    ).toEqual({ active: true, scale: 2 });
+    expect(
+      evaluateModTags(makeMod({ value: 6, tags: [{ type: 'Multiplier', var: 'GreenSupportGem' }] }), gemColorCtx),
+    ).toEqual({ active: true, scale: 3 });
+    expect(
+      evaluateModTags(makeMod({ value: 20, tags: [{ type: 'Multiplier', var: 'BlueSupportGem' }] }), gemColorCtx),
+    ).toEqual({ active: true, scale: 1 });
+
+    // Wave 7F: SoulEater, BeenHitRecently multiplier fallback, and AilmentRecently symmetric aliases
+    const w7fCtx: ModEvalContext = {
+      conditions: {
+        ShockedEnemyRecently: true,
+        EnemyChilledRecently: true,
+        IgnitedEnemyRecently: true,
+      },
+      multipliers: {
+        BeenHitRecently: 5,
+        SoulEater: 45,
+      },
+      stats: {},
+    };
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'BeenHitRecently' }] }), w7fCtx).active).toBe(
+      true,
+    );
+    expect(
+      evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'EnemyShockedRecently' }] }), w7fCtx).active,
+    ).toBe(true);
+    expect(
+      evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'ChilledEnemyRecently' }] }), w7fCtx).active,
+    ).toBe(true);
+    expect(
+      evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'EnemyIgnitedRecently' }] }), w7fCtx).active,
+    ).toBe(true);
+    expect(
+      evaluateModTags(makeMod({ value: 5, tags: [{ type: 'Multiplier', var: 'SoulEaterStacks' }] }), w7fCtx),
+    ).toEqual({ active: true, scale: 45 });
+
+    // Wave 7G: PoE 1 shard-a/b condition & multiplier completeness aliases
+    const w7gCtx: ModEvalContext = {
+      conditions: {
+        FullEnergyShield: true,
+        FlaskActive: true,
+        TinctureActive: true,
+        Focused: true,
+      },
+      multipliers: {
+        BrandsAttached: 2,
+        MinesActive: 8,
+        EnemyImpaleStacks: 5,
+        EnemyBleedStacks: 3,
+        Fortification: 20,
+      },
+      stats: {},
+    };
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'OnFullEnergyShield' }] }), w7gCtx).active).toBe(
+      true,
+    );
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'UsingFlask' }] }), w7gCtx).active).toBe(true);
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'ActiveTincture' }] }), w7gCtx).active).toBe(
+      true,
+    );
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'Focus' }] }), w7gCtx).active).toBe(true);
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'BrandAttached' }] }), w7gCtx).active).toBe(true);
+    expect(
+      evaluateModTags(makeMod({ value: 1, tags: [{ type: 'Multiplier', var: 'ActiveMines' }] }), w7gCtx),
+    ).toEqual({ active: true, scale: 8 });
+    expect(
+      evaluateModTags(makeMod({ value: 1, tags: [{ type: 'Multiplier', var: 'ImpaleStacks' }] }), w7gCtx),
+    ).toEqual({ active: true, scale: 5 });
+    expect(
+      evaluateModTags(makeMod({ value: 1, tags: [{ type: 'Multiplier', var: 'BleedStacks' }] }), w7gCtx),
+    ).toEqual({ active: true, scale: 3 });
+    expect(
+      evaluateModTags(makeMod({ value: 1, tags: [{ type: 'Multiplier', var: 'Fortify' }] }), w7gCtx),
+    ).toEqual({ active: true, scale: 20 });
   });
 });

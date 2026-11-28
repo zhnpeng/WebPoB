@@ -2262,6 +2262,201 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
       expect(
         parseModLine('*Supercharged Slam gains 25% of Physical damage as extra Cold damage', 'Custom Modifiers'),
       ).toEqual([expect.objectContaining({ name: 'PhysicalDamageGainAsCold', type: 'BASE', value: 25 })]);
+      // Wave 7A: Shard-B tree rules (Consumed Charge Recently defence + Integrated Efficiency)
+      expect(
+        parseModLine("10% increased Armour if you've consumed an Endurance Charge Recently", 'Tree:41701'),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'Armour',
+          type: 'INC',
+          value: 10,
+          tags: [{ type: 'Condition', var: 'ConsumedEnduranceChargeRecently' }],
+        }),
+      ]);
+      expect(
+        parseModLine('Skills deal 20% increased Damage per Connected Red Support Gem', 'Tree:57819'),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'Damage',
+          type: 'INC',
+          value: 20,
+          tags: [{ type: 'Multiplier', var: 'RedSupportGem' }],
+        }),
+      ]);
+      expect(
+        parseModLine('Skills have 6% increased Skill Speed per Connected Green Support Gem', 'Tree:57819'),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'Speed',
+          type: 'INC',
+          value: 6,
+          tags: [{ type: 'Multiplier', var: 'GreenSupportGem' }],
+        }),
+      ]);
+      expect(
+        parseModLine('Skills have 20% increased Critical Hit Chance per Connected Blue Support Gem', 'Tree:57819'),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'CritChance',
+          type: 'INC',
+          value: 20,
+          tags: [{ type: 'Multiplier', var: 'BlueSupportGem' }],
+        }),
+      ]);
+      // Wave 7C: Smith of Kitava Body Armour grants (Dedication to Kitava, Flowing Metal, Heatproofing)
+      expect(
+        parseModLine('Body Armour grants +100% of Armour also applies to Chaos Damage', 'Tree:64962'),
+      ).toEqual([expect.objectContaining({ name: 'ArmourAppliesToChaosDamage', type: 'BASE', value: 100 })]);
+      expect(
+        parseModLine('Body Armour grants +50% of Armour also applies to Elemental Damage', 'Tree:13772'),
+      ).toEqual([expect.objectContaining({ name: 'ArmourAppliesToElementalDamage', type: 'BASE', value: 50 })]);
+      expect(parseModLine('Body Armour grants Unaffected by Damaging Ailments', 'Tree:25438')).toEqual([
+        expect.objectContaining({ name: 'UnaffectedByDamagingAilments', type: 'FLAG', value: true }),
+      ]);
+      // Wave 7D: Remaining PoE 2 Bonded rune modifiers (gated by allowBonded)
+      expect(
+        parseModLine('Bonded: 8% chance to gain an additional random Charge when you gain a Charge', 'Rune'),
+      ).toEqual([]);
+      expect(
+        parseModLine('Bonded: 8% chance to gain an additional random Charge when you gain a Charge', 'Rune', {
+          allowBonded: true,
+        }),
+      ).toEqual([expect.objectContaining({ name: 'AdditionalRandomChargeOnGainChance', type: 'BASE', value: 8 })]);
+      expect(
+        parseModLine('Bonded: Leeches 3% of maximum Life when you Cast a Spell', 'Rune', { allowBonded: true }),
+      ).toEqual([expect.objectContaining({ name: 'LifeLeechOnSpellCastPct', type: 'BASE', value: 3 })]);
+      expect(
+        parseModLine('Bonded: 30% chance for Damage of Enemies Hitting you to be Unlucky', 'Rune', {
+          allowBonded: true,
+        }),
+      ).toEqual([expect.objectContaining({ name: 'EnemyDamageUnluckyChance', type: 'BASE', value: 30 })]);
+      expect(parseModLine('Bonded: 8% increased Guard gained', 'Rune', { allowBonded: true })).toEqual([
+        expect.objectContaining({ name: 'GuardGained', type: 'INC', value: 8 }),
+      ]);
+      expect(
+        parseModLine("Bonded: 20% increased Runic Ward Regeneration Rate if you've dealt a Critical Hit Recently", 'Rune', {
+          allowBonded: true,
+        }),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'RunicWardRegen',
+          type: 'INC',
+          value: 20,
+          tags: [{ type: 'Condition', var: 'CritRecently' }],
+        }),
+      ]);
+      expect(
+        parseModLine('Bonded: Temporary Minion Skills have +2 to Limit of Minions summoned', 'Rune', {
+          allowBonded: true,
+        }),
+      ).toEqual([expect.objectContaining({ name: 'ActiveMinionLimit', type: 'BASE', value: 2 })]);
+      // Wave 7E: Sacred Flow, Wyvern's Breath, Melting Flames, Controlled Chaos
+      expect(parseModLine('+40 to Spirit for each of your empty Charm slots', 'Tree:16204')).toEqual([
+        expect.objectContaining({
+          name: 'Spirit',
+          type: 'BASE',
+          value: 40,
+          tags: [{ type: 'Multiplier', var: 'EmptyCharmSlot' }],
+        }),
+      ]);
+      expect(
+        parseModLine(
+          '40% increased Elemental Ailment Application if you have Shapeshifted to an Animal form Recently',
+          'Tree:35417',
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'ElementalAilmentChance',
+          type: 'INC',
+          value: 40,
+          tags: [{ type: 'Condition', var: 'ShapeshiftedToAnimalRecently' }],
+        }),
+      ]);
+      expect(
+        parseModLine(
+          'Enemies Ignited by you permanently take 1% increased Fire Damage for each second they have ever been Ignited by you, up to a maximum of 10%',
+          'Tree:43939',
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'EnemyFireDamageTaken',
+          type: 'INC',
+          value: 1,
+          tags: [{ type: 'Multiplier', var: 'EnemyIgnitedSeconds', limit: 10, limitTotal: true }],
+        }),
+      ]);
+      expect(parseModLine('Maximum Volatility is 30', 'Tree:30748')).toEqual([
+        expect.objectContaining({ name: 'VolatilityMax', type: 'OVERRIDE', value: 30 }),
+      ]);
+      // Wave 7G: Top PoE 2 corpus combat/defence rules
+      expect(parseModLine('Defend with 200% of Armour against Critical Hits', 'Tree:17029')).toEqual([
+        expect.objectContaining({ name: 'ArmourAgainstCritPct', type: 'BASE', value: 200 }),
+      ]);
+      expect(parseModLine('Defend with 120% of Armour against Projectile Attacks', 'Tree:19236')).toEqual([
+        expect.objectContaining({ name: 'ArmourAgainstProjectilePct', type: 'BASE', value: 120 }),
+      ]);
+      expect(parseModLine('Defend with 120% of Armour while not on Low Energy Shield', 'Tree:50062')).toEqual([
+        expect.objectContaining({
+          name: 'ArmourDefendPct',
+          type: 'BASE',
+          value: 120,
+          tags: [{ type: 'Condition', var: 'LowEnergyShield', neg: true }],
+        }),
+      ]);
+      expect(parseModLine('Immune to Hinder', 'Tree:55131')).toEqual([
+        expect.objectContaining({ name: 'AvoidHinder', type: 'BASE', value: 100 }),
+      ]);
+      expect(parseModLine('Immune to Maim', 'Tree:55131')).toEqual([
+        expect.objectContaining({ name: 'AvoidMaim', type: 'BASE', value: 100 }),
+      ]);
+      expect(
+        parseModLine('10% less Damage taken of each Elemental Damage Type per matching Adaptation', 'Tree:58646'),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'ElementalDamageTaken',
+          type: 'MORE',
+          value: -10,
+          tags: [{ type: 'Multiplier', var: 'Adaptation' }],
+        }),
+      ]);
+      expect(
+        parseModLine(
+          '25% of Life Loss from Hits is prevented, then that much Life is lost over 4 seconds instead',
+          'Tree:56162',
+        ),
+      ).toEqual([expect.objectContaining({ name: 'LifeLossFromHitsPreventedPct', type: 'BASE', value: 25 })]);
+      expect(parseModLine('Skills gain a Base Life Cost equal to Base Mana Cost', 'Tree:8415')).toEqual([
+        expect.objectContaining({ name: 'SkillsGainBaseLifeCostEqualToManaCost', type: 'FLAG', value: true }),
+      ]);
+      expect(
+        parseModLine(
+          'Gain additional Stun Threshold equal to 30% of Item Armour on Equipped Armour Items',
+          'Tree:27950',
+        ),
+      ).toEqual([expect.objectContaining({ name: 'StunThresholdFromArmourPct', type: 'BASE', value: 30 })]);
+      expect(parseModLine('Grants 1 additional Skill Slot', 'Item:1')).toEqual([
+        expect.objectContaining({ name: 'AdditionalSkillSlots', type: 'BASE', value: 1 }),
+      ]);
+      // Wave 7H: Estra's Path
+      expect(
+        parseModLine(
+          '+10% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier',
+          'Tree:EstrasPath',
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'FireResist',
+          type: 'BASE',
+          value: 10,
+          tags: [{ type: 'Multiplier', var: 'EquippedItemWithLightningResist' }],
+        }),
+        expect.objectContaining({
+          name: 'ColdResist',
+          type: 'BASE',
+          value: 10,
+          tags: [{ type: 'Multiplier', var: 'EquippedItemWithLightningResist' }],
+        }),
+      ]);
     });
   });
 });

@@ -541,4 +541,84 @@ describe('localItem — resolveItemEffectiveStats', () => {
     const preRes = resolveItemEffectiveStats(preWeapon, 'poe2');
     expect(preRes.globalExplicits).toEqual([]);
   });
+
+  it('expands Harvest weapon quality enchants with or without leading "Grants " while keeping local AS/Crit enchants local', () => {
+    const harvestWand = mkWeapon({
+      name: 'Harvest Wand',
+      baseName: 'Synthetic Wand',
+      quality: 24,
+      weaponStats: {
+        weaponType: 'Wand',
+        twoHanded: false,
+        physicalMin: 20,
+        physicalMax: 40,
+        critChance: 8,
+        attacksPerSecond: 1.5,
+      },
+      implicits: [
+        'Quality does not increase Physical Damage',
+        '1% increased Critical Strike Chance per 4% Quality',
+        '1% increased Elemental Damage per 2% Quality',
+        'Grants 1% increased Area of Effect per 4% Quality',
+      ],
+    });
+    const res = resolveItemEffectiveStats(harvestWand, 'poe1');
+    // Local crit: 8 * (1 + floor(24/4)/100) = 8 * 1.06 = 8.48; not leaked globally
+    expect(res.weaponStats?.critChance).toBe(8.48);
+    expect(res.globalImplicits).toEqual([
+      '12% increased Elemental Damage',
+      '6% increased Area of Effect',
+    ]);
+  });
+
+  it('consumes "Grants " Harvest local weapon AS/Crit/Range enchants locally and strips {crafted} tags on Harvest armour quality enchants', () => {
+    const harvestSword = mkWeapon({
+      name: 'Harvest Sword',
+      baseName: 'Synthetic Sword',
+      quality: 30,
+      weaponStats: {
+        weaponType: 'Sword',
+        twoHanded: false,
+        physicalMin: 50,
+        physicalMax: 100,
+        critChance: 5,
+        attacksPerSecond: 1.5,
+      },
+      implicits: [
+        '{crafted}Quality does not increase Physical Damage',
+        '{crafted}Grants 1% increased Attack Speed per 8% Quality',
+        '{crafted}Grants 1% increased Critical Strike Chance per 4% Quality',
+        '{crafted}Grants +1 to Weapon Range per 10% Quality',
+      ],
+    });
+    const wRes = resolveItemEffectiveStats(harvestSword, 'poe1');
+    // Quality does not scale physical damage (remains 50-100, not 65-130)
+    expect(wRes.weaponStats?.physicalMin).toBe(50);
+    expect(wRes.weaponStats?.physicalMax).toBe(100);
+    // Local AS: 1.5 * (1 + floor(30/8)/100) = 1.5 * 1.03 = 1.545 -> 1.55
+    expect(wRes.weaponStats?.attacksPerSecond).toBe(1.55);
+    // Local Crit: 5 * (1 + floor(30/4)/100) = 5 * 1.07 = 5.35
+    expect(wRes.weaponStats?.critChance).toBe(5.35);
+    expect(wRes.globalImplicits).toEqual([]);
+
+    const harvestArmour: Item = {
+      id: 'harvest-armour',
+      name: 'Harvest Armour',
+      baseName: 'Synthetic Chest',
+      rarity: 'RARE',
+      slotType: 'Body Armour',
+      quality: 20,
+      armourStats: { armour: 500 },
+      implicits: [
+        '{crafted}Quality does not increase Defences',
+        '{crafted}Grants +1 to maximum Life per 2% Quality',
+      ],
+      explicits: [],
+      localStatsPrecomputed: false,
+    };
+    const aRes = resolveItemEffectiveStats(harvestArmour, 'poe1');
+    // Quality does not scale armour (remains 500, not 600)
+    expect(aRes.armourStats?.armour).toBe(500);
+    expect(aRes.globalImplicits).toEqual(['+10 to maximum Life']);
+  });
 });

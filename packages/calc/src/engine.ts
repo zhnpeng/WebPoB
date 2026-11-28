@@ -118,6 +118,8 @@ function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; it
         continue;
       }
       if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) {
+        // When Weapon Set 2 is explicitly active (e.g. useSecondWeaponSet="true" for Hollow Palm unarmed),
+        // never leak Weapon Set 1 items into the active equipment set.
         continue;
       }
     }
@@ -626,10 +628,9 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
   }
 
   // Endgame campaign resistance penalties
-  // In PoE 2, net -50% elemental resistance comes from -60% shared Campaign Penalty
-  // plus three separate Act 1-3 +10% elemental quest rewards (so Smith of Kitava's
-  // Coal Stoker converts 50% of the +10% Fire quest reward -> +5% Cold/Lightning).
   if (build.game === 'poe2' && ruleset.endgameResistPenalty === -50) {
+    // PoB 2 CalcSetup.lua: -60% Campaign Penalty + +10% per-element Act 1-3 Quest Bonus (net -50%)
+    // Splitting them lets Smith of Kitava: Coal Stoker convert the +10% Fire quest bonus (+5% Cold/Lightning)
     db.addMod({ name: 'FireResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
     db.addMod({ name: 'ColdResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
     db.addMod({ name: 'LightningResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
@@ -796,6 +797,21 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
       effectiveStats,
       `Tree: ${tattooOverride?.name ?? node.name.en}`,
     );
+    if (
+      build.game === 'poe1' &&
+      node.kind === 'keystone' &&
+      (tattooOverride?.name ?? node.name.en).trim().toLowerCase() === 'elemental overload' &&
+      !parsedNodeMods.some((m) => m.name === 'ElementalOverload')
+    ) {
+      db.addMod({
+        name: 'ElementalOverload',
+        type: 'FLAG',
+        value: true,
+        flags: 0,
+        keywordFlags: 0,
+        source: `Tree: ${tattooOverride?.name ?? node.name.en}`,
+      });
+    }
     const isAttributeTravelSmall =
       node.kind === 'small' &&
       !node.ascendancyId &&
@@ -1217,8 +1233,8 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
   }
   const canWield2HIn1H = canWieldTwoHandedMartialInOneHand(build, allAllocatedNodeDefs);
   const cantUseBodyArmour = hasCantUseBodyArmour(build);
-  const mainWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 && (build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap']) ? 'Weapon 1 Swap' : 'Weapon 1';
-  const offWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 && (build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap']) ? 'Weapon 2 Swap' : 'Weapon 2';
+  const mainWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
+  const offWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2';
   const mainWeaponResolved = activeWeapons.main
     ? resolveItemEffectiveStats(expandPoe2LocalRunes(mainWeaponSlot, activeWeapons.main), build.game).weaponStats
     : undefined;
@@ -1445,6 +1461,13 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     if (cantUseBodyArmour && slot === 'Body Armour') {
       // Disabled by items such as The Bringer of Rain ("Can't use Body Armour" / "Can't use Chest armour")
       continue;
+    }
+    // Two-handed main-hand weapons disable off-hand shields/foci/weapons (except Bow + Quiver or Giant's Blood 1H wield)
+    if (slot === offWeaponSlot && mainWeaponResolved && !mainFitsOneHand) {
+      const offIsQuiver = /quiver/i.test(rawItem.baseName);
+      if (!(mainWeaponResolved.weaponType === 'Bow' && offIsQuiver)) {
+        continue;
+      }
     }
     if (!slot.startsWith('Flask ') && !slot.startsWith('Charm ') && rawItem.corrupted) {
       corruptedEquippedCount++;
@@ -7542,15 +7565,11 @@ function computeGroupOffence(
 
   const activeWeapons = getActiveWeapons(build);
   const mainSlotLabel =
-    build.game === 'poe2' &&
-    build.activeWeaponSet === 2 &&
-    (build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap'])
+    build.game === 'poe2' && build.activeWeaponSet === 2
       ? 'Weapon 1 Swap'
       : 'Weapon 1';
   const offSlotLabel =
-    build.game === 'poe2' &&
-    build.activeWeaponSet === 2 &&
-    (build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap'])
+    build.game === 'poe2' && build.activeWeaponSet === 2
       ? 'Weapon 2 Swap'
       : 'Weapon 2';
   const energyBladeWeaponStats = postUniqueRes?.energyBlade?.active
@@ -8470,49 +8489,70 @@ function computeGroupOffence(
     }
   }
 
-  // Wintertide Brand Part 1 average stage + Wintertide's End multiplier (PoB1 act_int.lua:21275)
-  if (activeNameLower === 'wintertide brand' && (resolvedPartStats?.partIndex ?? 1) === 1) {
+  // Wintertide Brand Part 1 (Average Damage) & Part 2 (Manual Stages) stage multiplier (PoB1 act_int.lua:21275)
+  if (activeNameLower === 'wintertide brand') {
     const wbMaxStages = Math.max(1, Math.round(skillDb.sum('BASE', 'Multiplier:WintertideBrandMaxStages') || 20));
     const wbDmgPerStage = skillDb.sum('BASE', 'Multiplier:WintertideBrandDamagePerStage') || 20;
-    const repFreq =
-      typeof activeSkillData?.repeatFrequency === 'number' && activeSkillData.repeatFrequency > 0
-        ? activeSkillData.repeatFrequency
-        : 0.25;
-    const actRate =
-      (1 + skillDb.sum('INC', ['Speed', 'BrandActivationFrequency'], flags, kwFlags) / 100) *
-      skillDb.more('BrandActivationFrequency', flags, kwFlags);
-    const hitInterval = repFreq / Math.max(0.05, actRate);
-    const baseDur =
-      typeof activeSkillData?.duration === 'number' && activeSkillData.duration > 0
-        ? activeSkillData.duration
-        : 3.0;
-    const durMult =
-      Math.max(0.1, 1 + skillDb.sum('INC', 'Duration', flags, kwFlags) / 100) *
-      skillDb.more('Duration', flags, kwFlags);
-    const effDur = baseDur * durMult;
-    const reachedStages = Math.min(Math.floor(effDur / Math.max(0.01, hitInterval)), wbMaxStages);
-    const timeToMax = reachedStages * hitInterval;
-    const timeAtMax = Math.max(0, effDur - timeToMax);
-    const avgStages =
-      effDur > 0
-        ? ((reachedStages * (reachedStages - 1) * 0.5) * hitInterval + reachedStages * timeAtMax) / effDur
-        : reachedStages;
-    const avgDmgMult = avgStages * wbDmgPerStage;
-    const endBase = typeof activeSkillData?.durationTertiary === 'number' ? activeSkillData.durationTertiary : 1.0;
-    const endDur = endBase * durMult;
-    const endUptime = effDur > 0 ? Math.min(1, endDur / effDur) : 0;
-    const attachedLimit = Math.max(1, Math.round(skillDb.sum('BASE', 'BrandsAttachedLimit', flags, kwFlags)));
-    const endDmgMult = reachedStages * wbDmgPerStage;
-    const wbTotalMore = attachedLimit * (100 + avgDmgMult) + endUptime * (100 + endDmgMult) - 100;
-    if (wbTotalMore !== 0) {
-      skillDb.addMod({
-        name: 'Damage',
-        type: 'MORE',
-        value: wbTotalMore,
-        flags: ModFlag.Dot,
-        keywordFlags: 0,
-        source: 'Wintertide Brand Average Multiplier',
-      });
+    const wbPartIdx = resolvedPartStats?.partIndex ?? 1;
+    if (wbPartIdx === 1) {
+      const repFreq =
+        typeof activeSkillData?.repeatFrequency === 'number' && activeSkillData.repeatFrequency > 0
+          ? activeSkillData.repeatFrequency
+          : 0.25;
+      const actRate =
+        (1 + skillDb.sum('INC', ['Speed', 'BrandActivationFrequency'], flags, kwFlags) / 100) *
+        skillDb.more('BrandActivationFrequency', flags, kwFlags);
+      const hitInterval = repFreq / Math.max(0.05, actRate);
+      const baseDur =
+        typeof activeSkillData?.duration === 'number' && activeSkillData.duration > 0
+          ? activeSkillData.duration
+          : 3.0;
+      const durMult =
+        Math.max(0.1, 1 + skillDb.sum('INC', 'Duration', flags, kwFlags) / 100) *
+        skillDb.more('Duration', flags, kwFlags);
+      const effDur = baseDur * durMult;
+      const reachedStages = Math.min(Math.floor(effDur / Math.max(0.01, hitInterval)), wbMaxStages);
+      const timeToMax = reachedStages * hitInterval;
+      const timeAtMax = Math.max(0, effDur - timeToMax);
+      const avgStages =
+        effDur > 0
+          ? ((reachedStages * (reachedStages - 1) * 0.5) * hitInterval + reachedStages * timeAtMax) / effDur
+          : reachedStages;
+      const avgDmgMult = avgStages * wbDmgPerStage;
+      const endBase = typeof activeSkillData?.durationTertiary === 'number' ? activeSkillData.durationTertiary : 1.0;
+      const endDur = endBase * durMult;
+      const endUptime = effDur > 0 ? Math.min(1, endDur / effDur) : 0;
+      const attachedLimit = Math.max(1, Math.round(skillDb.sum('BASE', 'BrandsAttachedLimit', flags, kwFlags)));
+      const endDmgMult = reachedStages * wbDmgPerStage;
+      const wbTotalMore = attachedLimit * (100 + avgDmgMult) + endUptime * (100 + endDmgMult) - 100;
+      if (wbTotalMore !== 0) {
+        skillDb.addMod({
+          name: 'Damage',
+          type: 'MORE',
+          value: wbTotalMore,
+          flags: ModFlag.Dot,
+          keywordFlags: 0,
+          source: 'Wintertide Brand Average Multiplier',
+        });
+      }
+    } else if (wbPartIdx === 2 && wbDmgPerStage > 20) {
+      // Part 2 cmods already apply base 20% MORE per stage; apply only the quality delta (+0.25%/Q per stage)
+      const manualStages = Math.min(wbMaxStages, Math.max(0, xmlExplicitStages ?? wbMaxStages));
+      if (manualStages > 0) {
+        const baseMult = 100 + manualStages * 20;
+        const qualMult = 100 + manualStages * wbDmgPerStage;
+        const qualDeltaMore = (qualMult / baseMult - 1) * 100;
+        if (qualDeltaMore > 0) {
+          skillDb.addMod({
+            name: 'Damage',
+            type: 'MORE',
+            value: qualDeltaMore,
+            flags: ModFlag.Dot,
+            keywordFlags: 0,
+            source: `Wintertide Brand Quality (${manualStages} Stages)`,
+          });
+        }
+      }
     }
   }
 
@@ -8826,14 +8866,30 @@ function computeGroupOffence(
         });
       }
       if (hasRallyingCry) {
-        skillDb.addMod({
-          name: 'Damage',
-          type: 'MORE',
-          value: 15,
-          flags: ModFlag.Attack,
-          keywordFlags: 0,
-          source: 'Rallying Cry (Exerted)',
-        });
+        // PoB1 act_str.lua: Rallying Cry exerts for 5% MORE Attack Damage per nearby ally (max 25% at 5 allies; 0% with 0 allies)
+        const rawAllies =
+          build.config.rawInputs?.multiplierNearbyAlly ??
+          build.config.rawInputs?.multiplierNearbyAllies ??
+          build.config.rawInputs?.nearbyAllies ??
+          build.config.rawInputs?.alliesInPresence;
+        const warcryModeMax = String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX';
+        const nearbyAllies = Math.max(
+          0,
+          Math.min(
+            5,
+            Math.round(Number(rawAllies ?? (warcryModeMax ? 5 : 0)) || 0),
+          ),
+        );
+        if (nearbyAllies > 0) {
+          skillDb.addMod({
+            name: 'Damage',
+            type: 'MORE',
+            value: nearbyAllies * 5,
+            flags: ModFlag.Attack,
+            keywordFlags: 0,
+            source: `Rallying Cry (Exerted, ${nearbyAllies} Allies)`,
+          });
+        }
       }
     }
   }
@@ -9318,6 +9374,22 @@ function computeGroupOffence(
             const mAcc = cl.match(/^\+(\d+)\s+to\s+Accuracy\s+Rating$/i);
             if (mAcc) weaponLocalAcc += Number(mAcc[1]);
           }
+          // Include unbaked local weapon runes (e.g. Greater Vision Rune: +120 Accuracy Rating, isLocalBaked=false)
+          const runeDs = getPoe2RunesData();
+          if (runeDs) {
+            const unbakedRuneRes = evaluatePoe2UnbakedSocketedRunes(
+              [{ slot: mainSlotLabel, item: expandedMain }],
+              build.game,
+              { datasetRunes: runeDs },
+            );
+            for (const entry of unbakedRuneRes.addedStatLines) {
+              for (const rawL of entry.lines) {
+                const cl = rawL.replace(/^\{[^}]*\}/g, '').trim();
+                const mAcc = cl.match(/^\+?(\d+)\s+to\s+Accuracy\s+Rating$/i);
+                if (mAcc) weaponLocalAcc += Number(mAcc[1]);
+              }
+            }
+          }
           if (weaponLocalAcc > 0) {
             const addedPhys = Math.floor((weaponLocalAcc * accAsPhysPct) / 100 + 1e-9);
             baseMin.Physical += addedPhys * atkMult;
@@ -9696,6 +9768,22 @@ function computeGroupOffence(
         const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
         const mAcc = clean.match(/^\+?(\d+) to Accuracy Rating$/i);
         if (mAcc) localWepAcc += Number(mAcc[1]);
+      }
+      // Include unbaked local weapon runes (e.g. Greater Vision Rune: +120 Accuracy Rating, isLocalBaked=false)
+      const runeDs = getPoe2RunesData();
+      if (runeDs) {
+        const unbakedRuneRes = evaluatePoe2UnbakedSocketedRunes(
+          [{ slot: mainSlotLabel, item: expandedMain }],
+          build.game,
+          { datasetRunes: runeDs },
+        );
+        for (const entry of unbakedRuneRes.addedStatLines) {
+          for (const rawLine of entry.lines) {
+            const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
+            const mAcc = clean.match(/^\+?(\d+) to Accuracy Rating$/i);
+            if (mAcc) localWepAcc += Number(mAcc[1]);
+          }
+        }
       }
       const addedPhysFromAcc = Math.floor((localWepAcc * penAccPct) / 100);
       if (addedPhysFromAcc > 0) {
@@ -12154,8 +12242,22 @@ function computeGroupOffence(
       critCull = Math.min(critCull, critCull * (1 - Math.pow(Math.max(0, 1 - critChance / 100), effHitRateForCull)));
     }
     const regCullOverride = skillDb.override('CullPercent', flags, kwFlags);
+    const attritionCullSecs = skillDb.sum('BASE', 'Multiplier:AttritionCullSeconds', flags, kwFlags);
+    const enemyPresenceSecs = Number(build.config.rawInputs?.enemyMultiplierEnemyPresenceSeconds ?? 0);
+    let hasValidCanCull = skillDb.flag('CanCull', flags, kwFlags);
+    if (hasValidCanCull && attritionCullSecs > 0 && enemyPresenceSecs < attritionCullSecs) {
+      // PoE 2 Attrition grants CanCull only once EnemyPresenceSeconds >= AttritionCullSeconds
+      const canCullMods = skillDb
+        .entriesByPrefix('CanCull')
+        .filter(([k]) => k === 'CanCull')
+        .flatMap(([, mods]) => mods)
+        .filter((m) => m.type === 'FLAG' && m.value === true);
+      if (canCullMods.length > 0 && canCullMods.every((m) => /attrition/i.test(m.source ?? ''))) {
+        hasValidCanCull = false;
+      }
+    }
     const hasRegCull =
-      skillDb.flag('CanCull', flags, kwFlags) ||
+      hasValidCanCull ||
       skillDb.flag('CullingStrike', flags, kwFlags) ||
       compatibleSupportNames.has('culling strike') ||
       compatibleSupportNames.has('culling strike i') ||

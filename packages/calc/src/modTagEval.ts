@@ -416,7 +416,56 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
     return Boolean(ctx.conditions.HeavyStunned);
   }
   if (varExpr === 'BeenHitRecently') {
-    return Boolean(ctx.conditions.HitRecently);
+    return Boolean(ctx.conditions.HitRecently || (ctx.multipliers.BeenHitRecently ?? 0) > 0);
+  }
+  if (varExpr === 'ShockedEnemyRecently') {
+    return Boolean(ctx.conditions.EnemyShockedRecently);
+  }
+  if (varExpr === 'EnemyShockedRecently') {
+    return Boolean(ctx.conditions.ShockedEnemyRecently);
+  }
+  if (varExpr === 'ChilledEnemyRecently') {
+    return Boolean(ctx.conditions.EnemyChilledRecently);
+  }
+  if (varExpr === 'EnemyChilledRecently') {
+    return Boolean(ctx.conditions.ChilledEnemyRecently);
+  }
+  if (varExpr === 'IgnitedEnemyRecently') {
+    return Boolean(ctx.conditions.EnemyIgnitedRecently);
+  }
+  if (varExpr === 'EnemyIgnitedRecently') {
+    return Boolean(ctx.conditions.IgnitedEnemyRecently);
+  }
+  if (varExpr === 'OnFullEnergyShield') {
+    return Boolean(ctx.conditions.FullEnergyShield);
+  }
+  if (varExpr === 'FullEnergyShield') {
+    return Boolean(ctx.conditions.OnFullEnergyShield);
+  }
+  if (varExpr === 'OnLowEnergyShield') {
+    return Boolean(ctx.conditions.LowEnergyShield);
+  }
+  if (varExpr === 'LowEnergyShield') {
+    return Boolean(ctx.conditions.OnLowEnergyShield);
+  }
+  if (varExpr === 'UsingFlask' || varExpr === 'DuringFlaskEffect') {
+    return Boolean(ctx.conditions.UsingFlask || ctx.conditions.DuringFlaskEffect || ctx.conditions.FlaskActive);
+  }
+  if (varExpr === 'ActiveTincture' || varExpr === 'UsingTincture') {
+    return Boolean(ctx.conditions.ActiveTincture || ctx.conditions.UsingTincture || ctx.conditions.TinctureActive);
+  }
+  if (varExpr === 'Focus') {
+    return Boolean(ctx.conditions.Focused);
+  }
+  if (varExpr === 'Focused') {
+    return Boolean(ctx.conditions.Focus);
+  }
+  if (varExpr === 'BrandAttached' || varExpr === 'BrandsAttached') {
+    return Boolean(
+      ctx.conditions.BrandAttached ||
+        ctx.conditions.EnemyHasBrandAttached ||
+        (ctx.multipliers.BrandAttached ?? ctx.multipliers.BrandsAttached ?? 0) > 0,
+    );
   }
   if (varExpr === 'OnFullLife') {
     return Boolean(ctx.conditions.FullLife);
@@ -560,12 +609,14 @@ function resolveMultiplierValue(varName: string, ctx?: ModEvalContext): number {
     varName === 'RemoteMineCount' ||
     varName === 'ActiveMineCount' ||
     varName === 'ActiveMines' ||
+    varName === 'MinesActive' ||
     varName === 'MinesThrown'
   ) {
     return (
       ctx.multipliers.RemoteMineCount ??
       ctx.multipliers.ActiveMineCount ??
       ctx.multipliers.ActiveMines ??
+      ctx.multipliers.MinesActive ??
       ctx.multipliers.MinesThrown ??
       0
     );
@@ -590,6 +641,51 @@ function resolveMultiplierValue(varName: string, ctx?: ModEvalContext): number {
   }
   if (varName === 'WintertideBrandMaxStages') {
     return ctx.multipliers.WintertideBrandMaxStages ?? ctx.multipliers.WintertideBrandStage ?? 0;
+  }
+  if (varName === 'RedSupportGem' || varName === 'RedSupportGems' || varName === 'ConnectedRedSupportGem') {
+    return (
+      ctx.multipliers.RedSupportGem ??
+      ctx.multipliers.RedSupportGems ??
+      ctx.multipliers.ConnectedRedSupportGem ??
+      ctx.stats.RedSupportGem ??
+      0
+    );
+  }
+  if (varName === 'GreenSupportGem' || varName === 'GreenSupportGems' || varName === 'ConnectedGreenSupportGem') {
+    return (
+      ctx.multipliers.GreenSupportGem ??
+      ctx.multipliers.GreenSupportGems ??
+      ctx.multipliers.ConnectedGreenSupportGem ??
+      ctx.stats.GreenSupportGem ??
+      0
+    );
+  }
+  if (varName === 'BlueSupportGem' || varName === 'BlueSupportGems' || varName === 'ConnectedBlueSupportGem') {
+    return (
+      ctx.multipliers.BlueSupportGem ??
+      ctx.multipliers.BlueSupportGems ??
+      ctx.multipliers.ConnectedBlueSupportGem ??
+      ctx.stats.BlueSupportGem ??
+      0
+    );
+  }
+  if (varName === 'SoulEater' || varName === 'SoulEaterStacks' || varName === 'SoulEaterCount') {
+    return (
+      ctx.multipliers.SoulEater ??
+      ctx.multipliers.SoulEaterStacks ??
+      ctx.multipliers.SoulEaterCount ??
+      ctx.stats.SoulEater ??
+      0
+    );
+  }
+  if (varName === 'ImpaleStacks' || varName === 'EnemyImpaleStacks') {
+    return ctx.multipliers.ImpaleStacks ?? ctx.multipliers.EnemyImpaleStacks ?? 0;
+  }
+  if (varName === 'BleedStacks' || varName === 'EnemyBleedStacks' || varName === 'BleedingStacks') {
+    return ctx.multipliers.BleedStacks ?? ctx.multipliers.EnemyBleedStacks ?? ctx.multipliers.BleedingStacks ?? 0;
+  }
+  if (varName === 'Fortify' || varName === 'Fortification' || varName === 'FortifyStacks') {
+    return ctx.multipliers.Fortification ?? ctx.multipliers.FortifyStacks ?? ctx.multipliers.Fortify ?? 0;
   }
   if (varName === 'PoisonStacks' || varName === 'PoisonStack' || varName === 'PoisonOnEnemy') {
     return ctx.multipliers.PoisonStacks ?? ctx.multipliers.PoisonOnEnemy ?? ctx.multipliers.PoisonStack ?? 0;

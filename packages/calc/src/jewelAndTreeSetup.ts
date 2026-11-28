@@ -48,7 +48,8 @@ export interface RadiusAndDistanceJewelDetail {
     | 'from-nothing'
     | 'lioneyes-fall'
     | 'stat-transform'
-    | 'grand-spectrum';
+    | 'grand-spectrum'
+    | 'extra-jewel-func';
   radiusLabel?: JewelRadiusLabel;
   radiusPx?: number;
   nodesInRadius?: number;
@@ -869,10 +870,25 @@ export function resolveActiveSocketedJewels(
             isClusterJewelItem(directParentItem) &&
             !(expInfo.socketSize === 0 && /small cluster/i.test(directParentItem.baseName)),
         );
-        if (!hasParentCluster && expInfo.socketSize === 0 && expInfo.mediumSocketIndex === 0 && !directParentItem) {
+        if (!hasParentCluster && expInfo.socketSize === 0 && !directParentItem) {
           const outerItemId = socketed[outerSocketId];
           const outerItem = outerItemId ? build.items[outerItemId] : undefined;
-          hasParentCluster = Boolean(outerItem && isClusterJewelItem(outerItem));
+          const outerHasJewelSocket = Boolean(
+            outerItem &&
+              [...outerItem.implicits, ...outerItem.explicits].some((l) =>
+                /Added Passive Skills? (?:is|are) (?:a )?Jewel Sockets?/i.test(l),
+              ),
+          );
+          const hasEnoughClusterNodes =
+            !Array.isArray(build.tree.clusterNodeIds) || build.tree.clusterNodeIds.length >= 3;
+          hasParentCluster = Boolean(
+            outerItem &&
+              isClusterJewelItem(outerItem) &&
+              (expInfo.mediumSocketIndex === 0 ||
+                (/medium cluster/i.test(outerItem.baseName) &&
+                  outerHasJewelSocket &&
+                  hasEnoughClusterNodes)),
+          );
         }
         if (!hasParentCluster) {
           continue;
@@ -1884,8 +1900,16 @@ export function evaluateRadiusAndDistanceJewels(
       continue;
     }
 
-    // All remaining jewel types require a socket node with coordinates in `tree.nodes`
+    // All remaining jewel types require a socket node with coordinates in `tree.nodes`.
+    // In PoE 1 (`Classes/PassiveTree.lua`), Cluster Jewel expansion sub-sockets (`Medium Jewel Socket`
+    // and `Small Jewel Socket`) have no passive tree radius (`nodesInRadius == nil`).
     if (!socketNode) continue;
+    if (tree.game === 'poe1') {
+      const sockName = socketNode.name?.en?.trim().toLowerCase();
+      if (sockName === 'medium jewel socket' || sockName === 'small jewel socket') {
+        continue;
+      }
+    }
 
     // Detect whether this jewel has any radius mechanics
     const notableAlsoGrants: string[] = [];
@@ -2598,6 +2622,186 @@ export function evaluateRadiusAndDistanceJewels(
         radiusPx,
         nodesInRadius: nonJewelPassives.length,
       });
+    }
+  }
+
+  // --- G. PoE 1 Ascendancy `ExtraJewelFunc` on Non-Unique Jewels (e.g. Chieftain `Ngamahu, Flame's Advance`) ---
+  // Matches PoB 1 `Modules/ModParser.lua:2659-2673` & `Modules/CalcSetup.lua:919-945`:
+  // - "Non-Unique Jewels cause Small and Notable Passive Skills in a Large Radius to also grant +4 to Strength"
+  // - "Non-Unique Jewels cause Increases and Reductions to other Damage Types in a Large Radius to be Transformed to apply to Fire Damage"
+  if (tree.game === 'poe1') {
+    const nonUniqueAttrGrants: Array<{
+      radiusLabel: JewelRadiusLabel;
+      amount: number;
+      attrMod: 'Str' | 'Dex' | 'Int';
+      sourceNodeName: string;
+    }> = [];
+    const nonUniqueDmgTransforms: Array<{
+      radiusLabel: JewelRadiusLabel;
+      targetMod: string;
+      sourceNodeName: string;
+    }> = [];
+
+    for (const id of activeTreeNodes) {
+      const node = tree.nodes[id];
+      if (!node) continue;
+      const rawStats = nodeOverrides?.[id]?.stats ?? node.stats;
+      for (const rawLine of rawStats) {
+        const line = stripPobTags(rawLine).replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!line) continue;
+
+        const mAttr = line.match(
+          /^Non-Unique Jewels cause Small and Notable Passive Skills in a (Small|Medium|Large|Very Large|Massive) Radius to also grant \+(\d+) to (Strength|Dexterity|Intelligence)$/i,
+        );
+        if (mAttr) {
+          const rad = (mAttr[1]!.charAt(0).toUpperCase() + mAttr[1]!.slice(1).toLowerCase()) as JewelRadiusLabel;
+          const attrRaw = mAttr[3]!.toLowerCase();
+          const attrMod: 'Str' | 'Dex' | 'Int' =
+            attrRaw === 'strength' ? 'Str' : attrRaw === 'dexterity' ? 'Dex' : 'Int';
+          nonUniqueAttrGrants.push({
+            radiusLabel: rad,
+            amount: Number(mAttr[2]),
+            attrMod,
+            sourceNodeName: node.name.en,
+          });
+          continue;
+        }
+
+        const mDmg = line.match(
+          /^Non-Unique Jewels cause Increases and Reductions to other Damage Types in a (Small|Medium|Large|Very Large|Massive) Radius to be Transformed to apply to (Fire|Cold|Lightning|Physical|Chaos) Damage$/i,
+        );
+        if (mDmg) {
+          const rad = (mDmg[1]!.charAt(0).toUpperCase() + mDmg[1]!.slice(1).toLowerCase()) as JewelRadiusLabel;
+          const dmgCap = mDmg[2]!.charAt(0).toUpperCase() + mDmg[2]!.slice(1).toLowerCase();
+          nonUniqueDmgTransforms.push({
+            radiusLabel: rad,
+            targetMod: `${dmgCap}Damage`,
+            sourceNodeName: node.name.en,
+          });
+        }
+      }
+    }
+
+    if (nonUniqueAttrGrants.length > 0 || nonUniqueDmgTransforms.length > 0) {
+      // Collect nodes conquered by any socketed Timeless Jewel (`not node.conqueredBy` in PoB1)
+      const conqueredNodeIds = new Set<number>();
+      for (const { nodeId: tlSocketId, jewel: tlJewel, socketNode: tlSocket } of preparedJewels) {
+        if (tlJewel.baseName.trim().toLowerCase() !== 'timeless jewel') continue;
+        if (!tlSocket) continue;
+        const tlRadPx = getJewelRadiusPx('Large', tree.game, tree.version);
+        for (const id of activeTreeNodes) {
+          const n = tree.nodes[id];
+          if (!n || n.id === tlSocketId || n.ascendancyId || n.classStartId) continue;
+          if (Math.hypot(n.x - tlSocket.x, n.y - tlSocket.y) <= tlRadPx) {
+            conqueredNodeIds.add(n.id);
+          }
+        }
+      }
+
+      const ALL_INC_DMG_MODS = new Set([
+        'PhysicalDamage',
+        'FireDamage',
+        'ColdDamage',
+        'LightningDamage',
+        'ChaosDamage',
+        'ElementalDamage',
+      ]);
+      const transformedByTarget = new Map<string, Set<number>>();
+
+      for (const { nodeId, jewel, socketNode } of preparedJewels) {
+        if (jewel.rarity === 'UNIQUE') continue;
+        if (!socketNode) continue;
+        const sockName = socketNode.name?.en?.trim().toLowerCase();
+        if (sockName === 'medium jewel socket' || sockName === 'small jewel socket') continue;
+
+        for (const grant of nonUniqueAttrGrants) {
+          const radPx = getJewelRadiusPx(grant.radiusLabel, tree.game, tree.version);
+          let matched = 0;
+          for (const id of activeTreeNodes) {
+            const n = tree.nodes[id];
+            if (
+              !n ||
+              n.id === nodeId ||
+              conqueredNodeIds.has(n.id) ||
+              n.ascendancyId ||
+              n.classStartId ||
+              (n.kind !== 'small' && n.kind !== 'notable')
+            ) {
+              continue;
+            }
+            if (Math.hypot(n.x - socketNode.x, n.y - socketNode.y) <= radPx) {
+              matched++;
+            }
+          }
+          if (matched > 0) {
+            addedMods.push({
+              name: grant.attrMod,
+              type: 'BASE',
+              value: grant.amount * matched,
+              flags: 0,
+              keywordFlags: 0,
+              source: `${grant.sourceNodeName} (${nodeId}: ${jewel.name})`,
+            });
+            details.push({
+              nodeId,
+              jewelName: jewel.name,
+              kind: 'extra-jewel-func',
+              radiusLabel: grant.radiusLabel,
+              radiusPx: radPx,
+              nodesInRadius: matched,
+            });
+          }
+        }
+
+        for (const xform of nonUniqueDmgTransforms) {
+          const radPx = getJewelRadiusPx(xform.radiusLabel, tree.game, tree.version);
+          let seenSet = transformedByTarget.get(xform.targetMod);
+          if (!seenSet) {
+            seenSet = new Set<number>();
+            transformedByTarget.set(xform.targetMod, seenSet);
+          }
+          const src = `${xform.sourceNodeName} (${nodeId}: ${jewel.name})`;
+          for (const id of activeTreeNodes) {
+            if (seenSet.has(id) || conqueredNodeIds.has(id) || id === nodeId) continue;
+            const n = tree.nodes[id];
+            if (
+              !n ||
+              n.ascendancyId ||
+              n.classStartId ||
+              n.kind === 'mastery' ||
+              n.kind === 'jewel'
+            ) {
+              continue;
+            }
+            if (Math.hypot(n.x - socketNode.x, n.y - socketNode.y) > radPx) continue;
+            seenSet.add(id);
+            const stats = nodeOverrides?.[n.id]?.stats ?? n.stats;
+            const mods = parseModLines(stats, `Tree: ${n.name.en}`);
+            for (const mod of mods) {
+              if (
+                mod.type === 'INC' &&
+                typeof mod.value === 'number' &&
+                mod.value !== 0 &&
+                ALL_INC_DMG_MODS.has(mod.name) &&
+                mod.name !== xform.targetMod
+              ) {
+                addedMods.push(
+                  {
+                    ...mod,
+                    value: -mod.value,
+                    source: src,
+                  },
+                  {
+                    ...mod,
+                    name: xform.targetMod,
+                    source: src,
+                  },
+                );
+              }
+            }
+          }
+        }
+      }
     }
   }
 

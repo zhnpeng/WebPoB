@@ -3320,6 +3320,193 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       return [mkMod(`${from}${to}`, 'BASE', Number(m[1]), src)];
     },
   },
+  // Wave 7A: PoE 2 Shard-B tree rules (Consumed Charge Recently defence + Gemling Integrated Efficiency)
+  {
+    pattern: /^(\d+)% (increased|reduced) (Armour|Evasion(?: Rating)?|Energy Shield) if you've consumed an? (Power|Frenzy|Endurance) Charge Recently$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      const stat =
+        m[3]!.toLowerCase().startsWith('armour')
+          ? 'Armour'
+          : m[3]!.toLowerCase().startsWith('evasion')
+            ? 'Evasion'
+            : 'EnergyShield';
+      const charge = m[4]!.charAt(0).toUpperCase() + m[4]!.slice(1).toLowerCase();
+      return [
+        {
+          ...mkMod(stat, type, value, src),
+          tags: [{ type: 'Condition', var: `Consumed${charge}ChargeRecently` }],
+        },
+      ];
+    },
+  },
+  {
+    pattern: /^Skills (?:deal|have) (\d+)% (increased|reduced) (Damage|Skill Speed|Critical Hit Chance) per Connected (Red|Green|Blue) Support Gem$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      const statLower = m[3]!.toLowerCase();
+      const stat =
+        statLower === 'damage'
+          ? 'Damage'
+          : statLower === 'skill speed'
+            ? 'Speed'
+            : 'CritChance';
+      const color = m[4]!.charAt(0).toUpperCase() + m[4]!.slice(1).toLowerCase();
+      return [
+        {
+          ...mkMod(stat, type, value, src),
+          tags: [{ type: 'Multiplier', var: `${color}SupportGem` }],
+        },
+      ];
+    },
+  },
+  // Wave 7C: Smith of Kitava Body Armour grants (Dedication to Kitava, Flowing Metal, Heatproofing)
+  {
+    pattern: /^Body Armour grants \+(\d+)% of Armour also applies to (Chaos|Elemental) Damage$/i,
+    build: (m, src) => {
+      const dmgType = m[2]!.charAt(0).toUpperCase() + m[2]!.slice(1).toLowerCase();
+      return [mkMod(`ArmourAppliesTo${dmgType}Damage`, 'BASE', Number(m[1]), src)];
+    },
+  },
+  {
+    pattern: /^Body Armour grants Unaffected by Damaging Ailments$/i,
+    build: (_, src) => [mkMod('UnaffectedByDamagingAilments', 'FLAG', true, src)],
+  },
+  // Wave 7D: Remaining PoE 2 Bonded rune modifiers
+  {
+    pattern: /^(\d+)% chance to gain an additional random Charge when you gain a Charge$/i,
+    build: (m, src) => [mkMod('AdditionalRandomChargeOnGainChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Leeches (\d+(?:\.\d+)?)% of maximum Life when you Cast a Spell$/i,
+    build: (m, src) => [mkMod('LifeLeechOnSpellCastPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance for Damage of Enemies Hitting you to be Unlucky$/i,
+    build: (m, src) => [mkMod('EnemyDamageUnluckyChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Guard gained$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('GuardGained', type, value, src)];
+    },
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Runic Ward Regeneration Rate if you've dealt a Critical Hit Recently$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [
+        {
+          ...mkMod('RunicWardRegen', type, value, src),
+          tags: [{ type: 'Condition', var: 'CritRecently' }],
+        },
+      ];
+    },
+  },
+  {
+    pattern: /^Temporary Minion Skills have \+(\d+) to Limit of Minions summoned$/i,
+    build: (m, src) => [mkMod('ActiveMinionLimit', 'BASE', Number(m[1]), src, 0, KeywordFlag.Minion)],
+  },
+  // Wave 7E: Sacred Flow, Wyvern's Breath, Melting Flames, Controlled Chaos
+  {
+    pattern: /^\+(\d+) to Spirit for each of your empty Charm slots$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('Spirit', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'EmptyCharmSlot' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Elemental Ailment Application if you have Shapeshifted to an Animal form Recently$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [
+        {
+          ...mkMod('ElementalAilmentChance', type, value, src),
+          tags: [{ type: 'Condition', var: 'ShapeshiftedToAnimalRecently' }],
+        },
+      ];
+    },
+  },
+  {
+    pattern: /^Enemies Ignited by you permanently take (\d+)% increased Fire Damage for each second they have ever been Ignited by you, up to a maximum of (\d+)%$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('EnemyFireDamageTaken', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'EnemyIgnitedSeconds', limit: Number(m[2]), limitTotal: true } as ModTag],
+      },
+    ],
+  },
+  {
+    pattern: /^Maximum Volatility is (\d+)$/i,
+    build: (m, src) => [mkMod('VolatilityMax', 'OVERRIDE', Number(m[1]), src)],
+  },
+  // Wave 7G: Top PoE 2 corpus combat/defence rules (Blade Catcher, Reactive Growth, Grasping Wounds, Sanguimancy, Barrier of Venarius, Polished Iron, Projectile Bulwark, Immunities)
+  {
+    pattern: /^Defend with (\d+)% of Armour against (Critical Hits|Projectile Attacks)$/i,
+    build: (m, src) => [
+      mkMod(
+        m[2]!.toLowerCase().startsWith('crit') ? 'ArmourAgainstCritPct' : 'ArmourAgainstProjectilePct',
+        'BASE',
+        Number(m[1]),
+        src,
+      ),
+    ],
+  },
+  {
+    pattern: /^Defend with (\d+)% of Armour while not on Low Energy Shield$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ArmourDefendPct', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Condition', var: 'LowEnergyShield', neg: true }],
+      },
+    ],
+  },
+  {
+    pattern: /^Immune to (Hinder|Maim)$/i,
+    build: (m, src) => [mkMod(`Avoid${m[1]!.charAt(0).toUpperCase()}${m[1]!.slice(1).toLowerCase()}`, 'BASE', 100, src)],
+  },
+  {
+    pattern: /^(\d+)% less Damage taken of each Elemental Damage Type per matching Adaptation$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ElementalDamageTaken', 'MORE', -Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'Adaptation' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(\d+)% of Life Loss from Hits is prevented, then that much Life is lost over (\d+) seconds instead$/i,
+    build: (m, src) => [mkMod('LifeLossFromHitsPreventedPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Skills gain a Base Life Cost equal to Base Mana Cost$/i,
+    build: (_, src) => [mkMod('SkillsGainBaseLifeCostEqualToManaCost', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain additional Stun Threshold equal to (\d+)% of Item Armour on Equipped Armour Items$/i,
+    build: (m, src) => [mkMod('StunThresholdFromArmourPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Grants (\d+) additional Skill Slots?$/i,
+    build: (m, src) => [mkMod('AdditionalSkillSlots', 'BASE', Number(m[1]), src)],
+  },
+  // Wave 7H: Estra's Path ("+X% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier")
+  {
+    pattern: /^\+(\d+)% to (Fire|Cold|Lightning) and (Fire|Cold|Lightning) Resistances per Equipped Item with a (Fire|Cold|Lightning) Resistance Modifier$/i,
+    build: (m, src) => {
+      const r1 = m[2]!.charAt(0).toUpperCase() + m[2]!.slice(1).toLowerCase();
+      const r2 = m[3]!.charAt(0).toUpperCase() + m[3]!.slice(1).toLowerCase();
+      const cond = m[4]!.charAt(0).toUpperCase() + m[4]!.slice(1).toLowerCase();
+      const tags: ModTag[] = [{ type: 'Multiplier', var: `EquippedItemWith${cond}Resist` }];
+      return [
+        { ...mkMod(`${r1}Resist`, 'BASE', Number(m[1]), src), tags },
+        { ...mkMod(`${r2}Resist`, 'BASE', Number(m[1]), src), tags },
+      ];
+    },
+  },
 
   // =========================================================================
   // 5. PoE 2 Skill-Specific & Tag Gem Level Scaling (+X to Level of all <SkillName|Nova|...> Skills)

@@ -1271,19 +1271,25 @@ export function buildClusterSubgraphAdjacency(
 
   const medSocketByLargeAndMedIdx = new Map<string, number>();
   const smallSocketByParent = new Map<number, number>();
+  const smallSocketByLargeAndMedIdx = new Map<string, number>();
   for (const [sockIdStr, info] of Object.entries(POE1_EXPANSION_SOCKETS)) {
     const sockId = Number(sockIdStr);
     if (info.socketSize === 1) {
       medSocketByLargeAndMedIdx.set(`${info.largeSocketIndex}:${info.mediumSocketIndex}`, sockId);
-    } else if (info.socketSize === 0 && info.parentSocketId !== undefined) {
-      smallSocketByParent.set(info.parentSocketId, sockId);
+    } else if (info.socketSize === 0) {
+      if (info.parentSocketId !== undefined) {
+        smallSocketByParent.set(info.parentSocketId, sockId);
+      }
+      smallSocketByLargeAndMedIdx.set(`${info.largeSocketIndex}:${info.mediumSocketIndex}`, sockId);
     }
   }
   const largeSlotToMedIdx: Record<number, number> = { 4: 0, 8: 2, 6: 1 };
 
   for (const entry of entries) {
-    if (entry.largeSocketIndex === null) continue;
-    const medIdx = entry.mediumSocketIndex ?? 0;
+    const expInfo = POE1_EXPANSION_SOCKETS[entry.nodeId];
+    const resolvedLargeIdx = entry.largeSocketIndex ?? expInfo?.largeSocketIndex ?? null;
+    if (resolvedLargeIdx === null) continue;
+    const medIdx = entry.mediumSocketIndex ?? expInfo?.mediumSocketIndex ?? 0;
     const layout = getClusterTemplateLayout(
       entry.sizeIndex,
       entry.totalAdded,
@@ -1312,7 +1318,7 @@ export function buildClusterSubgraphAdjacency(
         encodeClusterNodeId({
           nodeIndex: pos,
           sizeIndex: entry.sizeIndex,
-          largeSocketIndex: entry.largeSocketIndex,
+          largeSocketIndex: resolvedLargeIdx,
           mediumSocketIndex: medIdx,
         }),
       );
@@ -1323,14 +1329,19 @@ export function buildClusterSubgraphAdjacency(
       for (const [slotPosStr, subMedIdx] of Object.entries(largeSlotToMedIdx)) {
         const slotPos = Number(slotPosStr);
         if (!allPosSet.has(slotPos)) continue;
-        const medSockId = medSocketByLargeAndMedIdx.get(`${entry.largeSocketIndex}:${subMedIdx}`);
+        const medSockId = medSocketByLargeAndMedIdx.get(`${resolvedLargeIdx}:${subMedIdx}`);
         if (medSockId && (activeTreeNodes.has(medSockId) || layout.socketIndices.includes(slotPos))) {
           ringPosToNodeId.set(slotPos, medSockId);
         }
       }
     } else if (entry.sizeIndex === 1) {
       if (allPosSet.has(6)) {
-        const smSockId = smallSocketByParent.get(entry.nodeId);
+        // When a Medium Cluster Jewel is socketed directly into an outer Large Socket (e.g. poe1-bug-8742),
+        // `smallSocketByParent.get(entry.nodeId)` is undefined because `parentSocketId` points to the Medium
+        // sub-socket; fall back to the Large Socket's `mediumSocketIndex = 1` Small sub-socket (e.g. 41876).
+        const smSockId =
+          smallSocketByParent.get(entry.nodeId) ??
+          smallSocketByLargeAndMedIdx.get(`${resolvedLargeIdx}:1`);
         if (smSockId && (activeTreeNodes.has(smSockId) || layout.socketIndices.includes(6))) {
           ringPosToNodeId.set(6, smSockId);
         }
@@ -1342,7 +1353,7 @@ export function buildClusterSubgraphAdjacency(
       encodeClusterNodeId({
         nodeIndex: 0,
         sizeIndex: entry.sizeIndex,
-        largeSocketIndex: entry.largeSocketIndex,
+        largeSocketIndex: resolvedLargeIdx,
         mediumSocketIndex: medIdx,
       });
     linkUndirected(entry.nodeId, entranceId);
@@ -2810,6 +2821,7 @@ export function evaluateAurasAndWatchersEye(
 
     let groupEmpowerBonus = 0;
     let groupEnhanceQualityBonus = 0;
+    const groupSupportedGemLevelByTag = new Map<string, number>();
     let groupAwakenedGenAuraLevelBonus = 0;
     let groupEnlightenMult = 1;
     let groupHasGenerosity = false;
@@ -2934,6 +2946,25 @@ export function evaluateAurasAndWatchersEye(
       const supStats = resolveAuraLevelStats(supDef, effSupLevel);
       applySupportByName(supDef.name.en, effSupLevel, effSupQuality, supStats);
       if (build.game === 'poe2') {
+        // Apply PoE 2 support-granted SupportedGemLevel / SupportedGemQuality (e.g. Dialla's Desire, Uhtred's Augury/Omen/Exodus, Elemental Mastery)
+        if (supDef.compiledMods) {
+          for (const cm of supDef.compiledMods) {
+            if (cm.type !== 'BASE' || typeof cm.value !== 'number') continue;
+            if (cm.name === 'SupportedGemLevel') {
+              groupEmpowerBonus += cm.value;
+            } else if (cm.name === 'SupportedGemQuality') {
+              groupEnhanceQualityBonus += cm.value;
+            } else if (cm.name.startsWith('SupportedGemLevel:')) {
+              const reqTag = cm.name.slice('SupportedGemLevel:'.length).trim().toLowerCase();
+              if (reqTag) {
+                groupSupportedGemLevelByTag.set(
+                  reqTag,
+                  (groupSupportedGemLevelByTag.get(reqTag) ?? 0) + cm.value,
+                );
+              }
+            }
+          }
+        }
         const supNameL = stripSupportSuffix(supDef.name.en);
         if (supNameL === 'fire exposure') {
           enemyDb.addMod({ name: 'FireExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Support: Fire Exposure' });
@@ -3287,6 +3318,9 @@ export function evaluateAurasAndWatchersEye(
                     lowerGemName === 'pain offering' ||
                     (lowerGemName === 'demon form' && Boolean(playerDb.getEvalContext().conditions.DemonForm))),
               ) ||
+              def.qualityCompiledMods?.some(
+                (m) => m.target === 'player' && lowerGemName === 'electrocuting arrow',
+              ) ||
               def.compiledMods?.some((m) => m.target === 'minion' && lowerGemName === 'pain offering'),
           );
         const isAura =
@@ -3330,9 +3364,13 @@ export function evaluateAurasAndWatchersEye(
             : def;
         const gemBon = resolveGemBonuses(defForBonus, playerDb, groupSocketedRules);
         const awakenedBonus = isAura && !isEnemyOnlyAura ? groupAwakenedGenAuraLevelBonus : 0;
+        let groupTaggedLevelBonus = 0;
+        for (const [reqTag, bonus] of groupSupportedGemLevelByTag.entries()) {
+          if (tags.has(reqTag)) groupTaggedLevelBonus += bonus;
+        }
         const effLevel = Math.min(
           40,
-          Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + awakenedBonus),
+          Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus),
         );
         const effQuality = Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus);
 
@@ -4434,6 +4472,291 @@ export function evaluateAurasAndWatchersEye(
       activeAurasAffectingPlayer.add(canonical);
       const noSpace = canonical.replace(/\s+/g, '');
       playerDb.setCondition(`AffectedBy${noSpace}`, true);
+    }
+  }
+
+  // PoE 1 Support Spectre Auras (`<Build><Spectre id="..."/>` -> `build.config.rawInputs.spectreIds`):
+  // Only activate when an enabled `Raise Spectre` active gem is present in an active skill group,
+  // and never double-count a canonical aura already affecting the player from their own skills or Party.
+  if (build.game === 'poe1' && typeof build.config.rawInputs?.spectreIds === 'string') {
+    const spectreIds = build.config.rawInputs.spectreIds
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    let activeRaiseSpectreCount = 0;
+    if (spectreIds.length > 0) {
+      for (const grp of build.skills) {
+        if (!grp.enabled) continue;
+        if (grp.slot) {
+          const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+          const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+          if (build.activeWeaponSet === 1 && isSwapSlot) continue;
+          if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+        }
+        for (const gm of grp.gems) {
+          if (!gm.enabled) continue;
+          const gd = lookupGem('poe1', gm.gemId);
+          if (gd && /^raise spectre/i.test(gd.name.en)) {
+            activeRaiseSpectreCount += 1;
+          }
+        }
+      }
+    }
+    if (activeRaiseSpectreCount > 0) {
+      const applySpectreAura = (canonicalAura: string, source: string, mods: Mod[]) => {
+        if (activeAurasAffectingPlayer.has(canonicalAura)) return;
+        activeAurasAll.add(canonicalAura);
+        activeAurasAffectingPlayer.add(canonicalAura);
+        const noSpace = canonicalAura.replace(/\s+/g, '');
+        playerDb.setCondition(`AffectedBy${noSpace}`, true);
+        playerDb.addMods(mods.map((m) => ({ ...m, source })));
+      };
+      const seenSpectreKeys = new Set<string>();
+      // In PoB 1, each enabled Raise Spectre gem represents one active spectre type; `<Build><Spectre>`
+      // is the build's full spectre bank, so cap active bank entries to `activeRaiseSpectreCount`.
+      for (const sid of spectreIds.slice(0, activeRaiseSpectreCount)) {
+        const key = sid.split('/').pop()?.toLowerCase() ?? '';
+        if (!key || seenSpectreKeys.has(key)) continue;
+        seenSpectreKeys.add(key);
+        if (key === 'casterdemonhigh') {
+          // Perfect Pain Artist: Zealotry (12% MORE Spell Damage, 30% INC Spell Crit)
+          applySpectreAura('Zealotry', 'Spectre: Zealotry (Perfect Pain Artist)', [
+            { name: 'Damage', type: 'MORE', value: 12, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
+            { name: 'CritChance', type: 'INC', value: 30, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'kudukuhigh') {
+          // Perfect Spirit of Fortune: Wrath (18% MORE Spell Lightning Damage, 12-190 Attack Lightning)
+          // + AllyModifier LightningLuckHits (Lightning Damage with Hits is Lucky).
+          applySpectreAura('Wrath', 'Spectre: Wrath (Perfect Spirit of Fortune)', [
+            { name: 'LightningDamage', type: 'MORE', value: 18, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
+            { name: 'LightningMin', type: 'BASE', value: 12, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
+            { name: 'LightningMax', type: 'BASE', value: 190, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
+          ]);
+          if (playerDb.sum('BASE', 'LightningLuckyHitsChance') < 100) {
+            playerDb.addMod({
+              name: 'LightningLuckyHitsChance',
+              type: 'BASE',
+              value: 100,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Spectre: Perfect Spirit of Fortune (Lucky Lightning)',
+            });
+          }
+        } else if (key === 'vikinghigh') {
+          // Perfect Forest Warrior: AllyModifier Condition:Onslaught (+20% Attack/Cast/Move Speed, unscalable).
+          const hasActiveOnslaught = playerDb
+            .calcStat('MovementSpeed')
+            .sources.some((s) => s.type === 'INC' && /onslaught/i.test(s.source));
+          playerDb.setCondition('Onslaught', true);
+          if (!hasActiveOnslaught) {
+            const src = 'Spectre: Onslaught (Perfect Forest Warrior)';
+            playerDb.addMods([
+              { name: 'Speed', type: 'INC', value: 20, flags: ModFlag.Attack, keywordFlags: 0, source: src },
+              { name: 'Speed', type: 'INC', value: 20, flags: ModFlag.Cast, keywordFlags: 0, source: src },
+              { name: 'MovementSpeed', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: src },
+            ]);
+          }
+        } else if (key === 'turtlehigh') {
+          // Perfect Guardian Turtle: Determination (44% MORE Armour, +1440 BASE Armour) + 5% PDR
+          applySpectreAura('Determination', 'Spectre: Determination (Perfect Guardian Turtle)', [
+            { name: 'Armour', type: 'MORE', value: 44, flags: 0, keywordFlags: 0, source: '' },
+            { name: 'Armour', type: 'BASE', value: 1440, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+          playerDb.addMod({
+            name: 'PhysicalDamageReduction',
+            type: 'BASE',
+            value: 5,
+            flags: 0,
+            keywordFlags: 0,
+            source: 'Spectre: Perfect Guardian Turtle',
+          });
+        } else if (key === 'tigerhigh') {
+          // Perfect Forest Tiger: Haste (19% INC Attack/Cast Speed, 13% INC Movement Speed)
+          applySpectreAura('Haste', 'Spectre: Haste (Perfect Forest Tiger)', [
+            { name: 'Speed', type: 'INC', value: 19, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
+            { name: 'Speed', type: 'INC', value: 19, flags: ModFlag.Cast, keywordFlags: 0, source: '' },
+            { name: 'MovementSpeed', type: 'INC', value: 13, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'hydrahigh_' || key === 'hydrahigh') {
+          // Perfect Hydra: Hatred (20% Phys as Extra Cold, 16% MORE Cold Damage)
+          applySpectreAura('Hatred', 'Spectre: Hatred (Perfect Hydra)', [
+            { name: 'PhysicalDamageGainAsCold', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: '' },
+            { name: 'ColdDamage', type: 'MORE', value: 16, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'harvestbirdhigh') {
+          // Perfect Primal Thunderbird: Grace (30% MORE Evasion, +1600 BASE Evasion)
+          applySpectreAura('Grace', 'Spectre: Grace (Perfect Primal Thunderbird)', [
+            { name: 'Evasion', type: 'MORE', value: 30, flags: 0, keywordFlags: 0, source: '' },
+            { name: 'Evasion', type: 'BASE', value: 1600, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'oakhigh') {
+          // Perfect Warlord: Vitality (+190 Life Regen)
+          applySpectreAura('Vitality', 'Spectre: Vitality (Perfect Warlord)', [
+            { name: 'LifeRegen', type: 'BASE', value: 190, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'goddesshigh') {
+          // Perfect Judgemental Spirit: Discipline (+180 ES, +30% ES Recharge)
+          applySpectreAura('Discipline', 'Spectre: Discipline (Perfect Judgemental Spirit)', [
+            { name: 'EnergyShield', type: 'BASE', value: 180, flags: 0, keywordFlags: 0, source: '' },
+            { name: 'EnergyShieldRecharge', type: 'INC', value: 30, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        }
+      }
+    }
+  }
+
+  // PoE 1 Phantasmal Might (`The Black Cane` / Reliquarian ascendancy: `Each Summoned Phantasm grants you Phantasmal Might`):
+  // Matches upstream PoB 1 `Data/Skills/sup_int.lua` (`SupportSummonPhantasm`) & `other.lua` (`TriggeredSummonGhostOnKill`):
+  // Each active Summon Phantasm / Triggered Summon Phantasm source grants Spell PhysicalMin/PhysicalMax per ActivePhantasmLimit,
+  // scaled by BuffEffectOnSelf, with Congregation (`ActiveMinionLimit MORE`) & The Dark Monarch (`ActivePhantasmLimit MORE 100`).
+  if (build.game === 'poe1' && playerDb.flag('PhantasmalMight')) {
+    const PHANTASM_TABLE: ReadonlyArray<readonly [limit: number, min: number, max: number]> = [
+      [5, 2, 3],    // L1
+      [5, 3, 5],    // L2
+      [5, 5, 8],    // L3
+      [6, 6, 11],   // L4
+      [6, 9, 14],   // L5
+      [6, 12, 18],  // L6
+      [7, 14, 21],  // L7
+      [7, 17, 26],  // L8
+      [7, 20, 29],  // L9
+      [8, 21, 33],  // L10
+      [8, 24, 36],  // L11
+      [8, 26, 41],  // L12
+      [9, 29, 44],  // L13
+      [9, 32, 48],  // L14
+      [9, 33, 51],  // L15
+      [9, 35, 53],  // L16
+      [10, 36, 56], // L17
+      [10, 39, 59], // L18
+      [10, 41, 62], // L19
+      [10, 42, 65], // L20
+      [11, 44, 66], // L21
+      [11, 45, 68], // L22
+      [11, 47, 69], // L23
+      [11, 47, 72], // L24
+      [11, 48, 74], // L25
+      [12, 50, 75], // L26
+      [12, 51, 77], // L27
+      [12, 53, 80], // L28
+      [12, 54, 81], // L29
+      [12, 54, 83], // L30
+      [12, 56, 84], // L31
+      [13, 56, 84], // L32
+      [13, 57, 86], // L33
+      [13, 57, 87], // L34
+    ];
+    const CONGREGATION_MORE_BY_LV = [30, 34, 38, 42, 44, 46, 48, 50];
+    let basePhantasmLimit = 0;
+    let totalMinPerPhantasm = 0;
+    let totalMaxPerPhantasm = 0;
+    let hasTriggeredPhantasmGem = false;
+    const phantasmSlots = new Set<string>();
+    const congregationBySlot = new Map<string, number>();
+
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      if (grp.slot) {
+        const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+        const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+        if (build.activeWeaponSet === 1 && isSwapSlot) continue;
+        if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+      }
+      const slotKey = grp.slot ?? grp.id;
+      for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
+        const gd = lookupGem('poe1', gm.gemId);
+        const nameLower = (gd?.name.en ?? gm.gemId).toLowerCase();
+        if (nameLower === 'congregation' || /congregation/i.test(gm.gemId)) {
+          const cLv = Math.max(1, Math.min(CONGREGATION_MORE_BY_LV.length, gm.level || 1));
+          const cMore = CONGREGATION_MORE_BY_LV[cLv - 1] ?? 30;
+          congregationBySlot.set(slotKey, Math.max(congregationBySlot.get(slotKey) ?? 0, cMore));
+        }
+        const isTriggered =
+          nameLower === 'triggered summon phantasm' || /triggered.*(?:phantasm|ghost)/i.test(gm.gemId);
+        const isSupportPhantasm =
+          !isTriggered &&
+          (nameLower === 'summon phantasm' ||
+            nameLower === 'summon phantasm support' ||
+            /summon(?:phantasm|ghostonkill)/i.test(gm.gemId));
+        if (isTriggered || isSupportPhantasm) {
+          if (isTriggered) hasTriggeredPhantasmGem = true;
+          const lv = Math.max(1, Math.min(PHANTASM_TABLE.length, gm.level || 20));
+          const [lim, pMin, pMax] = PHANTASM_TABLE[lv - 1]!;
+          basePhantasmLimit += lim;
+          totalMinPerPhantasm += pMin;
+          totalMaxPerPhantasm += pMax;
+          phantasmSlots.add(slotKey);
+        }
+      }
+    }
+
+    // Fallback: Soulwrest equipped item line (`Trigger Level 25 Summon Phantasm Skill...`) if no explicit skill group was decoded
+    let hasDarkMonarchDouble = false;
+    for (const [slot, itemId] of Object.entries(build.equipped)) {
+      if (!itemId) continue;
+      if (build.activeWeaponSet === 1 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) continue;
+      if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) continue;
+      const item = build.items[itemId];
+      if (!item) continue;
+      for (const line of collectCleanItemLines(item)) {
+        if (/Maximum number of Summoned Phantasms is Doubled/i.test(line)) {
+          hasDarkMonarchDouble = true;
+        }
+        if (!hasTriggeredPhantasmGem) {
+          const mTrig = line.match(/Trigger Level (\d+) Summon Phantasm Skill/i);
+          if (mTrig) {
+            hasTriggeredPhantasmGem = true;
+            const lv = Math.max(1, Math.min(PHANTASM_TABLE.length, Number(mTrig[1]) || 25));
+            const [lim, pMin, pMax] = PHANTASM_TABLE[lv - 1]!;
+            basePhantasmLimit += lim;
+            totalMinPerPhantasm += pMin;
+            totalMaxPerPhantasm += pMax;
+            phantasmSlots.add(slot);
+          }
+        }
+      }
+    }
+
+    if (basePhantasmLimit > 0 && totalMaxPerPhantasm > 0) {
+      const dbBaseLim = playerDb.sum('BASE', 'ActivePhantasmLimit');
+      let moreMult = playerDb.more('ActivePhantasmLimit');
+      if (hasDarkMonarchDouble && moreMult < 1.99) {
+        moreMult *= 2;
+      }
+      let bestCongMore = 0;
+      for (const sk of phantasmSlots) {
+        bestCongMore = Math.max(bestCongMore, congregationBySlot.get(sk) ?? 0);
+      }
+      if (bestCongMore > 0) {
+        moreMult *= 1 + bestCongMore / 100;
+      }
+      const activePhantasmLimit = Math.floor((basePhantasmLimit + dbBaseLim) * moreMult + 1e-9);
+      if (activePhantasmLimit > 0) {
+        const buffEffect =
+          Math.max(0, 1 + playerDb.sum('INC', 'BuffEffectOnSelf') / 100) *
+          playerDb.more('BuffEffectOnSelf');
+        const addedMin = Math.floor(totalMinPerPhantasm * activePhantasmLimit * buffEffect + 1e-9);
+        const addedMax = Math.floor(totalMaxPerPhantasm * activePhantasmLimit * buffEffect + 1e-9);
+        playerDb.addMods([
+          {
+            name: 'PhysicalMin',
+            type: 'BASE',
+            value: addedMin,
+            flags: ModFlag.Spell,
+            keywordFlags: 0,
+            source: 'Phantasmal Might',
+          },
+          {
+            name: 'PhysicalMax',
+            type: 'BASE',
+            value: addedMax,
+            flags: ModFlag.Spell,
+            keywordFlags: 0,
+            source: 'Phantasmal Might',
+          },
+        ]);
+      }
     }
   }
 

@@ -1082,6 +1082,348 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     zhPattern: /^生命回复(?:提高|增加)\s*(\d+)%$/,
     toEn: (_, v) => `${v}% increased Life Recovery`,
   },
+  // Wave 7A poe2-wegame-cn near-5% combat, weapon, ailment, defence & flask/charm blitz
+  {
+    zhPattern: /^(?:节杖|细杖)的伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Damage with Quarterstaves`,
+  },
+  {
+    zhPattern: /^战矛的伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Damage with Spears`,
+  },
+  {
+    zhPattern: /^战矛的暴击伤害加成(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Critical Damage Bonus with Spears`,
+  },
+  {
+    zhPattern: /^战弩的攻击速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Attack Speed with Crossbows`,
+  },
+  {
+    zhPattern: /^弓类技能伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Damage with Bow Skills`,
+  },
+  {
+    zhPattern: /^弓类伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Damage with Bows`,
+  },
+  {
+    zhPattern: /^弓类攻击的攻击速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Attack Speed with Bows`,
+  },
+  {
+    zhPattern: /^箭矢速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Arrow Speed`,
+  },
+  {
+    zhPattern: /^技能效果持续时间(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Skill Effect Duration`,
+  },
+  {
+    zhPattern: /^战吼速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Warcry Speed`,
+  },
+  {
+    zhPattern: /^法术技能的效果区域(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Area of Effect of Spell Skills`,
+  },
+  {
+    zhPattern: /^获得相当于(?:伤害|总伤害)\s*(\d+)%\s*的额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
+    toEn: (_, v, el) => `Gain ${v}% of Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
+  },
+  {
+    zhPattern: /^获得相当于元素伤害\s*(\d+)%\s*的额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
+    toEn: (_, v, el) => `Gain ${v}% of Elemental Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
+  },
+  {
+    zhPattern: /^获得等同\s*(\d+)%\s*伤害的\s*1\s*个随机元素伤害$/,
+    toEn: (_, v) => `Gain ${v}% of Damage as Extra Damage of a random Element`,
+  },
+  {
+    zhPattern: /^(物理|火焰|冰霜|冰冷|闪电|元素)伤害的\s*(\d+)%\s*转化为(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
+    toEn: (_, from, v, to) =>
+      `${v}% of ${ZH_DAMAGE_TYPE_TO_EN[from] ?? from} Damage Converted to ${ZH_DAMAGE_TYPE_TO_EN[to] ?? to} Damage`,
+  },
+  {
+    zhPattern: /^你造成的(异常状态|伤害性异常状态|伤害型异常状态|中毒|流血|点燃|感电|冰缓|冰冻)强度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, kind, v) => {
+      const map: Record<string, string> = {
+        异常状态: 'Ailments',
+        伤害性异常状态: 'Damaging Ailments',
+        伤害型异常状态: 'Damaging Ailments',
+        中毒: 'Poison',
+        流血: 'Bleeding',
+        点燃: 'Ignite',
+        感电: 'Shock',
+        冰缓: 'Chill',
+        冰冻: 'Freeze',
+      };
+      return `${v}% increased Magnitude of ${map[kind] ?? kind} you inflict`;
+    },
+  },
+  {
+    zhPattern: /^伤害(?:型|性)异常状态生效速度加快\s*(\d+)%$/,
+    toEn: (_, v) => `Damaging Ailments deal damage ${v}% faster`,
+  },
+  {
+    zhPattern: /^敌人受到伤害(?:性|型)异常状态的持续时间(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Duration of Damaging Ailments on Enemies`,
+  },
+  {
+    zhPattern: /^中毒持续时间(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Poison Duration`,
+  },
+  {
+    zhPattern: /^元素异常状态阈值(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Elemental Ailment Threshold`,
+  },
+  {
+    zhPattern: /^能量护盾充能率(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Energy Shield Recharge Rate`,
+  },
+  {
+    zhPattern: /^能量护盾充能时间提前\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% faster start of Energy Shield Recharge`,
+  },
+  {
+    zhPattern: /^装备身体护甲的(护甲|闪避值|能量护盾)(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, def, v) => {
+      const map: Record<string, string> = {
+        护甲: 'Armour',
+        闪避值: 'Evasion Rating',
+        能量护盾: 'Energy Shield',
+      };
+      return `${v}% increased ${map[def] ?? def} from Equipped Body Armour`;
+    },
+  },
+  {
+    zhPattern: /^装备箭袋获得的加成(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased bonuses gained from Equipped Quiver`,
+  },
+  {
+    zhPattern: /^\+?(\d+)%\s*的护甲同样作用于(火焰|冰霜|冰冷|闪电|混沌|元素)伤害$/,
+    toEn: (_, v, el) => `${v}% of Armour also applies to ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
+  },
+  {
+    zhPattern: /^不会受到暴击所造成的额外暴击伤害$/,
+    toEn: () => 'You take no Extra Damage from Critical Hits',
+  },
+  {
+    zhPattern: /^魔力回复速度总降\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% less Mana Recovery Rate`,
+  },
+  {
+    zhPattern: /^在场的友军的施法速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Allies in your Presence have ${v}% increased Cast Speed`,
+  },
+  {
+    zhPattern: /^消耗效能(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Cost Efficiency`,
+  },
+  {
+    zhPattern: /^非凡技能的保留效能(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Reservation Efficiency of Meta Skills`,
+  },
+  {
+    zhPattern: /^召唤生物的命令技能的冷却回复速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Minion Command Skills have ${v}% increased Cooldown Recovery Rate`,
+  },
+  {
+    zhPattern: /^伙伴的伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Companions deal ${v}% increased Damage`,
+  },
+  {
+    zhPattern: /^伙伴对你的印记目标造成的伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Companions deal ${v}% increased Damage to Marked Enemies`,
+  },
+  {
+    zhPattern: /^\+(\d+)\s*怒火上限$/,
+    toEn: (_, v) => `+${v} to Maximum Rage`,
+  },
+  {
+    zhPattern: /^击中稀有和传奇敌人的伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Damage with Hits against Rare and Unique Enemies`,
+  },
+  {
+    zhPattern: /^投射物每穿透一次[，,]?\s*造成的击中伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Projectiles deal ${v}% increased Damage with Hits for each enemy Pierced`,
+  },
+  {
+    zhPattern: /^投射物每穿透一次[，,]?\s*暴击几率(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Projectiles have ${v}% increased Critical Hit Chance for each enemy Pierced`,
+  },
+  {
+    zhPattern: /^消耗生命的法术获得\s*(\d+)%\s*的额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
+    toEn: (_, v, el) => `Spells that Cost Life Gain ${v}% of Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage`,
+  },
+  {
+    zhPattern: /^所有被腐化法术技能宝石等级(?:提高\s*)?\+(\d+)$/,
+    toEn: (_, v) => `+${v} to Level of all Corrupted Spell Skill Gems`,
+  },
+  {
+    zhPattern: /^攻击点燃目标时附加\s*(\d+)\s*[-–~]\s*(\d+)\s*基础(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
+    toEn: (_, min, max, el) =>
+      `Adds ${min} to ${max} ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage to Attacks against Ignited Enemies`,
+  },
+  {
+    zhPattern: /^对被感电敌人附加\s*(\d+)\s*[-–~]\s*(\d+)\s*基础(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
+    toEn: (_, min, max, el) =>
+      `Adds ${min} to ${max} ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage against Shocked Enemies`,
+  },
+  {
+    zhPattern: /^(\d+)%\s*的药剂回复量立即生效$/,
+    toEn: (_, v) => `${v}% of Flask Recovery applied Instantly`,
+  },
+  {
+    zhPattern: /^立即回复\s*(\d+)%\s*回复量$/,
+    toEn: (_, v) => `${v}% of Recovery applied Instantly`,
+  },
+  {
+    zhPattern: /^技能有\s*(\d+)%\s*的几率不移除能量球[，,]?\s*但仍视作消耗了它们$/,
+    toEn: (_, v) => `Skills have a ${v}% chance to not remove Charges when consuming them`,
+  },
+  {
+    zhPattern: /^每次使用消耗的充能次数(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Charges per use`,
+  },
+  {
+    zhPattern: /^药剂每秒获得\s*(\d+(?:\.\d+)?)\s*次充能$/,
+    toEn: (_, v) => `Flasks gain ${v} Charges per second`,
+  },
+  {
+    zhPattern: /^药剂生命回复速度(提高|增加|降低|减少)\s*(\d+)%$/,
+    toEn: (_, dir, v) =>
+      `${v}% ${dir === '提高' || dir === '增加' ? 'increased' : 'reduced'} Life Recovery rate from Flasks`,
+  },
+  {
+    zhPattern: /^获得的药剂充能(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Flask Charges gained`,
+  },
+  {
+    zhPattern: /^榴弹技能发射\s*(\d+)\s*个额外投射物$/,
+    toEn: (_, n) =>
+      `Grenade Skills fire ${n === '1' ? 'an additional Projectile' : `${n} additional Projectiles`}`,
+  },
+  {
+    zhPattern: /^移动时偏转值(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Deflection Rating while moving`,
+  },
+  {
+    zhPattern: /^受到流血的持续时间(?:降低|减少)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% reduced Bleed Duration on you`,
+  },
+  {
+    zhPattern: /^使用的咒符充能(?:降低|减少)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% reduced Charm Charges used`,
+  },
+  {
+    zhPattern: /^奉献的生命上限(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Offerings have ${v}% increased Maximum Life`,
+  },
+  // Wave 7G live WeGame Bonded / Idol / Defence / Companion CN rules
+  {
+    zhPattern: /^每级\s*\+(\d+)\s*(?:最大生命|生命上限)$/,
+    toEn: (_, v) => `+${v} to maximum Life per Level`,
+  },
+  {
+    zhPattern: /^获得额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害[，,]?\s*其数值等同于(物理|火焰|冰霜|冰冷|闪电|元素)伤害的\s*(\d+)%$/,
+    toEn: (_, toEl, fromEl, v) =>
+      `Gain ${v}% of ${ZH_DAMAGE_TYPE_TO_EN[fromEl] ?? fromEl} Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[toEl] ?? toEl} Damage`,
+  },
+  {
+    zhPattern: /^耐力球[，,]?\s*狂怒球[，,]?\s*以及暴击球的持续时间(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Endurance, Frenzy and Power Charge Duration`,
+  },
+  {
+    zhPattern: /^变形时[，,]?\s*技能速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Skill Speed while Shapeshifted`,
+  },
+  {
+    zhPattern: /^你在场范围内的伙伴的所有元素抗性\s*([+-]?\d+)%$/,
+    toEn: (_, v) => `Companions in your Presence have ${v}% to all Elemental Resistances`,
+  },
+  {
+    zhPattern: /^你在场范围内的伙伴的混沌抗性\s*([+-]?\d+)%$/,
+    toEn: (_, v) => `Companions in your Presence have ${v}% to Chaos Resistance`,
+  },
+  {
+    zhPattern: /^粉碎的护甲(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Armour Break`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点(?:最大生命|生命上限)使增益技能的精魂保留效能(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, div, v) => `${v}% increased Spirit Reservation Efficiency of Buff Skills per ${div} maximum Life`,
+  },
+  {
+    zhPattern: /^所受伤害吸纳为生命时还会吸纳为能量护盾$/,
+    toEn: () => 'Damage Taken Recouped as Life is also Recouped as Energy Shield',
+  },
+  {
+    zhPattern: /^受到伤害的\s*(\d+)%\s*穿透能量护盾$/,
+    toEn: (_, v) => `${v}% of Damage taken bypasses Energy Shield`,
+  },
+  // Wave 7H remaining live WeGame combat, defence, ailment, ward & minion CN rules
+  {
+    zhPattern: /^敌人每受到一种元素异常状态影响[，,]?\s*伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Damage for each type of Elemental Ailment on the Enemy`,
+  },
+  {
+    zhPattern: /^(物理|火焰|冰霜|冰冷|闪电|混沌)伤害的\s*(\d+(?:\.\d+)?)%\s*转化为(生命|魔力)偷取$/,
+    toEn: (_, el, v, res) =>
+      `${v}% of ${ZH_DAMAGE_TYPE_TO_EN[el] ?? el} Damage Leeched as ${res === '生命' ? 'Life' : 'Mana'}`,
+  },
+  {
+    zhPattern: /^在场每有一种不同的伙伴[，,]?\s*伤害(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Damage per different Companion in your Presence`,
+  },
+  {
+    zhPattern: /^(?:节杖|细杖)的攻击速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Attack Speed with Quarterstaves`,
+  },
+  {
+    zhPattern: /^奔跑时闪避值(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Evasion Rating while Sprinting`,
+  },
+  {
+    zhPattern: /^奔跑时移动速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Movement Speed while Sprinting`,
+  },
+  {
+    zhPattern: /^获得相当于(?:最大生命|生命上限)\s*(\d+)%\s*的额外符文结界上限$/,
+    toEn: (_, v) => `Gain ${v}% of Maximum Life as Extra Maximum Ward`,
+  },
+  {
+    zhPattern: /^每击败一名敌人获得\s*(\d+)\s*点?(生命|魔力)$/,
+    toEn: (_, v, res) => `Gain ${v} ${res === '生命' ? 'Life' : 'Mana'} per Enemy Killed`,
+  },
+  {
+    zhPattern: /^攻击技能的效果区域(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Area of Effect of Attack Skills`,
+  },
+  {
+    zhPattern: /^你造成的非伤害性异常状态强度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Magnitude of Non-Damaging Ailments you inflict`,
+  },
+  {
+    zhPattern: /^伙伴技能的保留效能(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Companion Skills have ${v}% increased Reservation Efficiency`,
+  },
+  {
+    zhPattern: /^药剂的生命回复(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Life Recovery from Flasks`,
+  },
+  {
+    zhPattern: /^获得的(?:咒|护)符充能(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Charm Charges gained`,
+  },
+  {
+    zhPattern: /^召唤生物的效果区域(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `Minions have ${v}% increased Area of Effect`,
+  },
+  {
+    zhPattern: /^获得额外异常状态阈值[，,]?\s*相当于(?:最大能量护盾|能量护盾上限)的\s*(\d+)%$/,
+    toEn: (_, v) => `Gain Ailment Threshold equal to ${v}% of Maximum Energy Shield`,
+  },
 ];
 
 const EN_TO_ZH_RULES: EnToZhRule[] = [

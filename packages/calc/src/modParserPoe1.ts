@@ -2886,6 +2886,225 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^(\d+)% chance to inflict Withered for \d+ seconds? on Hit$/i,
     build: (_, src) => [mkMod('WitherOnHit', 'FLAG', true, src)],
   },
+  // Wave 7A: Shard-C Reliquarian & Gladiator Ascendancy parity
+  {
+    pattern: /^Triggered Spells Poison on Hit$/i,
+    build: (_, src) => [mkMod('PoisonChance', 'BASE', 100, src, ModFlag.Spell)],
+  },
+  {
+    pattern: /^All Damage with Triggered Spells can Poison$/i,
+    build: (_, src) => [mkMod('AllDamageCanPoison', 'FLAG', true, src, ModFlag.Spell)],
+  },
+  {
+    pattern: /^Unaffected by Ignite or Shock if Maximum Life and Maximum Mana are within \d+$/i,
+    build: (_, src) => [mkMod('UnaffectedByIgniteAndShock', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Chance to Block Attack or Spell Damage is Lucky if you've Blocked Recently$/i,
+    build: (_, src) => [
+      {
+        ...mkMod('BlockIsLucky', 'FLAG', true, src),
+        tags: [{ type: 'Condition' as const, var: 'BlockedRecently' }],
+      },
+    ],
+  },
+  // Wave 7B: Intercept Consecrated Ground CritChance into canonical CritChance INC (before PoE 2 dead ConditionalCritChance)
+  {
+    pattern: /^(\d+)% increased Critical Strike Chance against Enemies on Consecrated Ground$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('CritChance', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Condition' as const, var: 'EnemyOnConsecratedGround' }],
+      },
+    ],
+  },
+  // Wave 7C: Champion 3-pack Fortify / Intimidate / Fortitude notable lines
+  {
+    pattern: /^Melee Hits (?:from Strike Skills|which Stun) Fortify$/i,
+    build: (_, src) => [mkMod('FortifyOnHit', 'FLAG', true, src, ModFlag.Melee)],
+  },
+  {
+    pattern: /^Your Hits permanently Intimidate Enemies that are on Full Life$/i,
+    build: (_, src) => [mkMod('IntimidateOnFullLife', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Allies within \d+ metres count as having Fortification equal to yours$/i,
+    build: (_, src) => [mkMod('AlliesShareFortification', 'FLAG', true, src)],
+  },
+  // Wave 7E: Warden & Chieftain 3.30 Ascendancy notables
+  {
+    pattern: /^You can have an additional Tincture active$/i,
+    build: (_, src) => [mkMod('MaxActiveTinctures', 'BASE', 1, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Projectile Speed while you have an active Tincture$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ProjectileSpeed', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Condition' as const, var: 'ActiveTincture' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Tincture Effects also apply to Ranged Weapons$/i,
+    build: (_, src) => [mkMod('TinctureAppliesToRangedWeapons', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Tincture Effects Linger on you for [\d.]+ seconds per Mana Burn on you when the Tincture was deactivated, up to a maximum of (\d+) seconds$/i,
+    build: (m, src) => [mkMod('TinctureLingerMaxSec', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Enemies you or your Totems Kill have (\d+)% chance to Explode, dealing \d+% of their maximum Life as Fire Damage$/i,
+    build: (m, src) => [mkMod('EnemyExplodeFireChance', 'BASE', Number(m[1]), src)],
+  },
+  // Wave 7F: Corpus-wide Top-50 PoE 1 unparsed combat & defence sweep (8..32 failing builds each)
+  {
+    pattern: /^Recover (\d+) Energy Shield when you Block Spell Damage$/i,
+    build: (m, src) => [mkMod('EsRecoverOnSpellBlock', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% of Physical Damage prevented from Hits Recently is Regenerated as Energy Shield per second$/i,
+    build: (m, src) => [mkMod('DivineShieldRegenPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Life Regeneration is applied to Energy Shield instead$/i,
+    build: (_, src) => [mkMod('ZealotsOath', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Energy Shield Recharge instead applies to Life$/i,
+    build: (_, src) => [mkMod('EternalYouth', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^When Hit during effect, (\d+)% of Life loss from Damage taken occurs over \d+ seconds instead$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ProgenesisDamagePreventedPct', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Condition' as const, var: 'UsingFlask' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Gain (\d+) Endurance Charges? every second if you've been Hit Recently$/i,
+    build: (_, src) => [mkMod('EnduranceChargeOnHit', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^\+(\d+)% Chance to Block Spell Damage for each 1% Overcapped Chance to Block Attack Damage$/i,
+    build: (_, src) => [mkMod('VersatileCombatant', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% of Damage Dealt by your Minions is Leeched to you as Life$/i,
+    build: (m, src) => [mkMod('MinionDamageLeechedAsLifeToPlayer', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Modifiers to Chance to Suppress Spell Damage also apply to Chance to Avoid Elemental Ailments at (\d+)% of their Value$/i,
+    build: (m, src) => [mkMod('SpellSuppressionAppliesToAilmentAvoidPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Gain Arcane Surge when you or your Totems Hit an Enemy with a Spell$/i,
+    build: (_, src) => [mkMod('ArcaneSurgeOnHit', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Action Speed cannot be modified to below Base Value$/i,
+    build: (_, src) => [mkMod('MinimumActionSpeed', 'MAX', 100, src)],
+  },
+  {
+    pattern: /^Elemental Resistances are capped by your highest Maximum Elemental Resistance instead$/i,
+    build: (_, src) => [mkMod('MeldingOfTheFlesh', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Spells Triggered this way have (\d+)% more Cost$/i,
+    build: (m, src) => [mkMod('TriggeredSpellCost', 'MORE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^When Hit, lose a Ghost Shroud to Recover Energy Shield equal to (\d+)% of your Evasion Rating$/i,
+    build: (_, src) => [mkMod('GhostDance', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Drops Brittle Ground while moving, lasting \d+ seconds?$/i,
+    build: (_, src) => [mkMod('DropsBrittleGround', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^\+(\d+) to maximum Divine Charges$/i,
+    build: (m, src) => [mkMod('MaxDivineCharges', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^You gain Divinity for \d+ seconds on reaching maximum Divine Charges$/i,
+    build: (_, src) => [mkMod('CanGainDivinity', 'FLAG', true, src)],
+  },
+  // Wave 7G: Reliquarian unique powers (The Burden of Shadows, The Black Cane), Arcane Capacitor wrap, & 2nd-pass passives/masteries sweep
+  {
+    pattern: /^Spells deal added Chaos Damage equal to (\d+(?:\.\d+)?)% of your maximum Life$/i,
+    build: (m, src) => {
+      const pctPerPoint = Number(m[1]) / 100;
+      const tags = [{ type: 'PerStat' as const, stat: 'Life', div: 1 }];
+      return [
+        { ...mkMod('ChaosMin', 'BASE', pctPerPoint, src, ModFlag.Spell), tags },
+        { ...mkMod('ChaosMax', 'BASE', pctPerPoint, src, ModFlag.Spell), tags },
+      ];
+    },
+  },
+  {
+    pattern: /^Each Summoned Phantasm grants you Phantasmal Might$/i,
+    build: (_, src) => [mkMod('PhantasmalMight', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Effect of Arcane Surge on you per (\d+) Mana spent Recently(?:,\s*up to (\d+)%)?$/i,
+    build: (m, src) => {
+      const per = Number(m[1]);
+      const div = Math.max(1, Number(m[2]));
+      const lim = m[3] ? Math.round(Number(m[3]) / Math.max(1, per)) : undefined;
+      return [
+        {
+          ...mkMod('ArcaneSurgeEffect', 'INC', per, src),
+          tags: [{ type: 'PerStat' as const, stat: 'ManaSpentRecently', div, ...(lim !== undefined ? { limit: lim } : {}) }],
+        },
+      ];
+    },
+  },
+  {
+    pattern: /^Enemies Cannot Leech Life From you$/i,
+    build: (_, src) => [mkMod('EnemyCannotLeechLife', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% chance to gain Arcane Surge when you Kill an Enemy$/i,
+    build: (m, src) => [mkMod('ArcaneSurgeOnKillChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Critical Strikes do not inherently Ignite$/i,
+    build: (_, src) => [mkMod('CritDoesNotInherentlyIgnite', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Your Offering Skills also affect you$/i,
+    build: (_, src) => [mkMod('OfferingsAffectPlayer', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Melee Strike Skills deal Splash Damage to surrounding targets$/i,
+    build: (_, src) => [mkMod('MeleeSplash', 'FLAG', true, src, ModFlag.Melee)],
+  },
+  {
+    pattern: /^Crush Enemies for \d+ seconds when you Hit them while they are on Full Life$/i,
+    build: (_, src) => [mkMod('CrushOnFullLifeHit', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Chance to Suppress Spell Damage is Lucky$/i,
+    build: (_, src) => [mkMod('SpellSuppressionIsLucky', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Increases and reductions to Maximum Mana also apply to Shock Effect at (\d+)% of their value$/i,
+    build: (m, src) => [mkMod('ManaIncAppliesToShockEffectPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Summoned Golems are Immune to Elemental Damage$/i,
+    build: (_, src) => [mkMod('MinionElementalImmune', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Every \d+ seconds, Regenerate (\d+)% of Life over one second$/i,
+    build: (m, src) => [mkMod('PeriodicLifeRegenPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance to Intimidate Enemies for \d+ seconds on Hit with Attacks$/i,
+    build: (m, src) => [mkMod('IntimidateOnHitChance', 'BASE', Number(m[1]), src, ModFlag.Attack)],
+  },
 ];
 
 /**
