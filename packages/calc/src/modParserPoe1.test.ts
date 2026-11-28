@@ -2149,4 +2149,37 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       expect.objectContaining({ name: 'BlindChance', type: 'BASE', value: 100 }),
     ]);
   });
+
+  it('Wave 7I: binds Two Hand Mastery sockets to Weapon 1 and parses shard-c PoE 1 passives/uniques', () => {
+    expect(parseModLine('10% increased Armour per Red Socket on Main Hand Weapon', 'Mastery: Two Hand')).toEqual([
+      expect.objectContaining({
+        name: 'Armour',
+        type: 'INC',
+        value: 10,
+        tags: [{ type: 'Multiplier', var: 'RedSocketInWeapon 1' }],
+      }),
+    ]);
+    expect(
+      parseModLine('10% increased Evasion Rating per Green Socket on Main Hand Weapon', 'Mastery: Two Hand'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'Evasion',
+        type: 'INC',
+        value: 10,
+        tags: [{ type: 'Multiplier', var: 'GreenSocketInWeapon 1' }],
+      }),
+    ]);
+    expect(parseModLine('Enemy Monsters within 3 metres have at least 8% of Life Reserved', 'Item: Blood Price')).toEqual([
+      expect.objectContaining({ name: 'EnemyLifeReservedPct', type: 'MAX', value: 8 }),
+    ]);
+    expect(
+      parseModLine('30% chance for Energy Shield Recharge to start when you Block', "Tree: Xirgil's Crank"),
+    ).toEqual([expect.objectContaining({ name: 'ESRechargeOnBlockChance', type: 'BASE', value: 30 })]);
+    expect(parseModLine('Mark Skills Cost no Mana', 'Tree: Deathmarked')).toEqual([
+      expect.objectContaining({ name: 'MarkSkillsCostNoMana', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('You have Consecrated Ground around you while stationary', 'Tree: Sanctuary')).toEqual([
+      expect.objectContaining({ name: 'ConsecratedGroundWhileStationary', type: 'FLAG', value: true }),
+    ]);
+  });
 });

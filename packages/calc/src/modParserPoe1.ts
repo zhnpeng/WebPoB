@@ -3236,6 +3236,68 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^Blind Enemies on Hit$/i,
     build: (_, src) => [mkMod('BlindChance', 'BASE', 100, src)],
   },
+  // Wave 7I: Two Hand Mastery per-socket on Main Hand Weapon (bind to RedSocketInWeapon 1 / GreenSocketInWeapon 1, not global sockets!)
+  {
+    pattern: /^(\d+)% increased (Armour|Evasion Rating|Energy Shield) per (Red|Green|Blue|White) Socket on Main Hand Weapon$/i,
+    build: (m, src) => {
+      const def = m[2]!.toLowerCase();
+      const stat = def === 'armour' ? 'Armour' : def.startsWith('evasion') ? 'Evasion' : 'EnergyShield';
+      const color = capFirst(m[3]!);
+      return [
+        {
+          ...mkMod(stat, 'INC', Number(m[1]), src),
+          tags: [{ type: 'Multiplier', var: `${color}SocketInWeapon 1` }],
+        },
+      ];
+    },
+  },
+  // Wave 7I: Shard-C 10-build audit passives & uniques
+  {
+    pattern: /^Enemy Monsters within \d+ metres have at least (\d+)% of Life Reserved$/i,
+    build: (m, src) => [mkMod('EnemyLifeReservedPct', 'MAX', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance for Energy Shield Recharge to start when you Block$/i,
+    build: (m, src) => [mkMod('ESRechargeOnBlockChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Projectiles cannot continue after colliding with targets$/i,
+    build: (_, src) => [mkMod('ProjectilesCannotContinue', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Recoup Energy Shield instead of Life$/i,
+    build: (_, src) => [mkMod('RecoupESInsteadOfLife', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Mark Skills Cost no Mana$/i,
+    build: (_, src) => [mkMod('MarkSkillsCostNoMana', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Mana Recovery Rate during Effect of any Mana Flask$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ManaRecoveryRate', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Condition', var: 'UsingManaFlask' }],
+      },
+    ],
+  },
+  {
+    pattern: /^You have Consecrated Ground around you while stationary$/i,
+    build: (_, src) => [mkMod('ConsecratedGroundWhileStationary', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Effects of Consecrated Ground you create Linger for \d+ seconds$/i,
+    build: (_, src) => [mkMod('ConsecratedGroundLinger', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Enemies Ignited by you during Effect have Malediction$/i,
+    build: (_, src) => [
+      {
+        ...mkMod('MaledictionOnIgnite', 'FLAG', true, src),
+        tags: [{ type: 'Condition', var: 'UsingFlask' }],
+      },
+    ],
+  },
 ];
 
 /**
