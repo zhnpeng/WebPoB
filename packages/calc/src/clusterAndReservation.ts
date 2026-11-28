@@ -3307,6 +3307,9 @@ export function evaluateAurasAndWatchersEye(
                     lowerGemName === 'pain offering' ||
                     (lowerGemName === 'demon form' && Boolean(playerDb.getEvalContext().conditions.DemonForm))),
               ) ||
+              def.qualityCompiledMods?.some(
+                (m) => m.target === 'player' && lowerGemName === 'electrocuting arrow',
+              ) ||
               def.compiledMods?.some((m) => m.target === 'minion' && lowerGemName === 'pain offering'),
           );
         const isAura =

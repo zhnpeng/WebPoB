@@ -3456,4 +3456,43 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     expect(db.more('FireDamage')).toBeCloseTo(1.26, 4);
     expect(db.more('LightningDamage')).toBeCloseTo(1.26, 4);
   });
+
+  it('activates PoE 2 Electrocuting Arrow player quality buff (DamageGainAsLightning from qualityCompiledMods)', () => {
+    const elecArrowDef: GemDefinition = {
+      id: 'poe2_electrocutingarrow',
+      name: { en: 'Electrocuting Arrow', zh: '电殛箭' },
+      category: 'active',
+      game: 'poe2',
+      color: 'green',
+      tags: ['attack', 'projectile', 'lightning'],
+      modFlags: ModFlag.Attack | ModFlag.Projectile,
+      keywordFlags: KeywordFlag.Attack | KeywordFlag.Lightning,
+      stats: [],
+      compiledMods: [
+        { name: 'SkillPhysicalDamageConvertToLightning', type: 'BASE', value: 80, flags: 0, keywordFlags: 0 },
+      ],
+      qualityCompiledMods: [
+        { name: 'DamageGainAsLightning', type: 'BASE', value: 0.5, flags: 0, keywordFlags: 0, target: 'player' },
+      ],
+    };
+    const db = new ModDB();
+    evaluateAurasAndWatchersEye({
+      build: mkBuild({
+        game: 'poe2',
+        skills: [
+          {
+            id: 'sg-ea',
+            label: 'Electrocuting Arrow',
+            enabled: true,
+            gems: [{ instanceId: 'ea1', gemId: 'poe2_electrocutingarrow', level: 18, quality: 20, enabled: true }],
+          },
+        ],
+      }),
+      playerDb: db,
+      getGemByIdFn: (_g, id) => (id === 'poe2_electrocutingarrow' ? elecArrowDef : undefined),
+      maxMana: 500,
+    });
+    // 20% quality * 0.5% = +10% DamageGainAsLightning
+    expect(db.sum('BASE', 'DamageGainAsLightning')).toBe(10);
+  });
 });
