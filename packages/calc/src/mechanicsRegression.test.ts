@@ -19,9 +19,10 @@ import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
   hasCantUseBodyArmour,
+  parseModLine,
   resolvePoe2ItemLocalRuneLines,
 } from './index.js';
-import type { Build, Item } from '@webpob/core';
+import { ModFlag, type Build, type Item } from '@webpob/core';
 
 /**
  * Mechanism-Layer Regression Suite (modeled on upstream PoB `spec/System/`).
@@ -3719,6 +3720,79 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(druidWith17584.offence.averageHit / druidWithout17584.offence.averageHit).toBeCloseTo(1.08, 2);
       // Warrior node 17584 remains "6% increased Area of Effect for Attacks" -> Frostbolt hit unchanged
       expect(warriorWith17584.offence.averageHit).toBeCloseTo(warriorWithout17584.offence.averageHit, 1);
+    });
+
+    it('gates PoE 1 Critical Strike terminology in PoE 2 while preserving PoE 2 Critical Hit Chance', () => {
+      expect(parseModLine('25% increased Critical Hit Chance', 'Jewel', { game: 'poe2' })).toEqual([
+        expect.objectContaining({ name: 'CritChance', type: 'INC', value: 25 }),
+      ]);
+      expect(parseModLine('25% increased Critical Hit Chance for Spells', 'Jewel', { game: 'poe2' })).toEqual([
+        expect.objectContaining({ name: 'CritChance', type: 'INC', value: 25, flags: ModFlag.Spell }),
+      ]);
+      expect(parseModLine('25% increased Critical Strike Chance', 'Jewel', { game: 'poe2' })).toEqual([]);
+      expect(parseModLine('+25% to Global Critical Strike Multiplier', 'Jewel', { game: 'poe2' })).toEqual([]);
+      // PoE 1 retains full Critical Strike parsing
+      expect(parseModLine('25% increased Critical Strike Chance', 'Jewel', { game: 'poe1' })).toEqual([
+        expect.objectContaining({ name: 'CritChance', type: 'INC', value: 25 }),
+      ]);
+      expect(parseModLine('+25% to Global Critical Strike Multiplier', 'Jewel', { game: 'poe1' })).toEqual([
+        expect.objectContaining({ name: 'CritMultiplier', type: 'BASE', value: 25 }),
+      ]);
+    });
+
+    it('separates ModFlag.WeaponMelee from ModFlag.Melee so melee-weapon projectile skills ignore melee-only mods', () => {
+      const parsed = parseModLine('24% increased Physical Damage with Two Handed Melee Weapons', 'Tree');
+      expect(parsed).toEqual([
+        expect.objectContaining({
+          name: 'PhysicalDamage',
+          type: 'INC',
+          value: 24,
+          flags: ModFlag.Attack | ModFlag.Weapon2H | ModFlag.WeaponMelee,
+        }),
+      ]);
+      expect((parsed[0]!.flags & ModFlag.Melee) === 0).toBe(true);
+    });
+
+    it('resolves PoE 2 Conversion before Gain-as-Extra and honors conditionUsingFlask', () => {
+      const s2 = createSamplePoe2Build();
+      const baseSpell: Build = {
+        ...s2,
+        tree: { ...s2.tree, treeVersion: '0_5', allocatedNodeIds: [54447], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_fb',
+            label: 'Frostbolt',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe2_frostbolt', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_fb',
+        config: {
+          ...s2.config,
+          customMods: '100% of Cold Damage Converted to Fire Damage\nGain 50% of Cold Damage as Extra Lightning Damage',
+          rawInputs: {},
+        },
+      };
+      // In PoE 2, 100% Cold->Fire conversion leaves 0 Cold before ColdDamageGainAsLightning runs -> 0 Lightning gained
+      const convOut = calculateBuild(baseSpell);
+      expect(convOut.offence.damageByType.Fire.average).toBeGreaterThan(0);
+      expect(convOut.offence.damageByType.Lightning.average).toBe(0);
+
+      // Explicit conditionUsingFlask activates "during any Flask Effect" modifiers
+      const flaskBase: Build = {
+        ...baseSpell,
+        config: {
+          ...s2.config,
+          customMods: '50% increased Spell Damage during any Flask Effect',
+          rawInputs: {},
+        },
+      };
+      const noFlask = calculateBuild(flaskBase);
+      const withFlask = calculateBuild({
+        ...flaskBase,
+        config: { ...flaskBase.config, rawInputs: { conditionUsingFlask: true } },
+      });
+      expect(withFlask.offence.averageHit).toBeGreaterThan(noFlask.offence.averageHit * 1.1);
     });
   });
 });

@@ -1008,6 +1008,7 @@ const WEAPON_MOD_FLAGS =
   ModFlag.Weapon1H |
   ModFlag.Weapon2H |
   ModFlag.WeaponRanged |
+  ModFlag.WeaponMelee |
   ModFlag.Bow |
   ModFlag.Wand |
   ModFlag.Sword |
@@ -1091,6 +1092,7 @@ const INHERENT_DOT_OR_AILMENT_STATS = new Set([
   'CritAilmentDotMultiplier',
   'AilmentEffect',
   'AilmentMagnitude',
+  'DamagingAilmentMagnitude',
   'PoisonMagnitude',
   'BleedingMagnitude',
   'BleedMagnitude',
@@ -1140,6 +1142,7 @@ function expandPlayerModFlags(mod: Mod): Mod[] {
   } else if (
     !hasDeliveryNonWeapon &&
     (mod.flags & ModFlag.Attack) !== 0 &&
+    (mod.flags & ModFlag.WeaponMelee) === 0 &&
     ((mod.flags & WEAPON_MOD_FLAGS) !== 0 ||
       (mod.name === 'ElementalDamage' && mod.flags === ModFlag.Attack))
   ) {
@@ -2326,8 +2329,8 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
               : critFrac;
           const evalPoisonMagMult = (isCrit: boolean): number =>
             withTemporaryCondition(skillDb, 'CriticalStrike', isCrit, () => {
-              const magInc = skillDb.sum('INC', ['AilmentMagnitude', 'PoisonMagnitude'], ailmentDamageFlags, poisonKw);
-              const magMore = skillDb.more(['AilmentMagnitude', 'PoisonMagnitude'], ailmentDamageFlags, poisonKw);
+              const magInc = skillDb.sum('INC', ['AilmentMagnitude', 'DamagingAilmentMagnitude', 'PoisonMagnitude'], ailmentDamageFlags, poisonKw);
+              const magMore = skillDb.more(['AilmentMagnitude', 'DamagingAilmentMagnitude', 'PoisonMagnitude'], ailmentDamageFlags, poisonKw);
               return Math.max(0, 1 + magInc / 100) * magMore;
             });
           const nonCritMagMult = evalPoisonMagMult(false);
@@ -2645,12 +2648,12 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             withTemporaryCondition(skillDb, 'CriticalStrike', isCrit, () => {
               const magInc = skillDb.sum(
                 'INC',
-                ['AilmentMagnitude', 'BleedingMagnitude', 'BleedMagnitude'],
+                ['AilmentMagnitude', 'DamagingAilmentMagnitude', 'BleedingMagnitude', 'BleedMagnitude'],
                 ailmentDamageFlags,
                 bleedKw,
               );
               const magMore = skillDb.more(
-                ['AilmentMagnitude', 'BleedingMagnitude', 'BleedMagnitude'],
+                ['AilmentMagnitude', 'DamagingAilmentMagnitude', 'BleedingMagnitude', 'BleedMagnitude'],
                 ailmentDamageFlags,
                 bleedKw,
               );
@@ -2953,8 +2956,8 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
           const nonCritPre = baseCritEff > 0 ? poe2IgnitePreTotal / baseCritEff : poe2IgnitePreTotal;
           const evalIgniteMagMult = (isCrit: boolean): number =>
             withTemporaryCondition(skillDb, 'CriticalStrike', isCrit, () => {
-              const magInc = skillDb.sum('INC', ['AilmentMagnitude', 'IgniteMagnitude'], ailmentDamageFlags, igniteKw);
-              const magMore = skillDb.more(['AilmentMagnitude', 'IgniteMagnitude'], ailmentDamageFlags, igniteKw);
+              const magInc = skillDb.sum('INC', ['AilmentMagnitude', 'DamagingAilmentMagnitude', 'IgniteMagnitude'], ailmentDamageFlags, igniteKw);
+              const magMore = skillDb.more(['AilmentMagnitude', 'DamagingAilmentMagnitude', 'IgniteMagnitude'], ailmentDamageFlags, igniteKw);
               return Math.max(0, 1 + magInc / 100) * magMore;
             });
           const nonCritMagMult = evalIgniteMagMult(false);

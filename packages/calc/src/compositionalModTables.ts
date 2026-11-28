@@ -1536,12 +1536,12 @@ export const STAGE2_PREFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
   { regex: /^Staff Attacks (?:deal |have |gain )/i, flags: ModFlag.Staff | ModFlag.Attack },
   { regex: /^Quarterstaff Attacks (?:deal |have |gain )/i, flags: ModFlag.Quarterstaff | ModFlag.Attack },
   { regex: /^Crossbow Attacks (?:deal |have |gain )/i, flags: ModFlag.Crossbow | ModFlag.Attack },
-  { regex: /^Spear Attacks (?:deal |have |gain )/i, flags: ModFlag.Sword | ModFlag.Melee | ModFlag.Attack },
-  { regex: /^(?:Axe or Sword|Claw or Dagger) Attacks (?:deal |have |gain )/i, flags: ModFlag.Attack | ModFlag.Melee },
+  { regex: /^Spear Attacks (?:deal |have |gain )/i, flags: ModFlag.Sword | ModFlag.WeaponMelee | ModFlag.Attack },
+  { regex: /^(?:Axe or Sword|Claw or Dagger) Attacks (?:deal |have |gain )/i, flags: ModFlag.Attack | ModFlag.WeaponMelee },
   { regex: /^Mace,\s*Sceptre or Staff Attacks (?:deal |have |gain )/i, flags: ModFlag.Attack },
   {
     regex: /^Attacks with Two[\s-]Handed Melee Weapons (?:deal |have |gain )/i,
-    flags: ModFlag.Attack | ModFlag.Weapon2H | ModFlag.Melee,
+    flags: ModFlag.Attack | ModFlag.Weapon2H | ModFlag.WeaponMelee,
   },
   {
     regex: /^Attacks with Two[\s-]Handed Weapons (?:deal |have |gain )/i,
@@ -1549,13 +1549,13 @@ export const STAGE2_PREFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
   },
   {
     regex: /^Attacks with One[\s-]Handed Melee Weapons (?:deal |have |gain )/i,
-    flags: ModFlag.Attack | ModFlag.Weapon1H | ModFlag.Melee,
+    flags: ModFlag.Attack | ModFlag.Weapon1H | ModFlag.WeaponMelee,
   },
   {
     regex: /^Attacks with One[\s-]Handed Weapons (?:deal |have |gain )/i,
     flags: ModFlag.Attack | ModFlag.Weapon1H,
   },
-  { regex: /^Attacks with Melee Weapons (?:deal |have |gain )/i, flags: ModFlag.Attack | ModFlag.Melee },
+  { regex: /^Attacks with Melee Weapons (?:deal |have |gain )/i, flags: ModFlag.Attack | ModFlag.WeaponMelee },
   { regex: /^Attacks with Ranged Weapons (?:deal |have |gain )/i, flags: ModFlag.Attack | ModFlag.WeaponRanged },
   { regex: /^Attacks with this Weapon (?:deal |have |gain )?/i, flags: ModFlag.Attack },
 
@@ -1621,11 +1621,11 @@ export const STAGE2_PREFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
 
 export const STAGE2_SUFFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
   // Weapons (longest / most specific first)
-  { regex: /\s+with Two[\s-]Handed Melee Weapons$/i, flags: ModFlag.Weapon2H | ModFlag.Melee },
+  { regex: /\s+with Two[\s-]Handed Melee Weapons$/i, flags: ModFlag.Weapon2H | ModFlag.WeaponMelee },
   { regex: /\s+with Two[\s-]Handed Weapons$/i, flags: ModFlag.Weapon2H },
-  { regex: /\s+with One[\s-]Handed Melee Weapons$/i, flags: ModFlag.Weapon1H | ModFlag.Melee },
+  { regex: /\s+with One[\s-]Handed Melee Weapons$/i, flags: ModFlag.Weapon1H | ModFlag.WeaponMelee },
   { regex: /\s+with One[\s-]Handed (?:Weapons|Attacks)$/i, flags: ModFlag.Weapon1H },
-  { regex: /\s+with Melee Weapons$/i, flags: ModFlag.Melee },
+  { regex: /\s+with Melee Weapons$/i, flags: ModFlag.WeaponMelee },
   { regex: /\s+with Ranged Weapons$/i, flags: ModFlag.WeaponRanged },
   { regex: /\s+(?:with|to) Bow Attacks$/i, flags: ModFlag.Bow | ModFlag.Attack },
   { regex: /\s+with Bow Skills$/i, flags: ModFlag.Bow },
@@ -1640,7 +1640,7 @@ export const STAGE2_SUFFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
   { regex: /\s+with Swords$/i, flags: ModFlag.Sword },
   { regex: /\s+(?:with|to) Axe Attacks$/i, flags: ModFlag.Axe | ModFlag.Attack },
   { regex: /\s+with Axes$/i, flags: ModFlag.Axe },
-  { regex: /\s+with (?:Axes or Swords|Claws or Daggers)$/i, flags: ModFlag.Attack | ModFlag.Melee },
+  { regex: /\s+with (?:Axes or Swords|Claws or Daggers)$/i, flags: ModFlag.Attack | ModFlag.WeaponMelee },
   { regex: /\s+with Maces,\s*Sceptres or Staves$/i, flags: ModFlag.Attack },
   { regex: /\s+(?:with|to) Mace(?: or Sceptre| and Sceptre)? Attacks$/i, flags: ModFlag.Mace | ModFlag.Attack },
   { regex: /\s+with Maces(?: (?:or|and) Sceptres)?$/i, flags: ModFlag.Mace },
@@ -1651,10 +1651,10 @@ export const STAGE2_SUFFIX_SCOPE_RULES: readonly Stage2ScopeRule[] = [
   { regex: /\s+with Staves$/i, flags: ModFlag.Staff },
   { regex: /\s+(?:with|to|for) Crossbow Attacks$/i, flags: ModFlag.Crossbow | ModFlag.Attack },
   { regex: /\s+with Crossbows$/i, flags: ModFlag.Crossbow },
-  { regex: /\s+(?:with|to) Spear Attacks$/i, flags: ModFlag.Sword | ModFlag.Melee | ModFlag.Attack },
-  { regex: /\s+with Spears$/i, flags: ModFlag.Sword | ModFlag.Melee },
+  { regex: /\s+(?:with|to) Spear Attacks$/i, flags: ModFlag.Sword | ModFlag.WeaponMelee | ModFlag.Attack },
+  { regex: /\s+with Spears$/i, flags: ModFlag.Sword | ModFlag.WeaponMelee },
   { regex: /\s+with (?:this )?Weapons?$/i, flags: ModFlag.Attack },
-  { regex: /\s+from Melee Weapon(?:s| Attacks)?$/i, flags: ModFlag.Attack | ModFlag.Melee },
+  { regex: /\s+from Melee Weapon(?:s| Attacks)?$/i, flags: ModFlag.Attack | ModFlag.WeaponMelee },
 
   // Delivery / Skill types (compound BEFORE single)
   { regex: /\s+with Hits and Ailments$/i, flags: ModFlag.Hit | ModFlag.Ailment },
@@ -2022,9 +2022,9 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
 
   // Ailment Magnitude / Speed / Chance / Duration
   'magnitude of ailments': { names: ['AilmentMagnitude'] },
-  'magnitude of damaging ailments': { names: ['AilmentMagnitude'] },
+  'magnitude of damaging ailments': { names: ['DamagingAilmentMagnitude'] },
   'magnitude of ailments you inflict': { names: ['AilmentMagnitude'] },
-  'magnitude of damaging ailments you inflict': { names: ['AilmentMagnitude'] },
+  'magnitude of damaging ailments you inflict': { names: ['DamagingAilmentMagnitude'] },
   'magnitude of non-damaging ailments': { names: ['NonDamagingAilmentMagnitude'] },
   'magnitude of non-damaging ailments you inflict': { names: ['NonDamagingAilmentMagnitude'] },
   'magnitude of ignite': { names: ['IgniteMagnitude'] },

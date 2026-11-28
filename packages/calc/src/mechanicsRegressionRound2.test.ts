@@ -1304,7 +1304,7 @@ describe('Mechanism-Layer Regression Suite — Round 2 (Upstream PoB spec/System
       expect(db.sum('BASE', 'CritMultiplier', ModFlag.Attack | ModFlag.Melee)).toBe(23);
       expect(db.sum('BASE', 'CritMultiplier', ModFlag.Spell)).toBe(0);
       expect(db.sum('INC', 'CritChance', ModFlag.Attack | ModFlag.Melee)).toBe(100);
-      expect(db.sum('INC', 'DotDamage', ModFlag.Attack | ModFlag.Melee, KeywordFlag.Bleed)).toBe(90);
+      expect(db.sum('INC', 'DotDamage', ModFlag.Attack | ModFlag.WeaponMelee, KeywordFlag.Bleed)).toBe(90);
       expect(db.sum('INC', 'DotDamage', ModFlag.Attack | ModFlag.Bow, KeywordFlag.Bleed)).toBe(0);
     });
 

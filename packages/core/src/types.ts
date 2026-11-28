@@ -84,6 +84,7 @@ export const ModFlag = {
   Crossbow: 1 << 20,
   Quarterstaff: 1 << 21,
   Talisman: 1 << 22,
+  WeaponMelee: 1 << 23,
 } as const;
 
 export const KeywordFlag = {

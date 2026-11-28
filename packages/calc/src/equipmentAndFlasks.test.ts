@@ -339,7 +339,7 @@ describe('equipmentAndFlasks — PoE 2 Mageblood Legacies', () => {
     const lines = evaluatePoe2MagebloodLegacies(stormweaverMageblood);
     expect(lines).toContain('+2920 to Evasion Rating'); // floor(2000 * 1.46)
     expect(lines).toContain('43% increased Movement Speed'); // floor(30 * 1.46)
-    expect(lines).toContain('109% increased Global Critical Strike Chance'); // floor(75 * 1.46)
+    expect(lines).toContain('109% increased Global Critical Hit Chance'); // floor(75 * 1.46)
 
     // Matches Invoker audit: 1 duplicate + 48% per duplicate => 1.48x
     const invokerMageblood = makeItem({
@@ -358,7 +358,7 @@ describe('equipmentAndFlasks — PoE 2 Mageblood Legacies', () => {
     const invLines = evaluatePoe2MagebloodLegacies(invokerMageblood);
     expect(invLines).toContain('88% increased Damage'); // floor(60 * 1.48)
     expect(invLines).toContain('44% increased Attack and Cast Speed'); // floor(30 * 1.48)
-    expect(invLines).toContain('111% increased Global Critical Strike Chance'); // floor(75 * 1.48)
+    expect(invLines).toContain('111% increased Global Critical Hit Chance'); // floor(75 * 1.48)
   });
 
   it('handles zero duplicates (1.0x) and elemental resistance legacies', () => {
@@ -819,7 +819,7 @@ describe('equipmentAndFlasks — Special Meta Unique Gear Mechanics', () => {
     });
     expect(evaluatePoe2MagebloodLegacies(mbInvoker)).toEqual([
       '88% increased Damage',
-      '111% increased Global Critical Strike Chance',
+      '111% increased Global Critical Hit Chance',
       '44% increased Attack and Cast Speed',
     ]);
 

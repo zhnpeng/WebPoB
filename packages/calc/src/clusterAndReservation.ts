@@ -3338,6 +3338,7 @@ export function evaluateAurasAndWatchersEye(
                     lowerGemName === 'voltaic mark' ||
                     lowerGemName === 'freezing mark' ||
                     lowerGemName === 'pain offering' ||
+                    lowerGemName === 'soul offering' ||
                     (lowerGemName === 'demon form' && Boolean(playerDb.getEvalContext().conditions.DemonForm))),
               ) ||
               def.qualityCompiledMods?.some(

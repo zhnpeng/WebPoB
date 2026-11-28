@@ -1181,8 +1181,8 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
       }
     }
     const scaled = scaleJewelModLines(jewel, allJewelItems, build.game, socketEffectPct);
-    const parsedJewelImps = parseModLines(scaled.implicits, `${src} [Implicit]`);
-    const parsedJewelExps = !evaluatedClusterSocketIds.has(nodeId) ? parseModLines(scaled.explicits, src) : [];
+    const parsedJewelImps = parseModLines(scaled.implicits, `${src} [Implicit]`, { game: build.game });
+    const parsedJewelExps = !evaluatedClusterSocketIds.has(nodeId) ? parseModLines(scaled.explicits, src, { game: build.game }) : [];
     db.addMods(parsedJewelImps);
     if (parsedJewelExps.length > 0) {
       db.addMods(parsedJewelExps);
@@ -1419,7 +1419,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         n.name.en.trim().toLowerCase() === 'wisdom of the maji' ||
         (n.stats ?? []).some((s) => /gain the benefits of bonded modifiers/i.test(s)),
     );
-  const itemModOpts = allowBonded ? { allowBonded: true } : undefined;
+  const itemModOpts = { allowBonded, game: build.game };
   const hasNecromanticAegis =
     build.game === 'poe1' &&
     allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'necromantic aegis');
@@ -1548,14 +1548,10 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       implicits: expandPerPlayerLevelMods(runeExpandedItem.implicits, build.level),
       explicits: expandPerPlayerLevelMods(runeExpandedItem.explicits, build.level),
     };
-    // Fox Idol ("Idols socketed in this item gain the benefits of their Bonded modifiers") unlocks Bonded mods on this item
-    const itemHasBondedUnlock =
-      build.game === 'poe2' &&
-      !allowBonded &&
-      [...levelExpandedItem.implicits, ...levelExpandedItem.explicits].some((l) =>
-        /Idols socketed in this item gain the benefits of their Bonded modifiers|镶嵌在该物品上的雕像获得其自身的绑定词缀/i.test(l),
-      );
-    const thisItemModOpts = allowBonded || itemHasBondedUnlock ? { allowBonded: true } : itemModOpts;
+    // Upstream PoB 2 Item.lua:2232-2240: `Idols socketed in this item gain the benefits of their Bonded modifiers`
+    // is handled per-Idol inside `resolveItemEffectiveStats` (`unlockSocketedIdolBondedLines`); do NOT set
+    // `allowBonded: true` for the whole item, otherwise non-Idol Bonded runes also leak onto non-Shaman builds.
+    const thisItemModOpts = itemModOpts;
     const resolved = resolveItemEffectiveStats(levelExpandedItem, build.game, thisItemModOpts);
     const filledSockets = countFilledSockets(item);
     totalSocketFilledCount += filledSockets;
@@ -2224,7 +2220,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     disableUtilityFlasks:
       db.flag('DisableUtilityFlasks') || db.flag('UtilityFlasksDoNotApplyToPlayer'),
   });
-  if (flaskEval.activeSlots.length > 0) {
+  if (flaskEval.activeSlots.length > 0 || cfg.rawInputs?.conditionUsingFlask === true) {
     db.setCondition('UsingFlask', true);
   }
   if (flaskEval.modLines.length > 0) {
@@ -2261,7 +2257,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => Boolean(l) && !l.startsWith('#') && !l.startsWith('//') && !l.startsWith('--'));
-  const parsedCustomAffixMods = parseModLines(customModLines, 'Custom Modifiers').map((m) => {
+  const parsedCustomAffixMods = parseModLines(customModLines, 'Custom Modifiers', { game: build.game }).map((m) => {
     const mGainCase = m.name.match(/^((?:Physical|Fire|Cold|Lightning|Elemental|NonChaos)?DamageGainAs)(physical|fire|cold|lightning|chaos)$/);
     if (mGainCase) {
       const dstCap = mGainCase[2]!.charAt(0).toUpperCase() + mGainCase[2]!.slice(1);
@@ -2372,6 +2368,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   if (cfg.enemyIsBoss !== 'None') {
     auraEnemyDb.setCondition('RareOrUnique', true);
     db.setCondition('EnemyRareOrUnique', true);
+    db.setCondition('EnemyUnique', true);
     db.setMultiplier('EnemyPower', 20);
     if (cfg.enemyIsBoss === 'Pinnacle') {
       auraEnemyDb.setCondition('PinnacleBoss', true);
@@ -2636,6 +2633,10 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
           }
           if (multVar === 'PoisonOnEnemy') {
             db.setMultiplier('PoisonStacks', rawVal);
+          } else if (multVar === 'IncisionStackCount' || multVar === 'IncisionStack') {
+            const clampedIncision = Math.min(10, Math.max(0, rawVal));
+            db.setMultiplier('IncisionStack', clampedIncision);
+            auraEnemyDb.setMultiplier('IncisionStack', clampedIncision);
           } else if (multVar === 'NearbyEnemies' && rawVal === 1) {
             db.setCondition('OnlyOneNearbyEnemy', true);
             db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', true);
@@ -2692,6 +2693,8 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         if (rawKey === 'prideEffect' && rawVal.toUpperCase() === 'MAX') {
           db.setCondition('PrideMaxEffect', true);
           auraEnemyDb.setCondition('PrideMaxEffect', true);
+        } else if (rawKey === 'warcryMode' && rawVal.toUpperCase() === 'MAX') {
+          db.setCondition('WarcryMaxHit', true);
         } else if (rawKey === 'bloodSandStance') {
           if (rawVal.toUpperCase() === 'SAND') {
             db.setCondition('SandStance', true);
@@ -3673,6 +3676,32 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       });
     }
   }
+  // Upstream PoB 2 CalcPerform.lua:718-721: Incision stacks grant +10% * (1 + IncisionEffect/100) SelfBleedChance per stack (up to 10)
+  if (build.game === 'poe2') {
+    const rawIncisionStacks = Number(
+      auraEnemyDb.getEvalContext().multipliers.IncisionStack ??
+        db.getEvalContext().multipliers.IncisionStack ??
+        cfg.rawInputs?.multiplierIncisionStackCount ??
+        0,
+    );
+    const incisionStacks = Number.isFinite(rawIncisionStacks)
+      ? Math.min(10, Math.max(0, Math.floor(rawIncisionStacks)))
+      : 0;
+    if (incisionStacks > 0) {
+      const incisionPerStack = 10 * Math.max(0, 1 + db.sum('INC', 'IncisionEffect') / 100);
+      const incisionBleedChance = incisionPerStack * incisionStacks;
+      if (incisionBleedChance > 0) {
+        auraEnemyDb.addMod({
+          name: 'SelfBleedChance',
+          type: 'BASE',
+          value: incisionBleedChance,
+          flags: 0,
+          keywordFlags: 0,
+          source: `Incision (${incisionStacks})`,
+        });
+      }
+    }
+  }
   if (build.game === 'poe2') {
     // Upstream PoB 2 `ConfigOptions.lua:1885-1892` & `CalcPerform.lua:472-485`:
     // Gate `conditionEnemy<El>Exposure` on `CanApply<El>Exposure` (requires Exposure source on player/skills/items).
@@ -3851,7 +3880,11 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         );
       }),
   );
-  if (hasCompanionActive || cfg.rawInputs?.conditionCompanionInPresence === true) {
+  // Upstream PoB 2 ConfigOptions.lua:1032-1034 (`companionInPresence`, `defaultState = true` when
+  // `SkillType.CreatesCompanion` is active, gated on `HaveCompanion`) unless explicitly unchecked.
+  const explicitCompanionFlag =
+    cfg.rawInputs?.companionInPresence ?? cfg.rawInputs?.conditionCompanionInPresence;
+  if ((hasCompanionActive && explicitCompanionFlag !== false) || explicitCompanionFlag === true) {
     db.setCondition('CompanionInPresence', true);
   }
   const isBloodMageAsc =
@@ -6062,28 +6095,28 @@ function weaponTypeToModFlags(weaponType: string | undefined, twoHanded?: boolea
   let wf = twoHanded ? ModFlag.Weapon2H : ModFlag.Weapon1H;
   switch (weaponType) {
     case 'Sword':
-      wf |= ModFlag.Sword | ModFlag.Melee;
+      wf |= ModFlag.Sword | ModFlag.WeaponMelee;
       break;
     case 'Axe':
-      wf |= ModFlag.Axe | ModFlag.Melee;
+      wf |= ModFlag.Axe | ModFlag.WeaponMelee;
       break;
     case 'Mace':
-      wf |= ModFlag.Mace | ModFlag.Melee;
+      wf |= ModFlag.Mace | ModFlag.WeaponMelee;
       break;
     case 'Staff':
-      wf |= ModFlag.Staff | ModFlag.Melee;
+      wf |= ModFlag.Staff | ModFlag.WeaponMelee;
       break;
     case 'Quarterstaff':
-      wf |= ModFlag.Quarterstaff | ModFlag.Melee;
+      wf |= ModFlag.Quarterstaff | ModFlag.WeaponMelee;
       break;
     case 'Talisman':
-      wf |= ModFlag.Talisman | ModFlag.Melee;
+      wf |= ModFlag.Talisman | ModFlag.WeaponMelee;
       break;
     case 'Dagger':
-      wf |= ModFlag.Dagger | ModFlag.Melee;
+      wf |= ModFlag.Dagger | ModFlag.WeaponMelee;
       break;
     case 'Claw':
-      wf |= ModFlag.Claw | ModFlag.Melee;
+      wf |= ModFlag.Claw | ModFlag.WeaponMelee;
       break;
     case 'Bow':
       wf |= ModFlag.Bow | ModFlag.WeaponRanged;
@@ -7163,11 +7196,12 @@ function computeGroupOffence(
                     (x) => x.name === 'Multiplier:ArakaaliMaxHitDamage' && typeof x.value === 'number',
                   );
                   const maxMorePct = typeof maxHitMod?.value === 'number' && maxHitMod.value > 0 ? maxHitMod.value : 40;
-                  const stackCap = Math.max(1, Math.floor(maxMorePct / cm.value));
                   return {
                     ...cm,
                     tags: cm.tags.map((t) =>
-                      t.type === 'Multiplier' && t.var === 'PoisonStacks' ? { ...t, limit: stackCap } : t,
+                      t.type === 'Multiplier' && t.var === 'PoisonStacks'
+                        ? { ...t, limit: maxMorePct, limitTotal: true }
+                        : t,
                     ),
                   };
                 }
@@ -7334,8 +7368,8 @@ function computeGroupOffence(
         ? explicitCorrupted
         : Boolean(
             (chosen as { fromVaalGem?: boolean }).fromVaalGem ||
-              chosen.inst.level >= 21 ||
-              chosen.inst.quality >= 21 ||
+              (build.game === 'poe1' &&
+                (chosen.inst.level >= 21 || chosen.inst.quality >= 21)) ||
               defForBonus.tags.some((t) => t.toLowerCase() === 'vaal') ||
               (build.game === 'poe1' &&
                 socketedRules.some((r) => r.filterKey.split('+').includes('corrupted'))),
@@ -7409,9 +7443,25 @@ function computeGroupOffence(
           break;
         }
       }
-      const dedupedActiveCmods = alreadyInEnemyDb
+      const dedupedActiveCmods = (alreadyInEnemyDb
         ? activeCmods.filter((cm) => cm.target !== 'enemy')
-        : activeCmods;
+        : activeCmods
+      ).map((cm) => {
+        // Upstream PoB 2 act_int.lua:7090: Falling Thunder quality adds +1% per quality to
+        // `lightning_strike_damage_+%_final_per_power_charge` (additive with base 50% per RemovablePowerCharge).
+        if (
+          build.game === 'poe2' &&
+          chosen.def.id === 'poe2_fallingthunder' &&
+          activeQuality > 0 &&
+          cm.name === 'Damage' &&
+          cm.type === 'MORE' &&
+          typeof cm.value === 'number' &&
+          cm.tags?.some((t) => t.type === 'Multiplier' && t.var === 'RemovablePowerCharge')
+        ) {
+          return { ...cm, value: cm.value + Math.max(0, activeQuality) };
+        }
+        return cm;
+      });
       injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, dedupedActiveCmods, skillSrc, {
         game: build.game,
       });
@@ -7515,6 +7565,18 @@ function computeGroupOffence(
   };
   const activeSkillData: Record<string, number | boolean | string> | undefined =
     Object.keys(mergedActiveSkillData).length > 0 ? mergedActiveSkillData : undefined;
+  // Upstream PoB 2 SkillStatMap.lua:1321-1324 (`display_fake_attack_hit_poison`):
+  // Poison Burst (Poisonburst Arrow part 2) & Poison Cloud (Gas Arrow / Gas Grenade) always poison on hit (100% BASE).
+  if (build.game === 'poe2' && Boolean(activeSkillData?.poisonDurationIsSkillDuration)) {
+    skillDb.addMod({
+      name: 'PoisonChance',
+      type: 'BASE',
+      value: 100,
+      flags: ModFlag.Attack,
+      keywordFlags: 0,
+      source: `Skill: ${activeDef.name.en}`,
+    });
+  }
   // Hybrid Attack+Minion skills (e.g. Dominating Blow / of Inspiring) default to Player Melee Attack in PoB1 (`CalcOffence.lua`)
   const resolvedMinionBase =
     activeDef.minionBase ??
@@ -7846,7 +7908,7 @@ function computeGroupOffence(
         else if (sn === "uhtred's augury" && otherNonUhtredSups <= 2) extraSupportLv += 1;
       }
       const bLv = Math.min(40, Math.max(1, berserkGem.level + extraSupportLv));
-      const bQual = Math.max(0, berserkGem.quality ?? 0);
+      const bQual = Math.max(0, (berserkGem.quality ?? 0) + Math.floor(skillDb.sum('BASE', 'GemQuality:all') + 1e-9));
       const bDef = getGemById('poe2', berserkGem.gemId)!;
       const bCmods = resolveGemLevelEntry(bDef, bLv)?.compiledMods ?? bDef.compiledMods ?? [];
       const rawBerserkRageEff =
@@ -7881,9 +7943,10 @@ function computeGroupOffence(
     // PoE 2 Skill-local Shock Magnitude delta (PoB 2 CalcPerform.lua:3345-3364: max(20 * skillShockEffMult, ShockVal))
     // Note: `EnemyShockMagnitude` from compiled skill cmods (e.g. Fulminating Concoction `50% more`) routes into `groupEnemyDb`
     // because its name starts with `Enemy`, so query both `skillDb` and `groupEnemyDb` without double-counting globalDb.
+    // Generic `AilmentMagnitude` applies to Shock (unlike `DamagingAilmentMagnitude`, which is Damaging Ailments only).
     if (build.config.enemyShocked) {
       const shockStatNames = ['ShockEffect', 'EnemyShockEffect', 'EnemyShockMagnitude', 'AilmentMagnitude', 'ShockMagnitude'];
-      const enemyShockStatNames = ['EnemyShockMagnitude', 'SelfShockMagnitude', 'ShockMagnitude', 'ShockEffect', 'AilmentMagnitude'];
+      const enemyShockStatNames = ['EnemyShockMagnitude', 'SelfShockMagnitude', 'ShockMagnitude', 'ShockEffect'];
       const skillShockEffMult =
         Math.max(
           0,
@@ -7895,9 +7958,10 @@ function computeGroupOffence(
         skillDb.more(shockStatNames, flags, kwFlags) *
         groupEnemyDb.more(enemyShockStatNames, flags, kwFlags);
       const shockStacksLocal = Math.max(1, Number(build.config.rawInputs?.ShockStacks ?? 1));
+      const baseShockVal = Math.max(build.config.shockValue, Math.floor(20 * skillShockEffMult + 1e-9));
       const skillShockPct = Math.max(
         0,
-        Math.min(100, Math.floor(20 * skillShockEffMult + 1e-9) * shockStacksLocal),
+        Math.min(100, baseShockVal * shockStacksLocal),
       );
       const prevShockPct = groupEnemyDb.getEvalContext().multipliers.ShockEffect ?? 0;
       if (skillShockPct > prevShockPct) {
@@ -8174,7 +8238,15 @@ function computeGroupOffence(
     skillDb.setCondition('UsePowerCharges', true);
     skillDb.setMultiplier('PowerCharge', activePowerCharges);
     skillDb.setStat('PowerCharges', activePowerCharges);
-    skillDb.setMultiplier('RemovablePowerCharge', activePowerCharges);
+    // Upstream PoB 2 CalcPerform.lua:939-941: RemovablePowerCharges += ExtraConsumablePowerCharges (e.g. One with the Storm)
+    const extraConsumablePower =
+      build.game === 'poe2'
+        ? Math.max(
+            0,
+            skillDb.sum('BASE', 'Multiplier:ExtraConsumablePowerCharges', flags, kwFlags),
+          )
+        : 0;
+    skillDb.setMultiplier('RemovablePowerCharge', activePowerCharges + extraConsumablePower);
     if (build.game === 'poe2') {
       const hasChargeRegulation = build.skills.some(
         (g) =>
@@ -9280,8 +9352,8 @@ function computeGroupOffence(
       activeLevelEntry || partAtkMultPct !== undefined
         ? baseAtkPct / 100
         : (baseAtkPct / 100) * Math.pow(1.03, activeLevel - 20);
-    // PoB 2 CalcOffence.lua:4131-4136: attacks scale added flat damage by level-scaled `baseMultiplier` (`atkMult`)
-    if (build.game === 'poe2' && !isUnarmedConcoction) {
+    // PoB 2 CalcOffence.lua:4131-4136: all PoE 2 attacks (including Concoctions) scale added flat damage by level-scaled `baseMultiplier` (`atkMult`)
+    if (build.game === 'poe2') {
       effectiveness = atkMult;
     }
     if (isShieldOffHandAttack) {
@@ -9898,16 +9970,39 @@ function computeGroupOffence(
       const effIcCd = hasWarcryNoCooldown ? 0 : baseCd / Math.max(0.1, 1 + cdrInc / 100);
       const warcrySpdInc = skillDb.sum('INC', 'WarcrySpeed');
       const effIcCast = 0.8 / Math.max(0.1, 1 + warcrySpdInc / 100);
-      const empowers = Math.max(
-        1,
-        1 +
-          infernalCryGem.extraEmpowers +
-          skillDb.sum('BASE', ['NumInfernalEmpowers', 'WarcryExtraEmpowers']),
+      // PoB2 CalcPerform.lua:2201-2211 & CalcOffence.lua:3487,3505:
+      // baseEmpowers = floor(min(warcryPower, 50) / 10); Boss/Pinnacle grants 20 WarcryPower (2 empowers), Normal=0.
+      // When baseEmpowers > 0, add ExtraEmpoweredAttacks (`Echoing Cry` / tree). WarcryMaxHit (`warcryMode=MAX`) forces 100%.
+      const isWarcryMaxHit = Boolean(
+        skillDb.flag('Condition:WarcryMaxHit') ||
+          skillDb.getEvalContext().conditions.WarcryMaxHit ||
+          String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
       );
+      const warcryPowerOverride = skillDb.override('WarcryPower');
+      const baseBossPower = build.config.enemyIsBoss !== 'None' ? 20 : 0;
+      const rawWarcryPower =
+        warcryPowerOverride !== null
+          ? warcryPowerOverride
+          : Math.max(
+              (baseBossPower + skillDb.sum('BASE', 'WarcryPower')) *
+                Math.max(0, 1 + skillDb.sum('INC', 'WarcryPower') / 100),
+              skillDb.sum('BASE', 'MinimumWarcryPower'),
+            );
+      const basePowerEmpowers = Math.floor(Math.min(50, Math.max(0, rawWarcryPower)) / 10);
+      const directInfernalEmpowers = skillDb.sum('BASE', 'NumInfernalEmpowers');
+      const totalEmpowers =
+        basePowerEmpowers + directInfernalEmpowers > 0
+          ? (basePowerEmpowers +
+              directInfernalEmpowers +
+              infernalCryGem.extraEmpowers +
+              skillDb.sum('BASE', 'ExtraEmpoweredAttacks')) *
+            skillDb.more('ExtraEmpoweredAttacks')
+          : 0;
       const storedUses = Math.max(1, 1 + skillDb.sum('BASE', 'AdditionalCooldownUses'));
-      infernalUptime =
-        estAtkSpd > 0
-          ? Math.min(1, Math.min((empowers / estAtkSpd) / Math.max(0.1, effIcCd + effIcCast), 1) * storedUses)
+      infernalUptime = isWarcryMaxHit
+        ? 1
+        : estAtkSpd > 0 && totalEmpowers > 0
+          ? Math.min(1, Math.min((totalEmpowers / estAtkSpd) / Math.max(0.1, effIcCd + effIcCast), 1) * storedUses)
           : 0;
       const scaledFireGain = infernalExtraFire * infernalUptime;
       if (scaledFireGain > 0) {
@@ -10095,10 +10190,47 @@ function computeGroupOffence(
     }
   };
 
-  applyConversionStage('Physical', ['Lightning', 'Cold', 'Fire', 'Chaos'], 'PhysicalDamageConvertTo', 'PhysicalDamageGainAs');
-  applyConversionStage('Lightning', ['Cold', 'Fire', 'Chaos'], 'LightningDamageConvertTo', 'LightningDamageGainAs');
-  applyConversionStage('Cold', ['Fire', 'Chaos'], 'ColdDamageConvertTo', 'ColdDamageGainAs');
-  applyConversionStage('Fire', ['Chaos'], 'FireDamageConvertTo', 'FireDamageGainAs');
+  if (build.game === 'poe2') {
+    // Upstream PoB 2 CalcOffence.lua:141-175 (`calcConvertedDamage` -> `calcGainedDamage`):
+    // All damage conversions resolve first; type-specific `Gain as Extra` then scales post-conversion amounts only.
+    applyConversionStage('Physical', ['Lightning', 'Cold', 'Fire', 'Chaos'], 'PhysicalDamageConvertTo');
+    applyConversionStage('Lightning', ['Cold', 'Fire', 'Chaos'], 'LightningDamageConvertTo');
+    applyConversionStage('Cold', ['Fire', 'Chaos'], 'ColdDamageConvertTo');
+    applyConversionStage('Fire', ['Chaos'], 'FireDamageConvertTo');
+    const poe2GainStages: ReadonlyArray<readonly [DamageType, readonly DamageType[], string]> = [
+      ['Physical', ['Lightning', 'Cold', 'Fire', 'Chaos'], 'PhysicalDamageGainAs'],
+      ['Lightning', ['Cold', 'Fire', 'Chaos'], 'LightningDamageGainAs'],
+      ['Cold', ['Fire', 'Chaos'], 'ColdDamageGainAs'],
+      ['Fire', ['Chaos'], 'FireDamageGainAs'],
+    ];
+    for (const [source, targets, gainModPrefix] of poe2GainStages) {
+      const srcEntries = [...packets[source].entries()];
+      if (srcEntries.length === 0) continue;
+      const rawGainPcts = targets.map((t) =>
+        Math.max(
+          0,
+          skillDb.sum('BASE', `${gainModPrefix}${t}`, flags, kwFlags) +
+            skillDb.sum('BASE', `Skill${gainModPrefix}${t}`, flags, kwFlags),
+        ),
+      );
+      const gainSum = rawGainPcts.reduce((a, b) => a + b, 0);
+      if (gainSum <= 0) continue;
+      const gainPcts = embitterOnlyCold ? targets.map((t) => (t === 'Cold' ? gainSum : 0)) : rawGainPcts;
+      for (const [, [mn, mx]] of srcEntries) {
+        targets.forEach((target, i) => {
+          const gFrac = gainPcts[i]! / 100;
+          if (gFrac > 0) {
+            addGainPacket(target, DMG_BIT[target], mn * gFrac, mx * gFrac);
+          }
+        });
+      }
+    }
+  } else {
+    applyConversionStage('Physical', ['Lightning', 'Cold', 'Fire', 'Chaos'], 'PhysicalDamageConvertTo', 'PhysicalDamageGainAs');
+    applyConversionStage('Lightning', ['Cold', 'Fire', 'Chaos'], 'LightningDamageConvertTo', 'LightningDamageGainAs');
+    applyConversionStage('Cold', ['Fire', 'Chaos'], 'ColdDamageConvertTo', 'ColdDamageGainAs');
+    applyConversionStage('Fire', ['Chaos'], 'FireDamageConvertTo', 'FireDamageGainAs');
+  }
 
   // Elemental Damage Gain as Extra Fire / Cold / Lightning / Chaos (PoE 2 RC-1: 7+ builds!)
   for (const destType of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
@@ -10490,7 +10622,6 @@ function computeGroupOffence(
   const isPoe1PerfectAgony = build.game === 'poe1' && skillDb.flag('PerfectAgony', flags, kwFlags);
   const noCritExtra =
     skillDb.flag('NoCritExtraDamage', flags, kwFlags) ||
-    skillDb.flag('NoExtraDamageFromCrits', flags, kwFlags) ||
     skillDb.flag('ElementalOverload', flags, kwFlags) ||
     isPoe1PerfectAgony;
   const hasDiamondShrine = skillDb.flag('DiamondShrineCrit');
@@ -10900,6 +11031,22 @@ function computeGroupOffence(
   const hasLightningNoCritLucky = !isUnexcitingDmg && skillDb.flag('LightningNoCritLucky', flags | ModFlag.Hit, kwFlags);
   let totalAvgHit = 0;
 
+  const poe2ArmourBroken =
+    build.game === 'poe2' &&
+    Boolean(
+      build.config.rawInputs?.conditionEnemyArmourBroken ||
+        build.config.rawInputs?.enemyIsArmourBroken ||
+        groupEnemyDb.getEvalContext().conditions.ArmourBroken ||
+        skillDb.getEvalContext().conditions.EnemyArmourBroken,
+    );
+  // Upstream PoB 2 CalcPerform.lua:727-741: Fully Broken Armour base 20% scales with FullyBrokenArmourEffect
+  // and applies to Physical (or all hits / specific elements via ArmourBreak*DamageTaken flags).
+  const poe2ArmourBrokenEffect = poe2ArmourBroken
+    ? 20 * Math.max(0, 1 + skillDb.sum('INC', 'FullyBrokenArmourEffect', flags, kwFlags) / 100)
+    : 0;
+  const poe2ArmourBreakAllHits =
+    poe2ArmourBroken && skillDb.flag('FullyBrokenArmourIncreasesAllDamageFromHits', flags, kwFlags);
+
   for (const dt of DAMAGE_TYPES) {
     const isEle = dt === 'Fire' || dt === 'Cold' || dt === 'Lightning';
     if (
@@ -10964,17 +11111,8 @@ function computeGroupOffence(
     if (dt === 'Physical') {
       typeDmgTakenInc += groupEnemyDb.sum('INC', 'PhysicalDamageTaken', flags, kwFlags);
       typeDmgTakenMore *= groupEnemyDb.more('PhysicalDamageTaken', flags, kwFlags);
-      const poe2ArmourBroken =
-        build.game === 'poe2' &&
-        Boolean(
-          build.config.rawInputs?.conditionEnemyArmourBroken ||
-            build.config.rawInputs?.enemyIsArmourBroken ||
-            groupEnemyDb.getEvalContext().conditions.ArmourBroken ||
-            skillDb.getEvalContext().conditions.EnemyArmourBroken,
-        );
       if (poe2ArmourBroken) {
-        // PoE 2 Fully Broken Armour (`CalcSetup.lua`): Enemy Armour = 0 AND +20% increased Physical Damage Taken!
-        typeDmgTakenInc += 20;
+        typeDmgTakenInc += poe2ArmourBrokenEffect;
       }
       const eArm = poe2ArmourBroken
         ? 0
@@ -11015,6 +11153,12 @@ function computeGroupOffence(
     } else if (dt === 'Fire' || dt === 'Cold' || dt === 'Lightning') {
       typeDmgTakenInc += groupEnemyDb.sum('INC', ['ElementalDamageTaken', `${dt}DamageTaken`], flags, kwFlags);
       typeDmgTakenMore *= groupEnemyDb.more(['ElementalDamageTaken', `${dt}DamageTaken`], flags, kwFlags);
+      if (
+        poe2ArmourBroken &&
+        (poe2ArmourBreakAllHits || skillDb.flag(`ArmourBreak${dt}DamageTaken`, flags, kwFlags))
+      ) {
+        typeDmgTakenInc += poe2ArmourBrokenEffect;
+      }
       const hasRakiata =
         linkedSupportNames.has("rakiata's flow") ||
         linkedSupportNames.has('rakiatas flow') ||
@@ -11077,11 +11221,9 @@ function computeGroupOffence(
           invertEnemyEleRes: hasRakiata,
           invertChance: invertEleResChance,
           useLowestEleRes: Boolean(uniqueGearResult?.enemyResistLowestElement),
-          // When Rakiata's Flow inverts positive enemy resistance to negative, do not override it back to 0% via CritIgnoresEleRes (e.g. Choir of the Storm)
-          ignoreOnCrit:
-            (hasRakiata && effBaseEnemyRes > 0)
-              ? false
-              : critIgnoresEleRes || (critIgnoresNonNegEleRes && effBaseEnemyRes > 0),
+          // Upstream PoB 2 CalcOffence.lua:3431 (`useThisResist`): Ignore<Type>Resistance on Crit (e.g. Choir of the Storm)
+          // still sets enemy resistance to 0% even when Rakiata's Flow is linked.
+          ignoreOnCrit: critIgnoresEleRes || (critIgnoresNonNegEleRes && effBaseEnemyRes > 0),
           critChancePct: neverCrit || noCritExtra ? 0 : critChance,
         });
         enemyFactor = resEval.damageMult;
@@ -11118,6 +11260,9 @@ function computeGroupOffence(
     } else if (dt === 'Chaos') {
       typeDmgTakenInc += groupEnemyDb.sum('INC', 'ChaosDamageTaken', flags, kwFlags);
       typeDmgTakenMore *= groupEnemyDb.more('ChaosDamageTaken', flags, kwFlags);
+      if (poe2ArmourBreakAllHits) {
+        typeDmgTakenInc += poe2ArmourBrokenEffect;
+      }
       const chaosPen = skillDb.sum('BASE', 'ChaosPenetration', flags, kwFlags);
       const baseChaosEnemyRes =
         preUniqueRes?.enemyChaosResistOverride !== null &&
@@ -11999,6 +12144,18 @@ function computeGroupOffence(
     hitRateForDps = 1 / Math.max(rawHitTime, minChan);
   } else if (
     build.game === 'poe2' &&
+    typeof activeSkillData?.channelPercentOfAttackTime === 'number' &&
+    activeSkillData.channelPercentOfAttackTime > 0 &&
+    speedExact > 0
+  ) {
+    // Upstream PoB 2 CalcOffence.lua:3146-3150 (e.g. Snipe: channelPercentOfAttackTime=1.33, minChannelTime=0.3)
+    const minChan =
+      typeof activeSkillData.minChannelTime === 'number' && activeSkillData.minChannelTime > 0
+        ? activeSkillData.minChannelTime
+        : 0;
+    hitRateForDps = 1 / Math.max(minChan, activeSkillData.channelPercentOfAttackTime / speedExact);
+  } else if (
+    build.game === 'poe2' &&
     Boolean(activeSkillData?.channelRelease) &&
     !effCooldown &&
     typeof activeSkillData?.minChannelTime === 'number' &&
@@ -12010,12 +12167,6 @@ function computeGroupOffence(
       Number(skillDb.getEvalContext().multipliers[`${noSpaceSkill}Stage`] ?? 1),
     );
     hitRateForDps = 1 / Math.max(activeSkillData.minChannelTime, chStages / speedExact);
-  } else if (
-    build.game === 'poe2' &&
-    typeof activeSkillData?.channelPercentOfAttackTime === 'number' &&
-    activeSkillData.channelPercentOfAttackTime > 0
-  ) {
-    hitRateForDps = speedExact / activeSkillData.channelPercentOfAttackTime;
   } else if (build.game === 'poe2' && activeNameLower === 'bonestorm') {
     const bsStages = Math.max(1, skillDb.getEvalContext().multipliers.BonestormStage ?? 20);
     hitRateForDps = speedExact / Math.max(1, Math.ceil(bsStages / Math.max(1, projCount)));
@@ -12406,8 +12557,14 @@ function computeGroupOffence(
     Boolean(baseSkillCooldown > 0) &&
     !isTrapSkill &&
     !isMineSkill;
+  const warcryMaxHitShowAvg =
+    build.game === 'poe2' &&
+    Boolean(
+      skillDb.getEvalContext().conditions.WarcryMaxHit ||
+        String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
+    );
   const showAverage =
-    Boolean(activeSkillData?.showAverage) &&
+    (Boolean(activeSkillData?.showAverage) || warcryMaxHitShowAvg) &&
     triggerRate === undefined &&
     !isPoe2CrossbowNonGrenade &&
     !hasHitTimeOverride &&

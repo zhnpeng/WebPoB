@@ -41,6 +41,7 @@ function weaponToFlag(weapon: string): number {
   if (w.includes('axe')) return ModFlag.Axe;
   if (w.includes('dagger')) return ModFlag.Dagger;
   if (w.includes('claw')) return ModFlag.Claw;
+  if (w.includes('melee weapon')) return ModFlag.WeaponMelee;
   if (w.includes('spear')) return ModFlag.Attack;
   return ModFlag.Attack;
 }
@@ -1251,7 +1252,9 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
                   ? 'ChillMagnitude'
                   : kind === 'jagged ground'
                     ? 'JaggedGroundMagnitude'
-                    : 'AilmentMagnitude';
+                    : kind === 'damaging ailments'
+                      ? 'DamagingAilmentMagnitude'
+                      : 'AilmentMagnitude';
       return [withTags(mkMod(stat, type, value, src))];
     },
   },
@@ -1389,6 +1392,22 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   {
     pattern: /^(\d+)% increased effect of Fully Broken Armour$/i,
     build: (m, src) => [mkMod('FullyBrokenArmourEffect', 'INC', Number(m[1]), src)],
+  },
+  // Upstream PoB 2 ModParser.lua:3347, 5652-5657 — Fully Broken Armour elemental / all-hit damage taken flags
+  {
+    pattern: /^Fully Broken Armour you inflict increases all Damage taken from Hits instead$/i,
+    build: (_, src) => [mkMod('FullyBrokenArmourIncreasesAllDamageFromHits', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Fully Broken Armour (?:effects also apply to|you inflict also increases) Fire Damage taken from Hits$/i,
+    build: (_, src) => [mkMod('ArmourBreakFireDamageTaken', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Fully Broken Armour you inflict also increases Cold and Lightning Damage taken from Hits$/i,
+    build: (_, src) => [
+      mkMod('ArmourBreakColdDamageTaken', 'FLAG', true, src),
+      mkMod('ArmourBreakLightningDamageTaken', 'FLAG', true, src),
+    ],
   },
   {
     pattern: /^(\d+)% reduced Armour Break taken$/i,
@@ -2442,10 +2461,16 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       ];
     },
   },
-  // One with the Storm: Quarterstaff Skills consuming Power Charges count as +1
+  // One with the Storm: Quarterstaff Skills consuming Power Charges count as +1 (ModParser.lua:5677-5678)
   {
     pattern: /^Quarterstaff Skills that consume Power Charges count as consuming an additional Power Charge$/i,
-    build: (_, src) => [mkMod('QuarterstaffSkillsConsumeAdditionalPowerCharge', 'FLAG', true, src)],
+    build: (_, src) => [
+      mkMod('QuarterstaffSkillsConsumeAdditionalPowerCharge', 'FLAG', true, src),
+      {
+        ...mkMod('Multiplier:ExtraConsumablePowerCharges', 'BASE', 1, src, ModFlag.Attack),
+        tags: [{ type: 'Condition', var: 'UsingStaff|UsingQuarterstaff' }],
+      },
+    ],
   },
   // Totem Area of Effect / Mighty Trunk
   {

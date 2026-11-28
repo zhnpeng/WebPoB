@@ -444,7 +444,7 @@ describe('Stage 2 & 3: Weapons, Skills, Elements, Conversions, Flat Damage, Pene
         name: 'Damage',
         type: 'INC',
         value: 15,
-        flags: ModFlag.Sword | ModFlag.Melee,
+        flags: ModFlag.Sword | ModFlag.WeaponMelee,
       }),
     ]);
     expect(
@@ -454,7 +454,7 @@ describe('Stage 2 & 3: Weapons, Skills, Elements, Conversions, Flat Damage, Pene
         name: 'PhysicalDamage',
         type: 'INC',
         value: 24,
-        flags: ModFlag.Weapon2H | ModFlag.Melee,
+        flags: ModFlag.Weapon2H | ModFlag.WeaponMelee,
       }),
     ]);
     expect(
@@ -1057,7 +1057,7 @@ describe('Real-World Corpus Coverage (parseModLine + parseModCompositional fallb
         name: 'DotDamage',
         type: 'INC',
         value: 90,
-        flags: ModFlag.Attack | ModFlag.Melee,
+        flags: ModFlag.Attack | ModFlag.WeaponMelee,
         keywordFlags: KeywordFlag.Bleed,
       }),
     ]);

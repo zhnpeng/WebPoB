@@ -439,11 +439,15 @@ function applyPoe2PreStatAscendancies(
   // --- PoE 2 Shaman ---
   if (nodes.has('turning of the seasons')) {
     const src = 'Ascendancy: Turning of the Seasons';
-    addMod(db, 'ExposureInPresence', 'FLAG', true, src);
-    const eachEle = 10 / 3;
-    addMod(db, 'DamageGainAsFire', 'BASE', eachEle, src);
-    addMod(db, 'DamageGainAsCold', 'BASE', eachEle, src);
-    addMod(db, 'DamageGainAsLightning', 'BASE', eachEle, src);
+    if (!hasSourceMod(db, 'ExposureInPresence', 'turning of the seasons')) {
+      addMod(db, 'ExposureInPresence', 'FLAG', true, src);
+    }
+    if (!hasSourceMod(db, 'DamageGainAsFire', 'turning of the seasons')) {
+      const eachEle = 10 / 3;
+      addMod(db, 'DamageGainAsFire', 'BASE', eachEle, src);
+      addMod(db, 'DamageGainAsCold', 'BASE', eachEle, src);
+      addMod(db, 'DamageGainAsLightning', 'BASE', eachEle, src);
+    }
   }
 
   // --- PoE 2 Infernalist ---

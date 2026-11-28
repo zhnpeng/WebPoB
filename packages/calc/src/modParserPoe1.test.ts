@@ -101,7 +101,7 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         name: 'PhysicalDamage',
         type: 'INC',
         value: 12,
-        flags: ModFlag.Attack | ModFlag.Weapon2H | ModFlag.Melee,
+        flags: ModFlag.Attack | ModFlag.Weapon2H | ModFlag.WeaponMelee,
       }),
     ]);
     expect(parseModLine('Axe Attacks deal 30% increased Damage with Ailments', 'tree')).toEqual([

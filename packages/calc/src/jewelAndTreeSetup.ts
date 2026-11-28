@@ -2213,6 +2213,7 @@ export function evaluateRadiusAndDistanceJewels(
         ModFlag.Mace |
         ModFlag.Staff |
         ModFlag.Sword |
+        ModFlag.WeaponMelee |
         ModFlag.Melee;
       const USING_MELEE_CONDS = new Set([
         'UsingAxe',

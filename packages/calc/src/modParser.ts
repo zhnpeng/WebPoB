@@ -1,4 +1,4 @@
-import { KeywordFlag, ModFlag, type Mod, type ModType } from '@webpob/core';
+import { KeywordFlag, ModFlag, type GameId, type Mod, type ModType } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { normalizeGemFilterTokens } from './gemBonus.js';
 import { parseModCompositional } from './compositionalModParser.js';
@@ -22,6 +22,7 @@ function capWord(s: string): string {
 
 interface ParserRule {
   pattern: RegExp;
+  poe1Only?: boolean;
   build: (match: RegExpMatchArray, source: string) => Mod[];
 }
 
@@ -1403,20 +1404,38 @@ const PARSER_RULES: ParserRule[] = [
       mkMod('CritChance', 'MORE', m[2]!.toLowerCase() === 'less' ? -Number(m[1]) : Number(m[1]), src),
     ],
   },
+  // Crit — PoE 2 uses "Critical Hit Chance" & "Critical Damage Bonus" (PoB 2 ModParser.lua ignores
+  // PoE 1 "Critical Strike Chance" and "+X% to Global Critical Strike Multiplier" lines).
   {
-    pattern: /^(\d+)% increased (?:Critical Strike|Critical Hit) Chance for Spells$/i,
+    pattern: /^(\d+)% increased Critical Hit Chance for Spells$/i,
     build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src, ModFlag.Spell)],
   },
   {
-    pattern: /^(\d+)% increased Spell Critical (?:Strike|Hit) Chance$/i,
+    pattern: /^(\d+)% increased Critical Strike Chance for Spells$/i,
+    poe1Only: true,
     build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src, ModFlag.Spell)],
   },
   {
-    pattern: /^(\d+)% increased (?:Global )?(?:Critical Strike|Critical Hit) Chance$/i,
+    pattern: /^(\d+)% increased Spell Critical Hit Chance$/i,
+    build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src, ModFlag.Spell)],
+  },
+  {
+    pattern: /^(\d+)% increased Spell Critical Strike Chance$/i,
+    poe1Only: true,
+    build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src, ModFlag.Spell)],
+  },
+  {
+    pattern: /^(\d+)% increased (?:Global )?Critical Hit Chance$/i,
+    build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased (?:Global )?Critical Strike Chance$/i,
+    poe1Only: true,
     build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src)],
   },
   {
     pattern: /^\+(\d+)% to (?:Global )?Critical Strike Multiplier$/i,
+    poe1Only: true,
     build: (m, src) => [mkMod('CritMultiplier', 'BASE', Number(m[1]), src)],
   },
   {
@@ -1425,10 +1444,12 @@ const PARSER_RULES: ParserRule[] = [
   },
   {
     pattern: /^(?:Hits have )?\+(\d+(?:\.\d+)?)% to Critical Strike Chance$/i,
+    poe1Only: true,
     build: (m, src) => [mkMod('BaseCritChance', 'BASE', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% increased Critical Strike Multiplier( for Spells)?$/i,
+    poe1Only: true,
     build: (m, src) => [mkMod('CritMultiplier', 'BASE', Number(m[1]), src, m[2] ? ModFlag.Spell : 0)],
   },
   {
@@ -2277,7 +2298,9 @@ const PARSER_RULES: ParserRule[] = [
                 ? 'EnemyShockMagnitude'
                 : targetRaw === 'chill'
                   ? 'EnemyChillMagnitude'
-                  : 'AilmentMagnitude';
+                  : targetRaw.startsWith('damaging ailment')
+                    ? 'DamagingAilmentMagnitude'
+                    : 'AilmentMagnitude';
       return [mkMod(statName, modType, signedVal, src)];
     },
   },
@@ -2567,6 +2590,8 @@ const PARSER_RULES: ParserRule[] = [
 export interface ParseModOptions {
   /** Enable PoE 2 Shaman-exclusive Bonded ("Bonded:" / "羁绊：") modifiers. Defaults to false. */
   allowBonded?: boolean;
+  /** Target game ruleset ('poe1' | 'poe2') for gating game-exclusive mod phrasing. */
+  game?: GameId;
 }
 
 /**
@@ -2586,6 +2611,7 @@ export function parseModLine(rawLine: string, source: string, opts?: ParseModOpt
   for (const rule of PARSER_RULES) {
     const match = canonical.match(rule.pattern);
     if (match) {
+      if (rule.poe1Only && opts?.game === 'poe2') return [];
       const built = rule.build(match, source);
       if (built.length > 0) return built;
     }

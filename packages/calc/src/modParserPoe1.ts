@@ -26,8 +26,8 @@ function attrCode(raw: string): 'Str' | 'Dex' | 'Int' {
 
 function weaponFlags(raw: string): number {
   const lower = raw.toLowerCase();
-  if (lower.includes('two handed')) return ModFlag.Attack | ModFlag.Weapon2H | (lower.includes('melee') ? ModFlag.Melee : 0);
-  if (lower.includes('one handed')) return ModFlag.Attack | ModFlag.Weapon1H | (lower.includes('melee') ? ModFlag.Melee : 0);
+  if (lower.includes('two handed')) return ModFlag.Attack | ModFlag.Weapon2H | (lower.includes('melee') ? ModFlag.WeaponMelee : 0);
+  if (lower.includes('one handed')) return ModFlag.Attack | ModFlag.Weapon1H | (lower.includes('melee') ? ModFlag.WeaponMelee : 0);
   if (lower.includes('mace') && lower.includes('stave')) return ModFlag.Attack | ModFlag.Mace | ModFlag.Staff;
   if (lower.includes('mace') || lower.includes('sceptre')) return ModFlag.Attack | ModFlag.Mace;
   if (lower.includes('axe')) return ModFlag.Attack | ModFlag.Axe;
@@ -37,7 +37,7 @@ function weaponFlags(raw: string): number {
   if (lower.includes('bow')) return ModFlag.Attack | ModFlag.Bow;
   if (lower.includes('wand')) return ModFlag.Attack | ModFlag.Wand;
   if (lower.includes('staff') || lower.includes('stave')) return ModFlag.Attack | ModFlag.Staff;
-  if (lower.includes('melee')) return ModFlag.Attack | ModFlag.Melee;
+  if (lower.includes('melee')) return ModFlag.Attack | ModFlag.WeaponMelee;
   return ModFlag.Attack;
 }
 

@@ -571,7 +571,15 @@ function unlockSocketedIdolBondedLines(
   if (!hasIdolBondedEnabler) return [...lines];
 
   const runeNames = extractItemRuneNames(item);
-  if (runeNames.length === 0) return [...lines];
+  if (runeNames.length === 0) {
+    // Synthetic / manually constructed item with explicit Fox Idol unlock line and no `Rune:` metadata
+    return lines.map((rawLine) => {
+      const stripped = rawLine.replace(/\{[^}]*\}/g, '').trim();
+      const en = normalizeStatLineToEn(stripped);
+      if (!/^Bonded\s*:/i.test(en)) return rawLine;
+      return en.replace(/^Bonded\s*:\s*/i, '').trim();
+    });
+  }
 
   const ds = getPoe2RunesData();
   const idolBondedTemplates = new Set<string>();
@@ -707,8 +715,8 @@ export function resolveItemEffectiveStats(
     return {
       armourStats: item.armourStats,
       weaponStats: item.weaponStats,
-      globalImplicits: item.implicits,
-      globalExplicits: item.explicits,
+      globalImplicits: unlockSocketedIdolBondedLines(item, game, item.implicits, opts?.allowBonded),
+      globalExplicits: unlockSocketedIdolBondedLines(item, game, item.explicits, opts?.allowBonded),
     };
   }
 

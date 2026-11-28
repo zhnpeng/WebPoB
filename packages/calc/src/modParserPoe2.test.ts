@@ -1599,6 +1599,13 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           type: 'FLAG',
           value: true,
         }),
+        expect.objectContaining({
+          name: 'Multiplier:ExtraConsumablePowerCharges',
+          type: 'BASE',
+          value: 1,
+          flags: ModFlag.Attack,
+          tags: [{ type: 'Condition', var: 'UsingStaff|UsingQuarterstaff' }],
+        }),
       ]);
       expect(
         parseModLine('20% increased Area of Effect for Skills used by Totems', 'Tree: Mighty Trunk'),
