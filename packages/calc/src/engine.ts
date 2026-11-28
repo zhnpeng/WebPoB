@@ -6925,6 +6925,20 @@ function computeGroupOffence(
         effectiveSkillTypeSet.add(st.toLowerCase());
       }
     }
+    if (build.game === 'poe2') {
+      const ballista = effectiveSkillTypeSet.has('totemsareballistae') ||
+        Boolean(poe2MetaResolution?.metaDef?.skillTypes?.some((type) => type.toLowerCase() === 'totemsareballistae'));
+      skillDb.setCondition('BallistaSkill', ballista);
+      if (effectiveSkillTypeSet.has('usedbytotem')) {
+        // Totems inherit the player's offensive stats and also receive the
+        // player's explicit ally accuracy bonus (e.g. Presence Present).
+        for (const type of ['BASE', 'INC'] as const) {
+          const accuracy = baseBuses.playerDb.sum(type, 'AllyAccuracy');
+          if (accuracy !== 0) skillDb.addMod({ name: 'Accuracy', type, value: accuracy,
+            flags: 0, keywordFlags: 0, source: 'Ally Accuracy' });
+        }
+      }
+    }
     if (poe2MetaResolution?.metaSupportMods && poe2MetaResolution.metaSupportMods.length > 0) {
       skillDb.addMods(poe2MetaResolution.metaSupportMods);
     }
@@ -12692,6 +12706,12 @@ function computeGroupOffence(
     const impaleDmgMod = impaleHitDamageMod * impaleEnemyFactor * (impaleChance / 100);
     impaleDps =
       Math.round(storedHitAvg * impaleDmgMod * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100;
+  }
+
+  if (build.game === 'poe2') {
+    // PoB 2 CalcOffence explicitly zeros the legacy Impale chance. Its new
+    // extraction mechanic does not automatically repeat stored damage on hits.
+    impaleDps = 0;
   }
 
   // Authentic Ailments (Poison stacks, Mamba single-poison, Crimson Dance/Aggravated Bleed, Ignite) & skillData DoTs

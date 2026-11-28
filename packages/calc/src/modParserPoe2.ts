@@ -1143,6 +1143,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       if (kind === 'totem') {
         return [mkMod('Damage', type, value, src, 0, KeywordFlag.Totem)];
       }
+      if (kind === 'ballista') {
+        return [{ ...mkMod('Damage', type, value, src, 0, KeywordFlag.Totem),
+          tags: [{ type: 'Condition' as const, var: 'BallistaSkill' }] }];
+      }
       if (kind === 'trap') {
         return [mkMod('Damage', type, value, src, 0, KeywordFlag.Trap)];
       }
@@ -1274,7 +1278,8 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
           mkMod('WitheredMagnitude', type, value, src),
         ];
       }
-      return [mkMod(`${m[3]}Magnitude`, type, value, src)];
+      const canonical = target.charAt(0).toUpperCase() + target.slice(1);
+      return [mkMod(`${canonical}Magnitude`, type, value, src)];
     },
   },
   {
@@ -3211,7 +3216,9 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [
       {
         ...mkMod('BleedingMagnitude', 'INC', Number(m[1]), src),
-        tags: [{ type: 'Condition', var: /pinned/i.test(m[2]!) ? 'EnemyPinned' : 'EnemyIncised' }],
+        tags: /pinned/i.test(m[2]!)
+          ? [{ type: 'Condition', var: 'EnemyPinned' }]
+          : [{ type: 'MultiplierThreshold', var: 'IncisionStack', threshold: 1 } as unknown as ModTag],
       },
     ],
   },

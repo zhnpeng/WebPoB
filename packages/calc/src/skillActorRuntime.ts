@@ -2013,6 +2013,10 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     enemySelfFasterStats: readonly string[],
     ailKw: number,
   ): number => {
+    if (game === 'poe2' && fasterStats.includes('BleedFaster')) {
+      // The compositional parser emits the full Bleeding spelling.
+      fasterStats = [...fasterStats, 'BleedingFaster'];
+    }
     const fasterInc = skillDb.sum('INC', fasterStats, ailmentUtilityFlags, ailKw);
     const fasterMore = skillDb.more(fasterStats, ailmentUtilityFlags, ailKw);
     const enemySelfFaster = enemyDb.sum('INC', enemySelfFasterStats);
