@@ -3495,4 +3495,110 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     // 20% quality * 0.5% = +10% DamageGainAsLightning
     expect(db.sum('BASE', 'DamageGainAsLightning')).toBe(10);
   });
+
+  it('wires PoE 1 support Spectre auras (Perfect Pain Artist Zealotry & Perfect Spirit of Fortune Wrath) when Raise Spectre is active without double-counting player auras', () => {
+    const rsDef: GemDefinition = {
+      id: 'poe1_raisespectre',
+      name: { en: 'Raise Spectre', zh: '召唤灵体' },
+      category: 'active',
+      game: 'poe1',
+      color: 'blue',
+      tags: ['minion', 'spell'],
+      modFlags: ModFlag.Spell,
+      keywordFlags: KeywordFlag.Minion | KeywordFlag.Spell,
+      stats: [],
+    };
+    const wrathDef: GemDefinition = {
+      id: 'poe1_wrath',
+      name: { en: 'Wrath', zh: '雷霆' },
+      category: 'active',
+      game: 'poe1',
+      color: 'blue',
+      tags: ['aura', 'spell', 'aoe', 'lightning'],
+      modFlags: ModFlag.Spell | ModFlag.Area,
+      keywordFlags: KeywordFlag.Aura,
+      manaReservationPct: 50,
+      isAuraOrBuff: true,
+      stats: [],
+      compiledMods: [
+        { name: 'LightningDamage', type: 'MORE', value: 21, flags: ModFlag.Spell, keywordFlags: 0, target: 'player' },
+      ],
+    };
+    const lookup = (_g: 'poe1' | 'poe2', id: string) =>
+      id === 'poe1_raisespectre' ? rsDef : id === 'poe1_wrath' ? wrathDef : undefined;
+
+    // Case 1: 2 Raise Spectre gems active with CasterDemonHigh + KudukuHigh, no player Wrath -> both apply!
+    const db1 = new ModDB();
+    const b1 = mkBuild({
+      game: 'poe1',
+      skills: [
+        {
+          id: 'sg-rs',
+          label: 'Spectres',
+          enabled: true,
+          gems: [
+            { instanceId: 'r1', gemId: 'poe1_raisespectre', level: 20, quality: 0, enabled: true },
+            { instanceId: 'r2', gemId: 'poe1_raisespectre', level: 20, quality: 0, enabled: true },
+          ],
+        },
+      ],
+    });
+    b1.config.rawInputs = {
+      spectreIds:
+        'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/CasterDemonHigh,Metadata/Monsters/LeagueAzmeri/SpecialCorpses/KudukuHigh',
+    };
+    evaluateAurasAndWatchersEye({ build: b1, playerDb: db1, getGemByIdFn: lookup, maxMana: 1000 });
+    expect(db1.more('Damage', ModFlag.Spell)).toBeCloseTo(1.12, 4);
+    expect(db1.more('LightningDamage', ModFlag.Spell)).toBeCloseTo(1.18, 4);
+    expect(db1.getEvalContext().conditions.AffectedByZealotry).toBe(true);
+    expect(db1.getEvalContext().conditions.AffectedByWrath).toBe(true);
+
+    // Case 2: Player already casts Wrath -> Spectre Wrath must NOT double-count (remains 1.21, not 1.21*1.18)
+    const db2 = new ModDB();
+    const b2 = mkBuild({
+      game: 'poe1',
+      skills: [
+        {
+          id: 'sg-rs',
+          label: 'Spectres',
+          enabled: true,
+          gems: [
+            { instanceId: 'r1', gemId: 'poe1_raisespectre', level: 20, quality: 0, enabled: true },
+            { instanceId: 'r2', gemId: 'poe1_raisespectre', level: 20, quality: 0, enabled: true },
+            { instanceId: 'w1', gemId: 'poe1_wrath', level: 20, quality: 0, enabled: true },
+          ],
+        },
+      ],
+    });
+    b2.config.rawInputs = b1.config.rawInputs;
+    evaluateAurasAndWatchersEye({ build: b2, playerDb: db2, getGemByIdFn: lookup, maxMana: 1000 });
+    expect(db2.more('Damage', ModFlag.Spell)).toBeCloseTo(1.12, 4);
+    expect(db2.more('LightningDamage', ModFlag.Spell)).toBeCloseTo(1.21, 4);
+  });
+
+  it('links outer-socketed Medium Cluster Jewel position 6 to the Large Socket mediumIndex=1 Small sub-socket (e.g. 41876)', () => {
+    const outerMedJewel: Item = {
+      id: 'med-outer',
+      name: 'Medium Cluster Jewel',
+      baseName: 'Medium Cluster Jewel',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        'Adds 5 Passive Skills',
+        '1 Added Passive Skill is a Jewel Socket',
+        'Added Small Passive Skills grant: +4 to Intelligence',
+      ],
+      rawText: '',
+    };
+    // Socket 21984 is outer Large Socket index 5; its mediumIndex=1 Small sub-socket is 41876
+    const evalRes = evaluateAllocatedClusterJewels(
+      [{ nodeId: 21984, jewel: outerMedJewel }],
+      [21984, 41876],
+    );
+    const adj = buildClusterSubgraphAdjacency(evalRes.entries, new Set([21984, 41876]));
+    expect(adj.has(41876)).toBe(true);
+    expect((adj.get(41876) ?? []).length).toBeGreaterThan(0);
+  });
 });

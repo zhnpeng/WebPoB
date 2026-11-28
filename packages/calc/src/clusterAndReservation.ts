@@ -1271,19 +1271,25 @@ export function buildClusterSubgraphAdjacency(
 
   const medSocketByLargeAndMedIdx = new Map<string, number>();
   const smallSocketByParent = new Map<number, number>();
+  const smallSocketByLargeAndMedIdx = new Map<string, number>();
   for (const [sockIdStr, info] of Object.entries(POE1_EXPANSION_SOCKETS)) {
     const sockId = Number(sockIdStr);
     if (info.socketSize === 1) {
       medSocketByLargeAndMedIdx.set(`${info.largeSocketIndex}:${info.mediumSocketIndex}`, sockId);
-    } else if (info.socketSize === 0 && info.parentSocketId !== undefined) {
-      smallSocketByParent.set(info.parentSocketId, sockId);
+    } else if (info.socketSize === 0) {
+      if (info.parentSocketId !== undefined) {
+        smallSocketByParent.set(info.parentSocketId, sockId);
+      }
+      smallSocketByLargeAndMedIdx.set(`${info.largeSocketIndex}:${info.mediumSocketIndex}`, sockId);
     }
   }
   const largeSlotToMedIdx: Record<number, number> = { 4: 0, 8: 2, 6: 1 };
 
   for (const entry of entries) {
-    if (entry.largeSocketIndex === null) continue;
-    const medIdx = entry.mediumSocketIndex ?? 0;
+    const expInfo = POE1_EXPANSION_SOCKETS[entry.nodeId];
+    const resolvedLargeIdx = entry.largeSocketIndex ?? expInfo?.largeSocketIndex ?? null;
+    if (resolvedLargeIdx === null) continue;
+    const medIdx = entry.mediumSocketIndex ?? expInfo?.mediumSocketIndex ?? 0;
     const layout = getClusterTemplateLayout(
       entry.sizeIndex,
       entry.totalAdded,
@@ -1312,7 +1318,7 @@ export function buildClusterSubgraphAdjacency(
         encodeClusterNodeId({
           nodeIndex: pos,
           sizeIndex: entry.sizeIndex,
-          largeSocketIndex: entry.largeSocketIndex,
+          largeSocketIndex: resolvedLargeIdx,
           mediumSocketIndex: medIdx,
         }),
       );
@@ -1323,14 +1329,19 @@ export function buildClusterSubgraphAdjacency(
       for (const [slotPosStr, subMedIdx] of Object.entries(largeSlotToMedIdx)) {
         const slotPos = Number(slotPosStr);
         if (!allPosSet.has(slotPos)) continue;
-        const medSockId = medSocketByLargeAndMedIdx.get(`${entry.largeSocketIndex}:${subMedIdx}`);
+        const medSockId = medSocketByLargeAndMedIdx.get(`${resolvedLargeIdx}:${subMedIdx}`);
         if (medSockId && (activeTreeNodes.has(medSockId) || layout.socketIndices.includes(slotPos))) {
           ringPosToNodeId.set(slotPos, medSockId);
         }
       }
     } else if (entry.sizeIndex === 1) {
       if (allPosSet.has(6)) {
-        const smSockId = smallSocketByParent.get(entry.nodeId);
+        // When a Medium Cluster Jewel is socketed directly into an outer Large Socket (e.g. poe1-bug-8742),
+        // `smallSocketByParent.get(entry.nodeId)` is undefined because `parentSocketId` points to the Medium
+        // sub-socket; fall back to the Large Socket's `mediumSocketIndex = 1` Small sub-socket (e.g. 41876).
+        const smSockId =
+          smallSocketByParent.get(entry.nodeId) ??
+          smallSocketByLargeAndMedIdx.get(`${resolvedLargeIdx}:1`);
         if (smSockId && (activeTreeNodes.has(smSockId) || layout.socketIndices.includes(6))) {
           ringPosToNodeId.set(6, smSockId);
         }
@@ -1342,7 +1353,7 @@ export function buildClusterSubgraphAdjacency(
       encodeClusterNodeId({
         nodeIndex: 0,
         sizeIndex: entry.sizeIndex,
-        largeSocketIndex: entry.largeSocketIndex,
+        largeSocketIndex: resolvedLargeIdx,
         mediumSocketIndex: medIdx,
       });
     linkUndirected(entry.nodeId, entranceId);
@@ -4461,6 +4472,110 @@ export function evaluateAurasAndWatchersEye(
       activeAurasAffectingPlayer.add(canonical);
       const noSpace = canonical.replace(/\s+/g, '');
       playerDb.setCondition(`AffectedBy${noSpace}`, true);
+    }
+  }
+
+  // PoE 1 Support Spectre Auras (`<Build><Spectre id="..."/>` -> `build.config.rawInputs.spectreIds`):
+  // Only activate when an enabled `Raise Spectre` active gem is present in an active skill group,
+  // and never double-count a canonical aura already affecting the player from their own skills or Party.
+  if (build.game === 'poe1' && typeof build.config.rawInputs?.spectreIds === 'string') {
+    const spectreIds = build.config.rawInputs.spectreIds
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    let activeRaiseSpectreCount = 0;
+    if (spectreIds.length > 0) {
+      for (const grp of build.skills) {
+        if (!grp.enabled) continue;
+        if (grp.slot) {
+          const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+          const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+          if (build.activeWeaponSet === 1 && isSwapSlot) continue;
+          if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+        }
+        for (const gm of grp.gems) {
+          if (!gm.enabled) continue;
+          const gd = lookupGem('poe1', gm.gemId);
+          if (gd && /^raise spectre/i.test(gd.name.en)) {
+            activeRaiseSpectreCount += 1;
+          }
+        }
+      }
+    }
+    if (activeRaiseSpectreCount > 0) {
+      const applySpectreAura = (canonicalAura: string, source: string, mods: Mod[]) => {
+        if (activeAurasAffectingPlayer.has(canonicalAura)) return;
+        activeAurasAll.add(canonicalAura);
+        activeAurasAffectingPlayer.add(canonicalAura);
+        const noSpace = canonicalAura.replace(/\s+/g, '');
+        playerDb.setCondition(`AffectedBy${noSpace}`, true);
+        playerDb.addMods(mods.map((m) => ({ ...m, source })));
+      };
+      const seenSpectreKeys = new Set<string>();
+      // In PoB 1, each enabled Raise Spectre gem represents one active spectre type; `<Build><Spectre>`
+      // is the build's full spectre bank, so cap active bank entries to `activeRaiseSpectreCount`.
+      for (const sid of spectreIds.slice(0, activeRaiseSpectreCount)) {
+        const key = sid.split('/').pop()?.toLowerCase() ?? '';
+        if (!key || seenSpectreKeys.has(key)) continue;
+        seenSpectreKeys.add(key);
+        if (key === 'casterdemonhigh') {
+          // Perfect Pain Artist: Zealotry (12% MORE Spell Damage, 30% INC Spell Crit)
+          applySpectreAura('Zealotry', 'Spectre: Zealotry (Perfect Pain Artist)', [
+            { name: 'Damage', type: 'MORE', value: 12, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
+            { name: 'CritChance', type: 'INC', value: 30, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'kudukuhigh') {
+          // Perfect Spirit of Fortune: Wrath (18% MORE Spell Lightning Damage, 12-190 Attack Lightning)
+          applySpectreAura('Wrath', 'Spectre: Wrath (Perfect Spirit of Fortune)', [
+            { name: 'LightningDamage', type: 'MORE', value: 18, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
+            { name: 'LightningMin', type: 'BASE', value: 12, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
+            { name: 'LightningMax', type: 'BASE', value: 190, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'turtlehigh') {
+          // Perfect Guardian Turtle: Determination (44% MORE Armour, +1440 BASE Armour) + 5% PDR
+          applySpectreAura('Determination', 'Spectre: Determination (Perfect Guardian Turtle)', [
+            { name: 'Armour', type: 'MORE', value: 44, flags: 0, keywordFlags: 0, source: '' },
+            { name: 'Armour', type: 'BASE', value: 1440, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+          playerDb.addMod({
+            name: 'PhysicalDamageReduction',
+            type: 'BASE',
+            value: 5,
+            flags: 0,
+            keywordFlags: 0,
+            source: 'Spectre: Perfect Guardian Turtle',
+          });
+        } else if (key === 'tigerhigh') {
+          // Perfect Forest Tiger: Haste (19% INC Attack/Cast Speed, 13% INC Movement Speed)
+          applySpectreAura('Haste', 'Spectre: Haste (Perfect Forest Tiger)', [
+            { name: 'Speed', type: 'INC', value: 19, flags: ModFlag.Attack | ModFlag.Cast, keywordFlags: 0, source: '' },
+            { name: 'MovementSpeed', type: 'INC', value: 13, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'hydrahigh_' || key === 'hydrahigh') {
+          // Perfect Hydra: Hatred (20% Phys as Extra Cold, 16% MORE Cold Damage)
+          applySpectreAura('Hatred', 'Spectre: Hatred (Perfect Hydra)', [
+            { name: 'PhysicalDamageGainAsCold', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: '' },
+            { name: 'ColdDamage', type: 'MORE', value: 16, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'harvestbirdhigh') {
+          // Perfect Primal Thunderbird: Grace (30% MORE Evasion, +1600 BASE Evasion)
+          applySpectreAura('Grace', 'Spectre: Grace (Perfect Primal Thunderbird)', [
+            { name: 'Evasion', type: 'MORE', value: 30, flags: 0, keywordFlags: 0, source: '' },
+            { name: 'Evasion', type: 'BASE', value: 1600, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'oakhigh') {
+          // Perfect Warlord: Vitality (+190 Life Regen)
+          applySpectreAura('Vitality', 'Spectre: Vitality (Perfect Warlord)', [
+            { name: 'LifeRegen', type: 'BASE', value: 190, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'goddesshigh') {
+          // Perfect Judgemental Spirit: Discipline (+180 ES, +30% ES Recharge)
+          applySpectreAura('Discipline', 'Spectre: Discipline (Perfect Judgemental Spirit)', [
+            { name: 'EnergyShield', type: 'BASE', value: 180, flags: 0, keywordFlags: 0, source: '' },
+            { name: 'EnergyShieldRecharge', type: 'INC', value: 30, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        }
+      }
     }
   }
 
