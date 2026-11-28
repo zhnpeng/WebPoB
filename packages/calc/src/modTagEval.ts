@@ -436,6 +436,37 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
   if (varExpr === 'EnemyIgnitedRecently') {
     return Boolean(ctx.conditions.IgnitedEnemyRecently);
   }
+  if (varExpr === 'OnFullEnergyShield') {
+    return Boolean(ctx.conditions.FullEnergyShield);
+  }
+  if (varExpr === 'FullEnergyShield') {
+    return Boolean(ctx.conditions.OnFullEnergyShield);
+  }
+  if (varExpr === 'OnLowEnergyShield') {
+    return Boolean(ctx.conditions.LowEnergyShield);
+  }
+  if (varExpr === 'LowEnergyShield') {
+    return Boolean(ctx.conditions.OnLowEnergyShield);
+  }
+  if (varExpr === 'UsingFlask' || varExpr === 'DuringFlaskEffect') {
+    return Boolean(ctx.conditions.UsingFlask || ctx.conditions.DuringFlaskEffect || ctx.conditions.FlaskActive);
+  }
+  if (varExpr === 'ActiveTincture' || varExpr === 'UsingTincture') {
+    return Boolean(ctx.conditions.ActiveTincture || ctx.conditions.UsingTincture || ctx.conditions.TinctureActive);
+  }
+  if (varExpr === 'Focus') {
+    return Boolean(ctx.conditions.Focused);
+  }
+  if (varExpr === 'Focused') {
+    return Boolean(ctx.conditions.Focus);
+  }
+  if (varExpr === 'BrandAttached' || varExpr === 'BrandsAttached') {
+    return Boolean(
+      ctx.conditions.BrandAttached ||
+        ctx.conditions.EnemyHasBrandAttached ||
+        (ctx.multipliers.BrandAttached ?? ctx.multipliers.BrandsAttached ?? 0) > 0,
+    );
+  }
   if (varExpr === 'OnFullLife') {
     return Boolean(ctx.conditions.FullLife);
   }
@@ -578,12 +609,14 @@ function resolveMultiplierValue(varName: string, ctx?: ModEvalContext): number {
     varName === 'RemoteMineCount' ||
     varName === 'ActiveMineCount' ||
     varName === 'ActiveMines' ||
+    varName === 'MinesActive' ||
     varName === 'MinesThrown'
   ) {
     return (
       ctx.multipliers.RemoteMineCount ??
       ctx.multipliers.ActiveMineCount ??
       ctx.multipliers.ActiveMines ??
+      ctx.multipliers.MinesActive ??
       ctx.multipliers.MinesThrown ??
       0
     );
@@ -644,6 +677,15 @@ function resolveMultiplierValue(varName: string, ctx?: ModEvalContext): number {
       ctx.stats.SoulEater ??
       0
     );
+  }
+  if (varName === 'ImpaleStacks' || varName === 'EnemyImpaleStacks') {
+    return ctx.multipliers.ImpaleStacks ?? ctx.multipliers.EnemyImpaleStacks ?? 0;
+  }
+  if (varName === 'BleedStacks' || varName === 'EnemyBleedStacks' || varName === 'BleedingStacks') {
+    return ctx.multipliers.BleedStacks ?? ctx.multipliers.EnemyBleedStacks ?? ctx.multipliers.BleedingStacks ?? 0;
+  }
+  if (varName === 'Fortify' || varName === 'Fortification' || varName === 'FortifyStacks') {
+    return ctx.multipliers.Fortification ?? ctx.multipliers.FortifyStacks ?? ctx.multipliers.Fortify ?? 0;
   }
   if (varName === 'PoisonStacks' || varName === 'PoisonStack' || varName === 'PoisonOnEnemy') {
     return ctx.multipliers.PoisonStacks ?? ctx.multipliers.PoisonOnEnemy ?? ctx.multipliers.PoisonStack ?? 0;

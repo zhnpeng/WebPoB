@@ -3417,6 +3417,56 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^Maximum Volatility is (\d+)$/i,
     build: (m, src) => [mkMod('VolatilityMax', 'OVERRIDE', Number(m[1]), src)],
   },
+  // Wave 7G: Top PoE 2 corpus combat/defence rules (Blade Catcher, Reactive Growth, Grasping Wounds, Sanguimancy, Barrier of Venarius, Polished Iron, Projectile Bulwark, Immunities)
+  {
+    pattern: /^Defend with (\d+)% of Armour against (Critical Hits|Projectile Attacks)$/i,
+    build: (m, src) => [
+      mkMod(
+        m[2]!.toLowerCase().startsWith('crit') ? 'ArmourAgainstCritPct' : 'ArmourAgainstProjectilePct',
+        'BASE',
+        Number(m[1]),
+        src,
+      ),
+    ],
+  },
+  {
+    pattern: /^Defend with (\d+)% of Armour while not on Low Energy Shield$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ArmourDefendPct', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Condition', var: 'LowEnergyShield', neg: true }],
+      },
+    ],
+  },
+  {
+    pattern: /^Immune to (Hinder|Maim)$/i,
+    build: (m, src) => [mkMod(`Avoid${m[1]!.charAt(0).toUpperCase()}${m[1]!.slice(1).toLowerCase()}`, 'BASE', 100, src)],
+  },
+  {
+    pattern: /^(\d+)% less Damage taken of each Elemental Damage Type per matching Adaptation$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ElementalDamageTaken', 'MORE', -Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'Adaptation' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(\d+)% of Life Loss from Hits is prevented, then that much Life is lost over (\d+) seconds instead$/i,
+    build: (m, src) => [mkMod('LifeLossFromHitsPreventedPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Skills gain a Base Life Cost equal to Base Mana Cost$/i,
+    build: (_, src) => [mkMod('SkillsGainBaseLifeCostEqualToManaCost', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain additional Stun Threshold equal to (\d+)% of Item Armour on Equipped Armour Items$/i,
+    build: (m, src) => [mkMod('StunThresholdFromArmourPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Grants (\d+) additional Skill Slots?$/i,
+    build: (m, src) => [mkMod('AdditionalSkillSlots', 'BASE', Number(m[1]), src)],
+  },
 
   // =========================================================================
   // 5. PoE 2 Skill-Specific & Tag Gem Level Scaling (+X to Level of all <SkillName|Nova|...> Skills)

@@ -1657,5 +1657,44 @@ describe('parseConditionalSuffix', () => {
     expect(
       evaluateModTags(makeMod({ value: 5, tags: [{ type: 'Multiplier', var: 'SoulEaterStacks' }] }), w7fCtx),
     ).toEqual({ active: true, scale: 45 });
+
+    // Wave 7G: PoE 1 shard-a/b condition & multiplier completeness aliases
+    const w7gCtx: ModEvalContext = {
+      conditions: {
+        FullEnergyShield: true,
+        FlaskActive: true,
+        TinctureActive: true,
+        Focused: true,
+      },
+      multipliers: {
+        BrandsAttached: 2,
+        MinesActive: 8,
+        EnemyImpaleStacks: 5,
+        EnemyBleedStacks: 3,
+        Fortification: 20,
+      },
+      stats: {},
+    };
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'OnFullEnergyShield' }] }), w7gCtx).active).toBe(
+      true,
+    );
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'UsingFlask' }] }), w7gCtx).active).toBe(true);
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'ActiveTincture' }] }), w7gCtx).active).toBe(
+      true,
+    );
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'Focus' }] }), w7gCtx).active).toBe(true);
+    expect(evaluateModTags(makeMod({ tags: [{ type: 'Condition', var: 'BrandAttached' }] }), w7gCtx).active).toBe(true);
+    expect(
+      evaluateModTags(makeMod({ value: 1, tags: [{ type: 'Multiplier', var: 'ActiveMines' }] }), w7gCtx),
+    ).toEqual({ active: true, scale: 8 });
+    expect(
+      evaluateModTags(makeMod({ value: 1, tags: [{ type: 'Multiplier', var: 'ImpaleStacks' }] }), w7gCtx),
+    ).toEqual({ active: true, scale: 5 });
+    expect(
+      evaluateModTags(makeMod({ value: 1, tags: [{ type: 'Multiplier', var: 'BleedStacks' }] }), w7gCtx),
+    ).toEqual({ active: true, scale: 3 });
+    expect(
+      evaluateModTags(makeMod({ value: 1, tags: [{ type: 'Multiplier', var: 'Fortify' }] }), w7gCtx),
+    ).toEqual({ active: true, scale: 20 });
   });
 });

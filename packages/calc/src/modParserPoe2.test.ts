@@ -2375,6 +2375,55 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
       expect(parseModLine('Maximum Volatility is 30', 'Tree:30748')).toEqual([
         expect.objectContaining({ name: 'VolatilityMax', type: 'OVERRIDE', value: 30 }),
       ]);
+      // Wave 7G: Top PoE 2 corpus combat/defence rules
+      expect(parseModLine('Defend with 200% of Armour against Critical Hits', 'Tree:17029')).toEqual([
+        expect.objectContaining({ name: 'ArmourAgainstCritPct', type: 'BASE', value: 200 }),
+      ]);
+      expect(parseModLine('Defend with 120% of Armour against Projectile Attacks', 'Tree:19236')).toEqual([
+        expect.objectContaining({ name: 'ArmourAgainstProjectilePct', type: 'BASE', value: 120 }),
+      ]);
+      expect(parseModLine('Defend with 120% of Armour while not on Low Energy Shield', 'Tree:50062')).toEqual([
+        expect.objectContaining({
+          name: 'ArmourDefendPct',
+          type: 'BASE',
+          value: 120,
+          tags: [{ type: 'Condition', var: 'LowEnergyShield', neg: true }],
+        }),
+      ]);
+      expect(parseModLine('Immune to Hinder', 'Tree:55131')).toEqual([
+        expect.objectContaining({ name: 'AvoidHinder', type: 'BASE', value: 100 }),
+      ]);
+      expect(parseModLine('Immune to Maim', 'Tree:55131')).toEqual([
+        expect.objectContaining({ name: 'AvoidMaim', type: 'BASE', value: 100 }),
+      ]);
+      expect(
+        parseModLine('10% less Damage taken of each Elemental Damage Type per matching Adaptation', 'Tree:58646'),
+      ).toEqual([
+        expect.objectContaining({
+          name: 'ElementalDamageTaken',
+          type: 'MORE',
+          value: -10,
+          tags: [{ type: 'Multiplier', var: 'Adaptation' }],
+        }),
+      ]);
+      expect(
+        parseModLine(
+          '25% of Life Loss from Hits is prevented, then that much Life is lost over 4 seconds instead',
+          'Tree:56162',
+        ),
+      ).toEqual([expect.objectContaining({ name: 'LifeLossFromHitsPreventedPct', type: 'BASE', value: 25 })]);
+      expect(parseModLine('Skills gain a Base Life Cost equal to Base Mana Cost', 'Tree:8415')).toEqual([
+        expect.objectContaining({ name: 'SkillsGainBaseLifeCostEqualToManaCost', type: 'FLAG', value: true }),
+      ]);
+      expect(
+        parseModLine(
+          'Gain additional Stun Threshold equal to 30% of Item Armour on Equipped Armour Items',
+          'Tree:27950',
+        ),
+      ).toEqual([expect.objectContaining({ name: 'StunThresholdFromArmourPct', type: 'BASE', value: 30 })]);
+      expect(parseModLine('Grants 1 additional Skill Slot', 'Item:1')).toEqual([
+        expect.objectContaining({ name: 'AdditionalSkillSlots', type: 'BASE', value: 1 }),
+      ]);
     });
   });
 });
