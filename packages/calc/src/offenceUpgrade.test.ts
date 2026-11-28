@@ -12,6 +12,14 @@ import {
   normalizeWeaponType,
   resolveEffectiveChargesAndRage,
 } from './offenceUpgrade.js';
+import { calculateBuild } from './engine.js';
+import type { Build, Item } from '@webpob/core';
+import {
+  createSamplePoe1Build,
+  createSamplePoe2Build,
+  registerGemsData,
+  type CompactGemsPayload,
+} from '@webpob/data';
 
 describe('offenceUpgrade — 1. computePoe2CritMultiplier', () => {
   it('computes base PoE 2 Crit Damage Bonus (+100% -> 200% total multiplier)', () => {
@@ -462,5 +470,216 @@ describe('offenceUpgrade — 7. normalizeWeaponType', () => {
     expect(normalizeWeaponType('Eclipse Staff', 'Staff')).toBe('Staff');
     expect(normalizeWeaponType('Gemini Bow', 'Bow')).toBe('Bow');
     expect(normalizeWeaponType('Dyad Crossbow')).toBe('Crossbow');
+  });
+});
+
+describe('Lane C — Cooldown, Swordstorm, Channel Hit Rate & Impale Parity', () => {
+  const makeTestWeapon = (id: string, phys = 100, aps = 1.0, crit = 5): Item => ({
+    id,
+    name: 'Test Weapon',
+    baseName: 'Jewelled Foil',
+    rarity: 'RARE',
+    slotType: 'Weapon 1',
+    quality: 0,
+    weaponStats: {
+      weaponType: 'Sword',
+      twoHanded: false,
+      physicalMin: phys,
+      physicalMax: phys,
+      attacksPerSecond: aps,
+      critChance: crit,
+    },
+    implicits: [],
+    explicits: [],
+    rawText: '',
+  });
+
+  it('caps PoE 2 cast rate by non-meta support-added cooldown (e.g. Hourglass +10s)', () => {
+    const payload: CompactGemsPayload = {
+      game: 'poe2',
+      count: 2,
+      gems: [
+        {
+          id: 'test_poe2_comet_cd',
+          en: 'Test Comet',
+          zh: '测试彗星',
+          cat: 'active',
+          color: 'blue',
+          tags: ['Spell', 'Cold', 'AoE'],
+          ct: 1.0,
+          cc: 10,
+          bd: { Cold: [100, 100] },
+        },
+        {
+          id: 'test_poe2_hourglass_cd',
+          en: 'Hourglass',
+          zh: '沙漏',
+          cat: 'support',
+          color: 'blue',
+          tags: ['Support'],
+          cd: 10,
+          sdata: { cooldown: 10 },
+        },
+      ],
+    };
+    registerGemsData('poe2', payload);
+
+    const makeBuild = (withHourglass: boolean): Build => {
+      const b = createSamplePoe2Build();
+      b.tree.allocatedNodeIds = [];
+      b.equipped = {};
+      b.items = {};
+      b.skills = [
+        {
+          id: 'g1',
+          label: 'Main',
+          slot: 'Body Armour',
+          enabled: true,
+          gems: [
+            { instanceId: 'gm1', gemId: 'test_poe2_comet_cd', level: 20, quality: 0, enabled: true },
+            ...(withHourglass
+              ? [{ instanceId: 'gm2', gemId: 'test_poe2_hourglass_cd', level: 20, quality: 0, enabled: true }]
+              : []),
+          ],
+        },
+      ];
+      b.mainSkillGroupId = 'g1';
+      return b;
+    };
+
+    const baseOut = calculateBuild(makeBuild(false));
+    const cdOut = calculateBuild(makeBuild(true));
+    expect(baseOut.offence.speed).toBeGreaterThan(0.9);
+    expect(cdOut.offence.speed).toBeCloseTo(0.1, 2);
+    expect(cdOut.offence.totalDps).toBeCloseTo(
+      baseOut.offence.totalDps * (cdOut.offence.speed / baseOut.offence.speed),
+      0,
+    );
+  });
+
+  it('does not double-multiply Swordstorm dpsMultiplier when sdata.dpsMultiplier is already 8', () => {
+    const payload: CompactGemsPayload = {
+      game: 'poe1',
+      count: 1,
+      gems: [
+        {
+          id: 'test_poe1_swordstorm_nodup',
+          en: 'Swordstorm',
+          zh: '剑刃风暴',
+          cat: 'active',
+          color: 'green',
+          tags: ['Attack', 'Melee', 'AoE'],
+          sdata: { dpsMultiplier: 8, BaseMultiplier: 1.0 },
+        },
+      ],
+    };
+    registerGemsData('poe1', payload);
+
+    const b = createSamplePoe1Build();
+    b.tree.allocatedNodeIds = [];
+    const w = makeTestWeapon('w1', 100, 1.0, 5);
+    b.items = { w1: w };
+    b.equipped = { 'Weapon 1': 'w1' };
+    b.skills = [
+      {
+        id: 'g1',
+        label: 'Main',
+        slot: 'Body Armour',
+        enabled: true,
+        gems: [{ instanceId: 'gm1', gemId: 'test_poe1_swordstorm_nodup', level: 20, quality: 0, enabled: true }],
+      },
+    ];
+    b.mainSkillGroupId = 'g1';
+    const out = calculateBuild(b);
+    const impliedMult =
+      out.offence.hitDps /
+      Math.max(1, out.offence.averageHit * out.offence.speed * (out.offence.hitChance / 100));
+    expect(impliedMult).toBeCloseTo(8, 1);
+  });
+
+  it('applies PoE 2 channelPercentOfAttackTime to hitRateForDps even when showAverage is true', () => {
+    const payload: CompactGemsPayload = {
+      game: 'poe2',
+      count: 2,
+      gems: [
+        {
+          id: 'test_poe2_perfect_strike_ch',
+          en: 'Test Perfect Strike',
+          zh: '测试完美打击',
+          cat: 'active',
+          color: 'red',
+          tags: ['Attack', 'Melee'],
+          sdata: {
+            BaseMultiplier: 1.0,
+            channelPercentOfAttackTime: 0.35,
+            showAverage: true,
+          },
+        },
+      ],
+    };
+    registerGemsData('poe2', payload);
+
+    const b = createSamplePoe2Build();
+    b.tree.allocatedNodeIds = [];
+    const w = makeTestWeapon('w1', 100, 1.0, 5);
+    b.items = { w1: w };
+    b.equipped = { 'Weapon 1': 'w1' };
+    b.skills = [
+      {
+        id: 'g1',
+        label: 'Main',
+        slot: 'Body Armour',
+        enabled: true,
+        gems: [{ instanceId: 'gm1', gemId: 'test_poe2_perfect_strike_ch', level: 20, quality: 0, enabled: true }],
+      },
+    ];
+    b.mainSkillGroupId = 'g1';
+    const out = calculateBuild(b);
+    const impliedRateMult =
+      out.offence.hitDps /
+      Math.max(1, out.offence.averageHit * out.offence.speed * (out.offence.hitChance / 100));
+    expect(impliedRateMult).toBeCloseTo(1 / 0.35, 1);
+  });
+
+  it('weights PoE 1 ImpaleChanceOnCrit across crit chance', () => {
+    const payload: CompactGemsPayload = {
+      game: 'poe1',
+      count: 1,
+      gems: [
+        {
+          id: 'test_poe1_impale_crit',
+          en: 'Test Impale Strike',
+          zh: '测试穿刺打击',
+          cat: 'active',
+          color: 'red',
+          tags: ['Attack', 'Melee'],
+          sdata: { BaseMultiplier: 1.0 },
+          cmods: [
+            { n: 'ImpaleChanceOnCrit', t: 'BASE', v: 100 },
+            { n: 'CritChance', t: 'INC', v: 2000 },
+          ],
+        },
+      ],
+    };
+    registerGemsData('poe1', payload);
+
+    const b = createSamplePoe1Build();
+    b.tree.allocatedNodeIds = [];
+    const w = makeTestWeapon('w1', 200, 1.0, 10);
+    b.items = { w1: w };
+    b.equipped = { 'Weapon 1': 'w1' };
+    b.skills = [
+      {
+        id: 'g1',
+        label: 'Main',
+        slot: 'Body Armour',
+        enabled: true,
+        gems: [{ instanceId: 'gm1', gemId: 'test_poe1_impale_crit', level: 20, quality: 0, enabled: true }],
+      },
+    ];
+    b.mainSkillGroupId = 'g1';
+    const out = calculateBuild(b);
+    expect(out.offence.critChance).toBeGreaterThan(50);
+    expect(out.offence.impaleDps ?? 0).toBeGreaterThan(out.offence.hitDps * 0.25);
   });
 });

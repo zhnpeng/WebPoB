@@ -11493,11 +11493,31 @@ function computeGroupOffence(
       speedExact = (speedExact * mineThrowCount) / (1 + (mineThrowCount - 1) * 0.1);
     }
   }
-  const effCooldown =
+  let supportAddedCooldown = 0;
+  if (build.game === 'poe2') {
+    for (const gm of mainGroup.gems) {
+      if (!gm.enabled) continue;
+      const gd = getGemById('poe2', gm.gemId);
+      if (!gd || gd.category !== 'support') continue;
+      if (/^poe2_supportmeta/i.test(gd.id)) continue;
+      const supCd =
+        gd.cooldown ??
+        (typeof gd.skillData?.cooldown === 'number' && gd.skillData.cooldown > 0
+          ? gd.skillData.cooldown
+          : 0);
+      if (supCd > 0) supportAddedCooldown += supCd;
+    }
+  }
+  const baseSkillCooldown =
     activeDef.cooldown ??
     (typeof activeSkillData?.cooldown === 'number' && activeSkillData.cooldown > 0
       ? activeSkillData.cooldown
-      : undefined);
+      : 0);
+  const rawEffCooldown =
+    baseSkillCooldown +
+    supportAddedCooldown +
+    Math.max(0, skillDb.sum('BASE', 'CooldownTime', flags, kwFlags));
+  const effCooldown = rawEffCooldown > 0 ? rawEffCooldown : undefined;
   if (effCooldown && effCooldown > 0 && !specialSkillDmg.bypassCooldown) {
     const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
     const cdRepeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
@@ -11967,7 +11987,11 @@ function computeGroupOffence(
         : 0.4;
     const sbOrbMult = 1 + Math.floor((sbBaseDur * sbDurMod * 10) / (sbJump * 10));
     dynamicPreDamageDpsMult *= Math.max(1, sbOrbMult);
-  } else if (build.game === 'poe1' && activeNameLower === 'swordstorm') {
+  } else if (
+    build.game === 'poe1' &&
+    activeNameLower === 'swordstorm' &&
+    !(typeof activeSkillData?.dpsMultiplier === 'number' && activeSkillData.dpsMultiplier > 1)
+  ) {
     dynamicPreDamageDpsMult *= 8;
   } else if (build.game === 'poe2' && activeNameLower === 'bonestorm') {
     const bsStages = Math.max(1, skillDb.getEvalContext().multipliers.BonestormStage ?? 20);
@@ -12090,15 +12114,43 @@ function computeGroupOffence(
     ? Math.round(avgHitWithCrit * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100
     : 0;
 
-  // Impale DPS (PoB 1 CalcOffence.lua:5658-5680: 10% stored PRE-MITIGATION phys hit * (1 + impaleEffect) * impaleStacks,
+  // Impale DPS (PoB 1 CalcOffence.lua:5648-5680: 10% stored PRE-MITIGATION phys hit * (1 + impaleEffect) * impaleStacks,
   // mitigated by enemy armour against the combined impale hit + EnemyImpalePhysicalDamageReduction, capped at 75% PDR)
-  const impaleChance = isAttack ? Math.min(100, Math.max(0, skillDb.sum('BASE', 'ImpaleChance', flags, kwFlags))) : 0;
+  const impaleChanceNonCrit = isAttack
+    ? Math.min(100, Math.max(0, skillDb.sum('BASE', 'ImpaleChance', flags, kwFlags)))
+    : 0;
+  const impaleChanceOnCrit = isAttack
+    ? Math.min(
+        100,
+        Math.max(
+          0,
+          impaleChanceNonCrit + skillDb.sum('BASE', 'ImpaleChanceOnCrit', flags, kwFlags),
+        ),
+      )
+    : 0;
+  const impaleCritFrac = Math.min(1, Math.max(0, critChance / 100));
+  const impaleChance = isAttack
+    ? impaleChanceNonCrit * (1 - impaleCritFrac) + impaleChanceOnCrit * impaleCritFrac
+    : 0;
   let impaleDps = 0;
   if (isAttack && impaleChance > 0 && preMitigationHitByType.Physical > 0) {
-    const impaleEffectInc = skillDb.sum('INC', 'ImpaleEffect', flags, kwFlags);
+    const bleedChanceForImpale = Math.min(
+      1,
+      Math.max(0, skillDb.sum('BASE', 'BleedChance', flags, kwFlags) / 100),
+    );
+    const impaleEffectOnBleed =
+      skillDb.sum('INC', 'ImpaleEffectOnBleed', flags, kwFlags) * bleedChanceForImpale;
+    const impaleEffectInc =
+      skillDb.sum('INC', 'ImpaleEffect', flags, kwFlags) + impaleEffectOnBleed;
     const impaleEffectMore = Math.round(skillDb.more('ImpaleEffect', flags, kwFlags) * 100) / 100;
     const impaleStoredDamage = 0.1 * Math.max(0, 1 + impaleEffectInc / 100) * impaleEffectMore;
-    const maxImpaleHits = 5 + skillDb.sum('BASE', 'ImpaleStacksMax', flags, kwFlags);
+    const impaleAddDurMult =
+      1 + Math.max(0, skillDb.sum('BASE', 'ImpaleAdditionalDurationChance', flags, kwFlags)) / 100;
+    const rawMaxImpaleHits =
+      (5 + skillDb.sum('BASE', 'ImpaleStacksMax', flags, kwFlags)) * impaleAddDurMult;
+    const configImpaleStacks = groupEnemyDb.sum('BASE', 'Multiplier:ImpaleStacks');
+    const maxImpaleHits =
+      configImpaleStacks > 0 ? Math.min(rawMaxImpaleHits, configImpaleStacks) : rawMaxImpaleHits;
     const impaleHitDamageMod = impaleStoredDamage * maxImpaleHits;
     const storedHitAvg = preMitigationHitByType.Physical * fowAvgMult;
     const impaleEnemyArmour = Math.max(
@@ -12383,7 +12435,7 @@ function computeGroupOffence(
   const hasHitTimeOverride =
     typeof activeSkillData?.hitTimeOverride === 'number' && activeSkillData.hitTimeOverride > 0;
   const selfCastCooldownDisablesAvg =
-    Boolean(effCooldown && effCooldown > 0) &&
+    Boolean(baseSkillCooldown > 0) &&
     !isTrapSkill &&
     !isMineSkill;
   const showAverage =
