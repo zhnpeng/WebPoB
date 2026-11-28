@@ -1792,4 +1792,85 @@ describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives',
     const resolved = resolveActiveSocketedJewels(build, tree, new Set([1, 21984]));
     expect(resolved.some((r) => r.nodeId === 41876 && r.jewel.id === 'sp-41876')).toBe(true);
   });
+
+  it("evaluates Chieftain Ngamahu, Flame's Advance (+4 Str & damage-to-Fire transform) on Non-Unique Jewels in Basic/Large sockets while excluding Unique jewels and Medium/Small cluster sub-sockets", () => {
+    const tree: PassiveTreeData = {
+      game: 'poe1',
+      version: '3_29',
+      bounds: { minX: -3000, maxX: 3000, minY: -3000, maxY: 3000 },
+      classStartNodeIds: { Marauder: 1 },
+      groups: {},
+      nodes: {
+        1: { ...mkNode(1, 'Marauder', 'start', 0, 0), classStartId: 'Marauder' },
+        50692: {
+          ...mkNode(50692, "Ngamahu, Flame's Advance", 'notable', -2500, -2500, [
+            'Non-Unique Jewels cause Increases and Reductions to other Damage Types in a Large Radius to be Transformed to apply to Fire Damage',
+            'Non-Unique Jewels cause Small and Notable Passive Skills in a Large Radius to\nalso grant +4 to Strength',
+          ]),
+          ascendancyId: 'Chieftain',
+        },
+        // Main-tree Basic Jewel Socket with a Magic Eye Jewel
+        100: mkNode(100, 'Basic Jewel Socket', 'jewel', 0, 0),
+        // Cluster sub-socket (Medium Jewel Socket) with a Magic Eye Jewel — MUST NOT have a radius!
+        101: mkNode(101, 'Medium Jewel Socket', 'jewel', 100, 0),
+        // Main-tree Basic Jewel Socket with a Unique Jewel — MUST NOT trigger Ngamahu!
+        102: mkNode(102, 'Basic Jewel Socket', 'jewel', 200, 0),
+        // Passives inside Large radius (1800px) of socket 100
+        10: mkNode(10, 'Cold Node', 'small', 400, 0, ['12% increased Cold Damage']),
+        11: mkNode(11, 'Phys Notable', 'notable', 800, 0, ['25% increased Physical Damage']),
+        12: mkNode(12, 'Keystone', 'keystone', 500, 0, ['Resolute Technique']),
+        // Passive outside Large radius (> 1800px)
+        13: mkNode(13, 'Far Node', 'small', 2500, 0, ['10% increased Lightning Damage']),
+      },
+    };
+    const magicJewel = mkItem({
+      id: 'j-magic',
+      name: 'Sapphire Ghastly Eye Jewel',
+      baseName: 'Ghastly Eye Jewel',
+      rarity: 'MAGIC',
+      explicits: ['+10 to Intelligence'],
+    });
+    const clusterMagicJewel = mkItem({
+      id: 'j-cluster-magic',
+      name: 'Murderous Eye Jewel',
+      baseName: 'Murderous Eye Jewel',
+      rarity: 'MAGIC',
+      explicits: ['+10 to Dexterity'],
+    });
+    const uniqueJewel = mkItem({
+      id: 'j-unique',
+      name: 'The Adorned',
+      baseName: 'Crimson Jewel',
+      rarity: 'UNIQUE',
+      explicits: ['100% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels'],
+    });
+    const alloc = new Set([1, 50692, 100, 101, 102, 10, 11, 12, 13]);
+    const res = evaluateRadiusAndDistanceJewels(
+      [
+        { nodeId: 100, jewel: magicJewel },
+        { nodeId: 101, jewel: clusterMagicJewel },
+        { nodeId: 102, jewel: uniqueJewel },
+      ],
+      tree,
+      alloc,
+      1,
+    );
+    // Only socket 100 (Basic Jewel Socket, Magic) grants +4 Str to nodes 10 (small) & 11 (notable) = +8 Str!
+    // Node 12 (keystone), node 13 (out of radius), socket 101 (Medium Jewel Socket), socket 102 (Unique) excluded.
+    const strMods = res.addedMods.filter((m) => m.name === 'Str' && m.type === 'BASE');
+    expect(strMods.reduce((s, m) => s + Number(m.value), 0)).toBe(8);
+    // Damage transform converts 12% Cold + 25% Physical -> +37% FireDamage (and subtracts -12% Cold, -25% Phys)
+    const fireInc = res.addedMods
+      .filter((m) => m.name === 'FireDamage' && m.type === 'INC')
+      .reduce((s, m) => s + Number(m.value), 0);
+    const coldInc = res.addedMods
+      .filter((m) => m.name === 'ColdDamage' && m.type === 'INC')
+      .reduce((s, m) => s + Number(m.value), 0);
+    const physInc = res.addedMods
+      .filter((m) => m.name === 'PhysicalDamage' && m.type === 'INC')
+      .reduce((s, m) => s + Number(m.value), 0);
+    expect(fireInc).toBe(37);
+    expect(coldInc).toBe(-12);
+    expect(physInc).toBe(-25);
+  });
 });
