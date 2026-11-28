@@ -1320,6 +1320,48 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     zhPattern: /^奉献的生命上限(?:提高|增加)\s*(\d+)%$/,
     toEn: (_, v) => `Offerings have ${v}% increased Maximum Life`,
   },
+  // Wave 7G live WeGame Bonded / Idol / Defence / Companion CN rules
+  {
+    zhPattern: /^每级\s*\+(\d+)\s*(?:最大生命|生命上限)$/,
+    toEn: (_, v) => `+${v} to maximum Life per Level`,
+  },
+  {
+    zhPattern: /^获得额外(物理|火焰|冰霜|冰冷|闪电|混沌)伤害[，,]?\s*其数值等同于(物理|火焰|冰霜|冰冷|闪电|元素)伤害的\s*(\d+)%$/,
+    toEn: (_, toEl, fromEl, v) =>
+      `Gain ${v}% of ${ZH_DAMAGE_TYPE_TO_EN[fromEl] ?? fromEl} Damage as Extra ${ZH_DAMAGE_TYPE_TO_EN[toEl] ?? toEl} Damage`,
+  },
+  {
+    zhPattern: /^耐力球[，,]?\s*狂怒球[，,]?\s*以及暴击球的持续时间(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Endurance, Frenzy and Power Charge Duration`,
+  },
+  {
+    zhPattern: /^变形时[，,]?\s*技能速度(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Skill Speed while Shapeshifted`,
+  },
+  {
+    zhPattern: /^你在场范围内的伙伴的所有元素抗性\s*([+-]?\d+)%$/,
+    toEn: (_, v) => `Companions in your Presence have ${v}% to all Elemental Resistances`,
+  },
+  {
+    zhPattern: /^你在场范围内的伙伴的混沌抗性\s*([+-]?\d+)%$/,
+    toEn: (_, v) => `Companions in your Presence have ${v}% to Chaos Resistance`,
+  },
+  {
+    zhPattern: /^粉碎的护甲(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, v) => `${v}% increased Armour Break`,
+  },
+  {
+    zhPattern: /^每\s*(\d+)\s*点(?:最大生命|生命上限)使增益技能的精魂保留效能(?:提高|增加)\s*(\d+)%$/,
+    toEn: (_, div, v) => `${v}% increased Spirit Reservation Efficiency of Buff Skills per ${div} maximum Life`,
+  },
+  {
+    zhPattern: /^所受伤害吸纳为生命时还会吸纳为能量护盾$/,
+    toEn: () => 'Damage Taken Recouped as Life is also Recouped as Energy Shield',
+  },
+  {
+    zhPattern: /^受到伤害的\s*(\d+)%\s*穿透能量护盾$/,
+    toEn: (_, v) => `${v}% of Damage taken bypasses Energy Shield`,
+  },
 ];
 
 const EN_TO_ZH_RULES: EnToZhRule[] = [

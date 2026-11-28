@@ -207,6 +207,15 @@ describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
       ['技能有 20% 的几率不移除能量球，但仍视作消耗了它们', 'Skills have a 20% chance to not remove Charges when consuming them'],
       ['榴弹技能发射 1 个额外投射物', 'Grenade Skills fire an additional Projectile'],
       ['+4 怒火上限', '+4 to Maximum Rage'],
+      // Wave 7G live WeGame Bonded / Defence / Companion CN rules
+      ['Bonded: 每级 +1 生命上限', 'Bonded: +1 to maximum Life per Level'],
+      ['Bonded: 获得额外混沌伤害，其数值等同于物理伤害的 13%', 'Bonded: Gain 13% of Physical Damage as Extra Chaos Damage'],
+      ['Bonded: 耐力球，狂怒球，以及暴击球的持续时间提高 25%', 'Bonded: 25% increased Endurance, Frenzy and Power Charge Duration'],
+      ['Bonded: 变形时，技能速度提高 10%', 'Bonded: 10% increased Skill Speed while Shapeshifted'],
+      ['你在场范围内的伙伴的所有元素抗性-20%', 'Companions in your Presence have -20% to all Elemental Resistances'],
+      ['粉碎的护甲提高 13%', '13% increased Armour Break'],
+      ['每 100 点生命上限使增益技能的精魂保留效能提高 1%', '1% increased Spirit Reservation Efficiency of Buff Skills per 100 maximum Life'],
+      ['受到伤害的 5% 穿透能量护盾', '5% of Damage taken bypasses Energy Shield'],
     ];
 
     for (const [zh, en] of cases) {
