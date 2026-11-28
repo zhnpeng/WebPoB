@@ -1983,4 +1983,19 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       }),
     ]);
   });
+
+  it('Wave 7C: Champion Fortify-on-hit, First to Strike Full-Life Intimidate, and Fortitude ally share', () => {
+    expect(parseModLine('Melee Hits from Strike Skills Fortify', 'Item')).toEqual([
+      expect.objectContaining({ name: 'FortifyOnHit', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('Melee Hits which Stun Fortify', 'Item')).toEqual([
+      expect.objectContaining({ name: 'FortifyOnHit', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine('Your Hits permanently Intimidate Enemies that are on Full Life', 'Tree: First to Strike, Last to Fall'),
+    ).toEqual([expect.objectContaining({ name: 'IntimidateOnFullLife', type: 'FLAG', value: true })]);
+    expect(
+      parseModLine('Allies within 6 metres count as having Fortification equal to yours', 'Tree: Fortitude'),
+    ).toEqual([expect.objectContaining({ name: 'AlliesShareFortification', type: 'FLAG', value: true })]);
+  });
 });

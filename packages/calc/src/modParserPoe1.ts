@@ -2914,6 +2914,19 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       },
     ],
   },
+  // Wave 7C: Champion 3-pack Fortify / Intimidate / Fortitude notable lines
+  {
+    pattern: /^Melee Hits (?:from Strike Skills|which Stun) Fortify$/i,
+    build: (_, src) => [mkMod('FortifyOnHit', 'FLAG', true, src, ModFlag.Melee)],
+  },
+  {
+    pattern: /^Your Hits permanently Intimidate Enemies that are on Full Life$/i,
+    build: (_, src) => [mkMod('IntimidateOnFullLife', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Allies within \d+ metres count as having Fortification equal to yours$/i,
+    build: (_, src) => [mkMod('AlliesShareFortification', 'FLAG', true, src)],
+  },
 ];
 
 /**
