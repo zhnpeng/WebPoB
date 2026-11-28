@@ -7080,13 +7080,14 @@ function computeGroupOffence(
       for (const rawLine of [...slotItem.implicits, ...slotItem.explicits]) {
         const line = rawLine.replace(/\{[^}]*\}/g, '').trim();
         let m = line.match(
-          /^Socketed (?:(Vaal) )?(?:Gems|Skills) deal (\d+)% (more|less) (Attack |Spell |Elemental |Physical |Chaos |Fire |Cold |Lightning |Area |Projectile )?Damage( over Time)?$/i,
+          /^Socketed (?:(Vaal) )?(?:Gems|Skills) deal (\d+)% (more|less) (Attack |Spell |Elemental |Physical |Chaos |Fire |Cold |Lightning |Area |Projectile )?Damage( over Time)?(?: while on (Low|Full) Life)?$/i,
         );
         if (m) {
           if (m[1] && !isVaalActive) continue;
           const val = (m[3]!.toLowerCase() === 'less' ? -1 : 1) * Number(m[2]);
           const qual = (m[4] ?? '').trim().toLowerCase();
           const isDot = Boolean(m[5]);
+          const lifeCondition = m[6] ? `${m[6].toLowerCase() === 'low' ? 'Low' : 'Full'}Life` : undefined;
           let statName = 'Damage';
           let mFlags = isDot ? ModFlag.Dot : 0;
           if (qual === 'attack') mFlags |= ModFlag.Attack;
@@ -7099,11 +7100,16 @@ function computeGroupOffence(
           else if (qual === 'fire') statName = 'FireDamage';
           else if (qual === 'cold') statName = 'ColdDamage';
           else if (qual === 'lightning') statName = 'LightningDamage';
-          const alreadyFromSocketedIn = skillDb
-            .calcStat(statName, mFlags, 0)
-            .sources.some((s) => s.type === 'MORE' && Number(s.value) === val && s.source.includes(slotItem.name));
+          const alreadyFromSocketedIn = skillDb.entriesByPrefix(statName).some(([, mods]) => mods.some((mod) =>
+            mod.name === statName && mod.type === 'MORE' && Number(mod.value) === val && mod.flags === mFlags &&
+            mod.source.includes(slotItem.name) &&
+            (lifeCondition
+              ? mod.tags?.some((tag) => tag.type === 'Condition' && tag.var === lifeCondition)
+              : !mod.tags?.some((tag) => tag.type === 'Condition')),
+          ));
           if (!alreadyFromSocketedIn) {
-            skillDb.addMod({ name: statName, type: 'MORE', value: val, flags: mFlags, keywordFlags: 0, source: slotModSrc });
+            skillDb.addMod({ name: statName, type: 'MORE', value: val, flags: mFlags, keywordFlags: 0, source: slotModSrc,
+              ...(lifeCondition ? { tags: [{ type: 'Condition' as const, var: lifeCondition }] } : {}) });
           }
           continue;
         }
