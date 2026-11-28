@@ -4,6 +4,7 @@ import {
   type Build,
   type EquipmentSlotId,
   type GameId,
+  type GemDefinition,
   type Item,
   type Mod,
   type ModType,
@@ -19,6 +20,7 @@ import {
 } from './equipmentAndFlasks.js';
 import type { ModDB } from './modDb.js';
 import { parseModLines, type ParseModOptions } from './modParser.js';
+import { parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
 
 // ============================================================================
 // Shared Helpers & Structural Types
@@ -1737,6 +1739,45 @@ export interface EnergyBladeTransformResult {
   lightningMin: number;
   lightningMax: number;
   weaponStats: WeaponBaseStats;
+}
+
+/** Effective gem metadata for buffs consumed by post-pool unique mechanics. */
+export function resolveActiveSkillsForUniqueMechanics(
+  build: Build,
+  db: ModDB,
+  lookupGem: (id: string) => GemDefinition | undefined,
+): Array<{ name: string; level: number; quality: number; enabled: boolean }> {
+  return build.skills.filter((group) => {
+    if (!group.enabled) return false;
+    if (group.slot?.startsWith('Weapon ')) {
+      return group.slot.includes('Swap') === (build.activeWeaponSet === 2);
+    }
+    return true;
+  }).flatMap((group) => {
+    const item = group.slot && build.equipped[group.slot] ? build.items[build.equipped[group.slot]!] : undefined;
+    const socketed = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
+    return group.gems.filter((gem) => gem.enabled).flatMap((gem) => {
+      const def = lookupGem(gem.gemId);
+      if (!def || def.category !== 'active') return [];
+      const bonus = resolveGemBonuses(def, db, socketed);
+      let supportLevels = 0;
+      let supportQuality = 0;
+      for (const support of group.gems) {
+        if (!support.enabled) continue;
+        const supportDef = lookupGem(support.gemId);
+        if (!supportDef || supportDef.category !== 'support' ||
+          !/^(?:awakened )?(?:enhance|empower)(?: support)?$/i.test(supportDef.name.en)) continue;
+        const supportBonus = resolveGemBonuses(supportDef, db, socketed);
+        const supportLevel = Math.max(1, Math.min(40, support.level + supportBonus.levelBonus));
+        const linkedBonus = resolveSupportGemLevelBonus(supportDef, def, supportLevel);
+        supportLevels = Math.max(supportLevels, linkedBonus.levelBonus);
+        supportQuality = Math.max(supportQuality, linkedBonus.qualityBonus);
+      }
+      return [{ name: def.name.en,
+        level: Math.max(1, Math.min(40, gem.level + bonus.levelBonus + supportLevels)),
+        quality: Math.max(0, gem.quality + bonus.qualityBonus + supportQuality), enabled: true }];
+    });
+  });
 }
 
 export interface PostPoolUniqueContext {

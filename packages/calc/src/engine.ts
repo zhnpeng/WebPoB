@@ -95,6 +95,7 @@ import {
   evaluatePerSocketItemModifiers,
   evaluatePostPoolBuildEnablingUniques,
   evaluatePreStatBuildEnablingUniques,
+  resolveActiveSkillsForUniqueMechanics,
   type PostPoolUniqueResult,
   type PreStatUniqueResult,
 } from './uniqueMechanicsRuntime.js';
@@ -6012,17 +6013,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   }
 
   // Post-Pool Build-Enabling Uniques (Crown of Eyes, Iron Fortress, Replica Alberon, HoWA, Brutus, Pillar, Rathpith, Perseverance, Ephemeral Edge, Energy Blade, Doryani's Prototype) & Nightgrip Ward->Chaos
-  const activeSkillsListForUniques = build.skills
-    .filter((g) => g.enabled)
-    .flatMap((g) =>
-      g.gems
-        .filter((gm) => gm.enabled)
-        .map((gm) => {
-          const gd = getGemById(build.game, gm.gemId);
-          return gd ? { name: gd.name.en, level: gm.level, quality: gm.quality, enabled: true } : null;
-        })
-        .filter((x): x is NonNullable<typeof x> => x !== null),
-    );
+  const activeSkillsListForUniques = resolveActiveSkillsForUniqueMechanics(
+    build, db, (id) => getGemById(build.game, id),
+  );
   const postUniqueRes: PostPoolUniqueResult = evaluatePostPoolBuildEnablingUniques({
     db,
     equippedItems: nonFlaskEquippedForUniques,
@@ -7563,6 +7556,8 @@ function computeGroupOffence(
         .sources.filter((s) => s.type === 'BASE' && s.source === skillSrc)
         .reduce((acc, s) => acc + (typeof s.value === 'number' ? s.value : 0), 0);
       const deltaMulti = targetSecondFormMulti - existingSkillMulti;
+      skillDb.addMod({ name: 'IceSpearSecondFormQualityApplied', type: 'FLAG', value: true,
+        flags: 0, keywordFlags: 0, source: skillSrc });
       if (deltaMulti !== 0) {
         skillDb.addMod({
           name: 'CritMultiplier',
@@ -10729,12 +10724,18 @@ function computeGroupOffence(
       }
     }
     if (skillDb.flag('FarShot', flags, kwFlags) && (flags & ModFlag.Projectile) !== 0) {
+      // Historical builds may resolve to a newer static tree when their exact
+      // tree is unavailable; the pre-3.25 Far Shot keyword still uses its old ramp.
+      const treeVersion = build.tree.treeVersion.match(/^(\d+)[_.](\d+)/);
+      const legacyFarShot = !skillDb.flag('FarShotModern') ||
+        (treeVersion !== null && Number(treeVersion[1]) === 3 && Number(treeVersion[2]) < 25);
+      skillDb.setCondition('LegacyFarShot', legacyFarShot);
       const projDist = Number(build.config.rawInputs?.projectileDistance ?? 0);
-      if (projDist > 0) {
+      if (legacyFarShot && projDist > 0) {
         let fsMore = 0;
         if (projDist <= 10) fsMore = -20;
-        else if (projDist <= 35) fsMore = -20 * (1 - (projDist - 10) / 25);
-        else fsMore = 30 * Math.min(1, (projDist - 35) / 35);
+        else if (projDist <= 25) fsMore = -20 * (1 - (projDist - 10) / 15);
+        else fsMore = 60 * Math.min(1, (projDist - 25) / 45);
         if (fsMore !== 0) {
           skillDb.addMod({
             name: 'Damage',
@@ -11016,7 +11017,7 @@ function computeGroupOffence(
     critChance = Math.round(postBifurcateCrit * (isAttack ? hitChance / 100 : 1) * 100) / 100;
     const overridePoe1Multi = skillDb.override('CritMultiplierOverride', flags, kwFlags);
     const enemyCritMultiInc = 1 + groupEnemyDb.sum('INC', 'SelfCritMultiplier', flags, kwFlags) / 100;
-    const hasSkillQualityCritMulti = skillDb
+    const hasSkillQualityCritMulti = skillDb.flag('IceSpearSecondFormQualityApplied') || skillDb
       .calcStat('CritMultiplier', flags, kwFlags)
       .sources.some((s) => /quality/i.test(s.source));
     const iceSpearSecondFormQualMulti =

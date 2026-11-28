@@ -1827,6 +1827,14 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   // Wave 4V: Elementalist Shaper of Storms (ShockMinimum wired natively in engine.ts:5728)
   {
+    pattern: /^Projectiles gain Damage as they travel farther, dealing up to (\d+)% more Damage with Hits and Ailments$/i,
+    build: (m, src) => [{
+      ...mkMod('Damage', 'MORE', Number(m[1]), src, 0, KeywordFlag.Hit | KeywordFlag.Ailment),
+      tags: [{ type: 'Condition' as const, var: 'DistanceRamp:35:0,70:1' },
+        { type: 'Condition' as const, var: 'LegacyFarShot', neg: true }],
+    }],
+  },
+  {
     pattern: /^(\d+)% more Damage with Ignites you inflict with Hits for which the highest Damage Type is Fire$/i,
     build: (m, src) => [
       mkMod('ChecksHighestDamage', 'FLAG', true, src),

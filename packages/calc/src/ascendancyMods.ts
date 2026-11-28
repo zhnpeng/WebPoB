@@ -964,13 +964,22 @@ function applyPoe1PreStatAscendancies(
   const farShotNode = nodes.get('far shot');
   if (farShotNode) {
     const src = 'Ascendancy: Far Shot';
+    const joinedStats = (farShotNode.stats ?? []).join(' ').replace(/\s+/g, ' ');
+    const modernFarShot = joinedStats.match(/dealing up to (\d+)% more Damage with Hits and Ailments/i);
+    if (modernFarShot && !hasRawSourceMod(db, 'Damage', 'far shot')) {
+      db.addMod({ name: 'Damage', type: 'MORE', value: Number(modernFarShot[1]), source: src,
+        flags: 0, keywordFlags: KeywordFlag.Hit | KeywordFlag.Ailment,
+        tags: [{ type: 'Condition', var: 'DistanceRamp:35:0,70:1' },
+          { type: 'Condition', var: 'LegacyFarShot', neg: true }],
+      });
+    }
+    if (modernFarShot) addMod(db, 'FarShotModern', 'FLAG', true, src);
     if (!db.flag('FarShot')) {
       addMod(db, 'FarShot', 'FLAG', true, src);
     }
-    if (config === undefined) {
+    if (config === undefined && !modernFarShot) {
       // Standalone unit tests without BuildConfig keep max Far Shot bonus (30% MORE);
       // real builds evaluate PoB1 distance ramp in engine.ts via the FarShot flag.
-      const joinedStats = (farShotNode.stats ?? []).join(' ');
       const maxMore = extractNumberFromStats(
         [...(farShotNode.stats ?? []), joinedStats],
         /dealing up\s+to (\d+)% more Damage/i,

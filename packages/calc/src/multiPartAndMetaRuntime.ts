@@ -1125,6 +1125,15 @@ export function evaluatePersistentBuffAndStanceSkills(
       const def = getGemDef(gem.gemId);
       if (!def || def.category !== 'active') continue;
 
+      // PoB1 CalcPerform: chilling areas guarantee Chill independently of a
+      // hit or the manual enemy-Chilled checkbox (e.g. Vortex + Bonechill).
+      if (game === 'poe1' && def.skillTypes?.some((t) => t.toLowerCase() === 'chillingarea')) {
+        addEnemyMod({ name: 'Condition:Chilled', type: 'FLAG', value: true,
+          flags: 0, keywordFlags: 0, source: `Skill: ${def.name.en}` });
+        addPlayerMod({ name: 'Condition:EnemyChilled', type: 'FLAG', value: true,
+          flags: 0, keywordFlags: 0, source: `Skill: ${def.name.en}` });
+      }
+
       const rawName = def.name.en.trim();
       const lower = rawName.toLowerCase();
       const level = Math.max(1, Math.min(40, Math.round(gem.level || 20)));
@@ -1139,7 +1148,9 @@ export function evaluatePersistentBuffAndStanceSkills(
         }
         if (vaalEnabled) {
           playerDb.setCondition('VaalSkillActive', true);
-          if (lower === 'vaal haste') {
+          const vaalHasteAlreadyApplied = playerDb.calcStat('Speed', ModFlag.Attack).sources
+            .some((s) => s.source.startsWith('Aura/Buff: Vaal Haste'));
+          if (lower === 'vaal haste' && !vaalHasteAlreadyApplied) {
             const speedBonus = 24 + Math.min(12, Math.floor((level - 1) * 0.5));
             addPlayerMod({
               name: 'Speed',
