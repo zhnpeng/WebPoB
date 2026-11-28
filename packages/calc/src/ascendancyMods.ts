@@ -825,7 +825,18 @@ function applyPoe1PreStatAscendancies(
   // --- PoE 1 Elementalist ---
   if (nodes.has('shaper of flames')) {
     const src = 'Ascendancy: Shaper of Flames';
-    addMod(db, 'IgniteDamage', 'MORE', 25, src, ModFlag.Ailment | ModFlag.Dot, KeywordFlag.Ignite);
+    addMod(db, 'ChecksHighestDamage', 'FLAG', true, src);
+    if (!hasRawSourceMod(db, 'IgniteDamage', 'shaper of flames')) {
+      db.addMod({
+        name: 'IgniteDamage',
+        type: 'MORE',
+        value: 25,
+        source: src,
+        flags: ModFlag.Ailment | ModFlag.Dot,
+        keywordFlags: KeywordFlag.Ignite,
+        tags: [{ type: 'Condition', var: 'FireIsHighestDamageType' }],
+      });
+    }
     addMod(db, 'IgniteChance', 'BASE', 100, src);
     addMod(db, 'AllDamageCanIgnite', 'FLAG', true, src);
   }
@@ -1064,10 +1075,20 @@ function applyPoe1PreStatAscendancies(
     }
   }
 
-  if (nodes.has('pious path')) {
+  const piousPath = nodes.get('pious path');
+  if (piousPath) {
     const src = 'Ascendancy: Pious Path';
     addMod(db, 'ConsecratedGroundEsRegen', 'FLAG', true, src);
-    addMod(db, 'ConsecratedGroundEffect', 'INC', 50, src);
+    // Removed in 3.25: use the selected historical tree's text, and do not
+    // duplicate the modifier already parsed from that node.
+    const groundEffect = extractNumberFromStats(
+      piousPath.stats,
+      /(\d+)% increased [Ee]ffect of Consecrated Ground you create/i,
+      piousPath.stats?.length ? 0 : 50,
+    );
+    if (groundEffect > 0 && !hasRawSourceMod(db, 'ConsecratedGroundEffect', 'pious path')) {
+      addMod(db, 'ConsecratedGroundEffect', 'INC', groundEffect, src);
+    }
   }
 
   if (nodes.has('augury of penitence')) {

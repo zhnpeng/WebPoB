@@ -1812,6 +1812,16 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   // Wave 4V: Elementalist Shaper of Storms (ShockMinimum wired natively in engine.ts:5728)
   {
+    pattern: /^(\d+)% more Damage with Ignites you inflict with Hits for which the highest Damage Type is Fire$/i,
+    build: (m, src) => [
+      mkMod('ChecksHighestDamage', 'FLAG', true, src),
+      {
+        ...mkMod('IgniteDamage', 'MORE', Number(m[1]), src, ModFlag.Ailment | ModFlag.Dot, KeywordFlag.Ignite),
+        tags: [{ type: 'Condition' as const, var: 'FireIsHighestDamageType' }],
+      },
+    ],
+  },
+  {
     pattern: /^Shocks from your Hits always increase Damage taken by at least (\d+)%$/i,
     build: (m, src) => [mkMod('ShockMinimum', 'BASE', Number(m[1]), src)],
   },

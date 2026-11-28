@@ -2984,6 +2984,17 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
           ['FireDotMultiplier', 'IgniteDotMultiplier'],
           igniteKw,
         );
+        if (skillDb.flag('ChecksHighestDamage') && !skillDb.flag('IsHighestDamageTypeOVERRIDE')) {
+          // PoB1 CalcOffence: compare hit averages before enemy mitigation;
+          // ties keep the first type in the upstream damage-type order.
+          const hitDamage = input.preMitigationHitByType ?? input.baseDamageByType;
+          const damageTypes: DamageType[] = ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos'];
+          let highestType: DamageType = 'Physical';
+          for (const dt of damageTypes) {
+            if ((hitDamage[dt] ?? 0) > (hitDamage[highestType] ?? 0)) highestType = dt;
+          }
+          skillDb.setCondition('FireIsHighestDamageType', highestType === 'Fire');
+        }
         // PoE 1 Conversion Inheritance for Ignite (CalcOffence.lua:5154-5180):
         // When a non-Fire elemental skill converts damage along Lightning -> Cold -> Fire
         // (e.g. Arc + Call of the Brotherhood + Cold to Fire), converted packets inherit ancestor elemental mods.

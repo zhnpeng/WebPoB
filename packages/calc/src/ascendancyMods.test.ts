@@ -776,6 +776,8 @@ describe('ascendancyMods', () => {
         config: { enemyIsBoss: 'Pinnacle' },
         activeGolemCount: 4,
       });
+      expect(db.more('IgniteDamage', ModFlag.Ailment | ModFlag.Dot, KeywordFlag.Ignite)).toBe(1);
+      db.setCondition('FireIsHighestDamageType', true);
       expect(db.more('IgniteDamage', ModFlag.Ailment | ModFlag.Dot, KeywordFlag.Ignite)).toBeCloseTo(1.25, 5);
       expect(db.sum('BASE', 'IgniteChance')).toBe(100);
       expect(db.sum('BASE', 'ExtraExposure')).toBe(25);
