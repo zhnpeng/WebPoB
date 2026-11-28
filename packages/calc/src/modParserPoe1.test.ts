@@ -2106,4 +2106,47 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       expect.objectContaining({ name: 'IntimidateOnHitChance', type: 'BASE', value: 15 }),
     ]);
   });
+
+  it('Wave 7H: parses Ambidexterity and shard-a/b PoE 1 passives and items', () => {
+    expect(
+      parseModLine('60% increased Attack Damage with Main Hand while Dual Wielding', 'Tree: Ambidexterity'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'MainHandDamage',
+        type: 'INC',
+        value: 60,
+        flags: ModFlag.Attack,
+        tags: [{ type: 'Condition', var: 'DualWielding' }],
+      }),
+    ]);
+    expect(
+      parseModLine('30% increased Attack Speed with Off Hand while Dual Wielding', 'Tree: Ambidexterity'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'OffHandSpeed',
+        type: 'INC',
+        value: 30,
+        flags: ModFlag.Attack,
+        tags: [{ type: 'Condition', var: 'DualWielding' }],
+      }),
+    ]);
+    expect(parseModLine('25% chance to Steal Power, Frenzy, and Endurance Charges on Hit with Claws', 'Mastery')).toEqual([
+      expect.objectContaining({ name: 'StealChargesOnHitChance', type: 'BASE', value: 25, flags: ModFlag.Claw }),
+    ]);
+    expect(parseModLine('Melee Hits have 50% chance to Fortify', 'Tree: Steadfast')).toEqual([
+      expect.objectContaining({ name: 'ChanceToFortify', type: 'BASE', value: 50, flags: ModFlag.Melee }),
+    ]);
+    expect(parseModLine('100% chance to Taunt on Hit', 'Tree: Champion')).toEqual([
+      expect.objectContaining({ name: 'TauntChance', type: 'BASE', value: 100 }),
+    ]);
+    expect(parseModLine('Every second, inflict Withered on nearby Enemies for 15 seconds', 'Tree: Withering Presence')).toEqual([
+      expect.objectContaining({ name: 'WitheredOnNearbyEnemies', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('Nearby Enemies are Blinded', 'Tree: Born in the Shadows')).toEqual([
+      expect.objectContaining({ name: 'NearbyEnemiesBlinded', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('Blind Enemies on Hit', 'Tree')).toEqual([
+      expect.objectContaining({ name: 'BlindChance', type: 'BASE', value: 100 }),
+    ]);
+  });
 });

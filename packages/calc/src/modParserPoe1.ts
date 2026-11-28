@@ -3101,6 +3101,69 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^(\d+)% chance to Intimidate Enemies for \d+ seconds on Hit with Attacks$/i,
     build: (m, src) => [mkMod('IntimidateOnHitChance', 'BASE', Number(m[1]), src, ModFlag.Attack)],
   },
+  // Wave 7H: Shard-A/B near-5% PoE 1 passives & items (Ambidexterity, Claw charge steal, Fortify/Taunt/Blind/Withered/Knockback)
+  {
+    pattern: /^(\d+)% increased Attack Damage with Main Hand while Dual Wielding$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('MainHandDamage', 'INC', Number(m[1]), src, ModFlag.Attack),
+        tags: [{ type: 'Condition', var: 'DualWielding' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(\d+)% increased Attack Speed with Off Hand while Dual Wielding$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('OffHandSpeed', 'INC', Number(m[1]), src, ModFlag.Attack),
+        tags: [{ type: 'Condition', var: 'DualWielding' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(\d+)% chance to Steal Power, Frenzy, and Endurance Charges on Hit with Claws$/i,
+    build: (m, src) => [mkMod('StealChargesOnHitChance', 'BASE', Number(m[1]), src, ModFlag.Claw)],
+  },
+  {
+    pattern: /^Life Flasks gain (\d+) Charges? when you Suppress Spell Damage$/i,
+    build: (m, src) => [mkMod('LifeFlaskChargesOnSuppress', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Melee Hits have (\d+)% chance to Fortify$/i,
+    build: (m, src) => [mkMod('ChanceToFortify', 'BASE', Number(m[1]), src, ModFlag.Melee)],
+  },
+  {
+    pattern: /^(\d+)% chance to Taunt on Hit$/i,
+    build: (m, src) => [mkMod('TauntChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Ignore Stuns while Casting$/i,
+    build: (_, src) => [mkMod('IgnoreStunsWhileCasting', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Melee Hits with Strike Skills always Knockback$/i,
+    build: (_, src) => [mkMod('KnockbackChance', 'BASE', 100, src, ModFlag.Melee)],
+  },
+  {
+    pattern: /^Drops Scorched Ground while moving(?:, lasting \d+ seconds)?$/i,
+    build: (_, src) => [mkMod('DropsScorchedGround', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Every second, inflict Withered on nearby Enemies(?: for \d+ seconds)?$/i,
+    build: (_, src) => [mkMod('WitheredOnNearbyEnemies', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain a Power Charge after Spending a total of (\d+) Mana$/i,
+    build: (m, src) => [mkMod('PowerChargeOnManaSpent', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Nearby Enemies are Blinded$/i,
+    build: (_, src) => [mkMod('NearbyEnemiesBlinded', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Blind Enemies on Hit$/i,
+    build: (_, src) => [mkMod('BlindChance', 'BASE', 100, src)],
+  },
 ];
 
 /**

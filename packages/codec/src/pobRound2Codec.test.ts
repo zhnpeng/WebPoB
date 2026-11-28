@@ -619,5 +619,44 @@ Bismuth Flask
     expect(decodedPoe2Ws.tree.allocatedNodeIds).toContain(61403);
     expect(decodedPoe2Ws.tree.allocatedNodeIds).toContain(2582);
     expect(decodedPoe2Ws.tree.attributeOverrides).toEqual({ 61403: 'str', 2582: 'dex' });
+
+    // Wave 7H: 6-Spec build with activeSpec="3" selects Spec #3 ("Mid game") and never leaks tattoo <Overrides> from Spec #5/#6
+    const multiSpecOverridesXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build className="Witch" ascendClassName="Elementalist" level="100" mainSocketGroup="1" />
+  <Tree activeSpec="3">
+    <Spec title="Entering maps" treeVersion="3_28" nodes="1" />
+    <Spec title="Early game" treeVersion="3_28" nodes="1" />
+    <Spec title="Mid game" treeVersion="3_28" nodes="1,13387">
+      <Overrides>
+        <Override dn="Runegraft of the Fortress" nodeId="13387">+40% increased Defences</Override>
+      </Overrides>
+    </Spec>
+    <Spec title="Endgame Optional" treeVersion="3_28" nodes="1" />
+    <Spec title="Pcharge Stack" treeVersion="3_28" nodes="1,5296">
+      <Overrides>
+        <Override dn="Tattoo of the Hinekora Warrior" nodeId="5296">3% increased Maximum Energy Shield</Override>
+      </Overrides>
+    </Spec>
+    <Spec title="Uber Pcharge" treeVersion="3_28" nodes="1,5296,39841">
+      <Overrides>
+        <Override dn="Tattoo of the Hinekora Warrior" nodeId="5296">3% increased Maximum Energy Shield</Override>
+        <Override dn="Tattoo of the Hinekora Warrior" nodeId="39841">3% increased Maximum Energy Shield</Override>
+      </Overrides>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="2">
+    <SkillSet id="3" title="Entering maps"><Skill enabled="true"><Gem nameSpec="Winter Orb" level="18" quality="0" enabled="true" /></Skill></SkillSet>
+    <SkillSet id="2" title="Mid game"><Skill enabled="true"><Gem nameSpec="Winter Orb" level="21" quality="20" enabled="true" /></Skill></SkillSet>
+  </Skills>
+  <Items activeItemSet="2"><ItemSet id="3" title="Entering maps" /><ItemSet id="2" title="Mid game" /></Items>
+  <Config activeConfigSet="2"><ConfigSet id="3" /><ConfigSet id="2" /></Config>
+</PathOfBuilding>`;
+    const decodedMultiSpec = xmlToBuild(multiSpecOverridesXml);
+    expect(decodedMultiSpec.activeTreeSpecIndex).toBe(2);
+    expect(decodedMultiSpec.tree.title).toBe('Mid game');
+    expect(Object.keys(decodedMultiSpec.tree.nodeOverrides ?? {})).toEqual(['13387']);
+    expect(decodedMultiSpec.treeSpecs?.[5]?.title).toBe('Uber Pcharge');
+    expect(Object.keys(decodedMultiSpec.treeSpecs?.[5]?.nodeOverrides ?? {})).toEqual(['5296', '39841']);
   });
 });
