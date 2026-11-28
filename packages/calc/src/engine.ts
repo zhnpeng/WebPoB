@@ -116,9 +116,9 @@ function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; it
         continue;
       }
       if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) {
-        // Only skip Weapon 1/2 if swap weapon is actually equipped
-        const hasSwap = Boolean(build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap']);
-        if (hasSwap) continue;
+        // When Weapon Set 2 is explicitly active (e.g. useSecondWeaponSet="true" for Hollow Palm unarmed),
+        // never leak Weapon Set 1 items into the active equipment set.
+        continue;
       }
     }
 
@@ -232,15 +232,12 @@ export function hasCantUseBodyArmour(build: Build): boolean {
 
 function getActiveWeapons(build: Build): { main?: Item; off?: Item } {
   if (build.game === 'poe2' && build.activeWeaponSet === 2) {
-    const hasSwap = Boolean(build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap']);
-    if (hasSwap) {
-      const mId = build.equipped['Weapon 1 Swap'];
-      const oId = build.equipped['Weapon 2 Swap'];
-      return {
-        main: mId ? build.items[mId] : undefined,
-        off: oId ? build.items[oId] : undefined,
-      };
-    }
+    const mId = build.equipped['Weapon 1 Swap'];
+    const oId = build.equipped['Weapon 2 Swap'];
+    return {
+      main: mId ? build.items[mId] : undefined,
+      off: oId ? build.items[oId] : undefined,
+    };
   }
   const mId = build.equipped['Weapon 1'];
   const oId = build.equipped['Weapon 2'];
@@ -629,9 +626,20 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
   }
 
   // Endgame campaign resistance penalties
-  db.addMod({ name: 'FireResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
-  db.addMod({ name: 'ColdResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
-  db.addMod({ name: 'LightningResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+  if (build.game === 'poe2' && ruleset.endgameResistPenalty === -50) {
+    // PoB 2 CalcSetup.lua: -60% Campaign Penalty + +10% per-element Act 1-3 Quest Bonus (net -50%)
+    // Splitting them lets Smith of Kitava: Coal Stoker convert the +10% Fire quest bonus (+5% Cold/Lightning)
+    db.addMod({ name: 'FireResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    db.addMod({ name: 'ColdResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    db.addMod({ name: 'LightningResist', type: 'BASE', value: -60, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    db.addMod({ name: 'FireResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Fire' });
+    db.addMod({ name: 'ColdResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Cold' });
+    db.addMod({ name: 'LightningResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Lightning' });
+  } else {
+    db.addMod({ name: 'FireResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    db.addMod({ name: 'ColdResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    db.addMod({ name: 'LightningResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+  }
   if (ruleset.endgameChaosResistPenalty !== 0) {
     db.addMod({ name: 'ChaosResist', type: 'BASE', value: ruleset.endgameChaosResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
   }
@@ -1208,8 +1216,8 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
   }
   const canWield2HIn1H = canWieldTwoHandedMartialInOneHand(build, allAllocatedNodeDefs);
   const cantUseBodyArmour = hasCantUseBodyArmour(build);
-  const mainWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 && (build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap']) ? 'Weapon 1 Swap' : 'Weapon 1';
-  const offWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 && (build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap']) ? 'Weapon 2 Swap' : 'Weapon 2';
+  const mainWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
+  const offWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2';
   const mainWeaponResolved = activeWeapons.main
     ? resolveItemEffectiveStats(expandPoe2LocalRunes(mainWeaponSlot, activeWeapons.main), build.game).weaponStats
     : undefined;
@@ -1425,6 +1433,13 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     if (cantUseBodyArmour && slot === 'Body Armour') {
       // Disabled by items such as The Bringer of Rain ("Can't use Body Armour" / "Can't use Chest armour")
       continue;
+    }
+    // Two-handed main-hand weapons disable off-hand shields/foci/weapons (except Bow + Quiver or Giant's Blood 1H wield)
+    if (slot === offWeaponSlot && mainWeaponResolved && !mainFitsOneHand) {
+      const offIsQuiver = /quiver/i.test(rawItem.baseName);
+      if (!(mainWeaponResolved.weaponType === 'Bow' && offIsQuiver)) {
+        continue;
+      }
     }
     if (!slot.startsWith('Flask ') && !slot.startsWith('Charm ') && rawItem.corrupted) {
       corruptedEquippedCount++;
@@ -7392,15 +7407,11 @@ function computeGroupOffence(
 
   const activeWeapons = getActiveWeapons(build);
   const mainSlotLabel =
-    build.game === 'poe2' &&
-    build.activeWeaponSet === 2 &&
-    (build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap'])
+    build.game === 'poe2' && build.activeWeaponSet === 2
       ? 'Weapon 1 Swap'
       : 'Weapon 1';
   const offSlotLabel =
-    build.game === 'poe2' &&
-    build.activeWeaponSet === 2 &&
-    (build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap'])
+    build.game === 'poe2' && build.activeWeaponSet === 2
       ? 'Weapon 2 Swap'
       : 'Weapon 2';
   const energyBladeWeaponStats = postUniqueRes?.energyBlade?.active

@@ -2866,6 +2866,51 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       // 2x Greater Vision Rune adds +240 local weapon accuracy => +60 flat physical damage
       expect(withRunes.offence.averageHit).toBeGreaterThan(withoutRunes.offence.averageHit * 1.15);
     });
+
+    it('disables off-hand Shield Armour and attributes when a Two-Handed weapon is equipped in Weapon 1', () => {
+      const s2 = createSamplePoe2Build();
+      const staff: Item = {
+        id: 'w1_staff',
+        name: 'Test Quarterstaff',
+        baseName: 'Gothic Quarterstaff',
+        slotType: 'Weapon 1',
+        rarity: 'RARE',
+        quality: 0,
+        weaponStats: {
+          weaponType: 'Quarterstaff',
+          twoHanded: true,
+          physicalMin: 50,
+          physicalMax: 100,
+          attacksPerSecond: 1.4,
+          critChance: 10,
+        },
+        implicits: [],
+        explicits: [],
+      };
+      const shield: Item = {
+        id: 'w2_shield',
+        name: 'Test Shield',
+        baseName: 'Braced Tower Shield',
+        slotType: 'Weapon 2',
+        rarity: 'RARE',
+        quality: 0,
+        implicits: [],
+        explicits: ['+40 to Strength'],
+        rawText: 'Rarity: RARE\nTest Shield\nBraced Tower Shield\nArmour: 200\n+40 to Strength',
+      };
+      const withoutShield = calculateBuild({
+        ...s2,
+        items: { [staff.id]: staff },
+        equipped: { 'Weapon 1': staff.id },
+      });
+      const withStaleShield = calculateBuild({
+        ...s2,
+        items: { [staff.id]: staff, [shield.id]: shield },
+        equipped: { 'Weapon 1': staff.id, 'Weapon 2': shield.id },
+      });
+      expect(withStaleShield.defence.armour).toBe(withoutShield.defence.armour);
+      expect(withStaleShield.defence.str).toBe(withoutShield.defence.str);
+    });
   });
 
   describe('Layer-2 Oracle Expansion Regression Coverage (PoE 1 & PoE 2)', () => {
