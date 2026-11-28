@@ -2428,5 +2428,48 @@ Implicits: 1
       expect(byId1.get('poe1_arc')?.ls?.['21']?.bd?.Lightning).toEqual([219, 1242]);
       expect(byId1.get('poe1_arc')?.ls?.['28']?.bd?.Lightning).toEqual([442, 2503]);
     });
+
+    it('Wave 7J: restores upstream PoB1/PoB2 minionBase (mb) profiles for Tamed Companion, Navira, Mist Raven, and Vaal Domination', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      const poe1Raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8'));
+      const poe2Raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8'));
+      const byId1 = new Map<string, any>(poe1Raw.gems.map((g: any) => [g.id, g]));
+      const byId2 = new Map<string, any>(poe2Raw.gems.map((g: any) => [g.id, g]));
+
+      // PoE 2 Tamed Companion (Mighty Silverfist: dmg=4.63, spread=0.2, atkTime=1.995, cc=25, SpectreBeastDamageFixup=1.25)
+      expect(byId2.get('poe2_summonbeast')?.mb).toEqual({
+        aps: 0.501,
+        cc: 25,
+        cm: 200,
+        pMax: 1417,
+        pMin: 945,
+      });
+      // PoE 2 Navira, the Last Mirage (ChilledGroundBurstWaterDjinn at Gem L20 minionLevel=40: Cold [2325, 3488], ct=1.2, cc=12)
+      expect(byId2.get('poe2_ascendancysummonwaterdjinn')?.mb).toEqual({
+        aps: 0.833,
+        cc: 12,
+        cm: 200,
+        ele: { Cold: [2325, 3488] },
+        pMax: 0,
+        pMin: 0,
+      });
+      // PoE 2 Mist Raven (dmg=0.67, spread=0.2, atkTime=1, cc=5)
+      expect(byId2.get('poe2_mistraven')?.mb).toEqual({
+        aps: 1,
+        cc: 5,
+        cm: 200,
+        pMax: 164,
+        pMin: 109,
+      });
+      // PoE 1 Vaal Domination (AxisEliteSoldierDominatingBlowVaal)
+      expect(byId1.get('poe1_vaaldomination')?.mb).toEqual({
+        aps: 1.205,
+        cc: 5,
+        cm: 130,
+        limitStat: 'ActiveSentinelOfDominanceLimit',
+        pMax: 926,
+        pMin: 617,
+      });
+    });
   });
 });
