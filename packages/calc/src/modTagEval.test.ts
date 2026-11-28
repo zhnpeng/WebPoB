@@ -1607,5 +1607,26 @@ describe('parseConditionalSuffix', () => {
         { ...negCapCtx, multipliers: { ...negCapCtx.multipliers, SecondsSinceInevitableCrit: 10 } },
       ),
     ).toEqual({ active: true, scale: 5 });
+
+    // Wave 7B: Gemling Integrated Efficiency support gem color multiplier resolution & aliases
+    const gemColorCtx: ModEvalContext = {
+      conditions: {},
+      multipliers: {
+        RedSupportGem: 2,
+        ConnectedGreenSupportGem: 3,
+      },
+      stats: {
+        BlueSupportGem: 1,
+      },
+    };
+    expect(
+      evaluateModTags(makeMod({ value: 20, tags: [{ type: 'Multiplier', var: 'RedSupportGem' }] }), gemColorCtx),
+    ).toEqual({ active: true, scale: 2 });
+    expect(
+      evaluateModTags(makeMod({ value: 6, tags: [{ type: 'Multiplier', var: 'GreenSupportGem' }] }), gemColorCtx),
+    ).toEqual({ active: true, scale: 3 });
+    expect(
+      evaluateModTags(makeMod({ value: 20, tags: [{ type: 'Multiplier', var: 'BlueSupportGem' }] }), gemColorCtx),
+    ).toEqual({ active: true, scale: 1 });
   });
 });

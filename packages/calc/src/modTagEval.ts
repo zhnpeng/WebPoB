@@ -591,6 +591,33 @@ function resolveMultiplierValue(varName: string, ctx?: ModEvalContext): number {
   if (varName === 'WintertideBrandMaxStages') {
     return ctx.multipliers.WintertideBrandMaxStages ?? ctx.multipliers.WintertideBrandStage ?? 0;
   }
+  if (varName === 'RedSupportGem' || varName === 'RedSupportGems' || varName === 'ConnectedRedSupportGem') {
+    return (
+      ctx.multipliers.RedSupportGem ??
+      ctx.multipliers.RedSupportGems ??
+      ctx.multipliers.ConnectedRedSupportGem ??
+      ctx.stats.RedSupportGem ??
+      0
+    );
+  }
+  if (varName === 'GreenSupportGem' || varName === 'GreenSupportGems' || varName === 'ConnectedGreenSupportGem') {
+    return (
+      ctx.multipliers.GreenSupportGem ??
+      ctx.multipliers.GreenSupportGems ??
+      ctx.multipliers.ConnectedGreenSupportGem ??
+      ctx.stats.GreenSupportGem ??
+      0
+    );
+  }
+  if (varName === 'BlueSupportGem' || varName === 'BlueSupportGems' || varName === 'ConnectedBlueSupportGem') {
+    return (
+      ctx.multipliers.BlueSupportGem ??
+      ctx.multipliers.BlueSupportGems ??
+      ctx.multipliers.ConnectedBlueSupportGem ??
+      ctx.stats.BlueSupportGem ??
+      0
+    );
+  }
   if (varName === 'PoisonStacks' || varName === 'PoisonStack' || varName === 'PoisonOnEnemy') {
     return ctx.multipliers.PoisonStacks ?? ctx.multipliers.PoisonOnEnemy ?? ctx.multipliers.PoisonStack ?? 0;
   }
