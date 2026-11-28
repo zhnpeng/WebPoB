@@ -41,7 +41,7 @@ function tryConsumeLocalArmourMod(
   allowBonded?: boolean,
   isShield?: boolean,
 ): boolean {
-  let line = normalizeStatLineToEn(rawLine);
+  let line = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
   if (!line) return false;
   if (/^Bonded\s*:/i.test(line)) {
     if (!allowBonded) return false;
@@ -195,33 +195,33 @@ function tryConsumeLocalWeaponMod(
     line = line.replace(/^Bonded\s*:\s*/i, '').trim();
   }
 
-  // PoE 1 Harvest Alternate Quality weapon enchants (`ModParser.lua:5956-5959` & `Item.lua`):
+  // PoE 1 Harvest Alternate Quality weapon enchants (`ModParser.lua:5956-5961` & `Item.lua:2329, 2360`):
   // - "Quality does not increase Physical Damage" disables the default weapon Quality multiplier.
-  // - "X% increased Critical Strike Chance per Y% Quality" scales LOCAL weapon crit chance.
-  // - "X% increased Attack Speed per Y% Quality" scales LOCAL weapon attack speed.
+  // - "[Grants ]X% increased Critical Strike Chance per Y% Quality" scales LOCAL weapon crit chance.
+  // - "[Grants ]X% increased Attack Speed per Y% Quality" scales LOCAL weapon attack speed.
   if (/^Quality does not increase Physical Damage$/i.test(line)) {
     acc.noQualityPhys = true;
     return true;
   }
   const mQualCrit = line.match(
-    /^(\d+)% increased Critical (?:Strike|Hit) Chance per (\d+)% Quality$/i,
+    /^(?:Grants\s+)?(\d+)% increased Critical (?:Strike|Hit) Chance per (\d+)% Quality$/i,
   );
   if (mQualCrit) {
     const step = Number(mQualCrit[2]);
     if (step > 0 && quality > 0) {
-      acc.incCrit += Math.floor(quality / step) * Number(mQualCrit[1]);
+      acc.incCrit += Math.floor((quality * Number(mQualCrit[1])) / step);
     }
     return true;
   }
-  const mQualAs = line.match(/^(\d+)% increased Attack Speed per (\d+)% Quality$/i);
+  const mQualAs = line.match(/^(?:Grants\s+)?(\d+)% increased Attack Speed per (\d+)% Quality$/i);
   if (mQualAs) {
     const step = Number(mQualAs[2]);
     if (step > 0 && quality > 0) {
-      acc.incAttackSpeed += Math.floor(quality / step) * Number(mQualAs[1]);
+      acc.incAttackSpeed += Math.floor((quality * Number(mQualAs[1])) / step);
     }
     return true;
   }
-  if (/^\+\d+(?:\.\d+)?\s*(?:metres?\s+to\s+)?Weapon Range per \d+% Quality$/i.test(line)) {
+  if (/^(?:Grants\s+)?\+\d+(?:\.\d+)?\s*(?:metres?\s+to\s+|to\s+)?Weapon Range per \d+% Quality$/i.test(line)) {
     return true;
   }
 
