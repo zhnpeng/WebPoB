@@ -15,7 +15,9 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  buildCharacterWindowUrls,
   buildToPobXml,
+  CharacterImportError,
   decodePobCodeToXml,
   encodeBuildToPobCode,
   fetchCharacterProfileBuild,
@@ -1060,8 +1062,18 @@ export function ImportExportTab() {
   const [characterName, setCharacterName] = useState('');
   const [passivesJsonInput, setPassivesJsonInput] = useState('');
   const [itemsJsonInput, setItemsJsonInput] = useState('');
+  const [jsonImportOpen, setJsonImportOpen] = useState(false);
   const [charMsg, setCharMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [charLoading, setCharLoading] = useState(false);
+
+  const directJsonUrls = useMemo(() => {
+    if (!accountName.trim() || !characterName.trim()) return null;
+    return buildCharacterWindowUrls({
+      realm,
+      accountName,
+      characterName,
+    });
+  }, [realm, accountName, characterName]);
 
   const shareCode = useMemo(() => encodeBuildToPobCode(build), [build]);
   const shareUrl = useMemo(() => {
@@ -1312,6 +1324,22 @@ export function ImportExportTab() {
           </div>
         </div>
 
+        {realm === 'tencent' && (
+          <div className="rounded bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-100/90 leading-relaxed">
+            {build.game === 'poe2'
+              ? uiText(
+                  locale,
+                  '提示：PoE 2 国服（《流放之路：降临》）无需填账号名，也无需配置代理——请直接在最上方输入框粘贴 WeGame 降临助手的角色分享链接一键导入。',
+                  'Tip: For PoE 2 CN, no account name or proxy setup is needed — paste a WeGame PoE 2 Helper share link directly into the main import box above.',
+                )
+              : uiText(
+                  locale,
+                  '提示：腾讯国服官网（poe.game.qq.com）即使角色公开也要求登录 QQ 才能读取数据，网页直接拉取通常会返回 401（无需自己配代理）。建议直接使用下方「免代理直连」：先在浏览器登录国服官网，再点快捷链接复制粘贴两段数据即可导入，或粘贴桌面版 PoB 分享码。',
+                  'Tip: Tencent CN (poe.game.qq.com) requires QQ login even for public profiles, so direct online fetch returns HTTP 401 (no proxy setup needed). Log in to poe.game.qq.com in your browser and use Zero-Proxy Mode below, or paste a PoB code above.',
+                )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <input
             type="text"
@@ -1334,12 +1362,16 @@ export function ImportExportTab() {
               setCharLoading(true);
               setCharMsg(null);
               try {
+                const effectiveProxy =
+                  corsProxyUrl.trim() ||
+                  (typeof window !== 'undefined' ? `${window.location.origin}/api/proxy` : '');
+                await ensureOfficialDataLoaded(build.game);
                 const imported = await fetchCharacterProfileBuild({
                   realm,
                   accountName,
                   characterName,
                   game: build.game,
-                  corsProxyBase: corsProxyUrl,
+                  corsProxyBase: effectiveProxy,
                 });
                 replaceBuild(imported);
                 setCharMsg({
@@ -1348,9 +1380,39 @@ export function ImportExportTab() {
                     uiText(locale, `已导入角色 ${imported.name} (${imported.tree.allocatedNodeIds.length} 天赋点 / ${Object.keys(imported.equipped).length} 件装备)`, `Imported ${imported.name} (${imported.tree.allocatedNodeIds.length} passives, ${Object.keys(imported.equipped).length} items)`),
                 });
               } catch (err) {
+                let text = err instanceof Error ? err.message : String(err);
+                if (err instanceof CharacterImportError) {
+                  if (err.code === 'TENCENT_AUTH_REQUIRED') {
+                    setJsonImportOpen(true);
+                    text = uiText(
+                      locale,
+                      `国服官网返回 HTTP ${err.passivesStatus}/${err.itemsStatus}（未登录）：腾讯官网即使角色公开也要求登录 QQ，网页已内置代理、无需手动配置。PoE 2 国服请到最上方粘贴 WeGame 分享链接；PoE 1 国服请在浏览器登录 poe.game.qq.com 后，点击下方「免代理直连」里的快捷链接复制数据粘贴导入。`,
+                      err.message,
+                    );
+                  } else if (err.code === 'PROFILE_PRIVATE_OR_AUTH') {
+                    setJsonImportOpen(true);
+                    text = uiText(
+                      locale,
+                      `官网返回 HTTP ${err.passivesStatus}/${err.itemsStatus}：角色档案可能未设为公开，或需要登录权限。请确认官网隐私设置已公开角色，或使用下方「免代理直连」复制 JSON 导入。`,
+                      err.message,
+                    );
+                  } else if (err.code === 'CHARACTER_NOT_FOUND') {
+                    text = uiText(
+                      locale,
+                      `官网返回 HTTP ${err.passivesStatus}/${err.itemsStatus}：未找到该账号或角色，请检查账号名（含 #编号）与角色名是否完全一致。`,
+                      err.message,
+                    );
+                  } else {
+                    text = uiText(
+                      locale,
+                      `官网返回 HTTP ${err.passivesStatus}/${err.itemsStatus}：在线拉取失败，请稍后重试或改用下方「免代理直连」导入。`,
+                      err.message,
+                    );
+                  }
+                }
                 setCharMsg({
                   ok: false,
-                  text: err instanceof Error ? err.message : String(err),
+                  text,
                 });
               } finally {
                 setCharLoading(false);
@@ -1360,14 +1422,47 @@ export function ImportExportTab() {
           >
             {charLoading
               ? '...'
-              : uiText(locale, '在线拉取角色 (需代理)', 'Fetch Character (via Proxy)')}
+              : uiText(locale, '在线拉取角色', 'Fetch Character')}
           </button>
         </div>
 
-        <details className="rounded bg-[#0b0e15] border border-[#22283a] p-3 space-y-2">
+        <details
+          open={jsonImportOpen}
+          onToggle={(e) => setJsonImportOpen(e.currentTarget.open)}
+          className="rounded bg-[#0b0e15] border border-[#22283a] p-3 space-y-2"
+        >
           <summary className="text-[11px] font-semibold text-zinc-300 cursor-pointer">
             {uiText(locale, '免代理直连：粘贴官网 get-passive-skills / get-items JSON 导入', 'Zero-Proxy Mode: Paste get-passive-skills / get-items JSON directly')}
           </summary>
+          {directJsonUrls && (
+            <div className="pt-2 space-y-1.5">
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                {uiText(
+                  locale,
+                  '先在浏览器登录官网，点开下面两个链接，把网页里的文字全选复制并分别粘贴到下方两个框即可：',
+                  'Log in to the official site in your browser, open both links below, then copy-paste each page JSON into the matching box:',
+                )}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href={directJsonUrls.passivesUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1 rounded text-[11px] font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-400/40"
+                >
+                  {uiText(locale, '1. 打开天赋数据 (get-passive-skills) ↗', '1. Open Passives JSON ↗')}
+                </a>
+                <a
+                  href={directJsonUrls.itemsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1 rounded text-[11px] font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/40"
+                >
+                  {uiText(locale, '2. 打开装备数据 (get-items) ↗', '2. Open Items JSON ↗')}
+                </a>
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2">
             <textarea
               rows={3}
@@ -1388,9 +1483,11 @@ export function ImportExportTab() {
             <button
               type="button"
               disabled={!passivesJsonInput.trim() && !itemsJsonInput.trim()}
-              onClick={() => {
+              onClick={async () => {
                 setCharMsg(null);
+                setCharLoading(true);
                 try {
+                  await ensureOfficialDataLoaded(build.game);
                   const imported = parseCharacterJsonToBuild({
                     game: build.game,
                     characterName: characterName.trim() || undefined,
@@ -1410,6 +1507,8 @@ export function ImportExportTab() {
                     ok: false,
                     text: `JSON Error: ${err instanceof Error ? err.message : String(err)}`,
                   });
+                } finally {
+                  setCharLoading(false);
                 }
               }}
               className="px-3 py-1 rounded text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/50 cursor-pointer disabled:opacity-50"

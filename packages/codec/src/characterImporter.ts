@@ -320,15 +320,115 @@ export function parseCharacterJsonToBuild(params: {
 
 export type PoeRealm = 'pc' | 'tencent';
 
+export type CharacterImportErrorCode =
+  | 'TENCENT_AUTH_REQUIRED'
+  | 'PROFILE_PRIVATE_OR_AUTH'
+  | 'CHARACTER_NOT_FOUND'
+  | 'PROXY_OR_HTTP_ERROR';
+
+export class CharacterImportError extends Error {
+  readonly code: CharacterImportErrorCode;
+  readonly realm: PoeRealm;
+  readonly passivesStatus: number;
+  readonly itemsStatus: number;
+
+  constructor(params: {
+    code: CharacterImportErrorCode;
+    realm: PoeRealm;
+    passivesStatus: number;
+    itemsStatus: number;
+    message: string;
+  }) {
+    super(params.message);
+    this.name = 'CharacterImportError';
+    this.code = params.code;
+    this.realm = params.realm;
+    this.passivesStatus = params.passivesStatus;
+    this.itemsStatus = params.itemsStatus;
+  }
+}
+
 export function getCharacterWindowBaseUrl(realm: PoeRealm): string {
   return realm === 'tencent'
     ? 'https://poe.game.qq.com/character-window'
     : 'https://www.pathofexile.com/character-window';
 }
 
+export function buildCharacterWindowUrls(params: {
+  realm: PoeRealm;
+  accountName: string;
+  characterName: string;
+}): { passivesUrl: string; itemsUrl: string } {
+  const base = getCharacterWindowBaseUrl(params.realm);
+  const qs = `accountName=${encodeURIComponent(params.accountName.trim())}&character=${encodeURIComponent(params.characterName.trim())}`;
+  return {
+    passivesUrl: `${base}/get-passive-skills?${qs}&reqData=0`,
+    itemsUrl: `${base}/get-items?${qs}`,
+  };
+}
+
+function classifyCharacterImportFailure(
+  realm: PoeRealm,
+  passivesStatus: number,
+  itemsStatus: number,
+): CharacterImportError {
+  const isAuthError =
+    passivesStatus === 401 ||
+    itemsStatus === 401 ||
+    passivesStatus === 403 ||
+    itemsStatus === 403;
+  if (isAuthError && realm === 'tencent') {
+    return new CharacterImportError({
+      code: 'TENCENT_AUTH_REQUIRED',
+      realm,
+      passivesStatus,
+      itemsStatus,
+      message: `HTTP ${passivesStatus}/${itemsStatus} — Tencent CN (poe.game.qq.com) requires QQ login even for public profiles. For PoE 2 CN, paste a WeGame Helper share link above; for PoE 1 CN, open the official JSON links while logged in and paste them in Zero-Proxy Mode.`,
+    });
+  }
+  if (isAuthError) {
+    return new CharacterImportError({
+      code: 'PROFILE_PRIVATE_OR_AUTH',
+      realm,
+      passivesStatus,
+      itemsStatus,
+      message: `HTTP ${passivesStatus}/${itemsStatus} — Character profile appears private or requires login. Make your profile public on pathofexile.com, or paste JSON in Zero-Proxy Mode.`,
+    });
+  }
+  if (passivesStatus === 404 || itemsStatus === 404) {
+    return new CharacterImportError({
+      code: 'CHARACTER_NOT_FOUND',
+      realm,
+      passivesStatus,
+      itemsStatus,
+      message: `HTTP ${passivesStatus}/${itemsStatus} — Account or character not found. Check exact account name (including #tag if applicable) and character name.`,
+    });
+  }
+  return new CharacterImportError({
+    code: 'PROXY_OR_HTTP_ERROR',
+    realm,
+    passivesStatus,
+    itemsStatus,
+    message: `HTTP ${passivesStatus}/${itemsStatus} — Failed to fetch character data from upstream. Retry later or use Zero-Proxy JSON import.`,
+  });
+}
+
+async function parseJsonResponseOrUndefined<T>(res: Response): Promise<T | undefined> {
+  if (!res.ok) return undefined;
+  const text = await res.text();
+  if (!text.trim().startsWith('{') && !text.trim().startsWith('[')) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Fetches `get-passive-skills` and `get-items` from GGG International or Tencent CN
- * via the user's configured CORS proxy and imports into a WebPoB `Build`.
+ * via the configured CORS proxy (or built-in `/api/proxy`) and imports into a WebPoB `Build`.
  */
 export async function fetchCharacterProfileBuild(params: {
   realm: PoeRealm;
@@ -337,10 +437,7 @@ export async function fetchCharacterProfileBuild(params: {
   game?: GameId;
   corsProxyBase?: string;
 }): Promise<Build> {
-  const base = getCharacterWindowBaseUrl(params.realm);
-  const qs = `accountName=${encodeURIComponent(params.accountName.trim())}&character=${encodeURIComponent(params.characterName.trim())}`;
-  const passivesUrl = `${base}/get-passive-skills?${qs}&reqData=0`;
-  const itemsUrl = `${base}/get-items?${qs}`;
+  const { passivesUrl, itemsUrl } = buildCharacterWindowUrls(params);
 
   const wrap = (url: string) =>
     params.corsProxyBase?.trim()
@@ -349,12 +446,17 @@ export async function fetchCharacterProfileBuild(params: {
 
   const [pRes, iRes] = await Promise.all([fetch(wrap(passivesUrl)), fetch(wrap(itemsUrl))]);
   if (!pRes.ok && !iRes.ok) {
-    throw new Error(
-      `HTTP ${pRes.status}/${iRes.status} — ensure profile is public and CORS proxy is configured.`,
+    throw classifyCharacterImportFailure(params.realm, pRes.status, iRes.status);
+  }
+  const passivesJson = await parseJsonResponseOrUndefined<GggPassiveSkillsResponse>(pRes);
+  const itemsJson = await parseJsonResponseOrUndefined<GggItemsResponse>(iRes);
+  if (!passivesJson && !itemsJson) {
+    throw classifyCharacterImportFailure(
+      params.realm,
+      pRes.ok ? 401 : pRes.status,
+      iRes.ok ? 401 : iRes.status,
     );
   }
-  const passivesJson = pRes.ok ? ((await pRes.json()) as GggPassiveSkillsResponse) : undefined;
-  const itemsJson = iRes.ok ? ((await iRes.json()) as GggItemsResponse) : undefined;
 
   return parseCharacterJsonToBuild({
     game: params.game ?? 'poe1',
