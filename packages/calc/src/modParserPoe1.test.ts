@@ -2029,4 +2029,44 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       ),
     ).toEqual([expect.objectContaining({ name: 'EnemyExplodeFireChance', type: 'BASE', value: 10 })]);
   });
+
+  it('Wave 7F: Corpus-wide Top-50 PoE 1 combat & defence lines (Safeguard, Divine Shield, Zealots Oath, Progenesis, Melding, Unstoppable, Ghost Dance)', () => {
+    expect(parseModLine('Recover 50 Energy Shield when you Block Spell Damage', 'Tree: Safeguard')).toEqual([
+      expect.objectContaining({ name: 'EsRecoverOnSpellBlock', type: 'BASE', value: 50 }),
+    ]);
+    expect(
+      parseModLine('3% of Physical Damage prevented from Hits Recently is Regenerated as Energy Shield per second', 'Tree: Divine Shield'),
+    ).toEqual([expect.objectContaining({ name: 'DivineShieldRegenPct', type: 'BASE', value: 3 })]);
+    expect(parseModLine('Life Regeneration is applied to Energy Shield instead', "Tree: Zealot's Oath")).toEqual([
+      expect.objectContaining({ name: 'ZealotsOath', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('Energy Shield Recharge instead applies to Life', 'Tree: Eternal Youth')).toEqual([
+      expect.objectContaining({ name: 'EternalYouth', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine('When Hit during effect, 25% of Life loss from Damage taken occurs over 4 seconds instead', 'Flask: Progenesis'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'ProgenesisDamagePreventedPct',
+        type: 'BASE',
+        value: 25,
+        tags: [{ type: 'Condition', var: 'UsingFlask' }],
+      }),
+    ]);
+    expect(parseModLine('Action Speed cannot be modified to below Base Value', 'Tree: Unstoppable')).toEqual([
+      expect.objectContaining({ name: 'MinimumActionSpeed', type: 'MAX', value: 100 }),
+    ]);
+    expect(
+      parseModLine('Elemental Resistances are capped by your highest Maximum Elemental Resistance instead', 'Item: Melding of the Flesh'),
+    ).toEqual([expect.objectContaining({ name: 'MeldingOfTheFlesh', type: 'FLAG', value: true })]);
+    expect(
+      parseModLine('Modifiers to Chance to Suppress Spell Damage also apply to Chance to Avoid Elemental Ailments at 50% of their Value', 'Item: Ancestral Vision'),
+    ).toEqual([expect.objectContaining({ name: 'SpellSuppressionAppliesToAilmentAvoidPct', type: 'BASE', value: 50 })]);
+    expect(parseModLine('Drops Brittle Ground while moving, lasting 2 seconds', 'Item')).toEqual([
+      expect.objectContaining({ name: 'DropsBrittleGround', type: 'FLAG', value: true }),
+    ]);
+    expect(parseModLine('+10 to maximum Divine Charges', 'Item')).toEqual([
+      expect.objectContaining({ name: 'MaxDivineCharges', type: 'BASE', value: 10 }),
+    ]);
+  });
 });

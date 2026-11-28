@@ -2953,6 +2953,80 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^Enemies you or your Totems Kill have (\d+)% chance to Explode, dealing \d+% of their maximum Life as Fire Damage$/i,
     build: (m, src) => [mkMod('EnemyExplodeFireChance', 'BASE', Number(m[1]), src)],
   },
+  // Wave 7F: Corpus-wide Top-50 PoE 1 unparsed combat & defence sweep (8..32 failing builds each)
+  {
+    pattern: /^Recover (\d+) Energy Shield when you Block Spell Damage$/i,
+    build: (m, src) => [mkMod('EsRecoverOnSpellBlock', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% of Physical Damage prevented from Hits Recently is Regenerated as Energy Shield per second$/i,
+    build: (m, src) => [mkMod('DivineShieldRegenPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Life Regeneration is applied to Energy Shield instead$/i,
+    build: (_, src) => [mkMod('ZealotsOath', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Energy Shield Recharge instead applies to Life$/i,
+    build: (_, src) => [mkMod('EternalYouth', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^When Hit during effect, (\d+)% of Life loss from Damage taken occurs over \d+ seconds instead$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ProgenesisDamagePreventedPct', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Condition' as const, var: 'UsingFlask' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Gain (\d+) Endurance Charges? every second if you've been Hit Recently$/i,
+    build: (_, src) => [mkMod('EnduranceChargeOnHit', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^\+(\d+)% Chance to Block Spell Damage for each 1% Overcapped Chance to Block Attack Damage$/i,
+    build: (_, src) => [mkMod('VersatileCombatant', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% of Damage Dealt by your Minions is Leeched to you as Life$/i,
+    build: (m, src) => [mkMod('MinionDamageLeechedAsLifeToPlayer', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Modifiers to Chance to Suppress Spell Damage also apply to Chance to Avoid Elemental Ailments at (\d+)% of their Value$/i,
+    build: (m, src) => [mkMod('SpellSuppressionAppliesToAilmentAvoidPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Gain Arcane Surge when you or your Totems Hit an Enemy with a Spell$/i,
+    build: (_, src) => [mkMod('ArcaneSurgeOnHit', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Action Speed cannot be modified to below Base Value$/i,
+    build: (_, src) => [mkMod('MinimumActionSpeed', 'MAX', 100, src)],
+  },
+  {
+    pattern: /^Elemental Resistances are capped by your highest Maximum Elemental Resistance instead$/i,
+    build: (_, src) => [mkMod('MeldingOfTheFlesh', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Spells Triggered this way have (\d+)% more Cost$/i,
+    build: (m, src) => [mkMod('TriggeredSpellCost', 'MORE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^When Hit, lose a Ghost Shroud to Recover Energy Shield equal to (\d+)% of your Evasion Rating$/i,
+    build: (_, src) => [mkMod('GhostDance', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Drops Brittle Ground while moving, lasting \d+ seconds?$/i,
+    build: (_, src) => [mkMod('DropsBrittleGround', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^\+(\d+) to maximum Divine Charges$/i,
+    build: (m, src) => [mkMod('MaxDivineCharges', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^You gain Divinity for \d+ seconds on reaching maximum Divine Charges$/i,
+    build: (_, src) => [mkMod('CanGainDivinity', 'FLAG', true, src)],
+  },
 ];
 
 /**
