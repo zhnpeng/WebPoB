@@ -2836,7 +2836,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         config: {
           ...base.config,
           enemyArmour: 0,
-          rawInputs: { ...base.config.rawInputs, multiplierNearbyAlly: nearbyAllies },
+          rawInputs: { ...base.config.rawInputs, multiplierNearbyAlly: nearbyAllies, warcryMode: 'MAX' },
         },
       });
       const out0 = calculateBuild(mkRcBuild(0));

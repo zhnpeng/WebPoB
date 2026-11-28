@@ -8984,15 +8984,41 @@ function computeGroupOffence(
     !Boolean(activeSkillData?.cannotBeExerted) &&
     !effectiveSkillTypeSet.has('vaal') &&
     !effectiveSkillTypeSet.has('channel') &&
+    !effectiveSkillTypeSet.has('triggered') &&
     !effectiveSkillTypeSet.has('totem') &&
     !compatibleSupportNames.has('multistrike') &&
     !compatibleSupportNames.has('awakened multistrike');
   if (isExertableMelee) {
-    const exertingWarcries = new Set<string>();
-    let hasIntimidatingCry = false;
-    let hasRallyingCry = false;
+    const exertingWarcries = new Map<string, number>();
+    const warcryModeMax = Boolean(
+      skillDb.getEvalContext().conditions.WarcryMaxHit ||
+      String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
+    );
+    // The damage pass precedes the speed pass. Use the same attack-time formula
+    // here; exertions are consumed per attack, regardless of hit chance or repeats.
+    const exertWeaponAps = isDualWield && mainWeaponStats && offWeaponStats
+      ? 2 / (1 / Math.max(0.1, mainWeaponStats.attacksPerSecond) + 1 / Math.max(0.1, offWeaponStats.attacksPerSecond))
+      : (weaponStats?.attacksPerSecond ?? 1.2);
+    const exertSpeedMult = (usePartOverride ? resolvedPartStats?.attackSpeedMultiplier : undefined) ??
+      activeDef.attackSpeedMultiplier ??
+      (typeof activeSkillData?.attackSpeedMultiplier === 'number' ? 1 + activeSkillData.attackSpeedMultiplier / 100 : 1);
+    const exertFixedTime = activeSkillData?.attackTime ?? activeDef.skillData?.attackTime;
+    const exertBaseTime = (typeof exertFixedTime === 'number' && exertFixedTime > 0
+      ? exertFixedTime / 1000 / Math.max(0.05, exertSpeedMult)
+      : 1 / Math.max(0.05, exertWeaponAps * exertSpeedMult)) + skillDb.sum('BASE', 'Speed', flags, kwFlags);
+    const exertSpeedFlags = skillDb.flag('CastSpeedAppliesToAttackSpeed', flags, kwFlags)
+      ? flags | ModFlag.Cast | ModFlag.Spell : flags;
+    const exertSpeed = Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', exertSpeedFlags, kwFlags) / 100) *
+      skillDb.more('Speed', exertSpeedFlags, kwFlags) / Math.max(0.1, skillDb.more('SkillAttackTime', exertSpeedFlags, kwFlags));
+    const exertActionSpeed = Math.max(
+      skillDb.max('MinimumActionSpeed', flags, kwFlags) ?? 0,
+      100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags), 100,
+    ) / 100;
+    const exertAttackRate = exertActionSpeed / Math.max(0.001,
+      exertBaseTime / exertSpeed + Math.max(0, skillDb.sum('BASE', 'TotalAttackTime', flags, kwFlags)));
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
+      if (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
       for (const gm of grp.gems) {
         if (!gm.enabled) continue;
         const gd = getGemById('poe1', gm.gemId);
@@ -9006,34 +9032,89 @@ function computeGroupOffence(
           wn === 'rallying cry' ||
           wn === "battlemage's cry"
         ) {
-          exertingWarcries.add(wn);
-          if (wn === 'intimidating cry') hasIntimidatingCry = true;
-          if (wn === 'rallying cry') hasRallyingCry = true;
+          if (exertingWarcries.has(wn)) continue;
+          if (wn === 'seismic cry' && !effectiveSkillTypeSet.has('slam')) continue;
+          if (wn === 'ancestral cry' && !effectiveSkillTypeSet.has('meleesingletarget')) continue;
+          // Warcry-local gem levels, quality and supports must not inherit the
+          // main attack's support modifiers (notably attack-only cooldown mods).
+          const cryDb = baseBuses.playerDb.clone();
+          cryDb.setEvalContext({ ...cryDb.getEvalContext(), skillTypes: { Warcry: true, warcry: true }, socketedIn: grp.slot });
+          const cryItem = grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
+          const cryItemLines = cryItem ? [...cryItem.implicits, ...cryItem.explicits] : [];
+          const crySocketRules = parseSocketedGemBonuses(cryItemLines);
+          // Socketed modifiers are deliberately excluded from the global bus.
+          // Reintroduce them only for this item's warcries (e.g. extra stored uses).
+          cryDb.addMods(parseModLines(cryItemLines, `Warcry Item: ${cryItem?.name ?? ''}`, { game: 'poe1' })
+            .filter((m) => m.tags?.some((t) => t.type === 'SocketedIn' && !t.slotName)));
+          const cryBonus = resolveGemBonuses(gd, baseBuses.playerDb, crySocketRules);
+          const cryLevel = Math.min(40, Math.max(1, gm.level + cryBonus.levelBonus));
+          const cryEntry = resolveGemLevelEntry(gd, cryLevel);
+          const cryData = { ...gd.skillData, ...cryEntry?.skillData };
+          const cryMods = cryEntry?.compiledMods ?? gd.compiledMods ?? [];
+          const addCryMods = (def: GemDefinition, level: number, quality: number) => {
+            const entry = resolveGemLevelEntry(def, level);
+            for (const mod of entry?.compiledMods ?? def.compiledMods ?? []) {
+              cryDb.addMod({ ...mod, flags: mod.flags ?? 0, keywordFlags: mod.keywordFlags ?? 0, source: `Warcry: ${def.name.en}` });
+            }
+            for (const mod of def.qualityCompiledMods ?? []) {
+              if (typeof mod.value !== 'number') continue;
+              cryDb.addMod({ ...mod, value: Math.trunc(mod.value * quality + 1e-9), flags: mod.flags ?? 0, keywordFlags: mod.keywordFlags ?? 0, source: `Warcry Quality: ${def.name.en}` });
+            }
+          };
+          addCryMods(gd, cryLevel, gm.quality + cryBonus.qualityBonus);
+          let autoexerted = false;
+          for (const support of grp.gems) {
+            if (!support.enabled) continue;
+            const gemDef = getGemById('poe1', support.gemId);
+            // Autoexertion's gem grants both an active reservation skill and a
+            // support effect. Imported SkillGemAutoexertion resolves to the former.
+            const def = gemDef?.id === 'poe1_autoexertion'
+              ? getGemById('poe1', 'poe1_supportautoexertion') : gemDef;
+            if (!def || def.category !== 'support') continue;
+            const bonus = resolveGemBonuses(def, baseBuses.playerDb, crySocketRules);
+            addCryMods(def, Math.min(40, Math.max(1, support.level + bonus.levelBonus)), support.quality + bonus.qualityBonus);
+            if (def.name.en.toLowerCase() === 'autoexertion') autoexerted = true;
+          }
+          const exertMod = cryMods.find((m) => m.name.endsWith('ExertedAttacks') && typeof m.value === 'number');
+          const baseExerts = typeof exertMod?.value === 'number' ? exertMod.value : 0;
+          const exerts = Math.floor((baseExerts + cryDb.sum('BASE', ['ExtraExertedAttacks', 'WarcryExertCount'])) * cryDb.more(['ExtraExertedAttacks', 'WarcryExertCount']));
+          if (exerts <= 0) continue;
+          const cryKw = KeywordFlag.Warcry;
+          const storedUses = Math.max(1, Number(cryData.storedUses ?? 1) + cryDb.sum('BASE', 'AdditionalCooldownUses', 0, cryKw));
+          const baseCooldown = Number(cryData.cooldown ?? gd.cooldown ?? 8) + cryDb.sum('BASE', 'CooldownRecovery', 0, cryKw);
+          let cooldown = cryDb.override('CooldownRecovery', 0, cryKw) ?? baseCooldown /
+            Math.max(0.001, (1 + cryDb.sum('INC', ['CooldownRecovery', 'WarcryCooldownRecoveryRate'], 0, cryKw) / 100) * cryDb.more('CooldownRecovery', 0, cryKw));
+          if (storedUses <= 1) cooldown = Math.ceil(cooldown / 0.033) * 0.033;
+          const castTime = autoexerted || cryDb.flag('InstantWarcry', 0, cryKw) ? 0 : Math.max(0.033,
+            (gd.castTime ?? 0.8) / (Math.max(0.001, 1 + cryDb.sum('INC', 'WarcrySpeed', 0, cryKw) / 100) * cryDb.more('WarcrySpeed', 0, cryKw) * exertActionSpeed));
+          const uptime = Math.min(1, exerts * storedUses / Math.max(0.001, exertAttackRate * (cooldown + castTime)));
+          exertingWarcries.set(wn, warcryModeMax ? 1 : uptime);
         }
       }
     }
     const exertCount = exertingWarcries.size;
     if (exertCount > 0) {
+      const exertUptime = Math.max(...exertingWarcries.values());
+      const totalExertUptime = [...exertingWarcries.values()].reduce((sum, uptime) => sum + uptime, 0);
       const incExert = skillDb.sum('INC', 'ExertIncrease', flags, kwFlags);
       if (incExert !== 0) {
-        skillDb.addMod({ name: 'Damage', type: 'INC', value: incExert, flags: ModFlag.Attack, keywordFlags: 0, source: 'Exerted Attacks' });
+        skillDb.addMod({ name: 'Damage', type: 'INC', value: incExert * exertUptime, flags: 0, keywordFlags: 0, source: 'Exerted Attacks' });
       }
       const moreExert = (skillDb.more('ExertIncrease', flags, kwFlags) - 1) * 100;
       if (moreExert !== 0) {
-        skillDb.addMod({ name: 'Damage', type: 'MORE', value: moreExert, flags: ModFlag.Attack, keywordFlags: 0, source: 'Exerted Attacks' });
+        skillDb.addMod({ name: 'Damage', type: 'MORE', value: moreExert * exertUptime, flags: 0, keywordFlags: 0, source: 'Exerted Attacks' });
       }
       const moreExertAtk = (skillDb.more('ExertAttackIncrease', flags, kwFlags) - 1) * 100;
       if (moreExertAtk !== 0) {
-        skillDb.addMod({ name: 'Damage', type: 'MORE', value: moreExertAtk, flags: ModFlag.Attack, keywordFlags: 0, source: 'Exerted Attack Damage' });
+        skillDb.addMod({ name: 'Damage', type: 'MORE', value: moreExertAtk * exertUptime, flags: ModFlag.Attack, keywordFlags: 0, source: 'Exerted Attack Damage' });
       }
       const overexertPerWarcry = (skillDb.more('OverexertionExertAverageIncrease', flags, kwFlags) - 1) * 100;
-      if (overexertPerWarcry > 0 && exertCount > 1) {
-        // Overexertion: ExertIncrease covers the 1st warcry (+14..18%), OverexertionExertAverageIncrease adds +10..12% per additional exerting warcry
+      if (overexertPerWarcry > 0) {
         skillDb.addMod({
           name: 'Damage',
           type: 'MORE',
-          value: overexertPerWarcry * (exertCount - 1),
-          flags: ModFlag.Attack,
+          value: overexertPerWarcry * totalExertUptime,
+          flags: 0,
           keywordFlags: 0,
           source: `Overexertion (${exertCount} Exerting Warcries)`,
         });
@@ -9043,23 +9124,23 @@ function computeGroupOffence(
         skillDb.addMod({
           name: 'Damage',
           type: 'MORE',
-          value: echoesPerWarcry * exertCount,
-          flags: ModFlag.Attack,
+          value: echoesPerWarcry * totalExertUptime,
+          flags: 0,
           keywordFlags: 0,
           source: `Echoes of Creation (${exertCount} Warcries)`,
         });
       }
-      if (hasIntimidatingCry) {
+      if (exertingWarcries.has('intimidating cry')) {
         skillDb.addMod({
           name: 'DoubleDamageChance',
           type: 'BASE',
-          value: 100,
+          value: 100 * exertingWarcries.get('intimidating cry')!,
           flags: ModFlag.Attack | ModFlag.Hit,
           keywordFlags: 0,
           source: 'Intimidating Cry (Exerted)',
         });
       }
-      if (hasRallyingCry) {
+      if (exertingWarcries.has('rallying cry')) {
         // PoB1 act_str.lua: Rallying Cry exerts for 5% MORE Attack Damage per nearby ally (max 25% at 5 allies; 0% with 0 allies)
         const rawAllies =
           build.config.rawInputs?.multiplierNearbyAlly ??
@@ -9078,7 +9159,7 @@ function computeGroupOffence(
           skillDb.addMod({
             name: 'Damage',
             type: 'MORE',
-            value: nearbyAllies * 5,
+            value: nearbyAllies * 5 * exertingWarcries.get('rallying cry')!,
             flags: ModFlag.Attack,
             keywordFlags: 0,
             source: `Rallying Cry (Exerted, ${nearbyAllies} Allies)`,
@@ -9903,7 +9984,12 @@ function computeGroupOffence(
   if (build.game === 'poe1' && isAttack && skillDb.sum('BASE', 'ImpaleChance', flags, kwFlags) > 0) {
     const momMin = skillDb.sum('BASE', 'MasterOfMetalPhysMinPerImpale');
     const momMax = skillDb.sum('BASE', 'MasterOfMetalPhysMaxPerImpale');
-    if (momMin > 0 || momMax > 0) {
+    // The generic parser already emits multiplier-tagged PhysicalMin/Max for
+    // this wording. Retain the fallback only when that semantic mod is absent.
+    const hasParsedMetalDamage = skillDb.entriesByPrefix('PhysicalMin').some(([, mods]) =>
+      mods.some((m) => m.tags?.some((tag) => tag.type === 'Multiplier' && tag.var === 'EnemyImpaleStacks')),
+    );
+    if ((momMin > 0 || momMax > 0) && !hasParsedMetalDamage) {
       const momStacks = 5 + skillDb.sum('BASE', 'ImpaleStacksMax', flags, kwFlags);
       baseMin.Physical += momMin * momStacks * flatEffectiveness;
       baseMax.Physical += momMax * momStacks * flatEffectiveness;
@@ -12319,8 +12405,12 @@ function computeGroupOffence(
   const avgHitWithCrit = effectiveCanHit
     ? Math.round(totalAvgHit * effectiveCritMultiplier * doubleDamageMult * fowAvgMult * 100) / 100
     : 0;
+  const poe1WarcryMaxHit = isExertableMelee && Boolean(
+    skillDb.getEvalContext().conditions.WarcryMaxHit ||
+    String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
+  );
   const hitDps = effectiveCanHit
-    ? Math.round(avgHitWithCrit * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100
+    ? Math.round(avgHitWithCrit * (poe1WarcryMaxHit ? 1 : hitRateForDps) * dpsMult * (hitChance / 100) * 100) / 100
     : 0;
 
   // Impale DPS (PoB 1 CalcOffence.lua:5648-5680: 10% stored PRE-MITIGATION phys hit * (1 + impaleEffect) * impaleStacks,
@@ -12660,7 +12750,7 @@ function computeGroupOffence(
     !isTrapSkill &&
     !isMineSkill;
   const warcryMaxHitShowAvg =
-    build.game === 'poe2' &&
+    (build.game === 'poe2' || isExertableMelee) &&
     Boolean(
       skillDb.getEvalContext().conditions.WarcryMaxHit ||
         String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
