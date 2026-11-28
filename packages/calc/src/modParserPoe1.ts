@@ -118,6 +118,11 @@ function dmgModName(raw?: string): string {
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
+    pattern: /^(\d+)% increased Damage for each (?:time you've Warcried Recently|Warcry used Recently)$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'WarcryUsedRecently' }] }],
+  },
+  {
     pattern: /^Life Leech effects are not removed (?:at Full Life|when Unreserved Life is Filled)$/i,
     build: (_, src) => [mkMod('CanLeechLifeOnFullLife', 'FLAG', true, src)],
   },
@@ -1236,7 +1241,8 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^Gain (\d+) Rage on Melee Hit$/i,
-    build: (m, src) => [mkMod('RageOnMeleeHit', 'BASE', Number(m[1]), src)],
+    build: (m, src) => [mkMod('RageOnMeleeHit', 'BASE', Number(m[1]), src),
+      mkMod('Condition:CanGainRage', 'FLAG', true, src)],
   },
   {
     pattern: /^Inherent loss of Rage is (\d+)% slower$/i,
@@ -1355,34 +1361,6 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
         },
       ];
     },
-  },
-  // Wave 4P: Pathfinder Master Distiller flask-charge bonuses
-  {
-    pattern: /^If Bismuth Flask Charges are consumed, Penetrate (\d+)% Elemental Resistances$/i,
-    build: (m, src) => [
-      {
-        ...mkMod('ElementalPenetration', 'BASE', Number(m[1]), src),
-        tags: [{ type: 'Condition' as const, var: 'UsedBismuthFlaskRecently' }],
-      },
-    ],
-  },
-  {
-    pattern: /^If Amethyst Flask Charges are consumed, (\d+)% of Physical Damage as Extra Chaos Damage$/i,
-    build: (m, src) => [
-      {
-        ...mkMod('PhysicalDamageGainAsChaos', 'BASE', Number(m[1]), src),
-        tags: [{ type: 'Condition' as const, var: 'UsedAmethystFlaskRecently' }],
-      },
-    ],
-  },
-  {
-    pattern: /^If Diamond Flask Charges are consumed, \+(\d+)% to Critical Strike Multiplier$/i,
-    build: (m, src) => [
-      {
-        ...mkMod('CritMultiplier', 'BASE', Number(m[1]), src),
-        tags: [{ type: 'Condition' as const, var: 'UsedDiamondFlaskRecently' }],
-      },
-    ],
   },
   // Wave 4P: Dismembering (Maim on Crit with Attacks) & Badge of the Brotherhood
   {

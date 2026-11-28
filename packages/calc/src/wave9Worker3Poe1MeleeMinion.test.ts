@@ -73,7 +73,7 @@ describe('Wave 9 Worker 3: PoE 1 melee and minion mechanisms', () => {
     const build = fixture('poe1_groundslam');
     build.config.rage = 8;
     const gloves: Item = { id: 'rage-gloves', name: 'Synthetic Gloves', baseName: 'Iron Gauntlets',
-      rarity: 'RARE', slotType: 'Gloves', quality: 0, implicits: [], explicits: ['50% increased Rage Effect'] };
+      rarity: 'RARE', slotType: 'Gloves', quality: 0, implicits: [], explicits: ['50% increased Rage Effect', 'Gain 1 Rage on Melee Hit'] };
     build.items[gloves.id] = gloves;
     build.equipped.Gloves = gloves.id;
     const unbuffed = calculateBuild(build);

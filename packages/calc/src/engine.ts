@@ -4609,8 +4609,24 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   const rageEffScale =
     Math.max(0, 1 + db.sum('INC', 'RageEffect') / 100) * db.more('RageEffect');
   const rageEffOverride = db.override('RageEffect');
+  // Legacy parser entries retain the gain stat instead of PoB's capability
+  // flag. Their weapon flags must not hide the existence of a Rage source.
+  const legacyCanGainRage = db.entriesByPrefix('RageOn').some(([, mods]) =>
+    mods.some((mod) => mod.type === 'BASE' && typeof mod.value === 'number' && mod.value > 0));
+  const supportProvidesRage = build.game === 'poe1' && build.skills.some((group) => group.enabled &&
+    (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
+    group.gems.some((gem) => {
+      const def = gem.enabled ? getGemById('poe1', gem.gemId) : undefined;
+      return def?.category === 'active' && (def.modFlags & ModFlag.Attack) !== 0 && (def.modFlags & ModFlag.Melee) !== 0;
+    }) && group.gems.some((gem) => {
+      const def = gem.enabled ? getGemById('poe1', gem.gemId) : undefined;
+      return def?.category === 'support' && def.compiledMods?.some((mod) =>
+        mod.name === 'Condition:CanGainRage' && mod.type === 'FLAG' && mod.value === true && mod.target === 'player');
+    }));
   const effRageEffect =
-    rageEffOverride !== null
+    build.game === 'poe1' && !db.flag('Condition:CanGainRage') && !supportProvidesRage && !legacyCanGainRage && db.sum('BASE', 'RageRegen') <= 0
+      ? 0
+      : rageEffOverride !== null
       ? Math.floor(rageEffOverride + 1e-9)
       : Math.floor(chargesAndRage.rage * rageEffScale + 1e-9);
   db.setMultiplier('RageEffect', effRageEffect);

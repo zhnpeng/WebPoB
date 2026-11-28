@@ -1477,7 +1477,8 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
     expect(exsangRes.skillDot.byType.Physical).toBeCloseTo(4000, 1);
     expect(exsangRes.skillDot.totalDps).toBeCloseTo(4000, 1);
 
-    // 2. Multistrike RepeatOneDamage (+22%) / RepeatTwoDamage (+44%) on PoE 1 Bleed (single-stack final repeat = 1.44x)
+    // 2. Upstream bleedCfg uses averageRepeat, including single-stack bleeding:
+    // (1 + 1.22 + 1.44) / 3 = 1.22x (CalcOffence.lua).
     const msBleedDb = new ModDB();
     msBleedDb.addMod(mkMod('BleedChance', 'BASE', 100));
     msBleedDb.addMod(mkMod('RepeatCount', 'BASE', 2, ModFlag.Melee));
@@ -1491,8 +1492,8 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       flags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
       speed: 2,
     });
-    // Single-stack stationary Bleed = 0.70 * 1000 * 1.44 (final repeat) = 1008
-    expect(msBleedRes.bleed.singleStackDps).toBeCloseTo(1008, 1);
+    // Single-stack stationary Bleed = 0.70 * 1000 * 1.22 = 854.
+    expect(msBleedRes.bleed.singleStackDps).toBeCloseTo(854, 1);
 
     // 3. Multistrike on multi-stack Poison uses average across repeats: (1 + 1.22 + 1.44) / 3 = 1.22x
     const msPoisonDb = new ModDB();

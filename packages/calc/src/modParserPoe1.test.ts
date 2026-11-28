@@ -966,7 +966,11 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         name: 'ElementalPenetration',
         type: 'BASE',
         value: 30,
-        tags: [{ type: 'Condition', var: 'UsedBismuthFlaskRecently' }],
+        tags: [
+          { type: 'SkillType', skillType: 'Triggered', neg: true },
+          { type: 'SkillType', skillType: 'Channel', neg: true },
+          { type: 'Condition', var: 'HaveBismuthFlask' },
+        ],
       }),
     ]);
     expect(
@@ -976,7 +980,11 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         name: 'PhysicalDamageGainAsChaos',
         type: 'BASE',
         value: 47,
-        tags: [{ type: 'Condition', var: 'UsedAmethystFlaskRecently' }],
+        tags: [
+          { type: 'SkillType', skillType: 'Triggered', neg: true },
+          { type: 'SkillType', skillType: 'Channel', neg: true },
+          { type: 'Condition', var: 'HaveAmethystFlask' },
+        ],
       }),
     ]);
     expect(
@@ -986,7 +994,11 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         name: 'CritMultiplier',
         type: 'BASE',
         value: 100,
-        tags: [{ type: 'Condition', var: 'UsedDiamondFlaskRecently' }],
+        tags: [
+          { type: 'SkillType', skillType: 'Triggered', neg: true },
+          { type: 'SkillType', skillType: 'Channel', neg: true },
+          { type: 'Condition', var: 'HaveDiamondFlask' },
+        ],
       }),
     ]);
     expect(parseModLine('20% chance to Maim Enemies on Critical Strike with Attacks', 'tree')).toEqual([

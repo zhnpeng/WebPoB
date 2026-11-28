@@ -2599,6 +2599,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         0,
         enemyDb.sum('BASE', 'Multiplier:BleedStacks'),
         enemyDb.getEvalContext().multipliers.BleedStacks ?? 0,
+        game === 'poe1' ? skillDb.getEvalContext().multipliers.BleedsOnEnemy ?? 0 : 0,
       );
       const bleedStacks =
         configBleedStacks > 0
@@ -2722,7 +2723,9 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
               ? (customBasePct ?? 0.7) * 3
               : (customBasePct ?? 0.7);
 
-          const bleedRepeatMult = isCrimsonDance ? avgRepeatAilmentMult : finalRepeatAilmentMult;
+          // PoB1 evaluates bleeding with its averaged repeat Damage modifier
+          // in dotCfg, including single-stack bleeding (CalcOffence.lua).
+          const bleedRepeatMult = avgRepeatAilmentMult;
           singleStackBleedDps =
             baseCoeff *
             weightedSource *

@@ -2414,6 +2414,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         name: 'Test Sword',
         baseName: 'Jewelled Foil',
         slotType: 'Weapon 1',
+        explicits: ['Gain 1 Rage on Melee Hit'],
         weaponStats: {
           weaponType: 'Sword',
           twoHanded: false,
