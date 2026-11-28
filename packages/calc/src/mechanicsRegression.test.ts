@@ -2826,6 +2826,46 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       const out5 = calculateBuild(mkRcBuild(5));
       expect(out5.offence.averageHit / out0.offence.averageHit).toBeCloseTo(1.25, 2);
     });
+
+    it('includes unbaked PoE 2 local accuracy runes (e.g. Greater Vision Rune) in Amazon Penetrate added physical damage', () => {
+      const s2 = createSamplePoe2Build();
+      const mkBuild = (withRunes: boolean): Build => ({
+        ...s2,
+        items: {
+          w1: {
+            id: 'w1',
+            name: 'Test Spear',
+            baseName: 'Seaglass Spear',
+            slotType: 'Weapon 1',
+            rarity: 'RARE',
+            quality: 20,
+            implicits: withRunes ? ['+220 to Accuracy Rating'] : [],
+            explicits: ['+300 to Accuracy Rating'],
+            rawText: withRunes
+              ? 'Rarity: RARE\nTest Spear\nSeaglass Spear\nQuality: 20\nSockets: S S\nRune: Greater Vision Rune\nRune: Greater Vision Rune\nImplicits: 1\n{enchant}{rune}+220 to Accuracy Rating\n+300 to Accuracy Rating'
+              : 'Rarity: RARE\nTest Spear\nSeaglass Spear\nQuality: 20\n+300 to Accuracy Rating',
+          },
+        },
+        equipped: { 'Weapon 1': 'w1' },
+        skills: [
+          {
+            id: 'sg_ls',
+            label: 'Lightning Spear',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe2_lightningspear', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_ls',
+        config: {
+          ...s2.config,
+          customMods: 'Attacks using your Weapons have Added Physical Damage equal to 25% of the Accuracy Rating on the Weapon',
+        },
+      });
+      const withoutRunes = calculateBuild(mkBuild(false));
+      const withRunes = calculateBuild(mkBuild(true));
+      // 2x Greater Vision Rune adds +240 local weapon accuracy => +60 flat physical damage
+      expect(withRunes.offence.averageHit).toBeGreaterThan(withoutRunes.offence.averageHit * 1.15);
+    });
   });
 
   describe('Layer-2 Oracle Expansion Regression Coverage (PoE 1 & PoE 2)', () => {

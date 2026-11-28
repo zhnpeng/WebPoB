@@ -9205,6 +9205,22 @@ function computeGroupOffence(
             const mAcc = cl.match(/^\+(\d+)\s+to\s+Accuracy\s+Rating$/i);
             if (mAcc) weaponLocalAcc += Number(mAcc[1]);
           }
+          // Include unbaked local weapon runes (e.g. Greater Vision Rune: +120 Accuracy Rating, isLocalBaked=false)
+          const runeDs = getPoe2RunesData();
+          if (runeDs) {
+            const unbakedRuneRes = evaluatePoe2UnbakedSocketedRunes(
+              [{ slot: mainSlotLabel, item: expandedMain }],
+              build.game,
+              { datasetRunes: runeDs },
+            );
+            for (const entry of unbakedRuneRes.addedStatLines) {
+              for (const rawL of entry.lines) {
+                const cl = rawL.replace(/^\{[^}]*\}/g, '').trim();
+                const mAcc = cl.match(/^\+?(\d+)\s+to\s+Accuracy\s+Rating$/i);
+                if (mAcc) weaponLocalAcc += Number(mAcc[1]);
+              }
+            }
+          }
           if (weaponLocalAcc > 0) {
             const addedPhys = Math.floor((weaponLocalAcc * accAsPhysPct) / 100 + 1e-9);
             baseMin.Physical += addedPhys * atkMult;
@@ -9583,6 +9599,22 @@ function computeGroupOffence(
         const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
         const mAcc = clean.match(/^\+?(\d+) to Accuracy Rating$/i);
         if (mAcc) localWepAcc += Number(mAcc[1]);
+      }
+      // Include unbaked local weapon runes (e.g. Greater Vision Rune: +120 Accuracy Rating, isLocalBaked=false)
+      const runeDs = getPoe2RunesData();
+      if (runeDs) {
+        const unbakedRuneRes = evaluatePoe2UnbakedSocketedRunes(
+          [{ slot: mainSlotLabel, item: expandedMain }],
+          build.game,
+          { datasetRunes: runeDs },
+        );
+        for (const entry of unbakedRuneRes.addedStatLines) {
+          for (const rawLine of entry.lines) {
+            const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
+            const mAcc = clean.match(/^\+?(\d+) to Accuracy Rating$/i);
+            if (mAcc) localWepAcc += Number(mAcc[1]);
+          }
+        }
       }
       const addedPhysFromAcc = Math.floor((localWepAcc * penAccPct) / 100);
       if (addedPhysFromAcc > 0) {
@@ -12021,8 +12053,22 @@ function computeGroupOffence(
       critCull = Math.min(critCull, critCull * (1 - Math.pow(Math.max(0, 1 - critChance / 100), effHitRateForCull)));
     }
     const regCullOverride = skillDb.override('CullPercent', flags, kwFlags);
+    const attritionCullSecs = skillDb.sum('BASE', 'Multiplier:AttritionCullSeconds', flags, kwFlags);
+    const enemyPresenceSecs = Number(build.config.rawInputs?.enemyMultiplierEnemyPresenceSeconds ?? 0);
+    let hasValidCanCull = skillDb.flag('CanCull', flags, kwFlags);
+    if (hasValidCanCull && attritionCullSecs > 0 && enemyPresenceSecs < attritionCullSecs) {
+      // PoE 2 Attrition grants CanCull only once EnemyPresenceSeconds >= AttritionCullSeconds
+      const canCullMods = skillDb
+        .entriesByPrefix('CanCull')
+        .filter(([k]) => k === 'CanCull')
+        .flatMap(([, mods]) => mods)
+        .filter((m) => m.type === 'FLAG' && m.value === true);
+      if (canCullMods.length > 0 && canCullMods.every((m) => /attrition/i.test(m.source ?? ''))) {
+        hasValidCanCull = false;
+      }
+    }
     const hasRegCull =
-      skillDb.flag('CanCull', flags, kwFlags) ||
+      hasValidCanCull ||
       skillDb.flag('CullingStrike', flags, kwFlags) ||
       compatibleSupportNames.has('culling strike') ||
       compatibleSupportNames.has('culling strike i') ||
