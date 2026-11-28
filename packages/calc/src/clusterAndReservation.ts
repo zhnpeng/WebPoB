@@ -2722,6 +2722,7 @@ export function evaluateAurasAndWatchersEye(
   });
   const baseCurseEffectPct =
     playerDb.sum('INC', 'CurseEffect', ModFlag.Spell, KeywordFlag.Curse) +
+    enemyDb.sum('INC', 'CurseEffectOnSelf') +
     (ctx.extraCurseEffectPct ?? 0);
   const baseMarkEffectPct = baseCurseEffectPct + playerDb.sum('INC', 'MarkEffect');
   playerDb.setEvalContext(savedPlayerCtx);

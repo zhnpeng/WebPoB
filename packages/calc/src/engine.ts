@@ -2215,6 +2215,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
 
   // Evaluate Active Flasks & Tinctures (PoE 1 Mageblood auto-activation, magic utility flask base buffs, Enkindling/Alchemist + global FlaskEffect scaling)
   const flaskEval = evaluateActiveFlasks(build, db.sum('INC', 'FlaskEffect'), {
+    magicUtilityFlaskEffectPct: db.sum('INC', 'MagicUtilityFlaskEffect'),
     ironFlaskEffectPct: db.sum('INC', 'IronFlaskEffect'),
     tinctureEffectPct: db.sum('INC', 'TinctureEffect'),
     disableUtilityFlasks:
@@ -5602,9 +5603,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     });
   }
   if (db.flag('TransfigurationOfSoul')) {
-    // Upstream PoB1 CalcOffence.lua:553 excludes Intelligence's inherent +2% ES per 10 Int (`floor(Int / 5)`).
-    const intInherentEsInc = build.game === 'poe1' ? Math.floor(int / 5) : 0;
-    const transfigEsInc = esEval.incPct - intInherentEsInc;
+    // CalcOffence sums EnergyShield INC, including Intelligence. Global Defences
+    // scales the pool separately in PoB; exclude its expanded ES copy here.
+    const transfigEsInc = esEval.incPct - db.sum('INC', 'Defences');
     if (transfigEsInc !== 0) {
       db.addMod({
         name: 'Damage',
@@ -8109,20 +8110,23 @@ function computeGroupOffence(
     skillDb.setMultiplier('MomentumStacks', 3);
     skillDb.setStat('MomentumStacks', 3);
   }
-  // PoE 1 Ice Nova of Frostbolts (`iceNovaCastOnFrostbolt`: 50% more Damage)
+  // Activate the compiled Frostbolt damage modifier for either transfigured nova.
   if (
     build.game === 'poe1' &&
-    activeNameLower === 'ice nova of frostbolts' &&
-    build.config.rawInputs?.iceNovaCastOnFrostbolt
+    ((activeNameLower === 'ice nova of frostbolts' && build.config.rawInputs?.iceNovaCastOnFrostbolt) ||
+      (activeNameLower === 'vortex of projection' && build.config.rawInputs?.vortexCastOnFrostbolt))
   ) {
     skillDb.setCondition('CastOnFrostbolt', true);
-    skillDb.addMod({
+    const hasCompiledFrostboltDamage = skillDb.entriesByPrefix('Damage').some(([name, mods]) =>
+      name === 'Damage' && mods.some((mod) => mod.type === 'MORE' &&
+        mod.tags?.some((tag) => tag.type === 'Condition' && tag.var === 'CastOnFrostbolt')));
+    if (!hasCompiledFrostboltDamage) skillDb.addMod({
       name: 'Damage',
       type: 'MORE',
       value: 50,
       flags: 0,
       keywordFlags: 0,
-      source: 'Ice Nova of Frostbolts (Cast on Frostbolt)',
+      source: `${activeDef.name.en} (Cast on Frostbolt)`,
     });
   }
   // PoE 1 Pact of Beidat (`BeidatAdditionalBeamChains` & uptime-scaled MORE Spell Damage for Arc / beam skills)
@@ -9791,7 +9795,7 @@ function computeGroupOffence(
     });
   }
 
-  // PoE 1 Archmage flat Lightning Damage from unreserved Mana (handle Lv21+ delta if Lv20 cmods exist)
+  // PoE 1 Archmage fallback; compiled modifiers already use the effective support level.
   if (build.game === 'poe1' && archmageLevel > 0 && !isAttack) {
     const lMaxEntry = skillDb.entriesByPrefix('LightningMax').find(([k]) => k === 'LightningMax');
     const hasArchmageFlat = Boolean(
@@ -9801,14 +9805,6 @@ function computeGroupOffence(
     if (!hasArchmageFlat && am.flatLightningMax > 0) {
       baseMin.Lightning += am.flatLightningMin * effectiveness;
       baseMax.Lightning += am.flatLightningMax * effectiveness;
-    } else if (hasArchmageFlat && archmageLevel > 20) {
-      const am20 = computeArchmageBonus('poe1', _defence.manaUnreserved, 20);
-      const deltaMin = Math.max(0, am.flatLightningMin - am20.flatLightningMin);
-      const deltaMax = Math.max(0, am.flatLightningMax - am20.flatLightningMax);
-      if (deltaMax > 0) {
-        baseMin.Lightning += deltaMin * effectiveness;
-        baseMax.Lightning += deltaMax * effectiveness;
-      }
     }
   }
   // PoE 1 Mind of the Council: Attacks have Added Lightning Damage equal to X% of Maximum Mana
@@ -11537,6 +11533,28 @@ function computeGroupOffence(
     }
   }
 
+  // PoE 1 sustained Unleash: seals recover independently of cast speed, including
+  // Spell Echo's speed bonus. The original cast has a 10% additional time penalty.
+  if (build.game === 'poe1' && !isAttack && effectiveSkillTypeSet.has('canrapidfire') &&
+    skillDb.flag('HasSeals', flags, kwFlags) && !skillDb.flag('NoRepeatBonuses', flags, kwFlags) &&
+    !activeSkillData?.hitTimeOverride && !skillDb.flag('UseMaxUnleash', flags, kwFlags)) {
+    const sealFrequency = skillDb.sum('BASE', 'SealGainFrequency', flags, kwFlags);
+    const sealGainMod = Math.max(0, 1 + skillDb.sum('INC', ['SealGainFrequency', 'UnleashSealGainFrequency'], flags, kwFlags) / 100) *
+      skillDb.more('SealGainFrequency', flags, kwFlags);
+    const sealRepeatMod = Math.max(0, 1 + skillDb.sum('INC', 'SealRepeatPenalty', flags, kwFlags) / 100) *
+      skillDb.more('SealRepeatPenalty', flags, kwFlags);
+    const castSpeedMod = Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
+      skillDb.more('Speed', flags, kwFlags);
+    const actionSpeed = Math.max(skillDb.max('MinimumActionSpeed', flags, kwFlags) ?? 0,
+      100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags)) / 100;
+    if (sealFrequency > 0 && actionSpeed > 0) {
+      const extraHits = sealGainMod / sealFrequency * (activeDef.castTime ?? 0.75) /
+        (1.1 * castSpeedMod * actionSpeed) * sealRepeatMod;
+      skillDb.addMod({ name: 'DPS', type: 'MORE', value: extraHits * 100,
+        flags: 0, keywordFlags: 0, source: 'Unleash seal recovery' });
+    }
+  }
+
   // PoE 2 Unleash Seals (`HasSeals` + `DamageSeal`, `CalcOffence.lua:1291-1313`)
   if (
     build.game === 'poe2' &&
@@ -12466,6 +12484,16 @@ function computeGroupOffence(
     Chaos: [finalBaseMin.Chaos, finalBaseMax.Chaos],
   };
   const hitsPerUseForAilments = Math.max(1, dpsMult * (doubleHitsDualWield ? 2 : 1));
+  // Expected value of poison's chance to deal 100% more damage; the chance modifier
+  // carries its own condition (e.g. Master Toxicist requires UsingFlask).
+  if (build.game === 'poe1') {
+    const poisonDoubleChance = Math.min(100, Math.max(0,
+      skillDb.sum('BASE', 'PoisonDoubleDamageChance', flags, kwFlags | KeywordFlag.Poison)));
+    if (poisonDoubleChance > 0) {
+      skillDb.addMod({ name: 'Damage', type: 'MORE', value: poisonDoubleChance,
+        flags: 0, keywordFlags: KeywordFlag.Poison, source: 'Poison double damage chance' });
+    }
+  }
   const dotResult = computeAuthenticAilmentAndSkillDots({
     game: build.game,
     skillDb,

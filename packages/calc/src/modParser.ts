@@ -1017,6 +1017,7 @@ const PARSER_RULES: ParserRule[] = [
   {
     pattern: /^(\d+)% increased Global Defences$/i,
     build: (m, src) => [
+      mkMod('Defences', 'INC', Number(m[1]), src),
       mkMod('Armour', 'INC', Number(m[1]), src),
       mkMod('Evasion', 'INC', Number(m[1]), src),
       mkMod('EnergyShield', 'INC', Number(m[1]), src),

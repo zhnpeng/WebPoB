@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { KeywordFlag, ModFlag, type Build, type GemDefinition, type Item } from '@webpob/core';
+import { KeywordFlag, ModFlag, type Build, type CompiledGemMod, type GemDefinition, type Item } from '@webpob/core';
 import { createSamplePoe1Build, setRegisteredGems } from '@webpob/data';
 import { calculateBuild } from './engine.js';
 import { parseModLine } from './modParser.js';
+import { evaluateActiveFlasks } from './equipmentAndFlasks.js';
+import { evaluateAurasAndWatchersEye } from './clusterAndReservation.js';
+import { ModDB } from './modDb.js';
 
 // Synthetic mechanisms only: no community gear, passive tree or network dependency.
 function makeBuild(options: {
@@ -11,6 +14,7 @@ function makeBuild(options: {
   poisonIsSkillEffect?: boolean;
   recoveryInc?: number;
   chainCount?: number;
+  poisonDoubleChance?: number;
 } = {}): Build {
   const gem: GemDefinition = {
     id: 'poe1_test_concoction', game: 'poe1',
@@ -34,6 +38,8 @@ function makeBuild(options: {
       { flags: 0, keywordFlags: 0, name: 'DPS', type: 'MORE', value: 100, tags: [{ type: 'PerStat', stat: 'ChainMax', div: 1 }] },
       { flags: 0, keywordFlags: 0, name: 'FlaskRecovery', type: 'INC', value: options.recoveryInc ?? 0 },
       { flags: 0, keywordFlags: 0, name: 'FlaskLifeRecovery', type: 'INC', value: options.recoveryInc ?? 0 },
+      { flags: 0, keywordFlags: 0, name: 'PoisonDoubleDamageChance', type: 'BASE',
+        value: options.poisonDoubleChance ?? 0, tags: [{ type: 'Condition', var: 'UsingFlask' }] },
     ],
   };
   setRegisteredGems('poe1', [gem]);
@@ -118,5 +124,153 @@ describe('Wave 8 Worker 4 — PoE 1 chain and flask poison mechanisms', () => {
     const explicitPlain = calculateBuild(makeBuild({ duration: true, poisonIsSkillEffect: true })).offence;
     const explicitDuration = calculateBuild(makeBuild({ duration: true, poisonIsSkillEffect: true, customMods: '100% increased Skill Effect Duration' })).offence;
     expect(explicitDuration.poisonDps / explicitPlain.poisonDps).toBeCloseTo(2, 3);
+  });
+});
+
+function makeSpellBuild(name: string, mods: CompiledGemMod[], archmageLevel = 0): Build {
+  const build = makeBuild();
+  const spell: GemDefinition = {
+    id: 'poe1_test_spell', name: { en: name, zh: '测试法术' }, game: 'poe1',
+    category: 'active', color: 'blue', tags: ['spell', 'lightning'],
+    skillTypes: ['Spell', 'Damage', 'CanRapidFire'],
+    modFlags: ModFlag.Spell | ModFlag.Hit, keywordFlags: KeywordFlag.Lightning,
+    castTime: 1, baseCritChance: 0, stats: [], baseDamage: { Lightning: [100, 100] },
+    compiledMods: mods,
+  };
+  const archmage: GemDefinition = {
+    id: 'poe1_test_archmage', name: { en: 'Archmage', zh: '大法师' }, game: 'poe1',
+    category: 'support', color: 'blue', tags: ['support'], modFlags: 0, keywordFlags: 0,
+    stats: [], compiledMods: ['LightningMin', 'LightningMax'].map((stat) => ({
+      name: stat, type: 'BASE', value: 15, flags: 0, keywordFlags: 0,
+      tags: [{ type: 'PerStat', stat: 'ManaUnreserved', div: 100 }],
+    })),
+  };
+  setRegisteredGems('poe1', [spell, archmage]);
+  build.skills[0]!.gems = [{ instanceId: 'spell', gemId: spell.id, level: 20, quality: 0, enabled: true },
+    ...(archmageLevel ? [{ instanceId: 'support', gemId: archmage.id, level: archmageLevel, quality: 0, enabled: true }] : [])];
+  return build;
+}
+
+const mod = (name: string, type: CompiledGemMod['type'], value: number | boolean): CompiledGemMod =>
+  ({ name, type, value, flags: 0, keywordFlags: 0 });
+
+describe('Wave 1B — spell repeats and Pathfinder contracts', () => {
+  it('Transfiguration of Soul includes actual Intelligence ES and excludes Global Defences', () => {
+    const calculate = (globalDefences: boolean, transfiguration: boolean) => {
+      const build = makeSpellBuild('Test Spell', []);
+      build.config.customMods = ['+1000 to Intelligence', '40% increased maximum Energy Shield',
+        ...(globalDefences ? ['115% increased Global Defences'] : []),
+        ...(transfiguration ? ['Transfiguration of Soul'] : [])].join('\n');
+      return calculateBuild(build);
+    };
+    const plain = calculate(false, false);
+    const transformed = calculate(false, true);
+    const expectedInc = Math.floor((40 + Math.floor(plain.defence.int / 10)) * 0.3);
+    expect(transformed.offence.averageHit / plain.offence.averageHit).toBeCloseTo(1 + expectedInc / 100, 3);
+    expect(calculate(true, true).offence.averageHit).toBe(transformed.offence.averageHit);
+    expect(parseModLine('115% increased Global Defences', 'Test', { game: 'poe1' })).toContainEqual(
+      { ...mod('Defences', 'INC', 115), source: 'Test' });
+  });
+
+  it('Transfiguration of Mind and Body use mana/life increases and retain their damage scopes', () => {
+    const spell = makeSpellBuild('Test Spell', []);
+    spell.config.customMods = '100% increased maximum Mana\nTransfiguration of Mind';
+    const mind = calculateBuild(spell).offence;
+    const plainSpell = calculateBuild(makeSpellBuild('Test Spell', [])).offence;
+    expect(mind.averageHit / plainSpell.averageHit).toBeCloseTo(1.3, 3);
+    const attack = makeBuild({ customMods: '100% increased maximum Life\nTransfiguration of Body' });
+    const body = calculateBuild(attack).offence;
+    const plainAttack = calculateBuild(makeBuild()).offence;
+    expect(body.averageHit / plainAttack.averageHit).toBeCloseTo(1.3, 3);
+    const spellBody = makeSpellBuild('Test Spell', []);
+    spellBody.config.customMods = '100% increased maximum Life\nTransfiguration of Body';
+    expect(calculateBuild(spellBody).offence.averageHit).toBe(plainSpell.averageHit);
+  });
+
+  it('consumes poison double damage chance only during flask effect and caps it at 100%', () => {
+    const plain = calculateBuild(makeBuild()).offence;
+    const inactive = calculateBuild(makeBuild({ poisonDoubleChance: 40 })).offence;
+    expect(inactive.poisonDps).toBe(plain.poisonDps);
+    for (const [chance, factor] of [[40, 1.4], [150, 2]]) {
+      const build = makeBuild({ poisonDoubleChance: chance });
+      build.config.rawInputs = { conditionUsingFlask: true };
+      const active = calculateBuild(build).offence;
+      expect(active.poisonDps / plain.poisonDps).toBeCloseTo(factor!, 3);
+      expect(active.hitDps).toBe(plain.hitDps);
+    }
+  });
+
+  it('scales only Magic Utility Flasks with MagicUtilityFlaskEffect', () => {
+    const build = makeBuild();
+    const flask = (id: string, baseName: string, rarity: Item['rarity']): Item => ({
+      id, name: id, baseName, rarity, quality: 0, slotType: 'Any', implicits: [],
+      explicits: ['20% increased Damage'],
+    });
+    build.items = { magic: flask('magic', 'Sulphur Flask', 'MAGIC'),
+      unique: flask('unique', 'Sulphur Flask', 'UNIQUE'),
+      normal: flask('normal', 'Sulphur Flask', 'NORMAL'),
+      life: flask('life', 'Divine Life Flask', 'MAGIC') };
+    build.equipped = { 'Flask 1': 'magic', 'Flask 2': 'unique', 'Flask 3': 'normal', 'Flask 4': 'life' };
+    build.activeFlaskSlots = { 'Flask 1': true, 'Flask 2': true, 'Flask 3': true, 'Flask 4': true };
+    const result = evaluateActiveFlasks(build, 10, { magicUtilityFlaskEffectPct: 30 });
+    expect(result.perFlask.map((f) => f.effectMult)).toEqual([1.4, 1.1, 1.1, 1.1]);
+    expect(result.perFlask[0]!.baseBuffLines).toContain('56% increased Damage');
+    expect(result.perFlask[0]!.explicitLines).toContain('28% increased Damage');
+  });
+
+  it.each(['Ice Nova of Frostbolts', 'Vortex of Projection'])(
+    '%s activates its compiled Frostbolt damage bonus exactly once', (name) => {
+      const frostboltMod = { ...mod('Damage', 'MORE', 50),
+        tags: [{ type: 'Condition' as const, var: 'CastOnFrostbolt' }] };
+      const base = calculateBuild(makeSpellBuild(name, [frostboltMod])).offence;
+      const build = makeSpellBuild(name, [frostboltMod]);
+      build.config.rawInputs = { iceNovaCastOnFrostbolt: true, vortexCastOnFrostbolt: true };
+      const castOnFrostbolt = calculateBuild(build).offence;
+      expect(castOnFrostbolt.averageHit / base.averageHit).toBeCloseTo(1.5, 3);
+    },
+  );
+
+  it('uses compiled Archmage flat damage once at gem level 21', () => {
+    const base = calculateBuild(makeSpellBuild('Test Spell', []));
+    const supported = calculateBuild(makeSpellBuild('Test Spell', [], 21));
+    const flat = Math.floor(supported.defence.manaUnreserved / 100) * 15;
+    expect(supported.offence.damageByType.Lightning.average - base.offence.damageByType.Lightning.average).toBeCloseTo(flat, 1);
+  });
+
+  it('Unleash seal DPS includes Spell Echo cast speed without multiplying seal recovery', () => {
+    const unleash = [mod('HasSeals', 'FLAG', true), mod('SealGainFrequency', 'BASE', 0.5),
+      mod('SealRepeatPenalty', 'MORE', -26)];
+    const plain = calculateBuild(makeSpellBuild('Test Spell', [])).offence;
+    const withSeals = calculateBuild(makeSpellBuild('Test Spell', unleash)).offence;
+    expect(withSeals.averageHit).toBe(plain.averageHit);
+    // ModDB rounds each MORE stat bucket to the nearest percent.
+    expect(withSeals.hitDps / plain.hitDps).toBeCloseTo(Math.round((1 + 2 / 1.1 * 0.74) * 100) / 100, 3);
+    const echo = calculateBuild(makeSpellBuild('Test Spell', [mod('Speed', 'MORE', 50)])).offence;
+    const both = calculateBuild(makeSpellBuild('Test Spell', [...unleash, mod('Speed', 'MORE', 50)])).offence;
+    expect(both.hitDps - echo.hitDps).toBeCloseTo(withSeals.hitDps - plain.hitDps, 1);
+    const disabled = calculateBuild(makeSpellBuild('Test Spell', [...unleash, mod('NoRepeatBonuses', 'FLAG', true)])).offence;
+    expect(disabled.hitDps).toBe(plain.hitDps);
+  });
+
+  it('adds enemy CurseEffectOnSelf to player curse effect for hexes and marks', () => {
+    for (const isMark of [false, true]) {
+      const build = makeSpellBuild('Test Spell', []);
+      const curse: GemDefinition = {
+        id: 'poe1_test_curse', game: 'poe1', name: { en: isMark ? "Assassin's Mark" : 'Conductivity', zh: '测试诅咒' },
+        category: 'active', color: 'blue', tags: ['curse', isMark ? 'mark' : 'hex'],
+        skillTypes: ['Spell', 'Curse', isMark ? 'Mark' : 'Hex'], modFlags: ModFlag.Spell,
+        keywordFlags: KeywordFlag.Curse, stats: [],
+        compiledMods: [{ ...mod('LightningResist', 'BASE', -40), target: 'enemy' }],
+      };
+      build.skills.push({ id: 'curse', label: 'Curse', enabled: true,
+        gems: [{ instanceId: 'curse', gemId: curse.id, level: 20, quality: 0, enabled: true }] });
+      const playerDb = new ModDB();
+      const enemyDb = new ModDB();
+      playerDb.addMod({ ...mod('CurseEffect', 'INC', 50), source: 'Test' });
+      enemyDb.addMod({ ...mod('CurseEffectOnSelf', 'INC', 10), source: 'Test Profane Ground' });
+      evaluateAurasAndWatchersEye({ build, playerDb, enemyDb,
+        getGemByIdFn: (_game, id) => id === curse.id ? curse : undefined, maxMana: 1000 });
+      expect(enemyDb.sum('BASE', 'LightningResist')).toBe(-64);
+    }
   });
 });

@@ -348,6 +348,7 @@ export function evaluateActiveFlasks(
   globalFlaskEffectPct = 0,
   extraOptions?: {
     ironFlaskEffectPct?: number;
+    magicUtilityFlaskEffectPct?: number;
     tinctureEffectPct?: number;
     magicTinctureEffectPct?: number;
     /** Semantic flag from `DisableUtilityFlasks` / `UtilityFlasksDoNotApplyToPlayer` (e.g. PoE 1 Bloodline `Toad's Price`). */
@@ -425,6 +426,8 @@ export function evaluateActiveFlasks(
 
     activeSlots.push(slot);
     const localEffectPct = extractLocalFlaskEffectPct(item);
+    const magicUtilityEffectPct = build.game === 'poe1' && baseName !== null && item.rarity === 'MAGIC'
+      ? (extraOptions?.magicUtilityFlaskEffectPct ?? 0) : 0;
     const tinctureEffectInc = isTincture
       ? (extraOptions?.tinctureEffectPct ?? 0) +
         localEffectPct +
@@ -443,6 +446,7 @@ export function evaluateActiveFlasks(
           0,
           1 +
             (globalFlaskEffectPct +
+              magicUtilityEffectPct +
               (baseName === 'Iron Flask' ? (extraOptions?.ironFlaskEffectPct ?? 0) : 0) +
               localEffectPct) /
               100,
@@ -450,6 +454,7 @@ export function evaluateActiveFlasks(
     const totalEffectPct = isTincture
       ? Math.round((effectMult - 1) * 100)
       : globalFlaskEffectPct +
+        magicUtilityEffectPct +
         (baseName === 'Iron Flask' ? (extraOptions?.ironFlaskEffectPct ?? 0) : 0) +
         localEffectPct;
     const src = `Flask (${slot}): ${item.name}`;
