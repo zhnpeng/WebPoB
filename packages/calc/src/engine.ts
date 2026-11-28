@@ -9156,9 +9156,19 @@ function computeGroupOffence(
   }
 
   // Ruthless Support average repeat multiplier (CalcOffence.lua:2820)
+  if (build.game === 'poe1' && String(build.config.rawInputs?.ailmentMode ?? '').toUpperCase() === 'CRIT') {
+    skillDb.addMod({ name: 'AilmentsOnlyFromCrit', type: 'FLAG', value: true, flags: 0, keywordFlags: 0,
+      source: 'Config: Ailment Calculation Mode' });
+  }
   const ruthlessHitMult = skillDb.sum('BASE', 'RuthlessBlowHitMultiplier', flags, kwFlags);
   const ruthlessBlowPeriod = Math.max(1, skillDb.sum('BASE', 'RuthlessBlowMaxCount', flags, kwFlags) || 3);
-  if (ruthlessHitMult > 0) {
+  const usedByMirage = build.game === 'poe1' && Boolean(skillDb.getEvalContext().conditions.usedByMirage ||
+    activeSkillData?.triggeredByGeneralsCry || (isAttack && (flags & ModFlag.Melee) !== 0 &&
+      !effectiveSkillTypeSet.has('channel') && !effectiveSkillTypeSet.has('channelling') &&
+      mainGroup.gems.some((gem) => gem.enabled && getGemById('poe1', gem.gemId)?.name.en === "General's Cry")));
+  if (usedByMirage) skillDb.setCondition('usedByMirage', true);
+  const mirageCanReachRuthless = !usedByMirage || Number(activeSkillData?.mirageUses ?? 0) > ruthlessBlowPeriod;
+  if (ruthlessHitMult > 0 && mirageCanReachRuthless) {
     skillDb.addMod({
       name: 'Damage',
       type: 'MORE',
@@ -9419,7 +9429,7 @@ function computeGroupOffence(
     }
   }
 
-  // PoE 1 General's Cry linked Mirage Warrior damage penalty (`CalcMirages.lua` / `act_str.lua`: -(70 - lv)% MORE, e.g. -52% at Lv18, -50% at Lv20)
+  // PoE 1 General's Cry linked Mirage Warrior damage penalty (GeneralsCrySupport in act_str.lua).
   // Must be applied to `skillDb` BEFORE Hit & Bleed calculations so AverageDamage and Ailments match Mirage Warrior damage.
   // Note: General's Cry cannot exert/support Channelling skills (e.g. Cyclone).
   const linkedGeneralsCryGem =
@@ -9438,11 +9448,12 @@ function computeGroupOffence(
     skillDb.addMod({ name: 'ForceMainHand', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: "General's Cry" });
     const gcDef = getGemById('poe1', linkedGeneralsCryGem.gemId)!;
     const gcLv = Math.min(40, Math.max(1, linkedGeneralsCryGem.level));
-    const gcEntry = resolveGemLevelEntry(gcDef, gcLv);
-    const gcCmods = gcEntry?.compiledMods ?? gcDef.compiledMods ?? [];
+    const gcSupportDef = getGemById('poe1', 'poe1_generalscrysupport') ?? gcDef;
+    const gcEntry = resolveGemLevelEntry(gcSupportDef, gcLv);
+    const gcCmods = gcEntry?.compiledMods ?? gcSupportDef.compiledMods ?? [];
     const gcLessDmg =
       (gcCmods.find((m) => m.name === 'Damage' && m.type === 'MORE' && typeof m.value === 'number')?.value as number | undefined) ??
-      Math.min(-10, gcLv - 70);
+      -51;
     if (gcLessDmg !== 0) {
       skillDb.addMod({
         name: 'Damage',
@@ -13055,16 +13066,23 @@ function computeGroupOffence(
         Math.round(5 + gcQualBonus + skillDb.sum('BASE', 'GeneralsCryDoubleMaxCount', flags, kwFlags)),
       );
       const gcBaseCd = typeof gcDef.skillData?.cooldown === 'number' ? gcDef.skillData.cooldown : 3;
-      const gcCdr = skillDb.sum('INC', ['CooldownRecovery', 'WarcryCooldownRecovery']);
-      const effGcCd = gcBaseCd / Math.max(0.1, 1 + gcCdr / 100);
-      const warriorRate = maxWarriors / Math.max(0.35, effGcCd);
+      const gcKeywords = KeywordFlag.Warcry;
+      const gcCdr = skillDb.sum('INC', ['CooldownRecovery', 'WarcryCooldownRecoveryRate'], 0, gcKeywords);
+      const gcCooldown = skillDb.override('CooldownRecovery', 0, gcKeywords) ??
+        (gcBaseCd + skillDb.sum('BASE', 'CooldownRecovery', 0, gcKeywords)) /
+        Math.max(0.001, (1 + gcCdr / 100) * skillDb.more('CooldownRecovery', 0, gcKeywords));
+      const gcStoredUses = Number(gcDef.skillData?.storedUses ?? 1) +
+        skillDb.sum('BASE', 'AdditionalCooldownUses', 0, gcKeywords);
+      const roundedCooldown = gcStoredUses > 1 ? gcCooldown : Math.ceil(gcCooldown / 0.033) * 0.033;
+      // CalcMirages caps the cry rate by attack time. ModDB rounds its DPS MORE
+      // factor to two decimals before multiplying by the warrior count.
+      const effGcCd = Math.max(roundedCooldown, 1 / Math.max(0.001, hitRateForDps));
+      const warriorRate = maxWarriors * Math.round(100 / effGcCd) / 100;
       // General's Cry LESS damage is already baked into `skillDb` (and therefore `avgHitWithCrit` & `hitDps`).
       const gcHitDps = avgHitWithCrit * warriorRate * dpsMult * (hitChance / 100);
       const gcImpaleDps =
         impaleDps > 0 && hitDps > 0 ? impaleDps * (gcHitDps / hitDps) : 0;
-      if (gcHitDps + gcImpaleDps > hitDps + impaleDps) {
-        mirageAndWispsDps += (gcHitDps + gcImpaleDps) - (hitDps + impaleDps);
-      }
+      mirageAndWispsDps += (gcHitDps + gcImpaleDps) - (hitDps + impaleDps);
     }
   }
 

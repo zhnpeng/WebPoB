@@ -1936,8 +1936,10 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
   // PoB1 CalcOffence.lua:3015-3029 — Ruthless Support average ailment damage multiplier
   const ruthlessBlowMaxCount =
     game === 'poe1' ? skillDb.sum('BASE', 'RuthlessBlowMaxCount', flags, kwFlags) : 0;
+  const mirageCanReachRuthless = !skillDb.getEvalContext().conditions.usedByMirage ||
+    Number(input.skillData?.mirageUses ?? 0) > ruthlessBlowMaxCount;
   const ruthlessBlowChanceFrac =
-    ruthlessBlowMaxCount > 0 ? clamp(Math.round(100 / ruthlessBlowMaxCount), 0, 100) / 100 : 0;
+    ruthlessBlowMaxCount > 0 && mirageCanReachRuthless ? clamp(Math.round(100 / ruthlessBlowMaxCount), 0, 100) / 100 : 0;
   const ruthlessBlowAilmentMult =
     ruthlessBlowChanceFrac > 0
       ? 1 + skillDb.sum('BASE', 'RuthlessBlowAilmentMultiplier', flags, kwFlags) / 100
