@@ -1949,4 +1949,28 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       expect.objectContaining({ name: 'WitherOnHit', type: 'FLAG', value: true }),
     ]);
   });
+
+  it('Wave 7A: Shard-C Reliquarian Festering Resentment & Gladiator More Than Skill', () => {
+    expect(parseModLine('Triggered Spells Poison on Hit', 'Tree: Festering Resentment')).toEqual([
+      expect.objectContaining({ name: 'PoisonChance', type: 'BASE', value: 100 }),
+    ]);
+    expect(parseModLine('All Damage with Triggered Spells can Poison', 'Tree: Festering Resentment')).toEqual([
+      expect.objectContaining({ name: 'AllDamageCanPoison', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine('Unaffected by Ignite or Shock if Maximum Life and Maximum Mana are within 500', 'Tree: The Scales of Justice'),
+    ).toEqual([
+      expect.objectContaining({ name: 'UnaffectedByIgniteAndShock', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine("Chance to Block Attack or Spell Damage is Lucky if you've Blocked Recently", 'Tree: More Than Skill'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'BlockIsLucky',
+        type: 'FLAG',
+        value: true,
+        tags: [{ type: 'Condition', var: 'BlockedRecently' }],
+      }),
+    ]);
+  });
 });

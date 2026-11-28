@@ -2882,6 +2882,28 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^(\d+)% chance to inflict Withered for \d+ seconds? on Hit$/i,
     build: (_, src) => [mkMod('WitherOnHit', 'FLAG', true, src)],
   },
+  // Wave 7A: Shard-C Reliquarian & Gladiator Ascendancy parity
+  {
+    pattern: /^Triggered Spells Poison on Hit$/i,
+    build: (_, src) => [mkMod('PoisonChance', 'BASE', 100, src, ModFlag.Spell)],
+  },
+  {
+    pattern: /^All Damage with Triggered Spells can Poison$/i,
+    build: (_, src) => [mkMod('AllDamageCanPoison', 'FLAG', true, src, ModFlag.Spell)],
+  },
+  {
+    pattern: /^Unaffected by Ignite or Shock if Maximum Life and Maximum Mana are within \d+$/i,
+    build: (_, src) => [mkMod('UnaffectedByIgniteAndShock', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Chance to Block Attack or Spell Damage is Lucky if you've Blocked Recently$/i,
+    build: (_, src) => [
+      {
+        ...mkMod('BlockIsLucky', 'FLAG', true, src),
+        tags: [{ type: 'Condition' as const, var: 'BlockedRecently' }],
+      },
+    ],
+  },
 ];
 
 /**

@@ -1434,5 +1434,29 @@ describe('ascendancyMods', () => {
       expect(dbBeidat.sum('BASE', 'LifeReservedPct')).toBe(25);
       expect(dbBeidat.sum('BASE', 'EnergyShield')).toBe(200);
     });
+
+    it('Reliquarian The Scales of Justice adds 4 to 8 Fire Damage per 100 of lower of Max Life or Max Mana', () => {
+      const dbScales = new ModDB();
+      applyPostLifeAscendancyMechanics({
+        game: 'poe1',
+        db: dbScales,
+        allocatedNodes: [
+          mkNode(
+            'The Scales of Justice',
+            ['4 to 8 added Fire Damage per 100 of Maximum Life or Maximum Mana, whichever is lower'],
+            'Reliquarian',
+            1,
+          ),
+        ],
+        str: 100,
+        dex: 100,
+        int: 100,
+        maxLife: 4800,
+        maxMana: 1778,
+      });
+      // floor(min(4800, 1778) / 100) = 17 steps -> 68 to 136 Fire Damage
+      expect(dbScales.sum('BASE', 'FireMin')).toBe(68);
+      expect(dbScales.sum('BASE', 'FireMax')).toBe(136);
+    });
   });
 });
