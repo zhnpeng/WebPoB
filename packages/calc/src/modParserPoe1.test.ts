@@ -1998,4 +1998,35 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       parseModLine('Allies within 6 metres count as having Fortification equal to yours', 'Tree: Fortitude'),
     ).toEqual([expect.objectContaining({ name: 'AlliesShareFortification', type: 'FLAG', value: true })]);
   });
+
+  it('Wave 7E: Warden Tincture & Chieftain Hinekora Ascendancy notables', () => {
+    expect(parseModLine('You can have an additional Tincture active', 'Tree: Experienced Herbalist')).toEqual([
+      expect.objectContaining({ name: 'MaxActiveTinctures', type: 'BASE', value: 1 }),
+    ]);
+    expect(
+      parseModLine('50% increased Projectile Speed while you have an active Tincture', 'Tree: Seasoned Hunter'),
+    ).toEqual([
+      expect.objectContaining({
+        name: 'ProjectileSpeed',
+        type: 'INC',
+        value: 50,
+        tags: [{ type: 'Condition', var: 'ActiveTincture' }],
+      }),
+    ]);
+    expect(parseModLine('Tincture Effects also apply to Ranged Weapons', 'Tree: Seasoned Hunter')).toEqual([
+      expect.objectContaining({ name: 'TinctureAppliesToRangedWeapons', type: 'FLAG', value: true }),
+    ]);
+    expect(
+      parseModLine(
+        'Tincture Effects Linger on you for 0.5 seconds per Mana Burn on you when the Tincture was deactivated, up to a maximum of 6 seconds',
+        'Tree: Enduring Suffusion',
+      ),
+    ).toEqual([expect.objectContaining({ name: 'TinctureLingerMaxSec', type: 'BASE', value: 6 })]);
+    expect(
+      parseModLine(
+        'Enemies you or your Totems Kill have 10% chance to Explode, dealing 250% of their maximum Life as Fire Damage',
+        "Tree: Hinekora, Death's Fury",
+      ),
+    ).toEqual([expect.objectContaining({ name: 'EnemyExplodeFireChance', type: 'BASE', value: 10 })]);
+  });
 });

@@ -2927,6 +2927,32 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^Allies within \d+ metres count as having Fortification equal to yours$/i,
     build: (_, src) => [mkMod('AlliesShareFortification', 'FLAG', true, src)],
   },
+  // Wave 7E: Warden & Chieftain 3.30 Ascendancy notables
+  {
+    pattern: /^You can have an additional Tincture active$/i,
+    build: (_, src) => [mkMod('MaxActiveTinctures', 'BASE', 1, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Projectile Speed while you have an active Tincture$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ProjectileSpeed', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Condition' as const, var: 'ActiveTincture' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Tincture Effects also apply to Ranged Weapons$/i,
+    build: (_, src) => [mkMod('TinctureAppliesToRangedWeapons', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Tincture Effects Linger on you for [\d.]+ seconds per Mana Burn on you when the Tincture was deactivated, up to a maximum of (\d+) seconds$/i,
+    build: (m, src) => [mkMod('TinctureLingerMaxSec', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Enemies you or your Totems Kill have (\d+)% chance to Explode, dealing \d+% of their maximum Life as Fire Damage$/i,
+    build: (m, src) => [mkMod('EnemyExplodeFireChance', 'BASE', Number(m[1]), src)],
+  },
 ];
 
 /**
