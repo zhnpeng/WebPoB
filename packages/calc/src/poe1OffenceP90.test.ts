@@ -1,9 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { ModFlag, type Build, type CompiledGemMod } from '@webpob/core';
+import { ModFlag, type Build, type CompiledGemMod, type Item, type PassiveTreeData } from '@webpob/core';
 import { createSamplePoe1Build, getGemById, registerGemsData } from '@webpob/data';
 import { calculateBuild, parseModLine } from './index.js';
 import { xmlToBuild } from '@webpob/codec';
 import { evaluateActiveFlasks } from './equipmentAndFlasks.js';
+import { ModDB } from './modDb.js';
+import { evaluateRadiusAndDistanceJewels, collectAllocatedAnointNodes } from './jewelAndTreeSetup.js';
 
 const spell = (id: string, mods: CompiledGemMod[] = [], extra = {}) => ({
   id, en: id, cat: 'active' as const, color: 'blue' as const,
@@ -293,6 +295,224 @@ describe('PoE 1 offence P90 mechanism regressions', () => {
     const linked = calculateBuild(build).offence.averageHit;
     build.items.staff.sockets = 'B-R W B';
     expect(calculateBuild(build).offence.averageHit / linked).toBeCloseTo(1.2, 2);
+  });
+
+  it.each([
+    ['16% increased Damage if you have Consumed a Corpse Recently', 'ConsumedCorpseRecently'],
+    ['20% increased Damage with Hits and Ailments against Marked Enemy', 'EnemyMarked'],
+  ])('keeps the combat condition on %s', (line, condition) => {
+    const db = new ModDB();
+    db.addMods(parseModLine(line, 'Synthetic passive'));
+    expect(db.sum('INC', 'Damage')).toBe(0);
+    db.setCondition(condition, true);
+    expect(db.sum('INC', 'Damage')).toBeGreaterThan(0);
+  });
+
+  it('requires a marked enemy for Mark the Prey damage taken', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Marked Enemy takes 10% increased Damage', 'Synthetic passive'));
+    expect(db.sum('INC', 'EnemyDamageTaken')).toBe(0);
+    db.setCondition('EnemyMarked', true);
+    expect(db.sum('INC', 'EnemyDamageTaken')).toBe(10);
+  });
+
+  it('activates item-granted Diamond Shrine only without a flask', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('You have Diamond Shrine Buff while affected by no Flasks', 'Synthetic item'));
+    expect(db.flag('DiamondShrineCrit')).toBe(true);
+    db.setCondition('UsingFlask', true);
+    expect(db.flag('DiamondShrineCrit')).toBe(false);
+  });
+
+  it('gates lucky critical strike chance on low life', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Your Critical Strike Chance is Lucky while on Low Life', 'Synthetic item'));
+    expect(db.flag('CritChanceIsLucky')).toBe(false);
+    db.setCondition('LowLife', true);
+    expect(db.flag('CritChanceIsLucky')).toBe(true);
+  });
+
+  it('allows Pride to extend spell impales', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Impales you inflict last 2 additional Hits while using Pride', 'Synthetic jewel'));
+    expect(db.sum('BASE', 'ImpaleStacksMax', ModFlag.Spell)).toBe(0);
+    db.setCondition('AffectedByPride', true);
+    expect(db.sum('BASE', 'ImpaleStacksMax', ModFlag.Spell)).toBe(2);
+  });
+
+  it('keeps periodic physical gain conditional on its configured buff', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Every 10 seconds, gain 30% of Physical Damage as Extra Fire Damage for 4 seconds', 'Synthetic passive'));
+    expect(db.sum('BASE', 'PhysicalDamageGainAsFire')).toBe(0);
+    db.setCondition('NgamahuFlamesAdvance', true);
+    expect(db.sum('BASE', 'PhysicalDamageGainAsFire')).toBe(30);
+  });
+
+  it('uses a weapon attack when the selected skill only supplies an aura', () => {
+    const build = buildFor('p90_empty_aura');
+    build.items.weapon = { id: 'weapon', name: 'Synthetic Staff', baseName: 'Long Staff', rarity: 'RARE',
+      slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],
+      weaponStats: { physicalMin: 100, physicalMax: 100, attacksPerSecond: 1.5,
+        critChance: 0, weaponType: 'Staff', twoHanded: true } };
+    build.equipped['Weapon 1'] = 'weapon';
+    const offence = calculateBuild(build).offence;
+    expect(offence.mainSkillName.en).toBe('Default Attack');
+    expect(offence.speed).toBe(1.5);
+    expect(offence.totalDps).toBeGreaterThan(0);
+  });
+
+  it('scales Grasping Vines double damage by the configured stack count', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('2% chance to deal Double Damage per Grasping Vine', 'Synthetic passive'));
+    expect(db.sum('BASE', 'DoubleDamageChance')).toBe(0);
+    db.setMultiplier('GraspingVinesCount', 6);
+    expect(db.sum('BASE', 'DoubleDamageChance')).toBe(12);
+  });
+
+  it('recognizes a granted Solaris buff separately from ordinary modifiers', () => {
+    expect(parseModLine('Grants Level 20 Aspect of Solaris Skill', 'Synthetic item'))
+      .toEqual([expect.objectContaining({ name: 'HasAspectOfSolaris', type: 'FLAG', value: true })]);
+  });
+
+  it('applies Meek effect to small passives granted by Unnatural Instinct', () => {
+    const node = (id: number, kind: 'jewel' | 'small', stats: string[]) => ({
+      id, kind, name: { en: `Synthetic ${id}`, zh: `Synthetic ${id}` },
+      x: id * 10, y: 0, group: 0, orbit: 0, adjacent: [], stats,
+    });
+    const tree: PassiveTreeData = { game: 'poe1', version: '3_30', classStartNodeIds: {},
+      nodes: { 1: node(1, 'jewel', []), 2: node(2, 'jewel', []),
+        3: node(3, 'small', ['10% increased Skill Effect Duration']),
+        4: node(4, 'small', ['10% increased Skill Effect Duration']) } };
+    const jewel = (id: string, name: string, explicits: string[]): Item => ({
+      id, name, baseName: 'Crimson Jewel', rarity: 'UNIQUE', slotType: 'Any',
+      quality: 0, implicits: [], explicits,
+    });
+    const result = evaluateRadiusAndDistanceJewels([
+      { nodeId: 1, jewel: jewel('meek', 'Might of the Meek', [
+        '50% increased Effect of non-Keystone Passive Skills in Radius',
+        'Notable Passive Skills in Radius grant nothing']) },
+      { nodeId: 2, jewel: jewel('instinct', 'Unnatural Instinct', [
+        'Allocated Small Passive Skills in Radius grant nothing',
+        'Grants all bonuses of Unallocated Small Passive Skills in Radius']) },
+    ], tree, new Set([1, 2, 3]), 1);
+    expect(result.addedStatLines.find(entry => entry.source.startsWith('Might of the Meek'))?.lines)
+      .toEqual(['5% increased Skill Effect Duration']);
+    expect(result.suppressedNodeIds.has(3)).toBe(true);
+  });
+
+  it('resolves the passive granted by a unique cluster jewel', () => {
+    const build = buildFor('p90_physical');
+    build.items.affinity = { id: 'affinity', name: 'Natural Affinity', baseName: 'Small Cluster Jewel',
+      rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits: ["Adds Nature's Patience"] };
+    build.tree.socketedJewels = { 1: 'affinity' };
+    const tree: PassiveTreeData = { game: 'poe1', version: '3_30', nodes: {}, classStartNodeIds: {} };
+    expect(collectAllocatedAnointNodes(build, tree, new Set()).some(node => node.name.en === "Nature's Patience"))
+      .toBe(true);
+  });
+
+  it('links amulet supports to a skill in body armour', () => {
+    registerGemsData('poe1', { game: 'poe1', count: 2, gems: [spell('p90_physical'), {
+      id: 'p90_bridge_support', en: 'Synthetic Bridge Support', cat: 'support', color: 'blue',
+      tags: ['support'], reqTypes: ['Spell'], cmods: [{ n: 'Damage', t: 'MORE', v: 100 }],
+    }] });
+    const build = buildFor('p90_physical');
+    build.skills[0]!.slot = 'Body Armour';
+    build.skills.push({ id: 'amulet', label: 'Amulet supports', slot: 'Amulet', enabled: true,
+      gems: [{ instanceId: 'bridge', gemId: 'p90_bridge_support', level: 20, quality: 0, enabled: true }] });
+    const baseline = calculateBuild(build).offence.averageHit;
+    expect(baseline).toBeGreaterThan(0);
+    build.config.customMods = 'Socketed Support Gems can also Support Skills from Equipped Body Armour';
+    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 2, 2);
+  });
+
+  it('uses consecutive socket positions for supports inherited from several groups', () => {
+    registerGemsData('poe1', { game: 'poe1', count: 3, gems: [spell('p90_physical'),
+      { id: 'p90_socket_support', en: 'Synthetic Socket Support', cat: 'support', color: 'blue',
+        tags: ['support'], reqTypes: ['Spell'] },
+      { id: 'p90_speed_support', en: 'Synthetic Speed Support', cat: 'support', color: 'blue',
+        tags: ['support'], reqTypes: ['Spell'], qmods: [{ n: 'Speed', t: 'INC', v: 1, f: ModFlag.Cast }] },
+    ] });
+    const build = buildFor('p90_physical');
+    build.skills[0]!.slot = 'Weapon 1';
+    build.skills[0]!.source = 'Item: Synthetic Staff';
+    build.skills[0]!.gems[0]!.fromItem = true;
+    for (const [index, gemId] of ['p90_socket_support', 'p90_speed_support'].entries()) {
+      build.skills.push({ id: `support-${index}`, label: 'Socketed support', slot: 'Weapon 1', enabled: true,
+        gems: [{ instanceId: `support-${index}`, gemId, level: 20, quality: 0, enabled: true }] });
+    }
+    build.items.staff = { id: 'staff', name: 'Synthetic Staff', baseName: 'Long Staff', rarity: 'RARE',
+      slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [], sockets: 'W W' };
+    build.equipped['Weapon 1'] = 'staff';
+    const baseline = calculateBuild(build).offence.speed;
+    expect(baseline).toBeGreaterThan(0);
+    build.items.staff.sockets = 'W B';
+    expect(calculateBuild(build).offence.speed / baseline).toBeCloseTo(1.1, 2);
+  });
+
+  it('applies the Vaal Blight debuff from its first active effect toggle', () => {
+    registerGemsData('poe1', { game: 'poe1', count: 2, gems: [
+      spell('p90_poison', [{ name: 'PoisonChance', type: 'BASE', value: 100, flags: 0, keywordFlags: 0 }],
+        { bd: { Chaos: [100, 100] }, tags: ['spell', 'chaos'] }),
+      spell('p90_vaal_blight', [], { en: 'Vaal Blight', tags: ['spell', 'vaal'],
+        stypes: ['Spell', 'DamageOverTime'], cmods: [{ n: 'ChaosDamageTaken', t: 'INC', v: 30, tg: 'enemy' }] }),
+    ] });
+    const build = buildFor('p90_poison');
+    build.config.enemyShocked = false;
+    const baseline = calculateBuild(build).offence.poisonDps;
+    expect(baseline).toBeGreaterThan(0);
+    build.skills.push({ id: 'blight', label: 'Vaal debuff', enabled: true,
+      gems: [{ instanceId: 'blight', gemId: 'p90_vaal_blight', level: 20, quality: 0,
+        enabled: true, enableGlobal1: true, enableGlobal2: false }] });
+    expect(calculateBuild(build).offence.poisonDps / baseline).toBeCloseTo(1.3, 2);
+    build.skills[1]!.gems[0]!.enableGlobal1 = false;
+    expect(calculateBuild(build).offence.poisonDps).toBeCloseTo(baseline, 2);
+  });
+
+  it('scales Pyre hit frequency by additional burning debuffs', () => {
+    registerGemsData('poe1', { game: 'poe1', count: 1, gems: [
+      spell('p90_pyre', [{ name: 'DPS', type: 'MORE', value: 100, flags: 0, keywordFlags: 0,
+        tags: [{ type: 'Multiplier', var: 'WitchhuntersPyreAdditionalBurningDebuff' }] }],
+      { en: "Witchhunter's Pyre" }),
+    ] });
+    const build = buildFor('p90_pyre');
+    const baseline = calculateBuild(build).offence.hitDps;
+    build.config.rawInputs = { witchhuntersPyreBurningDebuffs: 10 };
+    expect(calculateBuild(build).offence.hitDps).toBeCloseTo(baseline * 10, 2);
+  });
+
+  it('uses the parent cooldown and server ticks for Frozen Sweep hit frequency', () => {
+    registerGemsData('poe1', { game: 'poe1', count: 2, gems: [
+      spell('poe1_frozenlegion', [], { en: 'Frozen Legion', cd: 0.8,
+        sdata: { cooldown: 0.8, storedUses: 6 } }),
+      spell('poe1_frozensweep', [], { en: 'Frozen Sweep', tags: ['attack', 'melee'],
+        stypes: ['Attack', 'Melee', 'Area'], am: 100, de: 100,
+        sdata: { attackSpeedMultiplier: -30, showAverage: true } }),
+    ] });
+    const build = buildFor('poe1_frozenlegion');
+    build.config.enemyShocked = false;
+    build.skills[0]!.gems[0]!.quality = 20;
+    build.items.weapon = { id: 'weapon', name: 'Synthetic Mace', baseName: 'Driftwood Club', rarity: 'RARE',
+      slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],
+      weaponStats: { physicalMin: 100, physicalMax: 100, attacksPerSecond: 1,
+        critChance: 0, weaponType: 'Mace', twoHanded: false } };
+    build.equipped['Weapon 1'] = 'weapon';
+    const offence = calculateBuild(build).offence;
+    expect(offence.averageHit).toBeGreaterThan(0);
+    expect(offence.hitDps / offence.averageHit).toBeCloseTo(1 / 0.693, 2);
+  });
+
+  it('preserves maximum physical damage modifiers after conversion to fire', () => {
+    const conversion: CompiledGemMod = { name: 'PhysicalDamageConvertToFire', type: 'BASE',
+      value: 100, flags: 0, keywordFlags: 0 };
+    registerGemsData('poe1', { game: 'poe1', count: 2, gems: [
+      spell('p90_converted', [conversion]),
+      spell('p90_converted_max', [conversion, { name: 'MaxPhysicalDamage', type: 'MORE',
+        value: 10, flags: 0, keywordFlags: 0 }]),
+    ] });
+    const plain = calculateBuild(buildFor('p90_converted')).offence;
+    const rolled = calculateBuild(buildFor('p90_converted_max')).offence;
+    expect(plain.damageByType.Fire.average).toBeGreaterThan(0);
+    expect(rolled.damageByType.Fire.average / plain.damageByType.Fire.average).toBeCloseTo(1.05, 3);
   });
 
 });

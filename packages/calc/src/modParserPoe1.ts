@@ -129,8 +129,51 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       tags: [{ type: 'SkillType' as const, skillType: 'Herald' }] }],
   },
   {
-    pattern: /^You have (Lesser Brutal|Greater Shocking|Massive|Lesser Massive) Shrine Buff( while affected by no Flasks)?$/i,
-    build: (m, src) => [{ ...mkMod(`${m[1]!.replace(/ /g, '')}Shrine`, 'FLAG', true, src),
+    pattern: /^(\d+)% chance to deal Double Damage per Grasping Vine$/i,
+    build: (m, src) => [{ ...mkMod('DoubleDamageChance', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Multiplier' as const, var: 'GraspingVinesCount' }] }],
+  },
+  {
+    pattern: /^Grants Level \d+ Aspect of Solaris(?: Skill)?$/i,
+    build: (_, src) => [mkMod('HasAspectOfSolaris', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Every 10 seconds, gain (\d+)% of Physical Damage as Extra Fire Damage for 4 seconds$/i,
+    build: (m, src) => [{ ...mkMod('PhysicalDamageGainAsFire', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'NgamahuFlamesAdvance' }] }],
+  },
+  {
+    pattern: /^Impales you inflict last (\d+) additional Hits while using Pride$/i,
+    build: (m, src) => [{ ...mkMod('ImpaleStacksMax', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'AffectedByPride' }] }],
+  },
+  {
+    pattern: /^Socketed Support Gems can also Support Skills from Equipped Body Armour$/i,
+    build: (_, src) => [mkMod('AmuletSupportsBodyArmour', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Damage if you(?:'ve| have) Consumed a Corpse Recently$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'ConsumedCorpseRecently' }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Damage with Hits and Ailments against Marked Enemy$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'EnemyMarked' }] }],
+  },
+  {
+    pattern: /^Marked Enemy takes (\d+)% increased Damage$/i,
+    build: (m, src) => [{ ...mkMod('EnemyDamageTaken', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'EnemyMarked' }] }],
+  },
+  {
+    pattern: /^Your Critical Strike Chance is Lucky while on Low Life$/i,
+    build: (_, src) => [{ ...mkMod('CritChanceIsLucky', 'FLAG', true, src),
+      tags: [{ type: 'Condition' as const, var: 'LowLife' }] }],
+  },
+  {
+    pattern: /^You have (Diamond|Lesser Brutal|Greater Shocking|Massive|Lesser Massive) Shrine Buff( while affected by no Flasks)?$/i,
+    build: (m, src) => [{ ...mkMod(m[1] === 'Diamond' ? 'DiamondShrineCrit' : `${m[1]!.replace(/ /g, '')}Shrine`, 'FLAG', true, src),
       ...(m[2] ? { tags: [{ type: 'Condition' as const, var: 'UsingFlask', neg: true }] } : {}) }],
   },
   {

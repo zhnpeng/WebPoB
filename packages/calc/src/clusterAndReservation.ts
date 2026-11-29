@@ -3291,7 +3291,8 @@ export function evaluateAurasAndWatchersEye(
       if (build.game === 'poe1' && /^Vaal\s+/i.test(rawDef.name.en)) {
         // In PoB 1 SkillsTab/CalcSetup, Vaal aura/buff gems list Base skill as [1] (enableGlobal1, default ON)
         // and the temporary Vaal active skill as [2] (enableGlobal2, default OFF unless explicitly true).
-        if (gemInst.enableGlobal1 !== false) {
+        const vaalFirst = rawDef.name.en === 'Vaal Blight';
+        if ((vaalFirst ? gemInst.enableGlobal2 : gemInst.enableGlobal1) !== false) {
           const baseName = rawDef.name.en
             .replace(/^Vaal\s+Impurity\s+of\s+/i, 'Purity of ')
             .replace(/^Vaal\s+/i, '')
@@ -3304,7 +3305,7 @@ export function evaluateAurasAndWatchersEye(
             subGems.push({ def: baseDef, fromVaalGem: true });
           }
         }
-        if (gemInst.enableGlobal2 === true) {
+        if (vaalFirst ? gemInst.enableGlobal1 !== false : gemInst.enableGlobal2 === true) {
           subGems.push({ def: rawDef, fromVaalGem: true });
         }
       } else {
@@ -3471,6 +3472,7 @@ export function evaluateAurasAndWatchersEye(
           !hasGlobalEffectCmod &&
           (isSmiteBuff || tags.has('aura') || (def.manaReservationPct ?? 0) > 0 || canonicalAuraName !== null);
         const isGlobalBuff =
+          (build.game === 'poe1' && lowerGemName === 'vaal blight') ||
           (build.game === 'poe1' && tags.has('buff') &&
             Boolean(def.compiledMods?.some(mod => mod.target === 'player'))) ||
           Boolean(def.isAuraOrBuff) ||

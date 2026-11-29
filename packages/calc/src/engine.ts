@@ -7258,6 +7258,64 @@ function computeGroupOffence(
   const groupMinionDb = baseBuses.minionDb.clone();
 
   if (build.game === 'poe1') {
+    const stationarySeconds = Number(build.config.rawInputs?.multiplierStationarySeconds ?? 0);
+    skillDb.setMultiplier('GraspingVinesCount', Math.min(10, Math.max(0,
+      Number(build.config.rawInputs?.multiplierGraspingVinesCount ?? stationarySeconds * 2))));
+    if (build.config.rawInputs?.warcryPower === undefined && skillDb.getEvalContext().stats.WarcryPower === 20) {
+      // PoB's unconfigured warcry buff uses its capped 25 power. The shared
+      // defence pass uses boss power, so correct the offensive Infernal buff.
+      for (const [, mods] of skillDb.entriesByPrefix('PhysicalDamageGainAsFire')) {
+        for (let index = 0; index < mods.length; index++) {
+          const mod = mods[index]!;
+          if (mod.source === 'Skill: Infernal Cry' && mod.type === 'BASE' && typeof mod.value === 'number') {
+            mods[index] = { ...mod, value: Math.floor(mod.value * 25 / 20) };
+          }
+        }
+      }
+    }
+    if (build.config.rawInputs?.buffConvergence !== true && build.config.rawInputs?.conditionConvergence !== true) {
+      for (const [, mods] of skillDb.entriesByPrefix('ElementalDamage')) {
+        for (let index = mods.length - 1; index >= 0; index--) {
+          if (mods[index]!.source === 'Ascendancy: Heart of Destruction') mods.splice(index, 1);
+        }
+      }
+    }
+    if (skillDb.flag('HasAspectOfSolaris')) {
+      const stacks = Math.max(0, Math.min(5, Number(build.config.rawInputs?.aspectOfSolarisSunscaldStacks ?? 5)));
+      const effect = 15 * stacks;
+      for (const element of ['Fire', 'Cold', 'Lightning']) {
+        const name = `${element}Resist`;
+        const exposure = groupEnemyDb.calcStat(name).sources.filter(mod => /Exposure/i.test(mod.source) &&
+          mod.type === 'BASE' && typeof mod.value === 'number').reduce((sum, mod) => sum + Number(mod.value), 0);
+        if (exposure < 0) groupEnemyDb.addMod({ name, type: 'BASE', value: -Math.floor(-exposure * effect / 100),
+          flags: 0, keywordFlags: 0, source: 'Aspect of Solaris exposure effect' });
+      }
+    }
+    // Affliction charms are inactive in the current PoB 1 ruleset, including
+    // obsolete exports that place their item IDs in tree jewel sockets.
+    const inactiveCharmSources = Object.entries(build.tree.socketedJewels ?? {}).flatMap(([node, id]) =>
+      /\b(?:Ursine|Corvine|Lupine) Charm\b/i.test(build.items[id]?.baseName ?? '') ? [`Jewel (${node}):`] : []);
+    for (const [, mods] of skillDb.entriesByPrefix('')) {
+      for (let index = mods.length - 1; index >= 0; index--) {
+        if (/^Item \(Charm \d+\):/.test(mods[index]!.source) ||
+            inactiveCharmSources.some(source => mods[index]!.source.startsWith(source))) mods.splice(index, 1);
+      }
+    }
+    if (skillDb.flag('RamakoDotFireRes') && !skillDb.getEvalContext().conditions.Stationary) {
+      for (const [, mods] of groupEnemyDb.entriesByPrefix('FireResistDotOverride')) {
+        for (let index = mods.length - 1; index >= 0; index--) {
+          if (mods[index]!.type === 'OVERRIDE') mods.splice(index, 1);
+        }
+      }
+    }
+    const ashMods = groupEnemyDb.entriesByPrefix('FireDamageTaken').flatMap(([, mods]) => mods);
+    if (ashMods.some(mod => /Covered in Ash/i.test(mod.source) && mod.source !== 'Covered in Ash')) {
+      for (const [, mods] of groupEnemyDb.entriesByPrefix('FireDamageTaken')) {
+        for (let index = mods.length - 1; index >= 0; index--) {
+          if (mods[index]!.source === 'Covered in Ash') mods.splice(index, 1);
+        }
+      }
+    }
     // Modern PoE 1 bosses do not reduce Temporal Chains debuff expiration.
     for (const [, mods] of groupEnemyDb.entriesByPrefix('BuffExpireFaster')) {
       for (let index = mods.length - 1; index >= 0; index--) {
@@ -7266,6 +7324,7 @@ function computeGroupOffence(
     }
     const enabledDefinitions = build.skills.filter(group => group.enabled).flatMap(group =>
       group.gems.filter(gem => gem.enabled).map(gem => getGemById('poe1', gem.gemId)));
+    if (enabledDefinitions.some(def => def?.name.en === 'Pride')) skillDb.setCondition('AffectedByPride', true);
     const golems = enabledDefinitions.filter((def): def is GemDefinition =>
       Boolean(def && def.category === 'active' && def.tags.some(tag => /^golem$/i.test(tag))));
     const golemBase = Math.max(1, ...golems.map(def => Math.max(0,
@@ -7341,12 +7400,17 @@ function computeGroupOffence(
   }
   const gemSocketColorByInstance = new Map<string, string>();
   if (build.game === 'poe1' && slotSocketColors.length > 0) {
+    const socketGroups = mainGroup.gems.some(gem => gem.fromItem)
+      ? build.skills.filter(group => group.enabled && group.slot === mainGroup.slot)
+      : [mainGroup];
     let sockCursor = 0;
-    for (const gm of mainGroup.gems) {
-      if (gm.fromItem) continue;
-      const col = slotSocketColors[sockCursor];
-      if (col) gemSocketColorByInstance.set(gm.instanceId, col);
-      sockCursor++;
+    for (const group of socketGroups) {
+      for (const gm of group.gems) {
+        if (gm.fromItem) continue;
+        const col = slotSocketColors[sockCursor];
+        if (col) gemSocketColorByInstance.set(gm.instanceId, col);
+        sockCursor++;
+      }
     }
   }
   const consumeMatchingSocketBonus = (
@@ -7551,6 +7615,18 @@ function computeGroupOffence(
       }
     }
   }
+  if (build.game === 'poe1' && mainGroup.slot === 'Body Armour' && skillDb.flag('AmuletSupportsBodyArmour')) {
+    const existing = new Set(supportCandidates.map(candidate => candidate.gem.id));
+    for (const group of build.skills) {
+      if (!group.enabled || group.slot !== 'Amulet') continue;
+      for (const instance of group.gems) {
+        const gem = instance.enabled ? getGemById('poe1', instance.gemId) : undefined;
+        if (!gem || gem.category !== 'support' || existing.has(gem.id)) continue;
+        existing.add(gem.id);
+        supportCandidates.push({ gem, instance, enabled: true, preScaledBySquire: true });
+      }
+    }
+  }
   // Merge The Squire off-hand supports into Weapon 1 skill groups
   if (mainGroup.slot === 'Weapon 1' && squireBridgedSupports.length > 0) {
     for (const bridgedInst of squireBridgedSupports) {
@@ -7618,7 +7694,19 @@ function computeGroupOffence(
       0,
       Math.min(effectiveActiveCandidates.length - 1, (mainGroup.mainActiveSkillIndex ?? 1) - 1),
     );
-    const chosen = effectiveActiveCandidates[pickIdx]!;
+    let chosen = effectiveActiveCandidates[pickIdx]!;
+    if (build.game === 'poe1' && chosen.def.tags.some(tag => tag.toLowerCase() === 'aura') &&
+        !(chosen.def.skillTypes ?? []).some(type => /^(Damage|DamageOverTime)$/i.test(type))) {
+      // PoB falls back to the weapon's default attack when the selected entry
+      // only supplies an aura and has no offensive active effect.
+      chosen = { ...chosen, def: { ...chosen.def, id: 'poe1_defaultattack',
+        name: { en: 'Default Attack', zh: '默认攻击' }, tags: ['attack'],
+        modFlags: ModFlag.Attack, keywordFlags: KeywordFlag.Attack,
+        skillTypes: ['Attack', 'Damage'], baseDamage: {}, compiledMods: [],
+        qualityCompiledMods: [], qualityStats: [], stats: [], levelScaling: undefined,
+        skillData: {}, castTime: undefined, cooldown: undefined, attackDamageMultiplierPct: 100,
+        damageEffectivenessPct: 100, isAuraOrBuff: false }, inst: { ...chosen.inst, level: 1, quality: 0 } };
+    }
     // Generic wrapper -> secondary payload skill delegation (e.g. PoE 1 Frozen Legion -> Frozen Sweep)
     const SECONDARY_PAYLOAD_SKILL_ID: Record<string, string> = {
       poe1_frozenlegion: 'poe1_frozensweep',
@@ -7942,7 +8030,9 @@ function computeGroupOffence(
       if (build.game === 'poe1' && effSupLevel >= 5) {
         const activeTagsLower = new Set(chosen.def.tags.map((t) => t.toLowerCase()));
         const awkBonus = effSupLevel >= 10 ? 2 : 1;
-        if (lower === 'awakened added fire damage' && (activeTagsLower.has('physical') || (chosen.def.keywordFlags & KeywordFlag.Physical) !== 0)) {
+        if (lower === 'awakened burning damage' && activeTagsLower.has('fire')) {
+          awakenedSupActiveLevelBonus += awkBonus;
+        } else if (lower === 'awakened added fire damage' && (activeTagsLower.has('physical') || (chosen.def.keywordFlags & KeywordFlag.Physical) !== 0)) {
           awakenedSupActiveLevelBonus += awkBonus;
         } else if (lower === 'awakened added cold damage' && (activeTagsLower.has('cold') || (chosen.def.keywordFlags & KeywordFlag.Cold) !== 0)) {
           awakenedSupActiveLevelBonus += awkBonus;
@@ -8499,6 +8589,30 @@ function computeGroupOffence(
     Object.keys(mergedActiveSkillData).length > 0 ? mergedActiveSkillData : undefined;
   if (build.game === 'poe1' && activeDef.name.en.toLowerCase() === 'storm burst' && activeSkillData) {
     activeSkillData.duration = Number(activeSkillData.duration ?? 1.2) + activeQuality * 0.02;
+  }
+  if (build.game === 'poe1' && activeDef.name.en.toLowerCase() === 'frozen sweep') {
+    const configuredRage = Number(build.config.rawInputs?.multiplierRage ?? build.config.rage ?? 0);
+    if (configuredRage > 0 && !skillDb.calcStat('Damage', ModFlag.Attack).sources.some(source => source.source.startsWith('Rage ('))) {
+      skillDb.addMod({ name: 'Damage', type: 'MORE', value: configuredRage,
+        flags: ModFlag.Attack, keywordFlags: 0, source: 'Statue inherited Rage' });
+    }
+    const parent = mainGroup.gems.find(instance => getGemById('poe1', instance.gemId)?.name.en === 'Frozen Legion');
+    const parentDef = parent && getGemById('poe1', parent.gemId);
+    if (parent && parentDef && activeSkillData) {
+      const recovery = (1 + (skillDb.sum('INC', 'CooldownRecovery') + parent.quality) / 100) * skillDb.more('CooldownRecovery');
+      const cooldown = Number(parentDef.skillData?.cooldown ?? parentDef.cooldown ?? 0.8);
+      activeSkillData.hitTimeOverride = Math.ceil(cooldown / recovery / 0.033) * 0.033;
+      activeSkillData.showAverage = false;
+    }
+  }
+  if (build.game === 'poe1' && /^Nearby enemies are scorched$/im.test(build.config.customMods) &&
+      !groupEnemyDb.entriesByPrefix('FireResist').some(([, mods]) => mods.some(mod => /scorch/i.test(mod.source)))) {
+    const effect = Number(build.config.customMods.match(/^(\d+)% increased effect of scorch$/im)?.[1] ?? 0);
+    const magnitude = Math.min(30, Math.floor(10 * (1 + effect / 100)));
+    for (const element of ['Fire', 'Cold', 'Lightning']) {
+      groupEnemyDb.addMod({ name: `${element}Resist`, type: 'BASE', value: -magnitude,
+        flags: 0, keywordFlags: 0, source: 'Custom nearby Scorch' });
+    }
   }
   // Upstream PoB 2 SkillStatMap.lua:1321-1324 (`display_fake_attack_hit_poison`):
   // Poison Burst (Poisonburst Arrow part 2) & Poison Cloud (Gas Arrow / Gas Grenade) always poison on hit (100% BASE).
@@ -10803,6 +10917,9 @@ function computeGroupOffence(
     for (const type of DAMAGE_TYPES) {
       baseMin[type] += skillDb.sum('BASE', `SkillBase${type}Min`, flags, kwFlags);
       baseMax[type] += skillDb.sum('BASE', `SkillBase${type}Max`, flags, kwFlags);
+      // Marks add damage to the hit after the skill's damage effectiveness.
+      baseMin[type] += groupEnemyDb.sum('BASE', `Self${type}Min`, flags, kwFlags);
+      baseMax[type] += groupEnemyDb.sum('BASE', `Self${type}Max`, flags, kwFlags);
     }
   }
   // Supplement any missing damage types from `activeSkillData` (e.g. PoE 2 Cold-Infused Spark, Penance Brand, item skills)
@@ -12433,8 +12550,15 @@ function computeGroupOffence(
       const inc = skillDb.sum('INC', statNames, flags, kwFlags);
       const more = skillDb.more(statNames, flags, kwFlags);
       const mult = Math.max(0, 1 + inc / 100) * more;
-      rawMin += pMin * mult * typeMinMore;
-      rawMax += pMax * mult * typeMaxMore;
+      // Type-specific damage rolls follow the source through conversion, just
+      // as increased/more damage does. Each source type is included once.
+      const rollTypes = build.game === 'poe1' ? DAMAGE_TYPES.filter(type => (mask & DMG_BIT[type]) !== 0) : [];
+      const packetMinMore = build.game === 'poe1' ? globalMinMore * skillDb.more(
+        rollTypes.flatMap(type => [`${type}MinDamage`, `Min${type}Damage`]), flags, kwFlags) : typeMinMore;
+      const packetMaxMore = build.game === 'poe1' ? globalMaxMore * skillDb.more(
+        rollTypes.flatMap(type => [`${type}MaxDamage`, `Max${type}Damage`]), flags, kwFlags) : typeMaxMore;
+      rawMin += pMin * mult * packetMinMore;
+      rawMax += pMax * mult * packetMaxMore;
     }
     const typeLuckyChance = isUnexcitingDmg
       ? 0
@@ -13540,6 +13664,11 @@ function computeGroupOffence(
   } else if (build.game === 'poe2' && activeNameLower === 'bonestorm') {
     const bsStages = Math.max(1, skillDb.getEvalContext().multipliers.BonestormStage ?? 20);
     dynamicPreDamageDpsMult *= bsStages;
+  }
+
+  if (build.game === 'poe1' && activeNameLower === "witchhunter's pyre") {
+    skillDb.setMultiplier('WitchhuntersPyreAdditionalBurningDebuff',
+      Math.max(0, Number(build.config.rawInputs?.witchhuntersPyreBurningDebuffs ?? 1) - 1));
   }
 
   const attachedBrandsMult =

@@ -325,6 +325,12 @@ export function collectAllocatedAnointNodes(
 const POE1_OFF_TREE_NOTABLES: Readonly<
   Record<string, { id: number; name: string; stats: readonly string[]; isHiddenAscendancy?: boolean }>
 > = {
+  "nature's patience": {
+    id: 30847,
+    name: "Nature's Patience",
+    stats: ['Gain 2 Grasping Vines each second while Stationary',
+      '2% chance to deal Double Damage per Grasping Vine'],
+  },
   // Hidden Forbidden Flame / Forbidden Flesh exclusives
   'indomitable resolve': {
     id: 52435,
@@ -754,7 +760,7 @@ const POE2_OFF_TREE_NOTABLES: Readonly<
       }
 
       // Standard anoint / Megalomaniac line: "Allocates <NotableName>"
-      const mAlloc = line.match(/^Allocates\s+(.+)$/i);
+      const mAlloc = line.match(build.game === 'poe1' ? /^(?:Allocates|Adds)\s+(.+)$/i : /^Allocates\s+(.+)$/i);
       if (mAlloc) {
         const notableName = mAlloc[1]!.trim();
         if (notableName) {
@@ -2444,7 +2450,20 @@ export function evaluateRadiusAndDistanceJewels(
         const mult = 1 + nonKeystoneEffectPct / 100;
         const lines: string[] = [];
         // Non-keystone passives whose stats are not disabled (smalls; plus notables only if not disabled)
-        const affected = disablesNotables ? smalls : [...smalls, ...notables];
+        const affected = disablesNotables ? [...smalls] : [...smalls, ...notables];
+        if (tree.game === 'poe1') {
+          // Unnatural Instinct grants the modified passive's bonuses. Meek's
+          // effect therefore also scales unallocated smalls it grants.
+          for (let index = affected.length - 1; index >= 0; index--) {
+            if (unnaturalSuppressedIds.has(affected[index]!.id)) affected.splice(index, 1);
+          }
+          const rSq = radiusPx * radiusPx;
+          for (const node of unnaturalGrantedUnallocNodes.values()) {
+            const dx = node.x - socketNode.x;
+            const dy = node.y - socketNode.y;
+            if (dx * dx + dy * dy <= rSq && !affected.some(existing => existing.id === node.id)) affected.push(node);
+          }
+        }
         for (const n of affected) {
           const effStats = nodeOverrides?.[n.id]?.stats?.length ? nodeOverrides[n.id]!.stats! : n.stats;
           for (const st of effStats) {
