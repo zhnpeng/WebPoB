@@ -21,7 +21,9 @@ import {
   getTreeForGame,
   getUniquesForGame,
 } from '@webpob/data';
-import { normalizeStatLineToEn, toSimplifiedZh } from '@webpob/i18n';
+import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+
+const normalizeStatLineToEn = (line: string): string => normalizeStatLineToPoe2En(line, { target: 'import' });
 
 const WEGAME_POE2_API_BASE = 'https://www.wegame.com.cn/api/v1/wegame.pallas.poe2.Profile';
 const WEGAME_SHARE_REGEX =

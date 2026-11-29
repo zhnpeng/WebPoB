@@ -2107,6 +2107,46 @@ const POE2_CN_FIXED_STATS: Record<string, string> = {
   '无法使用生命药剂 非传奇生命药剂的效果持续生效 生命药剂的回复效果无法瞬间完成 你的生命药剂回复效果仅对你自己生效': 'Cannot use Life Flasks\nNon-Unique Life Flasks apply their Effects constantly\nRecovery from Life Flasks cannot be Instant\nRecovery from your Life Flasks cannot be applied to anything other than you',
 };
 
+/** PoE 2 Desktop PoB uses different critical-stat wording from PoE 1. */
+export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 'import' | 'export' }): string {
+  if (/[\r\n]/.test(rawLine)) {
+    return rawLine.split(/\r?\n/).map(line => normalizeStatLineToPoe2En(line, options)).join('\n');
+  }
+  const tags = rawLine.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
+  return normalizeStatLineToEn(rawLine.slice(tags.length)).split(/\r?\n/).map(line => {
+    const critical = line
+    .replace(/Critical Strike Chance/gi, 'Critical Hit Chance')
+    .replace(/([+-]?\d+(?:\.\d+)?)% to (?:Global )?Critical Strike Multiplier/gi, (_, value: string) =>
+      `${Math.abs(Number(value))}% ${Number(value) < 0 ? 'reduced' : 'increased'} Critical Damage Bonus`);
+    // Existing importer consumers retain their accepted non-critical aliases.
+    // Desktop export also needs the exact wording recognized by upstream Lua.
+    if (options?.target === 'import') return tags + critical;
+    return tags + critical
+    .replace(/increased effect of (Prefix|Suffix) Modifiers/gi, (_, kind: string) => `increased Effect of ${kind.toLowerCase() === 'prefix' ? 'Prefixes' : 'Suffixes'}`)
+    .replace(/increased effect of Socketed Items/gi, 'increased effect of Socketed Augment Items')
+    .replace(/^(Minion|Companion) Skills have (\d+)% increased Reservation Efficiency$/i, '$2% increased Reservation Efficiency of $1 Skills')
+    .replace(/^Minion Command Skills have (\d+)% increased Cooldown Recovery Rate$/i, 'Minions have $1% increased Cooldown Recovery Rate for Command Skills')
+    .replace(/^(Companions deal \d+% increased Damage) to Marked Enemies$/i, '$1 to your Marked targets')
+    .replace(/^Gain (Ailment|Stun) Threshold equal to/i, 'Gain additional $1 Threshold equal to')
+    .replace(/^(\d+)% increased Recoup Effect Speed$/i, '$1% increased speed of Recoup Effects')
+    .replace(/^(\d+)% increased Damage for each type of Elemental Ailment on the Enemy$/i, '$1% increased Damage for each type of Elemental Ailment on Enemy')
+    .replace(/^Enemies in your Presence are Exposed$/i, 'Enemies in your Presence have Exposure')
+    .replace(/^(\d+)% increased Spell Damage with Triggered Spells$/i, 'Triggered Spells deal $1% increased Spell Damage')
+    .replace(/^(\d+)% increased Magnitude of Aura Skills$/i, '$1% increased Aura Magnitudes')
+    .replace(/^(\d+)% increased Reservation Efficiency of Meta Skills$/i, 'Meta Skills have $1% increased Reservation Efficiency')
+    .replace(/^(\d+)% increased Energy gained by Meta Skills$/i, 'Meta Skills gain $1% increased Energy')
+    .replace(/^(\d+)% increased Area of Effect of (Attack|Spell) Skills$/i, '$1% increased Area of Effect for $2s')
+    .replace(/^Offering Skills have (\d+)% increased Effect$/i, 'Offering Skills have $1% increased Buff effect')
+    .replace(/^Small Passive Skills in Radius have (\d+)% increased Effect$/i, '$1% increased effect of Small Passive Skills in Radius')
+    .replace(/^Jewel Socket Passive Skills containing Corrupted Magic Jewels have (\d+)% increased Effect$/i, '$1% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels')
+    .replace(/^(\d+)% chance to fire an additional (Projectile|Arrow)$/i, '+$1% Surpassing chance to fire an additional $2')
+    .replace(/^Spell Skills have (\d+)% chance to fire 2 additional Projectiles$/i, '$1% chance for Spell Skills to fire 2 additional Projectiles')
+    .replace(/^You take no Extra Damage from Critical Hits$/i, 'Take no Extra Damage from Critical Hits')
+    .replace(/^(\d+)% (reduced|increased) Extra Damage taken from Critical Hits$/i, 'You take $1% $2 Extra Damage from Critical Hits')
+    .replace(/^Spells that Cost Life Gain (\d+)% of Damage as Extra (Physical|Fire|Cold|Lightning|Chaos) Damage$/i, 'Gain $1% of Damage as Extra $2 Damage with Spells that Cost Life');
+  }).join('\n');
+}
+
 export function normalizeStatLineToEn(rawLine: string): string {
   // Preserve English keys embedded in PoE 2 / WeGame inline markup before stripping brackets:
   // e.g. "配置 [DeliriumAnoint_Paragon|典范]" -> "Allocates Paragon"

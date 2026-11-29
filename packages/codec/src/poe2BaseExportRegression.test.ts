@@ -3,6 +3,7 @@ import { createSamplePoe2Build, registerBaseItems, resolveBaseItemName } from '@
 import type { Item } from '@webpob/core';
 import { formatItemToPobText, parseItemText } from './itemParser.js';
 import { buildToPobXml } from './pobCode.js';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 
 function item(overrides: Partial<Item> = {}): Item {
   return { id: 'synthetic', name: 'Synthetic Armour', baseName: '圣礼束衣', rarity: 'RARE', slotType: 'Body Armour', quality: 20,
@@ -20,6 +21,71 @@ beforeAll(() => registerBaseItems({ game: 'poe2', count: 7, bases: {
 } }));
 
 describe('PoE 2 canonical bases for Desktop PoB exports', () => {
+  it.each([
+    ['5% increased Critical Strike Chance', '5% increased Critical Hit Chance'],
+    ['10% increased Critical Strike Chance for Spells', '10% increased Critical Hit Chance for Spells'],
+    ['+10% to Global Critical Strike Multiplier', '10% increased Critical Damage Bonus'],
+    ['-10% to Global Critical Strike Multiplier', '10% reduced Critical Damage Bonus'],
+    ['暴击几率提高 5%', '5% increased Critical Hit Chance'],
+    ['42% increased effect of Suffix Modifiers', '42% increased Effect of Suffixes'],
+    ['60% increased effect of Socketed Items', '60% increased effect of Socketed Augment Items'],
+    ['Companions deal 82% increased Damage to Marked Enemies', 'Companions deal 82% increased Damage to your Marked targets'],
+    ['Minion Command Skills have 30% increased Cooldown Recovery Rate', 'Minions have 30% increased Cooldown Recovery Rate for Command Skills'],
+    ['Minion Skills have 8% increased Reservation Efficiency', '8% increased Reservation Efficiency of Minion Skills'],
+    ['Companion Skills have 15% increased Reservation Efficiency', '15% increased Reservation Efficiency of Companion Skills'],
+    ['Gain Ailment Threshold equal to 10% of Maximum Energy Shield', 'Gain additional Ailment Threshold equal to 10% of Maximum Energy Shield'],
+    ['14% increased Recoup Effect Speed', '14% increased speed of Recoup Effects'],
+    ['12% increased Spell Damage with Triggered Spells', 'Triggered Spells deal 12% increased Spell Damage'],
+    ['25% increased Magnitude of Aura Skills', '25% increased Aura Magnitudes'],
+    ['15% increased Reservation Efficiency of Meta Skills', 'Meta Skills have 15% increased Reservation Efficiency'],
+    ['8% increased Energy gained by Meta Skills', 'Meta Skills gain 8% increased Energy'],
+    ['19% increased Area of Effect of Attack Skills', '19% increased Area of Effect for Attacks'],
+    ['Offering Skills have 12% increased Effect', 'Offering Skills have 12% increased Buff effect'],
+    ['Small Passive Skills in Radius have 25% increased Effect', '25% increased effect of Small Passive Skills in Radius'],
+    ['Jewel Socket Passive Skills containing Corrupted Magic Jewels have 42% increased Effect', '42% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels'],
+    ['50% chance to fire an additional Projectile', '+50% Surpassing chance to fire an additional Projectile'],
+    ['Spell Skills have 25% chance to fire 2 additional Projectiles', '25% chance for Spell Skills to fire 2 additional Projectiles'],
+    ['You take no Extra Damage from Critical Hits', 'Take no Extra Damage from Critical Hits'],
+    ['50% reduced Extra Damage taken from Critical Hits', 'You take 50% reduced Extra Damage from Critical Hits'],
+    ['Spells that Cost Life Gain 105% of Damage as Extra Physical Damage', 'Gain 105% of Damage as Extra Physical Damage with Spells that Cost Life'],
+  ])('uses upstream PoE 2 wording for %s', (source, canonical) => {
+    expect(normalizeStatLineToPoe2En(source)).toBe(canonical);
+    expect(normalizeStatLineToPoe2En(canonical)).toBe(canonical);
+  });
+
+  it('normalizes each gameplay line and preserves established non-critical import aliases', () => {
+    const source = '{rune}5% increased Critical Strike Chance\nMinion Command Skills have 30% increased Cooldown Recovery Rate';
+    expect(normalizeStatLineToPoe2En(source)).toBe('{rune}5% increased Critical Hit Chance\nMinions have 30% increased Cooldown Recovery Rate for Command Skills');
+    expect(normalizeStatLineToPoe2En('95% increased effect of Socketed Items', { target: 'import' })).toBe('95% increased effect of Socketed Items');
+    expect(normalizeStatLineToPoe2En('5% increased Critical Strike Chance', { target: 'import' })).toBe('5% increased Critical Hit Chance');
+  });
+
+  it('keeps the legacy PoE 1 normalization and XML wording', () => {
+    expect(normalizeStatLineToEn('暴击几率提高 5%')).toBe('5% increased Critical Strike Chance');
+    const source = item({ baseName: 'Diamond', explicits: ['5% increased Critical Strike Chance', '+10% to Global Critical Strike Multiplier'] });
+    const build = createSamplePoe2Build();
+    build.items = { [source.id]: source };
+    const poe1 = buildToPobXml({ ...build, game: 'poe1' });
+    expect(poe1).toContain('5% increased Critical Strike Chance');
+    expect(poe1).toContain('+10% to Global Critical Strike Multiplier');
+    const poe2 = buildToPobXml(build);
+    expect(poe2).toContain('5% increased Critical Hit Chance');
+    expect(poe2).toContain('10% increased Critical Damage Bonus');
+    expect(source.explicits[0]).toBe('5% increased Critical Strike Chance');
+  });
+
+  it('preserves modifier tags and the upstream 0_5 Oasis keystone for From Nothing', () => {
+    const source = item({ baseName: 'Diamond', name: 'From Nothing', rarity: 'UNIQUE',
+      implicits: ['{rune}5% increased Critical Strike Chance'],
+      explicits: ['Passives in radius of Oasis can be Allocated without being connected to your tree'] });
+    const build = createSamplePoe2Build();
+    build.items = { [source.id]: source };
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('Radius: Small');
+    expect(xml).toContain('{rune}5% increased Critical Hit Chance');
+    expect(xml).toContain('Passives in radius of Oasis can be Allocated without being connected to your tree');
+  });
+
   it.each([
     ['圣礼束衣', 'Sacramental Robe'], ['巴洛克手套', 'Baroque Gloves'], ['奢华便鞋', 'Luxurious Slippers'],
     ['邪恶束衣', 'Vile Robe'], ['罪孽权杖', 'Omen Sceptre'], ['红玉', 'Ruby'],
