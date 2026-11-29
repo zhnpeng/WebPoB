@@ -514,6 +514,12 @@ export interface BuildConfig {
   pantheonMajor?: 'None' | 'BrineKing' | 'Lunaris' | 'Solaris' | 'Arakaali';
   /** PoE 1 Pantheon minor god. */
   pantheonMinor?: 'None' | 'Abberath' | 'Gruthkul' | 'Ralakesh' | 'Shakari' | 'Tukohama' | 'Garukhan';
+  /** PoE 2 Martial Artist — Way of the Mountain binary buff (+15% more Attack Damage, +50% more Stun Threshold). */
+  haveMountainsTeachings?: boolean;
+  /** PoE 2 Martial Artist — Hollow Form sustained channel illusion spawn rate & Power-Charge (+2) parallel DPS mode. */
+  hollowFormChannelDps?: boolean;
+  /** PoE 2 Martial Artist — Hollow Focus (bell spawn interval) & Hollow Resonance (0.5s crit CD + bell crit) sustained DPS mode. */
+  hollowBellsTriggerDps?: boolean;
   /** Free-form custom modifiers (supports both English and Chinese lines!). */
   customMods: string;
   /** Generic PoB `<ConfigSet><Input>` key-value map for Condition/Multiplier resolution. */
