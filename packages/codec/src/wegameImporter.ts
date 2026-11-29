@@ -249,7 +249,9 @@ function isWeGameGrantedSkillSocket(si: WeGameRawSocketedItem): boolean {
   const hasMods =
     (Array.isArray(si.explicitMods) && si.explicitMods.length > 0) ||
     (Array.isArray(si.implicitMods) && si.implicitMods.length > 0);
-  return !hasMods && !isWeGameSocketedJewel(si);
+  const base = cleanWeGameMarkup(si.baseType || si.typeLine || si.name);
+  const isAugment = /Rune|Idol|Soul Core|符文|神像|灵魂核心|灵魂之核/i.test(base);
+  return !hasMods && !isAugment && !isWeGameSocketedJewel(si);
 }
 
 function resolveCanonicalBaseFallback(rawBaseZh: string, props?: WeGameProperty[]): string {
@@ -261,7 +263,7 @@ function resolveCanonicalBaseFallback(rawBaseZh: string, props?: WeGameProperty[
   if (/战矛|Spear/i.test(rawBaseZh) || /战矛|Spear/i.test(propText)) return 'Spear';
   if (/战弩|弩|Crossbow/i.test(rawBaseZh)) return 'Crossbow';
   if (/长弓|弓|Bow/i.test(rawBaseZh)) return 'Bow';
-  if (/细杖|Quarterstaff/i.test(rawBaseZh)) return 'Quarterstaff';
+  if (/细杖|节杖|Quarterstaff/i.test(rawBaseZh)) return 'Quarterstaff';
   if (/长杖|Staff/i.test(rawBaseZh)) return 'Staff';
   if (/法杖|Wand/i.test(rawBaseZh)) return 'Wand';
   if (/权杖|Sceptre/i.test(rawBaseZh)) return 'Sceptre';
@@ -299,7 +301,7 @@ function inferWeaponType(
   const joined = `${baseName} ${(rawProps ?? []).map((p) => cleanWeGameMarkup(p.name)).join(' ')}`;
   if (/战弩|弩|Crossbow/i.test(joined)) return { weaponType: 'Crossbow', twoHanded: true };
   if (/长弓|弓|Bow/i.test(joined)) return { weaponType: 'Bow', twoHanded: true };
-  if (/细杖|Quarterstaff/i.test(joined)) return { weaponType: 'Quarterstaff', twoHanded: true };
+  if (/细杖|节杖|Quarterstaff/i.test(joined)) return { weaponType: 'Quarterstaff', twoHanded: true };
   if (/长杖|Staff/i.test(joined)) return { weaponType: 'Staff', twoHanded: true };
   if (/法杖|Wand/i.test(joined)) return { weaponType: 'Wand', twoHanded: false };
   if (/匕首|Dagger/i.test(joined)) return { weaponType: 'Dagger', twoHanded: false };
@@ -886,6 +888,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
 
     // Extract any equipment-socketed Jewels (e.g. PoE 2 0.5 Grafted / Cardigan's Jewel sockets inside Gloves/Rings)
     const equipSocketedJewelMods: string[] = [];
+    const runes: string[] = [];
     let nonSkillSocketedCount = 0;
     for (const si of rawEq.socketedItems ?? []) {
       if (isWeGameGrantedSkillSocket(si)) continue;
@@ -895,6 +898,9 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
           ...extractModLines(si.implicitMods, notableEnByNorm, notableEnByZh),
           ...extractModLines(si.explicitMods, notableEnByNorm, notableEnByZh),
         );
+      } else {
+        const rawAugment = cleanWeGameMarkup(si.baseType || si.typeLine || si.name);
+        if (rawAugment) runes.push(resolveCanonicalBaseZh(rawAugment) ?? rawAugment);
       }
     }
     const socketCount = Array.isArray(rawEq.sockets) && rawEq.sockets.length > 0 ? rawEq.sockets.length : undefined;
@@ -941,6 +947,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       quality: parsedProps.quality,
       ...(socketCount !== undefined ? { socketCount, sockets: Array(socketCount).fill('S').join(' ') } : {}),
       ...(filledSocketCount !== undefined ? { filledSocketCount } : {}),
+      ...(runes.length > 0 ? { runes } : {}),
       weaponStats,
       armourStats,
       implicits,

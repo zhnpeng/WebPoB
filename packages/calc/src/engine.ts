@@ -36,7 +36,7 @@ import {
 } from '@webpob/data';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
-import { resolveItemEffectiveStats } from './localItem.js';
+import { resolveItemEffectiveStats, countPoe2EquipmentAugments } from './localItem.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import {
   applyPostLifeAscendancyMechanics,
@@ -76,6 +76,8 @@ import {
 import {
   computeAuthenticAilmentAndSkillDots,
   computeMinionGroupOffence,
+  resolvePoe2MinionProfile,
+  resolvePoe2OfferingSupportEffects,
   computeTriggeredSkillRate,
   injectCompiledGemMods,
   resolveCompatibleSupports,
@@ -7451,7 +7453,8 @@ function computeGroupOffence(
         const tl = t.toLowerCase();
         return tl === 'remotemined' || tl === 'mine';
       });
-    if (def.category === 'active' && (!def.isAuraOrBuff || isDamagingMineSkill)) {
+    if (def.category === 'active' && (!def.isAuraOrBuff || isDamagingMineSkill ||
+      build.game === 'poe2' && Boolean(resolvePoe2MinionProfile(gemInst, def.minionBase)))) {
       if (build.game === 'poe1' && /^Vaal\s+/i.test(def.name.en)) {
         // In PoB 1 Data/Gems.lua, Vaal gems expose [1] Vaal <Skill> (enableGlobal1) and [2] Base <Skill> (enableGlobal2)
         // Keep `baseDef` free of `'vaal'` so Multistrike / Spell Echo / Warcry Exertion are NOT falsely excluded!
@@ -7596,7 +7599,9 @@ function computeGroupOffence(
         : usedByGeneralsCry
           ? { ...activeDef, skillTypes: [...(activeDef.skillTypes ?? []), 'NonRepeatable', 'OtherThingUsesSkill'] }
           : activeDef;
-    const supportResolution = resolveCompatibleSupports(activeDefForSupportCompat, supportCandidates);
+    const supportResolution = resolveCompatibleSupports(activeDefForSupportCompat, supportCandidates, {
+      activeInstance: chosen.inst,
+    });
     effectiveSkillTypeSet = supportResolution.effectiveSkillTypes;
     if (poe2MetaResolution?.addedSkillTypes) {
       for (const st of poe2MetaResolution.addedSkillTypes) {
@@ -8116,6 +8121,7 @@ function computeGroupOffence(
         const activeIsMinionForSup =
           Boolean(
             chosen.def.minionBase ||
+              (build.game === 'poe2' && resolvePoe2MinionProfile(chosen.inst, chosen.def.minionBase)) ||
               (build.game === 'poe1' && chosen.def.id === 'poe1_raisespectre'),
           ) && (chosen.def.modFlags & ModFlag.Attack) === 0;
         if (activeIsMinionForSup) {
@@ -8127,7 +8133,7 @@ function computeGroupOffence(
               (cm) =>
                 (!cm.target || cm.target === 'skill') &&
                 !explicitMinionStatNames.has(cm.name) &&
-                /^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|.*DotMultiplier|DotMultiplier|.*Ailment.*|PoisonChance|BleedChance|IgniteChance|DamageGainAs.*|Skill.*Convert.*|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)|RepeatCount|Multistrike.*|ProjectileCount|ChainCount.*|PierceChance|Cannot(?:Crit|Ignite|Freeze|Shock|Poison|Bleed)|DealNo(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|Non.*))$/i.test(
+                /^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|.*DotMultiplier|DotMultiplier|.*Ailment.*|PoisonChance|BleedChance|IgniteChance|(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|NonChaos)?DamageGainAs.*|Skill.*Convert.*|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)|RepeatCount|Multistrike.*|ProjectileCount|ChainCount.*|PierceChance|Cannot(?:Crit|Ignite|Freeze|Shock|Poison|Bleed)|DealNo(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|Non.*))$/i.test(
                   cm.name,
                 ),
             )
@@ -8446,7 +8452,7 @@ function computeGroupOffence(
   }
   // Hybrid Attack+Minion skills (e.g. Dominating Blow / of Inspiring) default to Player Melee Attack in PoB1 (`CalcOffence.lua`)
   const resolvedMinionBase =
-    activeDef.minionBase ??
+    (build.game === 'poe2' ? resolvePoe2MinionProfile(chosenActiveInst, activeDef.minionBase) : activeDef.minionBase) ??
     (build.game === 'poe1' && activeDef.id === 'poe1_raisespectre'
       ? (() => {
           const sp = getPoe1SpectreProfile((chosenActiveInst as { skillMinion?: string })?.skillMinion);
@@ -8482,6 +8488,31 @@ function computeGroupOffence(
       playerDb: skillDb,
       effLevel: activeLevel,
       gemInst: chosenActiveInst,
+      minionUnholyMight: Boolean(build.config.rawInputs?.minionbuffUnholyMight),
+      offeringSupportEffects: build.game === 'poe2'
+        ? resolvePoe2OfferingSupportEffects(build.skills, build.activeWeaponSet, id => getGemById('poe2', id)) : undefined,
+      enemyMarked: typeof build.config.rawInputs?.conditionEnemyMarked === 'boolean'
+        ? build.config.rawInputs.conditionEnemyMarked
+        : build.skills.some(group => group.enabled &&
+          (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
+          group.gems.some(gem => gem.enabled && getGemById(build.game, gem.gemId)?.tags.includes('mark'))),
+      persistentMinionTypes: build.game === 'poe2' ? new Set(build.skills
+        .filter(group => group.enabled && (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)))
+        .flatMap(group => group.gems.filter(gem => {
+          const def = getGemById('poe2', gem.gemId);
+          return gem.enabled && def?.category === 'active' && def.tags.includes('persistent') && def.tags.includes('minion') && def.id !== 'poe2_tamebeast';
+        }).map(gem => gem.gemId))).size : undefined,
+      equipmentAugments: build.game === 'poe2' ? countPoe2EquipmentAugments(
+        Object.entries(build.equipped)
+          .filter(([slot]) => !slot.startsWith('Weapon ') || slot.includes('Swap') === (build.activeWeaponSet === 2))
+          .flatMap(([, id]) => id && build.items[id] ? [build.items[id]!] : []),
+      ) : undefined,
+      mainWeaponStats: (() => {
+        const weapon = getActiveWeapons(build).main;
+        if (!weapon) return undefined;
+        const slot = build.activeWeaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
+        return resolveItemEffectiveStats(expandPoe2LocalRunes ? expandPoe2LocalRunes(slot, weapon) : weapon, build.game).weaponStats;
+      })(),
       spiritReserved: totalGroupSpirit,
       skillData: activeSkillData,
       enemyConfig: {

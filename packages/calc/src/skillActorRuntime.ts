@@ -11,6 +11,8 @@ import {
   type ModCondition,
   type ModTag,
   type ModType,
+  type WeaponBaseStats,
+  type SkillGroup,
 } from '@webpob/core';
 import { getRuleset, POE1_MINION_PROFILES } from '@webpob/data';
 import { ModDB } from './modDb.js';
@@ -92,6 +94,9 @@ export interface SkillDataMap {
  * (SRS, Raise Zombie, Summon Skeletons, Spectres) and PoE 2 persistent skeletal minions.
  */
 export interface MinionBaseProfile {
+  /** Spectre/Beast profiles use hostile base damage, then the allied damage fixup. */
+  poe2MonsterDamage?: boolean;
+  cooldown?: number;
   physicalMin: number;
   physicalMax: number;
   /** Optional elemental/chaos base damages (e.g. PoE 2 Skeletal Arsonist Fire, Frost Mage Cold). */
@@ -633,6 +638,8 @@ export interface SupportGroupEntry {
 export type SupportCandidateInput = SkillGemDef | SupportGroupEntry;
 
 export interface ResolveSupportsOptions {
+  /** Selected minion skill, which can have different support types from the default actor skill. */
+  activeInstance?: MinionOffenceInput['gemInst'];
   /** Whether the active skill is granted by an item rather than a socketed gem. */
   activeIsFromItem?: boolean;
   /** Additional SkillTypes injected externally (e.g. from item/ascendancy). */
@@ -689,7 +696,12 @@ export function resolveCompatibleSupports<T extends SupportCandidateInput>(
     }
   }
   const effectiveSkillTypes = new Set<string>(baseSkillTypes);
-  const effectiveMinionSkillTypes = extractMinionSkillTypes(active);
+  const selectedMinion = active.game === 'poe2' && opts.activeInstance
+    ? resolvePoe2MinionProfile({ ...opts.activeInstance, gemId: active.id }, active.minionBase)
+    : undefined;
+  const effectiveMinionSkillTypes = selectedMinion?.minionSkillTypes
+    ? toNormalizedSkillTypeSet(selectedMinion.minionSkillTypes)
+    : extractMinionSkillTypes(active);
   const addedSkillTypes = new Set<string>();
   const activeFromItem = opts.activeIsFromItem ?? Boolean(active.fromItem);
 
@@ -3442,6 +3454,195 @@ export function computeTriggeredSkillRate(input: TriggeredSkillRateInput): Trigg
 // 3. Full PoE 1 & PoE 2 Minion Offence Calculator
 // ============================================================================
 
+// PoB 2 Data/Misc.lua: allied monsters use minionLevelTable (2 * gem level).
+const POE2_MINION_DAMAGE = [
+  3.1099998950958, 4.4200000762939, 5.8200001716614, 7.3099999427795, 8.9200000762939, 10.630000114441, 12.460000038147, 14.420000076294,
+  16.510000228882, 18.729999542236, 21.10000038147, 23.620000839233, 26.309999465942, 29.159999847412, 32.189998626709, 35.419998168945,
+  38.830001831055, 42.459999084473, 46.310001373291, 50.389999389648, 54.709999084473, 59.290000915527, 64.139999389648, 69.269996643066,
+  74.690002441406, 80.430000305176, 86.5, 92.910003662109, 99.690002441406, 106.83999633789, 114.40000152588, 122.37000274658,
+  130.78999328613, 139.66999816895, 149.03999328613, 158.91000366211, 169.32000732422, 180.28999328613, 191.86000061035, 204.03999328613,
+  216.86000061035, 230.36999511719, 244.60000610352, 259.57000732422, 275.32000732422, 291.89999389648, 309.33999633789, 327.69000244141,
+  346.98001098633, 367.26998901367, 388.58999633789, 411.01000976562, 434.57000732422, 459.32000732422, 485.32998657227, 512.65997314453,
+  541.34997558594, 571.48999023438, 603.14001464844, 636.36999511719, 671.26000976562, 707.86999511719, 746.29998779297, 786.63000488281,
+  828.94000244141, 873.34002685547, 919.90997314453, 968.76000976562, 1019.9899902344, 1073.7199707031, 1130.0600585938, 1189.1300048828,
+  1251.0600585938, 1315.9799804688, 1384.0300292969, 1455.3399658203, 1530.0799560547, 1608.4000244141, 1690.4599609375, 1776.4300537109,
+  1866.5, 1960.8399658203, 2059.6599121094, 2163.1599121094, 2271.5600585938, 2385.0600585938, 2503.9099121094, 2628.3601074219,
+  2758.6398925781, 2895.0300292969, 3037.8000488281, 3187.2399902344, 3343.6599121094, 3507.3500976562, 3678.6599121094, 3857.9299316406,
+  4045.5100097656, 4241.7700195312, 4447.1098632812, 4661.9301757812,
+] as const;
+
+export function poe2MinionDamageAtLevel(gemLevel: number): number {
+  return POE2_MINION_DAMAGE[Math.max(1, Math.min(40, Math.floor(gemLevel))) * 2 - 1]!;
+}
+
+/** Linked BuffEffect supports scale Offering buffs separately from their damage. */
+export function resolvePoe2OfferingSupportEffects(
+  groups: readonly SkillGroup[],
+  weaponSet: 1 | 2,
+  getGem: (id: string) => GemDefinition | undefined,
+): Record<string, number> {
+  const effects: Record<string, number> = {};
+  for (const group of groups) {
+    if (!group.enabled || group.weaponSets?.length && !group.weaponSets.includes(weaponSet)) continue;
+    for (const instance of group.gems) {
+      const active = getGem(instance.gemId);
+      if (!instance.enabled || active?.category !== 'active' || !active.skillTypes?.includes('Offering')) continue;
+      const supports = group.gems.filter(gem => gem.enabled).flatMap(gem => {
+        const def = getGem(gem.gemId);
+        return def?.category === 'support' ? [def] : [];
+      });
+      const db = new ModDB();
+      const context = db.getEvalContext();
+      db.setEvalContext({ ...context, skillTypes: Object.fromEntries((active.skillTypes ?? []).map(type => [type, true])) });
+      for (const support of resolveCompatibleSupports(active, supports).compatible) {
+        db.addMods((support.compiledMods ?? []).filter(mod => mod.name === 'BuffEffect').map(mod => ({
+          ...mod, flags: mod.flags ?? 0, keywordFlags: mod.keywordFlags ?? 0, source: 'Offering support effect',
+        })));
+      }
+      effects[active.name.en] = Math.max(0, 1 + db.sum('INC', 'BuffEffect') / 100) * db.more('BuffEffect');
+    }
+  }
+  return effects;
+}
+
+// Hostile Spectre/Beast profiles retain the monster table before the allied damage fixup.
+const POE2_MONSTER_DAMAGE = [
+  9.1599998474121, 10.260000228882, 11.390000343323, 12.569999694824, 13.779999732971, 15.029999732971, 16.319999694824, 17.64999961853,
+  19.020000457764, 20.440000534058, 21.89999961853, 23.409999847412, 24.969999313354, 26.569999694824, 28.229999542236, 29.930000305176,
+  31.690000534058, 33.5, 35.369998931885, 37.290000915527, 39.270000457764, 41.310001373291, 43.409999847412, 45.569999694824,
+  47.799999237061, 50.090000152588, 52.450000762939, 54.880001068115, 57.369998931885, 59.939998626709, 62.590000152588, 65.309997558594,
+  68.099998474121, 70.980003356934, 73.940002441406, 76.980003356934, 80.110000610352, 83.319999694824, 86.629997253418, 90.019996643066,
+  93.51000213623, 97.099998474121, 100.79000091553, 104.56999969482, 108.45999908447, 112.45999908447, 116.56999969482, 120.7799987793,
+  125.12000274658, 129.55999755859, 134.13000488281, 138.82000732422, 143.63999938965, 148.58000183105, 153.66000366211, 158.86999511719,
+  164.21000671387, 169.69999694824, 175.33999633789, 181.11999511719, 187.05000305176, 193.13999938965, 199.38000488281, 205.78999328613,
+  212.36000061035, 219.11000061035, 226.0299987793, 233.11999511719, 240.39999389648, 247.86000061035, 255.52000427246, 263.36999511719,
+  271.42001342773, 279.67999267578, 288.14001464844, 296.82000732422, 305.7200012207, 314.83999633789, 324.19000244141, 333.7799987793,
+  343.60000610352, 353.67001342773, 364.0, 374.57998657227, 385.42001342773, 396.5299987793, 407.92001342773, 419.57998657227,
+  431.54000854492, 443.79000854492, 456.33999633789, 469.20001220703, 482.38000488281, 495.86999511719, 509.70001220703, 523.85998535156,
+  538.36999511719, 553.22998046875, 568.46002197266, 584.04998779297,
+] as const;
+
+// Upstream PoB 2 calcLib actor-level snapshots, gem levels 1 through 40.
+const POE2_NAVIRA_DAMAGE = [
+  [58, 86], [88, 131], [122, 183], [162, 243], [208, 311],
+  [260, 390], [319, 479], [387, 581], [464, 696], [551, 827],
+  [650, 975], [762, 1143], [887, 1331], [1029, 1544], [1188, 1782],
+  [1367, 2050], [1568, 2351], [1792, 2688], [2044, 3066], [2325, 3488],
+  [2639, 3959], [2990, 4485], [3382, 5072], [3818, 5727], [4304, 6456],
+  [4844, 7267], [5446, 8169], [6115, 9172], [6858, 10286], [7682, 11524],
+  [8598, 12897], [9613, 14420], [10739, 16108], [11986, 17980], [13368, 20052],
+  [14898, 22347], [16591, 24887], [18464, 27696], [20536, 30803], [22825, 34238],
+] as const;
+
+// Upstream PoB 2 calcLib actor-level snapshots, gem levels 1 through 40.
+const POE2_KELARI_DAMAGE = [
+  [20, 30], [31, 46], [43, 64], [57, 85], [73, 109],
+  [91, 137], [112, 168], [136, 204], [163, 245], [194, 291],
+  [229, 343], [268, 402], [312, 468], [362, 543], [418, 627],
+  [481, 721], [551, 827], [630, 945], [719, 1078], [817, 1226],
+  [928, 1392], [1051, 1577], [1189, 1783], [1342, 2013], [1513, 2270],
+  [1703, 2555], [1915, 2872], [2150, 3225], [2411, 3616], [2701, 4051],
+  [3023, 4534], [3380, 5070], [3776, 5663], [4214, 6321], [4700, 7050],
+  [5238, 7857], [5833, 8750], [6492, 9737], [7220, 10830], [8025, 12037],
+] as const;
+
+// Upstream PoB 2 calcLib actor-level snapshots, gem levels 1 through 40.
+const POE2_STORM_MAGE_DAMAGE = [
+  [1, 11], [1, 17], [1, 24], [2, 32], [2, 40],
+  [3, 50], [3, 61], [4, 74], [5, 88], [5, 103],
+  [6, 121], [7, 141], [9, 163], [10, 188], [11, 216],
+  [13, 246], [15, 281], [17, 319], [19, 361], [21, 408],
+  [24, 460], [27, 517], [31, 581], [34, 652], [38, 730],
+  [43, 816], [48, 911], [53, 1016], [60, 1132], [66, 1260],
+  [74, 1400], [82, 1555], [91, 1726], [101, 1913], [112, 2119],
+  [123, 2346], [137, 2595], [151, 2869], [167, 3169], [184, 3499],
+] as const;
+
+/** Selected monster identity takes precedence over the summoning gem's default actor. */
+export function resolvePoe2MinionProfile(
+  gem: MinionOffenceInput['gemInst'],
+  fallback?: MinionBaseProfile,
+  effectiveLevel = 20,
+): MinionBaseProfile | undefined {
+  const level = clamp(Math.floor(effectiveLevel), 1, 40);
+  const water = gem?.gemId === 'poe2_ascendancysummonwaterdjinn';
+  const sand = gem?.gemId === 'poe2_ascendancysummonsanddjinn';
+  const stormMage = gem?.gemId === 'poe2_skeletalstormmage';
+  if (water || sand && gem?.skillMinionSkill === 2 || stormMage) {
+    const table = water ? POE2_NAVIRA_DAMAGE : sand ? POE2_KELARI_DAMAGE : POE2_STORM_MAGE_DAMAGE;
+    const range = table[level - 1]!;
+    const dealsDamage = !water || gem?.skillMinionSkill === 2;
+    const damage: [number, number] = dealsDamage ? [range[0], range[1]] : [0, 0];
+    return {
+      ...fallback,
+      physicalMin: sand ? damage[0] : 0,
+      physicalMax: sand ? damage[1] : 0,
+      elementalDamage: sand ? undefined : { [water ? 'Cold' : 'Lightning']: damage },
+      baseLevel: level,
+      attacksPerSecond: 0,
+      castTime: water ? 1.2 : sand ? 0.8 : 1.25,
+      cooldown: water || sand ? 5 : undefined,
+      critChance: dealsDamage ? water ? 12 : sand ? 15 : 9 : 0,
+      critMultiplier: 200,
+      isSpell: true,
+      minionSkillTypes: water
+        ? ['Spell', 'Area', 'Cold', 'Damage', 'Cooldown', 'AttackInPlace']
+        : sand ? ['Spell', 'Area', 'Physical', 'Damage', 'Cooldown']
+          : ['Spell', 'Area', 'AreaSpell', 'Lightning', 'Damage', 'Chains', 'Triggerable', 'Multicastable', 'Unleashable'],
+      modFlags: ModFlag.Spell | ModFlag.Cast | ModFlag.Hit | ModFlag.Area,
+    };
+  }
+  const identity = `${gem?.skillMinion ?? ''} ${gem?.nameSpec ?? ''}`;
+  let hostile = false;
+  let damage: number;
+  let attackTime: number;
+  let critChance = 5;
+  let spread = 0.2;
+  if (/QuadrillaBossMinion1|Mighty Silverfist/i.test(identity)) {
+    damage = 4.63; attackTime = 1.995; critChance = 25; hostile = true;
+  } else if (/PlagueBringer|Plague Harvester/i.test(identity)) {
+    damage = 2; attackTime = 1.755; hostile = true;
+  } else if (/VaalZealotDaggersLightning|Powered Zealot/i.test(identity)) {
+    damage = 1; attackTime = 1.245; hostile = true;
+  } else if (gem?.gemId === 'poe2_wildprotector') {
+    damage = 4.5; attackTime = 0.8 / 1.2;
+  } else if (gem?.gemId === 'poe2_skeletalbrute') {
+    damage = 2; attackTime = 1.75; spread = 0.3;
+  } else if (gem?.gemId === 'poe2_skeletalarsonist') {
+    damage = 0.7; attackTime = 1; spread = 0.3;
+  } else if (gem?.gemId === 'poe2_skeletalsniper') {
+    damage = 1.15; attackTime = 1.5; spread = 0.3;
+  } else {
+    return fallback;
+  }
+  const baseDamage = Math.floor(hostile ? POE2_MONSTER_DAMAGE[level * 2 - 1]! : poe2MinionDamageAtLevel(level)) * damage;
+  return {
+    ...fallback,
+    physicalMin: Math.floor(baseDamage * (1 - spread)),
+    physicalMax: Math.floor(baseDamage * (1 + spread)),
+    elementalDamage: undefined,
+    baseDamage: undefined,
+    attacksPerSecond: 1 / attackTime,
+    critChance,
+    critMultiplier: 200,
+    damageEffectivenessPct: hostile ? 100 : damage * 100,
+    baseLevel: level,
+    poe2MonsterDamage: hostile,
+    isSpell: false,
+    minionSkillTypes: gem?.gemId === 'poe2_skeletalarsonist'
+      ? ['Attack', 'Projectile', 'Area', 'Grenade', 'Duration', 'Damage']
+      : gem?.gemId === 'poe2_skeletalsniper'
+        ? ['Attack', 'Projectile', 'RangedAttack', 'Damage']
+        : ['Attack', 'Melee', 'MeleeSingleTarget', 'Damage'],
+    ...(gem?.gemId === 'poe2_skeletalsniper'
+      ? { modFlags: ModFlag.Attack | ModFlag.Projectile | ModFlag.Hit }
+      : {}),
+    ...(gem?.gemId === 'poe2_skeletalarsonist'
+      ? { conversions: { PhysicalToFire: 70 }, modFlags: ModFlag.Attack | ModFlag.Projectile | ModFlag.Area | ModFlag.Hit }
+      : {}),
+  };
+}
+
 export interface MinionOffenceInput {
   game: GameId;
   minionBase: MinionBaseProfile;
@@ -3454,7 +3655,13 @@ export interface MinionOffenceInput {
   /** Effective active gem level (scales Lv.20 base damage via `1.095^(effLevel - 20)` when `!== 20`). */
   effLevel?: number;
   /** Optional GemInstance (`count`, `level`, `spiritReservationOverride`). */
-  gemInst?: Partial<Pick<GemInstance, 'gemId' | 'count' | 'level' | 'quality' | 'spiritReservationOverride'>>;
+  gemInst?: Partial<Pick<GemInstance, 'gemId' | 'count' | 'level' | 'quality' | 'spiritReservationOverride' | 'skillMinion' | 'skillMinionSkill' | 'nameSpec'>>;
+  mainWeaponStats?: WeaponBaseStats;
+  persistentMinionTypes?: number;
+  equipmentAugments?: { idols: number; nonIdols: number };
+  minionUnholyMight?: boolean;
+  enemyMarked?: boolean;
+  offeringSupportEffects?: Readonly<Record<string, number>>;
   /** Optional explicit active minion count override. */
   explicitCount?: number;
   /** PoE 2 total Spirit reserved by this persistent minion skill (e.g. 312 Spirit / 39 per Arsonist = 8). */
@@ -3579,9 +3786,13 @@ export function resolveActiveMinionCount(input: Pick<
  * - Resolves active minion count and returns both per-minion DPS and total group DPS!
  */
 export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGroupOffenceResult {
-  const { game, minionBase, minionDb, enemyDb, enemyConfig } = input;
-  const ruleset = getRuleset(game);
+  const { game, enemyDb, enemyConfig } = input;
   const effLevel = clamp(Math.floor(input.effLevel ?? input.gemInst?.level ?? 20), 1, 40);
+  const minionBase = game === 'poe2'
+    ? resolvePoe2MinionProfile(input.gemInst, input.minionBase, effLevel)!
+    : input.minionBase;
+  const minionDb = input.minionDb.clone();
+  const ruleset = getRuleset(game);
   const baseLevel = minionBase.baseLevel ?? 20;
   // Upstream PoB1 `Data/Minions.lua` + `Data/Skills/minion.lua` profile overrides for core summoned minions
   const gemIdLower = (input.gemInst?.gemId ?? '').toLowerCase();
@@ -3602,7 +3813,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
 
   // Level-based base damage scaling:
   // - PoE 1 Holy Relic (`RelicTriggeredNova`, minion.lua:1013): spell effectiveness scales +2 reqLv/gemLv for L20..30 (~1.1445/lv) and +1 reqLv/gemLv above L30 (~1.07/lv).
-  // - PoE 2 minions (Data/Misc.lua monsterDamageTable): ~1.1192^(effLevel - baseLevel) above Lv.20.
+  // - PoE 2 fallback profiles use the exact allied monster table at minionLevelTable[gemLevel].
   // - Default PoE 1 attack minions: POB_MINION_DAMAGE_GROWTH_PER_LEVEL (1.095).
   let levelDamageScale: number;
   if (effLevel === baseLevel) {
@@ -3611,8 +3822,8 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     const lv20To30 = Math.min(effLevel, 30) - Math.min(baseLevel, 30);
     const lvAbove30 = Math.max(0, effLevel - 30) - Math.max(0, baseLevel - 30);
     levelDamageScale = Math.pow(1.1445, lv20To30) * Math.pow(1.07, lvAbove30);
-  } else if (game === 'poe2' && effLevel > baseLevel) {
-    levelDamageScale = Math.pow(1.1192, effLevel - baseLevel);
+  } else if (game === 'poe2') {
+    levelDamageScale = poe2MinionDamageAtLevel(effLevel) / poe2MinionDamageAtLevel(baseLevel);
   } else {
     levelDamageScale = Math.pow(POB_MINION_DAMAGE_GROWTH_PER_LEVEL, effLevel - baseLevel);
   }
@@ -3643,6 +3854,96 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       : KeywordFlag.Minion | KeywordFlag.Hit | (isSpell ? KeywordFlag.Spell : KeywordFlag.Attack);
   const flags = input.flags ?? minionBase.modFlags ?? defaultMinionFlags;
   const kwFlags = input.keywordFlags ?? minionBase.keywordFlags ?? defaultMinionKwFlags;
+  if (game === 'poe2') {
+    for (const [name, mods] of minionDb.entriesByPrefix('')) {
+      for (const modifier of mods) {
+        if (typeof modifier.value !== 'number' || !modifier.source.endsWith('[Minion Offering]')) continue;
+        const offering = Object.keys(input.offeringSupportEffects ?? {}).find(name => modifier.source.startsWith(`Aura/Buff: ${name} (`));
+        const effect = offering ? input.offeringSupportEffects?.[offering] ?? 1 : 1;
+        if (effect === 1) continue;
+        minionDb.addMod({ ...modifier, name, value: Math.floor(modifier.value * effect) - modifier.value, source: `${modifier.source} linked BuffEffect` });
+      }
+    }
+    if (minionDb.flag('Gigantic')) {
+      minionDb.addMod({ name: 'Damage', type: 'MORE', value: 20, flags: 0, keywordFlags: 0, source: 'Minion: Gigantic' });
+    }
+    if (minionBase.poe2MonsterDamage) {
+      const monsterDamage = POE2_MONSTER_DAMAGE[effLevel * 2 - 1]!;
+      const fixup = Math.round(poe2MinionDamageAtLevel(effLevel) / monsterDamage * 1.25 * 100) / 100;
+      minionDb.addMod({ name: 'Damage', type: 'MORE', value: (fixup - 1) * 100, flags: 0, keywordFlags: 0, source: 'Monster: Allied Spectre and Beast damage fixup' });
+    }
+    if (gemIdLower === 'poe2_ascendancysummonwaterdjinn' && input.gemInst?.skillMinionSkill !== 2) {
+      for (const dt of DAMAGE_TYPES) minionDb.addMod({ name: `DealNo${dt}`, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Minion: Non-damaging water bubble' });
+    }
+    const playerDb = input.playerDb?.clone();
+    if (input.enemyMarked !== undefined) playerDb?.setCondition('EnemyMarked', input.enemyMarked);
+    // Necromantic Conduit grants the same scaled Unholy Might buff to allies.
+    if (input.minionUnholyMight || playerDb?.flag('Poe2UnholyMight') && !playerDb.getEvalContext().conditions.LowMana) {
+      const effect = Math.max(0, 1 + (playerDb?.sum('INC', 'UnholyMightEffect') ?? 0) / 100);
+      minionDb.addMod({ name: 'DamageGainAsChaos', type: 'BASE', value: 30 * effect, flags: 0, keywordFlags: 0, source: 'Parent: Unholy Might' });
+    }
+    if (input.persistentMinionTypes !== undefined) {
+      minionDb.setMultiplier('PersistentMinionTypes', input.persistentMinionTypes);
+      playerDb?.setMultiplier('PersistentMinionTypes', input.persistentMinionTypes);
+    }
+    if (input.equipmentAugments) {
+      playerDb?.setMultiplier('IdolsInEquipment', input.equipmentAugments.idols);
+      playerDb?.setMultiplier('NonIdolAugmentsInEquipment', input.equipmentAugments.nonIdols);
+    }
+    const identity = `${input.gemInst?.skillMinion ?? ''} ${input.gemInst?.nameSpec ?? ''}`;
+    if (/QuadrillaBossMinion1|Mighty Silverfist/i.test(identity)) {
+      minionDb.addMod({ name: 'CritMultiplier', type: 'INC', value: 150, flags: 0, keywordFlags: 0, source: 'Monster: Tamed critical damage' });
+    }
+    const companion = /poe2_(?:summonbeast|tamebeast|wildprotector|wolfpack)/.test(gemIdLower);
+    if (playerDb) {
+      for (const [stat, mods] of playerDb.entriesByPrefix('Ally')) {
+        if (stat === 'AllyAttackSpeed' && isSpell) continue;
+        const target = stat === 'AllyAttackSpeed' ? 'Speed' : stat.slice('Ally'.length);
+        if (!/^(?:Damage|Speed|CritChance|CritMultiplier|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)|DamageGainAs(?:Fire|Cold|Lightning|Chaos))$/.test(target)) continue;
+        for (const type of ['BASE', 'INC', 'MORE'] as const) {
+          if (!mods.some(m => m.type === type)) continue;
+          const value = type === 'MORE' ? (playerDb.more(stat, flags, kwFlags) - 1) * 100 : playerDb.sum(type, stat, flags, kwFlags);
+          minionDb.addMod({ name: target, type, value, flags: 0, keywordFlags: 0, source: `Parent: ${stat}` });
+        }
+      }
+    }
+    if (companion && playerDb) {
+      for (const [stat, mods] of playerDb.entriesByPrefix('Companion')) {
+        const target = stat.startsWith('CompanionGainAs')
+          ? stat.replace('CompanionGainAs', 'DamageGainAs')
+          : stat.slice('Companion'.length);
+        if (!['Damage', 'Speed', 'CritChance', 'CritMultiplier', 'PoisonChance', 'BleedChance', 'IgniteChance', 'DamageGainAsCold', 'DamageGainAsFire', 'DamageGainAsLightning', 'DamageGainAsChaos'].includes(target)) continue;
+        for (const type of ['BASE', 'INC', 'MORE'] as const) {
+          if (!mods.some(m => m.type === type)) continue;
+          const value = type === 'MORE' ? (playerDb.more(stat, flags, kwFlags) - 1) * 100 : playerDb.sum(type, stat, flags, kwFlags);
+          minionDb.addMod({ name: target, type, value, flags: 0, keywordFlags: 0, source: `Parent: ${stat}` });
+        }
+      }
+    }
+    if (playerDb && (input.gemInst?.skillMinionSkill ?? 1) > 1) {
+      minionDb.setCondition('CommandableSkill', true);
+      minionDb.addMod({ name: 'Damage', type: 'INC', value: playerDb.sum('INC', 'MinionCommandDamage') + minionDb.sum('INC', 'CommandDamage', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Parent: Command skill damage' });
+      minionDb.addMod({ name: 'CooldownRecovery', type: 'INC', value: minionDb.sum('INC', 'CooldownRecoveryRateforCommandSkills', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Minion: Command skill cooldown recovery' });
+    }
+    // Rage belongs to the minion actor; player Rage must not supply this bonus.
+    if (minionDb.flag('Condition:CanGainRage') || minionDb.flag('CanGainRage')) {
+      const rage = minionDb.getEvalContext().multipliers.Rage ?? 30;
+      minionDb.addMod({ name: 'Damage', type: 'MORE', value: rage, flags: ModFlag.Attack, keywordFlags: 0, source: 'Minion: Rage' });
+    }
+    const sharePct = (input.playerDb?.sum('BASE', 'AlliesGainMainHandDamagePct') ?? 0) +
+      (companion ? input.playerDb?.sum('BASE', 'CompanionGainMainHandDamagePct') ?? 0 : 0);
+    if (sharePct > 0 && input.mainWeaponStats) {
+      for (const dt of DAMAGE_TYPES) {
+        const range = dt === 'Physical'
+          ? [input.mainWeaponStats.physicalMin, input.mainWeaponStats.physicalMax]
+          : input.mainWeaponStats.elementalDamage?.[dt];
+        if (!range) continue;
+        for (const [i, suffix] of ['Min', 'Max'].entries()) {
+          minionDb.addMod({ name: `${dt}${suffix}`, type: 'BASE', value: Math.floor(range[i]! * sharePct / 100), flags: ModFlag.Attack, keywordFlags: 0, source: 'Parent: Main Hand Damage' });
+        }
+      }
+    }
+  }
   // Upstream PoB1 `minion.lua`: RelicTriggeredNova has `damageEffectiveness = 2.5` (250%)
   const effectiveness =
     (minionBase.damageEffectivenessPct ?? (isPoe1HolyRelic ? 250 : 100)) / 100;
@@ -3701,6 +4002,10 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   for (const dt of DAMAGE_TYPES) {
     addPacket(dt, DMG_BIT[dt], baseMin[dt], baseMax[dt]);
   }
+  // Gain-as-extra modifiers all read the original damage; one extra packet
+  // must not become the source of a later generic gain-as-extra modifier.
+  const originalBaseMin = DAMAGE_TYPES.reduce((sum, dt) => sum + baseMin[dt], 0);
+  const originalBaseMax = DAMAGE_TYPES.reduce((sum, dt) => sum + baseMax[dt], 0);
 
   const applyConversionStage = (
     source: DamageType,
@@ -3773,15 +4078,11 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   for (const target of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
     const pct = minionDb.sum('BASE', `DamageGainAs${target}`, flags, kwFlags);
     if (pct <= 0) continue;
-    let totalPreMin = 0;
-    let totalPreMax = 0;
-    for (const dt of DAMAGE_TYPES) {
-      for (const [mn, mx] of packets[dt].values()) {
-        totalPreMin += mn;
-        totalPreMax += mx;
-      }
-    }
-    addPacket(target, DMG_BIT[target], (totalPreMin * pct) / 100, (totalPreMax * pct) / 100);
+    const sourceRange = game === 'poe2' ? [originalBaseMin, originalBaseMax] :
+      DAMAGE_TYPES.flatMap(type => [...packets[type].values()]).reduce(
+        (sum, range) => [sum[0]! + range[0], sum[1]! + range[1]], [0, 0],
+      );
+    addPacket(target, DMG_BIT[target], (sourceRange[0]! * pct) / 100, (sourceRange[1]! * pct) / 100);
   }
 
   // Final converted base averages & ranges (for PoE 1 ailments & top-roll selection)
@@ -4076,6 +4377,12 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       Math.max(0.1, 1 + minionDb.sum('INC', 'ActionSpeed', flags, kwFlags) / 100) *
       minionDb.more('ActionSpeed', flags, kwFlags);
     speedExact = Math.max(0.01, baseRate * Math.max(0.1, 1 + speedInc / 100) * speedMore * actionSpeedMult);
+  }
+
+  if (minionBase.cooldown && minionBase.cooldown > 0) {
+    const recovery = Math.max(0.01, (1 + minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) * minionDb.more('CooldownRecovery', flags, kwFlags));
+    const cooldown = Math.ceil(minionBase.cooldown / recovery / POB_SERVER_TICK_SEC - 1e-9) * POB_SERVER_TICK_SEC;
+    speedExact = Math.min(speedExact, 1 / cooldown);
   }
 
   const avgHitWithCrit = totalAvgHit * effectiveCritMultiplier * doubleDamageMult;

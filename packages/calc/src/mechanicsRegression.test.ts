@@ -3102,8 +3102,8 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         items: { [sceptre.id]: sceptre, [amulet.id]: amulet },
         equipped: { 'Weapon 2': sceptre.id, Amulet: amulet.id },
       });
-      // Sceptre adds 100 * 1.5 * 1.2 (Q20) = 180 Spirit; Amulet adds 50 => +230
-      expect(withEquip.defence.spirit).toBe(baselineSpirit + 230);
+      // Quality does not scale Sceptre Spirit: 100 * 1.5 = 150; Amulet adds 50.
+      expect(withEquip.defence.spirit).toBe(baselineSpirit + 200);
 
       const withNoEquipSpirit = calculateBuild(
         withCustomMods(

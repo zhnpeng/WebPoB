@@ -932,8 +932,8 @@ export function parseItemText(
     levelReq,
     weaponStats,
     armourStats: hasArmourStats ? armourStats : undefined,
-    implicits,
-    explicits,
+    implicits: implicits.flatMap(line => line.split(/\r?\n/).filter(Boolean)),
+    explicits: explicits.flatMap(line => line.split(/\r?\n/).filter(Boolean)),
     rawText: trimmed,
     ...(corrupted ? { corrupted: true } : {}),
     ...(resolvedPrimaryVariant !== undefined ? { variant: resolvedPrimaryVariant } : {}),
@@ -946,6 +946,12 @@ export function parseItemText(
  * Formats a normalized Item into Path of Building's canonical `<Item>` text format.
  */
 export function formatItemToPobText(item: Item): string {
+  const canonicalMods = (mods: readonly string[]): string[] => mods.flatMap(raw => {
+    const tags = raw.match(/\{[^}]+\}/g)?.join('') ?? '';
+    return normalizeStatLineToEn(raw).split(/\r?\n/).filter(Boolean).map(line => tags + line);
+  });
+  const canonicalImplicits = canonicalMods(item.implicits);
+  const canonicalExplicits = canonicalMods(item.explicits);
   const lines: string[] = [];
   lines.push(`Rarity: ${item.rarity}`);
   lines.push(item.name);
@@ -1014,14 +1020,14 @@ export function formatItemToPobText(item: Item): string {
   }
   // PoE 2 Sceptres carry total Spirit as a `Spirit: <N>` header property rather than an implicit line
   // so Desktop PoB 2 / LuaJIT does not double-add the Sceptre's inherent +100 base Spirit.
-  let exportImplicits = item.implicits;
+  let exportImplicits = canonicalImplicits;
   if (/\bSceptre\b/i.test(item.baseName) || /权杖/.test(item.baseNameZh ?? '')) {
-    const spiritImpIdx = item.implicits.findIndex((imp) => /^\+\d+ to Spirit$/i.test(imp.trim()));
+    const spiritImpIdx = canonicalImplicits.findIndex((imp) => /^\+\d+ to Spirit$/i.test(imp.trim()));
     if (spiritImpIdx >= 0) {
-      const mSp = item.implicits[spiritImpIdx]!.trim().match(/^\+(\d+) to Spirit$/i);
+      const mSp = canonicalImplicits[spiritImpIdx]!.trim().match(/^\+(\d+) to Spirit$/i);
       if (mSp) {
         lines.push(`Spirit: ${mSp[1]}`);
-        exportImplicits = item.implicits.filter((_, idx) => idx !== spiritImpIdx);
+        exportImplicits = canonicalImplicits.filter((_, idx) => idx !== spiritImpIdx);
       }
     }
   }
@@ -1029,7 +1035,7 @@ export function formatItemToPobText(item: Item): string {
   for (const imp of exportImplicits) {
     lines.push(imp);
   }
-  for (const exp of item.explicits) {
+  for (const exp of canonicalExplicits) {
     lines.push(exp);
   }
   return lines.join('\n');

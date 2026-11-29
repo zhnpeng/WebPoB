@@ -1745,6 +1745,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
 
   // Companions, Minions, Totems, Offerings
   {
+    pattern: /^Companions have (?:a )?(\d+)% chance to Poison on Hit$/i,
+    build: (m, src) => [mkMod('CompanionPoisonChance', 'BASE', Number(m[1]), src)],
+  },
+  {
     pattern: /^Companions deal (\d+)% (increased|more|less) Damage$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
