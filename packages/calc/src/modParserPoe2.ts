@@ -205,6 +205,17 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
 
   // Eternal Youth
   {
+    pattern: /^(\d+)% increased Armour and Evasion Rating per Summoned Totem in your Presence$/i,
+    build: (m, src) => ['Armour', 'Evasion'].map((name) => ({
+      ...mkMod(name, 'INC', Number(m[1]), src),
+      tags: [{ type: 'Multiplier' as const, var: 'ActiveTotem' }],
+    })),
+  },
+  {
+    pattern: /^Skeletal Minions you would create instead grant you Umbral Souls for each Minion you would have created$/i,
+    build: (_, src) => [mkMod('UmbralWell', 'FLAG', true, src)],
+  },
+  {
     pattern: /^Life Recharges instead of Energy Shield$/i,
     build: (_, src) => [mkMod('EternalYouth', 'FLAG', true, src)],
   },

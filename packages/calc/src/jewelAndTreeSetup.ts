@@ -942,7 +942,11 @@ export function scaleStatLineNumeric(line: string, mult: number): string {
   if (mult === 1 || !Number.isFinite(mult)) return line;
   return line.replace(
     /([+-]?)(\d+(?:\.\d+)?)/g,
-    (_full, sign: string, numStr: string) => {
+    (_full, sign: string, numStr: string, offset: number) => {
+      // Per-stat divisors are modifier tags in PoB, not scalable values.
+      if (/(?:\bper|\bfor every|\bfor each)\s*$/i.test(line.slice(0, offset))) {
+        return `${sign}${numStr}`;
+      }
       const val = Number(numStr);
       const dotIdx = numStr.indexOf('.');
       if (dotIdx === -1) {

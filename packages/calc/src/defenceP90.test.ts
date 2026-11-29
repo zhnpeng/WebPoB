@@ -3,9 +3,11 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build, GameId, Item, SkillGroup } from '@webpob/core';
 import {
   createSamplePoe1Build, createSamplePoe2Build, getTreeForGame,
-  registerGemsData, registerTreeData, type CompactGemsPayload,
+  registerBaseItems, registerGemsData, registerTreeData, type CompactGemsPayload,
 } from '@webpob/data';
 import { calculateBuild } from './engine.js';
+import { resolveItemEffectiveStats } from './localItem.js';
+import { scaleStatLineNumeric } from './jewelAndTreeSetup.js';
 
 beforeAll(() => {
   for (const game of ['poe1', 'poe2'] as const) {
@@ -114,6 +116,15 @@ describe('Defence pool mechanism regressions', () => {
       armourStats: { energyShield: 80, evasion: 200 }, sockets: 'S S', filledSocketCount: 2 };
     build.equipped['Body Armour'] = 'body';
     expect(calculateBuild(build).defence.spirit).toBe(120);
+    const historicalTree = getTreeForGame('poe2', '0_99');
+    registerTreeData({ ...historicalTree, nodes: { 1: {
+      ...historicalTree.nodes[1]!, stats: [
+        'Gain 1 Spirit for every 6 Energy Shield on equipped Body Armour',
+        'Gain 1 Spirit for every 15 Evasion Rating on equipped Body Armour',
+        'Cannot gain Spirit from Equipment',
+      ],
+    } } });
+    expect(calculateBuild(build).defence.spirit).toBe(126);
   });
 
   it('counts active effects granted by supports toward Virtuous Barrier motes', () => {
@@ -123,5 +134,77 @@ describe('Defence pool mechanism regressions', () => {
     // Three inherent Strength motes plus two from the red support's active effect.
     expect(life.sources).toContainEqual({ source: 'Skill: Virtuous Barrier (Essence of Virtue)',
       type: 'INC', value: 10 });
+  });
+
+  it('reconstructs explicit maximum defence rolls rather than retaining stale headers', () => {
+    registerBaseItems({ game: 'poe1', count: 1, bases: { 'Synthetic Scale Gloves': { a: [236, 236, 0, 0] } } });
+    const gloves: Item = { ...item('gloves'), baseName: 'Synthetic Scale Gloves',
+      quality: 20, armourStats: { armour: 304, evasion: 246 }, localStatsPrecomputed: true,
+      explicits: ['+48 to Armour'],
+      rawText: 'ArmourBasePercentile: 1\nEvasionBasePercentile: 1' };
+    expect(resolveItemEffectiveStats(gloves, 'poe1').armourStats).toEqual({ armour: 341, evasion: 283 });
+  });
+
+  it('rebases old additive-quality headers while retaining their original base roll', () => {
+    const gloves: Item = { ...item('gloves', ['86% increased Armour and Evasion']),
+      quality: 20, armourStats: { armour: 286, evasion: 286 }, localStatsPrecomputed: true };
+    expect(resolveItemEffectiveStats(gloves, 'poe1', { legacyAdditiveQuality: true }).armourStats)
+      .toEqual({ armour: 310, evasion: 310 });
+    expect(resolveItemEffectiveStats(gloves, 'poe1').armourStats).toEqual({ armour: 286, evasion: 286 });
+  });
+
+  it('activates defensive Hit Recently modifiers for a self-used hitting main skill', () => {
+    const build = bareBuild('poe2');
+    build.config.customMods = '+100 to Evasion Rating\n60% increased Evasion Rating if you have Hit an Enemy Recently';
+    build.skills = [group('poe2_spark')];
+    expect(calculateBuild(build).defence.evasion).toBe(171);
+    build.config.rawInputs = { conditionHitRecently: false };
+    expect(calculateBuild(build).defence.evasion).toBe(107);
+  });
+
+  it('recognizes the upstream melee-hit configuration name for conditional armour', () => {
+    const build = bareBuild('poe2');
+    build.config.customMods = "+100 to Armour\n25% increased Armour if you've Hit an Enemy with a Melee Attack Recently";
+    build.config.rawInputs = { conditionHitMeleeRecently: true };
+    expect(calculateBuild(build).defence.armour).toBe(125);
+  });
+
+  it('converts Skeletal Frost Mages into the Umbral Well energy shield buff', () => {
+    const build = bareBuild('poe2');
+    build.config.customMods = '+100 to maximum Energy Shield\nSkeletal Minions you would create instead grant you Umbral Souls for each Minion you would have created';
+    build.skills = [group('poe2_skeletalfrostmage')];
+    build.skills[0]!.gems[0]!.count = 2;
+    expect(calculateBuild(build).defence.energyShield).toBe(170);
+    build.skills[0]!.gems[0]!.count = 0;
+    expect(calculateBuild(build).defence.energyShield).toBe(100);
+  });
+
+  it('keeps per-level divisors fixed when scaling socketed augment modifiers', () => {
+    expect(scaleStatLineNumeric('-1 to Spirit per 2 Levels', 1.99)).toBe('-1 to Spirit per 2 Levels');
+    expect(scaleStatLineNumeric('+20 to Armour per 10 Strength', 1.5)).toBe('+30 to Armour per 10 Strength');
+  });
+
+  it('counts a totem meta skill for defensive bonuses from totems in presence', () => {
+    const build = bareBuild('poe2');
+    build.config.customMods = '+100 to Armour\n10% increased Armour and Evasion Rating per Summoned Totem in your Presence';
+    const skill = group('poe2_mortarcannon');
+    skill.gems.push({ instanceId: 'grenade', gemId: 'poe2_explosivegrenade', level: 20, quality: 0, enabled: true });
+    build.skills = [skill];
+    expect(calculateBuild(build).defence.armour).toBe(110);
+  });
+
+  it('reports zero suppression when PoE 1 Acrobatics converts it to spell dodge', () => {
+    const build = bareBuild();
+    build.config.customMods = 'Acrobatics\n+75% chance to Suppress Spell Damage';
+    expect(calculateBuild(build).defence.spellSuppressionChance).toBe(0);
+  });
+
+  it('does not treat legacy Socketed Items wording as current augment effect', () => {
+    registerBaseItems({ game: 'poe2', count: 1, bases: { 'Synthetic Sandals': { a: [0, 0, 100, 0] } } });
+    const boots: Item = { ...item('boots', ['100% increased effect of Socketed Items']),
+      baseName: 'Synthetic Sandals', slotType: 'Boots', localStatsPrecomputed: false,
+      implicits: ['20% increased Energy Shield'],
+      rawText: '{enchant}{rune}20% increased Energy Shield' };
+    expect(resolveItemEffectiveStats(boots, 'poe2').armourStats?.energyShield).toBe(120);
   });
 });

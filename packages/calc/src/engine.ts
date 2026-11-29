@@ -1539,7 +1539,10 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         n.name.en.trim().toLowerCase() === 'wisdom of the maji' ||
         (n.stats ?? []).some((s) => /gain the benefits of bonded modifiers/i.test(s)),
     );
-  const itemModOpts = { allowBonded, game: build.game };
+  const importedTreeVersion = build.tree.treeVersion.match(/^(\d+)[_.](\d+)/);
+  const legacyAdditiveQuality = build.game === 'poe1' && importedTreeVersion !== null &&
+    Number(importedTreeVersion[1]) === 3 && Number(importedTreeVersion[2]) < 25;
+  const itemModOpts = { allowBonded, game: build.game, legacyAdditiveQuality };
   const hasNecromanticAegis =
     build.game === 'poe1' &&
     allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'necromantic aegis');
@@ -2538,6 +2541,16 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
 
   const auraMinionDb = new ModDB();
   const auraEnemyDb = new ModDB();
+  const mainActiveDefs = initialMainGroup?.gems.filter((gem) => gem.enabled)
+    .map((gem) => getGemById(build.game, gem.gemId))
+    .filter((def): def is NonNullable<typeof def> => def?.category === 'active') ?? [];
+  const mainHitDef = mainActiveDefs[(initialMainGroup?.mainActiveSkillIndex ?? 1) - 1] ?? mainActiveDefs[0];
+  if (mainHitDef && (mainHitDef.modFlags & ModFlag.Hit) !== 0 &&
+    !mainHitDef.tags.some((tag) => /^(minion|totem|trap|mine|trigger|meta)$/i.test(tag))) {
+    // Upstream combat calculations assume a self-used main skill has hit
+    // recently; the explicit configuration below can still override it.
+    db.setCondition('HitRecently', true);
+  }
   if (necromanticAegisMods.length > 0) {
     auraMinionDb.addMods(necromanticAegisMods);
   }
@@ -2814,6 +2827,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
           db.setCondition('SpearOlderThanHalfSecond', true);
         } else if (rawKey.startsWith('condition') && rawKey.length > 'condition'.length) {
           db.setCondition(rawKey.slice('condition'.length), rawVal);
+          if (rawKey === 'conditionHitMeleeRecently') {
+            db.setCondition('HitWithMeleeAttackRecently', rawVal);
+          }
         } else if (
           (rawKey === 'risingTempestLightning' ||
             rawKey === 'risingTempestCold' ||
@@ -4678,6 +4694,23 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       }
     }
   }
+  if (build.game === 'poe2' && db.flag('UmbralWell')) {
+    for (const grp of build.skills) {
+      if (!grp.enabled || (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet))) continue;
+      for (const gem of grp.gems) {
+        if (!gem.enabled || gem.enableGlobal1 === false) continue;
+        const def = getGemById('poe2', gem.gemId);
+        if (!def || def.name.en !== 'Skeletal Frost Mage') continue;
+        const level = resolveEffectiveBuffGemLevel(def, gem, grp, db, (id) => getGemById('poe2', id));
+        const mods = resolveGemLevelEntry(def, level)?.compiledMods ?? def.compiledMods ?? [];
+        const buff = mods.find((mod) => mod.name === 'UmbralWellBuffValue' && typeof mod.value === 'number');
+        if (buff && typeof buff.value === 'number') {
+          db.addMod({ name: 'EnergyShield', type: 'INC', value: buff.value * Math.max(0, gem.count ?? 1),
+            flags: 0, keywordFlags: 0, source: 'Umbral Well (Skeletal Frost Mage)' });
+        }
+      }
+    }
+  }
   if (build.game === 'poe2') {
     let passiveCharmSlots = 0;
     for (const nd of allAllocatedNodeDefs) {
@@ -5150,7 +5183,10 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     });
     const isTotemMain = Boolean(
       mainActiveForDef &&
-        (hasTotemSupport ||
+        (hasTotemSupport || initialMainGroup.gems.some((gem) => {
+          const def = gem.enabled ? getGemById('poe2', gem.gemId) : undefined;
+          return def?.skillTypes?.some((type) => /Summons(?:Attack)?Totem/i.test(type));
+        }) ||
           mainActiveForDef.tags.includes('totem') ||
           (mainActiveForDef.skillTypes ?? []).some((t) => /totem/i.test(t)) ||
           /mortar cannon|ballista|ancestral warrior|shockwave totem|dark effigy/i.test(mainActiveForDef.name.en)),
@@ -6539,8 +6575,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   }
   const spellBlockChance = Math.min(maxSpellBlock, Math.max(0, Math.round(rawSpellBlock)));
   db.setStat('SpellBlockChance', spellBlockChance);
-  const spellSuppressionChance = ruleset.supportsSpellSuppression
-    ? Math.min(100, Math.round(db.sum('BASE', 'SpellSuppressionChance')))
+  const spellSuppressionChance = ruleset.supportsSpellSuppression &&
+    !(build.game === 'poe1' && (db.flag('Acrobatics') || db.flag('ConvertSpellSuppressionToSpellDodge')))
+    ? Math.min(100, Math.round(db.override('SpellSuppressionChance') ?? db.sum('BASE', 'SpellSuppressionChance')))
     : 0;
 
   const lifeRegen =
