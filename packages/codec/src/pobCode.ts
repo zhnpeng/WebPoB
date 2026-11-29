@@ -862,9 +862,13 @@ export function xmlToBuild(xml: string): Build {
             }
           }
           const enableGlobal1 =
-            gAttrs.enableGlobal1 !== undefined ? gAttrs.enableGlobal1 !== 'false' : undefined;
+            gAttrs.enableGlobal1 !== undefined && gAttrs.enableGlobal1 !== 'nil'
+              ? gAttrs.enableGlobal1 !== 'false'
+              : undefined;
           const enableGlobal2 =
-            gAttrs.enableGlobal2 !== undefined ? gAttrs.enableGlobal2 === 'true' : undefined;
+            gAttrs.enableGlobal2 !== undefined && gAttrs.enableGlobal2 !== 'nil'
+              ? gAttrs.enableGlobal2 !== 'false'
+              : undefined;
           const baseGemLevel = Number(gAttrs.level ?? 20) || 20;
           const rawCorruptLevel =
             gAttrs.corruptLevel !== undefined ? Number(gAttrs.corruptLevel) : 0;

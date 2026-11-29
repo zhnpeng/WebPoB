@@ -854,14 +854,17 @@ const PARSER_RULES: ParserRule[] = [
   },
   {
     pattern: /^You have (Lesser )?(Massive|Brutal|Acceleration|Diamond|Replenishing|Resistance|Impenetrable|Gloom) Shrine Buff$/i,
-    build: (m, src) => [
-      mkMod(
-        `ShrineBuff:${m[2]!.charAt(0).toUpperCase()}${m[2]!.slice(1).toLowerCase()}`,
-        'BASE',
-        m[1] ? 1 : 2,
-        src,
-      ),
-    ],
+    build: (m, src) => {
+      const capName = `${m[2]!.charAt(0).toUpperCase()}${m[2]!.slice(1).toLowerCase()}`;
+      return [
+        mkMod(
+          m[1] ? `ShrineBuff:Lesser${capName}` : `ShrineBuff:${capName}`,
+          'BASE',
+          1,
+          src,
+        ),
+      ];
+    },
   },
   // Flat Resources
   {

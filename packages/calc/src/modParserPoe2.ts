@@ -3011,7 +3011,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('MagesLegacyEffectPerDuplicate', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Legacy of (Quicksilver|Silver|Bismuth|Gold|Diamond|Sulphur|Jade|Granite|Amethyst)$/i,
+    pattern: /^Legacy of (Amethyst|Basalt|Bismuth|Diamond|Gold|Granite|Jade|Quicksilver|Ruby|Sapphire|Silver|Stibnite|Sulphur|Topaz)$/i,
     build: (m, src) => [mkMod(`MagesLegacy:${m[1]!.charAt(0).toUpperCase()}${m[1]!.slice(1).toLowerCase()}`, 'FLAG', true, src)],
   },
   {

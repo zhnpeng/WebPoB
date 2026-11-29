@@ -3380,6 +3380,52 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       },
     ],
   },
+  // v0.3.3 Defence Masteries, Wickerman 4-Slot Defences & Warning Call
+  {
+    pattern: /^(\d+)% increased Armour and Energy Shield from Equipped Body Armour if Equipped Helmet,\s*Gloves,?\s*and Boots all have Armour and Energy Shield$/i,
+    build: (m, src) => {
+      const val = Number(m[1]);
+      const tags = [{ type: 'Condition' as const, var: 'HelmetGlovesBootsHaveArmourAndES' }];
+      return [
+        { ...mkMod('ArmourFromBodyArmour', 'INC', val, src), tags },
+        { ...mkMod('EnergyShieldFromBodyArmour', 'INC', val, src), tags },
+      ];
+    },
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) (Armour|Evasion Rating|Evasion|Energy Shield) from Equipped Helmet,\s*Body Armour,\s*Gloves,?\s*and Boots$/i,
+    build: (m, src) => {
+      const val = (m[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(m[1]);
+      const rawKind = m[3]!.toLowerCase();
+      const stat =
+        rawKind === 'armour'
+          ? 'Armour'
+          : rawKind === 'energy shield'
+            ? 'EnergyShield'
+            : 'Evasion';
+      return (['Helmet', 'BodyArmour', 'Gloves', 'Boots'] as const).map((slot) =>
+        mkMod(`${stat}From${slot}`, 'INC', val, src),
+      );
+    },
+  },
+  {
+    pattern: /^Gain (\d+)% increased Armour per (\d+) Power for \d+ seconds when you Warcry,\s*up to a maximum of (\d+)%$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('Armour', 'INC', Number(m[1]), src),
+        tags: [
+          {
+            type: 'PerStat' as const,
+            stat: 'WarcryPower',
+            div: Number(m[2]),
+            limit: Number(m[3]),
+            limitTotal: true,
+          } as unknown as NonNullable<Mod['tags']>[number],
+          { type: 'Condition' as const, var: 'UsedWarcryInPast8Seconds' },
+        ],
+      },
+    ],
+  },
 ];
 
 /**

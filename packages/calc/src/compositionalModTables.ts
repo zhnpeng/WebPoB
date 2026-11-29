@@ -313,14 +313,14 @@ export const STAGE1_PREFIX_RULES: readonly Stage1Rule[] = [
     },
   },
 
-  // Rage-scaling prefix
+  // Rage-scaling prefix (PoB `ModParser.lua`: "Every Rage also grants ..." scales with `Multiplier:RageEffect`)
   {
     regex: /^(?:Every|Each) (\d+) Rage also grants /i,
     apply: (m) => ({ tags: [{ type: 'PerStat', stat: 'Rage', div: Number(m[1]) }] }),
   },
   {
     regex: /^(?:Every|Each) Rage also grants /i,
-    apply: () => ({ tags: [{ type: 'Multiplier', var: 'Rage' }] }),
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'RageEffect' }] }),
   },
 
   // Enemy debuff & damage-taken actor scopes (specific before generic)
@@ -570,6 +570,10 @@ export const STAGE1_PREFIX_RULES: readonly Stage1Rule[] = [
   },
 
   // Generic player verb prefixes
+  {
+    regex: /^(?:Every|Each) Rage also grants /i,
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'RageEffect' }] }),
+  },
   {
     regex: /^Has (?=[+-]\d)/i,
     apply: () => ({}),
@@ -862,6 +866,10 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Multiplier', var: 'AllocatedMastery' }] }),
   },
   {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Connected\s+Notable(?:\s+Passive Skill)?\s+Allocated$/i,
+    apply: () => ({ tags: [{ type: 'Multiplier', var: 'AllocatedConnectedNotable' }] }),
+  },
+  {
     regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Allocated\s+Notable(?:\s+Passive Skill)?$/i,
     apply: () => ({ tags: [{ type: 'Multiplier', var: 'AllocatedNotable' }] }),
   },
@@ -922,14 +930,38 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Multiplier', var: 'CurseOnEnemy' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Minion(?:\s+from\s+your\s+Non-Vaal\s+Skills)?(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Minion\s+from\s+your\s+Non-Vaal\s+Skills(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'Multiplier',
+          var: 'NonVaalSummonedMinion',
+          ...(m[1] ? { limit: Number(m[1]), limitTotal: true } : {}),
+        } as unknown as ModTag,
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+Minion(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
     apply: (m) => ({
       tags: [
         {
           type: 'Multiplier',
           var: 'SummonedMinion',
-          ...(m[1] ? { limit: Number(m[1]) } : {}),
-        },
+          ...(m[1] ? { limit: Number(m[1]), limitTotal: true } : {}),
+        } as unknown as ModTag,
+      ],
+    }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)per\s+second\s+you(?:'ve|\s+have)\s+been\s+stationary(?:,\s*up to (?:a maximum of )?\+?(\d+)%?)?$/i,
+    apply: (m) => ({
+      tags: [
+        {
+          type: 'Multiplier',
+          var: 'StationarySeconds',
+          ...(m[1] ? { limit: Number(m[1]), limitTotal: true } : {}),
+        } as unknown as ModTag,
       ],
     }),
   },
@@ -1304,6 +1336,10 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
   {
     regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+been\s+Hit\s+Recently$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'BeenHitRecently' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Hit(?:\s+an\s+Enemy)?\s+with\s+a\s+Melee\s+Attack\s+Recently$/i,
+    apply: () => ({ tags: [{ type: 'Condition', var: 'HitWithMeleeAttackRecently' }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)if\s+you(?:'ve|\s+have)\s+Hit(?:\s+an\s+Enemy)?\s+Recently$/i,
@@ -2467,6 +2503,10 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'maximum number of raised spectres': { names: ['ActiveSpectreLimit'] },
   'maximum number of summoned raging spirits': { names: ['ActiveRagingSpiritLimit'] },
   'maximum number of raging spirits': { names: ['ActiveRagingSpiritLimit'] },
+  'maximum number of summoned phantasms': { names: ['ActivePhantasmLimit'] },
+  'maximum number of phantasms': { names: ['ActivePhantasmLimit'] },
+  'maximum number of summoned holy relics': { names: ['ActiveHolyRelicLimit'] },
+  'maximum number of holy relics': { names: ['ActiveHolyRelicLimit'] },
 
   // --- Stun / Buildup / Threshold / Misc ---
   'stun recovery': { names: ['StunRecovery'] },

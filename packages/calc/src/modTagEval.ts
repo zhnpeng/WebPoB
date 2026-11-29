@@ -416,6 +416,9 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
     return Boolean(ctx.conditions.HeavyStunned);
   }
   if (varExpr === 'BeenHitRecently') {
+    if (ctx.conditions.BeenHitRecently !== undefined) {
+      return Boolean(ctx.conditions.BeenHitRecently);
+    }
     return Boolean(ctx.conditions.HitRecently || (ctx.multipliers.BeenHitRecently ?? 0) > 0);
   }
   if (varExpr === 'ShockedEnemyRecently') {

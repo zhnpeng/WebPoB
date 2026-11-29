@@ -362,7 +362,11 @@ function extractNumericSignature(line: string): number[] {
 
 function scaleRuneLineByEffect(line: string, mult: number): string {
   if (mult === 1 || !Number.isFinite(mult)) return line;
-  return line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_full, sign: string, numStr: string) => {
+  return line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (full, sign: string, numStr: string, offset: number) => {
+    const before = line.slice(0, offset);
+    if (/\b(?:per|every|each|in\s+the\s+past|within)\s+$/i.test(before)) {
+      return full;
+    }
     const val = Number(numStr);
     const dotIdx = numStr.indexOf('.');
     if (dotIdx === -1) {
@@ -392,13 +396,19 @@ function applyPoe2SocketedAugmentBonuses(
   if (game !== 'poe2') return { implicits: [...implicits], explicits: [...explicits] };
 
   const runeNames = extractItemRuneNames(item);
-  if (runeNames.length === 0) return { implicits: [...implicits], explicits: [...explicits] };
+  const hasRuneTaggedImplicits =
+    implicits.some((l) => /\{rune\}/i.test(l)) ||
+    Boolean(item.rawText && /\{rune\}/i.test(item.rawText));
+  if (runeNames.length === 0 && !hasRuneTaggedImplicits) {
+    return { implicits: [...implicits], explicits: [...explicits] };
+  }
 
   const allClean = [...implicits, ...explicits].map((l) =>
     normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()),
   );
 
   const extraSoulCoreTypes = new Set<string>();
+  let actsAsOtherSlot = false;
   let augmentEffectPct = 0;
   let runeEffectPct = 0;
   let soulCoreEffectPct = 0;
@@ -411,7 +421,10 @@ function applyPoe2SocketedAugmentBonuses(
       extraSoulCoreTypes.add(mSc[1]!.trim().toLowerCase());
       continue;
     }
-    let mEff = clean.match(/^(\d+)% increased effect of Socketed Augment Items$/i);
+    if (/Socketed Items.*as though it was|Socketed Items act as/i.test(clean)) {
+      actsAsOtherSlot = true;
+    }
+    let mEff = clean.match(/^(\d+)% increased effect of Socketed (?:Augment )?Items$/i);
     if (mEff) {
       augmentEffectPct += Number(mEff[1]);
       continue;
@@ -435,6 +448,35 @@ function applyPoe2SocketedAugmentBonuses(
     soulCoreEffectPct === 0
   ) {
     return { implicits: [...implicits], explicits: [...explicits] };
+  }
+
+  // When PoB2 XML carries `{rune}` implicits without `Rune:` headers (e.g. Darkness Enthroned),
+  // `{rune}` lines in PoB XML are always unscaled raw augment lines (`Item.lua:2218-2228`).
+  // Note: `itemParser.ts` strips `{enchant}{rune}` tags from `item.implicits`, so also check `item.rawText`!
+  if (runeNames.length === 0) {
+    if (augmentEffectPct <= 0) {
+      return { implicits: [...implicits], explicits: [...explicits] };
+    }
+    const rawRuneNormalized = new Set<string>();
+    if (item.rawText) {
+      for (const rl of item.rawText.split(/\r?\n/)) {
+        if (!/\{rune\}/i.test(rl)) continue;
+        const norm = normalizeStatLineToEn(rl.replace(/\{[^}]*\}/g, '').trim()).toLowerCase();
+        if (norm) rawRuneNormalized.add(norm);
+      }
+    }
+    const mult = 1 + augmentEffectPct / 100;
+    const scaledImps = implicits.map((rawLine) => {
+      const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+      const isRuneLine =
+        /\{rune\}/i.test(rawLine) || (clean.length > 0 && rawRuneNormalized.has(clean.toLowerCase()));
+      if (!isRuneLine) return rawLine;
+      const isBonded = /^Bonded\s*:/i.test(clean);
+      const body = isBonded ? clean.replace(/^Bonded\s*:\s*/i, '').trim() : clean;
+      const scaled = scaleRuneLineByEffect(body, mult);
+      return isBonded ? `Bonded: ${scaled}` : scaled;
+    });
+    return { implicits: scaledImps, explicits: [...explicits] };
   }
 
   const ds = getPoe2RunesData();
@@ -486,11 +528,21 @@ function applyPoe2SocketedAugmentBonuses(
       const entry = byLower.get(rn.toLowerCase());
       if (!entry) continue;
       const slotEntries: Array<{ type?: string; lines?: string[]; bonded?: string[] }> = [];
-      if (entry[broad]) slotEntries.push(entry[broad]!);
-      if (specific !== broad && entry[specific]) slotEntries.push(entry[specific]!);
-      for (const scType of extraSoulCoreTypes) {
-        if (scType !== broad && scType !== specific && entry[scType]?.type === 'SoulCore') {
-          slotEntries.push(entry[scType]!);
+      if (actsAsOtherSlot || broad === 'belt') {
+        const seenSubs = new Set<object>();
+        for (const sub of Object.values(entry)) {
+          if (sub && typeof sub === 'object' && !seenSubs.has(sub)) {
+            seenSubs.add(sub);
+            slotEntries.push(sub);
+          }
+        }
+      } else {
+        if (entry[broad]) slotEntries.push(entry[broad]!);
+        if (specific !== broad && entry[specific]) slotEntries.push(entry[specific]!);
+        for (const scType of extraSoulCoreTypes) {
+          if (scType !== broad && scType !== specific && entry[scType]?.type === 'SoulCore') {
+            slotEntries.push(entry[scType]!);
+          }
         }
       }
       for (const sub of slotEntries) {
@@ -714,13 +766,14 @@ export function resolveItemEffectiveStats(
   game: GameId,
   opts?: { allowBonded?: boolean },
 ): ResolvedItemStats {
-  // Hand-crafted starter presets without `localStatsPrecomputed` flag retain backward compatibility
+  // Hand-crafted starter presets & non-armour/non-weapon items (e.g. Darkness Enthroned belt) without `localStatsPrecomputed`
   if (item.localStatsPrecomputed === undefined) {
+    const augNoPre = applyPoe2SocketedAugmentBonuses(item, game, item.implicits, item.explicits);
     return {
       armourStats: item.armourStats,
       weaponStats: item.weaponStats,
-      globalImplicits: unlockSocketedIdolBondedLines(item, game, item.implicits, opts?.allowBonded),
-      globalExplicits: unlockSocketedIdolBondedLines(item, game, item.explicits, opts?.allowBonded),
+      globalImplicits: unlockSocketedIdolBondedLines(item, game, augNoPre.implicits, opts?.allowBonded),
+      globalExplicits: unlockSocketedIdolBondedLines(item, game, augNoPre.explicits, opts?.allowBonded),
     };
   }
 
@@ -735,24 +788,41 @@ export function resolveItemEffectiveStats(
   const hasImplicitFlatSpirit = effectiveImplicits.some((l) =>
     /^\+\d+\s+to\s+Spirit$/i.test(normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim())),
   );
+  // Upstream PoB2 Item.lua:2493-2496: Sceptre inherent 100 base Spirit + local flat Spirit
+  // is scaled by local `% increased/reduced Spirit` (and NOT scaled by weapon quality).
+  // Preserve `!hasImplicitFlatSpirit` when `!item.rawText` so synthetic/WeGame items with pre-baked `+100` do not double-count.
   const injectSceptreBaseSpirit =
-    isPoe2Sceptre && !hasPrecomputedSpiritHeader && !hasImplicitFlatSpirit;
+    isPoe2Sceptre && !hasPrecomputedSpiritHeader && (Boolean(item.rawText) || !hasImplicitFlatSpirit);
+  const isLocalSceptreSpiritLine = (l: string): boolean => {
+    const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
+    if (/^\d+%\s+(?:increased|reduced)\s+Spirit$/i.test(clean)) return true;
+    if (injectSceptreBaseSpirit && /^\+\d+\s+to\s+Spirit$/i.test(clean)) return true;
+    return false;
+  };
   const stripLocalSpirit = (lines: readonly string[]): string[] =>
     hasPrecomputedSpiritHeader || injectSceptreBaseSpirit
-      ? lines.filter((l) => !/^\d+%\s+increased\s+Spirit$/i.test(normalizeStatLineToEn(l)))
+      ? lines.filter((l) => !isLocalSceptreSpiritLine(l))
       : [...lines];
 
   const extraSceptreImplicits: string[] = [];
   if (injectSceptreBaseSpirit) {
+    let localFlatSpirit = 0;
     let localSpiritInc = 0;
     for (const l of [...effectiveImplicits, ...effectiveExplicits]) {
-      const mSp = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()).match(
-        /^(\d+)%\s+increased\s+Spirit$/i,
-      );
-      if (mSp) localSpiritInc += Number(mSp[1]);
+      const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
+      const mFlat = clean.match(/^\+(\d+)\s+to\s+Spirit$/i);
+      if (mFlat) {
+        localFlatSpirit += Number(mFlat[1]);
+        continue;
+      }
+      const mSp = clean.match(/^(\d+)%\s+(increased|reduced)\s+Spirit$/i);
+      if (mSp) {
+        localSpiritInc += (mSp[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(mSp[1]);
+      }
     }
-    const qMult = 1 + Math.max(0, item.quality) / 100;
-    const totalSceptreSpirit = Math.round(100 * (1 + localSpiritInc / 100) * qMult);
+    const totalSceptreSpirit = Math.round(
+      (100 + localFlatSpirit) * Math.max(0, 1 + localSpiritInc / 100),
+    );
     extraSceptreImplicits.push(`+${totalSceptreSpirit} to Spirit`);
   }
 

@@ -403,6 +403,7 @@ export function evaluateActiveFlasks(
 
   const modLines: string[] = [];
   const sources: string[] = [];
+  const nonUniqueFlaskExplicitCands: Array<{ tpl: string; mag: number; line: string; src: string }> = [];
   const activeSlots: EquipmentSlotId[] = [];
   const perFlask: EvaluatedFlaskEntry[] = [];
   let grantsOnslaught = false;
@@ -664,8 +665,15 @@ export function evaluateActiveFlasks(
 
       const scaled = scaleModLineByMultiplier(normalized, effectMult);
       explicitLines.push(scaled);
-      modLines.push(scaled);
-      sources.push(src);
+      if (!isTincture && item.rarity !== 'UNIQUE') {
+        const dedupTpl = scaled.replace(/[+-]?\d+(?:\.\d+)?/g, '#').trim().toLowerCase();
+        const firstNumMatch = scaled.match(/[+-]?(\d+(?:\.\d+)?)/);
+        const mag = firstNumMatch ? Number(firstNumMatch[1]) : 1;
+        nonUniqueFlaskExplicitCands.push({ tpl: dedupTpl, mag, line: scaled, src });
+      } else {
+        modLines.push(scaled);
+        sources.push(src);
+      }
     }
 
     if (isProgenesis && !foundProgenesisLine && baseName !== 'Progenesis') {
@@ -684,6 +692,22 @@ export function evaluateActiveFlasks(
       explicitLines,
       implicitLines,
     });
+  }
+
+  // Upstream PoB1 CalcPerform.lua:46-68, 1796-1805: identical explicit modifier templates
+  // across non-unique flasks do not stack; keep only the maximum scaled magnitude per stat template.
+  if (nonUniqueFlaskExplicitCands.length > 0) {
+    const bestByTpl = new Map<string, { mag: number; line: string; src: string }>();
+    for (const cand of nonUniqueFlaskExplicitCands) {
+      const prev = bestByTpl.get(cand.tpl);
+      if (!prev || cand.mag > prev.mag) {
+        bestByTpl.set(cand.tpl, { mag: cand.mag, line: cand.line, src: cand.src });
+      }
+    }
+    for (const best of bestByTpl.values()) {
+      modLines.push(best.line);
+      sources.push(best.src);
+    }
   }
 
   return {

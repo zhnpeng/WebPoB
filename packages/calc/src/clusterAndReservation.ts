@@ -2244,18 +2244,28 @@ function getActiveEquippedItemsSimple(build: Build): Array<{ slot: EquipmentSlot
   return result;
 }
 
-function detectHandOfPhrecia(equipped: ReadonlyArray<{ slot: string; item: Item }>): boolean {
+function detectAuraApplicationRestrictions(equipped: ReadonlyArray<{ slot: string; item: Item }>): {
+  onlyAllies: boolean;
+  onlyYouAndLinked: boolean;
+} {
+  let onlyAllies = false;
+  let onlyYouAndLinked = false;
   for (const { item } of equipped) {
-    if (normalizeName(item.name) === 'the hand of phrecia') {
-      return true;
-    }
+    let matchedExplicitRestriction = false;
     for (const line of collectCleanItemLines(item)) {
       if (/Non-Curse Auras from your Skills only apply to Allies/i.test(line)) {
-        return true;
+        onlyAllies = true;
+        matchedExplicitRestriction = true;
+      } else if (/Non-Curse Auras from your Skills only apply to you and Linked Targets/i.test(line)) {
+        onlyYouAndLinked = true;
+        matchedExplicitRestriction = true;
       }
     }
+    if (!matchedExplicitRestriction && normalizeName(item.name) === 'the hand of phrecia') {
+      onlyYouAndLinked = true;
+    }
   }
-  return false;
+  return { onlyAllies, onlyYouAndLinked };
 }
 
 function inspectSlotItemAuraModifiers(slotItem: Item | undefined): {
@@ -2524,7 +2534,7 @@ export function evaluateAurasAndWatchersEye(
   const lookupGem = ctx.getGemByIdFn ?? getGemById;
 
   const equipped = getActiveEquippedItemsSimple(build);
-  const hasHandOfPhrecia = detectHandOfPhrecia(equipped);
+  const auraRestrict = detectAuraApplicationRestrictions(equipped);
   const globalBloodMagic = playerDb.flag('BloodMagic');
   const supremeEgo = playerDb.flag('SupremeEgo') || playerDb.flag('SelfAurasOnlyAffectYou');
 
@@ -4178,7 +4188,7 @@ export function evaluateAurasAndWatchersEye(
 
     const blockedFromPlayerBy: EvaluatedAuraEntry['blockedFromPlayerBy'] = [];
     const affectedByGenerosity = isAura && !isEnemyOnlyAura && cand.groupHasGenerosity;
-    const affectedByPhrecia = isAura && !isEnemyOnlyAura && hasHandOfPhrecia;
+    const affectedByPhrecia = isAura && !isEnemyOnlyAura && auraRestrict.onlyAllies;
     if (affectedByGenerosity) blockedFromPlayerBy.push('Generosity');
     if (affectedByPhrecia) blockedFromPlayerBy.push('The Hand of Phrecia');
     if (isEnemyOnlyAura) blockedFromPlayerBy.push('EnemyOnlyAura');
@@ -4186,7 +4196,8 @@ export function evaluateAurasAndWatchersEye(
     const appliesToPlayer = isOfferingBuff ? playerDb.flag('OfferingsAffectPlayer') : isAura
       ? !affectedByGenerosity && !affectedByPhrecia && !isEnemyOnlyAura
       : true;
-    const appliesToMinions = isOfferingBuff || (isAura && !isEnemyOnlyAura && !supremeEgo);
+    const appliesToMinions =
+      isOfferingBuff || (isAura && !isEnemyOnlyAura && !supremeEgo && !auraRestrict.onlyYouAndLinked);
     const offeringEffectMult = Math.max(0, 1 + (qualOfferingBuffEffInc + playerDb.sum('INC', 'OfferingEffect')) / 100);
 
     const isBannerAura =
@@ -4398,7 +4409,7 @@ export function evaluateAurasAndWatchersEye(
       // on Heralds / Tempest Shield are local to that skill's own secondary hit/orb.
       const allyCmods = compiledMods.filter((m) => m.target === 'player');
 
-      if (enemyCmods.length > 0) {
+      if (enemyCmods.length > 0 && !(isEnemyOnlyAura && auraRestrict.onlyYouAndLinked)) {
         const poe2BossHexMult =
           build.game === 'poe2' && isCurseOrMark && !isMark && build.config.enemyIsBoss !== 'None'
             ? 0.5
@@ -4776,6 +4787,7 @@ export function evaluateAurasAndWatchersEye(
       .map((s) => s.trim())
       .filter(Boolean);
     let activeRaiseSpectreCount = 0;
+    const activeRaiseSpectreGems: Array<{ enableGlobal1?: boolean; enableGlobal2?: boolean }> = [];
     if (spectreIds.length > 0) {
       for (const grp of build.skills) {
         if (!grp.enabled) continue;
@@ -4789,11 +4801,15 @@ export function evaluateAurasAndWatchersEye(
           if (!gm.enabled) continue;
           const gd = lookupGem('poe1', gm.gemId);
           if (gd && /^raise spectre/i.test(gd.name.en)) {
-            activeRaiseSpectreCount += 1;
+            activeRaiseSpectreGems.push({
+              enableGlobal1: gm.enableGlobal1,
+              enableGlobal2: gm.enableGlobal2,
+            });
           }
         }
       }
     }
+    activeRaiseSpectreCount = activeRaiseSpectreGems.length;
     if (activeRaiseSpectreCount > 0) {
       const applySpectreAura = (canonicalAura: string, source: string, mods: Mod[]) => {
         if (activeAurasAffectingPlayer.has(canonicalAura)) return;
@@ -4804,9 +4820,12 @@ export function evaluateAurasAndWatchersEye(
         playerDb.addMods(mods.map((m) => ({ ...m, source })));
       };
       const seenSpectreKeys = new Set<string>();
+      const allDisableGlobal2 = activeRaiseSpectreGems.every((g) => g.enableGlobal2 === false);
       // In PoB 1, each enabled Raise Spectre gem represents one active spectre type; `<Build><Spectre>`
       // is the build's full spectre bank, so cap active bank entries to `activeRaiseSpectreCount`.
-      for (const sid of spectreIds.slice(0, activeRaiseSpectreCount)) {
+      for (let specIdx = 0; specIdx < Math.min(spectreIds.length, activeRaiseSpectreCount); specIdx++) {
+        const sid = spectreIds[specIdx]!;
+        const specGem = activeRaiseSpectreGems[specIdx];
         const key = sid.split('/').pop()?.toLowerCase() ?? '';
         if (!key || seenSpectreKeys.has(key)) continue;
         seenSpectreKeys.add(key);
@@ -4849,19 +4868,23 @@ export function evaluateAurasAndWatchersEye(
             ]);
           }
         } else if (key === 'turtlehigh') {
-          // Perfect Guardian Turtle: Determination (44% MORE Armour, +1440 BASE Armour) + 5% PDR
-          applySpectreAura('Determination', 'Spectre: Determination (Perfect Guardian Turtle)', [
-            { name: 'Armour', type: 'MORE', value: 44, flags: 0, keywordFlags: 0, source: '' },
-            { name: 'Armour', type: 'BASE', value: 1440, flags: 0, keywordFlags: 0, source: '' },
-          ]);
-          playerDb.addMod({
-            name: 'PhysicalDamageReduction',
-            type: 'BASE',
-            value: 5,
-            flags: 0,
-            keywordFlags: 0,
-            source: 'Spectre: Perfect Guardian Turtle',
-          });
+          // Perfect Guardian Turtle: Determination (44% MORE Armour, +1440 BASE Armour) + 5% PDR (`enableGlobal1`)
+          if (!specGem || specGem.enableGlobal1 !== false) {
+            applySpectreAura('Determination', 'Spectre: Determination (Perfect Guardian Turtle)', [
+              { name: 'Armour', type: 'MORE', value: 44, flags: 0, keywordFlags: 0, source: '' },
+              { name: 'Armour', type: 'BASE', value: 1440, flags: 0, keywordFlags: 0, source: '' },
+            ]);
+          }
+          if (!specGem || specGem.enableGlobal1 !== false) {
+            playerDb.addMod({
+              name: 'PhysicalDamageReduction',
+              type: 'BASE',
+              value: 5,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Spectre: Perfect Guardian Turtle',
+            });
+          }
         } else if (key === 'tigerhigh') {
           // Perfect Forest Tiger: Haste (19% INC Attack/Cast Speed, 13% INC Movement Speed)
           applySpectreAura('Haste', 'Spectre: Haste (Perfect Forest Tiger)', [
@@ -5436,7 +5459,7 @@ export function evaluateAurasAndWatchersEye(
     playerDb,
     minionDb,
     enemyDb,
-    hasHandOfPhrecia,
+    hasHandOfPhrecia: auraRestrict.onlyAllies || auraRestrict.onlyYouAndLinked,
     activeAurasAffectingPlayer,
     activeAurasAffectingMinions,
     activeAurasAll,

@@ -2787,8 +2787,12 @@ export function evaluatePoe2UnbakedSocketedRunes(
       const lowerName = rawRuneName.trim().toLowerCase();
       const dsEntry = !options?.runesLookup ? dsMap?.get(lowerName) : undefined;
       if (dsEntry) {
+        const skipCompositeSlotKey = Boolean(
+          item.rawText && /^\s*Unique ID\s*:/im.test(item.rawText) && !/\{rune\}/i.test(item.rawText),
+        );
         let sub: DatasetRuneSubEntry | undefined;
         for (const k of candidateKeys) {
+          if (skipCompositeSlotKey && k === 'martial weapon wand or staff') continue;
           if (dsEntry.slots[k]) {
             sub = dsEntry.slots[k];
             break;

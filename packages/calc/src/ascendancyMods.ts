@@ -365,7 +365,9 @@ function applyPoe2PreStatAscendancies(
 
   if (nodes.has('...and protect me from harm')) {
     const src = 'Ascendancy: ...and Protect me from Harm';
-    addMod(db, 'Evasion', 'MORE', -35, src);
+    if (!hasRawSourceMod(db, 'Evasion', 'protect me from harm')) {
+      addMod(db, 'Evasion', 'MORE', -35, src);
+    }
     addMod(db, 'EvasionAppliesToArmourPdr', 'FLAG', true, src);
   }
 
@@ -614,16 +616,6 @@ function applyPoe2PreStatAscendancies(
   }
 
   // --- PoE 2 Smith of Kitava ---
-  if (nodes.has("smith's masterwork") && (connectedNotableCount ?? 0) > 0) {
-    addMod(
-      db,
-      'Armour',
-      'BASE',
-      (connectedNotableCount ?? 0) * 200,
-      "Ascendancy: Smith's Masterwork",
-    );
-  }
-
   if (bodyArmourRarity === 'NORMAL') {
     for (const node of allocatedNodes) {
       if (!node?.stats || node.stats.length === 0) continue;
@@ -1323,7 +1315,7 @@ function applyPoe1PreStatAscendancies(
       target: 'enemy',
     });
   }
-  if (nodes.has('bring the battle') && !hasRawSourceMod(db, 'DamageTaken', 'bring the battle')) {
+  if (nodes.get('bring the battle')?.ascendancyId && !hasRawSourceMod(db, 'DamageTaken', 'bring the battle')) {
     db.addMod({
       name: 'DamageTaken',
       type: 'INC',
@@ -1335,10 +1327,10 @@ function applyPoe1PreStatAscendancies(
       tags: [{ type: 'Condition', var: 'EnemyTaunted' }],
     });
   }
-  if (nodes.has('field medicine') && !hasRawSourceMod(db, 'FlaskEffect', 'field medicine')) {
+  if (nodes.get('field medicine')?.ascendancyId && !hasRawSourceMod(db, 'FlaskEffect', 'field medicine')) {
     addMod(db, 'FlaskEffect', 'INC', 40, 'Ascendancy: Field Medicine');
   }
-  if (nodes.has('absolution') && !hasRawSourceMod(db, 'AuraEffect', 'absolution')) {
+  if (nodes.get('absolution')?.ascendancyId && !hasRawSourceMod(db, 'AuraEffect', 'absolution')) {
     db.addMod({
       name: 'AuraEffect',
       type: 'INC',

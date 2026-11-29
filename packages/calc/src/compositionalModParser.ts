@@ -1205,7 +1205,8 @@ function matchFormAndLookup(state: PeelState, source: string): Mod[] {
   // 4. DOUBLED form ("Accuracy Rating is Doubled", "Mana Costs are Doubled")
   m = s.match(/^(.+?) (?:is|are) Doubled$/i);
   if (m) {
-    const target = lookupModName(m[1]!.replace(/costs$/i, 'cost'));
+    const cleanedStem = m[1]!.trim().replace(/costs$/i, 'cost');
+    const target = lookupModName(cleanedStem);
     if (target) return emitFromTarget(target, 'MORE', 100, source, state);
   }
 
