@@ -7,6 +7,7 @@ import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { buildSummaryToMarkdown, downloadBuildSummaryPng } from '../utils/exportBuildCard';
 import { BuildLibraryModal } from './BuildLibraryModal';
+import { GitHubStarButton } from './GitHubStarButton';
 
 const LOCALE_OPTIONS: ReadonlyArray<{ id: Locale; shortLabel: string; label: string; sub: string }> = [
   { id: 'zh-CN', shortLabel: '简中', label: '简体中文', sub: '国服' },
@@ -380,6 +381,12 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps = {}) {
               </button>
             </div>
 
+            <GitHubStarButton
+              locale={locale}
+              variant="mobile"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+
             {/* Version footer — mobile bug-report info */}
             <div
               className="pt-2 mt-1 border-t border-[#22283a] flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] font-mono text-zinc-500"
@@ -693,6 +700,8 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps = {}) {
             </>
           )}
         </div>
+
+        <GitHubStarButton locale={locale} />
       </div>
       </div>
       <BuildLibraryModal open={libraryOpen} onClose={() => setLibraryOpen(false)} />

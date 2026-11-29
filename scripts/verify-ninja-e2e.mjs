@@ -592,6 +592,11 @@ async function verifyBuildInViewport(port, entry, viewport) {
             const selectedOptionTexts = visibleSelects.map((sel) => sel.options[sel.selectedIndex]?.text?.trim() || '');
             const mobileHeaderBtn = header ? header.querySelector('.md\\\\:hidden button') : null;
             const mobileHeaderText = mobileHeaderBtn ? (mobileHeaderBtn.textContent || '').trim() : '';
+            const desktopStarBtn = header ? header.querySelector('[data-testid="github-star-button"]') : null;
+            const desktopStarHref =
+              desktopStarBtn && desktopStarBtn.offsetParent !== null
+                ? desktopStarBtn.getAttribute('href') || ''
+                : '';
             const state = typeof window.__WEBPOB_STATE__ === 'function' ? window.__WEBPOB_STATE__() : null;
             const treeMetrics = window.__WEBPOB_TREE_METRICS__ || null;
             return {
@@ -599,6 +604,7 @@ async function verifyBuildInViewport(port, entry, viewport) {
               bodyText,
               selectedOptionTexts,
               mobileHeaderText,
+              desktopStarHref,
               state,
               treeMetrics,
               scrollWidth: document.documentElement?.scrollWidth ?? 0,
@@ -639,6 +645,10 @@ async function verifyBuildInViewport(port, entry, viewport) {
         if (!loadedSnapshot.mobileHeaderText.includes(expectedBadge)) {
           issues.push(`Mobile header badge expected "${expectedBadge}", got "${loadedSnapshot.mobileHeaderText}"`);
         }
+      } else if (loadedSnapshot.desktopStarHref !== 'https://github.com/zhnpeng/WebPoB') {
+        issues.push(
+          `Desktop TopBar GitHub Star button expected href "https://github.com/zhnpeng/WebPoB", got "${loadedSnapshot.desktopStarHref}"`,
+        );
       }
       // Exact class & ascendancy IDs
       if (entry.className && appState.build.classId.toLowerCase() !== entry.className.toLowerCase()) {
