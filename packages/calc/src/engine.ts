@@ -1869,6 +1869,13 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       /^(Physical|Lightning|Cold|Fire|Chaos)(Min|Max)$/.test(mod.name));
     const parsedImpMods = parseModLines(effectiveImplicits, `${src} [Implicit]`, thisItemModOpts).filter(keepGlobalWeaponMod);
     const parsedExpMods = parseModLines(effectiveExplicits, src, thisItemModOpts).filter(keepGlobalWeaponMod);
+    if (build.game === 'poe1' && resolved.weaponStats) {
+      for (const mod of [...parsedImpMods, ...parsedExpMods]) {
+        mod.tags = mod.tags?.map((tag) => tag.type === 'Multiplier' &&
+          /^(?:Red|Green|Blue|White)Socket$/.test(tag.var)
+          ? { ...tag, var: `${tag.var}In${slot}` } : tag);
+      }
+    }
     const isPoe2QuiverOffensiveStat = (name: string): boolean =>
       /^(?:CritChance|CritDamageBonusInc|CritDamageBonusFlat|CritMultiplier|Speed|Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|BowDamage|AttackDamage|ProjectileDamage|ProjectileSpeed|Accuracy|PierceChance|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max))$/.test(
         name,
@@ -3039,6 +3046,28 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         db.setCondition('Shapeshifted', true);
         const dfStacks = Number(cfg.rawInputs?.demonFormStacks ?? 10);
         db.setMultiplier('DemonFlameStacks', Number.isFinite(dfStacks) && dfStacks > 0 ? dfStacks : 10);
+      } else if (build.game === 'poe1' && gn === 'ambush' && gm.enableGlobal1 !== false) {
+        const buffItem = grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
+        const buffLevel = resolveEffectiveBuffGemLevel(gd, gm, grp, db,
+          (id) => getGemById('poe1', id), buffItem);
+        const buffMods = resolveGemLevelEntry(gd, buffLevel)?.compiledMods ?? gd.compiledMods ?? [];
+        let quality = gm.quality + db.sum('BASE', 'GemQuality');
+        for (const support of grp.gems) {
+          if (!support.enabled) continue;
+          const supportDef = getGemById('poe1', support.gemId);
+          if (supportDef?.name.en !== 'Enhance') continue;
+          for (const mod of resolveGemLevelEntry(supportDef, support.level)?.compiledMods ?? []) {
+            if (mod.name === 'SupportedGemQuality' && typeof mod.value === 'number') quality += mod.value;
+          }
+        }
+        const effect = Math.max(0, 1 + db.sum('INC', ['BuffEffect', 'BuffEffectOnSelf']) / 100) *
+          db.more(['BuffEffect', 'BuffEffectOnSelf']);
+        for (const mod of buffMods) {
+          if ((mod.name !== 'CritChance' && mod.name !== 'CritMultiplier') || typeof mod.value !== 'number') continue;
+          db.addMod({ name: mod.name, type: 'BASE',
+            value: (mod.value + (mod.name === 'CritChance' ? quality * 0.5 : 0)) * effect,
+            flags: ModFlag.Attack | ModFlag.Melee, keywordFlags: 0, source: 'Skill: Ambush' });
+        }
       } else if (
         build.game === 'poe1' &&
         gn === 'frost shield' &&
@@ -7485,6 +7514,8 @@ function computeGroupOffence(
             ? 'poe1_supportbluntweaponshockwave'
             : def.id === 'poe1_supportvoidshockwave'
               ? 'poe1_triggeredsupportvoidshockwave'
+              : def.id === 'poe1_supportwindburst'
+                ? 'poe1_triggeredsupportwindburst'
               : undefined;
         const grantedDef = grantedActiveId ? getGemById('poe1', grantedActiveId) : undefined;
         if (grantedDef) {
@@ -7494,6 +7525,20 @@ function computeGroupOffence(
     }
   }
   // Merge The Squire off-hand supports into Weapon 1 skill groups
+  if (build.game === 'poe1' && mainGroup.slot && activeCandidates.some((candidate) =>
+    candidate.inst.fromItem && (candidate.def.modFlags & ModFlag.Attack) !== 0)) {
+    const supportIds = new Set(supportCandidates.map((entry) => entry.gem.id));
+    for (const group of build.skills) {
+      if (!group.enabled || group.id === mainGroup.id || group.slot !== mainGroup.slot) continue;
+      for (const instance of group.gems) {
+        if (!instance.enabled) continue;
+        const gem = getGemById('poe1', instance.gemId);
+        if (gem?.category !== 'support' || supportIds.has(gem.id)) continue;
+        supportIds.add(gem.id);
+        supportCandidates.push({ gem, instance, enabled: true });
+      }
+    }
+  }
   if (mainGroup.slot === 'Weapon 1' && squireBridgedSupports.length > 0) {
     for (const bridgedInst of squireBridgedSupports) {
       const def = getGemById(build.game, bridgedInst.gemId);
@@ -8107,7 +8152,14 @@ function computeGroupOffence(
                 }
                 return true;
               })
-            : baseAdjustedSupCmods;
+            : build.game === 'poe1' && /^(?:awakened |greater )?multistrike$/.test(lower) &&
+                effectiveSkillTypeSet.has('requiresshield')
+              ? baseAdjustedSupCmods.filter((cm) => cm.tags?.some((tag) =>
+                  tag.type === 'SkillType' && tag.skillType === 'RequiresShield') ||
+                  !baseAdjustedSupCmods.some((other) => other.name === cm.name && other.type === cm.type &&
+                    other.value === cm.value && other.tags?.some((tag) =>
+                      tag.type === 'SkillType' && tag.skillType === 'RequiresShield')))
+              : baseAdjustedSupCmods;
         injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, adjustedSupCmods, supSrc, {
           game: build.game,
         });
@@ -8583,6 +8635,16 @@ function computeGroupOffence(
     usePartOverride && resolvedPartStats
       ? resolvedPartStats.attack
       : (activeDef.modFlags & ModFlag.Attack) !== 0;
+  if (build.game === 'poe1' && isAttack) {
+    if (skillDb.flag('ResoluteTechniqueWithoutElementalOverload') &&
+      !skillDb.getEvalContext().conditions.HaveElementalOverload) {
+      skillDb.setCondition('HaveResoluteTechnique', true);
+      for (const name of ['NeverCrit', 'HitsCantBeEvaded']) skillDb.addMod({
+        name, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Resolute Technique' });
+    }
+    if (skillDb.flag('DiamondShrineWhenNoFlasks')) skillDb.addMod({ name: 'DiamondShrineCrit', type: 'FLAG', value: true,
+      flags: 0, keywordFlags: 0, source: 'Diamond Shrine' });
+  }
   const isShieldOffHandEarly =
     typeof (activeSkillData?.setOffHandPhysicalMin ?? activeDef.skillData?.setOffHandPhysicalMin) === 'number' ||
     typeof (activeSkillData?.setOffHandFireMin ?? activeDef.skillData?.setOffHandFireMin) === 'number' ||
@@ -8608,6 +8670,10 @@ function computeGroupOffence(
     else partModFlags &= ~ModFlag.Area;
   }
   const activeNameLower = activeDef.name.en.trim().toLowerCase();
+  if (build.game === 'poe1' && isAttack && activeNameLower === 'shield charge') {
+    skillDb.setStat('SkillDistance', Number(build.config.rawInputs?.enemyDistance ??
+      build.config.rawInputs?.meleeDistance ?? build.config.rawInputs?.projectileDistance ?? 15));
+  }
   if (build.game === 'poe2' && activeNameLower === 'arc') {
     partModFlags &= ~ModFlag.Projectile;
   }
@@ -10111,9 +10177,11 @@ function computeGroupOffence(
 
   // Spell-to-attack increases use the strongest MAX modifier, not a sum.
   const hasCrownOfEyes = Boolean(postUniqueRes && postUniqueRes.crownOfEyesAttackInc !== 0);
+  const retaliationSpellDamagePct = build.game === 'poe1' && isAttack && effectiveSkillTypeSet.has('retaliation')
+    ? skillDb.sum('BASE', 'SpellDamageAppliesToRetaliationPct', flags, kwFlags) : 0;
   const hasSpellDmgToAtk =
     isAttack &&
-    (skillDb.flag('SpellDamageAppliesToAttacks', flags, kwFlags) || hasCrownOfEyes);
+    (skillDb.flag('SpellDamageAppliesToAttacks', flags, kwFlags) || hasCrownOfEyes || retaliationSpellDamagePct > 0);
   if (hasSpellDmgToAtk) {
     const dbImproved = skillDb.max('ImprovedSpellDamageAppliesToAttacks', flags, kwFlags) ??
       skillDb.sum('BASE', 'ImprovedSpellDamageAppliesToAttacks', flags, kwFlags);
@@ -10130,7 +10198,7 @@ function computeGroupOffence(
                 hasCrownOfEyes)
             ? 150
             : 100;
-    const convPct = Math.max(100, dbImproved, skillIntrinsicPct);
+    const convPct = Math.max(100, dbImproved, skillIntrinsicPct, retaliationSpellDamagePct);
     const spellOnlyInc =
       skillDb.sum('INC', 'Damage', ModFlag.Spell, KeywordFlag.Spell) -
       skillDb.sum('INC', 'Damage', 0, 0);
@@ -10882,13 +10950,26 @@ function computeGroupOffence(
 
   // Add flat damage modifiers scaled by effectiveness (doubled when dual-wielding simultaneous hit skills)
   const flatEffectiveness = doubleHitsDualWield ? effectiveness * 2 : effectiveness;
+  const redirectAddedDamage: DamageType | undefined = build.game === 'poe1' && isAttack
+    ? skillDb.flag('CryogenesisLightning') && _defence.int > Math.max(_defence.str, _defence.dex)
+      ? 'Lightning'
+      : skillDb.flag('CryogenesisCold') && _defence.dex > Math.max(_defence.str, _defence.int)
+        ? 'Cold' : undefined
+    : undefined;
   for (const dt of DAMAGE_TYPES) {
     const addMin = skillDb.sum('BASE', `${dt}Min`, flags, kwFlags);
     const addMax = skillDb.sum('BASE', `${dt}Max`, flags, kwFlags);
     const handEffectiveness = forceMainHand ? effectiveness * mainHandDamageScale(dt)
       : doubleHitsDualWield ? effectiveness * (1 + mainHandDamageScale(dt)) : flatEffectiveness;
-    baseMin[dt] += addMin * handEffectiveness;
-    baseMax[dt] += addMax * handEffectiveness;
+    baseMin[redirectAddedDamage ?? dt] += addMin * handEffectiveness;
+    baseMax[redirectAddedDamage ?? dt] += addMax * handEffectiveness;
+  }
+  if (build.game === 'poe1' && isAttack && !isShieldOffHandAttack && mainWeaponStats) {
+    const lifeFire = skillDb.sum('BASE', 'WeaponAddedFireFromLifePct', flags, kwFlags) * _defence.life / 100;
+    const weaponMultiplier = (usePartOverride ? resolvedPartStats?.attackDamageMultiplierPct : undefined) ??
+      activeLevelEntry?.attackDamageMultiplierPct ?? activeDef.attackDamageMultiplierPct ?? 100;
+    baseMin[redirectAddedDamage ?? 'Fire'] += lifeFire * weaponMultiplier / 100;
+    baseMax[redirectAddedDamage ?? 'Fire'] += lifeFire * weaponMultiplier / 100;
   }
   // PoE 1 Champion: Master of Metal (`You and nearby Allies deal 6 to 12 added Physical Damage for each Impale on Enemy`)
   if (build.game === 'poe1' && isAttack && skillDb.sum('BASE', 'ImpaleChance', flags, kwFlags) > 0) {
@@ -11530,6 +11611,20 @@ function computeGroupOffence(
     mineNearbyTakenInc;
   const enemyGlobalDmgTakenMore = groupEnemyDb.more('DamageTaken', flags, kwFlags);
   const curseEleRes = groupEnemyDb.sum('BASE', 'ElementalResist', flags, kwFlags);
+  if (build.game === 'poe1' && isAttack && skillDb.flag('ElementalEquilibrium')) {
+    const hitElements = (['Fire', 'Cold', 'Lightning'] as const).filter((element) =>
+      build.config.rawInputs?.[`enemyConditionHitBy${element}Damage`] === true);
+    if (hitElements.length > 0) {
+      for (const element of ['Fire', 'Cold', 'Lightning'] as const) {
+        if (hitElements.includes(element)) continue;
+        const priorExposure = Math.max(0, ...groupEnemyDb.calcStat(`${element}Resist`).sources
+          .filter((source) => source.type === 'BASE' && typeof source.value === 'number' &&
+            source.value < 0 && /exposure/i.test(source.source)).map((source) => -Number(source.value)));
+        if (priorExposure < 25) groupEnemyDb.addMod({ name: `${element}Resist`, type: 'BASE',
+          value: priorExposure - 25, flags: 0, keywordFlags: 0, source: 'Elemental Equilibrium Exposure' });
+      }
+    }
+  }
   // PoE 2 Exposure (`CalcPerform.lua:3478-3509`): take the SINGLE strongest Fire/Cold/LightningExposure source
   // (never sum stacking sources like Primal Strikes 50 + Lightning Exposure Support 20!), then scale by ExposureEffect & boss -50% ExposureEffectOnSelf.
   // Also normalize raw Fire/Cold/LightningResist BASE < 0 injected directly by main-skill Exposure gems (e.g. Frost Bomb as main skill!).
@@ -12254,7 +12349,7 @@ function computeGroupOffence(
               groupEnemyDb.more('Armour'),
           );
       const isEnemyCrushed =
-        build.game === 'poe2' &&
+        (build.game === 'poe2' || (build.game === 'poe1' && isAttack)) &&
         (skillDb.flag('CrushesEnemiesOnHit', flags, kwFlags) ||
           Boolean(build.config.rawInputs?.conditionEnemyCrushed) ||
           Boolean(groupEnemyDb.getEvalContext().conditions.Crushed));
@@ -12265,7 +12360,7 @@ function computeGroupOffence(
           skillDb.sum('BASE', 'EnemyPhysicalDamageReduction', flags, kwFlags) +
           crushedPdr) /
         100;
-      const pdrFloor = build.game === 'poe2' ? -1.0 : -0.75;
+      const pdrFloor = build.game === 'poe2' ? -1.0 : isAttack ? 0 : -0.75;
       const pdrCap = 0.75;
       if ((eArm > 0 || baseEnemyPdr !== 0) && rawAvg > 0) {
         // Fist of War modifies the physical hit before armour is evaluated.
@@ -12815,7 +12910,8 @@ function computeGroupOffence(
   if (effCooldown && effCooldown > 0 && !specialSkillDmg.bypassCooldown) {
     const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
     const cdRepeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
-    const cdRate = ((1 + cdr / 100) / effCooldown) * cdRepeats;
+    const cdRate = ((1 + cdr / 100) / effCooldown) * cdRepeats *
+      (build.game === 'poe1' && isAttack ? skillDb.more('CooldownRecovery', flags, kwFlags) : 1);
     speedExact = Math.min(speedExact, cdRate);
   }
   let triggerRate: number | undefined;
@@ -13334,6 +13430,13 @@ function computeGroupOffence(
 
   // Separate periodic/pulse hit rate (`hitTimeOverride`, `hitTimeMultiplier`, `hitFrequency`, Brand `repeatFrequency`) from display Cast/Attack `speed`
   let hitRateForDps = speedExact;
+  // PoB1 Static Strike beams pulse independently of weapon and action speed.
+  if (build.game === 'poe1' && isAttack && activeNameLower === 'static strike' &&
+    partIdxForDps === 2 && typeof activeSkillData?.repeatFrequency === 'number' &&
+    activeSkillData.repeatFrequency > 0) {
+    activeSkillData.hitTimeOverride = activeSkillData.repeatFrequency /
+      Math.max(0.01, 1 + skillDb.sum('INC', 'StaticStrikeFrequency', flags, kwFlags) / 100);
+  }
   const isShowAvgSkill = Boolean(activeSkillData?.showAverage) && !effCooldown;
   if (typeof activeSkillData?.hitTimeOverride === 'number' && activeSkillData.hitTimeOverride > 0) {
     hitRateForDps = 1 / activeSkillData.hitTimeOverride;

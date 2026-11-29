@@ -118,6 +118,24 @@ function dmgModName(raw?: string): string {
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
+    pattern: /^Hits that deal Elemental Damage remove Exposure to those Elements and inflict Exposure to other Elements$/i,
+    build: (_, source) => [mkMod('ElementalEquilibrium', 'FLAG', true, source)],
+  },
+  {
+    pattern: /^You have Diamond Shrine Buff while affected by no Flasks$/i,
+    build: (_, source) => [{ ...mkMod('DiamondShrineWhenNoFlasks', 'FLAG', true, source),
+      tags: [{ type: 'Condition', var: 'UsingFlask', neg: true }] }],
+  },
+  {
+    pattern: /^You have Resolute Technique while you do not have Elemental Overload$/i,
+    build: (_, source) => [mkMod('ResoluteTechniqueWithoutElementalOverload', 'FLAG', true, source)],
+  },
+  {
+    pattern: /^(\d+)% increased Physical Damage while you have Resolute Technique$/i,
+    build: (match, source) => [{ ...mkMod('PhysicalDamage', 'INC', Number(match[1]), source),
+      tags: [{ type: 'Condition', var: 'HaveResoluteTechnique' }] }],
+  },
+  {
     pattern: /^(\d+)% increased Damage for each (?:time you've Warcried Recently|Warcry used Recently)$/i,
     build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
       tags: [{ type: 'Multiplier', var: 'WarcryUsedRecently' }] }],
