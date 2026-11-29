@@ -16,6 +16,7 @@
     "oracle:generate": "tsx scripts/oracle-diff/src/generate.ts",
     "oracle:diff": "tsx scripts/oracle-diff/src/diff.ts",
     "test:e2e:ninja": "node scripts/verify-ninja-e2e.mjs",
+    "test:e2e:edge": "BROWSER=edge node scripts/verify-ninja-e2e.mjs",
     "release:status": "node scripts/release.mjs status",
     "release:smoke": "node scripts/release.mjs smoke",
     "release:preview": "node scripts/release.mjs deploy --preview",

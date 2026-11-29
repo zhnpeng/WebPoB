@@ -188,6 +188,8 @@ export interface DataManifestGame {
   ascendancyArt?: string;
   timelessJewels?: string;
   runes?: string;
+  statMatcher?: string;
+  passiveMods?: string;
   /** Optional on-demand locale overlay files (e.g. `{ "zh-TW": "poe1-i18n-zh-TW.json" }`). */
   i18n?: Partial<Record<Locale, string>>;
 }

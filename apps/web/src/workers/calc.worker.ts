@@ -16,6 +16,8 @@ import {
   loadOfficialClasses,
   loadOfficialClusterNotables,
   loadOfficialGems,
+  loadOfficialPassiveMods,
+  loadOfficialStatMatcher,
   loadOfficialTree,
   loadOfficialUniques,
 } from '@webpob/data';
@@ -146,6 +148,8 @@ async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Loc
       loadOfficialGems(game),
       loadOfficialBaseItems(game),
       loadOfficialUniques(game),
+      loadOfficialStatMatcher(game, '/data'),
+      loadOfficialPassiveMods(game, '/data'),
       game === 'poe1' ? loadOfficialClusterNotables() : Promise.resolve(0),
     ])
       .then(() => undefined)

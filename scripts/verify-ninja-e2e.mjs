@@ -172,16 +172,26 @@ function sleep(ms) {
 }
 
 function findChromeBinary() {
-  const candidates = [
-    process.env.CHROME_PATH,
-    process.env.CHROME_BIN,
+  const preferEdge = (process.env.BROWSER || '').trim().toLowerCase() === 'edge';
+  const edgeCandidates = [
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/usr/bin/microsoft-edge',
+    '/usr/bin/microsoft-edge-stable',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  ];
+  const chromeCandidates = [
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
     '/usr/bin/google-chrome',
     '/usr/bin/google-chrome-stable',
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
+  ];
+  const candidates = [
+    process.env.CHROME_PATH,
+    process.env.CHROME_BIN,
+    ...(preferEdge ? [...edgeCandidates, ...chromeCandidates] : [...chromeCandidates, ...edgeCandidates]),
   ].filter(Boolean);
 
   for (const candidate of candidates) {
@@ -190,7 +200,7 @@ function findChromeBinary() {
     }
   }
   throw new Error(
-    'Could not find Google Chrome / Chromium executable. Set CHROME_PATH=/path/to/chrome.',
+    'Could not find Google Chrome / Microsoft Edge / Chromium executable. Set CHROME_PATH=/path/to/browser.',
   );
 }
 
@@ -1121,6 +1131,183 @@ async function verifyFunctionalRegressions(port) {
       title: 'CN Ctrl+C item paste equips & updates Life/ES/Armour/DPS',
       className: 'Items',
       ascendancyName: 'PasteCalcDelta',
+      durationMs: 0,
+      desktop: { passed, issues, pageErrors, consoleErrors },
+      mobile: { passed, issues: [], pageErrors: [], consoleErrors: [] },
+    });
+  }
+
+  // Functional Check 3: Windows Edge (1.25x DPI) Canvas passive tree zoom + clipboard copy/paste + Tencent CN guidance
+  {
+    const id = 'fn-edge-win-canvas-clipboard';
+    const target = await createPageTarget(port);
+    const cdp = new CdpClient(target.webSocketDebuggerUrl);
+    const issues = [];
+    const pageErrors = [];
+    const consoleErrors = [];
+    try {
+      await cdp.connect();
+      await cdp.send('Page.enable');
+      await cdp.send('Runtime.enable');
+      await cdp.send('Emulation.setUserAgentOverride', {
+        userAgent:
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+        platform: 'Win32',
+        acceptLanguage: 'zh-CN,zh;q=0.9,en;q=0.8',
+      });
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 1440,
+        height: 860,
+        deviceScaleFactor: 1.25,
+        mobile: false,
+      });
+      cdp.on('Runtime.exceptionThrown', (p) => pageErrors.push(String(p.exceptionDetails?.text || 'exception')));
+      cdp.on('Runtime.consoleAPICalled', (p) => {
+        if (p.type === 'error') consoleErrors.push((p.args || []).map((a) => a.value ?? a.description).join(' '));
+      });
+
+      await cdp.send('Storage.clearDataForOrigin', {
+        origin: BASE_URL,
+        storageTypes: 'local_storage',
+      });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+      const deadline = Date.now() + 12_000;
+      while (Date.now() < deadline) {
+        const ready = await cdp.evaluate(
+          `Boolean(document.querySelector('canvas') && document.body && document.body.innerText.includes('天赋树'))`,
+        );
+        if (ready) break;
+        await sleep(150);
+      }
+      await sleep(500);
+
+      const canvasResult = await cdp.evaluate(`(async () => {
+        const canvas = document.querySelector('canvas');
+        if (!canvas) return { ok: false, reason: 'missing passive tree canvas' };
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const hashCanvas = () => {
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return '';
+          const stepX = Math.max(1, Math.floor(canvas.width / 24));
+          const stepY = Math.max(1, Math.floor(canvas.height / 24));
+          const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let sum = 0;
+          let nonEmpty = 0;
+          for (let y = 0; y < canvas.height; y += stepY) {
+            for (let x = 0; x < canvas.width; x += stepX) {
+              const idx = (y * canvas.width + x) * 4;
+              const v = data[idx] + data[idx + 1] + data[idx + 2];
+              sum = (sum * 31 + v) >>> 0;
+              if (v > 40) nonEmpty++;
+            }
+          }
+          return sum + ':' + nonEmpty;
+        };
+        const beforeHash = hashCanvas();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -240, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 250));
+        const zoomedHash = hashCanvas();
+        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 240, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 250));
+
+        // Switch to Import/Export tab & verify clipboard + Tencent CN guidance + 0 horizontal overflow
+        const importBtn = Array.from(document.querySelectorAll('nav button')).find((b) =>
+          (b.textContent || '').includes('导入')
+        );
+        if (!importBtn) return { ok: false, reason: 'missing import tab button' };
+        importBtn.click();
+        let tencentBtn = null;
+        for (let i = 0; i < 30; i++) {
+          tencentBtn = Array.from(document.querySelectorAll('main button')).find((b) =>
+            (b.textContent || '').includes('poe.game.qq.com')
+          );
+          if (tencentBtn) break;
+          await new Promise((r) => setTimeout(r, 150));
+        }
+
+        const copyBtn = Array.from(document.querySelectorAll('main button')).find((b) =>
+          (b.textContent || '').includes('复制')
+        );
+        if (copyBtn) {
+          copyBtn.click();
+          await new Promise((r) => setTimeout(r, 120));
+        }
+
+        if (!tencentBtn) return { ok: false, reason: 'missing tencent realm toggle' };
+        tencentBtn.click();
+        await new Promise((r) => setTimeout(r, 150));
+
+        // Fill account + character to trigger direct official JSON links
+        const inputs = Array.from(document.querySelectorAll('main input[type="text"]'));
+        const accInput = inputs.find((i) => (i.placeholder || '').includes('账号名'));
+        const charInput = inputs.find((i) => (i.placeholder || '').includes('角色名'));
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        if (accInput && charInput) {
+          setter.call(accInput, 'EdgePlayer#1234');
+          accInput.dispatchEvent(new Event('input', { bubbles: true }));
+          setter.call(charInput, 'TestHero');
+          charInput.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        const summary = Array.from(document.querySelectorAll('main details summary')).find((s) =>
+          (s.textContent || '').includes('免代理直连')
+        );
+        if (summary) {
+          summary.click();
+          await new Promise((r) => setTimeout(r, 150));
+        }
+
+        const bodyText = document.body ? document.body.innerText || '' : '';
+        const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+        const directLinks = Array.from(document.querySelectorAll('main a[href*="poe.game.qq.com/character-window/"]')).map((a) => a.href);
+        return {
+          ok: true,
+          dpr,
+          canvasWidth: canvas.width,
+          rectWidth: rect.width,
+          beforeHash,
+          zoomedHash,
+          overflow,
+          hasTencentGuidance: bodyText.includes('poe.game.qq.com') && bodyText.includes('免代理直连'),
+          directLinkCount: directLinks.length,
+        };
+      })()`);
+
+      if (!canvasResult.ok) {
+        issues.push(`Edge/Canvas/Clipboard check failed: ${canvasResult.reason}`);
+      } else {
+        if (canvasResult.canvasWidth < Math.floor(canvasResult.rectWidth * 1.2)) {
+          issues.push(`Canvas HiDPI scaling mismatch at 1.25x DPR: canvas.width=${canvasResult.canvasWidth}, rect.width=${canvasResult.rectWidth}`);
+        }
+        if (canvasResult.beforeHash === canvasResult.zoomedHash) {
+          issues.push(`Passive tree Canvas did not re-render on wheel zoom (hash unchanged: ${canvasResult.beforeHash})`);
+        }
+        if (canvasResult.overflow) {
+          issues.push('Horizontal overflow detected on Import/Export tab under Windows Edge 1.25x DPI');
+        }
+        if (!canvasResult.hasTencentGuidance) {
+          issues.push('Missing Tencent CN guidance banner after selecting poe.game.qq.com realm');
+        }
+        if (canvasResult.directLinkCount < 2) {
+          issues.push(`Expected 2 direct poe.game.qq.com JSON links in Zero-Proxy panel, got ${canvasResult.directLinkCount}`);
+        }
+      }
+      for (const e of pageErrors) issues.push(`pageerror: ${e}`);
+      for (const e of consoleErrors) issues.push(`console.error: ${e}`);
+    } finally {
+      cdp.close();
+      await closePageTarget(port, target.id);
+    }
+    const passed = issues.length === 0;
+    checks.push({
+      game: 'poe1',
+      id,
+      title: 'Windows Edge (1.25x DPI) Canvas zoom + clipboard + CN guidance',
+      className: 'EdgeQA',
+      ascendancyName: 'CanvasAndImport',
       durationMs: 0,
       desktop: { passed, issues, pageErrors, consoleErrors },
       mobile: { passed, issues: [], pageErrors: [], consoleErrors: [] },

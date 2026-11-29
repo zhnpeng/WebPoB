@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSamplePoe1Build, createSamplePoe2Build } from '@webpob/data';
 import {
+  buildCharacterWindowUrls,
   buildToPobXml,
+  CharacterImportError,
   encodeBuildToPobCode,
+  fetchCharacterProfileBuild,
   fetchRemoteBuildCode,
   importBuildFromCode,
   parseCharacterJsonToBuild,
@@ -384,5 +387,111 @@ Twice Corrupted
     // Round-trip preserves AttributeOverride
     const roundTripped = xmlToBuild(buildToPobXml(build));
     expect(roundTripped.tree.attributeOverrides).toEqual(build.tree.attributeOverrides);
+  });
+
+  describe('character profile importer URLs & error classification', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('builds properly encoded character-window URLs for GGG and Tencent CN realms', () => {
+      const cn = buildCharacterWindowUrls({
+        realm: 'tencent',
+        accountName: '测试账号#1234',
+        characterName: '彗星法师',
+      });
+      expect(cn.passivesUrl).toBe(
+        'https://poe.game.qq.com/character-window/get-passive-skills?accountName=%E6%B5%8B%E8%AF%95%E8%B4%A6%E5%8F%B7%231234&character=%E5%BD%97%E6%98%9F%E6%B3%95%E5%B8%88&reqData=0',
+      );
+      expect(cn.itemsUrl).toBe(
+        'https://poe.game.qq.com/character-window/get-items?accountName=%E6%B5%8B%E8%AF%95%E8%B4%A6%E5%8F%B7%231234&character=%E5%BD%97%E6%98%9F%E6%B3%95%E5%B8%88',
+      );
+
+      const ggg = buildCharacterWindowUrls({
+        realm: 'pc',
+        accountName: 'Player#5678',
+        characterName: 'ArcWitch',
+      });
+      expect(ggg.passivesUrl).toContain('https://www.pathofexile.com/character-window/get-passive-skills?');
+      expect(ggg.itemsUrl).toContain('https://www.pathofexile.com/character-window/get-items?');
+    });
+
+    it('classifies Tencent CN HTTP 401/401 as TENCENT_AUTH_REQUIRED without blaming CORS proxy', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+        Promise.resolve(
+          new Response('<!DOCTYPE html><html><title>流放之路</title></html>', { status: 401 }),
+        ),
+      );
+
+      let caught: unknown;
+      try {
+        await fetchCharacterProfileBuild({
+          realm: 'tencent',
+          accountName: 'TestCN',
+          characterName: 'HeroCN',
+          game: 'poe1',
+          corsProxyBase: 'https://webpob.pages.dev/api/proxy',
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(CharacterImportError);
+      const err = caught as CharacterImportError;
+      expect(err.code).toBe('TENCENT_AUTH_REQUIRED');
+      expect(err.passivesStatus).toBe(401);
+      expect(err.itemsStatus).toBe(401);
+      expect(err.message).not.toContain('CORS proxy is configured');
+      expect(err.message).toContain('WeGame');
+    });
+
+    it('handles HTML login pages returned with HTTP 200 gracefully as auth failure', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+        Promise.resolve(
+          new Response('<!DOCTYPE html><html><body>Login</body></html>', { status: 200 }),
+        ),
+      );
+
+      await expect(
+        fetchCharacterProfileBuild({
+          realm: 'tencent',
+          accountName: 'TestCN',
+          characterName: 'HeroCN',
+          game: 'poe1',
+        }),
+      ).rejects.toMatchObject({ code: 'TENCENT_AUTH_REQUIRED' });
+    });
+
+    it('classifies GGG 403/403 as PROFILE_PRIVATE_OR_AUTH and 404/404 as CHARACTER_NOT_FOUND', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response('Forbidden', { status: 403 }),
+      ).mockResolvedValueOnce(
+        new Response('Forbidden', { status: 403 }),
+      );
+
+      await expect(
+        fetchCharacterProfileBuild({
+          realm: 'pc',
+          accountName: 'PrivateAcc',
+          characterName: 'Hero',
+          game: 'poe1',
+        }),
+      ).rejects.toMatchObject({ code: 'PROFILE_PRIVATE_OR_AUTH' });
+
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response('Not Found', { status: 404 }),
+      ).mockResolvedValueOnce(
+        new Response('Not Found', { status: 404 }),
+      );
+
+      await expect(
+        fetchCharacterProfileBuild({
+          realm: 'pc',
+          accountName: 'MissingAcc',
+          characterName: 'MissingHero',
+          game: 'poe1',
+        }),
+      ).rejects.toMatchObject({ code: 'CHARACTER_NOT_FOUND' });
+    });
   });
 });
