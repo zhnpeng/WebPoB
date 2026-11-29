@@ -4,6 +4,7 @@ export * from './compositionalModTables.js';
 export * from './compositionalModParser.js';
 export * from './modParser.js';
 export * from './modParserPoe1.js';
+export * from './statMatcher.js';
 export * from './localItem.js';
 export * from './gemBonus.js';
 export * from './skillActorRuntime.js';

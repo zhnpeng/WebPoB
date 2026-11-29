@@ -33,6 +33,7 @@ import {
 } from '@webpob/data';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
+import { getStructuredPassiveMods } from './statMatcher.js';
 import { resolveItemEffectiveStats } from './localItem.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import {
@@ -472,10 +473,17 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     // legacy passive parsing for unrelated game-exclusive phrasing.
     const gameAwareStats = effectiveStats.filter((line) => /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage)$/i.test(normalizeStatLineToEn(line)));
     const nodeSource = `Tree: ${tattooOverride?.name ?? node.name.en}`;
-    const parsedNodeMods = [
+    let parsedNodeMods = [
       ...parseModLines(effectiveStats.filter((line) => !gameAwareStats.includes(line)), nodeSource),
       ...parseModLines(gameAwareStats, nodeSource, { game: build.game }),
     ];
+    // Zero-regex PassiveSkills.datc64 fallback when a node has unparsed stats and no override
+    if (parsedNodeMods.length === 0 && !tattooOverride && !poe2ClassOpt && !chosenAttr) {
+      const structured = getStructuredPassiveMods(build.game, nodeId, nodeSource);
+      if (structured && structured.mods.length > 0) {
+        parsedNodeMods = structured.mods;
+      }
+    }
     if (
       build.game === 'poe1' &&
       node.kind === 'keystone' &&

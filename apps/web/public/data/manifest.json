@@ -21,6 +21,8 @@
       "uniques": "poe1-uniques.json",
       "clusters": "poe1-clusters.json",
       "timelessJewels": "poe1-timeless-jewels.json",
+      "statMatcher": "poe1-stat-matcher.json",
+      "passiveMods": "poe1-passive-mods.json",
       "ascendancyArt": "ascendancy-art.json",
       "i18n": {
         "zh-TW": "poe1-i18n-zh-TW.json"
@@ -41,6 +43,8 @@
       "uniques": "poe2-uniques.json",
       "timelessJewels": "poe2-timeless-jewels.json",
       "runes": "poe2-runes.json",
+      "statMatcher": "poe2-stat-matcher.json",
+      "passiveMods": "poe2-passive-mods.json",
       "ascendancyArt": "ascendancy-art.json",
       "i18n": {
         "zh-TW": "poe2-i18n-zh-TW.json"
