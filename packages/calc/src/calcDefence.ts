@@ -1,0 +1,1487 @@
+/**
+ * Stage 2 — CalcDefence:
+ *   Computes final Str/Dex/Int and attribute-derived bonuses, resource pools & conversions
+ *   (Life / Mana / ES / Ward / Spirit / Rage), Armour / Evasion / Block / Suppression / Deflection,
+ *   Resistances & Caps, Max Hit, EHP, and post-pool build-enabling unique effects.
+ */
+import {
+  KeywordFlag,
+  ModFlag,
+  type Build,
+  type CalcDefenceOutput,
+  type StatBreakdownRow,
+} from '@webpob/core';
+import { getGemById } from '@webpob/data';
+import { parseModLines } from './modParser.js';
+import { applyPostLifeAscendancyMechanics } from './ascendancyMods.js';
+import {
+  applyPoolConversionsAndKeystones,
+  evaluatePostPoolBuildEnablingUniques,
+  resolveActiveSkillsForUniqueMechanics,
+  type PostPoolUniqueResult,
+} from './uniqueMechanicsRuntime.js';
+import { injectAttributeScaling, resolveGemLevelEntry } from './calcSharedHelpers.js';
+import type { CalcSetupResult } from './calcSetup.js';
+
+type BreakdownCore = Omit<StatBreakdownRow, 'label' | 'labelZh'>;
+
+export interface CalcDefenceResult {
+  defence: CalcDefenceOutput;
+  postUniqueRes: PostPoolUniqueResult;
+  str: number;
+  dex: number;
+  int: number;
+  strStat: BreakdownCore;
+  dexStat: BreakdownCore;
+  intStat: BreakdownCore;
+  life: number;
+  lifeEval: BreakdownCore;
+  energyShield: number;
+  esEval: BreakdownCore;
+  ward: number;
+  wardEval: BreakdownCore;
+  mana: number;
+  manaEval: BreakdownCore;
+  spirit: number;
+  spiritEval: BreakdownCore;
+  armour: number;
+  armourEval: BreakdownCore;
+  evasion: number;
+  evasionEval: BreakdownCore;
+  moveSpeedEval: BreakdownCore;
+  momPct: number;
+}
+
+export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenceResult {
+  const {
+    db,
+    ruleset,
+    tree,
+    cfg,
+    warnings,
+    equippedItems,
+    nonFlaskEquippedForUniques,
+    allJewelItems,
+    activeTreeNodes,
+    allAllocatedNodeDefs,
+    nodeOverrides,
+    bodyLocalArmour,
+    bodyLocalEvasion,
+    bodyLocalEs,
+    helmetLocalArmour,
+    helmetLocalEvasion,
+    helmetLocalEs,
+    glovesLocalArmour,
+    glovesLocalEvasion,
+    glovesLocalEs,
+    bootsLocalArmour,
+    bootsLocalEvasion,
+    bootsLocalEs,
+    shieldLocalArmour,
+    shieldLocalEvasion,
+    shieldLocalEs,
+    focusLocalEs,
+    usingShield,
+    usingTwoHanded,
+    timelessEval,
+    uniqueGearResult,
+    preUniqueRes,
+    keystonePoolResult,
+    auraEval,
+    auraMinionDb,
+    auraEnemyDb,
+    totalSpiritReserved,
+    maxPower,
+    maxFrenzy,
+    maxEndurance,
+    activePower,
+    effEnemyDist,
+    nightgripWardChaosPct,
+  } = setup;
+
+  // 6. Compute Attributes & inject Attribute-derived bonuses per GameRuleset
+  const strStat = db.calcStat('Str');
+  const dexStat = db.calcStat('Dex');
+  const intStat = db.calcStat('Int');
+  const str = Math.round(strStat.total);
+  const dex = Math.round(dexStat.total);
+  const int = Math.round(intStat.total);
+
+  db.setStat('Str', str);
+  db.setStat('Dex', dex);
+  db.setStat('Int', int);
+  db.setStat('LowestAttr', Math.min(str, dex, int));
+
+  injectAttributeScaling(db, str, dex, int);
+
+  const skipAllAttrInherent =
+    timelessEval.supremeOstentation || db.flag('NoAttributeBonuses') || db.flag('SupremeOstentation');
+
+  if (
+    ruleset.lifePerStrength > 0 &&
+    !skipAllAttrInherent &&
+    !timelessEval.noStrLifeBonus &&
+    !db.flag('NoStrLifeBonus')
+  ) {
+    const effLifePerStr = db.flag('StrLifeHalved')
+      ? ruleset.lifePerStrength * 0.5
+      : ruleset.lifePerStrength;
+    db.addMod({ name: 'Life', type: 'BASE', value: Math.floor(str * effLifePerStr), flags: 0, keywordFlags: 0, source: `Strength (${str})` });
+  }
+  const hasIronFortressEquipped = nonFlaskEquippedForUniques.some(
+    (e) => e.item.name.trim().toLowerCase() === 'the iron fortress',
+  );
+  const effectiveMeleePhysPerStr =
+    build.game === 'poe1' && hasIronFortressEquipped
+      ? 0.3
+      : ruleset.meleePhysPctPerStrength;
+  const strDmgBonus =
+    effectiveMeleePhysPerStr > 0 && !skipAllAttrInherent
+      ? Math.floor(str * effectiveMeleePhysPerStr)
+      : 0;
+  if (strDmgBonus > 0) {
+    db.addMod({
+      name: 'PhysicalDamage',
+      type: 'INC',
+      value: strDmgBonus,
+      flags: ModFlag.Melee,
+      keywordFlags: 0,
+      source: hasIronFortressEquipped ? `Strength (${str}, The Iron Fortress)` : `Strength (${str})`,
+    });
+    if (hasIronFortressEquipped) {
+      db.addMod({ name: 'StrDmgBonusRatioOverrideApplied', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'The Iron Fortress' });
+    }
+    if (db.flag('IronWill')) {
+      db.addMod({ name: 'Damage', type: 'INC', value: strDmgBonus, flags: ModFlag.Spell, keywordFlags: 0, source: `Iron Will (Strength ${str})` });
+    }
+    if (db.flag('IronGrip')) {
+      db.addMod({
+        name: 'PhysicalDamage',
+        type: 'INC',
+        value: strDmgBonus,
+        flags: ModFlag.Attack | ModFlag.Projectile,
+        keywordFlags: 0,
+        source: `Iron Grip (Strength ${str})`,
+      });
+    }
+  }
+  if (
+    ruleset.accuracyPerDexterity > 0 &&
+    !skipAllAttrInherent &&
+    !timelessEval.noDexAccuracyBonus &&
+    !db.flag('NoDexAccuracyBonus')
+  ) {
+    db.addMod({ name: 'Accuracy', type: 'BASE', value: Math.floor(dex * ruleset.accuracyPerDexterity), flags: 0, keywordFlags: 0, source: `Dexterity (${dex})` });
+  }
+  const ironReflexes = db.flag('IronReflexes');
+  const noDexEvasionBonus =
+    db.flag('NoDexBonusToEvasion') || db.flag('NoDexEvasionBonus') || db.flag('Magebane');
+  if (
+    ruleset.evasionPctPerDexterity > 0 &&
+    !ironReflexes &&
+    !skipAllAttrInherent &&
+    !noDexEvasionBonus
+  ) {
+    db.addMod({ name: 'Evasion', type: 'INC', value: Math.floor(dex * ruleset.evasionPctPerDexterity), flags: 0, keywordFlags: 0, source: `Dexterity (${dex})` });
+  }
+  if (
+    ruleset.manaPerIntelligence > 0 &&
+    !skipAllAttrInherent &&
+    !timelessEval.noIntManaBonus &&
+    !db.flag('NoIntManaBonus')
+  ) {
+    db.addMod({ name: 'Mana', type: 'BASE', value: Math.floor(int * ruleset.manaPerIntelligence), flags: 0, keywordFlags: 0, source: `Intelligence (${int})` });
+  }
+  if (
+    ruleset.esPctPerIntelligence > 0 &&
+    !skipAllAttrInherent &&
+    !db.flag('NoIntEsBonus') &&
+    !db.flag('NoIntBonusToES')
+  ) {
+    db.addMod({ name: 'EnergyShield', type: 'INC', value: Math.floor(int * ruleset.esPctPerIntelligence), flags: 0, keywordFlags: 0, source: `Intelligence (${int})` });
+  }
+  if (db.flag('CritChancePerLowerStrInt')) {
+    const lowerAttr = Math.min(str, int);
+    if (lowerAttr > 0) {
+      db.addMod({
+        name: 'CritChance',
+        type: 'INC',
+        value: lowerAttr,
+        flags: 0,
+        keywordFlags: 0,
+        source: `Righteous Providence (min Str/Int = ${lowerAttr})`,
+      });
+    }
+  }
+
+  // PoE 1 Champion Fortitude + Unstoppable Hero (3% MORE Armour & Evasion, 3% INC Attack Speed per Fortification > 20)
+  if (build.game === 'poe1' && (db.flag('AlwaysFortified') || cfg.fortified || db.flag('UnstoppableHero'))) {
+    const maxFort = Math.max(
+      0,
+      20 + Math.round(db.sum('BASE', 'MaxFortification') + db.sum('BASE', 'MaximumFortification')),
+    );
+    const effFort =
+      cfg.fortificationStacks !== undefined && cfg.fortificationStacks !== 20
+        ? Math.min(maxFort, Math.max(0, Math.round(cfg.fortificationStacks)))
+        : db.flag('AlwaysFortified') || cfg.fortified
+          ? maxFort
+          : 0;
+    db.setMultiplier('Fortification', effFort);
+    if (db.flag('UnstoppableHero') && effFort > 20) {
+      const above20 = effFort - 20;
+      db.addMod({
+        name: 'Armour',
+        type: 'MORE',
+        value: above20 * 3,
+        flags: 0,
+        keywordFlags: 0,
+        source: `Unstoppable Hero (${effFort} Fortification)`,
+      });
+      db.addMod({
+        name: 'Evasion',
+        type: 'MORE',
+        value: above20 * 3,
+        flags: 0,
+        keywordFlags: 0,
+        source: `Unstoppable Hero (${effFort} Fortification)`,
+      });
+      db.addMod({
+        name: 'Speed',
+        type: 'INC',
+        value: above20 * 3,
+        flags: ModFlag.Attack,
+        keywordFlags: 0,
+        source: `Unstoppable Hero (${effFort} Fortification)`,
+      });
+    }
+  }
+
+  // 7. Compute Defence Output (matching official PoB CalcDefence.lua resource conversion order: ES -> Mana BEFORE Life -> ES!)
+  const poe2Eb = build.game === 'poe2' && (db.flag('Poe2EldritchBattery') || db.flag('EldritchBattery'));
+  if (poe2Eb && !db.flag('Poe2EldritchBatteryApplied')) {
+    const preEbEsBase = Math.max(0, db.calcStat('EnergyShield').base);
+    if (preEbEsBase > 0) {
+      db.addMod({ name: 'Mana', type: 'BASE', value: preEbEsBase, flags: 0, keywordFlags: 0, source: 'Eldritch Battery (ES -> Mana)' });
+      db.addMod({ name: 'EnergyShield', type: 'BASE', value: -preEbEsBase, flags: 0, keywordFlags: 0, source: 'Eldritch Battery (ES -> Mana)' });
+    }
+    db.addMod({ name: 'Poe2EldritchBatteryApplied', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Eldritch Battery' });
+  }
+
+  const rawLifeEval = db.calcStat('Life');
+  const lifeConvToEsPct = Math.min(100, Math.max(0, db.sum('BASE', 'LifeConvertToES')));
+  if (lifeConvToEsPct > 0 && rawLifeEval.total > 1) {
+    const convertedBase = Math.round(rawLifeEval.base * (lifeConvToEsPct / 100));
+    db.addMod({ name: 'EnergyShield', type: 'BASE', value: convertedBase, flags: 0, keywordFlags: 0, source: 'Life Converted to Energy Shield' });
+  }
+
+  const prelimLifeEval = db.calcStat('Life');
+  const prelimLife =
+    lifeConvToEsPct > 0 && prelimLifeEval.total > 1
+      ? Math.max(1, Math.round(prelimLifeEval.total * (1 - lifeConvToEsPct / 100)))
+      : Math.round(prelimLifeEval.total);
+  const prelimMana = Math.round(db.calcStat('Mana').total);
+  const prelimEs = Math.round(db.calcStat('EnergyShield').total);
+  const prelimAcc = Math.round(db.calcStat('Accuracy').total);
+  if (
+    !db.flag('BlackScytheTraining') &&
+    (build.game === 'poe2'
+      ? Boolean(
+          build.config.rawInputs?.conditionHaveEnergyShield ||
+            build.config.rawInputs?.conditionFullEnergyShield,
+        )
+      : prelimEs > 0)
+  ) {
+    db.setCondition('HaveEnergyShield', true);
+  }
+
+  // Post-Life Ascendancy Mechanics (Gore Spike, Beidat's Hand/Will/Gaze, Smith of Kitava, Juggernaut Undeniable, Chieftain Valako/Tasalio, Slayer Masterful Form, Assassin Deadly Infusion)
+  applyPostLifeAscendancyMechanics({
+    game: build.game,
+    db,
+    allocatedNodes: allAllocatedNodeDefs,
+    config: cfg,
+    str,
+    dex,
+    int,
+    maxLife: prelimLife,
+    maxMana: prelimMana,
+    maxEnergyShield: prelimEs,
+    accuracy: prelimAcc,
+    maxPowerCharges: maxPower,
+    maxFrenzyCharges: maxFrenzy,
+    maxEnduranceCharges: maxEndurance,
+    activePowerCharges: activePower,
+  });
+  // Deduplicate Juggernaut Undeniable +2 Accuracy per Strength if BOTH `Tree: Undeniable` (AccuracyRatingPerAttr:Strength)
+  // AND `Ascendancy: Undeniable` (from applyPostLifeAscendancyMechanics) emitted flat Str*2 Accuracy!
+  if (
+    build.game === 'poe1' &&
+    allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'undeniable')
+  ) {
+    const accSrcs = db.calcStat('Accuracy').sources;
+    const hasTreeStrAcc = accSrcs.some((s) => s.type === 'BASE' && /tree:\s*undeniable/i.test(s.source) && /\(strength/i.test(s.source));
+    const ascStrAcc = accSrcs.find((s) => s.type === 'BASE' && s.source === 'Ascendancy: Undeniable' && typeof s.value === 'number' && s.value === Math.floor(str * 2));
+    if (hasTreeStrAcc && ascStrAcc && typeof ascStrAcc.value === 'number' && ascStrAcc.value > 0) {
+      db.addMod({
+        name: 'Accuracy',
+        type: 'BASE',
+        value: -ascStrAcc.value,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Ascendancy: Undeniable (Dedup Str Accuracy)',
+      });
+    }
+    if (
+      db
+        .calcStat('Speed', ModFlag.Attack)
+        .sources.some((s) => s.type === 'INC' && s.source === 'Ascendancy: Undeniable')
+    ) {
+      const postUndeniableAcc = Math.round(db.calcStat('Accuracy').total);
+      const deltaUndeniableAs = Math.floor(postUndeniableAcc / 150) - Math.floor(prelimAcc / 150);
+      if (deltaUndeniableAs > 0) {
+        db.addMod({
+          name: 'Speed',
+          type: 'INC',
+          value: deltaUndeniableAs,
+          flags: ModFlag.Attack,
+          keywordFlags: 0,
+          source: `Ascendancy: Undeniable (Post-Str Accuracy ${postUndeniableAcc})`,
+        });
+      }
+    }
+  }
+
+  // Evaluate Arcane Surge AFTER post-life ascendancies so Stormweaver `Force of Will` scales `ArcaneSurgeEffect`
+  // Also auto-activate on PoE 1 when Arcane Surge Support is linked in any enabled group or Arcane Blessing is allocated
+  const hasEnabledArcaneSurgeSupport =
+    build.game === 'poe1' &&
+    build.skills.some(
+      (grp) =>
+        grp.enabled &&
+        grp.gems.some((gm) => {
+          if (!gm.enabled) return false;
+          const gd = getGemById('poe1', gm.gemId);
+          return Boolean(gd && gd.name.en.trim().toLowerCase().replace(/\s+support$/i, '') === 'arcane surge');
+        }),
+    );
+  if (
+    cfg.buffArcaneSurge ||
+    hasEnabledArcaneSurgeSupport ||
+    db.getEvalContext().conditions.AffectedByArcaneSurge ||
+    db.flag('Condition:ArcaneSurge') ||
+    db.flag('Condition:AffectedByArcaneSurge')
+  ) {
+    db.setCondition('AffectedByArcaneSurge', true);
+    const asEff = Math.max(0, 1 + db.sum('INC', ['ArcaneSurgeEffect', 'BuffEffectOnSelf']) / 100);
+    const defaultAsCast = build.game === 'poe2' ? 15 : 20;
+    const defaultAsMana = build.game === 'poe2' ? 20 : 30;
+    const asCastSpd = (db.max('ArcaneSurgeCastSpeed') ?? defaultAsCast) * asEff;
+    const asManaRegen = (db.max('ArcaneSurgeManaRegen') ?? defaultAsMana) * asEff;
+    const asSpellMore =
+      Math.max(db.max('ArcaneSurgeDamage') ?? 0, db.sum('BASE', 'ArcaneSurgeDamage')) * asEff;
+    db.addMod({ name: 'Speed', type: 'INC', value: asCastSpd, flags: ModFlag.Spell, keywordFlags: 0, source: 'Arcane Surge' });
+    db.addMod({ name: 'ManaRegen', type: 'INC', value: asManaRegen, flags: 0, keywordFlags: 0, source: 'Arcane Surge' });
+    if (asSpellMore > 0) {
+      db.addMod({ name: 'Damage', type: 'MORE', value: asSpellMore, flags: ModFlag.Spell, keywordFlags: 0, source: 'Arcane Surge' });
+    }
+  }
+
+  // Pool-Conversion Keystones & Faithguard (CI, Faithguard ES->Ward INC redirection, Iron Reflexes hybrid-safe conversion)
+  const poolConvRes = applyPoolConversionsAndKeystones({
+    game: build.game,
+    db,
+    allocatedNodes: allAllocatedNodeDefs,
+    equippedItems: nonFlaskEquippedForUniques,
+    socketedJewels: allJewelItems,
+    dex,
+  });
+  // Power of Purpose (80% of Maximum Mana converted to twice that much Armour)
+  if (timelessEval.powerOfPurpose) {
+    const prePopMana = Math.round(db.calcStat('Mana').total);
+    const convertedMana = Math.round(
+      prePopMana * (timelessEval.powerOfPurpose.manaConvertedPct / 100),
+    );
+    if (convertedMana > 0) {
+      db.addMod({
+        name: 'Armour',
+        type: 'BASE',
+        value: convertedMana * timelessEval.powerOfPurpose.armourMultiplier,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Power of Purpose (Mana -> Armour)',
+      });
+      db.addMod({
+        name: 'Mana',
+        type: 'MORE',
+        value: -timelessEval.powerOfPurpose.manaConvertedPct,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Power of Purpose',
+      });
+    }
+  }
+  // PoE 1 Heroic Tragedy Vorana (Black Scythe Training: Removes all Energy Shield)
+  if (build.game === 'poe1' && db.flag('BlackScytheTraining')) {
+    db.addMod({
+      name: 'EnergyShield',
+      type: 'OVERRIDE',
+      value: 0,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Black Scythe Training',
+    });
+  }
+
+  // The Apostate (`ConvertArmourESToLife`, PoB1 CalcPerform.lua:1564): Gain Maximum Life instead of ES from equipped Armour items
+  if (build.game === 'poe1' && db.flag('ConvertArmourESToLife')) {
+    const armourEsToLife = bodyLocalEs + helmetLocalEs + glovesLocalEs + bootsLocalEs + shieldLocalEs;
+    if (armourEsToLife > 0) {
+      db.addMod({
+        name: 'Life',
+        type: 'BASE',
+        value: armourEsToLife,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'The Apostate (Armour ES -> Life)',
+      });
+      db.addMod({
+        name: 'EnergyShield',
+        type: 'BASE',
+        value: -armourEsToLife,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'The Apostate (Armour ES -> Life)',
+      });
+    }
+  }
+
+  // PoE 1 Weapon-Socket-Scoped Masteries (`Staff Mastery`):
+  // `Two Hand Mastery` Main Hand Weapon Armour/Evasion per-socket mods are natively bound to
+  // `${Color}SocketInWeapon 1` in `modParserPoe1.ts`; compensate `Staff Mastery` non-Staff sockets here.
+  if (build.game === 'poe1' && build.tree.masteryEffects) {
+    const mults = db.getEvalContext().multipliers;
+    const totalR = mults.RedSocket ?? 0;
+    const totalB = mults.BlueSocket ?? 0;
+    const w1Slot =
+      build.activeWeaponSet === 2 && build.equipped['Weapon 1 Swap'] ? 'Weapon 1 Swap' : 'Weapon 1';
+    const w1Item = build.equipped[w1Slot] ? build.items[build.equipped[w1Slot]!] : undefined;
+    const w1R = mults[`RedSocketIn${w1Slot}`] ?? mults['RedSocketInWeapon 1'] ?? 0;
+    const w1B = mults[`BlueSocketIn${w1Slot}`] ?? mults['BlueSocketInWeapon 1'] ?? 0;
+    const w1IsStaff = Boolean(
+      w1Item &&
+        (w1Item.weaponStats?.weaponType === 'Staff' ||
+          /\b(?:staff|warstaff|quarterstaff)\b/i.test(w1Item.baseName)),
+    );
+    for (const [masteryNodeIdStr, rawMastery] of Object.entries(build.tree.masteryEffects)) {
+      const mNodeId = Number(masteryNodeIdStr);
+      if (
+        !activeTreeNodes.has(mNodeId) ||
+        build.tree.nodeOverrides?.[mNodeId] ||
+        tree.nodes[mNodeId]?.kind !== 'mastery' ||
+        typeof rawMastery !== 'string'
+      ) {
+        continue;
+      }
+      for (const rawLine of rawMastery.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        let m = line.match(/^(\d+)% increased maximum Life per Red Socket on equipped Staff$/i);
+        if (m) {
+          const excess = Math.max(0, totalR - (w1IsStaff ? w1R : 0));
+          if (excess > 0) {
+            db.addMod({
+              name: 'Life',
+              type: 'INC',
+              value: -Number(m[1]) * excess,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Mastery: Staff Mastery (Staff socket scope)',
+            });
+          }
+          continue;
+        }
+        m = line.match(/^(\d+)% increased maximum Mana per Blue Socket on equipped Staff$/i);
+        if (m) {
+          const excess = Math.max(0, totalB - (w1IsStaff ? w1B : 0));
+          if (excess > 0) {
+            db.addMod({
+              name: 'Mana',
+              type: 'INC',
+              value: -Number(m[1]) * excess,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Mastery: Staff Mastery (Staff socket scope)',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Evaluate Life & Mana FIRST and expose them in ModEvalContext BEFORE ES / Spirit / Armour / Evasion
+  // so PerStat:Life (PoE 2 Prism Guardian Spirit) and PerStat:Mana evaluate against real pool totals!
+  const lifeEval = db.calcStat('Life');
+  const manaEval = db.calcStat('Mana');
+  const life =
+    lifeConvToEsPct > 0 && lifeEval.total > 1
+      ? Math.max(1, Math.round(lifeEval.total * (1 - lifeConvToEsPct / 100)))
+      : Math.round(lifeEval.total);
+  const mana = Math.round(manaEval.total);
+  db.setStat('Life', life);
+  db.setStat('Mana', mana);
+
+  // Compute Mana & Life Reservations before ES/Armour so Guardian Radiant Faith & The Ivory Tower apply cleanly!
+  const genericResEff = db.sum('INC', 'ReservationEfficiency');
+  const manaResEff = Math.max(-90, db.sum('INC', 'ManaReservationEfficiency') + genericResEff);
+  const lifeResEff = Math.max(-90, db.sum('INC', 'LifeReservationEfficiency') + genericResEff);
+  let totalLifeReservedFlat = 0;
+  if (life > 1) {
+    for (const res of auraEval.lifeReservations) {
+      if (res.zeroedByBlessing) continue;
+      const effDiv = 1 + Math.max(-90, lifeResEff + res.localEfficiencyPct) / 100;
+      if (res.basePct > 0) {
+        const basePercentVal = Math.trunc(res.basePct * 100 * res.multiplier + 1e-6);
+        const effPct = Math.max(0, Math.round(basePercentVal / effDiv) / 100);
+        totalLifeReservedFlat += Math.ceil(life * (effPct / 100) - 1e-9);
+      }
+      if (res.baseFlat > 0) {
+        const baseFlatVal = Math.trunc(res.baseFlat * res.multiplier + 1e-6);
+        const effFlat = Math.max(0, Math.round(baseFlatVal / effDiv));
+        totalLifeReservedFlat += effFlat;
+      }
+    }
+    const extraLifeResPct = Math.max(0, db.sum('BASE', 'ExtraLifeReserved'));
+    if (extraLifeResPct > 0) {
+      totalLifeReservedFlat += Math.ceil(life * (extraLifeResPct / 100) - 1e-9);
+    }
+    // PoE 2 LifeReservePercentPerSpirit supports (e.g. Atziri's Communion: reserves 0.66% Life per Spirit reserved by linked skill)
+    if (build.game === 'poe2') {
+      const resEffDiv = Math.max(0.1, 1 + lifeResEff / 100);
+      for (const grp of build.skills) {
+        if (!grp.enabled) continue;
+        let pctPerSpirit = 0;
+        let groupSpiritBase = 0;
+        let hasBlasphemy = false;
+        let blasphemyCurseCount = 0;
+        for (const gm of grp.gems) {
+          if (!gm.enabled) continue;
+          const gd = getGemById('poe2', gm.gemId);
+          if (!gd) continue;
+          const cmods = resolveGemLevelEntry(gd, gm.level)?.compiledMods ?? gd.compiledMods ?? [];
+          for (const cm of cmods) {
+            if (cm.name === 'LifeReservePercentPerSpirit' && typeof cm.value === 'number' && cm.value > 0) {
+              pctPerSpirit += cm.value;
+            }
+          }
+          if (gd.id === 'poe2_blasphemy' || gd.name.en.trim().toLowerCase() === 'blasphemy') {
+            hasBlasphemy = true;
+          } else if (gd.category === 'active' && gd.tags.some((t) => t.toLowerCase() === 'curse')) {
+            blasphemyCurseCount += 1;
+          }
+          if (typeof gd.spiritReservation === 'number' && gd.spiritReservation > 0) {
+            groupSpiritBase += gd.spiritReservation;
+          }
+        }
+        if (pctPerSpirit > 0) {
+          if (hasBlasphemy && blasphemyCurseCount > 0) {
+            groupSpiritBase = Math.max(groupSpiritBase, blasphemyCurseCount * 60);
+          }
+          if (groupSpiritBase > 0) {
+            const effLifePct = Math.max(0, (groupSpiritBase * pctPerSpirit) / resEffDiv);
+            totalLifeReservedFlat += Math.ceil(life * (effLifePct / 100) - 1e-9);
+          }
+        }
+      }
+    }
+  }
+  const lifeUnreserved = Math.max(0, life - totalLifeReservedFlat);
+  const lifeReservedForStats = Math.min(life, totalLifeReservedFlat);
+  db.setStat('LifeReserved', lifeReservedForStats);
+  db.setStat('LifeUnreserved', lifeUnreserved);
+  // The Ivory Tower: "+30 to maximum Energy Shield per 100 Reserved Life" (applied BEFORE ES calc & Energy Blade!)
+  if (totalLifeReservedFlat > 0) {
+    for (const { item } of nonFlaskEquippedForUniques) {
+      for (const rawLine of [...item.implicits, ...item.explicits]) {
+        const clean = rawLine.replace(/^\{[^}]*\}/g, '').trim();
+        const mIvory = clean.match(/^\+(\d+) to maximum Energy Shield per (\d+) Reserved Life$/i);
+        if (mIvory) {
+          const perVal = Number(mIvory[1]);
+          const perDiv = Math.max(1, Number(mIvory[2]));
+          const bonusEs = Math.floor(lifeReservedForStats / perDiv) * perVal;
+          if (bonusEs > 0) {
+            db.addMod({
+              name: 'EnergyShield',
+              type: 'BASE',
+              value: bonusEs,
+              flags: 0,
+              keywordFlags: 0,
+              source: `${item.name} (Reserved Life)`,
+            });
+          }
+        }
+      }
+    }
+  }
+  let totalManaReservedFlat = 0;
+  let totalManaReservedPctExact = 0;
+  if (mana > 0) {
+    for (const res of auraEval.manaReservations) {
+      if (res.zeroedByBlessing) continue;
+      const effDiv = 1 + Math.max(-90, manaResEff + res.localEfficiencyPct) / 100;
+      if (res.basePct > 0) {
+        const basePercentVal = Math.trunc(res.basePct * 100 * res.multiplier + 1e-6);
+        const effPct = Math.max(0, Math.round(basePercentVal / effDiv) / 100);
+        totalManaReservedPctExact += effPct;
+        totalManaReservedFlat += Math.ceil(mana * (effPct / 100) - 1e-9);
+      }
+      if (res.baseFlat > 0) {
+        const baseFlatVal = Math.trunc(res.baseFlat * res.multiplier + 1e-6);
+        const effFlat = Math.max(0, Math.round(baseFlatVal / effDiv));
+        totalManaReservedFlat += effFlat;
+      }
+    }
+  }
+  const hasRadiantFaith =
+    build.game === 'poe1' &&
+    allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'radiant faith');
+  if (hasRadiantFaith && totalManaReservedFlat > 0) {
+    const rfArmour = Math.floor(totalManaReservedFlat * 0.25);
+    const rfEs = Math.floor(totalManaReservedFlat * 0.1);
+    if (rfArmour > 0) {
+      db.addMod({
+        name: 'Armour',
+        type: 'BASE',
+        value: rfArmour,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Ascendancy: Radiant Faith',
+      });
+    }
+    if (rfEs > 0) {
+      db.addMod({
+        name: 'EnergyShield',
+        type: 'BASE',
+        value: rfEs,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Ascendancy: Radiant Faith',
+      });
+    }
+  }
+
+  // Pre-evaluate raw & max resistances before Armour/Evasion so Breach/Grasping Mail Overcapped/Uncapped Resist scaling works!
+  const allResMaxOverride = db.override('AllResistMaxOverride');
+  let fireMaxResist =
+    allResMaxOverride !== null
+      ? Math.min(90, Math.round(allResMaxOverride))
+      : Math.min(90, Math.round(db.sum('BASE', 'FireResistMax')));
+  let coldMaxResist =
+    allResMaxOverride !== null
+      ? Math.min(90, Math.round(allResMaxOverride))
+      : Math.min(90, Math.round(db.sum('BASE', 'ColdResistMax')));
+  let lightningMaxResist =
+    allResMaxOverride !== null
+      ? Math.min(90, Math.round(allResMaxOverride))
+      : Math.min(90, Math.round(db.sum('BASE', 'LightningResistMax')));
+  if (uniqueGearResult.meldingOfTheFleshActive) {
+    const highestEleMax = Math.max(fireMaxResist, coldMaxResist, lightningMaxResist);
+    fireMaxResist = highestEleMax;
+    coldMaxResist = highestEleMax;
+    lightningMaxResist = highestEleMax;
+  }
+  const chaosMaxResist =
+    allResMaxOverride !== null
+      ? Math.min(90, Math.round(allResMaxOverride))
+      : Math.min(90, Math.round(db.sum('BASE', 'ChaosResistMax')));
+
+  const evalSignedResist = (stat: string): number => {
+    const ov = db.override(stat);
+    if (ov !== null) return Math.round(ov);
+    return Math.round(db.sum('BASE', stat) * Math.max(0, 1 + db.sum('INC', stat) / 100) * db.more(stat));
+  };
+  const zeroEleRes = db.flag('ZeroElementalResistances');
+  const fireRaw = zeroEleRes ? 0 : evalSignedResist('FireResist');
+  const coldRaw = zeroEleRes ? 0 : evalSignedResist('ColdResist');
+  const lightningRaw = zeroEleRes ? 0 : evalSignedResist('LightningResist');
+  const chaosImmune = db.flag('ChaosImmune') || poolConvRes.chaosInoculation;
+  const chaosRaw =
+    chaosImmune && build.game === 'poe1' ? 100 : evalSignedResist('ChaosResist');
+  db.setStat('UncappedFireResist', fireRaw);
+  db.setStat('UncappedColdResist', coldRaw);
+  db.setStat('UncappedLightningResist', lightningRaw);
+  db.setStat('UncappedChaosResist', chaosRaw);
+  const fireOvercap = Math.max(0, fireRaw - fireMaxResist);
+  const coldOvercap = Math.max(0, coldRaw - coldMaxResist);
+  const lightOvercap = Math.max(0, lightningRaw - lightningMaxResist);
+  db.setStat('OvercappedFireResist', fireOvercap);
+  db.setStat('OvercappedColdResist', coldOvercap);
+  db.setStat('OvercappedLightningResist', lightOvercap);
+  db.setStat('FireResistOverCap', fireOvercap);
+  db.setStat('ColdResistOverCap', coldOvercap);
+  db.setStat('LightningResistOverCap', lightOvercap);
+  db.setStat('FireResistOver75', Math.max(0, Math.min(fireRaw, fireMaxResist) - 75));
+  db.setStat('ColdResistOver75', Math.max(0, Math.min(coldRaw, coldMaxResist) - 75));
+  db.setStat('LightningResistOver75', Math.max(0, Math.min(lightningRaw, lightningMaxResist) - 75));
+
+  if (db.flag('ArmourIncPerOvercappedFireRes') && fireRaw > fireMaxResist) {
+    db.addMod({
+      name: 'Armour',
+      type: 'INC',
+      value: fireRaw - fireMaxResist,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Overcapped Fire Resistance',
+    });
+  }
+  if (db.flag('ArmourIncPerUncappedFireRes') && fireRaw > 0) {
+    db.addMod({
+      name: 'Armour',
+      type: 'INC',
+      value: fireRaw,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Uncapped Fire Resistance',
+    });
+  }
+  if (db.flag('EvasionIncPerOvercappedColdRes') && coldRaw > coldMaxResist) {
+    db.addMod({
+      name: 'Evasion',
+      type: 'INC',
+      value: coldRaw - coldMaxResist,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Overcapped Cold Resistance',
+    });
+  }
+  if (db.flag('EvasionIncPerUncappedColdRes') && coldRaw > 0) {
+    db.addMod({
+      name: 'Evasion',
+      type: 'INC',
+      value: coldRaw,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Uncapped Cold Resistance',
+    });
+  }
+  if (db.flag('CritIncPerOvercappedLightRes') && lightningRaw > lightningMaxResist) {
+    db.addMod({
+      name: 'CritChance',
+      type: 'INC',
+      value: lightningRaw - lightningMaxResist,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Overcapped Lightning Resistance',
+    });
+  }
+  if (db.flag('CritIncPerUncappedLightRes') && lightningRaw > 0) {
+    db.addMod({
+      name: 'CritChance',
+      type: 'INC',
+      value: lightningRaw,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Uncapped Lightning Resistance',
+    });
+  }
+
+  // Re-run Iron Reflexes pool conversion if Radiant Faith or Overcap Resist added Base/INC Armour or Evasion
+  const finalPoolConvRes =
+    ironReflexes &&
+    (hasRadiantFaith ||
+      db.flag('ArmourIncPerOvercappedFireRes') ||
+      db.flag('ArmourIncPerUncappedFireRes') ||
+      db.flag('EvasionIncPerOvercappedColdRes') ||
+      db.flag('EvasionIncPerUncappedColdRes'))
+      ? applyPoolConversionsAndKeystones({
+          game: build.game,
+          db,
+          allocatedNodes: allAllocatedNodeDefs,
+          equippedItems: nonFlaskEquippedForUniques,
+          socketedJewels: allJewelItems,
+          dex,
+        })
+      : poolConvRes;
+
+  if (db.flag('EsIncAppliesToWardInstead')) {
+    const esIncVal = db.calcStat('EnergyShield').incPct;
+    if (esIncVal !== 0) {
+      db.addMod({
+        name: 'Ward',
+        type: 'INC',
+        value: esIncVal,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Faithguard (ES -> Ward)',
+      });
+    }
+  }
+  // Champion: Unstoppable Hero (`3% more Armour and Evasion Rating / 3% increased Attack Speed per Fortification above 20`)
+  // Guard against double-counting when the UnstoppableHero flag block above already applied it.
+  if (build.game === 'poe1' && !db.flag('UnstoppableHero') && (cfg.fortified || db.flag('AlwaysFortified'))) {
+    const moreDefPerFort = db.sum('BASE', 'MoreArmourEvasionPerFortAbove');
+    const asPerFort = db.sum('BASE', 'AttackSpeedPerFortAbove');
+    if (moreDefPerFort > 0 || asPerFort > 0) {
+      const fortThresh = db.max('FortAboveThreshold') ?? 20;
+      const maxFort = 20 + db.sum('BASE', ['MaximumFortification', 'MaxFortification']);
+      const curFort =
+        typeof cfg.rawInputs?.multiplierFortification === 'number' && cfg.rawInputs.multiplierFortification > 0
+          ? cfg.rawInputs.multiplierFortification
+          : maxFort;
+      const excessFort = Math.max(0, Math.floor(curFort) - fortThresh);
+      if (excessFort > 0) {
+        if (moreDefPerFort > 0) {
+          db.addMod({ name: 'Armour', type: 'MORE', value: excessFort * moreDefPerFort, flags: 0, keywordFlags: 0, source: 'Unstoppable Hero' });
+          db.addMod({ name: 'Evasion', type: 'MORE', value: excessFort * moreDefPerFort, flags: 0, keywordFlags: 0, source: 'Unstoppable Hero' });
+        }
+        if (asPerFort > 0) {
+          db.addMod({ name: 'Speed', type: 'INC', value: excessFort * asPerFort, flags: ModFlag.Attack, keywordFlags: 0, source: 'Unstoppable Hero' });
+        }
+      }
+    }
+  }
+  if (ruleset.supportsSpirit && db.flag('NoSpiritFromEquipment')) {
+    const equipBaseSpirit = db
+      .calcStat('Spirit')
+      .sources.filter((s) => s.type === 'BASE' && typeof s.value === 'number' && /^Item\b/i.test(s.source))
+      .reduce((sum, s) => sum + (s.value as number), 0);
+    if (equipBaseSpirit !== 0) {
+      db.addMod({
+        name: 'Spirit',
+        type: 'BASE',
+        value: -equipBaseSpirit,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Ascendancy: Lead me through Grace... (Cannot gain Spirit from Equipment)',
+      });
+    }
+  }
+  const esEval = db.calcStat('EnergyShield');
+  const wardEval = db.calcStat('Ward');
+  const spiritEval = db.calcStat('Spirit');
+  const armourEval = db.calcStat('Armour');
+  const evasionEval = db.calcStat('Evasion');
+  const moveSpeedEval = db.calcStat('MovementSpeed');
+
+  // Slot-specific "% increased / more Armour / Evasion / Energy Shield from Equipped Body Armour / Shield / Helmet / Focus / Boots / Gloves"
+  const sumSlotInc = (
+    slot: 'BodyArmour' | 'Shield' | 'Helmet' | 'Focus' | 'Boots' | 'Gloves',
+    stat: 'EnergyShield' | 'Armour' | 'Evasion',
+  ) => {
+    const base =
+      db.sum('INC', `${stat}From${slot}`) +
+      db.sum('INC', `${slot}${stat}Inc`) +
+      db.sum('INC', `${slot}DefencesInc`);
+    if (stat === 'EnergyShield') {
+      return base + db.sum('INC', `${slot}ArmourandEnergyShieldInc`) + db.sum('INC', `${slot}EvasionandEnergyShieldInc`);
+    }
+    if (stat === 'Armour') {
+      return base + db.sum('INC', `${slot}ArmourandEnergyShieldInc`) + db.sum('INC', `${slot}ArmourandEvasionInc`);
+    }
+    return (
+      base +
+      db.sum('INC', `${slot}EvasionRatingInc`) +
+      db.sum('INC', `${slot}EvasionandEnergyShieldInc`) +
+      db.sum('INC', `${slot}ArmourandEvasionInc`)
+    );
+  };
+  const computeSlotExtra = (
+    localBase: number,
+    slot: 'BodyArmour' | 'Shield' | 'Helmet' | 'Focus' | 'Boots' | 'Gloves',
+    stat: 'EnergyShield' | 'Armour' | 'Evasion',
+    globalIncPct: number,
+    globalMoreMult: number,
+  ): number => {
+    if (localBase <= 0) return 0;
+    const slotInc = sumSlotInc(slot, stat);
+    const slotMore = db.more(`${stat}From${slot}`);
+    if (slotInc === 0 && slotMore === 1) return 0;
+    const baseFactor = Math.max(0, 1 + globalIncPct / 100);
+    const fullFactor = Math.max(0, 1 + (globalIncPct + slotInc) / 100) * slotMore;
+    return localBase * (fullFactor - baseFactor) * globalMoreMult;
+  };
+  const extraSlotEs =
+    poe2Eb ||
+    db.flag('ConvertArmourESToLife') ||
+    esEval.sources.some((s) => s.type === 'OVERRIDE' && s.value === 0)
+      ? 0
+      : computeSlotExtra(bodyLocalEs, 'BodyArmour', 'EnergyShield', esEval.incPct, esEval.moreMultiplier) +
+        computeSlotExtra(shieldLocalEs, 'Shield', 'EnergyShield', esEval.incPct, esEval.moreMultiplier) +
+        computeSlotExtra(helmetLocalEs, 'Helmet', 'EnergyShield', esEval.incPct, esEval.moreMultiplier) +
+        computeSlotExtra(focusLocalEs, 'Focus', 'EnergyShield', esEval.incPct, esEval.moreMultiplier) +
+        computeSlotExtra(bootsLocalEs, 'Boots', 'EnergyShield', esEval.incPct, esEval.moreMultiplier) +
+        computeSlotExtra(glovesLocalEs, 'Gloves', 'EnergyShield', esEval.incPct, esEval.moreMultiplier);
+  const bodyArmourSlotFactor = db.flag('BodyArmourDoubled') ? 2 : 1;
+  const helmetGlovesArmourInc = db.sum('INC', 'ArmourFromHelmetAndGloves');
+  const extraHelmetGlovesArmour =
+    helmetGlovesArmourInc !== 0 && helmetLocalArmour + glovesLocalArmour > 0
+      ? (helmetLocalArmour + glovesLocalArmour) * (helmetGlovesArmourInc / 100) * armourEval.moreMultiplier
+      : 0;
+  const extraSlotArmour =
+    computeSlotExtra(bodyArmourSlotFactor * bodyLocalArmour, 'BodyArmour', 'Armour', armourEval.incPct, armourEval.moreMultiplier) +
+    computeSlotExtra(shieldLocalArmour, 'Shield', 'Armour', armourEval.incPct, armourEval.moreMultiplier) +
+    computeSlotExtra(helmetLocalArmour, 'Helmet', 'Armour', armourEval.incPct, armourEval.moreMultiplier) +
+    computeSlotExtra(bootsLocalArmour, 'Boots', 'Armour', armourEval.incPct, armourEval.moreMultiplier) +
+    computeSlotExtra(glovesLocalArmour, 'Gloves', 'Armour', armourEval.incPct, armourEval.moreMultiplier) +
+    extraHelmetGlovesArmour;
+  const extraSlotEvasion =
+    computeSlotExtra(bodyLocalEvasion, 'BodyArmour', 'Evasion', evasionEval.incPct, evasionEval.moreMultiplier) +
+    computeSlotExtra(shieldLocalEvasion, 'Shield', 'Evasion', evasionEval.incPct, evasionEval.moreMultiplier) +
+    computeSlotExtra(helmetLocalEvasion, 'Helmet', 'Evasion', evasionEval.incPct, evasionEval.moreMultiplier) +
+    computeSlotExtra(bootsLocalEvasion, 'Boots', 'Evasion', evasionEval.incPct, evasionEval.moreMultiplier) +
+    computeSlotExtra(glovesLocalEvasion, 'Gloves', 'Evasion', evasionEval.incPct, evasionEval.moreMultiplier);
+
+  // Corrupted Soul / Replica Soul Tether: Gain X% of Maximum Life as Extra Maximum Energy Shield
+  const lifeAsExtraEsPct = Math.max(0, db.sum('BASE', 'LifeAsExtraES'));
+  let extraEsFromLife = 0;
+  if (lifeAsExtraEsPct > 0 && rawLifeEval.total > 1 && db.calcStat('EnergyShield').total >= 0) {
+    // Only add if Energy Shield is not overridden to 0 (e.g. The Agnostic)
+    const agnosticZero = esEval.sources.some((s) => s.type === 'OVERRIDE' && s.value === 0);
+    if (!agnosticZero) {
+      extraEsFromLife =
+        build.game === 'poe2'
+          ? Math.floor(rawLifeEval.base * (lifeAsExtraEsPct / 100)) *
+            Math.max(0, 1 + esEval.incPct / 100) *
+            esEval.moreMultiplier
+          : rawLifeEval.base *
+            (lifeAsExtraEsPct / 100) *
+            (1 + (rawLifeEval.incPct + esEval.incPct) / 100) *
+            rawLifeEval.moreMultiplier *
+            esEval.moreMultiplier;
+    }
+  }
+  // Hierophant Sanctuary of Thought / PoE 2 Mana-as-Extra-ES: Gain X% of Maximum Mana as Extra Maximum Energy Shield
+  const manaAsExtraEsPct = Math.max(0, db.sum('BASE', 'ManaAsExtraES'));
+  let extraEsFromMana = 0;
+  if (manaAsExtraEsPct > 0 && manaEval.base > 0) {
+    const agnosticZero = esEval.sources.some((s) => s.type === 'OVERRIDE' && s.value === 0);
+    if (!agnosticZero) {
+      extraEsFromMana =
+        build.game === 'poe2'
+          ? Math.floor(manaEval.base * (manaAsExtraEsPct / 100)) *
+            Math.max(0, 1 + esEval.incPct / 100) *
+            esEval.moreMultiplier
+          : manaEval.base *
+            (manaAsExtraEsPct / 100) *
+            (1 + (manaEval.incPct + esEval.incPct) / 100) *
+            manaEval.moreMultiplier *
+            esEval.moreMultiplier;
+    }
+  }
+  // Transfiguration of Mind / Soul / Body (Crown of the Inward Eye, Hierophant Divine Guidance — CalcOffence.lua:548-556)
+  if (db.flag('TransfigurationOfMind') && manaEval.incPct !== 0) {
+    db.addMod({
+      name: 'Damage',
+      type: 'INC',
+      value: Math.floor(manaEval.incPct * 0.3),
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Transfiguration of Mind',
+    });
+  }
+  if (db.flag('TransfigurationOfSoul')) {
+    // CalcOffence sums EnergyShield INC, including Intelligence. Global Defences
+    // scales the pool separately in PoB; exclude its expanded ES copy here.
+    const transfigEsInc = esEval.incPct - db.sum('INC', 'Defences');
+    if (transfigEsInc !== 0) {
+      db.addMod({
+        name: 'Damage',
+        type: 'INC',
+        value: Math.floor(transfigEsInc * 0.3),
+        flags: ModFlag.Spell,
+        keywordFlags: 0,
+        source: 'Transfiguration of Soul',
+      });
+    }
+  }
+  if (db.flag('TransfigurationOfBody') && rawLifeEval.incPct !== 0) {
+    db.addMod({
+      name: 'Damage',
+      type: 'INC',
+      value: Math.floor(rawLifeEval.incPct * 0.3),
+      flags: ModFlag.Attack,
+      keywordFlags: 0,
+      source: 'Transfiguration of Body',
+    });
+  }
+  const energyShield = Math.round(esEval.total + extraEsFromLife + extraEsFromMana + extraSlotEs);
+  const ward = Math.round(wardEval.total);
+  const spirit = ruleset.supportsSpirit && !db.flag('ZeroSpirit') ? Math.round(spiritEval.total) : 0;
+
+  const evasionAsExtraArmourPct = Math.max(0, db.sum('BASE', 'EvasionAsExtraArmour'));
+  const extraArmourFromEvasion =
+    evasionAsExtraArmourPct > 0 && !ironReflexes && evasionEval.base > 0
+      ? evasionEval.base *
+        (evasionAsExtraArmourPct / 100) *
+        Math.max(0, 1 + armourEval.incPct / 100) *
+        armourEval.moreMultiplier
+      : 0;
+  let armour = Math.round(armourEval.total + extraSlotArmour + extraArmourFromEvasion);
+  let evasion = Math.round(evasionEval.total + extraSlotEvasion);
+  if (ironReflexes) {
+    armour = Math.round(finalPoolConvRes.resolvedPools.armour + extraSlotArmour + extraSlotEvasion);
+    evasion = 0;
+  }
+  db.setStat('EnergyShield', energyShield);
+  db.setStat('Armour', armour);
+  db.setStat('Evasion', evasion);
+  db.setStat('ShieldArmour', shieldLocalArmour);
+  db.setStat('ShieldEvasion', shieldLocalEvasion);
+  db.setStat('ShieldES', shieldLocalEs);
+  db.setStat('ArmourOnWeapon 2', shieldLocalArmour);
+  db.setStat('EvasionOnWeapon 2', shieldLocalEvasion);
+  db.setStat('EnergyShieldOnWeapon 2', shieldLocalEs);
+  db.setStat('LowestOfArmourAndEvasion', Math.min(armour, evasion));
+  const accuracyTotal = Math.round(db.calcStat('Accuracy').total);
+  db.setStat('Accuracy', accuracyTotal);
+
+  const lowLifeThresholdPct = db.override('LowLifeThreshold') ?? (build.game === 'poe2' ? 35 : 50);
+  const autoLowLife =
+    life > 1 && totalLifeReservedFlat > 0 && lifeUnreserved <= life * (lowLifeThresholdPct / 100);
+  if (autoLowLife && !cfg.conditionLowLife) {
+    db.setCondition('LowLife', true);
+    db.setCondition('FullLife', false);
+    if (build.game === 'poe1' && db.flag('PainAttunement')) {
+      db.addMod({
+        name: 'Damage',
+        type: 'MORE',
+        value: 30,
+        flags: ModFlag.Spell,
+        keywordFlags: 0,
+        source: 'Pain Attunement (Low Life)',
+      });
+    }
+  }
+  const totalManaReservedPct =
+    mana > 0
+      ? Math.round((totalManaReservedFlat / mana) * 1000) / 10
+      : 0;
+  const manaUnreserved = Math.max(0, mana - totalManaReservedFlat);
+  db.setStat('ManaUnreserved', manaUnreserved);
+  const spiritUnreserved = spirit - totalSpiritReserved;
+
+  // Guard skills (Molten Shell / Steelskin / Arcane Cloak) add a temporary hit-absorption pool.
+  let guardPool = 0;
+  if (cfg.activeGuardSkill === 'MoltenShell') {
+    const guardShield = Math.min(5000, Math.floor(armour * 0.1));
+    guardPool = Math.round(guardShield * 0.75);
+  } else if (cfg.activeGuardSkill === 'Steelskin') {
+    guardPool = Math.round(2209 * 0.7);
+  } else if (cfg.activeGuardSkill === 'ArcaneCloak') {
+    const spentMana = manaUnreserved * 0.64;
+    guardPool = Math.round(spentMana * 0.75);
+    const alreadyHasArcaneCloakLightning = db
+      .calcStat('LightningMax', ModFlag.Hit)
+      .sources.some((s) => /arcane cloak/i.test(s.source));
+    const cloakLightning = Math.floor(spentMana * 0.10);
+    if (!alreadyHasArcaneCloakLightning && cloakLightning > 0) {
+      db.addMod({
+        name: 'LightningMin',
+        type: 'BASE',
+        value: cloakLightning,
+        flags: ModFlag.Hit,
+        keywordFlags: 0,
+        source: 'Arcane Cloak',
+      });
+      db.addMod({
+        name: 'LightningMax',
+        type: 'BASE',
+        value: cloakLightning,
+        flags: ModFlag.Hit,
+        keywordFlags: 0,
+        source: 'Arcane Cloak',
+      });
+    }
+  }
+
+  if (totalManaReservedPct > 100) {
+    warnings.push({
+      code: 'OVER_RESERVED_MANA',
+      message: {
+        en: `Mana reservation (${totalManaReservedPct}%) exceeds 100%.`,
+        zh: `魔力保留（${totalManaReservedPct}%）已超过 100%。`,
+      },
+    });
+  }
+  if (ruleset.supportsSpirit && spiritUnreserved < 0) {
+    warnings.push({
+      code: 'OVER_RESERVED_SPIRIT',
+      message: {
+        en: `Spirit reserved (${totalSpiritReserved}) exceeds total Spirit (${spirit}).`,
+        zh: `精魂保留（${totalSpiritReserved}）已超过总精魂上限（${spirit}）。`,
+      },
+    });
+  }
+
+  const fireResist = zeroEleRes ? 0 : Math.min(fireMaxResist, fireRaw);
+  const coldResist = zeroEleRes ? 0 : Math.min(coldMaxResist, coldRaw);
+  const lightningResist = zeroEleRes ? 0 : Math.min(lightningMaxResist, lightningRaw);
+  const chaosResist =
+    chaosImmune && build.game === 'poe1' ? 100 : Math.min(chaosMaxResist, chaosRaw);
+
+  if (fireResist < 75 || coldResist < 75 || lightningResist < 75) {
+    warnings.push({
+      code: 'UNCAPPED_RESISTS',
+      message: {
+        en: `Elemental resistances are not capped (Fire ${fireResist}% / Cold ${coldResist}% / Light ${lightningResist}%).`,
+        zh: `元素抗性未满 75%（火 ${fireResist}% / 冰 ${coldResist}% / 雷 ${lightningResist}%）。`,
+      },
+    });
+  }
+
+  // Armour Phys Damage Reduction against a standard enemy hit (1500 phys hit baseline)
+  const referencePhysHit = 1500;
+  const armourMit = armour > 0 ? (armour / (armour + ruleset.armourFormulaFactor * referencePhysHit)) * 100 : 0;
+  const flatPdr = db.sum('BASE', 'PhysDamageReduction');
+  const physDamageReduction = Math.min(90, Math.round((armourMit + flatPdr) * 10) / 10);
+
+  // Evasion chance against level-scaled enemy accuracy (Blind reduces enemy Accuracy by 20%)
+  const rawEnemyAcc = 200 + cfg.enemyLevel * 12;
+  const enemyAcc = cfg.enemyBlinded ? rawEnemyAcc * 0.8 : rawEnemyAcc;
+  const evadeChance =
+    evasion > 0 && !db.flag('CannotEvade')
+      ? Math.min(95, Math.max(0, Math.round((1 - (1.25 * enemyAcc) / (enemyAcc + Math.pow(evasion / 5, 0.9))) * 100)))
+      : 0;
+
+  const blockMaxOverride = db.override('BlockChanceMax');
+  const maxAttackBlock =
+    blockMaxOverride != null
+      ? Math.min(90, Math.max(0, Math.round(blockMaxOverride)))
+      : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'BlockChanceMax'))));
+  const spellBlockMaxOverride = db.override('SpellBlockChanceMax');
+  const maxSpellBlock =
+    spellBlockMaxOverride != null
+      ? Math.min(90, Math.max(0, Math.round(spellBlockMaxOverride)))
+      : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'SpellBlockChanceMax'))));
+  const shieldBlockOverride = usingShield ? db.override('ShieldBlockOverride') : null;
+  if (shieldBlockOverride != null && shieldBlockOverride > 0) {
+    const curShieldBlock = db
+      .calcStat('BlockChance')
+      .sources.filter((s) => s.type === 'BASE' && /weapon 2/i.test(s.source))
+      .reduce((acc, s) => acc + (typeof s.value === 'number' ? s.value : 0), 0);
+    const deltaBlock = shieldBlockOverride - curShieldBlock;
+    if (deltaBlock !== 0) {
+      db.addMod({
+        name: 'BlockChance',
+        type: 'BASE',
+        value: deltaBlock,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Determined Survivor (Shield Block Override)',
+      });
+    }
+  }
+  const rawAttackBlock = db.calcStat('BlockChance').total;
+  const blockChance = Math.min(maxAttackBlock, Math.max(0, Math.floor(rawAttackBlock + 1e-6)));
+  db.setStat('BlockChance', blockChance);
+  let rawSpellBlock = db.calcStat('SpellBlockChance').total;
+  if (keystonePoolResult.versatileCombatant) {
+    const finalOvercap = Math.max(0, Math.floor(rawAttackBlock + 1e-6) - maxAttackBlock);
+    const deltaBonus = finalOvercap * 2 - keystonePoolResult.versatileCombatantSpellBlockBonus;
+    if (deltaBonus !== 0) {
+      rawSpellBlock += deltaBonus;
+    }
+  }
+  const spellBlockChance = Math.min(maxSpellBlock, Math.max(0, Math.round(rawSpellBlock)));
+  db.setStat('SpellBlockChance', spellBlockChance);
+  const spellSuppressionChance = ruleset.supportsSpellSuppression
+    ? Math.min(100, Math.round(db.sum('BASE', 'SpellSuppressionChance')))
+    : 0;
+
+  const lifeRegen =
+    Math.round((db.sum('BASE', 'LifeRegen') + (life * db.sum('BASE', 'LifeRegenPercent')) / 100) * 10) / 10;
+  const manaRegenInc = db.sum('INC', 'ManaRegen');
+  const manaRegen = Math.round(mana * 0.0175 * (1 + manaRegenInc / 100) * 10) / 10;
+
+  // Effective Hit Pool & Max Hit Taken (including Ward, Eldritch Battery & Divine Flesh Ele-Taken-as-Chaos)
+  const eldritchBattery = db.flag('EldritchBattery');
+  const esProtectingLife = eldritchBattery ? 0 : energyShield;
+  const esProtectingMana = eldritchBattery ? energyShield : 0;
+  const momPct = Math.min(100, db.sum('BASE', 'DamageTakenFromManaBeforeLife'));
+  const effectiveManaBuffer =
+    momPct > 0
+      ? Math.min(manaUnreserved + esProtectingMana, Math.round((life * momPct) / (100 - momPct + 0.01)))
+      : 0;
+  const totalPool = life + esProtectingLife + ward + effectiveManaBuffer + guardPool;
+
+  const avgEleRes = (fireResist + coldResist + lightningResist) / 3;
+  const eleAsChaosFrac = Math.min(1, Math.max(0, db.sum('BASE', 'EleTakenAsChaos') / 100));
+  const fortifyStacks = cfg.fortified ? Math.min(40, Math.max(0, Math.round(cfg.fortificationStacks ?? 20))) : 0;
+  const fortifyTakenMult = 1 - fortifyStacks / 100;
+  const globalTakenMult = Math.max(
+    0.1,
+    (1 + db.sum('INC', 'DamageTaken') / 100) * db.more('DamageTaken'),
+  );
+  let eleTakenFactor =
+    Math.max(
+      0.1,
+      (1 - eleAsChaosFrac) * (1 - avgEleRes / 100) + eleAsChaosFrac * (1 - chaosResist / 100),
+    ) *
+    fortifyTakenMult *
+    globalTakenMult;
+  const armourAppliesToElePct = db.sum('BASE', 'ArmourAppliesToEle');
+  if (armourAppliesToElePct > 0 && armour > 0) {
+    const effectiveEleArmour = armour * (armourAppliesToElePct / 100);
+    const eleArmourMitigation =
+      effectiveEleArmour / (effectiveEleArmour + ruleset.armourFormulaFactor * 1500);
+    eleTakenFactor *= 1 - eleArmourMitigation;
+  }
+  eleTakenFactor = Math.max(0.05, eleTakenFactor);
+  const physTakenFactor =
+    Math.max(0.1, 1 - physDamageReduction / 100) * fortifyTakenMult * globalTakenMult;
+  const avoidanceFactor = Math.max(0.15, (1 - evadeChance / 100) * (1 - blockChance / 100));
+
+  const maxPhysHitTaken = Math.round(totalPool / physTakenFactor);
+  const maxEleHitTaken = Math.round(totalPool / eleTakenFactor);
+  const effectiveHitPool = Math.round((totalPool / ((physTakenFactor + eleTakenFactor) / 2)) / avoidanceFactor);
+
+  const defence: CalcDefenceOutput = {
+    str,
+    dex,
+    int,
+    life,
+    lifeUnreserved,
+    lifeRegen,
+    energyShield,
+    esRegen: 0,
+    ...(ward > 0 ? { ward } : {}),
+    mana,
+    manaUnreserved,
+    manaRegen,
+    spirit,
+    spiritReserved: totalSpiritReserved,
+    spiritUnreserved,
+    armour,
+    physDamageReduction,
+    evasion,
+    evadeChance,
+    blockChance,
+    spellBlockChance,
+    spellSuppressionChance,
+    fireResist,
+    fireResistOvercap: Math.max(0, fireRaw - fireMaxResist),
+    fireMaxResist,
+    coldResist,
+    coldResistOvercap: Math.max(0, coldRaw - coldMaxResist),
+    coldMaxResist,
+    lightningResist,
+    lightningResistOvercap: Math.max(0, lightningRaw - lightningMaxResist),
+    lightningMaxResist,
+    chaosResist,
+    chaosResistOvercap: chaosImmune ? 0 : Math.max(0, chaosRaw - chaosMaxResist),
+    chaosMaxResist,
+    movementSpeedPct: Math.round(moveSpeedEval.total),
+    effectiveHitPool,
+    maxPhysHitTaken,
+    maxEleHitTaken,
+  };
+
+  // Automatic LowLife (<= 50% PoE 1 / <= 35% PoE 2) & FullLife derived from unreserved Life
+  const isCiFinal = keystonePoolResult.chaosInoculation || db.flag('ChaosInoculation');
+  const lowLifeFrac = build.game === 'poe2' ? 0.35 : 0.5;
+  const derivedLowLife =
+    Boolean(cfg.conditionLowLife) ||
+    db.flag('Condition:LowLife') ||
+    (!isCiFinal && defence.life > 0 && defence.lifeUnreserved <= defence.life * lowLifeFrac + 1e-6);
+  const derivedFullLife =
+    Boolean(cfg.conditionFullLife) ||
+    Boolean(cfg.rawInputs?.conditionFullLife) ||
+    (build.game === 'poe2'
+      ? isCiFinal
+      : !derivedLowLife && (isCiFinal || (defence.life > 0 && defence.lifeUnreserved >= defence.life)));
+  db.setCondition('LowLife', derivedLowLife);
+  db.setCondition('FullLife', derivedFullLife);
+  if (build.game === 'poe1') {
+    const canLeechEsOnFull = db.flag('CanLeechEnergyShieldOnFullEnergyShield');
+    if ((db.flag('CanLeechLifeOnFullLife') || db.flag('Overleech')) && !db.flag('GhostReaver')) {
+      // PoB1 CalcPerform.lua:922-925: overleech keeps the life-leech
+      // conditions active even when unreserved life is full.
+      db.setCondition('Leeching', true);
+      db.setCondition('LeechingLife', true);
+    }
+    if (canLeechEsOnFull) {
+      // PoB1 CalcPerform.lua:926-928 (Trickster Soul Drinker / Ghost Reaver): always leeching ES
+      db.setCondition('Leeching', true);
+      db.setCondition('LeechingEnergyShield', true);
+    }
+    const derivedFullEs = Boolean(cfg.rawInputs?.conditionFullEnergyShield);
+    if (derivedFullEs) {
+      db.setCondition('FullEnergyShield', true);
+    }
+    // Enmity's Embrace: Damage Penetrates Fire Resistance equal to Overcapped Fire Resistance, up to cap (200%)
+    const enmityCap = db.max('OvercappedFireResAsFirePenCap') ?? 0;
+    if (enmityCap > 0 && defence.fireResistOvercap > 0) {
+      db.addMod({
+        name: 'FirePenetration',
+        type: 'BASE',
+        value: Math.min(enmityCap, Math.floor(defence.fireResistOvercap)),
+        flags: 0,
+        keywordFlags: 0,
+        source: "Unique: Enmity's Embrace",
+      });
+    }
+  }
+  if (
+    build.game === 'poe1' &&
+    derivedLowLife &&
+    !cfg.conditionLowLife &&
+    db.flag('PainAttunement')
+  ) {
+    const alreadyHasPa = db
+      .calcStat('Damage', ModFlag.Spell)
+      .sources.some((s) => s.type === 'MORE' && s.source.toLowerCase().includes('pain attunement'));
+    if (!alreadyHasPa) {
+      db.addMod({
+        name: 'Damage',
+        type: 'MORE',
+        value: 30,
+        flags: ModFlag.Spell,
+        keywordFlags: 0,
+        source: 'Keystone: Pain Attunement (Low Life)',
+      });
+    }
+  }
+  const derivedLowMana =
+    Boolean(cfg.rawInputs?.conditionLowMana) ||
+    (defence.mana > 0 && defence.manaUnreserved <= defence.mana * lowLifeFrac + 1e-6);
+  const derivedFullMana =
+    Boolean(cfg.rawInputs?.conditionFullMana) ||
+    db.flag('Condition:FullMana');
+  db.setCondition('LowMana', derivedLowMana);
+  db.setCondition('FullMana', derivedFullMana);
+  if (
+    build.game === 'poe2' &&
+    !cfg.rawInputs?.buffUnholyMight &&
+    (db.flag('Poe2UnholyMight') || db.flag('Condition:UnholyMight')) &&
+    !(db.flag('Poe2UnholyMight') && derivedLowMana)
+  ) {
+    db.addMod({
+      name: 'DamageGainAsChaos',
+      type: 'BASE',
+      value: 30,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Unholy Might',
+    });
+  }
+  if (build.game === 'poe2') {
+    // Upstream derives EnemyInPresence on the player from distance and the
+    // player's Presence radius. Mirror it to enemy-targeted conditional mods.
+    const radius = (40 + db.sum('BASE', 'PresenceRadius')) *
+      Math.max(0, 1 + db.sum('INC', 'PresenceRadius') / 100) * db.more('PresenceRadius');
+    const areaMultiplier = Math.max(0, 1 + db.sum('INC', 'PresenceAreaOfEffect') / 100) * db.more('PresenceAreaOfEffect');
+    const inPresence = effEnemyDist <= Math.floor(radius * Math.sqrt(areaMultiplier));
+    db.setCondition('EnemyInPresence', inPresence);
+    auraEnemyDb.setCondition('EnemyInPresence', inPresence);
+  }
+  if (build.game === 'poe2' && db.flag('ExposureInPresence') &&
+    auraEnemyDb.getEvalContext().conditions.EnemyInPresence) {
+    auraEnemyDb.addMod({ name: 'FireExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
+    auraEnemyDb.addMod({ name: 'ColdExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
+    auraEnemyDb.addMod({ name: 'LightningExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
+  }
+  if (build.game === 'poe2') {
+    const syncPoe2EnemyExposure = (el: 'Fire' | 'Cold' | 'Lightning', cfgEnabled: boolean) => {
+      const statKey = `${el}Exposure`;
+      if (!cfgEnabled) {
+        // Strip secondary-skill Support: *Exposure leaks when conditionEnemy<El>Exposure is not enabled
+        for (const [, mods] of auraEnemyDb.entriesByPrefix(statKey)) {
+          for (let i = mods.length - 1; i >= 0; i--) {
+            if (/^Support:\s*.*Exposure/i.test(mods[i]!.source)) {
+              mods.splice(i, 1);
+            }
+          }
+        }
+      }
+      if ((auraEnemyDb.max(statKey) ?? 0) > 0 || auraEnemyDb.sum('BASE', statKey) > 0) {
+        db.setCondition(`Enemy${el}Exposure`, true);
+        db.setCondition('EnemyExposure', true);
+        auraEnemyDb.setCondition(`${el}Exposure`, true);
+        auraEnemyDb.setCondition('Exposure', true);
+      }
+    };
+    syncPoe2EnemyExposure('Fire', Boolean(cfg.enemyFireExposure));
+    syncPoe2EnemyExposure('Cold', Boolean(cfg.enemyColdExposure));
+    syncPoe2EnemyExposure('Lightning', Boolean(cfg.enemyLightningExposure));
+  }
+
+  // Post-Pool Build-Enabling Uniques (Crown of Eyes, Iron Fortress, Replica Alberon, HoWA, Brutus, Pillar, Rathpith, Perseverance, Ephemeral Edge, Energy Blade, Doryani's Prototype) & Nightgrip Ward->Chaos
+  const activeSkillsListForUniques = resolveActiveSkillsForUniqueMechanics(
+    build, db, (id) => getGemById(build.game, id),
+  );
+  const postUniqueRes: PostPoolUniqueResult = evaluatePostPoolBuildEnablingUniques({
+    db,
+    equippedItems: nonFlaskEquippedForUniques,
+    socketedJewels: allJewelItems,
+    str,
+    dex,
+    int,
+    life,
+    mana,
+    energyShield,
+    armour,
+    evasion,
+    fortified: Boolean(cfg.fortified || db.flag('AlwaysFortified')),
+    playerLightningResist: lightningResist,
+    activeSkills: activeSkillsListForUniques,
+    isTwoHanded: usingTwoHanded,
+  });
+  if (postUniqueRes.ironFortressBlockBonus > 0) {
+    defence.blockChance = Math.min(
+      maxAttackBlock,
+      Math.max(0, Math.floor(db.calcStat('BlockChance').total + 1e-6)),
+    );
+  }
+  if (postUniqueRes.energyBlade?.active) {
+    defence.energyShield = postUniqueRes.energyBlade.postBladeEs;
+    db.setStat('EnergyShield', postUniqueRes.energyBlade.postBladeEs);
+  }
+  const totalWardChaosPct = Math.max(nightgripWardChaosPct, db.sum('BASE', 'WardAsChaosPct'));
+  if (totalWardChaosPct > 0 && ward > 0) {
+    const wardChaos = Math.floor((ward * totalWardChaosPct) / 100);
+    if (wardChaos > 0) {
+      db.addMod({
+        name: 'ChaosMin',
+        type: 'BASE',
+        value: wardChaos,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Unique: Nightgrip',
+      });
+      db.addMod({
+        name: 'ChaosMax',
+        type: 'BASE',
+        value: wardChaos,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Unique: Nightgrip',
+      });
+    }
+  }
+
+
+  return {
+    defence,
+    postUniqueRes,
+    str,
+    dex,
+    int,
+    strStat,
+    dexStat,
+    intStat,
+    life,
+    lifeEval,
+    energyShield,
+    esEval,
+    ward,
+    wardEval,
+    mana,
+    manaEval,
+    spirit,
+    spiritEval,
+    armour,
+    armourEval,
+    evasion,
+    evasionEval,
+    moveSpeedEval,
+    momPct,
+  };
+}

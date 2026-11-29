@@ -1,0 +1,578 @@
+/**
+ * Shared pure helpers for the 5-stage WebPoB calculation pipeline:
+ *   equipment/weapon-set resolution, charge & attribute scaling,
+ *   gem level curve lookup, and ModDB merging.
+ */
+import {
+  DAMAGE_TYPES,
+  ModFlag,
+  type Build,
+  type DamageType,
+  type EquipmentSlotId,
+  type GemDefinition,
+  type Item,
+  type PassiveNode,
+} from '@webpob/core';
+import { getBaseItemStats, getRuleset, getTreeForGame } from '@webpob/data';
+import { ModDB } from './modDb.js';
+
+export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
+  const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
+  const ruleset = getRuleset(build.game);
+
+  for (const slot of ruleset.equipmentSlots) {
+    // Handle PoE 2 Weapon Set 1 vs Weapon Set 2 slots cleanly (PoB2 ItemsTab.lua:233-244).
+    // Note: Weapon Set 2 with empty swap slots is intentionally Unarmed (e.g. Hollow Palm Technique).
+    if (build.game === 'poe2') {
+      if (build.activeWeaponSet === 1 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) {
+        continue;
+      }
+      if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) {
+        // When Weapon Set 2 is explicitly active (e.g. useSecondWeaponSet="true" for Hollow Palm unarmed),
+        // never leak Weapon Set 1 items into the active equipment set.
+        continue;
+      }
+    }
+
+    const itemId = build.equipped[slot];
+    if (!itemId) continue;
+    const item = build.items[itemId];
+    if (item) {
+      result.push({ slot, item });
+    }
+  }
+  // Support Ring 3 (PoE 2 Ritualist Unfurled Finger / PoE 1 Phrecia) when equipped
+  if (!ruleset.equipmentSlots.includes('Ring 3') && build.equipped['Ring 3']) {
+    const r3 = build.items[build.equipped['Ring 3']];
+    if (r3) {
+      result.push({ slot: 'Ring 3', item: r3 });
+    }
+  }
+  return result;
+}
+
+const TWO_HANDED_IN_ONE_HAND_MOD_RE =
+  /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
+const CANT_USE_BODY_ARMOUR_MOD_RE =
+  /Can't use (?:Body|Chest) armour|[无無]法使用胸甲/i;
+const BRINGER_OF_RAIN_NAME_RE = /^(?:the\s+)?bringer of rain$|^祭[礼禮]之雨$/i;
+
+export function isBringerOfRainItem(item: Item): boolean {
+  return (
+    BRINGER_OF_RAIN_NAME_RE.test(item.name.trim()) ||
+    Boolean(item.nameZh && BRINGER_OF_RAIN_NAME_RE.test(item.nameZh.trim())) ||
+    Boolean(item.nameZhTw && BRINGER_OF_RAIN_NAME_RE.test(item.nameZhTw.trim()))
+  );
+}
+
+/**
+ * Returns true when a PoE 2 build can wield Two-Handed Axes, Maces, and Swords
+ * in one hand (either via the Giant's Blood keystone or an equipped unique such
+ * as The Bringer of Rain / 祭礼之雨).
+ */
+export function canWieldTwoHandedMartialInOneHand(
+  build: Build,
+  allocatedNodes?: PassiveNode[],
+): boolean {
+  if (build.game !== 'poe2') return false;
+  const nodes = allocatedNodes ?? (() => {
+    const tree = getTreeForGame(build.game, build.tree.treeVersion);
+    const out: PassiveNode[] = [];
+    const seen = new Set<number>();
+    const activeSetNodes =
+      build.activeWeaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds;
+    for (const id of [...build.tree.allocatedNodeIds, ...activeSetNodes]) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const node = tree.nodes[id];
+      if (node) out.push(node);
+    }
+    return out;
+  })();
+
+  if (
+    nodes.some(
+      (n) =>
+        n.name.en.trim().toLowerCase() === "giant's blood" ||
+        n.stats.some((s) => TWO_HANDED_IN_ONE_HAND_MOD_RE.test(s)),
+    )
+  ) {
+    return true;
+  }
+
+  for (const { slot, item } of getActiveEquippedItems(build)) {
+    if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
+    if (isBringerOfRainItem(item)) return true;
+    if ([...item.implicits, ...item.explicits].some((line) => TWO_HANDED_IN_ONE_HAND_MOD_RE.test(line))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks whether a weapon can be wielded in a single hand (so it can be
+ * dual-wielded or paired with a shield/offhand).
+ */
+export function canWieldWeaponInOneHand(
+  weaponStats: { weaponType?: string; twoHanded?: boolean } | undefined,
+  canWield2HIn1H: boolean,
+): boolean {
+  if (!weaponStats) return false;
+  if (!weaponStats.twoHanded) return true;
+  if (!canWield2HIn1H) return false;
+  return (
+    weaponStats.weaponType === 'Axe' ||
+    weaponStats.weaponType === 'Mace' ||
+    weaponStats.weaponType === 'Sword'
+  );
+}
+
+/**
+ * Returns true when an equipped item disables Body Armour (e.g. The Bringer of Rain).
+ */
+export function hasCantUseBodyArmour(build: Build): boolean {
+  for (const { slot, item } of getActiveEquippedItems(build)) {
+    if (slot === 'Body Armour' || slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
+    if (isBringerOfRainItem(item)) return true;
+    if ([...item.implicits, ...item.explicits].some((line) => CANT_USE_BODY_ARMOUR_MOD_RE.test(line))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getActiveWeapons(build: Build): { main?: Item; off?: Item } {
+  if (build.game === 'poe2' && build.activeWeaponSet === 2) {
+    const mId = build.equipped['Weapon 1 Swap'];
+    const oId = build.equipped['Weapon 2 Swap'];
+    return {
+      main: mId ? build.items[mId] : undefined,
+      off: oId ? build.items[oId] : undefined,
+    };
+  }
+  const mId = build.equipped['Weapon 1'];
+  const oId = build.equipped['Weapon 2'];
+  return {
+    main: mId ? build.items[mId] : undefined,
+    off: oId ? build.items[oId] : undefined,
+  };
+}
+
+export function getLevelScalingFactor(gemLevel: number): number {
+  // Smooth realistic scaling anchored at 1.0 for Level 20
+  const clamped = Math.max(1, Math.min(30, gemLevel));
+  return Math.pow(1.11, clamped - 20);
+}
+
+export function injectChargeScaling(db: ModDB, chargeType: 'Power' | 'Frenzy' | 'Endurance', active: number): void {
+  if (active <= 0) return;
+  const inject = (
+    statPrefix: string,
+    targetName: string,
+    modType: 'BASE' | 'INC',
+  ) => {
+    for (const [, mods] of db.entriesByPrefix(statPrefix)) {
+      for (const mod of mods) {
+        if (mod.type !== 'BASE' || typeof mod.value !== 'number') continue;
+        db.addMod({
+          name: targetName,
+          type: modType,
+          value: active * mod.value,
+          flags: mod.flags,
+          keywordFlags: mod.keywordFlags,
+          source: `${chargeType} Charge Scaling (${active})`,
+        });
+      }
+    }
+  };
+  inject(`DamagePer${chargeType}Charge`, 'Damage', 'INC');
+  inject(`CritMultiPer${chargeType}Charge`, 'CritMultiplier', 'BASE');
+  inject(`CritChancePer${chargeType}Charge`, 'CritChance', 'INC');
+  inject(`SpeedPer${chargeType}Charge`, 'Speed', 'INC');
+  inject(`ArmourPer${chargeType}Charge`, 'Armour', 'INC');
+  inject(`EvasionPer${chargeType}Charge`, 'Evasion', 'INC');
+  inject(`EnergyShieldPer${chargeType}Charge`, 'EnergyShield', 'INC');
+  inject(`MovementSpeedPer${chargeType}Charge`, 'MovementSpeed', 'INC');
+  inject(`AreaOfEffectPer${chargeType}Charge`, 'AreaOfEffect', 'INC');
+
+  for (const prefix of [`FlatMinPer${chargeType}Charge:`, `FlatMaxPer${chargeType}Charge:`] as const) {
+    for (const [key, mods] of db.entriesByPrefix(prefix)) {
+      const [, dmgType] = key.split(':');
+      if (!dmgType) continue;
+      const suffix = prefix.startsWith('FlatMin') ? 'Min' : 'Max';
+      for (const mod of mods) {
+        if (mod.type !== 'BASE' || typeof mod.value !== 'number') continue;
+        db.addMod({
+          name: `${dmgType}${suffix}`,
+          type: 'BASE',
+          value: active * mod.value,
+          flags: mod.flags,
+          keywordFlags: mod.keywordFlags,
+          source: `${chargeType} Charge Scaling (${active})`,
+        });
+      }
+    }
+  }
+}
+
+export function injectAttributeScaling(db: ModDB, str: number, dex: number, int: number): void {
+  const attrValue = (attr: string): number =>
+    attr === 'Strength' ? str : attr === 'Dexterity' ? dex : attr === 'Intelligence' ? int : 0;
+
+  for (const [key, mods] of db.entriesByPrefix('DamagePerAttr:')) {
+    const [, attr] = key.split(':');
+    const value = attrValue(attr ?? '');
+    if (value <= 0) continue;
+    for (const mod of mods) {
+      if (mod.type !== 'BASE' || typeof mod.value !== 'number') continue;
+      const perTag = mod.tags?.find((t) => t.type === 'PerStat');
+      const scaledInc = perTag
+        ? Math.floor(value / Math.max(1, perTag.div)) * Math.round(mod.value * perTag.div)
+        : Math.floor(value * mod.value);
+      db.addMod({
+        name: 'Damage',
+        type: 'INC',
+        value: scaledInc,
+        flags: mod.flags,
+        keywordFlags: mod.keywordFlags,
+        source: `Attribute Stacking (${attr} ${value})`,
+      });
+    }
+  }
+
+  for (const prefix of ['FlatMinPerAttr:', 'FlatMaxPerAttr:'] as const) {
+    for (const [key, mods] of db.entriesByPrefix(prefix)) {
+      const [, dmgType, attr] = key.split(':');
+      const value = attrValue(attr ?? '');
+      if (value <= 0 || !dmgType) continue;
+      for (const mod of mods) {
+        if (mod.type !== 'BASE' || typeof mod.value !== 'number') continue;
+        const scaled = Math.floor(value * mod.value + 1e-9);
+        if (scaled === 0) continue;
+        db.addMod({
+          name: `${dmgType}${prefix === 'FlatMinPerAttr:' ? 'Min' : 'Max'}`,
+          type: 'BASE',
+          value: scaled,
+          flags: mod.flags,
+          keywordFlags: mod.keywordFlags,
+          source: `${mod.source} (${attr} ${value})`,
+        });
+      }
+    }
+  }
+
+  // Defence, Pool, Accuracy, Speed & Block Per-Attribute scaling from modParserPoe1
+  const incPerAttrMap: ReadonlyArray<[string, string, number]> = [
+    ['ArmourPerAttr:', 'Armour', 0],
+    ['EvasionPerAttr:', 'Evasion', 0],
+    ['EvasionRatingPerAttr:', 'Evasion', 0],
+    ['EnergyShieldPerAttr:', 'EnergyShield', 0],
+    ['MeleePhysicalDamagePerAttr:', 'PhysicalDamage', ModFlag.Melee],
+    ['AttackSpeedPerAttr:', 'Speed', ModFlag.Attack],
+    ['CastSpeedPerAttr:', 'Speed', ModFlag.Spell],
+  ];
+  for (const [prefix, targetStat, extraFlags] of incPerAttrMap) {
+    for (const [key, mods] of db.entriesByPrefix(prefix)) {
+      const [, attr] = key.split(':');
+      const value = attrValue(attr ?? '');
+      if (value <= 0) continue;
+      for (const mod of mods) {
+        if (typeof mod.value !== 'number') continue;
+        const scaled = Math.floor(value * mod.value + 1e-9);
+        if (scaled === 0) continue;
+        db.addMod({
+          name: targetStat,
+          type: 'INC',
+          value: scaled,
+          flags: mod.flags | extraFlags,
+          keywordFlags: mod.keywordFlags,
+          source: `${mod.source} (${attr} ${value})`,
+        });
+      }
+    }
+  }
+  // AccuracyRatingPerAttr: emit BASE when parsed as BASE (+X Accuracy per Y Attr, e.g. Undeniable / Shaper helm), INC when parsed as INC
+  for (const [key, mods] of db.entriesByPrefix('AccuracyRatingPerAttr:')) {
+    const [, attr] = key.split(':');
+    const value = attrValue(attr ?? '');
+    if (value <= 0) continue;
+    for (const mod of mods) {
+      if (typeof mod.value !== 'number') continue;
+      const scaled = Math.floor(value * mod.value + 1e-9);
+      if (scaled === 0) continue;
+      db.addMod({
+        name: 'Accuracy',
+        type: mod.type === 'BASE' ? 'BASE' : 'INC',
+        value: scaled,
+        flags: mod.flags,
+        keywordFlags: mod.keywordFlags,
+        source: `${mod.source} (${attr} ${value})`,
+      });
+    }
+  }
+
+  const basePerAttrMap: ReadonlyArray<[string, string]> = [
+    ['LifePerAttr:', 'Life'],
+    ['ManaPerAttr:', 'Mana'],
+    ['BlockChancePerAttr:', 'BlockChance'],
+  ];
+  for (const [prefix, targetStat] of basePerAttrMap) {
+    for (const [key, mods] of db.entriesByPrefix(prefix)) {
+      const [, attr] = key.split(':');
+      const value = attrValue(attr ?? '');
+      if (value <= 0) continue;
+      for (const mod of mods) {
+        if (mod.type !== 'BASE' || typeof mod.value !== 'number') continue;
+        const scaled = Math.floor(value * mod.value + 1e-9);
+        if (scaled === 0) continue;
+        db.addMod({
+          name: targetStat,
+          type: 'BASE',
+          value: scaled,
+          flags: mod.flags,
+          keywordFlags: mod.keywordFlags,
+          source: `${mod.source} (${attr} ${value})`,
+        });
+      }
+    }
+  }
+}
+
+
+export function isKalandrasTouch(item: Item): boolean {
+  const lowerName = item.name.trim().toLowerCase();
+  if (lowerName === "kalandra's touch" || item.nameZh === '卡兰德之触' || item.nameZhTw === '卡蘭德之觸') {
+    return true;
+  }
+  return [...item.implicits, ...item.explicits].some((line) =>
+    /Reflects (?:your other|opposite) Ring|映射另一枚戒指/i.test(line),
+  );
+}
+
+export function countFilledSockets(item: Item): number {
+  if (item.rawText) {
+    const runeMatches = item.rawText.match(/^Rune\s*[:：]/gim);
+    if (runeMatches && runeMatches.length > 0) return runeMatches.length;
+  }
+  if (item.sockets) {
+    const tokens = item.sockets.match(/[RGBWSA]/gi);
+    if (tokens && tokens.length > 0) return tokens.length;
+  }
+  return 0;
+}
+
+/**
+ * Expands PoE 2 "per Socket filled" modifiers (e.g. Morior Invictus Grand Regalia)
+ * into concrete scaled stat lines using the item's filled socket count.
+ */
+export function expandPerSocketFilledMods(lines: readonly string[], filledSockets: number): string[] {
+  if (filledSockets <= 0) return [...lines];
+  const out: string[] = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    const mEle = line.match(/^\+(\d+)% to all Elemental Resistances per Socket filled$/i);
+    if (mEle) {
+      out.push(`+${Number(mEle[1]) * filledSockets}% to all Elemental Resistances`);
+      continue;
+    }
+    const mSingleRes = line.match(/^\+(\d+)% to (Fire|Cold|Lightning|Chaos) Resistance per Socket filled$/i);
+    if (mSingleRes) {
+      out.push(`+${Number(mSingleRes[1]) * filledSockets}% to ${mSingleRes[2]} Resistance`);
+      continue;
+    }
+    const mAllAttr = line.match(/^\+(\d+) to all Attributes per Socket filled$/i);
+    if (mAllAttr) {
+      out.push(`+${Number(mAllAttr[1]) * filledSockets} to all Attributes`);
+      continue;
+    }
+    const mAttr = line.match(/^\+(\d+) to (Strength|Dexterity|Intelligence) per Socket filled$/i);
+    if (mAttr) {
+      out.push(`+${Number(mAttr[1]) * filledSockets} to ${mAttr[2]}`);
+      continue;
+    }
+    const mLife = line.match(/^\+(\d+) to maximum Life per Socket filled$/i);
+    if (mLife) {
+      out.push(`+${Number(mLife[1]) * filledSockets} to maximum Life`);
+      continue;
+    }
+    const mMana = line.match(/^\+(\d+) to maximum Mana per Socket filled$/i);
+    if (mMana) {
+      out.push(`+${Number(mMana[1]) * filledSockets} to maximum Mana`);
+      continue;
+    }
+    const mEs = line.match(/^\+(\d+) to maximum Energy Shield per Socket filled$/i);
+    if (mEs) {
+      out.push(`+${Number(mEs[1]) * filledSockets} to maximum Energy Shield`);
+      continue;
+    }
+    const mSpirit = line.match(/^\+(\d+) to Spirit per Socket filled$/i);
+    if (mSpirit) {
+      out.push(`+${Number(mSpirit[1]) * filledSockets} to Spirit`);
+      continue;
+    }
+    const mIncLife = line.match(/^(\d+)% increased maximum Life per Socket filled$/i);
+    if (mIncLife) {
+      out.push(`${Number(mIncLife[1]) * filledSockets}% increased maximum Life`);
+      continue;
+    }
+    const mIncMana = line.match(/^(\d+)% increased maximum Mana per Socket filled$/i);
+    if (mIncMana) {
+      out.push(`${Number(mIncMana[1]) * filledSockets}% increased maximum Mana`);
+      continue;
+    }
+    const mGlobalDef = line.match(
+      /^(\d+)% increased Global (Defences|Armour, Evasion and Energy Shield) per Socket filled$/i,
+    );
+    if (mGlobalDef) {
+      out.push(`${Number(mGlobalDef[1]) * filledSockets}% increased Global ${mGlobalDef[2]}`);
+      continue;
+    }
+    out.push(rawLine);
+  }
+  return out;
+}
+
+export function expandPerPlayerLevelMods(lines: readonly string[], level: number): string[] {
+  if (level <= 0) return [...lines];
+  return lines.map((rawLine) => {
+    const m = rawLine
+      .trim()
+      .match(
+        /^Has \+(\d+) to (Armour|Evasion Rating|maximum Energy Shield|maximum Life|maximum Mana|maximum Runic Ward|Runic Ward) per player level$/i,
+      );
+    if (!m) return rawLine;
+    return `+${Number(m[1]) * level} to ${m[2]}`;
+  });
+}
+
+export function weaponTypeToModFlags(weaponType: string | undefined, twoHanded?: boolean): number {
+  if (!weaponType) return 0;
+  let wf = twoHanded ? ModFlag.Weapon2H : ModFlag.Weapon1H;
+  switch (weaponType) {
+    case 'Sword':
+      wf |= ModFlag.Sword | ModFlag.WeaponMelee;
+      break;
+    case 'Axe':
+      wf |= ModFlag.Axe | ModFlag.WeaponMelee;
+      break;
+    case 'Mace':
+      wf |= ModFlag.Mace | ModFlag.WeaponMelee;
+      break;
+    case 'Staff':
+      wf |= ModFlag.Staff | ModFlag.WeaponMelee;
+      break;
+    case 'Quarterstaff':
+      wf |= ModFlag.Quarterstaff | ModFlag.WeaponMelee;
+      break;
+    case 'Talisman':
+      wf |= ModFlag.Talisman | ModFlag.WeaponMelee;
+      break;
+    case 'Dagger':
+      wf |= ModFlag.Dagger | ModFlag.WeaponMelee;
+      break;
+    case 'Claw':
+      wf |= ModFlag.Claw | ModFlag.WeaponMelee;
+      break;
+    case 'Bow':
+      wf |= ModFlag.Bow | ModFlag.WeaponRanged;
+      break;
+    case 'Wand':
+      wf |= ModFlag.Wand | ModFlag.WeaponRanged;
+      break;
+    case 'Crossbow':
+      wf |= ModFlag.Crossbow | ModFlag.WeaponRanged;
+      break;
+    default:
+      break;
+  }
+  return wf;
+}
+
+export function resolveGemLevelEntry(def: GemDefinition, level: number) {
+  if (!def.levelScaling || level === 20) return undefined;
+  if (def.levelScaling[level]) return def.levelScaling[level];
+  // Interpolate smoothly between the nearest exported level breakpoints (including Lv.20 base)
+  const keys = Object.keys(def.levelScaling)
+    .map(Number)
+    .concat([20])
+    .sort((a, b) => a - b);
+  let low = keys[0]!;
+  let high = keys[keys.length - 1]!;
+  for (const k of keys) {
+    if (k <= level) low = k;
+    if (k >= level) {
+      high = k;
+      break;
+    }
+  }
+  const getEntry = (lv: number) =>
+    lv === 20
+      ? {
+          baseDamage: def.baseDamage,
+          attackDamageMultiplierPct: def.attackDamageMultiplierPct,
+          damageEffectivenessPct: def.damageEffectivenessPct,
+          manaCost: def.manaCost,
+          stats: def.stats,
+          compiledMods: def.compiledMods,
+          skillData: def.skillData,
+        }
+      : def.levelScaling![lv];
+  const lowE = getEntry(low);
+  const highE = getEntry(high);
+  if (!lowE || !highE || low === high) return lowE ?? highE;
+  const t = (level - low) / (high - low);
+  let baseDamage: Partial<Record<DamageType, [number, number]>> | undefined;
+  if (lowE.baseDamage && highE.baseDamage) {
+    baseDamage = {};
+    for (const dt of DAMAGE_TYPES) {
+      const a = lowE.baseDamage[dt];
+      const b = highE.baseDamage[dt];
+      if (a && b) {
+        // Exponential interpolation closely tracks PoE's skill damage curve
+        const mn = a[0] > 0 && b[0] > 0 ? a[0] * Math.pow(b[0] / a[0], t) : a[0] + (b[0] - a[0]) * t;
+        const mx = a[1] > 0 && b[1] > 0 ? a[1] * Math.pow(b[1] / a[1], t) : a[1] + (b[1] - a[1]) * t;
+        baseDamage[dt] = [Math.round(mn), Math.round(mx)];
+      }
+    }
+  }
+  return {
+    baseDamage,
+    attackDamageMultiplierPct:
+      lowE.attackDamageMultiplierPct !== undefined && highE.attackDamageMultiplierPct !== undefined
+        ? Math.round((lowE.attackDamageMultiplierPct + (highE.attackDamageMultiplierPct - lowE.attackDamageMultiplierPct) * t) * 10) / 10
+        : lowE.attackDamageMultiplierPct,
+    damageEffectivenessPct:
+      lowE.damageEffectivenessPct !== undefined && highE.damageEffectivenessPct !== undefined
+        ? Math.round((lowE.damageEffectivenessPct + (highE.damageEffectivenessPct - lowE.damageEffectivenessPct) * t) * 10) / 10
+        : lowE.damageEffectivenessPct,
+    manaCost:
+      lowE.manaCost !== undefined && highE.manaCost !== undefined
+        ? Math.round(lowE.manaCost + (highE.manaCost - lowE.manaCost) * t)
+        : lowE.manaCost,
+    stats: t < 0.5 ? lowE.stats : highE.stats,
+    compiledMods: t < 0.5 ? lowE.compiledMods : highE.compiledMods,
+    skillData: t < 0.5 ? lowE.skillData : highE.skillData,
+  };
+}
+
+export function mergeModDbInto(target: ModDB, source: ModDB): void {
+  for (const [, list] of source.entriesByPrefix('')) {
+    target.addMods(list);
+  }
+  const srcCtx = source.getEvalContext();
+  const dstCtx = target.getEvalContext();
+  target.setEvalContext({
+    conditions: { ...dstCtx.conditions, ...srcCtx.conditions },
+    multipliers: { ...dstCtx.multipliers, ...srcCtx.multipliers },
+    stats: { ...dstCtx.stats, ...srcCtx.stats },
+    ...(dstCtx.skillTypes || srcCtx.skillTypes
+      ? { skillTypes: { ...(dstCtx.skillTypes ?? {}), ...(srcCtx.skillTypes ?? {}) } }
+      : {}),
+    ...(srcCtx.socketedIn !== undefined
+      ? { socketedIn: srcCtx.socketedIn }
+      : dstCtx.socketedIn !== undefined
+        ? { socketedIn: dstCtx.socketedIn }
+        : {}),
+  });
+}
