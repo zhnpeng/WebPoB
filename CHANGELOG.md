@@ -1,3 +1,7 @@
+## v0.3.3 - 2026-11-29
+
+- PoE 1 & PoE 2 P90 <= 5.0% calculation accuracy parity (All-Defence 96.4% <= 5% / P90 2.2%, CombinedDPS 91.5% <= 5% / P90 4.8% across 363 clean builds, 318 LuaJIT golden snapshots), 5-stage calculation pipeline & modifier parse coverage breakdown, PoE 2 Martial Artist & Whirling Assault trilingual (EN/ZH-CN/ZH-TW) combat mechanics, and GitHub Star button.
+
 ## v0.3.2 - 2026-11-29
 
 - PoE 1 & PoE 2 calculation accuracy overhaul (all 6 Oracle corpus median errors <= 5.0%: PoE 1 0.0%/4.7%, PoE 2 0.0%/4.6%, Combined 0.0%/4.7%), PoE 2 support gem additional Spirit reservation support, 315 LuaJIT-verified Oracle golden snapshots, and WeGame persistent buff toggle documentation.
