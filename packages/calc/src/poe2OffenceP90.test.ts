@@ -1,13 +1,16 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { ModFlag, type Build, type GemInstance, type Item } from '@webpob/core';
+import { ModFlag, type Build, type GemInstance, type Item, type PassiveTreeData } from '@webpob/core';
 import { createSamplePoe2Build, getGemById, registerGemsData, type CompactGemsPayload } from '@webpob/data';
 import { calculateBuild } from './engine.js';
 import { ModDB } from './modDb.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import { parseModLine } from './modParser.js';
+import { computePoe2CritMultiplier } from './offenceUpgrade.js';
+import { prunePoe2OrphanAllocations, resolveActiveSocketedJewels, scaleJewelModLines } from './jewelAndTreeSetup.js';
 import {
   evaluatePersistentBuffAndStanceSkills,
+  evaluatePoe2AlternateQualityBuffs,
   getPoe2SecondaryGrantedEffect,
   getPoe2SkillWeaponTypes,
   resolveActiveSkillPartAndStats,
@@ -59,6 +62,170 @@ function weapon(type: 'Crossbow' | 'Quarterstaff' | 'Mace'): Item {
 }
 
 describe('PoE 2 player offence parity mechanisms', () => {
+  it('keeps shared allocations independent of paths through weapon-set passives', () => {
+    const build = buildFor('poe2_spark');
+    const node = (id: number, adjacent: number[], kind: 'start' | 'small' = 'small') => ({
+      id, adjacent, kind, name: { en: 'Synthetic', zh: '合成' }, stats: [], x: 0, y: 0,
+    });
+    const tree: PassiveTreeData = { game: 'poe2', version: 'synthetic',
+      classStartNodeIds: { [build.classId]: 1 }, nodes: {
+        1: node(1, [2], 'start'), 2: node(2, [1, 3]), 3: node(3, [2, 4]), 4: node(4, [3]),
+      } };
+    build.tree.allocatedNodeIds = [1, 2, 4];
+    build.tree.weaponSet1NodeIds = [3];
+    const active = new Set([1, 2, 3, 4]);
+    prunePoe2OrphanAllocations(build, tree, active);
+    expect([...active]).toEqual([1, 2, 3]);
+    build.game = 'poe1';
+    const legacy = new Set([1, 2, 3, 4]);
+    prunePoe2OrphanAllocations(build, tree, legacy);
+    expect(legacy.size).toBe(4);
+  });
+
+  it('scales socketed jewels only from supported socket-effect descriptions', () => {
+    const build = buildFor('poe2_spark');
+    const jewel: Item = { id: 'jewel', name: 'Synthetic jewel', baseName: 'Sapphire',
+      rarity: 'RARE', slotType: 'Any', quality: 0, implicits: [], explicits: ['10% increased Cast Speed'] };
+    const tree: PassiveTreeData = { game: 'poe2', version: 'synthetic', classStartNodeIds: {}, nodes: {
+      1: { id: 1, kind: 'notable', name: { en: 'Socket', zh: '插槽' }, x: 0, y: 0, adjacent: [],
+        stats: ['100% increased Effect of bonuses gained from Socketed Jewel'] },
+    } };
+    build.items.jewel = jewel;
+    build.tree.socketedJewels = { 1: 'jewel' };
+    resolveActiveSocketedJewels(build, tree, new Set([1]));
+    expect(scaleJewelModLines(jewel, [jewel], 'poe2', 100).explicits).toEqual(['10% increased Cast Speed']);
+    tree.nodes[1]!.stats = ['100% increased Effect of the Socketed Jewel'];
+    resolveActiveSocketedJewels(build, tree, new Set([1]));
+    expect(scaleJewelModLines(jewel, [jewel], 'poe2', 100).explicits).toEqual(['20% increased Cast Speed']);
+  });
+
+  it('preserves partial modifier selections and separate ascendancy roots during pruning', () => {
+    const build = buildFor('poe2_spark');
+    const tree: PassiveTreeData = { game: 'poe2', version: 'synthetic',
+      classStartNodeIds: { [build.classId]: 1 }, nodes: {
+        1: { id: 1, kind: 'start', name: { en: 'Start', zh: '起点' }, x: 0, y: 0, adjacent: [], stats: [] },
+        2: { id: 2, kind: 'small', name: { en: 'Bloodline', zh: '血脉' }, x: 0, y: 0, adjacent: [3], stats: [], ascendancyId: 'Bloodline' },
+        3: { id: 3, kind: 'notable', name: { en: 'Passive', zh: '天赋' }, x: 0, y: 0, adjacent: [2], stats: ['10% increased Damage'], ascendancyId: 'Bloodline' },
+      } };
+    build.tree.allocatedNodeIds = [3];
+    const partial = new Set([3]);
+    prunePoe2OrphanAllocations(build, tree, partial);
+    expect([...partial]).toEqual([3]);
+    build.tree.allocatedNodeIds = [1, 3];
+    const isolatedAscendancy = new Set([1, 3]);
+    prunePoe2OrphanAllocations(build, tree, isolatedAscendancy);
+    expect([...isolatedAscendancy]).toEqual([1, 3]);
+    build.tree.allocatedNodeIds = [1, 2, 3];
+    const complete = new Set([1, 2, 3]);
+    prunePoe2OrphanAllocations(build, tree, complete);
+    expect([...complete]).toEqual([1, 2, 3]);
+  });
+
+  it('keeps alternate class-start paths granted by passives', () => {
+    const build = buildFor('poe2_spark');
+    const tree: PassiveTreeData = { game: 'poe2', version: 'synthetic',
+      classStartNodeIds: { [build.classId]: 1, Witch: 2 }, nodes: {
+        1: { id: 1, kind: 'start', name: { en: 'Start', zh: '起点' }, x: 0, y: 0, adjacent: [], stats: ["Can Allocate Passives from the Witch's starting point"] },
+        2: { id: 2, kind: 'start', name: { en: 'Witch', zh: '女巫' }, x: 0, y: 0, adjacent: [3], stats: [] },
+        3: { id: 3, kind: 'small', name: { en: 'Passive', zh: '天赋' }, x: 0, y: 0, adjacent: [2], stats: [] },
+      } };
+    build.tree.allocatedNodeIds = [1, 3];
+    const active = new Set([1, 3]);
+    prunePoe2OrphanAllocations(build, tree, active);
+    expect([...active]).toEqual([1, 3]);
+  });
+
+  it('guaranteed critical hits bypass accuracy confirmation before bifurcation', () => {
+    const crit = computePoe2CritMultiplier({ baseCritChance: 5, critChanceOverride: 100,
+      accuracyHitChancePct: 80, bifurcatedCrit: true });
+    expect(crit.effectiveCritChance).toBe(100);
+    expect(crit.preBifurcateCritChance).toBe(100);
+    expect(crit.critMultiplierPct).toBe(300);
+  });
+
+  it('uses the selected stat set without adding the first set base damage', () => {
+    const build = buildFor('poe2_coilingbolts');
+    const inst = gem('poe2_coilingbolts', { statSetIndex: 2 });
+    const part = resolveActiveSkillPartAndStats(getGemById('poe2', inst.gemId)!, inst,
+      build.skills[0]!, 20);
+    expect(part.baseDamage).toEqual({ Chaos: [244, 453] });
+    expect(part.skillData.PhysicalMin).toBe(0);
+    expect(part.skillData.PhysicalMax).toBe(0);
+  });
+
+  it('requires a recent animal transformation separately from being shapeshifted', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('30% increased Attack Damage if you have Shapeshifted to an Animal form Recently', 'Synthetic'));
+    db.setCondition('Shapeshifted', true);
+    expect(db.sum('INC', 'Damage', ModFlag.Attack)).toBe(0);
+    db.setCondition('ShapeshiftToAnimal', true);
+    expect(db.sum('INC', 'Damage', ModFlag.Attack)).toBe(30);
+  });
+
+  it('makes damage lucky only while the enemy is heavily stunned', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Damage with Hits is Lucky against Heavy Stunned Enemies', 'Synthetic'));
+    expect(db.sum('BASE', 'LuckyHitsChance')).toBe(0);
+    db.setCondition('EnemyHeavyStunned', true);
+    expect(db.sum('BASE', 'LuckyHitsChance')).toBe(100);
+  });
+
+  it('leaves asterisk-prefixed custom notes inactive like the upstream parser', () => {
+    expect(parseModLine('*Synthetic Skill Gains 59% of damage as extra Fire damage', 'Custom')).toEqual([]);
+  });
+
+  it('matches the supported companion-presence wording without enabling historical unparsed text', () => {
+    expect(parseModLine('8% increased Damage while in the Presence of your Companion', 'Synthetic', { game: 'poe2' })).toEqual([]);
+    const db = new ModDB();
+    db.addMods(parseModLine('8% increased Damage while your Companion is in your Presence', 'Synthetic', { game: 'poe2' }));
+    expect(db.sum('INC', 'Damage')).toBe(0);
+    db.setCondition('CompanionInPresence', true);
+    expect(db.sum('INC', 'Damage')).toBe(8);
+  });
+
+  it('applies alternate quality player buffs with global quality and weapon-set gating', () => {
+    const build = buildFor('poe2_heraldofash');
+    build.skills[0]!.gems[0]!.quality = 20;
+    build.skills.push({ id: 'oil', enabled: true, label: 'Oil', weaponSets: [2], gems: [gem('poe2_oilgrenade', { quality: 15 })] });
+    const db = new ModDB();
+    db.addMods(parseModLine('+4% to Quality of all Skills', 'Synthetic'));
+    const enemy = new ModDB();
+    const lookup = (id: string) => getGemById('poe2', id);
+    evaluatePoe2AlternateQualityBuffs(build.skills, 1, db, enemy, lookup);
+    expect(db.sum('INC', 'FireDamage')).toBe(24);
+    expect(enemy.max('FireExposure')).toBeNull();
+    const other = new ModDB();
+    other.addMods(parseModLine('+4% to Quality of all Skills', 'Synthetic'));
+    evaluatePoe2AlternateQualityBuffs(build.skills, 2, other, enemy, lookup);
+    expect(enemy.max('FireExposure')).toBe(29);
+    expect(enemy.max('ColdExposure')).toBe(29);
+  });
+
+  it('counts connected support colours for each skill rather than all groups', () => {
+    const build = buildFor('test_p90_slam');
+    build.items.weapon = weapon('Mace');
+    build.equipped['Weapon 1'] = 'weapon';
+    build.skills[0]!.gems.push(gem('poe2_rapidattackssupport'));
+    const before = calculateBuild(build).offence.speed;
+    build.config.customMods = 'Skills have 6% increased Skill Speed per Connected Green Support Gem';
+    const own = calculateBuild(build).offence.speed;
+    expect(own).toBeGreaterThan(before);
+    build.skills.push({ id: 'other', label: 'Other', enabled: true,
+      gems: [gem('poe2_spark'), gem('poe2_rapidattackssupport')] });
+    expect(calculateBuild(build).offence.speed).toBe(own);
+  });
+
+  it('does not stack duplicate descriptions of the same charge-consuming spell bonus', () => {
+    const build = buildFor('test_p90_chaos');
+    build.config.usePowerCharges = true;
+    build.config.powerCharges = 3;
+    const line = 'Spells consume a Power Charge if able to deal 40% more Damage';
+    build.config.customMods = line;
+    const once = calculateBuild(build).offence.averageHit;
+    build.config.customMods = `${line}\n${line}`;
+    expect(calculateBuild(build).offence.averageHit).toBe(once);
+  });
+
   it('requires a crossbow for crossbow attacks in the active set', () => {
     const build = buildFor('poe2_oilgrenade');
     expect(calculateBuild(build).offence.totalDps).toBe(0);
@@ -328,7 +495,7 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(calculateBuild(build).offence.averageHit).toBe(before);
   });
 
-  it('Load Shockburst Rounds selects the unsupported Default Attack fallback', () => {
+  it('Load Shockburst Rounds retains compatible supports without native weapon damage', () => {
     const build = buildFor('poe2_shockburstrounds');
     build.skills[0]!.mainActiveSkillIndex = 2;
     build.items.weapon = weapon('Crossbow');
@@ -337,6 +504,13 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(before.mainSkillName.en).toBe('Default Attack');
     expect(before.speed).toBe(1.65);
     expect(before.critChance).toBe(0);
+    expect(before.totalDps).toBe(0);
+    build.config.customMods = 'Adds 10 to 10 Lightning Damage to Attacks';
+    const added = calculateBuild(build).offence;
+    expect(added.totalDps).toBeGreaterThan(0);
+    expect(added.damageByType.Physical.average).toBe(0);
+    build.skills[0]!.gems.push(gem('poe2_elementalfocussupport'));
+    expect(calculateBuild(build).offence.averageHit).toBeGreaterThan(added.averageHit);
   });
 
   it('maximum-hit mode applies the base Ancestral Boost even without a support effect bonus', () => {

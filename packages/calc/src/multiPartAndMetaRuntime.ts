@@ -415,6 +415,17 @@ export function resolveActiveSkillPartAndStats(
     ...(selectedPart?.skillData ?? {}),
     ...(partLevelEntry?.skillData ?? {}),
   };
+  if (game === 'poe2' && selectedPart && selectedPart !== parts[0]) {
+    // PoE 2 stat sets have independent base damage. The gem's exported
+    // skillData describes its first set and must not add that set's damage
+    // to a different set (for example a Chaos part of a Physical spell).
+    for (const type of DAMAGE_TYPES) {
+      if (!baseDamage[type]) {
+        skillData[`${type}Min`] = 0;
+        skillData[`${type}Max`] = 0;
+      }
+    }
+  }
 
   // PoE 1 off-hand shield attacks (Shield Crush, Shield Charge, Divine Blast, Spectral Shield Throw, etc.)
   // carry explicit `setOffHandPhysicalMin`/`setOffHandFireMin`/`setOffHandColdMin` and `attackTime` (ms)
@@ -1164,6 +1175,44 @@ export interface PersistentBuffEvalResult {
   virulenceStacks: number;
   playerModsAdded: Mod[];
   enemyModsAdded: Mod[];
+}
+
+/** Alternate quality buffs omitted from the compact PoE 2 gem contract. */
+export function evaluatePoe2AlternateQualityBuffs(
+  skills: readonly SkillGroup[], activeWeaponSet: WeaponSetId, playerDb: ModDB, enemyDb: ModDB, getGemDef: GemDefLookup,
+): void {
+  const seenPersistentBuffs = new Set<string>();
+  const addPlayerMod = (mod: Mod) => playerDb.addMod(mod);
+  const addEnemyMod = (mod: Mod) => enemyDb.addMod(mod);
+  for (const group of skills) {
+    if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(activeWeaponSet))) continue;
+    for (const gem of group.gems) {
+      if (!gem.enabled) continue;
+      const def = getGemDef(gem.gemId);
+      if (!def || def.category !== 'active') continue;
+      if (def.id === 'poe2_oilgrenade' && !seenPersistentBuffs.has('oil-grenade-quality')) {
+        // OilGrenadePlayer.altQualityStats adds 0.5 to its base exposure
+        // per quality before exposure effect and the enemy's exposure effect.
+        const bonus = resolveGemBonuses(def, playerDb, []);
+        const quality = Math.max(0, gem.quality + bonus.qualityBonus);
+        seenPersistentBuffs.add('oil-grenade-quality');
+        for (const element of ['Fire', 'Cold', 'Lightning']) {
+          addEnemyMod({ name: `${element}Exposure`, type: 'MAX', value: 20 + Math.trunc(quality * 0.5),
+            flags: 0, keywordFlags: 0, source: 'Oil Grenade quality' });
+        }
+      }
+      if (def.id === 'poe2_heraldofash' && !seenPersistentBuffs.has('herald-of-ash-quality')) {
+        // HeraldOfAshPlayer.altQualityStats: increased Fire Damage is a
+        // player buff in addition to the primary overkill-burning quality.
+        const bonus = resolveGemBonuses(def, playerDb, []);
+        const quality = Math.max(0, gem.quality + bonus.qualityBonus);
+        seenPersistentBuffs.add('herald-of-ash-quality');
+        if (quality > 0) addPlayerMod({ name: 'FireDamage', type: 'INC', value: quality,
+          flags: 0, keywordFlags: 0, source: 'Herald of Ash quality' });
+      }
+
+    }
+  }
 }
 
 /**
@@ -2391,7 +2440,7 @@ export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDef
     return { id: 'poe2_defaultunarmedattack', name: { en: 'Default Attack', zh: '默认攻击' },
       category: 'active', game: 'poe2', color: 'white', tags: [], skillTypes: [],
       modFlags: 0, keywordFlags: 0, stats: [], castTime: 1 / 1.65, baseCritChance: 0,
-      skillData: { usesDefaultWeaponDamage: 1 } };
+      skillData: { usesDefaultSkillFlags: 1 } };
   }
   if (def.id === 'poe2_temperweapon') return lookup('poe2_temperweaponcombustionplayer');
   const secondary = POE2_SECONDARY_EFFECTS[def.id];

@@ -151,7 +151,7 @@ export function computePoe2CritMultiplier(opts: Poe2CritOptions): Poe2CritResult
         ? clamp(Math.min(rawCritChance, opts.critChanceCap), 0, 100)
         : clamp(rawCritChance, 0, 100);
   const preLuckyCritChance =
-    opts.accuracyHitChancePct !== undefined
+    opts.accuracyHitChancePct !== undefined && opts.critChanceOverride !== 100
       ? clamp(cappedCritChance * (opts.accuracyHitChancePct / 100), 0, 100)
       : cappedCritChance;
 

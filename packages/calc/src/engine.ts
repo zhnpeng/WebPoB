@@ -47,6 +47,7 @@ import {
 import {
   collectAllocatedAnointNodes,
   evaluateRadiusAndDistanceJewels,
+  prunePoe2OrphanAllocations,
   resolveActiveSocketedJewels,
   scaleJewelModLines,
 } from './jewelAndTreeSetup.js';
@@ -88,6 +89,7 @@ import {
   collectSquireSupportsForMainHand,
   computeSkillInstanceCountMultiplier,
   evaluatePersistentBuffAndStanceSkills,
+  evaluatePoe2AlternateQualityBuffs,
   isPoe2MetaGemDefinition,
   resolveActiveSkillPartAndStats,
   resolveEffectiveWeaponSetForSkill,
@@ -779,6 +781,9 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
     }
   }
 
+  if (build.game === 'poe2' && Object.keys(tree.nodes).length > 50) {
+    prunePoe2OrphanAllocations(build, tree, activeTreeNodes);
+  }
   const anointNodes = collectAllocatedAnointNodes(build, tree, activeTreeNodes);
   const activeSocketedJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
   const allJewelItems = activeSocketedJewels.map((j) => j.jewel);
@@ -1093,7 +1098,7 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
         }
         // PoE 2 Dynamism: "X% increased Damage if you've Triggered a Skill Recently"
         const mTrigRec = cleanSt.match(/^(\d+)% increased Damage if you've Triggered a Skill Recently$/i);
-        if (mTrigRec) {
+        if (mTrigRec && !parsedNodeMods.some((m) => m.name === 'Damage' && m.tags?.some((t) => t.type === 'Condition' && t.var === 'TriggeredSkillRecently'))) {
           db.addMod({
             name: 'Damage',
             type: 'INC',
@@ -7258,6 +7263,10 @@ function computeGroupOffence(
   const skillDb = baseBuses.playerDb.clone();
   const groupEnemyDb = baseBuses.enemyDb.clone();
   const groupMinionDb = baseBuses.minionDb.clone();
+  if (build.game === 'poe2') {
+    evaluatePoe2AlternateQualityBuffs(build.skills, build.activeWeaponSet, skillDb, groupEnemyDb,
+      (id) => getGemById('poe2', id));
+  }
 
   if (build.game === 'poe2' && build.config.rawInputs?.conditionEnemyArmourBroken &&
     Number(build.config.rawInputs.multiplierArmourBreak ?? 0) < 1) {
@@ -7636,9 +7645,39 @@ function computeGroupOffence(
         : usedByGeneralsCry
           ? { ...activeDef, skillTypes: [...(activeDef.skillTypes ?? []), 'NonRepeatable', 'OtherThingUsesSkill'] }
           : activeDef;
-    const supportResolution = resolveCompatibleSupports(activeDefForSupportCompat,
-      ['poe2_bloodbarrierplayer', 'poe2_defaultunarmedattack'].includes(activeDef.id) ? [] : supportCandidates);
-    effectiveSkillTypeSet = supportResolution.effectiveSkillTypes;
+    const supportCompatDef = activeDef.skillData?.usesDefaultSkillFlags
+      ? activeCandidates[0]?.def ?? activeDefForSupportCompat
+      : activeDefForSupportCompat;
+    const supportResolution = resolveCompatibleSupports(supportCompatDef,
+      activeDef.id === 'poe2_bloodbarrierplayer' ? [] : supportCandidates);
+    if (build.game === 'poe2') {
+      for (const [semantic, stat, color] of [
+        ['SkillDamageIncreasedPerRedSupport', 'Damage', 'red'],
+        ['SkillSpeedIncreasedPerGreenSupport', 'Speed', 'green'],
+        ['SkillCritChanceIncreasedPerBlueSupport', 'CritChance', 'blue'],
+      ] as const) {
+        const parsed = skillDb.entriesByPrefix(semantic).find(([key]) => key === semantic)?.[1]
+          .find((mod) => mod.type === 'FLAG' && typeof mod.value === 'number');
+        if (!parsed) continue;
+        // Parsed passives supersede the legacy ascendancy fallback. Count
+        // supports for this active skill, including support-granted attacks.
+        for (const [key, mods] of skillDb.entriesByPrefix(stat)) {
+          if (key !== stat) continue;
+          for (let i = mods.length - 1; i >= 0; i--) {
+            if (mods[i]!.source === 'Ascendancy: Integrated Efficiency') mods.splice(i, 1);
+          }
+        }
+        const supportSource = getGemById(build.game, chosen.inst.gemId);
+        const connected = supportSource?.category === 'support' && activeCandidates[0]
+          ? resolveCompatibleSupports(activeCandidates[0].def, supportCandidates).compatible
+          : supportResolution.compatible;
+        const count = connected.filter((support) => support.gem.color === color).length;
+        skillDb.addMod({ name: stat, type: 'INC', value: count * Number(parsed.value),
+          flags: 0, keywordFlags: 0, source: parsed.source });
+      }
+    }
+    effectiveSkillTypeSet = activeDef.skillData?.usesDefaultSkillFlags
+      ? new Set<string>() : supportResolution.effectiveSkillTypes;
     if (poe2MetaResolution?.addedSkillTypes) {
       for (const st of poe2MetaResolution.addedSkillTypes) {
         effectiveSkillTypeSet.add(st.toLowerCase());
@@ -8705,7 +8744,7 @@ function computeGroupOffence(
     skillDb.setCondition('UsingUnarmed', true);
     skillDb.setCondition('Unarmed', true);
   }
-  const flags = activeSkillData?.usesDefaultWeaponDamage ? 0 : isAttack
+  const flags = activeSkillData?.usesDefaultSkillFlags ? ModFlag.Hit : isAttack
     ? partModFlags | ModFlag.Attack | ModFlag.Hit | weaponModFlags
     : build.game === 'poe2' && !isSpell
       ? partModFlags | ModFlag.Hit
@@ -8735,7 +8774,7 @@ function computeGroupOffence(
     (effectiveSkillTypeSet.has('mine') || effectiveSkillTypeSet.has('remotemined')
       ? KeywordFlag.Mine
       : 0);
-  const kwFlags = activeSkillData?.usesDefaultWeaponDamage ? 0 : (
+  const kwFlags = activeSkillData?.usesDefaultSkillFlags ? KeywordFlag.Attack | KeywordFlag.Hit : (
     (isAttack
       ? activeDef.keywordFlags | KeywordFlag.Attack | KeywordFlag.Hit
       : activeDef.keywordFlags | (build.game === 'poe2' && !isSpell ? 0 : KeywordFlag.Spell) | KeywordFlag.Hit) | proxyKwFlags) &
@@ -10421,7 +10460,10 @@ function computeGroupOffence(
 
   // PoE 2 Lich Price of Power: Spells consume a Power Charge if able to deal 40% more Damage
   if (!isAttack && activePowerCharges > 0) {
-    const priceMore = skillDb.sum('BASE', 'PriceOfPowerSpellMore', flags, kwFlags);
+    // Ascendancy fallback and the parsed passive can both describe this same
+    // charge-consuming effect; it is one bonus, not two additive bonuses.
+    const priceMore = Math.max(0, ...skillDb.calcStat('PriceOfPowerSpellMore', flags, kwFlags)
+      .sources.filter((mod) => mod.type === 'BASE').map((mod) => Number(mod.value)));
     if (priceMore > 0) {
       skillDb.addMod({
         name: 'Damage',
@@ -10519,14 +10561,6 @@ function computeGroupOffence(
   // Step A: Base Min/Max per DamageType before conversion
   const baseMin: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
   const baseMax: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
-  if (activeSkillData?.usesDefaultWeaponDamage) {
-    baseMin.Physical = mainWeaponStats?.physicalMin ?? 2;
-    baseMax.Physical = mainWeaponStats?.physicalMax ?? 5;
-    for (const type of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
-      const range = mainWeaponStats?.elementalDamage?.[type];
-      if (range) [baseMin[type], baseMax[type]] = range;
-    }
-  }
 
   const forceMainHand = build.game === 'poe1' && skillDb.flag('ForceMainHand', flags, kwFlags);
   const doubleHitsDualWield = Boolean(

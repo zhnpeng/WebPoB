@@ -424,7 +424,7 @@ function applyPoe2SocketedAugmentBonuses(
     if (/Socketed Items.*as though it was|Socketed Items act as/i.test(clean)) {
       actsAsOtherSlot = true;
     }
-    let mEff = clean.match(/^(\d+)% increased effect of Socketed (?:Augment )?Items$/i);
+    let mEff = clean.match(/^(\d+)% increased effect of Socketed Augment Items$/i);
     if (mEff) {
       augmentEffectPct += Number(mEff[1]);
       continue;
