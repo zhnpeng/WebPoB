@@ -1,3 +1,4 @@
+import { evaluateSpiritReservations } from './spiritReservation.js';
 /**
  * Stage 2 — CalcDefence:
  *   Computes final Str/Dex/Int and attribute-derived bonuses, resource pools & conversions
@@ -84,7 +85,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     auraEval,
     auraMinionDb,
     auraEnemyDb,
-    totalSpiritReserved,
+    totalSpiritReserved: legacySpiritReserved,
     maxPower,
     maxFrenzy,
     maxEndurance,
@@ -612,44 +613,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     if (extraLifeResPct > 0) {
       totalLifeReservedFlat += Math.ceil(life * (extraLifeResPct / 100) - 1e-9);
     }
-    // PoE 2 LifeReservePercentPerSpirit supports (e.g. Atziri's Communion: reserves 0.66% Life per Spirit reserved by linked skill)
     if (build.game === 'poe2') {
-      const resEffDiv = Math.max(0.1, 1 + lifeResEff / 100);
-      for (const grp of build.skills) {
-        if (!grp.enabled) continue;
-        let pctPerSpirit = 0;
-        let groupSpiritBase = 0;
-        let hasBlasphemy = false;
-        let blasphemyCurseCount = 0;
-        for (const gm of grp.gems) {
-          if (!gm.enabled) continue;
-          const gd = getGemById('poe2', gm.gemId);
-          if (!gd) continue;
-          const cmods = resolveGemLevelEntry(gd, gm.level)?.compiledMods ?? gd.compiledMods ?? [];
-          for (const cm of cmods) {
-            if (cm.name === 'LifeReservePercentPerSpirit' && typeof cm.value === 'number' && cm.value > 0) {
-              pctPerSpirit += cm.value;
-            }
-          }
-          if (gd.id === 'poe2_blasphemy' || gd.name.en.trim().toLowerCase() === 'blasphemy') {
-            hasBlasphemy = true;
-          } else if (gd.category === 'active' && gd.tags.some((t) => t.toLowerCase() === 'curse')) {
-            blasphemyCurseCount += 1;
-          }
-          if (typeof gd.spiritReservation === 'number' && gd.spiritReservation > 0) {
-            groupSpiritBase += gd.spiritReservation;
-          }
-        }
-        if (pctPerSpirit > 0) {
-          if (hasBlasphemy && blasphemyCurseCount > 0) {
-            groupSpiritBase = Math.max(groupSpiritBase, blasphemyCurseCount * 60);
-          }
-          if (groupSpiritBase > 0) {
-            const effLifePct = Math.max(0, (groupSpiritBase * pctPerSpirit) / resEffDiv);
-            totalLifeReservedFlat += Math.ceil(life * (effLifePct / 100) - 1e-9);
-          }
-        }
-      }
+      const converted = evaluateSpiritReservations(build, db, 0);
+      totalLifeReservedFlat += Math.ceil(life * converted.lifePercent / 100 - 1e-9);
     }
   }
   const lifeUnreserved = Math.max(0, life - totalLifeReservedFlat);
@@ -1145,7 +1111,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       : 0;
   const manaUnreserved = Math.max(0, mana - totalManaReservedFlat);
   db.setStat('ManaUnreserved', manaUnreserved);
-  const spiritUnreserved = spirit - totalSpiritReserved;
+  const spiritReservation = build.game === 'poe2' ? evaluateSpiritReservations(build, db, spirit) : undefined;
+  const rawSpiritReserved = spiritReservation?.total ?? legacySpiritReserved;
+  const totalSpiritReserved = build.game === 'poe2' ? Math.min(spirit, rawSpiritReserved) : rawSpiritReserved;
+  const spiritUnreserved = spirit - rawSpiritReserved;
 
   // Guard skills (Molten Shell / Steelskin / Arcane Cloak) add a temporary hit-absorption pool.
   let guardPool = 0;
@@ -1338,6 +1307,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     manaRegen,
     spirit,
     spiritReserved: totalSpiritReserved,
+    ...(spiritReservation ? { spiritReservations: spiritReservation.entries } : {}),
     spiritUnreserved,
     armour,
     physDamageReduction,

@@ -2105,4 +2105,92 @@ Never deal Critical Hits"/></ConfigSet></Config>
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v034_spirit_quality_support_efficiency',
+    title: 'PoE 2 Spirit: quality, support multipliers and Spirit efficiency',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1"><Gem nameSpec="Spark" skillId="SparkPlayer" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" set1="true" set2="true" ><Gem nameSpec="Ghost Dance" skillId="GhostDancePlayer" level="20" quality="20" enabled="true" /><Gem nameSpec="Dialla's Desire" skillId="SupportDiallasDesirePlayer" level="1" quality="0" enabled="true" /></Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+300 to Spirit
+18% increased Spirit Reservation Efficiency"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v034_spirit_minion_unit_rounding_free_count',
+    title: 'PoE 2 Spirit: per-minion rounding and free Skeletal Warriors',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1"><Gem nameSpec="Spark" skillId="SparkPlayer" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" set1="true" set2="true" ><Gem nameSpec="Skeletal Storm Mage" skillId="SummonSkeletalStormMagesPlayer" level="20" quality="0" enabled="true" count="11"/></Skill><Skill enabled="true" set1="true" set2="true" ><Gem nameSpec="Skeletal Warrior" skillId="SummonSkeletalWarriorsPlayer" level="20" quality="0" enabled="true" count="5"/></Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+1000 to Spirit
+18% increased Spirit Reservation Efficiency"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v034_spirit_inactive_sceptre_supports',
+    title: 'PoE 2 Spirit: inactive Sceptre grants with ExtraSpirit supports',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1"><Gem nameSpec="Spark" skillId="SparkPlayer" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" set1="true" set2="true" slot="Weapon 1 Swap" source="Item:1:Synthetic Sceptre, Omen Sceptre"><Gem nameSpec="Malice" skillId="MalicePlayer" level="20" quality="0" enabled="true" /><Gem nameSpec="Vitality II" skillId="SupportVitalityPlayerTwo" level="1" quality="0" enabled="true" /></Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Synthetic Sceptre
+Omen Sceptre
+Quality: 20
+Implicits: 1
+Grants Skill: Level 20 Malice
+</Item><ItemSet id="1"><Slot name="Weapon 1 Swap" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string=""/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v034_spirit_companion_ancestral_bond',
+    title: 'PoE 2 Spirit: Companion percent and Ancestral Bond totems',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1"><BeastCompanion id="Metadata/Monsters/LeagueAbyss/Lightless/Cocoon3Spectre"/></Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1"><Gem nameSpec="Spark" skillId="SparkPlayer" level="20" quality="0" enabled="true" /></Skill><Skill enabled="true" set1="true" set2="true" ><Gem gemId="Metadata/Items/Gems/SkillGemSummonBeast" variantId="SummonBeast" nameSpec="Companion: Lightless Abomination" skillId="SummonBeastPlayer" level="20" quality="0" enabled="true" skillMinion="Metadata/Monsters/LeagueAbyss/Lightless/Cocoon3Spectre" skillMinionCalcs="Metadata/Monsters/LeagueAbyss/Lightless/Cocoon3Spectre"/></Skill><Skill enabled="true" set1="true" set2="true" ><Gem nameSpec="Dark Effigy" skillId="DarkEffigyPlayer" level="20" quality="0" enabled="true" count="2"/></Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+1000 to Spirit
+Your Totem Limit is doubled
+Totems reserve 75 Spirit each"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v034_spirit_sceptre_stale_header_rune',
+    title: 'PoE 2 Spirit: recompute Sceptre local modifiers and Rune without weapon Quality',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true"><Gem nameSpec="Spark" skillId="SparkPlayer" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Synthetic Sceptre
+Stoic Sceptre
+Spirit: 176
+Quality: 20
+Sockets: S
+Rune: Rabbit Idol
+Implicits: 2
+{enchant}{rune}10% increased Spirit
+25% increased Spirit
+22% increased Spirit
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
 ];

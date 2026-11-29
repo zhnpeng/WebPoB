@@ -356,6 +356,8 @@ export interface GemInstance {
   count?: number;
   /** Optional explicit Spirit reservation override (e.g. 0 for Sceptre-granted PoE 2 auras). */
   spiritReservationOverride?: number;
+  /** Item-granted base reservation is free; linked ExtraSpirit still reserves Spirit. */
+  noReservation?: boolean;
   /** Selected 1-based skill part index (PoB `skillPart` / `skillPartCalcs`). */
   skillPart?: number;
   /** Selected 1-based PoE 2 statSet index (PoB2 `statSetIndex` / `statSetIndexCalcs`). */
@@ -691,6 +693,27 @@ export interface CalcOffenceOutput {
   manaPerSecond: number;
 }
 
+export interface SpiritReservationEntry {
+  groupId: string;
+  instanceId?: string;
+  gemId: string;
+  skillName: LocalizedText;
+  enabled: boolean;
+  activeInWeaponSet: boolean;
+  /** Base flat Spirit (active skill + linked ExtraSpirit supports), before efficiency/multipliers. */
+  baseFlat: number;
+  /** Base % Spirit reservation (e.g. Tamed Beast Companion), before efficiency/multipliers. */
+  basePercent?: number;
+  /** Minion / totem count multiplier (1 for normal persistent skills). */
+  count: number;
+  /** Free minion count deducted (e.g. Rattling Sceptre Skeletal Warriors). */
+  freeCount?: number;
+  /** Effective Spirit reserved in the active weapon set. */
+  reserved: number;
+  /** Optional reason why `reserved === 0` or inactive in current weapon set. */
+  inactiveReason?: 'inactive_weapon_set' | 'weapon_requirement' | 'no_reservation' | 'converted_to_life';
+}
+
 export interface CalcDefenceOutput {
   str: number;
   dex: number;
@@ -707,6 +730,7 @@ export interface CalcDefenceOutput {
   spirit: number;
   spiritReserved: number;
   spiritUnreserved: number;
+  spiritReservations?: SpiritReservationEntry[];
   armour: number;
   physDamageReduction: number;
   evasion: number;

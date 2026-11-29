@@ -359,7 +359,8 @@ export function buildToPobXml(build: Build): string {
             : def
               ? def.name.en.replace(/\s+Support$/i, '')
               : gem.gemId;
-        const countAttr = gem.count && gem.count > 1 ? ` count="${gem.count}"` : '';
+        const countAttr = (gem.count && gem.count > 1 ? ` count="${gem.count}"` : '') +
+          (gem.noReservation !== undefined ? ` noReservation="${gem.noReservation}"` : '');
         const gemPartAttr =
           gem.skillPart !== undefined && gem.skillPart >= 1
             ? ` skillPart="${gem.skillPart}" skillPartCalcs="${gem.skillPart}"`
@@ -985,6 +986,7 @@ export function xmlToBuild(xml: string): Build {
             enabled: gAttrs.enabled !== 'false',
             ...(corruptLevel !== 0 ? { corruptLevel } : {}),
             ...(gemCorrupted !== undefined ? { corrupted: gemCorrupted } : {}),
+            ...(gAttrs.noReservation !== undefined ? { noReservation: gAttrs.noReservation === 'true' } : {}),
             ...(gemSkillMinion ? { skillMinion: gemSkillMinion } : {}),
             ...(gemSkillMinionSkill !== undefined ? { skillMinionSkill: gemSkillMinionSkill } : {}),
             ...(gAttrs.skillMinionItemSet && gAttrs.skillMinionItemSet !== 'nil'

@@ -824,7 +824,7 @@ export function resolveItemEffectiveStats(
   // is scaled by local `% increased/reduced Spirit` (and NOT scaled by weapon quality).
   // Preserve `!hasImplicitFlatSpirit` when `!item.rawText` so synthetic/WeGame items with pre-baked `+100` do not double-count.
   const injectSceptreBaseSpirit =
-    isPoe2Sceptre && !hasPrecomputedSpiritHeader && (Boolean(item.rawText) || !hasImplicitFlatSpirit);
+    isPoe2Sceptre && (Boolean(item.rawText) || !hasImplicitFlatSpirit);
   const isLocalSceptreSpiritLine = (l: string): boolean => {
     const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
     if (/^\d+%\s+(?:increased|reduced)\s+Spirit$/i.test(clean)) return true;
@@ -844,6 +844,11 @@ export function resolveItemEffectiveStats(
       const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
       const mFlat = clean.match(/^\+(\d+)\s+to\s+Spirit$/i);
       if (mFlat) {
+        // The codec adds the saved panel header as an implicit. Rebuild local
+        // Spirit from the actual modifiers, as PoB does, rather than counting
+        // the imported header as an additional local flat modifier.
+        const header = item.rawText?.match(/^(?:Spirit|精魂)\s*[:：]\s*\+?(\d+)/im);
+        if (header && effectiveImplicits.includes(l) && Number(mFlat[1]) === Number(header[1])) continue;
         localFlatSpirit += Number(mFlat[1]);
         continue;
       }

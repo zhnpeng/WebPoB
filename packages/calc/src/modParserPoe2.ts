@@ -408,6 +408,39 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     ],
   },
   {
+    pattern: /^(\d+)% increased Reservation Efficiency of Skills which create Undead Minions$/i,
+    build: (m, src) => [{ ...mkMod('ReservationEfficiency', 'INC', Number(m[1]), src),
+      tags: [{ type: 'SkillType' as const, skillType: 'CreatesUndeadMinion' }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Spirit Reservation Efficiency of Buff Skills per (\d+) maximum Life$/i,
+    build: (m, src) => [{ ...mkMod('SpiritReservationEfficiency', 'INC', Number(m[1]), src),
+      tags: [{ type: 'SkillType' as const, skillType: 'Buff' }, { type: 'PerStat' as const, stat: 'Life', div: Number(m[2]) }] }],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced|more|less) Reservation of (Herald|Companion|Minion) Skills$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [{ ...mkMod('SpiritReserved', type, value, src), tags: [{ type: 'SkillType' as const, skillType: m[3]! }] }];
+    },
+  },
+  {
+    pattern: /^Persistent Buffs have (\d+)% (increased|reduced|more|less) Reservation$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [{ ...mkMod('SpiritReserved', type, value, src), tags: [
+        { type: 'SkillType' as const, skillType: 'Persistent' }, { type: 'SkillType' as const, skillType: 'Buff' },
+      ] }];
+    },
+  },
+  {
+    pattern: /^(Meta|Minion|Companion|non-Companion|Herald|Aura) Skills have (\d+)% (increased|reduced|more|less) Reservation Efficiency$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[2]!, m[3]!);
+      return [mkMod(`${m[1]!.replace(/[^A-Za-z]/g, '')}ReservationEfficiency`, type, value, src)];
+    },
+  },
+  {
     pattern: /^(\d+)% (increased|reduced|more|less) Reservation Efficiency of (Companion|non-Companion|Herald|Aura|Minion) Skills$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);

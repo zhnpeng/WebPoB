@@ -38,6 +38,11 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
     if (!itemId) continue;
     const item = build.items[itemId];
     if (item) {
+      // PoB2 0.5 rejects the retired tier-prefixed bases when loading an item.
+      // The codec retains their normalized names for display, so also consult
+      // the original base line before admitting them to calculation equipment.
+      const originalBase = item.rawText?.trim().split(/\r?\n/)[2]?.trim();
+      if (build.game === 'poe2' && originalBase && /^(?:Expert|Advanced)\s/.test(originalBase)) continue;
       result.push({ slot, item });
     }
   }

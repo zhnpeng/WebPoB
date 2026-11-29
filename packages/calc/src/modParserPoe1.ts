@@ -1,10 +1,10 @@
-import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webpob/core';
+import { KeywordFlag, ModFlag, type GameId, type Mod, type ModTag, type ModType } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 
 export interface ModRule {
   poe1Only?: boolean;
   pattern: RegExp;
-  build: (match: RegExpMatchArray, source: string) => Mod[];
+  build: (match: RegExpMatchArray, source: string, opts?: { game?: GameId }) => Mod[];
 }
 
 function mkMod(
@@ -1072,7 +1072,11 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(\d+)% increased (?:Mana )?Reservation Efficiency of (?:Skills|Mana|Aura Skills|Herald Skills|Curse Aura Skills|Skills that throw Mines)$/i,
-    build: (m, src) => [mkMod('ManaReservationEfficiency', 'INC', Number(m[1]), src)],
+    build: (m, src, opts) => [mkMod(opts?.game === 'poe2'
+      ? /Herald Skills/i.test(m[0]) ? 'HeraldReservationEfficiency'
+        : /Curse Aura Skills/i.test(m[0]) ? 'CurseReservationEfficiency'
+          : /Aura Skills/i.test(m[0]) ? 'AuraReservationEfficiency' : 'ReservationEfficiency'
+      : 'ManaReservationEfficiency', 'INC', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% of Physical Damage from Hits taken as (Fire|Cold|Lightning|Chaos)(?: Damage)?$/i,

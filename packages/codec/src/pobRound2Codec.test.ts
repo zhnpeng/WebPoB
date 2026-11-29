@@ -3,6 +3,17 @@ import { buildToPobXml, xmlToBuild } from './pobCode.js';
 import { formatItemToPobText, parseItemText } from './itemParser.js';
 
 describe('Round 2 Codec Extensions: multi-part skills, Vaal globals, PoE 2 statSet & runes', () => {
+  it.each([true, false])('preserves explicit noReservation=%s for item-granted base reservation', (noReservation) => {
+    const build = xmlToBuild(`<PathOfBuilding2><Build className="Sorceress" level="90"/>
+      <Tree><Spec nodes=""/></Tree><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
+      <Gem nameSpec="Spark" level="20" quality="0" enabled="true" noReservation="${noReservation}"/>
+      </Skill></SkillSet></Skills><Items/><Config/></PathOfBuilding2>`);
+    expect(build.skills[0]!.gems[0]!.noReservation).toBe(noReservation);
+    const xml = buildToPobXml(build);
+    expect(xml).toContain(`noReservation="${noReservation}"`);
+    expect(xmlToBuild(xml).skills[0]!.gems[0]!.noReservation).toBe(noReservation);
+  });
+
   it.each([true, false])('round-trips PoE 2 raw buff configuration and projectile selection (Demon Form %s)', (inDemonForm) => {
     const rawInputs = { configResonanceCount: 255, elementalConfluxElement: 2, windDancerStacks: 4,
       scavengedPlatingStacks: 12, inDemonForm, demonFormStacks: 17 };

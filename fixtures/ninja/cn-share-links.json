@@ -50,8 +50,7 @@
         "expectPositiveDps": true,
         "expectPositiveEhp": true,
         "minSpirit": 248,
-        "allowOverReservedSpirit": true,
-        "exactSpiritUnreserved": -117,
+        "exactSpiritUnreserved": 8,
         "requireNodeIds": [63493],
         "exactResists": {
           "fire": 75,

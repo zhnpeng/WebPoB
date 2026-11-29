@@ -97,6 +97,7 @@ import {
   weaponTypeToModFlags,
 } from './calcSharedHelpers.js';
 import { getStructuredPassiveMods } from './statMatcher.js';
+import { spiritSkillAvailability } from './spiritReservation.js';
 
 export interface CalcSetupResult {
   attackShrines: boolean;
@@ -484,7 +485,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         : splitEffectiveStats;
     // Supply game context only for the changed speed/burning rules, preserving
     // legacy passive parsing for unrelated game-exclusive phrasing.
-    const gameAwareStats = effectiveStats.filter((line) => /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage|Effect of your Mark Skills)$/i.test(normalizeStatLineToEn(line)));
+    const gameAwareStats = effectiveStats.filter((line) => (build.game === 'poe2' && /Reservation|Spirit/i.test(line)) || /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage|Effect of your Mark Skills)$/i.test(normalizeStatLineToEn(line)));
     const nodeSource = `Tree: ${tattooOverride?.name ?? node.name.en}`;
     let parsedNodeMods = [
       ...parseModLines(effectiveStats.filter((line) => !gameAwareStats.includes(line)), nodeSource),
@@ -1078,7 +1079,11 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     // Two-handed main-hand weapons disable off-hand shields/foci/weapons (except Bow + Quiver or Giant's Blood 1H wield)
     if (slot === offWeaponSlot && mainWeaponResolved && !mainFitsOneHand) {
       const offIsQuiver = /quiver/i.test(rawItem.baseName);
-      if (!(mainWeaponResolved.weaponType === 'Bow' && offIsQuiver)) {
+      const lordAllowsSceptre = build.game === 'poe2' && mainWeaponResolved.weaponType === 'Talisman' &&
+        db.flag('LordOfTheWilds') && /Sceptre/i.test(rawItem.baseName) && rawItem.rarity !== 'UNIQUE';
+      const instrumentsAllowsFocus = build.game === 'poe2' && mainWeaponResolved.weaponType === 'Staff' &&
+        /Focus/i.test(rawItem.baseName) && allAllocatedNodeDefs.some(node => node.name.en === 'Instruments of Power');
+      if (!(mainWeaponResolved.weaponType === 'Bow' && offIsQuiver) && !lordAllowsSceptre && !instrumentsAllowsFocus) {
         continue;
       }
     }
@@ -2910,6 +2915,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       if (gm.enabled) {
         const gd = getGemById(build.game, gm.gemId);
         if (gd && gd.category === 'active') {
+          if (build.game === 'poe2' && (gd.skillTypes?.includes('HasReservation') || gd.skillTypes?.includes('Persistent')) && spiritSkillAvailability(build, grp, gm, gd, db)) nextGm = { ...nextGm, enabled: false };
           const tagsLower = new Set(gd.tags.map((t) => t.toLowerCase()));
           if (tagsLower.has('curse') && !tagsLower.has('mark')) {
             const best = bestCurseByName.get(gd.name.en.trim().toLowerCase());

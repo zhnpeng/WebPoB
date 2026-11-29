@@ -1,3 +1,4 @@
+import { evaluateSpiritReservations } from './spiritReservation.js';
 import {
   KeywordFlag,
   ModFlag,
@@ -2815,7 +2816,6 @@ export function evaluateAurasAndWatchersEye(
   }
 
   const deduped = new Map<string, CandidateAura>();
-  const nonGlobalPersistentExtraSpirit = new Map<string, number>();
   let hasCombustionGroup = false;
   let skitterbotAppliedBonechill = false;
   let nonSkitterBonechillFound = false;
@@ -2898,7 +2898,7 @@ export function evaluateAurasAndWatchersEye(
     ) {
       continue;
     }
-    if (build.game === 'poe1' && group.slot) {
+    if (group.slot) {
       const isSwapSlot = group.slot === 'Weapon 1 Swap' || group.slot === 'Weapon 2 Swap';
       const isMainWeaponSlot = group.slot === 'Weapon 1' || group.slot === 'Weapon 2';
       if (build.activeWeaponSet === 1 && isSwapSlot) continue;
@@ -3529,26 +3529,7 @@ export function evaluateAurasAndWatchersEye(
           isElementalConfluxBuff ||
           hasGlobalEffectCmod ||
           (def.category === 'active' && (isAura || isCurseOrMark || (def.spiritReservation ?? 0) > 0));
-        if (!isGlobalBuff) {
-          if (
-            build.game === 'poe2' &&
-            def.category === 'active' &&
-            poe2GroupSpiritSupportByFamily.size > 0 &&
-            (tags.has('persistent') || tags.has('companion'))
-          ) {
-            const activeIsFromItem = Boolean(gemInst.fromItem || group.slot);
-            let extraSpirit = 0;
-            for (const supEntry of poe2GroupSpiritSupportByFamily.values()) {
-              if (canSupportActiveSkill(supEntry.def, def, { activeIsFromItem })) {
-                extraSpirit += supEntry.spiritCost;
-              }
-            }
-            if (extraSpirit > (nonGlobalPersistentExtraSpirit.get(def.id) ?? 0)) {
-              nonGlobalPersistentExtraSpirit.set(def.id, extraSpirit);
-            }
-          }
-          continue;
-        }
+        if (!isGlobalBuff) continue;
 
         const isEnemyOnlyAura = canonicalAuraName === 'Pride';
         const defForBonus =
@@ -4790,40 +4771,6 @@ export function evaluateAurasAndWatchersEye(
       }
     }
 
-    const spiritUnitCost =
-      (gemInst.spiritReservationOverride ?? def.spiritReservation ?? 0) +
-      (build.game === 'poe2' ? cand.extraSpiritReservation : 0);
-    if (spiritUnitCost > 0) {
-      const spiritCount = def.minionBase && (gemInst.count ?? 1) > 1 ? Math.floor(gemInst.count!) : 1;
-      const totalUnitSpirit = spiritUnitCost * spiritCount;
-      // PoE 2 Atziri's Communion (`LifeReservePercentPerSpirit = 0.66`): converts Spirit reservation into % Life reservation!
-      if (build.game === 'poe2' && cand.groupHasAtziriCommunion) {
-        const baseLifePct = Math.round(totalUnitSpirit * 0.66 * 100) / 100;
-        const { effectivePct, effectiveFlat } = computeReservationAmounts(
-          baseLifePct,
-          0,
-          1,
-          globalLifeResEff + cand.localResEffPct,
-          maxLife,
-        );
-        lifeReservations.push({
-          gemId: def.id,
-          gemName: def.name.en,
-          pool: 'Life',
-          basePct: baseLifePct,
-          baseFlat: 0,
-          multiplier: 1,
-          localEfficiencyPct: cand.localResEffPct,
-          effectivePct,
-          effectiveFlat,
-          zeroedByBlessing: false,
-        });
-        totalLifeReservedPct += effectivePct;
-        totalLifeReservedFlat += effectiveFlat;
-      } else {
-        totalSpiritReserved += totalUnitSpirit;
-      }
-    }
 
     auras.push({
       gemId: def.id,
@@ -4854,9 +4801,7 @@ export function evaluateAurasAndWatchersEye(
   for (const cand of nonCurseCandidates) {
     evaluateCandidate(cand);
   }
-  for (const extraSpirit of nonGlobalPersistentExtraSpirit.values()) {
-    totalSpiritReserved += extraSpirit;
-  }
+
 
   // Propagate canonical aura names from imported Party / Mercenary auras (`<Party><ImportedBuffs name="Aura">`)
   // so Watcher's Eye `while affected by <Aura>` mods activate for party-granted auras (note: Sublime Vision only
@@ -5653,7 +5598,9 @@ export function evaluateAurasAndWatchersEye(
     totalManaReservedFlat,
     totalLifeReservedPct: Math.round(totalLifeReservedPct * 100) / 100,
     totalLifeReservedFlat,
-    totalSpiritReserved,
+    totalSpiritReserved: build.game === 'poe2'
+      ? evaluateSpiritReservations(build, playerDb, Math.round(playerDb.calcStat('Spirit').total)).total
+      : totalSpiritReserved,
     watchersEyeLines,
     watchersEyeMods,
   };

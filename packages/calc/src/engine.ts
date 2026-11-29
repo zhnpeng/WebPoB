@@ -14,6 +14,7 @@ import { assembleCalcOutput, computeNodePowerWithRunner } from './calcBreakdown.
 import { runCalcDefence } from './calcDefence.js';
 import { computeOffence } from './calcOffence.js';
 import { runCalcSetup } from './calcSetup.js';
+import { setReservationDefaultWeaponSet } from './spiritReservation.js';
 import {
   getPoe2SkillWeaponTypes,
   isPoe2MetaGemDefinition,
@@ -144,7 +145,7 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
         return calculateBuildSingleWeaponSet({
           ...inputBuild,
           activeWeaponSet: altSet,
-        });
+        }, inputBuild.activeWeaponSet);
       }
     }
   }
@@ -153,7 +154,7 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
     const offOut = calculateBuildSingleWeaponSet({
       ...inputBuild,
       activeWeaponSet: resolvedWeaponSet,
-    });
+    }, inputBuild.activeWeaponSet);
     return {
       ...defOut,
       offence: offOut.offence,
@@ -162,7 +163,8 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
   return calculateBuildSingleWeaponSet(inputBuild);
 }
 
-function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
+function calculateBuildSingleWeaponSet(build: Build, defaultWeaponSet = build.activeWeaponSet): CalcOutput {
+  setReservationDefaultWeaponSet(build, defaultWeaponSet);
   const setup = runCalcSetup(build);
   const def = runCalcDefence(build, setup);
   const offence = computeOffence(

@@ -1050,7 +1050,8 @@ describe('@webpob/calc', () => {
         },
       ],
     });
-    expect(duplicateAura.defence.spiritReserved).toBe(singleAura.defence.spiritReserved);
+    // Effects deduplicate, but distinct socket groups reserve independently.
+    expect(duplicateAura.defence.spiritReserved).toBe(singleAura.defence.spiritReserved * 2);
   });
 
   it('allows dual-wielding two-handed maces/axes/swords and disables Body Armour when PoE 2 The Bringer of Rain (祭礼之雨) is equipped', () => {

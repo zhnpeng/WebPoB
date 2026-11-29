@@ -28,6 +28,7 @@ import { ModFlag, type Build, type Item } from '@webpob/core';
 import { runCalcSetup } from './calcSetup.js';
 import { ModDB } from './modDb.js';
 import { evaluatePersistentBuffAndStanceSkills } from './multiPartAndMetaRuntime.js';
+import { evaluateSpiritReservations } from './spiritReservation.js';
 
 /**
  * Mechanism-Layer Regression Suite (modeled on upstream PoB `spec/System/`).
@@ -3258,6 +3259,148 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         mainSkillGroupId: 'main' };
     }
 
+    it('rounds PoE 2 Spirit per minion before multiplying counts, preserves distinct groups, and subtracts free warriors', () => {
+      const build = spiritMechanismBuild();
+      build.config.customMods = '+1000 to Spirit\n18% increased Spirit Reservation Efficiency';
+      build.skills.push(...[
+        ['mages', 'poe2_skeletalstormmage', 11], ['more-mages', 'poe2_skeletalstormmage', 2], ['warriors', 'poe2_skeletalwarrior', 5],
+      ].map(([id, gemId, count]) => ({ id: String(id), label: String(id), enabled: true,
+        gems: [{ instanceId: String(id), gemId: String(gemId), count: Number(count), level: 20, quality: 0, enabled: true }] })));
+      const out = calculateBuild(build).defence;
+      expect(out.spirit).toBe(1100);
+      expect(out.spiritReserved).toBe(363 + 66 + 51);
+      expect(out.spiritUnreserved).toBe(620);
+      expect(out.spiritReservations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ groupId: 'mages', baseFlat: 39, count: 11, reserved: 363 }),
+        expect.objectContaining({ groupId: 'more-mages', count: 2, reserved: 66 }),
+        expect.objectContaining({ groupId: 'warriors', count: 5, freeCount: 2, reserved: 51 }),
+      ]));
+      expect(out.spiritReservations!.reduce((sum, entry) => sum + entry.reserved, 0)).toBe(out.spiritReserved);
+    });
+
+    it('applies gem quality efficiency, support multipliers and supports to Spirit, with clamped over-reservation breakdowns', () => {
+      const build = spiritMechanismBuild();
+      build.skills.push({ id: 'ghost', label: 'Ghost Dance', enabled: true,
+        gems: [{ instanceId: 'ghost', gemId: 'poe2_ghostdance', level: 20, quality: 20, enabled: true }] });
+      expect(calculateBuild(build).defence.spiritReserved).toBe(25);
+      build.skills[1]!.gems.push({ instanceId: 'dialla', gemId: 'poe2_diallasdesiresupport', level: 1, quality: 0, enabled: true });
+      // Dialla adds 5 quality and has a native 0.9 reservation multiplier.
+      expect(calculateBuild(build).defence.spiritReserved).toBe(22);
+      build.skills.push({ id: 'trinity', label: 'Trinity', enabled: true,
+        gems: [{ instanceId: 'trinity', gemId: 'poe2_trinity', level: 20, quality: 0, enabled: true }] });
+      const out = calculateBuild(build).defence;
+      expect(out.spiritReserved).toBe(100);
+      expect(out.spiritUnreserved).toBe(-22);
+      expect(out.spiritReservations!.reduce((sum, entry) => sum + entry.reserved, 0)).toBe(100);
+    });
+
+    it('reports inactive and unequipped item-granted Sceptre skills and native free reservation', () => {
+      const build = spiritMechanismBuild();
+      const sceptre: Item = { id: 'sceptre', name: 'Synthetic Sceptre', baseName: 'Shrine Sceptre', rarity: 'RARE', slotType: 'Weapon 1',
+        quality: 0, implicits: [], explicits: [] };
+      build.items = { sceptre }; build.equipped = { 'Weapon 1 Swap': 'sceptre' };
+      build.skills.push({ id: 'purity', label: 'Purity of Fire', enabled: true, slot: 'Weapon 1 Swap', source: 'Item:sceptre',
+        gems: [{ instanceId: 'purity', gemId: 'poe2_purityoffire', fromItem: true, level: 20, quality: 0, enabled: true },
+          { instanceId: 'vitality', gemId: 'poe2_vitalitysupporttwo', level: 1, quality: 0, enabled: true }] });
+      expect(calculateBuild(build).defence.spiritReservations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ groupId: 'purity', reserved: 0, activeInWeaponSet: false, inactiveReason: 'inactive_weapon_set' }),
+      ]));
+      build.skills[1]!.slot = 'Weapon 1';
+      expect(calculateBuild(build).defence.spiritReservations![0]).toMatchObject({ reserved: 0, inactiveReason: 'weapon_requirement' });
+      build.equipped = { 'Weapon 1': 'sceptre' };
+      expect(calculateBuild(build).defence.spiritReservations![0]).toMatchObject({ reserved: 0, inactiveReason: 'no_reservation' });
+    });
+
+    it('counts Blasphemy curses once and converts Spirit to Life once with Atziri\'s Communion', () => {
+      const build = spiritMechanismBuild();
+      build.skills.push({ id: 'blasphemy', label: 'Blasphemy', enabled: true,
+        gems: ['poe2_blasphemy', 'poe2_temporalchains', 'poe2_enfeeble', 'poe2_claritysupport', 'poe2_atziriscommunionsupport']
+          .map(gemId => ({ instanceId: gemId, gemId, level: 20, quality: gemId === 'poe2_blasphemy' ? 20 : 0, enabled: true })) });
+      const out = calculateBuild(build).defence;
+      expect(out.spiritReserved).toBe(0);
+      expect(out.spiritUnreserved).toBe(100);
+      expect(out.spiritReservations![0]).toMatchObject({ groupId: 'blasphemy', baseFlat: 130, reserved: 0, inactiveReason: 'converted_to_life' });
+      expect(out.lifeUnreserved).toBe(out.life - Math.ceil(out.life * 0.78));
+    });
+
+    it('reserves companion percentages once for the pool and Ancestral Bond Spirit per totem', () => {
+      const build = spiritMechanismBuild();
+      build.skills.push({ id: 'companion', label: 'Companion', enabled: true,
+        gems: [{ instanceId: 'companion', gemId: 'poe2_summonbeast', level: 20, quality: 0, enabled: true,
+          skillMinion: 'Metadata/Monsters/LeagueAbyss/Lightless/Cocoon3Spectre' }] });
+      build.skills.push({ id: 'totem', label: 'Dark Effigy', enabled: true,
+        gems: [{ instanceId: 'totem', gemId: 'poe2_darkeffigy', level: 20, quality: 0, enabled: true, count: 2 }] });
+      const db = new ModDB();
+      db.addMod({ name: 'AncestralBond', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Synthetic Keystone' });
+      db.addMod({ name: 'TotemSpiritReservation', type: 'BASE', value: 75, flags: 0, keywordFlags: 0, source: 'Synthetic Keystone' });
+      const result = evaluateSpiritReservations(build, db, 500);
+      expect(result.total).toBe(150 + 222);
+      expect(result.entries).toEqual(expect.arrayContaining([
+        expect.objectContaining({ groupId: 'companion', basePercent: 44.4, reserved: 222 }),
+        expect.objectContaining({ groupId: 'totem', baseFlat: 75, count: 2, reserved: 150 }),
+      ]));
+      db.addMods([
+        { name: 'SpiritReserved', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Synthetic Reservation' },
+        { name: 'Reserved', type: 'MORE', value: -10, flags: 0, keywordFlags: 0, source: 'Synthetic Reservation' },
+        { name: 'ReservationEfficiency', type: 'INC', value: 18, flags: 0, keywordFlags: 0, source: 'Synthetic Reservation' },
+        { name: 'ReservationEfficiency', type: 'MORE', value: 30, flags: 0, keywordFlags: 0, source: 'Synthetic Reservation' },
+      ]);
+      expect(evaluateSpiritReservations(build, db, 500).total).toBe(263);
+    });
+
+    it('rebuilds local Sceptre Spirit from modifiers instead of stale headers and ignores weapon quality', () => {
+      const build = spiritMechanismBuild();
+      const sceptre: Item = { id: 'sceptre', name: 'Synthetic Sceptre', baseName: 'Stoic Sceptre', rarity: 'RARE', slotType: 'Weapon 1',
+        quality: 20, localStatsPrecomputed: false, implicits: ['+176 to Spirit', '25% increased Spirit'], explicits: ['22% increased Spirit'],
+        rawText: 'Rarity: RARE\nSynthetic Sceptre\nStoic Sceptre\nSpirit: 176\nQuality: 20\nImplicits: 1\n25% increased Spirit\n22% increased Spirit' };
+      build.items = { sceptre }; build.equipped = { 'Weapon 1': 'sceptre' };
+      expect(calculateBuild(build).defence.spirit).toBe(247);
+      sceptre.quality = 0;
+      expect(calculateBuild(build).defence.spirit).toBe(247);
+    });
+
+    it('excludes an illegal off-hand Sceptre and its item-granted skill behind a two-handed weapon', () => {
+      const build = spiritMechanismBuild();
+      const staff = makeWeapon({ id: 'staff', baseName: 'Long Quarterstaff', weaponStats: {
+        weaponType: 'Quarterstaff', twoHanded: true, physicalMin: 10, physicalMax: 20, attacksPerSecond: 1, critChance: 0,
+      } });
+      const sceptre: Item = { id: 'sceptre', name: 'Synthetic Sceptre', baseName: 'Shrine Sceptre', rarity: 'RARE', slotType: 'Weapon 2',
+        quality: 0, implicits: ['+100 to Spirit'], explicits: [] };
+      build.items = { staff, sceptre }; build.equipped = { 'Weapon 1': 'staff', 'Weapon 2': 'sceptre' };
+      build.skills.push({ id: 'purity', label: 'Purity', enabled: true, slot: 'Weapon 2', source: 'Item:sceptre',
+        gems: [{ instanceId: 'purity', gemId: 'poe2_purityoffire', fromItem: true, level: 20, quality: 0, enabled: true }] });
+      const out = calculateBuild(build).defence;
+      expect(out.spirit).toBe(100);
+      expect(out.spiritReservations![0]).toMatchObject({ groupId: 'purity', reserved: 0, inactiveReason: 'weapon_requirement' });
+    });
+
+    it('Lord of the Wilds admits a rare off-hand Sceptre with a Talisman and keeps the unique restriction', () => {
+      const build = spiritMechanismBuild();
+      const lord = Object.values(getTreeForGame('poe2', '0_5').nodes).find(node => node.name.en === 'Lord of the Wilds')!;
+      build.tree.allocatedNodeIds = [lord.id];
+      const talisman = makeWeapon({ id: 'talisman', baseName: 'Lumbering Talisman', weaponStats: {
+        weaponType: 'Talisman', twoHanded: true, physicalMin: 10, physicalMax: 20, attacksPerSecond: 1, critChance: 0,
+      } });
+      const sceptre: Item = { id: 'sceptre', name: 'Synthetic Sceptre', baseName: 'Shrine Sceptre', rarity: 'RARE', slotType: 'Weapon 2',
+        quality: 0, implicits: ['+200 to Spirit'], explicits: [] };
+      build.items = { talisman, sceptre }; build.equipped = { 'Weapon 1': 'talisman', 'Weapon 2': 'sceptre' };
+      expect(calculateBuild(build).defence.spirit).toBe(150);
+      build.items.sceptre = { ...sceptre, rarity: 'UNIQUE' };
+      expect(calculateBuild(build).defence.spirit).toBe(50);
+    });
+
+    it('Invoker Spirit uses body local defences and excludes Spirit from equipment', () => {
+      const build = spiritMechanismBuild();
+      const lead = Object.values(getTreeForGame('poe2', '0_5').nodes).find(node => node.name.en === 'Lead me through Grace...')!;
+      build.tree.allocatedNodeIds = [lead.id];
+      const body: Item = { id: 'body', name: 'Synthetic Body Armour', baseName: 'Test Armour', rarity: 'RARE', slotType: 'Body Armour',
+        quality: 0, localStatsPrecomputed: false, armourStats: { evasion: 2000, energyShield: 400 }, implicits: [], explicits: ['+100 to Spirit'] };
+      build.items = { body }; build.equipped = { 'Body Armour': 'body' };
+      expect(calculateBuild(build).defence.spirit).toBe(250);
+      body.quality = 20;
+      expect(calculateBuild(build).defence.spirit).toBe(280);
+    });
+
     it('PoE 2 Trinity keeps raw resonance distinct from stacks and its quality speed threshold', () => {
       const build = spiritMechanismBuild();
       const baseline = calculateBuild(build);
@@ -3286,7 +3429,10 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       const build = spiritMechanismBuild();
       const armour: Item = { id: 'armour', name: 'Synthetic Armour', baseName: 'Test Armour', rarity: 'RARE', slotType: 'Body Armour',
         quality: 0, armourStats: { armour: 1000, evasion: 1000 }, implicits: [], explicits: [] };
-      build.items = { armour }; build.equipped = { 'Body Armour': 'armour' };
+      const staff = makeWeapon({ id: 'staff', baseName: 'Long Quarterstaff', weaponStats: {
+        weaponType: 'Quarterstaff', twoHanded: true, physicalMin: 10, physicalMax: 20, attacksPerSecond: 1, critChance: 0,
+      } });
+      build.items = { armour, staff }; build.equipped = { 'Body Armour': 'armour', 'Weapon 1': 'staff' };
       build.skills.push(...['poe2_winddancer', 'poe2_scavengedplating'].map((gemId) => ({ id: gemId, label: gemId, enabled: true,
         gems: [{ instanceId: gemId, gemId, level: 20, quality: 0, enabled: true, count: 1 }] })));
       build.config.rawInputs = { windDancerStacks: 0, scavengedPlatingStacks: 0 };
@@ -3976,10 +4122,10 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       };
 
       const out = calculateBuild(baseBuild);
-      // Scavenged Plating (30 + 15 + 10 = 55) + Sceptre Purity of Fire (0 + 40 = 40) + Spark (0) = 95 Spirit reserved
+      // Purity's native -100% ReservationMultiplier also zeroes linked ExtraSpirit.
       expect(out.defence.spirit).toBe(100);
-      expect(out.defence.spiritReserved).toBe(95);
-      expect(out.defence.spiritUnreserved).toBe(5);
+      expect(out.defence.spiritReserved).toBe(55);
+      expect(out.defence.spiritUnreserved).toBe(45);
     });
   });
 });
