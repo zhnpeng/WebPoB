@@ -1538,7 +1538,7 @@ export function evaluatePreStatBuildEnablingUniques(
       );
       if (mAddPoison) {
         const val = Number(mAddPoison[1]);
-        if (val > 0 && !hasStatSource(db, 'AdditionalPoisonChance', 'BASE', src, val)) {
+        if (val > 0 && !hasStatSource(db, 'AdditionalPoisonChance', 'BASE', item.name, val)) {
           db.addMod(mkMod('AdditionalPoisonChance', 'BASE', val, src));
           appliedSources.push(src);
         }
@@ -2328,16 +2328,11 @@ export function evaluatePostPoolBuildEnablingUniques(
       }
 
       // 12. Nebulis (Elemental Damage per 1% Fire/Cold/Lightning Resistance above 75%, & classic Cold/Lightning variant)
-      const hasPerStatResOver75 =
-        db.getEvalContext().stats.FireResistOver75 !== undefined ||
-        db.getEvalContext().stats.ColdResistOver75 !== undefined ||
-        db.getEvalContext().stats.LightningResistOver75 !== undefined;
       const mNebulisEle = line.match(
         /^(\d+)% increased Elemental Damage per 1% Fire, Cold, or Lightning Resistance above 75%$/i,
       );
       if (mNebulisEle) {
         const alreadyParsedNebulis =
-          hasPerStatResOver75 &&
           getRawModsForStat(db, 'ElementalDamage').some((m) =>
             m.tags?.some((t) => t.type === 'PerStat' && /ResistOver75$/.test(t.stat)),
           );
@@ -2364,7 +2359,6 @@ export function evaluatePostPoolBuildEnablingUniques(
         const bonus = steps * perPct;
         const statName = `${dmgElem}Damage`;
         const alreadyParsedSingle =
-          hasPerStatResOver75 &&
           getRawModsForStat(db, statName).some((m) =>
             m.tags?.some((t) => t.type === 'PerStat' && t.stat === `${resElem}ResistOver75`),
           );

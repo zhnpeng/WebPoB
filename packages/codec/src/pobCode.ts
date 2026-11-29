@@ -1612,7 +1612,7 @@ export function xmlToBuild(xml: string): Build {
           if (parts.length < 6) continue;
           const [valStr, srcStr, statName, modTypeStr, flagsStr, kwFlagsStr, tagsStr] = parts;
           if (!statName || !modTypeStr) continue;
-          if (modTypeStr !== 'BASE' && modTypeStr !== 'INC' && modTypeStr !== 'MORE' && modTypeStr !== 'FLAG' && modTypeStr !== 'OVERRIDE') {
+          if (modTypeStr !== 'BASE' && modTypeStr !== 'INC' && modTypeStr !== 'MORE' && modTypeStr !== 'FLAG' && modTypeStr !== 'OVERRIDE' && !(game === 'poe1' && modTypeStr === 'MAX')) {
             continue;
           }
           let value: number | boolean | string =

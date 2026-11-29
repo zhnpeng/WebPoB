@@ -46,10 +46,10 @@ describe('Wave 3 Worker 4 — poison states and Sacred Wisps', () => {
     return playerDb;
   };
 
-  it('Plague Bearer applies 20% less poison only in the configured Incubating state', () => {
+  it('Plague Bearer defaults to Incubating and removes its poison penalty while Infecting', () => {
     expect(plague('INC').more('Damage', 0, KeywordFlag.Poison)).toBeCloseTo(0.8);
     expect(plague('INF').more('Damage', 0, KeywordFlag.Poison)).toBe(1);
-    expect(plague().more('Damage', 0, KeywordFlag.Poison)).toBe(1);
+    expect(plague().more('Damage', 0, KeywordFlag.Poison)).toBeCloseTo(0.8, 6);
     expect(plague('INC').more('Damage')).toBe(1);
   });
 

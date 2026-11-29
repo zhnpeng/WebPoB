@@ -118,6 +118,49 @@ function dmgModName(raw?: string): string {
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
+    pattern: /^(\d+)% increased Damage for each unlinked Socket in Equipped Two Handed Weapon$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Multiplier' as const, var: 'UnlinkedSocketInWeapon 1' },
+        { type: 'Condition' as const, var: 'UsingTwoHandedWeapon' }] }],
+  },
+  {
+    pattern: /^(\d+)% more Damage with Hits from Herald Skills$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'MORE', Number(m[1]), src, ModFlag.Hit),
+      tags: [{ type: 'SkillType' as const, skillType: 'Herald' }] }],
+  },
+  {
+    pattern: /^You have (Lesser Brutal|Greater Shocking|Massive|Lesser Massive) Shrine Buff( while affected by no Flasks)?$/i,
+    build: (m, src) => [{ ...mkMod(`${m[1]!.replace(/ /g, '')}Shrine`, 'FLAG', true, src),
+      ...(m[2] ? { tags: [{ type: 'Condition' as const, var: 'UsingFlask', neg: true }] } : {}) }],
+  },
+  {
+    pattern: /^(\d+)% increased Effect of Shrine Buffs on you$/i,
+    build: (m, src) => [mkMod('ShrineBuffEffect', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Your Shocks can increase Damage taken by up to a maximum of (\d+)%$/i,
+    build: (m, src) => [mkMod('ShockMax', 'BASE', Number(m[1]) - 50, src)],
+  },
+  {
+    pattern: /^Goreblossom has \+(\d+) maximum Bloom$/i,
+    build: (m, src) => [mkMod('Multiplier:GoreblossomBloom', 'BASE', Number(m[1]), src),
+      mkMod('Multiplier:GoreblossomMaxBlooms', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(Attacks|Retaliation Skills) have (\d+)% Arcane Might(?: while wielding a Wand)?$/i,
+    build: (m, src) => {
+      const tags: ModTag[] = /^Retaliation/i.test(m[1]!) ? [{ type: 'SkillType', skillType: 'Retaliation' }] : [];
+      if (/while wielding a Wand$/i.test(m[0])) tags.push({ type: 'Condition', var: 'UsingWand' });
+      return [{ ...mkMod('SpellDamageAppliesToAttacks', 'FLAG', true, src), tags },
+        { ...mkMod('ImprovedSpellDamageAppliesToAttacks', 'MAX', Number(m[2]), src), tags }];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Spell Damage for each (\d+) (?:total )?Mana you have spent Recently,\s*up to (\d+)%$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Spell),
+      tags: [{ type: 'Multiplier', var: 'ManaSpentRecently', div: Number(m[2]), limit: Number(m[3]), limitTotal: true } as ModTag] }],
+  },
+  {
     pattern: /^(\d+)% increased Damage for each (?:time you've Warcried Recently|Warcry used Recently)$/i,
     build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
       tags: [{ type: 'Multiplier', var: 'WarcryUsedRecently' }] }],
@@ -1659,6 +1702,11 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^Skills gain Added Chaos Damage equal to (\d+)% of Life Cost, if Life Cost is not higher than the maximum you could spend$/i,
     build: (m, src) => [mkMod('AddedChaosDamageFromLifeCostPct', 'BASE', Number(m[1]), src)],
   },
+  {
+    pattern: /^Spells Cost \+(\d+)% of Life$/i,
+    build: (m, src) => [{ ...mkMod('LifeCostBase', 'BASE', Number(m[1]) / 100, src, ModFlag.Spell),
+      tags: [{ type: 'PerStat', stat: 'Life', div: 1 }] }],
+  },
   // 8. Enhanced Starlight & small Ward Bloodline nodes
   {
     pattern: /^(\d+)% increased Ward from Equipped Armour Items$/i,
@@ -2466,6 +2514,11 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod('SpellDamageAppliesToRetaliationPct', 'BASE', Number(m[1]), src)],
   },
   {
+    pattern: /^Increases and Reductions to Spell Damage also apply to Attacks at (\d+)% of their value$/i,
+    build: (m, src) => [mkMod('SpellDamageAppliesToAttacks', 'FLAG', true, src),
+      mkMod('ImprovedSpellDamageAppliesToAttacks', 'MAX', Number(m[1]), src)],
+  },
+  {
     pattern: /^Cover Enemies in Ash when they Hit you$/i,
     build: (_, src) => [mkMod('EnemyCoveredInAshOnHitYou', 'FLAG', true, src)],
   },
@@ -2646,6 +2699,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     pattern: /^Minions have Unholy Might$/i,
     build: (_, src) => [mkMod('MinionUnholyMight', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Nearby Enemies'? (Fire|Cold|Lightning|Chaos) Resistance is (-?\d+)%?$/i,
+    build: (m, src) => [mkMod(`Enemy${capFirst(m[1]!)}Resist`, 'OVERRIDE', Number(m[2]), src)],
   },
   {
     pattern: /^(\d+)% (increased|reduced) Soul Gain Prevention Duration$/i,
@@ -3311,6 +3368,11 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     },
   },
   // Wave 7I: Shard-C 10-build audit passives & uniques
+  {
+    pattern: /^Projectiles deal (\d+)% increased Damage with Hits and Ailments for each time they have Chained$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, 0, KeywordFlag.Hit | KeywordFlag.Ailment),
+      tags: [{ type: 'PerStat', stat: 'Chain', div: 1 }, { type: 'SkillType', skillType: 'Projectile' }] }],
+  },
   {
     pattern: /^Projectiles deal (\d+)% increased Damage with Hits and Ailments for each remaining Chain(?:, up to a maximum of (\d+)%)?$/i,
     build: (m, src) => {
