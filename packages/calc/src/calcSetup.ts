@@ -2481,8 +2481,13 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         } else if (rawKey === 'configResonanceCount') {
           const effRes =
             build.game === 'poe2'
-              ? Math.max(0, Math.min(10, rawVal > 10 ? Math.floor(rawVal / 30) : rawVal))
+              ? Math.floor(Math.max(0, Math.min(300, Number.isFinite(rawVal) ? rawVal : 0)) / 30)
               : Math.max(0, Math.min(50, rawVal));
+          if (build.game === 'poe2') {
+            db.setStat('HasExplicitRawResonance', 1);
+            db.setStat('RawResonanceCount', Math.max(0, Math.min(300, Number.isFinite(rawVal) ? rawVal : 0)));
+            db.setCondition('MultiplierThreshold:ResonanceCount:250', Number.isFinite(rawVal) && rawVal >= 250);
+          }
           db.setMultiplier('ResonanceCount', effRes);
           db.setStat('ResonanceCount', effRes);
         } else if (rawKey === 'configUnholyResonanceCount') {
@@ -2581,10 +2586,13 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         const rawRes = Number(cfg.rawInputs?.configResonanceCount ?? defaultRes);
         const effRes =
           build.game === 'poe2'
-            ? cfg.rawInputs?.configResonanceCount === undefined
-              ? 0
-              : Math.max(0, Math.min(10, rawRes > 10 ? Math.floor(rawRes / 30) : Math.floor(rawRes)))
+            ? Math.floor(Math.max(0, Math.min(300, Number.isFinite(rawRes) ? rawRes : 0)) / 30)
             : Math.max(0, Math.min(50, Number.isFinite(rawRes) ? rawRes : defaultRes));
+        if (build.game === 'poe2') {
+          db.setStat('HasExplicitRawResonance', 1);
+          db.setStat('RawResonanceCount', Math.max(0, Math.min(300, Number.isFinite(rawRes) ? rawRes : 0)));
+          db.setCondition('MultiplierThreshold:ResonanceCount:250', Number.isFinite(rawRes) && rawRes >= 250);
+        }
         db.setMultiplier('ResonanceCount', effRes);
         db.setStat('ResonanceCount', effRes);
       } else if (gn === 'demon form' && build.game === 'poe2' && cfg.rawInputs?.inDemonForm !== false) {

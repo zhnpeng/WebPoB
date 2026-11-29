@@ -4110,6 +4110,25 @@ export function evaluateAurasAndWatchersEye(
             );
           })
         : rawCombinedMods;
+    if (build.game === 'poe2' && lowerAuraName === 'charged staff' && compiledMods) {
+      const group = build.skills.find((group) => group.gems.includes(gemInst));
+      let linkedEffect = 0;
+      for (const support of group?.gems ?? []) {
+        if (!support.enabled) continue;
+        const supportDef = lookupGem(build.game, support.gemId);
+        if (supportDef?.category !== 'support') continue;
+        for (const mod of resolveAuraLevelCompiledMods(supportDef, support.level) ?? []) {
+          if (mod.name === 'Multiplier:ConsumedPowerChargeEffect' && mod.type === 'BASE' && typeof mod.value === 'number') {
+            linkedEffect += mod.value;
+          }
+        }
+      }
+      const consumedEffect = Math.max(0, 1 + (linkedEffect + playerDb.sum('INC', 'ConsumedPowerChargeEffect') +
+        playerDb.sum('BASE', 'Multiplier:ConsumedPowerChargeEffect')) / 100);
+      compiledMods = compiledMods.map((mod) => typeof mod.value === 'number' &&
+        mod.tags?.some((tag) => tag.type === 'Multiplier' && tag.var === 'RemovablePowerCharge')
+        ? { ...mod, value: mod.value * consumedEffect } : mod);
+    }
     const sourceLabel = `Aura/Buff: ${def.name.en}${effLevel !== gemInst.level ? ` (Lv.${effLevel})` : ''}`;
     if (build.game === 'poe1' && lowerAuraName === 'aspect of the avian') {
       const effect = Math.max(0, 1 + playerDb.sum('INC', 'AspectOfTheAvianBuffEffect') / 100);

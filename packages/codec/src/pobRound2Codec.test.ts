@@ -3,6 +3,25 @@ import { buildToPobXml, xmlToBuild } from './pobCode.js';
 import { formatItemToPobText, parseItemText } from './itemParser.js';
 
 describe('Round 2 Codec Extensions: multi-part skills, Vaal globals, PoE 2 statSet & runes', () => {
+  it.each([true, false])('round-trips PoE 2 raw buff configuration and projectile selection (Demon Form %s)', (inDemonForm) => {
+    const rawInputs = { configResonanceCount: 255, elementalConfluxElement: 2, windDancerStacks: 4,
+      scavengedPlatingStacks: 12, inDemonForm, demonFormStacks: 17 };
+    const inputs = Object.entries(rawInputs).map(([key, value]) =>
+      `<Input name="${key}" ${typeof value === 'boolean' ? 'boolean' : 'number'}="${value}"/>`).join('');
+    const build = xmlToBuild(`<PathOfBuilding2><Build className="Monk" level="90"/>
+      <Tree><Spec nodes=""/></Tree><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" skillPart="2">
+      <Gem nameSpec="Spark" skillId="SparkPlayer" enabled="true" level="20" quality="20" statSetIndex="2"/>
+      </Skill></SkillSet></Skills><Items/><Config activeConfigSet="1"><ConfigSet id="1">${inputs}</ConfigSet></Config></PathOfBuilding2>`);
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('skillPart="2"');
+    expect(xml).toContain('statSetIndex="2"');
+    expect(xmlToBuild(xml).config.rawInputs).toMatchObject(rawInputs);
+    build.config.rawInputs = { ...rawInputs, configResonanceCount: Infinity, demonFormStacks: NaN };
+    const invalidXml = buildToPobXml(build);
+    expect(invalidXml).not.toContain('name="configResonanceCount"');
+    expect(invalidXml).not.toContain('name="demonFormStacks"');
+  });
+
   it('parses skillPartCalcs / skillPart, enableGlobal1 / enableGlobal2, and source on PoE 1 skills and round-trips losslessly', () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding>

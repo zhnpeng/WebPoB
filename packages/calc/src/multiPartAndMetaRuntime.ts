@@ -1475,9 +1475,7 @@ export function evaluatePersistentBuffAndStanceSkills(
         if (lower === 'wind dancer') {
           const ctxMult = playerDb.getEvalContext().multipliers;
           const configuredStages =
-            gem.count !== undefined
-              ? gem.count
-              : (ctxMult.WindDancerStage ?? ctxMult.WindDancerStacks ?? 0);
+            ctxMult.WindDancerStage ?? ctxMult.WindDancerStacks ?? gem.count ?? 0;
           const stages = Math.min(6, Math.max(0, Math.round(configuredStages)));
           if (stages > 0) {
             // Upstream PoB 2 WindDancerPlayer: flat 10% more Evasion Rating per stage across all gem levels
@@ -1551,9 +1549,7 @@ export function evaluatePersistentBuffAndStanceSkills(
         if (lower === 'scavenged plating') {
           const ctxMult = playerDb.getEvalContext().multipliers;
           const configuredStacks =
-            gem.count !== undefined
-              ? gem.count
-              : (ctxMult.ScavengedPlatingStack ?? ctxMult.ScavengedPlatingStacks ?? 0);
+            ctxMult.ScavengedPlatingStack ?? ctxMult.ScavengedPlatingStacks ?? gem.count ?? 0;
           const stacks = Math.min(12, Math.max(0, Math.round(configuredStacks)));
           if (stacks > 0) {
             const perStackPct = Math.floor(4 + (level - 1) * 0.15);
@@ -1804,7 +1800,10 @@ export function evaluatePersistentBuffAndStanceSkills(
           //   pre-divided stacks `1..10`, or raw resonance `11..300`
           let resonanceStacks: number;
           let effectiveResonance: number;
-          if (!hasExplicitResonance) {
+          if ((ctx.stats.HasExplicitRawResonance ?? 0) > 0) {
+            effectiveResonance = Math.max(0, Math.min(300, Math.floor(ctx.stats.RawResonanceCount ?? 0)));
+            resonanceStacks = Math.min(10, Math.floor(effectiveResonance / 30));
+          } else if (!hasExplicitResonance) {
             resonanceStacks = 10;
             effectiveResonance = 300;
           } else if (rawResonance <= 0) {

@@ -6,6 +6,7 @@ import {
   createSamplePoe1Build,
   createSamplePoe2Build,
   getTreeForGame,
+  getGemById,
   findShortestPathToNode,
   hydrateCompactTree,
   registerBaseItems,
@@ -24,6 +25,9 @@ import {
   resolvePoe2ItemLocalRuneLines,
 } from './index.js';
 import { ModFlag, type Build, type Item } from '@webpob/core';
+import { runCalcSetup } from './calcSetup.js';
+import { ModDB } from './modDb.js';
+import { evaluatePersistentBuffAndStanceSkills } from './multiPartAndMetaRuntime.js';
 
 /**
  * Mechanism-Layer Regression Suite (modeled on upstream PoB `spec/System/`).
@@ -3242,6 +3246,124 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       registerBaseItems(
         JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-bases.json'), 'utf8')) as CompactBaseItemsPayload,
       );
+    });
+
+    function spiritMechanismBuild(mainGem = 'poe2_spark'): Build {
+      const sample = createSamplePoe2Build();
+      return { ...sample, classId: 'Sorceress', ascendancyId: 'None', items: {}, equipped: {},
+        tree: { ...sample.tree, treeVersion: '0_5', allocatedNodeIds: [54447], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} },
+        config: { ...sample.config, customMods: '', rawInputs: {}, usePowerCharges: false, powerCharges: 0,
+          useFrenzyCharges: false, useEnduranceCharges: false, enemyShocked: false },
+        skills: [{ id: 'main', label: 'Main', enabled: true, gems: [{ instanceId: 'main', gemId: mainGem, level: 20, quality: 20, enabled: true }] }],
+        mainSkillGroupId: 'main' };
+    }
+
+    it('PoE 2 Trinity keeps raw resonance distinct from stacks and its quality speed threshold', () => {
+      const build = spiritMechanismBuild();
+      const baseline = calculateBuild(build);
+      build.skills.push({ id: 'buff', label: 'Buff', enabled: true, gems: [{ instanceId: 'buff', gemId: 'poe2_trinity', level: 20, quality: 20, enabled: true }] });
+      for (const [raw, more, speed] of [[0, 1, 1], [10, 1, 1], [255, 1.48, 1.15], [300, 1.6, 1.15]] as const) {
+        build.config.rawInputs = { configResonanceCount: raw };
+        const result = calculateBuild(build);
+        expect(result.offence.averageHit / baseline.offence.averageHit).toBeCloseTo(more, 3);
+        expect(result.offence.speed).toBeCloseTo(speed / 0.7, 2);
+      }
+      build.config.rawInputs = {};
+      expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline.offence.averageHit, 3);
+    });
+
+    it('PoE 2 Elemental Conflux applies average, Lightning and Fire selections to pure Lightning Spark', () => {
+      const build = spiritMechanismBuild();
+      const baseline = calculateBuild(build);
+      build.skills.push({ id: 'buff', label: 'Buff', enabled: true, gems: [{ instanceId: 'buff', gemId: 'poe2_elementalconflux', level: 20, quality: 20, enabled: true }] });
+      for (const [element, multiplier] of [[1, 1.23], [2, 1.69], [4, 1]] as const) {
+        build.config.rawInputs = { elementalConfluxElement: element };
+        expect(calculateBuild(build).offence.averageHit / baseline.offence.averageHit).toBeCloseTo(multiplier, 3);
+      }
+    });
+
+    it('PoE 2 raw defensive buff stacks override XML gem count one', () => {
+      const build = spiritMechanismBuild();
+      const armour: Item = { id: 'armour', name: 'Synthetic Armour', baseName: 'Test Armour', rarity: 'RARE', slotType: 'Body Armour',
+        quality: 0, armourStats: { armour: 1000, evasion: 1000 }, implicits: [], explicits: [] };
+      build.items = { armour }; build.equipped = { 'Body Armour': 'armour' };
+      build.skills.push(...['poe2_winddancer', 'poe2_scavengedplating'].map((gemId) => ({ id: gemId, label: gemId, enabled: true,
+        gems: [{ instanceId: gemId, gemId, level: 20, quality: 0, enabled: true, count: 1 }] })));
+      build.config.rawInputs = { windDancerStacks: 0, scavengedPlatingStacks: 0 };
+      const baseline = calculateBuild(build);
+      build.config.rawInputs = { windDancerStacks: 3, scavengedPlatingStacks: 5 };
+      const stacked = calculateBuild(build);
+      expect(stacked.defence.evasion / baseline.defence.evasion).toBeCloseTo(1.3, 3);
+      expect(stacked.defence.armour / baseline.defence.armour).toBeCloseTo(1.2, 3);
+    });
+
+    it('PoE 2 persistent runtime preserves raw resonance and prefers configured stacks to gem count', () => {
+      const db = new ModDB();
+      db.setMultiplier('ResonanceCount', 8);
+      db.setStat('HasExplicitRawResonance', 1);
+      db.setStat('RawResonanceCount', 255);
+      db.setMultiplier('WindDancerStage', 3);
+      db.setMultiplier('ScavengedPlatingStack', 5);
+      const skills = ['poe2_trinity', 'poe2_winddancer', 'poe2_scavengedplating'].map((gemId) => ({
+        id: gemId, label: gemId, enabled: true,
+        gems: [{ instanceId: gemId, gemId, level: 20, quality: 20, enabled: true, count: 1 }],
+      }));
+      evaluatePersistentBuffAndStanceSkills(skills, 1, 'poe2', db, new ModDB(), (id) => getGemById('poe2', id));
+      expect(db.more('ElementalDamage')).toBeCloseTo(1.48, 5);
+      expect(db.sum('INC', 'Speed')).toBe(15);
+      expect(db.more('Evasion')).toBeCloseTo(1.3, 5);
+      expect(db.more('Armour')).toBeCloseTo(1.3, 5);
+    });
+
+    it('PoE 2 Falling Thunder charge consumption affects only projectiles and scales at Q0 and Q20', () => {
+      const build = spiritMechanismBuild('poe2_fallingthunder');
+      const staff = makeWeapon({ id: 'staff', baseName: 'Long Quarterstaff', quality: 0,
+        weaponStats: { weaponType: 'Quarterstaff', twoHanded: true, physicalMin: 100, physicalMax: 100, attacksPerSecond: 1, critChance: 0 } });
+      build.items = { staff }; build.equipped = { 'Weapon 1': 'staff' };
+      build.config.customMods = 'Your hits can\'t be Evaded\nNever deal Critical Hits\n+10 to Maximum Power Charges';
+      for (const quality of [0, 20]) {
+        build.skills[0]!.gems[0]!.quality = quality;
+        for (const part of [1, 2]) {
+          build.skills[0]!.skillPart = part;
+          build.skills[0]!.gems[0]!.statSetIndex = part;
+          build.config.usePowerCharges = false; build.config.powerCharges = 0;
+          const baseline = calculateBuild(build);
+          for (const charges of [1, 5]) {
+            build.config.usePowerCharges = true; build.config.powerCharges = charges;
+            const charged = calculateBuild(build);
+            expect(charged.offence.averageHit / baseline.offence.averageHit).toBeCloseTo(part === 1 ? 1 : 2 * (1 + (50 + quality) * charges / 100), 3);
+            build.skills[0]!.gems.push({ instanceId: 'heightened', gemId: 'poe2_heightenedchargessupport', level: 1, quality: 0, enabled: true });
+            const heightened = calculateBuild(build);
+            expect(heightened.offence.averageHit / baseline.offence.averageHit).toBeCloseTo(part === 1 ? 1 : 2 * (1 + (50 + quality) * charges * 1.2 / 100), 3);
+            build.skills[0]!.gems.pop();
+          }
+        }
+      }
+    });
+
+    it('PoE 2 Charged Staff scales consumed charge Lightning with enabled linked Heightened Charges', () => {
+      const build = spiritMechanismBuild();
+      build.config.usePowerCharges = true; build.config.powerCharges = 3;
+      build.skills.push({ id: 'buff', label: 'Buff', enabled: true, gems: [{ instanceId: 'buff', gemId: 'poe2_chargedstaff', level: 20, quality: 20, enabled: true }] });
+      const baseline = calculateBuild(build);
+      const baselineDb = runCalcSetup(build).db;
+      const support = { instanceId: 'heightened', gemId: 'poe2_heightenedchargessupport', level: 1, quality: 0, enabled: false };
+      build.skills[1]!.gems.push(support);
+      expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline.offence.averageHit, 3);
+      support.enabled = true;
+      const heightened = calculateBuild(build);
+      const heightenedDb = runCalcSetup(build).db;
+      for (const db of [baselineDb, heightenedDb]) {
+        db.setCondition('UsePowerCharges', true);
+        db.setMultiplier('RemovablePowerCharge', 3);
+      }
+      for (const stat of ['LightningMin', 'LightningMax', 'ChargedStaffBuffDuration']) {
+        expect(heightenedDb.sum('BASE', stat) / baselineDb.sum('BASE', stat)).toBeCloseTo(1.2, 5);
+      }
+      build.skills[1]!.enabled = false;
+      const unbuffed = calculateBuild(build);
+      expect((heightened.offence.averageHit - unbuffed.offence.averageHit) /
+        (baseline.offence.averageHit - unbuffed.offence.averageHit)).toBeCloseTo(1.2, 3);
     });
 
     it('PoE 2 Gemling Legionnaire: Essence of Virtue (Virtuous Barrier) active-gem motes vs support-only Thaumaturgical Infusion', () => {

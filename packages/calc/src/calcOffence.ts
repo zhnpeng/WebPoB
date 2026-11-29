@@ -1787,13 +1787,14 @@ function computeGroupOffence(
         if (
           build.game === 'poe2' &&
           chosen.def.id === 'poe2_fallingthunder' &&
-          activeQuality > 0 &&
           cm.name === 'Damage' &&
           cm.type === 'MORE' &&
           typeof cm.value === 'number' &&
           cm.tags?.some((t) => t.type === 'Multiplier' && t.var === 'RemovablePowerCharge')
         ) {
-          return { ...cm, value: cm.value + Math.max(0, activeQuality) };
+          const consumedEffect = Math.max(0, 1 + (skillDb.sum('INC', 'ConsumedPowerChargeEffect') +
+            skillDb.sum('BASE', 'Multiplier:ConsumedPowerChargeEffect')) / 100);
+          return { ...cm, value: (cm.value + Math.max(0, activeQuality)) * consumedEffect };
         }
         return cm;
       });

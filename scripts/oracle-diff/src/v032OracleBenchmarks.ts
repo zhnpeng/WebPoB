@@ -2049,4 +2049,60 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v034_trinity_resonance_255_q20',
+    title: 'PoE 2 — Trinity Lv20 Q20 regression',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" skillPart="1" skillPartCalcs="1" statSetIndex="1" statSetIndexCalcs="1"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/></Skill>
+    <Skill enabled="true" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemTrinity" skillId="TrinityPlayer" nameSpec="Trinity" level="20" quality="20" enabled="true"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="configResonanceCount" number="255"/><Input name="customMods" string="+100 to Spirit"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v034_elemental_conflux_lightning_q20',
+    title: 'PoE 2 — Elemental Conflux Lv20 Q20 regression',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" skillPart="1" skillPartCalcs="1" statSetIndex="1" statSetIndexCalcs="1"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/></Skill>
+    <Skill enabled="true" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemElementalConflux" skillId="ElementalConfluxPlayer" nameSpec="Elemental Conflux" level="20" quality="20" enabled="true"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="elementalConfluxElement" number="2"/><Input name="customMods" string="+100 to Spirit"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v034_falling_thunder_projectile_5pc_q20',
+    title: 'PoE 2 — Falling Thunder Lv20 Q20 regression',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Monk" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="10" classInternalId="10" ascendClassId="0" nodes="44683"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" skillPart="2" skillPartCalcs="2" statSetIndex="2" statSetIndexCalcs="2"><Gem gemId="Metadata/Items/Gems/SkillGemFallingThunder" skillId="FallingThunderPlayer" nameSpec="Falling Thunder" level="20" quality="20" enabled="true" variantId="FallingThunder" statSetIndex="2" statSetIndexCalcs="2"><StatSetIndex grantedEffect="FallingThunderPlayer" index="2"/><StatSetCalcsIndex grantedEffect="FallingThunderPlayer" index="2"/></Gem></Skill>
+
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Synthetic Staff
+Gothic Quarterstaff
+Quality: 0
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="usePowerCharges" boolean="true"/><Input name="overridePowerCharges" number="5"/><Input name="customMods" string="+2 to Maximum Power Charges
+Your hits can't be Evaded
+Never deal Critical Hits"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
 ];
