@@ -298,4 +298,46 @@ describe('PoE 2 canonical bases for Desktop PoB exports', () => {
     source.explicits = ['53% increased Spirit'];
     expect(formatItemToPobText(source, 'poe2').match(/53% increased Spirit/g)).toHaveLength(1);
   });
+
+  it('omits synthetic poe2_playerdefault gemId when exporting default weapon skills so PoB2 resolves skillId', () => {
+    const original = getGemsForGame('poe2');
+    const seed = original[0]!;
+    setRegisteredGems('poe2', [
+      ...original,
+      {
+        ...seed,
+        id: 'poe2_playerdefault1hmace',
+        altIds: ['Melee1HMacePlayer'],
+        name: { en: 'Mace Strike', zh: '重锤打击' },
+        category: 'active',
+        color: 'red',
+        tags: ['attack', 'melee'],
+      },
+    ]);
+    try {
+      const build = createSamplePoe2Build();
+      build.skills = [{
+        id: 'g1',
+        label: 'Mace Strike',
+        slot: 'Weapon 1',
+        enabled: true,
+        gems: [{
+          instanceId: 'g1_1',
+          gemId: 'poe2_playerdefault1hmace',
+          level: 20,
+          quality: 20,
+          enabled: true,
+        }],
+      }];
+      build.mainSkillGroupId = 'g1';
+      const xml = buildToPobXml(build);
+      expect(xml).toContain('<Gem skillId="Melee1HMacePlayer" nameSpec="Mace Strike" level="20" quality="20" enabled="true"');
+      expect(xml).not.toContain('gemId="poe2_playerdefault1hmace"');
+      const roundTripped = xmlToBuild(xml);
+      expect(roundTripped.skills[0]?.gems[0]?.gemId).toBe('poe2_playerdefault1hmace');
+      expect(roundTripped.skills[0]?.gems[0]?.level).toBe(20);
+    } finally {
+      setRegisteredGems('poe2', original);
+    }
+  });
 });

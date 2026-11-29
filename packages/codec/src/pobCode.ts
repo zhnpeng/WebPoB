@@ -384,6 +384,13 @@ export function buildToPobXml(build: Build): string {
           (gem.gemId.startsWith('poe2_playerdefault') || gem.fromItem || group.source?.startsWith('Item:'))
           ? POE2_DEFAULT_SKILL_IDS[gem.gemId] ?? def?.altIds?.find(id => /Player$/.test(id) && !/^(SkillGem|PlayerDefault)/.test(id))
           : undefined);
+        const omitInternalGemId = Boolean(
+          exportedSkillId &&
+          build.game === 'poe2' &&
+          !/^(?:companion|spectre|伴侣|幽魂)\s*[：:]/i.test(nameSpec) &&
+          (gem.gemId.startsWith('poe2_playerdefault') || gem.fromItem || group.source?.startsWith('Item:')),
+        );
+        const gemIdAttr = omitInternalGemId ? '' : ` gemId="${escapeXml(gem.gemId)}"`;
         const gemSkillIdAttr = exportedSkillId ? ` skillId="${escapeXml(exportedSkillId)}"` : '';
         const gemCorrupted = gem.corrupted;
         const gemCorruptedAttr =
@@ -398,7 +405,7 @@ export function buildToPobXml(build: Build): string {
             ? ` corruptLevel="${gem.corruptLevel}"`
             : '';
         lines.push(
-          `        <Gem gemId="${escapeXml(gem.gemId)}"${gemSkillIdAttr} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionItemSetAttr}${global1Attr}${global2Attr} />`,
+          `        <Gem${gemIdAttr}${gemSkillIdAttr} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionItemSetAttr}${global1Attr}${global2Attr} />`,
         );
       }
       lines.push(`      </Skill>`);
