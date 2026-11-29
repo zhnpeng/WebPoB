@@ -2108,10 +2108,11 @@ const POE2_CN_FIXED_STATS: Record<string, string> = {
 };
 
 /** PoE 2 Desktop PoB uses different critical-stat wording from PoE 1. */
-export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 'import' | 'export' }): string {
+export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 'import' | 'export'; item?: boolean }): string {
   if (/[\r\n]/.test(rawLine)) {
     return rawLine.split(/\r?\n/).map(line => normalizeStatLineToPoe2En(line, options)).join('\n');
   }
+  if (/^\s*(?:#|\/\/)/.test(rawLine) || !rawLine.trim()) return rawLine;
   const tags = rawLine.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
   return normalizeStatLineToEn(rawLine.slice(tags.length)).split(/\r?\n/).map(line => {
     const critical = line
@@ -2121,6 +2122,15 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
     // Existing importer consumers retain their accepted non-critical aliases.
     // Desktop export also needs the exact wording recognized by upstream Lua.
     if (options?.target === 'import') return tags + critical;
+    const allElements = critical.match(/^Gain ([\d.]+)% of Damage as Extra (?:Elemental Damage|Damage of all Elements)$/i);
+    if (allElements) {
+      return ['Fire', 'Cold', 'Lightning'].map(type => `${tags}Gain ${allElements[1]}% of Damage as Extra ${type} Damage`).join('\n');
+    }
+    const localDefence = options?.item && critical.match(/^(?:Has )?\+([\d.]+) to (Evasion Rating|(?:maximum )?Energy Shield|Armour|Runic Ward) per (?:player )?Level$/i);
+    if (localDefence) {
+      const defence = /energy shield/i.test(localDefence[2]!) ? 'maximum Energy Shield' : localDefence[2];
+      return `${/\{unscalable\}/i.test(tags) ? tags : '{unscalable}' + tags}Has +${localDefence[1]} to ${defence} per player level`;
+    }
     return tags + critical
     .replace(/increased effect of (Prefix|Suffix) Modifiers/gi, (_, kind: string) => `increased Effect of ${kind.toLowerCase() === 'prefix' ? 'Prefixes' : 'Suffixes'}`)
     .replace(/increased effect of Socketed Items/gi, 'increased effect of Socketed Augment Items')

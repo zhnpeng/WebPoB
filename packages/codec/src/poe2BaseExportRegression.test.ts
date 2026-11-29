@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createSamplePoe2Build, registerBaseItems, resolveBaseItemName } from '@webpob/data';
+import { createSamplePoe2Build, getGemsForGame, getTreeForGame, registerTreeData, registerBaseItems, resolveBaseItemName, setRegisteredGems } from '@webpob/data';
 import type { Item } from '@webpob/core';
 import { formatItemToPobText, parseItemText } from './itemParser.js';
-import { buildToPobXml } from './pobCode.js';
+import { buildToPobXml, xmlToBuild } from './pobCode.js';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 
 function item(overrides: Partial<Item> = {}): Item {
@@ -21,6 +21,141 @@ beforeAll(() => registerBaseItems({ game: 'poe2', count: 7, bases: {
 } }));
 
 describe('PoE 2 canonical bases for Desktop PoB exports', () => {
+  it('exports canonical boss, shock and charge config names and accepts legacy names', () => {
+    const build = createSamplePoe2Build();
+    Object.assign(build.config, { enemyIsBoss: 'Guardian', enemyShocked: true, shockValue: 37,
+      powerCharges: 0, frenzyCharges: 5, enduranceCharges: 7 });
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('name="enemyIsBoss" string="Boss"');
+    expect(xml).toContain('name="conditionEnemyShocked" boolean="true"');
+    expect(xml).toContain('name="conditionShockEffect" number="37"');
+    expect(xml).toContain('name="overridePowerCharges" number="0"');
+    for (const candidate of [xml, xml.replace('string="Boss"', 'string="Guardian"')
+      .replaceAll('conditionEnemyShocked', 'enemyShocked').replaceAll('conditionShockEffect', 'shockValue')
+      .replaceAll('overridePowerCharges', 'powerCharges').replaceAll('overrideFrenzyCharges', 'frenzyCharges')
+      .replaceAll('overrideEnduranceCharges', 'enduranceCharges')]) {
+      expect(xmlToBuild(candidate).config).toMatchObject({ enemyIsBoss: 'Guardian', enemyShocked: true,
+        shockValue: 37, powerCharges: 0, frenzyCharges: 5, enduranceCharges: 7 });
+    }
+    const poe1 = buildToPobXml({ ...build, game: 'poe1' });
+    expect(poe1).toContain('name="enemyIsBoss" string="Guardian"');
+    expect(poe1).toContain('name="enemyShocked"');
+    expect(poe1).toContain('name="powerCharges"');
+  });
+
+  it('round trips Uber boss identity', () => {
+    const build = createSamplePoe2Build();
+    build.config.enemyIsBoss = 'Pinnacle';
+    build.config.rawInputs = { __enemyIsUber: true };
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('name="enemyIsBoss" string="Uber"');
+    expect(buildToPobXml(xmlToBuild(xml))).toContain('name="enemyIsBoss" string="Uber"');
+  });
+
+  it('normalizes custom modifiers without item-only scaling and preserves comments and tags', () => {
+    const build = createSamplePoe2Build();
+    build.config.customMods = '# 5% increased Critical Strike Chance\n{crafted}暴击几率提高 5%\n+10% to Global Critical Strike Multiplier\n+3 to Evasion Rating per Level';
+    const expected = '# 5% increased Critical Strike Chance\n{crafted}5% increased Critical Hit Chance\n10% increased Critical Damage Bonus\n+3 to Evasion Rating per Level';
+    expect(xmlToBuild(buildToPobXml(build)).config.customMods).toBe(expected);
+    expect(xmlToBuild(buildToPobXml({ ...build, game: 'poe1' })).config.customMods).toBe(build.config.customMods);
+  });
+
+  it.each(['Elemental Damage', 'Damage of all Elements'])('expands all-elemental gain (%s) and counts implicit lines once', suffix => {
+    const source = item({ baseName: 'Diamond', implicits: [`{crafted}Gain 15% of Damage as Extra ${suffix}`, '+10 to Intelligence'],
+      explicits: ['Gain 7% of Damage as Extra Fire Damage'] });
+    const text = formatItemToPobText(source, 'poe2');
+    expect(text).toContain('Implicits: 4');
+    for (const type of ['Fire', 'Cold', 'Lightning']) expect(text).toContain(`{crafted}Gain 15% of Damage as Extra ${type} Damage`);
+    const parsed = parseItemText(text, 'synthetic', 'poe2')!;
+    expect(parsed.implicits).toHaveLength(4);
+    expect(parsed.explicits).toEqual(['Gain 7% of Damage as Extra Fire Damage']);
+    expect(formatItemToPobText(parsed, 'poe2').match(/Gain 15%/g)).toHaveLength(3);
+    expect(formatItemToPobText(source, 'poe1')).toContain('Implicits: 2');
+    const build = createSamplePoe2Build();
+    build.config.customMods = `Gain 15% of Damage as Extra ${suffix}`;
+    const roundTrip = xmlToBuild(buildToPobXml(build));
+    expect(roundTrip.config.customMods.split('\n')).toHaveLength(3);
+    expect(xmlToBuild(buildToPobXml(roundTrip)).config.customMods).toBe(roundTrip.config.customMods);
+  });
+
+  it.each(['Evasion Rating', 'maximum Energy Shield', 'Armour', 'Runic Ward'])('exports local per-level %s using unscalable player-level syntax', defence => {
+    const source = item({ explicits: [`+3 to ${defence} per Level`] });
+    const expected = `{unscalable}Has +3 to ${defence} per player level`;
+    expect(formatItemToPobText(source, 'poe2')).toContain(expected);
+    expect(normalizeStatLineToPoe2En(expected, { item: true })).toBe(expected);
+    expect(formatItemToPobText(source, 'poe1')).toContain(`+3 to ${defence} per Level`);
+  });
+
+  it.each([['poe2_playerdefault1hmace', 'Melee1HMacePlayer'], ['poe2_playerdefaultspear', 'MeleeSpearPlayer'],
+    ['poe2_playerdefaultspearthrow', 'SpearThrowPlayer']])('exports canonical skillId for %s while respecting explicit IDs', (id, upstream) => {
+    const build = createSamplePoe2Build();
+    const gem = build.skills[0]!.gems[0]!;
+    gem.gemId = id;
+    delete gem.skillIdAttr;
+    expect(buildToPobXml(build)).toContain(`skillId="${upstream}"`);
+    expect(buildToPobXml({ ...build, game: 'poe1' })).not.toContain(`skillId="${upstream}"`);
+    gem.skillIdAttr = 'ExplicitPlayer';
+    expect(buildToPobXml(build)).toContain('skillId="ExplicitPlayer"');
+  });
+
+  it('resolves canonical item-granted and default skill IDs from catalog aliases', () => {
+    const original = getGemsForGame('poe2');
+    const seed = original[0]!;
+    setRegisteredGems('poe2', [...original,
+      { ...seed, id: 'poe2_syntheticitemskill', altIds: ['SkillGemSynthetic', 'SyntheticGrantedPlayer'] },
+      { ...seed, id: 'poe2_playerdefaultbow', altIds: ['PlayerDefaultBow', 'MeleeBowPlayer'] },
+    ]);
+    try {
+      const build = createSamplePoe2Build();
+      const gem = build.skills[0]!.gems[0]!;
+      delete gem.skillIdAttr;
+      gem.gemId = 'poe2_playerdefaultbow';
+      expect(buildToPobXml(build)).toContain('skillId="MeleeBowPlayer"');
+      gem.gemId = 'poe2_syntheticitemskill';
+      gem.fromItem = true;
+      expect(buildToPobXml(build)).toContain('skillId="SyntheticGrantedPlayer"');
+      gem.fromItem = false;
+      build.skills[0]!.source = 'Item:synthetic';
+      expect(buildToPobXml(build)).toContain('skillId="SyntheticGrantedPlayer"');
+    } finally {
+      setRegisteredGems('poe2', original);
+    }
+  });
+
+  it('transports active additive node overrides once, with safe fallback when an extension is removed', () => {
+    const original = getTreeForGame('poe2');
+    const seed = Object.values(original.nodes)[0]!;
+    const ids = [51001, 51002, 51003, 51004];
+    registerTreeData({ ...original, nodes: { ...original.nodes, ...Object.fromEntries(ids.map(id => [id,
+      { ...seed, id, kind: 'small', stats: id === 51004 ? ['10% increased Damage'] : ['+5 to any Attribute'] }])) } });
+    try {
+      const build = createSamplePoe2Build();
+      Object.assign(build.tree, { treeVersion: original.version, allocatedNodeIds: [51001, 51004],
+        weaponSet1NodeIds: [51002], weaponSet2NodeIds: [51003], nodeOverrides: {
+          51001: { stats: ['5% increased Armour, Evasion and Energy Shield'] },
+          51002: { stats: ['5% increased Damage'] }, 51003: { stats: ['7% increased Damage'] },
+          51004: { stats: ['10% increased Damage', '5% increased maximum Life'] },
+        } });
+      build.config.customMods = '12% increased Damage';
+      const xml = buildToPobXml(build);
+      expect(xml).toContain('# [WebPoB:NodeOverride:51001:1]');
+      expect(xml).toContain('# [WebPoB:NodeOverride:51002:1]');
+      expect(xml).not.toContain('# [WebPoB:NodeOverride:51003:1]');
+      expect(xml).toContain('# [WebPoB:NodeOverride:51004:1]\n5% increased maximum Life');
+      const imported = xmlToBuild(xml);
+      expect(imported.tree.nodeOverrides).toEqual(build.tree.nodeOverrides);
+      expect(imported.config.customMods).toBe('12% increased Damage');
+      expect(buildToPobXml(imported).match(/# \[WebPoB:NodeOverride:51001:1\]/g)).toHaveLength(1);
+      const fallback = xmlToBuild(xml.replace(/<Override\b[\s\S]*?<\/Override>/g, ''));
+      expect(fallback.config.customMods).toContain('5% increased Armour, Evasion and Energy Shield');
+      build.activeWeaponSet = 2;
+      expect(buildToPobXml(build)).toContain('# [WebPoB:NodeOverride:51003:1]');
+      expect(buildToPobXml(build)).not.toContain('# [WebPoB:NodeOverride:51002:1]');
+      expect(buildToPobXml({ ...build, game: 'poe1' })).not.toContain('# [WebPoB:NodeOverride:');
+    } finally {
+      registerTreeData(original);
+    }
+  });
   it.each([
     ['5% increased Critical Strike Chance', '5% increased Critical Hit Chance'],
     ['10% increased Critical Strike Chance for Spells', '10% increased Critical Hit Chance for Spells'],

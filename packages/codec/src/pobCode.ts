@@ -122,10 +122,61 @@ const POE2_ASCENDANCY_META: Record<string, { ascendClassId: number; internalId: 
   'Acolyte of Chayula': { ascendClassId: 3, internalId: 'Monk3' },
 };
 
-/**
- * Serializes a WebPoB `Build` into official Path of Building XML format
- * (`<PathOfBuilding>` for PoE 1, `<PathOfBuilding2>` for PoE 2).
- */
+const POE2_DEFAULT_SKILL_IDS: Record<string, string> = {
+  poe2_playerdefault1hmace: 'Melee1HMacePlayer',
+  poe2_playerdefault2hmace: 'Melee2HMacePlayer',
+  poe2_playerdefaultspear: 'MeleeSpearPlayer',
+  poe2_playerdefaultspearthrow: 'SpearThrowPlayer',
+};
+
+/** Desktop PoB ignores our Override extension, but accepts additive custom modifiers. */
+function exportPoe2NodeOverrideMods(build: Build): string[] {
+  const spec = build.tree;
+  const tree = getTreeForGame('poe2', spec.treeVersion);
+  const exclusive = new Set([...spec.weaponSet1NodeIds, ...spec.weaponSet2NodeIds]);
+  const allocated = new Set([
+    ...spec.allocatedNodeIds.filter(id => !exclusive.has(id)),
+    ...(build.activeWeaponSet === 2 ? spec.weaponSet2NodeIds : spec.weaponSet1NodeIds),
+  ]);
+  const result: string[] = [];
+  for (const [id, override] of Object.entries(spec.nodeOverrides ?? {})) {
+    const nodeId = Number(id);
+    const node = tree.nodes[nodeId];
+    if (!allocated.has(nodeId) || !node) continue;
+    const original = node.stats.map(line => normalizeStatLineToPoe2En(line));
+    const replacement = override.stats.flatMap(line => normalizeStatLineToPoe2En(line).split('\n'));
+    // Transport additive numeric stats only. Unchosen Attribute travel nodes
+    // have no allocated attribute bonus in Desktop PoB; explicit selections do.
+    const unchosenAttribute = !spec.attributeOverrides?.[nodeId] &&
+      original.every(line => /^\+\d+ to any Attribute$/i.test(line));
+    if (!unchosenAttribute && !original.every(line => replacement.includes(line))) continue;
+    const added = replacement.filter(line => !original.includes(line));
+    if (!added.length || !added.every(line => /^[+-]?\d+(?:\.\d+)?(?:%| to )/.test(line))) continue;
+    result.push(`# [WebPoB:NodeOverride:${nodeId}:${added.length}]`, ...added);
+  }
+  return result;
+}
+
+function stripPoe2NodeOverrideMods(text: string, overrides: TreeSpec['nodeOverrides']): string {
+  const lines = text.split(/\r?\n/);
+  const result: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const marker = lines[i]!.match(/^# \[WebPoB:NodeOverride:(\d+):(\d+)\]$/);
+    if (marker && overrides?.[Number(marker[1])]) {
+      const count = Number(marker[2]);
+      // Verify the payload before dropping it; unrelated user text stays intact.
+      const expected = overrides[Number(marker[1])]!.stats.flatMap(line => normalizeStatLineToPoe2En(line).split('\n'));
+      if (count > 0 && count <= expected.length && lines.slice(i + 1, i + 1 + count).every(line => expected.includes(line))) {
+        i += count;
+        continue;
+      }
+    }
+    result.push(lines[i]!);
+  }
+  return result.join('\n');
+}
+
+/** Serializes a build into official Path of Building XML for its game. */
 export function buildToPobXml(build: Build): string {
   const rootTag = build.game === 'poe2' ? 'PathOfBuilding2' : 'PathOfBuilding';
   const mainIdx = Math.max(
@@ -327,8 +378,11 @@ export function buildToPobXml(build: Build): string {
           gem.skillMinionSkill !== undefined && gem.skillMinionSkill >= 1
             ? ` skillMinionSkill="${gem.skillMinionSkill}"`
             : '';
-        const gemSkillIdAttr =
-          gem.skillIdAttr ? ` skillId="${escapeXml(gem.skillIdAttr)}"` : '';
+        const exportedSkillId = gem.skillIdAttr || (build.game === 'poe2' &&
+          (gem.gemId.startsWith('poe2_playerdefault') || gem.fromItem || group.source?.startsWith('Item:'))
+          ? POE2_DEFAULT_SKILL_IDS[gem.gemId] ?? def?.altIds?.find(id => /Player$/.test(id) && !/^(SkillGem|PlayerDefault)/.test(id))
+          : undefined);
+        const gemSkillIdAttr = exportedSkillId ? ` skillId="${escapeXml(exportedSkillId)}"` : '';
         const gemCorrupted = gem.corrupted;
         const gemCorruptedAttr =
           gemCorrupted !== undefined ? ` corrupted="${gemCorrupted}"` : '';
@@ -372,12 +426,7 @@ export function buildToPobXml(build: Build): string {
     const itemVariant = item.variant ?? item.selectedVariant;
     const variantAttr = itemVariant !== undefined ? ` variant="${itemVariant}"` : '';
     const itemText = formatItemToPobText(item, build.game);
-    // Keep property headers verbatim; normalize only gameplay modifier lines.
-    const modifierStart = itemText.indexOf('\n', itemText.indexOf('Implicits:'));
-    const exportText = build.game === 'poe2' && modifierStart >= 0
-      ? itemText.slice(0, modifierStart) + '\n' + itemText.slice(modifierStart + 1).split('\n').map(line => normalizeStatLineToPoe2En(line)).join('\n')
-      : itemText;
-    const body = escapeXml(exportText);
+    const body = escapeXml(itemText);
     lines.push(`    <Item id="${numId}"${variantAttr}>\n${body}\n    </Item>`);
   });
   itemSetsToWrite.forEach((setSpec, idx) => {
@@ -405,19 +454,22 @@ export function buildToPobXml(build: Build): string {
 
   // <Config>
   const cfg = build.config;
+  const poe2 = build.game === 'poe2';
+  const boss = poe2 && cfg.enemyIsBoss === 'Guardian' ? 'Boss'
+    : poe2 && cfg.enemyIsBoss === 'Pinnacle' && cfg.rawInputs?.__enemyIsUber ? 'Uber' : cfg.enemyIsBoss;
   lines.push(`  <Config activeConfigSet="1">`);
   lines.push(`    <ConfigSet id="1">`);
   lines.push(`      <Input name="enemyLevel" number="${cfg.enemyLevel}" />`);
-  lines.push(`      <Input name="enemyIsBoss" string="${escapeXml(cfg.enemyIsBoss)}" />`);
+  lines.push(`      <Input name="enemyIsBoss" string="${escapeXml(boss)}" />`);
   lines.push(`      <Input name="usePowerCharges" boolean="${cfg.usePowerCharges}" />`);
-  lines.push(`      <Input name="powerCharges" number="${cfg.powerCharges}" />`);
+  lines.push(`      <Input name="${poe2 ? 'overridePowerCharges' : 'powerCharges'}" number="${cfg.powerCharges}" />`);
   lines.push(`      <Input name="useFrenzyCharges" boolean="${cfg.useFrenzyCharges}" />`);
-  lines.push(`      <Input name="frenzyCharges" number="${cfg.frenzyCharges}" />`);
+  lines.push(`      <Input name="${poe2 ? 'overrideFrenzyCharges' : 'frenzyCharges'}" number="${cfg.frenzyCharges}" />`);
   lines.push(`      <Input name="useEnduranceCharges" boolean="${cfg.useEnduranceCharges}" />`);
-  lines.push(`      <Input name="enduranceCharges" number="${cfg.enduranceCharges}" />`);
+  lines.push(`      <Input name="${poe2 ? 'overrideEnduranceCharges' : 'enduranceCharges'}" number="${cfg.enduranceCharges}" />`);
   lines.push(`      <Input name="buffOnslaught" boolean="${cfg.onslaught}" />`);
-  lines.push(`      <Input name="enemyShocked" boolean="${cfg.enemyShocked}" />`);
-  lines.push(`      <Input name="shockValue" number="${cfg.shockValue}" />`);
+  lines.push(`      <Input name="${poe2 ? 'conditionEnemyShocked' : 'enemyShocked'}" boolean="${cfg.enemyShocked}" />`);
+  lines.push(`      <Input name="${poe2 ? 'conditionShockEffect' : 'shockValue'}" number="${cfg.shockValue}" />`);
   if (cfg.enemyChilled) lines.push(`      <Input name="conditionEnemyChilled" boolean="true" />`);
   if (cfg.conditionLowLife) lines.push(`      <Input name="conditionLowLife" boolean="true" />`);
   if (cfg.conditionFullLife) lines.push(`      <Input name="conditionFullLife" boolean="true" />`);
@@ -447,8 +499,10 @@ export function buildToPobXml(build: Build): string {
   if (cfg.pantheonMinor && cfg.pantheonMinor !== 'None') {
     lines.push(`      <Input name="pantheonMinorGod" string="${escapeXml(cfg.pantheonMinor)}" />`);
   }
-  if (cfg.customMods.trim()) {
-    lines.push(`      <Input name="customMods" string="${escapeXml(cfg.customMods)}" />`);
+  const customMods = poe2 ? normalizeStatLineToPoe2En(cfg.customMods) : cfg.customMods;
+  const overrideMods = poe2 ? exportPoe2NodeOverrideMods(build) : [];
+  if (customMods.trim() || overrideMods.length) {
+    lines.push(`      <Input name="customMods" string="${escapeXml([customMods, ...overrideMods].filter(Boolean).join('\n'))}" />`);
   }
   lines.push(`    </ConfigSet>`);
   lines.push(`  </Config>`);
@@ -1358,11 +1412,11 @@ export function xmlToBuild(xml: string): Build {
       }
     }
     if (key === 'usePowerCharges' && attrs.boolean) config.usePowerCharges = attrs.boolean === 'true';
-    if (key === 'powerCharges' && attrs.number) config.powerCharges = Number(attrs.number);
+    if ((key === 'powerCharges' || (game === 'poe2' && key === 'overridePowerCharges')) && attrs.number !== undefined) config.powerCharges = Number(attrs.number);
     if (key === 'useFrenzyCharges' && attrs.boolean) config.useFrenzyCharges = attrs.boolean === 'true';
-    if (key === 'frenzyCharges' && attrs.number) config.frenzyCharges = Number(attrs.number);
+    if ((key === 'frenzyCharges' || (game === 'poe2' && key === 'overrideFrenzyCharges')) && attrs.number !== undefined) config.frenzyCharges = Number(attrs.number);
     if (key === 'useEnduranceCharges' && attrs.boolean) config.useEnduranceCharges = attrs.boolean === 'true';
-    if (key === 'enduranceCharges' && attrs.number) config.enduranceCharges = Number(attrs.number);
+    if ((key === 'enduranceCharges' || (game === 'poe2' && key === 'overrideEnduranceCharges')) && attrs.number !== undefined) config.enduranceCharges = Number(attrs.number);
     if ((key === 'onslaught' || key === 'buffOnslaught') && attrs.boolean) config.onslaught = attrs.boolean === 'true';
     if ((key === 'enemyShocked' || key === 'conditionEnemyShocked') && attrs.boolean) {
       config.enemyShocked = attrs.boolean === 'true';
@@ -1446,7 +1500,9 @@ export function xmlToBuild(xml: string): Build {
     customModParts.push(qLine);
   }
   if (customModParts.length > 0) {
-    config.customMods = customModParts.join('\n');
+    config.customMods = game === 'poe2'
+      ? stripPoe2NodeOverrideMods(customModParts.join('\n'), activeTreeSpec.nodeOverrides)
+      : customModParts.join('\n');
   }
   // Apply PoB default enemy resistances when enemyIsBoss was explicitly set to None or Boss/Guardian without manual enemy*Resist
   if (!explicitEnemyEleRes) {

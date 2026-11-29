@@ -1,6 +1,6 @@
 import type { ArmourBaseStats, EquipmentSlotId, GameId, Item, ItemRarity, WeaponBaseStats } from '@webpob/core';
 import { getBaseItemStats, getLocaleOverlay, listBaseItemsForGame, resolveBaseItemName } from '@webpob/data';
-import { normalizeStatLineToEn, toSimplifiedZh } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import {
   extractModRanges,
   interpolateModRanges,
@@ -1016,7 +1016,11 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     // PoB rebuilds Bonded rune modifiers from Rune headers instead of parsing
     // the display prefix as an unconditional modifier.
     if (game === 'poe2' && item.runes?.length && /^(?:\{[^}]+\})*Bonded:/i.test(raw) && !/\{rune\}/i.test(tags)) tags += '{rune}';
-    return normalizeStatLineToEn(raw).split(/\r?\n/).filter(Boolean).map(line => tags + line);
+    const body = raw.replace(/\{[^}]+\}/g, '');
+    const normalized = game === 'poe2'
+      ? normalizeStatLineToPoe2En(tags + body, { item: true })
+      : normalizeStatLineToEn(raw).split(/\r?\n/).map(line => tags + line).join('\n');
+    return normalized.split(/\r?\n/).filter(Boolean);
   });
   const canonicalImplicits = canonicalMods(item.implicits);
   const canonicalExplicits = canonicalMods(item.explicits);
