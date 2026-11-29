@@ -2844,9 +2844,12 @@ export function applyPoolConversionsAndKeystones(
     const src = 'Unique: Faithguard';
     if (!db.flag('FaithguardApplied')) {
       const netEsInc = db.sum('INC', 'EnergyShield');
-      faithguardRedirectedIncPct = netEsInc;
+      // Global Defences already contributes directly to Ward. Its mirrored
+      // EnergyShield modifier must not grant the same increase a second time.
+      const wardEsInc = ctx.game === 'poe1' ? netEsInc - db.sum('INC', 'Defences') : netEsInc;
+      faithguardRedirectedIncPct = wardEsInc;
       if (netEsInc !== 0) {
-        db.addMod(mkMod('Ward', 'INC', netEsInc, src));
+        db.addMod(mkMod('Ward', 'INC', wardEsInc, src));
         db.addMod(mkMod('EnergyShield', 'INC', -netEsInc, src));
       }
       db.addMod(mkMod('Faithguard', 'FLAG', true, src));

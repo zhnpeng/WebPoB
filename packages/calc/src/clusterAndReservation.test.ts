@@ -1327,6 +1327,8 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     expect(db.sum('BASE', 'DoubleDamageChance')).toBe(4);
     expect(db.sum('BASE', 'FirePenetration', 0, KeywordFlag.Mine)).toBe(4);
     expect(db.sum('BASE', 'MinionImpaleChance', ModFlag.Attack)).toBe(12);
+    expect(db.sum('BASE', 'MinionDoubleDamageChance')).toBe(0);
+    db.setCondition('MinionFullLife', true);
     expect(db.sum('BASE', 'MinionDoubleDamageChance')).toBe(5);
     expect(db.flag('MasterOfElementExposure:Fire')).toBe(true);
   });

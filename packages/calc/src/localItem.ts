@@ -41,6 +41,7 @@ function tryConsumeLocalArmourMod(
   allowBonded?: boolean,
   isShield?: boolean,
   playerLevel?: number,
+  globalMaximumEs = false,
 ): boolean {
   let line = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
   if (!line) return false;
@@ -126,6 +127,7 @@ function tryConsumeLocalArmourMod(
   }
   m = line.match(/^(\d+)% (increased|reduced) (?:maximum )?Energy Shield$/i);
   if (m) {
+    if (globalMaximumEs && /maximum Energy Shield$/i.test(line)) return false;
     const s = m[2]!.toLowerCase() === 'reduced' ? -1 : 1;
     acc.incEs += s * Number(m[1]);
     return true;
@@ -925,7 +927,7 @@ export function resolveItemEffectiveStats(
       noQualityDefences: false,
     };
     for (const line of effectiveImplicits) {
-      if (!tryConsumeLocalArmourMod(line, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined)) {
+      if (!tryConsumeLocalArmourMod(line, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined, game === 'poe1')) {
         const expanded = expandQualityGrant(line);
         if (expanded) globalImplicits.push(expanded);
       }
@@ -934,7 +936,7 @@ export function resolveItemEffectiveStats(
       const scaledLine = explicitMagScales
         ? scaleLocalExplicitLine(line, explicitMagScales, 'armour')
         : line;
-      if (!tryConsumeLocalArmourMod(scaledLine, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined)) {
+      if (!tryConsumeLocalArmourMod(scaledLine, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined, game === 'poe1')) {
         const expanded = expandQualityGrant(line);
         if (expanded) globalExplicits.push(expanded);
       }
