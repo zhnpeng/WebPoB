@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createSamplePoe2Build, getGemsForGame, getTreeForGame, registerTreeData, registerBaseItems, resolveBaseItemName, setRegisteredGems } from '@webpob/data';
 import type { Item } from '@webpob/core';
 import { formatItemToPobText, parseItemText } from './itemParser.js';
-import { buildToPobXml, xmlToBuild } from './pobCode.js';
+import { buildToPobXml, xmlToBuild, encodeBuildToPobCode, importBuildFromCode } from './pobCode.js';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 
 function item(overrides: Partial<Item> = {}): Item {
@@ -21,6 +21,47 @@ beforeAll(() => registerBaseItems({ game: 'poe2', count: 7, bases: {
 } }));
 
 describe('PoE 2 canonical bases for Desktop PoB exports', () => {
+  const martialFlags = ['haveMountainsTeachings', 'hollowFormChannelDps', 'hollowBellsTriggerDps'] as const;
+
+  it('omits unset and disabled Martial Artist inputs from existing exports', () => {
+    const build = createSamplePoe2Build();
+    for (const value of [undefined, false]) {
+      for (const key of martialFlags) build.config[key] = value;
+      const xml = buildToPobXml(build);
+      for (const key of martialFlags) expect(xml).not.toContain(`<Input name="${key}"`);
+    }
+  });
+
+  it('round-trips Martial Artist combat flags and Whirling Assault stages through XML and share codes', () => {
+    const original = getGemsForGame('poe2');
+    setRegisteredGems('poe2', [...original, { ...original[0]!, id: 'poe2_whirlingassault',
+      name: { en: 'Whirling Assault', zh: '回旋击' }, category: 'active' }]);
+    try {
+      const build = createSamplePoe2Build();
+      for (const key of martialFlags) build.config[key] = true;
+      build.skills = [{ id: 'whirling', label: 'Whirling Assault', slot: 'Body Armour', enabled: true,
+        gems: [{ instanceId: 'whirling-1', gemId: 'poe2_whirlingassault', nameSpec: 'Whirling Assault',
+          level: 20, quality: 20, enabled: true, stageCount: 5 }] }];
+      build.mainSkillGroupId = 'whirling';
+      build.skillSets = undefined;
+      const xml = buildToPobXml(build);
+      for (const key of martialFlags) expect(xml).toContain(`<Input name="${key}" boolean="true" />`);
+      expect(xml).toContain('skillStageCount="5"');
+      for (const imported of [xmlToBuild(xml), importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+        for (const key of martialFlags) {
+          expect(imported.config[key]).toBe(true);
+          expect(imported.config.rawInputs?.[key]).toBe(true);
+        }
+        expect(imported.skills[0]?.gems[0]).toMatchObject({ gemId: 'poe2_whirlingassault', stageCount: 5 });
+      }
+      const disabled = xmlToBuild(xml.replaceAll('boolean="true"', 'boolean="false"'));
+      for (const key of martialFlags) expect(disabled.config[key]).toBe(false);
+      for (const key of martialFlags) expect(buildToPobXml(disabled)).not.toContain(`<Input name="${key}"`);
+    } finally {
+      setRegisteredGems('poe2', original);
+    }
+  });
+
   it('exports canonical boss, shock and charge config names and accepts legacy names', () => {
     const build = createSamplePoe2Build();
     Object.assign(build.config, { enemyIsBoss: 'Guardian', enemyShocked: true, shockValue: 37,

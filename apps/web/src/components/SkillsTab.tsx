@@ -6,6 +6,7 @@ import type { RankedSupportRecommendation } from '@webpob/calc';
 import { getSlotLabel, isChineseLocale, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { searchGemsCatalog, type GemCategoryFilter } from '../utils/gemSearch';
+import { showGemStageCount } from '../utils/combatControls';
 import { calculateBatchInWorker, rankSupportGemsInWorker } from '../workers/calcWorkerClient';
 
 const GEM_COLOR_BADGE: Record<string, string> = {
@@ -768,9 +769,9 @@ export function SkillsTab() {
                   return (
                     <div
                       key={gemInst.instanceId}
-                      className="flex items-center justify-between gap-2 rounded bg-[#0c0e15] border border-[#212738] px-2.5 py-2 text-xs"
+                      className="flex flex-wrap min-w-0 items-center justify-between gap-2 rounded bg-[#0c0e15] border border-[#212738] px-2.5 py-2 text-xs"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex flex-1 items-center gap-2 min-w-0">
                         <input
                           type="checkbox"
                           checked={gemInst.enabled}
@@ -821,7 +822,7 @@ export function SkillsTab() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap min-w-0 max-w-full items-center gap-1.5">
                         {def.category === 'active' && !def.isAuraOrBuff && (
                           <>
                             <label
@@ -844,6 +845,25 @@ export function SkillsTab() {
                               className="pob-input rounded w-11 px-1 py-0.5 text-center font-mono text-xs text-emerald-300"
                             />
                           </>
+                        )}
+                        {showGemStageCount(def, gemInst) && (
+                          <label
+                            className="flex items-center gap-1 text-[10px] text-sky-300 font-mono"
+                            title={uiText(locale, '单次施放命中段数 / 蓄力层数（如回旋击多段连击；默认 1 为 PoB 单段基准）', 'Hits per attack / channel stages (e.g. Whirling Assault multi-strike; 1 = PoB single-hit baseline)', '單次施放命中段數 / 蓄力層數（如迴旋擊多段連擊；預設 1 為 PoB 單段基準）')}
+                          >
+                            {uiText(locale, '段数', 'Hits', '段數')}
+                            <input
+                              type="number"
+                              min={1}
+                              max={30}
+                              value={gemInst.stageCount ?? 1}
+                              onChange={(e) => {
+                                const val = Math.max(1, Math.min(30, Math.round(Number(e.target.value) || 1)));
+                                updateGem(group.id, gemInst.instanceId, { stageCount: val <= 1 ? undefined : val });
+                              }}
+                              className="pob-input rounded w-11 px-1 py-0.5 text-center font-mono text-xs text-sky-300"
+                            />
+                          </label>
                         )}
                         <label className="text-[10px] text-zinc-400">{t(locale, 'skills.level')}</label>
                         <input

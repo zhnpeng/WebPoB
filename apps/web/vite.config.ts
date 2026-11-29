@@ -47,7 +47,7 @@ function attachLocalEdgeRoutes(middlewares: {
       res.end(versionJson);
       return;
     }
-    if (pathname !== '/api/proxy') {
+    if (pathname?.replace(/\/+$/, '') !== '/api/proxy') {
       next();
       return;
     }

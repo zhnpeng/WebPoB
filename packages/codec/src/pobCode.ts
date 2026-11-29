@@ -479,6 +479,9 @@ export function buildToPobXml(build: Build): string {
   lines.push(`      <Input name="buffOnslaught" boolean="${cfg.onslaught}" />`);
   lines.push(`      <Input name="${poe2 ? 'conditionEnemyShocked' : 'enemyShocked'}" boolean="${cfg.enemyShocked}" />`);
   lines.push(`      <Input name="${poe2 ? 'conditionShockEffect' : 'shockValue'}" number="${cfg.shockValue}" />`);
+  if (cfg.haveMountainsTeachings) lines.push(`      <Input name="haveMountainsTeachings" boolean="true" />`);
+  if (cfg.hollowFormChannelDps) lines.push(`      <Input name="hollowFormChannelDps" boolean="true" />`);
+  if (cfg.hollowBellsTriggerDps) lines.push(`      <Input name="hollowBellsTriggerDps" boolean="true" />`);
   if (cfg.enemyChilled) lines.push(`      <Input name="conditionEnemyChilled" boolean="true" />`);
   if (cfg.conditionLowLife) lines.push(`      <Input name="conditionLowLife" boolean="true" />`);
   if (cfg.conditionFullLife) lines.push(`      <Input name="conditionFullLife" boolean="true" />`);
@@ -1438,6 +1441,9 @@ export function xmlToBuild(xml: string): Build {
     if ((key === 'enemyChilled' || key === 'conditionEnemyChilled') && attrs.boolean) {
       config.enemyChilled = attrs.boolean === 'true';
     }
+    if (key === 'haveMountainsTeachings' && attrs.boolean) config.haveMountainsTeachings = attrs.boolean === 'true';
+    if (key === 'hollowFormChannelDps' && attrs.boolean) config.hollowFormChannelDps = attrs.boolean === 'true';
+    if (key === 'hollowBellsTriggerDps' && attrs.boolean) config.hollowBellsTriggerDps = attrs.boolean === 'true';
     if (key === 'conditionLowLife' && attrs.boolean) config.conditionLowLife = attrs.boolean === 'true';
     if (key === 'conditionFullLife' && attrs.boolean) config.conditionFullLife = attrs.boolean === 'true';
     if (key === 'buffArcaneSurge' && attrs.boolean) config.buffArcaneSurge = attrs.boolean === 'true';

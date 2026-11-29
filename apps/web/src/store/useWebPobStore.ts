@@ -83,7 +83,7 @@ interface WebPobState {
   updateSkillGroup: (groupId: string, patch: { label?: string; slot?: EquipmentSlotId; weaponSets?: WeaponSetId[]; mainActiveSkillIndex?: number; includeInFullDps?: boolean }) => void;
   addGemToGroup: (groupId: string, gemId: string) => void;
   removeGemFromGroup: (groupId: string, instanceId: string) => void;
-  updateGem: (groupId: string, instanceId: string, patch: { level?: number; quality?: number; enabled?: boolean; count?: number }) => void;
+  updateGem: (groupId: string, instanceId: string, patch: { level?: number; quality?: number; enabled?: boolean; count?: number; stageCount?: number }) => void;
   switchSkillSet: (index: number) => void;
   addSkillSet: (title: string, cloneCurrent?: boolean) => void;
   deleteSkillSet: (index: number) => void;

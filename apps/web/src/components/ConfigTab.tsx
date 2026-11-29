@@ -1,14 +1,51 @@
 import type { Build, BuildConfig } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { martialArtistControls } from '../utils/combatControls';
 
 export function ConfigTab() {
   const { locale, build, updateConfig, setBuildMeta } = useWebPobStore();
   const cfg = build.config;
+  const martialArtist = martialArtistControls(build);
 
   return (
     <div className="h-full overflow-y-auto p-5 space-y-5 max-w-5xl">
       <h2 className="text-base font-bold text-amber-200">{t(locale, 'config.title')}</h2>
+
+      {martialArtist.visible && (
+        <section className="pob-panel min-w-0 rounded-lg p-4 space-y-3 text-xs">
+          <h3 className="font-bold text-amber-300 border-b border-[#242a3c] pb-1.5">
+            {uiText(locale, '武圣实战机制 (Martial Artist)', 'Martial Artist Combat Mechanics', '武聖實戰機制 (Martial Artist)')}
+          </h3>
+          {martialArtist.mountain && (
+            <label className="flex min-w-0 items-start gap-2 leading-relaxed">
+              <input type="checkbox" checked={Boolean(cfg.haveMountainsTeachings)}
+                onChange={(e) => updateConfig({ haveMountainsTeachings: e.target.checked })}
+                className="accent-amber-500 shrink-0 mt-0.5" />
+              <span className="min-w-0 break-words">{uiText(locale, '高山之训生效 (Mountain\'s Teachings：攻击 +15% 总增 / 眩晕门槛 +50% 总增)', 'Have Mountain\'s Teachings (+15% more Attack Dmg, +50% more Stun Threshold)', '高山之訓生效（攻擊傷害 +15% 更多 / 暈眩門檻 +50% 更多）')}</span>
+            </label>
+          )}
+          {martialArtist.form && (
+            <label className="flex min-w-0 items-start gap-2 leading-relaxed">
+              <input type="checkbox" checked={Boolean(cfg.hollowFormChannelDps)}
+                onChange={(e) => updateConfig({ hollowFormChannelDps: e.target.checked })}
+                className="accent-amber-500 shrink-0 mt-0.5" />
+              <span className="min-w-0 break-words">{uiText(locale, '虚空魅影：按引导产影并行施放计算实战 DPS（启用暴击球时每次 3 幻影）', 'Hollow Form: Sustained Channel Illusions DPS (3 illusions/cycle w/ Power Charges)', '空無型態：按引導產生幻影並行施放計算實戰 DPS（啟用暴擊球時每次 3 個幻影）')}</span>
+            </label>
+          )}
+          {martialArtist.bells && (
+            <label className="flex min-w-0 items-start gap-2 leading-relaxed">
+              <input type="checkbox" checked={Boolean(cfg.hollowBellsTriggerDps)}
+                onChange={(e) => updateConfig({ hollowBellsTriggerDps: e.target.checked })}
+                className="accent-amber-500 shrink-0 mt-0.5" />
+              <span className="min-w-0 break-words">{uiText(locale, '虚空钟灵 / 虚空和鸣：按产钟间隔与 0.5s 暴击冷却计算持续触发 DPS', 'Hollow Focus & Resonance: Sustained Bell Spawn & 0.5s Crit Trigger DPS', '空無專注 / 空無共鳴：按產鐘間隔與 0.5 秒暴擊冷卻計算持續觸發 DPS')}</span>
+            </label>
+          )}
+          <p className="text-zinc-400 leading-relaxed">
+            {uiText(locale, '保持未勾选时，对齐桌面 PoB 2 的单段基准。启用后可模拟幻影并行施放与钟灵持续触发；配合技能段数设置计算完整多段连击。', 'Leave unchecked to match desktop PoB 2\'s single-hit baseline. Enable to model sustained illusion casts and bell triggers; set skill Hits for the full multi-strike sequence.', '保持未勾選時，對齊桌面 PoB 2 的單段基準。啟用後可模擬空無型態的幻影並行施放與空無專注 / 空無共鳴持續觸發；配合技能段數設定計算迴旋擊的完整多段連擊。')}
+          </p>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Combat & Charges */}
