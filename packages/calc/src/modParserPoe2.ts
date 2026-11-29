@@ -75,6 +75,12 @@ function normalizeSlotName(slot: string): string {
  * Appended to `PARSER_RULES` in `modParser.ts` without disturbing PoE 1 rules.
  */
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  { pattern: /^Effect and Duration of Flames of Chayula on you is doubled$/i,
+    build: (_m, src) => [mkMod('BreachFlameEffectDoubled', 'FLAG', true, src)] },
+  { pattern: /^All Flames of Chayula are (Red|Blue|Purple)$/i,
+    build: (m, src) => [mkMod(`BreachFlameOnly${m[1]![0]!.toUpperCase()}${m[1]!.slice(1).toLowerCase()}`, 'FLAG', true, src)] },
+  { pattern: /^Remnants(?: you create)? have (\d+)% increased Effect$/i,
+    build: (m, src) => [mkMod('RemnantEffect', 'INC', Number(m[1]), src)] },
   {
     pattern: /^Damage with Hits is Lucky against Heavy Stunned Enemies$/i,
     build: (_, src) => [{ ...mkMod('LuckyHitsChance', 'BASE', 100, src),
