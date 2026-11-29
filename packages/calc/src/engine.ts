@@ -36,6 +36,7 @@ import {
   resolveGemFromPobRef,
 } from '@webpob/data';
 import { ModDB } from './modDb.js';
+import { applyMountainsTeachings, martialArtistOption, isMartialArtistSkill, hollowFocusTriggerRate, hollowResonanceTriggerRate, type HollowBellInput } from './martialArtistRuntime.js';
 import { parseModLines } from './modParser.js';
 import { resolveItemEffectiveStats, countPoe2EquipmentAugments } from './localItem.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
@@ -4755,6 +4756,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   db.setStat('ArmourOrEvasionOnWeapon 2', shieldLocalArmour + shieldLocalEvasion);
   db.setStat('ArmourEvasionOnWeapon 2', shieldLocalArmour + shieldLocalEvasion);
   db.setStat('EnergyShieldOnWeapon 2', shieldLocalEs + focusLocalEs);
+  applyMountainsTeachings(build, db);
   const attrReqMult = Math.max(0, 1 + db.sum('INC', 'AttributeRequirements') / 100);
   for (const sName of ['Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
     const rq = slotAttrReqs[sName];
@@ -7452,6 +7454,43 @@ function computeOffence(
     }
   }
 
+  // Resolve trigger inputs before aggregation, independently of group order and
+  // Full DPS inclusion. Bells are targets hit by the primary attack; those hits
+  // are guaranteed critical hits and can therefore feed Resonance as well.
+  let hollowBellInput: HollowBellInput | undefined;
+  if (martialArtistOption(build, 'hollowBellsTriggerDps')) {
+    const enabledGroups = build.skills.filter((group) => group.enabled &&
+      (!group.weaponSets || group.weaponSets.includes(build.activeWeaponSet)));
+    const containsBell = (group: Build['skills'][number] | undefined) => group?.gems.some((gem) => gem.enabled &&
+      (isMartialArtistSkill(getGemById('poe2', gem.gemId), 'poe2_hollowfocus', 'HollowFocusPlayer') ||
+       isMartialArtistSkill(getGemById('poe2', gem.gemId), 'poe2_hollowresonance', 'HollowResonancePlayer')));
+    const evaluateGroup = (group: Build['skills'][number], input?: HollowBellInput) => computeGroupOffence(
+      build, baseBuses, defence, group, uniqueGearResult, activePowerCharges,
+      squireBridge.bridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes, input);
+    let primary = !containsBell(mainGroup) ? mainResult : undefined;
+    if (containsBell(mainGroup)) {
+      for (const group of enabledGroups) {
+        if (containsBell(group)) continue;
+        const candidate = evaluateGroup(group);
+        if ((candidate.attackHitRate ?? 0) > (primary?.attackHitRate ?? 0)) primary = candidate;
+      }
+    }
+    hollowBellInput = {
+      hitRate: primary?.attackHitRate ?? 2,
+      critRate: primary?.attackCritRate ?? 0,
+      focusCritRate: 0,
+    };
+    for (const group of enabledGroups) {
+      if (!group.gems.some((gem) => gem.enabled &&
+          isMartialArtistSkill(getGemById('poe2', gem.gemId), 'poe2_hollowfocus', 'HollowFocusPlayer'))) continue;
+      const focus = evaluateGroup(group, hollowBellInput);
+      // The input hit against the bell is guaranteed critical; the resulting
+      // shockwave's accuracy must not reduce this trigger event rate.
+      hollowBellInput.focusCritRate += focus.bellTriggerRate ?? 0;
+    }
+    if (mainGroup && containsBell(mainGroup)) mainResult = evaluateGroup(mainGroup, hollowBellInput);
+  }
+
   // PoB-compatible Full DPS aggregation across all enabled `includeInFullDps` skill groups
   const fullDpsGroups = build.skills.filter(
     (g) =>
@@ -7479,6 +7518,7 @@ function computeOffence(
               preUniqueRes,
               postUniqueRes,
               expandPoe2LocalRunes,
+              hollowBellInput,
             );
       if (res.offence.skillType === 'None') continue;
       const count = Math.max(1, res.activeCount);
@@ -7520,7 +7560,8 @@ function computeGroupOffence(
   preUniqueRes?: PreStatUniqueResult,
   postUniqueRes?: PostPoolUniqueResult,
   expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
-): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number } {
+  hollowBellInput?: HollowBellInput,
+): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; attackHitRate?: number; attackCritRate?: number; bellTriggerRate?: number } {
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
     Lightning: { min: 0, max: 0, average: 0 },
@@ -7901,6 +7942,7 @@ function computeGroupOffence(
         return tl === 'remotemined' || tl === 'mine';
       });
     if (def.category === 'active' && (build.game === 'poe1' || !def.isAuraOrBuff || isDamagingMineSkill ||
+      (martialArtistOption(build, 'hollowBellsTriggerDps') && isMartialArtistSkill(def, 'poe2_hollowfocus', 'HollowFocusPlayer')) ||
       (build.game === 'poe2' && Boolean(resolvePoe2MinionProfile(gemInst, def.minionBase))))) {
       if (build.game === 'poe1' && /^Vaal\s+/i.test(def.name.en)) {
         // In PoB 1 Data/Gems.lua, Vaal gems expose [1] Vaal <Skill> (enableGlobal1) and [2] Base <Skill> (enableGlobal2)
@@ -8083,6 +8125,10 @@ function computeGroupOffence(
       Math.min(effectiveActiveCandidates.length - 1, (mainGroup.mainActiveSkillIndex ?? 1) - 1),
     );
     let chosen = effectiveActiveCandidates[pickIdx]!;
+    if (martialArtistOption(build, 'hollowBellsTriggerDps') &&
+        isMartialArtistSkill(chosen.def, 'poe2_hollowfocus', 'HollowFocusPlayer')) {
+      chosen = { ...chosen, inst: { ...chosen.inst, skillPart: 2, statSetIndex: 2 } };
+    }
     if (build.game === 'poe1' && chosen.def.tags.some(tag => tag.toLowerCase() === 'aura') &&
         !(chosen.def.skillTypes ?? []).some(type => /^(Damage|DamageOverTime)$/i.test(type))) {
       // PoB falls back to the weapon's default attack when the selected entry
@@ -9521,6 +9567,14 @@ function computeGroupOffence(
     (build.game === 'poe2' && effectiveSkillTypeSet.has('sustained') &&
       effectiveSkillTypeSet.has('createsgroundeffect') && effectiveSkillTypeSet.has('damageovertime')
       ? ~KeywordFlag.Hit : ~0);
+  if (martialArtistOption(build, 'haveMountainsTeachings') && skillDb.flag('HasWayOfTheMountain') &&
+      isAttack && !activeDef.minionBase && proxyKwFlags === 0 &&
+      (!effectiveSkillTypeSet.has('usedbyproxy') || effectiveSkillTypeSet.has('supportedbyhollowform') ||
+       isMartialArtistSkill(activeDef, 'poe2_hollowfocus', 'HollowFocusPlayer') ||
+       isMartialArtistSkill(activeDef, 'poe2_hollowresonance', 'HollowResonancePlayer'))) {
+    skillDb.addMod({ name: 'Damage', type: 'MORE', value: 15, flags: ModFlag.Attack,
+      keywordFlags: 0, source: 'Way of the Mountain' });
+  }
   if (build.game === 'poe2') {
     if (activeDef.id === 'poe2_perfectstrike' && activeQuality > 0) {
       // PerfectStrikePlayer.altQualityStats is applied alongside its primary
@@ -14407,6 +14461,48 @@ function computeGroupOffence(
       speedExact = effBolts / Math.max(0.01, totalFiringTime + effReloadSec);
     }
   }
+  // The channel spawns parallel one-use clones. Its clock belongs to the meta
+  // skill, so neither the payload attack time nor clone speed supports enter it.
+  const hollowFormChannel = martialArtistOption(build, 'hollowFormChannelDps') &&
+    isMartialArtistSkill(poe2MetaResolution?.metaDef, 'poe2_hollowform', 'MetaHollowFormPlayer');
+  if (hollowFormChannel) {
+    const channelDb = baseBuses.playerDb.clone();
+    const metaDef = poe2MetaResolution!.metaDef!;
+    const metaGem = poe2MetaResolution!.metaGem!;
+    const channelSupports = resolveCompatibleSupports(metaDef, supportCandidates, { activeInstance: metaGem });
+    channelDb.setEvalContext({ ...channelDb.getEvalContext(),
+      skillTypes: Object.fromEntries([...channelSupports.effectiveSkillTypes].map(type => [type, true])) });
+    for (const support of channelSupports.compatible) {
+      const bonus = resolveGemBonuses(support.gem, baseBuses.playerDb, socketedRules);
+      const level = Math.max(1, Math.min(40, support.instance.level + bonus.levelBonus));
+      const quality = support.instance.quality + bonus.qualityBonus;
+      const levelEntry = resolveGemLevelEntry(support.gem, level);
+      const mods = (levelEntry?.compiledMods ?? support.gem.compiledMods ?? []).filter(mod =>
+        mod.name === 'Speed' || mod.name === 'ActionSpeed');
+      const qualityMods = (support.gem.qualityCompiledMods ?? []).filter(mod =>
+        mod.name === 'Speed' || mod.name === 'ActionSpeed').map(mod => ({ ...mod,
+          value: typeof mod.value === 'number' ? mod.value * quality : mod.value }));
+      injectCompiledGemMods(channelDb, groupEnemyDb, groupMinionDb, [...mods, ...qualityMods],
+        `Channel support: ${support.gem.name.en}`, { game: build.game });
+    }
+    const channelFlags = ModFlag.Attack | ModFlag.Melee | weaponModFlags;
+    const channelKw = KeywordFlag.Attack;
+    const channelSpeedMult = Math.max(0.05, 1 + channelDb.sum('INC', 'Speed', channelFlags, channelKw) / 100) *
+      channelDb.more('Speed', channelFlags, channelKw);
+    const illusions = (build.config.usePowerCharges && (build.config.powerCharges ?? 0) > 0 ? 3 : 1) *
+      Math.max(1, poe2MetaResolution?.metaGem?.count ?? 1);
+    const channelActionSpeed = Math.max(0.01, 1 + channelDb.sum('INC', 'ActionSpeed', channelFlags, channelKw) / 100);
+    speedExact = 0.7 * channelSpeedMult * channelActionSpeed * illusions;
+  }
+  const sustainedFocus = martialArtistOption(build, 'hollowBellsTriggerDps') &&
+    isMartialArtistSkill(activeDef, 'poe2_hollowfocus', 'HollowFocusPlayer');
+  const sustainedResonance = martialArtistOption(build, 'hollowBellsTriggerDps') &&
+    isMartialArtistSkill(activeDef, 'poe2_hollowresonance', 'HollowResonancePlayer');
+  if (sustainedFocus) speedExact = hollowFocusTriggerRate(activeLevel,
+    skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags), hollowBellInput?.hitRate ?? 0);
+  if (sustainedResonance) speedExact = hollowResonanceTriggerRate(
+    skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags),
+    (hollowBellInput?.critRate ?? 0) + (hollowBellInput?.focusCritRate ?? 0));
   const speed = Math.round(speedExact * 100) / 100;
 
   // Fist of War cooldown-uptime average multiplier (CalcOffence.lua:2812)
@@ -14774,6 +14870,13 @@ function computeGroupOffence(
   const avgHitWithCrit = effectiveCanHit
     ? Math.round(totalAvgHit * effectiveCritMultiplier * doubleDamageMult * fowAvgMult * 100) / 100
     : 0;
+  const whirlingStrikes = build.game === 'poe2' &&
+    isMartialArtistSkill(activeDef, 'poe2_whirlingassault', 'WhirlingAssaultPlayer')
+      ? Math.max(1, chosenActiveInst?.stageCount ?? mainGroup.stageCount ?? 1) : 1;
+  const strikesPerUse = hollowFormChannel
+    ? Math.max(1, chosenActiveInst?.stageCount ?? mainGroup.stageCount ?? 1) : whirlingStrikes;
+  if (hollowFormChannel || sustainedFocus || sustainedResonance) hitRateForDps = speedExact;
+  hitRateForDps *= strikesPerUse;
   const hitDps = effectiveCanHit
     ? Math.round(avgHitWithCrit * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100
     : 0;
@@ -15163,6 +15266,7 @@ function computeGroupOffence(
         String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
     );
   const showAverage =
+    !hollowFormChannel && !sustainedFocus && !sustainedResonance &&
     (Boolean(activeSkillData?.showAverage) || warcryMaxHitShowAvg) &&
     triggerRate === undefined &&
     !isPoe2CrossbowNonGrenade &&
@@ -15170,9 +15274,9 @@ function computeGroupOffence(
     (!selfCastCooldownDisablesAvg || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation)));
   const avgDamagePerHit = Math.round(avgHitWithCrit * (hitChance / 100) * 100) / 100;
   const showAvgImpalePerHit =
-    showAverage && impaleDps > 0 && speedExact > 0 ? impaleDps / speedExact : 0;
+    showAverage && impaleDps > 0 && speedExact > 0 ? impaleDps / (speedExact * whirlingStrikes) : 0;
   const totalDps = showAverage
-    ? Math.round((avgDamagePerHit + showAvgImpalePerHit) * cullMult * reservationDpsMult * 100) / 100
+    ? Math.round((avgDamagePerHit + showAvgImpalePerHit) * cullMult * reservationDpsMult * whirlingStrikes * 100) / 100
     : Math.round(
         (hitDps +
           impaleDps +
@@ -15191,6 +15295,9 @@ function computeGroupOffence(
 
   return {
     activeCount,
+    ...(sustainedFocus ? { bellTriggerRate: speedExact } : {}),
+    attackHitRate: isAttack ? hitRateForDps * hitChance / 100 : 0,
+    attackCritRate: isAttack ? hitRateForDps * hitChance / 100 * critChance / 100 : 0,
     offence: {
       mainSkillName: activeDef.name,
       mainSkillLevel: activeLevel,

@@ -75,6 +75,14 @@ function normalizeSlotName(slot: string): string {
  * Appended to `PARSER_RULES` in `modParser.ts` without disturbing PoE 1 rules.
  */
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  {
+    pattern: /^100% Surpassing chance per enemy Power to gain Mountain's Teachings on Immobilising an enemy, up to a maximum of (\d+)$/i,
+    build: (_m, src) => [mkMod('HasWayOfTheMountain', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Ignore Attribute Requirements to equip Gloves$/i,
+    build: (_m, src) => [mkMod('IgnoreGlovesAttributeRequirements', 'FLAG', true, src)],
+  },
   { pattern: /^Your Minions are Gigantic$/i,
     build: (_m, src) => [{ ...mkMod('Gigantic', 'FLAG', true, src), target: 'minion' }] },
   { pattern: /^Effect and Duration of Flames of Chayula on you is doubled$/i,
