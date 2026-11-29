@@ -18,27 +18,42 @@ export function ConfigTab() {
             {uiText(locale, '武圣实战机制 (Martial Artist)', 'Martial Artist Combat Mechanics', '武聖實戰機制 (Martial Artist)')}
           </h3>
           {martialArtist.mountain && (
-            <label className="flex min-w-0 items-start gap-2 leading-relaxed">
-              <input type="checkbox" checked={Boolean(cfg.haveMountainsTeachings)}
+            <label className={`flex min-w-0 flex-wrap items-start gap-2 leading-relaxed ${martialArtist.mountainReady ? '' : 'opacity-60 cursor-not-allowed'}`}>
+              <input type="checkbox" checked={martialArtist.mountainReady && Boolean(cfg.haveMountainsTeachings)} disabled={!martialArtist.mountainReady}
                 onChange={(e) => updateConfig({ haveMountainsTeachings: e.target.checked })}
                 className="accent-amber-500 shrink-0 mt-0.5" />
-              <span className="min-w-0 break-words">{uiText(locale, '高山之训生效 (Mountain\'s Teachings：攻击 +15% 总增 / 眩晕门槛 +50% 总增)', 'Have Mountain\'s Teachings (+15% more Attack Dmg, +50% more Stun Threshold)', '高山之訓生效（攻擊傷害 +15% 更多 / 暈眩門檻 +50% 更多）')}</span>
+              <span className="min-w-0 flex-1 basis-48 break-words">{uiText(locale, '山之教诲生效 (Mountain\'s Teachings：攻击 +15% 总增 / 眩晕门槛 +50% 总增)', 'Have Mountain\'s Teachings (+15% more Attack Dmg, +50% more Stun Threshold)', '山之教誨生效 (Mountain\'s Teachings：攻擊 +15% 更多 / 暈眩門檻 +50% 更多)')}</span>
+              {!martialArtist.mountainReady && (
+                <span className="max-w-full rounded border border-amber-500/30 bg-zinc-800 px-2 py-0.5 text-amber-300 break-words">
+                  {uiText(locale, '需先点出升华【高山之道】', 'Requires Way of the Mountain', '需先點出昇華【高山之道】')}
+                </span>
+              )}
             </label>
           )}
           {martialArtist.form && (
-            <label className="flex min-w-0 items-start gap-2 leading-relaxed">
-              <input type="checkbox" checked={Boolean(cfg.hollowFormChannelDps)}
+            <label className={`flex min-w-0 flex-wrap items-start gap-2 leading-relaxed ${martialArtist.formReady ? '' : 'opacity-60 cursor-not-allowed'}`}>
+              <input type="checkbox" checked={martialArtist.formReady && Boolean(cfg.hollowFormChannelDps)} disabled={!martialArtist.formReady}
                 onChange={(e) => updateConfig({ hollowFormChannelDps: e.target.checked })}
                 className="accent-amber-500 shrink-0 mt-0.5" />
-              <span className="min-w-0 break-words">{uiText(locale, '虚空魅影：按引导产影并行施放计算实战 DPS（启用暴击球时每次 3 幻影）', 'Hollow Form: Sustained Channel Illusions DPS (3 illusions/cycle w/ Power Charges)', '空無型態：按引導產生幻影並行施放計算實戰 DPS（啟用暴擊球時每次 3 個幻影）')}</span>
+              <span className="min-w-0 flex-1 basis-48 break-words">{uiText(locale, '虚空魅影：按引导产影并行施放计算实战 DPS（启用暴击球时每次 3 幻影）', 'Hollow Form: Sustained Channel Illusions DPS (3 illusions/cycle w/ Power Charges)', '空無型態：按引導產生幻影並行施放計算實戰 DPS（啟用暴擊球時每次 3 個幻影）')}</span>
+              {!martialArtist.formReady && (
+                <span className="max-w-full rounded border border-amber-500/30 bg-zinc-800 px-2 py-0.5 text-amber-300 break-words">
+                  {uiText(locale, '需启用技能【虚空魅影】', 'Requires Hollow Form skill', '需啟用技能【空無型態】')}
+                </span>
+              )}
             </label>
           )}
           {martialArtist.bells && (
-            <label className="flex min-w-0 items-start gap-2 leading-relaxed">
-              <input type="checkbox" checked={Boolean(cfg.hollowBellsTriggerDps)}
+            <label className={`flex min-w-0 flex-wrap items-start gap-2 leading-relaxed ${martialArtist.bellsReady ? '' : 'opacity-60 cursor-not-allowed'}`}>
+              <input type="checkbox" checked={martialArtist.bellsReady && Boolean(cfg.hollowBellsTriggerDps)} disabled={!martialArtist.bellsReady}
                 onChange={(e) => updateConfig({ hollowBellsTriggerDps: e.target.checked })}
                 className="accent-amber-500 shrink-0 mt-0.5" />
-              <span className="min-w-0 break-words">{uiText(locale, '虚空钟灵 / 虚空和鸣：按产钟间隔与 0.5s 暴击冷却计算持续触发 DPS', 'Hollow Focus & Resonance: Sustained Bell Spawn & 0.5s Crit Trigger DPS', '空無專注 / 空無共鳴：按產鐘間隔與 0.5 秒暴擊冷卻計算持續觸發 DPS')}</span>
+              <span className="min-w-0 flex-1 basis-48 break-words">{uiText(locale, '虚空钟灵 / 虚空和鸣：按产钟间隔与 0.5s 暴击冷却计算持续触发 DPS', 'Hollow Focus & Resonance: Sustained Bell Spawn & 0.5s Crit Trigger DPS', '空無專注 / 空無共鳴：按產鐘間隔與 0.5 秒暴擊冷卻計算持續觸發 DPS')}</span>
+              {!martialArtist.bellsReady && (
+                <span className="max-w-full rounded border border-amber-500/30 bg-zinc-800 px-2 py-0.5 text-amber-300 break-words">
+                  {uiText(locale, '需启用【虚空钟灵 / 虚空和鸣】', 'Requires Hollow Focus / Resonance', '需啟用【空無專注 / 空無共鳴】')}
+                </span>
+              )}
             </label>
           )}
           <p className="text-zinc-400 leading-relaxed">

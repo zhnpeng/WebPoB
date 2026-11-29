@@ -33,6 +33,9 @@ describe('Martial Artist combat controls', () => {
     const result = createSamplePoe2Build();
     result.ascendancyId = '';
     result.skills = [];
+    result.items = {};
+    result.equipped = {};
+    result.config.customMods = '';
     result.tree.allocatedNodeIds = [];
     result.tree.weaponSet1NodeIds = [];
     result.tree.weaponSet2NodeIds = [];
@@ -43,7 +46,9 @@ describe('Martial Artist combat controls', () => {
     const source = build();
     expect(martialArtistControls(source).visible).toBe(false);
     source.ascendancyId = 'Martial Artist';
-    expect(martialArtistControls(source)).toEqual({ visible: true, mountain: true, form: true, bells: true });
+    source.config.haveMountainsTeachings = true;
+    expect(martialArtistControls(source)).toEqual({ visible: true, mountain: true, form: true, bells: true,
+      mountainReady: false, formReady: false, bellsReady: false });
     source.game = 'poe1';
     expect(martialArtistControls(source).visible).toBe(false);
   });
@@ -51,25 +56,56 @@ describe('Martial Artist combat controls', () => {
   it.each(['allocatedNodeIds', 'weaponSet1NodeIds', 'weaponSet2NodeIds'] as const)('detects the mountain in %s', key => {
     const source = build();
     source.tree[key] = [51546];
-    expect(martialArtistControls(source)).toEqual({ visible: true, mountain: true, form: false, bells: false });
+    expect(martialArtistControls(source)).toEqual({ visible: true, mountain: true, form: false, bells: false,
+      mountainReady: true, formReady: false, bellsReady: false });
   });
 
   it.each([
     ['poe2_hollowform', undefined, 'form'], ['unknown', 'Hollow Form', 'form'],
     ['poe2_hollowfocus', undefined, 'bells'], ['poe2_hollowresonance', undefined, 'bells'],
+    ['unknown', 'Hollow Focus', 'bells'], ['unknown', 'Hollow Resonance', 'bells'],
   ] as const)('detects granted mechanics from %s / %s', (gemId, nameSpec, control) => {
     const source = build();
     source.skills = [{ id: 'test', label: '', slot: 'Body Armour', enabled: true, gems: [{ ...gem, gemId, nameSpec }] }];
     expect(martialArtistControls(source).visible).toBe(true);
     expect(martialArtistControls(source)[control]).toBe(true);
+    const ready = control === 'form' ? 'formReady' : 'bellsReady';
+    expect(martialArtistControls(source)[ready]).toBe(true);
+    source.skills[0]!.enabled = false;
+    expect(martialArtistControls(source)[ready]).toBe(false);
+    expect(martialArtistControls(source).visible).toBe(false);
+    source.skills[0]!.enabled = true;
+    source.skills[0]!.gems[0]!.enabled = false;
+    expect(martialArtistControls(source)[ready]).toBe(false);
+    expect(martialArtistControls(source).visible).toBe(false);
   });
 
   it.each([
     ['haveMountainsTeachings', 'mountain'], ['hollowFormChannelDps', 'form'], ['hollowBellsTriggerDps', 'bells'],
-  ] as const)('keeps imported enabled %s visible for editing', (key, control) => {
+  ] as const)('does not treat imported %s as a prerequisite', (key, control) => {
     const source = build();
     source.config[key] = true;
-    expect(martialArtistControls(source).visible).toBe(true);
-    expect(martialArtistControls(source)[control]).toBe(true);
+    expect(martialArtistControls(source).visible).toBe(false);
+    expect(martialArtistControls(source)[control]).toBe(false);
+    source.ascendancyId = 'Martial Artist';
+    expect(martialArtistControls(source)).toMatchObject({ mountainReady: false, formReady: false, bellsReady: false });
+  });
+
+  it.each([
+    'Allocates Way of the Mountain', '分配 高山之道', '配置高山之道',
+    "100% Surpassing chance per enemy Power to gain Mountain's Teachings", '获得一层山之教诲',
+  ])('detects mountain prerequisites from custom mods and equipped item mods: %s', mod => {
+    const source = build();
+    source.config.customMods = mod;
+    expect(martialArtistControls(source).mountainReady).toBe(true);
+    source.config.customMods = '';
+    source.items.test = { id: 'test', name: 'Test', baseName: 'Amulet', rarity: 'RARE', slotType: 'Amulet',
+      quality: 0, implicits: [mod], explicits: [] };
+    expect(martialArtistControls(source).mountainReady).toBe(false);
+    source.equipped.Amulet = 'test';
+    expect(martialArtistControls(source).mountainReady).toBe(true);
+    source.items.test!.implicits = [];
+    source.items.test!.explicits = [mod];
+    expect(martialArtistControls(source).mountainReady).toBe(true);
   });
 });
