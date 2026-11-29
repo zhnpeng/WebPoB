@@ -632,11 +632,15 @@ const PARSER_RULES: ParserRule[] = [
   },
   {
     pattern: /^With at least one corpse (?:nearby|within \d+(?:\.\d+)? metres), you and (?:nearby Allies|Allies within \d+(?:\.\d+)? metres) deal (\d+)% more Damage$/i,
-    build: (m, src) => [
+    build: (m, src, opts) => [
       {
         ...mkMod('Damage', 'MORE', Number(m[1]), src),
         tags: [{ type: 'Condition', var: 'CorpseNearby' }],
       },
+      ...(opts?.game === 'poe2' ? [] : [{
+        ...mkMod('MinionDamage', 'MORE', Number(m[1]), src),
+        tags: [{ type: 'Condition' as const, var: 'CorpseNearby' }],
+      }]),
     ],
   },
   {

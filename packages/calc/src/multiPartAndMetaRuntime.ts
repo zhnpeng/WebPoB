@@ -625,7 +625,10 @@ export function resolveActiveSkillPartAndStats(
         corpseExplosionDamageType = 'Physical';
       } else {
         corpseLife = options.corpseLife ?? getPoe1MonsterLife(enemyLevel);
-        corpseExplosionPct = skillKey === 'detonate dead of scavenging' ? 0.09 : 0.06;
+        corpseExplosionPct = skillKey === 'detonate dead of scavenging'
+          ? Number(skillData.corpseExplosionLifeMultiplier ?? 0.09) +
+            Math.trunc(Math.max(0, options.effectiveQuality ?? gemInst.quality ?? 0) * 2.5) / 1000
+          : 0.06;
         corpseExplosionDamageType = 'Fire';
       }
       const corpseDmg = Math.round(corpseLife * corpseExplosionPct);

@@ -2,6 +2,7 @@ import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webp
 import { normalizeStatLineToEn } from '@webpob/i18n';
 
 export interface ModRule {
+  poe1Only?: boolean;
   pattern: RegExp;
   build: (match: RegExpMatchArray, source: string) => Mod[];
 }
@@ -117,6 +118,48 @@ function dmgModName(raw?: string): string {
  * combat, defences, block, reservation, flasks, ailments, and endgame tree/cluster/unique mods.
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
+  {
+    poe1Only: true,
+    pattern: /^Minions' Base Attack Critical Strike Chance is equal to the Critical Strike Chance of your Main Hand Weapon$/i,
+    build: (_, src) => [mkMod('MinionAttackCritIsEqualToParentMainHand', 'FLAG', true, src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^\+(\d+) to [Mm]aximum Virulence$/i,
+    build: (m, src) => [mkMod('VirulenceStacksMax', 'BASE', Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Nearby allies have \+(\d+)% to Critical Strike Multiplier$/i,
+    build: (m, src) => [mkMod('CritMultiplier', 'BASE', Number(m[1]), src),
+      mkMod('MinionCritMultiplier', 'BASE', Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Grants Level \d+ Summon Triggerbots$/i,
+    build: (_, src) => [mkMod('HaveTriggerBots', 'FLAG', true, src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Minions explode when reduced to Low Life, dealing 33% of their (?:maximum )?Life as Fire Damage to surrounding Enemies$/i,
+    build: (_, src) => [mkMod('MinionInstability', 'FLAG', true, src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Minions Penetrate (\d+)% of Cursed Enemies' Elemental Resistances$/i,
+    build: (m, src) => [{
+      ...mkMod('MinionElementalPenetration', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'EnemyCursed' }],
+    }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^You have Diamond Shrine Buff while affected by no Flasks$/i,
+    build: (_, src) => [{
+      ...mkMod('DiamondShrineCrit', 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'UsingFlask', neg: true }],
+    }],
+  },
   {
     pattern: /^(\d+)% increased Damage for each (?:time you've Warcried Recently|Warcry used Recently)$/i,
     build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),

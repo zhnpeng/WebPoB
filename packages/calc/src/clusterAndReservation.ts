@@ -4818,6 +4818,7 @@ export function evaluateAurasAndWatchersEye(
         const noSpace = canonicalAura.replace(/\s+/g, '');
         playerDb.setCondition(`AffectedBy${noSpace}`, true);
         playerDb.addMods(mods.map((m) => ({ ...m, source })));
+        minionDb.addMods(mods.map((m) => ({ ...m, source })));
       };
       const seenSpectreKeys = new Set<string>();
       const allDisableGlobal2 = activeRaiseSpectreGems.every((g) => g.enableGlobal2 === false);
@@ -4830,6 +4831,8 @@ export function evaluateAurasAndWatchersEye(
         if (!key || seenSpectreKeys.has(key)) continue;
         seenSpectreKeys.add(key);
         if (key === 'casterdemonhigh') {
+          minionDb.addMod({ name: 'CritMultiplier', type: 'BASE', value: 30,
+            flags: 0, keywordFlags: 0, source: 'Spectre: Perfect Pain Artist' });
           // Perfect Pain Artist: Zealotry (12% MORE Spell Damage, 30% INC Spell Crit)
           applySpectreAura('Zealotry', 'Spectre: Zealotry (Perfect Pain Artist)', [
             { name: 'Damage', type: 'MORE', value: 12, flags: ModFlag.Spell, keywordFlags: 0, source: '' },

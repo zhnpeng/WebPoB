@@ -681,6 +681,9 @@ function applyPoe1PreStatAscendancies(
   activeGolemCount: number,
 ): void {
   // --- PoE 1 Chieftain ---
+  if (nodes.has('perfect crime')) {
+    addMod(db, 'HaveTriggerBots', 'FLAG', true, 'Ascendancy: Perfect Crime');
+  }
   if (nodes.has("ramako, sun's light")) {
     const src = "Ascendancy: Ramako, Sun's Light";
     addMod(db, 'EnemyFireResistDotOverride', 'OVERRIDE', -20, src);
@@ -916,7 +919,9 @@ function applyPoe1PreStatAscendancies(
 
   if (nodes.has('unnatural strength')) {
     const src = 'Ascendancy: Unnatural Strength';
-    if (!hasSourceMod(db, 'GemLevel:minion', 'unnatural strength')) {
+    // Historical trees grant gem levels; the current node grants Unholy Might.
+    if (!nodes.get('unnatural strength')?.stats.some((line) => /Unholy Might/i.test(line)) &&
+      !hasSourceMod(db, 'GemLevel:minion', 'unnatural strength')) {
       addMod(db, 'GemLevel:minion', 'BASE', 2, src);
     }
     addMod(db, 'MinionUnholyMight', 'FLAG', true, src);
