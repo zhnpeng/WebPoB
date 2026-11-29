@@ -229,14 +229,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
     }
   }
   const total = totalFlat + Math.ceil(spirit * totalPercent / 100);
-  // PoB rounds the aggregate percentage reservation once and clamps Reserved
-  // to the pool while leaving Unreserved negative for an over-reserved build.
-  // Allocate that effective reservation in skill order so the breakdown adds
-  // up to the public clamped total, retaining each original base and count.
-  let remaining = Math.min(spirit, total);
-  for (const entry of entries) {
-    entry.reserved = Math.min(entry.reserved, Math.max(0, remaining));
-    remaining -= entry.reserved;
-  }
+  // Only the top-level Reserved output clamps to the pool; each skill keeps
+  // its full effective cost even when the build over-reserves Spirit.
   return { entries, total, lifePercent };
 }

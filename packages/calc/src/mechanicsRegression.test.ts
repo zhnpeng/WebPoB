@@ -3278,7 +3278,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(out.spiritReservations!.reduce((sum, entry) => sum + entry.reserved, 0)).toBe(out.spiritReserved);
     });
 
-    it('applies gem quality efficiency, support multipliers and supports to Spirit, with clamped over-reservation breakdowns', () => {
+    it('applies gem quality efficiency and support multipliers while keeping over-reserved per-skill costs unclamped', () => {
       const build = spiritMechanismBuild();
       build.skills.push({ id: 'ghost', label: 'Ghost Dance', enabled: true,
         gems: [{ instanceId: 'ghost', gemId: 'poe2_ghostdance', level: 20, quality: 20, enabled: true }] });
@@ -3291,7 +3291,12 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       const out = calculateBuild(build).defence;
       expect(out.spiritReserved).toBe(100);
       expect(out.spiritUnreserved).toBe(-22);
-      expect(out.spiritReservations!.reduce((sum, entry) => sum + entry.reserved, 0)).toBe(100);
+      expect(out.spiritReservations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ groupId: 'ghost', reserved: 22 }),
+        expect.objectContaining({ groupId: 'trinity', reserved: 100 }),
+      ]));
+      expect(out.spiritReservations!.reduce((sum, entry) => sum + entry.reserved, 0))
+        .toBe(out.spirit - out.spiritUnreserved);
     });
 
     it('reports inactive and unequipped item-granted Sceptre skills and native free reservation', () => {

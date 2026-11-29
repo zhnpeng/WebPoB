@@ -524,7 +524,8 @@ describe('poe.ninja Imported Build Regression Suite (PoE 1 & PoE 2 Functional + 
                 calc.defence.spiritReserved,
                 `${entry.id}: SpiritReserved clamps to the pool, Unreserved retains over-reservation`,
               ).toBe(Math.min(calc.defence.spirit, calc.defence.spirit - calc.defence.spiritUnreserved));
-              expect(calc.defence.spiritReservations?.reduce((sum, skill) => sum + skill.reserved, 0)).toBe(calc.defence.spiritReserved);
+              expect(calc.defence.spiritReservations?.reduce((sum, skill) => sum + skill.reserved, 0))
+                .toBe(calc.defence.spirit - calc.defence.spiritUnreserved);
             }
 
             // Positive EHP & non-negative / positive DPS expectations
