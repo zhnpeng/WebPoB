@@ -2,6 +2,7 @@ import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webp
 import { normalizeStatLineToEn } from '@webpob/i18n';
 
 export interface ModRule {
+  poe1Only?: boolean;
   pattern: RegExp;
   build: (match: RegExpMatchArray, source: string) => Mod[];
 }
@@ -117,6 +118,41 @@ function dmgModName(raw?: string): string {
  * combat, defences, block, reservation, flasks, ailments, and endgame tree/cluster/unique mods.
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
+  {
+    poe1Only: true,
+    pattern: /^([\d.]+)% increased Damage while wielding two different Weapon Types$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'WieldingDifferentWeaponTypes' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^([\d.]+)% increased (?:Global )?Accuracy Rating while you have (?:an Ally within 6 metres|at least 1 nearby Ally)$/i,
+    build: (m, src) => [{ ...mkMod('Accuracy', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'HaveNearbyAlly' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Attack Damage Penetrates ([\d.]+)% Elemental Resistances per Mana Burn, up to a maximum of ([\d.]+)%$/i,
+    build: (m, src) => [{ ...mkMod('ElementalPenetration', 'BASE', Number(m[1]), src, ModFlag.Attack),
+      tags: [{ type: 'Multiplier' as const, var: 'ManaBurn', limit: Number(m[2]) / Number(m[1]) }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Intimidate Enemies for \d+ seconds on Block while holding a Shield$/i,
+    build: (_, source) => [{ ...mkMod('Intimidated', 'FLAG', true, source),
+      tags: [{ type: 'Condition', var: 'BlockedRecently' }, { type: 'Condition', var: 'UsingShield' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^(\d+)% increased Attack Speed per Enemy in Close Range$/i,
+    build: (match, source) => [{ ...mkMod('Speed', 'INC', Number(match[1]), source, ModFlag.Attack),
+      tags: [{ type: 'Condition', var: 'AtCloseRange' }, { type: 'Multiplier', var: 'NearbyEnemies' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Skills from Equipped (Body Armour|Helmet|Gloves|Boots) are Supported by Level (\d+) (.+)$/i,
+    build: (match, source) => [mkMod(`ExtraSupport:${match[1]}:${match[3]}`, 'BASE', Number(match[2]), source)],
+  },
   {
     pattern: /^Hits that deal Elemental Damage remove Exposure to those Elements and inflict Exposure to other Elements$/i,
     build: (_, source) => [mkMod('ElementalEquilibrium', 'FLAG', true, source)],
