@@ -779,7 +779,7 @@ function scaleLocalExplicitLine(
 export function resolveItemEffectiveStats(
   item: Item,
   game: GameId,
-  opts?: { allowBonded?: boolean },
+  opts?: { allowBonded?: boolean; legacyAdditiveQuality?: boolean },
 ): ResolvedItemStats {
   // Hand-crafted starter presets & non-armour/non-weapon items (e.g. Darkness Enthroned belt) without `localStatsPrecomputed`
   if (item.localStatsPrecomputed === undefined) {
@@ -927,6 +927,34 @@ export function resolveItemEffectiveStats(
 
     if (item.localStatsPrecomputed) {
       let preArmour = item.armourStats;
+      if (game === 'poe1' && preArmour && item.quality > 0 && !acc.noQualityDefences) {
+        const base = getBaseItemStats(item.baseName, 0, game)?.armour;
+        const rebase = (
+          key: 'armour' | 'evasion' | 'energyShield' | 'ward',
+          localInc: number, flat: number, percentileName: string,
+        ) => {
+          const header = preArmour?.[key];
+          if (!header) return;
+          const quality = item.quality / 100;
+          const inc = localInc / 100;
+          const percentile = item.rawText?.match(new RegExp(`^\\s*${percentileName}BasePercentile\\s*:\\s*([\\d.]+)`, 'im'));
+          // PoB's explicit base percentile takes precedence over a saved panel
+          // value. Maximum rolls can be reconstructed exactly from base data,
+          // including bases whose defences changed since the item was saved.
+          if (Number(percentile?.[1]) === 1 && base?.[key]) {
+            preArmour = { ...preArmour,
+              [key]: Math.round((base[key]! + flat) * (1 + inc) * (1 + quality)) };
+            return;
+          }
+          if (!opts?.legacyAdditiveQuality || localInc === 0) return;
+          const rebased = Math.round(header * (1 + inc) * (1 + quality) / (1 + inc + quality));
+          preArmour = { ...preArmour, [key]: rebased };
+        };
+        rebase('armour', acc.incArmour, acc.flatArmour, 'Armour');
+        rebase('evasion', acc.incEvasion, acc.flatEvasion, 'Evasion');
+        rebase('energyShield', acc.incEs, acc.flatEs, 'EnergyShield');
+        rebase('ward', acc.incWard, acc.flatWard, 'Ward');
+      }
       const hasPrecomputedBlockHeader = Boolean(
         item.rawText && /^\s*(?:Chance to Block|Block Chance|格挡几率)\s*[:：]\s*\d+/im.test(item.rawText),
       );

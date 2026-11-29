@@ -1009,6 +1009,8 @@ const GENERIC_GEM_TAG_NAMES = new Set([
 ]);
 
 export interface SpecialUniqueGearOptions {
+  /** Let the engine evaluate equipment shrine flags together with other shrine buffs. */
+  deferShrineBuffs?: boolean;
   /** Reserved life amount (for `The Ivory Tower` +30 ES per 100 Reserved Life). */
   reservedLife?: number;
   /** Optional socketed passive tree jewels (so `Melding of the Flesh` & `Prism of Belief` can also be passed here). */
@@ -1295,11 +1297,17 @@ export function evaluateSpecialUniqueGearMechanics(
         continue;
       }
 
-      // 10. Screams of the Desiccated (Massive Shrine Buff while affected by no Flasks: +40% inc Life, +40% inc AoE)
+      // Defer shrine magnitude to the shared shrine evaluator so shrine effect
+      // also scales buffs granted by equipment.
       if (/^You have Massive Shrine Buff while affected by no Flasks$/i.test(line)) {
         if (!db.getEvalContext().conditions.UsingFlask) {
-          db.addMod({ name: 'Life', type: 'INC', value: 40, flags: 0, keywordFlags: 0, source: `${src} (Massive Shrine)` });
-          db.addMod({ name: 'AreaOfEffect', type: 'INC', value: 40, flags: 0, keywordFlags: 0, source: `${src} (Massive Shrine)` });
+          if (opts?.deferShrineBuffs) {
+            db.addMod({ name: 'ShrineBuff:Massive', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: `${src} (Massive Shrine)` });
+          } else {
+            const magnitude = Math.floor(40 * Math.max(0, 1 + db.sum('INC', ['ShrineBuffEffect', 'BuffEffectOnSelf']) / 100) + 1e-9);
+            db.addMod({ name: 'Life', type: 'INC', value: magnitude, flags: 0, keywordFlags: 0, source: `${src} (Massive Shrine)` });
+            db.addMod({ name: 'AreaOfEffect', type: 'INC', value: magnitude, flags: 0, keywordFlags: 0, source: `${src} (Massive Shrine)` });
+          }
           appliedSources.push(`${src} (Massive Shrine)`);
         }
       }

@@ -354,7 +354,7 @@ function applyPoe2PreStatAscendancies(
   const leadMe = nodes.get('lead me through grace...');
   if (leadMe) {
     const src = 'Ascendancy: Lead me through Grace...';
-    const esDivisor = extractNumberFromStats(leadMe.stats, /every (\d+) Item Energy Shield/i, 8);
+    const esDivisor = extractNumberFromStats(leadMe.stats, /every (\d+) (?:Item )?Energy Shield/i, 8);
     const evaDivisor = extractNumberFromStats(leadMe.stats, /every (\d+) (?:Item )?Evasion Rating/i, 20);
     const bonusSpirit = Math.floor(bodyEs / esDivisor) + Math.floor(bodyEva / evaDivisor);
     if (bonusSpirit > 0) {
