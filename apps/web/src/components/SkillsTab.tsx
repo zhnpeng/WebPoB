@@ -6,7 +6,7 @@ import type { RankedSupportRecommendation } from '@webpob/calc';
 import { getSlotLabel, isChineseLocale, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { searchGemsCatalog, type GemCategoryFilter } from '../utils/gemSearch';
-import { showGemStageCount } from '../utils/combatControls';
+import { applyGemSkillPart, localizeSkillPartLabel, resolveEffectiveSkillPart, showGemSkillPart, showGemStageCount } from '../utils/combatControls';
 import { calculateBatchInWorker, rankSupportGemsInWorker } from '../workers/calcWorkerClient';
 
 const GEM_COLOR_BADGE: Record<string, string> = {
@@ -310,6 +310,7 @@ export function SkillsTab() {
     addGemToGroup,
     removeGemFromGroup,
     updateGem,
+    transformBuild,
     switchSkillSet,
     addSkillSet,
     deleteSkillSet,
@@ -846,7 +847,16 @@ export function SkillsTab() {
                             />
                           </>
                         )}
-                        {showGemStageCount(def, gemInst) && (
+                        {showGemSkillPart(def) && (
+                          <select className="min-w-0 max-w-full rounded border border-[#343b54] bg-[#121725] px-1 py-0.5 text-xs"
+                            aria-label={uiText(locale, '技能阶段', 'Skill Part', '技能階段')}
+                            title={uiText(locale, '选择技能伤害阶段', 'Select skill damage part', '選擇技能傷害階段')}
+                            value={resolveEffectiveSkillPart(gemInst, group)}
+                            onChange={e => { const part = Number(e.target.value); transformBuild(cur => applyGemSkillPart(cur, group.id, gemInst.instanceId, part)); }}>
+                            {def.parts!.map(part => <option key={part.index} value={part.index}>{localizeSkillPartLabel(def, part, locale)}</option>)}
+                          </select>
+                        )}
+                        {showGemStageCount(def, gemInst, group) && (
                           <label
                             className="flex items-center gap-1 text-[10px] text-sky-300 font-mono"
                             title={uiText(locale, '单次施放命中段数 / 蓄力层数（如回旋击多段连击；默认 1 为 PoB 单段基准）', 'Hits per attack / channel stages (e.g. Whirling Assault multi-strike; 1 = PoB single-hit baseline)', '單次施放命中段數 / 蓄力層數（如迴旋擊多段連擊；預設 1 為 PoB 單段基準）')}

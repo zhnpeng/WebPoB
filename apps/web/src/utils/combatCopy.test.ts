@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Build, Locale } from '@webpob/core';
-import { createSamplePoe2Build } from '@webpob/data';
+import { createSamplePoe2Build, getGemsForGame, setRegisteredGems } from '@webpob/data';
 import { ConfigTab } from '../components/ConfigTab';
 import { GitHubStarButton } from '../components/GitHubStarButton';
 import { SkillsTab } from '../components/SkillsTab';
@@ -12,11 +12,55 @@ const state = vi.hoisted(() => ({
   build: undefined as unknown as Build,
   calc: { offence: { fullDps: 0 } },
   updateConfig: vi.fn(),
+  transformBuild: vi.fn(),
   setBuildMeta: vi.fn(),
 }));
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => state }));
 
 describe('combat and GitHub copy in all supported locales', () => {
+  it.each([
+    ['en', 'Spirit &amp; Charge Skill Mechanics', 'Trinity Active', 'Projectiles (Power Charges)', 'Skill Part'],
+    ['zh-CN', '精魂与充能技能配置', '三位一体 / 三相生效', '闪电投射物 (吃暴击球)', '技能阶段'],
+    ['zh-TW', '精魂與充能技能設定', '三相生效', '閃電投射物 (吃暴擊球)', '技能階段'],
+  ] as const)('renders spirit skills and part selector in %s even for disabled imports', (locale, heading, trinity, projectiles, label) => {
+    state.locale = locale;
+    state.build = createSamplePoe2Build();
+    state.build.skills = [{ id: 'spirit', label: '', enabled: false, gems:
+      ['trinity', 'elementalconflux', 'fallingthunder', 'chargedstaff', 'chargeregulation', 'winddancer', 'scavengedplating', 'demonform']
+        .map(key => ({ instanceId: key, gemId: `poe2_${key}`, level: 20, quality: 0, enabled: false, skillPart: 2 })) }];
+    state.build.mainSkillGroupId = 'spirit';
+    const config = renderToStaticMarkup(createElement(ConfigTab));
+    expect(config).toContain(heading);
+    expect(config).toContain(trinity);
+    const terms = locale === 'en'
+      ? ['Elemental Conflux Active', 'Charged Staff Active', 'Charge Regulation Active', 'Wind Dancer Active', 'Scavenged Plating Active', 'Demon Form Active', 'Resonance', 'Lightning Conflux', 'Cold Conflux', 'Fire Conflux']
+      : locale === 'zh-CN'
+        ? ['元素汇流生效', '充能杖生效', '能量球调节生效', '风舞者生效', '装甲回收生效', '走火入魔生效', '共鸣总值', '满额雷伤', '满额冰伤', '满额火伤']
+        : ['元素匯流生效', '充能長杖生效', '能量球調節生效', '風舞者生效', '裝甲回收生效', '走火入魔生效', '共鳴總值', '滿額電傷', '滿額冰傷', '滿額火傷'];
+    for (const term of terms) expect(config).toContain(term);
+    expect(config).toContain('max="300"');
+    expect(config).toContain('max="6"');
+    expect(config).toContain('max="12"');
+    expect(config).toContain('max="99"');
+    const original = getGemsForGame('poe2');
+    setRegisteredGems('poe2', [...original, { ...original[0]!, id: 'poe2_fallingthunder', category: 'active',
+      name: { en: 'Falling Thunder', zh: '霹雳闪' }, parts: [{ index: 1, name: 'Melee' }, { index: 2, name: 'Projectiles' }] }]);
+    const skills = renderToStaticMarkup(createElement(SkillsTab));
+    setRegisteredGems('poe2', original);
+    expect(skills).toContain(projectiles);
+    expect(skills).toContain(`aria-label="${label}"`);
+    expect(skills).toContain('value="2" selected=""');
+    state.build.game = 'poe1';
+    expect(renderToStaticMarkup(createElement(ConfigTab))).not.toContain(heading);
+    const poe1Gems = getGemsForGame('poe1');
+    setRegisteredGems('poe1', [...poe1Gems, { ...poe1Gems[0]!, id: 'test_parts', category: 'active',
+      parts: [{ index: 1, name: 'Blood Stance' }, { index: 2, name: 'Sand Stance' }] }]);
+    state.build.skills[0]!.gems = [{ instanceId: 'parts', gemId: 'test_parts', level: 20, quality: 0, enabled: true }];
+    const poe1Skills = renderToStaticMarkup(createElement(SkillsTab));
+    setRegisteredGems('poe1', poe1Gems);
+    expect(poe1Skills).toContain(locale === 'en' ? 'Blood Stance' : locale === 'zh-CN' ? '血姿态' : '血姿態');
+    expect(poe1Skills).toContain(locale === 'en' ? 'Sand Stance' : locale === 'zh-CN' ? '沙姿态' : '沙姿態');
+  });
   it.each([
     ['en', ['Martial Artist Combat Mechanics', 'Hollow Form:', 'Hollow Focus &amp; Resonance:', 'Stun Threshold'], 'Star WebPoB on GitHub'],
     ['zh-CN', ['武圣实战机制', '虚空魅影', '虚空钟灵 / 虚空和鸣', '山之教诲', '眩晕门槛'], '在 GitHub 上 Star 支持开源'],

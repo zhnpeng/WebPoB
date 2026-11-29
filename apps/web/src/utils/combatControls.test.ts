@@ -1,11 +1,88 @@
 import { describe, expect, it } from 'vitest';
 import type { GemDefinition, GemInstance } from '@webpob/core';
 import { createSamplePoe2Build } from '@webpob/data';
-import { martialArtistControls, showGemStageCount } from './combatControls';
+import { applyFallingThunderChargedToggle, applyGemSkillPart, applyRawConfigInput, applySpiritBuffToggle, localizeSkillPartLabel, martialArtistControls, resolveEffectiveSkillPart, showGemSkillPart, showGemStageCount, spiritAndChargeControls } from './combatControls';
 
 const gem: GemInstance = { instanceId: 'test', gemId: 'test', level: 20, quality: 0, enabled: true };
 const def: GemDefinition = { id: 'test', game: 'poe1', name: { en: 'Test', zh: '测试' },
   category: 'active', color: 'red', tags: [], modFlags: 0, keywordFlags: 0, stats: [] };
+
+describe('spirit, charges and skill parts', () => {
+  function source(key: string, nameSpec?: string) {
+    const build = createSamplePoe2Build();
+    build.skills = [{ id: 'group', label: '', enabled: false, statSetIndex: 1,
+      gems: [{ ...gem, gemId: key, nameSpec, enabled: false }] }];
+    build.config.usePowerCharges = false;
+    build.config.powerCharges = 0;
+    build.config.rawInputs = { unrelated: 42 };
+    return build;
+  }
+  it.each([
+    ['trinity', 'Trinity', 'configResonanceCount', 300], ['elementalconflux', 'Elemental Conflux', '', 0],
+    ['chargedstaff', 'Charged Staff', '', 0], ['chargeregulation', 'Charge Regulation', '', 0],
+    ['winddancer', 'Wind Dancer', 'windDancerStacks', 4], ['scavengedplating', 'Scavenged Plating', 'scavengedPlatingStacks', 10],
+    ['demonform', 'Demon Form', 'inDemonForm', true],
+  ] as const)('enables disabled %s imports by canonical id and name', (key, name, input, value) => {
+    for (const build of [source(`poe2_${key}`), source('unknown', name)]) {
+      expect(spiritAndChargeControls(build).visible).toBe(true);
+      expect(spiritAndChargeControls(build).controls.find(c => c.key === key)?.active).toBe(false);
+      const next = applySpiritBuffToggle(build, key, true);
+      expect(next.skills[0]!.enabled).toBe(true);
+      expect(next.skills[0]!.gems[0]!.enabled).toBe(true);
+      expect(spiritAndChargeControls(next).controls.find(c => c.key === key)?.active).toBe(true);
+      if (input) expect(next.config.rawInputs?.[input]).toBe(value);
+      expect(next.config.rawInputs?.unrelated).toBe(42);
+      expect(build.skills[0]!.enabled).toBe(false);
+      expect(spiritAndChargeControls(applySpiritBuffToggle(next, key, false)).controls.find(c => c.key === key)?.active).toBe(false);
+      build.game = 'poe1';
+      expect(spiritAndChargeControls(build).visible).toBe(false);
+      expect(applySpiritBuffToggle(build, key, true)).toBe(build);
+    }
+  });
+  it('preserves nonzero imported stacks, raw fields and other gems in shared groups', () => {
+    const build = source('poe2_winddancer');
+    build.skills[0]!.gems.push({ ...gem, instanceId: 'other' });
+    const next = applySpiritBuffToggle(applyRawConfigInput(build, 'windDancerStacks', 6), 'winddancer', true);
+    expect(next.config.rawInputs).toEqual({ unrelated: 42, windDancerStacks: 6 });
+    expect(next.skills[0]!.gems[1]).toBe(build.skills[0]!.gems[1]);
+  });
+  it('keeps Falling Thunder parts and charged configuration bidirectionally synchronized', () => {
+    const build = source('poe2_fallingthunder');
+    const next = applyGemSkillPart(build, 'group', 'test', 2);
+    expect(next.config).toMatchObject({ usePowerCharges: true, powerCharges: 3 });
+    expect(next.skills[0]).toMatchObject({ statSetIndex: 2, gems: [{ skillPart: 2, statSetIndex: 2 }] });
+    expect(spiritAndChargeControls(next).controls.find(c => c.key === 'fallingthunder')?.active).toBe(true);
+    const off = applyFallingThunderChargedToggle(next, false);
+    expect(resolveEffectiveSkillPart(off.skills[0]!.gems[0]!, off.skills[0])).toBe(1);
+    expect(applyFallingThunderChargedToggle(off, true).skills).toEqual(next.skills);
+    expect(applyGemSkillPart(build, 'group', 'test', NaN).skills[0]!.gems[0]!.skillPart).toBe(1);
+    expect(applyGemSkillPart(build, 'group', 'missing', 2).skills).toEqual(build.skills);
+    build.game = 'poe1';
+    expect(applyGemSkillPart(build, 'group', 'test', 2).skills[0]!.gems[0]!.statSetIndex).toBeUndefined();
+  });
+  it('resolves gem selections before group selections and shows contextual stages', () => {
+    const group = source('test').skills[0]!;
+    expect(resolveEffectiveSkillPart(gem)).toBe(1);
+    expect(resolveEffectiveSkillPart(gem, { ...group, skillPart: 2 })).toBe(2);
+    expect(resolveEffectiveSkillPart({ ...gem, statSetIndex: 3 }, group)).toBe(3);
+    expect(resolveEffectiveSkillPart({ ...gem, skillPart: 4, statSetIndex: 3 }, group)).toBe(4);
+    const falling = { ...def, id: 'poe2_fallingthunder' };
+    expect(showGemStageCount(falling, gem)).toBe(false);
+    expect(showGemStageCount(falling, gem, { ...group, statSetIndex: 2 })).toBe(true);
+    expect(showGemStageCount({ ...def, id: 'poe2_flickerstrike' }, gem)).toBe(true);
+    expect(showGemStageCount({ ...def, altIds: ['FlickerStrikePlayer'] }, gem)).toBe(true);
+  });
+  it('localizes parts in both games and falls back for unfamiliar labels', () => {
+    expect(showGemSkillPart({ ...def, parts: [{ index: 1, name: 'Melee' }, { index: 2, name: 'Projectile' }] })).toBe(true);
+    expect(showGemSkillPart({ ...def, category: 'support', parts: [{ index: 1, name: '' }, { index: 2, name: '' }] })).toBe(false);
+    for (const name of ['Melee', 'Projectile', 'Projectiles', 'Thrust', 'Serpent', 'Initial Hit', 'Aftershock', 'Explosion', 'Beam', 'Shockwave', 'First Form', 'Second Form', 'Blood', 'Blood Stance', 'Sand', 'Sand Stance']) {
+      expect(localizeSkillPartLabel(def, { index: 1, name }, 'en')).toBe(name);
+      for (const locale of ['zh-CN', 'zh-TW'] as const) expect(localizeSkillPartLabel(def, { index: 1, name }, locale)).not.toBe(name);
+    }
+    expect(localizeSkillPartLabel(def, { index: 7, name: '' }, 'en')).toBe('#7');
+    expect(localizeSkillPartLabel(def, { index: 7, name: 'Custom' }, 'zh-TW')).toBe('Custom');
+  });
+});
 
 describe('stage controls', () => {
   it('shows stages for both games by explicit stages, aliases, timing, skill types or known names', () => {

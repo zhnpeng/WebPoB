@@ -53,6 +53,7 @@ interface WebPobState {
   canRedo: boolean;
 
   // Actions
+  transformBuild: (updater: (cur: Build) => Build) => void;
   undo: () => void;
   redo: () => void;
   ensureOfficialDataLoaded: (game?: GameId, treeVersion?: string) => Promise<void>;
@@ -85,7 +86,7 @@ interface WebPobState {
   updateSkillGroup: (groupId: string, patch: { label?: string; slot?: EquipmentSlotId; weaponSets?: WeaponSetId[]; mainActiveSkillIndex?: number; includeInFullDps?: boolean }) => void;
   addGemToGroup: (groupId: string, gemId: string) => void;
   removeGemFromGroup: (groupId: string, instanceId: string) => void;
-  updateGem: (groupId: string, instanceId: string, patch: { level?: number; quality?: number; enabled?: boolean; count?: number; stageCount?: number }) => void;
+  updateGem: (groupId: string, instanceId: string, patch: { level?: number; quality?: number; enabled?: boolean; count?: number; stageCount?: number; skillPart?: number; statSetIndex?: number }) => void;
   switchSkillSet: (index: number) => void;
   addSkillSet: (title: string, cloneCurrent?: boolean) => void;
   deleteSkillSet: (index: number) => void;
@@ -253,6 +254,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     future: [],
     canUndo: false,
     canRedo: false,
+
+    transformBuild: (updater) => { void commitBuild(updater(get().build)); },
 
     undo: () => {
       const { past, future, build } = get();

@@ -1,16 +1,64 @@
 import type { Build, BuildConfig } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { martialArtistControls } from '../utils/combatControls';
+import { applyRawConfigInput, applySpiritBuffToggle, martialArtistControls, spiritAndChargeControls, type SpiritBuffKey } from '../utils/combatControls';
 
 export function ConfigTab() {
-  const { locale, build, updateConfig, setBuildMeta } = useWebPobStore();
+  const { locale, build, updateConfig, setBuildMeta, transformBuild } = useWebPobStore();
   const cfg = build.config;
   const martialArtist = martialArtistControls(build);
+  const spirit = spiritAndChargeControls(build);
+  const spiritLabels: Record<SpiritBuffKey, [string, string, string]> = {
+    trinity: ['三位一体 / 三相生效 (Trinity：每 30 共鸣总增元素伤，≥250 触发品质加速)', 'Trinity Active (More Ele Dmg per 30 Resonance, ≥250 Quality Speed)', '三相生效 (Trinity：每 30 共鳴更多元素傷害，≥250 觸發品質加速)'],
+    elementalconflux: ['元素汇流生效', 'Elemental Conflux Active', '元素匯流生效'],
+    fallingthunder: ['霹雳闪 / 崩雷鸣：按消耗暴击球的闪电投射物阶段计算（联动启用暴击球加成）', 'Falling Thunder: Charged Projectiles Mode (scales with Power Charges)', '崩雷鳴：按消耗暴擊球的閃電投射物階段計算（連動啟用暴擊球加成）'],
+    chargedstaff: ['充能杖生效', 'Charged Staff Active', '充能長杖生效'],
+    chargeregulation: ['能量球调节生效', 'Charge Regulation Active', '能量球調節生效'],
+    winddancer: ['风舞者生效', 'Wind Dancer Active', '風舞者生效'],
+    scavengedplating: ['装甲回收生效', 'Scavenged Plating Active', '裝甲回收生效'],
+    demonform: ['走火入魔生效', 'Demon Form Active', '走火入魔生效'],
+  };
+  const spiritInputs = {
+    trinity: { key: 'configResonanceCount', min: 0, max: 300, step: 30, fallback: 0, label: ['共鸣总值', 'Resonance', '共鳴總值'] },
+    winddancer: { key: 'windDancerStacks', min: 0, max: 6, step: 1, fallback: 0, label: ['层数', 'Stages', '層數'] },
+    scavengedplating: { key: 'scavengedPlatingStacks', min: 0, max: 12, step: 1, fallback: 0, label: ['层数', 'Stacks', '層數'] },
+    demonform: { key: 'demonFormStacks', min: 1, max: 99, step: 1, fallback: 10, label: ['层数', 'Stacks', '層數'] },
+  } as const;
 
   return (
     <div className="h-full overflow-y-auto p-5 space-y-5 max-w-5xl">
       <h2 className="text-base font-bold text-amber-200">{t(locale, 'config.title')}</h2>
+
+      {spirit.visible && (
+        <section className="pob-panel min-w-0 max-w-full rounded-lg p-4 space-y-3 text-xs" aria-label={uiText(locale, '精魂与充能技能配置 (Spirit & Charge Mechanics)', 'Spirit & Charge Skill Mechanics', '精魂與充能技能設定 (Spirit & Charge Mechanics)')}>
+          <h3 className="break-words font-bold text-amber-300 border-b border-[#242a3c] pb-1.5">{uiText(locale, '精魂与充能技能配置 (Spirit & Charge Mechanics)', 'Spirit & Charge Skill Mechanics', '精魂與充能技能設定 (Spirit & Charge Mechanics)')}</h3>
+          {spirit.controls.filter(control => control.present).map(({ key, active }) => {
+            const input = key in spiritInputs ? spiritInputs[key as keyof typeof spiritInputs] : undefined;
+            return <div key={key} className="min-w-0 max-w-full space-y-2">
+              <label className="flex min-w-0 flex-wrap items-start gap-2 leading-relaxed">
+                <input type="checkbox" checked={active} onChange={e => { const enabled = e.target.checked; transformBuild(cur => applySpiritBuffToggle(cur, key, enabled)); }} className="mt-1 shrink-0" />
+                <span className="min-w-0 flex-1 basis-48 break-words">{uiText(locale, ...spiritLabels[key])}</span>
+              </label>
+              {input && <label className="flex min-w-0 flex-wrap items-center gap-2">
+                <span>{uiText(locale, input.label[0], input.label[1], input.label[2])}</span>
+                <input type="number" className="w-20 min-w-0 max-w-full rounded border border-[#343b54] bg-[#121725] px-2 py-1"
+                  min={input.min} max={input.max} step={input.step} value={Number(cfg.rawInputs?.[input.key] ?? input.fallback)}
+                  onChange={e => { const value = Math.min(input.max, Math.max(input.min, Math.round(Number(e.target.value) || input.min))); transformBuild(cur => applyRawConfigInput(cur, input.key, value)); }} />
+              </label>}
+              {key === 'elementalconflux' && <label className="flex min-w-0 flex-wrap items-center gap-2">
+                <span>{uiText(locale, '汇流元素', 'Conflux Element', '匯流元素')}</span>
+                <select className="min-w-0 max-w-full rounded border border-[#343b54] bg-[#121725] px-2 py-1" value={Number(cfg.rawInputs?.elementalConfluxElement ?? 1)}
+                  onChange={e => { const value = Number(e.target.value); transformBuild(cur => applyRawConfigInput(cur, 'elementalConfluxElement', value)); }}>
+                  <option value={1}>{uiText(locale, '平均轮转 (1/3 三元素)', 'Average (1/3 All)', '平均輪轉 (1/3 三元素)')}</option>
+                  <option value={2}>{uiText(locale, '闪电汇流 (满额雷伤)', 'Lightning Conflux', '閃電匯流 (滿額電傷)')}</option>
+                  <option value={3}>{uiText(locale, '冰霜汇流 (满额冰伤)', 'Cold Conflux', '冰霜匯流 (滿額冰傷)')}</option>
+                  <option value={4}>{uiText(locale, '火焰汇流 (满额火伤)', 'Fire Conflux', '火焰匯流 (滿額火傷)')}</option>
+                </select>
+              </label>}
+            </div>;
+          })}
+        </section>
+      )}
 
       {martialArtist.visible && (
         <section className="pob-panel min-w-0 rounded-lg p-4 space-y-3 text-xs">
