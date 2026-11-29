@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import type { CalcOutput, GemDefinition, GemInstance } from '@webpob/core';
+import type { CalcOutput, GemDefinition, GemInstance, SpiritReservationEntry } from '@webpob/core';
 import { createSamplePoe2Build, getGemsForGame, setRegisteredGems } from '@webpob/data';
-import { applyFallingThunderChargedToggle, applyGenericSpiritSkillToggle, applyGemSkillPart, applyRawConfigInput, applySpiritBuffToggle, buildSpiritSkillRows, localizeSkillPartLabel, martialArtistControls, resolveEffectiveSkillPart, showGemSkillPart, showGemStageCount, spiritAndChargeControls, spiritSkillStatus, type SpiritReservationItem } from './combatControls';
+import { applyFallingThunderChargedToggle, applyGenericSpiritSkillToggle, applyGemSkillPart, applyRawConfigInput, applySpiritBuffToggle, buildSpiritSkillRows, getDemandedSpirit, localizeSkillPartLabel, martialArtistControls, resolveEffectiveSkillPart, showGemSkillPart, showGemStageCount, spiritAndChargeControls, spiritSkillStatus } from './combatControls';
 
 const gem: GemInstance = { instanceId: 'test', gemId: 'test', level: 20, quality: 0, enabled: true };
 const def: GemDefinition = { id: 'test', game: 'poe1', name: { en: 'Test', zh: '测试' },
   category: 'active', color: 'red', tags: [], modFlags: 0, keywordFlags: 0, stats: [] };
 
 describe('Spirit skill budget rows', () => {
+  it('recovers demand above the capped reservation and falls back to skill rows before calculation', () => {
+    const calc = (spirit: number, spiritReserved: number, spiritUnreserved: number) =>
+      ({ defence: { spirit, spiritReserved, spiritUnreserved } }) as CalcOutput;
+    expect(getDemandedSpirit(calc(165, 165, -93))).toBe(258);
+    expect(getDemandedSpirit(calc(165, 90, 75))).toBe(90);
+    expect(getDemandedSpirit(calc(165, 258, -93))).toBe(258);
+    expect(getDemandedSpirit(calc(0, 0, -30))).toBe(30);
+    expect(getDemandedSpirit(undefined, [{ reserved: 30 }, { reserved: 60 }])).toBe(90);
+    expect(getDemandedSpirit(null)).toBe(0);
+  });
   function fixture(run: (build: ReturnType<typeof createSamplePoe2Build>) => void) {
     const original = getGemsForGame('poe2');
     const definitions: GemDefinition[] = [
@@ -55,7 +65,7 @@ describe('Spirit skill budget rows', () => {
   }));
 
   it('uses engine reservation, count, free-count and inactive reasons before local estimates', () => fixture(build => {
-    const entry: SpiritReservationItem = { groupId: 'group', instanceId: 'test', gemId: 'minion', skillName: def.name,
+    const entry: SpiritReservationEntry = { groupId: 'group', instanceId: 'test', gemId: 'minion', skillName: def.name,
       enabled: true, activeInWeaponSet: true, baseFlat: 19, count: 11, freeCount: 2, reserved: 93 };
     const calc = { defence: { spiritReservations: [entry] } } as unknown as CalcOutput;
     expect(buildSpiritSkillRows(build, calc)[0]).toMatchObject({ reserved: 93, count: 11, freeCount: 2 });

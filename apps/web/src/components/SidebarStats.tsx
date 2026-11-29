@@ -4,6 +4,7 @@ import { analyzeBuildDiagnostics } from '@webpob/calc/diagnostics';
 import { getClassesForGame } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { getDemandedSpirit } from '../utils/combatControls';
 
 function fmtNum(n: number): string {
   return Math.round(n).toLocaleString();
@@ -46,7 +47,7 @@ export function SidebarStats() {
     defence.mana > 0 ? Math.min(100, Math.round((manaReserved / defence.mana) * 100)) : 0;
   const manaOverReserved =
     defence.manaUnreserved < 0 || (defence.manaUnreserved <= 0 && manaReserved > 0);
-  const spiritReserved = defence.spiritReserved ?? Math.max(0, defence.spirit - defence.spiritUnreserved);
+  const spiritReserved = getDemandedSpirit(calc);
   const actualSpiritReservedPct = defence.spirit > 0 ? Math.round((spiritReserved / defence.spirit) * 100) : 0;
   const spiritReservedPct =
     Math.min(100, Math.max(0, defence.spirit > 0 ? actualSpiritReservedPct : spiritReserved > 0 ? 100 : 0));

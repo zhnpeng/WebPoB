@@ -1,25 +1,17 @@
-import type { Build, CalcOutput, GemDefinition, GemInstance, Locale, LocalizedText, SkillGroup, SkillPartDefinition } from '@webpob/core';
+import type { Build, CalcOutput, GemDefinition, GemInstance, Locale, SkillGroup, SkillPartDefinition, SpiritReservationEntry } from '@webpob/core';
 import { getGemsForGame } from '@webpob/data';
 import { canSupportActiveSkill } from '@webpob/calc';
 import { uiText } from '@webpob/i18n';
 
-// Structural bridge until all calculation workers expose the per-skill contract.
-export interface SpiritReservationItem {
-  groupId: string;
-  instanceId?: string;
-  gemId: string;
-  skillName: LocalizedText;
-  enabled: boolean;
-  activeInWeaponSet: boolean;
-  baseFlat: number;
-  basePercent?: number;
-  count: number;
-  freeCount?: number;
-  reserved: number;
-  inactiveReason?: 'inactive_weapon_set' | 'weapon_requirement' | 'no_reservation' | 'converted_to_life';
+export function getDemandedSpirit(calc?: CalcOutput | null, spiritRows: readonly Pick<SpiritReservationEntry, 'reserved'>[] = []): number {
+  const defence = calc?.defence;
+  // PoB caps SpiritReserved at the pool size; negative free Spirit retains the unmet demand.
+  return defence
+    ? Math.max(defence.spiritReserved ?? 0, (defence.spirit ?? 0) - (defence.spiritUnreserved ?? 0))
+    : spiritRows.reduce((sum, row) => sum + row.reserved, 0);
 }
 
-export interface SpiritSkillRow extends SpiritReservationItem {
+export interface SpiritSkillRow extends SpiritReservationEntry {
   instanceId: string;
   active: boolean;
   estimatedSpirit: number;
@@ -35,7 +27,7 @@ export function buildSpiritSkillRows(build: Build, calc?: CalcOutput | null): Sp
   const byId = new Map(definitions.map(def => [def.id, def]));
   const byAlias = new Map(definitions.flatMap(def => (def.altIds ?? []).map(id => [id.toLowerCase(), def] as const)));
   const definition = (gem: GemInstance) => byId.get(gem.gemId) ?? byAlias.get(gem.gemId.toLowerCase()) ?? definitions.find(def => def.name.en === gem.nameSpec);
-  const entries = (calc?.defence as { spiritReservations?: readonly SpiritReservationItem[] } | undefined)?.spiritReservations;
+  const entries = calc?.defence?.spiritReservations;
   return build.skills.flatMap(group => group.gems.flatMap(gem => {
     const def = definition(gem);
     if (def?.category === 'support') return [];

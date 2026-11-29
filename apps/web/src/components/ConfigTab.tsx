@@ -1,7 +1,7 @@
 import type { Build, BuildConfig } from '@webpob/core';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { applyGenericSpiritSkillToggle, applyRawConfigInput, buildSpiritSkillRows, martialArtistControls, spiritAndChargeControls, spiritSkillStatus, type SpiritBuffKey } from '../utils/combatControls';
+import { applyGenericSpiritSkillToggle, applyRawConfigInput, buildSpiritSkillRows, getDemandedSpirit, martialArtistControls, spiritAndChargeControls, spiritSkillStatus, type SpiritBuffKey } from '../utils/combatControls';
 
 export function ConfigTab() {
   const { locale, build, calc, updateConfig, setBuildMeta, transformBuild } = useWebPobStore();
@@ -10,7 +10,7 @@ export function ConfigTab() {
   const spirit = spiritAndChargeControls(build);
   const spiritRows = buildSpiritSkillRows(build, calc);
   const spiritMax = calc?.defence?.spirit ?? 0;
-  const spiritReserved = calc?.defence?.spiritReserved ?? spiritRows.reduce((sum, row) => sum + row.reserved, 0);
+  const spiritReserved = getDemandedSpirit(calc, spiritRows);
   const spiritFree = calc?.defence?.spiritUnreserved ?? spiritMax - spiritReserved;
   const spiritOver = spiritFree < 0;
   const spiritPct = spiritMax > 0 ? Math.min(100, Math.max(0, spiritReserved / spiritMax * 100)) : spiritReserved > 0 ? 100 : 0;

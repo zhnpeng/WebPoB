@@ -33,13 +33,14 @@ describe('combat and GitHub copy in all supported locales', () => {
       state.build.skills = [{ id: 'spirit', label: '', enabled: true, gems: [
         { instanceId: 'ghost', gemId: 'poe2_ghostdance', level: 20, quality: 0, enabled: true },
       ] }];
-      state.calc = { offence: { fullDps: 0 }, defence: { spirit: 165, spiritReserved: 258, spiritUnreserved: -93,
+      state.calc = { offence: { fullDps: 0 }, defence: { spirit: 165, spiritReserved: 165, spiritUnreserved: -93,
         spiritReservations: [{ groupId: 'spirit', instanceId: 'ghost', gemId: 'poe2_ghostdance', skillName: { en: 'Ghost Dance', zh: '鬼魂之舞' },
           enabled: true, activeInWeaponSet: true, baseFlat: 30, count: 1, reserved: 93 }] } } as unknown as CalcOutput;
       const config = renderToStaticMarkup(createElement(ConfigTab));
       expect(config).toContain('258 / 165');
       expect(config).toContain(locale === 'en' ? 'Free -93' : '可用 -93');
       expect(config).toContain(locale === 'en' ? 'exceeds maximum Spirit' : locale === 'zh-CN' ? '超过上限' : '超過上限');
+      if (locale === 'en') expect(config).toContain('Reserved Spirit (258) exceeds maximum Spirit (165) by 93');
       expect(config).toContain(locale === 'en' ? 'uncheck unused Spirit buffs below' : locale === 'zh-CN' ? '取消勾选实际未使用' : '取消勾選實際未使用');
       expect(config).toContain('style="width:100%"');
       expect(config).not.toContain('width:156');
@@ -48,7 +49,7 @@ describe('combat and GitHub copy in all supported locales', () => {
       expect(config).toContain(locale === 'en' ? '93 Spirit' : '93 精魂');
       expect(renderToStaticMarkup(createElement(SkillsTab))).toContain(locale === 'en' ? '93 Spirit' : '93 精魂');
       const sidebarCalc = calculateBuild(state.build);
-      state.calc = { ...sidebarCalc, defence: { ...sidebarCalc.defence, spirit: 165, spiritReserved: 258, spiritUnreserved: -93 } };
+      state.calc = { ...sidebarCalc, defence: { ...sidebarCalc.defence, spirit: 165, spiritReserved: 165, spiritUnreserved: -93 } };
       const sidebar = renderToStaticMarkup(createElement(SidebarStats));
       expect(sidebar).toContain(locale === 'en' ? 'Reserved 258 (156%)' : '保留 258 (156%)');
       expect(sidebar).not.toContain('width:156%');
