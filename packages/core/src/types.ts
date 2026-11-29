@@ -716,6 +716,20 @@ export interface CalcDefenceOutput {
   esLeechRate?: number;
 }
 
+export type UnparsedModCategory = 'tree' | 'item' | 'jewel' | 'flask' | 'custom';
+
+export interface UnparsedModEntry {
+  category: UnparsedModCategory;
+  source: string;
+  text: string;
+}
+
+export interface ModParseCoverage {
+  totalLines: number;
+  parsedLines: number;
+  unparsedMods: UnparsedModEntry[];
+}
+
 export interface CalcOutput {
   game: GameId;
   offence: CalcOffenceOutput;
@@ -726,6 +740,7 @@ export interface CalcOutput {
   weaponSet1Points: number;
   weaponSet2Points: number;
   warnings: Array<{ code: string; message: LocalizedText }>;
+  coverage?: ModParseCoverage;
 }
 
 export interface NodePowerDelta {

@@ -14,6 +14,7 @@ export * from './calcSetup.js';
 export * from './calcDefence.js';
 export * from './calcOffence.js';
 export * from './calcBreakdown.js';
+export * from './calcCoverage.js';
 export * from './engine.js';
 export * from './supportOptimizer.js';
 export * from './itemOptimizer.js';

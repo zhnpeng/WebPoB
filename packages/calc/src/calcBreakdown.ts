@@ -18,6 +18,7 @@ import {
 } from '@webpob/data';
 import type { CalcSetupResult } from './calcSetup.js';
 import type { CalcDefenceResult } from './calcDefence.js';
+import { collectBuildModCoverage } from './calcCoverage.js';
 
 export function assembleCalcOutput(
   build: Build,
@@ -108,6 +109,8 @@ export function assembleCalcOutput(
     return Boolean(node?.ascendancyId);
   }).length;
 
+  const coverage = collectBuildModCoverage(build, setup);
+
   return {
     game: build.game,
     offence,
@@ -118,6 +121,7 @@ export function assembleCalcOutput(
     weaponSet1Points: build.tree.weaponSet1NodeIds.length,
     weaponSet2Points: build.tree.weaponSet2NodeIds.length,
     warnings,
+    coverage,
   };
 }
 
