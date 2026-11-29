@@ -479,6 +479,13 @@ export function buildToPobXml(build: Build): string {
   lines.push(`      <Input name="buffOnslaught" boolean="${cfg.onslaught}" />`);
   lines.push(`      <Input name="${poe2 ? 'conditionEnemyShocked' : 'enemyShocked'}" boolean="${cfg.enemyShocked}" />`);
   lines.push(`      <Input name="${poe2 ? 'conditionShockEffect' : 'shockValue'}" number="${cfg.shockValue}" />`);
+  for (const key of ['configResonanceCount', 'elementalConfluxElement', 'windDancerStacks',
+    'scavengedPlatingStacks', 'inDemonForm', 'demonFormStacks'] as const) {
+    const value = cfg.rawInputs?.[key];
+    if (key === 'inDemonForm' ? typeof value === 'boolean' : typeof value === 'number' && Number.isFinite(value)) {
+      lines.push(`      <Input name="${key}" ${typeof value === 'boolean' ? 'boolean' : 'number'}="${value}" />`);
+    }
+  }
   if (cfg.haveMountainsTeachings) lines.push(`      <Input name="haveMountainsTeachings" boolean="true" />`);
   if (cfg.hollowFormChannelDps) lines.push(`      <Input name="hollowFormChannelDps" boolean="true" />`);
   if (cfg.hollowBellsTriggerDps) lines.push(`      <Input name="hollowBellsTriggerDps" boolean="true" />`);
