@@ -683,6 +683,26 @@ function hydrateLevelScaling(
     count++;
   }
   if (count > 0 && baseLevel && !out[referenceLevel]) out[referenceLevel] = baseLevel;
+  // PoE 1 exports display-only entries between numeric damage breakpoints.
+  // Complete those entries so an exact-level lookup retains scaled hit damage.
+  if (baseLevel?.baseDamage) {
+    const damageLevels = Object.keys(out).map(Number).filter(level => out[level]?.baseDamage).sort((a, b) => a - b);
+    for (const level of Object.keys(out).map(Number)) {
+      if (out[level]!.baseDamage) continue;
+      const lower = damageLevels.filter(value => value < level).at(-1);
+      const upper = damageLevels.find(value => value > level);
+      if (lower === undefined || upper === undefined) continue;
+      const fraction = (level - lower) / (upper - lower);
+      const damage: Partial<Record<DamageType, [number, number]>> = {};
+      for (const type of ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+        const low = out[lower]!.baseDamage?.[type];
+        const high = out[upper]!.baseDamage?.[type];
+        if (low && high) damage[type] = [Math.round(low[0] + (high[0] - low[0]) * fraction),
+          Math.round(low[1] + (high[1] - low[1]) * fraction)];
+      }
+      out[level]!.baseDamage = damage;
+    }
+  }
   return count > 0 ? out : undefined;
 }
 
@@ -1027,13 +1047,249 @@ function hydrateQualityStats(
   return qs.map((row) => ({ template: row.t, perQuality: row.q }));
 }
 
+// Upstream PoB 1 support manaMultiplier is the percentage added to base cost.
+const POE1_SUPPORT_COST_INCREASE: Record<string, number | Record<number, number>> = {
+  "poe1_supportaddedchaosdamage": 20,
+  "poe1_supportaddedcolddamage": 20,
+  "poe1_supportaddedfiredamage": 20,
+  "poe1_supportaddedlightningdamage": 20,
+  "poe1_supportadditionalaccuracy": 10,
+  "poe1_supportadvancedtraps": 20,
+  "poe1_supportancestralcall": 30,
+  "poe1_supportannhilation": 20,
+  "poe1_supportarcanesurge": 30,
+  "poe1_supportarrogance": {"1":120,"2":119,"3":118,"4":117,"5":116,"6":115,"7":114,"8":113,"9":112,"10":111,"11":110,"12":109,"13":108,"14":107,"15":106,"16":105,"17":104,"18":103,"19":102,"20":101,"21":100,"22":99,"23":98,"24":97,"25":96,"26":95,"27":94,"28":93,"29":92,"30":91,"31":91,"32":90,"33":90,"34":89,"35":89,"36":88,"37":88,"38":87,"39":87,"40":86},
+  "poe1_supportarrownova": 50,
+  "poe1_supportawakenedaddedchaosdamage": 20,
+  "poe1_supportawakenedaddedcolddamage": 20,
+  "poe1_supportawakenedaddedfiredamage": 20,
+  "poe1_supportawakenedaddedlightningdamage": 20,
+  "poe1_supportawakenedancestralcall": 30,
+  "poe1_supportawakenedarrownova": 50,
+  "poe1_supportawakenedbrutality": 40,
+  "poe1_supportawakenedburningdamage": 30,
+  "poe1_supportawakenedcastoncriticalstrike": 20,
+  "poe1_supportawakenedcastwhilechannelling": 20,
+  "poe1_supportawakenedchain": 50,
+  "poe1_supportawakenedcoldpenetration": 30,
+  "poe1_supportawakenedcontrolleddestruction": 40,
+  "poe1_supportawakeneddeadlyailments": 40,
+  "poe1_supportawakenedelementaldamagewithattacks": 30,
+  "poe1_supportawakenedelementalfocus": 30,
+  "poe1_supportawakenedempower": 30,
+  "poe1_supportawakenedenhance": 20,
+  "poe1_supportawakenedfirepenetration": 30,
+  "poe1_supportawakenedfork": 30,
+  "poe1_supportawakenedgreatermultipleprojectiles": 50,
+  "poe1_supportawakenedhextouch": 30,
+  "poe1_supportawakenedincreasedareaofeffect": 30,
+  "poe1_supportawakenedlightningpenetration": 30,
+  "poe1_supportawakenedmeleephysicaldamage": 30,
+  "poe1_supportawakenedmeleesplash": 30,
+  "poe1_supportawakenedminiondamage": 40,
+  "poe1_supportawakenedmultistrike": 50,
+  "poe1_supportawakenedspellcascade": 30,
+  "poe1_supportawakenedspellecho": 40,
+  "poe1_supportawakenedswiftaffliction": 40,
+  "poe1_supportawakenedunboundailments": 20,
+  "poe1_supportawakenedunleash": 40,
+  "poe1_supportawakenedviciousprojectiles": 30,
+  "poe1_supportawakenedvoidmanipulation": 30,
+  "poe1_supportballistatotem": 20,
+  "poe1_supportbarrage": 100,
+  "poe1_supportbehead": 30,
+  "poe1_supportblessedcall": 15,
+  "poe1_supportblind": 10,
+  "poe1_supportbloodlust": 40,
+  "poe1_supportbloodsoakedbanner": 900,
+  "poe1_supportbloodthirst": 40,
+  "poe1_supportbonechill": 30,
+  "poe1_supportbonespire": 30,
+  "poe1_supportbrutality": 40,
+  "poe1_supportburningdamage": 30,
+  "poe1_supportcastoncriticalstrike": 20,
+  "poe1_supportcastonmeleekill": 20,
+  "poe1_supportcastonwardbreak": 100,
+  "poe1_supportcastwhendamagetaken": 150,
+  "poe1_supportcastwhilechannelling": 20,
+  "poe1_supportchain": 40,
+  "poe1_supportchancetobleed": 20,
+  "poe1_supportchancetopoison": 20,
+  "poe1_supportchargedmines": 40,
+  "poe1_supportchargedtraps": 20,
+  "poe1_supportclosecombat": 40,
+  "poe1_supportclustertraps": 40,
+  "poe1_supportcoldpenetration": 30,
+  "poe1_supportcoldtofire": 20,
+  "poe1_supportcombustion": 30,
+  "poe1_supportcompanionship": 40,
+  "poe1_supportconcentratedeffect": 40,
+  "poe1_supportcongregation": 50,
+  "poe1_supportcontrolledblaze": 30,
+  "poe1_supportcontrolleddestruction": 40,
+  "poe1_supportcooldownrecovery": 50,
+  "poe1_supportcorruptingcry": 900,
+  "poe1_supportcriticalstrikeaffliction": 30,
+  "poe1_supportcruelty": 40,
+  "poe1_supportcrustaceousgrasp": 30,
+  "poe1_supportcrystalfall": 50,
+  "poe1_supportcullingstrike": 10,
+  "poe1_supportculltheweak": 20,
+  "poe1_supportcursedground": 40,
+  "poe1_supportdamageonfulllife": 30,
+  "poe1_supportdeadlyailments": 40,
+  "poe1_supportdecay": 20,
+  "poe1_supportdevour": 20,
+  "poe1_supportdivinesentinel": 100,
+  "poe1_supportefficacy": 30,
+  "poe1_supportelementalarmy": 20,
+  "poe1_supportelementaldamagewithattacks": 30,
+  "poe1_supportelementalfocus": 30,
+  "poe1_supportelementalproliferation": 10,
+  "poe1_supportempower": 30,
+  "poe1_supportendurancechargeonmeleestun": 20,
+  "poe1_supportenergyleech": 30,
+  "poe1_supportenhance": 20,
+  "poe1_supportexcommunicate": 30,
+  "poe1_supportexemplar": 20,
+  "poe1_supportexpertretaliation": 30,
+  "poe1_supportfasterattacks": 10,
+  "poe1_supportfastercasting": 10,
+  "poe1_supportfasterprojectiles": 20,
+  "poe1_supportfeedingfrenzy": 20,
+  "poe1_supportfirepenetration": 30,
+  "poe1_supportfissure": 40,
+  "poe1_supportfistofwar": 40,
+  "poe1_supportflamewood": 40,
+  "poe1_supportfocusedballista": 40,
+  "poe1_supportfork": 30,
+  "poe1_supportfortify": 30,
+  "poe1_supportfoulgrasp": 30,
+  "poe1_supportfreshmeat": 40,
+  "poe1_supportfrigidbond": 40,
+  "poe1_supportgluttony": 40,
+  "poe1_supportgreaterancestralcall": 40,
+  "poe1_supportgreaterchain": 50,
+  "poe1_supportgreaterdevour": 30,
+  "poe1_supportgreaterfork": 40,
+  "poe1_supportgreaterkineticinstability": 30,
+  "poe1_supportgreatermultipleprojectiles": 50,
+  "poe1_supportgreatermultistrike": 60,
+  "poe1_supportgreaterspellcascade": 40,
+  "poe1_supportgreaterspellecho": 60,
+  "poe1_supportgreaterunleash": 50,
+  "poe1_supportgreatervolley": 50,
+  "poe1_supportguardiansblessing": 100,
+  "poe1_supporthallow": 10,
+  "poe1_supporthexbloom": 40,
+  "poe1_supporthexpass": 50,
+  "poe1_supporthextoad": 60,
+  "poe1_supporthiveborn": 30,
+  "poe1_supporthypothermia": 30,
+  "poe1_supporticebite": 20,
+  "poe1_supportigniteproliferation": 30,
+  "poe1_supportimmolate": 20,
+  "poe1_supportimpale": 30,
+  "poe1_supportimpendingdoom": 30,
+  "poe1_supportincreasedareaofeffect": 30,
+  "poe1_supportincreasedcriticaldamage": 30,
+  "poe1_supportincreasedcriticalstrikes": 20,
+  "poe1_supportinfernallegion": 20,
+  "poe1_supportinfusedchannelling": 30,
+  "poe1_supportinnervate": 20,
+  "poe1_supportinspiration": 20,
+  "poe1_supportintensify": 30,
+  "poe1_supportinvention": 30,
+  "poe1_supportinverttherules": 40,
+  "poe1_supportirongrip": 10,
+  "poe1_supportironwill": 10,
+  "poe1_supportkineticinstability": 20,
+  "poe1_supportlessduration": 30,
+  "poe1_supportlessermultipleprojectiles": 30,
+  "poe1_supportlethaldose": 40,
+  "poe1_supportlifegainonhit": 30,
+  "poe1_supportlifeleech": 10,
+  "poe1_supportlifetap": 200,
+  "poe1_supportlightningpenetration": 30,
+  "poe1_supportlivinglightning": 20,
+  "poe1_supportmachinations": 20,
+  "poe1_supportmaim": 30,
+  "poe1_supportmanaforgedarrows": 100,
+  "poe1_supportmarkonhit": 100,
+  "poe1_supportmeatshield": 20,
+  "poe1_supportmeleephysicaldamage": 30,
+  "poe1_supportmeleesplash": 30,
+  "poe1_supportminefield": 40,
+  "poe1_supportminiondamage": 40,
+  "poe1_supportminionlife": 20,
+  "poe1_supportminionpact": 50,
+  "poe1_supportminionspeed": 20,
+  "poe1_supportmiragearcher": 30,
+  "poe1_supportmomentum": 10,
+  "poe1_supportmoreduration": 30,
+  "poe1_supportmultipletotems": 40,
+  "poe1_supportmultipletraps": 40,
+  "poe1_supportmultistrike": 50,
+  "poe1_supportnightblade": 40,
+  "poe1_supportovercharge": 20,
+  "poe1_supportoverexertion": 40,
+  "poe1_supportoverheat": 20,
+  "poe1_supportoverloadedintensity": 40,
+  "poe1_supportphysicaltolightning": 20,
+  "poe1_supportpierce": 20,
+  "poe1_supportpinpoint": 30,
+  "poe1_supportpointblank": 10,
+  "poe1_supportpowerchargeoncritical": 20,
+  "poe1_supportpredator": 30,
+  "poe1_supportprismaticburst": 30,
+  "poe1_supportpulverise": 30,
+  "poe1_supportpyre": 30,
+  "poe1_supportrage": 30,
+  "poe1_supportreturningprojectiles": 50,
+  "poe1_supportrupture": 40,
+  "poe1_supportruthless": 20,
+  "poe1_supportsacredwisps": 40,
+  "poe1_supportsadism": 30,
+  "poe1_supportscornfulherald": 30,
+  "poe1_supportsecondwind": 100,
+  "poe1_supportshockwave": 40,
+  "poe1_supportslowerprojectiles": 20,
+  "poe1_supportspellblade": 30,
+  "poe1_supportspellcascade": 30,
+  "poe1_supportspellecho": 40,
+  "poe1_supportspelltotem": 100,
+  "poe1_supportsummonphantasm": 20,
+  "poe1_supportswiftaffliction": 40,
+  "poe1_supportswiftassembly": 10,
+  "poe1_supportswiftbrand": 30,
+  "poe1_supporttransfusion": {"1":50,"2":70,"3":90,"4":110,"5":120,"6":130,"7":140,"8":150,"9":160,"10":170,"11":180,"12":190,"13":200,"14":210,"15":220},
+  "poe1_supporttrap": 20,
+  "poe1_supporttrapandminedamage": 30,
+  "poe1_supporttrauma": 40,
+  "poe1_supporttrinity": 40,
+  "poe1_supportunboundailments": 20,
+  "poe1_supportunholytrinity": 40,
+  "poe1_supportunleash": 40,
+  "poe1_supporturgentorders": 100,
+  "poe1_supportviciousprojectiles": 30,
+  "poe1_supportviletoxins": 30,
+  "poe1_supportvoidmanipulation": 30,
+  "poe1_supportvoidshockwave": 50,
+  "poe1_supportvoidstorm": 40,
+  "poe1_supportvolatility": 30,
+  "poe1_supportvolley": 30,
+  "poe1_supportwindburst": 20,
+  "poe1_supportwitheringtouch": 30,
+};
+
 function synthesizeGemDefinition(
   game: GameId,
   entry: CompactGemsPayload['gems'][number],
 ): GemDefinition {
   const tagSet = new Set(entry.tags.map((t) => t.toLowerCase()));
   const stypeSet = new Set((entry.stypes ?? []).map((t) => t.toLowerCase()));
-  const isSpell = tagSet.has('spell');
+  const secondaryHerald = game === 'poe1' && ['poe1_heraldofthunder', 'poe1_heraldofice'].includes(entry.id);
+  const isSpell = tagSet.has('spell') && !secondaryHerald;
   const isAttack = tagSet.has('attack');
   const hasMinionProfile = Boolean(entry.mb);
   const hasReservation =
@@ -1050,6 +1306,7 @@ function synthesizeGemDefinition(
     modFlags |= ModFlag.Attack | ModFlag.Hit;
     kwFlags |= KeywordFlag.Attack | KeywordFlag.Hit;
   }
+  if (secondaryHerald) modFlags |= ModFlag.Hit;
   if (isSpell) {
     modFlags |= ModFlag.Spell | ModFlag.Hit;
     kwFlags |= KeywordFlag.Spell | KeywordFlag.Hit;
@@ -1098,7 +1355,14 @@ function synthesizeGemDefinition(
   const requireSkillTypes = hydrateStringList(entry.reqTypes);
   const addSkillTypes = hydrateStringList(entry.addTypes);
   const excludeSkillTypes = hydrateStringList(entry.excTypes);
-  const rawCompiledMods = hydrateCompiledMods(entry.cmods);
+  const patchPoe1HitScope = (mods: CompiledGemMod[] | undefined) =>
+    game === 'poe1' && entry.id === 'poe1_viperstrikealtx'
+      ? mods?.map((mod) => mod.name === 'Damage' && mod.type === 'MORE' && mod.value === -20
+        ? { ...mod, flags: ModFlag.Hit } : mod)
+      : mods;
+  const rawCompiledMods = patchPoe1HitScope(hydrateCompiledMods(entry.cmods))?.map(mod =>
+    game === 'poe1' && entry.id === 'poe1_manainfusedstaff' && /^Lightning(?:Min|Max)$/.test(mod.name)
+      ? { ...mod, name: `SkillBase${mod.name}` } : mod);
   const extraSkillMods = UPSTREAM_MISSING_SKILL_COMPILED_MODS[game][entry.id];
   const compiledMods = (() => {
     if (!extraSkillMods || extraSkillMods.length === 0) return rawCompiledMods;
@@ -1132,12 +1396,15 @@ function synthesizeGemDefinition(
     }
     return rawQualityCompiledMods;
   })();
+  const supportCost = game === 'poe1' ? POE1_SUPPORT_COST_INCREASE[entry.id] : undefined;
   const rawSkillData = hydrateSkillData(entry.sdata);
   const extraSkillData = UPSTREAM_SKILL_DATA_OVERRIDES[game][entry.id];
   const skillData = (() => {
-    if (!extraSkillData) return rawSkillData;
+    if (!extraSkillData && supportCost === undefined) return rawSkillData;
     const merged: Record<string, number> = rawSkillData ? { ...rawSkillData } : {};
-    for (const [k, v] of Object.entries(extraSkillData)) {
+    if (supportCost !== undefined) merged.supportCostMultiplier = 1 +
+      (typeof supportCost === 'number' ? supportCost : supportCost[20] ?? supportCost[1] ?? 0) / 100;
+    for (const [k, v] of Object.entries(extraSkillData ?? {})) {
       if (merged[k] === undefined) merged[k] = v;
     }
     return Object.keys(merged).length > 0 ? merged : undefined;
@@ -1152,6 +1419,19 @@ function synthesizeGemDefinition(
     compiledMods,
     skillData,
   } : undefined, game === 'poe1' ? entry.baseLv ?? 20 : 20);
+  if (rawLevelScaling && game === 'poe1' && entry.id === 'poe1_viperstrikealtx') {
+    for (const level of Object.values(rawLevelScaling)) level.compiledMods = patchPoe1HitScope(level.compiledMods);
+  }
+  if (rawLevelScaling && supportCost !== undefined && typeof supportCost !== 'number') {
+    for (const [level, stats] of Object.entries(rawLevelScaling)) {
+      const cost = supportCost[Number(level)];
+      if (cost !== undefined) stats.skillData = { ...stats.skillData, supportCostMultiplier: 1 + cost / 100 };
+    }
+  }
+  if (rawLevelScaling && game === 'poe1' && entry.id === 'poe1_manainfusedstaff') {
+    for (const level of Object.values(rawLevelScaling)) level.compiledMods = level.compiledMods?.map(mod =>
+      /^Lightning(?:Min|Max)$/.test(mod.name) ? { ...mod, name: `SkillBase${mod.name}` } : mod);
+  }
   const rawParts = hydrateSkillParts(entry.parts);
   const {
     compiledMods: patchedCompiledMods,
@@ -1225,7 +1505,11 @@ function synthesizeGemDefinition(
     ...(!isAura && entry.sr !== undefined ? { spiritReservation: entry.sr } : {}),
     ...(qualityStats ? { qualityStats } : {}),
     ...(levelScaling ? { levelScaling } : {}),
-    ...(isAura
+    ...(game === 'poe1' && hasReservation ? {
+      ...(entry.mrp !== undefined ? { manaReservationPct: entry.mrp } : {}),
+      ...(entry.mrf !== undefined ? { manaReservationFlat: entry.mrf } : {}),
+    } : {}),
+    ...(isAura && !(game === 'poe1' && (hasSpellHitDamage || stypeSet.has('damage')))
       ? {
           ...(entry.mrp !== undefined || (game === 'poe1' && !entry.mrf)
             ? { manaReservationPct: entry.mrp ?? 35 }
@@ -1235,9 +1519,7 @@ function synthesizeGemDefinition(
           stats:
             officialStats.length > 0
               ? officialStats
-              : game === 'poe2'
-                ? []
-                : [`15% more ${primaryDamageType} Damage`],
+              : [],
         }
       : isAttack
         ? (() => {
@@ -1257,10 +1539,11 @@ function synthesizeGemDefinition(
             };
           })()
         : {
-            baseDamage: entry.bd ?? { [primaryDamageType]: [420, 760] as [number, number] },
-            damageEffectivenessPct: entry.de ?? 120,
+            ...(entry.bd ? { baseDamage: entry.bd } : game === 'poe1'
+              ? {} : { baseDamage: { [primaryDamageType]: [420, 760] as [number, number] } }),
+            damageEffectivenessPct: entry.de ?? (secondaryHerald ? 100 : 120),
             castTime: entry.ct ?? 0.75,
-            baseCritChance: entry.cc ?? (game === 'poe2' ? 9 : 6),
+            baseCritChance: entry.cc ?? (secondaryHerald ? 0 : game === 'poe2' ? 9 : 6),
             manaCost: entry.mc ?? 22,
             stats: officialStats,
           }),

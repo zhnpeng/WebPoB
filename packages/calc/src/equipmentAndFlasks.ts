@@ -508,7 +508,8 @@ export function evaluateActiveFlasks(
         grantsConsecratedGround = true;
         continue;
       }
-      if (FLASK_META_LINE_RE.test(line)) continue;
+      if (FLASK_META_LINE_RE.test(line) ||
+        (build.game === 'poe1' && /^\d+% (?:more|less) Duration$/i.test(line))) continue;
       const normalizedBase = normalizeFlaskBuffLine(line);
       const normalized = isTincture
         ? normalizeTinctureWeaponLine(normalizedBase, meleeWeaponEquipped)
@@ -529,7 +530,8 @@ export function evaluateActiveFlasks(
     for (const raw of item.explicits) {
       const line = cleanModLine(raw);
       if (!line) continue;
-      if (FLASK_META_LINE_RE.test(line)) continue;
+      if (FLASK_META_LINE_RE.test(line) ||
+        (build.game === 'poe1' && /^\d+% (?:more|less) Duration$/i.test(line))) continue;
 
       // Progenesis delayed life loss
       const mProg = line.match(

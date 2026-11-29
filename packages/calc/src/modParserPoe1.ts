@@ -158,14 +158,6 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, source) => [mkMod('ElementalEquilibrium', 'FLAG', true, source)],
   },
   {
-    poe1Only: true,
-    pattern: /^You have Diamond Shrine Buff while affected by no Flasks$/i,
-    build: (_, source) => [
-      { ...mkMod('DiamondShrineWhenNoFlasks', 'FLAG', true, source), tags: [{ type: 'Condition', var: 'UsingFlask', neg: true }] },
-      { ...mkMod('DiamondShrineCrit', 'FLAG', true, source), tags: [{ type: 'Condition', var: 'UsingFlask', neg: true }] },
-    ],
-  },
-  {
     pattern: /^You have Resolute Technique while you do not have Elemental Overload$/i,
     build: (_, source) => [mkMod('ResoluteTechniqueWithoutElementalOverload', 'FLAG', true, source)],
   },
@@ -257,6 +249,102 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       ...mkMod('MinionElementalPenetration', 'BASE', Number(m[1]), src),
       tags: [{ type: 'Condition', var: 'EnemyCursed' }],
     }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^(\d+)% increased Damage for each unlinked Socket in Equipped Two Handed Weapon$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Multiplier' as const, var: 'UnlinkedSocketInWeapon 1' },
+        { type: 'Condition' as const, var: 'UsingTwoHandedWeapon' }] }],
+  },
+  {
+    pattern: /^(\d+)% more Damage with Hits from Herald Skills$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'MORE', Number(m[1]), src, ModFlag.Hit),
+      tags: [{ type: 'SkillType' as const, skillType: 'Herald' }] }],
+  },
+  {
+    pattern: /^(\d+)% chance to deal Double Damage per Grasping Vine$/i,
+    build: (m, src) => [{ ...mkMod('DoubleDamageChance', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Multiplier' as const, var: 'GraspingVinesCount' }] }],
+  },
+  {
+    pattern: /^Grants Level \d+ Aspect of Solaris(?: Skill)?$/i,
+    build: (_, src) => [mkMod('HasAspectOfSolaris', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Every 10 seconds, gain (\d+)% of Physical Damage as Extra Fire Damage for 4 seconds$/i,
+    build: (m, src) => [{ ...mkMod('PhysicalDamageGainAsFire', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'NgamahuFlamesAdvance' }] }],
+  },
+  {
+    pattern: /^Impales you inflict last (\d+) additional Hits while using Pride$/i,
+    build: (m, src) => [{ ...mkMod('ImpaleStacksMax', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'AffectedByPride' }] }],
+  },
+  {
+    pattern: /^Socketed Support Gems can also Support Skills from Equipped Body Armour$/i,
+    build: (_, src) => [mkMod('AmuletSupportsBodyArmour', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Damage if you(?:'ve| have) Consumed a Corpse Recently$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'ConsumedCorpseRecently' }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Damage with Hits and Ailments against Marked Enemy$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'EnemyMarked' }] }],
+  },
+  {
+    pattern: /^Marked Enemy takes (\d+)% increased Damage$/i,
+    build: (m, src) => [{ ...mkMod('EnemyDamageTaken', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'EnemyMarked' }] }],
+  },
+  {
+    pattern: /^Your Critical Strike Chance is Lucky while on Low Life$/i,
+    build: (_, src) => [{ ...mkMod('CritChanceIsLucky', 'FLAG', true, src),
+      tags: [{ type: 'Condition' as const, var: 'LowLife' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^You have (Diamond|Lesser Brutal|Greater Shocking|Massive|Lesser Massive) Shrine Buff( while affected by no Flasks)?$/i,
+    build: (m, src) => {
+      const tags: ModTag[] | undefined = m[2] ? [{ type: 'Condition' as const, var: 'UsingFlask', neg: true }] : undefined;
+      if (m[1] === 'Diamond') {
+        return [
+          { ...mkMod('DiamondShrineCrit', 'FLAG', true, src), ...(tags ? { tags } : {}) },
+          ...(m[2] ? [{ ...mkMod('DiamondShrineWhenNoFlasks', 'FLAG', true, src), tags }] : []),
+        ];
+      }
+      return [{ ...mkMod(`${m[1]!.replace(/ /g, '')}Shrine`, 'FLAG', true, src), ...(tags ? { tags } : {}) }];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Effect of Shrine Buffs on you$/i,
+    build: (m, src) => [mkMod('ShrineBuffEffect', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Your Shocks can increase Damage taken by up to a maximum of (\d+)%$/i,
+    build: (m, src) => [mkMod('ShockMax', 'BASE', Number(m[1]) - 50, src)],
+  },
+  {
+    pattern: /^Goreblossom has \+(\d+) maximum Bloom$/i,
+    build: (m, src) => [mkMod('Multiplier:GoreblossomBloom', 'BASE', Number(m[1]), src),
+      mkMod('Multiplier:GoreblossomMaxBlooms', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(Attacks|Retaliation Skills) have (\d+)% Arcane Might(?: while wielding a Wand)?$/i,
+    build: (m, src) => {
+      const tags: ModTag[] = /^Retaliation/i.test(m[1]!) ? [{ type: 'SkillType', skillType: 'Retaliation' }] : [];
+      if (/while wielding a Wand$/i.test(m[0])) tags.push({ type: 'Condition', var: 'UsingWand' });
+      return [{ ...mkMod('SpellDamageAppliesToAttacks', 'FLAG', true, src), tags },
+        { ...mkMod('ImprovedSpellDamageAppliesToAttacks', 'MAX', Number(m[2]), src), tags }];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Spell Damage for each (\d+) (?:total )?Mana you have spent Recently,\s*up to (\d+)%$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Spell),
+      tags: [{ type: 'Multiplier', var: 'ManaSpentRecently', div: Number(m[2]), limit: Number(m[3]), limitTotal: true } as ModTag] }],
   },
   {
     pattern: /^(\d+)% increased Damage for each (?:time you've Warcried Recently|Warcry used Recently)$/i,
@@ -1800,6 +1888,11 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^Skills gain Added Chaos Damage equal to (\d+)% of Life Cost, if Life Cost is not higher than the maximum you could spend$/i,
     build: (m, src) => [mkMod('AddedChaosDamageFromLifeCostPct', 'BASE', Number(m[1]), src)],
   },
+  {
+    pattern: /^Spells Cost \+(\d+)% of Life$/i,
+    build: (m, src) => [{ ...mkMod('LifeCostBase', 'BASE', Number(m[1]) / 100, src, ModFlag.Spell),
+      tags: [{ type: 'PerStat', stat: 'Life', div: 1 }] }],
+  },
   // 8. Enhanced Starlight & small Ward Bloodline nodes
   {
     pattern: /^(\d+)% increased Ward from Equipped Armour Items$/i,
@@ -2607,6 +2700,11 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod('SpellDamageAppliesToRetaliationPct', 'BASE', Number(m[1]), src)],
   },
   {
+    pattern: /^Increases and Reductions to Spell Damage also apply to Attacks at (\d+)% of their value$/i,
+    build: (m, src) => [mkMod('SpellDamageAppliesToAttacks', 'FLAG', true, src),
+      mkMod('ImprovedSpellDamageAppliesToAttacks', 'MAX', Number(m[1]), src)],
+  },
+  {
     pattern: /^Cover Enemies in Ash when they Hit you$/i,
     build: (_, src) => [mkMod('EnemyCoveredInAshOnHitYou', 'FLAG', true, src)],
   },
@@ -2787,6 +2885,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     pattern: /^Minions have Unholy Might$/i,
     build: (_, src) => [mkMod('MinionUnholyMight', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Nearby Enemies'? (Fire|Cold|Lightning|Chaos) Resistance is (-?\d+)%?$/i,
+    build: (m, src) => [mkMod(`Enemy${capFirst(m[1]!)}Resist`, 'OVERRIDE', Number(m[2]), src)],
   },
   {
     pattern: /^(\d+)% (increased|reduced) Soul Gain Prevention Duration$/i,
@@ -3452,6 +3554,11 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     },
   },
   // Wave 7I: Shard-C 10-build audit passives & uniques
+  {
+    pattern: /^Projectiles deal (\d+)% increased Damage with Hits and Ailments for each time they have Chained$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, 0, KeywordFlag.Hit | KeywordFlag.Ailment),
+      tags: [{ type: 'PerStat', stat: 'Chain', div: 1 }, { type: 'SkillType', skillType: 'Projectile' }] }],
+  },
   {
     pattern: /^Projectiles deal (\d+)% increased Damage with Hits and Ailments for each remaining Chain(?:, up to a maximum of (\d+)%)?$/i,
     build: (m, src) => {
