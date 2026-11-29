@@ -1,13 +1,19 @@
 import type { Build, BuildConfig } from '@webpob/core';
-import { t, uiText } from '@webpob/i18n';
+import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { applyRawConfigInput, applySpiritBuffToggle, martialArtistControls, spiritAndChargeControls, type SpiritBuffKey } from '../utils/combatControls';
+import { applyGenericSpiritSkillToggle, applyRawConfigInput, buildSpiritSkillRows, martialArtistControls, spiritAndChargeControls, spiritSkillStatus, type SpiritBuffKey } from '../utils/combatControls';
 
 export function ConfigTab() {
-  const { locale, build, updateConfig, setBuildMeta, transformBuild } = useWebPobStore();
+  const { locale, build, calc, updateConfig, setBuildMeta, transformBuild } = useWebPobStore();
   const cfg = build.config;
   const martialArtist = martialArtistControls(build);
   const spirit = spiritAndChargeControls(build);
+  const spiritRows = buildSpiritSkillRows(build, calc);
+  const spiritMax = calc?.defence?.spirit ?? 0;
+  const spiritReserved = calc?.defence?.spiritReserved ?? spiritRows.reduce((sum, row) => sum + row.reserved, 0);
+  const spiritFree = calc?.defence?.spiritUnreserved ?? spiritMax - spiritReserved;
+  const spiritOver = spiritFree < 0;
+  const spiritPct = spiritMax > 0 ? Math.min(100, Math.max(0, spiritReserved / spiritMax * 100)) : spiritReserved > 0 ? 100 : 0;
   const spiritLabels: Record<SpiritBuffKey, [string, string, string]> = {
     trinity: ['三位一体 / 三相生效 (Trinity：每 30 共鸣总增元素伤，≥250 触发品质加速)', 'Trinity Active (More Ele Dmg per 30 Resonance, ≥250 Quality Speed)', '三相生效 (Trinity：每 30 共鳴更多元素傷害，≥250 觸發品質加速)'],
     elementalconflux: ['元素汇流生效', 'Elemental Conflux Active', '元素匯流生效'],
@@ -29,15 +35,36 @@ export function ConfigTab() {
     <div className="h-full overflow-y-auto p-5 space-y-5 max-w-5xl">
       <h2 className="text-base font-bold text-amber-200">{t(locale, 'config.title')}</h2>
 
-      {spirit.visible && (
+      {build.game === 'poe2' && (spirit.visible || spiritRows.length > 0) && (
         <section className="pob-panel min-w-0 max-w-full rounded-lg p-4 space-y-3 text-xs" aria-label={uiText(locale, '精魂与充能技能配置 (Spirit & Charge Mechanics)', 'Spirit & Charge Skill Mechanics', '精魂與充能技能設定 (Spirit & Charge Mechanics)')}>
           <h3 className="break-words font-bold text-amber-300 border-b border-[#242a3c] pb-1.5">{uiText(locale, '精魂与充能技能配置 (Spirit & Charge Mechanics)', 'Spirit & Charge Skill Mechanics', '精魂與充能技能設定 (Spirit & Charge Mechanics)')}</h3>
-          {spirit.controls.filter(control => control.present).map(({ key, active }) => {
-            const input = key in spiritInputs ? spiritInputs[key as keyof typeof spiritInputs] : undefined;
-            return <div key={key} className="min-w-0 max-w-full space-y-2">
+          <div className={`min-w-0 space-y-2 rounded border p-3 ${spiritOver ? 'border-rose-500/40 bg-rose-950/20 text-rose-200' : 'border-amber-500/30 bg-amber-950/10 text-amber-200'}`} data-spirit-budget="">
+            <div className="flex min-w-0 flex-wrap justify-between gap-2 font-mono">
+              <span>{uiText(locale, '精魂保留', 'Spirit Reserved', '精魂保留')} {spiritReserved} / {spiritMax}</span>
+              <span>{uiText(locale, '可用', 'Free', '可用')} {spiritFree}</span>
+            </div>
+            <div role="meter" aria-label={uiText(locale, '精魂保留比例', 'Spirit reservation', '精魂保留比例')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={spiritPct}
+              aria-valuetext={`${spiritReserved} / ${spiritMax}`} className="h-2 w-full overflow-hidden rounded-full bg-[#0a0c12]">
+              <div className={`h-full ${spiritOver ? 'bg-rose-500' : 'bg-amber-500'}`} style={{ width: `${spiritPct}%` }} />
+            </div>
+          </div>
+          {spiritOver && <p role="status" className="min-w-0 break-words rounded border border-rose-500/40 bg-rose-950/20 p-3 leading-relaxed text-rose-200">
+            {uiText(locale,
+              `已保留 ${spiritReserved} 精魂，超过上限 ${spiritMax}，还需 ${Math.abs(spiritFree)} 精魂。角色导入默认开启所有已插槽技能；请在下方取消勾选实际未使用的精魂增益。`,
+              `Reserved Spirit (${spiritReserved}) exceeds maximum Spirit (${spiritMax}) by ${Math.abs(spiritFree)}. Character imports enable all socketed skills by default; uncheck unused Spirit buffs below.`,
+              `已保留 ${spiritReserved} 精魂，超過上限 ${spiritMax}，還需 ${Math.abs(spiritFree)} 精魂。角色匯入預設開啟所有已插槽技能；請在下方取消勾選實際未使用的精魂增益。`)}
+          </p>}
+          {spiritRows.map(row => {
+            const key = row.specialKey;
+            const input = key && key in spiritInputs ? spiritInputs[key as keyof typeof spiritInputs] : undefined;
+            return <div key={`${row.groupId}:${row.instanceId}`} className="min-w-0 max-w-full space-y-2" data-spirit-skill={row.instanceId}>
               <label className="flex min-w-0 flex-wrap items-start gap-2 leading-relaxed">
-                <input type="checkbox" checked={active} onChange={e => { const enabled = e.target.checked; transformBuild(cur => applySpiritBuffToggle(cur, key, enabled)); }} className="mt-1 shrink-0" />
-                <span className="min-w-0 flex-1 basis-48 break-words">{uiText(locale, ...spiritLabels[key])}</span>
+                <input type="checkbox" checked={row.active} onChange={e => { const enabled = e.target.checked; transformBuild(cur => applyGenericSpiritSkillToggle(cur, row.groupId, row.instanceId, enabled)); }} className="mt-1 shrink-0" />
+                <span className="min-w-0 flex-1 basis-40 break-words">{key ? uiText(locale, ...spiritLabels[key]) : localizeText(row.skillName, locale)}
+                  {row.count > 1 && <span className="ml-1 font-mono">×{row.count}</span>}
+                  {row.supportSpirit > 0 && <span className="ml-1 text-[10px] text-zinc-400">{uiText(locale, `辅助 +${row.supportSpirit} 精魂`, `Supports +${row.supportSpirit} Spirit`, `輔助 +${row.supportSpirit} 精魂`)}</span>}
+                </span>
+                <span className={`ml-auto max-w-full break-words rounded border border-current/20 px-1.5 py-0.5 text-[10px] font-mono ${row.active && row.activeInWeaponSet && !row.inactiveReason ? 'text-amber-200' : 'text-zinc-400'}`}>{spiritSkillStatus(row, locale)}</span>
               </label>
               {input && <label className="flex min-w-0 flex-wrap items-center gap-2">
                 <span>{uiText(locale, input.label[0], input.label[1], input.label[2])}</span>
