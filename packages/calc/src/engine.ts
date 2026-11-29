@@ -922,7 +922,7 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
         : splitEffectiveStats;
     // Supply game context only for the changed speed/burning rules, preserving
     // legacy passive parsing for unrelated game-exclusive phrasing.
-    const gameAwareStats = effectiveStats.filter((line) => /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage)$/i.test(normalizeStatLineToEn(line)));
+    const gameAwareStats = effectiveStats.filter((line) => /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage|Effect of your Mark Skills)$/i.test(normalizeStatLineToEn(line)));
     const nodeSource = `Tree: ${tattooOverride?.name ?? node.name.en}`;
     const parsedNodeMods = [
       ...parseModLines(effectiveStats.filter((line) => !gameAwareStats.includes(line)), nodeSource),
@@ -5115,7 +5115,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     (e) => e.item.name.trim().toLowerCase() === 'badge of the brotherhood',
   );
   const attackChargeOverride = (charge: 'Power' | 'Frenzy' | 'Endurance', value: number): number | undefined => {
-    const override = attackShrines ? Number(cfg.rawInputs?.[`override${charge}Charges`]) : NaN;
+    const override = build.game === 'poe2' || attackShrines ? Number(cfg.rawInputs?.[`override${charge}Charges`]) : NaN;
     return Number.isFinite(override) ? Math.max(0, override) : value !== 3 ? value : undefined;
   };
   const chargesAndRage = resolveEffectiveChargesAndRage({
@@ -5346,6 +5346,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
           (mainActiveForDef.skillTypes ?? []).some((t) => /^(?:Totem|Summons(?:Attack)?Totem|UsedByTotem)$/i.test(t)) ||
           /mortar cannon|ballista|ancestral warrior|shockwave totem|dark effigy/i.test(mainActiveForDef.name.en)),
     );
+    if (isTotemMain && cfg.rawInputs?.conditionSummonedTotemRecently !== false) {
+      db.setCondition('SummonedTotemRecently', true);
+    }
     if (
       isTotemMain &&
       cfg.rawInputs?.totemsSummoned === undefined &&
@@ -7916,11 +7919,13 @@ function computeGroupOffence(
           }
         }
         const supportSource = getGemById(build.game, chosen.inst.gemId);
-        const connected = supportSource?.category === 'support' && activeCandidates[0]
-          ? resolveCompatibleSupports(activeCandidates[0].def, supportCandidates, {
-              activeInstance: activeCandidates[0].inst,
-            }).compatible
-          : supportResolution.compatible;
+        const connected = [...supportResolution.compatible];
+        // The granting support remains attached to its secondary skill, while
+        // other supports are checked against that secondary skill's types.
+        if (supportSource?.category === 'support' && !connected.some((support) => support.gem.id === supportSource.id)) {
+          const granting = supportCandidates.find((support) => support.gem.id === supportSource.id);
+          if (granting) connected.push(granting);
+        }
         const count = connected.filter((support) => support.gem.color === color).length;
         skillDb.addMod({ name: stat, type: 'INC', value: count * Number(parsed.value),
           flags: 0, keywordFlags: 0, source: parsed.source });
@@ -7949,6 +7954,21 @@ function computeGroupOffence(
     }
     if (poe2MetaResolution?.metaSupportMods && poe2MetaResolution.metaSupportMods.length > 0) {
       skillDb.addMods(poe2MetaResolution.metaSupportMods);
+    }
+    if (build.game === 'poe2' && poe2MetaResolution?.isSpellTotemMeta) {
+      const configured = build.config.rawInputs?.totemsSummoned ?? build.config.rawInputs?.multiplierSummonedTotem;
+      const limit = Math.max(1, skillDb.override('ActiveTotemLimit') ?? 2);
+      const count = typeof configured === 'number' ? Math.max(0, configured) : limit;
+      skillDb.setMultiplier('SummonedTotem', count);
+      skillDb.setMultiplier('ActiveTotem', count);
+      skillDb.setMultiplier('TotemsSummoned', count);
+      if (skillDb.flag('GemlingQuality') && poe2MetaResolution.metaDef && poe2MetaResolution.metaGem) {
+        const bonus = resolveGemBonuses(poe2MetaResolution.metaDef, skillDb, socketedRules);
+        const quality = Math.max(0, poe2MetaResolution.metaGem.quality + bonus.qualityBonus);
+        skillDb.addMod({ name: 'Speed', type: 'INC', value: Math.trunc(quality * 0.5),
+          flags: ModFlag.Cast, keywordFlags: 0, source: 'Spell Totem alternate quality',
+          tags: [{ type: 'Multiplier', var: 'SummonedTotem' }] });
+      }
     }
     // PoE 2 Meta / Trigger-socketed spells (Cast on Critical, Cast on Elemental Ailment, Spellslinger, Invocations, etc.)
     // MUST receive SkillType `Triggered` and Condition `SkillIsTriggered` so "Triggered Spells deal X% increased Spell Damage" applies!
@@ -8477,9 +8497,9 @@ function computeGroupOffence(
               (cm) =>
                 (!cm.target || cm.target === 'skill') &&
                 !explicitMinionStatNames.has(cm.name) &&
-                /^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|.*DotMultiplier|DotMultiplier|.*Ailment.*|PoisonChance|BleedChance|IgniteChance|(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|NonChaos)?DamageGainAs.*|Skill.*Convert.*|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)|RepeatCount|Multistrike.*|ProjectileCount|ChainCount.*|PierceChance|Cannot(?:Crit|Ignite|Freeze|Shock|Poison|Bleed)|DealNo(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|Non.*))$/i.test(
+                (/^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|.*DotMultiplier|DotMultiplier|.*Ailment.*|PoisonChance|BleedChance|IgniteChance|(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|NonChaos)?DamageGainAs.*|Skill.*Convert.*|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)|RepeatCount|Multistrike.*|ProjectileCount|ChainCount.*|PierceChance|Cannot(?:Crit|Ignite|Freeze|Shock|Poison|Bleed)|DealNo(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|Non.*))$/i.test(
                   cm.name,
-                ),
+                ) || (build.game === 'poe2' && /^(?:Min|Max)(?:Physical|Fire|Cold|Lightning|Chaos)?Damage$/.test(cm.name))),
             )
             .map((cm) => ({ ...cm, target: 'minion' as const }));
           if (minionMirroredSupCmods.length > 0) {
@@ -9815,6 +9835,11 @@ function computeGroupOffence(
   skillDb.setMultiplier('ChainMax', chainMax);
   skillDb.setStat('ChainRemaining', chainRemaining);
   skillDb.setMultiplier('ChainRemaining', chainRemaining);
+  if (build.game === 'poe2' && activeDef.id === 'poe2_arc' && skillDb.flag('GemlingQuality')) {
+    skillDb.addMod({ name: 'Damage', type: 'MORE', value: Math.trunc(Math.max(0, activeQuality) * 0.15),
+      flags: ModFlag.Projectile, keywordFlags: 0, source: 'Arc alternate quality',
+      tags: [{ type: 'Multiplier', var: 'ChainRemaining' }] });
+  }
   const projCount =
     addProjAsChains || skillDb.flag('NoAdditionalProjectiles', flags, kwFlags) ||
     skillDb.flag('SingleProjectile', flags, kwFlags)

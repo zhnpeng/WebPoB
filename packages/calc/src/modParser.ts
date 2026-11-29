@@ -2614,6 +2614,14 @@ export interface ParseModOptions {
 export function parseModLine(rawLine: string, source: string, opts?: ParseModOptions): Mod[] {
   let canonical = normalizeStatLineToEn(rawLine);
   if (!canonical) return [];
+  // Upstream PoB 2 accepts "Effect of your Marks", but does not parse
+  // the historical tree wording "Effect of your Mark Skills".
+  if (opts?.game === 'poe2' && /^\d+% increased Effect of your Mark Skills$/i.test(canonical)) return [];
+  // Item-granted keystones use their name rather than the tree's expanded stats.
+  if (opts?.game === 'poe2' && /^Pain Attunement$/i.test(canonical)) {
+    return [mkMod('CritDamageBonusLowLifeMore', 'BASE', 30, source),
+      mkMod('CritDamageBonusFullLifeMore', 'BASE', -30, source)];
+  }
   // The historical companion-presence wording has no matching suffix in
   // PoB 2's ModParser; only "while your Companion is in your Presence" does.
   if (opts?.game !== 'poe1' && /while in the Presence of your Companion$/i.test(canonical)) return [];

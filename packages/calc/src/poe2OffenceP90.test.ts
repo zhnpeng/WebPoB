@@ -10,7 +10,7 @@ import { hasConfiguredPoe2Companion } from './skillActorRuntime.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import { parseModLine } from './modParser.js';
 import { computePoe2CritMultiplier } from './offenceUpgrade.js';
-import { getPoe2JewelRadiusBounds, prunePoe2OrphanAllocations, resolveActiveSocketedJewels, scaleJewelModLines } from './jewelAndTreeSetup.js';
+import { evaluateRadiusAndDistanceJewels, getPoe2JewelRadiusBounds, prunePoe2OrphanAllocations, resolveActiveSocketedJewels, scaleJewelModLines } from './jewelAndTreeSetup.js';
 import {
   evaluatePersistentBuffAndStanceSkills,
   evaluatePoe2AlternateQualityBuffs,
@@ -67,6 +67,188 @@ function weapon(type: 'Crossbow' | 'Quarterstaff' | 'Mace'): Item {
 }
 
 describe('PoE 2 player offence parity mechanisms', () => {
+  it('matches upstream supported Mark-effect wording without enabling historical unparsed text', () => {
+    expect(parseModLine('10% increased Effect of your Mark Skills', 'Synthetic', { game: 'poe2' })).toEqual([]);
+    expect(parseModLine('10% increased Effect of your Marks', 'Synthetic', { game: 'poe2' }).length).toBeGreaterThan(0);
+  });
+
+  it('does not interpret unsupported historical radius-effect wording as an upstream jewel function', () => {
+    const tree: PassiveTreeData = { game: 'poe2', version: 'synthetic', classStartNodeIds: {}, nodes: {
+      1: { id: 1, name: { en: 'Socket', zh: 'Socket' }, kind: 'jewel', x: 0, y: 0, stats: [], adjacent: [2] },
+      2: { id: 2, name: { en: 'Notable', zh: 'Notable' }, kind: 'notable', x: 100, y: 0,
+        stats: ['20% increased Damage'], adjacent: [1] },
+    } };
+    const jewel: Item = { id: 'jewel', name: 'Synthetic', baseName: 'Time-Lost Emerald', rarity: 'RARE',
+      slotType: 'Any', quality: 0, implicits: [], explicits: ['Notable Passive Skills in Radius have 25% increased Effect'] };
+    const historical = evaluateRadiusAndDistanceJewels([{ nodeId: 1, jewel }], tree, new Set([1, 2]), 0);
+    expect(historical.addedStatLines).toEqual([]);
+    jewel.explicits = ['25% increased Effect of Notable Passive Skills in Radius'];
+    const supported = evaluateRadiusAndDistanceJewels([{ nodeId: 1, jewel }], tree, new Set([1, 2]), 0);
+    expect(supported.addedStatLines.flatMap((entry) => entry.lines)).toContain('5% increased Damage');
+  });
+
+  it('counts a secondary projectile skill\'s compatible green supports independently of its parent', () => {
+    const build = buildFor('poe2_whirlingassault');
+    build.skills[0]!.mainActiveSkillIndex = 2;
+    build.skills[0]!.gems.push(gem('poe2_volcaniceruptionsupport', { level: 1 }),
+      gem('poe2_projectileaccelerationsupportthree', { level: 1 }));
+    build.items.weapon = weapon('Quarterstaff');
+    build.equipped['Weapon 1'] = 'weapon';
+    const before = calculateBuild(build).offence;
+    expect(before.mainSkillName.en).toBe('Volcanic Eruption');
+    build.config.customMods = 'Skills have 6% increased Skill Speed per Connected Green Support Gem';
+    expect(calculateBuild(build).offence.speed / before.speed).toBeCloseTo(1.06, 2);
+  });
+
+  it('routes Heft maximum physical damage to the selected minion actor', () => {
+    const build = buildFor('poe2_wildprotector');
+    const before = calculateBuild(build).offence;
+    expect(before.totalDps).toBeGreaterThan(0);
+    build.skills[0]!.gems.push(gem('poe2_heftsupport', { level: 1 }));
+    expect(calculateBuild(build).offence.totalDps).toBeGreaterThan(before.totalDps);
+  });
+
+  it('parses Gigantic as a minion modifier rather than player damage', () => {
+    const mods = parseModLine('Your Minions are Gigantic', 'Synthetic', { game: 'poe2' });
+    expect(mods).toEqual([expect.objectContaining({ name: 'Gigantic', type: 'FLAG', value: true, target: 'minion' })]);
+    const build = buildFor('poe2_wildprotector');
+    build.config.enemyArmour = 0;
+    const before = calculateBuild(build).offence.totalDps;
+    build.config.customMods = 'Your Minions are Gigantic';
+    expect(calculateBuild(build).offence.totalDps / before).toBeCloseTo(1.2, 2);
+  });
+
+  it('applies the strongest on-hit support buff once across multiple skill groups', () => {
+    const build = buildFor('test_p90_slam');
+    build.items.weapon = weapon('Mace');
+    build.equipped['Weapon 1'] = 'weapon';
+    build.config.rawInputs = { conditionCritRecently: true };
+    build.skills.push({ id: 'buff', label: 'Buff', enabled: true,
+      gems: [gem('poe2_frostbomb'), gem('poe2_blazingcriticalsupport')] });
+    const once = calculateBuild(build).offence;
+    expect(once.damageByType.Fire.average).toBeGreaterThan(0);
+    build.skills.push({ ...build.skills[1]!, id: 'duplicate' });
+    expect(calculateBuild(build).offence.totalDps).toBe(once.totalDps);
+  });
+
+  it('keeps different Direstrike tiers as separate named buffs', () => {
+    const build = buildFor('test_p90_slam');
+    build.items.weapon = weapon('Mace');
+    build.equipped['Weapon 1'] = 'weapon';
+    build.config.conditionLowLife = true;
+    build.skills.push({ id: 'buff', label: 'Buff', enabled: true,
+      gems: [gem('test_p90_slam'), gem('poe2_direstrikesupport')] });
+    const first = calculateBuild(build).offence.totalDps;
+    build.skills.push({ id: 'other-tier', label: 'Other tier', enabled: true,
+      gems: [gem('test_p90_slam'), gem('poe2_direstrikesupporttwo')] });
+    expect(calculateBuild(build).offence.totalDps).toBeGreaterThan(first);
+  });
+
+  it('uses explicit three-charge overrides even when maximum charges exceed three', () => {
+    const build = buildFor('poe2_spark');
+    build.config.usePowerCharges = true;
+    build.config.customMods = '+2 to Maximum Power Charges';
+    build.skills.push({ id: 'buff', label: 'Buff', enabled: true, gems: [gem('poe2_pinnacleofpower')] });
+    build.config.rawInputs = { overridePowerCharges: 3 };
+    const three = calculateBuild(build).offence.totalDps;
+    build.config.rawInputs.overridePowerCharges = 5;
+    expect(calculateBuild(build).offence.totalDps).toBeGreaterThan(three);
+    build.config.rawInputs.overridePowerCharges = 0;
+    expect(calculateBuild(build).offence.totalDps).toBeLessThan(three);
+  });
+
+  it('scopes melee critical chance to melee attacks', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('25% increased Melee Critical Hit Chance', 'Synthetic', { game: 'poe2' }));
+    expect(db.sum('INC', 'CritChance', ModFlag.Attack | ModFlag.Melee)).toBe(25);
+    expect(db.sum('INC', 'CritChance', ModFlag.Spell)).toBe(0);
+    expect(db.sum('INC', 'CritChance', ModFlag.Attack | ModFlag.Projectile)).toBe(0);
+  });
+
+  it('expands an item-granted PoE 2 Pain Attunement without changing PoE 1', () => {
+    const mods = parseModLine('Pain Attunement', 'Synthetic', { game: 'poe2' });
+    expect(mods).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'CritDamageBonusLowLifeMore', value: 30 }),
+      expect.objectContaining({ name: 'CritDamageBonusFullLifeMore', value: -30 }),
+    ]));
+    expect(parseModLine('Pain Attunement', 'Synthetic', { game: 'poe1' })).toEqual([
+      expect.objectContaining({ name: 'PainAttunement', type: 'FLAG', value: true }),
+    ]);
+  });
+
+  it('applies Herald of Thunder alternate quality once, including global quality bonuses', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Gem Quality grants Socketed Skills an additional effect', 'Synthetic', { game: 'poe2' }));
+    db.addMods(parseModLine('+4% to Quality of all Skills', 'Synthetic'));
+    const group = { id: 'buff', label: 'Buff', enabled: true,
+      gems: [gem('poe2_herald_of_thunder', { quality: 20 })] };
+    evaluatePoe2AlternateQualityBuffs([group, { ...group, id: 'duplicate' }], 1, db, new ModDB(),
+      (id) => getGemById('poe2', id));
+    expect(db.sum('INC', 'LightningDamage')).toBe(24);
+    const normal = new ModDB();
+    evaluatePoe2AlternateQualityBuffs([group], 1, normal, new ModDB(), (id) => getGemById('poe2', id));
+    expect(normal.sum('INC', 'LightningDamage')).toBe(0);
+  });
+
+  it('activates configured Flame Wall projectile damage and respects a disabled group', () => {
+    const build = buildFor('poe2_spark');
+    build.skills.push({ id: 'wall', label: 'Wall', enabled: true, gems: [gem('poe2_flamewall')] });
+    const without = calculateBuild(build).offence.damageByType.Fire.average;
+    build.config.rawInputs = { flameWallAddedDamage: true };
+    expect(calculateBuild(build).offence.damageByType.Fire.average).toBeGreaterThan(without);
+    build.skills[1]!.enabled = false;
+    expect(calculateBuild(build).offence.damageByType.Fire.average).toBe(without);
+  });
+
+  it('keeps Hand of Chayula mark effect off the buff left after consuming Freezing Mark', () => {
+    const build = buildFor('test_p90_chaos');
+    build.skills.push({ id: 'mark', label: 'Mark', enabled: true, gems: [gem('poe2_freezingmark')] });
+    const before = calculateBuild(build).offence;
+    build.skills[1]!.gems.unshift(gem('poe2_handofchayula'));
+    expect(calculateBuild(build).offence.totalDps).toBe(before.totalDps);
+  });
+
+  it('uses Spell Totem alternate quality per summoned totem while preserving its cast-speed penalty', () => {
+    const build = buildFor('poe2_arc');
+    build.skills[0]!.gems.unshift(gem('poe2_metaspelltotem', { quality: 20 }));
+    const normal = calculateBuild(build).offence;
+    build.config.customMods = 'Gem Quality grants Socketed Skills an additional effect';
+    build.config.rawInputs = { totemsSummoned: 1 };
+    const one = calculateBuild(build).offence;
+    build.config.rawInputs.totemsSummoned = 2;
+    const two = calculateBuild(build).offence;
+    expect(one.speed).toBeGreaterThan(normal.speed);
+    expect(two.speed).toBeGreaterThan(one.speed);
+  });
+
+  it('adds Archmage alternate quality to its per-mana lightning gain', () => {
+    const build = buildFor('poe2_spark');
+    build.skills.push({ id: 'archmage', label: 'Archmage', enabled: true,
+      gems: [gem('poe2_archmage', { quality: 20 })] });
+    const before = calculateBuild(build).offence.averageHit;
+    build.config.customMods = 'Gem Quality grants Socketed Skills an additional effect';
+    expect(calculateBuild(build).offence.averageHit).toBeGreaterThan(before);
+  });
+
+  it('applies Arc alternate quality damage for remaining chains', () => {
+    const build = buildFor('poe2_arc');
+    build.skills[0]!.gems[0]!.quality = 20;
+    const normal = calculateBuild(build).offence.averageHit;
+    build.config.customMods = 'Gem Quality grants Socketed Skills an additional effect';
+    expect(calculateBuild(build).offence.averageHit).toBeGreaterThan(normal);
+  });
+
+  it('defaults real totems to recently summoned while respecting an explicit false input', () => {
+    const build = buildFor('poe2_arc');
+    build.skills[0]!.gems.unshift(gem('poe2_metaspelltotem'));
+    build.config.customMods = '20% increased Cast Speed if you have Summoned a Totem Recently';
+    const defaultSpeed = calculateBuild(build).offence.speed;
+    build.config.rawInputs = { conditionSummonedTotemRecently: false };
+    expect(calculateBuild(build).offence.speed).toBeLessThan(defaultSpeed);
+    build.config.rawInputs.conditionSummonedTotemRecently = true;
+    expect(calculateBuild(build).offence.speed).toBe(defaultSpeed);
+  });
+
   it('hydrates imported weapons when base data arrives after XML decoding', () => {
     const parsed = parseItemText('Rarity: RARE\nSynthetic Bow\nSynthetic Lazy Bow\nImplicits: 0\n100% increased Physical Damage', 'lazy-bow', 'poe2')!;
     expect(parsed.weaponStats).toBeUndefined();

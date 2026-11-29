@@ -2788,6 +2788,7 @@ export function evaluateAurasAndWatchersEye(
     isMark: boolean;
     effQuality: number;
     groupCurseEffectInc: number;
+    groupMarkEffectInc: number;
     groupCurseEffectMoreMult: number;
     groupHasBonechill: boolean;
     groupBonechillColdTakenInc: number;
@@ -2859,6 +2860,7 @@ export function evaluateAurasAndWatchersEye(
   let poe2IceBiteOnMain = false;
   let poe2IceBiteBest: { def: GemDefinition; effLevel: number; tier: number } | null = null;
   const poe2PersistentSupFamilyBest = new Map<string, { def: GemDefinition; effLevel: number; tier: number }>();
+  const poe2OnHitSupportBuffs = new Map<string, { mod: CompiledGemMod; source: string }>();
   const resolvePoe2PersistentSupFamily = (
     supNameL: string,
   ): { family: string; tier: number } | null => {
@@ -3103,10 +3105,15 @@ export function evaluateAurasAndWatchersEye(
           const globalSupCmods = resolveAuraLevelCompiledMods(supDef, effSupLevel);
           if (globalSupCmods && globalSupCmods.length > 0) {
             const pMods = globalSupCmods.filter((m) => m.target === 'player');
-            if (pMods.length > 0) {
-              injectCompiledGemMods(playerDb, enemyDb, minionDb, pMods, `Support Buff: ${supDef.name.en}`, {
-                game: 'poe2',
-              });
+            for (const mod of pMods) {
+              // Multiple skills can grant the same named buff; only its
+              // strongest value applies to the player (CalcPerform buffList).
+              const family = supNameL;
+              const key = JSON.stringify([family, mod.name, mod.type, mod.flags, mod.keywordFlags, mod.tags]);
+              const previous = poe2OnHitSupportBuffs.get(key);
+              if (!previous || Number(mod.value) > Number(previous.mod.value)) {
+                poe2OnHitSupportBuffs.set(key, { mod, source: `Support Buff: ${supDef.name.en}` });
+              }
             }
           }
         } else if (supNameL === 'ice bite' || supNameL === 'ice bite i' || supNameL === 'ice bite ii') {
@@ -3267,6 +3274,17 @@ export function evaluateAurasAndWatchersEye(
     }
 
     // Evaluate active auras / buffs / curses in this skill group
+    const chayulaInstance = build.game === 'poe2' ? group.gems.find((gem) =>
+      gem.enabled && lookupGem('poe2', gem.gemId)?.id === 'poe2_handofchayula') : undefined;
+    const chayulaDefinition = chayulaInstance && lookupGem('poe2', chayulaInstance.gemId);
+    let chayulaMarkEffect = 0;
+    if (chayulaInstance && chayulaDefinition) {
+      const bonus = resolveGemBonuses(chayulaDefinition, playerDb, groupSocketedRules);
+      const level = Math.max(1, Math.min(40, chayulaInstance.level + bonus.levelBonus + groupEmpowerBonus));
+      const quality = Math.max(0, chayulaInstance.quality + bonus.qualityBonus + groupEnhanceQualityBonus);
+      // SupportHandOfChayulaPlayer: 20..39% MarkEffect, plus 0.5% per quality.
+      chayulaMarkEffect = 20 + Math.floor((level - 1) / 2) + Math.trunc(quality * 0.5);
+    }
     const groupHasBlasphemy = group.gems.some((gm) => {
       if (!gm.enabled) return false;
       const gd = lookupGem(build.game, gm.gemId);
@@ -3390,6 +3408,10 @@ export function evaluateAurasAndWatchersEye(
             playerDb.getEvalContext().conditions.FlameWallAddedDamage ||
               build.config.rawInputs?.flameWallAddedDamage,
           );
+        if (isFlameWallBuff) {
+          playerDb.setCondition('FlameWallAddedDamage', true);
+          playerDb.setCondition('FlameWallInfused', Boolean(build.config.rawInputs?.flameWallInfused));
+        }
         const isArcaneCloakBuff =
           build.game === 'poe1' &&
           lowerGemName === 'arcane cloak' &&
@@ -3575,6 +3597,7 @@ export function evaluateAurasAndWatchersEye(
           isApproachingFlamesBuff,
           isEnemyOnlyAura,
           groupCurseEffectInc,
+          groupMarkEffectInc: isMark ? chayulaMarkEffect : 0,
           groupCurseEffectMoreMult,
           groupHasBonechill,
           groupBonechillColdTakenInc,
@@ -3715,6 +3738,9 @@ export function evaluateAurasAndWatchersEye(
   // Inject deduplicated PoE 2 Ice Bite & persistent support buffs (one highest-tier entry per family;
   // skip Ice Bite when already socketed on the main active skill group so engine.ts never double-counts it).
   if (build.game === 'poe2') {
+    for (const { mod, source } of poe2OnHitSupportBuffs.values()) {
+      injectCompiledGemMods(playerDb, enemyDb, minionDb, [mod], source, { game: 'poe2' });
+    }
     if (poe2IceBiteBest && !poe2IceBiteOnMain) {
       const globalSupCmods = resolveAuraLevelCompiledMods(poe2IceBiteBest.def, poe2IceBiteBest.effLevel);
       if (globalSupCmods && globalSupCmods.length > 0) {
@@ -4047,6 +4073,16 @@ export function evaluateAurasAndWatchersEye(
     // is omitted from compact `poe2-gems.json`.
     if (build.game === 'poe2' && isCurseOrMark && !isMark && effQuality > 0 && qualCurseEffInc === 0) {
       qualCurseEffInc += Math.trunc(effQuality * 0.5 + 1e-9);
+    }
+    if (build.game === 'poe2' && def.id === 'poe2_archmage' && playerDb.flag('GemlingQuality')) {
+      // ArchmagePlayer.altQualityStats: truncate the quality stat before its
+      // per-100-Mana scaling, just like CalcTools.buildSkillInstanceStats.
+      const tags = def.compiledMods?.find((mod) => mod.name === 'DamageGainAsLightning')?.tags;
+      const extraGain = Math.trunc(effQuality * 0.05 + 1e-9);
+      if (extraGain > 0) scaledQualityMods.push({ name: 'DamageGainAsLightning', type: 'BASE',
+        value: extraGain, target: 'player', flags: 0, keywordFlags: 0, tags });
+      if (effQuality > 0) scaledQualityMods.push({ name: 'ManaCostNoMult', type: 'BASE',
+        value: effQuality * 0.1, target: 'player', flags: 0, keywordFlags: 0, tags });
     }
     const rawCombinedMods =
       baseCompiledMods && baseCompiledMods.length > 0
@@ -4430,6 +4466,7 @@ export function evaluateAurasAndWatchersEye(
         const totalCurseInc =
           (isMark ? baseMarkEffectPct : baseCurseEffectPct) +
           cand.groupCurseEffectInc +
+          cand.groupMarkEffectInc +
           qualCurseEffInc +
           skillSpecificCurseEffectPct;
         const spiderWebStacks =

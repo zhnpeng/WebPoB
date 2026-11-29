@@ -1879,6 +1879,8 @@ export function evaluateRadiusAndDistanceJewels(
     }
   }
 
+  // PoB 2 ModParser jewel functions recognize "increased Effect of ...",
+  // but not the historical "... have increased Effect" wording.
   // Pre-pass (PoB 2 CalcSetup.lua:397-407): collect per-node Notable/Small passive effect bonuses
   // across all radius jewels so `Notable/Small Passive Skills in Radius also grant ...` lines
   // (including from the same or overlapping Time-Lost / Against the Darkness jewels) receive the
@@ -1892,14 +1894,14 @@ export function evaluateRadiusAndDistanceJewels(
     for (const line of allLines) {
       let m =
         line.match(/^(\d+)% increased Effect of Notable Passive Skills in Radius$/i) ??
-        line.match(/^Notable Passive Skills in Radius have (\d+)% increased Effect$/i);
+        (tree.game !== 'poe2' ? line.match(/^Notable Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
       if (m) {
         preNotEff += Number(m[1]);
         continue;
       }
       m =
         line.match(/^(\d+)% increased Effect of Small Passive Skills in Radius$/i) ??
-        line.match(/^Small Passive Skills in Radius have (\d+)% increased Effect$/i);
+        (tree.game !== 'poe2' ? line.match(/^Small Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
       if (m) {
         preSmEff += Number(m[1]);
       }
@@ -2089,14 +2091,14 @@ export function evaluateRadiusAndDistanceJewels(
       }
       m =
         line.match(/^(\d+)% increased Effect of Notable Passive Skills in Radius$/i) ??
-        line.match(/^Notable Passive Skills in Radius have (\d+)% increased Effect$/i);
+        (tree.game !== 'poe2' ? line.match(/^Notable Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
       if (m) {
         notableEffectPct += Number(m[1]);
         continue;
       }
       m =
         line.match(/^(\d+)% increased Effect of Small Passive Skills in Radius$/i) ??
-        line.match(/^Small Passive Skills in Radius have (\d+)% increased Effect$/i);
+        (tree.game !== 'poe2' ? line.match(/^Small Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
       if (m) {
         smallEffectPct += Number(m[1]);
         continue;
