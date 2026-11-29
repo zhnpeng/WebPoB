@@ -1,11 +1,110 @@
 import { describe, expect, it } from 'vitest';
-import type { GemDefinition, GemInstance } from '@webpob/core';
-import { createSamplePoe2Build } from '@webpob/data';
-import { applyFallingThunderChargedToggle, applyGemSkillPart, applyRawConfigInput, applySpiritBuffToggle, localizeSkillPartLabel, martialArtistControls, resolveEffectiveSkillPart, showGemSkillPart, showGemStageCount, spiritAndChargeControls } from './combatControls';
+import type { CalcOutput, GemDefinition, GemInstance } from '@webpob/core';
+import { createSamplePoe2Build, getGemsForGame, setRegisteredGems } from '@webpob/data';
+import { applyFallingThunderChargedToggle, applyGenericSpiritSkillToggle, applyGemSkillPart, applyRawConfigInput, applySpiritBuffToggle, buildSpiritSkillRows, localizeSkillPartLabel, martialArtistControls, resolveEffectiveSkillPart, showGemSkillPart, showGemStageCount, spiritAndChargeControls, spiritSkillStatus, type SpiritReservationItem } from './combatControls';
 
 const gem: GemInstance = { instanceId: 'test', gemId: 'test', level: 20, quality: 0, enabled: true };
 const def: GemDefinition = { id: 'test', game: 'poe1', name: { en: 'Test', zh: '测试' },
   category: 'active', color: 'red', tags: [], modFlags: 0, keywordFlags: 0, stats: [] };
+
+describe('Spirit skill budget rows', () => {
+  function fixture(run: (build: ReturnType<typeof createSamplePoe2Build>) => void) {
+    const original = getGemsForGame('poe2');
+    const definitions: GemDefinition[] = [
+      { ...def, id: 'poe2_ghostdance', altIds: ['GhostDancePlayer'], game: 'poe2', tags: ['Persistent'], spiritReservation: 30 },
+      { ...def, id: 'poe2_castoncritical', game: 'poe2', tags: ['Meta'], spiritReservation: 100 },
+      { ...def, id: 'poe2_heraldofice', game: 'poe2', tags: ['Herald'], spiritReservation: 30 },
+      { ...def, id: 'free_aura', game: 'poe2', tags: ['Aura'], spiritReservation: 50 },
+      { ...def, id: 'minion', game: 'poe2', tags: ['Persistent', 'Minion'], spiritReservation: 20,
+        minionBase: { physicalMin: 1, physicalMax: 2, attacksPerSecond: 1, critChance: 5, critMultiplier: 150 } },
+      { ...def, id: 'spirit_support', category: 'support', spiritReservation: 10, requireSkillTypes: ['Minion'] },
+      { ...def, id: 'wrong_support', category: 'support', spiritReservation: 99, requireSkillTypes: ['Channel'] },
+      { ...def, id: 'disabled_support', category: 'support', spiritReservation: 99, requireSkillTypes: ['Minion'] },
+      { ...def, id: 'zero_persistent', tags: ['Persistent', 'Minion'] },
+      { ...def, id: 'ordinary_attack', tags: ['Attack'] },
+    ];
+    setRegisteredGems('poe2', definitions);
+    const build = createSamplePoe2Build();
+    build.skills = [{ id: 'group', enabled: true, label: '', gems: [
+      { ...gem, gemId: 'minion', count: 3.8 },
+      ...['spirit_support', 'wrong_support', 'disabled_support'].map(id => ({ ...gem, instanceId: id, gemId: id, enabled: id !== 'disabled_support' })),
+    ] }];
+    try { run(build); } finally { setRegisteredGems('poe2', original); }
+  }
+
+  it('estimates compatible linked support costs and floors minion counts without counting supports as rows', () => fixture(build => {
+    expect(buildSpiritSkillRows(build)).toMatchObject([{ reserved: 90, estimatedSpirit: 90, count: 3, supportSpirit: 10 }]);
+    build.skills[0]!.enabled = false;
+    expect(buildSpiritSkillRows(build)).toMatchObject([{ reserved: 0, estimatedSpirit: 90, active: false }]);
+    expect(spiritSkillStatus(buildSpiritSkillRows(build)[0]!, 'en')).toBe('Off (90 Spirit)');
+  }));
+
+  it.each(['Weapon 1 Swap', 'Weapon 2 Swap', 'weaponSets'] as const)('detects inactive %s and the opposite main slots', slot => fixture(build => {
+    build.activeWeaponSet = 1;
+    if (slot === 'weaponSets') build.skills[0]!.weaponSets = [2]; else build.skills[0]!.slot = slot;
+    const row = buildSpiritSkillRows(build)[0]!;
+    expect(row).toMatchObject({ reserved: 0, activeInWeaponSet: false, inactiveReason: 'inactive_weapon_set' });
+    expect(spiritSkillStatus(row, 'en')).toBe('0 Spirit · Set II');
+    build.activeWeaponSet = 2;
+    expect(buildSpiritSkillRows(build)[0]!.reserved).toBe(90);
+    build.skills[0]!.weaponSets = undefined;
+    build.skills[0]!.slot = 'Weapon 1';
+    expect(buildSpiritSkillRows(build)[0]!.reserved).toBe(0);
+    build.skills[0]!.slot = 'Weapon 2';
+    expect(buildSpiritSkillRows(build)[0]!.reserved).toBe(0);
+  }));
+
+  it('uses engine reservation, count, free-count and inactive reasons before local estimates', () => fixture(build => {
+    const entry: SpiritReservationItem = { groupId: 'group', instanceId: 'test', gemId: 'minion', skillName: def.name,
+      enabled: true, activeInWeaponSet: true, baseFlat: 19, count: 11, freeCount: 2, reserved: 93 };
+    const calc = { defence: { spiritReservations: [entry] } } as unknown as CalcOutput;
+    expect(buildSpiritSkillRows(build, calc)[0]).toMatchObject({ reserved: 93, count: 11, freeCount: 2 });
+    for (const inactiveReason of ['inactive_weapon_set', 'weapon_requirement'] as const) {
+      Object.assign(entry, { reserved: 0, activeInWeaponSet: false, inactiveReason });
+      const row = buildSpiritSkillRows(build, calc)[0]!;
+      expect(row).toMatchObject({ reserved: 0, inactiveReason, activeInWeaponSet: false });
+      expect(spiritSkillStatus(row, 'en')).toContain(inactiveReason === 'weapon_requirement' ? 'Weapon Req' : 'Set');
+    }
+    // Engine may account for a skill whose source group looks swapped locally.
+    build.skills[0]!.slot = 'Weapon 1 Swap';
+    Object.assign(entry, { reserved: 93, activeInWeaponSet: true, inactiveReason: undefined });
+    expect(buildSpiritSkillRows(build, calc)[0]!.inactiveReason).toBeUndefined();
+  }));
+
+  it('discovers zero-cost item auras, supported persistent skills, meta and herald skills, but excludes ordinary attacks', () => fixture(build => {
+    build.skills[0]!.gems = ['free_aura', 'zero_persistent', 'poe2_castoncritical', 'poe2_heraldofice', 'ordinary_attack']
+      .map(id => ({ ...gem, instanceId: id, gemId: id, ...(id === 'free_aura' ? { spiritReservationOverride: 0, fromItem: true } : {}) }));
+    const rows = buildSpiritSkillRows(build);
+    expect(rows.map(row => row.gemId)).toEqual(['free_aura', 'zero_persistent', 'poe2_castoncritical', 'poe2_heraldofice']);
+    expect(spiritSkillStatus(rows[0]!, 'zh-CN')).toBe('0 精魂');
+    build.game = 'poe1';
+    expect(buildSpiritSkillRows(build)).toEqual([]);
+  }));
+
+  it('discovers official gem aliases retained under legacy catalog ids', () => fixture(build => {
+    build.skills[0]!.gems = [{ ...gem, gemId: 'GhostDancePlayer' }];
+    expect(buildSpiritSkillRows(build)).toMatchObject([{ gemId: 'GhostDancePlayer', reserved: 30 }]);
+  }));
+
+  it.each(['poe2_castoncritical', 'poe2_ghostdance', 'poe2_heraldofice'])('toggles %s independently and re-enables its group', gemId => fixture(build => {
+    build.skills[0]!.gems.unshift({ ...gem, instanceId: 'generic', gemId, enabled: false });
+    build.skills[0]!.enabled = false;
+    const on = applyGenericSpiritSkillToggle(build, 'group', 'generic', true);
+    expect(on.skills[0]!.enabled).toBe(true);
+    expect(on.skills[0]!.gems[0]!.enabled).toBe(true);
+    const off = applyGenericSpiritSkillToggle(on, 'group', 'generic', false);
+    expect(off.skills[0]!.gems[0]!.enabled).toBe(false);
+    expect(off.skills[0]!.gems[1]).toBe(build.skills[0]!.gems[1]);
+    expect(build.skills[0]!.gems[0]!.enabled).toBe(false);
+  }));
+
+  it.each(['trinity', 'fallingthunder', 'chargedstaff'] as const)('preserves %s defaults and charge behavior', key => fixture(build => {
+    build.skills[0]!.gems = [{ ...gem, gemId: `poe2_${key}`, enabled: false }];
+    for (const enabled of [true, false]) expect(applyGenericSpiritSkillToggle(build, 'group', 'test', enabled))
+      .toEqual(applySpiritBuffToggle(build, key, enabled));
+    expect(applyGenericSpiritSkillToggle(build, 'group', 'missing', true)).toBe(build);
+  }));
+});
 
 describe('spirit, charges and skill parts', () => {
   function source(key: string, nameSpec?: string) {

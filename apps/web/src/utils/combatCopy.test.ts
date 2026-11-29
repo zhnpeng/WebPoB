@@ -1,23 +1,62 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Build, Locale } from '@webpob/core';
+import type { Build, CalcOutput, Locale } from '@webpob/core';
 import { createSamplePoe2Build, getGemsForGame, setRegisteredGems } from '@webpob/data';
 import { ConfigTab } from '../components/ConfigTab';
 import { GitHubStarButton } from '../components/GitHubStarButton';
 import { SkillsTab } from '../components/SkillsTab';
+import { SidebarStats } from '../components/SidebarStats';
+import { calculateBuild } from '@webpob/calc';
 
 const state = vi.hoisted(() => ({
   locale: 'en' as Locale,
   build: undefined as unknown as Build,
-  calc: { offence: { fullDps: 0 } },
+  calc: { offence: { fullDps: 0 } } as unknown as CalcOutput,
   updateConfig: vi.fn(),
   transformBuild: vi.fn(),
   setBuildMeta: vi.fn(),
 }));
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => state }));
+vi.mock('@webpob/calc/diagnostics', () => ({ analyzeBuildDiagnostics: () => [] }));
 
 describe('combat and GitHub copy in all supported locales', () => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('shows the Spirit budget, overflow guidance and localized generic skill costs in %s', locale => {
+    const original = getGemsForGame('poe2');
+    const previousCalc = state.calc;
+    setRegisteredGems('poe2', [...original, { ...original[0]!, id: 'poe2_ghostdance', category: 'active',
+      name: { en: 'Ghost Dance', zh: '鬼魂之舞', zhTw: '鬼魂之舞' }, tags: ['Persistent'], spiritReservation: 30 }]);
+    try {
+      state.locale = locale;
+      state.build = createSamplePoe2Build();
+      state.build.ascendancyId = '';
+      state.build.skills = [{ id: 'spirit', label: '', enabled: true, gems: [
+        { instanceId: 'ghost', gemId: 'poe2_ghostdance', level: 20, quality: 0, enabled: true },
+      ] }];
+      state.calc = { offence: { fullDps: 0 }, defence: { spirit: 165, spiritReserved: 258, spiritUnreserved: -93,
+        spiritReservations: [{ groupId: 'spirit', instanceId: 'ghost', gemId: 'poe2_ghostdance', skillName: { en: 'Ghost Dance', zh: '鬼魂之舞' },
+          enabled: true, activeInWeaponSet: true, baseFlat: 30, count: 1, reserved: 93 }] } } as unknown as CalcOutput;
+      const config = renderToStaticMarkup(createElement(ConfigTab));
+      expect(config).toContain('258 / 165');
+      expect(config).toContain(locale === 'en' ? 'Free -93' : '可用 -93');
+      expect(config).toContain(locale === 'en' ? 'exceeds maximum Spirit' : locale === 'zh-CN' ? '超过上限' : '超過上限');
+      expect(config).toContain(locale === 'en' ? 'uncheck unused Spirit buffs below' : locale === 'zh-CN' ? '取消勾选实际未使用' : '取消勾選實際未使用');
+      expect(config).toContain('style="width:100%"');
+      expect(config).not.toContain('width:156');
+      expect(config).toContain(locale === 'en' ? 'Ghost Dance' : '鬼魂之舞');
+      if (locale !== 'en') expect(config).not.toContain('Ghost Dance');
+      expect(config).toContain(locale === 'en' ? '93 Spirit' : '93 精魂');
+      expect(renderToStaticMarkup(createElement(SkillsTab))).toContain(locale === 'en' ? '93 Spirit' : '93 精魂');
+      const sidebarCalc = calculateBuild(state.build);
+      state.calc = { ...sidebarCalc, defence: { ...sidebarCalc.defence, spirit: 165, spiritReserved: 258, spiritUnreserved: -93 } };
+      const sidebar = renderToStaticMarkup(createElement(SidebarStats));
+      expect(sidebar).toContain(locale === 'en' ? 'Reserved 258 (156%)' : '保留 258 (156%)');
+      expect(sidebar).not.toContain('width:156%');
+      expect(sidebar).toContain('width:100%');
+      state.build.skills[0]!.gems[0]!.enabled = false;
+      expect(renderToStaticMarkup(createElement(ConfigTab))).toContain(locale === 'en' ? 'Off (30 Spirit)' : locale === 'zh-CN' ? '未开启 (30 精魂)' : '未開啟 (30 精魂)');
+    } finally { setRegisteredGems('poe2', original); state.calc = previousCalc; }
+  });
   it.each([
     ['en', 'Spirit &amp; Charge Skill Mechanics', 'Trinity Active', 'Projectiles (Power Charges)', 'Skill Part'],
     ['zh-CN', '精魂与充能技能配置', '三位一体 / 三相生效', '闪电投射物 (吃暴击球)', '技能阶段'],

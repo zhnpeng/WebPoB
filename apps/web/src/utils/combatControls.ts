@@ -1,5 +1,101 @@
-import type { Build, GemDefinition, GemInstance, Locale, SkillGroup, SkillPartDefinition } from '@webpob/core';
+import type { Build, CalcOutput, GemDefinition, GemInstance, Locale, LocalizedText, SkillGroup, SkillPartDefinition } from '@webpob/core';
+import { getGemsForGame } from '@webpob/data';
+import { canSupportActiveSkill } from '@webpob/calc';
 import { uiText } from '@webpob/i18n';
+
+// Structural bridge until all calculation workers expose the per-skill contract.
+export interface SpiritReservationItem {
+  groupId: string;
+  instanceId?: string;
+  gemId: string;
+  skillName: LocalizedText;
+  enabled: boolean;
+  activeInWeaponSet: boolean;
+  baseFlat: number;
+  basePercent?: number;
+  count: number;
+  freeCount?: number;
+  reserved: number;
+  inactiveReason?: 'inactive_weapon_set' | 'weapon_requirement' | 'no_reservation' | 'converted_to_life';
+}
+
+export interface SpiritSkillRow extends SpiritReservationItem {
+  instanceId: string;
+  active: boolean;
+  estimatedSpirit: number;
+  supportSpirit: number;
+  weaponSet: 1 | 2;
+  specialKey?: SpiritBuffKey;
+  isSpiritSkill: boolean;
+}
+
+export function buildSpiritSkillRows(build: Build, calc?: CalcOutput | null): SpiritSkillRow[] {
+  if (build.game !== 'poe2') return [];
+  const definitions = getGemsForGame('poe2');
+  const byId = new Map(definitions.map(def => [def.id, def]));
+  const byAlias = new Map(definitions.flatMap(def => (def.altIds ?? []).map(id => [id.toLowerCase(), def] as const)));
+  const definition = (gem: GemInstance) => byId.get(gem.gemId) ?? byAlias.get(gem.gemId.toLowerCase()) ?? definitions.find(def => def.name.en === gem.nameSpec);
+  const entries = (calc?.defence as { spiritReservations?: readonly SpiritReservationItem[] } | undefined)?.spiritReservations;
+  return build.skills.flatMap(group => group.gems.flatMap(gem => {
+    const def = definition(gem);
+    if (def?.category === 'support') return [];
+    const specialKey = (Object.keys(spiritSkills) as SpiritBuffKey[]).find(key => matchesSpiritSkill(gem, key));
+    const exact = entries?.find(entry => entry.groupId === group.id && entry.gemId === gem.gemId && entry.instanceId === gem.instanceId)
+      ?? entries?.find(entry => entry.groupId === group.id && entry.gemId === gem.gemId && entry.instanceId === undefined && group.gems.filter(other => other.gemId === gem.gemId).length === 1);
+    const baseFlat = gem.spiritReservationOverride ?? def?.spiritReservation ?? 0;
+    const types = [...(def?.tags ?? []), ...(def?.skillTypes ?? [])].join(' ').toLowerCase();
+    const persistent = /persistent|herald|companion/.test(types);
+    const itemGranted = gem.fromItem || gem.spiritReservationOverride === 0 || /^Item:/i.test(group.source ?? '');
+    const supportSpirit = def ? group.gems.reduce((sum, support) => {
+      const supportDef = definition(support);
+      return support.enabled && supportDef?.category === 'support' && (supportDef.spiritReservation ?? 0) > 0 &&
+        canSupportActiveSkill(supportDef, def, { activeIsFromItem: Boolean(gem.fromItem) })
+        ? sum + supportDef.spiritReservation! : sum;
+    }, 0) : 0;
+    const spiritSkill = def?.category === 'active' && (baseFlat > 0 || persistent ||
+      ((/aura/.test(types) || def.isAuraOrBuff) && itemGranted) || (supportSpirit > 0 && (def.isAuraOrBuff || /meta|minion|spectre/.test(types))));
+    if (!specialKey && !spiritSkill && !exact) return [];
+    const count = def?.minionBase ? Math.max(1, Math.floor(gem.count ?? 1)) : 1;
+    const estimatedSpirit = Math.max(0, (baseFlat + supportSpirit) * count);
+    const swapSlot = group.slot === 'Weapon 1 Swap' || group.slot === 'Weapon 2 Swap';
+    const mainSlot = group.slot === 'Weapon 1' || group.slot === 'Weapon 2';
+    const activeInWeaponSet = !((swapSlot && build.activeWeaponSet === 1) || (mainSlot && build.activeWeaponSet === 2) ||
+      (group.weaponSets && !group.weaponSets.includes(build.activeWeaponSet)));
+    const enabled = group.enabled && gem.enabled;
+    const active = specialKey === 'fallingthunder' ? resolveEffectiveSkillPart(gem, group) === 2 : enabled &&
+      (specialKey !== 'chargedstaff' || (build.config.usePowerCharges && build.config.powerCharges > 0)) &&
+      (specialKey !== 'demonform' || build.config.rawInputs?.inDemonForm !== false);
+    return [{ groupId: group.id, instanceId: gem.instanceId, gemId: gem.gemId,
+      skillName: def?.name ?? exact?.skillName ?? { en: gem.nameSpec || gem.gemId, zh: gem.nameSpec || gem.gemId },
+      enabled, active, baseFlat, count, supportSpirit, estimatedSpirit, specialKey, isSpiritSkill: Boolean(spiritSkill || exact),
+      weaponSet: swapSlot ? 2 : mainSlot ? 1 : group.weaponSets?.[0] ?? build.activeWeaponSet,
+      activeInWeaponSet: exact?.activeInWeaponSet ?? activeInWeaponSet,
+      inactiveReason: exact ? exact.inactiveReason : activeInWeaponSet ? undefined : 'inactive_weapon_set',
+      reserved: enabled ? exact?.reserved ?? (activeInWeaponSet ? estimatedSpirit : 0) : 0,
+      ...(exact ? { baseFlat: exact.baseFlat, basePercent: exact.basePercent, count: exact.count, freeCount: exact.freeCount } : {}),
+    }];
+  }));
+}
+
+export function spiritSkillStatus(row: SpiritSkillRow, locale: Locale): string {
+  const spirit = uiText(locale, '精魂', 'Spirit', '精魂');
+  if (row.inactiveReason === 'inactive_weapon_set') return `0 ${spirit} · ${uiText(locale, '武器组', 'Set', '武器組')} ${row.weaponSet === 2 ? 'II' : 'I'}`;
+  if (row.inactiveReason === 'weapon_requirement') return `0 ${spirit} · ${uiText(locale, '武器不满足', 'Weapon Req', '武器不滿足')}`;
+  if (!row.active) return uiText(locale, `未开启 (${row.estimatedSpirit} ${spirit})`, `Off (${row.estimatedSpirit} ${spirit})`, `未開啟 (${row.estimatedSpirit} ${spirit})`);
+  return `${row.reserved} ${spirit}`;
+}
+
+export function applyGenericSpiritSkillToggle(build: Build, groupId: string, instanceId: string, enabled: boolean): Build {
+  if (build.game !== 'poe2') return build;
+  const gem = build.skills.find(group => group.id === groupId)?.gems.find(gem => gem.instanceId === instanceId);
+  if (!gem) return build;
+  const special = (Object.keys(spiritSkills) as SpiritBuffKey[]).find(key => matchesSpiritSkill(gem, key));
+  if (special) return applySpiritBuffToggle(build, special, enabled);
+  return { ...build, skills: build.skills.map(group => group.id !== groupId ? group : {
+    ...group, enabled: enabled ? true : group.enabled,
+    gems: group.gems.map(gem => gem.instanceId === instanceId ? { ...gem, enabled } : gem),
+  }) };
+}
 
 export function resolveEffectiveSkillPart(gem: GemInstance, group?: SkillGroup): number {
   return gem.skillPart ?? gem.statSetIndex ?? group?.skillPart ?? group?.statSetIndex ?? 1;

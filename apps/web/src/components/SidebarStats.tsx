@@ -46,9 +46,10 @@ export function SidebarStats() {
     defence.mana > 0 ? Math.min(100, Math.round((manaReserved / defence.mana) * 100)) : 0;
   const manaOverReserved =
     defence.manaUnreserved < 0 || (defence.manaUnreserved <= 0 && manaReserved > 0);
-  const spiritReserved = Math.max(0, defence.spirit - defence.spiritUnreserved);
+  const spiritReserved = defence.spiritReserved ?? Math.max(0, defence.spirit - defence.spiritUnreserved);
+  const actualSpiritReservedPct = defence.spirit > 0 ? Math.round((spiritReserved / defence.spirit) * 100) : 0;
   const spiritReservedPct =
-    defence.spirit > 0 ? Math.min(100, Math.round((spiritReserved / defence.spirit) * 100)) : 0;
+    Math.min(100, Math.max(0, defence.spirit > 0 ? actualSpiritReservedPct : spiritReserved > 0 ? 100 : 0));
 
   const copyStatsSummary = async () => {
     const classes = getClassesForGame(build.game);
@@ -277,7 +278,7 @@ export function SidebarStats() {
                   {uiText(locale, '可用', 'Free')} {defence.spiritUnreserved}
                 </span>
                 <span className={defence.spiritUnreserved < 0 ? 'text-rose-400 font-semibold' : 'text-amber-300'}>
-                  {uiText(locale, '保留', 'Reserved')} {spiritReservedPct}%
+                  {uiText(locale, '保留', 'Reserved', '保留')} {spiritReserved} ({actualSpiritReservedPct}%)
                 </span>
               </div>
             </div>

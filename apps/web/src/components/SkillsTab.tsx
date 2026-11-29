@@ -6,7 +6,7 @@ import type { RankedSupportRecommendation } from '@webpob/calc';
 import { getSlotLabel, isChineseLocale, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { searchGemsCatalog, type GemCategoryFilter } from '../utils/gemSearch';
-import { applyGemSkillPart, localizeSkillPartLabel, resolveEffectiveSkillPart, showGemSkillPart, showGemStageCount } from '../utils/combatControls';
+import { applyGemSkillPart, buildSpiritSkillRows, localizeSkillPartLabel, resolveEffectiveSkillPart, showGemSkillPart, showGemStageCount, spiritSkillStatus } from '../utils/combatControls';
 import { calculateBatchInWorker, rankSupportGemsInWorker } from '../workers/calcWorkerClient';
 
 const GEM_COLOR_BADGE: Record<string, string> = {
@@ -316,6 +316,8 @@ export function SkillsTab() {
     deleteSkillSet,
   } = useWebPobStore();
 
+  const spiritRows = useMemo(() => buildSpiritSkillRows(build, calc), [build, calc, treeRevision]);
+
   const skillSets =
     build.skillSets && build.skillSets.length > 0
       ? build.skillSets
@@ -564,16 +566,17 @@ export function SkillsTab() {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         {build.skills.map((group) => {
           const isMain = group.id === build.mainSkillGroupId;
+          const groupSpirit = spiritRows.filter(row => row.groupId === group.id && row.isSpiritSkill);
           return (
             <div
               key={group.id}
-              className={`pob-panel rounded-lg p-4 space-y-3 ${
+              className={`pob-panel min-w-0 rounded-lg p-4 space-y-3 ${
                 isMain ? 'ring-1 ring-amber-500/60' : ''
               }`}
             >
               {/* Group Header */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2.5">
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                   <input
                     type="checkbox"
                     checked={group.enabled}
@@ -584,8 +587,17 @@ export function SkillsTab() {
                     type="text"
                     value={group.label}
                     onChange={(e) => updateSkillGroup(group.id, { label: e.target.value })}
-                    className="pob-input rounded px-2 py-1 text-xs font-semibold w-44"
+                    className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs font-semibold w-44"
                   />
+                  {groupSpirit[0] && <span data-spirit-group={group.id} className="max-w-full break-words rounded-full border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-200">
+                    {spiritSkillStatus({ ...groupSpirit[0],
+                      reserved: groupSpirit.reduce((sum, row) => sum + row.reserved, 0),
+                      estimatedSpirit: groupSpirit.reduce((sum, row) => sum + row.estimatedSpirit, 0),
+                      active: groupSpirit.some(row => row.active),
+                      inactiveReason: groupSpirit.every(row => row.inactiveReason === 'inactive_weapon_set') ? 'inactive_weapon_set'
+                        : groupSpirit.every(row => row.inactiveReason === 'weapon_requirement') ? 'weapon_requirement' : undefined,
+                    }, locale)}
+                  </span>}
                   {(() => {
                     const dps = groupDps.get(group.id);
                     if (dps === undefined) return null;
@@ -792,10 +804,12 @@ export function SkillsTab() {
                           <div className="font-semibold text-zinc-100 truncate">
                             {localizeText(def.name, locale)}
                             {(() => {
+                              const spiritRow = spiritRows.find(row => row.groupId === group.id && row.instanceId === gemInst.instanceId && row.isSpiritSkill);
+                              if (spiritRow) return <span className="ml-2 text-[10px] text-amber-300 font-mono" title={spiritSkillStatus(spiritRow, locale)}>{spiritSkillStatus(spiritRow, locale)}</span>;
                               const shownSpirit = gemInst.spiritReservationOverride ?? def.spiritReservation;
                               return shownSpirit && shownSpirit > 0 ? (
                                 <span className="ml-2 text-[10px] text-amber-300 font-mono">
-                                  {def.category === 'support' ? `+${shownSpirit}` : shownSpirit} Spirit
+                                  {def.category === 'support' ? `+${shownSpirit}` : shownSpirit} {uiText(locale, '精魂', 'Spirit', '精魂')}
                                 </span>
                               ) : null;
                             })()}
