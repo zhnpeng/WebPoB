@@ -3357,6 +3357,8 @@ export interface TriggeredSkillRateInput {
   linkedTriggeredSkills?: number;
   /** Official PoB server tick duration in seconds (default `0.033`). */
   serverTickSec?: number;
+  /** Simulate attack/tick alignment using PoB 1's 1000-attack rotation model. */
+  simulateServerTicks?: boolean;
 }
 
 export interface TriggeredSkillRateResult {
@@ -3434,6 +3436,26 @@ export function computeTriggeredSkillRate(input: TriggeredSkillRateInput): Trigg
     const minAttacksPerTrigger = Math.max(1, Math.ceil((effectiveCooldown - 1e-9) / atkTime));
     const syncAps = input.attackAps / minAttacksPerTrigger;
     syncedTriggerRate = Math.min(triggerCap, syncAps * hitFrac * critFrac) / linked;
+    if (input.simulateServerTicks) {
+      const simulationTime = atkTime * 1000;
+      let nextAttack = 0;
+      let nextAvailable = 0;
+      let triggers = 0;
+      while (nextAttack < simulationTime) {
+        if (nextAvailable <= nextAttack) {
+          triggers++;
+          const tickStart = Math.floor(nextAttack / serverTickSec) * serverTickSec;
+          nextAvailable = Math.ceil((tickStart + rawCooldown) / serverTickSec) * serverTickSec;
+        }
+        nextAttack += atkTime;
+      }
+      // CalcTriggers applies failed trigger attempts as a geometric wait,
+      // after simulating cooldown alignment for successful attempts.
+      const chance = hitFrac * critFrac;
+      syncedTriggerRate = triggers > 0 && chance > 0
+        ? 1 / (simulationTime / triggers + atkTime / chance - atkTime) / linked
+        : 0;
+    }
   }
 
   let nextIcdrBreakpointPct: number | null = null;

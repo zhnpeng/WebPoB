@@ -800,6 +800,15 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
     build.game === 'poe1'
       ? evaluateAllocatedClusterJewels(activeSocketedJewels, activeTreeNodes, createTreeClusterNotableLookup(tree.nodes, getClusterNotable, build.tree.treeVersion))
       : null;
+  if (clusterEval) {
+    const clusterNotables = new Set(clusterEval.entries.flatMap(entry => entry.grantedNotableNames)
+      .map(name => name.trim().toLowerCase()));
+    for (let index = anointNodes.length - 1; index >= 0; index--) {
+      // A unique cluster's "Adds <Notable>" fallback and its allocated
+      // expansion node describe one passive, so grant its stats once.
+      if (clusterNotables.has(anointNodes[index]!.name.en.trim().toLowerCase())) anointNodes.splice(index, 1);
+    }
+  }
 
   // Build synthetic Cluster Jewel subgraph adjacency so Split Personality inside expansion sockets computes exact BFS distance
   const clusterAdjacency =
@@ -1139,7 +1148,14 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
     const node = tree.nodes[Number(nodeIdStr)];
     const label = node ? node.name.en : `Mastery ${nodeIdStr}`;
     const masterySrc = `Mastery: ${label}`;
-    const masteryLines = statText.replace(/,\s*\r?\n\s*/g, ', ').split('\n');
+    // Historical imports can resolve mastery ids through the latest data when
+    // their exact tree is unavailable. This mastery was nerfed in PoE 1 3.26.
+    const importedTreeVersion = build.tree.treeVersion?.match(/^3[_.](\d+)/);
+    const effectiveMasteryText = build.game === 'poe1' && importedTreeVersion && Number(importedTreeVersion[1]) <= 25
+      ? statText.replace(/^Hits have 15% chance to treat Enemy Monster Elemental Resistance values as inverted$/m,
+          'Hits have 25% chance to treat Enemy Monster Elemental Resistance values as inverted')
+      : statText;
+    const masteryLines = effectiveMasteryText.replace(/,\s*\r?\n\s*/g, ', ').split('\n');
     const passthroughMasteryLines: string[] = [];
     for (const ml of masteryLines) {
       const cleanMl = ml.trim();
@@ -2424,6 +2440,12 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     }
   }
 
+  if (build.game === 'poe1') {
+    // Attribute conversion must observe mastery-scaled attributes before Omniscience resolves.
+    db.setMultiplier('AllocatedMastery', Object.keys(build.tree.masteryEffects ?? {}).filter(
+      id => !build.tree.nodeOverrides?.[Number(id)]).length);
+  }
+
   // Pre-stat Build-Enabling Uniques BEFORE Auras so Ashes of the Stars (+GemLevel/+GemQuality) scales Aura Gems too!
   const preUniqueRes: PreStatUniqueResult = evaluatePreStatBuildEnablingUniques({
     db,
@@ -2438,7 +2460,8 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   });
 
   // Evaluate Active Flasks & Tinctures (PoE 1 Mageblood auto-activation, magic utility flask base buffs, Enkindling/Alchemist + global FlaskEffect scaling)
-  const flaskEval = evaluateActiveFlasks(build, db.sum('INC', 'FlaskEffect'), {
+  const alchemistsGeniusEffect = build.game === 'poe1' && cfg.rawInputs?.buffAlchemistsGenius === true ? 10 : 0;
+  const flaskEval = evaluateActiveFlasks(build, db.sum('INC', 'FlaskEffect') + alchemistsGeniusEffect, {
     magicUtilityFlaskEffectPct: db.sum('INC', 'MagicUtilityFlaskEffect'),
     ironFlaskEffectPct: db.sum('INC', 'IronFlaskEffect'),
     tinctureEffectPct: db.sum('INC', 'TinctureEffect'),
@@ -2887,12 +2910,17 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         } else if (rawKey === 'conditionOldSpear' && rawVal) {
           db.setCondition('SpearOlderThanHalfSecond', true);
         } else if (rawKey.startsWith('condition') && rawKey.length > 'condition'.length) {
-          // Master Distiller's old configuration inputs are no longer consumed by
-          // upstream PoB 1; flask-charge conditions must come from an active mechanic.
+          // Charge-consumption bonuses require the matching enabled flask;
+          // obsolete presence checkboxes alone must not grant those bonuses.
           if (!(build.game === 'poe1' && initialMainGroup?.gems.some((gem) =>
             gem.enabled && ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)) &&
             /^conditionHave(?:Diamond|Bismuth|Amethyst)Flask$/.test(rawKey))) {
             db.setCondition(rawKey.slice('condition'.length), rawVal);
+          } else {
+            const flaskType = rawKey.slice('conditionHave'.length).replace(/Flask$/, ' Flask');
+            db.setCondition(rawKey.slice('condition'.length), Object.entries(build.equipped).some(([slot, id]) =>
+              /^Flask \d$/.test(slot) && build.activeFlaskSlots?.[slot as EquipmentSlotId] === true &&
+              build.items[id!]?.baseName === flaskType));
           }
           if (rawKey === 'conditionHitMeleeRecently') {
             db.setCondition('HitWithMeleeAttackRecently', rawVal);
@@ -5887,6 +5915,14 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   }
 
   // Pool-Conversion Keystones & Faithguard (CI, Faithguard ES->Ward INC redirection, Iron Reflexes hybrid-safe conversion)
+  if (build.game === 'poe1' && db.flag('EsIncreasedByChaosRes')) {
+    const override = db.override('ChaosResist');
+    const maximum = db.override('MaxResist');
+    const cap = Math.min(90, maximum ?? db.sum('BASE', 'ChaosResistMax'));
+    const resistance = db.flag('ChaosInoculation') ? 100 : Math.min(cap, override ?? db.calcStat('ChaosResist').total);
+    db.addMod({ name: 'EnergyShield', type: 'INC', value: resistance,
+      flags: 0, keywordFlags: 0, source: 'Chaos Resistance as Energy Shield' });
+  }
   const poolConvRes = applyPoolConversionsAndKeystones({
     game: build.game,
     db,
@@ -7299,12 +7335,20 @@ function computeOffence(
       const def = gem.enabled ? getGemById(build.game, gem.gemId) : undefined;
       return def?.tags.includes('totem') || def?.skillTypes?.some(type => /^(?:totem|summonsattacktotem)$/i.test(type));
     });
+    const usesMinion = build.game === 'poe1' && mainGroupForShock?.gems.some(gem => {
+      const definition = gem.enabled && getGemById('poe1', gem.gemId);
+      return definition && (definition.minionBase || definition.skillTypes?.includes('CreatesMinion'));
+    });
+    const shockSocketItem = mainGroupForShock?.slot && build.items[build.equipped[mainGroupForShock.slot]!];
+    const usesWeaponTrigger = build.game === 'poe1' && shockSocketItem &&
+      [...shockSocketItem.implicits, ...shockSocketItem.explicits].some(line =>
+        /^Trigger a Socketed (?:Lightning|Cold) Spell on (?:Melee )?(?:Critical Strike|Hit)/i.test(line));
     const scaledDefaultShock = build.config.enemyShocked
       ? build.game === 'poe2'
         ? Math.max(build.config.shockValue, Math.floor(defaultShock * shockEffMult + 1e-9))
         : build.config.shockValue > 0
           ? build.config.shockValue
-          : usesTotem ? 0 : Math.floor(defaultShock * shockEffMult + 1e-9)
+          : usesTotem || usesMinion || usesWeaponTrigger ? 0 : Math.floor(defaultShock * shockEffMult + 1e-9)
       : 0;
     // Upstream PoB 1 CalcOffence.lua (Shaper of Storms): ShockMinimum (25%) scales with ShockEffect!
     const scaledShockMin = shockMinBase > 0 ? Math.floor(shockMinBase * shockEffMult + 1e-9) : 0;
@@ -7512,6 +7556,7 @@ function computeGroupOffence(
   let activeQuality = 0;
   let activeCount = 1;
   const skillDb = baseBuses.playerDb.clone();
+  if (build.game === 'poe1') skillDb.separateInheritedDamageMultipliers();
   const groupEnemyDb = baseBuses.enemyDb.clone();
   const groupMinionDb = baseBuses.minionDb.clone();
   if (build.game === 'poe2') {
@@ -7621,12 +7666,12 @@ function computeGroupOffence(
     if (golems.length) skillDb.setMultiplier('ActiveGolem', golemLimit);
     const haveMinionSkill = enabledDefinitions.some(def => def &&
       (def.minionBase || def.skillTypes?.some(type => /^(CreatesMinion|Minion)$/i.test(type))));
-    const haveTotemSkill = enabledDefinitions.some(def => def &&
-      (def.tags.some(tag => /totem/i.test(tag)) || def.skillTypes?.some(type => /SummonsTotem/i.test(type))));
     if (haveMinionSkill && build.config.rawInputs?.conditionUsedMinionSkillRecently !== false) {
       skillDb.setCondition('UsedMinionSkillRecently', true);
       groupMinionDb.setCondition('UsedMinionSkillRecently', true);
     }
+    const haveTotemSkill = enabledDefinitions.some(def => def &&
+      (def.tags.some(tag => /totem/i.test(tag)) || def.skillTypes?.some(type => /SummonsTotem/i.test(type))));
     const havePermanentMinion = enabledDefinitions.some(def => def &&
       !def.tags.some(tag => /^(duration|vaal)$/i.test(tag)) &&
       (def.minionBase || def.skillTypes?.some(type => /^CreatesMinion$/i.test(type))));
@@ -9039,7 +9084,8 @@ function computeGroupOffence(
     }
   }
   if (build.game === 'poe1' && /^Nearby enemies are scorched$/im.test(build.config.customMods) &&
-      !groupEnemyDb.entriesByPrefix('FireResist').some(([, mods]) => mods.some(mod => /scorch/i.test(mod.source)))) {
+      !groupEnemyDb.entriesByPrefix('').some(([, mods]) => mods.some(mod =>
+        /^(?:Elemental|Fire|Cold|Lightning)Resist$/.test(mod.name) && /scorch/i.test(mod.source)))) {
     const effect = Number(build.config.customMods.match(/^(\d+)% increased effect of scorch$/im)?.[1] ?? 0);
     const magnitude = Math.min(30, Math.floor(10 * (1 + effect / 100)));
     for (const element of ['Fire', 'Cold', 'Lightning']) {
@@ -9118,6 +9164,8 @@ function computeGroupOffence(
         if (critChance !== undefined) resolvedMinionBase = { ...resolvedMinionBase, critChance };
       }
       const raw = build.config.rawInputs ?? {};
+      groupMinionDb.setCondition('MinionFullLife',
+        raw.minionsConditionFullLife === true || raw.minionConditionFullLife === true);
       groupMinionDb.setCondition('MinionConstruct', Boolean(chosenActiveInst?.skillMinion &&
         /^(?:AnimatedWeapon|AnimatedArmour|HolyLivingRelic|GuardianRelic)/.test(chosenActiveInst.skillMinion)));
       groupMinionDb.setMultiplier('ParentPowerChargeMax', 3 + skillDb.sum('BASE', ['MaxPowerCharges', 'PowerChargesMax']));
@@ -10318,7 +10366,7 @@ function computeGroupOffence(
     // Bonechill includes generic non-damaging ailment effect as well as chill effect.
     const genericChillEffect = skillDb.sum('INC', 'NonDamagingAilmentEffect');
     const configuredChill = Number(build.config.rawInputs?.conditionEnemyChilledEffect ?? 0) ||
-      (build.config.enemyChilled || build.config.rawInputs?.conditionEnemyChilled === true ? 30 : 0);
+      (!isAttack && (build.config.enemyChilled || build.config.rawInputs?.conditionEnemyChilled === true) ? 30 : 0);
     if (genericChillEffect !== 0 || configuredChill > 0) {
       for (const [, mods] of groupEnemyDb.entriesByPrefix('ColdDamageTaken')) {
         for (let index = 0; index < mods.length; index++) {
@@ -13883,6 +13931,16 @@ function computeGroupOffence(
         flags: ModFlag.Attack, keywordFlags: 0, source: 'Onslaught effect' });
     }
   }
+  if (build.game === 'poe1' && skillDb.flag('OnslaughtFromRecentSkill', speedQueryFlags, kwFlags) &&
+      !skillDb.calcStat('Speed', speedQueryFlags, kwFlags).sources.some(source => /onslaught/i.test(source.source))) {
+    const value = Math.floor(20 * Math.max(0,
+      1 + skillDb.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf']) / 100));
+    // Separate attack and cast modifiers let Wilma inherit both increases.
+    for (const flag of [ModFlag.Attack, ModFlag.Cast]) {
+      skillDb.addMod({ name: 'Speed', type: 'INC', value, flags: flag,
+        keywordFlags: 0, source: 'Onslaught' });
+    }
+  }
   const speedInc =
     (build.game === 'poe1' && isMineSkill
       ? skillDb.sum('INC', 'MineLayingSpeed', speedQueryFlags, kwFlags)
@@ -13936,8 +13994,9 @@ function computeGroupOffence(
       ? (skillDb.max('MinimumActionSpeed', flags, kwFlags) ??
         (skillDb.flag('OneStepAhead', flags, kwFlags) ? 105 : 0))
       : 0;
-  const actionSpeedMult =
-    Math.max(minActionSpeedPct, Math.max(1, 100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags))) / 100;
+  const actionSpeedMult = build.game === 'poe1' && (proxyKwFlags & KeywordFlag.Totem) !== 0
+    ? Math.max(0.01, 1 + skillDb.sum('INC', 'TotemActionSpeed') / 100)
+    : Math.max(minActionSpeedPct, Math.max(1, 100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags))) / 100;
   let speedExact = totalUseTimeSec > 0 ? (1 / totalUseTimeSec) * actionSpeedMult : 0;
   if (build.game === 'poe2' && activeDef.castTime === 0 && effectiveSkillTypeSet.has('noattackorcasttime')) {
     speedExact = 0;
@@ -14209,6 +14268,7 @@ function computeGroupOffence(
           attackAps: atkAps,
           attackHitChancePct: atkHitChance,
           attackCritChancePct: atkCritChance,
+          simulateServerTicks: true,
         });
         const effRate = (trigRes.syncedTriggerRate ?? trigRes.effectiveTriggerRate) / Math.max(1, sameSlotSpells);
         speedExact = effRate;

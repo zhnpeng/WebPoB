@@ -3149,6 +3149,17 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     },
   },
   {
+    pattern: /^Iron Flasks applied to you have (\d+)% increased Effect$/i,
+    build: (m, src) => [mkMod('IronFlaskEffect', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^When you Warcry, you and nearby Allies gain Onslaught for \d+ seconds$/i,
+    build: (_, src) => [{
+      ...mkMod('OnslaughtFromRecentSkill', 'FLAG', true, src),
+      tags: [{ type: 'Condition' as const, var: 'UsedWarcryRecently' }],
+    }],
+  },
+  {
     pattern: /^You have Onslaught while Fortified$/i,
     build: (_, src) => [
       {

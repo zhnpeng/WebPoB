@@ -1,10 +1,15 @@
+import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ModFlag, type Build, type CompiledGemMod, type Item, type PassiveTreeData } from '@webpob/core';
-import { createSamplePoe1Build, getGemById, registerGemsData } from '@webpob/data';
+import { createSamplePoe1Build, getGemById, registerGemsData, registerClusterNotables, registerTreeData } from '@webpob/data';
 import { calculateBuild, parseModLine } from './index.js';
 import { xmlToBuild } from '@webpob/codec';
 import { evaluateActiveFlasks } from './equipmentAndFlasks.js';
 import { ModDB } from './modDb.js';
+import { evaluateAllocatedClusterJewels } from './clusterAndReservation.js';
+import { resolveItemEffectiveStats } from './localItem.js';
+import { applyPoolConversionsAndKeystones } from './uniqueMechanicsRuntime.js';
+import { computeTriggeredSkillRate } from './skillActorRuntime.js';
 import { evaluateRadiusAndDistanceJewels, collectAllocatedAnointNodes } from './jewelAndTreeSetup.js';
 
 const spell = (id: string, mods: CompiledGemMod[] = [], extra = {}) => ({
@@ -12,6 +17,265 @@ const spell = (id: string, mods: CompiledGemMod[] = [], extra = {}) => ({
   tags: ['spell'], stypes: ['Spell', 'Damage'], ct: 1, cc: 0,
   bd: { Physical: [100, 100] as [number, number] },
   cmods: mods.map(mod => ({ n: mod.name, t: mod.type, v: mod.value, f: mod.flags, tags: mod.tags })), ...extra,
+});
+
+describe('PoE 1 branch reconciliation mechanisms', () => {
+  beforeAll(() => {
+    const data = new URL('../../../apps/web/public/data/', import.meta.url);
+    const gems = JSON.parse(fs.readFileSync(new URL('poe1-gems.json', data), 'utf8'));
+    registerGemsData('poe1', { ...gems, gems: [...gems.gems,
+      spell('r4_fire', [], { bd: { Fire: [100, 100] } }),
+      spell('r4_attack', [], { tags: ['attack'], stypes: ['Attack', 'Damage'], bd: {}, am: 100, de: 100 }),
+    ] });
+    registerClusterNotables(JSON.parse(fs.readFileSync(new URL('poe1-clusters.json', data), 'utf8')));
+  });
+
+  function fixture(gemId = 'r4_attack', customMods = ''): Build {
+    const build = buildFor(gemId, customMods);
+    build.ascendancyId = 'None';
+    build.config.enemyShocked = false;
+    build.config.shockValue = 0;
+    const weapon: Item = { id: 'r4-weapon', name: 'Synthetic Sword', baseName: 'Synthetic Sword',
+      rarity: 'RARE', slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],
+      weaponStats: { physicalMin: 100, physicalMax: 100, attacksPerSecond: 1,
+        critChance: 0, weaponType: 'Sword', twoHanded: false } };
+    build.items[weapon.id] = weapon;
+    build.equipped['Weapon 1'] = weapon.id;
+    return build;
+  }
+
+  it('applies custom nearby Scorch once across the shared and skill-specific enemy buses', () => {
+    const plain = calculateBuild(fixture('r4_fire')).offence;
+    const scorched = calculateBuild(fixture('r4_fire', 'Nearby Enemies are Scorched')).offence;
+    expect(scorched.averageHit / plain.averageHit).toBeCloseTo(1.1, 4);
+  });
+
+  it('grants a unique cluster notable once when its Adds fallback also resolves', () => {
+    registerTreeData({ game: 'poe1', version: 'r4-cluster', classStartNodeIds: { Witch: 1 }, nodes: {
+      1: { id: 1, name: { en: 'Synthetic Socket', zh: '合成插槽' }, kind: 'jewel',
+        x: 0, y: 0, group: 0, orbit: 0, stats: [], adjacent: [] },
+    } });
+    const plain = fixture('r4_fire');
+    plain.tree.treeVersion = 'r4-cluster';
+    plain.tree.allocatedNodeIds = [1];
+    plain.config.rawInputs = { multiplierStationarySeconds: 3 };
+    const baseline = calculateBuild(plain).offence;
+    plain.items.affinity = { id: 'affinity', name: 'Natural Affinity', baseName: 'Small Cluster Jewel',
+      rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits: ["Adds Nature's Patience"] };
+    plain.tree.socketedJewels = { 1: 'affinity' };
+    expect(calculateBuild(plain).offence.averageHit / baseline.averageHit).toBeCloseTo(1.12, 4);
+  });
+
+  it('requires an enabled matching flask for imported charge-consumption configuration', () => {
+    const build = fixture('r4_attack', 'If Amethyst Flask Charges are consumed, 50% of Physical Damage as Extra Chaos Damage');
+    build.config.rawInputs = { conditionHaveAmethystFlask: true };
+    const baseline = calculateBuild(build).offence;
+    build.items.flask = { id: 'flask', name: 'Synthetic Flask', baseName: 'Amethyst Flask',
+      rarity: 'MAGIC', slotType: 'Flask 1', quality: 0, implicits: [], explicits: [] };
+    build.equipped['Flask 1'] = 'flask';
+    expect(calculateBuild(build).offence.averageHit).toBe(baseline.averageHit);
+    build.activeFlaskSlots = { 'Flask 1': true };
+    expect(calculateBuild(build).offence.averageHit / baseline.averageHit).toBeCloseTo(1.5, 4);
+  });
+
+  it('groups flask buffs by their complete global modifier list', () => {
+    const build = fixture();
+    for (const [id, baseName, crit] of [['diamond', 'Diamond Flask', 52], ['silver', 'Silver Flask', 49]] as const) {
+      build.items[id] = { id, name: `Synthetic ${baseName}`, baseName,
+        rarity: 'MAGIC', slotType: 'Flask 1', quality: 0, implicits: [],
+        explicits: [`${crit}% increased Critical Strike Chance during Effect`] };
+    }
+    build.equipped['Flask 1'] = 'diamond';
+    build.equipped['Flask 2'] = 'silver';
+    build.activeFlaskSlots = { 'Flask 1': true, 'Flask 2': true };
+    expect(evaluateActiveFlasks(build).modLines).not.toContain('49% increased Critical Strike Chance');
+    build.items.silver!.explicits.unshift('25% chance to gain a Flask Charge when you deal a Critical Strike');
+    const lines = evaluateActiveFlasks(build).modLines;
+    expect(lines).toContain('52% increased Critical Strike Chance');
+    expect(lines).toContain('49% increased Critical Strike Chance');
+  });
+
+  it('requires explicit minion full life for Renewal double damage', () => {
+    const jewel: Item = { id: 'renewal', name: 'Synthetic Renewal', baseName: 'Small Cluster Jewel',
+      rarity: 'RARE', slotType: 'Any', quality: 0, implicits: [],
+      explicits: ['Adds 2 Passive Skills', '1 Added Passive Skill is Renewal'] };
+    const result = evaluateAllocatedClusterJewels([{ nodeId: 1, jewel }], [1], () => ({
+      en: 'Renewal', st: ['Minions have 5% chance to deal Double Damage while they are on Full Life'],
+    }));
+    const db = new ModDB();
+    db.addMods(result.mods);
+    expect(db.sum('BASE', 'MinionDoubleDamageChance')).toBe(0);
+    db.setCondition('MinionFullLife', true);
+    expect(db.sum('BASE', 'MinionDoubleDamageChance')).toBe(5);
+  });
+
+  it('does not invent shock magnitude for a minion main skill', () => {
+    const plain = fixture('poe1_animateguardian');
+    plain.skills[0]!.gems[0]!.skillMinion = 'AnimatedArmour';
+    const baseline = calculateBuild(plain).offence;
+    plain.config.enemyShocked = true;
+    plain.config.shockValue = 0;
+    plain.config.rawInputs = { conditionEnemyShocked: true };
+    expect(calculateBuild(plain).offence.totalDps).toBe(baseline.totalDps);
+    plain.config.shockValue = 20;
+    expect(calculateBuild(plain).offence.totalDps / baseline.totalDps).toBeCloseTo(1.2, 3);
+  });
+
+  it('applies recent-warcry Onslaught to both attack and cast increases inherited by Wilma', () => {
+    const build = fixture('r4_attack', 'Increases and Reductions to Cast Speed apply to Attack Speed');
+    build.config.rawInputs = { conditionUsedWarcryRecently: false };
+    const baseline = calculateBuild(build).offence.speed;
+    build.config.customMods += '\nWhen you Warcry, you and nearby Allies gain Onslaught for 4 seconds';
+    expect(calculateBuild(build).offence.speed).toBe(baseline);
+    build.config.rawInputs.conditionUsedWarcryRecently = true;
+    expect(calculateBuild(build).offence.speed / baseline).toBeCloseTo(1.4, 2);
+  });
+
+  it('applies Iron Flask effect and Alchemists Genius before the flask grants Ward', () => {
+    const build = fixture('r4_fire');
+    build.items.effect = { id: 'effect', name: 'Synthetic Effect Helmet', baseName: 'Synthetic Helmet',
+      rarity: 'RARE', slotType: 'Helmet', quality: 0, implicits: [],
+      explicits: ['Iron Flasks applied to you have 25% increased Effect'] };
+    build.equipped.Helmet = 'effect';
+    build.items.iron = { id: 'iron', name: 'Synthetic Iron Flask', baseName: 'Iron Flask',
+      rarity: 'MAGIC', slotType: 'Flask 1', quality: 0, implicits: [], explicits: [] };
+    build.equipped['Flask 1'] = 'iron';
+    build.activeFlaskSlots = { 'Flask 1': true };
+    expect(calculateBuild(build).defence.ward).toBe(250);
+    build.config.rawInputs = { buffAlchemistsGenius: true };
+    expect(calculateBuild(build).defence.ward).toBe(270);
+  });
+
+  it('keeps maximum ES increases global while ordinary ES increases remain local', () => {
+    const item: Item = { id: 'es', name: 'Synthetic ES Helmet', baseName: 'Synthetic ES Helmet',
+      rarity: 'RARE', slotType: 'Helmet', quality: 0, implicits: [],
+      explicits: ['20% increased maximum Energy Shield', '50% increased Energy Shield'],
+      armourStats: { energyShield: 100 }, localStatsPrecomputed: false };
+    const resolved = resolveItemEffectiveStats(item, 'poe1');
+    expect(resolved.armourStats?.energyShield).toBe(150);
+    expect(resolved.globalExplicits).toEqual(['20% increased maximum Energy Shield']);
+  });
+
+  it('redirects ES to Ward without counting global Defences twice', () => {
+    const db = new ModDB();
+    for (const [name, value] of [['Ward', 30], ['Defences', 30], ['EnergyShield', 50]] as const) {
+      db.addMod({ name, type: 'INC', value, flags: 0, keywordFlags: 0, source: 'Synthetic' });
+    }
+    db.addMod({ name: 'Faithguard', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Synthetic' });
+    applyPoolConversionsAndKeystones({ game: 'poe1', db });
+    expect(db.sum('INC', 'Ward')).toBe(50);
+    expect(db.sum('INC', 'EnergyShield')).toBe(0);
+  });
+
+  it('redirects chaos-resistance ES scaling to Ward through Faithguard', () => {
+    const build = fixture('r4_fire', '+100 to Ward\n+100% to Chaos Resistance\nIncreases and Reductions to Maximum Energy Shield instead apply to Ward');
+    const baseline = calculateBuild(build).defence.ward;
+    build.config.customMods += '\nMaximum Energy Shield is increased by Chaos Resistance';
+    expect(calculateBuild(build).defence.ward).toBeGreaterThan(baseline ?? 0);
+  });
+
+  it('includes mastery-scaled Strength when Omniscience converts attributes', () => {
+    const build = fixture('r4_fire', '+150 to Strength\n+5 to Strength per Allocated Mastery Passive Skill');
+    build.items.omni = { id: 'omni', name: 'Crystallised Omniscience', baseName: 'Onyx Amulet',
+      rarity: 'UNIQUE', slotType: 'Amulet', quality: 0, implicits: [], explicits: [
+        'Modifiers to Attributes instead apply to Omniscience',
+        'Penetrate 1% Elemental Resistances per 15 Omniscience',
+      ] };
+    build.equipped.Amulet = 'omni';
+    build.tree.masteryEffects = { 1: '', 2: '', 3: '' };
+    const scaled = calculateBuild(build).offence.averageHit;
+    build.tree.masteryEffects = {};
+    build.config.customMods = '+165 to Strength';
+    expect(calculateBuild(build).offence.averageHit).toBe(scaled);
+  });
+
+  it('rounds inherited and skill Damage multipliers independently', () => {
+    const db = new ModDB();
+    const add = (value: number) => db.addMod({ name: 'Damage', type: 'MORE', value,
+      flags: 0, keywordFlags: 0, source: 'Synthetic' });
+    add(16);
+    db.separateInheritedDamageMultipliers();
+    for (const value of [-80, -26, -21, -29]) add(value);
+    expect(db.more('Damage')).toBeCloseTo(0.0928, 6);
+    expect(db.calcStat('Damage').moreMultiplier).toBeCloseTo(0.0928, 6);
+  });
+
+  it('uses totem action speed instead of player action speed', () => {
+    const build = fixture('poe1_causticarrow');
+    build.skills[0]!.gems.push({ instanceId: 'ballista', gemId: 'poe1_supportballistatotem',
+      enabled: true, level: 20, quality: 0 });
+    // A bow makes the Ballista support compatible with the synthetic attack.
+    build.items['r4-weapon']!.weaponStats!.weaponType = 'Bow';
+    build.items['r4-weapon']!.weaponStats!.twoHanded = true;
+    const baseline = calculateBuild(build).offence.speed;
+    build.config.customMods = '20% increased Action Speed';
+    expect(calculateBuild(build).offence.speed).toBe(baseline);
+  });
+
+  it('preserves the pre-3.26 resistance inversion mastery magnitude', () => {
+    const build = fixture('r4_fire');
+    build.config.enemyFireResist = 50;
+    build.tree.masteryEffects = { 5348: 'Hits have 15% chance to treat Enemy Monster Elemental Resistance values as inverted' };
+    build.tree.treeVersion = '3_25';
+    const historical = calculateBuild(build).offence.averageHit;
+    build.tree.treeVersion = '3_26';
+    const modern = calculateBuild(build).offence.averageHit;
+    expect(historical / modern).toBeCloseTo(0.75 / 0.65, 4);
+  });
+
+  it('applies matching socket quality to the Arcane Cloak buff', () => {
+    const build = fixture('r4_fire');
+    build.config.rawInputs = { arcaneCloakUsedRecentlyCheck: true };
+    build.items.boots = { id: 'boots', name: 'Synthetic Boots', baseName: 'Synthetic Boots',
+      rarity: 'RARE', slotType: 'Boots', quality: 0, implicits: [], explicits: [], sockets: 'G' };
+    build.equipped.Boots = 'boots';
+    build.skills.push({ id: 'cloak', label: 'Synthetic Cloak', enabled: true, slot: 'Boots', gems: [
+      { instanceId: 'cloak', gemId: 'poe1_arcanecloak', enabled: true, level: 20, quality: 20 },
+    ] });
+    const mismatch = calculateBuild(build).offence.damageByType.Lightning.average;
+    build.items.boots.sockets = 'B';
+    expect(mismatch).toBeGreaterThan(0);
+    expect(calculateBuild(build).offence.damageByType.Lightning.average / mismatch).toBeCloseTo(1.3 / 1.2, 2);
+  });
+
+  it('does not invent shock magnitude for a weapon-triggered spell', () => {
+    const build = fixture('poe1_balllightningaltx');
+    build.skills[0]!.slot = 'Weapon 1';
+    build.items['r4-weapon']!.explicits = [
+      'Trigger a Socketed Lightning Spell on Hit, with a 0.25 second Cooldown',
+    ];
+    const baseline = calculateBuild(build).offence.totalDps;
+    build.config.enemyShocked = true;
+    expect(calculateBuild(build).offence.totalDps).toBe(baseline);
+    build.config.shockValue = 20;
+    expect(calculateBuild(build).offence.totalDps / baseline).toBeCloseTo(1.2, 3);
+  });
+
+  it('models missed weapon triggers as geometric waiting after tick alignment', () => {
+    const result = computeTriggeredSkillRate({ cooldown: 0.25, attackAps: 5,
+      attackHitChancePct: 50, simulateServerTicks: true });
+    // The finite 1000-attack sample differs slightly from the infinite-run expectation.
+    expect(result.syncedTriggerRate).toBeCloseTo(1 / (0.4 + 0.2), 2);
+    expect(computeTriggeredSkillRate({ cooldown: 0.25, attackAps: 5,
+      attackHitChancePct: 0, simulateServerTicks: true }).syncedTriggerRate).toBe(0);
+  });
+
+  it('uses secondary Bonechill magnitude for an attack without an explicit chill effect', () => {
+    const build = fixture();
+    build.items['r4-weapon']!.weaponStats!.physicalMin = 0;
+    build.items['r4-weapon']!.weaponStats!.physicalMax = 0;
+    build.items['r4-weapon']!.weaponStats!.elementalDamage = { Cold: [100, 100] };
+    build.config.enemyChilled = true;
+    build.config.rawInputs = { conditionEnemyChilled: true };
+    const baseline = calculateBuild(build).offence;
+    build.skills.push({ id: 'bonechill', label: 'Synthetic secondary chill', enabled: true, gems: [
+      { instanceId: 'blink', gemId: 'poe1_frostblink', level: 20, quality: 0, enabled: true },
+      { instanceId: 'support', gemId: 'poe1_supportbonechill', level: 20, quality: 0, enabled: true },
+    ] });
+    expect(calculateBuild(build).offence.averageHit / baseline.averageHit).toBeCloseTo(1.14, 4);
+    build.config.rawInputs.conditionEnemyChilledEffect = 30;
+    expect(calculateBuild(build).offence.averageHit / baseline.averageHit).toBeCloseTo(1.3, 4);
+  });
 });
 
 function buildFor(gemId: string, customMods = ''): Build {

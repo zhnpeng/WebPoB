@@ -32,6 +32,14 @@ export class ModDB {
   >();
 
   private readonly store = new Map<string, Mod[]>();
+  private inheritedMoreMods: Set<Mod> | null = null;
+
+  // Generic Damage multipliers in a skill ModList and its parent ModDB
+  // round independently in PoB. Other stat buckets retain their existing rules.
+  separateInheritedDamageMultipliers(): void {
+    this.inheritedMoreMods = new Set([...this.store.values()].flat().filter(mod => mod.type === 'MORE' && mod.name === 'Damage'));
+  }
+
   private evalContext: ModEvalContext = createEmptyEvalContext();
   private readonly conditionModVars = new Set<string>();
   private readonly multiplierModVars = new Set<string>();
@@ -311,6 +319,7 @@ export class ModDB {
     }
     for (const v of this.conditionModVars) copy.conditionModVars.add(v);
     for (const v of this.multiplierModVars) copy.multiplierModVars.add(v);
+    copy.inheritedMoreMods = this.inheritedMoreMods ? new Set(this.inheritedMoreMods) : null;
     copy.setEvalContext(this.evalContext);
     return copy;
   }
@@ -435,6 +444,7 @@ export class ModDB {
       const bucket = this.store.get(name);
       if (!bucket) continue;
       let modResult = 1;
+      let inheritedResult = 1;
       for (const mod of bucket) {
         if (
           mod.type === 'MORE' &&
@@ -444,11 +454,13 @@ export class ModDB {
           const evalRes = evaluateModTags(mod, ctx);
           if (!evalRes.active) continue;
           const effectiveVal = applyModTagEval(mod.value, evalRes);
-          modResult *= 1 + effectiveVal / 100;
+          if (this.inheritedMoreMods?.has(mod)) inheritedResult *= 1 + effectiveVal / 100;
+          else modResult *= 1 + effectiveVal / 100;
         }
       }
       modResult = Math.max(0, modResult);
-      result *= Math.floor(modResult * 100 + 0.5) / 100;
+      result *= (Math.floor(modResult * 100 + 0.5) / 100) *
+        (Math.floor(Math.max(0, inheritedResult) * 100 + 0.5) / 100);
     }
     return Math.max(0, result);
   }
@@ -553,7 +565,7 @@ export class ModDB {
       }
     }
 
-    moreMultiplier = Math.max(0, moreMultiplier);
+    moreMultiplier = this.inheritedMoreMods ? this.more(names, flags, keywordFlags) : Math.max(0, moreMultiplier);
     const total =
       overrideVal !== null
         ? overrideVal

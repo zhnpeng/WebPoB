@@ -530,6 +530,15 @@ export function evaluateActiveFlasks(
     for (const raw of item.explicits) {
       const line = cleanModLine(raw);
       if (!line) continue;
+      if (build.game === 'poe1' && item.rarity !== 'UNIQUE' &&
+          /^\d+% chance to gain a Flask Charge when you deal a Critical Strike$/i.test(line)) {
+        const scaled = scaleModLineByMultiplier(line, effectMult);
+        nonUniqueFlaskExplicitCands.push({
+          tpl: scaled.replace(/[+-]?\d+(?:\.\d+)?/g, '#').trim().toLowerCase(),
+          mag: Number(scaled.match(/\d+/)?.[0] ?? 0), line: scaled, src,
+        });
+        continue;
+      }
       if (FLASK_META_LINE_RE.test(line) ||
         (build.game === 'poe1' && /^\d+% (?:more|less) Duration$/i.test(line))) continue;
 
@@ -696,14 +705,22 @@ export function evaluateActiveFlasks(
     });
   }
 
-  // Upstream PoB1 CalcPerform.lua:46-68, 1796-1805: identical explicit modifier templates
-  // across non-unique flasks do not stack; keep only the maximum scaled magnitude per stat template.
+  // CalcPerform groups non-unique flask buffs by the complete modifier list.
+  // Different buff lists can share a stat without becoming the same buff.
   if (nonUniqueFlaskExplicitCands.length > 0) {
+    const buffKeys = new Map<string, string>();
+    if (build.game === 'poe1') {
+      for (const cand of nonUniqueFlaskExplicitCands) {
+        buffKeys.set(cand.src, nonUniqueFlaskExplicitCands.filter(other => other.src === cand.src)
+          .map(other => other.tpl).sort().join('|'));
+      }
+    }
     const bestByTpl = new Map<string, { mag: number; line: string; src: string }>();
     for (const cand of nonUniqueFlaskExplicitCands) {
-      const prev = bestByTpl.get(cand.tpl);
+      const key = `${buffKeys.get(cand.src) ?? ''}|${cand.tpl}`;
+      const prev = bestByTpl.get(key);
       if (!prev || cand.mag > prev.mag) {
-        bestByTpl.set(cand.tpl, { mag: cand.mag, line: cand.line, src: cand.src });
+        bestByTpl.set(key, { mag: cand.mag, line: cand.line, src: cand.src });
       }
     }
     for (const best of bestByTpl.values()) {

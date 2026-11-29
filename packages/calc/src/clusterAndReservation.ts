@@ -1084,7 +1084,7 @@ export function evaluateAllocatedClusterJewels(
           if (mRenewal) {
             jewelMods.push({
               ...mkMod('MinionDoubleDamageChance', 'BASE', Number(mRenewal[1]), notableSrc),
-              tags: [{ type: 'Condition', var: 'LowLife', neg: true }],
+              tags: [{ type: 'Condition', var: 'MinionFullLife' }],
             });
             continue;
           }
@@ -3544,8 +3544,8 @@ export function evaluateAurasAndWatchersEye(
           Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus),
         );
         const buffColor = def.color === 'green' ? 'G' : def.color === 'red' ? 'R' : def.color === 'blue' ? 'B' : undefined;
-        const matchingBloodRageQuality = (isBloodRageBuff || isOfferingBuff) && buffColor && socketColorByGem.get(gemInst.instanceId) === buffColor ? 10 : 0;
-        const effQuality = Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingBloodRageQuality);
+        const matchingSocketQuality = build.game === 'poe1' && (isBloodRageBuff || isOfferingBuff || isArcaneCloakBuff) && buffColor && socketColorByGem.get(gemInst.instanceId) === buffColor ? 10 : 0;
+        const effQuality = Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingSocketQuality);
 
         let extraSpiritReservation = 0;
         if (build.game === 'poe2' && poe2GroupSpiritSupportByFamily.size > 0 && def.category === 'active') {
