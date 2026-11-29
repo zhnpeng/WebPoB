@@ -1195,6 +1195,14 @@ export function evaluatePoe2AlternateQualityBuffs(
       if (!gem.enabled) continue;
       const def = getGemDef(gem.gemId);
       if (!def || def.category !== 'active') continue;
+      if (def.altIds?.includes('HeraldOfThunderPlayer') && playerDb.flag('GemlingQuality') &&
+        !seenPersistentBuffs.has('herald-of-thunder-quality')) {
+        const bonus = resolveGemBonuses(def, playerDb, []);
+        const quality = Math.max(0, gem.quality + bonus.qualityBonus);
+        seenPersistentBuffs.add('herald-of-thunder-quality');
+        if (quality > 0) addPlayerMod({ name: 'LightningDamage', type: 'INC', value: quality,
+          flags: 0, keywordFlags: 0, source: 'Herald of Thunder alternate quality' });
+      }
       if (def.id === 'poe2_oilgrenade' && !seenPersistentBuffs.has('oil-grenade-quality')) {
         // OilGrenadePlayer.altQualityStats adds 0.5 to its base exposure
         // per quality before exposure effect and the enemy's exposure effect.

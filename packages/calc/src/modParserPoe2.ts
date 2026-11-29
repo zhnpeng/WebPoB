@@ -75,6 +75,8 @@ function normalizeSlotName(slot: string): string {
  * Appended to `PARSER_RULES` in `modParser.ts` without disturbing PoE 1 rules.
  */
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  { pattern: /^Your Minions are Gigantic$/i,
+    build: (_m, src) => [{ ...mkMod('Gigantic', 'FLAG', true, src), target: 'minion' }] },
   { pattern: /^Effect and Duration of Flames of Chayula on you is doubled$/i,
     build: (_m, src) => [mkMod('BreachFlameEffectDoubled', 'FLAG', true, src)] },
   { pattern: /^All Flames of Chayula are (Red|Blue|Purple)$/i,
@@ -601,6 +603,13 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
 
   // Crit Chance (Attacks, Spells, Struck Through, Sunder the Flesh, Throatseeker, Weapon, Conditional)
+  {
+    pattern: /^(\d+)% (increased|reduced) Melee Critical Hit Chance$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('CritChance', type, value, src, ModFlag.Attack | ModFlag.Melee)];
+    },
+  },
   {
     pattern: /^(\d+)% (increased|reduced) Critical Hit Chance for Attacks$/i,
     build: (m, src) => {
