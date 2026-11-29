@@ -93,7 +93,7 @@ describe('PoE 2 safety margin mechanism regressions', () => {
   it.each(['ignite', 'poison', 'bleeding', 'shock', 'flammability'])(
     'canonicalizes lowercase %s magnitude and keeps distinct mechanics', (name) => {
       const [mod] = parseModLine(`620% more ${name} magnitude`, 'Synthetic custom modifier');
-      expect(mod?.name).toBe(`${name[0]!.toUpperCase()}${name.slice(1)}Magnitude`);
+      expect(mod?.name).toBe(name === 'flammability' ? 'IgniteChance' : `${name[0]!.toUpperCase()}${name.slice(1)}Magnitude`);
       expect(mod?.value).toBe(620);
     });
 });

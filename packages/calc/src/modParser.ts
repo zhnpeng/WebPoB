@@ -1940,7 +1940,7 @@ const PARSER_RULES: ParserRule[] = [
   },
   // Ascendancy & Keystone Mechanics (Inquisitor / Eldritch Battery)
   {
-    pattern: /^Critical Strikes ignore Enemy Monster Elemental Resistances$/i,
+    pattern: /^Critical (?:Strikes|Hits) ignore Enemy Monster Elemental Resistances$/i,
     build: (_, src) => [mkMod('CritIgnoresEleRes', 'FLAG', true, src)],
   },
   {
@@ -2302,7 +2302,9 @@ const PARSER_RULES: ParserRule[] = [
           ? 'PoisonMagnitude'
           : targetRaw === 'bleed' || targetRaw === 'bleeding'
             ? 'BleedingMagnitude'
-            : targetRaw === 'ignite' || targetRaw === 'flammability'
+            : targetRaw === 'flammability'
+              ? 'IgniteChance'
+            : targetRaw === 'ignite'
               ? 'IgniteMagnitude'
               : targetRaw === 'shock'
                 ? 'EnemyShockMagnitude'

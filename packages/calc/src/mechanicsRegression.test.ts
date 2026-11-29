@@ -953,7 +953,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(outPounceOverridden.offence.averageHit).toBeLessThan(outPounceLL.offence.averageHit);
     });
 
-    it('PoE 2 Quiver offensive mods exclude Unarmed Concoctions (while keeping +Projectile Level) without breaking Bow Poison', () => {
+    it('PoE 2 Quiver offensive mods and gem levels exclude Unarmed Concoctions without breaking Bow Poison', () => {
       const base = createSamplePoe2Build();
       const bow = makeWeapon({
         id: 'reg_bow',
@@ -999,10 +999,10 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       };
       const outConcNoQ = calculateBuild(concNoQuiver);
       const outConcWithQ = calculateBuild(concWithQuiver);
-      // Quiver Attack Speed & Crit Chance must NOT inflate Unarmed Concoction, while +2 Projectile Level still applies!
+      // Unarmed Concoctions exclude quiver attack stats and projectile gem levels.
       expect(outConcWithQ.offence.speed).toBeCloseTo(outConcNoQ.offence.speed, 2);
       expect(outConcWithQ.offence.critChance).toBeCloseTo(outConcNoQ.offence.critChance, 2);
-      expect(outConcWithQ.offence.mainSkillLevel).toBe((outConcNoQ.offence.mainSkillLevel ?? 20) + 2);
+      expect(outConcWithQ.offence.mainSkillLevel).toBe(outConcNoQ.offence.mainSkillLevel);
 
       // Bow Poison skill MUST still benefit from Quiver flat Physical Damage
       const bowPsnGroup = {
@@ -3440,6 +3440,8 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         implicits: [],
         explicits: ['100% increased Physical Damage'],
         localStatsPrecomputed: false,
+        weaponStats: { weaponType: 'Crossbow', twoHanded: true, physicalMin: 20, physicalMax: 80,
+          attacksPerSecond: 1.6, critChance: 5 },
       };
       const fastXbow: Item = {
         ...baseXbow,

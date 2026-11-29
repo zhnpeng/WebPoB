@@ -597,7 +597,7 @@ describe('Lane C — Cooldown, Swordstorm, Channel Hit Rate & Impale Parity', ()
     expect(impliedMult).toBeCloseTo(8, 1);
   });
 
-  it('applies PoE 2 channelPercentOfAttackTime to hitRateForDps even when showAverage is true', () => {
+  it('does not apply PoE 2 release-channel timing to arbitrary skills that share the data field', () => {
     const payload: CompactGemsPayload = {
       game: 'poe2',
       count: 2,
@@ -638,7 +638,7 @@ describe('Lane C — Cooldown, Swordstorm, Channel Hit Rate & Impale Parity', ()
     const impliedRateMult =
       out.offence.hitDps /
       Math.max(1, out.offence.averageHit * out.offence.speed * (out.offence.hitChance / 100));
-    expect(impliedRateMult).toBeCloseTo(1 / 0.35, 1);
+    expect(impliedRateMult).toBeCloseTo(1, 1);
   });
 
   it('weights PoE 1 ImpaleChanceOnCrit across crit chance', () => {

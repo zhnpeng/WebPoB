@@ -1166,6 +1166,16 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
 
   // Ailment Magnitude, Speed, Chance & Duration
+  {
+    pattern: /^Targets Cursed by you have at least (\d+)% of Life Reserved$/i,
+    build: (m, src) => [{ ...mkMod('EnemyLifeReservationPercent', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'Cursed' }] }],
+  },
+  {
+    pattern: /^Bleeding you inflict on Cursed targets is Aggravated$/i,
+    build: (_, src) => [{ ...mkMod('AggravatedBleed', 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'EnemyCursed' }] }],
+  },
   // PoE 2 Low Tolerance (Tree:42959): PoB 2 gates "on targets that are not Poisoned" on
   // MultiplierThreshold(PoisonStacks <= 1); keep Magnitude form for unit parity while gating Effect form.
   {
@@ -1279,6 +1289,9 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
         ];
       }
       const canonical = target.charAt(0).toUpperCase() + target.slice(1);
+      // PoB 2 ModParser: Flammability scales the chance to Ignite, separately
+      // from the magnitude of an Ignite that has already been inflicted.
+      if (target === 'flammability') return [mkMod('IgniteChance', type, value, src)];
       return [mkMod(`${canonical}Magnitude`, type, value, src)];
     },
   },
