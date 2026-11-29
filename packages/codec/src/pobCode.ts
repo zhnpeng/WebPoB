@@ -1,4 +1,5 @@
 import { deflate, inflate } from 'pako';
+import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   KeywordFlag,
   ModFlag,
@@ -370,7 +371,13 @@ export function buildToPobXml(build: Build): string {
     const numId = index + 1;
     const itemVariant = item.variant ?? item.selectedVariant;
     const variantAttr = itemVariant !== undefined ? ` variant="${itemVariant}"` : '';
-    const body = escapeXml(formatItemToPobText(item));
+    const itemText = formatItemToPobText(item, build.game);
+    // Keep property headers verbatim; normalize only gameplay modifier lines.
+    const modifierStart = itemText.indexOf('\n', itemText.indexOf('Implicits:'));
+    const exportText = build.game === 'poe2' && modifierStart >= 0
+      ? itemText.slice(0, modifierStart) + '\n' + itemText.slice(modifierStart + 1).split('\n').map(line => normalizeStatLineToPoe2En(line)).join('\n')
+      : itemText;
+    const body = escapeXml(exportText);
     lines.push(`    <Item id="${numId}"${variantAttr}>\n${body}\n    </Item>`);
   });
   itemSetsToWrite.forEach((setSpec, idx) => {

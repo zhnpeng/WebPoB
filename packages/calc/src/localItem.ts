@@ -311,6 +311,21 @@ function extractItemRuneNames(item: Item): string[] {
   return runeNames;
 }
 
+/** Count identified socketed augments once, using the rune data contract's category. */
+export function countPoe2EquipmentAugments(items: readonly Item[]): { idols: number; nonIdols: number } {
+  const runes = getPoe2RunesData()?.runes ?? {};
+  const counts = { idols: 0, nonIdols: 0 };
+  for (const item of items) {
+    for (const name of extractItemRuneNames(item)) {
+      const entry = Object.entries(runes).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
+      const type = entry && Object.values(entry).find(value => value?.type)?.type;
+      if (type === 'Idol') counts.idols++;
+      else if (type) counts.nonIdols++;
+    }
+  }
+  return counts;
+}
+
 function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string } {
   const allLines = [...item.implicits, ...item.explicits];
   for (const raw of allLines) {
@@ -424,7 +439,7 @@ function applyPoe2SocketedAugmentBonuses(
     if (/Socketed Items.*as though it was|Socketed Items act as/i.test(clean)) {
       actsAsOtherSlot = true;
     }
-    let mEff = clean.match(/^(\d+)% increased effect of Socketed (?:Augment )?Items$/i);
+    let mEff = clean.match(/^(\d+)% increased effect of Socketed Augment Items$/i);
     if (mEff) {
       augmentEffectPct += Number(mEff[1]);
       continue;

@@ -503,8 +503,8 @@ describe('localItem — resolveItemEffectiveStats', () => {
       explicits: ['50% increased Spirit', '+20 to Intelligence'],
     };
     const bareRes = resolveItemEffectiveStats(bareSceptre, 'poe2');
-    // 100 * 1.5 * 1.2 = 180 Spirit; local "50% increased Spirit" stripped from globalExplicits
-    expect(bareRes.globalImplicits).toContain('+180 to Spirit');
+    // Sceptre quality does not scale Spirit: 100 * 1.5 = 150.
+    expect(bareRes.globalImplicits).toContain('+150 to Spirit');
     expect(bareRes.globalExplicits).toEqual(['+20 to Intelligence']);
 
     // WeGame / pre-baked Sceptre with explicit "+115 to Spirit" implicit must NOT double-add 100

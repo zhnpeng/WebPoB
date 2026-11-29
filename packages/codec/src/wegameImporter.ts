@@ -13,13 +13,17 @@ import {
   createDefaultConfig,
   getAscendancyStartNodeId,
   getBaseItemStats,
+  POE2_CN_BASE_ALIASES,
+  resolveBaseItemName,
   getClassesForGame,
   getGemsForGame,
   getLocaleOverlay,
   getTreeForGame,
   getUniquesForGame,
 } from '@webpob/data';
-import { normalizeStatLineToEn, toSimplifiedZh } from '@webpob/i18n';
+import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+
+const normalizeStatLineToEn = (line: string): string => normalizeStatLineToPoe2En(line, { target: 'import' });
 
 const WEGAME_POE2_API_BASE = 'https://www.wegame.com.cn/api/v1/wegame.pallas.poe2.Profile';
 const WEGAME_SHARE_REGEX =
@@ -249,7 +253,9 @@ function isWeGameGrantedSkillSocket(si: WeGameRawSocketedItem): boolean {
   const hasMods =
     (Array.isArray(si.explicitMods) && si.explicitMods.length > 0) ||
     (Array.isArray(si.implicitMods) && si.implicitMods.length > 0);
-  return !hasMods && !isWeGameSocketedJewel(si);
+  const base = cleanWeGameMarkup(si.baseType || si.typeLine || si.name);
+  const isAugment = /Rune|Idol|Soul Core|符文|神像|灵魂核心|灵魂之核/i.test(base);
+  return !hasMods && !isAugment && !isWeGameSocketedJewel(si);
 }
 
 function resolveCanonicalBaseFallback(rawBaseZh: string, props?: WeGameProperty[]): string {
@@ -261,7 +267,7 @@ function resolveCanonicalBaseFallback(rawBaseZh: string, props?: WeGameProperty[
   if (/战矛|Spear/i.test(rawBaseZh) || /战矛|Spear/i.test(propText)) return 'Spear';
   if (/战弩|弩|Crossbow/i.test(rawBaseZh)) return 'Crossbow';
   if (/长弓|弓|Bow/i.test(rawBaseZh)) return 'Bow';
-  if (/细杖|Quarterstaff/i.test(rawBaseZh)) return 'Quarterstaff';
+  if (/细杖|节杖|Quarterstaff/i.test(rawBaseZh)) return 'Quarterstaff';
   if (/长杖|Staff/i.test(rawBaseZh)) return 'Staff';
   if (/法杖|Wand/i.test(rawBaseZh)) return 'Wand';
   if (/权杖|Sceptre/i.test(rawBaseZh)) return 'Sceptre';
@@ -299,7 +305,7 @@ function inferWeaponType(
   const joined = `${baseName} ${(rawProps ?? []).map((p) => cleanWeGameMarkup(p.name)).join(' ')}`;
   if (/战弩|弩|Crossbow/i.test(joined)) return { weaponType: 'Crossbow', twoHanded: true };
   if (/长弓|弓|Bow/i.test(joined)) return { weaponType: 'Bow', twoHanded: true };
-  if (/细杖|Quarterstaff/i.test(joined)) return { weaponType: 'Quarterstaff', twoHanded: true };
+  if (/细杖|节杖|Quarterstaff/i.test(joined)) return { weaponType: 'Quarterstaff', twoHanded: true };
   if (/长杖|Staff/i.test(joined)) return { weaponType: 'Staff', twoHanded: true };
   if (/法杖|Wand/i.test(joined)) return { weaponType: 'Wand', twoHanded: false };
   if (/匕首|Dagger/i.test(joined)) return { weaponType: 'Dagger', twoHanded: false };
@@ -646,119 +652,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       baseZhLookup.set(toSimplifiedZh(u.bz).trim(), u.b);
     }
   }
-  // Simplified CN PoE 2 base names whose official CN translation differs from TW overlay
-  const poe2CnBaseAliases: Record<string, string> = {
-    // Helmets
-    卡马萨冠冕: 'Kamasan Tiara',
-    先祖冠冕: 'Ancestral Tiara',
-    法术冠冕: 'Sorcerous Tiara',
-    细枝头冠: 'Wicker Tiara',
-    帝国巨盔: 'Imperial Greathelm',
-    精锐巨盔: 'Elite Greathelm',
-    毒蝰帽: 'Viper Cap',
-    部族之面: 'Tribal Mask',
-    覆甲帽: 'Armoured Cap',
-    烁金头冠: 'Gold Circlet',
-    // Body Armour
-    恢弘盛装: 'Grand Regalia',
-    启迪长袍: 'Enlightened Robe',
-    祭坛长袍: 'Altar Robe',
-    灵鸦斗篷: 'Corvus Mantle',
-    冠军胸甲: 'Champion Cuirass',
-    督军胸甲: 'Warlord Cuirass',
-    士兵胸甲: 'Soldier Cuirass',
-    滑击背心: 'Slipstrike Vest',
-    滑布外衣: 'Serpentscale Coat',
-    英武护甲: 'Heroic Armour',
-    华饰环甲: 'Ornate Ringmail',
-    华服装束: 'Gilded Vestments',
-    // Gloves
-    海妖之鳞手套: 'Sirenscale Gloves',
-    丰裕手套: 'Opulent Gloves',
-    黄金手套: 'Gold Gloves',
-    狂热者手套: 'Zealot Gauntlets',
-    黑钢手甲: 'Blacksteel Gauntlets',
-    钢甲手甲: 'Steelmail Gauntlets',
-    巨型护手: 'Massive Mitts',
-    铸锻护手: 'Moulded Mitts',
-    瓦尔护手: 'Vaal Gloves',
-    华饰裹手: 'Adorned Wraps',
-    雅致裹手: 'Elegant Wraps',
-    坚固裹手: 'Secured Wraps',
-    精工护腕: 'Fine Bracers',
-    宏伟护腕: 'Refined Bracers',
-    信徒袖带: 'Adherent Cuffs',
-    强袭之臂: 'Combat Arm',
-    偏转之臂: 'Deflective Arm',
-    // Boots
-    沙丘行者鞋履: 'Dunerunner Sandals',
-    沙誓鞋履: 'Sandsworn Sandals',
-    丝克玛便鞋: 'Sekhema Sandals',
-    捷足便鞋: 'Daggerfoot Shoes',
-    魅力便鞋: 'Charmed Shoes',
-    龙皮长靴: 'Dragonscale Boots',
-    龙鳞长靴: 'Dragonscale Boots',
-    蛇鳞长靴: 'Serpentscale Boots',
-    黑钢战靴: 'Blacksteel Sabatons',
-    掩护战靴: 'Soldiering Sabatons',
-    瓦尔胫甲: 'Vaal Greaves',
-    塔萨里奥胫甲: 'Tasalian Greaves',
-    华丽胫甲: 'Ornate Greaves',
-    使徒护腿: 'Apostle Leggings',
-    稳步之腿: 'Surefooted Leg',
-    闪避之腿: 'Evasive Leg',
-    // Focus & Shields
-    塔萨里奥法器: 'Tasalian Focus',
-    圣洁法器: 'Hallowed Focus',
-    熔铸塔盾: 'Crucible Tower Shield',
-    黑钢塔盾: 'Blacksteel Tower Shield',
-    塔赫亚塔盾: 'Tawhoan Tower Shield',
-    // Weapons & Quivers
-    翱翔战矛: 'Soaring Spear',
-    宏伟战矛: 'Massive Spear',
-    阿科扬战矛: 'Akoyan Spear',
-    摧城弩: 'Siege Crossbow',
-    苍凉战弩: 'Desolate Crossbow',
-    邪恶节杖: 'Sinister Quarterstaff',
-    决斗法杖: 'Dueling Wand',
-    扭曲法杖: 'Twisted Wand',
-    虹吸法杖: 'Siphoning Wand',
-    符文之叉: 'Runic Fork',
-    反射长杖: 'Reflecting Staff',
-    圣地权杖: 'Shrine Sceptre',
-    克己权杖: 'Stoic Sceptre',
-    罪孽权杖: 'Omen Sceptre',
-    粗制弓: 'Crude Bow',
-    穿射箭袋: 'Penetrating Quiver',
-    灌铅大锤: 'Leaden Greathammer',
-    秽咒之锤: 'Execratus Hammer',
-    灰烬树皮魔符: 'Cinderbark Talisman',
-    血亲魔符: 'Familial Talisman',
-    荒林魔符: 'Wildwood Talisman',
-    易形魔符: 'Changeling Talisman',
-    // Jewellery & Belts
-    失神项链: 'Absent Amulet',
-    哀悼项链: 'Lament Amulet',
-    预兆项链: 'Portent Amulet',
-    日曜项链: 'Solar Amulet',
-    星辉项链: 'Stellar Amulet',
-    帝金项链: 'Gold Amulet',
-    翠玉项链: 'Jade Amulet',
-    琥珀项链: 'Amber Amulet',
-    三相戒指: 'Prismatic Ring',
-    裂隙戒指: 'Breach Ring',
-    深渊印戒: 'Abyssal Signet',
-    金光戒指: 'Gold Ring',
-    潜能之戒: 'Unset Ring',
-    紫晶戒指: 'Amethyst Ring',
-    红玉戒指: 'Ruby Ring',
-    蓝玉戒指: 'Sapphire Ring',
-    黄玉戒指: 'Topaz Ring',
-    万用腰带: 'Utility Belt',
-    精致腰带: 'Fine Belt',
-    重革腰带: 'Heavy Belt',
-  };
-  for (const [zh, en] of Object.entries(poe2CnBaseAliases)) {
+  for (const [zh, en] of Object.entries(POE2_CN_BASE_ALIASES)) {
     baseZhLookup.set(zh, en);
   }
   const resolveCanonicalBaseZh = (rawBaseZh: string): string | undefined => {
@@ -870,6 +764,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     const canonicalBase =
       matchedUnique?.baseEn ??
       resolveCanonicalBaseZh(rawBaseZh) ??
+      resolveBaseItemName(toSimplifiedZh(rawBaseZh), game) ??
       (/^[\x00-\x7F]+$/.test(rawBaseZh) ? rawBaseZh : resolveCanonicalBaseFallback(rawBaseZh, rawEq.properties));
     const canonicalName = matchedUnique?.nameEn ?? rawNameZh;
     const baseName = canonicalBase;
@@ -886,6 +781,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
 
     // Extract any equipment-socketed Jewels (e.g. PoE 2 0.5 Grafted / Cardigan's Jewel sockets inside Gloves/Rings)
     const equipSocketedJewelMods: string[] = [];
+    const runes: string[] = [];
     let nonSkillSocketedCount = 0;
     for (const si of rawEq.socketedItems ?? []) {
       if (isWeGameGrantedSkillSocket(si)) continue;
@@ -895,6 +791,9 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
           ...extractModLines(si.implicitMods, notableEnByNorm, notableEnByZh),
           ...extractModLines(si.explicitMods, notableEnByNorm, notableEnByZh),
         );
+      } else {
+        const rawAugment = cleanWeGameMarkup(si.baseType || si.typeLine || si.name);
+        if (rawAugment) runes.push(resolveCanonicalBaseZh(rawAugment) ?? rawAugment);
       }
     }
     const socketCount = Array.isArray(rawEq.sockets) && rawEq.sockets.length > 0 ? rawEq.sockets.length : undefined;
@@ -941,6 +840,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       quality: parsedProps.quality,
       ...(socketCount !== undefined ? { socketCount, sockets: Array(socketCount).fill('S').join(' ') } : {}),
       ...(filledSocketCount !== undefined ? { filledSocketCount } : {}),
+      ...(runes.length > 0 ? { runes } : {}),
       weaponStats,
       armourStats,
       implicits,
