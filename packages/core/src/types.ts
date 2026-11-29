@@ -376,6 +376,8 @@ export interface GemInstance {
   skillMinion?: string;
   /** PoB selected 1-based minion skill index (`skillMinionSkill` / `skillMinionSkillCalcs`). */
   skillMinionSkill?: number;
+  /** Item loadout used by an equipped minion, referenced by its PoB item-set id. */
+  skillMinionItemSet?: string;
   /** Original PoB `<Gem nameSpec="..."/>` label (e.g. `Companion: Quadrilla`). */
   nameSpec?: string;
   /** Original PoB `<Gem skillId="..."/>` identifier when disambiguating multi-grantedEffect gems. */

@@ -1,5 +1,5 @@
 import { normalizeStatLineToEn } from '@webpob/i18n';
-import { poe1SelectedMinionSkillTypes, resolvePoe1SelectedMinion } from './poe1MinionRuntime.js';
+import { poe1NearbyScorch, poe1SelectedMinionSkillTypes, resolvePoe1SelectedMinion } from './poe1MinionRuntime.js';
 import {
   DAMAGE_TYPES,
   KeywordFlag,
@@ -843,7 +843,8 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
     timelessDataset,
     getTimelessLutBuffer,
   );
-  const timelessEval = evaluateTimelessJewels(activeSocketedJewels, tree, activeTreeNodes, {
+  const timelessEval = evaluateTimelessJewels(activeSocketedJewels, tree,
+    build.game === 'poe1' ? activeTreeNodesForRadius : activeTreeNodes, {
     game: build.game,
     lutLookup: timelessLutLookup,
     useOfficialSmallNodeRules: Boolean(timelessDataset),
@@ -861,7 +862,7 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
       )
       .map((id) => tree.nodes[id])
       .filter((n): n is NonNullable<typeof n> => Boolean(n)),
-    ...anointNodes,
+    ...anointNodes.filter((node) => build.game !== 'poe1' || !timelessEval.suppressedNodeIds.has(node.id)),
   ];
   const smallPassiveMult = computeSmallPassiveEffectMultiplier(allAllocatedNodeDefs);
 
@@ -1111,6 +1112,7 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
 
   // Allocated Anoint / Megalomaniac / Forbidden Flame+Flesh Notables
   for (const anointNode of anointNodes) {
+    if (build.game === 'poe1' && timelessEval.suppressedNodeIds.has(anointNode.id)) continue;
     db.addMods(parseModLines(anointNode.stats, `Anoint: ${anointNode.name.en}`));
   }
 
@@ -2386,6 +2388,17 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     activeAuraCount: 0,
     masteryCount: 0,
   });
+  if (build.game === 'poe1') {
+    // The parsed notable already supplies these stats; retain the ascendancy
+    // fallback only when a tree version does not supply the corresponding mod.
+    for (const [, mods] of db.entriesByPrefix('')) {
+      for (const mod of mods) {
+        if (mod.source === 'Ascendancy: Commander of Darkness' &&
+            mods.some(other => other.source === 'Tree: Commander of Darkness' &&
+              other.type === mod.type && other.value === mod.value)) mod.value = 0;
+      }
+    }
+  }
 
   // Pre-stat Build-Enabling Uniques BEFORE Auras so Ashes of the Stars (+GemLevel/+GemQuality) scales Aura Gems too!
   const preUniqueRes: PreStatUniqueResult = evaluatePreStatBuildEnablingUniques({
@@ -2424,6 +2437,15 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     build.game,
     { socketedJewels: allJewelItems, skipHeistBaseMagnitudes: true },
   );
+  if (build.game === 'poe1' && db.flag('EnemyCoveredInAshOnHitYou') &&
+      !cfg.rawInputs?.conditionEnemyCoveredInAsh) {
+    // Being able to cover an attacker does not establish that the configured enemy hit us.
+    for (const [, mods] of db.entriesByPrefix('EnemyFireDamageTaken')) {
+      for (const mod of mods) {
+        if (mod.source.endsWith('(Covered in Ash)')) mod.value = 0;
+      }
+    }
+  }
   // Scope PoE 2 Widowhail / Quiver Effect scaled offensive mods to ModFlag.Bow only for Unarmed Concoctions
   if (build.game === 'poe2' && isInitialMainUnarmedConcoction) {
     for (const [statName, modList] of db.entriesByPrefix('')) {
@@ -4121,7 +4143,8 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         effBaseExp > 0
           ? -Math.floor((effBaseExp + extraExposure) * exposureEffMult + 1e-9)
           : 0;
-      const targetExp = Math.min(dbTargetExp, auraExpVal);
+      const targetExp = Math.min(dbTargetExp, auraExpVal,
+        auraExpVal < 0 && exposureMinFloor !== null ? exposureMinFloor : 0);
       const currentCombinedExp = existingExpVal + auraExpVal;
       const delta = targetExp - currentCombinedExp;
       if (delta !== 0) {
@@ -7021,6 +7044,16 @@ function computeOffence(
   const baseBuses = splitModDBIntoActorBuses(globalDb, { game: build.game });
   if (auraMinionDb) mergeModDbInto(baseBuses.minionDb, auraMinionDb);
   if (auraEnemyDb) mergeModDbInto(baseBuses.enemyDb, auraEnemyDb);
+  if (build.game === 'poe1' && !build.config.rawInputs?.conditionEnemyScorched) {
+    const existingScorch = Math.max(0, ...baseBuses.enemyDb.entriesByPrefix('').flatMap(([, mods]) =>
+      mods.filter((mod) => mod.type === 'BASE' && /^(?:Elemental|Fire|Cold|Lightning)Resist$/.test(mod.name) &&
+        /Scorch/i.test(mod.source)).map((mod) => -Number(mod.value))));
+    const scorch = Math.max(0, poe1NearbyScorch(build, globalDb, baseBuses.enemyDb) - existingScorch);
+    if (scorch > 0) {
+      baseBuses.enemyDb.addMod({ name: 'ElementalResist', type: 'BASE', value: -scorch,
+        flags: 0, keywordFlags: 0, source: 'Nearby Scorch' });
+    }
+  }
   const shockOverrideVal = Math.max(0, globalDb.sum('BASE', 'ShockOverride'));
   const shockMinBase = Math.max(0, globalDb.sum('BASE', 'ShockMinimum'));
   if (build.config.enemyShocked || shockOverrideVal > 0 || shockMinBase > 0) {
@@ -7043,12 +7076,17 @@ function computeOffence(
           : ['ShockEffect', 'EnemyShockEffect', 'NonDamagingAilmentEffect'],
       );
     // Keep potential magnitude for Lightning Conduit even without Shocked.
+    const mainGroupForShock = build.skills.find(group => group.id === build.mainSkillGroupId);
+    const usesTotem = build.game === 'poe1' && mainGroupForShock?.gems.some(gem => {
+      const def = gem.enabled ? getGemById(build.game, gem.gemId) : undefined;
+      return def?.tags.includes('totem') || def?.skillTypes?.some(type => /^(?:totem|summonsattacktotem)$/i.test(type));
+    });
     const scaledDefaultShock = build.config.enemyShocked
       ? build.game === 'poe2'
         ? Math.max(build.config.shockValue, Math.floor(defaultShock * shockEffMult + 1e-9))
         : build.config.shockValue > 0
           ? build.config.shockValue
-          : Math.floor(defaultShock * shockEffMult + 1e-9)
+          : usesTotem ? 0 : Math.floor(defaultShock * shockEffMult + 1e-9)
       : 0;
     // Upstream PoB 1 CalcOffence.lua (Shaper of Storms): ShockMinimum (25%) scales with ShockEffect!
     const scaledShockMin = shockMinBase > 0 ? Math.floor(shockMinBase * shockEffMult + 1e-9) : 0;
@@ -7354,6 +7392,7 @@ function computeGroupOffence(
     sourcePrefix: string,
     extraSocketBonus = 0,
     overrideBaseCmods?: GemDefinition['compiledMods'],
+    mirrorQualityToMinion = false,
   ) => {
     const effectiveQuality = rawQuality + extraSocketBonus;
     if (effectiveQuality <= 0) return effectiveQuality;
@@ -7413,6 +7452,13 @@ function computeGroupOffence(
           `${sourcePrefix}: ${def.name.en} (Q${effectiveQuality})`,
           { game: build.game },
         );
+        if (build.game === 'poe1' && sourcePrefix === 'Support' && mirrorQualityToMinion) {
+          injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, scaledQMods.filter((mod) =>
+            (!mod.target || mod.target === 'skill') &&
+            /^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max))$/.test(mod.name)
+          ).map((mod) => ({ ...mod, target: 'minion' as const })),
+          `${sourcePrefix}: ${def.name.en} (Q${effectiveQuality})`, { game: build.game });
+        }
       }
     } else if (def.qualityStats) {
       for (const qs of def.qualityStats) {
@@ -7913,7 +7959,12 @@ function computeGroupOffence(
           keywordFlags: 0,
           source: `Support: Invert the Rules (Lv.${effSupLevel})`,
         });
-        applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus);
+        if ((chosen.def.minionBase || chosen.def.id === "poe1_raisespectre") && (chosen.def.modFlags & ModFlag.Attack) === 0) {
+          groupMinionDb.addMod({ name: 'InvertEleResChance', type: 'BASE', value: invChance,
+            flags: 0, keywordFlags: 0, source: `Support: Invert the Rules (Lv.${effSupLevel})` });
+        }
+        applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, undefined,
+          Boolean((chosen.def.minionBase || chosen.def.id === "poe1_raisespectre") && (chosen.def.modFlags & ModFlag.Attack) === 0));
         continue;
       }
       if (build.game === 'poe1' && lower === 'unholy trinity') {
@@ -8186,7 +8237,8 @@ function computeGroupOffence(
           { game: build.game },
         );
       }
-      applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, supCmods);
+      applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, supCmods,
+        Boolean((chosen.def.minionBase || chosen.def.id === "poe1_raisespectre") && (chosen.def.modFlags & ModFlag.Attack) === 0));
     }
     if (build.game === 'poe1' && slotItem && spellTotemEffLevel === undefined) {
       for (const rawL of [...slotItem.implicits, ...slotItem.explicits]) {
@@ -8477,6 +8529,30 @@ function computeGroupOffence(
           };
         })()
       : undefined);
+  if (build.game === 'poe1' && chosenActiveInst?.skillMinion === 'AnimatedArmour') {
+    const equipped = (build.itemSets?.find((set) => set.id === chosenActiveInst.skillMinionItemSet) ?? build.itemSets?.[0])?.equipped ?? build.equipped;
+    const main = build.items[equipped['Weapon 1'] ?? ''];
+    const weapon = main ? resolveItemEffectiveStats(main, 'poe1').weaponStats : undefined;
+    if (weapon) {
+      const smite = chosenActiveInst.skillMinionSkill === 2 || activeDef.id === 'poe1_animateguardianaltx';
+      const mult = smite ? 3.25 : 1;
+      resolvedMinionBase = { physicalMin: weapon.physicalMin * mult, physicalMax: weapon.physicalMax * mult,
+        elementalDamage: Object.fromEntries(Object.entries(weapon.elementalDamage ?? {}).map(([type, range]) =>
+          [type, range?.map((value) => value * mult)])),
+        attacksPerSecond: weapon.attacksPerSecond, critChance: weapon.critChance, critMultiplier: 130,
+        modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit | (smite ? ModFlag.Area : 0) |
+          weaponTypeToModFlags(weapon.weaponType, weapon.twoHanded),
+        conversions: smite ? { PhysicalToLightning: 50 } : {}, damageEffectivenessPct: mult * 100, baseLevel: activeLevel };
+      for (const slot of ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
+        const item = build.items[equipped[slot] ?? ''];
+        if (!item) continue;
+        const resolved = resolveItemEffectiveStats(item, 'poe1');
+        groupMinionDb.addMods(parseModLines([...resolved.globalImplicits, ...resolved.globalExplicits], `Minion equipment: ${slot}`, { game: 'poe1' })
+          .filter((mod) => !mod.name.startsWith('Minion') && !mod.name.startsWith('Enemy') &&
+            /^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max))$/.test(mod.name)));
+      }
+    }
+  }
   const isMinion = Boolean(resolvedMinionBase) && (activeDef.modFlags & ModFlag.Attack) === 0;
 
   // Full PoE 1 & PoE 2 Minion Offence Delegation (`minionDb` + `enemyDb` + `Data/Minions.lua`)
@@ -8488,6 +8564,9 @@ function computeGroupOffence(
         if (critChance !== undefined) resolvedMinionBase = { ...resolvedMinionBase, critChance };
       }
       const raw = build.config.rawInputs ?? {};
+      groupMinionDb.setCondition('MinionConstruct', Boolean(chosenActiveInst?.skillMinion &&
+        /^(?:AnimatedWeapon|AnimatedArmour|HolyLivingRelic|GuardianRelic)/.test(chosenActiveInst.skillMinion)));
+      groupMinionDb.setMultiplier('ParentPowerChargeMax', 3 + skillDb.sum('BASE', ['MaxPowerCharges', 'PowerChargesMax']));
       groupMinionDb.setCondition('EnemyHasDeathmark', Boolean(raw.deathmarkDeathmarkActive));
       if (Number(raw.multiplierNearbyCorpse ?? 0) > 0) groupMinionDb.setCondition('CorpseNearby', true);
       for (const [key, value] of Object.entries(skillDb.getEvalContext().multipliers)) {
@@ -8495,6 +8574,11 @@ function computeGroupOffence(
       }
       const addMinionMod = (name: string, type: Mod['type'], value: number) =>
         groupMinionDb.addMod({ name, type, value, flags: 0, keywordFlags: 0, source: 'Minion Configuration' });
+      for (const [element, color] of [['Fire', 'Red'], ['Cold', 'Green'], ['Lightning', 'Blue'], ['Chaos', 'White']] as const) {
+        const perSocket = groupMinionDb.sum('BASE', `PhysConvertTo${element}Per${color}Socket`);
+        const sockets = skillDb.getEvalContext().multipliers[`${color}SocketInGloves`] ?? 0;
+        if (perSocket > 0 && sockets > 0) addMinionMod(`PhysicalDamageConvertTo${element}`, 'BASE', perSocket * sockets);
+      }
       for (const [key, value] of Object.entries(raw)) {
         if (key.startsWith('minionsCondition')) groupMinionDb.setCondition(key.slice(16), Boolean(value));
         if (key.startsWith('minionCondition')) groupMinionDb.setCondition(key.slice(15), Boolean(value));
@@ -8678,7 +8762,11 @@ function computeGroupOffence(
     skillDb.setCondition('UsingUnarmed', true);
     skillDb.setCondition('Unarmed', true);
   }
-  const flags = isAttack
+  const secondaryCorpseExplosion = build.game === 'poe1' &&
+    activeNameLower === 'detonate dead of scavenging' && Boolean(resolvedPartStats?.corpseExplosionDamageType);
+  const flags = secondaryCorpseExplosion
+    ? (partModFlags & ~(ModFlag.Spell | ModFlag.Cast)) | ModFlag.Hit
+    : isAttack
     ? partModFlags | ModFlag.Attack | ModFlag.Hit | weaponModFlags
     : partModFlags | ModFlag.Spell | ModFlag.Cast | ModFlag.Hit;
   const proxyKwFlags =
@@ -9150,6 +9238,7 @@ function computeGroupOffence(
   if (build.game === 'poe1' && skillDb.getEvalContext().multipliers.ManaBurn === undefined) {
     const rawManaBurn = Number(
       build.config.rawInputs?.multiplierManaBurn ??
+        build.config.rawInputs?.multiplierManaBurnStacks ??
         build.config.rawInputs?.manaBurnStacks ??
         build.config.rawInputs?.tinctureManaBurn ??
         0,
@@ -10419,6 +10508,7 @@ function computeGroupOffence(
       100) / 100;
 
   if (build.game === 'poe1' && (kwFlags & KeywordFlag.Totem) !== 0) {
+    skillDb.setCondition('SummonedTotemRecently', true);
     const configured = build.config.rawInputs?.TotemsSummoned;
     const limit = resolvePoe1TotemLimit(skillDb, flags, kwFlags,
       compatibleSupportNames.has('ballista totem') || effectiveSkillTypeSet.has('totemsareballistae'));
@@ -10837,6 +10927,11 @@ function computeGroupOffence(
       maxMana: _defence.mana,
       maxEs: _defence.energyShield,
       ephemeralEdge: isAttack && hasEphemeralEdge && !ephemeralAlreadyApplied,
+      ...(build.game === 'poe1' && hasEphemeralEdge ? {
+        ephemeralEdgePct: Number(activeWeapons.main?.explicits.map((line) =>
+          line.match(/Added Maximum Lightning Damage equal to ([\d.]+)% of (?:your|player'?s?) Maximum Energy Shield/i)?.[1]
+        ).find((value) => value !== undefined) ?? 20),
+      } : {}),
       powerCharges: activePowerCharges > 0 ? activePowerCharges + flickExtraPowerCharge : 0,
       stages:
         xmlExplicitStages ??
@@ -10849,8 +10944,10 @@ function computeGroupOffence(
   for (const dt of DAMAGE_TYPES) {
     const extraRange = specialSkillDmg.flatAddedDamage[dt];
     if (extraRange) {
-      baseMin[dt] += extraRange.min;
-      baseMax[dt] += extraRange.max;
+      const addedEffectiveness = build.game === 'poe1' && isAttack && hasEphemeralEdge &&
+        !ephemeralAlreadyApplied && dt === 'Lightning' ? effectiveness : 1;
+      baseMin[dt] += extraRange.min * addedEffectiveness;
+      baseMax[dt] += extraRange.max * addedEffectiveness;
     }
   }
   if (specialSkillDmg.hitMoreMult !== 1) {
@@ -11356,6 +11453,8 @@ function computeGroupOffence(
           Math.max(
             0,
             skillDb.sum('BASE', `${gainModPrefix}${t}`, flags, kwFlags) +
+              (build.game === 'poe1' && skillDb.flag('CastOnCrit') && t === 'Chaos'
+                ? skillDb.sum('BASE', 'NonChaosDamageGainAsChaos', flags, kwFlags) : 0) +
               skillDb.sum('BASE', `Skill${gainModPrefix}${t}`, flags, kwFlags),
           ),
         )
@@ -12450,6 +12549,7 @@ function computeGroupOffence(
         Boolean(build.config.rawInputs?.conditionFrozen || skillDb.getEvalContext().conditions.Frozen);
       const effBaseEnemyRes = hitsIgnoreNonNegEleRes ? Math.min(0, baseEnemyRes) : baseEnemyRes;
       const nonCritElePen = skillDb.sum('BASE', 'NonCritElePen', flags, kwFlags);
+      const critElePen = build.game === 'poe1' ? skillDb.sum('BASE', [`Crit${dt}Penetration`, 'CritElementalPenetration'], flags, kwFlags) : 0;
       if (hitsIgnoreEleRes) {
         enemyFactor = 1;
       } else if (hasRakiata || invertEleResChance > 0 || uniqueGearResult?.enemyResistLowestElement) {
@@ -12479,8 +12579,8 @@ function computeGroupOffence(
             ? Math.min(0, effBaseEnemyRes)
             : build.game === 'poe2'
               ? (effBaseEnemyRes > minPenFloor ? Math.max(minPenFloor, Math.min(75, effBaseEnemyRes) - pen) : effBaseEnemyRes)
-              : Math.min(75, effBaseEnemyRes) - pen;
-        if (critIgnoresEleRes || critIgnoresNonNegEleRes || nonCritElePen !== 0) {
+              : Math.min(75, effBaseEnemyRes) - pen - critElePen;
+        if (critIgnoresEleRes || critIgnoresNonNegEleRes || nonCritElePen !== 0 || critElePen !== 0) {
           const critFactor = neverCrit || noCritExtra ? 1 : Math.max(1, critMultiplier / 100);
           const critFrac = neverCrit || noCritExtra ? 0 : critChance / 100;
           const nonCritMult = Math.max(0.05, 1 - nonCritRes / 100);

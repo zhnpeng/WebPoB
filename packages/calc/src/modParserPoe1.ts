@@ -120,6 +120,56 @@ function dmgModName(raw?: string): string {
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     poe1Only: true,
+    pattern: /^Minion Life is increased by their Overcapped Fire Resistance$/i,
+    build: (_, src) => [mkMod('MinionLifeIncreasedByOvercappedFireResistance', 'FLAG', true, src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Exposure you inflict applies at least -(\d+)% to the affected Resistance$/i,
+    build: (m, src) => [mkMod('ExposureMin', 'OVERRIDE', -Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^(\d+)% increased Global Critical Strike Chance if you've Summoned a Totem Recently$/i,
+    build: (m, src) => [{ ...mkMod('CritChance', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'SummonedTotemRecently' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^(?:You and nearby allies|Nearby allies) (?:gain|deal) (\d+)% increased Damage$/i,
+    build: (m, src) => [...(/^You and/i.test(m[0]) ? [mkMod('Damage', 'INC', Number(m[1]), src)] : []),
+      mkMod('MinionDamage', 'INC', Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Minions can hear the whispers for 5 seconds after they deal a Critical Strike$/i,
+    build: (_, src) => ['Damage', 'Speed'].map((name) => ({ ...mkMod(`Minion${name}`, 'INC', 50, src),
+      tags: [{ type: 'Condition' as const, var: 'NeverCrit', neg: true }] })),
+  },
+  {
+    poe1Only: true,
+    pattern: /^Minions have (\d+)% increased Critical Strike Chance per Maximum Power Charge you have$/i,
+    build: (m, src) => [{ ...mkMod('MinionCritChance', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'ParentPowerChargeMax' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Enemies near corpses you Spawned Recently are Chilled and Shocked$/i,
+    build: (_, src) => [{ ...mkMod('ShockOverride', 'BASE', 15, src),
+      tags: [{ type: 'Condition', var: 'SpawnedCorpseRecently' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^(\d+)% increased Aspect of the Avian Buff Effect$/i,
+    build: (m, src) => [mkMod('AspectOfTheAvianBuffEffect', 'INC', Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Aspect of the Avian also grants Avian's Might and Avian's Flight to nearby Allies$/i,
+    build: (_, src) => [mkMod('AspectOfTheAvianBuffsAffectAllies', 'FLAG', true, src)],
+  },
+  {
+    poe1Only: true,
     pattern: /^Minions' Base Attack Critical Strike Chance is equal to the Critical Strike Chance of your Main Hand Weapon$/i,
     build: (_, src) => [mkMod('MinionAttackCritIsEqualToParentMainHand', 'FLAG', true, src)],
   },

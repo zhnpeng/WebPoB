@@ -109,6 +109,7 @@ export interface CompactSkillPartEntry {
 
 export interface CompactGemEntry {
   id: string;
+  baseLv?: number;
   altIds?: string[];
   en: string;
   zh?: string;
@@ -660,6 +661,7 @@ function mergeAltIds(
 function hydrateLevelScaling(
   ls?: Record<string, CompactGemLevelEntry>,
   baseLevel?: NonNullable<GemDefinition['levelScaling']>[number],
+  referenceLevel = 20,
 ): GemDefinition['levelScaling'] | undefined {
   if (!ls) return undefined;
   const out: NonNullable<GemDefinition['levelScaling']> = {};
@@ -680,7 +682,7 @@ function hydrateLevelScaling(
     };
     count++;
   }
-  if (count > 0 && baseLevel && !out[20]) out[20] = baseLevel;
+  if (count > 0 && baseLevel && !out[referenceLevel]) out[referenceLevel] = baseLevel;
   return count > 0 ? out : undefined;
 }
 
@@ -1141,7 +1143,7 @@ function synthesizeGemDefinition(
     stats: entry.st,
     compiledMods,
     skillData,
-  } : undefined);
+  } : undefined, game === 'poe1' ? entry.baseLv ?? 20 : 20);
   const rawParts = hydrateSkillParts(entry.parts);
   const {
     compiledMods: patchedCompiledMods,

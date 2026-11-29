@@ -633,7 +633,8 @@ export function resolveActiveSkillPartAndStats(
       }
       const corpseDmg = Math.round(corpseLife * corpseExplosionPct);
       const prev = baseDamage[corpseExplosionDamageType];
-      baseDamage[corpseExplosionDamageType] = prev
+      baseDamage[corpseExplosionDamageType] = game === 'poe1' && skillKey === 'detonate dead of scavenging'
+        ? [corpseDmg, corpseDmg] : prev
         ? [prev[0] + corpseDmg, prev[1] + corpseDmg]
         : [corpseDmg, corpseDmg];
     }

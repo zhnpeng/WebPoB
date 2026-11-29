@@ -3658,6 +3658,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     (minionBase.damageEffectivenessPct ?? (isPoe1HolyRelic ? 250 : 100)) / 100;
 
   if (game === 'poe1') {
+    minionDb.setCondition('averageRepeat', true);
     minionDb.setCondition('averageRepeat|alwaysFinalRepeat', true);
     const repeatCount = Math.max(1, 1 + minionDb.sum('BASE', 'RepeatCount', flags, kwFlags));
     if (repeatCount > 1 && !minionDb.flag('NoRepeatBonuses', flags, kwFlags)) {
@@ -4050,7 +4051,9 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       const baseRes = Math.min(enemyMaxRes, rawBaseRes);
       const pen = minionDb.sum('BASE', [`${dt}Penetration`, 'ElementalPenetration'], flags, kwFlags);
       const effRes = clamp(baseRes - pen, -200, enemyMaxRes);
-      enemyFactor = 1 - effRes / 100;
+      const invertChance = game === 'poe1' ? clamp(minionDb.sum('BASE', 'InvertEleResChance', flags, kwFlags), 0, 100) / 100 : 0;
+      enemyFactor = (1 - effRes / 100) * (1 - invertChance) +
+        (1 - (-baseRes - pen) / 100) * invertChance;
     } else {
       typeTakenInc += enemyDb.sum('INC', 'ChaosDamageTaken', flags, kwFlags);
       typeTakenMore *= enemyDb.more('ChaosDamageTaken', flags, kwFlags);
@@ -4132,10 +4135,27 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   const activeCount = resolveActiveMinionCount(input);
 
   // Step I: Per-minion & Group Ailments (Poison / Bleed / Ignite / skillData DoTs)
+  let ailmentEnemyDb = enemyDb;
+  if (game === 'poe1' && enemyDb.entriesByPrefix('BuffExpireFaster').some(([, mods]) =>
+    mods.some((mod) => /Temporal Chains/i.test(mod.source)))) {
+    // Current PoE 1 Temporal Chains scales its expiration modifier with curse
+    // effect. Minions use that modifier without the legacy boss correction.
+    ailmentEnemyDb = new ModDB();
+    const curseEffect = Math.max(0, 1 + (input.playerDb?.sum('INC', 'CurseEffect') ?? 0) / 100);
+    for (const [, mods] of enemyDb.entriesByPrefix('')) {
+      for (const mod of mods) {
+        if (mod.source === 'Temporal Chains (Boss Curse Effect)') continue;
+        ailmentEnemyDb.addMod(mod.name === 'BuffExpireFaster' && mod.type === 'MORE' &&
+          typeof mod.value === 'number' && mod.value < 0 && /Temporal Chains/i.test(mod.source)
+          ? { ...mod, value: -Math.floor(-mod.value * curseEffect) } : mod);
+      }
+    }
+    ailmentEnemyDb.setEvalContext(enemyDb.getEvalContext());
+  }
   const perMinionAilments = computeAuthenticAilmentAndSkillDots({
     game,
     skillDb: minionDb,
-    enemyDb,
+    enemyDb: ailmentEnemyDb,
     baseDamageByType: convertedBaseAvg,
     baseDamageRangeByType: convertedBaseRange,
     preMitigationHitByType,

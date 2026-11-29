@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type GemInstance, type Mod } from '@webpob/core';
-import { xmlToBuild } from '@webpob/codec';
-import { hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData } from '@webpob/data';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
+import { getGemById, hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData } from '@webpob/data';
 import { calculateBuild } from './engine.js';
 import { ModDB } from './modDb.js';
 import { parseModLine } from './modParser.js';
 import { computeMinionGroupOffence, splitModDBIntoActorBuses } from './skillActorRuntime.js';
-import { poe1MonsterSpellDamage, poe1SelectedMinionSkillTypes, resolvePoe1SelectedMinion } from './poe1MinionRuntime.js';
+import { poe1MonsterSpellDamage, poe1NearbyScorch, poe1SelectedMinionSkillTypes, resolvePoe1SelectedMinion } from './poe1MinionRuntime.js';
+import { evaluateAurasAndWatchersEye } from './clusterAndReservation.js';
 
 const mod = (name: string, type: Mod['type'], value: Mod['value'], flags = 0): Mod =>
   ({ name, type, value, flags, keywordFlags: 0, source: 'Synthetic' });
@@ -40,6 +41,196 @@ const xmlGem = (name: string, level = 20, quality = 0) =>
   `<Gem nameSpec="${name}" level="${level}" quality="${quality}" enabled="true"/>`;
 
 describe('PoE 1 minion and trigger mechanism regressions', () => {
+  it('scales minion poison expiration with the summoner curse effect', () => {
+    const minionDb = new ModDB();
+    minionDb.addMod(mod('PoisonChance', 'BASE', 100));
+    const enemyDb = new ModDB();
+    enemyDb.addMod({ ...mod('BuffExpireFaster', 'MORE', -20), source: 'Aura/Buff: Temporal Chains' });
+    const playerDb = new ModDB();
+    const run = () => computeMinionGroupOffence({ game: 'poe1', minionBase: plainMinion,
+      minionDb, enemyDb, playerDb }).perMinion.poisonDps;
+    const base = run();
+    expect(base).toBeGreaterThan(0);
+    playerDb.addMod(mod('CurseEffect', 'INC', 50));
+    expect(run() / base).toBeCloseTo(0.8 / 0.7, 2);
+  });
+
+  it('restricts Hulking Miscreation bonuses to constructed minions', () => {
+    const build = buildXml(xmlGem('Raise Spectre'), '', '<Input name="spectreIds" string="RobotArgusHigh"/>');
+    const minionDb = new ModDB();
+    evaluateAurasAndWatchersEye({ build, playerDb: new ModDB(), minionDb });
+    expect(minionDb.sum('INC', 'Damage')).toBe(0);
+    minionDb.setCondition('MinionConstruct', true);
+    expect(minionDb.sum('INC', 'Damage')).toBe(100);
+    expect(minionDb.sum('INC', 'Speed')).toBe(30);
+  });
+
+  it('applies an exposure minimum to an enabled utility skill', () => {
+    const run = (floor: boolean) => calculateBuild(buildXml(xmlGem('Fireball') + xmlGem('Wave of Conviction'), '',
+      '<Input name="waveOfConvictionExposureType" string="Fire"/><Input name="customMods" string="' +
+      (floor ? '&#10;Exposure you inflict applies at least -18% to the affected Resistance' : '') + '"/>')).offence.averageHit;
+    expect(run(true) / run(false)).toBeCloseTo(1.18 / 1.15, 2);
+  });
+
+  it('keeps an allies-only damage aura off the summoner', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Nearby allies gain 18% increased Damage', 'Synthetic', { game: 'poe1' }));
+    expect(db.sum('INC', 'Damage')).toBe(0);
+    expect(db.sum('INC', 'MinionDamage')).toBe(18);
+  });
+
+  it('requires an explicit enemy state for the reactive Ash modifier', () => {
+    const items = '<Item id="1">Rarity: UNIQUE\nSynthetic Amulet\nAmber Amulet\nCover Enemies in Ash when they Hit you</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet>';
+    const base = calculateBuild(buildXml(xmlGem('Fireball'))).offence.averageHit;
+    const reactive = calculateBuild(buildXml(xmlGem('Fireball'), items)).offence.averageHit;
+    expect(reactive).toBe(base);
+  });
+
+  it('does not invent a shock magnitude for a totem condition alone', () => {
+    const gems = xmlGem('Kinetic Fusillade') + xmlGem('Ballista Totem');
+    const items = '<Item id="1">Rarity: NORMAL\nDriftwood Wand\nPhysical Damage: 10-10\nAttacks per Second: 1.00\nCritical Strike Chance: 0%</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>';
+    const run = (config: string) => calculateBuild(buildXml(gems, items, config)).offence.averageHit;
+    const base = run('');
+    expect(run('<Input name="conditionEnemyShocked" boolean="true"/>')).toBe(base);
+    expect(run('<Input name="conditionEnemyShocked" boolean="true"/><Input name="shockValue" number="20"/>')).toBeGreaterThan(base * 1.19);
+  });
+
+  it('uses only corpse damage for Scavenging and excludes spell damage bonuses', () => {
+    const run = (custom: string) => calculateBuild(buildXml(xmlGem('Detonate Dead of Scavenging'), '',
+      '<Input name="corpseLife" number="10000"/><Input name="customMods" string="' + custom + '"/>')).offence.averageHit;
+    expect(run('100% increased Spell Damage')).toBe(run(''));
+    expect(run('100% increased Fire Damage')).toBeGreaterThan(run('') * 1.9);
+  });
+
+  it('scales a nearby Scorch source from guardian equipment independently', () => {
+    const build = buildXml('<Gem nameSpec="Animate Guardian" level="20" quality="0" enabled="true" skillMinionItemSet="2"/>',
+      '<Item id="1">Rarity: NORMAL\nIron Greaves\nNearby Enemies are Scorched\n40% increased Effect of Scorch</Item><ItemSet id="1"/><ItemSet id="2"><Slot name="Boots" itemId="1"/></ItemSet>');
+    const enemy = new ModDB();
+    enemy.addMod(mod('Scorched', 'FLAG', true));
+    expect(poe1NearbyScorch(build, new ModDB(), enemy)).toBe(24);
+    build.game = 'poe2';
+    expect(poe1NearbyScorch(build, new ModDB(), enemy)).toBe(0);
+  });
+
+  it('uses overcapped minion fire resistance and inherited Blood Magic for Instability life', () => {
+    const db = new ModDB();
+    db.addMods([mod('Instability', 'FLAG', true), mod('LifeIncreasedByOvercappedFireResistance', 'FLAG', true),
+      mod('BloodMagic', 'FLAG', true), mod('FireResist', 'BASE', 100)]);
+    const selected = resolvePoe1SelectedMinion(gem('GuardianRelicAll', 5), 20,
+      { minionLevelIsPlayerLevel: 85 }, db, 85)!;
+    expect(db.sum('INC', 'Life')).toBe(65);
+    expect(db.more('Life')).toBeCloseTo(1.1);
+    expect(selected.profile.elementalDamage!.Fire![0]).toBeGreaterThan(0);
+  });
+
+  it('converts minion physical damage using the glove socket colours', () => {
+    const build = buildXml('<Gem nameSpec="Herald of Agony" level="20" quality="0" enabled="true" skillMinion="HeraldOfAgonySpiderPlated"/>',
+      '<Item id="1">Rarity: NORMAL\nWool Gloves\nSockets: W-W-W-W\nMinions convert 25% of Physical Damage to Chaos Damage per White Socket</Item><Slot name="Gloves" itemId="1"/>');
+    const output = calculateBuild(build).offence;
+    expect(output.damageByType.Physical?.average ?? 0).toBe(0);
+    expect(output.damageByType.Chaos!.average).toBeGreaterThan(0);
+  });
+
+  it('applies critical elemental penetration to confirmed spell critical hits', () => {
+    const build = buildXml(xmlGem('Freezing Pulse'), '', '<Input name="customMods" string="10000% increased Critical Strike Chance"/>');
+    const base = calculateBuild(build).offence.averageHit;
+    build.config.customMods += '\nCritical Strikes Penetrate 10% of Enemy Elemental Resistances';
+    expect(calculateBuild(build).offence.averageHit / base).toBeCloseTo(1.1, 2);
+  });
+
+  it('adds non-chaos damage as chaos to a Cast on Critical Strike payload', () => {
+    const build = buildXml(xmlGem('Cyclone') + xmlGem('Ice Spear') + xmlGem('Cast On Critical Strike'),
+      '<Item id="1">Rarity: NORMAL\nRusted Sword\nPhysical Damage: 10-10\nAttacks per Second: 1.00\nCritical Strike Chance: 100%</Item><Slot name="Weapon 1" itemId="1"/>',
+      '<Input name="customMods" string="10000% increased Critical Strike Chance"/>');
+    build.skills[0]!.mainActiveSkillIndex = 2;
+    expect(calculateBuild(build).offence.damageByType.Chaos?.average ?? 0).toBe(0);
+    build.config.customMods += '\nGain 20% of Non-Chaos Damage as Extra Chaos Damage';
+    expect(calculateBuild(build).offence.damageByType.Chaos?.average ?? 0).toBeGreaterThan(0);
+  });
+
+  it('preserves the reference level of exceptional supports', () => {
+    const echo = getGemById('poe1', 'poe1_supportgreaterspellecho')!;
+    expect(echo.levelScaling?.[3]?.compiledMods?.find((mod) => mod.name === 'RepeatPerRepeatDamage')?.value).toBe(14);
+    expect(echo.levelScaling?.[4]?.compiledMods?.find((mod) => mod.name === 'RepeatPerRepeatDamage')?.value).toBe(16);
+  });
+
+  it('preserves an equipped minion item-set selection through XML round trips', () => {
+    const build = buildXml('<Gem nameSpec="Animate Guardian" level="20" quality="0" enabled="true" skillMinion="AnimatedArmour" skillMinionItemSet="2"/>');
+    expect(build.skills[0]!.gems[0]!.skillMinionItemSet).toBe('2');
+    expect(xmlToBuild(buildToPobXml(build)).skills[0]!.gems[0]!.skillMinionItemSet).toBe('2');
+  });
+
+  it('uses the minion weapon loadout instead of the summoner weapon', () => {
+    const build = buildXml('<Gem nameSpec="Animate Guardian" level="20" quality="0" enabled="true" skillMinion="AnimatedArmour" skillMinionItemSet="2"/>',
+      '<Item id="1">Rarity: NORMAL\nRusted Sword\nPhysical Damage: 10-10\nAttacks per Second: 1.00\nCritical Strike Chance: 0%</Item><Item id="2">Rarity: NORMAL\nRusted Sword\nPhysical Damage: 100-100\nAttacks per Second: 1.00\nCritical Strike Chance: 0%</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet><ItemSet id="2"><Slot name="Weapon 1" itemId="2"/></ItemSet>');
+    const equipped = calculateBuild(build).offence.damageByType.Physical!.average;
+    build.skills[0]!.gems[0]!.skillMinionItemSet = '1';
+    expect(equipped / calculateBuild(build).offence.damageByType.Physical!.average).toBeCloseTo(10, 1);
+  });
+
+  it('shares the Carrion Golem physical buff with another minion', () => {
+    const build = buildXml(xmlGem('Summon Raging Spirit'));
+    const base = calculateBuild(build).offence.averageHit;
+    build.skills.push({ id: 'golem', label: 'Synthetic golem', enabled: true, gems: [{ instanceId: 'golem', gemId: 'poe1_summoncarriongolem', level: 20, quality: 0, enabled: true }] });
+    expect(calculateBuild(build).offence.averageHit).toBeGreaterThan(base * 1.1);
+  });
+
+  it('requires a recently spawned corpse for Corpse Pact shock', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Enemies near corpses you Spawned Recently are Chilled and Shocked', 'Synthetic', { game: 'poe1' }));
+    expect(db.sum('BASE', 'ShockOverride')).toBe(0);
+    db.setCondition('SpawnedCorpseRecently', true);
+    expect(db.sum('BASE', 'ShockOverride')).toBe(15);
+  });
+
+  it('recognizes the historical nearby-corpse wording for Plaguebringer', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('With at least one nearby corpse, you and nearby Allies deal 10% more Damage', 'Synthetic', { game: 'poe1' }));
+    db.setCondition('CorpseNearby', true);
+    expect(splitModDBIntoActorBuses(db, { game: 'poe1' }).minionDb.more('Damage')).toBeCloseTo(1.1);
+  });
+
+  it('retains tincture penetration after melee weapon text is normalized to attacks', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Attack Damage Penetrates 1% Elemental Resistances per Mana Burn, up to a maximum of 200%', 'Synthetic', { game: 'poe1' }));
+    db.setMultiplier('ManaBurn', 300);
+    expect(db.sum('BASE', 'ElementalPenetration', ModFlag.Attack | ModFlag.Hit)).toBe(200);
+  });
+
+  it('applies resistance inversion chance to a minion hit', () => {
+    const db = new ModDB();
+    const input = { game: 'poe1' as const, minionBase: { ...plainMinion, physicalMin: 0, physicalMax: 0,
+      elementalDamage: { Cold: [100, 100] as [number, number] } }, minionDb: db, enemyDb: new ModDB(), enemyConfig: { enemyColdResist: 50 } };
+    const base = computeMinionGroupOffence(input).perMinion.averageHit;
+    db.addMod(mod('InvertEleResChance', 'BASE', 25));
+    expect(computeMinionGroupOffence(input).perMinion.averageHit / base).toBeCloseTo(1.5);
+  });
+
+  it('scales Avian buffs and shares the additional nearby ally buff', () => {
+    const build = buildXml(xmlGem('Aspect of the Avian', 30), '', '<Input name="aspectOfTheAvianAviansMight" boolean="true"/>');
+    const playerDb = new ModDB();
+    playerDb.addMods(parseModLine('100% increased Aspect of the Avian Buff Effect', 'Synthetic', { game: 'poe1' }));
+    playerDb.addMods(parseModLine("Aspect of the Avian also grants Avian's Might and Avian's Flight to nearby Allies", 'Synthetic', { game: 'poe1' }));
+    const minionDb = new ModDB();
+    evaluateAurasAndWatchersEye({ build, playerDb, minionDb });
+    expect(minionDb.sum('BASE', 'DoubleDamageChance')).toBe(48);
+  });
+
+  it('routes external nearby ally damage bonuses to the minion actor', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Nearby allies gain 18% increased Damage', 'Synthetic', { game: 'poe1' }));
+    expect(splitModDBIntoActorBuses(db, { game: 'poe1' }).minionDb.sum('INC', 'Damage')).toBe(18);
+  });
+
+  it('gives eligible minions the whispers damage and speed bonuses', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Minions can hear the whispers for 5 seconds after they deal a Critical Strike', 'Synthetic', { game: 'poe1' }));
+    const minion = splitModDBIntoActorBuses(db, { game: 'poe1' }).minionDb;
+    expect(minion.sum('INC', 'Damage')).toBe(50);
+    expect(minion.sum('INC', 'Speed')).toBe(50);
+    minion.setCondition('NeverCrit', true);
+    expect(minion.sum('INC', 'Damage')).toBe(0);
+  });
   it('keeps minion-to-player damage semantics on the player actor', () => {
     const db = new ModDB();
     db.addMods([mod('MinionDamageAppliesToPlayer', 'FLAG', true), mod('MinionDamageAppliesToPlayerPct', 'BASE', 250)]);

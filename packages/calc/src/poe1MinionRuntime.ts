@@ -1,4 +1,4 @@
-import { KeywordFlag, ModFlag, type GemInstance } from '@webpob/core';
+import { KeywordFlag, ModFlag, type Build, type GemInstance } from '@webpob/core';
 import { type MinionBaseProfile } from './skillActorRuntime.js';
 import { getPoe1SpellTotemLevel, getPoe1TotemBaseLife } from './multiPartAndMetaRuntime.js';
 import { ModDB } from './modDb.js';
@@ -7,6 +7,34 @@ import { ModDB } from './modDb.js';
 export function poe1MonsterSpellDamage(level: number, baseEffectiveness: number, incrementalEffectiveness: number): number {
   return (3.885209 + 0.360246 * (level - 1)) * baseEffectiveness *
     Math.pow(1 + incrementalEffectiveness, level - 1);
+}
+
+/** Nearby Scorch sources supply a base magnitude; guardian equipment scales its own source. */
+export function poe1NearbyScorch(build: Build, playerDb: ModDB, enemyDb: ModDB): number {
+  if (build.game !== 'poe1') return 0;
+  const sources = new Set(enemyDb.entriesByPrefix('Scorched').flatMap(([, mods]) =>
+    mods.filter((mod) => mod.type === 'FLAG' && mod.value === true).map((mod) => mod.source)));
+  let magnitude = sources.size * 10 * Math.max(0, 1 + playerDb.sum('INC', ['EnemyScorchEffect', 'ScorchEffect']) / 100);
+  const sets = new Set<string>();
+  for (const group of build.skills) {
+    if (!group.enabled) continue;
+    for (const gem of group.gems) {
+      if (!gem.enabled || !gem.gemId.startsWith('poe1_animateguardian')) continue;
+      const set = build.itemSets?.find((itemSet) => itemSet.id === gem.skillMinionItemSet) ?? build.itemSets?.[0];
+      const key = set?.id ?? 'active';
+      if (sets.has(key)) continue;
+      sets.add(key);
+      const equipped = set?.equipped ?? build.equipped;
+      for (const slot of ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
+        const item = build.items[equipped[slot] ?? ''];
+        const lines = [...(item?.implicits ?? []), ...(item?.explicits ?? [])];
+        if (!lines.some((line) => /^Nearby Enemies are Scorched$/i.test(line))) continue;
+        const effect = lines.reduce((total, line) => total + Number(line.match(/^([\d.]+)% increased Effect of Scorch$/i)?.[1] ?? 0), 0);
+        magnitude += 10 * (1 + effect / 100);
+      }
+    }
+  }
+  return Math.min(30, Math.floor(magnitude));
 }
 
 export interface Poe1SelectedMinion {
@@ -18,10 +46,10 @@ export interface Poe1SelectedMinion {
 
 export function poe1SelectedMinionSkillTypes(gem: GemInstance): string[] | undefined {
   if (gem.skillMinion === 'Metadata/Monsters/LeagueCrucible/Cold/Pyromaniac') {
-    return ['Spell', 'Damage', 'Area', 'Projectile', 'Multicastable', 'Triggerable', 'AreaSpell'];
+    return ['Spell', 'Damage', 'Area', 'Projectile', 'ProjectilesFromUser', 'Multicastable', 'Triggerable', 'AreaSpell'];
   }
   if (gem.skillMinion?.includes('/Hydra/HydraHigh_') || gem.skillMinion === 'HeraldOfAgonySpiderPlated') {
-    return ['Attack', 'Damage', 'Projectile', 'RangedAttack'];
+    return ['Attack', 'Damage', 'Projectile', 'ProjectilesFromUser', 'RangedAttack'];
   }
   if (gem.skillMinion?.startsWith('AxisEliteSoldierDominatingBlow')) {
     return ['Attack', 'Damage', 'Melee', 'MeleeSingleTarget', 'Multistrikeable'];
@@ -83,6 +111,15 @@ export function resolvePoe1SelectedMinion(
   }
   if (((monster === 'SummonedStoneGolem' && (gem.skillMinionSkill ?? 1) > 3) ||
     (monster === 'GuardianRelicAll' && (gem.skillMinionSkill ?? 1) > 4)) && db.flag('Instability')) {
+    if (db.flag('LifeIncreasedByOvercappedFireResistance')) {
+      const cap = Math.min(90, 75 + db.sum('BASE', ['FireResistMax', 'ElementalResistMax'], 0, KeywordFlag.Minion));
+      const uncapped = 40 + db.sum('BASE', ['FireResist', 'ElementalResist'], 0, KeywordFlag.Minion);
+      add('Life', 'INC', Math.max(0, uncapped - cap));
+    }
+    if (db.flag('BloodMagic') && !db.calcStat('Life', 0, KeywordFlag.Minion).sources.some((mod) =>
+      mod.type === 'MORE' && /Blood Magic/i.test(mod.source))) {
+      db.addMod({ name: 'Life', type: 'MORE', value: 10, flags: 0, keywordFlags: 0, source: 'Minion keystone: Blood Magic' });
+    }
     const lifeMult = monster === 'GuardianRelicAll' ? 4 : 7.25;
     const life = Math.floor(getPoe1TotemBaseLife(minionLevel) * lifeMult) + db.sum('BASE', 'Life', 0, KeywordFlag.Minion);
     const maxLife = Math.round(life * Math.max(0, 1 + db.sum('INC', 'Life', 0, KeywordFlag.Minion) / 100) * db.more('Life', 0, KeywordFlag.Minion));

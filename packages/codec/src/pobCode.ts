@@ -326,6 +326,8 @@ export function buildToPobXml(build: Build): string {
           gem.skillMinionSkill !== undefined && gem.skillMinionSkill >= 1
             ? ` skillMinionSkill="${gem.skillMinionSkill}"`
             : '';
+        const gemSkillMinionItemSetAttr = gem.skillMinionItemSet
+          ? ` skillMinionItemSet="${escapeXml(gem.skillMinionItemSet)}"` : '';
         const gemSkillIdAttr =
           gem.skillIdAttr ? ` skillId="${escapeXml(gem.skillIdAttr)}"` : '';
         const gemCorrupted = gem.corrupted;
@@ -341,7 +343,7 @@ export function buildToPobXml(build: Build): string {
             ? ` corruptLevel="${gem.corruptLevel}"`
             : '';
         lines.push(
-          `        <Gem gemId="${escapeXml(gem.gemId)}"${gemSkillIdAttr} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${global1Attr}${global2Attr} />`,
+          `        <Gem gemId="${escapeXml(gem.gemId)}"${gemSkillIdAttr} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionItemSetAttr}${global1Attr}${global2Attr} />`,
         );
       }
       lines.push(`      </Skill>`);
@@ -907,6 +909,8 @@ export function xmlToBuild(xml: string): Build {
             ...(gemCorrupted !== undefined ? { corrupted: gemCorrupted } : {}),
             ...(gemSkillMinion ? { skillMinion: gemSkillMinion } : {}),
             ...(gemSkillMinionSkill !== undefined ? { skillMinionSkill: gemSkillMinionSkill } : {}),
+            ...(gAttrs.skillMinionItemSet && gAttrs.skillMinionItemSet !== 'nil'
+              ? { skillMinionItemSet: gAttrs.skillMinionItemSet } : {}),
             ...(gAttrs.nameSpec ? { nameSpec: gAttrs.nameSpec } : {}),
             ...(gAttrs.skillId && gAttrs.skillId !== 'nil' ? { skillIdAttr: gAttrs.skillId } : {}),
             ...(Number.isFinite(parsedCount) && parsedCount > 1 ? { count: Math.round(parsedCount) } : {}),

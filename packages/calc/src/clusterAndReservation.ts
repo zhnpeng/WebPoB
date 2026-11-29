@@ -24,6 +24,7 @@ import { resolveItemEffectiveStats } from './localItem.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { canSupportActiveSkill, injectCompiledGemMods } from './skillActorRuntime.js';
+import { poe1MonsterSpellDamage } from './poe1MinionRuntime.js';
 
 // ============================================================================
 // Shared Helpers
@@ -4041,7 +4042,7 @@ export function evaluateAurasAndWatchersEye(
         : scaledQualityMods.length > 0
           ? scaledQualityMods
           : undefined;
-    const compiledMods =
+    let compiledMods =
       rawCombinedMods && lowerAuraName === 'sigil of power'
         ? rawCombinedMods.filter((m, idx, arr) => {
             const sig = `${m.name}|${m.type}|${m.value}|${m.flags ?? 0}|${m.keywordFlags ?? 0}|${m.target ?? ''}|${JSON.stringify(m.tags ?? [])}`;
@@ -4055,6 +4056,19 @@ export function evaluateAurasAndWatchersEye(
           })
         : rawCombinedMods;
     const sourceLabel = `Aura/Buff: ${def.name.en}${effLevel !== gemInst.level ? ` (Lv.${effLevel})` : ''}`;
+    if (build.game === 'poe1' && lowerAuraName === 'aspect of the avian') {
+      const effect = Math.max(0, 1 + playerDb.sum('INC', 'AspectOfTheAvianBuffEffect') / 100);
+      compiledMods = compiledMods?.map((mod) => typeof mod.value === 'number'
+        ? { ...mod, value: mod.value * effect } : mod);
+      for (const db of [playerDb, minionDb]) {
+        db.setCondition('AviansMightActive', Boolean(build.config.rawInputs?.aspectOfTheAvianAviansMight));
+        db.setCondition('AviansFlightActive', Boolean(build.config.rawInputs?.aspectOfTheAvianAviansFlight));
+      }
+      if (playerDb.flag('AspectOfTheAvianBuffsAffectAllies') && compiledMods) {
+        injectCompiledGemMods(playerDb, enemyDb, minionDb, compiledMods.filter((mod) => mod.target === 'player')
+          .map((mod) => ({ ...mod, target: 'minion' as const })), `${sourceLabel} (Nearby allies)`, { game: build.game });
+      }
+    }
     const parsedBaseMods =
       compiledMods && compiledMods.length > 0 ? [] : parseModLines(rawStats, sourceLabel);
 
@@ -4197,7 +4211,8 @@ export function evaluateAurasAndWatchersEye(
       ? !affectedByGenerosity && !affectedByPhrecia && !isEnemyOnlyAura
       : true;
     const appliesToMinions =
-      isOfferingBuff || (isAura && !isEnemyOnlyAura && !supremeEgo && !auraRestrict.onlyYouAndLinked);
+      isOfferingBuff || (isAura && !isEnemyOnlyAura && !supremeEgo &&
+        (!auraRestrict.onlyYouAndLinked || (build.game === 'poe1' && build.config.rawInputs?.linkedToMinion === true)));
     const offeringEffectMult = Math.max(0, 1 + (qualOfferingBuffEffInc + playerDb.sum('INC', 'OfferingEffect')) / 100);
 
     const isBannerAura =
@@ -4404,6 +4419,13 @@ export function evaluateAurasAndWatchersEye(
     let minionMods: Mod[] = [];
 
     if (compiledMods && compiledMods.length > 0) {
+      if (build.game === 'poe1' && lowerAuraName === 'summon carrion golem') {
+        const buff = compiledMods.filter((m) => m.target === 'minion' && /^Physical(?:Min|Max)$/.test(m.name));
+        injectCompiledGemMods(playerDb, enemyDb, minionDb, buff, sourceLabel, {
+          game: build.game,
+          effectMultiplier: Math.max(0, 1 + (poe1GolemBuffEffectPct + qualGolemBuffEffInc + skillSpecificEffectPct) / 100),
+        });
+      }
       const enemyCmods = compiledMods.filter((m) => m.target === 'enemy');
       // Only `target === 'player'` modifiers are global aura/buff grants; `target === undefined` or `'skill'`
       // on Heralds / Tempest Shield are local to that skill's own secondary hit/orb.
@@ -4778,6 +4800,51 @@ export function evaluateAurasAndWatchersEye(
     }
   }
 
+  if (build.game === 'poe1') {
+    if (build.config.rawInputs?.feedingFrenzyFeedingFrenzyActive && playerDb.flag('SpiritualCommand')) {
+      playerDb.addMod(mkMod('Speed', 'INC', 10, 'Feeding Frenzy (Spiritual Command)', ModFlag.Attack));
+    }
+    for (const group of build.skills) {
+      if (!group.enabled) continue;
+      const golem = group.gems.find((gem) => gem.enabled && gem.gemId === 'poe1_summonlightninggolem' && gem.enableGlobal1 !== false);
+      if (golem) {
+        const def = lookupGem('poe1', golem.gemId)!;
+        const level = Math.min(40, golem.level + resolveGemBonuses(def, playerDb, []).levelBonus);
+        const monsterLevel = Number(def.levelScaling?.[level]?.skillData?.minionLevel ?? def.skillData?.minionLevel ?? 70);
+        const damage = poe1MonsterSpellDamage(monsterLevel, 0.16249999403954, 0.019999999552965);
+        for (const db of [playerDb, minionDb]) {
+          db.addMods([mkMod('LightningMin', 'BASE', Math.round(damage * 0.2), 'Minion aura: Lightning Golem', ModFlag.Attack),
+            mkMod('LightningMax', 'BASE', Math.round(damage * 1.8), 'Minion aura: Lightning Golem', ModFlag.Attack),
+            mkMod('LightningMin', 'BASE', Math.round(damage * 0.12), 'Minion aura: Lightning Golem', ModFlag.Spell),
+            mkMod('LightningMax', 'BASE', Math.round(damage * 1.08), 'Minion aura: Lightning Golem', ModFlag.Spell)]);
+        }
+        break;
+      }
+    }
+  }
+
+  // Elemental Relics cast their auras at their monster level (capped at 85).
+  if (build.game === 'poe1' && build.skills.some((group) => group.enabled && group.gems.some(
+    (gem) => gem.enabled && gem.gemId === 'poe1_summonelementalrelic' && gem.enableGlobal1 !== false))) {
+    const level = Math.min(85, build.level);
+    const damage = poe1MonsterSpellDamage(level, 2.25, 0.023000000044703);
+    const addAura = (name: string, mods: Mod[]) => {
+      if (activeAurasAffectingPlayer.has(name)) return;
+      activeAurasAll.add(name);
+      activeAurasAffectingPlayer.add(name);
+      playerDb.setCondition(`AffectedBy${name}`, true);
+      minionDb.setCondition(`AffectedBy${name}`, true);
+      playerDb.addMods(mods);
+      minionDb.addMods(mods);
+    };
+    addAura('Anger', [mkMod('FireMin', 'BASE', Math.round(damage * 0.35), 'Minion aura: Anger'),
+      mkMod('FireMax', 'BASE', Math.round(damage * 0.5), 'Minion aura: Anger')]);
+    addAura('Wrath', [mkMod('LightningMin', 'BASE', Math.round(damage * 0.05), 'Minion aura: Wrath', ModFlag.Attack),
+      mkMod('LightningMax', 'BASE', Math.round(damage * 0.8), 'Minion aura: Wrath', ModFlag.Attack),
+      mkMod('LightningDamage', 'MORE', 23, 'Minion aura: Wrath', ModFlag.Spell)]);
+    addAura('Hatred', [mkMod('PhysicalDamageGainAsCold', 'BASE', 43, 'Minion aura: Hatred')]);
+  }
+
   // PoE 1 Support Spectre Auras (`<Build><Spectre id="..."/>` -> `build.config.rawInputs.spectreIds`):
   // Only activate when an enabled `Raise Spectre` active gem is present in an active skill group,
   // and never double-count a canonical aura already affecting the player from their own skills or Party.
@@ -4787,7 +4854,7 @@ export function evaluateAurasAndWatchersEye(
       .map((s) => s.trim())
       .filter(Boolean);
     let activeRaiseSpectreCount = 0;
-    const activeRaiseSpectreGems: Array<{ enableGlobal1?: boolean; enableGlobal2?: boolean }> = [];
+    const activeRaiseSpectreGems: Array<{ enableGlobal1?: boolean; enableGlobal2?: boolean; monsterLevel: number }> = [];
     if (spectreIds.length > 0) {
       for (const grp of build.skills) {
         if (!grp.enabled) continue;
@@ -4801,9 +4868,13 @@ export function evaluateAurasAndWatchersEye(
           if (!gm.enabled) continue;
           const gd = lookupGem('poe1', gm.gemId);
           if (gd && /^raise spectre/i.test(gd.name.en)) {
+            const item = grp.slot ? build.items[build.equipped[grp.slot] ?? ''] : undefined;
+            const rules = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
+            const level = Math.min(40, gm.level + resolveGemBonuses(gd, playerDb, rules).levelBonus);
             activeRaiseSpectreGems.push({
               enableGlobal1: gm.enableGlobal1,
               enableGlobal2: gm.enableGlobal2,
+              monsterLevel: Number(gd.levelScaling?.[level]?.skillData?.minionLevel ?? gd.skillData?.minionLevel ?? 70),
             });
           }
         }
@@ -4838,6 +4909,22 @@ export function evaluateAurasAndWatchersEye(
             { name: 'Damage', type: 'MORE', value: 12, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
             { name: 'CritChance', type: 'INC', value: 30, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
           ]);
+        } else if (key === 'robotargusmid' || key === 'robotargushigh') {
+          minionDb.addMods([
+            { ...mkMod('Damage', 'INC', 100, 'Spectre: Hulking Miscreation'), tags: [{ type: 'Condition' as const, var: 'MinionConstruct' }] },
+            { ...mkMod('Speed', 'INC', 30, 'Spectre: Hulking Miscreation'), tags: [{ type: 'Condition' as const, var: 'MinionConstruct' }] },
+          ]);
+        } else if (key === 'geofrihigh' || key === 'geofrilow') {
+          const damage = poe1MonsterSpellDamage(specGem?.monsterLevel ?? 70, 1.5, 0.028000000864267);
+          applySpectreAura('Smite', 'Spectre: Smite (Blasphemer)', [
+            mkMod('LightningMin', 'BASE', Math.round(damage * 0.1), ''),
+            mkMod('LightningMax', 'BASE', Math.round(damage * 1.9), ''),
+          ]);
+          if (key === 'geofrihigh' && specGem?.enableGlobal2 !== false && !activeAurasAll.has('Vulnerability')) {
+            enemyDb.addMod(mkMod('PhysicalDamageTaken', 'INC', 29, 'Spectre: Vulnerability (Perfect Blasphemer)'));
+            playerDb.addMod(mkMod('BleedChance', 'BASE', 29, 'Spectre: Vulnerability (Perfect Blasphemer)'));
+            minionDb.addMod(mkMod('BleedChance', 'BASE', 29, 'Spectre: Vulnerability (Perfect Blasphemer)'));
+          }
         } else if (key === 'kudukuhigh') {
           // Perfect Spirit of Fortune: Wrath (18% MORE Spell Lightning Damage, 12-190 Attack Lightning)
           // + AllyModifier LightningLuckHits (Lightning Damage with Hits is Lucky).
