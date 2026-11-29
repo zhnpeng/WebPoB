@@ -579,7 +579,8 @@ function applyPoe2PreStatAscendancies(
     }
   }
 
-  if (nodes.has('integrated efficiency')) {
+  if (nodes.has('integrated efficiency') && !['SkillDamageIncreasedPerRedSupport',
+    'SkillSpeedIncreasedPerGreenSupport', 'SkillCritChanceIncreasedPerBlueSupport'].some((name) => db.flag(name))) {
     const src = 'Ascendancy: Integrated Efficiency';
     const red = Math.max(0, supportColors?.red ?? 0);
     const green = Math.max(0, supportColors?.green ?? 0);

@@ -1,13 +1,16 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ModFlag, type Build, type GemInstance, type Item, type PassiveTreeData } from '@webpob/core';
-import { createSamplePoe2Build, getGemById, registerGemsData, type CompactGemsPayload } from '@webpob/data';
+import { createSamplePoe2Build, getGemById, registerBaseItems, registerGemsData, type CompactGemsPayload } from '@webpob/data';
+import { parseItemText } from '@webpob/codec';
 import { calculateBuild } from './engine.js';
 import { ModDB } from './modDb.js';
+import { resolveItemEffectiveStats } from './localItem.js';
+import { hasConfiguredPoe2Companion } from './skillActorRuntime.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import { parseModLine } from './modParser.js';
 import { computePoe2CritMultiplier } from './offenceUpgrade.js';
-import { prunePoe2OrphanAllocations, resolveActiveSocketedJewels, scaleJewelModLines } from './jewelAndTreeSetup.js';
+import { getPoe2JewelRadiusBounds, prunePoe2OrphanAllocations, resolveActiveSocketedJewels, scaleJewelModLines } from './jewelAndTreeSetup.js';
 import {
   evaluatePersistentBuffAndStanceSkills,
   evaluatePoe2AlternateQualityBuffs,
@@ -33,6 +36,8 @@ beforeAll(() => {
       tags: ['attack', 'melee'], altIds: ['MeleeQuarterstaffPlayer'], am: 100, asm: 1 },
     { id: 'test_p90_slam', en: 'Synthetic Slam', cat: 'active', color: 'red',
       tags: ['attack', 'melee', 'slam'], stypes: ['Attack', 'Melee', 'Slam'], am: 100, asm: 1 },
+    { id: 'test_p90_projectile_slam', en: 'Synthetic Slam Projectile', cat: 'active', color: 'red',
+      tags: ['attack', 'projectile', 'slam'], stypes: ['Attack', 'Projectile', 'Slam'], am: 100, asm: 1 },
   );
   registerGemsData('poe2', payload);
 });
@@ -62,6 +67,194 @@ function weapon(type: 'Crossbow' | 'Quarterstaff' | 'Mace'): Item {
 }
 
 describe('PoE 2 player offence parity mechanisms', () => {
+  it('hydrates imported weapons when base data arrives after XML decoding', () => {
+    const parsed = parseItemText('Rarity: RARE\nSynthetic Bow\nSynthetic Lazy Bow\nImplicits: 0\n100% increased Physical Damage', 'lazy-bow', 'poe2')!;
+    expect(parsed.weaponStats).toBeUndefined();
+    registerBaseItems({ game: 'poe2', count: 1, bases: { 'Synthetic Lazy Bow': { w: [10, 20, 1.2, 5, 'Bow', 1] } } });
+    const resolved = resolveItemEffectiveStats(parsed, 'poe2');
+    expect(resolved.weaponStats?.weaponType).toBe('Bow');
+    expect(resolved.weaponStats?.physicalMin).toBe(20);
+    expect(resolved.weaponStats?.physicalMax).toBe(40);
+  });
+
+  it('does not turn a Totemable spell into an existing summoned totem', () => {
+    const build = buildFor('poe2_spark');
+    const original = calculateBuild(build).offence;
+    build.config.customMods = '25% increased Damage while you have a Totem';
+    expect(calculateBuild(build).offence.totalDps).toBe(original.totalDps);
+  });
+
+  it('selects the alternate quarterstaff for Whirling Assault', () => {
+    const build = buildFor('poe2_whirlingassault');
+    build.items.mace = { ...weapon('Mace'), id: 'mace' };
+    build.items.staff = { ...weapon('Quarterstaff'), id: 'staff' };
+    build.equipped['Weapon 1'] = 'mace';
+    build.equipped['Weapon 1 Swap'] = 'staff';
+    const selected = calculateBuild(build).offence;
+    expect(selected.hitDps).toBeGreaterThan(0);
+    build.activeWeaponSet = 2;
+    expect(selected.totalDps).toBe(calculateBuild(build).offence.totalDps);
+  });
+
+  it('counts hexes but excludes marks from Liminal Coil curse scaling', () => {
+    const build = buildFor('test_p90_chaos');
+    build.config.customMods = 'Curses you inflict ignore Curse limit\nSpell Hits Gain 20% of Damage as Extra Physical Damage per Curse on target';
+    build.skills.push({ id: 'hex', label: 'Hex', enabled: true, gems: [gem('poe2_enfeeble')] });
+    const hexOnly = calculateBuild(build).offence;
+    build.skills.push({ id: 'mark', label: 'Mark', enabled: true, gems: [gem('poe2_voltaicmark')] });
+    expect(calculateBuild(build).offence.damageByType.Physical).toEqual(hexOnly.damageByType.Physical);
+  });
+
+  it('hydrates player-targeted quality buffs from meta and charge regulation skills', () => {
+    const coc = getGemById('poe2', 'poe2_castoncriticalstrike')!;
+    expect(coc.qualityCompiledMods?.some((mod) => mod.name === 'CritChance' && mod.target === 'player')).toBe(true);
+    const regulation = getGemById('poe2', 'poe2_chargeregulation')!;
+    expect(regulation.qualityCompiledMods?.some((mod) => mod.name === 'Damage' &&
+      mod.tags?.some((tag) => tag.type === 'Multiplier' && tag.var === 'TotalCharges'))).toBe(true);
+    const build = buildFor('poe2_spark');
+    build.skills.push({ id: 'meta', label: 'Meta', enabled: true, gems: [gem('poe2_castoncriticalstrike', { quality: 20 })] });
+    const normalQuality = calculateBuild(build).offence;
+    build.config.customMods = 'Gem Quality grants Socketed Skills an additional effect';
+    expect(calculateBuild(build).offence.critChance).toBeGreaterThan(normalQuality.critChance);
+  });
+
+  it('rejects imported weapon categories that do not resolve to a usable weapon base', () => {
+    const build = buildFor('poe2_oilgrenade');
+    const item = weapon('Crossbow');
+    item.rawText = 'Rarity: RARE\nSynthetic\nCrossbow\nPhysical Damage: 100-100';
+    item.baseName = 'Crossbow';
+    build.items.weapon = item;
+    build.equipped['Weapon 1'] = 'weapon';
+    expect(calculateBuild(build).offence.totalDps).toBe(0);
+  });
+  it('requires a configured companion actor in the active weapon set', () => {
+    const lookup = (id: string) => getGemById('poe2', id);
+    const group = { id: 'companion', label: 'Companion', enabled: true,
+      gems: [gem('poe2_summonbeast')] };
+    expect(hasConfiguredPoe2Companion([group], 1, lookup)).toBe(false);
+    group.gems[0]!.skillMinion = 'None';
+    expect(hasConfiguredPoe2Companion([group], 1, lookup)).toBe(false);
+    const rhoa = { ...group, gems: [gem('poe2_rhoamount')] };
+    expect(hasConfiguredPoe2Companion([rhoa], 1, lookup)).toBe(true);
+    expect(hasConfiguredPoe2Companion([{ ...rhoa, weaponSets: [2] }], 1, lookup)).toBe(false);
+    expect(hasConfiguredPoe2Companion([{ ...rhoa, enabled: false }], 1, lookup)).toBe(false);
+    const build = buildFor('test_p90_chaos');
+    build.skills.push(rhoa);
+    build.config.customMods = '20% increased Damage while your Companion is in your Presence';
+    const present = calculateBuild(build).offence.averageHit;
+    build.config.rawInputs = { companionInPresence: false };
+    expect(present / calculateBuild(build).offence.averageHit).toBeCloseTo(1.2, 2);
+  });
+
+  it('applies the hidden Blasphemy MORE curse-effect penalty to linked hexes', () => {
+    const build = buildFor('test_p90_chaos');
+    build.config.enemyChaosResist = 0;
+    build.skills.push({ id: 'curse', label: 'Hex', enabled: true,
+      gems: [gem('poe2_despair', { quality: 0 })] });
+    const selfCast = calculateBuild(build).offence.averageHit;
+    build.skills[1]!.gems.push(gem('poe2_blasphemy', { level: 1, quality: 0 }));
+    const aura = calculateBuild(build).offence.averageHit;
+    expect(aura).toBeLessThan(selfCast);
+    build.skills[1]!.gems[1]!.level = 21;
+    expect(calculateBuild(build).offence.averageHit).toBeGreaterThan(aura);
+  });
+
+  it('consumes per-player-level item defence locally even with authoritative headers', () => {
+    const item: Item = { id: 'gloves', name: 'Synthetic', baseName: 'Synthetic Gloves',
+      rarity: 'RARE', slotType: 'Gloves', quality: 0, localStatsPrecomputed: true,
+      armourStats: { armour: 0, evasion: 356, energyShield: 119 },
+      implicits: ['Has +3 to Evasion Rating per player level', 'Has +1 to maximum Energy Shield per player level'],
+      explicits: [] };
+    const result = resolveItemEffectiveStats(item, 'poe2', { playerLevel: 99 });
+    expect(result.armourStats?.evasion).toBe(356);
+    expect(result.armourStats?.energyShield).toBe(119);
+    expect(result.globalImplicits).toEqual([]);
+    item.localStatsPrecomputed = false;
+    item.armourStats = { armour: 0, evasion: 0, energyShield: 0 };
+    const calculated = resolveItemEffectiveStats(item, 'poe2', { playerLevel: 99 });
+    expect(calculated.armourStats?.evasion).toBe(297);
+    expect(calculated.armourStats?.energyShield).toBe(99);
+  });
+
+  it('normalizes legacy critical wording in PoE 2 custom modifiers', () => {
+    const build = buildFor('poe2_spark');
+    build.config.customMods = '40% increased Critical Strike Chance\n+50% to Global Critical Strike Multiplier';
+    const legacy = calculateBuild(build).offence;
+    build.config.customMods = '40% increased Critical Hit Chance\n50% increased Critical Damage Bonus';
+    const canonical = calculateBuild(build).offence;
+    expect(legacy.critChance).toBe(canonical.critChance);
+    expect(legacy.critMultiplier).toBe(canonical.critMultiplier);
+    expect(legacy.totalDps).toBe(canonical.totalDps);
+  });
+
+  it('uses the strongest Into the Breach buff, floors per flame, and defaults to ten purple flames', () => {
+    const group = { id: 'breach', label: 'Breach', enabled: true,
+      gems: [gem('poe2_intothebreach', { quality: 20 })] };
+    const evaluate = (db: ModDB) => evaluatePersistentBuffAndStanceSkills([group, { ...group, id: 'duplicate' }],
+      1, 'poe2', db, new ModDB(), (id) => getGemById('poe2', id));
+    const db = new ModDB();
+    evaluate(db);
+    expect(db.sum('BASE', 'DamageGainAsChaos')).toBe(110); // floor(7 * 1.65) * 10
+    const doubled = new ModDB();
+    doubled.addMods(parseModLine('Effect and Duration of Flames of Chayula on you is doubled', 'Synthetic', { game: 'poe2' }));
+    doubled.setMultiplier('PurpleFlamesCount', 3);
+    evaluate(doubled);
+    expect(doubled.sum('BASE', 'DamageGainAsChaos')).toBe(69);
+    const red = new ModDB();
+    red.addMods(parseModLine('All Flames of Chayula are Red', 'Synthetic', { game: 'poe2' }));
+    evaluate(red);
+    expect(red.sum('BASE', 'DamageGainAsChaos')).toBe(0);
+  });
+
+  it('keeps only connected passives or passives rooted inside an allocation annulus', () => {
+    const build = buildFor('poe2_spark');
+    const jewel: Item = { id: 'ring', name: 'Synthetic', baseName: 'Diamond', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], explicits: [
+        'Only affects Passives in Medium Ring', 'Passives in Radius can be Allocated without being connected to your tree'] };
+    expect(getPoe2JewelRadiusBounds(jewel)).toEqual({ inner: 1320, outer: 1680 });
+    build.items.ring = jewel;
+    build.tree.socketedJewels = { 2: 'ring' };
+    const node = (id: number, x: number, adjacent: number[], kind: 'start' | 'small' | 'jewel' = 'small') => ({
+      id, x, y: 0, adjacent, kind, stats: [], name: { en: 'Synthetic', zh: '合成' } });
+    const tree: PassiveTreeData = { game: 'poe2', version: 'synthetic', classStartNodeIds: { [build.classId]: 1 }, nodes: {
+      1: node(1, -100, [2], 'start'), 2: node(2, 0, [1], 'jewel'),
+      3: node(3, 1000, []), 4: node(4, 1500, []), 5: node(5, 1800, []),
+    } };
+    build.tree.allocatedNodeIds = [1, 2, 3, 4, 5];
+    const active = new Set(build.tree.allocatedNodeIds);
+    prunePoe2OrphanAllocations(build, tree, active);
+    expect([...active]).toEqual([1, 2, 4]);
+  });
+
+  it('copies a matched zero-bolt ammo effect instead of inventing a firing rate', () => {
+    const build = buildFor('poe2_crossbowrequiem');
+    build.items.weapon = weapon('Crossbow');
+    build.equipped['Weapon 1'] = 'weapon';
+    expect(calculateBuild(build).offence.hitDps).toBe(0);
+  });
+
+  it('does not apply a melee ancestral boost to the secondary projectile of a slam', () => {
+    const build = buildFor('test_p90_projectile_slam');
+    build.items.weapon = weapon('Mace');
+    build.equipped['Weapon 1'] = 'weapon';
+    const unboosted = calculateBuild(build).offence.averageHit;
+    build.config.customMods = 'Every second Slam Skill you use yourself is Ancestrally Boosted';
+    build.config.rawInputs = { warcryMode: 'MAX' };
+    expect(calculateBuild(build).offence.averageHit).toBe(unboosted);
+  });
+
+  it('adds Berserk alternate maximum Rage before capping configured Rage', () => {
+    const build = buildFor('test_p90_slam');
+    build.items.weapon = weapon('Mace');
+    build.equipped['Weapon 1'] = 'weapon';
+    build.config.rage = 100;
+    build.config.enemyArmour = 0;
+    build.skills.push({ id: 'berserk', label: 'Berserk', enabled: true,
+      gems: [gem('poe2_berserk', { quality: 20 })] });
+    const primary = calculateBuild(build).offence.averageHit;
+    build.config.customMods = 'Gem Quality grants Socketed Skills an additional effect';
+    expect(calculateBuild(build).offence.averageHit / primary).toBeCloseTo(1.64 / 1.50, 2);
+  });
   it('keeps shared allocations independent of paths through weapon-set passives', () => {
     const build = buildFor('poe2_spark');
     const node = (id: number, adjacent: number[], kind: 'start' | 'small' = 'small') => ({
@@ -292,13 +485,28 @@ describe('PoE 2 player offence parity mechanisms', () => {
 
   it('Pinnacle of Power scales elemental damage by removable charges and consumed-charge effect', () => {
     const db = new ModDB();
-    db.setMultiplier('RemovablePowerCharge', 3);
+    db.getEvalContext().skillTypes = { Lightning: true };
     db.addMod({ name: 'ConsumedPowerChargeEffect', type: 'INC', value: 50, flags: 0, keywordFlags: 0, source: 'Synthetic' });
     const group = { id: 'buff', label: 'Buff', enabled: true, gems: [gem('poe2_pinnacleofpower', { quality: 20 })] };
     evaluatePersistentBuffAndStanceSkills([group], 1, 'poe2', db, new ModDB(), (id) => getGemById('poe2', id));
-    expect(db.more('ElementalDamage')).toBe(1.77); // ModDB rounds each MORE modifier to an integer percent.
+    expect(db.more('Damage')).toBe(1);
+    // Charges are configured after buff collection in the engine.
+    db.setMultiplier('RemovablePowerCharge', 3);
+    expect(db.more('Damage')).toBe(1.77);
+    db.getEvalContext().skillTypes = { Chaos: true };
+    expect(db.more('Damage')).toBe(1);
     expect(db.flag('ColdCanIgnite')).toBe(true);
     expect(db.flag('LightningCanFreeze')).toBe(true);
+  });
+
+  it('does not inherit elemental skill types from another group when applying Pinnacle', () => {
+    const build = buildFor('test_p90_chaos');
+    build.config.usePowerCharges = true;
+    build.config.powerCharges = 3;
+    const chaos = calculateBuild(build).offence.averageHit;
+    build.skills.push({ id: 'pinnacle', label: 'Buff', enabled: true,
+      gems: [gem('poe2_pinnacleofpower', { quality: 20 })] });
+    expect(calculateBuild(build).offence.averageHit).toBe(chaos);
   });
 
   it('caps per-enemy hit frequency without changing displayed cast speed', () => {

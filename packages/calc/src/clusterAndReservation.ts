@@ -3273,6 +3273,17 @@ export function evaluateAurasAndWatchersEye(
       const ln = gd?.name.en.trim().toLowerCase() ?? '';
       return ln === 'blasphemy' || ln === 'awakened blasphemy' || ln === 'eldritch blasphemy';
     });
+    if (build.game === 'poe2' && groupHasBlasphemy) {
+      const instance = group.gems.find((gem) => gem.enabled && lookupGem('poe2', gem.gemId)?.id === 'poe2_blasphemy');
+      const definition = instance && lookupGem('poe2', instance.gemId);
+      if (instance && definition) {
+        const bonus = resolveGemBonuses(definition, playerDb, groupSocketedRules);
+        const level = Math.max(1, Math.min(40, instance.level + bonus.levelBonus + groupEmpowerBonus));
+        // HiddenSupportBlasphemyPlayer applies MORE CurseEffect, not reduced effect.
+        groupCurseEffectMoreMult *= 1 - (50 - Math.floor((level - 1) / 2)) / 100;
+        groupCurseEffectInc += Math.max(0, instance.quality + bonus.qualityBonus + groupEnhanceQualityBonus);
+      }
+    }
     for (let gemIdx = 0; gemIdx < group.gems.length; gemIdx++) {
       const gemInst = group.gems[gemIdx]!;
       if (!gemInst.enabled) continue;
@@ -3449,7 +3460,9 @@ export function evaluateAurasAndWatchersEye(
                     (lowerGemName === 'demon form' && Boolean(playerDb.getEvalContext().conditions.DemonForm))),
               ) ||
               def.qualityCompiledMods?.some(
-                (m) => m.target === 'player' && lowerGemName === 'electrocuting arrow',
+                (m) => m.target === 'player' && canonicalAuraName === null && !tags.has('aura') &&
+                  (lowerGemName === 'electrocuting arrow' ||
+                  (def.skillTypes ?? []).some((type) => ['Meta', 'Persistent'].includes(type))),
               ) ||
               def.compiledMods?.some((m) => m.target === 'minion' && lowerGemName === 'pain offering'),
           );
@@ -5211,7 +5224,7 @@ export function evaluateAurasAndWatchersEye(
   }
 
   if (appliedHexCount + appliedMarkCount > 0) {
-    playerDb.setMultiplier('CurseOnEnemy', appliedHexCount + appliedMarkCount);
+    playerDb.setMultiplier('CurseOnEnemy', build.game === 'poe2' ? appliedHexCount : appliedHexCount + appliedMarkCount);
     enemyDb.setMultiplier('CurseOnSelf', appliedHexCount + appliedMarkCount);
   }
 

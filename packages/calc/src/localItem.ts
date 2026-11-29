@@ -40,12 +40,25 @@ function tryConsumeLocalArmourMod(
   acc: LocalArmourAccum,
   allowBonded?: boolean,
   isShield?: boolean,
+  playerLevel?: number,
 ): boolean {
   let line = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
   if (!line) return false;
   if (/^Bonded\s*:/i.test(line)) {
     if (!allowBonded) return false;
     line = line.replace(/^Bonded\s*:\s*/i, '').trim();
+  }
+  if (playerLevel !== undefined) {
+    const perLevel = line.match(/^(?:Has )?\+(\d+(?:\.\d+)?) to (?:maximum )?(Armour|Evasion Rating|Energy Shield|Runic Ward) per (?:player )?level$/i);
+    if (perLevel) {
+      const stat = perLevel[2]!.toLowerCase();
+      const amount = Number(perLevel[1]) * Math.max(0, playerLevel);
+      if (stat === 'armour') acc.flatArmour += amount;
+      else if (stat === 'evasion rating') acc.flatEvasion += amount;
+      else if (stat === 'energy shield') acc.flatEs += amount;
+      else acc.flatWard += amount;
+      return true;
+    }
   }
 
   // PoE 1 Harvest Alternate Quality armour enchant (`ModParser.lua` & `Item.lua`):
@@ -779,10 +792,12 @@ function scaleLocalExplicitLine(
 export function resolveItemEffectiveStats(
   item: Item,
   game: GameId,
-  opts?: { allowBonded?: boolean; legacyAdditiveQuality?: boolean },
+  opts?: { allowBonded?: boolean; legacyAdditiveQuality?: boolean; playerLevel?: number },
 ): ResolvedItemStats {
   // Hand-crafted starter presets & non-armour/non-weapon items (e.g. Darkness Enthroned belt) without `localStatsPrecomputed`
-  if (item.localStatsPrecomputed === undefined) {
+  const lazyPoe2Base = game === 'poe2' && item.rawText && !item.weaponStats && !item.armourStats
+    ? getBaseItemStats(item.baseName, 0, game) : undefined;
+  if (item.localStatsPrecomputed === undefined && !lazyPoe2Base?.weapon && !lazyPoe2Base?.armour) {
     const augNoPre = applyPoe2SocketedAugmentBonuses(item, game, item.implicits, item.explicits);
     return {
       armourStats: item.armourStats,
@@ -841,10 +856,10 @@ export function resolveItemEffectiveStats(
     extraSceptreImplicits.push(`+${totalSceptreSpirit} to Spirit`);
   }
 
-  const isWeapon = Boolean(item.weaponStats);
+  const isWeapon = Boolean(item.weaponStats || lazyPoe2Base?.weapon);
   const isArmour =
     !isWeapon &&
-    (Boolean(item.armourStats) ||
+    (Boolean(item.armourStats || lazyPoe2Base?.armour) ||
       item.slotType === 'Body Armour' ||
       item.slotType === 'Helmet' ||
       item.slotType === 'Gloves' ||
@@ -910,7 +925,7 @@ export function resolveItemEffectiveStats(
       noQualityDefences: false,
     };
     for (const line of effectiveImplicits) {
-      if (!tryConsumeLocalArmourMod(line, acc, opts?.allowBonded, isShield)) {
+      if (!tryConsumeLocalArmourMod(line, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined)) {
         const expanded = expandQualityGrant(line);
         if (expanded) globalImplicits.push(expanded);
       }
@@ -919,7 +934,7 @@ export function resolveItemEffectiveStats(
       const scaledLine = explicitMagScales
         ? scaleLocalExplicitLine(line, explicitMagScales, 'armour')
         : line;
-      if (!tryConsumeLocalArmourMod(scaledLine, acc, opts?.allowBonded, isShield)) {
+      if (!tryConsumeLocalArmourMod(scaledLine, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined)) {
         const expanded = expandQualityGrant(line);
         if (expanded) globalExplicits.push(expanded);
       }

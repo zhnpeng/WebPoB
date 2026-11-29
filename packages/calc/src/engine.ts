@@ -1,4 +1,4 @@
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   DAMAGE_TYPES,
   KeywordFlag,
@@ -79,6 +79,7 @@ import {
   computeAuthenticAilmentAndSkillDots,
   computeMinionGroupOffence,
   resolvePoe2MinionProfile,
+  hasConfiguredPoe2Companion,
   resolvePoe2OfferingSupportEffects,
   resolvePoe2PersistentMinionTypes,
   computeTriggeredSkillRate,
@@ -495,7 +496,8 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
     const reqQuarterstaff = Boolean(
       isAttackMain &&
         mainActiveDef &&
-        ((mainActiveDef.modFlags & (ModFlag.Quarterstaff | ModFlag.Staff)) !== 0 ||
+        (getPoe2SkillWeaponTypes(mainActiveDef)?.every((type) => type === 'Staff') ||
+          (mainActiveDef.modFlags & (ModFlag.Quarterstaff | ModFlag.Staff)) !== 0 ||
           (mainActiveDef.skillTypes ?? []).some((t) => /^quarterstaff$/i.test(t))),
     );
     const reqMaceOnly = Boolean(
@@ -1554,7 +1556,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   const importedTreeVersion = build.tree.treeVersion.match(/^(\d+)[_.](\d+)/);
   const legacyAdditiveQuality = build.game === 'poe1' && importedTreeVersion !== null &&
     Number(importedTreeVersion[1]) === 3 && Number(importedTreeVersion[2]) < 25;
-  const itemModOpts = { allowBonded, game: build.game, legacyAdditiveQuality };
+  const itemModOpts = { allowBonded, game: build.game, legacyAdditiveQuality, playerLevel: build.level };
   const hasNecromanticAegis =
     build.game === 'poe1' &&
     allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'necromantic aegis');
@@ -2463,6 +2465,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   // Parse & apply Custom Modifiers BEFORE keystone pool conversions, auras, and Pain Attunement (62dfba0)
   const customModLines = cfg.customMods
     .split(/\r?\n/)
+    .flatMap((line) => (build.game === 'poe2' ? normalizeStatLineToPoe2En(line, { target: 'import' }) : line).split(/\r?\n/))
     .map((l) => l.trim())
     .filter((l) => Boolean(l) && !l.startsWith('#') && !l.startsWith('//') && !l.startsWith('--'));
   const parsedCustomAffixMods = parseModLines(customModLines, 'Custom Modifiers', { game: build.game }).map((m) => {
@@ -3440,6 +3443,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     db.addMod({ name: 'OfferingsAffectPlayer', type: 'FLAG', value: true, flags: 0, keywordFlags: 0,
       source: 'Triggered Offerings affect you' });
   }
+  if (build.game === 'poe2') db.setCondition('GemlingQuality', db.flag('GemlingQuality'));
   const auraEval = evaluateAurasAndWatchersEye({
     build: { ...build, skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary') },
     playerDb: db,
@@ -4326,7 +4330,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   ) {
     db.setCondition('Surrounded', true);
   }
-  const hasCompanionActive = build.skills.some(
+  const hasCompanionActive = build.game === 'poe2'
+    ? hasConfiguredPoe2Companion(build.skills, build.activeWeaponSet, (id) => getGemById('poe2', id))
+    : build.skills.some(
     (grp) =>
       grp.enabled &&
       grp.gems.some((gm) => {
@@ -4347,7 +4353,10 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   // `SkillType.CreatesCompanion` is active, gated on `HaveCompanion`) unless explicitly unchecked.
   const explicitCompanionFlag =
     cfg.rawInputs?.companionInPresence ?? cfg.rawInputs?.conditionCompanionInPresence;
-  if ((hasCompanionActive && explicitCompanionFlag !== false) || explicitCompanionFlag === true) {
+  if (build.game === 'poe2') db.setCondition('HaveCompanion', hasCompanionActive);
+  if (build.game === 'poe2'
+    ? hasCompanionActive && explicitCompanionFlag !== false
+    : (hasCompanionActive && explicitCompanionFlag !== false) || explicitCompanionFlag === true) {
     db.setCondition('CompanionInPresence', true);
   }
   const isBloodMageAsc =
@@ -4817,7 +4826,8 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     const hasEssenceOfVirtue = allAllocatedNodeDefs.some(
       (n) => n.name.en.trim().toLowerCase() === 'essence of virtue',
     );
-    if ((hasEssenceOfVirtue && (!hasVirtuousBarrierSkill || virtuousBarrierEnabled)) || virtuousBarrierEnabled) {
+    const compiledVirtuousBarrier = db.calcStat('Life').sources.some((mod) => mod.source.startsWith('Aura/Buff: Virtuous Barrier'));
+    if (!compiledVirtuousBarrier && ((hasEssenceOfVirtue && (!hasVirtuousBarrierSkill || virtuousBarrierEnabled)) || virtuousBarrierEnabled)) {
       const vbSrc = 'Skill: Virtuous Barrier (Essence of Virtue)';
       if (totalStrMoteGems > 0) {
         db.addMod({ name: 'Life', type: 'INC', value: totalStrMoteGems * 2, flags: 0, keywordFlags: 0, source: vbSrc });
@@ -5333,7 +5343,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
           return def?.skillTypes?.some((type) => /Summons(?:Attack)?Totem/i.test(type));
         }) ||
           mainActiveForDef.tags.includes('totem') ||
-          (mainActiveForDef.skillTypes ?? []).some((t) => /totem/i.test(t)) ||
+          (mainActiveForDef.skillTypes ?? []).some((t) => /^(?:Totem|Summons(?:Attack)?Totem|UsedByTotem)$/i.test(t)) ||
           /mortar cannon|ballista|ancestral warrior|shockwave totem|dark effigy/i.test(mainActiveForDef.name.en)),
     );
     if (
@@ -8001,7 +8011,7 @@ function computeGroupOffence(
       const preCtx = skillDb.getEvalContext();
       skillDb.setEvalContext({
         ...preCtx,
-        skillTypes: { ...(preCtx.skillTypes ?? {}), ...skillTypeMap },
+        skillTypes: build.game === 'poe2' ? skillTypeMap : { ...(preCtx.skillTypes ?? {}), ...skillTypeMap },
         socketedIn: mainGroup.slot,
       });
     }
@@ -8109,7 +8119,7 @@ function computeGroupOffence(
     const existingCtx = skillDb.getEvalContext();
     const enrichedCtx = {
       ...existingCtx,
-      skillTypes: { ...(existingCtx.skillTypes ?? {}), ...skillTypeMap },
+      skillTypes: build.game === 'poe2' ? skillTypeMap : { ...(existingCtx.skillTypes ?? {}), ...skillTypeMap },
       ...(mainGroup.slot ? { socketedIn: mainGroup.slot } : {}),
     };
     skillDb.setEvalContext(enrichedCtx);
@@ -9007,8 +9017,13 @@ function computeGroupOffence(
   if (build.game === 'poe2' && isAttack && !effectiveSkillTypeSet.has('usedbytotem')) {
     const requiredWeapons = activeDef.id === 'poe2_defaultunarmedattack'
       ? undefined : getPoe2SkillWeaponTypes(activeDef, chosenActiveInst?.skillIdAttr);
+    const hasUsableWeaponBase = !activeWeapons.main?.rawText ||
+      !/^(?:Bow|Crossbow|Quarterstaff|Spear|Mace|Talisman)$/i.test(activeWeapons.main.baseName) ||
+      Boolean(getBaseItemStats(activeWeapons.main.baseName, 0, 'poe2')?.weapon);
     const matchesWeapon = (type: string) => {
       if (type === 'None') return isUnarmedConcoctionEarly || !mainWeaponStats;
+      if (type === 'Staff' && hollowPalmActive) return true;
+      if (!hasUsableWeaponBase) return false;
       if (type === 'Spear') return /\bspear\b/i.test(activeWeapons.main?.baseName ?? '');
       if (type === 'Staff') return hollowPalmActive || mainWeaponStats?.weaponType === 'Quarterstaff';
       if (type === 'One Hand Mace') return mainWeaponStats?.weaponType === 'Mace' && !mainWeaponStats.twoHanded;
@@ -11681,6 +11696,8 @@ function computeGroupOffence(
     const fowCd = skillDb.sum('BASE', 'FistOfWarCooldown', flags, kwFlags);
     const isSlamBoostEligible =
       effectiveSkillTypeSet.has('slam') &&
+      // A slam's secondary projectile does not inherit its melee boost.
+      !((flags & ModFlag.Projectile) !== 0 && (flags & ModFlag.Melee) === 0) &&
       !effectiveSkillTypeSet.has('vaal') &&
       !effectiveSkillTypeSet.has('otherthingusesskill');
     const fowUptime =
@@ -11728,7 +11745,7 @@ function computeGroupOffence(
       const ancMoreBase =
         ancExplicitMore > 0
           ? ancExplicitMore
-          : maximumAncestralHit || (ancBoostEffExtra > 0 && !activeSkillData?.showAverage)
+          : (maximumAncestralHit || ancBoostEffExtra > 0) && !activeSkillData?.showAverage
             ? 30 * (1 + ancBoostEffExtra)
             : 0;
       if (ancMoreBase > 0) {
@@ -13725,6 +13742,13 @@ function computeGroupOffence(
           ? (weaponCrossbowReload ?? 0.8)
           : 0
       : 0;
+  // A matching ammo effect copies its actual bolt count, including zero.
+  // The upstream minimum-one fallback is only for an unmatched ammo effect.
+  if (build.game === 'poe2' && weaponStats?.weaponType === 'Crossbow' &&
+      activeDef.skillTypes?.includes('CrossbowAmmoSkill') && crossbowBoltCount <= 0 &&
+      !effectiveSkillTypeSet.has('grenade')) {
+    speedExact = 0;
+  }
   if (crossbowBaseReload > 0 && crossbowBoltCount > 0 && speedExact > 0) {
     const noConsumePct = Math.min(
       100,

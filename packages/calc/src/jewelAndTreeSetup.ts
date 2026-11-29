@@ -198,6 +198,20 @@ export function getJewelRadiusPx(
   }
 }
 
+/** PoB 2 ring radii are annuli, rather than the ordinary jewel discs. */
+export function getPoe2JewelRadiusBounds(jewel: Item): { inner: number; outer: number } {
+  const ring = [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ''].join('\n').match(/(?:Radius\s*:\s*|Only affects Passives in )(Very Small|Small|Medium-Small|Medium|Medium-Large|Large|Very Large|Massive) Ring\b/i);
+  if (ring) {
+    const bounds: Record<string, [number, number]> = {
+      'very small': [650, 950], small: [800, 1100], medium: [1100, 1400],
+      'medium-small': [950, 1250], 'medium-large': [1250, 1550], large: [1400, 1700], 'very large': [1650, 1950], massive: [1800, 2100],
+    };
+    const [inner, outer] = bounds[ring[1]!.toLowerCase()]!;
+    return { inner: inner * 1.2, outer: outer * 1.2 };
+  }
+  return { inner: 0, outer: getJewelRadiusPx(resolveJewelRadiusLabel(jewel, 'poe2'), 'poe2') };
+}
+
 function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusLabel {
   const allLines = [...jewel.implicits, ...jewel.explicits].map(stripPobTags);
 
@@ -820,16 +834,47 @@ export function prunePoe2OrphanAllocations(build: Build, tree: PassiveTreeData, 
     ...Object.values(build.items).flatMap((item) => [...item.implicits, ...item.explicits]),
     ...[...all].flatMap((id) => tree.nodes[id]?.stats ?? []),
   ].map(normalizeStatLineToEn);
-  // Radius allocation jewels supply additional roots through their own setup.
-  // Leave their topology to the radius evaluator instead of pruning it here.
-  if (allocationLines.some((line) =>
-    /can be allocated without|passives? in radius.*can be allocated|passive skills in radius.*without|无需连接/i.test(line))) return;
   const rootIds = new Set<number>();
   const classRoot = tree.classStartNodeIds[build.classId];
   // An allocation without its class start is a partial modifier selection,
   // not a complete saved tree whose connectivity can be validated.
   if (classRoot === undefined || !all.has(classRoot)) return;
   rootIds.add(classRoot);
+  const addRadiusRoots = (center: PassiveNode, inner: number, outer: number, nonKeystone = false) => {
+    for (const id of all) {
+      const node = tree.nodes[id];
+      if (!node || (nonKeystone && node.kind === 'keystone')) continue;
+      const distance = Math.hypot(node.x - center.x, node.y - center.y);
+      if (distance >= inner && distance <= outer) rootIds.add(id);
+    }
+  };
+  for (const [socket, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
+    if (!all.has(Number(socket))) continue;
+    const jewel = build.items[itemId];
+    if (!jewel) continue;
+    const bounds = getPoe2JewelRadiusBounds(jewel);
+    for (const line of [...jewel.implicits, ...jewel.explicits].map(normalizeStatLineToEn)) {
+      const fromNothing = line.match(/^Passives in Radius of (.+?) can be Allocated without/i);
+      if (fromNothing) {
+        const center = Object.values(tree.nodes).find((node) => node.kind === 'keystone' &&
+          node.name.en.toLowerCase() === fromNothing[1]!.toLowerCase());
+        if (center) addRadiusRoots(center, bounds.inner, bounds.outer);
+      } else if (/^(?:Passive Skills|Passives) in Radius can be Allocated without/i.test(line)) {
+        const center = tree.nodes[Number(socket)];
+        if (center) addRadiusRoots(center, bounds.inner, bounds.outer);
+      }
+      const allocates = line.match(/^Allocates (.+)$/i);
+      if (allocates) for (const id of all) {
+        if (tree.nodes[id]?.name.en.toLowerCase() === allocates[1]!.toLowerCase()) rootIds.add(id);
+      }
+    }
+  }
+  if (allocationLines.some((line) => /Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated/i.test(line))) {
+    for (const id of all) {
+      const node = tree.nodes[id];
+      if (node?.kind === 'keystone') addRadiusRoots(node, 0, getJewelRadiusPx('Medium', 'poe2'), true);
+    }
+  }
   const unrootedAscendancies = new Set<string>();
   for (const asc of new Set([build.ascendancyId,
     ...[...all].map((id) => tree.nodes[id]?.ascendancyId).filter(Boolean)])) {

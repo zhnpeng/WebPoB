@@ -975,6 +975,14 @@ const UPSTREAM_MISSING_QUALITY_COMPILED_MODS: Readonly<
     ],
   },
   poe2: {
+    // Alternate quality is enabled by Advanced Thaumaturgy (GemlingQuality).
+    poe2_berserk: [{ name: 'MaximumRage', type: 'BASE', value: 0.4,
+      flags: 0, keywordFlags: 0, target: 'player', tags: [{ type: 'Condition', var: 'GemlingQuality' }] }],
+    poe2_castoncriticalstrike: [{ name: 'CritChance', type: 'INC', value: 1,
+      flags: 0, keywordFlags: 0, target: 'player', tags: [{ type: 'Condition', var: 'GemlingQuality' }] }],
+    poe2_chargeregulation: [{ name: 'Damage', type: 'INC', value: 0.1, flags: 0, keywordFlags: 0,
+      target: 'player', tags: [{ type: 'Multiplier', var: 'TotalCharges' }, { type: 'Condition', var: 'GemlingQuality' }] }],
+
     // Upstream PoB2 0.5 Data/Skills/act_str.lua: walking_calamity_non_skill_base_all_damage_%_to_gain_as_fire = 0.5/qual
     poe2_walkingcalamity: [
       {

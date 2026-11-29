@@ -1237,6 +1237,7 @@ export function evaluatePersistentBuffAndStanceSkills(
   let activeStance: 'Blood' | 'Sand' | undefined;
   let witheredStacksApplied = 0;
   let virulenceStacks = 0;
+  let breachChaosGain = 0;
 
   const addPlayerMod = (mod: Mod) => {
     playerDb.addMod(mod);
@@ -1411,12 +1412,35 @@ export function evaluatePersistentBuffAndStanceSkills(
               flags: 0, keywordFlags: 0, source: 'Oil Grenade Exposure' });
           }
         }
+        if (lower === 'into the breach') {
+          const local = playerDb.clone();
+          const buffLevel = resolveEffectiveBuffGemLevel(def, gem, group, playerDb, getGemDef);
+          const quality = Math.max(0, gem.quality + resolveGemBonuses(def, playerDb, []).qualityBonus);
+          const supports = resolveCompatibleSupports(def, group.gems.filter((g) => g.enabled).flatMap((instance) => {
+            const support = getGemDef(instance.gemId);
+            return support?.category === 'support' ? [{ gem: support, instance, enabled: true }] : [];
+          })).compatible;
+          for (const entry of [{ gem: def, instance: gem }, ...supports]) {
+            const mods = resolveLevelFromMap(entry.gem.levelScaling, entry.gem === def ? buffLevel : entry.instance.level)?.compiledMods ?? entry.gem.compiledMods ?? [];
+            for (const mod of [...mods, ...(entry.gem.qualityCompiledMods ?? []).map((m) => ({ ...m,
+              value: typeof m.value === 'number' ? m.value * (entry.gem === def ? quality : entry.instance.quality) : m.value }))]) {
+              if (!['BreachFlameChaosGain', 'RemnantEffect', 'BreachFlameEffectDoubled', 'BreachFlameOnlyRed', 'BreachFlameOnlyBlue'].includes(mod.name)) continue;
+              local.addMod({ ...mod, flags: mod.flags ?? 0, keywordFlags: mod.keywordFlags ?? 0, source: 'Into the Breach' });
+            }
+          }
+          if (!local.flag('BreachFlameOnlyRed') && !local.flag('BreachFlameOnlyBlue')) {
+            const perFlame = Math.floor(local.sum('BASE', 'BreachFlameChaosGain') *
+              Math.max(0, 1 + local.sum('INC', 'RemnantEffect') / 100) * local.more('RemnantEffect') *
+              (local.flag('BreachFlameEffectDoubled') ? 2 : 1));
+            const count = Math.min(10, Math.max(0, playerDb.getEvalContext().multipliers.PurpleFlamesCount ?? 10));
+            breachChaosGain = Math.max(breachChaosGain, perFlame * count);
+          }
+          continue;
+        }
         if (lower === 'pinnacle of power') {
           if (seenPersistentBuffs.has('pinnacle of power')) continue;
           seenPersistentBuffs.add('pinnacle of power');
-          const charges = playerDb.flag('CannotConsumeCharges') ? 0 :
-            (playerDb.getEvalContext().multipliers.RemovablePowerCharge ?? 0);
-          const perCharge = 15 + Math.floor(Math.max(0, gem.quality) * 0.1);
+          const perCharge = 15 + Math.floor(Math.max(0, gem.quality + resolveGemBonuses(def, playerDb, []).qualityBonus) * 0.1);
           const supportChargeEffect = group.gems.filter((instance) => instance.enabled).reduce((sum, instance) => {
             const support = getGemDef(instance.gemId);
             if (support?.category !== 'support') return sum;
@@ -1425,7 +1449,10 @@ export function evaluatePersistentBuffAndStanceSkills(
           }, 0);
           const consumedEffect = Math.max(0, 1 + (playerDb.sum('INC', 'ConsumedPowerChargeEffect') +
             playerDb.sum('BASE', 'Multiplier:ConsumedPowerChargeEffect') + supportChargeEffect) / 100);
-          addPlayerMod({ name: 'ElementalDamage', type: 'MORE', value: perCharge * charges * consumedEffect,
+          addPlayerMod({ name: 'Damage', type: 'MORE', value: perCharge * consumedEffect,
+            tags: [{ type: 'Multiplier', var: 'RemovablePowerCharge' },
+              { type: 'SkillType', skillType: 'Cold|Fire|Lightning' },
+              { type: 'Condition', var: 'CannotConsumeCharges', neg: true }],
             flags: 0, keywordFlags: 0, source: 'Pinnacle of Power' });
           for (const name of ['ColdCanIgnite', 'ColdCanShock', 'FireCanFreeze', 'FireCanShock', 'LightningCanFreeze', 'LightningCanIgnite']) {
             addPlayerMod({ name, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Pinnacle of Power' });
@@ -2020,6 +2047,8 @@ export function evaluatePersistentBuffAndStanceSkills(
     }
   }
 
+  if (breachChaosGain > 0) addPlayerMod({ name: 'DamageGainAsChaos', type: 'BASE', value: breachChaosGain,
+    flags: 0, keywordFlags: 0, source: 'Into the Breach' });
   return {
     appliedSkills,
     ...(activeStance ? { activeStance } : {}),
