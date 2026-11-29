@@ -59,6 +59,7 @@ export function GitHubStarButton({
     locale,
     `前往 GitHub 为 WebPoB 点亮 Star (${GITHUB_REPO_SLUG})`,
     `Star WebPoB on GitHub (${GITHUB_REPO_SLUG})`,
+    `前往 GitHub 為 WebPoB 點亮 Star (${GITHUB_REPO_SLUG})`,
   );
 
   if (variant === 'mobile') {
@@ -76,7 +77,7 @@ export function GitHubStarButton({
         <span className="flex items-center gap-2 min-w-0">
           <GitHubMark className="w-4 h-4 text-zinc-200 shrink-0" />
           <span className="truncate font-medium">
-            {uiText(locale, '在 GitHub 上 Star 支持开源', 'Star WebPoB on GitHub')}
+            {uiText(locale, '在 GitHub 上 Star 支持开源', 'Star WebPoB on GitHub', '在 GitHub 上 Star 支持開源')}
           </span>
         </span>
         <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[11px] font-semibold text-amber-200 shrink-0">
