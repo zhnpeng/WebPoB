@@ -454,23 +454,24 @@ export function resolveActiveSkillPartAndStats(
     }
   }
 
-  // PoE 2 statSet `parts` serialize truthy `baseFlags` only (omitting `false`), so a Projectile-only
+  // Exported attack parts and PoE 2 statSets serialize truthy `baseFlags` only (omitting `false`), so a Projectile-only
   // statSet (e.g. Falling Thunder part 2) must NOT inherit `ModFlag.Melee` / `ModFlag.Area` from the gem union.
-  const hasExplicitPoe2PartFlags =
-    game === 'poe2' && Boolean(selectedPart && (selectedPart.spell || selectedPart.attack));
-  const spell = hasExplicitPoe2PartFlags
+  const hasExplicitPartFlags =
+    (game === 'poe2' && Boolean(selectedPart && (selectedPart.spell || selectedPart.attack))) ||
+    (game === 'poe1' && Boolean(selectedPart?.attack));
+  const spell = hasExplicitPartFlags
     ? Boolean(selectedPart!.spell)
     : (selectedPart?.spell ?? (gemDef.modFlags & ModFlag.Spell) !== 0);
-  const attack = hasExplicitPoe2PartFlags
+  const attack = hasExplicitPartFlags
     ? Boolean(selectedPart!.attack)
     : (selectedPart?.attack ?? (gemDef.modFlags & ModFlag.Attack) !== 0);
-  const melee = hasExplicitPoe2PartFlags
+  const melee = hasExplicitPartFlags
     ? Boolean(selectedPart!.melee)
     : (selectedPart?.melee ?? (gemDef.modFlags & ModFlag.Melee) !== 0);
-  const projectile = hasExplicitPoe2PartFlags
+  const projectile = hasExplicitPartFlags
     ? Boolean(selectedPart!.projectile)
     : (selectedPart?.projectile ?? (gemDef.modFlags & ModFlag.Projectile) !== 0);
-  const area = hasExplicitPoe2PartFlags
+  const area = hasExplicitPartFlags
     ? Boolean(selectedPart!.area)
     : (selectedPart?.area ?? (gemDef.modFlags & ModFlag.Area) !== 0);
 
