@@ -3796,5 +3796,54 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       });
       expect(withFlask.offence.averageHit).toBeGreaterThan(noFlask.offence.averageHit * 1.1);
     });
+
+    it('sums PoE 2 support gem additional Spirit reservation (e.g. Cannibalism I +15, Clarity I +10, Vitality II +40) only onto compatible persistent buffs', () => {
+      const s2 = createSamplePoe2Build();
+      const baseBuild: Build = {
+        ...s2,
+        items: {},
+        equipped: {},
+        tree: { ...s2.tree, treeVersion: '0_5', allocatedNodeIds: [54447], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_spark',
+            label: 'Spark',
+            enabled: true,
+            gems: [
+              { instanceId: 'sp_1', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true },
+              // Incompatible persistent support on a non-persistent spell must NOT reserve Spirit
+              { instanceId: 'sp_sup', gemId: 'poe2_cannibalismsupport', level: 1, quality: 0, enabled: true },
+            ],
+          },
+          {
+            id: 'sg_plating',
+            label: 'Scavenged Plating',
+            enabled: true,
+            gems: [
+              { instanceId: 'pl_1', gemId: 'poe2_scavengedplating', level: 18, quality: 0, enabled: true },
+              { instanceId: 'pl_s1', gemId: 'poe2_cannibalismsupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 'pl_s2', gemId: 'poe2_claritysupport', level: 1, quality: 0, enabled: true },
+            ],
+          },
+          {
+            id: 'sg_sceptre_purity',
+            label: 'Purity of Fire',
+            enabled: true,
+            slot: 'Weapon 2',
+            gems: [
+              { instanceId: 'pf_1', gemId: 'poe2_purityoffire', level: 18, quality: 0, enabled: true, fromItem: true, spiritReservationOverride: 0 },
+              { instanceId: 'pf_s1', gemId: 'poe2_vitalitysupporttwo', level: 1, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_spark',
+      };
+
+      const out = calculateBuild(baseBuild);
+      // Scavenged Plating (30 + 15 + 10 = 55) + Sceptre Purity of Fire (0 + 40 = 40) + Spark (0) = 95 Spirit reserved
+      expect(out.defence.spirit).toBe(100);
+      expect(out.defence.spiritReserved).toBe(95);
+      expect(out.defence.spiritUnreserved).toBe(5);
+    });
   });
 });

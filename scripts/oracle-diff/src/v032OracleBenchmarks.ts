@@ -1911,4 +1911,29 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: "poe2_v032_persistent_support_extra_spirit",
+    title: "PoE 2 \u2014 Persistent Buff Extra Spirit Supports (Time of Need + Cannibalism I + Clarity II)",
+    game: "poe2",
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Support Extra Spirit"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Time of Need">
+        <Gem gemId="Metadata/Items/Gems/SkillGemTimeOfNeed" skillId="TimeOfNeedPlayer" nameSpec="Time of Need" variantId="TimeOfNeed" level="17" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemCannibalism" skillId="SupportCannibalismPlayer" nameSpec="Cannibalism I" variantId="CannibalismSupport" level="1" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemClarityTwo" skillId="SupportClarityPlayerTwo" nameSpec="Clarity II" variantId="ClaritySupportTwo" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
 ];

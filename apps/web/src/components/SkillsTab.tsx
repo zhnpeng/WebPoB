@@ -789,11 +789,14 @@ export function SkillsTab() {
                         <div className="min-w-0">
                           <div className="font-semibold text-zinc-100 truncate">
                             {localizeText(def.name, locale)}
-                            {def.spiritReservation && (
-                              <span className="ml-2 text-[10px] text-amber-300 font-mono">
-                                {def.spiritReservation} Spirit
-                              </span>
-                            )}
+                            {(() => {
+                              const shownSpirit = gemInst.spiritReservationOverride ?? def.spiritReservation;
+                              return shownSpirit && shownSpirit > 0 ? (
+                                <span className="ml-2 text-[10px] text-amber-300 font-mono">
+                                  {def.category === 'support' ? `+${shownSpirit}` : shownSpirit} Spirit
+                                </span>
+                              ) : null;
+                            })()}
                             {def.manaReservationPct && (
                               <span className="ml-2 text-[10px] text-blue-300 font-mono">
                                 {def.manaReservationPct}% Mana

@@ -26,7 +26,11 @@
 ```text
 https://webpob.pages.dev/?import=https://pobb.in/你的BD短码
 https://webpob.pages.dev/?lang=zh&import=https://poe.ninja/poe2/pob/你的短码
+https://webpob.pages.dev/?lang=zh-CN&import=https://www.wegame.com.cn/helper/poe2/#/share/你的国服流派码
 ```
+
+> **关于 WeGame / 角色接口导入后「精魂显示为负数（保留超出上限）」的说明：**
+> 游戏内允许在 9 个技能槽位中插放多颗备用的持续精魂技能（仅右键开启其中部分光环），但国服 WeGame 流派助手及官方角色公开接口**仅返回已镶嵌的技能与辅助宝石，不返回每颗持续光环在游戏内的右键「开启 / 关闭」开关状态**。因此导入时默认会将已镶嵌的持续技能全部勾选（与桌面原版 PoB 导入行为一致）；若看到精魂可用值为负数，只需切到 **「技能」** 标签页取消勾选游戏内未实际开启的备用光环即可。
 
 ---
 

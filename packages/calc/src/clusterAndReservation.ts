@@ -23,7 +23,7 @@ import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { resolveItemEffectiveStats } from './localItem.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
-import { injectCompiledGemMods } from './skillActorRuntime.js';
+import { canSupportActiveSkill, injectCompiledGemMods } from './skillActorRuntime.js';
 
 // ============================================================================
 // Shared Helpers
@@ -2794,12 +2794,14 @@ export function evaluateAurasAndWatchersEye(
     groupHasAtziriCommunion: boolean;
     localResEffPct: number;
     enlightenMult: number;
+    extraSpiritReservation: number;
     slotName?: string;
     socketIndex: number;
     isAuraCurse: boolean;
   }
 
   const deduped = new Map<string, CandidateAura>();
+  const nonGlobalPersistentExtraSpirit = new Map<string, number>();
   let hasCombustionGroup = false;
   let skitterbotAppliedBonechill = false;
   let nonSkitterBonechillFound = false;
@@ -3030,10 +3032,23 @@ export function evaluateAurasAndWatchersEye(
 
     // Linked support gems in this skill group
     const poe2PersistentPlayerSupportMods: Array<{ def: GemDefinition; effLevel: number; effQuality: number }> = [];
+    const poe2GroupSpiritSupportByFamily = new Map<string, { def: GemDefinition; spiritCost: number }>();
     for (const supInst of group.gems) {
       if (!supInst.enabled) continue;
       const supDef = lookupGem(build.game, supInst.gemId);
       if (!supDef || supDef.category !== 'support') continue;
+      if (build.game === 'poe2') {
+        const supSpirit = supInst.spiritReservationOverride ?? supDef.spiritReservation ?? 0;
+        if (supSpirit > 0) {
+          const famKey = stripSupportSuffix(supDef.name.en)
+            .replace(/\s+(?:i|ii|iii|iv|v)$/i, '')
+            .trim();
+          const prevSup = poe2GroupSpiritSupportByFamily.get(famKey);
+          if (!prevSup || supSpirit > prevSup.spiritCost) {
+            poe2GroupSpiritSupportByFamily.set(famKey, { def: supDef, spiritCost: supSpirit });
+          }
+        }
+      }
       const supBon = resolveGemBonuses(supDef, playerDb, groupSocketedRules);
       const effSupLevel = Math.min(40, Math.max(1, supInst.level + supBon.levelBonus));
       const effSupQuality = supInst.quality + supBon.qualityBonus;
@@ -3462,7 +3477,26 @@ export function evaluateAurasAndWatchersEye(
           isElementalConfluxBuff ||
           hasGlobalEffectCmod ||
           (def.category === 'active' && (isAura || isCurseOrMark || (def.spiritReservation ?? 0) > 0));
-        if (!isGlobalBuff) continue;
+        if (!isGlobalBuff) {
+          if (
+            build.game === 'poe2' &&
+            def.category === 'active' &&
+            poe2GroupSpiritSupportByFamily.size > 0 &&
+            (tags.has('persistent') || tags.has('companion'))
+          ) {
+            const activeIsFromItem = Boolean(gemInst.fromItem || group.slot);
+            let extraSpirit = 0;
+            for (const supEntry of poe2GroupSpiritSupportByFamily.values()) {
+              if (canSupportActiveSkill(supEntry.def, def, { activeIsFromItem })) {
+                extraSpirit += supEntry.spiritCost;
+              }
+            }
+            if (extraSpirit > (nonGlobalPersistentExtraSpirit.get(def.id) ?? 0)) {
+              nonGlobalPersistentExtraSpirit.set(def.id, extraSpirit);
+            }
+          }
+          continue;
+        }
 
         const isEnemyOnlyAura = canonicalAuraName === 'Pride';
         const defForBonus =
@@ -3482,6 +3516,25 @@ export function evaluateAurasAndWatchersEye(
         const buffColor = def.color === 'green' ? 'G' : def.color === 'red' ? 'R' : def.color === 'blue' ? 'B' : undefined;
         const matchingBloodRageQuality = (isBloodRageBuff || isOfferingBuff) && buffColor && socketColorByGem.get(gemInst.instanceId) === buffColor ? 10 : 0;
         const effQuality = Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingBloodRageQuality);
+
+        let extraSpiritReservation = 0;
+        if (build.game === 'poe2' && poe2GroupSpiritSupportByFamily.size > 0 && def.category === 'active') {
+          const canReserveSpirit =
+            (gemInst.spiritReservationOverride ?? def.spiritReservation ?? 0) > 0 ||
+            tags.has('persistent') ||
+            tags.has('aura') ||
+            tags.has('herald') ||
+            tags.has('companion') ||
+            Boolean(def.minionBase);
+          if (canReserveSpirit) {
+            const activeIsFromItem = Boolean(gemInst.fromItem || group.slot);
+            for (const supEntry of poe2GroupSpiritSupportByFamily.values()) {
+              if (canSupportActiveSkill(supEntry.def, def, { activeIsFromItem })) {
+                extraSpiritReservation += supEntry.spiritCost;
+              }
+            }
+          }
+        }
 
         const candidate: CandidateAura = {
           def,
@@ -3515,6 +3568,7 @@ export function evaluateAurasAndWatchersEye(
           groupHasAtziriCommunion,
           localResEffPct: slotAuraInfo.localReservationEfficiencyPct,
           enlightenMult: groupEnlightenMult,
+          extraSpiritReservation,
           slotName: group.slot,
           socketIndex: Math.min(gemIdx + 1, 8),
           isAuraCurse: groupHasBlasphemy || tags.has('aura'),
@@ -3525,7 +3579,9 @@ export function evaluateAurasAndWatchersEye(
           !prev ||
           candidate.effLevel > prev.effLevel ||
           (candidate.effLevel === prev.effLevel &&
-            candidate.enlightenMult < prev.enlightenMult)
+            (candidate.enlightenMult < prev.enlightenMult ||
+              (candidate.enlightenMult === prev.enlightenMult &&
+                candidate.extraSpiritReservation > prev.extraSpiritReservation)))
         ) {
           deduped.set(def.id, candidate);
         }
@@ -4626,7 +4682,9 @@ export function evaluateAurasAndWatchersEye(
       }
     }
 
-    const spiritUnitCost = gemInst.spiritReservationOverride ?? def.spiritReservation ?? 0;
+    const spiritUnitCost =
+      (gemInst.spiritReservationOverride ?? def.spiritReservation ?? 0) +
+      (build.game === 'poe2' ? cand.extraSpiritReservation : 0);
     if (spiritUnitCost > 0) {
       const spiritCount = def.minionBase && (gemInst.count ?? 1) > 1 ? Math.floor(gemInst.count!) : 1;
       const totalUnitSpirit = spiritUnitCost * spiritCount;
@@ -4687,6 +4745,9 @@ export function evaluateAurasAndWatchersEye(
   // PASS 1: Non-curse Auras, Heralds, Golems, Stances, Aspects, and Global Buffs
   for (const cand of nonCurseCandidates) {
     evaluateCandidate(cand);
+  }
+  for (const extraSpirit of nonGlobalPersistentExtraSpirit.values()) {
+    totalSpiritReserved += extraSpirit;
   }
 
   // Propagate canonical aura names from imported Party / Mercenary auras (`<Party><ImportedBuffs name="Aura">`)

@@ -495,7 +495,10 @@ function extractGemLevelAndQuality(props?: WeGameProperty[]): {
     } else if (/^(?:品质|Quality)$/i.test(name)) {
       const n = parseFirstNumber(val0);
       if (n !== null) quality = Math.max(0, Math.min(30, Math.round(n)));
-    } else if (/^(?:保留|Reservation)$/i.test(name) && /精魂|Spirit/i.test(cleanWeGameMarkup(val0))) {
+    } else if (
+      /^(?:保留|额外保留|Reservation|Additional Reservation)$/i.test(name) &&
+      /精魂|Spirit/i.test(cleanWeGameMarkup(val0))
+    ) {
       const n = parseFirstNumber(val0);
       if (n !== null) spiritReservation = Math.max(0, Math.round(n));
     }
@@ -1117,12 +1120,17 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       const supDef = matchGem(rawSup.baseType || rawSup.typeLine);
       if (!supDef) return;
       const supMeta = extractGemLevelAndQuality(rawSup.properties);
+      const supSpirit = supMeta.spiritReservation ?? supDef.spiritReservation ?? 0;
+      if (supSpirit > 0 && (activeDef.isAuraOrBuff || (spiritReservationOverride ?? activeDef.spiritReservation ?? 0) > 0 || activeDef.tags.some((t) => /^(?:persistent|aura|herald|companion)$/i.test(t)))) {
+        totalReservedSpirit += supSpirit;
+      }
       groupGems.push({
         instanceId: `wg_g_${groupIdx}_${si + 1}`,
         gemId: supDef.id,
         level: supMeta.level,
         quality: supMeta.quality,
         enabled: true,
+        ...(supMeta.spiritReservation !== undefined ? { spiritReservationOverride: supMeta.spiritReservation } : {}),
       });
     });
 

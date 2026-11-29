@@ -701,9 +701,12 @@ async function verifyBuildInViewport(port, entry, viewport) {
         if ((appState.calc.spirit ?? 0) < exp.minSpirit) {
           issues.push(`Expected Spirit >= ${exp.minSpirit}, got ${appState.calc.spirit}`);
         }
-        if ((appState.calc.spiritUnreserved ?? -1) < 0) {
+        if (!exp.allowOverReservedSpirit && (appState.calc.spiritUnreserved ?? -1) < 0) {
           issues.push(`Expected non-negative unreserved Spirit, got ${appState.calc.spiritUnreserved}`);
         }
+      }
+      if (typeof exp.exactSpiritUnreserved === 'number' && appState.calc.spiritUnreserved !== exp.exactSpiritUnreserved) {
+        issues.push(`Expected unreserved Spirit to be ${exp.exactSpiritUnreserved}, got ${appState.calc.spiritUnreserved}`);
       }
       if (exp.exactResists && typeof exp.exactResists === 'object') {
         const resMap = {

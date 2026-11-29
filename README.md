@@ -26,7 +26,11 @@
 ```text
 https://webpob.pages.dev/?import=https://pobb.in/YOUR_BUILD_ID
 https://webpob.pages.dev/?lang=en&import=https://poe.ninja/poe2/pob/YOUR_ID
+https://webpob.pages.dev/?lang=zh-CN&import=https://www.wegame.com.cn/helper/poe2/#/share/YOUR_WEGAME_CODE
 ```
+
+> **Note on Negative Unreserved Spirit after WeGame / Character Profile Import:**
+> In Path of Exile 2, players often socket extra backup or leveling persistent Spirit gems in unused skill slots while leaving them toggled off in-game. Because WeGame PoE 2 Helper and public character APIs **only return socketed gems and supports without exposing each persistent buff's in-game right-click ON/OFF state**, all socketed persistent skills default to enabled on import (matching desktop PoB). If unreserved Spirit appears negative, simply open the **Skills** tab and uncheck any backup persistent buff that is turned off in-game.
 
 ---
 

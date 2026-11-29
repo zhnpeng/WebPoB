@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { hydrateCompactTree, registerTreeData, setLatestTreeVersion } from '@webpob/data';
+import { hydrateCompactTree, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import {
   cleanWeGameMarkup,
@@ -18,6 +18,10 @@ beforeAll(() => {
     const raw = JSON.parse(fs.readFileSync(treePath, 'utf8'));
     registerTreeData(hydrateCompactTree(raw));
     setLatestTreeVersion('poe2', '0_5');
+  }
+  const gemsPath = path.resolve(process.cwd(), 'apps/web/public/data/poe2-gems.json');
+  if (fs.existsSync(gemsPath)) {
+    registerGemsData('poe2', JSON.parse(fs.readFileSync(gemsPath, 'utf8')));
   }
 });
 
@@ -634,5 +638,38 @@ describe('parseWeGamePoe2Build', () => {
     const reparsed = xmlToBuild(xml);
     const reparsedSceptre = reparsed.items[reparsed.equipped['Weapon 2']!]!;
     expect(reparsedSceptre.implicits).toContain('+164 to Spirit');
+  });
+
+  it('extracts WeGame support gem 额外保留 (Additional Spirit Reservation, e.g. 吞灵 I +15 Spirit)', () => {
+    const bundle: WeGamePoe2Bundle = {
+      roleInfo: { role: { name: 'TitanSpiritTest', level: 91, class_name: 'Titan' } },
+      skills: {
+        skills: [
+          {
+            inventoryId: 'SkillSlots',
+            baseType: '装甲回收',
+            properties: [
+              { name: '等级', values: [['18', 1]] },
+              { name: '保留', values: [['30 [Spirit|精魂]', 0]] },
+            ],
+            socketedItems: [
+              {
+                baseType: '吞灵 I',
+                support: true,
+                properties: [
+                  { name: '[SupportGem|辅助], [Buff|增益], [Persistent|永久性]', values: [] },
+                  { name: '额外保留', values: [['15 [Spirit|精魂]', 0]] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const build = parseWeGamePoe2Build(bundle);
+    expect(build.skills).toHaveLength(1);
+    expect(build.skills[0]!.gems[0]!.spiritReservationOverride).toBe(30);
+    expect(build.skills[0]!.gems[1]!.spiritReservationOverride).toBe(15);
   });
 });

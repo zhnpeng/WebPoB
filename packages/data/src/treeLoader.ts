@@ -1176,6 +1176,7 @@ function synthesizeGemDefinition(
       keywordFlags: kwFlags,
       stats: officialStats,
       ...structuredFields,
+      ...(entry.sr !== undefined ? { spiritReservation: entry.sr } : {}),
       ...(qualityStats ? { qualityStats } : {}),
       ...(levelScaling ? { levelScaling } : {}),
     };
@@ -1196,7 +1197,7 @@ function synthesizeGemDefinition(
 
   const isFreeItemAura =
     game === 'poe2' &&
-    /^(?:Purity of Fire|Purity of Ice|Purity of Lightning|Discipline|Malice)$/i.test(entry.en.trim());
+    /^(?:Purity of Fire|Purity of Ice|Purity of Lightning|Discipline|Malice|Impurity)$/i.test(entry.en.trim());
 
   return {
     id: entry.id,
