@@ -2,6 +2,7 @@ import { KeywordFlag, ModFlag, type GameId, type Mod, type ModType } from '@webp
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { normalizeGemFilterTokens } from './gemBonus.js';
 import { parseModCompositional } from './compositionalModParser.js';
+import { matchCompiledStatLine } from './statMatcher.js';
 import { POE1_EXTRA_MOD_RULES } from './modParserPoe1.js';
 import { POE2_EXTRA_MOD_RULES } from './modParserPoe2.js';
 
@@ -2617,6 +2618,14 @@ export interface ParseModOptions {
  * Parses a single stat line (English OR Chinese) into typed `Mod` entries.
  */
 export function parseModLine(rawLine: string, source: string, opts?: ParseModOptions): Mod[] {
+  const isRawNonAscii = /[^\x00-\x7F]/.test(rawLine);
+  if (isRawNonAscii && opts?.game) {
+    const compiledZh = matchCompiledStatLine(rawLine, opts.game, 'global', source, {
+      allowBonded: opts.allowBonded,
+    });
+    if (compiledZh.length > 0) return compiledZh;
+  }
+
   let canonical = normalizeStatLineToEn(rawLine);
   if (!canonical) return [];
   // Upstream PoB 2 accepts "Effect of your Marks", but does not parse
@@ -2645,6 +2654,12 @@ export function parseModLine(rawLine: string, source: string, opts?: ParseModOpt
       const built = rule.build(match, source, opts);
       if (built.length > 0) return built;
     }
+  }
+  if (opts?.game) {
+    const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, {
+      allowBonded: opts.allowBonded,
+    });
+    if (compiled.length > 0) return compiled;
   }
   const compMods = parseModCompositional(canonical, source, { allowBonded: opts?.allowBonded });
   if (compMods.length > 0 && /\bfrom Equipped\b/i.test(canonical)) {

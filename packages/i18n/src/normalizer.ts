@@ -2036,6 +2036,26 @@ const EN_TO_ZH_RULES: EnToZhRule[] = [
 ];
 
 /**
+ * Resolves Path of Building item range syntax such as
+ * `{range:0.5}+(27-37)% to Chaos Resistance` -> `{range:0.5}+32% to Chaos Resistance`.
+ */
+export function interpolatePobRanges(rawLine: string): string {
+  if (!rawLine.includes('(')) return rawLine;
+  const rangeTag = rawLine.match(/\{range:([0-9.]+)\}/i);
+  const ratio = rangeTag ? Math.min(1, Math.max(0, Number(rangeTag[1]))) : 0.5;
+  const effectiveRatio = Number.isFinite(ratio) ? ratio : 0.5;
+
+  return rawLine.replace(/\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g, (_all, minStr: string, maxStr: string) => {
+    const mn = Number(minStr);
+    const mx = Number(maxStr);
+    if (!Number.isFinite(mn) || !Number.isFinite(mx)) return _all;
+    const isFloat = minStr.includes('.') || maxStr.includes('.');
+    const val = mn + (mx - mn) * effectiveRatio;
+    return isFloat ? String(Math.round(val * 10) / 10) : String(Math.round(val));
+  });
+}
+
+/**
  * Normalizes a Chinese (or already English) modifier line into canonical English
  * so `@webpob/calc`'s ModParser produces identical results regardless of input language.
  */
@@ -2161,7 +2181,7 @@ export function normalizeStatLineToEn(rawLine: string): string {
   // Preserve English keys embedded in PoE 2 / WeGame inline markup before stripping brackets:
   // e.g. "配置 [DeliriumAnoint_Paragon|典范]" -> "Allocates Paragon"
   // e.g. "[LegacyOfBismuth|灰岩] 继承" -> "Legacy of Bismuth"
-  const rawTrimmed = rawLine.trim();
+  const rawTrimmed = interpolatePobRanges(rawLine).trim();
   const legacyMarkup = rawTrimmed.match(/^\[LegacyOf([A-Za-z]+)\|[^\]]+\]\s*继承$/i);
   if (legacyMarkup) {
     return `Legacy of ${legacyMarkup[1]}`;

@@ -1,8 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
-import { GitCompare, ShieldCheck, TrendingUp, Zap } from 'lucide-react';
-import { DAMAGE_TYPES, type Build, type CalcOutput, type DamageType } from '@webpob/core';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  GitCompare,
+  ShieldCheck,
+  TrendingUp,
+  Zap,
+} from 'lucide-react';
+import {
+  DAMAGE_TYPES,
+  type Build,
+  type CalcOutput,
+  type DamageType,
+  type UnparsedModCategory,
+} from '@webpob/core';
 import { getSampleBuild } from '@webpob/data';
-import { DAMAGE_TYPE_LABELS, localizeText, t, uiText } from '@webpob/i18n';
+import { DAMAGE_TYPE_LABELS, getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { listSavedBuilds, type SavedBuildRecord } from '../storage/buildLibrary';
 import { calculateBatchInWorker, calculateBuildInWorker } from '../workers/calcWorkerClient';
@@ -46,6 +63,9 @@ export function CalcsTab() {
   const [savedBuilds, setSavedBuilds] = useState<SavedBuildRecord[]>([]);
   const [compareId, setCompareId] = useState<string>('sample_current_game');
   const [curveMode, setCurveMode] = useState<'gem' | 'char'>('gem');
+  const [unparsedFilter, setUnparsedFilter] = useState<'all' | UnparsedModCategory>('all');
+  const [unparsedExpanded, setUnparsedExpanded] = useState(true);
+  const [copiedUnparsed, setCopiedUnparsed] = useState(false);
 
   useEffect(() => {
     void listSavedBuilds().then(setSavedBuilds);
@@ -903,6 +923,232 @@ export function CalcsTab() {
           ))}
         </div>
       </div>
+
+      {/* Transparent Modifier Coverage & Unparsed Alerts */}
+      {calc.coverage && calc.coverage.totalLines > 0 && (() => {
+        const cov = calc.coverage;
+        const pct = Math.min(100, (cov.parsedLines / cov.totalLines) * 100);
+        const categoryCounts: Partial<Record<UnparsedModCategory, number>> = {};
+        for (const entry of cov.unparsedMods) {
+          categoryCounts[entry.category] = (categoryCounts[entry.category] ?? 0) + 1;
+        }
+        const activeFilter: 'all' | UnparsedModCategory =
+          unparsedFilter === 'all' || (categoryCounts[unparsedFilter] ?? 0) > 0
+            ? unparsedFilter
+            : 'all';
+        const visibleUnparsed =
+          activeFilter === 'all'
+            ? cov.unparsedMods
+            : cov.unparsedMods.filter((m) => m.category === activeFilter);
+        const categoryLabel = (cat: UnparsedModCategory) => {
+          switch (cat) {
+            case 'item':
+              return uiText(locale, '装备', 'Items');
+            case 'tree':
+              return uiText(locale, '天赋树', 'Tree');
+            case 'jewel':
+              return uiText(locale, '珠宝', 'Jewels');
+            case 'flask':
+              return uiText(locale, '药剂', 'Flasks');
+            case 'custom':
+              return uiText(locale, '自定义', 'Custom');
+          }
+        };
+        const categoryBadgeClass = (cat: UnparsedModCategory) => {
+          switch (cat) {
+            case 'item':
+              return 'bg-amber-500/15 border-amber-500/35 text-amber-300';
+            case 'tree':
+              return 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300';
+            case 'jewel':
+              return 'bg-sky-500/15 border-sky-500/35 text-sky-300';
+            case 'flask':
+              return 'bg-violet-500/15 border-violet-500/35 text-violet-300';
+            case 'custom':
+              return 'bg-zinc-500/20 border-zinc-500/40 text-zinc-200';
+          }
+        };
+        const barColor =
+          pct >= 90
+            ? 'bg-gradient-to-r from-emerald-600 to-emerald-300'
+            : pct >= 75
+              ? 'bg-gradient-to-r from-amber-600 to-amber-300'
+              : 'bg-gradient-to-r from-rose-600 to-rose-400';
+        const pctColor =
+          pct >= 90 ? 'text-emerald-300' : pct >= 75 ? 'text-amber-300' : 'text-rose-300';
+
+        const formatSource = (source: string) => {
+          if (source === 'Custom Config') {
+            return uiText(locale, '自定义词缀', 'Custom Config');
+          }
+          const colonIdx = source.indexOf(': ');
+          if (colonIdx > 0) {
+            const slotPart = source.slice(0, colonIdx);
+            const rest = source.slice(colonIdx + 2);
+            const localizedSlot = getSlotLabel(locale, slotPart as Parameters<typeof getSlotLabel>[1]);
+            return `${localizedSlot}: ${rest}`;
+          }
+          return source;
+        };
+
+        const handleCopyUnparsed = () => {
+          const lines = [
+            `WebPoB Modifier Coverage (${build.game.toUpperCase()} - ${build.name})`,
+            `Parsed: ${cov.parsedLines}/${cov.totalLines} (${pct.toFixed(1)}%) | Unparsed: ${cov.unparsedMods.length}`,
+            ...cov.unparsedMods.map((m) => `[${m.category}] ${m.source}: ${m.text}`),
+          ].join('\n');
+          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(lines).then(() => {
+              setCopiedUnparsed(true);
+              window.setTimeout(() => setCopiedUnparsed(false), 1800);
+            });
+          }
+        };
+
+        return (
+          <div
+            data-testid="calcs-mod-coverage"
+            className="pob-panel rounded-lg p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
+              <div className="flex items-center gap-2 min-w-0">
+                {cov.unparsedMods.length === 0 ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                )}
+                <h3 className="text-xs font-bold text-amber-200">
+                  {uiText(
+                    locale,
+                    '词缀解析覆盖率与未识别告警',
+                    'Modifier Parse Coverage & Unparsed Alerts',
+                  )}
+                </h3>
+                <span className={`font-mono text-xs font-semibold ${pctColor}`}>
+                  {cov.parsedLines}/{cov.totalLines} ({pct.toFixed(1)}%)
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {cov.unparsedMods.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCopyUnparsed}
+                      className="inline-flex items-center gap-1 rounded border border-[#2c3349] bg-[#101420] px-2 py-1 text-[11px] text-zinc-200 hover:border-amber-400/50 hover:text-amber-200 transition-colors"
+                    >
+                      {copiedUnparsed ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                      )}
+                      {copiedUnparsed
+                        ? uiText(locale, '已复制', 'Copied')
+                        : uiText(locale, '复制未识别清单', 'Copy Unparsed')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUnparsedExpanded((prev) => !prev)}
+                      className="inline-flex items-center gap-1 rounded border border-[#2c3349] bg-[#101420] px-2 py-1 text-[11px] text-zinc-300 hover:border-[#3d4663] transition-colors"
+                    >
+                      {unparsedExpanded ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                      {unparsedExpanded
+                        ? uiText(locale, '收起', 'Hide')
+                        : uiText(locale, '展开', 'Show')}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="h-2 w-full rounded-full bg-[#171c2b] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${barColor}`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                {cov.unparsedMods.length === 0
+                  ? uiText(
+                      locale,
+                      '当前构筑中已扫描的装备、天赋树、珠宝、激活药剂与自定义词缀均已纳入计算引擎。',
+                      'All scanned item, passive tree, jewel, active flask, and custom modifiers in this build are modeled by the engine.',
+                    )
+                  : uiText(
+                      locale,
+                      `检测到 ${cov.unparsedMods.length} 条尚未被计算引擎建模的特殊/机制词缀；它们暂不计入面板 DPS/EHP，供核对参考。`,
+                      `${cov.unparsedMods.length} modifier line(s) are not yet modeled by the engine and are excluded from DPS/EHP estimates.`,
+                    )}
+              </p>
+            </div>
+
+            {cov.unparsedMods.length > 0 && unparsedExpanded && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setUnparsedFilter('all')}
+                    className={`rounded px-2 py-0.5 text-[11px] border transition-colors ${
+                      activeFilter === 'all'
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 font-semibold'
+                        : 'bg-[#0c0e15] border-[#22283a] text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {uiText(locale, '全部', 'All')} ({cov.unparsedMods.length})
+                  </button>
+                  {(['item', 'tree', 'jewel', 'flask', 'custom'] as UnparsedModCategory[]).map(
+                    (cat) => {
+                      const count = categoryCounts[cat] ?? 0;
+                      if (count === 0) return null;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setUnparsedFilter(cat)}
+                          className={`rounded px-2 py-0.5 text-[11px] border transition-colors ${
+                            activeFilter === cat
+                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 font-semibold'
+                              : 'bg-[#0c0e15] border-[#22283a] text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {categoryLabel(cat)} ({count})
+                        </button>
+                      );
+                    },
+                  )}
+                </div>
+
+                <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+                  {visibleUnparsed.map((entry, idx) => (
+                    <div
+                      key={`${entry.category}-${entry.source}-${idx}`}
+                      className="rounded bg-[#0c0e15] border border-[#1f2436] px-2.5 py-1.5 text-xs flex flex-col sm:flex-row sm:items-start gap-1.5"
+                    >
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${categoryBadgeClass(entry.category)}`}
+                        >
+                          {categoryLabel(entry.category)}
+                        </span>
+                        <span className="text-[11px] text-zinc-400 break-words">
+                          {formatSource(entry.source)}
+                        </span>
+                      </div>
+                      <span className="text-zinc-200 font-mono text-[11px] min-w-0 break-words sm:ml-auto sm:text-right">
+                        {localizeStatLine(entry.text, locale)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Side-by-Side Build Compare (Current vs Saved Library / Baseline) */}
       {comparedCalc && comparedTarget && (

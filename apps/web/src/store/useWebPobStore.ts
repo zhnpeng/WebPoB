@@ -25,6 +25,8 @@ import {
   loadOfficialClasses,
   loadOfficialClusterNotables,
   loadOfficialGems,
+  loadOfficialPassiveMods,
+  loadOfficialStatMatcher,
   loadOfficialTree,
   loadOfficialUniques,
   removeNodeAndPruneDisconnected,
@@ -292,6 +294,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const task = Promise.all([
         loadOfficialBaseItems(game),
         loadOfficialUniques(game),
+        loadOfficialStatMatcher(game, '/data'),
+        loadOfficialPassiveMods(game, '/data'),
         game === 'poe1' ? loadOfficialClusterNotables() : Promise.resolve(0),
       ])
         .then(async () => {
