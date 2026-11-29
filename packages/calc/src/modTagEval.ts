@@ -853,10 +853,16 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         break;
       }
       case 'SkillType': {
-        const norm = tag.skillType.trim().toLowerCase().replace(/[\s_-]+/g, '');
-        let match = Boolean(
-          ctx?.skillTypes?.[tag.skillType] || (norm ? ctx?.skillTypes?.[norm] : false),
-        );
+        const parts = tag.skillType.includes('|')
+          ? tag.skillType.split('|')
+          : [tag.skillType];
+        let match = parts.some((part) => {
+          const trimmed = part.trim();
+          const norm = trimmed.toLowerCase().replace(/[\s_-]+/g, '');
+          return Boolean(
+            ctx?.skillTypes?.[trimmed] || (norm ? ctx?.skillTypes?.[norm] : false),
+          );
+        });
         if (tag.neg) match = !match;
         if (!match) {
           return { active: false, scale: 0 };

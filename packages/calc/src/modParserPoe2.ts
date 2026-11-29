@@ -2030,6 +2030,142 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       },
     ],
   },
+  // PoE 2 Far Shot (Tree:59542): 0% more Hit damage up to 3.5m, scaling up to 20% after 7m
+  {
+    pattern: /^Projectiles deal 0% more Hit [Dd]amage to targets in the first 3\.5 metres of their movement, scaling up with distance travelled to reach (\d+)% after 7 metres$/i,
+    build: (m, src) => [
+      mkMod('FarShot', 'FLAG', true, src),
+      {
+        name: 'Damage',
+        type: 'MORE',
+        value: Number(m[1]),
+        flags: ModFlag.Projectile | ModFlag.Hit,
+        keywordFlags: 0,
+        source: src,
+        tags: [{ type: 'Condition', var: 'DistanceRamp:35:0,70:1' }],
+      },
+    ],
+  },
+  // Wildsurge Incantation (Tree:49363): "Storm and Plant Spells: deal 50% more damage / cost 50% less / have 75% less duration"
+  {
+    pattern: /^(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?:\s*deal (\d+)% more [Dd]amage$/i,
+    build: (m, src) => [
+      {
+        name: 'Damage',
+        type: 'MORE',
+        value: Number(m[1]),
+        flags: 0,
+        keywordFlags: KeywordFlag.Spell,
+        source: src,
+        tags: [{ type: 'SkillType', skillType: 'Storm|Plant' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?:\s*cost (\d+)% less$/i,
+    build: (m, src) => [
+      {
+        name: 'Cost',
+        type: 'MORE',
+        value: -Number(m[1]),
+        flags: 0,
+        keywordFlags: KeywordFlag.Spell,
+        source: src,
+        tags: [{ type: 'SkillType', skillType: 'Storm|Plant' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?:\s*have (\d+)% less [Dd]uration$/i,
+    build: (m, src) => [
+      {
+        name: 'Duration',
+        type: 'MORE',
+        value: -Number(m[1]),
+        flags: 0,
+        keywordFlags: KeywordFlag.Spell,
+        source: src,
+        tags: [{ type: 'SkillType', skillType: 'Storm|Plant' }],
+      },
+    ],
+  },
+  // Trephina: "Always deals Critical Hits against Heavy Stunned Enemies"
+  {
+    pattern: /^Always deals Critical Hits against Heavy Stunned Enemies$/i,
+    build: (_, src) => [
+      {
+        ...mkMod('CritChance', 'OVERRIDE', 100, src, ModFlag.Attack),
+        tags: [{ type: 'Condition', var: 'EnemyHeavyStunned' }],
+      },
+    ],
+  },
+  // Liminal Coil: "Magnitudes of Curses you inflict are zero", "Curses you inflict ignore Curse limit", "Spell Hits Gain X% of Damage as Extra ... per Curse on target"
+  {
+    pattern: /^(?:Magnitudes? of Curses you inflict (?:are|is) (?:zero|0%?)|Curses you inflict have 0% Magnitude)$/i,
+    build: (_, src) => [mkMod('CurseEffect', 'MORE', -100, src)],
+  },
+  {
+    pattern: /^Curses you inflict ignore Curse [Ll]imit$/i,
+    build: (_, src) => [mkMod('EnemyCurseLimit', 'BASE', 99, src)],
+  },
+  {
+    pattern: /^Spell Hits Gain (\d+)% of Damage as Extra (Physical|Fire|Cold|Lightning|Chaos) Damage per Curse on (?:target|Enemy)$/i,
+    build: (m, src) => {
+      const dt = `${m[2]!.charAt(0).toUpperCase()}${m[2]!.slice(1).toLowerCase()}`;
+      return [
+        {
+          ...mkMod(`DamageGainAs${dt}`, 'BASE', Number(m[1]), src, ModFlag.Hit, KeywordFlag.Spell),
+          tags: [{ type: 'Multiplier', var: 'CurseOnEnemy' }],
+        },
+      ];
+    },
+  },
+  // The Catha's Balance & Tactician main-hand weapon damage sharing
+  {
+    pattern: /^Companions gain added Attack [Dd]amage equal to (\d+)% of your main hand Weapon's [Dd]amage$/i,
+    build: (m, src) => [mkMod('CompanionGainMainHandDamagePct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Allies in your Presence gain added Attack [Dd]amage equal to (\d+)% of your main hand Weapon's [Dd]amage$/i,
+    build: (m, src) => [mkMod('AlliesGainMainHandDamagePct', 'BASE', Number(m[1]), src)],
+  },
+  // Spirit Walker Idolatry (Tree:56489) & At your Command / Friend to Many (Tree:35560 / 64139)
+  {
+    pattern: /^Companions deal (\d+)% increased [Dd]amage per Idol in your Equipment$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('CompanionDamage', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'IdolsInEquipment' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(\d+)% increased Reservation Efficiency of Skills per Idol in your Equipment$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ReservationEfficiency', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'IdolsInEquipment' }],
+      },
+    ],
+  },
+  {
+    pattern: /^([+-]?\d+)% to all Elemental Resistances per non-Idol Augment in your Equipment$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ElementalResist', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'NonIdolAugmentsInEquipment' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Minions deal (\d+)% increased Damage with Command Skills for each different type of Persistent Minion in your Presence$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('MinionCommandDamage', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'PersistentMinionTypes' }],
+      },
+    ],
+  },
   // Wild Storm (15%) / Pure Power (10%) / Heft / Ryslatha's Coil: more/less Max/Min <Type> Damage
   {
     pattern: /^(\d+)% (more|less) (Maximum|Minimum) (Physical|Fire|Cold|Lightning|Chaos) (?:(Attack) )?Damage$/i,

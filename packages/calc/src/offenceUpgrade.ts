@@ -60,6 +60,8 @@ export interface Poe2CritOptions {
   luckyCrit?: boolean;
   /** Pre-accuracy / pre-lucky / pre-bifurcate critical chance cap % (e.g. Garukhan's Resolve 50%). */
   critChanceCap?: number;
+  /** Post-scaling critical hit chance override % (e.g. Trephina 100% vs Heavy Stunned Enemies). */
+  critChanceOverride?: number;
   /** Optional attack accuracy hit chance % applied before Lucky & Bifurcate (PoB2 CalcOffence.lua:3897). */
   accuracyHitChancePct?: number;
   /** Garukhan's Resolve / Tangletongue Bifurcated Crit: rolls crit twice, doubling bonus when both succeed. */
@@ -143,9 +145,11 @@ export function computePoe2CritMultiplier(opts: Poe2CritOptions): Poe2CritResult
   const moreMult = Math.max(0, opts.moreCritChanceMult ?? 1);
   const rawCritChance = Math.round(baseCritChance * incMult * moreMult * 100) / 100;
   const cappedCritChance =
-    opts.critChanceCap !== undefined
-      ? clamp(Math.min(rawCritChance, opts.critChanceCap), 0, 100)
-      : clamp(rawCritChance, 0, 100);
+    opts.critChanceOverride !== undefined
+      ? clamp(opts.critChanceOverride, 0, 100)
+      : opts.critChanceCap !== undefined
+        ? clamp(Math.min(rawCritChance, opts.critChanceCap), 0, 100)
+        : clamp(rawCritChance, 0, 100);
   const preLuckyCritChance =
     opts.accuracyHitChancePct !== undefined
       ? clamp(cappedCritChance * (opts.accuracyHitChancePct / 100), 0, 100)

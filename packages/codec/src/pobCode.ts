@@ -301,7 +301,12 @@ export function buildToPobXml(build: Build): string {
       );
       for (const gem of group.gems) {
         const def = gemsCatalog.find((g) => g.id === gem.gemId);
-        const nameSpec = def ? def.name.en.replace(/\s+Support$/i, '') : gem.gemId;
+        const nameSpec =
+          gem.nameSpec && /^(?:companion|spectre|伴侣|幽魂)\s*[：:]/i.test(gem.nameSpec)
+            ? gem.nameSpec
+            : def
+              ? def.name.en.replace(/\s+Support$/i, '')
+              : gem.gemId;
         const countAttr = gem.count && gem.count > 1 ? ` count="${gem.count}"` : '';
         const gemPartAttr =
           gem.skillPart !== undefined && gem.skillPart >= 1
@@ -315,7 +320,15 @@ export function buildToPobXml(build: Build): string {
           gem.stageCount !== undefined && gem.stageCount >= 1
             ? ` skillStageCount="${gem.stageCount}"`
             : '';
-        const gemCorrupted = (gem as GemInstance & { corrupted?: boolean }).corrupted;
+        const gemSkillMinionAttr =
+          gem.skillMinion ? ` skillMinion="${escapeXml(gem.skillMinion)}"` : '';
+        const gemSkillMinionSkillAttr =
+          gem.skillMinionSkill !== undefined && gem.skillMinionSkill >= 1
+            ? ` skillMinionSkill="${gem.skillMinionSkill}"`
+            : '';
+        const gemSkillIdAttr =
+          gem.skillIdAttr ? ` skillId="${escapeXml(gem.skillIdAttr)}"` : '';
+        const gemCorrupted = gem.corrupted;
         const gemCorruptedAttr =
           gemCorrupted !== undefined ? ` corrupted="${gemCorrupted}"` : '';
         const global1Attr =
@@ -328,7 +341,7 @@ export function buildToPobXml(build: Build): string {
             ? ` corruptLevel="${gem.corruptLevel}"`
             : '';
         lines.push(
-          `        <Gem gemId="${escapeXml(gem.gemId)}" nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${global1Attr}${global2Attr} />`,
+          `        <Gem gemId="${escapeXml(gem.gemId)}"${gemSkillIdAttr} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${global1Attr}${global2Attr} />`,
         );
       }
       lines.push(`      </Skill>`);
@@ -875,6 +888,15 @@ export function xmlToBuild(xml: string): Build {
           const corruptLevel = Number.isFinite(rawCorruptLevel) ? Math.round(rawCorruptLevel) : 0;
           const gemCorrupted =
             gAttrs.corrupted === 'true' ? true : gAttrs.corrupted === 'false' ? false : undefined;
+          const gemSkillMinion =
+            gAttrs.skillMinion && gAttrs.skillMinion !== 'nil'
+              ? gAttrs.skillMinion
+              : gAttrs.skillMinionCalcs && gAttrs.skillMinionCalcs !== 'nil'
+                ? gAttrs.skillMinionCalcs
+                : undefined;
+          const gemSkillMinionSkill =
+            parsePositiveIntAttr(gAttrs.skillMinionSkill) ??
+            parsePositiveIntAttr(gAttrs.skillMinionSkillCalcs);
           gems.push({
             instanceId: `${prefix}_g_${groupCounter}_${gemCounter++}`,
             gemId: matchedId,
@@ -883,6 +905,10 @@ export function xmlToBuild(xml: string): Build {
             enabled: gAttrs.enabled !== 'false',
             ...(corruptLevel !== 0 ? { corruptLevel } : {}),
             ...(gemCorrupted !== undefined ? { corrupted: gemCorrupted } : {}),
+            ...(gemSkillMinion ? { skillMinion: gemSkillMinion } : {}),
+            ...(gemSkillMinionSkill !== undefined ? { skillMinionSkill: gemSkillMinionSkill } : {}),
+            ...(gAttrs.nameSpec ? { nameSpec: gAttrs.nameSpec } : {}),
+            ...(gAttrs.skillId && gAttrs.skillId !== 'nil' ? { skillIdAttr: gAttrs.skillId } : {}),
             ...(Number.isFinite(parsedCount) && parsedCount > 1 ? { count: Math.round(parsedCount) } : {}),
             ...(gemSkillPart !== undefined ? { skillPart: gemSkillPart } : {}),
             ...(gemStatSetIndex !== undefined ? { statSetIndex: gemStatSetIndex } : {}),

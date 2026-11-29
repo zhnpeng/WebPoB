@@ -1224,10 +1224,10 @@ export function resolveGemFromPobRef(game: GameId, ref: PobGemRef): GemDefinitio
     const byName = findGemByName(game, rawNameSpec);
     if (byName) return byName;
     if (game === 'poe2') {
-      if (/^companion:\s+/i.test(rawNameSpec)) {
+      if (/^(?:companion|伴侣)\s*[：:]/i.test(rawNameSpec)) {
         const companionGem = getGemById(game, 'poe2_summonbeast');
         if (companionGem) return companionGem;
-      } else if (/^spectre:\s+/i.test(rawNameSpec)) {
+      } else if (/^(?:spectre|幽魂|束缚幽魂)\s*[：:]/i.test(rawNameSpec)) {
         const spectreGem = getGemById(game, 'poe2_summonspectre');
         if (spectreGem) return spectreGem;
       }

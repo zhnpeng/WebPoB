@@ -370,6 +370,16 @@ export interface GemInstance {
   enableGlobal2?: boolean;
   /** PoB2 corrupted gem level delta (`<Gem corruptLevel="1"/>`), already added into `level`. */
   corruptLevel?: number;
+  /** Whether the gem is Corrupted (`<Gem corrupted="true"/>`). */
+  corrupted?: boolean;
+  /** PoB selected minion/spectre/companion monster id (`skillMinion` / `skillMinionCalcs`). */
+  skillMinion?: string;
+  /** PoB selected 1-based minion skill index (`skillMinionSkill` / `skillMinionSkillCalcs`). */
+  skillMinionSkill?: number;
+  /** Original PoB `<Gem nameSpec="..."/>` label (e.g. `Companion: Quadrilla`). */
+  nameSpec?: string;
+  /** Original PoB `<Gem skillId="..."/>` identifier when disambiguating multi-grantedEffect gems. */
+  skillIdAttr?: string;
 }
 
 export interface SkillGroup {

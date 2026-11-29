@@ -412,7 +412,25 @@ function applyPoe2PreStatAscendancies(
   }
 
   if (nodes.has('far shot')) {
-    addMod(db, 'Damage', 'MORE', 20, 'Ascendancy: Far Shot', ModFlag.Projectile | ModFlag.Hit);
+    const src = 'Ascendancy: Far Shot';
+    if (!db.flag('FarShot')) {
+      addMod(db, 'FarShot', 'FLAG', true, src);
+    }
+    if (!hasRawSourceMod(db, 'Damage', 'far shot')) {
+      if (config === undefined) {
+        addMod(db, 'Damage', 'MORE', 20, src, ModFlag.Projectile | ModFlag.Hit);
+      } else {
+        db.addMod({
+          name: 'Damage',
+          type: 'MORE',
+          value: 20,
+          flags: ModFlag.Projectile | ModFlag.Hit,
+          keywordFlags: 0,
+          source: src,
+          tags: [{ type: 'Condition', var: 'DistanceRamp:35:0,70:1' }],
+        });
+      }
+    }
   }
 
   if (nodes.has('endless munitions')) {

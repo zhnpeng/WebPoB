@@ -893,13 +893,19 @@ function calculateBuildSingleWeaponSet(build: Build): CalcOutput {
           return `+${m[1]} to ${attrName}`;
         })
       : rawNodeStats;
-    const effectiveStats = rawEffectiveStats.flatMap((line) =>
+    const splitEffectiveStats = rawEffectiveStats.flatMap((line) =>
       line
         .replace(/\r?\n(?=[a-z])/g, ' ')
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean),
     );
+    const effectiveStats =
+      build.game === 'poe2' &&
+      splitEffectiveStats.length >= 2 &&
+      /^(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?:$/i.test(splitEffectiveStats[0]!)
+        ? splitEffectiveStats.slice(1).map((sub) => `${splitEffectiveStats[0]} ${sub}`)
+        : splitEffectiveStats;
     // Supply game context only for the changed speed/burning rules, preserving
     // legacy passive parsing for unrelated game-exclusive phrasing.
     const gameAwareStats = effectiveStats.filter((line) => /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage)$/i.test(normalizeStatLineToEn(line)));
@@ -11841,11 +11847,13 @@ function computeGroupOffence(
     const overridePoe2Bonus =
       skillDb.override('CritDamageBonusOverride', flags, kwFlags) ??
       skillDb.override('CritMultiplier', flags, kwFlags);
+    const critChanceOverride = skillDb.override('CritChance', flags, kwFlags);
     const hasInevitable = skillDb.flag('InevitableCriticalHits', flags, kwFlags);
     const poe2Crit = computePoe2CritMultiplier({
       baseCritChance: hasDiamondShrine ? 100 : baseCrit,
       incCritChancePct: critInc,
       moreCritChanceMult: critMore,
+      ...(critChanceOverride !== null ? { critChanceOverride } : {}),
       ...(critChanceCapOverride !== null ? { critChanceCap: critChanceCapOverride } : {}),
       ...(isAttack ? { accuracyHitChancePct: hitChance } : {}),
       flatBonusPct: flatCritBonus,
