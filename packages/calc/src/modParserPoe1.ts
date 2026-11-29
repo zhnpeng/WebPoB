@@ -158,9 +158,12 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, source) => [mkMod('ElementalEquilibrium', 'FLAG', true, source)],
   },
   {
+    poe1Only: true,
     pattern: /^You have Diamond Shrine Buff while affected by no Flasks$/i,
-    build: (_, source) => [{ ...mkMod('DiamondShrineWhenNoFlasks', 'FLAG', true, source),
-      tags: [{ type: 'Condition', var: 'UsingFlask', neg: true }] }],
+    build: (_, source) => [
+      { ...mkMod('DiamondShrineWhenNoFlasks', 'FLAG', true, source), tags: [{ type: 'Condition', var: 'UsingFlask', neg: true }] },
+      { ...mkMod('DiamondShrineCrit', 'FLAG', true, source), tags: [{ type: 'Condition', var: 'UsingFlask', neg: true }] },
+    ],
   },
   {
     pattern: /^You have Resolute Technique while you do not have Elemental Overload$/i,
@@ -170,6 +173,90 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^(\d+)% increased Physical Damage while you have Resolute Technique$/i,
     build: (match, source) => [{ ...mkMod('PhysicalDamage', 'INC', Number(match[1]), source),
       tags: [{ type: 'Condition', var: 'HaveResoluteTechnique' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Minion Life is increased by their Overcapped Fire Resistance$/i,
+    build: (_, src) => [mkMod('MinionLifeIncreasedByOvercappedFireResistance', 'FLAG', true, src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Exposure you inflict applies at least -(\d+)% to the affected Resistance$/i,
+    build: (m, src) => [mkMod('ExposureMin', 'OVERRIDE', -Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^(\d+)% increased Global Critical Strike Chance if you've Summoned a Totem Recently$/i,
+    build: (m, src) => [{ ...mkMod('CritChance', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'SummonedTotemRecently' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^(?:You and nearby allies|Nearby allies) (?:gain|deal) (\d+)% increased Damage$/i,
+    build: (m, src) => [...(/^You and/i.test(m[0]) ? [mkMod('Damage', 'INC', Number(m[1]), src)] : []),
+      mkMod('MinionDamage', 'INC', Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Minions can hear the whispers for 5 seconds after they deal a Critical Strike$/i,
+    build: (_, src) => ['Damage', 'Speed'].map((name) => ({ ...mkMod(`Minion${name}`, 'INC', 50, src),
+      tags: [{ type: 'Condition' as const, var: 'NeverCrit', neg: true }] })),
+  },
+  {
+    poe1Only: true,
+    pattern: /^Minions have (\d+)% increased Critical Strike Chance per Maximum Power Charge you have$/i,
+    build: (m, src) => [{ ...mkMod('MinionCritChance', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'ParentPowerChargeMax' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Enemies near corpses you Spawned Recently are Chilled and Shocked$/i,
+    build: (_, src) => [{ ...mkMod('ShockOverride', 'BASE', 15, src),
+      tags: [{ type: 'Condition', var: 'SpawnedCorpseRecently' }] }],
+  },
+  {
+    poe1Only: true,
+    pattern: /^(\d+)% increased Aspect of the Avian Buff Effect$/i,
+    build: (m, src) => [mkMod('AspectOfTheAvianBuffEffect', 'INC', Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Aspect of the Avian also grants Avian's Might and Avian's Flight to nearby Allies$/i,
+    build: (_, src) => [mkMod('AspectOfTheAvianBuffsAffectAllies', 'FLAG', true, src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Minions' Base Attack Critical Strike Chance is equal to the Critical Strike Chance of your Main Hand Weapon$/i,
+    build: (_, src) => [mkMod('MinionAttackCritIsEqualToParentMainHand', 'FLAG', true, src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^\+(\d+) to [Mm]aximum Virulence$/i,
+    build: (m, src) => [mkMod('VirulenceStacksMax', 'BASE', Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Nearby allies have \+(\d+)% to Critical Strike Multiplier$/i,
+    build: (m, src) => [mkMod('CritMultiplier', 'BASE', Number(m[1]), src),
+      mkMod('MinionCritMultiplier', 'BASE', Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Grants Level \d+ Summon Triggerbots$/i,
+    build: (_, src) => [mkMod('HaveTriggerBots', 'FLAG', true, src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Minions explode when reduced to Low Life, dealing 33% of their (?:maximum )?Life as Fire Damage to surrounding Enemies$/i,
+    build: (_, src) => [mkMod('MinionInstability', 'FLAG', true, src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Minions Penetrate (\d+)% of Cursed Enemies' Elemental Resistances$/i,
+    build: (m, src) => [{
+      ...mkMod('MinionElementalPenetration', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'EnemyCursed' }],
+    }],
   },
   {
     pattern: /^(\d+)% increased Damage for each (?:time you've Warcried Recently|Warcry used Recently)$/i,

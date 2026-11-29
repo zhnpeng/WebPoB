@@ -1243,6 +1243,12 @@ export function routeModToActorBuses(
 ): 'player' | 'enemy' | 'minion' {
   const { target, game = 'poe1' } = opts;
 
+  if (game === 'poe1' && ['MinionDamageAppliesToPlayer', 'MinionDamageAppliesToPlayerPct',
+    'MinionAttackSpeedAppliesToPlayer'].includes(mod.name)) {
+    buses.playerDb.addMod(mod);
+    return 'player';
+  }
+
   if (isMinionRoutedMod(mod, target)) {
     const normalized = normalizeMinionStat(mod);
     buses.minionDb.addMods(normalized);
@@ -3846,9 +3852,13 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   if (effLevel === baseLevel) {
     levelDamageScale = 1;
   } else if (isPoe1HolyRelic && effLevel > baseLevel) {
-    const lv20To30 = Math.min(effLevel, 30) - Math.min(baseLevel, 30);
-    const lvAbove30 = Math.max(0, effLevel - 30) - Math.max(0, baseLevel - 30);
-    levelDamageScale = Math.pow(1.1445, lv20To30) * Math.pow(1.07, lvAbove30);
+    const monsterLevel = (level: number) => level <= 30 ? 70 + (level - 20) * 2 : 90 + level - 30;
+    const effectivenessAt = (level: number) => {
+      const actorLevel = monsterLevel(level);
+      return (3.885209 + 0.360246 * (actorLevel - 1)) *
+        Math.pow(1.057900000363588, actorLevel - 1);
+    };
+    levelDamageScale = effectivenessAt(effLevel) / effectivenessAt(baseLevel);
   } else if (game === 'poe2') {
     levelDamageScale = poe2MinionDamageAtLevel(effLevel) / poe2MinionDamageAtLevel(baseLevel);
   } else {
@@ -3981,6 +3991,25 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   // Upstream PoB1 `minion.lua`: RelicTriggeredNova has `damageEffectiveness = 2.5` (250%)
   const effectiveness =
     (minionBase.damageEffectivenessPct ?? (isPoe1HolyRelic ? 250 : 100)) / 100;
+
+  if (game === 'poe1') {
+    minionDb.setCondition('averageRepeat', true);
+    minionDb.setCondition('averageRepeat|alwaysFinalRepeat', true);
+    const repeatCount = Math.max(1, 1 + minionDb.sum('BASE', 'RepeatCount', flags, kwFlags));
+    if (repeatCount > 1 && !minionDb.flag('NoRepeatBonuses', flags, kwFlags)) {
+      const perRepeat = (minionDb.more('RepeatPerRepeatDamage', flags, kwFlags) - 1) * 100;
+      const first = minionDb.more('RepeatOneDamage', flags, kwFlags);
+      const second = minionDb.more('RepeatTwoDamage', flags, kwFlags);
+      const third = minionDb.more('RepeatThreeDamage', flags, kwFlags);
+      const average = third !== 1 || repeatCount >= 4
+        ? (1 + first + second + third) / 4 : (1 + first + second) / 3;
+      if (perRepeat !== 0 || average !== 1) {
+        minionDb.addMod({ name: 'Damage', type: 'MORE',
+          value: ((1 + perRepeat * (repeatCount - 1) / 200) * average - 1) * 100,
+          flags: ModFlag.Hit, keywordFlags: 0, source: 'Minion Repeats (Average)' });
+      }
+    }
+  }
 
   // Step A: Base Min/Max damage scaled by level + added flat minion damage
   const baseMin: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
@@ -4176,7 +4205,8 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       minionDb.sum('BASE', ['BaseCritChance', 'CritChance'], flags, kwFlags) +
       enemyCritBonus,
   );
-  const critInc = minionDb.sum('INC', 'CritChance', flags, kwFlags);
+  const critInc = minionDb.sum('INC', 'CritChance', flags, kwFlags) +
+    (game === 'poe1' ? enemyDb.sum('INC', 'SelfCritChance', flags, kwFlags) : 0);
   const critMore = minionDb.more('CritChance', flags, kwFlags);
 
   let critChance: number;
@@ -4356,7 +4386,9 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       const baseRes = Math.min(enemyMaxRes, rawBaseRes);
       const pen = minionDb.sum('BASE', [`${dt}Penetration`, 'ElementalPenetration'], flags, kwFlags);
       const effRes = clamp(baseRes - pen, -200, enemyMaxRes);
-      enemyFactor = 1 - effRes / 100;
+      const invertChance = game === 'poe1' ? clamp(minionDb.sum('BASE', 'InvertEleResChance', flags, kwFlags), 0, 100) / 100 : 0;
+      enemyFactor = (1 - effRes / 100) * (1 - invertChance) +
+        (1 - (-baseRes - pen) / 100) * invertChance;
     } else {
       typeTakenInc += enemyDb.sum('INC', 'ChaosDamageTaken', flags, kwFlags);
       typeTakenMore *= enemyDb.more('ChaosDamageTaken', flags, kwFlags);
@@ -4419,8 +4451,15 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     speedExact = Math.min(speedExact, 1 / cooldown);
   }
 
+  const selectedMinionCooldown = game === 'poe1' ? Number(input.skillData?.minionCooldown ?? 0) : 0;
+  if (selectedMinionCooldown > 0) {
+    speedExact = Math.min(speedExact,
+      Math.max(0.01, 1 + minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
+      minionDb.more('CooldownRecovery', flags, kwFlags) / selectedMinionCooldown);
+  }
   const avgHitWithCrit = totalAvgHit * effectiveCritMultiplier * doubleDamageMult;
-  const perMinionHitDps = avgHitWithCrit * speedExact * (hitChance / 100);
+  const minionDpsMultiplier = game === 'poe1' ? Number(input.skillData?.minionDpsMultiplier ?? 1) : 1;
+  const perMinionHitDps = avgHitWithCrit * speedExact * (hitChance / 100) * minionDpsMultiplier;
 
   // Step G: Minion Impale DPS (Physical Attack Minions)
   let perMinionImpaleDps = 0;
@@ -4437,10 +4476,27 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   const activeCount = resolveActiveMinionCount(input);
 
   // Step I: Per-minion & Group Ailments (Poison / Bleed / Ignite / skillData DoTs)
+  let ailmentEnemyDb = enemyDb;
+  if (game === 'poe1' && enemyDb.entriesByPrefix('BuffExpireFaster').some(([, mods]) =>
+    mods.some((mod) => /Temporal Chains/i.test(mod.source)))) {
+    // Current PoE 1 Temporal Chains scales its expiration modifier with curse
+    // effect. Minions use that modifier without the legacy boss correction.
+    ailmentEnemyDb = new ModDB();
+    const curseEffect = Math.max(0, 1 + (input.playerDb?.sum('INC', 'CurseEffect') ?? 0) / 100);
+    for (const [, mods] of enemyDb.entriesByPrefix('')) {
+      for (const mod of mods) {
+        if (mod.source === 'Temporal Chains (Boss Curse Effect)') continue;
+        ailmentEnemyDb.addMod(mod.name === 'BuffExpireFaster' && mod.type === 'MORE' &&
+          typeof mod.value === 'number' && mod.value < 0 && /Temporal Chains/i.test(mod.source)
+          ? { ...mod, value: -Math.floor(-mod.value * curseEffect) } : mod);
+      }
+    }
+    ailmentEnemyDb.setEvalContext(enemyDb.getEvalContext());
+  }
   const perMinionAilments = computeAuthenticAilmentAndSkillDots({
     game,
     skillDb: minionDb,
-    enemyDb,
+    enemyDb: ailmentEnemyDb,
     baseDamageByType: convertedBaseAvg,
     baseDamageRangeByType: convertedBaseRange,
     preMitigationHitByType,
@@ -4506,7 +4562,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       bleedDps: perMinionAilments.bleed.totalDps,
       igniteDps: perMinionAilments.ignite.totalDps,
       skillDotDps: perMinionAilments.skillDot.totalDps,
-      totalDps: round2(perMinionTotalDps),
+      totalDps: round2(game === 'poe1' && input.skillData?.minionShowAverage ? avgHitWithCrit : perMinionTotalDps),
     },
     total: {
       hitDps: round2(totalHitDps),

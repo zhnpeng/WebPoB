@@ -256,14 +256,15 @@ const PARSER_RULES: ParserRule[] = [
     build: (_, src) => [mkMod('EnemyAffectedByEleAilmentCountsAsMoving', 'FLAG', true, src)],
   },
   {
-    pattern: /^Melee Weapon Damage Penetrates (\d+)% Elemental Resistances per Mana Burn, up to a maximum of (\d+)%$/i,
-    build: (m, src) => {
-      const perBurn = Number(m[1]);
-      const maxPen = Number(m[2]);
+    pattern: /^(Melee Weapon|Attack) Damage Penetrates (\d+)% Elemental Resistances per Mana Burn, up to a maximum of (\d+)%$/i,
+    build: (m, src, opts) => {
+      if (m[1]!.toLowerCase() === 'attack' && opts?.game !== 'poe1') return [];
+      const perBurn = Number(m[2]);
+      const maxPen = Number(m[3]);
       const maxStacks = Math.floor(maxPen / Math.max(1, perBurn));
       return [
         {
-          ...mkMod('ElementalPenetration', 'BASE', perBurn, src, ModFlag.Attack | ModFlag.Melee),
+          ...mkMod('ElementalPenetration', 'BASE', perBurn, src, ModFlag.Attack | (m[1]!.toLowerCase() === 'attack' ? 0 : ModFlag.Melee)),
           tags: [{ type: 'Multiplier', var: 'ManaBurn', limit: maxStacks }],
         },
       ];
@@ -631,12 +632,16 @@ const PARSER_RULES: ParserRule[] = [
     ],
   },
   {
-    pattern: /^With at least one corpse (?:nearby|within \d+(?:\.\d+)? metres), you and (?:nearby Allies|Allies within \d+(?:\.\d+)? metres) deal (\d+)% more Damage$/i,
-    build: (m, src) => [
+    pattern: /^With at least one (?:nearby corpse|corpse (?:nearby|within \d+(?:\.\d+)? metres)), you and (?:nearby Allies|Allies within \d+(?:\.\d+)? metres) deal (\d+)% more Damage$/i,
+    build: (m, src, opts) => [
       {
         ...mkMod('Damage', 'MORE', Number(m[1]), src),
         tags: [{ type: 'Condition', var: 'CorpseNearby' }],
       },
+      ...(opts?.game === 'poe2' ? [] : [{
+        ...mkMod('MinionDamage', 'MORE', Number(m[1]), src),
+        tags: [{ type: 'Condition' as const, var: 'CorpseNearby' }],
+      }]),
     ],
   },
   {
