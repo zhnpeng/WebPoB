@@ -18,6 +18,7 @@ import {
 import { ModDB } from './modDb.js';
 import { parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
+import { resolveCompatibleSupports } from './skillActorRuntime.js';
 
 export type GemDefLookup = (gemId: string) => GemDefinition | undefined;
 
@@ -304,7 +305,8 @@ export function resolveActiveSkillPartAndStats(
 
     // Auto-advance past PoE 2 0-damage statSet[1] wrapper (e.g. Twister) when unset or requesting part 1
     const isDefaultOrFirst = explicitPartIdx === undefined || explicitPartIdx === 1;
-    if (isDefaultOrFirst && selectedPart && parts.length > 1 && selectedPart === parts[0]) {
+    if (isDefaultOrFirst && gemDef.id !== 'poe2_winddancer' && gemDef.id !== 'poe2_corpsecloud' &&
+      selectedPart && parts.length > 1 && selectedPart === parts[0]) {
       const firstLevel = resolveLevelFromMap(selectedPart.levels, clampedLevel);
       if (!partHasDamagingStats(selectedPart, firstLevel)) {
         for (let i = 1; i < parts.length; i++) {
@@ -413,6 +415,17 @@ export function resolveActiveSkillPartAndStats(
     ...(selectedPart?.skillData ?? {}),
     ...(partLevelEntry?.skillData ?? {}),
   };
+  if (game === 'poe2' && selectedPart && selectedPart !== parts[0]) {
+    // PoE 2 stat sets have independent base damage. The gem's exported
+    // skillData describes its first set and must not add that set's damage
+    // to a different set (for example a Chaos part of a Physical spell).
+    for (const type of DAMAGE_TYPES) {
+      if (!baseDamage[type]) {
+        skillData[`${type}Min`] = 0;
+        skillData[`${type}Max`] = 0;
+      }
+    }
+  }
 
   // PoE 1 off-hand shield attacks (Shield Crush, Shield Charge, Divine Blast, Spectral Shield Throw, etc.)
   // carry explicit `setOffHandPhysicalMin`/`setOffHandFireMin`/`setOffHandColdMin` and `attackTime` (ms)
@@ -469,6 +482,17 @@ export function resolveActiveSkillPartAndStats(
 
   const skillKey = gemDef.name.en.trim().toLowerCase();
   const partNameLower = partName.trim().toLowerCase();
+
+  if (game === 'poe2' && gemDef.id === 'poe2_corpsecloud' && partIndex === 1) {
+    for (const key of Object.keys(baseDamage) as DamageType[]) delete baseDamage[key];
+    corpseLife = options.corpseLife ?? getPoe2MonsterLife(options.enemyLevel ?? 82);
+    corpseExplosionPct = 0.1;
+    corpseExplosionDamageType = 'Chaos';
+    baseDamage.Chaos = [corpseLife * 0.1, corpseLife * 0.1];
+    skillData.CritChance = 0;
+    skillData.poisonDurationIsSkillDuration = true;
+    skillData.noDirectHit = true;
+  }
 
   // Iconic multi-part & sequence multipliers
   if (skillKey === 'molten strike of the zenith' && !selectedPart?.compiledMods?.length) {
@@ -1153,6 +1177,44 @@ export interface PersistentBuffEvalResult {
   enemyModsAdded: Mod[];
 }
 
+/** Alternate quality buffs omitted from the compact PoE 2 gem contract. */
+export function evaluatePoe2AlternateQualityBuffs(
+  skills: readonly SkillGroup[], activeWeaponSet: WeaponSetId, playerDb: ModDB, enemyDb: ModDB, getGemDef: GemDefLookup,
+): void {
+  const seenPersistentBuffs = new Set<string>();
+  const addPlayerMod = (mod: Mod) => playerDb.addMod(mod);
+  const addEnemyMod = (mod: Mod) => enemyDb.addMod(mod);
+  for (const group of skills) {
+    if (!group.enabled || (group.weaponSets?.length && !group.weaponSets.includes(activeWeaponSet))) continue;
+    for (const gem of group.gems) {
+      if (!gem.enabled) continue;
+      const def = getGemDef(gem.gemId);
+      if (!def || def.category !== 'active') continue;
+      if (def.id === 'poe2_oilgrenade' && !seenPersistentBuffs.has('oil-grenade-quality')) {
+        // OilGrenadePlayer.altQualityStats adds 0.5 to its base exposure
+        // per quality before exposure effect and the enemy's exposure effect.
+        const bonus = resolveGemBonuses(def, playerDb, []);
+        const quality = Math.max(0, gem.quality + bonus.qualityBonus);
+        seenPersistentBuffs.add('oil-grenade-quality');
+        for (const element of ['Fire', 'Cold', 'Lightning']) {
+          addEnemyMod({ name: `${element}Exposure`, type: 'MAX', value: 20 + Math.trunc(quality * 0.5),
+            flags: 0, keywordFlags: 0, source: 'Oil Grenade quality' });
+        }
+      }
+      if (def.id === 'poe2_heraldofash' && !seenPersistentBuffs.has('herald-of-ash-quality')) {
+        // HeraldOfAshPlayer.altQualityStats: increased Fire Damage is a
+        // player buff in addition to the primary overkill-burning quality.
+        const bonus = resolveGemBonuses(def, playerDb, []);
+        const quality = Math.max(0, gem.quality + bonus.qualityBonus);
+        seenPersistentBuffs.add('herald-of-ash-quality');
+        if (quality > 0) addPlayerMod({ name: 'FireDamage', type: 'INC', value: quality,
+          flags: 0, keywordFlags: 0, source: 'Herald of Ash quality' });
+      }
+
+    }
+  }
+}
+
 /**
  * Evaluates persistent Spirit Buffs (PoE 2: `Wind Dancer`, `Ghost Dance`, `Grim Feast`,
  * `Scavenged Plating`, `Berserk`, `Overwhelming Presence`, `Withering Presence`,
@@ -1198,6 +1260,25 @@ export function evaluatePersistentBuffAndStanceSkills(
     for (const gem of group.gems) {
       if (!gem.enabled) continue;
       const def = getGemDef(gem.gemId);
+      if (game === 'poe2' && def?.id === 'poe2_innervatesupport') {
+        // Innervate grants a player buff, including when its supported skill
+        // belongs to another socket group (PoB 2 SupportInnervatePlayer).
+        const supported = group.gems.some((active) => {
+          if (!active.enabled) return false;
+          const activeDef = getGemDef(active.gemId);
+          return activeDef?.category === 'active' &&
+            resolveCompatibleSupports(activeDef, [{ gem: def, instance: gem, enabled: true }]).compatible.length > 0;
+        });
+        if (supported && !seenPersistentBuffs.has('innervate')) {
+          seenPersistentBuffs.add('innervate');
+          addPlayerMod({ name: 'DamageGainAsLightning', type: 'BASE', value: 25,
+            flags: 0, keywordFlags: 0, source: 'Innervate Buff',
+            tags: [{ type: 'Condition', var: 'KilledShockedLast3Seconds' }] });
+          addPlayerMod({ name: 'InnervateBuffApplied', type: 'FLAG', value: true,
+            flags: 0, keywordFlags: 0, source: 'Innervate Buff' });
+        }
+        continue;
+      }
       if (!def || def.category !== 'active') continue;
 
       // PoB1 CalcPerform: chilling areas guarantee Chill independently of a
@@ -1322,6 +1403,35 @@ export function evaluatePersistentBuffAndStanceSkills(
 
       // PoE 2 Persistent Spirit Buffs (plus cross-game Trinity / Plague Bearer)
       if (game === 'poe2') {
+        if (lower === 'oil grenade' && !seenPersistentBuffs.has('oil grenade exposure')) {
+          seenPersistentBuffs.add('oil grenade exposure');
+          for (const element of ['Fire', 'Cold', 'Lightning']) {
+            addEnemyMod({ name: `${element}Exposure`, type: 'BASE', value: 20,
+              flags: 0, keywordFlags: 0, source: 'Oil Grenade Exposure' });
+          }
+        }
+        if (lower === 'pinnacle of power') {
+          if (seenPersistentBuffs.has('pinnacle of power')) continue;
+          seenPersistentBuffs.add('pinnacle of power');
+          const charges = playerDb.flag('CannotConsumeCharges') ? 0 :
+            (playerDb.getEvalContext().multipliers.RemovablePowerCharge ?? 0);
+          const perCharge = 15 + Math.floor(Math.max(0, gem.quality) * 0.1);
+          const supportChargeEffect = group.gems.filter((instance) => instance.enabled).reduce((sum, instance) => {
+            const support = getGemDef(instance.gemId);
+            if (support?.category !== 'support') return sum;
+            return sum + (support.compiledMods ?? []).reduce((n, mod) =>
+              n + (mod.name === 'Multiplier:ConsumedPowerChargeEffect' && typeof mod.value === 'number' ? mod.value : 0), 0);
+          }, 0);
+          const consumedEffect = Math.max(0, 1 + (playerDb.sum('INC', 'ConsumedPowerChargeEffect') +
+            playerDb.sum('BASE', 'Multiplier:ConsumedPowerChargeEffect') + supportChargeEffect) / 100);
+          addPlayerMod({ name: 'ElementalDamage', type: 'MORE', value: perCharge * charges * consumedEffect,
+            flags: 0, keywordFlags: 0, source: 'Pinnacle of Power' });
+          for (const name of ['ColdCanIgnite', 'ColdCanShock', 'FireCanFreeze', 'FireCanShock', 'LightningCanFreeze', 'LightningCanIgnite']) {
+            addPlayerMod({ name, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Pinnacle of Power' });
+          }
+          appliedSkills.push('Pinnacle of Power');
+          continue;
+        }
         if (lower === 'wind dancer') {
           const ctxMult = playerDb.getEvalContext().multipliers;
           const configuredStages =
@@ -2059,3 +2169,505 @@ export function computeSkillInstanceCountMultiplier(
   }
   return Math.max(1, Math.round(raw));
 }
+
+// Additional granted effects from upstream PoB 2 Data/Skills; each effect has its own level table.
+const POE2_SECONDARY_EFFECTS: Record<string, GemDefinition> = {
+  "poe2_shatteringpalm": {
+    id: "poe2_shatteringpalmexplosionplayer",
+    qualityCompiledMods: [{ name: 'CritChance', type: 'MORE', value: 1, flags: 0, keywordFlags: 0 }],
+    name: {"en": "Freezing Explosion", "zh": "冰冻爆炸"},
+    category: "active",
+    game: "poe2",
+    color: "white",
+    tags: ["attack", "area", "trigger", "cold"],
+    skillTypes: ["Attack", "Area", "Triggerable", "Cold", "Triggered", "InbuiltTrigger", "AttackInPlace"],
+    keywordFlags: 0,
+    stats: [],
+    castTime: 1,
+    baseCritChance: 0,
+    compiledMods: [{"name": "SkillPhysicalDamageConvertToCold", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 100}],
+    skillData: {"showAverage": 1, "radius": 16},
+    levelScaling: {
+      "1": {"attackDamageMultiplierPct": 120.0},
+      "2": {"attackDamageMultiplierPct": 132.0},
+      "3": {"attackDamageMultiplierPct": 145.0},
+      "4": {"attackDamageMultiplierPct": 158.0},
+      "5": {"attackDamageMultiplierPct": 171.0},
+      "6": {"attackDamageMultiplierPct": 184.0},
+      "7": {"attackDamageMultiplierPct": 197.0},
+      "8": {"attackDamageMultiplierPct": 208.0},
+      "9": {"attackDamageMultiplierPct": 219.0},
+      "10": {"attackDamageMultiplierPct": 230.0},
+      "11": {"attackDamageMultiplierPct": 241.0},
+      "12": {"attackDamageMultiplierPct": 253.0},
+      "13": {"attackDamageMultiplierPct": 266.0},
+      "14": {"attackDamageMultiplierPct": 279.0},
+      "15": {"attackDamageMultiplierPct": 293.0},
+      "16": {"attackDamageMultiplierPct": 308.0},
+      "17": {"attackDamageMultiplierPct": 323.0},
+      "18": {"attackDamageMultiplierPct": 339.0},
+      "19": {"attackDamageMultiplierPct": 356.0},
+      "20": {"attackDamageMultiplierPct": 374.0},
+      "21": {"attackDamageMultiplierPct": 393.0},
+      "22": {"attackDamageMultiplierPct": 413.0},
+      "23": {"attackDamageMultiplierPct": 433.0},
+      "24": {"attackDamageMultiplierPct": 455.0},
+      "25": {"attackDamageMultiplierPct": 478.0},
+      "26": {"attackDamageMultiplierPct": 502.0},
+      "27": {"attackDamageMultiplierPct": 527.0},
+      "28": {"attackDamageMultiplierPct": 553.0},
+      "29": {"attackDamageMultiplierPct": 581.0},
+      "30": {"attackDamageMultiplierPct": 610.0},
+      "31": {"attackDamageMultiplierPct": 640.0},
+      "32": {"attackDamageMultiplierPct": 672.0},
+      "33": {"attackDamageMultiplierPct": 706.0},
+      "34": {"attackDamageMultiplierPct": 741.0},
+      "35": {"attackDamageMultiplierPct": 778.0},
+      "36": {"attackDamageMultiplierPct": 817.0},
+      "37": {"attackDamageMultiplierPct": 858.0},
+      "38": {"attackDamageMultiplierPct": 901.0},
+      "39": {"attackDamageMultiplierPct": 946.0},
+      "40": {"attackDamageMultiplierPct": 993.0},
+    },
+    modFlags: ModFlag.Attack | ModFlag.Area,
+  },
+  "poe2_fortifyingcry": {
+    id: "poe2_fortifyingcryshockwaveplayer",
+    name: {"en": "Shield Wave", "zh": "盾波"},
+    category: "active",
+    game: "poe2",
+    color: "white",
+    tags: ["attack", "area", "trigger"],
+    skillTypes: ["Attack", "Melee", "Area", "Physical", "Triggered", "Triggerable", "InbuiltTrigger", "NonWeaponAttack", "NoAttackOrCastTime", "AttackInPlace"],
+    keywordFlags: 0,
+    stats: [],
+    castTime: 0,
+    baseCritChance: 5,
+    compiledMods: [],
+    skillData: {"showAverage": 1, "setOffHandPhysicalMin": 3, "setOffHandPhysicalMax": 5},
+    levelScaling: {
+      "1": {"attackDamageMultiplierPct": 50.0, "skillData": {"setOffHandPhysicalMin": 3.0, "setOffHandPhysicalMax": 5.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "2": {"attackDamageMultiplierPct": 55.0, "skillData": {"setOffHandPhysicalMin": 5.0, "setOffHandPhysicalMax": 8.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "3": {"attackDamageMultiplierPct": 61.0, "skillData": {"setOffHandPhysicalMin": 8.0, "setOffHandPhysicalMax": 12.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "4": {"attackDamageMultiplierPct": 67.0, "skillData": {"setOffHandPhysicalMin": 11.0, "setOffHandPhysicalMax": 17.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "5": {"attackDamageMultiplierPct": 73.0, "skillData": {"setOffHandPhysicalMin": 14.0, "setOffHandPhysicalMax": 21.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "6": {"attackDamageMultiplierPct": 79.0, "skillData": {"setOffHandPhysicalMin": 18.0, "setOffHandPhysicalMax": 26.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "7": {"attackDamageMultiplierPct": 85.0, "skillData": {"setOffHandPhysicalMin": 21.0, "setOffHandPhysicalMax": 32.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "8": {"attackDamageMultiplierPct": 91.0, "skillData": {"setOffHandPhysicalMin": 25.0, "setOffHandPhysicalMax": 37.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "9": {"attackDamageMultiplierPct": 97.0, "skillData": {"setOffHandPhysicalMin": 29.0, "setOffHandPhysicalMax": 43.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "10": {"attackDamageMultiplierPct": 103.0, "skillData": {"setOffHandPhysicalMin": 33.0, "setOffHandPhysicalMax": 50.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "11": {"attackDamageMultiplierPct": 109.0, "skillData": {"setOffHandPhysicalMin": 37.0, "setOffHandPhysicalMax": 56.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "12": {"attackDamageMultiplierPct": 117.0, "skillData": {"setOffHandPhysicalMin": 42.0, "setOffHandPhysicalMax": 63.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "13": {"attackDamageMultiplierPct": 125.0, "skillData": {"setOffHandPhysicalMin": 47.0, "setOffHandPhysicalMax": 70.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "14": {"attackDamageMultiplierPct": 133.0, "skillData": {"setOffHandPhysicalMin": 52.0, "setOffHandPhysicalMax": 78.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "15": {"attackDamageMultiplierPct": 142.0, "skillData": {"setOffHandPhysicalMin": 57.0, "setOffHandPhysicalMax": 85.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "16": {"attackDamageMultiplierPct": 153.0, "skillData": {"setOffHandPhysicalMin": 62.0, "setOffHandPhysicalMax": 93.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "17": {"attackDamageMultiplierPct": 164.0, "skillData": {"setOffHandPhysicalMin": 68.0, "setOffHandPhysicalMax": 101.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "18": {"attackDamageMultiplierPct": 176.0, "skillData": {"setOffHandPhysicalMin": 73.0, "setOffHandPhysicalMax": 110.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "19": {"attackDamageMultiplierPct": 189.0, "skillData": {"setOffHandPhysicalMin": 79.0, "setOffHandPhysicalMax": 119.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "20": {"attackDamageMultiplierPct": 204.0, "skillData": {"setOffHandPhysicalMin": 85.0, "setOffHandPhysicalMax": 128.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "21": {"attackDamageMultiplierPct": 220.0, "skillData": {"setOffHandPhysicalMin": 92.0, "setOffHandPhysicalMax": 137.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "22": {"attackDamageMultiplierPct": 237.0, "skillData": {"setOffHandPhysicalMin": 98.0, "setOffHandPhysicalMax": 147.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "23": {"attackDamageMultiplierPct": 255.0, "skillData": {"setOffHandPhysicalMin": 105.0, "setOffHandPhysicalMax": 157.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "24": {"attackDamageMultiplierPct": 275.0, "skillData": {"setOffHandPhysicalMin": 112.0, "setOffHandPhysicalMax": 167.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "25": {"attackDamageMultiplierPct": 296.0, "skillData": {"setOffHandPhysicalMin": 119.0, "setOffHandPhysicalMax": 178.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "26": {"attackDamageMultiplierPct": 319.0, "skillData": {"setOffHandPhysicalMin": 126.0, "setOffHandPhysicalMax": 189.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "27": {"attackDamageMultiplierPct": 344.0, "skillData": {"setOffHandPhysicalMin": 133.0, "setOffHandPhysicalMax": 200.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "28": {"attackDamageMultiplierPct": 370.0, "skillData": {"setOffHandPhysicalMin": 141.0, "setOffHandPhysicalMax": 211.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "29": {"attackDamageMultiplierPct": 399.0, "skillData": {"setOffHandPhysicalMin": 149.0, "setOffHandPhysicalMax": 223.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "30": {"attackDamageMultiplierPct": 430.0, "skillData": {"setOffHandPhysicalMin": 157.0, "setOffHandPhysicalMax": 235.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "31": {"attackDamageMultiplierPct": 463.0, "skillData": {"setOffHandPhysicalMin": 165.0, "setOffHandPhysicalMax": 247.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "32": {"attackDamageMultiplierPct": 499.0, "skillData": {"setOffHandPhysicalMin": 173.0, "setOffHandPhysicalMax": 260.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "33": {"attackDamageMultiplierPct": 537.0, "skillData": {"setOffHandPhysicalMin": 182.0, "setOffHandPhysicalMax": 273.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "34": {"attackDamageMultiplierPct": 579.0, "skillData": {"setOffHandPhysicalMin": 191.0, "setOffHandPhysicalMax": 286.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "35": {"attackDamageMultiplierPct": 624.0, "skillData": {"setOffHandPhysicalMin": 200.0, "setOffHandPhysicalMax": 299.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "36": {"attackDamageMultiplierPct": 672.0, "skillData": {"setOffHandPhysicalMin": 209.0, "setOffHandPhysicalMax": 313.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "37": {"attackDamageMultiplierPct": 724.0, "skillData": {"setOffHandPhysicalMin": 218.0, "setOffHandPhysicalMax": 327.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "38": {"attackDamageMultiplierPct": 780.0, "skillData": {"setOffHandPhysicalMin": 228.0, "setOffHandPhysicalMax": 342.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "39": {"attackDamageMultiplierPct": 840.0, "skillData": {"setOffHandPhysicalMin": 237.0, "setOffHandPhysicalMax": 356.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+      "40": {"attackDamageMultiplierPct": 905.0, "skillData": {"setOffHandPhysicalMin": 247.0, "setOffHandPhysicalMax": 371.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
+    },
+    modFlags: ModFlag.Attack | ModFlag.Area | ModFlag.Melee,
+  },
+  "poe2_bloodhoundsmark": {
+    id: "poe2_bloodhoundsmarkexplosionplayer",
+    name: {"en": "Blood Explosion", "zh": "鲜血爆炸"},
+    category: "active",
+    game: "poe2",
+    color: "white",
+    tags: ["attack", "area", "trigger"],
+    skillTypes: ["Attack", "Area", "Triggerable", "Triggered", "InbuiltTrigger", "Physical", "UseGlobalStats", "NoAttackOrCastTime", "AttackInPlace", "NonWeaponAttack"],
+    keywordFlags: 0,
+    stats: [],
+    castTime: 1,
+    baseCritChance: 5,
+    compiledMods: [{"name": "CannotBleed", "type": "FLAG", "flags": 0, "keywordFlags": 0, "value": true}],
+    skillData: {"showAverage": 1, "setMainHandPhysicalMin": 7, "setMainHandPhysicalMax": 11},
+    levelScaling: {
+      "1": {"skillData": {"setMainHandPhysicalMin": 7.0, "setMainHandPhysicalMax": 11.0}},
+      "2": {"attackDamageMultiplierPct": 110.0, "skillData": {"setMainHandPhysicalMin": 12.0, "setMainHandPhysicalMax": 18.0}},
+      "3": {"attackDamageMultiplierPct": 122.0, "skillData": {"setMainHandPhysicalMin": 18.0, "setMainHandPhysicalMax": 28.0}},
+      "4": {"attackDamageMultiplierPct": 133.0, "skillData": {"setMainHandPhysicalMin": 25.0, "setMainHandPhysicalMax": 38.0}},
+      "5": {"attackDamageMultiplierPct": 145.0, "skillData": {"setMainHandPhysicalMin": 33.0, "setMainHandPhysicalMax": 49.0}},
+      "6": {"attackDamageMultiplierPct": 157.0, "skillData": {"setMainHandPhysicalMin": 41.0, "setMainHandPhysicalMax": 61.0}},
+      "7": {"attackDamageMultiplierPct": 170.0, "skillData": {"setMainHandPhysicalMin": 49.0, "setMainHandPhysicalMax": 73.0}},
+      "8": {"attackDamageMultiplierPct": 182.0, "skillData": {"setMainHandPhysicalMin": 57.0, "setMainHandPhysicalMax": 86.0}},
+      "9": {"attackDamageMultiplierPct": 193.0, "skillData": {"setMainHandPhysicalMin": 67.0, "setMainHandPhysicalMax": 100.0}},
+      "10": {"attackDamageMultiplierPct": 205.0, "skillData": {"setMainHandPhysicalMin": 76.0, "setMainHandPhysicalMax": 114.0}},
+      "11": {"attackDamageMultiplierPct": 219.0, "skillData": {"setMainHandPhysicalMin": 86.0, "setMainHandPhysicalMax": 129.0}},
+      "12": {"attackDamageMultiplierPct": 233.0, "skillData": {"setMainHandPhysicalMin": 97.0, "setMainHandPhysicalMax": 145.0}},
+      "13": {"attackDamageMultiplierPct": 249.0, "skillData": {"setMainHandPhysicalMin": 108.0, "setMainHandPhysicalMax": 161.0}},
+      "14": {"attackDamageMultiplierPct": 266.0, "skillData": {"setMainHandPhysicalMin": 119.0, "setMainHandPhysicalMax": 178.0}},
+      "15": {"attackDamageMultiplierPct": 285.0, "skillData": {"setMainHandPhysicalMin": 131.0, "setMainHandPhysicalMax": 196.0}},
+      "16": {"attackDamageMultiplierPct": 305.0, "skillData": {"setMainHandPhysicalMin": 143.0, "setMainHandPhysicalMax": 214.0}},
+      "17": {"attackDamageMultiplierPct": 328.0, "skillData": {"setMainHandPhysicalMin": 156.0, "setMainHandPhysicalMax": 233.0}},
+      "18": {"attackDamageMultiplierPct": 352.0, "skillData": {"setMainHandPhysicalMin": 169.0, "setMainHandPhysicalMax": 253.0}},
+      "19": {"attackDamageMultiplierPct": 379.0, "skillData": {"setMainHandPhysicalMin": 182.0, "setMainHandPhysicalMax": 273.0}},
+      "20": {"attackDamageMultiplierPct": 408.0, "skillData": {"setMainHandPhysicalMin": 196.0, "setMainHandPhysicalMax": 294.0}},
+      "21": {"attackDamageMultiplierPct": 440.0, "skillData": {"setMainHandPhysicalMin": 211.0, "setMainHandPhysicalMax": 316.0}},
+      "22": {"attackDamageMultiplierPct": 474.0, "skillData": {"setMainHandPhysicalMin": 226.0, "setMainHandPhysicalMax": 338.0}},
+      "23": {"attackDamageMultiplierPct": 510.0, "skillData": {"setMainHandPhysicalMin": 241.0, "setMainHandPhysicalMax": 361.0}},
+      "24": {"attackDamageMultiplierPct": 550.0, "skillData": {"setMainHandPhysicalMin": 257.0, "setMainHandPhysicalMax": 385.0}},
+      "25": {"attackDamageMultiplierPct": 592.0, "skillData": {"setMainHandPhysicalMin": 273.0, "setMainHandPhysicalMax": 409.0}},
+      "26": {"attackDamageMultiplierPct": 638.0, "skillData": {"setMainHandPhysicalMin": 289.0, "setMainHandPhysicalMax": 434.0}},
+      "27": {"attackDamageMultiplierPct": 688.0, "skillData": {"setMainHandPhysicalMin": 307.0, "setMainHandPhysicalMax": 460.0}},
+      "28": {"attackDamageMultiplierPct": 741.0, "skillData": {"setMainHandPhysicalMin": 324.0, "setMainHandPhysicalMax": 486.0}},
+      "29": {"attackDamageMultiplierPct": 798.0, "skillData": {"setMainHandPhysicalMin": 342.0, "setMainHandPhysicalMax": 513.0}},
+      "30": {"attackDamageMultiplierPct": 860.0, "skillData": {"setMainHandPhysicalMin": 360.0, "setMainHandPhysicalMax": 541.0}},
+      "31": {"attackDamageMultiplierPct": 926.0, "skillData": {"setMainHandPhysicalMin": 379.0, "setMainHandPhysicalMax": 569.0}},
+      "32": {"attackDamageMultiplierPct": 998.0, "skillData": {"setMainHandPhysicalMin": 399.0, "setMainHandPhysicalMax": 598.0}},
+      "33": {"attackDamageMultiplierPct": 1075.0, "skillData": {"setMainHandPhysicalMin": 418.0, "setMainHandPhysicalMax": 628.0}},
+      "34": {"attackDamageMultiplierPct": 1158.0, "skillData": {"setMainHandPhysicalMin": 439.0, "setMainHandPhysicalMax": 658.0}},
+      "35": {"attackDamageMultiplierPct": 1247.0, "skillData": {"setMainHandPhysicalMin": 459.0, "setMainHandPhysicalMax": 689.0}},
+      "36": {"attackDamageMultiplierPct": 1344.0, "skillData": {"setMainHandPhysicalMin": 480.0, "setMainHandPhysicalMax": 720.0}},
+      "37": {"attackDamageMultiplierPct": 1448.0, "skillData": {"setMainHandPhysicalMin": 502.0, "setMainHandPhysicalMax": 753.0}},
+      "38": {"attackDamageMultiplierPct": 1559.0, "skillData": {"setMainHandPhysicalMin": 524.0, "setMainHandPhysicalMax": 785.0}},
+      "39": {"attackDamageMultiplierPct": 1680.0, "skillData": {"setMainHandPhysicalMin": 546.0, "setMainHandPhysicalMax": 819.0}},
+      "40": {"attackDamageMultiplierPct": 1810.0, "skillData": {"setMainHandPhysicalMin": 569.0, "setMainHandPhysicalMax": 853.0}},
+    },
+    modFlags: ModFlag.Attack | ModFlag.Area,
+  },
+  "poe2_volcaniceruptionsupport": {
+    id: "poe2_triggeredvolcaniceruptionplayer",
+    name: {"en": "Volcanic Eruption", "zh": "熔火喷发"},
+    category: "active",
+    game: "poe2",
+    color: "white",
+    tags: ["attack", "area", "trigger", "projectile", "fire"],
+    skillTypes: ["Triggerable", "Triggered", "InbuiltTrigger", "Damage", "Area", "Fire", "SkillGrantedBySupport", "Attack", "Projectile", "ProjectileNoCollision", "NoAttackOrCastTime", "AttackInPlace", "Cooldown"],
+    keywordFlags: 0,
+    stats: [],
+    castTime: 1,
+    baseCritChance: 0,
+    compiledMods: [{"name": "SkillPhysicalDamageConvertToFire", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 80}, {"name": "ProjectileCount", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 4}],
+    skillData: {"cooldown": 0.4},
+    levelScaling: {
+      "1": {"attackDamageMultiplierPct": 20.0},
+    },
+    modFlags: ModFlag.Attack | ModFlag.Area | ModFlag.Projectile,
+  },
+  "poe2_doedresundoingsupport": {
+    id: "poe2_chaosfrogexplosionplayer",
+    name: {"en": "Dark Consequences", "zh": "黑暗后果"},
+    category: "active",
+    game: "poe2",
+    color: "white",
+    tags: ["spell", "area", "chaos", "trigger"],
+    skillTypes: ["Triggered", "InbuiltTrigger", "Triggerable", "SkillGrantedBySupport", "Area", "Chaos", "Spell", "AreaSpell", "AttackInPlace", "Damage"],
+    keywordFlags: 0,
+    stats: [],
+    castTime: 1,
+    baseCritChance: 7,
+    compiledMods: [],
+    skillData: {"hitTimeMultiplier": 0.25},
+    levelScaling: {
+      "1": {"baseDamage": {"Chaos": [5.0, 10.0]}},
+      "2": {"baseDamage": {"Chaos": [7.0, 14.0]}},
+      "3": {"baseDamage": {"Chaos": [10.0, 19.0]}},
+      "4": {"baseDamage": {"Chaos": [13.0, 24.0]}},
+      "5": {"baseDamage": {"Chaos": [17.0, 31.0]}},
+      "6": {"baseDamage": {"Chaos": [21.0, 38.0]}},
+      "7": {"baseDamage": {"Chaos": [25.0, 47.0]}},
+      "8": {"baseDamage": {"Chaos": [30.0, 56.0]}},
+      "9": {"baseDamage": {"Chaos": [36.0, 67.0]}},
+      "10": {"baseDamage": {"Chaos": [43.0, 79.0]}},
+      "11": {"baseDamage": {"Chaos": [50.0, 93.0]}},
+      "12": {"baseDamage": {"Chaos": [59.0, 109.0]}},
+      "13": {"baseDamage": {"Chaos": [68.0, 127.0]}},
+      "14": {"baseDamage": {"Chaos": [79.0, 147.0]}},
+      "15": {"baseDamage": {"Chaos": [92.0, 170.0]}},
+      "16": {"baseDamage": {"Chaos": [106.0, 197.0]}},
+      "17": {"baseDamage": {"Chaos": [122.0, 227.0]}},
+      "18": {"baseDamage": {"Chaos": [141.0, 261.0]}},
+      "19": {"baseDamage": {"Chaos": [162.0, 300.0]}},
+      "20": {"baseDamage": {"Chaos": [186.0, 345.0]}},
+      "21": {"baseDamage": {"Chaos": [214.0, 397.0]}},
+      "22": {"baseDamage": {"Chaos": [245.0, 456.0]}},
+      "23": {"baseDamage": {"Chaos": [282.0, 523.0]}},
+      "24": {"baseDamage": {"Chaos": [324.0, 601.0]}},
+      "25": {"baseDamage": {"Chaos": [372.0, 691.0]}},
+      "26": {"baseDamage": {"Chaos": [427.0, 793.0]}},
+      "27": {"baseDamage": {"Chaos": [491.0, 912.0]}},
+      "28": {"baseDamage": {"Chaos": [565.0, 1049.0]}},
+      "29": {"baseDamage": {"Chaos": [650.0, 1207.0]}},
+      "30": {"baseDamage": {"Chaos": [749.0, 1391.0]}},
+      "31": {"baseDamage": {"Chaos": [863.0, 1603.0]}},
+      "32": {"baseDamage": {"Chaos": [996.0, 1849.0]}},
+      "33": {"baseDamage": {"Chaos": [1150.0, 2135.0]}},
+      "34": {"baseDamage": {"Chaos": [1329.0, 2468.0]}},
+      "35": {"baseDamage": {"Chaos": [1538.0, 2856.0]}},
+      "36": {"baseDamage": {"Chaos": [1781.0, 3308.0]}},
+      "37": {"baseDamage": {"Chaos": [2066.0, 3836.0]}},
+      "38": {"baseDamage": {"Chaos": [2399.0, 4455.0]}},
+      "39": {"baseDamage": {"Chaos": [2789.0, 5179.0]}},
+      "40": {"baseDamage": {"Chaos": [3246.0, 6029.0]}},
+    },
+    modFlags: ModFlag.Spell | ModFlag.Area,
+  },
+};
+
+export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDefLookup): GemDefinition | undefined {
+  if (def.game !== 'poe2') return undefined;
+  if (def.id === 'poe2_artilleryballista') {
+    return { ...def, id: 'poe2_artilleryballistaprojectileplayer',
+      altIds: ['ArtilleryBallistaProjectilePlayer'], name: { en: 'Ballista Bolt', zh: '弩炮箭矢' },
+      skillTypes: (def.skillTypes ?? []).filter((type) =>
+        !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)) };
+  }
+  if (def.id === 'poe2_shockburstrounds') {
+    // Load ammunition has no usable damaging effect. An out-of-range selection
+    // in SkillsTab falls back to the player's unsupported default attack.
+    return { id: 'poe2_defaultunarmedattack', name: { en: 'Default Attack', zh: '默认攻击' },
+      category: 'active', game: 'poe2', color: 'white', tags: [], skillTypes: [],
+      modFlags: 0, keywordFlags: 0, stats: [], castTime: 1 / 1.65, baseCritChance: 0,
+      skillData: { usesDefaultSkillFlags: 1 } };
+  }
+  if (def.id === 'poe2_temperweapon') return lookup('poe2_temperweaponcombustionplayer');
+  const secondary = POE2_SECONDARY_EFFECTS[def.id];
+  if (!secondary) return undefined;
+  const baseline = secondary.levelScaling?.[20];
+  return { ...secondary, ...baseline, skillData: { ...secondary.skillData, ...baseline?.skillData } };
+}
+
+// Upstream PoB 2 grantedEffect.weaponTypes; missing entries impose no weapon restriction.
+const POE2_SKILL_WEAPONS: Record<string, readonly string[]> = {
+  "AzmeriPictBowRainOfSpores": ["Bow"],
+  "TCTwilghtOrderSoldierCharge": ["Claw", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear"],
+  "TCExcavatorOrbCharge": ["Claw", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear"],
+  "GoreChargerCharge": ["Claw", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear"],
+  "MMSVaalGuardGrenade": ["Crossbow"],
+  "MMSVaalGuardOilTrap": ["Crossbow"],
+  "RisenArbalestRainOfArrows": ["Bow"],
+  "TCHellscapePaleElite2Charge": ["Claw", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear"],
+  "TCRathbreakerDrivebyCharge": ["Claw", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear"],
+  "TCAncestralLeagueKaruiHulk": ["Claw", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear"],
+  "WolfLeapAttackMinion": ["One Hand Axe", "One Hand Mace", "One Hand Sword", "Staff", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "BarragePlayer": ["Bow", "Spear"],
+  "BloodHuntPlayer": ["Spear"],
+  "CullTheWeakPlayer": ["Spear"],
+  "DetonatingArrowPlayer": ["Bow"],
+  "DisengagePlayer": ["Spear"],
+  "ElectrocutingArrowPlayer": ["Bow"],
+  "ElementalSunderingPlayer": ["Spear"],
+  "EscapeShotPlayer": ["Bow"],
+  "ExplosiveSpearPlayer": ["Spear"],
+  "FangsOfFrostPlayer": ["Spear"],
+  "FreezingSalvoPlayer": ["Bow"],
+  "GasArrowPlayer": ["Bow"],
+  "GlacialLancePlayer": ["Spear"],
+  "HeraldOfPlaguePlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "HeraldOfThunderPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "IceShotPlayer": ["Bow"],
+  "IceTippedArrowsPlayer": ["Bow", "Spear"],
+  "LightningArrowPlayer": ["Bow"],
+  "LightningRodPlayer": ["Bow"],
+  "LightningSpearPlayer": ["Spear"],
+  "MagneticSalvoPlayer": ["Bow"],
+  "MetaMirageArcherPlayer": ["Bow", "Crossbow", "Spear"],
+  "MirageArcherSpawnPlayer": ["Bow", "Crossbow", "Spear"],
+  "PhantasmalArrowPlayer": ["Bow"],
+  "PoisonBurstArrowPlayer": ["Bow"],
+  "PrimalStrikesPlayer": ["Spear"],
+  "RainOfArrowsPlayer": ["Bow"],
+  "RakePlayer": ["Spear"],
+  "RapidAssaultPlayer": ["Spear"],
+  "ShatteringSpitePlayer": ["Spear"],
+  "ShockchainArrowPlayer": ["Bow"],
+  "SnipePlayer": ["Bow"],
+  "SpearOfSolarisPlayer": ["Spear"],
+  "SpearfieldPlayer": ["Spear"],
+  "SpiralVolleyPlayer": ["Bow"],
+  "StormLancePlayer": ["Spear"],
+  "StormcallerArrowPlayer": ["Bow"],
+  "ThunderousLeapPlayer": ["Spear"],
+  "TornadoShotPlayer": ["Bow"],
+  "ToxicDomainPlayer": ["Bow", "Crossbow", "Spear"],
+  "ToxicGrowthPlayer": ["Bow"],
+  "TwisterPlayer": ["Spear"],
+  "VineArrowPlayer": ["Bow"],
+  "WhirlingSlashPlayer": ["Spear"],
+  "WhirlwindLancePlayer": ["Spear"],
+  "WindDancerPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "TriggeredWindDancerPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "WindSerpentsFuryPlayer": ["Spear"],
+  "ChargedStaffPlayer": ["Staff"],
+  "ChargedStaffShockwavePlayer": ["Staff"],
+  "CracklingPalmPlayer": ["None"],
+  "FallingThunderPlayer": ["Staff"],
+  "FlickerStrikePlayer": ["Staff"],
+  "FrozenLocusPlayer": ["Staff"],
+  "GatheringStormPlayer": ["Staff"],
+  "GlacialCascadePlayer": ["Staff"],
+  "HandOfChayulaPlayer": ["Staff"],
+  "HeraldOfIcePlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "IceStrikePlayer": ["Staff"],
+  "KillingPalmPlayer": ["Staff"],
+  "MantraOfDestructionPlayer": ["Staff"],
+  "ShatteringPalmPlayer": ["Staff"],
+  "ShatteringPalmExplosionPlayer": ["Staff"],
+  "SiphoningStrikePlayer": ["Staff"],
+  "StaggeringPalmPlayer": ["Staff"],
+  "StaggeringPalmProjectilePlayer": ["Staff"],
+  "StormWavePlayer": ["Staff"],
+  "TempestBellPlayer": ["Staff"],
+  "TempestFlurryPlayer": ["Staff"],
+  "VaultingImpactPlayer": ["Staff"],
+  "WaveOfFrostPlayer": ["Staff"],
+  "WhirlingAssaultPlayer": ["Staff"],
+  "GaleStrikePlayer": ["Staff"],
+  "AcidicConcoctionPlayer": ["None"],
+  "ArchonOfChayulaPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "ArchonOfChayulaTornadoPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "BleedingConcoctionPlayer": ["None"],
+  "MeleeBowPlayer": ["Bow"],
+  "MeleeCrossbowPlayer": ["Crossbow"],
+  "UnloadAmmoPlayer": ["Crossbow"],
+  "CrushingFearPlayer": ["Staff"],
+  "ExplosiveConcoctionPlayer": ["None"],
+  "TriggeredFistOfKalguurPlayer": ["Claw", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "FragmentsOfThePastPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "FulminatingConcoctionPlayer": ["None"],
+  "GelidPalmPlayer": ["None"],
+  "MeleeGrenadeLauncherPlayer": ["Crossbow"],
+  "HollowFocusPlayer": ["Claw", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "MetaHollowFormPlayer": ["Claw", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "HollowResonancePlayer": ["Claw", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "Melee1HMacePlayer": ["One Hand Mace"],
+  "Melee2HMacePlayer": ["Two Hand Mace"],
+  "MeleeMaceMacePlayer": ["One Hand Mace", "Two Hand Mace"],
+  "ManifestWeaponPlayer": ["Claw", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "BearMaulPlayer": ["Talisman"],
+  "MetaMirageDeadeyePlayer": ["Bow", "Crossbow", "Spear"],
+  "MirageDeadeyeSpawnPlayer": ["Bow", "Crossbow", "Spear"],
+  "MeleeQuarterstaffPlayer": ["Staff"],
+  "RainOfBladesPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "RainOfBladesTriggeredPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "WyvernRendPlayer": ["Talisman"],
+  "ShatteringConcoctionPlayer": ["None"],
+  "WolfShredPlayer": ["Talisman"],
+  "SmashToSmithereensPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "MeleeSpearOffHandPlayer": ["Spear"],
+  "MeleeSpearPlayer": ["Spear"],
+  "SpearThrowPlayer": ["Spear"],
+  "StarbornOnslaughtPlayer": ["Two Hand Mace"],
+  "TemperWeaponPlayer": ["Claw", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "TemperWeaponCombustionPlayer": ["Claw", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "VividStampedePlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "VoidIllusionPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "VoltaicBarrierPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "VoltaicBarrierTriggeredChainLightningPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "AncestralCryPlayer": ["Claw", "Dagger", "Flail", "None", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "AncestralWarriorTotemPlayer": ["One Hand Mace", "Two Hand Mace"],
+  "WolfArcticHowlPlayer": ["Talisman"],
+  "ArmourBreakerPlayer": ["One Hand Mace", "Two Hand Mace"],
+  "ArtilleryBallistaPlayer": ["Crossbow"],
+  "ArtilleryBallistaProjectilePlayer": ["Crossbow"],
+  "BoneshatterPlayer": ["One Hand Mace", "Two Hand Mace"],
+  "ClusterGrenadePlayer": ["Crossbow"],
+  "CrossbowRequiemAmmoPlayer": ["Crossbow"],
+  "CrossbowRequiemPlayer": ["Crossbow"],
+  "WolfCrossSlashPlayer": ["Talisman"],
+  "WyvernDevourPlayer": ["Talisman"],
+  "EarthquakePlayer": ["One Hand Mace", "Two Hand Mace"],
+  "EarthshatterPlayer": ["One Hand Mace", "Two Hand Mace"],
+  "EmergencyReloadPlayer": ["Crossbow"],
+  "ExplosiveGrenadePlayer": ["Crossbow"],
+  "MetaFeralInvocationPlayer": ["Talisman"],
+  "FerociousRoarMetaPlayer": ["Talisman"],
+  "WyvernFlameBreathPlayer": ["Talisman"],
+  "FlashGrenadePlayer": ["Crossbow"],
+  "ForgeHammerPlayer": ["One Hand Mace", "Two Hand Mace"],
+  "FuriousSlamPlayer": ["Talisman"],
+  "BearFuryOfTheMountainPlayer": ["Talisman"],
+  "ToxicGrenadePlayer": ["Crossbow"],
+  "HammerOfTheGodsPlayer": ["One Hand Mace", "Two Hand Mace"],
+  "HeraldOfAshPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "HeraldOfBloodPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "LeapSlamPlayer": ["One Hand Mace", "Two Hand Mace"],
+  "ArmourPiercingBoltsAmmoPlayer": ["Crossbow"],
+  "ArmourPiercingBoltsPlayer": ["Crossbow"],
+  "ExplosiveShotAmmoPlayer": ["Crossbow"],
+  "ExplosiveShotPlayer": ["Crossbow"],
+  "FragmentationRoundsAmmoPlayer": ["Crossbow"],
+  "FragmentationRoundsPlayer": ["Crossbow"],
+  "GalvanicShardsAmmoPlayer": ["Crossbow"],
+  "GalvanicShardsPlayer": ["Crossbow"],
+  "GlacialBoltAmmoPlayer": ["Crossbow"],
+  "GlacialBoltPlayer": ["Crossbow"],
+  "HailstormRoundsAmmoPlayer": ["Crossbow"],
+  "HailstormRoundsPlayer": ["Crossbow"],
+  "HighVelocityRoundsAmmoPlayer": ["Crossbow"],
+  "HighVelocityRoundsPlayer": ["Crossbow"],
+  "IceShardsAmmoPlayer": ["Crossbow"],
+  "IceShardsPlayer": ["Crossbow"],
+  "IncendiaryShotAmmoPlayer": ["Crossbow"],
+  "IncendiaryShotPlayer": ["Crossbow"],
+  "PermafrostBoltsAmmoPlayer": ["Crossbow"],
+  "PermafrostBoltsPlayer": ["Crossbow"],
+  "PlasmaBlastAmmoPlayer": ["Crossbow"],
+  "PlasmaBlastPlayer": ["Crossbow"],
+  "RapidShotAmmoPlayer": ["Crossbow"],
+  "RapidShotPlayer": ["Crossbow"],
+  "ShockburstRoundsAmmoPlayer": ["Crossbow"],
+  "ShockburstRoundsPlayer": ["Crossbow"],
+  "SiegeCascadeAmmoPlayer": ["Crossbow"],
+  "SiegeCascadePlayer": ["Crossbow"],
+  "StormblastBoltsAmmoPlayer": ["Crossbow"],
+  "StormblastBoltsPlayer": ["Crossbow"],
+  "LunarAssaultPlayer": ["Talisman"],
+  "WolfLunarBlessingPlayer": ["Talisman"],
+  "WolfLunarBlessingBeamAttackPlayer": ["Talisman"],
+  "MoltenBlastPlayer": ["One Hand Mace", "Two Hand Mace"],
+  "MoltenCrashPlayer": ["Talisman"],
+  "MetaMortarCannonPlayer": ["Crossbow"],
+  "OilBarragePlayer": ["Talisman"],
+  "OilGrenadePlayer": ["Crossbow"],
+  "PerfectStrikePlayer": ["One Hand Mace", "Two Hand Mace"],
+  "WolfPouncePlayer": ["Talisman"],
+  "BearRampagePlayer": ["Talisman"],
+  "RollingMagmaPlayer": ["Talisman"],
+  "RollingSlamPlayer": ["One Hand Mace", "Two Hand Mace"],
+  "SavageFuryActivePlayer": ["Talisman"],
+  "ShardScavengerPlayer": ["Crossbow"],
+  "ShockwaveTotemPlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "ShockwaveTotemQuakePlayer": ["Bow", "Claw", "Crossbow", "Dagger", "Flail", "One Hand Axe", "One Hand Mace", "One Hand Sword", "Spear", "Staff", "Talisman", "Two Hand Axe", "Two Hand Mace", "Two Hand Sword"],
+  "SiegeBallistaPlayer": ["Crossbow"],
+  "SiegeBallistaProjectilePlayer": ["Crossbow"],
+  "StampedePlayer": ["One Hand Mace", "Two Hand Mace"],
+  "SunderPlayer": ["One Hand Mace", "Two Hand Mace"],
+  "SuperchargedSlamPlayer": ["Two Hand Mace"],
+  "VolcanicFissurePlayer": ["One Hand Mace", "Two Hand Mace"],
+  "ShockGrenadePlayer": ["Crossbow"],
+  "WalkingCalamityPlayer": ["Talisman"],
+  "WalkingCalamityMeteorPlayer": ["Talisman"],
+  "WingBlastPlayer": ["Talisman"],
+};
+export function getPoe2SkillWeaponTypes(def: GemDefinition, skillId?: string): readonly string[] | undefined {
+  if (skillId && POE2_SKILL_WEAPONS[skillId]) return POE2_SKILL_WEAPONS[skillId];
+  for (const id of def.altIds ?? []) {
+    if (POE2_SKILL_WEAPONS[id]) return POE2_SKILL_WEAPONS[id];
+  }
+  return undefined;
+}
+
+export const POE2_HOLLOW_PALM_PHYSICAL: readonly (readonly [number, number])[] = [[11, 17], [18, 27], [27, 41], [37, 55], [47, 70], [57, 86], [67, 100], [78, 117], [88, 132], [99, 148], [109, 164], [114, 171], [118, 177], [128, 192], [138, 207], [146, 219], [155, 233], [164, 245], [172, 258], [180, 270], [187, 281], [194, 291], [200, 300], [207, 310], [213, 320], [219, 329], [226, 339], [232, 348], [239, 358], [245, 367], [251, 377], [258, 387], [264, 396], [270, 405], [276, 415], [283, 424], [289, 434], [295, 443], [302, 452], [308, 462]];

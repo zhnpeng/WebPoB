@@ -320,7 +320,7 @@ export function resolveGemBonuses(
   def: GemDefinition,
   globalDb: ModDB,
   socketedRules: readonly SocketedGemBonusRule[],
-  opts?: { isCorrupted?: boolean },
+  opts?: { isCorrupted?: boolean; excludedLevelSource?: string },
 ): { levelBonus: number; qualityBonus: number } {
   let levelBonus = 0;
   let qualityBonus = 0;
@@ -333,6 +333,8 @@ export function resolveGemBonuses(
       const filterKey = key.slice('GemLevel:'.length);
       if (!gemMatchesFilterKey(def, filterKey, opts)) continue;
       for (const m of mods) {
+        if (opts?.excludedLevelSource &&
+          (m.source.includes(opts.excludedLevelSource) || m.source.startsWith('Quiver Effect ('))) continue;
         if (m.type === 'BASE' && typeof m.value === 'number') {
           levelBonus += m.value;
         }

@@ -1145,9 +1145,11 @@ const PARSER_RULES: ParserRule[] = [
   },
   {
     pattern: /^Adds (\d+) to (\d+) (Physical|Fire|Cold|Lightning|Chaos) Damage to Attacks$/i,
-    build: (m, src) => [
-      mkMod(`${capWord(m[3]!)}Min`, 'BASE', Number(m[1]), src, ModFlag.Attack),
-      mkMod(`${capWord(m[3]!)}Max`, 'BASE', Number(m[2]), src, ModFlag.Attack),
+    build: (m, src, opts) => [
+      mkMod(`${capWord(m[3]!)}Min`, 'BASE', Number(m[1]), src,
+        opts?.game === 'poe2' ? 0 : ModFlag.Attack, opts?.game === 'poe2' ? KeywordFlag.Attack : 0),
+      mkMod(`${capWord(m[3]!)}Max`, 'BASE', Number(m[2]), src,
+        opts?.game === 'poe2' ? 0 : ModFlag.Attack, opts?.game === 'poe2' ? KeywordFlag.Attack : 0),
     ],
   },
   {
@@ -1940,7 +1942,7 @@ const PARSER_RULES: ParserRule[] = [
   },
   // Ascendancy & Keystone Mechanics (Inquisitor / Eldritch Battery)
   {
-    pattern: /^Critical Strikes ignore Enemy Monster Elemental Resistances$/i,
+    pattern: /^Critical (?:Strikes|Hits) ignore Enemy Monster Elemental Resistances$/i,
     build: (_, src) => [mkMod('CritIgnoresEleRes', 'FLAG', true, src)],
   },
   {
@@ -2302,7 +2304,9 @@ const PARSER_RULES: ParserRule[] = [
           ? 'PoisonMagnitude'
           : targetRaw === 'bleed' || targetRaw === 'bleeding'
             ? 'BleedingMagnitude'
-            : targetRaw === 'ignite' || targetRaw === 'flammability'
+            : targetRaw === 'flammability'
+              ? 'IgniteChance'
+            : targetRaw === 'ignite'
               ? 'IgniteMagnitude'
               : targetRaw === 'shock'
                 ? 'EnemyShockMagnitude'
@@ -2610,6 +2614,9 @@ export interface ParseModOptions {
 export function parseModLine(rawLine: string, source: string, opts?: ParseModOptions): Mod[] {
   let canonical = normalizeStatLineToEn(rawLine);
   if (!canonical) return [];
+  // The historical companion-presence wording has no matching suffix in
+  // PoB 2's ModParser; only "while your Companion is in your Presence" does.
+  if (opts?.game !== 'poe1' && /while in the Presence of your Companion$/i.test(canonical)) return [];
 
   const bondedMatch = canonical.match(/^Bonded:\s*(.+)$/i);
   if (bondedMatch) {

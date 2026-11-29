@@ -6,6 +6,7 @@ import {
   createSamplePoe1Build,
   createSamplePoe2Build,
   getTreeForGame,
+  findShortestPathToNode,
   hydrateCompactTree,
   registerBaseItems,
   registerGemsData,
@@ -953,7 +954,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(outPounceOverridden.offence.averageHit).toBeLessThan(outPounceLL.offence.averageHit);
     });
 
-    it('PoE 2 Quiver offensive mods exclude Unarmed Concoctions (while keeping +Projectile Level) without breaking Bow Poison', () => {
+    it('PoE 2 Quiver offensive mods and gem levels exclude Unarmed Concoctions without breaking Bow Poison', () => {
       const base = createSamplePoe2Build();
       const bow = makeWeapon({
         id: 'reg_bow',
@@ -999,10 +1000,10 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       };
       const outConcNoQ = calculateBuild(concNoQuiver);
       const outConcWithQ = calculateBuild(concWithQuiver);
-      // Quiver Attack Speed & Crit Chance must NOT inflate Unarmed Concoction, while +2 Projectile Level still applies!
+      // Unarmed Concoctions exclude quiver attack stats and projectile gem levels.
       expect(outConcWithQ.offence.speed).toBeCloseTo(outConcNoQ.offence.speed, 2);
       expect(outConcWithQ.offence.critChance).toBeCloseTo(outConcNoQ.offence.critChance, 2);
-      expect(outConcWithQ.offence.mainSkillLevel).toBe((outConcNoQ.offence.mainSkillLevel ?? 20) + 2);
+      expect(outConcWithQ.offence.mainSkillLevel).toBe(outConcNoQ.offence.mainSkillLevel);
 
       // Bow Poison skill MUST still benefit from Quiver flat Physical Damage
       const bowPsnGroup = {
@@ -3362,13 +3363,14 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         ...s2,
         items: { [amulet.id]: amulet },
         equipped: { Amulet: amulet.id },
-        tree: { ...s2.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        tree: { ...s2.tree, allocatedNodeIds: [54447,
+          ...findShortestPathToNode(tree2, new Set([54447]), ntId!).filter((id) => id !== ntId)], socketedJewels: {} },
       };
       const noAmulet = calculateBuild({ ...base, equipped: {} });
       const withAmulet = calculateBuild(base);
       const withNt = calculateBuild({
         ...base,
-        tree: { ...base.tree, allocatedNodeIds: [54447, ntId!] },
+        tree: { ...base.tree, allocatedNodeIds: [...base.tree.allocatedNodeIds, ntId!] },
       });
       expect(withAmulet.defence.fireResist).toBe(noAmulet.defence.fireResist + 35);
       expect(withNt.defence.fireResist).toBe(noAmulet.defence.fireResist);
@@ -3440,6 +3442,8 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         implicits: [],
         explicits: ['100% increased Physical Damage'],
         localStatsPrecomputed: false,
+        weaponStats: { weaponType: 'Crossbow', twoHanded: true, physicalMin: 20, physicalMax: 80,
+          attacksPerSecond: 1.6, critChance: 5 },
       };
       const fastXbow: Item = {
         ...baseXbow,
@@ -3683,6 +3687,16 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(shaperCap60.offence.averageHit / shaper25.offence.averageHit).toBeCloseTo(1.6 / 1.25, 2);
 
       // 6. PoE 2 class-switchable starting passive nodes (`isSwitchable` options): Druid gets Spell+Attack Damage on node 17584 while Warrior gets Attack Area
+      const switchTree = getTreeForGame('poe2', '0_5');
+      const connectedSwitchPath = (root: number) => {
+        const path = findShortestPathToNode(switchTree, new Set([root]), 17584).filter((id) => id !== 17584);
+        return { ...s2.tree, treeVersion: '0_5', allocatedNodeIds: [root, ...path],
+          weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {},
+          // Keep the path valid while isolating the target node's modifiers.
+          nodeOverrides: Object.fromEntries(path.map((id) => [id, { stats: [] }])) };
+      };
+      const druidSwitchTree = connectedSwitchPath(61525);
+      const warriorSwitchTree = connectedSwitchPath(47175);
       const druidSwitchBase: Build = {
         ...s2,
         classId: 'Druid',
@@ -3690,7 +3704,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         items: {},
         equipped: {},
         config: { ...s2.config, customMods: '', enemyShocked: false, shockValue: 0, rawInputs: {} },
-        tree: { ...s2.tree, treeVersion: '0_5', allocatedNodeIds: [61525], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} },
+        tree: druidSwitchTree,
         skills: [
           {
             id: 'sg_fb',
@@ -3704,19 +3718,19 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       const druidWithout17584 = calculateBuild(druidSwitchBase);
       const druidWith17584 = calculateBuild({
         ...druidSwitchBase,
-        tree: { ...druidSwitchBase.tree, allocatedNodeIds: [61525, 17584] },
+        tree: { ...druidSwitchTree, allocatedNodeIds: [...druidSwitchTree.allocatedNodeIds, 17584] },
       });
       const warriorWith17584 = calculateBuild({
         ...druidSwitchBase,
         classId: 'Warrior',
         ascendancyId: 'Titan',
-        tree: { ...druidSwitchBase.tree, allocatedNodeIds: [47175, 17584] },
+        tree: { ...warriorSwitchTree, allocatedNodeIds: [...warriorSwitchTree.allocatedNodeIds, 17584] },
       });
       const warriorWithout17584 = calculateBuild({
         ...druidSwitchBase,
         classId: 'Warrior',
         ascendancyId: 'Titan',
-        tree: { ...druidSwitchBase.tree, allocatedNodeIds: [47175] },
+        tree: warriorSwitchTree,
       });
       // Druid node 17584 switches to "8% increased Spell Damage" -> Frostbolt hit increases by 8%
       expect(druidWith17584.offence.averageHit / druidWithout17584.offence.averageHit).toBeCloseTo(1.08, 2);

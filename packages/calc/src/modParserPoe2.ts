@@ -75,6 +75,16 @@ function normalizeSlotName(slot: string): string {
  * Appended to `PARSER_RULES` in `modParser.ts` without disturbing PoE 1 rules.
  */
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  {
+    pattern: /^Damage with Hits is Lucky against Heavy Stunned Enemies$/i,
+    build: (_, src) => [{ ...mkMod('LuckyHitsChance', 'BASE', 100, src),
+      tags: [{ type: 'Condition', var: 'EnemyHeavyStunned' }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Attack Damage if you have Shapeshifted to an Animal form Recently$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Attack),
+      tags: [{ type: 'Condition', var: 'ShapeshiftToAnimal' }] }],
+  },
   // =========================================================================
   // 1. P0 PoE 2 Keystones (exact wording from poe2-tree-0_5.json)
   // =========================================================================
@@ -1177,6 +1187,16 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
 
   // Ailment Magnitude, Speed, Chance & Duration
+  {
+    pattern: /^Targets Cursed by you have at least (\d+)% of Life Reserved$/i,
+    build: (m, src) => [{ ...mkMod('EnemyLifeReservationPercent', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'Cursed' }] }],
+  },
+  {
+    pattern: /^Bleeding you inflict on Cursed targets is Aggravated$/i,
+    build: (_, src) => [{ ...mkMod('AggravatedBleed', 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'EnemyCursed' }] }],
+  },
   // PoE 2 Low Tolerance (Tree:42959): PoB 2 gates "on targets that are not Poisoned" on
   // MultiplierThreshold(PoisonStacks <= 1); keep Magnitude form for unit parity while gating Effect form.
   {
@@ -1290,6 +1310,9 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
         ];
       }
       const canonical = target.charAt(0).toUpperCase() + target.slice(1);
+      // PoB 2 ModParser: Flammability scales the chance to Ignite, separately
+      // from the magnitude of an Ignite that has already been inflicted.
+      if (target === 'flammability') return [mkMod('IgniteChance', type, value, src)];
       return [mkMod(`${canonical}Magnitude`, type, value, src)];
     },
   },
@@ -3509,17 +3532,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       ];
     },
   },
-  // Wave 6O: PoE 2 custom-mod skill-prefixed Gain-as-Extra lines (e.g. "*Supercharged Slam Gains 59% of damage as extra Fire damage")
-  {
-    pattern: /^\*(?:[A-Za-z][A-Za-z' -]*?)\s+gains?\s+(\d+)%\s+of\s+(?:(Physical|Fire|Cold|Lightning|Chaos|Elemental)\s+)?damage\s+as\s+extra\s+(Fire|Cold|Lightning|Chaos|Physical)\s+damage$/i,
-    build: (m, src) => {
-      const from = m[2]
-        ? `${m[2].charAt(0).toUpperCase()}${m[2].slice(1).toLowerCase()}DamageGainAs`
-        : 'DamageGainAs';
-      const to = `${m[3]!.charAt(0).toUpperCase()}${m[3]!.slice(1).toLowerCase()}`;
-      return [mkMod(`${from}${to}`, 'BASE', Number(m[1]), src)];
-    },
-  },
   // Wave 7A: PoE 2 Shard-B tree rules (Consumed Charge Recently defence + Gemling Integrated Efficiency)
   {
     pattern: /^(\d+)% (increased|reduced) (Armour|Evasion(?: Rating)?|Energy Shield) if you've consumed an? (Power|Frenzy|Endurance) Charge Recently$/i,
@@ -3543,21 +3555,12 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   {
     pattern: /^Skills (?:deal|have) (\d+)% (increased|reduced) (Damage|Skill Speed|Critical Hit Chance) per Connected (Red|Green|Blue) Support Gem$/i,
     build: (m, src) => {
-      const { type, value } = signedVal(m[1]!, m[2]!);
+      const { value } = signedVal(m[1]!, m[2]!);
       const statLower = m[3]!.toLowerCase();
-      const stat =
-        statLower === 'damage'
-          ? 'Damage'
-          : statLower === 'skill speed'
-            ? 'Speed'
-            : 'CritChance';
-      const color = m[4]!.charAt(0).toUpperCase() + m[4]!.slice(1).toLowerCase();
-      return [
-        {
-          ...mkMod(stat, type, value, src),
-          tags: [{ type: 'Multiplier', var: `${color}SupportGem` }],
-        },
-      ];
+      const stat = statLower === 'damage' ? 'SkillDamageIncreasedPerRedSupport'
+        : statLower === 'skill speed' ? 'SkillSpeedIncreasedPerGreenSupport'
+        : 'SkillCritChanceIncreasedPerBlueSupport';
+      return [mkMod(stat, 'FLAG', value, src)];
     },
   },
   // Wave 7C: Smith of Kitava Body Armour grants (Dedication to Kitava, Flowing Metal, Heatproofing)

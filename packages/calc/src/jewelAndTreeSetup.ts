@@ -7,7 +7,7 @@ import {
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
-import { getTimelessJewelData, getTimelessLutBuffer } from '@webpob/data';
+import { getAscendancyStartNodeId, getTimelessJewelData, getTimelessLutBuffer } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { POE1_EXPANSION_SOCKETS, isClusterJewelItem } from './clusterAndReservation.js';
 import { parseModLines } from './modParser.js';
@@ -803,6 +803,72 @@ const POE2_OFF_TREE_NOTABLES: Readonly<
  * does NOT scale Corrupted Jewels socketed into Sinister Jewel sockets.
  */
 const poe2SinisterSocketJewels = new WeakSet<Item>();
+// CalcSetup scales socketed jewels from parsed SocketedJewelEffect modifiers,
+// not from every description mentioning jewel effect. In particular, the
+// "bonuses gained from" wording has no such modifier in PoB 2's ModParser.
+const poe2SocketJewelEffects = new WeakMap<Item, number>();
+
+/** PassiveSpec:BuildAllDependsAndPaths prunes orphan allocations per allocMode.
+ * Shared passives must reach a start through shared passives; a path that only
+ * exists in a weapon set does not make a shared allocation valid.
+ */
+export function prunePoe2OrphanAllocations(build: Build, tree: PassiveTreeData, active: Set<number>): void {
+  if (build.game !== 'poe2') return;
+  const sets = [new Set(build.tree.weaponSet1NodeIds), new Set(build.tree.weaponSet2NodeIds)];
+  const all = new Set([...build.tree.allocatedNodeIds, ...sets[0]!, ...sets[1]!]);
+  const allocationLines = [
+    ...Object.values(build.items).flatMap((item) => [...item.implicits, ...item.explicits]),
+    ...[...all].flatMap((id) => tree.nodes[id]?.stats ?? []),
+  ].map(normalizeStatLineToEn);
+  // Radius allocation jewels supply additional roots through their own setup.
+  // Leave their topology to the radius evaluator instead of pruning it here.
+  if (allocationLines.some((line) =>
+    /can be allocated without|passives? in radius.*can be allocated|passive skills in radius.*without|无需连接/i.test(line))) return;
+  const rootIds = new Set<number>();
+  const classRoot = tree.classStartNodeIds[build.classId];
+  // An allocation without its class start is a partial modifier selection,
+  // not a complete saved tree whose connectivity can be validated.
+  if (classRoot === undefined || !all.has(classRoot)) return;
+  rootIds.add(classRoot);
+  const unrootedAscendancies = new Set<string>();
+  for (const asc of new Set([build.ascendancyId,
+    ...[...all].map((id) => tree.nodes[id]?.ascendancyId).filter(Boolean)])) {
+    const root = getAscendancyStartNodeId(tree, asc);
+    if (root !== undefined && all.has(root)) rootIds.add(root);
+    else if (asc) unrootedAscendancies.add(asc);
+  }
+  for (const line of allocationLines) {
+    const match = line.match(/^Can Allocate (?:Passive Skills|Passives) from (?:the )?(.+?)(?:'s)? starting point$/i);
+    if (!match) continue;
+    const root = Object.entries(tree.classStartNodeIds).find(([name]) =>
+      name.toLowerCase() === match[1]!.toLowerCase())?.[1];
+    if (root !== undefined) rootIds.add(root);
+  }
+  const roots = [...rootIds].map((id) => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node));
+  if (roots.length === 0) return;
+  const reachable = [0, 1, 2].map((mode) => {
+    const seen = new Set<number>();
+    const queue = roots.map((node) => node.id);
+    for (let index = 0; index < queue.length; index++) {
+      const id = queue[index]!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const adjacent of tree.nodes[id]?.adjacent ?? []) {
+        if (!all.has(adjacent) || seen.has(adjacent)) continue;
+        const nodeMode = sets[1]!.has(adjacent) ? 2 : sets[0]!.has(adjacent) ? 1 : 0;
+        if (nodeMode === 0 || nodeMode === mode) queue.push(adjacent);
+      }
+    }
+    return seen;
+  });
+  for (const id of active) {
+    if (!tree.nodes[id] || !all.has(id)) continue;
+    const ascendancy = tree.nodes[id]!.ascendancyId;
+    if (ascendancy && unrootedAscendancies.has(ascendancy)) continue;
+    const mode = sets[1]!.has(id) ? 2 : sets[0]!.has(id) ? 1 : 0;
+    if (!reachable[mode]!.has(id)) active.delete(id);
+  }
+}
 
 export function resolveActiveSocketedJewels(
   build: Build,
@@ -897,6 +963,14 @@ export function resolveActiveSocketedJewels(
     }
 
     const isVoicesOrVirtual = !activeTreeNodes.has(nodeId);
+    if (build.game === 'poe2') {
+      let effect = 0;
+      for (const line of _tree.nodes[nodeId]?.stats ?? []) {
+        const match = line.match(/^(\d+)% increased Effect of (?:the Socketed Jewel|Socketed (?:Abyss )?Jewels)$/i);
+        if (match) effect += Number(match[1]);
+      }
+      poe2SocketJewelEffects.set(jewel, effect);
+    }
     results.push({ nodeId, jewel, isVoicesOrVirtual });
   }
 
@@ -1147,6 +1221,7 @@ export function scaleJewelModLines(
   game: GameId,
   socketEffectPct = 0,
 ): { implicits: string[]; explicits: string[]; scale: JewelEffectScale } {
+  if (game === 'poe2') socketEffectPct = poe2SocketJewelEffects.get(jewel) ?? socketEffectPct;
   const baseScale = computeJewelEffectScale(jewel, allJewels, game);
   const scale: JewelEffectScale =
     socketEffectPct !== 0
