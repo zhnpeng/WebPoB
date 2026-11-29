@@ -2418,7 +2418,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     nonFlaskEquippedForUniques,
     db,
     build.game,
-    { socketedJewels: allJewelItems, skipHeistBaseMagnitudes: true },
+    { socketedJewels: allJewelItems, skipHeistBaseMagnitudes: true, deferShrineBuffs: true },
   );
   // Scope PoE 2 Widowhail / Quiver Effect scaled offensive mods to ModFlag.Bow only for Unarmed Concoctions
   if (build.game === 'poe2' && isInitialMainUnarmedConcoction) {
@@ -3093,10 +3093,18 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
       } else if (
         build.game === 'poe1' &&
         (gn === 'molten shell' || gn === 'vaal molten shell') &&
-        gm.enableGlobal1 !== false
+        (gm.enableGlobal1 !== false || (gn === 'vaal molten shell' && gm.enableGlobal2 !== false))
       ) {
-        const msLvl = resolveGemLevelEntry(gd, Math.max(1, Math.min(40, gm.level)));
-        const msCmods = msLvl?.compiledMods ?? gd.compiledMods ?? [];
+        // The base Molten Shell buff is the second global effect of the Vaal
+        // gem, and receives the same socketed gem levels as other buffs.
+        const msDef = gn === 'vaal molten shell' && gm.enableGlobal1 === false
+          ? getGemById('poe1', 'poe1_moltenshell') ?? gd
+          : gd;
+        const buffItem = grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
+        const msLevel = resolveEffectiveBuffGemLevel(msDef, gm, grp, db,
+          (id) => getGemById('poe1', id), buffItem);
+        const msLvl = resolveGemLevelEntry(msDef, Math.max(1, Math.min(40, msLevel)));
+        const msCmods = msLvl?.compiledMods ?? msDef.compiledMods ?? [];
         const flatArmMod = msCmods.find((m) => m.name === 'Armour' && m.type === 'BASE' && typeof m.value === 'number');
         if (flatArmMod && typeof flatArmMod.value === 'number' && flatArmMod.value > 0) {
           const buffEffMult = Math.max(0, 1 + db.sum('INC', 'BuffEffect') / 100) * db.more('BuffEffect');
@@ -3121,13 +3129,18 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     );
     const minWarcryPower = db.sum('BASE', 'MinimumWarcryPower');
     const baseEnemyPower = cfg.enemyIsBoss !== 'None' ? 20 : 5;
-    const warcryPower = hasRedbladeBanner ? 100 : Math.max(baseEnemyPower, minWarcryPower);
+    const configuredPower = typeof cfg.rawInputs?.multiplierWarcryPower === 'number'
+      ? cfg.rawInputs.multiplierWarcryPower
+      : baseEnemyPower + db.sum('BASE', 'WarcryPower');
+    const warcryPower = hasRedbladeBanner || db.flag('WarcryInfinitePower')
+      ? Infinity
+      : Math.max(configuredPower * Math.max(0, 1 + db.sum('INC', 'WarcryPower') / 100), minWarcryPower);
     const globalDurInc = db.sum('INC', 'Duration') + db.sum('INC', 'WarcryDuration');
     const globalDurMore = db.more('Duration') * db.more('WarcryDuration');
     const globalCdrInc = db.sum('INC', 'CooldownRecovery') + db.sum('INC', 'WarcryCooldownRecoveryRate');
     const warcryBuffEffMult =
-      Math.max(0, 1 + (db.sum('INC', 'BuffEffect') + db.sum('INC', 'WarcryBuffEffect')) / 100) *
-      db.more('BuffEffect');
+      Math.max(0, 1 + db.sum('INC', ['BuffEffect', 'BuffEffectOnSelf', 'WarcryBuffEffect']) / 100) *
+      db.more(['BuffEffect', 'BuffEffectOnSelf']);
 
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
@@ -3158,7 +3171,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         const timing = resolveWarcryBuffTiming(gd, gm, grp, db, (id) => getGemById('poe1', id), slotItem);
         const fullDur = timing.duration * Math.max(0, 1 + (globalDurInc + timing.durationInc) / 100) * globalDurMore * timing.durationMore;
         const actualCd = timing.cooldown / Math.max(0.1, 1 + (globalCdrInc + timing.cooldownInc) / 100) / timing.cooldownMore;
-        const uptime = Math.min(1, fullDur / Math.max(0.1, actualCd));
+        const uptime = cfg.rawInputs?.warcryMode === 'MAX'
+          ? 1
+          : Math.min(1, fullDur / Math.max(0.1, actualCd));
         const powerCap = gn === 'ancestral cry' ? 15 : gn === "battlemage's cry" ? 30 : 25;
         const powerBonus = Math.floor(Math.min(warcryPower, powerCap) / 5);
         const mult = warcryBuffEffMult * powerBonus * uptime;
@@ -4374,28 +4389,31 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   }
   // Empty coloured sockets on equipped gear (for The Untouched Soul)
   if (build.game === 'poe1') {
-    const socketedGemColsBySlot: Record<string, { R: number; G: number; B: number }> = {};
+    const socketedGemCountBySlot: Record<string, number> = {};
     for (const grp of build.skills) {
-      if (!grp.slot) continue;
-      const sc = (socketedGemColsBySlot[grp.slot] ??= { R: 0, G: 0, B: 0 });
+      if (!grp.enabled || !grp.slot || grp.source) continue;
       for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
         const gd = getGemById('poe1', gm.gemId);
         if (!gd) continue;
-        if (gd.color === 'red') sc.R++;
-        else if (gd.color === 'green') sc.G++;
-        else if (gd.color === 'blue') sc.B++;
+        socketedGemCountBySlot[grp.slot] = (socketedGemCountBySlot[grp.slot] ?? 0) + 1;
       }
     }
-    let emptyR = 0;
-    let emptyG = 0;
-    let emptyB = 0;
-    const emptyW = socketColorTotals.W;
-    for (const [slotKey, cols] of Object.entries(socketColorBySlot)) {
-      const used = socketedGemColsBySlot[slotKey] ?? { R: 0, G: 0, B: 0 };
-      emptyR += Math.max(0, cols.R - used.R);
-      emptyG += Math.max(0, cols.G - used.G);
-      emptyB += Math.max(0, cols.B - used.B);
+    const empty = { R: 0, G: 0, B: 0, W: 0 };
+    for (const { slot, item } of equippedItems) {
+      if (!socketColorBySlot[slot] || !item.sockets) continue;
+      // CalcSetup assigns gems to socket positions in order, independently of
+      // their colours. Item-granted skills do not occupy a socket.
+      const sockets = item.sockets.toUpperCase().match(/[RGBWA]/g) ?? [];
+      const used = socketedGemCountBySlot[slot] ?? 0;
+      sockets.forEach((color, index) => {
+        if (index >= used && color in empty) empty[color as keyof typeof empty]++;
+      });
     }
+    const emptyR = Number(cfg.rawInputs?.overrideEmptyRedSockets ?? empty.R);
+    const emptyG = Number(cfg.rawInputs?.overrideEmptyGreenSockets ?? empty.G);
+    const emptyB = Number(cfg.rawInputs?.overrideEmptyBlueSockets ?? empty.B);
+    const emptyW = Number(cfg.rawInputs?.overrideEmptyWhiteSockets ?? empty.W);
     db.setMultiplier('EmptyRedSocketsInAnySlot', emptyR);
     db.setMultiplier('EmptyGreenSocketsInAnySlot', emptyG);
     db.setMultiplier('EmptyBlueSocketsInAnySlot', emptyB);
@@ -4420,9 +4438,10 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     }
   }
   // Shrine buffs granted by items (Blunderbore, The Gull) & Config (CalcPerform.lua:142-235)
-  // Regular & Lesser Shrine buffs are distinct buffs that stack additively, scaled by ShrineBuffEffect + BuffEffectOnSelf.
+  // A regular shrine suppresses the corresponding lesser shrine (CalcSetup).
+  // Their magnitudes scale with ShrineBuffEffect + BuffEffectOnSelf.
   const shrineEffMult = Math.max(0, 1 + db.sum('INC', ['ShrineBuffEffect', 'BuffEffectOnSelf']) / 100);
-  if (db.sum('BASE', 'ShrineBuff:LesserMassive') > 0) {
+  if (db.sum('BASE', 'ShrineBuff:LesserMassive') > 0 && db.sum('BASE', 'ShrineBuff:Massive') <= 0) {
     const pct = Math.floor(20 * shrineEffMult + 1e-9);
     db.addMod({ name: 'Life', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Massive Shrine' });
     db.addMod({ name: 'AreaOfEffect', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Massive Shrine' });
@@ -4451,7 +4470,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     db.addMod({ name: 'Speed', type: 'INC', value: pct, flags: ModFlag.Spell, keywordFlags: 0, source: 'Acceleration Shrine' });
     db.addMod({ name: 'ProjectileSpeed', type: 'INC', value: Math.floor(80 * shrineEffMult + 1e-9), flags: 0, keywordFlags: 0, source: 'Acceleration Shrine' });
   }
-  if (db.sum('BASE', 'ShrineBuff:LesserImpenetrable') > 0) {
+  if (db.sum('BASE', 'ShrineBuff:LesserImpenetrable') > 0 && db.sum('BASE', 'ShrineBuff:Impenetrable') <= 0) {
     const pct = Math.floor(50 * shrineEffMult + 1e-9);
     db.addMod({ name: 'Armour', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine' });
     db.addMod({ name: 'Evasion', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine' });
@@ -4463,7 +4482,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
     db.addMod({ name: 'Evasion', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine' });
     db.addMod({ name: 'EnergyShield', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine' });
   }
-  if (db.sum('BASE', 'ShrineBuff:LesserResistance') > 0) {
+  if (db.sum('BASE', 'ShrineBuff:LesserResistance') > 0 && db.sum('BASE', 'ShrineBuff:Resistance') <= 0) {
     const resPct = Math.floor(25 * shrineEffMult + 1e-9);
     const maxResPct = Math.floor(2 * shrineEffMult + 1e-9);
     for (const r of ['FireResist', 'ColdResist', 'LightningResist'] as const) {
@@ -4583,7 +4602,9 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         if (gd.color === 'red') redSupportGems++;
         else if (gd.color === 'green') greenSupportGems++;
         else if (gd.color === 'blue') blueSupportGems++;
-        continue;
+        // A support can also grant an active skill (for example a triggered
+        // warcry). That active effect still contributes a Virtuous Barrier mote.
+        if (!gd.tags.includes('grants_active_skill')) continue;
       }
       if (build.game === 'poe2') {
         if (grpIsGranted || Boolean(grp.slot) || /^poe2_playerdefault/i.test(gd.id) || /virtuousbarrier/i.test(gd.id)) {
@@ -4596,6 +4617,11 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
         if (gd.tags.includes('strength')) reqAttrs.push('Str');
         if (gd.tags.includes('dexterity')) reqAttrs.push('Dex');
         if (gd.tags.includes('intelligence')) reqAttrs.push('Int');
+        if (reqAttrs.length === 0 && gd.category === 'support') {
+          if (gd.color === 'red') reqAttrs.push('Str');
+          else if (gd.color === 'green') reqAttrs.push('Dex');
+          else if (gd.color === 'blue') reqAttrs.push('Int');
+        }
         if (reqAttrs.length === 0) {
           continue;
         }
@@ -6160,7 +6186,7 @@ function expandPerPlayerLevelMods(lines: readonly string[], level: number): stri
   if (ruleset.supportsSpirit && db.flag('NoSpiritFromEquipment')) {
     const equipBaseSpirit = db
       .calcStat('Spirit')
-      .sources.filter((s) => s.type === 'BASE' && typeof s.value === 'number' && /^Item\b/i.test(s.source))
+      .sources.filter((s) => s.type === 'BASE' && typeof s.value === 'number' && /^(?:Item\b|Per-Socket\b)/i.test(s.source))
       .reduce((sum, s) => sum + (s.value as number), 0);
     if (equipBaseSpirit !== 0) {
       db.addMod({
