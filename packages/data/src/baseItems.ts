@@ -20,6 +20,9 @@ export interface CompactBaseItemsPayload {
       we?: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>>;
       /** Default base implicit text */
       i?: string;
+      /** Optional localized base names supplied by enriched data contracts. */
+      zh?: string;
+      zhTw?: string;
     }
   >;
 }
@@ -52,11 +55,196 @@ export const BASE_ITEM_STATS: Record<string, BaseItemStatsEntry> = {
   },
 };
 
+/** CN client base names, shared by imports and Desktop PoB exports. */
+export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
+  圣礼束衣: 'Sacramental Robe',
+  圣礼长袍: 'Sacramental Robe',
+  邪恶束衣: 'Vile Robe',
+  巴洛克手套: 'Baroque Gloves',
+  奢华便鞋: 'Luxurious Slippers',
+  隐秘之冠: 'Cryptic Crown',
+  军官手甲: 'Captain Gauntlets',
+  嵌板轻盾: 'Plated Buckler',
+  石拳: 'Fists of Stone',
+  终极生命药剂: 'Ultimate Life Flask',
+  终极魔力药剂: 'Ultimate Mana Flask',
+  非凡生命药剂: 'Transcendent Life Flask',
+  非凡魔力药剂: 'Transcendent Mana Flask',
+  融冰咒符: 'Thawing Charm',
+  真银咒符: 'Silver Charm',
+  止血咒符: 'Staunching Charm',
+  磐石咒符: 'Stone Charm',
+  浸润咒符: 'Dousing Charm',
+  抗毒咒符: 'Antidote Charm',
+  黄金咒符: 'Golden Charm',
+  红玉: 'Ruby',
+  翠绿: 'Emerald',
+  蓝玉: 'Sapphire',
+  宝钻: 'Diamond',
+  红宝石: 'Ruby',
+  绿宝石: 'Emerald',
+  蓝宝石: 'Sapphire',
+  钻石: 'Diamond',
+  失落的红玉: 'Time-Lost Ruby',
+  失落的翠绿: 'Time-Lost Emerald',
+  失落的蓝玉: 'Time-Lost Sapphire',
+  // Helmets
+  卡马萨冠冕: 'Kamasan Tiara',
+  先祖冠冕: 'Ancestral Tiara',
+  法术冠冕: 'Sorcerous Tiara',
+  细枝头冠: 'Wicker Tiara',
+  帝国巨盔: 'Imperial Greathelm',
+  精锐巨盔: 'Elite Greathelm',
+  毒蝰帽: 'Viper Cap',
+  部族之面: 'Tribal Mask',
+  覆甲帽: 'Armoured Cap',
+  烁金头冠: 'Gold Circlet',
+  // Body Armour
+  恢弘盛装: 'Grand Regalia',
+  启迪长袍: 'Enlightened Robe',
+  祭坛长袍: 'Altar Robe',
+  灵鸦斗篷: 'Corvus Mantle',
+  冠军胸甲: 'Champion Cuirass',
+  督军胸甲: 'Warlord Cuirass',
+  士兵胸甲: 'Soldier Cuirass',
+  滑击背心: 'Slipstrike Vest',
+  滑布外衣: 'Serpentscale Coat',
+  英武护甲: 'Heroic Armour',
+  华饰环甲: 'Ornate Ringmail',
+  华服装束: 'Gilded Vestments',
+  // Gloves
+  海妖之鳞手套: 'Sirenscale Gloves',
+  丰裕手套: 'Opulent Gloves',
+  黄金手套: 'Gold Gloves',
+  狂热者手套: 'Zealot Gauntlets',
+  黑钢手甲: 'Blacksteel Gauntlets',
+  钢甲手甲: 'Steelmail Gauntlets',
+  巨型护手: 'Massive Mitts',
+  铸锻护手: 'Moulded Mitts',
+  瓦尔护手: 'Vaal Gloves',
+  华饰裹手: 'Adorned Wraps',
+  雅致裹手: 'Elegant Wraps',
+  坚固裹手: 'Secured Wraps',
+  精工护腕: 'Fine Bracers',
+  宏伟护腕: 'Refined Bracers',
+  信徒袖带: 'Adherent Cuffs',
+  强袭之臂: 'Combat Arm',
+  偏转之臂: 'Deflective Arm',
+  // Boots
+  沙丘行者鞋履: 'Dunerunner Sandals',
+  沙誓鞋履: 'Sandsworn Sandals',
+  丝克玛便鞋: 'Sekhema Sandals',
+  捷足便鞋: 'Daggerfoot Shoes',
+  魅力便鞋: 'Charmed Shoes',
+  龙皮长靴: 'Dragonscale Boots',
+  龙鳞长靴: 'Dragonscale Boots',
+  蛇鳞长靴: 'Serpentscale Boots',
+  黑钢战靴: 'Blacksteel Sabatons',
+  掩护战靴: 'Soldiering Sabatons',
+  瓦尔胫甲: 'Vaal Greaves',
+  塔萨里奥胫甲: 'Tasalian Greaves',
+  华丽胫甲: 'Ornate Greaves',
+  使徒护腿: 'Apostle Leggings',
+  稳步之腿: 'Surefooted Leg',
+  闪避之腿: 'Evasive Leg',
+  // Focus & Shields
+  塔萨里奥法器: 'Tasalian Focus',
+  圣洁法器: 'Hallowed Focus',
+  熔铸塔盾: 'Crucible Tower Shield',
+  黑钢塔盾: 'Blacksteel Tower Shield',
+  塔赫亚塔盾: 'Tawhoan Tower Shield',
+  // Weapons & Quivers
+  翱翔战矛: 'Soaring Spear',
+  宏伟战矛: 'Massive Spear',
+  阿科扬战矛: 'Akoyan Spear',
+  摧城弩: 'Siege Crossbow',
+  苍凉战弩: 'Desolate Crossbow',
+  邪恶节杖: 'Sinister Quarterstaff',
+  决斗法杖: 'Dueling Wand',
+  扭曲法杖: 'Twisted Wand',
+  虹吸法杖: 'Siphoning Wand',
+  符文之叉: 'Runic Fork',
+  反射长杖: 'Reflecting Staff',
+  圣地权杖: 'Shrine Sceptre',
+  克己权杖: 'Stoic Sceptre',
+  罪孽权杖: 'Omen Sceptre',
+  粗制弓: 'Crude Bow',
+  穿射箭袋: 'Penetrating Quiver',
+  灌铅大锤: 'Leaden Greathammer',
+  秽咒之锤: 'Execratus Hammer',
+  灰烬树皮魔符: 'Cinderbark Talisman',
+  血亲魔符: 'Familial Talisman',
+  荒林魔符: 'Wildwood Talisman',
+  易形魔符: 'Changeling Talisman',
+  // Jewellery & Belts
+  失神项链: 'Absent Amulet',
+  哀悼项链: 'Lament Amulet',
+  预兆项链: 'Portent Amulet',
+  日曜项链: 'Solar Amulet',
+  星辉项链: 'Stellar Amulet',
+  帝金项链: 'Gold Amulet',
+  翠玉项链: 'Jade Amulet',
+  琥珀项链: 'Amber Amulet',
+  三相戒指: 'Prismatic Ring',
+  裂隙戒指: 'Breach Ring',
+  深渊印戒: 'Abyssal Signet',
+  金光戒指: 'Gold Ring',
+  潜能之戒: 'Unset Ring',
+  紫晶戒指: 'Amethyst Ring',
+  红玉戒指: 'Ruby Ring',
+  蓝玉戒指: 'Sapphire Ring',
+  黄玉戒指: 'Topaz Ring',
+  万用腰带: 'Utility Belt',
+  精致腰带: 'Fine Belt',
+  重革腰带: 'Heavy Belt',
+};
+
 const dynamicBases: Record<GameId, Record<string, BaseItemStatsEntry>> = {
   poe1: {},
   poe2: {},
 };
 const loadedBasesFlag: Partial<Record<GameId, boolean>> = {};
+const localizedBaseNames: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+const baseNameCatalogCache: Partial<Record<GameId, {
+  known: Set<string>;
+  candidates: ReadonlyArray<readonly [string, string]>;
+}>> = {};
+
+const POE2_NON_EQUIPMENT_BASES = [
+  ...['Lesser', 'Medium', 'Greater', 'Grand', 'Giant', 'Colossal', 'Gargantuan', 'Transcendent', 'Ultimate']
+    .flatMap(tier => [`${tier} Life Flask`, `${tier} Mana Flask`]),
+  ...['Thawing', 'Staunching', 'Antidote', 'Dousing', 'Grounding', 'Stone', 'Silver', 'Ruby', 'Sapphire', 'Topaz', 'Amethyst', 'Golden', 'Cleansing']
+    .map(type => `${type} Charm`),
+  'Ruby', 'Emerald', 'Sapphire', 'Diamond', 'Time-Lost Ruby', 'Time-Lost Emerald', 'Time-Lost Sapphire',
+] as const;
+
+/** Resolve an exact base or the base embedded in a Magic item's display name. */
+export function resolveBaseItemName(baseName: string, game: GameId): string | undefined {
+  const name = baseName.trim();
+  const localized = localizedBaseNames[game];
+  const charmName = name.replace(/护符/g, '咒符');
+  const exact = localized.get(name) ?? (game === 'poe2' ? POE2_CN_BASE_ALIASES[name] ?? POE2_CN_BASE_ALIASES[charmName] : undefined);
+  if (exact) return exact;
+  const known = baseNameCatalogCache[game]?.known ?? new Set([
+    ...Object.keys(loadedBasesFlag[game] ? dynamicBases[game] : BASE_ITEM_STATS),
+    ...(game === 'poe2' ? [...POE2_NON_EQUIPMENT_BASES, ...Object.values(POE2_CN_BASE_ALIASES)] : []),
+  ]);
+  if (known.has(name)) return name;
+  const candidates = baseNameCatalogCache[game]?.candidates ?? [
+    ...localized.entries(),
+    ...(game === 'poe2' ? Object.entries(POE2_CN_BASE_ALIASES) : []),
+    ...[...known].map(value => [value, value] as const),
+  ].sort((a, b) => b[0].length - a[0].length);
+  baseNameCatalogCache[game] = { known, candidates };
+  for (const [alias, canonical] of candidates) {
+    const index = name.indexOf(alias) >= 0 ? name.indexOf(alias) : charmName.indexOf(alias);
+    if (index < 0) continue;
+    if (/^[\x00-\x7f]+$/.test(alias) &&
+      (/[A-Za-z]/.test(name[index - 1] ?? '') || /[A-Za-z]/.test(name[index + alias.length] ?? ''))) continue;
+    return canonical;
+  }
+  return undefined;
+}
 
 export const OFFICIAL_BASES_FILES: Record<GameId, string> = {
   poe1: 'poe1-bases.json',
@@ -94,9 +282,12 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
       entry.implicit = compact.i;
     }
     target[name] = entry;
+    if (compact.zh) localizedBaseNames[payload.game].set(compact.zh, name);
+    if (compact.zhTw) localizedBaseNames[payload.game].set(compact.zhTw, name);
     count++;
   }
   loadedBasesFlag[payload.game] = true;
+  delete baseNameCatalogCache[payload.game];
   return count;
 }
 

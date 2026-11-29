@@ -3693,6 +3693,20 @@ export interface MinionPerEntityOffence {
   totalDps: number;
 }
 
+/** Mirrors the upstream active-skill list: an unconfigured Spectre creates no actor. */
+export function resolvePoe2PersistentMinionTypes(
+  groups: SkillGroup[], activeWeaponSet: 1 | 2, lookup: (id: string) => GemDefinition | undefined,
+): number {
+  return new Set(groups.filter(group => group.enabled &&
+    (!group.weaponSets?.length || group.weaponSets.includes(activeWeaponSet)))
+    .flatMap(group => group.gems.filter(gem => {
+      const def = lookup(gem.gemId);
+      if (!gem.enabled || def?.category !== 'active') return false;
+      if (['poe2_summonspectre', 'poe2_summonbeast'].includes(gem.gemId) && !gem.skillMinion) return false;
+      return def.skillTypes?.includes('Minion') && def.skillTypes.includes('Persistent');
+    }).map(gem => gem.gemId))).size;
+}
+
 export interface MinionGroupOffenceResult {
   game: GameId;
   effLevel: number;
@@ -3875,6 +3889,9 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     if (gemIdLower === 'poe2_ascendancysummonwaterdjinn' && input.gemInst?.skillMinionSkill !== 2) {
       for (const dt of DAMAGE_TYPES) minionDb.addMod({ name: `DealNo${dt}`, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Minion: Non-damaging water bubble' });
     }
+    // CalcPerform enables recent-hit conditions on the damaging minion actor itself.
+    minionDb.setCondition('HitRecently', true);
+    if (isSpell) minionDb.setCondition('HitSpellRecently', true);
     const playerDb = input.playerDb?.clone();
     if (input.enemyMarked !== undefined) playerDb?.setCondition('EnemyMarked', input.enemyMarked);
     // Necromantic Conduit grants the same scaled Unholy Might buff to allies.
@@ -3922,7 +3939,11 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     }
     if (playerDb && (input.gemInst?.skillMinionSkill ?? 1) > 1) {
       minionDb.setCondition('CommandableSkill', true);
-      minionDb.addMod({ name: 'Damage', type: 'INC', value: playerDb.sum('INC', 'MinionCommandDamage') + minionDb.sum('INC', 'CommandDamage', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Parent: Command skill damage' });
+      // Muster explicitly reads the parent multiplier. At your Command has an
+      // actor-local multiplier in upstream ModCache, which is zero on the minion.
+      const commandDb = minionDb.clone();
+      commandDb.setMultiplier('PersistentMinionTypes', 0);
+      minionDb.addMod({ name: 'Damage', type: 'INC', value: playerDb.sum('INC', 'MinionCommandDamage') + commandDb.sum('INC', 'CommandDamage', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Parent: Command skill damage' });
       minionDb.addMod({ name: 'CooldownRecovery', type: 'INC', value: minionDb.sum('INC', 'CooldownRecoveryRateforCommandSkills', flags, kwFlags), flags: 0, keywordFlags: 0, source: 'Minion: Command skill cooldown recovery' });
     }
     // Rage belongs to the minion actor; player Rage must not supply this bonus.

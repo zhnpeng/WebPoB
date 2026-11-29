@@ -1,5 +1,5 @@
 import type { ArmourBaseStats, EquipmentSlotId, GameId, Item, ItemRarity, WeaponBaseStats } from '@webpob/core';
-import { getBaseItemStats } from '@webpob/data';
+import { getBaseItemStats, getLocaleOverlay, listBaseItemsForGame, resolveBaseItemName } from '@webpob/data';
 import { normalizeStatLineToEn, toSimplifiedZh } from '@webpob/i18n';
 import {
   extractModRanges,
@@ -15,6 +15,66 @@ export interface ParseItemOptions {
   variant?: number;
   /** Additional selected alt variant indices from `<Item variantAlt="N" ...>`. */
   variantAlts?: number[];
+}
+
+/** Shared canonical base resolution for clipboard imports and Desktop PoB XML. */
+export function resolveItemBaseName(baseName: string, game: GameId): string {
+  const name = toSimplifiedZh(baseName).trim();
+  if (game !== 'poe2') return baseName;
+  const runic = name.match(/^(符文师匠|符炼|符锻|符文)(.+)$/);
+  if (runic) {
+    const inner = resolveItemBaseName(runic[2]!, game);
+    const candidate = `${/师匠|炼/.test(runic[1]!) ? 'Runemastered' : 'Runeforged'} ${inner}`;
+    if (getBaseItemStats(candidate, 0, game)) return candidate;
+  }
+  const known = resolveBaseItemName(name, game);
+  if (known) return known;
+  const overlay = Object.entries(getLocaleOverlay(game, 'zh-TW')?.bases ?? {})
+    .sort((a, b) => b[1].length - a[1].length)
+    .find(([, localized]) => name.includes(toSimplifiedZh(localized)));
+  return overlay?.[0] ?? baseName;
+}
+
+/** An unknown generic offhand still needs a real base for Desktop PoB to retain it. */
+function resolveGenericPoe2ExportBase(item: Item): string {
+  const kind = item.baseName;
+  if (!['Shield', 'Buckler', 'Quiver', 'Focus'].includes(kind)) return kind;
+  if (kind === 'Quiver') return 'Blunt Quiver';
+  const expected = item.armourStats ?? {};
+  const fields = ['armour', 'evasion', 'energyShield', 'ward'] as const;
+  const flat = { armour: 0, evasion: 0, energyShield: 0, ward: 0 };
+  const increased = { ...flat };
+  const labels = { armour: 'Armour', evasion: 'Evasion(?: Rating)?', energyShield: '(?:maximum )?Energy Shield', ward: '(?:Runic )?Ward' };
+  for (const raw of [...item.implicits, ...item.explicits]) {
+    const line = normalizeStatLineToEn(raw);
+    for (const field of fields) {
+      const label = labels[field];
+      const added = line.match(new RegExp(`^\\+(\\d+) to ${label}$`, 'i'));
+      if (added) flat[field] += Number(added[1]);
+      const inc = line.match(/^(\d+)% (increased|reduced) (.+)$/i);
+      if (inc && !/Global/i.test(inc[3]!) && new RegExp(label, 'i').test(inc[3]!)) {
+        increased[field] += Number(inc[1]) * (inc[2]!.toLowerCase() === 'reduced' ? -1 : 1);
+      }
+    }
+  }
+  const candidates = listBaseItemsForGame('poe2').filter(({ name, entry }) => {
+    if (!entry.armour || /^(?:Advanced|Expert) /.test(name)) return false;
+    return kind === 'Focus' ? /Focus$/.test(name) : kind === 'Buckler' ? /Buckler$/.test(name) : /(?:Shield|Targe)$/.test(name);
+  });
+  let best: { name: string; score: number } | undefined;
+  for (const { name, entry } of candidates) {
+    let score = 0;
+    for (const field of fields) {
+      const actual = expected[field] ?? 0;
+      const base = entry.armour?.[field] ?? 0;
+      if (Boolean(actual) !== Boolean(base)) score += 100;
+      const projected = Math.round((base + flat[field]) * (1 + increased[field] / 100) * (1 + item.quality / 100));
+      score += Math.abs(projected - actual) / Math.max(1, actual);
+    }
+    if (expected.blockChance) score += Math.abs((entry.armour?.blockChance ?? 0) - expected.blockChance) / 100;
+    if (!best || score < best.score) best = { name, score };
+  }
+  return best?.name ?? (kind === 'Focus' ? 'Antler Focus' : kind === 'Buckler' ? 'Aegis Buckler' : 'Blacksteel Crest Shield');
 }
 
 const RARITY_MAP: Record<string, ItemRarity> = {
@@ -246,6 +306,8 @@ export function parseItemText(
       }
     }
   }
+  const unresolvedBaseName = baseName;
+  baseName = resolveItemBaseName(baseName, game);
 
   const rawStatCandidates: string[] = [];
   const rawTaggedImplicits: string[] = [];
@@ -861,7 +923,7 @@ export function parseItemText(
   // Only recompute PoE 2 XML local stats when `localItem.ts` can resolve the exact `baseName` directly
   // (e.g. `Superior Soldier Cuirass` carries precomputed `Armour: 961` and cannot be looked up verbatim in localItem.ts).
   const recomputePoe2XmlLocal =
-    game === 'poe2' && !hasSeparators && Boolean(directRawOfficialBase?.armour || directRawOfficialBase?.weapon);
+    game === 'poe2' && !hasSeparators && unresolvedBaseName === baseName && Boolean(directRawOfficialBase?.armour || directRawOfficialBase?.weapon);
   const localStatsPrecomputed = recomputePoe2XmlLocal
     ? false
     : explicitWeaponInHeader || explicitArmourInHeader;
@@ -945,23 +1007,28 @@ export function parseItemText(
 /**
  * Formats a normalized Item into Path of Building's canonical `<Item>` text format.
  */
-export function formatItemToPobText(item: Item): string {
+export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
+  const canonicalBase = game === 'poe2'
+    ? resolveGenericPoe2ExportBase({ ...item, baseName: resolveItemBaseName(item.baseName, game) })
+    : item.baseName;
   const canonicalMods = (mods: readonly string[]): string[] => mods.flatMap(raw => {
-    const tags = raw.match(/\{[^}]+\}/g)?.join('') ?? '';
+    let tags = raw.match(/\{[^}]+\}/g)?.join('') ?? '';
+    // PoB rebuilds Bonded rune modifiers from Rune headers instead of parsing
+    // the display prefix as an unconditional modifier.
+    if (game === 'poe2' && item.runes?.length && /^(?:\{[^}]+\})*Bonded:/i.test(raw) && !/\{rune\}/i.test(tags)) tags += '{rune}';
     return normalizeStatLineToEn(raw).split(/\r?\n/).filter(Boolean).map(line => tags + line);
   });
   const canonicalImplicits = canonicalMods(item.implicits);
   const canonicalExplicits = canonicalMods(item.explicits);
   const lines: string[] = [];
   lines.push(`Rarity: ${item.rarity}`);
-  lines.push(item.name);
+  lines.push(game === 'poe2' && (item.rarity === 'NORMAL' || item.rarity === 'MAGIC') ? canonicalBase : item.name);
   if (
     item.rarity !== 'NORMAL' &&
     item.rarity !== 'MAGIC' &&
-    item.baseName &&
-    item.baseName !== item.name
+    canonicalBase
   ) {
-    lines.push(item.baseName);
+    lines.push(canonicalBase);
   }
   if (item.quality > 0) {
     lines.push(`Quality: ${item.quality}`);
@@ -1021,13 +1088,28 @@ export function formatItemToPobText(item: Item): string {
   // PoE 2 Sceptres carry total Spirit as a `Spirit: <N>` header property rather than an implicit line
   // so Desktop PoB 2 / LuaJIT does not double-add the Sceptre's inherent +100 base Spirit.
   let exportImplicits = canonicalImplicits;
-  if (/\bSceptre\b/i.test(item.baseName) || /权杖/.test(item.baseNameZh ?? '')) {
+  if (/\bSceptre\b/i.test(canonicalBase) || /权杖/.test(item.baseNameZh ?? '')) {
     const spiritImpIdx = canonicalImplicits.findIndex((imp) => /^\+\d+ to Spirit$/i.test(imp.trim()));
     if (spiritImpIdx >= 0) {
       const mSp = canonicalImplicits[spiritImpIdx]!.trim().match(/^\+(\d+) to Spirit$/i);
       if (mSp) {
         lines.push(`Spirit: ${mSp[1]}`);
         exportImplicits = canonicalImplicits.filter((_, idx) => idx !== spiritImpIdx);
+        if (game === 'poe2') {
+          // The API supplies total Spirit and may omit the local roll. Desktop
+          // PoB recalculates Spirit from the native 100 base, ignoring the total.
+          const localLines = [...exportImplicits, ...canonicalExplicits].map(line => line.replace(/\{[^}]+\}/g, ''));
+          const flat = localLines.reduce((sum, line) => sum + Number(line.match(/^\+(\d+) to Spirit$/i)?.[1] ?? 0), 0);
+          const increased = localLines.reduce((sum, line) => {
+            const match = line.match(/^(\d+(?:\.\d+)?)% (increased|reduced) Spirit$/i);
+            return sum + (match ? Number(match[1]) * (match[2]!.toLowerCase() === 'reduced' ? -1 : 1) : 0);
+          }, 0);
+          const target = Number(mSp[1]);
+          if (Math.round((100 + flat) * (1 + increased / 100)) !== target) {
+            const delta = (target / (100 + flat) - 1) * 100 - increased;
+            canonicalExplicits.push(`${Number(Math.abs(delta).toFixed(6))}% ${delta < 0 ? 'reduced' : 'increased'} Spirit`);
+          }
+        }
       }
     }
   }

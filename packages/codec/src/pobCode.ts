@@ -370,7 +370,7 @@ export function buildToPobXml(build: Build): string {
     const numId = index + 1;
     const itemVariant = item.variant ?? item.selectedVariant;
     const variantAttr = itemVariant !== undefined ? ` variant="${itemVariant}"` : '';
-    const body = escapeXml(formatItemToPobText(item));
+    const body = escapeXml(formatItemToPobText(item, build.game));
     lines.push(`    <Item id="${numId}"${variantAttr}>\n${body}\n    </Item>`);
   });
   itemSetsToWrite.forEach((setSpec, idx) => {

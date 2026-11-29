@@ -78,6 +78,7 @@ import {
   computeMinionGroupOffence,
   resolvePoe2MinionProfile,
   resolvePoe2OfferingSupportEffects,
+  resolvePoe2PersistentMinionTypes,
   computeTriggeredSkillRate,
   injectCompiledGemMods,
   resolveCompatibleSupports,
@@ -8496,12 +8497,8 @@ function computeGroupOffence(
         : build.skills.some(group => group.enabled &&
           (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
           group.gems.some(gem => gem.enabled && getGemById(build.game, gem.gemId)?.tags.includes('mark'))),
-      persistentMinionTypes: build.game === 'poe2' ? new Set(build.skills
-        .filter(group => group.enabled && (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)))
-        .flatMap(group => group.gems.filter(gem => {
-          const def = getGemById('poe2', gem.gemId);
-          return gem.enabled && def?.category === 'active' && def.tags.includes('persistent') && def.tags.includes('minion') && def.id !== 'poe2_tamebeast';
-        }).map(gem => gem.gemId))).size : undefined,
+      persistentMinionTypes: build.game === 'poe2'
+        ? resolvePoe2PersistentMinionTypes(build.skills, build.activeWeaponSet, id => getGemById('poe2', id)) : undefined,
       equipmentAugments: build.game === 'poe2' ? countPoe2EquipmentAugments(
         Object.entries(build.equipped)
           .filter(([slot]) => !slot.startsWith('Weapon ') || slot.includes('Swap') === (build.activeWeaponSet === 2))

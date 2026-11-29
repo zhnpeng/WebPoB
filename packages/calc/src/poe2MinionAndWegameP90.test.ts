@@ -12,6 +12,7 @@ import {
   poe2MinionDamageAtLevel,
   resolvePoe2MinionProfile,
   resolvePoe2OfferingSupportEffects,
+  resolvePoe2PersistentMinionTypes,
   resolveCompatibleSupports,
   type MinionOffenceInput,
 } from './skillActorRuntime.js';
@@ -180,6 +181,34 @@ describe('PoE 2 minion parent bonuses', () => {
       gemInst: { gemId: 'poe2_ascendancysummonwaterdjinn', skillMinionSkill: 2 } });
     expect(result.perMinion.speed).toBe(0.44);
     expect(result.perMinion.averageHit).toBeCloseTo(((2325 + 3488) / 2) * 1.3 * 1.12, 1);
+  });
+
+  it('enables recent-hit item damage on the minion actor', () => {
+    const minionDb = new ModDB();
+    minionDb.addMod({ ...mod('Damage', 36, 'INC'), tags: [{ type: 'Condition', var: 'HitRecently' }] });
+    expect(offence({ minionDb }).perMinion.averageHit).toBe(136);
+  });
+
+  it('keeps the actor-local Command multiplier separate from parent-scaled Muster', () => {
+    const minionDb = new ModDB();
+    minionDb.addMod(mod('CommandDamage', 55, 'INC'));
+    minionDb.addMod({ ...mod('CommandDamage', 10, 'INC'), tags: [{ type: 'Multiplier', var: 'PersistentMinionTypes' }] });
+    minionDb.addMod({ ...mod('Damage', 7, 'MORE'), tags: [{ type: 'Multiplier', var: 'PersistentMinionTypes' }] });
+    const common = { playerDb: new ModDB(), minionDb, gemInst: { gemId: 'synthetic', skillMinionSkill: 2 } };
+    expect(offence({ ...common, persistentMinionTypes: 7 }).perMinion.averageHit).toBeCloseTo(155 * 1.49);
+  });
+
+  it('counts distinct active persistent minions with configured Spectres and active weapon sets', () => {
+    const definition = { id: 'synthetic', category: 'active', skillTypes: ['Minion', 'Persistent'] } as GemDefinition;
+    const groups = ['poe2_summonspectre', 'wolf', 'wolf', 'wardbound', 'swap', 'poe2_summonbeast'].map((gemId, i) => ({
+      id: String(i), enabled: true, weaponSets: i === 4 ? [2] : [1],
+      gems: [{ gemId, enabled: true }],
+    })) as import('@webpob/core').SkillGroup[];
+    const lookup = (id: string) => id === 'wardbound' ? { ...definition, skillTypes: ['Minion', 'Duration'] } : definition;
+    expect(resolvePoe2PersistentMinionTypes(groups, 1, lookup)).toBe(1);
+    groups[0]!.gems[0]!.skillMinion = 'SyntheticSpectre';
+    expect(resolvePoe2PersistentMinionTypes(groups, 1, lookup)).toBe(2);
+    expect(resolvePoe2PersistentMinionTypes(groups, 2, lookup)).toBe(1);
   });
 
   it('linked Offering BuffEffect supports scale the buff instead of the offering damage', () => {
