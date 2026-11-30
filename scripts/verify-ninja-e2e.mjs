@@ -27,6 +27,7 @@ const BAD_TEXT_PATTERNS = [
   { name: '[object Object]', re: /\[object Object\]/ },
   { name: 'literal \\n escape', re: /\\n/ },
   { name: 'PoE 2 markup leak', re: /\[[^\]|]+\|[^\]]+\]/ },
+  { name: 'unresolved placeholder', re: /\{\d+\}/ },
   {
     name: 'raw i18n key',
     re: /\b(?:topbar|tree|stats|nav|sidebar|skills|items|calcs|config|import|notes)\.[a-zA-Z0-9_]+\b/,
@@ -876,7 +877,189 @@ async function verifyBuildInViewport(port, entry, viewport) {
   }
 }
 
-async function verifyFunctionalRegressions(port) {
+async function waitForBrowser(cdp, expression, description, timeoutMs = BUILD_TIMEOUT_MS) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const result = await cdp.evaluate(expression);
+    if (result) return result;
+    await sleep(150);
+  }
+  throw new Error(`Timed out waiting for ${description}`);
+}
+
+async function functionalViewport(port, viewport, verify) {
+  const target = await createPageTarget(port);
+  const cdp = new CdpClient(target.webSocketDebuggerUrl);
+  const issues = [];
+  const pageErrors = [];
+  const consoleErrors = [];
+  let evidence;
+  try {
+    await cdp.connect();
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Log.enable');
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.mobile ? 2 : 1, mobile: viewport.mobile,
+    });
+    cdp.on('Runtime.exceptionThrown', p => pageErrors.push(String(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || 'exception')));
+    cdp.on('Runtime.consoleAPICalled', p => {
+      if (p.type === 'error') consoleErrors.push((p.args || []).map(a => a.description ?? a.value ?? a.type).join(' '));
+    });
+    cdp.on('Log.entryAdded', p => {
+      if (p.entry?.level === 'error') consoleErrors.push(p.entry.text || 'browser log error');
+    });
+    evidence = await verify(cdp, issues);
+  } catch (error) {
+    issues.push(error instanceof Error ? error.message : String(error));
+  } finally {
+    cdp.close();
+    await closePageTarget(port, target.id);
+  }
+  for (const error of pageErrors) issues.push(`pageerror: ${error}`);
+  for (const error of consoleErrors) issues.push(`console.error: ${error}`);
+  return { passed: issues.length === 0, issues, pageErrors, consoleErrors, evidence };
+}
+
+async function inspectFunctionalTab(cdp, context, issues) {
+  const snapshot = await cdp.evaluate(`({
+    text: document.body?.innerText || '',
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+    bodyWidth: document.body?.scrollWidth || 0,
+    innerWidth: window.innerWidth,
+    lang: document.documentElement.lang,
+    nav: Array.from(document.querySelectorAll('nav button')).map(b => b.textContent.trim()),
+  })`);
+  issues.push(...inspectTextForLeaks(snapshot.text, context));
+  if (snapshot.scrollWidth > snapshot.clientWidth || snapshot.bodyWidth > snapshot.innerWidth) {
+    issues.push(`${context}: horizontal overflow (${snapshot.scrollWidth}/${snapshot.clientWidth}, body ${snapshot.bodyWidth}/${snapshot.innerWidth})`);
+  }
+  return snapshot;
+}
+
+async function verifyTraditionalItemPaste(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    await cdp.send('Emulation.setUserAgentOverride', {
+      userAgent: 'Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36', acceptLanguage: 'zh-TW,zh;q=0.9,en;q=0.8',
+    });
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
+    await waitForBrowser(cdp, `document.documentElement.lang === 'zh-TW' &&
+      Array.from(document.querySelectorAll('nav button')).some(b => b.textContent.trim() === '裝備') &&
+      typeof window.__WEBPOB_STATE__ === 'function' && !window.__WEBPOB_STATE__().dataLoading`, 'Traditional Chinese app');
+    await cdp.evaluate(`Array.from(document.querySelectorAll('nav button')).find(b => b.textContent.trim() === '裝備').click()`);
+    await waitForBrowser(cdp, `document.querySelector('main textarea') && !window.__WEBPOB_STATE__().dataLoading`, 'item paste textarea');
+    const itemText = [
+      '物品種類: 胸甲', '稀有度: 稀有', '蒼穹 守護者', '符文冠軍胸甲', '--------',
+      '品質: +20% (已增強)', '護甲: 850 (已增強)', '能量護盾: 520 (已增強)', '--------',
+      '需求:', '等級: 78', '力量: 112', '智慧: 112', '--------', '+45 最大生命 (rune)', '--------',
+      '+115 最大生命', '火焰和閃電抗性 +38%', '力量和智慧 +26', '該裝備的護甲提高 85%',
+      '法術傷害提高 48%', '獲得相當於傷害 15% 的額外閃電傷害',
+    ].join('\n');
+    await cdp.evaluate(`(() => {
+      const chest = Array.from(document.querySelectorAll('main div.pob-panel')).find(el =>
+        el.querySelector('div.text-zinc-400')?.textContent.trim() === '胸甲');
+      chest?.querySelector('button[title="卸下"]')?.click();
+    })()`);
+    await sleep(500);
+    const before = await settledCalcSnapshot(cdp);
+    await cdp.evaluate(`(() => {
+      const ta = document.querySelector('main textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, ${JSON.stringify(itemText)});
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitForBrowser(cdp, `(() => {
+      const button = Array.from(document.querySelectorAll('main button')).find(b => b.textContent.includes('解析並穿戴'));
+      if (!button || button.disabled) return false;
+      button.click(); return true;
+    })()`, 'Traditional Chinese parse-and-equip button');
+    await waitForBrowser(cdp, `document.body.innerText.includes('詞綴已生效')`, 'Traditional Chinese applied-mod feedback');
+    const after = await settledCalcSnapshot(cdp);
+    for (const [stat, delta] of [['life', 100], ['energyShield', 400], ['armour', 500]]) {
+      if (!(after[stat] > before[stat] + delta)) issues.push(`TW chest: expected ${stat} gain >${delta}, before=${before[stat]}, after=${after[stat]}`);
+    }
+    if (!(after.totalDps > before.totalDps * 1.1)) issues.push(`TW chest: expected DPS gain >10%, before=${before.totalDps}, after=${after.totalDps}`);
+    const snapshot = await inspectFunctionalTab(cdp, `zh-TW item paste ${viewport.name}`, issues);
+    const feedback = snapshot.text.match(/詞綴已生效\s+(\d+)\/(\d+)/);
+    if (!feedback || Number(feedback[1]) !== 7 || Number(feedback[2]) !== 7) {
+      issues.push(`TW chest: expected all seven modifiers to parse and apply, got ${feedback?.[0] || 'no modifier count'}`);
+    }
+    return { before, after };
+  });
+}
+
+const PARITY_STATS = ['totalDps', 'effectiveHitPool', 'life', 'energyShield', 'mana', 'spirit', 'spiritUnreserved'];
+
+async function settledCalcSnapshot(cdp) {
+  let previous = '';
+  let stable = 0;
+  return waitForBrowser(cdp, `(() => {
+    const s = window.__WEBPOB_STATE__?.();
+    return s && !s.dataLoading && s.calc.totalDps > 0 ? s.calc : null;
+  })()`, 'worker calculation').then(async first => {
+    let snapshot = first;
+    const deadline = Date.now() + BUILD_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const key = JSON.stringify(snapshot);
+      stable = key === previous ? stable + 1 : 0;
+      if (stable >= 3) return snapshot;
+      previous = key;
+      await sleep(200);
+      snapshot = await cdp.evaluate(`window.__WEBPOB_STATE__().calc`);
+    }
+    throw new Error('Worker calculation did not settle');
+  });
+}
+
+async function verifyTrilingualParity(port, viewport, entry) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const snapshots = {};
+    const tabs = {
+      en: ['Tree', 'Skills', 'Items', 'Calcs', 'Configuration', 'Import / Export'],
+      'zh-CN': ['天赋树', '技能', '装备', '计算明细', '配置', '导入 / 导出'],
+      'zh-TW': ['天賦樹', '技能', '裝備', '計算明細', '設定', '匯入 / 匯出'],
+    };
+    const tabIds = ['tree', 'skills', 'items', 'calcs', 'config', 'import'];
+    for (const locale of Object.keys(tabs)) {
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
+      await waitForBrowser(cdp, `(() => {
+        const s = window.__WEBPOB_STATE__?.();
+        return document.documentElement.lang === ${JSON.stringify(locale)} && s && !s.dataLoading &&
+          s.build.game === 'poe2' && s.build.level === ${entry.level} && s.build.ascendancyId === ${JSON.stringify(entry.ascendancyName)} && s.calc.totalDps > 0;
+      })()`, `${locale} benchmark import`);
+      const initialCalc = await settledCalcSnapshot(cdp);
+      snapshots[locale] = Object.fromEntries(PARITY_STATS.map(stat => [stat, initialCalc[stat]]));
+      for (let i = 0; i < tabIds.length; i++) {
+        const label = tabs[locale][i];
+        await cdp.evaluate(`(() => {
+          const button = Array.from(document.querySelectorAll('nav button')).find(b => b.textContent.trim() === ${JSON.stringify(label)});
+          if (!button) throw new Error('Missing navigation tab: ' + ${JSON.stringify(label)});
+          button.click();
+        })()`);
+        await waitForBrowser(cdp, `window.__WEBPOB_STATE__().activeTab === ${JSON.stringify(tabIds[i])} &&
+          Boolean(document.querySelector(${JSON.stringify(i === 0 ? 'main canvas' : 'main h2')}))`, `${locale} ${label} tab`);
+        await sleep(250);
+        const snapshot = await inspectFunctionalTab(cdp, `${locale} ${label} ${viewport.name}`, issues);
+        if (snapshot.lang !== locale) issues.push(`${label}: document.lang changed to ${snapshot.lang}`);
+        if (locale === 'zh-TW') {
+          for (const label of ['裝備', '設定', '匯入 / 匯出']) if (!snapshot.nav.includes(label)) issues.push(`Missing TW navigation: ${label}`);
+          for (const label of ['装备', '配置', '导入']) if (snapshot.nav.some(text => text.includes(label))) issues.push(`Simplified navigation leak: ${label}`);
+        }
+      }
+      const calc = await settledCalcSnapshot(cdp);
+      for (const stat of PARITY_STATS) {
+        if (!Number.isFinite(calc[stat])) issues.push(`${locale}: invalid ${stat}=${calc[stat]}`);
+        if (calc[stat] !== initialCalc[stat]) issues.push(`${locale}: ${stat} changed while visiting tabs (${initialCalc[stat]} -> ${calc[stat]})`);
+        if (locale !== 'en' && calc[stat] !== snapshots.en[stat]) issues.push(`${locale}: ${stat} differs from en (${calc[stat]} !== ${snapshots.en[stat]})`);
+      }
+    }
+    return { buildId: entry.id, snapshots, tabsChecked: 18 };
+  });
+}
+
+async function verifyFunctionalRegressions(port, builds) {
   const checks = [];
 
   // Functional Check 1: poe.ninja character webpage URL MUST show actionable error and NEVER mis-import as PoE 1
@@ -1136,6 +1319,26 @@ async function verifyFunctionalRegressions(port) {
       mobile: { passed, issues: [], pageErrors: [], consoleErrors: [] },
     });
   }
+
+  // Functional Check 4: Traditional Chinese paste with independent desktop and mobile verdicts.
+  console.log('Checking Traditional Chinese Ctrl+C item paste on desktop and mobile...');
+  checks.push({
+    game: 'poe1', id: 'fn-item-paste-stat-effect-zh-tw', title: 'TW Ctrl+C chest paste updates Life/ES/Armour/DPS',
+    className: 'Items', ascendancyName: 'PasteCalcDeltaTW', durationMs: 0,
+    desktop: await verifyTraditionalItemPaste(port, VIEWPORTS[0]),
+    mobile: await verifyTraditionalItemPaste(port, VIEWPORTS[1]),
+  });
+
+  const parityBuild = builds.find(entry => entry.id === 'poe2-stormweaver-spark');
+  if (!parityBuild) throw new Error('Missing rich PoE 2 trilingual parity fixture');
+  // Functional Check 5: every tab in every locale, including worker calculation parity.
+  console.log('Checking three-locale / six-tab UI and calculation parity on desktop and mobile...');
+  checks.push({
+    game: 'poe2', id: 'fn-trilingual-ui-and-calc-parity', title: 'Three locales, six tabs, identical worker stats',
+    className: 'Locales', ascendancyName: 'UIAndCalcParity', durationMs: 0,
+    desktop: await verifyTrilingualParity(port, VIEWPORTS[0], parityBuild),
+    mobile: await verifyTrilingualParity(port, VIEWPORTS[1], parityBuild),
+  });
 
   // Functional Check 3: Windows Edge (1.25x DPI) Canvas passive tree zoom + clipboard copy/paste + Tencent CN guidance
   {
@@ -1448,7 +1651,7 @@ async function main() {
 
     const fnStart = Date.now();
     console.log('\nRunning interactive functional E2E checks (poe.ninja character URL guard + CN Ctrl+C item paste stat delta)...');
-    const functionalResults = await verifyFunctionalRegressions(port);
+    const functionalResults = await verifyFunctionalRegressions(port, builds);
     for (const fr of functionalResults) {
       fr.durationMs = Math.round((Date.now() - fnStart) / Math.max(1, functionalResults.length));
       results.push(fr);
@@ -1481,6 +1684,8 @@ async function main() {
               status: r.desktop.passed && r.mobile.passed ? 'PASS' : 'FAIL',
               desktopIssues: r.desktop.issues,
               mobileIssues: r.mobile.issues,
+              ...(r.desktop.evidence ? { desktopEvidence: r.desktop.evidence } : {}),
+              ...(r.mobile.evidence ? { mobileEvidence: r.mobile.evidence } : {}),
             })),
           },
           null,
