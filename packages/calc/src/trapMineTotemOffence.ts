@@ -1,0 +1,851 @@
+import type { SkillGroup, WeaponBaseStats } from '@webpob/core';
+import type { SocketedGemBonusRule } from './gemBonus.js';
+import type { Poe2MetaGemResolution, ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
+import type { GroupOffenceCalculator } from './offenceRuntimeTypes.js';
+import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
+/** Attack/cast, trap/mine, cooldown and triggered/proxy skill cadence. */
+import {
+  KeywordFlag,
+  ModFlag,
+  type Build,
+  type CalcDefenceOutput,
+  type GemDefinition,
+  type GemInstance,
+  type Item,
+} from '@webpob/core';
+import { getBaseItemStats, getGemById } from '@webpob/data';
+import { resolveGemLevelEntry, weaponTypeToModFlags } from './calcSharedHelpers.js';
+import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
+import { resolveGemBonuses } from './gemBonus.js';
+import {
+  hollowFocusTriggerRate,
+  hollowResonanceTriggerRate,
+  isMartialArtistSkill,
+  martialArtistOption,
+  type HollowBellInput,
+} from './martialArtistRuntime.js';
+import { ModDB } from './modDb.js';
+import {
+  computeTriggeredSkillRate,
+  injectCompiledGemMods,
+  resolveCompatibleSupports,
+  type ActorModBuses,
+} from './skillActorRuntime.js';
+import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
+
+export interface SkillCadenceInput {
+  effectiveSkillTypeSet: Set<string>;
+  activeDef: GemDefinition;
+  isNonWeaponAttack: boolean;
+  build: Build;
+  isUnarmedConcoction: boolean;
+  forceMainHand: boolean;
+  mainWeaponStats: WeaponBaseStats | undefined;
+  isDualWield: boolean;
+  offWeaponStats: WeaponBaseStats | undefined;
+  skillDb: ModDB;
+  flags: number;
+  kwFlags: number;
+  weaponStats: WeaponBaseStats | undefined;
+  activeSkillData: Record<string, string | number | boolean> | undefined;
+  offHandAttackTimeMs: number | undefined;
+  isShieldOffHandAttack: boolean;
+  usePartOverride: boolean;
+  resolvedPartStats: ResolvedSkillPartStats | undefined;
+  activeWeapons: { main?: Item; off?: Item; };
+  offSlotLabel: "Weapon 2" | "Weapon 2 Swap";
+  isAttack: boolean;
+  expandPoe2LocalRunes: ((slot: string, item: Item) => Item) | undefined;
+  mainSlotLabel: "Weapon 1" | "Weapon 1 Swap";
+  compatibleSupportNames: Set<string>;
+  postUniqueRes: PostPoolUniqueResult | undefined;
+  specialSkillDmg: SkillSpecialDamageResult;
+  activeNameLower: string;
+  proxyKwFlags: number;
+  mainGroup: SkillGroup;
+  linkedSnipe: { inst: GemInstance; def: GemDefinition; fromVaalGem?: boolean; } | undefined;
+  linkedSnipeStages: number;
+  activeCandidates: { inst: GemInstance; def: GemDefinition; fromVaalGem?: boolean; }[];
+  computeGroupOffence: GroupOffenceCalculator;
+  baseBuses: ActorModBuses;
+  _defence: CalcDefenceOutput;
+  uniqueGearResult: SpecialUniqueGearResult | undefined;
+  activePowerCharges: number;
+  squireBridgedSupports: GemInstance[];
+  preUniqueRes: PreStatUniqueResult | undefined;
+  triggerAttackDef: GemDefinition | undefined;
+  groupEnemyDb: ModDB;
+  weaponBaseCrit: number;
+  enemyCritBonus: number;
+  hasDiamondShrine: boolean;
+  poe2MetaResolution: Poe2MetaGemResolution | null;
+  supportCandidates: { gem: GemDefinition; instance: GemInstance; enabled: boolean; preScaledBySquire?: boolean; }[];
+  socketedRules: SocketedGemBonusRule[];
+  groupMinionDb: ModDB;
+  weaponModFlags: number;
+  activeLevel: number;
+  hollowBellInput: HollowBellInput | undefined;
+}
+export interface SkillCadenceResult {
+  speedExact: number;
+  effCooldown: number | undefined;
+  actionSpeedMult: number;
+  hollowFormChannel: boolean;
+  sustainedFocus: boolean;
+  sustainedResonance: boolean;
+  baseSkillCooldown: number;
+  isTrapSkill: boolean;
+  isMineSkill: boolean;
+  triggerRate: number | undefined;
+}
+export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResult {
+  const {
+    effectiveSkillTypeSet, activeDef, isNonWeaponAttack, build,
+    isUnarmedConcoction, forceMainHand, mainWeaponStats, isDualWield,
+    offWeaponStats, skillDb, flags, kwFlags,
+    weaponStats, activeSkillData, offHandAttackTimeMs, isShieldOffHandAttack,
+    usePartOverride, resolvedPartStats, activeWeapons, offSlotLabel,
+    isAttack, expandPoe2LocalRunes, mainSlotLabel, compatibleSupportNames,
+    postUniqueRes, specialSkillDmg, activeNameLower, proxyKwFlags,
+    mainGroup, linkedSnipe, linkedSnipeStages, activeCandidates,
+    computeGroupOffence, baseBuses, _defence, uniqueGearResult,
+    activePowerCharges, squireBridgedSupports, preUniqueRes, triggerAttackDef,
+    groupEnemyDb, weaponBaseCrit, enemyCritBonus, hasDiamondShrine,
+    poe2MetaResolution, supportCandidates, socketedRules, groupMinionDb,
+    weaponModFlags, activeLevel, hollowBellInput,
+  } = input;
+  const isTrapSkill =
+    effectiveSkillTypeSet.has('trap') ||
+    effectiveSkillTypeSet.has('trapped') ||
+    activeDef.tags.some((t) => t.toLowerCase() === 'trap');
+  const isMineSkill =
+    effectiveSkillTypeSet.has('mine') ||
+    effectiveSkillTypeSet.has('remotemined') ||
+    activeDef.tags.some((t) => t.toLowerCase() === 'mine');
+  // PoE 2 Unarmed / Concoction base attack rate is 1.65 (Data/Misc.lua; Concoctions apply -15% -> 1.4025)
+  const weaponBaseAps =
+    isNonWeaponAttack ? 1 / Math.max(0.001, activeDef.castTime ?? 1)
+      : build.game === 'poe2' && isUnarmedConcoction
+      ? 1.65
+      : forceMainHand && mainWeaponStats
+        ? mainWeaponStats.attacksPerSecond
+      : build.game === 'poe1' && isDualWield && offWeaponStats && skillDb.flag('UseOffhandAttackSpeed', flags, kwFlags)
+        ? offWeaponStats.attacksPerSecond
+      : isDualWield && mainWeaponStats && offWeaponStats
+        ? 2 / (1 / Math.max(0.1, mainWeaponStats.attacksPerSecond) + 1 / Math.max(0.1, offWeaponStats.attacksPerSecond))
+        : (weaponStats?.attacksPerSecond ?? (build.game === 'poe2' ? 1.65 : 1.2));
+  const rawFixedAttackTime = activeSkillData?.attackTime ?? activeDef.skillData?.attackTime;
+  const skillFixedAttackTimeMs =
+    offHandAttackTimeMs ??
+    ((build.game !== 'poe2' || isShieldOffHandAttack) && typeof rawFixedAttackTime === 'number' && rawFixedAttackTime > 0
+      ? rawFixedAttackTime
+      : undefined);
+  const sdataAtkSpeedMult =
+    activeDef.attackSpeedMultiplier === undefined && typeof activeSkillData?.attackSpeedMultiplier === 'number'
+      ? Math.max(0.05, 1 + activeSkillData.attackSpeedMultiplier / 100)
+      : undefined;
+  const resolvedAtkSpeedMult =
+    (usePartOverride ? resolvedPartStats?.attackSpeedMultiplier : undefined) ??
+    activeDef.attackSpeedMultiplier ??
+    sdataAtkSpeedMult ??
+    1;
+  // PoE 2 Barrage Repeats buff (`CalcOffence.lua:1114-1127`)
+  if (
+    build.game === 'poe2' &&
+    effectiveSkillTypeSet.has('barrageable') &&
+    !skillDb.flag('OneShotProj', flags, kwFlags) &&
+    !skillDb.flag('NoAdditionalProjectiles', flags, kwFlags)
+  ) {
+    let barrageGemQual: number | undefined;
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
+        const gd = getGemById('poe2', gm.gemId);
+        if (gd && gd.id === 'poe2_barrage') {
+          barrageGemQual = gm.quality ?? 0;
+          break;
+        }
+      }
+      if (barrageGemQual !== undefined) break;
+    }
+    if (barrageGemQual !== undefined) {
+      const removableFrenzy = skillDb.flag('CannotConsumeCharges', flags, kwFlags)
+        ? 0
+        : (skillDb.getEvalContext().multipliers.RemovableFrenzyCharge ?? 0);
+      const barrageRepeats = 2 + Math.max(0, removableFrenzy);
+      const repeatDmgMod = 0.5 + Math.trunc(Math.max(0, barrageGemQual) * 0.25) / 100;
+      const dpsMulti = (1 + barrageRepeats) * repeatDmgMod;
+      if (dpsMulti > 0) {
+        skillDb.addMod({
+          name: 'DPS',
+          type: 'MORE',
+          value: dpsMulti,
+          flags: 0,
+          keywordFlags: 0,
+          source: 'Barrage Repeats',
+        });
+      }
+    }
+  }
+
+  // PoE 2 Hazards `Chance To Rearm` (`CalcOffence.lua:1647-1650`) & `GrenadeActivateTwice` (`CalcOffence.lua:1281-1284`)
+  if (build.game === 'poe2' && skillDb.flag('CanCreateHazards', flags, kwFlags)) {
+    const rearmChance = Math.min(100, Math.max(0, skillDb.sum('BASE', 'HazardRearmChance', flags, kwFlags)));
+    if (rearmChance > 0) {
+      skillDb.addMod({
+        name: 'DPS',
+        type: 'MORE',
+        value: rearmChance,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Chance To Rearm',
+      });
+    }
+  }
+  if (
+    build.game === 'poe2' &&
+    (effectiveSkillTypeSet.has('grenade') || activeDef.tags.some((t) => t.toLowerCase() === 'grenade'))
+  ) {
+    const grenadeTwice = Math.min(100, Math.max(0, skillDb.sum('BASE', 'GrenadeActivateTwice', flags, kwFlags)));
+    if (grenadeTwice > 0) {
+      skillDb.addMod({
+        name: 'DPS',
+        type: 'MORE',
+        value: grenadeTwice,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Repeating Explosives',
+      });
+    }
+  }
+  // PoE 2 Dance with Death (`25% more Skill Speed while Off Hand is empty and using a 1H Martial Weapon`)
+  if (
+    build.game === 'poe2' &&
+    !activeWeapons.off &&
+    !build.equipped[offSlotLabel] &&
+    mainWeaponStats &&
+    !mainWeaponStats.twoHanded &&
+    mainWeaponStats.weaponType !== 'Wand' &&
+    (mainWeaponStats.weaponType as string) !== 'Sceptre' &&
+    !/sceptre/i.test(activeWeapons.main?.baseName ?? '')
+  ) {
+    const dwdMore = skillDb.sum('BASE', 'DanceWithDeathSkillSpeedMore', flags, kwFlags);
+    if (dwdMore > 0) {
+      skillDb.addMod({
+        name: 'Speed',
+        type: 'MORE',
+        value: dwdMore,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Dance with Death',
+      });
+    }
+  }
+
+  // PoE 1 sustained Unleash: seals recover independently of cast speed, including
+  // Spell Echo's speed bonus. The original cast has a 10% additional time penalty.
+  if (build.game === 'poe1' && !isAttack && effectiveSkillTypeSet.has('canrapidfire') &&
+    skillDb.flag('HasSeals', flags, kwFlags) && !skillDb.flag('NoRepeatBonuses', flags, kwFlags) &&
+    !activeSkillData?.hitTimeOverride && !skillDb.flag('UseMaxUnleash', flags, kwFlags)) {
+    const sealFrequency = skillDb.sum('BASE', 'SealGainFrequency', flags, kwFlags);
+    const sealGainMod = Math.max(0, 1 + skillDb.sum('INC', ['SealGainFrequency', 'UnleashSealGainFrequency'], flags, kwFlags) / 100) *
+      skillDb.more('SealGainFrequency', flags, kwFlags);
+    const sealRepeatMod = Math.max(0, 1 + skillDb.sum('INC', 'SealRepeatPenalty', flags, kwFlags) / 100) *
+      skillDb.more('SealRepeatPenalty', flags, kwFlags);
+    const castSpeedMod = Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
+      skillDb.more('Speed', flags, kwFlags);
+    const actionSpeed = Math.max(skillDb.max('MinimumActionSpeed', flags, kwFlags) ?? 0,
+      100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags)) / 100;
+    if (sealFrequency > 0 && actionSpeed > 0) {
+      const extraHits = sealGainMod / sealFrequency * (activeDef.castTime ?? 0.75) /
+        (1.1 * castSpeedMod * actionSpeed) * sealRepeatMod;
+      skillDb.addMod({ name: 'DPS', type: 'MORE', value: extraHits * 100,
+        flags: 0, keywordFlags: 0, source: 'Unleash seal recovery' });
+    }
+  }
+
+  // PoE 2 Unleash Seals (`HasSeals` + `DamageSeal`, `CalcOffence.lua:1291-1313`)
+  if (
+    build.game === 'poe2' &&
+    !isAttack &&
+    skillDb.flag('HasSeals', flags, kwFlags) &&
+    skillDb.flag('DamageSeal', flags, kwFlags) &&
+    !skillDb.flag('NoRepeatBonuses', flags, kwFlags) &&
+    !(typeof activeSkillData?.hitTimeOverride === 'number' && activeSkillData.hitTimeOverride > 0)
+  ) {
+    const rawCastTime = activeDef.castTime ?? 0.75;
+    const rawCastSpdMult =
+      Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
+      skillDb.more('Speed', flags, kwFlags);
+    const totalCastSpd = rawCastTime > 0 ? (1 / rawCastTime) * rawCastSpdMult : 0;
+    const sealFreqBase = skillDb.sum('BASE', 'SealGainFrequency', flags, kwFlags);
+    const sealFreqMod =
+      Math.max(0.05, 1 + skillDb.sum('INC', 'SealGainFrequency', flags, kwFlags) / 100) *
+      skillDb.more('SealGainFrequency', flags, kwFlags);
+    const sealCooldown = (rawCastTime * sealFreqBase) / sealFreqMod / 100;
+    const sealRepeatMult =
+      Math.max(0, 1 + skillDb.sum('INC', 'SealRepeatPenalty', flags, kwFlags) / 100) *
+      skillDb.more('SealRepeatPenalty', flags, kwFlags);
+    if (sealCooldown > 0 && totalCastSpd > 0) {
+      const unleashDpsMore =
+        Math.round(((1 / sealCooldown / (totalCastSpd * 1.1)) * sealRepeatMult) * 10000) / 100;
+      if (unleashDpsMore > 0) {
+        skillDb.addMod({
+          name: 'DPS',
+          type: 'MORE',
+          value: unleashDpsMore,
+          flags: 0,
+          keywordFlags: 0,
+          source: 'Unleash',
+        });
+      }
+    }
+  }
+
+  const flatBaseSpeedTime = skillDb.sum('BASE', 'Speed', flags, kwFlags);
+  let baseTimeSec: number;
+  if (isMineSkill) {
+    baseTimeSec = 0.3;
+  } else if (isTrapSkill) {
+    baseTimeSec = 0.6;
+  } else if (isAttack) {
+    if (build.game === 'poe2' && Boolean(activeSkillData?.castTimeOverridesAttackTime)) {
+      let localWepSpdInc = 0;
+      if (activeWeapons.main) {
+        const expMain = expandPoe2LocalRunes
+          ? expandPoe2LocalRunes(mainSlotLabel, activeWeapons.main)
+          : activeWeapons.main;
+        for (const rl of [...expMain.implicits, ...expMain.explicits]) {
+          const cl = rl.replace(/^\{[^}]*\}/g, '').trim();
+          const mSpd = cl.match(/^(\d+)% (increased|reduced) Attack Speed$/i);
+          if (mSpd) {
+            localWepSpdInc += (mSpd[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(mSpd[1]);
+          }
+        }
+      }
+      baseTimeSec = (activeDef.castTime ?? 1) / Math.max(0.1, 1 + localWepSpdInc / 100);
+    } else if (skillFixedAttackTimeMs !== undefined) {
+      baseTimeSec = skillFixedAttackTimeMs / 1000 / Math.max(0.05, resolvedAtkSpeedMult) + flatBaseSpeedTime;
+    } else {
+      baseTimeSec = 1 / Math.max(0.05, weaponBaseAps * resolvedAtkSpeedMult) + flatBaseSpeedTime;
+    }
+  } else {
+    baseTimeSec = (activeDef.castTime ?? 0.75) + flatBaseSpeedTime;
+  }
+  const hasMultistrikeSup =
+    compatibleSupportNames.has('multistrike') ||
+    compatibleSupportNames.has('awakened multistrike') ||
+    compatibleSupportNames.has('greater multistrike');
+  const baseSpeedQueryFlags =
+    isAttack && hasMultistrikeSup && (activeDef.modFlags & ModFlag.Melee) !== 0
+      ? flags | ModFlag.Melee
+      : flags;
+  const speedQueryFlags =
+    isAttack && skillDb.flag('CastSpeedAppliesToAttackSpeed', flags, kwFlags)
+      ? baseSpeedQueryFlags | ModFlag.Cast | ModFlag.Spell
+      : baseSpeedQueryFlags;
+  if (build.game === 'poe1' && isAttack && postUniqueRes?.perseveranceGrantedOnslaught) {
+    const suppliedOnslaught = skillDb.calcStat('Speed', speedQueryFlags, kwFlags).sources
+      .filter((source) => source.type === 'INC' && /perseverance.*onslaught/i.test(source.source))
+      .reduce((sum, source) => sum + Number(source.value), 0);
+    if (suppliedOnslaught > 0) {
+      const scaledOnslaught = Math.floor(20 * Math.max(0,
+        1 + skillDb.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf'], flags, kwFlags) / 100));
+      skillDb.addMod({ name: 'Speed', type: 'INC', value: scaledOnslaught - suppliedOnslaught,
+        flags: ModFlag.Attack, keywordFlags: 0, source: 'Onslaught effect' });
+    }
+  }
+  if (build.game === 'poe1' && skillDb.flag('OnslaughtFromRecentSkill', speedQueryFlags, kwFlags) &&
+      !skillDb.calcStat('Speed', speedQueryFlags, kwFlags).sources.some(source => /onslaught/i.test(source.source))) {
+    const value = Math.floor(20 * Math.max(0,
+      1 + skillDb.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf']) / 100));
+    // Separate attack and cast modifiers let Wilma inherit both increases.
+    for (const flag of [ModFlag.Attack, ModFlag.Cast]) {
+      skillDb.addMod({ name: 'Speed', type: 'INC', value, flags: flag,
+        keywordFlags: 0, source: 'Onslaught' });
+    }
+  }
+  const speedInc =
+    (build.game === 'poe1' && isMineSkill
+      ? skillDb.sum('INC', 'MineLayingSpeed', speedQueryFlags, kwFlags)
+      : build.game === 'poe1' && isTrapSkill
+        ? skillDb.sum('INC', 'TrapThrowingSpeed', speedQueryFlags, kwFlags)
+        : skillDb.sum('INC', 'Speed', speedQueryFlags, kwFlags) +
+          (isMineSkill ? skillDb.sum('INC', 'MineLayingSpeed', speedQueryFlags, kwFlags) : 0) +
+          (isTrapSkill ? skillDb.sum('INC', 'TrapThrowingSpeed', speedQueryFlags, kwFlags) : 0)) +
+    specialSkillDmg.hitRateIncPct;
+  const isPoe2Flicker = build.game === 'poe2' && activeNameLower === 'flicker strike';
+  // Wilma redirects increases/reductions, not more/less cast-speed multipliers.
+  const speedMoreQueryFlags = build.game === 'poe1' ? baseSpeedQueryFlags : speedQueryFlags;
+  const skillTimeDiv = isAttack
+    ? Math.max(0.1, skillDb.more('SkillAttackTime', speedQueryFlags, kwFlags))
+    : 1;
+  const speedMore =
+    (build.game === 'poe1' && isMineSkill
+      ? skillDb.more('MineLayingSpeed', speedQueryFlags, kwFlags)
+      : build.game === 'poe1' && isTrapSkill
+        ? skillDb.more('TrapThrowingSpeed', speedQueryFlags, kwFlags)
+        : (skillDb.more('Speed', speedMoreQueryFlags, kwFlags) / skillTimeDiv) *
+          (isMineSkill ? skillDb.more('MineLayingSpeed', speedQueryFlags, kwFlags) : 1) *
+          (isTrapSkill ? skillDb.more('TrapThrowingSpeed', speedQueryFlags, kwFlags) : 1)) *
+    (isPoe2Flicker ? 1 : specialSkillDmg.hitRateMoreMult);
+  const combinedSpeedMult =
+    build.game === 'poe2'
+      ? Math.round(Math.max(0.05, 1 + speedInc / 100) * speedMore * 100) / 100
+      : Math.max(0.05, 1 + speedInc / 100) * speedMore;
+  const extraTotalAttackTime = isAttack ? Math.max(0, skillDb.sum('BASE', 'TotalAttackTime', flags, kwFlags)) : 0;
+  const extraTotalCastTime = !isAttack ? Math.max(0, skillDb.sum('BASE', 'TotalCastTime', flags, kwFlags)) : 0;
+  const totalUseTimeSec =
+    baseTimeSec > 0 && combinedSpeedMult > 0
+      ? baseTimeSec / combinedSpeedMult + extraTotalAttackTime + extraTotalCastTime
+      : 0;
+  // Action Speed (Boots Eldritch implicit + Tailwind + Trickster One Step Ahead 108% floor; PoB1 CalcOffence.lua)
+  // Also evaluate conditional Tailwind (e.g. Hunter boots "You have Tailwind if you have dealt a Critical Strike Recently")
+  // if it became active once skillDb's combat CritRecently condition is populated.
+  if (
+    build.game === 'poe1' &&
+    skillDb.flag('Condition:Tailwind', flags, kwFlags) &&
+    !skillDb.calcStat('ActionSpeed', flags, kwFlags).sources.some((s) => s.source === 'Tailwind')
+  ) {
+    const twEff = skillDb.sum('INC', 'TailwindEffect', flags, kwFlags);
+    const twVal = Math.floor(8 * Math.max(0, 1 + twEff / 100) + 1e-9);
+    if (twVal > 0) {
+      skillDb.addMod({ name: 'ActionSpeed', type: 'INC', value: twVal, flags: 0, keywordFlags: 0, source: 'Tailwind' });
+    }
+  }
+  const minActionSpeedPct =
+    build.game === 'poe1'
+      ? (skillDb.max('MinimumActionSpeed', flags, kwFlags) ??
+        (skillDb.flag('OneStepAhead', flags, kwFlags) ? 105 : 0))
+      : 0;
+  const actionSpeedMult = build.game === 'poe1' && (proxyKwFlags & KeywordFlag.Totem) !== 0
+    ? Math.max(0.01, 1 + skillDb.sum('INC', 'TotemActionSpeed') / 100)
+    : Math.max(minActionSpeedPct, Math.max(1, 100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags))) / 100;
+  let speedExact = totalUseTimeSec > 0 ? (1 / totalUseTimeSec) * actionSpeedMult : 0;
+  if (build.game === 'poe2' && activeDef.castTime === 0 && effectiveSkillTypeSet.has('noattackorcasttime')) {
+    speedExact = 0;
+  }
+  // PoE 1 MineThrowCount (Minefield +4 -> 5 / 1.4 = 3.571x effective mines/sec; PoB1 CalcOffence.lua:1365-1377)
+  if (isMineSkill && speedExact > 0) {
+    const mineThrowCount = Math.max(1, 1 + skillDb.sum('BASE', 'MineThrowCount', flags, kwFlags));
+    if (mineThrowCount > 1) {
+      speedExact = (speedExact * mineThrowCount) / (1 + (mineThrowCount - 1) * 0.1);
+    }
+  }
+  let supportAddedCooldown = 0;
+  if (build.game === 'poe2') {
+    for (const gm of mainGroup.gems) {
+      if (!gm.enabled) continue;
+      const gd = getGemById('poe2', gm.gemId);
+      if (!gd || gd.category !== 'support') continue;
+      if (/^poe2_supportmeta/i.test(gd.id)) continue;
+      const supCd =
+        gd.cooldown ??
+        (typeof gd.skillData?.cooldown === 'number' && gd.skillData.cooldown > 0
+          ? gd.skillData.cooldown
+          : 0);
+      if (supCd > 0) supportAddedCooldown += supCd;
+    }
+  }
+  const baseSkillCooldown =
+    activeDef.cooldown ??
+    (typeof activeSkillData?.cooldown === 'number' && activeSkillData.cooldown > 0
+      ? activeSkillData.cooldown
+      : 0);
+  const rawEffCooldown =
+    baseSkillCooldown +
+    supportAddedCooldown +
+    Math.max(0, skillDb.sum('BASE', 'CooldownTime', flags, kwFlags));
+  const effCooldown = rawEffCooldown > 0 ? rawEffCooldown : undefined;
+  if (effCooldown && effCooldown > 0 && !specialSkillDmg.bypassCooldown) {
+    const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
+    const cdRepeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
+    const rawCooldownTime = effCooldown / ((1 + cdr / 100) *
+      (build.game === 'poe1' ? skillDb.more('CooldownRecovery', flags, kwFlags) : 1));
+    const cooldownTime = build.game === 'poe1' && Number(activeSkillData?.storedUses ?? 1) <= 1
+      ? Math.ceil(rawCooldownTime / 0.033 - 1e-9) * 0.033 : rawCooldownTime;
+    const cdRate = cdRepeats / cooldownTime;
+    speedExact = Math.min(speedExact, cdRate);
+  }
+  let triggerRate: number | undefined;
+
+  if (linkedSnipe && linkedSnipeStages > 0) {
+    const index = activeCandidates.indexOf(linkedSnipe);
+    const source = computeGroupOffence(build, baseBuses, _defence,
+      { ...mainGroup, mainActiveSkillIndex: index + 1 }, uniqueGearResult,
+      activePowerCharges, squireBridgedSupports, preUniqueRes, postUniqueRes,
+      expandPoe2LocalRunes).offence;
+    speedExact = source.speed / Math.max(0.5, linkedSnipeStages - 0.5);
+    triggerRate = Math.round(speedExact * 100) / 100;
+  } else if (build.game === 'poe1' && !isAttack && compatibleSupportNames.has('cast when stunned')) {
+    const cdr = skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags);
+    speedExact = computeTriggeredSkillRate({ cooldown: 0.1, icdrPct: cdr,
+      attackCritRate: Infinity }).triggerCap;
+    triggerRate = Math.round(speedExact * 100) / 100;
+  } else if (!isAttack && skillDb.flag('CastOnCrit') && triggerAttackDef) {
+    const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
+    const atkFlags = triggerAttackDef.modFlags | ModFlag.Attack | ModFlag.Hit | weaponTypeToModFlags(weaponStats?.weaponType, weaponStats?.twoHanded);
+    const atkKw = triggerAttackDef.keywordFlags | KeywordFlag.Attack | KeywordFlag.Hit;
+    const trigSkillData = triggerAttackDef.skillData;
+    const trigNameLower = triggerAttackDef.name.en.trim().toLowerCase();
+    const rawTrigAtkSpdMult =
+      triggerAttackDef.attackSpeedMultiplier ??
+      (typeof trigSkillData?.attackSpeedMultiplier === 'number'
+        ? Math.max(0.05, 1 + trigSkillData.attackSpeedMultiplier / 100)
+        : 1);
+    const trigAtkSpdMult =
+      rawTrigAtkSpdMult === 1 && (trigNameLower === 'cyclone' || trigNameLower === 'vaal cyclone')
+        ? 3
+        : rawTrigAtkSpdMult;
+    const trigStageSpeedMore =
+      trigNameLower === 'cyclone of tumult'
+        ? 1 + 0.25 * (skillDb.getEvalContext().multipliers.CycloneofTumultStage ?? 5)
+        : 1;
+    const atkBaseAps = weaponBaseAps * trigAtkSpdMult;
+    // Include Attack-only supports (e.g. Faster Attacks socketed or granted by weapon "Supported by Level X Faster Attacks")
+    // that were excluded from Spell skillDb when computing Cyclone / trigger attack APS.
+    let extraTrigAtkSpeedInc = 0;
+    const cocSlotItem = mainGroup.slot ? build.items[build.equipped[mainGroup.slot] ?? ''] : undefined;
+    if (cocSlotItem) {
+      for (const rawL of [...cocSlotItem.implicits, ...cocSlotItem.explicits]) {
+        const cleanL = rawL.replace(/\{[^}]*\}/g, '').trim();
+        const mFa = cleanL.match(/^Socketed Gems are Supported by Level (\d+) Faster Attacks$/i);
+        if (mFa) {
+          const faLv = Math.max(1, Math.min(30, Number(mFa[1])));
+          extraTrigAtkSpeedInc += 25 + faLv - 1; // Faster Attacks: 25% at Lv1, +1% per level (44% at Lv20)
+        }
+      }
+    }
+    for (const gm of mainGroup.gems) {
+      if (!gm.enabled) continue;
+      const gd = getGemById('poe1', gm.gemId);
+      if (!gd || gd.category !== 'support') continue;
+      if (gd.name.en.trim().toLowerCase().replace(/\s+support$/i, '') === 'faster attacks') {
+        const faLv = Math.max(1, Math.min(30, gm.level));
+        extraTrigAtkSpeedInc += 25 + faLv - 1 + Math.floor((gm.quality ?? 0) * 0.5);
+      }
+    }
+    let atkAps =
+      atkBaseAps *
+      Math.max(0.05, 1 + (skillDb.sum('INC', 'Speed', atkFlags, atkKw) + extraTrigAtkSpeedInc) / 100) *
+      skillDb.more('Speed', atkFlags, atkKw) *
+      trigStageSpeedMore *
+      actionSpeedMult;
+    const trigGemInst = mainGroup.gems.find(
+      (g) => g.enabled && getGemById(build.game, g.gemId)?.id === triggerAttackDef.id,
+    );
+    if (trigNameLower === 'lancing steel of spraying' && trigGemInst?.skillPart === 2) {
+      const lancingProj = Math.max(1, 8 + skillDb.sum('BASE', 'ProjectileCount', atkFlags, atkKw));
+      atkAps *= lancingProj;
+    }
+
+    let atkHitChance = 100;
+    if (!skillDb.flag('HitsCantBeEvaded', atkFlags, atkKw) && !skillDb.flag('CannotBeEvaded', atkFlags, atkKw)) {
+      const acc = Math.max(1, skillDb.calcStat('Accuracy', atkFlags, atkKw).total);
+      const eEva = Math.max(1, build.config.enemyEvasion + groupEnemyDb.sum('BASE', 'Evasion'));
+      const rawHit = (acc / (acc + Math.pow(eEva / 5, 0.9))) * 125;
+      atkHitChance = Math.min(100, Math.max(5, Math.round(rawHit)));
+    }
+    const atkNeverCrit = skillDb.flag('NeverCrit', atkFlags, atkKw);
+    const atkFlatBaseCrit = skillDb.sum('BASE', 'BaseCritChance', atkFlags, atkKw);
+    let atkPreCrit = atkNeverCrit
+      ? 0
+      : Math.min(
+          100,
+          (weaponBaseCrit + enemyCritBonus + atkFlatBaseCrit) *
+            Math.max(0, 1 + skillDb.sum('INC', 'CritChance', atkFlags, atkKw) / 100) *
+            skillDb.more('CritChance', atkFlags, atkKw),
+        );
+    if (build.game === 'poe1' && (compatibleSupportNames.has('controlled destruction') ||
+      compatibleSupportNames.has('awakened controlled destruction') || hasDiamondShrine)) {
+      // The trigger attack has its own support eligibility and skill context.
+      // Spell-only supports must not change the attack's critical strike chance.
+      const triggerIndex = activeCandidates.findIndex((candidate) => candidate.def === triggerAttackDef);
+      const attack = computeGroupOffence(build, baseBuses, _defence,
+        { ...mainGroup, mainActiveSkillIndex: triggerIndex + 1 }, uniqueGearResult,
+        activePowerCharges, squireBridgedSupports, preUniqueRes, postUniqueRes,
+        expandPoe2LocalRunes).offence;
+      atkAps = attack.speed;
+      atkHitChance = attack.hitChance;
+      // The reported attack critical chance already contains its accuracy
+      // validation; computeTriggeredSkillRate applies that validation below.
+      atkPreCrit = attack.hitChance > 0 ? attack.critChance * 100 / attack.hitChance : 0;
+    }
+    const trigRes = computeTriggeredSkillRate({
+      cooldown: 0.15,
+      icdrPct: cdr,
+      attackAps: atkAps,
+      attackHitChancePct: atkHitChance,
+      attackCritChancePct: atkPreCrit,
+    });
+    const effRate = (trigRes.syncedTriggerRate ?? trigRes.effectiveTriggerRate) *
+      (build.game === 'poe1' && skillDb.flag('HaveTriggerBots') ? 2 : 1);
+    speedExact = effRate;
+    triggerRate = Math.round(effRate * 100) / 100;
+  } else if (
+    build.game === 'poe1' &&
+    !isAttack &&
+    (compatibleSupportNames.has('cast while channelling') ||
+      compatibleSupportNames.has('awakened cast while channelling'))
+  ) {
+    const cwcGem = mainGroup.gems.find((g) => {
+      if (!g.enabled) return false;
+      const gd = getGemById('poe1', g.gemId);
+      if (!gd) return false;
+      const n = gd.name.en.trim().toLowerCase().replace(/\s+support$/i, '');
+      return n === 'cast while channelling' || n === 'awakened cast while channelling';
+    });
+    const isAwk = Boolean(cwcGem && /awakened/i.test(getGemById('poe1', cwcGem.gemId)?.name.en ?? ''));
+    const cwcLv = Math.max(1, cwcGem?.level ?? (isAwk ? 5 : 20));
+    const interval = isAwk
+      ? Math.max(0.28, 0.35 - Math.max(0, cwcLv - 1) * 0.0125)
+      : Math.max(0.30, 0.445 - Math.max(0, cwcLv - 1) * 0.005);
+    const effRate = 1 / interval;
+    speedExact = effRate;
+    triggerRate = Math.round(effRate * 100) / 100;
+  } else if (
+    build.game === 'poe1' &&
+    !isAttack &&
+    (mainGroup.slot === 'Weapon 1' || mainGroup.slot === 'Weapon 2')
+  ) {
+    // PoE 1 Weapon-Triggered Spells: Mjolner (0.25s CD on hit, Lightning spells) & Cospri's Malice (0.25s CD on melee crit, Cold spells)
+    const sockItemId = build.equipped[mainGroup.slot];
+    const sockItem = sockItemId ? build.items[sockItemId] : undefined;
+    const sockNameL = (sockItem?.name ?? '').trim().toLowerCase();
+    const isMjolner =
+      (sockNameL === 'mjolner' || sockNameL === 'mjölner') &&
+      ((kwFlags & KeywordFlag.Lightning) !== 0 || activeDef.tags.some((t) => t.toLowerCase() === 'lightning'));
+    const isCospris =
+      sockNameL === "cospri's malice" &&
+      ((kwFlags & KeywordFlag.Cold) !== 0 || activeDef.tags.some((t) => t.toLowerCase() === 'cold'));
+    if (isMjolner || isCospris) {
+      // Find best enabled melee attack trigger skill in another skill group (e.g. Cyclone)
+      let trigAtkDef: GemDefinition | undefined;
+      for (const grp of build.skills) {
+        if (!grp.enabled || grp.slot === mainGroup.slot) continue;
+        for (const gm of grp.gems) {
+          if (!gm.enabled) continue;
+          const gd = getGemById('poe1', gm.gemId);
+          if (!gd || gd.category !== 'active') continue;
+          if ((gd.modFlags & ModFlag.Attack) !== 0 && (gd.modFlags & ModFlag.Melee) !== 0) {
+            const gn = gd.name.en.trim().toLowerCase();
+            if (gn.startsWith('cyclone') || !trigAtkDef) {
+              trigAtkDef = gd;
+            }
+          }
+        }
+      }
+      if (trigAtkDef) {
+        const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
+        const trigWep = mainGroup.slot === 'Weapon 2' ? (offWeaponStats ?? weaponStats) : weaponStats;
+        const trigBaseAps = trigWep?.attacksPerSecond ?? 1.2;
+        const atkFlags =
+          trigAtkDef.modFlags |
+          ModFlag.Attack |
+          ModFlag.Hit |
+          weaponTypeToModFlags(trigWep?.weaponType, trigWep?.twoHanded);
+        const atkKw = trigAtkDef.keywordFlags | KeywordFlag.Attack | KeywordFlag.Hit;
+        const tNameL = trigAtkDef.name.en.trim().toLowerCase();
+        const rawMult =
+          trigAtkDef.attackSpeedMultiplier ??
+          (typeof trigAtkDef.skillData?.attackSpeedMultiplier === 'number'
+            ? Math.max(0.05, 1 + trigAtkDef.skillData.attackSpeedMultiplier / 100)
+            : 1);
+        const tMult = rawMult === 1 && (tNameL === 'cyclone' || tNameL === 'vaal cyclone') ? 3 : rawMult;
+        const atkAps =
+          trigBaseAps *
+          tMult *
+          Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', atkFlags, atkKw) / 100) *
+          skillDb.more('Speed', atkFlags, atkKw) *
+          actionSpeedMult;
+        let atkHitChance = 100;
+        if (!skillDb.flag('HitsCantBeEvaded', atkFlags, atkKw) && !skillDb.flag('CannotBeEvaded', atkFlags, atkKw)) {
+          const acc = Math.max(1, skillDb.calcStat('Accuracy', atkFlags, atkKw).total);
+          const eEva = Math.max(1, build.config.enemyEvasion + groupEnemyDb.sum('BASE', 'Evasion'));
+          atkHitChance = Math.min(100, Math.max(5, Math.round((acc / (acc + Math.pow(eEva / 5, 0.9))) * 125)));
+        }
+        let atkCritChance = 100;
+        if (isCospris) {
+          const atkNeverCrit = skillDb.flag('NeverCrit', atkFlags, atkKw);
+          const atkFlatCrit = skillDb.sum('BASE', 'BaseCritChance', atkFlags, atkKw);
+          atkCritChance = atkNeverCrit
+            ? 0
+            : Math.min(
+                100,
+                ((trigWep?.critChance ?? 5.5) + enemyCritBonus + atkFlatCrit) *
+                  Math.max(0, 1 + skillDb.sum('INC', 'CritChance', atkFlags, atkKw) / 100) *
+                  skillDb.more('CritChance', atkFlags, atkKw),
+              );
+        }
+        // Count enabled matching spells socketed in the same trigger weapon (Mjolner/Cospri's rotates through them!)
+        const sameSlotSpells = mainGroup.gems.filter((gm) => {
+          if (!gm.enabled) return false;
+          const gd = getGemById('poe1', gm.gemId);
+          if (!gd || gd.category !== 'active' || (gd.modFlags & ModFlag.Spell) === 0) return false;
+          return isMjolner
+            ? (gd.keywordFlags & KeywordFlag.Lightning) !== 0 || gd.tags.some((t) => t.toLowerCase() === 'lightning')
+            : (gd.keywordFlags & KeywordFlag.Cold) !== 0 || gd.tags.some((t) => t.toLowerCase() === 'cold');
+        }).length;
+        const trigRes = computeTriggeredSkillRate({
+          cooldown: 0.25,
+          icdrPct: cdr,
+          attackAps: atkAps,
+          attackHitChancePct: atkHitChance,
+          attackCritChancePct: atkCritChance,
+          simulateServerTicks: true,
+        });
+        const effRate = (trigRes.syncedTriggerRate ?? trigRes.effectiveTriggerRate) / Math.max(1, sameSlotSpells);
+        speedExact = effRate;
+        triggerRate = Math.round(effRate * 100) / 100;
+      }
+    }
+  } else if (
+    poe2MetaResolution?.isMetaGroup &&
+    poe2MetaResolution.estimatedTriggerRate > 0
+  ) {
+    speedExact = poe2MetaResolution.estimatedTriggerRate;
+    triggerRate = poe2MetaResolution.estimatedTriggerRate;
+  }
+  // PoE 2 Crossbows: adjust effective firing rate ONLY when skill explicitly defines `reloadTime > 0` (CalcOffence.lua:3020)
+  const crossbowBoltCount =
+    build.game === 'poe2'
+      ? (typeof activeSkillData?.boltCount === 'number' && activeSkillData.boltCount > 0
+          ? activeSkillData.boltCount
+          : skillDb.sum('BASE', 'CrossbowBoltCount', flags, kwFlags))
+      : 0;
+  const crossbowBaseReloadTable: Record<string, number> = {
+    'makeshift crossbow': 0.8,
+    'tense crossbow': 0.85,
+    'sturdy crossbow': 0.75,
+    'varnished crossbow': 0.8,
+    'dyad crossbow': 1.1,
+    'alloy crossbow': 0.7,
+    'bombard crossbow': 0.75,
+    'construct crossbow': 0.8,
+    'blackfire crossbow': 0.85,
+    'piercing crossbow': 0.85,
+    'cumbrous crossbow': 0.9,
+    'dedalian crossbow': 0.85,
+    'esoteric crossbow': 0.8,
+    'taut crossbow': 0.85,
+    'robust crossbow': 0.75,
+    'painted crossbow': 0.8,
+    'twin crossbow': 1.1,
+    'cannonade crossbow': 0.75,
+    'bleak crossbow': 0.8,
+    'runeforged makeshift crossbow': 0.8,
+    'runeforged tense crossbow': 0.85,
+    'runemastered tense crossbow': 0.6,
+    'runeforged sturdy crossbow': 0.85,
+    'runeforged dyad crossbow': 1.1,
+    'runemastered dyad crossbow': 0.75,
+    'runeforged bombard crossbow': 0.75,
+    'stout crossbow': 0.75,
+    'engraved crossbow': 0.8,
+    'flexed crossbow': 0.85,
+    'gemini crossbow': 1.1,
+    'siege crossbow': 0.75,
+    'desolate crossbow': 0.8,
+    'elegant crossbow': 0.85,
+  };
+  const rawWeaponCrossbowReload =
+    activeWeapons.main?.baseName
+      ? crossbowBaseReloadTable[activeWeapons.main.baseName.trim().toLowerCase()]
+      : undefined;
+  let weaponCrossbowReload = rawWeaponCrossbowReload;
+  if (rawWeaponCrossbowReload && activeWeapons.main && weaponStats) {
+    // PoB 2 Classes/Item.lua:2510-2513:
+    // weaponData.ReloadSpeedInc = calcLocal(modList, "ReloadSpeed", "INC", ModFlag.Attack) + weaponData.AttackSpeedInc
+    // weaponData.ReloadTime = round(ReloadTimeBase / (1 + ReloadSpeedInc / 100), 2)
+    const rawBaseAps = getBaseItemStats(activeWeapons.main.baseName, 0, 'poe2')?.weapon?.attacksPerSecond;
+    const localAsMult =
+      rawBaseAps && rawBaseAps > 0 && weaponStats.attacksPerSecond > 0
+        ? weaponStats.attacksPerSecond / rawBaseAps
+        : 1;
+    if (localAsMult > 0 && Math.abs(localAsMult - 1) > 1e-4) {
+      weaponCrossbowReload = Math.round((rawWeaponCrossbowReload / localAsMult) * 100) / 100;
+    }
+  }
+  const crossbowBaseReload =
+    build.game === 'poe2' &&
+    weaponStats?.weaponType === 'Crossbow' &&
+    !effectiveSkillTypeSet.has('grenade')
+      ? typeof activeSkillData?.reloadTime === 'number' && activeSkillData.reloadTime > 0
+        ? activeSkillData.reloadTime
+        : crossbowBoltCount > 0 && activeNameLower !== 'crossbow shot'
+          ? (weaponCrossbowReload ?? 0.8)
+          : 0
+      : 0;
+  // A matching ammo effect copies its actual bolt count, including zero.
+  // The upstream minimum-one fallback is only for an unmatched ammo effect.
+  if (build.game === 'poe2' && weaponStats?.weaponType === 'Crossbow' &&
+      activeDef.skillTypes?.includes('CrossbowAmmoSkill') && crossbowBoltCount <= 0 &&
+      !effectiveSkillTypeSet.has('grenade')) {
+    speedExact = 0;
+  }
+  if (crossbowBaseReload > 0 && crossbowBoltCount > 0 && speedExact > 0) {
+    const noConsumePct = Math.min(
+      100,
+      Math.max(0, skillDb.sum('BASE', ['ChanceToNotConsumeAmmo', 'CrossbowNoConsumeAmmoChance'], flags, kwFlags)),
+    );
+    const instantReloadPct = Math.min(
+      100,
+      Math.max(0, skillDb.sum('BASE', ['InstantReloadChance', 'CrossbowInstantReloadChance'], flags, kwFlags)),
+    );
+    if (noConsumePct < 100) {
+      const effBolts = crossbowBoltCount / Math.max(0.01, 1 - noConsumePct / 100);
+      const reloadInc = skillDb.sum('INC', ['ReloadSpeed', 'Speed'], flags, kwFlags);
+      const reloadMore =
+        skillDb.more('ReloadSpeed', flags, kwFlags) * skillDb.more('Speed', flags, kwFlags);
+      const effReloadSec =
+        (crossbowBaseReload / Math.max(0.05, (1 + reloadInc / 100) * reloadMore)) *
+        (1 - instantReloadPct / 100);
+      const totalFiringTime = effBolts / speedExact;
+      speedExact = effBolts / Math.max(0.01, totalFiringTime + effReloadSec);
+    }
+  }
+  // The channel spawns parallel one-use clones. Its clock belongs to the meta
+  // skill, so neither the payload attack time nor clone speed supports enter it.
+  const hollowFormChannel = martialArtistOption(build, 'hollowFormChannelDps') &&
+    isMartialArtistSkill(poe2MetaResolution?.metaDef, 'poe2_hollowform', 'MetaHollowFormPlayer');
+  if (hollowFormChannel) {
+    const channelDb = baseBuses.playerDb.clone();
+    const metaDef = poe2MetaResolution!.metaDef!;
+    const metaGem = poe2MetaResolution!.metaGem!;
+    const channelSupports = resolveCompatibleSupports(metaDef, supportCandidates, { activeInstance: metaGem });
+    channelDb.setEvalContext({ ...channelDb.getEvalContext(),
+      skillTypes: Object.fromEntries([...channelSupports.effectiveSkillTypes].map(type => [type, true])) });
+    for (const support of channelSupports.compatible) {
+      const bonus = resolveGemBonuses(support.gem, baseBuses.playerDb, socketedRules);
+      const level = Math.max(1, Math.min(40, support.instance.level + bonus.levelBonus));
+      const quality = support.instance.quality + bonus.qualityBonus;
+      const levelEntry = resolveGemLevelEntry(support.gem, level);
+      const mods = (levelEntry?.compiledMods ?? support.gem.compiledMods ?? []).filter(mod =>
+        mod.name === 'Speed' || mod.name === 'ActionSpeed');
+      const qualityMods = (support.gem.qualityCompiledMods ?? []).filter(mod =>
+        mod.name === 'Speed' || mod.name === 'ActionSpeed').map(mod => ({ ...mod,
+          value: typeof mod.value === 'number' ? mod.value * quality : mod.value }));
+      injectCompiledGemMods(channelDb, groupEnemyDb, groupMinionDb, [...mods, ...qualityMods],
+        `Channel support: ${support.gem.name.en}`, { game: build.game });
+    }
+    const channelFlags = ModFlag.Attack | ModFlag.Melee | weaponModFlags;
+    const channelKw = KeywordFlag.Attack;
+    const channelSpeedMult = Math.max(0.05, 1 + channelDb.sum('INC', 'Speed', channelFlags, channelKw) / 100) *
+      channelDb.more('Speed', channelFlags, channelKw);
+    const illusions = (build.config.usePowerCharges && (build.config.powerCharges ?? 0) > 0 ? 3 : 1) *
+      Math.max(1, poe2MetaResolution?.metaGem?.count ?? 1);
+    const channelActionSpeed = Math.max(0.01, 1 + channelDb.sum('INC', 'ActionSpeed', channelFlags, channelKw) / 100);
+    speedExact = 0.7 * channelSpeedMult * channelActionSpeed * illusions;
+  }
+  const sustainedFocus = martialArtistOption(build, 'hollowBellsTriggerDps') &&
+    isMartialArtistSkill(activeDef, 'poe2_hollowfocus', 'HollowFocusPlayer');
+  const sustainedResonance = martialArtistOption(build, 'hollowBellsTriggerDps') &&
+    isMartialArtistSkill(activeDef, 'poe2_hollowresonance', 'HollowResonancePlayer');
+  if (sustainedFocus) speedExact = hollowFocusTriggerRate(activeLevel,
+    skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags), hollowBellInput?.hitRate ?? 0);
+  if (sustainedResonance) speedExact = hollowResonanceTriggerRate(
+    skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags),
+    (hollowBellInput?.critRate ?? 0) + (hollowBellInput?.focusCritRate ?? 0));
+  return { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance, baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate };
+}

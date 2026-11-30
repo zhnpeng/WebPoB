@@ -1,0 +1,273 @@
+/** FullDPS group evaluation and strongest non-stacking ailment aggregation. */
+import { type Build, type CalcDefenceOutput, type CalcOffenceOutput, type Item } from '@webpob/core';
+import { getGemById } from '@webpob/data';
+import { getActiveEquippedItems, mergeModDbInto } from './calcSharedHelpers.js';
+import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
+import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from './martialArtistRuntime.js';
+import { ModDB } from './modDb.js';
+import { collectSquireSupportsForMainHand } from './multiPartAndMetaRuntime.js';
+import type { GroupOffenceCalculator } from './offenceRuntimeTypes.js';
+import { poe1NearbyScorch } from './poe1MinionRuntime.js';
+import { splitModDBIntoActorBuses } from './skillActorRuntime.js';
+import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
+export function aggregateFullDps(
+  computeGroupOffence: GroupOffenceCalculator,
+  build: Build,
+  globalDb: ModDB,
+  defence: CalcDefenceOutput,
+  uniqueGearResult?: SpecialUniqueGearResult,
+  activePowerCharges = 0,
+  auraMinionDb?: ModDB,
+  auraEnemyDb?: ModDB,
+  preUniqueRes?: PreStatUniqueResult,
+  postUniqueRes?: PostPoolUniqueResult,
+  expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
+): CalcOffenceOutput {
+  const baseBuses = splitModDBIntoActorBuses(globalDb, { game: build.game });
+  if (auraMinionDb) mergeModDbInto(baseBuses.minionDb, auraMinionDb);
+  if (auraEnemyDb) mergeModDbInto(baseBuses.enemyDb, auraEnemyDb);
+  if (build.game === 'poe1' && !build.config.rawInputs?.conditionEnemyScorched) {
+    const existingScorch = Math.max(0, ...baseBuses.enemyDb.entriesByPrefix('').flatMap(([, mods]) =>
+      mods.filter((mod) => mod.type === 'BASE' && /^(?:Elemental|Fire|Cold|Lightning)Resist$/.test(mod.name) &&
+        /Scorch/i.test(mod.source)).map((mod) => -Number(mod.value))));
+    const scorch = Math.max(0, poe1NearbyScorch(build, globalDb, baseBuses.enemyDb) - existingScorch);
+    if (scorch > 0) {
+      baseBuses.enemyDb.addMod({ name: 'ElementalResist', type: 'BASE', value: -scorch,
+        flags: 0, keywordFlags: 0, source: 'Nearby Scorch' });
+    }
+  }
+  const shockOverrideVal = Math.max(0, globalDb.sum('BASE', 'ShockOverride'));
+  const shockMinBase = Math.max(0, globalDb.sum('BASE', 'ShockMinimum'));
+  if (build.config.enemyShocked || shockOverrideVal > 0 || shockMinBase > 0) {
+    const defaultShock = build.game === 'poe2' ? 20 : 15;
+    const shockEffMult =
+      Math.max(
+        0,
+        1 +
+          globalDb.sum(
+            'INC',
+            build.game === 'poe2'
+              ? ['ShockEffect', 'EnemyShockEffect', 'EnemyShockMagnitude', 'AilmentMagnitude', 'ShockMagnitude']
+              : ['ShockEffect', 'EnemyShockEffect', 'NonDamagingAilmentEffect'],
+          ) /
+            100,
+      ) *
+      globalDb.more(
+        build.game === 'poe2'
+          ? ['ShockEffect', 'EnemyShockEffect', 'EnemyShockMagnitude', 'AilmentMagnitude', 'ShockMagnitude']
+          : ['ShockEffect', 'EnemyShockEffect', 'NonDamagingAilmentEffect'],
+      );
+    // Keep potential magnitude for Lightning Conduit even without Shocked.
+    const mainGroupForShock = build.skills.find(group => group.id === build.mainSkillGroupId);
+    const usesTotem = build.game === 'poe1' && mainGroupForShock?.gems.some(gem => {
+      const def = gem.enabled ? getGemById(build.game, gem.gemId) : undefined;
+      return def?.tags.includes('totem') || def?.skillTypes?.some(type => /^(?:totem|summonsattacktotem)$/i.test(type));
+    });
+    const usesMinion = build.game === 'poe1' && mainGroupForShock?.gems.some(gem => {
+      const definition = gem.enabled && getGemById('poe1', gem.gemId);
+      return definition && (definition.minionBase || definition.skillTypes?.includes('CreatesMinion'));
+    });
+    const shockSocketItem = mainGroupForShock?.slot && build.items[build.equipped[mainGroupForShock.slot]!];
+    const usesWeaponTrigger = build.game === 'poe1' && shockSocketItem &&
+      [...shockSocketItem.implicits, ...shockSocketItem.explicits].some(line =>
+        /^Trigger a Socketed (?:Lightning|Cold) Spell on (?:Melee )?(?:Critical Strike|Hit)/i.test(line));
+    const scaledDefaultShock = build.config.enemyShocked
+      ? build.game === 'poe2'
+        ? Math.max(build.config.shockValue, Math.floor(defaultShock * shockEffMult + 1e-9))
+        : build.config.shockValue > 0
+          ? build.config.shockValue
+          : usesTotem || usesMinion || usesWeaponTrigger ? 0 : Math.floor(defaultShock * shockEffMult + 1e-9)
+      : 0;
+    // Upstream PoB 1 CalcOffence.lua (Shaper of Storms): ShockMinimum (25%) scales with ShockEffect!
+    const scaledShockMin = shockMinBase > 0 ? Math.floor(shockMinBase * shockEffMult + 1e-9) : 0;
+    const rawShockVal = Math.max(scaledDefaultShock, shockOverrideVal, scaledShockMin);
+    const shockStacks = Math.max(1, Number(build.config.rawInputs?.ShockStacks ?? 1));
+    const maxShock =
+      build.game === 'poe2' || shockStacks > 1
+        ? 100
+        : Math.min(100, 50 + Math.max(0, globalDb.sum('BASE', ['ShockMax', 'MaximumShock', 'ShockMaxEffect'])));
+    if (rawShockVal > 0) {
+      const effShockPct = Math.max(0, Math.min(maxShock, rawShockVal * shockStacks));
+      const applyShock = build.game === 'poe2' || build.config.enemyShocked || shockOverrideVal > 0;
+      if (applyShock) {
+        baseBuses.playerDb.setCondition('EnemyShocked', true);
+        baseBuses.enemyDb.setCondition('Shocked', true);
+      }
+      baseBuses.enemyDb.setMultiplier('ShockEffect', effShockPct);
+      baseBuses.playerDb.setMultiplier('EnemyShockEffect', effShockPct);
+      baseBuses.playerDb.setMultiplier('ShockEffect', effShockPct / 5);
+      baseBuses.enemyDb.addMod({
+        name: 'DamageTaken',
+        type: 'INC',
+        value: applyShock ? effShockPct : 0,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Shock',
+      });
+      // Replica Heatshiver: Gain X% of Lightning Damage as Extra Cold Damage per Y% Shock on Enemy
+      const repHsPerShock = baseBuses.playerDb.sum('BASE', 'ReplicaHeatshiverGainPerShock');
+      if (build.game === 'poe1' && repHsPerShock > 0 && effShockPct > 0) {
+        const gainCold = Math.floor(effShockPct * repHsPerShock + 1e-9);
+        if (gainCold > 0) {
+          baseBuses.playerDb.addMod({
+            name: 'LightningDamageGainAsCold',
+            type: 'BASE',
+            value: gainCold,
+            flags: 0,
+            keywordFlags: 0,
+            source: `Unique: Replica Heatshiver (${effShockPct}% Shock)`,
+          });
+        }
+      }
+    }
+  }
+
+  const squireEquippedList = getActiveEquippedItems(build);
+  const squireBridge = collectSquireSupportsForMainHand(
+    build.skills,
+    squireEquippedList,
+    (id) => getGemById(build.game, id),
+  );
+
+  // PoB always evaluates the selected mainSocketGroup for main skill offence even if its group enabled toggle is false
+  let mainGroup =
+    build.skills.find((g) => g.id === build.mainSkillGroupId) ??
+    build.skills.find((g) => g.enabled);
+
+  let mainResult = computeGroupOffence(
+    build,
+    baseBuses,
+    defence,
+    mainGroup,
+    uniqueGearResult,
+    activePowerCharges,
+    squireBridge.bridgedSupports,
+    preUniqueRes,
+    postUniqueRes,
+    expandPoe2LocalRunes,
+  );
+
+  if (mainResult.offence.skillType === 'None') {
+    for (const candidateGrp of build.skills) {
+      if (!candidateGrp.enabled || candidateGrp === mainGroup) continue;
+      if (
+        build.game === 'poe2' &&
+        candidateGrp.weaponSets &&
+        !candidateGrp.weaponSets.includes(build.activeWeaponSet)
+      ) {
+        continue;
+      }
+      const candidateRes = computeGroupOffence(
+        build,
+        baseBuses,
+        defence,
+        candidateGrp,
+        uniqueGearResult,
+        activePowerCharges,
+        squireBridge.bridgedSupports,
+        preUniqueRes,
+        postUniqueRes,
+        expandPoe2LocalRunes,
+      );
+      if (candidateRes.offence.skillType !== 'None') {
+        mainGroup = candidateGrp;
+        mainResult = candidateRes;
+        break;
+      }
+    }
+  }
+
+  // Resolve trigger inputs before aggregation, independently of group order and
+  // Full DPS inclusion. Bells are targets hit by the primary attack; those hits
+  // are guaranteed critical hits and can therefore feed Resonance as well.
+  let hollowBellInput: HollowBellInput | undefined;
+  if (martialArtistOption(build, 'hollowBellsTriggerDps')) {
+    const enabledGroups = build.skills.filter((group) => group.enabled &&
+      (!group.weaponSets || group.weaponSets.includes(build.activeWeaponSet)));
+    const containsBell = (group: Build['skills'][number] | undefined) => group?.gems.some((gem) => gem.enabled &&
+      (isMartialArtistSkill(getGemById('poe2', gem.gemId), 'poe2_hollowfocus', 'HollowFocusPlayer') ||
+       isMartialArtistSkill(getGemById('poe2', gem.gemId), 'poe2_hollowresonance', 'HollowResonancePlayer')));
+    const evaluateGroup = (group: Build['skills'][number], input?: HollowBellInput) => computeGroupOffence(
+      build, baseBuses, defence, group, uniqueGearResult, activePowerCharges,
+      squireBridge.bridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes, input);
+    let primary = !containsBell(mainGroup) ? mainResult : undefined;
+    if (containsBell(mainGroup)) {
+      for (const group of enabledGroups) {
+        if (containsBell(group)) continue;
+        const candidate = evaluateGroup(group);
+        if ((candidate.attackHitRate ?? 0) > (primary?.attackHitRate ?? 0)) primary = candidate;
+      }
+    }
+    hollowBellInput = {
+      hitRate: primary?.attackHitRate ?? 2,
+      critRate: primary?.attackCritRate ?? 0,
+      focusCritRate: 0,
+    };
+    for (const group of enabledGroups) {
+      if (!group.gems.some((gem) => gem.enabled &&
+          isMartialArtistSkill(getGemById('poe2', gem.gemId), 'poe2_hollowfocus', 'HollowFocusPlayer'))) continue;
+      const focus = evaluateGroup(group, hollowBellInput);
+      // The input hit against the bell is guaranteed critical; the resulting
+      // shockwave's accuracy must not reduce this trigger event rate.
+      hollowBellInput.focusCritRate += focus.bellTriggerRate ?? 0;
+    }
+    if (mainGroup && containsBell(mainGroup)) mainResult = evaluateGroup(mainGroup, hollowBellInput);
+  }
+
+  // PoB-compatible Full DPS aggregation across all enabled `includeInFullDps` skill groups
+  const fullDpsGroups = build.skills.filter(
+    (g) =>
+      g.enabled &&
+      g.includeInFullDps &&
+      (build.game !== 'poe2' || !g.weaponSets || g.weaponSets.includes(build.activeWeaponSet)),
+  );
+  if (fullDpsGroups.length > 0) {
+    let sumHitAndStackDps = 0;
+    let maxIgnite = 0;
+    let maxBleed = 0;
+    const breakdown: NonNullable<CalcOffenceOutput['fullDpsBreakdown']> = [];
+    for (const grp of fullDpsGroups) {
+      const res =
+        grp === mainGroup
+          ? mainResult
+          : computeGroupOffence(
+              build,
+              baseBuses,
+              defence,
+              grp,
+              uniqueGearResult,
+              activePowerCharges,
+              squireBridge.bridgedSupports,
+              preUniqueRes,
+              postUniqueRes,
+              expandPoe2LocalRunes,
+              hollowBellInput,
+            );
+      if (res.offence.skillType === 'None') continue;
+      const count = Math.max(1, res.activeCount);
+      const groupHit =
+        res.groupStackingDps !== undefined
+          ? res.groupStackingDps
+          : (res.offence.hitDps + (res.offence.impaleDps ?? 0) + res.offence.poisonDps) * count;
+      sumHitAndStackDps += groupHit;
+      if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
+      if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
+      const contribDps =
+        Math.round((groupHit + res.offence.igniteDps + res.offence.bleedDps) * 100) / 100;
+      breakdown.push({
+        groupId: grp.id,
+        label: grp.label,
+        skillName: res.offence.mainSkillName,
+        count,
+        dps: contribDps,
+      });
+    }
+    if (breakdown.length > 0) {
+      mainResult.offence.fullDps =
+        Math.round((sumHitAndStackDps + maxIgnite + maxBleed) * 100) / 100;
+      mainResult.offence.fullDpsBreakdown = breakdown;
+    }
+  }
+
+  return mainResult.offence;
+}

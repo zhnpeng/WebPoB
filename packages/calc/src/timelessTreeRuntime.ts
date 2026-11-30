@@ -1,0 +1,1028 @@
+/** Timeless item parsing, conquests and build-time passive tree transformations. */
+import {
+  KeywordFlag,
+  ModFlag,
+  type GameId,
+  type Item,
+  type Mod,
+  type PassiveNode,
+  type PassiveTreeData,
+} from '@webpob/core';
+import { getJewelRadiusPx, scaleStatLineNumeric, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
+import { parseModLines } from './modParser.js';
+import {
+  getAllocatedNodesInRadius,
+  mkMod,
+  resolveRadiusLabelFromItem,
+  stripPobTags,
+} from './timelessRuntimeHelpers.js';
+import {
+  type EvaluateTimelessJewelsOptions,
+  type ParsedTimelessJewel,
+  type TimelessJewelDetail,
+  type TimelessJewelKeystoneReplacement,
+  type TimelessJewelResult,
+  type TimelessJewelType,
+} from './timelessRuntimeTypes.js';
+interface TimelessConquerorSpec {
+  keystoneName: string;
+  descriptionLines: string[];
+  buildMods: (source: string) => Mod[];
+  supremeOstentation?: boolean;
+  lifeGainAsEsPct?: number;
+  noStrLifeBonus?: boolean;
+  noDexAccuracyBonus?: boolean;
+  noIntManaBonus?: boolean;
+  powerOfPurpose?: { manaConvertedPct: number; armourMultiplier: number };
+}
+
+function getConquerorKeystoneSpec(
+  jewelType: TimelessJewelType,
+  conqueror: string,
+  game: GameId,
+): TimelessConquerorSpec | null {
+  const c = conqueror.trim().toLowerCase();
+
+  if (game === 'poe1' && ['Festering Vengeance', 'Extinguishing Grasp', 'Baleful Dominion', 'Destructive Aspiration'].includes(jewelType)) {
+    const specs: Record<string, { name: string; lines: string[] }> = {
+      tecrod: { name: 'Overwhelming Hate', lines: ['20% less maximum Life', 'Increases and reductions to Maximum Life also apply to Maximum Rage at 20% Value'] },
+      ulaman: { name: 'Weighted Exchange', lines: ['Take 15% more damage from Non-Critical Strikes', 'Take 30% less damage from Critical Strikes'] },
+      kurgal: { name: 'Reconstructed Essence', lines: ['Life Recoup also recovers Mana', '50% less recovery from Recoup'] },
+      amanamu: { name: 'The Loyal Few', lines: ['Minions take 10% less Damage while you have a Zombie', 'Minions deal 10% more Damage while you have a Skeleton',
+        'Minions gain 10% of Non-Chaos Damage as extra Chaos Damage while you have a Spectre', 'Maximum number of raised Spectres, Skeletons and Zombies is 1'] },
+    };
+    const spec = specs[c];
+    if (spec) return { keystoneName: spec.name, descriptionLines: spec.lines, buildMods: source => parseModLines(spec.lines, source) };
+  }
+
+  switch (jewelType) {
+    case 'Glorious Vanity':
+      if (c === 'doryani') {
+        return {
+          keystoneName: 'Corrupted Soul',
+          descriptionLines: [
+            '50% of Non-Chaos Damage taken bypasses Energy Shield',
+            'Gain 15% of Maximum Life as Extra Maximum Energy Shield',
+          ],
+          lifeGainAsEsPct: 15,
+          buildMods: (src) => [
+            mkMod('CorruptedSoul', 'FLAG', true, src),
+            mkMod('LifeAsExtraES', 'BASE', 15, src),
+            mkMod('NonChaosDamageBypassEs', 'BASE', 50, src),
+          ],
+        };
+      }
+      if (c === 'xibaqua') {
+        return {
+          keystoneName: 'Divine Flesh',
+          descriptionLines: [
+            'All Damage taken bypasses Energy Shield',
+            '50% of Elemental Damage taken as Chaos Damage',
+            '+5% to maximum Chaos Resistance',
+          ],
+          buildMods: (src) => [
+            mkMod('DivineFlesh', 'FLAG', true, src),
+            mkMod('AllDamageBypassEs', 'FLAG', true, src),
+            mkMod('EleTakenAsChaos', 'BASE', 50, src),
+            mkMod('ChaosResistMax', 'BASE', 5, src),
+          ],
+        };
+      }
+      if (c === 'ahuana') {
+        return {
+          keystoneName: 'Immortal Ambition',
+          descriptionLines: [
+            'Energy Shield starts at zero',
+            'Cannot Recharge or Regenerate Energy Shield',
+            'Lose 5% of Energy Shield per second',
+            'Life Leech effects are not removed at Full Life',
+            'Life Leech effects Recover Energy Shield instead while on Full Life',
+          ],
+          buildMods: (src) => [
+            mkMod('ImmortalAmbition', 'FLAG', true, src),
+            mkMod('EnergyShieldStartsAtZero', 'FLAG', true, src),
+            mkMod('NoEsRecharge', 'FLAG', true, src),
+            mkMod('NoEsRegen', 'FLAG', true, src),
+            mkMod('Overleech', 'FLAG', true, src),
+            mkMod('EsDegenPercent', 'BASE', 5, src),
+          ],
+        };
+      }
+      return null;
+
+    case 'Lethal Pride':
+      if (c === 'kaom') {
+        return {
+          keystoneName: 'Strength of Blood',
+          descriptionLines: [
+            'Life Recovery from Non-Instant Leech is not applied',
+            '2% additional Physical Damage Reduction for every 3% Life Recovery per second from Leech',
+          ],
+          buildMods: (src) => [mkMod('StrengthOfBlood', 'FLAG', true, src)],
+        };
+      }
+      if (c === 'rakiata') {
+        return {
+          keystoneName: 'Tempered by War',
+          descriptionLines: [
+            '50% of Cold and Lightning Damage taken as Fire Damage',
+            '50% less Cold Resistance',
+            '50% less Lightning Resistance',
+          ],
+          buildMods: (src) => [
+            mkMod('TemperedByWar', 'FLAG', true, src),
+            mkMod('ColdTakenAsFire', 'BASE', 50, src),
+            mkMod('LightningTakenAsFire', 'BASE', 50, src),
+            mkMod('ColdResist', 'MORE', -50, src),
+            mkMod('LightningResist', 'MORE', -50, src),
+          ],
+        };
+      }
+      if (c === 'akoya') {
+        return {
+          keystoneName: 'Chainbreaker',
+          descriptionLines: [
+            'Mana Recovery from Regeneration is not applied',
+            '1 Rage Regenerated for every 25 Mana Regeneration per Second',
+            'Does not delay Inherent Loss of Rage',
+            'Skills Cost +3 Rage',
+          ],
+          buildMods: (src) => [
+            mkMod('Chainbreaker', 'FLAG', true, src),
+            mkMod('NoManaRegen', 'FLAG', true, src),
+          ],
+        };
+      }
+      return null;
+
+    case 'Brutal Restraint':
+      if (c === 'balbala') {
+        return {
+          keystoneName: 'The Traitor',
+          descriptionLines: [
+            'Flasks Gain 4 Charges per empty Flask Slot every 5 seconds',
+          ],
+          buildMods: (src) => [mkMod('TheTraitor', 'FLAG', true, src)],
+        };
+      }
+      if (c === 'asenath') {
+        return {
+          keystoneName: 'Dance with Death',
+          descriptionLines: [
+            "Can't use Helmets",
+            'Your Critical Strike Chance is Lucky',
+            'Your Damage with Critical Strikes is Lucky',
+            "Enemies' Damage with Critical Strikes against you is Lucky",
+          ],
+          buildMods: (src) => [
+            mkMod('DanceWithDeath', 'FLAG', true, src),
+            mkMod('CritChanceLucky', 'FLAG', true, src),
+            mkMod('CritDamageLucky', 'FLAG', true, src),
+          ],
+        };
+      }
+      if (c === 'nasima') {
+        return {
+          keystoneName: 'Second Sight',
+          descriptionLines: [
+            'You are Blind',
+            'Blind does not affect your Light Radius',
+            '25% more Melee Critical Strike Chance while Blinded',
+          ],
+          buildMods: (src) => [
+            mkMod('SecondSight', 'FLAG', true, src),
+            mkMod('Blind', 'FLAG', true, src),
+            mkMod('CritChance', 'MORE', 25, src, ModFlag.Melee),
+          ],
+        };
+      }
+      return null;
+
+    case 'Militant Faith':
+      if (c === 'dominus') {
+        return {
+          keystoneName: 'Inner Conviction',
+          descriptionLines: [
+            '3% more Spell Damage per Power Charge',
+            'Gain Power Charges instead of Frenzy Charges',
+          ],
+          // Uses ModTag Multiplier:PowerCharge directly so ModDB evaluates 3% MORE Spell Damage
+          // per active Power Charge without triggering duplicate InnerConviction flag hooks.
+          buildMods: (src) => [
+            mkMod('Damage', 'MORE', 3, src, ModFlag.Spell, 0, [
+              { type: 'Multiplier', var: 'PowerCharge' },
+            ]),
+            mkMod('GainPowerInsteadOfFrenzy', 'FLAG', true, src),
+          ],
+        };
+      }
+      if (c === 'maxarius') {
+        return {
+          keystoneName: 'Transcendence',
+          descriptionLines: [
+            'Armour applies to Fire, Cold and Lightning Damage taken from Hits instead of Physical Damage',
+            '-15% to all maximum Elemental Resistances',
+          ],
+          buildMods: (src) => [
+            mkMod('Transcendence', 'FLAG', true, src),
+            mkMod('ArmourAppliesToEle', 'BASE', 100, src),
+            mkMod('ArmourDoesNotApplyToPhys', 'FLAG', true, src),
+            mkMod('FireResistMax', 'BASE', -15, src),
+            mkMod('ColdResistMax', 'BASE', -15, src),
+            mkMod('LightningResistMax', 'BASE', -15, src),
+          ],
+        };
+      }
+      if (c === 'avarius') {
+        return {
+          keystoneName: 'Power of Purpose',
+          descriptionLines: [
+            '80% of Maximum Mana is converted to twice that much Armour',
+          ],
+          powerOfPurpose: { manaConvertedPct: 80, armourMultiplier: 2 },
+          buildMods: (src) => [
+            mkMod('PowerOfPurpose', 'FLAG', true, src),
+            mkMod('ManaConvertToArmourPct', 'BASE', 80, src),
+            mkMod('ManaToArmourMultiplier', 'BASE', 2, src),
+          ],
+        };
+      }
+      return null;
+
+    case 'Elegant Hubris':
+      if (c === 'cadiro') {
+        return {
+          keystoneName: 'Supreme Decadence',
+          descriptionLines: [
+            'Life Recovery from Flasks also applies to Energy Shield',
+            '30% less Life Recovery from Flasks',
+          ],
+          buildMods: (src) => [
+            mkMod('SupremeDecadence', 'FLAG', true, src),
+            mkMod('LifeFlasksApplyToEs', 'FLAG', true, src),
+            mkMod('LifeRecoveryFromFlasks', 'MORE', -30, src),
+          ],
+        };
+      }
+      if (c === 'victario') {
+        return {
+          keystoneName: 'Supreme Grandstanding',
+          descriptionLines: [
+            'Nearby Allies and Enemies Share Charges with you',
+            'Enemies Hitting you have 10% chance to gain an Endurance, Frenzy or Power Charge',
+          ],
+          buildMods: (src) => [mkMod('SupremeGrandstanding', 'FLAG', true, src)],
+        };
+      }
+      if (c === 'caspiro') {
+        return {
+          keystoneName: 'Supreme Ostentation',
+          descriptionLines: [
+            'Ignore Attribute Requirements',
+            'Gain no inherent bonuses from Attributes',
+          ],
+          supremeOstentation: true,
+          buildMods: (src) => [
+            mkMod('SupremeOstentation', 'FLAG', true, src),
+            mkMod('IgnoreAttributeRequirements', 'FLAG', true, src),
+            mkMod('NoAttributeBonuses', 'FLAG', true, src),
+          ],
+        };
+      }
+      return null;
+
+    case 'Heroic Tragedy':
+      if (c === 'vorana') {
+        if (game === 'poe2') {
+          return {
+            keystoneName: 'Circular Teaching',
+            descriptionLines: [
+              'Strength provides no inherent bonus to Maximum Life',
+              '1% increased maximum Energy Shield per 2 Strength',
+            ],
+            noStrLifeBonus: true,
+            buildMods: (src) => [
+              mkMod('CircularTeaching', 'FLAG', true, src),
+              mkMod('BlackScytheTraining', 'FLAG', true, src),
+              mkMod('NoStrLifeBonus', 'FLAG', true, src),
+              mkMod('EnergyShield', 'INC', 1, src, 0, 0, [
+                { type: 'PerStat', stat: 'Str', div: 2 },
+              ]),
+            ],
+          };
+        }
+        return {
+          keystoneName: 'Black Scythe Training',
+          descriptionLines: [
+            'Removes all Energy Shield',
+            'Chance to Evade Hits is based off of 200% of your Ward instead of your Evasion Rating',
+            'Physical Damage Reduction from Hits is based off of 200% of your Ward instead of your Armour',
+          ],
+          buildMods: (src) => [mkMod('BlackScytheTraining', 'FLAG', true, src)],
+        };
+      }
+      if (c === 'uhtred') {
+        return {
+          keystoneName: 'Celestial Mathematics',
+          descriptionLines: ['Celestial Mathematics'],
+          buildMods: (src) => [mkMod('CelestialMathematics', 'FLAG', true, src)],
+        };
+      }
+      if (c === 'medved') {
+        if (game === 'poe2') {
+          return {
+            keystoneName: 'Circular Teachings',
+            descriptionLines: [
+              'Gain no inherent bonus from Dexterity',
+              '1% increased Armour per 2 Dexterity',
+            ],
+            noDexAccuracyBonus: true,
+            buildMods: (src) => [
+              mkMod('CircularTeachings', 'FLAG', true, src),
+              mkMod('NoDexAccuracyBonus', 'FLAG', true, src),
+              mkMod('Armour', 'INC', 1, src, 0, 0, [
+                { type: 'PerStat', stat: 'Dex', div: 2 },
+              ]),
+            ],
+          };
+        }
+        return {
+          keystoneName: 'Unbreaking',
+          descriptionLines: ['40% less Ward', 'Ward has a 60% chance to not Break'],
+          buildMods: (src) => [
+            mkMod('Unbreaking', 'FLAG', true, src),
+            mkMod('Ward', 'MORE', -40, src),
+          ],
+        };
+      }
+      if (c === 'olroth') {
+        if (game === 'poe2') {
+          return {
+            keystoneName: 'Knightly Tenets',
+            descriptionLines: [
+              'Gain no inherent bonus from Intelligence',
+              '1% increased Evasion Rating per 2 Intelligence',
+            ],
+            noIntManaBonus: true,
+            buildMods: (src) => [
+              mkMod('KnightlyTenets', 'FLAG', true, src),
+              mkMod('NoIntManaBonus', 'FLAG', true, src),
+              mkMod('Evasion', 'INC', 1, src, 0, 0, [
+                { type: 'PerStat', stat: 'Int', div: 2 },
+              ]),
+            ],
+          };
+        }
+        return {
+          keystoneName: 'Knightly Vow',
+          descriptionLines: ['Knightly Vow'],
+          buildMods: (src) => [mkMod('KnightlyVow', 'FLAG', true, src)],
+        };
+      }
+      return null;
+
+    case 'Undying Hate':
+      // Official PoB 2 Data/TimelessJewelData/LegionPassives.lua:10274-10470 (Abyssal keystones)
+      if (c === 'amanamu') {
+        return {
+          keystoneName: 'Sacrifice of Flesh',
+          descriptionLines: [
+            'When taking damage from Hits, 20% of Life Loss is prevented, then 150% of Life Loss prevented this way is Lost over 4 seconds',
+          ],
+          buildMods: (src) => [mkMod('SacrificeOfFlesh', 'FLAG', true, src)],
+        };
+      }
+      if (c === 'kulemak') {
+        return {
+          keystoneName: 'Sacrifice of Loyalty',
+          descriptionLines: [
+            'You deal 1% more Damage per 2 total Power of your Undead Minions',
+            'Undead Minions have 25% less maximum Life',
+          ],
+          buildMods: (src) => [mkMod('SacrificeOfLoyalty', 'FLAG', true, src)],
+        };
+      }
+      if (c === 'kurgal') {
+        return {
+          keystoneName: 'Sacrifice of Mind',
+          descriptionLines: [
+            'Mana Recovery from Regeneration Overflows maximum Mana',
+            '50% less Mana Regeneration Rate',
+          ],
+          buildMods: (src) => [
+            mkMod('SacrificeOfMind', 'FLAG', true, src),
+            mkMod('ManaRegen', 'MORE', -50, src),
+          ],
+        };
+      }
+      if (c === 'tecrod') {
+        return {
+          keystoneName: 'Sacrifice of Blood',
+          descriptionLines: [
+            'Regenerate 1 Life per second per 16 Life spent in the past 4 seconds',
+            '20% more Life Cost of Skills',
+          ],
+          buildMods: (src) => [
+            mkMod('SacrificeOfBlood', 'FLAG', true, src),
+            mkMod('LifeCost', 'MORE', 20, src),
+          ],
+        };
+      }
+      if (c === 'ulaman') {
+        return {
+          keystoneName: 'Sacrifice of Sight',
+          descriptionLines: [
+            'Projectiles do one of the following at random: Fork an additional time, Chain an additional time, Chain from Terrain an additional time, Cannot collide with targets',
+          ],
+          buildMods: (src) => [mkMod('SacrificeOfSight', 'FLAG', true, src)],
+        };
+      }
+      return null;
+  }
+  return null;
+}
+
+export function canonicalCapitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+}
+
+/**
+ * Parses a Timeless Jewel item into its canonical type, numeric seed, conqueror,
+ * mapped keystone name, radius label, and any Devotion scaling lines.
+ * Returns `null` if the item is not a recognized Timeless Jewel.
+ */
+export function parseTimelessJewel(
+  jewel: Item,
+  game: GameId = 'poe1',
+): ParsedTimelessJewel | null {
+  const candidateLines: string[] = [];
+  for (const raw of [...jewel.implicits, ...jewel.explicits]) {
+    for (const part of raw.split(/\r?\n/)) {
+      const cleaned = stripPobTags(part);
+      if (cleaned) candidateLines.push(cleaned);
+    }
+  }
+  if (candidateLines.length === 0 && jewel.rawText) {
+    for (const part of jewel.rawText.split(/\r?\n/)) {
+      const cleaned = stripPobTags(part);
+      if (cleaned) candidateLines.push(cleaned);
+    }
+  }
+
+  let jewelType: TimelessJewelType | null = null;
+  let seed = 0;
+  let conqueror = '';
+  const devotionLines: string[] = [];
+
+  for (const line of candidateLines) {
+    if (/\bper\s+\d+\s+Devotion\b/i.test(line)) {
+      devotionLines.push(line);
+      continue;
+    }
+
+    let m = line.match(
+      /Bathed in the blood of (\d+) sacrificed in the name of (Doryani|Xibaqua|Ahuana|Mazcotl)/i,
+    );
+    if (m) {
+      jewelType = 'Glorious Vanity';
+      seed = Number(m[1]);
+      conqueror = canonicalCapitalize(m[2]!);
+      continue;
+    }
+
+    m = line.match(
+      /Commanded leadership over (\d+) warriors under (Kaom|Rakiata|Akoya)/i,
+    );
+    if (m) {
+      jewelType = 'Lethal Pride';
+      seed = Number(m[1]);
+      conqueror = canonicalCapitalize(m[2]!);
+      continue;
+    }
+
+    m = line.match(
+      /Denoted service of (\d+) dekhara in the akhara of (Balbala|Asenath|Nasima)/i,
+    );
+    if (m) {
+      jewelType = 'Brutal Restraint';
+      seed = Number(m[1]);
+      conqueror = canonicalCapitalize(m[2]!);
+      continue;
+    }
+
+    m = line.match(
+      /Carved to glorify (\d+) new faithful converted by High Templar (Dominus|Maxarius|Avarius|Venarius)/i,
+    );
+    if (m) {
+      jewelType = 'Militant Faith';
+      seed = Number(m[1]);
+      conqueror = canonicalCapitalize(m[2]!);
+      continue;
+    }
+
+    m = line.match(
+      /Commissioned (\d+) coins to commemorate (Cadiro|Victario|Caspiro)/i,
+    );
+    if (m) {
+      jewelType = 'Elegant Hubris';
+      seed = Number(m[1]);
+      conqueror = canonicalCapitalize(m[2]!);
+      continue;
+    }
+
+    m = line.match(
+      /Remembrancing (\d+) songworthy deeds by the line of (Vorana|Uhtred|Medved|Olroth)/i,
+    );
+    if (m) {
+      jewelType = 'Heroic Tragedy';
+      seed = Number(m[1]);
+      conqueror = canonicalCapitalize(m[2]!);
+      continue;
+    }
+
+    m = line.match(
+      /Glorifying the defilement of (\d+) souls in tribute to (Amanamu|Kulemak|Kurgal|Tecrod|Ulaman)/i,
+    );
+    if (m) {
+      jewelType = 'Undying Hate';
+      seed = Number(m[1]);
+      conqueror = canonicalCapitalize(m[2]!);
+      continue;
+    }
+    m = line.match(/Subjugating (\d+) souls in the thrall of (Tecrod|Ulaman|Kurgal|Amanamu)/i);
+    if (m && game === 'poe1') {
+      const names: Record<string, TimelessJewelType> = { tecrod: 'Festering Vengeance', ulaman: 'Extinguishing Grasp', kurgal: 'Baleful Dominion', amanamu: 'Destructive Aspiration' };
+      jewelType = names[m[2]!.toLowerCase()]!; seed = Number(m[1]); conqueror = canonicalCapitalize(m[2]!); continue;
+    }
+    m = line.match(/Binding (\d+) souls to phylacteries to sustain Zorath/i);
+    if (m && game === 'poe1') { jewelType = 'Reclaimed Malevolence'; seed = Number(m[1]); conqueror = 'Zorath'; }
+  }
+
+  if (!jewelType) return null;
+
+  const spec = getConquerorKeystoneSpec(jewelType, conqueror, game);
+  const defaultRadius: JewelRadiusLabel = jewelType === 'Undying Hate' ? 'Very Large' : 'Large';
+  const radiusLabel = resolveRadiusLabelFromItem(jewel, defaultRadius);
+
+  return {
+    jewelType,
+    seed,
+    conqueror,
+    keystoneName: spec?.keystoneName ?? '',
+    radiusLabel,
+    devotionLines,
+  };
+}
+
+function isAttributeTravelSmallNode(node: PassiveNode): boolean {
+  if (node.kind !== 'small' || node.ascendancyId) return false;
+  if (node.name.en.trim().toLowerCase() === 'attribute') return true;
+  if (node.stats.length !== 1) return false;
+  const line = stripPobTags(node.stats[0]!);
+  return /^\+(?:5|10) to (?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(line);
+}
+
+/**
+ * Evaluates a single Militant Faith `per <D> Devotion` line given accumulated `devotion`.
+ * Emits either a scaled canonical stat line (for `parseModLines`) or direct `Mod`s when
+ * `parseModLines` cannot represent the stat natively.
+ */
+function evaluateDevotionLine(
+  line: string,
+  devotion: number,
+  source: string,
+  outStatLines: string[],
+  outMods: Mod[],
+): void {
+  const m = line.match(/^(.+?)\s+per\s+(\d+)\s+Devotion$/i);
+  if (!m) return;
+  const baseClause = m[1]!.trim();
+  const div = Math.max(1, Number(m[2]));
+  const steps = Math.floor(devotion / div);
+  if (steps <= 0) return;
+
+  const scaledLine = scaleStatLineNumeric(baseClause, steps);
+
+  // Special Devotion lines that need direct Mod representation if parseModLines cannot parse them
+  const mTotem = scaledLine.match(/^(\d+)% increased Totem Damage$/i);
+  if (mTotem) {
+    outMods.push(
+      mkMod('Damage', 'INC', Number(mTotem[1]), source, 0, KeywordFlag.Totem),
+    );
+    return;
+  }
+  const mBrand = scaledLine.match(/^(\d+)% increased Brand Damage$/i);
+  if (mBrand) {
+    outMods.push({
+      ...mkMod('Damage', 'INC', Number(mBrand[1]), source),
+      tags: [{ type: 'SkillType', skillType: 'Brand' }],
+    });
+    return;
+  }
+  const mChannel = scaledLine.match(
+    /^(\d+)% increased (?:Channelling Damage|Damage with Channelling Skills)$/i,
+  );
+  if (mChannel) {
+    outMods.push({
+      ...mkMod('Damage', 'INC', Number(mChannel[1]), source),
+      tags: [{ type: 'Condition', var: 'Channelling' }],
+    });
+    return;
+  }
+  const mManaEff = scaledLine.match(/^(\d+)% increased Mana Cost Efficiency$/i);
+  if (mManaEff) {
+    outMods.push(mkMod('ManaCostEfficiency', 'INC', Number(mManaEff[1]), source));
+    return;
+  }
+  const mAuraSelf = scaledLine.match(
+    /^(\d+)% increased Effect of non-Curse Auras on you$/i,
+  );
+  if (mAuraSelf) {
+    outMods.push(mkMod('AuraEffectOnSelf', 'INC', Number(mAuraSelf[1]), source));
+    return;
+  }
+  const mMinionSpeed = scaledLine.match(
+    /^(\d+)% increased Minion Attack and Cast Speed$/i,
+  );
+  if (mMinionSpeed) {
+    outMods.push(mkMod('MinionSpeed', 'INC', Number(mMinionSpeed[1]), source));
+    return;
+  }
+
+  // Standard parseable lines: "+X% to all Elemental Resistances", "X% increased Area/Elemental/Minion Damage",
+  // "X% reduced Mana Cost of Skills", "X% increased Global Defences", etc.
+  const testParsed = parseModLines([scaledLine], source);
+  if (testParsed.length > 0) {
+    outStatLines.push(scaledLine);
+    return;
+  }
+
+  // Fallback: push scaled line anyway so diagnostics/future parser rules pick it up
+  outStatLines.push(scaledLine);
+}
+
+/**
+ * Evaluates all socketed Timeless Jewels (`Glorious Vanity`, `Lethal Pride`,
+ * `Brutal Restraint`, `Militant Faith`, `Elegant Hubris`, `Heroic Tragedy`)
+ * across both PoE 1 (`Large = 1800px`) and PoE 2 (`Large = 1560px`).
+ */
+export function evaluateTimelessJewels(
+  jewels: ReadonlyArray<{ nodeId: number; jewel: Item }>,
+  tree: PassiveTreeData,
+  activeTreeNodes: Set<number>,
+  options?: EvaluateTimelessJewelsOptions,
+): TimelessJewelResult {
+  const game = options?.game ?? tree.game;
+  const lutLookup = options?.lutLookup;
+  const officialSmalls = Boolean(options?.useOfficialSmallNodeRules);
+
+  const addedStatLines: Array<{ source: string; lines: string[] }> = [];
+  const addedMods: Mod[] = [];
+  const suppressedNodeIds = new Set<number>();
+  const replacedKeystones: TimelessJewelKeystoneReplacement[] = [];
+  const details: TimelessJewelDetail[] = [];
+
+  let supremeOstentation = false;
+  let lifeGainAsEsPct = 0;
+  let noStrLifeBonus = false;
+  let noDexAccuracyBonus = false;
+  let noIntManaBonus = false;
+  let powerOfPurpose: { manaConvertedPct: number; armourMultiplier: number } | null = null;
+  let totalDevotion = 0;
+
+  const appliedKeystoneNames = new Set<string>();
+
+  for (const { nodeId, jewel } of jewels) {
+    const parsed = parseTimelessJewel(jewel, game);
+    if (!parsed) continue;
+
+    const socketNode = tree.nodes[nodeId];
+    if (!socketNode) continue;
+
+    const radiusPx = getJewelRadiusPx(parsed.radiusLabel, game, tree.version);
+    const abyssal = game === 'poe1' && ['Festering Vengeance', 'Extinguishing Grasp', 'Baleful Dominion', 'Destructive Aspiration', 'Reclaimed Malevolence'].includes(parsed.jewelType);
+    const affected = abyssal ? lutLookup?.affectedNodes?.(parsed.jewelType, parsed.seed, nodeId, tree, activeTreeNodes, options?.classId, options?.ascendancyId) ?? [] : [];
+    const inRadius = abyssal ? affected.filter(id => activeTreeNodes.has(id)).map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)) : getAllocatedNodesInRadius(
+      socketNode,
+      tree,
+      activeTreeNodes,
+      radiusPx,
+      true,
+    );
+
+    const smalls = inRadius.filter((n) => n.kind === 'small');
+    const notables = inRadius.filter((n) => n.kind === 'notable');
+    const keystones = inRadius.filter((n) => n.kind === 'keystone');
+
+    const jewelSrc = `Timeless Jewel (${parsed.jewelType} ${parsed.seed}, ${parsed.conqueror})`;
+    let keystonesReplaced = 0;
+    let jewelDevotion = 0;
+    let lutHits = 0;
+
+    // 1. Replace allocated Keystones in radius with Conqueror's Keystone
+    const conquerorSpec = getConquerorKeystoneSpec(
+      parsed.jewelType,
+      parsed.conqueror,
+      game,
+    );
+    for (const ksNode of keystones) {
+      suppressedNodeIds.add(ksNode.id);
+      keystonesReplaced++;
+
+      if (conquerorSpec) {
+        replacedKeystones.push({
+          jewelNodeId: nodeId,
+          replacedNodeId: ksNode.id,
+          originalKeystoneName: ksNode.name.en,
+          jewelType: parsed.jewelType,
+          conqueror: parsed.conqueror,
+          keystoneName: conquerorSpec.keystoneName,
+          descriptionLines: [...conquerorSpec.descriptionLines],
+        });
+
+        if (!appliedKeystoneNames.has(conquerorSpec.keystoneName)) {
+          appliedKeystoneNames.add(conquerorSpec.keystoneName);
+          const ksSrc = `Timeless Keystone: ${conquerorSpec.keystoneName} (${parsed.jewelType})`;
+          addedMods.push(...conquerorSpec.buildMods(ksSrc));
+          if (conquerorSpec.supremeOstentation) supremeOstentation = true;
+          if (conquerorSpec.lifeGainAsEsPct) {
+            lifeGainAsEsPct += conquerorSpec.lifeGainAsEsPct;
+          }
+          if (conquerorSpec.noStrLifeBonus) noStrLifeBonus = true;
+          if (conquerorSpec.noDexAccuracyBonus) noDexAccuracyBonus = true;
+          if (conquerorSpec.noIntManaBonus) noIntManaBonus = true;
+          if (conquerorSpec.powerOfPurpose) {
+            powerOfPurpose = { ...conquerorSpec.powerOfPurpose };
+          }
+        }
+      }
+    }
+
+    // 2. Small & Notable passive rules per Timeless Jewel
+    const lutLines: string[] = [];
+
+    if (parsed.jewelType === 'Elegant Hubris') {
+      // Small Passive Skills in Radius grant nothing!
+      for (const s of smalls) {
+        suppressedNodeIds.add(s.id);
+      }
+      if (lutLookup?.lookupNode) {
+        for (const n of notables) {
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, n.id, nodeId);
+          if (hit) {
+            lutHits++;
+            if (hit.mode === 'replace') suppressedNodeIds.add(n.id);
+            lutLines.push(...hit.stats);
+          }
+        }
+      }
+    } else if (parsed.jewelType === 'Glorious Vanity') {
+      // Passives in radius are Conquered by the Vaal: ALL smalls and notables are replaced
+      for (const node of [...smalls, ...notables]) {
+        suppressedNodeIds.add(node.id);
+        if (lutLookup?.lookupNode) {
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
+          if (hit) {
+            lutHits++;
+            lutLines.push(...hit.stats);
+          }
+        }
+      }
+    } else if (parsed.jewelType === 'Lethal Pride') {
+      let bonusStr = 0;
+      if (officialSmalls) {
+        for (const s of smalls) {
+          bonusStr += isAttributeTravelSmallNode(s) ? 2 : 4;
+        }
+      } else {
+        bonusStr = smalls.length * 2 + notables.length * 4;
+      }
+      if (bonusStr > 0) {
+        addedStatLines.push({
+          source: jewelSrc,
+          lines: [`+${bonusStr} to Strength`],
+        });
+      }
+      if (lutLookup?.lookupNode) {
+        for (const node of [...smalls, ...notables]) {
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
+          if (hit) {
+            lutHits++;
+            if (hit.mode === 'replace') suppressedNodeIds.add(node.id);
+            lutLines.push(...hit.stats);
+          }
+        }
+      }
+    } else if (parsed.jewelType === 'Brutal Restraint') {
+      let bonusDex = 0;
+      if (officialSmalls) {
+        for (const s of smalls) {
+          bonusDex += isAttributeTravelSmallNode(s) ? 2 : 4;
+        }
+      } else {
+        bonusDex = smalls.length * 2 + notables.length * 4;
+      }
+      if (bonusDex > 0) {
+        addedStatLines.push({
+          source: jewelSrc,
+          lines: [`+${bonusDex} to Dexterity`],
+        });
+      }
+      if (lutLookup?.lookupNode) {
+        for (const node of [...smalls, ...notables]) {
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
+          if (hit) {
+            lutHits++;
+            if (hit.mode === 'replace') suppressedNodeIds.add(node.id);
+            lutLines.push(...hit.stats);
+          }
+        }
+      }
+    } else if (parsed.jewelType === 'Militant Faith') {
+      for (const s of smalls) {
+        if (isAttributeTravelSmallNode(s)) {
+          suppressedNodeIds.add(s.id);
+          jewelDevotion += 10;
+        } else {
+          jewelDevotion += 5;
+        }
+      }
+      for (const n of notables) {
+        if (lutLookup?.lookupNode) {
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, n.id, nodeId);
+          if (hit) {
+            lutHits++;
+            if (hit.mode === 'replace') suppressedNodeIds.add(n.id);
+            let notableDevFromLut = 0;
+            for (const st of hit.stats) {
+              const mDev = stripPobTags(st).match(/^\+(\d+) to Devotion$/i);
+              if (mDev) {
+                notableDevFromLut += Number(mDev[1]);
+              } else {
+                lutLines.push(st);
+              }
+            }
+            jewelDevotion += officialSmalls ? notableDevFromLut : 10;
+            continue;
+          }
+        }
+        jewelDevotion += 10;
+      }
+      if (lutLookup?.lookupNode) {
+        for (const s of smalls) {
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, s.id, nodeId);
+          if (hit) {
+            lutHits++;
+            if (hit.mode === 'replace') suppressedNodeIds.add(s.id);
+            for (const st of hit.stats) {
+              const mDev = stripPobTags(st).match(/^\+(\d+) to Devotion$/i);
+              if (!mDev) {
+                lutLines.push(st);
+              }
+            }
+          }
+        }
+      }
+
+      totalDevotion += jewelDevotion;
+      // Evaluate Militant Faith notable Devotion-threshold conditions
+      // (e.g. "Gain 5% of Maximum Mana as Extra Maximum Energy Shield while you have at least 150 Devotion",
+      // "+1% to all maximum Resistances if you have at least 150 Devotion",
+      // "15% of Physical Damage Converted to Fire/Cold/Lightning Damage while you have at least 150 Devotion").
+      if (lutLines.length > 0) {
+        const resolvedLutLines: string[] = [];
+        for (const rawLut of lutLines) {
+          const mThreshold = stripPobTags(rawLut).match(
+            /^(.+?)\s+(?:while|if)\s+you\s+have\s+at\s+least\s+(\d+)\s+Devotion$/i,
+          );
+          if (mThreshold) {
+            if (jewelDevotion >= Number(mThreshold[2])) {
+              resolvedLutLines.push(mThreshold[1]!.trim());
+            }
+          } else {
+            resolvedLutLines.push(rawLut);
+          }
+        }
+        lutLines.length = 0;
+        lutLines.push(...resolvedLutLines);
+      }
+      if (jewelDevotion > 0) {
+        addedMods.push(mkMod('Devotion', 'BASE', jewelDevotion, jewelSrc));
+        const devotionStatLines: string[] = [];
+        for (const devLine of parsed.devotionLines) {
+          evaluateDevotionLine(
+            devLine,
+            jewelDevotion,
+            `${jewelSrc} (${jewelDevotion} Devotion)`,
+            devotionStatLines,
+            addedMods,
+          );
+        }
+        if (devotionStatLines.length > 0) {
+          addedStatLines.push({
+            source: `${jewelSrc} (${jewelDevotion} Devotion)`,
+            lines: devotionStatLines,
+          });
+        }
+      }
+    } else if (parsed.jewelType === 'Heroic Tragedy') {
+      if (officialSmalls && game === 'poe1') {
+        let bonusWardInc = 0;
+        for (const s of smalls) {
+          bonusWardInc += isAttributeTravelSmallNode(s) ? 1 : 2;
+        }
+        if (bonusWardInc > 0) {
+          addedStatLines.push({
+            source: jewelSrc,
+            lines: [`${bonusWardInc}% increased Ward`],
+          });
+        }
+      }
+      if (lutLookup?.lookupNode) {
+        for (const node of [...smalls, ...notables]) {
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
+          if (hit) {
+            lutHits++;
+            if (hit.mode === 'replace') suppressedNodeIds.add(node.id);
+            lutLines.push(...hit.stats);
+          }
+        }
+      }
+    } else if (abyssal) {
+      for (const node of inRadius) {
+        // Conqueror keystones are applied once by the semantic keystone pipeline above.
+        if (node.kind === 'keystone') continue;
+        const hit = lutLookup?.lookupNode?.(parsed.jewelType, parsed.seed, node.id, nodeId);
+        if (!hit) continue;
+        lutHits++;
+        if (hit.mode === 'replace') suppressedNodeIds.add(node.id);
+        lutLines.push(...hit.stats);
+      }
+    } else if (parsed.jewelType === 'Undying Hate') {
+      // Official PoB 2 `Classes/PassiveSpec.lua:1779-1786` (`conqueredBy.conqueror.type == "abyss"`):
+      // - Attribute travel small nodes keep their attribute and gain `+3 to Tribute`.
+      // - Non-attribute small passives in radius are replaced (`abyss_small_tribute`: `+5 to Tribute`).
+      let jewelTribute = 0;
+      for (const s of smalls) {
+        if (isAttributeTravelSmallNode(s)) {
+          jewelTribute += 3;
+        } else {
+          suppressedNodeIds.add(s.id);
+          jewelTribute += 5;
+        }
+      }
+      if (jewelTribute > 0) {
+        addedMods.push(mkMod('Tribute', 'BASE', jewelTribute, jewelSrc));
+      }
+      if (lutLookup?.lookupNode) {
+        for (const node of [...smalls, ...notables]) {
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
+          if (hit) {
+            lutHits++;
+            if (hit.mode === 'replace') suppressedNodeIds.add(node.id);
+            lutLines.push(...hit.stats);
+          }
+        }
+      }
+    }
+
+    if (lutLines.length > 0) {
+      addedStatLines.push({
+        source: `${jewelSrc} [LUT]`,
+        lines: lutLines,
+      });
+    }
+
+    details.push({
+      nodeId,
+      jewelName: jewel.name,
+      jewelType: parsed.jewelType,
+      seed: parsed.seed,
+      conqueror: parsed.conqueror,
+      keystoneName: parsed.keystoneName,
+      radiusLabel: parsed.radiusLabel,
+      radiusPx,
+      nodesInRadius: inRadius.length,
+      smallsInRadius: smalls.length,
+      notablesInRadius: notables.length,
+      keystonesReplaced,
+      devotion: jewelDevotion,
+      lutHits,
+    });
+  }
+
+  return {
+    addedStatLines,
+    addedMods,
+    suppressedNodeIds,
+    supremeOstentation,
+    lifeGainAsEsPct,
+    noStrLifeBonus,
+    ...(noDexAccuracyBonus ? { noDexAccuracyBonus: true } : {}),
+    ...(noIntManaBonus ? { noIntManaBonus: true } : {}),
+    powerOfPurpose,
+    totalDevotion,
+    replacedKeystones,
+    details,
+  };
+}
