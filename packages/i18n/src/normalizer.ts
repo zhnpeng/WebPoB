@@ -21,6 +21,7 @@ function lookupStatTerm(terms: Record<string, string>, term: string): string {
  * words affect calculation and must survive an item clipboard round trip.
  */
 const ITEM_STAT_SUBJECTS: ReadonlyArray<readonly [string, string]> = [
+  ['Melee Damage', '近战伤害'], ['Projectile Damage', '投射物伤害'], ['Area Damage', '范围伤害'],
   ['Attack Speed', '攻击速度'], ['Cast Speed', '施法速度'], ['Movement Speed', '移动速度'],
   ['Armour', '护甲'], ['Evasion Rating', '闪避值'], ['Energy Shield', '能量护盾'],
   ['maximum Life', '最大生命'], ['maximum Mana', '最大魔力'], ['maximum Energy Shield', '最大能量护盾'],
@@ -411,7 +412,7 @@ function canonicalClientEnglish(english: string): string {
     .replace(/increased effect of Archon Buffs/gi, 'increased Effect of Archon Buffs')
     .replace(/^(\d+)% increased Magnitude of Aura Skills$/i, 'Aura Skills have $1% increased Magnitude')
     .replace(/to all Maximum Elemental Resistances/g, 'to all maximum Elemental Resistances')
-    .replace(/Critical Damage Bonus for Attack Damage/g, 'Critical Damage Bonus for Attacks')
+    .replace(/Critical Damage Bonus for Attacks/g, 'Critical Damage Bonus for Attack Damage')
     .replace(/^([\d.]+) Life Regeneration per second$/i, 'Regenerate $1 Life per second')
     .replace(/^Reflects opposite Ring$/i, 'Reflects your other Ring')
     .replace(/^Upgrades Radius to /i, 'Upgrades radius to ')
@@ -678,7 +679,7 @@ const OFFICIAL_ITEM_TEMPLATES: ReadonlyArray<readonly [string, string, string?]>
   ["{0}% increased Elemental Damage taken", "受到的元素伤害提高 {0}%"],
   ["{0}% increased Elemental Damage with Attack Skills", "攻击技能的元素伤害提高 {0}%", "攻擊技能增加 {0}% 元素傷害"],
   ["{0}% increased Elemental Damage with Attack Skills during any Flask Effect", "攻击技能的元素伤害在任意药剂生效期间提高 {0}%", "在任意藥劑效果期間，增加{0}%攻擊的元素傷害"],
-  ["{0}% increased Elemental Damage with Attacks", "攻击技能的元素伤害提高 {0}%", "增加{0}%攻擊元素傷害"],
+  ["{0}% increased Elemental Damage with Attacks", "攻击的元素伤害提高 {0}%", "增加{0}%攻擊元素傷害"],
   ["{0}% increased Elemental Damage with Melee Weapons", "近战武器造成的元素伤害提高 {0}%"],
   ["{0}% increased Enemy Stun Threshold", "敌人晕眩阈值提高 {0}%"],
   ["{0}% increased Enemy Stun Threshold with this Weapon", "该武器使敌人晕眩阈值提高 {0}%"],
@@ -1721,8 +1722,6 @@ function normalizeClientDescription(normalized: string): string | undefined {
       english = english.replace(/^Non-Vaal Strike Skills target (\d+) additional nearby Enem(?:y|ies)$/i, (_, count: string) => `Non-Vaal Strike Skills target ${count} additional nearby ${Number(count) === 1 ? 'Enemy' : 'Enemies'}`);
       english = english.replace(/^Projectiles Pierce 1 additional Targets?$/i, 'Projectiles Pierce an additional Target');
       english = english.replace(/^(-?\d+) (Prefix|Suffix) Modifiers? allowed$/i, (_, count: string, kind: string) => `${count} ${kind} Modifier${Math.abs(Number(count)) === 1 ? '' : 's'} allowed`);
-      // Keep established importer aliases when official descriptions share their wording.
-      english = english.replace(/increased effect of Socketed Augment Items/gi, 'increased effect of Socketed Items');
       for (const legacy of ZH_TO_EN_RULES) {
         const legacyMatch = normalized.match(legacy.zhPattern);
         if (!legacyMatch) continue;
@@ -2379,7 +2378,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   // Gain as Extra Damage (PoE 1 & PoE 2)
   {
     zhPattern: /^获得相当于伤害\s*(\d+)%\s*的所有元素额外伤害$/,
-    toEn: (_, v) => `Gain ${v}% of Damage as Extra Elemental Damage`,
+    toEn: (_, v) => `Gain ${v}% of Damage as Extra Damage of all Elements`,
   },
   {
     zhPattern: /^获得相当于伤害\s*(\d+)%\s*的额外(火焰|冰霜|冰冷|闪电|混沌)伤害$/,
@@ -2883,7 +2882,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   },
   {
     zhPattern: /^攻击伤害的暴击伤害加成\s*\+?(\d+)%$/,
-    toEn: (_, v) => `${v}% increased Critical Damage Bonus for Attacks`,
+    toEn: (_, v) => `${v}% increased Critical Damage Bonus for Attack Damage`,
   },
   {
     zhPattern: /^法术伤害的暴击伤害加成\s*\+?(\d+)%$/,
@@ -3985,13 +3984,14 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
     if (options?.target === 'import') {
       // Preserve the established ASCII import alias, while restoring the exact
       // Augment Items scope from native client wording for local rune scaling.
-      let imported = options.item && /增幅/.test(toSimplifiedZh(rawLine))
-        ? critical.replace(/effect of Socketed Items/gi, 'effect of Socketed Augment Items') : critical;
+      let imported = critical.replace(/^Gain ([\d.]+)% of Damage as Extra Elemental Damage$/i, 'Gain $1% of Damage as Extra Damage of all Elements');
+      if (options.item && /增幅器/.test(toSimplifiedZh(rawLine))) {
+        imported = imported.replace(/effect of Socketed Items/gi, 'effect of Socketed Augment Items');
+      }
       // Both client languages omit "maximum" in percentage on-kill recovery.
       // The PoE 2 item description is still a percentage of the maximum pool.
       if (options.item && /[\u3400-\u9fff]/.test(rawLine)) {
         imported = imported.replace(/^Recover ([\d.]+)% of (Life|Mana|Energy Shield) on Kill$/i, 'Recover $1% of maximum $2 on Kill');
-        imported = imported.replace(/Elemental Damage with Attack Skills/gi, 'Elemental Damage with Attacks');
       }
       return tags + imported;
     }
@@ -4005,6 +4005,7 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
       return `${/\{unscalable\}/i.test(tags) ? tags : '{unscalable}' + tags}Has +${localDefence[1]} to ${defence} per player level`;
     }
     return tags + critical
+    .replace(/^Reflects your other Ring$/i, 'Reflects opposite Ring')
     .replace(/increased effect of (Prefix|Suffix) Modifiers/gi, (_, kind: string) => `increased Effect of ${kind.toLowerCase() === 'prefix' ? 'Prefixes' : 'Suffixes'}`)
     .replace(/increased effect of Socketed Items/gi, 'increased effect of Socketed Augment Items')
     .replace(/^(Minion|Companion) Skills have (\d+)% increased Reservation Efficiency$/i, '$2% increased Reservation Efficiency of $1 Skills')
@@ -4084,6 +4085,26 @@ export function normalizeStatLineToEn(rawLine: string): string {
   // Normalize Traditional Chinese (International TW) modifiers to Simplified Chinese
   // so both CN and TW client lines reuse the full rule table seamlessly.
   const normalized = toSimplifiedZh(cleaned);
+  if (/^(?:映射另一枚戒指|映照对侧戒指|映照你的另一枚戒指)$/.test(normalized)) return wrapBonded('Reflects your other Ring');
+  // Native client descriptions must retain their mechanic and scope in one mod line.
+  // WeGame's older 增幅器 wording retains its generic import alias; item-aware
+  // PoE 2 normalization below restores Augment Items for local rune calculations.
+  const socketedEffect = normalized.match(/^镶嵌的?(增幅器?)?物品效果(?:提高|增加)\s*([\d.]+)%$/);
+  if (socketedEffect) return wrapBonded(`${socketedEffect[2]}% increased effect of Socketed ${socketedEffect[1] === '增幅' ? 'Augment ' : ''}Items`);
+  const elementalAttacks = normalized.match(/^攻击(技能)?的?元素伤害(?:提高|增加)\s*([\d.]+)%$/);
+  if (elementalAttacks) return wrapBonded(`${elementalAttacks[2]}% increased Elemental Damage with ${elementalAttacks[1] ? 'Attack Skills' : 'Attacks'}`);
+  const attackCriticalBonus = normalized.match(/^攻击伤害的暴击伤害加成(?:(?:提高|增加)\s*|\s*\+?)([\d.]+)%$/);
+  if (attackCriticalBonus) return wrapBonded(`${attackCriticalBonus[1]}% increased Critical Damage Bonus for Attack Damage`);
+  const damageMultiplier = normalized.match(/^(近战伤害|投射物伤害|范围伤害|元素伤害|法术伤害|攻击伤害|物理伤害|火焰伤害|冰霜伤害|闪电伤害|混沌伤害|持续伤害|伤害)(总增|总降)\s*([\d.]+)%$/);
+  if (damageMultiplier) {
+    const subjects: Record<string, string> = {
+      近战伤害: 'Melee Damage', 投射物伤害: 'Projectile Damage', 范围伤害: 'Area Damage',
+      元素伤害: 'Elemental Damage', 法术伤害: 'Spell Damage', 攻击伤害: 'Attack Damage',
+      物理伤害: 'Physical Damage', 火焰伤害: 'Fire Damage', 冰霜伤害: 'Cold Damage',
+      闪电伤害: 'Lightning Damage', 混沌伤害: 'Chaos Damage', 持续伤害: 'Damage over Time', 伤害: 'Damage',
+    };
+    return wrapBonded(`${damageMultiplier[3]}% ${damageMultiplier[2] === '总增' ? 'more' : 'less'} ${subjects[damageMultiplier[1]!]}`);
+  }
   const lifeRecovery = normalized.match(/^生命回复(?:提高|增加)\s*(\d+)%$/);
   if (lifeRecovery) return wrapBonded(`${lifeRecovery[1]}% increased Life Recovery`);
   const lessManaRecovery = normalized.match(/^魔力回复速度总降\s*(\d+)%$/);

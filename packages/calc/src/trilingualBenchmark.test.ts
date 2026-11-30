@@ -183,6 +183,32 @@ Iron Ring
     }
   });
 
+  it('Gate 3: the six corpus aliases retain single-line item mods and custom damage multipliers', () => {
+    const lines = [
+      'Gain 15% of Damage as Extra Damage of all Elements',
+      '95% increased effect of Socketed Items', '40% increased effect of Socketed Augment Items',
+      '34% increased Critical Damage Bonus for Attack Damage',
+      '60% increased Elemental Damage with Attacks', '60% increased Elemental Damage with Attack Skills',
+      'Reflects opposite Ring',
+    ];
+    for (const locale of chineseLocales) for (const line of lines) {
+      const localized = localizeStatLine(line, locale);
+      const normalized = normalizeStatLineToPoe2En(localized, { target: 'import', item: true });
+      expect(normalized, `${locale}/${line}`).toBe(line === 'Reflects opposite Ring' ? 'Reflects your other Ring' : line);
+      expect(normalized).not.toContain('\n');
+    }
+    for (const game of games) {
+      const baseline = cleanBuild(game);
+      baseline.config.customMods = '100% more melee damage\n39% More projectile damage\n20% less Spell Damage';
+      const expected = metrics(calculateBuild(baseline));
+      for (const locale of chineseLocales) {
+        const variant = structuredClone(baseline);
+        variant.config.customMods = baseline.config.customMods.split('\n').map(line => canonical(localizeStatLine(line, locale), game)).join('\n');
+        expect(metrics(calculateBuild(variant))).toEqual(expected);
+      }
+    }
+  });
+
   const clipboardCases: Array<{ game: GameId; base: string; cnBase: string; twBase: string; itemClass: string; cnClass: string; slot: 'Body Armour' | 'Amulet' | 'Weapon 1'; properties: string[]; cnProperties: string[]; twProperties: string[]; mods: string[]; cnMods: string[]; twMods: string[] }> = [
     {
       game: 'poe1', base: 'Vaal Regalia', cnBase: '瓦尔法衣', twBase: '瓦爾法衣', itemClass: 'Body Armours', cnClass: '胸甲', slot: 'Body Armour',

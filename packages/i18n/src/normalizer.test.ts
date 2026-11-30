@@ -3,6 +3,58 @@ import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } fr
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 
 describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
+  it('keeps the six import families single-line while preserving the Desktop export contract', () => {
+    const cases = [
+      ['Gain 15% of Damage as Extra Damage of all Elements', '获得相当于伤害 15% 的所有元素额外伤害', '獲得相當於傷害 15% 的所有元素額外傷害'],
+      ['95% increased effect of Socketed Items', '镶嵌的物品效果提高 95%', '增加 95% 鑲嵌的物品效果'],
+      ['40% increased effect of Socketed Augment Items', '镶嵌的增幅物品效果提高 40%', '增加 40% 鑲嵌的增幅物品效果'],
+      ['34% increased Critical Damage Bonus for Attack Damage', '攻击伤害的暴击伤害加成 34%', '增加 34% 攻擊傷害的暴擊傷害加成'],
+      ['60% increased Elemental Damage with Attacks', '攻击的元素伤害提高 60%', '增加 60% 攻擊元素傷害'],
+      ['60% increased Elemental Damage with Attack Skills', '攻击技能的元素伤害提高 60%', '增加 60% 攻擊技能元素傷害'],
+    ];
+    for (const [en, cn, tw] of cases) for (const raw of [cn!, tw!]) {
+      expect(normalizeStatLineToEn(raw)).toBe(en);
+      for (const options of [{ target: 'import' as const }, { target: 'import' as const, item: true }]) {
+        const back = normalizeStatLineToPoe2En(raw, options);
+        expect(back).toBe(en);
+        expect(back).not.toContain('\n');
+      }
+      for (const options of [undefined, { target: 'export' as const, item: true }]) {
+        const expected = en!.includes('Extra Damage of all Elements')
+          ? ['Fire', 'Cold', 'Lightning'].map(type => `Gain 15% of Damage as Extra ${type} Damage`).join('\n')
+          : en!.replace('effect of Socketed Items', 'effect of Socketed Augment Items');
+        expect(normalizeStatLineToPoe2En(raw, options)).toBe(expected);
+      }
+    }
+    for (const en of cases.map(row => row[0]!)) for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      expect(normalizeStatLineToPoe2En(localizeStatLine(en, locale), { target: 'import', item: true })).toBe(en);
+    }
+    expect(normalizeStatLineToPoe2En('{crafted}获得相当于伤害 15% 的所有元素额外伤害', { target: 'import' })).toBe('{crafted}Gain 15% of Damage as Extra Damage of all Elements');
+    expect(normalizeStatLineToPoe2En('镶嵌的增幅器物品效果提高 95%', { target: 'import' })).toBe('95% increased effect of Socketed Items');
+    expect(normalizeStatLineToPoe2En('镶嵌的增幅器物品效果提高 40%', { target: 'import', item: true })).toBe('40% increased effect of Socketed Augment Items');
+    for (const raw of ['映射另一枚戒指', '映照对侧戒指', '映照你的另一枚戒指', '映射另一枚戒指', '映照對側戒指', '映照你的另一枚戒指']) {
+      expect(normalizeStatLineToEn(raw)).toBe('Reflects your other Ring');
+      expect(normalizeStatLineToPoe2En(raw)).toBe('Reflects opposite Ring');
+      expect(normalizeStatLineToPoe2En(raw, { target: 'import' })).toBe('Reflects your other Ring');
+    }
+  });
+
+  it('round-trips more/less damage subjects and native TW word order in custom modifiers', () => {
+    const subjects = [
+      ['Melee Damage', '近战伤害'], ['Projectile Damage', '投射物伤害'], ['Area Damage', '范围伤害'],
+      ['Elemental Damage', '元素伤害'], ['Spell Damage', '法术伤害'], ['Attack Damage', '攻击伤害'],
+      ['Physical Damage', '物理伤害'], ['Fire Damage', '火焰伤害'], ['Cold Damage', '冰霜伤害'],
+      ['Lightning Damage', '闪电伤害'], ['Chaos Damage', '混沌伤害'], ['Damage over Time', '持续伤害'],
+    ];
+    for (const [subject, cn] of subjects) for (const [direction, cnDirection, twDirection] of [['more', '总增', '更多'], ['less', '总降', '更少']]) {
+      const en = `39% ${direction} ${subject}`;
+      const native = `39% ${twDirection}${toTraditionalZh(cn!)}`;
+      for (const raw of [`${cn}${cnDirection} 39%`, native, localizeStatLine(en.toLowerCase(), 'zh-CN'), localizeStatLine(en.toLowerCase(), 'zh-TW')]) {
+        expect(normalizeStatLineToEn(raw), raw).toBe(en);
+        expect(normalizeStatLineToPoe2En(raw), raw).toBe(en);
+      }
+    }
+  });
   it('preserves local/global defences, signed rolls, cluster wrappers and flask semantics in both directions', () => {
     const templates = [
       '85% increased Armour and Energy Shield', '85% increased Armour, Evasion and Energy Shield',
@@ -209,8 +261,8 @@ describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
       ['50% 的伤害优先从魔力扣除', '50% of Damage is taken from Mana before Life'],
       ['Bonded: 生命上限的 8% 转化为能量护盾', 'Bonded: 8% of Maximum Life Converted to Energy Shield'],
       ['你的暴击伤害加成为 250%', 'Your Critical Damage Bonus is 250%'],
-      ['攻击伤害的暴击伤害加成 20%', '20% increased Critical Damage Bonus for Attacks'],
-      ['Notable Passive Skills in Radius also grant 攻击伤害的暴击伤害加成 9%', 'Notable Passive Skills in Radius also grant 9% increased Critical Damage Bonus for Attacks'],
+      ['攻击伤害的暴击伤害加成 20%', '20% increased Critical Damage Bonus for Attack Damage'],
+      ['Notable Passive Skills in Radius also grant 攻击伤害的暴击伤害加成 9%', 'Notable Passive Skills in Radius also grant 9% increased Critical Damage Bonus for Attack Damage'],
       ['范围内显赫天赋同时提供 战矛暴击伤害加成 12%', 'Notable Passive Skills in Radius also grant 12% increased Critical Damage Bonus with Spears'],
       ['每 100 生命上限使非吟唱法术的暴击率提高 5%', 'Non-Channelling Spells have 5% increased Critical Hit Chance per 100 maximum Life'],
       ['每 100 生命上限使非吟唱法术的伤害提高 10%', 'Non-Channelling Spells deal 10% increased Damage per 100 maximum Life'],
