@@ -1,13 +1,19 @@
 import type { Locale, PassiveNode, PassiveTreeData } from '@webpob/core';
 import { getTimelessJewelData, getTimelessLutBuffer } from '@webpob/data';
 import { localizeStatLine, localizeText, t, type MessageKey } from '@webpob/i18n';
+import { createBinaryDatasetTimelessLutLookup, getTimelessAscendancyNodes, indexTimelessShard, resolveTimelessZorathPath,
+  visitTimelessAbyssSeed, type TimelessShardIndex } from './timelessAndTattooRuntime.js';
 
-export type SearchableTimelessJewelKey = 'lethalPride' | 'brutalRestraint' | 'militantFaith' | 'elegantHubris' | 'heroicTragedy';
-export type TimelessFinderJewelId = SearchableTimelessJewelKey | 'gloriousVanity';
+export type SearchableTimelessJewelKey = 'gloriousVanity' | 'lethalPride' | 'brutalRestraint' | 'militantFaith' | 'elegantHubris' | 'heroicTragedy'
+  | 'festeringVengeance' | 'extinguishingGrasp' | 'balefulDominion' | 'destructiveAspiration' | 'reclaimedMalevolence';
+export type TimelessFinderJewelId = SearchableTimelessJewelKey;
 interface LegionPassive { id: string; dn: string; sd: string[]; ks?: boolean; kind?: 'addition' | 'replace' }
-interface JewelLut { name: string; file: string; minSeed: number; maxSeed: number; seedStep: number; numSeeds: number; numNodes: number; localToGlobal: Record<string, number> }
+interface JewelLut { name: string; file?: string; storage?: string; shardTemplate?: string; socketIds?: number[]; ascendancyShard?: string; regionShardTemplate?: string;
+  minSeed: number; maxSeed: number; seedStep: number; numSeeds: number; numNodes: number; localToGlobal: Record<string, number> }
 interface Conqueror { jewel: string; conqueror: string; name: string; stats: string[]; legacy?: boolean }
-interface FinderDataset { radius: number; reachableNodeIds: number[]; legionPassives: Record<string, LegionPassive>; jewels: Record<SearchableTimelessJewelKey, JewelLut>; conquerorKeystones: Conqueror[] }
+interface FinderDataset { radius: number; reachableNodeIds: number[]; legionPassives: Record<string, LegionPassive>; jewels: Record<SearchableTimelessJewelKey, JewelLut>; conquerorKeystones: Conqueror[];
+  zorathNodeRegions: Record<string, number>; devotionVariants: Array<{ id: number; label: string; statLine: string; tradeStatId: string; legacy?: boolean }>;
+  abyssAscendancyNotables: Array<{ id: string; globalId: number; name: string; stats: string[] }> }
 export interface TimelessFinderConqueror { id: string; name: string; keystoneName: string; stats: string[] }
 export interface TimelessFinderJewel {
   id: TimelessFinderJewelId; name: string; minSeed: number; maxSeed: number; seedStep: number;
@@ -26,6 +32,7 @@ export interface TimelessSeedSearchParams {
   /** Missing minCount means zero; weights rank preferences without requiring each modifier. */
   desiredMods: ReadonlyArray<{ modId: number; weight: number; minCount?: number }>;
   minTotalWeight?: number; exactSeed?: number; limit?: number; locale?: Locale;
+  classId?: string; ascendancyId?: string; requiredAscendancyNotableId?: number | string;
 }
 export interface TimelessSeedMatch {
   seed: number; totalScore: number; matchedCounts: Record<number, number>;
@@ -35,9 +42,12 @@ export interface TimelessSeedMatch {
 }
 
 const KEYS: TimelessFinderJewelId[] = ['lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy', 'gloriousVanity'];
+KEYS.push('festeringVengeance', 'extinguishingGrasp', 'balefulDominion', 'destructiveAspiration', 'reclaimedMalevolence');
 const EN_NAMES: Record<TimelessFinderJewelId, string> = {
   lethalPride: 'Lethal Pride', brutalRestraint: 'Brutal Restraint', militantFaith: 'Militant Faith',
   elegantHubris: 'Elegant Hubris', heroicTragedy: 'Heroic Tragedy', gloriousVanity: 'Glorious Vanity',
+  festeringVengeance: 'Festering Vengeance', extinguishingGrasp: 'Extinguishing Grasp', balefulDominion: 'Baleful Dominion',
+  destructiveAspiration: 'Destructive Aspiration', reclaimedMalevolence: 'Reclaimed Malevolence',
 };
 function dataset(): FinderDataset {
   const data = getTimelessJewelData('poe1') as unknown as FinderDataset | null;
@@ -48,7 +58,9 @@ const message = (locale: Locale, key: string): string => t(locale, `timeless.${k
 const mode = (entry: LegionPassive): 'add' | 'replace' => entry.kind === 'replace' ? 'replace' : 'add';
 const isNotable = (entry: LegionPassive | undefined): entry is LegionPassive => Boolean(entry && !entry.ks && entry.sd.length && /_notable(?:_|$)/.test(entry.id));
 const distance = (a: PassiveNode, b: PassiveNode): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+const searchCache = new WeakMap<PassiveTreeData, Map<string, { data: FinderDataset; buffers: WeakRef<Uint8Array>[]; result: TimelessSeedMatch[] }>>();
 function conquerorFor(key: TimelessFinderJewelId, requested?: string): Conqueror {
+  if (key === 'reclaimedMalevolence' && (!requested || requested.toLowerCase() === 'zorath')) return { jewel: EN_NAMES[key], conqueror: 'Zorath', name: 'Ascendancy Notable', stats: [] };
   const options = dataset().conquerorKeystones.filter(c => c.jewel === EN_NAMES[key] && !c.legacy);
   const chosen = requested ? options.find(c => c.conqueror.toLowerCase() === requested.trim().toLowerCase()) : options[0];
   if (!chosen) throw new RangeError(`Unsupported conqueror for ${EN_NAMES[key]}`);
@@ -61,11 +73,11 @@ function localizedConqueror(c: Conqueror, locale: Locale): TimelessFinderConquer
 export function listTimelessFinderJewels(locale: Locale): TimelessFinderJewel[] {
   const data = dataset();
   return KEYS.map(id => {
-    const desc = id === 'gloriousVanity' ? undefined : data.jewels[id];
+    const desc = data.jewels[id];
     return { id, name: message(locale, `jewel.${id}`), minSeed: desc?.minSeed ?? 100, maxSeed: desc?.maxSeed ?? 8000,
       seedStep: desc?.seedStep ?? 1, lutFile: desc?.file, supportsSeedSearch: Boolean(desc),
       ...(desc ? {} : { unsupportedReason: message(locale, 'gloriousVanityExplanation') }),
-      conquerors: data.conquerorKeystones.filter(c => c.jewel === EN_NAMES[id] && !c.legacy).map(c => localizedConqueror(c, locale)) };
+      conquerors: (id === 'reclaimedMalevolence' ? [conquerorFor(id)] : data.conquerorKeystones.filter(c => c.jewel === EN_NAMES[id] && !c.legacy)).map(c => localizedConqueror(c, locale)) };
   });
 }
 function inRadius(tree: PassiveTreeData, socket: PassiveNode): PassiveNode[] {
@@ -100,104 +112,189 @@ function modDescription(id: number, entry: LegionPassive, locale: Locale): Searc
 }
 export function listSearchableTimelessMods(jewelKey: SearchableTimelessJewelKey, locale: Locale): SearchableTimelessMod[] {
   const data = dataset();
-  return [...new Set(Object.values(data.jewels[jewelKey].localToGlobal))].flatMap(id => {
+  const r2 = data.jewels[jewelKey].storage === 'r2';
+  const mods = [...new Set(Object.values(data.jewels[jewelKey].localToGlobal))].flatMap(id => {
     const entry = data.legionPassives[String(id)];
-    return isNotable(entry) ? [modDescription(id, entry, locale)] : [];
+    return entry && !entry.ks && entry.sd.length && (r2 || isNotable(entry)) ? [modDescription(id, entry, locale)] : [];
   });
+  const pseudo = jewelKey === 'lethalPride' ? [-2, 'totalStrength'] : jewelKey === 'brutalRestraint' ? [-3, 'totalDexterity'] : jewelKey === 'militantFaith' ? [-4, 'totalDevotion'] : null;
+  if (pseudo) mods.unshift({ id: Number(pseudo[0]), rawId: String(pseudo[1]), mode: 'add', displayName: message(locale, String(pseudo[1])), statLines: [message(locale, String(pseudo[1]))], searchText: message(locale, String(pseudo[1])).toLowerCase() });
+  return mods;
 }
-const PRESETS: Record<SearchableTimelessJewelKey, number[]> = {
+const PRESETS: Partial<Record<SearchableTimelessJewelKey, number[]>> = {
   lethalPride: [44, 40, 41, 64, 62, 63], brutalRestraint: [83, 76, 89, 91, 67, 90],
   militantFaith: [93, 438, 434, 432, 431], elegantHubris: [467, 469, 481, 448, 450, 453],
   heroicTragedy: [507, 511, 509, 499, 512, 505],
 };
+function dataStatLines(id: number): string[] { return dataset().legionPassives[String(id)]?.sd ?? []; }
 export function getPopularTimelessModPresets(jewelKey: SearchableTimelessJewelKey, locale: Locale): SearchableTimelessMod[] {
   const mods = listSearchableTimelessMods(jewelKey, locale);
-  return PRESETS[jewelKey].flatMap(id => mods.find(mod => mod.id === id) ?? []);
+  return PRESETS[jewelKey]?.flatMap(id => mods.find(mod => mod.id === id) ?? []) ?? mods.filter(m => /damage|life|resistance|armour|energy[_ ]shield|ascendancy/i.test([m.rawId, ...dataStatLines(m.id)].join(' '))).slice(0, 6);
 }
 
-/** Typed byte decoding and scalar ranking stay in the hot path; only winning rows are localized. */
+export function resolveTimelessJewelLutFiles(params: { jewelKey: TimelessFinderJewelId; socketNodeId: number; tree?: PassiveTreeData; classId?: string; allocatedNodeIds?: Iterable<number> }): string[] {
+  const data = dataset(), desc = data.jewels[params.jewelKey];
+  if (desc.file) return [desc.file];
+  if (desc.ascendancyShard) {
+    const nodes = params.tree ? resolveTimelessZorathPath(params.tree, params.socketNodeId, params.classId, params.allocatedNodeIds) : [];
+    const regions = [...new Set(nodes.map(id => data.zorathNodeRegions[String(id)]).filter((r): r is number => r !== undefined && r >= 0))].sort();
+    return [`r2:${desc.ascendancyShard}`, ...regions.map(r => `r2:${desc.regionShardTemplate!.replace('{region}', String(r))}`)];
+  }
+  return desc.socketIds?.includes(params.socketNodeId) && desc.shardTemplate ? [`r2:${desc.shardTemplate.replace('{socketId}', String(params.socketNodeId))}`] : [];
+}
+export function listMilitantFaithDevotionMods(locale: Locale) {
+  return dataset().devotionVariants.map(mod => ({ ...mod, label: locale === 'en' ? mod.label : localizeStatLine(mod.statLine, locale), localizedStatLine: localizeStatLine(mod.statLine, locale) }));
+}
+export function listZorathAscendancyNotables(locale: Locale) {
+  return dataset().abyssAscendancyNotables.map(mod => ({ ...mod, name: message(locale, `abyssAscendancy.${mod.id}`), stats: mod.stats.map(line => localizeStatLine(line, locale)) }));
+}
+
+/** Counts are matching nodes, while Total Attribute/Devotion pseudo-mods count points.
+ * Variable rolls do not silently change the meaning of Minimum count or Weight. */
 export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): TimelessSeedMatch[] {
   const { tree, jewelKey, socketNodeId, desiredMods, scope } = params;
   if (tree.game !== 'poe1') return [];
   const data = dataset(), desc = data.jewels[jewelKey], locale = params.locale ?? 'en';
-  if (!desc) throw new RangeError('This jewel does not support seed search');
+  if (!desc) throw new RangeError('Unknown Timeless Jewel');
   const socket = tree.nodes[socketNodeId];
-  if (!socket || socket.kind !== 'jewel' || socket.id >= 65536 || socket.ascendancyId) return [];
-  if (scope !== 'allocated' && scope !== 'all_in_radius') throw new RangeError('Invalid search scope');
-  const conqueror = localizedConqueror(conquerorFor(jewelKey, params.conqueror), locale);
-  const allocated = new Set(params.allocatedNodeIds);
-  const lut = getTimelessLutBuffer(desc.file);
-  if (!lut || lut.length < desc.numNodes * desc.numSeeds) throw new Error('The Timeless Jewel seed table has not been loaded');
-  const indices = new Map(data.reachableNodeIds.map((id, index) => [id, index]));
-  const nodes = inRadius(tree, socket).filter(n => scope === 'all_in_radius' || allocated.has(n.id));
-  const rows = nodes.map(n => indices.get(n.id)! * desc.numSeeds);
-  const isAllocated = nodes.map(n => allocated.has(n.id));
-  const globalIds = new Int32Array(256).fill(-1), valid = new Uint8Array(256);
+  if (!socket || socket.kind !== 'jewel' || socketNodeId >= 65536 || socket.ascendancyId) return [];
+  if (!['allocated', 'all_in_radius'].includes(scope)) throw new RangeError('Invalid search scope');
+  const conqueror = localizedConqueror(conquerorFor(jewelKey, params.conqueror === 'any' ? undefined : params.conqueror), locale);
+  const allocated = new Set(params.allocatedNodeIds), r2 = desc.storage === 'r2';
+  const files = resolveTimelessJewelLutFiles(params);
+  if (!files.length) return [];
+  const buffers = files.map(file => getTimelessLutBuffer(file));
+  if (buffers.some(b => !b)) throw new Error('The Timeless Jewel seed table has not been loaded');
+  const cacheKey = JSON.stringify([jewelKey, socketNodeId, [...allocated].sort((a, b) => a - b), scope, desiredMods, params.minTotalWeight,
+    params.exactSeed, params.limit, locale, params.classId, params.ascendancyId, params.requiredAscendancyNotableId, params.conqueror,
+    Object.values(tree.nodes).map(n => [n.id, n.x, n.y, n.kind, n.ascendancyId, n.name, n.adjacent])]);
+  const cached = searchCache.get(tree)?.get(cacheKey);
+  if (cached && cached.data === data && buffers.every((buffer, i) => buffer === cached.buffers[i]?.deref())) return structuredClone(cached.result);
+  const shards = r2 ? buffers.map(b => indexTimelessShard(b!)) : [];
+  const lut = buffers[0]!;
+  const path = jewelKey === 'reclaimedMalevolence' ? new Set(resolveTimelessZorathPath(tree, socketNodeId, params.classId, allocated)) : undefined;
+  const asc = shards.find(s => s.magic === 'ABZA');
+  const possible = new Set(r2 ? shards.flatMap(s => s.nodes) : data.reachableNodeIds);
+  const nodes = [...possible].map(id => tree.nodes[id]).filter((n): n is PassiveNode => Boolean(n && n.id < 65536 && !['start', 'jewel', 'mastery', 'keystone'].includes(n.kind)
+    && (r2 ? true : n.kind === 'notable') && (r2 || distance(n, socket) <= data.radius ** 2)
+    && (jewelKey === 'reclaimedMalevolence' ? path!.has(n.id) || Boolean(n.ascendancyId) : !n.ascendancyId)
+    && (scope === 'all_in_radius' || allocated.has(n.id) || (jewelKey === 'reclaimedMalevolence' && Boolean(n.ascendancyId)))));
+  const nodeSet = new Set(nodes.map(n => n.id)), indices = new Map(data.reachableNodeIds.map((id, i) => [id, i]));
+  const globalIds = new Int32Array(256), valid = new Uint8Array(256);
   for (let byte = 0; byte < 256; byte++) {
-    const id = desc.localToGlobal[String(byte)] ?? byte;
-    globalIds[byte] = id;
-    valid[byte] = Number(isNotable(data.legionPassives[String(id)]));
+    const id = desc.localToGlobal[String(byte)] ?? byte; globalIds[byte] = id;
+    const entry = data.legionPassives[String(id)]; valid[byte] = Number(entry && !entry.ks && entry.sd.length && (r2 || isNotable(entry)));
   }
   const available = new Set(listSearchableTimelessMods(jewelKey, 'en').map(m => m.id));
-  const desired = new Map<number, { weight: number; minCount: number }>();
-  for (const mod of desiredMods) {
-    if (!available.has(mod.modId) || !Number.isFinite(mod.weight) || !Number.isInteger(mod.minCount ?? 0) || (mod.minCount ?? 0) < 0 || desired.has(mod.modId)) throw new RangeError('Invalid or duplicate desired modifier');
-    desired.set(mod.modId, { weight: mod.weight, minCount: mod.minCount ?? 0 });
-  }
-  const limit = params.limit ?? 50;
-  if (!Number.isInteger(limit) || limit < 0 || !Number.isFinite(params.minTotalWeight ?? 0)) throw new RangeError('Invalid search limit or minimum score');
-  if (!limit || !nodes.length) return [];
-  const exactIndex = params.exactSeed === undefined ? undefined : (params.exactSeed - desc.minSeed) / desc.seedStep;
-  if (exactIndex !== undefined && (!Number.isInteger(exactIndex) || exactIndex < 0 || exactIndex >= desc.numSeeds)) return [];
-  type RankedSeed = { index: number; score: number; matched: number; allocated: number };
-  const compare = (a: RankedSeed, b: RankedSeed): number => b.score - a.score || b.matched - a.matched || b.allocated - a.allocated || a.index - b.index;
-  const requested = [...desired];
-  const top: RankedSeed[] = [], counts = new Uint16Array(Math.max(...globalIds) + 1);
-  for (let seed = exactIndex ?? 0, end = exactIndex === undefined ? desc.numSeeds : exactIndex + 1; seed < end; seed++) {
-    // Count at most the candidate notables; clearing only touched IDs avoids a large per-seed fill.
-    let score = 0, matched = 0, allocatedMatched = 0;
-    for (let n = 0; n < rows.length; n++) {
-      const byte = lut[rows[n]! + seed]!;
-      if (!valid[byte]) continue;
-      const id = globalIds[byte]!, wanted = desired.get(id);
-      counts[id]!++;
-      if (wanted || desired.size === 0) {
-        matched++;
-        if (isAllocated[n]) allocatedMatched++;
-      }
-    }
-    for (const [id, mod] of requested) score += counts[id]! * mod.weight;
-    const accept = score >= (params.minTotalWeight ?? -Infinity) && requested.every(([id, mod]) => counts[id]! >= mod.minCount);
-    for (const row of rows) counts[globalIds[lut[row + seed]!]!] = 0;
-    if (!accept) continue;
-    const candidate = { index: seed, score, matched, allocated: allocatedMatched };
-    if (top.length === limit && compare(candidate, top[top.length - 1]!) >= 0) continue;
-    let low = 0, high = top.length;
-    while (low < high) { const middle = (low + high) >>> 1; if (compare(candidate, top[middle]!) < 0) high = middle; else low = middle + 1; }
-    top.splice(low, 0, candidate);
-    if (top.length > limit) top.pop();
-  }
-  const keystone = nearbyKeystones(tree, socket, allocated)[0];
-  return top.map(winner => {
-    const matchedCounts: Record<number, number> = Object.fromEntries([...desired.keys()].map(id => [id, 0]));
-    const notableChanges = nodes.flatMap(node => {
-      const byte = lut[indices.get(node.id)! * desc.numSeeds + winner.index]!;
-      if (!valid[byte]) return [];
-      const id = globalIds[byte]!, entry = data.legionPassives[String(id)]!;
-      if (desired.has(id) || desired.size === 0) matchedCounts[id] = (matchedCounts[id] ?? 0) + 1;
-      const mod = modDescription(id, entry, locale);
-      return [{ nodeId: node.id, nodeName: localizeText(node.name, locale), allocated: allocated.has(node.id), mode: mod.mode,
-        ...(mod.mode === 'replace' ? { replacementName: mod.displayName } : {}), stats: mod.statLines,
-        ...(desired.has(id) ? { matchedModId: id } : {}) }];
-    });
-    return { seed: desc.minSeed + winner.index * desc.seedStep, totalScore: winner.score, matchedCounts,
-      totalMatchedNotables: winner.matched, allocatedMatchedNotables: winner.allocated, notableChanges,
-      ...(keystone ? { keystoneReplace: { targetKeystoneNodeId: keystone.id, targetKeystoneName: localizeText(keystone.name, locale),
-        newKeystoneName: conqueror.keystoneName, stats: conqueror.stats } } : {}) };
+  const requested = desiredMods.map(mod => {
+    if (!available.has(mod.modId) || !Number.isFinite(mod.weight) || !Number.isInteger(mod.minCount ?? 0) || (mod.minCount ?? 0) < 0) throw new RangeError('Invalid desired modifier');
+    return { ...mod, minCount: mod.minCount ?? 0 };
   });
+  if (new Set(requested.map(m => m.modId)).size !== requested.length) throw new RangeError('Duplicate desired modifier');
+  const weights = new Map(requested.map(m => [m.modId, m.weight]));
+  const limit = params.limit ?? 50;
+  if (!Number.isInteger(limit) || limit < 0 || !Number.isFinite(params.minTotalWeight ?? 0)) throw new RangeError('Invalid limit or minimum score');
+  const exact = params.exactSeed === undefined ? undefined : (params.exactSeed - desc.minSeed) / desc.seedStep;
+  if (exact !== undefined && (!Number.isInteger(exact) || exact < 0 || exact >= desc.numSeeds)) return [];
+  if (!limit || !nodes.length) return [];
+  const requiredAsc = params.requiredAscendancyNotableId === undefined ? undefined : data.abyssAscendancyNotables.find(n => n.id === params.requiredAscendancyNotableId || n.globalId === Number(params.requiredAscendancyNotableId))?.globalId;
+  if (params.requiredAscendancyNotableId !== undefined && (requiredAsc === undefined || !asc || !params.ascendancyId)) return [];
+  const pseudoId = jewelKey === 'lethalPride' ? -2 : jewelKey === 'brutalRestraint' ? -3 : jewelKey === 'militantFaith' ? -4 : 0;
+  const countPoints = weights.has(pseudoId);
+  let smallPoints = 0;
+  if (countPoints) for (const n of Object.values(tree.nodes)) {
+    if (n.kind !== 'small' || n.ascendancyId || n.id >= 65536 || distance(n, socket) > data.radius ** 2 || (scope === 'allocated' && !allocated.has(n.id))) continue;
+    const attribute = /^(?:Strength|Dexterity|Intelligence)$/.test(n.name.en);
+    smallPoints += pseudoId === -4 ? attribute ? 10 : 5 : attribute ? 2 : 4;
+  }
+  const maxId = Math.max(...Object.values(desc.localToGlobal), ...data.abyssAscendancyNotables.map(n => n.globalId)) + 1;
+  const counts = new Uint16Array(maxId), touched: number[] = [], nodeMatches = new Set<number>();
+  const pointValues = new Uint16Array(maxId);
+  if (countPoints) {
+    const attr = pseudoId === -2 ? 'Strength' : pseudoId === -3 ? 'Dexterity' : 'Devotion';
+    for (const id of Object.values(desc.localToGlobal)) pointValues[id] = Number(data.legionPassives[String(id)]?.sd.join(' ').match(new RegExp(`^\\+(\\d+) to ${attr}$`))?.[1] ?? 0);
+  }
+  let points = 0, matching = 0, allocatedMatching = 0, ascMatched = false;
+  const record = (node: number, id: number) => {
+    if (!nodeSet.has(node)) return;
+    if (counts[id] === 0) touched.push(id);
+    counts[id]!++;
+    if (id === requiredAsc) ascMatched = true;
+    if (countPoints) points += pointValues[id]!;
+    if ((weights.has(id) || !requested.length) && !nodeMatches.has(node)) { nodeMatches.add(node); matching++; if (allocated.has(node) || tree.nodes[node]?.ascendancyId) allocatedMatching++; }
+  };
+
+  const visit = (seed: number) => {
+    if (!r2) { for (const n of nodes) { const byte = lut[indices.get(n.id)! * desc.numSeeds + seed]!; if (valid[byte]) record(n.id, globalIds[byte]!); } return; }
+    if (shards[0]!.magic === 'GVS1') {
+      const index = shards[0]!;
+      for (const n of nodes) {
+        const offsets = index.nodeOffsets.get(n.id); if (!offsets) continue;
+        const p = offsets[seed]!, size = offsets[seed + 1]! - p;
+        if (size <= 3) record(n.id, globalIds[index.bytes[p]!]!);
+        else {
+          const half = size / 2; let bias = 0;
+          for (let i = 0; i < half; i++) {
+            const id = globalIds[index.bytes[p + i]!]!;
+            let duplicate = false;
+            for (let j = 0; j < i; j++) if (globalIds[index.bytes[p + j]!] === id) duplicate = true;
+            if (!duplicate) record(n.id, id);
+            bias += id <= 21 ? 1 : -1;
+          }
+          record(n.id, bias >= 0 ? 413 : 414);
+        }
+      }
+      return;
+    }
+    const selected = path ? new Set([...path, ...(asc ? getTimelessAscendancyNodes(asc, seed, params.ascendancyId) : [])]) : nodeSet;
+    for (const shard of shards) visitTimelessAbyssSeed(shard, seed, desc.localToGlobal, (node, id) => record(node, id), selected);
+  };
+  type Ranked = { index: number; score: number; matched: number; allocated: number };
+  const compare = (a: Ranked, b: Ranked) => b.score - a.score || b.matched - a.matched || b.allocated - a.allocated || a.index - b.index;
+  const winners: Ranked[] = [];
+  for (let s = exact ?? 0, end = exact === undefined ? desc.numSeeds : exact + 1; s < end; s++) {
+    points = smallPoints; matching = 0; allocatedMatching = 0; ascMatched = false; nodeMatches.clear();
+    visit(s);
+    let score = 0, acceptable = requiredAsc === undefined || ascMatched;
+    for (const mod of requested) { const count = mod.modId === pseudoId ? points : counts[mod.modId] ?? 0; score += count * mod.weight; if (count < mod.minCount) acceptable = false; }
+    for (const id of touched) counts[id] = 0; touched.length = 0;
+    if (!acceptable || score < (params.minTotalWeight ?? -Infinity)) continue;
+    const row = { index: s, score, matched: matching, allocated: allocatedMatching };
+    if (winners.length === limit && compare(row, winners[winners.length - 1]!) >= 0) continue;
+    let low = 0, high = winners.length;
+    while (low < high) { const middle = (low + high) >>> 1; if (compare(row, winners[middle]!) < 0) high = middle; else low = middle + 1; }
+    winners.splice(low, 0, row); if (winners.length > limit) winners.pop();
+  }
+  const lookup = createBinaryDatasetTimelessLutLookup(getTimelessJewelData('poe1'), getTimelessLutBuffer)!;
+  const keystone = jewelKey === 'reclaimedMalevolence' ? undefined : nearbyKeystones(tree, socket, allocated)[0];
+  const result = winners.map(row => {
+    points = smallPoints; nodeMatches.clear(); visit(row.index);
+    const matchedCounts: Record<number, number> = {};
+    for (const mod of requested) matchedCounts[mod.modId] = mod.modId === pseudoId ? points : counts[mod.modId] ?? 0;
+    if (!requested.length) for (const id of touched) matchedCounts[id] = counts[id]!;
+    for (const id of touched) counts[id] = 0; touched.length = 0;
+    const selected = path ? new Set([...path, ...(asc ? getTimelessAscendancyNodes(asc, row.index, params.ascendancyId) : [])]) : nodeSet;
+    const seed = desc.minSeed + row.index * desc.seedStep;
+    const notableChanges = nodes.flatMap(node => {
+      if (!selected.has(node.id)) return [];
+      const hit = lookup.lookupNode!(desc.name, seed, node.id, socketNodeId); if (!hit || !hit.stats.length) return [];
+      const id = !r2 ? globalIds[lut[indices.get(node.id)! * desc.numSeeds + row.index]!]! : hit.components?.find(c => weights.has(c.id))?.id;
+      const name = hit.name ? localizeStatLine(hit.name, locale) : undefined;
+      return [{ nodeId: node.id, nodeName: localizeText(node.name, locale), allocated: allocated.has(node.id) || Boolean(node.ascendancyId), mode: hit.mode,
+        ...(hit.mode === 'replace' ? { replacementName: locale !== 'en' && !/[\u3400-\u9fff]/.test(name ?? '') ? hit.stats.map(l => localizeStatLine(l, locale)).join(' · ') : name } : {}),
+        stats: hit.stats.map(line => localizeStatLine(line, locale)), ...(id !== undefined && weights.has(id) ? { matchedModId: id } : {}) }];
+    });
+    return { seed, totalScore: row.score, matchedCounts, totalMatchedNotables: row.matched, allocatedMatchedNotables: row.allocated, notableChanges,
+      ...(keystone ? { keystoneReplace: { targetKeystoneNodeId: keystone.id, targetKeystoneName: localizeText(keystone.name, locale), newKeystoneName: conqueror.keystoneName, stats: conqueror.stats } } : {}) };
+  });
+  const cache = searchCache.get(tree) ?? new Map();
+  cache.delete(cacheKey); cache.set(cacheKey, { data, buffers: buffers.map(b => new WeakRef(b!)), result: structuredClone(result) });
+  if (cache.size > 8) cache.delete(cache.keys().next().value!);
+  searchCache.set(tree, cache);
+  return result;
 }
 
-export interface TimelessJewelItemParams { jewelKey: TimelessFinderJewelId; seed: number; conqueror: string; devotionMod1?: string; devotionMod2?: string }
+export interface TimelessJewelItemParams { jewelKey: TimelessFinderJewelId; seed: number; conqueror: string; devotionMod1?: string; devotionMod2?: string; devotionVariant1?: number; devotionVariant2?: number }
 function validateSeed(key: TimelessFinderJewelId, seed: number): void {
   const meta = listTimelessFinderJewels('en').find(jewel => jewel.id === key);
   if (!meta || !Number.isInteger(seed) || seed < meta.minSeed || seed > meta.maxSeed || (seed - meta.minSeed) % meta.seedStep !== 0) throw new RangeError('Invalid Timeless Jewel seed');
@@ -206,7 +303,7 @@ export function buildTimelessJewelItemText(params: TimelessJewelItemParams): str
   const { jewelKey, seed } = params;
   validateSeed(jewelKey, seed);
   const conqueror = conquerorFor(jewelKey, params.conqueror).conqueror;
-  const lines: Record<TimelessFinderJewelId, string> = {
+  const lines: Partial<Record<TimelessFinderJewelId, string>> = {
     lethalPride: `Commanded leadership over ${seed} warriors under ${conqueror}`,
     brutalRestraint: `Denoted service of ${seed} dekhara in the akhara of ${conqueror}`,
     militantFaith: `Carved to glorify ${seed} new faithful converted by High Templar ${conqueror}`,
@@ -214,23 +311,37 @@ export function buildTimelessJewelItemText(params: TimelessJewelItemParams): str
     heroicTragedy: `Remembrancing ${seed} songworthy deeds by the line of ${conqueror}`,
     gloriousVanity: `Bathed in the blood of ${seed} sacrificed in the name of ${conqueror}`,
   };
-  const devotion = jewelKey === 'militantFaith' ? [params.devotionMod1, params.devotionMod2].filter((s): s is string => Boolean(s)) : [];
+  const variantLine = (id?: number): string | undefined => {
+    if (id === undefined || id === 1) return undefined;
+    const mod = dataset().devotionVariants.find(v => v.id === id);
+    if (!mod) throw new RangeError('Invalid Devotion variant');
+    return mod.statLine;
+  };
+  const devotion = jewelKey === 'militantFaith' ? [params.devotionMod1 ?? variantLine(params.devotionVariant1), params.devotionMod2 ?? variantLine(params.devotionVariant2)].filter((s): s is string => Boolean(s)) : [];
   if (devotion.some(line => /[\r\n]/.test(line) || !/per \d+ Devotion/i.test(line))) throw new RangeError('Invalid Devotion modifier');
-  const cultures: Record<TimelessFinderJewelId, string> = { lethalPride: 'Karui', brutalRestraint: 'Maraketh',
+  const cultures: Partial<Record<TimelessFinderJewelId, string>> = { lethalPride: 'Karui', brutalRestraint: 'Maraketh',
     militantFaith: 'Templars', elegantHubris: 'Eternal Empire', heroicTragedy: 'Kalguur', gloriousVanity: 'Vaal' };
-  return ['Rarity: UNIQUE', EN_NAMES[jewelKey], 'Timeless Jewel', 'Limited to: 1 Historic', 'Radius: Large', 'Implicits: 0',
-    lines[jewelKey], ...devotion, `Passives in radius are Conquered by the ${cultures[jewelKey]}`, 'Historic'].join('\n');
+  const bases: Partial<Record<TimelessFinderJewelId, string>> = { festeringVengeance: 'Murderous Eye Jewel', extinguishingGrasp: 'Searching Eye Jewel',
+    balefulDominion: 'Hypnotic Eye Jewel', destructiveAspiration: 'Ghastly Eye Jewel', reclaimedMalevolence: 'Assembled Eye Jewel' };
+  const abyssal = Boolean(bases[jewelKey]);
+  const seedLine = lines[jewelKey] ?? (jewelKey === 'reclaimedMalevolence' ? `Binding ${seed} souls to phylacteries to sustain Zorath` : `Subjugating ${seed} souls in the thrall of ${conqueror}`);
+  return ['Rarity: UNIQUE', EN_NAMES[jewelKey], bases[jewelKey] ?? 'Timeless Jewel', 'Limited to: 1 Historic', ...(abyssal ? [] : ['Radius: Large']), 'Implicits: 0',
+    seedLine, ...devotion, abyssal ? 'Passives affected are Conquered by the Abyssal' : `Passives in radius are Conquered by the ${cultures[jewelKey]}`, 'Historic'].join('\n');
 }
-export function buildTimelessTradeQueryJson(params: { jewelKey: TimelessFinderJewelId; seeds: number[]; conqueror?: string; realm?: 'intl' | 'tencent' }): { tradeBaseUrl: string; queryJson: string } {
+export function buildTimelessTradeQueryJson(params: { jewelKey: TimelessFinderJewelId; seeds: number[]; conqueror?: string; realm?: 'intl' | 'tencent'; devotionVariantIds?: number[] }): { tradeBaseUrl: string; queryJson: string } {
   const seeds = [...new Set(params.seeds)];
   if (!seeds.length) throw new RangeError('At least one seed is required');
   seeds.forEach(seed => validateSeed(params.jewelKey, seed));
-  const conqueror = conquerorFor(params.jewelKey, params.conqueror).conqueror;
+  const conquerors = params.conqueror === 'any' ? listTimelessFinderJewels('en').find(j => j.id === params.jewelKey)!.conquerors.map(c => c.id)
+    : [conquerorFor(params.jewelKey, params.conqueror).conqueror];
   // Official Trade /api/trade/data/stats provides these conqueror-specific numeric seed filters.
-  const statId = `explicit.pseudo_timeless_jewel_${conqueror.toLowerCase()}`;
+  const filters = seeds.flatMap(seed => conquerors.map(c => ({ id: `explicit.pseudo_timeless_jewel_${c.toLowerCase()}`, value: { min: seed, max: seed }, disabled: false }))).slice(0, 180);
   const tencent = params.realm === 'tencent';
   const query = { query: { status: { option: 'online' }, name: tencent ? message('zh-CN', `jewel.${params.jewelKey}`) : EN_NAMES[params.jewelKey],
-    type: tencent ? '永恒珠宝' : 'Timeless Jewel', stats: [{ type: 'count', value: { min: 1 },
-      filters: seeds.map(seed => ({ id: statId, value: { min: seed, max: seed }, disabled: false })) }] }, sort: { price: 'asc' } };
+    stats: [{ type: 'count', value: { min: 1 }, filters },
+      ...(params.jewelKey === 'militantFaith' && params.devotionVariantIds?.length ? [{ type: 'and', filters: [...new Set(params.devotionVariantIds)].map(id => {
+        const mod = dataset().devotionVariants.find(v => v.id === id); if (!mod) throw new RangeError('Invalid Devotion variant');
+        return { id: mod.tradeStatId, disabled: false };
+      }) }] : [])] }, sort: { price: 'asc' } };
   return { tradeBaseUrl: tencent ? 'https://poe.game.qq.com/trade/search' : 'https://www.pathofexile.com/trade/search', queryJson: JSON.stringify(query) };
 }

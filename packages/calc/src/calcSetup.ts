@@ -420,6 +420,8 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     game: build.game,
     lutLookup: timelessLutLookup,
     useOfficialSmallNodeRules: Boolean(timelessDataset),
+    classId: build.classId,
+    ascendancyId: build.ascendancyId,
   });
   const tattooEval = evaluateTattoosAndRunegrafts(build, tree, activeTreeNodes, {
     socketedJewels: activeSocketedJewels,

@@ -183,6 +183,7 @@ export type TimelessJewelType =
   | 'Militant Faith'
   | 'Elegant Hubris'
   | 'Heroic Tragedy'
+  | 'Festering Vengeance' | 'Extinguishing Grasp' | 'Baleful Dominion' | 'Destructive Aspiration' | 'Reclaimed Malevolence'
   | 'Undying Hate';
 
 export interface ParsedTimelessJewel {
@@ -198,6 +199,7 @@ export interface TimelessLutNodeEntry {
   mode: 'add' | 'replace';
   stats: string[];
   name?: string;
+  components?: Array<{ id: number; mode: 'add' | 'replace'; stats: string[]; name: string }>;
 }
 
 export interface TimelessLutLookup {
@@ -205,7 +207,9 @@ export interface TimelessLutLookup {
     jewelType: TimelessJewelType | string,
     seed: number,
     nodeId: number,
+    socketNodeId?: number,
   ): TimelessLutNodeEntry | null;
+  affectedNodes?(jewelType: string, seed: number, socketNodeId: number, tree: PassiveTreeData, allocated: Set<number>, classId?: string, ascendancyId?: string): number[];
 }
 
 export interface CompactTimelessJewelLutSection {
@@ -295,6 +299,8 @@ export interface EvaluateTimelessJewelsOptions {
   lutLookup?: TimelessLutLookup;
   /** Explicit game override (defaults to `tree.game`). */
   game?: GameId;
+  classId?: string;
+  ascendancyId?: string;
   /** When true, uses exact PoB1/PoB2 `smallNodeEffects` (+2/+4 Str/Dex on smalls only, LUT-driven Militant Faith notable Devotion, PoE 1 Kalguur +1%/+2% Ward). */
   useOfficialSmallNodeRules?: boolean;
 }
@@ -380,7 +386,13 @@ export function createCompactTimelessLutLookup(
 
 interface BinaryDatasetJewelDesc {
   name: string;
-  file: string;
+  file?: string;
+  storage?: string;
+  shardTemplate?: string;
+  socketIds?: number[];
+  ascendancyShard?: string;
+  regionShardTemplate?: string;
+  nodeRegions?: Record<string, number>;
   minSeed: number;
   maxSeed: number;
   seedStep?: number;
@@ -395,6 +407,190 @@ interface BinaryDatasetPassiveEntry {
   sd?: string[];
   ks?: boolean;
   kind?: 'addition' | 'replace';
+  stats?: Record<string, { fmt: string; index: number; min: number; max: number }>;
+  sortedStats?: string[];
+}
+
+/** Indexed offsets retain only numbers; decoded rolls and display strings are created for winners only. */
+export interface TimelessShardIndex {
+  magic: string; bytes: Uint8Array; view: DataView; numSeeds: number; minSeed: number; seedStep: number;
+  nodes: number[]; nodeOffsets: Map<number, Uint32Array>; seedOffsets?: Uint32Array;
+  ascendancies: Map<string, Uint32Array>; end: number;
+}
+const shardIndices = new WeakMap<Uint8Array, TimelessShardIndex>();
+export function indexTimelessShard(bytes: Uint8Array): TimelessShardIndex {
+  const previous = shardIndices.get(bytes);
+  if (previous) return previous;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magic = String.fromCharCode(...bytes.subarray(0, 4));
+  const result: TimelessShardIndex = { magic, bytes, view, numSeeds: 0, minSeed: 100, seedStep: 1,
+    nodes: [], nodeOffsets: new Map(), ascendancies: new Map(), end: 0 };
+  const u16 = (p: number): number => view.getUint16(p, true);
+  const skip = (p: number): number => {
+    const count = bytes[p++]!;
+    for (let i = 0; i < count; i++) { const n = bytes[p + 2]!; p += 3 + n * 2; }
+    if (p > bytes.length) throw new Error('Truncated Timeless shard');
+    return p;
+  };
+  let p: number;
+  if (magic === 'GVS1') {
+    const count = u16(4); result.numSeeds = u16(6);
+    result.nodes = Array.from({ length: count }, (_, i) => u16(8 + i * 2));
+    const headers = 8 + count * 2;
+    p = headers + count * result.numSeeds;
+    for (let n = 0; n < count; n++) {
+      const offsets = new Uint32Array(result.numSeeds + 1);
+      for (let s = 0; s < result.numSeeds; s++) { offsets[s] = p; p += bytes[headers + n * result.numSeeds + s]!; }
+      offsets[result.numSeeds] = p;
+      result.nodeOffsets.set(result.nodes[n]!, offsets);
+    }
+  } else if (magic === 'ABS1') {
+    result.minSeed = u16(8); result.seedStep = u16(12);
+    result.numSeeds = (u16(10) - result.minSeed) / result.seedStep + 1;
+    const seeds = new Uint32Array(result.numSeeds + 1), nodes = new Set<number>();
+    p = 14;
+    for (let s = 0; s < result.numSeeds; s++) {
+      seeds[s] = p;
+      const count = bytes[p++]!;
+      for (let i = 0; i < count; i++) { nodes.add(u16(p)); p = skip(p + 2); }
+    }
+    seeds[result.numSeeds] = p; result.seedOffsets = seeds; result.nodes = [...nodes];
+  } else if (magic === 'ABZA' || magic === 'ABZR') {
+    const start = magic === 'ABZA' ? 4 : 6;
+    result.minSeed = u16(start); result.seedStep = u16(start + 4);
+    result.numSeeds = (u16(start + 2) - result.minSeed) / result.seedStep + 1;
+    const count = u16(start + 6); p = start + 8;
+    result.nodes = Array.from({ length: count }, (_, i) => u16(p + i * 2)); p += count * 2;
+    for (const id of result.nodes) {
+      const offsets = new Uint32Array(result.numSeeds + 1);
+      for (let s = 0; s < result.numSeeds; s++) { offsets[s] = p; p = skip(p); }
+      offsets[result.numSeeds] = p; result.nodeOffsets.set(id, offsets);
+    }
+    if (magic === 'ABZA') {
+      if (String.fromCharCode(...bytes.subarray(p, p + 4)) !== 'ASCS') throw new Error('Missing Timeless ascendancy index');
+      const count = u16(p + 4); p += 6;
+      for (let i = 0; i < count; i++) {
+        const length = bytes[p++]!; const name = new TextDecoder().decode(bytes.subarray(p, p + length)); p += length;
+        const offsets = new Uint32Array(result.numSeeds);
+        for (let s = 0; s < result.numSeeds; s++) { offsets[s] = p; p += 1 + bytes[p]! * 2; }
+        result.ascendancies.set(name.toLowerCase(), offsets);
+      }
+    }
+  } else throw new Error('Unknown Timeless shard format');
+  if (!Number.isInteger(result.numSeeds) || result.numSeeds <= 0 || p !== bytes.length) throw new Error('Invalid Timeless shard length');
+  result.end = p; shardIndices.set(bytes, result);
+  return result;
+}
+
+export interface TimelessRollComponent { id: number; type: number; rolls: number[] }
+export function visitTimelessAbyssSeed(index: TimelessShardIndex, seedIndex: number, mapping: Record<string, number>,
+  visit: (nodeId: number, id: number, type: number, rollOffset: number, rollCount: number) => void, wanted?: ReadonlySet<number>): void {
+  const { bytes, view } = index;
+  const modification = (node: number, start: number): number => {
+    let p = start; const count = bytes[p++]!;
+    for (let i = 0; i < count; i++) {
+      const type = bytes[p++]!, local = bytes[p++]!, rolls = bytes[p++]!;
+      if (!wanted || wanted.has(node)) visit(node, mapping[String(local)] ?? local, type, p, rolls);
+      p += rolls * 2;
+    }
+    return p;
+  };
+  if (index.seedOffsets) {
+    let p = index.seedOffsets[seedIndex]!; const count = bytes[p++]!;
+    for (let i = 0; i < count; i++) { const node = view.getUint16(p, true); p = modification(node, p + 2); }
+  } else {
+    for (const node of wanted ?? index.nodes) {
+      const offsets = index.nodeOffsets.get(node);
+      if (offsets) modification(node, offsets[seedIndex]!);
+    }
+  }
+}
+export function getTimelessAscendancyNodes(index: TimelessShardIndex, seedIndex: number, ascendancy?: string): number[] {
+  const offsets = index.ascendancies.get(ascendancy?.toLowerCase() ?? '');
+  if (!offsets) return [];
+  const p = offsets[seedIndex]!, count = index.bytes[p]!;
+  return Array.from({ length: count }, (_, i) => index.view.getUint16(p + 1 + i * 2, true));
+}
+function replaceTimelessRoll(line: string, key: string, mod: { fmt: string; min: number; max: number }, roll: number): string {
+  if (!Number.isFinite(roll)) throw new Error('Missing Timeless roll');
+  if (mod.fmt === 'g') {
+    if (key.includes('per_minute')) roll = Math.floor(roll / 60 * 10 + 0.5) / 10;
+    else if (key.includes('permyriad')) roll /= 100;
+    else if (key.includes('_ms')) roll /= 1000;
+  }
+  return mod.min !== mod.max ? line.split(`(${mod.min}-${mod.max})`).join(String(roll))
+    : mod.min !== roll ? line.split(String(mod.min)).join(String(roll)) : line;
+}
+export function formatTimelessAbyssComponent(passive: BinaryDatasetPassiveEntry, rolls: number[]): string[] {
+  return (passive.sd ?? []).map(source => {
+    let line = source;
+    for (const [key, mod] of Object.entries(passive.stats ?? {})) {
+      let roll = rolls[mod.index - 1]!;
+      if (roll < 0 && mod.min >= 0) roll = -roll;
+      line = replaceTimelessRoll(line, key, mod, roll);
+    }
+    return line;
+  });
+}
+export function decodeTimelessGvNode(index: TimelessShardIndex, seedIndex: number, nodeId: number,
+  desc: { localToGlobal?: Record<string, number> }, passives: Record<string, BinaryDatasetPassiveEntry>, notable: boolean,
+  mightId = 413, legacyId = 414): TimelessLutNodeEntry | null {
+  const offsets = index.nodeOffsets.get(nodeId);
+  if (!offsets) return null;
+  const start = offsets[seedIndex]!, size = offsets[seedIndex + 1]! - start;
+  if (![2, 3, 6, 8].includes(size)) return null;
+  const count = size <= 3 ? 1 : size / 2;
+  const values = Array.from(index.bytes.subarray(start, start + size), (v, i) => i < count ? desc.localToGlobal?.[String(v)] ?? v : v);
+  if (size <= 3) {
+    const passive = passives[String(values[0])]; if (!passive) return null;
+    return { mode: 'replace', name: passive.dn, stats: (passive.sd ?? []).map((line, i) => {
+      const key = passive.sortedStats?.[i]!, mod = passive.stats?.[key];
+      return mod ? replaceTimelessRoll(line, key, mod, values[notable ? mod.index : 1]!) : line;
+    }), components: [{ id: values[0]!, mode: 'replace', name: passive.dn ?? '', stats: (passive.sd ?? []).map((line, i) => {
+      const key = passive.sortedStats?.[i]!, mod = passive.stats?.[key];
+      return mod ? replaceTimelessRoll(line, key, mod, values[notable ? mod.index : 1]!) : line;
+    }) }] };
+  }
+  // Bias uses converted GLOBAL IDs, matching PassiveSpec's val <= 21 rule.
+  const bias = values.slice(0, count).reduce((sum, id) => sum + (id <= 21 ? 1 : -1), 0);
+  const passive = passives[String(bias >= 0 ? mightId : legacyId)];
+  const sums = new Map<number, number>();
+  for (let i = 0; i < count; i++) sums.set(values[i]!, (sums.get(values[i]!) ?? 0) + values[count + i]!);
+  const components = [...sums].map(([id, roll]) => {
+    const addition = passives[String(id)]!;
+    const stats = (addition.sd ?? []).map(source => {
+      let line = source;
+      for (const [key, mod] of Object.entries(addition.stats ?? {})) line = replaceTimelessRoll(line, key, mod, roll);
+      return line;
+    });
+    return { id, mode: 'add' as const, name: addition.dn ?? '', stats };
+  });
+  return { mode: 'replace', name: passive?.dn, stats: components.flatMap(c => c.stats).sort(), components };
+}
+
+/** Upstream path ignores jewel/keystone/class roots. An allocated connection wins over an unallocated shortcut. */
+export function resolveTimelessZorathPath(tree: PassiveTreeData, socketNodeId: number, classId?: string, allocatedNodeIds?: Iterable<number>): number[] {
+  const starts = Object.values(tree.nodes).filter(n => n.kind === 'start' && !n.ascendancyId && (!classId || n.classStartId?.toLowerCase() === classId.toLowerCase()));
+  const roots = new Set(starts.map(n => n.id));
+  const allocated = new Set(allocatedNodeIds ?? []);
+  const walk = (restricted: boolean): number[] | null => {
+    const parents = new Map<number, number>([[socketNodeId, -1]]), queue = [socketNodeId];
+    for (let i = 0; i < queue.length; i++) {
+      const id = queue[i]!;
+      if (roots.has(id)) {
+        const result: number[] = []; let current = id;
+        while (current !== -1) { const node = tree.nodes[current]; if (node && !['start', 'jewel', 'keystone', 'mastery'].includes(node.kind)) result.push(current); current = parents.get(current) ?? -1; }
+        return result;
+      }
+      for (const next of tree.nodes[id]?.adjacent ?? []) {
+        const node = tree.nodes[next];
+        if (!node || node.ascendancyId || next >= 65536 || parents.has(next) || (restricted && !allocated.has(next) && !roots.has(next))) continue;
+        parents.set(next, id); queue.push(next);
+      }
+    }
+    return null;
+  };
+  return (allocated.has(socketNodeId) ? walk(true) : null) ?? walk(false) ?? [];
 }
 
 /**
@@ -419,15 +615,55 @@ export function createBinaryDatasetTimelessLutLookup(
 
   const jewelsByName = new Map<string, BinaryDatasetJewelDesc>();
   for (const desc of Object.values(rawJewels)) {
-    if (desc?.name && desc.file) {
+    if (desc?.name) {
       jewelsByName.set(desc.name.trim().toLowerCase(), desc);
     }
   }
 
   return {
-    lookupNode(jewelType, seed, nodeId): TimelessLutNodeEntry | null {
+    affectedNodes(jewelType, seed, socketNodeId, tree, allocated, classId, ascendancyId) {
+      const desc = jewelsByName.get(jewelType.toLowerCase());
+      if (!desc || desc.storage !== 'r2') return [];
+      const selected = new Set<number>();
+      if (desc.ascendancyShard) {
+        for (const id of resolveTimelessZorathPath(tree, socketNodeId, classId, allocated)) selected.add(id);
+        const bytes = getBuffer(`r2:${desc.ascendancyShard}`);
+        if (bytes) for (const id of getTimelessAscendancyNodes(indexTimelessShard(bytes), (seed - desc.minSeed) / (desc.seedStep ?? 1), ascendancyId)) selected.add(id);
+      } else if (desc.shardTemplate) {
+        const bytes = getBuffer(`r2:${desc.shardTemplate.replace('{socketId}', String(socketNodeId))}`);
+        if (bytes) {
+          const index = indexTimelessShard(bytes);
+          if (index.magic === 'GVS1') index.nodes.forEach(id => selected.add(id));
+          else visitTimelessAbyssSeed(index, (seed - desc.minSeed) / (desc.seedStep ?? 1), desc.localToGlobal ?? {}, id => { selected.add(id); });
+        }
+      }
+      return [...selected];
+    },
+    lookupNode(jewelType, seed, nodeId, socketNodeId): TimelessLutNodeEntry | null {
       const desc = jewelsByName.get(jewelType.trim().toLowerCase());
       if (!desc) return null;
+      if (desc.storage === 'r2') {
+        const seedIndex = (seed - desc.minSeed) / (desc.seedStep ?? 1);
+        if (!Number.isInteger(seedIndex) || seedIndex < 0 || seedIndex >= desc.numSeeds) return null;
+        const region = desc.nodeRegions?.[String(nodeId)];
+        const file = desc.ascendancyShard
+          ? region === -1 ? desc.ascendancyShard : region !== undefined ? desc.regionShardTemplate?.replace('{region}', String(region)) : undefined
+          : socketNodeId === undefined ? undefined : desc.shardTemplate?.replace('{socketId}', String(socketNodeId));
+        if (!file) return null;
+        const bytes = getBuffer(`r2:${file}`); if (!bytes) return null;
+        const index = indexTimelessShard(bytes);
+        if (index.magic === 'GVS1') return decodeTimelessGvNode(index, seedIndex, nodeId, desc, rawPassives, rawNodes.includes(nodeId),
+          Number(dataset.mightOfTheVaalGlobalId ?? 413), Number(dataset.legacyOfTheVaalGlobalId ?? 414));
+        const components: NonNullable<TimelessLutNodeEntry['components']> = [];
+        visitTimelessAbyssSeed(index, seedIndex, desc.localToGlobal ?? {}, (_node, id, type, offset, count) => {
+          const passive = rawPassives[String(id)]; if (!passive) return;
+          const rolls = Array.from({ length: count }, (_, i) => index.view.getInt16(offset + i * 2, true));
+          components.push({ id, mode: type === 1 ? 'replace' : 'add', name: passive.dn ?? '', stats: formatTimelessAbyssComponent(passive, rolls) });
+        }, new Set([nodeId]));
+        if (!components.length) return null;
+        return { mode: components.some(c => c.mode === 'replace') ? 'replace' : 'add', name: components.find(c => c.mode === 'replace')?.name,
+          stats: components.flatMap(c => c.stats), components };
+      }
       const nodeIdx = nodeIdToIndex.get(nodeId);
       if (nodeIdx === undefined || nodeIdx < 0 || nodeIdx >= desc.numNodes) return null;
       const step = desc.seedStep && desc.seedStep > 0 ? desc.seedStep : 1;
@@ -437,7 +673,7 @@ export function createBinaryDatasetTimelessLutLookup(
       const seedIdx = Math.floor(offset / step);
       if (seedIdx < 0 || seedIdx >= desc.numSeeds) return null;
 
-      const buf = getBuffer(desc.file);
+      const buf = desc.file ? getBuffer(desc.file) : null;
       if (!buf) return null;
       const byteIndex = nodeIdx * desc.numSeeds + seedIdx;
       if (byteIndex < 0 || byteIndex >= buf.length) return null;
@@ -480,6 +716,18 @@ function getConquerorKeystoneSpec(
   game: GameId,
 ): TimelessConquerorSpec | null {
   const c = conqueror.trim().toLowerCase();
+
+  if (game === 'poe1' && ['Festering Vengeance', 'Extinguishing Grasp', 'Baleful Dominion', 'Destructive Aspiration'].includes(jewelType)) {
+    const specs: Record<string, { name: string; lines: string[] }> = {
+      tecrod: { name: 'Overwhelming Hate', lines: ['20% less maximum Life', 'Increases and reductions to Maximum Life also apply to Maximum Rage at 20% Value'] },
+      ulaman: { name: 'Weighted Exchange', lines: ['Take 15% more damage from Non-Critical Strikes', 'Take 30% less damage from Critical Strikes'] },
+      kurgal: { name: 'Reconstructed Essence', lines: ['Life Recoup also recovers Mana', '50% less recovery from Recoup'] },
+      amanamu: { name: 'The Loyal Few', lines: ['Minions take 10% less Damage while you have a Zombie', 'Minions deal 10% more Damage while you have a Skeleton',
+        'Minions gain 10% of Non-Chaos Damage as extra Chaos Damage while you have a Spectre', 'Maximum number of raised Spectres, Skeletons and Zombies is 1'] },
+    };
+    const spec = specs[c];
+    if (spec) return { keystoneName: spec.name, descriptionLines: spec.lines, buildMods: source => parseModLines(spec.lines, source) };
+  }
 
   switch (jewelType) {
     case 'Glorious Vanity':
@@ -865,6 +1113,7 @@ function getConquerorKeystoneSpec(
       }
       return null;
   }
+  return null;
 }
 
 function canonicalCapitalize(s: string): string {
@@ -974,6 +1223,13 @@ export function parseTimelessJewel(
       conqueror = canonicalCapitalize(m[2]!);
       continue;
     }
+    m = line.match(/Subjugating (\d+) souls in the thrall of (Tecrod|Ulaman|Kurgal|Amanamu)/i);
+    if (m && game === 'poe1') {
+      const names: Record<string, TimelessJewelType> = { tecrod: 'Festering Vengeance', ulaman: 'Extinguishing Grasp', kurgal: 'Baleful Dominion', amanamu: 'Destructive Aspiration' };
+      jewelType = names[m[2]!.toLowerCase()]!; seed = Number(m[1]); conqueror = canonicalCapitalize(m[2]!); continue;
+    }
+    m = line.match(/Binding (\d+) souls to phylacteries to sustain Zorath/i);
+    if (m && game === 'poe1') { jewelType = 'Reclaimed Malevolence'; seed = Number(m[1]); conqueror = 'Zorath'; }
   }
 
   if (!jewelType) return null;
@@ -1118,7 +1374,9 @@ export function evaluateTimelessJewels(
     if (!socketNode) continue;
 
     const radiusPx = getJewelRadiusPx(parsed.radiusLabel, game, tree.version);
-    const inRadius = getAllocatedNodesInRadius(
+    const abyssal = game === 'poe1' && ['Festering Vengeance', 'Extinguishing Grasp', 'Baleful Dominion', 'Destructive Aspiration', 'Reclaimed Malevolence'].includes(parsed.jewelType);
+    const affected = abyssal ? lutLookup?.affectedNodes?.(parsed.jewelType, parsed.seed, nodeId, tree, activeTreeNodes, options?.classId, options?.ascendancyId) ?? [] : [];
+    const inRadius = abyssal ? affected.filter(id => activeTreeNodes.has(id) || Boolean(tree.nodes[id]?.ascendancyId)).map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)) : getAllocatedNodesInRadius(
       socketNode,
       tree,
       activeTreeNodes,
@@ -1184,7 +1442,7 @@ export function evaluateTimelessJewels(
       }
       if (lutLookup?.lookupNode) {
         for (const n of notables) {
-          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, n.id);
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, n.id, nodeId);
           if (hit) {
             lutHits++;
             if (hit.mode === 'replace') suppressedNodeIds.add(n.id);
@@ -1197,7 +1455,7 @@ export function evaluateTimelessJewels(
       for (const node of [...smalls, ...notables]) {
         suppressedNodeIds.add(node.id);
         if (lutLookup?.lookupNode) {
-          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id);
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
           if (hit) {
             lutHits++;
             lutLines.push(...hit.stats);
@@ -1221,7 +1479,7 @@ export function evaluateTimelessJewels(
       }
       if (lutLookup?.lookupNode) {
         for (const node of [...smalls, ...notables]) {
-          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id);
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
           if (hit) {
             lutHits++;
             if (hit.mode === 'replace') suppressedNodeIds.add(node.id);
@@ -1246,7 +1504,7 @@ export function evaluateTimelessJewels(
       }
       if (lutLookup?.lookupNode) {
         for (const node of [...smalls, ...notables]) {
-          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id);
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
           if (hit) {
             lutHits++;
             if (hit.mode === 'replace') suppressedNodeIds.add(node.id);
@@ -1265,7 +1523,7 @@ export function evaluateTimelessJewels(
       }
       for (const n of notables) {
         if (lutLookup?.lookupNode) {
-          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, n.id);
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, n.id, nodeId);
           if (hit) {
             lutHits++;
             if (hit.mode === 'replace') suppressedNodeIds.add(n.id);
@@ -1286,7 +1544,7 @@ export function evaluateTimelessJewels(
       }
       if (lutLookup?.lookupNode) {
         for (const s of smalls) {
-          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, s.id);
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, s.id, nodeId);
           if (hit) {
             lutHits++;
             if (hit.mode === 'replace') suppressedNodeIds.add(s.id);
@@ -1356,13 +1614,23 @@ export function evaluateTimelessJewels(
       }
       if (lutLookup?.lookupNode) {
         for (const node of [...smalls, ...notables]) {
-          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id);
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
           if (hit) {
             lutHits++;
             if (hit.mode === 'replace') suppressedNodeIds.add(node.id);
             lutLines.push(...hit.stats);
           }
         }
+      }
+    } else if (abyssal) {
+      for (const node of inRadius) {
+        // Conqueror keystones are applied once by the semantic keystone pipeline above.
+        if (node.kind === 'keystone') continue;
+        const hit = lutLookup?.lookupNode?.(parsed.jewelType, parsed.seed, node.id, nodeId);
+        if (!hit) continue;
+        lutHits++;
+        if (hit.mode === 'replace') suppressedNodeIds.add(node.id);
+        lutLines.push(...hit.stats);
       }
     } else if (parsed.jewelType === 'Undying Hate') {
       // Official PoB 2 `Classes/PassiveSpec.lua:1779-1786` (`conqueredBy.conqueror.type == "abyss"`):
@@ -1382,7 +1650,7 @@ export function evaluateTimelessJewels(
       }
       if (lutLookup?.lookupNode) {
         for (const node of [...smalls, ...notables]) {
-          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id);
+          const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
           if (hit) {
             lutHits++;
             if (hit.mode === 'replace') suppressedNodeIds.add(node.id);

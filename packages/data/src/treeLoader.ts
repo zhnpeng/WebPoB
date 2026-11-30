@@ -1624,6 +1624,20 @@ export const OFFICIAL_POE2_RUNES_FILE = 'poe2-runes.json';
 
 const timelessJewelStore: Partial<Record<GameId, TimelessJewelDataset | null>> = {};
 const timelessLutBufferStore: Record<string, Uint8Array> = {};
+const timelessR2Lru = new Map<string, true>();
+const timelessLutInflight = new Map<string, Promise<Uint8Array | null>>();
+const timelessR2Key = /^r2:(gv|abyss-(?:tecrod|ulaman|kurgal|amanamu|zorath))\/[a-z0-9-]+\.bin$/;
+
+function touchTimelessR2(key: string): void {
+  if (!key.startsWith('r2:')) return;
+  timelessR2Lru.delete(key);
+  timelessR2Lru.set(key, true);
+  while (timelessR2Lru.size > 16) {
+    const oldest = timelessR2Lru.keys().next().value!;
+    timelessR2Lru.delete(oldest);
+    delete timelessLutBufferStore[oldest];
+  }
+}
 let poe2RunesStore: Poe2RunesDataset | null = null;
 
 function normalizeLutKey(file: string): string {
@@ -1635,12 +1649,16 @@ export function registerTimelessLutBuffer(file: string, rawBytes: Uint8Array): v
   const key = normalizeLutKey(file);
   if (key) {
     timelessLutBufferStore[key] = rawBytes;
+    touchTimelessR2(key);
   }
 }
 
 /** Returns a previously registered raw binary Timeless Jewel LUT buffer, or `null`. */
 export function getTimelessLutBuffer(file: string): Uint8Array | null {
-  return timelessLutBufferStore[normalizeLutKey(file)] ?? null;
+  const key = normalizeLutKey(file);
+  const buffer = timelessLutBufferStore[key] ?? null;
+  if (buffer) touchTimelessR2(key);
+  return buffer;
 }
 
 /**
@@ -1652,10 +1670,15 @@ export async function loadTimelessLutBuffer(
   basePath = '/data',
 ): Promise<Uint8Array | null> {
   const key = normalizeLutKey(file);
-  if (timelessLutBufferStore[key]) return timelessLutBufferStore[key]!;
+  const cached = getTimelessLutBuffer(key);
+  if (cached) return cached;
+  if (key.startsWith('r2:') && !timelessR2Key.test(key)) return null;
+  const pending = timelessLutInflight.get(key);
+  if (pending) return pending;
   if (typeof fetch !== 'function') return null;
-  try {
-    const url = `${basePath.replace(/\/+$/, '')}/${key}`;
+  const task = (async () => { try {
+    const origin = /^https?:\/\//.test(basePath) ? new URL(basePath).origin : '';
+    const url = key.startsWith('r2:') ? `${origin}/api/timeless-lut/${key.slice(3)}` : `${basePath.replace(/\/+$/, '')}/${key}`;
     const res = await fetch(url);
     if (!res.ok) return null;
     if (typeof DecompressionStream === 'function' && res.body) {
@@ -1663,16 +1686,20 @@ export async function loadTimelessLutBuffer(
       const inflatedStream = res.body.pipeThrough(ds);
       const ab = await new Response(inflatedStream).arrayBuffer();
       const bytes = new Uint8Array(ab);
-      timelessLutBufferStore[key] = bytes;
+      registerTimelessLutBuffer(key, bytes);
       return bytes;
     }
+    // R2 objects are always compressed: never register compressed bytes as a valid LUT.
+    if (key.startsWith('r2:')) return null;
     const ab = await res.arrayBuffer();
     const bytes = new Uint8Array(ab);
-    timelessLutBufferStore[key] = bytes;
+    registerTimelessLutBuffer(key, bytes);
     return bytes;
   } catch {
     return null;
-  }
+  } })();
+  timelessLutInflight.set(key, task);
+  try { return await task; } finally { timelessLutInflight.delete(key); }
 }
 
 /** Registers optional Timeless Jewel dataset in memory for a game. */

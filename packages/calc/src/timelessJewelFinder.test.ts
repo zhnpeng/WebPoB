@@ -1,37 +1,42 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, PassiveTreeData } from '@webpob/core';
 import { createEmptyBuild, getTreeForGame, hydrateCompactTree, registerTreeData, registerTimelessJewelData,
   registerTimelessLutBuffer, registerGemsData, registerBaseItems, registerUniques, registerLocaleOverlay,
+  getTimelessLutBuffer, loadTimelessLutBuffer,
   type CompactTreePayload, type CompactGemsPayload, type CompactBaseItemsPayload, type CompactUniquesPayload, type LocaleOverlayPack } from '@webpob/data';
 import { buildToPobXml, xmlToBuild, parseItemText } from '@webpob/codec';
 import { UI_MESSAGES, localizeStatLine, normalizeStatLineToEn } from '@webpob/i18n';
-import { calculateBuild, createBinaryDatasetTimelessLutLookup, evaluateTimelessJewels, parseModLine, parseTimelessJewel, runCalcSetup } from './index.js';
+import { calculateBuild, createBinaryDatasetTimelessLutLookup, evaluateTimelessJewels, parseModLine, parseTimelessJewel, runCalcSetup,
+  indexTimelessShard, visitTimelessAbyssSeed, decodeTimelessGvNode, formatTimelessAbyssComponent, getTimelessAscendancyNodes, resolveTimelessZorathPath } from './index.js';
 import { buildTimelessJewelItemText, buildTimelessTradeQueryJson, getPopularTimelessModPresets,
   listSearchableTimelessMods, listTimelessFinderJewels, listTimelessJewelSockets, searchTimelessJewelSeeds,
+  resolveTimelessJewelLutFiles, listMilitantFaithDevotionMods, listZorathAscendancyNotables,
   type SearchableTimelessJewelKey, type TimelessSeedSearchParams } from './timelessJewelFinder.js';
 
 const dataDir = path.resolve(__dirname, '../../../apps/web/public/data');
 const read = <T,>(file: string): T => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8')) as T;
 const data = read<{ radius: number; reachableNodeIds: number[]; legionPassives: Record<string, { id: string; sd: string[]; ks?: boolean }>;
   jewels: Record<SearchableTimelessJewelKey, { file: string; minSeed: number; maxSeed: number; seedStep: number; numSeeds: number; localToGlobal: Record<string, number> }> }>('poe1-timeless-jewels.json');
-const keys = Object.keys(data.jewels) as SearchableTimelessJewelKey[];
+type ClassicKey = 'lethalPride' | 'brutalRestraint' | 'militantFaith' | 'elegantHubris' | 'heroicTragedy';
+const keys: ClassicKey[] = ['lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'];
 const buffers = new Map<string, Uint8Array>();
 let tree: PassiveTreeData;
 let socket: number;
 let allocated: Set<number>;
-const desired: Record<SearchableTimelessJewelKey, number> = { lethalPride: 40, brutalRestraint: 67, militantFaith: 93, elegantHubris: 469, heroicTragedy: 507 };
+const desired: Record<ClassicKey, number> = { lethalPride: 40, brutalRestraint: 67, militantFaith: 93, elegantHubris: 469, heroicTragedy: 507 };
 const leaks = /\[[^\]|]+\|[^\]]+\]|\{\d+\}|\b(?:undefined|NaN)\b/;
 const lookup = () => createBinaryDatasetTimelessLutLookup(data, file => buffers.get(file) ?? null)!;
-const params = (key: SearchableTimelessJewelKey): TimelessSeedSearchParams => ({ tree, allocatedNodeIds: allocated, socketNodeId: socket,
+const params = (key: ClassicKey): TimelessSeedSearchParams => ({ tree, allocatedNodeIds: allocated, socketNodeId: socket,
   jewelKey: key, scope: 'all_in_radius', desiredMods: [{ modId: desired[key], weight: 3, minCount: 1 }], limit: 10 });
 
 describe('PoE 1 Timeless Jewel Finder — real LUT reverse search and calculation parity', () => {
   beforeAll(() => {
     registerTimelessJewelData('poe1', data);
     for (const desc of Object.values(data.jewels)) {
+      if (!desc.file) continue;
       const bytes = inflateRawSync(fs.readFileSync(path.join(dataDir, desc.file)));
       buffers.set(desc.file, bytes);
       registerTimelessLutBuffer(desc.file, bytes);
@@ -51,11 +56,11 @@ describe('PoE 1 Timeless Jewel Finder — real LUT reverse search and calculatio
     })]);
   });
 
-  it('provides six trilingual jewels, only current conquerors, and an explicit Glorious Vanity limitation', () => {
+  it('provides eleven trilingual seed-searchable jewels and current conquerors', () => {
     const uniques = read<CompactUniquesPayload>('poe1-uniques.json').uniques;
     for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
       const jewels = listTimelessFinderJewels(locale);
-      expect(jewels).toHaveLength(6);
+      expect(jewels).toHaveLength(11);
       for (const jewel of jewels) {
         expect(jewel.name).not.toMatch(leaks);
         if (locale !== 'en') expect(jewel.name).toMatch(/[\u3400-\u9fff]/);
@@ -67,8 +72,8 @@ describe('PoE 1 Timeless Jewel Finder — real LUT reverse search and calculatio
         }
       }
       const vanity = jewels.find(j => j.id === 'gloriousVanity')!;
-      expect(vanity.supportsSeedSearch).toBe(false);
-      expect(vanity.unsupportedReason).toBeTruthy();
+      expect(vanity.supportsSeedSearch).toBe(true);
+      expect(vanity.unsupportedReason).toBeUndefined();
       expect(vanity.lutFile).toBeUndefined();
     }
     expect(Object.keys(UI_MESSAGES.en).sort()).toEqual(Object.keys(UI_MESSAGES['zh-CN']).sort());
@@ -106,7 +111,7 @@ describe('PoE 1 Timeless Jewel Finder — real LUT reverse search and calculatio
         // The normalizer's established Spell Critical Chance aliases have identical parsed modifiers.
         expect(parseModLine(normalizeStatLineToEn(line), 'test')).toEqual(parseModLine(original.statLines[i]!, 'test'));
       }
-      expect(mod.rawId).toMatch(/_notable(?:_|$)/);
+      if (mod.id >= 0) expect(mod.rawId).toMatch(/_notable(?:_|$)/);
     }
     // Include small and keystone descriptions reachable by each LUT, not just selectable notable rows.
     for (const id of Object.values(data.jewels[key].localToGlobal)) for (const line of data.legionPassives[String(id)]!.sd) {
@@ -154,7 +159,7 @@ describe('PoE 1 Timeless Jewel Finder — real LUT reverse search and calculatio
     const meta = listTimelessFinderJewels('en').find(j => j.id === key)!;
     const item = parseItemText(buildTimelessJewelItemText({ jewelKey: key, seed: match.seed, conqueror: meta.conquerors[0]!.id }), 'Any', 'poe1')!;
     expect(item.rarity).toBe('UNIQUE');
-    expect(item.baseName).toBe('Timeless Jewel');
+        expect(item.baseName).toBe('Timeless Jewel');
     expect(item.rawText).toContain('Passives in radius are Conquered by the');
     expect(parseTimelessJewel(item)?.seed).toBe(match.seed);
     const build: Build = { ...createEmptyBuild('poe1'), classId: 'Witch', ascendancyId: 'None', level: 90,
@@ -247,5 +252,218 @@ describe('PoE 1 Timeless Jewel Finder — real LUT reverse search and calculatio
       for (const filter of query.stats[0].filters) expect(filter.value.min).toBe(filter.value.max);
     }
     expect(() => buildTimelessTradeQueryJson({ jewelKey: 'lethalPride', seeds: [] })).toThrow(RangeError);
+  });
+});
+
+const r2Keys: SearchableTimelessJewelKey[] = ['gloriousVanity', 'festeringVengeance', 'extinguishingGrasp', 'balefulDominion', 'destructiveAspiration', 'reclaimedMalevolence'];
+const r2Root = process.env.WEBPOB_TIMELESS_R2_DIR ?? path.join(dataDir, '../../../../../.cache/timeless-r2');
+const extended = data as typeof data & { zorathNodeRegions: Record<string, number>; abyssAscendancyNotables: Array<{ id: string; globalId: number }> };
+function bytes(parts: Array<number | number[] | string>): Uint8Array {
+  return Uint8Array.from(parts.flatMap(p => typeof p === 'string' ? [...new TextEncoder().encode(p)] : p));
+}
+const le16 = (n: number) => [n & 255, (n >> 8) & 255];
+function modification(local: number, rolls: number[], type = 1): number[] { return [1, type, local, rolls.length, ...rolls.flatMap(le16)]; }
+function syntheticR2(key: SearchableTimelessJewelKey, file: string): Uint8Array {
+  const meta = data.jewels[key], count = meta.numSeeds;
+  const node = [...allocated].find(id => id !== socket)!;
+  if (key === 'gloriousVanity') {
+    const local = Object.entries(meta.localToGlobal).find(([, id]) => id === 0)![0];
+    return bytes(['GVS1', le16(1), le16(count), le16(node), Array(count).fill(2), Array.from({ length: count }, (_, i) => [Number(local), 7 + i % 6]).flat()]);
+  }
+  const entry = Object.entries(meta.localToGlobal).find(([, id]) => /small_attribute1$/.test(data.legionPassives[String(id)]!.id)) ?? Object.entries(meta.localToGlobal).find(([, id]) => id === 523)!;
+  if (key !== 'reclaimedMalevolence') {
+    return bytes(['ABS1', [7 + r2Keys.indexOf(key) - 1, 1], le16(socket), le16(100), le16(8000), le16(1),
+      Array.from({ length: count }, (_, i) => [1, ...le16(node), ...modification(Number(entry[0]), [9 + i % 4])]).flat()]);
+  }
+  const pathNodes = resolveTimelessZorathPath(tree, socket, 'Witch', allocated);
+  const ids = file.endsWith('ascendancy.bin') ? [node] : pathNodes.filter(id => extended.zorathNodeRegions[String(id)] === Number(file.match(/region-(\d)/)?.[1])).slice(0, 1);
+  const asc = file.endsWith('ascendancy.bin');
+  const local = Object.entries(meta.localToGlobal).find(([, id]) => id === 525)![0];
+  return bytes([asc ? 'ABZA' : 'ABZR', ...(asc ? [] : [[Number(file.match(/region-(\d)/)?.[1]), 0]]), le16(100), le16(8000), le16(1), le16(ids.length), ids.flatMap(le16),
+    ids.flatMap(() => Array.from({ length: count }, () => modification(Number(local), [1])).flat()),
+    ...(asc ? ['ASCS', le16(1), [12], 'Elementalist', Array.from({ length: count }, () => [1, ...le16(node)]).flat()] : [])]);
+}
+
+describe('R2 Timeless shards — synthetic clean-clone coverage and optional real shards', () => {
+  function registerFor(key: SearchableTimelessJewelKey): string[] {
+    const files = resolveTimelessJewelLutFiles({ jewelKey: key, socketNodeId: socket, tree, classId: 'Witch', allocatedNodeIds: allocated });
+    for (const file of files) {
+      const candidate = path.join(r2Root, file.slice(3));
+      const raw = fs.existsSync(candidate) ? inflateRawSync(fs.readFileSync(candidate)) : syntheticR2(key, file);
+      registerTimelessLutBuffer(file, raw); buffers.set(file, raw);
+    }
+    return files;
+  }
+
+  it('decodes GV duplicate additions, global-ID bias, roll indexing, signed Abyss rolls and fractional formatting', () => {
+    const desc = { localToGlobal: { '1': 4, '2': 24, '3': 100 } };
+    const passives = {
+      '4': { id: 'addition', dn: 'Damage', sd: ['7% increased Damage'], stats: { damage: { fmt: 'd', index: 1, min: 7, max: 7 } } },
+      '24': { id: 'addition', dn: 'Life', sd: ['2% increased Life'], stats: { life: { fmt: 'd', index: 1, min: 2, max: 2 } } },
+      '100': { id: 'notable', dn: 'Two Rolls', sd: ['(3-9)% increased Damage', '(1-5)% increased Speed'], sortedStats: ['a', 'b'], stats: { a: { fmt: 'd', index: 2, min: 3, max: 9 }, b: { fmt: 'd', index: 1, min: 1, max: 5 } } },
+      '413': { id: 'might', dn: 'Might of the Vaal', sd: [] }, '414': { id: 'legacy', dn: 'Legacy of the Vaal', sd: [] },
+    };
+    const shard = bytes(['GVS1', le16(1), le16(3), le16(123), [3, 6, 8], [3, 2, 8], [1, 1, 2, 7, 8, 2], [2, 2, 2, 1, 2, 3, 4, 9]]);
+    const index = indexTimelessShard(shard);
+    expect(decodeTimelessGvNode(index, 0, 123, desc, passives, true)!.stats).toEqual(['8% increased Damage', '2% increased Speed']);
+    const duplicate = decodeTimelessGvNode(index, 1, 123, desc, passives, true)!;
+    expect(duplicate.name).toBe('Might of the Vaal');
+    expect(duplicate.stats).toEqual(['15% increased Damage', '2% increased Life']);
+    expect(decodeTimelessGvNode(index, 2, 123, desc, passives, true)!.name).toBe('Legacy of the Vaal');
+    expect(formatTimelessAbyssComponent({ id: 'roll', sd: ['Regenerate (1-3) Life per second', '(5-10)% increased Damage'],
+      stats: { regen_per_minute: { fmt: 'g', min: 1, max: 3, index: 1 }, damage: { fmt: 'd', min: 5, max: 10, index: 2 } } }, [90, -8]))
+      .toEqual(['Regenerate 1.5 Life per second', '8% increased Damage']);
+    expect(() => indexTimelessShard(Uint8Array.from([1, 2, 3]))).toThrow();
+  });
+
+  it.each(r2Keys)('%s decodes registered shards, searches and calculates affected node stats', key => {
+    const files = registerFor(key);
+    expect(files.length).toBeGreaterThan(0);
+    const asc = key === 'reclaimedMalevolence' ? 'Elementalist' : undefined;
+    const search: TimelessSeedSearchParams = { tree, allocatedNodeIds: allocated, socketNodeId: socket, jewelKey: key, classId: 'Witch', ascendancyId: asc,
+      scope: 'all_in_radius', desiredMods: [], limit: 3 };
+    searchTimelessJewelSeeds(search);
+    const start = performance.now();
+    const results = searchTimelessJewelSeeds(search);
+    expect(performance.now() - start).toBeLessThan(15);
+    expect(results.length).toBeGreaterThan(0);
+    const match = results[0]!;
+    expect(match.notableChanges.length).toBeGreaterThan(0);
+    const first = match.notableChanges[0]!;
+    const exact = searchTimelessJewelSeeds({ ...search, exactSeed: match.seed });
+    expect(exact).toEqual([match]);
+    const item = parseItemText(buildTimelessJewelItemText({ jewelKey: key, seed: match.seed, conqueror: listTimelessFinderJewels('en').find(j => j.id === key)!.conquerors[0]!.id }), 'Any', 'poe1')!;
+    const ids = new Set([socket, ...match.notableChanges.map(c => c.nodeId)]);
+    const runtime = evaluateTimelessJewels([{ nodeId: socket, jewel: item }], tree, ids, { game: 'poe1', lutLookup: lookup(), useOfficialSmallNodeRules: true, classId: 'Witch', ascendancyId: asc });
+    expect(runtime.addedStatLines.flatMap(x => x.lines).sort()).toEqual(match.notableChanges.flatMap(x => x.stats).sort());
+    const build = createEmptyBuild('poe1'); build.level = 90; build.classId = 'Witch'; build.ascendancyId = asc ?? 'None';
+    build.tree = { ...build.tree, treeVersion: '3_30', allocatedNodeIds: [...ids], socketedJewels: { [socket]: item.id } }; build.items = { [item.id]: item };
+    build.skills = [{ id: 'main', label: 'Arc', enabled: true, gems: [{ instanceId: 'arc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }] }];
+    build.mainSkillGroupId = 'main';
+    const ref = structuredClone(build); ref.tree.socketedJewels = {};
+    ref.tree.allocatedNodeIds = [...ids].filter(id => !runtime.suppressedNodeIds.has(id)); ref.config.customMods = runtime.addedStatLines.flatMap(x => x.lines).join('\n');
+    const actual = calculateBuild(build), expected = calculateBuild(ref);
+    for (const field of ['str', 'dex', 'int', 'life', 'mana', 'energyShield', 'armour', 'ward'] as const) expect(actual.defence[field], `${key}/${field}`).toBe(expected.defence[field]);
+    expect(actual.offence.totalDps).toBeGreaterThan(0);
+    expect(actual.offence.totalDps).toBe(expected.offence.totalDps);
+    for (const field of ['fireResist', 'coldResist', 'lightningResist', 'chaosResist'] as const) expect(actual.defence[field]).toBe(expected.defence[field]);
+    expect(first.stats.join(' ')).not.toMatch(leaks);
+    if (key === 'reclaimedMalevolence') {
+      const indices = files.map(f => indexTimelessShard(getTimelessLutBuffer(f)!));
+      const ascIndex = indices.find(i => i.magic === 'ABZA')!;
+      const selected = new Set(getTimelessAscendancyNodes(ascIndex, match.seed - data.jewels[key].minSeed, asc));
+      let globalId: number | undefined;
+      visitTimelessAbyssSeed(ascIndex, match.seed - data.jewels[key].minSeed, data.jewels[key].localToGlobal, (_node, id) => {
+        if (extended.abyssAscendancyNotables.some(n => n.globalId === id)) globalId = id;
+      }, selected);
+      if (globalId !== undefined) {
+        expect(searchTimelessJewelSeeds({ ...search, exactSeed: match.seed, requiredAscendancyNotableId: globalId })).toHaveLength(1);
+        expect(searchTimelessJewelSeeds({ ...search, exactSeed: match.seed, requiredAscendancyNotableId: 'missing' })).toEqual([]);
+      }
+    }
+  });
+
+  it('resolves Zorath allocated paths first, fallback paths and selected ascendancy filters', () => {
+    const miniature: PassiveTreeData = { ...tree, nodes: {
+      1: { ...tree.nodes[socket]!, id: 1, kind: 'start', classStartId: 'Witch', adjacent: [2, 4] },
+      2: { ...tree.nodes[socket]!, id: 2, kind: 'small', adjacent: [1, 3] },
+      3: { ...tree.nodes[socket]!, id: 3, kind: 'small', adjacent: [2, 5] },
+      4: { ...tree.nodes[socket]!, id: 4, kind: 'small', adjacent: [1, 5] },
+      5: { ...tree.nodes[socket]!, id: 5, kind: 'jewel', adjacent: [3, 4] },
+    } };
+    expect(resolveTimelessZorathPath(miniature, 5, 'Witch', [1, 2, 3, 5])).toEqual([2, 3]);
+    expect(resolveTimelessZorathPath(miniature, 5, 'Witch', [])).toEqual([4]);
+    expect(resolveTimelessJewelLutFiles({ jewelKey: 'gloriousVanity', socketNodeId: -1 })).toEqual([]);
+    expect(resolveTimelessJewelLutFiles({ jewelKey: 'reclaimedMalevolence', socketNodeId: socket, tree, classId: 'Witch', allocatedNodeIds: allocated })[0]).toBe('r2:abyss-zorath/ascendancy.bin');
+  });
+
+  it('counts total Strength, Dexterity and Devotion points and builds Devotion variants with bounded batch Trade filters', () => {
+    const small = Object.values(tree.nodes).find(n => n.kind === 'small' && !n.ascendancyId && (n.x - tree.nodes[socket]!.x) ** 2 + (n.y - tree.nodes[socket]!.y) ** 2 < 1800 ** 2)!;
+    for (const [key, id] of [['lethalPride', -2], ['brutalRestraint', -3], ['militantFaith', -4]] as const) {
+      const search = { ...params(key), allocatedNodeIds: new Set([...allocated, small.id]), scope: 'allocated' as const, desiredMods: [{ modId: id, weight: 1, minCount: 1 }], exactSeed: data.jewels[key].minSeed };
+      const result = searchTimelessJewelSeeds(search)[0]!;
+      expect(result.matchedCounts[id]).toBeGreaterThan(0);
+      expect(result.totalScore).toBe(result.matchedCounts[id]);
+    }
+    expect(listMilitantFaithDevotionMods('zh-TW')).toHaveLength(16);
+    expect(listZorathAscendancyNotables('zh-CN')).toHaveLength(4);
+    const text = buildTimelessJewelItemText({ jewelKey: 'militantFaith', seed: 2000, conqueror: 'Dominus', devotionVariant1: 2, devotionVariant2: 7 });
+    expect(text).toContain('4% increased Totem Damage per 10 Devotion');
+    const query = JSON.parse(buildTimelessTradeQueryJson({ jewelKey: 'militantFaith', seeds: Array.from({ length: 100 }, (_, i) => 2000 + i), conqueror: 'any', devotionVariantIds: [2, 7] }).queryJson).query;
+    expect(query.stats[0].filters).toHaveLength(180);
+    expect(new Set(query.stats[0].filters.map((f: { id: string }) => f.id)).size).toBe(3);
+    expect(query.stats[1].filters.map((f: { id: string }) => f.id)).toEqual(['explicit.stat_2566390555', 'explicit.stat_1910205563']);
+  });
+
+  it('loads compressed R2 shards once per key, refreshes LRU access and never evicts classic tables', async () => {
+    const classic = getTimelessLutBuffer(data.jewels.lethalPride.file)!;
+    const compressed = (await import('node:zlib')).deflateRawSync(Uint8Array.of(5, 6, 7));
+    const fetchMock = vi.fn(async (_url: string) => new Response(compressed));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await Promise.all([loadTimelessLutBuffer('r2:gv/test-load.bin', 'https://example.test/data'), loadTimelessLutBuffer('r2:gv/test-load.bin', 'https://example.test/data')]);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0]![0]).toBe('https://example.test/api/timeless-lut/gv/test-load.bin');
+      expect(getTimelessLutBuffer('r2:gv/test-load.bin')).toEqual(Uint8Array.of(5, 6, 7));
+      for (let i = 0; i < 16; i++) registerTimelessLutBuffer(`r2:gv/lru-${i}.bin`, Uint8Array.of(i));
+      getTimelessLutBuffer('r2:gv/lru-0.bin'); registerTimelessLutBuffer('r2:gv/lru-16.bin', Uint8Array.of(16));
+      expect(getTimelessLutBuffer('r2:gv/lru-1.bin')).toBeNull();
+      expect(getTimelessLutBuffer('r2:gv/lru-0.bin')).not.toBeNull();
+      expect(getTimelessLutBuffer(data.jewels.lethalPride.file)).toBe(classic);
+      expect(await loadTimelessLutBuffer('r2:gv/../bad.bin')).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe('Timeless R2 gateway and complete trilingual catalogue', () => {
+  it('validates keys, streams GET, serves cached HEAD, and handles missing bindings and objects', async () => {
+    const gatewayModule = '../../../apps/web/functions/api/timeless-lut/[[key]].ts';
+    const { onRequest } = await import(gatewayModule);
+    const store = new Map<string, Response>();
+    const pending: Promise<unknown>[] = [];
+    const cache = { match: async (r: Request) => store.get(r.url)?.clone(), put: async (r: Request, v: Response) => { store.set(r.url, v); } };
+    vi.stubGlobal('caches', { default: cache });
+    const get = vi.fn(async () => ({ body: new Response(Uint8Array.of(1, 2, 3)).body!, httpEtag: '"fixture"' }));
+    const context = (method = 'GET', key: string | string[] = ['gv', 'socket-26725.bin']) => ({ request: new Request('https://example.test/api/timeless-lut/gv/socket-26725.bin?ignored=1', { method }), params: { key }, env: { TIMELESS_LUTS: { get } }, waitUntil: (p: Promise<unknown>) => { pending.push(p); } });
+    try {
+      expect((await onRequest(context('OPTIONS'))).status).toBe(204);
+      expect((await onRequest(context('GET', 'gv/../secret.bin'))).status).toBe(400);
+      expect((await onRequest(context('POST'))).status).toBe(405);
+      expect((await onRequest({ ...context(), env: {} })).status).toBe(503);
+      expect((await onRequest({ ...context(), env: { TIMELESS_LUTS: { get: async () => null } } })).status).toBe(404);
+      const response = await onRequest(context());
+      expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([1, 2, 3]);
+      expect(response.headers.get('ETag')).toBe('"fixture"');
+      expect(response.headers.get('Cache-Control')).toContain('immutable');
+      expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
+      await Promise.all(pending);
+      const head = await onRequest(context('HEAD'));
+      expect(head.status).toBe(200); expect(await head.text()).toBe('');
+      expect(get).toHaveBeenCalledTimes(1);
+      expect([...store.keys()]).toEqual(['https://example.test/api/timeless-lut/gv/socket-26725.bin']);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('localizes at least 95% of every jewel catalogue and all Devotion variants without markup', () => {
+    for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      for (const key of [...keys, ...r2Keys]) {
+        const mods = listSearchableTimelessMods(key, locale);
+        const lines = mods.flatMap(m => m.statLines);
+        expect(lines.length).toBeGreaterThan(0);
+        expect(lines.join('\n')).not.toMatch(leaks);
+        expect(lines.filter(l => /[\u3400-\u9fff]/.test(l)).length / lines.length, `${key}/${locale}`).toBeGreaterThanOrEqual(0.95);
+        expect(getPopularTimelessModPresets(key, locale).length).toBeGreaterThan(0);
+      }
+      const labels = read<{ abyssNotableNames: Record<string, string> }>('poe1-timeless-jewels.json').abyssNotableNames;
+      for (const label of Object.values(labels)) expect(localizeStatLine(label, locale), label).toMatch(/[\u3400-\u9fff]/);
+      for (const mod of listMilitantFaithDevotionMods(locale)) {
+        expect(mod.localizedStatLine).toMatch(/[\u3400-\u9fff]/);
+        expect(mod.localizedStatLine).not.toMatch(leaks);
+      }
+      for (const notable of listZorathAscendancyNotables(locale)) {
+        expect(notable.name).toMatch(/[\u3400-\u9fff]/);
+        expect(notable.stats.join(' ')).not.toMatch(leaks);
+      }
+    }
   });
 });

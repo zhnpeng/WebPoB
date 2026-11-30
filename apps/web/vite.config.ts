@@ -18,6 +18,24 @@ function readGit(cmd: string, fallback: string): string {
   }
 }
 
+function timelessR2Development(): Plugin {
+  const middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    const directory = process.env.WEBPOB_TIMELESS_R2_DIR;
+    if (!directory || !req.url?.startsWith('/api/timeless-lut/')) return next();
+    const key = req.url.split('?')[0]!.slice('/api/timeless-lut/'.length);
+    if (!/^(gv|abyss-(?:tecrod|ulaman|kurgal|amanamu|zorath))\/[a-z0-9-]+\.bin$/.test(key)) { res.statusCode = 400; res.end('Invalid key'); return; }
+    const stream = fs.createReadStream(path.join(directory, key));
+    stream.on('error', () => { res.statusCode = 404; res.end('Not found'); });
+    stream.on('open', () => {
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      if (req.method === 'HEAD') { stream.destroy(); res.end(); } else stream.pipe(res);
+    });
+  };
+  return { name: 'timeless-r2-development', configureServer(server) { server.middlewares.use(middleware); },
+    configurePreviewServer(server) { server.middlewares.use(middleware); } };
+}
+
 const appVersion: string =
   JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8')).version ?? '0.0.0';
 const gitSha = readGit('git rev-parse --short HEAD', 'dev');
@@ -106,7 +124,7 @@ function emitVersionJson(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), emitVersionJson()],
+  plugins: [react(), tailwindcss(), emitVersionJson(), timelessR2Development()],
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __GIT_SHA__: JSON.stringify(gitSha),

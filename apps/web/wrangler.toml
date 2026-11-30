@@ -1,0 +1,12 @@
+name = "webpob"
+pages_build_output_dir = "dist"
+compatibility_date = "2025-01-01"
+
+[[r2_buckets]]
+binding = "TIMELESS_LUTS"
+bucket_name = "webpob-timeless-luts"
+
+[env.preview]
+[[env.preview.r2_buckets]]
+binding = "TIMELESS_LUTS"
+bucket_name = "webpob-timeless-luts"
