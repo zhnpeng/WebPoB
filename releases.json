@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.3.6",
+      "tag": "v0.3.6",
+      "commit": "830799c",
+      "deploymentId": "2bf90472-f821-41b5-a90b-013f420b926a",
+      "previewUrl": "https://2bf90472.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 1 Timeless Jewel Finder (all 11 Legion, Kalguur, and Abyssal Timeless Jewels) with on-demand sharded LUTs, Devotion and Zorath filters, live worker DPS/EHP preview, and official Trade integration",
+      "status": "active",
+      "deployedAt": "2026-11-30T07:56:37.061Z"
+    },
+    {
       "version": "0.3.5",
       "tag": "v0.3.5",
       "commit": "177e879",
@@ -11,7 +22,7 @@
       "previewUrl": "https://1c12771b.webpob.pages.dev",
       "branch": "main",
       "notes": "Official CN/TW affix localization (98.1% coverage), native zh-TW clipboard paste, and zero-drift trilingual calculation parity",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-11-30T04:29:57.422Z"
     },
     {
@@ -135,5 +146,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-11-30T04:29:57.422Z"
+  "updatedAt": "2026-11-30T07:56:37.061Z"
 }
