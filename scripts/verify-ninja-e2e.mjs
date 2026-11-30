@@ -957,35 +957,48 @@ async function verifyTraditionalItemPaste(port, viewport) {
       '+115 最大生命', '火焰和閃電抗性 +38%', '力量和智慧 +26', '該裝備的護甲提高 85%',
       '法術傷害提高 48%', '獲得相當於傷害 15% 的額外閃電傷害',
     ].join('\n');
-    await cdp.evaluate(`(() => {
-      const chest = Array.from(document.querySelectorAll('main div.pob-panel')).find(el =>
-        el.querySelector('div.text-zinc-400')?.textContent.trim() === '胸甲');
-      chest?.querySelector('button[title="卸下"]')?.click();
-    })()`);
-    await sleep(500);
-    const before = await settledCalcSnapshot(cdp);
-    await cdp.evaluate(`(() => {
-      const ta = document.querySelector('main textarea');
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, ${JSON.stringify(itemText)});
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-    })()`);
-    await waitForBrowser(cdp, `(() => {
-      const button = Array.from(document.querySelectorAll('main button')).find(b => b.textContent.includes('解析並穿戴'));
-      if (!button || button.disabled) return false;
-      button.click(); return true;
-    })()`, 'Traditional Chinese parse-and-equip button');
-    await waitForBrowser(cdp, `document.body.innerText.includes('詞綴已生效')`, 'Traditional Chinese applied-mod feedback');
-    const after = await settledCalcSnapshot(cdp);
-    for (const [stat, delta] of [['life', 100], ['energyShield', 400], ['armour', 500]]) {
-      if (!(after[stat] > before[stat] + delta)) issues.push(`TW chest: expected ${stat} gain >${delta}, before=${before[stat]}, after=${after[stat]}`);
+    const nativeItemText = itemText
+      .replace('火焰和閃電抗性 +38%', '+38% 火焰與閃電抗性')
+      .replace('力量和智慧 +26', '+26 力量與智慧')
+      .replace('該裝備的護甲提高 85%', '增加 85% 該裝備的護甲')
+      .replace('法術傷害提高 48%', '增加 48% 法術傷害');
+    const pastes = [];
+    for (const [style, pasteText] of [['suffix', itemText], ['native-verb-front', nativeItemText]]) {
+      await cdp.evaluate(`(() => {
+        const chest = Array.from(document.querySelectorAll('main div.pob-panel')).find(el =>
+          el.querySelector('div.text-zinc-400')?.textContent.trim() === '胸甲');
+        chest?.querySelector('button[title="卸下"]')?.click();
+      })()`);
+      await sleep(500);
+      const before = await settledCalcSnapshot(cdp);
+      await cdp.evaluate(`(() => {
+        const ta = document.querySelector('main textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, ${JSON.stringify(pasteText)});
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await waitForBrowser(cdp, `(() => {
+        const button = Array.from(document.querySelectorAll('main button')).find(b => b.textContent.includes('解析並穿戴'));
+        if (!button || button.disabled) return false;
+        button.click(); return true;
+      })()`, 'Traditional Chinese parse-and-equip button');
+      await waitForBrowser(cdp, `document.body.innerText.includes('詞綴已生效')`, 'Traditional Chinese applied-mod feedback');
+      const after = await settledCalcSnapshot(cdp);
+      for (const [stat, delta] of [['life', 100], ['energyShield', 400], ['armour', 500]]) {
+        if (!(after[stat] > before[stat] + delta)) issues.push(`TW ${style} chest: expected ${stat} gain >${delta}, before=${before[stat]}, after=${after[stat]}`);
+      }
+      if (!(after.totalDps > before.totalDps * 1.1)) issues.push(`TW ${style} chest: expected DPS gain >10%, before=${before.totalDps}, after=${after.totalDps}`);
+      const snapshot = await inspectFunctionalTab(cdp, `zh-TW ${style} item paste ${viewport.name}`, issues);
+      const feedback = snapshot.text.match(/詞綴已生效\s+(\d+)\/(\d+)/);
+      if (!feedback || Number(feedback[1]) !== 7 || Number(feedback[2]) !== 7) {
+        issues.push(`TW ${style} chest: expected all seven modifiers to parse and apply, got ${feedback?.[0] || 'no modifier count'}`);
+      }
+      pastes.push({ style, before, after, modifiersActive: feedback?.[0] || null });
     }
-    if (!(after.totalDps > before.totalDps * 1.1)) issues.push(`TW chest: expected DPS gain >10%, before=${before.totalDps}, after=${after.totalDps}`);
-    const snapshot = await inspectFunctionalTab(cdp, `zh-TW item paste ${viewport.name}`, issues);
-    const feedback = snapshot.text.match(/詞綴已生效\s+(\d+)\/(\d+)/);
-    if (!feedback || Number(feedback[1]) !== 7 || Number(feedback[2]) !== 7) {
-      issues.push(`TW chest: expected all seven modifiers to parse and apply, got ${feedback?.[0] || 'no modifier count'}`);
+    for (const stat of ['life', 'energyShield', 'armour', 'totalDps']) {
+      const [suffix, native] = pastes.map(paste => paste.after[stat] - paste.before[stat]);
+      if (suffix !== native) issues.push(`TW native ${stat} delta differs from suffix syntax (${native} !== ${suffix})`);
     }
-    return { before, after };
+    return { pastes };
   });
 }
 
@@ -1012,50 +1025,123 @@ async function settledCalcSnapshot(cdp) {
   });
 }
 
-async function verifyTrilingualParity(port, viewport, entry) {
+const MIN_RENDERED_AFFIX_LOCALIZATION = 0.95;
+
+async function inspectRenderedItemAffixes(cdp, context, issues) {
+  // ItemsTab renders modifier details for the selected slot, so select every equipped
+  // card and measure the actual DOM text, including repeated affixes on distinct items.
+  const rendered = await cdp.evaluate(`(async () => {
+    const cards = Array.from(document.querySelectorAll('main .pob-panel.cursor-pointer')).filter(card =>
+      card.querySelector('button[title="卸下"], button[title="Unequip"]'));
+    const slots = [];
+    for (const card of cards) {
+      card.scrollIntoView({ block: 'nearest' });
+      card.click();
+      for (let attempt = 0; attempt < 40 && !card.classList.contains('ring-1'); attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      if (!card.classList.contains('ring-1')) throw new Error('Equipped item selection did not render');
+      const containers = Array.from(document.querySelectorAll('main div.border-t')).filter(el =>
+        el.classList.contains('space-y-0.5') &&
+        (el.classList.contains('text-sky-300') || el.classList.contains('text-indigo-200')));
+      const lines = containers.flatMap(el => Array.from(el.children)
+        .filter(line => line.getClientRects().length > 0)
+        .map(line => line.innerText.trim()).filter(Boolean));
+      slots.push({ slot: card.querySelector('.text-zinc-400 span')?.textContent.trim() || '', lines });
+    }
+    const build = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
+    // Nested Abyssal socket items are imported in equipped too, but ItemsTab's
+    // regular slot inspector does not render them. Match its public slot contract.
+    const slotNames = ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Belt',
+      ...(build.game === 'poe1' ? ['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5']
+        : ['Weapon 1 Swap', 'Weapon 2 Swap', 'Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3'])];
+    const visibleItems = Object.entries(build.equipped).filter(([slot, id]) => slotNames.includes(slot) && build.items[id]);
+    const excludedSlots = Object.keys(build.equipped).filter(slot => !slotNames.includes(slot));
+    const expectedLines = visibleItems.reduce((total, [, id]) => {
+      const item = build.items[id];
+      return total + (item?.implicits.length || 0) + (item?.explicits.length || 0);
+    }, 0);
+    return { slots, expectedLines, excludedSlots, equippedCount: visibleItems.length };
+  })()`);
+  if (rendered.slots.length === 0 || rendered.slots.length !== rendered.equippedCount) {
+    issues.push(`${context}: expected ${rendered.equippedCount} equipped item cards, inspected ${rendered.slots.length}`);
+  }
+  const lines = rendered.slots.flatMap(slot => slot.lines);
+  if (lines.length !== rendered.expectedLines) {
+    issues.push(`${context}: expected ${rendered.expectedLines} equipped affix lines, rendered ${lines.length}`);
+  }
+  const localized = lines.filter(line => HAS_CJK_RE.test(line)).length;
+  const ratio = lines.length ? localized / lines.length : 0;
+  const untranslated = lines.filter(line => !HAS_CJK_RE.test(line));
+  for (const line of lines) issues.push(...inspectTextForLeaks(line, `${context} affix`));
+  if (ratio < MIN_RENDERED_AFFIX_LOCALIZATION) {
+    issues.push(`${context}: rendered affix localization ${(ratio * 100).toFixed(2)}% (${localized}/${lines.length}) < 95%; untranslated: ${untranslated.join(' | ')}`);
+  }
+  return { localized, total: lines.length, expectedTotal: rendered.expectedLines, ratio, untranslated,
+    slotsInspected: rendered.slots.length, excludedSlots: rendered.excludedSlots };
+}
+
+async function verifyTrilingualParity(port, viewport, entries) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
-    const snapshots = {};
+    const benchmarks = [];
     const tabs = {
       en: ['Tree', 'Skills', 'Items', 'Calcs', 'Configuration', 'Import / Export'],
       'zh-CN': ['天赋树', '技能', '装备', '计算明细', '配置', '导入 / 导出'],
       'zh-TW': ['天賦樹', '技能', '裝備', '計算明細', '設定', '匯入 / 匯出'],
     };
     const tabIds = ['tree', 'skills', 'items', 'calcs', 'config', 'import'];
-    for (const locale of Object.keys(tabs)) {
-      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
-      await waitForBrowser(cdp, `(() => {
-        const s = window.__WEBPOB_STATE__?.();
-        return document.documentElement.lang === ${JSON.stringify(locale)} && s && !s.dataLoading &&
-          s.build.game === 'poe2' && s.build.level === ${entry.level} && s.build.ascendancyId === ${JSON.stringify(entry.ascendancyName)} && s.calc.totalDps > 0;
-      })()`, `${locale} benchmark import`);
-      const initialCalc = await settledCalcSnapshot(cdp);
-      snapshots[locale] = Object.fromEntries(PARITY_STATS.map(stat => [stat, initialCalc[stat]]));
-      for (let i = 0; i < tabIds.length; i++) {
-        const label = tabs[locale][i];
-        await cdp.evaluate(`(() => {
-          const button = Array.from(document.querySelectorAll('nav button')).find(b => b.textContent.trim() === ${JSON.stringify(label)});
-          if (!button) throw new Error('Missing navigation tab: ' + ${JSON.stringify(label)});
-          button.click();
-        })()`);
-        await waitForBrowser(cdp, `window.__WEBPOB_STATE__().activeTab === ${JSON.stringify(tabIds[i])} &&
-          Boolean(document.querySelector(${JSON.stringify(i === 0 ? 'main canvas' : 'main h2')}))`, `${locale} ${label} tab`);
-        await sleep(250);
-        const snapshot = await inspectFunctionalTab(cdp, `${locale} ${label} ${viewport.name}`, issues);
-        if (snapshot.lang !== locale) issues.push(`${label}: document.lang changed to ${snapshot.lang}`);
-        if (locale === 'zh-TW') {
-          for (const label of ['裝備', '設定', '匯入 / 匯出']) if (!snapshot.nav.includes(label)) issues.push(`Missing TW navigation: ${label}`);
-          for (const label of ['装备', '配置', '导入']) if (snapshot.nav.some(text => text.includes(label))) issues.push(`Simplified navigation leak: ${label}`);
+    const headings = {
+      en: ['', 'Skill Socket Groups', '', 'Calculation Breakdown', 'Build Configuration', 'Import / Export Build'],
+      'zh-CN': ['', '技能连接组', '', '数值计算明细', '战斗与环境配置', '导入 / 导出 BD'],
+      'zh-TW': ['', '技能串連組', '', '數值計算明細', '戰鬥與環境設定', '匯入 / 匯出 BD'],
+    };
+    for (const entry of entries) {
+      const snapshots = {};
+      const affixCoverage = {};
+      for (const locale of Object.keys(tabs)) {
+        await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+        await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
+        await waitForBrowser(cdp, `(() => {
+          const s = window.__WEBPOB_STATE__?.();
+          return document.documentElement.lang === ${JSON.stringify(locale)} && s && !s.dataLoading &&
+            s.build.game === ${JSON.stringify(entry.game)} && s.build.level === ${entry.level} && s.build.ascendancyId === ${JSON.stringify(entry.ascendancyName)} && s.calc.totalDps > 0;
+        })()`, `${entry.id} ${locale} benchmark import`);
+        const initialCalc = await settledCalcSnapshot(cdp);
+        snapshots[locale] = Object.fromEntries(PARITY_STATS.map(stat => [stat, initialCalc[stat]]));
+        for (let i = 0; i < tabIds.length; i++) {
+          const label = tabs[locale][i];
+          await cdp.evaluate(`(() => {
+            const button = Array.from(document.querySelectorAll('nav button')).find(b => b.textContent.trim() === ${JSON.stringify(label)});
+            if (!button) throw new Error('Missing navigation tab: ' + ${JSON.stringify(label)});
+            button.click();
+          })()`);
+          // React can retain the preceding tab during a lazy import; activeTab alone
+          // does not establish that the intended content has actually rendered.
+          const contentReady = i === 0 ? `Boolean(document.querySelector('main canvas'))`
+            : i === 2 ? `Boolean(document.querySelector('main textarea'))`
+              : `document.querySelector('main h2')?.textContent.trim() === ${JSON.stringify(headings[locale][i])}`;
+          await waitForBrowser(cdp, `window.__WEBPOB_STATE__().activeTab === ${JSON.stringify(tabIds[i])} && (${contentReady})`, `${entry.id} ${locale} ${label} tab`);
+          await sleep(250);
+          const snapshot = await inspectFunctionalTab(cdp, `${entry.id} ${locale} ${label} ${viewport.name}`, issues);
+          if (snapshot.lang !== locale) issues.push(`${label}: document.lang changed to ${snapshot.lang}`);
+          if (locale === 'zh-TW') {
+            for (const label of ['裝備', '設定', '匯入 / 匯出']) if (!snapshot.nav.includes(label)) issues.push(`Missing TW navigation: ${label}`);
+            for (const label of ['装备', '配置', '导入']) if (snapshot.nav.some(text => text.includes(label))) issues.push(`Simplified navigation leak: ${label}`);
+          }
+          if (tabIds[i] === 'items' && locale !== 'en') {
+            affixCoverage[locale] = await inspectRenderedItemAffixes(cdp, `${entry.id} ${locale} ${viewport.name}`, issues);
+          }
+        }
+        const calc = await settledCalcSnapshot(cdp);
+        for (const stat of PARITY_STATS) {
+          if (!Number.isFinite(calc[stat])) issues.push(`${entry.id} ${locale}: invalid ${stat}=${calc[stat]}`);
+          if (calc[stat] !== initialCalc[stat]) issues.push(`${entry.id} ${locale}: ${stat} changed while visiting tabs (${initialCalc[stat]} -> ${calc[stat]})`);
+          if (locale !== 'en' && calc[stat] !== snapshots.en[stat]) issues.push(`${entry.id} ${locale}: ${stat} differs from en (${calc[stat]} !== ${snapshots.en[stat]})`);
         }
       }
-      const calc = await settledCalcSnapshot(cdp);
-      for (const stat of PARITY_STATS) {
-        if (!Number.isFinite(calc[stat])) issues.push(`${locale}: invalid ${stat}=${calc[stat]}`);
-        if (calc[stat] !== initialCalc[stat]) issues.push(`${locale}: ${stat} changed while visiting tabs (${initialCalc[stat]} -> ${calc[stat]})`);
-        if (locale !== 'en' && calc[stat] !== snapshots.en[stat]) issues.push(`${locale}: ${stat} differs from en (${calc[stat]} !== ${snapshots.en[stat]})`);
-      }
+      benchmarks.push({ buildId: entry.id, snapshots, affixCoverage, tabsChecked: 18 });
     }
-    return { buildId: entry.id, snapshots, tabsChecked: 18 };
+    return { benchmarks, tabsChecked: benchmarks.length * 18 };
   });
 }
 
@@ -1329,15 +1415,18 @@ async function verifyFunctionalRegressions(port, builds) {
     mobile: await verifyTraditionalItemPaste(port, VIEWPORTS[1]),
   });
 
-  const parityBuild = builds.find(entry => entry.id === 'poe2-stormweaver-spark');
-  if (!parityBuild) throw new Error('Missing rich PoE 2 trilingual parity fixture');
+  const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
+    const entry = builds.find(entry => entry.id === id);
+    if (!entry) throw new Error(`Missing rich trilingual parity fixture: ${id}`);
+    return entry;
+  });
   // Functional Check 5: every tab in every locale, including worker calculation parity.
   console.log('Checking three-locale / six-tab UI and calculation parity on desktop and mobile...');
   checks.push({
-    game: 'poe2', id: 'fn-trilingual-ui-and-calc-parity', title: 'Three locales, six tabs, identical worker stats',
+    game: 'poe2', id: 'fn-trilingual-ui-and-calc-parity', title: 'Both games, three locales, six tabs, 95% rendered affix localization',
     className: 'Locales', ascendancyName: 'UIAndCalcParity', durationMs: 0,
-    desktop: await verifyTrilingualParity(port, VIEWPORTS[0], parityBuild),
-    mobile: await verifyTrilingualParity(port, VIEWPORTS[1], parityBuild),
+    desktop: await verifyTrilingualParity(port, VIEWPORTS[0], parityBuilds),
+    mobile: await verifyTrilingualParity(port, VIEWPORTS[1], parityBuilds),
   });
 
   // Functional Check 3: Windows Edge (1.25x DPI) Canvas passive tree zoom + clipboard copy/paste + Tencent CN guidance
