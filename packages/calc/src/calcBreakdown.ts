@@ -19,7 +19,7 @@ import {
 } from '@webpob/data';
 import type { CalcSetupResult } from './calcSetup.js';
 import type { CalcDefenceResult } from './calcDefence.js';
-import { calculateBuild, prepareBuildOffenceRunner, arePreparedNodeModsSafe } from './engine.js';
+import { calculateBuild, prepareBuildOffenceRunner, arePreparedNodeModsSafe, canReusePassiveNodeStats } from './engine.js';
 import { parseModLines } from './modParser.js';
 import { collectBuildModCoverage } from './calcCoverage.js';
 
@@ -228,7 +228,7 @@ export function computeNodePowerBatch(
     if (parsed.has(id)) return parsed.get(id)!;
     const node = tree.nodes[id];
     let mods: Mod[] | null = null;
-    if (node && id < 65536 && !node.ascendancyId && (node.kind === 'small' || node.kind === 'notable')) {
+    if (canReusePassiveNodeStats(node)) {
       // Match CalcSetup's legacy passive parser context; speed/reservation clauses are excluded by the allowlist.
       const candidate = parseModLines(node.stats, `Tree: ${node.name.en}`);
       if (arePreparedNodeModsSafe(candidate)) mods = candidate;

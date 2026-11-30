@@ -60,6 +60,40 @@ function buildFor(game: GameId): Build {
 }
 
 describe('ModDB zero-copy parent overlays', () => {
+  it('prefers active child overrides and preserves scopes through flattened clones', () => {
+    const parent = new ModDB();
+    parent.setEvalContext({ conditions: {}, multipliers: {}, stats: {}, skillTypes: { Spell: true } });
+    parent.addMods([mod('Cap', 'OVERRIDE', 10), mod('Multiplier:X', 'OVERRIDE', 10),
+      mod('OtherCap', 'OVERRIDE', 11), mod('Damage', 'BASE', 100), mod('Damage', 'INC', 13), mod('Damage', 'MORE', 13.4)]);
+    const child = parent.createChild();
+    child.getEvalContext().skillTypes!.Spell = false;
+    expect(parent.getEvalContext().skillTypes!.Spell).toBe(true);
+    child.setCondition('Gate', true);
+    child.addMods([mod('Cap', 'OVERRIDE', 20, [{ type: 'Condition', var: 'Gate' }]),
+      mod('Multiplier:X', 'OVERRIDE', 20, [{ type: 'Condition', var: 'Gate' }]),
+      mod('OtherCap', 'OVERRIDE', 21), mod('Damage', 'INC', 17), mod('Damage', 'MORE', 7.3)]);
+    const clone = child.clone(), twice = clone.clone();
+    for (const db of [child, clone, twice]) {
+      expect(db.override('Cap')).toBe(20);
+      expect(db.calcStatTotal('Cap')).toBe(20);
+      expect(db.calcStat('Cap').total).toBe(20);
+      expect(db.getEvalContext().multipliers.X).toBe(20);
+      // The local scope wins even when another requested name appears first in the parent.
+      expect(db.override(['Cap', 'OtherCap'])).toBe(20);
+      expect(db.calcStatTotal(['Cap', 'OtherCap'])).toBe(20);
+      expect(db.sum('INC', 'Damage')).toBe(30);
+      expect(db.more('Damage')).toBe(child.more('Damage'));
+      db.setCondition('Gate', false);
+      expect(db.override('Cap')).toBe(10);
+      expect(db.calcStatTotal('Cap')).toBe(10);
+      expect(db.getEvalContext().multipliers.X).toBe(10);
+      expect(db.override(['Cap', 'OtherCap'])).toBe(21);
+      expect(db.calcStatTotal(['Cap', 'OtherCap'])).toBe(21);
+    }
+    expect(parent.override('Cap')).toBe(10);
+    expect(parent.getEvalContext().multipliers.X).toBe(10);
+    expect(child.clone().calcStat('Damage').sources).toEqual(child.calcStat('Damage').sources);
+  });
   it('matches independent clones through multiple parents, queries, setters and derived transitions', () => {
     const parent = new ModDB();
     parent.setCondition('Gate', true); parent.setStat('Str', 30); parent.setMultiplier('PowerCharge', 3);
@@ -73,7 +107,7 @@ describe('ModDB zero-copy parent overlays', () => {
     ]);
     const child = parent.createChild(), clone = parent.clone();
     for (const db of [child, clone]) {
-      db.addMods([mod('Damage', 'INC', 10), mod('Cap', 'OVERRIDE', 9)]);
+      db.addMods([mod('Damage', 'INC', 10), mod('AdditionalCap', 'OVERRIDE', 9)]);
       db.setStat('Str', 40);
     }
     const grandchild = child.createChild(), standalone = clone.clone();
@@ -146,6 +180,30 @@ describe('ModDB zero-copy parent overlays', () => {
 });
 
 describe('Incremental advisors preserve full-calculation numerical identity', () => {
+  it('fully evaluates class-switchable, contextual-header and structured-only passive nodes', () => {
+    const build = buildFor('poe2');
+    const original = getTreeForGame('poe2', 'advisor-parity');
+    const tree = structuredClone(original);
+    tree.version = 'advisor-switchable';
+    tree.nodes[101]!.stats = ['100% increased Damage'];
+    tree.nodes[101]!.classOptions = { Witch: { name: 'Witch choice', stats: ['25% increased Damage'] } };
+    tree.nodes[102]!.stats = ['Storm and Plant Spells:', '100% increased Damage'];
+    tree.nodes[103]!.stats = [];
+    registerTreeData(tree);
+    build.tree.treeVersion = tree.version;
+    const baseline = engine.calculateBuild(build);
+    const spy = vi.spyOn(setupPipeline, 'runCalcSetup');
+    let actual: ReturnType<typeof computeNodePowerBatch>;
+    try {
+      actual = computeNodePowerBatch(build, [101, 102, 103], baseline);
+      expect(spy).toHaveBeenCalledTimes(4); // One preparation plus one full calculation per unsafe node.
+    } finally { spy.mockRestore(); }
+    for (const id of [101, 102, 103]) expect(actual!.get(id)).toEqual(engine.computeNodePower(build, id, baseline));
+    const runner = engine.prepareBuildOffenceRunner(build, baseline);
+    const candidate = { ...build, tree: { ...build.tree, allocatedNodeIds: [100, 101] } };
+    expect(runner.evaluateNodeMods(candidate, [mod('Damage', 'INC', 100)])).toEqual(engine.calculateBuild(candidate));
+    expect(runner.diagnostics.fullCandidates).toBe(1);
+  });
   for (const game of ['poe1', 'poe2'] as const) {
     it(`${game}: support rankings equal naive per-candidate calculation exactly`, () => {
       const build = buildFor(game);

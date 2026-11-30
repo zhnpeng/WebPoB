@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ModFlag, KeywordFlag, type Build, type Mod, type ModTag } from '@webpob/core';
-import { createEmptyBuild, hydrateCompactTree, registerTreeData, registerGemsData, registerBaseItems,
+import { createEmptyBuild, getTreeForGame, hydrateCompactTree, registerTreeData, registerGemsData, registerBaseItems,
   type CompactTreePayload, type CompactGemsPayload, type CompactBaseItemsPayload } from '@webpob/data';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { applyModTagEval, evaluateModTags, SUPPORTED_MOD_TAG_TYPES, type ModEvalContext } from './modTagEval.js';
 import { runCalcSetup } from './calcSetup.js';
 import { computeDeflectChance, computeIncomingEvadeChance, getMonsterAccuracy, runCalcDefence } from './calcDefence.js';
 import { calculateBuild } from './engine.js';
+import { parseModLine } from './modParser.js';
 
 const dataDir = path.resolve(__dirname, '../../../apps/web/public/data');
 const read = (file: string) => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8'));
@@ -148,6 +149,52 @@ describe('Phase 1 modifier context and attribute mechanisms', () => {
 });
 
 describe('Phase 1 incoming defence mechanisms', () => {
+  it('connects parsed lucky Deflect and unlucky Evade flags, including Glancing Blows', () => {
+    const run = (lines: string[], glancing = false) => {
+      const build = bare('poe2');
+      if (glancing) {
+        const tree = getTreeForGame('poe2', build.tree.treeVersion);
+        const keystone = Object.values(tree.nodes).find(node => node.kind === 'keystone' && node.name.en === 'Glancing Blows')!;
+        expect(keystone).toBeDefined();
+        build.tree.allocatedNodeIds = [keystone.id];
+      }
+      const setup = runCalcSetup(build);
+      setup.db.addMod({ ...mod('Evasion', 5500), type: 'OVERRIDE' });
+      setup.db.addMod(mod('DeflectionRating', 5600));
+      setup.auraEnemyDb.addMod({ ...mod('Accuracy', 1196), type: 'OVERRIDE' });
+      for (const line of lines) setup.db.addMods(parseModLine(line, 'Synthetic defence', { game: 'poe2' }));
+      return runCalcDefence(build, setup).defence;
+    };
+    const baseline = run([]), lucky = run(['Chance to Deflect is Lucky']);
+    const unlucky = run(['Chance to Evade is Unlucky']);
+    expect(baseline.deflectChance).toBe(54);
+    expect(lucky.deflectChance).toBeCloseTo(78.84);
+    expect(Math.round(lucky.deflectChance!)).toBe(79);
+    expect(baseline.evadeChance).toBe(51);
+    expect(unlucky.evadeChance).toBeCloseTo(26.01);
+    expect(Math.round(unlucky.evadeChance)).toBe(26);
+    expect(lucky.effectiveHitPool).toBeGreaterThan(baseline.effectiveHitPool);
+    expect(unlucky.effectiveHitPool).toBeLessThan(baseline.effectiveHitPool);
+    const combined = run(['Chance to Deflect is Lucky', 'Chance to Evade is Unlucky']);
+    const keystone = run([], true);
+    expect(keystone.deflectChance).toBeCloseTo(combined.deflectChance!);
+    expect(keystone.evadeChance).toBeCloseTo(combined.evadeChance);
+    expect(keystone.effectiveHitPool).toBe(combined.effectiveHitPool);
+    expect(computeIncomingEvadeChance('poe2', 5500, 1196, { unlucky: true })).toBeCloseTo(26.01);
+    expect(computeIncomingEvadeChance('poe2', 5500, 1196, { alwaysEvade: true, unlucky: true })).toBe(100);
+    expect(computeIncomingEvadeChance('poe2', 5500, 1196, { cannotEvade: true, unlucky: true })).toBe(0);
+  });
+
+  it('finalizes Accuracy before non-Undeniable defensive PerStat modifiers evaluate', () => {
+    const build = bare(), setup = runCalcSetup(build);
+    setup.db.addMod({ ...mod('Accuracy', 1500), type: 'OVERRIDE' });
+    setup.db.addMod({ ...mod('EnergyShield', 1, [{ type: 'PerStat', stat: 'Accuracy', div: 100 }]), source: 'Custom Accuracy-scaling defence' });
+    const result = runCalcDefence(build, setup);
+    expect(result.esEval.base).toBe(15);
+    expect(result.defence.energyShield).toBeGreaterThan(0);
+    expect(setup.db.getEvalContext().stats.Accuracy).toBe(1500);
+    expect(setup.db.calcStatTotal('Accuracy')).toBe(1500);
+  });
   it('uses the exact level-clamped monster accuracy tables and game-specific evade equations', () => {
     expect(getMonsterAccuracy('poe1', 1)).toBe(14);
     expect(getMonsterAccuracy('poe1', 83)).toBe(518);

@@ -8,7 +8,7 @@
  *   4. `calcBreakdown.ts`   — Post-offence leech caps, transparent Calcs Breakdown rows & tree node power deltas
  *   5. `calcSharedHelpers.ts` — Shared equipment, weapon-set, attribute/charge scaling & gem curve helpers
  */
-import { ModFlag, type Build, type CalcOutput, type NodePowerDelta, type Mod, type GemDefinition } from '@webpob/core';
+import { ModFlag, type Build, type CalcOutput, type NodePowerDelta, type Mod, type GemDefinition, type PassiveNode } from '@webpob/core';
 import { getGemById, getTreeForGame } from '@webpob/data';
 import { assembleCalcOutput, computeNodePowerWithRunner } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
@@ -302,7 +302,10 @@ export function prepareBuildOffenceRunner(build: Build, suppliedBaseline?: CalcO
         build[key as keyof Build] === candidate[key as keyof Build]);
       const sameTree = Object.keys(build.tree).every(key => key === 'allocatedNodeIds' ||
         build.tree[key as keyof Build['tree']] === candidate.tree[key as keyof Build['tree']]);
-      if (!sameBuild || !sameTree || !canReuseNodes || !canReuseSetup(candidate, true) || !arePreparedNodeModsSafe(mods) ||
+      const addedIds = candidate.tree.allocatedNodeIds.filter(id => !build.tree.allocatedNodeIds.includes(id));
+      const plainNodes = addedIds.length > 0 && build.tree.allocatedNodeIds.every(id => candidate.tree.allocatedNodeIds.includes(id)) &&
+        addedIds.every(id => canReusePassiveNodeStats(prepared.tree.nodes[id]));
+      if (!sameBuild || !sameTree || !plainNodes || !canReuseNodes || !canReuseSetup(candidate, true) || !arePreparedNodeModsSafe(mods) ||
         mods.some(mod => orderSensitiveIncNames.has(mod.name))) {
         diagnostics.setupRuns++; diagnostics.fullCandidates++;
         return calculateBuild(candidate);
@@ -322,6 +325,12 @@ const PREPARED_NODE_STATS = new Set([
   'ElementalDamage', 'SpellDamage', 'ProjectileDamage', 'AreaDamage', 'MeleeDamage',
   'AttackDamage', 'DotMultiplier', 'CritChance', 'CritMultiplier',
 ]);
+/** Contextual and structured-only nodes must use CalcSetup's complete passive resolver. */
+export function canReusePassiveNodeStats(node: PassiveNode | undefined): node is PassiveNode {
+  return Boolean(node && node.id < 65536 && !node.ascendancyId && !node.classOptions && node.stats.length > 0 &&
+    !node.stats.some(line => /:\s*(?:\r?\n|$)/.test(line)) && (node.kind === 'small' || node.kind === 'notable'));
+}
+
 /** Flat unconditional offensive deltas cannot change setup, equipment or defence thresholds. */
 export function arePreparedNodeModsSafe(mods: readonly Mod[]): boolean {
   return mods.length > 0 && mods.every(mod => mod.type === 'INC' && typeof mod.value === 'number' && Number.isSafeInteger(mod.value) &&

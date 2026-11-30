@@ -37,11 +37,14 @@ function inheritExplicitRecord<T>(getParent: () => Record<string, T>, own: Recor
 export class ModDB {
   private readonly store = new Map<string, Mod[]>();
   private inheritedMoreMods: Set<Mod> | null = null;
+  // Flattened clones retain the original override scopes without reordering numeric buckets.
+  private overridePriorities: Map<Mod, number> | null = null;
 
   constructor(readonly parent?: ModDB) {
     if (parent) {
       // Only explicit context is inherited: derived conditions must evaluate against the child.
       this.evalContext = Object.assign({ ...parent.evalContext }, {
+        ...(parent.evalContext.skillTypes ? { skillTypes: { ...parent.evalContext.skillTypes } } : {}),
         conditions: inheritExplicitRecord(() => parent.evalContext.conditions),
         multipliers: inheritExplicitRecord(() => parent.evalContext.multipliers),
         stats: inheritExplicitRecord(() => parent.evalContext.stats),
@@ -70,6 +73,27 @@ export class ModDB {
 
   private getInheritedMoreMods(): Set<Mod> | null {
     return this.inheritedMoreMods ?? this.parent?.getInheritedMoreMods() ?? null;
+  }
+
+  private findOverride(names: string | readonly string[], flags: number, keywordFlags: number, ctx: ModEvalContext): number | null {
+    const nameList = typeof names === 'string' ? [names] : names;
+    for (let db: ModDB | undefined = this; db; db = db.parent) {
+      let priority = Infinity;
+      let value: number | null = null;
+      for (const name of nameList) {
+        for (const mod of db.store.get(name) ?? []) {
+          if (mod.type !== 'OVERRIDE' || typeof mod.value !== 'number' || !this.matches(mod, flags, keywordFlags)) continue;
+          const rank = db.overridePriorities?.get(mod) ?? 0;
+          if (rank >= priority) continue;
+          const evaluated = evaluateModTags(mod, ctx);
+          if (!evaluated.active) continue;
+          priority = rank;
+          value = applyModTagEval(mod.value, evaluated);
+        }
+      }
+      if (value !== null) return value;
+    }
+    return null;
   }
 
   // Generic Damage multipliers in a skill ModList and its parent ModDB
@@ -223,16 +247,11 @@ export class ModDB {
         }
         return direct;
       }
-      let overrideVal: number | null = null;
+      const overrideVal = this.findOverride(`Multiplier:${multVar}`, ctx.modFlags ?? 0, ctx.keywordFlags ?? 0, ctx);
       let storeSum = 0;
       for (const mod of bucket) {
         if (typeof mod.value !== 'number' || !this.matches(mod, ctx.modFlags ?? 0, ctx.keywordFlags ?? 0)) continue;
-        if (mod.type === 'OVERRIDE') {
-          const evalRes = evaluateModTags(mod, ctx);
-          if (evalRes.active && overrideVal === null) {
-            overrideVal = applyModTagEval(mod.value, evalRes);
-          }
-        } else if (mod.type === 'BASE') {
+        if (mod.type === 'BASE') {
           const evalRes = evaluateModTags(mod, ctx);
           if (evalRes.active) {
             storeSum += applyModTagEval(mod.value, evalRes);
@@ -301,6 +320,19 @@ export class ModDB {
     for (let db: ModDB | undefined = this; db; db = db.parent) {
       for (const v of db.conditionModVars) copy.conditionModVars.add(v);
       for (const v of db.multiplierModVars) copy.multiplierModVars.add(v);
+    }
+    if (chain.length > 1 || this.overridePriorities) {
+      const priorities = new Map<Mod, number>();
+      let nextPriority = 0;
+      for (const db of chain) {
+        const overrides = [...db.store.values()].flat().filter(mod => mod.type === 'OVERRIDE');
+        const ranks = [...new Set(overrides.map(mod => db.overridePriorities?.get(mod) ?? 0))].sort((a, b) => a - b);
+        for (const rank of ranks) {
+          for (const mod of overrides) if ((db.overridePriorities?.get(mod) ?? 0) === rank) priorities.set(mod, nextPriority);
+          nextPriority++;
+        }
+      }
+      copy.overridePriorities = priorities.size ? priorities : null;
     }
     const inherited = this.getInheritedMoreMods();
     copy.inheritedMoreMods = inherited ? new Set(inherited) : null;
@@ -466,16 +498,8 @@ export class ModDB {
   }
 
   override(names: string | readonly string[], flags = 0, keywordFlags = 0): number | null {
-    // Matches official PoB ModDB:OverrideInternal — returns the first active OVERRIDE modifier.
-    const ctx = this.getQueryEvalContext(flags, keywordFlags);
-    for (const mod of this.collect(names, flags, keywordFlags)) {
-      if (mod.type === 'OVERRIDE' && typeof mod.value === 'number') {
-        const evalRes = evaluateModTags(mod, ctx);
-        if (!evalRes.active) continue;
-        return applyModTagEval(mod.value, evalRes);
-      }
-    }
-    return null;
+    // Upstream checks the local scope across all requested names before consulting its parent.
+    return this.findOverride(names, flags, keywordFlags, this.getQueryEvalContext(flags, keywordFlags));
   }
 
   max(
@@ -521,7 +545,7 @@ export class ModDB {
     let base = 0;
     let incPct = 0;
     let moreMultiplier = 1;
-    let overrideVal: number | null = null;
+    let overrideVal = this.parent || this.overridePriorities ? this.findOverride(names, flags, keywordFlags, ctx) : null;
     const sources: EvaluatedStat['sources'] = includeSources ? [] : EMPTY_SOURCES;
 
     for (const name of nameList) {

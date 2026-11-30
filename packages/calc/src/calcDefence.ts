@@ -72,14 +72,16 @@ export function getMonsterAccuracy(game: Build['game'], level: number): number {
 
 /** Incoming attacks use different hit formulae from outgoing player attacks in PoE 2. */
 export function computeIncomingEvadeChance(game: Build['game'], evasion: number, accuracy: number,
-  options: { cannotEvade?: boolean; alwaysEvade?: boolean; flatEvade?: number; hitChanceMod?: number; evadeMod?: number; cap?: number } = {}): number {
+  options: { cannotEvade?: boolean; alwaysEvade?: boolean; flatEvade?: number; hitChanceMod?: number; evadeMod?: number; cap?: number; unlucky?: boolean } = {}): number {
   if (options.cannotEvade) return 0;
   if (options.alwaysEvade) return 100;
   const e = Math.max(0, evasion), a = Math.max(0, accuracy);
   const rawHit = game === 'poe2' ? (1 - 0.95 * e / Math.max(1, e + 4 * a)) * 100
     : 1.25 * a / Math.max(1, a + Math.pow(e / 5, 0.9)) * 100;
   const hit = clamp(Math.round(rawHit), 5, 100);
-  return clamp(Math.round((100 - (hit - (options.flatEvade ?? 0)) * (options.hitChanceMod ?? 1)) * (options.evadeMod ?? 1)), 0, options.cap ?? 95);
+  const chance = clamp(Math.round((100 - (hit - (options.flatEvade ?? 0)) * (options.hitChanceMod ?? 1)) * (options.evadeMod ?? 1)), 0, options.cap ?? 95);
+  // PoB 2 applies the independent unlucky roll after the cap, retaining fractional chance.
+  return game === 'poe2' && options.unlucky ? chance * chance / 100 : chance;
 }
 
 export function computeDeflectChance(rating: number, accuracy: number, lucky = false): number {
@@ -356,6 +358,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     maxEnduranceCharges: maxEndurance,
     activePowerCharges: activePower,
   });
+  db.setStat('Accuracy', Math.round(db.calcStatTotal('Accuracy')));
   // Evaluate Arcane Surge AFTER post-life ascendancies so Stormweaver `Force of Will` scales `ArcaneSurgeEffect`
   // Also auto-activate on PoE 1 when Arcane Surge Support is linked in any enabled group or Arcane Blessing is allocated
   const hasEnabledArcaneSurgeSupport =
@@ -1206,12 +1209,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     hitChanceMod: (1 + auraEnemyDb.sum('INC', 'HitChance') / 100) * auraEnemyDb.more('HitChance'),
     evadeMod: (1 + db.sum('INC', ['EvadeChance', 'MeleeEvadeChance']) / 100) * db.more(['EvadeChance', 'MeleeEvadeChance']),
     cap: db.max('EvadeChanceMax') ?? 95,
+    unlucky: db.flag(['EvadeChanceUnlucky', 'UnluckyEvade']),
   });
   // Upstream leaves flat DeflectionRating outside the INC/MORE-scaled defence conversions.
   const deflectionRating = build.game === 'poe2' ? Math.max(0, Math.round(db.sum('BASE', 'DeflectionRating') +
     (evasion * db.sum('BASE', ['EvasionGainAsDeflection', 'DeflectionPerEvasionPct']) / 100 + armour * db.sum('BASE', 'ArmourGainAsDeflection') / 100) *
     (1 + db.sum('INC', 'DeflectionRating') / 100) * db.more('DeflectionRating'))) : 0;
-  const deflectChance = build.game === 'poe2' ? computeDeflectChance(deflectionRating, enemyAcc, db.flag('DeflectIsLucky')) : 0;
+  const deflectChance = build.game === 'poe2' ? computeDeflectChance(deflectionRating, enemyAcc, db.flag(['DeflectIsLucky', 'DeflectChanceLucky'])) : 0;
   const deflectEffect = clamp(40 + db.sum('BASE', 'DeflectEffect'), 0, 100);
 
   const blockMaxOverride = db.override('BlockChanceMax');
@@ -1486,6 +1490,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     activeSkills: activeSkillsListForUniques,
     isTwoHanded: usingTwoHanded,
   });
+  db.setStat('Accuracy', Math.round(db.calcStatTotal('Accuracy')));
   if (postUniqueRes.ironFortressBlockBonus > 0) {
     defence.blockChance = Math.min(
       maxAttackBlock,
