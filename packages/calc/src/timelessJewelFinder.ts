@@ -221,7 +221,7 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
     counts[id]!++;
     if (id === requiredAsc) ascMatched = true;
     if (countPoints) points += pointValues[id]!;
-    if ((weights.has(id) || !requested.length) && !nodeMatches.has(node)) { nodeMatches.add(node); matching++; if (allocated.has(node) || tree.nodes[node]?.ascendancyId) allocatedMatching++; }
+    if ((weights.has(id) || !requested.length) && !nodeMatches.has(node)) { nodeMatches.add(node); matching++; if (allocated.has(node)) allocatedMatching++; }
   };
 
   const visit = (seed: number) => {
@@ -280,7 +280,7 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
       const hit = lookup.lookupNode!(desc.name, seed, node.id, socketNodeId); if (!hit || !hit.stats.length) return [];
       const id = !r2 ? globalIds[lut[indices.get(node.id)! * desc.numSeeds + row.index]!]! : hit.components?.find(c => weights.has(c.id))?.id;
       const name = hit.name ? localizeStatLine(hit.name, locale) : undefined;
-      return [{ nodeId: node.id, nodeName: localizeText(node.name, locale), allocated: allocated.has(node.id) || Boolean(node.ascendancyId), mode: hit.mode,
+      return [{ nodeId: node.id, nodeName: localizeText(node.name, locale), allocated: allocated.has(node.id), mode: hit.mode,
         ...(hit.mode === 'replace' ? { replacementName: locale !== 'en' && !/[\u3400-\u9fff]/.test(name ?? '') ? hit.stats.map(l => localizeStatLine(l, locale)).join(' · ') : name } : {}),
         stats: hit.stats.map(line => localizeStatLine(line, locale)), ...(id !== undefined && weights.has(id) ? { matchedModId: id } : {}) }];
     });

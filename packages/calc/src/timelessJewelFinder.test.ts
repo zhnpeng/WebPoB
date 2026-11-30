@@ -363,6 +363,53 @@ describe('R2 Timeless shards — synthetic clean-clone coverage and optional rea
     }
   });
 
+  it('previews unallocated Zorath ascendancy outcomes but applies their stats only after allocation', () => {
+    const ascNodeId = 61259; // Elementalist: Mastermind of Discord.
+    const jewelKey = 'reclaimedMalevolence' as const;
+    const meta = data.jewels[jewelKey];
+    const local = Number(Object.entries(meta.localToGlobal).find(([, id]) => id === 524)![0]);
+    const shardKey = 'r2:abyss-zorath/ascendancy.bin';
+    const previous = getTimelessLutBuffer(shardKey);
+    // One deterministic Ephemeral Bolts replacement at seed 100; no path stats.
+    const shard = bytes(['ABZA', le16(100), le16(8000), le16(1), le16(1), le16(ascNodeId),
+      modification(local, [1]), Array(meta.numSeeds - 1).fill(0),
+      'ASCS', le16(1), [12], 'Elementalist', [1], le16(ascNodeId), Array(meta.numSeeds - 1).fill(0)]);
+    registerTimelessLutBuffer(shardKey, shard);
+    try {
+      const item = parseItemText(buildTimelessJewelItemText({ jewelKey, seed: 100, conqueror: 'Zorath' }), 'zorath', 'poe1')!;
+      const build = createEmptyBuild('poe1');
+      build.level = 90; build.classId = 'Witch'; build.ascendancyId = 'Elementalist';
+      build.items = { [item.id]: item };
+      build.tree = { ...build.tree, treeVersion: '3_30', allocatedNodeIds: [54447, socket], socketedJewels: { [socket]: item.id } };
+      build.skills = [{ id: 'main', label: 'Eye of Winter', enabled: true,
+        gems: [{ instanceId: 'eye', gemId: 'poe1_eyeofwinter', level: 20, quality: 0, enabled: true }] }];
+      build.mainSkillGroupId = 'main';
+      const search = (): TimelessSeedSearchParams => ({ tree, allocatedNodeIds: build.tree.allocatedNodeIds,
+        socketNodeId: socket, jewelKey, classId: 'Witch', ascendancyId: 'Elementalist', scope: 'allocated', exactSeed: 100,
+        desiredMods: [{ modId: 524, weight: 1, minCount: 1 }], requiredAscendancyNotableId: 'abyss_special_ascendancy_notable_2' });
+      const preview = searchTimelessJewelSeeds(search())[0]!;
+      expect(preview.matchedCounts[524]).toBe(1);
+      expect(preview.allocatedMatchedNotables).toBe(0);
+      expect(preview.notableChanges.find(n => n.nodeId === ascNodeId)?.allocated).toBe(false);
+      const naked = structuredClone(build); naked.tree.socketedJewels = {};
+      const unallocated = calculateBuild(build);
+      expect(unallocated.offence.totalDps).toBeGreaterThan(0);
+      expect(unallocated.offence.totalDps).toBe(calculateBuild(naked).offence.totalDps);
+      expect(runCalcSetup(build).timelessEval.suppressedNodeIds.has(ascNodeId)).toBe(false);
+
+      build.tree.allocatedNodeIds.push(ascNodeId);
+      const allocatedPreview = searchTimelessJewelSeeds(search())[0]!;
+      expect(allocatedPreview.allocatedMatchedNotables).toBe(1);
+      expect(allocatedPreview.notableChanges.find(n => n.nodeId === ascNodeId)?.allocated).toBe(true);
+      expect(runCalcSetup(build).timelessEval.suppressedNodeIds.has(ascNodeId)).toBe(true);
+      const expected = structuredClone(naked);
+      expected.config.customMods = 'Projectiles have 5 metres maximum Direct Flight\n40% more Projectile Speed';
+      const allocatedResult = calculateBuild(build);
+      expect(allocatedResult.offence.totalDps).not.toBe(unallocated.offence.totalDps);
+      expect(allocatedResult.offence.totalDps).toBe(calculateBuild(expected).offence.totalDps);
+    } finally { if (previous) registerTimelessLutBuffer(shardKey, previous); }
+  });
+
   it('resolves Zorath allocated paths first, fallback paths and selected ascendancy filters', () => {
     const miniature: PassiveTreeData = { ...tree, nodes: {
       1: { ...tree.nodes[socket]!, id: 1, kind: 'start', classStartId: 'Witch', adjacent: [2, 4] },

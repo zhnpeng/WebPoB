@@ -1376,7 +1376,7 @@ export function evaluateTimelessJewels(
     const radiusPx = getJewelRadiusPx(parsed.radiusLabel, game, tree.version);
     const abyssal = game === 'poe1' && ['Festering Vengeance', 'Extinguishing Grasp', 'Baleful Dominion', 'Destructive Aspiration', 'Reclaimed Malevolence'].includes(parsed.jewelType);
     const affected = abyssal ? lutLookup?.affectedNodes?.(parsed.jewelType, parsed.seed, nodeId, tree, activeTreeNodes, options?.classId, options?.ascendancyId) ?? [] : [];
-    const inRadius = abyssal ? affected.filter(id => activeTreeNodes.has(id) || Boolean(tree.nodes[id]?.ascendancyId)).map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)) : getAllocatedNodesInRadius(
+    const inRadius = abyssal ? affected.filter(id => activeTreeNodes.has(id)).map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)) : getAllocatedNodesInRadius(
       socketNode,
       tree,
       activeTreeNodes,
