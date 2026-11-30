@@ -28,6 +28,7 @@ import {
   type EnemyDefenceProfile,
   computeAuthenticAilmentAndSkillDots,
 } from './ailmentAndDotEngine.js';
+import { convertDamage, addDamagePacket } from './damageConversion.js';
 import { ModDB } from './modDb.js';
 import { computePoe2CritMultiplier } from './offenceUpgrade.js';
 
@@ -582,112 +583,26 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     baseMax[dt] += addMax * effectiveness;
   }
 
-  // Step B: PoE Conversion & Gain-as-Extra Pipeline (Physical -> Lightning -> Cold -> Fire -> Chaos)
-  const packets: Record<DamageType, Map<number, [number, number]>> = {
-    Physical: new Map(),
-    Lightning: new Map(),
-    Cold: new Map(),
-    Fire: new Map(),
-    Chaos: new Map(),
-  };
-
-  const addPacket = (target: DamageType, mask: number, mn: number, mx: number) => {
-    if (mn <= 0 && mx <= 0) return;
-    const prev = packets[target].get(mask);
-    if (prev) {
-      prev[0] += mn;
-      prev[1] += mx;
-    } else {
-      packets[target].set(mask, [mn, mx]);
-    }
-  };
-
-  for (const dt of DAMAGE_TYPES) {
-    addPacket(dt, DMG_BIT[dt], baseMin[dt], baseMax[dt]);
-  }
-  // Gain-as-extra modifiers all read the original damage; one extra packet
-  // must not become the source of a later generic gain-as-extra modifier.
-  const originalBaseMin = DAMAGE_TYPES.reduce((sum, dt) => sum + baseMin[dt], 0);
-  const originalBaseMax = DAMAGE_TYPES.reduce((sum, dt) => sum + baseMax[dt], 0);
-
-  const applyConversionStage = (
-    source: DamageType,
-    targets: readonly DamageType[],
-    convModPrefix: string,
-    gainModPrefix?: string,
-  ) => {
-    const srcEntries = [...packets[source].entries()];
-    if (srcEntries.length === 0) return;
-
-    // Skill-inherent minion conversions take priority, then external minionDb conversions fill remaining up to 100%
-    const skillConvs = targets.map((t) => {
-      const explicitConv = minionBase.conversions?.[`${source}To${t}`] ?? 0;
-      const inherent = explicitConv > 0 ? explicitConv :
-        isPoe1RagingSpirit && source === 'Physical' && t === 'Fire' ? 100 : 0;
-      return Math.max(0, inherent + minionDb.sum('BASE',
-        [`Skill${convModPrefix}${t}`, `SkillDamageConvertTo${t}`], flags, kwFlags));
-    });
-    const skillSum = skillConvs.reduce((a, b) => a + b, 0);
-    const skillScale = skillSum > 100 ? 100 / skillSum : 1;
-    const scaledSkillConvs = skillConvs.map((v) => v * skillScale);
-    const remainingForDb = Math.max(0, 100 - Math.min(100, skillSum));
-
-    const dbConvs = targets.map((t) => Math.max(0, minionDb.sum('BASE', `${convModPrefix}${t}`, flags, kwFlags)));
-    const dbSum = dbConvs.reduce((a, b) => a + b, 0);
-    const dbScale = dbSum > remainingForDb && dbSum > 0 ? remainingForDb / dbSum : 1;
-    const totalConvs = targets.map((_, i) => scaledSkillConvs[i]! + dbConvs[i]! * dbScale);
-    const convSum = totalConvs.reduce((a, b) => a + b, 0);
-
-    const gainPcts = gainModPrefix
-      ? targets.map((t) => Math.max(0, minionDb.sum('BASE',
-          [`${gainModPrefix}${t}`, `Skill${gainModPrefix}${t}`], flags, kwFlags)))
-      : targets.map(() => 0);
-    const gainSum = gainPcts.reduce((a, b) => a + b, 0);
-
-    if (convSum <= 0 && gainSum <= 0) return;
-
-    const totalConvFrac = Math.min(1, convSum / 100);
-    const remainingFrac = Math.max(0, 1 - totalConvFrac);
-    packets[source].clear();
-
-    for (const [mask, [mn, mx]] of srcEntries) {
-      if (remainingFrac > 0) {
-        addPacket(source, mask, mn * remainingFrac, mx * remainingFrac);
-      }
-      targets.forEach((target, i) => {
-        const totalFrac = (totalConvs[i]! + gainPcts[i]!) / 100;
-        if (totalFrac > 0) {
-          const nextMask = game === 'poe1' ? mask | DMG_BIT[target] : DMG_BIT[target];
-          addPacket(target, nextMask, mn * totalFrac, mx * totalFrac);
-        }
-      });
-    }
-  };
-
-  applyConversionStage('Physical', ['Lightning', 'Cold', 'Fire', 'Chaos'], 'PhysicalDamageConvertTo', 'PhysicalDamageGainAs');
-  applyConversionStage('Lightning', ['Cold', 'Fire', 'Chaos'], 'LightningDamageConvertTo');
-  applyConversionStage('Cold', ['Fire', 'Chaos'], 'ColdDamageConvertTo');
-  applyConversionStage('Fire', ['Chaos'], 'FireDamageConvertTo');
-
-  const eleExtraChaos = minionDb.sum('BASE', 'ElementalDamageGainAsChaos', flags, kwFlags);
-  if (eleExtraChaos > 0) {
-    const frac = eleExtraChaos / 100;
-    for (const el of ['Lightning', 'Cold', 'Fire'] as const) {
-      for (const [mask, [mn, mx]] of packets[el].entries()) {
-        const nextMask = game === 'poe1' ? mask | DMG_BIT.Chaos : DMG_BIT.Chaos;
-        addPacket('Chaos', nextMask, mn * frac, mx * frac);
-      }
-    }
-  }
-
-  for (const target of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
-    const pct = minionDb.sum('BASE', [`DamageGainAs${target}`, `SkillDamageGainAs${target}`], flags, kwFlags);
-    if (pct <= 0) continue;
-    const sourceRange = game === 'poe2' ? [originalBaseMin, originalBaseMax] :
-      DAMAGE_TYPES.flatMap(type => [...packets[type].values()]).reduce(
-        (sum, range) => [sum[0]! + range[0], sum[1]! + range[1]], [0, 0],
-      );
-    addPacket(target, DMG_BIT[target], (sourceRange[0]! * pct) / 100, (sourceRange[1]! * pct) / 100);
+  // Share the player kernel: innate minion conversion is the skill stage,
+  // and PoE 2 gains read only the converted snapshot and are merged once.
+  const { packets, poe2GainPackets } = convertDamage({
+    game, baseMin, baseMax,
+    damageGainIsOnlyCold: minionDb.flag('DamageGainIsOnlyCold', flags, kwFlags),
+    sum(names) {
+      return (typeof names === 'string' ? [names] : names).reduce((total, name) => {
+        const match = name.match(/^Skill(Physical|Lightning|Cold|Fire|Chaos)DamageConvertTo(Physical|Lightning|Cold|Fire|Chaos)$/);
+        const innate = match ? minionBase.conversions?.[`${match[1]}To${match[2]}` as `${DamageType}To${DamageType}`] : undefined;
+        const inherent = innate !== undefined && innate > 0 ? innate
+          : isPoe1RagingSpirit && match?.[1] === 'Physical' && match[2] === 'Fire' ? 100 : 0;
+        // PoE 1 has only source-specific skill queries; minion skills also
+        // accept the generic compiled skill conversion bucket.
+        const generic = match && game === 'poe1' ? minionDb.sum('BASE', `SkillDamageConvertTo${match[2]}`, flags, kwFlags) : 0;
+        return total + minionDb.sum('BASE', name, flags, kwFlags) + inherent + generic;
+      }, 0);
+    },
+  });
+  for (const type of DAMAGE_TYPES) {
+    for (const [mask, [min, max]] of poe2GainPackets[type]) addDamagePacket(packets, type, mask, min, max);
   }
 
   // Final converted base averages & ranges (for PoE 1 ailments & top-roll selection)

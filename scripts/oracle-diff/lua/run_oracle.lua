@@ -145,8 +145,17 @@ local fields = {
 }
 
 local pairsOut = {}
+-- MAIN omits per-type min/max outside the Calcs tab. Read the real CALCS
+-- actor output rather than silently serializing those components as zero.
+local componentEnv = build.calcsTab.calcsEnv
+local componentActor = componentEnv and (offOut == out.Minion and componentEnv.minion or componentEnv.player)
+local componentOutput = componentActor and componentActor.output or offOut
+componentOutput = componentOutput.MainHand or componentOutput
 for _, key in ipairs(fields) do
   local src = offFields[key] and offOut or out
+  if key == 'PhysicalMin' or key == 'PhysicalMax' or key == 'LightningMin' or key == 'LightningMax'
+    or key == 'ColdMin' or key == 'ColdMax' or key == 'FireMin' or key == 'FireMax'
+    or key == 'ChaosMin' or key == 'ChaosMax' then src = componentOutput end
   pairsOut[#pairsOut + 1] = string.format('"%s": %.6f', key, num(src[key]))
 end
 
@@ -165,6 +174,7 @@ end
 -- PoB 1 keeps conversion/gain tables separate; PoB 2 stores the composed row.
 local env = build.calcsTab.mainEnv
 local skill = env and env.player and env.player.mainSkill
+if offOut == out.Minion and env.minion then skill = env.minion.mainSkill end
 local row = skill and skill.conversionTable and skill.conversionTable.Physical
 if row then
   local conversions = row.conversion or row

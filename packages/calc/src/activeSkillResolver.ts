@@ -16,6 +16,7 @@ import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { isMartialArtistSkill, martialArtistOption } from './martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
+import { isMinionSupportCombatStat } from './actorBusRuntime.js';
 import { parseModLines } from './modParser.js';
 import {
   computeSkillInstanceCountMultiplier,
@@ -898,6 +899,10 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const existingCtx = skillDb.getEvalContext();
     const enrichedCtx = {
       ...existingCtx,
+      skillName: activeDef.name.en,
+      skillId: activeDef.id,
+      skillPart: resolveActiveSkillPartAndStats(activeDef, chosen.inst, mainGroup, activeLevel).partIndex,
+      skillNameAliases: activeDef.name.en.includes(' of ') ? [activeDef.name.en.split(' of ')[0]!] : [],
       skillTypes: build.game === 'poe2' ? skillTypeMap : { ...(existingCtx.skillTypes ?? {}), ...skillTypeMap },
       ...(mainGroup.slot ? { socketedIn: mainGroup.slot } : {}),
     };
@@ -1271,11 +1276,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
               (cm) =>
                 (!cm.target || cm.target === 'skill') &&
                 !explicitMinionStatNames.has(cm.name) &&
-                (/^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|.*DotMultiplier|DotMultiplier|.*Ailment.*|PoisonChance|BleedChance|IgniteChance|(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|NonChaos)?DamageGainAs.*|Skill.*Convert.*|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)|RepeatCount|Multistrike.*|ProjectileCount|ChainCount.*|PierceChance|Cannot(?:Crit|Ignite|Freeze|Shock|Poison|Bleed)|DealNo(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|Non.*))$/i.test(
-                  cm.name,
-                ) ||
-                  (build.game === 'poe1' && /^Repeat/.test(cm.name)) ||
-                  (build.game === 'poe2' && /^(?:Min|Max)(?:Physical|Fire|Cold|Lightning|Chaos)?Damage$/.test(cm.name))),
+                isMinionSupportCombatStat(cm.name, build.game),
             )
             .map((cm) => ({ ...cm, target: 'minion' as const }));
           if (minionMirroredSupCmods.length > 0) {

@@ -5431,12 +5431,13 @@ function kernelMechanismGolden(
 ): OracleBenchmarkCase {
   const poe2 = game === 'poe2';
   const root = poe2 ? 'PathOfBuilding2' : 'PathOfBuilding';
+  const gemId = skillId === 'SummonSkeletalWarriors' ? 'SkeletalWarrior' : skillId;
   const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   return { id, game, title, xml: `<${root}>
 <Build level="90" targetVersion="${poe2 ? '0_1' : '3_0'}" className="${className}" ascendClassName="${ascendancy}" bandit="None" mainSocketGroup="1"/>
 <Tree activeSpec="1"><Spec treeVersion="${poe2 ? '0_5' : '3_30'}" classId="${classId}" ascendClassId="${ascendancy === 'None' ? 0 : 1}" nodes="${nodes}"/></Tree>
 <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true">
-<Gem gemId="Metadata/Items/Gems/SkillGem${skillId}" skillId="${skillId}${poe2 ? 'Player' : ''}" nameSpec="${skill}" level="20" quality="0" enabled="true"/>
+<Gem gemId="Metadata/Items/Gems/SkillGem${gemId}" skillId="${skillId}${poe2 ? 'Player' : ''}" nameSpec="${skill}" level="20" quality="0" enabled="true"/>
 </Skill></SkillSet></Skills>
 <Items activeItemSet="1">${items.map((item, index) => `<Item id="${index + 1}">
 ${item.text}
@@ -5481,4 +5482,13 @@ Strength's Damage Bonus instead grants 3% increased Melee Physical Damage per 10
     'PoE 1 — Directional conversion retains Physical and Lightning history',
     'Marauder', 1, '47175', 'Heavy Strike', 'HeavyStrike',
     '50% of Physical Damage Converted to Lightning Damage\n100% of Lightning Damage Converted to Cold Damage\n100% increased Lightning Damage', [KERNEL_MAUL]),
+  kernelMechanismGolden('poe2_kernel_minion_global_conversion_single_pass', 'poe2',
+    'PoE 2 — Skeletal Warrior global conversion is simultaneous and non-chaining',
+    'Witch', 1, '54447', 'Skeletal Warrior', 'SummonSkeletalWarriors',
+    // Even endpoints isolate conversion from unrelated final-hit rounding.
+    'Minions deal 1 to 1 additional Physical Damage\nMinions have 50% of Physical Damage Converted to Lightning Damage\nMinions have 100% of Lightning Damage Converted to Cold Damage'),
+  kernelMechanismGolden('poe1_kernel_elemental_extra_fire_nonchaos_extra_chaos', 'poe1',
+    'PoE 1 — Arc elemental extra Fire never sources itself and non-chaos extra Chaos is unconditional',
+    'Witch', 3, '54447', 'Arc', 'Arc',
+    'Gain 50% of Elemental Damage as Extra Fire Damage\nGain 20% of Non-Chaos Damage as Extra Chaos Damage'),
 );

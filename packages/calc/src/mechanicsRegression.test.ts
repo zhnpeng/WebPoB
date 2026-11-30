@@ -6,6 +6,8 @@ import {
   createSamplePoe1Build,
   createSamplePoe2Build,
   createEmptyBuild,
+  getGemsForGame,
+  setRegisteredGems,
   createDefaultConfig,
   getTreeForGame,
   getGemById,
@@ -26,7 +28,7 @@ import {
   parseModLine,
   resolvePoe2ItemLocalRuneLines,
 } from './index.js';
-import { ModFlag, type Build, type Item } from '@webpob/core';
+import { ModFlag, type Build, type Item, type GemDefinition, type CompiledGemMod } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
 import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
@@ -35,6 +37,89 @@ import { buildPoe2ConversionMatrix, convertDamage, DMG_BIT } from './damageConve
 import { computeDeflectChance, computeIncomingEvadeChance } from './calcDefence.js';
 import { evaluatePersistentBuffAndStanceSkills } from './multiPartAndMetaRuntime.js';
 import { evaluateSpiritReservations } from './spiritReservation.js';
+import { computeMinionGroupOffence } from './minionOffenceEngine.js';
+
+describe('Conversion hardening mechanism regressions', () => {
+  const cmod = (name: string, value: number | boolean, type: CompiledGemMod['type'] = 'BASE'): CompiledGemMod =>
+    ({ name, value, type, flags: 0, keywordFlags: 0 });
+  function probe(game: 'poe1' | 'poe2', mods: CompiledGemMod[], options: { minion?: boolean; support?: boolean; supportName?: string; name?: string; part?: number } = {}) {
+    const original = getGemsForGame(game);
+    const active: GemDefinition = { id: `${game}_hardening_probe`, game, name: { en: options.name ?? 'Hardening Probe', zh: '测试' },
+      category: 'active', color: 'white', tags: options.minion ? ['Minion'] : ['Spell', 'Hit'], modFlags: options.minion ? 0 : ModFlag.Spell,
+      keywordFlags: 0, stats: [], qualityStats: [], baseDamage: { Physical: [100, 100] }, castTime: 1,
+      baseCritChance: 0, compiledMods: options.support ? [] : mods,
+      ...(options.minion ? { minionBase: { physicalMin: 100, physicalMax: 100, attacksPerSecond: 1, critChance: 0,
+        critMultiplier: 130, baseLimit: 1 } } : {}) };
+    const support: GemDefinition = { id: `${game}_hardening_support`, game, name: { en: options.supportName ?? 'Hardening Support', zh: '测试辅助' },
+      category: 'support', color: 'white', tags: ['Support'], modFlags: 0, keywordFlags: 0, stats: [], qualityStats: [], compiledMods: mods };
+    setRegisteredGems(game, [...original, active, support]);
+    try {
+      const build = createEmptyBuild(game); build.level = 1; build.ascendancyId = 'None';
+      build.config = { ...build.config, enemyIsBoss: 'None', enemyArmour: 0, enemyEvasion: 0,
+        enemyFireResist: 0, enemyLightningResist: 0, enemyColdResist: 0, enemyChaosResist: 0, enemyShocked: false };
+      build.config.customMods = '+1000 to maximum Mana';
+      build.skills = [{ id: 'main', enabled: true, label: '', ...(options.part ? { skillPart: options.part } : {}), gems: [active, ...(options.support ? [support] : [])].map((gem, i) =>
+        ({ instanceId: `probe-${i}`, gemId: gem.id, level: 20, quality: 0, enabled: true })) }];
+      build.mainSkillGroupId = 'main';
+      return calculateBuild(build);
+    } finally { setRegisteredGems(game, original); }
+  }
+  it('mirrors skill gain-as-extra support mods to the minion bus', () => {
+    const out = probe('poe2', [cmod('SkillPhysicalDamageGainAsFire', 25), cmod('SkillDamageGainAsCold', 20)], { minion: true, support: true });
+    expect(out.offence.damageByType.Fire.average).toBeGreaterThan(0);
+    expect(out.offence.damageByType.Fire.average / out.offence.damageByType.Physical.average).toBeCloseTo(0.25, 6);
+    expect(out.offence.damageByType.Cold.average / out.offence.damageByType.Physical.average).toBeCloseTo(0.2, 6);
+  });
+  it('keeps minion global conversion simultaneous and extra damage isolated', () => {
+    const minionDb = new ModDB();
+    minionDb.addMods([cmod('PhysicalDamageConvertToLightning', 50), cmod('LightningDamageConvertToCold', 100),
+      cmod('SkillLightningDamageGainAsFire', 20), cmod('FireDamageGainAsChaos', 100)].map(mod => ({ ...mod, source: 'Hardening' })));
+    const out = computeMinionGroupOffence({ game: 'poe2', minionDb, enemyDb: new ModDB(), minionBase: {
+      physicalMin: 100, physicalMax: 100, attacksPerSecond: 1, critChance: 0, critMultiplier: 130, baseLimit: 1 },
+      enemyConfig: { enemyArmour: 0, enemyEvasion: 0, enemyLightningResist: 0, enemyFireResist: 0 } }).perMinion.damageByType;
+    expect(out.Physical.average).toBe(50); expect(out.Lightning.average).toBe(50);
+    expect(out.Cold.average).toBe(0); expect(out.Fire.average).toBe(10); expect(out.Chaos.average).toBe(0);
+  });
+  it('mirrors Embitter together with minion support gains', () => {
+    const out = probe('poe2', [cmod('SkillPhysicalDamageGainAsFire', 25), cmod('SkillDamageGainAsCold', 20),
+      cmod('DamageGainIsOnlyCold', true, 'FLAG')], { minion: true, support: true }).offence.damageByType;
+    expect(out.Fire.average).toBe(0);
+    expect(out.Cold.average / out.Physical.average).toBeCloseTo(0.45, 6);
+  });
+  it('applies broad PoE 1 conversions and unconditional non-chaos gains without elemental self-sourcing', () => {
+    const base = { Physical: 0, Lightning: 100, Cold: 0, Fire: 0, Chaos: 0 };
+    const run = (stats: Record<string, number>) => convertDamage({ game: 'poe1', baseMin: base, baseMax: base,
+      castOnCrit: false, sum: names => (Array.isArray(names) ? names : [names]).reduce((n, key) => n + (stats[key] ?? 0), 0) });
+    expect([...run({ ElementalDamageConvertToChaos: 100 }).packets.Chaos.values()][0]).toEqual([100, 100]);
+    const out = run({ ElementalDamageGainAsFire: 100, NonChaosDamageGainAsChaos: 20 }).packets;
+    expect([...out.Fire.values()][0]).toEqual([100, 100]);
+    expect([...out.Chaos.values()].reduce((n, range) => n + range[0], 0)).toBe(40);
+  });
+  it('redirects post-kernel mana extra damage to Cold under Embitter', () => {
+    const out = probe('poe2', [cmod('SpellGainAsLightningPerMana100', 2), cmod('DamageGainIsOnlyCold', true, 'FLAG')]);
+    expect(out.offence.damageByType.Lightning.average).toBe(0);
+    expect(out.offence.damageByType.Cold.average).toBe(100 * 2 * Math.floor(out.defence.mana / 100) / 100);
+  });
+  it('also redirects the legacy Archmage fallback when compiled gain mods are absent', () => {
+    const normal = probe('poe2', [], { support: true, supportName: 'Archmage' }).offence.damageByType;
+    const cold = probe('poe2', [cmod('DamageGainIsOnlyCold', true, 'FLAG')], { support: true, supportName: 'Archmage' }).offence.damageByType;
+    expect(normal.Lightning.average).toBeGreaterThan(0);
+    expect(cold.Cold.average).toBe(normal.Lightning.average);
+    expect(cold.Lightning.average).toBe(0);
+  });
+  it('hydrates transfigured skill identity for native SkillName tags end-to-end', () => {
+    const make = (includeTransfigured: boolean) => probe('poe1', [{ ...cmod('Damage', 100, 'INC'),
+      tags: [{ type: 'SkillName', skillName: 'Fireball', includeTransfigured }] }], { name: 'Fireball of Pelting' });
+    expect(make(true).offence.damageByType.Physical.average).toBe(200);
+    expect(make(false).offence.damageByType.Physical.average).toBe(100);
+  });
+  it('hydrates native skill ID and selected part before evaluating compiled modifiers', () => {
+    const out = probe('poe2', [{ ...cmod('Damage', 100, 'INC'), tags: [
+      { type: 'SkillId', skillId: 'poe2_hardening_probe' }, { type: 'SkillPart', skillPart: 2 },
+    ] }], { part: 2 });
+    expect(out.offence.damageByType.Physical.average).toBe(200);
+  });
+});
 
 /**
  * Mechanism-Layer Regression Suite (modeled on upstream PoB `spec/System/`).

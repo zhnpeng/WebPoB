@@ -11,6 +11,7 @@ import {
   registerTimelessJewelData,
   registerTimelessLutBuffer,
   registerTreeData,
+  getGemById,
   type CompactBaseItemsPayload,
   type CompactClusterNotablesPayload,
   type CompactGemsPayload,
@@ -19,6 +20,9 @@ import {
 import { ModFlag } from '@webpob/core';
 import { xmlToBuild } from '@webpob/codec';
 import { calculateBuild, runCalcDefence, runCalcSetup } from './index.js';
+import { buildPoe2ConversionMatrix } from './damageConversion.js';
+import { ModDB } from './modDb.js';
+import { injectCompiledGemMods } from './actorBusRuntime.js';
 
 interface OracleSnapshot {
   id: string;
@@ -118,6 +122,31 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
         expect(o.KernelPhysicalToLightning).toBe(0);
         expect(out.offence.damageByType.Lightning.average).toBe(0);
         expect(out.offence.damageByType.Cold.average).toBeGreaterThan(0);
+      }
+      if (snap.id === 'poe2_kernel_f3a_global_conversion_single_pass' || snap.id === 'poe2_kernel_f3b_skill_then_global_conversion') {
+        const db = runCalcSetup(build).db;
+        const active = getGemById(build.game, build.skills[0]!.gems[0]!.gemId)!;
+        injectCompiledGemMods(db, new ModDB(), new ModDB(), active.compiledMods ?? [], 'Oracle active skill', { game: build.game });
+        const row = buildPoe2ConversionMatrix(names => db.sum('BASE', names, active.modFlags | ModFlag.Hit, active.keywordFlags)).Physical;
+        for (const key of ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos', 'mult'] as const) {
+          if (o[`KernelPhysicalTo${key}`] !== undefined) expect(row[key]).toBeCloseTo(o[`KernelPhysicalTo${key}`]!, 6);
+        }
+      }
+      if (snap.id === 'poe1_kernel_elemental_extra_fire_nonchaos_extra_chaos') {
+        for (const type of ['Fire', 'Chaos'] as const) {
+          expect(o[`${type}Min`]).toBeGreaterThan(0);
+          expectWithinPct(out.offence.damageByType[type].min, o[`${type}Min`]!, 0.5, 0.01);
+          expectWithinPct(out.offence.damageByType[type].max, o[`${type}Max`]!, 0.5, 0.01);
+        }
+        expectWithinPct(out.offence.totalDps, o.CombinedDPS!, 0.5, 0.01);
+      }
+      if (snap.id === 'poe2_kernel_minion_global_conversion_single_pass') {
+        expect(o.KernelPhysicalToLightning).toBe(0.5);
+        expect(o.KernelPhysicalToCold).toBe(0);
+        expect(o.KernelPhysicalTomult).toBe(0.5);
+        expect(out.offence.damageByType.Cold.average).toBe(0);
+        expect(out.offence.damageByType.Lightning.average).toBeGreaterThan(0);
+        expectWithinPct(out.offence.hitDps, o.TotalDPS!, 0.5, 0.01);
       }
       if (o.EvadeChance !== undefined) {
         expect(Math.abs(Math.round(out.defence.evadeChance) - Math.round(o.EvadeChance))).toBeLessThanOrEqual(1);

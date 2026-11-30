@@ -24,6 +24,33 @@ describe('per-game conversion kernel (upstream two-step matrix)', () => {
     expect(totals(run('poe2', { SkillPhysicalDamageConvertToLightning: 50, LightningDamageConvertToCold: 100 }).packets))
       .toEqual({ Physical: 50, Lightning: 0, Cold: 50, Fire: 0, Chaos: 0 });
   });
+  it('accumulates overlapping destinations independently of PoB hash iteration order', () => {
+    expect(totals(run('poe2', { SkillPhysicalDamageConvertToLightning: 80,
+      PhysicalDamageConvertToLightning: 100, LightningDamageConvertToCold: 100 }).packets))
+      .toEqual({ Physical: 0, Lightning: 20, Cold: 80, Fire: 0, Chaos: 0 });
+  });
+  it('queries broad PoE 1 conversion buckets and rounds each destination to whole percent', () => {
+    expect(total(run('poe1', { ElementalDamageConvertToChaos: 100 }, 'Fire').packets, 'Chaos')).toBe(100);
+    expect(total(run('poe1', { NonChaosDamageConvertToCold: 100 }).packets, 'Cold')).toBe(100);
+    const rounded = run('poe1', { PhysicalDamageConvertToLightning: 33.33,
+      PhysicalDamageConvertToCold: 33.33, PhysicalDamageConvertToFire: 33.33 }).packets;
+    expect(total(rounded, 'Physical')).toBeCloseTo(1, 12);
+    expect(total(rounded, 'Lightning')).toBe(33); expect(total(rounded, 'Cold')).toBe(33); expect(total(rounded, 'Fire')).toBe(33);
+  });
+  it('never feeds elemental gains back into their own destination', () => {
+    const result = run('poe1', { ElementalDamageGainAsFire: 100 }, 'Lightning');
+    expect(total(result.packets, 'Lightning')).toBe(100);
+    expect(total(result.packets, 'Fire')).toBe(100);
+  });
+  it('applies non-chaos gains at every PoE 1 stage without requiring Cast on Crit', () => {
+    const result = run('poe1', { ElementalDamageGainAsFire: 50, NonChaosDamageGainAsChaos: 20 }, 'Lightning', { castOnCrit: false });
+    expect(total(result.packets, 'Fire')).toBe(50);
+    expect(total(result.packets, 'Chaos')).toBe(30);
+  });
+  it('takes backwards elemental gains from a frozen post-chain snapshot', () => {
+    const result = run('poe1', { ElementalDamageGainAsLightning: 100, ElementalDamageGainAsCold: 100 }, 'Fire');
+    expect(totals(result.packets)).toEqual({ Physical: 0, Lightning: 100, Cold: 100, Fire: 100, Chaos: 0 });
+  });
   it('preserves PoE 1 chaining and all source history bits', () => {
     const { packets } = run('poe1', { PhysicalDamageConvertToLightning: 50, LightningDamageConvertToCold: 100 });
     expect(total(packets, 'Physical')).toBe(50);
@@ -157,6 +184,30 @@ describe('calculateBuild conversion integration', () => {
 });
 
 describe('canonical compiled modifiers and dependent actor readers', () => {
+  const minion = (stats: Record<string, number>, from: DamageType = 'Physical', conversions = {}) => {
+    const minionDb = new ModDB();
+    for (const [name, value] of Object.entries(stats)) minionDb.addMod({ ...mod(name, value), source: 'Minion conversion regression' });
+    return computeMinionGroupOffence({ game: 'poe2', minionDb, enemyDb: new ModDB(),
+      minionBase: { physicalMin: from === 'Physical' ? 100 : 0, physicalMax: from === 'Physical' ? 100 : 0,
+        baseDamage: from === 'Physical' ? {} : { [from]: [100, 100] }, conversions,
+        attacksPerSecond: 1, critChance: 0, critMultiplier: 130, baseLimit: 1 },
+      enemyConfig: { enemyArmour: 0, enemyEvasion: 0, enemyFireResist: 0, enemyLightningResist: 0, enemyColdResist: 0, enemyChaosResist: 0 },
+    }).perMinion.damageByType;
+  };
+  it('does not chain PoE 2 minion global conversion', () => {
+    const result = minion({ PhysicalDamageConvertToLightning: 50, LightningDamageConvertToCold: 100 });
+    expect(result.Physical.average).toBe(50); expect(result.Lightning.average).toBe(50); expect(result.Cold.average).toBe(0);
+  });
+  it('uses innate minion conversion as the skill stage', () => {
+    const result = minion({ LightningDamageConvertToCold: 100 }, 'Physical', { PhysicalToLightning: 50 });
+    expect(result.Physical.average).toBe(50); expect(result.Cold.average).toBe(50); expect(result.Lightning.average).toBe(0);
+  });
+  it('supports reverse minion conversion and isolates gains from conversion and other gains', () => {
+    const result = minion({ ChaosDamageConvertToFire: 100, FireDamageGainAsCold: 50,
+      ColdDamageConvertToLightning: 100, ColdDamageGainAsChaos: 100 }, 'Chaos');
+    expect(result.Fire.average).toBe(100); expect(result.Cold.average).toBe(50);
+    expect(result.Lightning.average).toBe(0); expect(result.Chaos.average).toBe(0);
+  });
   it('preserves skill conversion priority when competing compiled skill/global mods enter the player bus', () => {
     const result = spell('poe1', 'Physical', [mod('SkillPhysicalDamageConvertToCold', 75), mod('PhysicalDamageConvertToLightning', 100)]);
     expect(result.Cold.average).toBe(75); expect(result.Lightning.average).toBe(25);

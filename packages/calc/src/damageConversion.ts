@@ -14,6 +14,7 @@ export interface DamageConversionInput {
   /** Already evaluated against the active skill's flags and conditions. */
   sum: DamageStatSum;
   damageGainIsOnlyCold?: boolean;
+  /** Legacy call-site metadata; non-chaos gains apply to all skills. */
   castOnCrit?: boolean;
 }
 
@@ -54,6 +55,8 @@ export function buildPoe2ConversionMatrix(sum: DamageStatSum): ConversionMatrix 
   return Object.fromEntries(DAMAGE_TYPES.map(from => {
     const skill = stage(from, true);
     const result = emptyRow();
+    // Compose algebraically, independent of iteration order. In particular, overlapping
+    // destinations accumulate instead of PoB 2's pairs(tempConversions) overwrite.
     // Read only the skill stage. Newly global-converted damage is never fed back.
     for (const intermediate of DAMAGE_TYPES) {
       const amount = skill[intermediate] + (intermediate === from ? skill.mult : 0);
@@ -120,13 +123,16 @@ function poe1Conversion(input: DamageConversionInput, packets: DamagePackets): v
     const skill = targets.map(to => Math.max(0, sum(`Skill${from}DamageConvertTo${to}`)));
     const skillTotal = skill.reduce((a, b) => a + b, 0);
     const remaining = Math.max(0, 100 - Math.min(100, skillTotal));
-    const global = targets.map(to => Math.max(0, sum(`${from}DamageConvertTo${to}`)));
+    const global = targets.map(to => Math.max(0, sum([`${from}DamageConvertTo${to}`,
+      ...(elemental(from) ? [`ElementalDamageConvertTo${to}`] : []),
+      ...(from !== 'Chaos' ? [`NonChaosDamageConvertTo${to}`] : [])])));
     const globalTotal = global.reduce((a, b) => a + b, 0);
-    const conversions = targets.map((_, i) => skill[i]! * (skillTotal > 100 ? 100 / skillTotal : 1)
-      + global[i]! * (globalTotal > remaining ? remaining / globalTotal : 1));
+    const conversions = targets.map((_, i) => Math.floor(skill[i]! * (skillTotal > 100 ? 100 / skillTotal : 1)
+      + global[i]! * (globalTotal > remaining ? remaining / globalTotal : 1) + 0.5));
     const conversionTotal = conversions.reduce((a, b) => a + b, 0);
-    const gains = targets.map(to => Math.max(0, sum([`${from}DamageGainAs${to}`, `Skill${from}DamageGainAs${to}`])
-      + (input.castOnCrit && to === 'Chaos' ? sum('NonChaosDamageGainAsChaos') : 0)));
+    const gains = targets.map(to => Math.max(0, sum([`${from}DamageGainAs${to}`, `Skill${from}DamageGainAs${to}`,
+      ...(elemental(from) ? [`ElementalDamageGainAs${to}`] : []),
+      ...(from !== 'Chaos' ? [`NonChaosDamageGainAs${to}`] : [])])));
     const gainTotal = gains.reduce((a, b) => a + b, 0);
     const entries = [...packets[from].entries()];
     packets[from].clear();
@@ -134,19 +140,24 @@ function poe1Conversion(input: DamageConversionInput, packets: DamagePackets): v
       const remainder = Math.max(0, 1 - Math.min(1, conversionTotal / 100));
       add(from, mask, min * remainder, max * remainder);
       targets.forEach((to, i) => {
-        const conversion = conversions[i]! / Math.max(100, conversionTotal);
+        const conversion = conversions[i]! / 100;
         const gain = (input.damageGainIsOnlyCold ? to === 'Cold' ? gainTotal : 0 : gains[i]!) / 100;
         add(to, mask | DMG_BIT[to], min * (conversion + gain), max * (conversion + gain));
       });
     }
   }
-  // Preserve the historical PoE 1 post-chain elemental/generic gain ordering.
-  for (const to of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+  // Forward elemental gains already participated in the directional chain. Support
+  // backwards elemental gains from one frozen snapshot; never feed a gain into itself.
+  const elementalSnapshot = createDamagePackets();
+  for (const type of DAMAGE_TYPES) for (const [mask, [min, max]] of packets[type]) {
+    addDamagePacket(elementalSnapshot, type, mask, min, max);
+  }
+  for (const to of ['Cold', 'Lightning'] as const) {
     const fraction = sum(`ElementalDamageGainAs${to}`) / 100;
     if (fraction <= 0) continue;
     const target = input.damageGainIsOnlyCold ? 'Cold' : to;
-    for (const from of ['Lightning', 'Cold', 'Fire'] as const) {
-      for (const [mask, [min, max]] of packets[from]) add(target, mask | DMG_BIT[target], min * fraction, max * fraction);
+    for (const from of DAMAGE_TYPES.filter(type => elemental(type) && DAMAGE_TYPES.indexOf(type) > DAMAGE_TYPES.indexOf(to))) {
+      for (const [mask, range] of elementalSnapshot[from]) add(target, mask | DMG_BIT[target], range[0]! * fraction, range[1]! * fraction);
     }
   }
   const random = sum(['DamageGainAsRandom', 'DamageGainAsRandomElement', 'SkillDamageGainAsRandomElement']) / 3;

@@ -1040,7 +1040,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       if (per100 > 0) {
         appliedPerMana100 = true;
         const extraFrac = (per100 * manaHundreds) / 100;
-        addGainPacket(target, DMG_BIT[target], totalPreMin * extraFrac, totalPreMax * extraFrac);
+        const destination = skillDb.flag('DamageGainIsOnlyCold', flags, kwFlags) ? 'Cold' : target;
+        addGainPacket(destination, DMG_BIT[destination], totalPreMin * extraFrac, totalPreMax * extraFrac);
       }
     }
     const hasArchmageGainCmod = skillDb
@@ -1050,7 +1051,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       const am2 = computeArchmageBonus('poe2', _defence.mana, archmageLevel);
       if (am2.gainAsExtraLightningPct > 0) {
         const extraFrac = am2.gainAsExtraLightningPct / 100;
-        addGainPacket('Lightning', DMG_BIT.Lightning, totalPreMin * extraFrac, totalPreMax * extraFrac);
+        const destination = skillDb.flag('DamageGainIsOnlyCold', flags, kwFlags) ? 'Cold' : 'Lightning';
+        addGainPacket(destination, DMG_BIT[destination], totalPreMin * extraFrac, totalPreMax * extraFrac);
       }
     }
   }

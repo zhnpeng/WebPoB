@@ -3,6 +3,14 @@ import { KeywordFlag, ModFlag, type GameId, type Mod, type ModTag } from '@webpo
 import { clamp, type ActorTarget, type CompiledGemMod } from './actorRuntimeTypes.js';
 import { ModDB } from './modDb.js';
 
+/** Skill-scoped support effects which also belong to a summoned minion's combat bus. */
+export function isMinionSupportCombatStat(name: string, game: GameId): boolean {
+  if (name === 'DamageGainIsOnlyCold') return true;
+  return /^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|.*DotMultiplier|DotMultiplier|.*Ailment.*|PoisonChance|BleedChance|IgniteChance|(?:Skill)?(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|NonChaos)?DamageGainAs.*|(?:Skill)?(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|NonChaos)?DamageConvertTo.*|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)|RepeatCount|Multistrike.*|ProjectileCount|ChainCount.*|PierceChance|Cannot(?:Crit|Ignite|Freeze|Shock|Poison|Bleed)|DealNo(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|Non.*))$/i.test(name)
+    || (game === 'poe1' && /^Repeat/.test(name))
+    || (game === 'poe2' && /^(?:Min|Max)(?:Physical|Fire|Cold|Lightning|Chaos)?Damage$/.test(name));
+}
+
 export interface ActorModBuses {
   playerDb: ModDB;
   enemyDb: ModDB;
