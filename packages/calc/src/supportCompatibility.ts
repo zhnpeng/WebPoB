@@ -1,0 +1,578 @@
+/** Support-gem SkillType expressions and active/minion compatibility. */
+import { KeywordFlag, ModFlag, type GemInstance } from '@webpob/core';
+import { type SkillGemDef } from './actorRuntimeTypes.js';
+import { resolvePoe2MinionProfile, type MinionOffenceInput } from './minionOffenceEngine.js';
+
+export type SkillTypeSetInput =
+  | ReadonlySet<string>
+  | readonly string[]
+  | Record<string, boolean | undefined>;
+
+/** Canonical case/separator-insensitive key for PoB `SkillType` & gem tag tokens. */
+export function normalizeSkillTypeToken(token: string): string {
+  return token.trim().toLowerCase().replace(/[\s_-]+/g, '');
+}
+
+/** Converts an array, set, or map of SkillType names into a normalized `Set<string>`. */
+export function toNormalizedSkillTypeSet(input?: SkillTypeSetInput): Set<string> {
+  const out = new Set<string>();
+  if (!input) return out;
+  if (input instanceof Set) {
+    for (const t of input) {
+      const n = normalizeSkillTypeToken(t);
+      if (n) out.add(n);
+    }
+    return out;
+  }
+  if (Array.isArray(input)) {
+    for (const t of input) {
+      const n = normalizeSkillTypeToken(t);
+      if (n) out.add(n);
+    }
+    return out;
+  }
+  for (const [k, v] of Object.entries(input)) {
+    if (v) {
+      const n = normalizeSkillTypeToken(k);
+      if (n) out.add(n);
+    }
+  }
+  return out;
+}
+
+/**
+ * Exact stack-based Reverse Polish Notation (RPN) boolean evaluator matching
+ * upstream PoB `CalcTools.lua` `calcLib.doesTypeExpressionMatch(checkTypes, skillTypes, minionTypes)`:
+ *
+ * - `'AND'`: pop `b`, pop `a`, push `a && b`
+ * - `'OR'`:  pop `b`, pop `a`, push `a || b`
+ * - `'NOT'`: pop `a`, push `!a`
+ * - Any other token (case-insensitive): push `activeSkillTypes.has(tok) || minionSkillTypes.has(tok)`
+ * - Final result: `true` if any remaining item on the stack is `true` (implicit `OR` over residual stack).
+ */
+export function doesTypeExpressionMatch(
+  checkTypes: readonly string[],
+  activeSkillTypes: SkillTypeSetInput,
+  minionSkillTypes?: SkillTypeSetInput,
+): boolean {
+  if (checkTypes.length === 0) return false;
+  const activeSet = toNormalizedSkillTypeSet(activeSkillTypes);
+  const minionSet = minionSkillTypes ? toNormalizedSkillTypeSet(minionSkillTypes) : undefined;
+  const stack: boolean[] = [];
+
+  for (const rawToken of checkTypes) {
+    const upper = rawToken.trim().toUpperCase();
+    if (upper === 'AND') {
+      const b = stack.pop() ?? false;
+      const a = stack.pop() ?? false;
+      stack.push(a && b);
+    } else if (upper === 'OR') {
+      const b = stack.pop() ?? false;
+      const a = stack.pop() ?? false;
+      stack.push(a || b);
+    } else if (upper === 'NOT') {
+      const a = stack.pop() ?? false;
+      stack.push(!a);
+    } else {
+      const key = normalizeSkillTypeToken(rawToken);
+      const matched = activeSet.has(key) || Boolean(minionSet && minionSet.has(key));
+      stack.push(matched);
+    }
+  }
+
+  for (const val of stack) {
+    if (val) return true;
+  }
+  return false;
+}
+
+/**
+ * Extracts normalized active `SkillType`s for a gem.
+ * Uses authoritative PoB `gem.skillTypes` when present; otherwise derives a rich
+ * compatibility set from `tags`, `modFlags`, `keywordFlags`, and `minionBase`.
+ */
+export function extractActiveSkillTypes(gem: SkillGemDef): Set<string> {
+  if (gem.skillTypes && gem.skillTypes.length > 0) {
+    return toNormalizedSkillTypeSet(gem.skillTypes);
+  }
+
+  const out = toNormalizedSkillTypeSet(gem.tags);
+  const mf = gem.modFlags;
+  const kf = gem.keywordFlags;
+
+  if (mf & ModFlag.Attack) out.add('attack');
+  if (mf & ModFlag.Spell) out.add('spell');
+  if (mf & ModFlag.Hit) {
+    out.add('hit');
+    out.add('damage');
+  }
+  if (mf & ModFlag.Dot) out.add('damageovertime');
+  if (mf & ModFlag.Melee) out.add('melee');
+  if (mf & ModFlag.Area) out.add('area');
+  if (mf & ModFlag.Projectile) out.add('projectile');
+  if (mf & ModFlag.Bow) out.add('bow');
+  if (mf & ModFlag.Ailment) out.add('ailment');
+
+  if (kf & KeywordFlag.Aura) out.add('aura');
+  if (kf & KeywordFlag.Curse) {
+    out.add('curse');
+    out.add('appliescurse');
+  }
+  if (kf & KeywordFlag.Warcry) out.add('warcry');
+  if (kf & KeywordFlag.Movement) out.add('movement');
+  if (kf & KeywordFlag.Fire) out.add('fire');
+  if (kf & KeywordFlag.Cold) out.add('cold');
+  if (kf & KeywordFlag.Lightning) out.add('lightning');
+  if (kf & KeywordFlag.Chaos) out.add('chaos');
+  if (kf & KeywordFlag.Physical) out.add('physical');
+  if (kf & KeywordFlag.Minion || gem.minionBase) {
+    out.add('minion');
+    out.add('createsminion');
+  }
+  if (kf & KeywordFlag.Totem) {
+    out.add('totem');
+    out.add('summonstotem');
+  }
+  if (kf & KeywordFlag.Trap) {
+    out.add('trap');
+    out.add('trapped');
+  }
+  if (kf & KeywordFlag.Mine) {
+    out.add('mine');
+    out.add('remotemined');
+  }
+  if (kf & KeywordFlag.Spirit) out.add('spirit');
+
+  const isNonProxyDamager =
+    !out.has('aura') &&
+    !out.has('warcry') &&
+    !out.has('guard') &&
+    !out.has('herald') &&
+    !out.has('buff');
+
+  if (isNonProxyDamager && (out.has('spell') || out.has('attack'))) {
+    if (!out.has('totem') && !out.has('trap') && !out.has('mine') && !out.has('minion')) {
+      if (out.has('spell') || out.has('bow') || out.has('wand')) {
+        out.add('totemable');
+        out.add('trappable');
+        out.add('mineable');
+      }
+      if (!out.has('channelling') && !out.has('vaal')) {
+        out.add('triggerable');
+      }
+    }
+  }
+
+  return out;
+}
+
+/** Extracts normalized minion `SkillType`s when an active gem summons minions. */
+export function extractMinionSkillTypes(gem: SkillGemDef): Set<string> {
+  if (gem.minionSkillTypes && gem.minionSkillTypes.length > 0) {
+    return toNormalizedSkillTypeSet(gem.minionSkillTypes);
+  }
+  if (gem.minionBase?.minionSkillTypes && gem.minionBase.minionSkillTypes.length > 0) {
+    return toNormalizedSkillTypeSet(gem.minionBase.minionSkillTypes);
+  }
+  const out = new Set<string>();
+  if (!gem.minionBase) return out;
+  out.add('minion');
+  out.add('damage');
+  out.add('hit');
+  const mf = gem.minionBase.modFlags ?? gem.modFlags;
+  if (gem.minionBase.isSpell || (mf & ModFlag.Spell) !== 0) {
+    out.add('spell');
+  } else {
+    out.add('attack');
+    if ((mf & ModFlag.Melee) !== 0) out.add('melee');
+  }
+  if ((mf & ModFlag.Projectile) !== 0) out.add('projectile');
+  if ((mf & ModFlag.Area) !== 0) out.add('area');
+  return out;
+}
+
+/** Infers Pass-1 `addSkillTypes` for legacy proxy/trigger supports lacking PoB metadata. */
+export function inferLegacyAddSkillTypes(support: SkillGemDef): readonly string[] {
+  if (support.addSkillTypes && support.addSkillTypes.length > 0) {
+    return support.addSkillTypes;
+  }
+  const name = support.name.en.trim().toLowerCase();
+  if (name.includes('spell totem') || name.includes('ballista totem')) {
+    return ['Totem', 'SummonsTotem', 'Duration'];
+  }
+  if (name === 'trap' || name === 'trap support') {
+    return ['Trap', 'Trapped'];
+  }
+  if (name.includes('high-impact mine') || name.includes('blastchain mine')) {
+    return ['Mine', 'RemoteMined'];
+  }
+  if (name.includes('arcanist brand')) {
+    return ['Brand', 'Duration', 'Triggered'];
+  }
+  if (name.includes('blasphemy')) {
+    return ['Aura', 'AuraAffectsEnemies'];
+  }
+  if (
+    name.includes('cast on critical strike') ||
+    name.includes('cast while channelling') ||
+    name.includes('cast when damage taken') ||
+    name.includes('spellslinger')
+  ) {
+    return ['Triggered'];
+  }
+  return [];
+}
+
+/** Tag/flag fallback compatibility when a support lacks PoB `requireSkillTypes`/`excludeSkillTypes`. */
+export function canSupportByTagFallback(
+  support: SkillGemDef,
+  active: SkillGemDef,
+  activeTypes: Set<string>,
+  minionTypes: Set<string>,
+): boolean {
+  const supTags = toNormalizedSkillTypeSet(support.tags);
+  const supName = support.name.en.trim().toLowerCase();
+  const isMinion = activeTypes.has('minion') || Boolean(active.minionBase);
+  const isSpell = activeTypes.has('spell');
+  const isAttack = activeTypes.has('attack');
+
+  // Legacy proxy/trigger adders have well-defined archetype prerequisites
+  if (supName.includes('spell totem')) {
+    return isSpell && !activeTypes.has('totem') && !activeTypes.has('trapped') && !activeTypes.has('remotemined');
+  }
+  if (supName.includes('ballista totem')) {
+    return (
+      isAttack &&
+      (activeTypes.has('bow') || activeTypes.has('wand') || activeTypes.has('projectile')) &&
+      !activeTypes.has('totem') &&
+      !activeTypes.has('trapped') &&
+      !activeTypes.has('remotemined')
+    );
+  }
+  if (supName === 'trap' || supName === 'trap support') {
+    return (isSpell || isAttack) && !activeTypes.has('totem') && !activeTypes.has('trapped') && !activeTypes.has('remotemined');
+  }
+  if (supName.includes('high-impact mine') || supName.includes('blastchain mine')) {
+    return (isSpell || isAttack) && !activeTypes.has('totem') && !activeTypes.has('trapped') && !activeTypes.has('remotemined');
+  }
+  if (supName.includes('arcanist brand')) {
+    return isSpell && !activeTypes.has('brand') && !activeTypes.has('channelling') && !activeTypes.has('totem');
+  }
+  if (supName.includes('blasphemy')) {
+    return activeTypes.has('curse') || activeTypes.has('hex');
+  }
+  if (supName.includes('cast on critical strike')) {
+    return (isSpell || isAttack) && !activeTypes.has('totem') && !activeTypes.has('trapped') && !activeTypes.has('remotemined');
+  }
+  if (supName.includes('spell echo')) {
+    return isSpell && !activeTypes.has('totem') && !activeTypes.has('trapped') && !activeTypes.has('remotemined') && !activeTypes.has('triggered') && !activeTypes.has('channelling');
+  }
+
+  // Minion-only supports require a minion active skill
+  if (supTags.has('minion') && !isMinion) return false;
+
+  // Attack / Spell mutual exclusion (allowing minion attackers to use Attack/Melee supports)
+  const supRequiresAttack =
+    (support.modFlags & ModFlag.Attack) !== 0 || (supTags.has('attack') && !supTags.has('spell'));
+  const supRequiresSpell =
+    (support.modFlags & ModFlag.Spell) !== 0 || (supTags.has('spell') && !supTags.has('attack'));
+
+  if (supRequiresAttack && !isAttack && !minionTypes.has('attack')) return false;
+  if (supRequiresSpell && !isSpell && !minionTypes.has('spell')) return false;
+
+  // Specific mechanical tag requirements
+  if ((supTags.has('bow') || (support.modFlags & ModFlag.Bow) !== 0) && !activeTypes.has('bow')) {
+    return false;
+  }
+  if (supTags.has('melee') && !activeTypes.has('melee') && !minionTypes.has('melee')) {
+    return false;
+  }
+  if (supTags.has('projectile') && !activeTypes.has('projectile') && !minionTypes.has('projectile')) {
+    return false;
+  }
+  if (supTags.has('area') && !activeTypes.has('area') && !minionTypes.has('area')) {
+    return false;
+  }
+  if (supTags.has('channelling') && !activeTypes.has('channelling')) {
+    return false;
+  }
+  if (supTags.has('duration') && !activeTypes.has('duration')) {
+    return false;
+  }
+  if (supTags.has('strike') && !activeTypes.has('strike')) {
+    return false;
+  }
+  if (supTags.has('slam') && !activeTypes.has('slam')) {
+    return false;
+  }
+  if (supTags.has('totem') && !activeTypes.has('totem')) {
+    return false;
+  }
+  if (supTags.has('trap') && !activeTypes.has('trap') && !activeTypes.has('trapped')) {
+    return false;
+  }
+  if (supTags.has('mine') && !activeTypes.has('mine') && !activeTypes.has('remotemined')) {
+    return false;
+  }
+  if (supTags.has('brand') && !activeTypes.has('brand')) {
+    return false;
+  }
+  if (supTags.has('curse') && !activeTypes.has('curse') && !activeTypes.has('hex')) {
+    return false;
+  }
+  if (supTags.has('aura') && !activeTypes.has('aura')) {
+    return false;
+  }
+  return true;
+}
+
+export interface CanSupportOptions {
+  /** Override effective active SkillTypes (e.g. after Pass 1 `addSkillTypes`). */
+  effectiveSkillTypes?: SkillTypeSetInput;
+  /** Override effective minion SkillTypes. */
+  effectiveMinionSkillTypes?: SkillTypeSetInput;
+  /** Override whether the active skill is item-granted (blocks `supportGemsOnly` supports). */
+  activeIsFromItem?: boolean;
+}
+
+/**
+ * Determines whether a support gem can support an active skill using PoB's exact RPN
+ * `requireSkillTypes` / `excludeSkillTypes` evaluator and `supportGemsOnly` gate,
+ * falling back gracefully to tag/flag matching when a gem lacks RPN metadata.
+ */
+export function canSupportActiveSkill(
+  support: SkillGemDef,
+  active: SkillGemDef,
+  opts: CanSupportOptions = {},
+): boolean {
+  if (support.category !== 'support' || active.category !== 'active') {
+    return false;
+  }
+
+  const activeFromItem = opts.activeIsFromItem ?? Boolean(active.fromItem);
+  if (support.supportGemsOnly && activeFromItem) {
+    return false;
+  }
+
+  const activeTypes = opts.effectiveSkillTypes
+    ? toNormalizedSkillTypeSet(opts.effectiveSkillTypes)
+    : extractActiveSkillTypes(active);
+  const minionTypes = opts.effectiveMinionSkillTypes
+    ? toNormalizedSkillTypeSet(opts.effectiveMinionSkillTypes)
+    : extractMinionSkillTypes(active);
+
+  const hasRpnMetadata =
+    support.requireSkillTypes !== undefined || support.excludeSkillTypes !== undefined;
+
+  if (!hasRpnMetadata) {
+    return canSupportByTagFallback(support, active, activeTypes, minionTypes);
+  }
+
+  // Dual-part PoB trigger supports (`Cast On Critical Strike`, `Cast while Channelling`, `Spellslinger`)
+  // carry part-1 trigger reqTypes (`Attack` / `Channel`) in compact gem tables while part-2 supports
+  // any triggerable Spell in the same linked group.
+  const supNameLower = support.name.en.trim().toLowerCase().replace(/\s+support$/i, '');
+  if (
+    (supNameLower === 'cast on critical strike' ||
+      supNameLower === 'awakened cast on critical strike' ||
+      supNameLower === 'cast while channelling' ||
+      supNameLower === 'awakened cast while channelling' ||
+      supNameLower === 'spellslinger') &&
+    activeTypes.has('spell') &&
+    !activeTypes.has('trapped') &&
+    !activeTypes.has('remotemined') &&
+    !activeTypes.has('summonstotem') &&
+    !activeTypes.has('hasreservation') &&
+    !activeTypes.has('disallowtriggersupports')
+  ) {
+    return true;
+  }
+
+  const effectiveMinionCheck = support.ignoreMinionTypes ? undefined : minionTypes;
+
+  if (support.requireSkillTypes && support.requireSkillTypes.length > 0) {
+    if (!doesTypeExpressionMatch(support.requireSkillTypes, activeTypes, effectiveMinionCheck)) {
+      return false;
+    }
+  }
+
+  if (support.excludeSkillTypes && support.excludeSkillTypes.length > 0) {
+    if (doesTypeExpressionMatch(support.excludeSkillTypes, activeTypes, effectiveMinionCheck)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export interface SupportGroupEntry {
+  gem: SkillGemDef;
+  enabled?: boolean;
+  instance?: GemInstance;
+}
+
+export type SupportCandidateInput = SkillGemDef | SupportGroupEntry;
+
+export interface ResolveSupportsOptions {
+  /** Selected minion skill, which can have different support types from the default actor skill. */
+  activeInstance?: MinionOffenceInput['gemInst'];
+  /** Whether the active skill is granted by an item rather than a socketed gem. */
+  activeIsFromItem?: boolean;
+  /** Additional SkillTypes injected externally (e.g. from item/ascendancy). */
+  extraSkillTypes?: readonly string[];
+}
+
+export interface CompatibleSupportsResult<T extends SupportCandidateInput = SkillGemDef> {
+  /** Ordered list of enabled supports compatible with the active skill after two-pass resolution. */
+  compatible: T[];
+  /** Enabled supports rejected by `supportGemsOnly`, `requireSkillTypes`, `excludeSkillTypes`, or fallback rules. */
+  rejected: Array<{ entry: T; reason: string }>;
+  /** Final active `SkillType` set (base types + Pass-1 `addSkillTypes`). */
+  effectiveSkillTypes: Set<string>;
+  /** Final minion `SkillType` set. */
+  effectiveMinionSkillTypes: Set<string>;
+  /** SkillTypes newly added during Pass 1 by proxy/trigger supports. */
+  addedSkillTypes: Set<string>;
+}
+
+export function isSupportGroupEntry(item: SupportCandidateInput): item is SupportGroupEntry {
+  return 'gem' in item && typeof item.gem === 'object' && item.gem !== null;
+}
+
+export function unwrapSupportGem(item: SupportCandidateInput): { gem: SkillGemDef; enabled: boolean } {
+  if (isSupportGroupEntry(item)) {
+    const enabled = (item.enabled ?? true) && (item.instance ? item.instance.enabled : true);
+    return { gem: item.gem, enabled };
+  }
+  return { gem: item, enabled: true };
+}
+
+/**
+ * Two-pass PoB support group compatibility resolver (`CalcActiveSkill.lua`):
+ *
+ * - **Pass 1**: Applies `addSkillTypes` from enabled supports whose `requireSkillTypes`
+ *   (and `excludeSkillTypes`) match (fixed-point loop so chained type adders work; e.g.
+ *   `Spell Totem`, `High-Impact Mine`, `Trap`, `Cast On Critical Strike`, `Arcanist Brand`, `Blasphemy`).
+ * - **Pass 2**: Filters all enabled supports against the augmented `effectiveSkillTypes`
+ *   using `requireSkillTypes`, `excludeSkillTypes`, and `supportGemsOnly` — ensuring a
+ *   Pass-1 adder never falsely excludes itself via its own `addSkillTypes` while still
+ *   blocking incompatible peers (e.g. `Spell Echo` blocked after `Spell Totem` adds `Totem`,
+ *   and `Multiple Totems` unlocked!).
+ */
+export function resolveCompatibleSupports<T extends SupportCandidateInput>(
+  active: SkillGemDef,
+  supports: readonly T[],
+  opts: ResolveSupportsOptions = {},
+): CompatibleSupportsResult<T> {
+  const baseSkillTypes = extractActiveSkillTypes(active);
+  if (opts.extraSkillTypes) {
+    for (const t of opts.extraSkillTypes) {
+      const n = normalizeSkillTypeToken(t);
+      if (n) baseSkillTypes.add(n);
+    }
+  }
+  const effectiveSkillTypes = new Set<string>(baseSkillTypes);
+  const selectedMinion = active.game === 'poe2' && opts.activeInstance
+    ? resolvePoe2MinionProfile({ ...opts.activeInstance, gemId: active.id }, active.minionBase)
+    : undefined;
+  const effectiveMinionSkillTypes = selectedMinion?.minionSkillTypes
+    ? toNormalizedSkillTypeSet(selectedMinion.minionSkillTypes)
+    : extractMinionSkillTypes(active);
+  const addedSkillTypes = new Set<string>();
+  const activeFromItem = opts.activeIsFromItem ?? Boolean(active.fromItem);
+
+  const unwrapped = supports.map((entry) => ({
+    entry,
+    ...unwrapSupportGem(entry),
+  }));
+
+  // Pass 1: fixed-point application of `addSkillTypes` from matching supports
+  const pass1Accepted = new Map<number, Set<string>>();
+  let changed = true;
+  let guard = 0;
+  while (changed && guard <= unwrapped.length) {
+    changed = false;
+    guard++;
+    for (let i = 0; i < unwrapped.length; i++) {
+      if (pass1Accepted.has(i)) continue;
+      const item = unwrapped[i]!;
+      if (!item.enabled || item.gem.category !== 'support') continue;
+
+      const toAdd = inferLegacyAddSkillTypes(item.gem);
+      if (toAdd.length === 0) continue;
+
+      if (
+        canSupportActiveSkill(item.gem, active, {
+          effectiveSkillTypes,
+          effectiveMinionSkillTypes,
+          activeIsFromItem: activeFromItem,
+        })
+      ) {
+        const addedByThis = new Set<string>();
+        for (const rawType of toAdd) {
+          const norm = normalizeSkillTypeToken(rawType);
+          if (!norm) continue;
+          if (!effectiveSkillTypes.has(norm)) {
+            effectiveSkillTypes.add(norm);
+            addedSkillTypes.add(norm);
+            addedByThis.add(norm);
+          }
+        }
+        pass1Accepted.set(i, addedByThis);
+        changed = true;
+      }
+    }
+  }
+
+  // Pass 2: filter all enabled supports against the augmented skill type set
+  const compatible: T[] = [];
+  const rejected: Array<{ entry: T; reason: string }> = [];
+
+  for (let i = 0; i < unwrapped.length; i++) {
+    const item = unwrapped[i]!;
+    if (!item.enabled) continue;
+    if (item.gem.category !== 'support') {
+      rejected.push({ entry: item.entry, reason: 'not_a_support' });
+      continue;
+    }
+
+    if (item.gem.supportGemsOnly && activeFromItem) {
+      rejected.push({ entry: item.entry, reason: 'support_gems_only' });
+      continue;
+    }
+
+    // For Pass-1 adders, evaluate against types without the types exclusively added by this support itself
+    // so e.g. Spell Totem (adds 'Totem' and excludes 'Totem') does not self-exclude.
+    let checkTypes = effectiveSkillTypes;
+    if (pass1Accepted.has(i)) {
+      const ownAdded = pass1Accepted.get(i)!;
+      if (ownAdded.size > 0) {
+        checkTypes = new Set<string>(baseSkillTypes);
+        for (const [otherIdx, otherAdded] of pass1Accepted.entries()) {
+          if (otherIdx === i) continue;
+          for (const t of otherAdded) checkTypes.add(t);
+        }
+      }
+    }
+
+    const ok = canSupportActiveSkill(item.gem, active, {
+      effectiveSkillTypes: checkTypes,
+      effectiveMinionSkillTypes,
+      activeIsFromItem: activeFromItem,
+    });
+
+    if (ok) {
+      compatible.push(item.entry);
+    } else {
+      rejected.push({ entry: item.entry, reason: 'skill_type_mismatch' });
+    }
+  }
+
+  return {
+    compatible,
+    rejected,
+    effectiveSkillTypes,
+    effectiveMinionSkillTypes,
+    addedSkillTypes,
+  };
+}

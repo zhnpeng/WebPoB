@@ -1,0 +1,1824 @@
+/** Aura candidate discovery, equipped-item hooks and pre-pass buff activation. */
+import {
+  KeywordFlag,
+  ModFlag,
+  type Build,
+  type CompiledGemMod,
+  type EquipmentSlotId,
+  type GameId,
+  type GemDefinition,
+  type GemInstance,
+  type Item,
+  type Mod,
+} from '@webpob/core';
+import { getGemById, resolveGemFromPobRef } from '@webpob/data';
+import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
+import { ModDB } from './modDb.js';
+import { parseModLines } from './modParser.js';
+
+import { injectCompiledGemMods } from './actorBusRuntime.js';
+import {
+  collectCleanItemLines,
+  hasStatSource,
+  mkMod,
+  normalizeName,
+  stripPobTags,
+} from './reservationHelpers.js';
+import { canSupportActiveSkill } from './supportCompatibility.js';
+
+export const WATCHERS_EYE_AURAS: readonly string[] = [
+  'Purity of Lightning',
+  'Purity of Elements',
+  'Purity of Fire',
+  'Purity of Ice',
+  'Determination',
+  'Malevolence',
+  'Discipline',
+  'Precision',
+  'Vitality',
+  'Zealotry',
+  'Clarity',
+  'Hatred',
+  'Anger',
+  'Grace',
+  'Haste',
+  'Pride',
+  'Wrath',
+];
+
+export const WATCHERS_EYE_AURA_BY_LOWER = new Map<string, string>(
+  WATCHERS_EYE_AURAS.map((name) => [name.toLowerCase(), name]),
+);
+
+export const AURA_ALTERNATION = WATCHERS_EYE_AURAS.map((a) =>
+  a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+).join('|');
+
+export const WATCHERS_EYE_PREFIX_RE = new RegExp(
+  `^While (?:affected by|(?:you are )?using) (${AURA_ALTERNATION}),?\\s+(.+)$`,
+  'i',
+);
+export const WATCHERS_EYE_SUFFIX_RE = new RegExp(
+  `^(.+?)\\s+while (?:affected by|(?:you are )?using) (${AURA_ALTERNATION})$`,
+  'i',
+);
+export const WATCHERS_EYE_INFIX_RE = new RegExp(
+  `^(.+?)\\s+while (?:affected by|(?:you are )?using) (${AURA_ALTERNATION})\\s+(.+)$`,
+  'i',
+);
+
+export interface AuraReservationEntry {
+  gemId: string;
+  gemName: string;
+  pool: 'Mana' | 'Life';
+  basePct: number;
+  baseFlat: number;
+  multiplier: number;
+  localEfficiencyPct: number;
+  effectivePct: number;
+  effectiveFlat: number;
+  zeroedByBlessing: boolean;
+  blessingName?: string;
+}
+
+export interface EvaluatedAuraEntry {
+  gemId: string;
+  gemName: string;
+  canonicalAuraName: string | null;
+  level: number;
+  isAura: boolean;
+  isCurseOrMark: boolean;
+  isHerald: boolean;
+  appliesToPlayer: boolean;
+  appliesToMinions: boolean;
+  blockedFromPlayerBy: Array<'Generosity' | 'The Hand of Phrecia' | 'EnemyOnlyAura'>;
+  auraEffectPctForPlayer: number;
+  auraEffectPctForMinions: number;
+  generosityEffectPct: number;
+  arroganceEffectPct: number;
+  blessingEffectPct: number;
+  reservesPool: 'Mana' | 'Life' | 'None';
+  reservationMult: number;
+  localReservationEfficiencyPct: number;
+  zeroedByBlessing: boolean;
+  playerMods: Mod[];
+  minionMods: Mod[];
+}
+
+export interface WatchersEyeEvaluatedLine {
+  jewelName: string;
+  rawLine: string;
+  requiredAura: string;
+  strippedModLine: string;
+  active: boolean;
+  mods: Mod[];
+}
+
+export interface AuraAndWatchersEyeContext {
+  build: Build;
+  playerDb: ModDB;
+  /** Optional separate Minion ModDB (a fresh ModDB is created if omitted). */
+  minionDb?: ModDB;
+  /** Optional separate Enemy ModDB for Curses, Marks, and enemy-debuff Auras like Pride. */
+  enemyDb?: ModDB;
+  /** Optional equipped main-hand weapon type (e.g. for PoE 2 Wind Dancer weapon restriction). */
+  mainWeaponType?: string;
+  /** Optional gem resolver override (defaults to `@webpob/data`'s `getGemById`). */
+  getGemByIdFn?: (game: GameId, gemId: string) => GemDefinition | undefined;
+  /** Optional socketed jewels override (defaults to resolving `build.tree.socketedJewels`). */
+  socketedJewels?: ReadonlyArray<{ nodeId: number; jewel: Item } | Item>;
+  /** Optional additional AuraEffect % (e.g. from custom modifiers). */
+  extraAuraEffectPct?: number;
+  /** Optional additional CurseEffect % (e.g. from custom modifiers). */
+  extraCurseEffectPct?: number;
+  /** Optional Maximum Mana for exact flat reserved Mana calculation. */
+  maxMana?: number;
+  /** Optional Maximum Life for exact flat reserved Life calculation. */
+  maxLife?: number;
+}
+
+export interface AuraAndWatchersEyeResult {
+  playerDb: ModDB;
+  minionDb: ModDB;
+  enemyDb: ModDB;
+  hasHandOfPhrecia: boolean;
+  activeAurasAffectingPlayer: Set<string>;
+  activeAurasAffectingMinions: Set<string>;
+  activeAurasAll: Set<string>;
+  auras: EvaluatedAuraEntry[];
+  /** Unique Aura skills affecting self; excludes reservation-only buffs and duplicate Vaal/base effects. */
+  auraCountAffectingPlayer: number;
+  manaReservations: AuraReservationEntry[];
+  lifeReservations: AuraReservationEntry[];
+  totalManaReservedPct: number;
+  totalManaReservedFlat: number;
+  totalLifeReservedPct: number;
+  totalLifeReservedFlat: number;
+  totalSpiritReserved: number;
+  watchersEyeLines: WatchersEyeEvaluatedLine[];
+  watchersEyeMods: Mod[];
+}
+
+export function resolveAuraLevelCompiledMods(def: GemDefinition, level: number): CompiledGemMod[] | undefined {
+  if (!def.levelScaling || level === 20) return def.compiledMods;
+  if (def.levelScaling[level]?.compiledMods) return def.levelScaling[level]!.compiledMods;
+  const keys = Object.keys(def.levelScaling)
+    .map(Number)
+    .concat([20])
+    .sort((a, b) => a - b);
+  let bestKey = 20;
+  let bestDist = Math.abs(level - 20);
+  for (const k of keys) {
+    const d = Math.abs(level - k);
+    if (d < bestDist || (d === bestDist && k <= level)) {
+      bestDist = d;
+      bestKey = k;
+    }
+  }
+  if (bestKey === 20) return def.compiledMods;
+  return def.levelScaling[bestKey]?.compiledMods ?? def.compiledMods;
+}
+
+export function collectModsFromDb(db: ModDB): Mod[] {
+  const out: Mod[] = [];
+  for (const [, list] of db.entriesByPrefix('')) {
+    out.push(...list);
+  }
+  return out;
+}
+
+export function resolveAuraLevelStats(def: GemDefinition, level: number): string[] {
+  if (!def.levelScaling || level === 20) return def.stats;
+  if (def.levelScaling[level]?.stats) return def.levelScaling[level]!.stats!;
+  const keys = Object.keys(def.levelScaling)
+    .map(Number)
+    .concat([20])
+    .sort((a, b) => a - b);
+  let bestKey = 20;
+  let bestDist = Math.abs(level - 20);
+  for (const k of keys) {
+    const d = Math.abs(level - k);
+    if (d < bestDist || (d === bestDist && k <= level)) {
+      bestDist = d;
+      bestKey = k;
+    }
+  }
+  if (bestKey === 20) return def.stats;
+  return def.levelScaling[bestKey]?.stats ?? def.stats;
+}
+
+export function extractAuraEffectFromStats(lines: readonly string[]): number {
+  let sum = 0;
+  for (const raw of lines) {
+    const line = stripPobTags(raw);
+    const m = line.match(
+      /^(\d+)% increased (?:Aura Effect|effect of Non-Curse Auras(?: from your Skills)?)$/i,
+    );
+    if (m) sum += Number(m[1]);
+  }
+  return sum;
+}
+
+export function stripSupportSuffix(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+support$/i, '').replace(/’/g, "'");
+}
+
+export function getActiveEquippedItemsSimple(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
+  const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
+  const hasSwap = Boolean(
+    build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap'],
+  );
+  for (const [slotKey, itemId] of Object.entries(build.equipped)) {
+    if (!itemId) continue;
+    const slot = slotKey as EquipmentSlotId;
+    if (build.activeWeaponSet === 1 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) {
+      continue;
+    }
+    if (build.activeWeaponSet === 2 && hasSwap && (slot === 'Weapon 1' || slot === 'Weapon 2')) {
+      continue;
+    }
+    const item = build.items[itemId];
+    if (item) result.push({ slot, item });
+  }
+  return result;
+}
+
+export function detectAuraApplicationRestrictions(equipped: ReadonlyArray<{ slot: string; item: Item }>): {
+  onlyAllies: boolean;
+  onlyYouAndLinked: boolean;
+} {
+  let onlyAllies = false;
+  let onlyYouAndLinked = false;
+  for (const { item } of equipped) {
+    let matchedExplicitRestriction = false;
+    for (const line of collectCleanItemLines(item)) {
+      if (/Non-Curse Auras from your Skills only apply to Allies/i.test(line)) {
+        onlyAllies = true;
+        matchedExplicitRestriction = true;
+      } else if (/Non-Curse Auras from your Skills only apply to you and Linked Targets/i.test(line)) {
+        onlyYouAndLinked = true;
+        matchedExplicitRestriction = true;
+      }
+    }
+    if (!matchedExplicitRestriction && normalizeName(item.name) === 'the hand of phrecia') {
+      onlyYouAndLinked = true;
+    }
+  }
+  return { onlyAllies, onlyYouAndLinked };
+}
+
+export function inspectSlotItemAuraModifiers(slotItem: Item | undefined): {
+  reservesLifeInsteadOfMana: boolean;
+  localReservationEfficiencyPct: number;
+  itemGrantedSupports: Array<{ name: string; level: number }>;
+} {
+  if (!slotItem) {
+    return {
+      reservesLifeInsteadOfMana: false,
+      localReservationEfficiencyPct: 0,
+      itemGrantedSupports: [],
+    };
+  }
+  let reservesLifeInsteadOfMana = normalizeName(slotItem.name) === 'prism guardian';
+  let localReservationEfficiencyPct = 0;
+  const itemGrantedSupports: Array<{ name: string; level: number }> = [];
+
+  for (const line of collectCleanItemLines(slotItem)) {
+    if (
+      /Socketed Gems (?:Cost and )?Reserve Life instead of Mana/i.test(line) ||
+      /Socketed Gems have Blood Magic/i.test(line)
+    ) {
+      reservesLifeInsteadOfMana = true;
+    }
+    const mEff = line.match(
+      /^Socketed Gems have (\d+)% increased (?:Mana )?Reservation Efficiency$/i,
+    );
+    if (mEff) {
+      localReservationEfficiencyPct += Number(mEff[1]);
+    }
+    const mSup = line.match(
+      /^Socketed Gems are Supported by Level (\d+) (Generosity|Awakened Generosity|Arrogance|Eternal Blessing|Divine Blessing|Guardian'?s Blessing|Enlighten|Empower)$/i,
+    );
+    if (mSup) {
+      itemGrantedSupports.push({ name: mSup[2]!, level: Number(mSup[1]) });
+    }
+  }
+
+  return {
+    reservesLifeInsteadOfMana,
+    localReservationEfficiencyPct,
+    itemGrantedSupports,
+  };
+}
+
+/**
+ * Extracts `{ requiredAura, strippedModLine }` from a Watcher's Eye conditional line.
+ * Supports all three official/community formats:
+ * - Prefix: `While affected by Determination, +1000 to Armour`
+ * - Suffix: `+5% Chance to Block Attack Damage while affected by Determination`
+ *           `10% chance to deal Double Damage while using Pride`
+ * - Infix:  `18% of Damage taken while affected by Clarity Recouped as Mana`
+ */
+export function parseWatchersEyeCondition(
+  rawLine: string,
+): { requiredAura: string; strippedModLine: string } | null {
+  const clean = stripPobTags(rawLine);
+  if (!clean) return null;
+
+  let m = clean.match(WATCHERS_EYE_PREFIX_RE);
+  if (m) {
+    const canonical = WATCHERS_EYE_AURA_BY_LOWER.get(m[1]!.toLowerCase());
+    if (canonical) {
+      return { requiredAura: canonical, strippedModLine: m[2]!.trim() };
+    }
+  }
+
+  m = clean.match(WATCHERS_EYE_SUFFIX_RE);
+  if (m) {
+    const canonical = WATCHERS_EYE_AURA_BY_LOWER.get(m[2]!.toLowerCase());
+    if (canonical) {
+      return { requiredAura: canonical, strippedModLine: m[1]!.trim() };
+    }
+  }
+
+  m = clean.match(WATCHERS_EYE_INFIX_RE);
+  if (m) {
+    const canonical = WATCHERS_EYE_AURA_BY_LOWER.get(m[2]!.toLowerCase());
+    if (canonical) {
+      return {
+        requiredAura: canonical,
+        strippedModLine: `${m[1]!.trim()} ${m[3]!.trim()}`.replace(/\s+/g, ' '),
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Parses the stripped effect portion of an active Watcher's Eye modifier line into `Mod[]`,
+ * delegating first to `parseModLines` and covering Watcher's Eye-specific phrasings.
+ */
+export function parseWatchersEyeEffectLine(strippedLine: string, source: string): Mod[] {
+  // Handle Zealotry Consecrated Ground CritChance BEFORE parseModLines, which otherwise emits
+  // non-canonical `ConditionalCritChance` and drops the +100..120% INC CritChance.
+  const mZealotryCrit = strippedLine.match(
+    /^(\d+)% increased Critical Strike Chance against Enemies on Consecrated Ground$/i,
+  );
+  if (mZealotryCrit) return [mkMod('CritChance', 'INC', Number(mZealotryCrit[1]), source)];
+
+  const direct = parseModLines([strippedLine], source);
+  if (direct.length > 0) return direct;
+
+  let m: RegExpMatchArray | null;
+
+  // Clarity: "(6-10)% of Damage taken from Mana before Life" (without "is")
+  m = strippedLine.match(/^(\d+)% of Damage (?:is )?taken from Mana before Life$/i);
+  if (m) return [mkMod('DamageTakenFromManaBeforeLife', 'BASE', Number(m[1]), source)];
+
+  // Wrath/Anger/Vitality: "(1-1.5)% of [Element] Damage is Leeched as (Life|Mana|Energy Shield)"
+  m = strippedLine.match(
+    /^(\d+(?:\.\d+)?)% of (?:(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|Attack|Spell) )?Damage (?:is )?Leeched as (Life|Mana|Energy Shield)$/i,
+  );
+  if (m) {
+    const target = m[2]!.toLowerCase() === 'energy shield' ? 'Es' : m[2]!;
+    return [mkMod(`${target}Leech`, 'BASE', Number(m[1]), source)];
+  }
+
+  // Discipline: "Regenerate (1.5-2.5)% of Energy Shield per Second"
+  m = strippedLine.match(/^Regenerate (\d+(?:\.\d+)?)% of Energy Shield per Second$/i);
+  if (m) return [mkMod('EnergyShieldRegenPercent', 'BASE', Number(m[1]), source)];
+
+  // Grace: "+(5-8)% chance to Evade Attack Hits"
+  m = strippedLine.match(/^\+?(\d+)% chance to Evade Attack Hits$/i);
+  if (m) return [mkMod('EvadeChance', 'BASE', Number(m[1]), source)];
+
+  // Purity of Fire/Ice/Lightning: "(10-20)% of X and Y Damage taken as Z Damage"
+  m = strippedLine.match(
+    /^(\d+)% of (Fire|Cold|Lightning) and (Fire|Cold|Lightning) Damage taken as (Fire|Cold|Lightning) Damage$/i,
+  );
+  if (m) {
+    const v = Number(m[1]);
+    return [
+      mkMod(`${m[2]}TakenAs${m[4]}`, 'BASE', v, source),
+      mkMod(`${m[3]}TakenAs${m[4]}`, 'BASE', v, source),
+    ];
+  }
+
+  // Zealotry: "Critical Strikes Penetrate (8-10)% of Enemy Elemental Resistances"
+  m = strippedLine.match(/^Critical Strikes Penetrate (\d+)% of Enemy Elemental Resistances$/i);
+  if (m) {
+    const v = Number(m[1]);
+    return [
+      mkMod('FirePenetration', 'BASE', v, source),
+      mkMod('ColdPenetration', 'BASE', v, source),
+      mkMod('LightningPenetration', 'BASE', v, source),
+    ];
+  }
+
+  // Malevolence: "(8-12)% increased Recovery rate of Life and Energy Shield"
+  m = strippedLine.match(/^(\d+)% increased Recovery rate of Life and Energy Shield$/i);
+  if (m) {
+    const v = Number(m[1]);
+    return [
+      mkMod('LifeRecoveryRate', 'INC', v, source),
+      mkMod('EnergyShieldRecoveryRate', 'INC', v, source),
+    ];
+  }
+
+  // Discipline/Vitality/Clarity: "(10-15)% increased (Life|Mana|Energy Shield) Recovery Rate"
+  m = strippedLine.match(/^(\d+)% increased (Life|Mana|Energy Shield) Recovery Rate$/i);
+  if (m) {
+    const stat = m[2]!.toLowerCase() === 'energy shield' ? 'EnergyShield' : m[2]!;
+    return [mkMod(`${stat}RecoveryRate`, 'INC', Number(m[1]), source)];
+  }
+
+  // Clarity: "-(10-5) to Total Mana Cost of Skills"
+  m = strippedLine.match(/^([+-]?\d+) to Total Mana Cost of Skills$/i);
+  if (m) return [mkMod('ManaCost', 'BASE', Number(m[1]), source)];
+
+  // Malevolence: "Damaging Ailments you inflict deal Damage (10-15)% Faster"
+  m = strippedLine.match(/^Damaging Ailments you inflict deal Damage (\d+)% Faster$/i);
+  if (m) return [mkMod('AilmentDealDamageFaster', 'INC', Number(m[1]), source)];
+
+  // Zealotry: "Consecrated Ground you create causes enemies to take (8-10)% increased Damage"
+  m = strippedLine.match(
+    /^Consecrated Ground you create causes enemies to take (\d+)% increased Damage$/i,
+  );
+  if (m) return [mkMod('EnemyDamageTaken', 'INC', Number(m[1]), source)];
+
+  // Zealotry: "(100-120)% increased Critical Strike Chance against Enemies on Consecrated Ground"
+  m = strippedLine.match(
+    /^(\d+)% increased Critical Strike Chance against Enemies on Consecrated Ground$/i,
+  );
+  if (m) return [mkMod('CritChance', 'INC', Number(m[1]), source)];
+
+  // Precision/Anger/Hatred/Wrath attack/spell/crit/immunities
+  m = strippedLine.match(/^Immune to (Ignite|Freeze|Shock)$/i);
+  if (m) return [mkMod(`${m[1]}Immune`, 'FLAG', true, source)];
+
+  m = strippedLine.match(/^Cannot be Blinded$/i);
+  if (m) return [mkMod('BlindImmune', 'FLAG', true, source)];
+
+  m = strippedLine.match(/^You have Phasing$/i);
+  if (m) return [mkMod('Phasing', 'FLAG', true, source)];
+
+  m = strippedLine.match(/^Your Hits Intimidate Enemies for \d+ seconds$/i);
+  if (m) return [mkMod('IntimidateOnHit', 'FLAG', true, source)];
+
+  m = strippedLine.match(/^Unaffected by ([A-Za-z ]+)$/i);
+  if (m) {
+    const token = m[1]!.trim().replace(/\s+/g, '');
+    return [mkMod(`UnaffectedBy${token}`, 'FLAG', true, source)];
+  }
+
+  // Impale Watcher's Eye lines (Pride)
+  m = strippedLine.match(/^(\d+)% chance to Impale Enemies on Hit with Attacks$/i);
+  if (m) return [mkMod('ImpaleChance', 'BASE', Number(m[1]), source, ModFlag.Attack)];
+
+  return [];
+}
+
+export function computeReservationAmounts(
+  basePct: number,
+  baseFlat: number,
+  mult: number,
+  totalEfficiencyPct: number,
+  poolMax: number,
+): { effectivePct: number; effectiveFlat: number } {
+  const clampedEff = Math.max(-90, totalEfficiencyPct);
+  const effDiv = 1 + clampedEff / 100;
+  let effectivePct = 0;
+  let effectiveFlat = 0;
+
+  if (basePct > 0) {
+    // Matches PoB1 CalcPerform: basePercentVal = trunc(pct * 100 * mult); reservedPercent = round(basePercentVal / effDiv) / 100
+    const basePercentVal = Math.trunc(basePct * 100 * mult + 1e-6);
+    effectivePct = Math.max(0, Math.round(basePercentVal / effDiv) / 100);
+    if (poolMax > 0) {
+      effectiveFlat += Math.ceil(poolMax * (effectivePct / 100) - 1e-9);
+    }
+  }
+  if (baseFlat > 0) {
+    const baseFlatVal = Math.trunc(baseFlat * mult + 1e-6);
+    const flatRes = Math.max(0, Math.round(baseFlatVal / effDiv));
+    effectiveFlat += flatRes;
+    if (poolMax > 0) {
+      effectivePct += Math.round((flatRes / poolMax) * 10000) / 100;
+    }
+  }
+
+  return {
+    effectivePct: Math.round(effectivePct * 100) / 100,
+    effectiveFlat,
+  };
+}
+
+/** Candidate state shared by aura discovery and the ordered application pass. */
+export interface CandidateAura {
+  def: GemDefinition;
+  gemInst: GemInstance;
+  effLevel: number;
+  canonicalAuraName: string | null;
+  isAura: boolean;
+  isCurseOrMark: boolean;
+  isHerald: boolean;
+  isGolemBuff: boolean;
+  isStanceBuff: boolean;
+  isSpectralTigerBuff: boolean;
+  isApproachingFlamesBuff: boolean;
+  isEnemyOnlyAura: boolean;
+  isMark: boolean;
+  effQuality: number;
+  groupCurseEffectInc: number;
+  groupMarkEffectInc: number;
+  groupCurseEffectMoreMult: number;
+  groupHasBonechill: boolean;
+  groupBonechillColdTakenInc: number;
+  groupSkitterbotAilmentEffectInc: number;
+  groupHasGenerosity: boolean;
+  generosityEffectPct: number;
+  groupHasArrogance: boolean;
+  arroganceEffectPct: number;
+  arroganceResMult: number;
+  groupHasBlessing: boolean;
+  blessingName?: string;
+  blessingEffectPct: number;
+  groupHasPrismGuardian: boolean;
+  groupHasAtziriCommunion: boolean;
+  localResEffPct: number;
+  enlightenMult: number;
+  extraSpiritReservation: number;
+  slotName?: string;
+  socketIndex: number;
+  isAuraCurse: boolean;
+}
+
+export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
+  const { build, playerDb } = ctx;
+  const minionDb = ctx.minionDb ?? new ModDB();
+  const enemyDb = ctx.enemyDb ?? new ModDB();
+  const lookupGem = ctx.getGemByIdFn ?? getGemById;
+
+  const equipped = getActiveEquippedItemsSimple(build);
+  const auraRestrict = detectAuraApplicationRestrictions(equipped);
+  const globalBloodMagic = playerDb.flag('BloodMagic');
+  const supremeEgo = playerDb.flag('SupremeEgo') || playerDb.flag('SelfAurasOnlyAffectYou');
+
+  // Collect socketed jewels upfront (used for Sublime Vision, per-skill effect, and Watcher's Eye Pass 2)
+  const jewelsToScan: Item[] = [];
+  if (ctx.socketedJewels) {
+    for (const entry of ctx.socketedJewels) {
+      jewelsToScan.push('jewel' in entry ? entry.jewel : entry);
+    }
+  } else if (build.tree.socketedJewels) {
+    for (const itemId of Object.values(build.tree.socketedJewels)) {
+      const jewel = build.items[itemId];
+      if (jewel) jewelsToScan.push(jewel);
+    }
+  }
+
+  // Pre-scan equipped gear & socketed jewels for per-skill aura/herald/golem effect, reservation efficiency,
+  // Sublime Vision restrictions, Curse-on-Hit gear mods, Replica Farrul's Fur, Annihilation's Approach, and item Exposure.
+  const perSkillEffectPct = new Map<string, number>();
+  const perSkillEffectScannedSources = new Set<string>();
+  const perSkillResEffPct = new Map<string, number>();
+  let sublimeOnlyAuraLower: string | null = null;
+  const curseOnHitEntries: Array<{ curseName: string; effectPct: number; source: string }> = [];
+  let hasReplicaFarrulOnslaught = false;
+  let hasAnnihilationsApproachAdrenaline = false;
+  const itemExposureBase: Record<'Fire' | 'Cold' | 'Lightning', number> = {
+    Fire: 0,
+    Cold: 0,
+    Lightning: 0,
+  };
+
+  const scanItemsForAuraHooks: Array<{ label: string; item: Item }> = [
+    ...equipped.map(({ slot, item }) => ({ label: `Item (${slot}): ${item.name}`, item })),
+    ...jewelsToScan.map((item) => ({ label: `Jewel: ${item.name}`, item })),
+  ];
+  for (const { label, item } of scanItemsForAuraHooks) {
+    for (const line of collectCleanItemLines(item)) {
+      const mSkillEff = line.match(
+        /^([A-Za-z' ]+?) has (\d+)% increased (?:Aura|Buff) Effect$/i,
+      );
+      if (mSkillEff) {
+        const key = mSkillEff[1]!.trim().toLowerCase();
+        perSkillEffectPct.set(key, (perSkillEffectPct.get(key) ?? 0) + Number(mSkillEff[2]));
+        perSkillEffectScannedSources.add(`${key}|${label}`);
+        continue;
+      }
+      // PoE 1 Eldritch / Enchant / Item per-curse & per-mark effect:
+      // e.g. "11% increased Vulnerability Curse Effect",
+      // "While a Unique Enemy is in your Presence, 17% increased Elemental Weakness Curse Effect",
+      // "Vulnerability has 15% increased Curse Effect"
+      const mPresencePrefix = line.match(
+        /^While a Unique Enemy is in your Presence,\s*(.+)$/i,
+      );
+      const effCandidateLine = mPresencePrefix ? mPresencePrefix[1]!.trim() : line;
+      const presenceActive =
+        !mPresencePrefix ||
+        build.config.enemyIsBoss !== 'None' ||
+        Boolean(playerDb.getEvalContext().conditions.UniqueEnemyInPresence);
+      if (presenceActive) {
+        const mCurseEff = effCandidateLine.match(
+          /^(\d+)% increased (Vulnerability|Despair|Flammability|Frostbite|Conductivity|Elemental Weakness|Punishment|Enfeeble|Temporal Chains|Assassin's Mark|Sniper's Mark|Poacher's Mark|Warlord's Mark|Alchemist's Mark) (?:Curse |Mark )?Effect$/i,
+        );
+        if (mCurseEff) {
+          const key = mCurseEff[2]!.trim().toLowerCase();
+          perSkillEffectPct.set(key, (perSkillEffectPct.get(key) ?? 0) + Number(mCurseEff[1]));
+          perSkillEffectScannedSources.add(`${key}|${label}`);
+          continue;
+        }
+        const mCurseHasEff = effCandidateLine.match(
+          /^(Vulnerability|Despair|Flammability|Frostbite|Conductivity|Elemental Weakness|Punishment|Enfeeble|Temporal Chains|Assassin's Mark|Sniper's Mark|Poacher's Mark|Warlord's Mark|Alchemist's Mark) has (\d+)% increased (?:Curse |Mark )?Effect$/i,
+        );
+        if (mCurseHasEff) {
+          const key = mCurseHasEff[1]!.trim().toLowerCase();
+          perSkillEffectPct.set(key, (perSkillEffectPct.get(key) ?? 0) + Number(mCurseHasEff[2]));
+          perSkillEffectScannedSources.add(`${key}|${label}`);
+          continue;
+        }
+        if (mPresencePrefix) {
+          const mPresAuraEff = effCandidateLine.match(
+            /^([A-Za-z' ]+?) has (\d+)% increased (?:Aura|Buff) Effect$/i,
+          );
+          if (mPresAuraEff) {
+            const key = mPresAuraEff[1]!.trim().toLowerCase();
+            perSkillEffectPct.set(key, (perSkillEffectPct.get(key) ?? 0) + Number(mPresAuraEff[2]));
+            perSkillEffectScannedSources.add(`${key}|${label}`);
+            continue;
+          }
+        }
+      }
+      const mGolemEff = line.match(
+        /^(\d+)% increased Effect of the Buff granted by your (Flame|Ice|Lightning|Chaos|Stone|Carrion) Golems$/i,
+      );
+      if (mGolemEff) {
+        const key = `summon ${mGolemEff[2]!.toLowerCase()} golem`;
+        perSkillEffectPct.set(key, (perSkillEffectPct.get(key) ?? 0) + Number(mGolemEff[1]));
+        continue;
+      }
+      const mSkillRes = line.match(
+        /^([A-Za-z' ]+?) has (\d+)% increased (?:Mana )?Reservation Efficiency$/i,
+      );
+      if (mSkillRes) {
+        const key = mSkillRes[1]!.trim().toLowerCase();
+        perSkillResEffPct.set(key, (perSkillResEffPct.get(key) ?? 0) + Number(mSkillRes[2]));
+        continue;
+      }
+      const mSublime = line.match(/^Aura Skills other than ([A-Za-z' ]+?) are Disabled$/i);
+      if (mSublime) {
+        sublimeOnlyAuraLower = mSublime[1]!.trim().toLowerCase();
+        continue;
+      }
+      const mCurseHit = line.match(
+        /^Curse Enemies with (Vulnerability|Temporal Chains|Flammability|Frostbite|Conductivity|Elemental Weakness|Despair|Enfeeble|Punishment|Poacher's Mark|Assassin's Mark|Sniper's Mark|Warlord's Mark) on Hit(?:, with (\d+)% increased Effect)?$/i,
+      );
+      if (mCurseHit) {
+        curseOnHitEntries.push({
+          curseName: mCurseHit[1]!,
+          effectPct: mCurseHit[2] ? Number(mCurseHit[2]) : 0,
+          source: label,
+        });
+        continue;
+      }
+      if (/^You have Onslaught while you have Cat's Agility$/i.test(line)) {
+        hasReplicaFarrulOnslaught = true;
+        continue;
+      }
+      if (/^Gain Adrenaline when you become Flame-Touched$/i.test(line)) {
+        hasAnnihilationsApproachAdrenaline = true;
+        continue;
+      }
+      const mExpApply = line.match(
+        /^Inflict (Fire|Cold|Lightning) Exposure on Hit, applying -(\d+)% to (?:Fire|Cold|Lightning) Resistance$/i,
+      );
+      if (mExpApply) {
+        const el = (mExpApply[1]!.charAt(0).toUpperCase() +
+          mExpApply[1]!.slice(1).toLowerCase()) as 'Fire' | 'Cold' | 'Lightning';
+        itemExposureBase[el] = Math.max(itemExposureBase[el], Number(mExpApply[2]));
+        continue;
+      }
+      const mExpChance = line.match(
+        /^(\d+)% chance to inflict (Fire|Cold|Lightning) Exposure on Hit$/i,
+      );
+      if (mExpChance) {
+        const el = (mExpChance[2]!.charAt(0).toUpperCase() +
+          mExpChance[2]!.slice(1).toLowerCase()) as 'Fire' | 'Cold' | 'Lightning';
+        itemExposureBase[el] = Math.max(itemExposureBase[el], 10);
+      }
+    }
+  }
+
+  // Sync Blood/Sand Stance onto enemyDb so Flesh and Stone's enemy cmod (`Condition:BloodStance`) activates.
+  // Honor explicit `rawInputs.bloodSandStance` case-insensitively (e.g. "SAND" / "BLOOD" / 1 / 2),
+  // and otherwise mirror whatever stance engine.ts already resolved from `skillPart` onto enemyDb.
+  if (build.game === 'poe1') {
+    // An enabled Plague Bearer starts incubating until the configuration selects infecting.
+    const plagueState = build.config.rawInputs?.plagueBearerState;
+    const plagueStateKey = typeof plagueState === 'string' ? plagueState.trim().toUpperCase() : '';
+    const hasPlagueBearer = build.skills.some(group => group.enabled && group.gems.some(gem =>
+      gem.enabled && getGemById('poe1', gem.gemId)?.name.en === 'Plague Bearer'));
+    playerDb.setCondition('PlagueBearerIncubating', plagueStateKey === 'INC' || (plagueStateKey === '' && hasPlagueBearer));
+    playerDb.setCondition('PlagueBearerInfecting', plagueStateKey === 'INF');
+    const pConds = playerDb.getEvalContext().conditions;
+    const rawStance = build.config.rawInputs?.bloodSandStance;
+    const rawStanceStr = typeof rawStance === 'string' ? rawStance.trim().toLowerCase() : '';
+    if (rawStance !== undefined) {
+      const isSand = rawStance === 2 || rawStanceStr === 'sand';
+      const isBlood = !isSand;
+      playerDb.setCondition('BloodStance', isBlood);
+      playerDb.setCondition('SandStance', isSand);
+      enemyDb.setCondition('BloodStance', isBlood);
+      enemyDb.setCondition('SandStance', isSand);
+    } else if (pConds.BloodStance || pConds.SandStance) {
+      enemyDb.setCondition('BloodStance', Boolean(pConds.BloodStance));
+      enemyDb.setCondition('SandStance', Boolean(pConds.SandStance));
+    }
+  }
+
+  // Sync EnemyLowLife onto enemyDb (`Condition:LowLife`) so Punishment's enemy cmod
+  // ("Cursed enemies take X% increased Damage while on Low Life") activates when configured.
+  if (
+    build.config.rawInputs?.conditionEnemyLowLife ||
+    playerDb.getEvalContext().conditions.EnemyLowLife
+  ) {
+    playerDb.setCondition('EnemyLowLife', true);
+    enemyDb.setCondition('LowLife', true);
+  }
+
+  const savedPlayerCtx = playerDb.getEvalContext();
+  playerDb.setEvalContext({
+    ...savedPlayerCtx,
+    skillTypes: {
+      ...(savedPlayerCtx.skillTypes ?? {}),
+      Aura: true,
+      aura: true,
+      Spell: true,
+      spell: true,
+      Area: true,
+      area: true,
+      Buff: true,
+      buff: true,
+      HasReservation: true,
+      hasreservation: true,
+    },
+  });
+  const auraQueryFlags = ModFlag.Spell | ModFlag.Area;
+  const auraQueryKw = KeywordFlag.Aura;
+  const baseAuraEffectPct =
+    playerDb.sum('INC', 'AuraEffect', auraQueryFlags, auraQueryKw) + (ctx.extraAuraEffectPct ?? 0);
+  let selfOnlyAuraEffectPct = playerDb.sum(
+    'INC',
+    'AuraEffectOnSelf',
+    auraQueryFlags,
+    auraQueryKw,
+  );
+  const genericResEff = playerDb.sum('INC', 'ReservationEfficiency', auraQueryFlags, auraQueryKw);
+  const globalManaResEff =
+    playerDb.sum('INC', 'ManaReservationEfficiency', auraQueryFlags, auraQueryKw) + genericResEff;
+  const globalLifeResEff =
+    playerDb.sum('INC', 'LifeReservationEfficiency', auraQueryFlags, auraQueryKw) + genericResEff;
+  playerDb.setEvalContext({
+    ...savedPlayerCtx,
+    skillTypes: {
+      ...(savedPlayerCtx.skillTypes ?? {}),
+      Curse: true,
+      curse: true,
+      Hex: true,
+      hex: true,
+      Mark: true,
+      mark: true,
+      Spell: true,
+      spell: true,
+    },
+  });
+  const baseCurseEffectPct =
+    playerDb.sum('INC', 'CurseEffect', ModFlag.Spell, KeywordFlag.Curse) +
+    enemyDb.sum('INC', 'CurseEffectOnSelf') +
+    (ctx.extraCurseEffectPct ?? 0);
+  const baseMarkEffectPct = baseCurseEffectPct + playerDb.sum('INC', 'MarkEffect');
+  playerDb.setEvalContext(savedPlayerCtx);
+
+
+
+  const deduped = new Map<string, CandidateAura>();
+  let hasCombustionGroup = false;
+  let skitterbotAppliedBonechill = false;
+  let nonSkitterBonechillFound = false;
+  let nonSkitterBonechillHasChillingArea = false;
+  let nonSkitterBonechillLevel = 0;
+  let nonSkitterBonechillAilmentInc = 0;
+  let mainGroupHasMaim = false;
+  let secondaryGroupMaimBonus = 0;
+  let hasFeedingFrenzyMinionGroup = false;
+  let hasAnyStanceSkill = false;
+  const skillExposureBase: Record<'Fire' | 'Cold' | 'Lightning', number> = {
+    Fire: 0,
+    Cold: 0,
+    Lightning: 0,
+  };
+  const activePacts: Array<{
+    key: 'Beidat' | 'Ghorr' | 'Ktash' | 'Lycia';
+    name: string;
+    effLevel: number;
+    effQuality: number;
+    groupCdrInc: number;
+  }> = [];
+  const resolvedMainIdx = build.skills.findIndex((g) => g.id === build.mainSkillGroupId);
+  const mainGroupIndex = resolvedMainIdx >= 0 ? resolvedMainIdx : 0;
+  if (build.game === 'poe1') {
+    const mainDef = build.skills[mainGroupIndex]?.gems
+      .filter((gem) => gem.enabled)
+      .map((gem) => lookupGem('poe1', gem.gemId))
+      .find((gem) => gem?.category === 'active');
+    const mainTypes = new Set(mainDef?.skillTypes?.map((type) => type.toLowerCase()));
+    const mainTags = new Set(mainDef?.tags.map((tag) => tag.toLowerCase()));
+    const usedTemporaryMinionSkill = mainTags.has('minion') && mainTypes.has('duration') &&
+      !['triggered', 'trapped', 'remotemined', 'summonstotem', 'permanentminion'].some((type) => mainTypes.has(type)) &&
+      !mainTags.has('herald') && !mainTags.has('aura');
+    if (usedTemporaryMinionSkill || playerDb.getEvalContext().conditions.UsedMinionSkillRecently) {
+      playerDb.setCondition('UsedMinionSkillRecently', true);
+      minionDb.setCondition('UsedMinionSkillRecently', true);
+    }
+  }
+  // PoE 2 `Ice Bite I/II` GlobalEffect support buff:
+  // Only applies when linked to an Attack/Warcry active skill (never spells like Orb of Storms / Ice Nova),
+  // never stacks across multiple skill groups (keep single highest tier), and must NOT re-inject into
+  // `playerDb` when already socketed on the main active skill group (where engine.ts already injects it
+  // into `skillDb`, otherwise Attack skills like Ice Shot double-count +30% -> +60% DamageGainAsCold!).
+  let poe2IceBiteOnMain = false;
+  let poe2IceBiteBest: { def: GemDefinition; effLevel: number; tier: number } | null = null;
+  const poe2PersistentSupFamilyBest = new Map<string, { def: GemDefinition; effLevel: number; tier: number }>();
+  const poe2OnHitSupportBuffs = new Map<string, { mod: CompiledGemMod; source: string }>();
+  const resolvePoe2PersistentSupFamily = (
+    supNameL: string,
+  ): { family: string; tier: number } | null => {
+    for (const fam of ['precision', 'clarity', 'vitality', 'mysticism', 'herbalism', 'cannibalism'] as const) {
+      if (supNameL === fam || supNameL === `${fam} i`) return { family: fam, tier: 1 };
+      if (supNameL === `${fam} ii`) return { family: fam, tier: 2 };
+    }
+    return null;
+  };
+
+  const auraSkillGroups = [...build.skills];
+  if (build.game === 'poe1') {
+    for (const { slot, item } of equipped) {
+      if (!slot.startsWith('Flask ') || !build.activeFlaskSlots?.[slot]) continue;
+      for (const line of collectCleanItemLines(item)) {
+        const grant = line.match(/^Grants Level (\d+) (.+?) Curse Aura during Effect$/i);
+        if (!grant) continue;
+        const curse = resolveGemFromPobRef('poe1', { nameSpec: grant[2]! });
+        if (!curse) continue;
+        auraSkillGroups.push({ id: `flask-curse-${slot}`, label: 'Flask Curse Aura', enabled: true, slot,
+          gems: [{ instanceId: `flask-curse-${slot}`, gemId: curse.id, level: Number(grant[1]), quality: 0, enabled: true, fromItem: true }] });
+      }
+    }
+  }
+  for (let groupIdx = 0; groupIdx < auraSkillGroups.length; groupIdx++) {
+    const group = auraSkillGroups[groupIdx]!;
+    if (!group.enabled) continue;
+    if (
+      build.game === 'poe2' &&
+      group.weaponSets &&
+      !group.weaponSets.includes(build.activeWeaponSet)
+    ) {
+      continue;
+    }
+    if (group.slot) {
+      const isSwapSlot = group.slot === 'Weapon 1 Swap' || group.slot === 'Weapon 2 Swap';
+      const isMainWeaponSlot = group.slot === 'Weapon 1' || group.slot === 'Weapon 2';
+      if (build.activeWeaponSet === 1 && isSwapSlot) continue;
+      if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+    }
+
+    const slotItem =
+      group.slot && build.equipped[group.slot]
+        ? build.items[build.equipped[group.slot]!]
+        : undefined;
+    const groupSocketedRules = slotItem
+      ? parseSocketedGemBonuses([...slotItem.implicits, ...slotItem.explicits])
+      : [];
+    const socketColorByGem = new Map<string, string>();
+    if (build.game === 'poe1' && slotItem) {
+      let colors: string[] = slotItem.sockets?.toUpperCase().match(/[RGBWA]/g) ?? [];
+      if (!slotItem.sockets) {
+        const armour = slotItem.armourStats;
+        const weapon = slotItem.weaponStats?.weaponType;
+        const dominant = armour
+          ? (armour.armour ?? 0) >= Math.max(armour.evasion ?? 0, armour.energyShield ?? 0) && (armour.armour ?? 0) > 0
+            ? 'R' : (armour.evasion ?? 0) >= (armour.energyShield ?? 0) && (armour.evasion ?? 0) > 0 ? 'G' : (armour.energyShield ?? 0) > 0 ? 'B' : undefined
+          : weapon ? /^(Wand|Staff)$/.test(weapon) ? 'B' : /^(Bow|Claw|Dagger)$/.test(weapon) ? 'G' : 'R' : undefined;
+        if (dominant) colors = Array<string>(6).fill(dominant);
+      }
+      group.gems.filter((gem) => !gem.fromItem).forEach((gem, index) => {
+        if (colors[index]) socketColorByGem.set(gem.instanceId, colors[index]!);
+      });
+    }
+    const slotAuraInfo = inspectSlotItemAuraModifiers(slotItem);
+
+    let groupEmpowerBonus = 0;
+    let groupEnhanceQualityBonus = 0;
+    const groupSupportedGemLevelByTag = new Map<string, number>();
+    let groupAwakenedGenAuraLevelBonus = 0;
+    let groupEnlightenMult = 1;
+    let groupHasGenerosity = false;
+    let generosityEffectPct = 0;
+    let groupHasArrogance = false;
+    let arroganceEffectPct = 0;
+    let arroganceResMult = 1;
+    let groupHasBlessing = false;
+    let blessingName: string | undefined;
+    let blessingEffectPct = 0;
+    let groupCurseEffectInc = 0;
+    let groupCurseEffectMoreMult = 1;
+    let groupHasBonechill = false;
+    let groupBonechillColdTakenInc = 0;
+    let groupSkitterbotAilmentEffectInc = 0;
+    let groupHasAtziriCommunion = false;
+    let groupHasCombustion = false;
+    let groupHasMaim = false;
+    let groupHasFeedingFrenzy = false;
+    let groupCdrInc = 0;
+
+    const applySupportByName = (
+      rawName: string,
+      effLevel: number,
+      effQuality: number,
+      resolvedStats?: readonly string[],
+    ) => {
+      const lower = stripSupportSuffix(rawName);
+      if (lower === 'empower' || lower === 'awakened empower') {
+        groupEmpowerBonus += Math.max(0, effLevel - 1);
+      } else if (lower === 'enhance' || lower === 'awakened enhance') {
+        groupEnhanceQualityBonus += Math.max(0, effLevel - 1) * 8;
+      } else if (lower === 'mark on hit') {
+        // Official PoB1 Mark On Hit Support (`Data/Skills/sup_dex.lua`):
+        // Lv1 = -30%, Lv10 = -26%, Lv20 = -21%, Lv21 = -20% INC CurseEffect + 0.25% per quality
+        const basePenalty = -(31 - Math.ceil(effLevel / 2));
+        const qualBonus = Math.trunc(Math.max(0, effQuality) * 0.25);
+        groupCurseEffectInc += basePenalty + qualBonus;
+      } else if (lower === 'hextouch' || lower === 'awakened hextouch') {
+        // The curse-support variant applies 35% LESS curse effect (separate from duration).
+        if (build.game === 'poe1') groupCurseEffectMoreMult *= 0.65;
+      } else if (lower === 'blasphemy' || lower === 'awakened blasphemy') {
+        const isAwk = lower === 'awakened blasphemy';
+        const basePenalty = isAwk ? -(22 - Math.floor(effLevel / 2)) : -(25 - Math.floor(effLevel / 4));
+        const qualBonus = Math.trunc(Math.max(0, effQuality) * 0.5);
+        groupCurseEffectInc += basePenalty + qualBonus;
+      } else if (lower === 'bonechill') {
+        groupHasBonechill = true;
+        // PoB1 Data/Skills/sup_int.lua:566-587: Bonechill grants (24 + effLevel)% increased Effect of Chill (Lv20 = 44%)
+        groupBonechillColdTakenInc = Math.max(groupBonechillColdTakenInc, 24 + effLevel);
+      } else if (lower === 'combustion') {
+        groupHasCombustion = true;
+      } else if (lower === 'maim') {
+        groupHasMaim = true;
+      } else if (lower === 'feeding frenzy') {
+        groupHasFeedingFrenzy = true;
+      } else if (lower === 'second wind') {
+        groupCdrInc += Math.max(0, 5 + effLevel);
+      } else if (lower === 'unbound ailments' || lower === 'awakened unbound ailments') {
+        const isAwk = lower === 'awakened unbound ailments';
+        groupSkitterbotAilmentEffectInc += (isAwk ? 55 + effLevel * 2 : 35 + effLevel) + Math.trunc(Math.max(0, effQuality) * 0.5);
+      } else if (lower === 'enlighten' || lower === 'awakened enlighten') {
+        groupEnlightenMult *= Math.max(0.5, 1 - Math.max(0, effLevel - 1) * 0.04);
+      } else if (lower === 'generosity' || lower === 'awakened generosity') {
+        groupHasGenerosity = true;
+        const fromStats = resolvedStats ? extractAuraEffectFromStats(resolvedStats) : 0;
+        const isAwakened = lower === 'awakened generosity';
+        const fallback = isAwakened
+          ? effLevel <= 6
+            ? 39 + effLevel
+            : 45 + Math.floor((effLevel - 6) / 2)
+          : 19 + effLevel;
+        generosityEffectPct += fromStats > 0 ? fromStats : fallback;
+        if (isAwakened && effLevel >= 5) {
+          groupAwakenedGenAuraLevelBonus += effLevel >= 10 ? 2 : 1;
+        }
+      } else if (lower === 'arrogance') {
+        groupHasArrogance = true;
+        // Official PoB1 sup_str.lua: Lv.1 = +120% (2.20x), Lv.20 = +101% (2.01x), Lv.21 = +100% (2.00x)
+        arroganceResMult *= Math.max(1.86, 1 + (121 - effLevel) / 100);
+        const fromStats = resolvedStats ? extractAuraEffectFromStats(resolvedStats) : 0;
+        const baseEff = fromStats > 0 ? fromStats : Math.floor((effLevel + 19) / 2);
+        const qualBonus = Math.trunc(Math.max(0, effQuality) * 0.25);
+        arroganceEffectPct += baseEff + qualBonus;
+      } else if (
+        lower === 'eternal blessing' ||
+        lower === 'divine blessing' ||
+        lower === "guardian's blessing" ||
+        lower === 'guardians blessing'
+      ) {
+        groupHasBlessing = true;
+        blessingName = rawName;
+        const fromStats = resolvedStats ? extractAuraEffectFromStats(resolvedStats) : 0;
+        let baseEff = fromStats;
+        if (baseEff === 0) {
+          if (lower === 'eternal blessing') baseEff = Math.max(0, effLevel - 1);
+          else if (lower === 'divine blessing') baseEff = 9 + effLevel;
+          else baseEff = 7 + effLevel;
+        }
+        const qualBonus =
+          lower === 'eternal blessing' ? Math.trunc(Math.max(0, effQuality) * 0.25) : 0;
+        blessingEffectPct += baseEff + qualBonus;
+      } else if (lower === "atziri's communion" || lower === 'atziris communion') {
+        groupHasAtziriCommunion = true;
+      }
+    };
+
+    // Item-granted supports in the skill group's slot
+    for (const itemSup of slotAuraInfo.itemGrantedSupports) {
+      applySupportByName(itemSup.name, itemSup.level, 0);
+    }
+
+    // Linked support gems in this skill group
+    const poe2PersistentPlayerSupportMods: Array<{ def: GemDefinition; effLevel: number; effQuality: number }> = [];
+    const poe2GroupSpiritSupportByFamily = new Map<string, { def: GemDefinition; spiritCost: number }>();
+    for (const supInst of group.gems) {
+      if (!supInst.enabled) continue;
+      const supDef = lookupGem(build.game, supInst.gemId);
+      if (!supDef || supDef.category !== 'support') continue;
+      if (build.game === 'poe2') {
+        const supSpirit = supInst.spiritReservationOverride ?? supDef.spiritReservation ?? 0;
+        if (supSpirit > 0) {
+          const famKey = stripSupportSuffix(supDef.name.en)
+            .replace(/\s+(?:i|ii|iii|iv|v)$/i, '')
+            .trim();
+          const prevSup = poe2GroupSpiritSupportByFamily.get(famKey);
+          if (!prevSup || supSpirit > prevSup.spiritCost) {
+            poe2GroupSpiritSupportByFamily.set(famKey, { def: supDef, spiritCost: supSpirit });
+          }
+        }
+      }
+      const supBon = resolveGemBonuses(supDef, playerDb, groupSocketedRules);
+      const effSupLevel = Math.min(40, Math.max(1, supInst.level + supBon.levelBonus));
+      const effSupQuality = supInst.quality + supBon.qualityBonus;
+      const supStats = resolveAuraLevelStats(supDef, effSupLevel);
+      applySupportByName(supDef.name.en, effSupLevel, effSupQuality, supStats);
+      if (build.game === 'poe2') {
+        // Apply PoE 2 support-granted SupportedGemLevel / SupportedGemQuality (e.g. Dialla's Desire, Uhtred's Augury/Omen/Exodus, Elemental Mastery)
+        if (supDef.compiledMods) {
+          for (const cm of supDef.compiledMods) {
+            if (cm.type !== 'BASE' || typeof cm.value !== 'number') continue;
+            if (cm.name === 'SupportedGemLevel') {
+              groupEmpowerBonus += cm.value;
+            } else if (cm.name === 'SupportedGemQuality') {
+              groupEnhanceQualityBonus += cm.value;
+            } else if (cm.name.startsWith('SupportedGemLevel:')) {
+              const reqTag = cm.name.slice('SupportedGemLevel:'.length).trim().toLowerCase();
+              if (reqTag) {
+                groupSupportedGemLevelByTag.set(
+                  reqTag,
+                  (groupSupportedGemLevelByTag.get(reqTag) ?? 0) + cm.value,
+                );
+              }
+            }
+          }
+        }
+        const supNameL = stripSupportSuffix(supDef.name.en);
+        if (supNameL === 'fire exposure') {
+          enemyDb.addMod({ name: 'FireExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Support: Fire Exposure' });
+        } else if (supNameL === 'cold exposure') {
+          enemyDb.addMod({ name: 'ColdExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Support: Cold Exposure' });
+        } else if (supNameL === 'lightning exposure') {
+          enemyDb.addMod({ name: 'LightningExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Support: Lightning Exposure' });
+        } else if (supNameL === 'potent exposure') {
+          enemyDb.addMod({ name: 'ExposureEffect', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Support: Potent Exposure' });
+        }
+        if (
+          supNameL === 'blazing critical' ||
+          supNameL === 'direstrike' ||
+          supNameL === 'direstrike i' ||
+          supNameL === 'direstrike ii'
+        ) {
+          const globalSupCmods = resolveAuraLevelCompiledMods(supDef, effSupLevel);
+          if (globalSupCmods && globalSupCmods.length > 0) {
+            const pMods = globalSupCmods.filter((m) => m.target === 'player');
+            for (const mod of pMods) {
+              // Multiple skills can grant the same named buff; only its
+              // strongest value applies to the player (CalcPerform buffList).
+              const family = supNameL;
+              const key = JSON.stringify([family, mod.name, mod.type, mod.flags, mod.keywordFlags, mod.tags]);
+              const previous = poe2OnHitSupportBuffs.get(key);
+              if (!previous || Number(mod.value) > Number(previous.mod.value)) {
+                poe2OnHitSupportBuffs.set(key, { mod, source: `Support Buff: ${supDef.name.en}` });
+              }
+            }
+          }
+        } else if (supNameL === 'ice bite' || supNameL === 'ice bite i' || supNameL === 'ice bite ii') {
+          if (groupIdx === mainGroupIndex) {
+            poe2IceBiteOnMain = true;
+          } else {
+            const groupHasAttackOrWarcry = group.gems.some((g) => {
+              if (!g.enabled) return false;
+              const gd = lookupGem('poe2', g.gemId);
+              if (!gd || gd.category !== 'active') return false;
+              return gd.tags.some((t) => /^(attack|warcry)$/i.test(t));
+            });
+            if (groupHasAttackOrWarcry) {
+              const tier = supNameL === 'ice bite ii' ? 2 : 1;
+              if (
+                !poe2IceBiteBest ||
+                tier > poe2IceBiteBest.tier ||
+                (tier === poe2IceBiteBest.tier && effSupLevel > poe2IceBiteBest.effLevel)
+              ) {
+                poe2IceBiteBest = { def: supDef, effLevel: effSupLevel, tier };
+              }
+            }
+          }
+        } else if (resolvePoe2PersistentSupFamily(supNameL)) {
+          poe2PersistentPlayerSupportMods.push({ def: supDef, effLevel: effSupLevel, effQuality: effSupQuality });
+        }
+      }
+    }
+    if (build.game === 'poe2' && poe2PersistentPlayerSupportMods.length > 0) {
+      const groupHasPersistentActive = group.gems.some((g) => {
+        if (!g.enabled) return false;
+        const gd = lookupGem('poe2', g.gemId);
+        if (!gd || gd.category !== 'active') return false;
+        const tl = new Set(gd.tags.map((t) => t.toLowerCase()));
+        return Boolean(gd.isAuraOrBuff || (gd.spiritReservation ?? 0) > 0 || tl.has('persistent') || tl.has('aura') || tl.has('herald'));
+      });
+      if (groupHasPersistentActive) {
+        for (const ps of poe2PersistentPlayerSupportMods) {
+          const fam = resolvePoe2PersistentSupFamily(stripSupportSuffix(ps.def.name.en));
+          if (fam) {
+            const prev = poe2PersistentSupFamilyBest.get(fam.family);
+            if (!prev || fam.tier > prev.tier || (fam.tier === prev.tier && ps.effLevel > prev.effLevel)) {
+              poe2PersistentSupFamilyBest.set(fam.family, { def: ps.def, effLevel: ps.effLevel, tier: fam.tier });
+            }
+          }
+        }
+      }
+    }
+
+    // Track PoE 1 group-level global support effects (Combustion, Bonechill, Maim, Feeding Frenzy, Bane curse penalty)
+    if (build.game === 'poe1') {
+      for (const gm of group.gems) {
+        if (!gm.enabled) continue;
+        const gd = lookupGem('poe1', gm.gemId);
+        if (!gd || gd.category !== 'active') continue;
+        const gn = gd.name.en.trim().toLowerCase();
+        if (gn === 'bane' || gn === 'bane of condemnation') {
+          // Upstream PoB1 act_int.lua: Bane & Bane of Condemnation apply -25% MORE Curse Effect (0.75x) to linked Hexes;
+          // base Bane quality also grants +1% INC Curse Effect per 1% Q.
+          groupCurseEffectMoreMult *= 0.75;
+          if (gn === 'bane') {
+            const gBon = resolveGemBonuses(gd, playerDb, groupSocketedRules);
+            const effQ = Math.max(0, (gm.quality ?? 0) + gBon.qualityBonus + groupEnhanceQualityBonus);
+            groupCurseEffectInc += effQ;
+          }
+          break;
+        }
+      }
+      const groupActiveDefs = group.gems
+        .filter((g) => g.enabled)
+        .map((g) => lookupGem('poe1', g.gemId))
+        .filter((d): d is GemDefinition => Boolean(d && d.category === 'active'));
+      if (groupHasCombustion && groupActiveDefs.length > 0) {
+        const groupHasEleFocus = group.gems.some((g) => {
+          if (!g.enabled) return false;
+          const sd = lookupGem('poe1', g.gemId);
+          const sn = sd ? stripSupportSuffix(sd.name.en) : '';
+          return sn === 'elemental focus' || sn === 'awakened elemental focus';
+        });
+        if (!groupHasEleFocus) {
+          hasCombustionGroup = true;
+        }
+      }
+      if (groupHasMaim && groupActiveDefs.length > 0) {
+        if (groupIdx === mainGroupIndex) {
+          mainGroupHasMaim = true;
+        } else {
+          secondaryGroupMaimBonus = Math.max(secondaryGroupMaimBonus, 10);
+        }
+      }
+      if (
+        groupHasFeedingFrenzy &&
+        groupActiveDefs.some((d) => d.tags.some((t) => /^(minion|golem)$/i.test(t)))
+      ) {
+        hasFeedingFrenzyMinionGroup = true;
+      }
+      if (groupHasBonechill) {
+        const groupHasEleFocusForChill = group.gems.some((g) => {
+          if (!g.enabled) return false;
+          const sd = lookupGem('poe1', g.gemId);
+          const sn = sd ? stripSupportSuffix(sd.name.en) : '';
+          return sn === 'elemental focus' || sn === 'awakened elemental focus';
+        });
+        // PoB1 CalcPerform.lua:1433: Bonechill applies to ANY enabled attack/spell/chilling skill unless CannotChill
+        const nonSkitterActive = groupActiveDefs.find(
+          (d) => d.name.en.trim().toLowerCase() !== 'summon skitterbots',
+        );
+        if (nonSkitterActive && !groupHasEleFocusForChill) {
+          nonSkitterBonechillFound = true;
+          nonSkitterBonechillLevel = Math.max(nonSkitterBonechillLevel, groupBonechillColdTakenInc);
+          nonSkitterBonechillAilmentInc = Math.max(
+            nonSkitterBonechillAilmentInc,
+            groupSkitterbotAilmentEffectInc,
+          );
+          const hasAreaChill = groupActiveDefs.some((d) => {
+            const n = d.name.en.trim().toLowerCase();
+            return (
+              n.includes('cold snap') ||
+              n.includes('vortex') ||
+              n.includes('creeping frost') ||
+              n.includes('arctic armour') ||
+              n.includes('wintertide')
+            );
+          });
+          if (hasAreaChill) {
+            nonSkitterBonechillHasChillingArea = true;
+          }
+        }
+      }
+    }
+
+    // In PoE 2, MetaDeadeyeMarks (Called Shots) cannot apply multiple Marks simultaneously
+    // (e.g. Sniper's Mark + Freezing Mark in the same group). Keep only the highest-level Mark
+    // (tie-breaking to last-socketed) in a MetaDeadeyeMarks group.
+    let poe2DeadeyeMetaWinnerGemId: string | null = null;
+    if (build.game === 'poe2') {
+      const hasMetaDeadeyeMarks = group.gems.some(
+        (g) => g.enabled && /metadeadeyemarks/i.test(g.gemId),
+      );
+      if (hasMetaDeadeyeMarks) {
+        const markGemsInGroup = group.gems
+          .filter((g) => {
+            if (!g.enabled) return false;
+            const d = lookupGem('poe2', g.gemId);
+            return Boolean(d && d.category === 'active' && d.tags.some((t) => t.toLowerCase() === 'mark'));
+          });
+        if (markGemsInGroup.length > 1) {
+          let best = markGemsInGroup[0]!;
+          for (let mi = 1; mi < markGemsInGroup.length; mi++) {
+            const cur = markGemsInGroup[mi]!;
+            if (cur.level >= best.level) {
+              best = cur;
+            }
+          }
+          poe2DeadeyeMetaWinnerGemId = best.gemId;
+        }
+      }
+    }
+
+    // Evaluate active auras / buffs / curses in this skill group
+    const chayulaInstance = build.game === 'poe2' ? group.gems.find((gem) =>
+      gem.enabled && lookupGem('poe2', gem.gemId)?.id === 'poe2_handofchayula') : undefined;
+    const chayulaDefinition = chayulaInstance && lookupGem('poe2', chayulaInstance.gemId);
+    let chayulaMarkEffect = 0;
+    if (chayulaInstance && chayulaDefinition) {
+      const bonus = resolveGemBonuses(chayulaDefinition, playerDb, groupSocketedRules);
+      const level = Math.max(1, Math.min(40, chayulaInstance.level + bonus.levelBonus + groupEmpowerBonus));
+      const quality = Math.max(0, chayulaInstance.quality + bonus.qualityBonus + groupEnhanceQualityBonus);
+      // SupportHandOfChayulaPlayer: 20..39% MarkEffect, plus 0.5% per quality.
+      chayulaMarkEffect = 20 + Math.floor((level - 1) / 2) + Math.trunc(quality * 0.5);
+    }
+    const groupHasBlasphemy = group.gems.some((gm) => {
+      if (!gm.enabled) return false;
+      const gd = lookupGem(build.game, gm.gemId);
+      const ln = gd?.name.en.trim().toLowerCase() ?? '';
+      return ln === 'blasphemy' || ln === 'awakened blasphemy' || ln === 'eldritch blasphemy';
+    });
+    if (build.game === 'poe2' && groupHasBlasphemy) {
+      const instance = group.gems.find((gem) => gem.enabled && lookupGem('poe2', gem.gemId)?.id === 'poe2_blasphemy');
+      const definition = instance && lookupGem('poe2', instance.gemId);
+      if (instance && definition) {
+        const bonus = resolveGemBonuses(definition, playerDb, groupSocketedRules);
+        const level = Math.max(1, Math.min(40, instance.level + bonus.levelBonus + groupEmpowerBonus));
+        // HiddenSupportBlasphemyPlayer applies MORE CurseEffect, not reduced effect.
+        groupCurseEffectMoreMult *= 1 - (50 - Math.floor((level - 1) / 2)) / 100;
+        groupCurseEffectInc += Math.max(0, instance.quality + bonus.qualityBonus + groupEnhanceQualityBonus);
+      }
+    }
+    for (let gemIdx = 0; gemIdx < group.gems.length; gemIdx++) {
+      const gemInst = group.gems[gemIdx]!;
+      if (!gemInst.enabled) continue;
+      if (poe2DeadeyeMetaWinnerGemId && gemInst.gemId !== poe2DeadeyeMetaWinnerGemId) {
+        const maybeMark = lookupGem('poe2', gemInst.gemId);
+        if (maybeMark && maybeMark.tags.some((t) => t.toLowerCase() === 'mark')) {
+          continue;
+        }
+      }
+      const rawDef = lookupGem(build.game, gemInst.gemId);
+      if (!rawDef) continue;
+
+      const subGems: Array<{ def: GemDefinition; fromVaalGem: boolean }> = [];
+      if (build.game === 'poe1' && /^Vaal\s+/i.test(rawDef.name.en)) {
+        // In PoB 1 SkillsTab/CalcSetup, Vaal aura/buff gems list Base skill as [1] (enableGlobal1, default ON)
+        // and the temporary Vaal active skill as [2] (enableGlobal2, default OFF unless explicitly true).
+        const vaalFirst = rawDef.name.en === 'Vaal Blight';
+        if ((vaalFirst ? gemInst.enableGlobal2 : gemInst.enableGlobal1) !== false) {
+          const baseName = rawDef.name.en
+            .replace(/^Vaal\s+Impurity\s+of\s+/i, 'Purity of ')
+            .replace(/^Vaal\s+/i, '')
+            .trim();
+          const slug = `poe1_${baseName.toLowerCase().replace(/[^a-z0-9]+/g, '')}`;
+          const baseDef =
+            lookupGem('poe1', slug) ??
+            resolveGemFromPobRef('poe1', { nameSpec: baseName });
+          if (baseDef && baseDef.id !== rawDef.id) {
+            subGems.push({ def: baseDef, fromVaalGem: true });
+          }
+        }
+        if (vaalFirst ? gemInst.enableGlobal1 !== false : gemInst.enableGlobal2 === true) {
+          subGems.push({ def: rawDef, fromVaalGem: true });
+        }
+      } else {
+        if (gemInst.enableGlobal1 === false) continue;
+        subGems.push({ def: rawDef, fromVaalGem: false });
+      }
+
+      for (const { def, fromVaalGem } of subGems) {
+        const tags = new Set(def.tags.map((t) => t.toLowerCase()));
+        const lowerGemName = def.name.en.trim().toLowerCase();
+
+        // PoE 1 Exposure utility skills & Pacts (even when not isGlobalBuff)
+        if (build.game === 'poe1' && def.category === 'active') {
+          const gemBonUtil = resolveGemBonuses(def, playerDb, groupSocketedRules);
+          const utilLevel = Math.min(40, Math.max(1, gemInst.level + gemBonUtil.levelBonus + groupEmpowerBonus));
+          const utilQual = Math.max(0, (gemInst.quality ?? 0) + gemBonUtil.qualityBonus + groupEnhanceQualityBonus);
+          if (lowerGemName === 'wave of conviction') {
+            const rawWoc = build.config.rawInputs?.waveOfConvictionExposureType;
+            const wocEl: 'Fire' | 'Cold' | 'Lightning' =
+              rawWoc === 'Cold' || rawWoc === 2
+                ? 'Cold'
+                : rawWoc === 'Lightning' || rawWoc === 3
+                  ? 'Lightning'
+                  : 'Fire';
+            skillExposureBase[wocEl] = Math.max(skillExposureBase[wocEl], 15);
+          } else if (lowerGemName === 'frost bomb') {
+            skillExposureBase.Cold = Math.max(skillExposureBase.Cold, 15);
+          } else if (lowerGemName === 'scorching ray') {
+            skillExposureBase.Fire = Math.max(
+              skillExposureBase.Fire,
+              25 + Math.floor(utilQual * 0.25 + 1e-9),
+            );
+          } else if (lowerGemName === 'hydrosphere') {
+            skillExposureBase.Cold = Math.max(skillExposureBase.Cold, 10);
+            skillExposureBase.Lightning = Math.max(skillExposureBase.Lightning, 10);
+          } else if (lowerGemName === 'pact of beidat') {
+            activePacts.push({ key: 'Beidat', name: def.name.en, effLevel: utilLevel, effQuality: utilQual, groupCdrInc });
+          } else if (lowerGemName === 'pact of ghorr') {
+            activePacts.push({ key: 'Ghorr', name: def.name.en, effLevel: utilLevel, effQuality: utilQual, groupCdrInc });
+          } else if (lowerGemName === "pact of k'tash" || lowerGemName === 'pact of ktash') {
+            activePacts.push({ key: 'Ktash', name: def.name.en, effLevel: utilLevel, effQuality: utilQual, groupCdrInc });
+          } else if (lowerGemName === 'pact of lycia') {
+            activePacts.push({ key: 'Lycia', name: def.name.en, effLevel: utilLevel, effQuality: utilQual, groupCdrInc });
+          }
+          if (tags.has('stance')) {
+            hasAnyStanceSkill = true;
+          }
+        }
+
+        const canonicalAuraName =
+          WATCHERS_EYE_AURA_BY_LOWER.get(lowerGemName) ?? null;
+        const isMark = tags.has('mark');
+        const isCurseOrMark = tags.has('curse') || isMark;
+        const isHerald = tags.has('herald');
+        const isGolemBuff =
+          build.game === 'poe1' && tags.has('golem') && def.category === 'active';
+        const isStanceBuff =
+          build.game === 'poe1' && tags.has('stance') && !tags.has('aura');
+        const isSpectralTigerBuff =
+          build.game === 'poe1' && lowerGemName === 'summon spectral tiger';
+        const isApproachingFlamesBuff =
+          build.game === 'poe1' && lowerGemName === 'approaching flames';
+        const isRighteousFireBuff =
+          build.game === 'poe1' &&
+          (lowerGemName === 'righteous fire' || lowerGemName === 'righteous fire of arcane devotion');
+        const isSmiteBuff = build.game === 'poe1' && lowerGemName === 'smite';
+        const isBloodRageBuff = build.game === 'poe1' && lowerGemName === 'blood rage';
+        const isOfferingBuff = build.game === 'poe1' && def.skillTypes?.some((type) => type.toLowerCase() === 'offering');
+        const isFlameSurgeBuff = build.game === 'poe1' && lowerGemName === 'flame surge';
+        const isFlameWallBuff =
+          build.game === 'poe2' &&
+          lowerGemName === 'flame wall' &&
+          Boolean(
+            playerDb.getEvalContext().conditions.FlameWallAddedDamage ||
+              build.config.rawInputs?.flameWallAddedDamage,
+          );
+        if (isFlameWallBuff) {
+          playerDb.setCondition('FlameWallAddedDamage', true);
+          playerDb.setCondition('FlameWallInfused', Boolean(build.config.rawInputs?.flameWallInfused));
+        }
+        const isArcaneCloakBuff =
+          build.game === 'poe1' &&
+          lowerGemName === 'arcane cloak' &&
+          (Boolean(
+            playerDb.getEvalContext().conditions.ArcaneCloakUsedRecently ||
+              build.config.activeGuardSkill === 'ArcaneCloak',
+          ) ||
+            (build.config.activeGuardSkill !== 'MoltenShell' &&
+              build.config.activeGuardSkill !== 'Steelskin' &&
+              build.config.rawInputs?.arcaneCloakUsedRecentlyCheck !== false));
+        // Upstream PoB 1 ConfigOptions.lua:263: `arcaneCloakUsedRecentlyCheck` defaults to false;
+        // never auto-enable `ArcaneCloakUsedRecently` unless explicitly checked in Config!
+        if (isArcaneCloakBuff && build.config.rawInputs?.arcaneCloakUsedRecentlyCheck === true) {
+          playerDb.setCondition('ArcaneCloakUsedRecently', true);
+        }
+        const explicitSigilZero =
+          build.config.rawInputs?.sigilOfPowerStages === 0 ||
+          build.config.rawInputs?.sigilOfPowerStage === 0;
+        const isSigilOfPowerBuff =
+          lowerGemName === 'sigil of power' &&
+          !explicitSigilZero &&
+          (build.game === 'poe2' ||
+            (playerDb.getEvalContext().multipliers.SigilOfPowerStage ?? 0) > 0 ||
+            build.config.rawInputs?.sigilOfPowerStages === undefined);
+        if (
+          isSigilOfPowerBuff &&
+          (hasStatSource(playerDb, 'Damage', 'MORE', 'Sigil of Power') ||
+            hasStatSource(playerDb, 'LightningMin', 'BASE', 'Sigil of Power'))
+        ) {
+          continue;
+        }
+        if (
+          isSigilOfPowerBuff &&
+          (playerDb.getEvalContext().multipliers.SigilOfPowerStage ?? 0) <= 0
+        ) {
+          playerDb.setMultiplier('SigilOfPowerStage', 1);
+        }
+        if (isCurseOrMark) {
+          const cleanCurseKey = def.name.en.replace(/[^A-Za-z]/g, '');
+          if (cleanCurseKey) {
+            playerDb.setCondition(`SelfCast${cleanCurseKey}`, true);
+          }
+        }
+        const isElementalConfluxBuff =
+          build.game === 'poe2' && lowerGemName === 'elemental conflux';
+        const hasGlobalEffectCmod =
+          build.game === 'poe2' &&
+          def.category === 'active' &&
+          Boolean(
+            def.compiledMods?.some(
+              (m) =>
+                m.target === 'enemy' &&
+                (m.name.endsWith('Exposure') ||
+                  m.name === 'DamageTaken' ||
+                  m.name === 'SelfCritChance' ||
+                  m.name === 'SelfCritMultiplier'),
+            ) ||
+              def.compiledMods?.some(
+                (m) =>
+                  m.target === 'player' &&
+                  (lowerGemName === 'charged staff' ||
+                    lowerGemName === 'war banner' ||
+                    lowerGemName === 'electrocuting arrow' ||
+                    lowerGemName === 'voltaic mark' ||
+                    lowerGemName === 'freezing mark' ||
+                    lowerGemName === 'pain offering' ||
+                    lowerGemName === 'soul offering' ||
+                    (lowerGemName === 'demon form' && Boolean(playerDb.getEvalContext().conditions.DemonForm))),
+              ) ||
+              def.qualityCompiledMods?.some(
+                (m) => m.target === 'player' && canonicalAuraName === null && !tags.has('aura') &&
+                  (lowerGemName === 'electrocuting arrow' ||
+                  (def.skillTypes ?? []).some((type) => ['Meta', 'Persistent'].includes(type))),
+              ) ||
+              def.compiledMods?.some((m) => m.target === 'minion' && lowerGemName === 'pain offering'),
+          );
+        const isAura =
+          !isCurseOrMark &&
+          !isHerald &&
+          !isGolemBuff &&
+          !isStanceBuff &&
+          !isSpectralTigerBuff &&
+          !isApproachingFlamesBuff &&
+          !isRighteousFireBuff &&
+          !isBloodRageBuff &&
+          !isFlameWallBuff &&
+          !isArcaneCloakBuff &&
+          !isSigilOfPowerBuff &&
+          !isElementalConfluxBuff &&
+          !hasGlobalEffectCmod &&
+          (isSmiteBuff || tags.has('aura') || (def.manaReservationPct ?? 0) > 0 || canonicalAuraName !== null);
+        const isGlobalBuff =
+          (build.game === 'poe1' && lowerGemName === 'vaal blight') ||
+          (build.game === 'poe1' && tags.has('buff') &&
+            Boolean(def.compiledMods?.some(mod => mod.target === 'player'))) ||
+          Boolean(def.isAuraOrBuff) ||
+          isOfferingBuff ||
+          (build.game === 'poe1' && lowerGemName === 'thirst for blood') ||
+          isHerald ||
+          isGolemBuff ||
+          isStanceBuff ||
+          isSpectralTigerBuff ||
+          isApproachingFlamesBuff ||
+          isRighteousFireBuff ||
+          isBloodRageBuff ||
+          isFlameWallBuff ||
+          isSmiteBuff ||
+          isFlameSurgeBuff ||
+          isArcaneCloakBuff ||
+          isSigilOfPowerBuff ||
+          isElementalConfluxBuff ||
+          hasGlobalEffectCmod ||
+          (def.category === 'active' && (isAura || isCurseOrMark || (def.spiritReservation ?? 0) > 0));
+        if (!isGlobalBuff) continue;
+
+        const isEnemyOnlyAura = canonicalAuraName === 'Pride';
+        const defForBonus =
+          fromVaalGem && !tags.has('vaal')
+            ? { ...def, tags: [...def.tags, 'vaal'] }
+            : def;
+        const gemBon = resolveGemBonuses(defForBonus, playerDb, groupSocketedRules);
+        const awakenedBonus = isAura && !isEnemyOnlyAura ? groupAwakenedGenAuraLevelBonus : 0;
+        let groupTaggedLevelBonus = 0;
+        for (const [reqTag, bonus] of groupSupportedGemLevelByTag.entries()) {
+          if (tags.has(reqTag)) groupTaggedLevelBonus += bonus;
+        }
+        const effLevel = Math.min(
+          40,
+          Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus),
+        );
+        const buffColor = def.color === 'green' ? 'G' : def.color === 'red' ? 'R' : def.color === 'blue' ? 'B' : undefined;
+        const matchingSocketQuality = build.game === 'poe1' && (isBloodRageBuff || isOfferingBuff || isArcaneCloakBuff) && buffColor && socketColorByGem.get(gemInst.instanceId) === buffColor ? 10 : 0;
+        const effQuality = Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingSocketQuality);
+
+        let extraSpiritReservation = 0;
+        if (build.game === 'poe2' && poe2GroupSpiritSupportByFamily.size > 0 && def.category === 'active') {
+          const canReserveSpirit =
+            (gemInst.spiritReservationOverride ?? def.spiritReservation ?? 0) > 0 ||
+            tags.has('persistent') ||
+            tags.has('aura') ||
+            tags.has('herald') ||
+            tags.has('companion') ||
+            Boolean(def.minionBase);
+          if (canReserveSpirit) {
+            const activeIsFromItem = Boolean(gemInst.fromItem || group.slot);
+            for (const supEntry of poe2GroupSpiritSupportByFamily.values()) {
+              if (canSupportActiveSkill(supEntry.def, def, { activeIsFromItem })) {
+                extraSpiritReservation += supEntry.spiritCost;
+              }
+            }
+          }
+        }
+
+        const candidate: CandidateAura = {
+          def,
+          gemInst,
+          effLevel,
+          effQuality,
+          canonicalAuraName,
+          isAura,
+          isCurseOrMark,
+          isMark,
+          isHerald,
+          isGolemBuff,
+          isStanceBuff,
+          isSpectralTigerBuff,
+          isApproachingFlamesBuff,
+          isEnemyOnlyAura,
+          groupCurseEffectInc,
+          groupMarkEffectInc: isMark ? chayulaMarkEffect : 0,
+          groupCurseEffectMoreMult,
+          groupHasBonechill,
+          groupBonechillColdTakenInc,
+          groupSkitterbotAilmentEffectInc,
+          groupHasGenerosity,
+          generosityEffectPct,
+          groupHasArrogance,
+          arroganceEffectPct,
+          arroganceResMult,
+          groupHasBlessing,
+          blessingName,
+          blessingEffectPct,
+          groupHasPrismGuardian: slotAuraInfo.reservesLifeInsteadOfMana,
+          groupHasAtziriCommunion,
+          localResEffPct: slotAuraInfo.localReservationEfficiencyPct,
+          enlightenMult: groupEnlightenMult,
+          extraSpiritReservation,
+          slotName: group.slot,
+          socketIndex: Math.min(gemIdx + 1, 8),
+          isAuraCurse: groupHasBlasphemy || tags.has('aura'),
+        };
+
+        const prev = deduped.get(def.id);
+        if (
+          !prev ||
+          candidate.effLevel > prev.effLevel ||
+          (candidate.effLevel === prev.effLevel &&
+            (candidate.enlightenMult < prev.enlightenMult ||
+              (candidate.enlightenMult === prev.enlightenMult &&
+                candidate.extraSpiritReservation > prev.extraSpiritReservation)))
+        ) {
+          deduped.set(def.id, candidate);
+        }
+      }
+    }
+  }
+
+  // Default stance when a stance skill is enabled and neither stance is explicitly set
+  if (
+    build.game === 'poe1' &&
+    hasAnyStanceSkill &&
+    !playerDb.getEvalContext().conditions.BloodStance &&
+    !playerDb.getEvalContext().conditions.SandStance
+  ) {
+    playerDb.setCondition('BloodStance', true);
+    enemyDb.setCondition('BloodStance', true);
+  }
+
+  // Pre-Pass-1: populate Herald count (for Herald of the Hive & Purposeful Harbinger),
+  // GolemBuffEffect (with PoE 3.28+ Liege of the Primordial stale-source guard),
+  // Aspect of the Cat, Summon Spectral Tiger, Approaching Flames, and RF Arcane Devotion thresholds.
+  const allCandidates = [...deduped.values()];
+  const activeHeraldCountPre = allCandidates.filter((c) => c.isHerald).length;
+  if (activeHeraldCountPre > 0) {
+    playerDb.setMultiplier('Herald', activeHeraldCountPre);
+    const phPerHerald = playerDb.sum('BASE', 'PurposefulHarbingerPerHerald');
+    if (phPerHerald > 0) {
+      selfOnlyAuraEffectPct += Math.min(40, phPerHerald * activeHeraldCountPre);
+    }
+  }
+
+  const maxMana = ctx.maxMana ?? Math.round(playerDb.calcStat('Mana').total);
+  const maxLife = ctx.maxLife ?? Math.round(playerDb.calcStat('Life').total);
+
+  if (!playerDb.flag('ChaosInoculation') && (playerDb.getEvalContext().stats.LifeUnreserved ?? 0) <= 0) {
+    playerDb.setStat('LifeUnreserved', Math.max(2, maxLife));
+  }
+  if ((playerDb.getEvalContext().stats.ManaUnreserved ?? 0) <= 0 && maxMana > 0) {
+    playerDb.setStat('ManaUnreserved', maxMana);
+  }
+  if (build.game === 'poe1') {
+    const lifeUnres = playerDb.getEvalContext().stats.LifeUnreserved ?? (playerDb.flag('ChaosInoculation') ? 1 : maxLife);
+    playerDb.setCondition('StatThreshold:LifeUnreserved:2', !playerDb.flag('ChaosInoculation') && lifeUnres >= 2);
+    playerDb.setCondition('StatThreshold:Mana:1', maxMana >= 1);
+  }
+
+  // Compute PoE 1 GolemBuffEffect filtering legacy ascendancyMods.ts Liege of the Primordial values on 3.28+
+  const treeVerMatch = (build.tree?.treeVersion ?? '').match(/^(\d+)_(\d+)/);
+  const treeMajor = treeVerMatch ? Number(treeVerMatch[1]) : 3;
+  const treeMinor = treeVerMatch ? Number(treeVerMatch[2]) : 28;
+  let poe1GolemBuffEffectPct = 0;
+  let seenLiegeLegacy = false;
+  for (const s of playerDb.calcStat('GolemBuffEffect').sources) {
+    if (s.type !== 'INC' || typeof s.value !== 'number') continue;
+    if (s.source === 'Ascendancy: Liege of the Primordial') {
+      if (!seenLiegeLegacy) {
+        seenLiegeLegacy = true;
+        if (treeMajor === 3 && treeMinor === 27) poe1GolemBuffEffectPct += 50;
+        else if (treeMajor < 3 || (treeMajor === 3 && treeMinor <= 26)) poe1GolemBuffEffectPct += 100;
+      }
+      continue;
+    }
+    poe1GolemBuffEffectPct += s.value;
+  }
+
+  // Aspect of the Cat & Replica Farrul's Fur Onslaught
+  if (
+    build.game === 'poe1' &&
+    allCandidates.some((c) => c.def.name.en.trim().toLowerCase() === 'aspect of the cat')
+  ) {
+    const raw = build.config.rawInputs;
+    const stealth = Boolean(raw?.aspectOfTheCatCatsStealth);
+    const agility =
+      raw?.aspectOfTheCatCatsAgility !== undefined ? Boolean(raw.aspectOfTheCatCatsAgility) : !stealth;
+    playerDb.setCondition('CatsAgilityActive', agility);
+    playerDb.setCondition('CatsStealthActive', stealth);
+    if (
+      agility &&
+      hasReplicaFarrulOnslaught &&
+      !hasStatSource(playerDb, 'MovementSpeed', 'INC', 'Onslaught')
+    ) {
+      const onslaughtEffMult = Math.max(0, 1 + playerDb.sum('INC', 'OnslaughtEffect') / 100);
+      const onslaughtVal = Math.floor(20 * onslaughtEffMult + 1e-9);
+      if (onslaughtVal > 0) {
+        playerDb.addMod(mkMod('Speed', 'INC', onslaughtVal, "Replica Farrul's Fur (Onslaught)", ModFlag.Attack));
+        playerDb.addMod(mkMod('Speed', 'INC', onslaughtVal, "Replica Farrul's Fur (Onslaught)", ModFlag.Spell));
+        playerDb.addMod(mkMod('MovementSpeed', 'INC', onslaughtVal, "Replica Farrul's Fur (Onslaught)"));
+        playerDb.setCondition('Onslaught', true);
+      }
+    }
+  }
+
+  // Soul Eater (Coiling Whisper / Headhunter / config multiplierSoulEater: +5% Attack & Cast Speed per stack, max 45)
+  if (
+    build.game === 'poe1' &&
+    typeof build.config.rawInputs?.multiplierSoulEater === 'number' &&
+    build.config.rawInputs.multiplierSoulEater > 0 &&
+    !hasStatSource(playerDb, 'Speed', 'INC', 'Soul Eater')
+  ) {
+    const seStacks = Math.min(45, Math.max(0, Math.floor(build.config.rawInputs.multiplierSoulEater)));
+    if (seStacks > 0) {
+      const seSrc = `Soul Eater (${seStacks} stacks)`;
+      playerDb.addMod(mkMod('Speed', 'INC', seStacks * 5, seSrc, ModFlag.Attack));
+      playerDb.addMod(mkMod('Speed', 'INC', seStacks * 5, seSrc, ModFlag.Spell));
+    }
+  }
+
+  // Inject deduplicated PoE 2 Ice Bite & persistent support buffs (one highest-tier entry per family;
+  // skip Ice Bite when already socketed on the main active skill group so engine.ts never double-counts it).
+  if (build.game === 'poe2') {
+    for (const { mod, source } of poe2OnHitSupportBuffs.values()) {
+      injectCompiledGemMods(playerDb, enemyDb, minionDb, [mod], source, { game: 'poe2' });
+    }
+    if (poe2IceBiteBest && !poe2IceBiteOnMain) {
+      const globalSupCmods = resolveAuraLevelCompiledMods(poe2IceBiteBest.def, poe2IceBiteBest.effLevel);
+      if (globalSupCmods && globalSupCmods.length > 0) {
+        const pMods = globalSupCmods.filter((m) => m.target === 'player');
+        if (pMods.length > 0) {
+          injectCompiledGemMods(playerDb, enemyDb, minionDb, pMods, `Support Buff: ${poe2IceBiteBest.def.name.en}`, {
+            game: 'poe2',
+          });
+        }
+      }
+    }
+    for (const best of poe2PersistentSupFamilyBest.values()) {
+      const cmods = resolveAuraLevelCompiledMods(best.def, best.effLevel);
+      if (cmods && cmods.length > 0) {
+        const pMods = cmods.filter((m) => m.target === 'player');
+        if (pMods.length > 0) {
+          injectCompiledGemMods(playerDb, enemyDb, minionDb, pMods, `Support Buff: ${best.def.name.en}`, {
+            game: 'poe2',
+          });
+        }
+      }
+    }
+  }
+
+  // Summon Spectral Tiger stack count & tree/item trigger synthesis (Huntleader node 35011 / Farrul's Chase)
+  if (build.game === 'poe1') {
+    const hasTigerCandidate = allCandidates.some((c) => c.isSpectralTigerBuff);
+    const hasTigerFromTreeOrItem =
+      !hasTigerCandidate &&
+      (build.tree.allocatedNodeIds.includes(35011) ||
+        getActiveEquippedItemsSimple(build).some(({ item }) =>
+          collectCleanItemLines(item).some((l) => /Triggers?\s+Level\s+\d+\s+Summon\s+Spectral\s+Tiger/i.test(l)),
+        ));
+    if (hasTigerCandidate || hasTigerFromTreeOrItem) {
+      const tigerCount =
+        typeof build.config.rawInputs?.multiplierSpectralTigerCount === 'number'
+          ? build.config.rawInputs.multiplierSpectralTigerCount
+          : 5;
+      playerDb.setMultiplier('SpectralTigerCount', Math.max(0, tigerCount));
+      if (hasTigerFromTreeOrItem && tigerCount > 0) {
+        const tigerSrc = `Skill: Summon Spectral Tiger (${tigerCount} tigers)`;
+        playerDb.addMod(mkMod('Speed', 'INC', 7 * tigerCount, tigerSrc, ModFlag.Attack));
+        playerDb.addMod(mkMod('Speed', 'INC', 7 * tigerCount, tigerSrc, ModFlag.Spell));
+        playerDb.addMod(mkMod('CritChance', 'INC', 25 * tigerCount, tigerSrc));
+      }
+    }
+  }
+
+  // Approaching Flames (Annihilation's Approach boots) -> Adrenaline
+  if (
+    build.game === 'poe1' &&
+    allCandidates.some((c) => c.isApproachingFlamesBuff) &&
+    hasAnnihilationsApproachAdrenaline &&
+    !hasStatSource(playerDb, 'Damage', 'INC', 'Adrenaline')
+  ) {
+    const src = "Annihilation's Approach (Adrenaline)";
+    playerDb.addMod(mkMod('Damage', 'INC', 100, src));
+    playerDb.addMod(mkMod('Speed', 'INC', 25, src, ModFlag.Attack));
+    playerDb.addMod(mkMod('Speed', 'INC', 25, src, ModFlag.Spell));
+    playerDb.addMod(mkMod('MovementSpeed', 'INC', 25, src));
+    playerDb.addMod(mkMod('PhysDamageReduction', 'BASE', 10, src));
+    playerDb.setCondition('Adrenaline', true);
+  }
+
+  return {
+    build,
+    playerDb,
+    minionDb,
+    enemyDb,
+    lookupGem,
+    equipped,
+    auraRestrict,
+    globalBloodMagic,
+    supremeEgo,
+    jewelsToScan,
+    perSkillEffectPct,
+    perSkillEffectScannedSources,
+    perSkillResEffPct,
+    sublimeOnlyAuraLower,
+    curseOnHitEntries,
+    itemExposureBase,
+    baseAuraEffectPct,
+    selfOnlyAuraEffectPct,
+    globalManaResEff,
+    globalLifeResEff,
+    baseCurseEffectPct,
+    baseMarkEffectPct,
+    hasCombustionGroup,
+    skitterbotAppliedBonechill,
+    nonSkitterBonechillFound,
+    nonSkitterBonechillHasChillingArea,
+    nonSkitterBonechillLevel,
+    nonSkitterBonechillAilmentInc,
+    mainGroupHasMaim,
+    secondaryGroupMaimBonus,
+    hasFeedingFrenzyMinionGroup,
+    skillExposureBase,
+    activePacts,
+    mainGroupIndex,
+    allCandidates,
+    maxMana,
+    maxLife,
+    poe1GolemBuffEffectPct,
+  };
+}
