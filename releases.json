@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.3.4",
+      "tag": "v0.3.4",
+      "commit": "46bb18a",
+      "deploymentId": "cdd9fd1c-4a06-42e9-977a-8e03568a8002",
+      "previewUrl": "https://cdd9fd1c.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 Spirit pool & reservation 1:1 parity with Path of Building 2 (efficiency, weapon-set & weapon-requirement filtering, Companion/Spectre/Ancestral Bond reservations), unified Spirit budget & per-skill activation controls in Config/Skills tabs, Trinity/Elemental Conflux/Falling Thunder/Charged Staff controls, and localized multi-part skill selector",
+      "status": "active",
+      "deployedAt": "2026-11-30T00:37:22.793Z"
+    },
+    {
       "version": "0.3.3",
       "tag": "v0.3.3",
       "commit": "374f1a6",
@@ -11,7 +22,7 @@
       "previewUrl": "https://37324550.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 1 & PoE 2 P90 <= 5.0% calculation accuracy parity (All-Defence 96.4% <= 5% / P90 2.2%, CombinedDPS 91.5% <= 5% / P90 4.8% across 363 clean builds, 318 LuaJIT golden snapshots), 5-stage calculation pipeline & modifier parse coverage breakdown, PoE 2 Martial Artist & Whirling Assault trilingual (EN/ZH-CN/ZH-TW) combat mechanics, and GitHub Star button.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-11-29T13:10:57.309Z"
     },
     {
@@ -113,5 +124,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-11-29T13:10:57.309Z"
+  "updatedAt": "2026-11-30T00:37:22.793Z"
 }
