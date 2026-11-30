@@ -23,6 +23,8 @@ import {
   applyLocaleOverlayToClasses,
   applyLocaleOverlayToGems,
   applyLocaleOverlayToTree,
+  cleanDynamicEntityName,
+  interpolateLocaleStat,
 } from './localeOverlay.js';
 
 export interface CompactTreeNode {
@@ -382,14 +384,14 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
       orbitRadius: cn.r,
       angle: cn.a,
       stats: cn.st ?? [],
-      statsZh: cn.sz,
+      statsZh: cn.sz?.map((line, i) => interpolateLocaleStat(line, cn.st?.[i] ?? '')),
       adjacent: cn.adj,
       classStartId: cn.cs,
       ascendancyId: cn.asc,
       masteryEffects: cn.me?.map((m) => ({
         id: m.id,
         stats: m.st,
-        statsZh: m.sz,
+        statsZh: m.sz?.map((line, i) => interpolateLocaleStat(line, m.st[i] ?? '')),
       })),
       ...(cn.co
         ? {
@@ -1459,7 +1461,7 @@ function synthesizeGemDefinition(
     const officialStats = Array.isArray(entry.st) ? entry.st : [];
     return {
       id: entry.id,
-      name: { en: entry.en, zh: entry.zh ?? entry.en },
+      name: { en: cleanDynamicEntityName(entry.en), zh: cleanDynamicEntityName(entry.zh ?? entry.en) },
       category: 'support',
       game,
       color: entry.color,
@@ -1493,7 +1495,7 @@ function synthesizeGemDefinition(
 
   return {
     id: entry.id,
-    name: { en: entry.en, zh: entry.zh ?? entry.en },
+    name: { en: cleanDynamicEntityName(entry.en), zh: cleanDynamicEntityName(entry.zh ?? entry.en) },
     category: 'active',
     game,
     color: entry.color,
@@ -1580,7 +1582,7 @@ export function registerGemsData(game: GameId, payload: CompactGemsPayload): Gem
       id: g.id,
       name: {
         en: synth.name.en,
-        zh: official.zh ?? g.name.zh ?? synth.name.en,
+        zh: cleanDynamicEntityName(official.zh ?? g.name.zh ?? synth.name.en),
         ...(g.name.zhTw ? { zhTw: g.name.zhTw } : {}),
       },
       isAuraOrBuff: g.isAuraOrBuff ?? synth.isAuraOrBuff,

@@ -20,14 +20,13 @@ export interface ParseItemOptions {
 /** Shared canonical base resolution for clipboard imports and Desktop PoB XML. */
 export function resolveItemBaseName(baseName: string, game: GameId): string {
   const name = toSimplifiedZh(baseName).trim();
-  if (game !== 'poe2') return baseName;
-  const runic = name.match(/^(符文师匠|符炼|符锻|符文)(.+)$/);
+  const runic = game === 'poe2' && name.match(/^(符文师匠|符炼|符锻|符文)(.+)$/);
   if (runic) {
     const inner = resolveItemBaseName(runic[2]!, game);
     const candidate = `${/师匠|炼/.test(runic[1]!) ? 'Runemastered' : 'Runeforged'} ${inner}`;
     if (getBaseItemStats(candidate, 0, game)) return candidate;
   }
-  const known = resolveBaseItemName(name, game);
+  const known = resolveBaseItemName(baseName.trim(), game) ?? resolveBaseItemName(name, game);
   if (known) return known;
   const overlay = Object.entries(getLocaleOverlay(game, 'zh-TW')?.bases ?? {})
     .sort((a, b) => b[1].length - a[1].length)
@@ -106,7 +105,7 @@ const SLOT_KEYWORDS: Array<{ pattern: RegExp; slot: EquipmentSlotId | 'Any'; wea
   { pattern: /\b(?:shield|buckler|focus|quiver|targe|aegis)\b|盾|法器|箭袋/i, slot: 'Weapon 2' },
   // Weapons (strict English word boundaries so "Daggerfoot Shoes" or "Ornate Ringmail" never collide)
   { pattern: /\b(?:wands?|horns?)\b|法杖|魔杖/i, slot: 'Weapon 1', weaponType: 'Wand', twoHanded: false },
-  { pattern: /\bquartersta(?:ff|ves)\b|细杖/i, slot: 'Weapon 1', weaponType: 'Quarterstaff', twoHanded: true },
+  { pattern: /\bquartersta(?:ff|ves)\b|节杖|细杖/i, slot: 'Weapon 1', weaponType: 'Quarterstaff', twoHanded: true },
   { pattern: /\b(?:staff|staves|warstaff|warstaves|runic fork|lathi|gnarled branch|rods?)\b|长杖|符文之叉/i, slot: 'Weapon 1', weaponType: 'Staff', twoHanded: true },
   { pattern: /\b(?:crossbows?|arbalests?|cannons?)\b|战弩|十字弓|弩/i, slot: 'Weapon 1', weaponType: 'Crossbow', twoHanded: true },
   { pattern: /\b(?:bows?|longbow|shortbow|recurve)\b|长弓|弓/i, slot: 'Weapon 1', weaponType: 'Bow', twoHanded: true },
@@ -431,7 +430,7 @@ export function parseItemText(
       continue;
     }
 
-    if (/^(?:Corrupted|Twice Corrupted|已腐化|双重腐化)$/i.test(line)) {
+    if (/^(?:Corrupted|Twice Corrupted|已腐化|已污染|双重腐化)$/i.test(line)) {
       corrupted = true;
       continue;
     }

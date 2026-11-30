@@ -52,6 +52,18 @@ const uniqueLookupLower: Record<GameId, Map<string, string>> = {
 
 const inflightPromises = new Map<string, Promise<LocaleOverlayPack | null>>();
 
+/** Dynamic skill names acquire a monster suffix at runtime, not in the gem catalog. */
+export function cleanDynamicEntityName(name: string): string {
+  return name.replace(/\s*[:：]\s*\{\d+\}\s*$/, '').trim();
+}
+
+/** Locale exports occasionally retain format arguments instead of the English roll. */
+export function interpolateLocaleStat(localized: string, english: string): string {
+  const numbers = english.match(/[+-]?\d+(?:\.\d+)?/g) ?? [];
+  const interpolated = localized.replace(/\{(\d+)\}/g, (placeholder, index: string) => numbers[Number(index)] ?? placeholder);
+  return /\{\d+\}/.test(interpolated) ? english : interpolated;
+}
+
 export function getLocaleOverlay(game: GameId, locale: Locale): LocaleOverlayPack | undefined {
   return overlayCache[game][locale];
 }
@@ -82,13 +94,13 @@ export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
     if (twName) node.name.zhTw = twName;
     const twStats = pack.nodeStats[key];
     if (twStats && twStats.length > 0) {
-      node.statsZhTw = twStats.map((line, i) => line || node.statsZh?.[i] || node.stats[i] || '');
+      node.statsZhTw = twStats.map((line, i) => interpolateLocaleStat(line || node.statsZh?.[i] || node.stats[i] || '', node.stats[i] ?? ''));
     }
     if (node.masteryEffects) {
       for (const me of node.masteryEffects) {
         const twMe = pack.masteries[String(me.id)];
         if (twMe && twMe.length > 0) {
-          me.statsZhTw = twMe.map((line, i) => line || me.statsZh?.[i] || me.stats[i] || '');
+          me.statsZhTw = twMe.map((line, i) => interpolateLocaleStat(line || me.statsZh?.[i] || me.stats[i] || '', me.stats[i] ?? ''));
         }
       }
     }
@@ -100,7 +112,7 @@ export function applyLocaleOverlayToGems(game: GameId, gems: GemDefinition[]): v
   if (!pack) return;
   for (const gem of gems) {
     const tw = pack.gems[gem.id];
-    if (tw) gem.name.zhTw = tw;
+    if (tw) gem.name.zhTw = cleanDynamicEntityName(tw);
   }
 }
 

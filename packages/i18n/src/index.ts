@@ -10,13 +10,10 @@ export function isChineseLocale(locale: Locale): boolean {
 }
 
 export function localizeText(text: LocalizedText, locale: Locale): string {
-  if (locale === 'en') return text.en;
-  if (locale === 'zh-TW') {
-    if (text.zhTw && text.zhTw.trim()) return text.zhTw;
-    if (text.zh && text.zh.trim()) return toTraditionalZh(text.zh);
-    return text.en;
-  }
-  return text.zh || text.en;
+  const localized = locale === 'en' ? text.en
+    : locale === 'zh-TW' ? text.zhTw?.trim() || (text.zh?.trim() ? toTraditionalZh(text.zh) : text.en)
+    : text.zh || text.en;
+  return localized.replace(/\s*[:：]\s*\{\d+\}\s*$/, '').replace(/\[(?:[^|\]]+\|)([^\]]+)\]/g, '$1');
 }
 
 /**

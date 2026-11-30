@@ -364,20 +364,17 @@ describe('@webpob/calc', () => {
   });
 
   it('normalizes Phase 17 bilingual endgame rules and max charge modifiers', () => {
-    const pairs: Array<[string, string]> = [
-      ['击中基础暴击率 +1.5%', 'Hits have +1.5% to Critical Strike Chance'],
-      ['装备的胸甲提供的护甲翻倍', 'Armour from Equipped Body Armour is doubled'],
-      [
-        '护甲值的 8% 同样作用于承受的火焰、冰霜和闪电击中伤害',
-        '8% of Armour applies to Fire, Cold and Lightning Damage taken from Hits',
-      ],
-      ['最大暴击球数量 +1', '+1 to Maximum Power Charges'],
-      ['最大狂怒球数量 +2', '+2 to Maximum Frenzy Charges'],
-      ['最大耐力球数量 +3', '+3 to Maximum Endurance Charges'],
+    const pairs: Array<[string, string, string]> = [
+      ['击中基础暴击率 +1.5%', 'Hits have +1.5% to Critical Strike Chance', "击中基础暴击率 +1.5%"],
+      ['装备的胸甲提供的护甲翻倍', 'Armour from Equipped Body Armour is doubled', "装备身体护甲的护甲翻倍"],
+      ['护甲值的 8% 同样作用于承受的火焰、冰霜和闪电击中伤害', '8% of Armour applies to Fire, Cold and Lightning Damage taken from Hits', "护甲值的 8% 同样作用于承受的火焰、冰霜和闪电击中伤害"],
+      ['最大暴击球数量 +1', '+1 to Maximum Power Charges', "暴击球数量上限 +1"],
+      ['最大狂怒球数量 +2', '+2 to Maximum Frenzy Charges', "狂怒球数量上限 +2"],
+      ['最大耐力球数量 +3', '+3 to Maximum Endurance Charges', "耐力球数量上限 +3"],
     ];
-    for (const [zh, en] of pairs) {
+    for (const [zh, en, officialZh] of pairs) {
       expect(normalizeStatLineToEn(zh)).toBe(en);
-      expect(localizeStatLine(en, 'zh-CN')).toBe(zh);
+      expect(localizeStatLine(en, 'zh-CN')).toBe(officialZh);
     }
     const maxCharges = parseModLine('最大暴击球数量 +1', 'Test');
     expect(maxCharges).toEqual([
@@ -519,16 +516,16 @@ describe('@webpob/calc', () => {
   });
 
   it('normalizes Phase 18 aura, curse and conversion rules bidirectionally', () => {
-    const pairs: Array<[string, string]> = [
-      ['非诅咒光环效果提高 50%', '50% increased effect of Non-Curse Auras from your Skills'],
-      ['诅咒效果提高 50%', '50% increased Effect of your Curses'],
-      ['40% 闪电伤害转化为冰霜伤害', '40% of Lightning Damage Converted to Cold Damage'],
-      ['50% 冰霜伤害转化为火焰伤害', '50% of Cold Damage Converted to Fire Damage'],
-      ['30% 火焰伤害转化为混沌伤害', '30% of Fire Damage Converted to Chaos Damage'],
+    const pairs: Array<[string, string, string]> = [
+      ['非诅咒光环效果提高 50%', '50% increased effect of Non-Curse Auras from your Skills', "你技能的非诅咒类光环效果提高 50%"],
+      ['诅咒效果提高 50%', '50% increased Effect of your Curses', "你所施放诅咒的效果提高 50%"],
+      ['40% 闪电伤害转化为冰霜伤害', '40% of Lightning Damage Converted to Cold Damage', "40% 的闪电伤害转化为冰霜伤害"],
+      ['50% 冰霜伤害转化为火焰伤害', '50% of Cold Damage Converted to Fire Damage', "50% 的冰霜伤害转化为火焰伤害"],
+      ['30% 火焰伤害转化为混沌伤害', '30% of Fire Damage Converted to Chaos Damage', "30% 的火焰伤害转换为混沌伤害"],
     ];
-    for (const [zh, en] of pairs) {
+    for (const [zh, en, officialZh] of pairs) {
       expect(normalizeStatLineToEn(zh)).toBe(en);
-      expect(localizeStatLine(en, 'zh-CN')).toBe(zh);
+      expect(localizeStatLine(en, 'zh-CN')).toBe(officialZh);
     }
     expect(parseModLine('40% of Lightning Damage Converted to Cold Damage', 'Test')).toEqual([
       expect.objectContaining({ name: 'LightningDamageConvertToCold', type: 'BASE', value: 40 }),
@@ -676,22 +673,22 @@ describe('@webpob/calc', () => {
   });
 
   it('normalizes Phase 19 pantheon, charge, attribute and leech rules bidirectionally', () => {
-    const pairs: Array<[string, string]> = [
-      ['额外物理伤害减免 +8%', '+8% additional Physical Damage Reduction'],
-      ['每个暴击球使法术伤害提高 25%', '25% increased Spell Damage per Power Charge'],
-      ['每个狂怒球使伤害提高 4%', '4% increased Damage per Frenzy Charge'],
-      ['每个耐力球使伤害提高 3%', '3% increased Damage per Endurance Charge'],
-      ['每个暴击球提供 +10% 暴击伤害加成', '+10% to Critical Strike Multiplier per Power Charge'],
-      ['每 10 点智慧使法术伤害提高 1%', '1% increased Spell Damage per 10 Intelligence'],
-      ['每 10 点力量使攻击伤害提高 2%', '2% increased Attack Damage per 10 Strength'],
-      ['每 5 点敏捷使伤害提高 1%', '1% increased Damage per 5 Dexterity'],
-      ['伤害的 1% 偷取为生命', '1% of Damage Leeched as Life'],
-      ['伤害的 0.5% 偷取为能量护盾', '0.5% of Damage Leeched as Energy Shield'],
-      ['伤害的 2% 偷取为魔力', '2% of Damage Leeched as Mana'],
+    const pairs: Array<[string, string, string]> = [
+      ['额外物理伤害减免 +8%', '+8% additional Physical Damage Reduction', "+8% 额外物理伤害减免"],
+      ['每个暴击球使法术伤害提高 25%', '25% increased Spell Damage per Power Charge', "每个暴击球使法术伤害提高 25%"],
+      ['每个狂怒球使伤害提高 4%', '4% increased Damage per Frenzy Charge', "每个狂怒球使伤害提高 4%"],
+      ['每个耐力球使伤害提高 3%', '3% increased Damage per Endurance Charge', "每个耐力球使伤害提高 3%"],
+      ['每个暴击球提供 +10% 暴击伤害加成', '+10% to Critical Strike Multiplier per Power Charge', "每个暴击球 +10% 暴击伤害加成"],
+      ['每 10 点智慧使法术伤害提高 1%', '1% increased Spell Damage per 10 Intelligence', "每 10 点智慧使法术伤害提高 1%"],
+      ['每 10 点力量使攻击伤害提高 2%', '2% increased Attack Damage per 10 Strength', "每 10 点力量使攻击伤害提高 2%"],
+      ['每 5 点敏捷使伤害提高 1%', '1% increased Damage per 5 Dexterity', "每 5 点敏捷使伤害提高 1%"],
+      ['伤害的 1% 偷取为生命', '1% of Damage Leeched as Life', "伤害的 1% 偷取为生命"],
+      ['伤害的 0.5% 偷取为能量护盾', '0.5% of Damage Leeched as Energy Shield', "伤害的 0.5% 转化为能量护盾偷取"],
+      ['伤害的 2% 偷取为魔力', '2% of Damage Leeched as Mana', "伤害的 2% 偷取为魔力"],
     ];
-    for (const [zh, en] of pairs) {
+    for (const [zh, en, officialZh] of pairs) {
       expect(normalizeStatLineToEn(zh)).toBe(en);
-      expect(localizeStatLine(en, 'zh-CN')).toBe(zh);
+      expect(localizeStatLine(en, 'zh-CN')).toBe(officialZh);
     }
   });
 
@@ -753,16 +750,16 @@ describe('@webpob/calc', () => {
       expect.objectContaining({ name: 'Evasion', type: 'INC', value: 15 }),
     ]);
 
-    const pairs: Array<[string, string]> = [
-      ['获得等同于最大魔力 20% 的额外最大能量护盾', 'Gain 20% of Maximum Mana as Extra Maximum Energy Shield'],
-      ['周围敌人的冰霜抗性 -20%', 'Nearby Enemies have -20% to Cold Resistance'],
-      ['被你嘲讽的敌人承受的伤害提高 15%', 'Enemies Taunted by you take 15% increased Damage'],
-      ['闪避值和护甲提高 15%', '15% increased Evasion Rating and Armour'],
-      ['最小暴击球数量 +4', '+4 to Minimum Power Charges'],
+    const pairs: Array<[string, string, string]> = [
+      ['获得等同于最大魔力 20% 的额外最大能量护盾', 'Gain 20% of Maximum Mana as Extra Maximum Energy Shield', "获得等同 20% 魔力的额外能量护盾"],
+      ['周围敌人的冰霜抗性 -20%', 'Nearby Enemies have -20% to Cold Resistance', "周围敌人获得 -20% 冰霜抗性"],
+      ['被你嘲讽的敌人承受的伤害提高 15%', 'Enemies Taunted by you take 15% increased Damage', "被你嘲讽的敌人受到的伤害提高 15%"],
+      ['闪避值和护甲提高 15%', '15% increased Evasion Rating and Armour', "闪避值与护甲提高 15%"],
+      ['最小暴击球数量 +4', '+4 to Minimum Power Charges', "暴击球数量下限 +4"],
     ];
-    for (const [zh, en] of pairs) {
+    for (const [zh, en, officialZh] of pairs) {
       expect(normalizeStatLineToEn(zh)).toBe(en);
-      expect(localizeStatLine(en, 'zh-CN')).toBe(zh);
+      expect(localizeStatLine(en, 'zh-CN')).toBe(officialZh);
     }
   });
 
@@ -830,8 +827,8 @@ describe('@webpob/calc', () => {
       'Bonded: +40 to maximum Life',
       'Bonded: +12% to all Elemental Resistances',
     ]);
-    expect(localizeStatLine('Bonded: +40 to maximum Life', 'zh-CN')).toBe('羁绊：最大生命 +40');
-    expect(localizeStatLine('Bonded: +40 to maximum Life', 'zh-TW')).toBe('羈絆：最大生命 +40');
+    expect(localizeStatLine('Bonded: +40 to maximum Life', 'zh-CN')).toBe("羁绊：+40 最大生命");
+    expect(localizeStatLine('Bonded: +40 to maximum Life', 'zh-TW')).toBe("羈絆：+40 最大生命");
 
     const nonShamanBase = calculateBuild({ ...base, ascendancyId: 'Spirit Walker' });
     const nonShamanWithBonded = calculateBuild({

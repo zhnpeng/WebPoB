@@ -1,5 +1,6 @@
+import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSamplePoe1Build, createSamplePoe2Build } from '@webpob/data';
+import { createSamplePoe1Build, createSamplePoe2Build, registerBaseItems, registerLocaleOverlay, type CompactBaseItemsPayload, type LocaleOverlayPack } from '@webpob/data';
 import {
   buildCharacterWindowUrls,
   buildToPobXml,
@@ -12,10 +13,67 @@ import {
   parseItemText,
   parsePoeNinjaCharacterUrl,
   resolveShareUrl,
+  resolveItemBaseName,
   xmlToBuild,
 } from './index.js';
 
 describe('@webpob/codec', () => {
+  it('parses official TW header aliases, local affixes and clipboard suffixes', () => {
+    const item = parseItemText(`物品類別: 胸甲
+稀有度: 稀有
+測試守衛
+瓦爾法衣
+--------
+品質: +20%（已增強）
+護甲值: 500（已增強）
+閃避值: 200（已增強）
+能量護盾: 300（已增強）
+格擋機率: 25%
+--------
+需求:
+等級: 70
+力量: 100
+敏捷: 50
+智慧: 120
+--------
+物品等級: 84
+--------
+該裝備的護甲增加 85% (crafted)
++38% 火焰與冰冷抗性 (fractured)
++40 精魂 (rune)
++70 最大生命 (implicit)
+減少 20% 持續時間 (enchant)
+增加 20% 暴擊機率 (desecrated)
+--------
+已污染`, 'tw-headers', 'poe2');
+    expect(item).not.toBeNull();
+    expect(item!.quality).toBe(20);
+    expect(item!.armourStats).toMatchObject({ armour: 500, evasion: 200, energyShield: 300, blockChance: 25 });
+    expect(item!.levelReq).toBe(70);
+    expect(item!.corrupted).toBe(true);
+    expect([...item!.implicits, ...item!.explicits]).toEqual(expect.arrayContaining([
+      '85% increased Armour', '+38% to Fire and Cold Resistances', '+40 to Spirit',
+      '+70 to maximum Life', '20% reduced Duration', '20% increased Critical Strike Chance',
+    ]));
+    expect([...item!.implicits, ...item!.explicits].join('\n')).not.toMatch(/[\u3400-\u9fff]/);
+  });
+
+  it('resolves exact official CN and TW base names in both games, including magic-name prefixes', () => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      const bases = JSON.parse(fs.readFileSync(new URL(`../../../apps/web/public/data/${game}-bases.json`, import.meta.url), 'utf8')) as CompactBaseItemsPayload;
+      const overlay = JSON.parse(fs.readFileSync(new URL(`../../../apps/web/public/data/${game}-i18n-zh-TW.json`, import.meta.url), 'utf8')) as LocaleOverlayPack;
+      registerBaseItems(bases);
+      registerLocaleOverlay(game, 'zh-TW', overlay);
+      const names = game === 'poe1'
+        ? [['Vaal Regalia', '瓦尔法衣', '瓦爾法衣'], ['Onyx Amulet', '黑曜护身符', '黑曜護身符']]
+        : [['Omen Sceptre', '征兆权杖', '徵兆權杖'], ['Chain Vestments', '锁链法衣', '鎖鏈法衣']];
+      for (const [en, cn, tw] of names) {
+        expect(resolveItemBaseName(cn!, game)).toBe(en);
+        expect(resolveItemBaseName(tw!, game)).toBe(en);
+        expect(resolveItemBaseName(`坚固的${tw!}`, game)).toBe(en);
+      }
+    }
+  });
   it('round-trips a PoE 1 Build through official Base64URL+zlib PoB share code', () => {
     const original = createSamplePoe1Build();
     const code = encodeBuildToPobCode(original);

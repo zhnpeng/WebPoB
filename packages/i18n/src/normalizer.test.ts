@@ -1,7 +1,84 @@
 import { describe, expect, it } from 'vitest';
-import { localizeStatLine, normalizeStatLineToEn } from './normalizer.js';
+import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from './normalizer.js';
+import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 
 describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
+  it('preserves local/global defences, signed rolls, cluster wrappers and flask semantics in both directions', () => {
+    const templates = [
+      '85% increased Armour and Energy Shield', '85% increased Armour, Evasion and Energy Shield',
+      '85% increased Armour and Evasion', '85% increased Evasion and Energy Shield',
+      '85% increased Global Defences', '85% increased Global Armour, Evasion and Energy Shield',
+      'Adds 12 Passive Skills', '2 Added Passive Skills are Jewel Sockets', '1 Added Passive Skill is a Jewel Socket',
+      'Added Small Passive Skills grant: 12% increased Spell Damage',
+      'Added Small Passive Skills also grant: +4 to All Attributes',
+      'Added Small Passive Skills also grant: Regenerate 0.2% of Life per second',
+      'Added Small Passive Skills have 35% increased Effect',
+      '70% increased effect', '25% reduced Amount Recovered', '20% reduced Charges per use',
+      '20% increased Charge Recovery', '25% increased Duration', 'Used when Charges reach full',
+      'Used when you become Frozen', 'Used when you become Shocked', 'Used when you become Ignited',
+      'Used when you start Bleeding', 'Gains no Charges during Effect', 'Has 3 Charm Slots',
+      'Immunity to Bleeding and Corrupted Blood during Effect',
+      '+24 to Strength and Dexterity', '+35% to Fire and Cold Resistances', '-12% to Lightning and Chaos Resistances',
+      'Gain 25% of Damage as Extra Lightning Damage', 'Minions have 25% increased Attack and Cast Speed',
+      'Allies in your Presence have 20% increased Attack Speed', 'Grants Skill: Level 20 Discipline',
+      '0.8% of Physical Attack Damage Leeched as Life', '8% of Damage Taken Recouped as Mana',
+      '35% reduced Effect of Curses on you during Effect', '8% increased Critical Strike Chance per 1% Quality',
+    ];
+    for (const line of templates) for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      const translated = localizeStatLine(line, locale);
+      expect(translated, line).not.toBe(line);
+      expect(translated, line).toMatch(/[\u3400-\u9fff]/);
+      expect(translated).not.toMatch(/\[[^\]|]+\|[^\]]+\]|\{\d+\}|undefined|NaN/);
+      expect(normalizeStatLineToEn(translated).toLowerCase(), `${line} / ${translated}`).toBe(line.toLowerCase());
+    }
+  });
+
+  it('round-trips the six corpus drift families without losing PoE 2 skill levels or Spell scope', () => {
+    for (const tag of ['Spell', 'Lightning Spell', 'Fire Spell', 'Cold Spell', 'Chaos Spell', 'Physical Spell', 'Projectile', 'Melee', 'Minion', 'Totem']) {
+      for (const suffix of ['Skills', 'Skill Gems']) {
+        const line = `+9 to Level of all ${tag} ${suffix}`;
+        for (const locale of ['zh-CN', 'zh-TW'] as const) expect(normalizeStatLineToPoe2En(localizeStatLine(line, locale), { target: 'import' })).toBe(line);
+      }
+    }
+    for (const line of ['31% increased Critical Spell Damage Bonus', '31% increased Critical Damage Bonus', '76% less Damage', '288% more Elemental Damage', '74% less Fire Damage', "Your Hits can't be Evaded", 'Aura Skills have 19% increased Magnitudes']) {
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const back = normalizeStatLineToPoe2En(localizeStatLine(line, locale), { target: 'import' });
+        expect(back.replace(/Magnitudes$/, 'Magnitude')).toBe(line.replace(/Magnitudes$/, 'Magnitude'));
+      }
+    }
+    expect(localizeStatLine('288% more elemental damage', 'zh-CN')).toBe('元素伤害总增 288%');
+    expect(normalizeStatLineToEn(localizeStatLine('-100% TO LIGHTNING RESISTANCE', 'zh-TW'))).toBe('-100% to Lightning Resistance');
+    expect(localizeStatLine('+20 to ALL ATTRIBUTES', 'zh-CN')).toBe('+20 全属性');
+  });
+
+  it('accepts authentic TW increase/reduce wording and local-item prefixes without changing Adds or flat values', () => {
+    const cases = [
+      ['該裝備的護甲提高 85%', '85% increased Armour'],
+      ['該裝備的護甲增加 85%', '85% increased Armour'],
+      ['增加 85% 護甲與能量護盾', '85% increased Armour and Energy Shield'],
+      ['減少 20% 持續時間', '20% reduced Duration'],
+      ['+35% 火焰與冰冷抗性', '+35% to Fire and Cold Resistances'],
+      ['每 100 點力量使傷害增加 3%', '3% increased Damage per 100 Strength'],
+      ['附加 12 - 24 點物理傷害', 'Adds 12 to 24 Physical Damage'],
+      ['+85 最大生命', '+85 to maximum Life'],
+    ];
+    for (const [zh, en] of cases) expect(normalizeStatLineToEn(zh!)).toBe(en);
+    for (const char of '该阈击属获额伤闪电护装备羁缀') expect(toSimplifiedZh(toTraditionalZh(char))).toBe(char);
+  });
+
+  it('keeps conditions outside native verb-front TW stats during a round trip', () => {
+    for (const line of [
+      '13% increased Attack Speed during Effect', '17% increased Cast Speed during Effect',
+      '48% reduced Effect of Chill on you during Effect', '49% reduced Freeze Duration on you during Effect',
+      '43% reduced Effect of Shock on you during Effect', '30% increased Ward during Effect',
+      '10% more Melee Physical Damage during effect', '29% increased Spell Damage during any Flask Effect',
+      '36% increased Attack and Cast Speed while Focused', '25% reduced Mana Cost of Skills during Effect',
+      "30% increased Elemental Damage if you've dealt a Critical Strike Recently",
+    ]) {
+      const tw = localizeStatLine(line, 'zh-TW');
+      expect(normalizeStatLineToEn(tw).toLowerCase(), `${line} / ${tw}`).toBe(line.toLowerCase());
+    }
+  });
   const roundTripCases: Array<{ zh: string; en: string }> = [
     // PoE 2 Crossbow reload & bolt count
     { zh: '弩装填速度提高 25%', en: '25% increased Crossbow Reload Speed' },
@@ -81,7 +158,7 @@ describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
     );
     expect(normalizeStatLineToEn('羈絆：精魂提高 10%')).toBe('Bonded: 10% increased Spirit');
     expect(localizeStatLine('Bonded: 15% increased Crossbow Reload Speed', 'zh-CN')).toBe(
-      '羁绊：弩装填速度提高 15%',
+      '羁绊：战弩装填速度提高 15%',
     );
     expect(localizeStatLine('Bonded: 20% increased Critical Damage Bonus', 'zh-CN')).toBe(
       '羁绊：暴击伤害加成提高 20%',
