@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.3.7",
+      "tag": "v0.3.7",
+      "commit": "1c2b101",
+      "deploymentId": "77812ab4-2049-4525-a06c-cf4acca9517e",
+      "previewUrl": "https://77812ab4.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 1 & PoE 2 calc-engine architecture & P90 accuracy overhaul: unified per-game conversion kernel, 2-pass attributes, fail-closed ModTag evaluation, PoE 2 evasion/deflection & post-pool EHP, hierarchical ModDB overlays with batched passive heatmap advisor, and 345 LuaJIT Oracle snapshots (P90 Defence 2.8% / Combined DPS 4.9%)",
+      "status": "active",
+      "deployedAt": "2026-11-30T23:30:56.744Z"
+    },
+    {
       "version": "0.3.6",
       "tag": "v0.3.6",
       "commit": "830799c",
@@ -11,7 +22,7 @@
       "previewUrl": "https://2bf90472.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 1 Timeless Jewel Finder (all 11 Legion, Kalguur, and Abyssal Timeless Jewels) with on-demand sharded LUTs, Devotion and Zorath filters, live worker DPS/EHP preview, and official Trade integration",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-11-30T07:56:37.061Z"
     },
     {
@@ -146,5 +157,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-11-30T07:56:37.061Z"
+  "updatedAt": "2026-11-30T23:30:56.744Z"
 }
