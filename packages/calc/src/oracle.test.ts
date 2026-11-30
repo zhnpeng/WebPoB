@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   hydrateCompactTree,
@@ -7,14 +8,17 @@ import {
   registerClusterNotables,
   registerGemsData,
   registerPoe2RunesData,
+  registerTimelessJewelData,
+  registerTimelessLutBuffer,
   registerTreeData,
   type CompactBaseItemsPayload,
   type CompactClusterNotablesPayload,
   type CompactGemsPayload,
   type CompactTreePayload,
 } from '@webpob/data';
+import { ModFlag } from '@webpob/core';
 import { xmlToBuild } from '@webpob/codec';
-import { calculateBuild } from './index.js';
+import { calculateBuild, runCalcSetup } from './index.js';
 
 interface OracleSnapshot {
   id: string;
@@ -57,10 +61,24 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
     registerBaseItems(poe2Bases);
     registerClusterNotables(poe1Clusters);
     registerPoe2RunesData(poe2Runes);
+    for (const game of ['poe1', 'poe2'] as const) {
+      const file = path.join(dataDir, `${game}-timeless-jewels.json`);
+      if (fs.existsSync(file)) registerTimelessJewelData(game, JSON.parse(fs.readFileSync(file, 'utf8')));
+    }
+    for (const file of fs.readdirSync(path.join(dataDir, 'timeless')).filter(name => /^poe1-.*\.bin$/.test(name))) {
+      registerTimelessLutBuffer(`timeless/${file}`, inflateRawSync(fs.readFileSync(path.join(dataDir, 'timeless', file))));
+    }
+    const shardFile = path.join(rootDir, 'fixtures/oracle/timeless-r2-golden-shards.json');
+    // Deflate-raw cells retain the original seed columns; unrelated cells are empty.
+    {
+      expect(fs.statSync(shardFile).size).toBeLessThan(40 * 1024);
+      const shards = JSON.parse(fs.readFileSync(shardFile, 'utf8')) as Record<string, string>;
+      for (const [key, encoded] of Object.entries(shards)) registerTimelessLutBuffer(key, inflateRawSync(Buffer.from(encoded, 'base64')));
+    }
   });
 
   it('has official LuaJIT golden snapshots loaded', () => {
-    expect(snapshots.length).toBeGreaterThanOrEqual(250);
+    expect(snapshots.length).toBeGreaterThanOrEqual(334);
   });
 
   for (const snap of snapshots) {
@@ -68,6 +86,13 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       const build = xmlToBuild(snap.xml);
       const out = calculateBuild(build);
       const o = snap.oracle;
+      // These live PoB ModDB probes make Devotion and the selected Zorath ascendancy
+      // observable even when their effect is not represented by the active skill's DPS.
+      if (o.TimelessDevotion !== undefined || o.TimelessProjectileSpeedMore !== undefined) {
+        const setup = runCalcSetup(build);
+        expect(setup.db.sum('BASE', 'Devotion')).toBe(o.TimelessDevotion);
+        expect(setup.db.more('ProjectileSpeed', ModFlag.Projectile)).toBeCloseTo(o.TimelessProjectileSpeedMore!, 6);
+      }
 
       // Exact integer match on primary attributes
       expect(out.defence.str).toBe(Math.round(o.Str!));

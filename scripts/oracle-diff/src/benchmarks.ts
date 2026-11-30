@@ -5334,3 +5334,91 @@ Implicits: 0
 增加 120% 該裝備的物理傷害
 攻击伤害的暴击伤害加成提高 40%` }], '近战伤害总增 100%\n20% 更少冰冷傷害'),
 ];
+
+// Connected passive allocations exercise upstream Timeless LUTs without custom stat overrides.
+ORACLE_BENCHMARKS.push(
+  {
+    id: "poe1-timeless-militant-faith-devotion-lut",
+    title: "PoE 1 — Militant Faith: classic LUT, Dominus and two Devotion modifiers",
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Templar" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="5" ascendClassId="0" nodes="61525,26196,10575,15064,494,6712,11730,13164,19732,37999,29199,31931,44908,35556,39916,20228,58402,17735,27564,14151,63965,63306,15631,36949,10031,40766,41251,55993,29061,60472,23027,26270,46897,35958,40508"><Sockets><Socket nodeId="26196" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Militant Faith
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Carved to glorify 4096 new faithful converted by High Templar Dominus
++1% to all Elemental Resistances per 10 Devotion
+4% increased Elemental Damage per 10 Devotion
+Passives in radius are Conquered by the Templars
+Historic
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1-timeless-glorious-vanity-r2-lut",
+    title: "PoE 1 — Glorious Vanity: variable rolls, Might of the Vaal and Corrupted Soul",
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,36634,4397,7388,651,739,4854,7688,34098,60398,31875,36542,37569,57264,13009,1957,33296,23215,54954,46340,15081,22062"><Sockets><Socket nodeId="36634" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Glorious Vanity
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Bathed in the blood of 1337 sacrificed in the name of Doryani
+Passives in radius are Conquered by the Vaal
+Historic
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1-timeless-abyss-tecrod-r2-lut",
+    title: "PoE 1 — Festering Vengeance: Tecrod socket replacements and additions",
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,26725,5233,6446,864,2219,861,4918,62429,63723,59928,63282,29353,44202,23027,60472,26270,64210,7444,36678,42760,55332,14021,7938,4397,36542,37569,57264,10221,50422,44967,15631,31931,15064,29199,10575,58402,17735,13009,60398,31875,61388,44922,10851,64238,44268"><Sockets><Socket nodeId="26725" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Festering Vengeance
+Murderous Eye Jewel
+Limited to: 1 Historic
+Implicits: 0
+Subjugating 1337 souls in the thrall of Tecrod
+Passives affected are Conquered by the Abyssal
+Historic
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1-timeless-abyss-zorath-r2-lut",
+    title: "PoE 1 — Reclaimed Malevolence: Zorath path and Elementalist ascendancy",
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="Elementalist" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="2" nodes="54447,26725,57264,37569,36542,4397,7938,14021,55332,42760,36678,7444,64210,26270,60472,23027,44202,29353,63282,59928,63723,62429,61259,37114,16023"><Sockets><Socket nodeId="26725" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Reclaimed Malevolence
+Assembled Eye Jewel
+Limited to: 1 Historic
+Implicits: 0
+Binding 1337 souls to phylacteries to sustain Zorath
+Passives affected are Conquered by the Abyssal
+Historic
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
+);
