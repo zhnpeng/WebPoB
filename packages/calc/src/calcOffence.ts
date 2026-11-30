@@ -39,6 +39,7 @@ import {
   type HollowBellInput,
 } from './martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
+import { convertDamage, addDamagePacket, DMG_BIT, ELE_MASK } from './damageConversion.js';
 import { parseModLines } from './modParser.js';
 import {
   collectSquireSupportsForMainHand,
@@ -5225,54 +5226,7 @@ function computeGroupOffence(
     }
   }
 
-  // Step B: Full PoE Conversion & Gain-as-Extra Pipeline (Physical -> Lightning -> Cold -> Fire -> Chaos)
-  // PoE 2 strictly separates Conversion from Gain-as-Extra (Gained damage NEVER re-converts or double-dips into further Gains!)
-  const DMG_BIT: Record<DamageType, number> = {
-    Physical: 1,
-    Lightning: 2,
-    Cold: 4,
-    Fire: 8,
-    Chaos: 16,
-  };
-  const ELE_MASK = DMG_BIT.Lightning | DMG_BIT.Cold | DMG_BIT.Fire;
-  const packets: Record<DamageType, Map<number, [number, number]>> = {
-    Physical: new Map(),
-    Lightning: new Map(),
-    Cold: new Map(),
-    Fire: new Map(),
-    Chaos: new Map(),
-  };
-  const poe2GainPackets: Record<DamageType, Map<number, [number, number]>> = {
-    Physical: new Map(),
-    Lightning: new Map(),
-    Cold: new Map(),
-    Fire: new Map(),
-    Chaos: new Map(),
-  };
-  const addPacketTo = (
-    dest: Record<DamageType, Map<number, [number, number]>>,
-    target: DamageType,
-    mask: number,
-    mn: number,
-    mx: number,
-  ) => {
-    if (mn <= 0 && mx <= 0) return;
-    const prev = dest[target].get(mask);
-    if (prev) {
-      prev[0] += mn;
-      prev[1] += mx;
-    } else {
-      dest[target].set(mask, [mn, mx]);
-    }
-  };
-  const addPacket = (target: DamageType, mask: number, mn: number, mx: number) =>
-    addPacketTo(packets, target, mask, mn, mx);
-  const addGainPacket = (target: DamageType, mask: number, mn: number, mx: number) =>
-    addPacketTo(build.game === 'poe2' ? poe2GainPackets : packets, target, mask, mn, mx);
-  for (const dt of DAMAGE_TYPES) {
-    addPacket(dt, DMG_BIT[dt], baseMin[dt], baseMax[dt]);
-  }
-
+  // Per-game conversion and gain rules; PoE 2 gains stay isolated until Archmage is applied.
   if (build.game === 'poe1' && isAttack && skillDb.flag('AvatarOfFire', flags, kwFlags)) {
     for (const type of ['Physical', 'Lightning', 'Cold']) {
       const stat = `${type}DamageConvertToFire`;
@@ -5281,160 +5235,16 @@ function computeGroupOffence(
         flags: 0, keywordFlags: 0, source: 'Keystone: Avatar of Fire' });
     }
   }
-  const embitterOnlyCold = skillDb.flag('DamageGainIsOnlyCold', flags, kwFlags);
-
-  const applyConversionStage = (
-    source: DamageType,
-    targets: readonly DamageType[],
-    convModPrefix: string,
-    gainModPrefix?: string,
-  ) => {
-    const srcEntries = [...packets[source].entries()];
-    if (srcEntries.length === 0) return;
-    const skillConvs = targets.map((t) => Math.max(0, skillDb.sum('BASE', `Skill${convModPrefix}${t}`, flags, kwFlags)));
-    const skillConvSum = skillConvs.reduce((a, b) => a + b, 0);
-    const skillScale = skillConvSum > 100 ? 100 / skillConvSum : 1;
-    const scaledSkillConvs = skillConvs.map((v) => v * skillScale);
-    const remForDb = Math.max(0, 100 - Math.min(100, skillConvSum));
-
-    const dbConvs = targets.map((t) => Math.max(0, skillDb.sum('BASE', `${convModPrefix}${t}`, flags, kwFlags)));
-    const dbConvSum = dbConvs.reduce((a, b) => a + b, 0);
-    const dbScale = dbConvSum > remForDb && dbConvSum > 0 ? remForDb / dbConvSum : 1;
-
-    const convPcts = targets.map((_, i) => scaledSkillConvs[i]! + dbConvs[i]! * dbScale);
-    const convSum = convPcts.reduce((a, b) => a + b, 0);
-    const convScale = convSum > 100 ? 100 / convSum : 1;
-    const rawGainPcts = gainModPrefix
-      ? targets.map((t) =>
-          Math.max(
-            0,
-            skillDb.sum('BASE', `${gainModPrefix}${t}`, flags, kwFlags) +
-              (build.game === 'poe1' && skillDb.flag('CastOnCrit') && t === 'Chaos'
-                ? skillDb.sum('BASE', 'NonChaosDamageGainAsChaos', flags, kwFlags) : 0) +
-              skillDb.sum('BASE', `Skill${gainModPrefix}${t}`, flags, kwFlags),
-          ),
-        )
-      : targets.map(() => 0);
-    const gainSum = rawGainPcts.reduce((a, b) => a + b, 0);
-    const gainPcts = embitterOnlyCold
-      ? targets.map((t) => (t === 'Cold' ? gainSum : 0))
-      : rawGainPcts;
-    if (convSum <= 0 && gainSum <= 0) return;
-
-    const totalConvFrac = Math.min(1, (convSum * convScale) / 100);
-    const remainingFrac = Math.max(0, 1 - totalConvFrac);
-    packets[source].clear();
-
-    for (const [mask, [mn, mx]] of srcEntries) {
-      if (remainingFrac > 0) {
-        addPacket(source, mask, mn * remainingFrac, mx * remainingFrac);
-      }
-      targets.forEach((target, i) => {
-        const cFrac = (convPcts[i]! * convScale) / 100;
-        const gFrac = gainPcts[i]! / 100;
-        const nextMask = build.game === 'poe1' ? mask | DMG_BIT[target] : DMG_BIT[target];
-        if (cFrac > 0) {
-          addPacket(target, nextMask, mn * cFrac, mx * cFrac);
-        }
-        if (gFrac > 0) {
-          addGainPacket(target, nextMask, mn * gFrac, mx * gFrac);
-        }
-      });
-    }
-  };
-
-  if (build.game === 'poe2') {
-    // Upstream PoB 2 CalcOffence.lua:141-175 (`calcConvertedDamage` -> `calcGainedDamage`):
-    // All damage conversions resolve first; type-specific `Gain as Extra` then scales post-conversion amounts only.
-    applyConversionStage('Physical', ['Lightning', 'Cold', 'Fire', 'Chaos'], 'PhysicalDamageConvertTo');
-    applyConversionStage('Lightning', ['Cold', 'Fire', 'Chaos'], 'LightningDamageConvertTo');
-    applyConversionStage('Cold', ['Fire', 'Chaos'], 'ColdDamageConvertTo');
-    applyConversionStage('Fire', ['Chaos'], 'FireDamageConvertTo');
-    const poe2GainStages: ReadonlyArray<readonly [DamageType, readonly DamageType[], string]> = [
-      ['Physical', ['Lightning', 'Cold', 'Fire', 'Chaos'], 'PhysicalDamageGainAs'],
-      ['Lightning', ['Cold', 'Fire', 'Chaos'], 'LightningDamageGainAs'],
-      ['Cold', ['Fire', 'Chaos'], 'ColdDamageGainAs'],
-      ['Fire', ['Chaos'], 'FireDamageGainAs'],
-    ];
-    for (const [source, targets, gainModPrefix] of poe2GainStages) {
-      const srcEntries = [...packets[source].entries()];
-      if (srcEntries.length === 0) continue;
-      const rawGainPcts = targets.map((t) =>
-        Math.max(
-          0,
-          skillDb.sum('BASE', `${gainModPrefix}${t}`, flags, kwFlags) +
-            skillDb.sum('BASE', `Skill${gainModPrefix}${t}`, flags, kwFlags),
-        ),
-      );
-      const gainSum = rawGainPcts.reduce((a, b) => a + b, 0);
-      if (gainSum <= 0) continue;
-      const gainPcts = embitterOnlyCold ? targets.map((t) => (t === 'Cold' ? gainSum : 0)) : rawGainPcts;
-      for (const [, [mn, mx]] of srcEntries) {
-        targets.forEach((target, i) => {
-          const gFrac = gainPcts[i]! / 100;
-          if (gFrac > 0) {
-            addGainPacket(target, DMG_BIT[target], mn * gFrac, mx * gFrac);
-          }
-        });
-      }
-    }
-  } else {
-    applyConversionStage('Physical', ['Lightning', 'Cold', 'Fire', 'Chaos'], 'PhysicalDamageConvertTo', 'PhysicalDamageGainAs');
-    applyConversionStage('Lightning', ['Cold', 'Fire', 'Chaos'], 'LightningDamageConvertTo', 'LightningDamageGainAs');
-    applyConversionStage('Cold', ['Fire', 'Chaos'], 'ColdDamageConvertTo', 'ColdDamageGainAs');
-    applyConversionStage('Fire', ['Chaos'], 'FireDamageConvertTo', 'FireDamageGainAs');
-  }
-
-  // Elemental Damage Gain as Extra Fire / Cold / Lightning / Chaos (PoE 2 RC-1: 7+ builds!)
-  for (const destType of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
-    const eleExtraPct = skillDb.sum('BASE', `ElementalDamageGainAs${destType}`, flags, kwFlags);
-    if (eleExtraPct <= 0) continue;
-    const frac = eleExtraPct / 100;
-    const targetType: DamageType = embitterOnlyCold ? 'Cold' : destType;
-    for (const el of ['Lightning', 'Cold', 'Fire'] as const) {
-      for (const [mask, [mn, mx]] of packets[el].entries()) {
-        const nextMask = build.game === 'poe1' ? mask | DMG_BIT[targetType] : DMG_BIT[targetType];
-        addGainPacket(targetType, nextMask, mn * frac, mx * frac);
-      }
-    }
-  }
-
-  // Generic "Gain X% of Damage as Extra Physical/Fire/Cold/Lightning/Chaos/Random Element Damage" (including SkillDamageGainAs* & Embitter)
-  const randomEleExtra =
-    skillDb.sum('BASE', ['DamageGainAsRandom', 'DamageGainAsRandomElement', 'SkillDamageGainAsRandomElement'], flags, kwFlags) / 3;
-  const rawGenericExtraPcts: Record<DamageType, number> = {
-    Physical: skillDb.sum('BASE', ['DamageGainAsPhysical', 'SkillDamageGainAsPhysical'], flags, kwFlags),
-    Fire: skillDb.sum('BASE', ['DamageGainAsFire', 'SkillDamageGainAsFire'], flags, kwFlags) + randomEleExtra,
-    Cold: skillDb.sum('BASE', ['DamageGainAsCold', 'SkillDamageGainAsCold'], flags, kwFlags) + randomEleExtra,
-    Lightning: skillDb.sum('BASE', ['DamageGainAsLightning', 'SkillDamageGainAsLightning'], flags, kwFlags) + randomEleExtra,
-    Chaos: skillDb.sum('BASE', ['DamageGainAsChaos', 'SkillDamageGainAsChaos'], flags, kwFlags),
-  };
-  const totalGenericExtraSum =
-    rawGenericExtraPcts.Physical +
-    rawGenericExtraPcts.Fire +
-    rawGenericExtraPcts.Cold +
-    rawGenericExtraPcts.Lightning +
-    rawGenericExtraPcts.Chaos;
-  const genericExtraPcts: Record<DamageType, number> = embitterOnlyCold
-    ? { Physical: 0, Fire: 0, Cold: totalGenericExtraSum, Lightning: 0, Chaos: 0 }
-    : rawGenericExtraPcts;
-  if (totalGenericExtraSum > 0) {
-    let totalPreMin = 0;
-    let totalPreMax = 0;
-    for (const dt of DAMAGE_TYPES) {
-      for (const [mn, mx] of packets[dt].values()) {
-        totalPreMin += mn;
-        totalPreMax += mx;
-      }
-    }
-    for (const target of DAMAGE_TYPES) {
-      const pct = genericExtraPcts[target];
-      if (pct > 0) {
-        const extraFrac = pct / 100;
-        addGainPacket(target, DMG_BIT[target], totalPreMin * extraFrac, totalPreMax * extraFrac);
-      }
-    }
-  }
+  const { packets, poe2GainPackets } = convertDamage({
+    game: build.game, baseMin, baseMax,
+    sum: names => skillDb.sum('BASE', names, flags, kwFlags),
+    damageGainIsOnlyCold: skillDb.flag('DamageGainIsOnlyCold', flags, kwFlags),
+    castOnCrit: skillDb.flag('CastOnCrit'),
+  });
+  const addPacket = (target: DamageType, mask: number, min: number, max: number) =>
+    addDamagePacket(packets, target, mask, min, max);
+  const addGainPacket = (target: DamageType, mask: number, min: number, max: number) =>
+    addDamagePacket(build.game === 'poe2' ? poe2GainPackets : packets, target, mask, min, max);
 
   // PoE 2 Archmage: Gain X% of ALL Damage as Extra Fire/Cold/Lightning/Chaos per 100 Maximum Mana (Non-Channelling Spells)
   const isChannellingSkill = activeDef.tags.some((t) => t.toLowerCase() === 'channelling');

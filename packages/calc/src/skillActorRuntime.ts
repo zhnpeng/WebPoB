@@ -1454,12 +1454,8 @@ function expandCanonicalCompiledMod(mod: Mod, target?: ActorTarget): Mod[] {
   }
 
   const expandName = (m: Mod): Mod[] => {
-    const convMatch = m.name.match(
-      /^Skill(Physical|Lightning|Cold|Fire)Damage(ConvertTo|GainAs)(Lightning|Cold|Fire|Chaos)$/,
-    );
-    if (convMatch) {
-      return [{ ...m, name: `${convMatch[1]}Damage${convMatch[2]}${convMatch[3]}` }];
-    }
+    // Skill conversion/gain modifiers must remain distinct: PoE 1 gives skill
+    // conversion priority, and PoE 2 composes it with one later global pass.
     if (m.name === 'CannotMultiplePoison' && m.type === 'FLAG' && m.value === true) {
       return [m, { ...m, name: 'CannotPoisonAlreadyPoisoned' }];
     }
@@ -3035,14 +3031,14 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         const isNativeCold = (kwFlags & KeywordFlag.Cold) !== 0;
         const isNativeFire = (kwFlags & KeywordFlag.Fire) !== 0;
         const l2c =
-          skillDb.sum('BASE', 'LightningDamageConvertToCold', flags, kwFlags) +
-          skillDb.sum('BASE', 'LightningDamageGainAsCold', flags, kwFlags);
+          skillDb.sum('BASE', ['LightningDamageConvertToCold', 'SkillLightningDamageConvertToCold',
+            'LightningDamageGainAsCold', 'SkillLightningDamageGainAsCold'], flags, kwFlags);
         const l2f =
-          skillDb.sum('BASE', 'LightningDamageConvertToFire', flags, kwFlags) +
-          skillDb.sum('BASE', 'LightningDamageGainAsFire', flags, kwFlags);
+          skillDb.sum('BASE', ['LightningDamageConvertToFire', 'SkillLightningDamageConvertToFire',
+            'LightningDamageGainAsFire', 'SkillLightningDamageGainAsFire'], flags, kwFlags);
         const c2f =
-          skillDb.sum('BASE', 'ColdDamageConvertToFire', flags, kwFlags) +
-          skillDb.sum('BASE', 'ColdDamageGainAsFire', flags, kwFlags);
+          skillDb.sum('BASE', ['ColdDamageConvertToFire', 'SkillColdDamageConvertToFire',
+            'ColdDamageGainAsFire', 'SkillColdDamageGainAsFire'], flags, kwFlags);
 
         let scaledBase = 0;
         if (!fireCannotIgnite) {
@@ -4104,9 +4100,10 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     // Skill-inherent minion conversions take priority, then external minionDb conversions fill remaining up to 100%
     const skillConvs = targets.map((t) => {
       const explicitConv = minionBase.conversions?.[`${source}To${t}`] ?? 0;
-      if (explicitConv > 0) return explicitConv;
-      if (isPoe1RagingSpirit && source === 'Physical' && t === 'Fire') return 100;
-      return 0;
+      const inherent = explicitConv > 0 ? explicitConv :
+        isPoe1RagingSpirit && source === 'Physical' && t === 'Fire' ? 100 : 0;
+      return Math.max(0, inherent + minionDb.sum('BASE',
+        [`Skill${convModPrefix}${t}`, `SkillDamageConvertTo${t}`], flags, kwFlags));
     });
     const skillSum = skillConvs.reduce((a, b) => a + b, 0);
     const skillScale = skillSum > 100 ? 100 / skillSum : 1;
@@ -4120,7 +4117,8 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     const convSum = totalConvs.reduce((a, b) => a + b, 0);
 
     const gainPcts = gainModPrefix
-      ? targets.map((t) => Math.max(0, minionDb.sum('BASE', `${gainModPrefix}${t}`, flags, kwFlags)))
+      ? targets.map((t) => Math.max(0, minionDb.sum('BASE',
+          [`${gainModPrefix}${t}`, `Skill${gainModPrefix}${t}`], flags, kwFlags)))
       : targets.map(() => 0);
     const gainSum = gainPcts.reduce((a, b) => a + b, 0);
 
@@ -4161,7 +4159,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   }
 
   for (const target of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
-    const pct = minionDb.sum('BASE', `DamageGainAs${target}`, flags, kwFlags);
+    const pct = minionDb.sum('BASE', [`DamageGainAs${target}`, `SkillDamageGainAs${target}`], flags, kwFlags);
     if (pct <= 0) continue;
     const sourceRange = game === 'poe2' ? [originalBaseMin, originalBaseMax] :
       DAMAGE_TYPES.flatMap(type => [...packets[type].values()]).reduce(
