@@ -590,8 +590,13 @@ async function verifyBuildInViewport(port, entry, viewport) {
 
         // Prefer the explicit #pob import toast; fall back to class match only after 5s in case toast faded
         if (snapshot.hasToast || (Date.now() - startedAt >= 5000 && matchesExpectedClass)) {
-          // Allow one short settle window for post-import calculations & rendering
-          await sleep(300);
+          // The import toast can precede the worker result on a remote deployment.
+          // Keep numerical failures in the report if calculation never becomes ready.
+          try {
+            await settledCalcSnapshot(cdp);
+          } catch (error) {
+            issues.push(`Imported build calculation: ${error instanceof Error ? error.message : error}`);
+          }
           loadedSnapshot = await cdp.evaluate(`(() => {
             const bodyText = document.body ? document.body.innerText || '' : '';
             const header = document.querySelector('header');
@@ -922,15 +927,18 @@ async function functionalViewport(port, viewport, verify) {
 }
 
 async function inspectFunctionalTab(cdp, context, issues) {
-  const snapshot = await cdp.evaluate(`({
-    text: document.body?.innerText || '',
-    scrollWidth: document.documentElement.scrollWidth,
-    clientWidth: document.documentElement.clientWidth,
-    bodyWidth: document.body?.scrollWidth || 0,
-    innerWidth: window.innerWidth,
-    lang: document.documentElement.lang,
-    nav: Array.from(document.querySelectorAll('nav button')).map(b => b.textContent.trim()),
-  })`);
+  const snapshot = await waitForBrowser(cdp, `(() => {
+    if (!document.documentElement || !document.body) return null;
+    return {
+      text: document.body.innerText || '',
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+      bodyWidth: document.body.scrollWidth || 0,
+      innerWidth: window.innerWidth,
+      lang: document.documentElement.lang,
+      nav: Array.from(document.querySelectorAll('nav button')).map(b => b.textContent.trim()),
+    };
+  })()`, `${context} document`);
   issues.push(...inspectTextForLeaks(snapshot.text, context));
   if (snapshot.scrollWidth > snapshot.clientWidth || snapshot.bodyWidth > snapshot.innerWidth) {
     issues.push(`${context}: horizontal overflow (${snapshot.scrollWidth}/${snapshot.clientWidth}, body ${snapshot.bodyWidth}/${snapshot.innerWidth})`);
@@ -945,7 +953,7 @@ async function verifyTraditionalItemPaste(port, viewport) {
     });
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
     await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
-    await waitForBrowser(cdp, `document.documentElement.lang === 'zh-TW' &&
+    await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' &&
       Array.from(document.querySelectorAll('nav button')).some(b => b.textContent.trim() === '裝備') &&
       typeof window.__WEBPOB_STATE__ === 'function' && !window.__WEBPOB_STATE__().dataLoading`, 'Traditional Chinese app');
     await cdp.evaluate(`Array.from(document.querySelectorAll('nav button')).find(b => b.textContent.trim() === '裝備').click()`);
@@ -981,7 +989,7 @@ async function verifyTraditionalItemPaste(port, viewport) {
         if (!button || button.disabled) return false;
         button.click(); return true;
       })()`, 'Traditional Chinese parse-and-equip button');
-      await waitForBrowser(cdp, `document.body.innerText.includes('詞綴已生效')`, 'Traditional Chinese applied-mod feedback');
+      await waitForBrowser(cdp, `Boolean(document.body?.innerText.includes('詞綴已生效'))`, 'Traditional Chinese applied-mod feedback');
       const after = await settledCalcSnapshot(cdp);
       for (const [stat, delta] of [['life', 100], ['energyShield', 400], ['armour', 500]]) {
         if (!(after[stat] > before[stat] + delta)) issues.push(`TW ${style} chest: expected ${stat} gain >${delta}, before=${before[stat]}, after=${after[stat]}`);
@@ -1009,7 +1017,8 @@ async function settledCalcSnapshot(cdp) {
   let stable = 0;
   return waitForBrowser(cdp, `(() => {
     const s = window.__WEBPOB_STATE__?.();
-    return s && !s.dataLoading && s.calc.totalDps > 0 ? s.calc : null;
+    return s && !s.dataLoading && (s.calc.life > 0 || s.calc.energyShield > 0) &&
+      Number.isFinite(s.calc.totalDps) ? s.calc : null;
   })()`, 'worker calculation').then(async first => {
     let snapshot = first;
     const deadline = Date.now() + BUILD_TIMEOUT_MS;
@@ -1103,7 +1112,7 @@ async function verifyTrilingualParity(port, viewport, entries) {
         await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
         await waitForBrowser(cdp, `(() => {
           const s = window.__WEBPOB_STATE__?.();
-          return document.documentElement.lang === ${JSON.stringify(locale)} && s && !s.dataLoading &&
+          return document.documentElement?.lang === ${JSON.stringify(locale)} && s && !s.dataLoading &&
             s.build.game === ${JSON.stringify(entry.game)} && s.build.level === ${entry.level} && s.build.ascendancyId === ${JSON.stringify(entry.ascendancyName)} && s.calc.totalDps > 0;
         })()`, `${entry.id} ${locale} benchmark import`);
         const initialCalc = await settledCalcSnapshot(cdp);
@@ -1296,12 +1305,8 @@ async function verifyFunctionalRegressions(port, builds) {
         storageTypes: 'local_storage',
       });
       await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
-      const deadline = Date.now() + 12_000;
-      while (Date.now() < deadline) {
-        const ready = await cdp.evaluate(`document.body && document.body.innerText.includes('装备') && typeof window.__WEBPOB_STATE__ === 'function'`);
-        if (ready) break;
-        await sleep(150);
-      }
+      await waitForBrowser(cdp, `Boolean(document.body && document.body.innerText.includes('装备') &&
+        typeof window.__WEBPOB_STATE__ === 'function')`, 'Simplified Chinese app');
 
       const cnItemText = [
         '物品种类: 胸甲',
@@ -1328,7 +1333,7 @@ async function verifyFunctionalRegressions(port, builds) {
         '获得相当于伤害 15% 的额外闪电伤害',
       ].join('\n');
 
-      const result = await cdp.evaluate(`(async () => {
+      let result = await cdp.evaluate(`(async () => {
         const navBtns = Array.from(document.querySelectorAll('nav button'));
         const itemsBtn = navBtns.find((b) => (b.textContent || '').includes('装备'));
         if (!itemsBtn) return { ok: false, reason: 'missing items tab' };
@@ -1348,23 +1353,34 @@ async function verifyFunctionalRegressions(port, builds) {
           unequipBtn.click();
           await new Promise((r) => setTimeout(r, 150));
         }
-        const before = window.__WEBPOB_STATE__();
-        const ta = document.querySelector('textarea');
-        if (!ta) return { ok: false, reason: 'missing paste textarea' };
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-        setter.call(ta, ${JSON.stringify(cnItemText)});
-        ta.dispatchEvent(new Event('input', { bubbles: true }));
-        await new Promise((r) => setTimeout(r, 100));
-        const equipBtn = Array.from(document.querySelectorAll('main button')).find((b) =>
-          (b.textContent || '').includes('解析并穿戴')
-        );
-        if (!equipBtn) return { ok: false, reason: 'missing parse-and-equip button' };
-        equipBtn.click();
-        await new Promise((r) => setTimeout(r, 300));
-        const after = window.__WEBPOB_STATE__();
-        const bodyText = document.body ? document.body.innerText || '' : '';
-        return { ok: true, before, after, bodyText };
+        return { ok: true };
       })()`);
+
+      if (result.ok) {
+        // Remote bundles and workers can finish well after the UI mounts. Capture
+        // actual settled calculations instead of treating a short sleep as readiness.
+        const before = await settledCalcSnapshot(cdp);
+        result = await cdp.evaluate(`(async () => {
+          const ta = document.querySelector('textarea');
+          if (!ta) return { ok: false, reason: 'missing paste textarea' };
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+          setter.call(ta, ${JSON.stringify(cnItemText)});
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 100));
+          const equipBtn = Array.from(document.querySelectorAll('main button')).find((b) =>
+            (b.textContent || '').includes('解析并穿戴')
+          );
+          if (!equipBtn) return { ok: false, reason: 'missing parse-and-equip button' };
+          equipBtn.click();
+          return { ok: true };
+        })()`);
+        if (result.ok) {
+          await waitForBrowser(cdp, `Boolean(document.body?.innerText.includes('词缀已生效'))`, 'Simplified Chinese applied-mod feedback');
+          const after = await settledCalcSnapshot(cdp);
+          const bodyText = await cdp.evaluate(`document.body?.innerText || ''`);
+          result = { ok: true, before: { calc: before }, after: { calc: after }, bodyText };
+        }
+      }
 
       if (!result.ok) {
         issues.push(`Item paste test setup failed: ${result.reason}`);
@@ -1553,7 +1569,7 @@ async function verifyFunctionalRegressions(port, builds) {
         }
 
         const bodyText = document.body ? document.body.innerText || '' : '';
-        const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+        const overflow = document.documentElement ? document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 : null;
         const directLinks = Array.from(document.querySelectorAll('main a[href*="poe.game.qq.com/character-window/"]')).map((a) => a.href);
         return {
           ok: true,
@@ -1577,7 +1593,7 @@ async function verifyFunctionalRegressions(port, builds) {
         if (canvasResult.beforeHash === canvasResult.zoomedHash) {
           issues.push(`Passive tree Canvas did not re-render on wheel zoom (hash unchanged: ${canvasResult.beforeHash})`);
         }
-        if (canvasResult.overflow) {
+        if (canvasResult.overflow !== false) {
           issues.push('Horizontal overflow detected on Import/Export tab under Windows Edge 1.25x DPI');
         }
         if (!canvasResult.hasTencentGuidance) {
