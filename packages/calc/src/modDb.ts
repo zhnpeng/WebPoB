@@ -15,6 +15,19 @@ export interface EvaluatedStat {
 }
 
 const KEYWORD_FLAG_MATCH_ALL = 0x40000000;
+const EMPTY_SOURCES: EvaluatedStat['sources'] = [];
+
+/** Enumerate inherited explicit values while keeping reads live and writes local. */
+function inheritExplicitRecord<T>(getParent: () => Record<string, T>, own: Record<string, T> = {}): Record<string, T> {
+  return new Proxy(own, {
+    get: (target, key) => Object.prototype.hasOwnProperty.call(target, key) ? Reflect.get(target, key) : Reflect.get(getParent(), key),
+    set: (target, key, value) => Reflect.set(target, key, value),
+    has: (target, key) => key in target || key in getParent(),
+    ownKeys: target => [...new Set([...Reflect.ownKeys(getParent()), ...Reflect.ownKeys(target)])],
+    getOwnPropertyDescriptor: (target, key) => Reflect.getOwnPropertyDescriptor(target, key) ??
+      (key in getParent() ? { configurable: true, enumerable: true, writable: true, value: Reflect.get(getParent(), key) } : undefined),
+  });
+}
 
 /**
  * Pure-TypeScript port of Path of Building's `ModDB`.
@@ -25,10 +38,44 @@ export class ModDB {
   private readonly store = new Map<string, Mod[]>();
   private inheritedMoreMods: Set<Mod> | null = null;
 
+  constructor(readonly parent?: ModDB) {
+    if (parent) {
+      // Only explicit context is inherited: derived conditions must evaluate against the child.
+      this.evalContext = Object.assign({ ...parent.evalContext }, {
+        conditions: inheritExplicitRecord(() => parent.evalContext.conditions),
+        multipliers: inheritExplicitRecord(() => parent.evalContext.multipliers),
+        stats: inheritExplicitRecord(() => parent.evalContext.stats),
+      });
+    }
+  }
+
+  /** Zero-copy modifier overlay. Keep the parent stable while evaluating a candidate. */
+  createChild(): ModDB { return new ModDB(this); }
+
+  private hasConditionVar(name: string): boolean {
+    return this.conditionModVars.has(name) || Boolean(this.parent?.hasConditionVar(name));
+  }
+
+  private hasMultiplierVar(name: string): boolean {
+    return this.multiplierModVars.has(name) || Boolean(this.parent?.hasMultiplierVar(name));
+  }
+
+  private bucket(name: string): Iterable<Mod> | undefined {
+    const inherited = this.parent?.bucket(name);
+    const own = this.store.get(name);
+    if (!inherited) return own;
+    if (!own) return inherited;
+    return (function* () { yield* inherited; yield* own; })();
+  }
+
+  private getInheritedMoreMods(): Set<Mod> | null {
+    return this.inheritedMoreMods ?? this.parent?.getInheritedMoreMods() ?? null;
+  }
+
   // Generic Damage multipliers in a skill ModList and its parent ModDB
   // round independently in PoB. Other stat buckets retain their existing rules.
   separateInheritedDamageMultipliers(): void {
-    this.inheritedMoreMods = new Set([...this.store.values()].flat().filter(mod => mod.type === 'MORE' && mod.name === 'Damage'));
+    this.inheritedMoreMods = new Set(this.entriesByPrefix('').flatMap(([, mods]) => mods).filter(mod => mod.type === 'MORE' && mod.name === 'Damage'));
   }
 
   private evalContext: ModEvalContext = createEmptyEvalContext();
@@ -59,6 +106,11 @@ export class ModDB {
       ...(ctx.skillTypes ? { skillTypes: { ...ctx.skillTypes } } : {}),
       ...(ctx.socketedIn !== undefined ? { socketedIn: ctx.socketedIn } : {}),
     };
+    if (this.parent) {
+      this.evalContext.conditions = inheritExplicitRecord(() => this.parent!.evalContext.conditions, this.evalContext.conditions);
+      this.evalContext.multipliers = inheritExplicitRecord(() => this.parent!.evalContext.multipliers, this.evalContext.multipliers);
+      this.evalContext.stats = inheritExplicitRecord(() => this.parent!.evalContext.stats, this.evalContext.stats);
+    }
     this.dynamicEvalView = null; this.queryEvalViews.clear();
   }
 
@@ -67,7 +119,7 @@ export class ModDB {
   }
 
   private getEffectiveEvalContext(): ModEvalContext {
-    if (this.conditionModVars.size === 0 && this.multiplierModVars.size === 0) {
+    if (!this.parent && this.conditionModVars.size === 0 && this.multiplierModVars.size === 0) {
       return this.evalContext;
     }
     if (this.dynamicEvalView) {
@@ -76,12 +128,12 @@ export class ModDB {
 
     const baseCtx = this.evalContext;
     const conditionsProxy =
-      this.conditionModVars.size > 0
+      (this.parent || this.conditionModVars.size > 0)
         ? new Proxy(baseCtx.conditions, {
             get: (target, prop, receiver) => {
               const direct = Reflect.get(target, prop, receiver);
               if (direct) return direct;
-              if (typeof prop === 'string' && this.conditionModVars.has(prop)) {
+              if (typeof prop === 'string' && this.hasConditionVar(prop)) {
                 return this.evalDynamicCondition(prop);
               }
               return direct;
@@ -90,11 +142,11 @@ export class ModDB {
         : baseCtx.conditions;
 
     const multipliersProxy =
-      this.multiplierModVars.size > 0
+      (this.parent || this.multiplierModVars.size > 0)
         ? new Proxy(baseCtx.multipliers, {
             get: (target, prop, receiver) => {
               const direct = Reflect.get(target, prop, receiver) as number | undefined;
-              if (typeof prop === 'string' && this.multiplierModVars.has(prop)) {
+              if (typeof prop === 'string' && this.hasMultiplierVar(prop)) {
                 return this.evalDynamicMultiplier(prop, direct);
               }
               return direct;
@@ -119,12 +171,12 @@ export class ModDB {
     if (cached) return cached;
     const context = Object.create(this.getEffectiveEvalContext()) as ModEvalContext;
     context.modFlags = flags; context.keywordFlags = keywordFlags;
-    if (this.conditionModVars.size) context.conditions = new Proxy(this.evalContext.conditions, {
-      get: (target, prop) => target[String(prop)] || (typeof prop === 'string' && this.conditionModVars.has(prop)
+    if (this.parent || this.conditionModVars.size) context.conditions = new Proxy(this.evalContext.conditions, {
+      get: (target, prop) => target[String(prop)] || (typeof prop === 'string' && this.hasConditionVar(prop)
         ? this.evalDynamicCondition(prop, context) : target[String(prop)]),
     });
-    if (this.multiplierModVars.size) context.multipliers = new Proxy(this.evalContext.multipliers, {
-      get: (target, prop) => typeof prop === 'string' && this.multiplierModVars.has(prop)
+    if (this.parent || this.multiplierModVars.size) context.multipliers = new Proxy(this.evalContext.multipliers, {
+      get: (target, prop) => typeof prop === 'string' && this.hasMultiplierVar(prop)
         ? this.evalDynamicMultiplier(prop, target[prop], context) : target[String(prop)],
     });
     this.queryEvalViews.set(key, context);
@@ -137,7 +189,7 @@ export class ModDB {
     this.activeDynamicKeys.add(guardKey);
     try {
       const checkBucket = (name: string): boolean => {
-        const bucket = this.store.get(name);
+        const bucket = this.bucket(name);
         if (!bucket) return false;
         for (const mod of bucket) {
           if (mod.type === 'FLAG' && mod.value === true && this.matches(mod, ctx.modFlags ?? 0, ctx.keywordFlags ?? 0)) {
@@ -160,7 +212,7 @@ export class ModDB {
     if (this.activeDynamicKeys.has(guardKey)) return direct;
     this.activeDynamicKeys.add(guardKey);
     try {
-      const bucket = this.store.get(`Multiplier:${multVar}`);
+      const bucket = this.bucket(`Multiplier:${multVar}`);
       if (!bucket) {
         if (direct === undefined && multVar === 'TotalCharges') {
           return (
@@ -237,22 +289,36 @@ export class ModDB {
 
   clone(): ModDB {
     const copy = new ModDB();
-    for (const [key, list] of this.store.entries()) {
-      copy.store.set(key, [...list]);
+    const chain: ModDB[] = [];
+    for (let db: ModDB | undefined = this; db; db = db.parent) chain.push(db);
+    for (let i = chain.length - 1; i >= 0; i--) {
+      for (const [key, list] of chain[i]!.store) {
+        const bucket = copy.store.get(key);
+        if (bucket) bucket.push(...list);
+        else copy.store.set(key, [...list]);
+      }
     }
-    for (const v of this.conditionModVars) copy.conditionModVars.add(v);
-    for (const v of this.multiplierModVars) copy.multiplierModVars.add(v);
-    copy.inheritedMoreMods = this.inheritedMoreMods ? new Set(this.inheritedMoreMods) : null;
+    for (let db: ModDB | undefined = this; db; db = db.parent) {
+      for (const v of db.conditionModVars) copy.conditionModVars.add(v);
+      for (const v of db.multiplierModVars) copy.multiplierModVars.add(v);
+    }
+    const inherited = this.getInheritedMoreMods();
+    copy.inheritedMoreMods = inherited ? new Set(inherited) : null;
     copy.setEvalContext(this.evalContext);
     return copy;
   }
 
   entriesByPrefix(prefix: string): Array<[string, Mod[]]> {
     const out: Array<[string, Mod[]]> = [];
-    for (const [key, list] of this.store.entries()) {
-      if (key.startsWith(prefix)) {
-        out.push([key, list]);
-      }
+    if (!this.parent) {
+      for (const [key, list] of this.store) if (key.startsWith(prefix)) out.push([key, list]);
+      return out;
+    }
+    const keys = new Set(this.parent.entriesByPrefix(prefix).map(([key]) => key));
+    for (const key of this.store.keys()) if (key.startsWith(prefix)) keys.add(key);
+    for (const key of keys) {
+      // Child inspection never hands out an inherited mutable bucket.
+      out.push([key, this.parent ? [...this.bucket(key)!] : this.store.get(key)!]);
     }
     return out;
   }
@@ -317,23 +383,21 @@ export class ModDB {
     return true;
   }
 
-  private collect(
+  private *collect(
     names: string | readonly string[],
     flags = 0,
     keywordFlags = 0,
-  ): Mod[] {
+  ): IterableIterator<Mod> {
     const nameList = typeof names === 'string' ? [names] : names;
-    const result: Mod[] = [];
     for (const name of nameList) {
-      const bucket = this.store.get(name);
+      const bucket = this.bucket(name);
       if (!bucket) continue;
       for (const mod of bucket) {
         if (this.matches(mod, flags, keywordFlags)) {
-          result.push(mod);
+          yield mod;
         }
       }
     }
-    return result;
   }
 
   sum(
@@ -364,7 +428,7 @@ export class ModDB {
     const nameList = typeof names === 'string' ? [names] : names;
     let result = 1;
     for (const name of nameList) {
-      const bucket = this.store.get(name);
+      const bucket = this.bucket(name);
       if (!bucket) continue;
       let modResult = 1;
       let inheritedResult = 1;
@@ -377,7 +441,7 @@ export class ModDB {
           const evalRes = evaluateModTags(mod, ctx);
           if (!evalRes.active) continue;
           const effectiveVal = applyModTagEval(mod.value, evalRes);
-          if (this.inheritedMoreMods?.has(mod)) inheritedResult *= 1 + effectiveVal / 100;
+          if (this.getInheritedMoreMods()?.has(mod)) inheritedResult *= 1 + effectiveVal / 100;
           else modResult *= 1 + effectiveVal / 100;
         }
       }
@@ -438,10 +502,19 @@ export class ModDB {
    * Computes `base * (1 + incPct / 100) * moreMultiplier`, respecting OVERRIDE if present,
    * and returns full source attribution for the Calcs breakdown panel.
    */
-  calcStat(
+  calcStatTotal(names: string | readonly string[], flags = 0, keywordFlags = 0): number {
+    return this.evaluateStat(names, flags, keywordFlags, false).total;
+  }
+
+  calcStat(names: string | readonly string[], flags = 0, keywordFlags = 0): EvaluatedStat {
+    return this.evaluateStat(names, flags, keywordFlags, true);
+  }
+
+  private evaluateStat(
     names: string | readonly string[],
     flags = 0,
     keywordFlags = 0,
+    includeSources = true,
   ): EvaluatedStat {
     const ctx = this.getQueryEvalContext(flags, keywordFlags);
     const nameList = typeof names === 'string' ? [names] : names;
@@ -449,10 +522,10 @@ export class ModDB {
     let incPct = 0;
     let moreMultiplier = 1;
     let overrideVal: number | null = null;
-    const sources: EvaluatedStat['sources'] = [];
+    const sources: EvaluatedStat['sources'] = includeSources ? [] : EMPTY_SOURCES;
 
     for (const name of nameList) {
-      const bucket = this.store.get(name);
+      const bucket = this.bucket(name);
       if (!bucket) continue;
       let bucketMore = 1;
       let hasBucketMore = false;
@@ -467,19 +540,19 @@ export class ModDB {
 
         if (mod.type === 'BASE') {
           base += effectiveVal;
-          sources.push({ source: mod.source, type: 'BASE', value: effectiveVal });
+          if (includeSources) sources.push({ source: mod.source, type: 'BASE', value: effectiveVal });
         } else if (mod.type === 'INC') {
           incPct += effectiveVal;
-          sources.push({ source: mod.source, type: 'INC', value: effectiveVal });
+          if (includeSources) sources.push({ source: mod.source, type: 'INC', value: effectiveVal });
         } else if (mod.type === 'MORE') {
           bucketMore *= 1 + effectiveVal / 100;
           hasBucketMore = true;
-          sources.push({ source: mod.source, type: 'MORE', value: effectiveVal });
+          if (includeSources) sources.push({ source: mod.source, type: 'MORE', value: effectiveVal });
         } else if (mod.type === 'OVERRIDE') {
           if (overrideVal === null) {
             overrideVal = effectiveVal;
           }
-          sources.push({ source: mod.source, type: 'OVERRIDE', value: effectiveVal });
+          if (includeSources) sources.push({ source: mod.source, type: 'OVERRIDE', value: effectiveVal });
         }
       }
       if (hasBucketMore) {
@@ -488,7 +561,7 @@ export class ModDB {
       }
     }
 
-    moreMultiplier = this.inheritedMoreMods ? this.more(names, flags, keywordFlags) : Math.max(0, moreMultiplier);
+    moreMultiplier = this.getInheritedMoreMods() ? this.more(names, flags, keywordFlags) : Math.max(0, moreMultiplier);
     const total =
       overrideVal !== null
         ? overrideVal
@@ -502,9 +575,9 @@ export class ModDB {
 export function evaluateAttributesTwoPass(db: ModDB): { str: number; dex: number; int: number } {
   let str = 0, dex = 0, int = 0;
   for (let pass = 0; pass < 2; pass++) {
-    str = Math.max(0, Math.round(db.calcStat('Str').total)); db.setStat('Str', str);
-    dex = Math.max(0, Math.round(db.calcStat('Dex').total)); db.setStat('Dex', dex);
-    int = Math.max(0, Math.round(db.calcStat('Int').total)); db.setStat('Int', int);
+    str = Math.max(0, Math.round(db.calcStatTotal('Str'))); db.setStat('Str', str);
+    dex = Math.max(0, Math.round(db.calcStatTotal('Dex'))); db.setStat('Dex', dex);
+    int = Math.max(0, Math.round(db.calcStatTotal('Int'))); db.setStat('Int', int);
     const sorted = [str, dex, int].sort((a, b) => a - b);
     db.setStat('LowestAttr', sorted[0]!); db.setStat('LowestAttribute', sorted[0]!);
     const conditions = {

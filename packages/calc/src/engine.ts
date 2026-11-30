@@ -8,12 +8,12 @@
  *   4. `calcBreakdown.ts`   — Post-offence leech caps, transparent Calcs Breakdown rows & tree node power deltas
  *   5. `calcSharedHelpers.ts` — Shared equipment, weapon-set, attribute/charge scaling & gem curve helpers
  */
-import { ModFlag, type Build, type CalcOutput, type NodePowerDelta } from '@webpob/core';
-import { getGemById } from '@webpob/data';
+import { ModFlag, type Build, type CalcOutput, type NodePowerDelta, type Mod, type GemDefinition } from '@webpob/core';
+import { getGemById, getTreeForGame } from '@webpob/data';
 import { assembleCalcOutput, computeNodePowerWithRunner } from './calcBreakdown.js';
-import { runCalcDefence } from './calcDefence.js';
+import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
 import { computeOffence } from './calcOffence.js';
-import { runCalcSetup } from './calcSetup.js';
+import { runCalcSetup, type CalcSetupResult } from './calcSetup.js';
 import { setReservationDefaultWeaponSet } from './spiritReservation.js';
 import {
   getPoe2SkillWeaponTypes,
@@ -167,6 +167,10 @@ function calculateBuildSingleWeaponSet(build: Build, defaultWeaponSet = build.ac
   setReservationDefaultWeaponSet(build, defaultWeaponSet);
   const setup = runCalcSetup(build);
   const def = runCalcDefence(build, setup);
+  return finishPreparedCalculation(build, setup, def);
+}
+
+function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: CalcDefenceResult, coverage?: CalcOutput['coverage']): CalcOutput {
   const offence = computeOffence(
     build,
     setup.db,
@@ -179,7 +183,7 @@ function calculateBuildSingleWeaponSet(build: Build, defaultWeaponSet = build.ac
     def.postUniqueRes,
     setup.expandPoe2LocalRunes,
   );
-  return assembleCalcOutput(build, setup, def, offence);
+  return assembleCalcOutput(build, setup, def, offence, coverage);
 }
 
 /**
@@ -192,4 +196,135 @@ export function computeNodePower(
   baseline?: CalcOutput,
 ): NodePowerDelta {
   return computeNodePowerWithRunner(build, nodeId, calculateBuild, baseline);
+}
+
+// An explicit allowlist is intentional: new supports default to full calculation until their
+// setup/reservation dependencies are audited. Display names here identify gem mechanics, not items.
+const OFFENCE_ONLY_SUPPORTS = new Set([
+  'added fire damage', 'added cold damage', 'added lightning damage', 'faster attacks',
+  'faster casting', 'melee physical damage', 'controlled destruction', 'elemental focus',
+  'increased critical strikes', 'increased critical damage', 'fire penetration',
+  'cold penetration', 'lightning penetration', 'brutality', 'vicious projectiles',
+]);
+
+export function isOffenceOnlySupport(gem: GemDefinition): boolean {
+  return gem.category === 'support' && !gem.isAuraOrBuff && !gem.spiritReservation &&
+    !gem.manaReservationPct && !gem.manaReservationFlat &&
+    OFFENCE_ONLY_SUPPORTS.has(gem.name.en.toLowerCase().replace(/\s+support$/i, ''));
+}
+
+/** Conservative boundary shared by support and passive advisors. Complex builds retain the full pipeline. */
+function canReuseSetup(build: Build, forNodes = false): boolean {
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  if ((forNodes && build.ascendancyId && build.ascendancyId !== 'None') || /gemling/i.test(build.ascendancyId ?? '') || build.config.customMods.trim() ||
+    Object.keys(build.tree.socketedJewels ?? {}).length || Object.keys(build.tree.masteryEffects).length ||
+    Object.keys(build.tree.nodeOverrides ?? {}).length || Object.keys(build.tree.attributeOverrides ?? {}).length ||
+    build.tree.weaponSet1NodeIds.length || build.tree.weaponSet2NodeIds.length ||
+    build.tree.allocatedNodeIds.some(id => id >= 65536 || (forNodes && tree.nodes[id]?.ascendancyId) || tree.nodes[id]?.kind === 'keystone' || tree.nodes[id]?.stats.some(line => /support gem|support.*(?:colour|color)|(?:red|green|blue).*support/i.test(line)))) return false;
+  // Unique, flask, skill-granting and gem-scaling equipment can depend on the supported group.
+  for (const [slot, id] of Object.entries(build.equipped)) {
+    const item = id && build.items[id];
+    if (!item) continue;
+    if (item.rarity === 'UNIQUE' || /Flask|Charm/.test(slot) ||
+      (build.game === 'poe2' && /Weapon/.test(slot)) ||
+      [...item.implicits, ...item.explicits].some(line => /support|socket|gem|skill|reserv|spirit|奉献|技能|插槽|保留/i.test(line))) return false;
+  }
+  const groups = build.skills.filter(group => group.enabled);
+  if (groups.length !== 1 || groups[0]!.source ||
+    (build.mainSkillGroupId && groups[0]!.id !== build.mainSkillGroupId) ||
+    resolveEffectiveWeaponSetForSkill(groups[0], build.activeWeaponSet, build.game) !== build.activeWeaponSet) return false;
+  const defs = groups[0]!.gems.filter(gem => gem.enabled).map(gem => getGemById(build.game, gem.gemId));
+  const active = defs.filter(gem => gem?.category === 'active');
+  return active.length === 1 && defs.every(gem => gem && (gem.category === 'support'
+    ? isOffenceOnlySupport(gem)
+    : !gem.isAuraOrBuff && !gem.spiritReservation && !gem.manaReservationPct && !gem.manaReservationFlat &&
+      !gem.tags.some(tag => /^(minion|totem|trap|mine|brand|trigger|meta|herald|aura|curse|warcry|guard|vaal)$/i.test(tag))));
+}
+
+export interface PreparedBuildOffenceRunner {
+  baseline: CalcOutput;
+  /** Diagnostics count actual pipeline runs, avoiding noisy wall-clock assertions in tests. */
+  diagnostics: { setupRuns: number; reusedCandidates: number; fullCandidates: number };
+  evaluateSkills(skills: Build['skills']): CalcOutput;
+  evaluateNodeMods(build: Build, mods: readonly Mod[]): CalcOutput;
+  canReuse: boolean;
+  canReuseNodes: boolean;
+}
+
+/** Prepare immutable setup once; every candidate gets isolated modifier and actor buses. */
+export function prepareBuildOffenceRunner(build: Build, suppliedBaseline?: CalcOutput): PreparedBuildOffenceRunner {
+  const canReuse = canReuseSetup(build);
+  const diagnostics = { setupRuns: 1, reusedCandidates: 0, fullCandidates: 0 };
+  if (!canReuse) {
+    const baseline = suppliedBaseline ?? calculateBuild(build);
+    if (suppliedBaseline) diagnostics.setupRuns = 0;
+    const full = (candidate: Build) => { diagnostics.setupRuns++; diagnostics.fullCandidates++; return calculateBuild(candidate); };
+    return { baseline, diagnostics, canReuse, canReuseNodes: false, evaluateSkills: skills => full({ ...build, skills }), evaluateNodeMods: full };
+  }
+  setReservationDefaultWeaponSet(build, build.activeWeaponSet);
+  const initial = runCalcSetup(build);
+  const isolate = (source: CalcSetupResult): CalcSetupResult => ({ ...source,
+    db: source.db.createChild(), auraMinionDb: source.auraMinionDb.clone(),
+    auraEnemyDb: source.auraEnemyDb.clone(), warnings: [...source.warnings],
+  });
+  const prepared = initial;
+  const defence = runCalcDefence(build, prepared);
+  // Preserve bit-for-bit addition order: fractional/tag-scaled INC buckets keep the full pipeline.
+  const orderSensitiveIncNames = new Set(prepared.db.entriesByPrefix('').filter(([, mods]) =>
+    mods.some(mod => mod.type === 'INC' && (!Number.isSafeInteger(mod.value) || mod.tags?.length || mod.condition)))
+    .map(([name]) => name));
+  const canReuseNodes = canReuseSetup(build, true) && !prepared.db.entriesByPrefix('').some(([, mods]) =>
+    mods.some(mod => mod.tags?.some(tag =>
+      ('var' in tag && /Allocated|Notable|Passive|Mastery/.test(String(tag.var))) ||
+      ('stat' in tag && /Allocated|Notable|Passive|Mastery/.test(String(tag.stat))))));
+  const baseline = suppliedBaseline ?? finishPreparedCalculation(build, isolate(prepared), { ...defence, defence: { ...defence.defence } });
+  return {
+    baseline, diagnostics, canReuse, canReuseNodes,
+    evaluateSkills(skills) {
+      const candidate = { ...build, skills };
+      // Check the complete enabled group, including supports already present in the build.
+      const sameGroups = skills.length === build.skills.length && skills.every((group, index) => {
+        const original = build.skills[index]!;
+        const { gems: before, ...beforeMetadata } = original;
+        const { gems: after, ...afterMetadata } = group;
+        return JSON.stringify(beforeMetadata) === JSON.stringify(afterMetadata) && after.length >= before.length &&
+          before.every((gem, i) => JSON.stringify(gem) === JSON.stringify(after[i]));
+      });
+      if (!sameGroups || !canReuseSetup(candidate)) {
+        diagnostics.setupRuns++; diagnostics.fullCandidates++;
+        return calculateBuild(candidate);
+      }
+      diagnostics.reusedCandidates++;
+      return finishPreparedCalculation(candidate, isolate(prepared), { ...defence, defence: { ...defence.defence } }, baseline.coverage);
+    },
+    evaluateNodeMods(candidate, mods) {
+      const sameBuild = Object.keys(build).every(key => key === 'tree' ||
+        build[key as keyof Build] === candidate[key as keyof Build]);
+      const sameTree = Object.keys(build.tree).every(key => key === 'allocatedNodeIds' ||
+        build.tree[key as keyof Build['tree']] === candidate.tree[key as keyof Build['tree']]);
+      if (!sameBuild || !sameTree || !canReuseNodes || !canReuseSetup(candidate, true) || !arePreparedNodeModsSafe(mods) ||
+        mods.some(mod => orderSensitiveIncNames.has(mod.name))) {
+        diagnostics.setupRuns++; diagnostics.fullCandidates++;
+        return calculateBuild(candidate);
+      }
+      diagnostics.reusedCandidates++;
+      const setup = isolate(prepared);
+      setup.db.addMods(mods);
+      setup.activeTreeNodes = new Set(candidate.tree.allocatedNodeIds);
+      setup.allAllocatedNodeDefs = candidate.tree.allocatedNodeIds.map(id => setup.tree.nodes[id]!).filter(Boolean);
+      return finishPreparedCalculation(candidate, setup, { ...defence, defence: { ...defence.defence } });
+    },
+  };
+}
+
+const PREPARED_NODE_STATS = new Set([
+  'Damage', 'PhysicalDamage', 'FireDamage', 'ColdDamage', 'LightningDamage', 'ChaosDamage',
+  'ElementalDamage', 'SpellDamage', 'ProjectileDamage', 'AreaDamage', 'MeleeDamage',
+  'AttackDamage', 'DotMultiplier', 'CritChance', 'CritMultiplier',
+]);
+/** Flat unconditional offensive deltas cannot change setup, equipment or defence thresholds. */
+export function arePreparedNodeModsSafe(mods: readonly Mod[]): boolean {
+  return mods.length > 0 && mods.every(mod => mod.type === 'INC' && typeof mod.value === 'number' && Number.isSafeInteger(mod.value) &&
+    PREPARED_NODE_STATS.has(mod.name) && !mod.tags?.length && !mod.condition &&
+    (!mod.target || mod.target === 'player'));
 }

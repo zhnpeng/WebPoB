@@ -5,6 +5,7 @@
  */
 import type {
   Build,
+  Mod,
   CalcOffenceOutput,
   CalcOutput,
   NodePowerDelta,
@@ -18,6 +19,8 @@ import {
 } from '@webpob/data';
 import type { CalcSetupResult } from './calcSetup.js';
 import type { CalcDefenceResult } from './calcDefence.js';
+import { calculateBuild, prepareBuildOffenceRunner, arePreparedNodeModsSafe } from './engine.js';
+import { parseModLines } from './modParser.js';
 import { collectBuildModCoverage } from './calcCoverage.js';
 
 export function assembleCalcOutput(
@@ -25,6 +28,7 @@ export function assembleCalcOutput(
   setup: CalcSetupResult,
   def: CalcDefenceResult,
   offence: CalcOffenceOutput,
+  cachedCoverage?: CalcOutput['coverage'],
 ): CalcOutput {
   const { db, ruleset, tree, warnings } = setup;
   const {
@@ -109,7 +113,7 @@ export function assembleCalcOutput(
     return Boolean(node?.ascendancyId);
   }).length;
 
-  const coverage = collectBuildModCoverage(build, setup);
+  const coverage = cachedCoverage ?? collectBuildModCoverage(build, setup);
 
   return {
     game: build.game,
@@ -125,17 +129,7 @@ export function assembleCalcOutput(
   };
 }
 
-/**
- * Simulates toggling a passive skill node (allocating shortest path or removing+pruning)
- * to compute live `NodePowerDelta` (`ΔDPS`, `ΔLife`, `ΔES`, `ΔEHP`) for tree hover tooltips.
- */
-export function computeNodePowerWithRunner(
-  build: Build,
-  nodeId: number,
-  calculateFn: (b: Build) => CalcOutput,
-  baseline?: CalcOutput,
-): NodePowerDelta {
-  const baseOut = baseline ?? calculateFn(build);
+function createNodePowerContext(build: Build) {
   const tree = getTreeForGame(build.game, build.tree.treeVersion);
   const startNodeId = tree.classStartNodeIds[build.classId] ?? build.tree.allocatedNodeIds[0] ?? 0;
   const ascStartNodeId = getAscendancyStartNodeId(tree, build.ascendancyId);
@@ -149,6 +143,23 @@ export function computeNodePowerWithRunner(
         : build.tree.weaponSet1NodeIds
       : []),
   ]);
+
+  return { tree, rootIds, allAllocated };
+}
+
+/**
+ * Simulates toggling a passive skill node (allocating shortest path or removing+pruning)
+ * to compute live `NodePowerDelta` (`ΔDPS`, `ΔLife`, `ΔES`, `ΔEHP`) for tree hover tooltips.
+ */
+export function computeNodePowerWithRunner(
+  build: Build,
+  nodeId: number,
+  calculateFn: (b: Build) => CalcOutput,
+  baseline?: CalcOutput,
+  context = createNodePowerContext(build),
+): NodePowerDelta {
+  const baseOut = baseline ?? calculateFn(build);
+  const { tree, rootIds, allAllocated } = context;
 
   const isAllocated = allAllocated.has(nodeId);
   let simulatedBuild: Build;
@@ -197,4 +208,47 @@ export function computeNodePowerWithRunner(
     esDelta: nextOut.defence.energyShield - baseOut.defence.energyShield,
     ehpDelta: nextOut.defence.effectiveHitPool - baseOut.defence.effectiveHitPool,
   };
+}
+
+/** Batch advisor: reuse the prepared player for plain offensive paths, fully simulate every other node. */
+export function computeNodePowerBatch(
+  build: Build,
+  candidateNodeIds: readonly number[],
+  baseline?: CalcOutput,
+): Map<number, NodePowerDelta> {
+  if (candidateNodeIds.length === 0) return new Map();
+  const runner = prepareBuildOffenceRunner(build, baseline);
+  const baseOut = baseline ?? runner.baseline;
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  const allocated = new Set([...build.tree.allocatedNodeIds, ...(build.game === 'poe2'
+    ? build.activeWeaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds : [])]);
+  const context = createNodePowerContext(build);
+  const parsed = new Map<number, Mod[] | null>();
+  const getPlainMods = (id: number): Mod[] | null => {
+    if (parsed.has(id)) return parsed.get(id)!;
+    const node = tree.nodes[id];
+    let mods: Mod[] | null = null;
+    if (node && id < 65536 && !node.ascendancyId && (node.kind === 'small' || node.kind === 'notable')) {
+      // Match CalcSetup's legacy passive parser context; speed/reservation clauses are excluded by the allowlist.
+      const candidate = parseModLines(node.stats, `Tree: ${node.name.en}`);
+      if (arePreparedNodeModsSafe(candidate)) mods = candidate;
+    }
+    parsed.set(id, mods);
+    return mods;
+  };
+  const calculateCandidate = (candidate: Build): CalcOutput => {
+    if (runner.canReuseNodes && build.tree.allocatedNodeIds.every(id => candidate.tree.allocatedNodeIds.includes(id))) {
+      const added = candidate.tree.allocatedNodeIds.filter(id => !allocated.has(id));
+      const mods = added.map(getPlainMods);
+      if (mods.length && mods.every((value): value is Mod[] => value !== null)) {
+        return runner.evaluateNodeMods(candidate, mods.flat());
+      }
+    }
+    return calculateBuild(candidate);
+  };
+  const results = new Map<number, NodePowerDelta>();
+  for (const nodeId of candidateNodeIds) {
+    if (!results.has(nodeId)) results.set(nodeId, computeNodePowerWithRunner(build, nodeId, calculateCandidate, baseOut, context));
+  }
+  return results;
 }

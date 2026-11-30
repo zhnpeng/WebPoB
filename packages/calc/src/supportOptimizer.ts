@@ -1,6 +1,6 @@
 import { ModFlag, type Build, type GemDefinition } from '@webpob/core';
 import { getGemById, getGemsForGame } from '@webpob/data';
-import { calculateBuild } from './engine.js';
+import { prepareBuildOffenceRunner } from './engine.js';
 
 export interface RankedSupportRecommendation {
   gem: GemDefinition;
@@ -106,7 +106,8 @@ export function rankSupportGemsForGroup(
   // Evaluate baseline with this group set as mainSkillGroupId
   const baseBuild: Build =
     build.mainSkillGroupId === groupId ? build : { ...build, mainSkillGroupId: groupId };
-  const baseOut = calculateBuild(baseBuild);
+  const runner = prepareBuildOffenceRunner(baseBuild);
+  const baseOut = runner.baseline;
   const baseDps = baseOut.offence.totalDps;
 
   const candidates = getGemsForGame(build.game).filter(
@@ -147,7 +148,7 @@ export function rankSupportGemsForGroup(
           : sg,
       ),
     };
-    const nextDps = calculateBuild(simBuild).offence.totalDps;
+    const nextDps = runner.evaluateSkills(simBuild.skills).offence.totalDps;
     const dpsDelta = nextDps - baseDps;
     if (dpsDelta <= 0.5) continue;
 

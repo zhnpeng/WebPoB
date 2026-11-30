@@ -28,6 +28,7 @@ import {
 import {
   calculateBuild,
   computeNodePower,
+  computeNodePowerBatch,
   parseModLine,
   rankSupportGemsForGroup,
   rankUniqueUpgradesForSlot,
@@ -356,8 +357,8 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       ]);
       const items: NodePowerHeatItem[] = [];
 
-      for (const nodeId of msg.candidateNodeIds) {
-        const delta = computeNodePower(msg.build, nodeId, baseline);
+      const deltas = computeNodePowerBatch(msg.build, msg.candidateNodeIds, baseline);
+      for (const [nodeId, delta] of deltas) {
         if (delta.isAllocated) continue;
         const ehpDeltaPct = Math.round((delta.ehpDelta / baseEhp) * 1000) / 10;
         if (delta.dpsDeltaPct > 0.3 || ehpDeltaPct > 0.3) {
