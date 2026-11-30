@@ -112,7 +112,7 @@ describe('Trilingual benchmark: official entities, endgame affixes and clipboard
     expect(interpolateLocaleStat('增加 {0}% 效果', 'No numeric roll')).toBe('No numeric roll');
   });
 
-  it('Gate 2: at least 85% of real item/jewel/flask affixes localize, and 98% round-trip', () => {
+  it('Gate 2: at least 95% of real item/jewel/flask affixes localize, and 98% round-trip', () => {
     const lines = fixtures.flatMap(({ build }) => Object.values(build.items).flatMap(item => [...item.implicits, ...item.explicits].map(line => ({ game: build.game, line: stripTags(line) })))).filter(({ line }) => line);
     expect(fixtures).toHaveLength(12);
     expect(lines.length).toBeGreaterThan(2000);
@@ -125,7 +125,7 @@ describe('Trilingual benchmark: official entities, endgame affixes and clipboard
         localized++;
         if (canonical(translated, game).toLowerCase() === canonical(line, game).toLowerCase()) roundTrips++;
       }
-      expect(localized / lines.length, `${locale}: ${localized}/${lines.length} affixes`).toBeGreaterThanOrEqual(0.85);
+      expect(localized / lines.length, `${locale}: ${localized}/${lines.length} affixes`).toBeGreaterThanOrEqual(0.95);
       expect(roundTrips / localized, `${locale}: ${roundTrips}/${localized} round trips`).toBeGreaterThanOrEqual(0.98);
     }
   });
@@ -265,7 +265,7 @@ Iron Ring
     expect(results[0]!.totalDps).toBeGreaterThan(0);
   });
 
-  it('Gate 5: official CN/TW terminology, native TW order and at least 90% shared-template alignment', () => {
+  it('Gate 5: official CN/TW terminology, native TW order and at least 95% shared-template alignment', () => {
     const probes = [
       ['10% increased Attack Speed with Quarterstaves', '节杖', '細杖'],
       ['12% increased Damage with Crossbows', '战弩', '十字弓'],
@@ -324,7 +324,7 @@ Iron Ring
         else mismatches.push(`${reference.en}: ${localized}`);
       }
       expect(shared, `${locale} shared official templates`).toBeGreaterThan(200);
-      expect(matched / shared, `${locale}: ${matched}/${shared}; ${mismatches.slice(0, 8).join('; ')}`).toBeGreaterThanOrEqual(0.9);
+      expect(matched / shared, `${locale}: ${matched}/${shared}; ${mismatches.slice(0, 8).join('; ')}`).toBeGreaterThanOrEqual(0.95);
     }
   });
 

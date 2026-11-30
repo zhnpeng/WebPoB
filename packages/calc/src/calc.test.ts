@@ -519,8 +519,8 @@ describe('@webpob/calc', () => {
     const pairs: Array<[string, string, string]> = [
       ['非诅咒光环效果提高 50%', '50% increased effect of Non-Curse Auras from your Skills', "你技能的非诅咒类光环效果提高 50%"],
       ['诅咒效果提高 50%', '50% increased Effect of your Curses', "你所施放诅咒的效果提高 50%"],
-      ['40% 闪电伤害转化为冰霜伤害', '40% of Lightning Damage Converted to Cold Damage', "40% 的闪电伤害转化为冰霜伤害"],
-      ['50% 冰霜伤害转化为火焰伤害', '50% of Cold Damage Converted to Fire Damage', "50% 的冰霜伤害转化为火焰伤害"],
+      ['40% 闪电伤害转化为冰霜伤害', '40% of Lightning Damage Converted to Cold Damage', "40% 的闪电伤害转换为冰霜伤害"],
+      ['50% 冰霜伤害转化为火焰伤害', '50% of Cold Damage Converted to Fire Damage', "50% 的冰霜伤害转换为火焰伤害"],
       ['30% 火焰伤害转化为混沌伤害', '30% of Fire Damage Converted to Chaos Damage', "30% 的火焰伤害转换为混沌伤害"],
     ];
     for (const [zh, en, officialZh] of pairs) {
@@ -679,10 +679,10 @@ describe('@webpob/calc', () => {
       ['每个狂怒球使伤害提高 4%', '4% increased Damage per Frenzy Charge', "每个狂怒球使伤害提高 4%"],
       ['每个耐力球使伤害提高 3%', '3% increased Damage per Endurance Charge', "每个耐力球使伤害提高 3%"],
       ['每个暴击球提供 +10% 暴击伤害加成', '+10% to Critical Strike Multiplier per Power Charge', "每个暴击球 +10% 暴击伤害加成"],
-      ['每 10 点智慧使法术伤害提高 1%', '1% increased Spell Damage per 10 Intelligence', "每 10 点智慧使法术伤害提高 1%"],
+      ['每 10 点智慧使法术伤害提高 1%', '1% increased Spell Damage per 10 Intelligence', "每 10 点智慧可使法术伤害提高 1%"],
       ['每 10 点力量使攻击伤害提高 2%', '2% increased Attack Damage per 10 Strength', "每 10 点力量使攻击伤害提高 2%"],
       ['每 5 点敏捷使伤害提高 1%', '1% increased Damage per 5 Dexterity', "每 5 点敏捷使伤害提高 1%"],
-      ['伤害的 1% 偷取为生命', '1% of Damage Leeched as Life', "伤害的 1% 偷取为生命"],
+      ['伤害的 1% 偷取为生命', '1% of Damage Leeched as Life', "伤害的 1% 转化为生命偷取"],
       ['伤害的 0.5% 偷取为能量护盾', '0.5% of Damage Leeched as Energy Shield', "伤害的 0.5% 转化为能量护盾偷取"],
       ['伤害的 2% 偷取为魔力', '2% of Damage Leeched as Mana', "伤害的 2% 偷取为魔力"],
     ];

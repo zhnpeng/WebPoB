@@ -3,6 +3,48 @@ import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } fr
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 
 describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
+  it('uses official resistance wording while accepting legacy clipboard descriptions', () => {
+    for (const [en, cn, tw, legacy] of [
+      ['+48% to Lightning Resistance', '+48% 闪电抗性', '+48% 閃電抗性', '闪电抗性 +48%'],
+      ['+35% to Cold Resistance', '+35% 冰霜抗性', '+35% 冰冷抗性', '冰霜抗性 +35%'],
+      ['-15% to Chaos Resistance', '-15% 混沌抗性', '-15% 混沌抗性', '混沌抗性 -15%'],
+      ['+10% to all Elemental Resistances', '+10% 全部元素抗性', '+10% 全部元素抗性', '全元素抗性 +10%'],
+    ]) {
+      expect(localizeStatLine(en!, 'zh-CN').replace(/\s/g, '')).toBe(cn!.replace(/\s/g, ''));
+      expect(localizeStatLine(en!, 'zh-TW').replace(/\s/g, '')).toBe(tw!.replace(/\s/g, ''));
+      for (const raw of [cn!, tw!, legacy!]) {
+        expect(normalizeStatLineToEn(raw)).toBe(en);
+        for (const target of ['import', 'export'] as const) expect(normalizeStatLineToPoe2En(raw, { target })).toBe(en);
+      }
+    }
+  });
+
+  it('round-trips conditional uniques, flask triggers, attribute scaling and reordered indexed rolls', () => {
+    const lines = [
+      '+2% to all maximum Elemental Resistances',
+      'Gain 5% of Cold Damage as Extra Fire Damage per 1% Chill Effect on Enemy',
+      'Modifiers to Chance to Suppress Spell Damage also apply to Chance to Avoid Elemental Ailments at 50% of their Value',
+      'Trigger a Socketed Spell when you Use a Skill, with a 4 second Cooldown',
+      'Non-Aura Curses you inflict are not removed from Dying Enemies',
+      '12 Accuracy Rating per 2 Intelligence', '3 Life per 10 Dexterity', '2 Mana per 10 Strength',
+      '4% increased Energy Shield per 10 Strength', '5% increased Evasion Rating per 10 Intelligence',
+      'Used when you take Cold damage from a Hit', 'Removes all Energy Shield',
+      'Has no Attribute Requirements', '+2 to Level of Socketed Support Gems',
+      '25% reduced Charges used', '20% increased Global Accuracy Rating',
+      '+21% to Critical Strike Multiplier for Attack Damage', 'Your Critical Strike Multiplier is 300%',
+      'Base Spell Critical Strike Chance of Spells is equal to that of Main Hand Weapon',
+      '89% increased Spell Critical Strike Chance per Raised Spectre', 'Take no Extra Damage from Critical Strikes',
+      'Minions gain 10% of their Physical Damage as Extra Lightning Damage',
+      'Minions Gain 10% of Physical Damage as Extra Lightning Damage',
+    ];
+    for (const en of lines) for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      const localized = localizeStatLine(en, locale);
+      expect(localized, `${locale}/${en}`).toMatch(/[\u3400-\u9fff]/);
+      expect(localized).not.toMatch(/\[\w+\||\{\d+\}|undefined|NaN/);
+      expect(normalizeStatLineToEn(localized).toLowerCase(), `${locale}/${en}: ${localized}`).toBe(en.toLowerCase());
+    }
+  });
+
   it('keeps the six import families single-line while preserving the Desktop export contract', () => {
     const cases = [
       ['Gain 15% of Damage as Extra Damage of all Elements', '获得相当于伤害 15% 的所有元素额外伤害', '獲得相當於傷害 15% 的所有元素額外傷害'],
