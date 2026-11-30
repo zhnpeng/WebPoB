@@ -9,10 +9,19 @@ const state = { build: createEmptyBuild('poe1'), locale: 'en', transformBuild: v
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => state }));
 
 const worker = vi.hoisted(() => ({ postMessage: vi.fn(), onmessage: undefined as unknown,
-  metadata: vi.fn(async () => ({})), lut: vi.fn(async () => new Uint8Array([1])), runes: vi.fn(async () => ({})) }));
+  buffers: new Map<string, Uint8Array>(),
+  metadata: vi.fn<(...args: unknown[]) => Promise<unknown>>(), lut: vi.fn<(file: string, base?: string) => Promise<Uint8Array>>(), runes: vi.fn(async () => ({})) }));
 vi.mock('@webpob/data', async importOriginal => {
   const original = await importOriginal<typeof import('@webpob/data')>();
+  const fs = await import('node:fs');
+  const data = JSON.parse(fs.readFileSync(new URL('../../public/data/poe1-timeless-jewels.json', import.meta.url), 'utf8'));
+  original.registerTimelessJewelData('poe1', data);
+  const tree = original.hydrateCompactTree(JSON.parse(fs.readFileSync(new URL('../../public/data/poe1-tree-3_30.json', import.meta.url), 'utf8')));
+  original.registerTreeData(tree);
+  worker.metadata.mockImplementation(async () => data);
+  worker.lut.mockImplementation(async file => { const buffer = new Uint8Array([1]); worker.buffers.set(file, buffer); return buffer; });
   return { ...original, loadOfficialTimelessJewels: worker.metadata, loadTimelessLutBuffer: worker.lut,
+    getTimelessLutBuffer: (file: string) => worker.buffers.get(file) ?? null,
     loadOfficialPoe2Runes: worker.runes,
     ...Object.fromEntries(['loadOfficialClasses', 'loadOfficialGems', 'loadOfficialBaseItems', 'loadOfficialUniques',
       'loadOfficialStatMatcher', 'loadOfficialPassiveMods', 'loadOfficialClusterNotables', 'loadOfficialTree'].map(key => [key, vi.fn(async () => ({}))])) };
@@ -86,6 +95,44 @@ describe('Timeless finder frontend integration', () => {
     build.tree.socketedJewels = { 1: 'other', 2: 'old' };
     const next = equipTimelessFinderItem(build, 2, item);
     expect(next.tree.socketedJewels).toEqual({ 1: 'other', 2: 'seed' });
+  });
+
+  it.each([
+    ['Glorious Vanity', 'Bathed in the blood of 100 sacrificed in the name of Doryani', 'r2:gv/socket-26725.bin'],
+    ['Festering Vengeance', 'Subjugating 1 souls in the thrall of Tecrod', 'r2:abyss-tecrod/socket-26725.bin'],
+  ])('hydrates %s socket shards and re-fetches buffers evicted by the LRU', async (name, mod, file) => {
+    vi.stubGlobal('self', worker);
+    try {
+      const { ensureBuildTimelessAssets } = await import('../workers/calc.worker');
+      const build = createEmptyBuild('poe1');
+      build.tree.treeVersion = '3_30';
+      build.items.seed = { ...item, name: name!, explicits: [mod!] };
+      build.tree.socketedJewels = { 26725: 'seed' };
+      await ensureBuildTimelessAssets(build);
+      expect(worker.lut).toHaveBeenCalledWith(file, '/data');
+      worker.lut.mockClear();
+      await ensureBuildTimelessAssets(build);
+      expect(worker.lut).not.toHaveBeenCalled();
+      worker.buffers.delete(file!);
+      await ensureBuildTimelessAssets(build);
+      expect(worker.lut).toHaveBeenCalledWith(file, '/data');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('hydrates both Zorath ascendancy and path region shards', async () => {
+    vi.stubGlobal('self', worker);
+    try {
+      const { ensureBuildTimelessAssets } = await import('../workers/calc.worker');
+      const build = createEmptyBuild('poe1');
+      build.tree.treeVersion = '3_30';
+      build.tree.allocatedNodeIds = [26725];
+      build.items.seed = { ...item, name: 'Reclaimed Malevolence', explicits: ['Binding 1 souls to phylacteries to sustain Zorath'] };
+      build.tree.socketedJewels = { 26725: 'seed' };
+      await ensureBuildTimelessAssets(build);
+      const files = worker.lut.mock.calls.map(([file]) => file);
+      expect(files).toContain('r2:abyss-zorath/ascendancy.bin');
+      expect(files.some(file => file.startsWith('r2:abyss-zorath/region-'))).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('loads PoE 2 rune metadata before browser worker calculation', async () => {
