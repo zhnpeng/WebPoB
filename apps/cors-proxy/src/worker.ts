@@ -1,6 +1,6 @@
 /**
  * Optional lightweight Cloudflare Worker CORS Proxy for WebPoB.
- * Strictly allowlists Path of Building share hosts (pobb.in, pastebin.com, pathofexile.com).
+ * Strictly allowlists Path of Building share hosts over HTTPS with non-executable response headers.
  *
  * Deploy with: `wrangler deploy`
  */
@@ -12,16 +12,91 @@ const ALLOWED_HOSTS = new Set([
   'www.pastebin.com',
   'poe.ninja',
   'www.poe.ninja',
+  'maxroll.gg',
+  'www.maxroll.gg',
   'www.pathofexile.com',
   'pathofexile.com',
   'poe.game.qq.com',
 ]);
 
-const CORS_HEADERS = {
+const MAX_REDIRECT_HOPS = 5;
+const MAX_UPSTREAM_BYTES = 10 * 1024 * 1024;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
 };
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'; sandbox",
+  'Referrer-Policy': 'no-referrer',
+};
+
+const BASE_HEADERS: Record<string, string> = {
+  ...CORS_HEADERS,
+  ...SECURITY_HEADERS,
+};
+
+function isAllowedTarget(url: URL): boolean {
+  return (
+    url.protocol === 'https:' &&
+    url.port === '' &&
+    url.username === '' &&
+    url.password === '' &&
+    ALLOWED_HOSTS.has(url.hostname)
+  );
+}
+
+function resolveSafeContentType(raw: string | null): string {
+  const mime = (raw ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime === 'application/json') return 'application/json; charset=utf-8';
+  return 'text/plain; charset=utf-8';
+}
+
+function jsonError(status: number, error: string): Response {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' },
+  });
+}
+
+async function readBoundedText(res: Response): Promise<{ ok: true; text: string } | { ok: false }> {
+  const declaredLength = Number(res.headers?.get?.('content-length') ?? '');
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_UPSTREAM_BYTES) {
+    await res.body?.cancel?.().catch(() => undefined);
+    return { ok: false };
+  }
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const text = await res.text();
+    if (new TextEncoder().encode(text).byteLength > MAX_UPSTREAM_BYTES) return { ok: false };
+    return { ok: true, text };
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > MAX_UPSTREAM_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false };
+      }
+      chunks.push(value);
+    }
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder('utf-8').decode(merged) };
+}
 
 export default {
   async fetch(
@@ -30,60 +105,97 @@ export default {
     ctx?: { waitUntil?: (promise: Promise<unknown>) => void },
   ): Promise<Response> {
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: 204, headers: BASE_HEADERS });
+    }
+    if (request.method !== 'GET') {
+      return jsonError(405, `Method not allowed: ${request.method}`);
     }
 
     const reqUrl = new URL(request.url);
     const targetParam = reqUrl.searchParams.get('url');
     if (!targetParam) {
-      return new Response(JSON.stringify({ error: 'Missing ?url= parameter' }), {
-        status: 400,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-      });
+      return jsonError(400, 'Missing ?url= parameter');
     }
 
     let targetUrl: URL;
     try {
       targetUrl = new URL(targetParam);
     } catch {
-      return new Response(JSON.stringify({ error: 'Invalid URL' }), {
-        status: 400,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-      });
+      return jsonError(400, 'Invalid URL');
+    }
+
+    if (targetUrl.protocol !== 'https:' || targetUrl.port !== '' || targetUrl.username !== '' || targetUrl.password !== '') {
+      return jsonError(403, 'Target URL must use standard HTTPS without port or credentials');
     }
 
     if (!ALLOWED_HOSTS.has(targetUrl.hostname)) {
-      return new Response(JSON.stringify({ error: `Host not allowed: ${targetUrl.hostname}` }), {
-        status: 403,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-      });
+      return jsonError(403, `Host not allowed: ${targetUrl.hostname}`);
     }
 
-    const edgeCache = (caches as unknown as { default?: Cache }).default;
+    const edgeCache =
+      typeof caches !== 'undefined'
+        ? (caches as unknown as { default?: Cache }).default
+        : undefined;
     const cacheKey = new Request(reqUrl.toString(), { method: 'GET' });
     if (edgeCache) {
       const cached = await edgeCache.match(cacheKey);
       if (cached) {
         const hitHeaders = new Headers(cached.headers);
+        for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+          hitHeaders.set(k, v);
+        }
         hitHeaders.set('X-WebPoB-Cache', 'HIT');
         return new Response(cached.body, { status: cached.status, headers: hitHeaders });
       }
     }
 
-    const upstream = await fetch(targetUrl.toString(), {
-      headers: {
-        'User-Agent': 'WebPoB-CORS-Proxy/0.2 (+https://github.com/zhnpeng/WebPoB)',
-      },
-      ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
-    });
+    let currentUrl = targetUrl;
+    let upstream: Response | null = null;
+    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+      const candidate = await fetch(currentUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': 'WebPoB-CORS-Proxy/0.2 (+https://github.com/zhnpeng/WebPoB)',
+        },
+        ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
+      });
+      if (!REDIRECT_STATUSES.has(candidate.status)) {
+        upstream = candidate;
+        break;
+      }
+      const location = candidate.headers.get('location');
+      await candidate.body?.cancel?.().catch(() => undefined);
+      if (!location) {
+        return jsonError(502, 'Upstream redirect missing Location header');
+      }
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(location, currentUrl);
+      } catch {
+        return jsonError(502, 'Invalid upstream redirect URL');
+      }
+      if (!isAllowedTarget(nextUrl)) {
+        return jsonError(403, `Redirect target not allowed: ${nextUrl.protocol}//${nextUrl.host}`);
+      }
+      currentUrl = nextUrl;
+    }
 
-    const body = await upstream.text();
+    if (!upstream) {
+      return jsonError(502, 'Too many upstream redirects');
+    }
+
+    const bounded = await readBoundedText(upstream);
+    if (!bounded.ok) {
+      return jsonError(413, 'Upstream response too large');
+    }
+    const body = bounded.text;
     const isCacheable = upstream.status === 200 && body.length > 0;
     const response = new Response(body, {
       status: upstream.status,
       headers: {
-        ...CORS_HEADERS,
-        'Content-Type': upstream.headers.get('Content-Type') ?? 'text/plain; charset=utf-8',
+        ...BASE_HEADERS,
+        'Content-Type': resolveSafeContentType(upstream.headers.get('Content-Type')),
         'Cache-Control': isCacheable
           ? 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400'
           : 'no-store',

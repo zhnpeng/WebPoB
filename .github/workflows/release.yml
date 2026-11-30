@@ -58,9 +58,15 @@ jobs:
           node -e "const fs=require('fs'); const v=JSON.parse(fs.readFileSync('apps/web/dist/version.json','utf8')); if (!v.version || !v.gitSha) { throw new Error('version.json is missing version or gitSha'); } console.log('version.json:', JSON.stringify(v));"
 
       - name: Generate release notes
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          GITHUB_REPO: ${{ github.repository }}
         run: |
-          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
-          node scripts/release.mjs notes --tag "$TAG" --repo "${{ github.repository }}" --out release-notes.md
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release tag: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          node scripts/release.mjs notes --tag "$RELEASE_TAG" --repo "$GITHUB_REPO" --out release-notes.md
           cat release-notes.md
 
       - name: Create GitHub Release
