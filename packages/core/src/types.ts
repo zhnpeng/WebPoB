@@ -123,12 +123,28 @@ export interface ModCondition {
  * Discriminated union matching Path of Building's `ModTag` evaluation model.
  * Enables conditional, multiplier-scaled, per-stat, skill-type, and socket-scoped modifiers.
  */
+/** Upstream modifier predicates and numeric transforms; all fields are semantic data. */
 export type ModTag =
-  | { type: 'Condition'; var: string; neg?: boolean }
-  | { type: 'Multiplier'; var: string; limit?: number; base?: number }
-  | { type: 'PerStat'; stat: string; div: number; limit?: number }
-  | { type: 'SkillType'; skillType: string; neg?: boolean }
-  | { type: 'SocketedIn'; slotName?: string; neg?: boolean };
+  | { type: 'Condition'; var: string; varList?: string[]; neg?: boolean }
+  | { type: 'Multiplier'; var: string; div?: number; noFloor?: boolean; limit?: number; limitVar?: string; base?: number; limitTotal?: boolean; limitNegTotal?: boolean }
+  | { type: 'PerStat'; stat: string; statList?: string[]; div: number; divVar?: string; limit?: number; limitVar?: string; base?: number; actor?: string; limitTotal?: boolean; limitNegTotal?: boolean }
+  | { type: 'SkillType'; skillType: string; skillTypeList?: string[]; neg?: boolean }
+  | { type: 'SocketedIn'; slotName?: string; neg?: boolean }
+  | { type: 'DistanceRamp'; ramp: ReadonlyArray<readonly [number, number]> }
+  | { type: 'MultiplierThreshold'; var: string; threshold: number; upper?: boolean; neg?: boolean }
+  | { type: 'StatThreshold'; stat: string; threshold: number; upper?: boolean; neg?: boolean }
+  | { type: 'Limit'; limit?: number; limitVar?: string; limitTotal?: boolean; limitNegTotal?: boolean }
+  | { type: 'PercentStat'; stat: string; statList?: string[]; percent?: number; percentVar?: string; floor?: boolean; base?: number; actor?: string; limit?: number; limitVar?: string; limitTotal?: boolean; limitNegTotal?: boolean }
+  | { type: 'SkillName'; skillName?: string; skillNameList?: string[]; summonSkill?: boolean; includeTransfigured?: boolean; neg?: boolean }
+  | { type: 'SkillId'; skillId: string; neg?: boolean }
+  | { type: 'SkillPart'; skillPart?: number | string; skillPartList?: Array<number | string>; neg?: boolean }
+  | { type: 'SlotName'; slotName?: string; slotNameList?: string[]; neg?: boolean }
+  | { type: 'ActorCondition'; actor?: string; var?: string; varList?: string[]; neg?: boolean }
+  | { type: 'ItemCondition'; itemSlot: string; bothSlots?: boolean; allSlots?: boolean; excludeSelf?: boolean; searchCond?: string; rarityCond?: string; corruptedCond?: boolean; shaperCond?: boolean; elderCond?: boolean; nameCond?: string; neg?: boolean }
+  | { type: 'ModFlagOr'; modFlags: number; neg?: boolean }
+  | { type: 'KeywordFlagAnd'; keywordFlags: number; neg?: boolean }
+  | { type: 'BaseFlag'; baseFlag: string; neg?: boolean }
+  | { type: 'MonsterTag'; monsterTag?: string; monsterTagList?: string[]; neg?: boolean };
 
 export interface Mod {
   name: string;
@@ -735,6 +751,8 @@ export interface CalcDefenceOutput {
   physDamageReduction: number;
   evasion: number;
   evadeChance: number;
+  deflectionRating?: number;
+  deflectChance?: number;
   blockChance: number;
   spellBlockChance: number;
   spellSuppressionChance: number;

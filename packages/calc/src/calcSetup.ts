@@ -59,7 +59,7 @@ import {
 } from './jewelAndTreeSetup.js';
 import { resolveItemEffectiveStats } from './localItem.js';
 import { applyMountainsTeachings } from './martialArtistRuntime.js';
-import { ModDB } from './modDb.js';
+import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import {
   evaluatePersistentBuffAndStanceSkills,
@@ -1908,6 +1908,8 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     game: build.game,
   });
 
+  evaluateAttributesTwoPass(db);
+
   // Evaluate Active Flasks & Tinctures (PoE 1 Mageblood auto-activation, magic utility flask base buffs, Enkindling/Alchemist + global FlaskEffect scaling)
   const alchemistsGeniusEffect = build.game === 'poe1' && cfg.rawInputs?.buffAlchemistsGenius === true ? 10 : 0;
   const flaskEval = evaluateActiveFlasks(build, db.sum('INC', 'FlaskEffect') + alchemistsGeniusEffect, {
@@ -2065,6 +2067,16 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     .map((gem) => getGemById(build.game, gem.gemId))
     .filter((def): def is NonNullable<typeof def> => def?.category === 'active') ?? [];
   const mainHitDef = mainActiveDefs[(initialMainGroup?.mainActiveSkillIndex ?? 1) - 1] ?? mainActiveDefs[0];
+  db.setEvalContext({ ...db.getEvalContext(), skillName: mainHitDef?.name.en,
+    skillId: mainHitDef?.altIds?.find(id => id.endsWith('Player')) ?? mainHitDef?.altIds?.find(id => !/^(?:Metadata\/|SkillGem|SupportGem)/.test(id)) ?? mainHitDef?.id,
+    skillPart: initialMainGroup?.gems.find(g => g.enabled)?.skillPart,
+    slotName: initialMainGroup?.slot,
+    items: Object.fromEntries(nonFlaskEquippedForUniques.map(({ slot, item }) => [slot, {
+      name: item.name, rarity: item.rarity, corrupted: item.corrupted,
+      modifierLines: [...item.implicits, ...item.explicits],
+    }])),
+  });
+  evaluateAttributesTwoPass(db);
   if (mainHitDef && (mainHitDef.modFlags & ModFlag.Hit) !== 0 &&
     !mainHitDef.tags.some((tag) => /^(minion|totem|trap|mine|trigger|meta)$/i.test(tag))) {
     // Upstream combat calculations assume a self-used main skill has hit

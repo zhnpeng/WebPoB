@@ -10,7 +10,30 @@ export interface ModEvalContext {
   stats: Record<string, number>;
   skillTypes?: Record<string, boolean>;
   socketedIn?: string;
+  skillName?: string;
+  skillNameAliases?: string[];
+  summonSkillName?: string;
+  skillId?: string;
+  skillPart?: number | string;
+  slotName?: string;
+  modFlags?: number;
+  keywordFlags?: number;
+  baseFlags?: Record<string, boolean>;
+  actor?: string;
+  actorConditions?: Record<string, Record<string, boolean>>;
+  actorStats?: Record<string, Record<string, number>>;
+  monsterTags?: readonly string[];
+  items?: Record<string, { name?: string; rarity?: string; corrupted?: boolean; shaper?: boolean; elder?: boolean; type?: string; modifierLines?: readonly string[] }>;
+
 }
+
+const unsupportedTagTypesSeen = new Set<string>();
+export function getUnsupportedTagTypesSeen(): readonly string[] { return [...unsupportedTagTypesSeen].sort(); }
+export const SUPPORTED_MOD_TAG_TYPES: ReadonlySet<string> = new Set([
+  'Condition', 'Multiplier', 'PerStat', 'SkillType', 'SocketedIn', 'DistanceRamp',
+  'MultiplierThreshold', 'StatThreshold', 'Limit', 'PercentStat', 'SkillName', 'SkillId',
+  'SkillPart', 'SlotName', 'ActorCondition', 'ItemCondition', 'ModFlagOr', 'KeywordFlagAnd', 'BaseFlag', 'MonsterTag',
+]);
 
 export interface ModTagEvalResult {
   active: boolean;
@@ -754,6 +777,12 @@ function evalConditionVar(varExpr: string, ctx?: ModEvalContext): boolean {
   return evalSingleConditionVar(varExpr, ctx);
 }
 
+function optionalLimit(variable: string | undefined, ctx: ModEvalContext | undefined): number | undefined {
+  if (!variable || !ctx) return undefined;
+  const value = resolveThresholdValue(variable, ctx, false);
+  return value !== 0 || ctx.multipliers[variable] !== undefined || ctx.stats[variable] !== undefined ? value : undefined;
+}
+
 export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResult {
   const tags = mod.tags;
   if (!tags || tags.length === 0) {
@@ -813,6 +842,11 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
 
     switch (tag.type) {
       case 'Condition': {
+        if (tag.varList) {
+          const match = tag.varList.some(v => evalConditionVar(v, ctx));
+          if (tag.neg ? match : !match) return { active: false, scale: 0 };
+          break;
+        }
         if (tag.var === 'DistanceRamp' || tag.var.startsWith('DistanceRamp:')) {
           const encoded = tag.var.startsWith('DistanceRamp:')
             ? parseEncodedDistanceRamp(tag.var.slice('DistanceRamp:'.length))
@@ -853,9 +887,9 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         break;
       }
       case 'SkillType': {
-        const parts = tag.skillType.includes('|')
+        const parts = tag.skillTypeList ?? (tag.skillType.includes('|')
           ? tag.skillType.split('|')
-          : [tag.skillType];
+          : [tag.skillType]);
         let match = parts.some((part) => {
           const trimmed = part.trim();
           const norm = trimmed.toLowerCase().replace(/[\s_-]+/g, '');
@@ -871,8 +905,8 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
       }
       case 'SocketedIn': {
         let match = tag.slotName
-          ? ctx?.socketedIn === tag.slotName
-          : Boolean(ctx?.socketedIn);
+          ? (ctx?.socketedIn ?? ctx?.slotName) === tag.slotName
+          : Boolean(ctx?.socketedIn ?? ctx?.slotName);
         if (tag.neg) match = !match;
         if (!match) {
           return { active: false, scale: 0 };
@@ -937,16 +971,101 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         }
         break;
       }
+      case 'Limit': {
+        const limit = tag.limit ?? optionalLimit(tag.limitVar, ctx);
+        if (limit === undefined || typeof mod.value !== 'number') return { active: false, scale: 0 };
+        const value = mod.value * scale + offset;
+        offset = tag.limitNegTotal ? Math.max(value, limit) : Math.min(value, limit);
+        scale = 0;
+        break;
+      }
+      case 'PercentStat': {
+        if (typeof mod.value !== 'number') return { active: false, scale: 0 };
+        const stats = tag.actor ? ctx?.actorStats?.[tag.actor] ?? ctx?.stats : ctx?.stats;
+        const value = (tag.statList ?? [tag.stat]).reduce((sum, name) => sum + (stats?.[name] ?? 0), 0);
+        const percent = tag.percent ?? (tag.percentVar && ctx ? resolveThresholdValue(tag.percentVar, ctx, false) : 100);
+        let factor = value * percent / 100;
+        if (tag.floor) factor = Math.floor(factor);
+        const limit = tag.limit ?? optionalLimit(tag.limitVar, ctx);
+        if (limit !== undefined && !tag.limitTotal && !tag.limitNegTotal) factor = Math.min(factor, limit);
+        let result = Math.ceil((mod.value * scale + offset) * factor + (tag.base ?? 0));
+        if (limit !== undefined && tag.limitTotal) result = Math.min(result, limit);
+        if (limit !== undefined && tag.limitNegTotal) result = Math.max(result, limit);
+        scale = 0; offset = result;
+        break;
+      }
+      case 'SkillName': {
+        const actual = tag.summonSkill ? ctx?.summonSkillName : ctx?.skillName;
+        const names = tag.skillNameList ?? (tag.skillName ? [tag.skillName] : []);
+        const actualNames = [actual, ...(tag.includeTransfigured ? ctx?.skillNameAliases ?? [] : [])];
+        const match = actualNames.some(name => name !== undefined && names.some(wanted => wanted.toLowerCase() === name.toLowerCase()));
+        if (tag.neg ? match : !match) return { active: false, scale: 0 };
+        break;
+      }
+      case 'SkillId':
+      case 'SkillPart':
+      case 'SlotName': {
+        const actual = tag.type === 'SkillId' ? ctx?.skillId : tag.type === 'SkillPart' ? ctx?.skillPart : ctx?.slotName ?? ctx?.socketedIn;
+        const values = tag.type === 'SkillId' ? [tag.skillId] : tag.type === 'SkillPart' ? tag.skillPartList ?? [tag.skillPart] : tag.slotNameList ?? [tag.slotName];
+        if (actual === undefined) return { active: false, scale: 0 };
+        const match = values.some(value => value === actual);
+        if (tag.neg ? match : !match) return { active: false, scale: 0 };
+        break;
+      }
+      case 'ModFlagOr':
+      case 'KeywordFlagAnd':
+      case 'BaseFlag': {
+        const match = tag.type === 'BaseFlag' ? Boolean(ctx?.baseFlags?.[tag.baseFlag])
+          : tag.type === 'ModFlagOr' ? ctx?.modFlags !== undefined && (ctx.modFlags & tag.modFlags) !== 0
+          : ctx?.keywordFlags !== undefined && (ctx.keywordFlags & tag.keywordFlags) === tag.keywordFlags;
+        if (tag.neg ? match : !match) return { active: false, scale: 0 };
+        break;
+      }
+      case 'ActorCondition': {
+        const conditions = tag.actor ? ctx?.actorConditions?.[tag.actor] : ctx?.conditions;
+        const vars = tag.varList ?? (tag.var ? [tag.var] : []);
+        const match = vars.length ? vars.some(v => Boolean(conditions?.[v])) : tag.actor !== undefined && ctx?.actor === tag.actor;
+        if (tag.neg ? match : !match) return { active: false, scale: 0 };
+        break;
+      }
+      case 'MonsterTag': {
+        if (!ctx?.monsterTags) return { active: false, scale: 0 };
+        const names = tag.monsterTagList ?? (tag.monsterTag ? [tag.monsterTag] : []);
+        const match = ctx.monsterTags.some(t => names.some(n => t.toLowerCase() === n.toLowerCase()));
+        if (tag.neg ? match : !match) return { active: false, scale: 0 };
+        break;
+      }
+      case 'ItemCondition': {
+        const slot = tag.itemSlot.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()).trim();
+        let selected = Object.entries(ctx?.items ?? {}).filter(([name, item]) => tag.allSlots
+          ? !['Jewel', 'Graft'].includes(item.type ?? '') && (!tag.excludeSelf || name !== slot)
+          : tag.bothSlots ? name === `${slot} 1` || name === `${slot} 2` : name === slot);
+        if (tag.bothSlots && selected.length !== 2) selected = [];
+        const matches = selected.flatMap(([, item]) => [
+          ...(tag.nameCond !== undefined ? [item.name?.toLowerCase() === tag.nameCond.toLowerCase()] : []),
+          ...(tag.rarityCond !== undefined ? [item.rarity?.toLowerCase() === tag.rarityCond.toLowerCase()] : []),
+          ...(tag.corruptedCond !== undefined ? [Boolean(item.corrupted) === tag.corruptedCond] : []),
+          ...(tag.shaperCond !== undefined ? [Boolean(item.shaper) === tag.shaperCond] : []),
+          ...(tag.elderCond !== undefined ? [Boolean(item.elder) === tag.elderCond] : []),
+          ...(tag.searchCond !== undefined ? [item.modifierLines?.some(line => line.toLowerCase().includes(tag.searchCond!.toLowerCase())) ?? false] : []),
+        ]);
+        if ((!selected.length && !tag.neg) || !matches.every(match => match !== Boolean(tag.neg))) return { active: false, scale: 0 };
+        break;
+      }
       case 'PerStat': {
-        const statVal =
+        const actorStats = tag.actor ? ctx?.actorStats?.[tag.actor] : undefined;
+        const statContext = actorStats && ctx ? { ...ctx, conditions: ctx.conditions, multipliers: ctx.multipliers, stats: actorStats } : ctx;
+        const statVal = tag.statList ? tag.statList.reduce((sum, stat) => sum + (statContext ? resolveThresholdValue(stat, statContext, true) : 0), 0) :
           tag.stat === 'ShieldArmourAndEvasion'
             ? (ctx?.stats.ShieldArmourAndEvasion ??
                 (ctx?.stats.ShieldArmour ?? 0) + (ctx?.stats.ShieldEvasion ?? 0))
-            : ctx
-              ? resolveThresholdValue(tag.stat, ctx, true)
+            : statContext
+              ? resolveThresholdValue(tag.stat, statContext, true)
               : 0;
-        const div = tag.div > 0 ? tag.div : 1;
+        const divisor = tag.divVar && ctx ? resolveThresholdValue(tag.divVar, ctx, false) : tag.div;
+        const div = divisor > 0 ? divisor : 1;
         let mult = Math.floor(statVal / div + 0.0001);
+        const limit = tag.limit ?? optionalLimit(tag.limitVar, ctx);
         const runtimeLimit = tag as {
           limit?: number;
           limitTotal?: boolean;
@@ -957,28 +1076,29 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
         const useLimitTotal =
           runtimeLimit.limitTotal === true ||
           (runtimeLimit.limitTotal === undefined &&
-            tag.limit !== undefined &&
+            limit !== undefined &&
             ((tag.stat === 'LifeCost' && mod.name === 'DamageGainAsPhysical') ||
               (tag.stat === 'Armour' && /Exposure$/.test(mod.name))));
-        if (tag.limit !== undefined && !useLimitTotal && !runtimeLimit.limitNegTotal) {
-          mult = Math.min(mult, tag.limit);
+        if (limit !== undefined && !useLimitTotal && !runtimeLimit.limitNegTotal) {
+          mult = Math.min(mult, limit);
         }
         scale *= mult;
-        if (offset !== 0) {
-          offset *= mult;
-        }
-        if (tag.limit !== undefined && typeof mod.value === 'number' && mod.value !== 0) {
+        offset = offset * mult + (tag.base ?? 0);
+        if (limit !== undefined && typeof mod.value === 'number') {
           const curTotal = mod.value * scale + offset;
-          if (useLimitTotal && curTotal > tag.limit) {
-            scale = tag.limit / mod.value;
-            offset = 0;
-          } else if (runtimeLimit.limitNegTotal && curTotal < tag.limit) {
-            scale = tag.limit / mod.value;
-            offset = 0;
+          if (useLimitTotal && curTotal > limit) {
+            scale = 0;
+            offset = limit;
+          } else if (runtimeLimit.limitNegTotal && curTotal < limit) {
+            scale = 0;
+            offset = limit;
           }
         }
         break;
       }
+      default:
+        unsupportedTagTypesSeen.add(String((tag as { type: string }).type));
+        return { active: false, scale: 0 };
     }
   }
 

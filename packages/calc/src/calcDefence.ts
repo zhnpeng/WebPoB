@@ -1,3 +1,4 @@
+import { evaluateAttributesTwoPass } from './modDb.js';
 import { evaluateSpiritReservations } from './spiritReservation.js';
 /**
  * Stage 2 — CalcDefence:
@@ -44,6 +45,48 @@ export interface CalcDefenceResult {
   evasionEval: BreakdownCore;
   moveSpeedEval: BreakdownCore;
   momPct: number;
+}
+
+const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+// Upstream Data/Misc.lua monsterAccuracyTable, levels 1–100 (PoB 1 5606cc6 / PoB 2 601768b).
+const POE1_MONSTER_ACCURACY = [
+  14, 15, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29, 31, 32, 34, 35, 37,
+  39, 41, 43, 45, 47, 49, 52, 54, 57, 59, 62, 65, 68, 71, 74, 77, 81, 84, 88, 92,
+  96, 100, 105, 109, 114, 119, 124, 129, 135, 140, 146, 152, 159, 165, 172, 179, 187, 195, 203, 211,
+  220, 229, 238, 247, 257, 268, 279, 290, 301, 314, 326, 339, 352, 366, 381, 396, 412, 428, 444, 462,
+  480, 499, 518, 538, 559, 580, 603, 626, 650, 675, 701, 728, 755, 784, 814, 845, 877, 910, 945, 980,
+] as const;
+const POE2_MONSTER_ACCURACY = [
+  32, 35, 39, 43, 48, 52, 57, 62, 67, 72, 78, 84, 90, 96, 103, 110, 117, 124, 132, 140,
+  149, 158, 167, 176, 186, 196, 207, 218, 230, 242, 254, 267, 281, 295, 309, 325, 340, 356, 373, 391,
+  409, 428, 447, 468, 489, 511, 533, 557, 581, 606, 632, 659, 688, 717, 747, 778, 810, 844, 878, 914,
+  951, 990, 1030, 1071, 1114, 1158, 1204, 1251, 1300, 1351, 1403, 1457, 1514, 1572, 1632, 1694, 1758, 1824, 1893, 1964,
+  2038, 2114, 2192, 2273, 2357, 2444, 2534, 2626, 2722, 2821, 2923, 3029, 3138, 3251, 3368, 3488, 3613, 3741, 3874, 4011,
+] as const;
+
+export function getMonsterAccuracy(game: Build['game'], level: number): number {
+  const index = clamp(Number.isFinite(level) ? Math.round(level) : 1, 1, 100) - 1;
+  return (game === 'poe2' ? POE2_MONSTER_ACCURACY : POE1_MONSTER_ACCURACY)[index]!;
+}
+
+/** Incoming attacks use different hit formulae from outgoing player attacks in PoE 2. */
+export function computeIncomingEvadeChance(game: Build['game'], evasion: number, accuracy: number,
+  options: { cannotEvade?: boolean; alwaysEvade?: boolean; flatEvade?: number; hitChanceMod?: number; evadeMod?: number; cap?: number } = {}): number {
+  if (options.cannotEvade) return 0;
+  if (options.alwaysEvade) return 100;
+  const e = Math.max(0, evasion), a = Math.max(0, accuracy);
+  const rawHit = game === 'poe2' ? (1 - 0.95 * e / Math.max(1, e + 4 * a)) * 100
+    : 1.25 * a / Math.max(1, a + Math.pow(e / 5, 0.9)) * 100;
+  const hit = clamp(Math.round(rawHit), 5, 100);
+  return clamp(Math.round((100 - (hit - (options.flatEvade ?? 0)) * (options.hitChanceMod ?? 1)) * (options.evadeMod ?? 1)), 0, options.cap ?? 95);
+}
+
+export function computeDeflectChance(rating: number, accuracy: number, lucky = false): number {
+  if (rating < 1) return 0;
+  // PoB 2 Modules/Data.lua specifies 95, before the independent lucky roll.
+  const chance = clamp(100 - Math.round(accuracy / Math.max(1, accuracy + rating * 0.12) * 150 - 50), 0, 95);
+  return lucky ? (1 - (1 - chance / 100) ** 2) * 100 : chance;
 }
 
 export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenceResult {
@@ -94,18 +137,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     nightgripWardChaosPct,
   } = setup;
 
-  // 6. Compute Attributes & inject Attribute-derived bonuses per GameRuleset
-  const strStat = db.calcStat('Str');
-  const dexStat = db.calcStat('Dex');
-  const intStat = db.calcStat('Int');
-  const str = Math.round(strStat.total);
-  const dex = Math.round(dexStat.total);
-  const int = Math.round(intStat.total);
-
-  db.setStat('Str', str);
-  db.setStat('Dex', dex);
-  db.setStat('Int', int);
-  db.setStat('LowestAttr', Math.min(str, dex, int));
+  const { str, dex, int } = evaluateAttributesTwoPass(db);
+  const strStat = { ...db.calcStat('Str'), total: str };
+  const dexStat = { ...db.calcStat('Dex'), total: dex };
+  const intStat = { ...db.calcStat('Int'), total: int };
 
   injectAttributeScaling(db, str, dex, int);
 
@@ -1191,13 +1226,30 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const flatPdr = db.sum('BASE', 'PhysDamageReduction');
   const physDamageReduction = Math.min(90, Math.round((armourMit + flatPdr) * 10) / 10);
 
-  // Evasion chance against level-scaled enemy accuracy (Blind reduces enemy Accuracy by 20%)
-  const rawEnemyAcc = 200 + cfg.enemyLevel * 12;
-  const enemyAcc = cfg.enemyBlinded ? rawEnemyAcc * 0.8 : rawEnemyAcc;
-  const evadeChance =
-    evasion > 0 && !db.flag('CannotEvade')
-      ? Math.min(95, Math.max(0, Math.round((1 - (1.25 * enemyAcc) / (enemyAcc + Math.pow(evasion / 5, 0.9))) * 100)))
-      : 0;
+  const enemyAccuracyOverride = auraEnemyDb.override('Accuracy');
+  const baseEnemyAccuracy = getMonsterAccuracy(build.game, cfg.enemyLevel) + auraEnemyDb.sum('BASE', 'Accuracy');
+  const blindEffectMod = 1 + auraEnemyDb.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) / 100;
+  const blindOverride = auraEnemyDb.override('BlindEffect');
+  const blindEffect = blindOverride === null ? blindEffectMod : Math.min(blindOverride / 100, blindEffectMod);
+  const blindAccuracy = cfg.enemyBlinded && !auraEnemyDb.flag('CannotBeBlinded') && !auraEnemyDb.flag('IgnoreBlindHitChance')
+    ? 1 + Math.floor((auraEnemyDb.flag('BlindEffectReversed') ? 20 : -20) * blindEffect) / 100 : 1;
+  let enemyAcc = Math.max(0, enemyAccuracyOverride ?? Math.round(baseEnemyAccuracy * (1 + auraEnemyDb.sum('INC', 'Accuracy') / 100) * auraEnemyDb.more('Accuracy') * blindAccuracy));
+  if (build.game === 'poe2' && db.flag('EnemyAccuracyDistancePenalty')) {
+    enemyAcc = Math.floor(enemyAcc * (1 - (clamp(effEnemyDist, 20, 120) - 20) / 100 * 0.9));
+  }
+  const evadeChance = computeIncomingEvadeChance(build.game, evasion, enemyAcc, {
+    cannotEvade: db.flag('CannotEvade') || auraEnemyDb.flag('CannotBeEvaded'), alwaysEvade: db.flag('AlwaysEvade'),
+    flatEvade: db.sum('BASE', 'EvadeChance'),
+    hitChanceMod: (1 + auraEnemyDb.sum('INC', 'HitChance') / 100) * auraEnemyDb.more('HitChance'),
+    evadeMod: (1 + db.sum('INC', ['EvadeChance', 'MeleeEvadeChance']) / 100) * db.more(['EvadeChance', 'MeleeEvadeChance']),
+    cap: db.max('EvadeChanceMax') ?? 95,
+  });
+  // Upstream leaves flat DeflectionRating outside the INC/MORE-scaled defence conversions.
+  const deflectionRating = build.game === 'poe2' ? Math.max(0, Math.round(db.sum('BASE', 'DeflectionRating') +
+    (evasion * db.sum('BASE', ['EvasionGainAsDeflection', 'DeflectionPerEvasionPct']) / 100 + armour * db.sum('BASE', 'ArmourGainAsDeflection') / 100) *
+    (1 + db.sum('INC', 'DeflectionRating') / 100) * db.more('DeflectionRating'))) : 0;
+  const deflectChance = build.game === 'poe2' ? computeDeflectChance(deflectionRating, enemyAcc, db.flag('DeflectIsLucky')) : 0;
+  const deflectEffect = clamp(40 + db.sum('BASE', 'DeflectEffect'), 0, 100);
 
   const blockMaxOverride = db.override('BlockChanceMax');
   const maxAttackBlock =
@@ -1251,15 +1303,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const manaRegen = Math.round(mana * 0.0175 * (1 + manaRegenInc / 100) * 10) / 10;
 
   // Effective Hit Pool & Max Hit Taken (including Ward, Eldritch Battery & Divine Flesh Ele-Taken-as-Chaos)
-  const eldritchBattery = db.flag('EldritchBattery');
-  const esProtectingLife = eldritchBattery ? 0 : energyShield;
-  const esProtectingMana = eldritchBattery ? energyShield : 0;
   const momPct = Math.min(100, db.sum('BASE', 'DamageTakenFromManaBeforeLife'));
-  const effectiveManaBuffer =
-    momPct > 0
-      ? Math.min(manaUnreserved + esProtectingMana, Math.round((life * momPct) / (100 - momPct + 0.01)))
-      : 0;
-  const totalPool = life + esProtectingLife + ward + effectiveManaBuffer + guardPool;
 
   const avgEleRes = (fireResist + coldResist + lightningResist) / 3;
   const eleAsChaosFrac = Math.min(1, Math.max(0, db.sum('BASE', 'EleTakenAsChaos') / 100));
@@ -1276,7 +1320,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ) *
     fortifyTakenMult *
     globalTakenMult;
-  const armourAppliesToElePct = db.sum('BASE', 'ArmourAppliesToEle');
+  const armourAppliesToElePct = db.sum('BASE', ['ArmourAppliesToEle', 'ArmourAppliesToElementalPct']);
   if (armourAppliesToElePct > 0 && armour > 0) {
     const effectiveEleArmour = armour * (armourAppliesToElePct / 100);
     const eleArmourMitigation =
@@ -1286,12 +1330,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   eleTakenFactor = Math.max(0.05, eleTakenFactor);
   const physTakenFactor =
     Math.max(0.1, 1 - physDamageReduction / 100) * fortifyTakenMult * globalTakenMult;
-  const avoidanceFactor = Math.max(0.15, (1 - evadeChance / 100) * (1 - blockChance / 100));
-
-  const maxPhysHitTaken = Math.round(totalPool / physTakenFactor);
-  const maxEleHitTaken = Math.round(totalPool / eleTakenFactor);
-  const effectiveHitPool = Math.round((totalPool / ((physTakenFactor + eleTakenFactor) / 2)) / avoidanceFactor);
-
   const defence: CalcDefenceOutput = {
     str,
     dex,
@@ -1313,6 +1351,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     physDamageReduction,
     evasion,
     evadeChance,
+    ...(build.game === 'poe2' ? { deflectionRating, deflectChance } : {}),
     blockChance,
     spellBlockChance,
     spellSuppressionChance,
@@ -1329,9 +1368,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     chaosResistOvercap: chaosImmune ? 0 : Math.max(0, chaosRaw - chaosMaxResist),
     chaosMaxResist,
     movementSpeedPct: Math.round(moveSpeedEval.total),
-    effectiveHitPool,
-    maxPhysHitTaken,
-    maxEleHitTaken,
+    effectiveHitPool: 0,
+    maxPhysHitTaken: 0,
+    maxEleHitTaken: 0,
   };
 
   // Automatic LowLife (<= 50% PoE 1 / <= 35% PoE 2) & FullLife derived from unreserved Life
@@ -1516,6 +1555,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       });
     }
   }
+
+  const eldritchBattery = db.flag('EldritchBattery');
+  const esProtectingLife = eldritchBattery ? 0 : defence.energyShield;
+  const esProtectingMana = eldritchBattery ? defence.energyShield : 0;
+  const effectiveManaBuffer = momPct > 0 ? Math.min(defence.manaUnreserved + esProtectingMana,
+    Math.round(defence.life * momPct / (100 - momPct + 0.01))) : 0;
+  const totalPool = Math.max(0, defence.life + esProtectingLife + (defence.ward ?? 0) + effectiveManaBuffer + guardPool);
+  // Blended encounter: equal attack/spell shares. Suppression mitigates only spells;
+  // evasion/block mitigate attacks, spell block mitigates spells, and deflection mitigates attacks.
+  const attackTaken = (1 - defence.evadeChance / 100) * (1 - defence.blockChance / 100) *
+    (1 - deflectChance / 100 * deflectEffect / 100);
+  const spellTaken = (1 - defence.spellBlockChance / 100) * (1 - spellSuppressionChance / 100 * 0.5);
+  const blendedTaken = Math.max(0.000001, (attackTaken + spellTaken) / 2);
+  defence.maxPhysHitTaken = Math.round(totalPool / physTakenFactor);
+  defence.maxEleHitTaken = Math.round(totalPool / eleTakenFactor);
+  defence.effectiveHitPool = Math.round(totalPool / Math.max(0.000001, (physTakenFactor + eleTakenFactor) / 2) / blendedTaken);
 
   return {
     defence,
