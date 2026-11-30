@@ -57,11 +57,18 @@ jobs:
           test -f apps/web/dist/version.json
           node -e "const fs=require('fs'); const v=JSON.parse(fs.readFileSync('apps/web/dist/version.json','utf8')); if (!v.version || !v.gitSha) { throw new Error('version.json is missing version or gitSha'); } console.log('version.json:', JSON.stringify(v));"
 
+      - name: Generate release notes
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          node scripts/release.mjs notes --tag "$TAG" --repo "${{ github.repository }}" --out release-notes.md
+          cat release-notes.md
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           name: WebPoB ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
