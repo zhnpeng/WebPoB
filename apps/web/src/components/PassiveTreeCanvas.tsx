@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -47,6 +47,7 @@ import {
 } from '../utils/ascendancyArt';
 
 const SPATIAL_CELL_SIZE = 320;
+const TimelessFinder = lazy(() => import('./TimelessJewelFinderModal').then(module => ({ default: module.TimelessJewelFinderModal })));
 
 function getNodeRadius(kind: PassiveNode['kind'], isFullOfficial: boolean): number {
   const scale = isFullOfficial ? 2.4 : 1;
@@ -110,6 +111,8 @@ export function PassiveTreeCanvas() {
   const [masteryModalNodeId, setMasteryModalNodeId] = useState<number | null>(null);
   const [jewelModalNodeId, setJewelModalNodeId] = useState<number | null>(null);
   const [jewelModalTab, setJewelModalTab] = useState<'standard' | 'cluster' | 'timeless'>('standard');
+  const [finderSocket, setFinderSocket] = useState<number | null>(null);
+  const closeFinder = useCallback(() => setFinderSocket(null), []);
   const [hoveredClusterNode, setHoveredClusterNode] = useState<{
     name: string;
     nameZh?: string;
@@ -2066,6 +2069,7 @@ export function PassiveTreeCanvas() {
 
   return (
     <div ref={containerRef} className="relative flex-1 w-full h-full overflow-hidden select-none">
+      {finderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><TimelessFinder socketNodeId={finderSocket || undefined} onClose={closeFinder} /></Suspense>}
       <canvas
         ref={canvasRef}
         onMouseDown={handleMouseDown}
@@ -2084,6 +2088,7 @@ export function PassiveTreeCanvas() {
 
       {/* Mobile Compact Top Overlay (< md) */}
       <div className="flex md:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none">
+        {build.game === 'poe1' && <button type="button" data-testid="open-timeless-finder-btn" onClick={() => setFinderSocket(0)} className="pointer-events-auto max-w-full self-start rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-amber-200">{t(locale, 'timeless.open')}</button>}
         <div className="flex items-center gap-1.5 pointer-events-auto">
           <div className="relative flex-1 min-w-0">
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -2343,6 +2348,7 @@ export function PassiveTreeCanvas() {
 
       {/* Desktop Top Overlay Controls (md+) */}
       <div className="hidden md:flex absolute top-3 left-3 right-3 flex-wrap items-center justify-between gap-2 pointer-events-none">
+        {build.game === 'poe1' && <button type="button" data-testid="open-timeless-finder-btn" onClick={() => setFinderSocket(0)} className="pointer-events-auto max-w-full rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1.5 text-xs text-amber-200">{t(locale, 'timeless.open')}</button>}
         {/* Bilingual Search with Jump-to-Match */}
         <div className="flex items-center gap-1.5 pointer-events-auto">
           <div className="relative">
@@ -3141,6 +3147,7 @@ export function PassiveTreeCanvas() {
 
             {jewelModalTab === 'timeless' && build.game === 'poe1' ? (
               <div className="space-y-2 text-xs">
+                <button type="button" onClick={() => { setFinderSocket(jewelModalNodeId); setJewelModalNodeId(null); }} className="max-w-full rounded border border-amber-500/40 px-3 py-2 text-amber-200">{t(locale, 'timeless.open')}</button>
                 <div className="text-[11px] text-zinc-400">
                   {uiText(locale, '选择经典军团永恒珠宝与征服者核心基石（直接生效于当前计算）:', 'Choose an iconic Timeless Jewel & Conqueror Keystone (applies live to calculations):')}
                 </div>

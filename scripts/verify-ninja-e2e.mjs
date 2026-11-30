@@ -30,7 +30,7 @@ const BAD_TEXT_PATTERNS = [
   { name: 'unresolved placeholder', re: /\{\d+\}/ },
   {
     name: 'raw i18n key',
-    re: /\b(?:topbar|tree|stats|nav|sidebar|skills|items|calcs|config|import|notes)\.[a-zA-Z0-9_]+\b/,
+    re: /\b(?:topbar|tree|stats|nav|sidebar|skills|items|calcs|config|import|notes|timeless)\.[a-zA-Z0-9_]+\b/,
   },
 ];
 
@@ -1154,6 +1154,55 @@ async function verifyTrilingualParity(port, viewport, entries) {
   });
 }
 
+async function verifyTimelessFinder(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const poe2 = builds.find(entry => entry.id === 'poe2-stormweaver-spark');
+    const poe1 = builds.find(entry => entry.id === 'poe1-juggernaut-heavy-strike');
+    for (const entry of [poe2, poe1]) {
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${entry.pobCode.trim()}` });
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.game === ${JSON.stringify(entry.game)} &&
+        window.__WEBPOB_STATE__?.().build.level === ${entry.level} && !window.__WEBPOB_STATE__?.().dataLoading`, `${entry.game} finder fixture`);
+      await settledCalcSnapshot(cdp);
+      if (entry.game === 'poe2' && await cdp.evaluate(`document.querySelectorAll('[data-testid="open-timeless-finder-btn"]').length`)) {
+        issues.push('PoE 2 unexpectedly renders Timeless Jewel finder');
+      }
+    }
+    const before = await settledCalcSnapshot(cdp);
+    const beforeStrength = await cdp.evaluate(`Number(Array.from(document.querySelectorAll('aside .text-rose-400')).find(el => el.textContent.trim() === '力量')?.parentElement.querySelector('.font-bold')?.textContent)`);
+    const beforeJewels = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_state_v1')).build.tree.socketedJewels || {}`);
+    await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length).click()`);
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, 'Timeless presets', 60_000);
+    await inspectFunctionalTab(cdp, `Timeless CN ${viewport.name}`, issues);
+    const socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
+    const modalOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+    if (modalOverflow) issues.push('Timeless finder modal horizontal overflow');
+    await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="timeless-preset-chip"]')).find(button => button.textContent.includes('20')).click()`);
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'Timeless seed search', 90_000);
+    const seed = await cdp.evaluate(`document.querySelector('[data-testid="timeless-seed-row"] strong').textContent`);
+    await cdp.evaluate(`document.querySelector('[data-testid="timeless-equip-btn"]').click()`);
+    await waitForBrowser(cdp, `(() => { const build = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
+      const id = build.tree.socketedJewels?.[${socket}]; return Boolean(id && build.items[id]?.name === 'Lethal Pride'); })()`, 'equipped seed', 60_000);
+    await waitForBrowser(cdp, `(() => { const calc = window.__WEBPOB_STATE__().calc; return calc.life !== ${before.life} || calc.armour !== ${before.armour} || calc.totalDps !== ${before.totalDps}; })()`, 'real Timeless worker impact', 60_000);
+    const after = await settledCalcSnapshot(cdp);
+    const afterStrength = await cdp.evaluate(`Number(Array.from(document.querySelectorAll('aside .text-rose-400')).find(el => el.textContent.trim() === '力量')?.parentElement.querySelector('.font-bold')?.textContent)`);
+    if (!(afterStrength > beforeStrength)) issues.push(`Lethal Pride should increase Strength at the allocated socket (${beforeStrength} -> ${afterStrength})`);
+    const equipped = await cdp.evaluate(`(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; return { id: b.tree.socketedJewels[${socket}], allocated: b.tree.allocatedNodeIds.includes(${socket}) }; })()`);
+    if (!equipped.allocated) issues.push('Equipped Timeless socket was not allocated');
+    // Keep the equipped build in storage when switching locale, proving reload LUT hydration too.
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
+    await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && typeof window.__WEBPOB_STATE__ === 'function' && !window.__WEBPOB_STATE__().dataLoading`, 'TW equipped build');
+    await settledCalcSnapshot(cdp);
+    await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length).click()`);
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, 'TW finder metadata', 60_000);
+    const tw = await inspectFunctionalTab(cdp, `Timeless TW ${viewport.name}`, issues);
+    if (!tw.text.includes('永恆')) issues.push('Timeless finder missing Traditional Chinese title');
+    const twOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+    if (twOverflow) issues.push('Traditional Chinese Timeless modal overflow');
+    return { socket, seed, before, after, beforeStrength, afterStrength, beforeJewels, equipped };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds) {
   const checks = [];
 
@@ -1622,6 +1671,11 @@ async function verifyFunctionalRegressions(port, builds) {
     });
   }
 
+  console.log('Checking PoE 1 Timeless Jewel finder, lazy LUTs and live equip impact...');
+  checks.push({ game: 'poe1', id: 'fn-poe1-timeless-jewel-finder', title: 'Timeless seed search and live LUT equip impact',
+    className: 'Juggernaut', ascendancyName: 'TimelessFinder', durationMs: 0,
+    desktop: await verifyTimelessFinder(port, VIEWPORTS[0], builds),
+    mobile: await verifyTimelessFinder(port, VIEWPORTS[1], builds) });
   return checks;
 }
 

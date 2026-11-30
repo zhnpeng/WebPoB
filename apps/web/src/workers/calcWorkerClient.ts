@@ -14,7 +14,16 @@ import type {
   CalcWorkerRequest,
   CalcWorkerResponse,
   NodePowerHeatItem,
+  TimelessSearchOptions,
+  TimelessLiveMatch,
 } from './calc.worker';
+
+export async function searchTimelessJewelsInWorker(build: Build, options: TimelessSearchOptions, locale?: Locale): Promise<TimelessLiveMatch[]> {
+  const result = await sendRequest<Extract<CalcWorkerResponse, { type: 'SEARCH_TIMELESS_JEWEL_RESULT' }>>({
+    type: 'SEARCH_TIMELESS_JEWEL', build, options, locale,
+  });
+  return result.items;
+}
 
 let workerInstance: Worker | null = null;
 let seq = 0;
