@@ -22,15 +22,11 @@ const ALLOWED_WEGAME_POE2_ENDPOINTS = new Set([
 ]);
 
 const ALLOWED_GITHUB_REPO_PATH = '/repos/zhnpeng/WebPoB';
-let inMemoryGitHubStarsCache: { body: string; expiresAt: number } | null = null;
+const MAX_REDIRECT_HOPS = 5;
+const MAX_UPSTREAM_BYTES = 10 * 1024 * 1024; // 10 MiB ceiling for Worker isolate safety
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
-function isAllowedGitHubRepoGet(url: URL): boolean {
-  return (
-    url.protocol === 'https:' &&
-    url.hostname === 'api.github.com' &&
-    url.pathname === ALLOWED_GITHUB_REPO_PATH
-  );
-}
+let inMemoryGitHubStarsCache: { body: string; expiresAt: number } | null = null;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -38,12 +34,157 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Headers': 'Content-Type',
 };
 
-function isAllowedWeGamePost(url: URL): boolean {
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'; sandbox",
+  'Referrer-Policy': 'no-referrer',
+};
+
+const BASE_RESPONSE_HEADERS: Record<string, string> = {
+  ...CORS_HEADERS,
+  ...SECURITY_HEADERS,
+};
+
+function hasSafeHttpsAuthority(url: URL): boolean {
   return (
     url.protocol === 'https:' &&
+    url.port === '' &&
+    url.username === '' &&
+    url.password === ''
+  );
+}
+
+function isAllowedGitHubRepoGet(url: URL): boolean {
+  return (
+    hasSafeHttpsAuthority(url) &&
+    url.hostname === 'api.github.com' &&
+    url.pathname === ALLOWED_GITHUB_REPO_PATH
+  );
+}
+
+function isAllowedWeGamePost(url: URL): boolean {
+  return (
+    hasSafeHttpsAuthority(url) &&
     url.hostname === 'www.wegame.com.cn' &&
     ALLOWED_WEGAME_POE2_ENDPOINTS.has(url.pathname)
   );
+}
+
+function isAllowedGetTarget(url: URL): boolean {
+  return hasSafeHttpsAuthority(url) && ALLOWED_GET_HOSTS.has(url.hostname);
+}
+
+/**
+ * Never echo renderable/executable MIME types (such as text/html or image/svg+xml)
+ * under WebPoB's origin; importers read raw text/JSON via fetch().
+ */
+export function resolveSafeProxyContentType(
+  upstreamContentType: string | null,
+  fallback: 'text/plain; charset=utf-8' | 'application/json; charset=utf-8' = 'text/plain; charset=utf-8',
+): string {
+  const mime = (upstreamContentType ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime === 'application/json') return 'application/json; charset=utf-8';
+  if (mime === 'text/plain') return 'text/plain; charset=utf-8';
+  return fallback;
+}
+
+async function readBoundedText(
+  res: Response,
+  maxBytes = MAX_UPSTREAM_BYTES,
+): Promise<{ ok: true; text: string } | { ok: false }> {
+  const declaredLength = Number(res.headers?.get?.('content-length') ?? '');
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    await res.body?.cancel?.().catch(() => undefined);
+    return { ok: false };
+  }
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const text = await res.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) return { ok: false };
+    return { ok: true, text };
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false };
+      }
+      chunks.push(value);
+    }
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder('utf-8').decode(merged) };
+}
+
+async function fetchAllowlistedGetUpstream(
+  initialUrl: URL,
+): Promise<{ ok: true; response: Response } | { ok: false; status: number; error: string }> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    const upstream = await fetch(currentUrl.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'WebPoB-Proxy/1.0 (+https://webpob.pages.dev)',
+      },
+      // Cloudflare-specific upstream caching hint (ignored outside Workers runtime)
+      ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
+    });
+
+    if (!REDIRECT_STATUSES.has(upstream.status)) {
+      return { ok: true, response: upstream };
+    }
+
+    const location = upstream.headers.get('location');
+    await upstream.body?.cancel?.().catch(() => undefined);
+    if (!location) {
+      return { ok: false, status: 502, error: 'Upstream redirect missing Location header' };
+    }
+
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(location, currentUrl);
+    } catch {
+      return { ok: false, status: 502, error: 'Invalid upstream redirect URL' };
+    }
+
+    if (!isAllowedGetTarget(nextUrl)) {
+      return {
+        ok: false,
+        status: 403,
+        error: `Redirect target not allowed: ${nextUrl.protocol}//${nextUrl.host}`,
+      };
+    }
+    currentUrl = nextUrl;
+  }
+
+  return { ok: false, status: 502, error: 'Too many upstream redirects' };
+}
+
+function jsonError(status: number, error: string): Response {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: { ...BASE_RESPONSE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' },
+  });
+}
+
+function withFreshCacheHitHeaders(cached: Response): Response {
+  const hitHeaders = new Headers(cached.headers);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    hitHeaders.set(k, v);
+  }
+  hitHeaders.set('X-WebPoB-Cache', 'HIT');
+  return new Response(cached.body, { status: cached.status, headers: hitHeaders });
 }
 
 export const onRequest = async (context: {
@@ -52,26 +193,20 @@ export const onRequest = async (context: {
 }): Promise<Response> => {
   const { request } = context;
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: BASE_RESPONSE_HEADERS });
   }
 
   const reqUrl = new URL(request.url);
   const targetParam = reqUrl.searchParams.get('url');
   if (!targetParam) {
-    return new Response(JSON.stringify({ error: 'Missing ?url= parameter' }), {
-      status: 400,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-    });
+    return jsonError(400, 'Missing ?url= parameter');
   }
 
   let targetUrl: URL;
   try {
     targetUrl = new URL(targetParam);
   } catch {
-    return new Response(JSON.stringify({ error: 'Invalid URL' }), {
-      status: 400,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-    });
+    return jsonError(400, 'Invalid URL');
   }
 
   const edgeCache =
@@ -82,18 +217,12 @@ export const onRequest = async (context: {
   // Dedicated read-only POST allowlist for public WeGame PoE 2 Helper share links
   if (request.method === 'POST') {
     if (!isAllowedWeGamePost(targetUrl)) {
-      return new Response(JSON.stringify({ error: `POST target not allowed: ${targetUrl.hostname}${targetUrl.pathname}` }), {
-        status: 403,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-      });
+      return jsonError(403, `POST target not allowed: ${targetUrl.hostname}${targetUrl.pathname}`);
     }
 
     const rawBody = await request.text();
     if (rawBody.length > 4096) {
-      return new Response(JSON.stringify({ error: 'Request body too large' }), {
-        status: 413,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-      });
+      return jsonError(413, 'Request body too large');
     }
 
     const cacheUrl = new URL(reqUrl.origin + reqUrl.pathname);
@@ -103,14 +232,13 @@ export const onRequest = async (context: {
     if (edgeCache) {
       const cached = await edgeCache.match(cacheKey);
       if (cached) {
-        const hitHeaders = new Headers(cached.headers);
-        hitHeaders.set('X-WebPoB-Cache', 'HIT');
-        return new Response(cached.body, { status: cached.status, headers: hitHeaders });
+        return withFreshCacheHitHeaders(cached);
       }
     }
 
     const upstream = await fetch(targetUrl.toString(), {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
         'Origin': 'https://www.wegame.com.cn',
@@ -120,13 +248,25 @@ export const onRequest = async (context: {
       body: rawBody,
     });
 
-    const body = await upstream.text();
+    if (REDIRECT_STATUSES.has(upstream.status)) {
+      await upstream.body?.cancel?.().catch(() => undefined);
+      return jsonError(403, 'Upstream redirect not allowed for POST target');
+    }
+
+    const bounded = await readBoundedText(upstream);
+    if (!bounded.ok) {
+      return jsonError(413, 'Upstream response too large');
+    }
+    const body = bounded.text;
     const isCacheable = upstream.status === 200 && body.includes('"error_code":0');
     const response = new Response(body, {
       status: upstream.status,
       headers: {
-        ...CORS_HEADERS,
-        'Content-Type': upstream.headers.get('Content-Type') ?? 'application/json; charset=utf-8',
+        ...BASE_RESPONSE_HEADERS,
+        'Content-Type': resolveSafeProxyContentType(
+          upstream.headers.get('Content-Type'),
+          'application/json; charset=utf-8',
+        ),
         'Cache-Control': isCacheable
           ? 'public, max-age=600, s-maxage=600, stale-while-revalidate=3600'
           : 'no-store',
@@ -144,10 +284,7 @@ export const onRequest = async (context: {
   }
 
   if (request.method !== 'GET') {
-    return new Response(JSON.stringify({ error: `Method not allowed: ${request.method}` }), {
-      status: 405,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-    });
+    return jsonError(405, `Method not allowed: ${request.method}`);
   }
 
   // Dedicated read-only GitHub repository stargazer count endpoint (edge + memory cached, always HTTP 200)
@@ -156,9 +293,7 @@ export const onRequest = async (context: {
     if (edgeCache) {
       const cached = await edgeCache.match(cacheKey);
       if (cached) {
-        const hitHeaders = new Headers(cached.headers);
-        hitHeaders.set('X-WebPoB-Cache', 'HIT');
-        return new Response(cached.body, { status: cached.status, headers: hitHeaders });
+        return withFreshCacheHitHeaders(cached);
       }
     }
     const now = Date.now();
@@ -166,7 +301,7 @@ export const onRequest = async (context: {
       return new Response(inMemoryGitHubStarsCache.body, {
         status: 200,
         headers: {
-          ...CORS_HEADERS,
+          ...BASE_RESPONSE_HEADERS,
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
           'X-WebPoB-Cache': 'MEM-HIT',
@@ -175,6 +310,7 @@ export const onRequest = async (context: {
     }
     try {
       const ghRes = await fetch(targetUrl.toString(), {
+        redirect: 'manual',
         headers: {
           Accept: 'application/vnd.github+json',
           'User-Agent': 'WebPoB-Proxy/1.0 (+https://webpob.pages.dev)',
@@ -192,7 +328,7 @@ export const onRequest = async (context: {
         const response = new Response(body, {
           status: 200,
           headers: {
-            ...CORS_HEADERS,
+            ...BASE_RESPONSE_HEADERS,
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400',
             'X-WebPoB-Cache': 'MISS',
@@ -213,7 +349,7 @@ export const onRequest = async (context: {
     return new Response(fallbackBody, {
       status: 200,
       headers: {
-        ...CORS_HEADERS,
+        ...BASE_RESPONSE_HEADERS,
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'public, max-age=300, s-maxage=300',
         'X-WebPoB-Cache': 'FALLBACK',
@@ -221,11 +357,12 @@ export const onRequest = async (context: {
     });
   }
 
+  if (!hasSafeHttpsAuthority(targetUrl)) {
+    return jsonError(403, 'Target URL must use standard HTTPS without port or credentials');
+  }
+
   if (!ALLOWED_GET_HOSTS.has(targetUrl.hostname)) {
-    return new Response(JSON.stringify({ error: `Host not allowed: ${targetUrl.hostname}` }), {
-      status: 403,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-    });
+    return jsonError(403, `Host not allowed: ${targetUrl.hostname}`);
   }
 
   // Check Cloudflare Edge Cache first so popular share links return in <50ms without hitting upstream
@@ -233,27 +370,30 @@ export const onRequest = async (context: {
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey);
     if (cached) {
-      const hitHeaders = new Headers(cached.headers);
-      hitHeaders.set('X-WebPoB-Cache', 'HIT');
-      return new Response(cached.body, { status: cached.status, headers: hitHeaders });
+      return withFreshCacheHitHeaders(cached);
     }
   }
 
-  const upstream = await fetch(targetUrl.toString(), {
-    headers: {
-      'User-Agent': 'WebPoB-Proxy/1.0 (+https://webpob.pages.dev)',
-    },
-    // Cloudflare-specific upstream caching hint (ignored outside Workers runtime)
-    ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
-  });
+  const fetched = await fetchAllowlistedGetUpstream(targetUrl);
+  if (!fetched.ok) {
+    return jsonError(fetched.status, fetched.error);
+  }
+  const upstream = fetched.response;
 
-  const body = await upstream.text();
+  const bounded = await readBoundedText(upstream);
+  if (!bounded.ok) {
+    return jsonError(413, 'Upstream response too large');
+  }
+  const body = bounded.text;
   const isCacheable = upstream.status === 200 && body.length > 0;
   const response = new Response(body, {
     status: upstream.status,
     headers: {
-      ...CORS_HEADERS,
-      'Content-Type': upstream.headers.get('Content-Type') ?? 'text/plain; charset=utf-8',
+      ...BASE_RESPONSE_HEADERS,
+      'Content-Type': resolveSafeProxyContentType(
+        upstream.headers.get('Content-Type'),
+        'text/plain; charset=utf-8',
+      ),
       'Cache-Control': isCacheable
         ? 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400'
         : 'no-store',

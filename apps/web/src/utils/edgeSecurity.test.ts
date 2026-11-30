@@ -1,0 +1,138 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { onRequest as proxyOnRequest, resolveSafeProxyContentType } from '../../functions/api/proxy';
+import { onRequest as timelessLutOnRequest } from '../../functions/api/timeless-lut/[[key]]';
+import corsWorker from '../../../cors-proxy/src/worker';
+
+describe('Edge Function security boundaries', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('normalizes proxy Content-Type so HTML/SVG/XML never render under WebPoB origin', () => {
+    expect(resolveSafeProxyContentType('text/html; charset=utf-8')).toBe('text/plain; charset=utf-8');
+    expect(resolveSafeProxyContentType('image/svg+xml')).toBe('text/plain; charset=utf-8');
+    expect(resolveSafeProxyContentType('application/xhtml+xml')).toBe('text/plain; charset=utf-8');
+    expect(resolveSafeProxyContentType('application/json; charset=utf-8')).toBe('application/json; charset=utf-8');
+    expect(resolveSafeProxyContentType('text/plain')).toBe('text/plain; charset=utf-8');
+  });
+
+  it('rejects non-HTTPS schemes, custom ports, URL credentials, and unallowlisted hosts', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('caches', {});
+
+    const forbiddenTargets = [
+      'http://pobb.in/abc/raw',
+      'https://pobb.in:8443/abc/raw',
+      'https://user:secret@pobb.in/abc/raw',
+      'https://example.test/internal',
+      'http://169.254.169.254/latest/meta-data/',
+    ];
+
+    for (const target of forbiddenTargets) {
+      const req = new Request(`https://example.test/api/proxy?url=${encodeURIComponent(target)}`);
+      const res = await proxyOnRequest({ request: req });
+      expect(res.status, target).toBe(403);
+      expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(res.headers.get('Content-Security-Policy')).toContain('sandbox');
+
+      const workerRes = await corsWorker.fetch(req);
+      expect(workerRes.status, `worker:${target}`).toBe(403);
+    }
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('allows HTTPS redirects inside allowlisted hosts while blocking open redirects to untrusted hosts', async () => {
+    vi.stubGlobal('caches', {});
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { Location: 'https://pobb.in/build123/raw' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response('<html><script>alert(1)</script>eNrt...</html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const allowedRes = await proxyOnRequest({
+      request: new Request(
+        `https://example.test/api/proxy?url=${encodeURIComponent('https://www.pobb.in/build123')}`,
+      ),
+    });
+    expect(allowedRes.status).toBe(200);
+    expect(allowedRes.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+    expect(allowedRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(allowedRes.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
+    expect(await allowedRes.text()).toContain('eNrt...');
+
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { Location: 'https://evil.example.test/steal' },
+      }),
+    );
+
+    const blockedRedirect = await proxyOnRequest({
+      request: new Request(
+        `https://example.test/api/proxy?url=${encodeURIComponent('https://pastebin.com/raw/abc')}`,
+      ),
+    });
+    expect(blockedRedirect.status).toBe(403);
+    expect(await blockedRedirect.text()).toContain('Redirect target not allowed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects oversized upstream payloads before exhausting Worker memory', async () => {
+    vi.stubGlobal('caches', {});
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('oversized', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/plain',
+            'Content-Length': String(25 * 1024 * 1024),
+          },
+        }),
+      ),
+    );
+
+    const res = await proxyOnRequest({
+      request: new Request(
+        `https://example.test/api/proxy?url=${encodeURIComponent('https://pobb.in/abc/raw')}`,
+      ),
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it('sets nosniff and sandbox CSP headers on Timeless R2 gateway responses', async () => {
+    vi.stubGlobal('caches', {});
+    const res = await timelessLutOnRequest({
+      request: new Request('https://example.test/api/timeless-lut/gv/socket-26725.bin'),
+      params: { key: ['gv', 'socket-26725.bin'] },
+      env: {
+        TIMELESS_LUTS: {
+          get: async () => ({
+            body: new Response(Uint8Array.of(7, 8, 9)).body!,
+            httpEtag: '"etag-1"',
+          }),
+        },
+      },
+      waitUntil: () => undefined,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toBe('application/octet-stream');
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(res.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
+    expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+  });
+});

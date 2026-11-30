@@ -29,6 +29,8 @@ function timelessR2Development(): Plugin {
     stream.on('open', () => {
       res.setHeader('Content-Type', 'application/octet-stream');
       res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
       if (req.method === 'HEAD') { stream.destroy(); res.end(); } else stream.pipe(res);
     });
   };

@@ -853,7 +853,8 @@ async function cmdDeploy(flags) {
       .filter((rel) => fs.existsSync(path.join(REPO_ROOT, rel)));
     runInherit('git', ['add', ...versionedFiles]);
     runInherit('git', ['commit', '-m', `release: ${tag}`, '--allow-empty']);
-    runInherit('git', ['tag', '-a', tag, '-m', `release ${tag}`]);
+    const tagMessage = notes.trim() ? `release ${tag}\n\n${notes.trim()}` : `release ${tag}`;
+    runInherit('git', ['tag', '-a', tag, '-m', tagMessage]);
     console.log(`  ✓ tagged ${tag}`);
   }
 
@@ -931,6 +932,211 @@ async function cmdDeploy(flags) {
   return smoke.ok ? 0 : 1;
 }
 
+/* ---------------------------- release notes --------------------------- */
+
+const RELEASE_BOILERPLATE_RE = /^(?:release:\s*v?\d+\.\d+\.\d+|(?:chore|docs)\(release\):|merge\s+(?:branch|commit|pull request|remote-tracking))/i;
+
+function isBoilerplateReleaseNote(text, tag) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return true;
+  const escapedTag = String(tag || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^release:?\\s*(?:${escapedTag}|v?\\d+\\.\\d+\\.\\d+)$`, 'i').test(trimmed);
+}
+
+/**
+ * Extracts human-written release highlights from an annotated tag message
+ * (lines after `release vX.Y.Z`) or a `releases.json` notes field.
+ */
+export function extractReleaseHighlights({ tag = '', tagAnnotation = '', releaseNotes = '' } = {}) {
+  const fromTag = String(tagAnnotation || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !isBoilerplateReleaseNote(line, tag));
+
+  const rawSource = fromTag.length > 0
+    ? fromTag.join('\n')
+    : !isBoilerplateReleaseNote(releaseNotes, tag)
+      ? String(releaseNotes).trim()
+      : '';
+
+  if (!rawSource) return [];
+
+  return rawSource
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[-*•]\s+/, '').trim())
+    .filter(Boolean);
+}
+
+function formatCommitBullet({ sha, subject }) {
+  const trimmed = String(subject || '').trim();
+  const conventional = trimmed.match(/^([a-z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$/i);
+  let text = trimmed;
+  if (conventional) {
+    const [, , scope, breaking, desc] = conventional;
+    const prefix = breaking ? '**BREAKING** ' : '';
+    text = scope ? `${prefix}**${scope}**: ${desc.trim()}` : `${prefix}${desc.trim()}`;
+  }
+  return sha ? `- ${text} (\`${sha}\`)` : `- ${text}`;
+}
+
+/**
+ * Filters out release/merge noise and groups commits into readable categories.
+ */
+export function categorizeReleaseCommits(commits = []) {
+  const groups = {
+    features: [],
+    fixes: [],
+    improvements: [],
+    maintenance: [],
+  };
+  const seen = new Set();
+
+  for (const raw of Array.isArray(commits) ? commits : []) {
+    const subject = String(raw?.subject || '').trim();
+    const sha = String(raw?.sha || '').trim();
+    if (!subject || RELEASE_BOILERPLATE_RE.test(subject)) continue;
+    const key = subject.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const item = { sha, subject };
+    if (/^feat(?:\([^)]+\))?!?:/i.test(subject)) {
+      groups.features.push(item);
+    } else if (/^fix(?:\([^)]+\))?!?:/i.test(subject)) {
+      groups.fixes.push(item);
+    } else if (/^(?:chore|docs|test|ci|build)(?:\([^)]+\))?!?:/i.test(subject)) {
+      groups.maintenance.push(item);
+    } else {
+      groups.improvements.push(item);
+    }
+  }
+  return groups;
+}
+
+/**
+ * Builds structured, human-readable GitHub Release Markdown notes from
+ * tag annotations / releases.json highlights and commit history since `prevTag`.
+ */
+export function buildGitHubReleaseNotes({
+  tag,
+  prevTag = '',
+  tagAnnotation = '',
+  releaseNotes = '',
+  commits = [],
+  repoSlug = 'zhnpeng/WebPoB',
+  liveUrl = PROD_URL,
+} = {}) {
+  const safeTag = String(tag || '').trim() || 'HEAD';
+  const highlights = extractReleaseHighlights({ tag: safeTag, tagAnnotation, releaseNotes });
+  const groups = categorizeReleaseCommits(commits);
+  const lines = [];
+
+  if (highlights.length > 0) {
+    lines.push('## Highlights', '');
+    for (const h of highlights) lines.push(`- ${h}`);
+    lines.push('');
+  }
+
+  const sections = [
+    ['### Features', groups.features],
+    ['### Bug Fixes', groups.fixes],
+    ['### Improvements', groups.improvements],
+    ['### Maintenance & Tests', groups.maintenance],
+  ].filter(([, items]) => items.length > 0);
+
+  if (sections.length > 0) {
+    lines.push("## What's Changed", '');
+    for (const [heading, items] of sections) {
+      lines.push(heading, '');
+      for (const item of items) lines.push(formatCommitBullet(item));
+      lines.push('');
+    }
+  } else if (highlights.length === 0) {
+    lines.push(`Release ${safeTag}.`, '');
+  }
+
+  lines.push('## Links', '');
+  if (liveUrl) lines.push(`- **Live App**: ${liveUrl}`);
+  if (prevTag && repoSlug) {
+    lines.push(`- **Full Changelog**: https://github.com/${repoSlug}/compare/${prevTag}...${safeTag}`);
+  } else if (repoSlug && safeTag !== 'HEAD') {
+    lines.push(`- **Commits**: https://github.com/${repoSlug}/commits/${safeTag}`);
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+function findPreviousVersionTag(tag) {
+  const allTags = gitOut(['tag', '-l', 'v*', '--sort=-version:refname'])
+    .split(/\r?\n/)
+    .map((t) => t.trim())
+    .filter((t) => /^v\d+\.\d+\.\d+$/.test(t));
+  const idx = allTags.indexOf(tag);
+  if (idx >= 0 && idx + 1 < allTags.length) return allTags[idx + 1];
+  return gitOut(['describe', '--tags', '--abbrev=0', '--match', 'v*', `${tag}^`]) || '';
+}
+
+function lookupReleaseNotesForTag(tag) {
+  const targetVersion = stripV(tag);
+  const candidates = [loadReleaseState().releases];
+  const originReleases = gitOut(['show', 'origin/main:releases.json']);
+  if (originReleases) {
+    try {
+      const parsed = JSON.parse(originReleases);
+      if (Array.isArray(parsed?.releases)) candidates.push(parsed.releases);
+    } catch { /* ignore */ }
+  }
+  for (const list of candidates) {
+    const hit = list.find((r) => stripV(r?.version) === targetVersion || stripV(r?.tag) === targetVersion);
+    if (hit?.notes && !isBoilerplateReleaseNote(hit.notes, tag)) return String(hit.notes);
+  }
+  return '';
+}
+
+function cmdNotes(flags) {
+  const tag = typeof flags.tag === 'string' && flags.tag.trim()
+    ? flags.tag.trim()
+    : gitOut(['describe', '--tags', '--exact-match', 'HEAD']) || 'HEAD';
+  const prevTag = typeof flags['prev-tag'] === 'string' && flags['prev-tag'].trim()
+    ? flags['prev-tag'].trim()
+    : tag !== 'HEAD' ? findPreviousVersionTag(tag) : '';
+  const repoSlug = typeof flags.repo === 'string' && flags.repo.trim()
+    ? flags.repo.trim()
+    : 'zhnpeng/WebPoB';
+
+  const tagAnnotation = tag !== 'HEAD'
+    ? gitOut(['for-each-ref', '--format=%(contents)', `refs/tags/${tag}`])
+    : '';
+  const releaseNotes = tag !== 'HEAD' ? lookupReleaseNotesForTag(tag) : '';
+  const range = prevTag ? `${prevTag}..${tag}` : `${tag}`;
+  const rawLog = gitOut(['log', '--no-merges', '--format=%h\t%s', ...(prevTag ? [range] : ['-n', '30', range])]);
+  const commits = rawLog
+    ? rawLog.split(/\r?\n/).filter(Boolean).map((line) => {
+        const [sha, ...rest] = line.split('\t');
+        return { sha: sha || '', subject: rest.join('\t').trim() };
+      })
+    : [];
+
+  const md = buildGitHubReleaseNotes({
+    tag,
+    prevTag,
+    tagAnnotation,
+    releaseNotes,
+    commits,
+    repoSlug,
+  });
+
+  if (typeof flags.out === 'string' && flags.out.trim()) {
+    const outPath = path.resolve(REPO_ROOT, flags.out.trim());
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, md, 'utf8');
+    console.log(`✓ Wrote release notes for ${tag} (${commits.length} commits) -> ${outPath}`);
+  } else {
+    process.stdout.write(md);
+  }
+  return 0;
+}
+
 /* -------------------------------- main -------------------------------- */
 
 async function cmdSmoke(flags) {
@@ -957,14 +1163,16 @@ export async function main(argv = process.argv.slice(2)) {
         return await cmdDeploy(flags);
       case 'rollback':
         return await cmdRollback(positional, flags);
+      case 'notes':
+        return cmdNotes(flags);
       case '-h':
       case '--help':
       case 'help':
-        console.log('Usage: node scripts/release.mjs <status|smoke|deploy|rollback> [options]');
+        console.log('Usage: node scripts/release.mjs <status|smoke|deploy|rollback|notes> [options]');
         return 0;
       default:
         console.error(`Unknown command: ${command}`);
-        console.error('Usage: node scripts/release.mjs <status|smoke|deploy|rollback> [options]');
+        console.error('Usage: node scripts/release.mjs <status|smoke|deploy|rollback|notes> [options]');
         return 2;
     }
   } catch (err) {

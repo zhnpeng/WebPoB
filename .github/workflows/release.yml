@@ -31,8 +31,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10.32.1
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -57,11 +55,24 @@ jobs:
           test -f apps/web/dist/version.json
           node -e "const fs=require('fs'); const v=JSON.parse(fs.readFileSync('apps/web/dist/version.json','utf8')); if (!v.version || !v.gitSha) { throw new Error('version.json is missing version or gitSha'); } console.log('version.json:', JSON.stringify(v));"
 
+      - name: Generate release notes
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release tag: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          node scripts/release.mjs notes --tag "$RELEASE_TAG" --repo "$GITHUB_REPO" --out release-notes.md
+          cat release-notes.md
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           name: WebPoB ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

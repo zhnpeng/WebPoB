@@ -18,6 +18,9 @@ const {
   formatDeploymentsTable,
   resolveRollbackTarget,
   recordDeployLog,
+  extractReleaseHighlights,
+  categorizeReleaseCommits,
+  buildGitHubReleaseNotes,
 } = release;
 
 const RELEASES = [
@@ -287,5 +290,79 @@ describe('recordDeployLog', () => {
     symlinkSync(docsDir, alias, 'junction');
     recordDeployLog(entry, { docsDir, mirrorDocsDir: alias });
     expect(readFileSync(join(docsDir, index), 'utf8').match(/^\| .*`PROD_DEPLOY`/gm)).toHaveLength(1);
+  });
+});
+
+describe('GitHub release notes generation', () => {
+  it('prefers non-boilerplate annotated tag notes over releases.json fallback', () => {
+    expect(
+      extractReleaseHighlights({
+        tag: 'v0.4.0',
+        tagAnnotation: 'release v0.4.0\n\nPoE 1 Timeless Jewel Finder\n- Added R2 sharded LUTs',
+        releaseNotes: 'Fallback note',
+      }),
+    ).toEqual(['PoE 1 Timeless Jewel Finder', 'Added R2 sharded LUTs']);
+
+    expect(
+      extractReleaseHighlights({
+        tag: 'v0.4.0',
+        tagAnnotation: 'release v0.4.0',
+        releaseNotes: 'Human summary from releases.json',
+      }),
+    ).toEqual(['Human summary from releases.json']);
+
+    expect(
+      extractReleaseHighlights({
+        tag: 'v0.4.0',
+        tagAnnotation: 'release v0.4.0',
+        releaseNotes: 'release v0.4.0',
+      }),
+    ).toEqual([]);
+  });
+
+  it('categorizes conventional commits and strips release/merge noise', () => {
+    const groups = categorizeReleaseCommits([
+      { sha: '1111111', subject: 'release: v0.4.0' },
+      { sha: '2222222', subject: "Merge branch 'feature' into main" },
+      { sha: '3333333', subject: 'docs(release): record v0.4.0 production deploy' },
+      { sha: '4444444', subject: 'feat(web): add PoE 1 Timeless Jewel Finder' },
+      { sha: '5555555', subject: 'fix(calc): handle Devotion dual-mod scaling' },
+      { sha: '6666666', subject: 'refactor(calc): simplify jewel socket lookup' },
+      { sha: '7777777', subject: 'test(oracle): add timeless golden snapshots' },
+      { sha: '8888888', subject: 'feat(web): add PoE 1 Timeless Jewel Finder' },
+    ]);
+
+    expect(groups.features).toHaveLength(1);
+    expect(groups.fixes).toHaveLength(1);
+    expect(groups.improvements).toHaveLength(1);
+    expect(groups.maintenance).toHaveLength(1);
+  });
+
+  it('builds structured Markdown notes with Highlights, categorized commits, Live App, and Full Changelog', () => {
+    const md = buildGitHubReleaseNotes({
+      tag: 'v0.4.0',
+      prevTag: 'v0.3.6',
+      tagAnnotation: 'release v0.4.0\n\nAll 11 Timeless Jewels with live worker preview',
+      commits: [
+        { sha: 'aaa1111', subject: 'feat(web): add Timeless Jewel Finder modal' },
+        { sha: 'bbb2222', subject: 'fix(calc): reconcile Glorious Vanity keystones' },
+        { sha: 'ccc3333', subject: 'Add upstream timeless oracle coverage' },
+        { sha: 'ddd4444', subject: 'release: v0.4.0' },
+      ],
+      repoSlug: 'example-org/webpob-demo',
+      liveUrl: 'https://example.test',
+    });
+
+    expect(md).toContain('## Highlights');
+    expect(md).toContain('- All 11 Timeless Jewels with live worker preview');
+    expect(md).toContain("### Features");
+    expect(md).toContain('- **web**: add Timeless Jewel Finder modal (`aaa1111`)');
+    expect(md).toContain("### Bug Fixes");
+    expect(md).toContain('- **calc**: reconcile Glorious Vanity keystones (`bbb2222`)');
+    expect(md).toContain("### Improvements");
+    expect(md).toContain('- Add upstream timeless oracle coverage (`ccc3333`)');
+    expect(md).not.toContain('release: v0.4.0');
+    expect(md).toContain('- **Live App**: https://example.test');
+    expect(md).toContain('- **Full Changelog**: https://github.com/example-org/webpob-demo/compare/v0.3.6...v0.4.0');
   });
 });
