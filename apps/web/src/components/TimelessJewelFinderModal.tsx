@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Plus, Search, X } from 'lucide-react';
 import type { Build, Item } from '@webpob/core';
 import { getTreeForGame, loadOfficialTimelessJewels, loadTimelessLutBuffer } from '@webpob/data';
 import { buildTimelessJewelItemText, buildTimelessTradeQueryJson, getPopularTimelessModPresets,
@@ -8,6 +9,7 @@ import { buildTimelessJewelItemText, buildTimelessTradeQueryJson, getPopularTime
 import { parseItemText } from '@webpob/codec';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { filterTimelessTargetMods, getTimelessModSubtitle } from '../utils/timelessModSearch';
 import { searchTimelessJewelsInWorker } from '../workers/calcWorkerClient';
 import type { TimelessLiveMatch } from '../workers/calc.worker';
 
@@ -38,6 +40,8 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const [scope, setScope] = useState<'allocated' | 'all_in_radius'>('allocated');
   const [desired, setDesired] = useState<Array<{ modId: number; weight: number; minCount: number }>>([]);
   const [filter, setFilter] = useState('');
+  const [modDropdownOpen, setModDropdownOpen] = useState(false);
+  const [activeModIndex, setActiveModIndex] = useState(0);
   const [minimum, setMinimum] = useState(0);
   const [exactSeed, setExactSeed] = useState('');
   const [rows, setRows] = useState<TimelessLiveMatch[]>([]);
@@ -46,6 +50,10 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const generation = useRef(0);
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
+  const modSearchContainerRef = useRef<HTMLDivElement>(null);
+  const modSearchInputRef = useRef<HTMLInputElement>(null);
+  const modDropdownOpenRef = useRef(false);
+  modDropdownOpenRef.current = modDropdownOpen;
   useEffect(() => {
     let alive = true;
     void loadOfficialTimelessJewels('poe1', '/data').then(data => {
@@ -55,7 +63,13 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     const previous = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        if (modDropdownOpenRef.current) {
+          setModDropdownOpen(false);
+          return;
+        }
+        onClose();
+      }
       if (event.key === 'Tab') {
         const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), summary') ?? [])
           .filter(element => element.getClientRects().length > 0);
@@ -64,8 +78,20 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
       }
     };
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      if (modDropdownOpenRef.current && modSearchContainerRef.current && !modSearchContainerRef.current.contains(event.target as Node)) {
+        setModDropdownOpen(false);
+      }
+    };
     document.addEventListener('keydown', key);
-    return () => { alive = false; generation.current++; document.removeEventListener('keydown', key); previous?.focus(); };
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    return () => {
+      alive = false;
+      generation.current++;
+      document.removeEventListener('keydown', key);
+      document.removeEventListener('mousedown', handleOutsideMouseDown);
+      previous?.focus();
+    };
   }, [onClose]);
   const jewels = useMemo(() => ready ? listTimelessFinderJewels(locale) : [], [ready, locale]);
   const jewel = jewels.find(jewel => jewel.id === jewelKey);
@@ -84,7 +110,12 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   }, [sockets, socket]);
   const selectedConqueror = jewel?.conquerors.find(entry => entry.id === conqueror) ?? jewel?.conquerors[0];
   const mods = useMemo(() => jewel?.supportsSeedSearch ? listSearchableTimelessMods(jewelKey, locale) : [], [jewel, jewelKey, locale]);
+  const filteredMods = useMemo(() => filterTimelessTargetMods(mods, filter, locale), [mods, filter, locale]);
+  const desiredModIds = useMemo(() => new Set(desired.map(entry => entry.modId)), [desired]);
   const presets = jewel?.supportsSeedSearch ? getPopularTimelessModPresets(jewelKey, locale) : [];
+  useEffect(() => {
+    setActiveModIndex(0);
+  }, [filter, jewelKey]);
   const devotionMods = useMemo(() => ready ? listMilitantFaithDevotionMods(locale) : [], [ready, locale]);
   const ascendancyNotables = useMemo(() => ready ? listZorathAscendancyNotables(locale) : [], [ready, locale]);
   const invalidate = () => { generation.current++; setBusy(false); setRows([]); setNotice(''); };
@@ -150,7 +181,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.socket')}<select data-testid="timeless-socket-select" className={inputClass} value={socket} onChange={event => { invalidate(); setSocket(Number(event.target.value)); }}>
             {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}</select></label>
-          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.jewel')}<select data-testid="timeless-jewel-select" className={inputClass} value={jewelKey} onChange={event => { invalidate(); setJewelKey(event.target.value as TimelessFinderJewelId); setDesired([]); setExactSeed(''); setConqueror(''); setRequiredAscendancy(''); setFilter(''); }}>
+          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.jewel')}<select data-testid="timeless-jewel-select" className={inputClass} value={jewelKey} onChange={event => { invalidate(); setJewelKey(event.target.value as TimelessFinderJewelId); setDesired([]); setExactSeed(''); setConqueror(''); setRequiredAscendancy(''); setFilter(''); setModDropdownOpen(false); }}>
             <optgroup label={uiText(locale, '经典军团 / 卡尔古', 'Classic Legion / Kalguur', '經典軍團 / 卡爾古')}>{jewels.filter(entry => ['gloriousVanity', 'lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'].includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</optgroup>
             <optgroup label={uiText(locale, '深渊永恒珠宝', 'Abyssal Timeless Jewels', '深淵永恆珠寶')}>{jewels.filter(entry => !['gloriousVanity', 'lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'].includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</optgroup></select></label>
           <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.conqueror')}<select data-testid="timeless-conqueror-select" className={inputClass} value={conqueror === 'any' ? 'any' : selectedConqueror?.id ?? ''} onChange={event => { invalidate(); setConqueror(event.target.value); }}>
@@ -166,8 +197,117 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         {!jewel.supportsSeedSearch ? <><p className="break-words text-sm text-amber-200">{jewel.unsupportedReason}</p><label className="grid gap-1 text-xs">{t(locale, 'timeless.seed')}<input className={inputClass} type="number" min={100} max={8000} value={exactSeed || 100} onChange={event => setExactSeed(event.target.value)} /></label>{actions(Number(exactSeed || 100))}</> : <>
           <div className="flex min-w-0 flex-wrap gap-2" aria-label={t(locale, 'timeless.scope')}>{(['allocated', 'all_in_radius'] as const).map(value => <button key={value} type="button" aria-pressed={scope === value} className={`${buttonClass} ${scope === value ? 'ring-1 ring-amber-300 bg-amber-500/30' : 'opacity-70'}`} onClick={() => { invalidate(); setScope(value); }}>{t(locale, value === 'allocated' ? 'timeless.allocated' : 'timeless.allInRadius')}</button>)}</div>
           <div className="min-w-0 space-y-2"><h3 className="text-xs text-zinc-400">{t(locale, 'timeless.presets')}</h3><div className="flex min-w-0 flex-wrap gap-2">{presets.map(mod => <button type="button" key={mod.id} data-testid="timeless-preset-chip" className={buttonClass} onClick={() => addMod(mod.id, true)}>{mod.displayName}</button>)}</div></div>
-          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.searchMods')}<input className={inputClass} value={filter} onChange={event => setFilter(event.target.value)} /></label>
-          <select className={`${inputClass} w-full`} aria-label={t(locale, 'timeless.desiredMods')} value="" onChange={event => { if (event.target.value) addMod(Number(event.target.value)); }}><option value="">{t(locale, 'timeless.desiredMods')}</option>{mods.filter(mod => mod.searchText.includes(filter.toLocaleLowerCase(locale))).map(mod => <option key={mod.id} value={mod.id}>{mod.displayName}</option>)}</select>
+          <div ref={modSearchContainerRef} className="relative min-w-0 space-y-1.5">
+            <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
+              <label htmlFor="timeless-mod-search-input" className="font-medium text-zinc-200">{t(locale, 'timeless.desiredMods')}</label>
+              <span className="text-[11px] text-zinc-400">{filteredMods.length} / {mods.length}</span>
+            </div>
+            <div className="relative flex min-w-0 items-center">
+              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+              <input
+                ref={modSearchInputRef}
+                id="timeless-mod-search-input"
+                type="text"
+                role="combobox"
+                aria-expanded={modDropdownOpen}
+                aria-controls="timeless-mod-listbox"
+                aria-autocomplete="list"
+                data-testid="timeless-mod-search-input"
+                className={`${inputClass} w-full pl-8 pr-8`}
+                placeholder={t(locale, 'timeless.searchModsPlaceholder')}
+                value={filter}
+                onFocus={() => setModDropdownOpen(true)}
+                onChange={event => {
+                  setFilter(event.target.value);
+                  setModDropdownOpen(true);
+                }}
+                onKeyDown={event => {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    setModDropdownOpen(true);
+                    setActiveModIndex(current => filteredMods.length ? (current + 1) % filteredMods.length : 0);
+                  } else if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    setModDropdownOpen(true);
+                    setActiveModIndex(current => filteredMods.length ? (current - 1 + filteredMods.length) % filteredMods.length : 0);
+                  } else if (event.key === 'Enter' && modDropdownOpen && filteredMods.length > 0) {
+                    event.preventDefault();
+                    const picked = filteredMods[Math.min(activeModIndex, filteredMods.length - 1)];
+                    if (picked) addMod(picked.id);
+                  } else if (event.key === 'Escape' && modDropdownOpen) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setModDropdownOpen(false);
+                  }
+                }}
+              />
+              {filter && (
+                <button
+                  type="button"
+                  data-testid="timeless-mod-search-clear"
+                  aria-label={uiText(locale, '清空搜索', 'Clear search', '清除搜尋')}
+                  className="absolute right-2 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+                  onClick={() => {
+                    setFilter('');
+                    setModDropdownOpen(true);
+                    modSearchInputRef.current?.focus();
+                  }}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {modDropdownOpen && (
+              <div
+                id="timeless-mod-listbox"
+                role="listbox"
+                data-testid="timeless-mod-listbox"
+                className="max-h-56 w-full min-w-0 overflow-y-auto rounded-lg border border-[#343b54] bg-[#131927] p-1 shadow-xl"
+              >
+                {filteredMods.length === 0 ? (
+                  <p className="px-2.5 py-2 text-xs text-zinc-400">{t(locale, 'timeless.noMatchingMods')}</p>
+                ) : (
+                  filteredMods.map((mod, index) => {
+                    const isAdded = desiredModIds.has(mod.id);
+                    const isActive = index === activeModIndex;
+                    const subtitle = getTimelessModSubtitle(mod);
+                    return (
+                      <button
+                        key={mod.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isAdded}
+                        data-testid="timeless-mod-option"
+                        className={`flex w-full min-w-0 items-start justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          isActive ? 'bg-amber-500/20 text-amber-100' : 'text-zinc-200 hover:bg-white/5'
+                        }`}
+                        onMouseEnter={() => setActiveModIndex(index)}
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={() => addMod(mod.id)}
+                      >
+                        <span className="min-w-0 flex-1 break-words">
+                          <span className="block font-medium leading-snug">{mod.displayName}</span>
+                          {subtitle && (
+                            <span className="mt-0.5 block text-[11px] leading-snug text-zinc-400">{subtitle}</span>
+                          )}
+                        </span>
+                        <span
+                          className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                            isAdded
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                          }`}
+                        >
+                          {isAdded ? <Check className="h-3 w-3" aria-hidden="true" /> : <Plus className="h-3 w-3" aria-hidden="true" />}
+                          {t(locale, isAdded ? 'timeless.addedMod' : 'timeless.addMod')}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
           {desired.map((mod, index) => <div key={mod.modId} className="flex min-w-0 flex-wrap items-center gap-2 text-xs"><span className="min-w-0 flex-1 basis-40 break-words">{mods.find(entry => entry.id === mod.modId)?.displayName}</span>
             {(['weight', 'minCount'] as const).map(key => <label key={key} className="grid gap-1">{t(locale, key === 'weight' ? 'timeless.weight' : 'timeless.minCount')}<input className={`${inputClass} w-20`} type="number" min={key === 'minCount' ? 0 : undefined} value={mod[key]} onChange={event => { invalidate(); setDesired(current => current.map((entry, i) => i === index ? { ...entry, [key]: key === 'minCount' ? Math.max(0, Math.floor(Number(event.target.value))) : Number(event.target.value) } : entry)); }} /></label>)}
             <button type="button" className={buttonClass} aria-label={uiText(locale, '移除', 'Remove', '移除')} onClick={() => { invalidate(); setDesired(current => current.filter(entry => entry.modId !== mod.modId)); }}>×</button></div>)}

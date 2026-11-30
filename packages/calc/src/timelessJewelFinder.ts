@@ -104,11 +104,16 @@ export function listTimelessJewelSockets(tree: PassiveTreeData, allocatedNodeIds
 }
 function modDescription(id: number, entry: LegionPassive, locale: Locale): SearchableTimelessMod {
   const statLines = entry.sd.map(line => localizeStatLine(line, locale));
+  const statLinesZhCn = entry.sd.map(line => localizeStatLine(line, 'zh-CN'));
+  const statLinesZhTw = entry.sd.map(line => localizeStatLine(line, 'zh-TW'));
   // Descriptive translated stats are clearer than untranslated internal "Add ..." labels.
   const translatedName = localizeStatLine(entry.dn, locale);
+  const translatedNameZhCn = localizeStatLine(entry.dn, 'zh-CN');
+  const translatedNameZhTw = localizeStatLine(entry.dn, 'zh-TW');
   const displayName = locale === 'en' ? entry.dn.trim() : /[\u3400-\u9fff]/.test(translatedName) ? translatedName : statLines.join(' · ');
   return { id, rawId: entry.id, mode: mode(entry), displayName, statLines,
-    searchText: [entry.dn, entry.id, ...entry.sd, displayName, ...statLines].join(' ').toLocaleLowerCase(locale) };
+    searchText: [entry.dn, entry.id, ...entry.sd, displayName, translatedNameZhCn, translatedNameZhTw, ...statLines, ...statLinesZhCn, ...statLinesZhTw]
+      .join(' ').toLocaleLowerCase(locale) };
 }
 export function listSearchableTimelessMods(jewelKey: SearchableTimelessJewelKey, locale: Locale): SearchableTimelessMod[] {
   const data = dataset();
@@ -118,7 +123,14 @@ export function listSearchableTimelessMods(jewelKey: SearchableTimelessJewelKey,
     return entry && !entry.ks && entry.sd.length && (r2 || isNotable(entry)) ? [modDescription(id, entry, locale)] : [];
   });
   const pseudo = jewelKey === 'lethalPride' ? [-2, 'totalStrength'] : jewelKey === 'brutalRestraint' ? [-3, 'totalDexterity'] : jewelKey === 'militantFaith' ? [-4, 'totalDevotion'] : null;
-  if (pseudo) mods.unshift({ id: Number(pseudo[0]), rawId: String(pseudo[1]), mode: 'add', displayName: message(locale, String(pseudo[1])), statLines: [message(locale, String(pseudo[1]))], searchText: message(locale, String(pseudo[1])).toLowerCase() });
+  if (pseudo) {
+    const key = String(pseudo[1]);
+    const label = message(locale, key);
+    mods.unshift({
+      id: Number(pseudo[0]), rawId: key, mode: 'add', displayName: label, statLines: [label],
+      searchText: [key, message('en', key), message('zh-CN', key), message('zh-TW', key)].join(' ').toLocaleLowerCase(locale),
+    });
+  }
   return mods;
 }
 const PRESETS: Partial<Record<SearchableTimelessJewelKey, number[]>> = {

@@ -1186,6 +1186,20 @@ async function verifyTimelessFinder(port, viewport, builds) {
     const socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
     const modalOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
     if (modalOverflow) issues.push('Timeless finder modal horizontal overflow');
+    // Exercise target affix searchable combobox (bilingual keyword filtering + zero dropdown overflow)
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="timeless-mod-search-input"]');
+      if (!input) return;
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(input, '双倍');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-mod-option"]').length > 0`, 'Timeless target affix search results', 15_000);
+    const searchOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+    if (searchOverflow) issues.push('Timeless finder modal horizontal overflow while mod search open');
+    await cdp.evaluate(`document.querySelector('[data-testid="timeless-mod-search-clear"]')?.click()`);
+    await cdp.evaluate(`document.querySelector('[data-testid="timeless-mod-search-input"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="timeless-preset-chip"]')).find(button => button.textContent.includes('20')).click()`);
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'Timeless seed search', 90_000);
     const seed = await cdp.evaluate(`document.querySelector('[data-testid="timeless-seed-row"] strong').textContent`);

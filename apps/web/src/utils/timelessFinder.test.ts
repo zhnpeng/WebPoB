@@ -3,7 +3,9 @@ import type { Build, Item } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { listSearchableTimelessMods } from '@webpob/calc';
 import { chooseTimelessFinderSocket, equipTimelessFinderItem, TimelessJewelFinderModal } from '../components/TimelessJewelFinderModal';
+import { filterTimelessTargetMods, getTimelessModSubtitle } from './timelessModSearch';
 
 const state = { build: createEmptyBuild('poe1'), locale: 'en', transformBuild: vi.fn() };
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => state }));
@@ -145,5 +147,50 @@ describe('Timeless finder frontend integration', () => {
       expect(worker.runes).toHaveBeenCalledWith('/data');
       expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'CALC_BUILD_RESULT', requestId: 99 }));
     } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('filters Timeless target affixes with multi-token bilingual search (EN/zh-CN/zh-TW) and relevance ranking', () => {
+    const lethalZh = listSearchableTimelessMods('lethalPride', 'zh-CN');
+    const faithTw = listSearchableTimelessMods('militantFaith', 'zh-TW');
+    const hubrisZh = listSearchableTimelessMods('elegantHubris', 'zh-CN');
+
+    // Empty query returns full catalog
+    expect(filterTimelessTargetMods(lethalZh, '   ', 'zh-CN')).toHaveLength(lethalZh.length);
+
+    // Multi-token Simplified Chinese, Traditional Chinese & English cross-locale search on Lethal Pride
+    const ddZh = filterTimelessTargetMods(lethalZh, '双倍 伤害', 'zh-CN');
+    const ddEn = filterTimelessTargetMods(lethalZh, 'double damage', 'zh-CN');
+    const ddTw = filterTimelessTargetMods(lethalZh, '兩倍 傷害', 'zh-CN');
+    expect(ddZh.length).toBeGreaterThan(0);
+    expect(ddEn.map(m => m.id)).toEqual(ddZh.map(m => m.id));
+    expect(ddTw.map(m => m.id)).toEqual(ddZh.map(m => m.id));
+
+    // Pseudo-stats match across EN/zh-CN/zh-TW
+    expect(filterTimelessTargetMods(lethalZh, 'strength', 'zh-CN').some(m => m.id === -2)).toBe(true);
+    expect(filterTimelessTargetMods(lethalZh, '力量', 'zh-CN').some(m => m.id === -2)).toBe(true);
+    expect(filterTimelessTargetMods(faithTw, '奉献', 'zh-TW').some(m => m.id === -4)).toBe(true);
+    expect(filterTimelessTargetMods(faithTw, 'devotion', 'zh-TW').some(m => m.id === -4)).toBe(true);
+
+    // Unmatched query returns empty list
+    expect(filterTimelessTargetMods(lethalZh, 'nonexistent_affix_xyz', 'zh-CN')).toEqual([]);
+
+    // Relevance ranking prioritizes prefix match on displayName over secondary stat match
+    const ranked = filterTimelessTargetMods(
+      [
+        { id: 1, rawId: 'a', mode: 'add', displayName: '次要词缀', statLines: ['+20 力量'], searchText: '次要词缀 +20 力量 strength' },
+        { id: 2, rawId: 'b', mode: 'add', displayName: '总力量', statLines: ['总力量'], searchText: '总力量 total strength' },
+        { id: 3, rawId: 'c', mode: 'add', displayName: '力量上限', statLines: ['力量上限'], searchText: '力量上限 strength' },
+      ],
+      '力量',
+      'zh-CN',
+    );
+    expect(ranked.map(m => m.id)).toEqual([3, 2, 1]);
+
+    // Subtitle omits exact duplicates and preserves distinct stat lines (e.g. EN Elegant Hubris notables)
+    expect(getTimelessModSubtitle({ id: -2, rawId: 'totalStrength', mode: 'add', displayName: '总力量', statLines: ['总力量'], searchText: '总力量' })).toBeNull();
+    const hubrisEn = listSearchableTimelessMods('elegantHubris', 'en');
+    const withDistinctStats = hubrisEn.find(m => getTimelessModSubtitle(m) !== null);
+    expect(withDistinctStats).toBeDefined();
+    expect(hubrisZh.length).toBeGreaterThan(0);
   });
 });
