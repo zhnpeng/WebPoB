@@ -23,6 +23,7 @@ import {
   loadOfficialTimelessJewels,
   loadTimelessLutBuffer,
   loadOfficialPoe2Runes,
+  getTimelessLutBuffer,
 } from '@webpob/data';
 import {
   calculateBuild,
@@ -35,12 +36,17 @@ import {
   listTimelessFinderJewels,
   searchTimelessJewelSeeds,
   buildTimelessJewelItemText,
+  parseTimelessJewel,
+  resolveTimelessJewelLutFiles,
+  type TimelessFinderJewelId,
   type TimelessSeedSearchParams,
   type TimelessSeedMatch,
 } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
 
-export type TimelessSearchOptions = Omit<TimelessSeedSearchParams, 'tree' | 'allocatedNodeIds' | 'locale'>;
+export type TimelessSearchOptions = Omit<TimelessSeedSearchParams, 'tree' | 'allocatedNodeIds' | 'locale'> & {
+  devotionVariant1?: number; devotionVariant2?: number;
+};
 export interface TimelessLiveMatch extends TimelessSeedMatch {
   impact?: { dpsDeltaPct: number; ehpDeltaPct: number; lifeDelta: number; strDexIntDelta: { str: number; dex: number; int: number } };
 }
@@ -209,14 +215,20 @@ async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Loc
   await Promise.all(tasks);
 }
 
-const timelessTasks = new Map<string, Promise<unknown>>();
+const timelessTasks = new Map<string, Promise<void>>();
+const resolvedTimelessTasks = new Set<string>();
 async function timelessAsset(key: string, loader: () => Promise<unknown>): Promise<void> {
+  // R2 buffers can leave the data package's LRU after their fetch promise settles.
+  if (key.startsWith('r2:') && resolvedTimelessTasks.has(key) && !getTimelessLutBuffer(key)) {
+    timelessTasks.delete(key);
+    resolvedTimelessTasks.delete(key);
+  }
   let task = timelessTasks.get(key);
   if (!task) {
     task = loader().then(value => {
       if (!value) throw new Error(`Unable to load Timeless Jewel asset: ${key}`);
-      return value;
-    }).catch(error => { timelessTasks.delete(key); throw error; });
+      resolvedTimelessTasks.add(key);
+    }).catch(error => { timelessTasks.delete(key); resolvedTimelessTasks.delete(key); throw error; });
     timelessTasks.set(key, task);
   }
   await task;
@@ -224,17 +236,29 @@ async function timelessAsset(key: string, loader: () => Promise<unknown>): Promi
 
 export async function ensureBuildTimelessAssets(build: Build): Promise<void> {
   const trees = [build.tree, ...(build.treeSpecs ?? [])];
-  const jewels = trees.flatMap(tree => Object.values(tree.socketedJewels ?? {}).flatMap(id => build.items[id] ?? []))
-    .filter(item => item.baseName === 'Timeless Jewel' || /Lethal Pride|Brutal Restraint|Militant Faith|Elegant Hubris|Heroic Tragedy|Glorious Vanity|Undying Hate/i.test(`${item.name} ${item.rawText ?? ''}`));
+  const names: Record<string, TimelessFinderJewelId> = {
+    'Lethal Pride': 'lethalPride', 'Brutal Restraint': 'brutalRestraint', 'Militant Faith': 'militantFaith',
+    'Elegant Hubris': 'elegantHubris', 'Heroic Tragedy': 'heroicTragedy', 'Glorious Vanity': 'gloriousVanity',
+    'Festering Vengeance': 'festeringVengeance', 'Extinguishing Grasp': 'extinguishingGrasp',
+    'Baleful Dominion': 'balefulDominion', 'Destructive Aspiration': 'destructiveAspiration', 'Reclaimed Malevolence': 'reclaimedMalevolence',
+  };
+  const jewels = trees.flatMap(tree => Object.entries(tree.socketedJewels ?? {}).flatMap(([nodeId, id]) => {
+    const item = build.items[id];
+    if (!item) return [];
+    const parsed = parseTimelessJewel(item, build.game);
+    const name = parsed?.jewelType ?? Object.keys(names).find(name => `${item.name} ${item.rawText ?? ''}`.includes(name));
+    return name || item.baseName === 'Timeless Jewel' ? [{ tree, nodeId: Number(nodeId), key: name ? names[name] : undefined }] : [];
+  }));
   if (!jewels.length) return;
   await timelessAsset(build.game, () => loadOfficialTimelessJewels(build.game, '/data'));
   if (build.game !== 'poe1') return;
-  const files = [
-    ['Lethal Pride', 'lethal-pride'], ['Brutal Restraint', 'brutal-restraint'], ['Militant Faith', 'militant-faith'],
-    ['Elegant Hubris', 'elegant-hubris'], ['Heroic Tragedy', 'heroic-tragedy'],
-  ];
-  await Promise.all(files.filter(([name]) => jewels.some(item => `${item.name} ${item.rawText ?? ''}`.includes(name!)))
-    .map(([, file]) => { const path = `timeless/poe1-${file}.bin`; return timelessAsset(path, () => loadTimelessLutBuffer(path, '/data')); }));
+  for (const jewel of jewels) {
+    await ensureWorkerData('poe1', jewel.tree.treeVersion);
+    if (!jewel.key) continue;
+    const files = resolveTimelessJewelLutFiles({ jewelKey: jewel.key, socketNodeId: jewel.nodeId,
+      tree: getTreeForGame('poe1', jewel.tree.treeVersion), classId: build.classId, allocatedNodeIds: jewel.tree.allocatedNodeIds });
+    await Promise.all(files.map(file => timelessAsset(file, () => loadTimelessLutBuffer(file, '/data'))));
+  }
 }
 
 self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
@@ -246,18 +270,25 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       await ensureWorkerData('poe1', msg.build.tree.treeVersion, msg.locale);
       await timelessAsset('poe1', () => loadOfficialTimelessJewels('poe1', '/data'));
       const jewel = listTimelessFinderJewels(msg.locale ?? 'en').find(jewel => jewel.id === msg.options.jewelKey);
-      if (!jewel?.lutFile) throw new Error('This jewel does not have a seed table');
-      await timelessAsset(jewel.lutFile, () => loadTimelessLutBuffer(jewel.lutFile!, '/data'));
+      if (!jewel?.supportsSeedSearch) throw new Error('This jewel does not have a seed table');
+      const treeData = getTreeForGame('poe1', msg.build.tree.treeVersion);
+      const files = resolveTimelessJewelLutFiles({ ...msg.options, tree: treeData,
+        classId: msg.build.classId, allocatedNodeIds: msg.build.tree.allocatedNodeIds });
+      await Promise.all(files.map(file => timelessAsset(file, () => loadTimelessLutBuffer(file, '/data'))));
       const items: TimelessLiveMatch[] = searchTimelessJewelSeeds({ ...msg.options,
-        tree: getTreeForGame('poe1', msg.build.tree.treeVersion), allocatedNodeIds: msg.build.tree.allocatedNodeIds, locale: msg.locale });
+        tree: treeData, classId: msg.build.classId, ascendancyId: msg.build.ascendancyId,
+        allocatedNodeIds: msg.build.tree.allocatedNodeIds, locale: msg.locale });
       const baseline = calculateBuild(msg.build);
       for (const match of items.slice(0, 5)) {
         const item = parseItemText(buildTimelessJewelItemText({ jewelKey: msg.options.jewelKey, seed: match.seed,
-          conqueror: msg.options.conqueror ?? jewel.conquerors[0]!.id }), `timeless-preview-${match.seed}`, 'poe1');
+          conqueror: msg.options.conqueror === 'any' ? jewel.conquerors[0]!.id : msg.options.conqueror ?? jewel.conquerors[0]!.id,
+          devotionVariant1: msg.options.devotionVariant1, devotionVariant2: msg.options.devotionVariant2 }), `timeless-preview-${match.seed}`, 'poe1');
         if (!item) throw new Error('Unable to create Timeless Jewel preview');
         const tree = { ...msg.build.tree, allocatedNodeIds: [...new Set([...msg.build.tree.allocatedNodeIds, msg.options.socketNodeId])],
           socketedJewels: { ...msg.build.tree.socketedJewels, [msg.options.socketNodeId]: item.id } };
-        const output = calculateBuild({ ...msg.build, tree, items: { ...msg.build.items, [item.id]: item } });
+        const preview = { ...msg.build, tree, items: { ...msg.build.items, [item.id]: item } };
+        await ensureBuildTimelessAssets(preview);
+        const output = calculateBuild(preview);
         match.impact = {
           dpsDeltaPct: (output.offence.totalDps - baseline.offence.totalDps) / Math.max(1, baseline.offence.totalDps) * 100,
           ehpDeltaPct: (output.defence.effectiveHitPool - baseline.defence.effectiveHitPool) / Math.max(1, baseline.defence.effectiveHitPool) * 100,
