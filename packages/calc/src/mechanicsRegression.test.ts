@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   createSamplePoe1Build,
   createSamplePoe2Build,
+  createDefaultConfig,
   getTreeForGame,
   getGemById,
   findShortestPathToNode,
@@ -25,6 +26,8 @@ import {
   resolvePoe2ItemLocalRuneLines,
 } from './index.js';
 import { ModFlag, type Build, type Item } from '@webpob/core';
+import { parseItemText } from '@webpob/codec';
+import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
 import { ModDB } from './modDb.js';
 import { evaluatePersistentBuffAndStanceSkills } from './multiPartAndMetaRuntime.js';
@@ -71,6 +74,158 @@ function withCustomMods(build: Build, customMods: string): Build {
 }
 
 describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
+  describe('Trilingual modifier normalization and calculation mechanisms', () => {
+    beforeAll(() => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      for (const game of ['poe1', 'poe2'] as const) {
+        registerGemsData(game, JSON.parse(fs.readFileSync(path.join(dataDir, `${game}-gems.json`), 'utf8')) as CompactGemsPayload);
+        registerBaseItems(JSON.parse(fs.readFileSync(path.join(dataDir, `${game}-bases.json`), 'utf8')) as CompactBaseItemsPayload);
+      }
+    });
+
+    function isolatedBuild(game: 'poe1' | 'poe2', attack = false): Build {
+      const sample = game === 'poe1' ? createSamplePoe1Build() : createSamplePoe2Build();
+      const build: Build = {
+        ...sample, ascendancyId: 'None', bandit: 'None', items: {}, equipped: {},
+        tree: { ...sample.tree, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [], masteryEffects: {}, socketedJewels: {} },
+        config: { ...createDefaultConfig(), enemyIsBoss: 'None', enemyFireResist: 0, enemyColdResist: 0,
+          enemyLightningResist: 0, enemyChaosResist: 0, enemyArmour: 0, enemyEvasion: 0,
+          enemyShocked: false, usePowerCharges: false, powerCharges: 0 },
+        skills: [{ id: 'main', label: 'Isolated skill', enabled: true, gems: [{ instanceId: 'active',
+          gemId: attack ? (game === 'poe1' ? 'poe1_groundslam' : 'poe2_icestrike') : (game === 'poe1' ? 'poe1_fireball' : 'poe2_spark'),
+          level: 20, quality: 0, enabled: true }] }], mainSkillGroupId: 'main',
+      };
+      if (attack) {
+        const weapon = makeWeapon({ id: 'weapon', baseName: game === 'poe1' ? 'Vaal Axe' : 'Gothic Quarterstaff', quality: 0,
+          weaponStats: { weaponType: game === 'poe1' ? 'Axe' : 'Quarterstaff', twoHanded: true,
+            physicalMin: 100, physicalMax: 200, attacksPerSecond: 1.2, critChance: 5 } });
+        build.items[weapon.id] = weapon;
+        build.equipped['Weapon 1'] = weapon.id;
+      }
+      return build;
+    }
+
+    function normalize(line: string, game: 'poe1' | 'poe2'): string {
+      return game === 'poe2' ? normalizeStatLineToPoe2En(line, { target: 'import', item: true }) : normalizeStatLineToEn(line);
+    }
+
+    it('PoE 2 CN/TW all-Spell levels scale item-granted Sigil of Power exactly like its effective gem level', () => {
+      const base = isolatedBuild('poe2');
+      const staff = makeWeapon({ id: 'staff', baseName: 'Chiming Staff', quality: 0,
+        weaponStats: { weaponType: 'Staff', twoHanded: true, physicalMin: 10, physicalMax: 20, attacksPerSecond: 1.2, critChance: 5 },
+        implicits: ['Grants Skill: Level 10 Sigil of Power'] });
+      base.items = { staff };
+      base.equipped = { 'Weapon 1': 'staff' };
+      base.skills.push({ id: 'sigil', label: 'Item-granted Sigil', slot: 'Weapon 1', source: 'Item:staff', enabled: true,
+        gems: [{ instanceId: 'sigil', gemId: 'poe2_sigilofpower', fromItem: true, level: 10, quality: 0, enabled: true }] });
+      const reference = structuredClone(base);
+      reference.skills[0]!.gems[0]!.level = 24;
+      reference.skills[1]!.gems[0]!.level = 14;
+      const expected = calculateBuild(reference);
+      const unboostedSigil = structuredClone(reference);
+      unboostedSigil.skills[1]!.gems[0]!.level = 10;
+      expect(expected.offence.averageHit).toBeGreaterThan(calculateBuild(unboostedSigil).offence.averageHit);
+      expect(expected.offence.averageHit).toBeGreaterThan(calculateBuild(base).offence.averageHit);
+      for (const line of ['+4 to Level of all Spell Skills', '所有法术技能等级 +4', '所有法術技能等級 +4']) {
+        expect(normalize(line, 'poe2')).toBe('+4 to Level of all Spell Skills');
+        const variant = structuredClone(base);
+        variant.items.staff!.explicits = [normalize(line, 'poe2')];
+        expect(calculateBuild(variant).offence).toEqual({ ...expected.offence, mainSkillBaseLevel: 20 });
+      }
+    });
+
+    it.each([false, true])('PoE 2 critical bonuses preserve Spell versus Attack scope (attack=%s)', attack => {
+      const base = isolatedBuild('poe2', attack);
+      const canonical = attack ? '40% increased Critical Damage Bonus for Attack Damage' : '40% increased Critical Spell Damage Bonus';
+      const expected = calculateBuild(withCustomMods(base, canonical));
+      expect(expected.offence.critMultiplier).toBeGreaterThan(calculateBuild(base).offence.critMultiplier);
+      expect(expected.offence.totalDps).toBeGreaterThan(calculateBuild(base).offence.totalDps);
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const line = normalize(localizeStatLine(canonical, locale), 'poe2');
+        expect(line).toBe(canonical);
+        expect(parseModLine(line, 'test')).toEqual(parseModLine(canonical, 'test'));
+        expect(calculateBuild(withCustomMods(base, line)).offence).toEqual(expected.offence);
+      }
+      const otherScope = attack ? '40% increased Critical Spell Damage Bonus' : '40% increased Critical Damage Bonus for Attack Damage';
+      expect(calculateBuild(withCustomMods(base, otherScope)).offence).toEqual(calculateBuild(base).offence);
+    });
+
+    it('PoE 2 all-element gain stays one imported mod and generic socket effect retains its scope', () => {
+      const base = isolatedBuild('poe2');
+      const gain = 'Gain 15% of Damage as Extra Damage of all Elements';
+      const expected = calculateBuild(withCustomMods(base, gain));
+      expect(expected.offence.averageHit / calculateBuild(base).offence.averageHit).toBeCloseTo(1.45, 4);
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const localizedGain = localizeStatLine(gain, locale);
+        const imported = normalize(localizedGain, 'poe2');
+        expect(imported).toBe(gain);
+        expect(imported).not.toContain('\n');
+        expect(calculateBuild(withCustomMods(base, imported)).offence).toEqual(expected.offence);
+        expect(normalizeStatLineToPoe2En(localizedGain, { target: 'export' })).toBe(
+          ['Fire', 'Cold', 'Lightning'].map(type => `Gain 15% of Damage as Extra ${type} Damage`).join('\n'));
+        const socketed = localizeStatLine('100% increased effect of Socketed Items', locale);
+        expect(normalize(socketed, 'poe2')).toBe('100% increased effect of Socketed Items');
+        expect(normalizeStatLineToPoe2En(socketed, { target: 'export', item: true })).toBe('100% increased effect of Socketed Augment Items');
+        const gloves: Item = { id: 'gloves', name: 'Test gloves', baseName: 'Test Gloves', rarity: 'RARE', slotType: 'Gloves', quality: 0,
+          localStatsPrecomputed: false, rawText: '{rune}8% increased Cast Speed', implicits: ['{rune}8% increased Cast Speed'], explicits: [normalize(socketed, 'poe2')] };
+        const plain = structuredClone(base);
+        plain.items = { gloves };
+        plain.equipped = { Gloves: 'gloves' };
+        const augmented = structuredClone(plain);
+        augmented.items.gloves!.explicits = ['100% increased effect of Socketed Augment Items'];
+        expect(calculateBuild(plain).offence.speed / calculateBuild(base).offence.speed).toBeCloseTo(1.08, 2);
+        expect(calculateBuild(augmented).offence.speed / calculateBuild(base).offence.speed).toBeCloseTo(1.16, 2);
+      }
+    });
+
+    it.each(['poe1', 'poe2'] as const)('%s customMods preserve CN total more/less and native verb-front TW damage multipliers', game => {
+      for (const attack of [false, true]) {
+        const base = isolatedBuild(game, attack);
+        const english = attack ? '100% more Melee Damage\n20% less Melee Damage' : '40% more Spell Damage\n20% less Projectile Damage';
+        const expected = calculateBuild(withCustomMods(base, english));
+        expect(expected.offence.averageHit / calculateBuild(base).offence.averageHit).toBeCloseTo(attack ? 1.6 : 1.12, 3);
+        for (const locale of ['zh-CN', 'zh-TW'] as const) {
+          const customMods = english.split('\n').map(line => normalize(localizeStatLine(line, locale), game)).join('\n');
+          expect(customMods).toBe(english);
+          expect(calculateBuild(withCustomMods(base, customMods)).offence).toEqual(expected.offence);
+        }
+        const native = attack ? '100% 更多近戰傷害\n20% 更少近戰傷害' : '40% 更多法術傷害\n20% 更少投射物傷害';
+        expect(calculateBuild(withCustomMods(base, native.split('\n').map(line => normalize(line, game)).join('\n'))).offence).toEqual(expected.offence);
+      }
+    });
+
+    it.each(['poe1', 'poe2'] as const)('%s native TW clipboard local armour produces identical defence and DPS to English', game => {
+      const base = isolatedBuild(game);
+      const baseName = 'Synthetic Plate';
+      const clipboard = (locale: 'en' | 'zh-CN' | 'zh-TW'): string => {
+        const headers = { en: 'Item Class: Body Armours\nRarity: Rare', 'zh-CN': '物品类别: 胸甲\n稀有度: 稀有', 'zh-TW': '物品種類: 胸甲\n稀有度: 稀有' };
+        const lines = {
+          en: ['Armour: 370', '85% increased Armour', '+100 to maximum Life', '+35% to Fire Resistance', '15% increased Cast Speed'],
+          'zh-CN': ['护甲: 370', '该装备的护甲提高 85%', '+100 最大生命', '+35% 火焰抗性', '施法速度提高 15%'],
+          'zh-TW': ['護甲值: 370', '增加 85% 該裝備的護甲', '+100 最大生命', '+35% 火焰抗性', '增加 15% 施放速度'],
+        };
+        return `${headers[locale]}\nTest Guard\n${baseName}\n--------\n${lines[locale][0]}\n--------\n${lines[locale].slice(1).join('\n')}`;
+      };
+      const equip = (locale: 'en' | 'zh-CN' | 'zh-TW') => {
+        const item = parseItemText(clipboard(locale), 'Body Armour', game);
+        if (!item) throw new Error(`Unable to parse ${game} ${locale} synthetic armour`);
+        const build = structuredClone(base);
+        build.items = { [item.id]: item };
+        build.equipped = { 'Body Armour': item.id };
+        return calculateBuild(build);
+      };
+      const expected = equip('en');
+      expect(expected.defence.armour).toBe(370);
+      expect(expected.defence.life).toBeGreaterThan(calculateBuild(base).defence.life);
+      expect(expected.offence.totalDps).toBeGreaterThan(calculateBuild(base).offence.totalDps);
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const actual = equip(locale);
+        expect(actual.defence).toEqual(expected.defence);
+        expect(actual.offence).toEqual(expected.offence);
+      }
+    });
+  });
+
   describe('1. Equipment & Special Slot Mechanics', () => {
     it('PoE 2 The Bringer of Rain (祭礼之雨): unlocks 2H Axe/Mace/Sword in 1H, disables Body Armour, and resolves runes as Body Armour', () => {
       const base = createSamplePoe2Build();

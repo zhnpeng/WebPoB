@@ -129,10 +129,10 @@ export function applyLocaleOverlayToUniques(game: GameId, uniques: CompactUnique
 
 export function applyLocaleOverlayToClusters(clusters: ClusterNotableDef[]): void {
   const pack = overlayCache.poe1['zh-TW'];
-  if (!pack?.clusters) return;
+  if (!pack) return;
   const byLower = new Map<string, string>();
   const statsByLower = new Map<string, string[]>();
-  for (const [k, v] of Object.entries(pack.clusters)) {
+  for (const [k, v] of Object.entries(pack.clusters ?? {})) {
     byLower.set(k.toLowerCase(), v);
   }
   for (const [k, v] of Object.entries(pack.clusterStats ?? {})) {
@@ -144,7 +144,15 @@ export function applyLocaleOverlayToClusters(clusters: ClusterNotableDef[]): voi
     if (tw) def.zhTw = tw;
     const st = statsByLower.get(key);
     if (st && st.length > 0) {
-      def.szTw = st.map((line, i) => line || def.sz?.[i] || def.st[i] || '');
+      def.szTw = st.map((line, i) => {
+        const english = def.st[i] ?? '';
+        const previous = def.st[i - 1] ?? '';
+        // Wrapped descriptions keep their roll on the preceding line (e.g. an
+        // aura effect "for / each Herald ... up to 40%" uses 8%, not the 40% cap).
+        const context = /\b(?:for|per|with|and|or|if|while)\s*$/i.test(previous)
+          ? `${previous}\n${english}` : english;
+        return interpolateLocaleStat(line || def.sz?.[i] || english, context);
+      });
     }
   }
 }

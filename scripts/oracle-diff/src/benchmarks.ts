@@ -1,4 +1,5 @@
 import type { GameId } from '@webpob/core';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '../../../packages/i18n/src/normalizer.js';
 import { POE2_EXPANSION_BENCHMARKS } from './poe2ExpansionBenchmarks.js';
 import { WAVE2_EXPANSION_BENCHMARKS } from './wave2ExpansionBenchmarks.js';
 import { V032_ORACLE_BENCHMARKS } from './v032OracleBenchmarks.js';
@@ -9,6 +10,40 @@ export interface OracleBenchmarkCase {
   game: GameId;
   /** Official PoB XML compatible with BOTH upstream PathOfBuilding Lua and WebPoB codec. */
   xml: string;
+}
+
+/** Use the public stat-normalization export boundary without requiring a populated gem registry. */
+function normalizedModifierGolden(
+  id: string,
+  game: GameId,
+  attack: boolean,
+  items: Array<{ slot: string; text: string }>,
+  customMods: string,
+): OracleBenchmarkCase {
+  const poe2 = game === 'poe2';
+  const root = poe2 ? 'PathOfBuilding2' : 'PathOfBuilding';
+  const skill = attack ? (poe2 ? 'IceStrike' : 'GroundSlam') : (poe2 ? 'Spark' : 'Arc');
+  const skillName = attack ? (poe2 ? 'Ice Strike' : 'Ground Slam') : skill;
+  const className = attack ? (poe2 ? 'Monk' : 'Marauder') : (poe2 ? 'Sorceress' : 'Witch');
+  const classId = attack ? (poe2 ? 10 : 1) : (poe2 ? 7 : 3);
+  const startNode = attack ? (poe2 ? 44683 : 47175) : 54447;
+  const canonical = (line: string): string => poe2
+    ? normalizeStatLineToPoe2En(line, { target: 'export', item: true }) : normalizeStatLineToEn(line);
+  // Desktop PoB's XML reader preserves literal newlines but strips numeric newline entities.
+  const escape = (text: string): string => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const sourceXml = `<${root}>
+  <Build level="90" targetVersion="${poe2 ? '0_1' : '3_0'}" className="${className}" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="${poe2 ? '0_5' : '3_30'}" classId="${classId}" ascendClassId="0" nodes="${startNode}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGem${skill}" skillId="${skill}${poe2 ? 'Player' : ''}" nameSpec="${skillName}" level="20" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1">${items.map((item, index) => `<Item id="${index + 1}">\n${item.text.split('\n').map(canonical).join('\n')}\n</Item>`).join('\n')}
+    <ItemSet id="1">${items.map((item, index) => `<Slot name="${item.slot}" itemId="${index + 1}"/>`).join('')}</ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="${escape(customMods.split('\n').map(canonical).join('\n'))}"/></ConfigSet></Config>
+</${root}>`;
+  return { id, game, title: `${poe2 ? 'PoE 2' : 'PoE 1'} — Chinese-normalized ${skillName} item and custom modifiers`,
+    xml: sourceXml };
 }
 
 export const ORACLE_BENCHMARKS: OracleBenchmarkCase[] = [
@@ -5259,4 +5294,43 @@ Implicits: 0
   ...POE2_EXPANSION_BENCHMARKS,
   ...WAVE2_EXPANSION_BENCHMARKS,
   ...V032_ORACLE_BENCHMARKS,
+  normalizedModifierGolden('poe1_trilingual_arc_armour_more_less', 'poe1', false, [{ slot: 'Body Armour', text: `Rarity: RARE
+Test Guard
+Plate Vest
+Quality: 0
+Implicits: 0
+增加 85% 該裝備的護甲
++100 最大生命
++35% 火焰抗性` }], '法术伤害总增 40%\n20% 更少閃電傷害'),
+  normalizedModifierGolden('poe1_trilingual_ground_slam_more_less', 'poe1', true, [{ slot: 'Weapon 1', text: `Rarity: RARE
+Test Axe
+Vaal Axe
+Quality: 0
+Implicits: 0
+物理伤害提高 100%` }], "近战伤害总增 100%\n20% 更少範圍傷害\nYour Hits can't be Evaded\nNever deal Critical Strikes"),
+  normalizedModifierGolden('poe2_trilingual_spell_levels_critical_extra_rune', 'poe2', false, [
+    { slot: 'Weapon 1', text: `Rarity: RARE
+Test Wand
+Attuned Wand
+Quality: 0
+Implicits: 0
+所有法術技能等級 +3
+增加 40% 法術暴擊傷害加成
+获得相当于伤害 15% 的所有元素额外伤害` },
+    { slot: 'Gloves', text: `Rarity: RARE
+Test Wraps
+Linen Wraps
+Quality: 0
+Sockets: S
+Implicits: 1
+{rune}8% increased Cast Speed
+镶嵌的物品效果提高 100%` },
+  ], '法术伤害总增 30%\n20% 更少投射物傷害'),
+  normalizedModifierGolden('poe2_trilingual_attack_critical_more_less', 'poe2', true, [{ slot: 'Weapon 1', text: `Rarity: RARE
+Test Staff
+Gothic Quarterstaff
+Quality: 0
+Implicits: 0
+增加 120% 該裝備的物理傷害
+攻击伤害的暴击伤害加成提高 40%` }], '近战伤害总增 100%\n20% 更少冰冷傷害'),
 ];

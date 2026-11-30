@@ -7,7 +7,7 @@ import {
   createSamplePoe1Build, createSamplePoe2Build, getGemsForGame, getTreeForGame,
   hydrateCompactTree, registerBaseItems, registerClassesData, registerClusterNotables,
   registerGemsData, registerLocaleOverlay, registerPoe2RunesData, registerTreeData, registerUniques,
-  cleanDynamicEntityName, interpolateLocaleStat,
+  cleanDynamicEntityName, interpolateLocaleStat, applyLocaleOverlayToClusters, getAllClusterNotables,
   type CompactBaseItemsPayload, type CompactClusterNotablesPayload, type CompactGemsPayload,
   type CompactTreePayload, type CompactUniquesPayload, type LocaleOverlayPack,
 } from '@webpob/data';
@@ -104,12 +104,54 @@ describe('Trilingual benchmark: official entities, endgame affixes and clipboard
       assertNames(uniques.map(unique => ({ en: unique.en, zh: unique.zh ?? '', zhTw: overlay.uniques[unique.en] })), 0.98, `${game}/uniques`);
       for (const node of Object.values(tree.nodes)) {
         for (const line of [...node.stats, ...(node.statsZh ?? []), ...(node.statsZhTw ?? [])]) expect(line).not.toMatch(leaks);
+        for (const mastery of node.masteryEffects ?? []) {
+          for (const line of [...mastery.stats, ...(mastery.statsZh ?? []), ...(mastery.statsZhTw ?? [])]) expect(line).not.toMatch(leaks);
+        }
+      }
+      for (const lines of [...Object.values(overlay.masteries), ...Object.values(overlay.clusterStats ?? {})]) {
+        for (const line of lines) expect(line).not.toMatch(leaks);
+      }
+      if (game === 'poe1') {
+        const clusters = getAllClusterNotables();
+        applyLocaleOverlayToClusters(clusters);
+        for (const cluster of clusters) for (const line of [...cluster.st, ...(cluster.sz ?? []), ...(cluster.szTw ?? [])]) expect(line).not.toMatch(leaks);
+        for (const file of fs.readdirSync(dataDir).filter(name => /^poe1-tree-.*\.json$/.test(name))) {
+          const historical = read<CompactTreePayload>(file);
+          for (const node of historical.nodes) for (const mastery of node.me ?? []) {
+            for (const line of mastery.sz ?? []) expect(line, `${file}/mastery ${mastery.id}`).not.toMatch(leaks);
+          }
+        }
       }
     }
     // Test future runtime payloads too: static corrections alone cannot protect new exports.
     expect(cleanDynamicEntityName('幽魂：{0}')).toBe('幽魂');
     expect(interpolateLocaleStat('增加 {0}% 效果，持續 {1} 秒', '15% increased Effect for 8 seconds')).toBe('增加 15% 效果，持續 8 秒');
     expect(interpolateLocaleStat('增加 {0}% 效果', 'No numeric roll')).toBe('No numeric roll');
+  });
+
+  it('Gate 1: hydrates future CN/TW mastery rolls and wrapped cluster rolls without leaking placeholders', () => {
+    const original = overlays.poe1;
+    const raw = read<CompactTreePayload>('poe1-tree-3_30.json');
+    const node = raw.nodes.find(entry => entry.me?.length)!;
+    const masteryId = node.me![0]!.id;
+    const cluster = { en: 'Synthetic Wrapped Notable', st: [
+      'Auras from your Skills have 8% increased Effect on you for', 'each Herald affecting you, up to a maximum of 40%',
+    ] };
+    try {
+      registerLocaleOverlay('poe1', 'zh-TW', { ...original,
+        masteries: { ...original.masteries, [masteryId]: ['增加 {0}% 效果'] },
+        clusterStats: { ...original.clusterStats, [cluster.en]: ['每個影響你的捷光環，', '增加 {0}% 光環效果，最多 40%'] },
+      });
+      const hydrated = hydrateCompactTree({ ...raw, nodes: [{ ...node,
+        me: [{ id: masteryId, st: ['37% increased Effect'], sz: ['效果提高 {0}%'] }],
+      }] });
+      expect(hydrated.nodes[node.id]!.masteryEffects![0]!.statsZh).toEqual(['效果提高 37%']);
+      expect(hydrated.nodes[node.id]!.masteryEffects![0]!.statsZhTw).toEqual(['增加 37% 效果']);
+      applyLocaleOverlayToClusters([cluster]);
+      expect((cluster as typeof cluster & { szTw?: string[] }).szTw).toEqual(['每個影響你的捷光環，', '增加 8% 光環效果，最多 40%']);
+    } finally {
+      registerLocaleOverlay('poe1', 'zh-TW', original);
+    }
   });
 
   it('Gate 2: at least 95% of real item/jewel/flask affixes localize, and 98% round-trip', () => {
