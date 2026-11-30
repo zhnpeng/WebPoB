@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.3.5",
+      "tag": "v0.3.5",
+      "commit": "177e879",
+      "deploymentId": "1c12771b-7e0c-42fa-8710-78a7d95af7ff",
+      "previewUrl": "https://1c12771b.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Official CN/TW affix localization (98.1% coverage), native zh-TW clipboard paste, and zero-drift trilingual calculation parity",
+      "status": "active",
+      "deployedAt": "2026-11-30T04:29:57.422Z"
+    },
+    {
       "version": "0.3.4",
       "tag": "v0.3.4",
       "commit": "46bb18a",
@@ -11,7 +22,7 @@
       "previewUrl": "https://cdd9fd1c.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 Spirit pool & reservation 1:1 parity with Path of Building 2 (efficiency, weapon-set & weapon-requirement filtering, Companion/Spectre/Ancestral Bond reservations), unified Spirit budget & per-skill activation controls in Config/Skills tabs, Trinity/Elemental Conflux/Falling Thunder/Charged Staff controls, and localized multi-part skill selector",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-11-30T00:37:22.793Z"
     },
     {
@@ -124,5 +135,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-11-30T00:37:22.793Z"
+  "updatedAt": "2026-11-30T04:29:57.422Z"
 }
