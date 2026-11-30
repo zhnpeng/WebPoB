@@ -692,7 +692,7 @@ function applyPoe1PreStatAscendancies(
   }
 
   // --- PoE 1 Juggernaut ---
-  if (nodes.has('undeniable')) {
+  if (nodes.has('undeniable') && nodes.get('undeniable')!.stats.length === 0) {
     if (!hasSourceMod(db, 'Accuracy', 'undeniable')) {
       addMod(db, 'Accuracy', 'BASE', 500, 'Ascendancy: Undeniable');
     }
@@ -1680,28 +1680,18 @@ function applyPoe1PostLifeAscendancies(
     applyFireResistHalfConversion(db, 'Ascendancy: Tasalio, Cleansing Water');
   }
 
-  // --- Juggernaut: Undeniable ---
-  // Gain Accuracy Rating equal to twice your Strength + 1% increased Attack Speed per 150 Accuracy Rating.
+  // Parsed stat text is authoritative; only empty synthetic/legacy nodes need fallback grants.
   if (nodes.has('undeniable')) {
-    const src = 'Ascendancy: Undeniable';
-    const strAccBonus = Math.max(0, Math.floor(str * 2));
-    if (strAccBonus > 0) {
-      addMod(db, 'Accuracy', 'BASE', strAccBonus, src);
+    db.setStat('Str', str);
+    if (nodes.get('undeniable')!.stats.length === 0 && !db.flag('UndeniableFallbackApplied')) {
+      const src = 'Ascendancy: Undeniable';
+      db.addMod({ name: 'Accuracy', type: 'BASE', value: 2, flags: 0, keywordFlags: 0, source: src,
+        tags: [{ type: 'PerStat', stat: 'Str', div: 1 }] });
+      db.addMod({ name: 'Speed', type: 'INC', value: 1, flags: ModFlag.Attack, keywordFlags: 0, source: src,
+        tags: [{ type: 'PerStat', stat: 'Accuracy', div: 150 }] });
+      addMod(db, 'UndeniableFallbackApplied', 'FLAG', true, src);
     }
-    // Deduplicate against parsed tree line `1% increased Attack Speed per 150 Accuracy Rating` (PerStat:Accuracy)
-    if (
-      !hasRawSourceMod(db, 'Speed', 'undeniable') &&
-      !hasPerStatMod(db, 'Speed', 'Accuracy', 'undeniable')
-    ) {
-      const effectiveAccuracy =
-        input.accuracy !== undefined
-          ? Math.max(0, input.accuracy + strAccBonus)
-          : Math.max(0, db.calcStat('Accuracy').total);
-      const attackSpeedInc = Math.floor(effectiveAccuracy / 150);
-      if (attackSpeedInc > 0) {
-        addMod(db, 'Speed', 'INC', attackSpeedInc, src, ModFlag.Attack);
-      }
-    }
+    db.setStat('Accuracy', Math.round(db.calcStat('Accuracy').total));
   }
 
   // --- Hierophant: Ritual of Awakening ---

@@ -18,6 +18,7 @@ import {
   resolveUtilityFlaskBaseName,
   scaleModLineByMultiplier,
 } from './equipmentAndFlasks.js';
+import { isKalandrasTouch } from './calcSharedHelpers.js';
 import type { ModDB } from './modDb.js';
 import { parseModLines, type ParseModOptions } from './modParser.js';
 import { parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
@@ -188,14 +189,6 @@ function extractEquippedEntries(
     }
   }
   return out;
-}
-
-function isKalandrasTouch(item: Item): boolean {
-  const lower = normalizeName(item.name);
-  if (lower === "kalandra's touch" || item.name.includes('卡兰德之触')) return true;
-  return collectCleanItemLines(item).some(
-    (l) => /Reflects (?:your other|opposite) Ring/i.test(l) || /反映.*戒指|反射.*戒指/.test(l),
-  );
 }
 
 function formatNumberTrimmed(val: number, decimals: number): string {
@@ -1992,6 +1985,7 @@ export function evaluatePostPoolBuildEnablingUniques(
         ironFortressExtraMeleePhysInc += extra;
         const alreadyAppliedByStrOverride =
           Boolean(ctx.ironFortressRatioApplied) ||
+          db.override('MeleePhysPctPer10StrOverride') !== null ||
           db.sum('BASE', 'StrDmgBonusRatioOverride') > 0 ||
           hasStatSource(db, 'PhysicalDamage', 'INC', 'Iron Fortress') ||
           hasStatSource(db, 'PhysicalDamage', 'INC', item.name, extra);

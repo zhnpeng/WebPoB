@@ -54,6 +54,22 @@ function mapSlotDefStats(rawDef: string): Array<'Armour' | 'Evasion' | 'EnergySh
 }
 
 const PARSER_RULES: ParserRule[] = [
+  {
+    pattern: /^Gain Accuracy Rating equal to twice your Strength$/i,
+    build: (_, src) => [{ ...mkMod('Accuracy', 'BASE', 2, src), tags: [{ type: 'PerStat', stat: 'Str', div: 1 }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Attack Speed per (\d+) Accuracy Rating$/i,
+    build: (m, src) => [{ ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack), tags: [{ type: 'PerStat', stat: 'Accuracy', div: Number(m[2]) }] }],
+  },
+  {
+    pattern: /^Strength's Damage Bonus instead grants (\d+(?:\.\d+)?)% increased Melee Physical Damage per (\d+) Strength$/i,
+    build: (m, src) => [mkMod('MeleePhysPctPer10StrOverride', 'OVERRIDE', Number(m[1]) * 10 / Number(m[2]), src)],
+  },
+  {
+    pattern: /^Reflects (?:your other|your opposite|opposite) Ring$/i,
+    build: (_, src) => [mkMod('ReflectsOppositeRing', 'FLAG', true, src)],
+  },
   // High-impact Tincture, Gain-All-Elements, Breach Overcap, Untouched Soul, Shrine & Surrounded rules
   {
     pattern: /^Gain (\d+(?:\.\d+)?)% of Damage as Extra (?:Elemental )?Damage of all Elements$/i,
@@ -2614,61 +2630,87 @@ export interface ParseModOptions {
   game?: GameId;
 }
 
-/**
- * Parses a single stat line (English OR Chinese) into typed `Mod` entries.
- */
-export function parseModLine(rawLine: string, source: string, opts?: ParseModOptions): Mod[] {
-  const isRawNonAscii = /[^\x00-\x7F]/.test(rawLine);
-  if (isRawNonAscii && opts?.game) {
-    const compiledZh = matchCompiledStatLine(rawLine, opts.game, 'global', source, {
-      allowBonded: opts.allowBonded,
-    });
-    if (compiledZh.length > 0) return compiledZh;
-  }
+export type ModParserLayer = 'stat-matcher' | 'handwritten-common' | 'handwritten-poe1' | 'handwritten-poe2' | 'compositional';
+export type ModParseStatus = 'matched' | 'ignored' | 'unsupported';
+export interface ModParseProvenance {
+  mods: Mod[];
+  status: ModParseStatus;
+  layer?: ModParserLayer;
+  ruleIndex?: number;
+  normalizedLine: string;
+}
 
+const RULE_PROVENANCE = new Map<ParserRule, { layer: ModParserLayer; ruleIndex: number }>([
+  ...PARSER_RULES.map((rule, ruleIndex) => [rule, { layer: 'handwritten-common' as const, ruleIndex }] as const),
+  ...POE1_EXTRA_MOD_RULES.map((rule, ruleIndex) => [rule, { layer: 'handwritten-poe1' as const, ruleIndex }] as const),
+  ...POE2_EXTRA_MOD_RULES.map((rule, ruleIndex) => [rule, { layer: 'handwritten-poe2' as const, ruleIndex }] as const),
+]);
+
+// Canonical names consumed by ModDB/defence. Compiled matcher payloads can retain upstream aliases.
+const PARSER_STAT_NAME_ALIASES: Readonly<Record<string, string>> = {
+  BlockSpell: 'SpellBlockChance', ChaosResistance: 'ChaosResist',
+  DeflectionFromEvasion: 'DeflectionPerEvasionPct', EnduranceChargesMax: 'MaxEnduranceCharges',
+  PowerChargesMax: 'MaxPowerCharges', FrenzyChargesMax: 'MaxFrenzyCharges',
+};
+function canonicalModNames(mods: Mod[]): Mod[] {
+  let result = mods;
+  for (let i = 0; i < mods.length; i++) {
+    const name = PARSER_STAT_NAME_ALIASES[mods[i]!.name];
+    if (!name) continue;
+    if (result === mods) result = mods.slice();
+    result[i] = { ...mods[i]!, name };
+  }
+  return result;
+}
+
+const IGNORED_LINE = /^(?:-{3,}|(?:Item Class|Item Category|Rarity|Quality|Item Level|稀有度|品质|品質|物品等级|物品等級|物品种类|物品種類|物品类别|物品類別|插槽|需求|Sockets?|Requirements?|Requires|Radius|Limited to|Note|Flavor|Flavour)\s*:.*|Corrupted|Mirrored|Unidentified|Split|Foil|Relic|Historic|["“].*["”])$/i;
+
+/** The parser executes once; the legacy API simply returns this result's modifiers. */
+export function parseModLineWithProvenance(rawLine: string, source: string, opts?: ParseModOptions): ModParseProvenance {
   let canonical = normalizeStatLineToEn(rawLine);
-  if (!canonical) return [];
-  // Upstream PoB 2 accepts "Effect of your Marks", but does not parse
-  // the historical tree wording "Effect of your Mark Skills".
-  if (opts?.game === 'poe2' && /^\d+% increased Effect of your Mark Skills$/i.test(canonical)) return [];
-  // Item-granted keystones use their name rather than the tree's expanded stats.
-  if (opts?.game === 'poe2' && /^Pain Attunement$/i.test(canonical)) {
-    return [mkMod('CritDamageBonusLowLifeMore', 'BASE', 30, source),
-      mkMod('CritDamageBonusFullLifeMore', 'BASE', -30, source)];
+  // Legacy clipboard phrasings are normalized here because these effects now have semantic owners.
+  if (/^(?:获得|獲得)等同[于於]力量\s*2\s*倍的命中[值率]$/u.test(canonical)) canonical = 'Gain Accuracy Rating equal to twice your Strength';
+  if (/^(?:镜像|鏡像)?(?:反映|反射|映照|映射)(?:你的)?(?:另一枚|对侧|對側)戒指$/u.test(canonical)) canonical = 'Reflects your other Ring';
+  const result = (mods: Mod[], status: ModParseStatus, layer?: ModParserLayer, ruleIndex?: number): ModParseProvenance => ({
+    mods: canonicalModNames(mods), status, normalizedLine: canonical, ...(layer ? { layer } : {}), ...(ruleIndex !== undefined ? { ruleIndex } : {}),
+  });
+  if (!canonical || IGNORED_LINE.test(canonical)) return result([], 'ignored');
+  if (/[^\x00-\x7F]/.test(rawLine) && opts?.game) {
+    const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, { allowBonded: opts.allowBonded });
+    if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
   }
-  // The historical companion-presence wording has no matching suffix in
-  // PoB 2's ModParser; only "while your Companion is in your Presence" does.
-  if (opts?.game !== 'poe1' && /while in the Presence of your Companion$/i.test(canonical)) return [];
-
+  if (opts?.game === 'poe2' && /^\d+% increased Effect of your Mark Skills$/i.test(canonical)) return result([], 'unsupported');
+  if (opts?.game === 'poe2' && /^Pain Attunement$/i.test(canonical)) {
+    return result([mkMod('CritDamageBonusLowLifeMore', 'BASE', 30, source), mkMod('CritDamageBonusFullLifeMore', 'BASE', -30, source)], 'matched', 'handwritten-common');
+  }
+  if (opts?.game !== 'poe1' && /while in the Presence of your Companion$/i.test(canonical)) return result([], 'unsupported');
   const bondedMatch = canonical.match(/^Bonded:\s*(.+)$/i);
   if (bondedMatch) {
-    if (!opts?.allowBonded) return [];
+    if (!opts?.allowBonded) return result([], 'ignored');
     canonical = bondedMatch[1]!.trim();
-    if (!canonical) return [];
+    if (!canonical) return result([], 'ignored');
   }
-
   for (const rule of PARSER_RULES) {
     const match = canonical.match(rule.pattern);
-    if (match) {
-      if (rule.poe1Only && opts?.game === 'poe2') return [];
-      const built = rule.build(match, source, opts);
-      if (built.length > 0) return built;
+    if (!match) continue;
+    if (rule.poe1Only && opts?.game === 'poe2') return result([], 'ignored');
+    const built = rule.build(match, source, opts);
+    if (built.length) {
+      const provenance = RULE_PROVENANCE.get(rule)!;
+      return result(built, 'matched', provenance.layer, provenance.ruleIndex);
     }
   }
   if (opts?.game) {
-    const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, {
-      allowBonded: opts.allowBonded,
-    });
-    if (compiled.length > 0) return compiled;
+    const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, { allowBonded: opts.allowBonded });
+    if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
   }
-  const compMods = parseModCompositional(canonical, source, { allowBonded: opts?.allowBonded });
-  if (compMods.length > 0 && /\bfrom Equipped\b/i.test(canonical)) {
-    // Prevent unrecognized equipment-slot defence clauses from leaking as global defences
-    return compMods.filter(
-      (m) => m.name !== 'Armour' && m.name !== 'Evasion' && m.name !== 'EnergyShield',
-    );
-  }
-  return compMods;
+  let mods = parseModCompositional(canonical, source, { allowBonded: opts?.allowBonded });
+  if (/\bfrom Equipped\b/i.test(canonical)) mods = mods.filter(m => !['Armour', 'Evasion', 'EnergyShield'].includes(m.name));
+  return result(mods, mods.length ? 'matched' : 'unsupported', mods.length ? 'compositional' : undefined);
+}
+
+export function parseModLine(rawLine: string, source: string, opts?: ParseModOptions): Mod[] {
+  return parseModLineWithProvenance(rawLine, source, opts).mods;
 }
 
 export function parseModLines(

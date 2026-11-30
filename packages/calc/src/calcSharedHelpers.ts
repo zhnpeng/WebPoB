@@ -15,6 +15,7 @@ import {
 } from '@webpob/core';
 import { getRuleset, getTreeForGame } from '@webpob/data';
 import { ModDB } from './modDb.js';
+import { parseModLine } from './modParser.js';
 
 export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
   const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
@@ -488,13 +489,15 @@ export function mergeModDbInto(target: ModDB, source: ModDB): void {
 }
 
 export function isKalandrasTouch(item: Item): boolean {
-  const lowerName = item.name.trim().toLowerCase();
-  if (lowerName === "kalandra's touch" || item.nameZh === '卡兰德之触' || item.nameZhTw === '卡蘭德之觸') {
-    return true;
-  }
-  return [...item.implicits, ...item.explicits].some((line) =>
-    /Reflects (?:your other|opposite) Ring|映射另一枚戒指/i.test(line),
+  const reflects = [...item.implicits, ...item.explicits].some(raw =>
+    raw.split(/\r?\n/).some(line => parseModLine(line.replace(/\{[^}]*\}/g, ''), 'Ring reflection')
+      .some(mod => mod.name === 'ReflectsOppositeRing' && mod.type === 'FLAG' && mod.value === true)),
   );
+  if (reflects) return true;
+  if (item.explicits.length > 0) return false;
+  return item.name.trim().toLowerCase() === "kalandra's touch" ||
+    item.name.includes('卡兰德之触') || item.name.includes('卡蘭德之觸') ||
+    item.nameZh === '卡兰德之触' || item.nameZhTw === '卡蘭德之觸';
 }
 
 export function countFilledSockets(item: Item, game?: Build['game']): number {

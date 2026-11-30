@@ -159,11 +159,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     db.addMod({ name: 'Life', type: 'BASE', value: Math.floor(str * effLifePerStr), flags: 0, keywordFlags: 0, source: `Strength (${str})` });
   }
   const hasIronFortressEquipped = nonFlaskEquippedForUniques.some(
-    (e) => e.item.name.trim().toLowerCase() === 'the iron fortress',
+    (e) => e.item.explicits.length === 0 && e.item.name.trim().toLowerCase() === 'the iron fortress',
   );
+  const meleePhysOverride = db.override('MeleePhysPctPer10StrOverride');
+  const hasStrengthDamageOverride = meleePhysOverride !== null || hasIronFortressEquipped;
   const effectiveMeleePhysPerStr =
-    build.game === 'poe1' && hasIronFortressEquipped
-      ? 0.3
+    build.game === 'poe1' && hasStrengthDamageOverride
+      ? (meleePhysOverride ?? 3) / 10
       : ruleset.meleePhysPctPerStrength;
   const strDmgBonus =
     effectiveMeleePhysPerStr > 0 && !skipAllAttrInherent
@@ -176,9 +178,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       value: strDmgBonus,
       flags: ModFlag.Melee,
       keywordFlags: 0,
-      source: hasIronFortressEquipped ? `Strength (${str}, The Iron Fortress)` : `Strength (${str})`,
+      source: hasStrengthDamageOverride ? `Strength (${str}, overridden damage bonus)` : `Strength (${str})`,
     });
-    if (hasIronFortressEquipped) {
+    if (hasStrengthDamageOverride) {
       db.addMod({ name: 'StrDmgBonusRatioOverrideApplied', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'The Iron Fortress' });
     }
     if (db.flag('IronWill')) {
@@ -354,45 +356,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     maxEnduranceCharges: maxEndurance,
     activePowerCharges: activePower,
   });
-  // Deduplicate Juggernaut Undeniable +2 Accuracy per Strength if BOTH `Tree: Undeniable` (AccuracyRatingPerAttr:Strength)
-  // AND `Ascendancy: Undeniable` (from applyPostLifeAscendancyMechanics) emitted flat Str*2 Accuracy!
-  if (
-    build.game === 'poe1' &&
-    allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'undeniable')
-  ) {
-    const accSrcs = db.calcStat('Accuracy').sources;
-    const hasTreeStrAcc = accSrcs.some((s) => s.type === 'BASE' && /tree:\s*undeniable/i.test(s.source) && /\(strength/i.test(s.source));
-    const ascStrAcc = accSrcs.find((s) => s.type === 'BASE' && s.source === 'Ascendancy: Undeniable' && typeof s.value === 'number' && s.value === Math.floor(str * 2));
-    if (hasTreeStrAcc && ascStrAcc && typeof ascStrAcc.value === 'number' && ascStrAcc.value > 0) {
-      db.addMod({
-        name: 'Accuracy',
-        type: 'BASE',
-        value: -ascStrAcc.value,
-        flags: 0,
-        keywordFlags: 0,
-        source: 'Ascendancy: Undeniable (Dedup Str Accuracy)',
-      });
-    }
-    if (
-      db
-        .calcStat('Speed', ModFlag.Attack)
-        .sources.some((s) => s.type === 'INC' && s.source === 'Ascendancy: Undeniable')
-    ) {
-      const postUndeniableAcc = Math.round(db.calcStat('Accuracy').total);
-      const deltaUndeniableAs = Math.floor(postUndeniableAcc / 150) - Math.floor(prelimAcc / 150);
-      if (deltaUndeniableAs > 0) {
-        db.addMod({
-          name: 'Speed',
-          type: 'INC',
-          value: deltaUndeniableAs,
-          flags: ModFlag.Attack,
-          keywordFlags: 0,
-          source: `Ascendancy: Undeniable (Post-Str Accuracy ${postUndeniableAcc})`,
-        });
-      }
-    }
-  }
-
   // Evaluate Arcane Surge AFTER post-life ascendancies so Stormweaver `Force of Will` scales `ArcaneSurgeEffect`
   // Also auto-activate on PoE 1 when Arcane Surge Support is linked in any enabled group or Arcane Blessing is allocated
   const hasEnabledArcaneSurgeSupport =

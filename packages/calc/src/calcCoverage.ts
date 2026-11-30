@@ -12,7 +12,7 @@ import type {
   UnparsedModEntry,
 } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
-import { parseModLine } from './modParser.js';
+import { parseModLineWithProvenance, type ModParserLayer } from './modParser.js';
 import { getStructuredPassiveMods } from './statMatcher.js';
 import { resolveItemEffectiveStats } from './localItem.js';
 import {
@@ -23,7 +23,7 @@ import {
 import type { CalcSetupResult } from './calcSetup.js';
 
 const NON_STAT_METADATA_RE =
-  /^(?:-{3,}|corrupted|twice corrupted|mirrored|unidentified|split|sanctified|desecrated|foil|relic|synthesised|fractured|sockets?\s*:|rune\s*:|item level\s*:|level\s*:|requires?\b|allocates?\b|grants?\s+skill\s*:|triggers?\s+level\b|adds?\s+\d+\s+passive\s+skills?|added\s+small\s+passive\s+skills?\s+(?:grant|also\s+grant)|1\s+added\s+passive\s+skill\s+is\b|limited\s+to\s*:\s*\d+|radius\s*:|note\s*:|quality\s*:|<modrange\b|cannot\s+be\s+modified|has\s+\d+\s+(?:abyssal\s+)?sockets?|only\s+affects\s+passives\s+in\s+|passives\s+in\s+radius\b|small\s+passive\s+skills\s+in\s+radius\b|notable\s+passive\s+skills\s+in\s+radius\b|notable\s+passive\s+skills\s+in\s+radius\s+of\b|reflects\s+(?:your\s+other|opposite)\s+ring|socketed\s+gems\s+are\s+supported\s+by\b|\+\d+\s+to\s+level\s+of\s+socketed\b|quality\s+does\s+not\s+increase\b)/i;
+  /^(?:-{3,}|corrupted|twice corrupted|mirrored|unidentified|split|sanctified|desecrated|foil|relic|synthesised|fractured|sockets?\s*:|rune\s*:|item level\s*:|level\s*:|requires?\b|allocates?\b|grants?\s+skill\s*:|triggers?\s+level\b|adds?\s+\d+\s+passive\s+skills?|added\s+small\s+passive\s+skills?\s+(?:grant|also\s+grant)|1\s+added\s+passive\s+skill\s+is\b|limited\s+to\s*:\s*\d+|radius\s*:|note\s*:|quality\s*:|<modrange\b|cannot\s+be\s+modified|has\s+\d+\s+(?:abyssal\s+)?sockets?|only\s+affects\s+passives\s+in\s+|passives\s+in\s+radius\b|small\s+passive\s+skills\s+in\s+radius\b|notable\s+passive\s+skills\s+in\s+radius\b|notable\s+passive\s+skills\s+in\s+radius\s+of\b|socketed\s+gems\s+are\s+supported\s+by\b|\+\d+\s+to\s+level\s+of\s+socketed\b|quality\s+does\s+not\s+increase\b)/i;
 
 const KNOWN_SPECIAL_ENGINE_LINE_RE =
   /^(?:your\s+action\s+speed\s+is\s+at\s+least\s+\d+%|energy\s+shield\s+leech\s+effects.*not\s+removed|impales\s+you\s+inflict\s+last\s+\d+|(?:you\s+and\s+nearby\s+allies\s+)?deal\s+\d+\s+to\s+\d+\s+added\s+physical\s+damage\s+for\s+each\s+impale|\d+%\s+more\s+armour\s+and\s+evasion\s+rating\s+per\s+fortification|chaos\s+inoculation|eldritch\s+battery|mind\s+over\s+matter|iron\s+reflexes|acrobatics|pain\s+attunement|elemental\s+overload|resolute\s+technique|ancestral\s+bond|blood\s+magic|crimson\s+power|giant's\s+blood|hollow\s+palm\s+technique|unwavering\s+stance|zealot's\s+oath|ghost\s+reaver|ghost\s+dance|eternal\s+youth|supreme\s+ostentation|avatar\s+of\s+fire|call\s+to\s+arms|wicked\s+ward|mageblood|headhunter|ingenuity|gain\s+the\s+benefits\s+of\s+(?:their\s+)?bonded\s+modifiers|legacy\s+of\s+|can\s+wield\s+two-handed|cannot\s+use\s+body\s+armour)/i;
@@ -51,10 +51,13 @@ function isSkippableMetadata(rawLine: string, canonicalEn: string): boolean {
 /**
  * Computes transparent parser coverage & unparsed-modifier diagnostics for a build.
  */
+export interface ModParseCoverageWithProvenance extends ModParseCoverage {
+  layerCounts?: Partial<Record<ModParserLayer, number>>;
+}
 export function collectBuildModCoverage(
   build: Build,
   setup: CalcSetupResult,
-): ModParseCoverage {
+): ModParseCoverageWithProvenance {
   const { tree, equippedItems, allJewelItems, activeTreeNodes, nodeOverrides, expandPoe2LocalRunes } = setup;
   const allowBonded =
     build.game === 'poe2' &&
@@ -66,6 +69,7 @@ export function collectBuildModCoverage(
 
   let totalLines = 0;
   let parsedLines = 0;
+  const layerCounts: Partial<Record<ModParserLayer, number>> = {};
   const unparsedMods: UnparsedModEntry[] = [];
   const seenUnparsed = new Set<string>();
 
@@ -89,11 +93,16 @@ export function collectBuildModCoverage(
       return;
     }
 
-    const mods = parseModLine(rawLine, source, {
+    const parsed = parseModLineWithProvenance(rawLine, source, {
       game: build.game,
       allowBonded: opts?.allowBonded ?? allowBonded,
     });
-    if (mods.length > 0) {
+    if (parsed.status === 'ignored') {
+      totalLines--;
+      return;
+    }
+    if (parsed.status === 'matched') {
+      if (parsed.layer) layerCounts[parsed.layer] = (layerCounts[parsed.layer] ?? 0) + 1;
       parsedLines++;
       return;
     }
@@ -205,5 +214,6 @@ export function collectBuildModCoverage(
     totalLines,
     parsedLines,
     unparsedMods,
+    layerCounts,
   };
 }
