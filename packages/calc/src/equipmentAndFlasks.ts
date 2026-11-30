@@ -208,6 +208,8 @@ const FLASK_META_LINE_RE =
 const RANGED_OR_OFFHAND_BASE_RE =
   /\b(?:bow|wand|horn|crossbow|quiver|shield|buckler|bundle|focus)\b/i;
 
+const RANGED_WEAPON_BASE_RE = /\b(?:bow|wand|crossbow)\b/i;
+
 /**
  * Returns true if the character currently has a Melee Weapon equipped in their active weapon set
  * (excludes Bows, Wands, Crossbows, Quivers, Shields, Focuses, and Unarmed).
@@ -227,28 +229,53 @@ function hasEquippedMeleeWeapon(build: Build): boolean {
   return false;
 }
 
+function hasEquippedRangedWeapon(build: Build): boolean {
+  const mainSlot: EquipmentSlotId = build.activeWeaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
+  const offSlot: EquipmentSlotId = build.activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2';
+  for (const slot of [mainSlot, offSlot]) {
+    const itemId = build.equipped[slot];
+    if (!itemId) continue;
+    const item = build.items[itemId];
+    if (!item) continue;
+    const baseText = (item.baseName || item.name || '').trim();
+    if (RANGED_WEAPON_BASE_RE.test(baseText)) return true;
+  }
+  return false;
+}
+
 /**
- * Normalizes PoE 1 Tincture weapon-coating lines when a Melee Weapon is equipped.
+ * Normalizes PoE 1 Tincture weapon-coating lines when a Melee Weapon is equipped
+ * (or a Ranged Weapon with Warden `Seasoned Hunter` / `TinctureAppliesToRangedWeapons`).
  * In official PoB 1 (`ModFlag.WeaponMelee`), Tincture modifiers apply to ALL attacks made
- * with a coated melee weapon — including projectile/area sub-parts such as `Lightning Strike`
+ * with a coated weapon — including projectile/area sub-parts such as `Lightning Strike`
  * projectiles, `Frost Blades` projectiles, `Smite` area, and `Molten Strike` balls, as well as
- * Bleeding/Ailments inflicted by melee weapon attacks (`Blood Sap Tincture`).
+ * Bleeding/Ignite/Poison inflicted by coated weapon attacks.
  * Mapping `with Melee Weapons` / `Melee Weapon ...` to Attack/Ailment scope prevents
- * `ModFlag.Melee` from falsely dropping Tincture buffs on non-melee parts of melee weapon skills.
+ * `ModFlag.Melee` from falsely dropping Tincture buffs on non-melee parts or ranged weapons.
  */
-function normalizeTinctureWeaponLine(line: string, meleeWeaponEquipped: boolean): string {
-  if (!meleeWeaponEquipped) return line;
+function normalizeTinctureWeaponLine(line: string, tinctureWeaponEquipped: boolean): string {
+  if (!tinctureWeaponEquipped) return line;
   const mDotMulti = line.match(
     /^\+(\d+(?:\.\d+)?)% to Damage over Time Multiplier with Melee Weapon Attacks$/i,
   );
   if (mDotMulti) {
     return `+${mDotMulti[1]}% to Damage over Time Multiplier with Ailments`;
   }
-  const mBleedDmg = line.match(
-    /^(\d+(?:\.\d+)?)% increased Damage with Bleeding from Melee Weapons$/i,
+  const mAilmentDmg = line.match(
+    /^(\d+(?:\.\d+)?)% increased Damage with (Bleeding|Ignite|Poison) from Melee Weapons$/i,
   );
-  if (mBleedDmg) {
-    return `${mBleedDmg[1]}% increased Damage with Bleeding`;
+  if (mAilmentDmg) {
+    return `${mAilmentDmg[1]}% increased Damage with ${mAilmentDmg[2]}`;
+  }
+  const mChanceAil = line.match(
+    /^(\d+(?:\.\d+)?)% chance to (Ignite|Poison|Bleed|Freeze|Shock) with Melee Weapons$/i,
+  );
+  if (mChanceAil) {
+    return `${mChanceAil[1]}% chance to ${mChanceAil[2]} with Attacks`;
+  }
+  const mFromMeleeAtk = line.match(/^(.+)\s+from Melee Weapon Attacks$/i);
+  if (mFromMeleeAtk) {
+    return `${mFromMeleeAtk[1]} from Attacks`;
   }
   const mPen = line.match(/^Melee Weapon Damage Penetrates (.+)$/i);
   if (mPen) {
@@ -351,6 +378,7 @@ export function evaluateActiveFlasks(
     magicUtilityFlaskEffectPct?: number;
     tinctureEffectPct?: number;
     magicTinctureEffectPct?: number;
+    tinctureAppliesToRangedWeapons?: boolean;
     /** Semantic flag from `DisableUtilityFlasks` / `UtilityFlasksDoNotApplyToPlayer` (e.g. PoE 1 Bloodline `Toad's Price`). */
     disableUtilityFlasks?: boolean;
   },
@@ -361,7 +389,9 @@ export function evaluateActiveFlasks(
       (build.game === 'poe1' && build.tree?.allocatedNodeIds?.includes(44903)),
   );
   const { left: magebloodLeft, right: magebloodRight } = detectPoe1MagebloodCounts(build);
-  const meleeWeaponEquipped = hasEquippedMeleeWeapon(build);
+  const meleeWeaponEquipped =
+    hasEquippedMeleeWeapon(build) ||
+    Boolean(extraOptions?.tinctureAppliesToRangedWeapons && hasEquippedRangedWeapon(build));
   const mainGroup =
     build.skills.find((g) => g.id === build.mainSkillGroupId) ?? build.skills[0];
   const mainSkillIsVaal = Boolean(

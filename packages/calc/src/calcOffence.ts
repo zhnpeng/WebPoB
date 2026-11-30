@@ -922,7 +922,7 @@ function computeGroupOffence(
       skillDb.addMod({ name: 'Damage', type: 'MORE', value: perStage! * linkedSnipeStages,
         flags: damageFlags!, keywordFlags: 0, source: 'Snipe' });
     }
-    skillDb.addMod({ name: 'Damage', type: 'MORE', value: -40, flags: ModFlag.Hit,
+    skillDb.addMod({ name: 'Damage', type: 'MORE', value: -40, flags: 0,
       keywordFlags: 0, source: 'Channelled Snipe Support' });
   }
   // PoE 1 Snipe Support (`snipeHitMulti` / `snipeAilmentMulti` * Snipe stages, default 6 max stages)
@@ -2045,6 +2045,7 @@ function computeGroupOffence(
     enemyDb: groupEnemyDb,
     baseDamageByType: finalBaseAvg,
     baseDamageRangeByType: baseRangeByType,
+    baseDamagePacketsByType: packets,
     preMitigationHitByType,
     hitDamageRangeByType: damageByType,
     flags,
@@ -2097,10 +2098,12 @@ function computeGroupOffence(
     hitChance,
   });
 
-  // Culling Strike Multiplier (PoB1 CalcOffence.lua:3345-3352 & PoB2 CalcOffence.lua:4069-4079)
+  // Culling Strike Multiplier (PoB1 CalcOffence.lua:3345-3352 & PoB2 CalcOffence.lua:4069-4079): requires a hitting skill
   const effHitRateForCull = Math.max(0, hitRateForDps * dpsMult * (hitChance / 100));
   let cullPct = 0;
-  if (build.game === 'poe2') {
+  if (!effectiveCanHit || avgHitWithCrit <= 0) {
+    cullPct = 0;
+  } else if (build.game === 'poe2') {
     const enemyRarityThreshold = build.config.enemyIsBoss !== 'None' ? 5 : 30;
     const critCullOverride = skillDb.override('CriticalCullPercent', flags, kwFlags);
     const hasCritCull =

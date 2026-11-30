@@ -4435,4 +4435,370 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(out.defence.spiritUnreserved).toBe(45);
     });
   });
+
+  describe('Staging P90 Hardening: Ailment Packet Masks, Dot Keywords, Blessing/Skitterbots, Ambidexterity, Sleepless Sentries & Feathered Fletching', () => {
+    it('isolates per-packet ailment conversion history and PhysicalDot gem cmods from Ignite', () => {
+      const s1 = createSamplePoe1Build();
+      const bow: Item = {
+        id: 'pkt_bow',
+        name: 'Packet Bow',
+        baseName: 'Short Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['Adds 100 to 100 Fire Damage'],
+        weaponStats: {
+          weaponType: 'Bow',
+          twoHanded: true,
+          physicalMin: 100,
+          physicalMax: 100,
+          attacksPerSecond: 1.5,
+          critChance: 5,
+        },
+      };
+      const mkBuild = (withAwakenedVicProj: boolean, extraMods = ''): Build => ({
+        ...s1,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        items: { [bow.id]: bow },
+        equipped: { 'Weapon 1': bow.id },
+        tree: { ...s1.tree, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [] },
+        skills: [
+          {
+            id: 'sg_ba',
+            label: 'Caustic Arrow',
+            enabled: true,
+            gems: [
+              { instanceId: 'ba_1', gemId: 'poe1_causticarrow', level: 20, quality: 0, enabled: true },
+              ...(withAwakenedVicProj
+                ? [{ instanceId: 'ba_2', gemId: 'poe1_supportawakenedviciousprojectiles', level: 5, quality: 0, enabled: true }]
+                : []),
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_ba',
+        config: {
+          ...s1.config,
+          customMods: `Your Hits can't be Evaded\n30% of Physical Damage Converted to Fire Damage\n100% chance to Ignite\n100% chance to cause Bleeding\n${extraMods}`,
+        },
+      });
+
+      // Physical Damage INC must scale ONLY the Physical->Fire converted Ignite packet, not the native flat Fire packet.
+      const baseIgnite = calculateBuild(mkBuild(false)).offence.igniteDps;
+      const physIncIgnite = calculateBuild(mkBuild(false, '100% increased Physical Damage')).offence.igniteDps;
+      const fireIncIgnite = calculateBuild(mkBuild(false, '100% increased Fire Damage')).offence.igniteDps;
+      expect(physIncIgnite).toBeGreaterThan(baseIgnite);
+      expect(physIncIgnite).toBeLessThan(fireIncIgnite);
+
+      // Awakened Vicious Projectiles Physical DoT MORE scales Bleed, never Ignite (while -10% Speed has zero net effect on single-stack Ignite).
+      const plain = calculateBuild(mkBuild(false));
+      const withVic = calculateBuild(mkBuild(true));
+      expect(withVic.offence.bleedDps).toBeGreaterThan(plain.offence.bleedDps * 1.4);
+      // Pure flat-Fire Ignite (zero Physical base) receives 0% MORE from Awakened Vicious Projectiles:
+      const fireOnlyBow: Item = {
+        ...bow,
+        id: 'fire_bow',
+        explicits: ['Adds 200 to 200 Fire Damage'],
+        weaponStats: { ...bow.weaponStats!, physicalMin: 0, physicalMax: 0 },
+      };
+      const firePlain = calculateBuild({ ...mkBuild(false), items: { [fireOnlyBow.id]: fireOnlyBow }, equipped: { 'Weapon 1': fireOnlyBow.id } });
+      const fireVic = calculateBuild({ ...mkBuild(true), items: { [fireOnlyBow.id]: fireOnlyBow }, equipped: { 'Weapon 1': fireOnlyBow.id } });
+      expect(fireVic.offence.igniteDps).toBeLessThanOrEqual(firePlain.offence.igniteDps);
+    });
+
+    it('applies Channelled Snipe -40% MORE to Ignite, Seasoned Hunter ranged Tinctures, and 3.30 Shaper of Flames without legacy +25% MORE', () => {
+      const s1 = createSamplePoe1Build();
+      const bow: Item = {
+        id: 'warden_bow',
+        name: 'Warden Bow',
+        baseName: 'Short Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['Adds 200 to 200 Fire Damage'],
+        weaponStats: {
+          weaponType: 'Bow',
+          twoHanded: true,
+          physicalMin: 0,
+          physicalMax: 0,
+          attacksPerSecond: 1.5,
+          critChance: 5,
+        },
+      };
+      const tincture: Item = {
+        id: 'tinc_1',
+        name: 'Rosethorn Tincture',
+        baseName: 'Rosethorn Tincture',
+        rarity: 'MAGIC',
+        slotType: 'Flask 1',
+        quality: 20,
+        implicits: ['100% increased Critical Strike Chance with Melee Weapons'],
+        explicits: ['80% increased Elemental Damage with Melee Weapons'],
+      };
+      const baseBowBuild: Build = {
+        ...s1,
+        classId: 'Ranger',
+        ascendancyId: 'Warden',
+        items: { [bow.id]: bow, [tincture.id]: tincture },
+        equipped: { 'Weapon 1': bow.id, 'Flask 1': tincture.id },
+        activeFlaskSlots: { 'Flask 1': true },
+        tree: { ...s1.tree, treeVersion: '3_30', allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [] },
+        skills: [
+          {
+            id: 'sg_snipe',
+            label: 'Burning Arrow',
+            enabled: true,
+            gems: [{ instanceId: 'ba_1', gemId: 'poe1_burningarrow', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_snipe',
+        config: { ...s1.config, customMods: "Your Hits can't be Evaded\n100% chance to Ignite" },
+      };
+
+      const noRangedTincture = calculateBuild(baseBowBuild);
+      const withRangedTincture = calculateBuild({
+        ...baseBowBuild,
+        tree: { ...baseBowBuild.tree, allocatedNodeIds: [36958] },
+      });
+      expect(withRangedTincture.offence.averageHit).toBeGreaterThan(noRangedTincture.offence.averageHit * 1.6);
+
+      const withSnipe = calculateBuild({
+        ...baseBowBuild,
+        skills: [
+          {
+            ...baseBowBuild.skills[0]!,
+            gems: [
+              ...baseBowBuild.skills[0]!.gems,
+              { instanceId: 'sn_1', gemId: 'poe1_channelledsnipesupport', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+      });
+      // 6 Snipe stages (1 + 6 * 0.80 = 5.8x Ailment MORE) * Snipe's generic -40% MORE Damage (0.6x) = 3.48x (not 5.8x!)
+      expect(withSnipe.offence.igniteDps / noRangedTincture.offence.igniteDps).toBeCloseTo(5.8 * 0.6, 2);
+
+      // 3.30 Shaper of Flames (node 53123) grants 100% Ignite chance without legacy pre-3.26 +25% MORE Ignite Damage
+      registerTreeData(
+        hydrateCompactTree(
+          JSON.parse(
+            fs.readFileSync(path.join(process.cwd(), 'apps/web/public/data/poe1-tree-3_25.json'), 'utf8'),
+          ),
+        ),
+      );
+      const elem330 = calculateBuild({
+        ...baseBowBuild,
+        classId: 'Witch',
+        ascendancyId: 'Elementalist',
+        tree: { ...baseBowBuild.tree, treeVersion: '3_30', allocatedNodeIds: [53123] },
+        config: { ...s1.config, customMods: "Your Hits can't be Evaded" },
+      });
+      const elem325 = calculateBuild({
+        ...baseBowBuild,
+        classId: 'Witch',
+        ascendancyId: 'Elementalist',
+        tree: { ...baseBowBuild.tree, treeVersion: '3_25', allocatedNodeIds: [53123] },
+        config: { ...s1.config, customMods: "Your Hits can't be Evaded" },
+      });
+      expect(elem325.offence.igniteDps / elem330.offence.igniteDps).toBeCloseTo(1.25, 2);
+    });
+
+    it("evaluates Guardian's Blessing level/quality curve, Skitterbots non-AuraEffect scaling, Ambidexterity, FullLife & Sleepless Sentries + Wilma", () => {
+      const s1 = createSamplePoe1Build();
+      const claw1: Item = {
+        id: 'mh_claw',
+        name: 'MH Claw',
+        baseName: 'Imperial Claw',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+        weaponStats: { weaponType: 'Claw', twoHanded: false, physicalMin: 100, physicalMax: 100, attacksPerSecond: 1.6, critChance: 6 },
+      };
+      const claw2: Item = { ...claw1, id: 'oh_claw', name: 'OH Claw', slotType: 'Weapon 2' };
+      const dwBase: Build = {
+        ...s1,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        items: { [claw1.id]: claw1, [claw2.id]: claw2 },
+        equipped: { 'Weapon 1': claw1.id, 'Weapon 2': claw2.id },
+        tree: { ...s1.tree, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [] },
+        skills: [
+          {
+            id: 'sg_fb',
+            label: 'Frost Blades',
+            enabled: true,
+            gems: [{ instanceId: 'fb_1', gemId: 'poe1_frostblades', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_haste',
+            label: 'Haste',
+            enabled: true,
+            gems: [
+              { instanceId: 'ha_1', gemId: 'poe1_haste', level: 20, quality: 0, enabled: true },
+              { instanceId: 'gb_1', gemId: 'poe1_supportguardiansblessing', level: 10, quality: 20, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_fb',
+        config: { ...s1.config, customMods: "Your Hits can't be Evaded" },
+      };
+
+      // Lv.10/Q20 Guardian's Blessing = -3% + 5% = +2% AuraEffect (vs Lv.20/Q20 = +27% + 5% = +32%)
+      const outLv10 = calculateBuild(dwBase);
+      const outLv20 = calculateBuild({
+        ...dwBase,
+        skills: [
+          dwBase.skills[0]!,
+          {
+            ...dwBase.skills[1]!,
+            gems: [
+              dwBase.skills[1]!.gems[0]!,
+              { instanceId: 'gb_1', gemId: 'poe1_supportguardiansblessing', level: 20, quality: 20, enabled: true },
+            ],
+          },
+        ],
+      });
+      expect(outLv20.offence.speed).toBeGreaterThan(outLv10.offence.speed);
+
+      // Ambidexterity (+60% MainHandDamage, +30% OffHandSpeed) scales alternating dual-wield DPS & Speed
+      const outAmbi = calculateBuild({
+        ...dwBase,
+        config: {
+          ...dwBase.config,
+          customMods:
+            "Your Hits can't be Evaded\n60% increased Attack Damage with Main Hand while Dual Wielding\n30% increased Attack Speed with Off Hand while Dual Wielding",
+        },
+      });
+      expect(outAmbi.offence.averageHit).toBeGreaterThan(outLv10.offence.averageHit * 1.2);
+      expect(outAmbi.offence.speed).toBeGreaterThan(outLv10.offence.speed * 1.08);
+
+      // FullLife in PoE 1 requires explicit conditionFullLife (or Chaos Inoculation), never implicit unreserved Life
+      const outUncheckedFullLife = calculateBuild({
+        ...dwBase,
+        config: { ...dwBase.config, conditionFullLife: false, customMods: "Your Hits can't be Evaded\n100% increased Attack Damage when on Full Life" },
+      });
+      const outCheckedFullLife = calculateBuild({
+        ...dwBase,
+        config: { ...dwBase.config, conditionFullLife: true, customMods: "Your Hits can't be Evaded\n100% increased Attack Damage when on Full Life" },
+      });
+      expect(outUncheckedFullLife.offence.averageHit).toBeCloseTo(outLv10.offence.averageHit, 1);
+      expect(outCheckedFullLife.offence.averageHit).toBeGreaterThan(outUncheckedFullLife.offence.averageHit * 1.5);
+
+      // Summon Skitterbots 10% MORE Mine Damage is NOT inflated by AuraEffect
+      const mineBuild = (auraEffMod: string): Build => ({
+        ...s1,
+        skills: [
+          {
+            id: 'sg_mine',
+            label: 'Fireball Mine',
+            enabled: true,
+            gems: [
+              { instanceId: 'm_1', gemId: 'poe1_fireball', level: 20, quality: 0, enabled: true },
+              { instanceId: 'm_2', gemId: 'poe1_supporthighimpactmine', level: 20, quality: 0, enabled: true },
+            ],
+          },
+          {
+            id: 'sg_skit',
+            label: 'Skitterbots',
+            enabled: true,
+            gems: [{ instanceId: 'sk_1', gemId: 'poe1_summonskitterbots', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_mine',
+        config: { ...s1.config, customMods: auraEffMod },
+      });
+      expect(calculateBuild(mineBuild('100% increased effect of Non-Curse Auras from your Skills')).offence.averageHit)
+        .toBeCloseTo(calculateBuild(mineBuild('')).offence.averageHit, 1);
+
+      // Sleepless Sentries ("You have Onslaught if you've Summoned a Totem Recently") grants Attack + Cast Onslaught to Ballista + Wilma
+      const bow: Item = {
+        id: 'tot_bow',
+        name: 'Totem Bow',
+        baseName: 'Short Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+        weaponStats: { weaponType: 'Bow', twoHanded: true, physicalMin: 50, physicalMax: 50, attacksPerSecond: 1.5, critChance: 5 },
+      };
+      const ballistaWilma = (extra: string): Build => ({
+        ...s1,
+        items: { [bow.id]: bow },
+        equipped: { 'Weapon 1': bow.id },
+        tree: { ...s1.tree, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [] },
+        skills: [
+          {
+            id: 'sg_bal',
+            label: 'Ballista',
+            enabled: true,
+            gems: [
+              { instanceId: 'b_1', gemId: 'poe1_burningarrow', level: 20, quality: 0, enabled: true },
+              { instanceId: 'b_2', gemId: 'poe1_supportballistatotem', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_bal',
+        config: {
+          ...s1.config,
+          customMods: `Increases and Reductions to Cast Speed apply to Attack Speed\n${extra}`,
+        },
+      });
+      const balPlain = calculateBuild(ballistaWilma(''));
+      const balSleepless = calculateBuild(ballistaWilma("You have Onslaught if you've Summoned a Totem Recently"));
+      // +20% Attack Speed + +20% Cast Speed via Wilma = +40% INC Speed
+      expect(balSleepless.offence.speed / balPlain.offence.speed).toBeCloseTo(1.4, 2);
+    });
+
+    it('excludes Arrow Speed from PoE 2 Feathered Fletching and isolates Shock AilmentMagnitude from Poison/Bleed/Ignite keywords', () => {
+      const s2 = createSamplePoe2Build();
+      const bow: Item = {
+        id: 'p2_bow',
+        name: 'Ranger Bow',
+        baseName: 'Recurve Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+        weaponStats: { weaponType: 'Bow', twoHanded: true, physicalMin: 100, physicalMax: 100, attacksPerSecond: 1.2, critChance: 5 },
+      };
+      const mkP2Bow = (extraMods: string): Build => ({
+        ...s2,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        items: { [bow.id]: bow },
+        equipped: { 'Weapon 1': bow.id },
+        tree: { ...s2.tree, treeVersion: '0_5', allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_la',
+            label: 'Lightning Arrow',
+            enabled: true,
+            gems: [{ instanceId: 'la_1', gemId: 'poe2_lightningarrow', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_la',
+        config: {
+          ...s2.config,
+          enemyShocked: true,
+          shockValue: 0,
+          customMods: `Increases and Reductions to Projectile Speed also apply to Damage with Bows\n${extraMods}`,
+        },
+      });
+
+      const baseOut = calculateBuild(mkP2Bow(''));
+      const projSpeedOut = calculateBuild(mkP2Bow('50% increased Projectile Speed'));
+      const arrowSpeedOut = calculateBuild(mkP2Bow('50% increased Arrow Speed'));
+      expect(projSpeedOut.offence.averageHit).toBeGreaterThan(baseOut.offence.averageHit * 1.45);
+      expect(arrowSpeedOut.offence.averageHit).toBeCloseTo(baseOut.offence.averageHit, 1);
+
+      // Poison/Bleed magnitude must NOT inflate PoE 2 Shock effect
+      const poisonMagOut = calculateBuild(mkP2Bow('100% increased Magnitude of Poison you inflict'));
+      expect(poisonMagOut.offence.averageHit).toBeCloseTo(baseOut.offence.averageHit, 1);
+    });
+  });
 });

@@ -115,13 +115,12 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     }
   }
 
-  const hasExistingOnslaught =
-    db.flag('Onslaught') ||
-    db
-      .calcStat('MovementSpeed')
-      .sources.some((s) => s.type === 'INC' && /onslaught|thrillsteel/i.test(s.source));
+  const hasExistingOnslaughtSpeed = db
+    .calcStat('MovementSpeed')
+    .sources.some((s) => s.type === 'INC' && /onslaught|thrillsteel/i.test(s.source));
+  const hasGrantedOnslaught = Boolean(cfg.onslaught || db.flag('Onslaught'));
   const onslaughtEffInc = db.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf']);
-  if (cfg.onslaught && !hasExistingOnslaught) {
+  if (hasGrantedOnslaught && !hasExistingOnslaughtSpeed) {
     const silverFlaskForCfg = flaskEval.perFlask.find((f) => f.baseName === 'Silver Flask');
     const flaskEffBonusPct = silverFlaskForCfg ? Math.round((silverFlaskForCfg.effectMult - 1) * 100) : 0;
     const onslaughtVal = Math.floor(20 * Math.max(0, 1 + (flaskEffBonusPct + onslaughtEffInc) / 100) + 1e-9);
@@ -339,9 +338,10 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       if (effBaseExp > 0 && exposureMinFloor !== null && exposureMinFloor < 0) {
         effBaseExp = Math.max(effBaseExp, Math.abs(exposureMinFloor));
       }
+      const elExtraExposure = extraExposure + db.sum('BASE', `Extra${el}Exposure`);
       const dbTargetExp =
         effBaseExp > 0
-          ? -Math.floor((effBaseExp + extraExposure) * exposureEffMult + 1e-9)
+          ? -Math.floor((effBaseExp + elExtraExposure) * exposureEffMult + 1e-9)
           : 0;
       const targetExp = Math.min(dbTargetExp, auraExpVal,
         auraExpVal < 0 && exposureMinFloor !== null ? exposureMinFloor : 0);
@@ -359,7 +359,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   }
 
   // Grant Onslaught from Silver Flask if not already active via config or unique (scaled by Silver Flask + OnslaughtEffect!)
-  if (!cfg.onslaught && !hasExistingOnslaught && flaskEval.grantsOnslaught) {
+  if (!hasGrantedOnslaught && !hasExistingOnslaughtSpeed && flaskEval.grantsOnslaught) {
     const silverFlask = flaskEval.perFlask.find((f) => f.baseName === 'Silver Flask');
     const flaskEffPct = silverFlask ? Math.round((silverFlask.effectMult - 1) * 100) : 0;
     const onslaughtVal = Math.floor(20 * Math.max(0, 1 + (flaskEffPct + onslaughtEffInc) / 100) + 1e-9);
@@ -473,9 +473,10 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setCondition('LowLife', Boolean(cfg.conditionLowLife));
   db.setCondition(
     'FullLife',
-    build.game === 'poe2'
-      ? Boolean(cfg.rawInputs?.conditionFullLife) || db.flag('ChaosInoculation')
-      : !cfg.conditionLowLife,
+    Boolean(cfg.conditionFullLife) ||
+      Boolean(cfg.rawInputs?.conditionFullLife) ||
+      db.flag('Condition:FullLife') ||
+      db.flag('ChaosInoculation'),
   );
   db.setCondition('FullMana', cfg.rawInputs?.conditionFullMana !== false && !hasManaResActive);
   db.setCondition('DualWielding', isDualWielding);

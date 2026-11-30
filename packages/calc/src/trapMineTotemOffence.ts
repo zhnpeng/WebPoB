@@ -356,7 +356,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
         flags: ModFlag.Attack, keywordFlags: 0, source: 'Onslaught effect' });
     }
   }
-  if (build.game === 'poe1' && skillDb.flag('OnslaughtFromRecentSkill', speedQueryFlags, kwFlags) &&
+  if (build.game === 'poe1' &&
+      (skillDb.flag('OnslaughtFromRecentSkill', speedQueryFlags, kwFlags) ||
+        skillDb.flag('Onslaught', speedQueryFlags, kwFlags)) &&
       !skillDb.calcStat('Speed', speedQueryFlags, kwFlags).sources.some(source => /onslaught/i.test(source.source))) {
     const value = Math.floor(20 * Math.max(0,
       1 + skillDb.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf']) / 100));
@@ -396,10 +398,44 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       : Math.max(0.05, 1 + speedInc / 100) * speedMore;
   const extraTotalAttackTime = isAttack ? Math.max(0, skillDb.sum('BASE', 'TotalAttackTime', flags, kwFlags)) : 0;
   const extraTotalCastTime = !isAttack ? Math.max(0, skillDb.sum('BASE', 'TotalCastTime', flags, kwFlags)) : 0;
-  const totalUseTimeSec =
+  let totalUseTimeSec =
     baseTimeSec > 0 && combinedSpeedMult > 0
       ? baseTimeSec / combinedSpeedMult + extraTotalAttackTime + extraTotalCastTime
       : 0;
+  if (
+    build.game === 'poe1' &&
+    isAttack &&
+    !isMineSkill &&
+    !isTrapSkill &&
+    !isNonWeaponAttack &&
+    skillFixedAttackTimeMs === undefined &&
+    isDualWield &&
+    mainWeaponStats &&
+    offWeaponStats &&
+    !forceMainHand &&
+    !skillDb.flag('UseOffhandAttackSpeed', flags, kwFlags)
+  ) {
+    const conds = skillDb.getEvalContext().conditions;
+    const prevMain = Boolean(conds.MainHandAttack);
+    const prevOff = Boolean(conds.OffHandAttack);
+    skillDb.setCondition('MainHandAttack', false);
+    skillDb.setCondition('OffHandAttack', false);
+    const neutralInc = skillDb.sum('INC', 'Speed', speedQueryFlags, kwFlags);
+    skillDb.setCondition('MainHandAttack', true);
+    const mhDeltaInc = skillDb.sum('INC', ['Speed', 'MainHandSpeed'], speedQueryFlags, kwFlags) - neutralInc;
+    skillDb.setCondition('MainHandAttack', false);
+    skillDb.setCondition('OffHandAttack', true);
+    const ohDeltaInc = skillDb.sum('INC', ['Speed', 'OffHandSpeed'], speedQueryFlags, kwFlags) - neutralInc;
+    skillDb.setCondition('MainHandAttack', prevMain);
+    skillDb.setCondition('OffHandAttack', prevOff);
+    if (mhDeltaInc !== 0 || ohDeltaInc !== 0) {
+      const mhMult = Math.max(0.05, 1 + (speedInc + mhDeltaInc) / 100) * speedMore;
+      const ohMult = Math.max(0.05, 1 + (speedInc + ohDeltaInc) / 100) * speedMore;
+      const mhBaseTime = 1 / Math.max(0.05, mainWeaponStats.attacksPerSecond * resolvedAtkSpeedMult) + flatBaseSpeedTime;
+      const ohBaseTime = 1 / Math.max(0.05, offWeaponStats.attacksPerSecond * resolvedAtkSpeedMult) + flatBaseSpeedTime;
+      totalUseTimeSec = (mhBaseTime / mhMult + ohBaseTime / ohMult) / 2 + extraTotalAttackTime;
+    }
+  }
   // Action Speed (Boots Eldritch implicit + Tailwind + Trickster One Step Ahead 108% floor; PoB1 CalcOffence.lua)
   // Also evaluate conditional Tailwind (e.g. Hunter boots "You have Tailwind if you have dealt a Critical Strike Recently")
   // if it became active once skillDb's combat CritRecently condition is populated.

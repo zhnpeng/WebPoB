@@ -108,8 +108,11 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
   const doubleHitsDualWield = Boolean(
     build.game === 'poe1' && isDualWield && !forceMainHand && activeSkillData?.doubleHitsWhenDualWielding,
   );
-  const mainHandDamageScale = (dt: DamageType): number => {
-    if (!doubleHitsDualWield && !forceMainHand) return 1;
+  const alternatingDualWield = Boolean(
+    build.game === 'poe1' && isAttack && isDualWield && mainWeaponStats && offWeaponStats && !doubleHitsDualWield && !forceMainHand,
+  );
+  const handDamageScale = (dt: DamageType, hand: 'main' | 'off'): number => {
+    if (!doubleHitsDualWield && !forceMainHand && !alternatingDualWield) return 1;
     const names = ['Damage', `${dt}Damage`, ...(['Fire', 'Cold', 'Lightning'].includes(dt) ? ['ElementalDamage'] : [])];
     const conditions = skillDb.getEvalContext().conditions;
     const previousMain = Boolean(conditions.MainHandAttack);
@@ -117,13 +120,15 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     skillDb.setCondition('MainHandAttack', false);
     skillDb.setCondition('OffHandAttack', false);
     const ordinary = skillDb.more(names, flags, kwFlags) * Math.max(0, 1 + skillDb.sum('INC', names, flags, kwFlags) / 100);
-    skillDb.setCondition('MainHandAttack', true);
-    const mainNames = [...names, 'MainHandDamage'];
-    const main = skillDb.more(mainNames, flags, kwFlags) * Math.max(0, 1 + skillDb.sum('INC', mainNames, flags, kwFlags) / 100);
+    skillDb.setCondition('MainHandAttack', hand === 'main');
+    skillDb.setCondition('OffHandAttack', hand === 'off');
+    const handNames = [...names, hand === 'main' ? 'MainHandDamage' : 'OffHandDamage'];
+    const specific = skillDb.more(handNames, flags, kwFlags) * Math.max(0, 1 + skillDb.sum('INC', handNames, flags, kwFlags) / 100);
     skillDb.setCondition('MainHandAttack', previousMain);
     skillDb.setCondition('OffHandAttack', previousOff);
-    return ordinary > 0 ? main / ordinary : 1;
+    return ordinary > 0 ? specific / ordinary : 1;
   };
+  const mainHandDamageScale = (dt: DamageType): number => handDamageScale(dt, 'main');
   if (build.game === 'poe2' && isDualWield && activeSkillData?.doubleHitsWhenDualWielding) {
     skillDb.addMod({
       name: 'DPS',
@@ -275,16 +280,18 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       baseMax.Physical += activeSkillData.setMainHandPhysicalMax * atkMult;
     } else if (isDualWield && mainWeaponStats && offWeaponStats) {
       const dwDiv = doubleHitsDualWield || forceMainHand ? 1 : 2;
-      const mainPhysicalScale = mainHandDamageScale('Physical');
-      baseMin.Physical += ((mainWeaponStats.physicalMin * mainPhysicalScale + (forceMainHand ? 0 : offWeaponStats.physicalMin)) / dwDiv) * atkMult;
-      baseMax.Physical += ((mainWeaponStats.physicalMax * mainPhysicalScale + (forceMainHand ? 0 : offWeaponStats.physicalMax)) / dwDiv) * atkMult;
+      const mainPhysicalScale = handDamageScale('Physical', 'main');
+      const offPhysicalScale = handDamageScale('Physical', 'off');
+      baseMin.Physical += ((mainWeaponStats.physicalMin * mainPhysicalScale + (forceMainHand ? 0 : offWeaponStats.physicalMin * offPhysicalScale)) / dwDiv) * atkMult;
+      baseMax.Physical += ((mainWeaponStats.physicalMax * mainPhysicalScale + (forceMainHand ? 0 : offWeaponStats.physicalMax * offPhysicalScale)) / dwDiv) * atkMult;
       for (const dt of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
         const mRange = mainWeaponStats.elementalDamage?.[dt];
         const oRange = forceMainHand ? undefined : offWeaponStats.elementalDamage?.[dt];
         if (mRange || oRange) {
-          const mainScale = mainHandDamageScale(dt);
-          baseMin[dt] += (((mRange?.[0] ?? 0) * mainScale + (oRange?.[0] ?? 0)) / dwDiv) * atkMult;
-          baseMax[dt] += (((mRange?.[1] ?? 0) * mainScale + (oRange?.[1] ?? 0)) / dwDiv) * atkMult;
+          const mainScale = handDamageScale(dt, 'main');
+          const offScale = handDamageScale(dt, 'off');
+          baseMin[dt] += (((mRange?.[0] ?? 0) * mainScale + (oRange?.[0] ?? 0) * offScale) / dwDiv) * atkMult;
+          baseMax[dt] += (((mRange?.[1] ?? 0) * mainScale + (oRange?.[1] ?? 0) * offScale) / dwDiv) * atkMult;
         }
       }
     } else {
@@ -695,8 +702,13 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
   for (const dt of DAMAGE_TYPES) {
     const addMin = skillDb.sum('BASE', `${dt}Min`, flags, kwFlags);
     const addMax = skillDb.sum('BASE', `${dt}Max`, flags, kwFlags);
-    const handEffectiveness = forceMainHand ? effectiveness * mainHandDamageScale(dt)
-      : doubleHitsDualWield ? effectiveness * (1 + mainHandDamageScale(dt)) : flatEffectiveness;
+    const handEffectiveness = forceMainHand
+      ? effectiveness * handDamageScale(dt, 'main')
+      : doubleHitsDualWield
+        ? effectiveness * (handDamageScale(dt, 'main') + handDamageScale(dt, 'off'))
+        : alternatingDualWield
+          ? effectiveness * ((handDamageScale(dt, 'main') + handDamageScale(dt, 'off')) / 2)
+          : flatEffectiveness;
     baseMin[redirectAddedDamage ?? dt] += addMin * handEffectiveness;
     baseMax[redirectAddedDamage ?? dt] += addMax * handEffectiveness;
   }

@@ -2363,7 +2363,7 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'fortification duration': { names: ['FortifyDuration'] },
   'projectile speed': { names: ['ProjectileSpeed'], flags: ModFlag.Projectile },
   'bolt speed': { names: ['ProjectileSpeed'], flags: ModFlag.Projectile | ModFlag.Crossbow },
-  'arrow speed': { names: ['ProjectileSpeed'], flags: ModFlag.Projectile | ModFlag.Bow },
+  'arrow speed': { names: ['ProjectileSpeed'], flags: ModFlag.Projectile | ModFlag.Bow, keywordFlags: KeywordFlag.Arrow },
   'melee strike range': { names: ['MeleeWeaponRange'] },
   'metres to melee strike range': { names: ['MeleeWeaponRange'] },
   'metre to melee strike range': { names: ['MeleeWeaponRange'] },

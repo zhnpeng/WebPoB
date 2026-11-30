@@ -88,8 +88,10 @@ describe('PoE 1 conditional socketed damage mechanisms', () => {
   it('retains the full-life condition on less damage modifiers', () => {
     const build = buildFor('w13_hit');
     const baseline = calculateBuild(build).offence.totalDps;
+    build.config.conditionFullLife = true;
     build.items.helmet!.explicits = ['Socketed Skills deal 20% less Cold Damage while on Full Life'];
     expect(calculateBuild(build).offence.totalDps).toBeCloseTo(baseline * 0.8, 4);
+    build.config.conditionFullLife = false;
     build.config.conditionLowLife = true;
     expect(calculateBuild(build).offence.totalDps).toBeCloseTo(baseline, 4);
   });

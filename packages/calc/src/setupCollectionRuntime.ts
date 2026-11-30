@@ -1018,11 +1018,16 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     magicUtilityFlaskEffectPct: db.sum('INC', 'MagicUtilityFlaskEffect'),
     ironFlaskEffectPct: db.sum('INC', 'IronFlaskEffect'),
     tinctureEffectPct: db.sum('INC', 'TinctureEffect'),
+    magicTinctureEffectPct: db.sum('INC', 'MagicTinctureEffect'),
+    tinctureAppliesToRangedWeapons: db.flag('TinctureAppliesToRangedWeapons'),
     disableUtilityFlasks:
       db.flag('DisableUtilityFlasks') || db.flag('UtilityFlasksDoNotApplyToPlayer'),
   });
   if (flaskEval.activeSlots.length > 0 || cfg.rawInputs?.conditionUsingFlask === true) {
     db.setCondition('UsingFlask', true);
+  }
+  if (flaskEval.perFlask.some((f) => /\btincture\b/i.test(f.itemName))) {
+    db.setCondition('ActiveTincture', true);
   }
   if (flaskEval.modLines.length > 0) {
     for (let index = 0; index < flaskEval.modLines.length; index++) {

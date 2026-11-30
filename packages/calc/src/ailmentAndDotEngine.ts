@@ -2,6 +2,7 @@
 import { DAMAGE_TYPES, KeywordFlag, ModFlag, type DamageType, type GameId } from '@webpob/core';
 import { WEAPON_MOD_FLAGS } from './actorBusRuntime.js';
 import { clamp, round2, type SkillDataMap } from './actorRuntimeTypes.js';
+import { DMG_BIT, ELE_MASK, type DamagePackets } from './damageConversion.js';
 import { ModDB } from './modDb.js';
 
 export interface EnemyDefenceProfile {
@@ -27,6 +28,8 @@ export interface AuthenticDotInput {
   baseDamageByType: Partial<Record<DamageType, number>>;
   /** Optional pre-INC/MORE converted base [min, max] per DamageType (for PoE 1 Volatility / Ryslatha top-roll selection). */
   baseDamageRangeByType?: Partial<Record<DamageType, [number, number]>>;
+  /** Optional per-packet conversion-mask [min, max] map (PoE 1 CalcOffence.lua:143 calcAilmentSourceDamage). */
+  baseDamagePacketsByType?: DamagePackets;
   /**
    * PoE 2 post-INC/MORE, pre-enemy-mitigation average hit damage per DamageType
    * (used for PoE 2 Poison/Bleed/Ignite magnitude scaling; falls back to scaling `baseDamageByType` if omitted).
@@ -113,11 +116,11 @@ export interface AuthenticDotResult {
 }
 
 export const DAMAGE_TYPE_TO_KEYWORD: Record<DamageType, number> = {
-  Physical: KeywordFlag.Physical,
-  Lightning: KeywordFlag.Lightning,
-  Cold: KeywordFlag.Cold,
-  Fire: KeywordFlag.Fire,
-  Chaos: KeywordFlag.Chaos,
+  Physical: KeywordFlag.Physical | KeywordFlag.PhysicalDot,
+  Lightning: KeywordFlag.Lightning | KeywordFlag.LightningDot,
+  Cold: KeywordFlag.Cold | KeywordFlag.ColdDot,
+  Fire: KeywordFlag.Fire | KeywordFlag.FireDot,
+  Chaos: KeywordFlag.Chaos | KeywordFlag.ChaosDot,
 };
 
 export function getEnemyResistForDot(
@@ -370,6 +373,55 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     return Math.max(0, input.baseDamageByType[dt] ?? 0);
   };
 
+  // PoE 1 CalcOffence.lua:70-154 calcAilmentSourceDamage — scale each conversion packet by its exact
+  // accumulated conversion bitmask (`pktMask | ailmentBit`) rather than a type-wide heuristic.
+  const scalePoe1TypePacketsForAilment = (
+    dt: DamageType,
+    rollFrac: number,
+    ailmentBit: number,
+    ailmentStatNames: readonly string[],
+    ailKw: number,
+    fallbackNames: () => string[],
+  ): number => {
+    const dtPackets = input.baseDamagePacketsByType?.[dt];
+    if (dtPackets !== undefined) {
+      let total = 0;
+      for (const [pktMask, [pMin, pMax]] of dtPackets.entries()) {
+        if (pMin <= 0 && pMax <= 0) continue;
+        const rollTypes = DAMAGE_TYPES.filter((type) => (pktMask & DMG_BIT[type]) !== 0);
+        const minTypeNames = rollTypes.flatMap((type) => [`Min${type}Damage`, `${type}MinDamage`]);
+        const maxTypeNames = rollTypes.flatMap((type) => [`Max${type}Damage`, `${type}MaxDamage`]);
+        const minMore = skillDb.more(['MinDamage', ...minTypeNames], flags, kwFlags);
+        const maxMore = skillDb.more(['MaxDamage', ...maxTypeNames], flags, kwFlags);
+        const minInc = Math.max(0, 1 + skillDb.sum('INC', minTypeNames, flags, kwFlags) / 100);
+        const maxInc = Math.max(0, 1 + skillDb.sum('INC', maxTypeNames, flags, kwFlags) / 100);
+        const rMin = pMin * minMore * minInc;
+        const rMax = pMax * maxMore * maxInc;
+        const pktBase = Math.max(0, rMin + (rMax - rMin) * rollFrac);
+        if (pktBase <= 0) continue;
+        const effMask = pktMask | ailmentBit;
+        const names: string[] = ['Damage'];
+        if ((effMask & ELE_MASK) !== 0) names.push('ElementalDamage');
+        for (const srcType of DAMAGE_TYPES) {
+          if ((effMask & DMG_BIT[srcType]) !== 0) {
+            names.push(`${srcType}Damage`);
+          }
+        }
+        names.push(...ailmentStatNames);
+        const inc = skillDb.sum('INC', names, ailmentDamageFlags, ailKw);
+        const more = skillDb.more(names, ailmentDamageFlags, ailKw);
+        total += pktBase * Math.max(0, 1 + inc / 100) * more;
+      }
+      return total;
+    }
+    const baseVal = getPoe1ScaledBaseForAilment(dt, rollFrac);
+    if (baseVal <= 0) return 0;
+    const names = fallbackNames();
+    const inc = skillDb.sum('INC', names, ailmentDamageFlags, ailKw);
+    const more = skillDb.more(names, ailmentDamageFlags, ailKw);
+    return baseVal * Math.max(0, 1 + inc / 100) * more;
+  };
+
   const computeAilmentRateMod = (
     fasterStats: readonly string[],
     slowerStats: readonly string[],
@@ -442,7 +494,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     // -------------------------------------------------------------------------
     // 4.1 POISON (PoE 1 Infinite Stacks / Mamba Single-Poison / PoE 2 Magnitude & Stack Cap)
     // -------------------------------------------------------------------------
-    const poisonKw = baseAilmentKw | KeywordFlag.Poison | KeywordFlag.Chaos;
+    const poisonKw = baseAilmentKw | KeywordFlag.Poison | KeywordFlag.Chaos | KeywordFlag.ChaosDot;
     const cannotPoison =
       skillDb.flag('CannotPoison', flags, poisonKw) || enemyDb.flag('PoisonImmune');
     const enemyAvoidPoisonMult = Math.max(0, 1 - clamp(enemyDb.sum('BASE', 'AvoidPoison'), 0, 100) / 100);
@@ -741,17 +793,26 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         const scaledBaseForCrit = (isCrit: boolean): number =>
           withTemporaryCondition(skillDb, 'CriticalStrike', isCrit, () => {
             let scaledBase = 0;
-            if (baseChaos > 0) {
-              const names = ['Damage', 'ChaosDamage', 'DotDamage', 'PoisonDamage'];
-              const inc = skillDb.sum('INC', names, ailmentDamageFlags, poisonKw);
-              const more = skillDb.more(names, ailmentDamageFlags, poisonKw);
-              scaledBase += baseChaos * Math.max(0, 1 + inc / 100) * more;
+            if (!dealNoChaos && !dealNoNonFire && baseChaos > 0) {
+              scaledBase += scalePoe1TypePacketsForAilment(
+                'Chaos',
+                0.5,
+                DMG_BIT.Chaos,
+                ['DotDamage', 'PoisonDamage'],
+                poisonKw,
+                () => ['Damage', 'ChaosDamage', 'DotDamage', 'PoisonDamage'],
+              );
             }
-            if (basePhys > 0) {
-              const names = ['Damage', 'PhysicalDamage', 'ChaosDamage', 'DotDamage', 'PoisonDamage'];
-              const inc = skillDb.sum('INC', names, ailmentDamageFlags, poisonKw);
-              const more = skillDb.more(names, ailmentDamageFlags, poisonKw);
-              scaledBase += basePhys * nonChaosWeight * Math.max(0, 1 + inc / 100) * more;
+            if (!dealNoPhys && !dealNoNonFire && basePhys > 0) {
+              scaledBase +=
+                scalePoe1TypePacketsForAilment(
+                  'Physical',
+                  0.5,
+                  DMG_BIT.Chaos,
+                  ['DotDamage', 'PoisonDamage'],
+                  poisonKw,
+                  () => ['Damage', 'PhysicalDamage', 'ChaosDamage', 'DotDamage', 'PoisonDamage'],
+                ) * nonChaosWeight;
             }
             if (!dealNoEle) {
               for (const el of ['Fire', 'Cold', 'Lightning'] as const) {
@@ -760,12 +821,15 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
                   continue;
                 }
                 if (!allCanPoison && !skillDb.flag(`${el}CanPoison`, flags, poisonKw)) continue;
-                const baseEl = getPoe1ScaledBaseForAilment(el, 0.5);
-                if (baseEl <= 0) continue;
-                const names = ['Damage', 'ElementalDamage', `${el}Damage`, 'ChaosDamage', 'DotDamage', 'PoisonDamage'];
-                const inc = skillDb.sum('INC', names, ailmentDamageFlags, poisonKw);
-                const more = skillDb.more(names, ailmentDamageFlags, poisonKw);
-                scaledBase += baseEl * nonChaosWeight * Math.max(0, 1 + inc / 100) * more;
+                scaledBase +=
+                  scalePoe1TypePacketsForAilment(
+                    el,
+                    0.5,
+                    DMG_BIT.Chaos,
+                    ['DotDamage', 'PoisonDamage'],
+                    poisonKw,
+                    () => ['Damage', 'ElementalDamage', `${el}Damage`, 'ChaosDamage', 'DotDamage', 'PoisonDamage'],
+                  ) * nonChaosWeight;
               }
             }
 
@@ -817,7 +881,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     // -------------------------------------------------------------------------
     // 4.2 BLEEDING (PoE 1 Stationary 70% / Moving & Aggravated 210% / Crimson Dance 35% * min(8, stacks); PoE 2 Bleed)
     // -------------------------------------------------------------------------
-    const bleedKw = baseAilmentKw | KeywordFlag.Bleed | KeywordFlag.Physical;
+    const bleedKw = baseAilmentKw | KeywordFlag.Bleed | KeywordFlag.Physical | KeywordFlag.PhysicalDot;
     const cannotBleed =
       skillDb.flag('CannotBleed', flags, bleedKw) || enemyDb.flag('BleedImmune');
     const enemyAvoidBleedMult = Math.max(0, 1 - clamp(enemyDb.sum('BASE', 'AvoidBleed'), 0, 100) / 100);
@@ -1136,7 +1200,11 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         skillDb.flag('IgniteToChaos', flags, baseAilmentKw | KeywordFlag.Ignite) ||
         skillDb.flag('IgniteDealsChaosDamage', flags, baseAilmentKw | KeywordFlag.Ignite),
     );
-    const igniteKw = baseAilmentKw | KeywordFlag.Ignite | (igniteToChaos ? KeywordFlag.Chaos : KeywordFlag.Fire);
+    const igniteKw =
+      baseAilmentKw |
+      KeywordFlag.Ignite |
+      KeywordFlag.FireDot |
+      (igniteToChaos ? KeywordFlag.Chaos : KeywordFlag.Fire);
     const cannotIgnite =
       skillDb.flag('CannotIgnite', flags, igniteKw) ||
       enemyDb.flag('IgniteImmune') ||
@@ -1407,58 +1475,71 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
           skillDb.sum('BASE', ['ColdDamageConvertToFire', 'SkillColdDamageConvertToFire',
             'ColdDamageGainAsFire', 'SkillColdDamageGainAsFire'], flags, kwFlags);
 
-        let scaledBase = 0;
-        if (!fireCannotIgnite) {
-          const baseFire = getPoe1ScaledBaseForAilment('Fire', igniteRollFrac);
-          if (baseFire > 0) {
-            const names = ['Damage', 'ElementalDamage', 'FireDamage', 'DotDamage', 'IgniteDamage'];
-            if (!isNativeFire) {
-              if (isNativeCold && c2f > 0) {
-                names.push('ColdDamage');
-              }
-              if (isNativeLight && (l2f > 0 || (l2c > 0 && c2f > 0))) {
-                names.push('LightningDamage');
-                if (l2c > 0 && c2f > 0 && !names.includes('ColdDamage')) names.push('ColdDamage');
+        const scaledBaseForIgniteCrit = (isCrit: boolean): number =>
+          withTemporaryCondition(skillDb, 'CriticalStrike', isCrit, () => {
+            let scaledBase = 0;
+            if (!fireCannotIgnite) {
+              scaledBase += scalePoe1TypePacketsForAilment(
+                'Fire',
+                igniteRollFrac,
+                DMG_BIT.Fire,
+                ['DotDamage', 'IgniteDamage'],
+                igniteKw,
+                () => {
+                  const names = ['Damage', 'ElementalDamage', 'FireDamage', 'DotDamage', 'IgniteDamage'];
+                  if (!isNativeFire) {
+                    if (isNativeCold && c2f > 0) {
+                      names.push('ColdDamage');
+                    }
+                    if (isNativeLight && (l2f > 0 || (l2c > 0 && c2f > 0))) {
+                      names.push('LightningDamage');
+                      if (l2c > 0 && c2f > 0 && !names.includes('ColdDamage')) names.push('ColdDamage');
+                    }
+                  }
+                  return names;
+                },
+              );
+            }
+            if (!dealNoNonFire) {
+              const altIgniteTypes: Array<{ dt: DamageType; enabled: boolean }> = [
+                { dt: 'Physical', enabled: physCanIgnite && !dealNoPhys },
+                { dt: 'Cold', enabled: coldCanIgnite && !dealNoCold && !dealNoEle },
+                { dt: 'Lightning', enabled: lightCanIgnite && !dealNoLight && !dealNoEle },
+                { dt: 'Chaos', enabled: chaosCanIgnite && !dealNoChaos },
+              ];
+              for (const { dt, enabled } of altIgniteTypes) {
+                if (!enabled) continue;
+                scaledBase += scalePoe1TypePacketsForAilment(
+                  dt,
+                  igniteRollFrac,
+                  DMG_BIT.Fire,
+                  ['DotDamage', 'IgniteDamage'],
+                  igniteKw,
+                  () => {
+                    const names = ['Damage', 'ElementalDamage', 'FireDamage', `${dt}Damage`, 'DotDamage', 'IgniteDamage'];
+                    if (dt === 'Cold' && !isNativeCold && isNativeLight && l2c > 0) {
+                      names.push('LightningDamage');
+                    } else if (dt === 'Chaos') {
+                      if (isNativeLight) names.push('LightningDamage');
+                      if (isNativeCold || (isNativeLight && l2c > 0)) names.push('ColdDamage');
+                    }
+                    return names;
+                  },
+                );
               }
             }
-            const inc = skillDb.sum('INC', names, ailmentDamageFlags, igniteKw);
-            const more = skillDb.more(names, ailmentDamageFlags, igniteKw);
-            scaledBase += baseFire * Math.max(0, 1 + inc / 100) * more;
-          }
-        }
-        if (!dealNoNonFire) {
-          const altIgniteTypes: Array<{ dt: DamageType; enabled: boolean }> = [
-            { dt: 'Physical', enabled: physCanIgnite && !dealNoPhys },
-            { dt: 'Cold', enabled: coldCanIgnite && !dealNoCold && !dealNoEle },
-            { dt: 'Lightning', enabled: lightCanIgnite && !dealNoLight && !dealNoEle },
-            { dt: 'Chaos', enabled: chaosCanIgnite && !dealNoChaos },
-          ];
-          for (const { dt, enabled } of altIgniteTypes) {
-            if (!enabled) continue;
-            const baseOther = getPoe1ScaledBaseForAilment(dt, igniteRollFrac);
-            if (baseOther <= 0) continue;
-            const names = ['Damage', 'ElementalDamage', 'FireDamage', `${dt}Damage`, 'DotDamage', 'IgniteDamage'];
-            if (dt === 'Cold' && !isNativeCold && isNativeLight && l2c > 0) {
-              names.push('LightningDamage');
-            } else if (dt === 'Chaos') {
-              // PoB1 CalcOffence.lua:5154-5180 — Elemental-gained Chaos (e.g. Incandescent Heart / Atziri's Promise
-              // with Shaper of Flames) inherits ancestor Lightning/Cold damage modifiers along the conversion chain.
-              if (isNativeLight) names.push('LightningDamage');
-              if (isNativeCold || (isNativeLight && l2c > 0)) names.push('ColdDamage');
-            }
-            const inc = skillDb.sum('INC', names, ailmentDamageFlags, igniteKw);
-            const more = skillDb.more(names, ailmentDamageFlags, igniteKw);
-            scaledBase += baseOther * Math.max(0, 1 + inc / 100) * more;
-          }
-        }
+            return scaledBase;
+          });
 
-        if (scaledBase > 0) {
+        const nonCritIgniteBase = scaledBaseForIgniteCrit(false);
+        const critIgniteBase = noCritAilments ? nonCritIgniteBase : scaledBaseForIgniteCrit(true);
+        if (nonCritIgniteBase > 0 || critIgniteBase > 0) {
           const weightedSource = weightByCrit(
             igniteChanceOnHitPct,
             igniteChanceOnCritPct,
             igniteOverCritFrac,
-            scaledBase * nonCritMulti,
-            scaledBase * critMulti,
+            nonCritIgniteBase * nonCritMulti,
+            critIgniteBase * critMulti,
           );
           const igniteRepeatMult =
             maxIgniteStacks > 1 ? avgRepeatAilmentMult : finalRepeatAilmentMult;
@@ -1490,7 +1571,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     let burningGroundDps = 0;
     if (igniteBurningGroundBase > 0 && burningGroundPct > 0) {
       // PoB1 CalcOffence.lua:5274 — Burning Ground from Ignite always uses Fire enemy mitigation (even with Blackflame!)
-      const fireKw = baseAilmentKw | KeywordFlag.Ignite | KeywordFlag.Fire;
+      const fireKw = baseAilmentKw | KeywordFlag.Ignite | KeywordFlag.Fire | KeywordFlag.FireDot;
       const fireRes = getEnemyResistForDot('Fire', enemyDb, enemyConfig, ailmentDamageFlags, fireKw);
       const fireEffMult =
         Math.max(0.05, 1 - fireRes / 100) *
@@ -1512,14 +1593,19 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     let totalSkillDotDps = 0;
 
     if (skillData) {
-      const rawDots: Partial<Record<DamageType, number>> = {
-        ...(skillData.dotDamageByType ?? {}),
-      };
-      if (typeof skillData.PhysicalDot === 'number') rawDots.Physical = (rawDots.Physical ?? 0) + skillData.PhysicalDot;
-      if (typeof skillData.FireDot === 'number') rawDots.Fire = (rawDots.Fire ?? 0) + skillData.FireDot;
-      if (typeof skillData.ColdDot === 'number') rawDots.Cold = (rawDots.Cold ?? 0) + skillData.ColdDot;
-      if (typeof skillData.LightningDot === 'number') rawDots.Lightning = (rawDots.Lightning ?? 0) + skillData.LightningDot;
-      if (typeof skillData.ChaosDot === 'number') rawDots.Chaos = (rawDots.Chaos ?? 0) + skillData.ChaosDot;
+      const rawDots: Partial<Record<DamageType, number>> = {};
+      if (typeof skillData.PhysicalDot === 'number') rawDots.Physical = skillData.PhysicalDot;
+      if (typeof skillData.FireDot === 'number') rawDots.Fire = skillData.FireDot;
+      if (typeof skillData.ColdDot === 'number') rawDots.Cold = skillData.ColdDot;
+      if (typeof skillData.LightningDot === 'number') rawDots.Lightning = skillData.LightningDot;
+      if (typeof skillData.ChaosDot === 'number') rawDots.Chaos = skillData.ChaosDot;
+      if (skillData.dotDamageByType) {
+        for (const dt of DAMAGE_TYPES) {
+          if ((rawDots[dt] ?? 0) <= 0 && (skillData.dotDamageByType[dt] ?? 0) > 0) {
+            rawDots[dt] = skillData.dotDamageByType[dt];
+          }
+        }
+      }
       // Also read skill-level BASE DoT from skillDb cmods (e.g. Exsanguinate / Exsanguinate of Transmission / Reap)
       for (const dt of DAMAGE_TYPES) {
         if ((rawDots[dt] ?? 0) <= 0) {
@@ -1621,7 +1707,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       // PoB1 CalcOffence.lua:5755-5792 — Decay Support flat Chaos DoT
       const decayBase = typeof skillData.decay === 'number' && skillData.decay > 0 ? skillData.decay : 0;
       if (decayBase > 0 && !dealNoChaos && !dealNoNonFire) {
-        const decayKw = (kwFlags & ~KeywordFlag.Hit) | KeywordFlag.Chaos;
+        const decayKw = (kwFlags & ~KeywordFlag.Hit) | KeywordFlag.Chaos | KeywordFlag.ChaosDot;
         const inc = skillDb.sum('INC', ['Damage', 'DotDamage', 'ChaosDamage'], ModFlag.Dot, decayKw);
         const more = skillDb.more(['Damage', 'DotDamage', 'ChaosDamage'], ModFlag.Dot, decayKw);
         const mult =

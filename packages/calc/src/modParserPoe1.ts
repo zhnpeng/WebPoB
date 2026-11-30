@@ -664,8 +664,8 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(\d+)% increased (Physical |Elemental |Fire |Cold |Lightning |Chaos )?Damage with (Two Handed Melee Weapons|Two Handed Weapons|One Handed Melee Weapons|One Handed Weapons|Maces or Sceptres|Maces, Sceptres or Staves|Axes?|Swords?|Claws?|Daggers?|Bows?|Wands?|Staves|Staff|Melee Weapons|Weapons)$/i,
-    build: (m, src) => [mkMod(dmgModName(m[2]), 'INC', Number(m[1]), src,
-      weaponFlags(m[3]!) | (/^Bows?$/i.test(m[3]!) ? ModFlag.Hit | (m[2] ? 0 : ModFlag.Ailment) : 0))],
+    build: (m, src, opts) => [mkMod(dmgModName(m[2]), 'INC', Number(m[1]), src,
+      weaponFlags(m[3]!) | (/^Bows?$/i.test(m[3]!) ? ModFlag.Hit | (!m[2] && opts?.game === 'poe2' ? ModFlag.Ailment : 0) : 0))],
   },
   {
     pattern: /^(Mace or Sceptre|Axe|Sword|Claw|Dagger|Bow|Staff|Wand) Attacks deal (\d+)% increased Damage with Hits and Ailments$/i,
@@ -1220,25 +1220,28 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     pattern: /^\+(\d+)% to (Fire|Cold|Chaos|Physical) Damage over Time Multiplier with (Attack|Spell|Bow) Skills$/i,
     build: (m, src) => {
-      const f = m[3]!.toLowerCase() === 'spell' ? ModFlag.Spell :
-                m[3]!.toLowerCase() === 'bow' ? (ModFlag.Attack | ModFlag.Bow) : ModFlag.Attack;
-      return [mkMod(`${capFirst(m[2]!)}DotMultiplier`, 'BASE', Number(m[1]), src, f)];
+      const kind = m[3]!.toLowerCase();
+      const f = ModFlag.Dot | (kind === 'bow' ? ModFlag.Bow : 0);
+      const kw = kind === 'spell' ? KeywordFlag.Spell : kind === 'attack' ? KeywordFlag.Attack : 0;
+      return [mkMod(`${capFirst(m[2]!)}DotMultiplier`, 'BASE', Number(m[1]), src, f, kw)];
     },
   },
   {
     pattern: /^\+(\d+)% to Damage Over Time Multiplier with (Spell|Attack|Bow) Skills$/i,
     build: (m, src) => {
-      const f = m[2]!.toLowerCase() === 'spell' ? ModFlag.Spell :
-                m[2]!.toLowerCase() === 'bow' ? (ModFlag.Attack | ModFlag.Bow) : ModFlag.Attack;
-      return [mkMod('DotMultiplier', 'BASE', Number(m[1]), src, f)];
+      const kind = m[2]!.toLowerCase();
+      const f = ModFlag.Dot | (kind === 'bow' ? ModFlag.Bow : 0);
+      const kw = kind === 'spell' ? KeywordFlag.Spell : kind === 'attack' ? KeywordFlag.Attack : 0;
+      return [mkMod('DotMultiplier', 'BASE', Number(m[1]), src, f, kw)];
     },
   },
   {
     pattern: /^(\d+)% increased Damage Over Time with (Bow|Spell|Attack) Skills$/i,
     build: (m, src) => {
-      const f = m[2]!.toLowerCase() === 'spell' ? ModFlag.Spell :
-                m[2]!.toLowerCase() === 'bow' ? (ModFlag.Attack | ModFlag.Bow) : ModFlag.Attack;
-      return [mkMod('DotDamage', 'INC', Number(m[1]), src, f)];
+      const kind = m[2]!.toLowerCase();
+      const f = ModFlag.Dot | (kind === 'bow' ? ModFlag.Bow : 0);
+      const kw = kind === 'spell' ? KeywordFlag.Spell : kind === 'attack' ? KeywordFlag.Attack : 0;
+      return [mkMod('DotDamage', 'INC', Number(m[1]), src, f, kw)];
     },
   },
   {
@@ -3164,6 +3167,19 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     }],
   },
   {
+    pattern: /^You have Onslaught$/i,
+    build: (_, src) => [mkMod('Onslaught', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^You have Onslaught if you(?:'ve| have) Summoned a Totem Recently$/i,
+    build: (_, src) => [
+      {
+        ...mkMod('Onslaught', 'FLAG', true, src),
+        tags: [{ type: 'Condition' as const, var: 'SummonedTotemRecently' }],
+      },
+    ],
+  },
+  {
     pattern: /^You have Onslaught while Fortified$/i,
     build: (_, src) => [
       {
@@ -3492,20 +3508,20 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   // Wave 7H: Shard-A/B near-5% PoE 1 passives & items (Ambidexterity, Claw charge steal, Fortify/Taunt/Blind/Withered/Knockback)
   {
-    pattern: /^(\d+)% increased Attack Damage with Main Hand while Dual Wielding$/i,
+    pattern: /^(\d+)% increased Attack Damage with Main Hand( while Dual Wielding)?$/i,
     build: (m, src) => [
       {
         ...mkMod('MainHandDamage', 'INC', Number(m[1]), src, ModFlag.Attack),
-        tags: [{ type: 'Condition', var: 'DualWielding' }],
+        ...(m[2] ? { tags: [{ type: 'Condition' as const, var: 'DualWielding' }] } : {}),
       },
     ],
   },
   {
-    pattern: /^(\d+)% increased Attack Speed with Off Hand while Dual Wielding$/i,
+    pattern: /^(\d+)% increased Attack Speed with Off Hand( while Dual Wielding)?$/i,
     build: (m, src) => [
       {
         ...mkMod('OffHandSpeed', 'INC', Number(m[1]), src, ModFlag.Attack),
-        tags: [{ type: 'Condition', var: 'DualWielding' }],
+        ...(m[2] ? { tags: [{ type: 'Condition' as const, var: 'DualWielding' }] } : {}),
       },
     ],
   },

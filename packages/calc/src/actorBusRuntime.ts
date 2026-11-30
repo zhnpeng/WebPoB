@@ -651,12 +651,27 @@ export function expandCanonicalCompiledMod(mod: Mod, target?: ActorTarget): Mod[
   // Normalize PoB compiled `ModFlag.MeleeHit` ailment mods (compiled as `ModFlag.Melee | ModFlag.Hit` + ailment scope,
   // e.g. Melee Physical Damage f=36 k=Bleed|Poison, Fortify f=292) so they apply strictly to Melee ailments and never double-dip hits.
   let normalizedMod = mod;
+  const dotTypeKwMask =
+    KeywordFlag.Physical |
+    KeywordFlag.Fire |
+    KeywordFlag.Cold |
+    KeywordFlag.Lightning |
+    KeywordFlag.Chaos;
+  if ((normalizedMod.flags & ModFlag.Dot) !== 0 && (normalizedMod.keywordFlags & dotTypeKwMask) !== 0) {
+    let kw = normalizedMod.keywordFlags & ~dotTypeKwMask;
+    if ((normalizedMod.keywordFlags & KeywordFlag.Physical) !== 0) kw |= KeywordFlag.PhysicalDot;
+    if ((normalizedMod.keywordFlags & KeywordFlag.Fire) !== 0) kw |= KeywordFlag.FireDot;
+    if ((normalizedMod.keywordFlags & KeywordFlag.Cold) !== 0) kw |= KeywordFlag.ColdDot;
+    if ((normalizedMod.keywordFlags & KeywordFlag.Lightning) !== 0) kw |= KeywordFlag.LightningDot;
+    if ((normalizedMod.keywordFlags & KeywordFlag.Chaos) !== 0) kw |= KeywordFlag.ChaosDot;
+    normalizedMod = { ...normalizedMod, keywordFlags: kw };
+  }
   if (
     target !== 'enemy' &&
-    (mod.flags & (ModFlag.Melee | ModFlag.Hit)) === (ModFlag.Melee | ModFlag.Hit) &&
-    ((mod.flags & ModFlag.Ailment) !== 0 || (mod.keywordFlags & DAMAGING_AILMENT_KW_MASK) !== 0)
+    (normalizedMod.flags & (ModFlag.Melee | ModFlag.Hit)) === (ModFlag.Melee | ModFlag.Hit) &&
+    ((normalizedMod.flags & ModFlag.Ailment) !== 0 || (normalizedMod.keywordFlags & DAMAGING_AILMENT_KW_MASK) !== 0)
   ) {
-    normalizedMod = normalizeAilmentScopedMod(mod);
+    normalizedMod = normalizeAilmentScopedMod(normalizedMod);
   }
 
   const expandName = (m: Mod): Mod[] => {

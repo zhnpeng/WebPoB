@@ -1350,9 +1350,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const derivedFullLife =
     Boolean(cfg.conditionFullLife) ||
     Boolean(cfg.rawInputs?.conditionFullLife) ||
-    (build.game === 'poe2'
-      ? isCiFinal
-      : !derivedLowLife && (isCiFinal || (defence.life > 0 && defence.lifeUnreserved >= defence.life)));
+    db.flag('Condition:FullLife') ||
+    isCiFinal;
   db.setCondition('LowLife', derivedLowLife);
   db.setCondition('FullLife', derivedFullLife);
   if (build.game === 'poe1') {

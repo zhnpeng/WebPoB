@@ -5491,4 +5491,17 @@ Strength's Damage Bonus instead grants 3% increased Melee Physical Damage per 10
     'PoE 1 — Arc elemental extra Fire never sources itself and non-chaos extra Chaos is unconditional',
     'Witch', 3, '54447', 'Arc', 'Arc',
     'Gain 50% of Elemental Damage as Extra Fire Damage\nGain 20% of Non-Chaos Damage as Extra Chaos Damage'),
+  kernelMechanismGolden('poe1_kernel_ambidexterity_alternating_dual_wield', 'poe1',
+    'PoE 1 — Alternating dual-wield MainHandDamage and OffHandSpeed (Ambidexterity)',
+    'Ranger', 2, '50459', 'Frost Blades', 'FrostBlades',
+    "60% increased Attack Damage with Main Hand\n30% increased Attack Speed with Off Hand\nYour Hits can't be Evaded",
+    [
+      { slot: 'Weapon 1', text: 'Rarity: RARE\nMain Claw\nImperial Claw\nImplicits: 0' },
+      { slot: 'Weapon 2', text: 'Rarity: RARE\nOff Claw\nImperial Claw\nImplicits: 0' },
+    ]),
+  kernelMechanismGolden('poe2_kernel_feathered_fletching_arrow_speed', 'poe2',
+    'PoE 2 — Feathered Fletching applies Projectile Speed to Bow Hit Damage while excluding Arrow Speed',
+    'Ranger', 2, '50459', 'Lightning Arrow', 'LightningArrow',
+    'Increases and Reductions to Projectile Speed also apply to Damage with Bows\n50% increased Projectile Speed\n40% increased Arrow Speed',
+    [KERNEL_BOW]),
 );

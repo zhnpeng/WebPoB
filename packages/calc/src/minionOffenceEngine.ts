@@ -956,6 +956,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     enemyDb: ailmentEnemyDb,
     baseDamageByType: convertedBaseAvg,
     baseDamageRangeByType: convertedBaseRange,
+    baseDamagePacketsByType: packets,
     preMitigationHitByType,
     hitDamageRangeByType: damageByType,
     flags,

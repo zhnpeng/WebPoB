@@ -187,7 +187,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       groupMinionDb.setCondition('UsedMinionSkillRecently', true);
     }
     const haveTotemSkill = enabledDefinitions.some(def => def &&
-      (def.tags.some(tag => /totem/i.test(tag)) || def.skillTypes?.some(type => /SummonsTotem/i.test(type))));
+      (def.tags.some(tag => /totem/i.test(tag)) || def.skillTypes?.some(type => /Summons(?:Attack)?Totem/i.test(type))));
     const havePermanentMinion = enabledDefinitions.some(def => def &&
       !def.tags.some(tag => /^(duration|vaal)$/i.test(tag)) &&
       (def.minionBase || def.skillTypes?.some(type => /^CreatesMinion$/i.test(type))));

@@ -91,14 +91,17 @@ describe('Wave 11 Worker 3: PoE 1 melee, buff and damage scopes', () => {
     expect(withMods('Bow Attacks deal 20% increased Damage').groundDps / base.groundDps).toBeCloseTo(1.2, 3);
   });
 
-  it('applies generic bow damage to poison while leaving other ailments scoped', () => {
+  it('scopes generic Damage with Bows to hits while Bow Skills DoT scales poison', () => {
     const build = fixture('poe1_causticarrowaltx', 0, '100% chance to Poison on Hit');
     const weapon = build.items['synthetic-axe']!;
     weapon.baseName = 'Short Bow';
     weapon.weaponStats = { ...weapon.weaponStats!, weaponType: 'Bow' };
     const base = calculateBuild(build);
-    const bonus = calculateBuild({ ...build, config: { ...build.config, customMods: `${build.config.customMods}\n20% increased Damage with Bows` } });
-    expect(bonus.offence.poisonDps).toBeGreaterThan(base.offence.poisonDps);
+    const hitOnly = calculateBuild({ ...build, config: { ...build.config, customMods: `${build.config.customMods}\n20% increased Damage with Bows` } });
+    expect(hitOnly.offence.hitDps).toBeGreaterThan(base.offence.hitDps);
+    expect(hitOnly.offence.poisonDps).toBeCloseTo(base.offence.poisonDps, 2);
+    const bowDot = calculateBuild({ ...build, config: { ...build.config, customMods: `${build.config.customMods}\n20% increased Damage Over Time with Bow Skills` } });
+    expect(bowDot.offence.poisonDps).toBeGreaterThan(base.offence.poisonDps);
   });
 
   it('scales Shield Charge damage linearly with distance up to sixty units', () => {

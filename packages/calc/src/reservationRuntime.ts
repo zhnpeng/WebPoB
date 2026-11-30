@@ -907,6 +907,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         }
         const playerMult = isOfferingBuff
           ? Math.max(0, offeringEffectMult + playerDb.sum('INC', 'OfferingEffectOnSelf') / 100)
+          : build.game === 'poe1' && lowerAuraName === 'summon skitterbots'
+          ? Math.max(0, 1 + playerDb.sum('INC', 'BuffEffectOnSelf') / 100)
           : isAura
           ? (1 + auraEffectPctForPlayer / 100) * supremeEgoMoreMult * bannerValourMult
           : isHerald
@@ -1655,8 +1657,9 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           : el === 'Cold'
             ? Boolean(build.config.enemyColdExposure)
             : Boolean(build.config.enemyLightningExposure);
-      const fullPen = Math.floor((bestBase + extraExposure) * exposureEffMult + 1e-9);
-      const base10Pen = Math.floor((10 + extraExposure) * exposureEffMult + 1e-9);
+      const elExtraExposure = extraExposure + playerDb.sum('BASE', `Extra${el}Exposure`);
+      const fullPen = Math.floor((bestBase + elExtraExposure) * exposureEffMult + 1e-9);
+      const base10Pen = Math.floor((10 + elExtraExposure) * exposureEffMult + 1e-9);
       const penToAdd = cfgAlreadySet ? Math.max(0, fullPen - base10Pen) : fullPen;
       if (penToAdd > 0) {
         enemyDb.addMod(

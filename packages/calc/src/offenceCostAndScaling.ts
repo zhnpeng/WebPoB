@@ -237,16 +237,28 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
     if (build.config.enemyShocked) {
       const shockStatNames = ['ShockEffect', 'EnemyShockEffect', 'EnemyShockMagnitude', 'AilmentMagnitude', 'ShockMagnitude'];
       const enemyShockStatNames = ['EnemyShockMagnitude', 'SelfShockMagnitude', 'ShockMagnitude', 'ShockEffect'];
+      const shockKwFlags =
+        kwFlags &
+        ~(
+          KeywordFlag.Poison |
+          KeywordFlag.Bleed |
+          KeywordFlag.Ignite |
+          KeywordFlag.PhysicalDot |
+          KeywordFlag.FireDot |
+          KeywordFlag.ColdDot |
+          KeywordFlag.LightningDot |
+          KeywordFlag.ChaosDot
+        );
       const skillShockEffMult =
         Math.max(
           0,
           1 +
-            (skillDb.sum('INC', shockStatNames, flags, kwFlags) +
-              groupEnemyDb.sum('INC', enemyShockStatNames, flags, kwFlags)) /
+            (skillDb.sum('INC', shockStatNames, flags, shockKwFlags) +
+              groupEnemyDb.sum('INC', enemyShockStatNames, flags, shockKwFlags)) /
               100,
         ) *
-        skillDb.more(shockStatNames, flags, kwFlags) *
-        groupEnemyDb.more(enemyShockStatNames, flags, kwFlags);
+        skillDb.more(shockStatNames, flags, shockKwFlags) *
+        groupEnemyDb.more(enemyShockStatNames, flags, shockKwFlags);
       const shockStacksLocal = Math.max(1, Number(build.config.rawInputs?.ShockStacks ?? 1));
       const baseShockVal = Math.max(build.config.shockValue, Math.floor(20 * skillShockEffMult + 1e-9));
       const skillShockPct = Math.max(
@@ -1135,19 +1147,24 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
   }
 
   // PoE 2 Feathered Fletching: Projectile Speed INC/RED applies to Damage with Bows (CalcOffence.lua:953-959)
+  // Queries { flags = ModFlag.Bow } with keywordFlags = 0 (excluding KeywordFlag.Arrow "increased Arrow Speed")
+  // and emits bor(ModFlag.Bow, ModFlag.Hit) in PoE 2 so Bow Hit Damage scales without leaking into Ailments/DoT.
   if (
     isAttack &&
     weaponStats?.weaponType === 'Bow' &&
     (skillDb.flag('ProjSpeedAppliesToBowDamage', flags, kwFlags) ||
       skillDb.flag('ProjectileSpeedAppliesToBowDamage', flags, kwFlags))
   ) {
-    const projSpeedInc = skillDb.sum('INC', 'ProjectileSpeed', flags, kwFlags);
+    const projSpeedInc =
+      build.game === 'poe2'
+        ? skillDb.sum('INC', 'ProjectileSpeed', ModFlag.Bow | ModFlag.Projectile, 0)
+        : skillDb.sum('INC', 'ProjectileSpeed', flags, kwFlags);
     if (projSpeedInc !== 0) {
       skillDb.addMod({
         name: 'Damage',
         type: 'INC',
         value: projSpeedInc,
-        flags: ModFlag.Bow,
+        flags: build.game === 'poe2' ? ModFlag.Bow | ModFlag.Hit : ModFlag.Bow,
         keywordFlags: 0,
         source: 'Feathered Fletching (Projectile Speed)',
       });

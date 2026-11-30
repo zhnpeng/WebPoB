@@ -706,7 +706,15 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       if (mExpChance) {
         const el = (mExpChance[2]!.charAt(0).toUpperCase() +
           mExpChance[2]!.slice(1).toLowerCase()) as 'Fire' | 'Cold' | 'Lightning';
-        itemExposureBase[el] = Math.max(itemExposureBase[el], 10);
+        const cfgExposed =
+          el === 'Fire'
+            ? Boolean(build.config.enemyFireExposure)
+            : el === 'Cold'
+              ? Boolean(build.config.enemyColdExposure)
+              : Boolean(build.config.enemyLightningExposure);
+        if (Number(mExpChance[1]) >= 100 || cfgExposed) {
+          itemExposureBase[el] = Math.max(itemExposureBase[el], 10);
+        }
       }
     }
   }
@@ -1014,14 +1022,20 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         groupHasBlessing = true;
         blessingName = rawName;
         const fromStats = resolvedStats ? extractAuraEffectFromStats(resolvedStats) : 0;
-        let baseEff = fromStats;
-        if (baseEff === 0) {
-          if (lower === 'eternal blessing') baseEff = Math.max(0, effLevel - 1);
-          else if (lower === 'divine blessing') baseEff = 9 + effLevel;
-          else baseEff = 7 + effLevel;
+        const isGuardiansBlessing =
+          lower === "guardian's blessing" || lower === 'guardians blessing';
+        let baseEff = isGuardiansBlessing
+          ? (effLevel <= 30 ? -30 + (effLevel - 1) * 3 : 57 + Math.floor((effLevel - 30) * 1.5))
+          : lower === 'eternal blessing'
+            ? Math.max(0, effLevel - 1)
+            : fromStats;
+        if (baseEff === 0 && !isGuardiansBlessing && lower !== 'eternal blessing') {
+          baseEff = lower === 'divine blessing' ? 9 + effLevel : 7 + effLevel;
         }
         const qualBonus =
-          lower === 'eternal blessing' ? Math.trunc(Math.max(0, effQuality) * 0.25) : 0;
+          lower === 'eternal blessing' || isGuardiansBlessing
+            ? Math.trunc(Math.max(0, effQuality) * 0.25)
+            : 0;
         blessingEffectPct += baseEff + qualBonus;
       } else if (lower === "atziri's communion" || lower === 'atziris communion') {
         groupHasAtziriCommunion = true;
@@ -1480,6 +1494,13 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
               ) ||
               def.compiledMods?.some((m) => m.target === 'minion' && lowerGemName === 'pain offering'),
           );
+        const isNonAuraReservationBuff =
+          build.game === 'poe1' &&
+          tags.has('buff') &&
+          !tags.has('aura') &&
+          !/^aspect of the\b/i.test(lowerGemName) &&
+          canonicalAuraName === null &&
+          !isSmiteBuff;
         const isAura =
           !isCurseOrMark &&
           !isHerald &&
@@ -1493,6 +1514,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           !isArcaneCloakBuff &&
           !isSigilOfPowerBuff &&
           !isElementalConfluxBuff &&
+          !isNonAuraReservationBuff &&
           !hasGlobalEffectCmod &&
           (isSmiteBuff || tags.has('aura') || (def.manaReservationPct ?? 0) > 0 || canonicalAuraName !== null);
         const isGlobalBuff =
@@ -1516,7 +1538,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           isSigilOfPowerBuff ||
           isElementalConfluxBuff ||
           hasGlobalEffectCmod ||
-          (def.category === 'active' && (isAura || isCurseOrMark || (def.spiritReservation ?? 0) > 0));
+          (def.category === 'active' &&
+            (isAura || isCurseOrMark || (def.spiritReservation ?? 0) > 0 || (def.manaReservationPct ?? 0) > 0));
         if (!isGlobalBuff) continue;
 
         const isEnemyOnlyAura = canonicalAuraName === 'Pride';

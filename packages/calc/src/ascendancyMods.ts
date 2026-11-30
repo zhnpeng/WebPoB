@@ -837,22 +837,35 @@ function applyPoe1PreStatAscendancies(
   }
 
   // --- PoE 1 Elementalist ---
-  if (nodes.has('shaper of flames')) {
+  const shaperOfFlamesNode = nodes.get('shaper of flames');
+  if (shaperOfFlamesNode) {
     const src = 'Ascendancy: Shaper of Flames';
-    addMod(db, 'ChecksHighestDamage', 'FLAG', true, src);
-    if (!hasRawSourceMod(db, 'IgniteDamage', 'shaper of flames')) {
-      db.addMod({
-        name: 'IgniteDamage',
-        type: 'MORE',
-        value: 25,
-        source: src,
-        flags: ModFlag.Ailment | ModFlag.Dot,
-        keywordFlags: KeywordFlag.Ignite,
-        tags: [{ type: 'Condition', var: 'FireIsHighestDamageType' }],
-      });
+    const shaperStats = shaperOfFlamesNode.stats ?? [];
+    // PoE 1 3.26+ removed the "+25% more Damage with Ignites ... highest Damage Type is Fire" line
+    // from Shaper of Flames; honor it only on legacy <=3.25 trees or synthetic empty-stat nodes.
+    const hasHighestFireMore =
+      shaperStats.length === 0 ||
+      shaperStats.some((s) => /more damage with ignites.*highest damage type is fire/i.test(s));
+    if (hasHighestFireMore) {
+      addMod(db, 'ChecksHighestDamage', 'FLAG', true, src);
+      if (!hasRawSourceMod(db, 'IgniteDamage', 'shaper of flames')) {
+        db.addMod({
+          name: 'IgniteDamage',
+          type: 'MORE',
+          value: 25,
+          source: src,
+          flags: ModFlag.Ailment | ModFlag.Dot,
+          keywordFlags: KeywordFlag.Ignite,
+          tags: [{ type: 'Condition', var: 'FireIsHighestDamageType' }],
+        });
+      }
     }
-    addMod(db, 'IgniteChance', 'BASE', 100, src);
-    addMod(db, 'AllDamageCanIgnite', 'FLAG', true, src);
+    if (!hasRawSourceMod(db, 'IgniteChance', 'shaper of flames')) {
+      addMod(db, 'IgniteChance', 'BASE', 100, src);
+    }
+    if (!hasRawSourceMod(db, 'AllDamageCanIgnite', 'shaper of flames')) {
+      addMod(db, 'AllDamageCanIgnite', 'FLAG', true, src);
+    }
   }
 
   if (nodes.has('mastermind of discord')) {

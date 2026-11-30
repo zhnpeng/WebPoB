@@ -110,6 +110,12 @@ export const KeywordFlag = {
   Bleed: 1 << 18,
   Poison: 1 << 19,
   Spirit: 1 << 20,
+  PhysicalDot: 1 << 21,
+  FireDot: 1 << 22,
+  ColdDot: 1 << 23,
+  LightningDot: 1 << 24,
+  ChaosDot: 1 << 25,
+  Arrow: 1 << 26,
 } as const;
 
 export interface ModCondition {
