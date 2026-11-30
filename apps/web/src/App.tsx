@@ -64,7 +64,9 @@ export function App() {
         locale: s.locale,
         activeTab: s.activeTab,
         dataLoading: s.dataLoading,
+        calcReady: s.calcReady,
         build: {
+          id: s.build.id,
           game: s.build.game,
           name: s.build.name,
           classId: s.build.classId,
@@ -170,6 +172,9 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     const loadFromUrl = async () => {
+      if (new URLSearchParams(window.location.search).has('import') || window.location.hash.startsWith('#pob=')) {
+        pendingUrlImportRef.current = true;
+      }
       const params = new URLSearchParams(window.location.search);
       const rawImportParam = params.get('import')?.trim() ?? '';
       // Handle unencoded WeGame hash URLs (?import=https://www.wegame.com.cn/helper/poe2/#/share/...)
@@ -184,12 +189,12 @@ export function App() {
           const proxy =
             useWebPobStore.getState().corsProxyUrl || `${window.location.origin}/api/proxy`;
           if (isWeGamePoe2ShareUrl(importUrl)) {
-            pendingUrlImportRef.current = false;
             await ensureOfficialDataLoaded('poe2');
             if (cancelled) return;
             const imported = await fetchWeGamePoe2Build(importUrl, proxy);
             if (cancelled) return;
             await replaceBuild(imported);
+            pendingUrlImportRef.current = false;
             if (cancelled) return;
             setImportErrorToast(null);
             setHashToast(imported.name);
@@ -216,11 +221,11 @@ export function App() {
           if (cancelled || !code) return;
           const xml = code.startsWith('<') ? code : decodePobCodeToXml(code);
           const game = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
-          pendingUrlImportRef.current = false;
           await ensureOfficialDataLoaded(game);
           if (cancelled) return;
           const { build: imported } = importBuildFromCode(xml);
           await replaceBuild(imported);
+          pendingUrlImportRef.current = false;
           if (cancelled) return;
           setImportErrorToast(null);
           setHashToast(imported.name);
@@ -254,11 +259,11 @@ export function App() {
       try {
         const xml = decodePobCodeToXml(code);
         const game = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
-        pendingUrlImportRef.current = false;
         await ensureOfficialDataLoaded(game);
         if (cancelled) return;
         const { build: imported } = importBuildFromCode(code);
         await replaceBuild(imported);
+        pendingUrlImportRef.current = false;
         if (cancelled) return;
         setHashToast(imported.name);
         setTimeout(() => setHashToast(null), 4000);

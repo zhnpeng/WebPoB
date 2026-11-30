@@ -11,7 +11,8 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const FIXTURES_DIR = path.join(ROOT_DIR, 'fixtures/ninja');
 const BASE_URL = (process.env.BASE_URL || 'http://127.0.0.1:4173').replace(/\/+$/, '');
-const BUILD_TIMEOUT_MS = Number(process.env.BUILD_TIMEOUT_MS || 20_000);
+const IS_REMOTE_TARGET = !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(BASE_URL);
+const BUILD_TIMEOUT_MS = Number(process.env.BUILD_TIMEOUT_MS || (IS_REMOTE_TARGET ? 45_000 : 20_000));
 
 const VIEWPORTS = [
   { name: 'desktop', label: 'Desktop (1440x860)', width: 1440, height: 860, mobile: false },
@@ -578,6 +579,8 @@ async function verifyBuildInViewport(port, entry, viewport) {
           clientWidth: document.documentElement?.clientWidth ?? 0,
           bodyScrollWidth: document.body ? document.body.scrollWidth : 0,
           innerWidth: window.innerWidth,
+          stateBuildId: window.__WEBPOB_STATE__?.()?.build?.id || '',
+          calcReady: Boolean(window.__WEBPOB_STATE__?.()?.calcReady),
         };
       })()`);
 
@@ -589,7 +592,8 @@ async function verifyBuildInViewport(port, entry, viewport) {
             (!expectedAscZh || snapshot.selectedOptionTexts.includes(expectedAscZh));
 
         // Prefer the explicit #pob import toast; fall back to class match only after 5s in case toast faded
-        if (snapshot.hasToast || (Date.now() - startedAt >= 5000 && matchesExpectedClass)) {
+        const importedBuild = snapshot.stateBuildId && !['sample-poe1-arc', 'sample-poe2-spark'].includes(snapshot.stateBuildId);
+        if (importedBuild && snapshot.calcReady && (snapshot.hasToast || (Date.now() - startedAt >= 5000 && matchesExpectedClass))) {
           // The import toast can precede the worker result on a remote deployment.
           // Keep numerical failures in the report if calculation never becomes ready.
           try {
@@ -1017,18 +1021,20 @@ async function settledCalcSnapshot(cdp) {
   let stable = 0;
   return waitForBrowser(cdp, `(() => {
     const s = window.__WEBPOB_STATE__?.();
-    return s && !s.dataLoading && (s.calc.life > 0 || s.calc.energyShield > 0) &&
+    return s && !s.dataLoading && s.calcReady === true && (s.calc.life > 0 || s.calc.energyShield > 0) &&
       Number.isFinite(s.calc.totalDps) ? s.calc : null;
   })()`, 'worker calculation').then(async first => {
     let snapshot = first;
     const deadline = Date.now() + BUILD_TIMEOUT_MS;
     while (Date.now() < deadline) {
-      const key = JSON.stringify(snapshot);
-      stable = key === previous ? stable + 1 : 0;
+      const state = await cdp.evaluate(`(() => { const s = window.__WEBPOB_STATE__?.();
+        return { calc: s?.calc, ready: Boolean(s && !s.dataLoading && s.calcReady) }; })()`);
+      const key = JSON.stringify(state.calc);
+      stable = state.ready && key === previous ? stable + 1 : 0;
+      snapshot = state.calc;
       if (stable >= 3) return snapshot;
       previous = key;
       await sleep(200);
-      snapshot = await cdp.evaluate(`window.__WEBPOB_STATE__().calc`);
     }
     throw new Error('Worker calculation did not settle');
   });
@@ -1112,7 +1118,8 @@ async function verifyTrilingualParity(port, viewport, entries) {
         await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
         await waitForBrowser(cdp, `(() => {
           const s = window.__WEBPOB_STATE__?.();
-          return document.documentElement?.lang === ${JSON.stringify(locale)} && s && !s.dataLoading &&
+          return document.documentElement?.lang === ${JSON.stringify(locale)} && s && !s.dataLoading && s.calcReady === true &&
+            !['sample-poe1-arc', 'sample-poe2-spark'].includes(s.build.id) &&
             s.build.game === ${JSON.stringify(entry.game)} && s.build.level === ${entry.level} && s.build.ascendancyId === ${JSON.stringify(entry.ascendancyName)} && s.calc.totalDps > 0;
         })()`, `${entry.id} ${locale} benchmark import`);
         const initialCalc = await settledCalcSnapshot(cdp);
@@ -1162,6 +1169,8 @@ async function verifyTimelessFinder(port, viewport, builds) {
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
       await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${entry.pobCode.trim()}` });
       await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.game === ${JSON.stringify(entry.game)} &&
+        window.__WEBPOB_STATE__?.().calcReady === true &&
+        !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id) &&
         window.__WEBPOB_STATE__?.().build.level === ${entry.level} && !window.__WEBPOB_STATE__?.().dataLoading`, `${entry.game} finder fixture`);
       await settledCalcSnapshot(cdp);
       if (entry.game === 'poe2' && await cdp.evaluate(`document.querySelectorAll('[data-testid="open-timeless-finder-btn"]').length`)) {

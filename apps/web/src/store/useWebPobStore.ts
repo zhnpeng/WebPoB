@@ -106,6 +106,11 @@ interface WebPobState {
 
 const STORAGE_KEY = 'webpob_state_v1';
 
+export function hasPendingUrlBuildImport(loc?: Pick<Location, 'search' | 'hash'>): boolean {
+  const target = loc ?? (typeof window !== 'undefined' ? window.location : undefined);
+  return Boolean(target && (new URLSearchParams(target.search).has('import') || target.hash.startsWith('#pob=')));
+}
+
 function syncDocumentLang(locale: Locale): void {
   if (typeof document !== 'undefined') {
     document.documentElement.lang = locale;
@@ -182,6 +187,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
   const scheduleCalc = (targetBuild: Build): Promise<void> => {
     const ticket = ++calcSeq;
+    set({ calcReady: false });
     return calculateBuildInWorker(targetBuild, get().locale)
       .then((output) => {
         if (ticket === calcSeq) {
@@ -224,7 +230,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     }
     persistState(nextBuild, get().locale);
     if (opts?.clearHistory) {
-      set({ build: nextBuild, past: [], future: [], canUndo: false, canRedo: false });
+      set({ build: nextBuild, past: [], future: [], canUndo: false, canRedo: false,
+        ...(nextBuild.id !== prevBuild.id ? { calc: createEmptyCalcOutput(nextBuild), calcReady: false } : {}) });
     } else if (opts?.recordHistory !== false) {
       const nextPast = [...get().past, prevBuild].slice(-MAX_HISTORY);
       set({ build: nextBuild, past: nextPast, future: [], canUndo: nextPast.length > 0, canRedo: false });
@@ -235,7 +242,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   };
 
   queueMicrotask(() => {
-    if (calcSeq === 0) {
+    if (calcSeq === 0 && !(hasPendingUrlBuildImport() &&
+      (initial.build.id === 'sample-poe1-arc' || initial.build.id === 'sample-poe2-spark'))) {
       void scheduleCalc(initial.build);
     }
   });
@@ -305,7 +313,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           const cur = get().build;
           if (cur.game === game) {
             set({ treeRevision: get().treeRevision + 1 });
-            void scheduleCalc(cur);
+            // These main-thread assets refresh inspectors; CALC_BUILD already loads
+            // them in the worker, so warming the UI does not require another calc.
           }
         })
         .catch((err) => {
@@ -359,11 +368,15 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             (cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') &&
             cur.tree.treeVersion !== tree.version;
           const validCount = cur.tree.allocatedNodeIds.filter((id) => Boolean(tree.nodes[id])).length;
-          if (isStarterSample || validCount === 0) {
+          if ((cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') && hasPendingUrlBuildImport()) {
+            // The URL importer replaces this starter after critical data is ready.
+            set({ treeRevision: get().treeRevision + 1, dataLoading: false });
+          } else if (isStarterSample || validCount === 0) {
             if (cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') {
               const upgraded = getSampleBuild(game);
-              set({ treeRevision: get().treeRevision + 1, dataLoading: false });
+              set({ treeRevision: get().treeRevision + 1 });
               await commitBuild(upgraded, { clearHistory: true });
+              set({ dataLoading: false });
             } else {
               const startId = tree.classStartNodeIds[cur.classId] ?? Object.values(tree.classStartNodeIds)[0]!;
               const nextBuild: Build = {
@@ -376,12 +389,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                   weaponSet2NodeIds: [],
                 },
               };
-              set({ treeRevision: get().treeRevision + 1, dataLoading: false });
+              set({ treeRevision: get().treeRevision + 1 });
               await commitBuild(nextBuild, { clearHistory: true });
+              set({ dataLoading: false });
             }
           } else {
-            set({ treeRevision: get().treeRevision + 1, dataLoading: false });
+            set({ treeRevision: get().treeRevision + 1 });
             await commitBuild(cur, { recordHistory: false });
+            set({ dataLoading: false });
           }
         } else {
           set({ treeRevision: get().treeRevision + 1, dataLoading: false });
