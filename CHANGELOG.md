@@ -1,3 +1,7 @@
+## v0.3.6 - 2026-11-30
+
+- PoE 1 Timeless Jewel Finder (all 11 Legion, Kalguur, and Abyssal Timeless Jewels) with on-demand sharded LUTs, Devotion and Zorath filters, live worker DPS/EHP preview, and official Trade integration
+
 ## v0.3.5 - 2026-11-30
 
 - Official CN/TW affix localization (98.1% coverage), native zh-TW clipboard paste, and zero-drift trilingual calculation parity
