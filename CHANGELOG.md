@@ -1,3 +1,7 @@
+## v0.3.5 - 2026-11-30
+
+- Official CN/TW affix localization (98.1% coverage), native zh-TW clipboard paste, and zero-drift trilingual calculation parity
+
 ## v0.3.4 - 2026-11-30
 
 - PoE 2 Spirit pool & reservation 1:1 parity with Path of Building 2 (efficiency, weapon-set & weapon-requirement filtering, Companion/Spectre/Ancestral Bond reservations), unified Spirit budget & per-skill activation controls in Config/Skills tabs, Trinity/Elemental Conflux/Falling Thunder/Charged Staff controls, and localized multi-part skill selector
