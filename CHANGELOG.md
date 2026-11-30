@@ -1,3 +1,7 @@
+## v0.3.7 - 2026-11-30
+
+- PoE 1 & PoE 2 calc-engine architecture & P90 accuracy overhaul: unified per-game conversion kernel, 2-pass attributes, fail-closed ModTag evaluation, PoE 2 evasion/deflection & post-pool EHP, hierarchical ModDB overlays with batched passive heatmap advisor, and 345 LuaJIT Oracle snapshots (P90 Defence 2.8% / Combined DPS 4.9%)
+
 ## v0.3.6 - 2026-11-30
 
 - PoE 1 Timeless Jewel Finder (all 11 Legion, Kalguur, and Abyssal Timeless Jewels) with on-demand sharded LUTs, Devotion and Zorath filters, live worker DPS/EHP preview, and official Trade integration
