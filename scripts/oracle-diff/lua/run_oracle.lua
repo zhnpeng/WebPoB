@@ -150,6 +150,32 @@ for _, key in ipairs(fields) do
   pairsOut[#pairsOut + 1] = string.format('"%s": %.6f', key, num(src[key]))
 end
 
+-- Optional defence and attack probes are absent in older PoB versions.
+for _, key in ipairs({ "EvadeChance", "DeflectionRating", "DeflectChance", "Accuracy" }) do
+  if out[key] ~= nil then
+    pairsOut[#pairsOut + 1] = string.format('"%s": %.6f', key, num(out[key]))
+  end
+end
+local attackOutput = out.MainHand or out
+if out.Accuracy == nil and attackOutput.Accuracy ~= nil then
+  pairsOut[#pairsOut + 1] = string.format('"Accuracy": %.6f', num(attackOutput.Accuracy))
+end
+
+-- Expose conversion fractions independently of hit mitigation and crit scaling.
+-- PoB 1 keeps conversion/gain tables separate; PoB 2 stores the composed row.
+local env = build.calcsTab.mainEnv
+local skill = env and env.player and env.player.mainSkill
+local row = skill and skill.conversionTable and skill.conversionTable.Physical
+if row then
+  local conversions = row.conversion or row
+  for _, key in ipairs({ "Physical", "Lightning", "Cold", "Fire", "Chaos", "mult" }) do
+    local value = key == "mult" and row.mult or conversions[key]
+    if type(value) == "number" then
+      pairsOut[#pairsOut + 1] = string.format('"KernelPhysicalTo%s": %.6f', key, num(value))
+    end
+  end
+end
+
 -- Emit clean JSON bounded by markers so TS runner parses cleanly even if Lua logged warnings
 origPrint("__ORACLE_JSON_START__")
 origPrint("{" .. table.concat(pairsOut, ", ") .. "}")

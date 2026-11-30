@@ -1,0 +1,876 @@
+/** Critical strike rules and typed hit mitigation across PoE 1 and PoE 2. */
+import type { GameRuleset, WeaponBaseStats } from '@webpob/core';
+import type { DamagePackets } from './damageConversion.js';
+import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
+import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
+import {
+  DAMAGE_TYPES,
+  KeywordFlag,
+  ModFlag,
+  type Build,
+  type DamageRange,
+  type DamageType,
+  type GemDefinition,
+  type GemInstance,
+  type Mod,
+} from '@webpob/core';
+import { weaponTypeToModFlags } from './calcSharedHelpers.js';
+import { DMG_BIT, ELE_MASK } from './damageConversion.js';
+import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
+import { ModDB } from './modDb.js';
+import { computeEffectiveEnemyResistance, computePoe2CritMultiplier } from './offenceUpgrade.js';
+import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
+
+export interface OffenceCriticalHitInput {
+  skillDb: ModDB;
+  flags: number;
+  kwFlags: number;
+  build: Build;
+  groupEnemyDb: ModDB;
+  isAttack: boolean;
+  mainWeaponStats: WeaponBaseStats | undefined;
+  isShieldOffHandAttack: boolean;
+  activeSkillData: Record<string, string | number | boolean> | undefined;
+  offHandSetMin: number | undefined;
+  isNonWeaponAttack: boolean;
+  activeDef: GemDefinition;
+  isUnarmedConcoction: boolean;
+  isDualWield: boolean;
+  offWeaponStats: WeaponBaseStats | undefined;
+  weaponStats: WeaponBaseStats | undefined;
+  isSpell: boolean;
+  linkedSupportNames: Set<string>;
+  ruleset: GameRuleset;
+  hitChance: number;
+  weaponModFlags: number;
+  activeNameLower: string;
+  resolvedPartStats: ResolvedSkillPartStats | undefined;
+  chosenActiveInst: GemInstance | undefined;
+  activeQuality: number;
+  specialSkillDmg: SkillSpecialDamageResult;
+  repeatCountVal: number;
+  repeatQueryFlags: number;
+  baseDoubleDamagePct: number;
+  baseTripleDamagePct: number;
+  emptyRanges: Record<DamageType, DamageRange>;
+  packets: DamagePackets;
+  enemyGlobalDmgTakenInc: number;
+  enemyGlobalDmgTakenMore: number;
+  poe1FistOfWarHitEffect: number;
+  curseFireRes: number;
+  curseColdRes: number;
+  postUniqueRes: PostPoolUniqueResult | undefined;
+  curseLightRes: number;
+  uniqueGearResult: SpecialUniqueGearResult | undefined;
+  preUniqueRes: PreStatUniqueResult | undefined;
+  curseChaosRes: number;
+}
+export interface OffenceCriticalHitResult {
+  weaponBaseCrit: number;
+  enemyCritBonus: number;
+  hasDiamondShrine: boolean;
+  totalAvgHit: number;
+  effectiveCritMultiplier: number;
+  doubleDamageMult: number;
+  critChance: number;
+  preMitigationHitByType: Record<DamageType, number>;
+  noCritExtra: boolean;
+  critMultiplier: number;
+  damageByType: Record<DamageType, DamageRange>;
+  rawPoe1CritMulti: number;
+  isPoe1PerfectAgony: boolean;
+}
+export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): OffenceCriticalHitResult {
+  const {
+    skillDb, flags, kwFlags, build,
+    groupEnemyDb, isAttack, mainWeaponStats, isShieldOffHandAttack,
+    activeSkillData, offHandSetMin, isNonWeaponAttack, activeDef,
+    isUnarmedConcoction, isDualWield, offWeaponStats, weaponStats,
+    isSpell, linkedSupportNames, ruleset, hitChance,
+    weaponModFlags, activeNameLower, resolvedPartStats, chosenActiveInst,
+    activeQuality, specialSkillDmg, repeatCountVal, repeatQueryFlags,
+    baseDoubleDamagePct, baseTripleDamagePct, emptyRanges, packets,
+    enemyGlobalDmgTakenInc, enemyGlobalDmgTakenMore, poe1FistOfWarHitEffect, curseFireRes,
+    curseColdRes, postUniqueRes, curseLightRes, uniqueGearResult,
+    preUniqueRes, curseChaosRes,
+  } = input;
+  const neverCrit = skillDb.flag('NeverCrit', flags, kwFlags);
+  const isPoe1PerfectAgony = build.game === 'poe1' && skillDb.flag('PerfectAgony', flags, kwFlags);
+  const noCritExtra =
+    skillDb.flag('NoCritExtraDamage', flags, kwFlags) ||
+    skillDb.flag('ElementalOverload', flags, kwFlags) ||
+    isPoe1PerfectAgony;
+  const hasDiamondShrine = skillDb.flag('DiamondShrineCrit');
+  const enemyCritBonus = groupEnemyDb.sum('BASE', ['SelfCritChance', 'CritChance'], flags, kwFlags);
+  let flatBaseCrit = skillDb.sum('BASE', ['BaseCritChance', 'CritChance'], flags, kwFlags);
+  const enemyCritMulti = groupEnemyDb.sum('BASE', ['SelfCritMultiplier', 'CritMultiplier'], flags, kwFlags);
+  const weaponCritOverride = skillDb.override('WeaponBaseCritChance', flags, kwFlags);
+  let spellCritOverride =
+    skillDb.override('SpellBaseCritOverride', flags, kwFlags) ??
+    (skillDb.sum('BASE', 'SpellBaseCritOverride', flags, kwFlags) || null);
+  // PoE 1 Sandstorm Visage: Base Spell Critical Strike Chance is equal to Main Hand Weapon Crit Chance
+  if (
+    build.game === 'poe1' &&
+    !isAttack &&
+    skillDb.flag('SpellCritChanceFromMainHandWeapon', flags, kwFlags) &&
+    mainWeaponStats &&
+    mainWeaponStats.critChance > 0
+  ) {
+    spellCritOverride = mainWeaponStats.critChance;
+  }
+  // PoE 1 Seething Fury: +OffHandBaseCritPer10ShieldEs & +OffHandCritMultiPer10ShieldEs on off-hand shield attacks
+  let seethingFuryCritMulti = 0;
+  if (build.game === 'poe1' && isShieldOffHandAttack) {
+    const shieldEsVal = skillDb.getEvalContext().stats.ShieldES ?? 0;
+    const shieldEs10 = Math.floor(shieldEsVal / 10);
+    if (shieldEs10 > 0) {
+      const sfCritPer10 = skillDb.sum('BASE', 'OffHandBaseCritPer10ShieldEs', flags, kwFlags);
+      const sfMultiPer10 = skillDb.sum('BASE', 'OffHandCritMultiPer10ShieldEs', flags, kwFlags);
+      if (sfCritPer10 > 0) flatBaseCrit += shieldEs10 * sfCritPer10;
+      if (sfMultiPer10 > 0) seethingFuryCritMulti = shieldEs10 * sfMultiPer10;
+    }
+  }
+  const sdataBaseCrit =
+    typeof activeSkillData?.CritChance === 'number' && activeSkillData.CritChance > 0
+      ? activeSkillData.CritChance
+      : undefined;
+  const rawWeaponBaseCrit =
+    offHandSetMin !== undefined || isNonWeaponAttack
+      ? (sdataBaseCrit ?? activeDef.baseCritChance ?? 5)
+      : isUnarmedConcoction
+        ? (sdataBaseCrit ?? activeDef.baseCritChance ?? 0)
+        : isDualWield && mainWeaponStats && offWeaponStats
+          ? (mainWeaponStats.critChance + offWeaponStats.critChance) / 2
+          : (weaponStats?.critChance ?? sdataBaseCrit ?? activeDef.baseCritChance ?? 5);
+  const weaponBaseCrit = weaponCritOverride !== null ? weaponCritOverride : rawWeaponBaseCrit;
+  const resolvedSkillBaseCrit = !isAttack && spellCritOverride !== null
+    ? spellCritOverride
+    : isAttack
+      ? weaponBaseCrit
+      : (sdataBaseCrit ?? activeDef.baseCritChance ?? 6);
+  const baseCrit = build.game === 'poe2' && ((!isAttack && !isSpell) || activeSkillData?.noDirectHit)
+    ? 0 : resolvedSkillBaseCrit + enemyCritBonus + flatBaseCrit;
+  // PoE 2 Inexorable Critical I / II (`SecondsSinceInevitableCrit` default 10s + `InevitableCritCap` / `InevitableCritMultCap` clamping)
+  if (build.game === 'poe2') {
+    const inevCritCap = skillDb.sum('BASE', 'Multiplier:InevitableCritCap', flags, kwFlags);
+    if (inevCritCap > 0) {
+      const inevMultCap = skillDb.sum('BASE', 'Multiplier:InevitableCritMultCap', flags, kwFlags);
+      const rawInevSecs =
+        typeof build.config.rawInputs?.SecondsSinceInevitableCrit === 'number'
+          ? build.config.rawInputs.SecondsSinceInevitableCrit
+          : 10;
+      const satSecs = inevMultCap < 0 ? 5 : 10;
+      const clampedSecs = Math.max(0, Math.min(rawInevSecs, satSecs));
+      skillDb.setMultiplier('SecondsSinceInevitableCrit', clampedSecs);
+      if (rawInevSecs < 4) {
+        skillDb.setCondition('CritRecently', true);
+        skillDb.setCondition('SkillCritRecently', true);
+      }
+    }
+  }
+  const critInc = skillDb.sum('INC', 'CritChance', flags, kwFlags) +
+    (build.game === 'poe1' ? groupEnemyDb.sum('INC', 'SelfCritChance', flags, kwFlags) : 0);
+  const critMore = skillDb.more('CritChance', flags, kwFlags) *
+    (build.game === 'poe1' ? groupEnemyDb.more('SelfCritChance', flags, kwFlags) : 1);
+  const hasGarukhansResolve = linkedSupportNames.has("garukhan's resolve");
+  const hasBifurcatedCrit = hasGarukhansResolve || skillDb.flag('BifurcateCrit', flags, kwFlags);
+  const critChanceCapOverride =
+    skillDb.override('CritChanceCap', flags, kwFlags) ??
+    (hasGarukhansResolve ? 50 : null);
+  const effLowLife = Boolean(skillDb.getEvalContext().conditions.LowLife);
+  const effFullLife = Boolean(skillDb.getEvalContext().conditions.FullLife);
+
+  let critChance: number;
+  let critMultiplier: number;
+  let effectiveCritMultiplier: number;
+  let rawPoe1CritMulti = 150;
+
+  if (build.game === 'poe2') {
+    const flatCritBonus = skillDb.sum('BASE', 'CritDamageBonusFlat', flags, kwFlags);
+    const incCritBonus =
+      Math.max(0, skillDb.sum('BASE', 'CritMultiplier', flags, kwFlags) - ruleset.baseCritMultiplier) +
+      skillDb.sum('INC', 'CritDamageBonusInc', flags, kwFlags) +
+      skillDb.sum('INC', 'CritMultiplier', flags, kwFlags);
+    const paLowLifeMore =
+      effLowLife ? skillDb.sum('BASE', 'CritDamageBonusLowLifeMore', flags, kwFlags) : 0;
+    const paFullLifeMore =
+      effFullLife ? skillDb.sum('BASE', 'CritDamageBonusFullLifeMore', flags, kwFlags) : 0;
+    const moreCritBonusMult =
+      skillDb.more('CritDamageBonusInc', flags, kwFlags) *
+      skillDb.more('CritMultiplier', flags, kwFlags) *
+      (1 + paLowLifeMore / 100) *
+      (1 + paFullLifeMore / 100);
+    const overridePoe2Bonus =
+      skillDb.override('CritDamageBonusOverride', flags, kwFlags) ??
+      skillDb.override('CritMultiplier', flags, kwFlags);
+    const critChanceOverride = activeSkillData?.noDirectHit ? 0 : skillDb.override('CritChance', flags, kwFlags);
+    const hasInevitable = skillDb.flag('InevitableCriticalHits', flags, kwFlags);
+    const poe2Crit = computePoe2CritMultiplier({
+      baseCritChance: hasDiamondShrine ? 100 : baseCrit,
+      incCritChancePct: critInc,
+      moreCritChanceMult: critMore,
+      ...(critChanceOverride !== null ? { critChanceOverride } : {}),
+      ...(critChanceCapOverride !== null ? { critChanceCap: critChanceCapOverride } : {}),
+      ...(isAttack ? { accuracyHitChancePct: hitChance } : {}),
+      flatBonusPct: flatCritBonus,
+      incBonusPct: incCritBonus,
+      moreBonusMult: moreCritBonusMult,
+      ...(overridePoe2Bonus !== null ? { overrideBonusPct: overridePoe2Bonus } : {}),
+      enemyExtraCritFlatPct: enemyCritMulti,
+      enemyExtraCritIncPct: groupEnemyDb.sum('INC', 'SelfCritMultiplier', flags, kwFlags),
+      luckyCrit:
+        skillDb.flag('CritChanceIsLucky', flags, kwFlags) ||
+        skillDb.flag('CritChanceLucky', flags, kwFlags),
+      bifurcatedCrit: hasBifurcatedCrit,
+      inevitableCrits: hasInevitable,
+      neverCrit,
+      noCritMultiplier: noCritExtra,
+    });
+    const effPoe2Crit =
+      (hasDiamondShrine || (hasInevitable && poe2Crit.effectiveCritChance > 0)) && !neverCrit
+        ? 100
+        : poe2Crit.effectiveCritChance;
+    critChance = hasInevitable && effPoe2Crit >= 100
+      ? 100
+      : Math.round(effPoe2Crit * 100) / 100;
+    critMultiplier = neverCrit ? 0 : Math.round(poe2Crit.critMultiplierPct);
+    effectiveCritMultiplier =
+      neverCrit || noCritExtra ? 1 : 1 + (critChance / 100) * Math.max(0, poe2Crit.critMultiplierPct / 100 - 1);
+  } else {
+    let preLuckyCrit: number;
+    if (neverCrit) {
+      preLuckyCrit = 0;
+    } else if (hasDiamondShrine) {
+      preLuckyCrit = 100;
+    } else if (
+      isAttack &&
+      isDualWield &&
+      mainWeaponStats &&
+      offWeaponStats &&
+      weaponCritOverride === null &&
+      offHandSetMin === undefined &&
+      !isUnarmedConcoction
+    ) {
+      // Upstream PoB1 CalcOffence.lua: dual-wield computes MH & OH crit separately (each with its own weapon-type flags & <=100% clamp), then averages.
+      const baseNonWepFlags = flags & ~weaponModFlags;
+      const mhFlags = baseNonWepFlags | weaponTypeToModFlags(mainWeaponStats.weaponType, mainWeaponStats.twoHanded);
+      const ohFlags = baseNonWepFlags | weaponTypeToModFlags(offWeaponStats.weaponType, offWeaponStats.twoHanded);
+      const mhBaseCrit =
+        mainWeaponStats.critChance +
+        enemyCritBonus +
+        skillDb.sum('BASE', ['BaseCritChance', 'CritChance'], mhFlags, kwFlags);
+      const ohBaseCrit =
+        offWeaponStats.critChance +
+        enemyCritBonus +
+        skillDb.sum('BASE', ['BaseCritChance', 'CritChance'], ohFlags, kwFlags);
+      const mhCrit = Math.min(
+        100,
+        mhBaseCrit *
+          (1 + skillDb.sum('INC', 'CritChance', mhFlags, kwFlags) / 100) *
+          skillDb.more('CritChance', mhFlags, kwFlags),
+      );
+      const ohCrit = Math.min(
+        100,
+        ohBaseCrit *
+          (1 + skillDb.sum('INC', 'CritChance', ohFlags, kwFlags) / 100) *
+          skillDb.more('CritChance', ohFlags, kwFlags),
+      );
+      preLuckyCrit = (mhCrit + ohCrit) / 2;
+    } else {
+      preLuckyCrit = Math.min(100, baseCrit * (1 + critInc / 100) * critMore);
+    }
+    const isUnexcitingCrit = skillDb.flag('Unexciting', flags, kwFlags);
+    const isLuckyCrit =
+      skillDb.flag('CritChanceIsLucky', flags, kwFlags) ||
+      skillDb.flag('CritChanceLucky', flags, kwFlags);
+    const isUnluckyCrit =
+      skillDb.flag('CritChanceIsUnlucky', flags, kwFlags) ||
+      skillDb.flag('CritChanceUnlucky', flags, kwFlags);
+    const pCrit = preLuckyCrit / 100;
+    const preBifurcateCrit =
+      !neverCrit && !hasDiamondShrine
+        ? isUnexcitingCrit && isLuckyCrit !== isUnluckyCrit
+          ? (3 * pCrit * pCrit - 2 * pCrit * pCrit * pCrit) * 100
+          : isLuckyCrit && !isUnluckyCrit
+            ? (1 - Math.pow(1 - pCrit, 2)) * 100
+            : isUnluckyCrit && !isLuckyCrit
+              ? pCrit * pCrit * 100
+              : preLuckyCrit
+        : preLuckyCrit;
+    let postUseCrit =
+      hasBifurcatedCrit && !neverCrit && !hasDiamondShrine
+        ? (1 - Math.pow(1 - preBifurcateCrit / 100, 2)) * 100
+        : preBifurcateCrit;
+    if (!neverCrit && !hasDiamondShrine) {
+      if (skillDb.flag('Every3UseCrit', flags, kwFlags)) {
+        postUseCrit = (2 * postUseCrit + 100) / 3;
+      }
+      if (skillDb.flag('Every5UseCrit', flags, kwFlags)) {
+        postUseCrit = (4 * postUseCrit + 100) / 5;
+      }
+      if (skillDb.flag('Every6UseCrit', flags, kwFlags)) {
+        postUseCrit = (5 * postUseCrit + 100) / 6;
+      }
+    }
+    const postBifurcateCrit = postUseCrit;
+    critChance = Math.round(postBifurcateCrit * (isAttack ? hitChance / 100 : 1) * 100) / 100;
+    const overridePoe1Multi = skillDb.override('CritMultiplierOverride', flags, kwFlags);
+    const enemyCritMultiInc = 1 + groupEnemyDb.sum('INC', 'SelfCritMultiplier', flags, kwFlags) / 100;
+    const hasSkillQualityCritMulti = skillDb.flag('IceSpearSecondFormQualityApplied') || skillDb
+      .calcStat('CritMultiplier', flags, kwFlags)
+      .sources.some((s) => /quality/i.test(s.source));
+    const iceSpearSecondFormQualMulti =
+      !hasSkillQualityCritMulti &&
+      (activeNameLower === 'ice spear' || activeNameLower === 'ice spear of splitting') &&
+      ((resolvedPartStats?.partIndex ?? chosenActiveInst?.skillPart ?? 1) === 2 ||
+        (resolvedPartStats?.partIndex ?? chosenActiveInst?.skillPart ?? 1) === 4)
+        ? Math.max(0, activeQuality) * 2
+        : 0;
+    const baseExtraCritPct =
+      overridePoe1Multi !== null
+        ? Math.max(0, overridePoe1Multi - 100)
+        : Math.max(0, (skillDb.sum('BASE', 'CritMultiplier', flags, kwFlags) + seethingFuryCritMulti + iceSpearSecondFormQualMulti - 100 + enemyCritMulti) * enemyCritMultiInc);
+    rawPoe1CritMulti = Math.round(100 + baseExtraCritPct);
+    let effPoe1CritMulti = rawPoe1CritMulti;
+    if (hasBifurcatedCrit && !neverCrit && !noCritExtra && !hasDiamondShrine && postBifurcateCrit > 0) {
+      // PoB1 CalcOffence.lua:3265-3302 (Assassin Spell Critical Strike Chance Bifurcates)
+      const bifurcateMultiChance = (preBifurcateCrit * preBifurcateCrit) / 100;
+      const conditionalBifurcateChance = Math.min(1, bifurcateMultiChance / postBifurcateCrit);
+      effPoe1CritMulti = Math.round(100 + baseExtraCritPct * (1 + conditionalBifurcateChance));
+    }
+    critMultiplier = neverCrit
+      ? 0
+      : noCritExtra
+        ? 100
+        : effPoe1CritMulti;
+    effectiveCritMultiplier =
+      neverCrit || noCritExtra ? 1 : 1 + (critChance / 100) * Math.max(0, critMultiplier / 100 - 1);
+
+    // PoE 1 Lightning Tendrils / Lightning Tendrils of Eccentricity: Average Pulse Damage (`act_int.lua:12735-12740`)
+    if (
+      typeof activeSkillData?.pulseDamage === 'number' &&
+      activeSkillData.pulseDamage > 0 &&
+      typeof activeSkillData?.pulseInterval === 'number' &&
+      activeSkillData.pulseInterval > 1
+    ) {
+      const pulseDmgFrac = activeSkillData.pulseDamage / 100;
+      const pulseInt = activeSkillData.pulseInterval;
+      const partIdx = resolvedPartStats?.partIndex ?? chosenActiveInst?.skillPart ?? 1;
+      const partNameLower = (resolvedPartStats?.partName ?? activeDef.parts?.[partIdx - 1]?.name ?? '').toLowerCase();
+      const isStrongerPulsePart =
+        partNameLower.includes('stronger') || (!partNameLower && partIdx === 3);
+      const isNormalPulsePart =
+        partNameLower.includes('normal') || (!partNameLower && partIdx === 2);
+      if (isStrongerPulsePart) {
+        // Stronger Pulse: guaranteed crit + full pulseDamage MORE
+        if (!neverCrit && !hasDiamondShrine) {
+          critChance = 100;
+          effectiveCritMultiplier = noCritExtra ? 1 : Math.max(1, critMultiplier / 100);
+        }
+        skillDb.addMod({
+          name: 'Damage',
+          type: 'MORE',
+          value: activeSkillData.pulseDamage,
+          flags: 0,
+          keywordFlags: KeywordFlag.Hit | KeywordFlag.Ailment,
+          source: 'Stronger Pulse Damage',
+        });
+      } else if (!isNormalPulsePart) {
+        // Part 1 ("Average DPS"): exact PoB1 weighted average across (interval - 1) normal pulses + 1 guaranteed-crit stronger pulse
+        const cm = noCritExtra || neverCrit ? 1 : Math.max(1, critMultiplier / 100);
+        const preC = neverCrit ? 0 : Math.min(1, Math.max(0, preBifurcateCrit / 100));
+        const effC = neverCrit ? 0 : Math.min(1, Math.max(0, critChance / 100));
+        const denom = pulseInt * (1 - effC + cm * effC);
+        const avgPulseMore =
+          denom > 0
+            ? 100 * (((pulseInt - 1) * (1 + preC * (cm - 1)) + (1 + pulseDmgFrac) * cm) / denom - 1)
+            : 0;
+        if (avgPulseMore > 0) {
+          skillDb.addMod({
+            name: 'Damage',
+            type: 'MORE',
+            value: avgPulseMore,
+            flags: 0,
+            keywordFlags: KeywordFlag.Hit | KeywordFlag.Ailment,
+            source: 'Average Pulse Damage',
+          });
+        }
+      }
+    }
+  }
+  if (
+    (specialSkillDmg.canHit || build.game === 'poe1') &&
+    !neverCrit &&
+    critChance > 0 &&
+    (build.game === 'poe1'
+      ? build.config.rawInputs?.conditionCritInPast8Sec !== false
+      : build.config.rawInputs?.conditionCritInPast8Sec === true)
+  ) {
+    skillDb.setCondition('CritInPast8Sec', true);
+  }
+  // PoE 1 Oscillating Sceptre / Foulborn Xoph's Blood / Keystone Elemental Overload:
+  // +40% MORE Elemental Hit & Ailment Damage ONLY when CritInPast8Sec is active (and deduped against tree/amulet/item sources).
+  // If an unconditional +40% MORE ElementalDamage was emitted by parser despite !CritInPast8Sec (e.g. NeverCrit / Resolute Technique / conditionCritInPast8Sec=false), neutralize it.
+  if (build.game === 'poe1' && skillDb.flag('ElementalOverload', flags, kwFlags)) {
+    const eoDisabled = neverCrit || build.config.rawInputs?.conditionCritInPast8Sec === false;
+    const eoActive = !eoDisabled && Boolean(skillDb.getEvalContext().conditions.CritInPast8Sec);
+    const alreadyHasEoHit = skillDb
+      .calcStat('ElementalDamage', flags, kwFlags)
+      .sources.some(
+        (s) =>
+          s.type === 'MORE' &&
+          Number(s.value) === 40 &&
+          /elemental overload|custom|tree|keystone|amulet|item/i.test(s.source),
+      );
+    const alreadyHasEoAilment = skillDb
+      .calcStat('ElementalDamage', ModFlag.Ailment | ModFlag.Dot, KeywordFlag.Ailment)
+      .sources.some(
+        (s) =>
+          s.type === 'MORE' &&
+          Number(s.value) === 40 &&
+          /elemental overload|custom|tree|keystone|amulet|item/i.test(s.source),
+      );
+    if (eoActive) {
+      if (!alreadyHasEoHit) {
+        skillDb.addMod({
+          name: 'ElementalDamage',
+          type: 'MORE',
+          value: 40,
+          flags: ModFlag.Hit,
+          keywordFlags: 0,
+          source: 'Elemental Overload',
+        });
+      }
+      if (!alreadyHasEoAilment) {
+        skillDb.addMod({
+          name: 'ElementalDamage',
+          type: 'MORE',
+          value: 40,
+          flags: 0,
+          keywordFlags: KeywordFlag.Ailment,
+          source: 'Elemental Overload',
+        });
+      }
+    } else if (eoDisabled) {
+      if (alreadyHasEoHit) {
+        skillDb.addMod({
+          name: 'ElementalDamage',
+          type: 'MORE',
+          value: (1 / 1.4 - 1) * 100,
+          flags: ModFlag.Hit,
+          keywordFlags: 0,
+          source: 'Elemental Overload (Inactive: !CritInPast8Sec)',
+        });
+      }
+      if (alreadyHasEoAilment) {
+        skillDb.addMod({
+          name: 'ElementalDamage',
+          type: 'MORE',
+          value: (1 / 1.4 - 1) * 100,
+          flags: 0,
+          keywordFlags: KeywordFlag.Ailment,
+          source: 'Elemental Overload (Inactive: !CritInPast8Sec)',
+        });
+      }
+    }
+  }
+
+  // Double & Triple Damage including On-Crit chances (PoB1 CalcOffence.lua:3321-3330)
+  const critShareForMult = neverCrit ? 0 : Math.min(1, Math.max(0, critChance / 100));
+  const ddOnCritPct = Math.min(100, Math.max(0, skillDb.sum('BASE', 'DoubleDamageChanceOnCrit', flags, kwFlags)));
+  const tdOnCritPct = Math.min(100, Math.max(0, skillDb.sum('BASE', 'TripleDamageChanceOnCrit', flags, kwFlags)));
+  const repeatMode = build.config.rawInputs?.repeatMode;
+  const finalRepeatDoubleDamage = build.game === 'poe1' && repeatCountVal > 1 && repeatMode !== 'NONE' &&
+    !skillDb.flag('NoRepeatBonuses', repeatQueryFlags, kwFlags) && !skillDb.flag('CannotRepeat', repeatQueryFlags, kwFlags)
+    ? skillDb.sum('BASE', 'RepeatFinalDoubleDamageChance', repeatQueryFlags, kwFlags) /
+      (repeatMode === 'FINAL' || repeatMode === 'FINAL_DPS' ? 1 : repeatCountVal)
+    : 0;
+  const doubleDamagePct = Math.min(100, Math.max(0, baseDoubleDamagePct + finalRepeatDoubleDamage + ddOnCritPct * critShareForMult));
+  const tripleDamagePct = Math.min(100, Math.max(0, baseTripleDamagePct + tdOnCritPct * critShareForMult));
+  const effDoubleDamagePct = Math.max(0, doubleDamagePct * (1 - tripleDamagePct / 100));
+  const doubleDamageMult = 1 + effDoubleDamagePct / 100 + (2 * tripleDamagePct) / 100;
+
+  const damageByType: Record<DamageType, DamageRange> = { ...emptyRanges };
+  const preMitigationHitByType: Record<DamageType, number> = {
+    Physical: 0,
+    Lightning: 0,
+    Cold: 0,
+    Fire: 0,
+    Chaos: 0,
+  };
+  const dealNoPhys = skillDb.flag('DealNoPhysical', flags, kwFlags);
+  const dealNoFire = skillDb.flag('DealNoFire', flags, kwFlags);
+  const dealNoCold = skillDb.flag('DealNoCold', flags, kwFlags);
+  const dealNoLight = skillDb.flag('DealNoLightning', flags, kwFlags);
+  const dealNoEle =
+    skillDb.flag('DealNoElemental', flags, kwFlags) || (dealNoFire && dealNoCold && dealNoLight);
+  const dealNoChaos = skillDb.flag('DealNoChaos', flags, kwFlags);
+  const dealNoNonPhys = skillDb.flag('DealNoNonPhysical', flags, kwFlags);
+  const dealNoNonFire = skillDb.flag('DealNoNonFire', flags, kwFlags);
+  if (build.game === 'poe1' && isAttack) {
+    for (const [, mods] of groupEnemyDb.entriesByPrefix('FireDamageTaken')) {
+      const ash = mods.filter((mod) => mod.type === 'INC' && /covered in ash/i.test(mod.source));
+      const strongest = ash.reduce<Mod | undefined>((best, mod) => !best || Number(mod.value) > Number(best.value) ? mod : best, undefined);
+      if (strongest) for (let index = mods.length - 1; index >= 0; index--) {
+        if (mods[index] !== strongest && ash.includes(mods[index]!)) mods.splice(index, 1);
+      }
+    }
+  }
+  const dealNoNonCold = skillDb.flag('DealNoNonCold', flags, kwFlags);
+  const dealNoNonLight = skillDb.flag('DealNoNonLightning', flags, kwFlags);
+  const dealNoNonChaos = skillDb.flag('DealNoNonChaos', flags, kwFlags);
+  const globalMinMore = skillDb.more('MinDamage', flags, kwFlags);
+  const globalMaxMore = skillDb.more('MaxDamage', flags, kwFlags);
+  const isUnexcitingDmg = skillDb.flag('Unexciting', flags, kwFlags);
+  const hasLuckyHits = !isUnexcitingDmg && (skillDb.flag('LuckyHits', flags | ModFlag.Hit, kwFlags) ||
+    (build.game === 'poe1' && skillDb.flag('DamageIsLucky', flags | ModFlag.Hit, kwFlags)));
+  const hasUnluckyHits = !isUnexcitingDmg && skillDb.flag('DamageIsUnlucky', flags | ModFlag.Hit, kwFlags);
+  const hasLightningNoCritLucky = !isUnexcitingDmg && skillDb.flag('LightningNoCritLucky', flags | ModFlag.Hit, kwFlags);
+  let totalAvgHit = 0;
+
+  const poe2ArmourBroken =
+    build.game === 'poe2' &&
+    Boolean(
+      build.config.rawInputs?.conditionEnemyArmourBroken ||
+        build.config.rawInputs?.enemyIsArmourBroken ||
+        groupEnemyDb.getEvalContext().conditions.ArmourBroken ||
+        skillDb.getEvalContext().conditions.EnemyArmourBroken,
+    );
+  // Upstream PoB 2 CalcPerform.lua:727-741: Fully Broken Armour base 20% scales with FullyBrokenArmourEffect
+  // and applies to Physical (or all hits / specific elements via ArmourBreak*DamageTaken flags).
+  const poe2ArmourBrokenEffect = poe2ArmourBroken
+    ? 20 * Math.max(0, 1 + skillDb.sum('INC', 'FullyBrokenArmourEffect', flags, kwFlags) / 100)
+    : 0;
+  const poe2ArmourBreakAllHits =
+    poe2ArmourBroken && skillDb.flag('FullyBrokenArmourIncreasesAllDamageFromHits', flags, kwFlags);
+
+  for (const dt of DAMAGE_TYPES) {
+    const isEle = dt === 'Fire' || dt === 'Cold' || dt === 'Lightning';
+    if (
+      (dt === 'Physical' && dealNoPhys) ||
+      (dt === 'Fire' && dealNoFire) ||
+      (dt === 'Cold' && dealNoCold) ||
+      (dt === 'Lightning' && dealNoLight) ||
+      (isEle && dealNoEle) ||
+      (dt === 'Chaos' && dealNoChaos) ||
+      (dealNoNonPhys && dt !== 'Physical') ||
+      (dealNoNonFire && dt !== 'Fire') ||
+      (dealNoNonCold && dt !== 'Cold') ||
+      (dealNoNonLight && dt !== 'Lightning') ||
+      (dealNoNonChaos && dt !== 'Chaos')
+    ) {
+      damageByType[dt] = { min: 0, max: 0, average: 0 };
+      continue;
+    }
+    let rawMin = 0;
+    let rawMax = 0;
+    const typeMinMore =
+      globalMinMore * skillDb.more([`${dt}MinDamage`, `Min${dt}Damage`], flags, kwFlags);
+    const typeMaxMore =
+      globalMaxMore * skillDb.more([`${dt}MaxDamage`, `Max${dt}Damage`], flags, kwFlags);
+    for (const [mask, [pMin, pMax]] of packets[dt].entries()) {
+      const statNames: string[] = ['Damage'];
+      if ((mask & ELE_MASK) !== 0) statNames.push('ElementalDamage');
+      for (const srcType of DAMAGE_TYPES) {
+        if ((mask & DMG_BIT[srcType]) !== 0) {
+          statNames.push(`${srcType}Damage`);
+        }
+      }
+      const inc = skillDb.sum('INC', statNames, flags, kwFlags);
+      const more = skillDb.more(statNames, flags, kwFlags);
+      const mult = Math.max(0, 1 + inc / 100) * more;
+      // Type-specific damage rolls follow the source through conversion, just
+      // as increased/more damage does. Each source type is included once.
+      const rollTypes = build.game === 'poe1' ? DAMAGE_TYPES.filter(type => (mask & DMG_BIT[type]) !== 0) : [];
+      const packetMinMore = build.game === 'poe1' ? globalMinMore * skillDb.more(
+        rollTypes.flatMap(type => [`${type}MinDamage`, `Min${type}Damage`]), flags, kwFlags) : typeMinMore;
+      const packetMaxMore = build.game === 'poe1' ? globalMaxMore * skillDb.more(
+        rollTypes.flatMap(type => [`${type}MaxDamage`, `Max${type}Damage`]), flags, kwFlags) : typeMaxMore;
+      rawMin += pMin * mult * packetMinMore;
+      rawMax += pMax * mult * packetMaxMore;
+    }
+    const typeLuckyChance = isUnexcitingDmg
+      ? 0
+      : hasLuckyHits
+        ? 1
+        : Math.min(
+            1,
+            Math.max(
+              0,
+              skillDb.sum('BASE', ['LuckyHitsChance', `${dt}LuckyHitsChance`], flags, kwFlags) / 100,
+            ),
+          );
+    const rawAvg =
+      typeLuckyChance > 0 && !hasUnluckyHits
+        ? typeLuckyChance * ((rawMin + 2 * rawMax) / 3) + (1 - typeLuckyChance) * ((rawMin + rawMax) / 2)
+        : hasUnluckyHits && typeLuckyChance === 0
+          ? rawMin + (rawMax - rawMin) / 3
+          : (rawMin + rawMax) / 2;
+    preMitigationHitByType[dt] = rawAvg * effectiveCritMultiplier * doubleDamageMult;
+
+    // Enemy mitigation (Resistances + Curses + Penetration; separate Non-Crit & Crit Enemy Armour PDR + Negative PDR)
+    let enemyFactor = 1;
+    let typeDmgTakenInc = enemyGlobalDmgTakenInc;
+    let typeDmgTakenMore = enemyGlobalDmgTakenMore;
+    if (dt === 'Physical') {
+      typeDmgTakenInc += groupEnemyDb.sum('INC', 'PhysicalDamageTaken', flags, kwFlags);
+      typeDmgTakenMore *= groupEnemyDb.more('PhysicalDamageTaken', flags, kwFlags);
+      if (poe2ArmourBroken) {
+        typeDmgTakenInc += poe2ArmourBrokenEffect;
+      }
+      const eArm = poe2ArmourBroken
+        ? 0
+        : Math.max(
+            0,
+            (build.config.enemyArmour + groupEnemyDb.sum('BASE', 'Armour')) *
+              Math.max(0, 1 + groupEnemyDb.sum('INC', 'Armour') / 100) *
+              groupEnemyDb.more('Armour'),
+          );
+      const isEnemyCrushed =
+        (skillDb.flag('CrushesEnemiesOnHit', flags, kwFlags) ||
+          (build.game === 'poe1' && skillDb.flag('CrushOnFullLifeHit', flags, kwFlags)) ||
+          Boolean(build.config.rawInputs?.conditionEnemyCrushed) ||
+          Boolean(groupEnemyDb.getEvalContext().conditions.Crushed));
+      // Upstream PoB 2 CalcSetup.lua:106: Crushed enemies have -15% Physical Damage Reduction
+      const crushedPdr = isEnemyCrushed ? -15 : 0;
+      const baseEnemyPdr =
+        (groupEnemyDb.sum('BASE', 'PhysicalDamageReduction', flags, kwFlags) +
+          skillDb.sum('BASE', 'EnemyPhysicalDamageReduction', flags, kwFlags) +
+          crushedPdr) /
+        100;
+      const pdrFloor = build.game === 'poe2' ? -1.0 : 0;
+      const pdrCap = 0.75;
+      if ((eArm > 0 || baseEnemyPdr !== 0) && rawAvg > 0) {
+        // Fist of War modifies the physical hit before armour is evaluated.
+        // Its damage multiplier is applied after this pass, so scale only the
+        // hit used by the armour formula here, using the same exert attack rate.
+        const armourHit = rawAvg * doubleDamageMult * poe1FistOfWarHitEffect;
+        const armPdrNonCrit = eArm > 0 ? eArm / (eArm + ruleset.armourFormulaFactor * armourHit) : 0;
+        let ignorePdrChance = build.game === 'poe1'
+          ? Math.min(100, Math.max(0, skillDb.sum('BASE',
+              ['ChanceToIgnoreEnemyPhysicalDamageReduction', 'EnemyPhysicalDamageReductionIgnoreChance'], flags, kwFlags) +
+              groupEnemyDb.sum('BASE', 'PhysicalDamageReductionIgnoreChance', flags, kwFlags)))
+          : 0;
+        if (build.game === 'poe1' && ignorePdrChance > 0 && ignorePdrChance < 100) {
+          const mode = build.config.rawInputs?.ChanceToIgnoreEnemyPhysicalDamageReductionMode;
+          if (mode === 'MAX') ignorePdrChance = 100;
+          else if (mode === 'MIN') ignorePdrChance = 0;
+        }
+        const fullyIgnorePdr = build.game === 'poe1' && skillDb.flag('IgnoreEnemyPhysicalDamageReduction', flags, kwFlags);
+        const partialIgnore = build.game === 'poe1'
+          ? skillDb.sum('BASE', 'PartialIgnoreEnemyPhysicalDamageReduction', flags, kwFlags) : 0;
+        const effectivePdr = (armourPdr: number) => {
+          if (fullyIgnorePdr || ignorePdrChance >= 100) return 0;
+          const pdr = Math.max(pdrFloor, Math.min(pdrCap, armourPdr + baseEnemyPdr));
+          return pdr > 0 ? pdr * Math.max(0, 1 - (partialIgnore + ignorePdrChance) / 100) : pdr;
+        };
+        const pdrNonCrit = effectivePdr(armPdrNonCrit);
+        const critFactor = neverCrit || noCritExtra ? 1 : Math.max(1, critMultiplier / 100);
+        const critFrac = neverCrit || noCritExtra ? 0 : critChance / 100;
+        if (eArm > 0 && critFrac > 0 && critFactor > 1) {
+          const armPdrCrit = eArm / (eArm + ruleset.armourFormulaFactor * armourHit * critFactor);
+          const pdrCrit = effectivePdr(armPdrCrit);
+          const weightedPhys = (1 - critFrac) * (1 - pdrNonCrit) + critFrac * critFactor * (1 - pdrCrit);
+          enemyFactor = weightedPhys / effectiveCritMultiplier;
+        } else {
+          enemyFactor = 1 - pdrNonCrit;
+        }
+      }
+    } else if (dt === 'Fire' || dt === 'Cold' || dt === 'Lightning') {
+      typeDmgTakenInc += groupEnemyDb.sum('INC', ['ElementalDamageTaken', `${dt}DamageTaken`], flags, kwFlags);
+      typeDmgTakenMore *= groupEnemyDb.more(['ElementalDamageTaken', `${dt}DamageTaken`], flags, kwFlags);
+      if (
+        poe2ArmourBroken &&
+        (poe2ArmourBreakAllHits || skillDb.flag(`ArmourBreak${dt}DamageTaken`, flags, kwFlags))
+      ) {
+        typeDmgTakenInc += poe2ArmourBrokenEffect;
+      }
+      const hasRakiata =
+        linkedSupportNames.has("rakiata's flow") ||
+        linkedSupportNames.has('rakiatas flow') ||
+        skillDb.flag('InvertEnemyEleRes', flags, kwFlags);
+      const invertEleResChance = hasRakiata
+        ? 1
+        : Math.min(
+            1,
+            Math.max(
+              0,
+              (skillDb.sum(
+                'BASE',
+                ['InvertEleResChance', 'HitsInvertEleResChance', 'InvertEnemyEleResChance'],
+                flags,
+                kwFlags,
+              ) +
+                skillDb.sum('BASE', [`Invert${dt}ResChance`, `HitsInvert${dt}ResChance`], flags, kwFlags)) /
+                100,
+            ),
+          );
+      const allEnemyEle = {
+        Fire: build.config.enemyFireResist + curseFireRes,
+        Cold: build.config.enemyColdResist + curseColdRes,
+        Lightning:
+          postUniqueRes?.enemyLightningResistOverride !== null &&
+          postUniqueRes?.enemyLightningResistOverride !== undefined
+            ? postUniqueRes.enemyLightningResistOverride
+            : build.config.enemyLightningResist + curseLightRes,
+      };
+      const baseEnemyRes = allEnemyEle[dt];
+      const pen =
+        skillDb.sum('BASE', `${dt}Penetration`, flags, kwFlags) +
+        skillDb.sum('BASE', 'ElementalPenetration', flags, kwFlags);
+      const poe2MinPen =
+        build.game === 'poe2'
+          ? (skillDb.override('ElementalPenetrationMinimum', flags, kwFlags) ?? 0)
+          : undefined;
+      const hitsIgnoreEleRes =
+        skillDb.flag(`Ignore${dt}Resistance`, flags, kwFlags) ||
+        skillDb.flag('IgnoreElementalResistances', flags, kwFlags) ||
+        skillDb.flag('IgnoreElementalResistance', flags, kwFlags) ||
+        groupEnemyDb.flag(`SelfIgnore${dt}Resistance`, flags, kwFlags);
+      const critIgnoresEleRes =
+        skillDb.flag('CritIgnoresEleRes', flags, kwFlags) ||
+        skillDb.flag(`CritIgnores${dt}Res`, flags, kwFlags);
+      const critIgnoresNonNegEleRes = skillDb.flag('CritIgnoresNonNegativeEleRes', flags, kwFlags);
+      const hitsIgnoreNonNegEleRes =
+        skillDb.flag('HitsIgnoreNonNegativeEleResFrozen', flags, kwFlags) &&
+        Boolean(build.config.rawInputs?.conditionEnemyFrozen || build.config.rawInputs?.conditionFrozen ||
+          skillDb.getEvalContext().conditions.EnemyFrozen || groupEnemyDb.getEvalContext().conditions.Frozen);
+      const effBaseEnemyRes = hitsIgnoreNonNegEleRes ? Math.min(0, baseEnemyRes) : baseEnemyRes;
+      const nonCritElePen = skillDb.sum('BASE', 'NonCritElePen', flags, kwFlags);
+      const critElePen = build.game === 'poe1' ? skillDb.sum('BASE', [`Crit${dt}Penetration`, 'CritElementalPenetration'], flags, kwFlags) : 0;
+      if (hitsIgnoreEleRes) {
+        enemyFactor = 1;
+      } else if (hasRakiata || invertEleResChance > 0 || uniqueGearResult?.enemyResistLowestElement) {
+        const resEval = computeEffectiveEnemyResistance(effBaseEnemyRes, {
+          element: dt,
+          allElementalResists: allEnemyEle,
+          penetrationPct: pen,
+          ...(poe2MinPen !== undefined ? { minPenRes: poe2MinPen } : {}),
+          invertEnemyEleRes: hasRakiata,
+          invertChance: invertEleResChance,
+          useLowestEleRes: Boolean(uniqueGearResult?.enemyResistLowestElement),
+          // Upstream PoB 2 CalcOffence.lua:3431 (`useThisResist`): Ignore<Type>Resistance on Crit (e.g. Choir of the Storm)
+          // still sets enemy resistance to 0% even when Rakiata's Flow is linked.
+          ignoreOnCrit: critIgnoresEleRes || (critIgnoresNonNegEleRes && effBaseEnemyRes > 0),
+          critChancePct: neverCrit || noCritExtra ? 0 : critChance,
+        });
+        enemyFactor = resEval.damageMult;
+      } else {
+        const minPenFloor = poe2MinPen ?? 0;
+        const nonCritRes =
+          build.game === 'poe2'
+            ? (effBaseEnemyRes > minPenFloor ? Math.max(minPenFloor, Math.min(75, effBaseEnemyRes) - pen - nonCritElePen) : effBaseEnemyRes)
+            : Math.min(75, effBaseEnemyRes) - pen - nonCritElePen;
+        const critRes = critIgnoresEleRes
+          ? 0
+          : critIgnoresNonNegEleRes
+            ? Math.min(0, effBaseEnemyRes)
+            : build.game === 'poe2'
+              ? (effBaseEnemyRes > minPenFloor ? Math.max(minPenFloor, Math.min(75, effBaseEnemyRes) - pen) : effBaseEnemyRes)
+              : Math.min(75, effBaseEnemyRes) - pen - critElePen;
+        if (critIgnoresEleRes || critIgnoresNonNegEleRes || nonCritElePen !== 0 || critElePen !== 0) {
+          const critFactor = neverCrit || noCritExtra ? 1 : Math.max(1, critMultiplier / 100);
+          const critFrac = neverCrit || noCritExtra ? 0 : critChance / 100;
+          const nonCritMult = Math.max(0.05, 1 - nonCritRes / 100);
+          const critMult = Math.max(0.05, 1 - critRes / 100);
+          enemyFactor = ((1 - critFrac) * nonCritMult + critFrac * critFactor * critMult) / effectiveCritMultiplier;
+        } else {
+          enemyFactor = 1 - nonCritRes / 100;
+        }
+      }
+      const ignoreEleResChance = Math.min(
+        1,
+        Math.max(0, skillDb.sum('BASE', `ChanceToIgnore${dt}Resistance`, flags, kwFlags) / 100),
+      );
+      if (ignoreEleResChance > 0) {
+        enemyFactor = (1 - ignoreEleResChance) * enemyFactor + ignoreEleResChance;
+      }
+    } else if (dt === 'Chaos') {
+      typeDmgTakenInc += groupEnemyDb.sum('INC', 'ChaosDamageTaken', flags, kwFlags);
+      typeDmgTakenMore *= groupEnemyDb.more('ChaosDamageTaken', flags, kwFlags);
+      if (poe2ArmourBreakAllHits) {
+        typeDmgTakenInc += poe2ArmourBrokenEffect;
+      }
+      const chaosPen = skillDb.sum('BASE', 'ChaosPenetration', flags, kwFlags);
+      const baseChaosEnemyRes =
+        preUniqueRes?.enemyChaosResistOverride !== null &&
+        preUniqueRes?.enemyChaosResistOverride !== undefined
+          ? preUniqueRes.enemyChaosResistOverride
+          : Math.min(75, build.config.enemyChaosResist + curseChaosRes);
+      const hitsIgnoreChaosRes =
+        skillDb.flag('IgnoreChaosResistance', flags, kwFlags) ||
+        groupEnemyDb.flag('SelfIgnoreChaosResistance', flags, kwFlags);
+      const usesLowestRes =
+        build.game === 'poe1' &&
+        (skillDb.flag('ChaosDamageUsesLowestResistance', flags, kwFlags) ||
+          activeNameLower.startsWith('hexblast'));
+      if (hitsIgnoreChaosRes) {
+        enemyFactor = 1;
+      } else if (usesLowestRes) {
+        const candRes: Array<{ el: 'Fire' | 'Cold' | 'Lightning' | 'Chaos'; res: number; pen: number }> = [
+          {
+            el: 'Fire',
+            res: Math.min(75, build.config.enemyFireResist + curseFireRes),
+            pen: skillDb.sum('BASE', ['FirePenetration', 'ElementalPenetration'], flags, kwFlags),
+          },
+          {
+            el: 'Cold',
+            res: Math.min(75, build.config.enemyColdResist + curseColdRes),
+            pen: skillDb.sum('BASE', ['ColdPenetration', 'ElementalPenetration'], flags, kwFlags),
+          },
+          {
+            el: 'Lightning',
+            res:
+              postUniqueRes?.enemyLightningResistOverride !== null &&
+              postUniqueRes?.enemyLightningResistOverride !== undefined
+                ? postUniqueRes.enemyLightningResistOverride
+                : Math.min(75, build.config.enemyLightningResist + curseLightRes),
+            pen: skillDb.sum('BASE', ['LightningPenetration', 'ElementalPenetration'], flags, kwFlags),
+          },
+          { el: 'Chaos', res: baseChaosEnemyRes, pen: chaosPen },
+        ];
+        candRes.sort((a, b) => a.res - b.res);
+        const lowest = candRes[0]!;
+        const effRes = lowest.res - lowest.pen;
+        enemyFactor = 1 - effRes / 100;
+      } else {
+        const effRes = baseChaosEnemyRes - chaosPen;
+        enemyFactor = 1 - effRes / 100;
+      }
+      const ignoreChaosResChance = Math.min(
+        1,
+        Math.max(0, skillDb.sum('BASE', 'ChanceToIgnoreChaosResistance', flags, kwFlags) / 100),
+      );
+      if (ignoreChaosResChance > 0) {
+        enemyFactor = (1 - ignoreChaosResChance) * enemyFactor + ignoreChaosResChance;
+      }
+    }
+
+    const finalMult =
+      Math.max(0.05, enemyFactor) * Math.max(0, 1 + typeDmgTakenInc / 100) * typeDmgTakenMore;
+    const min = rawMin * finalMult;
+    const max = rawMax * finalMult;
+    let average: number;
+    if (typeLuckyChance > 0 && !hasUnluckyHits) {
+      average = typeLuckyChance * ((min + 2 * max) / 3) + (1 - typeLuckyChance) * ((min + max) / 2);
+    } else if (hasUnluckyHits && typeLuckyChance === 0) {
+      average = min + (max - min) / 3;
+    } else if (dt === 'Lightning' && hasLightningNoCritLucky) {
+      const critFrac = neverCrit || noCritExtra ? 0 : critChance / 100;
+      const noCritShare = effectiveCritMultiplier > 0 ? (1 - critFrac) / effectiveCritMultiplier : 1;
+      const luckyAvg = (min + 2 * max) / 3;
+      const normalAvg = (min + max) / 2;
+      average = noCritShare * luckyAvg + (1 - noCritShare) * normalAvg;
+    } else {
+      average = (min + max) / 2;
+    }
+    damageByType[dt] = { min: Math.round(min), max: Math.round(max), average: Math.round(average * 100) / 100 };
+    totalAvgHit += average;
+  }
+  return {
+    weaponBaseCrit, enemyCritBonus, hasDiamondShrine, totalAvgHit,
+    effectiveCritMultiplier, doubleDamageMult, critChance, preMitigationHitByType,
+    noCritExtra, critMultiplier, damageByType, rawPoe1CritMulti,
+    isPoe1PerfectAgony,
+  };
+}

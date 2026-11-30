@@ -1,3 +1,4 @@
+// Originally wave8Worker4Poe1Poison.test.ts.
 import { describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type Build, type CompiledGemMod, type GemDefinition, type Item } from '@webpob/core';
 import { createSamplePoe1Build, setRegisteredGems } from '@webpob/data';

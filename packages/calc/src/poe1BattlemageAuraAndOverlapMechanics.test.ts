@@ -1,3 +1,4 @@
+// Originally wave9Worker4Poe1Batch2.test.ts.
 import fs from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Build, GemDefinition, Item } from '@webpob/core';

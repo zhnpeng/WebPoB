@@ -1,3 +1,4 @@
+// Originally wave8Worker2Poe1Casters.test.ts.
 import { describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type DamageType, type GemDefinition, type PassiveNode } from '@webpob/core';
 import { createEmptyBuild, getGemsForGame, getTreeForGame, registerTreeData, setRegisteredGems } from '@webpob/data';

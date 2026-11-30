@@ -18,7 +18,7 @@ import {
 } from '@webpob/data';
 import { ModFlag } from '@webpob/core';
 import { xmlToBuild } from '@webpob/codec';
-import { calculateBuild, runCalcSetup } from './index.js';
+import { calculateBuild, runCalcDefence, runCalcSetup } from './index.js';
 
 interface OracleSnapshot {
   id: string;
@@ -78,7 +78,7 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
   });
 
   it('has official LuaJIT golden snapshots loaded', () => {
-    expect(snapshots.length).toBeGreaterThanOrEqual(334);
+    expect(snapshots.length).toBeGreaterThanOrEqual(340);
   });
 
   for (const snap of snapshots) {
@@ -98,6 +98,36 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       expect(out.defence.str).toBe(Math.round(o.Str!));
       expect(out.defence.dex).toBe(Math.round(o.Dex!));
       expect(out.defence.int).toBe(Math.round(o.Int!));
+      if (snap.id === 'poe1_kernel_f1_cross_attribute_per_stat') {
+        expect(out.defence.life).toBe(o.Life);
+      }
+      if (snap.id === 'poe1_kernel_f6_undeniable_iron_fortress') {
+        const setup = runCalcSetup(build);
+        runCalcDefence(build, setup);
+        expect(Math.round(setup.db.calcStat('Accuracy', ModFlag.Attack).total)).toBe(o.Accuracy);
+      }
+      if (snap.id === 'poe2_kernel_f3a_global_conversion_single_pass') {
+        expect(o.KernelPhysicalToLightning).toBe(0.5);
+        expect(o.KernelPhysicalToCold).toBe(0);
+        expect(o.KernelPhysicalTomult).toBe(0.5);
+        expect(out.offence.damageByType.Cold.average).toBe(0);
+        expect(out.offence.damageByType.Lightning.average).toBeGreaterThan(0);
+      }
+      if (snap.id === 'poe2_kernel_f3b_skill_then_global_conversion') {
+        expect(o.KernelPhysicalToCold).toBe(0.8);
+        expect(o.KernelPhysicalToLightning).toBe(0);
+        expect(out.offence.damageByType.Lightning.average).toBe(0);
+        expect(out.offence.damageByType.Cold.average).toBeGreaterThan(0);
+      }
+      if (o.EvadeChance !== undefined) {
+        expect(Math.abs(Math.round(out.defence.evadeChance) - Math.round(o.EvadeChance))).toBeLessThanOrEqual(1);
+      }
+      if (o.DeflectChance !== undefined) {
+        expect(Math.abs(Math.round(out.defence.deflectChance ?? 0) - Math.round(o.DeflectChance))).toBeLessThanOrEqual(1);
+      }
+      if (o.DeflectionRating !== undefined) {
+        expectWithinPct(out.defence.deflectionRating ?? 0, o.DeflectionRating, 0.5, 1);
+      }
 
       // Tight <= 1 integer match on Life, Mana, Energy Shield, Armour, Evasion, Elemental Resists
       expectWithinPct(out.defence.life, o.Life!, 0.1, 1);

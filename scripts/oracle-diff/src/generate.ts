@@ -9,10 +9,22 @@ import { ORACLE_BENCHMARKS, type OracleBenchmarkCase } from './benchmarks.js';
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../../..');
+// Upstream checkouts may be shared read-only across independent worktrees.
+const ORACLE_ROOT = path.resolve(process.env.WEBPOB_ORACLE_ROOT || ROOT_DIR);
 const LUA_RUNNER = path.resolve(__dirname, '../lua/run_oracle.lua');
 const FIXTURES_DIR = path.join(ROOT_DIR, 'fixtures/oracle');
 
 export interface OracleNumericOutput {
+  EvadeChance?: number;
+  DeflectionRating?: number;
+  DeflectChance?: number;
+  Accuracy?: number;
+  KernelPhysicalToPhysical?: number;
+  KernelPhysicalToLightning?: number;
+  KernelPhysicalToCold?: number;
+  KernelPhysicalToFire?: number;
+  KernelPhysicalToChaos?: number;
+  KernelPhysicalTomult?: number;
   CombinedDPS: number;
   TotalDPS: number;
   FullDPS: number;
@@ -100,7 +112,7 @@ async function getGitRev(repoDir: string): Promise<string> {
 
 async function runUpstreamOracle(bench: OracleBenchmarkCase): Promise<OracleNumericOutput> {
   const repoDir = path.join(
-    ROOT_DIR,
+    ORACLE_ROOT,
     bench.game === 'poe2' ? '.cache/upstream-pob2' : '.cache/upstream-pob',
   );
   const srcDir = path.join(repoDir, 'src');
@@ -111,8 +123,8 @@ async function runUpstreamOracle(bench: OracleBenchmarkCase): Promise<OracleNume
   );
   await fs.writeFile(tmpXml, bench.xml, 'utf-8');
 
-  const luajitBin = process.env.LUAJIT_BIN || path.join(ROOT_DIR, '.cache/luajit-src/src/luajit');
-  const clibsPath = path.join(ROOT_DIR, '.cache/clibs/?.so');
+  const luajitBin = process.env.LUAJIT_BIN || path.join(ORACLE_ROOT, '.cache/luajit-src/src/luajit');
+  const clibsPath = path.join(ORACLE_ROOT, '.cache/clibs/?.so');
 
   try {
     const env = {
@@ -159,8 +171,8 @@ async function main() {
   console.log(
     `=== Generating Official PathOfBuilding Golden Snapshots (LuaJIT Oracle${forceAll ? ', --force' : ', incremental'}) ===\n`,
   );
-  const poe1Rev = await getGitRev(path.join(ROOT_DIR, '.cache/upstream-pob'));
-  const poe2Rev = await getGitRev(path.join(ROOT_DIR, '.cache/upstream-pob2'));
+  const poe1Rev = await getGitRev(path.join(ORACLE_ROOT, '.cache/upstream-pob'));
+  const poe2Rev = await getGitRev(path.join(ORACLE_ROOT, '.cache/upstream-pob2'));
   const outPath = path.join(FIXTURES_DIR, 'snapshots.json');
   const existingMap = forceAll ? new Map<string, OracleGoldenSnapshot>() : await loadExistingSnapshots(outPath);
 

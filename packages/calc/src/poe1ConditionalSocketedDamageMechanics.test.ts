@@ -1,3 +1,4 @@
+// Originally wave13Worker1Poe1Finish.test.ts.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createSamplePoe1Build, registerGemsData } from '@webpob/data';
 import { calculateBuild } from './engine.js';

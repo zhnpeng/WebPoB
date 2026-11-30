@@ -1,3 +1,4 @@
+// Originally wave10Worker2Poe1Masks.test.ts.
 import { describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type GemDefinition, type PassiveNode } from '@webpob/core';
 import { createEmptyBuild, getGemsForGame, setRegisteredGems } from '@webpob/data';

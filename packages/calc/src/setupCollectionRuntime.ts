@@ -1,0 +1,1163 @@
+/** Equipment, local defences, flask and build-enabling unique setup collection. */
+import type {
+  BuildConfig,
+  CharacterClassDef,
+  Poe2RunesDataset,
+  SkillGroup,
+  WeaponBaseStats,
+} from '@webpob/core';
+import type { ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
+import {
+  ModFlag,
+  type Build,
+  type EquipmentSlotId,
+  type Item,
+  type Mod,
+  type PassiveNode,
+  type PassiveTreeData,
+} from '@webpob/core';
+import { getGemById } from '@webpob/data';
+import { normalizeStatLineToPoe2En } from '@webpob/i18n';
+import { applyPreStatAscendancyMechanics } from './ascendancyMods.js';
+import {
+  countFilledSockets,
+  expandPerPlayerLevelMods,
+  expandPerSocketFilledMods,
+  getActiveEquippedItems,
+  isKalandrasTouch,
+  weaponTypeToModFlags,
+} from './calcSharedHelpers.js';
+import {
+  collectExtraSocketedEquipment,
+  evaluateActiveFlasks,
+  evaluatePoe2MagebloodLegacies,
+  evaluateSpecialUniqueGearMechanics,
+  scaleModLineByMultiplier,
+  type SpecialUniqueGearResult,
+} from './equipmentAndFlasks.js';
+import { resolveItemEffectiveStats } from './localItem.js';
+import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
+import { parseModLines } from './modParser.js';
+import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
+import {
+  evaluateIngenuityAndRingBonuses,
+  evaluatePerSocketItemModifiers,
+  evaluatePreStatBuildEnablingUniques,
+  type PreStatUniqueResult,
+} from './uniqueMechanicsRuntime.js';
+
+export interface SetupEquipmentCollectionInput {
+  build: Build;
+  allAllocatedNodeDefs: PassiveNode[];
+  cantUseBodyArmour: boolean;
+  offWeaponSlot: "Weapon 2" | "Weapon 2 Swap";
+  mainWeaponResolved: WeaponBaseStats | undefined;
+  mainFitsOneHand: boolean;
+  db: ModDB;
+  refreshPoe2ItemRunesFromDataset: (item: Item) => Item;
+  expandPoe2LocalRunes: (slot: string, rawInItem: Item) => Item;
+  isInitialMainUnarmedConcoction: boolean;
+  cfg: BuildConfig;
+  allJewelItems: Item[];
+  poe2RunesDataset: Poe2RunesDataset | null;
+  initialMainGroup: SkillGroup | undefined;
+  activeTreeNodes: Set<number>;
+  tree: PassiveTreeData;
+  classDef: CharacterClassDef;
+}
+export interface SetupEquipmentCollectionResult {
+  nonFlaskEquippedForUniques: { slot: string; item: Item; }[];
+  necromanticAegisMods: Mod[];
+  flaskEval: ActiveFlaskEvaluation;
+  bodyArmourEquipped: boolean;
+  bodyArmourHasLifeMod: boolean;
+  usingShield: boolean;
+  focusLocalEs: number;
+  shieldLocalArmour: number;
+  shieldLocalEvasion: number;
+  socketColorTotals: { R: number; G: number; B: number; W: number; };
+  totalSocketFilledCount: number;
+  bodyArmourFilledRunes: number;
+  socketColorBySlot: Record<string, { R: number; G: number; B: number; W: number; }>;
+  influenceCounts: Record<string, number>;
+  equippedItems: { slot: EquipmentSlotId; item: Item; }[];
+  shieldBaseBlock: number;
+  bodyLocalEs: number;
+  bodyLocalEvasion: number;
+  bodyLocalArmour: number;
+  helmetLocalEs: number;
+  helmetLocalArmour: number;
+  helmetLocalEvasion: number;
+  glovesLocalArmour: number;
+  glovesLocalEvasion: number;
+  glovesLocalEs: number;
+  bootsLocalArmour: number;
+  bootsLocalEvasion: number;
+  bootsLocalEs: number;
+  shieldLocalEs: number;
+  slotAttrReqs: Record<string, { str: number; dex: number; int: number; }>;
+  beltCharmSlots: number;
+  corruptedEquippedCount: number;
+  uniqueGearResult: SpecialUniqueGearResult;
+  preUniqueRes: PreStatUniqueResult;
+  nightgripWardChaosPct: number;
+}
+export function collectSetupEquipment(input: SetupEquipmentCollectionInput): SetupEquipmentCollectionResult {
+  const {
+    build, allAllocatedNodeDefs, cantUseBodyArmour, offWeaponSlot,
+    mainWeaponResolved, mainFitsOneHand, db, refreshPoe2ItemRunesFromDataset,
+    expandPoe2LocalRunes, isInitialMainUnarmedConcoction, cfg, allJewelItems,
+    poe2RunesDataset, initialMainGroup, activeTreeNodes, tree,
+    classDef,
+  } = input;
+  const equippedItems = getActiveEquippedItems(build);
+  // PoE 2 Shaman ascendancy ("Shaman" / 萨满) unlocks Bonded ("Bonded:" / "羁绊：") modifiers on all items.
+  // Items with "gain the benefits of their Bonded modifiers" unlock Bonded modifiers locally on that item only.
+  // Per PoB2 CalcSetup.lua:1143 (`canUseBonded = nodesModsList:Flag(nil, "CanUseBonded")`), global Bonded
+  // modifiers require Druid Shaman's `Wisdom of the Maji` notable (not merely choosing the Shaman ascendancy).
+  const allowBonded =
+    build.game === 'poe2' &&
+    allAllocatedNodeDefs.some(
+      (n) =>
+        n.name.en.trim().toLowerCase() === 'wisdom of the maji' ||
+        (n.stats ?? []).some((s) => /gain the benefits of bonded modifiers/i.test(s)),
+    );
+  const importedTreeVersion = build.tree.treeVersion.match(/^(\d+)[_.](\d+)/);
+  const legacyAdditiveQuality = build.game === 'poe1' && importedTreeVersion !== null &&
+    Number(importedTreeVersion[1]) === 3 && Number(importedTreeVersion[2]) < 25;
+  const itemModOpts = { allowBonded, game: build.game, legacyAdditiveQuality, playerLevel: build.level };
+  const hasNecromanticAegis =
+    build.game === 'poe1' &&
+    allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'necromantic aegis');
+  const hasNecromanticTalisman =
+    build.game === 'poe2' &&
+    allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'necromantic talisman');
+  const necromanticAegisMods: Mod[] = [];
+  const nonFlaskEquippedForUniques: Array<{ slot: string; item: Item }> = [];
+  let bodyLocalArmour = 0;
+  let bodyLocalEvasion = 0;
+  let bodyLocalEs = 0;
+  let bodyArmourRarity: Item['rarity'] | undefined;
+  let helmetLocalArmour = 0;
+  let helmetLocalEvasion = 0;
+  let helmetLocalEs = 0;
+  let glovesLocalArmour = 0;
+  let glovesLocalEvasion = 0;
+  let glovesLocalEs = 0;
+  let bootsLocalArmour = 0;
+  let bootsLocalEvasion = 0;
+  let bootsLocalEs = 0;
+  let shieldLocalArmour = 0;
+  let shieldLocalEvasion = 0;
+  let shieldLocalEs = 0;
+  let focusLocalEs = 0;
+  let beltCharmSlots = 0;
+  let corruptedEquippedCount = 0;
+  let usingShield = false;
+  let shieldBaseBlock = 0;
+  let bodyArmourEquipped = false;
+  let bodyArmourHasLifeMod = false;
+  let totalSocketFilledCount = 0;
+  let bodyArmourFilledRunes = 0;
+  const socketColorTotals = { R: 0, G: 0, B: 0, W: 0 };
+  const socketColorBySlot: Record<string, { R: number; G: number; B: number; W: number }> = {};
+  const influenceCounts: Record<string, number> = {
+    ShaperItem: 0,
+    ElderItem: 0,
+    CrusaderItem: 0,
+    HunterItem: 0,
+    RedeemerItem: 0,
+    WarlordItem: 0,
+    ExarchItem: 0,
+    EaterItem: 0,
+  };
+  const slotAttrReqs: Record<string, { str: number; dex: number; int: number }> = {};
+  let yndasStandWardPct = 0;
+  let yndasStandReplacesBodyDef = false;
+  let nightgripWardChaosPct = 0;
+  for (const { slot, item: rawItem } of equippedItems) {
+    if (cantUseBodyArmour && slot === 'Body Armour') {
+      // Disabled by items such as The Bringer of Rain ("Can't use Body Armour" / "Can't use Chest armour")
+      continue;
+    }
+    // Two-handed main-hand weapons disable off-hand shields/foci/weapons (except Bow + Quiver or Giant's Blood 1H wield)
+    if (slot === offWeaponSlot && mainWeaponResolved && !mainFitsOneHand) {
+      const offIsQuiver = /quiver/i.test(rawItem.baseName);
+      const lordAllowsSceptre = build.game === 'poe2' && mainWeaponResolved.weaponType === 'Talisman' &&
+        db.flag('LordOfTheWilds') && /Sceptre/i.test(rawItem.baseName) && rawItem.rarity !== 'UNIQUE';
+      const instrumentsAllowsFocus = build.game === 'poe2' && mainWeaponResolved.weaponType === 'Staff' &&
+        /Focus/i.test(rawItem.baseName) && allAllocatedNodeDefs.some(node => node.name.en === 'Instruments of Power');
+      if (!(mainWeaponResolved.weaponType === 'Bow' && offIsQuiver) && !lordAllowsSceptre && !instrumentsAllowsFocus) {
+        continue;
+      }
+    }
+    if (!slot.startsWith('Flask ') && !slot.startsWith('Charm ') && rawItem.corrupted) {
+      corruptedEquippedCount++;
+    }
+    let item = rawItem;
+    let mirroredLabel = '';
+    if ((slot === 'Ring 1' || slot === 'Ring 2') && isKalandrasTouch(rawItem)) {
+      const oppositeSlot: EquipmentSlotId = slot === 'Ring 1' ? 'Ring 2' : 'Ring 1';
+      const oppositeId = build.equipped[oppositeSlot];
+      const oppositeItem = oppositeId ? build.items[oppositeId] : undefined;
+      if (oppositeItem && !isKalandrasTouch(oppositeItem)) {
+        item = oppositeItem;
+        mirroredLabel = ` → ${oppositeItem.name}`;
+      }
+    }
+    if (slot.startsWith('Flask ')) {
+      // Flasks are evaluated after equipment & tree via `evaluateActiveFlasks` (supports Mageblood & FlaskEffect scaling)
+      continue;
+    }
+    if (slot.startsWith('Charm ')) {
+      // PoE 2 Charms only grant combat effects when explicitly toggled active; equipped charms do not passively apply
+      if (!build.activeFlaskSlots?.[slot]) {
+        continue;
+      }
+    }
+    const isNecromanticAegisShield =
+      hasNecromanticAegis &&
+      slot === 'Weapon 2' &&
+      (Boolean(item.armourStats) || /shield|buckler/i.test(item.baseName));
+    if (isNecromanticAegisShield) {
+      const aegisSrc = `Necromantic Aegis (Shield): ${item.name}`;
+      const aegisResolved = resolveItemEffectiveStats(item, build.game);
+      if (aegisResolved.armourStats?.armour) {
+        necromanticAegisMods.push({ name: 'Armour', type: 'BASE', value: aegisResolved.armourStats.armour, flags: 0, keywordFlags: 0, source: aegisSrc });
+      }
+      if (aegisResolved.armourStats?.evasion) {
+        necromanticAegisMods.push({ name: 'Evasion', type: 'BASE', value: aegisResolved.armourStats.evasion, flags: 0, keywordFlags: 0, source: aegisSrc });
+      }
+      if (aegisResolved.armourStats?.energyShield) {
+        necromanticAegisMods.push({ name: 'EnergyShield', type: 'BASE', value: aegisResolved.armourStats.energyShield, flags: 0, keywordFlags: 0, source: aegisSrc });
+      }
+      if (aegisResolved.armourStats?.blockChance) {
+        necromanticAegisMods.push({ name: 'BlockChance', type: 'BASE', value: aegisResolved.armourStats.blockChance, flags: 0, keywordFlags: 0, source: aegisSrc });
+      }
+      necromanticAegisMods.push(
+        ...parseModLines(aegisResolved.globalImplicits, `${aegisSrc} [Implicit]`),
+        ...parseModLines(aegisResolved.globalExplicits, aegisSrc),
+      );
+      continue;
+    }
+    if (hasNecromanticTalisman && slot === 'Amulet') {
+      const talismanSrc = `Necromantic Talisman (Amulet): ${item.name}`;
+      const talismanResolved = resolveItemEffectiveStats(item, build.game, itemModOpts);
+      necromanticAegisMods.push(
+        ...parseModLines(talismanResolved.globalImplicits, `${talismanSrc} [Implicit]`),
+        ...parseModLines(talismanResolved.globalExplicits, talismanSrc),
+      );
+      continue;
+    }
+    const refreshedItem = refreshPoe2ItemRunesFromDataset(item);
+    nonFlaskEquippedForUniques.push({ slot, item: refreshedItem });
+    const src = `Item (${slot}): ${rawItem.name}${mirroredLabel}`;
+    const runeExpandedItem = expandPoe2LocalRunes(slot, refreshedItem);
+    const levelExpandedItem: Item = {
+      ...runeExpandedItem,
+      implicits: expandPerPlayerLevelMods(runeExpandedItem.implicits, build.level),
+      explicits: expandPerPlayerLevelMods(runeExpandedItem.explicits, build.level),
+    };
+    // Upstream PoB 2 Item.lua:2232-2240: `Idols socketed in this item gain the benefits of their Bonded modifiers`
+    // is handled per-Idol inside `resolveItemEffectiveStats` (`unlockSocketedIdolBondedLines`); do NOT set
+    // `allowBonded: true` for the whole item, otherwise non-Idol Bonded runes also leak onto non-Shaman builds.
+    const thisItemModOpts = itemModOpts;
+    const resolved = resolveItemEffectiveStats(levelExpandedItem, build.game, thisItemModOpts);
+    const filledSockets = countFilledSockets(item, build.game);
+    totalSocketFilledCount += filledSockets;
+    if (slot === 'Body Armour') {
+      bodyArmourEquipped = true;
+      bodyArmourFilledRunes = filledSockets;
+      if (item.rawText && /\{tags:[^}]*\blife\b/i.test(item.rawText)) {
+        bodyArmourHasLifeMod = true;
+      } else {
+        for (const bl of [...item.implicits, ...item.explicits]) {
+          const cleanBl = bl.replace(/\{[^}]*\}/g, '').trim();
+          if (
+            /\blife\b/i.test(cleanBl) &&
+            !/no life modifiers|their maximum life|enemy'?s maximum life|corpse'?s maximum life/i.test(
+              cleanBl,
+            )
+          ) {
+            bodyArmourHasLifeMod = true;
+            break;
+          }
+        }
+      }
+    }
+    if (item.sockets) {
+      const slotCols = { R: 0, G: 0, B: 0, W: 0 };
+      for (const ch of item.sockets.toUpperCase()) {
+        if (ch === 'R') {
+          socketColorTotals.R++;
+          slotCols.R++;
+        } else if (ch === 'G') {
+          socketColorTotals.G++;
+          slotCols.G++;
+        } else if (ch === 'B') {
+          socketColorTotals.B++;
+          slotCols.B++;
+        } else if (ch === 'W') {
+          socketColorTotals.W++;
+          slotCols.W++;
+        }
+      }
+      socketColorBySlot[slot] = slotCols;
+    }
+    if (item.rawText) {
+      const rt = item.rawText;
+      if (/^\s*Shaper Item\s*$/im.test(rt)) influenceCounts.ShaperItem!++;
+      if (/^\s*Elder Item\s*$/im.test(rt)) influenceCounts.ElderItem!++;
+      if (/^\s*Crusader Item\s*$/im.test(rt)) influenceCounts.CrusaderItem!++;
+      if (/^\s*Hunter Item\s*$/im.test(rt)) influenceCounts.HunterItem!++;
+      if (/^\s*Redeemer Item\s*$/im.test(rt)) influenceCounts.RedeemerItem!++;
+      if (/^\s*Warlord Item\s*$/im.test(rt)) influenceCounts.WarlordItem!++;
+      if (/^\s*Searing Exarch Item\s*$/im.test(rt)) influenceCounts.ExarchItem!++;
+      if (/^\s*Eater of Worlds Item\s*$/im.test(rt)) influenceCounts.EaterItem!++;
+      let reqStr = 0;
+      let reqDex = 0;
+      let reqInt = 0;
+      const mReqLine = rt.match(/^\s*Requires\s*:\s*(.+)$/im);
+      if (mReqLine?.[1]) {
+        const rl = mReqLine[1];
+        const ms = rl.match(/(\d+)\s*Str(?:ength)?\b/i);
+        const md = rl.match(/(\d+)\s*Dex(?:terity)?\b/i);
+        const mi = rl.match(/(\d+)\s*Int(?:elligence)?\b/i);
+        if (ms) reqStr = Number(ms[1]);
+        if (md) reqDex = Number(md[1]);
+        if (mi) reqInt = Number(mi[1]);
+      }
+      const mStrHdr = rt.match(/^\s*(?:Str|Strength)\s*:\s*(\d+)/im);
+      const mDexHdr = rt.match(/^\s*(?:Dex|Dexterity)\s*:\s*(\d+)/im);
+      const mIntHdr = rt.match(/^\s*(?:Int|Intelligence)\s*:\s*(\d+)/im);
+      if (mStrHdr) reqStr = Math.max(reqStr, Number(mStrHdr[1]));
+      if (mDexHdr) reqDex = Math.max(reqDex, Number(mDexHdr[1]));
+      if (mIntHdr) reqInt = Math.max(reqInt, Number(mIntHdr[1]));
+      if (
+        build.game === 'poe2' &&
+        reqStr === 0 &&
+        reqDex === 0 &&
+        reqInt === 0 &&
+        item.levelReq &&
+        item.levelReq > 0 &&
+        resolved.armourStats
+      ) {
+        const hasArm = (resolved.armourStats.armour ?? 0) > 0;
+        const hasEva = (resolved.armourStats.evasion ?? 0) > 0;
+        const hasEs = (resolved.armourStats.energyShield ?? 0) > 0;
+        const defKinds = (hasArm ? 1 : 0) + (hasEva ? 1 : 0) + (hasEs ? 1 : 0);
+        const factor =
+          defKinds === 1
+            ? slot === 'Gloves'
+              ? 1.23
+              : slot === 'Boots'
+                ? 1.35
+                : 1.41
+            : defKinds === 2
+              ? 0.78
+              : 0.55;
+        if (hasArm) reqStr = Math.round(item.levelReq * factor);
+        if (hasEva) reqDex = Math.round(item.levelReq * factor);
+        if (hasEs) reqInt = Math.round(item.levelReq * factor);
+      }
+      slotAttrReqs[slot] = { str: reqStr, dex: reqDex, int: reqInt };
+    }
+    const effectiveImplicits = expandPerSocketFilledMods(resolved.globalImplicits, filledSockets);
+    const effectiveExplicits = expandPerSocketFilledMods(resolved.globalExplicits, filledSockets);
+    if (slot === 'Belt' && build.game === 'poe2') {
+      for (const bl of [...effectiveImplicits, ...effectiveExplicits]) {
+        const mHasCharms = bl.match(/^Has (\d+) Charm Slots?$/i);
+        if (mHasCharms) beltCharmSlots = Math.max(beltCharmSlots, Number(mHasCharms[1]));
+        const mPlusCharms = bl.match(/^\+(\d+) Charm Slots?$/i);
+        if (mPlusCharms) beltCharmSlots += Number(mPlusCharms[1]);
+      }
+      if (beltCharmSlots === 0 && item.rawText) {
+        const mHeader = item.rawText.match(/^\s*Charm Slots\s*:\s*(\d+)/im);
+        if (mHeader) beltCharmSlots = Number(mHeader[1]);
+      }
+      if (beltCharmSlots === 0) beltCharmSlots = 1;
+    }
+    for (const checkLine of [...effectiveImplicits, ...effectiveExplicits]) {
+      const mYnda = checkLine.match(
+        /^Gain Ward (equal to|instead of) (\d+)% of Armour and Evasion Rating (?:on|from) Equipped Body Armour$/i,
+      );
+      if (mYnda) {
+        yndasStandWardPct += Number(mYnda[2]);
+        if (mYnda[1]!.toLowerCase() === 'instead of') {
+          yndasStandReplacesBodyDef = true;
+        }
+      }
+      const mNightgrip = checkLine.match(
+        /^(?:Gain|Adds) Chaos Damage equal to (\d+)% of Ward$/i,
+      );
+      if (mNightgrip) nightgripWardChaosPct += Number(mNightgrip[1]);
+    }
+    const hasStalkingPanther =
+      build.game === 'poe2' &&
+      allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'stalking panther');
+    const slotEvaMult = hasStalkingPanther
+      ? slot === 'Body Armour'
+        ? 0.5
+        : slot === 'Helmet' || slot === 'Gloves' || slot === 'Boots'
+          ? 2
+          : 1
+      : 1;
+    const effArmour = resolved.armourStats?.armour ?? 0;
+    const effEvasion = Math.round((resolved.armourStats?.evasion ?? 0) * slotEvaMult);
+    const effEs = resolved.armourStats?.energyShield ?? 0;
+    if (slot === 'Body Armour') {
+      bodyLocalArmour = effArmour;
+      bodyLocalEvasion = effEvasion;
+      bodyLocalEs = effEs;
+      bodyArmourRarity = item.rarity;
+    } else if (slot === 'Helmet') {
+      helmetLocalArmour = effArmour;
+      helmetLocalEvasion = effEvasion;
+      helmetLocalEs = effEs;
+    } else if (slot === 'Gloves') {
+      glovesLocalArmour = effArmour;
+      glovesLocalEvasion = effEvasion;
+      glovesLocalEs = effEs;
+    } else if (slot === 'Boots') {
+      bootsLocalArmour = effArmour;
+      bootsLocalEvasion = effEvasion;
+      bootsLocalEs = effEs;
+    } else if ((slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && resolved.armourStats) {
+      if (/\bfocus\b/i.test(item.baseName)) {
+        focusLocalEs = effEs;
+      } else {
+        shieldLocalArmour = effArmour;
+        shieldLocalEvasion = effEvasion;
+        shieldLocalEs = effEs;
+      }
+      if ((resolved.armourStats.blockChance ?? 0) > 0 || /shield|buckler/i.test(item.baseName)) {
+        usingShield = true;
+        shieldBaseBlock = resolved.armourStats.blockChance ?? 0;
+      }
+    }
+    if (effArmour) {
+      db.addMod({ name: 'Armour', type: 'BASE', value: effArmour, flags: 0, keywordFlags: 0, source: src });
+    }
+    if (effEvasion) {
+      db.addMod({ name: 'Evasion', type: 'BASE', value: effEvasion, flags: 0, keywordFlags: 0, source: src });
+    }
+    if (effEs) {
+      db.addMod({ name: 'EnergyShield', type: 'BASE', value: effEs, flags: 0, keywordFlags: 0, source: src });
+    }
+    if (resolved.armourStats?.ward) {
+      db.addMod({ name: 'Ward', type: 'BASE', value: resolved.armourStats.ward, flags: 0, keywordFlags: 0, source: src });
+    }
+    if (resolved.armourStats?.blockChance) {
+      db.addMod({ name: 'BlockChance', type: 'BASE', value: resolved.armourStats.blockChance, flags: 0, keywordFlags: 0, source: src });
+    }
+    // Imported virtual/unknown weapons may have cached local damage text without
+    // weaponStats. Bare local damage must not become global added spell damage.
+    const unresolvedWeapon = /^Weapon [12](?: Swap)?$/.test(slot) &&
+      !resolved.weaponStats && !resolved.armourStats && !/shield|buckler|quiver|focus/i.test(item.baseName);
+    const keepGlobalWeaponMod = (mod: Mod): boolean => !(unresolvedWeapon &&
+      mod.type === 'BASE' && mod.flags === 0 && mod.keywordFlags === 0 &&
+      /^(Physical|Lightning|Cold|Fire|Chaos)(Min|Max)$/.test(mod.name));
+    const parsedImpMods = parseModLines(effectiveImplicits, `${src} [Implicit]`, thisItemModOpts).filter(keepGlobalWeaponMod);
+    const parsedExpMods = parseModLines(effectiveExplicits, src, thisItemModOpts).filter(keepGlobalWeaponMod);
+    if (build.game === 'poe1' && resolved.weaponStats) {
+      for (const mod of [...parsedImpMods, ...parsedExpMods]) {
+        mod.tags = mod.tags?.map((tag) => tag.type === 'Multiplier' &&
+          /^(?:Red|Green|Blue|White)Socket$/.test(tag.var)
+          ? { ...tag, var: `${tag.var}In${slot}` } : tag);
+      }
+    }
+    const isPoe2QuiverOffensiveStat = (name: string): boolean =>
+      /^(?:CritChance|CritDamageBonusInc|CritDamageBonusFlat|CritMultiplier|Speed|Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|BowDamage|AttackDamage|ProjectileDamage|ProjectileSpeed|Accuracy|PierceChance|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max))$/.test(
+        name,
+      );
+    if (build.game === 'poe2' && resolved.weaponStats) {
+      const wepScopeFlags =
+        ModFlag.Attack | weaponTypeToModFlags(resolved.weaponStats.weaponType, resolved.weaponStats.twoHanded);
+      for (const m of [...parsedImpMods, ...parsedExpMods]) {
+        if (m.name === 'CritDamageBonusFlat' && m.flags === 0) {
+          m.flags = wepScopeFlags;
+        }
+      }
+    }
+    // PoE 2 Quiver offensive attack/crit/damage/speed/accuracy mods ONLY apply to Bow attacks (CalcSetup.lua),
+    // NOT Unarmed Concoctions (`Shattering/Poisonous/Fulminating Concoction`), while +Level of Projectile Skills stays global.
+    // Scope to ModFlag.Bow only when main skill is an Unarmed Concoction so Bow Poison/Ailment queries remain intact.
+    if (
+      build.game === 'poe2' &&
+      isInitialMainUnarmedConcoction &&
+      (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') &&
+      /\bquiver\b/i.test(item.baseName)
+    ) {
+      for (const m of [...parsedImpMods, ...parsedExpMods]) {
+        if (isPoe2QuiverOffensiveStat(m.name)) {
+          m.flags |= ModFlag.Bow;
+        }
+      }
+    }
+    if (build.game === 'poe2') {
+      const parsedItemModsAll = [...parsedImpMods, ...parsedExpMods];
+      for (const rawLine of [...effectiveImplicits, ...effectiveExplicits]) {
+        const cleanLine = rawLine.replace(/\{[^}]*\}/g, '').trim();
+        const mItemExp = cleanLine.match(
+          /^Inflict Elemental Exposure on Hit,\s*lowering Total Elemental Resistances by (\d+)%$/i,
+        );
+        if (mItemExp) {
+          db.addMod({
+            name: 'ItemEleExposureOnHit',
+            type: 'MAX',
+            value: Number(mItemExp[1]),
+            flags: 0,
+            keywordFlags: 0,
+            source: src,
+          });
+          continue;
+        }
+        const mCursedTaken = cleanLine.match(/^Enemies you Curse take (\d+)% increased Damage$/i);
+        if (mCursedTaken && !parsedItemModsAll.some((m) => m.name === 'EnemyDamageTaken' || m.name === 'DamageTaken')) {
+          db.addMod({
+            name: 'EnemyCursedDamageTaken',
+            type: 'BASE',
+            value: Number(mCursedTaken[1]),
+            flags: 0,
+            keywordFlags: 0,
+            source: src,
+          });
+          continue;
+        }
+        const mCursedRes = cleanLine.match(
+          /^Enemies you Curse have -(\d+)% to (Fire|Cold|Lightning|Chaos|Elemental) Resistances?$/i,
+        );
+        if (mCursedRes) {
+          const elCap = mCursedRes[2]!.charAt(0).toUpperCase() + mCursedRes[2]!.slice(1).toLowerCase();
+          const alreadyParsedRes =
+            elCap === 'Elemental'
+              ? parsedItemModsAll.some((m) => m.name === 'EnemyElementalResist' || m.name === 'EnemyFireResist')
+              : parsedItemModsAll.some((m) => m.name === `Enemy${elCap}Resist`);
+          if (!alreadyParsedRes) {
+            db.addMod({
+              name: `EnemyCursed${elCap}Resist`,
+              type: 'BASE',
+              value: -Number(mCursedRes[1]),
+              flags: 0,
+              keywordFlags: 0,
+              source: src,
+            });
+          }
+          continue;
+        }
+        const mItemWither = cleanLine.match(/^(\d+)% increased (?:Withered Magnitudes?|Magnitude of Withered you inflict)$/i);
+        if (mItemWither && !parsedItemModsAll.some((m) => m.name === 'WitherEffect' && Number(m.value) === Number(mItemWither[1]))) {
+          db.addMod({ name: 'WitherEffect', type: 'INC', value: Number(mItemWither[1]), flags: 0, keywordFlags: 0, source: src });
+          continue;
+        }
+        const mItemShock = cleanLine.match(/^(\d+)% increased (?:Magnitude of Shock you inflict|Shock Magnitudes?)$/i);
+        if (
+          mItemShock &&
+          !parsedItemModsAll.some(
+            (m) =>
+              (m.name === 'ShockEffect' || m.name === 'ShockMagnitude' || m.name === 'EnemyShockMagnitude') &&
+              Number(m.value) === Number(mItemShock[1]),
+          )
+        ) {
+          db.addMod({ name: 'ShockEffect', type: 'INC', value: Number(mItemShock[1]), flags: 0, keywordFlags: 0, source: src });
+          continue;
+        }
+        const mItemSpellCritDmg = cleanLine.match(/^(\d+)% increased Critical Spell Damage Bonus$/i);
+        if (
+          mItemSpellCritDmg &&
+          !parsedItemModsAll.some(
+            (m) => (m.name === 'CritDamageBonusInc' || m.name === 'CritMultiplier') && Number(m.value) === Number(mItemSpellCritDmg[1]),
+          )
+        ) {
+          db.addMod({
+            name: 'CritDamageBonusInc',
+            type: 'INC',
+            value: Number(mItemSpellCritDmg[1]),
+            flags: ModFlag.Spell,
+            keywordFlags: 0,
+            source: src,
+          });
+          continue;
+        }
+      }
+    }
+    const globalImpMods = parsedImpMods.filter((m) => !m.tags?.some((t) => t.type === 'SocketedIn' && !t.slotName));
+    const globalExpMods = parsedExpMods.filter((m) => !m.tags?.some((t) => t.type === 'SocketedIn' && !t.slotName));
+    db.addMods(globalImpMods);
+    db.addMods(globalExpMods);
+    if (build.game === 'poe1') {
+      const itemQual = Math.max(0, item.quality ?? 0);
+      const parsedPoe1ItemMods = [...parsedImpMods, ...parsedExpMods];
+      for (const rawLine of [...effectiveImplicits, ...effectiveExplicits]) {
+        const cleanLine = rawLine.replace(/\{[^}]*\}/g, '').trim();
+        if (!cleanLine) continue;
+        // PoE 1 Lucky Damage with Hits on items (including 3.27/3.28 Foulborn `{mutated}Lightning Damage with Hits is Lucky...`)
+        const mLuckyItem = cleanLine.match(
+          /^(Lightning|Fire|Cold|Physical|Chaos)?\s*Damage with Hits is Lucky(?:\s+if\s+(.+))?$/i,
+        );
+        if (mLuckyItem && !parsedPoe1ItemMods.some((m) => /LuckyHits/i.test(m.name))) {
+          const condText = mLuckyItem[2]?.trim() ?? '';
+          const condActive =
+            !condText ||
+            /\{mutated\}/i.test(rawLine) ||
+            (/blocked.*recently/i.test(condText) && Boolean(cfg.rawInputs?.conditionBlockedSpellRecently || cfg.rawInputs?.conditionBlockedRecently));
+          if (condActive) {
+            if (mLuckyItem[1]) {
+              const elCap = mLuckyItem[1].charAt(0).toUpperCase() + mLuckyItem[1].slice(1).toLowerCase();
+              db.addMod({ name: `${elCap}LuckyHitsChance`, type: 'BASE', value: 100, flags: 0, keywordFlags: 0, source: src });
+            } else {
+              db.addMod({ name: 'LuckyHits', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: src });
+            }
+          }
+          continue;
+        }
+        // PoE 1 Weapon Harvest Quality Enchants (global ones only; Attack Speed / Crit Chance per Quality are local and handled in localItem.ts)
+        if (itemQual > 0 && /per\s+\d+%\s+Quality/i.test(cleanLine)) {
+          const mQEle = cleanLine.match(/^(?:Grants )?(\d+)% increased Elemental Damage per (\d+)% Quality$/i);
+          if (mQEle) {
+            const v = Math.floor(itemQual / Number(mQEle[2])) * Number(mQEle[1]);
+            if (v > 0) db.addMod({ name: 'ElementalDamage', type: 'INC', value: v, flags: 0, keywordFlags: 0, source: `${src} (Quality Enchant)` });
+            continue;
+          }
+          const mQAoe = cleanLine.match(/^(?:Grants )?(\d+)% increased Area of Effect per (\d+)% Quality$/i);
+          if (mQAoe) {
+            const v = Math.floor(itemQual / Number(mQAoe[2])) * Number(mQAoe[1]);
+            if (v > 0) db.addMod({ name: 'AreaOfEffect', type: 'INC', value: v, flags: 0, keywordFlags: 0, source: `${src} (Quality Enchant)` });
+            continue;
+          }
+        }
+        // Enmity's Embrace: Damage Penetrates Fire Resistance equal to Overcapped Fire Resistance, up to a maximum of X%
+        const mEnmity = cleanLine.match(
+          /^Damage Penetrates Fire Resistance equal to your Overcapped Fire Resistance(?:,\s*up to a maximum of (\d+)%)?$/i,
+        );
+        if (mEnmity) {
+          const cap = mEnmity[1] ? Number(mEnmity[1]) : 200;
+          db.addMod({ name: 'OvercappedFireResAsFirePenCap', type: 'MAX', value: cap, flags: 0, keywordFlags: 0, source: src });
+          continue;
+        }
+        // Replica Heatshiver: Gain X% of Lightning Damage as Extra Cold Damage per Y% Shock on Enemy
+        const mRepHs = cleanLine.match(
+          /^Gain (\d+)% of Lightning Damage as Extra Cold Damage per (\d+)% Shock on Enemy$/i,
+        );
+        if (mRepHs) {
+          db.addMod({
+            name: 'ReplicaHeatshiverGainPerShock',
+            type: 'BASE',
+            value: Number(mRepHs[1]) / Math.max(1, Number(mRepHs[2])),
+            flags: 0,
+            keywordFlags: 0,
+            source: src,
+          });
+          continue;
+        }
+        // Warlord Helmet: "Gain Accuracy Rating equal to your Strength"
+        if (/^Gain Accuracy Rating equal to your Strength$/i.test(cleanLine)) {
+          const alreadyHasStrAcc = [...globalImpMods, ...globalExpMods].some(
+            (m) =>
+              m.name === 'AccuracyRatingPerAttr:Strength' ||
+              (m.name === 'Accuracy' && m.type === 'BASE' && m.tags?.some((t) => t.type === 'PerStat' && t.stat === 'Str')),
+          );
+          if (!alreadyHasStrAcc) {
+            db.addMod({
+              name: 'Accuracy',
+              type: 'BASE',
+              value: 1,
+              flags: 0,
+              keywordFlags: 0,
+              source: src,
+              tags: [{ type: 'PerStat', stat: 'Str', div: 1 }],
+            });
+          }
+          continue;
+        }
+        // Hunter Boots: "You have Tailwind if you have dealt a Critical Strike Recently"
+        if (/^You have Tailwind if you have dealt a Critical Strike Recently$/i.test(cleanLine)) {
+          const alreadyHasTw = [...globalImpMods, ...globalExpMods].some((m) => m.name === 'Condition:Tailwind');
+          if (!alreadyHasTw) {
+            db.addMod({
+              name: 'Condition:Tailwind',
+              type: 'FLAG',
+              value: true,
+              flags: 0,
+              keywordFlags: 0,
+              source: src,
+              tags: [{ type: 'Condition', var: 'CritRecently' }],
+            });
+          }
+          continue;
+        }
+        // Venarius' Astrolabe: "+X to Level of all Elemental Skill/Support Gems if the stars are aligned"
+        const mAstrolabe = cleanLine.match(
+          /^\+(\d+) to Level of all Elemental (Skill|Support) Gems if the stars are aligned$/i,
+        );
+        if (mAstrolabe) {
+          const kind = mAstrolabe[2]!.toLowerCase();
+          const val = Number(mAstrolabe[1]);
+          if (kind === 'support') {
+            db.addMod({ name: 'GemLevelSup:elemental', type: 'BASE', value: val, flags: 0, keywordFlags: 0, source: src });
+          } else {
+            db.addMod({ name: 'GemLevel:elemental', type: 'BASE', value: val, flags: 0, keywordFlags: 0, source: src });
+          }
+          continue;
+        }
+      }
+    }
+    if (build.game === 'poe2') {
+      const legacyLines = evaluatePoe2MagebloodLegacies(item);
+      if (legacyLines.length > 0) {
+        db.addMods(parseModLines(legacyLines, `${src} [Mage's Legacy]`, itemModOpts));
+      }
+    }
+  }
+
+  // Extra Socketed Equipment: PoE 1 Abyssal Sockets / Grafts & PoE 2 0.5 Grafted Limbs / Equipment Jewel Sockets
+  const activeExtraAbyssItems: Item[] = [];
+  for (const { slot, item: extraItem, effectMult } of collectExtraSocketedEquipment(build)) {
+    if (cantUseBodyArmour && /^Body Armour\s+(?:Abyssal|Jewel)\s+Socket/i.test(slot)) {
+      continue;
+    }
+    if (
+      (build.activeWeaponSet === 1 && /^Weapon [12] Swap\s+Abyssal\s+Socket/i.test(slot)) ||
+      (build.activeWeaponSet === 2 && /^Weapon [12]\s+Abyssal\s+Socket/i.test(slot))
+    ) {
+      continue;
+    }
+    activeExtraAbyssItems.push(extraItem);
+    const src = `Socketed (${slot}): ${extraItem.name}`;
+    const imps =
+      effectMult !== 1
+        ? extraItem.implicits.map((l) => scaleModLineByMultiplier(l, effectMult))
+        : extraItem.implicits;
+    const exps =
+      effectMult !== 1
+        ? extraItem.explicits.map((l) => scaleModLineByMultiplier(l, effectMult))
+        : extraItem.explicits;
+    db.addMods(parseModLines(imps, `${src} [Implicit]`, itemModOpts));
+    db.addMods(parseModLines(exps, src, itemModOpts));
+  }
+  if (build.game === 'poe1') {
+    let abyssCount = 0;
+    let murderousCount = 0;
+    let searchingCount = 0;
+    let hypnoticCount = 0;
+    let ghastlyCount = 0;
+    for (const jItem of [...allJewelItems, ...activeExtraAbyssItems]) {
+      const bn = jItem.baseName.toLowerCase();
+      if (/\bmurderous\s+eye\s+jewel\b/.test(bn)) {
+        abyssCount++;
+        murderousCount++;
+      } else if (/\bsearching\s+eye\s+jewel\b/.test(bn)) {
+        abyssCount++;
+        searchingCount++;
+      } else if (/\bhypnotic\s+eye\s+jewel\b/.test(bn)) {
+        abyssCount++;
+        hypnoticCount++;
+      } else if (/\bghastly\s+eye\s+jewel\b/.test(bn)) {
+        abyssCount++;
+        ghastlyCount++;
+      }
+    }
+    if (abyssCount > 0 && cfg.rawInputs?.multiplierAbyssJewel === undefined) {
+      db.setMultiplier('AbyssJewel', abyssCount);
+    }
+    if (murderousCount > 0 && cfg.rawInputs?.multiplierMurderousEyeJewel === undefined) {
+      db.setMultiplier('MurderousEyeJewel', murderousCount);
+    }
+    if (searchingCount > 0 && cfg.rawInputs?.multiplierSearchingEyeJewel === undefined) {
+      db.setMultiplier('SearchingEyeJewel', searchingCount);
+    }
+    if (hypnoticCount > 0 && cfg.rawInputs?.multiplierHypnoticEyeJewel === undefined) {
+      db.setMultiplier('HypnoticEyeJewel', hypnoticCount);
+    }
+    if (ghastlyCount > 0 && cfg.rawInputs?.multiplierGhastlyEyeJewel === undefined) {
+      db.setMultiplier('GhastlyEyeJewel', ghastlyCount);
+    }
+  }
+
+  // PoE 2 Unbaked Runes, Soul Cores, Idols & Abyssal Eyes (`Rune:` headers without `{rune}` implicits)
+  if (build.game === 'poe2') {
+    const poe2RunesEval = evaluatePoe2UnbakedSocketedRunes(
+      nonFlaskEquippedForUniques,
+      build.game,
+      { datasetRunes: poe2RunesDataset, allowBonded },
+    );
+    for (const entry of poe2RunesEval.addedStatLines) {
+      db.addMods(parseModLines(entry.lines, entry.source, itemModOpts));
+    }
+    if (poe2RunesEval.addedMods.length > 0) {
+      db.addMods(poe2RunesEval.addedMods);
+    }
+  }
+
+  // PoE 2 Morior Invictus / per-Socket / per-Empty-Socket & Ingenuity / Ritualist Mystic Attunement Ring+Amulet scaling
+  evaluatePerSocketItemModifiers(nonFlaskEquippedForUniques, db, itemModOpts);
+  // PoE 2 Estra's Path ("+X% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier")
+  for (const { slot, item } of nonFlaskEquippedForUniques) {
+    for (const rawLine of [...item.implicits, ...item.explicits]) {
+      const mEstra = rawLine
+        .trim()
+        .match(
+          /^\+(\d+)% to (Fire|Cold|Lightning|Chaos) and (Fire|Cold|Lightning|Chaos) Resistances per Equipped Item with a (Fire|Cold|Lightning|Chaos) Resistance Modifier$/i,
+        );
+      if (!mEstra) continue;
+      const perItemVal = Number(mEstra[1]);
+      const target1 = mEstra[2]!.charAt(0).toUpperCase() + mEstra[2]!.slice(1).toLowerCase();
+      const target2 = mEstra[3]!.charAt(0).toUpperCase() + mEstra[3]!.slice(1).toLowerCase();
+      const condEl = mEstra[4]!.charAt(0).toUpperCase() + mEstra[4]!.slice(1).toLowerCase();
+      const isCondEle = condEl !== 'Chaos';
+      const condRe = new RegExp(
+        isCondEle
+          ? `(?:\\b${condEl}(?:\\s+and\\s+\\w+|\\s+or\\s+\\w+)?\\s+Resistances?\\b|\\ball\\s+Elemental\\s+Resistances\\b)`
+          : `\\bChaos\\s+Resistances?\\b`,
+        'i',
+      );
+      let matchingCount = 0;
+      for (const eq of nonFlaskEquippedForUniques) {
+        const lines = [...eq.item.implicits, ...eq.item.explicits];
+        const hasCond = lines.some(
+          (l) =>
+            condRe.test(l) &&
+            !/per Equipped Item|maximum|Minions? have|Enemies|Companion|Allies/i.test(l),
+        );
+        if (hasCond) matchingCount++;
+      }
+      if (matchingCount > 0) {
+        const totalBonus = perItemVal * matchingCount;
+        const src = `${slot}: ${item.name} (${matchingCount}x ${condEl} Res items)`;
+        db.addMod({ name: `${target1}Resist`, type: 'BASE', value: totalBonus, flags: 0, keywordFlags: 0, source: src });
+        db.addMod({ name: `${target2}Resist`, type: 'BASE', value: totalBonus, flags: 0, keywordFlags: 0, source: src });
+      }
+    }
+  }
+  const hasMysticAttunement =
+    build.game === 'poe2' &&
+    allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'mystic attunement');
+  const ringBonusEvalInput = hasMysticAttunement
+    ? [
+        ...nonFlaskEquippedForUniques,
+        {
+          slot: 'Ascendancy',
+          item: {
+            id: '__mystic_attunement__',
+            name: 'Mystic Attunement',
+            baseName: 'Ascendancy',
+            rarity: 'UNIQUE' as const,
+            slotType: 'Any' as const,
+            quality: 0,
+            implicits: [],
+            explicits: ['25% increased bonuses gained from Equipped Rings'],
+          },
+        },
+      ]
+    : nonFlaskEquippedForUniques;
+  const ingenuityRes = evaluateIngenuityAndRingBonuses(ringBonusEvalInput, db, itemModOpts);
+  // Also apply Ingenuity/Mystic Attunement ring bonus to Ring 3 and Mystic Attunement +25% to Amulet
+  const ring3Entry = nonFlaskEquippedForUniques.find((e) => e.slot === 'Ring 3');
+  if (ring3Entry && ingenuityRes.allRingsBonusPct !== 0) {
+    evaluateIngenuityAndRingBonuses(
+      [
+        { slot: 'Ring 1', item: ring3Entry.item },
+        {
+          slot: 'Belt',
+          item: {
+            id: '__ring3_scaler__',
+            name: 'Ring Bonus Scaler',
+            baseName: 'Belt',
+            rarity: 'UNIQUE',
+            slotType: 'Belt',
+            quality: 0,
+            implicits: [],
+            explicits: [
+              `${Math.abs(ingenuityRes.allRingsBonusPct)}% ${ingenuityRes.allRingsBonusPct >= 0 ? 'increased' : 'reduced'} bonuses gained from Equipped Left Ring`,
+            ],
+          },
+        },
+      ],
+      db,
+      itemModOpts,
+    );
+  }
+  // PoE 1 4-Slot Armour / Evasion Mastery conditions (Helmet, Body Armour, Gloves, and Boots)
+  if (build.game === 'poe1') {
+    if (helmetLocalArmour > 0 && bodyLocalArmour > 0 && glovesLocalArmour > 0 && bootsLocalArmour > 0) {
+      db.setCondition('AllFourArmourSlotsHaveArmour', true);
+    }
+    if (helmetLocalEvasion > 0 && bodyLocalEvasion > 0 && glovesLocalEvasion > 0 && bootsLocalEvasion > 0) {
+      db.setCondition('AllFourArmourSlotsHaveEvasion', true);
+    }
+    if (
+      helmetLocalArmour > 0 &&
+      helmetLocalEs > 0 &&
+      glovesLocalArmour > 0 &&
+      glovesLocalEs > 0 &&
+      bootsLocalArmour > 0 &&
+      bootsLocalEs > 0
+    ) {
+      db.setCondition('HelmetGlovesBootsHaveArmourAndES', true);
+    }
+  }
+  // Amulet +25% from Mystic Attunement is already applied via `AmuletEffect INC 25` (ascendancyMods.ts -> equipmentAndFlasks.ts).
+  if (yndasStandWardPct > 0 && bodyLocalArmour + bodyLocalEvasion > 0) {
+    const clampedYndaPct = Math.min(100, Math.max(0, yndasStandWardPct));
+    db.addMod({
+      name: 'Ward',
+      type: 'BASE',
+      value: Math.floor(((bodyLocalArmour + bodyLocalEvasion) * clampedYndaPct) / 100),
+      flags: 0,
+      keywordFlags: 0,
+      source: "Unique: Ynda's Stand",
+    });
+    if (yndasStandReplacesBodyDef) {
+      const removedArm = Math.floor((bodyLocalArmour * clampedYndaPct) / 100);
+      const removedEva = Math.floor((bodyLocalEvasion * clampedYndaPct) / 100);
+      if (removedArm > 0) {
+        db.addMod({
+          name: 'Armour',
+          type: 'BASE',
+          value: -removedArm,
+          flags: 0,
+          keywordFlags: 0,
+          source: "Unique: Ynda's Stand (Body Armour -> Ward)",
+        });
+        bodyLocalArmour = Math.max(0, bodyLocalArmour - removedArm);
+      }
+      if (removedEva > 0) {
+        db.addMod({
+          name: 'Evasion',
+          type: 'BASE',
+          value: -removedEva,
+          flags: 0,
+          keywordFlags: 0,
+          source: "Unique: Ynda's Stand (Body Armour -> Ward)",
+        });
+        bodyLocalEvasion = Math.max(0, bodyLocalEvasion - removedEva);
+      }
+    }
+  }
+
+  // Count main skill support colors (for Gemling Legionnaire) & Smith's Masterwork connected notables BEFORE Flasks & Auras
+  const mainSupportColors = { red: 0, green: 0, blue: 0 };
+  if (initialMainGroup) {
+    for (const gm of initialMainGroup.gems) {
+      if (!gm.enabled) continue;
+      const gd = getGemById(build.game, gm.gemId);
+      if (!gd || gd.category !== 'support') continue;
+      if (gd.color === 'red') mainSupportColors.red++;
+      else if (gd.color === 'green') mainSupportColors.green++;
+      else if (gd.color === 'blue') mainSupportColors.blue++;
+    }
+  }
+  const smithMasterworkNode = allAllocatedNodeDefs.find(
+    (n) => n.name.en.trim().toLowerCase() === "smith's masterwork",
+  );
+  const connectedNotableCount = smithMasterworkNode
+    ? smithMasterworkNode.adjacent.filter(
+        (adjId) => activeTreeNodes.has(adjId) && tree.nodes[adjId]?.kind === 'notable',
+      ).length
+    : 0;
+  db.setMultiplier('AllocatedConnectedNotable', connectedNotableCount);
+
+  // Pre-stat Ascendancy Mechanics BEFORE Flasks & Auras so Nature's Boon (+30% FlaskEffect) & Inspirational (+30% AuraEffect) apply!
+  // PoE 2 Lich `Eldritch Empowerment` only grants 30% more Spell Damage when `eldritchEmpowermentSacrifice` config is enabled (PoB2 ConfigOptions.lua:229).
+  const preStatAllocatedNodes =
+    build.game === 'poe2' && !cfg.rawInputs?.eldritchEmpowermentSacrifice
+      ? allAllocatedNodeDefs.filter((n) => n.name.en.trim().toLowerCase() !== 'eldritch empowerment')
+      : allAllocatedNodeDefs;
+  applyPreStatAscendancyMechanics({
+    game: build.game,
+    db,
+    allocatedNodes: preStatAllocatedNodes,
+    config: cfg,
+    bodyArmourStats: {
+      armour: bodyLocalArmour,
+      evasion: bodyLocalEvasion,
+      energyShield: bodyLocalEs,
+    },
+    bodyArmourRarity,
+    connectedNotableCount,
+    mainSkillSupportColors: mainSupportColors,
+    activeAuraCount: 0,
+    masteryCount: 0,
+  });
+  if (build.game === 'poe1') {
+    // The parsed notable already supplies these stats; retain the ascendancy
+    // fallback only when a tree version does not supply the corresponding mod.
+    for (const [, mods] of db.entriesByPrefix('')) {
+      for (const mod of mods) {
+        if (mod.source === 'Ascendancy: Commander of Darkness' &&
+            mods.some(other => other.source === 'Tree: Commander of Darkness' &&
+              other.type === mod.type && other.value === mod.value)) mod.value = 0;
+      }
+    }
+  }
+
+  if (build.game === 'poe1') {
+    // Attribute conversion must observe mastery-scaled attributes before Omniscience resolves.
+    db.setMultiplier('AllocatedMastery', Object.keys(build.tree.masteryEffects ?? {}).filter(
+      id => !build.tree.nodeOverrides?.[Number(id)]).length);
+  }
+
+  // Pre-stat Build-Enabling Uniques BEFORE Auras so Ashes of the Stars (+GemLevel/+GemQuality) scales Aura Gems too!
+  const preUniqueRes: PreStatUniqueResult = evaluatePreStatBuildEnablingUniques({
+    db,
+    equippedItems: nonFlaskEquippedForUniques,
+    socketedJewels: allJewelItems,
+    classBaseAttributes: {
+      str: classDef.baseStr,
+      dex: classDef.baseDex,
+      int: classDef.baseInt,
+    },
+    game: build.game,
+  });
+
+  evaluateAttributesTwoPass(db);
+
+  // Evaluate Active Flasks & Tinctures (PoE 1 Mageblood auto-activation, magic utility flask base buffs, Enkindling/Alchemist + global FlaskEffect scaling)
+  const alchemistsGeniusEffect = build.game === 'poe1' && cfg.rawInputs?.buffAlchemistsGenius === true ? 10 : 0;
+  const flaskEval = evaluateActiveFlasks(build, db.sum('INC', 'FlaskEffect') + alchemistsGeniusEffect, {
+    magicUtilityFlaskEffectPct: db.sum('INC', 'MagicUtilityFlaskEffect'),
+    ironFlaskEffectPct: db.sum('INC', 'IronFlaskEffect'),
+    tinctureEffectPct: db.sum('INC', 'TinctureEffect'),
+    disableUtilityFlasks:
+      db.flag('DisableUtilityFlasks') || db.flag('UtilityFlasksDoNotApplyToPlayer'),
+  });
+  if (flaskEval.activeSlots.length > 0 || cfg.rawInputs?.conditionUsingFlask === true) {
+    db.setCondition('UsingFlask', true);
+  }
+  if (flaskEval.modLines.length > 0) {
+    for (let index = 0; index < flaskEval.modLines.length; index++) {
+      db.addMods(parseModLines([flaskEval.modLines[index]!], flaskEval.sources[index] ?? 'Active Flask', itemModOpts));
+    }
+  }
+
+  // Special Meta Unique Mechanics (Widowhail, Melding of the Flesh, Ralakesh, Prism of Belief, Sacred Flame, Aegis, Svalinn)
+  const uniqueGearResult = evaluateSpecialUniqueGearMechanics(
+    nonFlaskEquippedForUniques,
+    db,
+    build.game,
+    { socketedJewels: allJewelItems, skipHeistBaseMagnitudes: true, deferShrineBuffs: true },
+  );
+  if (build.game === 'poe1' && db.flag('EnemyCoveredInAshOnHitYou') &&
+      !cfg.rawInputs?.conditionEnemyCoveredInAsh) {
+    // Being able to cover an attacker does not establish that the configured enemy hit us.
+    for (const [, mods] of db.entriesByPrefix('EnemyFireDamageTaken')) {
+      for (const mod of mods) {
+        if (mod.source.endsWith('(Covered in Ash)')) mod.value = 0;
+      }
+    }
+  }
+  // Scope PoE 2 Widowhail / Quiver Effect scaled offensive mods to ModFlag.Bow only for Unarmed Concoctions
+  if (build.game === 'poe2' && isInitialMainUnarmedConcoction) {
+    for (const [statName, modList] of db.entriesByPrefix('')) {
+      if (
+        !/^(?:CritChance|CritDamageBonusInc|CritDamageBonusFlat|CritMultiplier|Speed|Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|BowDamage|AttackDamage|ProjectileDamage|ProjectileSpeed|Accuracy|PierceChance|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max))$/.test(
+          statName,
+        )
+      ) {
+        continue;
+      }
+      for (const m of modList) {
+        if (m.source.startsWith('Quiver Effect (')) {
+          m.flags |= ModFlag.Bow;
+        }
+      }
+    }
+  }
+
+  // Parse & apply Custom Modifiers BEFORE keystone pool conversions, auras, and Pain Attunement (62dfba0)
+  const customModLines = cfg.customMods
+    .split(/\r?\n/)
+    .flatMap((line) => (build.game === 'poe2' ? normalizeStatLineToPoe2En(line, { target: 'import' }) : line).split(/\r?\n/))
+    .map((l) => l.trim())
+    .filter((l) => Boolean(l) && !l.startsWith('#') && !l.startsWith('//') && !l.startsWith('--'));
+  const parsedCustomAffixMods = parseModLines(customModLines, 'Custom Modifiers', { game: build.game }).map((m) => {
+    const mGainCase = m.name.match(/^((?:Physical|Fire|Cold|Lightning|Elemental|NonChaos)?DamageGainAs)(physical|fire|cold|lightning|chaos)$/);
+    if (mGainCase) {
+      const dstCap = mGainCase[2]!.charAt(0).toUpperCase() + mGainCase[2]!.slice(1);
+      return { ...m, name: `${mGainCase[1]}${dstCap}` };
+    }
+    return m;
+  });
+  if (parsedCustomAffixMods.length > 0) {
+    db.addMods(parsedCustomAffixMods);
+  }
+  // PoE 1 Oath of the Maji: "Defences from Equipped Body Armour are doubled if it has no Socketed Gems"
+  if (
+    build.game === 'poe1' &&
+    db.flag('OathOfTheMajiBodyArmour') &&
+    !build.skills.some((g) => g.enabled && g.slot === 'Body Armour' && g.gems.some((gm) => gm.enabled))
+  ) {
+    if (bodyLocalArmour > 0) {
+      db.addMod({ name: 'Armour', type: 'BASE', value: bodyLocalArmour, flags: 0, keywordFlags: 0, source: 'Oath of the Maji (Body Armour)' });
+      bodyLocalArmour *= 2;
+    }
+    if (bodyLocalEvasion > 0) {
+      db.addMod({ name: 'Evasion', type: 'BASE', value: bodyLocalEvasion, flags: 0, keywordFlags: 0, source: 'Oath of the Maji (Body Armour)' });
+      bodyLocalEvasion *= 2;
+    }
+    if (bodyLocalEs > 0) {
+      db.addMod({ name: 'EnergyShield', type: 'BASE', value: bodyLocalEs, flags: 0, keywordFlags: 0, source: 'Oath of the Maji (Body Armour)' });
+      bodyLocalEs *= 2;
+    }
+  }
+  // Custom modifier shorthand: "Allocates <Notable>" + "X% increased/reduced Defences" (global Armour, Evasion, Energy Shield)
+  const customAllocatedNodeIds = new Set<number>();
+  for (const cl of customModLines) {
+    const mAlloc = cl.match(/^Allocates\s+(.+)$/i);
+    if (mAlloc) {
+      const targetLower = mAlloc[1]!.trim().toLowerCase();
+      for (const node of Object.values(tree.nodes)) {
+        if (
+          node.name.en.trim().toLowerCase() === targetLower &&
+          !activeTreeNodes.has(node.id) &&
+          !customAllocatedNodeIds.has(node.id)
+        ) {
+          customAllocatedNodeIds.add(node.id);
+          const allocStats = (node.stats ?? []).flatMap((s) => s.split(/\r?\n/)).map((s) => s.trim()).filter(Boolean);
+          if (allocStats.length > 0) {
+            db.addMods(parseModLines(allocStats, `Custom Modifiers (Allocates ${node.name.en})`));
+            if (allocStats.some((s) => /Enemies .* are Covered in Ash/i.test(s))) {
+              db.addMod({
+                name: 'EnemyCoveredInAshAuto',
+                type: 'FLAG',
+                value: true,
+                flags: 0,
+                keywordFlags: 0,
+                source: `Custom Modifiers (Allocates ${node.name.en})`,
+              });
+            }
+          }
+          break;
+        }
+      }
+      continue;
+    }
+    if (/^Your Lucky or Unlucky effects are instead Unexciting$/i.test(cl)) {
+      db.addMod({ name: 'Unexciting', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Custom Modifiers' });
+      continue;
+    }
+    const mDef = cl.match(/^(\d+)% (increased|reduced) (?:global )?defences$/i);
+    if (mDef) {
+      const alreadyHas = parsedCustomAffixMods.some(
+        (m) => m.name === 'EnergyShield' && m.type === 'INC' && Math.abs(Number(m.value)) === Number(mDef[1]),
+      );
+      if (!alreadyHas) {
+        const v = (mDef[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(mDef[1]);
+        db.addMod({ name: 'Armour', type: 'INC', value: v, flags: 0, keywordFlags: 0, source: 'Custom Modifiers' });
+        db.addMod({ name: 'Evasion', type: 'INC', value: v, flags: 0, keywordFlags: 0, source: 'Custom Modifiers' });
+        db.addMod({ name: 'EnergyShield', type: 'INC', value: v, flags: 0, keywordFlags: 0, source: 'Custom Modifiers' });
+      }
+    }
+  }
+  return {
+    nonFlaskEquippedForUniques, necromanticAegisMods, flaskEval, bodyArmourEquipped,
+    bodyArmourHasLifeMod, usingShield, focusLocalEs, shieldLocalArmour,
+    shieldLocalEvasion, socketColorTotals, totalSocketFilledCount, bodyArmourFilledRunes,
+    socketColorBySlot, influenceCounts, equippedItems, shieldBaseBlock,
+    bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs,
+    helmetLocalArmour, helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion,
+    glovesLocalEs, bootsLocalArmour, bootsLocalEvasion, bootsLocalEs,
+    shieldLocalEs, slotAttrReqs, beltCharmSlots, corruptedEquippedCount,
+    uniqueGearResult, preUniqueRes, nightgripWardChaosPct,
+  };
+}

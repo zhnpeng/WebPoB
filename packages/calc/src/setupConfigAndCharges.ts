@@ -1,0 +1,1642 @@
+/** Combat configuration, charge limits, Rage and late actor aliases. */
+import type { BuildConfig, SkillGroup, WeaponBaseStats } from '@webpob/core';
+import type { AuraAndWatchersEyeResult } from './clusterAndReservation.js';
+import type { ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
+import {
+  KeywordFlag,
+  ModFlag,
+  type Build,
+  type EquipmentSlotId,
+  type Item,
+  type PassiveNode,
+  type PassiveTreeData,
+} from '@webpob/core';
+import { getGemById } from '@webpob/data';
+import { injectChargeScaling, resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
+import { applyMountainsTeachings } from './martialArtistRuntime.js';
+import { ModDB } from './modDb.js';
+import { isPoe2MetaGemDefinition, resolveEffectiveBuffGemLevel } from './multiPartAndMetaRuntime.js';
+import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
+import { hasConfiguredPoe2Companion } from './skillActorRuntime.js';
+
+export interface SetupConfigPrimingInput {
+  build: Build;
+  cfg: BuildConfig;
+  db: ModDB;
+  flaskEval: ActiveFlaskEvaluation;
+  allAllocatedNodeDefs: PassiveNode[];
+  auraEnemyDb: ModDB;
+  attackAuraMain: boolean;
+  mainWeaponResolved: WeaponBaseStats | undefined;
+  auraEval: AuraAndWatchersEyeResult;
+  bodyArmourEquipped: boolean;
+  bodyArmourHasLifeMod: boolean;
+  mainFitsOneHand: boolean;
+  activeWeapons: { main?: Item; off?: Item; };
+  usingShield: boolean;
+  focusLocalEs: number;
+  initialMainGroup: SkillGroup | undefined;
+  isDualWielding: boolean;
+  nonFlaskEquippedForUniques: { slot: string; item: Item; }[];
+  shieldLocalArmour: number;
+  shieldLocalEvasion: number;
+  socketColorTotals: { R: number; G: number; B: number; W: number; };
+  totalSocketFilledCount: number;
+  allJewelItems: Item[];
+  bodyArmourFilledRunes: number;
+  socketColorBySlot: Record<string, { R: number; G: number; B: number; W: number; }>;
+  influenceCounts: Record<string, number>;
+  equippedItems: { slot: EquipmentSlotId; item: Item; }[];
+  shieldBaseBlock: number;
+  bodyLocalEs: number;
+  bodyLocalEvasion: number;
+  bodyLocalArmour: number;
+  helmetLocalEs: number;
+  helmetLocalArmour: number;
+  helmetLocalEvasion: number;
+  glovesLocalArmour: number;
+  glovesLocalEvasion: number;
+  glovesLocalEs: number;
+  bootsLocalArmour: number;
+  bootsLocalEvasion: number;
+  bootsLocalEs: number;
+  shieldLocalEs: number;
+  slotAttrReqs: Record<string, { str: number; dex: number; int: number; }>;
+  beltCharmSlots: number;
+  corruptedEquippedCount: number;
+  tree: PassiveTreeData;
+  uniqueGearResult: SpecialUniqueGearResult;
+}
+export interface SetupConfigPrimingResult {
+  attackShrines: boolean;
+  usingTwoHanded: boolean;
+  maxPower: number;
+  maxFrenzy: number;
+  maxEndurance: number;
+  activePower: number;
+  effEnemyDist: number;
+}
+export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPrimingResult {
+  const {
+    build, cfg, db, flaskEval,
+    allAllocatedNodeDefs, auraEnemyDb, attackAuraMain, mainWeaponResolved,
+    auraEval, bodyArmourEquipped, bodyArmourHasLifeMod, mainFitsOneHand,
+    activeWeapons, usingShield, focusLocalEs, initialMainGroup,
+    isDualWielding, nonFlaskEquippedForUniques, shieldLocalArmour, shieldLocalEvasion,
+    socketColorTotals, totalSocketFilledCount, allJewelItems, bodyArmourFilledRunes,
+    socketColorBySlot, influenceCounts, equippedItems, shieldBaseBlock,
+    bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs,
+    helmetLocalArmour, helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion,
+    glovesLocalEs, bootsLocalArmour, bootsLocalEvasion, bootsLocalEs,
+    shieldLocalEs, slotAttrReqs, beltCharmSlots, corruptedEquippedCount,
+    tree, uniqueGearResult,
+  } = input;
+  if (build.game === 'poe1') {
+    const pantheonMajor = cfg.pantheonMajor ?? 'None';
+    if (pantheonMajor === 'Solaris') {
+      db.addMod({ name: 'PhysDamageReduction', type: 'BASE', value: 6, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Solaris' });
+    } else if (pantheonMajor === 'Lunaris') {
+      db.addMod({ name: 'PhysDamageReduction', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Lunaris' });
+      db.addMod({ name: 'MovementSpeed', type: 'INC', value: 1, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Lunaris' });
+    } else if (pantheonMajor === 'BrineKing') {
+      db.addMod({ name: 'ColdResist', type: 'BASE', value: 0, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of the Brine King' });
+    }
+
+    const pantheonMinor = cfg.pantheonMinor ?? 'None';
+    if (pantheonMinor === 'Shakari') {
+      db.addMod({ name: 'ChaosResist', type: 'BASE', value: 5, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Shakari' });
+    } else if (pantheonMinor === 'Gruthkul') {
+      db.addMod({ name: 'PhysDamageReduction', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Gruthkul' });
+    } else if (pantheonMinor === 'Tukohama') {
+      db.addMod({ name: 'PhysDamageReduction', type: 'BASE', value: 3, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Tukohama' });
+    } else if (pantheonMinor === 'Garukhan') {
+      db.addMod({ name: 'MovementSpeed', type: 'INC', value: 5, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Garukhan' });
+    }
+  }
+
+  const hasExistingOnslaught =
+    db.flag('Onslaught') ||
+    db
+      .calcStat('MovementSpeed')
+      .sources.some((s) => s.type === 'INC' && /onslaught|thrillsteel/i.test(s.source));
+  const onslaughtEffInc = db.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf']);
+  if (cfg.onslaught && !hasExistingOnslaught) {
+    const silverFlaskForCfg = flaskEval.perFlask.find((f) => f.baseName === 'Silver Flask');
+    const flaskEffBonusPct = silverFlaskForCfg ? Math.round((silverFlaskForCfg.effectMult - 1) * 100) : 0;
+    const onslaughtVal = Math.floor(20 * Math.max(0, 1 + (flaskEffBonusPct + onslaughtEffInc) / 100) + 1e-9);
+    if (onslaughtVal > 0) {
+      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Attack, keywordFlags: 0, source: 'Onslaught' });
+      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Spell, keywordFlags: 0, source: 'Onslaught' });
+      db.addMod({ name: 'MovementSpeed', type: 'INC', value: onslaughtVal, flags: 0, keywordFlags: 0, source: 'Onslaught' });
+    }
+  }
+  if (build.game === 'poe1' && cfg.conditionLowLife && db.flag('PainAttunement')) {
+    db.addMod({
+      name: 'Damage',
+      type: 'MORE',
+      value: 30,
+      flags: ModFlag.Spell,
+      keywordFlags: 0,
+      source: 'Pain Attunement (Low Life)',
+    });
+  }
+  if (
+    cfg.buffArcaneSurge ||
+    db.getEvalContext().conditions.AffectedByArcaneSurge ||
+    db.flag('Condition:ArcaneSurge') ||
+    db.flag('Condition:AffectedByArcaneSurge')
+  ) {
+    db.setCondition('AffectedByArcaneSurge', true);
+  }
+  if (build.game === 'poe1' && (cfg.buffTailwind || db.flag('Condition:Tailwind'))) {
+    // PoE 1 3.25+ Tailwind: 8% increased Action Speed scaled by TailwindEffect (Deadeye Gathering Winds: +10% per Gale Force, cap 10 -> 16%)
+    // Added directly into `ActionSpeed INC` so it combines additively with Boots Action Speed (PoB1 CalcOffence.lua)
+    const rawGaleForce = Number(cfg.rawInputs?.multiplierGaleForce ?? db.getEvalContext().multipliers.GaleForce ?? 0);
+    const hasGatheringWinds = allAllocatedNodeDefs.some(
+      (n) => n.name.en.trim().toLowerCase() === 'gathering winds',
+    );
+    const galeForceEff =
+      hasGatheringWinds && Number.isFinite(rawGaleForce) && rawGaleForce > 0
+        ? Math.min(10, Math.floor(rawGaleForce)) * 10
+        : 0;
+    const tailwindEffInc = db.sum('INC', 'TailwindEffect') + galeForceEff;
+    const tailwindActionSpd = Math.floor(8 * Math.max(0, 1 + tailwindEffInc / 100) + 1e-9);
+    if (tailwindActionSpd > 0) {
+      db.addMod({ name: 'ActionSpeed', type: 'INC', value: tailwindActionSpd, flags: 0, keywordFlags: 0, source: 'Tailwind' });
+      db.addMod({ name: 'MovementSpeed', type: 'MORE', value: tailwindActionSpd, flags: 0, keywordFlags: 0, source: 'Tailwind' });
+    }
+  } else if (build.game === 'poe2') {
+    const rawTw = Number(cfg.rawInputs?.multiplierTailwind ?? db.getEvalContext().multipliers.Tailwind ?? 0);
+    const twStacks = Number.isFinite(rawTw) ? Math.min(10, Math.max(0, Math.floor(rawTw))) : 0;
+    if (twStacks > 0) {
+      // PoE 2 Tailwind (CalcSetup.lua:1013-1017): +2% Attack/Cast Speed, +1% MoveSpeed, +1% DeflectEffect, +10% Evasion per stack (cap 10)
+      db.addMod({ name: 'Speed', type: 'INC', value: 2 * twStacks, flags: ModFlag.Attack, keywordFlags: 0, source: `Tailwind (${twStacks})` });
+      db.addMod({ name: 'Speed', type: 'INC', value: 2 * twStacks, flags: ModFlag.Cast, keywordFlags: 0, source: `Tailwind (${twStacks})` });
+      db.addMod({ name: 'MovementSpeed', type: 'INC', value: twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
+      db.addMod({ name: 'DeflectEffect', type: 'INC', value: twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
+      db.addMod({ name: 'Evasion', type: 'INC', value: 10 * twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
+    }
+  }
+  if (cfg.enemyIntimidated) {
+    db.addMod({ name: 'EnemyDamageTaken', type: 'INC', value: 10, flags: ModFlag.Attack, keywordFlags: 0, source: 'Intimidated' });
+  }
+  if (
+    build.game === 'poe1' &&
+    db.flag('EnemyCoveredInAshAuto') &&
+    !cfg.rawInputs?.conditionEnemyCoveredInAsh &&
+    !auraEnemyDb.calcStat('FireDamageTaken').sources.some((s) => /ash/i.test(s.source))
+  ) {
+    auraEnemyDb.addMod({
+      name: 'FireDamageTaken',
+      type: 'INC',
+      value: 20,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Covered in Ash (Settling Ash)',
+    });
+  }
+  if (cfg.enemyUnnerved) {
+    db.addMod({ name: 'EnemyDamageTaken', type: 'INC', value: 10, flags: ModFlag.Spell, keywordFlags: 0, source: 'Unnerved' });
+  }
+  if (cfg.witheredStacks && cfg.witheredStacks > 0) {
+    const maxWither = build.game === 'poe2' ? 10 : 15;
+    const stacks = Math.min(maxWither, Math.max(0, Math.round(cfg.witheredStacks)));
+    const basePerStack = build.game === 'poe2' ? 5 : 6;
+    const perStack = Math.floor(basePerStack * Math.max(0, 1 + db.sum('INC', 'WitherEffect') / 100) + 1e-9);
+    const witherInc = stacks * perStack;
+    if (witherInc > 0) {
+      auraEnemyDb.addMod({
+        name: 'ChaosDamageTaken',
+        type: 'INC',
+        value: witherInc,
+        flags: 0,
+        keywordFlags: 0,
+        source: `Withered (${stacks})`,
+      });
+    }
+  }
+  // Upstream PoB 2 CalcPerform.lua:718-721: Incision stacks grant +10% * (1 + IncisionEffect/100) SelfBleedChance per stack (up to 10)
+  if (build.game === 'poe2') {
+    const rawIncisionStacks = Number(
+      auraEnemyDb.getEvalContext().multipliers.IncisionStack ??
+        db.getEvalContext().multipliers.IncisionStack ??
+        cfg.rawInputs?.multiplierIncisionStackCount ??
+        0,
+    );
+    const incisionStacks = Number.isFinite(rawIncisionStacks)
+      ? Math.min(10, Math.max(0, Math.floor(rawIncisionStacks)))
+      : 0;
+    if (incisionStacks > 0) {
+      const incisionPerStack = 10 * Math.max(0, 1 + db.sum('INC', 'IncisionEffect') / 100);
+      const incisionBleedChance = incisionPerStack * incisionStacks;
+      if (incisionBleedChance > 0) {
+        auraEnemyDb.addMod({
+          name: 'SelfBleedChance',
+          type: 'BASE',
+          value: incisionBleedChance,
+          flags: 0,
+          keywordFlags: 0,
+          source: `Incision (${incisionStacks})`,
+        });
+      }
+    }
+  }
+  if (build.game === 'poe2') {
+    // Upstream PoB 2 `ConfigOptions.lua:1885-1892` & `CalcPerform.lua:472-485`:
+    // Gate `conditionEnemy<El>Exposure` on `CanApply<El>Exposure` (requires Exposure source on player/skills/items).
+    const applyPoe2ExposureCfg = (el: 'Fire' | 'Cold' | 'Lightning', cfgEnabled: boolean) => {
+      const hasSource =
+        db.sum('BASE', `${el}ExposureChance`) > 0 ||
+        db.flag('InflictExposure') ||
+        db.flag('ExposureInPresence') ||
+        auraEnemyDb.sum('BASE', `${el}Exposure`) > 0 ||
+        (auraEnemyDb.max(`${el}Exposure`) ?? 0) > 0 ||
+        build.skills.some((grp) => {
+          if (!grp.enabled) return false;
+          return grp.gems.some((gm) => {
+            if (!gm.enabled) return false;
+            const gd = getGemById('poe2', gm.gemId);
+            if (!gd) return false;
+            const ln = gd.name.en.trim().toLowerCase();
+            if (ln === 'frost bomb' || ln === 'primal strikes') return true;
+            if (ln.includes('exposure')) return true;
+            return (gd.compiledMods ?? []).some(
+              (m) =>
+                m.name === `${el}Exposure` ||
+                m.name === `${el}ExposureChance` ||
+                m.name === 'InflictExposure',
+            );
+          });
+        });
+      db.setCondition(`CanApply${el}Exposure`, hasSource);
+      if (cfgEnabled && hasSource) {
+        auraEnemyDb.addMod({ name: `${el}Exposure`, type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: `${el} Exposure` });
+        db.setCondition(`Enemy${el}Exposure`, true);
+        db.setCondition('EnemyExposure', true);
+        auraEnemyDb.setCondition(`${el}Exposure`, true);
+        auraEnemyDb.setCondition('Exposure', true);
+      }
+    };
+    applyPoe2ExposureCfg('Fire', Boolean(cfg.enemyFireExposure));
+    applyPoe2ExposureCfg('Cold', Boolean(cfg.enemyColdExposure));
+    applyPoe2ExposureCfg('Lightning', Boolean(cfg.enemyLightningExposure));
+  } else {
+    const extraExposure = db.sum('BASE', 'ExtraExposure');
+    const exposureEffMult = Math.max(0, 1 + db.sum('INC', 'ExposureEffect') / 100);
+    const exposureMinFloor = db.override('ExposureMin'); // e.g. -18 from Elemental Mastery
+    const rawWocType = typeof cfg.rawInputs?.waveOfConvictionExposureType === 'string'
+      ? cfg.rawInputs.waveOfConvictionExposureType.trim()
+      : '';
+    const hasEnabledWoc = build.skills.some(
+      (grp) =>
+        grp.enabled &&
+        grp.gems.some((gm) => gm.enabled && getGemById('poe1', gm.gemId)?.name.en.trim().toLowerCase() === 'wave of conviction'),
+    );
+    const hasEnabledFrostBomb = build.skills.some(
+      (grp) =>
+        grp.enabled &&
+        (!attackAuraMain || !grp.slot?.endsWith('Swap') || build.activeWeaponSet === 2) &&
+        grp.gems.some((gm) => gm.enabled && getGemById('poe1', gm.gemId)?.name.en.trim().toLowerCase() === 'frost bomb'),
+    );
+    const wocExposureEl =
+      hasEnabledWoc && (rawWocType === 'Fire' || rawWocType === 'Cold' || rawWocType === 'Lightning')
+        ? rawWocType
+        : '';
+    const applyPoe1Exposure = (el: 'Fire' | 'Cold' | 'Lightning', cfgEnabled: boolean) => {
+      const statName = `Enemy${el}Resist`;
+      const auraStatName = `${el}Resist`;
+      // Check existing item/skill exposure mods in db (e.g. Eldritch Gloves "-11% Fire Exposure on Hit")
+      // AND exposure mods already placed on auraEnemyDb (e.g. Wave of Conviction / Hydrosphere / Frost Bomb)
+      const existingExpVal = db
+        .calcStat(statName)
+        .sources.filter(
+          (s) =>
+            s.type === 'BASE' &&
+            typeof s.value === 'number' &&
+            s.value < 0 &&
+            (/exposure/i.test(s.source) || /item \(gloves\)/i.test(s.source)),
+        )
+        .reduce((acc, s) => acc + (s.value as number), 0);
+      const auraExpVal = auraEnemyDb
+        .calcStat(auraStatName)
+        .sources.filter(
+          (s) =>
+            s.type === 'BASE' &&
+            typeof s.value === 'number' &&
+            s.value < 0 &&
+            /exposure/i.test(s.source),
+        )
+        .reduce((acc, s) => acc + (s.value as number), 0);
+      const isWocEl = wocExposureEl === el;
+      const isFrostBombCold = el === 'Cold' && hasEnabledFrostBomb;
+      const hasAnyExposure = cfgEnabled || isWocEl || isFrostBombCold || existingExpVal < 0 || auraExpVal < 0;
+      if (!hasAnyExposure) return;
+      // PoB 1 never stacks two Exposures of the same element; auraExpVal from clusterAndReservation
+      // already includes ExtraExposure & ExposureEffect, so compute dbTarget separately and take the strongest.
+      const baseDbExpMag = Math.max(cfgEnabled ? 10 : 0, isWocEl ? 15 : 0, isFrostBombCold ? 15 : 0, Math.abs(existingExpVal));
+      let effBaseExp = baseDbExpMag;
+      if (effBaseExp > 0 && exposureMinFloor !== null && exposureMinFloor < 0) {
+        effBaseExp = Math.max(effBaseExp, Math.abs(exposureMinFloor));
+      }
+      const dbTargetExp =
+        effBaseExp > 0
+          ? -Math.floor((effBaseExp + extraExposure) * exposureEffMult + 1e-9)
+          : 0;
+      const targetExp = Math.min(dbTargetExp, auraExpVal,
+        auraExpVal < 0 && exposureMinFloor !== null ? exposureMinFloor : 0);
+      const currentCombinedExp = existingExpVal + auraExpVal;
+      const delta = targetExp - currentCombinedExp;
+      if (delta !== 0) {
+        db.addMod({ name: statName, type: 'BASE', value: delta, flags: 0, keywordFlags: 0, source: isWocEl ? `Wave of Conviction (${el} Exposure)` : `${el} Exposure` });
+      }
+      db.setCondition(`Enemy${el}Exposure`, true);
+      db.setCondition('EnemyExposure', true);
+    };
+    applyPoe1Exposure('Fire', Boolean(cfg.enemyFireExposure));
+    applyPoe1Exposure('Cold', Boolean(cfg.enemyColdExposure));
+    applyPoe1Exposure('Lightning', Boolean(cfg.enemyLightningExposure));
+  }
+
+  // Grant Onslaught from Silver Flask if not already active via config or unique (scaled by Silver Flask + OnslaughtEffect!)
+  if (!cfg.onslaught && !hasExistingOnslaught && flaskEval.grantsOnslaught) {
+    const silverFlask = flaskEval.perFlask.find((f) => f.baseName === 'Silver Flask');
+    const flaskEffPct = silverFlask ? Math.round((silverFlask.effectMult - 1) * 100) : 0;
+    const onslaughtVal = Math.floor(20 * Math.max(0, 1 + (flaskEffPct + onslaughtEffInc) / 100) + 1e-9);
+    if (onslaughtVal > 0) {
+      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Attack, keywordFlags: 0, source: 'Silver Flask (Onslaught)' });
+      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Spell, keywordFlags: 0, source: 'Silver Flask (Onslaught)' });
+      db.addMod({ name: 'MovementSpeed', type: 'INC', value: onslaughtVal, flags: 0, keywordFlags: 0, source: 'Silver Flask (Onslaught)' });
+    }
+  }
+
+  // Populate ModDB Tag Evaluation Context (Conditions, Multipliers, Equipment Stats)
+  const wtMain = mainWeaponResolved?.weaponType;
+  const usingStaff = wtMain === 'Staff' || wtMain === 'Quarterstaff';
+  const usingTwoHanded = Boolean(mainWeaponResolved?.twoHanded);
+  const usingOneHanded = Boolean(mainWeaponResolved && !mainWeaponResolved.twoHanded);
+  const activeHeraldCount = auraEval.auras.filter((a) => a.isHerald).length;
+  const hasActiveHerald = activeHeraldCount > 0;
+  for (const a of auraEval.auras) {
+    if (!a.isHerald) continue;
+    const hKey = a.gemName.replace(/[^A-Za-z]/g, '');
+    if (hKey) {
+      db.setCondition(`AffectedBy${hKey}`, true);
+    }
+  }
+  const activeAuraCount = auraEval.auraCountAffectingPlayer;
+  const hasLifeResActive = auraEval.lifeReservations.some(
+    (r) => !r.zeroedByBlessing && (r.basePct > 0 || r.baseFlat > 0),
+  );
+  const hasManaResActive = auraEval.manaReservations.some(
+    (r) => !r.zeroedByBlessing && (r.basePct > 0 || r.baseFlat > 0),
+  );
+  if (!bodyArmourEquipped || !bodyArmourHasLifeMod) {
+    db.setCondition('NoLifeModOnBodyArmour', true);
+  }
+  if (hasLifeResActive && hasManaResActive) {
+    db.setCondition('ReservedLifeAndMana', true);
+  }
+  const surroundedEnemiesReq = 5 - db.sum('BASE', 'SurroundedEnemyReduction');
+  const cfgEnemyCount = Number(cfg.rawInputs?.enemyCount ?? cfg.rawInputs?.multiplierNearbyEnemyCount ?? 1);
+  if (
+    surroundedEnemiesReq <= (Number.isFinite(cfgEnemyCount) && cfgEnemyCount > 0 ? cfgEnemyCount : 1) ||
+    cfg.rawInputs?.conditionSurrounded === true
+  ) {
+    db.setCondition('Surrounded', true);
+  }
+  const hasCompanionActive = build.game === 'poe2'
+    ? hasConfiguredPoe2Companion(build.skills, build.activeWeaponSet, (id) => getGemById('poe2', id))
+    : build.skills.some(
+    (grp) =>
+      grp.enabled &&
+      grp.gems.some((gm) => {
+        if (!gm.enabled) return false;
+        const gd = getGemById(build.game, gm.gemId);
+        if (!gd) return false;
+        const n = gd.name.en.toLowerCase();
+        return (
+          n.includes('companion') ||
+          n.includes('tame beast') ||
+          n.includes('rhoa mount') ||
+          gd.tags.some((t) => t.toLowerCase() === 'companion') ||
+          (gd.skillTypes ?? []).some((t) => t.toLowerCase() === 'companion')
+        );
+      }),
+  );
+  // Upstream PoB 2 ConfigOptions.lua:1032-1034 (`companionInPresence`, `defaultState = true` when
+  // `SkillType.CreatesCompanion` is active, gated on `HaveCompanion`) unless explicitly unchecked.
+  const explicitCompanionFlag =
+    cfg.rawInputs?.companionInPresence ?? cfg.rawInputs?.conditionCompanionInPresence;
+  if (build.game === 'poe2') db.setCondition('HaveCompanion', hasCompanionActive);
+  if (build.game === 'poe2'
+    ? hasCompanionActive && explicitCompanionFlag !== false
+    : (hasCompanionActive && explicitCompanionFlag !== false) || explicitCompanionFlag === true) {
+    db.setCondition('CompanionInPresence', true);
+  }
+  const isBloodMageAsc =
+    build.game === 'poe2' && (build.ascendancyId ?? '').trim().toLowerCase() === 'blood mage';
+  if (isBloodMageAsc || db.flag('BloodMagic') || db.sum('BASE', 'ManaCostConvertToLife') > 0) {
+    db.setCondition('SpellCostsLife', true);
+  }
+  const mainOccupiesBothHands = Boolean(mainWeaponResolved?.twoHanded && !mainFitsOneHand);
+  const offHandEmpty = !activeWeapons.off && !usingShield && focusLocalEs === 0 && !mainOccupiesBothHands;
+  db.setCondition('OffHandIsEmpty', offHandEmpty);
+  // Automatic PoB CalcPerform combat conditions derived from main skill group (active + linked totem/meta supports)
+  if (initialMainGroup) {
+    let seenPrimaryActive = false;
+    for (const gm of initialMainGroup.gems) {
+      if (!gm.enabled) continue;
+      const gd = getGemById(build.game, gm.gemId);
+      if (!gd) continue;
+      const tagsL = new Set([
+        ...gd.tags.map((t) => t.toLowerCase()),
+        ...(gd.skillTypes ?? []).map((t) => t.toLowerCase()),
+      ]);
+      const isTotemGem =
+        tagsL.has('totem') ||
+        tagsL.has('summonsattacktotem') ||
+        tagsL.has('summonstotem') ||
+        tagsL.has('usedbytotem') ||
+        gd.name.en.toLowerCase().includes('totem');
+      if (isTotemGem) {
+        db.setCondition('HaveTotem', true);
+      }
+      if (gd.category === 'active' && !seenPrimaryActive) {
+        seenPrimaryActive = true;
+        if (tagsL.has('channelling') || tagsL.has('channel')) {
+          db.setCondition('Channelling', true);
+        }
+      }
+    }
+  }
+  db.setCondition('LowLife', Boolean(cfg.conditionLowLife));
+  db.setCondition(
+    'FullLife',
+    build.game === 'poe2'
+      ? Boolean(cfg.rawInputs?.conditionFullLife) || db.flag('ChaosInoculation')
+      : !cfg.conditionLowLife,
+  );
+  db.setCondition('FullMana', cfg.rawInputs?.conditionFullMana !== false && !hasManaResActive);
+  db.setCondition('DualWielding', isDualWielding);
+  db.setCondition('UsingShield', usingShield);
+  db.setCondition('UsingStaff', usingStaff);
+  db.setCondition('UsingTwoHandedWeapon', usingTwoHanded);
+  db.setCondition('UsingOneHandedWeapon', usingOneHanded);
+  db.setCondition('UsingBow', wtMain === 'Bow');
+  db.setCondition('UsingWand', wtMain === 'Wand');
+  db.setCondition('UsingClaw', wtMain === 'Claw');
+  db.setCondition('UsingDagger', wtMain === 'Dagger');
+  db.setCondition('UsingSword', wtMain === 'Sword');
+  db.setCondition('UsingAxe', wtMain === 'Axe');
+  db.setCondition('UsingMace', wtMain === 'Mace');
+  db.setCondition('UsingQuarterstaff', wtMain === 'Quarterstaff');
+  db.setCondition('UsingCrossbow', wtMain === 'Crossbow');
+  const mainHandItemForCond = nonFlaskEquippedForUniques.find((e) => e.slot === 'Weapon 1')?.item;
+  db.setCondition(
+    'UsingSpear',
+    (wtMain as string | undefined) === 'Spear' || Boolean(mainHandItemForCond && /spear/i.test(mainHandItemForCond.baseName)),
+  );
+  const rawCfgEnemyDist = Number(
+    cfg.rawInputs?.enemyDistance ??
+      cfg.rawInputs?.projectileDistance ??
+      (build.game === 'poe2' ? cfg.rawInputs?.enemyDistancePlaceholder : undefined) ??
+      20,
+  );
+  const effEnemyDist = Number.isFinite(rawCfgEnemyDist) && rawCfgEnemyDist >= 0 ? rawCfgEnemyDist : 20;
+  db.setStat('EnemyDistance', effEnemyDist);
+  db.setMultiplier('enemyDistance', effEnemyDist);
+  if (shieldLocalArmour > 0) db.setStat('ShieldArmour', shieldLocalArmour);
+  if (shieldLocalEvasion > 0) db.setStat('ShieldEvasion', shieldLocalEvasion);
+  if (
+    cfg.rawInputs?.conditionEnemyHeavyStunned ||
+    cfg.rawInputs?.conditionEnemyPinned ||
+    cfg.rawInputs?.conditionEnemyFrozen ||
+    cfg.rawInputs?.conditionEnemyElectrocuted
+  ) {
+    if (cfg.rawInputs?.conditionEnemyHeavyStunned) {
+      db.setCondition('EnemyHeavyStunned', true);
+      auraEnemyDb.setCondition('HeavyStunned', true);
+    }
+    db.setCondition('EnemyImmobilised', true);
+    auraEnemyDb.setCondition('Immobilised', true);
+  }
+  if (typeof cfg.rawInputs?.multiplierMinionsInPresence === 'number') {
+    const mpc = Math.max(0, cfg.rawInputs.multiplierMinionsInPresence);
+    db.setMultiplier('MinionPresenceCount', mpc);
+    auraEnemyDb.setMultiplier('MinionPresenceCount', mpc);
+  }
+  // PoE 2 `Inspiring Ally` (`CompanionDamageAppliesToPlayer`): apply CompanionDamage INC to player Damage INC
+  if (build.game === 'poe2' && db.flag('CompanionDamageAppliesToPlayer')) {
+    const compInc = db.sum('INC', 'CompanionDamage');
+    if (compInc !== 0) {
+      db.addMod({
+        name: 'Damage',
+        type: 'INC',
+        value: compInc,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Inspiring Ally (Companion Damage)',
+      });
+    }
+  }
+  db.setCondition('EnemyShocked', Boolean(cfg.enemyShocked));
+  db.setCondition('EnemyChilled', Boolean(cfg.enemyChilled));
+  db.setCondition('EnemyTaunted', Boolean(cfg.enemyTaunted));
+  const anyEleAilmentOnEnemy = Boolean(
+    cfg.enemyShocked ||
+      cfg.enemyChilled ||
+      cfg.rawInputs?.conditionEnemyShocked ||
+      cfg.rawInputs?.conditionEnemyChilled ||
+      cfg.rawInputs?.conditionEnemyIgnited ||
+      cfg.rawInputs?.conditionEnemyFrozen ||
+      cfg.rawInputs?.conditionEnemyBurning,
+  );
+  if (anyEleAilmentOnEnemy) {
+    db.setCondition('EnemyAffectedByElementalAilment', true);
+  }
+  db.setCondition('AffectedByHerald', hasActiveHerald);
+  const onConsGround = Boolean(flaskEval.grantsConsecratedGround || cfg.rawInputs?.conditionOnConsecratedGround);
+  db.setCondition('OnConsecratedGround', onConsGround);
+  if (build.game === 'poe1' && onConsGround) {
+    const consAccBase = db.sum('INC', 'ConsecratedGroundAlsoAccuracy');
+    if (consAccBase > 0) {
+      const consEffMult = Math.max(0, 1 + db.sum('INC', 'ConsecratedGroundEffect') / 100);
+      const consAccInc = Math.floor(consAccBase * consEffMult + 1e-9);
+      if (consAccInc > 0) {
+        db.addMod({
+          name: 'Accuracy',
+          type: 'INC',
+          value: consAccInc,
+          flags: 0,
+          keywordFlags: 0,
+          source: 'Consecrated Ground',
+        });
+      }
+    }
+  }
+  db.setMultiplier('Herald', activeHeraldCount);
+  db.setMultiplier('AuraAffectingSelf', activeAuraCount);
+  db.setMultiplier('AuraOrHeraldAffectingSelf', activeAuraCount + activeHeraldCount);
+  db.setMultiplier('RedSocket', socketColorTotals.R);
+  db.setMultiplier('GreenSocket', socketColorTotals.G);
+  db.setMultiplier('BlueSocket', socketColorTotals.B);
+  db.setMultiplier('WhiteSocket', socketColorTotals.W);
+  db.setMultiplier('SocketFilled', totalSocketFilledCount);
+  const grandSpectrumCount = allJewelItems.filter((j) => /grand spectrum/i.test(j.name)).length;
+  if (grandSpectrumCount > 0) {
+    db.setMultiplier('GrandSpectrum', grandSpectrumCount);
+  }
+  db.setMultiplier('RunesSocketedInBody Armour', bodyArmourFilledRunes);
+  for (const [slotKey, cols] of Object.entries(socketColorBySlot)) {
+    db.setMultiplier(`RedSocketIn${slotKey}`, cols.R);
+    db.setMultiplier(`GreenSocketIn${slotKey}`, cols.G);
+    db.setMultiplier(`BlueSocketIn${slotKey}`, cols.B);
+    db.setMultiplier(`WhiteSocketIn${slotKey}`, cols.W);
+  }
+  if (
+    usingStaff &&
+    (socketColorBySlot['Weapon 1']?.R ?? 0) >= 1 &&
+    (socketColorBySlot['Weapon 1']?.B ?? 0) >= 1
+  ) {
+    db.setCondition('StaffHasRedAndBlueSocket', true);
+  }
+  for (const [infKey, infVal] of Object.entries(influenceCounts)) {
+    if (infVal > 0) db.setMultiplier(infKey, infVal);
+  }
+  // Empty coloured sockets on equipped gear (for The Untouched Soul)
+  if (build.game === 'poe1') {
+    const socketedGemCountBySlot: Record<string, number> = {};
+    for (const grp of build.skills) {
+      if (!grp.enabled || !grp.slot || grp.source) continue;
+      for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
+        const gd = getGemById('poe1', gm.gemId);
+        if (!gd) continue;
+        socketedGemCountBySlot[grp.slot] = (socketedGemCountBySlot[grp.slot] ?? 0) + 1;
+      }
+    }
+    const empty = { R: 0, G: 0, B: 0, W: 0 };
+    for (const { slot, item } of equippedItems) {
+      if (!socketColorBySlot[slot] || !item.sockets) continue;
+      // CalcSetup assigns gems to socket positions in order, independently of
+      // their colours. Item-granted skills do not occupy a socket.
+      const sockets = item.sockets.toUpperCase().match(/[RGBWA]/g) ?? [];
+      const used = socketedGemCountBySlot[slot] ?? 0;
+      sockets.forEach((color, index) => {
+        if (index >= used && color in empty) empty[color as keyof typeof empty]++;
+      });
+    }
+    const emptyR = Number(cfg.rawInputs?.overrideEmptyRedSockets ?? empty.R);
+    const emptyG = Number(cfg.rawInputs?.overrideEmptyGreenSockets ?? empty.G);
+    const emptyB = Number(cfg.rawInputs?.overrideEmptyBlueSockets ?? empty.B);
+    const emptyW = Number(cfg.rawInputs?.overrideEmptyWhiteSockets ?? empty.W);
+    db.setMultiplier('EmptyRedSocketsInAnySlot', emptyR);
+    db.setMultiplier('EmptyGreenSocketsInAnySlot', emptyG);
+    db.setMultiplier('EmptyBlueSocketsInAnySlot', emptyB);
+    db.setMultiplier('EmptyWhiteSocketsInAnySlot', emptyW);
+    const lifePerEmptyR = db.sum('BASE', 'LifePerEmptyRedSocket');
+    if (lifePerEmptyR > 0 && emptyR > 0) {
+      db.addMod({ name: 'Life', type: 'BASE', value: lifePerEmptyR * emptyR, flags: 0, keywordFlags: 0, source: 'The Untouched Soul (Empty Red Sockets)' });
+    }
+    const accPerEmptyG = db.sum('BASE', 'AccuracyPerEmptyGreenSocket');
+    if (accPerEmptyG > 0 && emptyG > 0) {
+      db.addMod({ name: 'Accuracy', type: 'BASE', value: accPerEmptyG * emptyG, flags: 0, keywordFlags: 0, source: 'The Untouched Soul (Empty Green Sockets)' });
+    }
+    const manaPerEmptyB = db.sum('BASE', 'ManaPerEmptyBlueSocket');
+    if (manaPerEmptyB > 0 && emptyB > 0) {
+      db.addMod({ name: 'Mana', type: 'BASE', value: manaPerEmptyB * emptyB, flags: 0, keywordFlags: 0, source: 'The Untouched Soul (Empty Blue Sockets)' });
+    }
+    const resPerEmptyW = db.sum('BASE', 'AllEleResPerEmptyWhiteSocket');
+    if (resPerEmptyW > 0 && emptyW > 0) {
+      for (const rs of ['FireResist', 'ColdResist', 'LightningResist'] as const) {
+        db.addMod({ name: rs, type: 'BASE', value: resPerEmptyW * emptyW, flags: 0, keywordFlags: 0, source: 'The Untouched Soul (Empty White Sockets)' });
+      }
+    }
+  }
+  // Shrine buffs granted by items (Blunderbore, The Gull) & Config (CalcPerform.lua:142-235)
+  // A regular shrine suppresses the corresponding lesser shrine (CalcSetup).
+  // Their magnitudes scale with ShrineBuffEffect + BuffEffectOnSelf.
+  const attackShrines = build.game === 'poe1' && Boolean(initialMainGroup?.gems.some((gem) =>
+    gem.enabled && ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)));
+  const shrineEffMult = Math.max(0, 1 + db.sum('INC', ['ShrineBuffEffect', 'BuffEffectOnSelf']) / 100);
+  if (db.sum('BASE', 'ShrineBuff:LesserMassive') > 0 && db.sum('BASE', 'ShrineBuff:Massive') <= 0) {
+    const pct = Math.floor(20 * shrineEffMult + 1e-9);
+    db.addMod({ name: 'Life', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Massive Shrine' });
+    db.addMod({ name: 'AreaOfEffect', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Massive Shrine' });
+  }
+  if (db.sum('BASE', 'ShrineBuff:Massive') > 0) {
+    const pct = Math.floor(40 * shrineEffMult + 1e-9);
+    db.addMod({ name: 'Life', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Massive Shrine' });
+    db.addMod({ name: 'AreaOfEffect', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Massive Shrine' });
+  }
+  if (db.sum('BASE', 'ShrineBuff:LesserBrutal') > 0 && db.sum('BASE', 'ShrineBuff:Brutal') <= 0) {
+    const pct = Math.floor(20 * shrineEffMult + 1e-9);
+    db.addMod({ name: 'Damage', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Brutal Shrine' });
+  }
+  if (db.sum('BASE', 'ShrineBuff:Brutal') > 0) {
+    const pct = Math.floor((attackShrines ? 50 : 40) * shrineEffMult + 1e-9);
+    db.addMod({ name: 'Damage', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Brutal Shrine' });
+  }
+  if (db.sum('BASE', 'ShrineBuff:LesserAcceleration') > 0 && db.sum('BASE', 'ShrineBuff:Acceleration') <= 0) {
+    const pct = Math.floor((attackShrines ? 10 : 15) * shrineEffMult + 1e-9);
+    db.addMod({ name: attackShrines ? 'ActionSpeed' : 'Speed', type: 'INC', value: pct, flags: attackShrines ? 0 : ModFlag.Attack, keywordFlags: 0, source: 'Lesser Acceleration Shrine' });
+    if (!attackShrines) db.addMod({ name: 'Speed', type: 'INC', value: pct, flags: ModFlag.Spell, keywordFlags: 0, source: 'Lesser Acceleration Shrine' });
+  }
+  if (db.sum('BASE', 'ShrineBuff:Acceleration') > 0) {
+    const pct = Math.floor(50 * shrineEffMult + 1e-9);
+    db.addMod({ name: attackShrines ? 'ActionSpeed' : 'Speed', type: 'INC', value: pct, flags: attackShrines ? 0 : ModFlag.Attack, keywordFlags: 0, source: 'Acceleration Shrine' });
+    if (!attackShrines) db.addMod({ name: 'Speed', type: 'INC', value: pct, flags: ModFlag.Spell, keywordFlags: 0, source: 'Acceleration Shrine' });
+    db.addMod({ name: 'ProjectileSpeed', type: 'INC', value: Math.floor(80 * shrineEffMult + 1e-9), flags: 0, keywordFlags: 0, source: 'Acceleration Shrine' });
+  }
+  if (attackShrines && Number(cfg.rawInputs?.playerCursedWithTemporalChains ?? 0) > 0) {
+    const temporal = getGemById('poe1', 'poe1_temporalchains');
+    const level = Number(cfg.rawInputs?.playerCursedWithTemporalChains);
+    const mods = temporal ? resolveGemLevelEntry(temporal, level)?.compiledMods ?? temporal.compiledMods ?? [] : [];
+    const slow = mods.find((mod) => mod.name === 'TemporalChainsActionSpeed' &&
+      mod.tags?.some((tag) => tag.type === 'Condition' && tag.var === 'RareOrUnique' && tag.neg));
+    if (typeof slow?.value === 'number') db.addMod({ name: 'ActionSpeed', type: 'INC',
+      value: Math.ceil(slow.value * 0.5 * Math.max(0, 1 + db.sum('INC', 'CurseEffectOnSelf') / 100)),
+      flags: 0, keywordFlags: 0, source: 'Temporal Chains on Self' });
+  }
+  if (attackShrines && cfg.rawInputs?.buffEchoingShrine) {
+    db.addMod({ name: 'Speed', type: 'MORE', value: Math.floor(100 * shrineEffMult),
+      flags: ModFlag.Attack, keywordFlags: 0, source: 'Echoing Shrine' });
+    db.addMod({ name: 'RepeatCount', type: 'BASE', value: Math.floor(shrineEffMult),
+      flags: ModFlag.Attack, keywordFlags: 0, source: 'Echoing Shrine' });
+  }
+  if (attackShrines && cfg.rawInputs?.buffResonatingShrine) {
+    for (const charge of ['Power', 'Frenzy', 'Endurance']) db.addMod({ name: `Max${charge}Charges`,
+      type: 'BASE', value: Math.floor(shrineEffMult), flags: 0, keywordFlags: 0, source: 'Resonating Shrine' });
+  }
+  if (db.sum('BASE', 'ShrineBuff:LesserImpenetrable') > 0 && db.sum('BASE', 'ShrineBuff:Impenetrable') <= 0) {
+    const pct = Math.floor(50 * shrineEffMult + 1e-9);
+    db.addMod({ name: 'Armour', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine' });
+    db.addMod({ name: 'Evasion', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine' });
+    db.addMod({ name: 'EnergyShield', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine' });
+  }
+  if (db.sum('BASE', 'ShrineBuff:Impenetrable') > 0) {
+    const pct = Math.floor(100 * shrineEffMult + 1e-9);
+    db.addMod({ name: 'Armour', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine' });
+    db.addMod({ name: 'Evasion', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine' });
+    db.addMod({ name: 'EnergyShield', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine' });
+  }
+  if (db.sum('BASE', 'ShrineBuff:LesserResistance') > 0 && db.sum('BASE', 'ShrineBuff:Resistance') <= 0) {
+    const resPct = Math.floor(25 * shrineEffMult + 1e-9);
+    const maxResPct = Math.floor(2 * shrineEffMult + 1e-9);
+    for (const r of ['FireResist', 'ColdResist', 'LightningResist'] as const) {
+      db.addMod({ name: r, type: 'BASE', value: resPct, flags: 0, keywordFlags: 0, source: 'Lesser Resistance Shrine' });
+    }
+    for (const mr of ['FireResistMax', 'ColdResistMax', 'LightningResistMax', 'ChaosResistMax'] as const) {
+      db.addMod({ name: mr, type: 'BASE', value: maxResPct, flags: 0, keywordFlags: 0, source: 'Lesser Resistance Shrine' });
+    }
+  }
+  if (db.sum('BASE', 'ShrineBuff:Resistance') > 0) {
+    const resPct = Math.floor(50 * shrineEffMult + 1e-9);
+    const maxResPct = Math.floor(10 * shrineEffMult + 1e-9);
+    for (const r of ['FireResist', 'ColdResist', 'LightningResist'] as const) {
+      db.addMod({ name: r, type: 'BASE', value: resPct, flags: 0, keywordFlags: 0, source: 'Resistance Shrine' });
+    }
+    for (const mr of ['FireResistMax', 'ColdResistMax', 'LightningResistMax', 'ChaosResistMax'] as const) {
+      db.addMod({ name: mr, type: 'BASE', value: maxResPct, flags: 0, keywordFlags: 0, source: 'Resistance Shrine' });
+    }
+  }
+  db.setStat('ShieldBlock', shieldBaseBlock);
+  db.setStat('BodyArmourES', bodyLocalEs);
+  db.setStat('BodyArmourEvasion', bodyLocalEvasion);
+  db.setStat('BodyArmourArmour', bodyLocalArmour);
+  db.setStat('EnergyShieldOnBody Armour', bodyLocalEs);
+  db.setStat('EvasionOnBody Armour', bodyLocalEvasion);
+  db.setStat('ArmourOnBody Armour', bodyLocalArmour);
+  db.setStat('HelmetES', helmetLocalEs);
+  db.setStat('HelmetArmour', helmetLocalArmour);
+  db.setStat('HelmetEvasion', helmetLocalEvasion);
+  db.setStat('EnergyShieldOnHelmet', helmetLocalEs);
+  db.setStat('ArmourOnHelmet', helmetLocalArmour);
+  db.setStat('EvasionOnHelmet', helmetLocalEvasion);
+  db.setStat('GlovesArmour', glovesLocalArmour);
+  db.setStat('GlovesEvasion', glovesLocalEvasion);
+  db.setStat('GlovesES', glovesLocalEs);
+  db.setStat('ArmourOnGloves', glovesLocalArmour);
+  db.setStat('EvasionOnGloves', glovesLocalEvasion);
+  db.setStat('EnergyShieldOnGloves', glovesLocalEs);
+  db.setStat('BootsArmour', bootsLocalArmour);
+  db.setStat('BootsEvasion', bootsLocalEvasion);
+  db.setStat('BootsES', bootsLocalEs);
+  db.setStat('ArmourOnBoots', bootsLocalArmour);
+  db.setStat('EvasionOnBoots', bootsLocalEvasion);
+  db.setStat('EnergyShieldOnBoots', bootsLocalEs);
+  db.setStat('FocusES', focusLocalEs);
+  db.setStat('ShieldES', shieldLocalEs);
+  db.setStat('ShieldArmour', shieldLocalArmour);
+  db.setStat('ShieldEvasion', shieldLocalEvasion);
+  db.setStat('ArmourOnWeapon 2', shieldLocalArmour);
+  db.setStat('EvasionOnWeapon 2', shieldLocalEvasion);
+  db.setStat('ArmourOrEvasionOnWeapon 2', shieldLocalArmour + shieldLocalEvasion);
+  db.setStat('ArmourEvasionOnWeapon 2', shieldLocalArmour + shieldLocalEvasion);
+  db.setStat('EnergyShieldOnWeapon 2', shieldLocalEs + focusLocalEs);
+  applyMountainsTeachings(build, db);
+  const attrReqMult = Math.max(0, 1 + db.sum('INC', 'AttributeRequirements') / 100);
+  for (const sName of ['Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
+    const rq = slotAttrReqs[sName];
+    if (rq) {
+      db.setStat(`StrRequirementsOn${sName}`, Math.round(rq.str * attrReqMult));
+      db.setStat(`DexRequirementsOn${sName}`, Math.round(rq.dex * attrReqMult));
+      db.setStat(`IntRequirementsOn${sName}`, Math.round(rq.int * attrReqMult));
+    }
+  }
+  const heavyArmourPct = db.sum('BASE', 'ArmourPerStrReqBootsGlovesHelmetPct');
+  if (heavyArmourPct > 0) {
+    const strReqTotal =
+      Math.round((slotAttrReqs.Helmet?.str ?? 0) * attrReqMult) +
+      Math.round((slotAttrReqs.Gloves?.str ?? 0) * attrReqMult) +
+      Math.round((slotAttrReqs.Boots?.str ?? 0) * attrReqMult);
+    const bonusArmour = Math.floor((strReqTotal * heavyArmourPct) / 100);
+    if (bonusArmour > 0) {
+      db.addMod({
+        name: 'Armour',
+        type: 'BASE',
+        value: bonusArmour,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Tree: Heavy Armour (Strength Requirements)',
+      });
+    }
+  }
+  db.setStat(
+    'EvasionOnAllArmourItems',
+    bodyLocalEvasion + helmetLocalEvasion + glovesLocalEvasion + bootsLocalEvasion + shieldLocalEvasion,
+  );
+  db.setStat(
+    'EnergyShieldOnAllArmourItems',
+    bodyLocalEs + helmetLocalEs + glovesLocalEs + bootsLocalEs + shieldLocalEs + focusLocalEs,
+  );
+  // PoE 2 Gemling Legionnaire Virtuous Barrier (`CalcSetup.lua:1839,2270-2285`) & Support-Gem Socket Counts (`CalcSetup.lua:2545-2601`):
+  // - `StrengthMoteSkillCount / DexterityMoteSkillCount / IntelligenceMoteSkillCount` start at 3 each and add +2 for single-attribute
+  //   active skill gems (+1 per required attribute for hybrid active gems), skipping Tree/Item/Default/VirtuousBarrier granted skills.
+  // - `RedSupportGems / GreenSupportGems / BlueSupportGems` count enabled support gems only (for Thaumaturgical Infusion, Gem Studded, Unnatural Resilience).
+  let totalStrMoteGems = build.game === 'poe2' ? 3 : 0;
+  let totalDexMoteGems = build.game === 'poe2' ? 3 : 0;
+  let totalIntMoteGems = build.game === 'poe2' ? 3 : 0;
+  let redSupportGems = 0;
+  let greenSupportGems = 0;
+  let blueSupportGems = 0;
+  let hasVirtuousBarrierSkill = false;
+  let virtuousBarrierEnabled = false;
+  for (const grp of build.skills) {
+    const grpIsGranted = Boolean(grp.source && /^(?:Tree|Item):/i.test(grp.source));
+    for (const gm of grp.gems) {
+      if (/virtuousbarrier/i.test(gm.gemId)) {
+        hasVirtuousBarrierSkill = true;
+        if (grp.enabled && gm.enabled && gm.enableGlobal1 !== false) {
+          virtuousBarrierEnabled = true;
+        }
+      }
+    }
+    if (!grp.enabled) continue;
+    for (const gm of grp.gems) {
+      if (!gm.enabled) continue;
+      const gd = getGemById(build.game, gm.gemId);
+      if (!gd) continue;
+      if (gd.category === 'support') {
+        if (gd.color === 'red') redSupportGems++;
+        else if (gd.color === 'green') greenSupportGems++;
+        else if (gd.color === 'blue') blueSupportGems++;
+        // A support can also grant an active skill (for example a triggered
+        // warcry). That active effect still contributes a Virtuous Barrier mote.
+        if (!gd.tags.includes('grants_active_skill')) continue;
+      }
+      if (build.game === 'poe2') {
+        if (grpIsGranted || Boolean(grp.slot) || /^poe2_playerdefault/i.test(gd.id) || /virtuousbarrier/i.test(gd.id)) {
+          continue;
+        }
+        if (gm.enableGlobal1 === false && (gd.tags.includes('aura') || gd.tags.includes('persistent'))) {
+          continue;
+        }
+        const reqAttrs: Array<'Str' | 'Dex' | 'Int'> = [];
+        if (gd.tags.includes('strength')) reqAttrs.push('Str');
+        if (gd.tags.includes('dexterity')) reqAttrs.push('Dex');
+        if (gd.tags.includes('intelligence')) reqAttrs.push('Int');
+        if (reqAttrs.length === 0 && gd.category === 'support') {
+          if (gd.color === 'red') reqAttrs.push('Str');
+          else if (gd.color === 'green') reqAttrs.push('Dex');
+          else if (gd.color === 'blue') reqAttrs.push('Int');
+        }
+        if (reqAttrs.length === 0) {
+          continue;
+        }
+        const moteValue = reqAttrs.length === 1 ? 2 : 1;
+        for (const attr of reqAttrs) {
+          if (attr === 'Str') totalStrMoteGems += moteValue;
+          else if (attr === 'Dex') totalDexMoteGems += moteValue;
+          else if (attr === 'Int') totalIntMoteGems += moteValue;
+        }
+      }
+    }
+  }
+  db.setMultiplier('StrengthMoteSkillCount', totalStrMoteGems);
+  db.setMultiplier('DexterityMoteSkillCount', totalDexMoteGems);
+  db.setMultiplier('IntelligenceMoteSkillCount', totalIntMoteGems);
+  db.setMultiplier('RedSupportGems', redSupportGems);
+  db.setMultiplier('GreenSupportGems', greenSupportGems);
+  db.setMultiplier('BlueSupportGems', blueSupportGems);
+  if (build.game === 'poe2') {
+    if (redSupportGems > greenSupportGems && redSupportGems > blueSupportGems) {
+      db.setCondition('MajorityRedSocketedSupports', true);
+    } else if (greenSupportGems > redSupportGems && greenSupportGems > blueSupportGems) {
+      db.setCondition('MajorityGreenSocketedSupports', true);
+    } else if (blueSupportGems > redSupportGems && blueSupportGems > greenSupportGems) {
+      db.setCondition('MajorityBlueSocketedSupports', true);
+    }
+    if (redSupportGems >= greenSupportGems && redSupportGems >= blueSupportGems) {
+      db.setCondition('MostNumerousRedSocketedSupports', true);
+    }
+    if (greenSupportGems >= redSupportGems && greenSupportGems >= blueSupportGems) {
+      db.setCondition('MostNumerousGreenSocketedSupports', true);
+    }
+    if (blueSupportGems >= redSupportGems && blueSupportGems >= greenSupportGems) {
+      db.setCondition('MostNumerousBlueSocketedSupports', true);
+    }
+    // Gemling Legionnaire `Essence of Virtue` -> `Virtuous Barrier` (`other.lua:19687-19716`):
+    // 2% inc Life per Str Mote; 5% inc Armour/Evasion/ES per Dex Mote; 5% inc Life/Mana Regen per Int Mote.
+    const hasEssenceOfVirtue = allAllocatedNodeDefs.some(
+      (n) => n.name.en.trim().toLowerCase() === 'essence of virtue',
+    );
+    const compiledVirtuousBarrier = db.calcStat('Life').sources.some((mod) => mod.source.startsWith('Aura/Buff: Virtuous Barrier'));
+    if (!compiledVirtuousBarrier && ((hasEssenceOfVirtue && (!hasVirtuousBarrierSkill || virtuousBarrierEnabled)) || virtuousBarrierEnabled)) {
+      const vbSrc = 'Skill: Virtuous Barrier (Essence of Virtue)';
+      if (totalStrMoteGems > 0) {
+        db.addMod({ name: 'Life', type: 'INC', value: totalStrMoteGems * 2, flags: 0, keywordFlags: 0, source: vbSrc });
+      }
+      if (totalDexMoteGems > 0) {
+        db.addMod({ name: 'Armour', type: 'INC', value: totalDexMoteGems * 5, flags: 0, keywordFlags: 0, source: vbSrc });
+        db.addMod({ name: 'Evasion', type: 'INC', value: totalDexMoteGems * 5, flags: 0, keywordFlags: 0, source: vbSrc });
+        db.addMod({ name: 'EnergyShield', type: 'INC', value: totalDexMoteGems * 5, flags: 0, keywordFlags: 0, source: vbSrc });
+      }
+      if (totalIntMoteGems > 0) {
+        db.addMod({ name: 'LifeRegen', type: 'INC', value: totalIntMoteGems * 5, flags: 0, keywordFlags: 0, source: vbSrc });
+        db.addMod({ name: 'ManaRegen', type: 'INC', value: totalIntMoteGems * 5, flags: 0, keywordFlags: 0, source: vbSrc });
+      }
+    }
+  }
+  if (build.game === 'poe2' && db.flag('UmbralWell')) {
+    for (const grp of build.skills) {
+      if (!grp.enabled || (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet))) continue;
+      for (const gem of grp.gems) {
+        if (!gem.enabled || gem.enableGlobal1 === false) continue;
+        const def = getGemById('poe2', gem.gemId);
+        if (!def || def.name.en !== 'Skeletal Frost Mage') continue;
+        const level = resolveEffectiveBuffGemLevel(def, gem, grp, db, (id) => getGemById('poe2', id));
+        const mods = resolveGemLevelEntry(def, level)?.compiledMods ?? def.compiledMods ?? [];
+        const buff = mods.find((mod) => mod.name === 'UmbralWellBuffValue' && typeof mod.value === 'number');
+        if (buff && typeof buff.value === 'number') {
+          db.addMod({ name: 'EnergyShield', type: 'INC', value: buff.value * Math.max(0, gem.count ?? 1),
+            flags: 0, keywordFlags: 0, source: 'Umbral Well (Skeletal Frost Mage)' });
+        }
+      }
+    }
+  }
+  if (build.game === 'poe2') {
+    let passiveCharmSlots = 0;
+    for (const nd of allAllocatedNodeDefs) {
+      for (const st of nd.stats ?? []) {
+        const mCh = st.match(/^\+(\d+) Charm Slots?$/i);
+        if (mCh) passiveCharmSlots += Number(mCh[1]);
+      }
+    }
+    const questCharms = Number(cfg.rawInputs?.__questCharmSlots ?? 0);
+    const totalCharmSlots = db.flag('CannotUseCharms')
+      ? 0
+      : Math.min(3, Math.max(0, beltCharmSlots + questCharms + passiveCharmSlots));
+    const activeCharms = (['Charm 1', 'Charm 2', 'Charm 3'] as const).filter(
+      (s) => Boolean(build.activeFlaskSlots?.[s] && build.equipped[s]),
+    ).length;
+    const emptyCharmCount = Math.max(0, totalCharmSlots - activeCharms);
+    db.setStat('EmptyCharms', emptyCharmCount);
+    db.setMultiplier('EmptyCharmSlot', emptyCharmCount);
+  }
+  db.setMultiplier('CorruptedItem', corruptedEquippedCount);
+  const distinctMasteryTypes = new Set<string>();
+  let allocatedLifeMasteryCount = 0;
+  const activeMasteryEntries = Object.entries(build.tree.masteryEffects ?? {}).filter(([id]) =>
+    build.game !== 'poe1' || !build.tree.nodeOverrides?.[Number(id)]);
+  // An unresolved description still represents a selected mastery; use its
+  // node id when the historical mastery type is unavailable.
+  for (const [mIdStr, mText] of activeMasteryEntries) {
+    if (build.game !== 'poe1' && !mText) continue;
+    const mn = tree.nodes[Number(mIdStr)]?.name.en ?? mIdStr;
+    distinctMasteryTypes.add(mn);
+    if (mn.toLowerCase().includes('life mastery')) {
+      allocatedLifeMasteryCount++;
+    }
+  }
+  db.setMultiplier('AllocatedMastery', activeMasteryEntries.length);
+  db.setMultiplier('AllocatedMasteryType', distinctMasteryTypes.size);
+  db.setMultiplier('AllocatedLifeMastery', allocatedLifeMasteryCount);
+  db.setCondition('AtLeast6LifeMasteries', allocatedLifeMasteryCount >= 6);
+
+  // PoE 1 pre-defence Warcry Power (`Warning Call`) & Default Non-Vaal Summoned Minion count (`Bonemeld`)
+  if (build.game === 'poe1') {
+    const hasEnabledWarcrySkill = build.skills.some(
+      (grp) =>
+        grp.enabled &&
+        grp.gems.some((gm) => {
+          if (!gm.enabled) return false;
+          const gd = getGemById('poe1', gm.gemId);
+          return Boolean(
+            gd &&
+              gd.category === 'active' &&
+              (gd.tags.includes('warcry') || (gd.skillTypes ?? []).some((t) => /warcry/i.test(t))),
+          );
+        }),
+    );
+    if (
+      hasEnabledWarcrySkill &&
+      cfg.rawInputs?.conditionUsedWarcryRecently !== false &&
+      cfg.rawInputs?.conditionUsedWarcryInPast8Seconds !== false
+    ) {
+      db.setCondition('UsedWarcryInPast8Seconds', true);
+    }
+    const minWcPower = Math.max(
+      db.sum('BASE', ['WarcryMinimumPower', 'MinimumWarcryPower']),
+      db.sum('BASE', ['WarcryMinimumPower', 'MinimumWarcryPower'], 0, KeywordFlag.Warcry),
+    );
+    const defaultWcPower = Math.max(minWcPower, cfg.enemyIsBoss && cfg.enemyIsBoss !== 'None' ? 20 : 5);
+    const effWcPower =
+      typeof cfg.rawInputs?.multiplierWarcryPower === 'number'
+        ? cfg.rawInputs.multiplierWarcryPower
+        : defaultWcPower;
+    db.setStat('WarcryPower', effWcPower);
+    if (db.getEvalContext().multipliers.WarcryPower === undefined) {
+      db.setMultiplier('WarcryPower', effWcPower);
+    }
+
+    if (
+      db.getEvalContext().multipliers.NonVaalSummonedMinion === undefined ||
+      db.getEvalContext().multipliers.SummonedMinion === undefined
+    ) {
+      let darkMonarchOnlyType: string | null = null;
+      let hasDarkMonarchPhantasmDouble = false;
+      let soulwrestTrigLv = 0;
+      for (const { item } of nonFlaskEquippedForUniques) {
+        for (const rawLine of [...item.implicits, ...item.explicits]) {
+          const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
+          const mOnly = clean.match(/^Cannot have Minions other than (.+)$/i);
+          if (mOnly) {
+            darkMonarchOnlyType = mOnly[1]!.trim().toLowerCase();
+          }
+          if (/Maximum number of Summoned Phantasms.*is Doubled/i.test(clean)) {
+            hasDarkMonarchPhantasmDouble = true;
+          }
+          const mSw = clean.match(/Trigger Level (\d+) Summon Phantasm Skill/i);
+          if (mSw) {
+            soulwrestTrigLv = Math.max(soulwrestTrigLv, Number(mSw[1]) || 25);
+          }
+        }
+      }
+      const allowsType = (kind: string): boolean => {
+        if (!darkMonarchOnlyType) return true;
+        return darkMonarchOnlyType.includes(kind);
+      };
+      const evalLim = (base: number, statName: string): number => {
+        const ov = db.override(statName);
+        if (ov !== null) return Math.max(0, Math.floor(ov));
+        return Math.max(0, Math.floor((base + db.sum('BASE', statName)) * db.more(statName) + 1e-9));
+      };
+      const phantasmLimByLv = (lv: number): number =>
+        lv <= 3 ? 5 : lv <= 6 ? 6 : lv <= 9 ? 7 : lv <= 12 ? 8 : lv <= 16 ? 9 : lv <= 20 ? 10 : lv <= 25 ? 11 : lv <= 31 ? 12 : 13;
+      const CONG_MORES = [30, 34, 38, 42, 44, 46, 48, 50];
+      let totalNonVaalMinions = 0;
+      let basePhantasmSum = 0;
+      let hasTriggeredPhantasm = false;
+      let bestPhantasmCong = 0;
+      let distinctGolems = 0;
+      const seenMinionSkills = new Set<string>();
+      for (const grp of build.skills) {
+        if (!grp.enabled) continue;
+        if (grp.slot) {
+          if (build.activeWeaponSet === 1 && (grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap')) continue;
+          if (build.activeWeaponSet === 2 && (grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2')) continue;
+        }
+        let grpCongMore = 0;
+        for (const gm of grp.gems) {
+          if (!gm.enabled) continue;
+          const gd = getGemById('poe1', gm.gemId);
+          const nm = (gd?.name.en ?? gm.gemId).toLowerCase();
+          if (nm === 'congregation' || /congregation/i.test(gm.gemId)) {
+            const cLv = Math.max(1, Math.min(CONG_MORES.length, gm.level || 1));
+            grpCongMore = Math.max(grpCongMore, CONG_MORES[cLv - 1] ?? 30);
+          }
+        }
+        for (const gm of grp.gems) {
+          if (!gm.enabled) continue;
+          const gd = getGemById('poe1', gm.gemId);
+          const nm = (gd?.name.en ?? gm.gemId).toLowerCase().trim();
+          if (/^vaal\s+/.test(nm)) continue;
+          const effLv = Math.max(1, (gm.level || 20) + Math.floor(db.sum('BASE', ['GemLevel:all', 'GemLevel:minion']) + 1e-9));
+          const isTrigPhant = nm === 'triggered summon phantasm' || /triggered.*(?:phantasm|ghost)/i.test(gm.gemId);
+          const isSupPhant = !isTrigPhant && (nm === 'summon phantasm' || nm === 'summon phantasm support' || /summon(?:phantasm|ghostonkill)/i.test(gm.gemId));
+          if (isTrigPhant || isSupPhant) {
+            if (isTrigPhant) hasTriggeredPhantasm = true;
+            basePhantasmSum += phantasmLimByLv(gm.level || 20);
+            bestPhantasmCong = Math.max(bestPhantasmCong, grpCongMore);
+            continue;
+          }
+          if (!gd || gd.category !== 'active') continue;
+          if (/^summon .*golem/.test(nm)) {
+            if (allowsType('golem') && !seenMinionSkills.has(nm)) {
+              seenMinionSkills.add(nm);
+              distinctGolems++;
+            }
+          } else if (/^raise spectre/.test(nm) && allowsType('spectre') && !seenMinionSkills.has('spectre')) {
+            seenMinionSkills.add('spectre');
+            const baseSpec = effLv < 13 ? 1 : effLv < 25 ? 2 : 3;
+            totalNonVaalMinions += evalLim(baseSpec, 'ActiveSpectreLimit');
+          } else if (/^raise zombie/.test(nm) && allowsType('zombie') && !seenMinionSkills.has('zombie')) {
+            seenMinionSkills.add('zombie');
+            const baseZom = effLv < 4 ? 3 : effLv < 8 ? 4 : effLv < 12 ? 5 : effLv < 16 ? 6 : effLv < 21 ? 7 : effLv < 26 ? 8 : effLv < 31 ? 9 : 10;
+            totalNonVaalMinions += evalLim(baseZom, 'ActiveZombieLimit');
+          } else if (/^summon skeletons/.test(nm) && allowsType('skeleton') && !seenMinionSkills.has('skeleton')) {
+            seenMinionSkills.add('skeleton');
+            const baseSkel = effLv < 6 ? 5 : effLv < 11 ? 6 : effLv < 21 ? 7 : effLv < 31 ? 8 : 9;
+            totalNonVaalMinions += evalLim(baseSkel, 'ActiveSkeletonLimit');
+          } else if (/^summon raging spirit/.test(nm) && allowsType('raging spirit') && !seenMinionSkills.has('srs')) {
+            seenMinionSkills.add('srs');
+            totalNonVaalMinions += evalLim(20, 'ActiveRagingSpiritLimit');
+          } else if (/^animate guardian/.test(nm) && allowsType('animated guardian') && !seenMinionSkills.has('ag')) {
+            seenMinionSkills.add('ag');
+            totalNonVaalMinions += 1;
+          } else if (/^summon holy relic/.test(nm) && allowsType('holy relic') && !seenMinionSkills.has('holy_relic')) {
+            seenMinionSkills.add('holy_relic');
+            totalNonVaalMinions += evalLim(1, 'ActiveHolyRelicLimit');
+          } else if (/^summon skitterbots/.test(nm) && gm.enableGlobal1 !== false && allowsType('skitterbot') && !seenMinionSkills.has('skitterbots')) {
+            seenMinionSkills.add('skitterbots');
+            totalNonVaalMinions += 2;
+          } else if (/^herald of purity/.test(nm) && gm.enableGlobal1 !== false && allowsType('sentinel of purity') && !seenMinionSkills.has('hop')) {
+            seenMinionSkills.add('hop');
+            totalNonVaalMinions += evalLim(4, 'ActiveSentinelOfPurityLimit');
+          } else if (/^dominating blow/.test(nm) && allowsType('sentinel of dominance') && !seenMinionSkills.has('dom_blow')) {
+            seenMinionSkills.add('dom_blow');
+            // Normal (9) + Magic (3) + Rare (1) Sentinels of Dominance in PoB1 act_str.lua
+            totalNonVaalMinions += gm.count ?? evalLim(9, 'ActiveSentinelOfDominanceLimit') + 4;
+          } else if (/^absolution/.test(nm) && allowsType('sentinel of absolution') && !seenMinionSkills.has('absolution')) {
+            seenMinionSkills.add('absolution');
+            totalNonVaalMinions += gm.count ?? 3;
+          }
+        }
+      }
+      if (!hasTriggeredPhantasm && soulwrestTrigLv > 0) {
+        basePhantasmSum += phantasmLimByLv(soulwrestTrigLv);
+      }
+      if (basePhantasmSum > 0 && allowsType('phantasm')) {
+        let phMore = db.more('ActivePhantasmLimit');
+        if (hasDarkMonarchPhantasmDouble && phMore < 1.99) phMore *= 2;
+        if (bestPhantasmCong > 0) phMore *= 1 + bestPhantasmCong / 100;
+        totalNonVaalMinions += Math.floor((basePhantasmSum + db.sum('BASE', 'ActivePhantasmLimit')) * phMore + 1e-9);
+      }
+      if (distinctGolems > 0) {
+        const golemCap = evalLim(1, 'ActiveGolemLimit');
+        let explicitGolemCount = 0;
+        for (const grp of build.skills) {
+          if (!grp.enabled) continue;
+          for (const gm of grp.gems) {
+            if (!gm.enabled || !gm.count) continue;
+            const gd = getGemById('poe1', gm.gemId);
+            if (gd && /^summon .*golem/i.test(gd.name.en)) {
+              explicitGolemCount += gm.count;
+            }
+          }
+        }
+        totalNonVaalMinions += Math.min(golemCap, Math.max(distinctGolems, explicitGolemCount));
+      }
+      if (totalNonVaalMinions > 0) {
+        if (db.getEvalContext().multipliers.NonVaalSummonedMinion === undefined) {
+          db.setMultiplier('NonVaalSummonedMinion', totalNonVaalMinions);
+          db.setStat('NonVaalSummonedMinion', totalNonVaalMinions);
+        }
+        if (db.getEvalContext().multipliers.SummonedMinion === undefined) {
+          db.setMultiplier('SummonedMinion', totalNonVaalMinions);
+          db.setStat('SummonedMinion', totalNonVaalMinions);
+        }
+      }
+    }
+  }
+
+  // Necromancer Commander of Darkness per-aura speed bonus (now that activeAuraCount is resolved)
+  if (
+    build.game === 'poe1' &&
+    activeAuraCount > 0 &&
+    allAllocatedNodeDefs.some((n) => n.name.en.trim().toLowerCase() === 'commander of darkness')
+  ) {
+    const speedBonus = activeAuraCount * 3;
+    let hasParsedCommanderSpeed = false;
+    for (const [key, list] of db.entriesByPrefix('Speed')) {
+      if (key !== 'Speed') continue;
+      if (list.some((m) => m.source.toLowerCase().includes('commander of darkness'))) {
+        hasParsedCommanderSpeed = true;
+        break;
+      }
+    }
+    if (!hasParsedCommanderSpeed) {
+      db.addMod({ name: 'Speed', type: 'INC', value: speedBonus, flags: ModFlag.Attack, keywordFlags: 0, source: 'Ascendancy: Commander of Darkness' });
+      db.addMod({ name: 'Speed', type: 'INC', value: speedBonus, flags: ModFlag.Spell, keywordFlags: 0, source: 'Ascendancy: Commander of Darkness' });
+    }
+    db.addMod({ name: 'MinionSpeed', type: 'INC', value: speedBonus, flags: 0, keywordFlags: 0, source: 'Ascendancy: Commander of Darkness' });
+  }
+
+  const hasMasterfulForm = allAllocatedNodeDefs.some(
+    (n) => n.name.en.trim().toLowerCase() === 'masterful form',
+  );
+  const hasBadgeOfBrotherhood = (build.game === 'poe1' && db.flag('BadgeOfTheBrotherhood')) || nonFlaskEquippedForUniques.some(
+    (e) => e.item.name.trim().toLowerCase() === 'badge of the brotherhood',
+  );
+  const attackChargeOverride = (charge: 'Power' | 'Frenzy' | 'Endurance', value: number): number | undefined => {
+    const override = build.game === 'poe2' || attackShrines ? Number(cfg.rawInputs?.[`override${charge}Charges`]) : NaN;
+    return Number.isFinite(override) ? Math.max(0, override) : value !== 3 ? value : undefined;
+  };
+  const chargesAndRage = resolveEffectiveChargesAndRage({
+    baseMaxPower: 3,
+    extraMaxPower: db.sum('BASE', 'MaxPowerCharges'),
+    baseMaxFrenzy: 3,
+    extraMaxFrenzy: db.sum('BASE', 'MaxFrenzyCharges'),
+    baseMaxEndurance: 3,
+    extraMaxEndurance: db.sum('BASE', 'MaxEnduranceCharges'),
+    masterfulForm: hasMasterfulForm,
+    badgeOfTheBrotherhood: hasBadgeOfBrotherhood,
+    usePowerCharges: cfg.usePowerCharges,
+    countAsMaxPower: uniqueGearResult.ralakeshCharges.power || db.flag('CountAsMaxPowerCharges'),
+    explicitPowerCharges: attackChargeOverride('Power', cfg.powerCharges),
+    useFrenzyCharges: cfg.useFrenzyCharges,
+    countAsMaxFrenzy: uniqueGearResult.ralakeshCharges.frenzy || db.flag('CountAsMaxFrenzyCharges'),
+    explicitFrenzyCharges: attackChargeOverride('Frenzy', cfg.frenzyCharges),
+    useEnduranceCharges: cfg.useEnduranceCharges,
+    countAsMaxEndurance: uniqueGearResult.ralakeshCharges.endurance || db.flag('CountAsMaxEnduranceCharges'),
+    explicitEnduranceCharges: attackChargeOverride('Endurance', cfg.enduranceCharges),
+    baseMaxRage: 30,
+    extraMaxRage: db.sum('BASE', 'MaximumRage'),
+    useRage: Boolean(
+      (cfg.rage && cfg.rage > 0) ||
+        (typeof cfg.rawInputs?.multiplierRage === 'number' && cfg.rawInputs.multiplierRage > 0),
+    ),
+    explicitRage:
+      cfg.rage && cfg.rage > 0
+        ? cfg.rage
+        : typeof cfg.rawInputs?.multiplierRage === 'number' && Number.isFinite(cfg.rawInputs.multiplierRage)
+          ? cfg.rawInputs.multiplierRage
+          : cfg.rage,
+  });
+
+  const extraMaxPowerVal = db.sum('BASE', 'MaxPowerCharges');
+  const extraMaxFrenzyVal = db.sum('BASE', 'MaxFrenzyCharges');
+  const extraMaxEnduranceVal = db.sum('BASE', 'MaxEnduranceCharges');
+  const maxPower =
+    cfg.usePowerCharges && cfg.powerCharges > 3 && extraMaxPowerVal === 0
+      ? Math.round(cfg.powerCharges)
+      : chargesAndRage.maxPower;
+  const maxFrenzy =
+    cfg.useFrenzyCharges && cfg.frenzyCharges > 3 && extraMaxFrenzyVal === 0
+      ? Math.round(cfg.frenzyCharges)
+      : chargesAndRage.maxFrenzy;
+  const maxEndurance =
+    cfg.useEnduranceCharges && cfg.enduranceCharges > 3 && extraMaxEnduranceVal === 0
+      ? Math.round(cfg.enduranceCharges)
+      : chargesAndRage.maxEndurance;
+  const minPower = Math.min(maxPower, Math.max(0, Math.round(db.sum('BASE', 'MinPowerCharges'))));
+  const minFrenzy = Math.min(maxFrenzy, Math.max(0, Math.round(db.sum('BASE', 'MinFrenzyCharges'))));
+  const minEndurance = Math.min(maxEndurance, Math.max(0, Math.round(db.sum('BASE', 'MinEnduranceCharges'))));
+  const activePower = Math.max(
+    cfg.usePowerCharges && cfg.powerCharges > 3 && extraMaxPowerVal === 0
+      ? Math.round(cfg.powerCharges)
+      : chargesAndRage.power,
+    minPower,
+  );
+  const activeFrenzy = Math.max(
+    cfg.useFrenzyCharges && cfg.frenzyCharges > 3 && extraMaxFrenzyVal === 0
+      ? Math.round(cfg.frenzyCharges)
+      : chargesAndRage.frenzy,
+    minFrenzy,
+  );
+  const activeEndurance = Math.max(
+    cfg.useEnduranceCharges && cfg.enduranceCharges > 3 && extraMaxEnduranceVal === 0
+      ? Math.round(cfg.enduranceCharges)
+      : chargesAndRage.endurance,
+    minEndurance,
+  );
+
+  db.setMultiplier('PowerCharge', activePower);
+  db.setMultiplier('FrenzyCharge', activeFrenzy);
+  db.setMultiplier('EnduranceCharge', activeEndurance);
+  db.setStat('PowerCharges', activePower);
+  db.setStat('FrenzyCharges', activeFrenzy);
+  db.setStat('EnduranceCharges', activeEndurance);
+  db.setMultiplier('RemovablePowerCharge', Math.max(0, activePower - minPower));
+  db.setMultiplier('RemovableFrenzyCharge', Math.max(0, activeFrenzy - minFrenzy));
+  db.setMultiplier('RemovableEnduranceCharge', Math.max(0, activeEndurance - minEndurance));
+  if (build.game === 'poe2') {
+    if (activePower - minPower >= 1 && cfg.rawInputs?.conditionConsumedPowerChargeRecently !== false) {
+      db.setCondition('ConsumedPowerChargeRecently', true);
+    }
+    if (activeFrenzy - minFrenzy >= 1 && cfg.rawInputs?.conditionConsumedFrenzyChargeRecently !== false) {
+      db.setCondition('ConsumedFrenzyChargeRecently', true);
+    }
+    if (activeEndurance - minEndurance >= 1 && cfg.rawInputs?.conditionConsumedEnduranceChargeRecently !== false) {
+      db.setCondition('ConsumedEnduranceChargeRecently', true);
+    }
+  }
+  db.setMultiplier('Rage', chargesAndRage.rage);
+  db.setStat('Rage', chargesAndRage.rage);
+  // PoE 1 Berserk gem (`poe1_berserk`) grants `40 + (lv - 1) + floor(qual * 0.5)%` increased Rage Effect
+  // (must be injected BEFORE effRageEffect & Crave the Slaughter so both MORE Attack Damage and Attack Speed scale!).
+  if (build.game === 'poe1' && chargesAndRage.rage > 0) {
+    let bestPoe1Berserk: { level: number; quality: number } | undefined;
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
+        const gd = getGemById('poe1', gm.gemId);
+        if (gd && gd.name.en.trim().toLowerCase() === 'berserk') {
+          if (!bestPoe1Berserk || gm.level > bestPoe1Berserk.level) {
+            bestPoe1Berserk = { level: gm.level, quality: gm.quality ?? 0 };
+          }
+        }
+      }
+    }
+    if (bestPoe1Berserk) {
+      const alreadyHasBerserkRageEff = db
+        .calcStat('RageEffect')
+        .sources.some((s) => s.type === 'INC' && /\bberserk\b/i.test(s.source));
+      if (!alreadyHasBerserkRageEff) {
+        const bLv = Math.min(40, Math.max(1, bestPoe1Berserk.level));
+        const attackMain = initialMainGroup?.gems.some((gem) => gem.enabled &&
+          (getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack);
+        const bEff = 40 + (bLv - 1) + (attackMain ? 0 : Math.floor(Math.max(0, bestPoe1Berserk.quality) * 0.5));
+        db.addMod({
+          name: 'RageEffect',
+          type: 'INC',
+          value: bEff,
+          flags: 0,
+          keywordFlags: 0,
+          source: `Skill: Berserk (Lv.${bLv})`,
+        });
+      }
+    }
+  }
+  // PoE 2 Berserk persistent buff (`poe2_berserk`): inject RageEffect INC BEFORE effRageEffect & Defence
+  // so `Every Rage also grants 1% increased Armour / Evasion` scales accurately on Defence too!
+  if (build.game === 'poe2' && chargesAndRage.rage > 0) {
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      if (grp.weaponSets && grp.weaponSets.length > 0 && !grp.weaponSets.includes(build.activeWeaponSet)) {
+        continue;
+      }
+      const bGem = grp.gems.find(
+        (gm) => gm.enabled && gm.enableGlobal1 !== false && getGemById('poe2', gm.gemId)?.id === 'poe2_berserk',
+      );
+      if (!bGem) continue;
+      const bDef = getGemById('poe2', bGem.gemId)!;
+      const globalGemLv = Math.floor(db.sum('BASE', 'GemLevel:all') + 1e-9);
+      let extraSupLv = 0;
+      const bSupportNames = grp.gems
+        .filter((gm) => gm.enabled && gm !== bGem)
+        .map((gm) => getGemById('poe2', gm.gemId))
+        .filter((d): d is NonNullable<typeof d> => Boolean(d && d.category === 'support'))
+        .map((d) => d.name.en.trim().toLowerCase());
+      const otherNonUhtred = bSupportNames.filter((n) => !/^uhtred's\b/.test(n)).length;
+      for (const sn of bSupportNames) {
+        if (sn === "uhtred's exodus" && otherNonUhtred === 0) extraSupLv += 3;
+        else if (sn === "uhtred's omen" && otherNonUhtred <= 1) extraSupLv += 2;
+        else if (sn === "uhtred's augury" && otherNonUhtred <= 2) extraSupLv += 1;
+      }
+      const bLv = Math.min(40, Math.max(1, bGem.level + globalGemLv + extraSupLv));
+      const bQual = Math.max(0, (bGem.quality ?? 0) + Math.floor(db.sum('BASE', 'GemQuality:all') + 1e-9));
+      const bCmods = resolveGemLevelEntry(bDef, bLv)?.compiledMods ?? bDef.compiledMods ?? [];
+      const rawEff =
+        (bCmods.find((m) => m.name === 'RageEffect' && typeof m.value === 'number')?.value as number | undefined) ??
+        (bLv <= 30 ? 39 + bLv : 69 + Math.floor((bLv - 30) / 2));
+      const desiredEff = rawEff + Math.floor(bQual * 0.5);
+      const alreadyHas = db
+        .calcStat('RageEffect')
+        .sources.some((s) => s.type === 'INC' && /\bberserk\b/i.test(s.source));
+      if (!alreadyHas && desiredEff > 0) {
+        db.addMod({
+          name: 'RageEffect',
+          type: 'INC',
+          value: desiredEff,
+          flags: 0,
+          keywordFlags: 0,
+          source: `Skill: Berserk (Lv.${bLv})`,
+        });
+      }
+      break;
+    }
+  }
+  const rageEffScale =
+    Math.max(0, 1 + db.sum('INC', 'RageEffect') / 100) * db.more('RageEffect');
+  const rageEffOverride = db.override('RageEffect');
+  // Legacy parser entries retain the gain stat instead of PoB's capability
+  // flag. Their weapon flags must not hide the existence of a Rage source.
+  const legacyCanGainRage = db.entriesByPrefix('RageOn').some(([, mods]) =>
+    mods.some((mod) => mod.type === 'BASE' && typeof mod.value === 'number' && mod.value > 0));
+  const supportProvidesRage = build.game === 'poe1' && build.skills.some((group) => group.enabled &&
+    (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
+    group.gems.some((gem) => {
+      const def = gem.enabled ? getGemById('poe1', gem.gemId) : undefined;
+      return def?.category === 'active' && (def.modFlags & ModFlag.Attack) !== 0 && (def.modFlags & ModFlag.Melee) !== 0;
+    }) && group.gems.some((gem) => {
+      const def = gem.enabled ? getGemById('poe1', gem.gemId) : undefined;
+      return def?.category === 'support' && def.compiledMods?.some((mod) =>
+        mod.name === 'Condition:CanGainRage' && mod.type === 'FLAG' && mod.value === true && mod.target === 'player');
+    }));
+  const effRageEffect =
+    build.game === 'poe1' && !db.flag('Condition:CanGainRage') && !supportProvidesRage && !legacyCanGainRage && db.sum('BASE', 'RageRegen') <= 0
+      ? 0
+      : rageEffOverride !== null
+      ? Math.floor(rageEffOverride + 1e-9)
+      : Math.floor(chargesAndRage.rage * rageEffScale + 1e-9);
+  db.setMultiplier('RageEffect', effRageEffect);
+  if (build.game === 'poe2' && effRageEffect > chargesAndRage.rage) {
+    db.setStat('Rage', effRageEffect);
+  }
+  // PoE 2 Pre-Defence Combat & Totem Conditions (`CalcSetup.lua:717-735`):
+  // Auto-populate `HitRecently`, `HitWithMeleeAttackRecently`, and `SummonedTotem` when main skill matches.
+  if (build.game === 'poe2') {
+    db.setCondition('BeenHitRecently', Boolean(cfg.rawInputs?.conditionBeenHitRecently));
+  }
+  if (build.game === 'poe2' && initialMainGroup) {
+    const mainActiveForDef = initialMainGroup.gems
+      .filter((gm) => gm.enabled)
+      .map((gm) => getGemById('poe2', gm.gemId))
+      .find((d) => d && d.category === 'active' && !isPoe2MetaGemDefinition(d));
+    const hasTotemSupport = initialMainGroup.gems.some((gm) => {
+      if (!gm.enabled) return false;
+      const gd = getGemById('poe2', gm.gemId);
+      return Boolean(gd && gd.category === 'support' && (gd.tags.includes('totem') || /totem/i.test(gd.name.en)));
+    });
+    const isTotemMain = Boolean(
+      mainActiveForDef &&
+        (hasTotemSupport || initialMainGroup.gems.some((gem) => {
+          const def = gem.enabled ? getGemById('poe2', gem.gemId) : undefined;
+          return def?.skillTypes?.some((type) => /Summons(?:Attack)?Totem/i.test(type));
+        }) ||
+          mainActiveForDef.tags.includes('totem') ||
+          (mainActiveForDef.skillTypes ?? []).some((t) => /^(?:Totem|Summons(?:Attack)?Totem|UsedByTotem)$/i.test(t)) ||
+          /mortar cannon|ballista|ancestral warrior|shockwave totem|dark effigy/i.test(mainActiveForDef.name.en)),
+    );
+    if (isTotemMain && cfg.rawInputs?.conditionSummonedTotemRecently !== false) {
+      db.setCondition('SummonedTotemRecently', true);
+    }
+    if (
+      isTotemMain &&
+      cfg.rawInputs?.totemsSummoned === undefined &&
+      cfg.rawInputs?.multiplierSummonedTotem === undefined
+    ) {
+      const totemLim = Math.max(1, 1 + Math.floor(db.sum('BASE', ['ActiveTotemLimit', 'ActiveBallistaTotemsLimit'])));
+      db.setCondition('HaveTotem', true);
+      db.setMultiplier('SummonedTotem', totemLim);
+      db.setMultiplier('ActiveTotem', totemLim);
+      db.setMultiplier('TotemsSummoned', totemLim);
+    }
+    const isDirectPlayerHit = Boolean(
+      mainActiveForDef &&
+        !mainActiveForDef.minionBase &&
+        !isTotemMain &&
+        ((mainActiveForDef.modFlags & ModFlag.Hit) !== 0 ||
+          mainActiveForDef.tags.includes('attack') ||
+          (mainActiveForDef.tags.includes('spell') && Boolean(mainActiveForDef.baseDamage))),
+    );
+    if (isDirectPlayerHit && cfg.rawInputs?.conditionHitRecently !== false) {
+      db.setCondition('HitRecently', true);
+      if (
+        mainActiveForDef &&
+        (mainActiveForDef.modFlags & (ModFlag.Attack | ModFlag.Melee)) === (ModFlag.Attack | ModFlag.Melee) &&
+        cfg.rawInputs?.conditionHitWithMeleeAttackRecently !== false
+      ) {
+        db.setCondition('HitWithMeleeAttackRecently', true);
+      }
+    }
+  }
+  if (chargesAndRage.maxRage > 0 && chargesAndRage.rage >= chargesAndRage.maxRage) {
+    db.setCondition('HaveMaximumRage', true);
+  }
+  if (effRageEffect > 0 && !db.flag('NoRageEffect')) {
+    const grantsSpell =
+      db.flag('Condition:RageSpellDamage') || db.flag('RageSpellDamage');
+    db.addMod({
+      name: 'Damage',
+      type: 'MORE',
+      value: effRageEffect,
+      flags: grantsSpell ? ModFlag.Spell : ModFlag.Attack,
+      keywordFlags: 0,
+      source: `Rage (${chargesAndRage.rage})`,
+    });
+  }
+  db.setCondition('WeaponSet1', build.activeWeaponSet === 1);
+  db.setCondition('WeaponSet2', build.activeWeaponSet === 2);
+
+  if (build.game === 'poe1' && activePower > 0) {
+    db.addMod({
+      name: 'CritChance',
+      type: 'INC',
+      value: activePower * 50,
+      flags: 0,
+      keywordFlags: 0,
+      source: `Power Charges (${activePower})`,
+    });
+    if (db.flag('InnerConviction')) {
+      db.addMod({
+        name: 'Damage',
+        type: 'MORE',
+        value: activePower * 3,
+        flags: ModFlag.Spell,
+        keywordFlags: 0,
+        source: `Inner Conviction (${activePower} Power Charges)`,
+      });
+    }
+  }
+  const convertsFrenzyToAffliction = build.game === 'poe1' && db.flag('AfflictionChargesInsteadOfFrenzy');
+  const countsAsMaxFrenzy = uniqueGearResult.ralakeshCharges.frenzy || db.flag('CountAsMaxFrenzyCharges');
+  const ordinaryFrenzy = convertsFrenzyToAffliction && !countsAsMaxFrenzy ? 0 : activeFrenzy;
+  if (build.game === 'poe1' && activeFrenzy > 0) {
+    // Gaining alternate charges is independent of Ralakesh's counted ordinary charges.
+    if (convertsFrenzyToAffliction && cfg.useFrenzyCharges) {
+      db.setMultiplier('AfflictionCharge', activeFrenzy);
+      db.addMod({
+        name: 'Damage',
+        type: 'MORE',
+        value: activeFrenzy * 8,
+        flags: 0,
+        keywordFlags: KeywordFlag.Ailment,
+        source: `Affliction Charges (${activeFrenzy})`,
+      });
+    }
+    if (ordinaryFrenzy > 0) {
+      db.addMod({ name: 'Speed', type: 'INC', value: ordinaryFrenzy * 4, flags: ModFlag.Attack, keywordFlags: 0, source: `Frenzy Charges (${ordinaryFrenzy})` });
+      db.addMod({ name: 'Speed', type: 'INC', value: ordinaryFrenzy * 4, flags: ModFlag.Spell, keywordFlags: 0, source: `Frenzy Charges (${ordinaryFrenzy})` });
+      db.addMod({ name: 'Damage', type: 'MORE', value: ordinaryFrenzy * 4, flags: 0, keywordFlags: 0, source: `Frenzy Charges (${ordinaryFrenzy})` });
+    }
+    db.setMultiplier('FrenzyCharge', ordinaryFrenzy);
+    db.setStat('FrenzyCharges', ordinaryFrenzy);
+  }
+  if (build.game === 'poe1' && activeEndurance > 0) {
+    // Official PoE 1 3.25+ / 3.30 Endurance Charges: +4% Phys & Ele Damage Reduction per charge (no longer +4% Ele Res)
+    db.addMod({ name: 'PhysDamageReduction', type: 'BASE', value: activeEndurance * 4, flags: 0, keywordFlags: 0, source: `Endurance Charges (${activeEndurance})` });
+  }
+  injectChargeScaling(db, 'Power', activePower);
+  injectChargeScaling(db, 'Frenzy', ordinaryFrenzy);
+  injectChargeScaling(db, 'Endurance', activeEndurance);
+
+  if (cfg.enemyTaunted) {
+    const tauntDmg = db.sum('BASE', 'TauntedEnemyDamageTaken');
+    if (tauntDmg > 0) {
+      db.addMod({
+        name: 'EnemyDamageTaken',
+        type: 'INC',
+        value: tauntDmg,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Worthy Foe (Taunted Enemy)',
+      });
+    }
+    if (db.flag('TauntedHitsCantBeEvaded')) {
+      db.addMod({
+        name: 'HitsCantBeEvaded',
+        type: 'FLAG',
+        value: true,
+        flags: ModFlag.Attack,
+        keywordFlags: 0,
+        source: 'Worthy Foe (Taunted Enemy)',
+      });
+    }
+  }
+
+  // Phase 17 endgame ascendancy / defence mechanics (after tree, items & custom mods load)
+  if (db.flag('BodyArmourDoubled') && bodyLocalArmour > 0) {
+    db.addMod({
+      name: 'Armour',
+      type: 'BASE',
+      value: bodyLocalArmour,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Unbreakable (Body Armour doubled)',
+    });
+  }
+  const esPerBodyEvasion = db.sum('BASE', 'EsPerBodyEvasion');
+  if (esPerBodyEvasion > 0 && bodyLocalEvasion > 0) {
+    db.addMod({
+      name: 'EnergyShield',
+      type: 'BASE',
+      value: Math.floor(bodyLocalEvasion * esPerBodyEvasion),
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Escape Artist (Body Armour Evasion)',
+    });
+  }
+  const evasionPerHelmetEs = db.sum('BASE', 'EvasionPerHelmetEs');
+  if (evasionPerHelmetEs > 0 && helmetLocalEs > 0) {
+    db.addMod({
+      name: 'Evasion',
+      type: 'BASE',
+      value: Math.floor(helmetLocalEs * evasionPerHelmetEs),
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Escape Artist (Helmet Energy Shield)',
+    });
+  }
+  const lifePerBodyEsPct = db.sum('BASE', 'LifePerBodyEsPct');
+  if (lifePerBodyEsPct > 0 && bodyLocalEs > 0) {
+    db.addMod({
+      name: 'Life',
+      type: 'BASE',
+      value: Math.floor((bodyLocalEs * lifePerBodyEsPct) / 100),
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Crimson Power (Body Armour Energy Shield)',
+    });
+  }
+  const lifeIncPerCorrupted = db.sum('BASE', 'LifeIncPerCorruptedItem');
+  if (lifeIncPerCorrupted > 0 && corruptedEquippedCount > 0) {
+    db.addMod({
+      name: 'Life',
+      type: 'INC',
+      value: lifeIncPerCorrupted * corruptedEquippedCount,
+      flags: 0,
+      keywordFlags: 0,
+      source: `Corrupted Items Equipped (${corruptedEquippedCount})`,
+    });
+  }
+  const moreDamagePerMastery = db.sum('BASE', 'MoreDamagePerMastery');
+  if (moreDamagePerMastery > 0) {
+    const masteryCount = build.game === 'poe1'
+      ? distinctMasteryTypes.size
+      : Object.keys(build.tree.masteryEffects ?? {}).length;
+    if (masteryCount > 0) {
+      db.addMod({
+        name: 'Damage',
+        type: 'MORE',
+        value: masteryCount * moreDamagePerMastery,
+        flags: 0,
+        keywordFlags: 0,
+        source: `Polymath (${masteryCount} Masteries)`,
+      });
+    }
+  }
+  // Crave the Slaughter: Every Rage also grants X% increased Attack Speed (scaled by RageEffect)
+  if (cfg.rage && cfg.rage > 0) {
+    const maxRage = Math.max(0, 30 + Math.round(db.sum('BASE', 'MaximumRage')));
+    const rageStacks = Math.min(maxRage, Math.max(0, Math.round(cfg.rage)));
+    const rageAsPerStack = db.sum('BASE', 'RageGrantsAttackSpeed');
+    const rageEffMult = Math.max(0, 1 + db.sum('INC', 'RageEffect') / 100);
+    const effRageAs = Math.floor(rageStacks * rageAsPerStack * rageEffMult + 1e-9);
+    if (effRageAs > 0) {
+      db.addMod({
+        name: 'Speed',
+        type: 'INC',
+        value: effRageAs,
+        flags: ModFlag.Attack,
+        keywordFlags: 0,
+        source: `Crave the Slaughter (${rageStacks} Rage)`,
+      });
+    }
+  }
+  return { attackShrines, usingTwoHanded, maxPower, maxFrenzy, maxEndurance, activePower, effEnemyDist };
+}

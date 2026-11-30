@@ -1,3 +1,4 @@
+// Originally wave12Worker1Poe1ChannelBrand.test.ts.
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { type Item, type PassiveNode } from '@webpob/core';

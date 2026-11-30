@@ -1,3 +1,4 @@
+// Originally wave10Worker1Poe2Margin.test.ts.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type Item } from '@webpob/core';
 import { createSamplePoe2Build, registerGemsData } from '@webpob/data';

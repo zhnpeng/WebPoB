@@ -1,3 +1,4 @@
+// Originally wave12Worker3Poe1MeleeGladiator.test.ts.
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build, GemInstance, Item } from '@webpob/core';

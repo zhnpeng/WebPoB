@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   createSamplePoe1Build,
   createSamplePoe2Build,
+  createEmptyBuild,
   createDefaultConfig,
   getTreeForGame,
   getGemById,
@@ -29,7 +30,9 @@ import { ModFlag, type Build, type Item } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
 import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
-import { ModDB } from './modDb.js';
+import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
+import { buildPoe2ConversionMatrix, convertDamage, DMG_BIT } from './damageConversion.js';
+import { computeDeflectChance, computeIncomingEvadeChance } from './calcDefence.js';
 import { evaluatePersistentBuffAndStanceSkills } from './multiPartAndMetaRuntime.js';
 import { evaluateSpiritReservations } from './spiritReservation.js';
 
@@ -72,6 +75,65 @@ function withCustomMods(build: Build, customMods: string): Build {
     },
   };
 }
+
+describe('Kernel F1–F6 isolated integration contracts', () => {
+  it('F1 resolves Intelligence before Strength-derived Life in a two-pass attribute dependency', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('+100 to Intelligence', 'F1'));
+    db.addMods(parseModLine('+1 to Strength per 10 Intelligence', 'F1'));
+    db.addMod({ name: 'Str', type: 'BASE', value: 14, flags: 0, keywordFlags: 0, source: 'F1 base' });
+    db.addMod({ name: 'Int', type: 'BASE', value: 32, flags: 0, keywordFlags: 0, source: 'F1 base' });
+    const stats = evaluateAttributesTwoPass(db);
+    expect(stats.int).toBe(132); expect(stats.str).toBe(27);
+    const build = createEmptyBuild('poe1');
+    build.classId = 'Witch'; build.level = 90;
+    build.config.customMods = '+100 to Intelligence\n+1 to Strength per 10 Intelligence';
+    expect(calculateBuild(build).defence.life).toBe(1131);
+  });
+  it('F2 refreshes conditional reads after an actor context change', () => {
+    const db = new ModDB();
+    db.addMod({ name: 'Damage', type: 'INC', value: 40, flags: 0, keywordFlags: 0,
+      source: 'F2', tags: [{ type: 'Condition', var: 'Onslaught' }] });
+    expect(db.sum('INC', 'Damage')).toBe(0);
+    db.setCondition('Onslaught', true);
+    expect(db.sum('INC', 'Damage')).toBe(40);
+    db.setCondition('Onslaught', false);
+    expect(db.sum('INC', 'Damage')).toBe(0);
+  });
+  it('F3 separates the single global conversion pass from skill-then-global composition', () => {
+    const sum = (skill: boolean) => (keys: string | string[]) => (Array.isArray(keys) ? keys : [keys])
+      .reduce((total, key) => total + ({ [skill ? 'SkillPhysicalDamageConvertToLightning' : 'PhysicalDamageConvertToLightning']: 50,
+        LightningDamageConvertToCold: 100 }[key] ?? 0), 0);
+    expect(buildPoe2ConversionMatrix(sum(false)).Physical).toMatchObject({ Lightning: 0.5, Cold: 0, mult: 0.5 });
+    expect(buildPoe2ConversionMatrix(sum(true)).Physical).toMatchObject({ Lightning: 0, Cold: 0.5, mult: 0.5 });
+    const base = { Physical: 100, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
+    const result = convertDamage({ game: 'poe1', baseMin: base, baseMax: base, sum: sum(false) });
+    expect(result.packets.Cold.get(DMG_BIT.Physical | DMG_BIT.Lightning | DMG_BIT.Cold)).toEqual([50, 50]);
+  });
+  it('F4 computes incoming evade and deflection independently from outgoing accuracy', () => {
+    expect(computeIncomingEvadeChance('poe2', 10007, 2028)).toBe(52);
+    expect(computeDeflectChance(10007, 2028)).toBe(56);
+    expect(computeDeflectChance(0, 2028)).toBe(0);
+  });
+  it('F5 clamps an exhausted damage MORE multiplier without affecting positive multipliers', () => {
+    const db = new ModDB();
+    for (const value of [-150, 30]) db.addMod({ name: 'Damage', type: 'MORE', value, flags: 0,
+      keywordFlags: 0, source: 'F5' });
+    expect(db.more('Damage')).toBe(0);
+    expect(db.more('Speed')).toBe(1);
+  });
+  it('F6 evaluates Accuracy-derived attack speed after Strength-derived Accuracy', () => {
+    const db = new ModDB();
+    db.addMods(parseModLine('Gain Accuracy Rating equal to twice your Strength', 'Undeniable'));
+    db.addMods(parseModLine('1% increased Attack Speed per 150 Accuracy Rating', 'Undeniable'));
+    db.setStat('Str', 1152);
+    db.addMod({ name: 'Accuracy', type: 'BASE', value: 706, flags: 0, keywordFlags: 0, source: 'F6 base' });
+    const accuracy = Math.round(db.calcStat('Accuracy').total);
+    db.setStat('Accuracy', accuracy);
+    expect(accuracy).toBe(3010);
+    expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(20);
+  });
+});
 
 describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
   describe('Trilingual modifier normalization and calculation mechanisms', () => {

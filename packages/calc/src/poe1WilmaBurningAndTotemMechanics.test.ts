@@ -1,3 +1,4 @@
+// Originally wave13Worker2Poe1Finish.test.ts.
 import { describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type GemDefinition, type Item } from '@webpob/core';
 import { createEmptyBuild, getGemsForGame, setRegisteredGems } from '@webpob/data';

@@ -1,0 +1,1082 @@
+/** Weapon/spell base damage, conversion and isolated gain-as-extra packets. */
+import type { CompiledGemMod, SkillGroup, WeaponBaseStats } from '@webpob/core';
+import type { DamagePackets } from './damageConversion.js';
+import type { SocketedGemBonusRule } from './gemBonus.js';
+import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
+import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
+import {
+  DAMAGE_TYPES,
+  KeywordFlag,
+  ModFlag,
+  type Build,
+  type CalcDefenceOutput,
+  type DamageType,
+  type GemDefinition,
+  type GemInstance,
+  type Item,
+  type PassiveNode,
+} from '@webpob/core';
+import { getGemById, getPoe2RunesData, getTreeForGame } from '@webpob/data';
+import { computeSmallPassiveEffectMultiplier, scaleSmallPassiveMods } from './ascendancyMods.js';
+import { resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { addDamagePacket, convertDamage, DMG_BIT } from './damageConversion.js';
+import { resolveGemBonuses } from './gemBonus.js';
+import { ModDB } from './modDb.js';
+import { parseModLines } from './modParser.js';
+import {
+  getPoe1SpellTotemLevel,
+  getPoe1TotemBaseLife,
+  resolvePoe1TotemLimit,
+} from './multiPartAndMetaRuntime.js';
+import { computeArchmageBonus, computeSkillSpecialDamage } from './offenceUpgrade.js';
+import { type ActorModBuses } from './skillActorRuntime.js';
+import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
+import type { PostPoolUniqueResult } from './uniqueMechanicsRuntime.js';
+
+export interface OffenceBaseDamageInput {
+  build: Build;
+  isAttack: boolean;
+  isDualWield: boolean;
+  mainWeaponStats: WeaponBaseStats | undefined;
+  offWeaponStats: WeaponBaseStats | undefined;
+  skillDb: ModDB;
+  flags: number;
+  kwFlags: number;
+  activeSkillData: Record<string, string | number | boolean> | undefined;
+  activeDef: GemDefinition;
+  effectiveSkillTypeSet: Set<string>;
+  usePartOverride: boolean;
+  resolvedPartStats: ResolvedSkillPartStats | undefined;
+  activeLevelEntry: { baseDamage?: Partial<Record<DamageType, [number, number]>>; attackDamageMultiplierPct?: number; damageEffectivenessPct?: number; manaCost?: number; stats?: string[]; compiledMods?: CompiledGemMod[]; skillData?: Record<string, number>; } | undefined;
+  activeLevel: number;
+  effectiveness: number;
+  resolvedPartOrBaseDmg: Partial<Record<DamageType, [number, number]>> | undefined;
+  levelFactor: number;
+  activeNameLower: string;
+  weaponStats: WeaponBaseStats | undefined;
+  hollowPalmActive: boolean;
+  activeWeapons: { main?: Item; off?: Item; };
+  expandPoe2LocalRunes: ((slot: string, item: Item) => Item) | undefined;
+  mainSlotLabel: "Weapon 1 Swap" | "Weapon 1";
+  groupEnemyDb: ModDB;
+  compatibleSupportNames: Set<string>;
+  mainGroup: SkillGroup;
+  _defence: CalcDefenceOutput;
+  postUniqueRes: PostPoolUniqueResult | undefined;
+  activePowerCharges: number;
+  xmlExplicitStages: number | undefined;
+  supportCandidates: { gem: GemDefinition; instance: GemInstance; enabled: boolean; preScaledBySquire?: boolean; }[];
+  baseBuses: ActorModBuses;
+  socketedRules: SocketedGemBonusRule[];
+  supportEffectiveLevels: Map<string, number>;
+}
+export interface OffenceBaseDamageResult {
+  isShieldOffHandAttack: boolean;
+  offHandSetMin: number | undefined;
+  isUnarmedConcoction: boolean;
+  linkedSupportNames: Set<string>;
+  specialSkillDmg: SkillSpecialDamageResult;
+  packets: DamagePackets;
+  forceMainHand: boolean;
+  offHandAttackTimeMs: number | undefined;
+  finalBaseMin: Record<DamageType, number>;
+  finalBaseMax: Record<DamageType, number>;
+  doubleHitsDualWield: boolean;
+  finalBaseAvg: Record<DamageType, number>;
+  effectiveness: number;
+}
+export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): OffenceBaseDamageResult {
+  const {
+    build, isAttack, isDualWield, mainWeaponStats,
+    offWeaponStats, skillDb, flags, kwFlags,
+    activeSkillData, activeDef, effectiveSkillTypeSet, usePartOverride,
+    resolvedPartStats, activeLevelEntry, activeLevel, resolvedPartOrBaseDmg,
+    levelFactor, activeNameLower, weaponStats, hollowPalmActive,
+    activeWeapons, expandPoe2LocalRunes, mainSlotLabel, groupEnemyDb,
+    compatibleSupportNames, mainGroup, _defence, postUniqueRes,
+    activePowerCharges, xmlExplicitStages, supportCandidates, baseBuses,
+    socketedRules, supportEffectiveLevels,
+  } = input;
+  let { effectiveness } = input;
+  const baseMin: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
+  const baseMax: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
+
+  if (build.game === 'poe1' && isAttack && isDualWield && mainWeaponStats && offWeaponStats) {
+    skillDb.setCondition('WieldingDifferentWeaponTypes', mainWeaponStats.weaponType !== offWeaponStats.weaponType);
+  }
+  const forceMainHand = build.game === 'poe1' && skillDb.flag('ForceMainHand', flags, kwFlags);
+  const doubleHitsDualWield = Boolean(
+    build.game === 'poe1' && isDualWield && !forceMainHand && activeSkillData?.doubleHitsWhenDualWielding,
+  );
+  const mainHandDamageScale = (dt: DamageType): number => {
+    if (!doubleHitsDualWield && !forceMainHand) return 1;
+    const names = ['Damage', `${dt}Damage`, ...(['Fire', 'Cold', 'Lightning'].includes(dt) ? ['ElementalDamage'] : [])];
+    const conditions = skillDb.getEvalContext().conditions;
+    const previousMain = Boolean(conditions.MainHandAttack);
+    const previousOff = Boolean(conditions.OffHandAttack);
+    skillDb.setCondition('MainHandAttack', false);
+    skillDb.setCondition('OffHandAttack', false);
+    const ordinary = skillDb.more(names, flags, kwFlags) * Math.max(0, 1 + skillDb.sum('INC', names, flags, kwFlags) / 100);
+    skillDb.setCondition('MainHandAttack', true);
+    const mainNames = [...names, 'MainHandDamage'];
+    const main = skillDb.more(mainNames, flags, kwFlags) * Math.max(0, 1 + skillDb.sum('INC', mainNames, flags, kwFlags) / 100);
+    skillDb.setCondition('MainHandAttack', previousMain);
+    skillDb.setCondition('OffHandAttack', previousOff);
+    return ordinary > 0 ? main / ordinary : 1;
+  };
+  if (build.game === 'poe2' && isDualWield && activeSkillData?.doubleHitsWhenDualWielding) {
+    skillDb.addMod({
+      name: 'DPS',
+      type: 'MORE',
+      value: 100,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Hits with both weapons',
+    });
+  }
+  const rawOffHandMin = activeSkillData?.setOffHandPhysicalMin ?? activeDef.skillData?.setOffHandPhysicalMin;
+  const rawOffHandMax = activeSkillData?.setOffHandPhysicalMax ?? activeDef.skillData?.setOffHandPhysicalMax;
+  const rawOffHandFireMin = activeSkillData?.setOffHandFireMin ?? activeDef.skillData?.setOffHandFireMin;
+  const rawOffHandFireMax = activeSkillData?.setOffHandFireMax ?? activeDef.skillData?.setOffHandFireMax;
+  const rawOffHandAtkTime = activeSkillData?.setOffHandAttackTime ?? activeDef.skillData?.setOffHandAttackTime;
+  const offHandSetMin = typeof rawOffHandMin === 'number' ? rawOffHandMin : undefined;
+  const offHandSetMax = typeof rawOffHandMax === 'number' ? rawOffHandMax : undefined;
+  const offHandFireMin = typeof rawOffHandFireMin === 'number' ? rawOffHandFireMin : undefined;
+  const offHandFireMax = typeof rawOffHandFireMax === 'number' ? rawOffHandFireMax : undefined;
+  const offHandAttackTimeMs =
+    typeof rawOffHandAtkTime === 'number' && rawOffHandAtkTime > 0
+      ? rawOffHandAtkTime
+      : undefined;
+  const isShieldOffHandAttack =
+    offHandSetMin !== undefined ||
+    offHandFireMin !== undefined ||
+    offHandAttackTimeMs !== undefined;
+  if (isShieldOffHandAttack) {
+    skillDb.setCondition('OffHandAttack', true);
+  }
+  const isUnarmedConcoction =
+    effectiveSkillTypeSet.has('requiresoffhandnotweapon') ||
+    (build.game === 'poe2' && /\bconcoction\b/i.test(activeDef.name.en));
+
+  if (isAttack) {
+    const partAtkMultPct = usePartOverride ? resolvedPartStats?.attackDamageMultiplierPct : undefined;
+    const baseAtkPct =
+      partAtkMultPct ??
+      activeLevelEntry?.attackDamageMultiplierPct ??
+      activeDef.attackDamageMultiplierPct ??
+      100;
+    const atkMult =
+      activeLevelEntry || partAtkMultPct !== undefined
+        ? baseAtkPct / 100
+        : (baseAtkPct / 100) * Math.pow(1.03, activeLevel - 20);
+    // PoB 2 CalcOffence.lua:4131-4136: all PoE 2 attacks (including Concoctions) scale added flat damage by level-scaled `baseMultiplier` (`atkMult`)
+    if (build.game === 'poe2') {
+      effectiveness = atkMult;
+    }
+    if (isShieldOffHandAttack) {
+      if (offHandSetMin !== undefined && offHandSetMax !== undefined) {
+        baseMin.Physical += offHandSetMin * atkMult;
+        baseMax.Physical += offHandSetMax * atkMult;
+      }
+      if (offHandFireMin !== undefined && offHandFireMax !== undefined) {
+        baseMin.Fire += offHandFireMin * atkMult;
+        baseMax.Fire += offHandFireMax * atkMult;
+      }
+      // `off_hand_minimum/maximum_added_physical_damage_per_15_shield_armour_and_evasion_rating` uses `statList` in PoB
+      // so `cmods` has the per-15 base value without a single-stat PerStat tag; add remaining `(chunks - 1)` shield bonus here.
+      const shieldArmEva =
+        (skillDb.getEvalContext().stats['ArmourOnWeapon 2'] ?? 0) +
+        (skillDb.getEvalContext().stats['EvasionOnWeapon 2'] ?? 0);
+      const chunks15 = Math.floor(shieldArmEva / 15);
+      if (chunks15 > 1) {
+        const cmodsList = activeLevelEntry?.compiledMods ?? activeDef.compiledMods ?? [];
+        const per15Min = cmodsList.find(
+          (m) =>
+            m.name === 'PhysicalMin' &&
+            typeof m.value === 'number' &&
+            m.tags?.some((t) => t.type === 'Condition' && t.var === 'OffHandAttack') &&
+            !m.tags?.some((t) => t.type === 'PerStat'),
+        );
+        const per15Max = cmodsList.find(
+          (m) =>
+            m.name === 'PhysicalMax' &&
+            typeof m.value === 'number' &&
+            m.tags?.some((t) => t.type === 'Condition' && t.var === 'OffHandAttack') &&
+            !m.tags?.some((t) => t.type === 'PerStat'),
+        );
+        if (per15Min && typeof per15Min.value === 'number') {
+          baseMin.Physical += per15Min.value * (chunks15 - 1) * atkMult;
+        }
+        if (per15Max && typeof per15Max.value === 'number') {
+          baseMax.Physical += per15Max.value * (chunks15 - 1) * atkMult;
+        }
+      }
+    } else if (isUnarmedConcoction) {
+      const srcDmg = resolvedPartOrBaseDmg;
+      if (srcDmg) {
+        for (const dt of DAMAGE_TYPES) {
+          const range = srcDmg[dt];
+          if (range) {
+            baseMin[dt] += range[0] * levelFactor;
+            baseMax[dt] += range[1] * levelFactor;
+          }
+        }
+      }
+      // PoE 1 Poisonous Concoction / of Bouncing: Added Chaos Damage from highest-recovery equipped Life Flask
+      // Official PoB1 (CalcSetup.lua / act_dex.lua): uses the flask's local recovery amount (base * quality * local inc)
+      // scaled by `ChaosPerLifeFlaskPercent` (gem level scaling), and only when Part 2 ("Life") is active (not Part 1 "No Flask").
+      if (
+        build.game === 'poe1' &&
+        activeNameLower.startsWith('poisonous concoction') &&
+        (resolvedPartStats?.partIndex ?? 2) !== 1
+      ) {
+        let bestFlaskLife = 0;
+        // CalcSetup uses Item.flaskData.lifeTotal, computed from local recovery and quality.
+        // Global recovery/effect modifiers change recovery on use, not the flask's item amount.
+        const lifeBases: Record<string, number> = {
+          small: 70, medium: 150, large: 250, greater: 360, grand: 640,
+          giant: 830, colossal: 1000, sacred: 1200, hallowed: 1990,
+          sanctified: 1460, divine: 2400, eternal: 2080,
+        };
+        for (const fSlot of ['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] as const) {
+          const fId = build.equipped[fSlot];
+          const fItem = fId ? build.items[fId] : undefined;
+          if (!fItem || !/life flask/i.test(fItem.baseName)) continue;
+          const bn = fItem.baseName.toLowerCase();
+          const baseType = bn.match(/\b(\w+) life flask\b/)?.[1] ?? '';
+          const rawBase = lifeBases[baseType] ?? 0;
+          let localRecInc = 0;
+          for (const fl of [...fItem.implicits, ...fItem.explicits]) {
+            const mInc = fl.match(/(\d+)%\s+increased\s+(?:Amount\s+Recovered|Life\s+Recovered)/i);
+            if (mInc) localRecInc += Number(mInc[1]);
+            const mRed = fl.match(/(\d+)%\s+reduced\s+(?:Amount\s+Recovered|Life\s+Recovered)/i);
+            if (mRed) localRecInc -= Number(mRed[1]);
+          }
+          const qualMult = 1 + Math.max(0, fItem.quality || 0) / 100;
+          const totalRec = rawBase * qualMult * Math.max(0, 1 + localRecInc / 100);
+          if (totalRec > bestFlaskLife) bestFlaskLife = totalRec;
+        }
+        if (bestFlaskLife > 0) {
+          const gemFlaskPct = skillDb.sum('BASE', 'ChaosPerLifeFlaskPercent', flags, kwFlags);
+          const flaskPct =
+            gemFlaskPct > 0
+              ? gemFlaskPct / 100
+              : activeNameLower.includes('bouncing')
+                ? 0.18
+                : 0.09;
+          const flatFlaskChaos = bestFlaskLife * flaskPct;
+          baseMin.Chaos += flatFlaskChaos;
+          baseMax.Chaos += flatFlaskChaos;
+        }
+      }
+    } else if (typeof activeSkillData?.setMainHandPhysicalMin === 'number' &&
+      typeof activeSkillData.setMainHandPhysicalMax === 'number') {
+      baseMin.Physical += activeSkillData.setMainHandPhysicalMin * atkMult;
+      baseMax.Physical += activeSkillData.setMainHandPhysicalMax * atkMult;
+    } else if (isDualWield && mainWeaponStats && offWeaponStats) {
+      const dwDiv = doubleHitsDualWield || forceMainHand ? 1 : 2;
+      const mainPhysicalScale = mainHandDamageScale('Physical');
+      baseMin.Physical += ((mainWeaponStats.physicalMin * mainPhysicalScale + (forceMainHand ? 0 : offWeaponStats.physicalMin)) / dwDiv) * atkMult;
+      baseMax.Physical += ((mainWeaponStats.physicalMax * mainPhysicalScale + (forceMainHand ? 0 : offWeaponStats.physicalMax)) / dwDiv) * atkMult;
+      for (const dt of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+        const mRange = mainWeaponStats.elementalDamage?.[dt];
+        const oRange = forceMainHand ? undefined : offWeaponStats.elementalDamage?.[dt];
+        if (mRange || oRange) {
+          const mainScale = mainHandDamageScale(dt);
+          baseMin[dt] += (((mRange?.[0] ?? 0) * mainScale + (oRange?.[0] ?? 0)) / dwDiv) * atkMult;
+          baseMax[dt] += (((mRange?.[1] ?? 0) * mainScale + (oRange?.[1] ?? 0)) / dwDiv) * atkMult;
+        }
+      }
+    } else {
+      const wMin = Number(activeSkillData?.setMainHandPhysicalMin ?? weaponStats?.physicalMin ?? (hollowPalmActive ? 2 : 15));
+      const wMax = Number(activeSkillData?.setMainHandPhysicalMax ?? weaponStats?.physicalMax ?? (hollowPalmActive ? 5 : 30));
+      if (!skillDb.flag('DealNoPhysical', flags, kwFlags)) {
+        baseMin.Physical += wMin * atkMult;
+        baseMax.Physical += wMax * atkMult;
+      }
+      // PoE 2 Amazon Penetrate: "Gain Added Physical Damage equal to 25% of the Accuracy Rating on the Weapon"
+      // Guard against double-counting when ascendancyMods.ts already emitted AmazonPenetrateWeaponAccPct.
+      if (
+        build.game === 'poe2' &&
+        activeWeapons.main &&
+        skillDb.sum('BASE', 'AmazonPenetrateWeaponAccPct') === 0
+      ) {
+        const accAsPhysPct = skillDb.sum('BASE', 'WeaponAccuracyAsAddedPhysPct', flags, kwFlags);
+        if (accAsPhysPct > 0) {
+          const expandedMain = expandPoe2LocalRunes
+            ? expandPoe2LocalRunes(mainSlotLabel, activeWeapons.main)
+            : activeWeapons.main;
+          let weaponLocalAcc = 0;
+          const mainEnchants = (expandedMain as { enchants?: string[] }).enchants ?? [];
+          for (const rawL of [...mainEnchants, ...expandedMain.implicits, ...expandedMain.explicits]) {
+            const cl = rawL.replace(/^\{[^}]*\}/g, '').trim();
+            const mAcc = cl.match(/^\+(\d+)\s+to\s+Accuracy\s+Rating$/i);
+            if (mAcc) weaponLocalAcc += Number(mAcc[1]);
+          }
+          // Include unbaked local weapon runes (e.g. Greater Vision Rune: +120 Accuracy Rating, isLocalBaked=false)
+          const runeDs = getPoe2RunesData();
+          if (runeDs) {
+            const unbakedRuneRes = evaluatePoe2UnbakedSocketedRunes(
+              [{ slot: mainSlotLabel, item: expandedMain }],
+              build.game,
+              { datasetRunes: runeDs },
+            );
+            for (const entry of unbakedRuneRes.addedStatLines) {
+              for (const rawL of entry.lines) {
+                const cl = rawL.replace(/^\{[^}]*\}/g, '').trim();
+                const mAcc = cl.match(/^\+?(\d+)\s+to\s+Accuracy\s+Rating$/i);
+                if (mAcc) weaponLocalAcc += Number(mAcc[1]);
+              }
+            }
+          }
+          if (weaponLocalAcc > 0) {
+            const addedPhys = Math.floor((weaponLocalAcc * accAsPhysPct) / 100 + 1e-9);
+            baseMin.Physical += addedPhys * atkMult;
+            baseMax.Physical += addedPhys * atkMult;
+          }
+        }
+      }
+      if (weaponStats?.elementalDamage) {
+        for (const [el, range] of Object.entries(weaponStats.elementalDamage)) {
+          if (!range) continue;
+          const dt = el as DamageType;
+          baseMin[dt] += range[0] * atkMult;
+          baseMax[dt] += range[1] * atkMult;
+        }
+      }
+      const srcDmg = resolvedPartOrBaseDmg;
+      if (srcDmg) {
+        for (const dt of DAMAGE_TYPES) {
+          const range = srcDmg[dt];
+          if (range) {
+            baseMin[dt] += range[0] * levelFactor;
+            baseMax[dt] += range[1] * levelFactor;
+          }
+        }
+      }
+    }
+  } else if (resolvedPartOrBaseDmg) {
+    const srcDmg = resolvedPartOrBaseDmg;
+    for (const dt of DAMAGE_TYPES) {
+      const range = srcDmg[dt];
+      if (range) {
+        baseMin[dt] += range[0] * levelFactor;
+        baseMax[dt] += range[1] * levelFactor;
+      }
+    }
+  }
+  if (build.game === 'poe1') {
+    for (const type of DAMAGE_TYPES) {
+      baseMin[type] += skillDb.sum('BASE', `SkillBase${type}Min`, flags, kwFlags);
+      baseMax[type] += skillDb.sum('BASE', `SkillBase${type}Max`, flags, kwFlags);
+      // Marks add damage to the hit after the skill's damage effectiveness.
+      baseMin[type] += groupEnemyDb.sum('BASE', `Self${type}Min`, flags, kwFlags);
+      baseMax[type] += groupEnemyDb.sum('BASE', `Self${type}Max`, flags, kwFlags);
+    }
+  }
+  // Supplement any missing damage types from `activeSkillData` (e.g. PoE 2 Cold-Infused Spark, Penance Brand, item skills)
+  if (activeSkillData) {
+    for (const dt of DAMAGE_TYPES) {
+      const sMin = activeSkillData[`${dt}Min`];
+      const sMax = activeSkillData[`${dt}Max`];
+      if (typeof sMin === 'number' && typeof sMax === 'number' && (sMin > 0 || sMax > 0)) {
+        if (baseMin[dt] === 0 && baseMax[dt] === 0) {
+          baseMin[dt] = sMin;
+          baseMax[dt] = sMax;
+        }
+      }
+    }
+    // PoE 1 Blade Blast of Dagger Detonation (`gainPercentBaseDaggerDamageToSpells`, e.g. 675% of main-hand dagger base damage)
+    const daggerPct = activeSkillData.gainPercentBaseDaggerDamageToSpells;
+    if (build.game === 'poe1' && !isAttack && typeof daggerPct === 'number' && daggerPct > 0) {
+      const daggerWeapons = [
+        { stats: mainWeaponStats, item: activeWeapons.main },
+        { stats: offWeaponStats, item: activeWeapons.off },
+      ].filter(({ stats, item }) => stats && (stats.weaponType === 'Dagger' ||
+        [...(item?.implicits ?? []), ...(item?.explicits ?? [])].some((line) => /Counts as all One Handed Melee Weapon Types/i.test(line))));
+      const mult = daggerPct / 100 / Math.max(1, daggerWeapons.length);
+      for (const dt of DAMAGE_TYPES) {
+        const ranges = daggerWeapons.map(({ stats }) => dt === 'Physical'
+          ? [stats!.physicalMin, stats!.physicalMax]
+          : stats!.elementalDamage?.[dt] ?? [0, 0]);
+        baseMin[dt] += Math.floor(ranges.reduce((sum, range) => sum + range[0]!, 0) * mult);
+        baseMax[dt] += Math.floor(ranges.reduce((sum, range) => sum + range[1]!, 0) * mult);
+      }
+    }
+  }
+
+  // Detect active special support / buff gems (Rakiata's Flow, Garukhan's Resolve, Archmage, Ephemeral Edge, Righteous Fire)
+  const linkedSupportNames = new Set<string>(compatibleSupportNames);
+  if (build.game === 'poe1' && isAttack) {
+    if (linkedSupportNames.has('damage on full life') && !skillDb.flag('ChaosInoculation')) {
+      skillDb.setCondition('FullLife', Boolean(build.config.conditionFullLife || build.config.rawInputs?.conditionFullLife));
+    }
+    const feedingFrenzy = build.config.rawInputs?.feedingFrenzyFeedingFrenzyActive === true && build.skills.some((group) => group.enabled && group.gems.some((gem) =>
+      gem.enabled && gem.gemId === 'poe1_supportfeedingfrenzy' && gem.enableGlobal1 !== false));
+    if (feedingFrenzy) skillDb.addMod({ name: 'Speed', type: 'INC', value: 10,
+      flags: ModFlag.Attack, keywordFlags: 0, source: 'Feeding Frenzy' });
+  }
+  let archmageLevel = 0;
+  for (const gi of mainGroup.gems) {
+    if (!gi.enabled) continue;
+    const d = getGemById(build.game, gi.gemId);
+    if (!d) continue;
+    const lowerEn = d.name.en.trim().toLowerCase();
+    linkedSupportNames.add(lowerEn);
+    if (lowerEn === 'archmage' || lowerEn === 'archmage support') {
+      archmageLevel = Math.max(archmageLevel, gi.level);
+    }
+  }
+  if (build.game === 'poe2' && archmageLevel === 0) {
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      for (const gi of grp.gems) {
+        if (!gi.enabled) continue;
+        const d = getGemById(build.game, gi.gemId);
+        if (d && d.name.en.trim().toLowerCase() === 'archmage') {
+          archmageLevel = Math.max(archmageLevel, gi.level);
+        }
+      }
+    }
+  }
+  let rfBuffLevel = 0;
+  let rfArcaneDevotionLevel = 0;
+  if (build.game === 'poe1' && activeDef.name.en.trim().toLowerCase() !== 'righteous fire') {
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      for (const gi of grp.gems) {
+        if (!gi.enabled) continue;
+        const d = getGemById(build.game, gi.gemId);
+        const dn = d?.name.en.trim().toLowerCase();
+        if (dn === 'righteous fire') {
+          rfBuffLevel = Math.max(rfBuffLevel, gi.level);
+        } else if (dn === 'righteous fire of arcane devotion') {
+          rfArcaneDevotionLevel = Math.max(rfArcaneDevotionLevel, gi.level);
+        }
+      }
+    }
+  }
+  if (rfBuffLevel > 0 && !isAttack) {
+    const alreadyHasRfSpellMore = skillDb
+      .calcStat('Damage', flags, kwFlags)
+      .sources.some((s) => s.type === 'MORE' && s.source.toLowerCase().includes('righteous fire'));
+    if (!alreadyHasRfSpellMore) {
+      skillDb.addMod({
+        name: 'Damage',
+        type: 'MORE',
+        value: 20 + (rfBuffLevel - 1),
+        flags: ModFlag.Spell,
+        keywordFlags: 0,
+        source: `Righteous Fire (Lv.${rfBuffLevel})`,
+      });
+    }
+  }
+  if (
+    rfArcaneDevotionLevel > 0 &&
+    !isAttack &&
+    _defence.lifeUnreserved > 1 &&
+    _defence.mana > 0
+  ) {
+    const alreadyHasRfArcCastMore = skillDb
+      .calcStat('Speed', flags, kwFlags)
+      .sources.some((s) => s.type === 'MORE' && s.source.toLowerCase().includes('righteous fire'));
+    if (!alreadyHasRfArcCastMore) {
+      skillDb.addMod({
+        name: 'Speed',
+        type: 'MORE',
+        value: 5 + (rfArcaneDevotionLevel - 1),
+        flags: ModFlag.Cast,
+        keywordFlags: 0,
+        source: `Righteous Fire of Arcane Devotion (Lv.${rfArcaneDevotionLevel})`,
+      });
+    }
+  }
+
+  const hasEphemeralEdge = Boolean(
+    activeWeapons.main && activeWeapons.main.name.trim().toLowerCase() === 'ephemeral edge',
+  );
+  const ephemeralAlreadyApplied = (postUniqueRes?.ephemeralEdgeLightningMax ?? 0) > 0;
+  const isDetonateDeadHandledByPart = Boolean(resolvedPartStats?.corpseExplosionDamageType);
+  const hasCompiledSkillMods = Boolean(
+    (activeLevelEntry?.compiledMods ?? activeDef.compiledMods)?.length ||
+      activeLevelEntry?.skillData ||
+      activeDef.skillData,
+  );
+  const hasSkillDotData = Boolean(
+    activeSkillData &&
+      (typeof activeSkillData.PhysicalDot === 'number' ||
+        typeof activeSkillData.FireDot === 'number' ||
+        typeof activeSkillData.ColdDot === 'number' ||
+        typeof activeSkillData.LightningDot === 'number' ||
+        typeof activeSkillData.ChaosDot === 'number' ||
+        activeSkillData.dotDamageByType),
+  );
+  const flickExtraPowerCharge =
+    build.game === 'poe2' &&
+    activeNameLower === 'flicker strike' &&
+    weaponStats?.weaponType === 'Quarterstaff' &&
+    skillDb.flag('QuarterstaffSkillsConsumeAdditionalPowerCharge', flags, kwFlags)
+      ? 1
+      : 0;
+  const specialSkillDmg = computeSkillSpecialDamage(
+    isDetonateDeadHandledByPart ? '__dd_handled_by_part__' : activeDef.name.en,
+    build.game,
+    {
+      gemLevel: activeLevel,
+      enemyLevel: build.config.enemyLevel,
+      maxLife: _defence.life,
+      maxMana: _defence.mana,
+      maxEs: _defence.energyShield,
+      ephemeralEdge: isAttack && hasEphemeralEdge && !ephemeralAlreadyApplied,
+      ...(build.game === 'poe1' && hasEphemeralEdge ? {
+        ephemeralEdgePct: Number(activeWeapons.main?.explicits.map((line) =>
+          line.match(/Added Maximum Lightning Damage equal to ([\d.]+)% of (?:your|player'?s?) Maximum Energy Shield/i)?.[1]
+        ).find((value) => value !== undefined) ?? 20),
+      } : {}),
+      powerCharges: activePowerCharges > 0 ? activePowerCharges + flickExtraPowerCharge : 0,
+      stages:
+        xmlExplicitStages ??
+        (build.game === 'poe1' && activeNameLower === 'vaal flameblast' ? 15 : undefined),
+      isChannelling: activeDef.tags.some((t) => t.toLowerCase() === 'channelling'),
+      hasCompiledSkillMods,
+      hasSkillDotData,
+    },
+  );
+  for (const dt of DAMAGE_TYPES) {
+    const extraRange = specialSkillDmg.flatAddedDamage[dt];
+    if (extraRange) {
+      const addedEffectiveness = build.game === 'poe1' && isAttack && hasEphemeralEdge &&
+        !ephemeralAlreadyApplied && dt === 'Lightning' ? effectiveness : 1;
+      baseMin[dt] += extraRange.min * addedEffectiveness;
+      baseMax[dt] += extraRange.max * addedEffectiveness;
+    }
+  }
+  if (specialSkillDmg.hitMoreMult !== 1) {
+    skillDb.addMod({
+      name: 'Damage',
+      type: 'MORE',
+      value: (specialSkillDmg.hitMoreMult - 1) * 100,
+      flags: ModFlag.Hit,
+      keywordFlags: 0,
+      source: `${activeDef.name.en} Stage/Skill Multiplier`,
+    });
+  }
+
+  // PoE 1 Archmage fallback; compiled modifiers already use the effective support level.
+  if (build.game === 'poe1' && archmageLevel > 0 && !isAttack) {
+    const lMaxEntry = skillDb.entriesByPrefix('LightningMax').find(([k]) => k === 'LightningMax');
+    const hasArchmageFlat = Boolean(
+      lMaxEntry && lMaxEntry[1].some((m) => m.type === 'BASE' && /archmage/i.test(m.source)),
+    );
+    const am = computeArchmageBonus('poe1', _defence.manaUnreserved, archmageLevel);
+    if (!hasArchmageFlat && am.flatLightningMax > 0) {
+      baseMin.Lightning += am.flatLightningMin * effectiveness;
+      baseMax.Lightning += am.flatLightningMax * effectiveness;
+    }
+  }
+  // PoE 1 Mind of the Council: Attacks have Added Lightning Damage equal to X% of Maximum Mana
+  if (build.game === 'poe1' && isAttack && _defence.mana > 0) {
+    const motcPct = skillDb.sum('BASE', 'MindOfTheCouncilManaPct', flags, kwFlags);
+    if (motcPct > 0) {
+      const motcFlat = Math.floor((_defence.mana * motcPct) / 100);
+      baseMin.Lightning += motcFlat * effectiveness;
+      baseMax.Lightning += motcFlat * effectiveness;
+    }
+  }
+
+  // PoE 1 Sacrifice Support (`sacrificeLifePercent` * `sacrificeLifeAsChaos` -> flat Chaos Spell Damage)
+  if (build.game === 'poe1' && !isAttack && compatibleSupportNames.has('sacrifice') && _defence.life > 1) {
+    if ((kwFlags & KeywordFlag.Totem) !== 0) {
+      skillDb.setStat('ActiveTotemLimit', resolvePoe1TotemLimit(skillDb, flags, kwFlags,
+        compatibleSupportNames.has('ballista totem') || effectiveSkillTypeSet.has('totemsareballistae')));
+    }
+    const sacEntry = supportCandidates.find((s) => s.gem.id === 'poe1_supportsacrifice');
+    const sacBonus = sacEntry ? resolveGemBonuses(sacEntry.gem, baseBuses.playerDb, socketedRules) : undefined;
+    const sacLv = sacEntry
+      ? supportEffectiveLevels.get(sacEntry.gem.id) ?? Math.min(40, Math.max(1, sacEntry.instance.level + (sacBonus?.levelBonus ?? 0)))
+      : 20;
+    const sacLvData = sacEntry ? resolveGemLevelEntry(sacEntry.gem, sacLv)?.skillData : undefined;
+    const sacLifePct = Number(
+      sacLvData?.sacrificeLifePercent ?? sacEntry?.gem.skillData?.sacrificeLifePercent ?? 20,
+    );
+    const sacAsChaos = Number(
+      sacLvData?.sacrificeLifeAsChaos ?? sacEntry?.gem.skillData?.sacrificeLifeAsChaos ?? 54,
+    );
+    const sacrificeLife = (kwFlags & KeywordFlag.Totem) !== 0
+      ? Math.round(getPoe1TotemBaseLife(Number(activeSkillData?.totemLevel ?? getPoe1SpellTotemLevel(activeLevel))) *
+          Math.max(0, 1 + skillDb.sum('INC', 'TotemLife', flags, kwFlags) / 100) *
+          skillDb.more('TotemLife', flags, kwFlags))
+      : _defence.lifeUnreserved;
+    const sacChaos = Math.floor(sacrificeLife * (sacLifePct / 100) * (sacAsChaos / 100));
+    if (sacChaos > 0) {
+      baseMin.Chaos += sacChaos * effectiveness;
+      baseMax.Chaos += sacChaos * effectiveness;
+    }
+  }
+
+  // Battlemage uses the resolved weapon, including an active Energy Blade transform.
+  if (build.game === 'poe1' && !isAttack && mainWeaponStats && skillDb.flag('Battlemage')) {
+    const ratio = (skillDb.max('MainHandWeaponDamageAppliesToSpells', flags, kwFlags) ?? 100) / 100;
+    baseMin.Physical += Math.floor(mainWeaponStats.physicalMin * ratio) * effectiveness;
+    baseMax.Physical += Math.floor(mainWeaponStats.physicalMax * ratio) * effectiveness;
+    for (const dt of ['Lightning', 'Cold', 'Fire', 'Chaos'] as const) {
+      const range = mainWeaponStats.elementalDamage?.[dt];
+      if (range) {
+        baseMin[dt] += Math.floor(range[0] * ratio) * effectiveness;
+        baseMax[dt] += Math.floor(range[1] * ratio) * effectiveness;
+      }
+    }
+  }
+
+  // PoE 1 Spellblade Support (adds 1H melee weapon / Energy Blade damage to Spells)
+  if (
+    build.game === 'poe1' &&
+    !isAttack &&
+    compatibleSupportNames.has('spellblade') &&
+    mainWeaponStats &&
+    !mainWeaponStats.twoHanded &&
+    mainWeaponStats.weaponType !== 'Wand' &&
+    mainWeaponStats.weaponType !== 'Bow'
+  ) {
+    const sbEntry = supportCandidates.find((s) => s.gem.id === 'poe1_supportspellblade');
+    const sbLv = sbEntry ? Math.min(40, Math.max(1, sbEntry.instance.level)) : 20;
+    const sbLvData = sbEntry ? resolveGemLevelEntry(sbEntry.gem, sbLv)?.skillData : undefined;
+    const sbPct = Number(
+      sbLvData?.spellbladeWeaponDamagePct ??
+        sbEntry?.gem.skillData?.spellbladeWeaponDamagePct ??
+        (115 + Math.min(20, sbLv) + Math.max(0, sbLv - 20) * 1.5),
+    );
+    const sbMult = (sbPct / 100) * effectiveness;
+    baseMin.Physical += mainWeaponStats.physicalMin * sbMult;
+    baseMax.Physical += mainWeaponStats.physicalMax * sbMult;
+    if (mainWeaponStats.elementalDamage) {
+      for (const [el, rng] of Object.entries(mainWeaponStats.elementalDamage)) {
+        if (!rng) continue;
+        const dt = el as DamageType;
+        baseMin[dt] += rng[0] * sbMult;
+        baseMax[dt] += rng[1] * sbMult;
+      }
+    }
+  }
+
+  // PoE 1 Spellslinger (adds Equipped Wand damage to supported Spells)
+  if (
+    build.game === 'poe1' &&
+    !isAttack &&
+    (skillDb.flag('Condition:SupportedBySpellslinger') ||
+      linkedSupportNames.has('spellslinger') ||
+      mainGroup.gems.some((g) => g.enabled && getGemById('poe1', g.gemId)?.id === 'poe1_spellslinger'))
+  ) {
+    const wands = [mainWeaponStats, offWeaponStats].filter(
+      (w): w is NonNullable<typeof w> => Boolean(w && w.weaponType === 'Wand'),
+    );
+    for (const w of wands) {
+      baseMin.Physical += w.physicalMin * effectiveness;
+      baseMax.Physical += w.physicalMax * effectiveness;
+      if (w.elementalDamage) {
+        for (const [el, rng] of Object.entries(w.elementalDamage)) {
+          if (!rng) continue;
+          const dt = el as DamageType;
+          baseMin[dt] += rng[0] * effectiveness;
+          baseMax[dt] += rng[1] * effectiveness;
+        }
+      }
+    }
+  }
+
+  // Add flat damage modifiers scaled by effectiveness (doubled when dual-wielding simultaneous hit skills)
+  const flatEffectiveness = doubleHitsDualWield ? effectiveness * 2 : effectiveness;
+  const redirectAddedDamage: DamageType | undefined = build.game === 'poe1' && isAttack
+    ? skillDb.flag('CryogenesisLightning') && _defence.int > Math.max(_defence.str, _defence.dex)
+      ? 'Lightning'
+      : skillDb.flag('CryogenesisCold') && _defence.dex > Math.max(_defence.str, _defence.int)
+        ? 'Cold' : undefined
+    : undefined;
+  for (const dt of DAMAGE_TYPES) {
+    const addMin = skillDb.sum('BASE', `${dt}Min`, flags, kwFlags);
+    const addMax = skillDb.sum('BASE', `${dt}Max`, flags, kwFlags);
+    const handEffectiveness = forceMainHand ? effectiveness * mainHandDamageScale(dt)
+      : doubleHitsDualWield ? effectiveness * (1 + mainHandDamageScale(dt)) : flatEffectiveness;
+    baseMin[redirectAddedDamage ?? dt] += addMin * handEffectiveness;
+    baseMax[redirectAddedDamage ?? dt] += addMax * handEffectiveness;
+  }
+  if (build.game === 'poe1' && isAttack && !isShieldOffHandAttack && mainWeaponStats) {
+    const lifeFire = skillDb.sum('BASE', 'WeaponAddedFireFromLifePct', flags, kwFlags) * _defence.life / 100;
+    const weaponMultiplier = (usePartOverride ? resolvedPartStats?.attackDamageMultiplierPct : undefined) ??
+      activeLevelEntry?.attackDamageMultiplierPct ?? activeDef.attackDamageMultiplierPct ?? 100;
+    baseMin[redirectAddedDamage ?? 'Fire'] += lifeFire * weaponMultiplier / 100;
+    baseMax[redirectAddedDamage ?? 'Fire'] += lifeFire * weaponMultiplier / 100;
+  }
+  // PoE 1 Champion: Master of Metal (`You and nearby Allies deal 6 to 12 added Physical Damage for each Impale on Enemy`)
+  if (build.game === 'poe1' && isAttack && skillDb.sum('BASE', 'ImpaleChance', flags, kwFlags) > 0) {
+    const momMin = skillDb.sum('BASE', 'MasterOfMetalPhysMinPerImpale');
+    const momMax = skillDb.sum('BASE', 'MasterOfMetalPhysMaxPerImpale');
+    // The generic parser already emits multiplier-tagged PhysicalMin/Max for
+    // this wording. Retain the fallback only when that semantic mod is absent.
+    const hasParsedMetalDamage = skillDb.entriesByPrefix('PhysicalMin').some(([, mods]) =>
+      mods.some((m) => m.tags?.some((tag) => tag.type === 'Multiplier' && tag.var === 'EnemyImpaleStacks')),
+    );
+    if ((momMin > 0 || momMax > 0) && !hasParsedMetalDamage) {
+      const momStacks = 5 + skillDb.sum('BASE', 'ImpaleStacksMax', flags, kwFlags);
+      baseMin.Physical += momMin * momStacks * flatEffectiveness;
+      baseMax.Physical += momMax * momStacks * flatEffectiveness;
+    }
+  }
+
+  // PoE 1 Flame Wall: Added Fire Damage to Projectiles passing through Flame Wall (`flameWallAddedDamage`)
+  if (
+    build.game === 'poe1' &&
+    (flags & ModFlag.Projectile) !== 0 &&
+    Boolean(build.config.rawInputs?.flameWallAddedDamage) &&
+    !skillDb.getEvalContext().conditions.FlameWallAddedDamage
+  ) {
+    skillDb.setCondition('FlameWallAddedDamage', true);
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
+        const gd = getGemById('poe1', gm.gemId);
+        if (!gd || gd.name.en.trim().toLowerCase() !== 'flame wall') continue;
+        const fwBonus = resolveGemBonuses(gd, baseBuses.playerDb, []);
+        const fwLv = Math.min(40, Math.max(1, gm.level + fwBonus.levelBonus));
+        const fwEntry = resolveGemLevelEntry(gd, fwLv);
+        const fwCmods = fwEntry?.compiledMods ?? gd.compiledMods ?? [];
+        const fMin = fwCmods.find((m) => m.name === 'FireMin' && typeof m.value === 'number')?.value;
+        const fMax = fwCmods.find((m) => m.name === 'FireMax' && typeof m.value === 'number')?.value;
+        if (typeof fMin === 'number' && typeof fMax === 'number' && fMax > 0) {
+          const lvScale = fwEntry ? 1 : Math.pow(1.08, fwLv - 20);
+          baseMin.Fire += fMin * lvScale * effectiveness;
+          baseMax.Fire += fMax * lvScale * effectiveness;
+        }
+        break;
+      }
+    }
+  }
+
+  // PoE 2 Amazon Penetrate: Attacks using your Weapons have Added Physical Damage equal to 25% of Weapon Accuracy
+  if (build.game === 'poe2' && isAttack && activeWeapons.main) {
+    const penAccPct = skillDb.sum('BASE', 'AmazonPenetrateWeaponAccPct', flags, kwFlags);
+    if (penAccPct > 0) {
+      const expandedMain = expandPoe2LocalRunes
+        ? expandPoe2LocalRunes(mainSlotLabel, activeWeapons.main)
+        : activeWeapons.main;
+      let localWepAcc = 0;
+      const mainEnchants = (expandedMain as { enchants?: string[] }).enchants ?? [];
+      for (const rawLine of [...mainEnchants, ...expandedMain.implicits, ...expandedMain.explicits]) {
+        const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
+        const mAcc = clean.match(/^\+?(\d+) to Accuracy Rating$/i);
+        if (mAcc) localWepAcc += Number(mAcc[1]);
+      }
+      // Include unbaked local weapon runes (e.g. Greater Vision Rune: +120 Accuracy Rating, isLocalBaked=false)
+      const runeDs = getPoe2RunesData();
+      if (runeDs) {
+        const unbakedRuneRes = evaluatePoe2UnbakedSocketedRunes(
+          [{ slot: mainSlotLabel, item: expandedMain }],
+          build.game,
+          { datasetRunes: runeDs },
+        );
+        for (const entry of unbakedRuneRes.addedStatLines) {
+          for (const rawLine of entry.lines) {
+            const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
+            const mAcc = clean.match(/^\+?(\d+) to Accuracy Rating$/i);
+            if (mAcc) localWepAcc += Number(mAcc[1]);
+          }
+        }
+      }
+      const addedPhysFromAcc = Math.floor((localWepAcc * penAccPct) / 100);
+      if (addedPhysFromAcc > 0) {
+        baseMin.Physical += addedPhysFromAcc * effectiveness;
+        baseMax.Physical += addedPhysFromAcc * effectiveness;
+      }
+    }
+  }
+
+  // PoE 2 Uptime Scaled Infernal Cry & Empowered / Ancestrally Boosted Attacks (`CalcOffence.lua:3458-3780`)
+  const isPoe2ExertableMelee =
+    build.game === 'poe2' &&
+    isAttack &&
+    ((flags & ModFlag.Melee) !== 0 || effectiveSkillTypeSet.has('melee') || effectiveSkillTypeSet.has('slam')) &&
+    !effectiveSkillTypeSet.has('neverexertable') &&
+    !effectiveSkillTypeSet.has('triggered') &&
+    !effectiveSkillTypeSet.has('otherthingusesskill') &&
+    activeNameLower !== 'mace strike';
+  if (isPoe2ExertableMelee) {
+    let infernalCryGem: { def: GemDefinition; level: number; quality: number; extraCdr: number; cdrMore: number } | undefined;
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      const icInst = grp.gems.find((g) => {
+        if (!g.enabled) return false;
+        const d = getGemById('poe2', g.gemId);
+        return Boolean(d && d.name.en.trim().toLowerCase() === 'infernal cry');
+      });
+      if (icInst) {
+        const icDef = getGemById('poe2', icInst.gemId)!;
+        let extraCdr = 0;
+        let cdrMore = 1;
+        for (const sg of grp.gems) {
+          if (!sg.enabled) continue;
+          const sd = getGemById('poe2', sg.gemId);
+          if (!sd || sd.category !== 'support') continue;
+          for (const mod of sd.compiledMods ?? []) {
+            if (mod.name !== 'CooldownRecovery' || typeof mod.value !== 'number') continue;
+            if (mod.type === 'INC') extraCdr += mod.value;
+            if (mod.type === 'MORE') cdrMore *= 1 + mod.value / 100;
+          }
+        }
+        infernalCryGem = { def: icDef, level: icInst.level, quality: icInst.quality ?? 0, extraCdr, cdrMore };
+        break;
+      }
+    }
+    const fixedAttackTime = offHandAttackTimeMs ??
+      (isShieldOffHandAttack && typeof activeSkillData?.attackTime === 'number' ? activeSkillData.attackTime : undefined);
+    const estWepAps = fixedAttackTime && fixedAttackTime > 0
+      ? 1000 / fixedAttackTime
+      : weaponStats?.attacksPerSecond ?? 1.2;
+    const estAtkSpd =
+      estWepAps *
+      (activeDef.attackSpeedMultiplier ?? 1) *
+      Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
+      skillDb.more('Speed', flags, kwFlags);
+    let infernalUptime = 0;
+    if (infernalCryGem) {
+      const icLv = Math.min(40, Math.max(1, infernalCryGem.level));
+      const lvEntry = resolveGemLevelEntry(infernalCryGem.def, icLv);
+      const icCmods = lvEntry?.compiledMods ?? infernalCryGem.def.compiledMods ?? [];
+      const basePerPower =
+        (icCmods.find((m) => m.name === 'InfernalExtraFireDamageMultiplier' && typeof m.value === 'number')?.value as number | undefined) ??
+        29 + icLv;
+      const qualPerPower = Math.trunc(Math.max(0, infernalCryGem.quality) * 0.5);
+      // PoB2 CalcPerform.lua:1413 & CalcOffence.lua:3504: InfernalExtraFireDamage = base + quality (not scaled by power/10)
+      const infernalExtraFire = basePerPower + qualPerPower;
+      const baseCd = typeof infernalCryGem.def.skillData?.cooldown === 'number' ? infernalCryGem.def.skillData.cooldown : 8;
+      const cryDb = baseBuses.playerDb;
+      const warcryKeywords = KeywordFlag.Warcry;
+      const speedStats = ['WarcrySpeed', 'Speed'];
+      const cdrStats = ['CooldownRecovery', 'WarcryCooldownRecovery', 'WarcryCooldownRecoveryRate'];
+      const cryTree = getTreeForGame(build.game, build.tree.treeVersion);
+      const crySmallPassiveMult = computeSmallPassiveEffectMultiplier(build.tree.allocatedNodeIds
+        .map((id) => cryTree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)));
+      const passiveDbForSet = (weaponSet: number) => {
+        const passiveDb = new ModDB();
+        const shared = new Set(build.tree.allocatedNodeIds);
+        const ids = weaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds;
+        for (const id of new Set(ids)) {
+          if (shared.has(id)) continue;
+          const node = cryTree.nodes[id];
+          if (!node) continue;
+          const mods = parseModLines(build.tree.nodeOverrides?.[id]?.stats ?? node.stats, `Warcry passive: ${id}`);
+          passiveDb.addMods(node.kind === 'small' && !node.ascendancyId
+            ? scaleSmallPassiveMods(mods, crySmallPassiveMult) : mods);
+        }
+        return passiveDb;
+      };
+      const activePassives = passiveDbForSet(build.activeWeaponSet);
+      // SkillsTab:GetSocketGroupWeaponSet uses the active weapon set for a
+      // group enabled in both sets, or its explicitly selected set otherwise.
+      const cryWeaponSets = build.skills.find((grp) => grp.enabled && grp.gems.some(
+        (gem) => gem.enabled && gem.gemId === infernalCryGem!.def.id))?.weaponSets;
+      const cryWeaponSet = cryWeaponSets?.includes(build.activeWeaponSet) || !cryWeaponSets?.length
+        ? build.activeWeaponSet : cryWeaponSets[0]!;
+      const passives = passiveDbForSet(cryWeaponSet);
+      const warcrySpdInc = cryDb.sum('INC', speedStats, 0, warcryKeywords) -
+        activePassives.sum('INC', speedStats, 0, warcryKeywords) + passives.sum('INC', speedStats, 0, warcryKeywords);
+      const cdrInc = cryDb.sum('INC', cdrStats, 0, warcryKeywords) + infernalCryGem.extraCdr -
+        activePassives.sum('INC', cdrStats, 0, warcryKeywords) + passives.sum('INC', cdrStats, 0, warcryKeywords);
+      const hasWarcryNoCooldown = skillDb.flag('WarcryNoCooldown');
+      const rawIcCd = baseCd / Math.max(0.1, (1 + cdrInc / 100) * infernalCryGem.cdrMore);
+      const effIcCd = hasWarcryNoCooldown ? 0 : Math.ceil(rawIcCd / 0.033 - 1e-9) * 0.033;
+      const effIcCast = 0.8 / Math.max(0.1, 1 + warcrySpdInc / 100);
+      // PoB2 CalcPerform.lua:2201-2211 & CalcOffence.lua:3487,3505:
+      // baseEmpowers = floor(min(warcryPower, 50) / 10); Boss/Pinnacle grants 20 WarcryPower (2 empowers), Normal=0.
+      // When baseEmpowers > 0, add ExtraEmpoweredAttacks (`Echoing Cry` / tree). WarcryMaxHit (`warcryMode=MAX`) forces 100%.
+      const isWarcryMaxHit = Boolean(
+        skillDb.flag('Condition:WarcryMaxHit') ||
+          skillDb.getEvalContext().conditions.WarcryMaxHit ||
+          String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX',
+      );
+      const warcryPowerOverride = skillDb.override('WarcryPower');
+      const baseBossPower = build.config.enemyIsBoss !== 'None' ? 20 : 0;
+      const rawWarcryPower =
+        warcryPowerOverride !== null
+          ? warcryPowerOverride
+          : Math.max(
+              (baseBossPower + skillDb.sum('BASE', 'WarcryPower')) *
+                Math.max(0, 1 + skillDb.sum('INC', 'WarcryPower') / 100),
+              skillDb.sum('BASE', 'MinimumWarcryPower'),
+            );
+      const basePowerEmpowers = Math.floor(Math.min(50, Math.max(0, rawWarcryPower)) / 10);
+      const directInfernalEmpowers = skillDb.sum('BASE', 'NumInfernalEmpowers');
+      const totalEmpowers =
+        basePowerEmpowers + directInfernalEmpowers > 0
+          ? (basePowerEmpowers +
+              directInfernalEmpowers +
+              skillDb.sum('BASE', 'ExtraEmpoweredAttacks')) *
+            skillDb.more('ExtraEmpoweredAttacks')
+          : 0;
+      const storedUses = Math.max(1, 1 + skillDb.sum('BASE', 'AdditionalCooldownUses'));
+      infernalUptime = isWarcryMaxHit
+        ? 1
+        : estAtkSpd > 0 && totalEmpowers > 0
+          ? Math.min(1, Math.min((totalEmpowers / estAtkSpd) / Math.max(0.1, effIcCd + effIcCast), 1) * storedUses)
+          : 0;
+      const scaledFireGain = infernalExtraFire * infernalUptime;
+      if (scaledFireGain > 0) {
+        skillDb.addMod({
+          name: 'DamageGainAsFire',
+          type: 'BASE',
+          value: scaledFireGain,
+          flags: ModFlag.Melee,
+          keywordFlags: 0,
+          source: 'Uptime Scaled Infernal Cry',
+        });
+      }
+    }
+    const maxEmpFlag =
+      skillDb.flag('MaxBoostedUptimeRatio', flags, kwFlags) ||
+      skillDb.flag('MaxEmpoweredUptimeRatio', flags, kwFlags);
+    const fowCd = skillDb.sum('BASE', 'FistOfWarCooldown', flags, kwFlags);
+    const isSlamBoostEligible =
+      effectiveSkillTypeSet.has('slam') &&
+      // A slam's secondary projectile does not inherit its melee boost.
+      !((flags & ModFlag.Projectile) !== 0 && (flags & ModFlag.Melee) === 0) &&
+      !effectiveSkillTypeSet.has('vaal') &&
+      !effectiveSkillTypeSet.has('otherthingusesskill');
+    const fowUptime =
+      fowCd > 0 && estAtkSpd > 0 && isSlamBoostEligible ? Math.min(1, (1 / estAtkSpd) / fowCd) : 0;
+    const hasAncestralEmpowerment =
+      isSlamBoostEligible && skillDb.flag('AncestralEmpowerment', flags, kwFlags);
+    const maximumAncestralHit = (hasAncestralEmpowerment || (isSlamBoostEligible && fowCd > 0)) && Boolean(
+      skillDb.getEvalContext().conditions.WarcryMaxHit ||
+      String(build.config.rawInputs?.warcryMode ?? '').toUpperCase() === 'MAX');
+    const ancestralUptime = skillDb.flag('MaxBoostedUptimeRatio', flags, kwFlags) || maximumAncestralHit
+      ? 1
+      : hasAncestralEmpowerment
+        ? Math.min(1, 0.5 + fowUptime)
+        : fowUptime;
+    const empoweredUptime = maxEmpFlag ? 1 : Math.max(infernalUptime, ancestralUptime);
+    if (empoweredUptime > 0) {
+      const empInc = skillDb.sum('INC', ['EmpoweredIncrease', 'ExertIncrease'], flags, kwFlags);
+      if (empInc !== 0) {
+        skillDb.addMod({
+          name: 'Damage',
+          type: 'INC',
+          value: empInc * empoweredUptime,
+          flags: ModFlag.Attack,
+          keywordFlags: 0,
+          source: 'Uptime Scaled Empowered Attacks',
+        });
+      }
+    }
+    if (ancestralUptime > 0) {
+      const ancInc = skillDb.sum('INC', 'AncestralBoostIncrease', flags, kwFlags);
+      if (ancInc !== 0) {
+        skillDb.addMod({
+          name: 'Damage',
+          type: 'INC',
+          value: ancInc * ancestralUptime,
+          flags: ModFlag.Attack,
+          keywordFlags: 0,
+          source: 'Uptime Scaled Ancestrally Boosted Attacks',
+        });
+      }
+      // PoE 2 Ancestral Boost (`CalcOffence.lua:3691-3712`): only apply MORE damage when AncestralBoostMoreDamage or
+      // Fist of War III (`Multiplier:AncestralBoostEffect`) grants it, and never inflate `showAverage` single-hit display (e.g. Sunder).
+      const ancBoostEffExtra = skillDb.sum('BASE', 'Multiplier:AncestralBoostEffect', flags, kwFlags);
+      const ancExplicitMore = skillDb.sum('BASE', 'AncestralBoostMoreDamage', flags, kwFlags);
+      const ancMoreBase =
+        ancExplicitMore > 0
+          ? ancExplicitMore
+          : (maximumAncestralHit || ancBoostEffExtra > 0) && !activeSkillData?.showAverage
+            ? 30 * (1 + ancBoostEffExtra)
+            : 0;
+      if (ancMoreBase > 0) {
+        skillDb.addMod({
+          name: 'Damage',
+          type: 'MORE',
+          value: Math.round(ancMoreBase * ancestralUptime * 100) / 100,
+          flags: ModFlag.Attack,
+          keywordFlags: 0,
+          source: 'Uptime Scaled Ancestral Boost',
+        });
+      }
+    }
+  }
+
+  // Per-game conversion and gain rules; PoE 2 gains stay isolated until Archmage is applied.
+  if (build.game === 'poe1' && isAttack && skillDb.flag('AvatarOfFire', flags, kwFlags)) {
+    for (const type of ['Physical', 'Lightning', 'Cold']) {
+      const stat = `${type}DamageConvertToFire`;
+      const existing = skillDb.calcStat(stat).sources.some((source) => /avatar of fire/i.test(source.source));
+      if (!existing) skillDb.addMod({ name: stat, type: 'BASE', value: 50,
+        flags: 0, keywordFlags: 0, source: 'Keystone: Avatar of Fire' });
+    }
+  }
+  const { packets, poe2GainPackets } = convertDamage({
+    game: build.game, baseMin, baseMax,
+    sum: names => skillDb.sum('BASE', names, flags, kwFlags),
+    damageGainIsOnlyCold: skillDb.flag('DamageGainIsOnlyCold', flags, kwFlags),
+    castOnCrit: skillDb.flag('CastOnCrit'),
+  });
+  const addPacket = (target: DamageType, mask: number, min: number, max: number) =>
+    addDamagePacket(packets, target, mask, min, max);
+  const addGainPacket = (target: DamageType, mask: number, min: number, max: number) =>
+    addDamagePacket(build.game === 'poe2' ? poe2GainPackets : packets, target, mask, min, max);
+
+  // PoE 2 Archmage: Gain X% of ALL Damage as Extra Fire/Cold/Lightning/Chaos per 100 Maximum Mana (Non-Channelling Spells)
+  const isChannellingSkill = activeDef.tags.some((t) => t.toLowerCase() === 'channelling');
+  if (!isAttack && !isChannellingSkill && _defence.mana >= 100) {
+    const manaHundreds = Math.floor(_defence.mana / 100);
+    let totalPreMin = 0;
+    let totalPreMax = 0;
+    for (const dt of DAMAGE_TYPES) {
+      for (const [mn, mx] of packets[dt].values()) {
+        totalPreMin += mn;
+        totalPreMax += mx;
+      }
+    }
+    let appliedPerMana100 = false;
+    for (const target of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+      const per100 = skillDb.sum('BASE', `SpellGainAs${target}PerMana100`, flags, kwFlags);
+      if (per100 > 0) {
+        appliedPerMana100 = true;
+        const extraFrac = (per100 * manaHundreds) / 100;
+        addGainPacket(target, DMG_BIT[target], totalPreMin * extraFrac, totalPreMax * extraFrac);
+      }
+    }
+    const hasArchmageGainCmod = skillDb
+      .calcStat('DamageGainAsLightning', flags, kwFlags)
+      .sources.some((s) => s.source.toLowerCase().includes('archmage'));
+    if (!appliedPerMana100 && !hasArchmageGainCmod && build.game === 'poe2' && archmageLevel > 0) {
+      const am2 = computeArchmageBonus('poe2', _defence.mana, archmageLevel);
+      if (am2.gainAsExtraLightningPct > 0) {
+        const extraFrac = am2.gainAsExtraLightningPct / 100;
+        addGainPacket('Lightning', DMG_BIT.Lightning, totalPreMin * extraFrac, totalPreMax * extraFrac);
+      }
+    }
+  }
+
+  if (build.game === 'poe2') {
+    for (const dt of DAMAGE_TYPES) {
+      for (const [mask, [mn, mx]] of poe2GainPackets[dt].entries()) {
+        addPacket(dt, mask, mn, mx);
+      }
+    }
+  }
+
+  const finalBaseMin: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
+  const finalBaseMax: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
+  const finalBaseAvg: Record<DamageType, number> = { Physical: 0, Lightning: 0, Cold: 0, Fire: 0, Chaos: 0 };
+  for (const dt of DAMAGE_TYPES) {
+    for (const [mn, mx] of packets[dt].values()) {
+      finalBaseMin[dt] += mn;
+      finalBaseMax[dt] += mx;
+    }
+    finalBaseAvg[dt] = (finalBaseMin[dt] + finalBaseMax[dt]) / 2;
+  }
+  return {
+    isShieldOffHandAttack, offHandSetMin, isUnarmedConcoction, linkedSupportNames,
+    specialSkillDmg, packets, forceMainHand, offHandAttackTimeMs,
+    finalBaseMin, finalBaseMax, doubleHitsDualWield, finalBaseAvg,
+    effectiveness,
+  };
+}

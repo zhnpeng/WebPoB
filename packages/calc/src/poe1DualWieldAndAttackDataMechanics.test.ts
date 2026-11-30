@@ -1,3 +1,4 @@
+// Originally wave12Worker4Poe1DataAmbi.test.ts.
 import fs from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ModFlag, type Build, type Item } from '@webpob/core';

@@ -5422,3 +5422,63 @@ Historic
 <Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
   },
 );
+
+// Focused kernel benchmarks: capture with the live upstream LuaJIT runner.
+function kernelMechanismGolden(
+  id: string, game: GameId, title: string, className: string, classId: number,
+  nodes: string, skill: string, skillId: string, customMods: string,
+  items: Array<{ slot: string; text: string }> = [], ascendancy = 'None',
+): OracleBenchmarkCase {
+  const poe2 = game === 'poe2';
+  const root = poe2 ? 'PathOfBuilding2' : 'PathOfBuilding';
+  const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  return { id, game, title, xml: `<${root}>
+<Build level="90" targetVersion="${poe2 ? '0_1' : '3_0'}" className="${className}" ascendClassName="${ascendancy}" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="${poe2 ? '0_5' : '3_30'}" classId="${classId}" ascendClassId="${ascendancy === 'None' ? 0 : 1}" nodes="${nodes}"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true">
+<Gem gemId="Metadata/Items/Gems/SkillGem${skillId}" skillId="${skillId}${poe2 ? 'Player' : ''}" nameSpec="${skill}" level="20" quality="0" enabled="true"/>
+</Skill></SkillSet></Skills>
+<Items activeItemSet="1">${items.map((item, index) => `<Item id="${index + 1}">
+${item.text}
+</Item>`).join('\n')}
+<ItemSet id="1">${items.map((item, index) => `<Slot name="${item.slot}" itemId="${index + 1}"/>`).join('')}</ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="${escape(customMods)}"/></ConfigSet></Config>
+</${root}>` };
+}
+const KERNEL_BOW = { slot: 'Weapon 1', text: 'Rarity: RARE\nConversion Probe\nRecurve Bow\nImplicits: 0' };
+const KERNEL_MAUL = { slot: 'Weapon 1', text: 'Rarity: RARE\nStrength Probe\nDriftwood Maul\nImplicits: 0' };
+ORACLE_BENCHMARKS.push(
+  kernelMechanismGolden('poe1_kernel_f1_cross_attribute_per_stat', 'poe1',
+    'PoE 1 — Cross-attribute Intelligence to Strength two-pass evaluation',
+    'Witch', 3, '54447', 'Fireball', 'Fireball',
+    '+100 to Intelligence\n+1 to Strength per 10 Intelligence'),
+  kernelMechanismGolden('poe2_kernel_f3a_global_conversion_single_pass', 'poe2',
+    'PoE 2 — Global Physical to Lightning does not chain into global Cold conversion',
+    'Witch', 1, '54447', 'Bone Cage', 'BoneCage',
+    '50% of Physical Damage Converted to Lightning Damage\n100% of Lightning Damage Converted to Cold Damage\n100% increased Cold Damage'),
+  kernelMechanismGolden('poe2_kernel_f3b_skill_then_global_conversion', 'poe2',
+    'PoE 2 — Innate Lightning Arrow conversion followed by global Lightning to Cold',
+    'Ranger', 2, '50459', 'Lightning Arrow', 'LightningArrow',
+    '100% of Lightning Damage Converted to Cold Damage\n100% increased Cold Damage', [KERNEL_BOW]),
+  kernelMechanismGolden('poe2_kernel_f4_incoming_evade_deflection', 'poe2',
+    'PoE 2 — Incoming evasion and evasion-derived Deflection Rating',
+    'Ranger', 2, '50459', 'Lightning Arrow', 'LightningArrow',
+    '+10000 to Evasion Rating\nGain Deflection Rating equal to 50% of Evasion Rating\n100% increased Deflection Rating', [KERNEL_BOW]),
+  kernelMechanismGolden('poe1_kernel_f6_undeniable_iron_fortress', 'poe1',
+    'PoE 1 — Undeniable Strength/Accuracy cadence with The Iron Fortress',
+    'Marauder', 1, '47175,17765,32115,44297', 'Heavy Strike', 'HeavyStrike', '+1000 to Strength',
+    [KERNEL_MAUL, { slot: 'Body Armour', text: `Rarity: UNIQUE
+The Iron Fortress
+Crusader Plate
+Implicits: 0
++1% Chance to Block Attack Damage per 50 Strength
+Chance to Block Spell Damage is Unlucky
++120 to Strength
+90% increased Armour
+10% reduced Movement Speed
+Strength's Damage Bonus instead grants 3% increased Melee Physical Damage per 10 Strength` }], 'Juggernaut'),
+  kernelMechanismGolden('poe1_kernel_f3_directional_conversion_history', 'poe1',
+    'PoE 1 — Directional conversion retains Physical and Lightning history',
+    'Marauder', 1, '47175', 'Heavy Strike', 'HeavyStrike',
+    '50% of Physical Damage Converted to Lightning Damage\n100% of Lightning Damage Converted to Cold Damage\n100% increased Lightning Damage', [KERNEL_MAUL]),
+);

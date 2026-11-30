@@ -1,3 +1,4 @@
+// Originally wave9Worker1Poe2Finish.test.ts.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ModFlag, type Item } from '@webpob/core';
 import { createSamplePoe2Build, getTreeForGame, registerGemsData, registerPoe2RunesData, registerTreeData } from '@webpob/data';
