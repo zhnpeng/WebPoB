@@ -76,7 +76,6 @@ interface WebPobState {
   resetPassiveTree: () => void;
   switchTreeSpec: (index: number) => void;
   addTreeSpec: (title: string, cloneCurrent?: boolean) => void;
-  renameTreeSpec: (index: number, title: string) => void;
   deleteTreeSpec: (index: number) => void;
 
   // Skills
@@ -947,24 +946,6 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         tree: newSpec,
         treeSpecs: nextSpecs,
         activeTreeSpecIndex: nextSpecs.length - 1,
-      });
-    },
-
-    renameTreeSpec: (index, title) => {
-      const trimmed = title.trim();
-      if (!trimmed) return;
-      const cur = get().build;
-      const specs = cur.treeSpecs && cur.treeSpecs.length > 0 ? [...cur.treeSpecs] : [cur.tree];
-      if (index < 0 || index >= specs.length) return;
-      const curIdx = Math.max(0, Math.min(specs.length - 1, cur.activeTreeSpecIndex ?? 0));
-      specs[curIdx] = cur.tree;
-      const updatedSpec = { ...specs[index]!, title: trimmed };
-      specs[index] = updatedSpec;
-      commitBuild({
-        ...cur,
-        tree: index === curIdx ? updatedSpec : cur.tree,
-        treeSpecs: specs,
-        activeTreeSpecIndex: curIdx,
       });
     },
 

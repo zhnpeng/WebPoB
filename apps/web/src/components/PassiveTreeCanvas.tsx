@@ -11,7 +11,6 @@ import {
   ListTree,
   Loader2,
   Maximize2,
-  Pencil,
   Plus,
   RotateCcw,
   Scan,
@@ -23,7 +22,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { CalcOutput, NodePowerDelta, PassiveNode } from '@webpob/core';
+import type { NodePowerDelta, PassiveNode } from '@webpob/core';
 import {
   findShortestPathToNode,
   getAllClusterNotables,
@@ -36,14 +35,8 @@ import {
 } from '@webpob/data';
 import { isChineseLocale, localizeStatLine, localizeText, t, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { calculateBuildInWorker, computeHeatmapInWorker, computeNodePowerInWorker } from '../workers/calcWorkerClient';
+import { computeHeatmapInWorker, computeNodePowerInWorker } from '../workers/calcWorkerClient';
 import type { NodePowerHeatItem } from '../workers/calc.worker';
-import {
-  buildBuildForTreeSpec,
-  computeTreeSpecDelta,
-  computeTreeSpecNodeDiff,
-  resolveTreeSpecCompareIndex,
-} from '../utils/treeSpecDiff';
 import {
   getCachedArtImage,
   loadAscendancyArtManifest,
@@ -107,7 +100,6 @@ export function PassiveTreeCanvas() {
     resetPassiveTree,
     switchTreeSpec,
     addTreeSpec,
-    renameTreeSpec,
     deleteTreeSpec,
   } = useWebPobStore();
 
@@ -152,10 +144,6 @@ export function PassiveTreeCanvas() {
   const [allocatedCopied, setAllocatedCopied] = useState(false);
   const [highlightedNodeId, setHighlightedNodeId] = useState<number | null>(null);
   const [compareSpecIdx, setCompareSpecIdx] = useState<number | null>(null);
-  const [compareSpecCalc, setCompareSpecCalc] = useState<CalcOutput | null>(null);
-  const [compareSpecLoading, setCompareSpecLoading] = useState(false);
-  const [renamingSpec, setRenamingSpec] = useState(false);
-  const [renameSpecDraft, setRenameSpecDraft] = useState('');
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [artManifest, setArtManifest] = useState<AscendancyArtManifest | null>(null);
   const [artTick, setArtTick] = useState(0);
@@ -179,66 +167,36 @@ export function PassiveTreeCanvas() {
   );
   const activeTreeSpecIdx = Math.max(0, Math.min(treeSpecs.length - 1, build.activeTreeSpecIndex ?? 0));
 
-  const effectiveCompareSpecIdx = resolveTreeSpecCompareIndex(
-    treeSpecs.length,
-    activeTreeSpecIdx,
-    compareSpecIdx,
-  );
-  const effectiveCompareSpec =
-    effectiveCompareSpecIdx !== null ? (treeSpecs[effectiveCompareSpecIdx] ?? null) : null;
-
   const { diffAddedSet, diffRemovedSet } = useMemo(() => {
-    const { added, removed } = computeTreeSpecNodeDiff(build.tree, effectiveCompareSpec);
-    return { diffAddedSet: added, diffRemovedSet: removed };
-  }, [build.tree, effectiveCompareSpec]);
-
-  useEffect(() => {
-    if (!effectiveCompareSpec) {
-      setCompareSpecCalc(null);
-      setCompareSpecLoading(false);
-      return;
+    const added = new Set<number>();
+    const removed = new Set<number>();
+    if (
+      compareSpecIdx === null ||
+      compareSpecIdx === activeTreeSpecIdx ||
+      compareSpecIdx < 0 ||
+      compareSpecIdx >= treeSpecs.length
+    ) {
+      return { diffAddedSet: added, diffRemovedSet: removed };
     }
-    let cancelled = false;
-    setCompareSpecLoading(true);
-    const compareBuild = buildBuildForTreeSpec(build, effectiveCompareSpec);
-    void calculateBuildInWorker(compareBuild, locale)
-      .then((out) => {
-        if (!cancelled) {
-          setCompareSpecCalc(out);
-          setCompareSpecLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setCompareSpecCalc(null);
-          setCompareSpecLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    effectiveCompareSpec,
-    build.id,
-    build.game,
-    build.classId,
-    build.ascendancyId,
-    build.level,
-    build.items,
-    build.equipped,
-    build.activeFlaskSlots,
-    build.activeWeaponSet,
-    build.skills,
-    build.mainSkillGroupId,
-    build.config,
-    treeRevision,
-    locale,
-  ]);
-
-  const specBaselineDelta = useMemo(() => {
-    if (!effectiveCompareSpec || !compareSpecCalc) return null;
-    return computeTreeSpecDelta(calc, compareSpecCalc);
-  }, [effectiveCompareSpec, compareSpecCalc, calc]);
+    const baseSpec = treeSpecs[compareSpecIdx]!;
+    const curSet = new Set<number>([
+      ...build.tree.allocatedNodeIds,
+      ...build.tree.weaponSet1NodeIds,
+      ...build.tree.weaponSet2NodeIds,
+    ]);
+    const cmpSet = new Set<number>([
+      ...baseSpec.allocatedNodeIds,
+      ...baseSpec.weaponSet1NodeIds,
+      ...baseSpec.weaponSet2NodeIds,
+    ]);
+    for (const id of curSet) {
+      if (!cmpSet.has(id)) added.add(id);
+    }
+    for (const id of cmpSet) {
+      if (!curSet.has(id)) removed.add(id);
+    }
+    return { diffAddedSet: added, diffRemovedSet: removed };
+  }, [compareSpecIdx, activeTreeSpecIdx, treeSpecs, build.tree]);
   const dragRef = useRef<{
     active: boolean;
     moved: boolean;
@@ -2648,199 +2606,75 @@ export function PassiveTreeCanvas() {
         {t(locale, 'tree.hint')}
       </div>
 
-      {/* Bottom-Right Multi-Spec Tree Switcher, Rename & Live DPS/EHP Comparison Bar */}
-      <div
-        data-testid="tree-spec-bar"
-        className="absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex flex-wrap items-center gap-1.5 max-w-[calc(100%-1rem)] rounded-lg bg-[#0e121c]/95 border border-amber-500/30 px-2 md:px-2.5 py-1.5 shadow-xl text-xs"
-      >
-        <span className="text-[10px] uppercase tracking-wider text-amber-300/90 font-semibold shrink-0">
-          {uiText(locale, '天赋方案', 'Spec', '天賦方案')}
+      {/* Bottom-Right Multi-Spec Tree Switcher & Visual Diff Bar */}
+      <div className="absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 rounded-md bg-[#0e121c]/92 border border-[#2a3147] px-2 md:px-2.5 py-1.5 shadow-xl text-xs">
+        <span className="hidden sm:inline text-[10px] uppercase tracking-wider text-zinc-400 font-semibold shrink-0">
+          {uiText(locale, '天赋方案', 'Spec')}
         </span>
-        {renamingSpec ? (
-          <form
-            className="flex items-center gap-1 min-w-0 flex-1 sm:flex-none"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (renameSpecDraft.trim()) {
-                renameTreeSpec(activeTreeSpecIdx, renameSpecDraft.trim());
-              }
-              setRenamingSpec(false);
-            }}
-          >
-            <input
-              type="text"
-              data-testid="tree-spec-rename-input"
-              autoFocus
-              value={renameSpecDraft}
-              onChange={(e) => setRenameSpecDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') setRenamingSpec(false);
-              }}
-              maxLength={40}
-              className="pob-input rounded px-1.5 py-0.5 text-xs min-w-0 w-28 sm:w-36"
-              aria-label={uiText(locale, '重命名天赋方案', 'Rename Tree Spec', '重新命名天賦方案')}
-            />
-            <button
-              type="submit"
-              className="p-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30 cursor-pointer shrink-0"
-              title={uiText(locale, '保存名称', 'Save name', '儲存名稱')}
-            >
-              <Check className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setRenamingSpec(false)}
-              className="p-1 rounded bg-[#161c2b] border border-[#2e364f] text-zinc-400 hover:text-zinc-200 cursor-pointer shrink-0"
-              title={uiText(locale, '取消', 'Cancel', '取消')}
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </form>
-        ) : (
-          <select
-            data-testid="tree-spec-select"
-            value={activeTreeSpecIdx}
-            onChange={(e) => {
-              const nextIdx = Number(e.target.value);
-              switchTreeSpec(nextIdx);
-              if (compareSpecIdx === nextIdx) {
-                setCompareSpecIdx(activeTreeSpecIdx !== nextIdx ? activeTreeSpecIdx : null);
-              }
-            }}
-            className="pob-input rounded px-1.5 md:px-2 py-0.5 text-xs min-w-0 flex-1 sm:flex-none max-w-[145px]"
-            aria-label={uiText(locale, '天赋方案', 'Tree Spec', '天賦方案')}
-          >
-            {treeSpecs.map((spec, idx) => (
-              <option key={`${spec.title}_${idx}`} value={idx}>
-                {spec.title} ({Math.max(0, spec.allocatedNodeIds.length - 1)}p)
-              </option>
-            ))}
-          </select>
-        )}
-        {!renamingSpec && (
-          <button
-            type="button"
-            data-testid="tree-spec-rename-btn"
-            onClick={() => {
-              setRenameSpecDraft(treeSpecs[activeTreeSpecIdx]?.title ?? '');
-              setRenamingSpec(true);
-            }}
-            title={uiText(locale, '重命名当前天赋方案', 'Rename active Tree Spec', '重新命名目前天賦方案')}
-            className="inline-flex items-center p-1 rounded bg-[#161c2b] hover:bg-[#1e263a] border border-[#2e364f] text-zinc-300 hover:text-amber-200 cursor-pointer shrink-0"
-          >
-            <Pencil className="w-3 h-3" />
-          </button>
-        )}
+        <select
+          value={activeTreeSpecIdx}
+          onChange={(e) => switchTreeSpec(Number(e.target.value))}
+          className="pob-input rounded px-1.5 md:px-2 py-0.5 text-xs min-w-0 flex-1 md:flex-none md:max-w-[140px]"
+          aria-label={uiText(locale, '天赋方案', 'Tree Spec')}
+        >
+          {treeSpecs.map((spec, idx) => (
+            <option key={`${spec.title}_${idx}`} value={idx}>
+              {spec.title} ({Math.max(0, spec.allocatedNodeIds.length - 1)}p)
+            </option>
+          ))}
+        </select>
         <button
           type="button"
-          data-testid="tree-spec-clone-btn"
-          onClick={() => {
-            const prevIdx = activeTreeSpecIdx;
+          onClick={() =>
             addTreeSpec(
-              uiText(
-                locale,
-                `方案 ${treeSpecs.length + 1}`,
-                `Spec ${treeSpecs.length + 1}`,
-                `方案 ${treeSpecs.length + 1}`,
-              ),
+              uiText(locale, `方案 ${treeSpecs.length + 1}`, `Spec ${treeSpecs.length + 1}`),
               true,
-            );
-            setCompareSpecIdx(prevIdx);
-            setRenamingSpec(false);
-          }}
-          title={uiText(
-            locale,
-            '复制当前天赋盘为新方案并自动开启 DPS/EHP 实时对比',
-            'Clone active tree into a new Spec and compare DPS/EHP live',
-            '複製目前天賦盤為新方案並自動開啟 DPS/EHP 即時對比',
-          )}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-[11px] font-medium text-amber-200 cursor-pointer shrink-0 whitespace-nowrap"
+            )
+          }
+          title={uiText(locale, '复制当前天赋树为新方案', 'Clone active tree into a new Spec')}
+          className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#161c2b] hover:bg-[#1e263a] border border-[#2e364f] text-[11px] text-amber-200 cursor-pointer shrink-0"
         >
-          <Copy className="w-3 h-3 shrink-0" />
-          <span>{uiText(locale, '复制对比', 'Clone & Compare', '複製對比')}</span>
+          <Copy className="w-3 h-3" />
+          {uiText(locale, '新方案', 'Clone')}
         </button>
         {treeSpecs.length > 1 && (
           <>
             <button
               type="button"
-              data-testid="tree-spec-delete-btn"
               onClick={() => {
                 deleteTreeSpec(activeTreeSpecIdx);
                 setCompareSpecIdx(null);
-                setRenamingSpec(false);
               }}
-              title={uiText(locale, '删除当前天赋方案', 'Delete active Tree Spec', '刪除目前天賦方案')}
-              className="inline-flex items-center p-1 rounded text-zinc-400 hover:text-rose-400 border border-[#2e364f] cursor-pointer shrink-0"
+              title={uiText(locale, '删除当前天赋方案', 'Delete active Tree Spec')}
+              className="hidden sm:inline-block p-1 rounded text-zinc-400 hover:text-rose-400 border border-[#2e364f] cursor-pointer shrink-0"
             >
               <Trash2 className="w-3 h-3" />
             </button>
-            <span className="hidden sm:inline-block h-4 w-px bg-[#2a3147] mx-0.5 shrink-0" />
-            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-              <GitCompare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <select
-                data-testid="tree-spec-compare-select"
-                value={effectiveCompareSpecIdx === null ? '' : String(effectiveCompareSpecIdx)}
-                onChange={(e) =>
-                  setCompareSpecIdx(e.target.value === '' ? null : Number(e.target.value))
-                }
-                className="pob-input rounded px-1.5 md:px-2 py-0.5 text-xs min-w-0 max-w-[125px]"
-                title={uiText(
-                  locale,
-                  '叠加高亮对比另一套天赋方案的增减节点与 DPS/EHP 变化',
-                  'Compare node diff and live DPS/EHP against another Spec',
-                  '疊加高亮對比另一套天賦方案的增減節點與 DPS/EHP 變化',
-                )}
-              >
-                <option value="">{uiText(locale, '对比: 关闭', 'Diff: Off', '對比: 關閉')}</option>
-                {treeSpecs.map((spec, idx) =>
-                  idx === activeTreeSpecIdx ? null : (
-                    <option key={`cmp_${idx}`} value={idx}>
-                      vs {spec.title}
-                    </option>
-                  ),
-                )}
-              </select>
-              {effectiveCompareSpecIdx !== null && (
-                <div
-                  data-testid="tree-spec-diff-summary"
-                  className="font-mono text-[11px] flex items-center gap-1.5 pl-0.5 shrink-0 flex-wrap"
-                >
-                  <span className="flex items-center gap-1">
-                    <span className="text-emerald-400 font-semibold">+{diffAddedSet.size}</span>
-                    <span className="text-rose-400 font-semibold">-{diffRemovedSet.size}</span>
-                  </span>
-                  {compareSpecLoading && !specBaselineDelta && (
-                    <Loader2 className="w-3 h-3 animate-spin text-amber-300" aria-hidden="true" />
-                  )}
-                  {specBaselineDelta && (
-                    <span className="flex items-center gap-1.5 rounded bg-[#141a2b] border border-sky-500/30 px-1.5 py-0.5">
-                      <span
-                        data-testid="tree-spec-dps-delta"
-                        className={
-                          specBaselineDelta.dpsPct >= 0
-                            ? 'text-emerald-400 font-semibold'
-                            : 'text-rose-400 font-semibold'
-                        }
-                      >
-                        DPS {specBaselineDelta.dpsPct >= 0 ? '+' : ''}
-                        {specBaselineDelta.dpsPct.toFixed(1)}%
-                      </span>
-                      <span
-                        data-testid="tree-spec-ehp-delta"
-                        className={
-                          specBaselineDelta.ehpPct >= 0
-                            ? 'text-sky-300 font-semibold'
-                            : 'text-rose-400 font-semibold'
-                        }
-                      >
-                        EHP {specBaselineDelta.ehpPct >= 0 ? '+' : ''}
-                        {specBaselineDelta.ehpPct.toFixed(1)}%
-                      </span>
-                    </span>
-                  )}
-                </div>
+            <span className="h-4 w-px bg-[#2a3147] mx-0.5 shrink-0" />
+            <GitCompare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <select
+              value={compareSpecIdx === null ? '' : String(compareSpecIdx)}
+              onChange={(e) =>
+                setCompareSpecIdx(e.target.value === '' ? null : Number(e.target.value))
+              }
+              className="pob-input rounded px-1.5 md:px-2 py-0.5 text-xs min-w-0 flex-1 md:flex-none max-w-[130px]"
+              title={uiText(locale, '叠加高亮对比另一套天赋方案的增减节点', 'Highlight node diff against another Spec')}
+            >
+              <option value="">{uiText(locale, '对比差异: 关闭', 'Diff: Off')}</option>
+              {treeSpecs.map((spec, idx) =>
+                idx === activeTreeSpecIdx ? null : (
+                  <option key={`cmp_${idx}`} value={idx}>
+                    vs {spec.title}
+                  </option>
+                ),
               )}
-            </div>
+            </select>
+            {compareSpecIdx !== null && compareSpecIdx !== activeTreeSpecIdx && (
+              <span className="font-mono text-[11px] flex items-center gap-1 pl-0.5 shrink-0">
+                <span className="text-emerald-400 font-semibold">+{diffAddedSet.size}</span>
+                <span className="text-rose-400 font-semibold">-{diffRemovedSet.size}</span>
+              </span>
+            )}
           </>
         )}
       </div>

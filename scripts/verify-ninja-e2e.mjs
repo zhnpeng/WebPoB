@@ -1870,19 +1870,11 @@ async function verifyFunctionalRegressions(port, builds) {
               issues.push(`Undo after Canvas unallocation expected allocatedNodeCount=${beforeCount}, got ${afterUndo}`);
             }
 
-            // Verify multi-spec Clone button works without horizontal overflow
-            const cloneCheck = await cdp.evaluate(`(async () => {
-              const btn = document.querySelector('[data-testid="tree-spec-clone-btn"]');
-              if (!btn) return { ok: false, reason: 'missing tree-spec-clone-btn' };
-              btn.click();
-              await new Promise((r) => setTimeout(r, 200));
-              const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
-              return { ok: true, overflow };
-            })()`);
-            if (!cloneCheck?.ok) {
-              issues.push(`Tree spec clone button check failed: ${cloneCheck?.reason || 'unknown'}`);
-            } else if (cloneCheck.overflow) {
-              issues.push('Horizontal overflow detected after cloning tree spec on Desktop');
+            const overflow = await cdp.evaluate(
+              `document.documentElement.scrollWidth > document.documentElement.clientWidth + 1`,
+            );
+            if (overflow) {
+              issues.push('Horizontal overflow detected after Canvas deallocation and Undo on Desktop');
             }
           }
         }
@@ -1898,7 +1890,7 @@ async function verifyFunctionalRegressions(port, builds) {
     checks.push({
       game: 'poe2',
       id,
-      title: 'Real Canvas single-node dealloc anti-wipe + Undo + Spec Clone',
+      title: 'Real Canvas single-node dealloc anti-wipe + Undo',
       className: 'Stormweaver',
       ascendancyName: 'CanvasDeallocUndo',
       durationMs: 0,
