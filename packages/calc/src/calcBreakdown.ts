@@ -101,6 +101,8 @@ export function assembleCalcOutput(
   // Exclude start node and ascendancy nodes from main passive point count (just like PoB)
   const startNodeId = tree.classStartNodeIds[build.classId];
   const ascStartNodeId = getAscendancyStartNodeId(tree, build.ascendancyId);
+  const secondaryAscStartNodeId =
+    build.game === 'poe1' ? getAscendancyStartNodeId(tree, build.secondaryAscendancyId) : undefined;
   const allocatedPoints = build.tree.allocatedNodeIds.filter((id) => {
     if (id === startNodeId) return false;
     const node = tree.nodes[id];
@@ -108,7 +110,7 @@ export function assembleCalcOutput(
     return !node.ascendancyId;
   }).length;
   const ascendancyPoints = build.tree.allocatedNodeIds.filter((id) => {
-    if (id === ascStartNodeId) return false;
+    if (id === ascStartNodeId || id === secondaryAscStartNodeId) return false;
     const node = tree.nodes[id];
     return Boolean(node?.ascendancyId);
   }).length;

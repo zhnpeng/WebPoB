@@ -29,10 +29,12 @@ import {
   findShortestPathToNode,
   getAllClusterNotables,
   getAscendancyStartNodeId,
+  getBloodlineById,
   getClusterNotable,
   getTreeForGame,
   getUniquesForGame,
   instantiateUniqueItem,
+  isBloodlineAscendancyId,
   normalizeAscendancyTreeKey,
 } from '@webpob/data';
 import { isChineseLocale, localizeStatLine, localizeText, t, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
@@ -183,6 +185,7 @@ export function PassiveTreeCanvas() {
   const [artTick, setArtTick] = useState(0);
   const cameraAnimRef = useRef<number | null>(null);
   const prevAscRef = useRef<string>(build.ascendancyId);
+  const prevSecondaryAscRef = useRef<string>(build.secondaryAscendancyId ?? '');
   const lastAutoFrameKeyRef = useRef<string>('');
 
   useEffect(() => {
@@ -247,6 +250,10 @@ export function PassiveTreeCanvas() {
     () => normalizeAscendancyTreeKey(build.ascendancyId),
     [build.ascendancyId],
   );
+  const secondaryAscTreeKey = useMemo(
+    () => (build.game === 'poe1' ? normalizeAscendancyTreeKey(build.secondaryAscendancyId) : ''),
+    [build.game, build.secondaryAscendancyId],
+  );
 
   // In PoE 2, project the active Ascendancy sub-tree directly into the center (0, 0) medallion (matching in-game PoE 2!).
   // Derive the exact translation from live tree geometry: the ascendancy start hub anchors on the inner medallion rim
@@ -294,19 +301,24 @@ export function PassiveTreeCanvas() {
     return { dx: -cx, dy: -cy };
   }, [build.game, build.classId, build.ascendancyId, isOfficialFull, ascTreeKey, artManifest, tree]);
 
-  // Filter visible nodes: main passive tree + selected Ascendancy sub-tree (projected to center in PoE 2)
+  // Filter visible nodes: main passive tree + selected primary Ascendancy + PoE 1 Bloodline Secondary Ascendancy
   const visibleNodes = useMemo(() => {
     const out: PassiveNode[] = [];
     const shiftAsc = ascOffset.dx !== 0 || ascOffset.dy !== 0;
     for (const n of Object.values(tree.nodes)) {
       if (!n.ascendancyId) {
         out.push(n);
-      } else if (ascTreeKey && n.ascendancyId.toLowerCase() === ascTreeKey) {
-        out.push(shiftAsc ? { ...n, x: n.x + ascOffset.dx, y: n.y + ascOffset.dy } : n);
+      } else {
+        const nodeAscKey = n.ascendancyId.toLowerCase();
+        if (ascTreeKey && nodeAscKey === ascTreeKey) {
+          out.push(shiftAsc ? { ...n, x: n.x + ascOffset.dx, y: n.y + ascOffset.dy } : n);
+        } else if (secondaryAscTreeKey && nodeAscKey === secondaryAscTreeKey) {
+          out.push(n);
+        }
       }
     }
     return out;
-  }, [tree, ascTreeKey, ascOffset]);
+  }, [tree, ascTreeKey, secondaryAscTreeKey, ascOffset]);
 
   // Expose live projected ascendancy geometry metrics for browser E2E drift detection
   useEffect(() => {
@@ -339,6 +351,10 @@ export function PassiveTreeCanvas() {
     () => getAscendancyStartNodeId(tree, build.ascendancyId),
     [tree, build.ascendancyId],
   );
+  const secondaryAscStartNodeId = useMemo(
+    () => (build.game === 'poe1' ? getAscendancyStartNodeId(tree, build.secondaryAscendancyId) : undefined),
+    [build.game, tree, build.secondaryAscendancyId],
+  );
 
   const ascendancyCenter = useMemo(() => {
     if (build.game === 'poe2' && isOfficialFull) {
@@ -367,6 +383,46 @@ export function PassiveTreeCanvas() {
     }
     return { x: cx, y: cy, radius: maxDist + 180, count: ascNodes.length };
   }, [visibleNodes, build.game, isOfficialFull, ascTreeKey]);
+
+  const secondaryAscendancyCenter = useMemo(() => {
+    if (build.game !== 'poe1' || !secondaryAscTreeKey) return null;
+    const secNodes = visibleNodes.filter(
+      (n) => n.ascendancyId && n.ascendancyId.toLowerCase() === secondaryAscTreeKey,
+    );
+    if (secNodes.length === 0) return null;
+    let sumX = 0;
+    let sumY = 0;
+    for (const n of secNodes) {
+      sumX += n.x;
+      sumY += n.y;
+    }
+    const cx = sumX / secNodes.length;
+    const cy = sumY / secNodes.length;
+    let maxDist = 260;
+    for (const n of secNodes) {
+      const d = Math.hypot(n.x - cx, n.y - cy);
+      if (d > maxDist) maxDist = d;
+    }
+    return { x: cx, y: cy, radius: maxDist + 180, count: secNodes.length };
+  }, [visibleNodes, build.game, secondaryAscTreeKey]);
+
+  const bloodlineDef = useMemo(
+    () => (build.game === 'poe1' ? getBloodlineById(build.secondaryAscendancyId) : undefined),
+    [build.game, build.secondaryAscendancyId],
+  );
+
+  const bloodlineAllocatedCount = useMemo(() => {
+    if (!secondaryAscTreeKey) return 0;
+    let count = 0;
+    for (const id of build.tree.allocatedNodeIds) {
+      if (id === secondaryAscStartNodeId) continue;
+      const n = tree.nodes[id];
+      if (n?.ascendancyId && n.ascendancyId.toLowerCase() === secondaryAscTreeKey) {
+        count++;
+      }
+    }
+    return count;
+  }, [build.tree.allocatedNodeIds, secondaryAscTreeKey, secondaryAscStartNodeId, tree]);
 
   // Visual Cluster Jewel Sub-Graphs synthesized radially around every allocated Cluster Jewel socket
   const clusterSubGraphs = useMemo(() => {
@@ -807,6 +863,23 @@ export function PassiveTreeCanvas() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [build.id, build.game, treeRevision, hasAllocatedNodes]);
 
+  const focusSecondaryAscendancy = useCallback(() => {
+    if (!secondaryAscendancyCenter) return;
+    const container = containerRef.current;
+    const minDim = Math.min(container?.clientWidth ?? 900, container?.clientHeight ?? 700);
+    const idealZoom = isOfficialFull
+      ? Math.max(0.14, Math.min(0.28, (minDim * 0.72) / (secondaryAscendancyCenter.radius * 2)))
+      : 0.9;
+    animateCamera(
+      {
+        x: -secondaryAscendancyCenter.x * idealZoom,
+        y: -secondaryAscendancyCenter.y * idealZoom,
+        zoom: idealZoom,
+      },
+      380,
+    );
+  }, [secondaryAscendancyCenter, isOfficialFull, animateCamera]);
+
   // Smoothly pan to the Ascendancy medallion whenever the user switches Ascendancy
   useEffect(() => {
     if (prevAscRef.current !== build.ascendancyId) {
@@ -816,6 +889,17 @@ export function PassiveTreeCanvas() {
       }
     }
   }, [build.ascendancyId, ascendancyCenter, focusAscendancy]);
+
+  // Smoothly pan to the Bloodline medallion whenever the user selects a PoE 1 Bloodline Ascendancy
+  useEffect(() => {
+    const nextSec = build.secondaryAscendancyId ?? '';
+    if (prevSecondaryAscRef.current !== nextSec) {
+      prevSecondaryAscRef.current = nextSec;
+      if (nextSec && secondaryAscendancyCenter) {
+        focusSecondaryAscendancy();
+      }
+    }
+  }, [build.secondaryAscendancyId, secondaryAscendancyCenter, focusSecondaryAscendancy]);
 
   // Background Web Worker batch Node Power Heatmap when enabled
   useEffect(() => {
@@ -1108,8 +1192,13 @@ export function PassiveTreeCanvas() {
         : build.game === 'poe2' && treePaintMode === 'set2'
           ? new Set([...sharedSet, ...set2Set])
           : new Set(sharedSet);
-    if (hovered.ascendancyId && ascStartNodeId) {
-      baseAllocated.add(ascStartNodeId);
+    if (hovered.ascendancyId) {
+      const targetStart = isBloodlineAscendancyId(hovered.ascendancyId)
+        ? secondaryAscStartNodeId
+        : ascStartNodeId;
+      if (targetStart) {
+        baseAllocated.add(targetStart);
+      }
     }
     if (baseAllocated.has(hoveredNodeId)) return new Set<number>();
     const effectiveAll =
@@ -1124,7 +1213,7 @@ export function PassiveTreeCanvas() {
       return new Set([hoveredNodeId]);
     }
     return new Set(path);
-  }, [hoveredNodeId, build, treePaintMode, sharedSet, set1Set, set2Set, ascStartNodeId, tree]);
+  }, [hoveredNodeId, build, treePaintMode, sharedSet, set1Set, set2Set, ascStartNodeId, secondaryAscStartNodeId, tree]);
 
   const jewelRings = useMemo(() => {
     const entries = Object.entries(build.tree.socketedJewels ?? {}).flatMap(([id, itemId]) => {
@@ -1415,6 +1504,40 @@ export function PassiveTreeCanvas() {
         ctx.lineWidth = Math.max(isOfficialFull ? 10 : 1.5, 1.2 * invZoom);
         ctx.stroke();
       }
+      ctx.restore();
+    }
+
+    // 0b. PoE 1 Bloodline / Secondary Ascendancy crimson medallion backdrop
+    if (secondaryAscendancyCenter && bloodlineDef) {
+      const { x: cx, y: cy, radius: r } = secondaryAscendancyCenter;
+      ctx.save();
+      const grad = ctx.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
+      grad.addColorStop(0, 'rgba(159, 18, 57, 0.26)');
+      grad.addColorStop(0.68, 'rgba(69, 10, 28, 0.34)');
+      grad.addColorStop(1, 'rgba(12, 10, 18, 0.85)');
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.58)';
+      ctx.lineWidth = Math.max(isOfficialFull ? 18 : 2.5, 2.2 * invZoom);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + (isOfficialFull ? 28 : 5), 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(229, 188, 114, 0.32)';
+      ctx.lineWidth = Math.max(isOfficialFull ? 10 : 1.5, 1.2 * invZoom);
+      ctx.stroke();
+
+      const labelText = locale === 'zh-TW' ? bloodlineDef.nameZhTw : localizeText(bloodlineDef.name, locale);
+      ctx.fillStyle = 'rgba(253, 164, 175, 0.92)';
+      ctx.font = `600 ${Math.max(isOfficialFull ? 96 : 14, 14 * invZoom)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(labelText, cx, cy - r - (isOfficialFull ? 48 : 10));
       ctx.restore();
     }
 
@@ -1897,6 +2020,7 @@ export function PassiveTreeCanvas() {
     build.game,
     build.classId,
     build.ascendancyId,
+    build.secondaryAscendancyId,
     build.tree.nodeOverrides,
     build.activeWeaponSet,
     build.tree.masteryEffects,
@@ -1904,6 +2028,8 @@ export function PassiveTreeCanvas() {
     locale,
     isOfficialFull,
     ascendancyCenter,
+    secondaryAscendancyCenter,
+    bloodlineDef,
     artManifest,
     artTick,
     clusterSubGraphs,
@@ -2342,6 +2468,20 @@ export function PassiveTreeCanvas() {
                   <span>{uiText(locale, `升华 ${calc.ascendancyPoints ?? 0}/8`, `Asc ${calc.ascendancyPoints ?? 0}/8`)}</span>
                 </button>
               )}
+              {secondaryAscendancyCenter && bloodlineDef && (
+                <button
+                  type="button"
+                  data-testid="mobile-focus-bloodline-btn"
+                  onClick={() => {
+                    focusSecondaryAscendancy();
+                    setMobileToolsOpen(false);
+                  }}
+                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-rose-500/15 border border-rose-500/45 text-rose-200 cursor-pointer whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>{uiText(locale, `血脉 ${bloodlineAllocatedCount}`, `Bloodline ${bloodlineAllocatedCount}`, `血脈 ${bloodlineAllocatedCount}`)}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -2618,6 +2758,23 @@ export function PassiveTreeCanvas() {
             >
               <Sparkles className="w-3.5 h-3.5" />
               {uiText(locale, `升华 (${calc.ascendancyPoints ?? 0}/8)`, `Asc (${calc.ascendancyPoints ?? 0}/8)`)}
+            </button>
+          )}
+          {secondaryAscendancyCenter && bloodlineDef && (
+            <button
+              type="button"
+              data-testid="focus-bloodline-btn"
+              onClick={focusSecondaryAscendancy}
+              title={locale === 'zh-TW' ? bloodlineDef.nameZhTw : localizeText(bloodlineDef.name, locale)}
+              className="flex items-center gap-1 px-2 py-1.5 rounded bg-rose-500/15 border border-rose-500/45 text-xs text-rose-200 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {uiText(
+                locale,
+                `血脉 (${bloodlineAllocatedCount})`,
+                `Bloodline (${bloodlineAllocatedCount})`,
+                `血脈 (${bloodlineAllocatedCount})`,
+              )}
             </button>
           )}
           <button

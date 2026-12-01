@@ -296,6 +296,31 @@ Energy Shield: 520 (augmented)
     expect(decoded.config.enemyBlinded).toBe(true);
   });
 
+  it('round-trips PoE 1 Bloodline Secondary Ascendancy via secondaryAscendClassId and secondaryAscendClassName', () => {
+    const base = createSamplePoe1Build();
+    const withBloodline = {
+      ...base,
+      secondaryAscendancyId: 'bloodline_aul',
+      tree: {
+        ...base.tree,
+        secondaryAscendancyId: 'bloodline_aul',
+      },
+    };
+    const code = encodeBuildToPobCode(withBloodline);
+    const { build: decoded, xml } = importBuildFromCode(code);
+    expect(xml).toContain('secondaryAscendClassName="Aul Bloodline"');
+    expect(xml).toContain('secondaryAscendClassId="8"');
+    expect(decoded.secondaryAscendancyId).toBe('bloodline_aul');
+    expect(decoded.tree.secondaryAscendancyId).toBe('bloodline_aul');
+
+    // Also imports upstream PoB1 XML that only sets <Spec secondaryAscendClassId="4"> (Chaos/Trialmaster)
+    const upstreamOnlyXml = xml
+      .replace(/\s*secondaryAscendClassName="[^"]*"/g, '')
+      .replace(/secondaryAscendClassId="8"/g, 'secondaryAscendClassId="4"');
+    const decodedUpstream = importBuildFromCode(upstreamOnlyXml).build;
+    expect(decodedUpstream.secondaryAscendancyId).toBe('bloodline_trialmaster');
+  });
+
   it('detects poe.ninja character URLs and rejects HTML / non-PoB XML instead of falling back to PoE 1', async () => {
     const info = parsePoeNinjaCharacterUrl(
       'https://poe.ninja/poe2/builds/forbiddenrites/character/brazwv-1435/ArkkFR',

@@ -11,3 +11,4 @@ export * from './treeLoader.js';
 export * from './statMatcher.js';
 export * from './localeOverlay.js';
 export * from './spectreCatalog.js';
+export * from './bloodlineAscendancies.js';

@@ -571,6 +571,8 @@ export interface TreeSpec {
   clusterNodeIds?: number[];
   /** PoE 1: Tattoo / Runegraft passive node overrides (`<Overrides><Override nodeId="..." dn="...">`). */
   nodeOverrides?: Record<number, { name?: string; stats: string[] }>;
+  /** PoE 1: Optional per-spec Bloodline / Secondary Ascendancy key (e.g. `bloodline_aul`). */
+  secondaryAscendancyId?: string;
 }
 
 export interface ItemSetSpec {
@@ -594,6 +596,8 @@ export interface Build {
   level: number;
   classId: string;
   ascendancyId: string;
+  /** PoE 1: Optional Bloodline / Secondary Ascendancy key (e.g. `bloodline_aul`). */
+  secondaryAscendancyId?: string;
   /** Active weapon set for calculation (especially meaningful in PoE 2). */
   activeWeaponSet: WeaponSetId;
   tree: TreeSpec;

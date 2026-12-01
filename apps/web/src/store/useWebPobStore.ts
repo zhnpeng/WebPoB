@@ -19,6 +19,7 @@ import {
   getSampleBuild,
   getTreeForGame,
   hasOfficialTreeLoaded,
+  isBloodlineAscendancyId,
   loadDataManifest,
   loadLocaleOverlay,
   loadOfficialBaseItems,
@@ -77,7 +78,7 @@ interface WebPobState {
   replaceBuild: (nextBuild: Build) => Promise<void>;
 
   // Character & Tree
-  setBuildMeta: (patch: Partial<Pick<Build, 'name' | 'level' | 'classId' | 'ascendancyId' | 'activeWeaponSet' | 'bandit' | 'notes'>>) => void;
+  setBuildMeta: (patch: Partial<Pick<Build, 'name' | 'level' | 'classId' | 'ascendancyId' | 'secondaryAscendancyId' | 'activeWeaponSet' | 'bandit' | 'notes'>>) => void;
   togglePassiveNode: (nodeId: number) => void;
   setMasteryEffect: (nodeId: number, effectText: string | null) => void;
   setPassiveNodeOverride: (nodeId: number, override: PassiveNodeOverride | null) => void;
@@ -502,25 +503,52 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         const startId = tree.classStartNodeIds[classDef.id] ?? Object.values(tree.classStartNodeIds)[0]!;
         const nextAsc = classDef.ascendancies[0]?.id ?? '';
         const ascStartId = getAscendancyStartNodeId(tree, nextAsc);
+        const secStartId =
+          cur.game === 'poe1'
+            ? getAscendancyStartNodeId(tree, next.secondaryAscendancyId)
+            : undefined;
+        const seeded = [startId, ascStartId, secStartId].filter((id): id is number => id !== undefined);
         next = {
           ...next,
           ascendancyId: nextAsc,
           tree: {
             ...next.tree,
-            allocatedNodeIds: ascStartId ? [startId, ascStartId] : [startId],
+            allocatedNodeIds: [...new Set(seeded)],
             weaponSet1NodeIds: [],
             weaponSet2NodeIds: [],
           },
         };
       } else if (patch.ascendancyId !== undefined && patch.ascendancyId !== cur.ascendancyId) {
-        // Strip previous ascendancy nodes and seed the newly chosen ascendancy start node
-        const mainNodes = cur.tree.allocatedNodeIds.filter((id) => !tree.nodes[id]?.ascendancyId);
+        // Strip previous primary ascendancy nodes (preserving any Bloodline secondary ascendancy nodes)
+        const keptNodes = cur.tree.allocatedNodeIds.filter((id) => {
+          const asc = tree.nodes[id]?.ascendancyId;
+          return !asc || isBloodlineAscendancyId(asc);
+        });
         const ascStartId = getAscendancyStartNodeId(tree, patch.ascendancyId);
         next = {
           ...next,
           tree: {
             ...next.tree,
-            allocatedNodeIds: ascStartId ? [...mainNodes, ascStartId] : mainNodes,
+            allocatedNodeIds: ascStartId ? [...new Set([...keptNodes, ascStartId])] : keptNodes,
+          },
+        };
+      } else if (
+        patch.secondaryAscendancyId !== undefined &&
+        patch.secondaryAscendancyId !== (cur.secondaryAscendancyId ?? '')
+      ) {
+        // Strip previous Bloodline / Secondary Ascendancy nodes and seed the newly chosen Bloodline start node
+        const nextSecondary = patch.secondaryAscendancyId || undefined;
+        const keptNodes = cur.tree.allocatedNodeIds.filter(
+          (id) => !isBloodlineAscendancyId(tree.nodes[id]?.ascendancyId),
+        );
+        const secStartId = nextSecondary ? getAscendancyStartNodeId(tree, nextSecondary) : undefined;
+        next = {
+          ...next,
+          secondaryAscendancyId: nextSecondary,
+          tree: {
+            ...next.tree,
+            secondaryAscendancyId: nextSecondary,
+            allocatedNodeIds: secStartId ? [...new Set([...keptNodes, secStartId])] : keptNodes,
           },
         };
       }
@@ -533,17 +561,23 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
       const startId = tree.classStartNodeIds[cur.classId] ?? cur.tree.allocatedNodeIds[0] ?? 0;
       const ascStartId = getAscendancyStartNodeId(tree, cur.ascendancyId);
-      const rootIds = ascStartId ? [startId, ascStartId] : [startId];
+      const secondaryAscStartId =
+        cur.game === 'poe1' ? getAscendancyStartNodeId(tree, cur.secondaryAscendancyId) : undefined;
+      const rootIds = [startId, ascStartId, secondaryAscStartId].filter(
+        (id): id is number => id !== undefined,
+      );
 
-      // Auto-seed ascendancy start node only when allocating an ascendancy node for the first time
+      // Auto-seed primary or secondary (Bloodline) ascendancy start node when allocating in that panel
       const clickedNode = tree.nodes[nodeId];
       const isCurrentlyAllocated = cur.tree.allocatedNodeIds.includes(nodeId);
+      const clickedIsBloodline = isBloodlineAscendancyId(clickedNode?.ascendancyId);
+      const targetAscStartId = clickedIsBloodline ? secondaryAscStartId : ascStartId;
       const baseAlloc =
         !isCurrentlyAllocated &&
         clickedNode?.ascendancyId &&
-        ascStartId &&
-        !cur.tree.allocatedNodeIds.includes(ascStartId)
-          ? [...cur.tree.allocatedNodeIds, ascStartId]
+        targetAscStartId &&
+        !cur.tree.allocatedNodeIds.includes(targetAscStartId)
+          ? [...cur.tree.allocatedNodeIds, targetAscStartId]
           : cur.tree.allocatedNodeIds;
 
       const sharedSet = new Set(baseAlloc);
@@ -714,7 +748,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
       const startId = tree.classStartNodeIds[cur.classId] ?? cur.tree.allocatedNodeIds[0] ?? 0;
       const ascStartId = getAscendancyStartNodeId(tree, cur.ascendancyId);
-      const rootIds = ascStartId ? [startId, ascStartId] : [startId];
+      const secondaryAscStartId =
+        cur.game === 'poe1' ? getAscendancyStartNodeId(tree, cur.secondaryAscendancyId) : undefined;
+      const rootIds = [startId, ascStartId, secondaryAscStartId].filter(
+        (id): id is number => id !== undefined,
+      );
       const pruned = pruneInvalidJumpNodes(cur, candidate, tree, rootIds);
       commitBuild({
         ...candidate,
@@ -996,6 +1034,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           ...(target.socketedJewels ? { socketedJewels: { ...target.socketedJewels } } : {}),
           ...(target.attributeOverrides ? { attributeOverrides: { ...target.attributeOverrides } } : {}),
         },
+        ...(cur.game === 'poe1' ? { secondaryAscendancyId: target.secondaryAscendancyId } : {}),
         treeSpecs: specs,
         activeTreeSpecIndex: index,
       });
@@ -1019,7 +1058,20 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         : {
             title: title.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 40) || cur.tree.title,
             treeVersion: tree.version,
-            allocatedNodeIds: [...new Set([startId, getAscendancyStartNodeId(tree, cur.ascendancyId)].filter((id): id is number => id !== undefined))],
+            allocatedNodeIds: [
+              ...new Set(
+                [
+                  startId,
+                  getAscendancyStartNodeId(tree, cur.ascendancyId),
+                  cur.game === 'poe1'
+                    ? getAscendancyStartNodeId(tree, cur.secondaryAscendancyId)
+                    : undefined,
+                ].filter((id): id is number => id !== undefined),
+              ),
+            ],
+            ...(cur.game === 'poe1' && cur.secondaryAscendancyId
+              ? { secondaryAscendancyId: cur.secondaryAscendancyId }
+              : {}),
             weaponSet1NodeIds: [],
             weaponSet2NodeIds: [],
             masteryEffects: {},

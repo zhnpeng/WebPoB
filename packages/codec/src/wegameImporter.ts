@@ -1211,39 +1211,111 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
   };
 }
 
+export interface WeGameFetchOptions {
+  /** Retry backoff delays in ms for transient RPC errors (default: [400, 900, 1800]). */
+  retryDelaysMs?: readonly number[];
+  /** Custom sleep implementation (primarily for deterministic unit testing). */
+  sleep?: (ms: number) => Promise<void>;
+  /** Custom fetch implementation (primarily for deterministic unit testing). */
+  fetchImpl?: typeof fetch;
+}
+
+const DEFAULT_WEGAME_RETRY_DELAYS_MS: readonly number[] = [400, 900, 1800];
+const RETRYABLE_WEGAME_HTTP_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+const RETRYABLE_WEGAME_RPC_ERROR_RE =
+  /WG_COMM_ERR|TIMEOUT|BUSY|OVERLOAD|RATE_?LIMIT|TRY_?AGAIN|SYSTEM_?ERR|NETWORK/i;
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function isRetryableWeGameRpcError(detail: string, httpStatus?: number): boolean {
+  if (httpStatus !== undefined && RETRYABLE_WEGAME_HTTP_STATUSES.has(httpStatus)) {
+    return true;
+  }
+  return RETRYABLE_WEGAME_RPC_ERROR_RE.test(detail);
+}
+
 async function postWeGameEndpoint<T>(
   endpoint: string,
   payload: Record<string, unknown>,
   corsProxyBase?: string,
+  options?: WeGameFetchOptions,
 ): Promise<T> {
   const fullEndpoint = `${WEGAME_POE2_API_BASE}/${endpoint}`;
   const proxyBase = corsProxyBase?.trim().replace(/\/+$/, '');
   const fetchUrl = proxyBase
     ? `${proxyBase}?url=${encodeURIComponent(fullEndpoint)}`
     : fullEndpoint;
+  const fetchFn = options?.fetchImpl ?? fetch;
+  const retryDelays = options?.retryDelaysMs ?? DEFAULT_WEGAME_RETRY_DELAYS_MS;
+  const sleepFn = options?.sleep ?? defaultSleep;
+  const maxAttempts = retryDelays.length + 1;
 
-  const res = await fetch(fetchUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    throw new Error(`WeGame ${endpoint} failed (HTTP ${res.status})`);
+  let lastErrorMessage = '';
+  let lastWasRetryable = false;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const res = await fetchFn(fetchUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const msg = `HTTP ${res.status}`;
+        lastErrorMessage = msg;
+        lastWasRetryable = isRetryableWeGameRpcError(msg, res.status);
+        if (lastWasRetryable && attempt < retryDelays.length) {
+          await sleepFn(retryDelays[attempt]!);
+          continue;
+        }
+        break;
+      }
+      const data = (await res.json()) as {
+        result?: { error_code?: number; error_message?: string };
+      } & T;
+      if (data.result && data.result.error_code !== undefined && data.result.error_code !== 0) {
+        const detail = String(data.result.error_message || data.result.error_code);
+        lastErrorMessage = detail;
+        lastWasRetryable = isRetryableWeGameRpcError(detail);
+        if (lastWasRetryable && attempt < retryDelays.length) {
+          await sleepFn(retryDelays[attempt]!);
+          continue;
+        }
+        break;
+      }
+      return data;
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      lastErrorMessage = detail;
+      lastWasRetryable = true;
+      if (attempt < retryDelays.length) {
+        await sleepFn(retryDelays[attempt]!);
+        continue;
+      }
+      break;
+    }
   }
-  const data = (await res.json()) as { result?: { error_code?: number; error_message?: string } } & T;
-  if (data.result && data.result.error_code !== undefined && data.result.error_code !== 0) {
-    throw new Error(`WeGame ${endpoint} error: ${data.result.error_message || data.result.error_code}`);
+
+  if (lastWasRetryable) {
+    throw new Error(
+      `WeGame ${endpoint} error: ${lastErrorMessage}（已自动重试 ${maxAttempts} 次仍遇腾讯接口限流/超时，请等待 5–10 秒后重试或改用 PoB 分享码导入）`,
+    );
   }
-  return data;
+  throw new Error(`WeGame ${endpoint} error: ${lastErrorMessage || 'unknown error'}`);
 }
 
 /**
  * Fetches a public WeGame PoE 2 Helper share link (zero login / zero cookies)
  * via the CORS proxy and converts it into a complete WebPoB `Build`.
+ * Uses bounded concurrency (max 2 in-flight RPCs) with exponential backoff retry
+ * to avoid triggering WeGame's `WG_COMM_ERR_SEND` rate-limit/timeout errors.
  */
 export async function fetchWeGamePoe2Build(
   shareUrlOrCode: string,
   corsProxyBase?: string,
+  options?: WeGameFetchOptions,
 ): Promise<Build> {
   const shareCode =
     extractWeGamePoe2ShareCode(shareUrlOrCode) ??
@@ -1258,6 +1330,7 @@ export async function fetchWeGamePoe2Build(
     'GetRoleInfo',
     baseReq,
     corsProxyBase,
+    options,
   );
   const roleId = roleInfo.role?.role_id;
   if (!roleId) {
@@ -1265,13 +1338,41 @@ export async function fetchWeGamePoe2Build(
   }
 
   const detailReq = { ...baseReq, role_id: roleId };
-  const [talentTree, equipments, skills, jewels, roleProfile] = await Promise.all([
-    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['talentTree']>>('GetTalentTree', detailReq, corsProxyBase),
-    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['equipments']>>('GetEquipments', detailReq, corsProxyBase),
-    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['skills']>>('GetSkills', detailReq, corsProxyBase),
-    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['jewels']>>('GetJewels', detailReq, corsProxyBase).catch(() => undefined),
-    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['roleProfile']>>('GetRoleProfile', detailReq, corsProxyBase).catch(() => undefined),
+  // Stagger requests (max 2 concurrent) to avoid WeGame RPC gateway WG_COMM_ERR_SEND throttling.
+  const [talentTree, equipments] = await Promise.all([
+    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['talentTree']>>(
+      'GetTalentTree',
+      detailReq,
+      corsProxyBase,
+      options,
+    ),
+    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['equipments']>>(
+      'GetEquipments',
+      detailReq,
+      corsProxyBase,
+      options,
+    ),
   ]);
+  const [skills, jewels] = await Promise.all([
+    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['skills']>>(
+      'GetSkills',
+      detailReq,
+      corsProxyBase,
+      options,
+    ),
+    postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['jewels']>>(
+      'GetJewels',
+      detailReq,
+      corsProxyBase,
+      options,
+    ).catch(() => undefined),
+  ]);
+  const roleProfile = await postWeGameEndpoint<NonNullable<WeGamePoe2Bundle['roleProfile']>>(
+    'GetRoleProfile',
+    detailReq,
+    corsProxyBase,
+    options,
+  ).catch(() => undefined);
 
   return parseWeGamePoe2Build({
     shareCode,

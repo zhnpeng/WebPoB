@@ -2477,6 +2477,68 @@ async function verifySkillsDpsSortAndSpectre(port, viewport) {
   });
 }
 
+async function verifyPoe1BloodlineAscendancy(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('canvas')) && window.__WEBPOB_STATE__?.().build?.game === 'poe1' && !window.__WEBPOB_STATE__?.().dataLoading && window.__WEBPOB_STATE__?.().calcReady === true`,
+      'PoE 1 build ready for Bloodline check',
+    );
+
+    const isMobile = viewport.mobile;
+    const selectTestId = isMobile ? 'mobile-bloodline-ascendancy-select' : 'bloodline-ascendancy-select';
+    const mobileMenuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => b.getAttribute('aria-label') !== 'Toggle language')`;
+
+    if (isMobile) {
+      await waitForBrowser(cdp, `Boolean(${mobileMenuBtn})`, 'Mobile top menu button');
+      await cdpClick(cdp, viewport, mobileMenuBtn, 'Open mobile top menu');
+    }
+
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="${selectTestId}"]'))`, `Bloodline selector ${selectTestId}`);
+    const optionCount = await cdp.evaluate(
+      `document.querySelectorAll('[data-testid="${selectTestId}"] option').length`,
+    );
+    if (optionCount < 14) {
+      issues.push(`Expected >= 14 Bloodline options in ${selectTestId}, got ${optionCount}`);
+    }
+
+    // Select Aul Bloodline (奥尔血脉)
+    await cdp.evaluate(`(() => {
+      const sel = document.querySelector('[data-testid="${selectTestId}"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, 'bloodline_aul');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+
+    await waitForBrowser(
+      cdp,
+      `JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.secondaryAscendancyId === 'bloodline_aul'`,
+      'Persisted secondaryAscendancyId=bloodline_aul',
+    );
+
+    if (isMobile) {
+      await cdpClick(cdp, viewport, mobileMenuBtn, 'Close mobile top menu');
+      const toolsBtn = `Array.from(document.querySelectorAll('button')).find(b => /工具|Tools/.test(b.textContent || ''))`;
+      await waitForBrowser(cdp, `Boolean(${toolsBtn})`, 'Mobile tree tools button');
+      await cdpClick(cdp, viewport, toolsBtn, 'Open mobile tree tools');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-focus-bloodline-btn"]'))`, 'Mobile Bloodline focus button');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-focus-bloodline-btn"]')`, 'Click mobile Bloodline focus button');
+    } else {
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="focus-bloodline-btn"]'))`, 'Desktop Bloodline focus button');
+      const btnText = await cdp.evaluate(`document.querySelector('[data-testid="focus-bloodline-btn"]')?.textContent || ''`);
+      if (!btnText.includes('血脉')) {
+        issues.push(`Expected Chinese Bloodline focus button, got "${btnText}"`);
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="focus-bloodline-btn"]')`, 'Click desktop Bloodline focus button');
+    }
+
+    await inspectFunctionalTab(cdp, `poe1 bloodline ${viewport.name}`, issues);
+    return { optionCount, selected: 'bloodline_aul' };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -2484,6 +2546,8 @@ async function verifyFunctionalRegressions(port, builds, only = '') {
     return entry;
   });
   const definitions = [
+    ['poe1', 'fn-poe1-bloodline-ascendancy', 'PoE 1 Bloodline Secondary Ascendancy selector, canvas panel & focus button',
+      (port, viewport) => verifyPoe1BloodlineAscendancy(port, viewport)],
     ['poe1', 'fn-config-filter-and-endgame-jewels', 'ConfigTab Relevant-Only smart filter & PoE 1 Watcher/Forbidden builder',
       (port, viewport) => verifyConfigFilterAndEndgameJewels(port, viewport, builds)],
     ['poe2', 'fn-exp-tree-compare', 'Default-off lazy tree experiment, real comparison and Labs escape hatch',

@@ -11,6 +11,9 @@ import {
   createDefaultConfig,
   getTreeForGame,
   getGemById,
+  getAscendancyStartNodeId,
+  getAvailableBloodlinesForTree,
+  POE1_BLOODLINE_ASCENDANCIES,
   findShortestPathToNode,
   hydrateCompactTree,
   registerBaseItems,
@@ -4835,6 +4838,37 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       // Sleek Jacket base (285 EV / 87 ES) + local (+141 EV / +55 ES) * (1 + 2.02) * 1.23 = 1582 EV / 527 ES
       // Lead me through Grace...: 100 base + floor(1582/20)=79 + floor(527/8)=65 = 244 Spirit
       expect(out.defence.spirit).toBe(244);
+    });
+
+    it('exposes all 16 PoE 1 3.30 Bloodline Secondary Ascendancies, applies Bloodline node stats, and excludes start node from ascendancyPoints', () => {
+      const poe1Tree = getTreeForGame('poe1', '3_30');
+      const available = getAvailableBloodlinesForTree(poe1Tree);
+      expect(available.length).toBe(POE1_BLOODLINE_ASCENDANCIES.length);
+      for (const b of available) {
+        expect(getAscendancyStartNodeId(poe1Tree, b.id)).toBe(b.startNodeId);
+        expect(poe1Tree.nodes[b.startNodeId]?.ascendancyId).toBe(b.id);
+      }
+
+      // Allocate Chaos Bloodline (bloodline_trialmaster) start node 17297 + small node 60118 (+8% increased maximum Life)
+      const base = createSamplePoe1Build();
+      const startId = poe1Tree.classStartNodeIds[base.classId]!;
+      const withoutBloodline = calculateBuild({
+        ...base,
+        tree: { ...base.tree, treeVersion: '3_30', allocatedNodeIds: [startId] },
+      });
+      const withBloodline = calculateBuild({
+        ...base,
+        secondaryAscendancyId: 'bloodline_trialmaster',
+        tree: {
+          ...base.tree,
+          treeVersion: '3_30',
+          secondaryAscendancyId: 'bloodline_trialmaster',
+          allocatedNodeIds: [startId, 17297, 60118],
+        },
+      });
+      expect(withBloodline.defence.life).toBeGreaterThan(withoutBloodline.defence.life);
+      // Start node 17297 is free; only node 60118 counts as 1 spent ascendancy point
+      expect(withBloodline.ascendancyPoints).toBe(1);
     });
   });
 });

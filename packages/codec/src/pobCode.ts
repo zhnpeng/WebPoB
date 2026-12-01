@@ -19,10 +19,12 @@ import {
 } from '@webpob/core';
 import {
   createDefaultConfig,
+  getBloodlineById,
   getClassesForGame,
   getGemsForGame,
   getRuleset,
   getTreeForGame,
+  resolveBloodlineAscendancyId,
   resolveGemFromPobRef,
 } from '@webpob/data';
 import { formatItemToPobText, parseItemText, type ParseItemOptions } from './itemParser.js';
@@ -240,7 +242,12 @@ export function buildToPobXml(build: Build): string {
       }
     }
   }
-  const buildOpenAttrs = `level="${build.level}" targetVersion="${targetVersion}" className="${escapeXml(build.classId)}" ascendClassName="${escapeXml(build.ascendancyId)}" ascendancyName="${escapeXml(build.ascendancyId)}" mainSocketGroup="${mainIdx}" activeWeaponSet="${build.activeWeaponSet}" bandit="${escapeXml(build.bandit ?? 'None')}" buildName="${escapeXml(build.name)}"`;
+  const buildSecondaryBloodline =
+    build.game === 'poe1' ? getBloodlineById(build.secondaryAscendancyId) : undefined;
+  const secondaryAscBuildAttr = buildSecondaryBloodline
+    ? ` secondaryAscendClassName="${escapeXml(buildSecondaryBloodline.pobName)}"`
+    : '';
+  const buildOpenAttrs = `level="${build.level}" targetVersion="${targetVersion}" className="${escapeXml(build.classId)}" ascendClassName="${escapeXml(build.ascendancyId)}" ascendancyName="${escapeXml(build.ascendancyId)}"${secondaryAscBuildAttr} mainSocketGroup="${mainIdx}" activeWeaponSet="${build.activeWeaponSet}" bandit="${escapeXml(build.bandit ?? 'None')}" buildName="${escapeXml(build.name)}"`;
   if (spectreIdsToWrite.length > 0 || beastCompanionIdsToWrite.length > 0) {
     lines.push(`  <Build ${buildOpenAttrs}>`);
     for (const sid of spectreIdsToWrite) {
@@ -298,9 +305,15 @@ export function buildToPobXml(build: Build): string {
     const hasNodeOverrides = nodeOverrideLines.length > 0;
     const hasOverrides = hasAttrOverrides || hasNodeOverrides;
 
+    const specBloodline =
+      build.game === 'poe1'
+        ? getBloodlineById(spec.secondaryAscendancyId ?? build.secondaryAscendancyId)
+        : undefined;
+    const secondaryAscSpecAttr = specBloodline ? ` secondaryAscendClassId="${specBloodline.pobId}"` : '';
+
     if (jewelSockets.length > 0 || hasWsChildren || hasOverrides) {
       lines.push(
-        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr}>`,
+        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${secondaryAscSpecAttr}${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr}>`,
       );
       if (build.game === 'poe2' && spec.weaponSet1NodeIds.length > 0) {
         lines.push(`      <WeaponSet1 nodes="${ws1Str}" />`);
@@ -330,7 +343,7 @@ export function buildToPobXml(build: Build): string {
       lines.push(`    </Spec>`);
     } else {
       lines.push(
-        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr} />`,
+        `    <Spec title="${escapeXml(spec.title)}" treeVersion="${escapeXml(spec.treeVersion)}" classId="${classNum}" ascendClassId="${ascendClassNum}"${secondaryAscSpecAttr}${poe2InternalClassAttrs} nodes="${nodesStr}"${wsAttrs}${masteryAttr} />`,
       );
     }
   }
@@ -702,6 +715,12 @@ export function xmlToBuild(xml: string): Build {
     classes[0]!;
   const level = Math.max(1, Math.min(100, Number(buildAttrs.level ?? 90) || 90));
   const ascendancyId = buildAttrs.ascendClassName || buildAttrs.ascendancyName || '';
+  const buildSecondaryAscendancyId =
+    game === 'poe1'
+      ? resolveBloodlineAscendancyId(
+          buildAttrs.secondaryAscendClassName || buildAttrs.secondaryAscendancyName,
+        )
+      : '';
   const mainSocketGroupIdx = Math.max(1, Number(buildAttrs.mainSocketGroup ?? 1) || 1);
 
   // Parse <Item> elements first so both <Tree><Spec><Sockets> and <Items><ItemSet> can resolve itemIds
@@ -882,6 +901,19 @@ export function xmlToBuild(xml: string): Build {
     }
     const masteryEffects = parseMasteryEffectsAttr(specAttrs.masteryEffects, specTree);
     const specNodeOverrides = parseNodeOverrides(specInner);
+    let specSecondaryAscendancyId =
+      game === 'poe1'
+        ? resolveBloodlineAscendancyId(specAttrs.secondaryAscendClassId)
+        : '';
+    if (game === 'poe1' && !specSecondaryAscendancyId) {
+      for (const nid of allocatedNodeIds) {
+        const asc = specTree.nodes[nid]?.ascendancyId;
+        if (asc && asc.toLowerCase().startsWith('bloodline_')) {
+          specSecondaryAscendancyId = resolveBloodlineAscendancyId(asc);
+          if (specSecondaryAscendancyId) break;
+        }
+      }
+    }
     treeSpecs.push({
       title: specAttrs.title || (treeSpecs.length === 0 ? 'Default' : `Spec ${treeSpecs.length + 1}`),
       treeVersion: specAttrs.treeVersion || specTree.version,
@@ -890,6 +922,7 @@ export function xmlToBuild(xml: string): Build {
       weaponSet1NodeIds,
       weaponSet2NodeIds,
       masteryEffects,
+      ...(specSecondaryAscendancyId ? { secondaryAscendancyId: specSecondaryAscendancyId } : {}),
       ...(Object.keys(specJewels).length > 0 ? { socketedJewels: specJewels } : {}),
       ...(Object.keys(specAttributeOverrides).length > 0
         ? { attributeOverrides: specAttributeOverrides }
@@ -1919,6 +1952,11 @@ export function xmlToBuild(xml: string): Build {
   const notesMatch = xml.match(/<Notes>([\s\S]*?)<\/Notes>/i);
   const notes = notesMatch ? unescapeXml(notesMatch[1]!).trim() : '';
 
+  const secondaryAscendancyId =
+    game === 'poe1'
+      ? (activeTreeSpec.secondaryAscendancyId || buildSecondaryAscendancyId || undefined)
+      : undefined;
+
   return {
     id: `imported_${Date.now()}`,
     name: buildAttrs.buildName || `${classDef.name.en} (Lv.${level})`,
@@ -1926,6 +1964,7 @@ export function xmlToBuild(xml: string): Build {
     level,
     classId: classDef.id,
     ascendancyId,
+    ...(secondaryAscendancyId ? { secondaryAscendancyId } : {}),
     activeWeaponSet,
     bandit: banditFromConfig ?? (buildAttrs.bandit as Build['bandit']) ?? 'None',
     tree: activeTreeSpec,

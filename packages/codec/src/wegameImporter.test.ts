@@ -6,6 +6,8 @@ import { normalizeStatLineToEn } from '@webpob/i18n';
 import {
   cleanWeGameMarkup,
   extractWeGamePoe2ShareCode,
+  fetchWeGamePoe2Build,
+  isRetryableWeGameRpcError,
   isWeGamePoe2ShareUrl,
   parseWeGamePoe2Build,
   type WeGamePoe2Bundle,
@@ -671,5 +673,121 @@ describe('parseWeGamePoe2Build', () => {
     expect(build.skills).toHaveLength(1);
     expect(build.skills[0]!.gems[0]!.spiritReservationOverride).toBe(30);
     expect(build.skills[0]!.gems[1]!.spiritReservationOverride).toBe(15);
+  });
+});
+
+describe('fetchWeGamePoe2Build retry & bounded concurrency (WG_COMM_ERR_SEND)', () => {
+  it('classifies transient WeGame RPC & HTTP errors accurately', () => {
+    expect(isRetryableWeGameRpcError('WG_COMM_ERR_SEND')).toBe(true);
+    expect(isRetryableWeGameRpcError('HTTP 429', 429)).toBe(true);
+    expect(isRetryableWeGameRpcError('HTTP 503', 503)).toBe(true);
+    expect(isRetryableWeGameRpcError('INVALID_SHARE_CODE', 200)).toBe(false);
+  });
+
+  it('automatically retries transient WG_COMM_ERR_SEND on GetTalentTree and keeps max concurrency <= 2', async () => {
+    const shareCode = 'SyntheticRetryCode1234567890_AB';
+    let talentTreeAttempts = 0;
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const sleeps: number[] = [];
+
+    const mockFetch: typeof fetch = async (input) => {
+      inFlight++;
+      if (inFlight > peakInFlight) peakInFlight = inFlight;
+      await Promise.resolve();
+      const url = decodeURIComponent(String(input));
+      try {
+        if (url.includes('/GetRoleInfo')) {
+          return new Response(
+            JSON.stringify({
+              result: { error_code: 0, error_message: 'success' },
+              role: { role_id: '42', name: 'RetryHero', level: 92, class_name: 'Invoker' },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/GetTalentTree')) {
+          talentTreeAttempts++;
+          if (talentTreeAttempts <= 2) {
+            return new Response(
+              JSON.stringify({
+                result: { error_code: -1001, error_message: 'WG_COMM_ERR_SEND' },
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              result: { error_code: 0, error_message: 'success' },
+              talent_tree: { hashes: [1001, 1002] },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/GetEquipments')) {
+          return new Response(JSON.stringify({ result: { error_code: 0 }, equipments: [] }), { status: 200 });
+        }
+        if (url.includes('/GetSkills')) {
+          return new Response(JSON.stringify({ result: { error_code: 0 }, skills: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ result: { error_code: 0 } }), { status: 200 });
+      } finally {
+        inFlight--;
+      }
+    };
+
+    const build = await fetchWeGamePoe2Build(
+      `https://www.wegame.com.cn/helper/poe2/#/share/${shareCode}`,
+      'https://example.test/api/proxy',
+      {
+        fetchImpl: mockFetch,
+        retryDelaysMs: [10, 20, 30],
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      },
+    );
+
+    expect(build.name).toContain('RetryHero');
+    expect(talentTreeAttempts).toBe(3);
+    expect(sleeps).toEqual([10, 20]);
+    expect(peakInFlight).toBeLessThanOrEqual(2);
+  });
+
+  it('surfaces clear Chinese guidance when WG_COMM_ERR_SEND persists across all retries', async () => {
+    const shareCode = 'SyntheticFailCode1234567890_XYZ';
+    let attempts = 0;
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes('/GetRoleInfo')) {
+        return new Response(
+          JSON.stringify({
+            result: { error_code: 0 },
+            role: { role_id: '99', name: 'FailHero', level: 90, class_name: 'Titan' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/GetTalentTree')) {
+        attempts++;
+        return new Response(
+          JSON.stringify({ result: { error_code: -1001, error_message: 'WG_COMM_ERR_SEND' } }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ result: { error_code: 0 }, equipments: [], skills: [] }), {
+        status: 200,
+      });
+    };
+
+    await expect(
+      fetchWeGamePoe2Build(shareCode, undefined, {
+        fetchImpl: mockFetch,
+        retryDelaysMs: [1, 2],
+        sleep: async () => {},
+      }),
+    ).rejects.toThrow(/WG_COMM_ERR_SEND.*已自动重试 3 次/);
+    expect(attempts).toBe(3);
   });
 });

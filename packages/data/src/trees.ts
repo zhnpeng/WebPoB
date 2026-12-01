@@ -1,4 +1,5 @@
 import type { GameId, PassiveNode, PassiveTreeData } from '@webpob/core';
+import { getBloodlineById } from './bloodlineAscendancies.js';
 
 interface NodeSeed {
   id: number;
@@ -470,7 +471,7 @@ export function normalizeAscendancyTreeKey(ascendancyId?: string): string {
 }
 
 /**
- * Finds the start node ID of an Ascendancy sub-tree (e.g. 'Elementalist', 'Warden', 'Stormweaver').
+ * Finds the start node ID of an Ascendancy or Bloodline sub-tree (e.g. 'Elementalist', 'bloodline_aul', 'Stormweaver').
  */
 export function getAscendancyStartNodeId(
   tree: PassiveTreeData,
@@ -478,26 +479,36 @@ export function getAscendancyStartNodeId(
 ): number | undefined {
   if (!ascendancyId) return undefined;
   const rawTarget = ascendancyId.toLowerCase().trim();
+  const bloodlineDef = getBloodlineById(rawTarget);
+  if (bloodlineDef && tree.nodes[bloodlineDef.startNodeId]) {
+    return bloodlineDef.startNodeId;
+  }
   const treeKey = normalizeAscendancyTreeKey(ascendancyId);
   if (!treeKey) return undefined;
 
+  let nonNotableFallback: number | undefined;
   let fallbackCandidate: number | undefined;
   let nameOnlyCandidate: number | undefined;
   for (const node of Object.values(tree.nodes)) {
     if (!node.ascendancyId) continue;
     const enLower = node.name.en.toLowerCase();
     if (node.ascendancyId.toLowerCase() === treeKey) {
-      if (enLower === rawTarget || enLower === treeKey) {
+      if (enLower === rawTarget || enLower === treeKey || (bloodlineDef && enLower === bloodlineDef.pobName.toLowerCase())) {
         return node.id;
       }
-      if (fallbackCandidate === undefined && node.stats.length === 0 && node.adjacent.length >= 2) {
-        fallbackCandidate = node.id;
+      if (node.stats.length === 0 && node.adjacent.length >= 2) {
+        if (nonNotableFallback === undefined && node.kind !== 'notable') {
+          nonNotableFallback = node.id;
+        }
+        if (fallbackCandidate === undefined) {
+          fallbackCandidate = node.id;
+        }
       }
     } else if (nameOnlyCandidate === undefined && (enLower === rawTarget || enLower === treeKey)) {
       nameOnlyCandidate = node.id;
     }
   }
-  return fallbackCandidate ?? nameOnlyCandidate;
+  return nonNotableFallback ?? fallbackCandidate ?? nameOnlyCandidate;
 }
 
 /**

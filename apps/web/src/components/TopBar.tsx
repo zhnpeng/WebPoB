@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, ChevronDown, Download, FileText, FolderOpen, Globe, Image as ImageIcon, Link2, Menu, PlusCircle, Redo2, RotateCcw, Search, Swords, Undo2, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
-import { getClassesForGame } from '@webpob/data';
+import { getAvailableBloodlinesForTree, getClassesForGame, getTreeForGame, type BloodlineAscendancyDef } from '@webpob/data';
 import { encodeBuildToPobCode } from '@webpob/codec';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -34,6 +34,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     experiments,
     build,
     calc,
+    treeRevision,
     canUndo,
     canRedo,
     undo,
@@ -55,6 +56,23 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const classes = getClassesForGame(build.game);
   const currentClass = classes.find((c) => c.id === build.classId) ?? classes[0]!;
   const currentAsc = currentClass.ascendancies.find((a) => a.id === build.ascendancyId);
+  const availableBloodlines = useMemo(
+    () =>
+      build.game === 'poe1'
+        ? getAvailableBloodlinesForTree(getTreeForGame('poe1', build.tree.treeVersion))
+        : [],
+    [build.game, build.tree.treeVersion, treeRevision],
+  );
+  const activeBloodlines = useMemo(
+    () => availableBloodlines.filter((b) => b.group === 'bloodline'),
+    [availableBloodlines],
+  );
+  const wildwoodBloodlines = useMemo(
+    () => availableBloodlines.filter((b) => b.group === 'wildwood'),
+    [availableBloodlines],
+  );
+  const bloodlineLabel = (b: BloodlineAscendancyDef) =>
+    locale === 'zh-TW' ? b.nameZhTw : localizeText(b.name, locale);
 
   const handleCopyShareUrl = async () => {
     try {
@@ -292,6 +310,41 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 />
               </div>
 
+              {build.game === 'poe1' && availableBloodlines.length > 0 && (
+                <div className="flex items-center gap-2 pt-0.5 text-xs">
+                  <span className="text-rose-300/90 shrink-0">{t(locale, 'topbar.bloodline')}</span>
+                  <select
+                    data-testid="mobile-bloodline-ascendancy-select"
+                    value={build.secondaryAscendancyId ?? ''}
+                    onChange={(e) => setBuildMeta({ secondaryAscendancyId: e.target.value })}
+                    className={`flex-1 min-w-0 pob-input rounded px-2 py-1.5 text-xs ${
+                      build.secondaryAscendancyId ? 'border-rose-500/50 text-rose-200' : ''
+                    }`}
+                    aria-label={t(locale, 'topbar.bloodline')}
+                  >
+                    <option value="">{t(locale, 'topbar.none')}</option>
+                    {activeBloodlines.length > 0 && (
+                      <optgroup label={uiText(locale, '血脉升华', 'Bloodlines', '血脈昇華')}>
+                        {activeBloodlines.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {bloodlineLabel(b)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {wildwoodBloodlines.length > 0 && (
+                      <optgroup label={uiText(locale, '荒林次升华', 'Wildwood', '荒林次昇華')}>
+                        {wildwoodBloodlines.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {bloodlineLabel(b)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
+              )}
+
               {build.game === 'poe2' && (
                 <div className="flex items-center justify-between pt-0.5 text-xs">
                   <span className="text-zinc-400">{t(locale, 'topbar.weaponSet')}</span>
@@ -512,6 +565,41 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             ))}
           </select>
         </div>
+
+        {build.game === 'poe1' && availableBloodlines.length > 0 && (
+          <div className="flex items-center gap-1.5 text-xs shrink-0 whitespace-nowrap">
+            <span className="text-rose-300/90">{t(locale, 'topbar.bloodline')}</span>
+            <select
+              data-testid="bloodline-ascendancy-select"
+              value={build.secondaryAscendancyId ?? ''}
+              onChange={(e) => setBuildMeta({ secondaryAscendancyId: e.target.value })}
+              className={`pob-input rounded px-2 py-1 text-xs max-w-[132px] ${
+                build.secondaryAscendancyId ? 'border-rose-500/50 text-rose-200' : ''
+              }`}
+              aria-label={t(locale, 'topbar.bloodline')}
+            >
+              <option value="">{t(locale, 'topbar.none')}</option>
+              {activeBloodlines.length > 0 && (
+                <optgroup label={uiText(locale, '血脉升华', 'Bloodlines', '血脈昇華')}>
+                  {activeBloodlines.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {bloodlineLabel(b)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {wildwoodBloodlines.length > 0 && (
+                <optgroup label={uiText(locale, '荒林次升华', 'Wildwood', '荒林次昇華')}>
+                  {wildwoodBloodlines.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {bloodlineLabel(b)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </div>
+        )}
 
         <div className="flex items-center gap-1.5 text-xs shrink-0 whitespace-nowrap">
           <span className="text-zinc-400">{t(locale, 'topbar.level')}</span>
