@@ -16,6 +16,7 @@ import {
   registerBaseItems,
   registerGemsData,
   registerTreeData,
+  resolveBaseItemName,
   type CompactBaseItemsPayload,
   type CompactGemsPayload,
   type CompactTreePayload,
@@ -4799,6 +4800,41 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       // Poison/Bleed magnitude must NOT inflate PoE 2 Shock effect
       const poisonMagOut = calculateBuild(mkP2Bow('100% increased Magnitude of Poison you inflict'));
       expect(poisonMagOut.offence.averageHit).toBeCloseTo(baseOut.offence.averageHit, 1);
+    });
+
+    it('recomputes Sleek Jacket (滑布外衣) EV/ES and Invoker Lead me through Grace Spirit accurately without precomputed panel stats', () => {
+      const s2 = createSamplePoe2Build();
+      const canonicalBase = resolveBaseItemName('滑布外衣', 'poe2');
+      expect(canonicalBase).toBe('Sleek Jacket');
+      const body: Item = {
+        id: 'invoker_sleek_jacket',
+        name: 'Vengeance Coat',
+        baseName: canonicalBase!,
+        rarity: 'RARE',
+        slotType: 'Body Armour',
+        quality: 23,
+        implicits: ['54% increased Armour, Evasion and Energy Shield'],
+        explicits: [
+          '+35 to Evasion Rating',
+          '+14 to maximum Energy Shield',
+          '148% increased Evasion and Energy Shield',
+          '+106 to Evasion Rating',
+          '+41 to maximum Energy Shield',
+        ],
+        localStatsPrecomputed: false,
+      };
+      const out = calculateBuild({
+        ...s2,
+        classId: 'Monk',
+        ascendancyId: 'Invoker',
+        items: { [body.id]: body },
+        equipped: { 'Body Armour': body.id },
+        tree: { ...s2.tree, treeVersion: '0_5', allocatedNodeIds: [8143], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} },
+        skills: [],
+      });
+      // Sleek Jacket base (285 EV / 87 ES) + local (+141 EV / +55 ES) * (1 + 2.02) * 1.23 = 1582 EV / 527 ES
+      // Lead me through Grace...: 100 base + floor(1582/20)=79 + floor(527/8)=65 = 244 Spirit
+      expect(out.defence.spirit).toBe(244);
     });
   });
 });

@@ -267,6 +267,9 @@ describe('PoE 2 canonical bases for Desktop PoB exports', () => {
     ['邪恶束衣', 'Vile Robe'], ['罪孽权杖', 'Omen Sceptre'], ['红玉', 'Ruby'],
     ['融冰咒符', 'Thawing Charm'], ['融冰护符', 'Thawing Charm'], ['终极生命药剂', 'Ultimate Life Flask'],
     ['终极魔力药剂', 'Ultimate Mana Flask'], ['非凡魔力药剂', 'Transcendent Mana Flask'],
+    ['滑布外衣', 'Sleek Jacket'], ['瓦尔护手', 'Vaal Mitts'], ['瓦尔手套', 'Vaal Gloves'],
+    ['宏伟护腕', 'Grand Bracers'], ['军官手甲', 'Commander Gauntlets'], ['圣洁法器', 'Sacred Focus'],
+    ['灰烬树皮魔符', 'Ashbark Talisman'],
   ])('resolves the CN base %s', (base, canonical) => {
     expect(resolveBaseItemName(base, 'poe2')).toBe(canonical);
     expect(formatItemToPobText(item({ baseName: base }), 'poe2').split('\n')[2]).toBe(canonical);
