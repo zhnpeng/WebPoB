@@ -1,0 +1,987 @@
+import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
+import { getBaseItemStats, getPoe2RunesData } from '@webpob/data';
+import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
+
+export type Poe2RuneCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
+export type Poe2RuneKind = 'Rune' | 'SoulCore' | 'Idol' | 'AbyssalEye' | 'CongealedMist';
+
+export interface DatasetRuneSubEntry {
+  type?: string;
+  localMod?: boolean;
+  isLocalBaked?: boolean;
+  lines?: string[];
+  bonded?: string[];
+  limit?: number;
+  levelReq?: number;
+}
+
+export interface Poe2RuneCandidate {
+  name: string;
+  nameZh: string;
+  nameZhTw: string;
+  kind: Poe2RuneKind;
+  slotKey: string;
+  lines: string[];
+  bonded: string[];
+  isLocalBaked: boolean;
+  limit?: number;
+  levelReq?: number;
+}
+
+const SOCKETABLE_BASE_SLOTS = new Set<string>([
+  'Weapon 1',
+  'Weapon 2',
+  'Weapon 1 Swap',
+  'Weapon 2 Swap',
+  'Helmet',
+  'Body Armour',
+  'Gloves',
+  'Boots',
+]);
+
+/** Minimal built-in fallback used only before `/data/poe2-runes.json` finishes loading. */
+const FALLBACK_POE2_RUNES: Readonly<Record<string, Record<string, DatasetRuneSubEntry>>> = {
+  'Desert Rune': {
+    armour: { type: 'Rune', lines: ['+14% to Fire Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 15 },
+    wand: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Fire Damage'], levelReq: 15 },
+    staff: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Fire Damage'], levelReq: 15 },
+    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 7 to 11 Fire Damage'], levelReq: 15 },
+  },
+  'Greater Desert Rune': {
+    armour: { type: 'Rune', lines: ['+18% to Fire Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 30 },
+    wand: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Fire Damage'], levelReq: 30 },
+    staff: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Fire Damage'], levelReq: 30 },
+    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 13 to 16 Fire Damage'], levelReq: 30 },
+  },
+  'Glacial Rune': {
+    armour: { type: 'Rune', lines: ['+14% to Cold Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 15 },
+    wand: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Cold Damage'], levelReq: 15 },
+    staff: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Cold Damage'], levelReq: 15 },
+    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 6 to 10 Cold Damage'], levelReq: 15 },
+  },
+  'Greater Glacial Rune': {
+    armour: { type: 'Rune', lines: ['+18% to Cold Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 30 },
+    wand: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Cold Damage'], levelReq: 30 },
+    staff: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Cold Damage'], levelReq: 30 },
+    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 9 to 15 Cold Damage'], levelReq: 30 },
+  },
+  'Storm Rune': {
+    armour: { type: 'Rune', lines: ['+14% to Lightning Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 15 },
+    wand: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Lightning Damage'], levelReq: 15 },
+    staff: { type: 'Rune', lines: ['Gain 8% of Damage as Extra Lightning Damage'], levelReq: 15 },
+    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 1 to 20 Lightning Damage'], levelReq: 15 },
+  },
+  'Greater Storm Rune': {
+    armour: { type: 'Rune', lines: ['+18% to Lightning Resistance'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 30 },
+    wand: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Lightning Damage'], levelReq: 30 },
+    staff: { type: 'Rune', lines: ['Gain 10% of Damage as Extra Lightning Damage'], levelReq: 30 },
+    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['Adds 1 to 30 Lightning Damage'], levelReq: 30 },
+  },
+  'Iron Rune': {
+    armour: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['16% increased Armour, Evasion and Energy Shield'], levelReq: 15 },
+    wand: { type: 'Rune', lines: ['25% increased Spell Damage'], levelReq: 15 },
+    staff: { type: 'Rune', lines: ['25% increased Spell Damage'], levelReq: 15 },
+    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['16% increased Physical Damage'], levelReq: 15 },
+  },
+  'Greater Iron Rune': {
+    armour: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['18% increased Armour, Evasion and Energy Shield'], levelReq: 30 },
+    wand: { type: 'Rune', lines: ['30% increased Spell Damage'], levelReq: 30 },
+    staff: { type: 'Rune', lines: ['30% increased Spell Damage'], levelReq: 30 },
+    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['18% increased Physical Damage'], levelReq: 30 },
+  },
+  'Body Rune': {
+    armour: { type: 'Rune', lines: ['+45 to maximum Life'], levelReq: 15 },
+    wand: { type: 'Rune', lines: ['+40 to maximum Energy Shield'], levelReq: 15 },
+    staff: { type: 'Rune', lines: ['+40 to maximum Energy Shield'], levelReq: 15 },
+    weapon: { type: 'Rune', localMod: true, lines: ['Leeches 4% of Physical Damage as Life'], levelReq: 15 },
+  },
+  'Greater Body Rune': {
+    armour: { type: 'Rune', lines: ['+60 to maximum Life'], levelReq: 30 },
+    wand: { type: 'Rune', lines: ['+50 to maximum Energy Shield'], levelReq: 30 },
+    staff: { type: 'Rune', lines: ['+50 to maximum Energy Shield'], levelReq: 30 },
+    weapon: { type: 'Rune', localMod: true, lines: ['Leeches 5% of Physical Damage as Life'], levelReq: 30 },
+  },
+  'Mind Rune': {
+    armour: { type: 'Rune', lines: ['+30 to maximum Mana'], levelReq: 15 },
+    wand: { type: 'Rune', lines: ['+60 to maximum Mana'], levelReq: 15 },
+    staff: { type: 'Rune', lines: ['+60 to maximum Mana'], levelReq: 15 },
+    weapon: { type: 'Rune', localMod: true, lines: ['Leeches 3% of Physical Damage as Mana'], levelReq: 15 },
+  },
+  'Greater Mind Rune': {
+    armour: { type: 'Rune', lines: ['+40 to maximum Mana'], levelReq: 30 },
+    wand: { type: 'Rune', lines: ['+75 to maximum Mana'], levelReq: 30 },
+    staff: { type: 'Rune', lines: ['+75 to maximum Mana'], levelReq: 30 },
+    weapon: { type: 'Rune', localMod: true, lines: ['Leeches 4% of Physical Damage as Mana'], levelReq: 30 },
+  },
+  'Soul Core of Tacati': {
+    armour: { type: 'SoulCore', lines: ['+11% to Chaos Resistance'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['15% chance to Poison on Hit'], levelReq: 35 },
+  },
+  'Soul Core of Citaqualotl': {
+    armour: { type: 'SoulCore', lines: ['+5% to all Elemental Resistances'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['30% increased Elemental Damage with Attacks'], levelReq: 35 },
+  },
+  'Soul Core of Jiquani': {
+    armour: { type: 'SoulCore', lines: ['2% increased maximum Life'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['Recover 2% of Life on Kill'], levelReq: 35 },
+  },
+  'Soul Core of Zalatl': {
+    armour: { type: 'SoulCore', lines: ['2% increased maximum Mana'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['Recover 2% of Mana on Kill'], levelReq: 35 },
+  },
+  'Soul Core of Azcapa': {
+    armour: { type: 'SoulCore', lines: ['10% increased Rarity of Items found'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['+15 to Spirit'], levelReq: 35 },
+    caster: { type: 'SoulCore', lines: ['+15 to Spirit'], levelReq: 35 },
+    sceptre: { type: 'SoulCore', lines: ['+15 to Spirit'], levelReq: 35 },
+  },
+  'Soul Core of Topotante': {
+    armour: { type: 'SoulCore', lines: ['15% increased Elemental Ailment Threshold'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['Attacks with this Weapon Penetrate 15% Elemental Resistances'], levelReq: 35 },
+  },
+  'Soul Core of Quipolatl': {
+    armour: { type: 'SoulCore', lines: ['10% reduced Slowing Potency of Debuffs on You'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['5% increased Attack Speed'], levelReq: 35 },
+  },
+  'Soul Core of Ticaba': {
+    armour: { type: 'SoulCore', lines: ['Hits against you have 10% reduced Critical Damage Bonus'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['+12% to Critical Damage Bonus'], levelReq: 35 },
+  },
+  'Soul Core of Puhuarte': {
+    armour: { type: 'SoulCore', lines: ['+1% to maximum Fire Resistance'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['30% increased chance to Ignite'], levelReq: 35 },
+  },
+  'Soul Core of Tzamoto': {
+    armour: { type: 'SoulCore', lines: ['+1% to maximum Cold Resistance'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['20% increased Freeze Buildup'], levelReq: 35 },
+  },
+  'Soul Core of Xopec': {
+    armour: { type: 'SoulCore', lines: ['+1% to maximum Lightning Resistance'], levelReq: 35 },
+    weapon: { type: 'SoulCore', lines: ['30% increased chance to Shock'], levelReq: 35 },
+  },
+};
+
+const BASE_RUNE_ZH: Readonly<Record<string, string>> = {
+  'Desert Rune': '沙漠符文',
+  'Glacial Rune': '冰川符文',
+  'Storm Rune': '风暴符文',
+  'Iron Rune': '钢铁符文',
+  'Body Rune': '身躯符文',
+  'Mind Rune': '心智符文',
+  'Rebirth Rune': '重生符文',
+  'Inspiration Rune': '启迪符文',
+  'Stone Rune': '岩石符文',
+  'Vision Rune': '视野符文',
+  'Robust Rune': '强健符文',
+  'Adept Rune': '灵巧符文',
+  'Resolve Rune': '意志符文',
+  'Tempered Rune': '淬火符文',
+  'Charging Rune': '充能符文',
+  'Ward Rune': '结界符文',
+  'Masterwork Rune': '匠作符文',
+};
+
+const SOUL_CORE_GOD_ZH: Readonly<Record<string, string>> = {
+  Tacati: '塔卡提',
+  Citaqualotl: '希特克拉多',
+  Jiquani: '吉卡尼',
+  Zalatl: '萨拉特尔',
+  Azcapa: '阿兹卡帕',
+  Topotante: '托波坦特',
+  Quipolatl: '基波拉特尔',
+  Ticaba: '提卡巴',
+  Atmohua: '阿特莫华',
+  Cholotl: '乔洛特尔',
+  Zantipi: '赞提皮',
+  Opiloti: '奥皮洛提',
+  Puhuarte: '普华特',
+  Tzamoto: '扎莫托',
+  Xopec: '索佩克',
+  Vizoma: '维佐玛',
+  Atziri: '阿兹里',
+  Guatelitzi: '瓜特利兹',
+  Estazunti: '埃斯塔尊提',
+  Hayoxi: '哈约西',
+  Uromoti: '乌罗莫提',
+  Xipocado: '希波卡多',
+};
+
+const RUNE_THEME_ZH: Readonly<Record<string, string>> = {
+  Alacrity: '迅捷',
+  Leadership: '统御',
+  Nobility: '贵族',
+  Tithing: '什一税',
+  Archery: '箭术',
+  Cruelty: '残酷',
+  Recovery: '复苏',
+  Warding: '护佑',
+  Grace: '优雅',
+  'the Chase': '追猎',
+  'the Hunt': '狩猎',
+  Agony: '苦痛',
+  Draining: '汲取',
+  Spinning: '织网',
+  Wisdom: '智慧',
+  Winter: '凛冬',
+  Accumulation: '积蓄',
+  Acrobatics: '杂技',
+  Confrontation: '对峙',
+  Consistency: '恒定',
+  Culmination: '巅峰',
+  Foundations: '根基',
+  Reach: '延伸',
+  Renown: '声望',
+  'Vital Flame': '生机之焰',
+  Vitality: '活力',
+  'the Blossom': '盛放',
+  'the Prism': '棱镜',
+  Erosion: '侵蚀',
+  Memory: '追忆',
+  'the Sky': '苍穹',
+  Wildness: '野性',
+  Mastery: '专精',
+  Spring: '春意',
+  Summer: '盛夏',
+  Claws: '利爪',
+  Willpower: '意志',
+  Animosity: '敌意',
+  Control: '掌控',
+  Decay: '腐朽',
+  Detonation: '引爆',
+  Discovery: '探索',
+  Dueling: '决斗',
+  Prowess: '勇武',
+  Retaliation: '反击',
+  Shattering: '碎裂',
+  Splinters: '裂片',
+  Witchcraft: '巫术',
+  'the Horde': '魔军',
+  'the Titan': '泰坦',
+  Retreat: '隐退',
+  Devotion: '奉献',
+  Inoculation: '免疫',
+  War: '战争',
+  Foulness: '污秽',
+  Convalescence: '疗愈',
+  Endurance: '耐力',
+  Heatproofing: '耐热',
+  Abundance: '丰饶',
+  Automation: '自动',
+  Malediction: '诅咒',
+  Munitions: '弹药',
+  Quaking: '震颤',
+  Radiance: '光辉',
+  Rallying: '集结',
+  Rippling: '涟漪',
+  Severing: '斩断',
+  Snares: '陷阱',
+  Squalls: '狂风',
+  Targeting: '锁定',
+  Thundering: '雷鸣',
+  Assault: '突袭',
+  Flow: '流转',
+  Affliction: '折磨',
+  Dampening: '抑魔',
+  Ferocity: '凶猛',
+  Attenuation: '衰减',
+  Dominion: '支配',
+  Power: '威能',
+  Insulation: '绝缘',
+  Annihilation: '湮灭',
+  Armature: '护甲',
+  Bodyguards: '护卫',
+  Courage: '勇气',
+  Desperation: '绝境',
+  Disintegration: '瓦解',
+  Equinox: '昼夜平分',
+  Glancing: '偏斜',
+  Heart: '心核',
+  Hollowing: '空洞',
+  Nourishment: '滋养',
+  Obsession: '执念',
+  Protection: '庇护',
+  Reinforcement: '加固',
+  Salvaging: '回收',
+  Stability: '稳固',
+  Symbiosis: '共生',
+};
+
+const IDOL_ANIMAL_ZH: Readonly<Record<string, string>> = {
+  Bear: '巨熊',
+  Boar: '野猪',
+  Cat: '灵猫',
+  Fox: '灵狐',
+  Hawk: '猎鹰',
+  Owl: '枭兽',
+  Ox: '蛮牛',
+  Panther: '黑豹',
+  Primate: '灵猿',
+  Rabbit: '玉兔',
+  Snake: '毒蛇',
+  Stag: '雄鹿',
+  Stoat: '白鼬',
+  Wolf: '霜狼',
+};
+
+const SPECIAL_AUGMENT_ZH: Readonly<Record<string, string>> = {
+  "Amanamu's Gaze": '阿曼纳姆的凝视',
+  "Kurgal's Gaze": '库尔加的凝视',
+  "Tecrod's Gaze": '泰克罗德的凝视',
+  "Ulaman's Gaze": '乌拉曼的凝视',
+  "Aldur's Legacy": '奥尔杜尔的传承',
+  'Betrayal of Aldur': '奥尔杜尔的背叛',
+  'Breath of Aldur': '奥尔杜尔之息',
+  'Ire of Aldur': '奥尔杜尔之怒',
+  'Passion of Aldur': '奥尔杜尔的狂热',
+  "Astrid's Creativity": '阿斯特丽德的巧思',
+  "Cadigan's Epiphany": '卡迪甘的顿悟',
+  'Carved Cunning': '雕琢诡计神像',
+  'Carved Majesty': '雕琢威严神像',
+  'Carved Mischief': '雕琢顽劣神像',
+  'Carved Tenacity': '雕琢坚韧神像',
+  'Emergent Instinct': '涌现本能符文',
+  'Emergent Possibility': '涌现可能符文',
+  'Emergent Protection': '涌现守护符文',
+  'Emergent Vigour': '涌现活力符文',
+  "Farrul's Rune of Grace": '法瑞尔的优雅符文',
+  "Farrul's Rune of the Chase": '法瑞尔的追猎符文',
+  "Farrul's Rune of the Hunt": '法瑞尔的狩猎符文',
+  "Fenumus' Rune of Agony": '费努姆斯的苦痛符文',
+  "Fenumus' Rune of Draining": '费努姆斯的汲取符文',
+  "Fenumus' Rune of Spinning": '费努姆斯的织网符文',
+  "Craiceann's Rune of Recovery": '克雷西恩的复苏符文',
+  "Craiceann's Rune of Warding": '克雷西恩的护佑符文',
+  "Saqawal's Rune of Erosion": '萨卡瓦尔的侵蚀符文',
+  "Saqawal's Rune of Memory": '萨卡瓦尔的追忆符文',
+  "Saqawal's Rune of the Sky": '萨卡瓦尔的苍穹符文',
+  "Countess Seske's Rune of Archery": '塞斯克女伯爵的箭术符文',
+  "Courtesan Mannan's Rune of Cruelty": '曼南的残酷符文',
+  "Hedgewitch Assandra's Rune of Wisdom": '阿桑德拉的智慧符文',
+  "Lady Hestra's Rune of Winter": '赫斯特拉夫人的凛冬符文',
+  "The Greatwolf's Rune of Claws": '巨狼的利爪符文',
+  "The Greatwolf's Rune of Willpower": '巨狼的意志符文',
+  "Thane Girt's Rune of Wildness": '吉尔特的野性符文',
+  "Thane Grannell's Rune of Mastery": '格兰内尔的专精符文',
+  "Thane Leld's Rune of Spring": '莱尔德的春意符文',
+  "Thane Myrk's Rune of Summer": '米尔克的盛夏符文',
+  "Katla's Gloom": '卡特拉的阴霾',
+  "Kolr's Hunt": '科尔的狩猎',
+  "Medved's Tending": '梅德韦德的照料',
+  'Raven-Touched Shard': '鸦触碎片',
+  "Serle's Triumph": '瑟尔的凯旋',
+  "Thrud's Might": '斯鲁德之力',
+  "Uhtred's Sidereus": '乌特雷德的星芒',
+  "Vorana's Carnage": '沃拉娜的屠戮',
+};
+
+function toZhCnRuneName(canonical: string): string {
+  const exact = SPECIAL_AUGMENT_ZH[canonical] ?? BASE_RUNE_ZH[canonical];
+  if (exact) return exact;
+
+  // Tiered base runes: Lesser / Greater / Perfect <Base Rune>
+  const mTier = canonical.match(/^(Lesser|Greater|Perfect)\s+(.+)$/);
+  if (mTier) {
+    const tierZh = mTier[1] === 'Lesser' ? '低阶' : mTier[1] === 'Greater' ? '高阶' : '完美';
+    const base = BASE_RUNE_ZH[mTier[2]!];
+    if (base) return `${tierZh}${base}`;
+    const mOf = mTier[2]!.match(/^Rune of (.+)$/);
+    if (mOf && RUNE_THEME_ZH[mOf[1]!]) {
+      return `${tierZh}${RUNE_THEME_ZH[mOf[1]!]}符文`;
+    }
+  }
+
+  // Standard Soul Cores: Soul Core of <God>
+  const mSoulCore = canonical.match(/^Soul Core of (.+)$/);
+  if (mSoulCore) {
+    const godZh = SOUL_CORE_GOD_ZH[mSoulCore[1]!];
+    if (godZh) return `${godZh}的灵魂核心`;
+  }
+
+  // Named Soul Core of <Theme>
+  const mNamedCore = canonical.match(/^([A-Za-z]+)'s Soul Core of (.+)$/);
+  if (mNamedCore) {
+    const godZh = SOUL_CORE_GOD_ZH[mNamedCore[1]!] ?? mNamedCore[1]!;
+    const themeZh = RUNE_THEME_ZH[mNamedCore[2]!] ?? mNamedCore[2]!;
+    return `${godZh}的${themeZh}灵魂核心`;
+  }
+
+  // <God>'s Thesis
+  const mThesis = canonical.match(/^([A-Za-z]+)'s Thesis$/);
+  if (mThesis) {
+    const godZh = SOUL_CORE_GOD_ZH[mThesis[1]!] ?? mThesis[1]!;
+    return `${godZh}的论纲`;
+  }
+
+  // Ancient Rune of / Warding Rune of / Rune of <Theme>
+  const mPrefixRune = canonical.match(/^(Ancient |Warding )?Rune of (.+)$/);
+  if (mPrefixRune) {
+    const prefixZh =
+      mPrefixRune[1]?.trim() === 'Ancient'
+        ? '远古'
+        : mPrefixRune[1]?.trim() === 'Warding'
+          ? '结界'
+          : '';
+    const themeZh = RUNE_THEME_ZH[mPrefixRune[2]!];
+    if (themeZh) return `${prefixZh}${themeZh}符文`;
+  }
+
+  // Animal Idols: <Animal> Idol
+  const mAnimalIdol = canonical.match(/^([A-Za-z]+) Idol$/);
+  if (mAnimalIdol && IDOL_ANIMAL_ZH[mAnimalIdol[1]!]) {
+    return `${IDOL_ANIMAL_ZH[mAnimalIdol[1]!]}神像`;
+  }
+
+  // Idol of <Name>
+  const mIdolOf = canonical.match(/^Idol of (.+)$/);
+  if (mIdolOf) {
+    const idolMap: Record<string, string> = {
+      Alira: '阿莉亚',
+      Eeshta: '伊什塔',
+      Egrin: '埃格林',
+      Eramir: '艾米尔',
+      Greust: '格鲁斯特',
+      Grold: '格罗德',
+      Kraityn: '克雷顿',
+      Maxarius: '马克萨里乌斯',
+      Oak: '欧克',
+      Ralakesh: '拉克斯',
+      Silk: '西尔克',
+      Sirrius: '西里乌斯',
+      Thruldana: '瑟尔达纳',
+      Yeena: '伊娜',
+      'the Martyr': '殉道者',
+      'the Pharisee': '法利赛人',
+      'the Sycophant': '谄媚者',
+    };
+    const targetZh = idolMap[mIdolOf[1]!];
+    if (targetZh) return `${targetZh}神像`;
+  }
+
+  // Legacy of <Unique>
+  const mLegacy = canonical.match(/^Legacy of (.+)$/);
+  if (mLegacy) {
+    return `传承符文：${mLegacy[1]!}`;
+  }
+
+  return canonical;
+}
+
+export function getLocalizedPoe2RuneName(canonicalName: string, locale: Locale): string {
+  if (locale === 'en') return canonicalName;
+  const zhCn = toZhCnRuneName(canonicalName);
+  if (locale === 'zh-TW') {
+    return toTraditionalZh(zhCn);
+  }
+  return zhCn;
+}
+
+export function getPoe2RuneKindLabel(kind: Poe2RuneKind, locale: Locale): string {
+  if (locale === 'en') {
+    if (kind === 'SoulCore') return 'Soul Core';
+    if (kind === 'AbyssalEye') return 'Abyssal Eye';
+    if (kind === 'CongealedMist') return 'Mist';
+    return kind;
+  }
+  const zh =
+    kind === 'SoulCore'
+      ? '灵魂核心'
+      : kind === 'Idol'
+        ? '神像'
+        : kind === 'AbyssalEye'
+          ? '深渊之眼'
+          : kind === 'CongealedMist'
+            ? '凝雾'
+            : '符文';
+  return locale === 'zh-TW' ? toTraditionalZh(zh) : zh;
+}
+
+function stripTags(line: string): string {
+  return line.replace(/\{[^}]*\}/g, '').trim();
+}
+
+function extractImpersonatedRuneSlotKey(item: Item): string | null {
+  for (const raw of [...item.implicits, ...item.explicits]) {
+    const line = stripTags(raw);
+    const m = line.match(
+      /gains bonuses from Socketed Items as though it (?:was|were) (?:a |an )?(Body Armour|Helmet|Gloves|Boots|Shield|Buckler|Focus|Wand|Staff|Sceptre|Bow|Crossbow|Quarterstaff|Spear|Talisman|Flail|One Hand Mace|Two Hand Mace|Martial Weapon|Weapon)\b/i,
+    );
+    if (m) return m[1]!.trim().toLowerCase();
+  }
+  return null;
+}
+
+export function classifyPoe2ItemRuneCategory(
+  slot: EquipmentSlotId | string,
+  item: Item,
+): Poe2RuneCategory {
+  const impersonated = extractImpersonatedRuneSlotKey(item);
+  if (impersonated) {
+    if (impersonated === 'sceptre') return 'sceptre';
+    if (impersonated === 'wand' || impersonated === 'staff') return 'caster';
+    if (
+      impersonated === 'weapon' ||
+      impersonated === 'martial weapon' ||
+      impersonated === 'bow' ||
+      impersonated === 'crossbow' ||
+      impersonated === 'quarterstaff' ||
+      impersonated === 'spear' ||
+      impersonated === 'talisman' ||
+      impersonated === 'flail' ||
+      impersonated === 'one hand mace' ||
+      impersonated === 'two hand mace'
+    ) {
+      return 'weapon';
+    }
+    return 'armour';
+  }
+  if (slot === 'Helmet' || slot === 'Body Armour' || slot === 'Gloves' || slot === 'Boots') {
+    return 'armour';
+  }
+  const base = item.baseName.trim();
+  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+    if (item.armourStats || /\b(?:shield|buckler|focus|quiver)\b/i.test(base)) {
+      return 'armour';
+    }
+  }
+  if (/\bsceptre\b/i.test(base)) return 'sceptre';
+  const wt = item.weaponStats?.weaponType;
+  if (
+    wt === 'Wand' ||
+    wt === 'Staff' ||
+    /\b(?:wand|runic fork)\b/i.test(base) ||
+    (/\bstaff\b|\bstaves\b/i.test(base) && !/quarterstaff/i.test(base))
+  ) {
+    return 'caster';
+  }
+  if (
+    item.weaponStats ||
+    /\b(?:bow|crossbow|quarterstaff|mace|hammer|maul|club|spear|sword|axe|claw|dagger|flail|talisman)\b/i.test(base)
+  ) {
+    return 'weapon';
+  }
+  return slot === 'Weapon 1' || slot === 'Weapon 1 Swap' ? 'weapon' : 'armour';
+}
+
+export function resolvePoe2RuneCandidateKeys(
+  slot: EquipmentSlotId | string,
+  item: Item,
+): string[] {
+  const slotCategory = classifyPoe2ItemRuneCategory(slot, item);
+  const keys: string[] = [];
+  const baseLower = item.baseName.trim().toLowerCase();
+  const wt = item.weaponStats?.weaponType;
+  const twoHanded = Boolean(item.weaponStats?.twoHanded);
+
+  const impersonated = extractImpersonatedRuneSlotKey(item);
+  if (impersonated) {
+    if (impersonated === 'martial weapon') {
+      keys.push('weapon', 'martial weapon wand or staff');
+    } else if (impersonated === 'buckler') {
+      keys.push('buckler', 'shield');
+    } else if (impersonated === 'wand' || impersonated === 'staff') {
+      keys.push(impersonated, 'caster', 'martial weapon wand or staff');
+    } else if (impersonated === 'sceptre') {
+      keys.push('sceptre', 'caster');
+    } else {
+      keys.push(impersonated);
+    }
+  }
+
+  if (slot === 'Helmet') {
+    if (!keys.includes('helmet')) keys.push('helmet');
+  } else if (slot === 'Body Armour') keys.push('body armour');
+  else if (slot === 'Gloves') keys.push('gloves');
+  else if (slot === 'Boots') keys.push('boots');
+  else if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+    if (/\bfocus\b/.test(baseLower)) keys.push('focus');
+    else if (/\bbuckler\b/.test(baseLower)) keys.push('buckler', 'shield');
+    else if (item.armourStats || /\bshield\b/.test(baseLower)) keys.push('shield');
+  }
+
+  if (/\bsceptre\b/.test(baseLower) || slotCategory === 'sceptre') {
+    keys.push('sceptre', 'caster');
+  } else if (wt === 'Wand' || /\b(?:wand|runic fork)\b/.test(baseLower)) {
+    keys.push('wand', 'caster', 'martial weapon wand or staff');
+  } else if ((wt === 'Staff' || /\bstaff\b|\bstaves\b/.test(baseLower)) && !/quarterstaff/.test(baseLower)) {
+    keys.push('staff', 'caster', 'martial weapon wand or staff');
+  } else if (wt === 'Quarterstaff' || /quarterstaff|warstaff/.test(baseLower)) {
+    keys.push('quarterstaff', 'weapon', 'martial weapon wand or staff');
+  } else if (wt === 'Bow' || /\bbow\b/.test(baseLower)) {
+    keys.push('bow', 'weapon', 'martial weapon wand or staff');
+  } else if (wt === 'Crossbow' || /crossbow/.test(baseLower)) {
+    keys.push('crossbow', 'weapon', 'martial weapon wand or staff');
+  } else if (/\bspear\b/.test(baseLower)) {
+    keys.push('spear', 'weapon', 'martial weapon wand or staff');
+  } else if (/\btalisman\b/.test(baseLower)) {
+    keys.push('talisman', 'weapon', 'martial weapon wand or staff');
+  } else if (/\bflail\b/.test(baseLower)) {
+    keys.push('flail', 'weapon', 'martial weapon wand or staff');
+  } else if (wt === 'Mace' || /\bmace\b|\bhammer\b|\bmaul\b|\bclub\b/.test(baseLower)) {
+    keys.push(twoHanded ? 'two hand mace' : 'one hand mace', 'weapon', 'martial weapon wand or staff');
+  } else if (slotCategory === 'caster') {
+    keys.push('wand', 'caster', 'staff', 'martial weapon wand or staff', 'weapon');
+  } else if (slotCategory === 'weapon') {
+    keys.push('weapon', 'martial weapon wand or staff');
+  }
+
+  if (!keys.includes(slotCategory)) keys.push(slotCategory);
+  if (slotCategory === 'armour' && !keys.includes('armour')) keys.push('armour');
+  return keys;
+}
+
+export function isPoe2RuneSocketableSlot(
+  slot: EquipmentSlotId | string,
+  item?: Item | null,
+): boolean {
+  if (!item) return false;
+  if (item.runes && item.runes.length > 0) return true;
+  if (item.sockets && /\bS\b/i.test(item.sockets.replace(/-/g, ' '))) return true;
+  if (!SOCKETABLE_BASE_SLOTS.has(slot)) return false;
+  if (/\bquiver\b/i.test(item.baseName)) return false;
+  return true;
+}
+
+export function getItemPoe2Runes(item: Item | undefined | null): string[] {
+  if (!item) return [];
+  if (Array.isArray(item.runes) && item.runes.length > 0) {
+    return item.runes.map((r) => r.trim()).filter((r) => Boolean(r) && !/^none$/i.test(r));
+  }
+  if (!item.rawText) return [];
+  const out: string[] = [];
+  const re = /^\s*(?:Rune|符文)\s*[:：]\s*(.+?)\s*$/gim;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(item.rawText)) !== null) {
+    const name = m[1]!.trim();
+    if (name && !/^none$/i.test(name)) out.push(name);
+  }
+  return out;
+}
+
+export function getPoe2RuneSocketCapacity(
+  slot: EquipmentSlotId | string,
+  item: Item,
+): { currentSockets: number; maxSockets: number } {
+  const currentRunes = getItemPoe2Runes(item);
+  let explicitS = 0;
+  if (item.sockets) {
+    const tokens = item.sockets.split(/[\s-]+/).filter(Boolean);
+    explicitS = tokens.filter((t) => /^S$/i.test(t)).length;
+  }
+  const isTwoHand =
+    Boolean(item.weaponStats?.twoHanded) ||
+    /\b(?:bow|crossbow|quarterstaff|warstaff|two hand)\b/i.test(item.baseName) ||
+    (/\bstaff\b/i.test(item.baseName) && !/quarterstaff/i.test(item.baseName));
+  const defaultCap = slot === 'Body Armour' || isTwoHand ? 2 : 1;
+  const currentSockets = Math.max(explicitS || defaultCap, currentRunes.length);
+  const maxSockets = Math.max(currentSockets, slot === 'Body Armour' || isTwoHand ? 3 : 2);
+  return { currentSockets, maxSockets };
+}
+
+function getRuneCatalogMap(
+  dataset?: Poe2RunesDataset | null,
+): Record<string, Record<string, DatasetRuneSubEntry>> {
+  const ds = dataset ?? getPoe2RunesData();
+  if (ds?.runes && typeof ds.runes === 'object' && Object.keys(ds.runes).length > 0) {
+    return ds.runes as Record<string, Record<string, DatasetRuneSubEntry>>;
+  }
+  return FALLBACK_POE2_RUNES;
+}
+
+function normalizeRuneKind(rawType?: string, name?: string): Poe2RuneKind {
+  if (rawType === 'SoulCore' || rawType === 'Idol' || rawType === 'AbyssalEye' || rawType === 'CongealedMist') {
+    return rawType;
+  }
+  if (name && /soul core/i.test(name)) return 'SoulCore';
+  if (name && /\bidol\b/i.test(name)) return 'Idol';
+  return 'Rune';
+}
+
+export function resolvePoe2RuneEffectForItem(
+  runeName: string,
+  slot: EquipmentSlotId | string,
+  item: Item,
+  dataset?: Poe2RunesDataset | null,
+): Poe2RuneCandidate | null {
+  const catalog = getRuneCatalogMap(dataset);
+  const targetLower = runeName.trim().toLowerCase();
+  let canonicalName = runeName.trim();
+  let slotEntries: Record<string, DatasetRuneSubEntry> | undefined = catalog[canonicalName];
+  if (!slotEntries) {
+    for (const [k, v] of Object.entries(catalog)) {
+      if (k.trim().toLowerCase() === targetLower) {
+        canonicalName = k;
+        slotEntries = v;
+        break;
+      }
+    }
+  }
+  if (!slotEntries) return null;
+
+  const candidateKeys = resolvePoe2RuneCandidateKeys(slot, item);
+  for (const key of candidateKeys) {
+    const sub = slotEntries[key];
+    if (!sub) continue;
+    const lines = Array.isArray(sub.lines) ? sub.lines.filter(Boolean) : [];
+    const bonded = Array.isArray(sub.bonded) ? sub.bonded.filter(Boolean) : [];
+    if (lines.length === 0 && bonded.length === 0) continue;
+    const zhCn = toZhCnRuneName(canonicalName);
+    return {
+      name: canonicalName,
+      nameZh: zhCn,
+      nameZhTw: toTraditionalZh(zhCn),
+      kind: normalizeRuneKind(sub.type, canonicalName),
+      slotKey: key,
+      lines,
+      bonded,
+      isLocalBaked: Boolean(sub.isLocalBaked),
+      limit: sub.limit,
+      levelReq: sub.levelReq,
+    };
+  }
+  return null;
+}
+
+export function listPoe2RunesForItem(
+  slot: EquipmentSlotId | string,
+  item: Item,
+  dataset?: Poe2RunesDataset | null,
+): Poe2RuneCandidate[] {
+  const catalog = getRuneCatalogMap(dataset);
+  const candidateKeys = resolvePoe2RuneCandidateKeys(slot, item);
+  const results: Poe2RuneCandidate[] = [];
+
+  for (const [canonicalName, slotEntries] of Object.entries(catalog)) {
+    if (!slotEntries || typeof slotEntries !== 'object') continue;
+    let matchedKey: string | null = null;
+    let matchedSub: DatasetRuneSubEntry | null = null;
+    for (const key of candidateKeys) {
+      const sub = slotEntries[key];
+      if (!sub) continue;
+      const hasLines = (Array.isArray(sub.lines) && sub.lines.length > 0) || (Array.isArray(sub.bonded) && sub.bonded.length > 0);
+      if (hasLines) {
+        matchedKey = key;
+        matchedSub = sub;
+        break;
+      }
+    }
+    if (!matchedKey || !matchedSub) continue;
+    const zhCn = toZhCnRuneName(canonicalName);
+    results.push({
+      name: canonicalName,
+      nameZh: zhCn,
+      nameZhTw: toTraditionalZh(zhCn),
+      kind: normalizeRuneKind(matchedSub.type, canonicalName),
+      slotKey: matchedKey,
+      lines: Array.isArray(matchedSub.lines) ? matchedSub.lines.filter(Boolean) : [],
+      bonded: Array.isArray(matchedSub.bonded) ? matchedSub.bonded.filter(Boolean) : [],
+      isLocalBaked: Boolean(matchedSub.isLocalBaked),
+      limit: matchedSub.limit,
+      levelReq: matchedSub.levelReq,
+    });
+  }
+
+  // Sort: core Runes & Soul Cores first, then alphabetical
+  const rankKind = (c: Poe2RuneCandidate): number => {
+    if (c.kind === 'Rune' && !c.name.startsWith('Legacy of ')) return 0;
+    if (c.kind === 'SoulCore') return 1;
+    if (c.kind === 'Idol') return 2;
+    if (c.kind === 'AbyssalEye') return 3;
+    return 4;
+  };
+  results.sort((a, b) => rankKind(a) - rankKind(b) || a.name.localeCompare(b.name));
+  return results;
+}
+
+export function filterPoe2RunesForItem(
+  slot: EquipmentSlotId | string,
+  item: Item,
+  query: string,
+  locale: Locale,
+  dataset?: Poe2RunesDataset | null,
+  kindFilter: 'ALL' | Poe2RuneKind = 'ALL',
+): Poe2RuneCandidate[] {
+  const all = listPoe2RunesForItem(slot, item, dataset);
+  const q = query.trim().toLowerCase();
+  return all.filter((entry) => {
+    if (kindFilter !== 'ALL' && entry.kind !== kindFilter) return false;
+    if (!q) return true;
+    const statHayEn = [...entry.lines, ...entry.bonded].join(' ');
+    const statHayZhCn = [...entry.lines, ...entry.bonded].map((l) => localizeStatLine(l, 'zh-CN')).join(' ');
+    const statHayZhTw =
+      locale === 'zh-TW'
+        ? [...entry.lines, ...entry.bonded].map((l) => localizeStatLine(l, 'zh-TW')).join(' ')
+        : toTraditionalZh(statHayZhCn);
+    const hay = `${entry.name} ${entry.nameZh} ${entry.nameZhTw} ${statHayEn} ${statHayZhCn} ${statHayZhTw}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function normalizeStatTemplate(raw: string): string {
+  return stripTags(raw)
+    .toLowerCase()
+    .replace(/^(?:bonded|羁绊|羈絆)\s*[:：]\s*/i, '')
+    .replace(/[+-]?\d+(?:\.\d+)?/g, '#')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Updates `item.runes`, `item.sockets`, `item.socketCount`, `item.filledSocketCount`,
+ * strips stale baked `{rune}` implicits/rawText lines to prevent double-counting,
+ * and keeps PoB XML round-trip & `@webpob/calc` evaluation 100% consistent.
+ */
+export function applyPoe2RunesToItem(
+  item: Item,
+  slot: EquipmentSlotId | string,
+  nextRunesRaw: readonly string[],
+  dataset?: Poe2RunesDataset | null,
+): Item {
+  const nextRunes = nextRunesRaw
+    .map((r) => r.trim())
+    .filter((r) => Boolean(r) && !/^none$/i.test(r));
+
+  const prevRunes = getItemPoe2Runes(item);
+
+  // 1. Collect stale baked rune implicit lines (tagged `{rune}` in rawText or matching previous runes' stat templates)
+  const staleRawCounts = new Map<string, number>();
+  if (item.rawText) {
+    for (const line of item.rawText.split(/\r?\n/)) {
+      if (!/\{rune\}|\(rune\)|（符文）/i.test(line)) continue;
+      const cleaned = stripTags(line).toLowerCase();
+      if (cleaned) staleRawCounts.set(cleaned, (staleRawCounts.get(cleaned) ?? 0) + 1);
+    }
+  }
+
+  const prevRuneTemplates = new Map<string, number>();
+  for (const prevName of prevRunes) {
+    const resolved = resolvePoe2RuneEffectForItem(prevName, slot, item, dataset);
+    if (!resolved) continue;
+    for (const l of [...resolved.lines, ...resolved.bonded]) {
+      const tpl = normalizeStatTemplate(l);
+      if (tpl) prevRuneTemplates.set(tpl, (prevRuneTemplates.get(tpl) ?? 0) + 1);
+    }
+  }
+
+  const cleanedImplicits: string[] = [];
+  for (const imp of item.implicits) {
+    if (/\{rune\}|\(rune\)|（符文）|^\s*(?:Bonded|羁绊|羈絆)\s*[:：]/i.test(imp)) {
+      continue;
+    }
+    const cleanLower = stripTags(imp).toLowerCase();
+    const rawRem = staleRawCounts.get(cleanLower) ?? 0;
+    if (rawRem > 0) {
+      staleRawCounts.set(cleanLower, rawRem - 1);
+      continue;
+    }
+    const tpl = normalizeStatTemplate(imp);
+    const tplRem = prevRuneTemplates.get(tpl) ?? 0;
+    if (tplRem > 0 && item.implicits.length >= prevRunes.length) {
+      prevRuneTemplates.set(tpl, tplRem - 1);
+      continue;
+    }
+    cleanedImplicits.push(imp);
+  }
+
+  // 2. Preserve non-S sockets (e.g., `J` Jewel Sockets) while ensuring enough `S` Rune Sockets
+  const existingTokens = item.sockets ? item.sockets.split(/[\s-]+/).filter(Boolean) : [];
+  const nonSTokens = existingTokens.filter((t) => !/^S$/i.test(t));
+  const existingSCount = existingTokens.length - nonSTokens.length;
+  const targetSCount = Math.max(existingSCount, nextRunes.length);
+  const allTokens = [...Array<string>(targetSCount).fill('S'), ...nonSTokens];
+  const nextSockets = allTokens.length > 0 ? allTokens.join(' ') : item.sockets;
+  const nextSocketCount = allTokens.length > 0 ? allTokens.length : item.socketCount;
+  const nextFilledSocketCount = nextRunes.length > 0 ? nextRunes.length : undefined;
+
+  // 3. Clean & synchronize `rawText` so `hasBakedRuneImplicits` returns false and PoB headers stay accurate
+  let nextRawText = item.rawText;
+  if (nextRawText) {
+    const filteredLines = nextRawText
+      .split(/\r?\n/)
+      .filter(
+        (l) =>
+          !/\{rune\}|\(rune\)|（符文）/i.test(l) &&
+          !/^\s*(?:Rune|符文)\s*[:：]/i.test(l) &&
+          !/^\s*Sockets\s*[:：]/i.test(l),
+      );
+    const headerInsertLines: string[] = [];
+    if (nextSockets) headerInsertLines.push(`Sockets: ${nextSockets}`);
+    for (const r of nextRunes) headerInsertLines.push(`Rune: ${r}`);
+    const impIdx = filteredLines.findIndex((l) => /^\s*Implicits\s*[:：]/i.test(l));
+    if (impIdx >= 0) {
+      filteredLines.splice(impIdx, 0, ...headerInsertLines);
+    } else if (filteredLines.length >= 2) {
+      filteredLines.splice(2, 0, ...headerInsertLines);
+    } else {
+      filteredLines.push(...headerInsertLines);
+    }
+    nextRawText = filteredLines.join('\n');
+  }
+
+  // 4. If local stats were precomputed on a known official PoE 2 base and a local-baked rune changed,
+  // recompute local stats dynamically so Iron/Tempered/Elemental Runes update Armour/ES/Weapon DPS live!
+  const involvesLocalRune = [...prevRunes, ...nextRunes].some((rn) => {
+    const eff = resolvePoe2RuneEffectForItem(rn, slot, item, dataset);
+    return Boolean(eff?.isLocalBaked);
+  });
+  const hasOfficialBase = Boolean(getBaseItemStats(item.baseName, 0, 'poe2'));
+  const nextLocalStatsPrecomputed =
+    item.localStatsPrecomputed === true && involvesLocalRune && hasOfficialBase
+      ? false
+      : item.localStatsPrecomputed;
+
+  const updated: Item = {
+    ...item,
+    implicits: cleanedImplicits,
+    sockets: nextSockets,
+    ...(nextSocketCount !== undefined ? { socketCount: nextSocketCount } : {}),
+    ...(nextFilledSocketCount !== undefined ? { filledSocketCount: nextFilledSocketCount } : {}),
+    ...(nextRawText !== undefined ? { rawText: nextRawText } : {}),
+    localStatsPrecomputed: nextLocalStatsPrecomputed,
+  };
+  if (nextRunes.length > 0) {
+    updated.runes = nextRunes;
+  } else {
+    delete updated.runes;
+    delete updated.filledSocketCount;
+  }
+  return updated;
+}
+
+export function addPoe2RuneToItem(
+  item: Item,
+  slot: EquipmentSlotId | string,
+  runeName: string,
+  dataset?: Poe2RunesDataset | null,
+): Item {
+  const current = getItemPoe2Runes(item);
+  return applyPoe2RunesToItem(item, slot, [...current, runeName], dataset);
+}
+
+export function replacePoe2RuneOnItem(
+  item: Item,
+  slot: EquipmentSlotId | string,
+  socketIndex: number,
+  runeName: string,
+  dataset?: Poe2RunesDataset | null,
+): Item {
+  const current = [...getItemPoe2Runes(item)];
+  if (socketIndex >= 0 && socketIndex < current.length) {
+    current[socketIndex] = runeName;
+  } else {
+    current.push(runeName);
+  }
+  return applyPoe2RunesToItem(item, slot, current, dataset);
+}
+
+export function removePoe2RuneFromItem(
+  item: Item,
+  slot: EquipmentSlotId | string,
+  socketIndex: number,
+  dataset?: Poe2RunesDataset | null,
+): Item {
+  const current = [...getItemPoe2Runes(item)];
+  if (socketIndex >= 0 && socketIndex < current.length) {
+    current.splice(socketIndex, 1);
+  }
+  return applyPoe2RunesToItem(item, slot, current, dataset);
+}

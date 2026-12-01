@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ClipboardPaste, Copy, ExternalLink, FlaskConical, GitCompareArrows, Hammer, Layers, Power, PowerOff, Search, Shield, Sparkles, Trash2, TrendingUp, X } from 'lucide-react';
+import { ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, GitCompareArrows, Layers, Power, PowerOff, Search, Shield, Sparkles, Trash2, TrendingUp, X } from 'lucide-react';
 import type { EquipmentSlotId, Item } from '@webpob/core';
 import {
   getBaseItemStats,
@@ -14,7 +14,7 @@ import {
 } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
 import type { RankedUniqueUpgrade } from '@webpob/calc';
-import { resolveItemEffectiveStats, type ResolvedItemStats } from '@webpob/calc/localItem';
+import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
@@ -22,6 +22,8 @@ import {
   canWieldWeaponInOneHand,
   hasCantUseBodyArmour,
 } from '../utils/itemSlotRules';
+import { detectParentItemSubSockets, type ItemSubSocketInfo } from '../utils/itemSubSockets';
+import { getCatalystLabel, WORKBENCH_CATALYSTS } from '../utils/rareWorkbench';
 import {
   calculateBuildInWorker,
   checkItemPasteInWorker,
@@ -29,6 +31,9 @@ import {
 } from '../workers/calcWorkerClient';
 import { ItemCompareModal } from './ItemCompareModal';
 import { GearSummaryDrawer } from './GearSummaryDrawer';
+import { Poe2RuneEditorPanel } from './Poe2RuneEditorPanel';
+import { ItemSubSocketInspector } from './ItemSubSocketInspector';
+import { RareWorkbenchPanel } from './RareWorkbenchPanel';
 
 const EXAMPLE_EN_ITEM = `Item Class: Body Armours
 Rarity: Rare
@@ -96,67 +101,6 @@ function buildTradeSearchUrl(item: Item, game: 'poe1' | 'poe2', cn: boolean): st
     : `https://www.pathofexile.com/trade/search/Standard?q=${encoded}`;
 }
 
-const CRAFT_AFFIX_POOL: Record<'weapon' | 'armour' | 'accessory', Array<{ en: string; zh: string }>> = {
-  weapon: [
-    { en: '150% increased Physical Damage', zh: '物理伤害提高 150% (局部)' },
-    { en: 'Adds 25 to 45 Physical Damage', zh: '附加 25 - 45 点物理伤害 (局部)' },
-    { en: '20% increased Attack Speed', zh: '攻击速度提高 20% (局部)' },
-    { en: '30% increased Critical Strike Chance', zh: '暴击率提高 30% (局部)' },
-    { en: '75% increased Spell Damage', zh: '法术伤害提高 75%' },
-    { en: '22% increased Cast Speed', zh: '施法速度提高 22%' },
-    { en: '+35% to Global Critical Strike Multiplier', zh: '全局暴击伤害加成 +35%' },
-    { en: 'Adds 35 to 75 Lightning Damage to Spells', zh: '法术附加 35 - 75 点闪电伤害' },
-    { en: 'Adds 35 to 75 Fire Damage to Spells', zh: '法术附加 35 - 75 点火焰伤害' },
-    { en: 'Adds 35 to 75 Cold Damage to Spells', zh: '法术附加 35 - 75 点冰霜伤害' },
-    { en: "Your Hits can't be Evaded", zh: '你的击中无法被闪避' },
-    { en: '10% chance to deal Double Damage', zh: '10% 几率造成双倍伤害' },
-    { en: '+1 to Level of all Spell Skill Gems', zh: '所有法术技能宝石等级 +1' },
-    { en: '+2 to Level of all Lightning Spell Skills', zh: '所有闪电法术技能等级 +2' },
-    { en: '+2 to Level of all Projectile Skills', zh: '所有投射物技能等级 +2' },
-    { en: '+2 to Level of all Melee Skills', zh: '所有近战技能等级 +2' },
-  ],
-  armour: [
-    { en: '+105 to maximum Life', zh: '最大生命 +105' },
-    { en: '+95 to maximum Energy Shield', zh: '最大能量护盾 +95 (局部)' },
-    { en: '110% increased Energy Shield', zh: '能量护盾提高 110% (局部)' },
-    { en: '110% increased Armour', zh: '护甲提高 110% (局部)' },
-    { en: '110% increased Evasion Rating', zh: '闪避值提高 110% (局部)' },
-    { en: '+50 to Ward', zh: '结界 +50 (局部)' },
-    { en: '80% increased Ward', zh: '结界提高 80% (局部)' },
-    { en: '+45% to Fire Resistance', zh: '火焰抗性 +45%' },
-    { en: '+45% to Cold Resistance', zh: '冰霜抗性 +45%' },
-    { en: '+45% to Lightning Resistance', zh: '闪电抗性 +45%' },
-    { en: '+35% to Chaos Resistance', zh: '混沌抗性 +35%' },
-    { en: '+14% chance to Suppress Spell Damage', zh: '法术伤害压制率 +14%' },
-    { en: '30% increased Movement Speed', zh: '移动速度提高 30%' },
-  ],
-  accessory: [
-    { en: '+85 to maximum Life', zh: '最大生命 +85' },
-    { en: '+45 to maximum Energy Shield', zh: '最大能量护盾 +45' },
-    { en: '+45% to Fire Resistance', zh: '火焰抗性 +45%' },
-    { en: '+45% to Cold Resistance', zh: '冰霜抗性 +45%' },
-    { en: '+45% to Lightning Resistance', zh: '闪电抗性 +45%' },
-    { en: '+35% to Chaos Resistance', zh: '混沌抗性 +35%' },
-    { en: '+45 to Strength', zh: '力量 +45' },
-    { en: '+45 to Dexterity', zh: '敏捷 +45' },
-    { en: '+45 to Intelligence', zh: '智慧 +45' },
-    { en: '+35% to Global Critical Strike Multiplier', zh: '全局暴击伤害加成 +35%' },
-    { en: '18% increased Cast Speed', zh: '施法速度提高 18%' },
-    { en: '15% increased Cooldown Recovery Rate', zh: '冷却回复速度提高 15%' },
-    { en: '35% increased Elemental Damage with Attack Skills', zh: '攻击技能元素伤害提高 35%' },
-    { en: '+1 to Level of all Skill Gems', zh: '所有技能宝石等级 +1' },
-    { en: '+25% to Quality of all Skill Gems', zh: '所有技能宝石品质 +25%' },
-  ],
-};
-
-function getCraftCategoryForSlot(slot: EquipmentSlotId): 'weapon' | 'armour' | 'accessory' {
-  if (slot.startsWith('Weapon')) return 'weapon';
-  if (slot === 'Helmet' || slot === 'Body Armour' || slot === 'Gloves' || slot === 'Boots') {
-    return 'armour';
-  }
-  return 'accessory';
-}
-
 export function ItemsTab() {
   const {
     locale,
@@ -174,6 +118,7 @@ export function ItemsTab() {
   const [pasteText, setPasteText] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<EquipmentSlotId>('Weapon 1');
+  const [selectedSubSocketKey, setSelectedSubSocketKey] = useState<string | null>(null);
   const [compareSlot, setCompareSlot] = useState<EquipmentSlotId | null>(null);
   const [gearSummaryOpen, setGearSummaryOpen] = useState(false);
   const [uniqueSearch, setUniqueSearch] = useState('');
@@ -181,16 +126,9 @@ export function ItemsTab() {
   const [advisorOpen, setAdvisorOpen] = useState(false);
   const [advisorSort, setAdvisorSort] = useState<'dps' | 'ehp'>('dps');
 
-  // Rare Item Crafting Bench state
-  const [craftOpen, setCraftOpen] = useState(false);
-  const [craftBaseSearch, setCraftBaseSearch] = useState('');
-  const [craftBaseName, setCraftBaseName] = useState('');
-  const [craftQuality, setCraftQuality] = useState(20);
-  const [craftAffixes, setCraftAffixes] = useState<string[]>([
-    '+105 to maximum Life',
-    '+45% to Fire Resistance',
-    '+45% to Lightning Resistance',
-  ]);
+  useEffect(() => {
+    setSelectedSubSocketKey(null);
+  }, [build.game, build.id]);
 
   const ruleset = getRuleset(build.game);
   const presets = getPresetItemsForGame(build.game);
@@ -392,98 +330,32 @@ export function ItemsTab() {
     [equippedItem, build.game],
   );
 
-  // Crafting Bench candidates & live simulated ΔDPS / ΔEHP preview
-  const craftCategory = getCraftCategoryForSlot(selectedSlot);
   const allBases = useMemo(() => {
     void treeRevision;
     return listBaseItemsForGame(build.game);
   }, [build.game, treeRevision]);
 
-  const craftBases = useMemo(() => {
-    const q = craftBaseSearch.trim().toLowerCase();
-    return allBases
-      .filter(({ name, entry }) => {
-        if (craftCategory === 'weapon' && !entry.weapon) return false;
-        if (craftCategory === 'armour' && !entry.armour) return false;
-        if (q && !name.toLowerCase().includes(q)) return false;
-        return true;
-      })
-      .slice(0, 80);
-  }, [allBases, craftCategory, craftBaseSearch]);
-
-  const effectiveCraftBase =
-    craftBases.find((b) => b.name === craftBaseName) ?? craftBases[0];
-
-  const craftedDraftItem = useMemo<Item | null>(() => {
-    if (!craftOpen) return null;
-    const baseName =
-      effectiveCraftBase?.name ??
-      (craftCategory === 'weapon'
-        ? 'Prophecy Wand'
-        : craftCategory === 'armour'
-          ? 'Vaal Regalia'
-          : 'Leather Belt');
-    const baseEntry = effectiveCraftBase?.entry;
-    return {
-      id: '__craft_preview__',
-      name: `Crafted ${baseName}`,
-      baseName,
-      rarity: 'RARE',
-      slotType: selectedSlot,
-      quality: craftQuality,
-      weaponStats: baseEntry?.weapon,
-      armourStats: baseEntry?.armour,
-      implicits: baseEntry?.implicit ? [baseEntry.implicit] : [],
-      explicits: craftAffixes,
-      localStatsPrecomputed: false,
-    };
-  }, [craftOpen, effectiveCraftBase, craftCategory, selectedSlot, craftQuality, craftAffixes]);
-
-  const [craftPreviewDelta, setCraftPreviewDelta] = useState<{
-    resolved: ResolvedItemStats;
-    dpsDelta: number;
-    dpsDeltaPct: number;
-    lifeDelta: number;
-    esDelta: number;
-    wardDelta: number;
-    ehpDelta: number;
-  } | null>(null);
-
-  useEffect(() => {
-    if (!craftedDraftItem) {
-      setCraftPreviewDelta(null);
-      return;
+  const subSocketsByParent = useMemo(() => {
+    const map = new Map<EquipmentSlotId, ItemSubSocketInfo[]>();
+    for (const slot of ruleset.equipmentSlots) {
+      const itemId = build.equipped[slot];
+      const item = itemId ? build.items[itemId] : undefined;
+      const list = detectParentItemSubSockets(slot, item, build);
+      if (list.length > 0) map.set(slot, list);
     }
-    let cancelled = false;
-    const resolved = resolveItemEffectiveStats(craftedDraftItem, build.game);
-    const simBuild = {
-      ...build,
-      items: { ...build.items, [craftedDraftItem.id]: craftedDraftItem },
-      equipped: { ...build.equipped, [selectedSlot]: craftedDraftItem.id },
-    };
-    void calculateBuildInWorker(simBuild, locale)
-      .then((nextCalc) => {
-        if (cancelled) return;
-        setCraftPreviewDelta({
-          resolved,
-          dpsDelta: nextCalc.offence.totalDps - calc.offence.totalDps,
-          dpsDeltaPct:
-            calc.offence.totalDps > 0
-              ? ((nextCalc.offence.totalDps - calc.offence.totalDps) / calc.offence.totalDps) * 100
-              : 0,
-          lifeDelta: nextCalc.defence.life - calc.defence.life,
-          esDelta: nextCalc.defence.energyShield - calc.defence.energyShield,
-          wardDelta: (nextCalc.defence.ward ?? 0) - (calc.defence.ward ?? 0),
-          ehpDelta: nextCalc.defence.effectiveHitPool - calc.defence.effectiveHitPool,
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setCraftPreviewDelta(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [craftedDraftItem, build, selectedSlot, calc, locale]);
+    return map;
+  }, [ruleset.equipmentSlots, build]);
+
+  const activeSubSocket = useMemo<ItemSubSocketInfo | null>(() => {
+    if (!selectedSubSocketKey) return null;
+    for (const list of subSocketsByParent.values()) {
+      const found = list.find((s) => s.slotKey === selectedSubSocketKey);
+      if (found) return found;
+    }
+    return null;
+  }, [selectedSubSocketKey, subSocketsByParent]);
+
+  const selectedSlotSubSockets = subSocketsByParent.get(selectedSlot) ?? [];
 
   const [rankedUniqueUpgrades, setRankedUniqueUpgrades] = useState<RankedUniqueUpgrade[]>([]);
   useEffect(() => {
@@ -675,86 +547,161 @@ export function ItemsTab() {
           {ruleset.equipmentSlots.map((slot) => {
             const itemId = build.equipped[slot];
             const item = itemId ? build.items[itemId] : undefined;
-            const isSelected = selectedSlot === slot;
+            const isSelected = selectedSlot === slot && !selectedSubSocketKey;
+            const subSockets = subSocketsByParent.get(slot) ?? [];
             return (
-              <div
-                key={slot}
-                onClick={() => setSelectedSlot(slot)}
-                className={`pob-panel rounded-md px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition ${
-                  isSelected ? 'ring-1 ring-amber-500/70 bg-[#191e2c]' : 'hover:bg-[#171b27]'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
-                    <span>{getSlotLabel(locale, slot)}</span>
-                    {canWield2HIn1H && (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && (
-                      <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 border border-amber-500/40 text-amber-200">
-                        {uiText(locale, '支持双持双手锤/斧/剑', '2H Martial OK')}
-                      </span>
-                    )}
-                    {cantUseBodyArmour && slot === 'Body Armour' && (
-                      <span className="px-1.5 py-0.2 rounded text-[10px] bg-rose-500/15 border border-rose-500/40 text-rose-300">
-                        {uiText(locale, '祭礼之雨已禁用', 'Disabled')}
-                      </span>
+              <div key={slot} className="space-y-1">
+                <div
+                  onClick={() => {
+                    setSelectedSlot(slot);
+                    setSelectedSubSocketKey(null);
+                  }}
+                  className={`pob-panel rounded-md px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition ${
+                    isSelected ? 'ring-1 ring-amber-500/70 bg-[#191e2c]' : 'hover:bg-[#171b27]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
+                      <span>{getSlotLabel(locale, slot)}</span>
+                      {canWield2HIn1H && (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && (
+                        <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 border border-amber-500/40 text-amber-200">
+                          {uiText(locale, '支持双持双手锤/斧/剑', '2H Martial OK')}
+                        </span>
+                      )}
+                      {cantUseBodyArmour && slot === 'Body Armour' && (
+                        <span className="px-1.5 py-0.2 rounded text-[10px] bg-rose-500/15 border border-rose-500/40 text-rose-300">
+                          {uiText(locale, '祭礼之雨已禁用', 'Disabled')}
+                        </span>
+                      )}
+                      {build.game === 'poe2' && item?.runes && item.runes.length > 0 && (
+                        <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-cyan-500/15 border border-cyan-500/40 text-cyan-200">
+                          {uiText(locale, `符文×${item.runes.length}`, `Runes×${item.runes.length}`)}
+                        </span>
+                      )}
+                    </div>
+                    {item ? (
+                      <div
+                        className={`text-xs font-semibold truncate ${RARITY_COLOR[item.rarity].split(' ')[0]} ${
+                          cantUseBodyArmour && slot === 'Body Armour' ? 'opacity-50 line-through' : ''
+                        }`}
+                      >
+                        {displayName(item)}{' '}
+                        <span className="text-zinc-400 font-normal">({displayBase(item)})</span>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-zinc-500 italic">{t(locale, 'items.empty')}</div>
                     )}
                   </div>
-                  {item ? (
-                    <div
-                      className={`text-xs font-semibold truncate ${RARITY_COLOR[item.rarity].split(' ')[0]} ${
-                        cantUseBodyArmour && slot === 'Body Armour' ? 'opacity-50 line-through' : ''
-                      }`}
-                    >
-                      {displayName(item)}{' '}
-                      <span className="text-zinc-400 font-normal">({displayBase(item)})</span>
-                    </div>
-                  ) : (
-                    <div className="text-xs text-zinc-500 italic">{t(locale, 'items.empty')}</div>
-                  )}
-                </div>
-                {item && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedSlot(slot);
-                        setCompareSlot(slot);
-                      }}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/40 cursor-pointer"
-                      title={uiText(locale, '对比 / 编辑该装备', 'Compare / Edit this item')}
-                    >
-                      <GitCompareArrows className="w-3 h-3" />
-                      {uiText(locale, '对比 / 编辑', 'Compare / Edit')}
-                    </button>
-                    {slot.startsWith('Flask ') && (
+                  {item && (
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          toggleFlaskActive(slot);
+                          setSelectedSlot(slot);
+                          setSelectedSubSocketKey(null);
+                          setCompareSlot(slot);
                         }}
-                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer transition ${
-                          build.activeFlaskSlots?.[slot]
-                            ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
-                            : 'bg-zinc-900/60 border-zinc-700 text-zinc-400 hover:text-zinc-200'
-                        }`}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/40 cursor-pointer"
+                        title={uiText(locale, '对比 / 编辑该装备', 'Compare / Edit this item')}
                       >
-                        {build.activeFlaskSlots?.[slot]
-                          ? uiText(locale, '已启用', 'Active')
-                          : uiText(locale, '未启用', 'Off')}
+                        <GitCompareArrows className="w-3 h-3" />
+                        {uiText(locale, '对比 / 编辑', 'Compare / Edit')}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        unequipSlot(slot);
-                      }}
-                      className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer"
-                      title={t(locale, 'items.unequip')}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                      {slot.startsWith('Flask ') && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleFlaskActive(slot);
+                          }}
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer transition ${
+                            build.activeFlaskSlots?.[slot]
+                              ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
+                              : 'bg-zinc-900/60 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {build.activeFlaskSlots?.[slot]
+                            ? uiText(locale, '已启用', 'Active')
+                            : uiText(locale, '未启用', 'Off')}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          unequipSlot(slot);
+                        }}
+                        className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer"
+                        title={t(locale, 'items.unequip')}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Inline Sub-Sockets (Abyssal Sockets / Equipment Jewel Sockets) */}
+                {subSockets.length > 0 && (
+                  <div
+                    data-testid="item-sub-sockets"
+                    className="ml-3 pl-2.5 border-l-2 border-emerald-500/35 space-y-1"
+                  >
+                    {subSockets.map((ss) => {
+                      const isSubSelected = selectedSubSocketKey === ss.slotKey;
+                      return (
+                        <div
+                          key={ss.slotKey}
+                          data-testid={`sub-socket-row-${ss.slotKey}`}
+                          onClick={() => {
+                            setSelectedSlot(slot);
+                            setSelectedSubSocketKey(ss.slotKey);
+                          }}
+                          className={`rounded px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer border transition ${
+                            isSubSelected
+                              ? 'bg-emerald-500/15 border-emerald-400/60 ring-1 ring-emerald-400/40'
+                              : 'bg-[#0e131e] border-[#222b3e] hover:border-emerald-500/40'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[10px] text-emerald-300/90 flex items-center gap-1 flex-wrap">
+                              <Diamond className="w-2.5 h-2.5 shrink-0" />
+                              <span className="truncate">{getSlotLabel(locale, ss.slotKey)}</span>
+                              {ss.effectPct > 0 && (
+                                <span className="font-mono text-[9px] px-1 rounded bg-emerald-500/20 text-emerald-200">
+                                  +{ss.effectPct}%
+                                </span>
+                              )}
+                            </div>
+                            {ss.equippedItem ? (
+                              <div className="text-[11px] font-semibold text-yellow-200 truncate">
+                                {displayName(ss.equippedItem)}{' '}
+                                <span className="text-zinc-400 font-normal">
+                                  ({displayBase(ss.equippedItem)})
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="text-[11px] text-zinc-500 italic">
+                                {uiText(locale, '空插槽（点击镶嵌）', 'Empty socket (click to equip)')}
+                              </div>
+                            )}
+                          </div>
+                          {ss.equippedItem && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                unequipSlot(ss.slotKey);
+                              }}
+                              className="p-0.5 text-zinc-500 hover:text-rose-400 cursor-pointer shrink-0"
+                              title={t(locale, 'items.unequip')}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -763,14 +710,27 @@ export function ItemsTab() {
         </div>
       </div>
 
-      {/* Right: Inspector + Unique Browser + Bilingual Clipboard Parser + Preset Library */}
+      {/* Right: Sub-Socket Inspector + Selected Slot Inspector + Runes + Upgraded Workbench */}
       <div className="lg:col-span-7 space-y-4">
+        {activeSubSocket && (
+          <ItemSubSocketInspector
+            subSocket={activeSubSocket}
+            parentItem={
+              build.equipped[activeSubSocket.parentSlot]
+                ? build.items[build.equipped[activeSubSocket.parentSlot]!]
+                : undefined
+            }
+            onClose={() => setSelectedSubSocketKey(null)}
+            onStatus={setStatusMsg}
+          />
+        )}
+
         {/* Selected Slot Item Tooltip Card */}
         <div className="pob-panel rounded-lg p-4">
-          <div className="flex items-center justify-between border-b border-[#252b3d] pb-2 mb-3 gap-2">
+          <div className="flex flex-wrap items-center justify-between border-b border-[#252b3d] pb-2 mb-3 gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
-                <Shield className="w-4 h-4" />
+                <Shield className="w-4 h-4 shrink-0" />
                 {getSlotLabel(locale, selectedSlot)}
               </span>
               <button
@@ -784,7 +744,17 @@ export function ItemsTab() {
               </button>
             </div>
             {equippedItem && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {equippedItem.catalyst && equippedItem.catalystQuality ? (
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-fuchsia-500/15 border border-fuchsia-400/40 text-fuchsia-200">
+                    {(() => {
+                      const catDef = WORKBENCH_CATALYSTS.find(
+                        (c) => c.id.toLowerCase() === equippedItem.catalyst!.toLowerCase(),
+                      );
+                      return `${catDef ? getCatalystLabel(catDef, locale) : equippedItem.catalyst} +${equippedItem.catalystQuality}%`;
+                    })()}
+                  </span>
+                ) : null}
                 <a
                   href={buildTradeSearchUrl(equippedItem, build.game, locale === 'zh-CN')}
                   target="_blank"
@@ -826,165 +796,77 @@ export function ItemsTab() {
               {equippedItem.implicits.length > 0 && (
                 <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
                   {equippedItem.implicits.map((line, i) => (
-                    <div key={i}>{localizeStatLine(line, locale)}</div>
+                    <div key={i}>{localizeStatLine(line.replace(/^\{crafted\}/i, ''), locale)}</div>
                   ))}
                 </div>
               )}
               <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
-                {equippedItem.explicits.map((line, i) => (
-                  <div key={i}>{localizeStatLine(line, locale)}</div>
-                ))}
+                {equippedItem.explicits.map((line, i) => {
+                  const isCrafted = /^\{crafted\}/i.test(line);
+                  const cleanLine = isCrafted ? line.replace(/^\{crafted\}/i, '').trim() : line;
+                  return (
+                    <div key={i} className={`flex items-center gap-1.5 flex-wrap ${isCrafted ? 'text-cyan-300' : ''}`}>
+                      {isCrafted && (
+                        <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 shrink-0">
+                          {uiText(locale, '工艺', 'Crafted')}
+                        </span>
+                      )}
+                      <span>{localizeStatLine(cleanLine, locale)}</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ) : (
             <div className="text-xs text-zinc-500 py-4 text-center">{t(locale, 'items.empty')}</div>
           )}
-        </div>
 
-        {/* Interactive Rare Item Crafting Bench (with Live ΔDPS / ΔEHP Upgrade Preview) */}
-        <div className="pob-panel rounded-lg p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-bold text-yellow-300 flex items-center gap-1.5">
-              <Hammer className="w-4 h-4" />
-              {uiText(locale, `稀有装备制作台 — ${getSlotLabel(locale, selectedSlot)} (${allBases.length} 官方基底)`, `Rare Item Crafting Bench — ${getSlotLabel(locale, selectedSlot)} (${allBases.length} bases)`)}
-            </h3>
-            <button
-              type="button"
-              onClick={() => {
-                setCraftOpen((v) => !v);
-                const cat = getCraftCategoryForSlot(selectedSlot);
-                if (!craftOpen) {
-                  setCraftAffixes(
-                    cat === 'weapon'
-                      ? ['150% increased Physical Damage', 'Adds 25 to 45 Physical Damage', '20% increased Attack Speed']
-                      : ['+105 to maximum Life', '+45% to Fire Resistance', '+45% to Lightning Resistance'],
-                  );
-                }
-              }}
-              className="px-2.5 py-1 rounded text-xs font-semibold bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-200 border border-yellow-500/40 cursor-pointer"
-            >
-              {craftOpen
-                ? uiText(locale, '收起制作台', 'Hide Bench')
-                : uiText(locale, '打开制作台', 'Open Craft Bench')}
-            </button>
-          </div>
+          {/* PoE 2 Runes & Soul Cores Socket Editor */}
+          {build.game === 'poe2' && equippedItem && (
+            <Poe2RuneEditorPanel
+              slot={selectedSlot}
+              item={equippedItem}
+              onStatus={setStatusMsg}
+            />
+          )}
 
-          {craftOpen && (
-            <div className="space-y-3 text-xs pt-1 border-t border-[#242a3c]">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <input
-                  type="text"
-                  value={craftBaseSearch}
-                  onChange={(e) => setCraftBaseSearch(e.target.value)}
-                  placeholder={uiText(locale, '搜索基底 (如 Vaal / Runic)...', 'Filter base item...')}
-                  className="pob-input rounded px-2 py-1 text-xs"
-                />
-                <select
-                  value={effectiveCraftBase?.name ?? ''}
-                  onChange={(e) => setCraftBaseName(e.target.value)}
-                  className="pob-input rounded px-2 py-1 text-xs"
+          {/* Quick-jump bar for sub-sockets on the currently selected slot */}
+          {selectedSlotSubSockets.length > 0 && !activeSubSocket && (
+            <div className="mt-3 pt-2.5 border-t border-[#232838] flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-emerald-300 flex items-center gap-1">
+                <Diamond className="w-3 h-3" />
+                {uiText(locale, '装备插槽 / 深渊插槽:', 'Item Sub-Sockets:')}
+              </span>
+              {selectedSlotSubSockets.map((ss) => (
+                <button
+                  key={ss.slotKey}
+                  type="button"
+                  onClick={() => setSelectedSubSocketKey(ss.slotKey)}
+                  className="px-2 py-0.5 rounded text-[11px] bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 cursor-pointer"
                 >
-                  {craftBases.map((b) => (
-                    <option key={b.name} value={b.name}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-                <label className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#0c0e15] border border-[#22283a]">
-                  <span className="text-zinc-400">{uiText(locale, '品质', 'Quality')}</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={30}
-                    value={craftQuality}
-                    onChange={(e) => setCraftQuality(Math.max(0, Math.min(30, Number(e.target.value) || 0)))}
-                    className="pob-input rounded w-14 px-1.5 py-0.5 text-center font-mono"
-                  />
-                </label>
-              </div>
-
-              <div className="space-y-1">
-                <div className="text-[11px] text-zinc-400">
-                  {uiText(locale, `点选词缀 (${craftAffixes.length}/6):`, `Toggle T1/T2 Affixes (${craftAffixes.length}/6):`)}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {CRAFT_AFFIX_POOL[craftCategory].map((affix) => {
-                    const active = craftAffixes.includes(affix.en);
-                    return (
-                      <button
-                        key={affix.en}
-                        type="button"
-                        onClick={() =>
-                          setCraftAffixes((prev) =>
-                            prev.includes(affix.en)
-                              ? prev.filter((x) => x !== affix.en)
-                              : prev.length < 6
-                                ? [...prev, affix.en]
-                                : prev,
-                          )
-                        }
-                        className={`px-2 py-1 rounded border text-[11px] cursor-pointer transition ${
-                          active
-                            ? 'bg-yellow-500/20 border-yellow-400/60 text-yellow-200 font-semibold'
-                            : 'bg-[#0e111a] border-[#252c40] text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {uiText(locale, affix.zh, affix.en)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {craftPreviewDelta && (
-                <div className="rounded bg-[#0a0d14] border border-yellow-500/30 p-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
-                    <span className={craftPreviewDelta.dpsDelta >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                      ΔDPS: {craftPreviewDelta.dpsDelta >= 0 ? '+' : ''}
-                      {Math.round(craftPreviewDelta.dpsDelta).toLocaleString()} (
-                      {craftPreviewDelta.dpsDeltaPct >= 0 ? '+' : ''}
-                      {craftPreviewDelta.dpsDeltaPct.toFixed(1)}%)
-                    </span>
-                    <span className={craftPreviewDelta.lifeDelta >= 0 ? 'text-emerald-300' : 'text-rose-400'}>
-                      ΔLife: {craftPreviewDelta.lifeDelta >= 0 ? '+' : ''}{craftPreviewDelta.lifeDelta}
-                    </span>
-                    <span className={craftPreviewDelta.esDelta >= 0 ? 'text-sky-300' : 'text-rose-400'}>
-                      ΔES: {craftPreviewDelta.esDelta >= 0 ? '+' : ''}{craftPreviewDelta.esDelta}
-                    </span>
-                    {craftPreviewDelta.wardDelta !== 0 && (
-                      <span className="text-indigo-300">
-                        ΔWard: {craftPreviewDelta.wardDelta >= 0 ? '+' : ''}{craftPreviewDelta.wardDelta}
-                      </span>
-                    )}
-                    <span className={craftPreviewDelta.ehpDelta >= 0 ? 'text-emerald-300' : 'text-rose-400'}>
-                      ΔEHP: {craftPreviewDelta.ehpDelta >= 0 ? '+' : ''}{Math.round(craftPreviewDelta.ehpDelta).toLocaleString()}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!craftedDraftItem) return;
-                      const finalItem: Item = {
-                        ...craftedDraftItem,
-                        id: `craft_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                      };
-                      addItem(finalItem, selectedSlot);
-                      equipItem(selectedSlot, finalItem.id);
-                      setStatusMsg({
-                        ok: true,
-                        text:
-                          uiText(locale, `已制作并装备 ${finalItem.name} → ${getSlotLabel(locale, selectedSlot)}`, `Crafted & equipped ${finalItem.name} → ${getSlotLabel(locale, selectedSlot)}`),
-                      });
-                    }}
-                    className="px-3 py-1 rounded text-xs font-semibold bg-yellow-500/25 hover:bg-yellow-500/35 text-yellow-200 border border-yellow-400/60 cursor-pointer"
-                  >
-                    {uiText(locale, '制作并装备', 'Craft & Equip')}
-                  </button>
-                </div>
-              )}
+                  {getSlotLabel(locale, ss.slotKey)}
+                  {ss.equippedItem ? ` · ${displayName(ss.equippedItem)}` : ''}
+                </button>
+              ))}
             </div>
           )}
         </div>
+
+        {/* Upgraded Prefix / Suffix Rare Item Crafting Workbench */}
+        <RareWorkbenchPanel
+          selectedSlot={selectedSlot}
+          allBases={allBases}
+          onEquipped={(finalItem, slot) => {
+            setStatusMsg({
+              ok: true,
+              text: uiText(
+                locale,
+                `已制作并装备 ${finalItem.name} → ${getSlotLabel(locale, slot)}`,
+                `Crafted & equipped ${finalItem.name} → ${getSlotLabel(locale, slot)}`,
+              ),
+            });
+          }}
+        />
 
         {/* Smart Unique Upgrade Advisor (live DPS/EHP ranking for selected slot) */}
         <div className="pob-panel rounded-lg p-4 space-y-3 border-emerald-500/30">

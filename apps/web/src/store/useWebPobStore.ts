@@ -26,6 +26,7 @@ import {
   loadOfficialClusterNotables,
   loadOfficialGems,
   loadOfficialPassiveMods,
+  loadOfficialPoe2Runes,
   loadOfficialStatMatcher,
   loadOfficialTree,
   loadOfficialUniques,
@@ -92,9 +93,10 @@ interface WebPobState {
   deleteSkillSet: (index: number) => void;
 
   // Items
-  addItem: (item: Item, autoEquipSlot?: EquipmentSlotId) => void;
-  equipItem: (slot: EquipmentSlotId, itemId: string) => void;
-  unequipSlot: (slot: EquipmentSlotId) => void;
+  addItem: (item: Item, autoEquipSlot?: EquipmentSlotId | string) => void;
+  updateItem: (item: Item) => void;
+  equipItem: (slot: EquipmentSlotId | string, itemId: string) => void;
+  unequipSlot: (slot: EquipmentSlotId | string) => void;
   toggleFlaskActive: (slot: EquipmentSlotId) => void;
   switchItemSet: (index: number) => void;
   addItemSet: (title: string, cloneCurrent?: boolean) => void;
@@ -308,6 +310,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         loadOfficialStatMatcher(game, '/data'),
         loadOfficialPassiveMods(game, '/data'),
         game === 'poe1' ? loadOfficialClusterNotables() : Promise.resolve(0),
+        game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
       ])
         .then(async () => {
           const cur = get().build;
@@ -855,7 +858,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     addItem: (item, autoEquipSlot) => {
       const cur = get().build;
       const nextItems = { ...cur.items, [item.id]: item };
-      const targetSlot = autoEquipSlot;
+      const targetSlot = autoEquipSlot as EquipmentSlotId | undefined;
       const nextEquipped = targetSlot ? { ...cur.equipped, [targetSlot]: item.id } : cur.equipped;
       const nextFlasks =
         targetSlot && targetSlot.startsWith('Flask ')
@@ -864,17 +867,22 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       commitBuild({ ...cur, items: nextItems, equipped: nextEquipped, activeFlaskSlots: nextFlasks });
     },
 
+    updateItem: (item) => {
+      const cur = get().build;
+      commitBuild({ ...cur, items: { ...cur.items, [item.id]: item } });
+    },
+
     equipItem: (slot, itemId) => {
       const cur = get().build;
-      commitBuild({ ...cur, equipped: { ...cur.equipped, [slot]: itemId } });
+      commitBuild({ ...cur, equipped: { ...cur.equipped, [slot as EquipmentSlotId]: itemId } });
     },
 
     unequipSlot: (slot) => {
       const cur = get().build;
       const nextEquipped = { ...cur.equipped };
-      delete nextEquipped[slot];
+      delete nextEquipped[slot as EquipmentSlotId];
       const nextFlasks = { ...(cur.activeFlaskSlots ?? {}) };
-      delete nextFlasks[slot];
+      delete nextFlasks[slot as EquipmentSlotId];
       commitBuild({ ...cur, equipped: nextEquipped, activeFlaskSlots: nextFlasks });
     },
 
