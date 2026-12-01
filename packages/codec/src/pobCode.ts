@@ -1315,16 +1315,9 @@ export function xmlToBuild(xml: string): Build {
         if (bid && !beastIds.includes(bid)) beastIds.push(bid);
       }
       if (beastIds.length > 0) {
-        for (const grp of [...skills, ...skillSets.flatMap((ss) => ss.skills)]) {
-          for (const gm of grp.gems) {
-            if (
-              (gm.gemId === 'poe2_summonbeast' || gm.gemId === 'poe2_tamebeast') &&
-              !gm.skillMinion
-            ) {
-              gm.skillMinion = beastIds[0];
-            }
-          }
-        }
+        // Store the `<Build><BeastCompanion>` bank in `rawInputs.beastCompanionIds` without
+        // overwriting unconfigured `SummonBeast` / `TameBeast` gems whose `skillMinion` was intentionally unset.
+        rawInputs.beastCompanionIds = beastIds.join(',');
       }
     }
   }

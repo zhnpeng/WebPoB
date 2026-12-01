@@ -186,8 +186,8 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
       {!ready && !error && <p role="status">{t(locale, 'timeless.loading')}</p>}
       {error && <p role="alert" className="break-words text-rose-300">{t(locale, 'timeless.loadError')}</p>}
       {notice && <p role="status" className="mb-2 text-emerald-300">{notice}</p>}
-      {ready && jewel && <div className="min-w-0 space-y-4">
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+      {ready && jewel && <div className="min-w-0 space-y-3">
+        <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-3">
           <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.socket')}<select data-testid="timeless-socket-select" className={inputClass} value={socket} onChange={event => { invalidate(); setSocket(Number(event.target.value)); }}>
             {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}</select></label>
           <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.jewel')}<select data-testid="timeless-jewel-select" className={inputClass} value={jewelKey} onChange={event => { invalidate(); setJewelKey(event.target.value as TimelessFinderJewelId); setDesired([]); setExactSeed(''); setConqueror(''); setRequiredAscendancy(''); setFilter(''); setModDropdownOpen(false); }}>

@@ -1416,11 +1416,11 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             mkMod('Speed', 'INC', 15, src),
             mkMod('MovementSpeed', 'INC', 10, src),
           ]);
-        } else if (key === 'bloodfeverboar') {
+        } else if (key === 'bloodfeverboar' && gm.gemId === 'poe2_tamebeast') {
           const src = 'Companion: Fierce Presence (Diretusk Boar)';
           playerDb.addMod(mkMod('Damage', 'INC', 25, src));
           minionDb.addMod(mkMod('Damage', 'INC', 25, src));
-        } else if (key === 'werewolfprowler1') {
+        } else if (key === 'werewolfprowler1' && gm.gemId === 'poe2_tamebeast') {
           const src = 'Companion: Pack Hunter (Moon Clan Prowler)';
           playerDb.addMods([
             mkMod('CritChance', 'INC', 30, src),
