@@ -22,7 +22,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { NodePowerDelta, PassiveNode } from '@webpob/core';
+import type { Item, NodePowerDelta, PassiveNode } from '@webpob/core';
+import { resolveJewelRadiusSpec } from '../utils/jewelRadius';
 import {
   findShortestPathToNode,
   getAllClusterNotables,
@@ -56,6 +57,7 @@ const TreeSpecCompareDrawer = lazyWithRetry(() => import('./TreeSpecCompareDrawe
 
 const SPATIAL_CELL_SIZE = 320;
 const TimelessFinder = lazyWithRetry(() => import('./TimelessJewelFinderModal').then(module => ({ default: module.TimelessJewelFinderModal })));
+const Poe2Workshop = lazyWithRetry(() => import('./Poe2JewelWorkshopModal').then(module => ({ default: module.Poe2JewelWorkshopModal })));
 
 function getNodeRadius(kind: PassiveNode['kind'], isFullOfficial: boolean): number {
   const scale = isFullOfficial ? 2.4 : 1;
@@ -123,6 +125,9 @@ export function PassiveTreeCanvas() {
   const [jewelModalNodeId, setJewelModalNodeId] = useState<number | null>(null);
   const [jewelModalTab, setJewelModalTab] = useState<'standard' | 'cluster' | 'timeless'>('standard');
   const [finderSocket, setFinderSocket] = useState<number | null>(null);
+  const [workshopSocket, setWorkshopSocket] = useState<number | null>(null);
+  const closeWorkshop = useCallback(() => setWorkshopSocket(null), []);
+  const [pickerPreview, setPickerPreview] = useState<Item | null>(null);
   const closeFinder = useCallback(() => setFinderSocket(null), []);
   const [hoveredClusterNode, setHoveredClusterNode] = useState<{
     name: string;
@@ -1092,6 +1097,21 @@ export function PassiveTreeCanvas() {
     return new Set(findShortestPathToNode(tree, baseAllocated, hoveredNodeId));
   }, [hoveredNodeId, build.game, treePaintMode, sharedSet, set1Set, set2Set, ascStartNodeId, tree]);
 
+  const jewelRings = useMemo(() => {
+    const entries = Object.entries(build.tree.socketedJewels ?? {}).flatMap(([id, itemId]) => {
+      const nodeId = Number(id), socket = tree.nodes[nodeId], item = build.items[itemId];
+      if (!socket || !item || !(sharedSet.has(nodeId) || (build.activeWeaponSet === 2 ? set2Set : set1Set).has(nodeId))) return [];
+      const spec = resolveJewelRadiusSpec(item, build.game, tree, socket);
+      return spec ? [{ ...spec, nodeId, socket }] : [];
+    });
+    if (pickerPreview && jewelModalNodeId !== null) {
+      const socket = tree.nodes[jewelModalNodeId];
+      const spec = resolveJewelRadiusSpec(pickerPreview, build.game, tree, socket);
+      if (socket && spec) entries.push({ ...spec, nodeId: jewelModalNodeId, socket });
+    }
+    return entries;
+  }, [build.tree.socketedJewels, build.items, build.game, build.activeWeaponSet, tree, sharedSet, set1Set, set2Set, pickerPreview, jewelModalNodeId]);
+
   // Live Node Power Delta calculation on hover (computed in background Web Worker to keep Canvas 60fps)
   const [hoveredPower, setHoveredPower] = useState<NodePowerDelta | null>(null);
   useEffect(() => {
@@ -1225,6 +1245,30 @@ export function PassiveTreeCanvas() {
 
     ctx.translate(width / 2 + camera.x, height / 2 + camera.y);
     ctx.scale(camera.zoom, camera.zoom);
+
+    // Radius overlays live in world coordinates and remain subtle until the socket is hovered.
+    for (const ring of jewelRings) {
+      const emphasized = hoveredNodeId === ring.nodeId || jewelModalNodeId === ring.nodeId;
+      ctx.save();
+      ctx.strokeStyle = ring.color;
+      ctx.fillStyle = ring.color;
+      ctx.lineWidth = (emphasized ? 1.8 : 1) / camera.zoom;
+      ctx.globalAlpha = emphasized ? 0.13 : 0.045;
+      ctx.beginPath();
+      ctx.arc(ring.centerX, ring.centerY, ring.outerRadius, 0, Math.PI * 2);
+      if (ring.innerRadius) {
+        ctx.moveTo(ring.centerX + ring.innerRadius, ring.centerY);
+        ctx.arc(ring.centerX, ring.centerY, ring.innerRadius, 0, Math.PI * 2, true);
+      }
+      ctx.fill('evenodd');
+      ctx.globalAlpha = emphasized ? 0.85 : 0.32;
+      ctx.stroke();
+      if (emphasized && (ring.centerX !== ring.socket.x || ring.centerY !== ring.socket.y)) {
+        ctx.setLineDash([5 / camera.zoom, 5 / camera.zoom]);
+        ctx.beginPath(); ctx.moveTo(ring.socket.x, ring.socket.y); ctx.lineTo(ring.centerX, ring.centerY); ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Compute visible world viewport bounds for frustum culling
     const padWorld = 300 / Math.max(0.02, camera.zoom);
@@ -1797,6 +1841,8 @@ export function PassiveTreeCanvas() {
     ctx.restore();
   }, [
     camera,
+    jewelRings,
+    jewelModalNodeId,
     visibleNodes,
     edgeList,
     sharedSet,
@@ -1937,7 +1983,8 @@ export function PassiveTreeCanvas() {
         if (clickedNode?.kind === 'mastery' && clickedNode.masteryEffects?.length) {
           setMasteryModalNodeId(clickedId);
         } else if (clickedNode?.kind === 'jewel' && sharedSet.has(clickedId)) {
-          setJewelModalNodeId(clickedId);
+          if (build.game === 'poe2') setWorkshopSocket(clickedId);
+          else setJewelModalNodeId(clickedId);
           setJewelSearch('');
         } else {
           togglePassiveNode(clickedId);
@@ -2038,7 +2085,8 @@ export function PassiveTreeCanvas() {
         if (tappedNode?.kind === 'mastery' && tappedNode.masteryEffects?.length) {
           setMasteryModalNodeId(tappedId);
         } else if (tappedNode?.kind === 'jewel' && sharedSet.has(tappedId)) {
-          setJewelModalNodeId(tappedId);
+          if (build.game === 'poe2') setWorkshopSocket(tappedId);
+          else setJewelModalNodeId(tappedId);
           setJewelSearch('');
         } else {
           togglePassiveNode(tappedId);
@@ -2110,6 +2158,7 @@ export function PassiveTreeCanvas() {
 
   return (
     <div ref={containerRef} className="relative flex-1 w-full h-full overflow-hidden select-none">
+      {workshopSocket !== null && build.game === 'poe2' && <Suspense fallback={null}><Poe2Workshop socketNodeId={workshopSocket || undefined} onClose={closeWorkshop} onOpenPicker={nodeId => { setWorkshopSocket(null); setJewelModalNodeId(nodeId); }} /></Suspense>}
       {finderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><TimelessFinder socketNodeId={finderSocket || undefined} onClose={closeFinder} /></Suspense>}
       <canvas
         ref={canvasRef}
@@ -2130,6 +2179,7 @@ export function PassiveTreeCanvas() {
 
       {/* Mobile Compact Top Overlay (< md) */}
       <div className="flex md:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none">
+        {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setWorkshopSocket(0)} className="pointer-events-auto max-w-full self-start rounded border border-purple-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-purple-200">{uiText(locale, 'PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop')}</button>}
         {build.game === 'poe1' && <button type="button" data-testid="open-timeless-finder-btn" onClick={() => setFinderSocket(0)} className="pointer-events-auto max-w-full self-start rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-amber-200">{t(locale, 'timeless.open')}</button>}
         <div className="flex items-center gap-1.5 pointer-events-auto">
           <div className="relative flex-1 min-w-0">
@@ -2479,6 +2529,8 @@ export function PassiveTreeCanvas() {
 
         {/* Zoom & Framing Controls */}
         <div className="pointer-events-auto flex items-center gap-1.5 max-w-full overflow-x-auto">
+          {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setWorkshopSocket(0)}
+            className="shrink-0 rounded border border-purple-500/40 bg-purple-500/15 px-2 py-1.5 text-xs text-purple-200">{uiText(locale, 'PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop')}</button>}
           <button
             type="button"
             onClick={() =>
@@ -3573,6 +3625,10 @@ export function PassiveTreeCanvas() {
                         <button
                           key={u.en}
                           type="button"
+                          onMouseEnter={() => setPickerPreview(instantiateUniqueItem(build.game, u, 0))}
+                          onFocus={() => setPickerPreview(instantiateUniqueItem(build.game, u, 0))}
+                          onMouseLeave={() => setPickerPreview(null)}
+                          onBlur={() => setPickerPreview(null)}
                           onClick={() => {
                             socketJewel(jewelModalNodeId, instantiateUniqueItem(build.game, u, 0));
                             setJewelModalNodeId(null);

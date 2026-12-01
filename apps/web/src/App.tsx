@@ -83,6 +83,7 @@ export function App() {
           activeWeaponSet: s.build.activeWeaponSet,
           allocatedNodeCount: s.build.tree.allocatedNodeIds.length,
           allocatedNodeIds: s.build.tree.allocatedNodeIds,
+          socketedJewels: s.build.tree.socketedJewels ?? {},
           equippedSlots: Object.keys(s.build.equipped),
           equippedCount: Object.keys(s.build.equipped).length,
           skillGroupCount: s.build.skills.length,

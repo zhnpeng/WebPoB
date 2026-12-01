@@ -1713,6 +1713,45 @@ async function verifyTradeWeightedSum(port, viewport, builds) {
   });
 }
 
+async function verifyPoe2JewelWorkshop(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const entry = builds.find(build => build.id === 'poe2-stormweaver-spark');
+    if (!entry) throw new Error('Missing PoE 2 workshop fixture');
+    for (const locale of ['en', 'zh-CN', 'zh-TW']) {
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.id !== 'sample-poe2-spark' && window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__?.().dataLoading`, 'PoE 2 workshop build');
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-poe2-jewel-workshop-btn"]')).find(button => button.getClientRects().length)`, 'Open PoE 2 workshop');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-jewel-workshop-modal"]'))`, 'Workshop dialog');
+      // A real pointer click focuses the native selector; keyboard selection exercises React's real change path.
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-workshop-kind"]')`, 'Select workshop jewel');
+      for (const [key, code, windowsVirtualKeyCode] of [['Home', 'Home', 36], ['Enter', 'Enter', 13]]) {
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode });
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode });
+      }
+      await waitForBrowser(cdp, `document.querySelector('[data-testid="poe2-workshop-worker-preview"]')?.dataset.ready === 'true'`, 'Workshop Worker preview', 60_000);
+      const details = await cdp.evaluate(`(() => {
+        const modal = document.querySelector('[data-testid="poe2-jewel-workshop-modal"]');
+        return { overflow: modal.scrollWidth > modal.clientWidth, socket: Number(document.querySelector('[data-testid="poe2-workshop-socket"]').value),
+          count: Number(document.querySelector('[data-testid="poe2-workshop-affected"]').dataset.count),
+          preview: document.querySelector('[data-testid="poe2-workshop-worker-preview"]').textContent,
+          kind: document.querySelector('[data-testid="poe2-workshop-kind"]').value };
+      })()`);
+      if (details.overflow || !details.socket || details.count <= 0 || !/DPS [+-]?[\d.]+%.*EHP [+-]?[\d.]+%/.test(details.preview)) {
+        issues.push(`${locale} invalid workshop preview: ${JSON.stringify(details)}`);
+      }
+      if (details.kind !== 'Against the Darkness') issues.push('Native jewel selection failed');
+      await inspectFunctionalTab(cdp, `Workshop ${locale} ${viewport.name}`, issues);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-workshop-equip"]')`, 'Equip workshop jewel');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && window.__WEBPOB_STATE__?.().build.socketedJewels[${details.socket}]?.startsWith('poe2-workshop-') && window.__WEBPOB_STATE__?.().calcReady`, 'Workshop socket equip');
+      const rendered = await cdp.evaluate(`(() => { const canvas = document.querySelector('main canvas'); const itemId = window.__WEBPOB_STATE__().build.socketedJewels[${details.socket}]; const saved = JSON.parse(localStorage.getItem('webpob_state_v1')); return canvas?.width > 0 && canvas?.height > 0 && saved.build.items[itemId]?.name === 'Against the Darkness'; })()`);
+      if (!rendered) issues.push(`${locale} jewel equip or canvas render missing`);
+      await inspectFunctionalTab(cdp, `Equipped workshop ${locale} ${viewport.name}`, issues);
+    }
+    return { locales: ['en', 'zh-CN', 'zh-TW'], jewel: 'Against the Darkness' };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -1724,6 +1763,8 @@ async function verifyFunctionalRegressions(port, builds, only = '') {
       (port, viewport) => verifyExperimentalTreeCompare(port, viewport, builds)],
     ['poe2', 'fn-trade-weighted-sum', 'Both games, three locales, Worker weights and real clipboard',
       (port, viewport) => verifyTradeWeightedSum(port, viewport, builds)],
+    ['poe2', 'fn-jewel-radius-poe2-workshop', 'PoE 2 jewel radius workshop and real socket equip in three locales',
+      (port, viewport) => verifyPoe2JewelWorkshop(port, viewport, builds)],
     ['poe2', 'fn-poe-ninja-char-url-reject', 'Reject character URLs without game fallback', verifyCharacterUrlRejection],
     ['poe1', 'fn-item-paste-stat-effect-zh', 'CN item paste changes live calculation', verifySimplifiedItemPaste],
     ['poe1', 'fn-item-paste-stat-effect-zh-tw', 'TW item paste changes live calculation', verifyTraditionalItemPaste],
