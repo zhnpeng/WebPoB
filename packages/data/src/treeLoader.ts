@@ -329,18 +329,164 @@ const POE1_BLIGHTED_ANOINT_NOTABLES: ReadonlyArray<{
  * Official PoE 1 Forbidden Flesh / Forbidden Flame exclusive ascendancy notables from upstream PoB1
  * `TreeData/3_30/tree.lua` (disconnected nodes omitted by compact `poe1-tree-*.json`).
  */
-const POE1_FORBIDDEN_ASCENDANCY_NOTABLES: ReadonlyArray<{
+export interface Poe1HiddenForbiddenNotableDef {
   id: number;
+  classId: 'Witch' | 'Ranger' | 'Duelist' | 'Marauder' | 'Templar' | 'Shadow' | 'Scion';
   en: string;
+  zh: string;
+  zhTw: string;
   stats: readonly string[];
-}> = [
-  { id: 18054, en: 'Fury of Nature', stats: ['Non-Damaging Elemental Ailments you inflict spread to nearby enemies within 2 metres', 'Non-Damaging Elemental Ailments you inflict have 100% more Effect'] },
-  { id: 19355, en: 'Unleashed Potential', stats: ['400% increased Endurance, Frenzy and Power Charge Duration', '25% chance to gain a Power, Frenzy or Endurance Charge on Kill', '+1 to Maximum Endurance Charges', '+1 to Maximum Frenzy Charges', '+1 to Maximum Power Charges'] },
-  { id: 27602, en: 'Nine Lives', stats: ['25% of Damage taken Recouped as Life, Mana and Energy Shield', 'Recoup Effects instead occur over 3 seconds'] },
-  { id: 42469, en: 'Fatal Flourish', stats: ['Final Repeat of Attack Skills deals 60% more Damage', 'Non-Travel Attack Skills Repeat an additional Time'] },
-  { id: 52435, en: 'Indomitable Resolve', stats: ['Deal 10% less Damage', 'Take 25% less Damage'] },
-  { id: 57331, en: 'Harness the Void', stats: ['27% chance to gain 25% of Non-Chaos Damage with Hits as Extra Chaos Damage', '13% chance to gain 50% of Non-Chaos Damage with Hits as Extra Chaos Damage', '7% chance to gain 100% of Non-Chaos Damage with Hits as Extra Chaos Damage'] },
-  { id: 57568, en: 'Searing Purity', stats: ['45% of Chaos Damage taken as Fire Damage', '45% of Chaos Damage taken as Lightning Damage'] },
+  statsZh: readonly string[];
+  statsZhTw: readonly string[];
+}
+
+export const POE1_FORBIDDEN_ASCENDANCY_NOTABLES: ReadonlyArray<Poe1HiddenForbiddenNotableDef> = [
+  {
+    id: 18054,
+    classId: 'Ranger',
+    en: 'Fury of Nature',
+    zh: '自然之怒',
+    zhTw: '自然之怒',
+    stats: [
+      'Non-Damaging Elemental Ailments you inflict spread to nearby enemies within 2 metres',
+      'Non-Damaging Elemental Ailments you inflict have 100% more Effect',
+    ],
+    statsZh: [
+      '你造成的非伤害性元素异常状态会扩散至附近 2 米内的敌人',
+      '你造成的非伤害性元素异常状态效果总增 100%',
+    ],
+    statsZhTw: [
+      '你造成的非傷害型元素異常狀態會擴散至附近 2 公尺內的敵人',
+      '你造成的非傷害型元素異常狀態獲得 100% 更多效果',
+    ],
+  },
+  {
+    id: 19355,
+    classId: 'Scion',
+    en: 'Unleashed Potential',
+    zh: '潜能解放',
+    zhTw: '潛能解放',
+    stats: [
+      '400% increased Endurance, Frenzy and Power Charge Duration',
+      '25% chance to gain a Power, Frenzy or Endurance Charge on Kill',
+      '+1 to Maximum Endurance Charges',
+      '+1 to Maximum Frenzy Charges',
+      '+1 to Maximum Power Charges',
+    ],
+    statsZh: [
+      '耐力球、狂怒球和暴击球的持续时间延长 400%',
+      '击败敌人时有 25% 几率获得一个暴击球、狂怒球或耐力球',
+      '+1 最大耐力球数量',
+      '+1 最大狂怒球数量',
+      '+1 最大暴击球数量',
+    ],
+    statsZhTw: [
+      '增加 400% 耐力球、狂怒球與暴擊球持續時間',
+      '擊殺時有 25% 機率獲得暴擊球、狂怒球或耐力球',
+      '+1 最大耐力球',
+      '+1 最大狂怒球',
+      '+1 最大暴擊球',
+    ],
+  },
+  {
+    id: 27602,
+    classId: 'Witch',
+    en: 'Nine Lives',
+    zh: '九命猫魂',
+    zhTw: '九命貓魂',
+    stats: [
+      '25% of Damage taken Recouped as Life, Mana and Energy Shield',
+      'Recoup Effects instead occur over 3 seconds',
+    ],
+    statsZh: [
+      '承受伤害的 25% 吸纳为生命、魔力和能量护盾',
+      '吸纳效果改为在 3 秒内恢复',
+    ],
+    statsZhTw: [
+      '承受傷害的 25% 吸納為生命、魔力與能量護盾',
+      '吸納效果改為在 3 秒內恢復',
+    ],
+  },
+  {
+    id: 42469,
+    classId: 'Duelist',
+    en: 'Fatal Flourish',
+    zh: '致命华舞',
+    zhTw: '致命華舞',
+    stats: [
+      'Final Repeat of Attack Skills deals 60% more Damage',
+      'Non-Travel Attack Skills Repeat an additional Time',
+    ],
+    statsZh: [
+      '攻击技能的最后一次重复造成 60% 更多伤害',
+      '非位移类攻击技能额外重复一次',
+    ],
+    statsZhTw: [
+      '攻擊技能的最後一次重複造成 60% 更多傷害',
+      '非位移攻擊技能額外重複一次',
+    ],
+  },
+  {
+    id: 52435,
+    classId: 'Marauder',
+    en: 'Indomitable Resolve',
+    zh: '不屈决意',
+    zhTw: '不屈決意',
+    stats: ['Deal 10% less Damage', 'Take 25% less Damage'],
+    statsZh: ['造成的伤害总降 10%', '承受的伤害总降 25%'],
+    statsZhTw: ['減少 10% 更多造成的傷害', '承受 25% 更少傷害'],
+  },
+  {
+    id: 5029,
+    classId: 'Marauder',
+    en: "Tawhoa, Forest's Strength",
+    zh: '塔赫亚，森林之力',
+    zhTw: '塔赫亞，森林之力',
+    stats: ["Grants Level 20 Tawhoa's Chosen"],
+    statsZh: ['触发 20 级 塔赫亚的选民'],
+    statsZhTw: ['賦予等級 20 塔赫亞的天選'],
+  },
+  {
+    id: 57331,
+    classId: 'Shadow',
+    en: 'Harness the Void',
+    zh: '驾驭虚空',
+    zhTw: '駕馭虛空',
+    stats: [
+      '27% chance to gain 25% of Non-Chaos Damage with Hits as Extra Chaos Damage',
+      '13% chance to gain 50% of Non-Chaos Damage with Hits as Extra Chaos Damage',
+      '7% chance to gain 100% of Non-Chaos Damage with Hits as Extra Chaos Damage',
+    ],
+    statsZh: [
+      '击中时有 27% 几率获得 25% 非混沌伤害的额外混沌伤害',
+      '击中时有 13% 几率获得 50% 非混沌伤害的额外混沌伤害',
+      '击中时有 7% 几率获得 100% 非混沌伤害的额外混沌伤害',
+    ],
+    statsZhTw: [
+      '擊中時有 27% 機率獲得等同 25% 非混沌傷害的額外混沌傷害',
+      '擊中時有 13% 機率獲得等同 50% 非混沌傷害的額外混沌傷害',
+      '擊中時有 7% 機率獲得等同 100% 非混沌傷害的額外混沌傷害',
+    ],
+  },
+  {
+    id: 57568,
+    classId: 'Templar',
+    en: 'Searing Purity',
+    zh: '灼世净光',
+    zhTw: '灼世淨光',
+    stats: [
+      '45% of Chaos Damage taken as Fire Damage',
+      '45% of Chaos Damage taken as Lightning Damage',
+    ],
+    statsZh: [
+      '承受的混沌伤害中 45% 视为火焰伤害',
+      '承受的混沌伤害中 45% 视为闪电伤害',
+    ],
+    statsZhTw: [
+      '承受的 45% 混沌傷害視為火焰傷害',
+      '承受的 45% 混沌傷害視為閃電傷害',
+    ],
+  },
 ];
 
 /**
@@ -404,7 +550,7 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
   }
 
   if (payload.game === 'poe1') {
-    for (const bn of [...POE1_BLIGHTED_ANOINT_NOTABLES, ...POE1_FORBIDDEN_ASCENDANCY_NOTABLES]) {
+    for (const bn of POE1_BLIGHTED_ANOINT_NOTABLES) {
       if (!nodes[bn.id]) {
         nodes[bn.id] = {
           id: bn.id,
@@ -413,6 +559,21 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
           x: -99999,
           y: -99999,
           stats: [...bn.stats],
+          adjacent: [],
+        };
+      }
+    }
+    for (const fn of POE1_FORBIDDEN_ASCENDANCY_NOTABLES) {
+      if (!nodes[fn.id]) {
+        nodes[fn.id] = {
+          id: fn.id,
+          name: { en: fn.en, zh: fn.zh, zhTw: fn.zhTw },
+          kind: 'notable',
+          x: -99999,
+          y: -99999,
+          stats: [...fn.stats],
+          statsZh: [...fn.statsZh],
+          statsZhTw: [...fn.statsZhTw],
           adjacent: [],
         };
       }

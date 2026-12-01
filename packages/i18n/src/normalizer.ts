@@ -5364,6 +5364,37 @@ const ITEM_WRAPPERS: ReadonlyArray<readonly [string, string, string, string]> = 
   ['', ' while affected by Clarity', '', '（受到清晰影响时）'],
   ['', ' while affected by Discipline', '', '（受到纪律影响时）'],
   ['', ' while affected by Purity of Fire', '', '（受到火焰净化影响时）'],
+  ['', ' while affected by Purity of Ice', '', '（受到冰霜净化影响时）'],
+  ['', ' while affected by Purity of Lightning', '', '（受到闪电净化影响时）'],
+  ['', ' while affected by Purity of Elements', '', '（受到元素净化影响时）'],
+  ['', ' while affected by Hatred', '', '（受到憎恨影响时）'],
+  ['', ' while affected by Wrath', '', '（受到雷霆影响时）'],
+  ['', ' while affected by Anger', '', '（受到愤怒影响时）'],
+  ['', ' while affected by Precision', '', '（受到精准影响时）'],
+  ['', ' while affected by Zealotry', '', '（受到奋锐光环影响时）'],
+  ['', ' while affected by Determination', '', '（受到坚定影响时）'],
+  ['', ' while affected by Grace', '', '（受到优雅影响时）'],
+  ['', ' while affected by Vitality', '', '（受到活力影响时）'],
+  ['', ' while affected by Haste', '', '（受到迅捷影响时）'],
+  ['', ' while affected by Malevolence', '', '（受到怨毒光环影响时）'],
+  ['', ' while using Pride', '', '（使用尊严时）'],
+  ['', ' while you are using Pride', '', '（使用尊严时）'],
+  ['While affected by Determination, ', '', '受到坚定影响时，', ''],
+  ['While affected by Hatred, ', '', '受到憎恨影响时，', ''],
+  ['While affected by Wrath, ', '', '受到雷霆影响时，', ''],
+  ['While affected by Anger, ', '', '受到愤怒影响时，', ''],
+  ['While affected by Grace, ', '', '受到优雅影响时，', ''],
+  ['While affected by Discipline, ', '', '受到纪律影响时，', ''],
+  ['While affected by Clarity, ', '', '受到清晰影响时，', ''],
+  ['While affected by Precision, ', '', '受到精准影响时，', ''],
+  ['While affected by Zealotry, ', '', '受到奋锐光环影响时，', ''],
+  ['While affected by Vitality, ', '', '受到活力影响时，', ''],
+  ['While affected by Haste, ', '', '受到迅捷影响时，', ''],
+  ['While affected by Malevolence, ', '', '受到怨毒光环影响时，', ''],
+  ['While affected by Purity of Elements, ', '', '受到元素净化影响时，', ''],
+  ['While affected by Purity of Fire, ', '', '受到火焰净化影响时，', ''],
+  ['While affected by Purity of Ice, ', '', '受到冰霜净化影响时，', ''],
+  ['While affected by Purity of Lightning, ', '', '受到闪电净化影响时，', ''],
   ['', ' during any Flask Effect', '', '（任意药剂效果期间）'],
   ['', ' if you\'ve Blocked Recently', '', '（近期格挡过时）'],
   ['', ' against Shocked Enemies', '', '（对感电敌人）'],
@@ -7816,6 +7847,19 @@ export function normalizeStatLineToEn(rawLine: string): string {
   if (mSinister) {
     return wrapBonded(`Allocates ${mSinister[1]} Sinister Jewel sockets`);
   }
+  const mForbiddenZh = normalized.match(
+    /^若[「【]?禁断之(火|肉)[」】]?上有(?:匹配|相符)的词缀[，,]\s*则(?:配置|分配)\s*[「【]?(.+?)[」】]?[。.]?$/,
+  );
+  if (mForbiddenZh) {
+    const partner = mForbiddenZh[1] === '肉' ? 'Flesh' : 'Flame';
+    const rawNotable = mForbiddenZh[2]!.trim();
+    const matchedEntity = ITEM_ENTITY_NAMES.find((pair) =>
+      [pair[1], pair[2]].some((loc) => loc && toSimplifiedZh(loc) === rawNotable),
+    );
+    return wrapBonded(
+      `Allocates ${matchedEntity ? matchedEntity[0] : rawNotable} if you have the matching modifier on Forbidden ${partner}`,
+    );
+  }
   const namedItem = translateItemName(normalized, true);
   if (namedItem) return wrapBonded(namedItem);
   // Strip local-item prefixes like "该装备的护甲提高 85%" / "该武器附加 12 - 24 点物理伤害"
@@ -7882,6 +7926,25 @@ export function localizeStatLine(enLine: string, locale: Locale): string {
   }
   const wrapped = translateItemWrapper(body, false, locale);
   if (wrapped) return prefix + wrapped;
+  const forbiddenEn = body.match(
+    /^Allocates\s+(.+?)\s+if you have the matching modifier on Forbidden\s+(Flame|Flesh)\.?$/i,
+  );
+  if (forbiddenEn) {
+    const notableEn = forbiddenEn[1]!.trim();
+    const partner = forbiddenEn[2]!.toLowerCase();
+    const matchedEntity = ITEM_ENTITY_NAMES.find((pair) => pair[0].toLowerCase() === notableEn.toLowerCase());
+    const localizedNotable = matchedEntity
+      ? locale === 'zh-TW'
+        ? (matchedEntity[2] ?? toTraditionalZh(matchedEntity[1]))
+        : matchedEntity[1]
+      : notableEn;
+    if (locale === 'zh-TW') {
+      const partnerTw = partner === 'flesh' ? '禁斷之肉' : '禁斷之火';
+      return `${prefix}若${partnerTw}上有相符的詞綴，則配置 ${localizedNotable}`;
+    }
+    const partnerCn = partner === 'flesh' ? '禁断之肉' : '禁断之火';
+    return `${prefix}若${partnerCn}上有匹配的词缀，则配置 ${localizedNotable}`;
+  }
   const translated = translateItemName(body, false, locale);
   if (translated) return prefix + translated;
   return `${prefix}${locale === 'zh-TW' ? toTraditionalZh(body) : body}`;

@@ -1,9 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import {
   getTimelessJewelData,
+  getTreeForGame,
+  hydrateCompactTree,
   registerTimelessJewelData,
   registerTimelessLutBuffer,
+  registerTreeData,
 } from '@webpob/data';
 import {
   applyClusterJewelAllocationFix,
@@ -16,6 +21,8 @@ import {
   scaleJewelModLines,
   scaleStatLineNumeric,
 } from './jewelAndTreeSetup.js';
+import { calculateBuild } from './engine.js';
+import { parseModLines } from './modParser.js';
 
 function mkNode(
   id: number,
@@ -1872,5 +1879,220 @@ describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives',
     expect(fireInc).toBe(37);
     expect(coldInc).toBe(-12);
     expect(physInc).toBe(-25);
+  });
+
+  it('activates Scion Ascendant choice notables, CN/TW Forbidden pairs, special ascendancy lines, and hidden Forbidden notables in calculateBuild', () => {
+    const scionBerserker: PassiveNode = {
+      id: 4194,
+      name: { en: 'Berserker', zh: '暴徒', zhTw: '暴徒' },
+      kind: 'small',
+      x: -7000,
+      y: 7000,
+      stats: ['10% more Damage', '10% increased Attack Speed'],
+      adjacent: [],
+      ascendancyId: 'Ascendant',
+    };
+    const mastermind: PassiveNode = {
+      id: 48807,
+      name: { en: 'Mastermind of Discord', zh: '纷争主宰', zhTw: '紛爭主宰' },
+      kind: 'notable',
+      x: 500,
+      y: -9000,
+      stats: ['Exposure you inflict applies an extra -25% to the affected Resistance'],
+      adjacent: [],
+      ascendancyId: 'Elementalist',
+    };
+    const tree: PassiveTreeData = {
+      game: 'poe1',
+      version: '3_30',
+      nodes: {
+        1: mkNode(1, 'Start', 'start', 0, 0),
+        10: mkNode(10, 'Jewel Socket 1', 'jewel', 200, 0),
+        11: mkNode(11, 'Jewel Socket 2', 'jewel', 400, 0),
+        12: mkNode(12, 'Jewel Socket 3', 'jewel', 600, 0),
+        13: mkNode(13, 'Jewel Socket 4', 'jewel', 800, 0),
+        4194: scionBerserker,
+        48807: mastermind,
+      },
+      groups: {},
+      classStartNodeIds: { Witch: 1, Scion: 1 },
+      bounds: { minX: -10000, maxX: 10000, minY: -10000, maxY: 10000 },
+    };
+
+    const flameScion = mkItem({
+      id: 'ff-scion-flame',
+      name: 'Forbidden Flame',
+      baseName: 'Crimson Jewel',
+      rarity: 'UNIQUE',
+      explicits: ['若禁断之肉上有匹配的词缀，则配置 暴徒'],
+    });
+    const fleshScion = mkItem({
+      id: 'ff-scion-flesh',
+      name: 'Forbidden Flesh',
+      baseName: 'Cobalt Jewel',
+      rarity: 'UNIQUE',
+      explicits: ['Allocates Berserker if you have the matching modifier on Forbidden Flame.'],
+    });
+    const flameHarness = mkItem({
+      id: 'ff-htv-flame',
+      name: 'Forbidden Flame',
+      baseName: 'Crimson Jewel',
+      rarity: 'UNIQUE',
+      explicits: ['Allocates Harness the Void if you have the matching modifier on Forbidden Flesh'],
+    });
+    const fleshHarness = mkItem({
+      id: 'ff-htv-flesh',
+      name: 'Forbidden Flesh',
+      baseName: 'Cobalt Jewel',
+      rarity: 'UNIQUE',
+      explicits: ['Allocates Harness the Void if you have the matching modifier on Forbidden Flame'],
+    });
+
+    const build = mkBuild({
+      game: 'poe1',
+      classId: 'Scion',
+      ascendancyId: 'Ascendant',
+      tree: {
+        title: 'Default',
+        treeVersion: '3_30',
+        allocatedNodeIds: [1, 10, 11, 12, 13],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+        masteryEffects: {},
+        socketedJewels: {
+          10: 'ff-scion-flame',
+          11: 'ff-scion-flesh',
+          12: 'ff-htv-flame',
+          13: 'ff-htv-flesh',
+        },
+      },
+      items: {
+        'ff-scion-flame': flameScion,
+        'ff-scion-flesh': fleshScion,
+        'ff-htv-flame': flameHarness,
+        'ff-htv-flesh': fleshHarness,
+      },
+    });
+
+    const granted = collectAllocatedAnointNodes(build, tree, new Set([1, 10, 11, 12, 13]));
+    expect(granted.map((n) => n.name.en)).toEqual(['Berserker', 'Harness the Void']);
+
+    // Verify all hidden Forbidden notable stat lines parse into canonical Mods
+    const harnessMods = parseModLines(granted[1]!.stats, 'Anoint: Harness the Void');
+    const totalExtraChaos = harnessMods
+      .filter((m) => m.name === 'NonChaosDamageGainAsChaos')
+      .reduce((sum, m) => sum + Number(m.value), 0);
+    expect(totalExtraChaos).toBeCloseTo(20.25, 4);
+
+    expect(
+      parseModLines(
+        ['45% of Chaos Damage taken as Fire Damage', '45% of Chaos Damage taken as Lightning Damage'],
+        'Anoint: Searing Purity',
+      ),
+    ).toEqual([
+      expect.objectContaining({ name: 'ChaosDamageTakenAsFire', type: 'BASE', value: 45 }),
+      expect.objectContaining({ name: 'ChaosDamageTakenAsLightning', type: 'BASE', value: 45 }),
+    ]);
+
+    expect(
+      parseModLines(
+        ['25% of Damage taken Recouped as Life, Mana and Energy Shield'],
+        'Anoint: Nine Lives',
+      ),
+    ).toEqual([
+      expect.objectContaining({ name: 'LifeRecoup', type: 'BASE', value: 25 }),
+      expect.objectContaining({ name: 'ManaRecoup', type: 'BASE', value: 25 }),
+      expect.objectContaining({ name: 'EnergyShieldRecoup', type: 'BASE', value: 25 }),
+    ]);
+
+    expect(
+      parseModLines(
+        [
+          'Final Repeat of Attack Skills deals 60% more Damage',
+          'Non-Travel Attack Skills Repeat an additional Time',
+        ],
+        'Anoint: Fatal Flourish',
+      ),
+    ).toEqual([
+      expect.objectContaining({ name: 'RepeatFinalDamage', type: 'MORE', value: 60 }),
+      expect.objectContaining({ name: 'RepeatCount', type: 'BASE', value: 1 }),
+    ]);
+
+    expect(
+      parseModLines(
+        ['Non-Damaging Elemental Ailments you inflict have 100% more Effect'],
+        'Anoint: Fury of Nature',
+      ),
+    ).toEqual([
+      expect.objectContaining({ name: 'NonDamagingAilmentEffect', type: 'MORE', value: 100 }),
+    ]);
+
+    // End-to-end calculateBuild check on official 3.30 tree: Forbidden Flame + Flesh for Mastermind of Discord increases Fire Exposure DPS!
+    const prevTree = getTreeForGame('poe1', '3_30');
+    const rawOfficial = JSON.parse(
+      fs.readFileSync(
+        path.resolve(__dirname, '../../../apps/web/public/data/poe1-tree-3_30.json'),
+        'utf8',
+      ),
+    );
+    registerTreeData(hydrateCompactTree(rawOfficial));
+    try {
+      const baseSpellBuild = mkBuild({
+        game: 'poe1',
+        classId: 'Witch',
+        ascendancyId: 'Occultist',
+        skills: [
+          {
+            id: 'sg1',
+            label: 'Main',
+            enabled: true,
+            gems: [{ instanceId: 'g1', gemId: 'poe1_fireball', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg1',
+        config: {
+          ...build.config,
+          enemyFireExposure: true,
+          enemyFireResist: 50,
+        },
+        tree: {
+          title: 'Default',
+          treeVersion: '3_30',
+          allocatedNodeIds: [26725, 61834],
+          weaponSet1NodeIds: [],
+          weaponSet2NodeIds: [],
+          masteryEffects: {},
+          socketedJewels: {},
+        },
+        items: {},
+      });
+      const baseOut = calculateBuild(baseSpellBuild);
+      const withMastermindPair = calculateBuild({
+        ...baseSpellBuild,
+        items: {
+          f1: mkItem({
+            id: 'f1',
+            name: 'Forbidden Flame',
+            baseName: 'Crimson Jewel',
+            rarity: 'UNIQUE',
+            explicits: ['Allocates Mastermind of Discord if you have the matching modifier on Forbidden Flesh'],
+          }),
+          f2: mkItem({
+            id: 'f2',
+            name: 'Forbidden Flesh',
+            baseName: 'Cobalt Jewel',
+            rarity: 'UNIQUE',
+            explicits: ['Allocates Mastermind of Discord if you have the matching modifier on Forbidden Flame'],
+          }),
+        },
+        tree: {
+          ...baseSpellBuild.tree,
+          socketedJewels: { 26725: 'f1', 61834: 'f2' },
+        },
+      });
+      expect(withMastermindPair.offence.totalDps).toBeGreaterThan(baseOut.offence.totalDps);
+    } finally {
+      registerTreeData(prevTree);
+    }
   });
 });

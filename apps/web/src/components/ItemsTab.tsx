@@ -40,6 +40,9 @@ const TradeWeightedSumModal = lazyWithRetry(() =>
   import('./TradeWeightedSumModal').then(m => ({ default: m.TradeWeightedSumModal })),
 );
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
+const EndgameJewelBuilderModal = lazyWithRetry(() =>
+  import('./EndgameJewelBuilderModal').then(m => ({ default: m.EndgameJewelBuilderModal })),
+);
 
 const EXAMPLE_EN_ITEM = `Item Class: Body Armours
 Rarity: Rare
@@ -113,6 +116,8 @@ export function ItemsTab() {
   const [tradeWeightedOpen, setTradeWeightedOpen] = useState(false);
   const closeTradeWeighted = useCallback(() => setTradeWeightedOpen(false), []);
   const [selectedSubSocketKey, setSelectedSubSocketKey] = useState<string | null>(null);
+  const [endgameJewelOpen, setEndgameJewelOpen] = useState(false);
+  const closeEndgameJewel = useCallback(() => setEndgameJewelOpen(false), []);
   const [compareSlot, setCompareSlot] = useState<EquipmentSlotId | null>(null);
   const [gearSummaryOpen, setGearSummaryOpen] = useState(false);
   const [uniqueSearch, setUniqueSearch] = useState('');
@@ -713,13 +718,37 @@ export function ItemsTab() {
               <TradeWeightedSumModal selectedSlot={selectedSlot} onClose={closeTradeWeighted} />
             </Suspense>
           )}
-          <button
-            data-testid="open-trade-weighted-btn"
-            className="mb-3 rounded border border-amber-500/50 px-3 py-2 text-xs text-amber-300"
-            onClick={() => setTradeWeightedOpen(true)}
-          >
-            {locale === 'zh-TW' ? '智慧淘裝 (加權)' : uiText(locale, '智能淘装 (加权)', 'Trade (Weighted)')}
-          </button>
+          {endgameJewelOpen && build.game === 'poe1' && (
+            <Suspense fallback={null}>
+              <EndgameJewelBuilderModal onClose={closeEndgameJewel} />
+            </Suspense>
+          )}
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="open-trade-weighted-btn"
+              className="rounded border border-amber-500/50 px-3 py-2 text-xs text-amber-300 cursor-pointer"
+              onClick={() => setTradeWeightedOpen(true)}
+            >
+              {locale === 'zh-TW' ? '智慧淘裝 (加權)' : uiText(locale, '智能淘装 (加权)', 'Trade (Weighted)')}
+            </button>
+            {build.game === 'poe1' && (
+              <button
+                type="button"
+                data-testid="open-endgame-jewel-builder-btn"
+                className="inline-flex items-center gap-1.5 rounded border border-rose-500/50 bg-rose-500/10 hover:bg-rose-500/20 px-3 py-2 text-xs text-rose-200 cursor-pointer"
+                onClick={() => setEndgameJewelOpen(true)}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                {uiText(
+                  locale,
+                  '守望之眼 / 禁断对珠工坊',
+                  "Watcher's Eye & Forbidden",
+                  '看守之眼 / 禁斷對珠工坊',
+                )}
+              </button>
+            )}
+          </div>
           <div className="flex flex-wrap items-center justify-between border-b border-[#252b3d] pb-2 mb-3 gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">

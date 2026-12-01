@@ -310,24 +310,40 @@ export function collectAllocatedAnointNodes(
   tree: PassiveTreeData,
   activeTreeNodes: Set<number>,
 ): PassiveNode[] {
-  // Build case-insensitive name lookup over tree nodes
+  // Build case-insensitive name lookup over tree nodes (EN + localized ZH/ZHTW)
   const notableByName = new Map<string, PassiveNode>();
   const ascendancyNotableByName = new Map<string, PassiveNode>();
+  const ascendancyChoiceByName = new Map<string, PassiveNode>();
   const fallbackByName = new Map<string, PassiveNode>();
+
+  const registerKeys = (map: Map<string, PassiveNode>, node: PassiveNode) => {
+    for (const raw of [node.name.en, node.name.zh, node.name.zhTw]) {
+      const k = raw?.trim().toLowerCase();
+      if (k && !map.has(k)) {
+        map.set(k, node);
+      }
+    }
+  };
 
   for (const node of Object.values(tree.nodes)) {
     const key = node.name.en.trim().toLowerCase();
     if (!key) continue;
     if (node.kind === 'notable') {
       if (node.ascendancyId) {
-        if (!ascendancyNotableByName.has(key)) {
-          ascendancyNotableByName.set(key, node);
-        }
-      } else if (!notableByName.has(key)) {
-        notableByName.set(key, node);
+        registerKeys(ascendancyNotableByName, node);
+      } else {
+        registerKeys(notableByName, node);
       }
-    } else if (!fallbackByName.has(key)) {
-      fallbackByName.set(key, node);
+    } else if (
+      node.ascendancyId &&
+      node.stats.length >= 2 &&
+      !/^(?:Passive Point|Strength|Dexterity|Intelligence)\b/i.test(node.name.en)
+    ) {
+      // Scion Ascendant sub-ascendancy notables & Reliquarian relic nodes carry kind='small' in compact JSON
+      registerKeys(ascendancyChoiceByName, node);
+      registerKeys(fallbackByName, node);
+    } else {
+      registerKeys(fallbackByName, node);
     }
   }
 
@@ -408,6 +424,12 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
       '45% of Chaos Damage taken as Fire Damage',
       '45% of Chaos Damage taken as Lightning Damage',
     ],
+    isHiddenAscendancy: true,
+  },
+  "tawhoa, forest's strength": {
+    id: 5029,
+    name: "Tawhoa, Forest's Strength",
+    stats: ["Grants Level 20 Tawhoa's Chosen"],
     isHiddenAscendancy: true,
   },
   // Blight-only anoint notables
@@ -692,8 +714,14 @@ const POE2_OFF_TREE_NOTABLES: Readonly<
     const key = name.trim().toLowerCase();
     if (!key) return undefined;
     const fromTree = preferAscendancy
-      ? (ascendancyNotableByName.get(key) ?? notableByName.get(key) ?? fallbackByName.get(key))
-      : (notableByName.get(key) ?? ascendancyNotableByName.get(key) ?? fallbackByName.get(key));
+      ? (ascendancyNotableByName.get(key) ??
+          ascendancyChoiceByName.get(key) ??
+          notableByName.get(key) ??
+          fallbackByName.get(key))
+      : (notableByName.get(key) ??
+          ascendancyNotableByName.get(key) ??
+          ascendancyChoiceByName.get(key) ??
+          fallbackByName.get(key));
     if (fromTree) return fromTree;
     if (build.game === 'poe1') {
       const offTree = POE1_OFF_TREE_NOTABLES[key];
@@ -757,18 +785,31 @@ const POE2_OFF_TREE_NOTABLES: Readonly<
         continue;
       }
 
-      // Forbidden Flame / Forbidden Flesh pair check
+      // Forbidden Flame / Forbidden Flesh pair check (EN + CN/TW client formats)
       const mForbidden = line.match(
-        /^Allocates\s+(.+?)\s+if you have the matching modifier on Forbidden\s+(Flame|Flesh)$/i,
+        /^Allocates\s+(.+?)\s+if you have the matching modifier on Forbidden\s+(Flame|Flesh)\.?$/i,
       );
-      if (mForbidden) {
-        const notableName = mForbidden[1]!.trim();
-        const partner = mForbidden[2]!.toLowerCase();
+      const mForbiddenZh = !mForbidden
+        ? line.match(
+            /^若[「【]?(?:禁断之|禁斷之)(火|肉)[」】]?上有(?:匹配|相符)的[词詞][缀綴][，,]\s*[则則](?:配置|分配)\s*[「【]?(.+?)[」】]?[。.]?$/,
+          )
+        : null;
+      if (mForbidden || mForbiddenZh) {
+        const rawNotableName = mForbidden ? mForbidden[1]!.trim() : mForbiddenZh![2]!.trim();
+        const partner = mForbidden
+          ? mForbidden[2]!.toLowerCase()
+          : mForbiddenZh![1] === '肉'
+            ? 'flesh'
+            : 'flame';
+        const resolvedNode = lookupNode(rawNotableName, true);
+        const canonicalKey = resolvedNode
+          ? resolvedNode.name.en.trim().toLowerCase()
+          : rawNotableName.toLowerCase();
         // If line says "...on Forbidden Flesh", this item is Forbidden Flame; and vice versa.
         if (partner === 'flesh') {
-          flameNotables.add(notableName.toLowerCase());
+          flameNotables.add(canonicalKey);
         } else {
-          fleshNotables.add(notableName.toLowerCase());
+          fleshNotables.add(canonicalKey);
         }
         continue;
       }

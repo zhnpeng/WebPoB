@@ -64,6 +64,7 @@ const TreeSpecCompareDrawer = lazyWithRetry(() => import('./TreeSpecCompareDrawe
 const SPATIAL_CELL_SIZE = 320;
 const TimelessFinder = lazyWithRetry(() => import('./TimelessJewelFinderModal').then(module => ({ default: module.TimelessJewelFinderModal })));
 const Poe2Workshop = lazyWithRetry(() => import('./Poe2JewelWorkshopModal').then(module => ({ default: module.Poe2JewelWorkshopModal })));
+const EndgameJewelBuilder = lazyWithRetry(() => import('./EndgameJewelBuilderModal').then(module => ({ default: module.EndgameJewelBuilderModal })));
 
 function getNodeRadius(kind: PassiveNode['kind'], isFullOfficial: boolean): number {
   const scale = isFullOfficial ? 2.4 : 1;
@@ -139,6 +140,8 @@ export function PassiveTreeCanvas() {
   const [jewelModalNodeId, setJewelModalNodeId] = useState<number | null>(null);
   const [jewelModalTab, setJewelModalTab] = useState<'standard' | 'cluster' | 'timeless'>('standard');
   const [finderSocket, setFinderSocket] = useState<number | null>(null);
+  const [endgameBuilderSocket, setEndgameBuilderSocket] = useState<number | null>(null);
+  const closeEndgameBuilder = useCallback(() => setEndgameBuilderSocket(null), []);
   const [workshopSocket, setWorkshopSocket] = useState<number | null>(null);
   const closeWorkshop = useCallback(() => setWorkshopSocket(null), []);
   const [pickerPreview, setPickerPreview] = useState<Item | null>(null);
@@ -868,6 +871,7 @@ export function PassiveTreeCanvas() {
     const matches: PassiveNode[] = [];
     for (const node of visibleNodes) {
       const hay = [
+        `#${node.id}`,
         node.name.en,
         node.name.zh,
         node.name.zhTw ?? '',
@@ -2202,6 +2206,7 @@ export function PassiveTreeCanvas() {
       {anointOpen && <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>}
       {tattooOpen && build.game === 'poe1' && <Suspense fallback={null}><TattooNodeModal onClose={closeTattoo} /></Suspense>}
       {finderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><TimelessFinder socketNodeId={finderSocket || undefined} onClose={closeFinder} /></Suspense>}
+      {endgameBuilderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><EndgameJewelBuilder socketNodeId={endgameBuilderSocket || undefined} onClose={closeEndgameBuilder} /></Suspense>}
       <canvas
         ref={canvasRef}
         onMouseDown={handleMouseDown}
@@ -3272,7 +3277,23 @@ export function PassiveTreeCanvas() {
                       : 'bg-[#121623] border-[#262d40] text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  {uiText(locale, '永恒珠宝 (军团基石)', 'Timeless Jewels')}
+                  {uiText(locale, '永恒珠宝 (军团基石)', 'Timeless Jewels', '永恆珠寶 (軍團基石)')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="jewel-modal-open-endgame-builder-btn"
+                  onClick={() => {
+                    setEndgameBuilderSocket(jewelModalNodeId);
+                    setJewelModalNodeId(null);
+                  }}
+                  className="px-3 py-1 rounded border border-rose-500/50 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 font-semibold cursor-pointer"
+                >
+                  {uiText(
+                    locale,
+                    '守望之眼 / 禁断对珠工坊',
+                    "Watcher's Eye & Forbidden",
+                    '看守之眼 / 禁斷對珠工坊',
+                  )}
                 </button>
               </div>
             )}

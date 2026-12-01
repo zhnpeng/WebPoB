@@ -3705,6 +3705,40 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       },
     ],
   },
+  // Hidden Forbidden Flesh/Flame notables & general PoE 1 mechanics:
+  // Harness the Void: "27% chance to gain 25% of Non-Chaos Damage with Hits as Extra Chaos Damage"
+  {
+    pattern: /^(\d+(?:\.\d+)?)% chance to gain (\d+(?:\.\d+)?)% of Non-Chaos Damage with Hits as Extra Chaos Damage$/i,
+    build: (m, src) => [
+      mkMod(
+        'NonChaosDamageGainAsChaos',
+        'BASE',
+        Math.round(Number(m[1]) * Number(m[2])) / 100,
+        src,
+        ModFlag.Hit,
+      ),
+    ],
+  },
+  // Fatal Flourish: "Non-Travel Attack Skills Repeat an additional Time"
+  {
+    pattern: /^Non-Travel Attack Skills Repeat an additional Time$/i,
+    build: (_, src) => [
+      {
+        ...mkMod('RepeatCount', 'BASE', 1, src, ModFlag.Attack),
+        tags: [{ type: 'SkillType', skillType: 'Travel', neg: true }],
+      },
+    ],
+  },
+  // Fatal Flourish: "Final Repeat of Attack Skills deals 60% more Damage"
+  {
+    pattern: /^Final Repeat of Attack Skills deals (\d+(?:\.\d+)?)% more Damage$/i,
+    build: (m, src) => [mkMod('RepeatFinalDamage', 'MORE', Number(m[1]), src, ModFlag.Attack)],
+  },
+  // Fury of Nature: "Non-Damaging Elemental Ailments you inflict have 100% more Effect"
+  {
+    pattern: /^Non-Damaging Elemental Ailments you inflict have (\d+(?:\.\d+)?)% more Effect$/i,
+    build: (m, src) => [mkMod('NonDamagingAilmentEffect', 'MORE', Number(m[1]), src)],
+  },
 ];
 
 /**

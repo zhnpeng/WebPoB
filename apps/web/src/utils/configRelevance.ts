@@ -1,0 +1,1290 @@
+import {
+  KeywordFlag,
+  ModFlag,
+  type Build,
+  type CalcOutput,
+  type DamageType,
+  type GameId,
+} from '@webpob/core';
+import { getGemsForGame, getTreeForGame } from '@webpob/data';
+import { collectAllocatedAnointNodes } from '@webpob/calc';
+import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
+import {
+  buildSpiritSkillRows,
+  martialArtistControls,
+  type SpiritBuffKey,
+  type SpiritSkillRow,
+} from './combatControls';
+
+export type ConfigSectionId =
+  | 'spirit'
+  | 'martialArtist'
+  | 'combat'
+  | 'enemy'
+  | 'buffsAndAilments'
+  | 'custom';
+
+export interface ConfigControlDescriptor {
+  id: string;
+  section: ConfigSectionId;
+  game?: GameId;
+  labelEn: string;
+  labelZhCn: string;
+  labelZhTw: string;
+  keywords: readonly string[];
+  relevant: boolean;
+  isCustomized: boolean;
+  matchesSearch: boolean;
+  visible: boolean;
+}
+
+export interface ConfigSectionSummary {
+  relevantCount: number;
+  visibleCount: number;
+  totalCount: number;
+  visible: boolean;
+}
+
+export interface ConfigRelevanceResult {
+  controls: ConfigControlDescriptor[];
+  byId: Record<string, ConfigControlDescriptor>;
+  sections: Record<ConfigSectionId, ConfigSectionSummary>;
+  totalCount: number;
+  relevantCount: number;
+  customizedCount: number;
+  visibleCount: number;
+}
+
+export interface AnalyzeConfigRelevanceOptions {
+  relevantOnly?: boolean;
+  searchQuery?: string;
+  spiritRows?: readonly SpiritSkillRow[];
+}
+
+const SPIRIT_LABELS_TRILINGUAL: Record<SpiritBuffKey, readonly [string, string, string]> = {
+  trinity: [
+    '三位一体 / 三相生效 (Trinity)',
+    'Trinity Active (Resonance)',
+    '三相生效 (Trinity 共鳴)',
+  ],
+  elementalconflux: [
+    '元素汇流生效',
+    'Elemental Conflux Active',
+    '元素匯流生效',
+  ],
+  fallingthunder: [
+    '霹雳闪 / 崩雷鸣：消耗暴击球投射物',
+    'Falling Thunder: Charged Projectiles Mode',
+    '崩雷鳴：消耗暴擊球投射物',
+  ],
+  chargedstaff: ['充能杖生效', 'Charged Staff Active', '充能長杖生效'],
+  chargeregulation: ['能量球调节生效', 'Charge Regulation Active', '能量球調節生效'],
+  winddancer: ['风舞者生效', 'Wind Dancer Active', '風舞者生效'],
+  scavengedplating: ['装甲回收生效', 'Scavenged Plating Active', '裝甲回收生效'],
+  demonform: ['走火入魔生效', 'Demon Form Active', '走火入魔生效'],
+};
+
+/**
+ * Matches a multi-word search query against EN, zh-CN, and zh-TW text candidates.
+ * Normalizes query & haystack so Simplified/Traditional/case differences match seamlessly.
+ */
+export function matchesConfigSearchQuery(texts: readonly string[], query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) return true;
+  const rawJoined = texts.filter(Boolean).join(' ');
+  const haystack = `${rawJoined} ${toSimplifiedZh(rawJoined)} ${toTraditionalZh(rawJoined)}`.toLowerCase();
+  const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+  return tokens.every(
+    (tok) =>
+      haystack.includes(tok) ||
+      haystack.includes(toSimplifiedZh(tok)) ||
+      haystack.includes(toTraditionalZh(tok)),
+  );
+}
+
+interface BuildMechanicsSignals {
+  game: GameId;
+  corpus: string;
+  isAttack: boolean;
+  isSpell: boolean;
+  isMelee: boolean;
+  isProjectile: boolean;
+  isChannelling: boolean;
+  hasTotem: boolean;
+  hasMinionOrCompanion: boolean;
+  hasCurseOrMark: boolean;
+  hasWarcry: boolean;
+  hasBrand: boolean;
+  hasBanner: boolean;
+  hasGuardSkill: boolean;
+  hasActiveFlask: boolean;
+  hasSilverFlask: boolean;
+  hasConsecratedGroundFlask: boolean;
+  hasCritInvestment: boolean;
+  hasEvasionInvestment: boolean;
+  hasLowLifeSetup: boolean;
+  dealsDamage: Record<DamageType, boolean>;
+  hasIgnite: boolean;
+  hasBleed: boolean;
+  hasPoison: boolean;
+  hasImpale: boolean;
+}
+
+const STANDARD_CHAOS_PRESETS = new Set([0, 15, 25, 30]);
+
+function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMechanicsSignals {
+  const game = build.game;
+  const tree = getTreeForGame(game, build.tree.treeVersion);
+  const gemDefs = getGemsForGame(game);
+  const gemById = new Map(gemDefs.map((g) => [g.id, g]));
+  const gemByAlt = new Map(
+    gemDefs.flatMap((g) => (g.altIds ?? []).map((alt) => [alt.toLowerCase(), g] as const)),
+  );
+
+  const activeNodeIds = new Set<number>([
+    ...build.tree.allocatedNodeIds,
+    ...(game === 'poe2'
+      ? build.activeWeaponSet === 2
+        ? build.tree.weaponSet2NodeIds
+        : build.tree.weaponSet1NodeIds
+      : []),
+  ]);
+
+  const anointNodes = collectAllocatedAnointNodes(build, tree, activeNodeIds);
+  const allocatedNodes = [
+    ...[...activeNodeIds].map((id) => tree.nodes[id]).filter((n): n is NonNullable<typeof n> => Boolean(n)),
+    ...anointNodes,
+  ];
+
+  const corpusParts: string[] = [
+    build.classId,
+    build.ascendancyId,
+    build.config.customMods,
+  ];
+
+  let hasResoluteTechnique = false;
+  let hasPainAttunement = false;
+  for (const node of allocatedNodes) {
+    const enLower = node.name.en.trim().toLowerCase();
+    if (enLower === 'resolute technique') hasResoluteTechnique = true;
+    if (enLower === 'pain attunement') hasPainAttunement = true;
+    corpusParts.push(node.name.en, node.name.zh, node.name.zhTw ?? '');
+    const override = build.tree.nodeOverrides?.[node.id];
+    if (override) {
+      if (override.name) corpusParts.push(override.name);
+      corpusParts.push(...override.stats);
+    } else {
+      corpusParts.push(...node.stats, ...(node.statsZh ?? []));
+    }
+  }
+
+  for (const masteryText of Object.values(build.tree.masteryEffects ?? {})) {
+    if (masteryText) corpusParts.push(masteryText);
+  }
+
+  let hasActiveFlask = false;
+  let hasSilverFlask = false;
+  let hasConsecratedGroundFlask = false;
+
+  for (const [slot, itemId] of Object.entries(build.equipped)) {
+    if (!itemId) continue;
+    const item = build.items[itemId];
+    if (!item) continue;
+    if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) {
+      if (build.activeFlaskSlots?.[slot as keyof typeof build.equipped]) {
+        hasActiveFlask = true;
+      }
+      if (/silver flask|真银药剂/i.test(item.baseName) || /onslaught/i.test(item.explicits.join(' '))) {
+        hasSilverFlask = true;
+      }
+      if (/sulphur flask|bottled faith|硫磺药剂|瓶中信仰/i.test(`${item.name} ${item.baseName}`)) {
+        hasConsecratedGroundFlask = true;
+      }
+    }
+    corpusParts.push(item.name, item.nameZh ?? '', item.baseName, ...item.implicits, ...item.explicits);
+  }
+
+  for (const [sockIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
+    const sockId = Number(sockIdStr);
+    if (!activeNodeIds.has(sockId) && sockId < 65536) continue;
+    const jewel = itemId ? build.items[itemId] : undefined;
+    if (!jewel) continue;
+    corpusParts.push(jewel.name, jewel.nameZh ?? '', jewel.baseName, ...jewel.implicits, ...jewel.explicits);
+  }
+
+  let isAttack = calc?.offence?.skillType === 'Attack';
+  let isSpell = calc?.offence?.skillType === 'Spell';
+  let isMelee = false;
+  let isProjectile = false;
+  let isChannelling = false;
+  let hasTotem = false;
+  let hasMinionOrCompanion = false;
+  let hasCurseOrMark = false;
+  let hasWarcry = false;
+  let hasBrand = false;
+  let hasBanner = false;
+  let hasGuardSkill = false;
+
+  const dmgByType = calc?.offence?.damageByType;
+  const dealsDamage: Record<DamageType, boolean> = {
+    Physical: (dmgByType?.Physical?.average ?? 0) > 0,
+    Fire: (dmgByType?.Fire?.average ?? 0) > 0,
+    Cold: (dmgByType?.Cold?.average ?? 0) > 0,
+    Lightning: (dmgByType?.Lightning?.average ?? 0) > 0,
+    Chaos: (dmgByType?.Chaos?.average ?? 0) > 0,
+  };
+
+  for (const grp of build.skills) {
+    if (!grp.enabled) continue;
+    const isMainGroup = grp.id === build.mainSkillGroupId;
+    for (const gm of grp.gems) {
+      if (!gm.enabled) continue;
+      const def =
+        gemById.get(gm.gemId) ??
+        gemByAlt.get(gm.gemId.toLowerCase()) ??
+        (gm.nameSpec ? gemDefs.find((d) => d.name.en === gm.nameSpec) : undefined);
+      corpusParts.push(gm.nameSpec ?? '', gm.gemId);
+      if (!def) continue;
+      corpusParts.push(def.name.en, def.name.zh, ...def.stats);
+      const tagsLower = new Set([
+        ...def.tags.map((t) => t.toLowerCase()),
+        ...(def.skillTypes ?? []).map((t) => t.toLowerCase()),
+      ]);
+      const nameLower = def.name.en.toLowerCase();
+
+      if (isMainGroup && def.category === 'active') {
+        if ((def.modFlags & ModFlag.Attack) !== 0 || tagsLower.has('attack')) isAttack = true;
+        if ((def.modFlags & ModFlag.Spell) !== 0 || tagsLower.has('spell')) isSpell = true;
+        if ((def.modFlags & ModFlag.Melee) !== 0 || tagsLower.has('melee')) isMelee = true;
+        if ((def.modFlags & ModFlag.Projectile) !== 0 || tagsLower.has('projectile')) isProjectile = true;
+        if (tagsLower.has('channelling') || tagsLower.has('channel')) isChannelling = true;
+      }
+      if ((def.modFlags & ModFlag.Projectile) !== 0 || tagsLower.has('projectile')) {
+        if (isMainGroup) isProjectile = true;
+      }
+      if (
+        (def.keywordFlags & KeywordFlag.Totem) !== 0 ||
+        tagsLower.has('totem') ||
+        tagsLower.has('summonstotem') ||
+        tagsLower.has('summonsattacktotem') ||
+        nameLower.includes('totem') ||
+        nameLower.includes('ballista')
+      ) {
+        hasTotem = true;
+      }
+      if (
+        (def.keywordFlags & KeywordFlag.Minion) !== 0 ||
+        Boolean(def.minionBase) ||
+        tagsLower.has('minion') ||
+        tagsLower.has('companion') ||
+        tagsLower.has('createsminion') ||
+        tagsLower.has('createscompanion')
+      ) {
+        hasMinionOrCompanion = true;
+      }
+      if (
+        (def.keywordFlags & KeywordFlag.Curse) !== 0 ||
+        tagsLower.has('curse') ||
+        tagsLower.has('hex') ||
+        tagsLower.has('mark') ||
+        tagsLower.has('appliescurse')
+      ) {
+        hasCurseOrMark = true;
+      }
+      if ((def.keywordFlags & KeywordFlag.Warcry) !== 0 || tagsLower.has('warcry') || nameLower.includes('cry')) {
+        hasWarcry = true;
+      }
+      if (tagsLower.has('brand') || nameLower.includes('brand')) {
+        hasBrand = true;
+      }
+      if (tagsLower.has('banner') || nameLower.includes('banner')) {
+        hasBanner = true;
+      }
+      if (
+        tagsLower.has('guard') ||
+        nameLower === 'molten shell' ||
+        nameLower === 'vaal molten shell' ||
+        nameLower === 'steelskin' ||
+        nameLower === 'arcane cloak' ||
+        nameLower === 'immortal call'
+      ) {
+        hasGuardSkill = true;
+      }
+
+      // Fallback damage type detection from main skill definition if calc hasn't settled yet
+      if (!dmgByType && isMainGroup) {
+        for (const dt of ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+          if (def.baseDamage?.[dt] || tagsLower.has(dt.toLowerCase())) {
+            dealsDamage[dt] = true;
+          }
+        }
+      }
+    }
+  }
+
+  const corpus = corpusParts.join('\n').toLowerCase();
+
+  const baseCritMult = game === 'poe2' ? 200 : 150;
+  const hasCritInvestment =
+    !hasResoluteTechnique &&
+    ((calc?.offence?.critChance ?? 0) >= 15 ||
+      (calc?.offence?.critMultiplier ?? baseCritMult) > baseCritMult + 15 ||
+      /\bcritical strike\b|\bcritical hit\b|power charge|暴击|暴擊/.test(corpus));
+
+  const hasEvasionInvestment =
+    (calc?.defence?.evadeChance ?? 0) >= 15 ||
+    (calc?.defence?.evasion ?? 0) >= 800 ||
+    /\bevasion\b|\bevade\b|\bblind\b|闪避|閃避/.test(corpus);
+
+  const lowLifeFrac = game === 'poe2' ? 0.35 : 0.5;
+  const hasLowLifeSetup =
+    hasPainAttunement ||
+    Boolean(
+      calc?.defence &&
+        calc.defence.life > 0 &&
+        calc.defence.lifeUnreserved > 0 &&
+        calc.defence.lifeUnreserved <= calc.defence.life * lowLifeFrac + 1e-6,
+    ) ||
+    /\blow life\b|pain attunement|lorica|shavronne|petrified blood|coward's legacy|低血|苦痛灵曲/.test(corpus);
+
+  return {
+    game,
+    corpus,
+    isAttack,
+    isSpell,
+    isMelee,
+    isProjectile,
+    isChannelling,
+    hasTotem,
+    hasMinionOrCompanion,
+    hasCurseOrMark,
+    hasWarcry,
+    hasBrand,
+    hasBanner,
+    hasGuardSkill,
+    hasActiveFlask,
+    hasSilverFlask,
+    hasConsecratedGroundFlask,
+    hasCritInvestment,
+    hasEvasionInvestment,
+    hasLowLifeSetup,
+    dealsDamage,
+    hasIgnite: (calc?.offence?.igniteDps ?? 0) > 0 || /\bignite\b|\bburning\b|点燃|點燃|燃烧/.test(corpus),
+    hasBleed: (calc?.offence?.bleedDps ?? 0) > 0 || /\bbleed|\bbleeding\b|流血/.test(corpus),
+    hasPoison: (calc?.offence?.poisonDps ?? 0) > 0 || /\bpoison/i.test(corpus),
+    hasImpale: (calc?.offence?.impaleDps ?? 0) > 0 || /\bimpale\b|穿刺/.test(corpus),
+  };
+}
+
+function isEnemyElementalResistCustomized(
+  game: GameId,
+  cfg: Build['config'],
+  field: 'enemyFireResist' | 'enemyColdResist' | 'enemyLightningResist',
+): boolean {
+  const val = cfg[field];
+  if (cfg.enemyIsBoss === 'Pinnacle') {
+    return val !== 50 && !(game === 'poe2' && val === 75);
+  }
+  if (cfg.enemyIsBoss === 'Guardian') {
+    return val !== 40 && !(game === 'poe2' && val === 75);
+  }
+  return val !== 0 && val !== 30;
+}
+
+/**
+ * Pure relevance & search analyzer for `ConfigTab`.
+ * Inspects active `build` + `calc` (skills, passives, items, jewels, flasks, charges, ailments,
+ * spirit, martial artist) and guarantees non-default user config overrides ALWAYS remain visible.
+ */
+export function analyzeConfigRelevance(
+  build: Build,
+  calc?: CalcOutput | null,
+  options?: AnalyzeConfigRelevanceOptions,
+): ConfigRelevanceResult {
+  const relevantOnly = options?.relevantOnly ?? true;
+  const searchQuery = options?.searchQuery ?? '';
+  const cfg = build.config;
+  const raw = cfg.rawInputs ?? {};
+  const sig = extractBuildSignals(build, calc);
+  const spiritRows = options?.spiritRows ?? buildSpiritSkillRows(build, calc);
+  const martial = martialArtistControls(build);
+
+  const controls: ConfigControlDescriptor[] = [];
+
+  const pushControl = (def: {
+    id: string;
+    section: ConfigSectionId;
+    game?: GameId;
+    labelEn: string;
+    labelZhCn: string;
+    labelZhTw: string;
+    keywords?: readonly string[];
+    mechanicallyRelevant: boolean;
+    isCustomized: boolean;
+  }) => {
+    if (def.game && def.game !== build.game) return;
+    const relevant = def.mechanicallyRelevant || def.isCustomized;
+    const matchesSearch = matchesConfigSearchQuery(
+      [def.labelEn, def.labelZhCn, def.labelZhTw, ...(def.keywords ?? [])],
+      searchQuery,
+    );
+    const visible = (!relevantOnly || relevant) && matchesSearch;
+    controls.push({
+      id: def.id,
+      section: def.section,
+      game: def.game,
+      labelEn: def.labelEn,
+      labelZhCn: def.labelZhCn,
+      labelZhTw: def.labelZhTw,
+      keywords: def.keywords ?? [],
+      relevant,
+      isCustomized: def.isCustomized,
+      matchesSearch,
+      visible,
+    });
+  };
+
+  // 1. PoE 2 Spirit & Charge Skill Rows
+  if (build.game === 'poe2') {
+    for (const row of spiritRows) {
+      const special = row.specialKey ? SPIRIT_LABELS_TRILINGUAL[row.specialKey] : undefined;
+      const labelEn = special ? special[1] : row.skillName.en;
+      const labelZhCn = special ? special[0] : row.skillName.zh || row.skillName.en;
+      const labelZhTw = special
+        ? special[2]
+        : row.skillName.zhTw || toTraditionalZh(row.skillName.zh || row.skillName.en);
+      pushControl({
+        id: `spirit:${row.groupId}:${row.instanceId}`,
+        section: 'spirit',
+        game: 'poe2',
+        labelEn,
+        labelZhCn,
+        labelZhTw,
+        keywords: ['spirit', '精魂', 'reservation', '保留', row.skillName.en, row.gemId],
+        mechanicallyRelevant: true,
+        isCustomized: row.active,
+      });
+    }
+  }
+
+  // 2. PoE 2 Martial Artist Combat Mechanics
+  if (build.game === 'poe2' && martial.visible) {
+    if (martial.mountain) {
+      pushControl({
+        id: 'haveMountainsTeachings',
+        section: 'martialArtist',
+        game: 'poe2',
+        labelEn: "Have Mountain's Teachings (+15% more Attack Dmg, +50% more Stun Threshold)",
+        labelZhCn: "山之教诲生效 (Mountain's Teachings：攻击 +15% 总增 / 眩晕门槛 +50% 总增)",
+        labelZhTw: "山之教誨生效 (Mountain's Teachings：攻擊 +15% 更多 / 暈眩門檻 +50% 更多)",
+        keywords: ['martial artist', 'way of the mountain', '武圣', '武聖', '高山之道'],
+        mechanicallyRelevant: true,
+        isCustomized: Boolean(cfg.haveMountainsTeachings),
+      });
+    }
+    if (martial.form) {
+      pushControl({
+        id: 'hollowFormChannelDps',
+        section: 'martialArtist',
+        game: 'poe2',
+        labelEn: 'Hollow Form: Sustained Channel Illusions DPS',
+        labelZhCn: '虚空魅影：按引导产影并行施放计算实战 DPS',
+        labelZhTw: '空無型態：按引導產生幻影並行施放計算實戰 DPS',
+        keywords: ['martial artist', 'hollow form', '武圣', '武聖', '虚空魅影', '空無型態'],
+        mechanicallyRelevant: true,
+        isCustomized: Boolean(cfg.hollowFormChannelDps),
+      });
+    }
+    if (martial.bells) {
+      pushControl({
+        id: 'hollowBellsTriggerDps',
+        section: 'martialArtist',
+        game: 'poe2',
+        labelEn: 'Hollow Focus & Resonance: Sustained Bell Spawn & 0.5s Crit Trigger DPS',
+        labelZhCn: '虚空钟灵 / 虚空和鸣：按产钟间隔与 0.5s 暴击冷却计算持续触发 DPS',
+        labelZhTw: '空無專注 / 空無共鳴：按產鐘間隔與 0.5 秒暴擊冷卻計算持續觸發 DPS',
+        keywords: ['martial artist', 'hollow focus', 'hollow resonance', '钟灵', '空無專注'],
+        mechanicallyRelevant: true,
+        isCustomized: Boolean(cfg.hollowBellsTriggerDps),
+      });
+    }
+  }
+
+  // 3. Combat & Charges
+  pushControl({
+    id: 'powerCharges',
+    section: 'combat',
+    labelEn: 'Power Charges',
+    labelZhCn: '暴击球 (Power Charges)',
+    labelZhTw: '暴擊球 (Power Charges)',
+    keywords: ['charge', 'crit', '充能球', '能量球'],
+    mechanicallyRelevant:
+      sig.hasCritInvestment || /\bpower charge|inner conviction|charged staff|falling thunder|暴击球|暴擊球/.test(sig.corpus),
+    isCustomized: Boolean(cfg.usePowerCharges) || (cfg.powerCharges !== 3 && cfg.powerCharges !== 0),
+  });
+
+  pushControl({
+    id: 'frenzyCharges',
+    section: 'combat',
+    labelEn: 'Frenzy Charges',
+    labelZhCn: '狂怒球 (Frenzy Charges)',
+    labelZhTw: '狂怒球 (Frenzy Charges)',
+    keywords: ['charge', 'attack speed', 'cast speed', '充能球', '能量球'],
+    mechanicallyRelevant:
+      /\bfrenzy charge|\bblood rage\b|\bice bite\b|\bflicker strike\b|raider|warden|deadeye|trickster|masterful form|ralakesh|combat frenzy|狂怒球/.test(
+        sig.corpus,
+      ),
+    isCustomized: Boolean(cfg.useFrenzyCharges) || (cfg.frenzyCharges !== 3 && cfg.frenzyCharges !== 0),
+  });
+
+  pushControl({
+    id: 'enduranceCharges',
+    section: 'combat',
+    labelEn: 'Endurance Charges',
+    labelZhCn: '耐力球 (Endurance Charges)',
+    labelZhTw: '耐力球 (Endurance Charges)',
+    keywords: ['charge', 'physical damage reduction', '充能球', '能量球'],
+    mechanicallyRelevant:
+      /\bendurance charge|\benduring cry\b|\bimmortal call\b|juggernaut|chieftain|hierophant|masterful form|ralakesh|耐力球/.test(
+        sig.corpus,
+      ),
+    isCustomized:
+      Boolean(cfg.useEnduranceCharges) || (cfg.enduranceCharges !== 3 && cfg.enduranceCharges !== 0),
+  });
+
+  pushControl({
+    id: 'onslaught',
+    section: 'combat',
+    labelEn: 'Onslaught (+20% Attack/Cast/Move Speed)',
+    labelZhCn: '猛攻 (+20% 攻击/施法/移动速度)',
+    labelZhTw: '猛攻 (+20% 攻擊/施放/移動速度)',
+    keywords: ['silver flask', 'speed', '猛攻', '真银药剂', '白銀藥劑'],
+    mechanicallyRelevant:
+      sig.hasSilverFlask || /\bonslaught\b|graceful assault|perseverance|death rush|猛攻/.test(sig.corpus),
+    isCustomized: Boolean(cfg.onslaught),
+  });
+
+  pushControl({
+    id: 'enemyShocked',
+    section: 'combat',
+    labelEn: 'Enemy is Shocked',
+    labelZhCn: '敌人处于感电状态',
+    labelZhTw: '敵人處於感電狀態',
+    keywords: ['shock', 'lightning', 'ailment', 'skitterbots', '感电', '感電', '感电增伤'],
+    mechanicallyRelevant:
+      sig.dealsDamage.Lightning ||
+      /\bshock|skitterbots|stormweaver|shaper of storms|oath of spring|yoke of suffering|感电|感電/.test(
+        sig.corpus,
+      ),
+    isCustomized:
+      Boolean(cfg.enemyShocked) ||
+      (cfg.shockValue !== 20 && cfg.shockValue !== 15 && cfg.shockValue !== 50 && cfg.shockValue !== 0),
+  });
+
+  pushControl({
+    id: 'rage',
+    section: 'combat',
+    labelEn: 'Rage Stacks (1% more Attack Dmg each)',
+    labelZhCn: '怒火层数 (Rage, 每层 +1% 攻击总增)',
+    labelZhTw: '盛怒層數 (Rage, 每層 +1% 更多攻擊傷害)',
+    keywords: ['rage', 'berserk', 'berserker', 'attack', '怒火', '盛怒'],
+    mechanicallyRelevant:
+      sig.isAttack && /\brage\b|\bberserk\b|berserker|kaom's spirit|chainbreaker|warlord's mark|怒火|盛怒/.test(sig.corpus),
+    isCustomized: (cfg.rage ?? 0) > 0,
+  });
+
+  pushControl({
+    id: 'fortified',
+    section: 'combat',
+    labelEn: 'Fortified (1% less Hit Dmg Taken / stack)',
+    labelZhCn: '护体层数 (Fortify, 每层 -1% 击中承伤)',
+    labelZhTw: '護體層數 (Fortify, 每層 -1% 承受擊中傷害)',
+    keywords: ['fortify', 'fortification', 'champion', 'melee', '护体', '護體'],
+    mechanicallyRelevant:
+      /\bfortif|champion|kingmaker|celestial brace|护体|護體/.test(sig.corpus) ||
+      (build.game === 'poe1' && sig.isAttack && sig.isMelee),
+    isCustomized:
+      Boolean(cfg.fortified) || (cfg.fortificationStacks !== undefined && cfg.fortificationStacks !== 20),
+  });
+
+  pushControl({
+    id: 'activeGuardSkill',
+    section: 'combat',
+    game: 'poe1',
+    labelEn: 'Active Guard Skill (Molten Shell / Steelskin / Arcane Cloak)',
+    labelZhCn: '防卫技能 (Guard Skill：熔岩护盾 / 钢铁之肤 / 奥术斗篷)',
+    labelZhTw: '防衛技能 (Guard Skill：熔岩護盾 / 鋼鐵之膚 / 奧術斗篷)',
+    keywords: ['guard', 'molten shell', 'steelskin', 'arcane cloak', '防卫', '防衛'],
+    mechanicallyRelevant: sig.hasGuardSkill,
+    isCustomized: Boolean(cfg.activeGuardSkill && cfg.activeGuardSkill !== 'None'),
+  });
+
+  pushControl({
+    id: 'bandit',
+    section: 'combat',
+    game: 'poe1',
+    labelEn: 'Bandits (PoE 1: Kill All / Alira / Oak / Kraityn)',
+    labelZhCn: '盗贼任务 (PoE 1：全杀 / 阿莉亚 / 欧克 / 克雷顿)',
+    labelZhTw: '盜賊任務 (PoE 1：全殺 / 阿莉亞 / 歐克 / 克雷頓)',
+    keywords: ['bandit', 'alira', 'oak', 'kraityn', '盗贼', '盜賊'],
+    mechanicallyRelevant: Boolean(build.bandit && build.bandit !== 'None'),
+    isCustomized: Boolean(build.bandit && build.bandit !== 'None'),
+  });
+
+  pushControl({
+    id: 'pantheonMajor',
+    section: 'combat',
+    game: 'poe1',
+    labelEn: 'Pantheon Major (Brine King / Lunaris / Solaris / Arakaali)',
+    labelZhCn: '众神殿·主神 (Major：惊海之王 / 月影 / 日耀 / 暗影女皇)',
+    labelZhTw: '眾神殿·主神 (Major：驚海之王 / 月影 / 日耀 / 暗影女皇)',
+    keywords: ['pantheon', 'brine king', 'lunaris', 'solaris', 'arakaali', '众神殿', '眾神殿'],
+    mechanicallyRelevant: Boolean(cfg.pantheonMajor && cfg.pantheonMajor !== 'None'),
+    isCustomized: Boolean(cfg.pantheonMajor && cfg.pantheonMajor !== 'None'),
+  });
+
+  pushControl({
+    id: 'pantheonMinor',
+    section: 'combat',
+    game: 'poe1',
+    labelEn: 'Pantheon Minor (Abberath / Gruthkul / Ralakesh / Shakari / Tukohama / Garukhan)',
+    labelZhCn: '众神殿·次神 (Minor：艾贝拉斯 / 格鲁斯寇 / 沙卡丽 / 图克哈玛)',
+    labelZhTw: '眾神殿·次神 (Minor：艾貝拉斯 / 格魯斯寇 / 沙卡麗 / 圖克哈瑪)',
+    keywords: ['pantheon', 'abberath', 'gruthkul', 'ralakesh', 'shakari', 'tukohama', 'garukhan', '众神殿', '眾神殿'],
+    mechanicallyRelevant: Boolean(cfg.pantheonMinor && cfg.pantheonMinor !== 'None'),
+    isCustomized: Boolean(cfg.pantheonMinor && cfg.pantheonMinor !== 'None'),
+  });
+
+  // 4. Enemy Parameters
+  pushControl({
+    id: 'enemyIsBoss',
+    section: 'enemy',
+    labelEn: 'Is the enemy a Boss? (Standard / Guardian / Uber Pinnacle)',
+    labelZhCn: '敌人类型 (普通怪物 / 守卫首领 / 超级终局首领)',
+    labelZhTw: '敵人類型 (普通怪物 / 守衛首領 / 終極首領)',
+    keywords: ['boss', 'pinnacle', 'guardian', 'uber', '首领', '首領', '头目', '頭目'],
+    mechanicallyRelevant: true,
+    isCustomized: cfg.enemyIsBoss === 'None',
+  });
+
+  pushControl({
+    id: 'enemyLevel',
+    section: 'enemy',
+    labelEn: 'Enemy Level',
+    labelZhCn: '敌人等级',
+    labelZhTw: '敵人等級',
+    keywords: ['enemy level', 'monster level', '怪物等级', '怪物等級'],
+    mechanicallyRelevant: true,
+    isCustomized: cfg.enemyLevel !== 84 && cfg.enemyLevel !== 82,
+  });
+
+  pushControl({
+    id: 'enemyFireResist',
+    section: 'enemy',
+    labelEn: 'Enemy Fire Resistance %',
+    labelZhCn: '敌人火焰抗性 % (Fire Res %)',
+    labelZhTw: '敵人火焰抗性 % (Fire Res %)',
+    keywords: ['fire resist', 'enemy resist', '火抗', '火焰抗性'],
+    mechanicallyRelevant: sig.dealsDamage.Fire,
+    isCustomized: isEnemyElementalResistCustomized(build.game, cfg, 'enemyFireResist'),
+  });
+
+  pushControl({
+    id: 'enemyColdResist',
+    section: 'enemy',
+    labelEn: 'Enemy Cold Resistance %',
+    labelZhCn: '敌人冰霜抗性 % (Cold Res %)',
+    labelZhTw: '敵人冰冷抗性 % (Cold Res %)',
+    keywords: ['cold resist', 'enemy resist', '冰抗', '冰霜抗性', '冰冷抗性'],
+    mechanicallyRelevant: sig.dealsDamage.Cold,
+    isCustomized: isEnemyElementalResistCustomized(build.game, cfg, 'enemyColdResist'),
+  });
+
+  pushControl({
+    id: 'enemyLightningResist',
+    section: 'enemy',
+    labelEn: 'Enemy Lightning Resistance %',
+    labelZhCn: '敌人闪电抗性 % (Light Res %)',
+    labelZhTw: '敵人閃電抗性 % (Light Res %)',
+    keywords: ['lightning resist', 'enemy resist', '雷抗', '电抗', '閃電抗性'],
+    mechanicallyRelevant: sig.dealsDamage.Lightning,
+    isCustomized: isEnemyElementalResistCustomized(build.game, cfg, 'enemyLightningResist'),
+  });
+
+  pushControl({
+    id: 'enemyChaosResist',
+    section: 'enemy',
+    labelEn: 'Enemy Chaos Resistance %',
+    labelZhCn: '敌人混沌抗性 % (Chaos Res %)',
+    labelZhTw: '敵人混沌抗性 % (Chaos Res %)',
+    keywords: ['chaos resist', 'enemy resist', '混抗', '混沌抗性'],
+    mechanicallyRelevant: sig.dealsDamage.Chaos || sig.hasPoison,
+    isCustomized: !STANDARD_CHAOS_PRESETS.has(cfg.enemyChaosResist),
+  });
+
+  // 5. Endgame Buffs, Debuffs, Ailments & Combat Conditions
+  pushControl({
+    id: 'conditionLowLife',
+    section: 'buffsAndAilments',
+    labelEn: 'Are you on Low Life? (Pain Attunement)',
+    labelZhCn: '处于低血状态 (触发苦痛灵曲 30% 更多法伤)',
+    labelZhTw: '處於低血狀態 (觸發苦痛靈曲 30% 更多法傷)',
+    keywords: ['low life', 'pain attunement', 'petrified blood', '低血', '苦痛灵曲', '苦痛靈曲'],
+    mechanicallyRelevant: sig.hasLowLifeSetup,
+    isCustomized: Boolean(cfg.conditionLowLife),
+  });
+
+  pushControl({
+    id: 'conditionFullLife',
+    section: 'buffsAndAilments',
+    labelEn: 'Are you on Full Life?',
+    labelZhCn: '处于满血状态 (Full Life)',
+    labelZhTw: '處於滿血狀態 (Full Life)',
+    keywords: ['full life', 'damage on full life', '满血', '滿血'],
+    mechanicallyRelevant: /\bfull life\b|满血|滿血/.test(sig.corpus),
+    isCustomized: Boolean(cfg.conditionFullLife || raw.conditionFullLife),
+  });
+
+  pushControl({
+    id: 'buffArcaneSurge',
+    section: 'buffsAndAilments',
+    labelEn: 'Arcane Surge (+20% Cast Speed / +30% Mana Regen)',
+    labelZhCn: '秘术增强 (+20% 施法速度 / +30% 魔力回复)',
+    labelZhTw: '秘術增強 (+20% 施放速度 / +30% 魔力回復)',
+    keywords: ['arcane surge', 'hierophant', 'stormweaver', 'spell', '秘术增强', '秘術增強'],
+    mechanicallyRelevant:
+      /\barcane surge\b|arcane capacitor|hierophant|stormweaver|秘术增强|秘術增強/.test(sig.corpus),
+    isCustomized: Boolean(cfg.buffArcaneSurge),
+  });
+
+  pushControl({
+    id: 'buffTailwind',
+    section: 'buffsAndAilments',
+    game: 'poe1',
+    labelEn: 'Tailwind (+8% Action Speed)',
+    labelZhCn: '顺风 (+8% 行动速度 / 攻速施速移速更多)',
+    labelZhTw: '順風 (+8% 行動速度)',
+    keywords: ['tailwind', 'deadeye', 'gathering winds', '顺风', '順風', '提尾流'],
+    mechanicallyRelevant: /\btailwind\b|gathering winds|deadeye|顺风|順風/.test(sig.corpus),
+    isCustomized: Boolean(cfg.buffTailwind),
+  });
+
+  pushControl({
+    id: 'multiplierTailwind',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Tailwind Stacks (0–10, Deadeye Speed & Evasion)',
+    labelZhCn: '顺风层数 (0–10, 锐眼攻速/施速/移速/闪避)',
+    labelZhTw: '順風層數 (0–10, 銳眼攻速/施速/移速/閃避)',
+    keywords: ['tailwind', 'deadeye', 'gathering winds', '顺风', '順風'],
+    mechanicallyRelevant: /\btailwind\b|gathering winds|deadeye|顺风|順風/.test(sig.corpus),
+    isCustomized: Number(raw.multiplierTailwind ?? 0) > 0,
+  });
+
+  pushControl({
+    id: 'multiplierCombo',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Combo Count (Quarterstaff / Martial Skills)',
+    labelZhCn: '连击数 (Combo：节杖 / 武术连击层数)',
+    labelZhTw: '連擊數 (Combo：長杖 / 武術連擊層數)',
+    keywords: ['combo', 'tempest bell', 'quarterstaff', 'monk', '连击', '連擊'],
+    mechanicallyRelevant: /\bcombo\b|tempest bell|culmination|连击|連擊/.test(sig.corpus),
+    isCustomized: Number(raw.multiplierCombo ?? 0) > 0,
+  });
+
+  pushControl({
+    id: 'enemyIntimidated',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Intimidated (+10% Attack Dmg Taken)',
+    labelZhCn: '敌人被恐吓 (+10% 承受攻击伤害)',
+    labelZhTw: '敵人被恐嚇 (+10% 承受攻擊傷害)',
+    keywords: ['intimidate', 'attack', 'awakened melee', 'belt of the deceiver', '恐吓', '恐嚇'],
+    mechanicallyRelevant: sig.isAttack && /\bintimidat|champion|first to strike|恐吓|恐嚇/.test(sig.corpus),
+    isCustomized: Boolean(cfg.enemyIntimidated),
+  });
+
+  pushControl({
+    id: 'enemyUnnerved',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Unnerved (+10% Spell Dmg Taken)',
+    labelZhCn: '敌人被胆怯 (+10% 承受法术伤害)',
+    labelZhTw: '敵人被膽怯 (+10% 承受法術傷害)',
+    keywords: ['unnerve', 'spell', '胆怯', '膽怯'],
+    mechanicallyRelevant: sig.isSpell && /\bunnerv|胆怯|膽怯/.test(sig.corpus),
+    isCustomized: Boolean(cfg.enemyUnnerved),
+  });
+
+  pushControl({
+    id: 'witheredStacks',
+    section: 'buffsAndAilments',
+    labelEn: build.game === 'poe2' ? 'Withered Stacks (0–10, +5% Chaos Dmg Taken)' : 'Withered Stacks (0–15, +6% Chaos Dmg Taken)',
+    labelZhCn: build.game === 'poe2' ? '凋零层数 (0–10, 每层+5%混沌承伤)' : '凋零层数 (0–15, 每层+6%混沌承伤)',
+    labelZhTw: build.game === 'poe2' ? '凋零層數 (0–10, 每層+5%承受混沌傷害)' : '凋零層數 (0–15, 每層+6%承受混沌傷害)',
+    keywords: ['wither', 'withered', 'chaos', 'poison', 'occultist', 'pathfinder', '凋零', '枯萎'],
+    mechanicallyRelevant:
+      sig.dealsDamage.Chaos || sig.hasPoison || /\bwither|occultist|pathfinder|凋零|枯萎/.test(sig.corpus),
+    isCustomized: (cfg.witheredStacks ?? 0) > 0,
+  });
+
+  pushControl({
+    id: 'enemyFireExposure',
+    section: 'buffsAndAilments',
+    labelEn: 'Fire Exposure (-10% / -20% Fire Res)',
+    labelZhCn: '火焰曝露 (-10% 火抗 / 元素使 -35%)',
+    labelZhTw: '火焰曝露 (-10% 火抗 / 元素使 -35%)',
+    keywords: ['fire exposure', 'wave of conviction', 'elementalist', '火焰曝露', '火焰曝光'],
+    mechanicallyRelevant:
+      sig.dealsDamage.Fire &&
+      (build.game === 'poe1' || /\bexposure\b|frost bomb|primal strikes|曝露|曝光/.test(sig.corpus)),
+    isCustomized: Boolean(cfg.enemyFireExposure),
+  });
+
+  pushControl({
+    id: 'enemyColdExposure',
+    section: 'buffsAndAilments',
+    labelEn: 'Cold Exposure (-10% / -20% Cold Res)',
+    labelZhCn: '冰霜曝露 (-10% 冰抗 / 元素使 -35%)',
+    labelZhTw: '冰冷曝露 (-10% 冰抗 / 元素使 -35%)',
+    keywords: ['cold exposure', 'frost bomb', 'hydrosphere', '冰霜曝露', '冰冷曝露'],
+    mechanicallyRelevant:
+      sig.dealsDamage.Cold &&
+      (build.game === 'poe1' || /\bexposure\b|frost bomb|primal strikes|曝露|曝光/.test(sig.corpus)),
+    isCustomized: Boolean(cfg.enemyColdExposure),
+  });
+
+  pushControl({
+    id: 'enemyLightningExposure',
+    section: 'buffsAndAilments',
+    labelEn: 'Lightning Exposure (-10% / -20% Light Res)',
+    labelZhCn: '闪电曝露 (-10% 雷抗 / 元素使 -35%)',
+    labelZhTw: '閃電曝露 (-10% 電抗 / 元素使 -35%)',
+    keywords: ['lightning exposure', 'wave of conviction', 'hydrosphere', '闪电曝露', '閃電曝露'],
+    mechanicallyRelevant:
+      sig.dealsDamage.Lightning &&
+      (build.game === 'poe1' || /\bexposure\b|frost bomb|primal strikes|曝露|曝光/.test(sig.corpus)),
+    isCustomized: Boolean(cfg.enemyLightningExposure),
+  });
+
+  pushControl({
+    id: 'enemyBlinded',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Blinded (-20% Enemy Accuracy)',
+    labelZhCn: '敌人被致盲 (-20% 敌人命中, 提升闪避率)',
+    labelZhTw: '敵人被致盲 (-20% 敵人命中, 提升閃避率)',
+    keywords: ['blind', 'saboteur', 'flesh and stone', 'stibnite', 'evasion', '致盲'],
+    mechanicallyRelevant:
+      (sig.hasEvasionInvestment && /\bblind|saboteur|born in the shadows|flesh and stone|stibnite|致盲/.test(sig.corpus)) ||
+      /\bblinded\b/.test(sig.corpus),
+    isCustomized: Boolean(cfg.enemyBlinded),
+  });
+
+  pushControl({
+    id: 'enemyTaunted',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Taunted (Worthy Foe)',
+    labelZhCn: '敌人被嘲讽 (触发冠军 Worthy Foe 等增伤/必中)',
+    labelZhTw: '敵人被嘲諷 (觸發冠軍 Worthy Foe 等增傷/必中)',
+    keywords: ['taunt', 'champion', 'worthy foe', 'warcry', 'totem', '嘲讽', '嘲諷'],
+    mechanicallyRelevant: /\btaunt|worthy foe|conqueror|champion|嘲讽|嘲諷/.test(sig.corpus),
+    isCustomized: Boolean(cfg.enemyTaunted),
+  });
+
+  pushControl({
+    id: 'enemyChilled',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Chilled',
+    labelZhCn: '敌人处于冰缓状态 (Chilled)',
+    labelZhTw: '敵人處於冰緩狀態 (Chilled)',
+    keywords: ['chill', 'cold', 'skitterbots', 'hypothermia', 'bonechill', '冰缓', '冰緩'],
+    mechanicallyRelevant:
+      sig.dealsDamage.Cold || /\bchill|hypothermia|bonechill|skitterbots|冰缓|冰緩/.test(sig.corpus),
+    isCustomized: Boolean(cfg.enemyChilled),
+  });
+
+  pushControl({
+    id: 'enemyFrozen',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Frozen',
+    labelZhCn: '敌人处于冰冻状态 (Frozen)',
+    labelZhTw: '敵人處於冰凍狀態 (Frozen)',
+    keywords: ['freeze', 'frozen', 'heatshiver', 'cold', '冰冻', '冰凍', '冻结', '凍結'],
+    mechanicallyRelevant: /\bfrozen\b|\bfreeze\b|heatshiver|冰冻|冰凍|冻结|凍結/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyFrozen),
+  });
+
+  pushControl({
+    id: 'enemyIgnited',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Ignited / Burning',
+    labelZhCn: '敌人处于点燃 / 燃烧状态 (Ignited)',
+    labelZhTw: '敵人處於點燃 / 燃燒狀態 (Ignited)',
+    keywords: ['ignite', 'burning', 'fire', 'immolate', '点燃', '點燃', '燃烧', '燃燒'],
+    mechanicallyRelevant: sig.hasIgnite,
+    isCustomized: Boolean(raw.conditionEnemyIgnited),
+  });
+
+  pushControl({
+    id: 'enemyBleeding',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Bleeding',
+    labelZhCn: '敌人处于流血状态 (Bleeding)',
+    labelZhTw: '敵人處於流血狀態 (Bleeding)',
+    keywords: ['bleed', 'bleeding', 'bloodlust', 'gladiator', '流血'],
+    mechanicallyRelevant: sig.hasBleed,
+    isCustomized: Boolean(raw.conditionEnemyBleeding),
+  });
+
+  pushControl({
+    id: 'enemyPoisoned',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Poisoned',
+    labelZhCn: '敌人处于中毒状态 (Poisoned)',
+    labelZhTw: '敵人處於中毒狀態 (Poisoned)',
+    keywords: ['poison', 'poisoned', 'vile toxins', 'assassin', 'pathfinder', '中毒'],
+    mechanicallyRelevant: sig.hasPoison,
+    isCustomized: Boolean(raw.conditionEnemyPoisoned),
+  });
+
+  pushControl({
+    id: 'enemyCursed',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Cursed / Marked',
+    labelZhCn: '敌人处于被诅咒 / 印记状态 (Cursed)',
+    labelZhTw: '敵人處於被詛咒 / 印記狀態 (Cursed)',
+    keywords: ['curse', 'hex', 'mark', 'occultist', '诅咒', '詛咒', '印记', '印記'],
+    mechanicallyRelevant: sig.hasCurseOrMark || /\bcursed\b|诅咒|詛咒/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyCursed),
+  });
+
+  pushControl({
+    id: 'enemyMaimed',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Maimed',
+    labelZhCn: '敌人处于瘫痪状态 (Maimed)',
+    labelZhTw: '敵人處於癱瘓狀態 (Maimed)',
+    keywords: ['maim', 'maimed', 'physical', '瘫痪', '癱瘓', '残废'],
+    mechanicallyRelevant: /\bmaim/i.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyMaimed),
+  });
+
+  pushControl({
+    id: 'enemyCrushed',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Crushed (-15% Phys DR)',
+    labelZhCn: '敌人处于碾压状态 (Crushed)',
+    labelZhTw: '敵人處於碾壓狀態 (Crushed)',
+    keywords: ['crush', 'crushed', 'awakened brutality', 'physical', '碾压', '碾壓'],
+    mechanicallyRelevant: /\bcrush/i.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyCrushed),
+  });
+
+  pushControl({
+    id: 'enemyCoveredInAsh',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Covered in Ash (+20% Fire Dmg Taken)',
+    labelZhCn: '敌人被灰烬缠身 (+20% 火焰承伤)',
+    labelZhTw: '敵人覆蓋灰燼 (+20% 承受火焰傷害)',
+    keywords: ['ash', 'chieftain', 'polaric devastation', 'fire', '灰烬', '灰燼'],
+    mechanicallyRelevant: /covered in ash|polaric devastation|灰烬|灰燼/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyCoveredInAsh),
+  });
+
+  pushControl({
+    id: 'enemyCoveredInFrost',
+    section: 'buffsAndAilments',
+    labelEn: 'Enemy Covered in Frost (+20% Cold Dmg Taken)',
+    labelZhCn: '敌人被寒霜缠身 (+20% 冰霜承伤)',
+    labelZhTw: '敵人覆蓋寒霜 (+20% 承受冰冷傷害)',
+    keywords: ['frost', 'polaric devastation', 'cold', '寒霜'],
+    mechanicallyRelevant: /covered in frost|寒霜/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyCoveredInFrost),
+  });
+
+  pushControl({
+    id: 'enemyScorched',
+    section: 'buffsAndAilments',
+    game: 'poe1',
+    labelEn: 'Enemy Scorched (Alternate Elemental Ailment)',
+    labelZhCn: '敌人处于焦灼状态 (Scorched, 降低元素抗性)',
+    labelZhTw: '敵人處於焦灼狀態 (Scorched, 降低元素抗性)',
+    keywords: ['scorch', 'scorched', 'secrets of suffering', 'legacy of fury', 'warden', '焦灼'],
+    mechanicallyRelevant: /\bscorch|secrets of suffering|legacy of fury|oath of summer|焦灼/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyScorched),
+  });
+
+  pushControl({
+    id: 'enemyBrittle',
+    section: 'buffsAndAilments',
+    game: 'poe1',
+    labelEn: 'Enemy Brittle ( up to +6% Base Crit)',
+    labelZhCn: '敌人处于脆弱状态 (Brittle, +基础暴击率)',
+    labelZhTw: '敵人處於脆化狀態 (Brittle, +基礎暴擊率)',
+    keywords: ['brittle', 'secrets of suffering', 'leadership', '脆化'],
+    mechanicallyRelevant: /\bbrittle\b|secrets of suffering|脆化/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyBrittle),
+  });
+
+  pushControl({
+    id: 'enemyHeavyStunned',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Enemy Heavy Stunned / Immobilised',
+    labelZhCn: '敌人处于重度晕眩 / 无法行动状态',
+    labelZhTw: '敵人處於重度暈眩 / 無法行動狀態',
+    keywords: ['heavy stun', 'stunned', 'titan', 'immobilised', '重度晕眩', '重度暈眩'],
+    mechanicallyRelevant: /heavy stun|immobilis|crushing impacts|titan|重度晕眩|重度暈眩/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyHeavyStunned),
+  });
+
+  pushControl({
+    id: 'enemyElectrocuted',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Enemy Electrocuted',
+    labelZhCn: '敌人处于触电麻痹状态 (Electrocuted)',
+    labelZhTw: '敵人處於觸電麻痺狀態 (Electrocuted)',
+    keywords: ['electrocute', 'electrocuted', 'lightning', '触电', '觸電'],
+    mechanicallyRelevant: /\belectrocut|触电|觸電/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyElectrocuted),
+  });
+
+  pushControl({
+    id: 'enemyCriticalWeakness',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Enemy Critical Weakness (+Base Crit)',
+    labelZhCn: '敌人处于暴击弱点状态 (Critical Weakness)',
+    labelZhTw: '敵人處於暴擊弱點狀態 (Critical Weakness)',
+    keywords: ['critical weakness', 'eye of winter', 'malice', '暴击弱点', '暴擊弱點'],
+    mechanicallyRelevant: /critical weakness|malice|eye of winter|暴击弱点|暴擊弱點/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionEnemyCriticalWeakness),
+  });
+
+  pushControl({
+    id: 'onConsecratedGround',
+    section: 'buffsAndAilments',
+    labelEn: 'On Consecrated Ground',
+    labelZhCn: '处于奉献地面上 (Consecrated Ground)',
+    labelZhTw: '處於奉獻地面上 (Consecrated Ground)',
+    keywords: ['consecrated ground', 'inquisitor', 'zealotry', 'bottled faith', '奉献地面', '奉獻地面'],
+    mechanicallyRelevant:
+      sig.hasConsecratedGroundFlask ||
+      /consecrated ground|inquisitor|zealotry|purifying flame|奉献地面|奉獻地面/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionOnConsecratedGround),
+  });
+
+  pushControl({
+    id: 'buffUnholyMight',
+    section: 'buffsAndAilments',
+    labelEn: build.game === 'poe2' ? 'Chaotic Might (+30% Extra Chaos)' : 'Unholy Might (100% Phys to Chaos + Wither)',
+    labelZhCn: build.game === 'poe2' ? '混沌之力 (+30% 额外混沌伤害)' : '不洁之力 (100% 物转混 + 击中凋零)',
+    labelZhTw: build.game === 'poe2' ? '混沌之力 (+30% 額外混沌傷害)' : '不潔之力 (100% 物轉混 + 擊中凋零)',
+    keywords: ['unholy might', 'chaotic might', 'sin\'s rebirth', 'ming', '不洁之力', '不潔之力', '混沌之力'],
+    mechanicallyRelevant: /unholy might|chaotic might|不洁之力|不潔之力|混沌之力/.test(sig.corpus),
+    isCustomized: Boolean(raw.buffUnholyMight),
+  });
+
+  pushControl({
+    id: 'buffAdrenaline',
+    section: 'buffsAndAilments',
+    labelEn: 'Adrenaline (+100% Dmg, +25% Speed, +10% PDR)',
+    labelZhCn: '肾上腺素 (+100% 伤害 / +25% 速度 / +10% 物减)',
+    labelZhTw: '腎上腺素 (+100% 傷害 / +25% 速度 / +10% 物減)',
+    keywords: ['adrenaline', 'champion', 'death rush', 'tanu ahi', '肾上腺素', '腎上腺素'],
+    mechanicallyRelevant: /\badrenaline\b|first to strike|death rush|tanu ahi|肾上腺素|腎上腺素/.test(sig.corpus),
+    isCustomized: Boolean(raw.buffAdrenaline),
+  });
+
+  pushControl({
+    id: 'buffElusive',
+    section: 'buffsAndAilments',
+    game: 'poe1',
+    labelEn: 'Elusive Active (Nightblade / Assassin)',
+    labelZhCn: '灵巧状态生效 (Elusive：夜刃 / 刺客)',
+    labelZhTw: '靈巧狀態生效 (Elusive：夜刃 / 刺客)',
+    keywords: ['elusive', 'nightblade', 'withering step', 'assassin', 'mistwalker', '灵巧', '靈巧'],
+    mechanicallyRelevant: /\belusive\b|nightblade|withering step|mistwalker|灵巧|靈巧/.test(sig.corpus),
+    isCustomized: Boolean(raw.buffElusive),
+  });
+
+  pushControl({
+    id: 'usingFlask',
+    section: 'buffsAndAilments',
+    labelEn: 'During any Flask Effect',
+    labelZhCn: '处于药剂效果期间 (Flask Effect)',
+    labelZhTw: '處於藥劑效果期間 (Flask Effect)',
+    keywords: ['flask', 'pathfinder', '药剂', '藥劑'],
+    mechanicallyRelevant: sig.hasActiveFlask && /during.*flask effect|pathfinder|药剂效果期间|藥劑效果期間/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionUsingFlask),
+  });
+
+  pushControl({
+    id: 'leechedRecently',
+    section: 'buffsAndAilments',
+    labelEn: 'Leeched Recently',
+    labelZhCn: '近期进行过偷取 / 处于偷取状态',
+    labelZhTw: '近期曾進行偷取 / 處於偷取狀態',
+    keywords: ['leech', 'slayer', 'trickster', '偷取', '吸取'],
+    mechanicallyRelevant: /while leeching|leeched recently|slayer|soul drinker|偷取时|偷取期間/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionLeechedRecently),
+  });
+
+  pushControl({
+    id: 'killedRecently',
+    section: 'buffsAndAilments',
+    labelEn: 'Killed Recently (in past 4s)',
+    labelZhCn: '近期击败过敌人 (Killed Recently)',
+    labelZhTw: '近期曾擊殺敵人 (Killed Recently)',
+    keywords: ['killed recently', 'on kill', '近期击败', '近期擊殺'],
+    mechanicallyRelevant: /killed recently|if you've killed|近期击败|近期擊殺/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionKilledRecently),
+  });
+
+  pushControl({
+    id: 'critRecently',
+    section: 'buffsAndAilments',
+    labelEn: 'Dealt a Critical Strike Recently',
+    labelZhCn: '近期造成过暴击 (Crit Recently)',
+    labelZhTw: '近期曾造成暴擊 (Crit Recently)',
+    keywords: ['crit recently', 'elemental overload', '近期暴击', '近期暴擊'],
+    mechanicallyRelevant: /critical (?:strike|hit) recently|elemental overload|in past 8 seconds|近期.*暴击|近期.*暴擊/.test(
+      sig.corpus,
+    ),
+    isCustomized: Boolean(raw.conditionCritRecently),
+  });
+
+  pushControl({
+    id: 'usedWarcryRecently',
+    section: 'buffsAndAilments',
+    labelEn: 'Used a Warcry Recently',
+    labelZhCn: '近期使用过战吼 (Warcry Recently)',
+    labelZhTw: '近期曾使用戰吼 (Warcry Recently)',
+    keywords: ['warcry', 'chieftain', 'berserker', 'warbringer', '战吼', '戰吼'],
+    mechanicallyRelevant: sig.hasWarcry || /\bwarcry\b|战吼|戰吼/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionUsedWarcryRecently),
+  });
+
+  pushControl({
+    id: 'haveTotem',
+    section: 'buffsAndAilments',
+    labelEn: 'Have an Active Totem',
+    labelZhCn: '拥有激活的图腾 (Have Totem)',
+    labelZhTw: '擁有啟用的圖騰 (Have Totem)',
+    keywords: ['totem', 'hierophant', 'ancestral', 'ballista', '图腾', '圖騰'],
+    mechanicallyRelevant: sig.hasTotem,
+    isCustomized: Boolean(raw.conditionHaveTotem),
+  });
+
+  pushControl({
+    id: 'channelling',
+    section: 'buffsAndAilments',
+    labelEn: 'Are you Channelling?',
+    labelZhCn: '正在引导施放 (Channelling)',
+    labelZhTw: '正在引導施放 (Channelling)',
+    keywords: ['channel', 'channelling', 'infused channelling', 'cyclone', '引导', '引導'],
+    mechanicallyRelevant: sig.isChannelling || /\bchannelling\b|引导时|引導時/.test(sig.corpus),
+    isCustomized: Boolean(raw.conditionChannelling),
+  });
+
+  pushControl({
+    id: 'brandAttachedToEnemy',
+    section: 'buffsAndAilments',
+    game: 'poe1',
+    labelEn: 'Brand Attached to Enemy',
+    labelZhCn: '烙印附着于敌人 (Brand Attached)',
+    labelZhTw: '烙印附著於敵人 (Brand Attached)',
+    keywords: ['brand', 'storm brand', 'penance brand', 'armageddon brand', '烙印'],
+    mechanicallyRelevant: sig.hasBrand,
+    isCustomized: Boolean(raw.brandAttachedToEnemy),
+  });
+
+  pushControl({
+    id: 'bannerPlanted',
+    section: 'buffsAndAilments',
+    game: 'poe1',
+    labelEn: 'Banner Planted (Max Valour)',
+    labelZhCn: '战旗已插下 (Banner Planted)',
+    labelZhTw: '戰旗已插下 (Banner Planted)',
+    keywords: ['banner', 'war banner', 'dread banner', 'defiance banner', '战旗', '戰旗'],
+    mechanicallyRelevant: sig.hasBanner,
+    isCustomized: Boolean(raw.bannerPlanted),
+  });
+
+  pushControl({
+    id: 'enemyDistance',
+    section: 'buffsAndAilments',
+    labelEn: 'Projectile / Enemy Distance',
+    labelZhCn: '投射物 / 敌人距离 (Point Blank / Far Shot)',
+    labelZhTw: '投射物 / 敵人距離 (零點射擊 / 遠距離射擊)',
+    keywords: ['distance', 'point blank', 'far shot', 'longshot', 'close range', '距离', '距離', '零点射击', '零點射擊'],
+    mechanicallyRelevant:
+      sig.isProjectile && /point blank|far shot|longshot|close range|projectile.*distance|零点射击|零點射擊|远距离射击/.test(sig.corpus),
+    isCustomized: raw.enemyDistance !== undefined && Number(raw.enemyDistance) !== 20,
+  });
+
+  pushControl({
+    id: 'summonedMinions',
+    section: 'buffsAndAilments',
+    labelEn: 'Active Summoned Minions',
+    labelZhCn: '当前召唤物数量 (Summoned Minions)',
+    labelZhTw: '目前召喚物數量 (Summoned Minions)',
+    keywords: ['minion', 'necromancer', 'companion', 'spectre', 'skeleton', 'zombie', '召唤物', '召喚物'],
+    mechanicallyRelevant: sig.hasMinionOrCompanion,
+    isCustomized: Number(raw.multiplierSummonedMinion ?? 0) > 0,
+  });
+
+  // 6. Custom Modifiers
+  pushControl({
+    id: 'customMods',
+    section: 'custom',
+    labelEn: 'Custom Modifiers (Supports EN & 中文)',
+    labelZhCn: '自定义词缀（支持中英文）',
+    labelZhTw: '自訂詞綴（支援繁中 / 簡中 / 英文）',
+    keywords: ['custom', 'modifier', 'affix', '自定义', '自訂', '词缀', '詞綴'],
+    mechanicallyRelevant: true,
+    isCustomized: cfg.customMods.trim().length > 0,
+  });
+
+  const byId: Record<string, ConfigControlDescriptor> = {};
+  const sections: Record<ConfigSectionId, ConfigSectionSummary> = {
+    spirit: { relevantCount: 0, visibleCount: 0, totalCount: 0, visible: false },
+    martialArtist: { relevantCount: 0, visibleCount: 0, totalCount: 0, visible: false },
+    combat: { relevantCount: 0, visibleCount: 0, totalCount: 0, visible: false },
+    enemy: { relevantCount: 0, visibleCount: 0, totalCount: 0, visible: false },
+    buffsAndAilments: { relevantCount: 0, visibleCount: 0, totalCount: 0, visible: false },
+    custom: { relevantCount: 0, visibleCount: 0, totalCount: 0, visible: false },
+  };
+
+  let relevantCount = 0;
+  let customizedCount = 0;
+  let visibleCount = 0;
+
+  for (const ctrl of controls) {
+    byId[ctrl.id] = ctrl;
+    const sec = sections[ctrl.section];
+    sec.totalCount += 1;
+    if (ctrl.relevant) {
+      sec.relevantCount += 1;
+      relevantCount += 1;
+    }
+    if (ctrl.isCustomized) {
+      customizedCount += 1;
+    }
+    if (ctrl.visible) {
+      sec.visibleCount += 1;
+      visibleCount += 1;
+      sec.visible = true;
+    }
+  }
+
+  return {
+    controls,
+    byId,
+    sections,
+    totalCount: controls.length,
+    relevantCount,
+    customizedCount,
+    visibleCount,
+  };
+}
