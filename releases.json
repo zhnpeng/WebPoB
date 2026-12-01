@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.4.0",
+      "tag": "v0.4.0",
+      "commit": "c327794",
+      "deploymentId": "19e9398d-a77b-4dc6-9375-2d1d9c039f65",
+      "previewUrl": "https://19e9398d.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Wave 1 & Wave 2 PoB1/PoB2 feature parity release: official Trade Weighted-Sum gear finder (Global & Tencent CN, offhand shield/focus/quiver support), dual-game jewel radius overlays & PoE 2 7-in-1 special/Timeless jewel workshop with jump allocation, Amulet Anoint Planner (472 PoE1 / 875 PoE2 recipes) & PoE 1 Tattoo/Runegraft editor, PoE 2 Runes & Soul Cores socket editor, Abyssal/item jewel sub-sockets, upgraded Prefix/Suffix Rare Crafting Workbench, live Support Gem DPS sorting & one-click Add/Replace, PoE 1 Spectre & PoE 2 Companion selectors, ConfigTab Relevant-Only smart filter & trilingual search, PoE 1 Watcher's Eye & Forbidden Flesh/Flame builder, and Labs Multi-Spec Passive Tree full-stat comparison drawer",
+      "status": "active",
+      "deployedAt": "2026-12-01T14:44:26.850Z"
+    },
+    {
       "version": "0.3.8",
       "tag": "v0.3.8",
       "commit": "59ec4f7",
@@ -11,7 +22,7 @@
       "previewUrl": "https://49ce610a.webpob.pages.dev",
       "branch": "main",
       "notes": "Add trilingual searchable Timeless Jewel target affix combobox, harden tab resilience against black screens (lazyWithRetry, ErrorBoundary, HTML Cache-Control, SW v5, getSlotLabel guard), fix passive tree deallocation wipe with 3-layer regression tests, and fix mobile Import/Export proxy input overflow",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-01T07:19:54.085Z"
     },
     {
@@ -168,5 +179,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-01T07:19:54.085Z"
+  "updatedAt": "2026-12-01T14:44:26.850Z"
 }
