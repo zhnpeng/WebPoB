@@ -1573,6 +1573,43 @@ async function verifyForeignTree(port, viewport) {
   });
 }
 
+async function verifyTradeWeightedSum(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    await cdp.send('Browser.grantPermissions', { origin: BASE_URL, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+    const results = [];
+    for (const game of ['poe1', 'poe2']) {
+      const entry = builds.find(b => b.id === (game === 'poe1' ? 'poe1-hierophant-spark-nova' : 'poe2-stormweaver-spark'));
+      for (const locale of ['en', 'zh-CN', 'zh-TW']) {
+        await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+        await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
+        await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.game === '${game}' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id)`, `${game} weighted fixture`);
+        await settledCalcSnapshot(cdp);
+        await cdpClick(cdp, viewport, navButton(locale === 'en' ? 'Items' : locale === 'zh-TW' ? '裝備' : '装备'), 'Weighted Items tab');
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="open-trade-weighted-btn"]'))`, 'Lazy Items tab');
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="open-trade-weighted-btn"]')`, 'Open weighted trade');
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="trade-weighted-results"]'))`, 'Initial marginal weights', 60_000);
+        for (const mode of ['dps', 'ehp', 'balanced']) {
+          await cdpClick(cdp, viewport, `document.querySelector('[data-testid="trade-weighted-mode-${mode}"]')`, `Weight mode ${mode}`);
+          await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="trade-weighted-results"]')) && document.querySelector('[data-testid="trade-weighted-mode-${mode}"]').getAttribute('aria-pressed') === 'true'`, `${mode} marginal weights`, 60_000);
+          await inspectFunctionalTab(cdp, `${game} ${locale} weighted ${mode} ${viewport.name}`, issues);
+        }
+        await cdp.evaluate(`navigator.clipboard.writeText('weighted-query-sentinel')`);
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="trade-weighted-copy-btn"]')`, 'Copy weighted query');
+        await waitForBrowser(cdp, `/Copied|已复制|已複製/.test(document.querySelector('[data-testid="trade-weighted-copy-btn"]').textContent)`, 'Weighted copy feedback');
+        const query = JSON.parse(await cdp.evaluate('navigator.clipboard.readText()'));
+        if (query.query.stats[0].type !== 'weight' || !query.query.stats[0].filters.length || query.sort['statgroup.0'] !== 'desc') issues.push(`${game} invalid weighted query`);
+        const overflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="trade-weighted-sum-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+        if (overflow) issues.push(`${game} weighted modal overflow`);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await waitForBrowser(cdp, `!document.querySelector('[data-testid="trade-weighted-sum-modal"]')`, 'Weighted modal closes');
+        results.push({ game, locale, statCount: query.query.stats[0].filters.length });
+      }
+    }
+    return { results };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -1580,6 +1617,8 @@ async function verifyFunctionalRegressions(port, builds, only = '') {
     return entry;
   });
   const definitions = [
+    ['poe2', 'fn-trade-weighted-sum', 'Both games, three locales, Worker weights and real clipboard',
+      (port, viewport) => verifyTradeWeightedSum(port, viewport, builds)],
     ['poe2', 'fn-poe-ninja-char-url-reject', 'Reject character URLs without game fallback', verifyCharacterUrlRejection],
     ['poe1', 'fn-item-paste-stat-effect-zh', 'CN item paste changes live calculation', verifySimplifiedItemPaste],
     ['poe1', 'fn-item-paste-stat-effect-zh-tw', 'TW item paste changes live calculation', verifyTraditionalItemPaste],

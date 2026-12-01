@@ -1,0 +1,348 @@
+import type { Build, CalcOutput, EquipmentSlotId, GameId } from '@webpob/core';
+import { calculateBuildInWorker } from '../workers/calcWorkerClient';
+
+export type WeightMode = 'dps' | 'ehp' | 'balanced';
+export type TradeRealm = 'intl' | 'tencent';
+export interface StatWeight {
+  statId: string;
+  en: string;
+  zh: string;
+  weight: number;
+  enabled: boolean;
+  dpsPct: number;
+  ehpPct: number;
+}
+interface Candidate {
+  statId: string;
+  en: string;
+  zh: string;
+  mod: string;
+  slots?: string[];
+  game?: GameId;
+  units?: number;
+}
+const weapons = ['weapon'];
+const armour = ['armour.chest', 'armour.helmet', 'armour.gloves', 'armour.boots'];
+const defensiveSlots = [...armour, 'accessory.amulet', 'accessory.ring', 'accessory.belt'];
+// IDs from the official /api/trade{,2}/data/stats dictionaries. Each probe adds one unit.
+const candidates: Candidate[] = [
+  {
+    statId: 'explicit.stat_3299347043',
+    en: 'Maximum Life',
+    zh: '最大生命',
+    mod: '+1 to maximum Life',
+    slots: defensiveSlots,
+  },
+  {
+    statId: 'explicit.stat_3489782002',
+    en: 'Maximum Energy Shield',
+    zh: '最大能量护盾',
+    mod: '+1 to maximum Energy Shield',
+    slots: defensiveSlots,
+  },
+  { statId: 'explicit.stat_4080418644', en: 'Strength', zh: '力量', mod: '+1 to Strength' },
+  { statId: 'explicit.stat_3261801346', en: 'Dexterity', zh: '敏捷', mod: '+1 to Dexterity' },
+  { statId: 'explicit.stat_328541901', en: 'Intelligence', zh: '智慧', mod: '+1 to Intelligence' },
+  {
+    statId: 'pseudo.pseudo_total_elemental_resistance',
+    en: 'Total Elemental Resistance',
+    zh: '元素抗性总和',
+    mod: '+1% to all Elemental Resistances',
+    units: 3,
+  },
+  {
+    statId: 'explicit.stat_2923486259',
+    en: 'Chaos Resistance',
+    zh: '混沌抗性',
+    mod: '+1% to Chaos Resistance',
+  },
+  { statId: 'explicit.stat_809229260', en: 'Armour', zh: '护甲', mod: '+1 to Armour', slots: armour },
+  {
+    statId: 'explicit.stat_2144192055',
+    en: 'Evasion Rating',
+    zh: '闪避值',
+    mod: '+1 to Evasion Rating',
+    slots: armour,
+  },
+  {
+    statId: 'explicit.stat_2250533757',
+    en: 'Movement Speed',
+    zh: '移动速度',
+    mod: '1% increased Movement Speed',
+    slots: ['armour.boots'],
+  },
+  {
+    statId: 'explicit.stat_2974417149',
+    en: 'Spell Damage',
+    zh: '法术伤害',
+    mod: '1% increased Spell Damage',
+    slots: [...weapons, 'accessory.amulet'],
+  },
+  {
+    statId: 'explicit.stat_1509134228',
+    en: 'Physical Damage',
+    zh: '物理伤害',
+    mod: '1% increased Physical Damage',
+    slots: weapons,
+  },
+  {
+    statId: 'explicit.stat_681332047',
+    en: 'Attack Speed',
+    zh: '攻击速度',
+    mod: '1% increased Attack Speed',
+    slots: [...weapons, 'armour.gloves', 'accessory.ring'],
+  },
+  {
+    statId: 'explicit.stat_2891184298',
+    en: 'Cast Speed',
+    zh: '施法速度',
+    mod: '1% increased Cast Speed',
+    slots: [...weapons, 'accessory.ring', 'accessory.amulet'],
+  },
+  {
+    statId: 'explicit.stat_587431675',
+    en: 'Global Critical Strike Chance',
+    zh: '全局暴击率',
+    mod: '1% increased Global Critical Strike Chance',
+    slots: [...weapons, 'accessory.amulet'],
+  },
+  {
+    statId: 'explicit.stat_3556824919',
+    en: 'Critical Strike Multiplier',
+    zh: '暴击伤害加成',
+    mod: '+1% to Global Critical Strike Multiplier',
+    game: 'poe1',
+    slots: [...weapons, 'accessory.amulet'],
+  },
+  {
+    statId: 'explicit.stat_4283407333',
+    en: 'Level of all Skill Gems',
+    zh: '所有技能宝石等级',
+    mod: '+1 to Level of all Skill Gems',
+    game: 'poe1',
+    slots: ['accessory.amulet'],
+  },
+  {
+    statId: 'explicit.stat_124131830',
+    en: 'Level of all Spell Skill Gems',
+    zh: '所有法术技能宝石等级',
+    mod: '+1 to Level of all Spell Skill Gems',
+    game: 'poe1',
+    slots: weapons,
+  },
+  {
+    statId: 'explicit.stat_1940865751',
+    en: 'Added Physical Damage',
+    zh: '附加物理伤害',
+    mod: 'Adds 1 to 1 Physical Damage',
+    slots: weapons,
+  },
+  {
+    statId: 'explicit.stat_2831165374',
+    en: 'Added Lightning Damage to Spells',
+    zh: '法术附加闪电伤害',
+    mod: 'Adds 1 to 1 Lightning Damage to Spells',
+    game: 'poe1',
+    slots: [...weapons, 'accessory.ring'],
+  },
+  {
+    statId: 'explicit.stat_3141070085',
+    en: 'Elemental Damage',
+    zh: '元素伤害',
+    mod: '1% increased Elemental Damage',
+    slots: [...weapons, 'accessory.amulet'],
+  },
+  {
+    statId: 'explicit.stat_124131830',
+    en: 'Level of all Spell Skills',
+    zh: '所有法术技能等级',
+    mod: '+1 to Level of all Spell Skills',
+    game: 'poe2',
+    slots: [...weapons, 'accessory.amulet'],
+  },
+  {
+    statId: 'explicit.stat_3981240776',
+    en: 'Spirit',
+    zh: '精魂',
+    mod: '+1 to Spirit',
+    game: 'poe2',
+    slots: ['armour.chest', 'accessory.amulet', 'weapon'],
+  },
+  {
+    statId: 'explicit.stat_3556824919',
+    en: 'Critical Damage Bonus',
+    zh: '暴击伤害加成',
+    mod: '1% increased Critical Damage Bonus',
+    game: 'poe2',
+    slots: [...weapons, 'accessory.amulet'],
+  },
+];
+
+export const TRADE_SLOTS: EquipmentSlotId[] = [
+  'Weapon 1',
+  'Weapon 2',
+  'Body Armour',
+  'Helmet',
+  'Gloves',
+  'Boots',
+  'Amulet',
+  'Ring 1',
+  'Ring 2',
+  'Belt',
+];
+export function slotTradeCategory(slot: EquipmentSlotId): string {
+  if (slot.startsWith('Weapon')) return 'weapon';
+  if (slot.startsWith('Ring')) return 'accessory.ring';
+  return (
+    (
+      {
+        'Body Armour': 'armour.chest',
+        Helmet: 'armour.helmet',
+        Gloves: 'armour.gloves',
+        Boots: 'armour.boots',
+        Amulet: 'accessory.amulet',
+        Belt: 'accessory.belt',
+      } as Record<string, string>
+    )[slot] ?? 'jewel'
+  );
+}
+
+export async function computeSlotStatWeights(
+  build: Build,
+  slot: EquipmentSlotId,
+  calcOutput: CalcOutput,
+  mode: WeightMode,
+  workerCalcFn: (build: Build) => Promise<CalcOutput> = calculateBuildInWorker,
+): Promise<StatWeight[]> {
+  const category = slotTradeCategory(slot);
+  const baseDps = calcOutput.offence.fullDps ?? calcOutput.offence.totalDps;
+  const baseEhp = calcOutput.defence.effectiveHitPool;
+  const result: StatWeight[] = [];
+  for (const stat of candidates.filter(
+    (s) => (!s.game || s.game === build.game) && (!s.slots || s.slots.includes(category)),
+  )) {
+    const existing = build.items[build.equipped[slot] ?? ''];
+    if (stat.en === 'Spirit' && category === 'weapon' && !/sceptre/i.test(existing?.baseName ?? '')) continue;
+    const item = {
+      ...(existing ?? {
+        id: '__trade_probe',
+        name: '',
+        baseName: '',
+        rarity: 'RARE' as const,
+        slotType: slot,
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      }),
+      explicits: [...(existing?.explicits ?? []), stat.mod],
+    };
+    // Clipboard headers already include local affixes; changing only their text
+    // would be discarded by the local-item resolver. Perturb the header as well.
+    if (existing?.localStatsPrecomputed) {
+      const lines = [...existing.implicits, ...existing.explicits];
+      const localIncrease = (name: string) =>
+        lines.reduce(
+          (sum, line) =>
+            sum + Number(line.match(new RegExp(`^([\\d.]+)% increased ${name}$`, 'i'))?.[1] ?? 0),
+          0,
+        );
+      if (existing.weaponStats) {
+        const weapon = { ...existing.weaponStats };
+        if (stat.en === 'Physical Damage') {
+          const scale = 1 + 1 / (100 + localIncrease('Physical Damage'));
+          weapon.physicalMin *= scale;
+          weapon.physicalMax *= scale;
+        } else if (stat.en === 'Added Physical Damage') {
+          const delta = (1 + localIncrease('Physical Damage') / 100) * (1 + existing.quality / 100);
+          weapon.physicalMin += delta;
+          weapon.physicalMax += delta;
+        } else if (stat.en === 'Attack Speed')
+          weapon.attacksPerSecond *= 1 + 1 / (100 + localIncrease('Attack Speed'));
+        item.weaponStats = weapon;
+      }
+      if (existing.armourStats) {
+        const key =
+          stat.en === 'Maximum Energy Shield'
+            ? 'energyShield'
+            : stat.en === 'Armour'
+              ? 'armour'
+              : stat.en === 'Evasion Rating'
+                ? 'evasion'
+                : undefined;
+        if (key) {
+          const name =
+            key === 'energyShield' ? 'Energy Shield' : key === 'armour' ? 'Armour' : 'Evasion Rating';
+          item.armourStats = {
+            ...existing.armourStats,
+            [key]:
+              (existing.armourStats[key] ?? 0) +
+              (1 + localIncrease(name) / 100) * (1 + existing.quality / 100),
+          };
+        }
+      }
+    }
+    const next = await workerCalcFn({
+      ...build,
+      items: { ...build.items, [item.id]: item },
+      equipped: { ...build.equipped, [slot]: item.id },
+    });
+    const dpsPct =
+      baseDps > 0
+        ? ((((next.offence.fullDps ?? next.offence.totalDps) - baseDps) / baseDps) * 100) / (stat.units ?? 1)
+        : 0;
+    const ehpPct =
+      baseEhp > 0
+        ? (((next.defence.effectiveHitPool - baseEhp) / baseEhp) * 100) / (stat.units ?? 1)
+        : 0;
+    const weight = mode === 'dps' ? dpsPct : mode === 'ehp' ? ehpPct : (dpsPct + ehpPct) / 2;
+    if (Number.isFinite(weight) && weight > 0)
+      result.push({ ...stat, weight, dpsPct, ehpPct, enabled: true });
+  }
+  const max = Math.max(...result.map((s) => s.weight), 1e-12);
+  return result
+    .map((s) => ({ ...s, weight: Math.max(0.01, Math.round((s.weight / max) * 1000) / 100) }))
+    .sort((a, b) => b.weight - a.weight);
+}
+
+export function buildWeightedSumTradeQuery({
+  game,
+  realm,
+  slot,
+  league = 'Standard',
+  weights,
+  minSum,
+  itemCategory,
+}: {
+  game: GameId;
+  realm: TradeRealm;
+  slot: EquipmentSlotId;
+  league?: string;
+  weights: (Pick<StatWeight, 'statId' | 'weight'> & { enabled?: boolean })[];
+  minSum: number;
+  itemCategory?: string;
+}) {
+  const filters = weights
+    .filter((s) => s.enabled !== false && Number.isFinite(s.weight) && s.weight > 0)
+    .map((s) => ({ id: s.statId, value: { weight: s.weight } }));
+  const queryJson = JSON.stringify({
+    query: {
+      status: { option: 'online' },
+      filters: {
+        type_filters: { filters: { category: { option: itemCategory ?? slotTradeCategory(slot) } } },
+      },
+      stats: [{ type: 'weight', value: { min: Number.isFinite(minSum) ? minSum : 0 }, filters }],
+    },
+    sort: { 'statgroup.0': 'desc' },
+  });
+  const base =
+    game === 'poe2'
+      ? 'https://www.pathofexile.com/trade2/search/poe2'
+      : realm === 'tencent'
+        ? 'https://poe.game.qq.com/trade/search'
+        : 'https://www.pathofexile.com/trade/search';
+  return {
+    tradeUrl: `${base}/${encodeURIComponent(league.trim() || 'Standard')}?q=${encodeURIComponent(queryJson)}`,
+    queryJson,
+    activeStatCount: filters.length,
+  };
+}
