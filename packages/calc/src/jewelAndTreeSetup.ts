@@ -212,7 +212,7 @@ export function getPoe2JewelRadiusBounds(jewel: Item): { inner: number; outer: n
   return { inner: 0, outer: getJewelRadiusPx(resolveJewelRadiusLabel(jewel, 'poe2'), 'poe2') };
 }
 
-function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusLabel {
+export function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusLabel {
   const allLines = [...jewel.implicits, ...jewel.explicits].map(stripPobTags);
 
   // 1. Explicit upgrade mod on PoE 2 Time-Lost jewels: "Upgrades Radius to Very Large" / ZH "将范围升级为极大型"
