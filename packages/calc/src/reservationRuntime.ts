@@ -1,6 +1,6 @@
 /** Ordered aura, curse and Watcher's Eye application and reservation accounting. */
 import { KeywordFlag, ModFlag, type Mod } from '@webpob/core';
-import { resolveGemFromPobRef } from '@webpob/data';
+import { findSpectreCompanionEntry, resolveGemFromPobRef } from '@webpob/data';
 import { injectCompiledGemMods } from './actorBusRuntime.js';
 import {
   collectModsFromDb,
@@ -1166,43 +1166,63 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     }
   }
 
-  // PoE 1 Support Spectre Auras (`<Build><Spectre id="..."/>` -> `build.config.rawInputs.spectreIds`):
+  // PoE 1 Support Spectre Auras (`gem.skillMinion` and/or `<Build><Spectre id="..."/>` -> `build.config.rawInputs.spectreIds`):
   // Only activate when an enabled `Raise Spectre` active gem is present in an active skill group,
   // and never double-count a canonical aura already affecting the player from their own skills or Party.
-  if (build.game === 'poe1' && typeof build.config.rawInputs?.spectreIds === 'string') {
-    const spectreIds = build.config.rawInputs.spectreIds
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    let activeRaiseSpectreCount = 0;
-    const activeRaiseSpectreGems: Array<{ enableGlobal1?: boolean; enableGlobal2?: boolean; monsterLevel: number }> = [];
-    if (spectreIds.length > 0) {
-      for (const grp of build.skills) {
-        if (!grp.enabled) continue;
-        if (grp.slot) {
-          const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
-          const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
-          if (build.activeWeaponSet === 1 && isSwapSlot) continue;
-          if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
-        }
-        for (const gm of grp.gems) {
-          if (!gm.enabled) continue;
-          const gd = lookupGem('poe1', gm.gemId);
-          if (gd && /^raise spectre/i.test(gd.name.en)) {
-            const item = grp.slot ? build.items[build.equipped[grp.slot] ?? ''] : undefined;
-            const rules = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
-            const level = Math.min(40, gm.level + resolveGemBonuses(gd, playerDb, rules).levelBonus);
-            activeRaiseSpectreGems.push({
-              enableGlobal1: gm.enableGlobal1,
-              enableGlobal2: gm.enableGlobal2,
-              monsterLevel: Number(gd.levelScaling?.[level]?.skillData?.minionLevel ?? gd.skillData?.minionLevel ?? 70),
-            });
-          }
+  if (build.game === 'poe1') {
+    const bankSpectreIds =
+      typeof build.config.rawInputs?.spectreIds === 'string'
+        ? build.config.rawInputs.spectreIds
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+    const activeRaiseSpectreGems: Array<{
+      skillMinion?: string;
+      enableGlobal1?: boolean;
+      enableGlobal2?: boolean;
+      monsterLevel: number;
+    }> = [];
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      if (grp.slot) {
+        const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+        const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+        if (build.activeWeaponSet === 1 && isSwapSlot) continue;
+        if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+      }
+      for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
+        const gd = lookupGem('poe1', gm.gemId);
+        if (gd && /^raise spectre/i.test(gd.name.en)) {
+          const item = grp.slot ? build.items[build.equipped[grp.slot] ?? ''] : undefined;
+          const rules = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
+          const level = Math.min(40, gm.level + resolveGemBonuses(gd, playerDb, rules).levelBonus);
+          activeRaiseSpectreGems.push({
+            skillMinion:
+              gm.skillMinion && !/^(?:none|nil)$/i.test(gm.skillMinion.trim())
+                ? gm.skillMinion.trim()
+                : undefined,
+            enableGlobal1: gm.enableGlobal1,
+            enableGlobal2: gm.enableGlobal2,
+            monsterLevel: Number(gd.levelScaling?.[level]?.skillData?.minionLevel ?? gd.skillData?.minionLevel ?? 70),
+          });
         }
       }
     }
-    activeRaiseSpectreCount = activeRaiseSpectreGems.length;
-    if (activeRaiseSpectreCount > 0) {
+    const resolvedSpectrePairs: Array<{
+      sid: string;
+      specGem: (typeof activeRaiseSpectreGems)[number];
+    }> = [];
+    let bankCursor = 0;
+    for (const specGem of activeRaiseSpectreGems) {
+      if (specGem.skillMinion) {
+        resolvedSpectrePairs.push({ sid: specGem.skillMinion, specGem });
+      } else if (bankCursor < bankSpectreIds.length) {
+        resolvedSpectrePairs.push({ sid: bankSpectreIds[bankCursor++]!, specGem });
+      }
+    }
+    if (resolvedSpectrePairs.length > 0) {
       const applySpectreAura = (canonicalAura: string, source: string, mods: Mod[]) => {
         if (activeAurasAffectingPlayer.has(canonicalAura)) return;
         activeAurasAll.add(canonicalAura);
@@ -1213,13 +1233,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         minionDb.addMods(mods.map((m) => ({ ...m, source })));
       };
       const seenSpectreKeys = new Set<string>();
-      const allDisableGlobal2 = activeRaiseSpectreGems.every((g) => g.enableGlobal2 === false);
       // In PoB 1, each enabled Raise Spectre gem represents one active spectre type; `<Build><Spectre>`
-      // is the build's full spectre bank, so cap active bank entries to `activeRaiseSpectreCount`.
-      for (let specIdx = 0; specIdx < Math.min(spectreIds.length, activeRaiseSpectreCount); specIdx++) {
-        const sid = spectreIds[specIdx]!;
-        const specGem = activeRaiseSpectreGems[specIdx];
-        const key = sid.split('/').pop()?.toLowerCase() ?? '';
+      // is the build's full spectre bank, so cap active bank entries to `activeRaiseSpectreGems.length`.
+      for (const { sid, specGem } of resolvedSpectrePairs) {
+        const catalogMatch = findSpectreCompanionEntry('poe1', sid);
+        const canonicalId = catalogMatch?.id ?? sid;
+        const key = canonicalId.split('/').pop()?.toLowerCase() ?? '';
         if (!key || seenSpectreKeys.has(key)) continue;
         seenSpectreKeys.add(key);
         if (key === 'casterdemonhigh') {
@@ -1326,6 +1345,100 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             { name: 'EnergyShield', type: 'BASE', value: 180, flags: 0, keywordFlags: 0, source: '' },
             { name: 'EnergyShieldRecharge', type: 'INC', value: 30, flags: 0, keywordFlags: 0, source: '' },
           ]);
+        } else if (key === 'monkeychiefbloodenrage') {
+          // Carnage Chieftain: Mass Frenzy (3 Frenzy Charges to minions, and to player if not already enabled)
+          if (!build.config.rawInputs?.minionsUseFrenzyCharges) {
+            minionDb.addMods([
+              mkMod('Speed', 'INC', 12, 'Spectre: Mass Frenzy (Carnage Chieftain)'),
+              mkMod('Damage', 'MORE', 12, 'Spectre: Mass Frenzy (Carnage Chieftain)'),
+            ]);
+          }
+          if (!build.config.useFrenzyCharges) {
+            playerDb.addMods([
+              mkMod('Speed', 'INC', 12, 'Spectre: Mass Frenzy (Carnage Chieftain)', ModFlag.Attack | ModFlag.Cast),
+              mkMod('Damage', 'MORE', 12, 'Spectre: Mass Frenzy (Carnage Chieftain)'),
+            ]);
+          }
+        } else if (key === 'monkeychiefpowerenrage') {
+          // Host Chieftain: Mass Power (3 Power Charges to minions, and to player if not already enabled)
+          if (!build.config.rawInputs?.minionsUsePowerCharges) {
+            minionDb.addMod(mkMod('CritChance', 'INC', 150, 'Spectre: Mass Power (Host Chieftain)'));
+          }
+          if (!build.config.usePowerCharges) {
+            playerDb.addMod(mkMod('CritChance', 'INC', 150, 'Spectre: Mass Power (Host Chieftain)'));
+          }
+        } else if (key === 'crusaderarenamaster' || key === 'arenamaster') {
+          // Arena Master: Banner Warcry (+20% Attack/Cast Speed & +20% Increased Damage to Allies)
+          const src = 'Spectre: Arena Master';
+          playerDb.addMods([
+            mkMod('Speed', 'INC', 20, src, ModFlag.Attack),
+            mkMod('Speed', 'INC', 20, src, ModFlag.Cast),
+            mkMod('Damage', 'INC', 20, src),
+          ]);
+          minionDb.addMods([
+            mkMod('Speed', 'INC', 20, src),
+            mkMod('Damage', 'INC', 20, src),
+          ]);
+        } else if (key === 'hellscapepaleelite1') {
+          // Pale Seraphim: Debuff (+15% increased Damage Taken on Enemies)
+          enemyDb.addMod(mkMod('DamageTaken', 'INC', 15, 'Spectre: Pale Seraphim'));
+        } else if (key === 'demonbosshigh') {
+          // Perfect Blood Demon: Pride-style Physical Damage Taken aura on Enemies
+          if (!activeAurasAll.has('Pride')) {
+            enemyDb.addMod(mkMod('PhysicalDamageTaken', 'MORE', 19, 'Spectre: Pride (Perfect Blood Demon)'));
+          }
+        }
+      }
+    }
+  }
+
+  // PoE 2 Tamed Companion & Bound Spectre Ally Auras (`Bramble Rhoa`, `Diretusk Boar`, `Moon Clan Prowler`, `Terracotta Guardian`):
+  if (build.game === 'poe2') {
+    const seenPoe2Monsters = new Set<string>();
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      if (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
+      for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
+        if (!['poe2_summonbeast', 'poe2_tamebeast', 'poe2_summonspectre'].includes(gm.gemId)) continue;
+        const entry = findSpectreCompanionEntry('poe2', gm.skillMinion, gm.nameSpec);
+        if (!entry || seenPoe2Monsters.has(entry.id)) continue;
+        seenPoe2Monsters.add(entry.id);
+        const key = entry.id.split('/').pop()?.toLowerCase() ?? '';
+        if (key === 'bramblerhoa') {
+          const src = 'Companion: Haste Aura (Bramble Rhoa)';
+          playerDb.addMods([
+            mkMod('Speed', 'INC', 15, src, ModFlag.Attack),
+            mkMod('Speed', 'INC', 15, src, ModFlag.Cast),
+            mkMod('MovementSpeed', 'INC', 10, src),
+          ]);
+          minionDb.addMods([
+            mkMod('Speed', 'INC', 15, src),
+            mkMod('MovementSpeed', 'INC', 10, src),
+          ]);
+        } else if (key === 'bloodfeverboar') {
+          const src = 'Companion: Fierce Presence (Diretusk Boar)';
+          playerDb.addMod(mkMod('Damage', 'INC', 25, src));
+          minionDb.addMod(mkMod('Damage', 'INC', 25, src));
+        } else if (key === 'werewolfprowler1') {
+          const src = 'Companion: Pack Hunter (Moon Clan Prowler)';
+          playerDb.addMods([
+            mkMod('CritChance', 'INC', 30, src),
+            mkMod('Speed', 'INC', 10, src, ModFlag.Attack),
+            mkMod('Speed', 'INC', 10, src, ModFlag.Cast),
+          ]);
+          minionDb.addMods([
+            mkMod('CritChance', 'INC', 30, src),
+            mkMod('Speed', 'INC', 10, src),
+          ]);
+        } else if (key === 'terracottaguardiansceptre') {
+          const src = 'Companion: Elemental Ward (Terracotta Guardian)';
+          playerDb.addMods([
+            mkMod('FireResist', 'BASE', 15, src),
+            mkMod('ColdResist', 'BASE', 15, src),
+            mkMod('LightningResist', 'BASE', 15, src),
+          ]);
+          minionDb.addMod(mkMod('ElementalResist', 'BASE', 15, src));
         }
       }
     }

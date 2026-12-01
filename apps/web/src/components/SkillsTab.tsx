@@ -1,12 +1,52 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Copy, Gauge, Plus, Search, Sparkles, Star, Trash2, X, Zap } from 'lucide-react';
-import type { EquipmentSlotId, GemDefinition, Locale, WeaponSetId } from '@webpob/core';
-import { getGemsForGame, getRuleset } from '@webpob/data';
+import {
+  ArrowLeftRight,
+  ArrowUpDown,
+  ChevronDown,
+  Copy,
+  Gauge,
+  Loader2,
+  Plus,
+  Search,
+  Sparkles,
+  Star,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
+import type {
+  Build,
+  EquipmentSlotId,
+  GemDefinition,
+  GemInstance,
+  Locale,
+  WeaponSetId,
+} from '@webpob/core';
+import { getGemsForGame, getRuleset, type SpectreCompanionRole } from '@webpob/data';
 import type { RankedSupportRecommendation } from '@webpob/calc';
-import { getSlotLabel, isChineseLocale, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
+import { getSlotLabel, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { searchGemsCatalog, type GemCategoryFilter } from '../utils/gemSearch';
-import { applyGemSkillPart, buildSpiritSkillRows, localizeSkillPartLabel, resolveEffectiveSkillPart, showGemSkillPart, showGemStageCount, spiritSkillStatus } from '../utils/combatControls';
+import {
+  applyGemSkillPart,
+  buildSpiritSkillRows,
+  localizeSkillPartLabel,
+  resolveEffectiveSkillPart,
+  showGemSkillPart,
+  showGemStageCount,
+  spiritSkillStatus,
+} from '../utils/combatControls';
+import {
+  applySpectreOrCompanionSelection,
+  applySupportGemAddOrReplace,
+  getLocalizedGemStatLines,
+  getSpectreSelectorKind,
+  localizeGemTag,
+  mergeAndSortGemsByDps,
+  resolveSelectedSpectreOrCompanion,
+  searchSpectreCompanionCatalog,
+  type SpectreSelectorKind,
+} from '../utils/skillsDpsAndSpectre';
 import { calculateBatchInWorker, rankSupportGemsInWorker } from '../workers/calcWorkerClient';
 
 const GEM_COLOR_BADGE: Record<string, string> = {
@@ -33,6 +73,20 @@ function formatDps(value: number): string {
   return Math.round(value).toLocaleString('en-US');
 }
 
+function formatSignedDps(value: number): string {
+  const rounded = Math.round(value);
+  return `${rounded > 0 ? '+' : ''}${rounded.toLocaleString('en-US')}`;
+}
+
+function gemRoleBadgeText(gem: GemDefinition, locale: Locale): string {
+  if (gem.category === 'active') {
+    return gem.isAuraOrBuff
+      ? uiText(locale, '光环', 'BUFF', '光環')
+      : uiText(locale, '主动', 'ACT', '主動');
+  }
+  return uiText(locale, '辅助', 'SUP', '輔助');
+}
+
 const GEM_TAG_NOISE = new Set([
   'strength',
   'dexterity',
@@ -45,45 +99,354 @@ function displayGemTags(tags: string[]): string[] {
   return tags.filter((tag) => !GEM_TAG_NOISE.has(tag.toLowerCase())).slice(0, 3);
 }
 
+function CostDeltaPills({
+  manaDelta,
+  spiritDelta,
+  locale,
+}: {
+  manaDelta: number;
+  spiritDelta: number;
+  locale: Locale;
+}) {
+  if (manaDelta === 0 && spiritDelta === 0) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 text-[10px] font-mono">
+      {manaDelta !== 0 && (
+        <span
+          className={`px-1 py-0 rounded border ${
+            manaDelta > 0
+              ? 'text-sky-300 border-sky-500/35 bg-sky-500/10'
+              : 'text-emerald-300 border-emerald-500/35 bg-emerald-500/10'
+          }`}
+        >
+          {manaDelta > 0 ? `+${manaDelta}` : manaDelta} {uiText(locale, '魔力', 'Mana', '魔力')}
+        </span>
+      )}
+      {spiritDelta !== 0 && (
+        <span
+          className={`px-1 py-0 rounded border ${
+            spiritDelta > 0
+              ? 'text-amber-300 border-amber-500/35 bg-amber-500/10'
+              : 'text-emerald-300 border-emerald-500/35 bg-emerald-500/10'
+          }`}
+        >
+          {spiritDelta > 0 ? `+${spiritDelta}` : spiritDelta}{' '}
+          {uiText(locale, '精魂', 'Spirit', '精魂')}
+        </span>
+      )}
+    </span>
+  );
+}
+
+interface SpectreCompanionSelectorProps {
+  build: Build;
+  groupId: string;
+  gemInst: GemInstance;
+  selectorKind: SpectreSelectorKind;
+  locale: Locale;
+  onSelectMonster: (monsterId: string | null) => void;
+}
+
+function SpectreCompanionSelector({
+  build,
+  gemInst,
+  selectorKind,
+  locale,
+  onSelectMonster,
+}: SpectreCompanionSelectorProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | SpectreCompanionRole>('all');
+
+  const resolved = useMemo(
+    () => resolveSelectedSpectreOrCompanion(build, gemInst),
+    [build, gemInst],
+  );
+
+  const items = useMemo(
+    () => searchSpectreCompanionCatalog(build.game, query, roleFilter, locale),
+    [build.game, query, roleFilter, locale],
+  );
+
+  const selectorTitle =
+    selectorKind === 'poe1-spectre'
+      ? uiText(locale, '灵体选择', 'Spectre', '幽魂選擇')
+      : selectorKind === 'poe2-spectre'
+        ? uiText(locale, '绑定灵体', 'Bound Spectre', '綁定幽魂')
+        : uiText(locale, '野兽伙伴', 'Beast Companion', '野獸盟友');
+
+  const selectedLabel = resolved.entry
+    ? localizeText(resolved.entry.name, locale)
+    : resolved.rawId
+      ? resolved.rawId.split('/').pop() || resolved.rawId
+      : uiText(locale, '点击选择灵体 / 伙伴…', 'Select Spectre / Companion…', '點擊選擇幽魂 / 盟友…');
+
+  const spiritBadgeFor = (entry: (typeof items)[number]) => {
+    if (selectorKind === 'poe2-spectre' && entry.poe2SpectreSpirit) {
+      return `${entry.poe2SpectreSpirit} ${uiText(locale, '精魂', 'Spirit', '精魂')}`;
+    }
+    if (selectorKind === 'poe2-companion' && entry.poe2CompanionSpiritPct) {
+      return `${entry.poe2CompanionSpiritPct}% ${uiText(locale, '精魂', 'Spirit', '精魂')}`;
+    }
+    return entry.role === 'aura'
+      ? uiText(locale, '光环辅助', 'Aura / Buff', '光環輔助')
+      : uiText(locale, '主力输出', 'Damage', '主力輸出');
+  };
+
+  return (
+    <div
+      data-testid="spectre-companion-selector"
+      className="w-full min-w-0 mt-1.5 pt-1.5 border-t border-[#1d2334] space-y-1.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+        <button
+          type="button"
+          data-testid="spectre-selector-trigger"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="flex flex-1 min-w-0 items-center justify-between gap-2 rounded border border-cyan-500/35 bg-[#101625] hover:bg-[#162036] px-2.5 py-1 text-left text-xs cursor-pointer transition"
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[10px] font-semibold text-cyan-300 shrink-0">
+              {selectorTitle}:
+            </span>
+            <span
+              data-testid="spectre-selected-label"
+              className={`truncate font-semibold ${
+                resolved.entry || resolved.rawId ? 'text-amber-100' : 'text-zinc-400'
+              }`}
+            >
+              {selectedLabel}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {resolved.entry && (
+              <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-mono text-cyan-200">
+                {spiritBadgeFor(resolved.entry)}
+              </span>
+            )}
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-cyan-300 transition-transform ${open ? 'rotate-180' : ''}`}
+            />
+          </div>
+        </button>
+        {(resolved.entry || resolved.rawId) && (
+          <button
+            type="button"
+            data-testid="spectre-clear-btn"
+            onClick={() => {
+              onSelectMonster(null);
+              setOpen(false);
+            }}
+            title={uiText(locale, '清除已选灵体 / 伙伴', 'Clear selected Spectre / Companion', '清除已選幽魂 / 盟友')}
+            className="px-2 py-1 rounded border border-[#2a3248] bg-[#121725] hover:bg-[#1a2236] text-[11px] text-zinc-400 hover:text-rose-300 shrink-0 cursor-pointer"
+          >
+            {uiText(locale, '清除', 'Clear', '清除')}
+          </button>
+        )}
+      </div>
+
+      {resolved.entry && !open && (
+        <div className="text-[10px] text-cyan-200/80 px-1 truncate">
+          {localizeText(resolved.entry.summary, locale)}
+        </div>
+      )}
+
+      {open && (
+        <div
+          data-testid="spectre-selector-panel"
+          className="rounded-lg border border-cyan-500/35 bg-[#090d16] p-2 space-y-2 min-w-0"
+        >
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <div className="relative flex-1 min-w-[9rem]">
+              <Search className="w-3 h-3 text-zinc-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                data-testid="spectre-search-input"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={uiText(
+                  locale,
+                  '搜索灵体 / 伙伴名称或光环…',
+                  'Search monster or aura…',
+                  '搜尋幽魂 / 盟友名稱或光環…',
+                )}
+                className="pob-input w-full min-w-0 rounded pl-7 pr-6 py-1 text-xs"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label={uiText(locale, '清空搜索', 'Clear search', '清空搜尋')}
+                  className="p-0.5 text-zinc-400 hover:text-zinc-200 absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: 'all' as const, label: uiText(locale, '全部', 'All', '全部') },
+                  { id: 'damage' as const, label: uiText(locale, '输出', 'Damage', '輸出') },
+                  { id: 'aura' as const, label: uiText(locale, '光环辅助', 'Aura & Buff', '光環輔助') },
+                ]
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={`spectre-filter-${tab.id}`}
+                  onClick={() => setRoleFilter(tab.id)}
+                  className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer transition ${
+                    roleFilter === tab.id
+                      ? 'bg-cyan-500/25 border-cyan-400/50 text-cyan-100'
+                      : 'bg-[#121725] border-[#252e44] text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="max-h-56 overflow-y-auto divide-y divide-[#161d2e] rounded border border-[#1a2236]">
+            {items.length === 0 ? (
+              <div className="px-3 py-3 text-center text-xs text-zinc-400">
+                {uiText(locale, '未找到匹配的灵体 / 野兽伙伴', 'No matching Spectre / Companion found.', '未找到匹配的幽魂 / 野獸盟友')}
+              </div>
+            ) : (
+              items.map((entry) => {
+                const isSelected = resolved.entry?.id === entry.id;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    data-testid="spectre-option"
+                    data-monster-id={entry.id}
+                    onClick={() => {
+                      onSelectMonster(entry.id);
+                      setOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs cursor-pointer transition min-w-0 ${
+                      isSelected
+                        ? 'bg-cyan-500/20 text-amber-100'
+                        : 'hover:bg-[#131a2b] text-zinc-200'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold truncate">
+                        {localizeText(entry.name, locale)}
+                      </div>
+                      <div className="text-[10px] text-zinc-400 truncate">
+                        {localizeText(entry.summary, locale)}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-1.5 py-0.5 rounded border text-[10px] font-mono shrink-0 ${
+                        entry.role === 'aura'
+                          ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                          : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                      }`}
+                    >
+                      {spiritBadgeFor(entry)}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface GemSearchPickerProps {
+  build: Build;
+  groupId: string;
   gemsCatalog: GemDefinition[];
   locale: Locale;
   globalQuery: string;
   hasActiveGem: boolean;
-  onSelectGem: (gemId: string) => void;
+  socketedSupports: Array<{ instance: GemInstance; def: GemDefinition }>;
+  onAddOrReplaceGem: (gem: GemDefinition, replaceInstanceId?: string) => void;
 }
 
 function GemSearchPicker({
+  build,
+  groupId,
   gemsCatalog,
   locale,
   globalQuery,
   hasActiveGem,
-  onSelectGem,
+  socketedSupports,
+  onAddOrReplaceGem,
 }: GemSearchPickerProps) {
   const [open, setOpen] = useState(false);
   const [localQuery, setLocalQuery] = useState('');
   const [category, setCategory] = useState<GemCategoryFilter>(hasActiveGem ? 'all' : 'active');
+  const [sortByDps, setSortByDps] = useState(false);
+  const [replaceInstanceId, setReplaceInstanceId] = useState('');
+  const [rankedForPicker, setRankedForPicker] = useState<RankedSupportRecommendation[]>([]);
+  const [rankingLoading, setRankingLoading] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const effectiveQuery = localQuery.trim() ? localQuery : globalQuery;
 
+  // Keep replaceInstanceId valid if the socketed support was removed
+  const validReplaceId = socketedSupports.some((s) => s.instance.instanceId === replaceInstanceId)
+    ? replaceInstanceId
+    : '';
+
+  useEffect(() => {
+    if (!open || !sortByDps || !hasActiveGem) {
+      setRankingLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setRankingLoading(true);
+    void rankSupportGemsInWorker(build, groupId, 160, locale, {
+      replaceInstanceId: validReplaceId || undefined,
+      includeNonPositive: true,
+    })
+      .then((items) => {
+        if (!cancelled) {
+          setRankedForPicker(items);
+          setRankingLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRankedForPicker([]);
+          setRankingLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, sortByDps, hasActiveGem, build, groupId, locale, validReplaceId]);
+
   const result = useMemo(
     () =>
       searchGemsCatalog(gemsCatalog, effectiveQuery, {
         category,
         locale,
-        limit: 80,
-        preferActive: !hasActiveGem,
+        limit: sortByDps ? 1000 : 80,
+        preferActive: !hasActiveGem && !sortByDps,
       }),
-    [gemsCatalog, effectiveQuery, category, locale, hasActiveGem],
+    [gemsCatalog, effectiveQuery, category, locale, hasActiveGem, sortByDps],
   );
 
-  // If current category has 0 hits while the other category does have hits, keep tabs visible so user can click right away
+  const displayItems = useMemo(
+    () => mergeAndSortGemsByDps(result.items, rankedForPicker, sortByDps).slice(0, 80),
+    [result.items, rankedForPicker, sortByDps],
+  );
+
   useEffect(() => {
     setHighlightIdx(0);
-  }, [effectiveQuery, category, open]);
+  }, [effectiveQuery, category, open, sortByDps, validReplaceId]);
 
   useEffect(() => {
     if (!open) return;
@@ -97,9 +460,10 @@ function GemSearchPicker({
   }, [open]);
 
   const handlePick = (gem: GemDefinition) => {
-    onSelectGem(gem.id);
+    const replaceTarget =
+      gem.category === 'support' && sortByDps && validReplaceId ? validReplaceId : undefined;
+    onAddOrReplaceGem(gem, replaceTarget);
     setLocalQuery('');
-    // After adding the first active skill, switch default tab to 'all' so adding supports right after is 1-click
     if (gem.category === 'active' && category === 'active') {
       setCategory('all');
     }
@@ -114,6 +478,7 @@ function GemSearchPicker({
           ref={inputRef}
           type="text"
           role="combobox"
+          data-testid="gem-picker-input"
           aria-expanded={open}
           aria-autocomplete="list"
           value={localQuery}
@@ -129,19 +494,22 @@ function GemSearchPicker({
             } else if (e.key === 'ArrowDown') {
               e.preventDefault();
               if (!open) setOpen(true);
-              setHighlightIdx((i) => Math.min(Math.max(0, result.items.length - 1), i + 1));
+              setHighlightIdx((i) => Math.min(Math.max(0, displayItems.length - 1), i + 1));
             } else if (e.key === 'ArrowUp') {
               e.preventDefault();
               setHighlightIdx((i) => Math.max(0, i - 1));
-            } else if (e.key === 'Enter' && open && result.items.length > 0) {
+            } else if (e.key === 'Enter' && open && displayItems.length > 0) {
               e.preventDefault();
-              const picked = result.items[highlightIdx] ?? result.items[0];
-              if (picked) handlePick(picked);
+              const picked = displayItems[highlightIdx] ?? displayItems[0];
+              if (picked) handlePick(picked.gem);
             }
           }}
-          placeholder={
-            uiText(locale, '+ 搜索主动 / 辅助技能（中/英文/标签）...', '+ Search active / support gems (name / tag)...')
-          }
+          placeholder={uiText(
+            locale,
+            '+ 搜索主动 / 辅助技能（名称 / 标签）...',
+            '+ Search active / support gems (name / tag)...',
+            '+ 搜尋主動 / 輔助技能（名稱 / 標籤）...',
+          )}
           className="pob-input w-full min-w-0 rounded pl-8 pr-12 py-1.5 text-xs"
         />
         <div className="absolute right-1.5 flex items-center gap-0.5">
@@ -152,7 +520,7 @@ function GemSearchPicker({
                 setLocalQuery('');
                 inputRef.current?.focus();
               }}
-              aria-label={uiText(locale, '清空搜索', 'Clear search')}
+              aria-label={uiText(locale, '清空搜索', 'Clear search', '清空搜尋')}
               className="p-0.5 text-zinc-400 hover:text-zinc-200 cursor-pointer"
             >
               <X className="w-3 h-3" />
@@ -160,11 +528,12 @@ function GemSearchPicker({
           )}
           <button
             type="button"
+            data-testid="gem-picker-toggle-btn"
             onClick={() => {
               setOpen((v) => !v);
               if (!open) inputRef.current?.focus();
             }}
-            aria-label={uiText(locale, '展开技能列表', 'Toggle gem list')}
+            aria-label={uiText(locale, '展开技能列表', 'Toggle gem list', '展開技能列表')}
             className="p-0.5 text-zinc-400 hover:text-zinc-200 cursor-pointer"
           >
             <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
@@ -173,58 +542,144 @@ function GemSearchPicker({
       </div>
 
       {open && (
-        <div className="absolute left-0 right-0 top-full mt-1 z-30 rounded-lg border border-[#2c3550] bg-[#0b0e17] shadow-2xl overflow-hidden">
-          {/* Category Filter Header */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1.5 border-b border-[#1f2638] bg-[#101423]">
-            <div className="flex items-center gap-1">
-              {(
-                [
-                  {
-                    id: 'all' as GemCategoryFilter,
-                    label: uiText(locale, '全部', 'All'),
-                    count: result.totalActive + result.totalSupport,
-                  },
-                  {
-                    id: 'active' as GemCategoryFilter,
-                    label: uiText(locale, '主动', 'Active'),
-                    count: result.totalActive,
-                  },
-                  {
-                    id: 'support' as GemCategoryFilter,
-                    label: uiText(locale, '辅助', 'Support'),
-                    count: result.totalSupport,
-                  },
-                ]
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setCategory(tab.id)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium transition cursor-pointer ${
-                    category === tab.id
-                      ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50'
-                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#192033] border border-transparent'
-                  }`}
-                >
-                  {tab.label}
-                  <span className="ml-1 text-[10px] font-mono opacity-75">{tab.count}</span>
-                </button>
-              ))}
+        <div
+          data-testid="gem-picker-dropdown"
+          className="absolute left-0 right-0 top-full mt-1 z-30 rounded-lg border border-[#2c3550] bg-[#0b0e17] shadow-2xl overflow-hidden"
+        >
+          {/* Category Filter + Sort by DPS Header */}
+          <div className="px-2 py-1.5 border-b border-[#1f2638] bg-[#101423] space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    {
+                      id: 'all' as GemCategoryFilter,
+                      label: uiText(locale, '全部', 'All', '全部'),
+                      count: result.totalActive + result.totalSupport,
+                    },
+                    {
+                      id: 'active' as GemCategoryFilter,
+                      label: uiText(locale, '主动', 'Active', '主動'),
+                      count: result.totalActive,
+                    },
+                    {
+                      id: 'support' as GemCategoryFilter,
+                      label: uiText(locale, '辅助', 'Support', '輔助'),
+                      count: result.totalSupport,
+                    },
+                  ]
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setCategory(tab.id)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-medium transition cursor-pointer ${
+                      category === tab.id
+                        ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#192033] border border-transparent'
+                    }`}
+                  >
+                    {tab.label}
+                    <span className="ml-1 text-[10px] font-mono opacity-75">{tab.count}</span>
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                data-testid="gem-picker-sort-dps-toggle"
+                aria-pressed={sortByDps}
+                disabled={!hasActiveGem}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const next = !sortByDps;
+                  setSortByDps(next);
+                  if (next && category === 'active') {
+                    setCategory('support');
+                  }
+                }}
+                title={
+                  hasActiveGem
+                    ? uiText(
+                        locale,
+                        '在后台线程按实时模拟 DPS 增益排序兼容辅助宝石',
+                        'Sort compatible support gems by live simulated DPS delta in Web Worker',
+                        '在背景執行緒按即時模擬 DPS 增益排序相容輔助寶石',
+                      )
+                    : uiText(
+                        locale,
+                        '请先为此技能组添加主动技能',
+                        'Add an active skill gem to this group first',
+                        '請先為此技能組新增主動技能',
+                      )
+                }
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  sortByDps
+                    ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
+                    : 'bg-[#161c2b] hover:bg-[#1e263a] border-emerald-500/30 text-emerald-300'
+                }`}
+              >
+                {rankingLoading ? (
+                  <Loader2
+                    data-testid="gem-picker-dps-loading"
+                    className="w-3 h-3 animate-spin text-emerald-300"
+                  />
+                ) : (
+                  <ArrowUpDown className="w-3 h-3" />
+                )}
+                <span>{uiText(locale, '按 DPS 排序', 'Sort by DPS', '按 DPS 排序')}</span>
+              </button>
             </div>
+
+            {sortByDps && hasActiveGem && socketedSupports.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <span className="text-[10px] text-zinc-400 shrink-0">
+                  {uiText(locale, '模拟操作:', 'Action:', '模擬操作:')}
+                </span>
+                <select
+                  data-testid="gem-picker-target-select"
+                  value={validReplaceId}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onChange={(e) => setReplaceInstanceId(e.target.value)}
+                  className="pob-input flex-1 min-w-0 rounded px-1.5 py-0.5 text-[11px]"
+                >
+                  <option value="">
+                    {uiText(locale, '+ 新增辅助槽位', '+ Add New Support', '+ 新增輔助欄位')}
+                  </option>
+                  {socketedSupports.map(({ instance, def }) => (
+                    <option key={instance.instanceId} value={instance.instanceId}>
+                      {uiText(locale, '⇄ 替换: ', '⇄ Replace: ', '⇄ 替換: ')}
+                      {localizeText(def.name, locale)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {globalQuery.trim() && !localQuery.trim() && (
-              <span className="text-[10px] text-amber-300/80 truncate max-w-[10rem]">
-                {uiText(locale, `顶部过滤: ${globalQuery.trim()}`, `Filter: ${globalQuery.trim()}`)}
-              </span>
+              <div className="text-[10px] text-amber-300/80 truncate">
+                {uiText(
+                  locale,
+                  `顶部过滤: ${globalQuery.trim()}`,
+                  `Filter: ${globalQuery.trim()}`,
+                  `頂部過濾: ${globalQuery.trim()}`,
+                )}
+              </div>
             )}
           </div>
 
           {/* Results List */}
           <div className="max-h-64 overflow-y-auto divide-y divide-[#171c2b]">
-            {result.items.length === 0 ? (
+            {displayItems.length === 0 ? (
               <div className="px-3 py-4 text-center text-xs text-zinc-400 space-y-1.5">
                 <div>
-                  {uiText(locale, '未找到匹配的技能宝石，可尝试中文名、英文名或标签（如 火焰 / 法术 / spell）', 'No matching gems found. Try EN/ZH name or tags (e.g. fire, spell).')}
+                  {uiText(
+                    locale,
+                    '未找到匹配的技能宝石，可尝试名称或标签关键词',
+                    'No matching gems found. Try skill name or tag keywords.',
+                    '未找到匹配的技能寶石，可嘗試名稱或標籤關鍵字',
+                  )}
                 </div>
                 {category !== 'all' && result.totalActive + result.totalSupport > 0 && (
                   <button
@@ -233,61 +688,99 @@ function GemSearchPicker({
                     onClick={() => setCategory('all')}
                     className="text-amber-300 hover:underline text-[11px] cursor-pointer"
                   >
-                    {uiText(locale, `在「全部」中查看 ${result.totalActive + result.totalSupport} 个结果`, `Show ${result.totalActive + result.totalSupport} matches in All`)}
+                    {uiText(
+                      locale,
+                      `在「全部」中查看 ${result.totalActive + result.totalSupport} 个结果`,
+                      `Show ${result.totalActive + result.totalSupport} matches in All`,
+                      `在「全部」中查看 ${result.totalActive + result.totalSupport} 個結果`,
+                    )}
                   </button>
                 )}
               </div>
             ) : (
-              result.items.map((gem, idx) => {
+              displayItems.map(({ gem, recommendation }, idx) => {
                 const isHighlighted = idx === highlightIdx;
                 const primaryName = localizeText(gem.name, locale);
-                const secondaryName = isChineseLocale(locale) ? gem.name.en : gem.name.zh;
                 const tags = displayGemTags(gem.tags);
+                const isReplacing = Boolean(
+                  gem.category === 'support' && sortByDps && validReplaceId,
+                );
                 return (
                   <button
                     key={gem.id}
                     type="button"
+                    data-testid="gem-picker-option"
                     onMouseDown={(e) => e.preventDefault()}
                     onMouseEnter={() => setHighlightIdx(idx)}
                     onClick={() => handlePick(gem)}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition cursor-pointer min-w-0 ${
                       isHighlighted ? 'bg-[#1a2238] text-amber-100' : 'hover:bg-[#141a2b] text-zinc-200'
                     }`}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span
                         className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold uppercase shrink-0 ${
                           GEM_COLOR_BADGE[gem.color] ?? GEM_COLOR_BADGE.white
                         }`}
                       >
-                        {gem.category === 'active' ? (gem.isAuraOrBuff ? 'BUFF' : 'ACT') : 'SUP'}
+                        {gemRoleBadgeText(gem, locale)}
                       </span>
-                      <div className="min-w-0">
-                        <div className="font-medium truncate">
-                          {primaryName}
-                          {secondaryName && secondaryName !== primaryName && (
-                            <span className="ml-1.5 text-[10px] text-zinc-400 font-normal">
-                              {secondaryName}
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium truncate">{primaryName}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-500">
+                          {tags.length > 0 && (
+                            <span className="truncate">
+                              {tags.map((tag) => localizeGemTag(tag, locale)).join(' · ')}
                             </span>
                           )}
+                          {sortByDps && recommendation && (
+                            <CostDeltaPills
+                              manaDelta={recommendation.manaCostDelta}
+                              spiritDelta={recommendation.spiritCostDelta}
+                              locale={locale}
+                            />
+                          )}
                         </div>
-                        {tags.length > 0 && (
-                          <div className="text-[10px] text-zinc-500 font-mono truncate">
-                            {tags.join(' · ')}
-                          </div>
-                        )}
                       </div>
                     </div>
-                    <Plus className="w-3.5 h-3.5 text-amber-300/70 shrink-0" />
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {sortByDps && recommendation && (
+                        <span
+                          data-testid="gem-picker-dps-delta"
+                          className={`font-mono text-[11px] font-bold ${
+                            recommendation.dpsDelta > 0
+                              ? 'text-emerald-400'
+                              : recommendation.dpsDelta < 0
+                                ? 'text-rose-400'
+                                : 'text-zinc-400'
+                          }`}
+                        >
+                          {formatSignedDps(recommendation.dpsDelta)} (
+                          {recommendation.dpsDeltaPct > 0 ? '+' : ''}
+                          {recommendation.dpsDeltaPct.toFixed(1)}%)
+                        </span>
+                      )}
+                      {isReplacing ? (
+                        <ArrowLeftRight className="w-3.5 h-3.5 text-cyan-300/80 shrink-0" />
+                      ) : (
+                        <Plus className="w-3.5 h-3.5 text-amber-300/70 shrink-0" />
+                      )}
+                    </div>
                   </button>
                 );
               })
             )}
           </div>
 
-          {result.totalMatched > result.items.length && (
+          {result.totalMatched > displayItems.length && (
             <div className="px-2.5 py-1 border-t border-[#1f2638] bg-[#0e121f] text-[10px] text-zinc-400 text-center">
-              {uiText(locale, `已显示前 ${result.items.length} / ${result.totalMatched} 颗，继续输入关键词快速定位`, `Showing top ${result.items.length} of ${result.totalMatched} gems — type to narrow down`)}
+              {uiText(
+                locale,
+                `已显示前 ${displayItems.length} / ${result.totalMatched} 颗，继续输入关键词快速定位`,
+                `Showing top ${displayItems.length} of ${result.totalMatched} gems — type to narrow down`,
+                `已顯示前 ${displayItems.length} / ${result.totalMatched} 顆，繼續輸入關鍵字快速定位`,
+              )}
             </div>
           )}
         </div>
@@ -307,7 +800,6 @@ export function SkillsTab() {
     removeSkillGroup,
     toggleSkillGroup,
     updateSkillGroup,
-    addGemToGroup,
     removeGemFromGroup,
     updateGem,
     transformBuild,
@@ -329,28 +821,47 @@ export function SkillsTab() {
 
   const [gemSearch, setGemSearch] = useState('');
   const [optimizerGroupId, setOptimizerGroupId] = useState<string | null>(null);
+  const [optimizerReplaceId, setOptimizerReplaceId] = useState<string>('');
+  const [optimizerLoading, setOptimizerLoading] = useState(false);
   void treeRevision;
+
+  const gemsCatalog = getGemsForGame(build.game);
+
+  const activeOptimizerReplaceId = useMemo(() => {
+    if (!optimizerGroupId || !optimizerReplaceId) return '';
+    const grp = build.skills.find((g) => g.id === optimizerGroupId);
+    const exists = grp?.gems.some((gm) => gm.instanceId === optimizerReplaceId);
+    return exists ? optimizerReplaceId : '';
+  }, [build.skills, optimizerGroupId, optimizerReplaceId]);
 
   const [rankedSupports, setRankedSupports] = useState<RankedSupportRecommendation[]>([]);
   useEffect(() => {
     if (!optimizerGroupId) {
       setRankedSupports([]);
+      setOptimizerLoading(false);
       return;
     }
     let cancelled = false;
-    void rankSupportGemsInWorker(build, optimizerGroupId, 8, locale)
+    setOptimizerLoading(true);
+    void rankSupportGemsInWorker(build, optimizerGroupId, 10, locale, {
+      replaceInstanceId: activeOptimizerReplaceId || undefined,
+    })
       .then((items) => {
-        if (!cancelled) setRankedSupports(items);
+        if (!cancelled) {
+          setRankedSupports(items);
+          setOptimizerLoading(false);
+        }
       })
       .catch(() => {
-        if (!cancelled) setRankedSupports([]);
+        if (!cancelled) {
+          setRankedSupports([]);
+          setOptimizerLoading(false);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [build, optimizerGroupId, locale]);
-
-  const gemsCatalog = getGemsForGame(build.game);
+  }, [build, optimizerGroupId, activeOptimizerReplaceId, locale]);
 
   // Live standalone DPS per skill group (evaluates each group in background Web Worker)
   const [groupDps, setGroupDps] = useState<Map<string, number>>(() => new Map());
@@ -410,11 +921,20 @@ export function SkillsTab() {
     for (const gemInst of target.gems) {
       const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
       const isActive = def?.category === 'active';
+      const isAwakened = Boolean(
+        def?.category === 'support' &&
+          build.game === 'poe1' &&
+          (def.tags.some((tag) => tag.toLowerCase() === 'awakened') || /^Awakened\s+/i.test(def.name.en)),
+      );
+      const maxNormalSupLv = build.game === 'poe2' ? 1 : isAwakened ? 5 : 20;
       if (preset === '20/20') {
-        updateGem(groupId, gemInst.instanceId, { level: 20, quality: 20 });
+        updateGem(groupId, gemInst.instanceId, {
+          level: isActive ? 20 : maxNormalSupLv,
+          quality: 20,
+        });
       } else if (preset === '21/20') {
         updateGem(groupId, gemInst.instanceId, {
-          level: isActive ? 21 : 20,
+          level: isActive ? 21 : maxNormalSupLv,
           quality: 20,
         });
       } else {
@@ -440,14 +960,14 @@ export function SkillsTab() {
         <div className="flex items-center gap-3">
           <h2 className="text-base font-bold text-amber-200">{t(locale, 'skills.title')}</h2>
           <span className="text-[11px] font-mono text-zinc-400">
-            {gemsCatalog.length} {uiText(locale, '颗官方技能宝石', 'official gems')}
+            {gemsCatalog.length} {uiText(locale, '颗官方技能宝石', 'official gems', '顆官方技能寶石')}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* Multi-SkillSet Switcher */}
           <div className="flex items-center gap-1 rounded bg-[#0c0f18] border border-[#262d42] px-2 py-1 text-xs">
             <span className="text-[10px] text-zinc-400">
-              {uiText(locale, '技能方案:', 'Skill Set:')}
+              {uiText(locale, '技能方案:', 'Skill Set:', '技能方案:')}
             </span>
             <select
               value={activeSkillSetIndex}
@@ -456,7 +976,9 @@ export function SkillsTab() {
             >
               {skillSets.map((ss, idx) => (
                 <option key={ss.id || idx} value={idx}>
-                  {ss.title || `Set ${idx + 1}`}
+                  {ss.title === 'Default'
+                    ? uiText(locale, '默认', 'Default', '預設')
+                    : ss.title || uiText(locale, `方案 ${idx + 1}`, `Set ${idx + 1}`, `方案 ${idx + 1}`)}
                 </option>
               ))}
             </select>
@@ -464,21 +986,21 @@ export function SkillsTab() {
               type="button"
               onClick={() =>
                 addSkillSet(
-                  uiText(locale, `方案 ${skillSets.length + 1}`, `Set ${skillSets.length + 1}`),
+                  uiText(locale, `方案 ${skillSets.length + 1}`, `Set ${skillSets.length + 1}`, `方案 ${skillSets.length + 1}`),
                   true,
                 )
               }
-              title={uiText(locale, '克隆当前技能组为新方案', 'Clone current skills into new Skill Set')}
+              title={uiText(locale, '克隆当前技能组为新方案', 'Clone current skills into new Skill Set', '複製目前技能組為新方案')}
               className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#181e2f] hover:bg-[#232b42] text-amber-200 border border-[#2b344d] text-[11px] cursor-pointer"
             >
               <Copy className="w-3 h-3" />
-              <span>{uiText(locale, '克隆', 'Clone')}</span>
+              <span>{uiText(locale, '克隆', 'Clone', '複製')}</span>
             </button>
             {skillSets.length > 1 && (
               <button
                 type="button"
                 onClick={() => deleteSkillSet(activeSkillSetIndex)}
-                title={uiText(locale, '删除当前技能方案', 'Delete active Skill Set')}
+                title={uiText(locale, '删除当前技能方案', 'Delete active Skill Set', '刪除目前技能方案')}
                 className="p-0.5 rounded text-zinc-400 hover:text-rose-400 cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
@@ -491,14 +1013,14 @@ export function SkillsTab() {
               type="text"
               value={gemSearch}
               onChange={(e) => setGemSearch(e.target.value)}
-              placeholder={uiText(locale, '全局预过滤宝石（中/英文/标签）...', 'Global gem filter (EN/ZH/tag)...')}
+              placeholder={uiText(locale, '全局预过滤宝石（名称 / 标签）...', 'Global gem filter (name / tag)...', '全域預過濾寶石（名稱 / 標籤）...')}
               className="pob-input rounded pl-8 pr-7 py-1 text-xs w-full sm:w-56"
             />
             {gemSearch && (
               <button
                 type="button"
                 onClick={() => setGemSearch('')}
-                aria-label={uiText(locale, '清空全局过滤', 'Clear global filter')}
+                aria-label={uiText(locale, '清空全局过滤', 'Clear global filter', '清空全域過濾')}
                 className="p-0.5 text-zinc-400 hover:text-zinc-200 absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
               >
                 <X className="w-3 h-3" />
@@ -521,13 +1043,16 @@ export function SkillsTab() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-200">
               <Gauge className="w-3.5 h-3.5 text-emerald-400" />
-              {uiText(locale, '全技能总 DPS 贡献 (Full DPS Breakdown)', 'Full DPS Breakdown')}
+              {uiText(locale, '全技能总 DPS 贡献', 'Full DPS Breakdown', '全技能總 DPS 貢獻')}
               <span className="text-[10px] font-mono font-normal text-emerald-300/70">
-                {fullDpsBreakdown.rows.length} {uiText(locale, '组', 'groups')}
+                {fullDpsBreakdown.rows.length} {uiText(locale, '组', 'groups', '組')}
               </span>
             </div>
             <span className="font-mono text-[11px] font-bold text-emerald-300">
-              {formatDps(fullDpsBreakdown.fullDps)} <span className="text-[10px] font-normal text-emerald-300/70">Full DPS</span>
+              {formatDps(fullDpsBreakdown.fullDps)}{' '}
+              <span className="text-[10px] font-normal text-emerald-300/70">
+                {uiText(locale, '总 DPS', 'Full DPS', '總 DPS')}
+              </span>
             </span>
           </div>
           {/* Stacked proportional share bar */}
@@ -566,10 +1091,27 @@ export function SkillsTab() {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         {build.skills.map((group) => {
           const isMain = group.id === build.mainSkillGroupId;
-          const groupSpirit = spiritRows.filter(row => row.groupId === group.id && row.isSpiritSkill);
+          const groupSpirit = spiritRows.filter((row) => row.groupId === group.id && row.isSpiritSkill);
+          const socketedSupports = group.gems
+            .map((instance) => ({
+              instance,
+              def: gemsCatalog.find((g) => g.id === instance.gemId),
+            }))
+            .filter(
+              (x): x is { instance: GemInstance; def: GemDefinition } =>
+                Boolean(x.def && x.def.category === 'support'),
+            );
+          const hasActiveGemInGroup = group.gems.some((gi) => {
+            const def = gemsCatalog.find((g) => g.id === gi.gemId);
+            return def?.category === 'active';
+          });
+          const isOptimizerOpen = optimizerGroupId === group.id;
+
           return (
             <div
               key={group.id}
+              data-testid="skill-group-card"
+              data-group-id={group.id}
               className={`pob-panel min-w-0 rounded-lg p-4 space-y-3 ${
                 isMain ? 'ring-1 ring-amber-500/60' : ''
               }`}
@@ -589,15 +1131,31 @@ export function SkillsTab() {
                     onChange={(e) => updateSkillGroup(group.id, { label: e.target.value })}
                     className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs font-semibold w-44"
                   />
-                  {groupSpirit[0] && <span data-spirit-group={group.id} className="max-w-full break-words rounded-full border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-200">
-                    {spiritSkillStatus({ ...groupSpirit[0],
-                      reserved: groupSpirit.reduce((sum, row) => sum + row.reserved, 0),
-                      estimatedSpirit: groupSpirit.reduce((sum, row) => sum + row.estimatedSpirit, 0),
-                      active: groupSpirit.some(row => row.active),
-                      inactiveReason: groupSpirit.every(row => row.inactiveReason === 'inactive_weapon_set') ? 'inactive_weapon_set'
-                        : groupSpirit.every(row => row.inactiveReason === 'weapon_requirement') ? 'weapon_requirement' : undefined,
-                    }, locale)}
-                  </span>}
+                  {groupSpirit[0] && (
+                    <span
+                      data-spirit-group={group.id}
+                      className="max-w-full break-words rounded-full border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-200"
+                    >
+                      {spiritSkillStatus(
+                        {
+                          ...groupSpirit[0],
+                          reserved: groupSpirit.reduce((sum, row) => sum + row.reserved, 0),
+                          estimatedSpirit: groupSpirit.reduce((sum, row) => sum + row.estimatedSpirit, 0),
+                          active: groupSpirit.some((row) => row.active),
+                          inactiveReason: groupSpirit.every(
+                            (row) => row.inactiveReason === 'inactive_weapon_set',
+                          )
+                            ? 'inactive_weapon_set'
+                            : groupSpirit.every(
+                                  (row) => row.inactiveReason === 'weapon_requirement',
+                                )
+                              ? 'weapon_requirement'
+                              : undefined,
+                        },
+                        locale,
+                      )}
+                    </span>
+                  )}
                   {(() => {
                     const dps = groupDps.get(group.id);
                     if (dps === undefined) return null;
@@ -618,10 +1176,9 @@ export function SkillsTab() {
                       : 'bg-zinc-800/40 border-zinc-700 text-zinc-400';
                     return (
                       <div
+                        data-testid="skill-group-dps-badge"
                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-mono shrink-0 ${tone}`}
-                        title={
-                          uiText(locale, '该技能组独立计算的总 DPS', 'Standalone total DPS for this skill group')
-                        }
+                        title={uiText(locale, '该技能组独立计算的总 DPS', 'Standalone total DPS for this skill group', '該技能組獨立計算的總 DPS')}
                       >
                         <Zap className="w-3 h-3 opacity-80" />
                         <span className="font-bold">{formatDps(dps)}</span>
@@ -636,7 +1193,7 @@ export function SkillsTab() {
                   })()}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   {(() => {
                     const activeInGroup = group.gems
                       .filter((gi) => gi.enabled)
@@ -649,7 +1206,7 @@ export function SkillsTab() {
                         onChange={(e) =>
                           updateSkillGroup(group.id, { mainActiveSkillIndex: Number(e.target.value) || 1 })
                         }
-                        title={uiText(locale, '选择本组主计算主动技能（如 CoC 法术）', 'Active skill to calculate (e.g. CoC spell)')}
+                        title={uiText(locale, '选择本组主计算主动技能', 'Active skill to calculate', '選擇本組主計算主動技能')}
                         className="pob-input rounded px-2 py-1 text-xs text-cyan-200 border-cyan-500/40"
                       >
                         {activeInGroup.map((item, idx) => (
@@ -704,16 +1261,14 @@ export function SkillsTab() {
                     onClick={() =>
                       updateSkillGroup(group.id, { includeInFullDps: !group.includeInFullDps })
                     }
-                    title={
-                      uiText(locale, '计入全技能总 DPS（Full DPS，适合多图腾/召唤物/多技能并联）', 'Include this skill group in Full DPS aggregation')
-                    }
+                    title={uiText(locale, '计入全技能总 DPS（适合多图腾/召唤物/多技能并联）', 'Include this skill group in Full DPS aggregation', '計入全技能總 DPS（適合多圖騰/召喚物/多技能並聯）')}
                     className={`px-2 py-1 rounded text-xs cursor-pointer border transition ${
                       group.includeInFullDps
                         ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50 font-semibold'
                         : 'bg-[#1a1f2e] text-zinc-400 hover:text-emerald-200 border-[#2a3147]'
                     }`}
                   >
-                    {uiText(locale, '计入总DPS', 'Full DPS')}
+                    {uiText(locale, '计入总DPS', 'Full DPS', '計入總DPS')}
                   </button>
 
                   <button
@@ -746,13 +1301,37 @@ export function SkillsTab() {
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[10px] uppercase tracking-wide text-zinc-500 flex items-center gap-1">
                   <Sparkles className="w-3 h-3" />
-                  {uiText(locale, '快捷预设', 'Quick Presets')}
+                  {uiText(locale, '快捷预设', 'Quick Presets', '快捷預設')}
                 </span>
                 {(
                   [
-                    { id: '20/20' as GemPreset, zh: '20/20', en: '20/20', tipZh: '全部宝石设为 20 级 20 品质', tipEn: 'All gems → Level 20 / Quality 20' },
-                    { id: '21/20' as GemPreset, zh: '21/20 主技能', en: '21/20 Act', tipZh: '主动技能 21/20，辅助 20/20', tipEn: 'Active gems 21/20, supports 20/20' },
-                    { id: 'q0' as GemPreset, zh: 'Q0', en: 'Q0', tipZh: '全部宝石品质归零', tipEn: 'Reset quality to 0 across group' },
+                    {
+                      id: '20/20' as GemPreset,
+                      zh: '20/20',
+                      en: '20/20',
+                      zhTw: '20/20',
+                      tipZh: '全部宝石设为满级 20 品质',
+                      tipEn: 'All gems → Max normal level / Quality 20',
+                      tipZhTw: '全部寶石設為滿等 20 品質',
+                    },
+                    {
+                      id: '21/20' as GemPreset,
+                      zh: '21/20 主技能',
+                      en: '21/20 Act',
+                      zhTw: '21/20 主技能',
+                      tipZh: '主动技能 21/20，辅助满级 20 品质',
+                      tipEn: 'Active gems 21/20, supports max/20',
+                      tipZhTw: '主動技能 21/20，輔助滿等 20 品質',
+                    },
+                    {
+                      id: 'q0' as GemPreset,
+                      zh: '0品质',
+                      en: 'Q0',
+                      zhTw: '0品質',
+                      tipZh: '全部宝石品质归零',
+                      tipEn: 'Reset quality to 0 across group',
+                      tipZhTw: '全部寶石品質歸零',
+                    },
                   ]
                 ).map((preset) => (
                   <button
@@ -760,7 +1339,7 @@ export function SkillsTab() {
                     type="button"
                     disabled={group.gems.length === 0}
                     onClick={() => applyGemPreset(group.id, preset.id)}
-                    title={uiText(locale, preset.tipZh, preset.tipEn)}
+                    title={uiText(locale, preset.tipZh, preset.tipEn, preset.tipZhTw)}
                     className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                       preset.id === '21/20'
                         ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/40'
@@ -769,7 +1348,7 @@ export function SkillsTab() {
                           : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/40'
                     }`}
                   >
-                    {uiText(locale, preset.zh, preset.en)}
+                    {uiText(locale, preset.zh, preset.en, preset.zhTw)}
                   </button>
                 ))}
               </div>
@@ -779,220 +1358,440 @@ export function SkillsTab() {
                 {group.gems.map((gemInst) => {
                   const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
                   if (!def) return null;
+                  const statLines = getLocalizedGemStatLines(def, locale);
+                  const spectreKind = getSpectreSelectorKind(def);
+                  const isBeingReplaced =
+                    isOptimizerOpen && activeOptimizerReplaceId === gemInst.instanceId;
+
                   return (
                     <div
                       key={gemInst.instanceId}
-                      className="flex flex-wrap min-w-0 items-center justify-between gap-2 rounded bg-[#0c0e15] border border-[#212738] px-2.5 py-2 text-xs"
+                      data-testid="socketed-gem-row"
+                      className={`rounded bg-[#0c0e15] border px-2.5 py-2 text-xs min-w-0 ${
+                        isBeingReplaced
+                          ? 'border-cyan-400/60 ring-1 ring-cyan-400/30'
+                          : 'border-[#212738]'
+                      }`}
                     >
-                      <div className="flex flex-1 items-center gap-2 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={gemInst.enabled}
-                          onChange={(e) =>
-                            updateGem(group.id, gemInst.instanceId, { enabled: e.target.checked })
-                          }
-                          className="accent-amber-500 cursor-pointer"
-                        />
-                        <span
-                          className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold uppercase shrink-0 ${
-                            GEM_COLOR_BADGE[def.color]
-                          }`}
-                        >
-                          {def.category === 'active' ? (def.isAuraOrBuff ? 'BUFF' : 'ACT') : 'SUP'}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="font-semibold text-zinc-100 truncate">
-                            {localizeText(def.name, locale)}
-                            {(() => {
-                              const spiritRow = spiritRows.find(row => row.groupId === group.id && row.instanceId === gemInst.instanceId && row.isSpiritSkill);
-                              if (spiritRow) return <span className="ml-2 text-[10px] text-amber-300 font-mono" title={spiritSkillStatus(spiritRow, locale)}>{spiritSkillStatus(spiritRow, locale)}</span>;
-                              const shownSpirit = gemInst.spiritReservationOverride ?? def.spiritReservation;
-                              return shownSpirit && shownSpirit > 0 ? (
-                                <span className="ml-2 text-[10px] text-amber-300 font-mono">
-                                  {def.category === 'support' ? `+${shownSpirit}` : shownSpirit} {uiText(locale, '精魂', 'Spirit', '精魂')}
+                      <div className="flex flex-wrap min-w-0 items-center justify-between gap-2">
+                        <div className="flex flex-1 items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={gemInst.enabled}
+                            onChange={(e) =>
+                              updateGem(group.id, gemInst.instanceId, { enabled: e.target.checked })
+                            }
+                            className="accent-amber-500 cursor-pointer shrink-0"
+                          />
+                          <span
+                            className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold uppercase shrink-0 ${
+                              GEM_COLOR_BADGE[def.color] ?? GEM_COLOR_BADGE.white
+                            }`}
+                          >
+                            {gemRoleBadgeText(def, locale)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-zinc-100 truncate">
+                              {localizeText(def.name, locale)}
+                              {(() => {
+                                const spiritRow = spiritRows.find(
+                                  (row) =>
+                                    row.groupId === group.id &&
+                                    row.instanceId === gemInst.instanceId &&
+                                    row.isSpiritSkill,
+                                );
+                                if (spiritRow) {
+                                  return (
+                                    <span
+                                      className="ml-2 text-[10px] text-amber-300 font-mono"
+                                      title={spiritSkillStatus(spiritRow, locale)}
+                                    >
+                                      {spiritSkillStatus(spiritRow, locale)}
+                                    </span>
+                                  );
+                                }
+                                const shownSpirit =
+                                  gemInst.spiritReservationOverride ?? def.spiritReservation;
+                                return shownSpirit && shownSpirit > 0 ? (
+                                  <span className="ml-2 text-[10px] text-amber-300 font-mono">
+                                    {def.category === 'support' ? `+${shownSpirit}` : shownSpirit}{' '}
+                                    {uiText(locale, '精魂', 'Spirit', '精魂')}
+                                  </span>
+                                ) : null;
+                              })()}
+                              {def.manaReservationPct && (
+                                <span className="ml-2 text-[10px] text-blue-300 font-mono">
+                                  {def.manaReservationPct}% {uiText(locale, '魔力', 'Mana', '魔力')}
                                 </span>
-                              ) : null;
-                            })()}
-                            {def.manaReservationPct && (
-                              <span className="ml-2 text-[10px] text-blue-300 font-mono">
-                                {def.manaReservationPct}% Mana
-                              </span>
+                              )}
+                            </div>
+                            {statLines.length > 0 && (
+                              <div className="text-[11px] text-zinc-400 truncate">
+                                {statLines.join(' · ')}
+                              </div>
+                            )}
+                            {displayGemTags(def.tags).length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                {displayGemTags(def.tags).map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="px-1 py-0 rounded text-[9px] font-mono uppercase tracking-wide bg-[#161c2b]/80 text-zinc-400 border border-[#262d42]"
+                                  >
+                                    {localizeGemTag(tag, locale)}
+                                  </span>
+                                ))}
+                              </div>
                             )}
                           </div>
-                          <div className="text-[11px] text-zinc-400 truncate">
-                            {def.stats.map((s) => localizeStatLine(s, locale)).join(' · ')}
-                          </div>
-                          {displayGemTags(def.tags).length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1 mt-0.5">
-                              {displayGemTags(def.tags).map((tag) => (
-                                <span
-                                  key={tag}
-                                  className="px-1 py-0 rounded text-[9px] font-mono uppercase tracking-wide bg-[#161c2b]/80 text-zinc-400 border border-[#262d42]"
-                                >
-                                  {tag}
-                                </span>
-                              ))}
-                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap min-w-0 max-w-full items-center gap-1.5">
+                          {def.category === 'active' && !def.isAuraOrBuff && (
+                            <>
+                              <label
+                                className="text-[10px] text-emerald-400/90 font-mono"
+                                title={uiText(locale, '同时生效数量（如 20 狂灵 / 4 图腾）', 'Active instance count for Full DPS', '同時生效數量（如 20 狂靈 / 4 圖騰）')}
+                              >
+                                ×
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={99}
+                                value={gemInst.count ?? 1}
+                                onChange={(e) =>
+                                  updateGem(group.id, gemInst.instanceId, {
+                                    count: Math.max(1, Math.min(99, Number(e.target.value) || 1)),
+                                  })
+                                }
+                                title={uiText(locale, '同时生效数量（总 DPS 乘数）', 'Active count multiplier', '同時生效數量（總 DPS 乘數）')}
+                                className="pob-input rounded w-11 px-1 py-0.5 text-center font-mono text-xs text-emerald-300"
+                              />
+                            </>
                           )}
+                          {showGemSkillPart(def) && (
+                            <select
+                              className="min-w-0 max-w-full rounded border border-[#343b54] bg-[#121725] px-1 py-0.5 text-xs"
+                              aria-label={uiText(locale, '技能阶段', 'Skill Part', '技能階段')}
+                              title={uiText(locale, '选择技能伤害阶段', 'Select skill damage part', '選擇技能傷害階段')}
+                              value={resolveEffectiveSkillPart(gemInst, group)}
+                              onChange={(e) => {
+                                const part = Number(e.target.value);
+                                transformBuild((cur) =>
+                                  applyGemSkillPart(cur, group.id, gemInst.instanceId, part),
+                                );
+                              }}
+                            >
+                              {def.parts!.map((part) => (
+                                <option key={part.index} value={part.index}>
+                                  {localizeSkillPartLabel(def, part, locale)}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {showGemStageCount(def, gemInst, group) && (
+                            <label
+                              className="flex items-center gap-1 text-[10px] text-sky-300 font-mono"
+                              title={uiText(
+                                locale,
+                                '单次施放命中段数 / 蓄力层数（如回旋击多段连击；默认 1 为 PoB 单段基准）',
+                                'Hits per attack / channel stages (e.g. Whirling Assault multi-strike; 1 = PoB single-hit baseline)',
+                                '單次施放命中段數 / 蓄力層數（如迴旋擊多段連擊；預設 1 為 PoB 單段基準）',
+                              )}
+                            >
+                              {uiText(locale, '段数', 'Hits', '段數')}
+                              <input
+                                type="number"
+                                min={1}
+                                max={30}
+                                value={gemInst.stageCount ?? 1}
+                                onChange={(e) => {
+                                  const val = Math.max(
+                                    1,
+                                    Math.min(30, Math.round(Number(e.target.value) || 1)),
+                                  );
+                                  updateGem(group.id, gemInst.instanceId, {
+                                    stageCount: val <= 1 ? undefined : val,
+                                  });
+                                }}
+                                className="pob-input rounded w-11 px-1 py-0.5 text-center font-mono text-xs text-sky-300"
+                              />
+                            </label>
+                          )}
+                          <label className="text-[10px] text-zinc-400">
+                            {t(locale, 'skills.level')}
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={30}
+                            value={gemInst.level}
+                            onChange={(e) =>
+                              updateGem(group.id, gemInst.instanceId, {
+                                level: Math.max(1, Math.min(30, Number(e.target.value) || 1)),
+                              })
+                            }
+                            className="pob-input rounded w-12 px-1.5 py-0.5 text-center font-mono text-xs"
+                          />
+                          <label className="text-[10px] text-zinc-400">
+                            {t(locale, 'skills.quality')}
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={30}
+                            value={gemInst.quality}
+                            onChange={(e) =>
+                              updateGem(group.id, gemInst.instanceId, {
+                                quality: Math.max(0, Math.min(30, Number(e.target.value) || 0)),
+                              })
+                            }
+                            className="pob-input rounded w-12 px-1.5 py-0.5 text-center font-mono text-xs"
+                          />
+                          {def.category === 'support' && hasActiveGemInGroup && (
+                            <button
+                              type="button"
+                              data-testid="quick-replace-support-btn"
+                              onClick={() => {
+                                if (
+                                  optimizerGroupId === group.id &&
+                                  activeOptimizerReplaceId === gemInst.instanceId
+                                ) {
+                                  setOptimizerReplaceId('');
+                                } else {
+                                  setOptimizerGroupId(group.id);
+                                  setOptimizerReplaceId(gemInst.instanceId);
+                                }
+                              }}
+                              title={uiText(
+                                locale,
+                                '按 DPS 对比并一键替换此辅助宝石',
+                                'Compare & one-click replace this support gem by DPS',
+                                '按 DPS 對比並一鍵替換此輔助寶石',
+                              )}
+                              className={`p-1 rounded transition cursor-pointer ${
+                                isBeingReplaced
+                                  ? 'text-cyan-200 bg-cyan-500/20'
+                                  : 'text-zinc-400 hover:text-cyan-300'
+                              }`}
+                            >
+                              <ArrowLeftRight className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removeGemFromGroup(group.id, gemInst.instanceId)}
+                            className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap min-w-0 max-w-full items-center gap-1.5">
-                        {def.category === 'active' && !def.isAuraOrBuff && (
-                          <>
-                            <label
-                              className="text-[10px] text-emerald-400/90 font-mono"
-                              title={uiText(locale, '同时生效数量（如 20 狂灵 / 4 图腾）', 'Active instance count for Full DPS')}
-                            >
-                              ×
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              max={99}
-                              value={gemInst.count ?? 1}
-                              onChange={(e) =>
-                                updateGem(group.id, gemInst.instanceId, {
-                                  count: Math.max(1, Math.min(99, Number(e.target.value) || 1)),
-                                })
-                              }
-                              title={uiText(locale, '同时生效数量（Full DPS 乘数）', 'Active count multiplier')}
-                              className="pob-input rounded w-11 px-1 py-0.5 text-center font-mono text-xs text-emerald-300"
-                            />
-                          </>
-                        )}
-                        {showGemSkillPart(def) && (
-                          <select className="min-w-0 max-w-full rounded border border-[#343b54] bg-[#121725] px-1 py-0.5 text-xs"
-                            aria-label={uiText(locale, '技能阶段', 'Skill Part', '技能階段')}
-                            title={uiText(locale, '选择技能伤害阶段', 'Select skill damage part', '選擇技能傷害階段')}
-                            value={resolveEffectiveSkillPart(gemInst, group)}
-                            onChange={e => { const part = Number(e.target.value); transformBuild(cur => applyGemSkillPart(cur, group.id, gemInst.instanceId, part)); }}>
-                            {def.parts!.map(part => <option key={part.index} value={part.index}>{localizeSkillPartLabel(def, part, locale)}</option>)}
-                          </select>
-                        )}
-                        {showGemStageCount(def, gemInst, group) && (
-                          <label
-                            className="flex items-center gap-1 text-[10px] text-sky-300 font-mono"
-                            title={uiText(locale, '单次施放命中段数 / 蓄力层数（如回旋击多段连击；默认 1 为 PoB 单段基准）', 'Hits per attack / channel stages (e.g. Whirling Assault multi-strike; 1 = PoB single-hit baseline)', '單次施放命中段數 / 蓄力層數（如迴旋擊多段連擊；預設 1 為 PoB 單段基準）')}
-                          >
-                            {uiText(locale, '段数', 'Hits', '段數')}
-                            <input
-                              type="number"
-                              min={1}
-                              max={30}
-                              value={gemInst.stageCount ?? 1}
-                              onChange={(e) => {
-                                const val = Math.max(1, Math.min(30, Math.round(Number(e.target.value) || 1)));
-                                updateGem(group.id, gemInst.instanceId, { stageCount: val <= 1 ? undefined : val });
-                              }}
-                              className="pob-input rounded w-11 px-1 py-0.5 text-center font-mono text-xs text-sky-300"
-                            />
-                          </label>
-                        )}
-                        <label className="text-[10px] text-zinc-400">{t(locale, 'skills.level')}</label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={30}
-                          value={gemInst.level}
-                          onChange={(e) =>
-                            updateGem(group.id, gemInst.instanceId, {
-                              level: Math.max(1, Math.min(30, Number(e.target.value) || 1)),
-                            })
+                      {spectreKind && (
+                        <SpectreCompanionSelector
+                          build={build}
+                          groupId={group.id}
+                          gemInst={gemInst}
+                          selectorKind={spectreKind}
+                          locale={locale}
+                          onSelectMonster={(monsterId) =>
+                            transformBuild((cur) =>
+                              applySpectreOrCompanionSelection(
+                                cur,
+                                group.id,
+                                gemInst.instanceId,
+                                monsterId,
+                              ),
+                            )
                           }
-                          className="pob-input rounded w-12 px-1.5 py-0.5 text-center font-mono text-xs"
                         />
-                        <label className="text-[10px] text-zinc-400">{t(locale, 'skills.quality')}</label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={30}
-                          value={gemInst.quality}
-                          onChange={(e) =>
-                            updateGem(group.id, gemInst.instanceId, {
-                              quality: Math.max(0, Math.min(30, Number(e.target.value) || 0)),
-                            })
-                          }
-                          className="pob-input rounded w-12 px-1.5 py-0.5 text-center font-mono text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeGemFromGroup(group.id, gemInst.instanceId)}
-                          className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
 
-              {/* Searchable Add Gem Picker + Smart Support DPS Recommender */}
+              {/* Searchable Add Gem Picker + Smart Support DPS Sorter / Quick Compare */}
               <div className="pt-1 space-y-2">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
                   <GemSearchPicker
+                    build={build}
+                    groupId={group.id}
                     gemsCatalog={gemsCatalog}
                     locale={locale}
                     globalQuery={gemSearch}
-                    hasActiveGem={group.gems.some((gi) => {
-                      const def = gemsCatalog.find((g) => g.id === gi.gemId);
-                      return def?.category === 'active';
-                    })}
-                    onSelectGem={(gemId) => addGemToGroup(group.id, gemId)}
+                    hasActiveGem={hasActiveGemInGroup}
+                    socketedSupports={socketedSupports}
+                    onAddOrReplaceGem={(gem, replaceId) =>
+                      transformBuild((cur) =>
+                        applySupportGemAddOrReplace(cur, group.id, gem, replaceId),
+                      )
+                    }
                   />
                   <button
                     type="button"
-                    onClick={() =>
-                      setOptimizerGroupId((cur) => (cur === group.id ? null : group.id))
-                    }
-                    className={`flex items-center justify-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold border shrink-0 cursor-pointer transition ${
-                      optimizerGroupId === group.id
+                    data-testid="rank-supports-toggle-btn"
+                    aria-pressed={isOptimizerOpen}
+                    disabled={!hasActiveGemInGroup}
+                    onClick={() => {
+                      if (isOptimizerOpen) {
+                        setOptimizerGroupId(null);
+                        setOptimizerReplaceId('');
+                      } else {
+                        setOptimizerGroupId(group.id);
+                      }
+                    }}
+                    className={`flex items-center justify-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold border shrink-0 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                      isOptimizerOpen
                         ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
                         : 'bg-[#161c2b] hover:bg-[#1e263a] border-emerald-500/35 text-emerald-300'
                     }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    {uiText(locale, '按 DPS 推荐辅助', 'Rank Supports')}
+                    {isOptimizerOpen && optimizerLoading ? (
+                      <Loader2
+                        data-testid="rank-supports-loading"
+                        className="w-3.5 h-3.5 animate-spin text-emerald-300"
+                      />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    {uiText(locale, '按 DPS 排序辅助', 'Sort Supports by DPS', '按 DPS 排序輔助')}
                   </button>
                 </div>
 
-                {optimizerGroupId === group.id && (
-                  <div className="rounded bg-[#0a0d14] border border-emerald-500/35 p-2.5 space-y-1.5">
-                    <div className="text-[11px] font-semibold text-emerald-300 flex items-center justify-between">
-                      <span>
-                        {uiText(locale, '实时模拟最高 DPS 辅助宝石推荐 (Lv.20)', 'Top Compatible Support Gems by Live DPS Gain (Lv.20)')}
-                      </span>
-                      <span className="text-[10px] text-zinc-400 font-mono">
-                        Top {rankedSupports.length}
+                {isOptimizerOpen && (
+                  <div
+                    data-testid="rank-supports-drawer"
+                    className="rounded bg-[#0a0d14] border border-emerald-500/35 p-2.5 space-y-2 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <div className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5 min-w-0">
+                        <span className="truncate">
+                          {activeOptimizerReplaceId
+                            ? uiText(
+                                locale,
+                                '快速对比并一键替换辅助宝石',
+                                'Quick Compare & One-Click Replace Support',
+                                '快速對比並一鍵替換輔助寶石',
+                              )
+                            : uiText(
+                                locale,
+                                '按实时模拟 DPS 排序辅助宝石',
+                                'Compatible Support Gems Sorted by Live DPS',
+                                '按即時模擬 DPS 排序輔助寶石',
+                              )}
+                        </span>
+                        {optimizerLoading && (
+                          <span className="text-[10px] font-normal text-emerald-200/80 shrink-0">
+                            {uiText(locale, '计算中…', 'Ranking…', '計算中…')}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-zinc-400 font-mono shrink-0">
+                        {uiText(
+                          locale,
+                          `前 ${rankedSupports.length} 项`,
+                          `Top ${rankedSupports.length}`,
+                          `前 ${rankedSupports.length} 項`,
+                        )}
                       </span>
                     </div>
+
+                    {socketedSupports.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="text-[10px] text-zinc-400 shrink-0">
+                          {uiText(locale, '对比模式:', 'Compare Mode:', '對比模式:')}
+                        </span>
+                        <select
+                          data-testid="rank-supports-target-select"
+                          value={activeOptimizerReplaceId}
+                          onChange={(e) => setOptimizerReplaceId(e.target.value)}
+                          className="pob-input flex-1 min-w-0 rounded px-2 py-0.5 text-xs"
+                        >
+                          <option value="">
+                            {uiText(locale, '+ 一键添加新辅助宝石', '+ One-Click Add Support', '+ 一鍵新增輔助寶石')}
+                          </option>
+                          {socketedSupports.map(({ instance, def }) => (
+                            <option key={instance.instanceId} value={instance.instanceId}>
+                              {uiText(locale, '⇄ 替换: ', '⇄ Replace: ', '⇄ 替換: ')}
+                              {localizeText(def.name, locale)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
                     {rankedSupports.length === 0 ? (
                       <div className="text-[11px] text-zinc-500 py-1">
-                        {uiText(locale, '未找到更高 DPS 增益的兼容辅助宝石（或此组仅含光环）', 'No compatible support gem with positive DPS gain found.')}
+                        {optimizerLoading
+                          ? uiText(locale, '正在后台模拟计算…', 'Simulating support gems in background…', '正在背景模擬計算…')
+                          : uiText(
+                              locale,
+                              '未找到更高 DPS 增益的兼容辅助宝石',
+                              'No compatible support gem with positive DPS gain found.',
+                              '未找到更高 DPS 增益的相容輔助寶石',
+                            )}
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                        {rankedSupports.map((rec) => (
-                          <button
-                            key={rec.gem.id}
-                            type="button"
-                            onClick={() => addGemToGroup(group.id, rec.gem.id)}
-                            className="flex items-center justify-between gap-2 rounded bg-[#111521] hover:bg-[#192033] border border-[#242c42] px-2 py-1.5 text-left text-xs cursor-pointer"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-semibold text-zinc-100 truncate">
-                                {localizeText(rec.gem.name, locale)}
+                        {rankedSupports.map((rec) => {
+                          const firstStat = getLocalizedGemStatLines(rec.gem, locale)[0];
+                          return (
+                            <button
+                              key={rec.gem.id}
+                              type="button"
+                              data-testid="ranked-support-card"
+                              data-gem-id={rec.gem.id}
+                              onClick={() =>
+                                transformBuild((cur) =>
+                                  applySupportGemAddOrReplace(
+                                    cur,
+                                    group.id,
+                                    rec.gem,
+                                    activeOptimizerReplaceId || undefined,
+                                  ),
+                                )
+                              }
+                              className="flex items-center justify-between gap-2 rounded bg-[#111521] hover:bg-[#192033] border border-[#242c42] px-2.5 py-1.5 text-left text-xs cursor-pointer min-w-0 transition"
+                            >
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="font-semibold text-zinc-100 truncate">
+                                  {localizeText(rec.gem.name, locale)}
+                                </div>
+                                {firstStat && (
+                                  <div className="text-[10px] text-zinc-400 truncate">
+                                    {firstStat}
+                                  </div>
+                                )}
+                                <CostDeltaPills
+                                  manaDelta={rec.manaCostDelta}
+                                  spiritDelta={rec.spiritCostDelta}
+                                  locale={locale}
+                                />
                               </div>
-                              <div className="text-[10px] text-zinc-400 truncate">
-                                {rec.gem.stats.slice(0, 1).map((s) => localizeStatLine(s, locale)).join('')}
+                              <div className="flex flex-col items-end shrink-0">
+                                <span
+                                  data-testid="ranked-support-dps-pct"
+                                  className="font-mono text-[11px] font-bold text-emerald-400"
+                                >
+                                  +{rec.dpsDeltaPct.toFixed(1)}%
+                                </span>
+                                <span
+                                  data-testid="ranked-support-dps-abs"
+                                  className="font-mono text-[10px] text-emerald-300/80"
+                                >
+                                  {formatSignedDps(rec.dpsDelta)} DPS
+                                </span>
+                                <span className="text-[9px] text-amber-200/80 font-medium">
+                                  {activeOptimizerReplaceId
+                                    ? uiText(locale, '替换', 'Replace', '替換')
+                                    : uiText(locale, '添加', 'Add', '新增')}
+                                </span>
                               </div>
-                            </div>
-                            <span className="font-mono text-[11px] font-bold text-emerald-400 shrink-0">
-                              +{rec.dpsDeltaPct.toFixed(1)}%
-                            </span>
-                          </button>
-                        ))}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

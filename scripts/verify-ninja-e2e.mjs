@@ -1955,6 +1955,280 @@ async function verifyItemsRunesAbyssWorkbench(port, viewport) {
   });
 }
 
+async function verifySkillsDpsSortAndSpectre(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const poe1Xml = `<PathOfBuilding><Build level="90" className="Witch" ascendClassName="Necromancer" ascendancyName="Necromancer" mainSocketGroup="1" activeWeaponSet="1"/><Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="3" nodes="54447"/></Tree><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" slot="Body Armour" mainActiveSkill="1" label="Main Arc"><Gem nameSpec="Arc" level="20" quality="0" enabled="true"/><Gem nameSpec="Controlled Destruction" level="20" quality="0" enabled="true"/></Skill><Skill enabled="true" slot="Helmet" mainActiveSkill="1" label="Support Spectres"><Gem nameSpec="Raise Spectre" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills><Items activeItemSet="1"><ItemSet id="1"/></Items><Config activeConfigSet="1"><ConfigSet id="1"/></Config><Notes/></PathOfBuilding>`;
+    const poe2Xml = `<PathOfBuilding2><Build level="90" className="Sorceress" ascendClassName="Stormweaver" ascendancyName="Stormweaver" mainSocketGroup="1" activeWeaponSet="1"/><Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="1" nodes="54447"/></Tree><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1" label="Main Spark"><Gem nameSpec="Spark" skillId="SparkPlayer" level="20" quality="0" enabled="true"/><Gem nameSpec="Controlled Destruction" level="1" quality="0" enabled="true"/></Skill><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1" label="Beast Companion"><Gem gemId="poe2_tamebeast" nameSpec="Tame Beast" level="20" quality="0" enabled="true"/></Skill><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1" label="Bound Spectre"><Gem gemId="poe2_summonspectre" nameSpec="Summon Spectre" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills><Items activeItemSet="1"><ItemSet id="1"/></Items><Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+200 to Spirit"/></ConfigSet></Config><Notes/></PathOfBuilding2>`;
+
+    const fixtures = [
+      {
+        game: 'poe1',
+        code: deflateSync(poe1Xml).toString('base64url'),
+        monsterQueryByLocale: { en: 'Pale Seraphim', 'zh-CN': '苍白', 'zh-TW': '蒼白' },
+        expectedMonsterId: 'Metadata/Monsters/LeagueHellscape/PaleFaction/HellscapePaleElite1',
+        expectedSelectorTitle: { en: 'Spectre:', 'zh-CN': '灵体选择:', 'zh-TW': '幽魂選擇:' },
+      },
+      {
+        game: 'poe2',
+        code: deflateSync(poe2Xml).toString('base64url'),
+        monsterQueryByLocale: { en: 'Bramble Rhoa', 'zh-CN': '迅捷', 'zh-TW': '迅捷' },
+        expectedMonsterId: 'Metadata/Monsters/StonebackRhoa/BrambleRhoa',
+        expectedSelectorTitle: { en: 'Beast Companion:', 'zh-CN': '野兽伙伴:', 'zh-TW': '野獸盟友:' },
+      },
+    ];
+
+    const triggerUndo = async () => {
+      if (viewport.mobile) {
+        const menuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => b.getAttribute('aria-label') !== 'Toggle language')`;
+        await cdpClick(cdp, viewport, menuBtn, 'Open mobile menu for Undo');
+        await cdpClick(cdp, viewport, `document.querySelector('button[aria-label="Undo"]')`, 'Mobile Undo');
+        await cdpClick(cdp, viewport, menuBtn, 'Close mobile menu after Undo');
+      } else {
+        await cdpClick(cdp, viewport, `document.querySelector('button[title*="Ctrl/Cmd+Z"]')`, 'Desktop Undo');
+      }
+    };
+
+    const records = [];
+    for (const fx of fixtures) {
+      for (const locale of ['en', 'zh-CN', 'zh-TW']) {
+        await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+        await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${fx.code}` });
+        await waitForBrowser(
+          cdp,
+          `(() => {
+            const s = window.__WEBPOB_STATE__?.();
+            return document.documentElement?.lang === ${JSON.stringify(locale)} && s && !s.dataLoading && s.calcReady === true && s.build.game === ${JSON.stringify(fx.game)} && !s.build.id.startsWith('sample-');
+          })()`,
+          `${fx.game} ${locale} skills fixture import`,
+        );
+        const skillsTabLabel = locale === 'en' ? 'Skills' : '技能';
+        const skillsHeading = locale === 'en' ? 'Skill Socket Groups' : locale === 'zh-TW' ? '技能串連組' : '技能连接组';
+        await cdpClick(cdp, viewport, navButton(skillsTabLabel), `${fx.game} ${locale} Skills tab`);
+        await waitForBrowser(
+          cdp,
+          `window.__WEBPOB_STATE__().activeTab === 'skills' && Array.from(document.querySelectorAll('main h2')).some(el => el.textContent.trim() === ${JSON.stringify(skillsHeading)})`,
+          `${fx.game} ${locale} Skills panel`,
+        );
+        await inspectFunctionalTab(cdp, `${fx.game} ${locale} Skills initial ${viewport.name}`, issues);
+
+        const initialCalc = await settledCalcSnapshot(cdp);
+
+        // 1. Open Group 1 gem picker & toggle "Sort by DPS / 按 DPS 排序" ON via real cdpClick
+        const group1Card = `document.querySelectorAll('[data-testid="skill-group-card"]')[0]`;
+        await cdpClick(
+          cdp,
+          viewport,
+          `(${group1Card}).querySelector('[data-testid="gem-picker-toggle-btn"]')`,
+          `${fx.game} ${locale} open gem picker`,
+        );
+        await waitForBrowser(
+          cdp,
+          `Boolean((${group1Card}).querySelector('[data-testid="gem-picker-dropdown"]'))`,
+          `${fx.game} ${locale} gem picker dropdown`,
+        );
+
+        const sortBtnState = await cdp.evaluate(`(() => {
+          const btn = (${group1Card}).querySelector('[data-testid="gem-picker-sort-dps-toggle"]');
+          return btn ? { pressed: btn.getAttribute('aria-pressed'), text: btn.textContent.trim() } : null;
+        })()`);
+        const expectedSortLabel = locale === 'en' ? 'Sort by DPS' : '按 DPS 排序';
+        if (!sortBtnState || sortBtnState.pressed !== 'false' || sortBtnState.text !== expectedSortLabel) {
+          issues.push(`${fx.game} ${locale}: unexpected initial sort toggle state ${JSON.stringify(sortBtnState)}`);
+        }
+
+        await cdpClick(
+          cdp,
+          viewport,
+          `(${group1Card}).querySelector('[data-testid="gem-picker-sort-dps-toggle"]')`,
+          `${fx.game} ${locale} toggle Sort by DPS ON`,
+        );
+        await waitForBrowser(
+          cdp,
+          `(() => {
+            const card = ${group1Card};
+            const btn = card.querySelector('[data-testid="gem-picker-sort-dps-toggle"]');
+            const deltas = card.querySelectorAll('[data-testid="gem-picker-dps-delta"]');
+            const loading = card.querySelector('[data-testid="gem-picker-dps-loading"]');
+            return btn?.getAttribute('aria-pressed') === 'true' && !loading && deltas.length >= 3;
+          })()`,
+          `${fx.game} ${locale} worker DPS ranking in picker`,
+          30_000,
+        );
+
+        const pickerAudit = await cdp.evaluate(`(() => {
+          const card = ${group1Card};
+          const dropdown = card.querySelector('[data-testid="gem-picker-dropdown"]');
+          const options = Array.from(card.querySelectorAll('[data-testid="gem-picker-option"]')).slice(0, 8);
+          const parsed = options.map(opt => {
+            const name = opt.querySelector('.font-medium')?.textContent.trim() || '';
+            const deltaText = opt.querySelector('[data-testid="gem-picker-dps-delta"]')?.textContent.trim() || '';
+            const numMatch = deltaText.match(/^([+-]?[\\d,]+)\\s*\\(/);
+            const absVal = numMatch ? Number(numMatch[1].replace(/,/g, '')) : NaN;
+            return { name, deltaText, absVal };
+          });
+          return {
+            overflow: dropdown ? dropdown.scrollWidth > dropdown.clientWidth : true,
+            parsed,
+          };
+        })()`);
+        if (pickerAudit.overflow) {
+          issues.push(`${fx.game} ${locale} ${viewport.name}: gem picker dropdown horizontal overflow`);
+        }
+        const rankedRows = pickerAudit.parsed.filter((r) => Number.isFinite(r.absVal));
+        if (rankedRows.length < 3 || !(rankedRows[0].absVal > 0)) {
+          issues.push(`${fx.game} ${locale}: expected >= 3 positive ranked supports, got ${JSON.stringify(pickerAudit.parsed)}`);
+        }
+        for (let i = 1; i < rankedRows.length; i++) {
+          if (rankedRows[i - 1].absVal < rankedRows[i].absVal) {
+            issues.push(`${fx.game} ${locale}: DPS sort order violation (${rankedRows[i - 1].absVal} < ${rankedRows[i].absVal})`);
+          }
+        }
+        if (locale !== 'en') {
+          for (const row of rankedRows) {
+            if (!HAS_CJK_RE.test(row.name)) {
+              issues.push(`${fx.game} ${locale}: raw English gem name leak in sorted picker: "${row.name}"`);
+            }
+          }
+        }
+        await inspectFunctionalTab(cdp, `${fx.game} ${locale} picker sorted ${viewport.name}`, issues);
+
+        // One-click Add top ranked support from picker & verify live DPS increase
+        await cdpClick(
+          cdp,
+          viewport,
+          `(${group1Card}).querySelectorAll('[data-testid="gem-picker-option"]')[0]`,
+          `${fx.game} ${locale} add top DPS support`,
+        );
+        await waitForBrowser(
+          cdp,
+          `!(${group1Card}).querySelector('[data-testid="gem-picker-dropdown"]') && window.__WEBPOB_STATE__().calcReady`,
+          `${fx.game} ${locale} picker closes & recalculates`,
+        );
+        const afterAddCalc = await settledCalcSnapshot(cdp);
+        if (!(afterAddCalc.totalDps > initialCalc.totalDps)) {
+          issues.push(`${fx.game} ${locale}: adding top ranked support did not increase DPS (${initialCalc.totalDps} -> ${afterAddCalc.totalDps})`);
+        }
+
+        // 2. Exercise Quick Compare / One-Click Replace Drawer (`quick-replace-support-btn`)
+        await cdpClick(
+          cdp,
+          viewport,
+          `(${group1Card}).querySelector('[data-testid="quick-replace-support-btn"]')`,
+          `${fx.game} ${locale} open Quick Replace support drawer`,
+        );
+        await waitForBrowser(
+          cdp,
+          `(() => {
+            const card = ${group1Card};
+            return Boolean(card.querySelector('[data-testid="rank-supports-drawer"]')) &&
+              !card.querySelector('[data-testid="rank-supports-loading"]') &&
+              card.querySelectorAll('[data-testid="ranked-support-card"]').length > 0;
+          })()`,
+          `${fx.game} ${locale} Quick Replace cards`,
+          30_000,
+        );
+        await inspectFunctionalTab(cdp, `${fx.game} ${locale} replace drawer ${viewport.name}`, issues);
+        await cdpClick(
+          cdp,
+          viewport,
+          `(${group1Card}).querySelector('[data-testid="rank-supports-toggle-btn"]')`,
+          `${fx.game} ${locale} close Quick Replace drawer`,
+        );
+        await waitForBrowser(
+          cdp,
+          `!(${group1Card}).querySelector('[data-testid="rank-supports-drawer"]')`,
+          `${fx.game} ${locale} drawer closed`,
+        );
+
+        // 3. Exercise Spectre (PoE 1) / Beast Companion (PoE 2) Searchable Trilingual Selector
+        const group2Card = `document.querySelectorAll('[data-testid="skill-group-card"]')[1]`;
+        const triggerTitle = await cdp.evaluate(
+          `(${group2Card}).querySelector('[data-testid="spectre-selector-trigger"]')?.textContent || ''`,
+        );
+        if (!triggerTitle.includes(fx.expectedSelectorTitle[locale])) {
+          issues.push(`${fx.game} ${locale}: expected selector title "${fx.expectedSelectorTitle[locale]}", got "${triggerTitle}"`);
+        }
+
+        await cdpClick(
+          cdp,
+          viewport,
+          `(${group2Card}).querySelector('[data-testid="spectre-selector-trigger"]')`,
+          `${fx.game} ${locale} open Spectre/Companion selector`,
+        );
+        await waitForBrowser(
+          cdp,
+          `(${group2Card}).querySelectorAll('[data-testid="spectre-option"]').length >= 8`,
+          `${fx.game} ${locale} Spectre/Companion options`,
+        );
+        await inspectFunctionalTab(cdp, `${fx.game} ${locale} spectre panel ${viewport.name}`, issues);
+
+        if (locale !== 'en') {
+          const nonCjkMonsters = await cdp.evaluate(`Array.from((${group2Card}).querySelectorAll('[data-testid="spectre-option"] .font-semibold'))
+            .map(el => el.textContent.trim()).filter(t => !/[\\u4e00-\\u9fff]/.test(t))`);
+          if (nonCjkMonsters.length > 0) {
+            issues.push(`${fx.game} ${locale}: untranslated monster names: ${nonCjkMonsters.join(', ')}`);
+          }
+        }
+
+        await fillControl(
+          cdp,
+          `(${group2Card}).querySelector('[data-testid="spectre-search-input"]')`,
+          fx.monsterQueryByLocale[locale],
+        );
+        await waitForBrowser(
+          cdp,
+          `Boolean((${group2Card}).querySelector('[data-testid="spectre-option"][data-monster-id="${fx.expectedMonsterId}"]'))`,
+          `${fx.game} ${locale} filtered monster option`,
+        );
+        const beforeSpectreCalc = await settledCalcSnapshot(cdp);
+        await cdpClick(
+          cdp,
+          viewport,
+          `(${group2Card}).querySelector('[data-testid="spectre-option"][data-monster-id="${fx.expectedMonsterId}"]')`,
+          `${fx.game} ${locale} select Spectre/Companion`,
+        );
+        await waitForBrowser(
+          cdp,
+          `!(${group2Card}).querySelector('[data-testid="spectre-selector-panel"]') && window.__WEBPOB_STATE__().calcReady`,
+          `${fx.game} ${locale} Spectre/Companion applied`,
+        );
+        const afterSpectreCalc = await settledCalcSnapshot(cdp);
+        if (!(afterSpectreCalc.totalDps > beforeSpectreCalc.totalDps)) {
+          issues.push(`${fx.game} ${locale}: selecting ${fx.expectedMonsterId} did not increase DPS (${beforeSpectreCalc.totalDps} -> ${afterSpectreCalc.totalDps})`);
+        }
+        if (fx.game === 'poe2' && !(afterSpectreCalc.spiritUnreserved < beforeSpectreCalc.spiritUnreserved)) {
+          issues.push(`poe2 ${locale}: selecting Companion did not reserve Spirit (${beforeSpectreCalc.spiritUnreserved} -> ${afterSpectreCalc.spiritUnreserved})`);
+        }
+        const persistedMinion = await cdp.evaluate(
+          `JSON.parse(localStorage.getItem('webpob_state_v1')).build.skills[1].gems[0].skillMinion`,
+        );
+        if (persistedMinion !== fx.expectedMonsterId) {
+          issues.push(`${fx.game} ${locale}: expected persisted skillMinion=${fx.expectedMonsterId}, got ${persistedMinion}`);
+        }
+
+        // Undo restores prior Spectre/Companion selection & DPS
+        await triggerUndo();
+        await waitForBrowser(cdp, `window.__WEBPOB_STATE__().calcReady`, `${fx.game} ${locale} Undo Spectre/Companion`);
+        const undoneCalc = await settledCalcSnapshot(cdp);
+        const undoneMinion = await cdp.evaluate(
+          `JSON.parse(localStorage.getItem('webpob_state_v1')).build.skills[1].gems[0].skillMinion ?? null`,
+        );
+        if (undoneMinion !== null || undoneCalc.totalDps !== beforeSpectreCalc.totalDps) {
+          issues.push(`${fx.game} ${locale}: Undo failed to restore prior state (minion=${undoneMinion}, dps=${undoneCalc.totalDps} vs ${beforeSpectreCalc.totalDps})`);
+        }
+
+        records.push({
+          game: fx.game,
+          locale,
+          topAddedDps: afterAddCalc.totalDps - initialCalc.totalDps,
+          spectreDpsGain: afterSpectreCalc.totalDps - beforeSpectreCalc.totalDps,
+        });
+      }
+    }
+    return { records };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -1981,6 +2255,8 @@ async function verifyFunctionalRegressions(port, builds, only = '') {
       (port, viewport) => verifyTimelessFinder(port, viewport, builds)],
     ['poe2', 'fn-items-runes-abyss-workbench', 'PoE 2 Rune Editor + Abyssal Sub-Sockets + Prefix/Suffix Rare Workbench',
       verifyItemsRunesAbyssWorkbench],
+    ['poe2', 'fn-skills-dps-sort-and-spectre', 'Dual-game support DPS sort/replace & trilingual Spectre/Companion selector',
+      verifySkillsDpsSortAndSpectre],
   ];
   if (only && !definitions.some(([, id]) => id === only)) throw new Error('Unknown functional check: ' + only);
   const checks = [];

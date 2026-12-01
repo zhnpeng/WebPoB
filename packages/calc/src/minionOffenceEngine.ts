@@ -11,7 +11,7 @@ import {
   KeywordFlag,
   ModFlag,
 } from '@webpob/core';
-import { getRuleset, POE1_MINION_PROFILES } from '@webpob/data';
+import { findSpectreCompanionEntry, getRuleset, POE1_MINION_PROFILES } from '@webpob/data';
 import {
   type MinionBaseProfile,
   type SkillDataMap,
@@ -160,7 +160,50 @@ export function resolvePoe2MinionProfile(
   } else if (gem?.gemId === 'poe2_skeletalsniper') {
     damage = 1.15; attackTime = 1.5; spread = 0.3;
   } else {
-    return fallback;
+    const catalogEntry = findSpectreCompanionEntry('poe2', gem?.skillMinion, gem?.nameSpec);
+    if (!catalogEntry) return fallback;
+    const monsterBase = Math.floor(POE2_MONSTER_DAMAGE[level * 2 - 1]!) * catalogEntry.damageMult;
+    const minRoll = Math.floor(monsterBase * (1 - spread));
+    const maxRoll = Math.floor(monsterBase * (1 + spread));
+    if (catalogEntry.isSpell) {
+      const element = catalogEntry.spellElement ?? 'Cold';
+      return {
+        ...fallback,
+        physicalMin: element === 'Physical' ? minRoll : 0,
+        physicalMax: element === 'Physical' ? maxRoll : 0,
+        elementalDamage: element === 'Physical' ? undefined : { [element]: [minRoll, maxRoll] },
+        baseDamage: undefined,
+        attacksPerSecond: 0,
+        castTime: catalogEntry.attackTime,
+        critChance: catalogEntry.critChance,
+        critMultiplier: 200,
+        damageEffectivenessPct: 100,
+        baseLevel: level,
+        poe2MonsterDamage: true,
+        isSpell: true,
+        minionSkillTypes: [...catalogEntry.minionSkillTypes],
+        modFlags: catalogEntry.modFlags,
+        keywordFlags: catalogEntry.keywordFlags,
+      };
+    }
+    return {
+      ...fallback,
+      physicalMin: minRoll,
+      physicalMax: maxRoll,
+      elementalDamage: undefined,
+      baseDamage: undefined,
+      attacksPerSecond: 1 / catalogEntry.attackTime,
+      critChance: catalogEntry.critChance,
+      critMultiplier: 200,
+      damageEffectivenessPct: 100,
+      baseLevel: level,
+      poe2MonsterDamage: true,
+      isSpell: false,
+      minionSkillTypes: [...catalogEntry.minionSkillTypes],
+      modFlags: catalogEntry.modFlags,
+      keywordFlags: catalogEntry.keywordFlags,
+      ...(catalogEntry.conversions ? { conversions: catalogEntry.conversions } : {}),
+    };
   }
   const baseDamage = Math.floor(hostile ? POE2_MONSTER_DAMAGE[level * 2 - 1]! : poe2MinionDamageAtLevel(level)) * damage;
   return {
@@ -247,10 +290,11 @@ export function hasConfiguredPoe2Companion(
   return groups.some((group) => group.enabled &&
     (!group.weaponSets?.length || group.weaponSets.includes(activeWeaponSet)) && group.gems.some((gem) => {
       const def = gem.enabled ? lookup(gem.gemId) : undefined;
-      if (!def?.skillTypes?.includes('CreatesCompanion')) return false;
-      if (['poe2_summonbeast', 'poe2_summonspectre'].includes(gem.gemId) &&
+      const isTameBeast = gem.gemId === 'poe2_tamebeast';
+      if (!def?.skillTypes?.includes('CreatesCompanion') && !isTameBeast) return false;
+      if (['poe2_summonbeast', 'poe2_tamebeast', 'poe2_summonspectre'].includes(gem.gemId) &&
         (!gem.skillMinion?.trim() || /^(?:none|nil)$/i.test(gem.skillMinion.trim()))) return false;
-      return Boolean(resolvePoe2MinionProfile(gem, def.minionBase));
+      return Boolean(resolvePoe2MinionProfile(gem, def?.minionBase));
     }));
 }
 
@@ -262,8 +306,9 @@ export function resolvePoe2PersistentMinionTypes(
     .flatMap(group => group.gems.filter(gem => {
       const def = lookup(gem.gemId);
       if (!gem.enabled || def?.category !== 'active') return false;
-      if (['poe2_summonspectre', 'poe2_summonbeast'].includes(gem.gemId) && !gem.skillMinion) return false;
-      return def.skillTypes?.includes('Minion') && def.skillTypes.includes('Persistent');
+      if (['poe2_summonspectre', 'poe2_summonbeast', 'poe2_tamebeast'].includes(gem.gemId) &&
+        (!gem.skillMinion?.trim() || /^(?:none|nil)$/i.test(gem.skillMinion.trim()))) return false;
+      return def.skillTypes?.includes('Minion') && (def.skillTypes.includes('Persistent') || gem.gemId === 'poe2_tamebeast');
     }).map(gem => gem.gemId))).size;
 }
 

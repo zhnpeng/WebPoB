@@ -861,9 +861,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   const poe2PersistentSupFamilyBest = new Map<string, { def: GemDefinition; effLevel: number; tier: number }>();
   const poe2OnHitSupportBuffs = new Map<string, { mod: CompiledGemMod; source: string }>();
   const resolvePoe2PersistentSupFamily = (
-    supNameL: string,
+    supNameRaw: string,
   ): { family: string; tier: number } | null => {
-    for (const fam of ['precision', 'clarity', 'vitality', 'mysticism', 'herbalism', 'cannibalism'] as const) {
+    const supNameL = supNameRaw.toLowerCase();
+    for (const fam of ['precision', 'clarity', 'vitality', 'mysticism', 'herbalism', 'cannibalism', 'direstrike'] as const) {
       if (supNameL === fam || supNameL === `${fam} i`) return { family: fam, tier: 1 };
       if (supNameL === `${fam} ii`) return { family: fam, tier: 2 };
     }
