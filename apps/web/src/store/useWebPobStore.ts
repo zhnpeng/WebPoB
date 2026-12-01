@@ -510,10 +510,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const ascStartId = getAscendancyStartNodeId(tree, cur.ascendancyId);
       const rootIds = ascStartId ? [startId, ascStartId] : [startId];
 
-      // Auto-seed ascendancy start node when user clicks an ascendancy node for the first time
+      // Auto-seed ascendancy start node only when allocating an ascendancy node for the first time
       const clickedNode = tree.nodes[nodeId];
+      const isCurrentlyAllocated = cur.tree.allocatedNodeIds.includes(nodeId);
       const baseAlloc =
-        clickedNode?.ascendancyId && ascStartId && !cur.tree.allocatedNodeIds.includes(ascStartId)
+        !isCurrentlyAllocated &&
+        clickedNode?.ascendancyId &&
+        ascStartId &&
+        !cur.tree.allocatedNodeIds.includes(ascStartId)
           ? [...cur.tree.allocatedNodeIds, ascStartId]
           : cur.tree.allocatedNodeIds;
 

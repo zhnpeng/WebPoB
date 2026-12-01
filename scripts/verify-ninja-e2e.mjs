@@ -1725,6 +1725,177 @@ async function verifyFunctionalRegressions(port, builds) {
     });
   }
 
+  // Functional Check 4: Real Canvas single-node deallocation anti-wipe + Undo + Tree Spec Clone
+  {
+    const id = 'fn-passive-tree-dealloc-undo';
+    const stormweaver = builds.find((b) => b.id === 'poe2-stormweaver-spark');
+    const target = await createPageTarget(port);
+    const cdp = new CdpClient(target.webSocketDebuggerUrl);
+    const issues = [];
+    const pageErrors = [];
+    const consoleErrors = [];
+    try {
+      await cdp.connect();
+      await cdp.send('Page.enable');
+      await cdp.send('Runtime.enable');
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 1440,
+        height: 860,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      cdp.on('Runtime.exceptionThrown', (p) => pageErrors.push(String(p.exceptionDetails?.text || 'exception')));
+      cdp.on('Runtime.consoleAPICalled', (p) => {
+        if (p.type === 'error') consoleErrors.push((p.args || []).map((a) => a.value ?? a.description).join(' '));
+      });
+
+      if (!stormweaver?.pobCode) {
+        issues.push('Missing poe2-stormweaver-spark fixture for passive tree deallocation check');
+      } else {
+        await cdp.send('Storage.clearDataForOrigin', {
+          origin: BASE_URL,
+          storageTypes: 'local_storage',
+        });
+        await cdp.send('Page.navigate', {
+          url: `${BASE_URL}/?lang=zh-CN#pob=${stormweaver.pobCode.trim()}`,
+        });
+
+        let beforeCount = 0;
+        const loadDeadline = Date.now() + 20_000;
+        while (Date.now() < loadDeadline) {
+          const snap = await cdp.evaluate(`(() => {
+            const st = typeof window.__WEBPOB_STATE__ === 'function' ? window.__WEBPOB_STATE__() : null;
+            const canvas = document.querySelector('canvas');
+            return st && canvas ? { ready: Boolean(st.calcReady), count: Number(st.build?.allocatedNodeCount || 0) } : null;
+          })()`);
+          if (snap && snap.ready && snap.count > 40) {
+            beforeCount = snap.count;
+            break;
+          }
+          await sleep(150);
+        }
+
+        if (beforeCount <= 40) {
+          issues.push(`Imported PoE 2 build failed to reach ready state with rich tree (beforeCount=${beforeCount})`);
+        } else {
+          // Search unique degree-1 allocated notable ("荒野之豹" / "The Wild Cat") and pan canvas center onto it
+          const center = await cdp.evaluate(`(async () => {
+            const input = Array.from(document.querySelectorAll('main input[type="text"]')).find(
+              (el) => el.offsetParent !== null,
+            );
+            if (!input) return { ok: false, reason: 'missing visible passive tree search input' };
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+            setter.call(input, '荒野之豹');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            await new Promise((r) => setTimeout(r, 150));
+            const jumpBtn = Array.from(document.querySelectorAll('main button')).find(
+              (b) => b.offsetParent !== null && b.getAttribute('title') === 'Jump to next match',
+            );
+            if (!jumpBtn) return { ok: false, reason: 'search did not match target notable 荒野之豹' };
+            jumpBtn.click();
+            await new Promise((r) => setTimeout(r, 600));
+            input.blur();
+            const canvas = document.querySelector('canvas');
+            if (!canvas) return { ok: false, reason: 'missing passive tree canvas' };
+            const rect = canvas.getBoundingClientRect();
+            return { ok: true, cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2 };
+          })()`);
+
+          if (!center?.ok) {
+            issues.push(`Failed to focus target notable on canvas: ${center?.reason || 'unknown'}`);
+          } else {
+            // Dispatch a real left-click at canvas center to unallocate the single target leaf node
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: center.cx, y: center.cy });
+            await sleep(60);
+            await cdp.send('Input.dispatchMouseEvent', {
+              type: 'mousePressed',
+              x: center.cx,
+              y: center.cy,
+              button: 'left',
+              clickCount: 1,
+            });
+            await cdp.send('Input.dispatchMouseEvent', {
+              type: 'mouseReleased',
+              x: center.cx,
+              y: center.cy,
+              button: 'left',
+              clickCount: 1,
+            });
+
+            let afterUnalloc = beforeCount;
+            const clickDeadline = Date.now() + 4_000;
+            while (Date.now() < clickDeadline) {
+              afterUnalloc = await cdp.evaluate(
+                `Number(window.__WEBPOB_STATE__?.()?.build?.allocatedNodeCount ?? -1)`,
+              );
+              if (afterUnalloc !== beforeCount) break;
+              await sleep(100);
+            }
+
+            if (afterUnalloc !== beforeCount - 1) {
+              issues.push(
+                `Unallocating 1 leaf notable on real Canvas expected allocatedNodeCount=${beforeCount - 1}, got ${afterUnalloc} (before=${beforeCount})`,
+              );
+            }
+
+            // Trigger Undo (Ctrl+Z) and confirm exact restoration
+            await cdp.evaluate(`(() => {
+              if (document.activeElement && typeof document.activeElement.blur === 'function') {
+                document.activeElement.blur();
+              }
+              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+            })()`);
+
+            let afterUndo = afterUnalloc;
+            const undoDeadline = Date.now() + 4_000;
+            while (Date.now() < undoDeadline) {
+              afterUndo = await cdp.evaluate(
+                `Number(window.__WEBPOB_STATE__?.()?.build?.allocatedNodeCount ?? -1)`,
+              );
+              if (afterUndo === beforeCount) break;
+              await sleep(100);
+            }
+            if (afterUndo !== beforeCount) {
+              issues.push(`Undo after Canvas unallocation expected allocatedNodeCount=${beforeCount}, got ${afterUndo}`);
+            }
+
+            // Verify multi-spec Clone button works without horizontal overflow
+            const cloneCheck = await cdp.evaluate(`(async () => {
+              const btn = document.querySelector('[data-testid="tree-spec-clone-btn"]');
+              if (!btn) return { ok: false, reason: 'missing tree-spec-clone-btn' };
+              btn.click();
+              await new Promise((r) => setTimeout(r, 200));
+              const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+              return { ok: true, overflow };
+            })()`);
+            if (!cloneCheck?.ok) {
+              issues.push(`Tree spec clone button check failed: ${cloneCheck?.reason || 'unknown'}`);
+            } else if (cloneCheck.overflow) {
+              issues.push('Horizontal overflow detected after cloning tree spec on Desktop');
+            }
+          }
+        }
+      }
+
+      for (const e of pageErrors) issues.push(`pageerror: ${e}`);
+      for (const e of consoleErrors) issues.push(`console.error: ${e}`);
+    } finally {
+      cdp.close();
+      await closePageTarget(port, target.id);
+    }
+    const passed = issues.length === 0;
+    checks.push({
+      game: 'poe2',
+      id,
+      title: 'Real Canvas single-node dealloc anti-wipe + Undo + Spec Clone',
+      className: 'Stormweaver',
+      ascendancyName: 'CanvasDeallocUndo',
+      durationMs: 0,
+      desktop: { passed, issues, pageErrors, consoleErrors },
+      mobile: { passed, issues: [], pageErrors: [], consoleErrors: [] },
+    });
+  }
+
   console.log('Checking PoE 1 Timeless Jewel finder, lazy LUTs and live equip impact...');
   checks.push({ game: 'poe1', id: 'fn-poe1-timeless-jewel-finder', title: 'Timeless seed search and live LUT equip impact',
     className: 'Juggernaut', ascendancyName: 'TimelessFinder', durationMs: 0,
