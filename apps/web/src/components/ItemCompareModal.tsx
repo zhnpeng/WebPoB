@@ -15,6 +15,7 @@ import { parseItemText } from '@webpob/codec';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { resolveLocalizedBaseName, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 
 const RARITY_COLOR: Record<ItemRarity, string> = {
@@ -196,7 +197,6 @@ export function ItemCompareModal({
   onClose: () => void;
 }) {
   const { locale, build, calc, addItem } = useWebPobStore();
-  const cn = locale !== 'en';
   const l = (zh: string, en: string) => uiText(locale, zh, en);
 
   const [draft, setDraft] = useState<Draft>(() => ({
@@ -379,8 +379,7 @@ export function ItemCompareModal({
     setPasteOpen(false);
   };
 
-  const displayItemName = (item: Item) => (cn && item.nameZh ? item.nameZh : item.name);
-  const displayBaseName = (item: Item) => (cn && item.baseNameZh ? item.baseNameZh : item.baseName);
+  const displayItem = (item: Item) => resolveLocalizedItemDisplay(item, locale, build.game);
 
   const rarityLabel: Record<ItemRarity, string> = {
     NORMAL: l('普通', 'Normal'),
@@ -485,12 +484,12 @@ export function ItemCompareModal({
               >
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold truncate">{displayItemName(equippedItem)}</span>
+                    <span className="text-sm font-bold truncate">{displayItem(equippedItem).displayName}</span>
                     <span className="text-[10px] px-1.5 py-0.5 rounded border border-current/40 uppercase">
                       {rarityLabel[equippedItem.rarity]}
                     </span>
                   </div>
-                  <div className="text-xs text-zinc-400">{displayBaseName(equippedItem)}</div>
+                  <div className="text-xs text-zinc-400">{displayItem(equippedItem).subtitle}</div>
                   <div className="text-[11px] font-mono text-zinc-400">
                     {l('品质', 'Quality')} {equippedItem.quality}%
                   </div>
@@ -614,7 +613,7 @@ export function ItemCompareModal({
                 {l('基底', 'Base Type')}
               </span>
               <div className="px-2 py-1.5 rounded bg-[#0b0e16] border border-[#232838] text-xs text-zinc-300 font-mono truncate">
-                {draft.baseName || '—'}
+                {draft.baseName ? resolveLocalizedBaseName(draft.baseName, locale, build.game) : '—'}
               </div>
             </label>
 

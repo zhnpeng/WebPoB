@@ -3,8 +3,6 @@ import { ClipboardPaste, Copy, ExternalLink, FlaskConical, GitCompareArrows, Ham
 import type { EquipmentSlotId, Item } from '@webpob/core';
 import {
   getBaseItemStats,
-  getLocalizedBaseName,
-  getLocalizedUniqueName,
   getPresetItemsForGame,
   getRuleset,
   getUniquesForGame,
@@ -17,6 +15,7 @@ import type { RankedUniqueUpgrade } from '@webpob/calc';
 import { resolveItemEffectiveStats, type ResolvedItemStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { buildItemTradeSearchUrl, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
@@ -77,24 +76,6 @@ const UNIQUE_SLOT_FILTERS = [
   'Flask 1',
   'Jewel',
 ] as const;
-
-function buildTradeSearchUrl(item: Item, game: 'poe1' | 'poe2', cn: boolean): string {
-  const query = item.rarity === 'UNIQUE' ? { name: item.name, type: item.baseName } : { type: item.baseName };
-  const payload = JSON.stringify({
-    query: {
-      status: { option: 'online' },
-      ...query,
-    },
-    sort: { price: 'asc' },
-  });
-  const encoded = encodeURIComponent(payload);
-  if (cn && game === 'poe1') {
-    return `https://poe.game.qq.com/trade/search/Standard?q=${encoded}`;
-  }
-  return game === 'poe2'
-    ? `https://www.pathofexile.com/trade2/search/poe2/Standard?q=${encoded}`
-    : `https://www.pathofexile.com/trade/search/Standard?q=${encoded}`;
-}
 
 const CRAFT_AFFIX_POOL: Record<'weapon' | 'armour' | 'accessory', Array<{ en: string; zh: string }>> = {
   weapon: [
@@ -359,29 +340,14 @@ export function ItemsTab() {
         ? u.zh || u.en
         : u.en;
 
-  const displayName = (item: Item) => {
-    if (locale === 'en') return item.name;
-    if (locale === 'zh-TW') {
-      if (item.nameZhTw) return item.nameZhTw;
-      const fromOverlay = getLocalizedUniqueName(item.name, 'zh-TW', build.game);
-      if (fromOverlay !== item.name) return fromOverlay;
-      if (item.nameZh) return toTraditionalZh(item.nameZh);
-      return item.name;
-    }
-    return item.nameZh || item.name;
-  };
+  const displayName = (item: Item) =>
+    resolveLocalizedItemDisplay(item, locale, build.game).displayName;
 
-  const displayBase = (item: Item) => {
-    if (locale === 'en') return item.baseName;
-    if (locale === 'zh-TW') {
-      if (item.baseNameZhTw) return item.baseNameZhTw;
-      const fromOverlay = getLocalizedBaseName(item.baseName, 'zh-TW', build.game);
-      if (fromOverlay !== item.baseName) return fromOverlay;
-      if (item.baseNameZh) return toTraditionalZh(item.baseNameZh);
-      return item.baseName;
-    }
-    return item.baseNameZh || item.baseName;
-  };
+  const displayBase = (item: Item) =>
+    resolveLocalizedItemDisplay(item, locale, build.game).displayBase;
+
+  const displaySubtitle = (item: Item) =>
+    resolveLocalizedItemDisplay(item, locale, build.game).subtitle;
 
   const equippedItem = build.equipped[selectedSlot]
     ? build.items[build.equipped[selectedSlot]!]
@@ -786,7 +752,9 @@ export function ItemsTab() {
             {equippedItem && (
               <div className="flex items-center gap-2">
                 <a
-                  href={buildTradeSearchUrl(equippedItem, build.game, locale === 'zh-CN')}
+                  href={buildItemTradeSearchUrl(equippedItem, build.game, {
+                    realm: locale === 'zh-CN' ? 'tencent' : 'intl',
+                  })}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35"
@@ -805,7 +773,7 @@ export function ItemsTab() {
             <div className={`rounded border p-3 bg-[#0b0d14] space-y-2 ${RARITY_COLOR[equippedItem.rarity]}`}>
               <div>
                 <div className="text-sm font-bold">{displayName(equippedItem)}</div>
-                <div className="text-xs text-zinc-400">{displayBase(equippedItem)}</div>
+                <div className="text-xs text-zinc-400">{displaySubtitle(equippedItem)}</div>
               </div>
               {(resolvedEquipped?.armourStats || resolvedEquipped?.weaponStats) && (
                 <div className="text-xs text-zinc-300 border-t border-[#232838] pt-2 flex flex-wrap gap-3 font-mono">
@@ -1070,10 +1038,14 @@ export function ItemsTab() {
                           if (selectedSlot.startsWith('Flask ') && !build.activeFlaskSlots?.[selectedSlot]) {
                             toggleFlaskActive(selectedSlot);
                           }
+                          const freshName = resolveLocalizedItemDisplay(fresh, locale, build.game).displayName;
                           setStatusMsg({
                             ok: true,
-                            text:
-                              uiText(locale, `已穿戴推荐暗金 ${fresh.nameZh ?? fresh.name} → ${getSlotLabel(locale, selectedSlot)}`, `Equipped ${fresh.name} → ${getSlotLabel(locale, selectedSlot)}`),
+                            text: uiText(
+                              locale,
+                              `已穿戴推荐暗金 ${freshName} → ${getSlotLabel(locale, selectedSlot)}`,
+                              `Equipped ${freshName} → ${getSlotLabel(locale, selectedSlot)}`,
+                            ),
                           });
                         }}
                         className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/50 shrink-0 cursor-pointer"

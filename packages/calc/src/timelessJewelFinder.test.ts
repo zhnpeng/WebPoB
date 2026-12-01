@@ -240,17 +240,36 @@ describe('PoE 1 Timeless Jewel Finder — real LUT reverse search and calculatio
     expect(() => buildTimelessJewelItemText({ jewelKey: 'lethalPride', seed: 10000, conqueror: 'Kiloava' })).toThrow(RangeError);
   });
 
-  it('builds official Trade count-OR queries with exact seed bounds and no accidental gap matches', () => {
+  it('builds official Trade count-OR queries with exact seed bounds, no hardcoded /Standard, and Chinese Tencent names/types', () => {
     for (const jewel of listTimelessFinderJewels('en')) for (const realm of ['intl', 'tencent'] as const) {
       const result = buildTimelessTradeQueryJson({ jewelKey: jewel.id, seeds: [jewel.minSeed, jewel.maxSeed, jewel.minSeed], realm });
       expect(result.tradeBaseUrl).toBe(realm === 'intl' ? 'https://www.pathofexile.com/trade/search' : 'https://poe.game.qq.com/trade/search');
+      expect(result.tradeUrl).not.toContain('/Standard');
+      expect(result.tradeUrl.startsWith(`${result.tradeBaseUrl}?q=`)).toBe(true);
       const query = JSON.parse(result.queryJson).query;
+      expect(query.status.option).toBe('any');
+      if (realm === 'tencent') {
+        expect(query.name).toMatch(/[\u3400-\u9fff]/);
+        expect(query.type).toMatch(/[\u3400-\u9fff]/);
+      } else {
+        expect(query.name).toBe(jewel.name);
+        expect(query.type).toMatch(/Jewel$/);
+      }
       expect(query.stats[0].type).toBe('count');
       expect(query.stats[0].value.min).toBe(1);
       expect(query.stats[0].filters).toHaveLength(2);
       expect(query.stats[0].filters[0].id).toBe(`explicit.pseudo_timeless_jewel_${jewel.conquerors[0]!.id.toLowerCase()}`);
       for (const filter of query.stats[0].filters) expect(filter.value.min).toBe(filter.value.max);
     }
+    const stdIntl = buildTimelessTradeQueryJson({ jewelKey: 'lethalPride', seeds: [12000], realm: 'intl', league: 'standard', status: 'securable' });
+    expect(stdIntl.tradeBaseUrl).toBe('https://www.pathofexile.com/trade/search/Standard');
+    expect(JSON.parse(stdIntl.queryJson).query.status.option).toBe('securable');
+    const stdCn = buildTimelessTradeQueryJson({ jewelKey: 'lethalPride', seeds: [12000], realm: 'tencent', league: 'standard', status: 'online' });
+    expect(stdCn.tradeBaseUrl).toBe('https://poe.game.qq.com/trade/search/%E6%B0%B8%E4%B9%85');
+    expect(stdCn.tradeUrl).not.toContain('/Standard');
+    expect(JSON.parse(stdCn.queryJson).query.name).toBe('致命的骄傲');
+    expect(JSON.parse(stdCn.queryJson).query.type).toBe('永恒珠宝');
+    expect(JSON.parse(stdCn.queryJson).query.status.option).toBe('online');
     expect(() => buildTimelessTradeQueryJson({ jewelKey: 'lethalPride', seeds: [] })).toThrow(RangeError);
   });
 });

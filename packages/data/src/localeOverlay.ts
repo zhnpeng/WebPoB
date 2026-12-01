@@ -5,13 +5,21 @@ import type {
   Locale,
   PassiveTreeData,
 } from '@webpob/core';
+import { lookupBaseNameZh, lookupBaseNameZhTw } from './baseItems.js';
 import { getClassesForGame } from './classes.js';
 import type { ClusterNotableDef } from './clusters.js';
 import { getAllClusterNotables } from './clusters.js';
 import { getGemsForGame } from './gems.js';
 import { getTreeForGame } from './trees.js';
 import type { CompactUniqueEntry } from './uniques.js';
-import { getUniquesForGame } from './uniques.js';
+import {
+  getUniquesForGame,
+  lookupUniqueBaseNameZh,
+  lookupUniqueBaseNameZhTw,
+  lookupUniqueNameZh,
+  lookupUniqueNameZhTw,
+  refreshUniqueLocaleIndex,
+} from './uniques.js';
 
 export interface LocaleOverlayPack {
   game: GameId;
@@ -181,6 +189,7 @@ export function registerLocaleOverlay(
   applyLocaleOverlayToTree(getTreeForGame(game));
   applyLocaleOverlayToGems(game, getGemsForGame(game));
   applyLocaleOverlayToUniques(game, getUniquesForGame(game));
+  refreshUniqueLocaleIndex(game);
   if (game === 'poe1') {
     applyLocaleOverlayToClusters(getAllClusterNotables());
   }
@@ -188,8 +197,11 @@ export function registerLocaleOverlay(
   return pack;
 }
 
+const HAS_CJK_RE = /[\u3400-\u9fff]/;
+
 /**
- * Looks up the official Traditional Chinese base item name when the `zh-TW` overlay is loaded.
+ * Looks up the localized base item name for `zh-CN` (loaded bases + uniques + CN aliases)
+ * or `zh-TW` (official TW overlay + loaded bases/uniques).
  */
 export function getLocalizedBaseName(
   enBaseName: string,
@@ -198,15 +210,24 @@ export function getLocalizedBaseName(
   fallbackZh?: string,
 ): string {
   if (locale === 'en') return enBaseName;
+  const key = enBaseName.toLowerCase().trim();
   if (locale === 'zh-TW') {
-    const tw = baseLookupLower[game].get(enBaseName.toLowerCase().trim());
-    if (tw) return tw;
+    const overlayTw = baseLookupLower[game].get(key);
+    const tw = overlayTw && (overlayTw !== enBaseName || HAS_CJK_RE.test(overlayTw))
+      ? overlayTw
+      : lookupBaseNameZhTw(enBaseName, game) ?? lookupUniqueBaseNameZhTw(enBaseName, game);
+    if (tw && (tw !== enBaseName || HAS_CJK_RE.test(tw))) return tw;
+  }
+  if (locale === 'zh-CN') {
+    const cn = lookupBaseNameZh(enBaseName, game) ?? lookupUniqueBaseNameZh(enBaseName, game);
+    if (cn) return cn;
   }
   return fallbackZh || enBaseName;
 }
 
 /**
- * Looks up the official Traditional Chinese unique item name when the `zh-TW` overlay is loaded.
+ * Looks up the localized unique item name for `zh-CN` (loaded uniques + curated aliases)
+ * or `zh-TW` (official TW overlay + loaded uniques + curated aliases).
  */
 export function getLocalizedUniqueName(
   enName: string,
@@ -215,9 +236,17 @@ export function getLocalizedUniqueName(
   fallbackZh?: string,
 ): string {
   if (locale === 'en') return enName;
+  const key = enName.toLowerCase().trim();
   if (locale === 'zh-TW') {
-    const tw = uniqueLookupLower[game].get(enName.toLowerCase().trim());
-    if (tw) return tw;
+    const overlayTw = uniqueLookupLower[game].get(key);
+    const tw = overlayTw && (overlayTw !== enName || HAS_CJK_RE.test(overlayTw))
+      ? overlayTw
+      : lookupUniqueNameZhTw(enName, game);
+    if (tw && (tw !== enName || HAS_CJK_RE.test(tw))) return tw;
+  }
+  if (locale === 'zh-CN') {
+    const cn = lookupUniqueNameZh(enName, game);
+    if (cn) return cn;
   }
   return fallbackZh || enName;
 }

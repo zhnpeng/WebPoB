@@ -199,16 +199,94 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   重革腰带: 'Heavy Belt',
 };
 
+/** Well-known PoE 1 CN base names not covered by unique item base catalogs. */
+export const POE1_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
+  中型星团珠宝: 'Medium Cluster Jewel',
+  大型星团珠宝: 'Large Cluster Jewel',
+  小型星团珠宝: 'Small Cluster Jewel',
+  永恒珠宝: 'Timeless Jewel',
+  钴蓝珠宝: 'Cobalt Jewel',
+  赤红珠宝: 'Crimson Jewel',
+  翠绿珠宝: 'Viridian Jewel',
+  三相珠宝: 'Prismatic Jewel',
+  凶残之凝珠宝: 'Murderous Eye Jewel',
+  锐利之凝珠宝: 'Searching Eye Jewel',
+  安睡之凝珠宝: 'Hypnotic Eye Jewel',
+  苍白之凝珠宝: 'Ghastly Eye Jewel',
+  聚合之凝珠宝: 'Assembled Eye Jewel',
+  翠玉药剂: 'Jade Flask',
+  神圣生命药剂: 'Divine Life Flask',
+  永恒生命药剂: 'Eternal Life Flask',
+  圣化生命药剂: 'Hallowed Life Flask',
+  神圣魔力药剂: 'Divine Mana Flask',
+  永恒魔力药剂: 'Eternal Mana Flask',
+  异色鞋: 'Two-Toned Boots',
+  擒拿手套: 'Gripped Gloves',
+  蔚蓝戒指: 'Cerulean Ring',
+  齿轮戒指: 'Cogwork Ring',
+  螺旋戒指: 'Helical Ring',
+  朴实护身符: 'Simplex Amulet',
+  聚焦护身符: 'Focused Amulet',
+  暴雪之冠: 'Blizzard Crown',
+  大恶魔头冠: 'Archdemon Crown',
+};
+
+function buildInverseAliasMap(aliases: Readonly<Record<string, string>>): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const [zh, en] of Object.entries(aliases)) {
+    const key = en.toLowerCase();
+    if (!map.has(key)) map.set(key, zh);
+  }
+  return map;
+}
+
+const POE1_EN_TO_CN_BASE_ALIASES = buildInverseAliasMap(POE1_CN_BASE_ALIASES);
+const POE2_EN_TO_CN_BASE_ALIASES = buildInverseAliasMap(POE2_CN_BASE_ALIASES);
+
 const dynamicBases: Record<GameId, Record<string, BaseItemStatsEntry>> = {
   poe1: {},
   poe2: {},
 };
 const loadedBasesFlag: Partial<Record<GameId, boolean>> = {};
 const localizedBaseNames: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+const baseNameEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+const baseNameEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const baseNameCatalogCache: Partial<Record<GameId, {
   known: Set<string>;
   candidates: ReadonlyArray<readonly [string, string]>;
 }>> = {};
+
+/** Looks up a Simplified Chinese base name from loaded base contracts and curated aliases. */
+export function lookupBaseNameZh(enBaseName: string, game: GameId): string | undefined {
+  const trimmed = enBaseName.trim();
+  if (!trimmed) return undefined;
+  const aliases = game === 'poe2' ? POE2_EN_TO_CN_BASE_ALIASES : POE1_EN_TO_CN_BASE_ALIASES;
+  const direct = (raw: string): string | undefined => {
+    const key = raw.toLowerCase();
+    return baseNameEnToZh[game].get(key) ?? aliases.get(key);
+  };
+  const exact = direct(trimmed);
+  if (exact) return exact;
+  if (/^Superior\s+/i.test(trimmed)) {
+    const inner = direct(trimmed.replace(/^Superior\s+/i, ''));
+    if (inner) return inner;
+  }
+  if (game === 'poe2') {
+    const tiered = trimmed.match(/^(Advanced|Expert)\s+(.+)$/i);
+    if (tiered) {
+      const inner = direct(tiered[2]!);
+      if (inner) return `${tiered[1]!.toLowerCase() === 'expert' ? '专家' : '进阶'}${inner}`;
+    }
+  }
+  return undefined;
+}
+
+/** Looks up a Traditional Chinese base name supplied directly on loaded base contracts. */
+export function lookupBaseNameZhTw(enBaseName: string, game: GameId): string | undefined {
+  const trimmed = enBaseName.trim();
+  if (!trimmed) return undefined;
+  return baseNameEnToZhTw[game].get(trimmed.toLowerCase());
+}
 
 const POE2_NON_EQUIPMENT_BASES = [
   ...['Lesser', 'Medium', 'Greater', 'Grand', 'Giant', 'Colossal', 'Gargantuan', 'Transcendent', 'Ultimate']
@@ -282,8 +360,14 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
       entry.implicit = compact.i;
     }
     target[name] = entry;
-    if (compact.zh) localizedBaseNames[payload.game].set(compact.zh, name);
-    if (compact.zhTw) localizedBaseNames[payload.game].set(compact.zhTw, name);
+    if (compact.zh) {
+      localizedBaseNames[payload.game].set(compact.zh, name);
+      baseNameEnToZh[payload.game].set(name.toLowerCase(), compact.zh);
+    }
+    if (compact.zhTw) {
+      localizedBaseNames[payload.game].set(compact.zhTw, name);
+      baseNameEnToZhTw[payload.game].set(name.toLowerCase(), compact.zhTw);
+    }
     count++;
   }
   loadedBasesFlag[payload.game] = true;

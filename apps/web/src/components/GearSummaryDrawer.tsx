@@ -15,10 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import type { Build, EquipmentSlotId, Item, ItemRarity, Locale } from '@webpob/core';
-import { getLocalizedUniqueName, getRuleset } from '@webpob/data';
+import { getRuleset } from '@webpob/data';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
-import { getSlotLabel, normalizeStatLineToEn, toTraditionalZh, uiText } from '@webpob/i18n';
+import { getSlotLabel, normalizeStatLineToEn, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { buildTradeSearchUrlWithPayload, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 
 const RARITY_TEXT: Record<ItemRarity, string> = {
   NORMAL: 'text-zinc-200',
@@ -360,7 +361,7 @@ const TRADE_STAT_IDS: Partial<Record<TradeFilterId, TradeStatRef>> = {
 
 interface TradeQueryPayload {
   query: {
-    status: { option: 'online' };
+    status: { option: 'any' | 'securable' | 'online' };
     stats: Array<{ type: 'and'; filters: Array<{ id: string; value: { min: number }; disabled: boolean }> }>;
     filters: Record<string, unknown>;
   };
@@ -401,7 +402,7 @@ function buildTradeQuery(
 
   return {
     query: {
-      status: { option: 'online' },
+      status: { option: 'any' },
       stats: [{ type: 'and', filters: statFilters }],
       filters: extraFilters,
     },
@@ -410,14 +411,7 @@ function buildTradeQuery(
 }
 
 function tradeUrl(game: 'poe1' | 'poe2', realm: 'intl' | 'cn', payload: TradeQueryPayload): string {
-  const encoded = encodeURIComponent(JSON.stringify(payload));
-  if (game === 'poe2') {
-    return `https://www.pathofexile.com/trade2/search/poe2/Standard?q=${encoded}`;
-  }
-  if (realm === 'cn') {
-    return `https://poe.game.qq.com/trade/search/Standard?q=${encoded}`;
-  }
-  return `https://www.pathofexile.com/trade/search/Standard?q=${encoded}`;
+  return buildTradeSearchUrlWithPayload(game, realm === 'cn' ? 'tencent' : 'intl', payload, 'current');
 }
 
 function StatCell({
@@ -690,11 +684,7 @@ export function GearSummaryDrawer({
                     <span className="flex-1 min-w-0 truncate">
                       {item ? (
                         <span className={`font-semibold ${RARITY_TEXT[item.rarity]}`}>
-                          {locale === 'zh-TW'
-                            ? item.nameZhTw || getLocalizedUniqueName(item.name, 'zh-TW', build.game, item.nameZh ? toTraditionalZh(item.nameZh) : undefined)
-                            : cn && item.nameZh
-                              ? item.nameZh
-                              : item.name}
+                          {resolveLocalizedItemDisplay(item, locale, build.game).displayName}
                         </span>
                       ) : (
                         <span className={isMissingCore ? 'text-amber-300/80 italic' : 'text-zinc-600 italic'}>
