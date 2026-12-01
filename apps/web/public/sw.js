@@ -1,4 +1,4 @@
-const CACHE_NAME = 'webpob-offline-v4';
+const CACHE_NAME = 'webpob-offline-v5';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -20,13 +20,17 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Content-hashed build assets (/assets/*) are immutable: cache-first
+  // Content-hashed build assets (/assets/*) are immutable: cache-first.
+  // Never cache SPA text/html fallbacks returned when a stale asset hash is requested after deploy.
   if (url.pathname.includes('/assets/')) {
     event.respondWith(
       caches.match(req).then((cached) => {
-        if (cached) return cached;
+        if (cached && !/text\/html/i.test(cached.headers.get('content-type') || '')) {
+          return cached;
+        }
         return fetch(req).then((res) => {
-          if (res.ok) {
+          const contentType = res.headers.get('content-type') || '';
+          if (res.ok && !/text\/html/i.test(contentType)) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
           }

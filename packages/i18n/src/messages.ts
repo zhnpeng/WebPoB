@@ -840,8 +840,61 @@ export function t(locale: Locale, key: MessageKey): string {
   return UI_MESSAGES[locale][key] ?? UI_MESSAGES.en[key] ?? key;
 }
 
-export function getSlotLabel(locale: Locale, slot: EquipmentSlotId): string {
-  const entry = SLOT_LABELS[slot];
-  if (locale === 'zh-TW') return entry.zhTw;
-  return locale === 'zh-CN' ? entry.zh : entry.en;
+const SLOT_LABEL_ALIASES: Record<string, EquipmentSlotId> = {
+  head: 'Helmet',
+  body: 'Body Armour',
+  arm: 'Gloves',
+  hands: 'Gloves',
+  leg: 'Boots',
+  feet: 'Boots',
+  'main hand': 'Weapon 1',
+  offhand: 'Weapon 2',
+  'off hand': 'Weapon 2',
+  'left ring': 'Ring 1',
+  'right ring': 'Ring 2',
+};
+
+export function getSlotLabel(locale: Locale, slot: EquipmentSlotId | string): string {
+  if (typeof slot !== 'string') return '';
+  const trimmed = slot.trim();
+  if (!trimmed) return '';
+
+  const pick = (entry: { en: string; zh: string; zhTw: string }) => {
+    if (locale === 'zh-TW') return entry.zhTw;
+    return locale === 'zh-CN' ? entry.zh : entry.en;
+  };
+
+  const direct = SLOT_LABELS[trimmed as EquipmentSlotId];
+  if (direct) return pick(direct);
+
+  const aliasTarget = SLOT_LABEL_ALIASES[trimmed.toLowerCase()];
+  if (aliasTarget) return pick(SLOT_LABELS[aliasTarget]);
+
+  const abyssalMatch = trimmed.match(/^(.+?)\s+Abyssal\s+Socket(?:\s+(\d+))?$/i);
+  if (abyssalMatch) {
+    const baseLabel = getSlotLabel(locale, abyssalMatch[1]!);
+    const idx = abyssalMatch[2] ? ` ${abyssalMatch[2]}` : '';
+    if (locale === 'zh-TW') return `${baseLabel} 深淵插槽${idx}`;
+    if (locale === 'zh-CN') return `${baseLabel} 深渊插槽${idx}`;
+    return `${baseLabel} Abyssal Socket${idx}`;
+  }
+
+  const jewelSocketMatch = trimmed.match(/^(.+?)\s+Jewel\s+Socket(?:\s+(\d+))?$/i);
+  if (jewelSocketMatch) {
+    const baseLabel = getSlotLabel(locale, jewelSocketMatch[1]!);
+    const idx = jewelSocketMatch[2] ? ` ${jewelSocketMatch[2]}` : '';
+    if (locale === 'zh-TW') return `${baseLabel} 珠寶插槽${idx}`;
+    if (locale === 'zh-CN') return `${baseLabel} 珠宝插槽${idx}`;
+    return `${baseLabel} Jewel Socket${idx}`;
+  }
+
+  const bareJewelMatch = trimmed.match(/^Jewel(?:\s+Socket)?(?:\s+(\d+))?$/i);
+  if (bareJewelMatch) {
+    const idx = bareJewelMatch[1] ? ` ${bareJewelMatch[1]}` : '';
+    if (locale === 'zh-TW') return `珠寶插槽${idx}`;
+    if (locale === 'zh-CN') return `珠宝插槽${idx}`;
+    return `Jewel Socket${idx}`;
+  }
+
+  return trimmed;
 }

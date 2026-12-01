@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -46,8 +46,10 @@ import {
   type AscendancyArtManifest,
 } from '../utils/ascendancyArt';
 
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+
 const SPATIAL_CELL_SIZE = 320;
-const TimelessFinder = lazy(() => import('./TimelessJewelFinderModal').then(module => ({ default: module.TimelessJewelFinderModal })));
+const TimelessFinder = lazyWithRetry(() => import('./TimelessJewelFinderModal').then(module => ({ default: module.TimelessJewelFinderModal })));
 
 function getNodeRadius(kind: PassiveNode['kind'], isFullOfficial: boolean): number {
   const scale = isFullOfficial ? 2.4 : 1;
