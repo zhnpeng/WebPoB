@@ -3,8 +3,12 @@ import type { CalcOutput } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
-const mocks = vi.hoisted(() => ({ calculate: vi.fn(), treeLoaded: vi.fn(() => true), tree: vi.fn() }));
-vi.mock('../workers/calcWorkerClient', () => ({ calculateBuildInWorker: mocks.calculate }));
+const mocks = vi.hoisted(() => ({ calculate: vi.fn(), warm: vi.fn(), treeLoaded: vi.fn(() => true), tree: vi.fn() }));
+vi.mock('../workers/calcWorkerClient', () => ({
+  calculateBuildInWorker: mocks.calculate,
+  warmCalcWorker: mocks.warm,
+  bootCalcWorkerEarly: vi.fn(),
+}));
 vi.mock('@webpob/data', async importOriginal => {
   const data = await importOriginal<typeof import('@webpob/data')>();
   return { ...data, hasOfficialTreeLoaded: mocks.treeLoaded, loadOfficialTree: mocks.tree,

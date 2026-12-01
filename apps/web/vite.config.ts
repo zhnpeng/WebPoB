@@ -125,8 +125,45 @@ function emitVersionJson(): Plugin {
   };
 }
 
+const BROWSER_ITEM_TEMPLATES_STUB = path.resolve(
+  __dirname,
+  '../../packages/i18n/src/officialItemTemplatesSource.browser.ts',
+);
+
+/**
+ * Replaces the 360 kB Node JSON template import with a zero-byte browser stub in
+ * both main-thread and Web Worker bundles; runtime loads `/data/i18n-item-templates.json`
+ * once and shares it via HTTP cache / Service Worker.
+ */
+function browserItemTemplatesPlugin(): Plugin {
+  return {
+    name: 'browser-item-templates-stub',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (
+        importer &&
+        importer.includes('packages/i18n') &&
+        /(?:^|\/)officialItemTemplatesSource(?:\.js|\.ts)?$/.test(source)
+      ) {
+        return BROWSER_ITEM_TEMPLATES_STUB;
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), emitVersionJson(), timelessR2Development()],
+  plugins: [
+    browserItemTemplatesPlugin(),
+    react(),
+    tailwindcss(),
+    emitVersionJson(),
+    timelessR2Development(),
+  ],
+  worker: {
+    format: 'es',
+    plugins: () => [browserItemTemplatesPlugin()],
+  },
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __GIT_SHA__: JSON.stringify(gitSha),

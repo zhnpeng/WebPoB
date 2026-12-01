@@ -33,8 +33,9 @@ import {
   loadOfficialUniques,
   removePassiveNodeWithWeaponSets,
 } from '@webpob/data';
+import { loadOfficialItemTemplates } from '@webpob/i18n';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
-import { calculateBuildInWorker } from '../workers/calcWorkerClient';
+import { calculateBuildInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
 import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/tattooEditor';
 import { canAllocateDisconnectedNode, pruneInvalidJumpNodes } from '../utils/passiveJumpAlloc';
 
@@ -369,21 +370,25 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     ensureOfficialDataLoaded: async (gameArg, treeVersionArg) => {
       const game = gameArg ?? get().build.game;
       const activeLocale = get().locale;
+      // Boot the calc Web Worker immediately in parallel with main-thread Stage 1 data fetches.
+      warmCalcWorker(game, treeVersionArg, activeLocale);
       // A specific historical tree version only short-circuits when THAT version is loaded.
       if (treeVersionArg ? hasOfficialTreeLoaded(game, treeVersionArg) : hasOfficialTreeLoaded(game)) {
-        if (activeLocale === 'zh-TW') {
-          await get().ensureLocaleOverlayLoaded(game, activeLocale);
-        }
+        await Promise.all([
+          loadOfficialItemTemplates('/data'),
+          activeLocale === 'zh-TW' ? get().ensureLocaleOverlayLoaded(game, activeLocale) : Promise.resolve(),
+        ]);
         return;
       }
       set({ dataLoading: true });
       try {
-        // Stage 1 (Critical Path): manifest + classes + passive tree + gems (+ zh-TW overlay when active)
+        // Stage 1 (Critical Path): manifest + classes + passive tree + gems + i18n item templates (+ zh-TW overlay when active)
         const manifest = await loadDataManifest('/data');
         const [, tree] = await Promise.all([
           loadOfficialClasses(game, '/data'),
           loadOfficialTree(game, '/data', treeVersionArg),
           loadOfficialGems(game),
+          loadOfficialItemTemplates('/data'),
           activeLocale === 'zh-TW'
             ? loadLocaleOverlay(game, 'zh-TW', '/data', manifest?.games?.[game]?.i18n?.['zh-TW'])
             : Promise.resolve(null),

@@ -5,8 +5,10 @@ import './index.css';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
+import { bootCalcWorkerEarly } from './workers/calcWorkerClient';
 
 installVitePreloadErrorHandler();
+bootCalcWorkerEarly();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

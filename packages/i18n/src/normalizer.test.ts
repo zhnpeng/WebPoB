@@ -1,5 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from './normalizer.js';
+import {
+  hasOfficialItemTemplatesLoaded,
+  localizeStatLine,
+  normalizeStatLineToEn,
+  normalizeStatLineToPoe2En,
+} from './normalizer.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 
 describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
@@ -402,6 +409,15 @@ describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
 
     for (const [zh, en] of cases) {
       expect(normalizeStatLineToEn(zh)).toBe(en);
+    }
+  });
+
+  it('keeps externalized browser i18n-item-templates.json byte-identical to Node templates and preloaded in Node', () => {
+    expect(hasOfficialItemTemplatesLoaded()).toBe(true);
+    const pkgPath = path.resolve(process.cwd(), 'packages/i18n/src/officialItemTemplates.json');
+    const pubPath = path.resolve(process.cwd(), 'apps/web/public/data/i18n-item-templates.json');
+    if (fs.existsSync(pkgPath) && fs.existsSync(pubPath)) {
+      expect(fs.readFileSync(pubPath, 'utf8')).toBe(fs.readFileSync(pkgPath, 'utf8'));
     }
   });
 });

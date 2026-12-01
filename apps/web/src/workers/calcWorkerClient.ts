@@ -87,6 +87,35 @@ function sendRequest<TRes extends AnySuccessResponse>(
   });
 }
 
+const warmedWorkerKeys = new Set<string>();
+
+/**
+ * Spawns the calc Web Worker immediately at app boot so the browser downloads
+ * and parses the worker bundle off the main thread in parallel with initial render.
+ */
+export function bootCalcWorkerEarly(): void {
+  getWorker();
+}
+
+/**
+ * Boots the calc Web Worker early and warms non-racing metadata datasets in parallel
+ * with main-thread Stage 1 loading (tree + gems), eliminating the cold-load serial waterfall.
+ */
+export function warmCalcWorker(game: Build['game'], treeVersion?: string, locale?: Locale): void {
+  if (typeof Worker === 'undefined') return;
+  const key = `${game}:${treeVersion ?? ''}:${locale ?? ''}`;
+  if (warmedWorkerKeys.has(key)) return;
+  warmedWorkerKeys.add(key);
+  void sendRequest<Extract<CalcWorkerResponse, { type: 'WARM_RESULT' }>>({
+    type: 'WARM',
+    game,
+    treeVersion,
+    locale,
+  }).catch(() => {
+    warmedWorkerKeys.delete(key);
+  });
+}
+
 /**
  * Computes full build offence/defence/breakdowns inside the background Web Worker
  * so the main UI bundle never downloads a duplicate ~1 MB copy of `@webpob/calc`.

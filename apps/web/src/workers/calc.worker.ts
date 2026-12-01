@@ -45,6 +45,7 @@ import {
   type TimelessSeedMatch,
 } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
+import { loadOfficialItemTemplates } from '@webpob/i18n';
 
 export type TimelessSearchOptions = Omit<TimelessSeedSearchParams, 'tree' | 'allocatedNodeIds' | 'locale'> & {
   devotionVariant1?: number; devotionVariant2?: number;
@@ -63,6 +64,7 @@ export interface NodePowerHeatItem {
 }
 
 export type CalcWorkerRequest =
+  | { type: 'WARM'; requestId: number; game: GameId; treeVersion?: string; locale?: Locale }
   | { type: 'SEARCH_TIMELESS_JEWEL'; requestId: number; build: Build; options: TimelessSearchOptions; locale?: Locale }
   | {
       type: 'CALC_BUILD';
@@ -117,6 +119,7 @@ export type CalcWorkerRequest =
     };
 
 export type CalcWorkerResponse =
+  | { type: 'WARM_RESULT'; requestId: number }
   | { type: 'SEARCH_TIMELESS_JEWEL_RESULT'; requestId: number; items: TimelessLiveMatch[] }
   | {
       type: 'CALC_BUILD_RESULT';
@@ -161,18 +164,19 @@ export type CalcWorkerResponse =
       message: string;
     };
 
-const gameDataPromises = new Map<GameId, Promise<void>>();
+const gameCoreDataPromises = new Map<GameId, Promise<void>>();
+const gameGemsPromises = new Map<GameId, Promise<void>>();
+const gameUniquesPromises = new Map<GameId, Promise<void>>();
 const treePromises = new Map<string, Promise<unknown>>();
 const overlayPromises = new Map<string, Promise<unknown>>();
 
-async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Locale): Promise<void> {
-  let gameTask = gameDataPromises.get(game);
-  if (!gameTask) {
-    gameTask = Promise.all([
+function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<unknown> {
+  let coreTask = gameCoreDataPromises.get(game);
+  if (!coreTask) {
+    coreTask = Promise.all([
+      loadOfficialItemTemplates('/data'),
       loadOfficialClasses(game, '/data'),
-      loadOfficialGems(game),
       loadOfficialBaseItems(game),
-      loadOfficialUniques(game),
       loadOfficialStatMatcher(game, '/data'),
       loadOfficialPassiveMods(game, '/data'),
       game === 'poe1' ? loadOfficialClusterNotables() : Promise.resolve(0),
@@ -180,24 +184,12 @@ async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Loc
     ])
       .then(() => undefined)
       .catch((err) => {
-        gameDataPromises.delete(game);
+        gameCoreDataPromises.delete(game);
         throw err;
       });
-    gameDataPromises.set(game, gameTask);
+    gameCoreDataPromises.set(game, coreTask);
   }
-
-  const treeKey = `${game}:${treeVersion ?? ''}`;
-  let treeTask = treePromises.get(treeKey);
-  if (!treeTask) {
-    treeTask = loadOfficialTree(game, '/data', treeVersion).catch((err) => {
-      treePromises.delete(treeKey);
-      throw err;
-    });
-    treePromises.set(treeKey, treeTask);
-  }
-
-  const tasks: Array<Promise<unknown>> = [gameTask, treeTask];
-
+  const tasks: Array<Promise<unknown>> = [coreTask];
   if (locale === 'zh-TW') {
     const overlayKey = `${game}:zh-TW`;
     let overlayTask = overlayPromises.get(overlayKey);
@@ -214,8 +206,46 @@ async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Loc
     }
     tasks.push(overlayTask);
   }
+  return Promise.all(tasks);
+}
 
-  await Promise.all(tasks);
+function ensureWorkerUniques(game: GameId): Promise<void> {
+  let task = gameUniquesPromises.get(game);
+  if (!task) {
+    task = loadOfficialUniques(game)
+      .then(() => undefined)
+      .catch((err) => {
+        gameUniquesPromises.delete(game);
+        throw err;
+      });
+    gameUniquesPromises.set(game, task);
+  }
+  return task;
+}
+
+async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Locale): Promise<void> {
+  let gemsTask = gameGemsPromises.get(game);
+  if (!gemsTask) {
+    gemsTask = loadOfficialGems(game)
+      .then(() => undefined)
+      .catch((err) => {
+        gameGemsPromises.delete(game);
+        throw err;
+      });
+    gameGemsPromises.set(game, gemsTask);
+  }
+
+  const treeKey = `${game}:${treeVersion ?? ''}`;
+  let treeTask = treePromises.get(treeKey);
+  if (!treeTask) {
+    treeTask = loadOfficialTree(game, '/data', treeVersion).catch((err) => {
+      treePromises.delete(treeKey);
+      throw err;
+    });
+    treePromises.set(treeKey, treeTask);
+  }
+
+  await Promise.all([ensureWorkerCoreMetadata(game, locale), gemsTask, treeTask]);
 }
 
 const timelessTasks = new Map<string, Promise<void>>();
@@ -267,6 +297,15 @@ export async function ensureBuildTimelessAssets(build: Build): Promise<void> {
 self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
   const msg = ev.data;
   try {
+    if (msg.type === 'WARM') {
+      await ensureWorkerCoreMetadata(msg.game, msg.locale);
+      const res: CalcWorkerResponse = {
+        type: 'WARM_RESULT',
+        requestId: msg.requestId,
+      };
+      self.postMessage(res);
+      return;
+    }
     if ('build' in msg) await ensureBuildTimelessAssets(msg.build);
     if (msg.type === 'SEARCH_TIMELESS_JEWEL') {
       if (msg.build.game !== 'poe1') throw new Error('Timeless Jewel search requires PoE 1');
@@ -399,7 +438,10 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
     }
 
     if (msg.type === 'RANK_UNIQUES') {
-      await ensureWorkerData(msg.build.game, msg.build.tree.treeVersion, msg.locale);
+      await Promise.all([
+        ensureWorkerData(msg.build.game, msg.build.tree.treeVersion, msg.locale),
+        ensureWorkerUniques(msg.build.game),
+      ]);
       const items = rankUniqueUpgradesForSlot(msg.build, msg.slot, msg.sortBy, msg.limit);
       const res: CalcWorkerResponse = {
         type: 'RANK_UNIQUES_RESULT',
