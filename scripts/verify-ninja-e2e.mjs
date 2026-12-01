@@ -1830,6 +1830,131 @@ async function verifyAnointAndTattoo(port, viewport, builds) {
   });
 }
 
+async function verifyItemsRunesAbyssWorkbench(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    // Part 1: PoE 2 Runes & Soul Cores Socket Editor
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'initial sample build');
+    await setMobileMenu(cdp, viewport, true);
+    await cdpClick(
+      cdp,
+      viewport,
+      `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.trim() === 'PoE 2' && b.getClientRects().length)`,
+      'Switch to PoE 2',
+    );
+    await setMobileMenu(cdp, viewport, false);
+    await waitForBrowser(
+      cdp,
+      `window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`,
+      'PoE 2 sample build ready',
+    );
+    await cdpClick(cdp, viewport, navButton('装备'), 'PoE 2 Items tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-editor"]'))`, 'PoE 2 Rune Editor visible');
+    const beforeRune = await settledCalcSnapshot(cdp);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-rune-add-btn"]')`, 'Open PoE 2 Rune Picker');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-picker"]'))`, 'PoE 2 Rune Picker open');
+    await fillControl(cdp, `document.querySelector('[data-testid="poe2-rune-search"]')`, '钢铁');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-option-Greater Iron Rune"]'))`, 'Greater Iron Rune option');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-rune-option-Greater Iron Rune"]')`, 'Socket Greater Iron Rune');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-slot-0"]'))`, 'Socketed rune rendered');
+    const afterRune = await settledCalcSnapshot(cdp);
+    if (!(afterRune.totalDps > beforeRune.totalDps)) {
+      throw new Error(`PoE 2 Greater Iron Rune on Wand did not increase DPS (${beforeRune.totalDps} -> ${afterRune.totalDps})`);
+    }
+    await inspectFunctionalTab(cdp, `PoE 2 Rune Editor ${viewport.name}`, issues);
+
+    // Part 2: PoE 1 Abyssal Sub-Sockets + Upgraded Prefix/Suffix Rare Crafting Workbench
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await waitForBrowser(
+      cdp,
+      `window.__WEBPOB_STATE__?.().build.game === 'poe1' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`,
+      'PoE 1 sample build ready',
+    );
+    await cdpClick(cdp, viewport, navButton('装备'), 'PoE 1 Items tab');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="item-sub-sockets"]') && document.querySelector('[data-testid="sub-socket-row-Belt Abyssal Socket 1"]'))`,
+      'Stygian Vise Abyssal Sub-Socket visible',
+    );
+    const beforeAbyss = await settledCalcSnapshot(cdp);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="sub-socket-row-Belt Abyssal Socket 1"]')`, 'Select Belt Abyssal Socket 1');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="sub-socket-preset-abyss_spell_lightning"]'))`, 'Abyssal preset jewel button');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="sub-socket-preset-abyss_spell_lightning"]')`, 'Equip Abyssal Jewel preset');
+    await waitForBrowser(
+      cdp,
+      `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; return Boolean(b.equipped['Belt Abyssal Socket 1']); })()`,
+      'Abyssal Jewel equipped in sub-socket',
+    );
+    const afterAbyss = await settledCalcSnapshot(cdp);
+    if (!(afterAbyss.life > beforeAbyss.life && afterAbyss.totalDps > beforeAbyss.totalDps)) {
+      throw new Error(`Abyssal Jewel did not increase Life & DPS (Life ${beforeAbyss.life} -> ${afterAbyss.life}, DPS ${beforeAbyss.totalDps} -> ${afterAbyss.totalDps})`);
+    }
+
+    // Open Upgraded Rare Crafting Workbench on selected slot (Belt)
+    await cdpClick(cdp, viewport, mainButton('打开制作台'), 'Open Rare Crafting Workbench');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="workbench-prefix-list"]') && document.querySelector('[data-testid="workbench-suffix-list"]'))`,
+      'Workbench Prefix/Suffix lists visible',
+    );
+    // Add 1 extra Prefix + 1 extra Suffix via real cdpClick
+    await cdpClick(
+      cdp,
+      viewport,
+      `Array.from(document.querySelectorAll('[data-testid="workbench-prefix-list"] button:not([disabled])')).find(b => b.querySelector('svg.lucide-plus'))`,
+      'Add Prefix in Workbench',
+    );
+    await cdpClick(
+      cdp,
+      viewport,
+      `Array.from(document.querySelectorAll('[data-testid="workbench-suffix-list"] button:not([disabled])')).find(b => b.querySelector('svg.lucide-plus'))`,
+      'Add Suffix in Workbench',
+    );
+    // Drag/adjust first Prefix roll slider to 100
+    const sliderVal = await cdp.evaluate(`(() => {
+      const slider = document.querySelector('[data-testid="workbench-prefix-list"] input[type="range"]');
+      if (!slider) throw new Error('Missing workbench roll slider');
+      slider.scrollIntoView({ block: 'center' });
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(slider, '100');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      slider.dispatchEvent(new Event('change', { bubbles: true }));
+      return slider.value;
+    })()`);
+    if (sliderVal !== '100') throw new Error(`Expected workbench roll slider to be 100, got ${sliderVal}`);
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="workbench-prefix-list"]').innerText.includes('100%')`,
+      'Roll slider live preview 100%',
+    );
+
+    const beforeCraft = await settledCalcSnapshot(cdp);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-equip-btn"]')`, 'Equip Crafted Rare Item');
+    await waitForBrowser(
+      cdp,
+      `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; const belt = b.items[b.equipped['Belt']]; return Boolean(belt && belt.name.startsWith('Crafted ')); })()`,
+      'Crafted rare item equipped',
+    );
+    const afterCraft = await settledCalcSnapshot(cdp);
+    if (
+      afterCraft.life === beforeCraft.life &&
+      afterCraft.totalDps === beforeCraft.totalDps &&
+      afterCraft.effectiveHitPool === beforeCraft.effectiveHitPool
+    ) {
+      throw new Error(`Equipping crafted rare item did not change live stats (${JSON.stringify({ beforeCraft, afterCraft })})`);
+    }
+    await inspectFunctionalTab(cdp, `PoE 1 Abyss & Workbench ${viewport.name}`, issues);
+
+    return {
+      poe2RuneDps: { before: beforeRune.totalDps, after: afterRune.totalDps },
+      poe1Abyss: { beforeLife: beforeAbyss.life, afterLife: afterAbyss.life, beforeDps: beforeAbyss.totalDps, afterDps: afterAbyss.totalDps },
+      poe1Craft: { beforeLife: beforeCraft.life, afterLife: afterCraft.life, beforeEhp: beforeCraft.effectiveHitPool, afterEhp: afterCraft.effectiveHitPool },
+    };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -1854,6 +1979,8 @@ async function verifyFunctionalRegressions(port, builds, only = '') {
     ['poe2', 'fn-passive-tree-dealloc-undo', 'Foreign-start Gemling real canvas deallocation and Undo', verifyForeignTree],
     ['poe1', 'fn-poe1-timeless-jewel-finder', 'Timeless seed search and live LUT equip impact',
       (port, viewport) => verifyTimelessFinder(port, viewport, builds)],
+    ['poe2', 'fn-items-runes-abyss-workbench', 'PoE 2 Rune Editor + Abyssal Sub-Sockets + Prefix/Suffix Rare Workbench',
+      verifyItemsRunesAbyssWorkbench],
   ];
   if (only && !definitions.some(([, id]) => id === only)) throw new Error('Unknown functional check: ' + only);
   const checks = [];

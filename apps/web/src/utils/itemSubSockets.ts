@@ -1,0 +1,370 @@
+import type { Build, EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
+import { toTraditionalZh } from '@webpob/i18n';
+
+export type SubSocketKind = 'abyssal' | 'jewel';
+
+export interface ItemSubSocketInfo {
+  slotKey: string;
+  parentSlot: EquipmentSlotId;
+  kind: SubSocketKind;
+  index: number;
+  equippedItemId?: string;
+  equippedItem?: Item;
+  effectPct: number;
+}
+
+export interface SubSocketJewelPreset {
+  id: string;
+  kind: SubSocketKind;
+  game?: GameId;
+  name: string;
+  nameZh: string;
+  baseName: string;
+  baseNameZh: string;
+  explicits: string[];
+}
+
+const SUB_SOCKET_PARENT_SLOTS = new Set<string>([
+  'Belt',
+  'Body Armour',
+  'Boots',
+  'Gloves',
+  'Helmet',
+  'Weapon 1',
+  'Weapon 2',
+  'Weapon 1 Swap',
+  'Weapon 2 Swap',
+]);
+
+const ABYSSAL_SLOT_RE =
+  /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap) Abyssal Socket (\d+)$/i;
+
+const JEWEL_SLOT_RE =
+  /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap) Jewel Socket (\d+)$/i;
+
+function cleanLine(raw: string): string {
+  return raw.replace(/\{[^}]*\}/g, '').trim();
+}
+
+export function isSubSocketKey(slotKey: string): boolean {
+  return ABYSSAL_SLOT_RE.test(slotKey) || JEWEL_SLOT_RE.test(slotKey);
+}
+
+export function getSubSocketParentSlot(slotKey: string): EquipmentSlotId | null {
+  const m = slotKey.match(ABYSSAL_SLOT_RE) ?? slotKey.match(JEWEL_SLOT_RE);
+  return m ? (m[1] as EquipmentSlotId) : null;
+}
+
+export function extractSocketedJewelEffectPct(item?: Item | null): number {
+  if (!item) return 0;
+  let pct = 0;
+  for (const raw of [...item.implicits, ...item.explicits]) {
+    const line = cleanLine(raw);
+    const m = line.match(
+      /^(\d+)% increased Effect of Socketed (?:Abyss(?:al)? Jewels|Jewels|Items)$/i,
+    );
+    if (m) pct += Number(m[1]);
+  }
+  return pct;
+}
+
+function getRawSocketString(item: Item): string {
+  if (item.sockets) return item.sockets;
+  return item.rawText?.match(/^\s*Sockets\s*[:：]\s*(.+)$/im)?.[1]?.trim() ?? '';
+}
+
+function countModMentionedAbyssalSockets(item: Item): number {
+  let count = 0;
+  for (const raw of [...item.implicits, ...item.explicits]) {
+    const line = cleanLine(raw);
+    const enMatch = line.match(/^Has\s+(\d+)\s+Abyssal\s+Sockets?$/i);
+    if (enMatch) {
+      count = Math.max(count, Number(enMatch[1]));
+      continue;
+    }
+    const zhMatch = line.match(/(?:拥有|擁有)\s*(\d+)\s*(?:个|個)深(?:渊|淵)插槽/);
+    if (zhMatch) {
+      count = Math.max(count, Number(zhMatch[1]));
+    }
+  }
+  return count;
+}
+
+function countModMentionedJewelSockets(item: Item): number {
+  let count = 0;
+  for (const raw of [...item.implicits, ...item.explicits]) {
+    const line = cleanLine(raw);
+    const enMatch = line.match(/^Has\s+(\d+)\s+Jewel\s+Sockets?$/i);
+    if (enMatch) {
+      count = Math.max(count, Number(enMatch[1]));
+      continue;
+    }
+    if (/Destroys all Augment Sockets on (?:the|this) item to create a Jewel Socket/i.test(line)) {
+      count = Math.max(count, 1);
+    }
+  }
+  return count;
+}
+
+function getInherentAbyssalSocketCount(item: Item, game: GameId): number {
+  if (game !== 'poe1') return 0;
+  const baseLower = item.baseName.trim().toLowerCase();
+  const nameLower = item.name.trim().toLowerCase();
+  if (baseLower === 'stygian vise') return 1;
+  if (nameLower === 'darkness enthroned') return 2;
+  if (nameLower === 'shroud of the lightless') return 2;
+  if (
+    nameLower === 'bubonic trail' ||
+    nameLower === 'tombfist' ||
+    nameLower === 'lightpoacher' ||
+    nameLower === 'hale negator' ||
+    nameLower === 'command of the pit'
+  ) {
+    return 1;
+  }
+  return 0;
+}
+
+/**
+ * Detects all Abyssal Sockets and Equipment Jewel Sub-Sockets belonging to `parentSlot`
+ * from: (1) parent item's `sockets` (`A` / `J`), (2) parent item's mods (`Has N Abyssal Sockets`, etc.),
+ * (3) known Abyssal bases/uniques (Stygian Vise, Darkness Enthroned, Shroud of the Lightless),
+ * and (4) any already-populated `build.equipped` sub-socket keys.
+ */
+export function detectParentItemSubSockets(
+  parentSlot: EquipmentSlotId,
+  item: Item | undefined,
+  build: Build,
+): ItemSubSocketInfo[] {
+  if (!SUB_SOCKET_PARENT_SLOTS.has(parentSlot)) return [];
+
+  const equippedMap = build.equipped as Record<string, string | undefined>;
+  const effectPct = extractSocketedJewelEffectPct(item);
+
+  let abyssalCount = 0;
+  let jewelCount = 0;
+
+  if (item) {
+    const socketStr = getRawSocketString(item);
+    const socketACount = (socketStr.match(/A/gi) ?? []).length;
+    const socketJCount = (socketStr.match(/J/gi) ?? []).length;
+    const modAbyssCount = countModMentionedAbyssalSockets(item);
+    const modJewelCount = countModMentionedJewelSockets(item);
+    const inherentAbyss =
+      socketACount > 0 || modAbyssCount > 0 ? 0 : getInherentAbyssalSocketCount(item, build.game);
+
+    abyssalCount = Math.max(socketACount, modAbyssCount, inherentAbyss);
+    jewelCount = Math.max(socketJCount, modJewelCount);
+  }
+
+  // Also include any existing sub-socket keys already present in `build.equipped`
+  for (const [slotKey, itemId] of Object.entries(equippedMap)) {
+    if (!itemId) continue;
+    const mAbyss = slotKey.match(ABYSSAL_SLOT_RE);
+    if (mAbyss && mAbyss[1]!.toLowerCase() === parentSlot.toLowerCase()) {
+      abyssalCount = Math.max(abyssalCount, Number(mAbyss[2]));
+      continue;
+    }
+    const mJewel = slotKey.match(JEWEL_SLOT_RE);
+    if (mJewel && mJewel[1]!.toLowerCase() === parentSlot.toLowerCase()) {
+      jewelCount = Math.max(jewelCount, Number(mJewel[2]));
+    }
+  }
+
+  const result: ItemSubSocketInfo[] = [];
+
+  for (let i = 1; i <= abyssalCount; i++) {
+    const slotKey = `${parentSlot} Abyssal Socket ${i}`;
+    const equippedItemId = equippedMap[slotKey];
+    result.push({
+      slotKey,
+      parentSlot,
+      kind: 'abyssal',
+      index: i,
+      equippedItemId,
+      equippedItem: equippedItemId ? build.items[equippedItemId] : undefined,
+      effectPct,
+    });
+  }
+
+  for (let i = 1; i <= jewelCount; i++) {
+    const slotKey = `${parentSlot} Jewel Socket ${i}`;
+    const equippedItemId = equippedMap[slotKey];
+    result.push({
+      slotKey,
+      parentSlot,
+      kind: 'jewel',
+      index: i,
+      equippedItemId,
+      equippedItem: equippedItemId ? build.items[equippedItemId] : undefined,
+      effectPct,
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Ensures `parentItem.sockets` (when present) contains at least `socketIdx` tokens of `A` or `J`
+ * so `@webpob/calc`'s `collectExtraSocketedEquipment` never skips the newly socketed sub-jewel.
+ */
+export function ensureParentSocketsForSubSocket(
+  parentItem: Item,
+  kind: SubSocketKind,
+  socketIdx: number,
+): Item {
+  if (!parentItem.sockets) return parentItem;
+  const token = kind === 'abyssal' ? 'A' : 'J';
+  const existingCount = (parentItem.sockets.match(new RegExp(token, 'gi')) ?? []).length;
+  if (existingCount >= socketIdx) return parentItem;
+  const missing = socketIdx - existingCount;
+  const nextSockets = `${parentItem.sockets} ${Array<string>(missing).fill(token).join(' ')}`.trim();
+  const nextSocketCount = nextSockets.split(/[\s-]+/).filter(Boolean).length;
+  return {
+    ...parentItem,
+    sockets: nextSockets,
+    socketCount: nextSocketCount,
+  };
+}
+
+export function isAbyssalJewelItem(item: Item): boolean {
+  return /\b(?:murderous|searching|hypnotic|ghastly)\s+eye\s+jewel\b/i.test(item.baseName) ||
+    /(?:凶残|锐利|催眠|苍白)之凝珠宝/.test(item.baseNameZh ?? '');
+}
+
+export function isAnyJewelItem(item: Item): boolean {
+  return /\bjewel\b/i.test(item.baseName) || /珠宝|珠寶/.test(item.baseNameZh ?? item.nameZh ?? '');
+}
+
+export function listStashJewelsForSubSocket(build: Build, kind: SubSocketKind): Item[] {
+  return Object.values(build.items).filter((item) => {
+    if (kind === 'abyssal') return isAbyssalJewelItem(item);
+    return isAnyJewelItem(item);
+  });
+}
+
+export const SUB_SOCKET_JEWEL_PRESETS: readonly SubSocketJewelPreset[] = [
+  {
+    id: 'abyss_spell_lightning',
+    kind: 'abyssal',
+    game: 'poe1',
+    name: 'Storm Gaze',
+    nameZh: '风暴凝视',
+    baseName: 'Hypnotic Eye Jewel',
+    baseNameZh: '催眠之凝珠宝',
+    explicits: [
+      '+38 to maximum Life',
+      'Adds 10 to 32 Lightning Damage to Spells',
+      '+15% to Global Critical Strike Multiplier',
+      '+14% to Cold and Lightning Resistances',
+    ],
+  },
+  {
+    id: 'abyss_attack_phys',
+    kind: 'abyssal',
+    game: 'poe1',
+    name: 'Rending Eye',
+    nameZh: '裂伤之眼',
+    baseName: 'Murderous Eye Jewel',
+    baseNameZh: '凶残之凝珠宝',
+    explicits: [
+      '+40 to maximum Life',
+      'Adds 12 to 20 Physical Damage to Attacks',
+      '6% increased Attack Speed',
+      '+14% to Fire and Cold Resistances',
+    ],
+  },
+  {
+    id: 'abyss_bow_ele',
+    kind: 'abyssal',
+    game: 'poe1',
+    name: 'Tempest Sight',
+    nameZh: '狂风之瞳',
+    baseName: 'Searching Eye Jewel',
+    baseNameZh: '锐利之凝珠宝',
+    explicits: [
+      '+38 to maximum Life',
+      'Adds 14 to 28 Cold Damage to Bow Attacks',
+      'Adds 4 to 42 Lightning Damage to Bow Attacks',
+      '+12% to Chaos Resistance',
+    ],
+  },
+  {
+    id: 'abyss_es_defence',
+    kind: 'abyssal',
+    game: 'poe1',
+    name: 'Aegis Eye',
+    nameZh: '圣盾之眼',
+    baseName: 'Hypnotic Eye Jewel',
+    baseNameZh: '催眠之凝珠宝',
+    explicits: [
+      '+40 to maximum Energy Shield',
+      '+35 to maximum Life',
+      '+12% to all Elemental Resistances',
+      '4% increased Cast Speed',
+    ],
+  },
+  {
+    id: 'jewel_poe2_sapphire',
+    kind: 'jewel',
+    name: 'Astral Prism',
+    nameZh: '星界棱镜',
+    baseName: 'Sapphire',
+    baseNameZh: '蓝宝石',
+    explicits: [
+      '15% increased maximum Energy Shield',
+      '12% increased Spell Damage',
+      '15% increased Critical Hit Chance for Spells',
+      '+10% to Lightning Resistance',
+    ],
+  },
+  {
+    id: 'jewel_poe2_ruby',
+    kind: 'jewel',
+    name: 'Crimson Heart',
+    nameZh: '绯红之心',
+    baseName: 'Ruby',
+    baseNameZh: '红宝石',
+    explicits: [
+      '15% increased Armour',
+      '15% increased Melee Damage',
+      '+2% to maximum Fire Resistance',
+      '10% increased Attack Damage',
+    ],
+  },
+  {
+    id: 'jewel_poe2_emerald',
+    kind: 'jewel',
+    name: 'Gale Shard',
+    nameZh: '疾风碎片',
+    baseName: 'Emerald',
+    baseNameZh: '绿宝石',
+    explicits: [
+      '15% increased Evasion Rating',
+      '12% increased Projectile Damage',
+      '6% increased Attack Speed',
+      '12% increased Critical Damage Bonus',
+    ],
+  },
+];
+
+export function instantiateSubSocketPresetJewel(
+  preset: SubSocketJewelPreset,
+  locale: Locale,
+): Item {
+  return {
+    id: `subjewel_${preset.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: preset.name,
+    nameZh: preset.nameZh,
+    nameZhTw: toTraditionalZh(preset.nameZh),
+    baseName: preset.baseName,
+    baseNameZh: preset.baseNameZh,
+    baseNameZhTw: toTraditionalZh(preset.baseNameZh),
+    rarity: 'RARE',
+    slotType: 'Any',
+    quality: 0,
+    implicits: [],
+    explicits: [...preset.explicits],
+    ...(locale ? {} : {}),
+  };
+}
