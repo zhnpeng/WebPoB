@@ -501,46 +501,199 @@ export function getAscendancyStartNodeId(
 }
 
 /**
- * Given a set of allocated nodes and one or more root start nodes (e.g. [classStart, ascStart]),
- * removes `targetNodeId` and prunes any nodes that become disconnected from all roots.
+ * Collects all legitimate connectivity roots for a passive tree allocation:
+ * - Explicit roots passed by the caller (e.g. primary class start & ascendancy start)
+ * - Any foreign class start node (`kind === 'start'`) that is allocated or has at least one allocated neighbor
+ *   (supports PoE 1 Scion Path-of-the-* and PoE 2 Gemling/Tactician/Pathfinder foreign-start trees).
  */
-export function removeNodeAndPruneDisconnected(
+export function collectEffectiveTreeRoots(
   tree: PassiveTreeData,
-  allocatedIds: number[],
-  rootNodeIds: number | number[],
-  targetNodeId: number,
+  allocatedSet: ReadonlySet<number>,
+  explicitRootNodeIds: number | number[],
 ): number[] {
-  const roots = (Array.isArray(rootNodeIds) ? rootNodeIds : [rootNodeIds]).filter(
-    (id) => Boolean(tree.nodes[id]),
-  );
-  if (roots.includes(targetNodeId)) {
-    return allocatedIds;
+  const seen = new Set<number>();
+  const roots: number[] = [];
+  const pushRoot = (id: number) => {
+    if (!seen.has(id) && Boolean(tree.nodes[id])) {
+      seen.add(id);
+      roots.push(id);
+    }
+  };
+
+  for (const id of Array.isArray(explicitRootNodeIds) ? explicitRootNodeIds : [explicitRootNodeIds]) {
+    pushRoot(id);
   }
 
-  const remaining = new Set(allocatedIds);
-  remaining.delete(targetNodeId);
-
-  const reachable = new Set<number>();
-  const queue: number[] = [];
-  for (const r of roots) {
-    if (remaining.has(r) || r === roots[0]) {
-      remaining.add(r);
-      reachable.add(r);
-      queue.push(r);
+  for (const node of Object.values(tree.nodes)) {
+    if (node.kind !== 'start') continue;
+    if (allocatedSet.has(node.id) || node.adjacent.some((adj) => allocatedSet.has(adj))) {
+      pushRoot(node.id);
     }
   }
 
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
+  return roots;
+}
+
+function computeReachableNodes(
+  tree: PassiveTreeData,
+  activeSet: ReadonlySet<number>,
+  roots: readonly number[],
+): Set<number> {
+  const reachable = new Set<number>();
+  const queue: number[] = [];
+  for (const r of roots) {
+    if (!tree.nodes[r]) continue;
+    reachable.add(r);
+    queue.push(r);
+  }
+
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++]!;
     const node = tree.nodes[cur];
     if (!node) continue;
     for (const next of node.adjacent) {
-      if (remaining.has(next) && !reachable.has(next)) {
+      if (activeSet.has(next) && !reachable.has(next)) {
         reachable.add(next);
         queue.push(next);
       }
     }
   }
 
-  return allocatedIds.filter((id) => reachable.has(id));
+  return reachable;
+}
+
+/**
+ * Given a set of allocated nodes and one or more root start nodes (e.g. [classStart, ascStart]),
+ * removes `targetNodeId` and incrementally prunes ONLY nodes that were connected to a valid root
+ * BEFORE removal and lose root connectivity AFTER removal.
+ *
+ * Pre-existing isolated components (anointed notables, From Nothing / Thread of Hope /
+ * Controlled Metamorphosis / Intuitive Leap / Oracle Unseen Path nodes) and unrelated trees
+ * (e.g. foreign-class-start main tree when toggling an ascendancy node) are 100% preserved.
+ */
+export function removeNodeAndPruneDisconnected(
+  tree: PassiveTreeData,
+  allocatedIds: number[],
+  rootNodeIds: number | number[],
+  targetNodeId: number,
+  bridgeNodeIds?: Iterable<number>,
+): number[] {
+  const fullBefore = new Set<number>(allocatedIds);
+  if (bridgeNodeIds) {
+    for (const id of bridgeNodeIds) fullBefore.add(id);
+  }
+  const explicitRoots = (Array.isArray(rootNodeIds) ? rootNodeIds : [rootNodeIds]).filter(
+    (id) => Boolean(tree.nodes[id]),
+  );
+  const roots = collectEffectiveTreeRoots(tree, fullBefore, explicitRoots);
+
+  if (roots.includes(targetNodeId) || tree.nodes[targetNodeId]?.kind === 'start') {
+    return allocatedIds;
+  }
+  if (!fullBefore.has(targetNodeId)) {
+    return allocatedIds;
+  }
+
+  const reachableBefore = computeReachableNodes(tree, fullBefore, roots);
+  const fullAfter = new Set<number>(fullBefore);
+  fullAfter.delete(targetNodeId);
+  const reachableAfter = computeReachableNodes(tree, fullAfter, roots);
+
+  return allocatedIds.filter(
+    (id) => id !== targetNodeId && !(reachableBefore.has(id) && !reachableAfter.has(id)),
+  );
+}
+
+export interface WeaponSetTreeRemovalInput {
+  allocatedNodeIds: number[];
+  weaponSet1NodeIds: number[];
+  weaponSet2NodeIds: number[];
+}
+
+export interface WeaponSetTreeRemovalResult {
+  allocatedNodeIds: number[];
+  weaponSet1NodeIds: number[];
+  weaponSet2NodeIds: number[];
+}
+
+/**
+ * Removes `targetNodeId` in either `shared`, `set1`, or `set2` mode using incremental
+ * `reachableBefore` vs `reachableAfter` pruning over the full effective connectivity graph
+ * (including foreign class starts and PoE 2 weapon-set bridge nodes).
+ */
+export function removePassiveNodeWithWeaponSets(
+  tree: PassiveTreeData,
+  state: WeaponSetTreeRemovalInput,
+  rootNodeIds: number | number[],
+  targetNodeId: number,
+  mode: 'shared' | 'set1' | 'set2' = 'shared',
+): WeaponSetTreeRemovalResult {
+  if (mode === 'set1' || mode === 'set2') {
+    const targetList = mode === 'set1' ? state.weaponSet1NodeIds : state.weaponSet2NodeIds;
+    if (!targetList.includes(targetNodeId)) {
+      return state;
+    }
+    const setBefore = new Set<number>([...state.allocatedNodeIds, ...targetList]);
+    const roots = collectEffectiveTreeRoots(tree, setBefore, rootNodeIds);
+    if (roots.includes(targetNodeId) || tree.nodes[targetNodeId]?.kind === 'start') {
+      return state;
+    }
+    const reachableBefore = computeReachableNodes(tree, setBefore, roots);
+    const setAfter = new Set<number>(setBefore);
+    setAfter.delete(targetNodeId);
+    const reachableAfter = computeReachableNodes(tree, setAfter, roots);
+    const nextTargetList = targetList.filter(
+      (id) => id !== targetNodeId && !(reachableBefore.has(id) && !reachableAfter.has(id)),
+    );
+    return mode === 'set1'
+      ? { ...state, weaponSet1NodeIds: nextTargetList }
+      : { ...state, weaponSet2NodeIds: nextTargetList };
+  }
+
+  const fullBefore = new Set<number>([
+    ...state.allocatedNodeIds,
+    ...state.weaponSet1NodeIds,
+    ...state.weaponSet2NodeIds,
+  ]);
+  const roots = collectEffectiveTreeRoots(tree, fullBefore, rootNodeIds);
+  if (roots.includes(targetNodeId) || tree.nodes[targetNodeId]?.kind === 'start') {
+    return state;
+  }
+  if (!fullBefore.has(targetNodeId)) {
+    return state;
+  }
+
+  const reachableBefore = computeReachableNodes(tree, fullBefore, roots);
+  const fullAfter = new Set<number>(fullBefore);
+  fullAfter.delete(targetNodeId);
+  const reachableAfter = computeReachableNodes(tree, fullAfter, roots);
+
+  const isPruned = (id: number) =>
+    id === targetNodeId || (reachableBefore.has(id) && !reachableAfter.has(id));
+
+  const nextAllocated = state.allocatedNodeIds.filter((id) => !isPruned(id));
+  const nextAllocatedSet = new Set(nextAllocated);
+
+  // Also prune weapon-set branches that lost their anchor to the main tree via the removed shared trunk
+  const pruneWeaponSet = (wsIds: number[]): number[] => {
+    if (wsIds.length === 0) return wsIds;
+    const wsBefore = new Set<number>([...state.allocatedNodeIds, ...wsIds]);
+    const wsRoots = collectEffectiveTreeRoots(tree, wsBefore, rootNodeIds);
+    const wsReachBefore = computeReachableNodes(tree, wsBefore, wsRoots);
+    const wsAfter = new Set<number>([...nextAllocated, ...wsIds.filter((id) => !isPruned(id))]);
+    const wsReachAfter = computeReachableNodes(tree, wsAfter, wsRoots);
+    return wsIds.filter(
+      (id) =>
+        !nextAllocatedSet.has(id) &&
+        !isPruned(id) &&
+        !(wsReachBefore.has(id) && !wsReachAfter.has(id)),
+    );
+  };
+
+  return {
+    allocatedNodeIds: nextAllocated,
+    weaponSet1NodeIds: pruneWeaponSet(state.weaponSet1NodeIds),
+    weaponSet2NodeIds: pruneWeaponSet(state.weaponSet2NodeIds),
+  };
 }

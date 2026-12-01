@@ -29,7 +29,7 @@ import {
   loadOfficialStatMatcher,
   loadOfficialTree,
   loadOfficialUniques,
-  removeNodeAndPruneDisconnected,
+  removePassiveNodeWithWeaponSets,
 } from '@webpob/data';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
@@ -76,6 +76,7 @@ interface WebPobState {
   resetPassiveTree: () => void;
   switchTreeSpec: (index: number) => void;
   addTreeSpec: (title: string, cloneCurrent?: boolean) => void;
+  renameTreeSpec: (index: number, title: string) => void;
   deleteTreeSpec: (index: number) => void;
 
   // Skills
@@ -524,7 +525,27 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         const targetSet = mode === 'set1' ? set1Set : set2Set;
         const otherSet = mode === 'set1' ? set2Set : set1Set;
         if (targetSet.has(nodeId)) {
-          targetSet.delete(nodeId);
+          const next = removePassiveNodeWithWeaponSets(
+            tree,
+            {
+              allocatedNodeIds: baseAlloc,
+              weaponSet1NodeIds: cur.tree.weaponSet1NodeIds,
+              weaponSet2NodeIds: cur.tree.weaponSet2NodeIds,
+            },
+            rootIds,
+            nodeId,
+            mode,
+          );
+          commitBuild({
+            ...cur,
+            tree: {
+              ...cur.tree,
+              allocatedNodeIds: next.allocatedNodeIds,
+              weaponSet1NodeIds: next.weaponSet1NodeIds,
+              weaponSet2NodeIds: next.weaponSet2NodeIds,
+            },
+          });
+          return;
         } else if (!sharedSet.has(nodeId)) {
           const combined = new Set([...sharedSet, ...targetSet]);
           const path = findShortestPathToNode(tree, combined, nodeId);
@@ -544,21 +565,34 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         return;
       }
 
-      // Standard shared allocation / deallocation with multi-root shortest path
+      // Standard shared allocation / deallocation with multi-root incremental disconnect pruning
       if (sharedSet.has(nodeId)) {
-        const pruned = removeNodeAndPruneDisconnected(tree, baseAlloc, rootIds, nodeId);
-        const prunedSet = new Set(pruned);
+        const next = removePassiveNodeWithWeaponSets(
+          tree,
+          {
+            allocatedNodeIds: baseAlloc,
+            weaponSet1NodeIds: cur.tree.weaponSet1NodeIds,
+            weaponSet2NodeIds: cur.tree.weaponSet2NodeIds,
+          },
+          rootIds,
+          nodeId,
+          'shared',
+        );
         commitBuild({
           ...cur,
           tree: {
             ...cur.tree,
-            allocatedNodeIds: pruned,
-            weaponSet1NodeIds: cur.tree.weaponSet1NodeIds.filter((id) => !prunedSet.has(id)),
-            weaponSet2NodeIds: cur.tree.weaponSet2NodeIds.filter((id) => !prunedSet.has(id)),
+            allocatedNodeIds: next.allocatedNodeIds,
+            weaponSet1NodeIds: next.weaponSet1NodeIds,
+            weaponSet2NodeIds: next.weaponSet2NodeIds,
           },
         });
       } else {
-        const path = findShortestPathToNode(tree, sharedSet, nodeId);
+        const effectiveAllocSet =
+          cur.game === 'poe2'
+            ? new Set([...sharedSet, ...set1Set, ...set2Set])
+            : sharedSet;
+        const path = findShortestPathToNode(tree, effectiveAllocSet, nodeId);
         if (path.length === 0) return;
         const nextAllocated = [...baseAlloc, ...path];
         const nextSet = new Set(nextAllocated);
@@ -909,6 +943,24 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         tree: newSpec,
         treeSpecs: nextSpecs,
         activeTreeSpecIndex: nextSpecs.length - 1,
+      });
+    },
+
+    renameTreeSpec: (index, title) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      const cur = get().build;
+      const specs = cur.treeSpecs && cur.treeSpecs.length > 0 ? [...cur.treeSpecs] : [cur.tree];
+      if (index < 0 || index >= specs.length) return;
+      const curIdx = Math.max(0, Math.min(specs.length - 1, cur.activeTreeSpecIndex ?? 0));
+      specs[curIdx] = cur.tree;
+      const updatedSpec = { ...specs[index]!, title: trimmed };
+      specs[index] = updatedSpec;
+      commitBuild({
+        ...cur,
+        tree: index === curIdx ? updatedSpec : cur.tree,
+        treeSpecs: specs,
+        activeTreeSpecIndex: curIdx,
       });
     },
 
