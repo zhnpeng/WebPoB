@@ -6,6 +6,7 @@ import type {
   NodePowerDelta,
 } from '@webpob/core';
 import type {
+  RankSupportGemsOptions,
   RankedSupportRecommendation,
   RankedUniqueUpgrade,
 } from '@webpob/calc';
@@ -183,27 +184,76 @@ export async function computeHeatmapInWorker(
   return { items: res.items, durationMs: res.durationMs };
 }
 
+const supportRankCache = new Map<string, Promise<RankedSupportRecommendation[]>>();
+const MAX_SUPPORT_RANK_CACHE = 24;
+
+function buildSupportRankCacheKey(
+  build: Build,
+  groupId: string,
+  limit: number,
+  locale?: Locale,
+  options?: RankSupportGemsOptions,
+): string {
+  return JSON.stringify({
+    game: build.game,
+    level: build.level,
+    classId: build.classId,
+    ascendancyId: build.ascendancyId,
+    activeWeaponSet: build.activeWeaponSet,
+    mainSkillGroupId: build.mainSkillGroupId,
+    bandit: build.bandit,
+    tree: build.tree,
+    skills: build.skills,
+    equipped: build.equipped,
+    activeFlaskSlots: build.activeFlaskSlots,
+    items: build.items,
+    config: build.config,
+    groupId,
+    limit,
+    locale: locale ?? 'zh-CN',
+    replaceInstanceId: options?.replaceInstanceId ?? '',
+    includeNonPositive: Boolean(options?.includeNonPositive),
+  });
+}
+
 export async function rankSupportGemsInWorker(
   build: Build,
   groupId: string,
   limit = 8,
   locale?: Locale,
+  options?: RankSupportGemsOptions,
 ): Promise<RankedSupportRecommendation[]> {
   if (typeof Worker === 'undefined') {
     if (import.meta.env.MODE === 'test') {
       const mod = await import('@webpob/calc');
-      return mod.rankSupportGemsForGroup(build, groupId, limit);
+      return mod.rankSupportGemsForGroup(build, groupId, limit, options);
     }
     return [];
   }
-  const res = await sendRequest<Extract<CalcWorkerResponse, { type: 'RANK_SUPPORTS_RESULT' }>>({
+  const cacheKey = buildSupportRankCacheKey(build, groupId, limit, locale, options);
+  const hit = supportRankCache.get(cacheKey);
+  if (hit) return hit;
+
+  const task = sendRequest<Extract<CalcWorkerResponse, { type: 'RANK_SUPPORTS_RESULT' }>>({
     type: 'RANK_SUPPORTS',
     build,
     groupId,
     limit,
+    options,
     locale,
-  });
-  return res.items;
+  })
+    .then((res) => res.items)
+    .catch((err) => {
+      supportRankCache.delete(cacheKey);
+      throw err;
+    });
+
+  if (supportRankCache.size >= MAX_SUPPORT_RANK_CACHE) {
+    const oldest = supportRankCache.keys().next().value;
+    if (oldest !== undefined) supportRankCache.delete(oldest);
+  }
+  supportRankCache.set(cacheKey, task);
+  return task;
 }
 
 export async function rankUniqueUpgradesInWorker(

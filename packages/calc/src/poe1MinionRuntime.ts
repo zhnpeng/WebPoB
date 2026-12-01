@@ -1,4 +1,5 @@
 import { KeywordFlag, ModFlag, type Build, type GemInstance } from '@webpob/core';
+import { findSpectreCompanionEntry } from '@webpob/data';
 import { type MinionBaseProfile } from './skillActorRuntime.js';
 import { getPoe1SpellTotemLevel, getPoe1TotemBaseLife } from './multiPartAndMetaRuntime.js';
 import { ModDB } from './modDb.js';
@@ -53,6 +54,10 @@ export function poe1SelectedMinionSkillTypes(gem: GemInstance): string[] | undef
   }
   if (gem.skillMinion?.startsWith('AxisEliteSoldierDominatingBlow')) {
     return ['Attack', 'Damage', 'Melee', 'MeleeSingleTarget', 'Multistrikeable'];
+  }
+  const catalogSpectre = findSpectreCompanionEntry('poe1', gem.skillMinion, gem.nameSpec);
+  if (catalogSpectre) {
+    return [...catalogSpectre.minionSkillTypes];
   }
   return undefined;
 }
@@ -128,6 +133,49 @@ export function resolvePoe1SelectedMinion(
       modFlags: ModFlag.Area | ModFlag.Hit, keywordFlags: KeywordFlag.Minion | KeywordFlag.Fire | KeywordFlag.Hit,
       limitStat: monster === 'GuardianRelicAll' ? undefined : 'ActiveGolemLimit' },
       cooldown: monster === 'GuardianRelicAll' ? undefined : 6, showAverage: true };
+  }
+  const catalogSpectre = findSpectreCompanionEntry('poe1', monster, gem?.nameSpec);
+  if (catalogSpectre) {
+    if (catalogSpectre.isSpell && catalogSpectre.spellBaseEffectiveness) {
+      const damage = poe1MonsterSpellDamage(
+        minionLevel,
+        catalogSpectre.spellBaseEffectiveness,
+        catalogSpectre.spellIncrementalEffectiveness ?? 0.04,
+      );
+      const element = catalogSpectre.spellElement ?? 'Cold';
+      return {
+        profile: {
+          ...base,
+          critChance: catalogSpectre.critChance,
+          elementalDamage: { [element]: [Math.round(damage * 0.8), Math.round(damage * 1.2)] },
+          isSpell: true,
+          castTime: catalogSpectre.attackTime,
+          attacksPerSecond: 0,
+          minionSkillTypes: [...catalogSpectre.minionSkillTypes],
+          modFlags: catalogSpectre.modFlags,
+          keywordFlags: catalogSpectre.keywordFlags,
+          limitStat: 'ActiveSpectreLimit',
+        },
+        ...(catalogSpectre.dpsMultiplier ? { dpsMultiplier: catalogSpectre.dpsMultiplier } : {}),
+      };
+    }
+    const damage = POE1_MONSTER_DAMAGE[Math.max(0, Math.min(99, minionLevel - 1))]! * catalogSpectre.damageMult;
+    return {
+      profile: {
+        ...base,
+        critChance: catalogSpectre.critChance,
+        physicalMin: Math.round(damage * 0.8),
+        physicalMax: Math.round(damage * 1.2),
+        attacksPerSecond: catalogSpectre.isSpell ? 0 : 1 / Math.max(0.2, catalogSpectre.attackTime),
+        ...(catalogSpectre.isSpell ? { isSpell: true, castTime: catalogSpectre.attackTime } : {}),
+        ...(catalogSpectre.conversions ? { conversions: catalogSpectre.conversions } : {}),
+        minionSkillTypes: [...catalogSpectre.minionSkillTypes],
+        modFlags: catalogSpectre.modFlags,
+        keywordFlags: catalogSpectre.keywordFlags,
+        limitStat: 'ActiveSpectreLimit',
+      },
+      ...(catalogSpectre.dpsMultiplier ? { dpsMultiplier: catalogSpectre.dpsMultiplier } : {}),
+    };
   }
   return undefined;
 }

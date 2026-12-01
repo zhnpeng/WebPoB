@@ -214,11 +214,40 @@ export function buildToPobXml(build: Build): string {
           .map((s) => s.trim())
           .filter(Boolean)
       : [];
+  const beastCompanionIdsToWrite: string[] = [];
+  const allSkillGroupsForBuildBank = [
+    ...build.skills,
+    ...(build.skillSets?.flatMap((ss) => ss.skills) ?? []),
+  ];
+  for (const grp of allSkillGroupsForBuildBank) {
+    for (const gm of grp.gems) {
+      const mid = gm.skillMinion?.trim();
+      if (!mid || /^(?:none|nil)$/i.test(mid)) continue;
+      if (
+        (build.game === 'poe1' && /^poe1_raisespectre/i.test(gm.gemId)) ||
+        (build.game === 'poe2' && gm.gemId === 'poe2_summonspectre')
+      ) {
+        if (!spectreIdsToWrite.includes(mid)) {
+          spectreIdsToWrite.push(mid);
+        }
+      } else if (
+        build.game === 'poe2' &&
+        (gm.gemId === 'poe2_summonbeast' || gm.gemId === 'poe2_tamebeast')
+      ) {
+        if (!beastCompanionIdsToWrite.includes(mid)) {
+          beastCompanionIdsToWrite.push(mid);
+        }
+      }
+    }
+  }
   const buildOpenAttrs = `level="${build.level}" targetVersion="${targetVersion}" className="${escapeXml(build.classId)}" ascendClassName="${escapeXml(build.ascendancyId)}" ascendancyName="${escapeXml(build.ascendancyId)}" mainSocketGroup="${mainIdx}" activeWeaponSet="${build.activeWeaponSet}" bandit="${escapeXml(build.bandit ?? 'None')}" buildName="${escapeXml(build.name)}"`;
-  if (spectreIdsToWrite.length > 0) {
+  if (spectreIdsToWrite.length > 0 || beastCompanionIdsToWrite.length > 0) {
     lines.push(`  <Build ${buildOpenAttrs}>`);
     for (const sid of spectreIdsToWrite) {
       lines.push(`    <Spectre id="${escapeXml(sid)}" />`);
+    }
+    for (const bid of beastCompanionIdsToWrite) {
+      lines.push(`    <BeastCompanion id="${escapeXml(bid)}" />`);
     }
     lines.push(`  </Build>`);
   } else {
@@ -1274,6 +1303,28 @@ export function xmlToBuild(xml: string): Build {
       const sid = spAttrs.id?.trim();
       if (sid && !spectreIds.includes(sid)) {
         spectreIds.push(sid);
+      }
+    }
+    if (game === 'poe2') {
+      const bcRegex = /<BeastCompanion\b([^>]*)\/?>/gi;
+      let bcm: RegExpExecArray | null;
+      const beastIds: string[] = [];
+      while ((bcm = bcRegex.exec(sBlock)) !== null) {
+        const bcAttrs = parseAttributes(bcm[1]!);
+        const bid = bcAttrs.id?.trim();
+        if (bid && !beastIds.includes(bid)) beastIds.push(bid);
+      }
+      if (beastIds.length > 0) {
+        for (const grp of [...skills, ...skillSets.flatMap((ss) => ss.skills)]) {
+          for (const gm of grp.gems) {
+            if (
+              (gm.gemId === 'poe2_summonbeast' || gm.gemId === 'poe2_tamebeast') &&
+              !gm.skillMinion
+            ) {
+              gm.skillMinion = beastIds[0];
+            }
+          }
+        }
       }
     }
   }

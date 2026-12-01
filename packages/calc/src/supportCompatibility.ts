@@ -1,5 +1,6 @@
 /** Support-gem SkillType expressions and active/minion compatibility. */
 import { KeywordFlag, ModFlag, type GemInstance } from '@webpob/core';
+import { findSpectreCompanionEntry } from '@webpob/data';
 import { type SkillGemDef } from './actorRuntimeTypes.js';
 import { resolvePoe2MinionProfile, type MinionOffenceInput } from './minionOffenceEngine.js';
 
@@ -475,9 +476,14 @@ export function resolveCompatibleSupports<T extends SupportCandidateInput>(
   const selectedMinion = active.game === 'poe2' && opts.activeInstance
     ? resolvePoe2MinionProfile({ ...opts.activeInstance, gemId: active.id }, active.minionBase)
     : undefined;
+  const poe1SelectedSpectre = active.game === 'poe1' && opts.activeInstance
+    ? findSpectreCompanionEntry('poe1', opts.activeInstance.skillMinion, opts.activeInstance.nameSpec)
+    : undefined;
   const effectiveMinionSkillTypes = selectedMinion?.minionSkillTypes
     ? toNormalizedSkillTypeSet(selectedMinion.minionSkillTypes)
-    : extractMinionSkillTypes(active);
+    : poe1SelectedSpectre
+      ? toNormalizedSkillTypeSet(poe1SelectedSpectre.minionSkillTypes)
+      : extractMinionSkillTypes(active);
   const addedSkillTypes = new Set<string>();
   const activeFromItem = opts.activeIsFromItem ?? Boolean(active.fromItem);
 

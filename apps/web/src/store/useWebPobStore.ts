@@ -96,7 +96,7 @@ interface WebPobState {
   updateSkillGroup: (groupId: string, patch: { label?: string; slot?: EquipmentSlotId; weaponSets?: WeaponSetId[]; mainActiveSkillIndex?: number; includeInFullDps?: boolean }) => void;
   addGemToGroup: (groupId: string, gemId: string) => void;
   removeGemFromGroup: (groupId: string, instanceId: string) => void;
-  updateGem: (groupId: string, instanceId: string, patch: { level?: number; quality?: number; enabled?: boolean; count?: number; stageCount?: number; skillPart?: number; statSetIndex?: number }) => void;
+  updateGem: (groupId: string, instanceId: string, patch: { level?: number; quality?: number; enabled?: boolean; count?: number; stageCount?: number; skillPart?: number; statSetIndex?: number; skillMinion?: string; skillMinionSkill?: number; nameSpec?: string }) => void;
   switchSkillSet: (index: number) => void;
   addSkillSet: (title: string, cloneCurrent?: boolean) => void;
   deleteSkillSet: (index: number) => void;
@@ -766,6 +766,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     addGemToGroup: (groupId, gemId) => {
       const cur = get().build;
+      const def = getGemsForGame(cur.game).find((x) => x.id === gemId);
+      const isSupport = def?.category === 'support';
+      const isAwakened = Boolean(
+        isSupport &&
+          cur.game === 'poe1' &&
+          (def?.tags.some((t) => t.toLowerCase() === 'awakened') || /^Awakened\s+/i.test(def?.name.en ?? '')),
+      );
+      const defaultLevel = isSupport ? (cur.game === 'poe2' ? 1 : isAwakened ? 5 : 20) : 20;
       commitBuild({
         ...cur,
         skills: cur.skills.map((g) =>
@@ -777,7 +785,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                   {
                     instanceId: `g_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                     gemId,
-                    level: 20,
+                    level: defaultLevel,
                     quality: 0,
                     enabled: true,
                   },

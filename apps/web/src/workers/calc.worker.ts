@@ -32,6 +32,7 @@ import {
   parseModLine,
   rankSupportGemsForGroup,
   rankUniqueUpgradesForSlot,
+  type RankSupportGemsOptions,
   type RankedSupportRecommendation,
   type RankedUniqueUpgrade,
   listTimelessFinderJewels,
@@ -95,6 +96,7 @@ export type CalcWorkerRequest =
       build: Build;
       groupId: string;
       limit: number;
+      options?: RankSupportGemsOptions;
       locale?: Locale;
     }
   | {
@@ -386,7 +388,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
 
     if (msg.type === 'RANK_SUPPORTS') {
       await ensureWorkerData(msg.build.game, msg.build.tree.treeVersion, msg.locale);
-      const items = rankSupportGemsForGroup(msg.build, msg.groupId, msg.limit);
+      const items = rankSupportGemsForGroup(msg.build, msg.groupId, msg.limit, msg.options);
       const res: CalcWorkerResponse = {
         type: 'RANK_SUPPORTS_RESULT',
         requestId: msg.requestId,

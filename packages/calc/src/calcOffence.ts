@@ -248,8 +248,8 @@ function computeGroupOffence(
     ? resolvePoe1SelectedMinion(chosenActiveInst, activeLevel, activeSkillData, groupMinionDb, build.level) : undefined;
   let resolvedMinionBase: MinionBaseProfile | undefined =
     selectedMinion?.profile ??
-    (build.game === 'poe2' ? resolvePoe2MinionProfile(chosenActiveInst, activeDef.minionBase) : activeDef.minionBase) ??
-    (build.game === 'poe1' && activeDef.id === 'poe1_raisespectre'
+    (build.game === 'poe2' ? resolvePoe2MinionProfile(chosenActiveInst, activeDef.minionBase, activeLevel) : activeDef.minionBase) ??
+    (build.game === 'poe1' && /^poe1_raisespectre/i.test(activeDef.id)
       ? (() => {
           const sp = getPoe1SpectreProfile((chosenActiveInst as { skillMinion?: string })?.skillMinion);
           const atkTime = sp?.attackTime ?? 1.5;
@@ -261,7 +261,7 @@ function computeGroupOffence(
             attacksPerSecond: 1 / Math.max(0.2, atkTime),
             critChance: 5,
             critMultiplier: 130,
-            defaultCount: 2,
+            defaultCount: activeDef.id === 'poe1_raisespectrealtx' ? 6 : 2,
             limitStat: 'ActiveSpectreLimit',
             baseLevel: 20,
           };

@@ -1,0 +1,373 @@
+import type { Build, GameId, GemDefinition, GemInstance, Locale } from '@webpob/core';
+import {
+  findSpectreCompanionEntry,
+  getSpectreCompanionCatalog,
+  type SpectreCompanionEntry,
+  type SpectreCompanionRole,
+} from '@webpob/data';
+import type { RankedSupportRecommendation } from '@webpob/calc';
+import { localizeStatLine, localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
+
+export type SpectreSelectorKind = 'poe1-spectre' | 'poe2-spectre' | 'poe2-companion';
+
+export function getSpectreSelectorKind(def: GemDefinition): SpectreSelectorKind | null {
+  if (def.category !== 'active') return null;
+  if (def.game === 'poe1' && /^poe1_raisespectre/i.test(def.id)) {
+    return 'poe1-spectre';
+  }
+  if (def.game === 'poe2') {
+    if (def.id === 'poe2_summonspectre') return 'poe2-spectre';
+    if (def.id === 'poe2_tamebeast' || def.id === 'poe2_summonbeast') return 'poe2-companion';
+  }
+  return null;
+}
+
+export function defaultGemLevelForAdd(def: GemDefinition): number {
+  if (def.category !== 'support') return 20;
+  if (def.game === 'poe2') return 1;
+  const tagsLower = def.tags.map((t) => t.toLowerCase());
+  if (tagsLower.includes('awakened') || /^Awakened\s+/i.test(def.name.en)) return 5;
+  if (tagsLower.includes('exceptional')) return 3;
+  return 20;
+}
+
+export function applySupportGemAddOrReplace(
+  build: Build,
+  groupId: string,
+  gem: GemDefinition,
+  replaceInstanceId?: string,
+): Build {
+  const level = defaultGemLevelForAdd(gem);
+  return {
+    ...build,
+    skills: build.skills.map((group) => {
+      if (group.id !== groupId) return group;
+      if (replaceInstanceId && group.gems.some((g) => g.instanceId === replaceInstanceId)) {
+        return {
+          ...group,
+          gems: group.gems.map((g) =>
+            g.instanceId === replaceInstanceId
+              ? {
+                  instanceId: g.instanceId,
+                  gemId: gem.id,
+                  level,
+                  quality: g.quality,
+                  enabled: true,
+                }
+              : g,
+          ),
+        };
+      }
+      return {
+        ...group,
+        gems: [
+          ...group.gems,
+          {
+            instanceId: `g_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            gemId: gem.id,
+            level,
+            quality: 0,
+            enabled: true,
+          },
+        ],
+      };
+    }),
+  };
+}
+
+export interface MergedGemSearchItem {
+  gem: GemDefinition;
+  recommendation?: RankedSupportRecommendation;
+}
+
+/**
+ * Merges live worker DPS rankings into a filtered gem catalog slice.
+ * When `sortByDps` is enabled, compatible support gems are ordered strictly by descending `dpsDelta`
+ * (with unranked/incompatible items ordered after positive/ranked items).
+ */
+export function mergeAndSortGemsByDps(
+  items: readonly GemDefinition[],
+  ranked: readonly RankedSupportRecommendation[],
+  sortByDps: boolean,
+): MergedGemSearchItem[] {
+  const recById = new Map<string, RankedSupportRecommendation>();
+  for (const r of ranked) {
+    recById.set(r.gem.id, r);
+  }
+  if (!sortByDps) {
+    return items.map((gem) => ({ gem, recommendation: recById.get(gem.id) }));
+  }
+
+  // Ensure top ranked supports are included even if alphabetical limit=80 truncated them before sorting
+  const itemSet = new Set(items.map((g) => g.id));
+  const combined: MergedGemSearchItem[] = items.map((gem) => ({
+    gem,
+    recommendation: recById.get(gem.id),
+  }));
+
+  // Only inject missing ranked supports when `items` already contains support candidates
+  // (respects active-only category filter or search queries).
+  return combined.sort((a, b) => {
+    const aHas = a.recommendation !== undefined;
+    const bHas = b.recommendation !== undefined;
+    if (aHas && bHas) {
+      if (b.recommendation!.dpsDelta !== a.recommendation!.dpsDelta) {
+        return b.recommendation!.dpsDelta - a.recommendation!.dpsDelta;
+      }
+    }
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    // Keep original search score order for non-ranked items
+    const aIdx = itemSet.has(a.gem.id) ? items.indexOf(a.gem) : 9999;
+    const bIdx = itemSet.has(b.gem.id) ? items.indexOf(b.gem) : 9999;
+    return aIdx - bIdx;
+  });
+}
+
+/** Resolves the active Spectre or Companion for a `GemInstance` (including PoE 1 `<Spectre>` bank fallback). */
+export function resolveSelectedSpectreOrCompanion(
+  build: Build,
+  gemInst: GemInstance,
+): { rawId: string | undefined; entry: SpectreCompanionEntry | undefined } {
+  const directRaw =
+    gemInst.skillMinion && !/^(?:none|nil)$/i.test(gemInst.skillMinion.trim())
+      ? gemInst.skillMinion.trim()
+      : undefined;
+  if (directRaw) {
+    return {
+      rawId: directRaw,
+      entry: findSpectreCompanionEntry(build.game, directRaw, gemInst.nameSpec),
+    };
+  }
+  if (gemInst.nameSpec && /^(?:companion|spectre|伴侣|盟友|幽魂|灵体|靈體)\s*[：:]/i.test(gemInst.nameSpec)) {
+    const byName = findSpectreCompanionEntry(build.game, undefined, gemInst.nameSpec);
+    if (byName) return { rawId: byName.id, entry: byName };
+  }
+  if (build.game === 'poe1' && /^poe1_raisespectre/i.test(gemInst.gemId)) {
+    const rawSpectreIds = build.config.rawInputs?.spectreIds;
+    if (typeof rawSpectreIds === 'string' && rawSpectreIds.trim()) {
+      const bank = rawSpectreIds
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const rsGems = build.skills
+        .filter((g) => g.enabled)
+        .flatMap((g) => g.gems.filter((gm) => gm.enabled && /^poe1_raisespectre/i.test(gm.gemId)));
+      const idx = rsGems.findIndex((gm) => gm.instanceId === gemInst.instanceId);
+      const fallbackId = bank[idx >= 0 ? idx : 0];
+      if (fallbackId) {
+        return {
+          rawId: fallbackId,
+          entry: findSpectreCompanionEntry('poe1', fallbackId),
+        };
+      }
+    }
+  }
+  return { rawId: undefined, entry: undefined };
+}
+
+/**
+ * Pure `Build -> Build` updater setting or clearing a Spectre / Beast Companion on a gem instance.
+ * Preserves PoB1 `<Spectre id="..."/>` (`rawInputs.spectreIds`) and PoB2 `nameSpec` + `skillMinion` XML parity.
+ */
+export function applySpectreOrCompanionSelection(
+  build: Build,
+  groupId: string,
+  instanceId: string,
+  monsterId: string | null,
+): Build {
+  const cleanId = monsterId?.trim() || undefined;
+  const entry = cleanId ? findSpectreCompanionEntry(build.game, cleanId) : undefined;
+  const canonicalId = entry?.id ?? cleanId;
+  const baseEnName = entry?.name.en.replace(/\s*\([^)]*\)\s*$/, '').trim();
+
+  const nextSkills = build.skills.map((group) => {
+    if (group.id !== groupId) return group;
+    return {
+      ...group,
+      gems: group.gems.map((gm) => {
+        if (gm.instanceId !== instanceId) return gm;
+        const nextGem: GemInstance = { ...gm };
+        if (!canonicalId) {
+          delete nextGem.skillMinion;
+          if (
+            nextGem.nameSpec &&
+            /^(?:companion|spectre|伴侣|盟友|幽魂|灵体|靈體)\s*[：:]/i.test(nextGem.nameSpec)
+          ) {
+            delete nextGem.nameSpec;
+          }
+          return nextGem;
+        }
+        nextGem.skillMinion = canonicalId;
+        if (gm.gemId === 'poe2_summonspectre' && baseEnName) {
+          nextGem.nameSpec = `Spectre: ${baseEnName}`;
+        } else if (gm.gemId === 'poe2_summonbeast' && baseEnName) {
+          nextGem.nameSpec = `Companion: ${baseEnName}`;
+        }
+        return nextGem;
+      }),
+    };
+  });
+
+  if (build.game !== 'poe1') {
+    return { ...build, skills: nextSkills };
+  }
+
+  // Keep PoE 1 `rawInputs.spectreIds` synced with active Raise Spectre gems for `<Build><Spectre id="..."/></Build>`
+  const existingBank =
+    typeof build.config.rawInputs?.spectreIds === 'string'
+      ? build.config.rawInputs.spectreIds
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+  const activeSelectedIds: string[] = [];
+  for (const grp of nextSkills) {
+    for (const gm of grp.gems) {
+      if (!/^poe1_raisespectre/i.test(gm.gemId)) continue;
+      if (gm.skillMinion && !activeSelectedIds.includes(gm.skillMinion)) {
+        activeSelectedIds.push(gm.skillMinion);
+      }
+    }
+  }
+  for (const oldId of existingBank) {
+    // Retain extra bank spectres unless we explicitly cleared the sole Raise Spectre gem
+    if (canonicalId && !activeSelectedIds.includes(oldId)) {
+      activeSelectedIds.push(oldId);
+    }
+  }
+  const nextRawInputs = { ...(build.config.rawInputs ?? {}) };
+  if (activeSelectedIds.length > 0) {
+    nextRawInputs.spectreIds = activeSelectedIds.join(',');
+  } else {
+    delete nextRawInputs.spectreIds;
+  }
+
+  return {
+    ...build,
+    skills: nextSkills,
+    config: {
+      ...build.config,
+      rawInputs: nextRawInputs,
+    },
+  };
+}
+
+export function searchSpectreCompanionCatalog(
+  game: GameId,
+  query: string,
+  roleFilter: 'all' | SpectreCompanionRole = 'all',
+  locale: Locale = 'zh-CN',
+): SpectreCompanionEntry[] {
+  const catalog = getSpectreCompanionCatalog(game);
+  const raw = query.trim().toLowerCase();
+  const simplifiedQuery = raw ? toSimplifiedZh(raw) : '';
+  const tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
+
+  const filtered = catalog.filter((entry) => {
+    if (roleFilter !== 'all' && entry.role !== roleFilter) return false;
+    if (tokens.length === 0) return true;
+    const haystack = [
+      entry.id,
+      entry.name.en,
+      entry.name.zh,
+      entry.name.zhTw ?? '',
+      entry.summary.en,
+      entry.summary.zh,
+      entry.summary.zhTw ?? '',
+      ...(entry.aliases ?? []),
+      ...entry.searchKeywords,
+    ]
+      .join(' ')
+      .toLowerCase();
+    const simplifiedHaystack = toSimplifiedZh(haystack);
+    return tokens.every((tok) => {
+      const sTok = toSimplifiedZh(tok);
+      return haystack.includes(tok) || simplifiedHaystack.includes(sTok) || (simplifiedQuery && simplifiedHaystack.includes(simplifiedQuery));
+    });
+  });
+
+  // Preserve curated meta priority order when query is empty; otherwise sort exact/prefix name matches first
+  if (!raw) return [...filtered];
+  return [...filtered].sort((a, b) => {
+    const aName = localizeText(a.name, locale).toLowerCase();
+    const bName = localizeText(b.name, locale).toLowerCase();
+    const aPrefix = aName.startsWith(raw) || a.name.en.toLowerCase().startsWith(raw) ? 0 : 1;
+    const bPrefix = bName.startsWith(raw) || b.name.en.toLowerCase().startsWith(raw) ? 0 : 1;
+    return aPrefix - bPrefix;
+  });
+}
+
+const GEM_TAG_ZH_LABELS: Readonly<Record<string, [zhCn: string, zhTw: string]>> = {
+  spell: ['法术', '法術'],
+  attack: ['攻击', '攻擊'],
+  projectile: ['投射物', '投射物'],
+  fire: ['火焰', '火焰'],
+  cold: ['冰霜', '冰霜'],
+  lightning: ['闪电', '閃電'],
+  chaos: ['混沌', '混沌'],
+  physical: ['物理', '物理'],
+  minion: ['召唤', '召喚'],
+  totem: ['图腾', '圖騰'],
+  aura: ['光环', '光環'],
+  curse: ['诅咒', '詛咒'],
+  hex: ['魔蛊', '咒術'],
+  mark: ['印记', '印記'],
+  melee: ['近战', '近戰'],
+  bow: ['弓', '弓'],
+  wand: ['法杖', '法杖'],
+  area: ['范围', '範圍'],
+  aoe: ['范围', '範圍'],
+  duration: ['持续时间', '持續時間'],
+  channelling: ['吟唱', '持續吟唱'],
+  trigger: ['触发', '觸發'],
+  meta: ['元技能', '元技能'],
+  movement: ['位移', '位移'],
+  travel: ['行进', '行進'],
+  warcry: ['战吼', '戰吼'],
+  critical: ['暴击', '暴擊'],
+  trap: ['陷阱', '陷阱'],
+  mine: ['地雷', '地雷'],
+  brand: ['烙印', '烙印'],
+  herald: ['捷', '捷'],
+  guard: ['守卫', '護體'],
+  slam: ['猛击', '重擊'],
+  strike: ['打击', '打擊'],
+  chaining: ['连锁', '連鎖'],
+  awakened: ['强辅', '覺醒'],
+  exceptional: ['卓越', '卓越'],
+  vaal: ['瓦尔', '瓦爾'],
+  companion: ['伙伴', '盟友'],
+  persistent: ['常驻', '持續'],
+  spirit: ['精魂', '精魂'],
+  grenade: ['榴弹', '擲彈'],
+  buff: ['增益', '增益'],
+  arcane: ['奥术', '秘能'],
+  orb: ['法球', '法球'],
+  nova: ['新星', '新星'],
+  link: ['链接', '連結'],
+  stance: ['姿态', '姿態'],
+  banner: ['战旗', '戰旗'],
+  retaliation: ['反击', '反擊'],
+};
+
+export function localizeGemTag(tag: string, locale: Locale): string {
+  if (locale === 'en') return tag;
+  const pair = GEM_TAG_ZH_LABELS[tag.trim().toLowerCase()];
+  if (pair) return locale === 'zh-TW' ? pair[1] : pair[0];
+  return uiText(locale, '技能', tag, '技能');
+}
+
+export function getLocalizedGemStatLines(gem: GemDefinition, locale: Locale): string[] {
+  if (locale === 'en') {
+    return gem.stats.map((s) => localizeStatLine(s, 'en'));
+  }
+  const rawList =
+    locale === 'zh-TW' && gem.statsZhTw?.length
+      ? gem.statsZhTw
+      : gem.statsZh?.length
+        ? gem.statsZh
+        : gem.stats;
+  return rawList
+    .map((s) => localizeStatLine(s, locale))
+    .filter((line) => /[\u4e00-\u9fff]/.test(line));
+}

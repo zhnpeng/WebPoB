@@ -37,6 +37,18 @@ const ZH_TAG_ALIASES: Record<string, string[]> = {
   '地雷': ['mine'],
   '捷': ['herald'],
   '精魂': ['spirit', 'persistent'],
+  '灵体': ['minion', 'spectre'],
+  '幽魂': ['minion', 'spectre'],
+  '伙伴': ['companion', 'minion'],
+  '盟友': ['companion', 'minion'],
+  '野兽': ['companion', 'minion'],
+};
+
+const GEM_SEARCH_SYNONYMS: Record<string, string[]> = {
+  poe2_summonspectre: ['bind spectre', '绑定灵体', '束缚幽魂'],
+  poe2_summonbeast: ['companion', 'beast companion', 'tame beast', '野兽伙伴', '驯服伙伴'],
+  poe2_tamebeast: ['companion', 'beast companion', '野兽伙伴'],
+  poe1_raisespectre: ['spectre', '灵体', '幽魂'],
 };
 
 function expandToken(token: string): string[] {
@@ -57,7 +69,8 @@ function scoreGemMatch(
   const zh = gem.name.zh.toLowerCase();
   const zhTw = (gem.name.zhTw ?? '').toLowerCase();
   const primary = localizeText(gem.name, locale).toLowerCase();
-  const secondaries = [en, zh, zhTw].filter((s) => s && s !== primary);
+  const extraSynonyms = (GEM_SEARCH_SYNONYMS[gem.id] ?? []).map((s) => s.toLowerCase());
+  const secondaries = [en, zh, zhTw, ...extraSynonyms].filter((s) => s && s !== primary);
   const tagsLower = gem.tags.map((tag) => tag.toLowerCase());
 
   if (tokens.length === 0) {
