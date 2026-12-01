@@ -1,5 +1,6 @@
 import type { Build, Item, PassiveTreeData } from '@webpob/core';
 import { getJewelRadiusPx } from '@webpob/calc';
+import { collectEffectiveTreeRoots } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { resolveJewelRadiusSpec, type JewelRadiusSpec } from './jewelRadius';
 
@@ -130,11 +131,11 @@ export function resolveEntwinedRealitiesRings(
  * - PoE 2 Oracle `Entwined Realities` (non-Keystone passives in Medium Radius of allocated Keystones)
  * - PoE 2 Oracle `The Unseen Path` (unconnected / hidden non-ascendancy passives)
  */
-export function canAllocateDisconnectedNode(
+function isJumpAuthorizedNode(
   build: Build,
   tree: PassiveTreeData,
   nodeId: number,
-  allocatedSet?: ReadonlySet<number>,
+  effective: ReadonlySet<number>,
   options?: { graphUnreachable?: boolean },
 ): boolean {
   const target = tree.nodes[nodeId];
@@ -142,9 +143,6 @@ export function canAllocateDisconnectedNode(
   if (target.kind !== 'small' && target.kind !== 'notable' && target.kind !== 'keystone') {
     return false;
   }
-
-  const effective = getEffectiveAllocatedSet(build, allocatedSet);
-  if (effective.has(nodeId)) return false;
 
   // 1. Socketed jump-capable jewels (PoE 1 & PoE 2)
   for (const [socketIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
@@ -179,4 +177,122 @@ export function canAllocateDisconnectedNode(
   }
 
   return false;
+}
+
+export function canAllocateDisconnectedNode(
+  build: Build,
+  tree: PassiveTreeData,
+  nodeId: number,
+  allocatedSet?: ReadonlySet<number>,
+  options?: { graphUnreachable?: boolean },
+): boolean {
+  const effective = getEffectiveAllocatedSet(build, allocatedSet);
+  if (effective.has(nodeId)) return false;
+  return isJumpAuthorizedNode(build, tree, nodeId, effective, options);
+}
+
+function bfsReachable(
+  tree: PassiveTreeData,
+  allocatedSet: ReadonlySet<number>,
+  seeds: Iterable<number>,
+): Set<number> {
+  const visited = new Set<number>();
+  const queue: number[] = [];
+  for (const s of seeds) {
+    if (allocatedSet.has(s) && !visited.has(s)) {
+      visited.add(s);
+      queue.push(s);
+    }
+  }
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const node = tree.nodes[cur];
+    if (!node) continue;
+    for (const adj of node.adjacent) {
+      if (allocatedSet.has(adj) && !visited.has(adj)) {
+        visited.add(adj);
+        queue.push(adj);
+      }
+    }
+  }
+  return visited;
+}
+
+function computeSupportedNodes(
+  build: Build,
+  tree: PassiveTreeData,
+  rootIds: number[],
+): { allocatedSet: Set<number>; graphReachable: Set<number>; supported: Set<number> } {
+  const allocatedSet = new Set<number>(getEffectiveAllocatedSet(build));
+  const roots = collectEffectiveTreeRoots(tree, allocatedSet, rootIds);
+  const graphReachable = bfsReachable(tree, allocatedSet, roots);
+
+  const jumpSeeds = new Set<number>();
+  for (const id of allocatedSet) {
+    if (id >= 65536) continue; // never classify cluster nodes here
+    if (graphReachable.has(id)) continue;
+    if (isJumpAuthorizedNode(build, tree, id, allocatedSet, { graphUnreachable: true })) {
+      jumpSeeds.add(id);
+    }
+  }
+  const jumpReachable = bfsReachable(tree, allocatedSet, jumpSeeds);
+  const supported = new Set<number>(graphReachable);
+  for (const id of jumpReachable) supported.add(id);
+  return { allocatedSet, graphReachable, supported };
+}
+
+/**
+ * Incrementally prunes disconnected jump-allocated nodes (and any branches hanging exclusively off them)
+ * when a jump jewel is unsocketed/replaced or when a jewel socket / Oracle ascendancy / Keystone is unallocated.
+ *
+ * Unrelated pre-existing orphans (such as anointed notables or cluster jewel nodes >= 65536) were never in
+ * `prevSupported`, so they are strictly preserved.
+ */
+export function pruneInvalidJumpNodes(
+  prevBuild: Build,
+  nextBuild: Build,
+  tree: PassiveTreeData,
+  rootIds: number[],
+): {
+  allocatedNodeIds: number[];
+  weaponSet1NodeIds: number[];
+  weaponSet2NodeIds: number[];
+} {
+  const prev = computeSupportedNodes(prevBuild, tree, rootIds);
+  let curAllocated = nextBuild.tree.allocatedNodeIds;
+  let curSet1 = nextBuild.tree.weaponSet1NodeIds;
+  let curSet2 = nextBuild.tree.weaponSet2NodeIds;
+
+  // Iterate until fixpoint (e.g. pruning a jump-allocated Keystone could revoke Entwined Realities around it).
+  for (let pass = 0; pass < 4; pass++) {
+    const candidateBuild: Build = {
+      ...nextBuild,
+      tree: {
+        ...nextBuild.tree,
+        allocatedNodeIds: curAllocated,
+        weaponSet1NodeIds: curSet1,
+        weaponSet2NodeIds: curSet2,
+      },
+    };
+    const next = computeSupportedNodes(candidateBuild, tree, rootIds);
+    const toPrune = new Set<number>();
+    for (const id of next.allocatedSet) {
+      if (id >= 65536) continue;
+      const node = tree.nodes[id];
+      if (!node || node.kind === 'start' || node.ascendancyId) continue;
+      if (prev.supported.has(id) && !next.supported.has(id)) {
+        toPrune.add(id);
+      }
+    }
+    if (toPrune.size === 0) break;
+    curAllocated = curAllocated.filter((id) => !toPrune.has(id));
+    curSet1 = curSet1.filter((id) => !toPrune.has(id));
+    curSet2 = curSet2.filter((id) => !toPrune.has(id));
+  }
+
+  return {
+    allocatedNodeIds: curAllocated,
+    weaponSet1NodeIds: curSet1,
+    weaponSet2NodeIds: curSet2,
+  };
 }

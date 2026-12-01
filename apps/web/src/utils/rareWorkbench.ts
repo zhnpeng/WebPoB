@@ -270,6 +270,9 @@ export function buildCraftedRareItem(opts: {
 
   const explicits = ordered.map((a) => serializeWorkbenchAffix(a, activeCatalyst, activeCatQual));
 
+  // Catalyst scaling is already baked into `explicits` so live WebPoB calculations reflect the
+  // boosted values immediately. Omit `catalyst` / `catalystQuality` headers on the crafted Item so
+  // Desktop PoB1/PoB2 and WebPoB round-trips never double-scale the already-baked affix values.
   return {
     id: opts.id ?? `craft_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     name: `Crafted ${opts.baseName}`,
@@ -277,9 +280,6 @@ export function buildCraftedRareItem(opts: {
     rarity: 'RARE',
     slotType: opts.slot,
     quality: Math.max(0, Math.min(30, Math.round(opts.quality))),
-    ...(activeCatalyst && activeCatQual > 0
-      ? { catalyst: activeCatalyst, catalystQuality: activeCatQual }
-      : {}),
     weaponStats: opts.baseEntry?.weapon,
     armourStats: opts.baseEntry?.armour,
     implicits: opts.baseEntry?.implicit ? [opts.baseEntry.implicit] : [],

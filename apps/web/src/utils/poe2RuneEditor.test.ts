@@ -3,9 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build, Item, Poe2RunesDataset } from '@webpob/core';
-import { getSampleBuild, registerPoe2RunesData } from '@webpob/data';
-import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
-import { calculateBuild } from '@webpob/calc';
+import { getBaseItemStats, getSampleBuild, registerBaseItems, registerPoe2RunesData } from '@webpob/data';
+import { encodeBuildToPobCode, formatItemToPobText, importBuildFromCode } from '@webpob/codec';
+import { calculateBuild, resolveItemEffectiveStats } from '@webpob/calc';
 import {
   addPoe2RuneToItem,
   applyPoe2RunesToItem,
@@ -324,12 +324,13 @@ describe('Upgraded Prefix / Suffix Rare Crafting Workbench', () => {
       catalyst: 'Fertile',
       catalystQuality: 20,
     });
-    expect(craftedRing.catalyst).toBe('Fertile');
-    expect(craftedRing.catalystQuality).toBe(20);
+    // Catalyst scaling is baked once into explicits; Catalyst headers are omitted so Desktop PoB never double-scales.
+    expect(craftedRing.catalyst).toBeUndefined();
+    expect(craftedRing.catalystQuality).toBeUndefined();
     expect(craftedRing.explicits).toContain('+106 to maximum Life');
     expect(craftedRing.explicits).toContain('{crafted}+45% to Fire Resistance');
 
-    // Verify crafted item with {crafted} & Catalyst round-trips cleanly through PoB code
+    // Verify crafted item with {crafted} & baked Catalyst round-trips cleanly through PoB code without double-scaling
     const baseBuild = getSampleBuild('poe1');
     const buildWithCrafted: Build = {
       ...baseBuild,
@@ -339,8 +340,119 @@ describe('Upgraded Prefix / Suffix Rare Crafting Workbench', () => {
     const code = encodeBuildToPobCode(buildWithCrafted);
     const { build: decoded } = importBuildFromCode(code);
     const decodedRing = decoded.items[decoded.equipped['Ring 1']!]!;
-    expect(decodedRing.catalyst).toBe('Fertile');
-    expect(decodedRing.catalystQuality).toBe(20);
-    expect(decodedRing.explicits.some((l) => /maximum Life/i.test(l))).toBe(true);
+    expect(decodedRing.catalyst).toBeUndefined();
+    expect(decodedRing.catalystQuality).toBeUndefined();
+    expect(decodedRing.explicits).toContain('+106 to maximum Life');
+    expect(formatItemToPobText(craftedRing, 'poe1')).not.toContain('CatalystQuality:');
+  });
+
+  it('preserves crafted PoE 1 weapon/armour local stats and PoE 2 local rune edits across PoB code round-trip (no panel collapse)', () => {
+    const poe1BasesRaw = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../../public/data/poe1-bases.json'), 'utf8'),
+    );
+    const poe2BasesRaw = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../../public/data/poe2-bases.json'), 'utf8'),
+    );
+    registerBaseItems(poe1BasesRaw);
+    registerBaseItems(poe2BasesRaw);
+
+    // 1. PoE 1 crafted Vaal Axe with local %phys, flat phys, attack speed
+    const vaalAxeBase = getBaseItemStats('Vaal Axe', 0, 'poe1');
+    expect(vaalAxeBase?.weapon).toBeDefined();
+    const weaponAffixes: ActiveWorkbenchAffix[] = [
+      { defId: 'wp_phys_inc', kind: 'prefix', template: '(140-179)% increased Physical Damage', tags: ['physical'], roll: 100, crafted: false },
+      { defId: 'wp_phys_flat', kind: 'prefix', template: 'Adds (24-38) to (50-68) Physical Damage', tags: ['physical'], roll: 100, crafted: false },
+      { defId: 'ws_aspd', kind: 'suffix', template: '(18-27)% increased Attack Speed', tags: ['attack', 'speed'], roll: 100, crafted: false },
+    ];
+    const craftedAxe = buildCraftedRareItem({
+      baseName: 'Vaal Axe',
+      baseEntry: vaalAxeBase,
+      slot: 'Weapon 1',
+      quality: 20,
+      affixes: weaponAffixes,
+    });
+    const beforeAxeStats = resolveItemEffectiveStats(craftedAxe, 'poe1');
+    const axeText = formatItemToPobText(craftedAxe, 'poe1');
+    expect(axeText).not.toContain('Physical Damage:');
+    expect(axeText).not.toContain('Attacks per Second:');
+
+    const basePoe1 = getSampleBuild('poe1');
+    const encodedAxe = encodeBuildToPobCode({
+      ...basePoe1,
+      items: { ...basePoe1.items, [craftedAxe.id]: craftedAxe },
+      equipped: { ...basePoe1.equipped, 'Weapon 1': craftedAxe.id },
+    });
+    const { build: decodedPoe1 } = importBuildFromCode(encodedAxe);
+    const roundTrippedAxe = decodedPoe1.items[decodedPoe1.equipped['Weapon 1']!]!;
+    const afterAxeStats = resolveItemEffectiveStats(roundTrippedAxe, 'poe1');
+    expect(afterAxeStats.weaponStats!.physicalMin).toBeCloseTo(beforeAxeStats.weaponStats!.physicalMin, 2);
+    expect(afterAxeStats.weaponStats!.physicalMax).toBeCloseTo(beforeAxeStats.weaponStats!.physicalMax, 2);
+    expect(afterAxeStats.weaponStats!.attacksPerSecond).toBeCloseTo(beforeAxeStats.weaponStats!.attacksPerSecond, 2);
+    expect(afterAxeStats.weaponStats!.physicalMax).toBeGreaterThan(vaalAxeBase!.weapon!.physicalMax * 2);
+
+    // 2. PoE 1 crafted Body Armour with local ES
+    const regaliaBase = getBaseItemStats('Vaal Regalia', 0, 'poe1');
+    expect(regaliaBase?.armour?.energyShield).toBeGreaterThan(0);
+    const craftedArmour = buildCraftedRareItem({
+      baseName: 'Vaal Regalia',
+      baseEntry: regaliaBase,
+      slot: 'Body Armour',
+      quality: 20,
+      affixes: [
+        { defId: 'ap_es_flat', kind: 'prefix', template: '+(80-115) to maximum Energy Shield', tags: ['defences'], roll: 100, crafted: false },
+        { defId: 'ap_es_inc', kind: 'prefix', template: '(90-130)% increased Energy Shield', tags: ['defences'], roll: 100, crafted: false },
+      ],
+    });
+    const beforeArmour = resolveItemEffectiveStats(craftedArmour, 'poe1');
+    expect(formatItemToPobText(craftedArmour, 'poe1')).not.toContain('Energy Shield:');
+    const encodedArmour = encodeBuildToPobCode({
+      ...basePoe1,
+      items: { ...basePoe1.items, [craftedArmour.id]: craftedArmour },
+      equipped: { ...basePoe1.equipped, 'Body Armour': craftedArmour.id },
+    });
+    const { build: decodedArmourBuild } = importBuildFromCode(encodedArmour);
+    const afterArmour = resolveItemEffectiveStats(
+      decodedArmourBuild.items[decodedArmourBuild.equipped['Body Armour']!]!,
+      'poe1',
+    );
+    expect(afterArmour.armourStats!.energyShield).toBe(beforeArmour.armourStats!.energyShield);
+
+    // 3. PoE 2 precomputed weapon with local Greater Iron Rune edit
+    const poe2Sample = getSampleBuild('poe2');
+    const poe2BaseWeaponName = Object.keys(poe2BasesRaw.bases as Record<string, unknown>).find((name) =>
+      Boolean(getBaseItemStats(name, 0, 'poe2')?.weapon),
+    );
+    expect(poe2BaseWeaponName).toBeDefined();
+    const baseW = getBaseItemStats(poe2BaseWeaponName!, 0, 'poe2')!;
+    const precomputedWeapon: Item = {
+      id: 'poe2_precomp_wep',
+      name: 'Precomputed Blade',
+      baseName: poe2BaseWeaponName!,
+      rarity: 'RARE',
+      slotType: 'Weapon 1',
+      quality: 20,
+      sockets: 'S S',
+      weaponStats: { ...baseW.weapon!, physicalMin: 10, physicalMax: 20 }, // intentionally stale panel
+      implicits: [],
+      explicits: ['100% increased Physical Damage'],
+      localStatsPrecomputed: true,
+      rawText: `Rarity: RARE\nPrecomputed Blade\n${poe2BaseWeaponName!}\nPhysical Damage: 10-20\nSockets: S S\nImplicits: 0\n100% increased Physical Damage`,
+    };
+    const withIronRune = addPoe2RuneToItem(precomputedWeapon, 'Weapon 1', 'Greater Iron Rune', poe2RunesDataset);
+    expect(withIronRune.localStatsPrecomputed).toBe(false);
+    expect(withIronRune.rawText).not.toContain('Physical Damage: 10-20');
+    expect(formatItemToPobText(withIronRune, 'poe2')).not.toContain('Physical Damage: 10-20');
+    const beforeRuneStats = resolveItemEffectiveStats(withIronRune, 'poe2');
+    const encodedPoe2 = encodeBuildToPobCode({
+      ...poe2Sample,
+      items: { ...poe2Sample.items, [withIronRune.id]: withIronRune },
+      equipped: { ...poe2Sample.equipped, 'Weapon 1': withIronRune.id },
+    });
+    const { build: decodedPoe2 } = importBuildFromCode(encodedPoe2);
+    const afterRuneStats = resolveItemEffectiveStats(
+      decodedPoe2.items[decodedPoe2.equipped['Weapon 1']!]!,
+      'poe2',
+    );
+    expect(afterRuneStats.weaponStats!.physicalMax).toBeCloseTo(beforeRuneStats.weaponStats!.physicalMax, 2);
   });
 });

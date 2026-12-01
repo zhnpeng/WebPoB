@@ -918,21 +918,35 @@ export function applyPoe2RunesToItem(
   }
 
   // 4. If local stats were precomputed on a known official PoE 2 base and a local-baked rune changed,
-  // recompute local stats dynamically so Iron/Tempered/Elemental Runes update Armour/ES/Weapon DPS live!
+  // recompute local stats dynamically so Iron/Tempered/Elemental Runes update Armour/ES/Weapon DPS live
+  // AND strip stale precomputed panel headers from rawText so PoB XML export/re-import stays exact.
   const involvesLocalRune = [...prevRunes, ...nextRunes].some((rn) => {
     const eff = resolvePoe2RuneEffectForItem(rn, slot, item, dataset);
     return Boolean(eff?.isLocalBaked);
   });
-  const hasOfficialBase = Boolean(getBaseItemStats(item.baseName, 0, 'poe2'));
+  const officialBase = getBaseItemStats(item.baseName, 0, 'poe2');
   const nextLocalStatsPrecomputed =
-    item.localStatsPrecomputed === true && involvesLocalRune && hasOfficialBase
+    item.localStatsPrecomputed === true && involvesLocalRune && Boolean(officialBase)
       ? false
       : item.localStatsPrecomputed;
+  if (nextLocalStatsPrecomputed === false && nextRawText !== undefined) {
+    nextRawText = nextRawText
+      .split(/\r?\n/)
+      .filter(
+        (l) =>
+          !/^\s*(?:Armour|Evasion|Evasion Rating|Energy Shield|Ward|Physical Damage|Elemental Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second)\s*[:：]/i.test(
+            l,
+          ),
+      )
+      .join('\n');
+  }
 
   const updated: Item = {
     ...item,
     implicits: cleanedImplicits,
     sockets: nextSockets,
+    ...(nextLocalStatsPrecomputed === false && officialBase?.weapon ? { weaponStats: { ...officialBase.weapon } } : {}),
+    ...(nextLocalStatsPrecomputed === false && officialBase?.armour ? { armourStats: { ...officialBase.armour } } : {}),
     ...(nextSocketCount !== undefined ? { socketCount: nextSocketCount } : {}),
     ...(nextFilledSocketCount !== undefined ? { filledSocketCount: nextFilledSocketCount } : {}),
     ...(nextRawText !== undefined ? { rawText: nextRawText } : {}),

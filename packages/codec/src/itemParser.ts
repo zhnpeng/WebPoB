@@ -1060,33 +1060,41 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     lines.push('Radius: Small');
   } else if (/^Controlled Metamorphosis$/i.test(item.name) || allItemLines.some((l) => /Only affects Passives in .* Ring/i.test(l))) {
     lines.push('Radius: Variable');
-  } else if (/^Heroic Tragedy$/i.test(item.name)) {
+  } else if (/^Undying Hate$/i.test(item.name)) {
     lines.push('Radius: Very Large');
+  } else if (/^Heroic Tragedy$/i.test(item.name)) {
+    lines.push('Radius: Large');
   } else if (/^Against the Darkness$/i.test(item.name)) {
     lines.push('Radius: Large');
   } else if (/^Time-Lost /i.test(item.baseName) || allItemLines.some((l) => /Passive Skills in Radius/i.test(l))) {
     const mUp = allItemLines.map((l) => l.match(/^Upgrades radius to (Medium|Large|Very Large)$/i)).find(Boolean);
     lines.push(`Radius: ${mUp ? mUp[1] : 'Medium'}`);
   }
-  if (item.armourStats?.armour) {
-    lines.push(`Armour: ${item.armourStats.armour}`);
-  }
-  if (item.armourStats?.evasion) {
-    lines.push(`Evasion: ${item.armourStats.evasion}`);
-  }
-  if (item.armourStats?.energyShield) {
-    lines.push(`Energy Shield: ${item.armourStats.energyShield}`);
-  }
-  if (item.armourStats?.ward) {
-    lines.push(`Ward: ${item.armourStats.ward}`);
-  }
-  if (item.armourStats?.blockChance) {
-    lines.push(`Chance to Block: ${item.armourStats.blockChance}%`);
-  }
-  if (item.weaponStats) {
-    lines.push(`Physical Damage: ${item.weaponStats.physicalMin}-${item.weaponStats.physicalMax}`);
-    lines.push(`Critical Strike Chance: ${item.weaponStats.critChance}%`);
-    lines.push(`Attacks per Second: ${item.weaponStats.attacksPerSecond}`);
+  // Only emit precomputed armour/weapon header lines when `localStatsPrecomputed !== false`.
+  // Crafted items and items whose local runes were edited mark `localStatsPrecomputed = false`
+  // so WebPoB and Desktop PoB1/PoB2 recompute local stats from base + Quality + local affixes/runes
+  // instead of treating stale/uncomputed base numbers as final precomputed panels.
+  if (item.localStatsPrecomputed !== false) {
+    if (item.armourStats?.armour) {
+      lines.push(`Armour: ${item.armourStats.armour}`);
+    }
+    if (item.armourStats?.evasion) {
+      lines.push(`Evasion: ${item.armourStats.evasion}`);
+    }
+    if (item.armourStats?.energyShield) {
+      lines.push(`Energy Shield: ${item.armourStats.energyShield}`);
+    }
+    if (item.armourStats?.ward) {
+      lines.push(`Ward: ${item.armourStats.ward}`);
+    }
+    if (item.armourStats?.blockChance) {
+      lines.push(`Chance to Block: ${item.armourStats.blockChance}%`);
+    }
+    if (item.weaponStats) {
+      lines.push(`Physical Damage: ${item.weaponStats.physicalMin}-${item.weaponStats.physicalMax}`);
+      lines.push(`Critical Strike Chance: ${item.weaponStats.critChance}%`);
+      lines.push(`Attacks per Second: ${item.weaponStats.attacksPerSecond}`);
+    }
   }
   // PoE 2 Sceptres carry total Spirit as a `Spirit: <N>` header property rather than an implicit line
   // so Desktop PoB 2 / LuaJIT does not double-add the Sceptre's inherent +100 base Spirit.

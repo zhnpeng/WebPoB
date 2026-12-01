@@ -35,7 +35,7 @@ import {
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/tattooEditor';
-import { canAllocateDisconnectedNode } from '../utils/passiveJumpAlloc';
+import { canAllocateDisconnectedNode, pruneInvalidJumpNodes } from '../utils/passiveJumpAlloc';
 
 import { defaultExperiments, loadPersistedExperiments, parseExperimentQuery, resolveInitialExperiments, savePersistedExperiments, type ExperimentId, type Experiments } from '../utils/experiments';
 
@@ -565,13 +565,21 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             nodeId,
             mode,
           );
-          commitBuild({
+          const candidate: Build = {
             ...cur,
             tree: {
               ...cur.tree,
               allocatedNodeIds: next.allocatedNodeIds,
               weaponSet1NodeIds: next.weaponSet1NodeIds,
               weaponSet2NodeIds: next.weaponSet2NodeIds,
+            },
+          };
+          const pruned = pruneInvalidJumpNodes(cur, candidate, tree, rootIds);
+          commitBuild({
+            ...candidate,
+            tree: {
+              ...candidate.tree,
+              ...pruned,
             },
           });
           return;
@@ -616,13 +624,21 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           nodeId,
           'shared',
         );
-        commitBuild({
+        const candidate: Build = {
           ...cur,
           tree: {
             ...cur.tree,
             allocatedNodeIds: next.allocatedNodeIds,
             weaponSet1NodeIds: next.weaponSet1NodeIds,
             weaponSet2NodeIds: next.weaponSet2NodeIds,
+          },
+        };
+        const pruned = pruneInvalidJumpNodes(cur, candidate, tree, rootIds);
+        commitBuild({
+          ...candidate,
+          tree: {
+            ...candidate.tree,
+            ...pruned,
           },
         });
       } else {
@@ -687,12 +703,24 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         nextItems[item.id] = item;
         nextSockets[nodeId] = item.id;
       }
-      commitBuild({
+      const candidate: Build = {
         ...cur,
         items: nextItems,
         tree: {
           ...cur.tree,
           socketedJewels: nextSockets,
+        },
+      };
+      const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
+      const startId = tree.classStartNodeIds[cur.classId] ?? cur.tree.allocatedNodeIds[0] ?? 0;
+      const ascStartId = getAscendancyStartNodeId(tree, cur.ascendancyId);
+      const rootIds = ascStartId ? [startId, ascStartId] : [startId];
+      const pruned = pruneInvalidJumpNodes(cur, candidate, tree, rootIds);
+      commitBuild({
+        ...candidate,
+        tree: {
+          ...candidate.tree,
+          ...pruned,
         },
       });
     },

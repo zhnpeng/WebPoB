@@ -41,7 +41,7 @@ describe('official weighted sum trade queries', () => {
     expect(json.query.filters.type_filters.filters.category.option).toBe('armour.boots');
   });
   it('maps equipment slots and escapes leagues, including fallback and category override', () => {
-    expect(TRADE_SLOTS.map(slotTradeCategory)).toEqual([
+    expect(TRADE_SLOTS.map((s) => slotTradeCategory(s))).toEqual([
       'weapon',
       'weapon',
       'armour.chest',
@@ -184,4 +184,39 @@ describe('marginal stat evaluation', () => {
       ).toEqual([]);
     },
   );
+
+  it('detects Shield, Buckler, Focus, and Quiver in Weapon 2 and probes defensive/offhand stats', async () => {
+    expect(slotTradeCategory('Weapon 2', { baseName: 'Titanium Spirit Shield', armourStats: { energyShield: 220, blockChance: 25 } }, 'poe1')).toBe('armour.shield');
+    expect(slotTradeCategory('Weapon 2', { baseName: 'Crystal Focus', armourStats: { energyShield: 180 } }, 'poe2')).toBe('armour.focus');
+    expect(slotTradeCategory('Weapon 2', { baseName: 'Ridged Buckler', armourStats: { evasion: 140, blockChance: 20 } }, 'poe2')).toBe('armour.buckler');
+    expect(slotTradeCategory('Weapon 2', { baseName: 'Broadhead Quiver' }, 'poe1')).toBe('armour.quiver');
+    expect(slotTradeCategory('Weapon 2', { baseName: 'Vaal Rapier', weaponStats: { physicalMin: 20, physicalMax: 40, attacksPerSecond: 1.5, critChance: 6, weaponType: 'Sword', twoHanded: false } }, 'poe1')).toBe('weapon');
+
+    const build = createEmptyBuild('poe2');
+    build.items.focus = {
+      id: 'focus',
+      name: 'Test Focus',
+      baseName: 'Crystal Focus',
+      rarity: 'RARE',
+      slotType: 'Weapon 2',
+      quality: 0,
+      armourStats: { energyShield: 150 },
+      implicits: [],
+      explicits: [],
+    };
+    build.equipped['Weapon 2'] = 'focus';
+    const baseline = createEmptyCalcOutput(build);
+    baseline.defence.effectiveHitPool = 1000;
+    const probedMods: string[] = [];
+    const ehpWeights = await computeSlotStatWeights(build, 'Weapon 2', baseline, 'ehp', async (probe) => {
+      const mod = probe.items.focus!.explicits.at(-1)!;
+      probedMods.push(mod);
+      const out = structuredClone(baseline);
+      if (mod === '+1 to maximum Energy Shield') out.defence.effectiveHitPool += 5;
+      return out;
+    });
+    expect(probedMods).toContain('+1 to maximum Energy Shield');
+    expect(probedMods).toContain('+1 to maximum Life');
+    expect(ehpWeights[0]?.en).toBe('Maximum Energy Shield');
+  });
 });

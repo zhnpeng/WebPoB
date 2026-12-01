@@ -249,13 +249,13 @@ export function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusL
   // 3. Sensible defaults by jewel type
   const lowerName = jewel.name.toLowerCase();
   const lowerBase = jewel.baseName.toLowerCase();
-  if (lowerName === 'unnatural instinct') {
+  if (lowerName === 'unnatural instinct' || lowerName === 'from nothing' || lowerName === '从无到有' || lowerName === '无中生有') {
     return 'Small';
   }
   if (lowerName === 'undying hate') {
     return 'Very Large';
   }
-  if (lowerName === 'against the darkness' || lowerName === '抗衡黑暗') {
+  if (lowerName === 'against the darkness' || lowerName === '抗击黑暗' || lowerName === '抗衡黑暗') {
     return 'Large';
   }
   if (lowerBase.includes('time-lost') || lowerBase.includes('失落的')) {

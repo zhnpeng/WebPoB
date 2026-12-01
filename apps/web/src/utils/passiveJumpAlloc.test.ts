@@ -4,6 +4,7 @@ import { createEmptyBuild } from '@webpob/data';
 import {
   canAllocateDisconnectedNode,
   hasEntwinedRealitiesAllocated,
+  pruneInvalidJumpNodes,
   resolveEntwinedRealitiesRings,
 } from './passiveJumpAlloc';
 
@@ -139,5 +140,39 @@ describe('passiveJumpAlloc', () => {
     // Unallocated socket does NOT grant jump
     build.tree.allocatedNodeIds = [1];
     expect(canAllocateDisconnectedNode(build, tree, 20)).toBe(false);
+  });
+
+  it('incrementally prunes disconnected jump nodes when unsocketing jump jewel or unallocating Entwined Realities without touching unrelated orphans or cluster nodes', () => {
+    const tree = makeTree('poe2');
+    // Unrelated pre-existing orphan (e.g. anointed notable) at node 12, and cluster node at 65540
+    const prevBuild: Build = createEmptyBuild('poe2');
+    prevBuild.tree.allocatedNodeIds = [1, 2, 11, 12, 65540];
+    prevBuild.items['j-fn'] = makeJewel({
+      id: 'j-fn',
+      name: 'From Nothing',
+      explicits: ['Passives in Radius of Chaos Inoculation can be Allocated without being connected to your tree'],
+    });
+    prevBuild.tree.socketedJewels = { 2: 'j-fn' };
+
+    // Unsocket From Nothing -> node 11 (depended on From Nothing) must be pruned, while 1, 2, unrelated 12, and cluster 65540 stay!
+    const nextUnsocketed: Build = {
+      ...prevBuild,
+      tree: { ...prevBuild.tree, socketedJewels: {} },
+    };
+    const prunedAfterUnsocket = pruneInvalidJumpNodes(prevBuild, nextUnsocketed, tree, [1]);
+    expect(prunedAfterUnsocket.allocatedNodeIds).toEqual([1, 2, 12, 65540]);
+
+    // Unallocating Entwined Realities prunes disconnected node 11 around allocated Keystone 10, keeping connected nodes & unrelated 12
+    const prevOracle: Build = createEmptyBuild('poe2');
+    prevOracle.tree.allocatedNodeIds = [1, 10, 11, 12, 30];
+    // Disconnect 10 from 11 in graph check by making 11 unreachable except via Entwined Realities
+    tree.nodes[10]!.adjacent = [];
+    tree.nodes[11]!.adjacent = [];
+    const nextNoOracle: Build = {
+      ...prevOracle,
+      tree: { ...prevOracle.tree, allocatedNodeIds: [1, 10, 11, 12] },
+    };
+    const prunedOracle = pruneInvalidJumpNodes(prevOracle, nextNoOracle, tree, [1]);
+    expect(prunedOracle.allocatedNodeIds).toEqual([1, 10, 12]);
   });
 });

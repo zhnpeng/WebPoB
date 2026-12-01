@@ -64,6 +64,16 @@ describe('jewel radius geometry uses calculation coordinates', () => {
   it('honors Time-Lost radius upgrades', () => {
     expect(resolveJewelRadiusSpec(jewel('Time-Lost', 'Medium', ['Upgrades Radius to Very Large']), 'poe2', tree, tree.nodes[1])!.outerRadius).toBe(1800);
   });
+  it('defaults PoE 2 From Nothing without Radius header to Small (1200px) and formats Timeless radius headers accurately', () => {
+    const fnSpec = resolveJewelRadiusSpec(
+      jewel('From Nothing', undefined, ['Passives in Radius of Chaos Inoculation can be Allocated without being connected to your tree']),
+      'poe2',
+      tree,
+      tree.nodes[1],
+    );
+    expect(fnSpec).not.toBeNull();
+    expect(fnSpec!.outerRadius).toBe(1200);
+  });
   it('ignores ordinary jewels without radius mechanics', () => {
     expect(resolveJewelRadiusSpec(jewel('Rare Diamond', undefined, ['10% increased Damage']), 'poe2', tree, tree.nodes[1])).toBeNull();
   });

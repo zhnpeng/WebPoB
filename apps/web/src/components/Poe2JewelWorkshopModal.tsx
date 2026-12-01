@@ -7,9 +7,9 @@ import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { resolveJewelRadiusSpec } from '../utils/jewelRadius';
 
 const names = [
-  ['Against the Darkness', '直面黑暗'], ['Controlled Metamorphosis', '受控蜕变'],
-  ['From Nothing', '无中生有'], ['Undying Hate', '不灭之恨'],
-  ['Heroic Tragedy', '英雄悲剧'], ['Prism of Belief', '信仰棱镜'], ['Time-Lost', '时迭珠宝'],
+  ['Against the Darkness', '抗击黑暗'], ['Controlled Metamorphosis', '可控变形'],
+  ['From Nothing', '从无到有'], ['Undying Hate', '不朽之恨'],
+  ['Heroic Tragedy', '英雄的悲歌'], ['Prism of Belief', '信仰棱镜'], ['Time-Lost', '时迭珠宝'],
 ] as const;
 const rings = ['Very Small', 'Small', 'Medium-Small', 'Medium', 'Medium-Large', 'Large', 'Very Large', 'Massive'];
 const ringZh = ['极小型', '小型', '中小型', '中型', '中大型', '大型', '极大型', '巨型'];
@@ -77,7 +77,14 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const gem = gems.find(entry => entry.id === gemId);
   const item = useMemo<Item>(() => {
     const explicits: string[] = [];
-    const radiusLabel = timeless ? (kind === 'Undying Hate' ? 'Very Large' : 'Large') : kind === 'Against the Darkness' ? 'Large' : radius;
+    const radiusLabel =
+      kind === 'From Nothing'
+        ? 'Small'
+        : timeless
+          ? (kind === 'Undying Hate' ? 'Very Large' : 'Large')
+          : kind === 'Against the Darkness'
+            ? 'Large'
+            : radius;
     if (timeless && selected) {
       explicits.push(kind === 'Undying Hate'
         ? `Glorifying the defilement of ${seed} souls in tribute to ${selected.conqueror}`
@@ -94,7 +101,11 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     } else {
       explicits.push(`Notable Passive Skills in Radius also grant ${bonus1}`, `Small Passive Skills in Radius also grant ${bonus2}`);
     }
-    const baseName = timeless ? 'Timeless Jewel' : kind === 'Time-Lost' ? 'Time-Lost Diamond' : 'Diamond';
+    const baseName = timeless
+      ? 'Timeless Jewel'
+      : kind === 'Time-Lost' || kind === 'Against the Darkness'
+        ? 'Time-Lost Diamond'
+        : 'Diamond';
     const header = kind === 'Controlled Metamorphosis' ? `${ring} Ring` : radiusLabel;
     return { id: 'poe2-workshop-preview', name: kind, nameZh: names.find(entry => entry[0] === kind)?.[1], baseName,
       rarity: kind === 'Time-Lost' ? 'RARE' : 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits,

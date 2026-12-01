@@ -5,6 +5,8 @@ import { useWebPobStore } from '../store/useWebPobStore';
 import {
   buildWeightedSumTradeQuery,
   computeSlotStatWeights,
+  OFFHAND_TRADE_CATEGORIES,
+  slotTradeCategory,
   TRADE_SLOTS,
   type StatWeight,
   type TradeRealm,
@@ -22,6 +24,19 @@ export function TradeWeightedSumModal({
   const [slot, setSlot] = useState(
     TRADE_SLOTS.includes(selectedSlot) ? selectedSlot : ('Weapon 1' as EquipmentSlotId),
   );
+  const equippedForSlot = build.items[build.equipped[slot] ?? ''];
+  const detectedCategory = slotTradeCategory(slot, equippedForSlot, build.game);
+  const [offhandCategory, setOffhandCategory] = useState<string>(() =>
+    slotTradeCategory(
+      TRADE_SLOTS.includes(selectedSlot) ? selectedSlot : ('Weapon 1' as EquipmentSlotId),
+      build.items[build.equipped[TRADE_SLOTS.includes(selectedSlot) ? selectedSlot : 'Weapon 1'] ?? ''],
+      build.game,
+    ),
+  );
+  useEffect(() => {
+    setOffhandCategory(detectedCategory);
+  }, [detectedCategory, slot]);
+  const effectiveCategory = slot === 'Weapon 2' ? offhandCategory : detectedCategory;
   const [mode, setMode] = useState<WeightMode>('dps');
   const [realm, setRealm] = useState<TradeRealm>(locale === 'zh-CN' ? 'tencent' : 'intl');
   const [league, setLeague] = useState('');
@@ -70,7 +85,7 @@ export function TradeWeightedSumModal({
     setBusy(true);
     setError(false);
     setCopied(false);
-    void computeSlotStatWeights(build, slot, calc, mode)
+    void computeSlotStatWeights(build, slot, calc, mode, undefined, effectiveCategory)
       .then((result) => {
         if (!cancelled) setWeights(result);
       })
@@ -86,8 +101,16 @@ export function TradeWeightedSumModal({
     return () => {
       cancelled = true;
     };
-  }, [build, calc, slot, mode]);
-  const query = buildWeightedSumTradeQuery({ game: build.game, realm, slot, league, weights, minSum });
+  }, [build, calc, slot, mode, effectiveCategory]);
+  const query = buildWeightedSumTradeQuery({
+    game: build.game,
+    realm,
+    slot,
+    league,
+    weights,
+    minSum,
+    itemCategory: effectiveCategory,
+  });
   useEffect(() => setCopied(false), [query.queryJson]);
   const inputClass = 'min-w-0 w-full rounded border border-zinc-600 bg-zinc-900 p-2';
   return (
@@ -129,6 +152,23 @@ export function TradeWeightedSumModal({
               ))}
             </select>
           </label>
+          {slot === 'Weapon 2' && (
+            <label>
+              {text('副手类型', 'Offhand category')}
+              <select
+                data-testid="trade-weighted-offhand-category"
+                className={inputClass}
+                value={offhandCategory}
+                onChange={(e) => setOffhandCategory(e.target.value)}
+              >
+                {OFFHAND_TRADE_CATEGORIES.filter((c) => !c.game || c.game === build.game).map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {text(c.zh, c.en)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
             {text('市集区域', 'Trade realm')}
             <select

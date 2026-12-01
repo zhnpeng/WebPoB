@@ -1,4 +1,4 @@
-import type { Build, CalcOutput, EquipmentSlotId, GameId } from '@webpob/core';
+import type { Build, CalcOutput, EquipmentSlotId, GameId, Item } from '@webpob/core';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 
 export type WeightMode = 'dps' | 'ehp' | 'balanced';
@@ -22,8 +22,11 @@ interface Candidate {
   units?: number;
 }
 const weapons = ['weapon'];
-const armour = ['armour.chest', 'armour.helmet', 'armour.gloves', 'armour.boots'];
-const defensiveSlots = [...armour, 'accessory.amulet', 'accessory.ring', 'accessory.belt'];
+const offhandDef = ['armour.shield', 'armour.buckler', 'armour.focus'];
+const armour = ['armour.chest', 'armour.helmet', 'armour.gloves', 'armour.boots', ...offhandDef];
+const defensiveSlots = [...armour, 'armour.quiver', 'accessory.amulet', 'accessory.ring', 'accessory.belt'];
+const casterOffhands = ['armour.shield', 'armour.focus'];
+const attackOffhands = ['armour.quiver'];
 // IDs from the official /api/trade{,2}/data/stats dictionaries. Each probe adds one unit.
 const candidates: Candidate[] = [
   {
@@ -76,35 +79,35 @@ const candidates: Candidate[] = [
     en: 'Spell Damage',
     zh: '法术伤害',
     mod: '1% increased Spell Damage',
-    slots: [...weapons, 'accessory.amulet'],
+    slots: [...weapons, ...casterOffhands, 'accessory.amulet'],
   },
   {
     statId: 'explicit.stat_1509134228',
     en: 'Physical Damage',
     zh: '物理伤害',
     mod: '1% increased Physical Damage',
-    slots: weapons,
+    slots: [...weapons, ...attackOffhands],
   },
   {
     statId: 'explicit.stat_681332047',
     en: 'Attack Speed',
     zh: '攻击速度',
     mod: '1% increased Attack Speed',
-    slots: [...weapons, 'armour.gloves', 'accessory.ring'],
+    slots: [...weapons, ...attackOffhands, 'armour.gloves', 'accessory.ring'],
   },
   {
     statId: 'explicit.stat_2891184298',
     en: 'Cast Speed',
     zh: '施法速度',
     mod: '1% increased Cast Speed',
-    slots: [...weapons, 'accessory.ring', 'accessory.amulet'],
+    slots: [...weapons, ...casterOffhands, 'accessory.ring', 'accessory.amulet'],
   },
   {
     statId: 'explicit.stat_587431675',
     en: 'Global Critical Strike Chance',
     zh: '全局暴击率',
     mod: '1% increased Global Critical Strike Chance',
-    slots: [...weapons, 'accessory.amulet'],
+    slots: [...weapons, ...casterOffhands, ...attackOffhands, 'accessory.amulet'],
   },
   {
     statId: 'explicit.stat_3556824919',
@@ -112,7 +115,7 @@ const candidates: Candidate[] = [
     zh: '暴击伤害加成',
     mod: '+1% to Global Critical Strike Multiplier',
     game: 'poe1',
-    slots: [...weapons, 'accessory.amulet'],
+    slots: [...weapons, ...casterOffhands, ...attackOffhands, 'accessory.amulet'],
   },
   {
     statId: 'explicit.stat_4283407333',
@@ -128,14 +131,14 @@ const candidates: Candidate[] = [
     zh: '所有法术技能宝石等级',
     mod: '+1 to Level of all Spell Skill Gems',
     game: 'poe1',
-    slots: weapons,
+    slots: [...weapons, ...casterOffhands],
   },
   {
     statId: 'explicit.stat_1940865751',
     en: 'Added Physical Damage',
     zh: '附加物理伤害',
     mod: 'Adds 1 to 1 Physical Damage',
-    slots: weapons,
+    slots: [...weapons, ...attackOffhands],
   },
   {
     statId: 'explicit.stat_2831165374',
@@ -143,14 +146,14 @@ const candidates: Candidate[] = [
     zh: '法术附加闪电伤害',
     mod: 'Adds 1 to 1 Lightning Damage to Spells',
     game: 'poe1',
-    slots: [...weapons, 'accessory.ring'],
+    slots: [...weapons, ...casterOffhands, 'accessory.ring'],
   },
   {
     statId: 'explicit.stat_3141070085',
     en: 'Elemental Damage',
     zh: '元素伤害',
     mod: '1% increased Elemental Damage',
-    slots: [...weapons, 'accessory.amulet'],
+    slots: [...weapons, ...attackOffhands, 'accessory.amulet'],
   },
   {
     statId: 'explicit.stat_124131830',
@@ -158,7 +161,7 @@ const candidates: Candidate[] = [
     zh: '所有法术技能等级',
     mod: '+1 to Level of all Spell Skills',
     game: 'poe2',
-    slots: [...weapons, 'accessory.amulet'],
+    slots: [...weapons, ...casterOffhands, 'accessory.amulet'],
   },
   {
     statId: 'explicit.stat_3981240776',
@@ -174,7 +177,7 @@ const candidates: Candidate[] = [
     zh: '暴击伤害加成',
     mod: '1% increased Critical Damage Bonus',
     game: 'poe2',
-    slots: [...weapons, 'accessory.amulet'],
+    slots: [...weapons, ...casterOffhands, ...attackOffhands, 'accessory.amulet'],
   },
 ];
 
@@ -190,7 +193,40 @@ export const TRADE_SLOTS: EquipmentSlotId[] = [
   'Ring 2',
   'Belt',
 ];
-export function slotTradeCategory(slot: EquipmentSlotId): string {
+export const OFFHAND_TRADE_CATEGORIES: ReadonlyArray<{
+  value: string;
+  en: string;
+  zh: string;
+  game?: GameId;
+}> = [
+  { value: 'weapon', en: 'Weapon (Offhand)', zh: '副手武器' },
+  { value: 'armour.shield', en: 'Shield', zh: '盾牌' },
+  { value: 'armour.buckler', en: 'Buckler', zh: '轻盾', game: 'poe2' },
+  { value: 'armour.focus', en: 'Focus', zh: '法器', game: 'poe2' },
+  { value: 'armour.quiver', en: 'Quiver', zh: '箭袋' },
+];
+
+export function slotTradeCategory(
+  slot: EquipmentSlotId,
+  equippedItem?: Pick<Item, 'baseName' | 'baseNameZh' | 'armourStats' | 'weaponStats'>,
+  game?: GameId,
+): string {
+  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+    if (equippedItem) {
+      const hint = `${equippedItem.baseName ?? ''} ${equippedItem.baseNameZh ?? ''}`;
+      if (/\bquiver\b|箭袋/i.test(hint)) return 'armour.quiver';
+      if (/\bfocus\b|法器/i.test(hint)) return 'armour.focus';
+      if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return game === 'poe2' ? 'armour.buckler' : 'armour.shield';
+      if (
+        /\bshield\b|盾/i.test(hint) ||
+        equippedItem.armourStats?.blockChance !== undefined ||
+        (!equippedItem.weaponStats && Boolean(equippedItem.armourStats))
+      ) {
+        return 'armour.shield';
+      }
+    }
+    return 'weapon';
+  }
   if (slot.startsWith('Weapon')) return 'weapon';
   if (slot.startsWith('Ring')) return 'accessory.ring';
   return (
@@ -213,15 +249,16 @@ export async function computeSlotStatWeights(
   calcOutput: CalcOutput,
   mode: WeightMode,
   workerCalcFn: (build: Build) => Promise<CalcOutput> = calculateBuildInWorker,
+  itemCategory?: string,
 ): Promise<StatWeight[]> {
-  const category = slotTradeCategory(slot);
+  const existing = build.items[build.equipped[slot] ?? ''];
+  const category = itemCategory ?? slotTradeCategory(slot, existing, build.game);
   const baseDps = calcOutput.offence.fullDps ?? calcOutput.offence.totalDps;
   const baseEhp = calcOutput.defence.effectiveHitPool;
   const result: StatWeight[] = [];
   for (const stat of candidates.filter(
     (s) => (!s.game || s.game === build.game) && (!s.slots || s.slots.includes(category)),
   )) {
-    const existing = build.items[build.equipped[slot] ?? ''];
     if (stat.en === 'Spirit' && category === 'weapon' && !/sceptre/i.test(existing?.baseName ?? '')) continue;
     const item = {
       ...(existing ?? {
