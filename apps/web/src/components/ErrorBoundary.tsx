@@ -10,7 +10,7 @@ import {
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
-  scope?: 'panel' | 'root';
+  scope?: 'panel' | 'root' | 'workspace';
   locale?: Locale;
   activeTab?: string;
   game?: string;

@@ -187,7 +187,7 @@ export async function forceHardRefreshApp(): Promise<void> {
 
 export interface CompactCrashSummaryInput {
   error: unknown;
-  scope?: 'panel' | 'root';
+  scope?: 'panel' | 'root' | 'workspace';
   tab?: string;
   game?: string;
   buildName?: string;

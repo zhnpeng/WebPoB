@@ -34,10 +34,15 @@ import {
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 
+import { defaultExperiments, loadPersistedExperiments, parseExperimentQuery, resolveInitialExperiments, savePersistedExperiments, type ExperimentId, type Experiments } from '../utils/experiments';
+
 export type ActiveTab = 'tree' | 'skills' | 'items' | 'calcs' | 'config' | 'import' | 'notes';
 export type TreePaintMode = 'shared' | 'set1' | 'set2';
 
 interface WebPobState {
+  experiments: Experiments;
+  setExperimentEnabled: (id: ExperimentId, enabled: boolean) => void;
+  resetExperiments: () => void;
   locale: Locale;
   activeTab: ActiveTab;
   treePaintMode: TreePaintMode;
@@ -185,6 +190,9 @@ const DEFAULT_CORS_PROXY =
 const secondaryLoaded: Partial<Record<GameId, Promise<void>>> = {};
 
 export const useWebPobStore = create<WebPobState>((set, get) => {
+  const experimentSearch = typeof window === 'undefined' ? '' : window.location.search;
+  const initialExperiments = resolveInitialExperiments(experimentSearch, loadPersistedExperiments());
+  if (parseExperimentQuery(experimentSearch).mode === 'clear') savePersistedExperiments(null);
   let calcSeq = 0;
 
   const scheduleCalc = (targetBuild: Build): Promise<void> => {
@@ -258,6 +266,16 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     dataLoading: false,
     calcReady: false,
     treeRevision: 0,
+    experiments: initialExperiments,
+    setExperimentEnabled: (id, enabled) => {
+      const experiments = { ...get().experiments, [id]: enabled };
+      savePersistedExperiments(experiments);
+      set({ experiments });
+    },
+    resetExperiments: () => {
+      savePersistedExperiments(null);
+      set({ experiments: defaultExperiments() });
+    },
     build: initial.build,
     calc: createEmptyCalcOutput(initial.build),
     past: [],

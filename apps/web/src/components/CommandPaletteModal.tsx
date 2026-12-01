@@ -21,6 +21,7 @@ export type CommandPaletteMode = 'command' | 'shortcuts';
 interface CommandPaletteModalProps {
   open: boolean;
   initialMode?: CommandPaletteMode;
+  onOpenLabs?: () => void;
   onClose: () => void;
 }
 
@@ -124,7 +125,7 @@ function matchesQuery(command: PaletteCommand, rawQuery: string): boolean {
   return false;
 }
 
-export function CommandPaletteModal({ open, initialMode = 'command', onClose }: CommandPaletteModalProps) {
+export function CommandPaletteModal({ open, initialMode = 'command', onClose, onOpenLabs }: CommandPaletteModalProps) {
   const {
     locale,
     build,
@@ -341,6 +342,14 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose }: 
         },
       },
       {
+        id: 'help.labs',
+        group: 'Language & Help',
+        labelEn: 'Experimental Labs',
+        labelZh: '实验功能 (Beta)',
+        keywords: ['labs', 'experimental', 'beta', '实验', '實驗'],
+        run: () => onOpenLabs?.(),
+      },
+      {
         id: 'help.language',
         group: 'Language & Help',
         labelEn: 'Cycle Language (简体中文 → 繁體中文 → EN)',
@@ -371,6 +380,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose }: 
     loadSampleBuild,
     locale,
     oneLineStats,
+    onOpenLabs,
     redo,
     setActiveTab,
     setBuildMeta,

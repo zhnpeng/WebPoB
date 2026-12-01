@@ -17,6 +17,7 @@ const LOCALE_OPTIONS: ReadonlyArray<{ id: Locale; shortLabel: string; label: str
 
 interface TopBarProps {
   onOpenCommandPalette?: () => void;
+  onOpenLabs?: () => void;
 }
 
 const APP_VERSION = __APP_VERSION__;
@@ -27,9 +28,10 @@ const BUILD_DATE = (() => {
   return Number.isNaN(d.getTime()) ? BUILT_AT : d.toISOString().slice(0, 10);
 })();
 
-export function TopBar({ onOpenCommandPalette }: TopBarProps = {}) {
+export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const {
     locale,
+    experiments,
     build,
     calc,
     canUndo,
@@ -82,6 +84,11 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps = {}) {
     setMobileMenuOpen(false);
   };
 
+  const betaBadge = Object.values(experiments).some(Boolean) ? (
+    <button data-testid="active-experiments-badge" type="button" onClick={onOpenLabs}
+      title={uiText(locale, '实验功能 (Beta)', 'Experimental Labs')}
+      className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">Beta</button>
+  ) : null;
   return (
     <header className="h-12 md:h-14 shrink-0 border-b border-[#252b3d] bg-[#10131c] px-2.5 md:px-4 flex items-center justify-between gap-2 md:gap-3 select-none relative z-30">
       {/* Mobile Compact Header (< md) */}
@@ -115,6 +122,7 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps = {}) {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {betaBadge}
           <button
             type="button"
             onClick={() => void handleCopyShareUrl()}
@@ -182,6 +190,9 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps = {}) {
       {mobileMenuOpen && (
         <div className="fixed inset-0 top-12 z-40 md:hidden flex flex-col">
           <div className="relative z-10 bg-[#10131c] border-b border-[#2a3147] shadow-2xl p-3 space-y-3 max-h-[calc(100dvh-3rem)] overflow-y-auto">
+            <button type="button" data-testid="mobile-labs-btn" onClick={() => { setMobileMenuOpen(false); onOpenLabs?.(); }} className="text-xs text-amber-200 rounded border border-zinc-700 px-3 py-2">
+              {uiText(locale, '实验功能 (Beta)', 'Experimental Labs')}
+            </button>
             {/* Game Toggle + Undo/Redo */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center rounded-md bg-[#0a0c12] p-0.5 border border-[#252b3d]">
@@ -409,6 +420,7 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps = {}) {
 
       {/* Desktop Header (md+) */}
       <div className="hidden md:flex items-center justify-between gap-3 w-full min-w-0">
+      {betaBadge}
       {/* Left: Brand & Game Selector */}
       <div className="flex items-center gap-2.5 shrink-0">
         <div className="flex items-center gap-2 shrink-0">

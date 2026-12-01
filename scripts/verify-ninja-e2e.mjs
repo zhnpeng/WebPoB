@@ -654,6 +654,9 @@ async function verifyBuildInViewport(port, entry, viewport) {
 
     // 0b. Deep functional & numeric integrity assertions against live app state
     const appState = loadedSnapshot.state;
+    if (appState?.experiments?.['tree-compare'] !== false) issues.push('Default tree-compare experiment must be OFF');
+    if (await cdp.evaluate("document.querySelectorAll('[data-testid=tree-spec-manage-btn]').length") !== 0)
+      issues.push('Experimental tree manager leaked into default UI');
     if (!appState || !appState.build || !appState.calc) {
       issues.push('Live app state getter window.__WEBPOB_STATE__ returned null');
     } else {
@@ -966,6 +969,8 @@ async function functionalViewport(port, viewport, verify) {
       if (p.entry?.level === 'error') consoleErrors.push(p.entry.text || 'browser log error');
     });
     evidence = await verify(cdp, issues);
+    const flags = await cdp.evaluate("window.__WEBPOB_STATE__?.().experiments");
+    if (flags?.['tree-compare'] !== false) issues.push('Functional check did not finish with experiments OFF');
   } catch (error) {
     issues.push(error instanceof Error ? error.message : String(error));
   } finally {
@@ -1135,73 +1140,6 @@ async function inspectRenderedItemAffixes(cdp, viewport, context, issues) {
     slotsInspected: rendered.slots.length, excludedSlots: rendered.excludedSlots };
 }
 
-// Exercise the real controls on the same two-game, three-locale viewport matrix.
-async function verifyTreeSpecManagement(cdp, issues, locale) {
-  const context = `Tree specs ${locale}`;
-  const initial = await cdp.evaluate(`(() => {
-    const select = document.querySelector('[data-testid="tree-spec-select"]');
-    return { count: select.options.length, active: Number(select.value), nodes: window.__WEBPOB_STATE__().build.allocatedNodeCount };
-  })()`);
-  const click = async (id, index = 0) => {
-    await cdp.evaluate(`(() => {
-      const button = document.querySelectorAll('[data-testid="${id}"]')[${index}];
-      if (!button || button.disabled) throw new Error('Missing or disabled control: ${id}');
-      button.click();
-    })()`);
-    await sleep(60);
-  };
-  const choose = async (id, value) => {
-    await cdp.evaluate(`(() => {
-      const select = document.querySelector('[data-testid="${id}"]');
-      select.value = ${JSON.stringify(String(value))}; select.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    await sleep(60);
-  };
-  await click('tree-spec-manage-btn');
-  await inspectFunctionalTab(cdp, `${context} manager`, issues);
-  await click('tree-spec-clone-btn');
-  await click('tree-spec-rename-btn', initial.count);
-  await cdp.evaluate(`(() => {
-    const input = document.querySelector('[data-testid="tree-spec-rename-input"]');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'QA Spec');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  })()`);
-  await sleep(60);
-  await cdp.evaluate(`document.querySelector('[data-testid="tree-spec-rename-input"]').form.requestSubmit()`);
-  await sleep(60);
-  await click('tree-spec-set-compare-btn', initial.active);
-  const identical = { en: 'Both specs have identical stats', 'zh-CN': '两套方案属性完全一致', 'zh-TW': '兩套方案屬性完全一致' }[locale];
-  await waitForBrowser(cdp, `document.querySelector('[data-testid="tree-spec-compare-drawer"]')?.innerText.includes(${JSON.stringify(identical)})`, `${context} cloned spec identical stats`);
-  const clone = await cdp.evaluate(`({ title: document.querySelector('[data-testid="tree-spec-select"]').selectedOptions[0].text, nodes: window.__WEBPOB_STATE__().build.allocatedNodeCount })`);
-  if (clone.title !== 'QA Spec' || clone.nodes !== initial.nodes) issues.push(`${context}: clone/rename did not preserve allocations`);
-  await inspectFunctionalTab(cdp, `${context} clone comparison`, issues);
-  await click('tree-spec-compare-toggle');
-  if (await cdp.evaluate(`Boolean(document.querySelector('[data-testid="tree-spec-compare-drawer"]'))`)) issues.push(`${context}: collapse failed`);
-  await click('tree-spec-compare-toggle');
-  await click('tree-spec-manage-btn');
-  await click('tree-spec-new-blank-btn');
-  await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-  await sleep(60);
-  const blankNodes = await cdp.evaluate(`window.__WEBPOB_STATE__().build.allocatedNodeCount`);
-  if (blankNodes < 1 || blankNodes > 2) issues.push(`${context}: blank tree contains ${blankNodes} nodes`);
-  await choose('tree-spec-compare-select', initial.active);
-  await waitForBrowser(cdp, `(() => {
-    const drawer = document.querySelector('[data-testid="tree-spec-compare-drawer"]');
-    return drawer && drawer.querySelectorAll('section').length > 0;
-  })()`, `${context} changed-only stat groups`);
-  await inspectFunctionalTab(cdp, `${context} blank comparison`, issues);
-  await choose('tree-spec-select', initial.active);
-  await choose('tree-spec-compare-select', '');
-  await click('tree-spec-manage-btn');
-  await click('tree-spec-delete-btn', initial.count + 1);
-  await click('tree-spec-delete-btn', initial.count);
-  await cdp.evaluate(`document.querySelector('[data-testid="tree-spec-manager-modal"]').parentElement.click()`);
-  await sleep(60);
-  const final = await cdp.evaluate(`({ count: document.querySelector('[data-testid="tree-spec-select"]').options.length, nodes: window.__WEBPOB_STATE__().build.allocatedNodeCount, modal: Boolean(document.querySelector('[data-testid="tree-spec-manager-modal"]')) })`);
-  if (final.count !== initial.count || final.nodes !== initial.nodes || final.modal) issues.push(`${context}: cleanup or backdrop close failed`);
-  await settledCalcSnapshot(cdp);
-}
-
 async function verifyTrilingualParity(port, viewport, entries) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const benchmarks = [];
@@ -1240,7 +1178,6 @@ async function verifyTrilingualParity(port, viewport, entries) {
               : `document.querySelector('main h2')?.textContent.trim() === ${JSON.stringify(headings[locale][i])}`;
           await waitForBrowser(cdp, `window.__WEBPOB_STATE__().activeTab === ${JSON.stringify(tabIds[i])} && (${contentReady})`, `${entry.id} ${locale} ${label} tab`);
           await sleep(250);
-          if (i === 0) await verifyTreeSpecManagement(cdp, issues, locale);
           const snapshot = await inspectFunctionalTab(cdp, `${entry.id} ${locale} ${label} ${viewport.name}`, issues);
           if (snapshot.lang !== locale) issues.push(`${label}: document.lang changed to ${snapshot.lang}`);
           if (locale === 'zh-TW') {
@@ -1641,6 +1578,95 @@ async function verifyForeignTree(port, viewport) {
   });
 }
 
+async function verifyExperimentalTreeCompare(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const requested = [];
+    await cdp.send('Network.enable');
+    cdp.on('Network.requestWillBeSent', event => requested.push(event.request.url));
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    const ready = () => waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'experiment app calculation');
+    const control = id => visible(`[data-testid="${id}"]`);
+    const click = (id, label = id) => cdpClick(cdp, viewport, control(id), label);
+    const press = async (key, code, windowsVirtualKeyCode) => {
+      for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode });
+    };
+    const assertOff = async () => {
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().experiments?.['tree-compare'] === false && document.querySelectorAll('[data-testid="tree-spec-manage-btn"]').length === 0 && document.querySelectorAll('[data-testid="tree-spec-compare-drawer"]').length === 0 && document.querySelectorAll('[data-testid="active-experiments-badge"]').length === 0`, 'default-off tree UI');
+    };
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await ready();
+    await assertOff();
+    const defaultRequests = [...requested];
+    if (defaultRequests.some(url => /TreeSpec(?:ManagerModal|CompareDrawer)-[^/]+\.js/.test(url)))
+      throw new Error('Default user downloaded experimental tree chunks');
+    const entry = builds.find(build => build.id === 'poe2-stormweaver-spark');
+    if (!entry) throw new Error('Missing real PoE 2 experiment fixture');
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN&exp=tree-compare#pob=${entry.pobCode.trim()}` });
+    await ready();
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__().build.game === 'poe2' && !window.__WEBPOB_STATE__().build.id.startsWith('sample-') && window.__WEBPOB_STATE__().experiments['tree-compare'] === true && Boolean(${control('active-experiments-badge')})`, 'URL experiment opt-in');
+    const before = await cdp.evaluate(`({ count: window.__WEBPOB_STATE__().build.allocatedNodeCount, active: Number(document.querySelector('[data-testid="tree-spec-select"]').value), specs: document.querySelector('[data-testid="tree-spec-select"]').options.length })`);
+    await click('tree-spec-manage-btn');
+    await waitForBrowser(cdp, `Boolean(${control('tree-spec-manager-modal')})`, 'lazy tree manager');
+    await click('tree-spec-clone-btn');
+    await cdpClick(cdp, viewport, `document.querySelectorAll('[data-testid="tree-spec-rename-btn"]')[${before.specs}]`, 'Rename cloned spec');
+    await cdpClick(cdp, viewport, control('tree-spec-rename-input'), 'Cloned spec title input');
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, commands: ['selectAll'] });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2 });
+    await cdp.send('Input.insertText', { text: 'Labs Clone' });
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-spec-rename-input"]').form.querySelector('button[type="submit"]')`, 'Save cloned spec title');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-spec-manager-modal"] button[aria-label="关闭"]')`, 'Close spec manager');
+    const cloned = await cdp.evaluate(`({ title: document.querySelector('[data-testid="tree-spec-select"]').selectedOptions[0].text, count: window.__WEBPOB_STATE__().build.allocatedNodeCount })`);
+    if (cloned.title !== 'Labs Clone' || cloned.count !== before.count) throw new Error('Cloned tree mismatch: ' + JSON.stringify({ before, cloned }));
+    // A real allocated terminal notable changes ES/evasion/resists, independent of skill choice.
+    const leafId = 49356;
+    const compact = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'apps/web/public/data/poe2-tree-0_5.json'), 'utf8'));
+    const leaf = compact.nodes.find(node => node.id === leafId);
+    if (!leaf) throw new Error('Missing First Principle leaf fixture');
+    const leafAllocated = await cdp.evaluate(`window.__WEBPOB_STATE__().build.allocatedNodeIds.includes(${leafId})`);
+    if (!leafAllocated) throw new Error('Real PoE 2 build no longer allocates the expected leaf');
+    await fillControl(cdp, visible('main input[type="text"]'), leaf.en);
+    await cdpClick(cdp, viewport, visible('main button[title="Jump to next match"]'), 'Focus allocated First Principle notable');
+    await sleep(650);
+    await cdp.evaluate('document.activeElement?.blur()');
+    await cdpClick(cdp, viewport, 'document.querySelector("main canvas")', 'Deallocate one real notable');
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__().build.allocatedNodeCount === ${before.count - 1}`, 'single-node deallocation');
+    await ready();
+    await click('tree-spec-compare-select');
+    // Close the platform popup, retaining focus so arrow keys change the native select.
+    await press('Escape', 'Escape', 27);
+    const baselineLabel = await cdp.evaluate(`Array.from(document.querySelector('[data-testid="tree-spec-compare-select"]').options).find(option => option.value === '${before.active}').text`);
+    // Native select type-ahead uses real character input, including localized prefixes.
+    for (const character of baselineLabel) await cdp.send('Input.dispatchKeyEvent', { type: 'char', text: character, unmodifiedText: character, key: character });
+    await press('Enter', 'Enter', 13);
+    const nativeSelection = await cdp.evaluate(`({ value: document.querySelector('[data-testid="tree-spec-compare-select"]').value, focus: document.activeElement?.outerHTML.slice(0, 500), options: Array.from(document.querySelector('[data-testid="tree-spec-compare-select"]').options).map(o => ({ value: o.value, selected: o.selected })) })`);
+    if (nativeSelection.value !== String(before.active)) throw new Error('Native baseline selection mismatch: ' + JSON.stringify(nativeSelection));
+    await waitForBrowser(cdp, `(() => { const drawer = document.querySelector('[data-testid="tree-spec-compare-drawer"]'); return drawer && drawer.querySelectorAll('section').length > 0 && drawer.innerText.includes('需洗点 1 点'); })()`, 'real changed stats and one respec point');
+    const comparison = await inspectFunctionalTab(cdp, 'experimental tree comparison ' + viewport.name, issues);
+    for (const name of ['TreeSpecManagerModal', 'TreeSpecCompareDrawer'])
+      if (!requested.some(url => url.includes(name + '-'))) throw new Error('Enabled feature did not request lazy chunk ' + name);
+    await click('active-experiments-badge');
+    await waitForBrowser(cdp, `Boolean(${control('labs-modal')})`, 'Labs from active Beta badge');
+    await click('exp-toggle-tree-compare');
+    await assertOff();
+    await inspectFunctionalTab(cdp, 'disabled experiment Labs ' + viewport.name, issues);
+    // Turn it on through Labs to create a real persisted override before the escape hatch.
+    await click('exp-toggle-tree-compare');
+    const persistedOn = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_experiments_v1'))?.['tree-compare']`);
+    if (persistedOn !== true) throw new Error('Labs toggle did not persist opt-in');
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN&exp=off` });
+    await ready();
+    await assertOff();
+    if (await cdp.evaluate(`localStorage.getItem('webpob_experiments_v1')`) !== null)
+      throw new Error('exp=off failed to clear persisted flags');
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await ready();
+    await assertOff();
+    await inspectFunctionalTab(cdp, 'escape-hatch default reload ' + viewport.name, issues);
+    return { defaultFeatureRequests: defaultRequests.filter(url => /TreeSpec(?:ManagerModal|CompareDrawer)-/.test(url)), leafId,
+      beforeCount: before.count, afterCount: before.count - 1, changedStats: comparison.text.includes('需洗点 1 点'), escapeHatchClearedStorage: true };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -1648,6 +1674,8 @@ async function verifyFunctionalRegressions(port, builds, only = '') {
     return entry;
   });
   const definitions = [
+    ['poe2', 'fn-exp-tree-compare', 'Default-off lazy tree experiment, real comparison and Labs escape hatch',
+      (port, viewport) => verifyExperimentalTreeCompare(port, viewport, builds)],
     ['poe2', 'fn-poe-ninja-char-url-reject', 'Reject character URLs without game fallback', verifyCharacterUrlRejection],
     ['poe1', 'fn-item-paste-stat-effect-zh', 'CN item paste changes live calculation', verifySimplifiedItemPaste],
     ['poe1', 'fn-item-paste-stat-effect-zh-tw', 'TW item paste changes live calculation', verifyTraditionalItemPaste],

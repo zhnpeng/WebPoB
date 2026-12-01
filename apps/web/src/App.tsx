@@ -31,6 +31,8 @@ import {
   type CommandPaletteMode,
 } from './components/CommandPaletteModal';
 
+const LabsModal = lazyWithRetry(() => import('./components/LabsModal').then(m => ({ default: m.LabsModal })));
+
 const SkillsTab = lazyWithRetry(() => import('./components/SkillsTab').then((m) => ({ default: m.SkillsTab })));
 const ItemsTab = lazyWithRetry(() => import('./components/ItemsTab').then((m) => ({ default: m.ItemsTab })));
 const CalcsTab = lazyWithRetry(() => import('./components/CalcsTab').then((m) => ({ default: m.CalcsTab })));
@@ -54,6 +56,9 @@ export function App() {
   const { locale, activeTab, setActiveTab, build, calc, ensureOfficialDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, undo, redo } =
     useWebPobStore();
   const [hashToast, setHashToast] = useState<string | null>(null);
+  const [labsOpen, setLabsOpen] = useState(false);
+  const openLabs = useCallback(() => setLabsOpen(true), []);
+  const closeLabs = useCallback(() => setLabsOpen(false), []);
   const [importErrorToast, setImportErrorToast] = useState<string | null>(null);
   const [mobileStatsOpen, setMobileStatsOpen] = useState(false);
 
@@ -64,6 +69,7 @@ export function App() {
       const s = useWebPobStore.getState();
       return {
         locale: s.locale,
+        experiments: { ...s.experiments },
         activeTab: s.activeTab,
         dataLoading: s.dataLoading,
         calcReady: s.calcReady,
@@ -297,7 +303,7 @@ export function App() {
 
   return (
     <div className="h-[100dvh] w-screen flex flex-col bg-[#0b0d12] text-zinc-100 overflow-hidden">
-      <TopBar onOpenCommandPalette={() => openCommandPalette('command')} />
+      <TopBar onOpenCommandPalette={() => openCommandPalette('command')} onOpenLabs={openLabs} />
 
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         {/* Desktop fixed sidebar */}
@@ -412,7 +418,11 @@ export function App() {
           </div>
         </main>
       </div>
+      {labsOpen && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[labsOpen]}>
+        <Suspense fallback={null}><LabsModal onClose={closeLabs} /></Suspense>
+      </ErrorBoundary>}
       <CommandPaletteModal
+        onOpenLabs={openLabs}
         open={commandPaletteOpen}
         initialMode={commandPaletteMode}
         onClose={() => setCommandPaletteOpen(false)}
