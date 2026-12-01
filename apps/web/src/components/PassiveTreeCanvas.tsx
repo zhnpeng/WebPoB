@@ -51,6 +51,11 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { computeTreeSpecNodeDiff, resolveTreeSpecCompareIndex } from '../utils/treeSpecCompare';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
+import { overrideLabel, overrideStatLabel } from '../utils/tattooEditor';
+import { plannerText } from './PlannerDialog';
+
+const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
+const TattooNodeModal = lazyWithRetry(() => import('./TattooNodeModal'));
 
 const TreeSpecManagerModal = lazyWithRetry(() => import('./TreeSpecManagerModal').then(m => ({ default: m.TreeSpecManagerModal })));
 const TreeSpecCompareDrawer = lazyWithRetry(() => import('./TreeSpecCompareDrawer').then(m => ({ default: m.TreeSpecCompareDrawer })));
@@ -114,6 +119,14 @@ export function PassiveTreeCanvas() {
 
   const treeCompareEnabled = Boolean(experiments['tree-compare']);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [anointOpen, setAnointOpen] = useState(false);
+  const [tattooOpen, setTattooOpen] = useState(false);
+  const closeAnoint = useCallback(() => setAnointOpen(false), []);
+  const closeTattoo = useCallback(() => setTattooOpen(false), []);
+  const plannerControls = <div className="pointer-events-auto flex max-w-full flex-wrap gap-1">
+    <button type="button" data-testid="tree-open-anoint-btn" onClick={() => setAnointOpen(true)} className="rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-amber-200">{plannerText(locale, 'Anoint', '涂油', '塗油')}</button>
+    {build.game === 'poe1' && <button type="button" data-testid="open-tattoo-modal-btn" onClick={() => setTattooOpen(true)} className="rounded border border-teal-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-teal-200">{plannerText(locale, 'Tattoo / Runegraft', '纹身 / 符文嫁接', '紋身 / 符文嫁接')}</button>}
+  </div>;
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [camera, setCamera] = useState({ x: 0, y: 0, zoom: 0.08 });
@@ -1539,6 +1552,13 @@ export function PassiveTreeCanvas() {
       const isHovered = hoveredNodeId === node.id;
       const isSearchHit = matchedSearchIds.has(node.id);
       const isJumpHighlighted = highlightedNodeId === node.id;
+      if (build.tree.nodeOverrides?.[node.id]) {
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, r + 12 * (isOfficialFull ? 2 : 1), 0, Math.PI * 2);
+        ctx.strokeStyle = /Runegraft/.test(build.tree.nodeOverrides[node.id]!.name ?? '') ? '#c084fc' : '#2dd4bf';
+        ctx.lineWidth = Math.max(4, 2 * invZoom);
+        ctx.stroke();
+      }
 
       // Persistent cyan highlight ring for Quick-Jump Drawer selections
       if (isJumpHighlighted) {
@@ -1854,6 +1874,7 @@ export function PassiveTreeCanvas() {
     build.game,
     build.classId,
     build.ascendancyId,
+    build.tree.nodeOverrides,
     build.activeWeaponSet,
     build.tree.masteryEffects,
     build.tree.socketedJewels,
@@ -2159,6 +2180,8 @@ export function PassiveTreeCanvas() {
   return (
     <div ref={containerRef} className="relative flex-1 w-full h-full overflow-hidden select-none">
       {workshopSocket !== null && build.game === 'poe2' && <Suspense fallback={null}><Poe2Workshop socketNodeId={workshopSocket || undefined} onClose={closeWorkshop} onOpenPicker={nodeId => { setWorkshopSocket(null); setJewelModalNodeId(nodeId); }} /></Suspense>}
+      {anointOpen && <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>}
+      {tattooOpen && build.game === 'poe1' && <Suspense fallback={null}><TattooNodeModal onClose={closeTattoo} /></Suspense>}
       {finderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><TimelessFinder socketNodeId={finderSocket || undefined} onClose={closeFinder} /></Suspense>}
       <canvas
         ref={canvasRef}
@@ -2180,6 +2203,7 @@ export function PassiveTreeCanvas() {
       {/* Mobile Compact Top Overlay (< md) */}
       <div className="flex md:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none">
         {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setWorkshopSocket(0)} className="pointer-events-auto max-w-full self-start rounded border border-purple-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-purple-200">{uiText(locale, 'PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop')}</button>}
+        {plannerControls}
         {build.game === 'poe1' && <button type="button" data-testid="open-timeless-finder-btn" onClick={() => setFinderSocket(0)} className="pointer-events-auto max-w-full self-start rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-amber-200">{t(locale, 'timeless.open')}</button>}
         <div className="flex items-center gap-1.5 pointer-events-auto">
           <div className="relative flex-1 min-w-0">
@@ -2440,6 +2464,7 @@ export function PassiveTreeCanvas() {
 
       {/* Desktop Top Overlay Controls (md+) */}
       <div className="hidden md:flex absolute top-3 left-3 right-3 flex-wrap items-center justify-between gap-2 pointer-events-none">
+        {plannerControls}
         {build.game === 'poe1' && <button type="button" data-testid="open-timeless-finder-btn" onClick={() => setFinderSocket(0)} className="pointer-events-auto max-w-full rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1.5 text-xs text-amber-200">{t(locale, 'timeless.open')}</button>}
         {/* Bilingual Search with Jump-to-Match */}
         <div className="flex items-center gap-1.5 pointer-events-auto">
@@ -3791,7 +3816,9 @@ export function PassiveTreeCanvas() {
           </div>
 
           <div className="space-y-1 text-sky-200/95">
-            {hoveredNode.kind === 'mastery' ? (
+            {build.tree.nodeOverrides?.[hoveredNode.id] ? (
+              <div className="text-teal-200"><p>{overrideLabel(build.tree.nodeOverrides[hoveredNode.id]!, locale)}</p>{build.tree.nodeOverrides[hoveredNode.id]!.stats.map((stat, index) => <p key={index}>{overrideStatLabel(stat, locale)}</p>)}</div>
+            ) : hoveredNode.kind === 'mastery' ? (
               <div className="text-sky-300">
                 {build.tree.masteryEffects[hoveredNode.id]
                   ? localizeStatLine(build.tree.masteryEffects[hoveredNode.id]!, locale)

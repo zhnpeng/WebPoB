@@ -33,6 +33,7 @@ import {
 } from '@webpob/data';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
+import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/tattooEditor';
 
 import { defaultExperiments, loadPersistedExperiments, parseExperimentQuery, resolveInitialExperiments, savePersistedExperiments, type ExperimentId, type Experiments } from '../utils/experiments';
 
@@ -77,6 +78,7 @@ interface WebPobState {
   setBuildMeta: (patch: Partial<Pick<Build, 'name' | 'level' | 'classId' | 'ascendancyId' | 'activeWeaponSet' | 'bandit' | 'notes'>>) => void;
   togglePassiveNode: (nodeId: number) => void;
   setMasteryEffect: (nodeId: number, effectText: string | null) => void;
+  setPassiveNodeOverride: (nodeId: number, override: PassiveNodeOverride | null) => void;
   socketJewel: (nodeId: number, item: Item | null) => void;
   resetPassiveTree: () => void;
   switchTreeSpec: (index: number) => void;
@@ -629,6 +631,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           },
         });
       }
+    },
+
+    setPassiveNodeOverride: (nodeId, override) => {
+      const cur = get().build;
+      const next = withPassiveNodeOverride(cur, nodeId, override);
+      if (next !== cur) void commitBuild(next);
     },
 
     setMasteryEffect: (nodeId, effectText) => {
