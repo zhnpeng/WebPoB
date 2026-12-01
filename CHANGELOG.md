@@ -1,3 +1,7 @@
+## v0.4.2 - 2026-12-01
+
+- Frontend load performance optimization: externalize 4,835 official i18n item templates to shared static JSON with lazy per-rule regex compilation (-52% webpob-data gzip, -25% eager first-paint JS+CSS, -19% calc.worker gzip, 0 eager regex compilation on boot), boot and warm calc Web Worker in parallel with Stage 1 loading, and defer worker unique catalog loading to RANK_UNIQUES
+
 ## v0.4.1 - 2026-12-01
 
 - Add PoE 1 Bloodline / Secondary Ascendancy full support (all 16 Bloodline & Wildwood ascendancies, TopBar Desktop/Mobile selector, passive tree crimson Bloodline medallion & focus jump, PoB1 XML secondaryAscendClassId round-trip), add bounded-concurrency exponential backoff retry with Chinese guidance for WeGame WG_COMM_ERR_SEND throttling, and fix 6 PoE 2 CN base item aliases (Sleek Jacket, Vaal Mitts, Grand Bracers, Commander Gauntlets, Sacred Focus, Ashbark Talisman)
