@@ -308,7 +308,8 @@ export function buildWeightedSumTradeQuery({
   game,
   realm,
   slot,
-  league = 'Standard',
+  league = '',
+  status = 'any',
   weights,
   minSum,
   itemCategory,
@@ -317,6 +318,7 @@ export function buildWeightedSumTradeQuery({
   realm: TradeRealm;
   slot: EquipmentSlotId;
   league?: string;
+  status?: 'any' | 'securable' | 'online';
   weights: (Pick<StatWeight, 'statId' | 'weight'> & { enabled?: boolean })[];
   minSum: number;
   itemCategory?: string;
@@ -326,7 +328,7 @@ export function buildWeightedSumTradeQuery({
     .map((s) => ({ id: s.statId, value: { weight: s.weight } }));
   const queryJson = JSON.stringify({
     query: {
-      status: { option: 'online' },
+      status: { option: status },
       filters: {
         type_filters: { filters: { category: { option: itemCategory ?? slotTradeCategory(slot) } } },
       },
@@ -340,8 +342,14 @@ export function buildWeightedSumTradeQuery({
       : realm === 'tencent'
         ? 'https://poe.game.qq.com/trade/search'
         : 'https://www.pathofexile.com/trade/search';
+  const rawLeague = league.trim();
+  const normalizedLeague =
+    game === 'poe1' && realm === 'tencent' && rawLeague.toLowerCase() === 'standard'
+      ? '永久'
+      : rawLeague;
+  const leagueSegment = normalizedLeague ? `/${encodeURIComponent(normalizedLeague)}` : '';
   return {
-    tradeUrl: `${base}/${encodeURIComponent(league.trim() || 'Standard')}?q=${encodeURIComponent(queryJson)}`,
+    tradeUrl: `${base}${leagueSegment}?q=${encodeURIComponent(queryJson)}`,
     queryJson,
     activeStatCount: filters.length,
   };

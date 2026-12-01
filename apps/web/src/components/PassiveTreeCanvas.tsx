@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { Item, NodePowerDelta, PassiveNode } from '@webpob/core';
 import { resolveJewelRadiusSpec } from '../utils/jewelRadius';
+import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
   findShortestPathToNode,
   getAllClusterNotables,
@@ -1107,8 +1108,19 @@ export function PassiveTreeCanvas() {
       baseAllocated.add(ascStartNodeId);
     }
     if (baseAllocated.has(hoveredNodeId)) return new Set<number>();
-    return new Set(findShortestPathToNode(tree, baseAllocated, hoveredNodeId));
-  }, [hoveredNodeId, build.game, treePaintMode, sharedSet, set1Set, set2Set, ascStartNodeId, tree]);
+    const effectiveAll =
+      build.game === 'poe2'
+        ? new Set([...sharedSet, ...set1Set, ...set2Set])
+        : baseAllocated;
+    if (canAllocateDisconnectedNode(build, tree, hoveredNodeId, effectiveAll)) {
+      return new Set([hoveredNodeId]);
+    }
+    const path = findShortestPathToNode(tree, baseAllocated, hoveredNodeId);
+    if (path.length === 0 && canAllocateDisconnectedNode(build, tree, hoveredNodeId, effectiveAll, { graphUnreachable: true })) {
+      return new Set([hoveredNodeId]);
+    }
+    return new Set(path);
+  }, [hoveredNodeId, build, treePaintMode, sharedSet, set1Set, set2Set, ascStartNodeId, tree]);
 
   const jewelRings = useMemo(() => {
     const entries = Object.entries(build.tree.socketedJewels ?? {}).flatMap(([id, itemId]) => {
@@ -1117,13 +1129,20 @@ export function PassiveTreeCanvas() {
       const spec = resolveJewelRadiusSpec(item, build.game, tree, socket);
       return spec ? [{ ...spec, nodeId, socket }] : [];
     });
+    if (build.game === 'poe2') {
+      const effectiveAll = new Set([...sharedSet, ...set1Set, ...set2Set]);
+      for (const ring of resolveEntwinedRealitiesRings(build, tree, effectiveAll)) {
+        const ks = tree.nodes[ring.nodeId];
+        if (ks) entries.push({ ...ring, socket: ks });
+      }
+    }
     if (pickerPreview && jewelModalNodeId !== null) {
       const socket = tree.nodes[jewelModalNodeId];
       const spec = resolveJewelRadiusSpec(pickerPreview, build.game, tree, socket);
       if (socket && spec) entries.push({ ...spec, nodeId: jewelModalNodeId, socket });
     }
     return entries;
-  }, [build.tree.socketedJewels, build.items, build.game, build.activeWeaponSet, tree, sharedSet, set1Set, set2Set, pickerPreview, jewelModalNodeId]);
+  }, [build, tree, sharedSet, set1Set, set2Set, pickerPreview, jewelModalNodeId]);
 
   // Live Node Power Delta calculation on hover (computed in background Web Worker to keep Canvas 60fps)
   const [hoveredPower, setHoveredPower] = useState<NodePowerDelta | null>(null);
@@ -3575,6 +3594,24 @@ export function PassiveTreeCanvas() {
               </div>
             ) : (
               <>
+                {build.game === 'poe2' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorkshopSocket(jewelModalNodeId);
+                      setJewelModalNodeId(null);
+                    }}
+                    className="w-full rounded border border-cyan-500/40 bg-cyan-950/30 hover:bg-cyan-900/40 px-3 py-2 text-left text-xs font-medium text-cyan-200 cursor-pointer"
+                  >
+                    {locale === 'zh-TW'
+                      ? '✦ 打開 PoE 2 特殊珠寶工坊（從無到有 / 可控變形 / 逆暗 / 永恆珠寶…）'
+                      : uiText(
+                          locale,
+                          '✦ 打开 PoE 2 特殊珠宝工坊（从无到有 / 可控变形 / 逆暗 / 永恒珠宝…）',
+                          '✦ Open PoE 2 Special Jewel Workshop (From Nothing / Controlled Metamorphosis / Timeless…)',
+                        )}
+                  </button>
+                )}
                 {/* Quick Rare Jewel Presets */}
                 <div className="space-y-1">
                   <div className="text-[11px] text-zinc-400 font-semibold">

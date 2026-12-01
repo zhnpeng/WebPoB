@@ -24,7 +24,7 @@ export function TradeWeightedSumModal({
   );
   const [mode, setMode] = useState<WeightMode>('dps');
   const [realm, setRealm] = useState<TradeRealm>(locale === 'zh-CN' ? 'tencent' : 'intl');
-  const [league, setLeague] = useState('Standard');
+  const [league, setLeague] = useState('');
   const [minSum, setMinSum] = useState(0);
   const [weights, setWeights] = useState<StatWeight[]>([]);
   const [busy, setBusy] = useState(true);
@@ -143,8 +143,17 @@ export function TradeWeightedSumModal({
             </select>
           </label>
           <label>
-            {text('赛季', 'League')}
-            <input className={inputClass} value={league} onChange={(e) => setLeague(e.target.value)} />
+            {text('赛季（留空自动匹配当前赛季）', 'League (blank = current)')}
+            <input
+              className={inputClass}
+              value={league}
+              placeholder={
+                build.game === 'poe1' && realm === 'tencent'
+                  ? text('留空=当前赛季 / 填 永久', 'Blank = active / 永久')
+                  : text('留空=当前赛季 / Standard', 'Blank = active / Standard')
+              }
+              onChange={(e) => setLeague(e.target.value)}
+            />
           </label>
           <label>
             {text('最低加权总和', 'Min Weight Sum')}

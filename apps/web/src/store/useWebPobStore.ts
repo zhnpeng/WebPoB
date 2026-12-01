@@ -34,6 +34,7 @@ import {
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/tattooEditor';
+import { canAllocateDisconnectedNode } from '../utils/passiveJumpAlloc';
 
 import { defaultExperiments, loadPersistedExperiments, parseExperimentQuery, resolveInitialExperiments, savePersistedExperiments, type ExperimentId, type Experiments } from '../utils/experiments';
 
@@ -573,7 +574,16 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           return;
         } else if (!sharedSet.has(nodeId)) {
           const combined = new Set([...sharedSet, ...targetSet]);
-          const path = findShortestPathToNode(tree, combined, nodeId);
+          const fullAlloc = new Set([...sharedSet, ...set1Set, ...set2Set]);
+          let path: number[];
+          if (canAllocateDisconnectedNode(cur, tree, nodeId, fullAlloc)) {
+            path = [nodeId];
+          } else {
+            path = findShortestPathToNode(tree, combined, nodeId);
+            if (path.length === 0 && canAllocateDisconnectedNode(cur, tree, nodeId, fullAlloc, { graphUnreachable: true })) {
+              path = [nodeId];
+            }
+          }
           for (const id of path) {
             otherSet.delete(id);
             targetSet.add(id);
@@ -617,7 +627,15 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           cur.game === 'poe2'
             ? new Set([...sharedSet, ...set1Set, ...set2Set])
             : sharedSet;
-        const path = findShortestPathToNode(tree, effectiveAllocSet, nodeId);
+        let path: number[];
+        if (canAllocateDisconnectedNode(cur, tree, nodeId, effectiveAllocSet)) {
+          path = [nodeId];
+        } else {
+          path = findShortestPathToNode(tree, effectiveAllocSet, nodeId);
+          if (path.length === 0 && canAllocateDisconnectedNode(cur, tree, nodeId, effectiveAllocSet, { graphUnreachable: true })) {
+            path = [nodeId];
+          }
+        }
         if (path.length === 0) return;
         const nextAllocated = [...baseAlloc, ...path];
         const nextSet = new Set(nextAllocated);
