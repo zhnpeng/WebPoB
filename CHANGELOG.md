@@ -1,3 +1,7 @@
+## v0.4.0 - 2026-12-01
+
+- Wave 1 & Wave 2 PoB1/PoB2 feature parity release: official Trade Weighted-Sum gear finder (Global & Tencent CN, offhand shield/focus/quiver support), dual-game jewel radius overlays & PoE 2 7-in-1 special/Timeless jewel workshop with jump allocation, Amulet Anoint Planner (472 PoE1 / 875 PoE2 recipes) & PoE 1 Tattoo/Runegraft editor, PoE 2 Runes & Soul Cores socket editor, Abyssal/item jewel sub-sockets, upgraded Prefix/Suffix Rare Crafting Workbench, live Support Gem DPS sorting & one-click Add/Replace, PoE 1 Spectre & PoE 2 Companion selectors, ConfigTab Relevant-Only smart filter & trilingual search, PoE 1 Watcher's Eye & Forbidden Flesh/Flame builder, and Labs Multi-Spec Passive Tree full-stat comparison drawer
+
 ## v0.3.8 - 2026-12-01
 
 - Add trilingual searchable Timeless Jewel target affix combobox, harden tab resilience against black screens (lazyWithRetry, ErrorBoundary, HTML Cache-Control, SW v5, getSlotLabel guard), fix passive tree deallocation wipe with 3-layer regression tests, and fix mobile Import/Export proxy input overflow
