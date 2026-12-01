@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+import { plannerText } from './PlannerDialog';
+
+const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
 import { ClipboardPaste, Copy, ExternalLink, FlaskConical, GitCompareArrows, Hammer, Layers, Power, PowerOff, Search, Shield, Sparkles, Trash2, TrendingUp, X } from 'lucide-react';
 import type { EquipmentSlotId, Item } from '@webpob/core';
 import {
@@ -158,6 +162,8 @@ function getCraftCategoryForSlot(slot: EquipmentSlotId): 'weapon' | 'armour' | '
 }
 
 export function ItemsTab() {
+  const [anointOpen, setAnointOpen] = useState(false);
+  const closeAnoint = useCallback(() => setAnointOpen(false), []);
   const {
     locale,
     build,
@@ -579,6 +585,7 @@ export function ItemsTab() {
 
   return (
     <div className="h-full overflow-y-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+      {anointOpen && <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>}
       {/* Left: Equipment Slots */}
       <div className="lg:col-span-5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -687,6 +694,7 @@ export function ItemsTab() {
                 <div className="min-w-0">
                   <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
                     <span>{getSlotLabel(locale, slot)}</span>
+                    {slot === 'Amulet' && <button type="button" data-testid="open-anoint-modal-btn" onClick={event => { event.stopPropagation(); setAnointOpen(true); }} className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-xs text-amber-200">{plannerText(locale, 'Anoint', '涂油选择', '塗油選擇')}</button>}
                     {canWield2HIn1H && (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && (
                       <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 border border-amber-500/40 text-amber-200">
                         {uiText(locale, '支持双持双手锤/斧/剑', '2H Martial OK')}

@@ -1573,6 +1573,84 @@ async function verifyForeignTree(port, viewport) {
   });
 }
 
+async function verifyAnointAndTattoo(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const evidence = [];
+    const visible = id => `Array.from(document.querySelectorAll('[data-testid="${id}"]')).find(el => el.getClientRects().length)`;
+    const storedBuild = () => cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_state_v1')).build`);
+    const input = async (id, value) => {
+      await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="${id}"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    };
+    for (const buildId of ['poe1-juggernaut-heavy-strike', 'poe2-stormweaver-spark']) {
+      const entry = builds.find(build => build.id === buildId);
+      if (!entry) throw new Error('Missing anoint fixture: ' + buildId);
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${entry.pobCode.trim()}` });
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.game === ${JSON.stringify(entry.game)} &&
+        window.__WEBPOB_STATE__?.().build.level === ${entry.level} && window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__?.().dataLoading`, entry.game + ' anoint import');
+      const before = await settledCalcSnapshot(cdp);
+      const original = await storedBuild();
+      const version = original.tree.treeVersion;
+      const rawTree = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, `apps/web/public/data/${entry.game}-tree-${version}.json`), 'utf8'));
+      const tree = { nodes: Object.fromEntries(rawTree.nodes.map(node => [node.id, { ...node,
+        kind: node.k === 'n' ? 'notable' : node.k === 'M' ? 'mastery' : 'small', name: { en: node.en }, stats: node.st || [] }])) };
+      const recipes = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, `apps/web/public/data/${entry.game}-anoint-recipes.json`), 'utf8'));
+      const current = original.items[original.equipped.Amulet]?.implicits.find(line => /^Allocates /.test(line));
+      const candidate = Object.values(tree.nodes).find(node => node.kind === 'notable' && recipes[node.id] &&
+        !original.tree.allocatedNodeIds.includes(node.id) && `Allocates ${node.name.en}` !== current &&
+        node.stats.some(stat => /increased maximum Life/.test(stat))) ||
+        Object.values(tree.nodes).find(node => node.kind === 'notable' && recipes[node.id] && !original.tree.allocatedNodeIds.includes(node.id));
+      if (!candidate) throw new Error('No unallocated anoint candidate');
+      await cdpClick(cdp, viewport, visible('tree-open-anoint-btn'), 'Open anoint planner');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="anoint-notable-row"]'))`, 'Anoint recipes');
+      await input('anoint-search-input', candidate.name.en);
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="anoint-notable-row"]').length === 1`, 'Filtered notable');
+      const chips = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="anoint-reagent-chip"]')).map(el => el.textContent)`);
+      if (chips.length !== 3 || chips.some(chip => !/[\u4e00-\u9fff]/.test(chip) || /Liquid|Oil|\[.*\|/.test(chip))) issues.push(entry.game + ': invalid localized recipe chips: ' + chips.join(', '));
+      await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="anoint-sort-select"]'); el.value = 'ehp'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="anoint-ranking-badge"]'))`, 'Worker EHP ranking', 60_000);
+      await inspectFunctionalTab(cdp, entry.game + ' anoint planner ' + viewport.name, issues);
+      const overflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="anoint-selector-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+      if (overflow) issues.push(entry.game + ': anoint dialog overflow');
+      await cdpClick(cdp, viewport, visible('anoint-notable-row'), 'Select anoint notable');
+      await cdpClick(cdp, viewport, visible('anoint-apply-btn'), 'Apply amulet anoint');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="anoint-selector-modal"]') && window.__WEBPOB_STATE__().calcReady`, 'Anoint recalculation');
+      const after = await settledCalcSnapshot(cdp);
+      const changed = await storedBuild();
+      if (!changed.items[changed.equipped.Amulet]?.implicits.includes(`Allocates ${candidate.name.en}`)) issues.push(entry.game + ': anoint implicit was not persisted');
+      if (JSON.stringify(before) === JSON.stringify(after)) issues.push(entry.game + ': anoint did not change live stats');
+      const record = { game: entry.game, notable: candidate.name.en, chips, before, after };
+      if (entry.game === 'poe1') {
+        const initialOverrides = changed.tree.nodeOverrides || {};
+        await cdpClick(cdp, viewport, visible('open-tattoo-modal-btn'), 'Open tattoo editor');
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tattoo-option"]'))`, 'Eligible tattoo node');
+        const nodeId = await cdp.evaluate(`Number(document.querySelector('[data-testid="tattoo-node-select"]').value)`);
+        if (!changed.tree.allocatedNodeIds.includes(nodeId) || tree.nodes[nodeId]?.kind !== 'small') issues.push('Tattoo target is not an allocated small passive');
+        const tattooBefore = await settledCalcSnapshot(cdp);
+        await cdpClick(cdp, viewport, visible('tattoo-option'), 'Select tattoo');
+        await cdpClick(cdp, viewport, visible('tattoo-apply-btn'), 'Apply tattoo');
+        await waitForBrowser(cdp, `document.querySelector('[data-testid="tattoo-active-name"]') && window.__WEBPOB_STATE__().calcReady`, 'Tattoo recalculation');
+        const tattooAfter = await settledCalcSnapshot(cdp);
+        const tattooBuild = await storedBuild();
+        if (!tattooBuild.tree.nodeOverrides?.[nodeId]?.name?.includes('Tattoo')) issues.push('Tattoo override was not persisted');
+        if (JSON.stringify(tattooBefore) === JSON.stringify(tattooAfter)) issues.push('Tattoo did not change live stats');
+        await inspectFunctionalTab(cdp, 'Tattoo editor ' + viewport.name, issues);
+        await cdpClick(cdp, viewport, visible('tattoo-undo-btn'), 'Undo tattoo');
+        await waitForBrowser(cdp, `window.__WEBPOB_STATE__().calcReady`, 'Tattoo undo recalculation');
+        const undone = await storedBuild();
+        if (JSON.stringify(undone.tree.nodeOverrides || {}) !== JSON.stringify(initialOverrides)) issues.push('Undo did not restore node overrides');
+        if (JSON.stringify(await settledCalcSnapshot(cdp)) !== JSON.stringify(tattooBefore)) issues.push('Undo did not restore live tattoo stats');
+        record.tattoo = { nodeId, before: tattooBefore, after: tattooAfter, undoRestored: true };
+        await cdpClick(cdp, viewport, visible('planner-close-btn'), 'Close tattoo editor');
+      } else if (await cdp.evaluate(`document.querySelectorAll('[data-testid="open-tattoo-modal-btn"]').length`)) issues.push('PoE 2 renders PoE 1 tattoo editor');
+      evidence.push(record);
+    }
+    return evidence;
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -1580,6 +1658,8 @@ async function verifyFunctionalRegressions(port, builds, only = '') {
     return entry;
   });
   const definitions = [
+    ['poe1', 'fn-anoint-and-tattoo', 'Dual-game anoint recipes, worker ranking, tattoo and Undo',
+      (port, viewport) => verifyAnointAndTattoo(port, viewport, builds)],
     ['poe2', 'fn-poe-ninja-char-url-reject', 'Reject character URLs without game fallback', verifyCharacterUrlRejection],
     ['poe1', 'fn-item-paste-stat-effect-zh', 'CN item paste changes live calculation', verifySimplifiedItemPaste],
     ['poe1', 'fn-item-paste-stat-effect-zh-tw', 'TW item paste changes live calculation', verifyTraditionalItemPaste],
