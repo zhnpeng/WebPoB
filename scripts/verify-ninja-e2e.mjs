@@ -1135,6 +1135,73 @@ async function inspectRenderedItemAffixes(cdp, viewport, context, issues) {
     slotsInspected: rendered.slots.length, excludedSlots: rendered.excludedSlots };
 }
 
+// Exercise the real controls on the same two-game, three-locale viewport matrix.
+async function verifyTreeSpecManagement(cdp, issues, locale) {
+  const context = `Tree specs ${locale}`;
+  const initial = await cdp.evaluate(`(() => {
+    const select = document.querySelector('[data-testid="tree-spec-select"]');
+    return { count: select.options.length, active: Number(select.value), nodes: window.__WEBPOB_STATE__().build.allocatedNodeCount };
+  })()`);
+  const click = async (id, index = 0) => {
+    await cdp.evaluate(`(() => {
+      const button = document.querySelectorAll('[data-testid="${id}"]')[${index}];
+      if (!button || button.disabled) throw new Error('Missing or disabled control: ${id}');
+      button.click();
+    })()`);
+    await sleep(60);
+  };
+  const choose = async (id, value) => {
+    await cdp.evaluate(`(() => {
+      const select = document.querySelector('[data-testid="${id}"]');
+      select.value = ${JSON.stringify(String(value))}; select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await sleep(60);
+  };
+  await click('tree-spec-manage-btn');
+  await inspectFunctionalTab(cdp, `${context} manager`, issues);
+  await click('tree-spec-clone-btn');
+  await click('tree-spec-rename-btn', initial.count);
+  await cdp.evaluate(`(() => {
+    const input = document.querySelector('[data-testid="tree-spec-rename-input"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'QA Spec');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await sleep(60);
+  await cdp.evaluate(`document.querySelector('[data-testid="tree-spec-rename-input"]').form.requestSubmit()`);
+  await sleep(60);
+  await click('tree-spec-set-compare-btn', initial.active);
+  const identical = { en: 'Both specs have identical stats', 'zh-CN': '两套方案属性完全一致', 'zh-TW': '兩套方案屬性完全一致' }[locale];
+  await waitForBrowser(cdp, `document.querySelector('[data-testid="tree-spec-compare-drawer"]')?.innerText.includes(${JSON.stringify(identical)})`, `${context} cloned spec identical stats`);
+  const clone = await cdp.evaluate(`({ title: document.querySelector('[data-testid="tree-spec-select"]').selectedOptions[0].text, nodes: window.__WEBPOB_STATE__().build.allocatedNodeCount })`);
+  if (clone.title !== 'QA Spec' || clone.nodes !== initial.nodes) issues.push(`${context}: clone/rename did not preserve allocations`);
+  await inspectFunctionalTab(cdp, `${context} clone comparison`, issues);
+  await click('tree-spec-compare-toggle');
+  if (await cdp.evaluate(`Boolean(document.querySelector('[data-testid="tree-spec-compare-drawer"]'))`)) issues.push(`${context}: collapse failed`);
+  await click('tree-spec-compare-toggle');
+  await click('tree-spec-manage-btn');
+  await click('tree-spec-new-blank-btn');
+  await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await sleep(60);
+  const blankNodes = await cdp.evaluate(`window.__WEBPOB_STATE__().build.allocatedNodeCount`);
+  if (blankNodes < 1 || blankNodes > 2) issues.push(`${context}: blank tree contains ${blankNodes} nodes`);
+  await choose('tree-spec-compare-select', initial.active);
+  await waitForBrowser(cdp, `(() => {
+    const drawer = document.querySelector('[data-testid="tree-spec-compare-drawer"]');
+    return drawer && drawer.querySelectorAll('section').length > 0;
+  })()`, `${context} changed-only stat groups`);
+  await inspectFunctionalTab(cdp, `${context} blank comparison`, issues);
+  await choose('tree-spec-select', initial.active);
+  await choose('tree-spec-compare-select', '');
+  await click('tree-spec-manage-btn');
+  await click('tree-spec-delete-btn', initial.count + 1);
+  await click('tree-spec-delete-btn', initial.count);
+  await cdp.evaluate(`document.querySelector('[data-testid="tree-spec-manager-modal"]').parentElement.click()`);
+  await sleep(60);
+  const final = await cdp.evaluate(`({ count: document.querySelector('[data-testid="tree-spec-select"]').options.length, nodes: window.__WEBPOB_STATE__().build.allocatedNodeCount, modal: Boolean(document.querySelector('[data-testid="tree-spec-manager-modal"]')) })`);
+  if (final.count !== initial.count || final.nodes !== initial.nodes || final.modal) issues.push(`${context}: cleanup or backdrop close failed`);
+  await settledCalcSnapshot(cdp);
+}
+
 async function verifyTrilingualParity(port, viewport, entries) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const benchmarks = [];
@@ -1173,6 +1240,7 @@ async function verifyTrilingualParity(port, viewport, entries) {
               : `document.querySelector('main h2')?.textContent.trim() === ${JSON.stringify(headings[locale][i])}`;
           await waitForBrowser(cdp, `window.__WEBPOB_STATE__().activeTab === ${JSON.stringify(tabIds[i])} && (${contentReady})`, `${entry.id} ${locale} ${label} tab`);
           await sleep(250);
+          if (i === 0) await verifyTreeSpecManagement(cdp, issues, locale);
           const snapshot = await inspectFunctionalTab(cdp, `${entry.id} ${locale} ${label} ${viewport.name}`, issues);
           if (snapshot.lang !== locale) issues.push(`${label}: document.lang changed to ${snapshot.lang}`);
           if (locale === 'zh-TW') {

@@ -77,6 +77,8 @@ interface WebPobState {
   switchTreeSpec: (index: number) => void;
   addTreeSpec: (title: string, cloneCurrent?: boolean) => void;
   deleteTreeSpec: (index: number) => void;
+  renameTreeSpec: (index: number, title: string) => void;
+  reorderTreeSpecs: (fromIndex: number, toIndex: number) => void;
 
   // Skills
   setMainSkillGroup: (groupId: string) => void;
@@ -893,7 +895,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     switchTreeSpec: (index) => {
       const cur = get().build;
       const specs = cur.treeSpecs && cur.treeSpecs.length > 0 ? cur.treeSpecs : [cur.tree];
-      if (index < 0 || index >= specs.length) return;
+      if (!Number.isInteger(index) || index < 0 || index >= specs.length) return;
       const target = specs[index]!;
       commitBuild({
         ...cur,
@@ -920,22 +922,16 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const curIdx = Math.max(0, Math.min(specs.length - 1, cur.activeTreeSpecIndex ?? 0));
       specs[curIdx] = cur.tree;
       const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
-      const startId = tree.classStartNodeIds[cur.classId] ?? cur.tree.allocatedNodeIds[0] ?? 0;
+      const startId = tree.classStartNodeIds[cur.classId];
       const newSpec = cloneCurrent
         ? {
-            ...cur.tree,
-            title,
-            allocatedNodeIds: [...cur.tree.allocatedNodeIds],
-            weaponSet1NodeIds: [...cur.tree.weaponSet1NodeIds],
-            weaponSet2NodeIds: [...cur.tree.weaponSet2NodeIds],
-            masteryEffects: { ...cur.tree.masteryEffects },
-            ...(cur.tree.socketedJewels ? { socketedJewels: { ...cur.tree.socketedJewels } } : {}),
-            ...(cur.tree.attributeOverrides ? { attributeOverrides: { ...cur.tree.attributeOverrides } } : {}),
+            ...structuredClone(cur.tree),
+            title: title.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 40) || cur.tree.title,
           }
         : {
-            title,
+            title: title.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 40) || cur.tree.title,
             treeVersion: tree.version,
-            allocatedNodeIds: startId ? [startId] : [],
+            allocatedNodeIds: [...new Set([startId, getAscendancyStartNodeId(tree, cur.ascendancyId)].filter((id): id is number => id !== undefined))],
             weaponSet1NodeIds: [],
             weaponSet2NodeIds: [],
             masteryEffects: {},
@@ -949,12 +945,31 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       });
     },
 
+    renameTreeSpec: (index, title) => {
+      const cur = get().build;
+      const specs = [...(cur.treeSpecs?.length ? cur.treeSpecs : [cur.tree])];
+      if (!Number.isInteger(index) || !specs[index]) return;
+      const clean = title.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 40);
+      if (!clean) return;
+      specs[index] = { ...specs[index]!, title: clean };
+      commitBuild({ ...cur, treeSpecs: specs, tree: index === (cur.activeTreeSpecIndex ?? 0) ? specs[index]! : cur.tree });
+    },
+    reorderTreeSpecs: (fromIndex, toIndex) => {
+      const cur = get().build;
+      const specs = [...(cur.treeSpecs?.length ? cur.treeSpecs : [cur.tree])];
+      if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex) || !specs[fromIndex] || !specs[toIndex]) return;
+      const active = specs[cur.activeTreeSpecIndex ?? 0]!;
+      const [moved] = specs.splice(fromIndex, 1);
+      specs.splice(toIndex, 0, moved!);
+      commitBuild({ ...cur, treeSpecs: specs, activeTreeSpecIndex: specs.indexOf(active) });
+    },
     deleteTreeSpec: (index) => {
       const cur = get().build;
       const specs = cur.treeSpecs && cur.treeSpecs.length > 0 ? [...cur.treeSpecs] : [cur.tree];
-      if (specs.length <= 1 || index < 0 || index >= specs.length) return;
+      if (specs.length <= 1 || !Number.isInteger(index) || index < 0 || index >= specs.length) return;
+      const active = cur.activeTreeSpecIndex ?? 0;
       specs.splice(index, 1);
-      const nextIdx = Math.max(0, Math.min(specs.length - 1, index > 0 ? index - 1 : 0));
+      const nextIdx = index < active ? active - 1 : index === active ? Math.min(active, specs.length - 1) : active;
       commitBuild({
         ...cur,
         tree: specs[nextIdx]!,

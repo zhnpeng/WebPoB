@@ -7,7 +7,6 @@ import {
   Crosshair,
   Gem,
   Flame,
-  GitCompare,
   ListTree,
   Loader2,
   Maximize2,
@@ -17,7 +16,6 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
-  Trash2,
   X,
   ZoomIn,
   ZoomOut,
@@ -46,6 +44,9 @@ import {
   type AscendancyArtManifest,
 } from '../utils/ascendancyArt';
 
+import { TreeSpecManagerModal } from './TreeSpecManagerModal';
+import { TreeSpecCompareDrawer } from './TreeSpecCompareDrawer';
+import { computeTreeSpecNodeDiff, resolveTreeSpecCompareIndex } from '../utils/treeSpecCompare';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 
 const SPATIAL_CELL_SIZE = 320;
@@ -99,8 +100,6 @@ export function PassiveTreeCanvas() {
     socketJewel,
     resetPassiveTree,
     switchTreeSpec,
-    addTreeSpec,
-    deleteTreeSpec,
   } = useWebPobStore();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -144,6 +143,9 @@ export function PassiveTreeCanvas() {
   const [allocatedCopied, setAllocatedCopied] = useState(false);
   const [highlightedNodeId, setHighlightedNodeId] = useState<number | null>(null);
   const [compareSpecIdx, setCompareSpecIdx] = useState<number | null>(null);
+  const [specManagerOpen, setSpecManagerOpen] = useState(false);
+  const [compareDrawerOpen, setCompareDrawerOpen] = useState(false);
+  const closeSpecManager = useCallback(() => setSpecManagerOpen(false), []);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [artManifest, setArtManifest] = useState<AscendancyArtManifest | null>(null);
   const [artTick, setArtTick] = useState(0);
@@ -167,36 +169,21 @@ export function PassiveTreeCanvas() {
   );
   const activeTreeSpecIdx = Math.max(0, Math.min(treeSpecs.length - 1, build.activeTreeSpecIndex ?? 0));
 
-  const { diffAddedSet, diffRemovedSet } = useMemo(() => {
-    const added = new Set<number>();
-    const removed = new Set<number>();
-    if (
-      compareSpecIdx === null ||
-      compareSpecIdx === activeTreeSpecIdx ||
-      compareSpecIdx < 0 ||
-      compareSpecIdx >= treeSpecs.length
-    ) {
-      return { diffAddedSet: added, diffRemovedSet: removed };
-    }
-    const baseSpec = treeSpecs[compareSpecIdx]!;
-    const curSet = new Set<number>([
-      ...build.tree.allocatedNodeIds,
-      ...build.tree.weaponSet1NodeIds,
-      ...build.tree.weaponSet2NodeIds,
-    ]);
-    const cmpSet = new Set<number>([
-      ...baseSpec.allocatedNodeIds,
-      ...baseSpec.weaponSet1NodeIds,
-      ...baseSpec.weaponSet2NodeIds,
-    ]);
-    for (const id of curSet) {
-      if (!cmpSet.has(id)) added.add(id);
-    }
-    for (const id of cmpSet) {
-      if (!curSet.has(id)) removed.add(id);
-    }
-    return { diffAddedSet: added, diffRemovedSet: removed };
-  }, [compareSpecIdx, activeTreeSpecIdx, treeSpecs, build.tree]);
+  const effectiveCompareIdx = resolveTreeSpecCompareIndex(treeSpecs.length, activeTreeSpecIdx, compareSpecIdx);
+  const effectiveCompareSpec = effectiveCompareIdx === null ? null : treeSpecs[effectiveCompareIdx]!;
+  useEffect(() => {
+    setCompareSpecIdx(null);
+    setCompareDrawerOpen(false);
+    setSpecManagerOpen(false);
+  }, [build.id, build.game]);
+  const selectCompare = (index: number | null) => {
+    setCompareSpecIdx(index);
+    setCompareDrawerOpen(index !== null);
+    if (index !== null) { setJumpDrawerOpen(false); setAllocatedDrawerOpen(false); setHeatmapEnabled(false); }
+  };
+  useEffect(() => {
+    if (jumpDrawerOpen || allocatedDrawerOpen || heatmapEnabled) setCompareDrawerOpen(false);
+  }, [jumpDrawerOpen, allocatedDrawerOpen, heatmapEnabled]);
   const dragRef = useRef<{
     active: boolean;
     moved: boolean;
@@ -218,6 +205,9 @@ export function PassiveTreeCanvas() {
     void treeRevision;
     return getTreeForGame(build.game, build.tree.treeVersion);
   }, [build.game, build.tree.treeVersion, treeRevision]);
+
+  const specDiff = useMemo(() => computeTreeSpecNodeDiff(build.tree, effectiveCompareSpec ?? build.tree, tree), [build.tree, effectiveCompareSpec, tree]);
+  const { added: diffAddedSet, removed: diffRemovedSet } = specDiff;
 
   const isOfficialFull = Boolean(tree.isOfficialFull);
 
@@ -1449,6 +1439,28 @@ export function PassiveTreeCanvas() {
     }
     ctx.setLineDash([]);
 
+    // Route overlays use the same arc geometry as the tree, including removed branches.
+    if (effectiveCompareSpec) {
+      const currentNodes = new Set([...build.tree.allocatedNodeIds, ...build.tree.weaponSet1NodeIds, ...build.tree.weaponSet2NodeIds]);
+      const baselineNodes = new Set([...effectiveCompareSpec.allocatedNodeIds, ...effectiveCompareSpec.weaponSet1NodeIds, ...effectiveCompareSpec.weaponSet2NodeIds]);
+      ctx.save();
+      ctx.lineWidth = activeLineWidth * 1.4;
+      ctx.setLineDash([7 * invZoom, 5 * invZoom]);
+      for (const edge of edgeList) {
+        if (edge.maxX < viewMinX || edge.minX > viewMaxX || edge.maxY < viewMinY || edge.minY > viewMaxY) continue;
+        const a = edge.a.id, b = edge.b.id;
+        const added = currentNodes.has(a) && currentNodes.has(b) && (diffAddedSet.has(a) || diffAddedSet.has(b));
+        const removed = baselineNodes.has(a) && baselineNodes.has(b) && (diffRemovedSet.has(a) || diffRemovedSet.has(b));
+        if (!added && !removed) continue;
+        ctx.strokeStyle = added ? 'rgba(52,211,153,0.55)' : 'rgba(251,113,133,0.55)';
+        ctx.beginPath();
+        if (edge.sameOrbitArc && edge.cx !== undefined && edge.cy !== undefined && edge.r !== undefined) ctx.arc(edge.cx, edge.cy, edge.r, edge.startAngle!, edge.endAngle!, edge.counterclockwise);
+        else { ctx.moveTo(edge.a.x, edge.a.y); ctx.lineTo(edge.b.x, edge.b.y); }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // 2. Draw visible nodes with LOD
     const showKeystoneLabels = isOfficialFull ? camera.zoom >= 0.055 : true;
     const showNotableLabels = isOfficialFull ? camera.zoom >= 0.14 : true;
@@ -1797,6 +1809,7 @@ export function PassiveTreeCanvas() {
     clusterSubGraphs,
     heatmapEnabled,
     heatmapMap,
+    effectiveCompareSpec,
     diffAddedSet,
     diffRemovedSet,
     highlightedNodeId,
@@ -2612,78 +2625,21 @@ export function PassiveTreeCanvas() {
         {t(locale, 'tree.hint')}
       </div>
 
-      {/* Bottom-Right Multi-Spec Tree Switcher & Visual Diff Bar */}
-      <div className="absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 rounded-md bg-[#0e121c]/92 border border-[#2a3147] px-2 md:px-2.5 py-1.5 shadow-xl text-xs">
-        <span className="hidden sm:inline text-[10px] uppercase tracking-wider text-zinc-400 font-semibold shrink-0">
-          {uiText(locale, '天赋方案', 'Spec')}
-        </span>
-        <select
-          value={activeTreeSpecIdx}
-          onChange={(e) => switchTreeSpec(Number(e.target.value))}
-          className="pob-input rounded px-1.5 md:px-2 py-0.5 text-xs min-w-0 flex-1 md:flex-none md:max-w-[140px]"
-          aria-label={uiText(locale, '天赋方案', 'Tree Spec')}
-        >
-          {treeSpecs.map((spec, idx) => (
-            <option key={`${spec.title}_${idx}`} value={idx}>
-              {spec.title} ({Math.max(0, spec.allocatedNodeIds.length - 1)}p)
-            </option>
-          ))}
+      <div data-testid="tree-spec-bar" className="absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 rounded-md bg-[#0e121c]/95 border border-[#2a3147] px-2 py-1.5 shadow-xl text-xs md:max-w-[600px]">
+        <select data-testid="tree-spec-select" value={activeTreeSpecIdx} onChange={e => switchTreeSpec(Number(e.target.value))} className="pob-input rounded px-1 py-0.5 min-w-0 flex-1 md:max-w-[160px]" aria-label={uiText(locale, '天赋方案', 'Tree Spec')}>
+          {treeSpecs.map((spec, idx) => <option key={idx} value={idx}>{spec.title}</option>)}
         </select>
-        <button
-          type="button"
-          onClick={() =>
-            addTreeSpec(
-              uiText(locale, `方案 ${treeSpecs.length + 1}`, `Spec ${treeSpecs.length + 1}`),
-              true,
-            )
-          }
-          title={uiText(locale, '复制当前天赋树为新方案', 'Clone active tree into a new Spec')}
-          className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#161c2b] hover:bg-[#1e263a] border border-[#2e364f] text-[11px] text-amber-200 cursor-pointer shrink-0"
-        >
-          <Copy className="w-3 h-3" />
-          {uiText(locale, '新方案', 'Clone')}
-        </button>
-        {treeSpecs.length > 1 && (
-          <>
-            <button
-              type="button"
-              onClick={() => {
-                deleteTreeSpec(activeTreeSpecIdx);
-                setCompareSpecIdx(null);
-              }}
-              title={uiText(locale, '删除当前天赋方案', 'Delete active Tree Spec')}
-              className="hidden sm:inline-block p-1 rounded text-zinc-400 hover:text-rose-400 border border-[#2e364f] cursor-pointer shrink-0"
-            >
-              <Trash2 className="w-3 h-3" />
-            </button>
-            <span className="h-4 w-px bg-[#2a3147] mx-0.5 shrink-0" />
-            <GitCompare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <select
-              value={compareSpecIdx === null ? '' : String(compareSpecIdx)}
-              onChange={(e) =>
-                setCompareSpecIdx(e.target.value === '' ? null : Number(e.target.value))
-              }
-              className="pob-input rounded px-1.5 md:px-2 py-0.5 text-xs min-w-0 flex-1 md:flex-none max-w-[130px]"
-              title={uiText(locale, '叠加高亮对比另一套天赋方案的增减节点', 'Highlight node diff against another Spec')}
-            >
-              <option value="">{uiText(locale, '对比差异: 关闭', 'Diff: Off')}</option>
-              {treeSpecs.map((spec, idx) =>
-                idx === activeTreeSpecIdx ? null : (
-                  <option key={`cmp_${idx}`} value={idx}>
-                    vs {spec.title}
-                  </option>
-                ),
-              )}
-            </select>
-            {compareSpecIdx !== null && compareSpecIdx !== activeTreeSpecIdx && (
-              <span className="font-mono text-[11px] flex items-center gap-1 pl-0.5 shrink-0">
-                <span className="text-emerald-400 font-semibold">+{diffAddedSet.size}</span>
-                <span className="text-rose-400 font-semibold">-{diffRemovedSet.size}</span>
-              </span>
-            )}
-          </>
-        )}
+        <button data-testid="tree-spec-manage-btn" type="button" className="shrink-0 text-amber-200 px-1" onClick={() => setSpecManagerOpen(true)}>{uiText(locale, '管理…', 'Manage…')}</button>
+        {treeSpecs.length > 1 && <>
+          <select data-testid="tree-spec-compare-select" value={effectiveCompareIdx ?? ''} onChange={e => selectCompare(e.target.value === '' ? null : Number(e.target.value))} aria-label={uiText(locale, '对比方案', 'Compare Spec')} className="pob-input rounded px-1 py-0.5 min-w-0 flex-1 md:max-w-[160px]">
+            <option value="">{uiText(locale, '对比: 关', 'Compare: Off')}</option>
+            {treeSpecs.map((spec, idx) => idx === activeTreeSpecIdx ? null : <option key={idx} value={idx}>{uiText(locale, '对比', 'vs')} {spec.title}</option>)}
+          </select>
+          {effectiveCompareSpec && <button data-testid="tree-spec-compare-toggle" aria-expanded={compareDrawerOpen} aria-label={uiText(locale, '展开或收起属性对比', 'Expand or collapse stat comparison')} onClick={() => { const next = !compareDrawerOpen; setCompareDrawerOpen(next); if (next) { setJumpDrawerOpen(false); setAllocatedDrawerOpen(false); setHeatmapEnabled(false); } }} className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px]"><span className="text-emerald-400">+{diffAddedSet.size}</span> <span className="text-rose-400">−{diffRemovedSet.size}</span> {compareDrawerOpen ? '▾' : '▴'}</button>}
+        </>}
       </div>
+      {specManagerOpen && <TreeSpecManagerModal onClose={closeSpecManager} onCompare={selectCompare} beforeStructureChange={() => selectCompare(null)} />}
+      {effectiveCompareSpec && <TreeSpecCompareDrawer build={build} baseline={effectiveCompareSpec} calc={calc} locale={locale} treeRevision={treeRevision} diff={specDiff} open={compareDrawerOpen && !jumpDrawerOpen && !allocatedDrawerOpen && !heatmapEnabled} onCollapse={() => setCompareDrawerOpen(false)} onClose={() => selectCompare(null)} onSwitch={() => { switchTreeSpec(effectiveCompareIdx!); selectCompare(activeTreeSpecIdx); }} />}
 
       {/* Floating Top Power Nodes Efficiency Drawer (when Heatmap is active) */}
       {heatmapEnabled && !jumpDrawerOpen && !allocatedDrawerOpen && (
