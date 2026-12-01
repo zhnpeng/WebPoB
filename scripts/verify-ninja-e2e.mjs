@@ -1830,6 +1830,254 @@ async function verifyAnointAndTattoo(port, viewport, builds) {
   });
 }
 
+async function verifyConfigFilterAndEndgameJewels(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    await cdp.send('Browser.grantPermissions', { origin: BASE_URL, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+    const configNav = { en: 'Configuration', 'zh-CN': '配置', 'zh-TW': '設定' };
+    const itemsNav = { en: 'Items', 'zh-CN': '装备', 'zh-TW': '裝備' };
+    const treeNav = { en: 'Tree', 'zh-CN': '天赋树', 'zh-TW': '天賦樹' };
+    const configRuns = [
+      ['poe2', 'poe2-stormweaver-spark', 'zh-TW', '感電'],
+      ['poe2', 'poe2-stormweaver-spark', 'en', 'Lightning'],
+      ['poe1', 'poe1-slayer-elemental-hit', 'zh-CN', '暴击球'],
+    ];
+    const configEvidence = [];
+
+    for (const [game, buildId, locale, searchQuery] of configRuns) {
+      const entry = builds.find(b => b.id === buildId);
+      if (!entry) throw new Error(`Missing fixture ${buildId}`);
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
+      await waitForBrowser(cdp, `(() => {
+        const s = window.__WEBPOB_STATE__?.();
+        return document.documentElement?.lang === ${JSON.stringify(locale)} && s && !s.dataLoading && s.calcReady === true &&
+          s.build.game === ${JSON.stringify(game)} && !s.build.id.startsWith('sample-');
+      })()`, `${buildId} ${locale} import`);
+      await settledCalcSnapshot(cdp);
+
+      if (game === 'poe2') {
+        await cdpClick(cdp, viewport, navButton(itemsNav[locale]), `${locale} PoE 2 Items tab`);
+        await waitForBrowser(cdp, `Boolean(document.querySelector('main textarea'))`, `${locale} PoE 2 Items ready`);
+        if (await cdp.evaluate(`document.querySelectorAll('[data-testid="open-endgame-jewel-builder-btn"]').length`)) {
+          issues.push(`PoE 2 ${locale}: unexpectedly rendered PoE 1 Endgame Jewel Builder button`);
+        }
+      }
+
+      await cdpClick(cdp, viewport, navButton(configNav[locale]), `${locale} Config tab`);
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-filter-toolbar"]'))`, `${locale} Config filter toolbar`);
+      const initialCounts = await cdp.evaluate(`(() => {
+        const badge = document.querySelector('[data-testid="config-relevant-count"]');
+        const relBtn = document.querySelector('[data-testid="config-relevant-toggle"]');
+        return {
+          pressed: relBtn?.getAttribute('aria-pressed'),
+          visible: Number(badge?.dataset.visibleCount),
+          relevant: Number(badge?.dataset.relevantCount),
+          total: Number(badge?.dataset.totalCount),
+        };
+      })()`);
+      if (initialCounts.pressed !== 'true' || !(initialCounts.relevant > 0 && initialCounts.relevant < initialCounts.total) || initialCounts.visible !== initialCounts.relevant) {
+        issues.push(`${game} ${locale}: invalid initial Relevant-Only counts ${JSON.stringify(initialCounts)}`);
+      }
+      await inspectFunctionalTab(cdp, `${game} ${locale} Config Relevant-Only ${viewport.name}`, issues);
+
+      // Toggle to Show All and verify all controls become visible without horizontal overflow
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-show-all-toggle"]')`, `${locale} Show All toggle`);
+      await waitForBrowser(cdp, `document.querySelector('[data-testid="config-show-all-toggle"]')?.getAttribute('aria-pressed') === 'true' &&
+        Number(document.querySelector('[data-testid="config-relevant-count"]')?.dataset.visibleCount) === ${initialCounts.total}`, `${locale} Show All visible count`);
+      await inspectFunctionalTab(cdp, `${game} ${locale} Config Show-All ${viewport.name}`, issues);
+
+      // On PoE 1 zh-CN, verify non-default user override stays visible when switching back to Relevant-Only
+      if (game === 'poe1' && locale === 'zh-CN') {
+        const lowLifeCheckbox = `Array.from(document.querySelectorAll('main label')).find(el => el.textContent.includes('处于低血状态'))?.querySelector('input[type="checkbox"]')`;
+        await cdpClick(cdp, viewport, lowLifeCheckbox, 'Customize Low Life toggle');
+        await waitForBrowser(cdp, `(${lowLifeCheckbox})?.checked === true`, 'Low Life checked');
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-relevant-toggle"]')`, 'Switch back to Relevant Only with override');
+        await waitForBrowser(cdp, `Number(document.querySelector('[data-testid="config-relevant-count"]')?.dataset.relevantCount) === ${initialCounts.relevant + 1}`, 'Customized control kept relevant');
+        if (!await cdp.evaluate(`Boolean(${lowLifeCheckbox})`)) {
+          issues.push('Customized Low Life toggle disappeared under Relevant-Only');
+        }
+        // Uncheck to restore baseline build state
+        await cdpClick(cdp, viewport, lowLifeCheckbox, 'Restore Low Life toggle');
+        await waitForBrowser(cdp, `Number(document.querySelector('[data-testid="config-relevant-count"]')?.dataset.relevantCount) === ${initialCounts.relevant}`, 'Relevant count restored after unchecking override');
+      } else {
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-relevant-toggle"]')`, `${locale} Relevant Only toggle`);
+        await waitForBrowser(cdp, `Number(document.querySelector('[data-testid="config-relevant-count"]')?.dataset.visibleCount) === ${initialCounts.relevant}`, `${locale} Relevant Only restored`);
+      }
+
+      // Exercise instant trilingual search + clear button
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-search-input"]')`, `${locale} Config search input`);
+      await cdp.send('Input.insertText', { text: searchQuery });
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-search-clear"]'))`, `${locale} Config search clear button`);
+      const searchVisible = await cdp.evaluate(`Number(document.querySelector('[data-testid="config-relevant-count"]')?.dataset.visibleCount)`);
+      if (!(searchVisible > 0 && searchVisible < initialCounts.relevant)) {
+        issues.push(`${game} ${locale}: expected search "${searchQuery}" to narrow relevant controls (0 < ${searchVisible} < ${initialCounts.relevant})`);
+      }
+      await inspectFunctionalTab(cdp, `${game} ${locale} Config Search ${viewport.name}`, issues);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-search-clear"]')`, `${locale} Clear config search`);
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="config-search-clear"]') &&
+        Number(document.querySelector('[data-testid="config-relevant-count"]')?.dataset.visibleCount) === ${initialCounts.relevant}`, `${locale} Config search cleared`);
+      configEvidence.push({ game, locale, ...initialCounts, searchQuery, searchVisible });
+    }
+
+    // Part 2: PoE 1 Watcher's Eye & Forbidden Flesh/Flame Builder (currently loaded: poe1-slayer-elemental-hit in zh-CN)
+    // 2A. Open from PassiveTreeCanvas PoE 1 jewel socket modal (#54127)
+    await cdpClick(cdp, viewport, navButton(treeNav['zh-CN']), 'CN Tree tab for jewel modal');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('main canvas'))`, 'PoE 1 tree canvas');
+    await fillControl(cdp, visible('main input[type="text"]'), '#54127');
+    await waitForBrowser(cdp, `Boolean(${visible('main button[title="Jump to next match"]')})`, 'Socket #54127 search match');
+    await cdpClick(cdp, viewport, visible('main button[title="Jump to next match"]'), 'Jump to socket #54127');
+    await sleep(650);
+    await cdp.evaluate(`document.activeElement?.blur()`);
+    await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, 'Click allocated socket #54127 on canvas');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="jewel-modal-open-endgame-builder-btn"]'))`, 'PoE 1 jewel socket modal builder trigger');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-modal-open-endgame-builder-btn"]')`, 'Open Endgame Jewel Builder from socket modal');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="endgame-jewel-builder-modal"]')) &&
+      Number(document.querySelector('[data-testid="watchers-socket-select"]')?.value) === 54127`, 'Endgame Jewel Builder preselected socket #54127');
+    if (await cdp.evaluate(`(() => { const m = document.querySelector('[data-testid="endgame-jewel-builder-modal"]'); return m.scrollWidth > m.clientWidth; })()`)) {
+      issues.push('Endgame Jewel Builder modal overflow when opened from Tree socket');
+    }
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="endgame-jewel-close-btn"]')`, 'Close builder opened from Tree');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="endgame-jewel-builder-modal"]')`, 'Builder closed');
+
+    // 2B. Open from ItemsTab and exercise Watcher's Eye + Forbidden Flesh/Flame live preview, Trade URLs, and 1-click equip
+    await cdpClick(cdp, viewport, navButton(itemsNav['zh-CN']), 'CN Items tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="open-endgame-jewel-builder-btn"]'))`, 'ItemsTab Endgame Jewel Builder button');
+    const beforeCalc = await settledCalcSnapshot(cdp);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="open-endgame-jewel-builder-btn"]')`, 'Open Endgame Jewel Builder from ItemsTab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="endgame-jewel-builder-modal"]'))`, 'Endgame Jewel Builder dialog');
+
+    // Watcher's Eye: Match My Active Auras defaults ON -> 6 mods (Precision + Grace) -> toggle OFF -> 51 mods -> back ON -> 6 mods
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="watchers-match-active-toggle"]')?.getAttribute('aria-pressed') === 'true' &&
+      document.querySelectorAll('[data-testid="watchers-mod-option"]').length === 6`, 'Active Precision + Grace aura filter');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="watchers-match-active-toggle"]')`, 'Show all 17 Watcher auras');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="watchers-mod-option"]').length >= 51`, 'All 51 Watcher mods');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="watchers-match-active-toggle"]')`, 'Re-enable Match Active Auras');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="watchers-mod-option"]').length === 6`, 'Filtered Precision + Grace Watcher mods');
+    // Pick a 3rd mod (Grace spell suppression, index 3) so both DPS and EHP increase simultaneously
+    await cdpClick(cdp, viewport, `document.querySelectorAll('[data-testid="watchers-mod-option"]')[3]`, 'Pick 3rd Grace Watcher mod');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="watchers-mod-option"][aria-pressed="true"]').length === 3 &&
+      document.querySelector('[data-testid="watchers-worker-preview"]')?.dataset.ready === 'true'`, '3-mod Watcher Worker preview', 60_000);
+    const wePreviewText = await cdp.evaluate(`document.querySelector('[data-testid="watchers-worker-preview"]')?.textContent || ''`);
+    if (!/DPS \+\d+\.\d+% · EHP \+\d+\.\d+%/.test(wePreviewText)) {
+      issues.push(`Expected positive DPS & EHP Watcher preview for Precision + Grace, got "${wePreviewText}"`);
+    }
+    await inspectFunctionalTab(cdp, `Watcher builder CN ${viewport.name}`, issues);
+    if (await cdp.evaluate(`(() => { const m = document.querySelector('[data-testid="endgame-jewel-builder-modal"]'); return m.scrollWidth > m.clientWidth; })()`)) {
+      issues.push('Watcher builder modal horizontal overflow');
+    }
+
+    // Real clipboard Copy Trade URL check (no hardcoded /Standard, Tencent CN names)
+    await cdp.evaluate(`navigator.clipboard.writeText('watchers-trade-sentinel')`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="watchers-copy-trade-btn"]')`, 'Copy Watcher Trade URL');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="endgame-jewel-notice"]'))`, 'Watcher Trade copy notice');
+    const weTradeUrl = await cdp.evaluate(`navigator.clipboard.readText()`);
+    if (!weTradeUrl.startsWith('https://poe.game.qq.com/trade/search?q=') || weTradeUrl.includes('/Standard')) {
+      issues.push(`Invalid Watcher Trade URL: ${weTradeUrl}`);
+    } else {
+      const wePayload = JSON.parse(decodeURIComponent(new URL(weTradeUrl).searchParams.get('q') || '{}'));
+      if (wePayload?.query?.name !== '守望之眼' || wePayload?.query?.type !== '三相珠宝' || wePayload?.query?.stats?.[0]?.filters?.length !== 3) {
+        issues.push(`Invalid Watcher Trade JSON payload: ${JSON.stringify(wePayload)}`);
+      }
+    }
+
+    // Socket Watcher's Eye into #54127 and verify live DPS + EHP increase
+    const weTargetSocket = await cdp.evaluate(`Number(document.querySelector('[data-testid="watchers-socket-select"]')?.value)`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="watchers-equip-btn"]')`, 'Socket Watcher Eye');
+    await waitForBrowser(cdp, `(() => {
+      const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
+      const id = b.tree.socketedJewels?.[${weTargetSocket}];
+      return Boolean(id && b.items[id]?.name === "Watcher's Eye");
+    })()`, 'Socketed Watcher Eye in storage');
+    const afterWeCalc = await settledCalcSnapshot(cdp);
+    if (!(afterWeCalc.totalDps > beforeCalc.totalDps && afterWeCalc.effectiveHitPool > beforeCalc.effectiveHitPool)) {
+      issues.push(`Expected Watcher's Eye to increase live DPS & EHP (DPS ${beforeCalc.totalDps} -> ${afterWeCalc.totalDps}, EHP ${beforeCalc.effectiveHitPool} -> ${afterWeCalc.effectiveHitPool})`);
+    }
+
+    // Switch to Forbidden Flesh & Flame Tab
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="endgame-tab-forbidden"]')`, 'Switch to Forbidden Flesh & Flame tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="forbidden-notable-row"]'))`, 'Forbidden sibling notables');
+    const forbiddenNames = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="forbidden-notable-row"]')).map(el => el.dataset.notableEn)`);
+    if (!forbiddenNames.includes('Fatal Flourish') || !forbiddenNames.includes('Headsman') ||
+        forbiddenNames.some(n => ['Mastermind of Discord', 'Nine Lives', 'Harness the Void'].includes(n))) {
+      issues.push(`Duelist Forbidden notables failed base-class sibling filter: ${JSON.stringify(forbiddenNames)}`);
+    }
+
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="forbidden-search-input"]')`, 'Focus Forbidden search');
+    await cdp.send('Input.insertText', { text: '致命华舞' });
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="forbidden-notable-row"]').length === 1`, 'Filtered Fatal Flourish notable');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="forbidden-notable-row"]')`, 'Select Fatal Flourish');
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="forbidden-worker-preview"]')?.dataset.ready === 'true'`, 'Forbidden Worker preview', 60_000);
+    const ffPreviewText = await cdp.evaluate(`document.querySelector('[data-testid="forbidden-worker-preview"]')?.textContent || ''`);
+    if (!/DPS \+\d+\.\d+% · EHP [+-]?\d+\.\d+%/.test(ffPreviewText)) {
+      issues.push(`Expected positive DPS Forbidden preview for Fatal Flourish, got "${ffPreviewText}"`);
+    }
+    await inspectFunctionalTab(cdp, `Forbidden builder CN ${viewport.name}`, issues);
+    if (await cdp.evaluate(`(() => { const m = document.querySelector('[data-testid="endgame-jewel-builder-modal"]'); return m.scrollWidth > m.clientWidth; })()`)) {
+      issues.push('Forbidden builder modal horizontal overflow');
+    }
+
+    // Copy Forbidden Flame Trade URL check
+    await cdp.evaluate(`navigator.clipboard.writeText('forbidden-trade-sentinel')`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="forbidden-copy-flame-trade-btn"]')`, 'Copy Forbidden Flame Trade URL');
+    await waitForBrowser(cdp, `/禁断之火|Forbidden Flame/.test(document.querySelector('[data-testid="endgame-jewel-notice"]')?.textContent || '')`, 'Forbidden Flame Trade copy notice');
+    const ffTradeUrl = await cdp.evaluate(`navigator.clipboard.readText()`);
+    if (!ffTradeUrl.startsWith('https://poe.game.qq.com/trade/search?q=') || ffTradeUrl.includes('/Standard')) {
+      issues.push(`Invalid Forbidden Flame Trade URL: ${ffTradeUrl}`);
+    } else {
+      const ffPayload = JSON.parse(decodeURIComponent(new URL(ffTradeUrl).searchParams.get('q') || '{}'));
+      if (ffPayload?.query?.name !== '禁断之火' || !String(ffPayload?.query?.stats?.[0]?.filters?.[0]?.id || '').startsWith('explicit.stat_1190333629|')) {
+        issues.push(`Invalid Forbidden Flame Trade JSON payload: ${JSON.stringify(ffPayload)}`);
+      }
+    }
+
+    // 1-click equip Forbidden pair into sockets #54127 & #61834 and verify live DPS jump
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="forbidden-equip-pair-btn"]')`, '1-click equip Forbidden pair');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="endgame-jewel-close-btn"]')`, 'Close Endgame Jewel Builder');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="endgame-jewel-builder-modal"]') && window.__WEBPOB_STATE__?.().calcReady`, 'Forbidden pair calc ready');
+    const afterFfCalc = await settledCalcSnapshot(cdp);
+    if (!(afterFfCalc.totalDps > beforeCalc.totalDps * 1.08)) {
+      issues.push(`Expected Fatal Flourish Forbidden pair to boost DPS >8% (${beforeCalc.totalDps} -> ${afterFfCalc.totalDps})`);
+    }
+    const socketedPairNames = await cdp.evaluate(`(() => {
+      const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
+      return [54127, 61834].map(sid => b.items[b.tree.socketedJewels?.[sid]]?.name).sort();
+    })()`);
+    if (JSON.stringify(socketedPairNames) !== JSON.stringify(['Forbidden Flame', 'Forbidden Flesh'])) {
+      issues.push(`Expected Forbidden Flame & Flesh in sockets 54127 & 61834, got ${JSON.stringify(socketedPairNames)}`);
+    }
+
+    // Verify Traditional Chinese (zh-TW) rendering of the modal with zero Simplified leaks & zero overflow
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
+    await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__().dataLoading`, 'TW equipped Forbidden build');
+    await settledCalcSnapshot(cdp);
+    await cdpClick(cdp, viewport, navButton(itemsNav['zh-TW']), 'TW Items tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="open-endgame-jewel-builder-btn"]'))`, 'TW Endgame Jewel Builder button');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="open-endgame-jewel-builder-btn"]')`, 'Open TW Endgame Jewel Builder');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="endgame-jewel-builder-modal"]'))`, 'TW Builder modal');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="endgame-tab-forbidden"]')`, 'TW Forbidden tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="forbidden-notable-row"]'))`, 'TW Forbidden notables');
+    const twSnap = await inspectFunctionalTab(cdp, `Endgame Jewel Builder TW ${viewport.name}`, issues);
+    if (!twSnap.text.includes('看守之眼') || !twSnap.text.includes('禁斷之肉')) {
+      issues.push('TW Endgame Jewel Builder missing Traditional Chinese terminology');
+    }
+    if (await cdp.evaluate(`(() => { const m = document.querySelector('[data-testid="endgame-jewel-builder-modal"]'); return m.scrollWidth > m.clientWidth; })()`)) {
+      issues.push('TW Endgame Jewel Builder modal horizontal overflow');
+    }
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="endgame-jewel-close-btn"]')`, 'Close TW Endgame Jewel Builder');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="endgame-jewel-builder-modal"]')`, 'TW Builder modal closed');
+
+    return {
+      configEvidence,
+      wePreviewText,
+      ffPreviewText,
+      beforeDps: beforeCalc.totalDps,
+      afterFfDps: afterFfCalc.totalDps,
+      beforeEhp: beforeCalc.effectiveHitPool,
+      afterWeEhp: afterWeCalc.effectiveHitPool,
+    };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -1837,6 +2085,8 @@ async function verifyFunctionalRegressions(port, builds, only = '') {
     return entry;
   });
   const definitions = [
+    ['poe1', 'fn-config-filter-and-endgame-jewels', 'ConfigTab Relevant-Only smart filter & PoE 1 Watcher/Forbidden builder',
+      (port, viewport) => verifyConfigFilterAndEndgameJewels(port, viewport, builds)],
     ['poe2', 'fn-exp-tree-compare', 'Default-off lazy tree experiment, real comparison and Labs escape hatch',
       (port, viewport) => verifyExperimentalTreeCompare(port, viewport, builds)],
     ['poe2', 'fn-trade-weighted-sum', 'Both games, three locales, Worker weights and real clipboard',

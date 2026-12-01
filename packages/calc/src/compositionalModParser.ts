@@ -695,7 +695,7 @@ function matchPostPeelStructural(state: PeelState, source: string): Mod[] | null
 
   // Damage Taken As
   m = s.match(
-    /^(\d+(?:\.\d+)?)% of (Physical|Fire|Cold|Lightning|Elemental) Damage(?: from Hits)? taken as (Physical|Fire|Cold|Lightning|Chaos)(?: Damage)?$/i,
+    /^(\d+(?:\.\d+)?)% of (Physical|Fire|Cold|Lightning|Chaos|Elemental) Damage(?: from Hits)? taken as (Physical|Fire|Cold|Lightning|Chaos)(?: Damage)?$/i,
   );
   if (m) {
     const src = capFirst(m[2]!);
@@ -707,7 +707,19 @@ function matchPostPeelStructural(state: PeelState, source: string): Mod[] | null
     return [emitScopedMod(stat, 'BASE', Number(m[1]), source, state)];
   }
 
-  // Damage Recouped
+  // Damage Recouped (including Nine Lives: "25% of Damage taken Recouped as Life, Mana and Energy Shield")
+  m = s.match(
+    /^(\d+(?:\.\d+)?)% of (?:(Physical|Elemental|Fire|Cold|Lightning|Chaos) )?Damage taken Recouped as Life, Mana and Energy Shield$/i,
+  );
+  if (m) {
+    const val = Number(m[1]);
+    const dmgPrefix = m[2] ? capFirst(m[2]) : '';
+    return [
+      emitScopedMod(`${dmgPrefix}LifeRecoup`, 'BASE', val, source, state),
+      emitScopedMod(`${dmgPrefix}ManaRecoup`, 'BASE', val, source, state),
+      emitScopedMod(`${dmgPrefix}EnergyShieldRecoup`, 'BASE', val, source, state),
+    ];
+  }
   m = s.match(
     /^(\d+(?:\.\d+)?)% of (?:(Physical|Elemental|Fire|Cold|Lightning|Chaos) )?Damage taken Recouped as (Life|Mana|Energy Shield)$/i,
   );

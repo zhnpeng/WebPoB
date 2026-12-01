@@ -28,7 +28,11 @@ export type {
   PoolZeroingAndKeystoneContext,
   PoolZeroingAndKeystoneResult,
 } from './reservationAndPoolKeystones.js';
-export { WATCHERS_EYE_AURAS, parseWatchersEyeCondition } from './auraAndBuffRuntime.js';
+export {
+  WATCHERS_EYE_AURAS,
+  parseWatchersEyeCondition,
+  parseWatchersEyeEffectLine,
+} from './auraAndBuffRuntime.js';
 export type {
   AuraReservationEntry,
   EvaluatedAuraEntry,

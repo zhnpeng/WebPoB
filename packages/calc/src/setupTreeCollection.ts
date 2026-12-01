@@ -15,6 +15,7 @@ import {
   type CalcOutput,
   type GameRuleset,
   type Item,
+  type Mod,
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
@@ -390,6 +391,90 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       (build.classId ? node.classOptions[build.classId] : undefined)
     );
   };
+  const applyPoe1SpecialPassiveLines = (
+    statsToScan: readonly string[],
+    parsedNodeMods: readonly Mod[],
+    nodeSrc: string,
+  ) => {
+    for (const st of statsToScan) {
+      const cleanSt = st.replace(/\s+/g, ' ').trim();
+      const mMinAs = cleanSt.match(/^Your Action Speed is at least (\d+)% of base value$/i);
+      if (mMinAs) {
+        db.addMod({ name: 'MinimumActionSpeed', type: 'MAX', value: Number(mMinAs[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      if (/^Energy Shield Leech effects(?: from Attacks)? are not removed (?:when Energy Shield is Filled|at Full Energy Shield)$/i.test(cleanSt)) {
+        db.addMod({ name: 'CanLeechEnergyShieldOnFullEnergyShield', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      // Champion: Master of Metal (`Impales you inflict last 1 additional Hit`, `6 to 12 added Physical Damage for each Impale on Enemy`)
+      const mImpLast = cleanSt.match(/^Impales you inflict last (\d+) additional Hits?$/i);
+      if (mImpLast && !parsedNodeMods.some((m) => m.name === 'ImpaleStacksMax')) {
+        db.addMod({ name: 'ImpaleStacksMax', type: 'BASE', value: Number(mImpLast[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      const mImpPhys = cleanSt.match(
+        /^(?:You and nearby Allies )?deal (\d+) to (\d+) added Physical Damage for each Impale on Enemy$/i,
+      );
+      if (mImpPhys) {
+        db.addMod({ name: 'MasterOfMetalPhysMinPerImpale', type: 'BASE', value: Number(mImpPhys[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'MasterOfMetalPhysMaxPerImpale', type: 'BASE', value: Number(mImpPhys[2]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      // Champion: Unstoppable Hero (`3% more Armour and Evasion Rating per Fortification above 20`, `3% increased Attack Speed per Fortification above 20`)
+      const mFortDef = cleanSt.match(/^(\d+)% more Armour and Evasion Rating per Fortification above (\d+)$/i);
+      if (mFortDef) {
+        db.addMod({ name: 'MoreArmourEvasionPerFortAbove', type: 'BASE', value: Number(mFortDef[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'FortAboveThreshold', type: 'MAX', value: Number(mFortDef[2]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      const mFortAs = cleanSt.match(/^(\d+)% increased Attack Speed per Fortification above (\d+)$/i);
+      if (mFortAs) {
+        db.addMod({ name: 'AttackSpeedPerFortAbove', type: 'BASE', value: Number(mFortAs[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        db.addMod({ name: 'FortAboveThreshold', type: 'MAX', value: Number(mFortAs[2]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      // Assassin: Ambush and Assassinate / Knife in the Back (`Critical Strikes have Culling Strike`)
+      if (/^Critical Strikes have Culling Strike$/i.test(cleanSt) && !parsedNodeMods.some((m) => m.name === 'CritCullingStrike' || m.name === 'CritCanCull')) {
+        db.addMod({ name: 'CritCullingStrike', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      // Elementalist: Mastermind of Discord (`Exposure you inflict applies an extra -25% to the affected Resistance`)
+      const mMastermindExp = cleanSt.match(/^Exposure you inflict applies an extra -(\d+)% to the affected Resistance$/i);
+      if (mMastermindExp && !parsedNodeMods.some((m) => m.name === 'ExtraExposure')) {
+        db.addMod({ name: 'ExtraExposure', type: 'BASE', value: Number(mMastermindExp[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      // Assassin: Noxious Strike (`5% increased Poison Duration for each Poison you have inflicted Recently`)
+      const mNoxDur = cleanSt.match(/^(\d+)% increased Poison Duration for each Poison you have inflicted Recently$/i);
+      if (mNoxDur) {
+        db.addMod({ name: 'PoisonDurationPerRecentPoison', type: 'BASE', value: Number(mNoxDur[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      // Mark the Prey (`Marked Enemy takes 10% increased Damage`)
+      const mMarkPrey = cleanSt.match(/^Marked Enemy takes (\d+)% increased Damage$/i);
+      if (mMarkPrey && !parsedNodeMods.some((m) => m.name === 'EnemyDamageTaken' || m.name === 'DamageTaken')) {
+        db.addMod({ name: 'MarkedEnemyDamageTaken', type: 'BASE', value: Number(mMarkPrey[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      // Runegraft of Stability: "Your Lucky or Unlucky effects are instead Unexciting" (`CalcOffence.lua:3157-3160`, `3516-3519`)
+      if (/^Your Lucky or Unlucky effects are instead Unexciting$/i.test(cleanSt)) {
+        db.addMod({ name: 'Unexciting', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      // PoE 1 Dual Wield Mastery & Consecrated Ground Accuracy (`CalcSetup.lua:648`, `CalcPerform.lua:823`)
+      if (/^Inherent Attack Speed bonus from Dual Wielding is Doubled/i.test(cleanSt)) {
+        db.addMod({ name: 'DoubledInherentDualWieldingSpeed', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+      const mConsAcc = cleanSt.match(/^Consecrated Ground you create grants (\d+)% increased Accuracy Rating/i);
+      if (mConsAcc) {
+        db.addMod({ name: 'ConsecratedGroundAlsoAccuracy', type: 'INC', value: Number(mConsAcc[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
+        continue;
+      }
+    }
+  };
+
   for (const nodeId of activeTreeNodes) {
     if (radiusJewelEval.suppressedNodeIds.has(nodeId) || timelessEval.suppressedNodeIds.has(nodeId)) {
       continue;
@@ -471,83 +556,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     );
     if (build.game === 'poe1') {
       const nodeSrc = `Tree: ${tattooOverride?.name ?? node.name.en}`;
-      for (const st of effectiveStats) {
-        const cleanSt = st.replace(/\s+/g, ' ').trim();
-        const mMinAs = cleanSt.match(/^Your Action Speed is at least (\d+)% of base value$/i);
-        if (mMinAs) {
-          db.addMod({ name: 'MinimumActionSpeed', type: 'MAX', value: Number(mMinAs[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        if (/^Energy Shield Leech effects(?: from Attacks)? are not removed (?:when Energy Shield is Filled|at Full Energy Shield)$/i.test(cleanSt)) {
-          db.addMod({ name: 'CanLeechEnergyShieldOnFullEnergyShield', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        // Champion: Master of Metal (`Impales you inflict last 1 additional Hit`, `6 to 12 added Physical Damage for each Impale on Enemy`)
-        const mImpLast = cleanSt.match(/^Impales you inflict last (\d+) additional Hits?$/i);
-        if (mImpLast && !parsedNodeMods.some((m) => m.name === 'ImpaleStacksMax')) {
-          db.addMod({ name: 'ImpaleStacksMax', type: 'BASE', value: Number(mImpLast[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        const mImpPhys = cleanSt.match(
-          /^(?:You and nearby Allies )?deal (\d+) to (\d+) added Physical Damage for each Impale on Enemy$/i,
-        );
-        if (mImpPhys) {
-          db.addMod({ name: 'MasterOfMetalPhysMinPerImpale', type: 'BASE', value: Number(mImpPhys[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          db.addMod({ name: 'MasterOfMetalPhysMaxPerImpale', type: 'BASE', value: Number(mImpPhys[2]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        // Champion: Unstoppable Hero (`3% more Armour and Evasion Rating per Fortification above 20`, `3% increased Attack Speed per Fortification above 20`)
-        const mFortDef = cleanSt.match(/^(\d+)% more Armour and Evasion Rating per Fortification above (\d+)$/i);
-        if (mFortDef) {
-          db.addMod({ name: 'MoreArmourEvasionPerFortAbove', type: 'BASE', value: Number(mFortDef[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          db.addMod({ name: 'FortAboveThreshold', type: 'MAX', value: Number(mFortDef[2]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        const mFortAs = cleanSt.match(/^(\d+)% increased Attack Speed per Fortification above (\d+)$/i);
-        if (mFortAs) {
-          db.addMod({ name: 'AttackSpeedPerFortAbove', type: 'BASE', value: Number(mFortAs[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          db.addMod({ name: 'FortAboveThreshold', type: 'MAX', value: Number(mFortAs[2]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        // Assassin: Ambush and Assassinate / Knife in the Back (`Critical Strikes have Culling Strike`)
-        if (/^Critical Strikes have Culling Strike$/i.test(cleanSt) && !parsedNodeMods.some((m) => m.name === 'CritCullingStrike' || m.name === 'CritCanCull')) {
-          db.addMod({ name: 'CritCullingStrike', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        // Elementalist: Mastermind of Discord (`Exposure you inflict applies an extra -25% to the affected Resistance`)
-        const mMastermindExp = cleanSt.match(/^Exposure you inflict applies an extra -(\d+)% to the affected Resistance$/i);
-        if (mMastermindExp && !parsedNodeMods.some((m) => m.name === 'ExtraExposure')) {
-          db.addMod({ name: 'ExtraExposure', type: 'BASE', value: Number(mMastermindExp[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        // Assassin: Noxious Strike (`5% increased Poison Duration for each Poison you have inflicted Recently`)
-        const mNoxDur = cleanSt.match(/^(\d+)% increased Poison Duration for each Poison you have inflicted Recently$/i);
-        if (mNoxDur) {
-          db.addMod({ name: 'PoisonDurationPerRecentPoison', type: 'BASE', value: Number(mNoxDur[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        // Mark the Prey (`Marked Enemy takes 10% increased Damage`)
-        const mMarkPrey = cleanSt.match(/^Marked Enemy takes (\d+)% increased Damage$/i);
-        if (mMarkPrey && !parsedNodeMods.some((m) => m.name === 'EnemyDamageTaken' || m.name === 'DamageTaken')) {
-          db.addMod({ name: 'MarkedEnemyDamageTaken', type: 'BASE', value: Number(mMarkPrey[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        // Runegraft of Stability: "Your Lucky or Unlucky effects are instead Unexciting" (`CalcOffence.lua:3157-3160`, `3516-3519`)
-        if (/^Your Lucky or Unlucky effects are instead Unexciting$/i.test(cleanSt)) {
-          db.addMod({ name: 'Unexciting', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        // PoE 1 Dual Wield Mastery & Consecrated Ground Accuracy (`CalcSetup.lua:648`, `CalcPerform.lua:823`)
-        if (/^Inherent Attack Speed bonus from Dual Wielding is Doubled/i.test(cleanSt)) {
-          db.addMod({ name: 'DoubledInherentDualWieldingSpeed', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-        const mConsAcc = cleanSt.match(/^Consecrated Ground you create grants (\d+)% increased Accuracy Rating/i);
-        if (mConsAcc) {
-          db.addMod({ name: 'ConsecratedGroundAlsoAccuracy', type: 'INC', value: Number(mConsAcc[1]), flags: 0, keywordFlags: 0, source: nodeSrc });
-          continue;
-        }
-      }
+      applyPoe1SpecialPassiveLines(effectiveStats, parsedNodeMods, nodeSrc);
     } else if (build.game === 'poe2') {
       const nodeSrc = `Tree: ${tattooOverride?.name ?? node.name.en}`;
       for (const st of effectiveStats) {
@@ -635,7 +644,35 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   // Allocated Anoint / Megalomaniac / Forbidden Flame+Flesh Notables
   for (const anointNode of anointNodes) {
     if (build.game === 'poe1' && timelessEval.suppressedNodeIds.has(anointNode.id)) continue;
-    db.addMods(parseModLines(anointNode.stats, `Anoint: ${anointNode.name.en}`));
+    const anointSource = `Anoint: ${anointNode.name.en}`;
+    const splitAnointStats = anointNode.stats.flatMap((line) =>
+      line
+        .replace(/\r?\n(?=[a-z])/g, ' ')
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    const gameAwareAnointStats = splitAnointStats.filter(
+      (line) =>
+        (build.game === 'poe2' && /Reservation|Spirit/i.test(line)) ||
+        /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage|Effect of your Mark Skills)$/i.test(
+          normalizeStatLineToEn(line),
+        ),
+    );
+    let parsedAnointMods = [
+      ...parseModLines(splitAnointStats.filter((line) => !gameAwareAnointStats.includes(line)), anointSource),
+      ...parseModLines(gameAwareAnointStats, anointSource, { game: build.game }),
+    ];
+    if (parsedAnointMods.length === 0) {
+      const structured = getStructuredPassiveMods(build.game, anointNode.id, anointSource);
+      if (structured && structured.mods.length > 0) {
+        parsedAnointMods = structured.mods;
+      }
+    }
+    db.addMods(parsedAnointMods);
+    if (build.game === 'poe1') {
+      applyPoe1SpecialPassiveLines(splitAnointStats, parsedAnointMods, anointSource);
+    }
   }
 
   // Mastery effects chosen on PoE 1 mastery nodes
