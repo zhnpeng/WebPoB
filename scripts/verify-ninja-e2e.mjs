@@ -1147,6 +1147,17 @@ async function verifyTrilingualParity(port, viewport, entries) {
           if (tabIds[i] === 'items' && locale !== 'en') {
             affixCoverage[locale] = await inspectRenderedItemAffixes(cdp, `${entry.id} ${locale} ${viewport.name}`, issues);
           }
+          if (tabIds[i] === 'import') {
+            const clippedInputs = await cdp.evaluate(`(() => {
+              const vw = document.documentElement.clientWidth;
+              return Array.from(document.querySelectorAll('main input'))
+                .map((el) => ({ placeholder: el.getAttribute('placeholder') || '', right: Math.round(el.getBoundingClientRect().right), vw }))
+                .filter((r) => r.right > r.vw + 1);
+            })()`);
+            if (Array.isArray(clippedInputs) && clippedInputs.length > 0) {
+              issues.push(`${entry.id} ${locale} ${viewport.name} Import tab input clipped past viewport: ${JSON.stringify(clippedInputs)}`);
+            }
+          }
         }
         const calc = await settledCalcSnapshot(cdp);
         for (const stat of PARITY_STATS) {

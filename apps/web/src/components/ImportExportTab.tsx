@@ -1263,7 +1263,7 @@ export function ImportExportTab() {
           className="pob-input w-full rounded p-2.5 text-xs font-mono"
         />
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 flex-1 min-w-[260px]">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 flex-1 min-w-0 w-full sm:w-auto">
             <label className="text-[11px] text-zinc-400 shrink-0">
               {t(locale, 'import.proxyUrl')}:
             </label>
@@ -1272,7 +1272,7 @@ export function ImportExportTab() {
               value={corsProxyUrl}
               onChange={(e) => setCorsProxyUrl(e.target.value)}
               placeholder="https://your-worker.workers.dev"
-              className="pob-input rounded px-2 py-1 text-xs flex-1"
+              className="pob-input rounded px-2 py-1 text-xs w-full sm:flex-1 min-w-0"
             />
           </div>
           <button
