@@ -187,8 +187,8 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
       {error && <p role="alert" className="break-words text-rose-300">{t(locale, 'timeless.loadError')}</p>}
       {notice && <p role="status" className="mb-2 text-emerald-300">{notice}</p>}
       {ready && jewel && <div className="min-w-0 space-y-3">
-        <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.socket')}<select data-testid="timeless-socket-select" className={inputClass} value={socket} onChange={event => { invalidate(); setSocket(Number(event.target.value)); }}>
+        <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
+          <label className="col-span-2 grid min-w-0 gap-1 text-xs sm:col-span-1">{t(locale, 'timeless.socket')}<select data-testid="timeless-socket-select" className={inputClass} value={socket} onChange={event => { invalidate(); setSocket(Number(event.target.value)); }}>
             {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}</select></label>
           <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.jewel')}<select data-testid="timeless-jewel-select" className={inputClass} value={jewelKey} onChange={event => { invalidate(); setJewelKey(event.target.value as TimelessFinderJewelId); setDesired([]); setExactSeed(''); setConqueror(''); setRequiredAscendancy(''); setFilter(''); setModDropdownOpen(false); }}>
             <optgroup label={uiText(locale, '经典军团 / 卡尔古', 'Classic Legion / Kalguur', '經典軍團 / 卡爾古')}>{jewels.filter(entry => ['gloriousVanity', 'lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'].includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</optgroup>

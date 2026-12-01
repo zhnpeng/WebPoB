@@ -146,10 +146,10 @@ export function ConfigTab() {
     <div className="h-full overflow-y-auto overflow-x-hidden p-3 sm:p-5 space-y-4 max-w-5xl">
       <h2 className="text-base font-bold text-amber-200">{t(locale, 'config.title')}</h2>
 
-      {/* Sticky Smart Filter & Trilingual Quick Search Toolbar */}
+      {/* Smart Filter & Trilingual Quick Search Toolbar */}
       <div
         data-testid="config-filter-toolbar"
-        className="sticky top-0 z-20 -mx-1 rounded-lg border border-[#2a3147] bg-[#0e121d]/95 px-3 py-2.5 shadow-lg backdrop-blur"
+        className="rounded-lg border border-[#2a3147] bg-[#0e121d] px-3 py-2.5 shadow-sm"
       >
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
