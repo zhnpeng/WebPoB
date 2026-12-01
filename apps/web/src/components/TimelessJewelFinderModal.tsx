@@ -46,6 +46,8 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const [exactSeed, setExactSeed] = useState('');
   const [rows, setRows] = useState<TimelessLiveMatch[]>([]);
   const [realm, setRealm] = useState<'intl' | 'tencent'>(locale === 'zh-CN' ? 'tencent' : 'intl');
+  const [tradeLeague, setTradeLeague] = useState<'current' | 'standard'>('current');
+  const [tradeStatus, setTradeStatus] = useState<'any' | 'securable' | 'online'>('any');
   const [notice, setNotice] = useState('');
   const generation = useRef(0);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -155,9 +157,16 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   }
   function trade(seeds: number[], open: boolean) {
     try {
-      const query = buildTimelessTradeQueryJson({ jewelKey, seeds, realm, conqueror: conqueror === 'any' ? 'any' : selectedConqueror?.id,
-        ...(jewelKey === 'militantFaith' ? { devotionVariantIds: [devotionVariant1, devotionVariant2].filter(id => id !== 1) } : {}) });
-      if (open) window.open(`${query.tradeBaseUrl}/Standard?q=${encodeURIComponent(query.queryJson)}`, '_blank', 'noopener,noreferrer');
+      const query = buildTimelessTradeQueryJson({
+        jewelKey,
+        seeds,
+        realm,
+        league: tradeLeague,
+        status: tradeStatus,
+        conqueror: conqueror === 'any' ? 'any' : selectedConqueror?.id,
+        ...(jewelKey === 'militantFaith' ? { devotionVariantIds: [devotionVariant1, devotionVariant2].filter(id => id !== 1) } : {}),
+      });
+      if (open) window.open(query.tradeUrl, '_blank', 'noopener,noreferrer');
       else void copy(query.queryJson);
     } catch { setError(true); }
   }
@@ -187,8 +196,12 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
           <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.conqueror')}<select data-testid="timeless-conqueror-select" className={inputClass} value={conqueror === 'any' ? 'any' : selectedConqueror?.id ?? ''} onChange={event => { invalidate(); setConqueror(event.target.value); }}>
             {jewel.conquerors.length > 1 && <option value="any">{t(locale, 'timeless.anyConqueror')}</option>}
             {jewel.conquerors.map(entry => <option key={entry.id} value={entry.id}>{entry.name}{jewelKey !== 'reclaimedMalevolence' ? ` · ${entry.keystoneName}` : ''}</option>)}</select></label>
-          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.tradeRealm')}<select className={inputClass} value={realm} onChange={event => setRealm(event.target.value as 'intl' | 'tencent')}>
+          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.tradeRealm')}<select data-testid="timeless-trade-realm-select" className={inputClass} value={realm} onChange={event => setRealm(event.target.value as 'intl' | 'tencent')}>
             <option value="intl">{uiText(locale, '国际服', 'International', '國際服')}</option><option value="tencent">{uiText(locale, '腾讯国服', 'Tencent', '騰訊國服')}</option></select></label>
+          <label className="grid min-w-0 gap-1 text-xs">{uiText(locale, '交易赛季', 'Trade league', '交易賽季')}<select data-testid="timeless-trade-league-select" className={inputClass} value={tradeLeague} onChange={event => setTradeLeague(event.target.value as 'current' | 'standard')}>
+            <option value="current">{uiText(locale, '当前赛季（自动）', 'Current League (Auto)', '當前賽季（自動）')}</option><option value="standard">{uiText(locale, '永久区', 'Standard (Permanent)', '標準模式（永久）')}</option></select></label>
+          <label className="grid min-w-0 gap-1 text-xs">{uiText(locale, '挂单状态', 'Listing status', '掛單狀態')}<select data-testid="timeless-trade-status-select" className={inputClass} value={tradeStatus} onChange={event => setTradeStatus(event.target.value as 'any' | 'securable' | 'online')}>
+            <option value="any">{uiText(locale, '全部（含离线）', 'Any', '全部（含離線）')}</option><option value="securable">{uiText(locale, '直购 / 在线', 'Instant Buyout & In Person', '直購 / 線上')}</option><option value="online">{uiText(locale, '仅在线', 'Online Only', '僅線上')}</option></select></label>
         </div>
         {jewelKey !== 'reclaimedMalevolence' && selectedConqueror && <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs"><strong>{t(locale, 'timeless.keystone')}: {selectedConqueror.keystoneName}</strong>{selectedConqueror.stats.map((line, index) => <p key={index}>{line}</p>)}</div>}
         {jewelKey === 'militantFaith' && <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">{([1, 2] as const).map(index => <label key={index} className="grid min-w-0 gap-1 text-xs">{t(locale, index === 1 ? 'timeless.devotionMod1' : 'timeless.devotionMod2')}<select data-testid={`timeless-devotion-${index}`} className={inputClass} value={index === 1 ? devotionVariant1 : devotionVariant2} onChange={event => { invalidate(); (index === 1 ? setDevotionVariant1 : setDevotionVariant2)(Number(event.target.value)); }}><option value={1}>{t(locale, 'timeless.anyDevotion')}</option>{devotionMods.filter(mod => mod.id !== 1).map(mod => <option key={mod.id} value={mod.id}>{mod.label}</option>)}</select></label>)}</div>}

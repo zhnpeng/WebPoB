@@ -47,8 +47,8 @@ import {
 } from '../utils/ascendancyArt';
 
 import { ErrorBoundary } from './ErrorBoundary';
-
 import { computeTreeSpecNodeDiff, resolveTreeSpecCompareIndex } from '../utils/treeSpecCompare';
+import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 
 const TreeSpecManagerModal = lazyWithRetry(() => import('./TreeSpecManagerModal').then(m => ({ default: m.TreeSpecManagerModal })));
@@ -118,6 +118,7 @@ export function PassiveTreeCanvas() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchIdx, setSearchIdx] = useState(0);
   const [hoveredNodeId, setHoveredNodeId] = useState<number | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [masteryModalNodeId, setMasteryModalNodeId] = useState<number | null>(null);
   const [jewelModalNodeId, setJewelModalNodeId] = useState<number | null>(null);
   const [jewelModalTab, setJewelModalTab] = useState<'standard' | 'cluster' | 'timeless'>('standard');
@@ -1886,8 +1887,9 @@ export function PassiveTreeCanvas() {
     if (dragRef.current.active) {
       const dx = e.clientX - dragRef.current.startX;
       const dy = e.clientY - dragRef.current.startY;
-      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      if (!dragRef.current.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
         dragRef.current.moved = true;
+        setIsDragging(true);
       }
       setCamera((c) => ({ ...c, x: dragRef.current.camX + dx, y: dragRef.current.camY + dy }));
       return;
@@ -1926,6 +1928,7 @@ export function PassiveTreeCanvas() {
   const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const wasDrag = dragRef.current.moved;
     dragRef.current.active = false;
+    setIsDragging(false);
     if (!wasDrag) {
       const rect = e.currentTarget.getBoundingClientRect();
       const clickedId = hitTestNode(e.clientX - rect.left, e.clientY - rect.top);
@@ -2099,6 +2102,12 @@ export function PassiveTreeCanvas() {
     return node.stats.map((s) => localizeStatLine(s, locale));
   };
 
+  const canvasCursorClass = isDragging
+    ? 'cursor-grabbing'
+    : hoveredNodeId !== null || hoveredClusterNode !== null
+      ? 'cursor-pointer'
+      : 'cursor-default';
+
   return (
     <div ref={containerRef} className="relative flex-1 w-full h-full overflow-hidden select-none">
       {finderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><TimelessFinder socketNodeId={finderSocket || undefined} onClose={closeFinder} /></Suspense>}
@@ -2109,12 +2118,14 @@ export function PassiveTreeCanvas() {
         onMouseUp={handleMouseUp}
         onMouseLeave={() => {
           dragRef.current.active = false;
+          setIsDragging(false);
           setHoveredNodeId(null);
+          setHoveredClusterNode(null);
         }}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className="w-full h-full block touch-none cursor-grab active:cursor-grabbing"
+        className={`w-full h-full block touch-none ${canvasCursorClass}`}
       />
 
       {/* Mobile Compact Top Overlay (< md) */}
@@ -3171,30 +3182,41 @@ export function PassiveTreeCanvas() {
             )}
 
             {build.tree.socketedJewels?.[jewelModalNodeId] &&
-              build.items[build.tree.socketedJewels[jewelModalNodeId]!] && (
+              build.items[build.tree.socketedJewels[jewelModalNodeId]!] && (() => {
+                const socketedItem = build.items[build.tree.socketedJewels[jewelModalNodeId]!]!;
+                const jewelDisplay = resolveLocalizedItemDisplay(socketedItem, locale, build.game);
+                return (
                 <div className="rounded bg-emerald-950/25 border border-emerald-500/40 p-2.5 text-xs space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-emerald-200">
-                      {build.items[build.tree.socketedJewels[jewelModalNodeId]!]!.name}
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-bold text-emerald-200 block truncate">
+                        {jewelDisplay.displayName}
+                      </span>
+                      {jewelDisplay.subtitle && jewelDisplay.subtitle !== jewelDisplay.displayName && (
+                        <span className="text-[10px] text-zinc-400 block truncate">
+                          {jewelDisplay.subtitle}
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() => socketJewel(jewelModalNodeId, null)}
-                      className="text-[11px] text-rose-300 hover:text-rose-200 cursor-pointer"
+                      className="text-[11px] text-rose-300 hover:text-rose-200 cursor-pointer shrink-0"
                     >
                       {uiText(locale, '取下珠宝', 'Unsocket')}
                     </button>
                   </div>
                   {[
-                    ...build.items[build.tree.socketedJewels[jewelModalNodeId]!]!.implicits,
-                    ...build.items[build.tree.socketedJewels[jewelModalNodeId]!]!.explicits,
+                    ...socketedItem.implicits,
+                    ...socketedItem.explicits,
                   ].map((l, i) => (
                     <div key={i} className="text-indigo-200/90">
                       • {localizeStatLine(l, locale)}
                     </div>
                   ))}
                 </div>
-              )}
+                );
+              })()}
 
             {jewelModalTab === 'timeless' && build.game === 'poe1' ? (
               <div className="space-y-2 text-xs">
@@ -3723,15 +3745,15 @@ export function PassiveTreeCanvas() {
               (() => {
                 const j = build.items[build.tree.socketedJewels![hoveredNode.id]!];
                 if (!j) return <div className="text-zinc-400 italic">Jewel Socket</div>;
+                const jewelDisplay = resolveLocalizedItemDisplay(j, locale, build.game);
                 return (
                   <div className="space-y-0.5">
                     <div className="text-emerald-300 font-semibold">
-                      {locale === 'zh-TW' && (j.nameZhTw || j.nameZh)
-                        ? j.nameZhTw || toTraditionalZh(j.nameZh!)
-                        : locale === 'zh-CN' && j.nameZh
-                          ? j.nameZh
-                          : j.name}
+                      {jewelDisplay.displayName}
                     </div>
+                    {jewelDisplay.subtitle && jewelDisplay.subtitle !== jewelDisplay.displayName && (
+                      <div className="text-[10px] text-zinc-400">{jewelDisplay.subtitle}</div>
+                    )}
                     {j.explicits.map((line, idx) => (
                       <div key={idx} className="text-indigo-200">
                         • {localizeStatLine(line, locale)}

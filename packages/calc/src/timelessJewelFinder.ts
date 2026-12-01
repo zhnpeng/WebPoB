@@ -340,7 +340,34 @@ export function buildTimelessJewelItemText(params: TimelessJewelItemParams): str
   return ['Rarity: UNIQUE', EN_NAMES[jewelKey], bases[jewelKey] ?? 'Timeless Jewel', 'Limited to: 1 Historic', ...(abyssal ? [] : ['Radius: Large']), 'Implicits: 0',
     seedLine, ...devotion, abyssal ? 'Passives affected are Conquered by the Abyssal' : `Passives in radius are Conquered by the ${cultures[jewelKey]}`, 'Historic'].join('\n');
 }
-export function buildTimelessTradeQueryJson(params: { jewelKey: TimelessFinderJewelId; seeds: number[]; conqueror?: string; realm?: 'intl' | 'tencent'; devotionVariantIds?: number[] }): { tradeBaseUrl: string; queryJson: string } {
+export type TimelessTradeLeague = 'current' | 'standard';
+export type TimelessTradeStatus = 'any' | 'securable' | 'online';
+
+const TIMELESS_BASE_EN: Partial<Record<TimelessFinderJewelId, string>> = {
+  festeringVengeance: 'Murderous Eye Jewel',
+  extinguishingGrasp: 'Searching Eye Jewel',
+  balefulDominion: 'Hypnotic Eye Jewel',
+  destructiveAspiration: 'Ghastly Eye Jewel',
+  reclaimedMalevolence: 'Assembled Eye Jewel',
+};
+
+const TIMELESS_BASE_ZH_CN: Partial<Record<TimelessFinderJewelId, string>> = {
+  festeringVengeance: '凶残之凝珠宝',
+  extinguishingGrasp: '锐利之凝珠宝',
+  balefulDominion: '安睡之凝珠宝',
+  destructiveAspiration: '苍白之凝珠宝',
+  reclaimedMalevolence: '聚合之凝珠宝',
+};
+
+export function buildTimelessTradeQueryJson(params: {
+  jewelKey: TimelessFinderJewelId;
+  seeds: number[];
+  conqueror?: string;
+  realm?: 'intl' | 'tencent';
+  league?: TimelessTradeLeague;
+  status?: TimelessTradeStatus;
+  devotionVariantIds?: number[];
+}): { tradeBaseUrl: string; tradeUrl: string; queryJson: string } {
   const seeds = [...new Set(params.seeds)];
   if (!seeds.length) throw new RangeError('At least one seed is required');
   seeds.forEach(seed => validateSeed(params.jewelKey, seed));
@@ -349,11 +376,24 @@ export function buildTimelessTradeQueryJson(params: { jewelKey: TimelessFinderJe
   // Official Trade /api/trade/data/stats provides these conqueror-specific numeric seed filters.
   const filters = seeds.flatMap(seed => conquerors.map(c => ({ id: `explicit.pseudo_timeless_jewel_${c.toLowerCase()}`, value: { min: seed, max: seed }, disabled: false }))).slice(0, 180);
   const tencent = params.realm === 'tencent';
-  const query = { query: { status: { option: 'online' }, name: tencent ? message('zh-CN', `jewel.${params.jewelKey}`) : EN_NAMES[params.jewelKey],
-    stats: [{ type: 'count', value: { min: 1 }, filters },
-      ...(params.jewelKey === 'militantFaith' && params.devotionVariantIds?.length ? [{ type: 'and', filters: [...new Set(params.devotionVariantIds)].map(id => {
-        const mod = dataset().devotionVariants.find(v => v.id === id); if (!mod) throw new RangeError('Invalid Devotion variant');
-        return { id: mod.tradeStatId, disabled: false };
-      }) }] : [])] }, sort: { price: 'asc' } };
-  return { tradeBaseUrl: tencent ? 'https://poe.game.qq.com/trade/search' : 'https://www.pathofexile.com/trade/search', queryJson: JSON.stringify(query) };
+  const league: TimelessTradeLeague = params.league ?? 'current';
+  const statusOption: TimelessTradeStatus = params.status ?? 'any';
+  const query = {
+    query: {
+      status: { option: statusOption },
+      name: tencent ? message('zh-CN', `jewel.${params.jewelKey}`) : EN_NAMES[params.jewelKey],
+      type: tencent ? (TIMELESS_BASE_ZH_CN[params.jewelKey] ?? '永恒珠宝') : (TIMELESS_BASE_EN[params.jewelKey] ?? 'Timeless Jewel'),
+      stats: [{ type: 'count', value: { min: 1 }, filters },
+        ...(params.jewelKey === 'militantFaith' && params.devotionVariantIds?.length ? [{ type: 'and', filters: [...new Set(params.devotionVariantIds)].map(id => {
+          const mod = dataset().devotionVariants.find(v => v.id === id); if (!mod) throw new RangeError('Invalid Devotion variant');
+          return { id: mod.tradeStatId, disabled: false };
+        }) }] : [])],
+    },
+    sort: { price: 'asc' },
+  };
+  const rootUrl = tencent ? 'https://poe.game.qq.com/trade/search' : 'https://www.pathofexile.com/trade/search';
+  const leaguePath = league === 'standard' ? (tencent ? '/%E6%B0%B8%E4%B9%85' : '/Standard') : '';
+  const tradeBaseUrl = `${rootUrl}${leaguePath}`;
+  const queryJson = JSON.stringify(query);
+  return { tradeBaseUrl, tradeUrl: `${tradeBaseUrl}?q=${encodeURIComponent(queryJson)}`, queryJson };
 }

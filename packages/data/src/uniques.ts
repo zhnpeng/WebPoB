@@ -26,6 +26,93 @@ const registeredUniques: Record<GameId, CompactUniqueEntry[]> = {
 };
 const loadedUniquesFlag: Partial<Record<GameId, boolean>> = {};
 
+const uniqueNameEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+const uniqueNameZhToEn: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+const uniqueNameEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+const uniqueBaseEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+const uniqueBaseEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+
+/** Iconic multi-variant unique jewels omitted from compact static catalogs. */
+const CURATED_UNIQUE_LOCALIZATIONS: Record<GameId, Readonly<Record<string, { zh: string; zhTw: string }>>> = {
+  poe1: {
+    "watcher's eye": { zh: '守望之眼', zhTw: '看守之眼' },
+    'forbidden flame': { zh: '禁断之火', zhTw: '禁斷之火' },
+    'forbidden flesh': { zh: '禁断之肉', zhTw: '禁斷之肉' },
+    megalomaniac: { zh: '妄想症', zhTw: '妄想症' },
+    'impossible escape': { zh: '无路可逃', zhTw: '無路可逃' },
+    'sublime vision': { zh: '崇高愿景', zhTw: '崇高願景' },
+    'that which was taken': { zh: '被夺之物', zhTw: '被奪之物' },
+  },
+  poe2: {
+    'against the darkness': { zh: '抗击黑暗', zhTw: '力抗黑暗' },
+    'from nothing': { zh: '无中生有', zhTw: '無中生有' },
+    'prism of belief': { zh: '信念棱镜', zhTw: '信仰稜鏡' },
+    megalomaniac: { zh: '妄想症', zhTw: '妄想症' },
+  },
+};
+
+export function refreshUniqueLocaleIndex(game: GameId): void {
+  uniqueNameEnToZh[game].clear();
+  uniqueNameZhToEn[game].clear();
+  uniqueNameEnToZhTw[game].clear();
+  uniqueBaseEnToZh[game].clear();
+  uniqueBaseEnToZhTw[game].clear();
+  for (const u of registeredUniques[game]) {
+    const enKey = u.en.trim().toLowerCase();
+    if (u.zh) {
+      if (!uniqueNameEnToZh[game].has(enKey)) uniqueNameEnToZh[game].set(enKey, u.zh);
+      if (!uniqueNameZhToEn[game].has(u.zh)) uniqueNameZhToEn[game].set(u.zh, u.en);
+    }
+    if (u.zhTw && !uniqueNameEnToZhTw[game].has(enKey)) {
+      uniqueNameEnToZhTw[game].set(enKey, u.zhTw);
+    }
+    const baseKey = u.b.trim().toLowerCase();
+    if (u.bz && !uniqueBaseEnToZh[game].has(baseKey)) {
+      uniqueBaseEnToZh[game].set(baseKey, u.bz);
+    }
+    if (u.bzTw && !uniqueBaseEnToZhTw[game].has(baseKey)) {
+      uniqueBaseEnToZhTw[game].set(baseKey, u.bzTw);
+    }
+  }
+}
+
+export function lookupUniqueNameZh(enName: string, game: GameId): string | undefined {
+  const key = enName.trim().toLowerCase();
+  if (!key) return undefined;
+  return uniqueNameEnToZh[game].get(key) ?? CURATED_UNIQUE_LOCALIZATIONS[game][key]?.zh;
+}
+
+export function lookupUniqueNameZhTw(enName: string, game: GameId): string | undefined {
+  const key = enName.trim().toLowerCase();
+  if (!key) return undefined;
+  return uniqueNameEnToZhTw[game].get(key) ?? CURATED_UNIQUE_LOCALIZATIONS[game][key]?.zhTw;
+}
+
+export function lookupUniqueNameEnFromZh(zhName: string, game: GameId): string | undefined {
+  const trimmed = zhName.trim();
+  if (!trimmed) return undefined;
+  const fromCatalog = uniqueNameZhToEn[game].get(trimmed);
+  if (fromCatalog) return fromCatalog;
+  for (const [enKey, entry] of Object.entries(CURATED_UNIQUE_LOCALIZATIONS[game])) {
+    if (entry.zh === trimmed || entry.zhTw === trimmed) {
+      return enKey.replace(/(^|\s)([a-z])/g, (_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
+    }
+  }
+  return undefined;
+}
+
+export function lookupUniqueBaseNameZh(enBaseName: string, game: GameId): string | undefined {
+  const key = enBaseName.trim().toLowerCase();
+  if (!key) return undefined;
+  return uniqueBaseEnToZh[game].get(key);
+}
+
+export function lookupUniqueBaseNameZhTw(enBaseName: string, game: GameId): string | undefined {
+  const key = enBaseName.trim().toLowerCase();
+  if (!key) return undefined;
+  return uniqueBaseEnToZhTw[game].get(key);
+}
+
 export const OFFICIAL_UNIQUES_FILES: Record<GameId, string> = {
   poe1: 'poe1-uniques.json',
   poe2: 'poe2-uniques.json',
@@ -35,6 +122,7 @@ export function registerUniques(payload: CompactUniquesPayload): number {
   applyLocaleOverlayToUniques(payload.game, payload.uniques);
   registeredUniques[payload.game] = payload.uniques;
   loadedUniquesFlag[payload.game] = true;
+  refreshUniqueLocaleIndex(payload.game);
   return payload.uniques.length;
 }
 
