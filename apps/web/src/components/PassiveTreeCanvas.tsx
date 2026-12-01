@@ -2024,28 +2024,35 @@ export function PassiveTreeCanvas() {
     }
   };
 
-  // Cursor-centered smooth zoom
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    cancelCameraAnimation();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - rect.left - rect.width / 2;
-    const sy = e.clientY - rect.top - rect.height / 2;
+  // React delegates wheel events passively. Bind directly so cursor-centered
+  // zoom can prevent page scrolling without a browser intervention error.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      cancelCameraAnimation();
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left - rect.width / 2;
+      const sy = e.clientY - rect.top - rect.height / 2;
 
-    const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    const minZoom = isOfficialFull ? 0.025 : 0.3;
-    const maxZoom = isOfficialFull ? 0.75 : 2.2;
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      const minZoom = isOfficialFull ? 0.025 : 0.3;
+      const maxZoom = isOfficialFull ? 0.75 : 2.2;
 
-    setCamera((c) => {
-      const nextZoom = Math.max(minZoom, Math.min(maxZoom, c.zoom * factor));
-      const ratio = nextZoom / c.zoom;
-      return {
-        zoom: nextZoom,
-        x: sx - (sx - c.x) * ratio,
-        y: sy - (sy - c.y) * ratio,
-      };
-    });
-  };
+      setCamera((c) => {
+        const nextZoom = Math.max(minZoom, Math.min(maxZoom, c.zoom * factor));
+        const ratio = nextZoom / c.zoom;
+        return {
+          zoom: nextZoom,
+          x: sx - (sx - c.x) * ratio,
+          y: sy - (sy - c.y) * ratio,
+        };
+      });
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, [isOfficialFull, cancelCameraAnimation]);
 
   const hoveredNode = hoveredNodeId !== null ? tree.nodes[hoveredNodeId] : null;
   const masteryModalNode = masteryModalNodeId !== null ? tree.nodes[masteryModalNodeId] : null;
@@ -2081,7 +2088,6 @@ export function PassiveTreeCanvas() {
           dragRef.current.active = false;
           setHoveredNodeId(null);
         }}
-        onWheel={handleWheel}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}

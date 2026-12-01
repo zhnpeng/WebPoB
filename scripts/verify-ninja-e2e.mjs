@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { deflateSync, inflateSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -822,17 +823,11 @@ async function verifyBuildInViewport(port, entry, viewport) {
     // 5. Switch to 技能 and 装备/裝備 tabs to verify rendered skills/items text quality in both viewports
     const tabsToCheck = targetLocale === 'zh-TW' ? ['技能', '裝備'] : ['技能', '装备'];
     for (const tabName of tabsToCheck) {
-      const clicked = await cdp.evaluate(`(() => {
-        const buttons = Array.from(document.querySelectorAll('nav button'));
-        const btn = buttons.find((b) => (b.textContent || '').trim().includes(${JSON.stringify(tabName)}));
-        if (!btn) return false;
-        btn.click();
-        return true;
-      })()`);
-      if (!clicked) {
-        issues.push(`Could not click "${tabName}" nav tab`);
-        continue;
-      }
+      await cdpClick(cdp, viewport, navButton(tabName), `${tabName} navigation`);
+      const heading = tabName === '技能' ? (targetLocale === 'zh-TW' ? '技能串連組' : '技能连接组')
+        : (targetLocale === 'zh-TW' ? '已穿戴裝備' : '已穿戴装备');
+      await waitForBrowser(cdp, `Array.from(document.querySelectorAll('main h2')).some(el => el.textContent.trim() === ${JSON.stringify(heading)}) &&
+        ${tabName === '技能' ? `Boolean(document.querySelector('main input[type="checkbox"]'))` : `Boolean(document.querySelector('main textarea'))`}`, `${tabName} exclusive panel content`);
       const tabDeadline = Date.now() + 5000;
       let tabText = '';
       while (Date.now() < tabDeadline) {
@@ -843,9 +838,6 @@ async function verifyBuildInViewport(port, entry, viewport) {
       await sleep(100);
       tabText = await cdp.evaluate(`document.body ? document.body.innerText || '' : ''`);
       issues.push(...inspectTextForLeaks(tabText, `${tabName} tab`));
-      if (!tabText.includes(tabName)) {
-        issues.push(`Tab "${tabName}" did not render ${viewport.mobile ? 'on mobile' : 'on desktop'}`);
-      }
       if (viewport.mobile) {
         const overflow = await cdp.evaluate(`(() => ({
           scrollWidth: document.documentElement?.scrollWidth ?? 0,
@@ -880,6 +872,11 @@ async function verifyBuildInViewport(port, entry, viewport) {
       pageErrors,
       consoleErrors,
     };
+  } catch (error) {
+    issues.push(error instanceof Error ? error.message : String(error));
+    for (const err of pageErrors) issues.push(`pageerror: ${err}`);
+    for (const err of consoleErrors) issues.push(`console.error: ${err}`);
+    return { passed: false, issues, pageErrors, consoleErrors };
   } finally {
     cdp.close();
     await closePageTarget(port, target.id);
@@ -894,6 +891,56 @@ async function waitForBrowser(cdp, expression, description, timeoutMs = BUILD_TI
     await sleep(150);
   }
   throw new Error(`Timed out waiting for ${description}`);
+}
+
+// Real input must reach the same visible target that a user can reach. In particular,
+// DOM click() bypasses disabled controls, hit testing, drawers and modal backdrops.
+async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, y: 0 }) {
+  const point = await cdp.evaluate(`(async () => {
+    const el = (${locatorJs});
+    const description = ${JSON.stringify(description)};
+    if (!el) throw new Error(description + ': target missing');
+    if (el.disabled) throw new Error(description + ': target disabled');
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    await new Promise(requestAnimationFrame);
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) throw new Error(description + ': target has no visible area');
+    const x = rect.left + rect.width / 2 + ${offset.x}, y = rect.top + rect.height / 2 + ${offset.y};
+    if (x < 0 || y < 0 || x > ${viewport.width} || y > ${viewport.height})
+      throw new Error(description + ': target center outside viewport (' + x + ', ' + y + ')');
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !(hit === el || el.contains(hit)))
+      throw new Error(description + ': occluded by ' + (hit ? hit.tagName + '.' + hit.className + ' ' + hit.textContent.slice(0, 120) : 'nothing'));
+    return { x, y };
+  })()`);
+  // Use Chrome's standard pointer tap in mobile metrics too: touchStart/End
+  // synthesizes a second compatibility mouse click on this canvas, toggling twice.
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  for (const type of ['mousePressed', 'mouseReleased'])
+    await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  await sleep(100);
+}
+
+const navButton = label => `Array.from(document.querySelectorAll('nav button')).find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
+const mainButton = label => `Array.from(document.querySelectorAll('main button')).find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
+const visible = selector => `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')`;
+
+async function fillControl(cdp, locator, value) {
+  await cdp.evaluate(`(() => {
+    const el = (${locator});
+    if (!el) throw new Error('Missing input: ' + ${JSON.stringify(locator)});
+    const prototype = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, ${JSON.stringify(value)});
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await sleep(150);
+}
+
+async function unequipChest(cdp, viewport) {
+  const locator = `Array.from(document.querySelectorAll('main div.pob-panel')).find(el => el.querySelector('div.text-zinc-400')?.textContent.trim() === '胸甲')?.querySelector('button[title="卸下"]')`;
+  const before = await cdp.evaluate(`window.__WEBPOB_STATE__().build.equippedCount`);
+  await cdpClick(cdp, viewport, locator, 'Unequip equipped chest');
+  await waitForBrowser(cdp, `window.__WEBPOB_STATE__().build.equippedCount === ${before - 1}`, 'equipped count to decrement exactly once');
 }
 
 async function functionalViewport(port, viewport, verify) {
@@ -960,7 +1007,7 @@ async function verifyTraditionalItemPaste(port, viewport) {
     await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' &&
       Array.from(document.querySelectorAll('nav button')).some(b => b.textContent.trim() === '裝備') &&
       typeof window.__WEBPOB_STATE__ === 'function' && !window.__WEBPOB_STATE__().dataLoading`, 'Traditional Chinese app');
-    await cdp.evaluate(`Array.from(document.querySelectorAll('nav button')).find(b => b.textContent.trim() === '裝備').click()`);
+    await cdpClick(cdp, viewport, navButton('裝備'), 'TW Items tab');
     await waitForBrowser(cdp, `document.querySelector('main textarea') && !window.__WEBPOB_STATE__().dataLoading`, 'item paste textarea');
     const itemText = [
       '物品種類: 胸甲', '稀有度: 稀有', '蒼穹 守護者', '符文冠軍胸甲', '--------',
@@ -976,11 +1023,7 @@ async function verifyTraditionalItemPaste(port, viewport) {
       .replace('法術傷害提高 48%', '增加 48% 法術傷害');
     const pastes = [];
     for (const [style, pasteText] of [['suffix', itemText], ['native-verb-front', nativeItemText]]) {
-      await cdp.evaluate(`(() => {
-        const chest = Array.from(document.querySelectorAll('main div.pob-panel')).find(el =>
-          el.querySelector('div.text-zinc-400')?.textContent.trim() === '胸甲');
-        chest?.querySelector('button[title="卸下"]')?.click();
-      })()`);
+      await unequipChest(cdp, viewport);
       await sleep(500);
       const before = await settledCalcSnapshot(cdp);
       await cdp.evaluate(`(() => {
@@ -988,11 +1031,7 @@ async function verifyTraditionalItemPaste(port, viewport) {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, ${JSON.stringify(pasteText)});
         ta.dispatchEvent(new Event('input', { bubbles: true }));
       })()`);
-      await waitForBrowser(cdp, `(() => {
-        const button = Array.from(document.querySelectorAll('main button')).find(b => b.textContent.includes('解析並穿戴'));
-        if (!button || button.disabled) return false;
-        button.click(); return true;
-      })()`, 'Traditional Chinese parse-and-equip button');
+      await cdpClick(cdp, viewport, mainButton('解析並穿戴'), 'TW parse and equip');
       await waitForBrowser(cdp, `Boolean(document.body?.innerText.includes('詞綴已生效'))`, 'Traditional Chinese applied-mod feedback');
       const after = await settledCalcSnapshot(cdp);
       for (const [stat, delta] of [['life', 100], ['energyShield', 400], ['armour', 500]]) {
@@ -1042,28 +1081,28 @@ async function settledCalcSnapshot(cdp) {
 
 const MIN_RENDERED_AFFIX_LOCALIZATION = 0.95;
 
-async function inspectRenderedItemAffixes(cdp, context, issues) {
+async function inspectRenderedItemAffixes(cdp, viewport, context, issues) {
   // ItemsTab renders modifier details for the selected slot, so select every equipped
   // card and measure the actual DOM text, including repeated affixes on distinct items.
-  const rendered = await cdp.evaluate(`(async () => {
-    const cards = Array.from(document.querySelectorAll('main .pob-panel.cursor-pointer')).filter(card =>
-      card.querySelector('button[title="卸下"], button[title="Unequip"]'));
-    const slots = [];
-    for (const card of cards) {
-      card.scrollIntoView({ block: 'nearest' });
-      card.click();
-      for (let attempt = 0; attempt < 40 && !card.classList.contains('ring-1'); attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 50));
-      }
-      if (!card.classList.contains('ring-1')) throw new Error('Equipped item selection did not render');
+  const selector = 'main .pob-panel.cursor-pointer';
+  const indices = await cdp.evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}))
+    .flatMap((card, i) => card.querySelector('button[title="卸下"], button[title="Unequip"]') ? [i] : [])`);
+  const slots = [];
+  for (const index of indices) {
+    const locator = `document.querySelectorAll(${JSON.stringify(selector)})[${index}]`;
+    await cdpClick(cdp, viewport, `(${locator}).querySelector('.text-zinc-400 span')`, 'Inspect equipped item slot ' + index);
+    await waitForBrowser(cdp, `(${locator}).classList.contains('ring-1')`, 'equipped item selection');
+    slots.push(await cdp.evaluate(`(() => {
+      const card = (${locator});
       const containers = Array.from(document.querySelectorAll('main div.border-t')).filter(el =>
         el.classList.contains('space-y-0.5') &&
         (el.classList.contains('text-sky-300') || el.classList.contains('text-indigo-200')));
       const lines = containers.flatMap(el => Array.from(el.children)
-        .filter(line => line.getClientRects().length > 0)
-        .map(line => line.innerText.trim()).filter(Boolean));
-      slots.push({ slot: card.querySelector('.text-zinc-400 span')?.textContent.trim() || '', lines });
-    }
+        .filter(line => line.getClientRects().length > 0).map(line => line.innerText.trim()).filter(Boolean));
+      return { slot: card.querySelector('.text-zinc-400 span')?.textContent.trim() || '', lines };
+    })()`));
+  }
+  const rendered = await cdp.evaluate(`(() => {
     const build = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
     // Nested Abyssal socket items are imported in equipped too, but ItemsTab's
     // regular slot inspector does not render them. Match its public slot contract.
@@ -1076,7 +1115,7 @@ async function inspectRenderedItemAffixes(cdp, context, issues) {
       const item = build.items[id];
       return total + (item?.implicits.length || 0) + (item?.explicits.length || 0);
     }, 0);
-    return { slots, expectedLines, excludedSlots, equippedCount: visibleItems.length };
+    return { slots: ${JSON.stringify(slots)}, expectedLines, excludedSlots, equippedCount: visibleItems.length };
   })()`);
   if (rendered.slots.length === 0 || rendered.slots.length !== rendered.equippedCount) {
     issues.push(`${context}: expected ${rendered.equippedCount} equipped item cards, inspected ${rendered.slots.length}`);
@@ -1100,15 +1139,15 @@ async function verifyTrilingualParity(port, viewport, entries) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const benchmarks = [];
     const tabs = {
-      en: ['Tree', 'Skills', 'Items', 'Calcs', 'Configuration', 'Import / Export'],
-      'zh-CN': ['天赋树', '技能', '装备', '计算明细', '配置', '导入 / 导出'],
-      'zh-TW': ['天賦樹', '技能', '裝備', '計算明細', '設定', '匯入 / 匯出'],
+      en: ['Tree', 'Skills', 'Items', 'Calcs', 'Configuration', 'Import / Export', 'Notes'],
+      'zh-CN': ['天赋树', '技能', '装备', '计算明细', '配置', '导入 / 导出', '笔记'],
+      'zh-TW': ['天賦樹', '技能', '裝備', '計算明細', '設定', '匯入 / 匯出', '筆記'],
     };
-    const tabIds = ['tree', 'skills', 'items', 'calcs', 'config', 'import'];
+    const tabIds = ['tree', 'skills', 'items', 'calcs', 'config', 'import', 'notes'];
     const headings = {
-      en: ['', 'Skill Socket Groups', '', 'Calculation Breakdown', 'Build Configuration', 'Import / Export Build'],
-      'zh-CN': ['', '技能连接组', '', '数值计算明细', '战斗与环境配置', '导入 / 导出 BD'],
-      'zh-TW': ['', '技能串連組', '', '數值計算明細', '戰鬥與環境設定', '匯入 / 匯出 BD'],
+      en: ['', 'Skill Socket Groups', '', 'Calculation Breakdown', 'Build Configuration', 'Import / Export Build', 'Build Notes'],
+      'zh-CN': ['', '技能连接组', '', '数值计算明细', '战斗与环境配置', '导入 / 导出 BD', 'BD 笔记'],
+      'zh-TW': ['', '技能串連組', '', '數值計算明細', '戰鬥與環境設定', '匯入 / 匯出 BD', 'BD 筆記'],
     };
     for (const entry of entries) {
       const snapshots = {};
@@ -1126,11 +1165,7 @@ async function verifyTrilingualParity(port, viewport, entries) {
         snapshots[locale] = Object.fromEntries(PARITY_STATS.map(stat => [stat, initialCalc[stat]]));
         for (let i = 0; i < tabIds.length; i++) {
           const label = tabs[locale][i];
-          await cdp.evaluate(`(() => {
-            const button = Array.from(document.querySelectorAll('nav button')).find(b => b.textContent.trim() === ${JSON.stringify(label)});
-            if (!button) throw new Error('Missing navigation tab: ' + ${JSON.stringify(label)});
-            button.click();
-          })()`);
+          await cdpClick(cdp, viewport, navButton(label), `${locale} ${label} tab`);
           // React can retain the preceding tab during a lazy import; activeTab alone
           // does not establish that the intended content has actually rendered.
           const contentReady = i === 0 ? `Boolean(document.querySelector('main canvas'))`
@@ -1145,7 +1180,7 @@ async function verifyTrilingualParity(port, viewport, entries) {
             for (const label of ['装备', '配置', '导入']) if (snapshot.nav.some(text => text.includes(label))) issues.push(`Simplified navigation leak: ${label}`);
           }
           if (tabIds[i] === 'items' && locale !== 'en') {
-            affixCoverage[locale] = await inspectRenderedItemAffixes(cdp, `${entry.id} ${locale} ${viewport.name}`, issues);
+            affixCoverage[locale] = await inspectRenderedItemAffixes(cdp, viewport, `${entry.id} ${locale} ${viewport.name}`, issues);
           }
           if (tabIds[i] === 'import') {
             const clippedInputs = await cdp.evaluate(`(() => {
@@ -1166,9 +1201,9 @@ async function verifyTrilingualParity(port, viewport, entries) {
           if (locale !== 'en' && calc[stat] !== snapshots.en[stat]) issues.push(`${entry.id} ${locale}: ${stat} differs from en (${calc[stat]} !== ${snapshots.en[stat]})`);
         }
       }
-      benchmarks.push({ buildId: entry.id, snapshots, affixCoverage, tabsChecked: 18 });
+      benchmarks.push({ buildId: entry.id, snapshots, affixCoverage, tabsChecked: 21 });
     }
-    return { benchmarks, tabsChecked: benchmarks.length * 18 };
+    return { benchmarks, tabsChecked: benchmarks.length * 21 };
   });
 }
 
@@ -1191,7 +1226,7 @@ async function verifyTimelessFinder(port, viewport, builds) {
     const before = await settledCalcSnapshot(cdp);
     const beforeStrength = await cdp.evaluate(`Number(Array.from(document.querySelectorAll('aside .text-rose-400')).find(el => el.textContent.trim() === '力量')?.parentElement.querySelector('.font-bold')?.textContent)`);
     const beforeJewels = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_state_v1')).build.tree.socketedJewels || {}`);
-    await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length).click()`);
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length)`, 'Timeless control');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, 'Timeless presets', 60_000);
     await inspectFunctionalTab(cdp, `Timeless CN ${viewport.name}`, issues);
     const socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
@@ -1200,7 +1235,7 @@ async function verifyTimelessFinder(port, viewport, builds) {
     // Exercise target affix searchable combobox (bilingual keyword filtering + zero dropdown overflow)
     await cdp.evaluate(`(() => {
       const input = document.querySelector('[data-testid="timeless-mod-search-input"]');
-      if (!input) return;
+      if (!input) throw new Error('Missing Timeless mod search input');
       input.focus();
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
       setter.call(input, '双倍');
@@ -1209,12 +1244,13 @@ async function verifyTimelessFinder(port, viewport, builds) {
     await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-mod-option"]').length > 0`, 'Timeless target affix search results', 15_000);
     const searchOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
     if (searchOverflow) issues.push('Timeless finder modal horizontal overflow while mod search open');
-    await cdp.evaluate(`document.querySelector('[data-testid="timeless-mod-search-clear"]')?.click()`);
-    await cdp.evaluate(`document.querySelector('[data-testid="timeless-mod-search-input"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-    await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="timeless-preset-chip"]')).find(button => button.textContent.includes('20')).click()`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-mod-search-clear"]')`, 'Timeless control');
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="timeless-preset-chip"]')).find(button => button.textContent.includes('20'))`, 'Timeless control');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'Timeless seed search', 90_000);
     const seed = await cdp.evaluate(`document.querySelector('[data-testid="timeless-seed-row"] strong').textContent`);
-    await cdp.evaluate(`document.querySelector('[data-testid="timeless-equip-btn"]').click()`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-equip-btn"]')`, 'Timeless control');
     await waitForBrowser(cdp, `(() => { const build = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
       const id = build.tree.socketedJewels?.[${socket}]; return Boolean(id && build.items[id]?.name === 'Lethal Pride'); })()`, 'equipped seed', 60_000);
     await waitForBrowser(cdp, `(() => { const calc = window.__WEBPOB_STATE__().calc; return calc.life !== ${before.life} || calc.armour !== ${before.armour} || calc.totalDps !== ${before.totalDps}; })()`, 'real Timeless worker impact', 60_000);
@@ -1240,12 +1276,12 @@ async function verifyTimelessFinder(port, viewport, builds) {
     if (jewelCount !== 11) issues.push(`Expected all 11 Timeless jewels, got ${jewelCount}`);
     await selectJewel('gloriousVanity', '[data-testid="timeless-preset-chip"]');
     const r2Socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
-    await cdp.evaluate(`document.querySelector('[data-testid="timeless-preset-chip"]').click()`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Timeless control');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'R2 Timeless seed search', 90_000);
     await inspectFunctionalTab(cdp, `R2 results ${viewport.name}`, issues);
     if (!await cdp.evaluate(`Boolean(document.querySelector('[data-testid="timeless-batch-trade-btn"]') && document.querySelector('[data-testid="timeless-batch-copy-btn"]'))`)) issues.push('Missing batch official trade actions');
     const r2Seed = await cdp.evaluate(`document.querySelector('[data-testid="timeless-seed-row"] strong').textContent`);
-    await cdp.evaluate(`document.querySelector('[data-testid="timeless-equip-btn"]').click()`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-equip-btn"]')`, 'Timeless control');
     await waitForBrowser(cdp, `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
       return b.items[b.tree.socketedJewels?.[${r2Socket}]]?.name === 'Glorious Vanity'; })()`, 'R2 equipped seed', 60_000);
     const r2After = await settledCalcSnapshot(cdp);
@@ -1258,7 +1294,7 @@ async function verifyTimelessFinder(port, viewport, builds) {
     await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
     await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && typeof window.__WEBPOB_STATE__ === 'function' && !window.__WEBPOB_STATE__().dataLoading`, 'TW equipped build');
     await settledCalcSnapshot(cdp);
-    await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length).click()`);
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length)`, 'Timeless control');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, 'TW finder metadata', 60_000);
     const tw = await inspectFunctionalTab(cdp, `Timeless TW ${viewport.name}`, issues);
     if (!tw.text.includes('永恆')) issues.push('Timeless finder missing Traditional Chinese title');
@@ -1268,642 +1304,304 @@ async function verifyTimelessFinder(port, viewport, builds) {
   });
 }
 
-async function verifyFunctionalRegressions(port, builds) {
-  const checks = [];
+async function setMobileMenu(cdp, viewport, open) {
+  if (!viewport.mobile) return;
+  const locator = `document.querySelector('header button[aria-expanded][aria-label="打开菜单"]')`;
+  const expanded = await cdp.evaluate(`(${locator})?.getAttribute('aria-expanded')`);
+  if (expanded == null) throw new Error('Mobile menu toggle missing');
+  if ((expanded === 'true') !== open) await cdpClick(cdp, viewport, locator, open ? 'Open mobile menu' : 'Close mobile menu');
+}
 
-  // Functional Check 1: poe.ninja character webpage URL MUST show actionable error and NEVER mis-import as PoE 1
-  {
-    const id = 'fn-poe-ninja-char-url-reject';
-    const target = await createPageTarget(port);
-    const cdp = new CdpClient(target.webSocketDebuggerUrl);
-    const issues = [];
-    const pageErrors = [];
-    const consoleErrors = [];
-    try {
-      await cdp.connect();
-      await cdp.send('Page.enable');
-      await cdp.send('Runtime.enable');
-      await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width: 1440,
-        height: 860,
-        deviceScaleFactor: 1,
-        mobile: false,
-      });
-      cdp.on('Runtime.exceptionThrown', (p) => pageErrors.push(String(p.exceptionDetails?.text || 'exception')));
-      cdp.on('Runtime.consoleAPICalled', (p) => {
-        if (p.type === 'error') consoleErrors.push((p.args || []).map((a) => a.value ?? a.description).join(' '));
-      });
-
-      const badUrl = 'https://poe.ninja/poe2/builds/forbiddenrites/character/brazwv-1435/ArkkFR';
-      await cdp.send('Page.navigate', {
-        url: `${BASE_URL}/?lang=zh-CN&import=${encodeURIComponent(badUrl)}`,
-      });
-      const deadline = Date.now() + 12_000;
-      let alertText = '';
-      let bodyText = '';
-      while (Date.now() < deadline) {
-        const res = await cdp.evaluate(`(() => {
-          const alertEl = document.querySelector('[role="alert"]');
-          return {
-            alertText: alertEl ? (alertEl.textContent || '').trim() : '',
-            bodyText: document.body ? document.body.innerText || '' : '',
-          };
-        })()`);
-        alertText = res.alertText;
-        bodyText = res.bodyText;
-        if (alertText) break;
-        await sleep(150);
-      }
-      if (!alertText || !alertText.includes('Copy PoB code')) {
-        issues.push(`Expected [role="alert"] explaining "Copy PoB code" for poe.ninja character URL, got "${alertText}"`);
-      }
-      if (bodyText.includes('已从分享链接加载')) {
-        issues.push('Unexpected fake success toast "已从分享链接加载" shown for unsupported poe.ninja character URL');
-      }
-
-      // Also verify pasting the poe.ninja PoE 2 character URL inside Import tab while in PoE 2 mode stays in PoE 2!
-      const pastedCheck = await cdp.evaluate(`(async () => {
-        // Click PoE 2 switcher button in header
-        const headerBtns = Array.from(document.querySelectorAll('header button'));
-        const poe2Btn = headerBtns.find((b) => (b.textContent || '').includes('流放之路 2') || (b.textContent || '').includes('PoE 2'));
-        if (poe2Btn) poe2Btn.click();
-        await new Promise((r) => setTimeout(r, 400));
-        // Switch to 导入 / 导出 tab
-        const navBtns = Array.from(document.querySelectorAll('nav button'));
-        const importTab = navBtns.find((b) => (b.textContent || '').includes('导入'));
-        if (!importTab) return { ok: false, reason: 'missing import tab' };
-        importTab.click();
-        for (let i = 0; i < 30; i++) {
-          const ta = document.querySelector('textarea:not([readonly])');
-          if (ta) break;
-          await new Promise((r) => setTimeout(r, 150));
-        }
-        const ta = document.querySelector('textarea:not([readonly])');
-        if (!ta) return { ok: false, reason: 'missing import textarea' };
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-        setter.call(ta, ${JSON.stringify(badUrl)});
-        ta.dispatchEvent(new Event('input', { bubbles: true }));
-        await new Promise((r) => setTimeout(r, 100));
-        const submitBtn = Array.from(document.querySelectorAll('main button')).find((b) =>
-          (b.textContent || '').trim() === '导入 BD'
-        );
-        if (!submitBtn) return { ok: false, reason: 'missing import submit button' };
-        submitBtn.click();
-        await new Promise((r) => setTimeout(r, 400));
-        const state = typeof window.__WEBPOB_STATE__ === 'function' ? window.__WEBPOB_STATE__() : null;
-        const text = document.body ? document.body.innerText || '' : '';
-        return {
-          ok: true,
-          game: state?.build?.game || null,
-          hasErrorHint: text.includes('Copy PoB code'),
-          hasFakeSuccess: text.includes('BD 导入成功'),
-        };
-      })()`);
-      if (!pastedCheck.ok) {
-        issues.push(`Import tab rejection check setup failed: ${pastedCheck.reason}`);
-      } else {
-        if (pastedCheck.game !== 'poe2') {
-          issues.push(`Expected game to remain "poe2" after rejecting poe.ninja character URL, got "${pastedCheck.game}"`);
-        }
-        if (!pastedCheck.hasErrorHint) {
-          issues.push('Import tab did not display actionable "Copy PoB code" error message');
-        }
-        if (pastedCheck.hasFakeSuccess) {
-          issues.push('Import tab displayed fake "BD 导入成功" for poe.ninja character URL');
-        }
-      }
-      for (const e of pageErrors) issues.push(`pageerror: ${e}`);
-      for (const e of consoleErrors) issues.push(`console.error: ${e}`);
-    } finally {
-      cdp.close();
-      await closePageTarget(port, target.id);
-    }
-    const passed = issues.length === 0;
-    checks.push({
-      game: 'poe2',
-      id,
-      title: 'Reject poe.ninja character page URL (no PoE 1 fallback)',
-      className: 'Guard',
-      ascendancyName: 'ImportValidation',
-      durationMs: 0,
-      desktop: { passed, issues, pageErrors, consoleErrors },
-      mobile: { passed, issues: [], pageErrors: [], consoleErrors: [] },
-    });
-  }
-
-  // Functional Check 2: Real Chinese Ctrl+C item paste MUST equip and visibly increase Life, ES, Armour, Res & DPS
-  {
-    const id = 'fn-item-paste-stat-effect-zh';
-    const target = await createPageTarget(port);
-    const cdp = new CdpClient(target.webSocketDebuggerUrl);
-    const issues = [];
-    const pageErrors = [];
-    const consoleErrors = [];
-    try {
-      await cdp.connect();
-      await cdp.send('Page.enable');
-      await cdp.send('Runtime.enable');
-      await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width: 1440,
-        height: 860,
-        deviceScaleFactor: 1,
-        mobile: false,
-      });
-      cdp.on('Runtime.exceptionThrown', (p) => pageErrors.push(String(p.exceptionDetails?.text || 'exception')));
-      cdp.on('Runtime.consoleAPICalled', (p) => {
-        if (p.type === 'error') consoleErrors.push((p.args || []).map((a) => a.value ?? a.description).join(' '));
-      });
-
-      await cdp.send('Storage.clearDataForOrigin', {
-        origin: BASE_URL,
-        storageTypes: 'local_storage',
-      });
-      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
-      await waitForBrowser(cdp, `Boolean(document.body && document.body.innerText.includes('装备') &&
-        typeof window.__WEBPOB_STATE__ === 'function')`, 'Simplified Chinese app');
-
-      const cnItemText = [
-        '物品种类: 胸甲',
-        '稀有度: 稀有',
-        '苍穹 守护者',
-        '符文冠军胸甲',
-        '--------',
-        '品质: +20% (augmented)',
-        '护甲值: 850 (augmented)',
-        '能量护盾: 520 (augmented)',
-        '--------',
-        '需求:',
-        '等级: 78',
-        '力量: 112',
-        '智慧: 112',
-        '--------',
-        '+45 生命上限 (rune)',
-        '--------',
-        '+115 生命上限',
-        '火焰和闪电抗性 +38%',
-        '力量和智慧 +26',
-        '该装备的护甲提高 85%',
-        '法术伤害提高 48%',
-        '获得相当于伤害 15% 的额外闪电伤害',
-      ].join('\n');
-
-      let result = await cdp.evaluate(`(async () => {
-        const navBtns = Array.from(document.querySelectorAll('nav button'));
-        const itemsBtn = navBtns.find((b) => (b.textContent || '').includes('装备'));
-        if (!itemsBtn) return { ok: false, reason: 'missing items tab' };
-        itemsBtn.click();
-        for (let i = 0; i < 30; i++) {
-          if (document.querySelector('textarea')) break;
-          await new Promise((r) => setTimeout(r, 150));
-        }
-        // Unequip existing Body Armour first if present so we test a pure clean equip delta
-        const slotCards = Array.from(document.querySelectorAll('main div.pob-panel'));
-        const chestRow = slotCards.find((el) => {
-          const label = el.querySelector('div.text-zinc-400');
-          return label && (label.textContent || '').trim() === '胸甲';
-        });
-        const unequipBtn = chestRow ? chestRow.querySelector('button[title="卸下"]') : null;
-        if (unequipBtn) {
-          unequipBtn.click();
-          await new Promise((r) => setTimeout(r, 150));
-        }
-        return { ok: true };
-      })()`);
-
-      if (result.ok) {
-        // Remote bundles and workers can finish well after the UI mounts. Capture
-        // actual settled calculations instead of treating a short sleep as readiness.
-        const before = await settledCalcSnapshot(cdp);
-        result = await cdp.evaluate(`(async () => {
-          const ta = document.querySelector('textarea');
-          if (!ta) return { ok: false, reason: 'missing paste textarea' };
-          const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-          setter.call(ta, ${JSON.stringify(cnItemText)});
-          ta.dispatchEvent(new Event('input', { bubbles: true }));
-          await new Promise((r) => setTimeout(r, 100));
-          const equipBtn = Array.from(document.querySelectorAll('main button')).find((b) =>
-            (b.textContent || '').includes('解析并穿戴')
-          );
-          if (!equipBtn) return { ok: false, reason: 'missing parse-and-equip button' };
-          equipBtn.click();
-          return { ok: true };
-        })()`);
-        if (result.ok) {
-          await waitForBrowser(cdp, `Boolean(document.body?.innerText.includes('词缀已生效'))`, 'Simplified Chinese applied-mod feedback');
-          const after = await settledCalcSnapshot(cdp);
-          const bodyText = await cdp.evaluate(`document.body?.innerText || ''`);
-          result = { ok: true, before: { calc: before }, after: { calc: after }, bodyText };
-        }
-      }
-
-      if (!result.ok) {
-        issues.push(`Item paste test setup failed: ${result.reason}`);
-      } else {
-        const b = result.before.calc;
-        const a = result.after.calc;
-        if (!(a.life > b.life + 100)) {
-          issues.push(`Expected Life to increase by >100 after pasting CN chest, before=${b.life}, after=${a.life}`);
-        }
-        if (!(a.energyShield > b.energyShield + 400)) {
-          issues.push(`Expected ES to increase by >400 after pasting CN chest, before=${b.energyShield}, after=${a.energyShield}`);
-        }
-        if (!(a.armour > b.armour + 500)) {
-          issues.push(`Expected Armour to increase by >500 after pasting CN chest, before=${b.armour}, after=${a.armour}`);
-        }
-        if (!(a.totalDps > b.totalDps * 1.1)) {
-          issues.push(`Expected Total DPS to increase by >10% after pasting CN chest, before=${b.totalDps}, after=${a.totalDps}`);
-        }
-        if (!result.bodyText.includes('词缀已生效')) {
-          issues.push('Expected "词缀已生效" feedback banner after pasting CN item');
-        }
-      }
-      for (const e of pageErrors) issues.push(`pageerror: ${e}`);
-      for (const e of consoleErrors) issues.push(`console.error: ${e}`);
-    } finally {
-      cdp.close();
-      await closePageTarget(port, target.id);
-    }
-    const passed = issues.length === 0;
-    checks.push({
-      game: 'poe1',
-      id,
-      title: 'CN Ctrl+C item paste equips & updates Life/ES/Armour/DPS',
-      className: 'Items',
-      ascendancyName: 'PasteCalcDelta',
-      durationMs: 0,
-      desktop: { passed, issues, pageErrors, consoleErrors },
-      mobile: { passed, issues: [], pageErrors: [], consoleErrors: [] },
-    });
-  }
-
-  // Functional Check 4: Traditional Chinese paste with independent desktop and mobile verdicts.
-  console.log('Checking Traditional Chinese Ctrl+C item paste on desktop and mobile...');
-  checks.push({
-    game: 'poe1', id: 'fn-item-paste-stat-effect-zh-tw', title: 'TW Ctrl+C chest paste updates Life/ES/Armour/DPS',
-    className: 'Items', ascendancyName: 'PasteCalcDeltaTW', durationMs: 0,
-    desktop: await verifyTraditionalItemPaste(port, VIEWPORTS[0]),
-    mobile: await verifyTraditionalItemPaste(port, VIEWPORTS[1]),
+async function verifyCharacterUrlRejection(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const badUrl = 'https://poe.ninja/poe2/builds/example/character/ExampleAccount/ExampleHero';
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN&import=${encodeURIComponent(badUrl)}` });
+    const alert = await waitForBrowser(cdp, `document.querySelector('[role="alert"]')?.textContent`, 'unsupported URL alert');
+    if (!alert.includes('Copy PoB code')) throw new Error('URL rejection lacks actionable Copy PoB code guidance: ' + alert);
+    if (await cdp.evaluate(`document.body.innerText.includes('已从分享链接加载')`)) throw new Error('Unsupported URL showed success toast');
+    await setMobileMenu(cdp, viewport, true);
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('header button')).find(b => b.getClientRects().length && /^(PoE 2|流放之路 2)$/.test(b.textContent.trim()))`, 'PoE 2 game switch');
+    await setMobileMenu(cdp, viewport, false);
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.game === 'poe2' && !window.__WEBPOB_STATE__().dataLoading`, 'PoE 2 game');
+    await cdpClick(cdp, viewport, navButton('导入 / 导出'), 'Import tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('main textarea:not([readonly])'))`, 'import input');
+    await fillControl(cdp, `document.querySelector('main textarea:not([readonly])')`, badUrl);
+    await cdpClick(cdp, viewport, mainButton('导入 BD'), 'Submit unsupported URL');
+    await waitForBrowser(cdp, `document.querySelector('main')?.innerText.includes('Copy PoB code')`, 'import rejection guidance');
+    const state = await cdp.evaluate(`window.__WEBPOB_STATE__()`);
+    if (state.build.game !== 'poe2') throw new Error('Rejected URL changed game to ' + state.build.game);
+    if (await cdp.evaluate(`document.querySelector('main').innerText.includes('BD 导入成功')`)) throw new Error('Rejected URL showed import success');
+    await inspectFunctionalTab(cdp, `URL rejection ${viewport.name}`, issues);
+    return { game: state.build.game, alert };
   });
+}
 
+async function verifySimplifiedItemPaste(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'CN sample build');
+    await cdpClick(cdp, viewport, navButton('装备'), 'CN Items tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('main textarea'))`, 'CN item input');
+    await unequipChest(cdp, viewport);
+    const before = await settledCalcSnapshot(cdp);
+    const item = ['物品种类: 胸甲', '稀有度: 稀有', '苍穹 守护者', '符文冠军胸甲', '--------',
+      '品质: +20% (augmented)', '护甲值: 850 (augmented)', '能量护盾: 520 (augmented)', '--------',
+      '需求:', '等级: 78', '力量: 112', '智慧: 112', '--------', '+45 生命上限 (rune)', '--------',
+      '+115 生命上限', '火焰和闪电抗性 +38%', '力量和智慧 +26', '该装备的护甲提高 85%',
+      '法术伤害提高 48%', '获得相当于伤害 15% 的额外闪电伤害'].join('\n');
+    await fillControl(cdp, `document.querySelector('main textarea')`, item);
+    await cdpClick(cdp, viewport, mainButton('解析并穿戴'), 'CN parse and equip');
+    await waitForBrowser(cdp, `document.querySelector('main').innerText.includes('词缀已生效')`, 'CN applied modifiers');
+    const after = await settledCalcSnapshot(cdp);
+    for (const [stat, delta] of [['life', 100], ['energyShield', 400], ['armour', 500]])
+      if (!(after[stat] > before[stat] + delta)) throw new Error(`CN chest ${stat}: ${before[stat]} -> ${after[stat]}, expected gain >${delta}`);
+    if (!(after.totalDps > before.totalDps * 1.1)) throw new Error(`CN chest DPS: ${before.totalDps} -> ${after.totalDps}, expected >10% gain`);
+    await inspectFunctionalTab(cdp, `CN item paste ${viewport.name}`, issues);
+    return { before, after };
+  });
+}
+
+async function verifyDesktopClipboard(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1.25, mobile: false });
+    await cdp.send('Browser.grantPermissions', { origin: BASE_URL, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady && Boolean(document.querySelector('canvas'))`, 'canvas and build');
+    await sleep(500);
+    const canvasSnapshot = `(() => {
+      const canvas = document.querySelector('canvas');
+      if (!canvas) throw new Error('Missing tree canvas');
+      const rect = canvas.getBoundingClientRect(), ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Missing 2D canvas context');
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let hash = 0;
+      for (let i = 0; i < data.length; i += 64) hash = (Math.imul(hash, 31) + data[i] + data[i + 1] + data[i + 2]) >>> 0;
+      return { hash, width: canvas.width, rectWidth: rect.width, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`;
+    const before = await cdp.evaluate(canvasSnapshot);
+    if (before.width < Math.floor(before.rectWidth * 1.2)) throw new Error('Canvas backing size does not reflect 1.25x DPR');
+    await cdp.evaluate(`void document.addEventListener('wheel', event => {
+      window.__wheelProbe = { trusted: event.isTrusted, prevented: event.defaultPrevented };
+    }, { once: true })`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: before.x, y: before.y });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: before.x, y: before.y, deltaX: 0, deltaY: -240 });
+    await waitForBrowser(cdp, `(${canvasSnapshot}).hash !== ${before.hash}`, 'real wheel to change canvas pixels');
+    const zoomed = await cdp.evaluate(canvasSnapshot);
+    const wheel = await cdp.evaluate(`window.__wheelProbe`);
+    if (!wheel?.trusted || !wheel.prevented) throw new Error('Real canvas wheel must prevent default page scrolling: ' + JSON.stringify(wheel));
+    await cdpClick(cdp, viewport, navButton('导入 / 导出'), 'Clipboard Import tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('main textarea'))`, 'export panel');
+    const clipboard = [];
+    for (const label of ['复制分享码', '复制直达链接']) {
+      await cdp.evaluate(`navigator.clipboard.writeText('webpob-e2e-clipboard-sentinel')`);
+      // Retain the actual clicked button so the feedback assertion cannot match its sibling.
+      await cdp.evaluate(`void (window.__clipboardButton = (${mainButton(label)}))`);
+      await cdpClick(cdp, viewport, `window.__clipboardButton`, label);
+      await waitForBrowser(cdp, `window.__clipboardButton.textContent.includes('已复制') || window.__clipboardButton.textContent.includes('Copied')`, label + ' copied feedback');
+      const text = await cdp.evaluate(`navigator.clipboard.readText()`);
+      if (!text?.trim()) throw new Error(label + ' wrote an empty clipboard');
+      const code = label === '复制直达链接' ? new URL(text).hash.replace(/^#pob=/, '') : text;
+      if (label === '复制直达链接' && !text.includes('#pob=')) throw new Error('Clipboard URL missing #pob=');
+      const xml = inflateSync(Buffer.from(decodeURIComponent(code), 'base64url')).toString('utf8');
+      if (!/<PathOfBuilding2?\b[^>]*>/.test(xml) || !/<\/PathOfBuilding2?>/.test(xml) || !/<Build\b/.test(xml))
+        throw new Error(label + ' clipboard payload is not valid PoB XML');
+      const validXml = await cdp.evaluate(`(() => {
+        const doc = new DOMParser().parseFromString(${JSON.stringify(xml)}, 'application/xml');
+        return !doc.querySelector('parsererror') && /^PathOfBuilding2?$/.test(doc.documentElement.tagName) && Boolean(doc.querySelector('Build'));
+      })()`);
+      if (!validXml) throw new Error(label + ' clipboard XML failed structural parsing');
+      clipboard.push({ label, characters: text.length, xmlRoot: xml.match(/<PathOfBuilding2?\b/)?.[0] });
+    }
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('main button')).find(b => b.textContent.includes('poe.game.qq.com'))`, 'Tencent realm');
+    await fillControl(cdp, `Array.from(document.querySelectorAll('main input[type="text"]')).find(el => el.placeholder.includes('账号名'))`, 'ExampleAccount#1234');
+    await fillControl(cdp, `Array.from(document.querySelectorAll('main input[type="text"]')).find(el => el.placeholder.includes('角色名'))`, 'ExampleHero');
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('main details summary')).find(el => el.textContent.includes('免代理直连'))`, 'CN direct JSON guidance');
+    const directLinkCount = await cdp.evaluate(`document.querySelectorAll('main a[href*="poe.game.qq.com/character-window/"]').length`);
+    if (directLinkCount < 2) throw new Error('Expected both Tencent direct JSON links, got ' + directLinkCount);
+    await inspectFunctionalTab(cdp, 'HiDPI clipboard and CN guidance', issues);
+    return { before, zoomed, wheel, clipboard, directLinkCount };
+  });
+}
+
+// Build an offline, reproducible real-node fixture from the public data contract.
+// Its main allocation belongs to Witch, with no Mercenary-start neighbors. A
+// weapon-set-only articulation connects shared descendants, and two anoints are isolated.
+function foreignStartFixture() {
+  const tree = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'apps/web/public/data/poe2-tree-0_5.json'), 'utf8'));
+  const nodes = new Map(tree.nodes.map(node => [node.id, node]));
+  const mercenary = nodes.get(50986), witch = nodes.get(54447);
+  if (!mercenary || !witch) throw new Error('Foreign-start fixture class roots missing');
+  const main = new Set([witch.id]), queue = [witch.id];
+  for (let head = 0; head < queue.length && main.size < 115; head++) {
+    for (const id of nodes.get(queue[head]).adj) {
+      const node = nodes.get(id);
+      if (!node || node.asc || node.k === 'start' || mercenary.adj.includes(id) || main.has(id)) continue;
+      main.add(id); queue.push(id);
+      if (main.size === 115) break;
+    }
+  }
+  const uniqueName = node => tree.nodes.filter(other => [other.en, ...(other.st || [])].join(' ').toLowerCase().includes(node.en.toLowerCase())).length === 1;
+  const mainLeaf = tree.nodes.find(node => main.has(node.id) && node.k === 'n' && node.adj.length === 1 &&
+    node.st?.some(stat => /maximum Life/.test(stat)) && uniqueName(node));
+  if (!mainLeaf || main.size < 105) throw new Error('Missing unique Life leaf in rich foreign-start tree');
+  const ascendancyLeaf = nodes.get(14429);
+  const asc = [55536, 34882, 11641, 45248, ascendancyLeaf.id, 3084, 30996, 53762];
+  if (asc.some(id => nodes.get(id)?.asc !== 'Gemling Legionnaire') || ascendancyLeaf.adj.length !== 1 || !uniqueName(ascendancyLeaf))
+    throw new Error('Invalid Gemling leaf or ascendancy fixture');
+  // Pick a main-tree articulation with descendants: removing it from the shared
+  // list must require the weapon-set bridge to preserve connectivity.
+  const reachable = excluded => {
+    const seen = new Set([witch.id]), q = [witch.id];
+    for (let i = 0; i < q.length; i++) for (const id of nodes.get(q[i]).adj)
+      if (id !== excluded && main.has(id) && !seen.has(id)) { seen.add(id); q.push(id); }
+    return seen;
+  };
+  const bridge = queue.find(id => id !== witch.id && id !== mainLeaf.id && reachable(id).has(mainLeaf.id) && reachable(id).size < main.size - 3);
+  if (!bridge) throw new Error('Missing weapon-set articulation bridge');
+  const pruneProbe = queue.map(id => nodes.get(id)).find(node => node.id !== witch.id && node.id !== bridge &&
+    Math.abs((node.x - mainLeaf.x) * 0.22) < 170 && Math.abs((node.y - mainLeaf.y) * 0.22) < 200 &&
+    reachable(node.id).has(bridge) && reachable(node.id).size < main.size - 3);
+  if (!pruneProbe) throw new Error('Missing visible foreign-root branch pruning probe');
+  const probeRemoved = queue.filter(id => !reachable(pruneProbe.id).has(id));
+  const ws1 = [bridge];
+  main.delete(bridge);
+  const isolated = [];
+  const full = new Set([...main, ...ws1, ...asc]);
+  for (const node of tree.nodes) {
+    if (isolated.length === 2) break;
+    if (node.k !== 'n' || node.asc || full.has(node.id) || mercenary.adj.includes(node.id) || node.adj.some(id => full.has(id))) continue;
+    isolated.push(node.id); full.add(node.id);
+  }
+  if (isolated.length !== 2 || mercenary.adj.some(id => full.has(id))) throw new Error('Foreign-start fixture isolation failed');
+  const allocated = [...main, ...asc, ...isolated];
+  // Grant the foreign start through a reusable modifier, so CalcSetup's orphan
+  // validation also recognizes the imported allocation as a legitimate tree.
+  const item = ['Rarity: RARE', 'Foreign-start Regression', 'Stellar Amulet', 'Implicits: 0',
+    "Can Allocate Passives from the Witch's starting point", ...isolated.map(id => 'Allocates ' + nodes.get(id).en)].join('\n');
+  const xml = `<PathOfBuilding2><Build level="90" className="Mercenary" ascendClassName="Gemling Legionnaire" ascendancyName="Gemling Legionnaire" buildName="Foreign-start regression" activeWeaponSet="1"/><Tree activeSpec="1"><Spec treeVersion="0_5" nodes="${[...allocated, ...ws1].join(',')}" weaponSet1Nodes="${ws1}" weaponSet2Nodes=""><WeaponSet1 nodes="${ws1}"/></Spec></Tree><Items activeItemSet="1"><Item id="1">${item}</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items><Skills/><Config/><Notes>Deterministic anti-wipe regression</Notes></PathOfBuilding2>`;
+  return { code: deflateSync(xml).toString('base64url'), allocated, isolated, ws1, mainLeaf, ascendancyLeaf, pruneProbe, probeRemoved };
+}
+
+async function verifyForeignTree(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const fixture = foreignStartFixture();
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${fixture.code}` });
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && window.__WEBPOB_STATE__().build.classId === 'Mercenary' && window.__WEBPOB_STATE__().build.allocatedNodeCount >= 100`, 'foreign-start Gemling import');
+    const snapshot = () => cdp.evaluate(`({ state: window.__WEBPOB_STATE__(), tree: JSON.parse(localStorage.getItem('webpob_state_v1')).build.tree })`);
+    const before = await snapshot(), beforeCount = before.state.build.allocatedNodeCount;
+    const expectedNodes = [...fixture.allocated, 50986]; // importer includes the primary class root
+    if (beforeCount !== expectedNodes.length || !expectedNodes.every(id => before.tree.allocatedNodeIds.includes(id)))
+      throw new Error(`Fixture hydration changed allocation: ${JSON.stringify(before.tree)}`);
+    const undo = viewport.mobile ? `document.querySelector('button[aria-label="Undo"]')` : `document.querySelector('button[title*="撤销"]')`;
+    const assertUndo = async disabled => {
+      await setMobileMenu(cdp, viewport, true);
+      const actual = await cdp.evaluate(`(() => { const el = (${undo}); if (!el) throw new Error('Missing Undo button'); return el.disabled; })()`);
+      if (actual !== disabled) throw new Error(`Undo disabled=${actual}, expected ${disabled}`);
+    };
+    await assertUndo(true);
+    await setMobileMenu(cdp, viewport, false);
+    const preserve = async (expected, removed = []) => {
+      const current = await snapshot();
+      if (current.state.build.allocatedNodeCount !== expected)
+        throw new Error(`${current.state.build.allocatedNodeCount <= 10 ? 'TREE WIPE' : 'Tree allocation mismatch'}: expected allocatedNodeCount=${expected}, got ${current.state.build.allocatedNodeCount} (before=${beforeCount})`);
+      for (const id of fixture.isolated) if (!current.tree.allocatedNodeIds.includes(id)) throw new Error('Isolated notable wiped: ' + id);
+      if (JSON.stringify(current.tree.weaponSet1NodeIds) !== JSON.stringify(fixture.ws1)) throw new Error('Weapon-set bridge wiped');
+      const expectedIds = before.tree.allocatedNodeIds.filter(id => !removed.includes(id)).sort((a, b) => a - b);
+      const actualIds = [...current.tree.allocatedNodeIds].sort((a, b) => a - b);
+      if (JSON.stringify(actualIds) !== JSON.stringify(expectedIds)) throw new Error('Canvas changed unexpected node IDs: ' + JSON.stringify(actualIds));
+      return current;
+    };
+    const focusNode = async node => {
+      await fillControl(cdp, visible('main input[type="text"]'), node.en);
+      await waitForBrowser(cdp, `Boolean(${visible('main button[title="Jump to next match"]')})`, 'unique search result ' + node.en);
+      await cdpClick(cdp, viewport, visible('main button[title="Jump to next match"]'), 'Jump to ' + node.en);
+      await sleep(650);
+      await cdp.evaluate(`document.activeElement?.blur()`);
+    };
+    const clickLeaf = async node => {
+      await focusNode(node);
+      await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, 'Deallocate canvas leaf ' + node.en);
+      await sleep(300);
+    };
+    await clickLeaf(fixture.ascendancyLeaf);
+    const afterAsc = await preserve(beforeCount - 1, [fixture.ascendancyLeaf.id]);
+    const beforeMainCalc = await settledCalcSnapshot(cdp);
+    await clickLeaf(fixture.mainLeaf);
+    const afterMain = await preserve(beforeCount - 2, [fixture.ascendancyLeaf.id, fixture.mainLeaf.id]);
+    const afterMainCalc = await settledCalcSnapshot(cdp);
+    if (!(afterMainCalc.life < beforeMainCalc.life)) throw new Error(`Life leaf #${fixture.mainLeaf.id} did not reduce Life (${beforeMainCalc.life} -> ${afterMainCalc.life})`);
+    if (!viewport.mobile) {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 2 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 2 });
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__().build.allocatedNodeCount === ${beforeCount - 1}`, 'real Ctrl+Z');
+    } else {
+      await assertUndo(false);
+      await cdpClick(cdp, viewport, undo, 'Mobile Undo main leaf');
+      await preserve(beforeCount - 1, [fixture.ascendancyLeaf.id]);
+    }
+    await assertUndo(false);
+    await cdpClick(cdp, viewport, undo, 'Undo ascendancy leaf');
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__().build.allocatedNodeCount === ${beforeCount}`, 'Undo original allocation');
+    await assertUndo(true);
+    await setMobileMenu(cdp, viewport, false);
+    const restored = await preserve(beforeCount);
+    // Incremental pruning protects pre-existing isolated components even with
+    // broken root detection. Cut a connected branch too, so removing ONLY foreign
+    // roots cannot escape this regression check by treating the whole tree as isolated.
+    await focusNode(fixture.mainLeaf);
+    await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, 'Cut foreign-root connected branch', {
+      x: (fixture.pruneProbe.x - fixture.mainLeaf.x) * 0.22,
+      y: (fixture.pruneProbe.y - fixture.mainLeaf.y) * 0.22,
+    });
+    await sleep(300);
+    const pruned = await preserve(beforeCount - fixture.probeRemoved.length, fixture.probeRemoved);
+    await assertUndo(false);
+    await cdpClick(cdp, viewport, undo, 'Undo connected branch pruning');
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__().build.allocatedNodeCount === ${beforeCount}`, 'branch Undo');
+    await assertUndo(true);
+    await setMobileMenu(cdp, viewport, false);
+    await preserve(beforeCount);
+    await inspectFunctionalTab(cdp, `foreign-start Undo ${viewport.name}`, issues);
+    return { beforeCount, afterAsc: afterAsc.state.build.allocatedNodeCount, afterMain: afterMain.state.build.allocatedNodeCount,
+      restoredCount: restored.state.build.allocatedNodeCount, ascendancyLeaf: fixture.ascendancyLeaf.id, mainLeaf: fixture.mainLeaf.id,
+      isolated: fixture.isolated, ws1: fixture.ws1, pruneProbe: fixture.pruneProbe.id,
+      probeRemoved: fixture.probeRemoved, prunedCount: pruned.state.build.allocatedNodeCount, beforeMainCalc, afterMainCalc };
+  });
+}
+
+async function verifyFunctionalRegressions(port, builds, only = '') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
     if (!entry) throw new Error(`Missing rich trilingual parity fixture: ${id}`);
     return entry;
   });
-  // Functional Check 5: every tab in every locale, including worker calculation parity.
-  console.log('Checking three-locale / six-tab UI and calculation parity on desktop and mobile...');
-  checks.push({
-    game: 'poe2', id: 'fn-trilingual-ui-and-calc-parity', title: 'Both games, three locales, six tabs, 95% rendered affix localization',
-    className: 'Locales', ascendancyName: 'UIAndCalcParity', durationMs: 0,
-    desktop: await verifyTrilingualParity(port, VIEWPORTS[0], parityBuilds),
-    mobile: await verifyTrilingualParity(port, VIEWPORTS[1], parityBuilds),
-  });
-
-  // Functional Check 3: Windows Edge (1.25x DPI) Canvas passive tree zoom + clipboard copy/paste + Tencent CN guidance
-  {
-    const id = 'fn-edge-win-canvas-clipboard';
-    const target = await createPageTarget(port);
-    const cdp = new CdpClient(target.webSocketDebuggerUrl);
-    const issues = [];
-    const pageErrors = [];
-    const consoleErrors = [];
-    try {
-      await cdp.connect();
-      await cdp.send('Page.enable');
-      await cdp.send('Runtime.enable');
-      await cdp.send('Emulation.setUserAgentOverride', {
-        userAgent:
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
-        platform: 'Win32',
-        acceptLanguage: 'zh-CN,zh;q=0.9,en;q=0.8',
-      });
-      await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width: 1440,
-        height: 860,
-        deviceScaleFactor: 1.25,
-        mobile: false,
-      });
-      cdp.on('Runtime.exceptionThrown', (p) => pageErrors.push(String(p.exceptionDetails?.text || 'exception')));
-      cdp.on('Runtime.consoleAPICalled', (p) => {
-        if (p.type === 'error') consoleErrors.push((p.args || []).map((a) => a.value ?? a.description).join(' '));
-      });
-
-      await cdp.send('Storage.clearDataForOrigin', {
-        origin: BASE_URL,
-        storageTypes: 'local_storage',
-      });
-      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
-      const deadline = Date.now() + 12_000;
-      while (Date.now() < deadline) {
-        const ready = await cdp.evaluate(
-          `Boolean(document.querySelector('canvas') && document.body && document.body.innerText.includes('天赋树'))`,
-        );
-        if (ready) break;
-        await sleep(150);
-      }
-      await sleep(500);
-
-      const canvasResult = await cdp.evaluate(`(async () => {
-        const canvas = document.querySelector('canvas');
-        if (!canvas) return { ok: false, reason: 'missing passive tree canvas' };
-        const rect = canvas.getBoundingClientRect();
-        const dpr = window.devicePixelRatio || 1;
-        const hashCanvas = () => {
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return '';
-          const stepX = Math.max(1, Math.floor(canvas.width / 24));
-          const stepY = Math.max(1, Math.floor(canvas.height / 24));
-          const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-          let sum = 0;
-          let nonEmpty = 0;
-          for (let y = 0; y < canvas.height; y += stepY) {
-            for (let x = 0; x < canvas.width; x += stepX) {
-              const idx = (y * canvas.width + x) * 4;
-              const v = data[idx] + data[idx + 1] + data[idx + 2];
-              sum = (sum * 31 + v) >>> 0;
-              if (v > 40) nonEmpty++;
-            }
-          }
-          return sum + ':' + nonEmpty;
-        };
-        const beforeHash = hashCanvas();
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -240, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
-        await new Promise((r) => setTimeout(r, 250));
-        const zoomedHash = hashCanvas();
-        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 240, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
-        await new Promise((r) => setTimeout(r, 250));
-
-        // Switch to Import/Export tab & verify clipboard + Tencent CN guidance + 0 horizontal overflow
-        const importBtn = Array.from(document.querySelectorAll('nav button')).find((b) =>
-          (b.textContent || '').includes('导入')
-        );
-        if (!importBtn) return { ok: false, reason: 'missing import tab button' };
-        importBtn.click();
-        let tencentBtn = null;
-        for (let i = 0; i < 30; i++) {
-          tencentBtn = Array.from(document.querySelectorAll('main button')).find((b) =>
-            (b.textContent || '').includes('poe.game.qq.com')
-          );
-          if (tencentBtn) break;
-          await new Promise((r) => setTimeout(r, 150));
-        }
-
-        const copyBtn = Array.from(document.querySelectorAll('main button')).find((b) =>
-          (b.textContent || '').includes('复制')
-        );
-        if (copyBtn) {
-          copyBtn.click();
-          await new Promise((r) => setTimeout(r, 120));
-        }
-
-        if (!tencentBtn) return { ok: false, reason: 'missing tencent realm toggle' };
-        tencentBtn.click();
-        await new Promise((r) => setTimeout(r, 150));
-
-        // Fill account + character to trigger direct official JSON links
-        const inputs = Array.from(document.querySelectorAll('main input[type="text"]'));
-        const accInput = inputs.find((i) => (i.placeholder || '').includes('账号名'));
-        const charInput = inputs.find((i) => (i.placeholder || '').includes('角色名'));
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        if (accInput && charInput) {
-          setter.call(accInput, 'EdgePlayer#1234');
-          accInput.dispatchEvent(new Event('input', { bubbles: true }));
-          setter.call(charInput, 'TestHero');
-          charInput.dispatchEvent(new Event('input', { bubbles: true }));
-          await new Promise((r) => setTimeout(r, 150));
-        }
-        const summary = Array.from(document.querySelectorAll('main details summary')).find((s) =>
-          (s.textContent || '').includes('免代理直连')
-        );
-        if (summary) {
-          summary.click();
-          await new Promise((r) => setTimeout(r, 150));
-        }
-
-        const bodyText = document.body ? document.body.innerText || '' : '';
-        const overflow = document.documentElement ? document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 : null;
-        const directLinks = Array.from(document.querySelectorAll('main a[href*="poe.game.qq.com/character-window/"]')).map((a) => a.href);
-        return {
-          ok: true,
-          dpr,
-          canvasWidth: canvas.width,
-          rectWidth: rect.width,
-          beforeHash,
-          zoomedHash,
-          overflow,
-          hasTencentGuidance: bodyText.includes('poe.game.qq.com') && bodyText.includes('免代理直连'),
-          directLinkCount: directLinks.length,
-        };
-      })()`);
-
-      if (!canvasResult.ok) {
-        issues.push(`Edge/Canvas/Clipboard check failed: ${canvasResult.reason}`);
-      } else {
-        if (canvasResult.canvasWidth < Math.floor(canvasResult.rectWidth * 1.2)) {
-          issues.push(`Canvas HiDPI scaling mismatch at 1.25x DPR: canvas.width=${canvasResult.canvasWidth}, rect.width=${canvasResult.rectWidth}`);
-        }
-        if (canvasResult.beforeHash === canvasResult.zoomedHash) {
-          issues.push(`Passive tree Canvas did not re-render on wheel zoom (hash unchanged: ${canvasResult.beforeHash})`);
-        }
-        if (canvasResult.overflow !== false) {
-          issues.push('Horizontal overflow detected on Import/Export tab under Windows Edge 1.25x DPI');
-        }
-        if (!canvasResult.hasTencentGuidance) {
-          issues.push('Missing Tencent CN guidance banner after selecting poe.game.qq.com realm');
-        }
-        if (canvasResult.directLinkCount < 2) {
-          issues.push(`Expected 2 direct poe.game.qq.com JSON links in Zero-Proxy panel, got ${canvasResult.directLinkCount}`);
-        }
-      }
-      for (const e of pageErrors) issues.push(`pageerror: ${e}`);
-      for (const e of consoleErrors) issues.push(`console.error: ${e}`);
-    } finally {
-      cdp.close();
-      await closePageTarget(port, target.id);
-    }
-    const passed = issues.length === 0;
-    checks.push({
-      game: 'poe1',
-      id,
-      title: 'Windows Edge (1.25x DPI) Canvas zoom + clipboard + CN guidance',
-      className: 'EdgeQA',
-      ascendancyName: 'CanvasAndImport',
-      durationMs: 0,
-      desktop: { passed, issues, pageErrors, consoleErrors },
-      mobile: { passed, issues: [], pageErrors: [], consoleErrors: [] },
-    });
+  const definitions = [
+    ['poe2', 'fn-poe-ninja-char-url-reject', 'Reject character URLs without game fallback', verifyCharacterUrlRejection],
+    ['poe1', 'fn-item-paste-stat-effect-zh', 'CN item paste changes live calculation', verifySimplifiedItemPaste],
+    ['poe1', 'fn-item-paste-stat-effect-zh-tw', 'TW item paste changes live calculation', verifyTraditionalItemPaste],
+    ['poe2', 'fn-trilingual-ui-and-calc-parity', 'Both games, three locales, seven tabs, 95% rendered affix localization',
+      (port, viewport) => verifyTrilingualParity(port, viewport, parityBuilds)],
+    ['poe1', 'fn-edge-win-canvas-clipboard', 'HiDPI 1.25x Desktop Canvas Wheel Zoom + Real Clipboard + CN Guidance', verifyDesktopClipboard, true],
+    ['poe2', 'fn-passive-tree-dealloc-undo', 'Foreign-start Gemling real canvas deallocation and Undo', verifyForeignTree],
+    ['poe1', 'fn-poe1-timeless-jewel-finder', 'Timeless seed search and live LUT equip impact',
+      (port, viewport) => verifyTimelessFinder(port, viewport, builds)],
+  ];
+  if (only && !definitions.some(([, id]) => id === only)) throw new Error('Unknown functional check: ' + only);
+  const checks = [];
+  for (const [game, id, title, verify, desktopOnly] of definitions) {
+    if (only && id !== only) continue;
+    console.log('Checking ' + id + '...');
+    const started = Date.now();
+    checks.push({ game, id, title, className: game === 'poe2' && id === 'fn-passive-tree-dealloc-undo' ? 'Mercenary' : 'Functional',
+      ascendancyName: id === 'fn-passive-tree-dealloc-undo' ? 'Gemling Legionnaire' : 'IndependentInput',
+      desktop: await verify(port, VIEWPORTS[0]),
+      mobile: desktopOnly ? { passed: true, skipped: true, desktopOnly: true, issues: [], pageErrors: [], consoleErrors: [] }
+        : await verify(port, VIEWPORTS[1]), durationMs: Date.now() - started });
   }
-
-  // Functional Check 4: Real Canvas single-node deallocation anti-wipe + Undo + Tree Spec Clone
-  {
-    const id = 'fn-passive-tree-dealloc-undo';
-    const stormweaver = builds.find((b) => b.id === 'poe2-stormweaver-spark');
-    const target = await createPageTarget(port);
-    const cdp = new CdpClient(target.webSocketDebuggerUrl);
-    const issues = [];
-    const pageErrors = [];
-    const consoleErrors = [];
-    try {
-      await cdp.connect();
-      await cdp.send('Page.enable');
-      await cdp.send('Runtime.enable');
-      await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width: 1440,
-        height: 860,
-        deviceScaleFactor: 1,
-        mobile: false,
-      });
-      cdp.on('Runtime.exceptionThrown', (p) => pageErrors.push(String(p.exceptionDetails?.text || 'exception')));
-      cdp.on('Runtime.consoleAPICalled', (p) => {
-        if (p.type === 'error') consoleErrors.push((p.args || []).map((a) => a.value ?? a.description).join(' '));
-      });
-
-      if (!stormweaver?.pobCode) {
-        issues.push('Missing poe2-stormweaver-spark fixture for passive tree deallocation check');
-      } else {
-        await cdp.send('Storage.clearDataForOrigin', {
-          origin: BASE_URL,
-          storageTypes: 'local_storage',
-        });
-        await cdp.send('Page.navigate', {
-          url: `${BASE_URL}/?lang=zh-CN#pob=${stormweaver.pobCode.trim()}`,
-        });
-
-        let beforeCount = 0;
-        const loadDeadline = Date.now() + 20_000;
-        while (Date.now() < loadDeadline) {
-          const snap = await cdp.evaluate(`(() => {
-            const st = typeof window.__WEBPOB_STATE__ === 'function' ? window.__WEBPOB_STATE__() : null;
-            const canvas = document.querySelector('canvas');
-            return st && canvas ? { ready: Boolean(st.calcReady), count: Number(st.build?.allocatedNodeCount || 0) } : null;
-          })()`);
-          if (snap && snap.ready && snap.count > 40) {
-            beforeCount = snap.count;
-            break;
-          }
-          await sleep(150);
-        }
-
-        if (beforeCount <= 40) {
-          issues.push(`Imported PoE 2 build failed to reach ready state with rich tree (beforeCount=${beforeCount})`);
-        } else {
-          // Search unique degree-1 allocated notable ("荒野之豹" / "The Wild Cat") and pan canvas center onto it
-          const center = await cdp.evaluate(`(async () => {
-            const input = Array.from(document.querySelectorAll('main input[type="text"]')).find(
-              (el) => el.offsetParent !== null,
-            );
-            if (!input) return { ok: false, reason: 'missing visible passive tree search input' };
-            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-            setter.call(input, '荒野之豹');
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            await new Promise((r) => setTimeout(r, 150));
-            const jumpBtn = Array.from(document.querySelectorAll('main button')).find(
-              (b) => b.offsetParent !== null && b.getAttribute('title') === 'Jump to next match',
-            );
-            if (!jumpBtn) return { ok: false, reason: 'search did not match target notable 荒野之豹' };
-            jumpBtn.click();
-            await new Promise((r) => setTimeout(r, 600));
-            input.blur();
-            const canvas = document.querySelector('canvas');
-            if (!canvas) return { ok: false, reason: 'missing passive tree canvas' };
-            const rect = canvas.getBoundingClientRect();
-            return { ok: true, cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2 };
-          })()`);
-
-          if (!center?.ok) {
-            issues.push(`Failed to focus target notable on canvas: ${center?.reason || 'unknown'}`);
-          } else {
-            // Dispatch a real left-click at canvas center to unallocate the single target leaf node
-            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: center.cx, y: center.cy });
-            await sleep(60);
-            await cdp.send('Input.dispatchMouseEvent', {
-              type: 'mousePressed',
-              x: center.cx,
-              y: center.cy,
-              button: 'left',
-              clickCount: 1,
-            });
-            await cdp.send('Input.dispatchMouseEvent', {
-              type: 'mouseReleased',
-              x: center.cx,
-              y: center.cy,
-              button: 'left',
-              clickCount: 1,
-            });
-
-            let afterUnalloc = beforeCount;
-            const clickDeadline = Date.now() + 4_000;
-            while (Date.now() < clickDeadline) {
-              afterUnalloc = await cdp.evaluate(
-                `Number(window.__WEBPOB_STATE__?.()?.build?.allocatedNodeCount ?? -1)`,
-              );
-              if (afterUnalloc !== beforeCount) break;
-              await sleep(100);
-            }
-
-            if (afterUnalloc !== beforeCount - 1) {
-              issues.push(
-                `Unallocating 1 leaf notable on real Canvas expected allocatedNodeCount=${beforeCount - 1}, got ${afterUnalloc} (before=${beforeCount})`,
-              );
-            }
-
-            // Trigger Undo (Ctrl+Z) and confirm exact restoration
-            await cdp.evaluate(`(() => {
-              if (document.activeElement && typeof document.activeElement.blur === 'function') {
-                document.activeElement.blur();
-              }
-              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
-            })()`);
-
-            let afterUndo = afterUnalloc;
-            const undoDeadline = Date.now() + 4_000;
-            while (Date.now() < undoDeadline) {
-              afterUndo = await cdp.evaluate(
-                `Number(window.__WEBPOB_STATE__?.()?.build?.allocatedNodeCount ?? -1)`,
-              );
-              if (afterUndo === beforeCount) break;
-              await sleep(100);
-            }
-            if (afterUndo !== beforeCount) {
-              issues.push(`Undo after Canvas unallocation expected allocatedNodeCount=${beforeCount}, got ${afterUndo}`);
-            }
-
-            const overflow = await cdp.evaluate(
-              `document.documentElement.scrollWidth > document.documentElement.clientWidth + 1`,
-            );
-            if (overflow) {
-              issues.push('Horizontal overflow detected after Canvas deallocation and Undo on Desktop');
-            }
-          }
-        }
-      }
-
-      for (const e of pageErrors) issues.push(`pageerror: ${e}`);
-      for (const e of consoleErrors) issues.push(`console.error: ${e}`);
-    } finally {
-      cdp.close();
-      await closePageTarget(port, target.id);
-    }
-    const passed = issues.length === 0;
-    checks.push({
-      game: 'poe2',
-      id,
-      title: 'Real Canvas single-node dealloc anti-wipe + Undo',
-      className: 'Stormweaver',
-      ascendancyName: 'CanvasDeallocUndo',
-      durationMs: 0,
-      desktop: { passed, issues, pageErrors, consoleErrors },
-      mobile: { passed, issues: [], pageErrors: [], consoleErrors: [] },
-    });
-  }
-
-  console.log('Checking PoE 1 Timeless Jewel finder, lazy LUTs and live equip impact...');
-  checks.push({ game: 'poe1', id: 'fn-poe1-timeless-jewel-finder', title: 'Timeless seed search and live LUT equip impact',
-    className: 'Juggernaut', ascendancyName: 'TimelessFinder', durationMs: 0,
-    desktop: await verifyTimelessFinder(port, VIEWPORTS[0], builds),
-    mobile: await verifyTimelessFinder(port, VIEWPORTS[1], builds) });
   return checks;
 }
 
@@ -1921,7 +1619,7 @@ function printSummaryTable(results) {
       ? `${r.className}/${r.ascendancyName}`
       : r.className,
     r.desktop.passed ? 'PASS' : `FAIL (${r.desktop.issues.length})`,
-    r.mobile.passed ? 'PASS' : `FAIL (${r.mobile.issues.length})`,
+    r.mobile.desktopOnly ? 'DESKTOP_ONLY / SKIP' : r.mobile.passed ? 'PASS' : `FAIL (${r.mobile.issues.length})`,
     r.desktop.passed && r.mobile.passed ? 'PASS' : 'FAIL',
   ]);
 
@@ -1941,8 +1639,9 @@ function printSummaryTable(results) {
 
   const failed = results.filter((r) => !r.desktop.passed || !r.mobile.passed);
   const passed = results.length - failed.length;
+  const mobileSkipped = results.filter(r => r.mobile.skipped).length;
   console.log(
-    `\nE2E Summary: ${passed}/${results.length} builds passed across Desktop (1440x860) & Mobile (390x844).`,
+    `\nE2E Summary: ${passed}/${results.length} checks passed across Desktop (1440x860) & Mobile (390x844); mobile: ${results.length - mobileSkipped} executed, ${mobileSkipped} DESKTOP_ONLY / SKIP.`,
   );
 
   if (failed.length > 0) {
@@ -2016,7 +1715,10 @@ async function main() {
         : process.env.JSON_OUT || '';
     const startedAt = Date.now();
     const results = [];
-    for (let i = 0; i < builds.length; i++) {
+    const onlyIndex = process.argv.indexOf('--only');
+    const only = onlyIndex >= 0 ? process.argv[onlyIndex + 1] : '';
+    if (onlyIndex >= 0 && !only) throw new Error('--only requires a functional check ID');
+    for (let i = 0; !only && i < builds.length; i++) {
       const entry = builds[i];
       const buildStart = Date.now();
       console.log(
@@ -2036,11 +1738,9 @@ async function main() {
       });
     }
 
-    const fnStart = Date.now();
     console.log('\nRunning interactive functional E2E checks (poe.ninja character URL guard + CN Ctrl+C item paste stat delta)...');
-    const functionalResults = await verifyFunctionalRegressions(port, builds);
+    const functionalResults = await verifyFunctionalRegressions(port, builds, only);
     for (const fr of functionalResults) {
-      fr.durationMs = Math.round((Date.now() - fnStart) / Math.max(1, functionalResults.length));
       results.push(fr);
     }
 
@@ -2067,7 +1767,10 @@ async function main() {
               ascendancyName: r.ascendancyName,
               durationMs: r.durationMs,
               desktopPassed: r.desktop.passed,
-              mobilePassed: r.mobile.passed,
+              mobilePassed: r.mobile.skipped ? null : r.mobile.passed,
+              mobileStatus: r.mobile.desktopOnly ? 'DESKTOP_ONLY' : r.mobile.skipped ? 'SKIP' : r.mobile.passed ? 'PASS' : 'FAIL',
+              mobileSkipped: Boolean(r.mobile.skipped),
+              desktopOnly: Boolean(r.mobile.desktopOnly),
               status: r.desktop.passed && r.mobile.passed ? 'PASS' : 'FAIL',
               desktopIssues: r.desktop.issues,
               mobileIssues: r.mobile.issues,
