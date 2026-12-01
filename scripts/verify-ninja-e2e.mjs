@@ -1642,6 +1642,15 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
     if (nativeSelection.value !== String(before.active)) throw new Error('Native baseline selection mismatch: ' + JSON.stringify(nativeSelection));
     await waitForBrowser(cdp, `(() => { const drawer = document.querySelector('[data-testid="tree-spec-compare-drawer"]'); return drawer && drawer.querySelectorAll('section').length > 0 && drawer.innerText.includes('需洗点 1 点'); })()`, 'real changed stats and one respec point');
     const comparison = await inspectFunctionalTab(cdp, 'experimental tree comparison ' + viewport.name, issues);
+    const drawerLayout = await cdp.evaluate(`(() => {
+      const drawer = document.querySelector('[data-testid="tree-spec-compare-drawer"]').getBoundingClientRect();
+      const bar = document.querySelector('[data-testid="tree-spec-bar"]').getBoundingClientRect();
+      const reset = Array.from(document.querySelectorAll('main button')).find(button => button.getClientRects().length && button.textContent.trim() === '重置天赋');
+      const toolbar = reset?.getBoundingClientRect();
+      return { belowToolbar: Boolean(toolbar) && drawer.top >= toolbar.bottom, aboveSpecBar: drawer.bottom <= bar.top };
+    })()`);
+    if (!viewport.mobile && !drawerLayout.belowToolbar) issues.push('Comparison drawer overlaps the desktop Reset Tree toolbar');
+    if (!drawerLayout.aboveSpecBar) issues.push('Comparison drawer overlaps the bottom spec bar');
     for (const name of ['TreeSpecManagerModal', 'TreeSpecCompareDrawer'])
       if (!requested.some(url => url.includes(name + '-'))) throw new Error('Enabled feature did not request lazy chunk ' + name);
     await click('active-experiments-badge');
