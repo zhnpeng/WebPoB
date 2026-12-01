@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { ClipboardPaste, Copy, ExternalLink, FlaskConical, GitCompareArrows, Hammer, Layers, Power, PowerOff, Search, Shield, Sparkles, Trash2, TrendingUp, X } from 'lucide-react';
 import type { EquipmentSlotId, Item } from '@webpob/core';
 import {
@@ -28,6 +28,11 @@ import {
 } from '../workers/calcWorkerClient';
 import { ItemCompareModal } from './ItemCompareModal';
 import { GearSummaryDrawer } from './GearSummaryDrawer';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+
+const TradeWeightedSumModal = lazyWithRetry(() =>
+  import('./TradeWeightedSumModal').then(m => ({ default: m.TradeWeightedSumModal })),
+);
 
 const EXAMPLE_EN_ITEM = `Item Class: Body Armours
 Rarity: Rare
@@ -155,6 +160,8 @@ export function ItemsTab() {
   const [pasteText, setPasteText] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<EquipmentSlotId>('Weapon 1');
+  const [tradeWeightedOpen, setTradeWeightedOpen] = useState(false);
+  const closeTradeWeighted = useCallback(() => setTradeWeightedOpen(false), []);
   const [compareSlot, setCompareSlot] = useState<EquipmentSlotId | null>(null);
   const [gearSummaryOpen, setGearSummaryOpen] = useState(false);
   const [uniqueSearch, setUniqueSearch] = useState('');
@@ -733,6 +740,18 @@ export function ItemsTab() {
       <div className="lg:col-span-7 space-y-4">
         {/* Selected Slot Item Tooltip Card */}
         <div className="pob-panel rounded-lg p-4">
+          {tradeWeightedOpen && (
+            <Suspense fallback={null}>
+              <TradeWeightedSumModal selectedSlot={selectedSlot} onClose={closeTradeWeighted} />
+            </Suspense>
+          )}
+          <button
+            data-testid="open-trade-weighted-btn"
+            className="mb-3 rounded border border-amber-500/50 px-3 py-2 text-xs text-amber-300"
+            onClick={() => setTradeWeightedOpen(true)}
+          >
+            {locale === 'zh-TW' ? '智慧淘裝 (加權)' : uiText(locale, '智能淘装 (加权)', 'Trade (Weighted)')}
+          </button>
           <div className="flex items-center justify-between border-b border-[#252b3d] pb-2 mb-3 gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
