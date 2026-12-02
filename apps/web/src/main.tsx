@@ -1,12 +1,21 @@
 /// <reference types="vite/client" />
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import {
+  buildServiceWorkerUrl,
+  configureDataCdnBase,
+  normalizeDataCdnBase,
+} from '@webpob/data';
 import './index.css';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
 import { useWebPobStore } from './store/useWebPobStore';
 import { bootCalcWorkerEarly } from './workers/calcWorkerClient';
+
+if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
+  configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
+}
 
 installVitePreloadErrorHandler();
 
@@ -28,9 +37,11 @@ if (typeof requestAnimationFrame === 'function') {
 }
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  const configuredCdnOrigin = normalizeDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE)?.origin ?? null;
+  const swUrl = buildServiceWorkerUrl(import.meta.env.VITE_DATA_CDN_BASE);
   const registerAndWarmSw = () => {
     void navigator.serviceWorker
-      .register('/sw.js')
+      .register(swUrl)
       .then(() => navigator.serviceWorker.ready)
       .then((reg) => {
         const postWarmUrls = () => {
@@ -39,11 +50,15 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
           const urls = performance
             .getEntriesByType('resource')
             .map((entry) => entry.name)
-            .filter(
-              (u) =>
-                u.startsWith(window.location.origin) &&
-                (u.includes('/assets/') || (u.includes('/data/') && u.includes('?v='))),
-            );
+            .filter((u) => {
+              if (u.startsWith(window.location.origin)) {
+                return u.includes('/assets/') || (u.includes('/data/') && u.includes('?v='));
+              }
+              if (configuredCdnOrigin && u.startsWith(configuredCdnOrigin)) {
+                return u.includes('/data/') && u.includes('?v=') && !u.includes('/data/manifest.json');
+              }
+              return false;
+            });
           if (urls.length > 0) {
             worker.postMessage({ type: 'WARM_CACHE_URLS', urls: [...new Set(urls)] });
           }

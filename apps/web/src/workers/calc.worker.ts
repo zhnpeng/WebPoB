@@ -8,6 +8,8 @@ import type {
   NodePowerDelta,
 } from '@webpob/core';
 import {
+  configureDataCdnBase,
+  fetchVersionedDataJson,
   findShortestPathToNode,
   getTreeForGame,
   loadDataManifest,
@@ -45,7 +47,11 @@ import {
   type TimelessSeedMatch,
 } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
-import { loadOfficialItemTemplates } from '@webpob/i18n';
+import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
+
+if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
+  configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
+}
 
 export type TimelessSearchOptions = Omit<TimelessSeedSearchParams, 'tree' | 'allocatedNodeIds' | 'locale'> & {
   devotionVariant1?: number; devotionVariant2?: number;
@@ -64,6 +70,7 @@ export interface NodePowerHeatItem {
 }
 
 export type CalcWorkerRequest =
+  | { type: 'CONFIG_DATA_CDN'; requestId: number; cdnBase?: string | null; forceDisable?: boolean }
   | { type: 'WARM'; requestId: number; game: GameId; treeVersion?: string; locale?: Locale }
   | { type: 'SEARCH_TIMELESS_JEWEL'; requestId: number; build: Build; options: TimelessSearchOptions; locale?: Locale }
   | {
@@ -176,7 +183,16 @@ function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<unknow
     coreTask = loadDataManifest('/data')
       .then((manifest) =>
         Promise.all([
-          loadOfficialItemTemplates('/data', manifest?.hashes?.['i18n-item-templates.json']),
+          loadOfficialItemTemplates(
+            '/data',
+            manifest?.hashes?.['i18n-item-templates.json'],
+            () =>
+              fetchVersionedDataJson<OfficialItemTemplateTuple[]>(
+                '/data',
+                'i18n-item-templates.json',
+                manifest,
+              ),
+          ),
           loadOfficialClasses(game, '/data'),
           loadOfficialBaseItems(game, '/data'),
           loadOfficialStatMatcher(game, '/data'),
@@ -299,6 +315,13 @@ export async function ensureBuildTimelessAssets(build: Build): Promise<void> {
 
 self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
   const msg = ev.data;
+  if (msg.type === 'CONFIG_DATA_CDN') {
+    configureDataCdnBase(
+      msg.cdnBase !== undefined ? msg.cdnBase : import.meta.env.VITE_DATA_CDN_BASE,
+      { forceDisable: Boolean(msg.forceDisable) },
+    );
+    return;
+  }
   try {
     if (msg.type === 'WARM') {
       await ensureWorkerCoreMetadata(msg.game, msg.locale);

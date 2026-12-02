@@ -1,4 +1,20 @@
-const CACHE_NAME = 'webpob-offline-v6';
+const CACHE_NAME = 'webpob-offline-v7';
+
+/**
+ * Optional allowed CDN origin injected dynamically via `/sw.js?cdnOrigin=<encodeURIComponent(origin)>`
+ * when built with `VITE_DATA_CDN_BASE`. Never hardcodes any domain in source control.
+ */
+const ALLOWED_CDN_ORIGIN = (() => {
+  try {
+    const raw = new URL(self.location.href).searchParams.get('cdnOrigin');
+    if (!raw) return null;
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+})();
 
 /**
  * Coalesces concurrent identical GET requests (e.g. Main Thread + Calc Web Worker
@@ -8,7 +24,11 @@ const CACHE_NAME = 'webpob-offline-v6';
 const inflightRequests = new Map();
 
 function isHtmlResponse(res) {
-  return /text\/html/i.test(res.headers.get('content-type') || '');
+  return /text\/html/i.test((res && res.headers && res.headers.get && res.headers.get('content-type')) || '');
+}
+
+function isCacheableResponse(res) {
+  return Boolean(res && res.ok && res.type !== 'opaque' && !isHtmlResponse(res));
 }
 
 function isVersionedDataUrl(url) {
@@ -40,7 +60,11 @@ async function evictStaleDataVersions(cache, targetUrl) {
   for (const keyReq of keys) {
     try {
       const parsed = new URL(keyReq.url);
-      if (parsed.pathname === targetUrl.pathname && keyReq.url !== targetUrl.href) {
+      if (
+        parsed.origin === targetUrl.origin &&
+        parsed.pathname === targetUrl.pathname &&
+        keyReq.url !== targetUrl.href
+      ) {
         removals.push(cache.delete(keyReq));
       }
     } catch {
@@ -55,11 +79,11 @@ async function evictStaleDataVersions(cache, targetUrl) {
 async function handleCacheFirstAsset(req, url, evictSamePathname) {
   const cache = await caches.open(CACHE_NAME);
   const cached = await cache.match(req);
-  if (cached && !isHtmlResponse(cached)) {
+  if (isCacheableResponse(cached)) {
     return cached;
   }
   const res = await dedupedFetch(url.href, () => fetch(req));
-  if (res.ok && !isHtmlResponse(res)) {
+  if (isCacheableResponse(res)) {
     const copy = res.clone();
     if (evictSamePathname) {
       void evictStaleDataVersions(cache, url).then(() => cache.put(req, copy));
@@ -73,7 +97,7 @@ async function handleCacheFirstAsset(req, url, evictSamePathname) {
 async function handleNetworkFirstData(req, url) {
   try {
     const res = await dedupedFetch(`nf:${url.href}`, () => fetch(req, { cache: 'no-cache' }));
-    if (res.ok && !isHtmlResponse(res)) {
+    if (isCacheableResponse(res)) {
       const copy = res.clone();
       void caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
     }
@@ -109,15 +133,22 @@ self.addEventListener('message', (event) => {
         if (typeof rawUrl !== 'string') continue;
         try {
           const parsed = new URL(rawUrl, self.location.origin);
-          if (parsed.origin !== self.location.origin) continue;
-          const isImmutableAsset = parsed.pathname.includes('/assets/');
+          const isSameOrigin = parsed.origin === self.location.origin;
+          const isAllowedCdnData = Boolean(
+            ALLOWED_CDN_ORIGIN && parsed.origin === ALLOWED_CDN_ORIGIN && isVersionedDataUrl(parsed),
+          );
+          if (!isSameOrigin && !isAllowedCdnData) continue;
+          const isImmutableAsset = isSameOrigin && parsed.pathname.includes('/assets/');
           const isVersionedData = isVersionedDataUrl(parsed);
           if (!isImmutableAsset && !isVersionedData) continue;
           const existing = await cache.match(parsed.href);
-          if (existing && !isHtmlResponse(existing)) continue;
+          if (isCacheableResponse(existing)) continue;
           // Read from browser HTTP memory/disk cache populated during Visit 1 (0 extra origin requests when cached)
-          const res = await fetch(parsed.href, { cache: 'force-cache' });
-          if (res.ok && !isHtmlResponse(res)) {
+          const res = await fetch(
+            parsed.href,
+            isAllowedCdnData ? { mode: 'cors', cache: 'force-cache' } : { cache: 'force-cache' },
+          );
+          if (isCacheableResponse(res)) {
             if (isVersionedData) await evictStaleDataVersions(cache, parsed);
             await cache.put(parsed.href, res);
           }
@@ -133,6 +164,15 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+
+  // Allowed CDN origin: strictly intercept ONLY versioned `/data/*?v=<hash>` GET requests (never manifest.json).
+  if (ALLOWED_CDN_ORIGIN && url.origin === ALLOWED_CDN_ORIGIN) {
+    if (isVersionedDataUrl(url)) {
+      event.respondWith(handleCacheFirstAsset(req, url, true));
+    }
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
   // 1. Content-hashed build assets (/assets/*) are immutable: Cache-First.
@@ -141,7 +181,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Static game/localization data (/data/*):
+  // 2. Same-origin static game/localization data (/data/*):
   //    - Versioned `/data/*?v=<hash>` (except manifest.json): Cache-First + stale `?v=` cleanup.
   //    - `/data/manifest.json` & unversioned `/data/*`: Network-First with offline fallback.
   if (url.pathname.includes('/data/')) {

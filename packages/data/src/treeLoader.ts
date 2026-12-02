@@ -175,6 +175,9 @@ export const OFFICIAL_CLASSES_FILES: Record<GameId, string> = {
 };
 
 import {
+  DataFetchHttpError,
+  fetchVersionedDataBytes,
+  fetchVersionedDataJson,
   getDataManifest,
   loadDataManifest,
   registerDataManifest,
@@ -552,13 +555,14 @@ export async function loadOfficialTree(
 
   const manifest = await loadDataManifest(basePath);
   const file = resolveTreeFileFromManifest(manifest, game, treeVersion) ?? OFFICIAL_TREE_FILES[game];
-  const url = resolveVersionedDataUrl(basePath, file, manifest);
-  const res = await fetch(url);
-  if (!res.ok) {
+  let payload: CompactTreePayload;
+  try {
+    payload = await fetchVersionedDataJson<CompactTreePayload>(basePath, file, manifest);
+  } catch (err) {
     if (hasOfficialTreeLoaded(game)) return getTreeForGame(game, treeVersion);
-    throw new Error(`Failed to load official ${game} tree (${res.status})`);
+    const status = err instanceof DataFetchHttpError ? err.status : 'network';
+    throw new Error(`Failed to load official ${game} tree (${status})`);
   }
-  const payload = (await res.json()) as CompactTreePayload;
   const hydrated = hydrateCompactTree(payload);
   // Honour the exact version the caller asked for even if the payload's own version
   // string differs (manifest keys are the source of truth for lookups).
@@ -584,15 +588,12 @@ export async function loadOfficialClasses(
 ): Promise<CharacterClassDef[]> {
   const manifest = await loadDataManifest(basePath);
   const file = manifest?.games?.[game]?.classes ?? OFFICIAL_CLASSES_FILES[game];
-  const url = resolveVersionedDataUrl(basePath, file, manifest);
   try {
-    const res = await fetch(url);
-    if (!res.ok) return getClassesFallback(game);
-    const payload = (await res.json()) as {
+    const payload = await fetchVersionedDataJson<{
       game?: GameId;
       version?: string;
       classes?: CharacterClassDef[];
-    };
+    }>(basePath, file, manifest);
     const classes = payload?.classes;
     if (!Array.isArray(classes) || classes.length === 0) return getClassesFallback(game);
     applyLocaleOverlayToClasses(game, classes);
@@ -1695,13 +1696,12 @@ export async function loadOfficialGems(game: GameId, basePath = '/data'): Promis
   const promise = (async () => {
     const manifest = await loadDataManifest(basePath);
     const file = manifest?.games?.[game]?.gems ?? OFFICIAL_GEMS_FILES[game];
-    const url = resolveVersionedDataUrl(basePath, file, manifest);
-    const res = await fetch(url);
-    if (!res.ok) {
+    try {
+      const payload = await fetchVersionedDataJson<CompactGemsPayload>(basePath, file, manifest);
+      return registerGemsData(game, payload);
+    } catch {
       return getGemsForGame(game);
     }
-    const payload = (await res.json()) as CompactGemsPayload;
-    return registerGemsData(game, payload);
   })().finally(() => {
     delete gemsLoadPromises[game];
   });
@@ -1771,14 +1771,12 @@ export async function loadTimelessLutBuffer(
   if (pending) return pending;
   if (typeof fetch !== 'function') return null;
   const task = (async () => { try {
-    const origin = /^https?:\/\//.test(basePath) ? new URL(basePath).origin : '';
-    const manifest = key.startsWith('r2:') ? null : await loadDataManifest(basePath);
-    const url = key.startsWith('r2:')
-      ? `${origin}/api/timeless-lut/${key.slice(3)}`
-      : resolveVersionedDataUrl(basePath, key, manifest);
-    const res = await fetch(url);
-    if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
-    if (typeof DecompressionStream === 'function' && res.body) {
+    if (key.startsWith('r2:')) {
+      const origin = /^https?:\/\//.test(basePath) ? new URL(basePath).origin : '';
+      const url = `${origin}/api/timeless-lut/${key.slice(3)}`;
+      const res = await fetch(url);
+      if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
+      if (typeof DecompressionStream !== 'function' || !res.body) return null;
       const ds = new DecompressionStream('deflate-raw');
       const inflatedStream = res.body.pipeThrough(ds);
       const ab = await new Response(inflatedStream).arrayBuffer();
@@ -1786,10 +1784,19 @@ export async function loadTimelessLutBuffer(
       registerTimelessLutBuffer(key, bytes);
       return bytes;
     }
-    // R2 objects are always compressed: never register compressed bytes as a valid LUT.
-    if (key.startsWith('r2:')) return null;
-    const ab = await res.arrayBuffer();
-    const bytes = new Uint8Array(ab);
+    const manifest = await loadDataManifest(basePath);
+    const rawAb = await fetchVersionedDataBytes(basePath, key, manifest);
+    if (typeof DecompressionStream === 'function') {
+      const body = new Response(rawAb).body;
+      if (body) {
+        const ds = new DecompressionStream('deflate-raw');
+        const ab = await new Response(body.pipeThrough(ds)).arrayBuffer();
+        const bytes = new Uint8Array(ab);
+        registerTimelessLutBuffer(key, bytes);
+        return bytes;
+      }
+    }
+    const bytes = new Uint8Array(rawAb);
     registerTimelessLutBuffer(key, bytes);
     return bytes;
   } catch {
@@ -1833,10 +1840,7 @@ export async function loadOfficialTimelessJewels(
   try {
     const manifest = await loadDataManifest(basePath);
     const file = manifest?.games?.[game]?.timelessJewels ?? OFFICIAL_TIMELESS_JEWELS_FILES[game];
-    const url = resolveVersionedDataUrl(basePath, file, manifest);
-    const res = await fetch(url);
-    if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
-    const payload = await res.json();
+    const payload = await fetchVersionedDataJson<unknown>(basePath, file, manifest);
     registerTimelessJewelData(game, payload);
     return getTimelessJewelData(game);
   } catch {
@@ -1856,10 +1860,7 @@ export async function loadOfficialPoe2Runes(
   try {
     const manifest = await loadDataManifest(basePath);
     const file = manifest?.games?.poe2?.runes ?? OFFICIAL_POE2_RUNES_FILE;
-    const url = resolveVersionedDataUrl(basePath, file, manifest);
-    const res = await fetch(url);
-    if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
-    const payload = await res.json();
+    const payload = await fetchVersionedDataJson<unknown>(basePath, file, manifest);
     registerPoe2RunesData(payload);
     return getPoe2RunesData();
   } catch {

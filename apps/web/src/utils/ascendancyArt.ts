@@ -1,4 +1,12 @@
-import { getDataManifest, loadDataManifest, resolveVersionedDataUrl } from '@webpob/data';
+import {
+  fetchVersionedDataJson,
+  getDataManifest,
+  loadDataManifest,
+  recordDataCdnFailure,
+  recordDataCdnSuccess,
+  resolveSameOriginDataUrl,
+  resolveVersionedDataUrl,
+} from '@webpob/data';
 
 export interface Poe1SpriteRect {
   x: number;
@@ -34,8 +42,9 @@ export function loadAscendancyArtManifest(): Promise<AscendancyArtManifest | nul
   if (cachedManifest) return Promise.resolve(cachedManifest);
   if (!manifestPromise) {
     manifestPromise = loadDataManifest('/data')
-      .then((manifest) => fetch(resolveVersionedDataUrl('/data', 'ascendancy-art.json', manifest)))
-      .then((r) => (r.ok ? (r.json() as Promise<AscendancyArtManifest>) : null))
+      .then((manifest) =>
+        fetchVersionedDataJson<AscendancyArtManifest>('/data', 'ascendancy-art.json', manifest),
+      )
       .then((data) => {
         cachedManifest = data;
         return data;
@@ -53,17 +62,20 @@ const imageCallbacks = new Map<string, Set<() => void>>();
  * and invokes `onLoad` once complete so the Canvas can repaint cleanly.
  */
 export function getCachedArtImage(rawUrl: string, onLoad?: () => void): HTMLImageElement | null {
-  const url = rawUrl.startsWith('/data/')
-    ? resolveVersionedDataUrl('/data', rawUrl.slice('/data/'.length), getDataManifest())
-    : rawUrl;
-  const existing = imageCache.get(url);
+  const isDataAsset = rawUrl.startsWith('/data/');
+  const relFile = isDataAsset ? rawUrl.slice('/data/'.length) : '';
+  const manifest = isDataAsset ? getDataManifest() : null;
+  const cacheKey = isDataAsset ? resolveSameOriginDataUrl('/data', relFile, manifest) : rawUrl;
+  const primaryUrl = isDataAsset ? resolveVersionedDataUrl('/data', relFile, manifest) : rawUrl;
+
+  const existing = imageCache.get(cacheKey);
   if (existing) {
     if (existing.complete && existing.naturalWidth > 0) return existing;
     if (onLoad) {
-      let cbs = imageCallbacks.get(url);
+      let cbs = imageCallbacks.get(cacheKey);
       if (!cbs) {
         cbs = new Set();
-        imageCallbacks.set(url, cbs);
+        imageCallbacks.set(cacheKey, cbs);
       }
       cbs.add(onLoad);
     }
@@ -72,22 +84,35 @@ export function getCachedArtImage(rawUrl: string, onLoad?: () => void): HTMLImag
 
   const img = new Image();
   img.crossOrigin = 'anonymous';
-  imageCache.set(url, img);
+  imageCache.set(cacheKey, img);
   const cbs = new Set<() => void>();
   if (onLoad) cbs.add(onLoad);
-  imageCallbacks.set(url, cbs);
+  imageCallbacks.set(cacheKey, cbs);
+
+  let retriedSameOrigin = false;
+  const usingCdn = primaryUrl !== cacheKey;
 
   img.onload = () => {
-    const waiting = imageCallbacks.get(url);
+    if (usingCdn && !retriedSameOrigin) {
+      recordDataCdnSuccess();
+    }
+    const waiting = imageCallbacks.get(cacheKey);
     if (waiting) {
       for (const fn of waiting) fn();
       waiting.clear();
     }
   };
   img.onerror = () => {
-    imageCallbacks.delete(url);
+    if (usingCdn && !retriedSameOrigin) {
+      retriedSameOrigin = true;
+      recordDataCdnFailure();
+      img.src = cacheKey;
+      return;
+    }
+    imageCache.delete(cacheKey);
+    imageCallbacks.delete(cacheKey);
   };
-  img.src = url;
+  img.src = primaryUrl;
   return null;
 }
 

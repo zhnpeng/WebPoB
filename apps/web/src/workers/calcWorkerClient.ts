@@ -10,6 +10,7 @@ import type {
   RankedSupportRecommendation,
   RankedUniqueUpgrade,
 } from '@webpob/calc';
+import { isDataCdnDisabledBySearch } from '@webpob/data';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import type {
   CalcWorkerRequest,
@@ -45,6 +46,13 @@ function getWorker(): Worker | null {
     workerInstance = new Worker(new URL('./calc.worker.ts', import.meta.url), {
       type: 'module',
     });
+    if (isDataCdnDisabledBySearch()) {
+      workerInstance.postMessage({
+        type: 'CONFIG_DATA_CDN',
+        requestId: 0,
+        forceDisable: true,
+      } satisfies CalcWorkerRequest);
+    }
     workerInstance.onmessage = (ev: MessageEvent<CalcWorkerResponse>) => {
       const msg = ev.data;
       const entry = pending.get(msg.requestId);

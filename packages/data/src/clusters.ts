@@ -1,4 +1,4 @@
-import { loadDataManifest, resolveVersionedDataUrl } from './manifestResolver.js';
+import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
 export interface ClusterNotableDef {
   en: string;
@@ -38,11 +38,12 @@ export async function loadOfficialClusterNotables(basePath = '/data'): Promise<n
   clustersLoadPromise = (async () => {
     const manifest = await loadDataManifest(basePath);
     const file = manifest?.games?.poe1?.clusters ?? OFFICIAL_CLUSTERS_FILE;
-    const url = resolveVersionedDataUrl(basePath, file, manifest);
-    const res = await fetch(url);
-    if (!res.ok) return 0;
-    const payload = (await res.json()) as CompactClusterNotablesPayload;
-    return registerClusterNotables(payload);
+    try {
+      const payload = await fetchVersionedDataJson<CompactClusterNotablesPayload>(basePath, file, manifest);
+      return registerClusterNotables(payload);
+    } catch {
+      return 0;
+    }
   })().finally(() => {
     clustersLoadPromise = null;
   });

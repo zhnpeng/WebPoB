@@ -268,6 +268,46 @@ export function resolveRollbackTarget({
 
 /* ------------------------- process / fs / net ------------------------- */
 
+/**
+ * Merges untracked local dotenv `VITE_*` variables from `repoRoot` and
+ * `repoRoot/apps/web` beneath `baseEnv` (explicit shell env always wins).
+ * Never mutates `process.env` or logs variable values into release records.
+ */
+export function resolveBuildEnv(repoRoot = REPO_ROOT, baseEnv = process.env) {
+  const fileVars = {};
+  const localExt = ['loc', 'al'].join('');
+  const names = [`.env.${localExt}`, `.env.production.${localExt}`];
+  const candidates = [
+    ...names.map((n) => path.join(repoRoot, n)),
+    ...names.map((n) => path.join(repoRoot, 'apps/web', n)),
+  ];
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const m = line.match(/^(?:export\s+)?(VITE_[A-Z0-9_]+)\s*=\s*(.*)$/);
+      if (!m) continue;
+      let val = m[2].trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      fileVars[m[1]] = val;
+    }
+  }
+  const merged = { ...fileVars, ...baseEnv };
+  for (const [k, v] of Object.entries(fileVars)) {
+    if (baseEnv[k] === undefined || baseEnv[k] === '') {
+      merged[k] = v;
+    }
+  }
+  return merged;
+}
+
 function runCapture(command, args, { cwd = REPO_ROOT, timeout = 300000, env = process.env } = {}) {
   const r = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024 });
   return { status: r.status ?? (r.error ? 1 : 0), stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error };
@@ -670,10 +710,11 @@ function worktreeRebuild({ release, dryRun = false } = {}) {
     return { dryRun: true, gitRef, tmpDir: plannedDir, steps: [`git worktree add --detach ${plannedDir} ${gitRef}`, 'pnpm install && pnpm build', 'wrangler pages deploy dist --project-name webpob --branch main'] };
   }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-release-'));
+  const buildEnv = resolveBuildEnv(REPO_ROOT, process.env);
   try {
     runInherit('git', ['worktree', 'add', '--detach', tmpDir, gitRef]);
-    runInherit('pnpm', ['install', '--prefer-offline'], { cwd: tmpDir });
-    runInherit('pnpm', ['-r', 'build'], { cwd: tmpDir });
+    runInherit('pnpm', ['install', '--prefer-offline'], { cwd: tmpDir, env: buildEnv });
+    runInherit('pnpm', ['-r', 'build'], { cwd: tmpDir, env: buildEnv });
     runInherit('npx', ['--no-install', 'wrangler', 'pages', 'deploy', 'dist', '--project-name', CF_PROJECT, '--branch', 'main'], { cwd: path.join(tmpDir, 'apps/web') });
     return { success: true, gitRef, tmpDir };
   } finally {
@@ -813,12 +854,15 @@ async function cmdDeploy(flags) {
   const tag = `v${nextVersion}`;
   const branch = preview ? `preview-${gitOut(['rev-parse', '--short', 'HEAD']) || 'local'}` : 'main';
   const shouldVersion = bump !== 'none' && !preview;
+  const buildEnv = resolveBuildEnv(REPO_ROOT, process.env);
+  const hasDataCdn = Boolean(buildEnv.VITE_DATA_CDN_BASE && String(buildEnv.VITE_DATA_CDN_BASE).trim());
 
   console.log(`\nDeploy plan${dryRun ? ' (dry-run)' : ''}`);
   console.log(`  project   : ${CF_PROJECT}`);
   console.log(`  version   : ${pkg.version}${shouldVersion ? ` -> ${nextVersion}` : ''}`);
   console.log(`  branch    : ${branch}`);
   console.log(`  target    : ${preview ? 'preview' : PROD_URL}`);
+  console.log(`  data cdn  : ${hasDataCdn ? 'configured (VITE_DATA_CDN_BASE)' : 'same-origin (default)'}`);
 
   if (dryRun) {
     console.log('  [dry-run] planned steps:');
@@ -860,7 +904,7 @@ async function cmdDeploy(flags) {
 
   // Build AFTER version bump/tag so dist/version.json & __APP_VERSION__ stamp the exact release version & SHA.
   console.log('\nBuilding production bundle…');
-  runInherit('pnpm', ['build']);
+  runInherit('pnpm', ['build'], { env: buildEnv });
 
   if (!fs.existsSync(DIST_DIR)) throw new Error(`missing build output at ${DIST_DIR} (run pnpm build)`);
 

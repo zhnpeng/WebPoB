@@ -1,5 +1,5 @@
 import type { GameId, ModType } from '@webpob/core';
-import { loadDataManifest, resolveVersionedDataUrl } from './manifestResolver.js';
+import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
 export type StatMatcherScope = 'g' | 'a' | 'w' | 'e';
 
@@ -93,10 +93,7 @@ export async function loadOfficialStatMatcher(
       const manifest = await loadDataManifest(basePath);
       const file = manifest?.games?.[game]?.statMatcher ?? OFFICIAL_STAT_MATCHER_FILES[game];
       if (!file) return null;
-      const url = resolveVersionedDataUrl(basePath, file, manifest);
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const payload = (await res.json()) as CompactStatMatcherPayload;
+      const payload = await fetchVersionedDataJson<CompactStatMatcherPayload>(basePath, file, manifest);
       if (!payload || payload.game !== game || !Array.isArray(payload.rules)) return null;
       statMatchers[game] = payload;
       return payload;
@@ -124,10 +121,7 @@ export async function loadOfficialPassiveMods(
       const manifest = await loadDataManifest(basePath);
       const file = manifest?.games?.[game]?.passiveMods ?? OFFICIAL_PASSIVE_MODS_FILES[game];
       if (!file) return null;
-      const url = resolveVersionedDataUrl(basePath, file, manifest);
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const payload = (await res.json()) as PassiveStructuredModsPayload;
+      const payload = await fetchVersionedDataJson<PassiveStructuredModsPayload>(basePath, file, manifest);
       if (!payload || payload.game !== game || !Array.isArray(payload.defs) || !payload.nodes) return null;
       passiveModsMap[game] = payload;
       return payload;

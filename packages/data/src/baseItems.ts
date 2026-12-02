@@ -1,5 +1,5 @@
 import type { ArmourBaseStats, GameId, WeaponBaseStats } from '@webpob/core';
-import { loadDataManifest, resolveVersionedDataUrl } from './manifestResolver.js';
+import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
 export interface BaseItemStatsEntry {
   armour?: ArmourBaseStats;
@@ -385,11 +385,12 @@ export async function loadOfficialBaseItems(game: GameId, basePath = '/data'): P
   const promise = (async () => {
     const manifest = await loadDataManifest(basePath);
     const file = manifest?.games?.[game]?.bases ?? OFFICIAL_BASES_FILES[game];
-    const url = resolveVersionedDataUrl(basePath, file, manifest);
-    const res = await fetch(url);
-    if (!res.ok) return 0;
-    const payload = (await res.json()) as CompactBaseItemsPayload;
-    return registerBaseItems(payload);
+    try {
+      const payload = await fetchVersionedDataJson<CompactBaseItemsPayload>(basePath, file, manifest);
+      return registerBaseItems(payload);
+    } catch {
+      return 0;
+    }
   })().finally(() => {
     delete basesLoadPromises[game];
   });

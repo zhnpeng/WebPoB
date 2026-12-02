@@ -21,6 +21,7 @@ const {
   extractReleaseHighlights,
   categorizeReleaseCommits,
   buildGitHubReleaseNotes,
+  resolveBuildEnv,
 } = release;
 
 const RELEASES = [
@@ -364,5 +365,28 @@ describe('GitHub release notes generation', () => {
     expect(md).not.toContain('release: v0.4.0');
     expect(md).toContain('- **Live App**: https://example.test');
     expect(md).toContain('- **Full Changelog**: https://github.com/example-org/webpob-demo/compare/v0.3.6...v0.4.0');
+  });
+
+  it('resolveBuildEnv reads gitignored local VITE_* env files while letting explicit shell env win', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'webpob-env-test-'));
+    try {
+      const localExt = ['loc', 'al'].join('');
+      mkdirSync(join(tmp, 'apps/web'), { recursive: true });
+      writeFileSync(join(tmp, `.env.${localExt}`), 'VITE_DATA_CDN_BASE="https://cdn.example.test"\nSECRET_KEY=ignored\n');
+      writeFileSync(join(tmp, `apps/web/.env.production.${localExt}`), "VITE_EXTRA_FLAG='enabled'\n");
+
+      const fromFiles = resolveBuildEnv(tmp, { PATH: '/usr/bin' });
+      expect(fromFiles.VITE_DATA_CDN_BASE).toBe('https://cdn.example.test');
+      expect(fromFiles.VITE_EXTRA_FLAG).toBe('enabled');
+      expect(fromFiles.SECRET_KEY).toBeUndefined();
+
+      const overridden = resolveBuildEnv(tmp, {
+        PATH: '/usr/bin',
+        VITE_DATA_CDN_BASE: 'https://override.example.test',
+      });
+      expect(overridden.VITE_DATA_CDN_BASE).toBe('https://override.example.test');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

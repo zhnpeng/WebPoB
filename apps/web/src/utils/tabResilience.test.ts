@@ -227,7 +227,7 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     expect(getSlotLabel('zh-CN', undefined as unknown as string)).toBe('');
   });
 
-  it('enforces no-cache HTML/manifest headers, notranslate meta, and SW v6 Cache-First / Network-First routing', async () => {
+  it('enforces no-cache HTML/manifest headers, notranslate meta, and SW v7 Cache-First / Network-First / cdnOrigin routing', async () => {
     const vm = await import('node:vm');
     const webDir = path.resolve(import.meta.dirname, '../..');
     const headers = fs.readFileSync(path.join(webDir, 'public/_headers'), 'utf8');
@@ -242,10 +242,10 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     expect(html).toContain('<meta name="google" content="notranslate"');
 
     const sw = fs.readFileSync(path.join(webDir, 'public/sw.js'), 'utf8');
-    expect(sw).toContain('webpob-offline-v6');
+    expect(sw).toContain('webpob-offline-v7');
     expect(sw).toMatch(/text\\\/html/i);
 
-    // Execute sw.js inside an isolated Service Worker VM to verify live fetch/cache behavior
+    // Execute sw.js inside an isolated Service Worker VM with dynamic ?cdnOrigin=https%3A%2F%2Fcdn.example.test
     const stores = new Map<string, Map<string, Response>>();
     const openCache = async (name: string) => {
       if (!stores.has(name)) stores.set(name, new Map());
@@ -269,13 +269,25 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
 
     const listeners: Record<string, Array<(ev: unknown) => void>> = {};
     const fetchCalls: Array<{ url: string; cache?: string }> = [];
+    let nextResponseOpaque = false;
     const mockFetch = async (input: Request | string, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.url;
       fetchCalls.push({ url, cache: init?.cache });
-      return new Response(JSON.stringify({ url, seq: fetchCalls.length }), {
+      const res = new Response(JSON.stringify({ url, seq: fetchCalls.length }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
+      if (nextResponseOpaque) {
+        nextResponseOpaque = false;
+        const makeOpaque = (): Response => {
+          const r = new Response(null, { status: 200 });
+          Object.defineProperty(r, 'type', { value: 'opaque' });
+          Object.defineProperty(r, 'clone', { value: makeOpaque });
+          return r;
+        };
+        return makeOpaque();
+      }
+      return res;
     };
 
     const sandbox = {
@@ -301,7 +313,10 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
         },
       },
       self: {
-        location: { origin: 'https://example.test' },
+        location: {
+          origin: 'https://example.test',
+          href: 'https://example.test/sw.js?cdnOrigin=https%3A%2F%2Fcdn.example.test',
+        },
         skipWaiting: () => {},
         clients: { claim: () => {} },
         addEventListener: (type: string, fn: (ev: unknown) => void) => {
@@ -311,7 +326,7 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     };
     vm.runInNewContext(sw, sandbox);
 
-    const dispatchFetch = async (url: string): Promise<Response> => {
+    const dispatchFetchOptional = (url: string): Promise<Response> | null => {
       let responded: Promise<Response> | null = null;
       const req = new Request(url, { method: 'GET' });
       for (const fn of listeners.fetch ?? []) {
@@ -322,17 +337,22 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
           },
         });
       }
+      return responded;
+    };
+
+    const dispatchFetch = async (url: string): Promise<Response> => {
+      const responded = dispatchFetchOptional(url);
       if (!responded) throw new Error(`SW did not respond to ${url}`);
       return responded;
     };
 
-    // 1. /data/manifest.json stays Network-First (cache: 'no-cache') on every call
+    // 1. /data/manifest.json stays Network-First (cache: 'no-cache') on same-origin
     await dispatchFetch('https://example.test/data/manifest.json');
     await dispatchFetch('https://example.test/data/manifest.json');
     expect(fetchCalls.filter((c) => c.url.endsWith('/data/manifest.json'))).toHaveLength(2);
     expect(fetchCalls[0]?.cache).toBe('no-cache');
 
-    // 2. Versioned /data/*?v=<hash> uses Cache-First (2nd hit = 0 network calls) + coalesces concurrent calls
+    // 2. Versioned same-origin /data/*?v=<hash> uses Cache-First + coalesces concurrent calls
     const beforeVersioned = fetchCalls.length;
     const [r1, r2] = await Promise.all([
       dispatchFetch('https://example.test/data/poe1-tree-3_30.json?v=1111111111'),
@@ -340,20 +360,46 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     ]);
     expect((await r1.json()).url).toContain('?v=1111111111');
     expect((await r2.json()).url).toContain('?v=1111111111');
-    // Concurrent Main Thread + Worker calls coalesced into 1 network fetch!
     expect(fetchCalls.length - beforeVersioned).toBe(1);
 
     await new Promise((r) => setTimeout(r, 10));
     const r3 = await dispatchFetch('https://example.test/data/poe1-tree-3_30.json?v=1111111111');
     expect((await r3.json()).url).toContain('?v=1111111111');
-    // Cache-First: still only 1 network fetch total!
     expect(fetchCalls.length - beforeVersioned).toBe(1);
 
-    // 3. Updating ?v=2222222222 fetches new version AND evicts stale ?v=1111111111 entry for same pathname
+    // 3. Updating ?v=2222222222 fetches new version AND evicts stale ?v=1111111111 entry
     await dispatchFetch('https://example.test/data/poe1-tree-3_30.json?v=2222222222');
     await new Promise((r) => setTimeout(r, 15));
-    const v6Map = stores.get('webpob-offline-v6')!;
-    expect(v6Map.has('https://example.test/data/poe1-tree-3_30.json?v=2222222222')).toBe(true);
-    expect(v6Map.has('https://example.test/data/poe1-tree-3_30.json?v=1111111111')).toBe(false);
+    const v7Map = stores.get('webpob-offline-v7')!;
+    expect(v7Map.has('https://example.test/data/poe1-tree-3_30.json?v=2222222222')).toBe(true);
+    expect(v7Map.has('https://example.test/data/poe1-tree-3_30.json?v=1111111111')).toBe(false);
+
+    // 4. Allowed CDN origin: ONLY versioned /data/*?v=<hash> is intercepted Cache-First;
+    //    manifest.json, unversioned /data/*, and unknown origins are NOT intercepted;
+    //    opaque responses are NEVER cached.
+    expect(dispatchFetchOptional('https://cdn.example.test/data/manifest.json')).toBeNull();
+    expect(dispatchFetchOptional('https://cdn.example.test/data/poe1-gems.json')).toBeNull();
+    expect(
+      dispatchFetchOptional('https://untrusted.example.test/data/poe1-gems.json?v=1111111111'),
+    ).toBeNull();
+
+    // Opaque CDN response is NOT cached
+    nextResponseOpaque = true;
+    await dispatchFetch('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(v7Map.has('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111')).toBe(false);
+
+    // Valid CORS CDN response IS cached (2nd hit = 0 network fetches) & stale ?v= evicted
+    const beforeCdn = fetchCalls.length;
+    await dispatchFetch('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111');
+    await new Promise((r) => setTimeout(r, 10));
+    await dispatchFetch('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111');
+    expect(fetchCalls.length - beforeCdn).toBe(1);
+    expect(v7Map.has('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111')).toBe(true);
+
+    await dispatchFetch('https://cdn.example.test/data/poe1-gems.json?v=bbbb222222');
+    await new Promise((r) => setTimeout(r, 15));
+    expect(v7Map.has('https://cdn.example.test/data/poe1-gems.json?v=bbbb222222')).toBe(true);
+    expect(v7Map.has('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111')).toBe(false);
   });
 });

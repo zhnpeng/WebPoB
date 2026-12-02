@@ -5,6 +5,8 @@ import {
   type OfficialItemTemplateTuple,
 } from './officialItemTemplatesSource.js';
 
+export type { OfficialItemTemplateTuple };
+
 interface StatRewriteRule {
   zhPattern: RegExp;
   toEn: (...args: string[]) => string;
@@ -534,6 +536,7 @@ export function hasOfficialItemTemplatesLoaded(): boolean {
 export async function loadOfficialItemTemplates(
   basePath = '/data',
   versionHash?: string,
+  customJsonLoader?: () => Promise<OfficialItemTemplateTuple[]>,
 ): Promise<number> {
   if (officialTemplateCount > 0) return officialTemplateCount;
   if (officialTemplatesLoadPromise) return officialTemplatesLoadPromise;
@@ -543,12 +546,16 @@ export async function loadOfficialItemTemplates(
       ? `?v=${encodeURIComponent(versionHash.trim())}`
       : '';
   const url = `${cleanBase}/i18n-item-templates.json${hashParam}`;
-  officialTemplatesLoadPromise = fetch(url)
-    .then(async (res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
-      const payload = (await res.json()) as OfficialItemTemplateTuple[];
-      return registerOfficialItemTemplates(payload);
-    })
+  const loadJson =
+    typeof customJsonLoader === 'function'
+      ? customJsonLoader
+      : async () => {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
+          return (await res.json()) as OfficialItemTemplateTuple[];
+        };
+  officialTemplatesLoadPromise = loadJson()
+    .then((payload) => registerOfficialItemTemplates(payload))
     .catch((err) => {
       officialTemplatesLoadPromise = null;
       console.warn('[WebPoB i18n] Failed to load official item templates:', err);

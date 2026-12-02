@@ -32,6 +32,14 @@ import {
   resolveVersionedDataUrl,
   type DataManifest,
 } from './treeLoader.js';
+import {
+  DEFAULT_DATA_CDN_TIMEOUT_MS,
+  buildServiceWorkerUrl,
+  configureDataCdnBase,
+  fetchVersionedDataJson,
+  getDataCdnState,
+  resetDataCdnState,
+} from './manifestResolver.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -569,5 +577,276 @@ describe('loadOfficialTree / loadOfficialClasses manifest resolution', () => {
     await loadOfficialClasses('poe1', '/data');
     expect(requestedUrls).toContain('/data/poe1-tree-3_25.json?v=deadbeef01');
     expect(requestedUrls).toContain('/data/poe1-classes.json?v=cafebabe02');
+  });
+});
+
+/* ---------------- VITE_DATA_CDN_BASE routing, fallback & breaker ---------------- */
+
+describe('VITE_DATA_CDN_BASE static data CDN, auto-fallback, and session circuit breaker', () => {
+  const originalFetch = globalThis.fetch;
+
+  const manifestWithHashes = (): DataManifest => ({
+    ...sampleManifest(),
+    hashes: {
+      'poe1-tree-3_30.json': '1111aaaa22',
+      'poe1-classes.json': '3333bbbb44',
+      'poe1-bases.json': '5555cccc66',
+      'poe1-uniques.json': '7777dddd88',
+      'timeless/poe1-lethal-pride.bin': '9999eeee00',
+    },
+  });
+
+  beforeEach(() => {
+    resetDataCdnState();
+    registerDataManifest(null);
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    resetDataCdnState();
+    registerDataManifest(null);
+    clearRegisteredClasses();
+  });
+
+  it('1) routes 100% same-origin when VITE_DATA_CDN_BASE is unset or empty', async () => {
+    configureDataCdnBase('');
+    const manifest = manifestWithHashes();
+    registerDataManifest(manifest);
+
+    expect(buildServiceWorkerUrl('')).toBe('/sw.js');
+    expect(DEFAULT_DATA_CDN_TIMEOUT_MS).toBeGreaterThanOrEqual(4500);
+    expect(DEFAULT_DATA_CDN_TIMEOUT_MS).toBeLessThanOrEqual(5000);
+    expect(getDataCdnState().timeoutMs).toBe(4800);
+    expect(resolveVersionedDataUrl('/data', 'manifest.json', manifest)).toBe('/data/manifest.json');
+    expect(resolveVersionedDataUrl('/data', 'poe1-tree-3_30.json', manifest)).toBe(
+      '/data/poe1-tree-3_30.json?v=1111aaaa22',
+    );
+
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const payload = await fetchVersionedDataJson<{ ok: boolean }>('/data', 'poe1-classes.json', manifest);
+    expect(payload).toEqual({ ok: true });
+    expect(calls).toEqual(['/data/poe1-classes.json?v=3333bbbb44']);
+  });
+
+  it('2) keeps /data/manifest.json and unhashed files same-origin while routing ?v=<hash> files to CDN (unless ?nocdn=1)', async () => {
+    configureDataCdnBase('https://cdn.example.test/');
+    expect(buildServiceWorkerUrl('https://cdn.example.test/data/')).toBe(
+      '/sw.js?cdnOrigin=https%3A%2F%2Fcdn.example.test',
+    );
+
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === '/data/manifest.json') {
+        return new Response(JSON.stringify(manifestWithHashes()), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ source: 'cdn', url }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const manifest = await loadDataManifest('/data');
+    expect(calls).toEqual(['/data/manifest.json']);
+    expect(resolveVersionedDataUrl('/data', 'manifest.json', manifest)).toBe('/data/manifest.json');
+    // Unhashed historical file stays same-origin
+    expect(resolveVersionedDataUrl('/data', 'poe1-tree-3_25.json', manifest)).toBe(
+      '/data/poe1-tree-3_25.json',
+    );
+    // Hashed files route to CDN
+    expect(resolveVersionedDataUrl('/data', 'poe1-tree-3_30.json', manifest)).toBe(
+      'https://cdn.example.test/data/poe1-tree-3_30.json?v=1111aaaa22',
+    );
+
+    const res = await fetchVersionedDataJson<{ source: string; url: string }>(
+      '/data',
+      'poe1-classes.json',
+      manifest,
+    );
+    expect(res.source).toBe('cdn');
+    expect(calls).toEqual([
+      '/data/manifest.json',
+      'https://cdn.example.test/data/poe1-classes.json?v=3333bbbb44',
+    ]);
+
+    // Debug query switch ?nocdn=1 forces same-origin cleanly
+    configureDataCdnBase('https://cdn.example.test', { search: '?lang=zh-CN&nocdn=1' });
+    expect(resolveVersionedDataUrl('/data', 'poe1-tree-3_30.json', manifest)).toBe(
+      '/data/poe1-tree-3_30.json?v=1111aaaa22',
+    );
+  });
+
+  it('3) transparently falls back to same-origin on CDN network/CORS error, non-2xx, invalid JSON, or timeout', async () => {
+    const manifest = manifestWithHashes();
+    registerDataManifest(manifest);
+
+    // Case A: Network / CORS error
+    configureDataCdnBase('https://cdn.example.test', { maxConsecutiveFailures: 5 });
+    let calls: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.startsWith('https://cdn.example.test')) {
+        throw new TypeError('Failed to fetch (CORS/network)');
+      }
+      return new Response(JSON.stringify({ recovered: 'network' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    expect(
+      await fetchVersionedDataJson<{ recovered: string }>('/data', 'poe1-classes.json', manifest),
+    ).toEqual({ recovered: 'network' });
+    expect(calls).toEqual([
+      'https://cdn.example.test/data/poe1-classes.json?v=3333bbbb44',
+      '/data/poe1-classes.json?v=3333bbbb44',
+    ]);
+
+    // Case B: Non-2xx (502 Bad Gateway)
+    calls = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.startsWith('https://cdn.example.test')) {
+        return new Response('Bad Gateway', { status: 502 });
+      }
+      return new Response(JSON.stringify({ recovered: 'http-502' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    expect(
+      await fetchVersionedDataJson<{ recovered: string }>('/data', 'poe1-bases.json', manifest),
+    ).toEqual({ recovered: 'http-502' });
+    expect(calls).toEqual([
+      'https://cdn.example.test/data/poe1-bases.json?v=5555cccc66',
+      '/data/poe1-bases.json?v=5555cccc66',
+    ]);
+
+    // Case C: Corrupt / truncated JSON body despite HTTP 200
+    calls = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.startsWith('https://cdn.example.test')) {
+        return new Response('{corrupt-json', {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ recovered: 'bad-json' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    expect(
+      await fetchVersionedDataJson<{ recovered: string }>('/data', 'poe1-uniques.json', manifest),
+    ).toEqual({ recovered: 'bad-json' });
+    expect(calls).toEqual([
+      'https://cdn.example.test/data/poe1-uniques.json?v=7777dddd88',
+      '/data/poe1-uniques.json?v=7777dddd88',
+    ]);
+
+    // Case D: AbortController timeout on slow/stalled CDN
+    configureDataCdnBase('https://cdn.example.test', { timeoutMs: 30, maxConsecutiveFailures: 5 });
+    calls = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.startsWith('https://cdn.example.test')) {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Aborted', 'AbortError')),
+            { once: true },
+          );
+        });
+      }
+      return new Response(JSON.stringify({ recovered: 'timeout' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    expect(
+      await fetchVersionedDataJson<{ recovered: string }>('/data', 'poe1-tree-3_30.json', manifest),
+    ).toEqual({ recovered: 'timeout' });
+    expect(calls).toEqual([
+      'https://cdn.example.test/data/poe1-tree-3_30.json?v=1111aaaa22',
+      '/data/poe1-tree-3_30.json?v=1111aaaa22',
+    ]);
+  });
+
+  it('4) trips session circuit breaker after 2 consecutive CDN failures so subsequent requests go directly to same-origin', async () => {
+    const manifest = manifestWithHashes();
+    registerDataManifest(manifest);
+    configureDataCdnBase('https://cdn.example.test');
+
+    let cdnShouldFail = true;
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.startsWith('https://cdn.example.test')) {
+        if (cdnShouldFail) return new Response('Gateway Timeout', { status: 504 });
+        return new Response(JSON.stringify({ from: 'cdn' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ from: 'origin' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    // 1st failure -> falls back to origin; breaker NOT tripped yet (consecutiveFailures = 1)
+    expect(await fetchVersionedDataJson<{ from: string }>('/data', 'poe1-classes.json', manifest)).toEqual({
+      from: 'origin',
+    });
+    expect(getDataCdnState().consecutiveFailures).toBe(1);
+    expect(getDataCdnState().tripped).toBe(false);
+
+    // Transient recovery resets consecutiveFailures back to 0!
+    cdnShouldFail = false;
+    expect(await fetchVersionedDataJson<{ from: string }>('/data', 'poe1-bases.json', manifest)).toEqual({
+      from: 'cdn',
+    });
+    expect(getDataCdnState().consecutiveFailures).toBe(0);
+    expect(getDataCdnState().tripped).toBe(false);
+
+    // Now 2 consecutive failures trip the session circuit breaker permanently for this session
+    cdnShouldFail = true;
+    await fetchVersionedDataJson('/data', 'poe1-classes.json', manifest);
+    await fetchVersionedDataJson('/data', 'poe1-bases.json', manifest);
+    expect(getDataCdnState().consecutiveFailures).toBe(2);
+    expect(getDataCdnState().tripped).toBe(true);
+
+    // 3rd & 4th requests go DIRECTLY to same-origin with ZERO CDN attempts!
+    calls.length = 0;
+    expect(resolveVersionedDataUrl('/data', 'poe1-uniques.json', manifest)).toBe(
+      '/data/poe1-uniques.json?v=7777dddd88',
+    );
+    expect(await fetchVersionedDataJson<{ from: string }>('/data', 'poe1-uniques.json', manifest)).toEqual({
+      from: 'origin',
+    });
+    expect(
+      await fetchVersionedDataJson<{ from: string }>('/data', 'poe1-tree-3_30.json', manifest),
+    ).toEqual({ from: 'origin' });
+    expect(calls).toEqual([
+      '/data/poe1-uniques.json?v=7777dddd88',
+      '/data/poe1-tree-3_30.json?v=1111aaaa22',
+    ]);
   });
 });

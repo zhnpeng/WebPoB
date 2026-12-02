@@ -1,7 +1,7 @@
 import type { EquipmentSlotId, GameId, Item } from '@webpob/core';
 import { getBaseItemStats } from './baseItems.js';
 import { applyLocaleOverlayToUniques } from './localeOverlay.js';
-import { loadDataManifest, resolveVersionedDataUrl } from './manifestResolver.js';
+import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
 export interface CompactUniqueEntry {
   en: string;
@@ -135,11 +135,12 @@ export async function loadOfficialUniques(game: GameId, basePath = '/data'): Pro
   const promise = (async () => {
     const manifest = await loadDataManifest(basePath);
     const file = manifest?.games?.[game]?.uniques ?? OFFICIAL_UNIQUES_FILES[game];
-    const url = resolveVersionedDataUrl(basePath, file, manifest);
-    const res = await fetch(url);
-    if (!res.ok) return 0;
-    const payload = (await res.json()) as CompactUniquesPayload;
-    return registerUniques(payload);
+    try {
+      const payload = await fetchVersionedDataJson<CompactUniquesPayload>(basePath, file, manifest);
+      return registerUniques(payload);
+    } catch {
+      return 0;
+    }
   })().finally(() => {
     delete uniquesLoadPromises[game];
   });

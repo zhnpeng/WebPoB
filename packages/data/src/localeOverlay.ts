@@ -10,7 +10,7 @@ import { getClassesForGame } from './classes.js';
 import type { ClusterNotableDef } from './clusters.js';
 import { getAllClusterNotables } from './clusters.js';
 import { getGemsForGame } from './gems.js';
-import { loadDataManifest, resolveVersionedDataUrl } from './manifestResolver.js';
+import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 import { getTreeForGame } from './trees.js';
 import type { CompactUniqueEntry } from './uniques.js';
 import {
@@ -276,10 +276,7 @@ export async function loadLocaleOverlay(
     try {
       if (typeof fetch !== 'function') return null;
       const manifest = await loadDataManifest(basePath);
-      const url = resolveVersionedDataUrl(basePath, filename, manifest);
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const pack = (await res.json()) as LocaleOverlayPack;
+      const pack = await fetchVersionedDataJson<LocaleOverlayPack>(basePath, filename, manifest);
       if (!pack || pack.game !== game) return null;
       return registerLocaleOverlay(game, locale, pack);
     } catch {

@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { execSync } from 'node:child_process';
@@ -153,23 +153,57 @@ function browserItemTemplatesPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [
-    browserItemTemplatesPlugin(),
-    react(),
-    tailwindcss(),
-    emitVersionJson(),
-    timelessR2Development(),
-  ],
-  worker: {
-    format: 'es',
-    plugins: () => [browserItemTemplatesPlugin()],
-  },
-  define: {
-    __APP_VERSION__: JSON.stringify(appVersion),
-    __GIT_SHA__: JSON.stringify(gitSha),
-    __BUILT_AT__: JSON.stringify(builtAt),
-  },
+function resolveConfiguredCdnOrigin(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/\/+$/, '').replace(/\/data$/i, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export default defineConfig(({ mode }) => {
+  const rootDir = path.resolve(__dirname, '../..');
+  const rootEnv = loadEnv(mode, rootDir, 'VITE_');
+  const appEnv = loadEnv(mode, __dirname, 'VITE_');
+  const resolvedCdnBase =
+    process.env.VITE_DATA_CDN_BASE ?? appEnv.VITE_DATA_CDN_BASE ?? rootEnv.VITE_DATA_CDN_BASE ?? '';
+  const cdnOrigin = resolveConfiguredCdnOrigin(resolvedCdnBase);
+
+  const dataCdnHtmlHintPlugin: Plugin = {
+    name: 'data-cdn-preconnect-hint',
+    transformIndexHtml(html) {
+      if (!cdnOrigin) return html;
+      return html.replace(
+        '</head>',
+        `    <link rel="preconnect" href="${cdnOrigin}" crossorigin />\n  </head>`,
+      );
+    },
+  };
+
+  return {
+    plugins: [
+      browserItemTemplatesPlugin(),
+      react(),
+      tailwindcss(),
+      emitVersionJson(),
+      dataCdnHtmlHintPlugin,
+      timelessR2Development(),
+    ],
+    worker: {
+      format: 'es',
+      plugins: () => [browserItemTemplatesPlugin()],
+    },
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+      __GIT_SHA__: JSON.stringify(gitSha),
+      __BUILT_AT__: JSON.stringify(builtAt),
+      'import.meta.env.VITE_DATA_CDN_BASE': JSON.stringify(resolvedCdnBase),
+    },
   resolve: {
     alias: [
       {
@@ -237,4 +271,5 @@ export default defineConfig({
     port: 5173,
     host: '127.0.0.1',
   },
+  };
 });

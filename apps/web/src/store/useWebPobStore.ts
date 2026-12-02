@@ -11,7 +11,9 @@ import type {
   WeaponSetId,
 } from '@webpob/core';
 import {
+  configureDataCdnBase,
   createEmptyBuild,
+  fetchVersionedDataJson,
   findShortestPathToNode,
   getAscendancyStartNodeId,
   getClassesForGame,
@@ -33,7 +35,7 @@ import {
   loadOfficialUniques,
   removePassiveNodeWithWeaponSets,
 } from '@webpob/data';
-import { loadOfficialItemTemplates } from '@webpob/i18n';
+import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
 import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/tattooEditor';
@@ -48,6 +50,10 @@ import {
 } from '../utils/clusterSubgraphLayout';
 
 import { defaultExperiments, loadPersistedExperiments, parseExperimentQuery, resolveInitialExperiments, savePersistedExperiments, type ExperimentId, type Experiments } from '../utils/experiments';
+
+if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
+  configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
+}
 
 export type ActiveTab = 'tree' | 'skills' | 'items' | 'calcs' | 'config' | 'import' | 'notes';
 export type TreePaintMode = 'shared' | 'set1' | 'set2';
@@ -343,7 +349,16 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         .then((manifest) =>
           Promise.all([
             loadOfficialGems(game, '/data'),
-            loadOfficialItemTemplates('/data', manifest?.hashes?.['i18n-item-templates.json']),
+            loadOfficialItemTemplates(
+              '/data',
+              manifest?.hashes?.['i18n-item-templates.json'],
+              () =>
+                fetchVersionedDataJson<OfficialItemTemplateTuple[]>(
+                  '/data',
+                  'i18n-item-templates.json',
+                  manifest,
+                ),
+            ),
           ]),
         )
         .then(() => {
@@ -426,7 +441,16 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           pendingUrlImport ? get().ensureBuildCodecDataLoaded(game) : Promise.resolve(),
           hasSocketedJewels
             ? Promise.all([
-                loadOfficialItemTemplates('/data', manifest?.hashes?.['i18n-item-templates.json']),
+                loadOfficialItemTemplates(
+                  '/data',
+                  manifest?.hashes?.['i18n-item-templates.json'],
+                  () =>
+                    fetchVersionedDataJson<OfficialItemTemplateTuple[]>(
+                      '/data',
+                      'i18n-item-templates.json',
+                      manifest,
+                    ),
+                ),
                 game === 'poe1' ? loadOfficialClusterNotables('/data') : Promise.resolve(0),
               ])
             : Promise.resolve(),
