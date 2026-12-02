@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.4.4",
+      "tag": "v0.4.4",
+      "commit": "050b6ce",
+      "deploymentId": "18553d11-bab2-4217-a39f-ac5bef1e5e88",
+      "previewUrl": "https://18553d11.webpob.pages.dev",
+      "branch": "main",
+      "notes": "perf: versioned /data/* Cache-First SW v6, first-load bundle slimming, and lazy-loaded catalogs for faster CN loading",
+      "status": "active",
+      "deployedAt": "2026-12-02T07:56:35.648Z"
+    },
+    {
       "version": "0.4.3",
       "tag": "v0.4.3",
       "commit": "500c0b3",
@@ -11,7 +22,7 @@
       "previewUrl": "https://d85c9b9a.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix PoE 1 nested Cluster Jewel subgraph geometry (exact PoB 1 orbit radii for Large/Medium/Small rings and all 42 expansion socket proxies), child socket occupancy/tooltip/click bindings, PoB XML size=0 expansion socket preservation, and hierarchical Passive & Cluster Jewels visibility/editing/comparison in ItemsTab across EN/ZH-CN/ZH-TW",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-02T05:23:01.436Z"
     },
     {
@@ -212,5 +223,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-02T05:23:01.436Z"
+  "updatedAt": "2026-12-02T07:56:35.648Z"
 }
