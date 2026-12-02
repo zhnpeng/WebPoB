@@ -186,7 +186,12 @@ function extractModLines(
   if (!Array.isArray(list)) return [];
   const out: string[] = [];
   for (const entry of list) {
-    const raw = typeof entry === 'string' ? entry : entry?.description;
+    const raw =
+      typeof entry === 'string'
+        ? entry
+        : typeof entry?.description === 'string'
+          ? entry.description
+          : '';
     if (!raw || !raw.trim()) continue;
     const trimmed = raw.trim();
     // Resolve PoE 2 anoints first using the passive tree's exact Chinese notable map

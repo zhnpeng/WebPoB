@@ -1118,7 +1118,12 @@ export function xmlToBuild(xml: string): Build {
         if (sourceItem) {
           let grantedName: string | undefined;
           let grantedLevel = Number(attrs.level ?? 0) || 0;
-          for (const rawLine of [...sourceItem.implicits, ...sourceItem.explicits]) {
+          const sourceModLines = [
+            ...(Array.isArray(sourceItem.implicits) ? sourceItem.implicits : []),
+            ...(Array.isArray(sourceItem.explicits) ? sourceItem.explicits : []),
+          ];
+          for (const rawLine of sourceModLines) {
+            if (typeof rawLine !== 'string') continue;
             const cleanLine = rawLine.replace(/\{[^}]*\}/g, '').trim();
             let mGrant = cleanLine.match(/^Grants Skill:\s*Level\s+(\d+)\s+(.+)$/i);
             if (mGrant) {

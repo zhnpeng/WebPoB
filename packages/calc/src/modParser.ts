@@ -2667,6 +2667,9 @@ const IGNORED_LINE = /^(?:-{3,}|(?:Item Class|Item Category|Rarity|Quality|Item 
 
 /** The parser executes once; the legacy API simply returns this result's modifiers. */
 export function parseModLineWithProvenance(rawLine: string, source: string, opts?: ParseModOptions): ModParseProvenance {
+  if (typeof rawLine !== 'string') {
+    return { mods: [], status: 'ignored', normalizedLine: '' };
+  }
   let canonical = normalizeStatLineToEn(rawLine);
   // Legacy clipboard phrasings are normalized here because these effects now have semantic owners.
   if (/^(?:获得|獲得)等同[于於]力量\s*2\s*倍的命中[值率]$/u.test(canonical)) canonical = 'Gain Accuracy Rating equal to twice your Strength';
@@ -2718,10 +2721,12 @@ export function parseModLines(
   source: string,
   opts?: ParseModOptions,
 ): Mod[] {
+  if (!Array.isArray(lines)) return [];
   const result: Mod[] = [];
   // Expand `\n`-packed entries (official PoB passive nodes pack multiple lines or mid-sentence wraps)
   const flatLines: string[] = [];
   for (const rawEntry of lines) {
+    if (typeof rawEntry !== 'string') continue;
     const parts = rawEntry
       .split(/\r?\n/)
       .map((s) => s.trim())

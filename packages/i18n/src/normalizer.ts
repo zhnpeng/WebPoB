@@ -2869,6 +2869,7 @@ const POE2_CN_FIXED_STATS: Record<string, string> = {
 
 /** PoE 2 Desktop PoB uses different critical-stat wording from PoE 1. */
 export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 'import' | 'export'; item?: boolean }): string {
+  if (typeof rawLine !== 'string') return '';
   if (/[\r\n]/.test(rawLine)) {
     return rawLine.split(/\r?\n/).map(line => normalizeStatLineToPoe2En(line, options)).join('\n');
   }
@@ -2932,6 +2933,7 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
 }
 
 export function normalizeStatLineToEn(rawLine: string): string {
+  if (typeof rawLine !== 'string') return '';
   // Preserve English keys embedded in PoE 2 / WeGame inline markup before stripping brackets:
   // e.g. "配置 [DeliriumAnoint_Paragon|典范]" -> "Allocates Paragon"
   // e.g. "[LegacyOfBismuth|灰岩] 继承" -> "Legacy of Bismuth"

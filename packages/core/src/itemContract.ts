@@ -27,18 +27,18 @@ export interface DisplayItemModEntry {
  * and trims surrounding whitespace.
  */
 export function stripItemModTags(line: string): string {
-  if (!line) return '';
+  if (typeof line !== 'string' || !line) return '';
   return line.replace(POB_TAG_BLOCK_RE, '').trim();
 }
 
 /** Returns true if `line` carries a `{crafted}` tag (even after `{tags:...}` or `{variant:...}`). */
 export function isCraftedModLine(line: string): boolean {
-  return CRAFTED_TAG_RE.test(line);
+  return typeof line === 'string' && CRAFTED_TAG_RE.test(line);
 }
 
 /** Returns true if `line` carries a `{fractured}` tag. */
 export function isFracturedModLine(line: string): boolean {
-  return FRACTURED_TAG_RE.test(line);
+  return typeof line === 'string' && FRACTURED_TAG_RE.test(line);
 }
 
 /**
@@ -46,6 +46,7 @@ export function isFracturedModLine(line: string): boolean {
  * Lines without `{variant:...}` or items without an `activeVariant` always return `true`.
  */
 export function isVariantActiveForItem(rawLine: string, activeVariant?: number): boolean {
+  if (typeof rawLine !== 'string') return false;
   if (activeVariant === undefined || !Number.isFinite(activeVariant)) return true;
   const match = rawLine.match(VARIANT_TAG_RE);
   if (!match?.[1]) return true;
@@ -67,14 +68,17 @@ export function getCleanItemModLines(
   section: 'implicits' | 'explicits' | 'all' = 'all',
 ): string[] {
   if (!item) return [];
+  const safeImplicits = Array.isArray(item.implicits) ? item.implicits : [];
+  const safeExplicits = Array.isArray(item.explicits) ? item.explicits : [];
   const rawList =
     section === 'implicits'
-      ? item.implicits
+      ? safeImplicits
       : section === 'explicits'
-        ? item.explicits
-        : [...item.implicits, ...item.explicits];
+        ? safeExplicits
+        : [...safeImplicits, ...safeExplicits];
   const out: string[] = [];
   for (const rawEntry of rawList) {
+    if (typeof rawEntry !== 'string') continue;
     for (const rawLine of rawEntry.split(/\r?\n/)) {
       if (!isVariantActiveForItem(rawLine, item.variant)) continue;
       const clean = stripItemModTags(rawLine);
@@ -92,8 +96,10 @@ export function getDisplayItemModEntries(
   lines: readonly string[],
   activeVariant?: number,
 ): DisplayItemModEntry[] {
+  if (!Array.isArray(lines)) return [];
   const out: DisplayItemModEntry[] = [];
   for (const rawEntry of lines) {
+    if (typeof rawEntry !== 'string') continue;
     for (const rawLine of rawEntry.split(/\r?\n/)) {
       if (!isVariantActiveForItem(rawLine, activeVariant)) continue;
       const text = stripItemModTags(rawLine);

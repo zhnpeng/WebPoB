@@ -1003,32 +1003,68 @@ export function parseItemText(
   };
 }
 
+function coerceItemModStrings(input: unknown, depth = 0): string[] {
+  if (depth > 4 || input === null || input === undefined) return [];
+  if (typeof input === 'string') return input ? [input] : [];
+  if (Array.isArray(input)) {
+    const out: string[] = [];
+    for (const entry of input) {
+      out.push(...coerceItemModStrings(entry, depth + 1));
+    }
+    return out;
+  }
+  if (typeof input === 'object') {
+    const obj = input as Record<string, unknown>;
+    for (const key of ['description', 'text', 'mod', 'value'] as const) {
+      const candidate = obj[key];
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return [candidate];
+      }
+    }
+    for (const key of ['mods', 'stats', 'values'] as const) {
+      const candidate = obj[key];
+      if (Array.isArray(candidate)) {
+        return coerceItemModStrings(candidate, depth + 1);
+      }
+    }
+  }
+  return [];
+}
+
 /**
  * Formats a normalized Item into Path of Building's canonical `<Item>` text format.
  */
 export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
+  const safeBaseName = typeof item.baseName === 'string' ? item.baseName : '';
+  const safeName = typeof item.name === 'string' ? item.name : safeBaseName;
+  const safeRarity = item.rarity ?? 'NORMAL';
+  const safeRunes = Array.isArray(item.runes)
+    ? item.runes.filter((rune): rune is string => typeof rune === 'string' && rune.length > 0)
+    : [];
   const canonicalBase = game === 'poe2'
-    ? resolveGenericPoe2ExportBase({ ...item, baseName: resolveItemBaseName(item.baseName, game) })
-    : item.baseName;
+    ? resolveGenericPoe2ExportBase({ ...item, name: safeName, baseName: resolveItemBaseName(safeBaseName, game) })
+    : safeBaseName;
+  const rawImplicits = coerceItemModStrings(item.implicits);
+  const rawExplicits = coerceItemModStrings(item.explicits);
   const canonicalMods = (mods: readonly string[]): string[] => mods.flatMap(raw => {
     let tags = raw.match(/\{[^}]+\}/g)?.join('') ?? '';
     // PoB rebuilds Bonded rune modifiers from Rune headers instead of parsing
     // the display prefix as an unconditional modifier.
-    if (game === 'poe2' && item.runes?.length && /^(?:\{[^}]+\})*Bonded:/i.test(raw) && !/\{rune\}/i.test(tags)) tags += '{rune}';
+    if (game === 'poe2' && safeRunes.length > 0 && /^(?:\{[^}]+\})*Bonded:/i.test(raw) && !/\{rune\}/i.test(tags)) tags += '{rune}';
     const body = raw.replace(/\{[^}]+\}/g, '');
     const normalized = game === 'poe2'
       ? normalizeStatLineToPoe2En(tags + body, { item: true })
       : normalizeStatLineToEn(raw).split(/\r?\n/).map(line => tags + line).join('\n');
     return normalized.split(/\r?\n/).filter(Boolean);
   });
-  const canonicalImplicits = canonicalMods(item.implicits);
-  const canonicalExplicits = canonicalMods(item.explicits);
+  const canonicalImplicits = canonicalMods(rawImplicits);
+  const canonicalExplicits = canonicalMods(rawExplicits);
   const lines: string[] = [];
-  lines.push(`Rarity: ${item.rarity}`);
-  lines.push(game === 'poe2' && (item.rarity === 'NORMAL' || item.rarity === 'MAGIC') ? canonicalBase : item.name);
+  lines.push(`Rarity: ${safeRarity}`);
+  lines.push(game === 'poe2' && (safeRarity === 'NORMAL' || safeRarity === 'MAGIC') ? canonicalBase : safeName);
   if (
-    item.rarity !== 'NORMAL' &&
-    item.rarity !== 'MAGIC' &&
+    safeRarity !== 'NORMAL' &&
+    safeRarity !== 'MAGIC' &&
     canonicalBase
   ) {
     lines.push(canonicalBase);
@@ -1045,8 +1081,8 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   if (item.sockets) {
     lines.push(`Sockets: ${item.sockets}`);
   }
-  if (item.runes && item.runes.length > 0) {
-    for (const rune of item.runes) {
+  if (safeRunes.length > 0) {
+    for (const rune of safeRunes) {
       lines.push(`Rune: ${rune}`);
     }
   }
@@ -1055,18 +1091,18 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   }
   // Emit PoB2 jewel Radius header so From Nothing, Controlled Metamorphosis, Against the Darkness,
   // Heroic Tragedy, and Time-Lost Jewels retain full radius & connectivity in Desktop PoB2 / LuaJIT.
-  const allItemLines = [...item.implicits, ...item.explicits];
-  if (/^From Nothing$/i.test(item.name)) {
+  const allItemLines = [...rawImplicits, ...rawExplicits, ...canonicalImplicits, ...canonicalExplicits];
+  if (/^From Nothing$/i.test(safeName)) {
     lines.push('Radius: Small');
-  } else if (/^Controlled Metamorphosis$/i.test(item.name) || allItemLines.some((l) => /Only affects Passives in .* Ring/i.test(l))) {
+  } else if (/^Controlled Metamorphosis$/i.test(safeName) || allItemLines.some((l) => /Only affects Passives in .* Ring/i.test(l))) {
     lines.push('Radius: Variable');
-  } else if (/^Undying Hate$/i.test(item.name)) {
+  } else if (/^Undying Hate$/i.test(safeName)) {
     lines.push('Radius: Very Large');
-  } else if (/^Heroic Tragedy$/i.test(item.name)) {
+  } else if (/^Heroic Tragedy$/i.test(safeName)) {
     lines.push(game === 'poe2' ? 'Radius: Very Large' : 'Radius: Large');
-  } else if (/^Against the Darkness$/i.test(item.name)) {
+  } else if (/^Against the Darkness$/i.test(safeName)) {
     lines.push('Radius: Large');
-  } else if (/^Time-Lost /i.test(item.baseName) || allItemLines.some((l) => /Passive Skills in Radius/i.test(l))) {
+  } else if (/^Time-Lost /i.test(safeBaseName) || allItemLines.some((l) => /Passive Skills in Radius/i.test(l))) {
     const mUp = allItemLines.map((l) => l.match(/^Upgrades radius to (Medium|Large|Very Large)$/i)).find(Boolean);
     lines.push(`Radius: ${mUp ? mUp[1] : 'Medium'}`);
   }

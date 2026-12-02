@@ -22,8 +22,20 @@ export interface GggCharacterPayload {
   league?: string;
 }
 
+export type GggRawModEntry =
+  | string
+  | {
+      description?: unknown;
+      text?: unknown;
+      mod?: unknown;
+      value?: unknown;
+      mods?: unknown;
+      stats?: unknown;
+      values?: unknown;
+    };
+
 export interface GggRawItem {
-  id?: string;
+  id?: string | number;
   name?: string;
   typeLine?: string;
   baseType?: string;
@@ -31,23 +43,27 @@ export interface GggRawItem {
   frameType?: number;
   x?: number;
   ilvl?: number;
-  implicitMods?: string[];
-  explicitMods?: string[];
-  craftedMods?: string[];
-  enchantMods?: string[];
-  fracturedMods?: string[];
-  properties?: Array<{ name?: string; values?: Array<[string, number]> }>;
+  implicitMods?: unknown;
+  explicitMods?: unknown;
+  craftedMods?: unknown;
+  enchantMods?: unknown;
+  fracturedMods?: unknown;
+  utilityMods?: unknown;
+  scourgeMods?: unknown;
+  crucibleMods?: unknown;
+  mutatedMods?: unknown;
+  properties?: Array<{ name?: string; values?: Array<[string | number, number?]> }>;
   socketedItems?: Array<{
     baseType?: string;
     typeLine?: string;
     support?: boolean;
-    properties?: Array<{ name?: string; values?: Array<[string, number]> }>;
+    properties?: Array<{ name?: string; values?: Array<[string | number, number?]> }>;
   }>;
 }
 
 export interface GggPassiveSkillsResponse {
-  hashes?: number[];
-  hashes_ex?: number[];
+  hashes?: Array<number | string>;
+  hashes_ex?: Array<number | string>;
   mastery_effects?: Record<string, number>;
   items?: GggRawItem[];
   jewel_data?: Record<string, unknown>;
@@ -88,23 +104,76 @@ function mapFrameTypeToRarity(frameType?: number): ItemRarity {
 
 function extractNumericProp(
   props: GggRawItem['properties'] | undefined,
-  propName: string,
+  propNames: string | readonly string[],
   fallback = 0,
 ): number {
-  if (!props) return fallback;
-  const found = props.find((p) => p.name?.toLowerCase() === propName.toLowerCase());
-  const raw = found?.values?.[0]?.[0];
-  if (!raw) return fallback;
-  const m = raw.match(/(\d+)/);
+  if (!Array.isArray(props)) return fallback;
+  const targets = (Array.isArray(propNames) ? propNames : [propNames]).map((name) =>
+    name.toLowerCase(),
+  );
+  const found = props.find(
+    (p) => typeof p?.name === 'string' && targets.includes(p.name.trim().toLowerCase()),
+  );
+  const raw =
+    Array.isArray(found?.values) && Array.isArray(found.values[0])
+      ? found.values[0][0]
+      : undefined;
+  if (raw === undefined || raw === null) return fallback;
+  const m = String(raw).match(/(\d+)/);
   return m ? Number(m[1]) : fallback;
 }
 
-function cleanGggName(str?: string): string {
-  return (str ?? '').replace(/<<[^>]+>>/g, '').trim();
+function cleanGggName(str: unknown): string {
+  if (typeof str === 'string') return str.replace(/<<[^>]+>>/g, '').trim();
+  if (typeof str === 'number' && Number.isFinite(str)) return String(str);
+  return '';
+}
+
+function splitCleanModLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/<<[^>]+>>/g, '').trim())
+    .filter(Boolean);
+}
+
+/**
+ * Safely normalizes any GGG / Tencent CN mod field (`explicitMods`, `implicitMods`, etc.)
+ * into clean `string[]` lines. Handles plain strings, arrays, nested arrays, and structured
+ * Tencent/WeGame objects (`{ description }`, `{ text }`, `{ mod }`, `{ value }`, `{ values }`,
+ * `{ mods }`, `{ stats }`), while dropping numbers, nulls, booleans, and unparseable objects.
+ */
+export function extractModStrings(input: unknown, depth = 0): string[] {
+  if (depth > 4 || input === null || input === undefined) return [];
+  if (typeof input === 'string') {
+    return splitCleanModLines(input);
+  }
+  if (Array.isArray(input)) {
+    const out: string[] = [];
+    for (const entry of input) {
+      out.push(...extractModStrings(entry, depth + 1));
+    }
+    return out;
+  }
+  if (typeof input === 'object') {
+    const obj = input as Record<string, unknown>;
+    for (const key of ['description', 'text', 'mod', 'value'] as const) {
+      const candidate = obj[key];
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return splitCleanModLines(candidate);
+      }
+    }
+    for (const key of ['mods', 'stats', 'values'] as const) {
+      const candidate = obj[key];
+      if (Array.isArray(candidate)) {
+        return extractModStrings(candidate, depth + 1);
+      }
+    }
+  }
+  return [];
 }
 
 function resolveSlot(raw: GggRawItem): EquipmentSlotId | undefined {
-  const inv = raw.inventoryId;
+  const inv = typeof raw.inventoryId === 'string' ? raw.inventoryId : '';
   if (!inv) return undefined;
   if (inv === 'Flask' && typeof raw.x === 'number' && raw.x >= 0 && raw.x < 5) {
     return `Flask ${raw.x + 1}` as EquipmentSlotId;
@@ -113,24 +182,35 @@ function resolveSlot(raw: GggRawItem): EquipmentSlotId | undefined {
 }
 
 function convertRawItem(raw: GggRawItem, game: GameId, idx: number): { item: Item; slot?: EquipmentSlotId } {
-  const baseName = cleanGggName(raw.baseType || raw.typeLine) || 'Unknown Base';
+  const baseName = cleanGggName(raw.baseType) || cleanGggName(raw.typeLine) || 'Unknown Base';
   const name = cleanGggName(raw.name) || baseName;
-  const quality = extractNumericProp(raw.properties, 'Quality', 0);
+  const quality = extractNumericProp(raw.properties, ['Quality', '品质', '品質'], 0);
   const slot = resolveSlot(raw);
   const baseStats = getBaseItemStats(baseName, 0, game);
 
   const implicits = [
-    ...(raw.enchantMods ?? []),
-    ...(raw.implicitMods ?? []),
-  ].filter(Boolean);
+    ...extractModStrings(raw.enchantMods),
+    ...extractModStrings(raw.implicitMods),
+    ...extractModStrings(raw.utilityMods),
+  ];
   const explicits = [
-    ...(raw.fracturedMods ?? []),
-    ...(raw.explicitMods ?? []),
-    ...(raw.craftedMods ?? []),
-  ].filter(Boolean);
+    ...extractModStrings(raw.fracturedMods),
+    ...extractModStrings(raw.explicitMods),
+    ...extractModStrings(raw.craftedMods),
+    ...extractModStrings(raw.scourgeMods),
+    ...extractModStrings(raw.crucibleMods),
+    ...extractModStrings(raw.mutatedMods),
+  ];
+
+  const rawId =
+    typeof raw.id === 'string'
+      ? raw.id.trim()
+      : typeof raw.id === 'number' && Number.isFinite(raw.id)
+        ? String(raw.id)
+        : '';
 
   const item: Item = {
-    id: raw.id ? `ggg_${raw.id.slice(0, 12)}` : `ggg_item_${idx}_${Date.now()}`,
+    id: rawId ? `ggg_${rawId.slice(0, 12)}` : `ggg_item_${idx}_${Date.now()}`,
     name,
     baseName,
     rarity: mapFrameTypeToRarity(raw.frameType),
@@ -173,17 +253,28 @@ export function parseCharacterJsonToBuild(params: {
   const classes = getClassesForGame(game);
   const charMeta = itemsPayload.character;
 
-  // Match class or ascendancy name from GGG character payload
+  // Match class or ascendancy name from GGG / Tencent CN character payload
   let classId = classes[0]!.id;
   let ascendancyId = '';
-  const rawClass = charMeta?.class?.trim();
+  const rawClass = typeof charMeta?.class === 'string' ? charMeta.class.trim() : '';
   if (rawClass) {
-    const exactClass = classes.find((c) => c.id.toLowerCase() === rawClass.toLowerCase());
+    const rawClassLower = rawClass.toLowerCase();
+    const exactClass = classes.find(
+      (c) =>
+        c.id.toLowerCase() === rawClassLower ||
+        c.name.en.toLowerCase() === rawClassLower ||
+        c.name.zh === rawClass,
+    );
     if (exactClass) {
       classId = exactClass.id;
     } else {
       for (const c of classes) {
-        const asc = c.ascendancies.find((a) => a.id.toLowerCase() === rawClass.toLowerCase());
+        const asc = c.ascendancies.find(
+          (a) =>
+            a.id.toLowerCase() === rawClassLower ||
+            a.name.en.toLowerCase() === rawClassLower ||
+            a.name.zh === rawClass,
+        );
         if (asc) {
           classId = c.id;
           ascendancyId = asc.id;
@@ -195,12 +286,15 @@ export function parseCharacterJsonToBuild(params: {
 
   const startNodeId = tree.classStartNodeIds[classId] ?? Object.values(tree.classStartNodeIds)[0]!;
   const hashSet = new Set<number>([startNodeId]);
-  for (const h of passives.hashes ?? []) {
-    if (typeof h === 'number' && Number.isFinite(h)) hashSet.add(h);
-  }
-  for (const h of passives.hashes_ex ?? []) {
-    if (typeof h === 'number' && Number.isFinite(h)) hashSet.add(h);
-  }
+  const addPassiveHashes = (list: unknown) => {
+    if (!Array.isArray(list)) return;
+    for (const h of list) {
+      const n = typeof h === 'number' ? h : typeof h === 'string' && /^\d+$/.test(h.trim()) ? Number(h.trim()) : NaN;
+      if (Number.isFinite(n)) hashSet.add(n);
+    }
+  };
+  addPassiveHashes(passives.hashes);
+  addPassiveHashes(passives.hashes_ex);
 
   // Convert equipped items & extract socketed gems into SkillGroups
   const items: Record<string, Item> = {};
@@ -211,6 +305,7 @@ export function parseCharacterJsonToBuild(params: {
 
   const matchGemId = (gemName: string): string | undefined => {
     const clean = cleanGggName(gemName).replace(/\s+Support$/i, '').toLowerCase();
+    if (!clean) return undefined;
     const found = gemsCatalog.find(
       (g) =>
         g.name.en.replace(/\s+Support$/i, '').toLowerCase() === clean ||
@@ -220,7 +315,8 @@ export function parseCharacterJsonToBuild(params: {
   };
 
   let idx = 0;
-  for (const rawItem of itemsPayload.items ?? []) {
+  for (const rawItem of Array.isArray(itemsPayload.items) ? itemsPayload.items : []) {
+    if (!rawItem || typeof rawItem !== 'object') continue;
     idx++;
     const { item, slot } = convertRawItem(rawItem, game, idx);
     if (!slot) continue;
@@ -230,24 +326,29 @@ export function parseCharacterJsonToBuild(params: {
       activeFlaskSlots[slot] = true;
     }
 
-    if (rawItem.socketedItems && rawItem.socketedItems.length > 0) {
+    if (Array.isArray(rawItem.socketedItems) && rawItem.socketedItems.length > 0) {
       const groupGems: GemInstance[] = [];
       rawItem.socketedItems.forEach((sg, gi) => {
-        const gName = sg.baseType || sg.typeLine || '';
+        if (!sg || typeof sg !== 'object') return;
+        const gName = cleanGggName(sg.baseType) || cleanGggName(sg.typeLine);
         const gemId = matchGemId(gName);
         if (!gemId) return;
         groupGems.push({
           instanceId: `ggg_gem_${idx}_${gi}`,
           gemId,
-          level: extractNumericProp(sg.properties, 'Level', 20),
-          quality: extractNumericProp(sg.properties, 'Quality', 0),
+          level: extractNumericProp(sg.properties, ['Level', '等级', '等級'], 20),
+          quality: extractNumericProp(sg.properties, ['Quality', '品质', '品質'], 0),
           enabled: true,
         });
       });
       if (groupGems.length > 0) {
+        const firstGemLabel =
+          cleanGggName(rawItem.socketedItems[0]?.baseType) ||
+          cleanGggName(rawItem.socketedItems[0]?.typeLine) ||
+          'Skills';
         skills.push({
           id: `ggg_sg_${idx}`,
-          label: `${slot} (${rawItem.socketedItems[0]?.baseType ?? 'Skills'})`,
+          label: `${slot} (${firstGemLabel})`,
           enabled: true,
           slot,
           gems: groupGems,
@@ -285,11 +386,22 @@ export function parseCharacterJsonToBuild(params: {
     mainSkillGroupId = sgId;
   }
 
-  const level = Math.max(1, Math.min(100, charMeta?.level ?? 90));
+  const rawLevel =
+    typeof charMeta?.level === 'number'
+      ? charMeta.level
+      : typeof charMeta?.level === 'string'
+        ? Number(charMeta.level)
+        : NaN;
+  const level = Number.isFinite(rawLevel) ? Math.max(1, Math.min(100, Math.trunc(rawLevel))) : 90;
+  const charMetaName = typeof charMeta?.name === 'string' ? charMeta.name.trim() : '';
   const buildName =
     params.characterName?.trim() ||
-    charMeta?.name?.trim() ||
+    charMetaName ||
     `${rawClass || classId} (Lv.${level})`;
+  const leagueLabel =
+    typeof charMeta?.league === 'string' && charMeta.league.trim()
+      ? charMeta.league.trim()
+      : 'Standard';
 
   return {
     id: `char_${Date.now()}`,
@@ -314,7 +426,7 @@ export function parseCharacterJsonToBuild(params: {
     equipped,
     ...(Object.keys(activeFlaskSlots).length > 0 ? { activeFlaskSlots } : {}),
     config: createDefaultConfig(),
-    notes: `Imported from GGG/Tencent Character Profile (${charMeta?.league ?? 'Standard'}).`,
+    notes: `Imported from GGG/Tencent Character Profile (${leagueLabel}).`,
   };
 }
 
