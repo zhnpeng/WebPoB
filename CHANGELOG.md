@@ -1,3 +1,7 @@
+## v0.4.3 - 2026-12-02
+
+- Fix PoE 1 nested Cluster Jewel subgraph geometry (exact PoB 1 orbit radii for Large/Medium/Small rings and all 42 expansion socket proxies), child socket occupancy/tooltip/click bindings, PoB XML size=0 expansion socket preservation, and hierarchical Passive & Cluster Jewels visibility/editing/comparison in ItemsTab across EN/ZH-CN/ZH-TW
+
 ## v0.4.2 - 2026-12-01
 
 - Frontend load performance optimization: externalize 4,835 official i18n item templates to shared static JSON with lazy per-rule regex compilation (-52% webpob-data gzip, -25% eager first-paint JS+CSS, -19% calc.worker gzip, 0 eager regex compilation on boot), boot and warm calc Web Worker in parallel with Stage 1 loading, and defer worker unique catalog loading to RANK_UNIQUES
