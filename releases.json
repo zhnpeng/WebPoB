@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.4.6",
+      "tag": "v0.4.6",
+      "commit": "869a838",
+      "deploymentId": "52fb021b-3533-4066-9989-e332e30fa9a2",
+      "previewUrl": "https://52fb021b.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix Tencent CN PoE 1 character import crash with non-string mod sanitization; add PoE 2 Decree of Loyalty mechanics, Sigil of Power 0-4 stages, Heroic Tragedy Very Large (1800px) radius alignment, jewel transparency hints, and worker-backed best DPS skill auto-selection",
+      "status": "active",
+      "deployedAt": "2026-12-02T23:51:08.807Z"
+    },
+    {
       "version": "0.4.5",
       "tag": "v0.4.5",
       "commit": "c4fedea",
@@ -11,7 +22,7 @@
       "previewUrl": "https://1eb2d6f2.webpob.pages.dev",
       "branch": "main",
       "notes": "Support optional VITE_DATA_CDN_BASE versioned static data acceleration with automatic same-origin fallback, circuit breaker, and Service Worker v7",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-02T12:54:05.441Z"
     },
     {
@@ -234,5 +245,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-02T12:54:05.441Z"
+  "updatedAt": "2026-12-02T23:51:08.807Z"
 }
