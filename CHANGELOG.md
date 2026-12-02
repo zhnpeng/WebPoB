@@ -1,3 +1,7 @@
+## v0.4.6 - 2026-12-02
+
+- Fix Tencent CN PoE 1 character import crash with non-string mod sanitization; add PoE 2 Decree of Loyalty mechanics, Sigil of Power 0-4 stages, Heroic Tragedy Very Large (1800px) radius alignment, jewel transparency hints, and worker-backed best DPS skill auto-selection
+
 ## v0.4.5 - 2026-12-02
 
 - Support optional VITE_DATA_CDN_BASE versioned static data acceleration with automatic same-origin fallback, circuit breaker, and Service Worker v7
