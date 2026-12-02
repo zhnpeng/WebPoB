@@ -1,3 +1,7 @@
+## v0.4.5 - 2026-12-02
+
+- Support optional VITE_DATA_CDN_BASE versioned static data acceleration with automatic same-origin fallback, circuit breaker, and Service Worker v7
+
 ## v0.4.4 - 2026-12-02
 
 - perf: versioned /data/* Cache-First SW v6, first-load bundle slimming, and lazy-loaded catalogs for faster CN loading
