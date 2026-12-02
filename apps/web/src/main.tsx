@@ -5,10 +5,10 @@ import './index.css';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
+import { useWebPobStore } from './store/useWebPobStore';
 import { bootCalcWorkerEarly } from './workers/calcWorkerClient';
 
 installVitePreloadErrorHandler();
-bootCalcWorkerEarly();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -18,8 +18,66 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('/sw.js').catch(() => {
-    // ignore SW registration failure in restricted environments
+// Defer Worker bundle download until after first animation frame so FCP/LCP CSS+JS never contend on slow links
+if (typeof requestAnimationFrame === 'function') {
+  requestAnimationFrame(() => {
+    setTimeout(bootCalcWorkerEarly, 0);
   });
+} else {
+  bootCalcWorkerEarly();
+}
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  const registerAndWarmSw = () => {
+    void navigator.serviceWorker
+      .register('/sw.js')
+      .then(() => navigator.serviceWorker.ready)
+      .then((reg) => {
+        const postWarmUrls = () => {
+          const worker = reg.active ?? navigator.serviceWorker.controller;
+          if (!worker || typeof performance === 'undefined' || !performance.getEntriesByType) return;
+          const urls = performance
+            .getEntriesByType('resource')
+            .map((entry) => entry.name)
+            .filter(
+              (u) =>
+                u.startsWith(window.location.origin) &&
+                (u.includes('/assets/') || (u.includes('/data/') && u.includes('?v='))),
+            );
+          if (urls.length > 0) {
+            worker.postMessage({ type: 'WARM_CACHE_URLS', urls: [...new Set(urls)] });
+          }
+        };
+        const schedulePostWarm = () => {
+          const ric = (
+            window as unknown as {
+              requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void;
+            }
+          ).requestIdleCallback;
+          if (ric) {
+            ric(postWarmUrls, { timeout: 2500 });
+          } else {
+            setTimeout(postWarmUrls, 800);
+          }
+        };
+        if (useWebPobStore.getState().calcReady) {
+          schedulePostWarm();
+        } else {
+          const unsub = useWebPobStore.subscribe((state) => {
+            if (state.calcReady) {
+              unsub();
+              schedulePostWarm();
+            }
+          });
+        }
+      })
+      .catch(() => {
+        // ignore SW registration failure in restricted environments
+      });
+  };
+  if (document.readyState === 'complete') {
+    registerAndWarmSw();
+  } else {
+    window.addEventListener('load', registerAndWarmSw, { once: true });
+  }
 }

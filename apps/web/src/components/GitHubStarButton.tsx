@@ -3,11 +3,11 @@ import { Star } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
 import {
-  fetchGitHubStarCount,
   formatGitHubStarCount,
   GITHUB_REPO_SLUG,
   GITHUB_REPO_URL,
   readCachedGitHubStars,
+  scheduleIdleGitHubStarFetch,
 } from '../utils/githubRepo';
 
 interface GitHubStarButtonProps {
@@ -43,15 +43,9 @@ export function GitHubStarButton({
   });
 
   useEffect(() => {
-    let active = true;
-    void fetchGitHubStarCount().then((count) => {
-      if (active && count !== null) {
-        setStarCount(count);
-      }
+    return scheduleIdleGitHubStarFetch((count) => {
+      setStarCount(count);
     });
-    return () => {
-      active = false;
-    };
   }, []);
 
   const formattedCount = formatGitHubStarCount(starCount);

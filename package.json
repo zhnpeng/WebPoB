@@ -13,6 +13,8 @@
     "typecheck": "pnpm -r typecheck",
     "sync:data": "tsx scripts/sync-data/src/index.ts",
     "sync:lua": "tsx scripts/sync-data/src/exportFromLua.ts",
+    "sync:hashes": "node scripts/sync-manifest-hashes.mjs",
+    "check:hashes": "node scripts/sync-manifest-hashes.mjs --check",
     "oracle:generate": "tsx scripts/oracle-diff/src/generate.ts",
     "oracle:diff": "tsx scripts/oracle-diff/src/diff.ts",
     "test:e2e:ninja": "node scripts/verify-ninja-e2e.mjs",

@@ -39,6 +39,7 @@ import {
   getTreeForGame,
   getUniquesForGame,
   instantiateUniqueItem,
+  loadOfficialUniques,
   isBloodlineAscendancyId,
   normalizeAscendancyTreeKey,
 } from '@webpob/data';
@@ -194,6 +195,19 @@ export function PassiveTreeCanvas() {
   const prevAscRef = useRef<string>(build.ascendancyId);
   const prevSecondaryAscRef = useRef<string>(build.secondaryAscendancyId ?? '');
   const lastAutoFrameKeyRef = useRef<string>('');
+
+  const [, setUniquesLoadedTick] = useState(0);
+  useEffect(() => {
+    if (jewelModalNodeId === null) return;
+    let alive = true;
+    void useWebPobStore.getState().ensureBuildCodecDataLoaded(build.game);
+    void loadOfficialUniques(build.game, '/data').then(() => {
+      if (alive) setUniquesLoadedTick((n) => n + 1);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [jewelModalNodeId, build.game]);
 
   useEffect(() => {
     let alive = true;

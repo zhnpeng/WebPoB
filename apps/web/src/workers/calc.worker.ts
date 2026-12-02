@@ -173,15 +173,18 @@ const overlayPromises = new Map<string, Promise<unknown>>();
 function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<unknown> {
   let coreTask = gameCoreDataPromises.get(game);
   if (!coreTask) {
-    coreTask = Promise.all([
-      loadOfficialItemTemplates('/data'),
-      loadOfficialClasses(game, '/data'),
-      loadOfficialBaseItems(game),
-      loadOfficialStatMatcher(game, '/data'),
-      loadOfficialPassiveMods(game, '/data'),
-      game === 'poe1' ? loadOfficialClusterNotables() : Promise.resolve(0),
-      game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
-    ])
+    coreTask = loadDataManifest('/data')
+      .then((manifest) =>
+        Promise.all([
+          loadOfficialItemTemplates('/data', manifest?.hashes?.['i18n-item-templates.json']),
+          loadOfficialClasses(game, '/data'),
+          loadOfficialBaseItems(game, '/data'),
+          loadOfficialStatMatcher(game, '/data'),
+          loadOfficialPassiveMods(game, '/data'),
+          game === 'poe1' ? loadOfficialClusterNotables('/data') : Promise.resolve(0),
+          game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
+        ]),
+      )
       .then(() => undefined)
       .catch((err) => {
         gameCoreDataPromises.delete(game);

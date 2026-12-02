@@ -179,7 +179,7 @@ const POE1_EDGES: Array<[number, number]> = [
 
 export const POE1_TREE: PassiveTreeData = buildRadialTree(
   'poe1',
-  '3_26',
+  '3_30',
   POE1_SEEDS,
   POE1_EDGES,
   {
@@ -299,7 +299,7 @@ const POE2_EDGES: Array<[number, number]> = [
 
 export const POE2_TREE: PassiveTreeData = buildRadialTree(
   'poe2',
-  '0_2',
+  '0_5',
   POE2_SEEDS,
   POE2_EDGES,
   {

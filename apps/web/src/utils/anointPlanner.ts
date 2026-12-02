@@ -1,4 +1,5 @@
 import type { Build, GameId, Item, Locale, PassiveNode, PassiveTreeData } from '@webpob/core';
+import { loadDataManifest, resolveVersionedDataUrl } from '@webpob/data';
 import { localizeStatLine, localizeText } from '@webpob/i18n';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 
@@ -45,10 +46,16 @@ const recipeCache = new Map<GameId, Promise<AnointRecipes>>();
 export function loadAnointRecipes(game: GameId): Promise<AnointRecipes> {
   let pending = recipeCache.get(game);
   if (!pending) {
-    pending = fetch(`/data/${game}-anoint-recipes.json`).then(response => {
-      if (!response.ok) throw new Error('Recipe data unavailable');
-      return response.json() as Promise<AnointRecipes>;
-    }).catch(error => { recipeCache.delete(game); throw error; });
+    pending = loadDataManifest('/data')
+      .then((manifest) => fetch(resolveVersionedDataUrl('/data', `${game}-anoint-recipes.json`, manifest)))
+      .then((response) => {
+        if (!response.ok) throw new Error('Recipe data unavailable');
+        return response.json() as Promise<AnointRecipes>;
+      })
+      .catch((error) => {
+        recipeCache.delete(game);
+        throw error;
+      });
     recipeCache.set(game, pending);
   }
   return pending;

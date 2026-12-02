@@ -531,10 +531,18 @@ export function hasOfficialItemTemplatesLoaded(): boolean {
  * Fetches and registers /data/i18n-item-templates.json in browser / Web Worker environments.
  * Deduplicated and idempotent; returns the number of registered templates.
  */
-export async function loadOfficialItemTemplates(basePath = '/data'): Promise<number> {
+export async function loadOfficialItemTemplates(
+  basePath = '/data',
+  versionHash?: string,
+): Promise<number> {
   if (officialTemplateCount > 0) return officialTemplateCount;
   if (officialTemplatesLoadPromise) return officialTemplatesLoadPromise;
-  const url = `${basePath.replace(/\/+$/, '')}/i18n-item-templates.json`;
+  const cleanBase = basePath.replace(/\/+$/, '');
+  const hashParam =
+    typeof versionHash === 'string' && versionHash.trim().length > 0
+      ? `?v=${encodeURIComponent(versionHash.trim())}`
+      : '';
+  const url = `${cleanBase}/i18n-item-templates.json${hashParam}`;
   officialTemplatesLoadPromise = fetch(url)
     .then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);

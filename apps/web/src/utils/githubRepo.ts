@@ -96,8 +96,21 @@ export interface FetchGitHubStarOptions {
   fetchImpl?: typeof fetch;
   now?: number;
   ttlMs?: number;
+  timeoutMs?: number;
   endpoint?: string;
   bypassDedupe?: boolean;
+}
+
+function createTimeoutSignal(timeoutMs: number): { signal?: AbortSignal; clear: () => void } {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return { signal: AbortSignal.timeout(timeoutMs), clear: () => {} };
+  }
+  if (typeof AbortController !== 'undefined') {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return { signal: controller.signal, clear: () => clearTimeout(timer) };
+  }
+  return { clear: () => {} };
 }
 
 /**
@@ -112,6 +125,7 @@ export async function fetchGitHubStarCount(
   const storage = options.storage !== undefined ? options.storage : getDefaultStorage();
   const now = options.now ?? Date.now();
   const ttlMs = options.ttlMs ?? GITHUB_STAR_CACHE_TTL_MS;
+  const timeoutMs = options.timeoutMs ?? 3000;
   const cached = readCachedGitHubStars(storage);
 
   if (cached && now - cached.fetchedAt < ttlMs) {
@@ -123,13 +137,12 @@ export async function fetchGitHubStarCount(
     if (!fetchFn) {
       return cached?.count ?? null;
     }
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 4000) : null;
+    const { signal, clear } = createTimeoutSignal(timeoutMs);
     try {
       const res = await fetchFn(options.endpoint ?? GITHUB_STAR_PROXY_PATH, {
         method: 'GET',
         headers: { Accept: 'application/json' },
-        ...(controller ? { signal: controller.signal } : {}),
+        ...(signal ? { signal } : {}),
       });
       if (!res.ok) {
         return cached?.count ?? null;
@@ -148,7 +161,7 @@ export async function fetchGitHubStarCount(
     } catch {
       return cached?.count ?? null;
     } finally {
-      if (timer) clearTimeout(timer);
+      clear();
     }
   };
 
@@ -161,4 +174,90 @@ export async function fetchGitHubStarCount(
     });
   }
   return inflightStarRequest;
+}
+
+export interface IdleStarScheduleWindow {
+  document?: { readyState?: string };
+  addEventListener?: (type: string, listener: () => void, options?: { once?: boolean }) => void;
+  removeEventListener?: (type: string, listener: () => void) => void;
+  requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  cancelIdleCallback?: (handle: number) => void;
+  setTimeout: typeof setTimeout;
+  clearTimeout: typeof clearTimeout;
+}
+
+/**
+ * Schedules GitHub star count resolution strictly AFTER `window.load` + browser idle time
+ * (unless fresh `localStorage` cache is already available synchronously), ensuring
+ * cross-border `api.github.com` latency never delays `FCP`, `LCP`, or `pageLoadTime`.
+ */
+export function scheduleIdleGitHubStarFetch(
+  onResolved: (count: number) => void,
+  options: FetchGitHubStarOptions & {
+    win?: IdleStarScheduleWindow;
+    idleDelayMs?: number;
+  } = {},
+): () => void {
+  const storage = options.storage !== undefined ? options.storage : getDefaultStorage();
+  const now = options.now ?? Date.now();
+  const ttlMs = options.ttlMs ?? GITHUB_STAR_CACHE_TTL_MS;
+  const cached = readCachedGitHubStars(storage);
+  if (cached && now - cached.fetchedAt < ttlMs) {
+    onResolved(cached.count);
+    return () => {};
+  }
+
+  const win: IdleStarScheduleWindow | undefined =
+    options.win ?? (typeof window !== 'undefined' ? (window as unknown as IdleStarScheduleWindow) : undefined);
+  if (!win) return () => {};
+
+  let cancelled = false;
+  let idleHandle: number | null = null;
+  let timerHandle: ReturnType<typeof setTimeout> | null = null;
+
+  const triggerFetch = () => {
+    if (cancelled) return;
+    void fetchGitHubStarCount(options).then((count) => {
+      if (!cancelled && count !== null) {
+        onResolved(count);
+      }
+    });
+  };
+
+  const scheduleAfterLoad = () => {
+    if (cancelled) return;
+    const delayMs = options.idleDelayMs ?? 1200;
+    timerHandle = win.setTimeout(() => {
+      timerHandle = null;
+      if (cancelled) return;
+      if (typeof win.requestIdleCallback === 'function') {
+        idleHandle = win.requestIdleCallback(triggerFetch, { timeout: 2500 });
+      } else {
+        triggerFetch();
+      }
+    }, delayMs);
+  };
+
+  if (win.document?.readyState === 'complete') {
+    scheduleAfterLoad();
+  } else if (typeof win.addEventListener === 'function') {
+    win.addEventListener('load', scheduleAfterLoad, { once: true });
+  } else {
+    scheduleAfterLoad();
+  }
+
+  return () => {
+    cancelled = true;
+    if (typeof win.removeEventListener === 'function') {
+      win.removeEventListener('load', scheduleAfterLoad);
+    }
+    if (timerHandle !== null) {
+      win.clearTimeout(timerHandle);
+      timerHandle = null;
+    }
+    if (idleHandle !== null && typeof win.cancelIdleCallback === 'function') {
+      win.cancelIdleCallback(idleHandle);
+      idleHandle = null;
+    }
+  };
 }

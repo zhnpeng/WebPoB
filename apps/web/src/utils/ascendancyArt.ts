@@ -1,3 +1,5 @@
+import { getDataManifest, loadDataManifest, resolveVersionedDataUrl } from '@webpob/data';
+
 export interface Poe1SpriteRect {
   x: number;
   y: number;
@@ -31,7 +33,8 @@ let cachedManifest: AscendancyArtManifest | null = null;
 export function loadAscendancyArtManifest(): Promise<AscendancyArtManifest | null> {
   if (cachedManifest) return Promise.resolve(cachedManifest);
   if (!manifestPromise) {
-    manifestPromise = fetch('/data/ascendancy-art.json')
+    manifestPromise = loadDataManifest('/data')
+      .then((manifest) => fetch(resolveVersionedDataUrl('/data', 'ascendancy-art.json', manifest)))
       .then((r) => (r.ok ? (r.json() as Promise<AscendancyArtManifest>) : null))
       .then((data) => {
         cachedManifest = data;
@@ -49,7 +52,10 @@ const imageCallbacks = new Map<string, Set<() => void>>();
  * Returns a ready-to-draw `HTMLImageElement` if already loaded, or starts lazy-loading it
  * and invokes `onLoad` once complete so the Canvas can repaint cleanly.
  */
-export function getCachedArtImage(url: string, onLoad?: () => void): HTMLImageElement | null {
+export function getCachedArtImage(rawUrl: string, onLoad?: () => void): HTMLImageElement | null {
+  const url = rawUrl.startsWith('/data/')
+    ? resolveVersionedDataUrl('/data', rawUrl.slice('/data/'.length), getDataManifest())
+    : rawUrl;
   const existing = imageCache.get(url);
   if (existing) {
     if (existing.complete && existing.naturalWidth > 0) return existing;

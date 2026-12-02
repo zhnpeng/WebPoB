@@ -1,6 +1,7 @@
 import type { EquipmentSlotId, GameId, Item } from '@webpob/core';
 import { getBaseItemStats } from './baseItems.js';
 import { applyLocaleOverlayToUniques } from './localeOverlay.js';
+import { loadDataManifest, resolveVersionedDataUrl } from './manifestResolver.js';
 
 export interface CompactUniqueEntry {
   en: string;
@@ -126,13 +127,24 @@ export function registerUniques(payload: CompactUniquesPayload): number {
   return payload.uniques.length;
 }
 
+const uniquesLoadPromises: Partial<Record<GameId, Promise<number>>> = {};
+
 export async function loadOfficialUniques(game: GameId, basePath = '/data'): Promise<number> {
   if (loadedUniquesFlag[game]) return registeredUniques[game].length;
-  const url = `${basePath.replace(/\/+$/, '')}/${OFFICIAL_UNIQUES_FILES[game]}`;
-  const res = await fetch(url);
-  if (!res.ok) return 0;
-  const payload = (await res.json()) as CompactUniquesPayload;
-  return registerUniques(payload);
+  if (uniquesLoadPromises[game]) return uniquesLoadPromises[game]!;
+  const promise = (async () => {
+    const manifest = await loadDataManifest(basePath);
+    const file = manifest?.games?.[game]?.uniques ?? OFFICIAL_UNIQUES_FILES[game];
+    const url = resolveVersionedDataUrl(basePath, file, manifest);
+    const res = await fetch(url);
+    if (!res.ok) return 0;
+    const payload = (await res.json()) as CompactUniquesPayload;
+    return registerUniques(payload);
+  })().finally(() => {
+    delete uniquesLoadPromises[game];
+  });
+  uniquesLoadPromises[game] = promise;
+  return promise;
 }
 
 export function getUniquesForGame(game: GameId): CompactUniqueEntry[] {

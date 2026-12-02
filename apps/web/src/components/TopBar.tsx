@@ -1,13 +1,15 @@
-import { useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import { Check, ChevronDown, Download, FileText, FolderOpen, Globe, Image as ImageIcon, Link2, Menu, PlusCircle, Redo2, RotateCcw, Search, Swords, Undo2, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import { getAvailableBloodlinesForTree, getClassesForGame, getTreeForGame, type BloodlineAscendancyDef } from '@webpob/data';
-import { encodeBuildToPobCode } from '@webpob/codec';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { buildSummaryToMarkdown, downloadBuildSummaryPng } from '../utils/exportBuildCard';
-import { BuildLibraryModal } from './BuildLibraryModal';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { GitHubStarButton } from './GitHubStarButton';
+
+const BuildLibraryModal = lazyWithRetry(() =>
+  import('./BuildLibraryModal').then((m) => ({ default: m.BuildLibraryModal })),
+);
 
 const LOCALE_OPTIONS: ReadonlyArray<{ id: Locale; shortLabel: string; label: string; sub: string }> = [
   { id: 'zh-CN', shortLabel: '简中', label: '简体中文', sub: '国服' },
@@ -76,6 +78,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
 
   const handleCopyShareUrl = async () => {
     try {
+      const { encodeBuildToPobCode } = await import('@webpob/codec');
       const code = encodeBuildToPobCode(build);
       const url = `${window.location.origin}${window.location.pathname}#pob=${code}`;
       window.history.replaceState(null, '', `#pob=${code}`);
@@ -89,6 +92,10 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
 
   const handleCopyMarkdown = async () => {
     try {
+      const [{ encodeBuildToPobCode }, { buildSummaryToMarkdown }] = await Promise.all([
+        import('@webpob/codec'),
+        import('../utils/exportBuildCard'),
+      ]);
       const code = encodeBuildToPobCode(build);
       const url = `${window.location.origin}${window.location.pathname}#pob=${code}`;
       const md = buildSummaryToMarkdown(build, calc, locale, url);
@@ -100,6 +107,11 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     }
     setCardMenuOpen(false);
     setMobileMenuOpen(false);
+  };
+
+  const handleDownloadPng = async () => {
+    const { downloadBuildSummaryPng } = await import('../utils/exportBuildCard');
+    downloadBuildSummaryPng(build, calc, locale);
   };
 
   const betaBadge = Object.values(experiments).some(Boolean) ? (
@@ -405,7 +417,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               <button
                 type="button"
                 onClick={() => {
-                  downloadBuildSummaryPng(build, calc, locale);
+                  void handleDownloadPng();
                   setMobileMenuOpen(false);
                 }}
                 className="flex items-center gap-2 rounded px-2.5 py-2 bg-[#161b29] hover:bg-[#1f263a] border border-[#2a3147] text-amber-200 cursor-pointer"
@@ -721,7 +733,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               <button
                 type="button"
                 onClick={() => {
-                  downloadBuildSummaryPng(build, calc, locale);
+                  void handleDownloadPng();
                   setCardMenuOpen(false);
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[#1d2438] text-amber-200 cursor-pointer text-left"
@@ -804,7 +816,11 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         <GitHubStarButton locale={locale} />
       </div>
       </div>
-      <BuildLibraryModal open={libraryOpen} onClose={() => setLibraryOpen(false)} />
+      {libraryOpen && (
+        <Suspense fallback={null}>
+          <BuildLibraryModal open={libraryOpen} onClose={() => setLibraryOpen(false)} />
+        </Suspense>
+      )}
     </header>
   );
 }

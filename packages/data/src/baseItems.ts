@@ -1,4 +1,5 @@
 import type { ArmourBaseStats, GameId, WeaponBaseStats } from '@webpob/core';
+import { loadDataManifest, resolveVersionedDataUrl } from './manifestResolver.js';
 
 export interface BaseItemStatsEntry {
   armour?: ArmourBaseStats;
@@ -376,13 +377,24 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
   return count;
 }
 
+const basesLoadPromises: Partial<Record<GameId, Promise<number>>> = {};
+
 export async function loadOfficialBaseItems(game: GameId, basePath = '/data'): Promise<number> {
   if (loadedBasesFlag[game]) return Object.keys(dynamicBases[game]).length;
-  const url = `${basePath.replace(/\/+$/, '')}/${OFFICIAL_BASES_FILES[game]}`;
-  const res = await fetch(url);
-  if (!res.ok) return 0;
-  const payload = (await res.json()) as CompactBaseItemsPayload;
-  return registerBaseItems(payload);
+  if (basesLoadPromises[game]) return basesLoadPromises[game]!;
+  const promise = (async () => {
+    const manifest = await loadDataManifest(basePath);
+    const file = manifest?.games?.[game]?.bases ?? OFFICIAL_BASES_FILES[game];
+    const url = resolveVersionedDataUrl(basePath, file, manifest);
+    const res = await fetch(url);
+    if (!res.ok) return 0;
+    const payload = (await res.json()) as CompactBaseItemsPayload;
+    return registerBaseItems(payload);
+  })().finally(() => {
+    delete basesLoadPromises[game];
+  });
+  basesLoadPromises[game] = promise;
+  return promise;
 }
 
 /**

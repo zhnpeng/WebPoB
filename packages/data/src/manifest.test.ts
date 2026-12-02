@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,7 @@ import {
   loadOfficialTree,
   registerDataManifest,
   resolveTreeFileFromManifest,
+  resolveVersionedDataUrl,
   type DataManifest,
 } from './treeLoader.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
@@ -125,6 +127,66 @@ describe('manifest.json data contract', () => {
         expect(Array.isArray(payload.nodes)).toBe(true);
       }
     }
+  });
+
+  it('maintains 100% SHA-256 content hash parity across every static file in apps/web/public/data', () => {
+    const manifest = readJson<DataManifest>(manifestPath);
+    expect(manifest.hashes).toBeDefined();
+    const hashes = manifest.hashes ?? {};
+
+    const expected: Record<string, string> = {};
+    const walk = (dir: string, prefix = '') => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue;
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (rel === 'manifest.json' || rel === 'timeless-r2' || rel.startsWith('timeless-r2/')) continue;
+        const abs = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(abs, rel);
+        else if (entry.isFile()) {
+          expected[rel] = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex').slice(0, 10);
+        }
+      }
+    };
+    walk(PUBLIC_DATA_DIR);
+
+    const mismatches: string[] = [];
+    for (const [rel, sha] of Object.entries(expected)) {
+      if (hashes[rel] !== sha) {
+        mismatches.push(`${rel}: expected ${sha}, got ${hashes[rel] ?? '(missing)'} (run node scripts/sync-manifest-hashes.mjs)`);
+      }
+    }
+    for (const rel of Object.keys(hashes)) {
+      if (!(rel in expected)) {
+        mismatches.push(`${rel}: stale hash entry for deleted file`);
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+});
+
+describe('resolveVersionedDataUrl', () => {
+  it('appends ?v=<hash> for hashed data files, keeps manifest.json unversioned, and falls back cleanly when hash is absent', () => {
+    const withHashes: DataManifest = {
+      ...sampleManifest(),
+      hashes: {
+        'poe1-tree-3_30.json': 'a1b2c3d4e5',
+        'timeless/poe1-lethal-pride.bin': '9988776655',
+      },
+    };
+    expect(resolveVersionedDataUrl('/data', 'manifest.json', withHashes)).toBe('/data/manifest.json');
+    expect(resolveVersionedDataUrl('/data/', 'poe1-tree-3_30.json', withHashes)).toBe(
+      '/data/poe1-tree-3_30.json?v=a1b2c3d4e5',
+    );
+    expect(resolveVersionedDataUrl('/data', '/data/timeless/poe1-lethal-pride.bin', withHashes)).toBe(
+      '/data/timeless/poe1-lethal-pride.bin?v=9988776655',
+    );
+    // Missing hash entry or null manifest stays backward-compatible without ?v=
+    expect(resolveVersionedDataUrl('/data', 'poe1-tree-3_25.json', withHashes)).toBe(
+      '/data/poe1-tree-3_25.json',
+    );
+    expect(resolveVersionedDataUrl('/data', 'poe1-tree-3_30.json', null)).toBe(
+      '/data/poe1-tree-3_30.json',
+    );
   });
 });
 
@@ -473,5 +535,39 @@ describe('loadOfficialTree / loadOfficialClasses manifest resolution', () => {
     globalThis.fetch = (async () => new Response('nope', { status: 404 })) as typeof fetch;
     const loaded = await loadOfficialClasses('poe1', '/data');
     expect(loaded).toEqual(POE1_CLASSES);
+  });
+
+  it('appends ?v=<hash> automatically in loadOfficialTree and loadOfficialClasses when manifest.hashes is populated', async () => {
+    registerDataManifest({
+      ...sampleManifest(),
+      hashes: {
+        'poe1-tree-3_25.json': 'deadbeef01',
+        'poe1-classes.json': 'cafebabe02',
+      },
+    });
+    // Reset any cached 3_25 tree so loadOfficialTree issues fetch
+    for (const ver of getLoadedTreeVersions('poe1')) {
+      registerTreeData({ ...makeTree('poe1', ver), isOfficialFull: false });
+    }
+    const requestedUrls: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes('poe1-classes.json')) {
+        return new Response(JSON.stringify({ game: 'poe1', version: '3_30', classes: POE1_CLASSES }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify(makeCompactPayload('poe1', '3_25')), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    await loadOfficialTree('poe1', '/data', '3_25');
+    await loadOfficialClasses('poe1', '/data');
+    expect(requestedUrls).toContain('/data/poe1-tree-3_25.json?v=deadbeef01');
+    expect(requestedUrls).toContain('/data/poe1-classes.json?v=cafebabe02');
   });
 });

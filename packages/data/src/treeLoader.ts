@@ -174,108 +174,28 @@ export const OFFICIAL_CLASSES_FILES: Record<GameId, string> = {
   poe2: 'poe2-classes.json',
 };
 
-/**
- * Display-layer data contract published by the data pipeline in
- * `apps/web/public/data/manifest.json`. Lets the frontend discover tree versions,
- * classes and other datasets without any hardcoded `3_30` / `0_5` constants.
- */
-export interface DataManifestGame {
-  latestTreeVersion: string;
-  trees: Record<string, string>;
-  classes: string;
-  gems: string;
-  bases: string;
-  uniques: string;
-  clusters?: string;
-  ascendancyArt?: string;
-  timelessJewels?: string;
-  runes?: string;
-  statMatcher?: string;
-  passiveMods?: string;
-  /** Optional on-demand locale overlay files (e.g. `{ "zh-TW": "poe1-i18n-zh-TW.json" }`). */
-  i18n?: Partial<Record<Locale, string>>;
-}
+import {
+  getDataManifest,
+  loadDataManifest,
+  registerDataManifest,
+  resolveTreeFileFromManifest,
+  resolveVersionedDataUrl,
+  type DataManifest,
+  type DataManifestGame,
+} from './manifestResolver.js';
 
-export interface DataManifest {
-  schemaVersion: number;
-  generatedAt: string;
-  source: string;
-  games: Record<GameId, DataManifestGame>;
-}
-
-let cachedManifest: DataManifest | null = null;
-let manifestLoadPromise: Promise<DataManifest | null> | null = null;
+export {
+  getDataManifest,
+  loadDataManifest,
+  registerDataManifest,
+  resolveTreeFileFromManifest,
+  resolveVersionedDataUrl,
+  type DataManifest,
+  type DataManifestGame,
+};
 
 const normalizeVersionKey = (version?: string): string =>
   String(version ?? '').trim().toLowerCase().replace(/^v/, '').replace(/[.-]/g, '_');
-
-/** Registers a manifest in memory (e.g. from `fetch` or a Vite JSON import). */
-export function registerDataManifest(manifest: DataManifest | null): void {
-  cachedManifest = manifest;
-  manifestLoadPromise = null;
-}
-
-/** Returns the currently cached manifest, if one has been loaded. */
-export function getDataManifest(): DataManifest | null {
-  return cachedManifest;
-}
-
-/**
- * Fetches and caches `manifest.json`. Returns `null` (without throwing) when the
- * manifest is unavailable so unit tests / offline builds fall back to the
- * hardcoded `OFFICIAL_TREE_FILES` constants.
- */
-export async function loadDataManifest(basePath = '/data'): Promise<DataManifest | null> {
-  if (cachedManifest) return cachedManifest;
-  if (manifestLoadPromise) return manifestLoadPromise;
-  const url = `${basePath.replace(/\/+$/, '')}/manifest.json`;
-  manifestLoadPromise = (async () => {
-    try {
-      if (typeof fetch !== 'function') return null;
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const manifest = (await res.json()) as DataManifest;
-      if (!manifest || !manifest.games) return null;
-      cachedManifest = manifest;
-      return manifest;
-    } catch {
-      return null;
-    }
-  })();
-  return manifestLoadPromise;
-}
-
-/** Resolves the tree filename for `game`/`treeVersion` from the manifest, if available. */
-export function resolveTreeFileFromManifest(
-  manifest: DataManifest | null,
-  game: GameId,
-  treeVersion?: string,
-): string | undefined {
-  const entry = manifest?.games?.[game];
-  if (!entry?.trees) return undefined;
-  const key = normalizeVersionKey(treeVersion);
-  if (key && entry.trees[key]) return entry.trees[key];
-  if (key) {
-    const match = Object.keys(entry.trees).find((k) => normalizeVersionKey(k) === key);
-    if (match) return entry.trees[match];
-    // Alternate/Phrecia historical trees (e.g. `3_27_alternate`) should fall back to the
-    // latest `*_alternate` tree in the manifest rather than the standard tree so alternate
-    // ascendancy nodes remain resolvable.
-    if (key.endsWith('_alternate')) {
-      const altKeys = Object.keys(entry.trees)
-        .filter((k) => normalizeVersionKey(k).endsWith('_alternate'))
-        .sort();
-      const latestAlt = altKeys[altKeys.length - 1];
-      if (latestAlt && entry.trees[latestAlt]) return entry.trees[latestAlt];
-    }
-  }
-  const latest = entry.latestTreeVersion;
-  if (latest && entry.trees[latest]) return entry.trees[latest];
-  const latestKey = Object.keys(entry.trees).find((k) => normalizeVersionKey(k) === normalizeVersionKey(latest));
-  if (latestKey) return entry.trees[latestKey];
-  const first = Object.values(entry.trees)[0];
-  return first;
-}
 
 export const OFFICIAL_GEMS_FILES: Record<GameId, string> = {
   poe1: 'poe1-gems.json',
@@ -632,7 +552,7 @@ export async function loadOfficialTree(
 
   const manifest = await loadDataManifest(basePath);
   const file = resolveTreeFileFromManifest(manifest, game, treeVersion) ?? OFFICIAL_TREE_FILES[game];
-  const url = `${basePath.replace(/\/+$/, '')}/${file}`;
+  const url = resolveVersionedDataUrl(basePath, file, manifest);
   const res = await fetch(url);
   if (!res.ok) {
     if (hasOfficialTreeLoaded(game)) return getTreeForGame(game, treeVersion);
@@ -664,7 +584,7 @@ export async function loadOfficialClasses(
 ): Promise<CharacterClassDef[]> {
   const manifest = await loadDataManifest(basePath);
   const file = manifest?.games?.[game]?.classes ?? OFFICIAL_CLASSES_FILES[game];
-  const url = `${basePath.replace(/\/+$/, '')}/${file}`;
+  const url = resolveVersionedDataUrl(basePath, file, manifest);
   try {
     const res = await fetch(url);
     if (!res.ok) return getClassesFallback(game);
@@ -1763,17 +1683,30 @@ export function registerGemsData(game: GameId, payload: CompactGemsPayload): Gem
   return merged;
 }
 
+const gemsLoadPromises: Partial<Record<GameId, Promise<GemDefinition[]>>> = {};
+
 export async function loadOfficialGems(game: GameId, basePath = '/data'): Promise<GemDefinition[]> {
   if (loadedGemsFlag[game]) {
     return getGemsForGame(game);
   }
-  const url = `${basePath.replace(/\/+$/, '')}/${OFFICIAL_GEMS_FILES[game]}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    return getGemsForGame(game);
+  if (gemsLoadPromises[game]) {
+    return gemsLoadPromises[game]!;
   }
-  const payload = (await res.json()) as CompactGemsPayload;
-  return registerGemsData(game, payload);
+  const promise = (async () => {
+    const manifest = await loadDataManifest(basePath);
+    const file = manifest?.games?.[game]?.gems ?? OFFICIAL_GEMS_FILES[game];
+    const url = resolveVersionedDataUrl(basePath, file, manifest);
+    const res = await fetch(url);
+    if (!res.ok) {
+      return getGemsForGame(game);
+    }
+    const payload = (await res.json()) as CompactGemsPayload;
+    return registerGemsData(game, payload);
+  })().finally(() => {
+    delete gemsLoadPromises[game];
+  });
+  gemsLoadPromises[game] = promise;
+  return promise;
 }
 
 export const OFFICIAL_TIMELESS_JEWELS_FILES: Record<GameId, string> = {
@@ -1839,7 +1772,10 @@ export async function loadTimelessLutBuffer(
   if (typeof fetch !== 'function') return null;
   const task = (async () => { try {
     const origin = /^https?:\/\//.test(basePath) ? new URL(basePath).origin : '';
-    const url = key.startsWith('r2:') ? `${origin}/api/timeless-lut/${key.slice(3)}` : `${basePath.replace(/\/+$/, '')}/${key}`;
+    const manifest = key.startsWith('r2:') ? null : await loadDataManifest(basePath);
+    const url = key.startsWith('r2:')
+      ? `${origin}/api/timeless-lut/${key.slice(3)}`
+      : resolveVersionedDataUrl(basePath, key, manifest);
     const res = await fetch(url);
     if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
     if (typeof DecompressionStream === 'function' && res.body) {
@@ -1897,7 +1833,7 @@ export async function loadOfficialTimelessJewels(
   try {
     const manifest = await loadDataManifest(basePath);
     const file = manifest?.games?.[game]?.timelessJewels ?? OFFICIAL_TIMELESS_JEWELS_FILES[game];
-    const url = `${basePath.replace(/\/+$/, '')}/${file}`;
+    const url = resolveVersionedDataUrl(basePath, file, manifest);
     const res = await fetch(url);
     if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
     const payload = await res.json();
@@ -1920,7 +1856,7 @@ export async function loadOfficialPoe2Runes(
   try {
     const manifest = await loadDataManifest(basePath);
     const file = manifest?.games?.poe2?.runes ?? OFFICIAL_POE2_RUNES_FILE;
-    const url = `${basePath.replace(/\/+$/, '')}/${file}`;
+    const url = resolveVersionedDataUrl(basePath, file, manifest);
     const res = await fetch(url);
     if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
     const payload = await res.json();

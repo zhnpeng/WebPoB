@@ -75,6 +75,7 @@ interface WebPobState {
   undo: () => void;
   redo: () => void;
   ensureOfficialDataLoaded: (game?: GameId, treeVersion?: string) => Promise<void>;
+  ensureBuildCodecDataLoaded: (game?: GameId) => Promise<void>;
   ensureSecondaryDataLoaded: (game?: GameId) => Promise<void>;
   ensureLocaleOverlayLoaded: (game?: GameId, locale?: Locale) => Promise<void>;
   setLocale: (locale: Locale) => void;
@@ -203,6 +204,7 @@ const DEFAULT_CORS_PROXY =
     : '';
 
 const secondaryLoaded: Partial<Record<GameId, Promise<void>>> = {};
+const codecDataLoaded: Partial<Record<GameId, Promise<void>>> = {};
 
 export const useWebPobStore = create<WebPobState>((set, get) => {
   const experimentSearch = typeof window === 'undefined' ? '' : window.location.search;
@@ -334,23 +336,45 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       void scheduleCalc(next);
     },
 
+    ensureBuildCodecDataLoaded: async (gameArg) => {
+      const game = gameArg ?? get().build.game;
+      if (codecDataLoaded[game]) return codecDataLoaded[game];
+      const task = loadDataManifest('/data')
+        .then((manifest) =>
+          Promise.all([
+            loadOfficialGems(game, '/data'),
+            loadOfficialItemTemplates('/data', manifest?.hashes?.['i18n-item-templates.json']),
+          ]),
+        )
+        .then(() => {
+          if (get().build.game === game) {
+            set({ treeRevision: get().treeRevision + 1 });
+          }
+        })
+        .catch((err) => {
+          console.warn('[WebPoB] Failed to load gem/template dataset:', err);
+          delete codecDataLoaded[game];
+        });
+      codecDataLoaded[game] = task;
+      return task;
+    },
+
     ensureSecondaryDataLoaded: async (gameArg) => {
       const game = gameArg ?? get().build.game;
       if (secondaryLoaded[game]) return secondaryLoaded[game];
       const task = Promise.all([
-        loadOfficialBaseItems(game),
-        loadOfficialUniques(game),
+        get().ensureBuildCodecDataLoaded(game),
+        loadOfficialBaseItems(game, '/data'),
+        loadOfficialUniques(game, '/data'),
         loadOfficialStatMatcher(game, '/data'),
         loadOfficialPassiveMods(game, '/data'),
-        game === 'poe1' ? loadOfficialClusterNotables() : Promise.resolve(0),
+        game === 'poe1' ? loadOfficialClusterNotables('/data') : Promise.resolve(0),
         game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
       ])
         .then(async () => {
           const cur = get().build;
           if (cur.game === game) {
             set({ treeRevision: get().treeRevision + 1 });
-            // These main-thread assets refresh inspectors; CALC_BUILD already loads
-            // them in the worker, so warming the UI does not require another calc.
           }
         })
         .catch((err) => {
@@ -378,25 +402,34 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     ensureOfficialDataLoaded: async (gameArg, treeVersionArg) => {
       const game = gameArg ?? get().build.game;
       const activeLocale = get().locale;
-      // Boot the calc Web Worker immediately in parallel with main-thread Stage 1 data fetches.
+      const pendingUrlImport = hasPendingUrlBuildImport();
+      // Boot the calc Web Worker in parallel with main-thread Stage 1 data fetches.
       warmCalcWorker(game, treeVersionArg, activeLocale);
       // A specific historical tree version only short-circuits when THAT version is loaded.
       if (treeVersionArg ? hasOfficialTreeLoaded(game, treeVersionArg) : hasOfficialTreeLoaded(game)) {
         await Promise.all([
-          loadOfficialItemTemplates('/data'),
+          pendingUrlImport ? get().ensureBuildCodecDataLoaded(game) : Promise.resolve(),
           activeLocale === 'zh-TW' ? get().ensureLocaleOverlayLoaded(game, activeLocale) : Promise.resolve(),
         ]);
         return;
       }
       set({ dataLoading: true });
       try {
-        // Stage 1 (Critical Path): manifest + classes + passive tree + gems + i18n item templates (+ zh-TW overlay when active)
+        const curInitial = get().build;
+        const hasSocketedJewels = Object.keys(curInitial.tree.socketedJewels ?? {}).length > 0;
+        // Stage 1 (Critical Path for Passive Tree): manifest + classes + passive tree
+        // (+ gems/itemTemplates ONLY when importing a URL build or rendering socketed jewels on initial tree)
         const manifest = await loadDataManifest('/data');
         const [, tree] = await Promise.all([
           loadOfficialClasses(game, '/data'),
           loadOfficialTree(game, '/data', treeVersionArg),
-          loadOfficialGems(game),
-          loadOfficialItemTemplates('/data'),
+          pendingUrlImport ? get().ensureBuildCodecDataLoaded(game) : Promise.resolve(),
+          hasSocketedJewels
+            ? Promise.all([
+                loadOfficialItemTemplates('/data', manifest?.hashes?.['i18n-item-templates.json']),
+                game === 'poe1' ? loadOfficialClusterNotables('/data') : Promise.resolve(0),
+              ])
+            : Promise.resolve(),
           activeLocale === 'zh-TW'
             ? loadLocaleOverlay(game, 'zh-TW', '/data', manifest?.games?.[game]?.i18n?.['zh-TW'])
             : Promise.resolve(null),
@@ -406,7 +439,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           // If current build is a sample build created before official tree loaded, upgrade to official sample path
           const isStarterSample =
             (cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') &&
-            cur.tree.treeVersion !== tree.version;
+            (!hasOfficialTreeLoaded(game, cur.tree.treeVersion) ||
+              cur.tree.allocatedNodeIds.some((id) => !tree.nodes[id]));
           const validCount = cur.tree.allocatedNodeIds.filter((id) => Boolean(tree.nodes[id])).length;
           if ((cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') && hasPendingUrlBuildImport()) {
             // The URL importer replaces this starter after critical data is ready.
@@ -442,18 +476,30 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           set({ treeRevision: get().treeRevision + 1, dataLoading: false });
         }
 
-        // Stage 2 (Deferred): warm bases, uniques, and cluster notables in the background without blocking first paint
-        if (typeof window !== 'undefined') {
-          const scheduleIdle =
-            (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void })
-              .requestIdleCallback;
-          if (scheduleIdle) {
-            scheduleIdle(() => void get().ensureSecondaryDataLoaded(game), { timeout: 2500 });
+        // Stage 2 (Post-load Idle): hydrate main-thread gems & item templates from HTTP/SW cache
+        // already populated by `calc.worker`, without fetching `uniques.json` until Items/Jewel UI opens.
+        if (typeof window !== 'undefined' && !pendingUrlImport) {
+          const warmMainThreadCache = () => {
+            const scheduleIdle = (
+              window as unknown as {
+                requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void;
+              }
+            ).requestIdleCallback;
+            const run = () => {
+              void get().ensureBuildCodecDataLoaded(game);
+              if (game === 'poe1') void loadOfficialClusterNotables('/data');
+            };
+            if (scheduleIdle) {
+              scheduleIdle(run, { timeout: 3000 });
+            } else {
+              setTimeout(run, 1200);
+            }
+          };
+          if (typeof document !== 'undefined' && document.readyState !== 'complete') {
+            window.addEventListener('load', warmMainThreadCache, { once: true });
           } else {
-            setTimeout(() => void get().ensureSecondaryDataLoaded(game), 800);
+            warmMainThreadCache();
           }
-        } else {
-          void get().ensureSecondaryDataLoaded(game);
         }
       } catch (err) {
         console.warn('[WebPoB] Failed to load official dataset, using built-in fallback:', err);

@@ -1,4 +1,89 @@
-const CACHE_NAME = 'webpob-offline-v5';
+const CACHE_NAME = 'webpob-offline-v6';
+
+/**
+ * Coalesces concurrent identical GET requests (e.g. Main Thread + Calc Web Worker
+ * requesting `/data/manifest.json` or `/data/poe1-tree-3_30.json?v=...` within milliseconds)
+ * so only a single network round-trip occurs and every consumer receives a fresh clone.
+ */
+const inflightRequests = new Map();
+
+function isHtmlResponse(res) {
+  return /text\/html/i.test(res.headers.get('content-type') || '');
+}
+
+function isVersionedDataUrl(url) {
+  if (!url.pathname.startsWith('/data/') && !url.pathname.includes('/data/')) return false;
+  if (url.pathname.endsWith('/data/manifest.json') || url.pathname === '/data/manifest.json') {
+    return false;
+  }
+  const v = url.searchParams.get('v');
+  return Boolean(v && v.trim().length > 0);
+}
+
+function dedupedFetch(cacheKey, fetcher) {
+  const existing = inflightRequests.get(cacheKey);
+  if (existing) {
+    return existing.then((res) => res.clone());
+  }
+  const promise = Promise.resolve()
+    .then(fetcher)
+    .finally(() => {
+      inflightRequests.delete(cacheKey);
+    });
+  inflightRequests.set(cacheKey, promise);
+  return promise.then((res) => res.clone());
+}
+
+async function evictStaleDataVersions(cache, targetUrl) {
+  const keys = await cache.keys();
+  const removals = [];
+  for (const keyReq of keys) {
+    try {
+      const parsed = new URL(keyReq.url);
+      if (parsed.pathname === targetUrl.pathname && keyReq.url !== targetUrl.href) {
+        removals.push(cache.delete(keyReq));
+      }
+    } catch {
+      // ignore malformed keys
+    }
+  }
+  if (removals.length > 0) {
+    await Promise.all(removals);
+  }
+}
+
+async function handleCacheFirstAsset(req, url, evictSamePathname) {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(req);
+  if (cached && !isHtmlResponse(cached)) {
+    return cached;
+  }
+  const res = await dedupedFetch(url.href, () => fetch(req));
+  if (res.ok && !isHtmlResponse(res)) {
+    const copy = res.clone();
+    if (evictSamePathname) {
+      void evictStaleDataVersions(cache, url).then(() => cache.put(req, copy));
+    } else {
+      void cache.put(req, copy);
+    }
+  }
+  return res;
+}
+
+async function handleNetworkFirstData(req, url) {
+  try {
+    const res = await dedupedFetch(`nf:${url.href}`, () => fetch(req, { cache: 'no-cache' }));
+    if (res.ok && !isHtmlResponse(res)) {
+      const copy = res.clone();
+      void caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+    }
+    return res;
+  } catch (err) {
+    const cached = await caches.match(req);
+    if (cached) return cached;
+    throw err;
+  }
+}
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -7,11 +92,41 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))),
-    ),
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
   );
-  self.clients.claim();
+});
+
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.type !== 'WARM_CACHE_URLS' || !Array.isArray(data.urls)) return;
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      for (const rawUrl of data.urls) {
+        if (typeof rawUrl !== 'string') continue;
+        try {
+          const parsed = new URL(rawUrl, self.location.origin);
+          if (parsed.origin !== self.location.origin) continue;
+          const isImmutableAsset = parsed.pathname.includes('/assets/');
+          const isVersionedData = isVersionedDataUrl(parsed);
+          if (!isImmutableAsset && !isVersionedData) continue;
+          const existing = await cache.match(parsed.href);
+          if (existing && !isHtmlResponse(existing)) continue;
+          // Read from browser HTTP memory/disk cache populated during Visit 1 (0 extra origin requests when cached)
+          const res = await fetch(parsed.href, { cache: 'force-cache' });
+          if (res.ok && !isHtmlResponse(res)) {
+            if (isVersionedData) await evictStaleDataVersions(cache, parsed);
+            await cache.put(parsed.href, res);
+          }
+        } catch {
+          // ignore warm errors
+        }
+      }
+    })(),
+  );
 });
 
 self.addEventListener('fetch', (event) => {
@@ -20,40 +135,20 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Content-hashed build assets (/assets/*) are immutable: cache-first.
-  // Never cache SPA text/html fallbacks returned when a stale asset hash is requested after deploy.
+  // 1. Content-hashed build assets (/assets/*) are immutable: Cache-First.
   if (url.pathname.includes('/assets/')) {
-    event.respondWith(
-      caches.match(req).then((cached) => {
-        if (cached && !/text\/html/i.test(cached.headers.get('content-type') || '')) {
-          return cached;
-        }
-        return fetch(req).then((res) => {
-          const contentType = res.headers.get('content-type') || '';
-          if (res.ok && !/text\/html/i.test(contentType)) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        });
-      }),
-    );
+    event.respondWith(handleCacheFirstAsset(req, url, false));
     return;
   }
 
-  // Unhashed static game/localization data (/data/*): network-first with offline cache fallback
-  // so updated tree/gem/translation JSON deploys take effect immediately for returning users.
+  // 2. Static game/localization data (/data/*):
+  //    - Versioned `/data/*?v=<hash>` (except manifest.json): Cache-First + stale `?v=` cleanup.
+  //    - `/data/manifest.json` & unversioned `/data/*`: Network-First with offline fallback.
   if (url.pathname.includes('/data/')) {
-    event.respondWith(
-      fetch(req, { cache: 'no-cache' })
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match(req)),
-    );
+    if (isVersionedDataUrl(url)) {
+      event.respondWith(handleCacheFirstAsset(req, url, true));
+    } else {
+      event.respondWith(handleNetworkFirstData(req, url));
+    }
   }
 });

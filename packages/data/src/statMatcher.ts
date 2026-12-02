@@ -1,5 +1,5 @@
 import type { GameId, ModType } from '@webpob/core';
-import { loadDataManifest } from './treeLoader.js';
+import { loadDataManifest, resolveVersionedDataUrl } from './manifestResolver.js';
 
 export type StatMatcherScope = 'g' | 'a' | 'w' | 'e';
 
@@ -93,7 +93,7 @@ export async function loadOfficialStatMatcher(
       const manifest = await loadDataManifest(basePath);
       const file = manifest?.games?.[game]?.statMatcher ?? OFFICIAL_STAT_MATCHER_FILES[game];
       if (!file) return null;
-      const url = `${basePath.replace(/\/+$/, '')}/${file}`;
+      const url = resolveVersionedDataUrl(basePath, file, manifest);
       const res = await fetch(url);
       if (!res.ok) return null;
       const payload = (await res.json()) as CompactStatMatcherPayload;
@@ -124,7 +124,7 @@ export async function loadOfficialPassiveMods(
       const manifest = await loadDataManifest(basePath);
       const file = manifest?.games?.[game]?.passiveMods ?? OFFICIAL_PASSIVE_MODS_FILES[game];
       if (!file) return null;
-      const url = `${basePath.replace(/\/+$/, '')}/${file}`;
+      const url = resolveVersionedDataUrl(basePath, file, manifest);
       const res = await fetch(url);
       if (!res.ok) return null;
       const payload = (await res.json()) as PassiveStructuredModsPayload;

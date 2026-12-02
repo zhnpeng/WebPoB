@@ -5,7 +5,9 @@ import {
   GITHUB_REPO_URL,
   GITHUB_STAR_CACHE_KEY,
   readCachedGitHubStars,
+  scheduleIdleGitHubStarFetch,
   writeCachedGitHubStars,
+  type IdleStarScheduleWindow,
   type StorageLike,
 } from './githubRepo';
 
@@ -106,5 +108,93 @@ describe('githubRepo Star button helpers', () => {
       bypassDedupe: true,
     });
     expect(nullFallback).toBeNull();
+  });
+
+  it('defers cold star fetch until after window.load + idle callback, and resolves cached counts synchronously', async () => {
+    const cachedStorage = createMemoryStorage();
+    writeCachedGitHubStars(cachedStorage, 512, 10_000);
+    const cachedFetch = vi.fn();
+    let syncVal: number | null = null;
+    scheduleIdleGitHubStarFetch(
+      (n) => {
+        syncVal = n;
+      },
+      {
+        storage: cachedStorage,
+        fetchImpl: cachedFetch as unknown as typeof fetch,
+        now: 12_000,
+        ttlMs: 60_000,
+      },
+    );
+    expect(syncVal).toBe(512);
+    expect(cachedFetch).not.toHaveBeenCalled();
+
+    // Cold storage while document is still loading: must NOT fire before load + idle!
+    const coldStorage = createMemoryStorage();
+    let loadHandler: (() => void) | null = null;
+    let timerCb: (() => void) | null = null;
+    let idleCb: (() => void) | null = null;
+    const mockWin: IdleStarScheduleWindow = {
+      document: { readyState: 'loading' },
+      addEventListener: (type, cb) => {
+        if (type === 'load') loadHandler = cb;
+      },
+      removeEventListener: (type, cb) => {
+        if (type === 'load' && loadHandler === cb) loadHandler = null;
+      },
+      requestIdleCallback: (cb) => {
+        idleCb = cb;
+        return 1;
+      },
+      cancelIdleCallback: () => {
+        idleCb = null;
+      },
+      setTimeout: ((cb: () => void) => {
+        timerCb = cb;
+        return 1 as unknown as ReturnType<typeof setTimeout>;
+      }) as unknown as typeof setTimeout,
+      clearTimeout: (() => {
+        timerCb = null;
+      }) as typeof clearTimeout,
+    };
+
+    const liveFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ stargazers_count: 345 }),
+    });
+    let resolvedStar: number | null = null;
+    scheduleIdleGitHubStarFetch(
+      (n) => {
+        resolvedStar = n;
+      },
+      {
+        storage: coldStorage,
+        fetchImpl: liveFetch as unknown as typeof fetch,
+        now: 50_000,
+        win: mockWin,
+        bypassDedupe: true,
+      },
+    );
+
+    // Before window.load: zero fetch calls, zero timers
+    expect(liveFetch).not.toHaveBeenCalled();
+    expect(timerCb).toBeNull();
+    expect(loadHandler).toBeTypeOf('function');
+
+    // Simulate window.load -> schedules post-load timer, still zero fetch calls
+    loadHandler!();
+    expect(liveFetch).not.toHaveBeenCalled();
+    expect(timerCb).toBeTypeOf('function');
+
+    // Simulate delay timer -> schedules requestIdleCallback, still zero fetch calls
+    timerCb!();
+    expect(liveFetch).not.toHaveBeenCalled();
+    expect(idleCb).toBeTypeOf('function');
+
+    // Simulate browser idle -> finally fetches and resolves star count
+    idleCb!();
+    await vi.waitFor(() => expect(resolvedStar).toBe(345));
+    expect(liveFetch).toHaveBeenCalledTimes(1);
   });
 });

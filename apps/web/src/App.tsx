@@ -11,14 +11,6 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import {
-  decodePobCodeToXml,
-  fetchRemoteBuildCode,
-  fetchWeGamePoe2Build,
-  importBuildFromCode,
-  isWeGamePoe2ShareUrl,
-  parsePoeNinjaCharacterUrl,
-} from '@webpob/codec';
 import { t, type MessageKey, uiText } from '@webpob/i18n';
 import { useWebPobStore, type ActiveTab } from './store/useWebPobStore';
 import { TopBar } from './components/TopBar';
@@ -26,11 +18,11 @@ import { SidebarStats } from './components/SidebarStats';
 import { PassiveTreeCanvas } from './components/PassiveTreeCanvas';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import {
-  CommandPaletteModal,
-  type CommandPaletteMode,
-} from './components/CommandPaletteModal';
+import type { CommandPaletteMode } from './components/CommandPaletteModal';
 
+const CommandPaletteModal = lazyWithRetry(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal })),
+);
 const LabsModal = lazyWithRetry(() => import('./components/LabsModal').then(m => ({ default: m.LabsModal })));
 
 const SkillsTab = lazyWithRetry(() => import('./components/SkillsTab').then((m) => ({ default: m.SkillsTab })));
@@ -53,7 +45,7 @@ const NAV_TABS: Array<{ id: ActiveTab; labelKey: MessageKey; icon: typeof GitBra
 ];
 
 export function App() {
-  const { locale, activeTab, setActiveTab, build, calc, ensureOfficialDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, undo, redo } =
+  const { locale, activeTab, setActiveTab, build, calc, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, undo, redo } =
     useWebPobStore();
   const [hashToast, setHashToast] = useState<string | null>(null);
   const [labsOpen, setLabsOpen] = useState(false);
@@ -131,8 +123,10 @@ export function App() {
   useEffect(() => {
     if (activeTab === 'items' || activeTab === 'calcs' || activeTab === 'import') {
       void ensureSecondaryDataLoaded(build.game);
+    } else if (activeTab === 'skills' || activeTab === 'config') {
+      void ensureBuildCodecDataLoaded(build.game);
     }
-  }, [activeTab, build.game, ensureSecondaryDataLoaded]);
+  }, [activeTab, build.game, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded]);
 
   // Global keyboard shortcuts (Ctrl/Cmd+K palette, ? cheatsheet, Ctrl/Cmd+Z undo, Ctrl/Cmd+Y or Shift+Z redo, 1-7 switch tabs)
   useEffect(() => {
@@ -195,12 +189,13 @@ export function App() {
           : rawImportParam;
       if (importUrl) {
         try {
+          const codec = await import('@webpob/codec');
           const proxy =
             useWebPobStore.getState().corsProxyUrl || `${window.location.origin}/api/proxy`;
-          if (isWeGamePoe2ShareUrl(importUrl)) {
-            await ensureOfficialDataLoaded('poe2');
+          if (codec.isWeGamePoe2ShareUrl(importUrl)) {
+            await Promise.all([ensureOfficialDataLoaded('poe2'), ensureBuildCodecDataLoaded('poe2')]);
             if (cancelled) return;
-            const imported = await fetchWeGamePoe2Build(importUrl, proxy);
+            const imported = await codec.fetchWeGamePoe2Build(importUrl, proxy);
             if (cancelled) return;
             await replaceBuild(imported);
             pendingUrlImportRef.current = false;
@@ -210,7 +205,7 @@ export function App() {
             setTimeout(() => setHashToast(null), 4500);
             return;
           }
-          const ninjaChar = parsePoeNinjaCharacterUrl(importUrl);
+          const ninjaChar = codec.parsePoeNinjaCharacterUrl(importUrl);
           if (ninjaChar) {
             const activeLocale = useWebPobStore.getState().locale;
             const sampleLink =
@@ -226,13 +221,13 @@ export function App() {
             void ensureOfficialDataLoaded(useWebPobStore.getState().build.game);
             return;
           }
-          const code = await fetchRemoteBuildCode(importUrl, proxy);
+          const code = await codec.fetchRemoteBuildCode(importUrl, proxy);
           if (cancelled || !code) return;
-          const xml = code.startsWith('<') ? code : decodePobCodeToXml(code);
+          const xml = code.startsWith('<') ? code : codec.decodePobCodeToXml(code);
           const game = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
-          await ensureOfficialDataLoaded(game);
+          await Promise.all([ensureOfficialDataLoaded(game), ensureBuildCodecDataLoaded(game)]);
           if (cancelled) return;
-          const { build: imported } = importBuildFromCode(xml);
+          const { build: imported } = codec.importBuildFromCode(xml);
           await replaceBuild(imported);
           pendingUrlImportRef.current = false;
           if (cancelled) return;
@@ -266,11 +261,12 @@ export function App() {
         return;
       }
       try {
-        const xml = decodePobCodeToXml(code);
+        const codec = await import('@webpob/codec');
+        const xml = codec.decodePobCodeToXml(code);
         const game = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
-        await ensureOfficialDataLoaded(game);
+        await Promise.all([ensureOfficialDataLoaded(game), ensureBuildCodecDataLoaded(game)]);
         if (cancelled) return;
-        const { build: imported } = importBuildFromCode(code);
+        const { build: imported } = codec.importBuildFromCode(code);
         await replaceBuild(imported);
         pendingUrlImportRef.current = false;
         if (cancelled) return;
@@ -422,12 +418,16 @@ export function App() {
       {labsOpen && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[labsOpen]}>
         <Suspense fallback={null}><LabsModal onClose={closeLabs} /></Suspense>
       </ErrorBoundary>}
-      <CommandPaletteModal
-        onOpenLabs={openLabs}
-        open={commandPaletteOpen}
-        initialMode={commandPaletteMode}
-        onClose={() => setCommandPaletteOpen(false)}
-      />
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal
+            onOpenLabs={openLabs}
+            open={commandPaletteOpen}
+            initialMode={commandPaletteMode}
+            onClose={() => setCommandPaletteOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

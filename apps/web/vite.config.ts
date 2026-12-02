@@ -216,10 +216,16 @@ export default defineConfig({
           if (id.includes('node_modules/lucide-react')) {
             return 'lucide-icons';
           }
-          if (id.includes('node_modules/pako') || id.includes('node_modules/zustand')) {
+          if (id.includes('node_modules/zustand')) {
             return 'utils-vendor';
           }
-          if (id.includes('/packages/data/') || id.includes('/packages/i18n/')) {
+          if (id.includes('node_modules/pako')) {
+            return 'pako-vendor';
+          }
+          if (
+            (id.includes('/packages/data/') && !id.includes('spectreCatalog')) ||
+            id.includes('/packages/i18n/')
+          ) {
             return 'webpob-data';
           }
           return undefined;
