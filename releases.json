@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.4.5",
+      "tag": "v0.4.5",
+      "commit": "c4fedea",
+      "deploymentId": "1eb2d6f2-8745-42e1-b03b-9c7d1d986440",
+      "previewUrl": "https://1eb2d6f2.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Support optional VITE_DATA_CDN_BASE versioned static data acceleration with automatic same-origin fallback, circuit breaker, and Service Worker v7",
+      "status": "active",
+      "deployedAt": "2026-12-02T12:54:05.441Z"
+    },
+    {
       "version": "0.4.4",
       "tag": "v0.4.4",
       "commit": "050b6ce",
@@ -11,7 +22,7 @@
       "previewUrl": "https://18553d11.webpob.pages.dev",
       "branch": "main",
       "notes": "perf: versioned /data/* Cache-First SW v6, first-load bundle slimming, and lazy-loaded catalogs for faster CN loading",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-02T07:56:35.648Z"
     },
     {
@@ -223,5 +234,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-02T07:56:35.648Z"
+  "updatedAt": "2026-12-02T12:54:05.441Z"
 }
