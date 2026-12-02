@@ -1,3 +1,7 @@
+## v0.4.4 - 2026-12-02
+
+- perf: versioned /data/* Cache-First SW v6, first-load bundle slimming, and lazy-loaded catalogs for faster CN loading
+
 ## v0.4.3 - 2026-12-02
 
 - Fix PoE 1 nested Cluster Jewel subgraph geometry (exact PoB 1 orbit radii for Large/Medium/Small rings and all 42 expansion socket proxies), child socket occupancy/tooltip/click bindings, PoB XML size=0 expansion socket preservation, and hierarchical Passive & Cluster Jewels visibility/editing/comparison in ItemsTab across EN/ZH-CN/ZH-TW
