@@ -1841,7 +1841,7 @@ export async function loadTimelessLutBuffer(
     const origin = /^https?:\/\//.test(basePath) ? new URL(basePath).origin : '';
     const url = key.startsWith('r2:') ? `${origin}/api/timeless-lut/${key.slice(3)}` : `${basePath.replace(/\/+$/, '')}/${key}`;
     const res = await fetch(url);
-    if (!res.ok) return null;
+    if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
     if (typeof DecompressionStream === 'function' && res.body) {
       const ds = new DecompressionStream('deflate-raw');
       const inflatedStream = res.body.pipeThrough(ds);
@@ -1899,7 +1899,7 @@ export async function loadOfficialTimelessJewels(
     const file = manifest?.games?.[game]?.timelessJewels ?? OFFICIAL_TIMELESS_JEWELS_FILES[game];
     const url = `${basePath.replace(/\/+$/, '')}/${file}`;
     const res = await fetch(url);
-    if (!res.ok) return null;
+    if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
     const payload = await res.json();
     registerTimelessJewelData(game, payload);
     return getTimelessJewelData(game);
@@ -1922,7 +1922,7 @@ export async function loadOfficialPoe2Runes(
     const file = manifest?.games?.poe2?.runes ?? OFFICIAL_POE2_RUNES_FILE;
     const url = `${basePath.replace(/\/+$/, '')}/${file}`;
     const res = await fetch(url);
-    if (!res.ok) return null;
+    if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
     const payload = await res.json();
     registerPoe2RunesData(payload);
     return getPoe2RunesData();

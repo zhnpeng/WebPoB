@@ -628,12 +628,21 @@ Implicits: 0
       const poe1Builds = loadNinjaBuilds('poe1-builds.json');
       const poe2Builds = loadNinjaBuilds('poe2-builds.json');
 
-      // poe1-assassin-winter-orb has 3.29 jewel sockets 18436 & 22748 absent from 3.30 tree.nodes
+      // poe1-assassin-winter-orb has nested Small Cluster expansion sockets 18436 & 22748 absent from 3.30 tree.nodes:
+      // both socketedJewels AND Spec nodes (clusterNodeIds) MUST survive XML round-trip!
       const assassin = importBuildFromCode(
         poe1Builds.find((b) => b.id === 'poe1-assassin-winter-orb')!.pobCode,
       ).build;
       expect(assassin.tree.socketedJewels?.[18436]).toBeDefined();
       expect(assassin.tree.socketedJewels?.[22748]).toBeDefined();
+      expect(assassin.tree.clusterNodeIds).toContain(18436);
+      expect(assassin.tree.clusterNodeIds).toContain(22748);
+
+      const assassinRoundTripped = xmlToBuild(buildToPobXml(assassin));
+      expect(assassinRoundTripped.tree.socketedJewels?.[18436]).toBeDefined();
+      expect(assassinRoundTripped.tree.socketedJewels?.[22748]).toBeDefined();
+      expect(assassinRoundTripped.tree.clusterNodeIds).toContain(18436);
+      expect(assassinRoundTripped.tree.clusterNodeIds).toContain(22748);
 
       // poe2-stormweaver-spark has sockets 26178 & 62152 absent from poe2-tree-0_5.json
       const spark = importBuildFromCode(

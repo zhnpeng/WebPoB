@@ -17,10 +17,12 @@ import {
   findShortestPathToNode,
   hydrateCompactTree,
   registerBaseItems,
+  registerClusterNotables,
   registerGemsData,
   registerTreeData,
   resolveBaseItemName,
   type CompactBaseItemsPayload,
+  type CompactClusterNotablesPayload,
   type CompactGemsPayload,
   type CompactTreePayload,
 } from '@webpob/data';
@@ -33,7 +35,7 @@ import {
   resolvePoe2ItemLocalRuneLines,
 } from './index.js';
 import { ModFlag, type Build, type Item, type GemDefinition, type CompiledGemMod } from '@webpob/core';
-import { parseItemText } from '@webpob/codec';
+import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
@@ -4869,6 +4871,94 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(withBloodline.defence.life).toBeGreaterThan(withoutBloodline.defence.life);
       // Start node 17297 is free; only node 60118 counts as 1 spent ascendancy point
       expect(withBloodline.ascendancyPoints).toBe(1);
+    });
+
+    it('evaluates 3-tier nested PoE 1 Cluster Jewels (Large 32763 -> Medium 6910 -> Small 18436) with {crafted} implicits across XML round-trip', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      registerClusterNotables(
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-clusters.json'), 'utf8')) as CompactClusterNotablesPayload,
+      );
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec title="Nested Cluster" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,32763,65824,65826,6910,65829,65830,65808,65811,18436,65817,65792,65796">
+      <Sockets>
+        <Socket nodeId="32763" itemId="1"/>
+        <Socket nodeId="6910" itemId="2"/>
+        <Socket nodeId="18436" itemId="3"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" slot="Body Armour" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Storm Large
+Large Cluster Jewel
+Implicits: 3
+{crafted}Adds 8 Passive Skills
+{crafted}2 Added Passive Skills are Jewel Sockets
+{crafted}Added Small Passive Skills grant: 12% increased Lightning Damage
+1 Added Passive Skill is Storm Drinker
+1 Added Passive Skill is Prismatic Heart
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Focus Medium
+Medium Cluster Jewel
+Implicits: 3
+{crafted}Adds 4 Passive Skills
+{crafted}1 Added Passive Skill is a Jewel Socket
+{crafted}Added Small Passive Skills grant: 12% increased Trap and Mine Damage
+Added Small Passive Skills also grant: +5% to Fire Resistance
+1 Added Passive Skill is Guerilla Tactics
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Vital Small
+Small Cluster Jewel
+Implicits: 2
+{crafted}Adds 2 Passive Skills
+{crafted}Added Small Passive Skills grant: 4% increased maximum Life
+1 Added Passive Skill is Fettle
+    </Item>
+    <ItemSet id="1"/>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`;
+
+      const imported = xmlToBuild(xml);
+      expect(imported.tree.clusterNodeIds).toContain(18436);
+      const outImported = calculateBuild(imported);
+
+      const roundTripped = xmlToBuild(buildToPobXml(imported));
+      expect(roundTripped.tree.clusterNodeIds).toContain(18436);
+      const outRoundTripped = calculateBuild(roundTripped);
+
+      // Baseline without cluster jewels (only 54447 + 32763)
+      const outBare = calculateBuild({
+        ...imported,
+        tree: { ...imported.tree, allocatedNodeIds: [54447, 32763], clusterNodeIds: [], socketedJewels: {} },
+      });
+
+      // Fettle + 4% Life small passive from nested Small Cluster (18436) increases Life;
+      // Prismatic Heart (+10% all Ele Res) + Medium +5% Fire Res increases Fire Res;
+      // Storm Drinker + Prismatic Heart + Lightning smalls increase Arc DPS.
+      expect(outImported.defence.life).toBeGreaterThan(outBare.defence.life + 40);
+      expect(outImported.defence.fireResist).toBe(outBare.defence.fireResist + 20);
+      expect(outImported.offence.averageHit).toBeGreaterThan(outBare.offence.averageHit * 1.4);
+
+      // Bit-exact round-trip parity
+      expect(outRoundTripped.offence.totalDps).toBeCloseTo(outImported.offence.totalDps, 6);
+      expect(outRoundTripped.defence.life).toBe(outImported.defence.life);
+      expect(outRoundTripped.defence.fireResist).toBe(outImported.defence.fireResist);
     });
   });
 });

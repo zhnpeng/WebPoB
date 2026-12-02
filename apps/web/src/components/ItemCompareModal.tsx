@@ -82,6 +82,10 @@ function splitLines(text: string): string[] {
     .filter((line) => line.length > 0);
 }
 
+function stripItemModTags(line: string): string {
+  return line.replace(/\{[^}]*\}/g, '').trim();
+}
+
 function fmt(value: number, digits = 0): string {
   return value.toLocaleString(undefined, {
     minimumFractionDigits: digits,
@@ -188,16 +192,22 @@ function StatSummary({
 export function ItemCompareModal({
   open,
   slot,
+  jewelSocketNodeId,
+  jewelSocketLabel,
   initialItem,
   onClose,
 }: {
   open: boolean;
-  slot: EquipmentSlotId;
+  slot?: EquipmentSlotId;
+  jewelSocketNodeId?: number;
+  jewelSocketLabel?: string;
   initialItem?: Item | null;
   onClose: () => void;
 }) {
-  const { locale, build, calc, addItem } = useWebPobStore();
+  const { locale, build, calc, addItem, socketJewel } = useWebPobStore();
   const l = (zh: string, en: string) => uiText(locale, zh, en);
+  const isJewelMode = jewelSocketNodeId !== undefined;
+  const effectiveSlot: EquipmentSlotId = slot ?? 'Weapon 1';
 
   const [draft, setDraft] = useState<Draft>(() => ({
     id: newId(),
@@ -216,7 +226,9 @@ export function ItemCompareModal({
 
   useEffect(() => {
     if (!open) return;
-    const equippedId = build.equipped[slot];
+    const equippedId = isJewelMode
+      ? build.tree.socketedJewels?.[jewelSocketNodeId]
+      : build.equipped[effectiveSlot];
     const source = initialItem ?? (equippedId ? build.items[equippedId] : undefined);
     if (source) {
       setDraft({
@@ -228,8 +240,18 @@ export function ItemCompareModal({
         implicits: source.implicits.join('\n'),
         explicits: source.explicits.join('\n'),
       });
+    } else if (isJewelMode) {
+      setDraft({
+        id: newId(),
+        name: l('新珠宝草案', 'New Jewel Draft'),
+        baseName: build.game === 'poe2' ? 'Sapphire' : 'Cobalt Jewel',
+        rarity: 'RARE',
+        quality: 0,
+        implicits: '',
+        explicits: '',
+      });
     } else {
-      const category = getSlotCategory(slot);
+      const category = getSlotCategory(effectiveSlot);
       const base =
         category === 'weapon'
           ? allBases.find((b) => b.entry.weapon)?.name
@@ -239,7 +261,7 @@ export function ItemCompareModal({
       setDraft({
         id: newId(),
         name: l('新装备草案', 'New Item Draft'),
-        baseName: FALLBACK_BASE[slot] ?? base ?? '',
+        baseName: FALLBACK_BASE[effectiveSlot] ?? base ?? '',
         rarity: 'RARE',
         quality: 20,
         implicits: '',
@@ -249,9 +271,9 @@ export function ItemCompareModal({
     setPasteOpen(false);
     setPasteText('');
     setPasteError(null);
-    // Reset only when the modal is opened for a slot / item.
+    // Reset only when the modal is opened for a slot / jewel socket / item.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, slot, initialItem?.id]);
+  }, [open, effectiveSlot, isJewelMode, jewelSocketNodeId, initialItem?.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -263,9 +285,11 @@ export function ItemCompareModal({
   }, [open, onClose]);
 
   const equippedItem = useMemo(() => {
-    const id = build.equipped[slot];
+    const id = isJewelMode
+      ? build.tree.socketedJewels?.[jewelSocketNodeId]
+      : build.equipped[effectiveSlot];
     return id ? build.items[id] : undefined;
-  }, [build.equipped, build.items, slot]);
+  }, [build.equipped, build.tree.socketedJewels, build.items, effectiveSlot, isJewelMode, jewelSocketNodeId]);
 
   const equippedResolved = useMemo(
     () => (equippedItem ? resolveItemEffectiveStats(equippedItem, build.game) : undefined),
@@ -283,7 +307,7 @@ export function ItemCompareModal({
       name: draft.name,
       baseName: draft.baseName,
       rarity: draft.rarity,
-      slotType: slot,
+      slotType: isJewelMode ? 'Any' : effectiveSlot,
       quality: draft.quality,
       weaponStats: baseEntry?.weapon,
       armourStats: baseEntry?.armour,
@@ -291,7 +315,7 @@ export function ItemCompareModal({
       explicits: splitLines(draft.explicits),
       localStatsPrecomputed: false,
     }),
-    [draft, baseEntry, slot],
+    [draft, baseEntry, effectiveSlot, isJewelMode],
   );
 
   const candidateResolved = useMemo(
@@ -316,11 +340,23 @@ export function ItemCompareModal({
       return;
     }
     let cancelled = false;
-    const simBuild = {
-      ...build,
-      items: { ...build.items, [candidate.id]: candidate },
-      equipped: { ...build.equipped, [slot]: candidate.id },
-    };
+    const simBuild = isJewelMode
+      ? {
+          ...build,
+          items: { ...build.items, [candidate.id]: candidate },
+          tree: {
+            ...build.tree,
+            socketedJewels: {
+              ...(build.tree.socketedJewels ?? {}),
+              [jewelSocketNodeId]: candidate.id,
+            },
+          },
+        }
+      : {
+          ...build,
+          items: { ...build.items, [candidate.id]: candidate },
+          equipped: { ...build.equipped, [effectiveSlot]: candidate.id },
+        };
     void calculateBuildInWorker(simBuild, locale)
       .then((next) => {
         if (cancelled) return;
@@ -355,7 +391,7 @@ export function ItemCompareModal({
     return () => {
       cancelled = true;
     };
-  }, [open, build, candidate, slot, calc, locale]);
+  }, [open, build, candidate, effectiveSlot, isJewelMode, jewelSocketNodeId, calc, locale]);
 
   if (!open) return null;
 
@@ -406,7 +442,10 @@ export function ItemCompareModal({
                 {l('装备对比与快速编辑', 'Item Compare & Quick Edit')}
               </div>
               <div className="text-[11px] text-zinc-400">
-                {getSlotLabel(locale, slot)} · {build.game.toUpperCase()}
+                {isJewelMode
+                  ? jewelSocketLabel ?? l(`珠宝插槽 #${jewelSocketNodeId}`, `Jewel Socket #${jewelSocketNodeId}`)
+                  : getSlotLabel(locale, effectiveSlot)}{' '}
+                · {build.game.toUpperCase()}
               </div>
             </div>
           </div>
@@ -502,16 +541,22 @@ export function ItemCompareModal({
                 </div>
                 {equippedItem.implicits.length > 0 && (
                   <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
-                    {equippedItem.implicits.map((line, i) => (
-                      <div key={i}>{localizeStatLine(line, locale)}</div>
-                    ))}
+                    {equippedItem.implicits
+                      .map(stripItemModTags)
+                      .filter(Boolean)
+                      .map((line, i) => (
+                        <div key={i}>{localizeStatLine(line, locale)}</div>
+                      ))}
                   </div>
                 )}
                 {equippedItem.explicits.length > 0 && (
                   <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
-                    {equippedItem.explicits.map((line, i) => (
-                      <div key={i}>{localizeStatLine(line, locale)}</div>
-                    ))}
+                    {equippedItem.explicits
+                      .map(stripItemModTags)
+                      .filter(Boolean)
+                      .map((line, i) => (
+                        <div key={i}>{localizeStatLine(line, locale)}</div>
+                      ))}
                   </div>
                 )}
               </div>
@@ -651,16 +696,22 @@ export function ItemCompareModal({
               />
               {splitLines(draft.implicits).length > 0 && (
                 <div className="border-t border-[#232838] pt-1.5 space-y-0.5 text-[11px] text-sky-300">
-                  {splitLines(draft.implicits).map((line, i) => (
-                    <div key={i}>{localizeStatLine(line, locale)}</div>
-                  ))}
+                  {splitLines(draft.implicits)
+                    .map(stripItemModTags)
+                    .filter(Boolean)
+                    .map((line, i) => (
+                      <div key={i}>{localizeStatLine(line, locale)}</div>
+                    ))}
                 </div>
               )}
               <div className="border-t border-[#232838] pt-1.5 space-y-0.5 text-[11px] text-indigo-200">
                 {splitLines(draft.explicits).length > 0 ? (
-                  splitLines(draft.explicits).map((line, i) => (
-                    <div key={i}>{localizeStatLine(line, locale)}</div>
-                  ))
+                  splitLines(draft.explicits)
+                    .map(stripItemModTags)
+                    .filter(Boolean)
+                    .map((line, i) => (
+                      <div key={i}>{localizeStatLine(line, locale)}</div>
+                    ))
                 ) : (
                   <div className="text-zinc-500 italic">
                     {l('暂无随机词缀', 'No explicit modifiers')}
@@ -683,13 +734,18 @@ export function ItemCompareModal({
           <button
             type="button"
             onClick={() => {
-              addItem({ ...candidate, name: draft.name.trim() || candidate.name }, slot);
+              const finalItem = { ...candidate, name: draft.name.trim() || candidate.name };
+              if (isJewelMode) {
+                socketJewel(jewelSocketNodeId, finalItem);
+              } else {
+                addItem(finalItem, effectiveSlot);
+              }
               onClose();
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 border border-amber-500/50 cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
-            {l('保存并装备', 'Save & Equip')}
+            {isJewelMode ? l('保存并镶嵌', 'Save & Socket') : l('保存并装备', 'Save & Equip')}
           </button>
         </div>
       </div>

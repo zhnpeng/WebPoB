@@ -30,7 +30,6 @@ import {
   getAllClusterNotables,
   getAscendancyStartNodeId,
   getBloodlineById,
-  getClusterNotable,
   getTreeForGame,
   getUniquesForGame,
   instantiateUniqueItem,
@@ -56,6 +55,17 @@ import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { overrideLabel, overrideStatLabel } from '../utils/tattooEditor';
 import { plannerText } from './PlannerDialog';
+import {
+  POE1_EXPANSION_SOCKET_PROXIES,
+  POE1_NESTED_PROXY_SOCKET_IDS,
+  isClusterJewelItem,
+  synthesizePoE1ClusterSubgraphs,
+  type VisualClusterNode,
+} from '../utils/clusterSubgraphLayout';
+
+function stripDisplayItemTags(line: string): string {
+  return line.replace(/\{[^}]*\}/g, '').trim();
+}
 
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
 const TattooNodeModal = lazyWithRetry(() => import('./TattooNodeModal'));
@@ -148,13 +158,7 @@ export function PassiveTreeCanvas() {
   const closeWorkshop = useCallback(() => setWorkshopSocket(null), []);
   const [pickerPreview, setPickerPreview] = useState<Item | null>(null);
   const closeFinder = useCallback(() => setFinderSocket(null), []);
-  const [hoveredClusterNode, setHoveredClusterNode] = useState<{
-    name: string;
-    nameZh?: string;
-    kind: 'small' | 'notable' | 'jewel';
-    stats: string[];
-    statsZh?: string[];
-  } | null>(null);
+  const [hoveredClusterNode, setHoveredClusterNode] = useState<VisualClusterNode | null>(null);
   const [jewelSearch, setJewelSearch] = useState('');
   const [clusterSize, setClusterSize] = useState<'Large' | 'Medium' | 'Small'>('Large');
   const [clusterSmallGrant, setClusterSmallGrant] = useState('12% increased Lightning Damage');
@@ -301,11 +305,18 @@ export function PassiveTreeCanvas() {
     return { dx: -cx, dy: -cy };
   }, [build.game, build.classId, build.ascendancyId, isOfficialFull, ascTreeKey, artManifest, tree]);
 
-  // Filter visible nodes: main passive tree + selected primary Ascendancy + PoE 1 Bloodline Secondary Ascendancy
+  // Filter visible nodes: main passive tree + selected primary Ascendancy + PoE 1 Bloodline Secondary Ascendancy.
+  // Hide PoE 1 nested cluster proxy placeholders (`Medium Jewel Socket` / unallocated `Charm Socket`) from static base-tree
+  // rendering — nested cluster sockets are synthesized dynamically with exact PoB 1 coordinates when a parent Cluster Jewel exists.
   const visibleNodes = useMemo(() => {
     const out: PassiveNode[] = [];
     const shiftAsc = ascOffset.dx !== 0 || ascOffset.dy !== 0;
+    const allocatedSet = new Set<number>(build.tree.allocatedNodeIds);
     for (const n of Object.values(tree.nodes)) {
+      if (build.game === 'poe1' && isOfficialFull) {
+        if (POE1_NESTED_PROXY_SOCKET_IDS.has(n.id)) continue;
+        if (n.name.en === 'Charm Socket' && !allocatedSet.has(n.id)) continue;
+      }
       if (!n.ascendancyId) {
         out.push(n);
       } else {
@@ -318,7 +329,7 @@ export function PassiveTreeCanvas() {
       }
     }
     return out;
-  }, [tree, ascTreeKey, secondaryAscTreeKey, ascOffset]);
+  }, [tree, build.game, build.tree.allocatedNodeIds, isOfficialFull, ascTreeKey, secondaryAscTreeKey, ascOffset]);
 
   // Expose live projected ascendancy geometry metrics for browser E2E drift detection
   useEffect(() => {
@@ -424,130 +435,21 @@ export function PassiveTreeCanvas() {
     return count;
   }, [build.tree.allocatedNodeIds, secondaryAscTreeKey, secondaryAscStartNodeId, tree]);
 
-  // Visual Cluster Jewel Sub-Graphs synthesized radially around every allocated Cluster Jewel socket
-  const clusterSubGraphs = useMemo(() => {
-    const graphs: Array<{
-      parentSocket: PassiveNode;
-      cx: number;
-      cy: number;
-      ringRadius: number;
-      nodes: Array<{
-        x: number;
-        y: number;
-        kind: 'small' | 'notable' | 'jewel';
-        name: string;
-        nameZh?: string;
-        stats: string[];
-        statsZh?: string[];
-      }>;
-    }> = [];
-    const offset = isOfficialFull ? 600 : 115;
-    const ringRadius = isOfficialFull ? 320 : 62;
-    for (const [nodeIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
-      const nodeId = Number(nodeIdStr);
-      if (!build.tree.allocatedNodeIds.includes(nodeId)) continue;
-      const parentSocket = tree.nodes[nodeId];
-      const jewel = build.items[itemId];
-      if (!parentSocket || !jewel || !jewel.baseName.toLowerCase().includes('cluster jewel')) continue;
+  // Synthesize PoE 1 Cluster Jewel sub-graphs recursively (Large -> Medium -> Small) with exact PoB 1 proxy geometry
+  const clusterSubGraphs = useMemo(
+    () => synthesizePoE1ClusterSubgraphs(build, tree, isOfficialFull),
+    [build, tree, isOfficialFull],
+  );
 
-      const allLines = [...jewel.implicits, ...jewel.explicits];
-      let totalAdded = 8;
-      let socketCount = 0;
-      const smallGrants: string[] = [];
-      const notableNames: string[] = [];
-      for (const l of allLines) {
-        let m = l.match(/^Adds (\d+) Passive Skills$/i);
-        if (m) {
-          totalAdded = Number(m[1]);
-          continue;
-        }
-        m = l.match(/^(\d+) Added Passive Skills? (?:is|are) (?:a )?Jewel Sockets?$/i);
-        if (m) {
-          socketCount = Number(m[1]);
-          continue;
-        }
-        m = l.match(/^1 Added Passive Skill is (.+)$/i);
-        if (m) {
-          notableNames.push(m[1]!.trim());
-          continue;
-        }
-        m = l.match(/^Added Small Passive Skills (?:also )?grant:\s*(.+)$/i);
-        if (m) {
-          smallGrants.push(m[1]!.trim());
-        }
+  const clusterNodeById = useMemo(() => {
+    const map = new Map<number, VisualClusterNode>();
+    for (const sg of clusterSubGraphs) {
+      for (const cn of sg.nodes) {
+        map.set(cn.id, cn);
       }
-
-      const smallCount = Math.max(1, totalAdded - socketCount - notableNames.length);
-      const outAngle = Math.atan2(parentSocket.y, parentSocket.x);
-      const cx = parentSocket.x + Math.cos(outAngle) * offset;
-      const cy = parentSocket.y + Math.sin(outAngle) * offset;
-
-      // Order ring nodes cleanly: entrance small, alternating notables/sockets/smalls
-      const specs: Array<{
-        kind: 'small' | 'notable' | 'jewel';
-        name: string;
-        nameZh?: string;
-        stats: string[];
-        statsZh?: string[];
-      }> = [];
-      const totalSlots = Math.max(3, Math.min(12, totalAdded));
-      const notablePositions = new Set<number>();
-      const socketPositions = new Set<number>();
-      for (let i = 0; i < notableNames.length; i++) {
-        notablePositions.add(Math.round(((i + 1) * totalSlots) / (notableNames.length + 1)));
-      }
-      let placedSockets = 0;
-      for (let pos = 1; pos < totalSlots && placedSockets < socketCount; pos++) {
-        const idx = (pos * 2) % totalSlots;
-        if (idx !== 0 && !notablePositions.has(idx) && !socketPositions.has(idx)) {
-          socketPositions.add(idx);
-          placedSockets++;
-        }
-      }
-
-      let nIdx = 0;
-      for (let i = 0; i < totalSlots; i++) {
-        if (notablePositions.has(i) && nIdx < notableNames.length) {
-          const nName = notableNames[nIdx++]!;
-          const def = getClusterNotable(nName);
-          specs.push({
-            kind: 'notable',
-            name: def?.en ?? nName,
-            nameZh: def?.zh,
-            stats: def?.st ?? [nName],
-            statsZh: def?.sz,
-          });
-        } else if (socketPositions.has(i)) {
-          specs.push({
-            kind: 'jewel',
-            name: 'Cluster Jewel Socket',
-            nameZh: '星团子珠宝插槽',
-            stats: ['Medium / Small Cluster Socket'],
-          });
-        } else {
-          specs.push({
-            kind: 'small',
-            name: smallCount > 0 ? 'Cluster Small Passive' : 'Cluster Passive',
-            nameZh: '星团小天赋',
-            stats: smallGrants.length > 0 ? smallGrants : ['Cluster Small Passive'],
-          });
-        }
-      }
-
-      const startAngle = outAngle + Math.PI;
-      const nodes = specs.map((sp, i) => {
-        const ang = startAngle + (i / specs.length) * Math.PI * 2;
-        return {
-          ...sp,
-          x: cx + Math.cos(ang) * ringRadius,
-          y: cy + Math.sin(ang) * ringRadius,
-        };
-      });
-
-      graphs.push({ parentSocket, cx, cy, ringRadius, nodes });
     }
-    return graphs;
-  }, [build.tree.socketedJewels, build.tree.allocatedNodeIds, build.items, tree.nodes, isOfficialFull]);
+    return map;
+  }, [clusterSubGraphs]);
 
   // Build spatial hash grid for O(1) hover & click hit-testing across 4,500+ nodes
   const spatialGrid = useMemo(() => {
@@ -735,7 +637,8 @@ export function PassiveTreeCanvas() {
 
   const panToNode = useCallback(
     (nodeId: number) => {
-      const target = visibleNodeMap.get(nodeId) ?? tree.nodes[nodeId];
+      const clusterTarget = clusterNodeById.get(nodeId);
+      const target = clusterTarget ?? visibleNodeMap.get(nodeId) ?? tree.nodes[nodeId];
       if (!target) return;
       const targetZoom = isOfficialFull ? 0.28 : 1.1;
       animateCamera({
@@ -744,12 +647,18 @@ export function PassiveTreeCanvas() {
         zoom: targetZoom,
       });
       setHighlightedNodeId(nodeId);
-      setHoveredNodeId(nodeId);
+      if (clusterTarget) {
+        setHoveredNodeId(null);
+        setHoveredClusterNode(clusterTarget);
+      } else {
+        setHoveredClusterNode(null);
+        setHoveredNodeId(nodeId);
+      }
     },
-    [visibleNodeMap, tree, isOfficialFull, animateCamera],
+    [clusterNodeById, visibleNodeMap, tree, isOfficialFull, animateCamera],
   );
 
-  // Frame only the player's allocated passives (shared + PoE 2 weapon sets)
+  // Frame only the player's allocated passives (shared + PoE 2 weapon sets + PoE 1 cluster subgraphs)
   const fitAllocated = useCallback(() => {
     const allocatedIds = new Set<number>([
       ...build.tree.allocatedNodeIds,
@@ -771,6 +680,16 @@ export function PassiveTreeCanvas() {
       maxY = Math.max(maxY, node.y);
       count++;
     }
+    for (const sg of clusterSubGraphs) {
+      for (const cn of sg.nodes) {
+        if (!cn.allocated) continue;
+        minX = Math.min(minX, cn.x);
+        maxX = Math.max(maxX, cn.x);
+        minY = Math.min(minY, cn.y);
+        maxY = Math.max(maxY, cn.y);
+        count++;
+      }
+    }
     if (count === 0) {
       centerOnBuild();
       return;
@@ -787,7 +706,7 @@ export function PassiveTreeCanvas() {
     const midX = (minX + maxX) / 2;
     const midY = (minY + maxY) / 2;
     animateCamera({ x: -midX * zoom, y: -midY * zoom, zoom }, 420);
-  }, [build.tree, build.game, visibleNodeMap, tree, isOfficialFull, centerOnBuild, animateCamera]);
+  }, [build.tree, build.game, visibleNodeMap, clusterSubGraphs, tree, isOfficialFull, centerOnBuild, animateCamera]);
 
   const focusAscendancy = useCallback(() => {
     if (!ascendancyCenter) return;
@@ -843,6 +762,16 @@ export function PassiveTreeCanvas() {
         minY = Math.min(minY, node.y);
         maxY = Math.max(maxY, node.y);
         count++;
+      }
+      for (const sg of clusterSubGraphs) {
+        for (const cn of sg.nodes) {
+          if (!cn.allocated) continue;
+          minX = Math.min(minX, cn.x);
+          maxX = Math.max(maxX, cn.x);
+          minY = Math.min(minY, cn.y);
+          maxY = Math.max(maxY, cn.y);
+          count++;
+        }
       }
       if (count > 0) {
         const w = container?.clientWidth || window.innerWidth || 390;
@@ -1174,6 +1103,7 @@ export function PassiveTreeCanvas() {
 
   const jumpToSearchMatch = (nextIndex: number) => {
     if (matchedSearchList.length === 0) return;
+    cancelCameraAnimation();
     const idx = ((nextIndex % matchedSearchList.length) + matchedSearchList.length) % matchedSearchList.length;
     setSearchIdx(idx);
     const target = matchedSearchList[idx]!;
@@ -1875,14 +1805,16 @@ export function PassiveTreeCanvas() {
         ctx.fillStyle = isMasteryChosen ? '#38bdf8' : '#3a5d8a';
         ctx.fill();
       } else if (node.kind === 'jewel' && build.tree.socketedJewels?.[node.id]) {
-        const d = r * 0.55;
+        const sockItem = build.items[build.tree.socketedJewels[node.id]!];
+        const isCluster = isClusterJewelItem(sockItem);
+        const d = r * 0.56;
         ctx.beginPath();
         ctx.moveTo(node.x, node.y - d);
         ctx.lineTo(node.x + d, node.y);
         ctx.lineTo(node.x, node.y + d);
         ctx.lineTo(node.x - d, node.y);
         ctx.closePath();
-        ctx.fillStyle = '#34d399';
+        ctx.fillStyle = isCluster ? '#fbbf24' : '#34d399';
         ctx.fill();
       } else if (node.kind === 'notable' || node.kind === 'start') {
         ctx.beginPath();
@@ -1916,45 +1848,75 @@ export function PassiveTreeCanvas() {
       }
     }
 
-    // 3. Draw Visual Cluster Jewel Sub-Graphs around allocated outer jewel sockets
+    // 3. Draw PoE 1 Cluster Jewel Sub-Graphs (Outer Large -> Nested Medium -> Nested Small)
     for (const sg of clusterSubGraphs) {
+      const cullPad = sg.ringRadius + (isOfficialFull ? 240 : 60);
       if (
-        sg.cx + sg.ringRadius * 1.6 < viewMinX ||
-        sg.cx - sg.ringRadius * 1.6 > viewMaxX ||
-        sg.cy + sg.ringRadius * 1.6 < viewMinY ||
-        sg.cy - sg.ringRadius * 1.6 > viewMaxY
+        sg.cx + cullPad < viewMinX ||
+        sg.cx - cullPad > viewMaxX ||
+        sg.cy + cullPad < viewMinY ||
+        sg.cy - cullPad > viewMaxY
       ) {
         continue;
       }
 
-      // Translucent golden-amber cluster disc backdrop
       ctx.save();
-      const cGrad = ctx.createRadialGradient(sg.cx, sg.cy, sg.ringRadius * 0.1, sg.cx, sg.cy, sg.ringRadius * 1.35);
-      cGrad.addColorStop(0, 'rgba(245, 158, 11, 0.16)');
-      cGrad.addColorStop(0.75, 'rgba(217, 119, 6, 0.08)');
-      cGrad.addColorStop(1, 'rgba(217, 119, 6, 0)');
+      // Proportional subtle cluster aura matching Large (335) / Medium (162) / Small (82) orbit radius
+      const haloRadius = sg.ringRadius + (isOfficialFull ? 68 : 16);
+      const cGrad = ctx.createRadialGradient(sg.cx, sg.cy, haloRadius * 0.08, sg.cx, sg.cy, haloRadius);
+      cGrad.addColorStop(0, sg.depth === 0 ? 'rgba(245, 158, 11, 0.14)' : 'rgba(52, 211, 153, 0.12)');
+      cGrad.addColorStop(0.72, sg.depth === 0 ? 'rgba(217, 119, 6, 0.06)' : 'rgba(16, 185, 129, 0.05)');
+      cGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.beginPath();
-      ctx.arc(sg.cx, sg.cy, sg.ringRadius * 1.35, 0, Math.PI * 2);
+      ctx.arc(sg.cx, sg.cy, haloRadius, 0, Math.PI * 2);
       ctx.fillStyle = cGrad;
       ctx.fill();
 
-      // Golden connector from parent socket to entrance node + full ring loop
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = activeLineWidth;
-      if (sg.nodes.length > 0) {
-        ctx.beginPath();
-        ctx.moveTo(sg.parentSocket.x, sg.parentSocket.y);
-        ctx.lineTo(sg.nodes[0]!.x, sg.nodes[0]!.y);
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(sg.cx, sg.cy, sg.ringRadius, 0, Math.PI * 2);
-        ctx.stroke();
+      // Draw entrance bridge & orbital arc connectors (unallocated first, active golden on top)
+      for (const passActive of [false, true]) {
+        for (const conn of sg.connectors) {
+          if (conn.active !== passActive) continue;
+          ctx.beginPath();
+          if (
+            conn.isArc &&
+            conn.angle1 !== undefined &&
+            conn.angle2 !== undefined &&
+            sg.ringRadius > 0
+          ) {
+            const ca1 = conn.angle1 - Math.PI / 2;
+            const ca2 = conn.angle2 - Math.PI / 2;
+            if (sg.closeLoop) {
+              const cwDiff =
+                (((ca2 - ca1) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+              ctx.arc(sg.cx, sg.cy, sg.ringRadius, ca1, ca1 + cwDiff, false);
+            } else {
+              let diff = ca2 - ca1;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              ctx.arc(sg.cx, sg.cy, sg.ringRadius, ca1, ca1 + diff, diff < 0);
+            }
+          } else {
+            ctx.moveTo(conn.x1, conn.y1);
+            ctx.lineTo(conn.x2, conn.y2);
+          }
+          ctx.strokeStyle = conn.active ? '#f59e0b' : 'rgba(148, 163, 184, 0.42)';
+          ctx.lineWidth = conn.active ? activeLineWidth : baseLineWidth;
+          ctx.stroke();
+        }
       }
 
-      // Draw sub-graph nodes & bilingual notable labels
+      // Draw sub-graph nodes (Small / Notable / Keystone / Child Jewel Socket)
       for (const cn of sg.nodes) {
         const cr = getNodeRadius(cn.kind, isOfficialFull);
+        const isClusterHovered = hoveredClusterNode?.id === cn.id || highlightedNodeId === cn.id;
+
+        if (isClusterHovered) {
+          ctx.beginPath();
+          ctx.arc(cn.x, cn.y, cr + 10 * invZoom, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+          ctx.fill();
+        }
+
         ctx.beginPath();
         if (cn.kind === 'jewel') {
           for (let i = 0; i < 6; i++) {
@@ -1965,40 +1927,80 @@ export function PassiveTreeCanvas() {
             else ctx.lineTo(px, py);
           }
           ctx.closePath();
-          ctx.fillStyle = '#0f2b26';
-          ctx.strokeStyle = '#34d399';
+          const hasJewel = Boolean(cn.socketedItem);
+          ctx.fillStyle = cn.allocated ? (hasJewel ? '#12352e' : '#1b2c2a') : '#0f1c1b';
+          ctx.strokeStyle = isClusterHovered
+            ? '#fef08a'
+            : cn.allocated
+              ? hasJewel
+                ? '#34d399'
+                : '#f3cc82'
+              : '#2f7a71';
+        } else if (cn.kind === 'keystone') {
+          ctx.arc(cn.x, cn.y, cr, 0, Math.PI * 2);
+          ctx.fillStyle = cn.allocated ? '#7c2d12' : '#22182b';
+          ctx.strokeStyle = isClusterHovered ? '#fef08a' : cn.allocated ? '#fbbf24' : '#a3773c';
         } else if (cn.kind === 'notable') {
           ctx.arc(cn.x, cn.y, cr, 0, Math.PI * 2);
-          ctx.fillStyle = '#6b4214';
-          ctx.strokeStyle = '#fbbf24';
+          ctx.fillStyle = cn.allocated ? '#6b4214' : '#1a2033';
+          ctx.strokeStyle = isClusterHovered ? '#fef08a' : cn.allocated ? '#fbbf24' : '#5c6687';
         } else {
           ctx.arc(cn.x, cn.y, cr, 0, Math.PI * 2);
-          ctx.fillStyle = '#3d2c15';
-          ctx.strokeStyle = '#f3cc82';
+          ctx.fillStyle = cn.allocated ? '#3d2c15' : '#111520';
+          ctx.strokeStyle = isClusterHovered ? '#fef08a' : cn.allocated ? '#f3cc82' : '#3a435e';
         }
-        ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.2, 2 * invZoom);
+        ctx.lineWidth = Math.max(
+          isOfficialFull ? (cn.allocated ? 10 : 6) : cn.allocated ? 2.2 : 1.6,
+          (isClusterHovered ? 2.6 : cn.allocated ? 2.1 : 1.4) * invZoom,
+        );
         ctx.fill();
         ctx.stroke();
 
-        if (cn.kind === 'notable') {
+        // Inner emblem: jewel diamond when occupied, keystone diamond, or notable core + label
+        if (cn.kind === 'jewel' && cn.socketedItem) {
+          const isChildCluster = isClusterJewelItem(cn.socketedItem);
+          const d = cr * 0.56;
           ctx.beginPath();
-          ctx.arc(cn.x, cn.y, cr * 0.4, 0, Math.PI * 2);
-          ctx.fillStyle = '#fde68a';
+          ctx.moveTo(cn.x, cn.y - d);
+          ctx.lineTo(cn.x + d, cn.y);
+          ctx.lineTo(cn.x, cn.y + d);
+          ctx.lineTo(cn.x - d, cn.y);
+          ctx.closePath();
+          ctx.fillStyle = isChildCluster ? '#fbbf24' : '#34d399';
           ctx.fill();
-          if (showNotableLabels || camera.zoom >= 0.09) {
-            const fontPx = Math.round(11 * invZoom);
-            ctx.font = `700 ${fontPx}px sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'top';
-            ctx.fillStyle = '#fde68a';
-            const label =
-              locale === 'zh-TW' && cn.nameZh
-                ? toTraditionalZh(cn.nameZh)
-                : locale === 'zh-CN' && cn.nameZh
-                  ? cn.nameZh
-                  : cn.name;
-            ctx.fillText(label, cn.x, cn.y + cr + 4 * invZoom);
-          }
+        } else if (cn.kind === 'keystone') {
+          const d = cr * 0.45;
+          ctx.beginPath();
+          ctx.moveTo(cn.x, cn.y - d);
+          ctx.lineTo(cn.x + d, cn.y);
+          ctx.lineTo(cn.x, cn.y + d);
+          ctx.lineTo(cn.x - d, cn.y);
+          ctx.closePath();
+          ctx.fillStyle = cn.allocated ? '#fbbf24' : '#9c7134';
+          ctx.fill();
+        } else if (cn.kind === 'notable') {
+          ctx.beginPath();
+          ctx.arc(cn.x, cn.y, cr * 0.38, 0, Math.PI * 2);
+          ctx.fillStyle = cn.allocated ? '#fde68a' : '#4a5575';
+          ctx.fill();
+        }
+
+        if (
+          (cn.kind === 'notable' || cn.kind === 'keystone' || isClusterHovered) &&
+          (showNotableLabels || camera.zoom >= 0.09 || isClusterHovered)
+        ) {
+          const fontPx = Math.round((cn.kind === 'keystone' ? 12 : 11) * invZoom);
+          ctx.font = `700 ${fontPx}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = cn.allocated || isClusterHovered ? '#fde68a' : '#9ca7c2';
+          const label =
+            locale === 'zh-TW' && cn.nameZh
+              ? toTraditionalZh(cn.nameZh)
+              : locale === 'zh-CN' && cn.nameZh
+                ? cn.nameZh
+                : cn.name;
+          ctx.fillText(label, cn.x, cn.y + cr + 4 * invZoom);
         }
       }
       ctx.restore();
@@ -2033,6 +2035,7 @@ export function PassiveTreeCanvas() {
     artManifest,
     artTick,
     clusterSubGraphs,
+    hoveredClusterNode,
     heatmapEnabled,
     heatmapMap,
     effectiveCompareSpec,
@@ -2082,6 +2085,51 @@ export function PassiveTreeCanvas() {
     return bestId;
   };
 
+  const hitTestClusterNode = (sx: number, sy: number): VisualClusterNode | null => {
+    if (clusterSubGraphs.length === 0) return null;
+    const world = screenToWorld(sx, sy);
+    const pad = 10 / Math.max(0.03, camera.zoom);
+    let best: VisualClusterNode | null = null;
+    let bestDistSq = Infinity;
+    for (let gi = clusterSubGraphs.length - 1; gi >= 0; gi--) {
+      const sg = clusterSubGraphs[gi]!;
+      for (const cn of sg.nodes) {
+        const hitR = getNodeRadius(cn.kind, isOfficialFull) + pad;
+        const dx = world.x - cn.x;
+        const dy = world.y - cn.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq <= hitR * hitR && dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = cn;
+        }
+      }
+    }
+    return best;
+  };
+
+  const openJewelSocketModal = (socketNodeId: number) => {
+    if (build.game === 'poe2') {
+      setWorkshopSocket(socketNodeId);
+    } else {
+      const proxySpec = POE1_EXPANSION_SOCKET_PROXIES[socketNodeId];
+      if (proxySpec?.socketSize === 1 && clusterSize === 'Large') {
+        setClusterSize('Medium');
+      } else if (proxySpec?.socketSize === 0) {
+        setClusterSize('Small');
+      }
+      setJewelModalNodeId(socketNodeId);
+    }
+    setJewelSearch('');
+  };
+
+  const handleClusterNodeActivate = (cn: VisualClusterNode) => {
+    if (cn.kind === 'jewel' && (cn.allocated || Boolean(cn.socketedItem))) {
+      openJewelSocketModal(cn.id);
+      return;
+    }
+    togglePassiveNode(cn.id);
+  };
+
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     cancelCameraAnimation();
     dragRef.current = {
@@ -2111,34 +2159,17 @@ export function PassiveTreeCanvas() {
       return;
     }
 
-    const hit = hitTestNode(sx, sy);
-    setHoveredNodeId(hit);
-    if (hit === null && clusterSubGraphs.length > 0) {
-      const world = screenToWorld(sx, sy);
-      const pad = 10 / Math.max(0.03, camera.zoom);
-      let found: typeof hoveredClusterNode = null;
-      for (const sg of clusterSubGraphs) {
-        for (const cn of sg.nodes) {
-          const hitR = getNodeRadius(cn.kind, isOfficialFull) + pad;
-          const dx = world.x - cn.x;
-          const dy = world.y - cn.y;
-          if (dx * dx + dy * dy <= hitR * hitR) {
-            found = {
-              name: cn.name,
-              nameZh: cn.nameZh,
-              kind: cn.kind,
-              stats: cn.stats,
-              statsZh: cn.statsZh,
-            };
-            break;
-          }
-        }
-        if (found) break;
-      }
-      setHoveredClusterNode(found);
-    } else if (hoveredClusterNode !== null) {
+    const clusterHit = hitTestClusterNode(sx, sy);
+    if (clusterHit) {
+      setHoveredNodeId(null);
+      setHoveredClusterNode(clusterHit);
+      return;
+    }
+    if (hoveredClusterNode !== null) {
       setHoveredClusterNode(null);
     }
+    const hit = hitTestNode(sx, sy);
+    setHoveredNodeId(hit);
   };
 
   const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -2147,15 +2178,20 @@ export function PassiveTreeCanvas() {
     setIsDragging(false);
     if (!wasDrag) {
       const rect = e.currentTarget.getBoundingClientRect();
-      const clickedId = hitTestNode(e.clientX - rect.left, e.clientY - rect.top);
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const clickedCluster = hitTestClusterNode(sx, sy);
+      if (clickedCluster) {
+        handleClusterNodeActivate(clickedCluster);
+        return;
+      }
+      const clickedId = hitTestNode(sx, sy);
       if (clickedId !== null) {
         const clickedNode = tree.nodes[clickedId];
         if (clickedNode?.kind === 'mastery' && clickedNode.masteryEffects?.length) {
           setMasteryModalNodeId(clickedId);
         } else if (clickedNode?.kind === 'jewel' && sharedSet.has(clickedId)) {
-          if (build.game === 'poe2') setWorkshopSocket(clickedId);
-          else setJewelModalNodeId(clickedId);
-          setJewelSearch('');
+          openJewelSocketModal(clickedId);
         } else {
           togglePassiveNode(clickedId);
         }
@@ -2249,17 +2285,22 @@ export function PassiveTreeCanvas() {
     if (touchRef.current.mode === 'pan' && !touchRef.current.moved && e.changedTouches.length > 0) {
       const t0 = e.changedTouches[0]!;
       const rect = e.currentTarget.getBoundingClientRect();
-      const tappedId = hitTestNode(t0.clientX - rect.left, t0.clientY - rect.top);
-      if (tappedId !== null) {
-        const tappedNode = tree.nodes[tappedId];
-        if (tappedNode?.kind === 'mastery' && tappedNode.masteryEffects?.length) {
-          setMasteryModalNodeId(tappedId);
-        } else if (tappedNode?.kind === 'jewel' && sharedSet.has(tappedId)) {
-          if (build.game === 'poe2') setWorkshopSocket(tappedId);
-          else setJewelModalNodeId(tappedId);
-          setJewelSearch('');
-        } else {
-          togglePassiveNode(tappedId);
+      const sx = t0.clientX - rect.left;
+      const sy = t0.clientY - rect.top;
+      const tappedCluster = hitTestClusterNode(sx, sy);
+      if (tappedCluster) {
+        handleClusterNodeActivate(tappedCluster);
+      } else {
+        const tappedId = hitTestNode(sx, sy);
+        if (tappedId !== null) {
+          const tappedNode = tree.nodes[tappedId];
+          if (tappedNode?.kind === 'mastery' && tappedNode.masteryEffects?.length) {
+            setMasteryModalNodeId(tappedId);
+          } else if (tappedNode?.kind === 'jewel' && sharedSet.has(tappedId)) {
+            openJewelSocketModal(tappedId);
+          } else {
+            togglePassiveNode(tappedId);
+          }
         }
       }
     }
@@ -3390,7 +3431,34 @@ export function PassiveTreeCanvas() {
             <div className="flex items-center justify-between border-b border-[#252b3d] pb-2">
               <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
                 <Sparkles className="w-4 h-4" />
-                {uiText(locale, `珠宝插槽 #${jewelModalNodeId}`, `Jewel Socket #${jewelModalNodeId}`)}
+                {(() => {
+                  const proxy = POE1_EXPANSION_SOCKET_PROXIES[jewelModalNodeId];
+                  if (proxy?.socketSize === 1) {
+                    return uiText(
+                      locale,
+                      `星团子插槽 · 中型 #${jewelModalNodeId}`,
+                      `Medium Cluster Sub-Socket #${jewelModalNodeId}`,
+                      `星團子插槽 · 中型 #${jewelModalNodeId}`,
+                    );
+                  }
+                  if (proxy?.socketSize === 0) {
+                    return uiText(
+                      locale,
+                      `星团子插槽 · 小型 #${jewelModalNodeId}`,
+                      `Small Cluster Sub-Socket #${jewelModalNodeId}`,
+                      `星團子插槽 · 小型 #${jewelModalNodeId}`,
+                    );
+                  }
+                  if (proxy?.socketSize === 2) {
+                    return uiText(
+                      locale,
+                      `外圈大型星团插槽 #${jewelModalNodeId}`,
+                      `Outer Cluster Jewel Socket #${jewelModalNodeId}`,
+                      `外圈大型星團插槽 #${jewelModalNodeId}`,
+                    );
+                  }
+                  return uiText(locale, `珠宝插槽 #${jewelModalNodeId}`, `Jewel Socket #${jewelModalNodeId}`);
+                })()}
               </div>
               <button
                 type="button"
@@ -3483,11 +3551,14 @@ export function PassiveTreeCanvas() {
                   {[
                     ...socketedItem.implicits,
                     ...socketedItem.explicits,
-                  ].map((l, i) => (
-                    <div key={i} className="text-indigo-200/90">
-                      • {localizeStatLine(l, locale)}
-                    </div>
-                  ))}
+                  ]
+                    .map(stripDisplayItemTags)
+                    .filter(Boolean)
+                    .map((l, i) => (
+                      <div key={i} className="text-indigo-200/90">
+                        • {localizeStatLine(l, locale)}
+                      </div>
+                    ))}
                 </div>
                 );
               })()}
@@ -3585,12 +3656,16 @@ export function PassiveTreeCanvas() {
                       onChange={(e) => setClusterSize(e.target.value as 'Large' | 'Medium' | 'Small')}
                       className="pob-input w-full rounded px-2 py-1 text-xs"
                     >
-                      <option value="Large">
-                        {uiText(locale, '大型星团 (8天赋 / 2插槽)', 'Large (8 Passives, 2 Sockets)')}
-                      </option>
-                      <option value="Medium">
-                        {uiText(locale, '中型星团 (4天赋 / 1插槽)', 'Medium (4 Passives, 1 Socket)')}
-                      </option>
+                      {(POE1_EXPANSION_SOCKET_PROXIES[jewelModalNodeId]?.socketSize ?? 2) >= 2 && (
+                        <option value="Large">
+                          {uiText(locale, '大型星团 (8天赋 / 2插槽)', 'Large (8 Passives, 2 Sockets)')}
+                        </option>
+                      )}
+                      {(POE1_EXPANSION_SOCKET_PROXIES[jewelModalNodeId]?.socketSize ?? 2) >= 1 && (
+                        <option value="Medium">
+                          {uiText(locale, '中型星团 (4天赋 / 1插槽)', 'Medium (4 Passives, 1 Socket)')}
+                        </option>
+                      )}
                       <option value="Small">
                         {uiText(locale, '小型星团 (2天赋)', 'Small (2 Passives)')}
                       </option>
@@ -3964,18 +4039,18 @@ export function PassiveTreeCanvas() {
         </div>
       )}
 
-      {/* Hover Tooltip for Visual Cluster Jewel Sub-Graph Nodes */}
+      {/* Hover Tooltip for PoE 1 Cluster Jewel Sub-Graph Nodes (including nested child Jewel Sockets!) */}
       {hoveredClusterNode && !hoveredNode && !masteryModalNode && jewelModalNodeId === null && (
         <div
-          className="pointer-events-none absolute z-30 w-72 rounded-md border border-amber-400/55 bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm"
+          className="pointer-events-none absolute z-30 w-80 rounded-md border border-amber-400/55 bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm"
           style={{
-            left: Math.min(mousePos.x + 18, (containerRef.current?.clientWidth ?? 800) - 300),
-            top: Math.min(mousePos.y + 18, (containerRef.current?.clientHeight ?? 600) - 180),
+            left: Math.min(mousePos.x + 18, (containerRef.current?.clientWidth ?? 800) - 335),
+            top: Math.min(mousePos.y + 18, (containerRef.current?.clientHeight ?? 600) - 220),
           }}
         >
           <div className="flex items-center justify-between gap-2 border-b border-[#262d40] pb-1.5 mb-2">
-            <div>
-              <div className="font-bold text-amber-200 text-sm">
+            <div className="min-w-0">
+              <div className="font-bold text-amber-200 text-sm truncate">
                 {locale === 'zh-TW' && hoveredClusterNode.nameZh
                   ? toTraditionalZh(hoveredClusterNode.nameZh)
                   : locale === 'zh-CN' && hoveredClusterNode.nameZh
@@ -3983,25 +4058,61 @@ export function PassiveTreeCanvas() {
                     : hoveredClusterNode.name}
               </div>
               {hoveredClusterNode.nameZh && (
-                <div className="text-[10px] text-zinc-400">
+                <div className="text-[10px] text-zinc-400 truncate">
                   {uiText(locale, hoveredClusterNode.name, hoveredClusterNode.nameZh)}
                 </div>
               )}
             </div>
             <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 shrink-0">
-              Cluster {hoveredClusterNode.kind}
+              {hoveredClusterNode.allocated
+                ? `Cluster ${hoveredClusterNode.kind}`
+                : uiText(locale, '未点亮', 'Unallocated', '未點亮')}
             </span>
           </div>
-          <div className="space-y-1 text-sky-200/95">
-            {(locale === 'zh-TW' && hoveredClusterNode.statsZh
-              ? hoveredClusterNode.statsZh.map((s) => toTraditionalZh(s))
-              : locale === 'zh-CN' && hoveredClusterNode.statsZh
-                ? hoveredClusterNode.statsZh
-                : hoveredClusterNode.stats.map((s) => localizeStatLine(s, locale))
-            ).map((s, idx) => (
-              <div key={idx}>• {s}</div>
-            ))}
-          </div>
+
+          {hoveredClusterNode.kind === 'jewel' && hoveredClusterNode.socketedItem ? (
+            (() => {
+              const j = hoveredClusterNode.socketedItem;
+              const jewelDisplay = resolveLocalizedItemDisplay(j, locale, build.game);
+              return (
+                <div className="space-y-1">
+                  <div className="text-emerald-300 font-semibold">{jewelDisplay.displayName}</div>
+                  {jewelDisplay.subtitle && jewelDisplay.subtitle !== jewelDisplay.displayName && (
+                    <div className="text-[10px] text-zinc-400">{jewelDisplay.subtitle}</div>
+                  )}
+                  {[...j.implicits, ...j.explicits]
+                    .map(stripDisplayItemTags)
+                    .filter(Boolean)
+                    .map((line, idx) => (
+                      <div key={idx} className="text-indigo-200">
+                        • {localizeStatLine(line, locale)}
+                      </div>
+                    ))}
+                </div>
+              );
+            })()
+          ) : (
+            <div className="space-y-1 text-sky-200/95">
+              {(locale === 'zh-TW' && hoveredClusterNode.statsZh
+                ? hoveredClusterNode.statsZh.map((s) => toTraditionalZh(s))
+                : locale === 'zh-CN' && hoveredClusterNode.statsZh
+                  ? hoveredClusterNode.statsZh
+                  : hoveredClusterNode.stats.map((s) => localizeStatLine(stripDisplayItemTags(s), locale))
+              ).map((s, idx) => (
+                <div key={idx}>• {s}</div>
+              ))}
+              {hoveredClusterNode.kind === 'jewel' && hoveredClusterNode.allocated && (
+                <div className="text-[11px] text-emerald-300/90 pt-1">
+                  {uiText(
+                    locale,
+                    '点击镶嵌或编辑星团/普通珠宝',
+                    'Click to socket or edit a Cluster / Standard Jewel',
+                    '點擊鑲嵌或編輯星團/普通珠寶',
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -4052,11 +4163,14 @@ export function PassiveTreeCanvas() {
                     {jewelDisplay.subtitle && jewelDisplay.subtitle !== jewelDisplay.displayName && (
                       <div className="text-[10px] text-zinc-400">{jewelDisplay.subtitle}</div>
                     )}
-                    {j.explicits.map((line, idx) => (
-                      <div key={idx} className="text-indigo-200">
-                        • {localizeStatLine(line, locale)}
-                      </div>
-                    ))}
+                    {[...j.implicits, ...j.explicits]
+                      .map(stripDisplayItemTags)
+                      .filter(Boolean)
+                      .map((line, idx) => (
+                        <div key={idx} className="text-indigo-200">
+                          • {localizeStatLine(line, locale)}
+                        </div>
+                      ))}
                   </div>
                 );
               })()

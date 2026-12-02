@@ -38,6 +38,14 @@ import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
 import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/tattooEditor';
 import { canAllocateDisconnectedNode, pruneInvalidJumpNodes } from '../utils/passiveJumpAlloc';
+import {
+  CLUSTER_NODE_SIGNAL_BIT,
+  POE1_NESTED_PROXY_SOCKET_IDS,
+  autoAllocateSocketedClusterSubgraph,
+  isClusterJewelItem,
+  pruneDisconnectedClusterSubgraphNodes,
+  toggleClusterSubgraphNode,
+} from '../utils/clusterSubgraphLayout';
 
 import { defaultExperiments, loadPersistedExperiments, parseExperimentQuery, resolveInitialExperiments, savePersistedExperiments, type ExperimentId, type Experiments } from '../utils/experiments';
 
@@ -564,6 +572,16 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const cur = get().build;
       const mode = get().treePaintMode;
       const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
+
+      if (
+        cur.game === 'poe1' &&
+        (nodeId >= CLUSTER_NODE_SIGNAL_BIT || POE1_NESTED_PROXY_SOCKET_IDS.has(nodeId))
+      ) {
+        const nextBuild = toggleClusterSubgraphNode(cur, tree, nodeId);
+        if (nextBuild !== cur) commitBuild(nextBuild);
+        return;
+      }
+
       const startId = tree.classStartNodeIds[cur.classId] ?? cur.tree.allocatedNodeIds[0] ?? 0;
       const ascStartId = getAscendancyStartNodeId(tree, cur.ascendancyId);
       const secondaryAscStartId =
@@ -673,12 +691,20 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           },
         };
         const pruned = pruneInvalidJumpNodes(cur, candidate, tree, rootIds);
-        commitBuild({
+        const withJumpPruned: Build = {
           ...candidate,
           tree: {
             ...candidate.tree,
             ...pruned,
           },
+        };
+        const finalTree =
+          cur.game === 'poe1'
+            ? pruneDisconnectedClusterSubgraphNodes(withJumpPruned, tree)
+            : withJumpPruned.tree;
+        commitBuild({
+          ...withJumpPruned,
+          tree: finalTree,
         });
       } else {
         const effectiveAllocSet =
@@ -759,13 +785,26 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         (id): id is number => id !== undefined,
       );
       const pruned = pruneInvalidJumpNodes(cur, candidate, tree, rootIds);
-      commitBuild({
+      let nextBuild: Build = {
         ...candidate,
         tree: {
           ...candidate.tree,
           ...pruned,
         },
-      });
+      };
+      if (cur.game === 'poe1') {
+        nextBuild = {
+          ...nextBuild,
+          tree: pruneDisconnectedClusterSubgraphNodes(nextBuild, tree),
+        };
+        const socketIsAllocated =
+          nextBuild.tree.allocatedNodeIds.includes(nodeId) ||
+          (nextBuild.tree.clusterNodeIds ?? []).includes(nodeId);
+        if (item && isClusterJewelItem(item) && socketIsAllocated) {
+          nextBuild = autoAllocateSocketedClusterSubgraph(nextBuild, tree, nodeId);
+        }
+      }
+      commitBuild(nextBuild);
     },
 
     resetPassiveTree: () => {
@@ -777,6 +816,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         tree: {
           ...cur.tree,
           allocatedNodeIds: [startId],
+          clusterNodeIds: [],
           weaponSet1NodeIds: [],
           weaponSet2NodeIds: [],
         },

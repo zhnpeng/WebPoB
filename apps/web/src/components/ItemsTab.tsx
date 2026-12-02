@@ -6,6 +6,7 @@ import {
   getBaseItemStats,
   getPresetItemsForGame,
   getRuleset,
+  getTreeForGame,
   getUniquesForGame,
   instantiateUniqueItem,
   listBaseItemsForGame,
@@ -23,6 +24,13 @@ import {
   hasCantUseBodyArmour,
 } from '../utils/itemSlotRules';
 import { detectParentItemSubSockets, type ItemSubSocketInfo } from '../utils/itemSubSockets';
+import {
+  isClusterJewelItem,
+  isJewelItem,
+  listBuildJewelSocketEntries,
+  parseClusterJewelVisualMeta,
+  type BuildJewelSocketEntry,
+} from '../utils/clusterSubgraphLayout';
 import { getCatalystLabel, WORKBENCH_CATALYSTS } from '../utils/rareWorkbench';
 import {
   calculateBuildInWorker,
@@ -105,6 +113,7 @@ export function ItemsTab() {
     addItem,
     equipItem,
     unequipSlot,
+    socketJewel,
     toggleFlaskActive,
     switchItemSet,
     addItemSet,
@@ -113,12 +122,14 @@ export function ItemsTab() {
   const [pasteText, setPasteText] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<EquipmentSlotId>('Weapon 1');
+  const [selectedJewelSocketId, setSelectedJewelSocketId] = useState<number | null>(null);
   const [tradeWeightedOpen, setTradeWeightedOpen] = useState(false);
   const closeTradeWeighted = useCallback(() => setTradeWeightedOpen(false), []);
   const [selectedSubSocketKey, setSelectedSubSocketKey] = useState<string | null>(null);
   const [endgameJewelOpen, setEndgameJewelOpen] = useState(false);
   const closeEndgameJewel = useCallback(() => setEndgameJewelOpen(false), []);
   const [compareSlot, setCompareSlot] = useState<EquipmentSlotId | null>(null);
+  const [compareJewelSocket, setCompareJewelSocket] = useState<{ nodeId: number; label: string } | null>(null);
   const [gearSummaryOpen, setGearSummaryOpen] = useState(false);
   const [uniqueSearch, setUniqueSearch] = useState('');
   const [uniqueSlotFilter, setUniqueSlotFilter] = useState<(typeof UNIQUE_SLOT_FILTERS)[number]>('ALL');
@@ -127,6 +138,7 @@ export function ItemsTab() {
 
   useEffect(() => {
     setSelectedSubSocketKey(null);
+    setSelectedJewelSocketId(null);
   }, [build.game, build.id]);
 
   const ruleset = getRuleset(build.game);
@@ -143,6 +155,50 @@ export function ItemsTab() {
   }, [build, treeRevision]);
 
   const cantUseBodyArmour = useMemo(() => hasCantUseBodyArmour(build), [build]);
+
+  const jewelSocketEntries = useMemo(() => {
+    void treeRevision;
+    const tree = getTreeForGame(build.game, build.tree.treeVersion);
+    return listBuildJewelSocketEntries(build, tree, locale);
+  }, [build, locale, treeRevision]);
+
+  const occupiedJewelCount = useMemo(
+    () => jewelSocketEntries.filter((e) => Boolean(e.item)).length,
+    [jewelSocketEntries],
+  );
+
+  const activeJewelEntry = useMemo<BuildJewelSocketEntry | null>(
+    () =>
+      selectedJewelSocketId !== null
+        ? jewelSocketEntries.find((e) => e.nodeId === selectedJewelSocketId) ?? null
+        : null,
+    [selectedJewelSocketId, jewelSocketEntries],
+  );
+
+  const findCompatibleTargetJewelSocket = useCallback(
+    (jewel: Item): BuildJewelSocketEntry | undefined => {
+      const isCluster = isClusterJewelItem(jewel);
+      const reqSizeIdx = isCluster ? parseClusterJewelVisualMeta(jewel).sizeIndex : -1;
+      const canFit = (entry: BuildJewelSocketEntry): boolean => {
+        if (reqSizeIdx < 0) return true;
+        if (build.game !== 'poe1') return false;
+        const maxIdx =
+          entry.maxClusterSize === 'Large'
+            ? 2
+            : entry.maxClusterSize === 'Medium'
+              ? 1
+              : entry.maxClusterSize === 'Small'
+                ? 0
+                : -1;
+        return maxIdx >= reqSizeIdx;
+      };
+      if (activeJewelEntry && canFit(activeJewelEntry)) {
+        return activeJewelEntry;
+      }
+      return jewelSocketEntries.find((e) => e.allocated && !e.item && canFit(e));
+    },
+    [activeJewelEntry, jewelSocketEntries, build.game],
+  );
 
   const resolveTargetEquipSlot = (
     itemSlotType: EquipmentSlotId | 'Any',
@@ -205,13 +261,32 @@ export function ItemsTab() {
       setStatusMsg({ ok: false, text: t(locale, 'items.parseError') });
       return;
     }
-    const targetSlot = autoEquip
-      ? resolveTargetEquipSlot(parsed.slotType, parsed.weaponStats, selectedSlot)
-      : undefined;
+
     const beforeCalc = calc;
-    addItem(parsed, targetSlot);
-    if (targetSlot) {
-      setSelectedSlot(targetSlot);
+    const parsedIsJewel = isJewelItem(parsed);
+    let targetSlot: EquipmentSlotId | undefined;
+    let targetJewelEntry: BuildJewelSocketEntry | undefined;
+
+    if (parsedIsJewel) {
+      if (autoEquip) {
+        targetJewelEntry = findCompatibleTargetJewelSocket(parsed);
+      }
+      if (targetJewelEntry) {
+        socketJewel(targetJewelEntry.nodeId, parsed);
+        setSelectedJewelSocketId(targetJewelEntry.nodeId);
+        setSelectedSubSocketKey(null);
+      } else {
+        addItem(parsed);
+      }
+    } else {
+      targetSlot = autoEquip
+        ? resolveTargetEquipSlot(parsed.slotType, parsed.weaponStats, selectedSlot)
+        : undefined;
+      addItem(parsed, targetSlot);
+      if (targetSlot) {
+        setSelectedSlot(targetSlot);
+        setSelectedJewelSocketId(null);
+      }
     }
 
     // Count how many item modifiers + base stats actively participate in calculation
@@ -219,12 +294,27 @@ export function ItemsTab() {
     const totalModLines = parsed.implicits.length + parsed.explicits.length;
     const globalLines = [...resolved.globalImplicits, ...resolved.globalExplicits];
     const consumedLocalCount = totalModLines - globalLines.length;
-    const destLabel = targetSlot ? getSlotLabel(locale, targetSlot) : t(locale, 'items.stash');
+    const didEquipOrSocket = Boolean(targetSlot || targetJewelEntry);
+    const destLabel = targetJewelEntry
+      ? targetJewelEntry.label
+      : targetSlot
+        ? getSlotLabel(locale, targetSlot)
+        : t(locale, 'items.stash');
     const updatedBuild = useWebPobStore.getState().build;
+
+    const noEmptySocketNote =
+      parsedIsJewel && autoEquip && !targetJewelEntry
+        ? ` · ${uiText(
+            locale,
+            '可先在左侧选中一个珠宝槽再粘贴或点击「对比 / 编辑」替换',
+            'Select a Jewel Socket on the left or click Compare / Edit to socket it',
+            '可先在左側選中一個珠寶槽再貼上或點擊「對比 / 編輯」替換',
+          )}`
+        : '';
 
     setStatusMsg({
       ok: true,
-      text: `${t(locale, 'items.parseSuccess')} (${parsed.name} → ${destLabel})`,
+      text: `${t(locale, 'items.parseSuccess')} (${parsed.name} → ${destLabel}${noEmptySocketNote})`,
     });
     setPasteText('');
 
@@ -232,7 +322,7 @@ export function ItemsTab() {
       .then(({ parsedGlobalCount, output: afterCalc }) => {
         const activeModCount = consumedLocalCount + parsedGlobalCount;
         let deltaSummary = '';
-        if (targetSlot) {
+        if (didEquipOrSocket) {
           const parts: string[] = [];
           const dDps = Math.round(afterCalc.offence.totalDps - beforeCalc.offence.totalDps);
           const dLife = Math.round(afterCalc.defence.life - beforeCalc.defence.life);
@@ -260,7 +350,7 @@ export function ItemsTab() {
             : '';
         setStatusMsg({
           ok: true,
-          text: `${t(locale, 'items.parseSuccess')} (${parsed.name} → ${destLabel}${modCountNote}${deltaSummary})`,
+          text: `${t(locale, 'items.parseSuccess')} (${parsed.name} → ${destLabel}${modCountNote}${deltaSummary}${noEmptySocketNote})`,
         });
       })
       .catch(() => {
@@ -271,12 +361,32 @@ export function ItemsTab() {
   const handleEquipUnique = (entry: CompactUniqueEntry, explicitSlot?: EquipmentSlotId) => {
     const item = instantiateUniqueItem(build.game, entry, 20);
     if (entry.s === 'Jewel') {
-      addItem(item);
-      setStatusMsg({
-        ok: true,
-        text:
-          uiText(locale, `已将传奇珠宝「${entry.zh ?? entry.en}」加入物品栏，可在天赋树点击珠宝插槽镶嵌`, `Added unique jewel "${entry.en}" to stash. Click any allocated Jewel Socket on the Tree to socket it.`),
-      });
+      const targetJewelSocket = findCompatibleTargetJewelSocket(item);
+      if (targetJewelSocket) {
+        socketJewel(targetJewelSocket.nodeId, item);
+        setSelectedJewelSocketId(targetJewelSocket.nodeId);
+        setSelectedSubSocketKey(null);
+        setStatusMsg({
+          ok: true,
+          text: uiText(
+            locale,
+            `已将传奇珠宝「${entry.zh ?? entry.en}」镶嵌至 ${targetJewelSocket.label}`,
+            `Socketed unique jewel "${entry.en}" into ${targetJewelSocket.label}`,
+            `已將傳奇珠寶「${entry.zhTw ?? entry.zh ?? entry.en}」鑲嵌至 ${targetJewelSocket.label}`,
+          ),
+        });
+      } else {
+        addItem(item);
+        setStatusMsg({
+          ok: true,
+          text: uiText(
+            locale,
+            `已将传奇珠宝「${entry.zh ?? entry.en}」加入物品栏，可在左侧选中珠宝插槽或前往天赋树镶嵌`,
+            `Added unique jewel "${entry.en}" to stash. Select a Jewel Socket on the left or on the Tree to socket it.`,
+            `已將傳奇珠寶「${entry.zhTw ?? entry.zh ?? entry.en}」加入物品欄，可在左側選中珠寶插槽或前往天賦樹鑲嵌`,
+          ),
+        });
+      }
       return;
     }
     const targetSlot =
@@ -287,6 +397,7 @@ export function ItemsTab() {
       toggleFlaskActive(targetSlot);
     }
     setSelectedSlot(targetSlot);
+    setSelectedJewelSocketId(null);
   };
 
   const displayUniqueEntryName = (u: CompactUniqueEntry) =>
@@ -532,7 +643,7 @@ export function ItemsTab() {
           {ruleset.equipmentSlots.map((slot) => {
             const itemId = build.equipped[slot];
             const item = itemId ? build.items[itemId] : undefined;
-            const isSelected = selectedSlot === slot && !selectedSubSocketKey;
+            const isSelected = selectedSlot === slot && !selectedSubSocketKey && selectedJewelSocketId === null;
             const subSockets = subSocketsByParent.get(slot) ?? [];
             return (
               <div key={slot} className="space-y-1">
@@ -540,6 +651,7 @@ export function ItemsTab() {
                   onClick={() => {
                     setSelectedSlot(slot);
                     setSelectedSubSocketKey(null);
+                    setSelectedJewelSocketId(null);
                   }}
                   className={`pob-panel rounded-md px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition ${
                     isSelected ? 'ring-1 ring-amber-500/70 bg-[#191e2c]' : 'hover:bg-[#171b27]'
@@ -586,6 +698,7 @@ export function ItemsTab() {
                           e.stopPropagation();
                           setSelectedSlot(slot);
                           setSelectedSubSocketKey(null);
+                          setSelectedJewelSocketId(null);
                           setCompareSlot(slot);
                         }}
                         className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/40 cursor-pointer"
@@ -642,6 +755,7 @@ export function ItemsTab() {
                           onClick={() => {
                             setSelectedSlot(slot);
                             setSelectedSubSocketKey(ss.slotKey);
+                            setSelectedJewelSocketId(null);
                           }}
                           className={`rounded px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer border transition ${
                             isSubSelected
@@ -694,6 +808,132 @@ export function ItemsTab() {
             );
           })}
         </div>
+
+        {/* Passive Tree & Nested Cluster Jewels Section */}
+        <div
+          data-testid="items-jewel-sockets-section"
+          className="pt-2 border-t border-[#23293d] space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <h3 className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+              <Diamond className="w-3.5 h-3.5 shrink-0" />
+              {uiText(
+                locale,
+                build.game === 'poe1' ? '天赋与星团珠宝' : '天赋盘珠宝',
+                build.game === 'poe1' ? 'Passive & Cluster Jewels' : 'Passive Tree Jewels',
+                build.game === 'poe1' ? '天賦與星團珠寶' : '天賦盤珠寶',
+              )}
+            </h3>
+            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">
+              {occupiedJewelCount}/{jewelSocketEntries.length}
+            </span>
+          </div>
+
+          {jewelSocketEntries.length === 0 ? (
+            <div className="rounded-md border border-dashed border-[#242c40] bg-[#0d111a] px-3 py-2 text-[11px] text-zinc-500">
+              {uiText(
+                locale,
+                '尚未在天赋树点亮或镶嵌任何珠宝插槽',
+                'No allocated or occupied passive jewel sockets yet.',
+                '尚未在天賦樹點亮或鑲嵌任何珠寶插槽',
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {jewelSocketEntries.map((entry) => {
+                const jItem = entry.item;
+                const isJewelSelected = selectedJewelSocketId === entry.nodeId;
+                const isCluster = isClusterJewelItem(jItem);
+                const indentClass =
+                  entry.depth === 1
+                    ? 'ml-3 pl-2.5 border-l-2 border-amber-500/40'
+                    : entry.depth === 2
+                      ? 'ml-6 pl-2.5 border-l-2 border-emerald-500/40'
+                      : '';
+                return (
+                  <div key={entry.nodeId} className={indentClass}>
+                    <div
+                      data-testid={`jewel-socket-row-${entry.nodeId}`}
+                      onClick={() => {
+                        setSelectedJewelSocketId(entry.nodeId);
+                        setSelectedSubSocketKey(null);
+                      }}
+                      className={`pob-panel rounded-md px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer transition ${
+                        isJewelSelected
+                          ? 'ring-1 ring-emerald-400/75 bg-[#152126]'
+                          : 'hover:bg-[#161b27]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[10px] text-emerald-300/90 flex items-center gap-1 flex-wrap">
+                          <Diamond
+                            className={`w-2.5 h-2.5 shrink-0 ${
+                              isCluster ? 'text-amber-300' : 'text-emerald-300'
+                            }`}
+                          />
+                          <span className="truncate">{entry.label}</span>
+                          {!entry.allocated && (
+                            <span className="px-1 rounded text-[9px] bg-amber-500/15 border border-amber-500/40 text-amber-200">
+                              {uiText(locale, '未点亮', 'Unallocated', '未點亮')}
+                            </span>
+                          )}
+                        </div>
+                        {jItem ? (
+                          <div
+                            className={`text-xs font-semibold truncate ${
+                              RARITY_COLOR[jItem.rarity].split(' ')[0]
+                            }`}
+                          >
+                            {displayName(jItem)}{' '}
+                            <span className="text-zinc-400 font-normal">({displayBase(jItem)})</span>
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-zinc-500 italic truncate">
+                            {uiText(
+                              locale,
+                              '空珠宝槽（点击编辑或粘贴镶嵌）',
+                              'Empty socket (click to edit or paste jewel)',
+                              '空珠寶槽（點擊編輯或貼上鑲嵌）',
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedJewelSocketId(entry.nodeId);
+                            setSelectedSubSocketKey(null);
+                            setCompareJewelSocket({ nodeId: entry.nodeId, label: entry.label });
+                          }}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/40 cursor-pointer"
+                          title={uiText(locale, '对比 / 编辑该珠宝槽', 'Compare / Edit this jewel socket')}
+                        >
+                          <GitCompareArrows className="w-3 h-3" />
+                          {uiText(locale, '对比 / 编辑', 'Compare / Edit')}
+                        </button>
+                        {jItem && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              socketJewel(entry.nodeId, null);
+                            }}
+                            className="p-0.5 text-zinc-500 hover:text-rose-400 cursor-pointer"
+                            title={uiText(locale, '取下珠宝', 'Unsocket jewel', '取下珠寶')}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Right: Sub-Socket Inspector + Selected Slot Inspector + Runes + Upgraded Workbench */}
@@ -720,7 +960,10 @@ export function ItemsTab() {
           )}
           {endgameJewelOpen && build.game === 'poe1' && (
             <Suspense fallback={null}>
-              <EndgameJewelBuilderModal onClose={closeEndgameJewel} />
+              <EndgameJewelBuilderModal
+                socketNodeId={selectedJewelSocketId ?? undefined}
+                onClose={closeEndgameJewel}
+              />
             </Suspense>
           )}
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -749,6 +992,128 @@ export function ItemsTab() {
               </button>
             )}
           </div>
+          {activeJewelEntry ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between border-b border-[#252b3d] pb-2 mb-3 gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                  <span className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                    <Diamond className="w-4 h-4 shrink-0" />
+                    {activeJewelEntry.label}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCompareJewelSocket({
+                        nodeId: activeJewelEntry.nodeId,
+                        label: activeJewelEntry.label,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/40 cursor-pointer"
+                  >
+                    <GitCompareArrows className="w-3 h-3" />
+                    {uiText(locale, '对比 / 编辑', 'Compare / Edit')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedJewelSocketId(null)}
+                    className="px-2 py-0.5 rounded text-[11px] bg-[#161c2b] hover:bg-[#1e263a] text-zinc-300 border border-[#2a3147] cursor-pointer"
+                  >
+                    {uiText(locale, '返回装备槽', 'Back to Gear', '返回裝備槽')}
+                  </button>
+                </div>
+                {activeJewelEntry.item && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={buildItemTradeSearchUrl(activeJewelEntry.item, build.game, {
+                        realm: locale === 'zh-CN' ? 'tencent' : 'intl',
+                      })}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      {uiText(locale, '市集搜索', 'Trade')}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => socketJewel(activeJewelEntry.nodeId, null)}
+                      className="px-2 py-0.5 rounded text-[11px] bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/40 cursor-pointer"
+                    >
+                      {uiText(locale, '取下珠宝', 'Unsocket', '取下珠寶')}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {activeJewelEntry.item ? (
+                <div
+                  className={`rounded border p-3 bg-[#0b0d14] space-y-2 ${RARITY_COLOR[activeJewelEntry.item.rarity]}`}
+                >
+                  <div>
+                    <div className="text-sm font-bold">{displayName(activeJewelEntry.item)}</div>
+                    <div className="text-xs text-zinc-400">{displaySubtitle(activeJewelEntry.item)}</div>
+                  </div>
+                  {activeJewelEntry.item.implicits.length > 0 && (
+                    <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
+                      {activeJewelEntry.item.implicits
+                        .map((l) => l.replace(/\{[^}]*\}/g, '').trim())
+                        .filter(Boolean)
+                        .map((line, i) => (
+                          <div key={i}>{localizeStatLine(line, locale)}</div>
+                        ))}
+                    </div>
+                  )}
+                  {activeJewelEntry.item.explicits.length > 0 && (
+                    <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
+                      {activeJewelEntry.item.explicits.map((line, i) => {
+                        const isCrafted = /^\{crafted\}/i.test(line);
+                        const cleanLine = line.replace(/\{[^}]*\}/g, '').trim();
+                        if (!cleanLine) return null;
+                        return (
+                          <div
+                            key={i}
+                            className={`flex items-center gap-1.5 flex-wrap ${isCrafted ? 'text-cyan-300' : ''}`}
+                          >
+                            {isCrafted && (
+                              <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 shrink-0">
+                                {uiText(locale, '工艺', 'Crafted')}
+                              </span>
+                            )}
+                            <span>{localizeStatLine(cleanLine, locale)}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-xs text-zinc-400 py-4 text-center space-y-2">
+                  <div>
+                    {uiText(
+                      locale,
+                      '该珠宝插槽当前为空，可直接粘贴珠宝文本并点击「解析并穿戴」，或打开编辑器定制。',
+                      'This jewel socket is empty. Paste jewel text below and click Parse & Equip, or open Compare / Edit.',
+                      '該珠寶插槽目前為空，可直接貼上珠寶文本並點擊「解析並穿戴」，或打開編輯器定製。',
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCompareJewelSocket({
+                        nodeId: activeJewelEntry.nodeId,
+                        label: activeJewelEntry.label,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/45 cursor-pointer"
+                  >
+                    <GitCompareArrows className="w-3.5 h-3.5" />
+                    {uiText(locale, '编辑 / 镶嵌珠宝', 'Edit / Socket Jewel', '編輯 / 鑲嵌珠寶')}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
           <div className="flex flex-wrap items-center justify-between border-b border-[#252b3d] pb-2 mb-3 gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
@@ -819,15 +1184,19 @@ export function ItemsTab() {
               )}
               {equippedItem.implicits.length > 0 && (
                 <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
-                  {equippedItem.implicits.map((line, i) => (
-                    <div key={i}>{localizeStatLine(line.replace(/^\{crafted\}/i, ''), locale)}</div>
-                  ))}
+                  {equippedItem.implicits
+                    .map((line) => line.replace(/\{[^}]*\}/g, '').trim())
+                    .filter(Boolean)
+                    .map((line, i) => (
+                      <div key={i}>{localizeStatLine(line, locale)}</div>
+                    ))}
                 </div>
               )}
               <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
                 {equippedItem.explicits.map((line, i) => {
                   const isCrafted = /^\{crafted\}/i.test(line);
-                  const cleanLine = isCrafted ? line.replace(/^\{crafted\}/i, '').trim() : line;
+                  const cleanLine = line.replace(/\{[^}]*\}/g, '').trim();
+                  if (!cleanLine) return null;
                   return (
                     <div key={i} className={`flex items-center gap-1.5 flex-wrap ${isCrafted ? 'text-cyan-300' : ''}`}>
                       {isCrafted && (
@@ -873,6 +1242,8 @@ export function ItemsTab() {
                 </button>
               ))}
             </div>
+          )}
+            </>
           )}
         </div>
 
@@ -1220,11 +1591,28 @@ export function ItemsTab() {
         />
       )}
 
+      {compareJewelSocket && (
+        <ItemCompareModal
+          open={compareJewelSocket !== null}
+          jewelSocketNodeId={compareJewelSocket.nodeId}
+          jewelSocketLabel={compareJewelSocket.label}
+          onClose={() => setCompareJewelSocket(null)}
+        />
+      )}
+
       <GearSummaryDrawer
         open={gearSummaryOpen}
         onClose={() => setGearSummaryOpen(false)}
         selectedSlot={selectedSlot}
-        onSelectSlot={setSelectedSlot}
+        onSelectSlot={(slot) => {
+          setSelectedSlot(slot);
+          setSelectedJewelSocketId(null);
+        }}
+        onSelectJewelSocket={(nodeId) => {
+          setSelectedJewelSocketId(nodeId);
+          setSelectedSubSocketKey(null);
+          setGearSummaryOpen(false);
+        }}
       />
     </div>
   );

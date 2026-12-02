@@ -20,8 +20,9 @@ function readGit(cmd: string, fallback: string): string {
 
 function timelessR2Development(): Plugin {
   const middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (!req.url?.startsWith('/api/timeless-lut/')) return next();
     const directory = process.env.WEBPOB_TIMELESS_R2_DIR;
-    if (!directory || !req.url?.startsWith('/api/timeless-lut/')) return next();
+    if (!directory) { res.statusCode = 404; res.end('Not found'); return; }
     const key = req.url.split('?')[0]!.slice('/api/timeless-lut/'.length);
     if (!/^(gv|abyss-(?:tecrod|ulaman|kurgal|amanamu|zorath))\/[a-z0-9-]+\.bin$/.test(key)) { res.statusCode = 400; res.end('Invalid key'); return; }
     const stream = fs.createReadStream(path.join(directory, key));

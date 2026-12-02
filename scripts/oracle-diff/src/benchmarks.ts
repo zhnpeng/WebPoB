@@ -5504,4 +5504,80 @@ Strength's Damage Bonus instead grants 3% increased Melee Physical Damage per 10
     'Ranger', 2, '50459', 'Lightning Arrow', 'LightningArrow',
     'Increases and Reductions to Projectile Speed also apply to Damage with Bows\n50% increased Projectile Speed\n40% increased Arrow Speed',
     [KERNEL_BOW]),
+  {
+    id: 'poe1_nested_large_medium_small_cluster_sockets',
+    title: 'PoE 1 — 3-Tier Nested Cluster Jewels (Large 32763 -> Medium 6910 -> Small 18436 + Sub-Socket Cobalt 33753)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Shadow" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Nested Large-Medium-Small Cluster"/>
+  <Tree activeSpec="1">
+    <Spec title="Nested Cluster" treeVersion="3_30" classId="6" ascendClassId="0" nodes="44683,45272,8640,45838,4011,28012,59252,59606,1461,6797,23334,32763,65824,65826,6910,65829,65830,65831,33753,65834,65808,65811,18436,65817,65792,65796">
+      <Sockets>
+        <Socket nodeId="32763" itemId="1"/>
+        <Socket nodeId="6910" itemId="2"/>
+        <Socket nodeId="18436" itemId="3"/>
+        <Socket nodeId="33753" itemId="4"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Storm Large
+Large Cluster Jewel
+Cluster Jewel Skill: affliction_lightning_damage
+Cluster Jewel Node Count: 8
+Implicits: 3
+{crafted}Adds 8 Passive Skills
+{crafted}2 Added Passive Skills are Jewel Sockets
+{crafted}Added Small Passive Skills grant: 12% increased Lightning Damage
+1 Added Passive Skill is Storm Drinker
+1 Added Passive Skill is Prismatic Heart
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Pain Medium
+Medium Cluster Jewel
+Cluster Jewel Skill: affliction_critical_chance
+Cluster Jewel Node Count: 4
+Implicits: 3
+{crafted}Adds 4 Passive Skills
+{crafted}1 Added Passive Skill is a Jewel Socket
+{crafted}Added Small Passive Skills grant: 15% increased Critical Strike Chance
+1 Added Passive Skill is Basics of Pain
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Vital Small
+Small Cluster Jewel
+Cluster Jewel Skill: affliction_maximum_life
+Cluster Jewel Node Count: 2
+Implicits: 2
+{crafted}Adds 2 Passive Skills
+{crafted}Added Small Passive Skills grant: 4% increased maximum Life
+1 Added Passive Skill is Fettle
+    </Item>
+    <Item id="4">
+Rarity: RARE
+Spark Eye
+Cobalt Jewel
+Implicits: 0
++30 to maximum Life
+16% increased Spell Damage
++12% to Fire Resistance
+    </Item>
+    <ItemSet id="1"/>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 );

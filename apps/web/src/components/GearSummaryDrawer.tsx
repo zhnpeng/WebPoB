@@ -15,11 +15,12 @@ import {
   X,
 } from 'lucide-react';
 import type { Build, EquipmentSlotId, Item, ItemRarity, Locale } from '@webpob/core';
-import { getRuleset } from '@webpob/data';
+import { getRuleset, getTreeForGame } from '@webpob/data';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, normalizeStatLineToEn, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { buildTradeSearchUrlWithPayload, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
+import { isClusterJewelItem, listBuildJewelSocketEntries } from '../utils/clusterSubgraphLayout';
 
 const RARITY_TEXT: Record<ItemRarity, string> = {
   NORMAL: 'text-zinc-200',
@@ -96,6 +97,7 @@ const ZH_ELEMENT: Record<string, string> = {
 
 function normalizeGearLine(rawLine: string): string {
   const cleaned = rawLine
+    .replace(/\{[^}]*\}/g, '')
     .replace(/（[^）]*）/g, '')
     .replace(/\([^)]*\)/g, '')
     .trim();
@@ -468,13 +470,15 @@ export function GearSummaryDrawer({
   onClose,
   selectedSlot,
   onSelectSlot,
+  onSelectJewelSocket,
 }: {
   open: boolean;
   onClose: () => void;
   selectedSlot: EquipmentSlotId;
   onSelectSlot: (slot: EquipmentSlotId) => void;
+  onSelectJewelSocket?: (nodeId: number) => void;
 }) {
-  const { locale, build } = useWebPobStore();
+  const { locale, build, treeRevision } = useWebPobStore();
   const cn = locale !== 'en';
   const l = (zh: string, en: string) => uiText(locale, zh, en);
 
@@ -494,6 +498,11 @@ export function GearSummaryDrawer({
   }, [open, selectedSlot]);
 
   const totals = useMemo(() => computeGearTotals(build), [build]);
+  const jewelEntries = useMemo(() => {
+    void treeRevision;
+    const tree = getTreeForGame(build.game, build.tree.treeVersion);
+    return listBuildJewelSocketEntries(build, tree, locale);
+  }, [build, locale, treeRevision]);
   const ruleset = getRuleset(build.game);
   const activeSlot = tradeSlot;
 
@@ -702,6 +711,64 @@ export function GearSummaryDrawer({
               })}
             </div>
           </section>
+
+          {/* Socketed Passive & Cluster Jewels Overview */}
+          {jewelEntries.length > 0 && (
+            <section className="rounded-lg border border-emerald-500/30 bg-[#0b0e16] p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
+                  <Gem className="w-3.5 h-3.5" />
+                  {uiText(
+                    locale,
+                    build.game === 'poe1' ? '天赋与星团珠宝概览' : '天赋盘珠宝概览',
+                    build.game === 'poe1' ? 'Passive & Cluster Jewels' : 'Socketed Jewels',
+                    build.game === 'poe1' ? '天賦與星團珠寶概覽' : '天賦盤珠寶概覽',
+                  )}
+                </h3>
+                <span className="text-[10px] font-mono text-emerald-300">
+                  {jewelEntries.filter((e) => Boolean(e.item)).length}/{jewelEntries.length}
+                </span>
+              </div>
+              <div className="space-y-1">
+                {jewelEntries.map((entry) => {
+                  const jItem = entry.item;
+                  const isCluster = isClusterJewelItem(jItem);
+                  return (
+                    <button
+                      key={entry.nodeId}
+                      type="button"
+                      onClick={() => onSelectJewelSocket?.(entry.nodeId)}
+                      className={`w-full flex items-center justify-between gap-2 rounded px-2 py-1 text-left text-xs border transition cursor-pointer bg-[#0c0e15] border-[#212738] hover:border-emerald-500/45 ${
+                        entry.depth === 1 ? 'pl-4' : entry.depth === 2 ? 'pl-6' : ''
+                      }`}
+                    >
+                      <span className="text-[10px] text-emerald-300/90 shrink-0 max-w-[9.5rem] truncate">
+                        {entry.depth > 0 ? '↳ ' : ''}
+                        {entry.label}
+                      </span>
+                      <span className="flex-1 min-w-0 truncate">
+                        {jItem ? (
+                          <span className={`font-semibold ${RARITY_TEXT[jItem.rarity]}`}>
+                            {resolveLocalizedItemDisplay(jItem, locale, build.game).displayName}
+                          </span>
+                        ) : (
+                          <span className="text-zinc-600 italic">{l('空珠宝槽', 'Empty Socket')}</span>
+                        )}
+                      </span>
+                      {jItem && (
+                        <span className="text-[10px] font-mono text-zinc-400 shrink-0 max-w-[8.5rem] truncate">
+                          {isCluster
+                            ? resolveLocalizedItemDisplay(jItem, locale, build.game).displayBase
+                            : quickStatPill(jItem, locale) ??
+                              resolveLocalizedItemDisplay(jItem, locale, build.game).displayBase}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* Smart trade search builder */}
           <section className="rounded-lg border border-sky-500/35 bg-[#0a1119] p-3 space-y-2">
