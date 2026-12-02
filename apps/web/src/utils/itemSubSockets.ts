@@ -1,4 +1,4 @@
-import type { Build, EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
+import { getCleanItemModLines, type Build, type EquipmentSlotId, type GameId, type Item, type Locale } from '@webpob/core';
 import { toTraditionalZh } from '@webpob/i18n';
 
 export type SubSocketKind = 'abyssal' | 'jewel';
@@ -42,10 +42,6 @@ const ABYSSAL_SLOT_RE =
 const JEWEL_SLOT_RE =
   /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap) Jewel Socket (\d+)$/i;
 
-function cleanLine(raw: string): string {
-  return raw.replace(/\{[^}]*\}/g, '').trim();
-}
-
 export function isSubSocketKey(slotKey: string): boolean {
   return ABYSSAL_SLOT_RE.test(slotKey) || JEWEL_SLOT_RE.test(slotKey);
 }
@@ -58,8 +54,7 @@ export function getSubSocketParentSlot(slotKey: string): EquipmentSlotId | null 
 export function extractSocketedJewelEffectPct(item?: Item | null): number {
   if (!item) return 0;
   let pct = 0;
-  for (const raw of [...item.implicits, ...item.explicits]) {
-    const line = cleanLine(raw);
+  for (const line of getCleanItemModLines(item)) {
     const m = line.match(
       /^(\d+)% increased Effect of Socketed (?:Abyss(?:al)? Jewels|Jewels|Items)$/i,
     );
@@ -75,8 +70,7 @@ function getRawSocketString(item: Item): string {
 
 function countModMentionedAbyssalSockets(item: Item): number {
   let count = 0;
-  for (const raw of [...item.implicits, ...item.explicits]) {
-    const line = cleanLine(raw);
+  for (const line of getCleanItemModLines(item)) {
     const enMatch = line.match(/^Has\s+(\d+)\s+Abyssal\s+Sockets?$/i);
     if (enMatch) {
       count = Math.max(count, Number(enMatch[1]));
@@ -92,8 +86,7 @@ function countModMentionedAbyssalSockets(item: Item): number {
 
 function countModMentionedJewelSockets(item: Item): number {
   let count = 0;
-  for (const raw of [...item.implicits, ...item.explicits]) {
-    const line = cleanLine(raw);
+  for (const line of getCleanItemModLines(item)) {
     const enMatch = line.match(/^Has\s+(\d+)\s+Jewel\s+Sockets?$/i);
     if (enMatch) {
       count = Math.max(count, Number(enMatch[1]));

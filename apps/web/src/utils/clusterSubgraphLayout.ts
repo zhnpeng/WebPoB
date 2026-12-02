@@ -9,14 +9,34 @@
  * - Binds synthesized child jewel sockets to their real official expansion socket IDs (`< 65536`) so
  *   nested Medium/Small Cluster Jewels and regular/unique Jewels render, hover, click, and round-trip cleanly.
  */
-import type { Build, Item, Locale, PassiveNode, PassiveTreeData } from '@webpob/core';
+import {
+  CLUSTER_NODE_SIGNAL_BIT,
+  CLUSTER_SIZE_LABELS,
+  CLUSTER_TEMPLATES,
+  POE1_CLUSTER_NOTABLE_SORT_ORDER,
+  POE1_NESTED_EXPANSION_SOCKET_IDS,
+  decodeClusterNodeId,
+  encodeClusterNodeId,
+  getCleanItemModLines,
+  stripItemModTags,
+  type Build,
+  type ClusterJewelSize,
+  type ClusterJewelSizeIndex,
+  type Item,
+  type Locale,
+  type PassiveNode,
+  type PassiveTreeData,
+} from '@webpob/core';
 import { getClusterNotable } from '@webpob/data';
 import { localizeText, uiText } from '@webpob/i18n';
 
-export const CLUSTER_NODE_SIGNAL_BIT = 0x10000;
-
-export type ClusterJewelSize = 'Small' | 'Medium' | 'Large';
-export type ClusterJewelSizeIndex = 0 | 1 | 2;
+export {
+  CLUSTER_NODE_SIGNAL_BIT,
+  decodeClusterNodeId,
+  encodeClusterNodeId,
+  type ClusterJewelSize,
+  type ClusterJewelSizeIndex,
+};
 
 export interface ExpansionSocketProxySpec {
   socketSize: ClusterJewelSizeIndex;
@@ -108,12 +128,25 @@ export const POE1_EXPANSION_SOCKET_PROXIES: Readonly<Record<number, ExpansionSoc
 /**
  * Set of nested proxy-only expansion sockets (`socketSize < 2`) that MUST be hidden from static
  * base-tree rendering in `PassiveTreeCanvas` and synthesized dynamically only when a parent Cluster Jewel exists.
+ * Re-exports `@webpob/core`'s authoritative 36-socket `POE1_NESTED_EXPANSION_SOCKET_IDS`.
  */
-export const POE1_NESTED_PROXY_SOCKET_IDS: ReadonlySet<number> = new Set<number>(
-  Object.entries(POE1_EXPANSION_SOCKET_PROXIES)
-    .filter(([, spec]) => spec.socketSize < 2)
-    .map(([id]) => Number(id)),
-);
+export const POE1_NESTED_PROXY_SOCKET_IDS: ReadonlySet<number> = POE1_NESTED_EXPANSION_SOCKET_IDS;
+
+/**
+ * Single source of truth for hiding PoE 1 static nested proxy sockets (`Medium Jewel Socket`, `Small Jewel Socket`)
+ * and unallocated `Charm Socket` placeholders from the base passive tree on `PassiveTreeCanvas`.
+ */
+export function shouldHideStaticPassiveTreeProxyNode(
+  node: Pick<PassiveNode, 'id' | 'name'>,
+  game: Build['game'],
+  isOfficialFull: boolean,
+  allocatedSet: ReadonlySet<number>,
+): boolean {
+  if (game !== 'poe1' || !isOfficialFull) return false;
+  if (POE1_NESTED_PROXY_SOCKET_IDS.has(node.id)) return true;
+  if (node.name.en === 'Charm Socket' && !allocatedSet.has(node.id)) return true;
+  return false;
+}
 
 const CHILD_SOCKET_BY_PARENT_AND_IDX = new Map<string, number>();
 for (const [idStr, spec] of Object.entries(POE1_EXPANSION_SOCKET_PROXIES)) {
@@ -122,77 +155,7 @@ for (const [idStr, spec] of Object.entries(POE1_EXPANSION_SOCKET_PROXIES)) {
   }
 }
 
-const POE1_CLUSTER_NOTABLE_ORDER_LIST: readonly string[] = [
-  'Prodigious Defence', 'Advance Guard', 'Gladiatorial Combat', 'Strike Leader', 'Powerful Ward',
-  'Enduring Ward', "Gladiator's Fortitude", 'Precise Retaliation', 'Veteran Defender', 'Iron Breaker',
-  'Deep Cuts', 'Master the Fundamentals', 'Force Multiplier', 'Furious Assault', 'Vicious Skewering',
-  'Grim Oath', 'Battle-Hardened', 'Replenishing Presence', 'Master of Command', 'Spiteful Presence',
-  'Purposeful Harbinger', 'Destructive Aspect', 'Electric Presence', 'Volatile Presence', 'Righteous Path',
-  'Skullbreaker', 'Pressure Points', 'Overwhelming Malice', 'Magnifier', 'Savage Response',
-  'Eye of the Storm', 'Basics of Pain', 'Quick Getaway', 'Assert Dominance', 'Vast Power',
-  'Powerful Assault', 'Intensity', 'Titanic Swings', 'Towering Threat', 'Ancestral Echo',
-  'Ancestral Reach', 'Ancestral Might', 'Ancestral Preservation', 'Snaring Spirits', 'Sleepless Sentries',
-  'Ancestral Guidance', 'Ancestral Inspiration', 'Vital Focus', 'Unrestrained Focus', 'Unwavering Focus',
-  'Enduring Focus', 'Precise Focus', 'Stoic Focus', 'Hex Breaker', 'Arcane Adept',
-  'Distilled Perfection', 'Spiked Concoction', 'Fasting', "Mender's Wellspring", 'Special Reserve',
-  'Numbing Elixir', 'Mob Mentality', 'Cry Wolf', 'Haunting Shout', 'Lead By Example',
-  'Provocateur', 'Warning Call', 'Rattling Bellow', 'Bloodscent', 'Run Through',
-  'Wound Aggravation', 'Overlord', 'Expansive Might', 'Weight Advantage', 'Wind-up',
-  'Fan of Blades', 'Disease Vector', 'Arcing Shot', 'Tempered Arrowheads', 'Broadside',
-  'Explosive Force', 'Opportunistic Fusilade', "Storm's Hand", 'Battlefield Dominator', 'Martial Mastery',
-  'Surefooted Striker', 'Graceful Execution', 'Brutal Infamy', 'Fearsome Warrior', 'Combat Rhythm',
-  'Hit and Run', 'Insatiable Killer', 'Mage Bane', 'Martial Momentum', 'Deadly Repartee',
-  'Quick and Deadly', 'Smite the Weak', 'Heavy Hitter', 'Martial Prowess', 'Calamitous',
-  'Devastator', 'Fuel the Fight', 'Drive the Destruction', 'Feed the Fury', 'Seal Mender',
-  'Conjured Wall', 'Arcane Heroism', 'Practiced Caster', 'Burden Projection', 'Thaumophage',
-  'Essence Rush', 'Sap Psyche', 'Sadist', 'Corrosive Elements', "Doryani's Lesson",
-  'Disorienting Display', 'Prismatic Heart', 'Widespread Destruction', 'Master of Fire', 'Smoking Remains',
-  'Cremator', 'Snowstorm', 'Storm Drinker', 'Paralysis', 'Supercharge',
-  'Blanketed Snow', 'Cold to the Core', 'Cold-Blooded Killer', 'Touch of Cruelty', 'Unwaveringly Evil',
-  'Unspeakable Gifts', 'Dark Ideation', 'Unholy Grace', 'Wicked Pall', 'Renewal',
-  'Raze and Pillage', 'Rotten Claws', 'Call to the Slaughter', 'Hulking Corpses', 'Vicious Bite',
-  'Primordial Bond', 'Blowback', 'Fan the Flames', 'Cooked Alive', 'Burning Bright',
-  'Wrapped in Flame', 'Vivid Hues', 'Rend', 'Disorienting Wounds', 'Compound Injury',
-  'Septic Spells', 'Low Tolerance', 'Steady Torment', 'Eternal Suffering', 'Eldritch Inspiration',
-  'Wasting Affliction', 'Haemorrhage', 'Flow of Life', 'Exposure Therapy', 'Brush with Death',
-  'Vile Reinvigoration', 'Circling Oblivion', 'Brewed for Potency', 'Astonishing Affliction', 'Cold Conduction',
-  'Inspired Oppression', 'Chilling Presence', 'Deep Chill', 'Blast-Freeze', 'Thunderstruck',
-  'Stormrider', 'Overshock', 'Evil Eye', 'Forbidden Words', "Doedre's Spite",
-  'Victim Maker', 'Master of Fear', 'Wish for Death', 'Heraldry', 'Endbringer',
-  'Cult-Leader', 'Empowered Envoy', 'Dark Messenger', 'Agent of Destruction', 'Lasting Impression',
-  'Self-Fulfilling Prophecy', 'Invigorating Portents', 'Pure Agony', 'Disciples', 'Dread March',
-  'Blessed Rebirth', 'Life from Death', 'Feasting Fiends', 'Bodyguards', 'Follow-Through',
-  'Streamlined', 'Shrieking Bolts', 'Eye to Eye', 'Repeater', 'Aerodynamics',
-  'Chip Away', 'Seeker Runes', 'Remarkable', 'Brand Loyalty', 'Holy Conquest',
-  'Grand Design', 'Set and Forget', 'Expert Sabotage', 'Guerilla Tactics', 'Expendability',
-  'Arcane Pyrotechnics', 'Surprise Sabotage', 'Careful Handling', 'Peak Vigour', 'Fettle',
-  'Feast of Flesh', 'Sublime Sensation', 'Surging Vitality', 'Peace Amidst Chaos', 'Adrenaline',
-  'Wall of Muscle', 'Mindfulness', 'Liquid Inspiration', 'Openness', 'Daring Ideas',
-  'Clarity of Purpose', 'Scintillating Idea', 'Holistic Health', 'Genius', 'Improvisor',
-  'Stubborn Student', 'Savour the Moment', 'Energy From Naught', 'Will Shaper', 'Spring Back',
-  'Conservation of Energy', 'Heart of Iron', 'Prismatic Carapace', 'Militarism', 'Second Skin',
-  'Dragon Hunter', 'Enduring Composure', 'Prismatic Dance', 'Natural Vigour', 'Untouchable',
-  'Shifting Shadow', 'Readiness', 'Confident Combatant', 'Flexible Sentry', 'Vicious Guard',
-  'Mystical Ward', 'Rote Reinforcement', 'Mage Hunter', 'Riot Queller', 'One with the Shield',
-  'Aerialist', 'Elegant Form', 'Darting Movements', 'No Witnesses', "Molten One's Mark",
-  'Fire Attunement', 'Pure Might', 'Blacksmith', 'Non-Flammable', 'Winter Prowler',
-  'Hibernator', 'Pure Guile', 'Alchemist', 'Antifreeze', 'Wizardry',
-  'Capacitor', 'Pure Aptitude', 'Sage', 'Insulated', 'Born of Chaos',
-  'Antivenom', 'Rot-Resistant', 'Blessed', 'Student of Decay', 'Skeletal Atrophy',
-  'Lord of Drought', 'Blizzard Caller', 'Tempt the Storm', 'Misery Everlasting', 'Exploit Weakness',
-  "Hound's Mark", "Doedre's Gluttony", "Doedre's Apathy", 'Master of the Maelstrom', 'Self-Control',
-  'Uncompromising', 'Sublime Form', 'Mortifying Aspect', 'Frantic Aspect', 'Introspection',
-  'Blood Artist', 'Phlebotomist', 'Aggressive Defence', 'Holy Word', 'Fiery Aegis',
-];
-
-const NOTABLE_SORT_MAP: ReadonlyMap<string, number> = (() => {
-  const m = new Map<string, number>();
-  POE1_CLUSTER_NOTABLE_ORDER_LIST.forEach((name, idx) => {
-    const k = name.toLowerCase();
-    if (!m.has(k)) m.set(k, idx);
-  });
-  return m;
-})();
+const NOTABLE_SORT_MAP = POE1_CLUSTER_NOTABLE_SORT_ORDER;
 
 const CLUSTER_KEYSTONE_NAMES = new Set<string>([
   'hollow palm technique',
@@ -203,8 +166,6 @@ const CLUSTER_KEYSTONE_NAMES = new Set<string>([
   "nature's patience",
   "veteran's awareness",
 ]);
-
-const CLUSTER_SIZE_LABELS: readonly ClusterJewelSize[] = ['Small', 'Medium', 'Large'];
 
 /** Official PoE 1 `orbitRadii` for cluster `nodeOrbit = sizeIndex + 1` (`[82, 162, 335]`). */
 export const POE1_CLUSTER_ORBIT_RADII: Readonly<Record<ClusterJewelSizeIndex, number>> = {
@@ -219,51 +180,10 @@ const COMPACT_CLUSTER_ORBIT_RADII: Readonly<Record<ClusterJewelSizeIndex, number
   2: 62,
 };
 
-const CLUSTER_TEMPLATES: Record<
-  ClusterJewelSizeIndex,
-  {
-    size: ClusterJewelSize;
-    smallIndices: readonly number[];
-    notableIndices: readonly number[];
-    socketIndices: readonly number[];
-    totalIndices: number;
-    skillsPerOrbit: number;
-  }
-> = {
-  0: {
-    size: 'Small',
-    smallIndices: [0, 4, 2],
-    notableIndices: [4],
-    socketIndices: [4],
-    totalIndices: 6,
-    skillsPerOrbit: 6,
-  },
-  1: {
-    size: 'Medium',
-    smallIndices: [0, 6, 8, 4, 10, 2],
-    notableIndices: [6, 10, 2, 0],
-    socketIndices: [6],
-    totalIndices: 12,
-    skillsPerOrbit: 16,
-  },
-  2: {
-    size: 'Large',
-    smallIndices: [0, 4, 6, 8, 10, 2, 7, 5, 9, 3, 11, 1],
-    notableIndices: [6, 4, 8, 10, 2],
-    socketIndices: [4, 8, 6],
-    totalIndices: 12,
-    skillsPerOrbit: 16,
-  },
-};
-
 const TRANSLATE_12_TO_16: readonly number[] = [0, 1, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15];
 const ORBIT_16_ANGLES_DEG: readonly number[] = [
   0, 30, 45, 60, 90, 120, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330,
 ];
-
-function stripPobItemTags(line: string): string {
-  return line.replace(/\{[^}]*\}/g, '').trim();
-}
 
 export function isJewelItem(item: Item | undefined | null): boolean {
   if (!item) return false;
@@ -287,8 +207,7 @@ export function isClusterJewelItem(item: Item | undefined | null): boolean {
   if (lowerBase.includes('cluster jewel') || lowerBase.includes('星团珠宝') || lowerBase.includes('星團珠寶') || lowerName === 'voices') {
     return true;
   }
-  for (const raw of [...item.implicits, ...item.explicits]) {
-    const l = stripPobItemTags(raw);
+  for (const l of getCleanItemModLines(item)) {
     if (
       /^Adds \d+ Passive Skills$/i.test(l) ||
       /^Adds \d+ Jewel Socket(?: Passive Skills)?s?$/i.test(l) ||
@@ -298,21 +217,6 @@ export function isClusterJewelItem(item: Item | undefined | null): boolean {
     }
   }
   return false;
-}
-
-export function encodeClusterNodeId(parts: {
-  nodeIndex: number;
-  sizeIndex: ClusterJewelSizeIndex;
-  largeSocketIndex: number;
-  mediumSocketIndex?: number;
-  outerGroupIndex?: number;
-}): number {
-  const outer = (parts.outerGroupIndex ?? 0) & 0x1f;
-  const med = (parts.mediumSocketIndex ?? 0) & 0x3;
-  const large = parts.largeSocketIndex & 0x7;
-  const size = parts.sizeIndex & 0x3;
-  const idx = parts.nodeIndex & 0xf;
-  return CLUSTER_NODE_SIGNAL_BIT | (outer << 11) | (med << 9) | (large << 6) | (size << 4) | idx;
 }
 
 function scaleClusterGrantLine(line: string, smallEffectPct: number): string {
@@ -350,10 +254,7 @@ export function parseClusterJewelVisualMeta(jewel: Item): ParsedClusterVisualMet
   const notableNames: string[] = [];
   const smallGrants: string[] = [];
 
-  for (const rawLine of [...jewel.implicits, ...jewel.explicits]) {
-    const line = stripPobItemTags(rawLine);
-    if (!line) continue;
-
+  for (const line of getCleanItemModLines(jewel)) {
     let m = line.match(/^Adds (\d+) Passive Skills$/i);
     if (m) {
       totalAdded = Number(m[1]);
@@ -1457,4 +1358,165 @@ export function listBuildJewelSocketEntries(
   }
 
   return entries;
+}
+
+export interface ClusterGeometryMetrics {
+  game: Build['game'];
+  isOfficialFull: boolean;
+  subgraphCount: number;
+  bySize: Record<ClusterJewelSize, number>;
+  orbitRadiiBySize: Record<ClusterJewelSize, number[]>;
+  radiusRatioValid: boolean;
+  leakedStaticProxyIds: number[];
+  minNodeSeparationPx: number | null;
+  overlappingNodePairs: Array<{ a: number; b: number; dist: number }>;
+  parentChildCenterClearanceOk: boolean;
+  synthesizedChildSocketIds: number[];
+  occupiedSynthesizedSocketIds: number[];
+  missingChildSocketBindings: number[];
+  invariantsOk: boolean;
+}
+
+/**
+ * Computes machine-verifiable Canvas geometry & binding invariants for PoE 1 Cluster Jewel subgraphs,
+ * exposed via `window.__WEBPOB_CLUSTER_METRICS__` so headless browser E2E suites catch any layout,
+ * radius-ratio, node-overlap, static-proxy, or child-socket-binding regression deterministically.
+ */
+export function computeClusterGeometryMetrics(
+  subgraphs: readonly VisualClusterSubgraph[],
+  visibleNodes: readonly PassiveNode[],
+  build: Build,
+  isOfficialFull: boolean,
+): ClusterGeometryMetrics {
+  const bySize: Record<ClusterJewelSize, number> = { Large: 0, Medium: 0, Small: 0 };
+  const orbitRadiiBySize: Record<ClusterJewelSize, number[]> = { Large: [], Medium: [], Small: [] };
+  const allNodes: VisualClusterNode[] = [];
+  const subgraphByParentSocket = new Map<number, VisualClusterSubgraph>();
+  const parentSubgraphOfSocket = new Map<number, VisualClusterSubgraph>();
+
+  for (const sg of subgraphs) {
+    bySize[sg.size]++;
+    if (sg.ringRadius > 0) {
+      orbitRadiiBySize[sg.size].push(sg.ringRadius);
+    }
+    subgraphByParentSocket.set(sg.parentSocketId, sg);
+    for (const n of sg.nodes) {
+      allNodes.push(n);
+      if (n.kind === 'jewel') {
+        parentSubgraphOfSocket.set(n.id, sg);
+      }
+    }
+  }
+
+  // 1. Radius & hierarchical proportion invariant (`335 / 162 / 82` on official PoE 1 trees; Medium < 0.55 Large, Small < 0.55 Medium)
+  let radiusRatioValid = true;
+  if (build.game === 'poe1') {
+    const expected = isOfficialFull ? POE1_CLUSTER_ORBIT_RADII : COMPACT_CLUSTER_ORBIT_RADII;
+    for (const sg of subgraphs) {
+      if (sg.ringRadius === 0) continue; // Keystone cluster jewel (`Voices` / `One With Nothing` etc.)
+      if (sg.ringRadius !== expected[sg.sizeIndex]) {
+        radiusRatioValid = false;
+      }
+    }
+    if (orbitRadiiBySize.Large.length > 0 && orbitRadiiBySize.Medium.length > 0) {
+      const maxMed = Math.max(...orbitRadiiBySize.Medium);
+      const minLarge = Math.min(...orbitRadiiBySize.Large);
+      if (maxMed / minLarge >= 0.6) radiusRatioValid = false;
+    }
+    if (orbitRadiiBySize.Medium.length > 0 && orbitRadiiBySize.Small.length > 0) {
+      const maxSmall = Math.max(...orbitRadiiBySize.Small);
+      const minMed = Math.min(...orbitRadiiBySize.Medium);
+      if (maxSmall / minMed >= 0.65) radiusRatioValid = false;
+    }
+  }
+
+  // 2. Zero static proxy socket leakage on official PoE 1 base tree
+  const allocatedSet = new Set<number>(build.tree.allocatedNodeIds);
+  const leakedStaticProxyIds: number[] = [];
+  if (build.game === 'poe1' && isOfficialFull) {
+    for (const n of visibleNodes) {
+      if (POE1_NESTED_PROXY_SOCKET_IDS.has(n.id)) {
+        leakedStaticProxyIds.push(n.id);
+      } else if (n.name.en === 'Charm Socket' && !allocatedSet.has(n.id)) {
+        leakedStaticProxyIds.push(n.id);
+      }
+    }
+  }
+
+  // 3. Pairwise node separation & anti-overlap invariant across all synthesized subgraphs
+  const minAllowedSep = isOfficialFull ? 40 : 8;
+  let minSep = Infinity;
+  const overlappingNodePairs: Array<{ a: number; b: number; dist: number }> = [];
+  for (let i = 0; i < allNodes.length; i++) {
+    const a = allNodes[i]!;
+    for (let j = i + 1; j < allNodes.length; j++) {
+      const b = allNodes[j]!;
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (dist < minSep) minSep = dist;
+      if (dist < minAllowedSep) {
+        overlappingNodePairs.push({
+          a: a.id,
+          b: b.id,
+          dist: Math.round(dist * 10) / 10,
+        });
+      }
+    }
+  }
+
+  // 4. Outward parent -> child ring center clearance invariant
+  let parentChildCenterClearanceOk = true;
+  for (const sg of subgraphs) {
+    const parentSg = parentSubgraphOfSocket.get(sg.parentSocketId);
+    if (!parentSg || parentSg.ringRadius <= 0) continue;
+    const centerDist = Math.hypot(sg.cx - parentSg.cx, sg.cy - parentSg.cy);
+    if (centerDist <= parentSg.ringRadius) {
+      parentChildCenterClearanceOk = false;
+    }
+  }
+
+  // 5. Child jewel socket synthesis & occupancy parity against `build.tree.socketedJewels`
+  const synthesizedChildSocketIds = allNodes.filter((n) => n.kind === 'jewel').map((n) => n.id);
+  const occupiedSynthesizedSet = new Set<number>(
+    allNodes.filter((n) => n.kind === 'jewel' && Boolean(n.socketedItem)).map((n) => n.id),
+  );
+  const occupiedSynthesizedSocketIds = [...occupiedSynthesizedSet];
+  const missingChildSocketBindings: number[] = [];
+
+  if (build.game === 'poe1' && build.tree.socketedJewels) {
+    for (const [sockIdStr, itemId] of Object.entries(build.tree.socketedJewels)) {
+      if (!itemId || !build.items[itemId]) continue;
+      const sockId = Number(sockIdStr);
+      if (!POE1_NESTED_PROXY_SOCKET_IDS.has(sockId)) continue;
+      const proxySpec = POE1_EXPANSION_SOCKET_PROXIES[sockId];
+      if (proxySpec?.parentSocketId !== undefined && subgraphByParentSocket.has(proxySpec.parentSocketId)) {
+        if (!occupiedSynthesizedSet.has(sockId)) {
+          missingChildSocketBindings.push(sockId);
+        }
+      }
+    }
+  }
+
+  const invariantsOk =
+    radiusRatioValid &&
+    leakedStaticProxyIds.length === 0 &&
+    overlappingNodePairs.length === 0 &&
+    parentChildCenterClearanceOk &&
+    missingChildSocketBindings.length === 0;
+
+  return {
+    game: build.game,
+    isOfficialFull,
+    subgraphCount: subgraphs.length,
+    bySize,
+    orbitRadiiBySize,
+    radiusRatioValid,
+    leakedStaticProxyIds,
+    minNodeSeparationPx: Number.isFinite(minSep) ? Math.round(minSep * 10) / 10 : null,
+    overlappingNodePairs,
+    parentChildCenterClearanceOk,
+    synthesizedChildSocketIds,
+    occupiedSynthesizedSocketIds,
+    missingChildSocketBindings,
+    invariantsOk,
+  };
 }

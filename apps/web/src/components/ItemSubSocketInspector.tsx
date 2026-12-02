@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ClipboardPaste, Diamond, Plus, Sparkles, X } from 'lucide-react';
-import type { Item } from '@webpob/core';
+import { getDisplayItemModEntries, type Item } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
 import { getSlotLabel, localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -155,14 +155,26 @@ export function ItemSubSocketInspector({
           <div className="text-xs text-zinc-400">{displayJewelBase(equipped)}</div>
           {equipped.implicits.length > 0 && (
             <div className="border-t border-[#232838] pt-1.5 space-y-0.5 text-xs text-sky-300">
-              {equipped.implicits.map((l, i) => (
-                <div key={i}>{localizeStatLine(l.replace(/^\{crafted\}/i, ''), locale)}</div>
+              {getDisplayItemModEntries(equipped.implicits, equipped.variant).map((entry, i) => (
+                <div key={i}>{localizeStatLine(entry.text, locale)}</div>
               ))}
             </div>
           )}
           <div className="border-t border-[#232838] pt-1.5 space-y-0.5 text-xs text-indigo-200">
-            {equipped.explicits.map((l, i) => (
-              <div key={i}>{localizeStatLine(l.replace(/^\{crafted\}/i, ''), locale)}</div>
+            {getDisplayItemModEntries(equipped.explicits, equipped.variant).map((entry, i) => (
+              <div
+                key={i}
+                className={`flex items-center gap-1.5 flex-wrap ${
+                  entry.isCrafted ? 'text-cyan-300' : entry.isFractured ? 'text-amber-300' : ''
+                }`}
+              >
+                {entry.isCrafted && (
+                  <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 shrink-0">
+                    {uiText(locale, '工艺', 'Crafted', '工藝')}
+                  </span>
+                )}
+                <span>{localizeStatLine(entry.text, locale)}</span>
+              </div>
             ))}
           </div>
         </div>

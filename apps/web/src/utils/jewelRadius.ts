@@ -1,4 +1,4 @@
-import type { GameId, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
+import { getCleanItemModLines, stripItemModTags, type GameId, type Item, type PassiveNode, type PassiveTreeData } from '@webpob/core';
 import { getJewelRadiusPx, getPoe2JewelRadiusBounds, resolveJewelRadiusLabel } from '@webpob/calc';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 
@@ -15,8 +15,9 @@ export interface JewelRadiusSpec {
 /** World-space geometry; pass the socket for ordinary jewels, while remote jewels resolve their own center. */
 export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTreeData,
   socket?: Pick<PassiveNode, 'x' | 'y'>): JewelRadiusSpec | null {
-  const lines = [...item.implicits, ...item.explicits, item.rawText ?? '']
-    .map(line => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, ''))).join('\n');
+  const lines = [...getCleanItemModLines(item), stripItemModTags(item.rawText ?? '')]
+    .filter(Boolean)
+    .map(line => normalizeStatLineToEn(line)).join('\n');
   const timeless = /^(Lethal Pride|Brutal Restraint|Militant Faith|Elegant Hubris|Glorious Vanity|Heroic Tragedy|Undying Hate)$/i.test(item.name);
   if (!timeless && !/radius|\bRing\b/i.test(lines) && !/Time-Lost|Against the Darkness|Intuitive Leap|Lioneye's Fall|Energy From Within|Unnatural Instinct/i.test(`${item.name} ${item.baseName}`)) return null;
   const remote = lines.match(/(?:Passive Skills|Passives) in Radius of (.+?) can be Allocated without/i);

@@ -1,10 +1,10 @@
 /** Shared item-line normalization and modifier scaling for reservation domains. */
-import { type Item, type Mod, type ModType } from '@webpob/core';
+import { getCleanItemModLines, stripItemModTags, type Item, type Mod, type ModType } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { ModDB } from './modDb.js';
 
 export function stripPobTags(line: string): string {
-  return normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim()).trim();
+  return normalizeStatLineToEn(stripItemModTags(line)).trim();
 }
 
 export function mkMod(
@@ -35,14 +35,9 @@ export function hasStatSource(
 }
 
 export function collectCleanItemLines(item: Item): string[] {
-  const out: string[] = [];
-  for (const raw of [...item.implicits, ...item.explicits]) {
-    for (const part of raw.split(/\r?\n/)) {
-      const cleaned = stripPobTags(part);
-      if (cleaned) out.push(cleaned);
-    }
-  }
-  return out;
+  return getCleanItemModLines(item)
+    .map((line) => normalizeStatLineToEn(line).trim())
+    .filter(Boolean);
 }
 
 export function scaleNumericMods(

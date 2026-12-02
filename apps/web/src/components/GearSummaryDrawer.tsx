@@ -14,10 +14,18 @@ import {
   Sword,
   X,
 } from 'lucide-react';
-import type { Build, EquipmentSlotId, Item, ItemRarity, Locale } from '@webpob/core';
+import {
+  getCleanItemModLines,
+  stripItemModTags,
+  type Build,
+  type EquipmentSlotId,
+  type Item,
+  type ItemRarity,
+  type Locale,
+} from '@webpob/core';
 import { getRuleset, getTreeForGame } from '@webpob/data';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
-import { getSlotLabel, normalizeStatLineToEn, uiText } from '@webpob/i18n';
+import { getSlotLabel, localizeStatLine, normalizeStatLineToEn, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { buildTradeSearchUrlWithPayload, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { isClusterJewelItem, listBuildJewelSocketEntries } from '../utils/clusterSubgraphLayout';
@@ -96,8 +104,7 @@ const ZH_ELEMENT: Record<string, string> = {
 };
 
 function normalizeGearLine(rawLine: string): string {
-  const cleaned = rawLine
-    .replace(/\{[^}]*\}/g, '')
+  const cleaned = stripItemModTags(rawLine)
     .replace(/（[^）]*）/g, '')
     .replace(/\([^)]*\)/g, '')
     .trim();
@@ -459,10 +466,10 @@ function quickStatPill(item: Item, locale: Locale): string | null {
     if (item.armourStats.ward) parts.push(`${uiText(locale, '结界', 'Ward')} ${item.armourStats.ward}`);
     if (parts.length > 0) return parts.slice(0, 2).join(' · ');
   }
-  const line = [...item.implicits, ...item.explicits]
+  const line = getCleanItemModLines(item)
     .map((l) => normalizeStatLineToEn(l))
     .find((l) => /maximum Life|Resistance|Attributes|maximum Mana|Spirit/i.test(l));
-  return line ?? null;
+  return line ? localizeStatLine(line, locale) : null;
 }
 
 export function GearSummaryDrawer({

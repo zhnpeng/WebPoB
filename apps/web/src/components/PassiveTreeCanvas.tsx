@@ -22,7 +22,13 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { Item, NodePowerDelta, PassiveNode } from '@webpob/core';
+import {
+  getCleanItemModLines,
+  stripItemModTags,
+  type Item,
+  type NodePowerDelta,
+  type PassiveNode,
+} from '@webpob/core';
 import { resolveJewelRadiusSpec } from '../utils/jewelRadius';
 import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
@@ -57,15 +63,12 @@ import { overrideLabel, overrideStatLabel } from '../utils/tattooEditor';
 import { plannerText } from './PlannerDialog';
 import {
   POE1_EXPANSION_SOCKET_PROXIES,
-  POE1_NESTED_PROXY_SOCKET_IDS,
+  computeClusterGeometryMetrics,
   isClusterJewelItem,
+  shouldHideStaticPassiveTreeProxyNode,
   synthesizePoE1ClusterSubgraphs,
   type VisualClusterNode,
 } from '../utils/clusterSubgraphLayout';
-
-function stripDisplayItemTags(line: string): string {
-  return line.replace(/\{[^}]*\}/g, '').trim();
-}
 
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
 const TattooNodeModal = lazyWithRetry(() => import('./TattooNodeModal'));
@@ -313,9 +316,8 @@ export function PassiveTreeCanvas() {
     const shiftAsc = ascOffset.dx !== 0 || ascOffset.dy !== 0;
     const allocatedSet = new Set<number>(build.tree.allocatedNodeIds);
     for (const n of Object.values(tree.nodes)) {
-      if (build.game === 'poe1' && isOfficialFull) {
-        if (POE1_NESTED_PROXY_SOCKET_IDS.has(n.id)) continue;
-        if (n.name.en === 'Charm Socket' && !allocatedSet.has(n.id)) continue;
+      if (shouldHideStaticPassiveTreeProxyNode(n, build.game, isOfficialFull, allocatedSet)) {
+        continue;
       }
       if (!n.ascendancyId) {
         out.push(n);
@@ -440,6 +442,13 @@ export function PassiveTreeCanvas() {
     () => synthesizePoE1ClusterSubgraphs(build, tree, isOfficialFull),
     [build, tree, isOfficialFull],
   );
+
+  // Expose live Canvas cluster geometry & binding invariants for deterministic browser E2E verification
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    (window as unknown as Record<string, unknown>).__WEBPOB_CLUSTER_METRICS__ =
+      computeClusterGeometryMetrics(clusterSubGraphs, visibleNodes, build, isOfficialFull);
+  }, [clusterSubGraphs, visibleNodes, build, isOfficialFull]);
 
   const clusterNodeById = useMemo(() => {
     const map = new Map<number, VisualClusterNode>();
@@ -3548,13 +3557,7 @@ export function PassiveTreeCanvas() {
                       {uiText(locale, '取下珠宝', 'Unsocket')}
                     </button>
                   </div>
-                  {[
-                    ...socketedItem.implicits,
-                    ...socketedItem.explicits,
-                  ]
-                    .map(stripDisplayItemTags)
-                    .filter(Boolean)
-                    .map((l, i) => (
+                  {getCleanItemModLines(socketedItem).map((l, i) => (
                       <div key={i} className="text-indigo-200/90">
                         • {localizeStatLine(l, locale)}
                       </div>
@@ -4080,10 +4083,7 @@ export function PassiveTreeCanvas() {
                   {jewelDisplay.subtitle && jewelDisplay.subtitle !== jewelDisplay.displayName && (
                     <div className="text-[10px] text-zinc-400">{jewelDisplay.subtitle}</div>
                   )}
-                  {[...j.implicits, ...j.explicits]
-                    .map(stripDisplayItemTags)
-                    .filter(Boolean)
-                    .map((line, idx) => (
+                  {getCleanItemModLines(j).map((line, idx) => (
                       <div key={idx} className="text-indigo-200">
                         • {localizeStatLine(line, locale)}
                       </div>
@@ -4097,7 +4097,7 @@ export function PassiveTreeCanvas() {
                 ? hoveredClusterNode.statsZh.map((s) => toTraditionalZh(s))
                 : locale === 'zh-CN' && hoveredClusterNode.statsZh
                   ? hoveredClusterNode.statsZh
-                  : hoveredClusterNode.stats.map((s) => localizeStatLine(stripDisplayItemTags(s), locale))
+                  : hoveredClusterNode.stats.map((s) => localizeStatLine(stripItemModTags(s), locale))
               ).map((s, idx) => (
                 <div key={idx}>• {s}</div>
               ))}
@@ -4163,10 +4163,7 @@ export function PassiveTreeCanvas() {
                     {jewelDisplay.subtitle && jewelDisplay.subtitle !== jewelDisplay.displayName && (
                       <div className="text-[10px] text-zinc-400">{jewelDisplay.subtitle}</div>
                     )}
-                    {[...j.implicits, ...j.explicits]
-                      .map(stripDisplayItemTags)
-                      .filter(Boolean)
-                      .map((line, idx) => (
+                    {getCleanItemModLines(j).map((line, idx) => (
                         <div key={idx} className="text-indigo-200">
                           • {localizeStatLine(line, locale)}
                         </div>

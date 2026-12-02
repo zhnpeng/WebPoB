@@ -3,6 +3,7 @@ import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   KeywordFlag,
   ModFlag,
+  POE1_NESTED_EXPANSION_SOCKET_IDS,
   type Build,
   type EquipmentSlotId,
   type GameId,
@@ -681,20 +682,6 @@ const PHRECIA_ALTERNATE_NODE_STATS: Readonly<Record<number, readonly string[]>> 
   34822: ['100% increased Area of Effect of Hex Skills'],
   3702: ['55% increased Cooldown Recovery Rate'],
 };
-
-/**
- * Official PoE 1 nested Medium & Small Cluster Jewel expansion socket IDs (`< 65536`).
- * Small expansion sockets (`size = 0`) are proxy-only in compact passive tree JSONs (`!specTree.nodes[id]`),
- * so preserving them in `clusterNodeIds` ensures lossless PoB XML round-trip and child socket allocation state.
- */
-const POE1_NESTED_EXPANSION_SOCKET_IDS = new Set<number>([
-  // 18 Nested Medium Jewel Sockets (size = 1)
-  29712, 48679, 9408, 22994, 40400, 46393, 49080, 17219, 44169,
-  10532, 23756, 46519, 6910, 49684, 33753, 64583, 61288, 13170,
-  // 18 Nested Small Jewel Sockets (size = 0)
-  12613, 16218, 2311, 61305, 12161, 3109, 24970, 36931, 14993,
-  23984, 51198, 61666, 18436, 11150, 22748, 9797, 41876, 59585,
-]);
 
 /**
  * Parses official Path of Building XML (PoE 1 or PoE 2) into a WebPoB `Build` object.

@@ -354,4 +354,113 @@ describe('PoE 1 nested Cluster Jewel geometry, socket bindings & ItemsTab listin
     expect(Object.keys(POE1_EXPANSION_SOCKET_PROXIES)).toHaveLength(42);
     expect(POE1_NESTED_PROXY_SOCKET_IDS.size).toBe(36);
   });
+
+  it('computes machine-verifiable Canvas cluster geometry invariants and catches layout/proxy/binding regressions', async () => {
+    const { computeClusterGeometryMetrics, shouldHideStaticPassiveTreeProxyNode } = await import(
+      './clusterSubgraphLayout'
+    );
+    const tree = getTreeForGame('poe1', '3_30');
+    const build = createEmptyBuild('poe1');
+
+    const largeCluster: Item = {
+      id: 'c-large',
+      name: 'Bramble Track',
+      baseName: 'Large Cluster Jewel',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [
+        '{tags:damage}{crafted}Adds 8 Passive Skills',
+        '{crafted}2 Added Passive Skills are Jewel Sockets',
+        '{crafted}Added Small Passive Skills grant: 12% increased Cold Damage',
+      ],
+      explicits: ['1 Added Passive Skill is Blanketed Snow', '1 Added Passive Skill is Prismatic Heart'],
+    };
+    const mediumCluster: Item = {
+      id: 'c-med',
+      name: 'solace Star',
+      baseName: 'Medium Cluster Jewel',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [
+        '{crafted}Adds 4 Passive Skills',
+        '{crafted}1 Added Passive Skill is a Jewel Socket',
+        '{crafted}Added Small Passive Skills grant: 10% increased Effect of Non-Damaging Ailments',
+      ],
+      explicits: ['1 Added Passive Skill is Astonishing Affliction'],
+    };
+    const smallCluster: Item = {
+      id: 'c-small',
+      name: 'Vigor Shard',
+      baseName: 'Small Cluster Jewel',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [
+        '{crafted}Adds 2 Passive Skills',
+        '{crafted}Added Small Passive Skills grant: 4% increased maximum Life',
+      ],
+      explicits: ['1 Added Passive Skill is Fettle'],
+    };
+    const childCobalt: Item = {
+      id: 'c-cobalt',
+      name: 'Hypnotic Eye',
+      baseName: 'Cobalt Jewel',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['{fractured}7% increased maximum Life', '{tags:caster}{crafted}12% increased Cast Speed'],
+    };
+
+    build.items = {
+      [largeCluster.id]: largeCluster,
+      [mediumCluster.id]: mediumCluster,
+      [smallCluster.id]: smallCluster,
+      [childCobalt.id]: childCobalt,
+    };
+    build.tree.allocatedNodeIds = [32763, 6910, 33753, 18436];
+    build.tree.socketedJewels = {
+      32763: largeCluster.id,
+      6910: mediumCluster.id,
+      33753: childCobalt.id,
+      18436: smallCluster.id,
+    };
+
+    const subgraphs = synthesizePoE1ClusterSubgraphs(build, tree, true);
+    const allocatedSet = new Set<number>(build.tree.allocatedNodeIds);
+    const filteredVisibleNodes = Object.values(tree.nodes).filter(
+      (n) => !shouldHideStaticPassiveTreeProxyNode(n, 'poe1', true, allocatedSet),
+    );
+    const metrics = computeClusterGeometryMetrics(subgraphs, filteredVisibleNodes, build, true);
+
+    expect(metrics.invariantsOk).toBe(true);
+    expect(metrics.bySize).toEqual({ Large: 1, Medium: 1, Small: 1 });
+    expect(metrics.orbitRadiiBySize).toEqual({ Large: [335], Medium: [162], Small: [82] });
+    expect(metrics.radiusRatioValid).toBe(true);
+    expect(metrics.leakedStaticProxyIds).toEqual([]);
+    expect(metrics.overlappingNodePairs).toEqual([]);
+    expect(metrics.parentChildCenterClearanceOk).toBe(true);
+    expect(metrics.occupiedSynthesizedSocketIds).toEqual(expect.arrayContaining([6910, 33753, 18436]));
+    expect(metrics.missingChildSocketBindings).toEqual([]);
+
+    // Negative check 1: leaking static Medium Jewel Socket proxies onto visibleNodes flips invariantsOk -> false
+    const withLeakedProxies = computeClusterGeometryMetrics(subgraphs, Object.values(tree.nodes), build, true);
+    expect(withLeakedProxies.invariantsOk).toBe(false);
+    expect(withLeakedProxies.leakedStaticProxyIds.length).toBeGreaterThan(0);
+
+    // Negative check 2: oversized Medium ring (320 instead of 162) flips radiusRatioValid & invariantsOk -> false
+    const brokenRadiusGraphs = subgraphs.map((sg) =>
+      sg.size === 'Medium' ? { ...sg, ringRadius: 320 } : sg,
+    );
+    const brokenRadiusMetrics = computeClusterGeometryMetrics(
+      brokenRadiusGraphs,
+      filteredVisibleNodes,
+      build,
+      true,
+    );
+    expect(brokenRadiusMetrics.radiusRatioValid).toBe(false);
+    expect(brokenRadiusMetrics.invariantsOk).toBe(false);
+  });
 });

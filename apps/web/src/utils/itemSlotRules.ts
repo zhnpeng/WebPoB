@@ -1,4 +1,4 @@
-import type { Build, EquipmentSlotId, Item, PassiveNode } from '@webpob/core';
+import { getCleanItemModLines, type Build, type EquipmentSlotId, type Item, type PassiveNode } from '@webpob/core';
 import { getRuleset, getTreeForGame } from '@webpob/data';
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
@@ -85,7 +85,7 @@ export function canWieldTwoHandedMartialInOneHand(
   for (const { slot, item } of getActiveEquippedItems(build)) {
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
     if (isBringerOfRainItem(item)) return true;
-    if ([...item.implicits, ...item.explicits].some((line) => TWO_HANDED_IN_ONE_HAND_MOD_RE.test(line))) {
+    if (getCleanItemModLines(item).some((line) => TWO_HANDED_IN_ONE_HAND_MOD_RE.test(line))) {
       return true;
     }
   }
@@ -110,7 +110,7 @@ export function hasCantUseBodyArmour(build: Build): boolean {
   for (const { slot, item } of getActiveEquippedItems(build)) {
     if (slot === 'Body Armour' || slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
     if (isBringerOfRainItem(item)) return true;
-    if ([...item.implicits, ...item.explicits].some((line) => CANT_USE_BODY_ARMOUR_MOD_RE.test(line))) {
+    if (getCleanItemModLines(item).some((line) => CANT_USE_BODY_ARMOUR_MOD_RE.test(line))) {
       return true;
     }
   }

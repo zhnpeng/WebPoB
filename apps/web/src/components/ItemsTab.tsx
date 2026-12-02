@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { plannerText } from './PlannerDialog';
 import { ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, GitCompareArrows, Layers, Power, PowerOff, Search, Shield, Sparkles, Trash2, TrendingUp, X } from 'lucide-react';
-import type { EquipmentSlotId, Item } from '@webpob/core';
+import { getDisplayItemModEntries, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
   getBaseItemStats,
   getPresetItemsForGame,
@@ -901,6 +901,7 @@ export function ItemsTab() {
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
+                          data-testid={`jewel-socket-compare-btn-${entry.nodeId}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelectedJewelSocketId(entry.nodeId);
@@ -1002,6 +1003,7 @@ export function ItemsTab() {
                   </span>
                   <button
                     type="button"
+                    data-testid="active-jewel-compare-btn"
                     onClick={() =>
                       setCompareJewelSocket({
                         nodeId: activeJewelEntry.nodeId,
@@ -1055,34 +1057,32 @@ export function ItemsTab() {
                   </div>
                   {activeJewelEntry.item.implicits.length > 0 && (
                     <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
-                      {activeJewelEntry.item.implicits
-                        .map((l) => l.replace(/\{[^}]*\}/g, '').trim())
-                        .filter(Boolean)
-                        .map((line, i) => (
-                          <div key={i}>{localizeStatLine(line, locale)}</div>
-                        ))}
+                      {getDisplayItemModEntries(activeJewelEntry.item.implicits, activeJewelEntry.item.variant).map(
+                        (entry, i) => (
+                          <div key={i}>{localizeStatLine(entry.text, locale)}</div>
+                        ),
+                      )}
                     </div>
                   )}
                   {activeJewelEntry.item.explicits.length > 0 && (
                     <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
-                      {activeJewelEntry.item.explicits.map((line, i) => {
-                        const isCrafted = /^\{crafted\}/i.test(line);
-                        const cleanLine = line.replace(/\{[^}]*\}/g, '').trim();
-                        if (!cleanLine) return null;
-                        return (
+                      {getDisplayItemModEntries(activeJewelEntry.item.explicits, activeJewelEntry.item.variant).map(
+                        (entry, i) => (
                           <div
                             key={i}
-                            className={`flex items-center gap-1.5 flex-wrap ${isCrafted ? 'text-cyan-300' : ''}`}
+                            className={`flex items-center gap-1.5 flex-wrap ${
+                              entry.isCrafted ? 'text-cyan-300' : entry.isFractured ? 'text-amber-300' : ''
+                            }`}
                           >
-                            {isCrafted && (
+                            {entry.isCrafted && (
                               <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 shrink-0">
-                                {uiText(locale, '工艺', 'Crafted')}
+                                {uiText(locale, '工艺', 'Crafted', '工藝')}
                               </span>
                             )}
-                            <span>{localizeStatLine(cleanLine, locale)}</span>
+                            <span>{localizeStatLine(entry.text, locale)}</span>
                           </div>
-                        );
-                      })}
+                        ),
+                      )}
                     </div>
                   )}
                 </div>
@@ -1098,6 +1098,7 @@ export function ItemsTab() {
                   </div>
                   <button
                     type="button"
+                    data-testid="active-jewel-compare-btn"
                     onClick={() =>
                       setCompareJewelSocket({
                         nodeId: activeJewelEntry.nodeId,
@@ -1184,30 +1185,27 @@ export function ItemsTab() {
               )}
               {equippedItem.implicits.length > 0 && (
                 <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
-                  {equippedItem.implicits
-                    .map((line) => line.replace(/\{[^}]*\}/g, '').trim())
-                    .filter(Boolean)
-                    .map((line, i) => (
-                      <div key={i}>{localizeStatLine(line, locale)}</div>
-                    ))}
+                  {getDisplayItemModEntries(equippedItem.implicits, equippedItem.variant).map((entry, i) => (
+                    <div key={i}>{localizeStatLine(entry.text, locale)}</div>
+                  ))}
                 </div>
               )}
               <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
-                {equippedItem.explicits.map((line, i) => {
-                  const isCrafted = /^\{crafted\}/i.test(line);
-                  const cleanLine = line.replace(/\{[^}]*\}/g, '').trim();
-                  if (!cleanLine) return null;
-                  return (
-                    <div key={i} className={`flex items-center gap-1.5 flex-wrap ${isCrafted ? 'text-cyan-300' : ''}`}>
-                      {isCrafted && (
-                        <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 shrink-0">
-                          {uiText(locale, '工艺', 'Crafted')}
-                        </span>
-                      )}
-                      <span>{localizeStatLine(cleanLine, locale)}</span>
-                    </div>
-                  );
-                })}
+                {getDisplayItemModEntries(equippedItem.explicits, equippedItem.variant).map((entry, i) => (
+                  <div
+                    key={i}
+                    className={`flex items-center gap-1.5 flex-wrap ${
+                      entry.isCrafted ? 'text-cyan-300' : entry.isFractured ? 'text-amber-300' : ''
+                    }`}
+                  >
+                    {entry.isCrafted && (
+                      <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 shrink-0">
+                        {uiText(locale, '工艺', 'Crafted', '工藝')}
+                      </span>
+                    )}
+                    <span>{localizeStatLine(entry.text, locale)}</span>
+                  </div>
+                ))}
               </div>
             </div>
           ) : (

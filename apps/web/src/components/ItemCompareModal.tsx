@@ -9,7 +9,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { EquipmentSlotId, Item, ItemRarity } from '@webpob/core';
+import { getDisplayItemModEntries, stripItemModTags, type EquipmentSlotId, type Item, type ItemRarity } from '@webpob/core';
 import { listBaseItemsForGame } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
@@ -80,10 +80,6 @@ function splitLines(text: string): string[] {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
-}
-
-function stripItemModTags(line: string): string {
-  return line.replace(/\{[^}]*\}/g, '').trim();
 }
 
 function fmt(value: number, digits = 0): string {
@@ -430,6 +426,7 @@ export function ItemCompareModal({
       onClick={onClose}
     >
       <div
+        data-testid="item-compare-modal"
         className="bg-[#0f131e] border border-[#2a3147] rounded-lg w-full max-w-6xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden"
         onClick={(event) => event.stopPropagation()}
       >
@@ -541,22 +538,21 @@ export function ItemCompareModal({
                 </div>
                 {equippedItem.implicits.length > 0 && (
                   <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
-                    {equippedItem.implicits
-                      .map(stripItemModTags)
-                      .filter(Boolean)
-                      .map((line, i) => (
-                        <div key={i}>{localizeStatLine(line, locale)}</div>
-                      ))}
+                    {getDisplayItemModEntries(equippedItem.implicits, equippedItem.variant).map((entry, i) => (
+                      <div key={i}>{localizeStatLine(entry.text, locale)}</div>
+                    ))}
                   </div>
                 )}
                 {equippedItem.explicits.length > 0 && (
                   <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
-                    {equippedItem.explicits
-                      .map(stripItemModTags)
-                      .filter(Boolean)
-                      .map((line, i) => (
-                        <div key={i}>{localizeStatLine(line, locale)}</div>
-                      ))}
+                    {getDisplayItemModEntries(equippedItem.explicits, equippedItem.variant).map((entry, i) => (
+                      <div
+                        key={i}
+                        className={entry.isCrafted ? 'text-cyan-300' : entry.isFractured ? 'text-amber-300' : ''}
+                      >
+                        {localizeStatLine(entry.text, locale)}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>

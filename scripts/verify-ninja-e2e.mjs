@@ -31,6 +31,10 @@ const BAD_TEXT_PATTERNS = [
   { name: 'PoE 2 markup leak', re: /\[[^\]|]+\|[^\]]+\]/ },
   { name: 'unresolved placeholder', re: /\{\d+\}/ },
   {
+    name: 'raw PoB metadata tag leak',
+    re: /\{(?:crafted|fractured|enchant|rune|mutated|crucible|custom|tags:|range:|variant:|scalar:)[^}]*\}/i,
+  },
+  {
     name: 'raw i18n key',
     re: /\b(?:topbar|tree|stats|nav|sidebar|skills|items|calcs|config|import|notes|timeless)\.[a-zA-Z0-9_]+\b/,
   },
@@ -620,6 +624,7 @@ async function verifyBuildInViewport(port, entry, viewport) {
                 : '';
             const state = typeof window.__WEBPOB_STATE__ === 'function' ? window.__WEBPOB_STATE__() : null;
             const treeMetrics = window.__WEBPOB_TREE_METRICS__ || null;
+            const clusterMetrics = window.__WEBPOB_CLUSTER_METRICS__ || null;
             return {
               lang: document.documentElement?.lang || '',
               bodyText,
@@ -628,6 +633,7 @@ async function verifyBuildInViewport(port, entry, viewport) {
               desktopStarHref,
               state,
               treeMetrics,
+              clusterMetrics,
               scrollWidth: document.documentElement?.scrollWidth ?? 0,
               clientWidth: document.documentElement?.clientWidth ?? 0,
               bodyScrollWidth: document.body ? document.body.scrollWidth : 0,
@@ -766,6 +772,27 @@ async function verifyBuildInViewport(port, entry, viewport) {
           );
         }
       }
+      // PoE 1 Canvas Cluster Jewel geometry & child socket binding invariants guard
+      if (entry.game === 'poe1') {
+        const cm = loadedSnapshot.clusterMetrics;
+        if (!cm) {
+          issues.push('Expected window.__WEBPOB_CLUSTER_METRICS__ to be populated on PoE 1 PassiveTreeCanvas');
+        } else if (!cm.invariantsOk) {
+          issues.push(
+            `PoE 1 cluster canvas invariants failed: radiusRatioValid=${cm.radiusRatioValid}, leakedProxies=[${(cm.leakedStaticProxyIds || []).join(',')}], overlaps=${(cm.overlappingNodePairs || []).length}, clearanceOk=${cm.parentChildCenterClearanceOk}, missingChildBindings=[${(cm.missingChildSocketBindings || []).join(',')}]`,
+          );
+        } else if (entry.id === 'poe1-assassin-winter-orb') {
+          if (
+            (cm.bySize?.Large ?? 0) < 1 ||
+            (cm.bySize?.Medium ?? 0) < 2 ||
+            (cm.occupiedSynthesizedSocketIds?.length ?? 0) < 2
+          ) {
+            issues.push(
+              `Expected poe1-assassin-winter-orb to synthesize >=1 Large, >=2 Medium, and >=2 occupied child sockets, got ${JSON.stringify(cm)}`,
+            );
+          }
+        }
+      }
     }
 
     // 1. Check required Chinese navigation tabs
@@ -841,6 +868,29 @@ async function verifyBuildInViewport(port, entry, viewport) {
       await sleep(100);
       tabText = await cdp.evaluate(`document.body ? document.body.innerText || '' : ''`);
       issues.push(...inspectTextForLeaks(tabText, `${tabName} tab`));
+      if (tabName === '装备' || tabName === '裝備') {
+        const jewelParity = await cdp.evaluate(`(() => {
+          const persisted = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build;
+          const items = persisted?.items || {};
+          const socketed = persisted?.tree?.socketedJewels || {};
+          const activeSocketIds = Object.entries(socketed)
+            .filter(([, itemId]) => Boolean(itemId && items[itemId]))
+            .map(([id]) => Number(id));
+          const missingDomIds = activeSocketIds.filter(
+            (id) => !document.querySelector('[data-testid="jewel-socket-row-' + id + '"]'),
+          );
+          return {
+            activeCount: activeSocketIds.length,
+            renderedRows: document.querySelectorAll('[data-testid^="jewel-socket-row-"]').length,
+            missingDomIds,
+          };
+        })()`);
+        if (jewelParity.missingDomIds.length > 0) {
+          issues.push(
+            `${tabName} tab missing jewel socket rows for socketed nodeIds [${jewelParity.missingDomIds.join(', ')}] (rendered=${jewelParity.renderedRows}, activeSocketed=${jewelParity.activeCount})`,
+          );
+        }
+      }
       if (viewport.mobile) {
         const overflow = await cdp.evaluate(`(() => ({
           scrollWidth: document.documentElement?.scrollWidth ?? 0,
@@ -2539,6 +2589,256 @@ async function verifyPoe1BloodlineAscendancy(port, viewport) {
   });
 }
 
+async function verifyPoe1NestedClusterWalkthrough(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const nestedXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="95" targetVersion="3_0" className="Witch" ascendClassName="Elementalist" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec title="Nested Cluster 3-Tier" classId="3" ascendClassId="1" treeVersion="3_30" nodes="54447,26725,32763,6910,33753,18436,65824,65826,65828,65829,65830,65832,65834,65835,65808,65811,65814,65817,65792,65796">
+      <Sockets>
+        <Socket nodeId="26725" itemId="2"/>
+        <Socket nodeId="32763" itemId="3"/>
+        <Socket nodeId="6910" itemId="4"/>
+        <Socket nodeId="33753" itemId="5"/>
+        <Socket nodeId="18436" itemId="6"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemLevel="20" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" slot="Weapon 1" mainActiveSkill="1">
+        <Gem nameSpec="Arc" skillId="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Storm Bane
+Prophecy Wand
+Quality: 20
+Implicits: 1
+40% increased Spell Damage
+75% increased Spell Damage
+20% increased Cast Speed
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Mind Spark
+Cobalt Jewel
+Implicits: 0
++12% to all Elemental Resistances
+14% increased Spell Damage
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Tempest Loop
+Large Cluster Jewel
+Cluster Jewel Skill: affliction_lightning_damage
+Cluster Jewel Node Count: 8
+Implicits: 3
+{tags:elemental}{crafted}Adds 8 Passive Skills
+{crafted}2 Added Passive Skills are Jewel Sockets
+{crafted}Added Small Passive Skills grant: 12% increased Lightning Damage
+1 Added Passive Skill is Prismatic Heart
+1 Added Passive Skill is Widespread Destruction
+    </Item>
+    <Item id="4">
+Rarity: RARE
+Focus Core
+Medium Cluster Jewel
+Cluster Jewel Skill: affliction_area_damage
+Cluster Jewel Node Count: 4
+Implicits: 3
+{crafted}Adds 4 Passive Skills
+{crafted}1 Added Passive Skill is a Jewel Socket
+{crafted}Added Small Passive Skills grant: 10% increased Area Damage
+1 Added Passive Skill is Magnifier
+    </Item>
+    <Item id="5">
+Rarity: RARE
+Soul Glimmer
+Cobalt Jewel
+Implicits: 0
+{fractured}7% increased maximum Life
+{tags:caster}{crafted}10% increased Cast Speed
++15% to Fire and Cold Resistances
+    </Item>
+    <Item id="6">
+Rarity: RARE
+Vitality Seed
+Small Cluster Jewel
+Cluster Jewel Skill: affliction_maximum_life
+Cluster Jewel Node Count: 2
+Implicits: 2
+{crafted}Adds 2 Passive Skills
+{crafted}Added Small Passive Skills grant: 4% increased maximum Life
+1 Added Passive Skill is Fettle
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Jewel 26725" itemId="2"/>
+      <Slot name="Jewel 32763" itemId="3"/>
+      <Slot name="Jewel 6910" itemId="4"/>
+      <Slot name="Jewel 33753" itemId="5"/>
+      <Slot name="Jewel 18436" itemId="6"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1"/>
+  </Config>
+</PathOfBuilding>`;
+
+    const pobCode = deflateSync(Buffer.from(nestedXml, 'utf8')).toString('base64url');
+
+    // Step 1: Import 3-tier nested Cluster Jewel build
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${pobCode}` });
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('canvas')) && window.__WEBPOB_STATE__?.().build?.game === 'poe1' && !window.__WEBPOB_STATE__?.().dataLoading && window.__WEBPOB_STATE__?.().calcReady === true && (window.__WEBPOB_CLUSTER_METRICS__?.subgraphCount ?? 0) === 3`,
+      '3-tier nested Cluster Jewel build hydrated on PassiveTreeCanvas',
+    );
+
+    const baselineCalc = await settledCalcSnapshot(cdp);
+    if (!(baselineCalc.totalDps > 0 && baselineCalc.life > 0)) {
+      issues.push(`Expected positive baseline DPS & Life, got dps=${baselineCalc.totalDps}, life=${baselineCalc.life}`);
+    }
+
+    // Step 2: Verify Canvas geometry & child socket occupancy invariants
+    const cm = await cdp.evaluate(`window.__WEBPOB_CLUSTER_METRICS__`);
+    if (!cm || !cm.invariantsOk) {
+      issues.push(`Cluster Canvas invariants failed on 3-tier build: ${JSON.stringify(cm)}`);
+    } else {
+      if (cm.bySize.Large !== 1 || cm.bySize.Medium !== 1 || cm.bySize.Small !== 1) {
+        issues.push(`Expected 1 Large / 1 Medium / 1 Small subgraph, got ${JSON.stringify(cm.bySize)}`);
+      }
+      if (
+        cm.orbitRadiiBySize.Large[0] !== 335 ||
+        cm.orbitRadiiBySize.Medium[0] !== 162 ||
+        cm.orbitRadiiBySize.Small[0] !== 82
+      ) {
+        issues.push(`Expected official PoB 1 orbitRadii [335, 162, 82], got ${JSON.stringify(cm.orbitRadiiBySize)}`);
+      }
+      for (const childId of [6910, 33753, 18436]) {
+        if (!cm.occupiedSynthesizedSocketIds.includes(childId)) {
+          issues.push(`Expected child socket #${childId} to be marked occupied on Canvas, got [${cm.occupiedSynthesizedSocketIds.join(', ')}]`);
+        }
+      }
+    }
+    await inspectFunctionalTab(cdp, `nested cluster step 2 tree ${viewport.name}`, issues);
+
+    // Step 3: Switch to ItemsTab & verify all 5 jewels are visible with 0 tag leaks
+    await cdpClick(cdp, viewport, navButton('装备'), 'Switch to ItemsTab');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="items-jewel-sockets-section"]')) && document.querySelectorAll('[data-testid^="jewel-socket-row-"]').length === 5`,
+      '5 jewel socket rows rendered in ItemsTab',
+    );
+    for (const sockId of [26725, 32763, 6910, 33753, 18436]) {
+      const exists = await cdp.evaluate(`Boolean(document.querySelector('[data-testid="jewel-socket-row-${sockId}"]'))`);
+      if (!exists) issues.push(`Missing jewel-socket-row-${sockId} in ItemsTab`);
+    }
+    await inspectFunctionalTab(cdp, `nested cluster step 3 items ${viewport.name}`, issues);
+
+    // Step 4: Inspect child jewel #33753 & open Compare/Edit modal without horizontal clipping
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-row-33753"]')`, 'Select child jewel #33753');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="active-jewel-compare-btn"]'))`,
+      'Active jewel inspector rendered',
+    );
+    const inspectorText = await cdp.evaluate(`document.body.innerText || ''`);
+    if (!inspectorText.includes('Soul Glimmer') || !inspectorText.includes('施法速度')) {
+      issues.push('Expected child jewel #33753 inspector to display Soul Glimmer and localized Chinese Cast Speed stat');
+    }
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="active-jewel-compare-btn"]')`, 'Open Compare/Edit modal for #33753');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="item-compare-modal"]'))`, 'ItemCompareModal open for #33753');
+    const modalRect = await cdp.evaluate(`(() => {
+      const el = document.querySelector('[data-testid="item-compare-modal"]');
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, width: r.width };
+    })()`);
+    if (modalRect.left < -1 || modalRect.right > viewport.width + 1) {
+      issues.push(`ItemCompareModal clipped horizontally on ${viewport.name}: left=${modalRect.left}, right=${modalRect.right}, vw=${viewport.width}`);
+    }
+    await inspectFunctionalTab(cdp, `nested cluster step 4 modal ${viewport.name}`, issues);
+    await cdpClick(
+      cdp,
+      viewport,
+      `Array.from(document.querySelectorAll('[data-testid="item-compare-modal"] button')).find(b => /取消|Cancel/.test(b.textContent || ''))`,
+      'Close ItemCompareModal',
+    );
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="item-compare-modal"]')`, 'ItemCompareModal closed');
+
+    // Step 5: Lossless PoB export & round-trip preservation of size=0 Small socket #18436 and all 5 jewels
+    await cdpClick(cdp, viewport, navButton('导入 / 导出'), 'Switch to ImportExportTab');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('main textarea[readonly]')?.value?.trim())`,
+      'Exported PoB share code ready',
+    );
+    const exportedCode = await cdp.evaluate(`document.querySelector('main textarea[readonly]').value.trim()`);
+    const exportedXml = inflateSync(
+      Buffer.from(exportedCode.replace(/-/g, '+').replace(/_/g, '/'), 'base64'),
+    ).toString('utf8');
+    if (!/\bnodes="[^"]*\b18436\b/.test(exportedXml) || !/\bnodes="[^"]*\b65796\b/.test(exportedXml)) {
+      issues.push('Exported PoB XML lost nested Small expansion socket #18436 or synthetic node #65796');
+    }
+    for (const sockId of [26725, 32763, 6910, 33753, 18436]) {
+      if (!new RegExp(`Socket[^>]*nodeId="${sockId}"`).test(exportedXml)) {
+        issues.push(`Exported PoB XML lost <Socket nodeId="${sockId}"> binding`);
+      }
+    }
+    await inspectFunctionalTab(cdp, `nested cluster step 5 export ${viewport.name}`, issues);
+
+    // Bonus safety check: Pasting a jewel in ItemsTab routes to jewel socket & NEVER overwrites Weapon 1
+    await cdpClick(cdp, viewport, navButton('装备'), 'Return to ItemsTab for paste safety check');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="jewel-socket-row-33753"]'))`, 'ItemsTab ready');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-row-33753"]')`, 'Select #33753 before paste');
+    const weaponBefore = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_state_v1')).build.equipped['Weapon 1']`);
+    const jewelPasteText = [
+      'Rarity: RARE',
+      'Arcane Tear',
+      'Cobalt Jewel',
+      '--------',
+      '+40 to maximum Life',
+      '16% increased Lightning Damage',
+    ].join('\n');
+    await fillControl(cdp, `document.querySelector('main textarea')`, jewelPasteText);
+    await cdpClick(
+      cdp,
+      viewport,
+      `Array.from(document.querySelectorAll('main button')).find(b => /解析并穿戴|Parse & Equip/.test(b.textContent || ''))`,
+      'Parse & Equip pasted Cobalt Jewel',
+    );
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__().calcReady`, 'Calc settled after jewel paste');
+    const afterPaste = await cdp.evaluate(`(() => {
+      const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
+      const wId = b.equipped['Weapon 1'];
+      const jId = b.tree.socketedJewels['33753'];
+      return {
+        weaponId: wId,
+        weaponBase: b.items[wId]?.baseName || '',
+        socket33753Name: b.items[jId]?.name || '',
+      };
+    })()`);
+    if (afterPaste.weaponId !== weaponBefore || afterPaste.weaponBase !== 'Prophecy Wand') {
+      issues.push(`Jewel paste overwrote Weapon 1: before=${weaponBefore}, after=${JSON.stringify(afterPaste)}`);
+    }
+    if (afterPaste.socket33753Name !== 'Arcane Tear') {
+      issues.push(`Expected pasted jewel to equip into selected child socket #33753, got "${afterPaste.socket33753Name}"`);
+    }
+
+    return {
+      bySize: cm?.bySize,
+      radii: cm?.orbitRadiiBySize,
+      occupiedSockets: cm?.occupiedSynthesizedSocketIds,
+    };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -2546,6 +2846,8 @@ async function verifyFunctionalRegressions(port, builds, only = '') {
     return entry;
   });
   const definitions = [
+    ['poe1', 'fn-poe1-nested-cluster-walkthrough', 'PoE 1 3-tier nested cluster 5-step walkthrough (Canvas + ItemsTab + Edit + Export)',
+      (port, viewport) => verifyPoe1NestedClusterWalkthrough(port, viewport)],
     ['poe1', 'fn-poe1-bloodline-ascendancy', 'PoE 1 Bloodline Secondary Ascendancy selector, canvas panel & focus button',
       (port, viewport) => verifyPoe1BloodlineAscendancy(port, viewport)],
     ['poe1', 'fn-config-filter-and-endgame-jewels', 'ConfigTab Relevant-Only smart filter & PoE 1 Watcher/Forbidden builder',

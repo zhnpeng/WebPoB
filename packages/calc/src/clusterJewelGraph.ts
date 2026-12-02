@@ -1,265 +1,41 @@
 /** PoE 1 cluster jewel parsing, subgraph synthesis and passive placement geometry. */
-import { KeywordFlag, ModFlag, type Item, type Mod, type PassiveNode } from '@webpob/core';
+import {
+  CLUSTER_NODE_SIGNAL_BIT,
+  CLUSTER_SIZE_LABELS,
+  CLUSTER_TEMPLATES,
+  KeywordFlag,
+  ModFlag,
+  POE1_CLUSTER_NOTABLE_ORDER_LIST,
+  POE1_CLUSTER_NOTABLE_SORT_ORDER,
+  POE1_EXPANSION_SOCKETS,
+  decodeClusterNodeId,
+  encodeClusterNodeId,
+  type ClusterJewelSize,
+  type ClusterJewelSizeIndex,
+  type DecodedClusterNodeId,
+  type ExpansionSocketInfo,
+  type Item,
+  type Mod,
+  type PassiveNode,
+} from '@webpob/core';
 import { getClusterNotable, type ClusterNotableDef } from '@webpob/data';
 import { parseModLines } from './modParser.js';
 import { collectCleanItemLines, mkMod } from './reservationHelpers.js';
 
-export const CLUSTER_NODE_SIGNAL_BIT = 0x10000;
-
-export type ClusterJewelSize = 'Small' | 'Medium' | 'Large';
-export type ClusterJewelSizeIndex = 0 | 1 | 2;
-
-export interface DecodedClusterNodeId {
-  nodeId: number;
-  /** Bits 0..3: Node index within the cluster (0..11; 12 is the blank mastery node). */
-  nodeIndex: number;
-  /** Bits 4..5: Cluster size index (0 = Small, 1 = Medium, 2 = Large). */
-  sizeIndex: ClusterJewelSizeIndex;
-  size: ClusterJewelSize;
-  /** Bits 6..8: Parent outer Large socket index (0..5). */
-  largeSocketIndex: number;
-  /** Bits 9..10: Parent nested Medium socket index (0..2). */
-  mediumSocketIndex: number;
-  /** Bits 11..15: Unused / outer expansion group index (0 in current PoB 1). */
-  outerGroupIndex: number;
-  /** Subgraph base ID (`nodeId & ~0xF`), matching PoB 1 `PassiveSpec.subGraphs` keys. */
-  subgraphBaseId: number;
-}
-
-export interface ExpansionSocketInfo {
-  socketSize: ClusterJewelSizeIndex;
-  largeSocketIndex: number;
-  mediumSocketIndex: number;
-  parentSocketId?: number;
-}
-
-/**
- * Official PoE 1 passive tree expansion jewel socket hierarchy (42 sockets across 6 outer Large
- * sockets, 18 nested Medium sockets, and 18 nested Small sockets — aligned with PoB1 `TreeData`).
- */
-export const POE1_EXPANSION_SOCKETS: Readonly<Record<number, ExpansionSocketInfo>> = {
-  // 6 Outer Large Jewel Sockets (size = 2)
-  7960: { socketSize: 2, largeSocketIndex: 0, mediumSocketIndex: 0 },
-  46882: { socketSize: 2, largeSocketIndex: 1, mediumSocketIndex: 0 },
-  55190: { socketSize: 2, largeSocketIndex: 2, mediumSocketIndex: 0 },
-  2491: { socketSize: 2, largeSocketIndex: 3, mediumSocketIndex: 0 },
-  32763: { socketSize: 2, largeSocketIndex: 4, mediumSocketIndex: 0 },
-  21984: { socketSize: 2, largeSocketIndex: 5, mediumSocketIndex: 0 },
-
-  // 18 Nested Medium Jewel Sockets (size = 1)
-  29712: { socketSize: 1, largeSocketIndex: 0, mediumSocketIndex: 0, parentSocketId: 7960 },
-  48679: { socketSize: 1, largeSocketIndex: 0, mediumSocketIndex: 1, parentSocketId: 7960 },
-  9408: { socketSize: 1, largeSocketIndex: 0, mediumSocketIndex: 2, parentSocketId: 7960 },
-
-  22994: { socketSize: 1, largeSocketIndex: 1, mediumSocketIndex: 0, parentSocketId: 46882 },
-  40400: { socketSize: 1, largeSocketIndex: 1, mediumSocketIndex: 1, parentSocketId: 46882 },
-  46393: { socketSize: 1, largeSocketIndex: 1, mediumSocketIndex: 2, parentSocketId: 46882 },
-
-  49080: { socketSize: 1, largeSocketIndex: 2, mediumSocketIndex: 0, parentSocketId: 55190 },
-  17219: { socketSize: 1, largeSocketIndex: 2, mediumSocketIndex: 1, parentSocketId: 55190 },
-  44169: { socketSize: 1, largeSocketIndex: 2, mediumSocketIndex: 2, parentSocketId: 55190 },
-
-  10532: { socketSize: 1, largeSocketIndex: 3, mediumSocketIndex: 0, parentSocketId: 2491 },
-  23756: { socketSize: 1, largeSocketIndex: 3, mediumSocketIndex: 1, parentSocketId: 2491 },
-  46519: { socketSize: 1, largeSocketIndex: 3, mediumSocketIndex: 2, parentSocketId: 2491 },
-
-  6910: { socketSize: 1, largeSocketIndex: 4, mediumSocketIndex: 0, parentSocketId: 32763 },
-  49684: { socketSize: 1, largeSocketIndex: 4, mediumSocketIndex: 1, parentSocketId: 32763 },
-  33753: { socketSize: 1, largeSocketIndex: 4, mediumSocketIndex: 2, parentSocketId: 32763 },
-
-  64583: { socketSize: 1, largeSocketIndex: 5, mediumSocketIndex: 0, parentSocketId: 21984 },
-  61288: { socketSize: 1, largeSocketIndex: 5, mediumSocketIndex: 1, parentSocketId: 21984 },
-  13170: { socketSize: 1, largeSocketIndex: 5, mediumSocketIndex: 2, parentSocketId: 21984 },
-
-  // 18 Nested Small Jewel Sockets (size = 0)
-  12613: { socketSize: 0, largeSocketIndex: 0, mediumSocketIndex: 0, parentSocketId: 29712 },
-  16218: { socketSize: 0, largeSocketIndex: 0, mediumSocketIndex: 1, parentSocketId: 48679 },
-  2311: { socketSize: 0, largeSocketIndex: 0, mediumSocketIndex: 2, parentSocketId: 9408 },
-
-  61305: { socketSize: 0, largeSocketIndex: 1, mediumSocketIndex: 0, parentSocketId: 22994 },
-  12161: { socketSize: 0, largeSocketIndex: 1, mediumSocketIndex: 1, parentSocketId: 40400 },
-  3109: { socketSize: 0, largeSocketIndex: 1, mediumSocketIndex: 2, parentSocketId: 46393 },
-
-  24970: { socketSize: 0, largeSocketIndex: 2, mediumSocketIndex: 0, parentSocketId: 49080 },
-  36931: { socketSize: 0, largeSocketIndex: 2, mediumSocketIndex: 1, parentSocketId: 17219 },
-  14993: { socketSize: 0, largeSocketIndex: 2, mediumSocketIndex: 2, parentSocketId: 44169 },
-
-  23984: { socketSize: 0, largeSocketIndex: 3, mediumSocketIndex: 0, parentSocketId: 10532 },
-  51198: { socketSize: 0, largeSocketIndex: 3, mediumSocketIndex: 1, parentSocketId: 23756 },
-  61666: { socketSize: 0, largeSocketIndex: 3, mediumSocketIndex: 2, parentSocketId: 46519 },
-
-  18436: { socketSize: 0, largeSocketIndex: 4, mediumSocketIndex: 0, parentSocketId: 6910 },
-  11150: { socketSize: 0, largeSocketIndex: 4, mediumSocketIndex: 1, parentSocketId: 49684 },
-  22748: { socketSize: 0, largeSocketIndex: 4, mediumSocketIndex: 2, parentSocketId: 33753 },
-
-  9797: { socketSize: 0, largeSocketIndex: 5, mediumSocketIndex: 0, parentSocketId: 64583 },
-  41876: { socketSize: 0, largeSocketIndex: 5, mediumSocketIndex: 1, parentSocketId: 61288 },
-  59585: { socketSize: 0, largeSocketIndex: 5, mediumSocketIndex: 2, parentSocketId: 13170 },
+export {
+  CLUSTER_NODE_SIGNAL_BIT,
+  CLUSTER_SIZE_LABELS,
+  CLUSTER_TEMPLATES,
+  POE1_CLUSTER_NOTABLE_ORDER_LIST,
+  POE1_CLUSTER_NOTABLE_SORT_ORDER,
+  POE1_EXPANSION_SOCKETS,
+  decodeClusterNodeId,
+  encodeClusterNodeId,
+  type ClusterJewelSize,
+  type ClusterJewelSizeIndex,
+  type DecodedClusterNodeId,
+  type ExpansionSocketInfo,
 };
-
-/**
- * Official PoE 1 cluster notable sort order (aligned with PoB1 `Data/ClusterJewels.lua`).
- * Determines which notable sits at the front vs back of a multi-notable Cluster Jewel.
- */
-export const POE1_CLUSTER_NOTABLE_ORDER_LIST: readonly string[] = [
-  'Prodigious Defence', 'Advance Guard', 'Gladiatorial Combat', 'Strike Leader', 'Powerful Ward',
-  'Enduring Ward', "Gladiator's Fortitude", 'Precise Retaliation', 'Veteran Defender', 'Iron Breaker',
-  'Deep Cuts', 'Master the Fundamentals', 'Force Multiplier', 'Furious Assault', 'Vicious Skewering',
-  'Grim Oath', 'Battle-Hardened', 'Replenishing Presence', 'Master of Command', 'Spiteful Presence',
-  'Purposeful Harbinger', 'Destructive Aspect', 'Electric Presence', 'Volatile Presence', 'Righteous Path',
-  'Skullbreaker', 'Pressure Points', 'Overwhelming Malice', 'Magnifier', 'Savage Response',
-  'Eye of the Storm', 'Basics of Pain', 'Quick Getaway', 'Assert Dominance', 'Vast Power',
-  'Powerful Assault', 'Intensity', 'Titanic Swings', 'Towering Threat', 'Ancestral Echo',
-  'Ancestral Reach', 'Ancestral Might', 'Ancestral Preservation', 'Snaring Spirits', 'Sleepless Sentries',
-  'Ancestral Guidance', 'Ancestral Inspiration', 'Vital Focus', 'Unrestrained Focus', 'Unwavering Focus',
-  'Enduring Focus', 'Precise Focus', 'Stoic Focus', 'Hex Breaker', 'Arcane Adept',
-  'Distilled Perfection', 'Spiked Concoction', 'Fasting', "Mender's Wellspring", 'Special Reserve',
-  'Numbing Elixir', 'Mob Mentality', 'Cry Wolf', 'Haunting Shout', 'Lead By Example',
-  'Provocateur', 'Warning Call', 'Rattling Bellow', 'Bloodscent', 'Run Through',
-  'Wound Aggravation', 'Overlord', 'Expansive Might', 'Weight Advantage', 'Wind-up',
-  'Fan of Blades', 'Disease Vector', 'Arcing Shot', 'Tempered Arrowheads', 'Broadside',
-  'Explosive Force', 'Opportunistic Fusilade', "Storm's Hand", 'Battlefield Dominator', 'Martial Mastery',
-  'Surefooted Striker', 'Graceful Execution', 'Brutal Infamy', 'Fearsome Warrior', 'Combat Rhythm',
-  'Hit and Run', 'Insatiable Killer', 'Mage Bane', 'Martial Momentum', 'Deadly Repartee',
-  'Quick and Deadly', 'Smite the Weak', 'Heavy Hitter', 'Martial Prowess', 'Calamitous',
-  'Devastator', 'Fuel the Fight', 'Drive the Destruction', 'Feed the Fury', 'Seal Mender',
-  'Conjured Wall', 'Arcane Heroism', 'Practiced Caster', 'Burden Projection', 'Thaumophage',
-  'Essence Rush', 'Sap Psyche', 'Sadist', 'Corrosive Elements', "Doryani's Lesson",
-  'Disorienting Display', 'Prismatic Heart', 'Widespread Destruction', 'Master of Fire', 'Smoking Remains',
-  'Cremator', 'Snowstorm', 'Storm Drinker', 'Paralysis', 'Supercharge',
-  'Blanketed Snow', 'Cold to the Core', 'Cold-Blooded Killer', 'Touch of Cruelty', 'Unwaveringly Evil',
-  'Unspeakable Gifts', 'Dark Ideation', 'Unholy Grace', 'Wicked Pall', 'Renewal',
-  'Raze and Pillage', 'Rotten Claws', 'Call to the Slaughter', 'Hulking Corpses', 'Vicious Bite',
-  'Primordial Bond', 'Blowback', 'Fan the Flames', 'Cooked Alive', 'Burning Bright',
-  'Wrapped in Flame', 'Vivid Hues', 'Rend', 'Disorienting Wounds', 'Compound Injury',
-  'Septic Spells', 'Low Tolerance', 'Steady Torment', 'Eternal Suffering', 'Eldritch Inspiration',
-  'Wasting Affliction', 'Haemorrhage', 'Flow of Life', 'Exposure Therapy', 'Brush with Death',
-  'Vile Reinvigoration', 'Circling Oblivion', 'Brewed for Potency', 'Astonishing Affliction', 'Cold Conduction',
-  'Inspired Oppression', 'Chilling Presence', 'Deep Chill', 'Blast-Freeze', 'Thunderstruck',
-  'Stormrider', 'Overshock', 'Evil Eye', 'Forbidden Words', "Doedre's Spite",
-  'Victim Maker', 'Master of Fear', 'Wish for Death', 'Heraldry', 'Endbringer',
-  'Cult-Leader', 'Empowered Envoy', 'Dark Messenger', 'Agent of Destruction', 'Lasting Impression',
-  'Self-Fulfilling Prophecy', 'Invigorating Portents', 'Pure Agony', 'Disciples', 'Dread March',
-  'Blessed Rebirth', 'Life from Death', 'Feasting Fiends', 'Bodyguards', 'Follow-Through',
-  'Streamlined', 'Shrieking Bolts', 'Eye to Eye', 'Repeater', 'Aerodynamics',
-  'Chip Away', 'Seeker Runes', 'Remarkable', 'Brand Loyalty', 'Holy Conquest',
-  'Grand Design', 'Set and Forget', 'Expert Sabotage', 'Guerilla Tactics', 'Expendability',
-  'Arcane Pyrotechnics', 'Surprise Sabotage', 'Careful Handling', 'Peak Vigour', 'Fettle',
-  'Feast of Flesh', 'Sublime Sensation', 'Surging Vitality', 'Peace Amidst Chaos', 'Adrenaline',
-  'Wall of Muscle', 'Mindfulness', 'Liquid Inspiration', 'Openness', 'Daring Ideas',
-  'Clarity of Purpose', 'Scintillating Idea', 'Holistic Health', 'Genius', 'Improvisor',
-  'Stubborn Student', 'Savour the Moment', 'Energy From Naught', 'Will Shaper', 'Spring Back',
-  'Conservation of Energy', 'Heart of Iron', 'Prismatic Carapace', 'Militarism', 'Second Skin',
-  'Dragon Hunter', 'Enduring Composure', 'Prismatic Dance', 'Natural Vigour', 'Untouchable',
-  'Shifting Shadow', 'Readiness', 'Confident Combatant', 'Flexible Sentry', 'Vicious Guard',
-  'Mystical Ward', 'Rote Reinforcement', 'Mage Hunter', 'Riot Queller', 'One with the Shield',
-  'Aerialist', 'Elegant Form', 'Darting Movements', 'No Witnesses', "Molten One's Mark",
-  'Fire Attunement', 'Pure Might', 'Blacksmith', 'Non-Flammable', 'Winter Prowler',
-  'Hibernator', 'Pure Guile', 'Alchemist', 'Antifreeze', 'Wizardry',
-  'Capacitor', 'Pure Aptitude', 'Sage', 'Insulated', 'Born of Chaos',
-  'Antivenom', 'Rot-Resistant', 'Blessed', 'Student of Decay', 'Skeletal Atrophy',
-  'Lord of Drought', 'Blizzard Caller', 'Tempt the Storm', 'Misery Everlasting', 'Exploit Weakness',
-  "Hound's Mark", "Doedre's Gluttony", "Doedre's Apathy", 'Master of the Maelstrom', 'Self-Control',
-  'Uncompromising', 'Sublime Form', 'Mortifying Aspect', 'Frantic Aspect', 'Introspection',
-  'Blood Artist', 'Phlebotomist', 'Aggressive Defence', 'Holy Word', 'Fiery Aegis',
-];
-
-export const POE1_CLUSTER_NOTABLE_SORT_ORDER: ReadonlyMap<string, number> = (() => {
-  const map = new Map<string, number>();
-  POE1_CLUSTER_NOTABLE_ORDER_LIST.forEach((name, idx) => {
-    const key = name.toLowerCase();
-    if (!map.has(key)) map.set(key, idx);
-  });
-  return map;
-})();
-
-export const CLUSTER_SIZE_LABELS: readonly ClusterJewelSize[] = ['Small', 'Medium', 'Large'];
-
-export const CLUSTER_TEMPLATES: Record<
-  ClusterJewelSizeIndex,
-  {
-    size: ClusterJewelSize;
-    smallIndices: readonly number[];
-    notableIndices: readonly number[];
-    socketIndices: readonly number[];
-    totalIndices: number;
-  }
-> = {
-  0: {
-    size: 'Small',
-    smallIndices: [0, 4, 2],
-    notableIndices: [4],
-    socketIndices: [4],
-    totalIndices: 6,
-  },
-  1: {
-    size: 'Medium',
-    smallIndices: [0, 6, 8, 4, 10, 2],
-    notableIndices: [6, 10, 2, 0],
-    socketIndices: [6],
-    totalIndices: 12,
-  },
-  2: {
-    size: 'Large',
-    smallIndices: [0, 4, 6, 8, 10, 2, 7, 5, 9, 3, 11, 1],
-    notableIndices: [6, 4, 8, 10, 2],
-    socketIndices: [4, 8, 6],
-    totalIndices: 12,
-  },
-};
-
-/**
- * Decodes a PoE 1 Cluster Jewel subgraph node ID (`>= 65536`) into its exact PoB1 bitfields:
- * - Bits 0..3:   node index within cluster (0..11; 12 = blank mastery)
- * - Bits 4..5:   cluster size (0 = Small, 1 = Medium, 2 = Large)
- * - Bits 6..8:   parent outer Large socket index (0..5)
- * - Bits 9..10:  parent nested Medium socket index (0..2)
- * - Bits 11..15: outer group / unused bits (0 in current PoB 1)
- * - Bit 16:      signal bit (0x10000 = 65536)
- */
-export function decodeClusterNodeId(nodeId: number): DecodedClusterNodeId | null {
-  if (!Number.isInteger(nodeId) || nodeId < CLUSTER_NODE_SIGNAL_BIT) {
-    return null;
-  }
-  const sizeBits = (nodeId >> 4) & 0x3;
-  if (sizeBits > 2) return null;
-  const sizeIndex = sizeBits as ClusterJewelSizeIndex;
-  return {
-    nodeId,
-    nodeIndex: nodeId & 0xf,
-    sizeIndex,
-    size: CLUSTER_SIZE_LABELS[sizeIndex]!,
-    largeSocketIndex: (nodeId >> 6) & 0x7,
-    mediumSocketIndex: (nodeId >> 9) & 0x3,
-    outerGroupIndex: (nodeId >> 11) & 0x1f,
-    subgraphBaseId: nodeId & ~0xf,
-  };
-}
-
-/**
- * Encodes PoE 1 Cluster Jewel bitfields into an official PoB 1 cluster node ID (`>= 65536`).
- */
-export function encodeClusterNodeId(parts: {
-  nodeIndex: number;
-  sizeIndex: ClusterJewelSizeIndex;
-  largeSocketIndex: number;
-  mediumSocketIndex?: number;
-  outerGroupIndex?: number;
-}): number {
-  const outer = (parts.outerGroupIndex ?? 0) & 0x1f;
-  const med = (parts.mediumSocketIndex ?? 0) & 0x3;
-  const large = parts.largeSocketIndex & 0x7;
-  const size = parts.sizeIndex & 0x3;
-  const idx = parts.nodeIndex & 0xf;
-  return (
-    CLUSTER_NODE_SIGNAL_BIT |
-    (outer << 11) |
-    (med << 9) |
-    (large << 6) |
-    (size << 4) |
-    idx
-  );
-}
 
 /**
  * Scales a Cluster Jewel small passive grant line by `smallEffectPct` using PoB integer flooring:
