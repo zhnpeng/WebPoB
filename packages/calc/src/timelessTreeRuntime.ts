@@ -561,7 +561,10 @@ export function parseTimelessJewel(
   if (!jewelType) return null;
 
   const spec = getConquerorKeystoneSpec(jewelType, conqueror, game);
-  const defaultRadius: JewelRadiusLabel = jewelType === 'Undying Hate' ? 'Very Large' : 'Large';
+  const defaultRadius: JewelRadiusLabel =
+    jewelType === 'Undying Hate' || (game === 'poe2' && jewelType === 'Heroic Tragedy')
+      ? 'Very Large'
+      : 'Large';
   const radiusLabel = resolveRadiusLabelFromItem(jewel, defaultRadius);
 
   return {
@@ -663,8 +666,8 @@ function evaluateDevotionLine(
 
 /**
  * Evaluates all socketed Timeless Jewels (`Glorious Vanity`, `Lethal Pride`,
- * `Brutal Restraint`, `Militant Faith`, `Elegant Hubris`, `Heroic Tragedy`)
- * across both PoE 1 (`Large = 1800px`) and PoE 2 (`Large = 1560px`).
+ * `Brutal Restraint`, `Militant Faith`, `Elegant Hubris`, `Heroic Tragedy`, `Undying Hate`)
+ * across both PoE 1 (`Large = 1800px`) and PoE 2 (`Very Large = 1800px`).
  */
 export function evaluateTimelessJewels(
   jewels: ReadonlyArray<{ nodeId: number; jewel: Item }>,

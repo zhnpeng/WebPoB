@@ -25,8 +25,10 @@ export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTr
     [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.toLowerCase() === remote[1]!.trim().toLowerCase())) : socket;
   if (!center) return null;
   let label = resolveJewelRadiusLabel(item, game);
-  // Timeless runtime defaults Heroic Tragedy to Large (ordinary radius jewels default to Medium).
-  if (item.name === 'Heroic Tragedy' && !/Radius\s*:/i.test(lines)) label = 'Large';
+  // Upstream PoB 2 Data/Uniques/jewel.lua + WeGame jewel_data: PoE 2 Heroic Tragedy uses Very Large (1800px); PoE 1 uses Large (1800px).
+  if (item.name === 'Heroic Tragedy' && !/Radius\s*:/i.test(lines)) {
+    label = game === 'poe2' ? 'Very Large' : 'Large';
+  }
   let outerRadius = getJewelRadiusPx(label, game, tree.version);
   let innerRadius = 0;
   if (game === 'poe2') {

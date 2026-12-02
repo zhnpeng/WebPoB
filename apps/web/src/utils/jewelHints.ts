@@ -16,7 +16,9 @@ const POE2_HEROIC_TRAGEDY_KEYSTONE_BY_LEADER: Record<
   olroth: { en: 'Knightly Tenets', zh: '骑士信条', zhTw: '騎士信條' },
 };
 
-const POE2_TIMELESS_LARGE_RADIUS = 1500;
+// PoE 2 Heroic Tragedy / Undying Hate: Very Large = 1500 * PassiveTreeJewelDistanceMultiplier (1.2) = 1800px
+// (matches upstream PoB 2 Data/Uniques/jewel.lua + Modules/Data.lua and WeGame talent_tree.jewel_data.radius)
+const POE2_TIMELESS_VERY_LARGE_RADIUS = 1800;
 
 function detectPoe2HeroicLeader(item: Item): 'vorana' | 'medved' | 'olroth' | null {
   const joined = [...item.implicits, ...item.explicits].join(' ');
@@ -74,7 +76,7 @@ export function getJewelTransparencyHint(
         if (!n || n.kind !== 'keystone') continue;
         const dx = n.x - sockNode.x;
         const dy = n.y - sockNode.y;
-        if (Math.hypot(dx, dy) <= POE2_TIMELESS_LARGE_RADIUS) {
+        if (Math.hypot(dx, dy) <= POE2_TIMELESS_VERY_LARGE_RADIUS) {
           replacedKeystones.push(localizeText(n.name, locale));
         }
       }
@@ -87,9 +89,9 @@ export function getJewelTransparencyHint(
         shortBadge: uiText(locale, `基石→${targetKs.zh}`, `KS→${targetKs.en}`, `基石→${targetKs.zhTw}`),
         detailText: uiText(
           locale,
-          `已自动替换范围内基石：${fromKs} → ${targetLabel}（PoE 2 种子大点转换受官方未公开算法限制，可在天赋盘右键手动覆写节点属性）。`,
-          `Auto-replaced keystone in radius: ${fromKs} → ${targetLabel} (PoE 2 seed notable rolls are not publicly decoded yet; right-click nodes on the tree to override manually).`,
-          `已自動替換範圍內基石：${fromKs} → ${targetLabel}（PoE 2 種子大點轉換受官方未公開演算法限制，可在天賦盤右鍵手動覆寫節點屬性）。`,
+          `已自动生效领袖基石（${fromKs} → ${targetLabel}）；种子对应的半径大点由 PoE 2 服务端计算，接口未返回暂无法自动还原。`,
+          `Leader keystone active (${fromKs} → ${targetLabel}); seed-rolled notables in radius are computed server-side in PoE 2 and not exposed by profile APIs.`,
+          `已自動生效領袖基石（${fromKs} → ${targetLabel}）；種子對應的半徑大點由 PoE 2 伺服器計算，介面未回傳暫無法自動還原。`,
         ),
       };
     }
@@ -99,9 +101,9 @@ export function getJewelTransparencyHint(
       shortBadge: uiText(locale, `基石:${targetKs.zh}`, `KS:${targetKs.en}`, `基石:${targetKs.zhTw}`),
       detailText: uiText(
         locale,
-        `范围内基石将自动替换为「${targetLabel}」（PoE 2 种子大点转换受官方未公开算法限制，可在天赋盘右键手动覆写）。`,
-        `Keystones in radius automatically convert to "${targetLabel}" (PoE 2 seed notable rolls can be overridden manually on the passive tree).`,
-        `範圍內基石將自動替換為「${targetLabel}」（PoE 2 種子大點轉換受官方未公開演算法限制，可在天賦盤右鍵手動覆寫）。`,
+        `范围内基石将自动生效领袖基石（${targetLabel}）；种子对应的半径大点由 PoE 2 服务端计算，接口未返回暂无法自动还原。`,
+        `Keystones in radius convert to leader keystone (${targetLabel}); seed-rolled notables in radius are computed server-side in PoE 2 and not exposed by profile APIs.`,
+        `範圍內基石將自動生效領袖基石（${targetLabel}）；種子對應的半徑大點由 PoE 2 伺服器計算，介面未回傳暫無法自動還原。`,
       ),
     };
   }

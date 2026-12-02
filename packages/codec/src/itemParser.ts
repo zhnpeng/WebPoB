@@ -1063,7 +1063,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   } else if (/^Undying Hate$/i.test(item.name)) {
     lines.push('Radius: Very Large');
   } else if (/^Heroic Tragedy$/i.test(item.name)) {
-    lines.push('Radius: Large');
+    lines.push(game === 'poe2' ? 'Radius: Very Large' : 'Radius: Large');
   } else if (/^Against the Darkness$/i.test(item.name)) {
     lines.push('Radius: Large');
   } else if (/^Time-Lost /i.test(item.baseName) || allItemLines.some((l) => /Passive Skills in Radius/i.test(l))) {

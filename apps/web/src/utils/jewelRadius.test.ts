@@ -59,7 +59,7 @@ describe('jewel radius geometry uses calculation coordinates', () => {
   it('does not put an unresolved remote radius at the socket', () => {
     expect(resolveJewelRadiusSpec(jewel('From Nothing', 'Small', ['Passives in Radius of Missing can be Allocated without being connected']), 'poe2', tree, tree.nodes[1])).toBeNull();
   });
-  it.each([['poe1','Lethal Pride',1800], ['poe1','Glorious Vanity',1800], ['poe2','Heroic Tragedy',1560], ['poe2','Undying Hate',1800]] as const)
+  it.each([['poe1','Lethal Pride',1800], ['poe1','Glorious Vanity',1800], ['poe2','Heroic Tragedy',1800], ['poe2','Undying Hate',1800]] as const)
     ('%s %s timeless defaults', (game,name,radius) => expect(resolveJewelRadiusSpec(jewel(name), game, tree, tree.nodes[1])!.outerRadius).toBe(radius));
   it('honors Time-Lost radius upgrades', () => {
     expect(resolveJewelRadiusSpec(jewel('Time-Lost', 'Medium', ['Upgrades Radius to Very Large']), 'poe2', tree, tree.nodes[1])!.outerRadius).toBe(1800);

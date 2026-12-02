@@ -494,7 +494,7 @@ describe('evaluateTimelessJewels', () => {
     expect(dbAva.sum('BASE', 'ManaConvertToArmourPct')).toBe(80);
   });
 
-  it('evaluates Heroic Tragedy across PoE 2 (1560px Large radius, Vorana Circular Teaching) and PoE 1 (Black Scythe Training)', () => {
+  it('evaluates Heroic Tragedy across PoE 2 (1800px Very Large radius, Vorana Circular Teaching) and PoE 1 (Black Scythe Training)', () => {
     const poe2Tree: PassiveTreeData = {
       game: 'poe2',
       version: '0_5',
@@ -502,9 +502,10 @@ describe('evaluateTimelessJewels', () => {
       nodes: {
         1: mkNode(1, 'Start', 'start', 0, 0),
         10: mkNode(10, 'Jewel Socket', 'jewel', 0, 0),
-        11: mkNode(11, 'Inner Keystone', 'keystone', 1500, 0, ['Giant\'s Blood']),
-        // 1650px is inside PoE 1 Large (1800px) but OUTSIDE PoE 2 Large (1560px)!
-        12: mkNode(12, 'Outer Keystone', 'keystone', 1650, 0, ['Chaos Inoculation']),
+        // 1778px (e.g. Socket 54127 -> Vaal Pact) is INSIDE PoE 2 Very Large (1800px)!
+        11: mkNode(11, 'Inner Keystone', 'keystone', 1778, 0, ["Giant's Blood"]),
+        // 1850px is OUTSIDE PoE 2 Very Large (1800px)!
+        12: mkNode(12, 'Outer Keystone', 'keystone', 1850, 0, ['Chaos Inoculation']),
       },
     };
     const vorana = mkItem({
@@ -522,7 +523,7 @@ describe('evaluateTimelessJewels', () => {
       poe2Tree,
       new Set([10, 11, 12]),
     );
-    expect(resPoe2.details[0]?.radiusPx).toBe(1560);
+    expect(resPoe2.details[0]?.radiusPx).toBe(1800);
     expect(resPoe2.suppressedNodeIds.has(11)).toBe(true);
     expect(resPoe2.suppressedNodeIds.has(12)).toBe(false);
     expect(resPoe2.noStrLifeBonus).toBe(true);

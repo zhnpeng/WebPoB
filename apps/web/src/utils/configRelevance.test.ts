@@ -284,6 +284,8 @@ describe('configRelevance smart filter & trilingual search', () => {
     );
     expect(heroicHint?.tone).toBe('sky');
     expect(heroicHint?.detailText).toContain('循环教义');
+    expect(heroicHint?.detailText).toContain('服务端');
+    expect(heroicHint?.detailText).not.toContain('手动覆写');
 
     expect(
       getGemDefaultMaxStages({
