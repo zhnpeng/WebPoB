@@ -5580,4 +5580,51 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe2_decree_of_loyalty_life_to_armour',
+    title: 'PoE 2 — Decree of Loyalty (Life->2x Armour per Chaos Res above 0% + Defend with 175% Armour while Have ES)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Decree of Loyalty"/>
+  <Tree activeSpec="1">
+    <Spec title="Tree" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Comet">
+        <Gem gemId="Metadata/Items/Gems/SkillGemComet" skillId="CometPlayer" nameSpec="Comet" variantId="Comet" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Decree of Loyalty
+Ancient Mail
+Quality: 0
+Armour: 420
+Energy Shield: 160
+Implicits: 0
++5% to Maximum Chaos Resistance
+Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%
+Defend with 175% of Armour while you have Energy Shield
+Damage over Time cannot bypass your Energy Shield
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Chaos Signet
+Amethyst Ring
+Implicits: 0
++60% to Chaos Resistance
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+      <Slot name="Ring 1" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionHaveEnergyShield" boolean="true"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
 );

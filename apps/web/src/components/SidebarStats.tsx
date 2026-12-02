@@ -285,7 +285,15 @@ export function SidebarStats() {
             </div>
           </>
         )}
-        <StatRow label={t(locale, 'sidebar.armour')} value={fmtNum(defence.armour)} sub={`(${defence.physDamageReduction}% PDR)`} />
+        <StatRow
+          label={t(locale, 'sidebar.armour')}
+          value={fmtNum(defence.armour)}
+          sub={
+            defence.armourDefendPct && defence.armourDefendPct > 100
+              ? `(×${defence.armourDefendPct}% · ${defence.physDamageReduction}% PDR)`
+              : `(${defence.physDamageReduction}% PDR)`
+          }
+        />
         <StatRow label={t(locale, 'sidebar.evasion')} value={fmtNum(defence.evasion)} sub={`(${defence.evadeChance}%)`} />
         <StatRow label={t(locale, 'sidebar.block')} value={`${defence.blockChance}% / ${defence.spellBlockChance}%`} />
         {build.game === 'poe1' && (

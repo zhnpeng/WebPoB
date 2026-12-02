@@ -6,10 +6,13 @@ import {
   createEmptyBuild,
   createSamplePoe2Build,
   getSampleBuild,
+  getTreeForGame,
 } from '@webpob/data';
 import { calculateBuild } from '@webpob/calc';
 import { ConfigTab } from '../components/ConfigTab';
 import { analyzeConfigRelevance, matchesConfigSearchQuery } from './configRelevance';
+import { getJewelTransparencyHint } from './jewelHints';
+import { getGemDefaultMaxStages } from './combatControls';
 
 const mockStore = vi.hoisted(() => ({
   locale: 'zh-CN' as Locale,
@@ -202,5 +205,107 @@ describe('configRelevance smart filter & trilingual search', () => {
       expect(html).not.toContain('仅显示');
       expect(html).not.toContain('搜索配置项');
     }
+  });
+
+  it('surfaces Sigil of Power 0-4 stage control in ConfigTab when Sigil of Power is socketed and hides when absent', () => {
+    const basePoe2 = getSampleBuild('poe2');
+    const withoutSigil = analyzeConfigRelevance(basePoe2, calculateBuild(basePoe2), { relevantOnly: true });
+    expect(withoutSigil.byId.sigilOfPowerStages?.relevant).toBe(false);
+    expect(withoutSigil.byId.sigilOfPowerStages?.visible).toBe(false);
+
+    const withSigil: Build = {
+      ...basePoe2,
+      skills: [
+        ...basePoe2.skills,
+        {
+          id: 'sg_sigil',
+          label: 'Sigil of Power',
+          enabled: true,
+          weaponSets: [2],
+          gems: [{ instanceId: 'g_sigil', gemId: 'poe2_sigilofpower', level: 18, quality: 0, enabled: true }],
+        },
+      ],
+    };
+    const calcWithSigil = calculateBuild(withSigil);
+    const rel = analyzeConfigRelevance(withSigil, calcWithSigil, { relevantOnly: true });
+    expect(rel.byId.sigilOfPowerStages?.relevant).toBe(true);
+    expect(rel.byId.sigilOfPowerStages?.visible).toBe(true);
+
+    mockStore.locale = 'zh-CN';
+    mockStore.build = withSigil;
+    mockStore.calc = calcWithSigil;
+    const html = renderToStaticMarkup(createElement(ConfigTab));
+    expect(html).toContain('data-testid="config-sigil-of-power-stages"');
+    expect(html).toContain('威能法印层数');
+    expect(html).toContain('data-testid="sigil-stage-btn-0"');
+    expect(html).toContain('data-testid="sigil-stage-btn-4"');
+  });
+
+  it('produces trilingual jewel transparency hints for empty Megalomaniac and PoE 2 Heroic Tragedy, plus Flameblast default max stages', () => {
+    const poe2Build = getSampleBuild('poe2');
+    const tree = getTreeForGame('poe2');
+
+    const emptyMegaHint = getJewelTransparencyHint(
+      {
+        id: 'j_mega',
+        name: 'Megalomaniac',
+        nameZh: '妄想症',
+        baseName: 'Diamond',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      },
+      46882,
+      poe2Build,
+      tree,
+      'zh-CN',
+    );
+    expect(emptyMegaHint?.tone).toBe('amber');
+    expect(emptyMegaHint?.detailText).toContain('WeGame');
+
+    const heroicHint = getJewelTransparencyHint(
+      {
+        id: 'j_heroic',
+        name: 'Heroic Tragedy',
+        nameZh: '英雄的悲歌',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: ['Remembrancing 5839 songworthy deeds by the line of Vorana'],
+      },
+      26196,
+      poe2Build,
+      tree,
+      'zh-CN',
+    );
+    expect(heroicHint?.tone).toBe('sky');
+    expect(heroicHint?.detailText).toContain('循环教义');
+
+    expect(
+      getGemDefaultMaxStages({
+        id: 'poe2_flameblast',
+        name: { en: 'Flameblast', zh: '烈焰爆破' },
+        category: 'active',
+        game: 'poe2',
+        color: 'blue',
+        tags: ['Spell', 'Fire', 'Channelling'],
+        modFlags: 0,
+        keywordFlags: 0,
+        stats: [],
+        compiledMods: [
+          {
+            name: 'Multiplier:FlameblastMaxStages',
+            type: 'BASE',
+            value: 10,
+            flags: 0,
+            keywordFlags: 0,
+          },
+        ],
+      }),
+    ).toBe(10);
   });
 });

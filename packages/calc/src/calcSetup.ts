@@ -1216,34 +1216,41 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       }
     }
     if (bestSigilGem) {
-      const sigilStages = Math.min(
-        4,
-        Math.max(1, Math.round(Number(cfg.rawInputs?.sigilOfPowerStages ?? 1) || 1)),
-      );
-      const effSigilLv = Math.min(
-        40,
-        Math.max(
-          1,
-          bestSigilGem.level +
-            Math.round(db.sum('BASE', ['GemLevel:all', 'GemLevel:spell', 'AllSkillGemLevel', 'SpellSkillGemLevel'])),
-        ),
-      );
-      const perStageMore = 10 + Math.floor((effSigilLv - 1) / 4);
-      const desiredSigilMore = perStageMore * sigilStages;
-      const existingSigilMore = db
-        .calcStat('Damage', ModFlag.Spell)
-        .sources.filter((s) => s.type === 'MORE' && typeof s.value === 'number' && /sigil of power/i.test(s.source))
-        .reduce((acc, s) => acc + (s.value as number), 0);
-      if (desiredSigilMore > existingSigilMore) {
-        const deltaMore = ((100 + desiredSigilMore) / Math.max(1, 100 + existingSigilMore) - 1) * 100;
-        db.addMod({
-          name: 'Damage',
-          type: 'MORE',
-          value: deltaMore,
-          flags: ModFlag.Spell,
-          keywordFlags: 0,
-          source: `Sigil of Power (Lv.${effSigilLv} Stage ${sigilStages} Scaling)`,
-        });
+      const rawSigilVal = cfg.rawInputs?.sigilOfPowerStages;
+      const parsedSigil =
+        rawSigilVal === undefined || rawSigilVal === null || rawSigilVal === ''
+          ? 1
+          : Number(rawSigilVal);
+      const sigilStages = Number.isFinite(parsedSigil)
+        ? Math.min(4, Math.max(0, Math.round(parsedSigil)))
+        : 1;
+      db.setMultiplier('SigilOfPowerStage', sigilStages);
+      if (sigilStages > 0) {
+        const effSigilLv = Math.min(
+          40,
+          Math.max(
+            1,
+            bestSigilGem.level +
+              Math.round(db.sum('BASE', ['GemLevel:all', 'GemLevel:spell', 'AllSkillGemLevel', 'SpellSkillGemLevel'])),
+          ),
+        );
+        const perStageMore = 10 + Math.floor((effSigilLv - 1) / 4);
+        const desiredSigilMore = perStageMore * sigilStages;
+        const existingSigilMore = db
+          .calcStat('Damage', ModFlag.Spell)
+          .sources.filter((s) => s.type === 'MORE' && typeof s.value === 'number' && /sigil of power/i.test(s.source))
+          .reduce((acc, s) => acc + (s.value as number), 0);
+        if (desiredSigilMore > existingSigilMore) {
+          const deltaMore = ((100 + desiredSigilMore) / Math.max(1, 100 + existingSigilMore) - 1) * 100;
+          db.addMod({
+            name: 'Damage',
+            type: 'MORE',
+            value: deltaMore,
+            flags: ModFlag.Spell,
+            keywordFlags: 0,
+            source: `Sigil of Power (Lv.${effSigilLv} Stage ${sigilStages} Scaling)`,
+          });
+        }
       }
     }
   }

@@ -758,7 +758,11 @@ export interface CalcDefenceOutput {
   spiritUnreserved: number;
   spiritReservations?: SpiritReservationEntry[];
   armour: number;
+  /** Effective armour defence percentage when modified (e.g. Decree of Loyalty 212% while you have ES). */
+  armourDefendPct?: number;
   physDamageReduction: number;
+  /** Semantic flag indicating Damage over Time cannot bypass Energy Shield (e.g. Decree of Loyalty). */
+  dotCannotBypassEs?: boolean;
   evasion: number;
   evadeChance: number;
   deflectionRating?: number;

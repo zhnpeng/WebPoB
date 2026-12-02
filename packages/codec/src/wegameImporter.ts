@@ -71,6 +71,7 @@ export interface WeGameRawEquipment {
   rarity?: string;
   ilvl?: number;
   properties?: WeGameProperty[];
+  grantedSkills?: WeGameProperty[];
   sockets?: Array<{ group?: number; type?: string }>;
   socketedItems?: WeGameRawSocketedItem[];
   implicitMods?: Array<string | WeGameModEntry>;
@@ -192,11 +193,27 @@ function extractModLines(
     // (handles both "配置 [life_recoup17|坚韧血肉]", "配置 [DeliriumAnoint_Paragon|典范]", and plain "配置 诡计面纱").
     if (notableEnByZh) {
       // PoE 2 From Nothing ("无根之源"): "[passive_keystone_...|异灵之体]范围内的天赋可以在\n未连结至天赋树的情况下配置"
-      const mFromNothing = trimmed.match(
-        /^\[[^|\]]+\|([^\]]+)\]范围内的天赋可以在[\s\r\n]*未连结至天赋树的情况下配置$/,
+      const mFromNothingBracket = trimmed.match(
+        /^\[([^|\]]+)\|([^\]]+)\](?:范围|範圍)[内內]的(?:天赋|天賦)可以在[\s\r\n]*未(?:连结|連結)至(?:天赋|天賦)(?:树|樹)的情[况況]下配置$/,
       );
-      if (mFromNothing) {
-        const ksEn = notableEnByZh.get(mFromNothing[1]!.trim());
+      if (mFromNothingBracket) {
+        const slugNorm = mFromNothingBracket[1]!.replace(/^passive_(?:keystone|notable)_/i, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const ksEn =
+          notableEnByZh.get(mFromNothingBracket[2]!.trim()) ??
+          notableEnByZh.get(toSimplifiedZh(mFromNothingBracket[2]!.trim())) ??
+          notableEnByNorm?.get(slugNorm);
+        if (ksEn) {
+          out.push(`Passives in radius of ${ksEn} can be Allocated without being connected to your tree`);
+          continue;
+        }
+      }
+      const mFromNothingPlain = trimmed.match(
+        /^([^[\]]+?)(?:范围|範圍)[内內]的(?:天赋|天賦)可以在[\s\r\n]*未(?:连结|連結)至(?:天赋|天賦)(?:树|樹)的情[况況]下配置$/,
+      );
+      if (mFromNothingPlain) {
+        const ksEn =
+          notableEnByZh.get(mFromNothingPlain[1]!.trim()) ??
+          notableEnByZh.get(toSimplifiedZh(mFromNothingPlain[1]!.trim()));
         if (ksEn) {
           out.push(`Passives in radius of ${ksEn} can be Allocated without being connected to your tree`);
           continue;
@@ -700,6 +717,8 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     { zh: '奉圣庇护所', bucket: 'Body Armour', nameEn: 'Sacred Sanctuary', baseEn: 'Corvus Mantle' },
     { zh: '敬奉之绸', bucket: 'Body Armour', nameEn: 'Silks of Veneration', baseEn: 'Enlightened Robe' },
     { zh: '血誓', bucket: 'Body Armour', nameEn: 'The Covenant', baseEn: 'Altar Robe' },
+    { zh: '忠诚法令', bucket: 'Body Armour', nameEn: 'Decree of Loyalty', baseEn: 'Ancient Mail' },
+    { zh: '忠誠法令', bucket: 'Body Armour', nameEn: 'Decree of Loyalty', baseEn: 'Ancient Mail' },
     { zh: '神圣之火', bucket: 'Weapon', nameEn: 'Sacred Flame', baseEn: 'Shrine Sceptre' },
     { zh: '森林灵像', bucket: 'Weapon', nameEn: "Sylvan's Effigy", baseEn: 'Stoic Sceptre' },
     { zh: '遗孀之雹', bucket: 'Weapon', nameEn: 'Widowhail', baseEn: 'Crude Bow' },
@@ -733,6 +752,8 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
   let ws1SpiritBonus = 0;
   let ws2SpiritBonus = 0;
   let sharedSpiritBonus = 0;
+  const ws1GrantedGemIds = new Set<string>();
+  const ws2GrantedGemIds = new Set<string>();
 
   let itemIdx = 0;
   for (const rawEq of bundle.equipments?.equipments ?? []) {
@@ -827,6 +848,25 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     if (slot === 'Weapon 1' || slot === 'Weapon 2') ws1SpiritBonus += itemFlatSpirit;
     else if (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap') ws2SpiritBonus += itemFlatSpirit;
     else sharedSpiritBonus += itemFlatSpirit;
+
+    // Record weapon-set-specific granted skills (e.g. Weapon2 Staff granting Sigil of Power -> WS2 only)
+    if (
+      (slot === 'Weapon 1' || slot === 'Weapon 2' || slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap') &&
+      Array.isArray(rawEq.grantedSkills)
+    ) {
+      const targetGrantedSet =
+        slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap' ? ws2GrantedGemIds : ws1GrantedGemIds;
+      for (const gs of rawEq.grantedSkills) {
+        for (const [rawVal] of gs.values ?? []) {
+          const cleaned = cleanWeGameMarkup(rawVal)
+            .replace(/^(?:等级|等級|Level)\s*\d+\s*/i, '')
+            .replace(/\s*(?:技能|Skill)$/i, '')
+            .trim();
+          const matched = matchGem(cleaned);
+          if (matched) targetGrantedSet.add(matched.id);
+        }
+      }
+    }
 
     const id = rawEq.id ? `wg_${rawEq.id.slice(0, 12)}` : `wg_item_${itemIdx}`;
     items[id] = {
@@ -938,7 +978,16 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     const mSockIdx = slotEntry.socket_id?.match(/PassiveJewel_(\d+)/i);
     const socketIdx = mSockIdx ? Number(mSockIdx[1]) : undefined;
     parsedJewels.push({ id, socketIdx, mods: jMods });
-    jewelSummaries.push(`- ${slotEntry.socket_name || slotEntry.socket_id || `Jewel ${idx + 1}`}: ${rawJName} (${rawJBase})${jMods.length ? ` — ${jMods.join(' / ')}` : ''}`);
+    const hasEmptyMegalomaniac = jName === 'Megalomaniac' && jMods.length === 0;
+    jewelSummaries.push(
+      `- ${slotEntry.socket_name || slotEntry.socket_id || `Jewel ${idx + 1}`}: ${rawJName} (${rawJBase})${
+        jMods.length
+          ? ` — ${jMods.join(' / ')}`
+          : hasEmptyMegalomaniac
+            ? ' — (WeGame API omitted anointed notables; edit in Items tab to add)'
+            : ''
+      }`,
+    );
   });
 
   // Socket parsed passive jewels into their exact allocated jewel socket nodes on the passive tree.
@@ -1034,11 +1083,19 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       });
     });
 
+    let skillWeaponSets: Array<1 | 2> = [1, 2];
+    if (!rawSk.inventoryId) {
+      const onWs1 = ws1GrantedGemIds.has(activeDef.id);
+      const onWs2 = ws2GrantedGemIds.has(activeDef.id);
+      if (onWs1 && !onWs2) skillWeaponSets = [1];
+      else if (onWs2 && !onWs1) skillWeaponSets = [2];
+    }
+
     skills.push({
       id: `wg_sg_${groupIdx}`,
       label: cleanWeGameMarkup(rawSk.baseType || activeDef.name.zh || activeDef.name.en),
       enabled: true,
-      weaponSets: [1, 2],
+      weaponSets: skillWeaponSets,
       gems: groupGems,
     });
   }

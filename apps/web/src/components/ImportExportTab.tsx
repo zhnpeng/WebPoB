@@ -1039,6 +1039,8 @@ export function ImportExportTab() {
     replaceBuild,
     loadSampleBuild,
     ensureOfficialDataLoaded,
+    ensureBuildCodecDataLoaded,
+    ensureSecondaryDataLoaded,
   } = useWebPobStore();
 
   const [importInput, setImportInput] = useState('');
@@ -1094,9 +1096,12 @@ export function ImportExportTab() {
     setLoadingPresetId(preset.id);
     setPresetStatus(null);
     try {
-      await ensureOfficialDataLoaded(preset.game);
+      await Promise.all([
+        ensureOfficialDataLoaded(preset.game),
+        ensureBuildCodecDataLoaded(preset.game),
+      ]);
       const { build: imported } = importBuildFromCode(xml);
-      replaceBuild(imported);
+      await replaceBuild(imported);
       setPresetStatus({
         ok: true,
         presetId: preset.id,
@@ -1155,9 +1160,13 @@ export function ImportExportTab() {
         corsProxyUrl.trim() ||
         (typeof window !== 'undefined' ? `${window.location.origin}/api/proxy` : '');
       if (isWeGamePoe2ShareUrl(raw)) {
-        await ensureOfficialDataLoaded('poe2');
+        await Promise.all([
+          ensureOfficialDataLoaded('poe2'),
+          ensureBuildCodecDataLoaded('poe2'),
+          ensureSecondaryDataLoaded('poe2'),
+        ]);
         const imported = await fetchWeGamePoe2Build(raw, effectiveProxy);
-        replaceBuild(imported);
+        await replaceBuild(imported, { autoPickBestSkill: true });
         setMessage({
           ok: true,
           text:
@@ -1189,9 +1198,12 @@ export function ImportExportTab() {
       const trimmedCode = code.trim();
       const xml = trimmedCode.startsWith('<') ? trimmedCode : decodePobCodeToXml(trimmedCode);
       const targetGame = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
-      await ensureOfficialDataLoaded(targetGame);
+      await Promise.all([
+        ensureOfficialDataLoaded(targetGame),
+        ensureBuildCodecDataLoaded(targetGame),
+      ]);
       const { build: imported } = importBuildFromCode(xml);
-      replaceBuild(imported);
+      await replaceBuild(imported);
       setMessage({ ok: true, text: `${t(locale, 'import.success')} (${imported.name})` });
       setImportInput('');
     } catch (err) {
@@ -1365,7 +1377,11 @@ export function ImportExportTab() {
                 const effectiveProxy =
                   corsProxyUrl.trim() ||
                   (typeof window !== 'undefined' ? `${window.location.origin}/api/proxy` : '');
-                await ensureOfficialDataLoaded(build.game);
+                await Promise.all([
+                  ensureOfficialDataLoaded(build.game),
+                  ensureBuildCodecDataLoaded(build.game),
+                  ensureSecondaryDataLoaded(build.game),
+                ]);
                 const imported = await fetchCharacterProfileBuild({
                   realm,
                   accountName,
@@ -1373,7 +1389,7 @@ export function ImportExportTab() {
                   game: build.game,
                   corsProxyBase: effectiveProxy,
                 });
-                replaceBuild(imported);
+                await replaceBuild(imported, { autoPickBestSkill: true });
                 setCharMsg({
                   ok: true,
                   text:
@@ -1487,14 +1503,18 @@ export function ImportExportTab() {
                 setCharMsg(null);
                 setCharLoading(true);
                 try {
-                  await ensureOfficialDataLoaded(build.game);
+                  await Promise.all([
+                    ensureOfficialDataLoaded(build.game),
+                    ensureBuildCodecDataLoaded(build.game),
+                    ensureSecondaryDataLoaded(build.game),
+                  ]);
                   const imported = parseCharacterJsonToBuild({
                     game: build.game,
                     characterName: characterName.trim() || undefined,
                     passivesJson: passivesJsonInput.trim() || undefined,
                     itemsJson: itemsJsonInput.trim() || undefined,
                   });
-                  replaceBuild(imported);
+                  await replaceBuild(imported, { autoPickBestSkill: true });
                   setPassivesJsonInput('');
                   setItemsJsonInput('');
                   setCharMsg({

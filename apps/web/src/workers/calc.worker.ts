@@ -32,8 +32,10 @@ import {
   computeNodePower,
   computeNodePowerBatch,
   parseModLine,
+  pickBestDpsSkillAndWeaponSet,
   rankSupportGemsForGroup,
   rankUniqueUpgradesForSlot,
+  type BestDpsSkillSelection,
   type RankSupportGemsOptions,
   type RankedSupportRecommendation,
   type RankedUniqueUpgrade,
@@ -123,6 +125,12 @@ export type CalcWorkerRequest =
       build: Build;
       globalLines: string[];
       locale?: Locale;
+    }
+  | {
+      type: 'PICK_BEST_SKILL';
+      requestId: number;
+      build: Build;
+      locale?: Locale;
     };
 
 export type CalcWorkerResponse =
@@ -164,6 +172,11 @@ export type CalcWorkerResponse =
       requestId: number;
       parsedGlobalCount: number;
       output: CalcOutput;
+    }
+  | {
+      type: 'PICK_BEST_SKILL_RESULT';
+      requestId: number;
+      selection: BestDpsSkillSelection;
     }
   | {
       type: 'ERROR';
@@ -489,6 +502,18 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
         requestId: msg.requestId,
         parsedGlobalCount,
         output,
+      };
+      self.postMessage(res);
+      return;
+    }
+
+    if (msg.type === 'PICK_BEST_SKILL') {
+      await ensureWorkerData(msg.build.game, msg.build.tree.treeVersion, msg.locale);
+      const selection = pickBestDpsSkillAndWeaponSet(msg.build);
+      const res: CalcWorkerResponse = {
+        type: 'PICK_BEST_SKILL_RESULT',
+        requestId: msg.requestId,
+        selection,
       };
       self.postMessage(res);
     }

@@ -193,11 +193,15 @@ export function App() {
           const proxy =
             useWebPobStore.getState().corsProxyUrl || `${window.location.origin}/api/proxy`;
           if (codec.isWeGamePoe2ShareUrl(importUrl)) {
-            await Promise.all([ensureOfficialDataLoaded('poe2'), ensureBuildCodecDataLoaded('poe2')]);
+            await Promise.all([
+              ensureOfficialDataLoaded('poe2'),
+              ensureBuildCodecDataLoaded('poe2'),
+              ensureSecondaryDataLoaded('poe2'),
+            ]);
             if (cancelled) return;
             const imported = await codec.fetchWeGamePoe2Build(importUrl, proxy);
             if (cancelled) return;
-            await replaceBuild(imported);
+            await replaceBuild(imported, { autoPickBestSkill: true });
             pendingUrlImportRef.current = false;
             if (cancelled) return;
             setImportErrorToast(null);

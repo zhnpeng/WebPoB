@@ -28,6 +28,7 @@ import {
 } from '@webpob/data';
 import {
   calculateBuild,
+  pickBestDpsSkillAndWeaponSet,
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
   hasCantUseBodyArmour,
@@ -4959,6 +4960,287 @@ Implicits: 2
       expect(outRoundTripped.offence.totalDps).toBeCloseTo(outImported.offence.totalDps, 6);
       expect(outRoundTripped.defence.life).toBe(outImported.defence.life);
       expect(outRoundTripped.defence.fireResist).toBe(outImported.defence.fireResist);
+    });
+  });
+
+  describe('PoE 2 Decree of Loyalty, Sigil of Power 0-4 stages, and Auto-Pick Best DPS Skill', () => {
+    it('applies Decree of Loyalty Life->2x Armour conversion, ArmourDefendPct PDR/EHP, and DotCannotBypassES across EN/zh-CN/zh-TW', () => {
+      const base = createSamplePoe2Build();
+      const chaosRing = {
+        id: 'ring_chaos',
+        name: 'Chaos Test Ring',
+        baseName: 'Amethyst Ring',
+        rarity: 'RARE' as const,
+        slotType: 'Ring 1' as const,
+        quality: 0,
+        implicits: [],
+        explicits: ['+60% to Chaos Resistance'],
+      };
+      const baseBody = {
+        id: 'body_plain',
+        name: 'Plain Ancient Mail',
+        baseName: 'Ancient Mail',
+        rarity: 'RARE' as const,
+        slotType: 'Body Armour' as const,
+        quality: 0,
+        armourStats: { armour: 600, energyShield: 300 },
+        implicits: [],
+        explicits: ['+5% to Maximum Chaos Resistance'],
+      };
+      const makeDecreeBuild = (
+        explicits: string[],
+        rawInputs?: Record<string, string | number | boolean>,
+        zeroEs = false,
+      ): Build => {
+        const body = {
+          ...baseBody,
+          id: 'body_decree',
+          name: 'Decree of Loyalty',
+          rarity: 'UNIQUE' as const,
+          armourStats: zeroEs ? { armour: 600, energyShield: 0 } : { armour: 600, energyShield: 300 },
+          explicits,
+        };
+        return {
+          ...base,
+          items: { ...base.items, [chaosRing.id]: chaosRing, [body.id]: body },
+          equipped: {
+            'Body Armour': body.id,
+            'Ring 1': chaosRing.id,
+          },
+          config: { ...base.config, rawInputs: rawInputs ?? {} },
+        };
+      };
+
+      const plainOut = calculateBuild({
+        ...base,
+        items: { ...base.items, [chaosRing.id]: chaosRing, [baseBody.id]: baseBody },
+        equipped: { 'Body Armour': baseBody.id, 'Ring 1': chaosRing.id },
+        config: { ...base.config, rawInputs: {} },
+      });
+
+      const enOut = calculateBuild(
+        makeDecreeBuild([
+          '+5% to Maximum Chaos Resistance',
+          'Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%',
+          'Defend with 200% of Armour while you have Energy Shield',
+          'Damage over Time cannot bypass your Energy Shield',
+        ]),
+      );
+      const zhCnOut = calculateBuild(
+        makeDecreeBuild([
+          '+5% 混沌抗性上限',
+          '每有高于 0% 的 1% 混沌抗性上限，将生命上限的 1% 转化为双倍的护甲',
+          '具有能量护盾时，以护甲的 200% 防守',
+          '持续伤害无法穿透你的能量护盾',
+        ]),
+      );
+      const zhTwOut = calculateBuild(
+        makeDecreeBuild([
+          '+5% 混沌抗性上限',
+          '每有高於 0% 的 1% 混沌抗性上限，將生命上限的 1% 轉化為雙倍的護甲',
+          '具有能量護盾時，以護甲的 200% 防禦',
+          '持續傷害無法穿透你的能量護盾',
+        ]),
+      );
+
+      // 60% Chaos Res above 0% -> 60% of Life converted to 2x Armour (120% of base Life added to base Armour)
+      expect(enOut.defence.chaosResist).toBe(60);
+      expect(enOut.defence.life).toBeLessThan(Math.round(plainOut.defence.life * 0.45));
+      expect(enOut.defence.life).toBeGreaterThan(Math.round(plainOut.defence.life * 0.35));
+      expect(enOut.defence.armour).toBeGreaterThan(plainOut.defence.armour + 1000);
+      expect(enOut.defence.armourDefendPct).toBe(200);
+      expect(enOut.defence.dotCannotBypassEs).toBe(true);
+
+      // Trilingual parity: EN === zh-CN === zh-TW bit-for-bit
+      expect(zhCnOut.defence.life).toBe(enOut.defence.life);
+      expect(zhCnOut.defence.armour).toBe(enOut.defence.armour);
+      expect(zhCnOut.defence.physDamageReduction).toBe(enOut.defence.physDamageReduction);
+      expect(zhCnOut.defence.armourDefendPct).toBe(200);
+      expect(zhCnOut.defence.dotCannotBypassEs).toBe(true);
+      expect(zhTwOut.defence.life).toBe(enOut.defence.life);
+      expect(zhTwOut.defence.armour).toBe(enOut.defence.armour);
+      expect(zhTwOut.defence.physDamageReduction).toBe(enOut.defence.physDamageReduction);
+
+      // ArmourDefendPct (200%) boosts PDR & Max Phys Hit vs explicitly disabling HaveEnergyShield
+      const noHaveEsOut = calculateBuild(
+        makeDecreeBuild(
+          [
+            '+5% to Maximum Chaos Resistance',
+            'Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%',
+            'Defend with 200% of Armour while you have Energy Shield',
+            'Damage over Time cannot bypass your Energy Shield',
+          ],
+          { conditionHaveEnergyShield: false },
+        ),
+      );
+      expect(noHaveEsOut.defence.armour).toBe(enOut.defence.armour);
+      expect(noHaveEsOut.defence.armourDefendPct).toBeUndefined();
+      expect(enOut.defence.physDamageReduction).toBeGreaterThan(noHaveEsOut.defence.physDamageReduction + 5);
+      expect(enOut.defence.maxPhysHitTaken).toBeGreaterThan(noHaveEsOut.defence.maxPhysHitTaken);
+
+      // Zero ES disables ArmourDefendPct while you have Energy Shield
+      const zeroEsBuild = makeDecreeBuild(
+        [
+          '+5% to Maximum Chaos Resistance',
+          'Defend with 200% of Armour while you have Energy Shield',
+        ],
+        {},
+        true,
+      );
+      const zeroEsOut = calculateBuild({
+        ...zeroEsBuild,
+        tree: { ...zeroEsBuild.tree, allocatedNodeIds: [54447], weaponSet1NodeIds: [], weaponSet2NodeIds: [] },
+      });
+      expect(zeroEsOut.defence.energyShield).toBe(0);
+      expect(zeroEsOut.defence.armourDefendPct).toBeUndefined();
+
+      // PoE 2 Heroic Tragedy (Vorana -> Circular Teaching) must NOT block HaveEnergyShield / ArmourDefendPct
+      const voranaJewel = {
+        id: 'j_vorana_poe2',
+        name: 'Heroic Tragedy',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const,
+        quality: 0,
+        implicits: [],
+        explicits: [
+          'Remembrancing 5839 songworthy deeds by the line of Vorana',
+          'Passives in radius are Conquered by the Kalguur',
+        ],
+      };
+      const withVorana = makeDecreeBuild([
+        '+5% to Maximum Chaos Resistance',
+        'Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%',
+        'Defend with 212% of Armour while you have Energy Shield',
+        'Damage over Time cannot bypass your Energy Shield',
+      ]);
+      const voranaOut = calculateBuild({
+        ...withVorana,
+        items: { ...withVorana.items, [voranaJewel.id]: voranaJewel },
+        tree: {
+          ...withVorana.tree,
+          allocatedNodeIds: [...new Set([...withVorana.tree.allocatedNodeIds, 26196, 11420])],
+          socketedJewels: { 26196: voranaJewel.id },
+        },
+      });
+      expect(voranaOut.defence.energyShield).toBeGreaterThan(0);
+      expect(voranaOut.defence.armourDefendPct).toBe(212);
+    });
+
+    it('supports PoE 2 Sigil of Power stages 0 (disabled), 1 (default), and 4 (max)', () => {
+      const base = createSamplePoe2Build();
+      const sigilGroup = {
+        id: 'sg_sigil',
+        label: 'Sigil of Power',
+        enabled: true,
+        weaponSets: [1, 2] as Array<1 | 2>,
+        gems: [{ instanceId: 'g_sigil', gemId: 'poe2_sigilofpower', level: 18, quality: 0, enabled: true }],
+      };
+      const withSigil = (stages?: number, enabled = true): Build => ({
+        ...base,
+        skills: [...base.skills, { ...sigilGroup, enabled }],
+        config: {
+          ...base.config,
+          rawInputs: stages === undefined ? {} : { sigilOfPowerStages: stages },
+        },
+      });
+
+      const disabledOut = calculateBuild(withSigil(undefined, false));
+      const stage0Out = calculateBuild(withSigil(0, true));
+      const stage1Out = calculateBuild(withSigil(undefined, true));
+      const stage4Out = calculateBuild(withSigil(4, true));
+
+      // Stage 0 must match disabling Sigil of Power completely (no 0 || 1 clamping bug)
+      expect(stage0Out.offence.totalDps).toBeCloseTo(disabledOut.offence.totalDps, 4);
+      expect(stage1Out.offence.totalDps).toBeGreaterThan(stage0Out.offence.totalDps * 1.1);
+      expect(stage4Out.offence.totalDps).toBeGreaterThan(stage1Out.offence.totalDps * 1.3);
+    });
+
+    it('pickBestDpsSkillAndWeaponSet ignores utility/curse/mark/sigil groups and selects highest-DPS WS2 skill', () => {
+      const base = createSamplePoe2Build();
+      const weakCrossbow = {
+        id: 'w_xbow',
+        name: 'Starter Crossbow',
+        baseName: 'Siege Crossbow',
+        rarity: 'RARE' as const,
+        slotType: 'Weapon 1' as const,
+        quality: 0,
+        weaponStats: {
+          physicalMin: 15,
+          physicalMax: 25,
+          critChance: 5,
+          attacksPerSecond: 1.2,
+          weaponType: 'Crossbow' as const,
+          twoHanded: true,
+        },
+        implicits: [],
+        explicits: [],
+      };
+      const spellStaff = {
+        id: 'w_staff',
+        name: 'Endgame Spell Staff',
+        baseName: 'Chiming Staff',
+        rarity: 'RARE' as const,
+        slotType: 'Weapon 1 Swap' as const,
+        quality: 0,
+        weaponStats: {
+          physicalMin: 10,
+          physicalMax: 20,
+          critChance: 7,
+          attacksPerSecond: 1.1,
+          weaponType: 'Staff' as const,
+          twoHanded: true,
+        },
+        implicits: [],
+        explicits: ['+5 to Level of all Spell Skills', '120% increased Spell Damage'],
+      };
+      const build: Build = {
+        ...base,
+        activeWeaponSet: 1,
+        mainSkillGroupId: 'sg_mark',
+        items: { ...base.items, [weakCrossbow.id]: weakCrossbow, [spellStaff.id]: spellStaff },
+        equipped: {
+          ...base.equipped,
+          'Weapon 1': weakCrossbow.id,
+          'Weapon 1 Swap': spellStaff.id,
+        },
+        skills: [
+          {
+            id: 'sg_mark',
+            label: 'Freezing Mark',
+            enabled: true,
+            weaponSets: [1, 2],
+            gems: [{ instanceId: 'g_mark', gemId: 'poe2_freezingmark', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_sigil',
+            label: 'Sigil of Power',
+            enabled: true,
+            weaponSets: [2],
+            gems: [{ instanceId: 'g_sigil', gemId: 'poe2_sigilofpower', level: 18, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_grenade',
+            label: 'Explosive Grenade',
+            enabled: true,
+            weaponSets: [1],
+            gems: [{ instanceId: 'g_gren', gemId: 'poe2_explosivegrenade', level: 10, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_flameblast',
+            label: 'Flameblast',
+            enabled: true,
+            weaponSets: [2],
+            gems: [{ instanceId: 'g_fb', gemId: 'poe2_flameblast', level: 20, quality: 20, enabled: true }],
+          },
+        ],
+      };
+
+      const picked = pickBestDpsSkillAndWeaponSet(build);
+      expect(picked.mainSkillGroupId).toBe('sg_flameblast');
+      expect(picked.activeWeaponSet).toBe(2);
+      expect(picked.changed).toBe(true);
+      expect(picked.totalDps).toBeGreaterThan(0);
     });
   });
 });

@@ -329,7 +329,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const prelimEs = Math.round(db.calcStat('EnergyShield').total + poe2EsTotalExtra);
   const prelimAcc = Math.round(db.calcStat('Accuracy').total);
   if (
-    !db.flag('BlackScytheTraining') &&
+    !(build.game === 'poe1' && db.flag('BlackScytheTraining')) &&
     (build.game === 'poe2'
       ? Boolean(
           build.config.rawInputs?.conditionHaveEnergyShield ||
@@ -535,6 +535,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   // Pre-seed Overcapped/Uncapped Resistances BEFORE Mana & Life evaluation so Foulborn Choir of the Storm
   // (`% increased maximum Mana per Overcapped Lightning Resistance`) evaluates against real overcapped resists!
+  let prelimCappedChaosResAbove0 = 0;
   {
     const prelimMaxOv = db.override('AllResistMaxOverride');
     let pFireMax = prelimMaxOv !== null ? Math.min(90, Math.round(prelimMaxOv)) : Math.min(90, Math.round(db.sum('BASE', 'FireResistMax')));
@@ -557,6 +558,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const pColdRaw = pZeroEle ? 0 : pEvalRes('ColdResist');
     const pLightRaw = pZeroEle ? 0 : pEvalRes('LightningResist');
     const pChaosRaw = (db.flag('ChaosImmune') || poolConvRes.chaosInoculation) && build.game === 'poe1' ? 100 : pEvalRes('ChaosResist');
+    prelimCappedChaosResAbove0 = Math.max(0, Math.min(pChaosMax, pChaosRaw));
     db.setStat('UncappedFireResist', pFireRaw);
     db.setStat('UncappedColdResist', pColdRaw);
     db.setStat('UncappedLightningResist', pLightRaw);
@@ -581,10 +583,52 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const manaEval = db.calcStat('Mana');
   const lifeOverriddenOne = lifeEval.sources.some((s) => s.type === 'OVERRIDE' && s.value === 1);
   const manaOverriddenZero = manaEval.sources.some((s) => s.type === 'OVERRIDE' && s.value === 0);
+  // Upstream PoB 2 CalcDefence.lua:87-96 & 1425-1454: Life -> Armour conversion (e.g. Decree of Loyalty)
+  const rawLifeConvToArmourPct = Math.max(
+    0,
+    db.sum('BASE', 'LifeConvertToArmour') +
+      prelimCappedChaosResAbove0 * db.sum('BASE', 'LifeConvertToArmourPerChaosResAbove0'),
+  );
+  const rawLifeGainAsArmourPct = Math.max(
+    0,
+    db.sum('BASE', 'LifeGainAsArmour') +
+      prelimCappedChaosResAbove0 * db.sum('BASE', 'LifeGainAsArmourPerChaosResAbove0'),
+  );
+  const rawTotalLifeConvPct = lifeConvToEsPct + rawLifeConvToArmourPct;
+  const totalLifeConvPct = Math.min(100, rawTotalLifeConvPct);
+  const lifeConvScale = rawTotalLifeConvPct > 100 ? 100 / rawTotalLifeConvPct : 1;
+  const effLifeConvToArmourPct = rawLifeConvToArmourPct * lifeConvScale;
+  const lifeToArmourRatePct = effLifeConvToArmourPct + rawLifeGainAsArmourPct;
+  if (!lifeOverriddenOne && lifeToArmourRatePct > 0 && lifeEval.base > 0) {
+    const convertedArmourBase = Math.round(lifeEval.base * (lifeToArmourRatePct / 100));
+    if (convertedArmourBase > 0) {
+      db.addMod({
+        name: 'Armour',
+        type: 'BASE',
+        value: convertedArmourBase,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Life Converted to Armour',
+      });
+    }
+    if (poe2LifeTotalExtra > 0) {
+      const convertedArmourTotal = Math.round(poe2LifeTotalExtra * (lifeToArmourRatePct / 100));
+      if (convertedArmourTotal > 0) {
+        db.addMod({
+          name: 'ArmourTotal',
+          type: 'BASE',
+          value: convertedArmourTotal,
+          flags: 0,
+          keywordFlags: 0,
+          source: 'Life Converted to Armour',
+        });
+      }
+    }
+  }
   const life = lifeOverriddenOne
     ? 1
-    : lifeConvToEsPct > 0 && lifeEval.total > 1
-      ? Math.max(1, Math.round(lifeEval.total * (1 - lifeConvToEsPct / 100) + poe2LifeTotalExtra))
+    : totalLifeConvPct > 0 && lifeEval.total > 1
+      ? Math.max(1, Math.round((lifeEval.total + poe2LifeTotalExtra) * (1 - totalLifeConvPct / 100)))
       : Math.round(lifeEval.total + poe2LifeTotalExtra);
   const mana = manaOverriddenZero ? 0 : Math.round(manaEval.total + poe2ManaTotalExtra);
   db.setStat('Life', life);
@@ -1186,11 +1230,33 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     });
   }
 
-  // Armour Phys Damage Reduction against a standard enemy hit (1500 phys hit baseline)
+  // Armour Phys Damage Reduction against a standard enemy hit (1500 phys hit baseline).
+  // Upstream PoB 2 CalcDefence.lua:399, 1467-1468, 2562: ArmourDefense (`Defend with X% of Armour ...`)
+  // scales effective armour used for mitigation without altering raw character-sheet Armour.
+  const prevHaveEsCond = Boolean(db.getEvalContext().conditions.HaveEnergyShield);
+  const autoHaveEsForArmourDefend =
+    build.game === 'poe2' &&
+    !prevHaveEsCond &&
+    energyShield > 0 &&
+    !poe2Eb &&
+    !db.flag('CannotHaveES') &&
+    cfg.rawInputs?.conditionHaveEnergyShield !== false;
+  if (autoHaveEsForArmourDefend) {
+    db.setCondition('HaveEnergyShield', true);
+  }
+  const armourDefendPct = Math.max(100, db.max('ArmourDefendPct') ?? 0, db.sum('BASE', 'ArmourDefendPct'));
+  if (autoHaveEsForArmourDefend) {
+    db.setCondition('HaveEnergyShield', prevHaveEsCond);
+  }
+  const effectiveDefendArmour = armour * (armourDefendPct / 100);
   const referencePhysHit = 1500;
-  const armourMit = armour > 0 ? (armour / (armour + ruleset.armourFormulaFactor * referencePhysHit)) * 100 : 0;
+  const armourMit =
+    effectiveDefendArmour > 0
+      ? (effectiveDefendArmour / (effectiveDefendArmour + ruleset.armourFormulaFactor * referencePhysHit)) * 100
+      : 0;
   const flatPdr = db.sum('BASE', 'PhysDamageReduction');
   const physDamageReduction = Math.min(90, Math.round((armourMit + flatPdr) * 10) / 10);
+  const dotCannotBypassEs = db.flag('DotCannotBypassES');
 
   const enemyAccuracyOverride = auraEnemyDb.override('Accuracy');
   const baseEnemyAccuracy = getMonsterAccuracy(build.game, cfg.enemyLevel) + auraEnemyDb.sum('BASE', 'Accuracy');
@@ -1288,8 +1354,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     fortifyTakenMult *
     globalTakenMult;
   const armourAppliesToElePct = db.sum('BASE', ['ArmourAppliesToEle', 'ArmourAppliesToElementalPct']);
-  if (armourAppliesToElePct > 0 && armour > 0) {
-    const effectiveEleArmour = armour * (armourAppliesToElePct / 100);
+  if (armourAppliesToElePct > 0 && effectiveDefendArmour > 0) {
+    const effectiveEleArmour = effectiveDefendArmour * (armourAppliesToElePct / 100);
     const eleArmourMitigation =
       effectiveEleArmour / (effectiveEleArmour + ruleset.armourFormulaFactor * 1500);
     eleTakenFactor *= 1 - eleArmourMitigation;
@@ -1315,7 +1381,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ...(spiritReservation ? { spiritReservations: spiritReservation.entries } : {}),
     spiritUnreserved,
     armour,
+    ...(armourDefendPct > 100 ? { armourDefendPct } : {}),
     physDamageReduction,
+    ...(dotCannotBypassEs ? { dotCannotBypassEs: true } : {}),
     evasion,
     evadeChance,
     ...(build.game === 'poe2' ? { deflectionRating, deflectChance } : {}),

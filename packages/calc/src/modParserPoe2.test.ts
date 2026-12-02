@@ -2404,7 +2404,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
       expect(parseModLine('Defend with 120% of Armour while not on Low Energy Shield', 'Tree:50062')).toEqual([
         expect.objectContaining({
           name: 'ArmourDefendPct',
-          type: 'BASE',
+          type: 'MAX',
           value: 120,
           tags: [{ type: 'Condition', var: 'LowEnergyShield', neg: true }],
         }),

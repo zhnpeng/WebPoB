@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { plannerText } from './PlannerDialog';
 import { ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, GitCompareArrows, Layers, Power, PowerOff, Search, Shield, Sparkles, Trash2, TrendingUp, X } from 'lucide-react';
 import { getDisplayItemModEntries, type EquipmentSlotId, type Item } from '@webpob/core';
@@ -43,6 +43,7 @@ import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { Poe2RuneEditorPanel } from './Poe2RuneEditorPanel';
 import { ItemSubSocketInspector } from './ItemSubSocketInspector';
 import { RareWorkbenchPanel } from './RareWorkbenchPanel';
+import { getJewelTransparencyHint } from '../utils/jewelHints';
 
 const TradeWeightedSumModal = lazyWithRetry(() =>
   import('./TradeWeightedSumModal').then(m => ({ default: m.TradeWeightedSumModal })),
@@ -131,6 +132,7 @@ export function ItemsTab() {
   const [compareSlot, setCompareSlot] = useState<EquipmentSlotId | null>(null);
   const [compareJewelSocket, setCompareJewelSocket] = useState<{ nodeId: number; label: string } | null>(null);
   const [gearSummaryOpen, setGearSummaryOpen] = useState(false);
+  const jewelSectionRef = useRef<HTMLDivElement | null>(null);
   const [uniqueSearch, setUniqueSearch] = useState('');
   const [uniqueSlotFilter, setUniqueSlotFilter] = useState<(typeof UNIQUE_SLOT_FILTERS)[number]>('ALL');
   const [advisorOpen, setAdvisorOpen] = useState(false);
@@ -156,11 +158,15 @@ export function ItemsTab() {
 
   const cantUseBodyArmour = useMemo(() => hasCantUseBodyArmour(build), [build]);
 
-  const jewelSocketEntries = useMemo(() => {
+  const tree = useMemo(() => {
     void treeRevision;
-    const tree = getTreeForGame(build.game, build.tree.treeVersion);
-    return listBuildJewelSocketEntries(build, tree, locale);
-  }, [build, locale, treeRevision]);
+    return getTreeForGame(build.game, build.tree.treeVersion);
+  }, [build.game, build.tree.treeVersion, treeRevision]);
+
+  const jewelSocketEntries = useMemo(
+    () => listBuildJewelSocketEntries(build, tree, locale),
+    [build, tree, locale],
+  );
 
   const occupiedJewelCount = useMemo(
     () => jewelSocketEntries.filter((e) => Boolean(e.item)).length,
@@ -564,6 +570,21 @@ export function ItemsTab() {
                 {equippedCount}/{trackedSlots.length}
               </span>
             </button>
+            {jewelSocketEntries.length > 0 && (
+              <button
+                type="button"
+                data-testid="jump-to-jewels-btn"
+                onClick={() => jewelSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                title={uiText(locale, '跳转到天赋盘珠宝槽位', 'Jump to passive tree jewel sockets', '跳轉到天賦盤珠寶槽位')}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Diamond className="w-3 h-3 shrink-0" />
+                {uiText(locale, '珠宝', 'Jewels', '珠寶')}
+                <span className="font-mono text-[10px] text-emerald-300">
+                  {occupiedJewelCount}/{jewelSocketEntries.length}
+                </span>
+              </button>
+            )}
             <select
               value={activeItemSetIdx}
               onChange={(e) => switchItemSet(Number(e.target.value))}
@@ -811,6 +832,7 @@ export function ItemsTab() {
 
         {/* Passive Tree & Nested Cluster Jewels Section */}
         <div
+          ref={jewelSectionRef}
           data-testid="items-jewel-sockets-section"
           className="pt-2 border-t border-[#23293d] space-y-1.5"
         >
@@ -844,6 +866,7 @@ export function ItemsTab() {
                 const jItem = entry.item;
                 const isJewelSelected = selectedJewelSocketId === entry.nodeId;
                 const isCluster = isClusterJewelItem(jItem);
+                const jewelHint = getJewelTransparencyHint(jItem, entry.nodeId, build, tree, locale);
                 const indentClass =
                   entry.depth === 1
                     ? 'ml-3 pl-2.5 border-l-2 border-amber-500/40'
@@ -875,6 +898,17 @@ export function ItemsTab() {
                           {!entry.allocated && (
                             <span className="px-1 rounded text-[9px] bg-amber-500/15 border border-amber-500/40 text-amber-200">
                               {uiText(locale, '未点亮', 'Unallocated', '未點亮')}
+                            </span>
+                          )}
+                          {jewelHint && (
+                            <span
+                              className={`px-1 rounded text-[9px] border ${
+                                jewelHint.tone === 'amber'
+                                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                                  : 'bg-sky-500/15 border-sky-500/40 text-sky-200'
+                              }`}
+                            >
+                              {jewelHint.shortBadge}
                             </span>
                           )}
                         </div>
@@ -1085,6 +1119,28 @@ export function ItemsTab() {
                       )}
                     </div>
                   )}
+                  {(() => {
+                    const hint = getJewelTransparencyHint(
+                      activeJewelEntry.item,
+                      activeJewelEntry.nodeId,
+                      build,
+                      tree,
+                      locale,
+                    );
+                    if (!hint) return null;
+                    return (
+                      <div
+                        data-testid="active-jewel-transparency-hint"
+                        className={`rounded border px-2.5 py-2 text-[11px] leading-relaxed ${
+                          hint.tone === 'amber'
+                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                            : 'border-sky-500/40 bg-sky-500/10 text-sky-200'
+                        }`}
+                      >
+                        {hint.detailText}
+                      </div>
+                    );
+                  })()}
                 </div>
               ) : (
                 <div className="text-xs text-zinc-400 py-4 text-center space-y-2">

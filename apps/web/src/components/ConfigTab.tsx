@@ -1632,6 +1632,58 @@ export function ConfigTab() {
               </label>
             )}
 
+            {isVisible('sigilOfPowerStages') && (
+              <div
+                data-testid="config-sigil-of-power-stages"
+                className="sm:col-span-2 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded border border-violet-500/35 bg-violet-950/20 px-2.5 py-2"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-medium text-violet-200 break-words">
+                    {uiText(
+                      locale,
+                      '威能法印层数 (Sigil of Power)',
+                      'Sigil of Power Stages',
+                      '威能法印層數 (Sigil of Power)',
+                    )}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    {uiText(
+                      locale,
+                      '0 = 关闭增益 · 1 = 默认单层 · 4 = 满层法术总增',
+                      '0 = Disabled · 1 = Default (1 stage) · 4 = Max spell damage stages',
+                      '0 = 關閉增益 · 1 = 預設單層 · 4 = 滿層法術更多傷害',
+                    )}
+                  </div>
+                </div>
+                <div className="inline-flex items-center gap-1 shrink-0" role="group" aria-label={uiText(locale, '威能法印层数', 'Sigil of Power stages', '威能法印層數')}>
+                  {[0, 1, 2, 3, 4].map((stage) => {
+                    const rawStage = raw.sigilOfPowerStages;
+                    const currentStage =
+                      rawStage === undefined || rawStage === null || rawStage === ''
+                        ? 1
+                        : Math.min(4, Math.max(0, Math.round(Number(rawStage))));
+                    const active = currentStage === stage;
+                    return (
+                      <button
+                        key={stage}
+                        type="button"
+                        data-testid={`sigil-stage-btn-${stage}`}
+                        aria-pressed={active}
+                        onClick={() => setRawNum('sigilOfPowerStages', stage)}
+                        className={`min-w-[2rem] px-2 py-1 rounded text-xs font-mono font-semibold border transition cursor-pointer ${
+                          active
+                            ? 'bg-violet-500/30 border-violet-400 text-violet-100'
+                            : 'bg-[#121624] border-[#2a3147] text-zinc-400 hover:text-zinc-200 hover:border-violet-500/40'
+                        }`}
+                      >
+                        {stage === 0 ? uiText(locale, '0 关', '0 Off', '0 關') : `${stage}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {isVisible('usingFlask') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input

@@ -191,9 +191,19 @@ export function applyFallingThunderChargedToggle(build: Build, charged: boolean)
   return charged ? withPowerCharges(next) : next;
 }
 
+export function getGemDefaultMaxStages(def: GemDefinition): number | undefined {
+  for (const mod of def.compiledMods ?? []) {
+    if (/^Multiplier:.*MaxStages$/i.test(mod.name) && typeof mod.value === 'number' && mod.value > 1) {
+      return Math.round(mod.value);
+    }
+  }
+  return undefined;
+}
+
 export function showGemStageCount(def: GemDefinition, gem: GemInstance, group?: SkillGroup): boolean {
   return def.category === 'active' && !def.isAuraOrBuff && (
     (gem.stageCount ?? 1) > 1 ||
+    getGemDefaultMaxStages(def) !== undefined ||
     def.id === 'poe2_whirlingassault' ||
     def.id === 'poe2_flickerstrike' ||
     (def.altIds ?? []).some(id => /FlickerStrike/i.test(id)) ||

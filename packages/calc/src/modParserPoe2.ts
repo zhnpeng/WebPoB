@@ -3718,10 +3718,39 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^Defend with (\d+)% of Armour while not on Low Energy Shield$/i,
     build: (m, src) => [
       {
-        ...mkMod('ArmourDefendPct', 'BASE', Number(m[1]), src),
+        ...mkMod('ArmourDefendPct', 'MAX', Number(m[1]), src),
         tags: [{ type: 'Condition', var: 'LowEnergyShield', neg: true }],
       },
     ],
+  },
+  {
+    pattern: /^Defend with (\d+)% of Armour while you have Energy Shield$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ArmourDefendPct', 'MAX', Number(m[1]), src),
+        tags: [{ type: 'Condition', var: 'HaveEnergyShield' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Defend with (\d+)% of Armour$/i,
+    build: (m, src) => [mkMod('ArmourDefendPct', 'MAX', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Convert (\d+(?:\.\d+)?)% of maximum Life to twice as much Armour per (\d+(?:\.\d+)?)% (?:Maximum )?Chaos Resistance above 0%$/i,
+    build: (m, src) => {
+      const lifePct = Number(m[1]);
+      const perRes = Math.max(1e-6, Number(m[2]));
+      const ratio = lifePct / perRes;
+      return [
+        mkMod('LifeConvertToArmourPerChaosResAbove0', 'BASE', ratio, src),
+        mkMod('LifeGainAsArmourPerChaosResAbove0', 'BASE', ratio, src),
+      ];
+    },
+  },
+  {
+    pattern: /^Damage over Time cannot bypass your Energy Shield$/i,
+    build: (_, src) => [mkMod('DotCannotBypassES', 'FLAG', true, src)],
   },
   {
     pattern: /^Immune to (Hinder|Maim)$/i,

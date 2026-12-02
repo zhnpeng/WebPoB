@@ -36,8 +36,9 @@ import {
   removePassiveNodeWithWeaponSets,
 } from '@webpob/data';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
+import type { BestDpsSkillSelection } from '@webpob/calc';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
-import { calculateBuildInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
+import { calculateBuildInWorker, pickBestSkillInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
 import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/tattooEditor';
 import { canAllocateDisconnectedNode, pruneInvalidJumpNodes } from '../utils/passiveJumpAlloc';
 import {
@@ -91,7 +92,8 @@ interface WebPobState {
   switchGame: (game: GameId) => void;
   loadSampleBuild: (game?: GameId) => void;
   createNewBuild: (game?: GameId) => void;
-  replaceBuild: (nextBuild: Build) => Promise<void>;
+  replaceBuild: (nextBuild: Build, options?: { autoPickBestSkill?: boolean }) => Promise<void>;
+  autoPickBestDpsSkill: () => Promise<BestDpsSkillSelection | null>;
 
   // Character & Tree
   setBuildMeta: (patch: Partial<Pick<Build, 'name' | 'level' | 'classId' | 'ascendancyId' | 'secondaryAscendancyId' | 'activeWeaponSet' | 'bandit' | 'notes'>>) => void;
@@ -564,7 +566,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       void commitBuild(createEmptyBuild(targetGame), { clearHistory: true });
     },
 
-    replaceBuild: async (nextBuild) => {
+    replaceBuild: async (nextBuild, options) => {
       set({ treePaintMode: 'shared' });
       const calcPromise = commitBuild(nextBuild, { clearHistory: true });
       // Imported builds may target a historical tree version (old share links). Load
@@ -574,6 +576,86 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         await get().ensureOfficialDataLoaded(nextBuild.game, targetVersion);
       }
       await calcPromise;
+      if (options?.autoPickBestSkill && nextBuild.skills.length > 1) {
+        const snapshotId = nextBuild.id;
+        const snapshotSkillId = nextBuild.mainSkillGroupId;
+        const snapshotWs = nextBuild.activeWeaponSet;
+        try {
+          const picked = await pickBestSkillInWorker(nextBuild, get().locale);
+          const cur = get().build;
+          if (
+            cur.id === snapshotId &&
+            cur.mainSkillGroupId === snapshotSkillId &&
+            cur.activeWeaponSet === snapshotWs &&
+            picked.changed &&
+            picked.totalDps > 0
+          ) {
+            let upgraded: Build = {
+              ...cur,
+              mainSkillGroupId: picked.mainSkillGroupId,
+              activeWeaponSet: picked.activeWeaponSet,
+            };
+            if (upgraded.skillSets && upgraded.skillSets.length > 0) {
+              const idx = Math.max(
+                0,
+                Math.min(upgraded.skillSets.length - 1, upgraded.activeSkillSetIndex ?? 0),
+              );
+              upgraded = {
+                ...upgraded,
+                skillSets: upgraded.skillSets.map((s, i) =>
+                  i === idx ? { ...s, mainSkillGroupId: upgraded.mainSkillGroupId } : s,
+                ),
+              };
+            }
+            ++calcSeq;
+            persistState(upgraded, get().locale);
+            set({ build: upgraded, calc: picked.output, calcReady: true });
+          }
+        } catch (err) {
+          console.warn('[WebPoB] Auto-pick highest DPS skill failed:', err);
+        }
+      }
+    },
+
+    autoPickBestDpsSkill: async () => {
+      const cur = get().build;
+      if (cur.skills.length === 0) return null;
+      const snapshotId = cur.id;
+      const picked = await pickBestSkillInWorker(cur, get().locale);
+      const latest = get().build;
+      if (latest.id !== snapshotId) return picked;
+      if (picked.changed && picked.totalDps > 0) {
+        let upgraded: Build = {
+          ...latest,
+          mainSkillGroupId: picked.mainSkillGroupId,
+          activeWeaponSet: picked.activeWeaponSet,
+        };
+        if (upgraded.skillSets && upgraded.skillSets.length > 0) {
+          const idx = Math.max(
+            0,
+            Math.min(upgraded.skillSets.length - 1, upgraded.activeSkillSetIndex ?? 0),
+          );
+          upgraded = {
+            ...upgraded,
+            skillSets: upgraded.skillSets.map((s, i) =>
+              i === idx ? { ...s, mainSkillGroupId: upgraded.mainSkillGroupId } : s,
+            ),
+          };
+        }
+        ++calcSeq;
+        persistState(upgraded, get().locale);
+        const nextPast = [...get().past, latest].slice(-MAX_HISTORY);
+        set({
+          build: upgraded,
+          calc: picked.output,
+          calcReady: true,
+          past: nextPast,
+          future: [],
+          canUndo: nextPast.length > 0,
+          canRedo: false,
+        });
+      }
+      return picked;
     },
 
     setBuildMeta: (patch) => {

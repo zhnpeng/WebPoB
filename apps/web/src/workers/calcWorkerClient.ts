@@ -6,6 +6,7 @@ import type {
   NodePowerDelta,
 } from '@webpob/core';
 import type {
+  BestDpsSkillSelection,
   RankSupportGemsOptions,
   RankedSupportRecommendation,
   RankedUniqueUpgrade,
@@ -340,4 +341,31 @@ export async function checkItemPasteInWorker(
     locale,
   });
   return { parsedGlobalCount: res.parsedGlobalCount, output: res.output };
+}
+
+export async function pickBestSkillInWorker(
+  build: Build,
+  locale?: Locale,
+): Promise<BestDpsSkillSelection> {
+  if (typeof Worker === 'undefined') {
+    if (import.meta.env.MODE === 'test') {
+      const mod = await import('@webpob/calc');
+      return mod.pickBestDpsSkillAndWeaponSet(build);
+    }
+    const output = createEmptyCalcOutput(build);
+    return {
+      mainSkillGroupId: build.mainSkillGroupId,
+      activeWeaponSet: build.activeWeaponSet,
+      totalDps: output.offence.totalDps,
+      skillName: output.offence.mainSkillName,
+      changed: false,
+      output,
+    };
+  }
+  const res = await sendRequest<Extract<CalcWorkerResponse, { type: 'PICK_BEST_SKILL_RESULT' }>>({
+    type: 'PICK_BEST_SKILL',
+    build,
+    locale,
+  });
+  return res.selection;
 }

@@ -23,6 +23,7 @@ export * from './offenceCritAndMitigation.js';
 export * from './calcBreakdown.js';
 export * from './calcCoverage.js';
 export * from './engine.js';
+export * from './skillAutoSelector.js';
 export * from './supportOptimizer.js';
 export * from './itemOptimizer.js';
 export * from './diagnostics.js';

@@ -29,6 +29,7 @@ import { getSlotLabel, localizeStatLine, normalizeStatLineToEn, uiText } from '@
 import { useWebPobStore } from '../store/useWebPobStore';
 import { buildTradeSearchUrlWithPayload, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { isClusterJewelItem, listBuildJewelSocketEntries } from '../utils/clusterSubgraphLayout';
+import { getJewelTransparencyHint } from '../utils/jewelHints';
 
 const RARITY_TEXT: Record<ItemRarity, string> = {
   NORMAL: 'text-zinc-200',
@@ -505,11 +506,14 @@ export function GearSummaryDrawer({
   }, [open, selectedSlot]);
 
   const totals = useMemo(() => computeGearTotals(build), [build]);
-  const jewelEntries = useMemo(() => {
+  const tree = useMemo(() => {
     void treeRevision;
-    const tree = getTreeForGame(build.game, build.tree.treeVersion);
-    return listBuildJewelSocketEntries(build, tree, locale);
-  }, [build, locale, treeRevision]);
+    return getTreeForGame(build.game, build.tree.treeVersion);
+  }, [build.game, build.tree.treeVersion, treeRevision]);
+  const jewelEntries = useMemo(
+    () => listBuildJewelSocketEntries(build, tree, locale),
+    [build, tree, locale],
+  );
   const ruleset = getRuleset(build.game);
   const activeSlot = tradeSlot;
 
@@ -740,6 +744,7 @@ export function GearSummaryDrawer({
                 {jewelEntries.map((entry) => {
                   const jItem = entry.item;
                   const isCluster = isClusterJewelItem(jItem);
+                  const hint = getJewelTransparencyHint(jItem, entry.nodeId, build, tree, locale);
                   return (
                     <button
                       key={entry.nodeId}
@@ -763,11 +768,21 @@ export function GearSummaryDrawer({
                         )}
                       </span>
                       {jItem && (
-                        <span className="text-[10px] font-mono text-zinc-400 shrink-0 max-w-[8.5rem] truncate">
-                          {isCluster
-                            ? resolveLocalizedItemDisplay(jItem, locale, build.game).displayBase
-                            : quickStatPill(jItem, locale) ??
-                              resolveLocalizedItemDisplay(jItem, locale, build.game).displayBase}
+                        <span
+                          className={`text-[10px] font-mono shrink-0 max-w-[8.5rem] truncate ${
+                            hint?.tone === 'amber'
+                              ? 'text-amber-300'
+                              : hint?.tone === 'sky'
+                                ? 'text-sky-300'
+                                : 'text-zinc-400'
+                          }`}
+                        >
+                          {hint
+                            ? hint.shortBadge
+                            : isCluster
+                              ? resolveLocalizedItemDisplay(jItem, locale, build.game).displayBase
+                              : quickStatPill(jItem, locale) ??
+                                resolveLocalizedItemDisplay(jItem, locale, build.game).displayBase}
                         </span>
                       )}
                     </button>

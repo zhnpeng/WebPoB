@@ -674,6 +674,136 @@ describe('parseWeGamePoe2Build', () => {
     expect(build.skills[0]!.gems[0]!.spiritReservationOverride).toBe(30);
     expect(build.skills[0]!.gems[1]!.spiritReservationOverride).toBe(15);
   });
+
+  it('parses Decree of Loyalty, From Nothing plain/bracket fallback, Heroic Tragedy Medved, empty Megalomaniac, and WS2 grantedSkills', () => {
+    const bundle: WeGamePoe2Bundle = {
+      roleInfo: { role: { name: 'SyntheticGemling', level: 98, class_name: '宝石军团长' } },
+      talentTree: {
+        talent_tree: {
+          hashes: [26725, 7960, 46882, 55190, 26196],
+        },
+      },
+      equipments: {
+        equipments: [
+          {
+            id: 'body_decree_001',
+            inventoryId: 'BodyArmour',
+            frameType: 3,
+            rarity: 'Unique',
+            name: '忠诚法令',
+            baseType: '远古链甲',
+            properties: [
+              { name: '[Armour|护甲]', values: [['880', 1]] },
+              { name: '[EnergyShield|能量护盾]', values: [['340', 1]] },
+            ],
+            explicitMods: [
+              { description: '+5% [MaximumResistances|混沌抗性上限]' },
+              { description: '每有高于 0% 的 1% [Chaos|混沌][Resistances|抗性]上限，将生命上限的 1% [StatConversion|转化]为双倍的[Armour|护甲]' },
+              { description: '具有[EnergyShield|能量护盾]时，以[Armour|护甲]的 212% 防守' },
+              { description: '持续伤害无法穿透你的[EnergyShield|能量护盾]' },
+            ],
+          },
+          {
+            id: 'staff_ws2_001',
+            inventoryId: 'Weapon2',
+            frameType: 2,
+            rarity: 'Rare',
+            name: '测试法杖',
+            baseType: '鸣谐长杖',
+            grantedSkills: [
+              { name: '获得技能', values: [['等级 18 威能法印', 25]] },
+            ],
+            explicitMods: [{ description: '法术伤害提高 100%' }],
+          },
+        ],
+      },
+      jewels: {
+        jewel_data: JSON.stringify([
+          {
+            socket_id: 'PassiveJewel_12',
+            socket_name: '珠宝插槽12',
+            jewel: {
+              id: 'mega_empty_001',
+              display_name: '妄想症',
+              name: '宝钻',
+              rarity: 3,
+              mod_descriptions: [],
+            },
+          },
+          {
+            socket_id: 'PassiveJewel_13',
+            socket_name: '珠宝插槽13',
+            jewel: {
+              id: 'from_nothing_plain_001',
+              display_name: '无根之源',
+              name: '宝钻',
+              rarity: 3,
+              mod_descriptions: [
+                { type: 0, values: ['[passive_keystone_zealots_oath|狂热者誓言]范围内的天赋可以在\n未连结至天赋树的情况下配置'] },
+              ],
+            },
+          },
+          {
+            socket_id: 'PassiveJewel_18',
+            socket_name: '珠宝插槽18',
+            jewel: {
+              id: 'heroic_medved_001',
+              display_name: '英雄的悲歌',
+              name: '永恒珠宝',
+              rarity: 3,
+              mod_descriptions: [
+                { type: 0, values: ['纪念 4210 件梅德韦德世系值得传唱的事迹\n范围内的天赋被卡古兰抑制'] },
+              ],
+            },
+          },
+        ]),
+      },
+      skills: {
+        skills: [
+          {
+            inventoryId: null,
+            baseType: '威能法印',
+            properties: [{ name: '等级', values: [['18', 1]] }],
+            socketedItems: [],
+          },
+          {
+            inventoryId: 'SkillSlots',
+            baseType: '烈焰爆破',
+            properties: [{ name: '等级', values: [['20', 1]] }],
+            socketedItems: [],
+          },
+        ],
+      },
+    };
+
+    const build = parseWeGamePoe2Build(bundle);
+    const body = build.items[build.equipped['Body Armour']!]!;
+    expect(body.name).toBe('Decree of Loyalty');
+    expect(body.baseName).toBe('Ancient Mail');
+    expect(body.explicits).toContain(
+      'Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%',
+    );
+    expect(body.explicits).toContain('Defend with 212% of Armour while you have Energy Shield');
+    expect(body.explicits).toContain('Damage over Time cannot bypass your Energy Shield');
+
+    const sigilGroup = build.skills.find((sg) => sg.gems[0]?.gemId === 'poe2_sigilofpower');
+    expect(sigilGroup?.weaponSets).toEqual([2]);
+
+    const fromNothing = build.items[build.tree.socketedJewels![55190]!]!;
+    expect(fromNothing.name).toBe('From Nothing');
+    expect(fromNothing.explicits).toContain(
+      "Passives in radius of Zealot's Oath can be Allocated without being connected to your tree",
+    );
+
+    const heroic = build.items[build.tree.socketedJewels![26196]!]!;
+    expect(heroic.name).toBe('Heroic Tragedy');
+    expect(heroic.explicits.join('\n')).toContain('by the line of Medved');
+
+    const megalomaniac = build.items[build.tree.socketedJewels![46882]!]!;
+    expect(megalomaniac.name).toBe('Megalomaniac');
+    expect(megalomaniac.explicits).toHaveLength(0);
+    expect(build.notes).toContain('WeGame API omitted anointed notables');
+  });
 });
 
 describe('fetchWeGamePoe2Build retry & bounded concurrency (WG_COMM_ERR_SEND)', () => {

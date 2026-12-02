@@ -117,6 +117,7 @@ interface BuildMechanicsSignals {
   hasBrand: boolean;
   hasBanner: boolean;
   hasGuardSkill: boolean;
+  hasSigilOfPower: boolean;
   hasActiveFlask: boolean;
   hasSilverFlask: boolean;
   hasConsecratedGroundFlask: boolean;
@@ -224,6 +225,7 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
   let hasBrand = false;
   let hasBanner = false;
   let hasGuardSkill = false;
+  let hasSigilOfPower = false;
 
   const dmgByType = calc?.offence?.damageByType;
   const dealsDamage: Record<DamageType, boolean> = {
@@ -244,6 +246,13 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
         gemByAlt.get(gm.gemId.toLowerCase()) ??
         (gm.nameSpec ? gemDefs.find((d) => d.name.en === gm.nameSpec) : undefined);
       corpusParts.push(gm.nameSpec ?? '', gm.gemId);
+      if (
+        gm.gemId === 'poe2_sigilofpower' ||
+        gm.gemId === 'poe1_sigilofpower' ||
+        /sigil\s*of\s*power|威能法印/i.test(gm.nameSpec ?? '')
+      ) {
+        hasSigilOfPower = true;
+      }
       if (!def) continue;
       corpusParts.push(def.name.en, def.name.zh, ...def.stats);
       const tagsLower = new Set([
@@ -310,6 +319,9 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
       ) {
         hasGuardSkill = true;
       }
+      if (nameLower === 'sigil of power' || gm.gemId === 'poe2_sigilofpower' || gm.gemId === 'poe1_sigilofpower') {
+        hasSigilOfPower = true;
+      }
 
       // Fallback damage type detection from main skill definition if calc hasn't settled yet
       if (!dmgByType && isMainGroup) {
@@ -362,6 +374,7 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
     hasBrand,
     hasBanner,
     hasGuardSkill,
+    hasSigilOfPower,
     hasActiveFlask,
     hasSilverFlask,
     hasConsecratedGroundFlask,
@@ -1059,6 +1072,17 @@ export function analyzeConfigRelevance(
     keywords: ['critical weakness', 'eye of winter', 'malice', '暴击弱点', '暴擊弱點'],
     mechanicallyRelevant: /critical weakness|malice|eye of winter|暴击弱点|暴擊弱點/.test(sig.corpus),
     isCustomized: Boolean(raw.conditionEnemyCriticalWeakness),
+  });
+
+  pushControl({
+    id: 'sigilOfPowerStages',
+    section: 'buffsAndAilments',
+    labelEn: 'Sigil of Power Stages (0–4)',
+    labelZhCn: '威能法印层数 (Sigil of Power, 0–4 层)',
+    labelZhTw: '威能法印層數 (Sigil of Power, 0–4 層)',
+    keywords: ['sigil of power', 'sigil', 'stage', 'stages', 'spell damage', '威能法印', '法印', '层数', '層數'],
+    mechanicallyRelevant: sig.hasSigilOfPower || /sigil of power|威能法印/i.test(sig.corpus),
+    isCustomized: raw.sigilOfPowerStages !== undefined && Number(raw.sigilOfPowerStages) !== 1,
   });
 
   pushControl({

@@ -30,6 +30,7 @@ import { searchGemsCatalog, type GemCategoryFilter } from '../utils/gemSearch';
 import {
   applyGemSkillPart,
   buildSpiritSkillRows,
+  getGemDefaultMaxStages,
   localizeSkillPartLabel,
   resolveEffectiveSkillPart,
   showGemSkillPart,
@@ -806,6 +807,7 @@ export function SkillsTab() {
     switchSkillSet,
     addSkillSet,
     deleteSkillSet,
+    autoPickBestDpsSkill,
   } = useWebPobStore();
 
   const spiritRows = useMemo(() => buildSpiritSkillRows(build, calc), [build, calc, treeRevision]);
@@ -823,7 +825,31 @@ export function SkillsTab() {
   const [optimizerGroupId, setOptimizerGroupId] = useState<string | null>(null);
   const [optimizerReplaceId, setOptimizerReplaceId] = useState<string>('');
   const [optimizerLoading, setOptimizerLoading] = useState(false);
+  const [autoPickingBest, setAutoPickingBest] = useState(false);
+  const [autoPickNote, setAutoPickNote] = useState<string | null>(null);
   void treeRevision;
+
+  const handleAutoPickBestSkill = async () => {
+    setAutoPickingBest(true);
+    setAutoPickNote(null);
+    try {
+      const picked = await autoPickBestDpsSkill();
+      if (picked && picked.totalDps > 0) {
+        const wsTag = build.game === 'poe2' ? `WS${picked.activeWeaponSet} · ` : '';
+        const pickedLabel = localizeText(picked.skillName, locale);
+        setAutoPickNote(
+          uiText(
+            locale,
+            `${picked.changed ? '已切换至' : '当前已是最高'}：${wsTag}${pickedLabel} (${formatDps(picked.totalDps)} DPS)`,
+            `${picked.changed ? 'Switched to' : 'Already highest'}: ${wsTag}${pickedLabel} (${formatDps(picked.totalDps)} DPS)`,
+            `${picked.changed ? '已切換至' : '目前已是最高'}：${wsTag}${pickedLabel} (${formatDps(picked.totalDps)} DPS)`,
+          ),
+        );
+      }
+    } finally {
+      setAutoPickingBest(false);
+    }
+  };
 
   const gemsCatalog = getGemsForGame(build.game);
 
@@ -1029,6 +1055,26 @@ export function SkillsTab() {
           </div>
           <button
             type="button"
+            data-testid="auto-pick-best-dps-btn"
+            disabled={autoPickingBest || build.skills.length === 0}
+            onClick={() => void handleAutoPickBestSkill()}
+            title={uiText(
+              locale,
+              '自动遍历所有伤害技能组与武器套装，选出最高总 DPS 的主技能',
+              'Evaluate damage skill groups across weapon sets and select the highest total DPS skill',
+              '自動遍歷所有傷害技能組與武器套裝，選出最高總 DPS 的主技能',
+            )}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/40 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          >
+            {autoPickingBest ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            {uiText(locale, '自动选最高 DPS', 'Pick Highest DPS', '自動選最高 DPS')}
+          </button>
+          <button
+            type="button"
             onClick={addSkillGroup}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 cursor-pointer"
           >
@@ -1037,6 +1083,23 @@ export function SkillsTab() {
           </button>
         </div>
       </div>
+
+      {autoPickNote && (
+        <div
+          data-testid="auto-pick-best-dps-note"
+          className="rounded-md border border-emerald-500/35 bg-emerald-950/30 px-3 py-1.5 text-xs text-emerald-200 flex items-center justify-between gap-2"
+        >
+          <span>{autoPickNote}</span>
+          <button
+            type="button"
+            onClick={() => setAutoPickNote(null)}
+            className="text-emerald-300/70 hover:text-emerald-100 cursor-pointer"
+            aria-label="Dismiss"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {fullDpsBreakdown && (
         <div className="rounded-lg border border-emerald-500/30 bg-[#0b1310] px-3 py-2.5 space-y-2">
@@ -1489,35 +1552,53 @@ export function SkillsTab() {
                               ))}
                             </select>
                           )}
-                          {showGemStageCount(def, gemInst, group) && (
-                            <label
-                              className="flex items-center gap-1 text-[10px] text-sky-300 font-mono"
-                              title={uiText(
-                                locale,
-                                '单次施放命中段数 / 蓄力层数（如回旋击多段连击；默认 1 为 PoB 单段基准）',
-                                'Hits per attack / channel stages (e.g. Whirling Assault multi-strike; 1 = PoB single-hit baseline)',
-                                '單次施放命中段數 / 蓄力層數（如迴旋擊多段連擊；預設 1 為 PoB 單段基準）',
-                              )}
-                            >
-                              {uiText(locale, '段数', 'Hits', '段數')}
-                              <input
-                                type="number"
-                                min={1}
-                                max={30}
-                                value={gemInst.stageCount ?? 1}
-                                onChange={(e) => {
-                                  const val = Math.max(
-                                    1,
-                                    Math.min(30, Math.round(Number(e.target.value) || 1)),
-                                  );
-                                  updateGem(group.id, gemInst.instanceId, {
-                                    stageCount: val <= 1 ? undefined : val,
-                                  });
-                                }}
-                                className="pob-input rounded w-11 px-1 py-0.5 text-center font-mono text-xs text-sky-300"
-                              />
-                            </label>
-                          )}
+                          {showGemStageCount(def, gemInst, group) && (() => {
+                            const defaultMaxStages = getGemDefaultMaxStages(def);
+                            return (
+                              <label
+                                className="flex items-center gap-1 text-[10px] text-sky-300 font-mono"
+                                title={
+                                  defaultMaxStages
+                                    ? uiText(
+                                        locale,
+                                        `蓄力层数（留空自动按满层 ${defaultMaxStages} 计算，也可手动输入 1–${defaultMaxStages} 覆盖）`,
+                                        `Channel stages (leave blank for auto max ${defaultMaxStages}, or enter 1–${defaultMaxStages} to override)`,
+                                        `蓄力層數（留空自動按滿層 ${defaultMaxStages} 計算，也可手動輸入 1–${defaultMaxStages} 覆寫）`,
+                                      )
+                                    : uiText(
+                                        locale,
+                                        '单次施放命中段数 / 蓄力层数（如回旋击多段连击；默认 1 为 PoB 单段基准）',
+                                        'Hits per attack / channel stages (e.g. Whirling Assault multi-strike; 1 = PoB single-hit baseline)',
+                                        '單次施放命中段數 / 蓄力層數（如迴旋擊多段連擊；預設 1 為 PoB 單段基準）',
+                                      )
+                                }
+                              >
+                                {defaultMaxStages
+                                  ? uiText(locale, '层数', 'Stages', '層數')
+                                  : uiText(locale, '段数', 'Hits', '段數')}
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={defaultMaxStages ?? 30}
+                                  placeholder={defaultMaxStages ? String(defaultMaxStages) : undefined}
+                                  value={defaultMaxStages ? (gemInst.stageCount ?? '') : (gemInst.stageCount ?? 1)}
+                                  onChange={(e) => {
+                                    const rawStr = e.target.value.trim();
+                                    if (defaultMaxStages && rawStr === '') {
+                                      updateGem(group.id, gemInst.instanceId, { stageCount: undefined });
+                                      return;
+                                    }
+                                    const cap = defaultMaxStages ?? 30;
+                                    const val = Math.max(1, Math.min(cap, Math.round(Number(rawStr) || 1)));
+                                    updateGem(group.id, gemInst.instanceId, {
+                                      stageCount: defaultMaxStages ? val : val <= 1 ? undefined : val,
+                                    });
+                                  }}
+                                  className="pob-input rounded w-11 px-1 py-0.5 text-center font-mono text-xs text-sky-300 placeholder:text-sky-400/70"
+                                />
+                              </label>
+                            );
+                          })()}
                           <label className="text-[10px] text-zinc-400">
                             {t(locale, 'skills.level')}
                           </label>
