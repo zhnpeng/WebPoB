@@ -4293,6 +4293,64 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       ),
     ],
   },
+  // Exhaustive static-data parity rules shared with PoE 1 (Vaal Pact, Resonance, Lethe Shade, Midnight Bargain, Impale, Buff Expiry, Flask Charges, Totem AoE)
+  {
+    pattern: /^Cannot Recover Life other than from Leech$/i,
+    build: (_, src) => [
+      mkMod('VaalPact', 'FLAG', true, src),
+      mkMod('CannotRecoverLifeOtherThanLeech', 'FLAG', true, src),
+    ],
+  },
+  {
+    pattern: /^Gain (Power|Frenzy|Endurance) Charges instead of (Power|Frenzy|Endurance) Charges$/i,
+    build: (m, src) => [
+      mkMod('Resonance', 'FLAG', true, src),
+      mkMod(`Gain${m[1]}InsteadOf${m[2]}`, 'FLAG', true, src),
+    ],
+  },
+  {
+    pattern: /^Take (\d+)% (less|more) Damage over Time if you(?:'ve| have| haven't) started taking Damage over Time in the past second$/i,
+    build: (m, src) => [
+      mkMod('Heartstopper', 'FLAG', true, src),
+      mkMod('DotDamageTaken', 'MORE', m[2]!.toLowerCase() === 'less' ? -Number(m[1]) : Number(m[1]), src),
+    ],
+  },
+  {
+    pattern: /^(\d+)% chance to (inflict Bleeding|Daze|Blind Enemies|Impale) on (?:Spell )?Hit(?: with Attacks)?$/i,
+    build: (m, src) => {
+      const kind = m[2]!.toLowerCase();
+      const stat = kind.includes('bleed')
+        ? 'BleedChance'
+        : kind.includes('daze')
+          ? 'DazeChance'
+          : kind.includes('blind')
+            ? 'BlindChance'
+            : 'ImpaleChance';
+      return [mkMod(stat, 'BASE', Number(m[1]), src)];
+    },
+  },
+  {
+    pattern: /^Buffs on you expire (\d+)% slower$/i,
+    build: (m, src) => [mkMod('BuffExpiryRate', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) (?:Life |Mana )?(Flask|Charm|Flask and Charm) Charges (?:gained|used)(?: from Mana Flasks)?$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod(`${m[3]!.replace(/\s+/g, '')}Charges`, type, value, src)];
+    },
+  },
+  {
+    pattern: /^Reserves (\d+)% of Life$/i,
+    build: (m, src) => [mkMod('LifeReservedPct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Area of Effect for Skills used by Totems$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('AreaOfEffect', type, value, src, 0, KeywordFlag.Totem)];
+    },
+  },
 ];
 
 /**

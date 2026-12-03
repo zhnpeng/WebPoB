@@ -13,6 +13,20 @@ export interface Poe2JewelSocketEntry {
 }
 
 /**
+ * Classifies PoE 2 passive tree jewels (Ruby, Emerald, Sapphire, Diamond, Time-Lost *,
+ * or explicit Jewel bases) while avoiding false positives on rings/flasks/gear.
+ */
+export function isPoE2JewelItem(item: Item | undefined | null): boolean {
+  if (!item) return false;
+  const base = item.baseName.trim();
+  if (/\bjewel\b/i.test(base)) return true;
+  return (
+    !/\b(?:ring|flask|amulet|belt|buckler|shield|sceptre|wand)\b/i.test(base) &&
+    /^(?:(?:Time-Lost|失落的)\s*)?(?:Diamond|Emerald|Ruby|Sapphire|宝钻|翡翠|红玉|蓝玉|寶鑽|紅玉|藍玉)$/i.test(base)
+  );
+}
+
+/**
  * Returns the ordered list of allocated or occupied PoE 2 passive tree jewel sockets
  * (respecting active Weapon Set 1/2 passive allocations, EN / `zh-CN` / `zh-TW`).
  */

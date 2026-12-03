@@ -11,7 +11,7 @@ import { POE1_EXTRA_MOD_RULES } from './poe1/modParserPoe1.js';
 import { POE2_EXTRA_MOD_RULES } from './poe2/modParserPoe2.js';
 import { applyPreStatAscendancyMechanics, applyPostLifeAscendancyMechanics } from './ascendancyMods.js';
 import { runCalcSetup } from './calcSetup.js';
-import { runCalcDefence } from './calcDefence.js';
+import { computeIncomingEvadeChance, runCalcDefence } from './calcDefence.js';
 import { collectBuildModCoverage } from './calcCoverage.js';
 import { calculateBuild } from './engine.js';
 
@@ -97,6 +97,67 @@ describe('Parser provenance and semantic modifier ownership', () => {
     const heraldPoe2 = parseModLine('8% increased Reservation Efficiency of Herald Skills', 'Synthetic', { game: 'poe2' });
     expect(heraldPoe1[0]!.name).toBe('ManaReservationEfficiency');
     expect(heraldPoe2[0]!.name).toBe('HeraldReservationEfficiency');
+  });
+
+  it('preserves shared keystones and unique mechanics in both isolated PoE 1 and PoE 2 parser tables', () => {
+    // PoE 2 Bramblejack ("Cannot Evade Enemy Attacks") -> CannotEvade=true & incoming evade chance forced to 0%
+    const brambleDb = new ModDB();
+    const brambleRes = parseModLineWithProvenance('Cannot Evade Enemy Attacks', 'Item: Bramblejack', { game: 'poe2' });
+    expect(brambleRes.status).toBe('matched');
+    expect(brambleRes.layer).toBe('handwritten-poe2');
+    brambleDb.addMods(brambleRes.mods);
+    expect(brambleDb.flag('CannotEvade')).toBe(true);
+    expect(computeIncomingEvadeChance('poe2', 5000, 500)).toBeGreaterThan(0);
+    expect(computeIncomingEvadeChance('poe2', 5000, 500, { cannotEvade: brambleDb.flag('CannotEvade') })).toBe(0);
+
+    // PoE 2 historical Unleash modifier
+    const unleashRes = parseModLineWithProvenance(
+      'Skills Supported by Unleash have 10% increased Seal gain frequency',
+      'Tree: Unleash',
+      { game: 'poe2' },
+    );
+    expect(unleashRes.status).toBe('matched');
+    expect(unleashRes.layer).toBe('handwritten-poe2');
+    expect(unleashRes.mods).toEqual([
+      expect.objectContaining({ name: 'UnleashSealGainFrequency', type: 'INC', value: 10 }),
+    ]);
+
+    // PoE 1 Vaal Pact, Lethe Shade, and Midnight Bargain ("Reserves 30% of Life")
+    const vaalPactRes = parseModLineWithProvenance(
+      'Cannot Recover Life other than from Leech',
+      'Tree: Vaal Pact',
+      { game: 'poe1' },
+    );
+    expect(vaalPactRes.status).toBe('matched');
+    expect(vaalPactRes.layer).toBe('handwritten-poe1');
+    expect(vaalPactRes.mods.map((m) => m.name)).toEqual(
+      expect.arrayContaining(['VaalPact', 'CannotRecoverLifeOtherThanLeech']),
+    );
+
+    const letheShadeRes = parseModLineWithProvenance(
+      "Take 50% less Damage over Time if you've started taking Damage over Time in the past second",
+      'Tree: Lethe Shade',
+      { game: 'poe1' },
+    );
+    expect(letheShadeRes.status).toBe('matched');
+    expect(letheShadeRes.layer).toBe('handwritten-poe1');
+    expect(letheShadeRes.mods).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'Heartstopper', type: 'FLAG', value: true }),
+        expect.objectContaining({ name: 'DotDamageTaken', type: 'MORE', value: -50 }),
+      ]),
+    );
+
+    const midnightBargainRes = parseModLineWithProvenance(
+      'Reserves 30% of Life',
+      'Item: Midnight Bargain',
+      { game: 'poe1' },
+    );
+    expect(midnightBargainRes.status).toBe('matched');
+    expect(midnightBargainRes.layer).toBe('handwritten-poe1');
+    expect(midnightBargainRes.mods).toEqual([
+      expect.objectContaining({ name: 'LifeReservedPct', type: 'BASE', value: 30 }),
+    ]);
   });
 
   it('distinguishes ignored metadata/flavour from unsupported stat text in all locales', () => {

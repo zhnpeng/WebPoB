@@ -1,8 +1,22 @@
-import type { Build, Locale, PassiveTreeData } from '@webpob/core';
-import { listPoE1JewelSocketEntries, type BuildJewelSocketEntry } from './poe1/clusterSubgraphLayout';
-import { listPoe2JewelSocketEntries } from './poe2/poe2JewelSockets';
+import type { Build, GameId, Item, Locale, PassiveTreeData } from '@webpob/core';
+import {
+  isPoE1JewelItem,
+  listPoE1JewelSocketEntries,
+  type BuildJewelSocketEntry,
+} from './poe1/clusterSubgraphLayout';
+import { isPoE2JewelItem, listPoe2JewelSocketEntries } from './poe2/poe2JewelSockets';
 
 export type { BuildJewelSocketEntry };
+
+/**
+ * Thin dual-game dispatcher for passive tree jewel classification.
+ * When `game` is provided, delegates strictly to the active game's domain helper.
+ */
+export function isJewelItem(item: Item | undefined | null, game?: GameId): boolean {
+  if (game === 'poe2') return isPoE2JewelItem(item);
+  if (game === 'poe1') return isPoE1JewelItem(item);
+  return isPoE1JewelItem(item) || isPoE2JewelItem(item);
+}
 
 /**
  * Thin dual-game dispatcher for passive tree jewel socket entries consumed by

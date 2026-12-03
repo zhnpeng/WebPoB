@@ -185,19 +185,11 @@ const ORBIT_16_ANGLES_DEG: readonly number[] = [
   0, 30, 45, 60, 90, 120, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330,
 ];
 
-export function isJewelItem(item: Item | undefined | null): boolean {
+export function isPoE1JewelItem(item: Item | undefined | null): boolean {
   if (!item) return false;
   if (isClusterJewelItem(item)) return true;
   const base = item.baseName.trim();
-  if (/\bjewel\b/i.test(base)) return true;
-  // PoE 2 passive tree jewels (Ruby, Emerald, Sapphire, Diamond, Time-Lost *) — never rings/flasks
-  if (
-    !/\b(?:ring|flask|amulet|belt|buckler|shield|sceptre|wand)\b/i.test(base) &&
-    /^(?:(?:Time-Lost|失落的)\s*)?(?:Diamond|Emerald|Ruby|Sapphire|宝钻|翡翠|红玉|蓝玉|寶鑽|紅玉|藍玉)$/i.test(base)
-  ) {
-    return true;
-  }
-  return false;
+  return /\bjewel\b/i.test(base);
 }
 
 export function isClusterJewelItem(item: Item | undefined | null): boolean {

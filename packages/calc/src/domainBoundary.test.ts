@@ -9,7 +9,7 @@ const REPO_ROOT = path.resolve(__dirname, '../../..');
 
 type Domain = 'poe1' | 'poe2';
 
-const SOURCE_FILE_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
+const SOURCE_FILE_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
 function discoverDomainRoots(): Record<Domain, string[]> {
   const roots: Record<Domain, string[]> = { poe1: [], poe2: [] };
@@ -57,8 +57,13 @@ function collectSourceFiles(relDir: string): string[] {
   return results.sort();
 }
 
+const VI_MOCK_METHODS = new Set(['mock', 'doMock', 'importActual']);
+
 function extractStaticString(expr: ts.Expression | undefined): string | null {
   if (!expr) return null;
+  if (ts.isParenthesizedExpression(expr)) {
+    return extractStaticString(expr.expression);
+  }
   if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
     return expr.text;
   }
@@ -97,6 +102,9 @@ export function extractModuleSpecifiersAst(sourceText: string, fileName = 'virtu
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       const spec = extractStaticString(node.moduleReference.expression);
       if (spec) specifiers.push(spec);
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      const spec = extractStaticString(node.argument.literal as ts.Expression);
+      if (spec) specifiers.push(spec);
     } else if (ts.isCallExpression(node)) {
       const arg0 = node.arguments[0];
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
@@ -109,12 +117,20 @@ export function extractModuleSpecifiersAst(sourceText: string, fileName = 'virtu
         ts.isPropertyAccessExpression(node.expression) &&
         ts.isIdentifier(node.expression.expression) &&
         node.expression.expression.text === 'vi' &&
-        (node.expression.name.text === 'mock' ||
-          node.expression.name.text === 'doMock' ||
-          node.expression.name.text === 'importActual')
+        VI_MOCK_METHODS.has(node.expression.name.text)
       ) {
         const spec = extractStaticString(arg0);
         if (spec) specifiers.push(spec);
+      } else if (
+        ts.isElementAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        node.expression.expression.text === 'vi'
+      ) {
+        const method = extractStaticString(node.expression.argumentExpression);
+        if (method && VI_MOCK_METHODS.has(method)) {
+          const spec = extractStaticString(arg0);
+          if (spec) specifiers.push(spec);
+        }
       }
     }
     ts.forEachChild(node, visit);
@@ -217,6 +233,21 @@ describe('Single-Repo Domain Boundary Guard (AST)', () => {
       {
         name: 'catches vi.mock() targeting forbidden domain',
         code: `vi.mock('../poe2/x', () => ({}));`,
+        expectedForbidden: true,
+      },
+      {
+        name: 'catches parenthesized dynamic import()',
+        code: `const m = await import(('../poe2/x'));`,
+        expectedForbidden: true,
+      },
+      {
+        name: 'catches TypeScript import() type query (ImportTypeNode)',
+        code: `type X = import('../poe2/x').X;`,
+        expectedForbidden: true,
+      },
+      {
+        name: "catches bracket-notation vi['mock']() / vi['doMock']() / vi['importActual']()",
+        code: `vi['mock']('../poe2/x', () => ({}));\nvi['doMock']('../poe2/y', () => ({}));\nawait vi['importActual']('../poe2/z');`,
         expectedForbidden: true,
       },
       {

@@ -10,7 +10,7 @@ import {
   registerTreeData,
   type CompactTreePayload,
 } from '@webpob/data';
-import { listPoe2JewelSocketEntries } from './poe2JewelSockets';
+import { isPoE2JewelItem, listPoe2JewelSocketEntries } from './poe2JewelSockets';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../../../public/data');
@@ -55,5 +55,29 @@ describe('PoE 2 passive tree jewel socket listing', () => {
     expect(entries[0]!.allocated).toBe(false);
     expect(entries[1]!.allocated).toBe(true);
     expect(entries[1]!.maxClusterSize).toBeNull();
+  });
+
+  it('classifies PoE 2 Ruby/Emerald/Sapphire/Diamond/Time-Lost jewels without false positives on rings or flasks', () => {
+    const mk = (baseName: string): Item => ({
+      id: 't',
+      name: 'Test',
+      baseName,
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [],
+    });
+
+    expect(isPoE2JewelItem(mk('Sapphire'))).toBe(true);
+    expect(isPoE2JewelItem(mk('Ruby'))).toBe(true);
+    expect(isPoE2JewelItem(mk('Emerald'))).toBe(true);
+    expect(isPoE2JewelItem(mk('Diamond'))).toBe(true);
+    expect(isPoE2JewelItem(mk('Time-Lost Emerald'))).toBe(true);
+    expect(isPoE2JewelItem(mk('失落的翡翠'))).toBe(true);
+    expect(isPoE2JewelItem(mk('Diamond Ring'))).toBe(false);
+    expect(isPoE2JewelItem(mk('Ruby Ring'))).toBe(false);
+    expect(isPoE2JewelItem(mk('Sapphire Flask'))).toBe(false);
+    expect(isPoE2JewelItem(mk('Prophecy Wand'))).toBe(false);
   });
 });

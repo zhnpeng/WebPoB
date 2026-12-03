@@ -30,10 +30,9 @@ import {
 import { detectParentItemSubSockets, type ItemSubSocketInfo } from '../utils/itemSubSockets';
 import {
   isClusterJewelItem,
-  isJewelItem,
   parseClusterJewelVisualMeta,
 } from '../utils/poe1/clusterSubgraphLayout';
-import { listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
+import { isJewelItem, listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
 import { getCatalystLabel, WORKBENCH_CATALYSTS } from '../utils/rareWorkbench';
 import {
   calculateBuildInWorker,
@@ -279,7 +278,7 @@ export function ItemsTab() {
     }
 
     const beforeCalc = calc;
-    const parsedIsJewel = isJewelItem(parsed);
+    const parsedIsJewel = isJewelItem(parsed, build.game);
     let targetSlot: EquipmentSlotId | undefined;
     let targetJewelEntry: BuildJewelSocketEntry | undefined;
 

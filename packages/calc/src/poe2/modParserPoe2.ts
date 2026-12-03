@@ -743,6 +743,78 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^You have Consecrated Ground around you while stationary$/i,
     build: (_, src) => [mkMod('ConsecratedGroundWhileStationary', 'FLAG', true, src)],
   },
+  // Exhaustive static-data parity rules shared with PoE 2 (Blood Magic, Bramblejack Cannot Evade, Mana Cost, Frenzy MS, Minion Regen, Ailment Avoid, Unleash, Supreme Ostentation, Immortal Ambition, Minion Unholy Might, Doryani's Prototype, Avoid Projectiles, Cannot Block, Wither on Hit, Zealot's Oath, Endurance Charge on Hit)
+  {
+    pattern: /^Removes all mana$/i,
+    build: (_, src) => [mkMod('BloodMagic', 'FLAG', true, src), mkMod('Mana', 'OVERRIDE', 0, src)],
+  },
+  {
+    pattern: /^Cannot Evade enemy Attacks$/i,
+    build: (_, src) => [mkMod('CannotEvade', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% reduced (?:Mana )?Cost(?: of (?:Skills|Attacks|Spells))?$/i,
+    build: (m, src) => [mkMod('ManaCost', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased (Area of Effect|Movement Speed|Armour|Evasion Rating|Energy Shield) per (Power|Frenzy|Endurance) Charge$/i,
+    build: (m, src) => [mkMod(`${resourceModName(m[2]!).replace(/\s+/g, '')}Per${capFirst(m[3]!)}Charge`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Minions Regenerate (\d+(?:\.\d+)?)% of Life per second$/i,
+    build: (m, src) => [mkMod('MinionLifeRegenPercent', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance to Avoid (?:being Stunned|Elemental Ailments|being Poisoned|Bleeding|being Chilled|being Frozen|being Shocked|being Ignited)$/i,
+    build: (m, src) => [mkMod('AvoidAilmentOrStun', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Skills Supported by Unleash have (\d+)% increased Seal gain frequency$/i,
+    build: (m, src) => [mkMod('UnleashSealGainFrequency', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Gain no inherent bonuses from Attributes$/i,
+    build: (_, src) => [mkMod('NoAttributeBonus', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Life Leech effects Recover Energy Shield instead while on Full Life$/i,
+    build: (_, src) => [mkMod('ImmortalAmbition', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Minions have Unholy Might$/i,
+    build: (_, src) => [mkMod('MinionUnholyMight', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Lightning Resistance does not affect Lightning Damage taken$/i,
+    build: (_, src) => [mkMod('LightningResDoesNotAffectTaken', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(?:Nearby Enemies|Enemies in your Presence|Enemies within \d+ metres) have Lightning Resistance equal to yours$/i,
+    build: (_, src) => [mkMod('EnemyLightningResEqualsYours', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% chance to avoid Projectiles$/i,
+    build: (m, src) => [mkMod('AvoidProjectilesChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Cannot Block$/i,
+    build: (_, src) => [
+      mkMod('CannotBlockAttacks', 'FLAG', true, src),
+      mkMod('CannotBlockSpells', 'FLAG', true, src),
+    ],
+  },
+  {
+    pattern: /^(\d+)% chance to inflict Withered for \d+ seconds? on Hit$/i,
+    build: (_, src) => [mkMod('WitherOnHit', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Life Regeneration is applied to Energy Shield instead$/i,
+    build: (_, src) => [mkMod('ZealotsOath', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain (\d+) Endurance Charges? every second if you've been Hit Recently$/i,
+    build: (_, src) => [mkMod('EnduranceChargeOnHit', 'FLAG', true, src)],
+  },
   {
     pattern: /^100% Surpassing chance per enemy Power to gain Mountain's Teachings on Immobilising an enemy, up to a maximum of (\d+)$/i,
     build: (_m, src) => [mkMod('HasWayOfTheMountain', 'FLAG', true, src)],

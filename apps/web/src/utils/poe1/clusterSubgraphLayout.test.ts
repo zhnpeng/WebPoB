@@ -19,7 +19,7 @@ import {
   autoAllocateSocketedClusterSubgraph,
   encodeClusterNodeId,
   isClusterJewelItem,
-  isJewelItem,
+  isPoE1JewelItem,
   listPoE1JewelSocketEntries,
   parseClusterJewelVisualMeta,
   pruneDisconnectedClusterSubgraphNodes,
@@ -318,7 +318,7 @@ describe('PoE 1 nested Cluster Jewel geometry, socket bindings & ItemsTab listin
     expect(useWebPobStore.getState().build.tree.clusterNodeIds).toEqual([]);
   });
 
-  it('classifies PoE 1 & PoE 2 Jewels accurately without false positives on rings or flasks', () => {
+  it('classifies PoE 1 Jewels accurately without false positives on rings or flasks', () => {
     const mk = (baseName: string, name = 'Test'): Item => ({
       id: 't',
       name,
@@ -330,21 +330,21 @@ describe('PoE 1 nested Cluster Jewel geometry, socket bindings & ItemsTab listin
       explicits: [],
     });
 
-    expect(isJewelItem(mk('Large Cluster Jewel'))).toBe(true);
-    expect(isJewelItem(mk('Medium Cluster Jewel'))).toBe(true);
-    expect(isJewelItem(mk('Cobalt Jewel'))).toBe(true);
-    expect(isJewelItem(mk('Searching Eye Jewel'))).toBe(true);
-    expect(isJewelItem(mk('Timeless Jewel'))).toBe(true);
-    expect(isJewelItem(mk('Sapphire'))).toBe(true);
-    expect(isJewelItem(mk('Time-Lost Emerald'))).toBe(true);
+    expect(isPoE1JewelItem(mk('Large Cluster Jewel'))).toBe(true);
+    expect(isPoE1JewelItem(mk('Medium Cluster Jewel'))).toBe(true);
+    expect(isPoE1JewelItem(mk('Cobalt Jewel'))).toBe(true);
+    expect(isPoE1JewelItem(mk('Searching Eye Jewel'))).toBe(true);
+    expect(isPoE1JewelItem(mk('Timeless Jewel'))).toBe(true);
     expect(isClusterJewelItem(mk('Large Cluster Jewel'))).toBe(true);
 
-    // Must NEVER classify rings, flasks, shields, or weapons as passive tree jewels!
-    expect(isJewelItem(mk('Diamond Ring'))).toBe(false);
-    expect(isJewelItem(mk('Ruby Ring'))).toBe(false);
-    expect(isJewelItem(mk('Sapphire Flask'))).toBe(false);
-    expect(isJewelItem(mk('Diamond Flask'))).toBe(false);
-    expect(isJewelItem(mk('Prophecy Wand'))).toBe(false);
+    // Must NEVER classify rings, flasks, shields, weapons, or PoE 2 gem-name jewels as PoE 1 jewels!
+    expect(isPoE1JewelItem(mk('Diamond Ring'))).toBe(false);
+    expect(isPoE1JewelItem(mk('Ruby Ring'))).toBe(false);
+    expect(isPoE1JewelItem(mk('Sapphire Flask'))).toBe(false);
+    expect(isPoE1JewelItem(mk('Diamond Flask'))).toBe(false);
+    expect(isPoE1JewelItem(mk('Prophecy Wand'))).toBe(false);
+    expect(isPoE1JewelItem(mk('Sapphire'))).toBe(false);
+    expect(isPoE1JewelItem(mk('Time-Lost Emerald'))).toBe(false);
 
     // Verify all 42 official PoE 1 expansion sockets are accounted for (6 Large + 18 Medium + 18 Small)
     expect(Object.keys(POE1_EXPANSION_SOCKET_PROXIES)).toHaveLength(42);
