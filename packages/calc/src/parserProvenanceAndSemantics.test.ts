@@ -158,6 +158,21 @@ describe('Parser provenance and semantic modifier ownership', () => {
     expect(midnightBargainRes.mods).toEqual([
       expect.objectContaining({ name: 'LifeReservedPct', type: 'BASE', value: 30 }),
     ]);
+
+    // PoE 2 Eternal Youth across EN, normalized EN alias, zh-CN, and zh-TW
+    for (const line of [
+      'Life Recharges instead of Energy Shield',
+      'Energy Shield Recharge instead applies to Life',
+      '能量护盾充能改为生命充能',
+      '能量護盾充能改為生命充能',
+    ]) {
+      const res = parseModLineWithProvenance(line, 'Tree: Eternal Youth', { game: 'poe2' });
+      expect(res.status, line).toBe('matched');
+      expect(res.layer, line).toBe('handwritten-poe2');
+      expect(res.mods, line).toEqual([
+        expect.objectContaining({ name: 'EternalYouth', type: 'FLAG', value: true }),
+      ]);
+    }
   });
 
   it('distinguishes ignored metadata/flavour from unsupported stat text in all locales', () => {

@@ -982,7 +982,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('UmbralWell', 'FLAG', true, src)],
   },
   {
-    pattern: /^Life Recharges instead of Energy Shield$/i,
+    pattern: /^(?:Life Recharges instead of Energy Shield|Energy Shield Recharge instead applies to Life)$/i,
     build: (_, src) => [mkMod('EternalYouth', 'FLAG', true, src)],
   },
 
