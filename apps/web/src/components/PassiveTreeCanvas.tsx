@@ -60,7 +60,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { computeTreeSpecNodeDiff, resolveTreeSpecCompareIndex } from '../utils/treeSpecCompare';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
-import { overrideLabel, overrideStatLabel } from '../utils/tattooEditor';
+import { overrideLabel, overrideStatLabel } from '../utils/poe1/tattooEditor';
 import { plannerText } from './PlannerDialog';
 import {
   POE1_EXPANSION_SOCKET_PROXIES,
@@ -69,17 +69,17 @@ import {
   shouldHideStaticPassiveTreeProxyNode,
   synthesizePoE1ClusterSubgraphs,
   type VisualClusterNode,
-} from '../utils/clusterSubgraphLayout';
+} from '../utils/poe1/clusterSubgraphLayout';
 
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
-const TattooNodeModal = lazyWithRetry(() => import('./TattooNodeModal'));
+const TattooNodeModal = lazyWithRetry(() => import('./poe1/TattooNodeModal'));
 
 const TreeSpecManagerModal = lazyWithRetry(() => import('./TreeSpecManagerModal').then(m => ({ default: m.TreeSpecManagerModal })));
 const TreeSpecCompareDrawer = lazyWithRetry(() => import('./TreeSpecCompareDrawer').then(m => ({ default: m.TreeSpecCompareDrawer })));
 
 const SPATIAL_CELL_SIZE = 320;
-const TimelessFinder = lazyWithRetry(() => import('./TimelessJewelFinderModal').then(module => ({ default: module.TimelessJewelFinderModal })));
-const Poe2Workshop = lazyWithRetry(() => import('./Poe2JewelWorkshopModal').then(module => ({ default: module.Poe2JewelWorkshopModal })));
+const TimelessFinder = lazyWithRetry(() => import('./poe1/TimelessJewelFinderModal').then(module => ({ default: module.TimelessJewelFinderModal })));
+const Poe2Workshop = lazyWithRetry(() => import('./poe2/Poe2JewelWorkshopModal').then(module => ({ default: module.Poe2JewelWorkshopModal })));
 const EndgameJewelBuilder = lazyWithRetry(() => import('./EndgameJewelBuilderModal').then(module => ({ default: module.EndgameJewelBuilderModal })));
 
 function getNodeRadius(kind: PassiveNode['kind'], isFullOfficial: boolean): number {

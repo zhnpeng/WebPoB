@@ -2889,7 +2889,7 @@ Implicits: 2
   });
 }
 
-async function verifyFunctionalRegressions(port, builds, only = '') {
+async function verifyFunctionalRegressions(port, builds, only = '', gameFilter = 'all') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
     if (!entry) throw new Error(`Missing rich trilingual parity fixture: ${id}`);
@@ -2928,6 +2928,7 @@ async function verifyFunctionalRegressions(port, builds, only = '') {
   const checks = [];
   for (const [game, id, title, verify, desktopOnly] of definitions) {
     if (only && id !== only) continue;
+    if (!only && gameFilter !== 'all' && game !== gameFilter) continue;
     console.log('Checking ' + id + '...');
     const started = Date.now();
     checks.push({ game, id, title, className: game === 'poe2' && id === 'fn-passive-tree-dealloc-undo' ? 'Mercenary' : 'Functional',
@@ -2997,8 +2998,15 @@ async function main() {
     throw new Error('Node 22+ with built-in WebSocket and fetch is required.');
   }
 
-  const builds = loadFixtures();
-  console.log(`Loaded ${builds.length} poe.ninja builds from ${FIXTURES_DIR}`);
+  const gameArgIdx = process.argv.indexOf('--game');
+  const gameFilter = gameArgIdx >= 0 ? process.argv[gameArgIdx + 1] : 'all';
+  if (gameFilter !== 'all' && gameFilter !== 'poe1' && gameFilter !== 'poe2') {
+    throw new Error(`Invalid --game "${gameFilter ?? ''}". Expected all|poe1|poe2.`);
+  }
+
+  const allBuilds = loadFixtures();
+  const builds = gameFilter === 'all' ? allBuilds : allBuilds.filter((b) => b.game === gameFilter);
+  console.log(`Loaded ${builds.length}/${allBuilds.length} poe.ninja builds from ${FIXTURES_DIR} (game=${gameFilter})`);
   console.log(`Target WebPoB server: ${BASE_URL}`);
 
   // Verify target server is reachable before spawning Chrome
@@ -3073,7 +3081,7 @@ async function main() {
     }
 
     console.log('\nRunning interactive functional E2E checks (poe.ninja character URL guard + CN Ctrl+C item paste stat delta)...');
-    const functionalResults = await verifyFunctionalRegressions(port, builds, only);
+    const functionalResults = await verifyFunctionalRegressions(port, allBuilds, only, gameFilter);
     for (const fr of functionalResults) {
       results.push(fr);
     }
@@ -3088,6 +3096,7 @@ async function main() {
         JSON.stringify(
           {
             targetUrl: BASE_URL,
+            gameFilter,
             ranAt: new Date().toISOString(),
             durationMs: Date.now() - startedAt,
             passedCount,

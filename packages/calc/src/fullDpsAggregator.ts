@@ -3,11 +3,11 @@ import { type Build, type CalcDefenceOutput, type CalcOffenceOutput, type Item }
 import { getGemById } from '@webpob/data';
 import { getActiveEquippedItems, mergeModDbInto } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
-import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from './martialArtistRuntime.js';
+import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from './poe2/martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
 import { collectSquireSupportsForMainHand } from './multiPartAndMetaRuntime.js';
 import type { GroupOffenceCalculator } from './offenceRuntimeTypes.js';
-import { poe1NearbyScorch } from './poe1MinionRuntime.js';
+import { poe1NearbyScorch } from './poe1/poe1MinionRuntime.js';
 import { splitModDBIntoActorBuses } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
 export function aggregateFullDps(

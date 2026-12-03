@@ -14,7 +14,7 @@ import { getGemById, resolveGemFromPobRef } from '@webpob/data';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
-import { isMartialArtistSkill, martialArtistOption } from './martialArtistRuntime.js';
+import { isMartialArtistSkill, martialArtistOption } from './poe2/martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
 import { isMinionSupportCombatStat } from './actorBusRuntime.js';
 import { parseModLines } from './modParser.js';
@@ -25,7 +25,7 @@ import {
   resolveActiveSkillPartAndStats,
   resolvePoe2MetaGemGroup,
 } from './multiPartAndMetaRuntime.js';
-import { poe1SelectedMinionSkillTypes } from './poe1MinionRuntime.js';
+import { poe1SelectedMinionSkillTypes } from './poe1/poe1MinionRuntime.js';
 import {
   injectCompiledGemMods,
   resolveCompatibleSupports,

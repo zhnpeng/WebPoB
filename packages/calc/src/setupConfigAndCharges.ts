@@ -14,7 +14,7 @@ import {
 import { getGemById } from '@webpob/data';
 import { injectChargeScaling, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
-import { applyMountainsTeachings } from './martialArtistRuntime.js';
+import { applyMountainsTeachings } from './poe2/martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
 import { isPoe2MetaGemDefinition, resolveEffectiveBuffGemLevel } from './multiPartAndMetaRuntime.js';
 import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';

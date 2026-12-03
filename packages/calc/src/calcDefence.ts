@@ -1,5 +1,5 @@
 import { evaluateAttributesTwoPass } from './modDb.js';
-import { evaluateSpiritReservations } from './spiritReservation.js';
+import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
 /**
  * Stage 2 — CalcDefence:
  *   Computes final Str/Dex/Int and attribute-derived bonuses, resource pools & conversions

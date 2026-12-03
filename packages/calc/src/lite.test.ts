@@ -70,6 +70,6 @@ describe('@webpob/calc/lite entry', () => {
     const diagSrc = fs.readFileSync(path.resolve(__dirname, 'diagnostics.ts'), 'utf8');
     const localSrc = fs.readFileSync(path.resolve(__dirname, 'localItem.ts'), 'utf8');
     const combined = `${liteSrc}\n${diagSrc}\n${localSrc}`;
-    expect(combined).not.toMatch(/from\s+['"]\.\/(?:engine|modParser|modParserPoe1|modParserPoe2|compositionalModParser|ascendancyMods|clusterAndReservation|timelessAndTattooRuntime|uniqueMechanicsRuntime|skillActorRuntime)/);
+    expect(combined).not.toMatch(/from\s+['"]\.\/(?:poe[12]\/)?(?:engine|modParser|modParserPoe1|modParserPoe2|compositionalModParser|ascendancyMods|clusterAndReservation|timelessAndTattooRuntime|uniqueMechanicsRuntime|skillActorRuntime)/);
   });
 });

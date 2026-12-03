@@ -1,0 +1,338 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Plus, Search, X } from 'lucide-react';
+import type { Build, Item } from '@webpob/core';
+import { getTreeForGame, loadOfficialTimelessJewels, loadTimelessLutBuffer } from '@webpob/data';
+import { buildTimelessJewelItemText, buildTimelessTradeQueryJson, getPopularTimelessModPresets,
+  listSearchableTimelessMods, listTimelessFinderJewels, listTimelessJewelSockets,
+  resolveTimelessJewelLutFiles, listMilitantFaithDevotionMods, listZorathAscendancyNotables,
+  type TimelessFinderJewelId, type TimelessFinderSocket } from '@webpob/calc';
+import { parseItemText } from '@webpob/codec';
+import { t, uiText } from '@webpob/i18n';
+import { useWebPobStore } from '../../store/useWebPobStore';
+import { filterTimelessTargetMods, getTimelessModSubtitle } from '../../utils/poe1/timelessModSearch';
+import { searchTimelessJewelsInWorker } from '../../workers/calcWorkerClient';
+import type { TimelessLiveMatch } from '../../workers/calc.worker';
+
+export function equipTimelessFinderItem(build: Build, socketNodeId: number, item: Item): Build {
+  const tree = { ...build.tree, allocatedNodeIds: [...new Set([...build.tree.allocatedNodeIds, socketNodeId])],
+    socketedJewels: { ...build.tree.socketedJewels, [socketNodeId]: item.id } };
+  return { ...build, tree, items: { ...build.items, [item.id]: item },
+    ...(build.treeSpecs?.length ? { treeSpecs: build.treeSpecs.map((spec, index) => index === (build.activeTreeSpecIndex ?? 0) ? tree : spec) } : {}) };
+}
+
+export function chooseTimelessFinderSocket(sockets: readonly TimelessFinderSocket[], requested?: number) {
+  const selected = sockets.find(entry => entry.nodeId === requested) ?? [...sockets].sort((a, b) =>
+    Number(b.allocated) - Number(a.allocated) || b.allocatedNotableCount - a.allocatedNotableCount)[0];
+  return selected ? { socketNodeId: selected.nodeId, scope: selected.allocatedNotableCount > 0 ? 'allocated' as const : 'all_in_radius' as const } : null;
+}
+
+export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNodeId?: number; onClose: () => void }) {
+  const { build, locale, transformBuild } = useWebPobStore();
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [jewelKey, setJewelKey] = useState<TimelessFinderJewelId>('lethalPride');
+  const [socket, setSocket] = useState(socketNodeId ?? 0);
+  const [conqueror, setConqueror] = useState('');
+  const [devotionVariant1, setDevotionVariant1] = useState(1);
+  const [devotionVariant2, setDevotionVariant2] = useState(1);
+  const [requiredAscendancy, setRequiredAscendancy] = useState('');
+  const [scope, setScope] = useState<'allocated' | 'all_in_radius'>('allocated');
+  const [desired, setDesired] = useState<Array<{ modId: number; weight: number; minCount: number }>>([]);
+  const [filter, setFilter] = useState('');
+  const [modDropdownOpen, setModDropdownOpen] = useState(false);
+  const [activeModIndex, setActiveModIndex] = useState(0);
+  const [minimum, setMinimum] = useState(0);
+  const [exactSeed, setExactSeed] = useState('');
+  const [rows, setRows] = useState<TimelessLiveMatch[]>([]);
+  const [realm, setRealm] = useState<'intl' | 'tencent'>(locale === 'zh-CN' ? 'tencent' : 'intl');
+  const [tradeLeague, setTradeLeague] = useState<'current' | 'standard'>('current');
+  const [tradeStatus, setTradeStatus] = useState<'any' | 'securable' | 'online'>('any');
+  const [notice, setNotice] = useState('');
+  const generation = useRef(0);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  const modSearchContainerRef = useRef<HTMLDivElement>(null);
+  const modSearchInputRef = useRef<HTMLInputElement>(null);
+  const modDropdownOpenRef = useRef(false);
+  modDropdownOpenRef.current = modDropdownOpen;
+  useEffect(() => {
+    let alive = true;
+    void loadOfficialTimelessJewels('poe1', '/data').then(data => {
+      if (!data) throw new Error('metadata');
+      if (alive) setReady(true);
+    }).catch(() => { if (alive) setError(true); });
+    const previous = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (modDropdownOpenRef.current) {
+          setModDropdownOpen(false);
+          return;
+        }
+        onClose();
+      }
+      if (event.key === 'Tab') {
+        const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), summary') ?? [])
+          .filter(element => element.getClientRects().length > 0);
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }
+    };
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      if (modDropdownOpenRef.current && modSearchContainerRef.current && !modSearchContainerRef.current.contains(event.target as Node)) {
+        setModDropdownOpen(false);
+      }
+    };
+    document.addEventListener('keydown', key);
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    return () => {
+      alive = false;
+      generation.current++;
+      document.removeEventListener('keydown', key);
+      document.removeEventListener('mousedown', handleOutsideMouseDown);
+      previous?.focus();
+    };
+  }, [onClose]);
+  const jewels = useMemo(() => ready ? listTimelessFinderJewels(locale) : [], [ready, locale]);
+  const jewel = jewels.find(jewel => jewel.id === jewelKey);
+  const sockets = useMemo(() => {
+    if (!ready) return [];
+    const tree = getTreeForGame('poe1', build.tree.treeVersion);
+    return listTimelessJewelSockets(tree, new Set(build.tree.allocatedNodeIds), build.tree.socketedJewels, locale)
+      .filter(entry => resolveTimelessJewelLutFiles({ jewelKey, socketNodeId: entry.nodeId, tree,
+        classId: build.classId, allocatedNodeIds: build.tree.allocatedNodeIds }).length > 0);
+  }, [ready, build.tree, build.classId, jewelKey, locale]);
+  useEffect(() => {
+    if (!sockets.length) return;
+    const selected = chooseTimelessFinderSocket(sockets, socket)!;
+    setSocket(selected.socketNodeId);
+    setScope(selected.scope);
+  }, [sockets, socket]);
+  const selectedConqueror = jewel?.conquerors.find(entry => entry.id === conqueror) ?? jewel?.conquerors[0];
+  const mods = useMemo(() => jewel?.supportsSeedSearch ? listSearchableTimelessMods(jewelKey, locale) : [], [jewel, jewelKey, locale]);
+  const filteredMods = useMemo(() => filterTimelessTargetMods(mods, filter, locale), [mods, filter, locale]);
+  const desiredModIds = useMemo(() => new Set(desired.map(entry => entry.modId)), [desired]);
+  const presets = jewel?.supportsSeedSearch ? getPopularTimelessModPresets(jewelKey, locale) : [];
+  useEffect(() => {
+    setActiveModIndex(0);
+  }, [filter, jewelKey]);
+  const devotionMods = useMemo(() => ready ? listMilitantFaithDevotionMods(locale) : [], [ready, locale]);
+  const ascendancyNotables = useMemo(() => ready ? listZorathAscendancyNotables(locale) : [], [ready, locale]);
+  const invalidate = () => { generation.current++; setBusy(false); setRows([]); setNotice(''); };
+  async function search(nextDesired = desired) {
+    if (!jewel?.supportsSeedSearch || !sockets.some(entry => entry.nodeId === socket)) return;
+    const ticket = ++generation.current;
+    setBusy(true); setError(false); setRows([]);
+    try {
+      const items = await searchTimelessJewelsInWorker(build, { socketNodeId: socket, jewelKey, conqueror: conqueror === 'any' ? 'any' : selectedConqueror?.id,
+        devotionVariant1, devotionVariant2, ...(requiredAscendancy ? { requiredAscendancyNotableId: requiredAscendancy } : {}),
+        scope, desiredMods: nextDesired, minTotalWeight: minimum, ...(exactSeed ? { exactSeed: Number(exactSeed) } : {}), limit: 30 }, locale);
+      if (generation.current === ticket) setRows(items);
+    } catch { if (generation.current === ticket) setError(true); }
+    finally { if (generation.current === ticket) setBusy(false); }
+  }
+  function addMod(modId: number, run = false) {
+    const next = desired.some(mod => mod.modId === modId) ? desired : [...desired, { modId, weight: 1, minCount: 1 }];
+    invalidate(); setDesired(next);
+    if (run) void search(next);
+  }
+  const itemParams = (seed: number) => ({ jewelKey, seed, conqueror: selectedConqueror!.id,
+    ...(jewelKey === 'militantFaith' ? { devotionVariant1, devotionVariant2 } : {}) });
+  async function equip(seed: number) {
+    try {
+      const files = resolveTimelessJewelLutFiles({ jewelKey, socketNodeId: socket, tree: getTreeForGame('poe1', build.tree.treeVersion),
+        classId: build.classId, allocatedNodeIds: [...new Set([...build.tree.allocatedNodeIds, socket])] });
+      if (!files.length || (await Promise.all(files.map(file => loadTimelessLutBuffer(file, '/data')))).some(buffer => !buffer)) throw new Error('LUT');
+      const item = parseItemText(buildTimelessJewelItemText(itemParams(seed)), `timeless-${crypto.randomUUID()}`, 'poe1');
+      if (!item) throw new Error('item');
+      transformBuild(current => equipTimelessFinderItem(current, socket, item));
+      setNotice(t(locale, 'timeless.equipped'));
+    } catch { setError(true); }
+  }
+  async function copy(text: string) {
+    try { await navigator.clipboard.writeText(text); setNotice(uiText(locale, '已复制', 'Copied', '已複製')); }
+    catch { setError(true); }
+  }
+  function trade(seeds: number[], open: boolean) {
+    try {
+      const query = buildTimelessTradeQueryJson({
+        jewelKey,
+        seeds,
+        realm,
+        league: tradeLeague,
+        status: tradeStatus,
+        conqueror: conqueror === 'any' ? 'any' : selectedConqueror?.id,
+        ...(jewelKey === 'militantFaith' ? { devotionVariantIds: [devotionVariant1, devotionVariant2].filter(id => id !== 1) } : {}),
+      });
+      if (open) window.open(query.tradeUrl, '_blank', 'noopener,noreferrer');
+      else void copy(query.queryJson);
+    } catch { setError(true); }
+  }
+  const inputClass = 'pob-input min-w-0 max-w-full rounded px-2 py-1.5 text-xs';
+  const buttonClass = 'max-w-full break-words rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-200 disabled:opacity-50';
+  const actions = (seed: number) => <div className="flex min-w-0 flex-wrap gap-2">
+    <button type="button" data-testid="timeless-equip-btn" className={buttonClass} disabled={!socket} onClick={() => void equip(seed)}>{t(locale, 'timeless.equip')}</button>
+    <button type="button" className={buttonClass} onClick={() => { try { void copy(buildTimelessJewelItemText(itemParams(seed))); } catch { setError(true); } }}>{t(locale, 'timeless.copyItem')}</button>
+    <button type="button" className={buttonClass} onClick={() => trade([seed], false)}>{t(locale, 'timeless.copyQuery')}</button>
+    <button type="button" className={buttonClass} onClick={() => trade([seed], true)}>{t(locale, 'timeless.openTrade')}</button>
+  </div>;
+  return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-2 sm:p-5" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="timeless-finder-title" data-testid="timeless-finder-modal"
+      className="max-h-[95dvh] w-full min-w-0 max-w-4xl overflow-y-auto rounded-xl border border-[#343b54] bg-[#0e121c] p-3 text-zinc-200 shadow-2xl sm:p-5">
+      <div className="mb-4 flex min-w-0 items-start justify-between gap-2"><h2 id="timeless-finder-title" className="min-w-0 break-words font-bold text-amber-200">{t(locale, 'timeless.title')}</h2>
+        <button ref={closeRef} type="button" onClick={onClose} aria-label={uiText(locale, '关闭', 'Close', '關閉')} className={buttonClass}>×</button></div>
+      {!ready && !error && <p role="status">{t(locale, 'timeless.loading')}</p>}
+      {error && <p role="alert" className="break-words text-rose-300">{t(locale, 'timeless.loadError')}</p>}
+      {notice && <p role="status" className="mb-2 text-emerald-300">{notice}</p>}
+      {ready && jewel && <div className="min-w-0 space-y-3">
+        <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
+          <label className="col-span-2 grid min-w-0 gap-1 text-xs sm:col-span-1">{t(locale, 'timeless.socket')}<select data-testid="timeless-socket-select" className={inputClass} value={socket} onChange={event => { invalidate(); setSocket(Number(event.target.value)); }}>
+            {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}</select></label>
+          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.jewel')}<select data-testid="timeless-jewel-select" className={inputClass} value={jewelKey} onChange={event => { invalidate(); setJewelKey(event.target.value as TimelessFinderJewelId); setDesired([]); setExactSeed(''); setConqueror(''); setRequiredAscendancy(''); setFilter(''); setModDropdownOpen(false); }}>
+            <optgroup label={uiText(locale, '经典军团 / 卡尔古', 'Classic Legion / Kalguur', '經典軍團 / 卡爾古')}>{jewels.filter(entry => ['gloriousVanity', 'lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'].includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</optgroup>
+            <optgroup label={uiText(locale, '深渊永恒珠宝', 'Abyssal Timeless Jewels', '深淵永恆珠寶')}>{jewels.filter(entry => !['gloriousVanity', 'lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'].includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</optgroup></select></label>
+          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.conqueror')}<select data-testid="timeless-conqueror-select" className={inputClass} value={conqueror === 'any' ? 'any' : selectedConqueror?.id ?? ''} onChange={event => { invalidate(); setConqueror(event.target.value); }}>
+            {jewel.conquerors.length > 1 && <option value="any">{t(locale, 'timeless.anyConqueror')}</option>}
+            {jewel.conquerors.map(entry => <option key={entry.id} value={entry.id}>{entry.name}{jewelKey !== 'reclaimedMalevolence' ? ` · ${entry.keystoneName}` : ''}</option>)}</select></label>
+          <div className="col-span-2 grid min-w-0 grid-cols-3 gap-1.5 sm:col-span-3 sm:gap-2">
+            <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.tradeRealm')}<select data-testid="timeless-trade-realm-select" className={inputClass} value={realm} onChange={event => setRealm(event.target.value as 'intl' | 'tencent')}>
+              <option value="intl">{uiText(locale, '国际服', 'International', '國際服')}</option><option value="tencent">{uiText(locale, '腾讯国服', 'Tencent', '騰訊國服')}</option></select></label>
+            <label className="grid min-w-0 gap-1 text-xs">{uiText(locale, '交易赛季', 'Trade league', '交易賽季')}<select data-testid="timeless-trade-league-select" className={inputClass} value={tradeLeague} onChange={event => setTradeLeague(event.target.value as 'current' | 'standard')}>
+              <option value="current">{uiText(locale, '当前赛季', 'Current League', '當前賽季')}</option><option value="standard">{uiText(locale, '永久区', 'Standard', '永久區')}</option></select></label>
+            <label className="grid min-w-0 gap-1 text-xs">{uiText(locale, '挂单状态', 'Listing status', '掛單狀態')}<select data-testid="timeless-trade-status-select" className={inputClass} value={tradeStatus} onChange={event => setTradeStatus(event.target.value as 'any' | 'securable' | 'online')}>
+              <option value="any">{uiText(locale, '全部', 'Any', '全部')}</option><option value="securable">{uiText(locale, '直购/在线', 'Instant/Online', '直購/線上')}</option><option value="online">{uiText(locale, '仅在线', 'Online Only', '僅線上')}</option></select></label>
+          </div>
+        </div>
+        {jewelKey !== 'reclaimedMalevolence' && selectedConqueror && <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs"><strong>{t(locale, 'timeless.keystone')}: {selectedConqueror.keystoneName}</strong>{selectedConqueror.stats.map((line, index) => <p key={index}>{line}</p>)}</div>}
+        {jewelKey === 'militantFaith' && <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">{([1, 2] as const).map(index => <label key={index} className="grid min-w-0 gap-1 text-xs">{t(locale, index === 1 ? 'timeless.devotionMod1' : 'timeless.devotionMod2')}<select data-testid={`timeless-devotion-${index}`} className={inputClass} value={index === 1 ? devotionVariant1 : devotionVariant2} onChange={event => { invalidate(); (index === 1 ? setDevotionVariant1 : setDevotionVariant2)(Number(event.target.value)); }}><option value={1}>{t(locale, 'timeless.anyDevotion')}</option>{devotionMods.filter(mod => mod.id !== 1).map(mod => <option key={mod.id} value={mod.id}>{mod.label}</option>)}</select></label>)}</div>}
+        {jewelKey === 'reclaimedMalevolence' && <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.requiredAscendancy')}<select data-testid="timeless-zorath-ascendancy" className={inputClass} value={requiredAscendancy} onChange={event => { invalidate(); setRequiredAscendancy(event.target.value); }}><option value="">{t(locale, 'timeless.anyConqueror')}</option>{ascendancyNotables.map(mod => <option key={mod.id} value={mod.id}>{mod.name}</option>)}</select></label>}
+        <p className="text-xs">{t(locale, 'timeless.seedRange')}: {jewel.minSeed}–{jewel.maxSeed}</p>
+        {!jewel.supportsSeedSearch ? <><p className="break-words text-sm text-amber-200">{jewel.unsupportedReason}</p><label className="grid gap-1 text-xs">{t(locale, 'timeless.seed')}<input className={inputClass} type="number" min={100} max={8000} value={exactSeed || 100} onChange={event => setExactSeed(event.target.value)} /></label>{actions(Number(exactSeed || 100))}</> : <>
+          <div className="flex min-w-0 flex-wrap gap-2" aria-label={t(locale, 'timeless.scope')}>{(['allocated', 'all_in_radius'] as const).map(value => <button key={value} type="button" aria-pressed={scope === value} className={`${buttonClass} ${scope === value ? 'ring-1 ring-amber-300 bg-amber-500/30' : 'opacity-70'}`} onClick={() => { invalidate(); setScope(value); }}>{t(locale, value === 'allocated' ? 'timeless.allocated' : 'timeless.allInRadius')}</button>)}</div>
+          <div className="min-w-0 space-y-2"><h3 className="text-xs text-zinc-400">{t(locale, 'timeless.presets')}</h3><div className="flex min-w-0 flex-wrap gap-2">{presets.map(mod => <button type="button" key={mod.id} data-testid="timeless-preset-chip" className={buttonClass} onClick={() => addMod(mod.id, true)}>{mod.displayName}</button>)}</div></div>
+          <div ref={modSearchContainerRef} className="relative min-w-0 space-y-1.5">
+            <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
+              <label htmlFor="timeless-mod-search-input" className="font-medium text-zinc-200">{t(locale, 'timeless.desiredMods')}</label>
+              <span className="text-[11px] text-zinc-400">{filteredMods.length} / {mods.length}</span>
+            </div>
+            <div className="relative flex min-w-0 items-center">
+              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+              <input
+                ref={modSearchInputRef}
+                id="timeless-mod-search-input"
+                type="text"
+                role="combobox"
+                aria-expanded={modDropdownOpen}
+                aria-controls="timeless-mod-listbox"
+                aria-autocomplete="list"
+                data-testid="timeless-mod-search-input"
+                className={`${inputClass} w-full pl-8 pr-8`}
+                placeholder={t(locale, 'timeless.searchModsPlaceholder')}
+                value={filter}
+                onFocus={() => setModDropdownOpen(true)}
+                onChange={event => {
+                  setFilter(event.target.value);
+                  setModDropdownOpen(true);
+                }}
+                onKeyDown={event => {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    setModDropdownOpen(true);
+                    setActiveModIndex(current => filteredMods.length ? (current + 1) % filteredMods.length : 0);
+                  } else if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    setModDropdownOpen(true);
+                    setActiveModIndex(current => filteredMods.length ? (current - 1 + filteredMods.length) % filteredMods.length : 0);
+                  } else if (event.key === 'Enter' && modDropdownOpen && filteredMods.length > 0) {
+                    event.preventDefault();
+                    const picked = filteredMods[Math.min(activeModIndex, filteredMods.length - 1)];
+                    if (picked) addMod(picked.id);
+                  } else if (event.key === 'Escape' && modDropdownOpen) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setModDropdownOpen(false);
+                  }
+                }}
+              />
+              {filter && (
+                <button
+                  type="button"
+                  data-testid="timeless-mod-search-clear"
+                  aria-label={uiText(locale, '清空搜索', 'Clear search', '清除搜尋')}
+                  className="absolute right-2 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+                  onClick={() => {
+                    setFilter('');
+                    setModDropdownOpen(true);
+                    modSearchInputRef.current?.focus();
+                  }}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {modDropdownOpen && (
+              <div
+                id="timeless-mod-listbox"
+                role="listbox"
+                data-testid="timeless-mod-listbox"
+                className="max-h-56 w-full min-w-0 overflow-y-auto rounded-lg border border-[#343b54] bg-[#131927] p-1 shadow-xl"
+              >
+                {filteredMods.length === 0 ? (
+                  <p className="px-2.5 py-2 text-xs text-zinc-400">{t(locale, 'timeless.noMatchingMods')}</p>
+                ) : (
+                  filteredMods.map((mod, index) => {
+                    const isAdded = desiredModIds.has(mod.id);
+                    const isActive = index === activeModIndex;
+                    const subtitle = getTimelessModSubtitle(mod);
+                    return (
+                      <button
+                        key={mod.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isAdded}
+                        data-testid="timeless-mod-option"
+                        className={`flex w-full min-w-0 items-start justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          isActive ? 'bg-amber-500/20 text-amber-100' : 'text-zinc-200 hover:bg-white/5'
+                        }`}
+                        onMouseEnter={() => setActiveModIndex(index)}
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={() => addMod(mod.id)}
+                      >
+                        <span className="min-w-0 flex-1 break-words">
+                          <span className="block font-medium leading-snug">{mod.displayName}</span>
+                          {subtitle && (
+                            <span className="mt-0.5 block text-[11px] leading-snug text-zinc-400">{subtitle}</span>
+                          )}
+                        </span>
+                        <span
+                          className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                            isAdded
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                          }`}
+                        >
+                          {isAdded ? <Check className="h-3 w-3" aria-hidden="true" /> : <Plus className="h-3 w-3" aria-hidden="true" />}
+                          {t(locale, isAdded ? 'timeless.addedMod' : 'timeless.addMod')}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+          {desired.map((mod, index) => <div key={mod.modId} className="flex min-w-0 flex-wrap items-center gap-2 text-xs"><span className="min-w-0 flex-1 basis-40 break-words">{mods.find(entry => entry.id === mod.modId)?.displayName}</span>
+            {(['weight', 'minCount'] as const).map(key => <label key={key} className="grid gap-1">{t(locale, key === 'weight' ? 'timeless.weight' : 'timeless.minCount')}<input className={`${inputClass} w-20`} type="number" min={key === 'minCount' ? 0 : undefined} value={mod[key]} onChange={event => { invalidate(); setDesired(current => current.map((entry, i) => i === index ? { ...entry, [key]: key === 'minCount' ? Math.max(0, Math.floor(Number(event.target.value))) : Number(event.target.value) } : entry)); }} /></label>)}
+            <button type="button" className={buttonClass} aria-label={uiText(locale, '移除', 'Remove', '移除')} onClick={() => { invalidate(); setDesired(current => current.filter(entry => entry.modId !== mod.modId)); }}>×</button></div>)}
+          <div className="flex min-w-0 flex-wrap items-end gap-3"><label className="grid gap-1 text-xs">{t(locale, 'timeless.minTotalWeight')}<input type="number" className={`${inputClass} w-24`} value={minimum} onChange={event => { invalidate(); setMinimum(Number(event.target.value)); }} /></label><label className="grid gap-1 text-xs">{t(locale, 'timeless.exactSeed')}<input type="number" min={jewel.minSeed} max={jewel.maxSeed} step={jewel.seedStep} className={`${inputClass} w-28`} value={exactSeed} onChange={event => { invalidate(); setExactSeed(event.target.value); }} /></label><button type="button" className={buttonClass} disabled={busy || !socket} onClick={() => void search()}>{t(locale, busy ? 'timeless.searching' : 'timeless.search')}</button></div>
+          <div aria-live="polite" className="min-w-0 space-y-3"><div className="flex min-w-0 flex-wrap items-center gap-2"><h3 className="text-sm font-bold">{t(locale, 'timeless.results')} ({rows.length})</h3>{rows.length > 0 && <><button type="button" data-testid="timeless-batch-trade-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), true)}>{t(locale, 'timeless.openBatchTrade')}</button><button type="button" data-testid="timeless-batch-copy-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), false)}>{t(locale, 'timeless.copyBatchQuery')}</button></>}</div>{!busy && !rows.length && <p className="text-xs text-zinc-400">{t(locale, 'timeless.noResults')}</p>}{rows.map(row => <article key={row.seed} data-testid="timeless-seed-row" className="min-w-0 space-y-2 rounded border border-[#343b54] p-3">
+            <div className="flex min-w-0 flex-wrap gap-2 text-xs"><strong>#{row.seed}</strong><span>{t(locale, 'timeless.score')}: {row.totalScore}</span><span>{t(locale, 'timeless.matches')}: {row.allocatedMatchedNotables} / {row.totalMatchedNotables}</span>{row.impact && <><span className="text-emerald-300">{row.impact.dpsDeltaPct >= 0 ? '+' : ''}{row.impact.dpsDeltaPct.toFixed(1)}% DPS</span><span className="text-sky-300">{row.impact.ehpDeltaPct >= 0 ? '+' : ''}{row.impact.ehpDeltaPct.toFixed(1)}% EHP</span></>}</div>
+            {actions(row.seed)}<details className="min-w-0 break-words text-xs"><summary className="cursor-pointer">{t(locale, 'timeless.notableChanges')}</summary>{row.notableChanges.map(change => <div key={change.nodeId} className="mt-2"><strong>{change.mode === 'add' ? '+' : '↻'} {change.nodeName} {change.allocated ? `· ${t(locale, 'timeless.allocated')}` : ''}</strong>{change.stats.map((line, index) => <p key={index}>{line}</p>)}</div>)}{row.keystoneReplace && <p className="mt-2">{row.keystoneReplace.targetKeystoneName} → {row.keystoneReplace.newKeystoneName}: {row.keystoneReplace.stats.join(' · ')}</p>}</details>
+          </article>)}</div>
+        </>}
+      </div>}
+    </section>
+  </div>;
+}

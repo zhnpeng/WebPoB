@@ -43,7 +43,7 @@ import {
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import { countPoe2EquipmentAugments, resolveItemEffectiveStats } from './localItem.js';
-import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from './martialArtistRuntime.js';
+import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from './poe2/martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import {
@@ -52,7 +52,7 @@ import {
   resolvePoe1TotemLimit,
 } from './multiPartAndMetaRuntime.js';
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
-import { resolvePoe1SelectedMinion } from './poe1MinionRuntime.js';
+import { resolvePoe1SelectedMinion } from './poe1/poe1MinionRuntime.js';
 import {
   computeAuthenticAilmentAndSkillDots,
   computeMinionGroupOffence,

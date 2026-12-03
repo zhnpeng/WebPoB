@@ -33,7 +33,7 @@ import {
 } from './multiPartAndMetaRuntime.js';
 import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
 import { injectCompiledGemMods } from './skillActorRuntime.js';
-import { spiritSkillAvailability } from './spiritReservation.js';
+import { spiritSkillAvailability } from './poe2/spiritReservation.js';
 import { evaluateTimelessJewels } from './timelessAndTattooRuntime.js';
 import { type PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
 

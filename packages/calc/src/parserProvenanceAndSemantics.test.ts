@@ -7,8 +7,8 @@ import { createEmptyBuild, hydrateCompactTree, registerTreeData, registerGemsDat
 import { localizeStatLine } from '@webpob/i18n';
 import { ModDB } from './modDb.js';
 import { parseModLine, parseModLines, parseModLineWithProvenance } from './modParser.js';
-import { POE1_EXTRA_MOD_RULES } from './modParserPoe1.js';
-import { POE2_EXTRA_MOD_RULES } from './modParserPoe2.js';
+import { POE1_EXTRA_MOD_RULES } from './poe1/modParserPoe1.js';
+import { POE2_EXTRA_MOD_RULES } from './poe2/modParserPoe2.js';
 import { applyPreStatAscendancyMechanics, applyPostLifeAscendancyMechanics } from './ascendancyMods.js';
 import { runCalcSetup } from './calcSetup.js';
 import { runCalcDefence } from './calcDefence.js';

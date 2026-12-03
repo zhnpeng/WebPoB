@@ -13,7 +13,7 @@ import * as engine from './engine.js';
 import * as setupPipeline from './calcSetup.js';
 import { computeNodePowerBatch } from './calcBreakdown.js';
 import { rankSupportGemsForGroup } from './supportOptimizer.js';
-import { buildTimelessJewelItemText } from './timelessJewelFinder.js';
+import { buildTimelessJewelItemText } from './poe1/timelessJewelFinder.js';
 
 const dataDir = path.resolve(__dirname, '../../../apps/web/public/data');
 const read = (file: string) => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8'));

@@ -39,7 +39,7 @@ import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webp
 import type { BestDpsSkillSelection } from '@webpob/calc';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker, pickBestSkillInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
-import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/tattooEditor';
+import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/poe1/tattooEditor';
 import { canAllocateDisconnectedNode, pruneInvalidJumpNodes } from '../utils/passiveJumpAlloc';
 import {
   CLUSTER_NODE_SIGNAL_BIT,
@@ -48,7 +48,7 @@ import {
   isClusterJewelItem,
   pruneDisconnectedClusterSubgraphNodes,
   toggleClusterSubgraphNode,
-} from '../utils/clusterSubgraphLayout';
+} from '../utils/poe1/clusterSubgraphLayout';
 
 import { defaultExperiments, loadPersistedExperiments, parseExperimentQuery, resolveInitialExperiments, savePersistedExperiments, type ExperimentId, type Experiments } from '../utils/experiments';
 

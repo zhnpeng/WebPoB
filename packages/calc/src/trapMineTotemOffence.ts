@@ -23,7 +23,7 @@ import {
   isMartialArtistSkill,
   martialArtistOption,
   type HollowBellInput,
-} from './martialArtistRuntime.js';
+} from './poe2/martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
 import {
   computeTriggeredSkillRate,

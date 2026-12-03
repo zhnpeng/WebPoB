@@ -7,7 +7,7 @@ import {
   type Item,
 } from '@webpob/core';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
-import { type HollowBellInput } from './martialArtistRuntime.js';
+import { type HollowBellInput } from './poe2/martialArtistRuntime.js';
 import { type ActorModBuses } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
 export type GroupOffenceCalculator = (

@@ -14,7 +14,7 @@ import { assembleCalcOutput, computeNodePowerWithRunner } from './calcBreakdown.
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
 import { computeOffence } from './calcOffence.js';
 import { runCalcSetup, type CalcSetupResult } from './calcSetup.js';
-import { setReservationDefaultWeaponSet } from './spiritReservation.js';
+import { setReservationDefaultWeaponSet } from './poe2/spiritReservation.js';
 import {
   getPoe2SkillWeaponTypes,
   isPoe2MetaGemDefinition,

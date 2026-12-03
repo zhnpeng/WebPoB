@@ -11,7 +11,7 @@ export {
   createTreeClusterNotableLookup,
   evaluateAllocatedClusterJewels,
   buildClusterSubgraphAdjacency,
-} from './clusterJewelGraph.js';
+} from './poe1/clusterJewelGraph.js';
 export type {
   ClusterJewelSize,
   ClusterJewelSizeIndex,
@@ -22,7 +22,7 @@ export type {
   ClusterNotableLookupFn,
   EvaluatedClusterJewelEntry,
   ClusterJewelEvaluationResult,
-} from './clusterJewelGraph.js';
+} from './poe1/clusterJewelGraph.js';
 export { applyPoolZeroingAndKeystoneRules } from './reservationAndPoolKeystones.js';
 export type {
   PoolZeroingAndKeystoneContext,

@@ -20,15 +20,15 @@ export {
   formatTimelessAbyssComponent,
   decodeTimelessGvNode,
   createBinaryDatasetTimelessLutLookup,
-} from './timelessLutCodec.js';
-export type { TimelessShardIndex, TimelessRollComponent } from './timelessLutCodec.js';
+} from './poe1/timelessLutCodec.js';
+export type { TimelessShardIndex, TimelessRollComponent } from './poe1/timelessLutCodec.js';
 export { parseTimelessJewel, evaluateTimelessJewels } from './timelessTreeRuntime.js';
-export { evaluateTattoosAndRunegrafts } from './tattooAndRunegraftRuntime.js';
+export { evaluateTattoosAndRunegrafts } from './poe1/tattooAndRunegraftRuntime.js';
 export type {
   TattooTribeCounts,
   TattooAndRunegraftResult,
   EvaluateTattoosAndRunegraftsOptions,
-} from './tattooAndRunegraftRuntime.js';
+} from './poe1/tattooAndRunegraftRuntime.js';
 export {
   POE2_RUNE_CATALOG,
   hasBakedRuneImplicits,
@@ -36,7 +36,7 @@ export {
   classifyPoe2RuneSlotCategory,
   resolvePoe2ItemLocalRuneLines,
   evaluatePoe2UnbakedSocketedRunes,
-} from './poe2RuneRuntime.js';
+} from './poe2/poe2RuneRuntime.js';
 export type {
   Poe2RuneSlotCategory,
   Poe2RuneEntry,
@@ -45,4 +45,4 @@ export type {
   Poe2UnbakedRuneItemDetail,
   Poe2UnbakedRunesResult,
   EvaluatePoe2UnbakedRunesOptions,
-} from './poe2RuneRuntime.js';
+} from './poe2/poe2RuneRuntime.js';

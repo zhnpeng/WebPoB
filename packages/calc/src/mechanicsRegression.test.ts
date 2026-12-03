@@ -43,7 +43,7 @@ import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { buildPoe2ConversionMatrix, convertDamage, DMG_BIT } from './damageConversion.js';
 import { computeDeflectChance, computeIncomingEvadeChance } from './calcDefence.js';
 import { evaluatePersistentBuffAndStanceSkills } from './multiPartAndMetaRuntime.js';
-import { evaluateSpiritReservations } from './spiritReservation.js';
+import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
 import { computeMinionGroupOffence } from './minionOffenceEngine.js';
 
 describe('Conversion hardening mechanism regressions', () => {

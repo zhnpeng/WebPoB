@@ -2,4 +2,4 @@ export * from './itemParser.js';
 export * from './pobCode.js';
 export * from './pobXmlHelpers.js';
 export * from './characterImporter.js';
-export * from './wegameImporter.js';
+export * from './poe2/wegameImporter.js';

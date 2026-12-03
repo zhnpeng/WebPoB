@@ -22,9 +22,9 @@ import {
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
-import { poe1MonsterSpellDamage } from './poe1MinionRuntime.js';
+import { poe1MonsterSpellDamage } from './poe1/poe1MinionRuntime.js';
 import { collectCleanItemLines, hasStatSource, mkMod, scaleNumericMods } from './reservationHelpers.js';
-import { evaluateSpiritReservations } from './spiritReservation.js';
+import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
 
 /**
  * Resolves all active Auras, Curses/Marks, Persistent Buffs, `Generosity` / `Awakened Generosity`,

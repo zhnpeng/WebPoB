@@ -20,6 +20,17 @@ This document is binding for all AI Agents (Codex, Claude, Antigravity, Orca Wor
 | `apps/web/public/data/` | Versioned static JSON contract (`manifest.json`, trees, classes, gems, bases, uniques, ascendancy art). |
 | `scripts/` | Public verification & release tooling (`verify-ninja-e2e.mjs`, `release.mjs`, `release.test.ts`, `sync-data/`, `oracle-diff/`). |
 
+### Single-Repo Domain Isolation (`poe1/` vs `poe2/`)
+
+Game-specific modules and tests are physically isolated into symmetric `poe1/` and `poe2/` subdirectories while shared infrastructure and flat static data contracts (`apps/web/public/data/`) remain unchanged:
+
+- **Domain Directories**: `packages/calc/src/{poe1,poe2}`, `packages/codec/src/poe2`, `apps/web/src/components/{poe1,poe2}`, and `apps/web/src/utils/{poe1,poe2}`.
+- **Hard Import Boundary**: `packages/calc/src/domainBoundary.test.ts` statically enforces zero cross-game imports (`poe1/` MUST NEVER import `poe2/`, and `poe2/` MUST NEVER import `poe1/`). Package entry barrels (`packages/*/src/index.ts`) preserve backward-compatible public exports.
+- **New Mechanics Placement**: All new PoE 2 `1.0`-only mechanics, data tables, UI components, and tests MUST be added under `poe2/` directories so PoE 1 remains unaffected.
+- **Single-Game Verification Commands**:
+  - `pnpm test:poe1` / `pnpm test:poe2` (game-scoped Vitest suite + domain boundary guard)
+  - `pnpm test:e2e:ninja -- --game poe1` / `pnpm test:e2e:ninja -- --game poe2` (default `--game all`)
+
 ### Core Engineering Invariants
 
 1. **Dual-Game & Bilingual Parity**: Every user-facing feature MUST work for both PoE 1 and PoE 2, and support both `en` and `zh-CN` (never render raw English keys or PoE 2 `[Key|Display]` markup in `zh-CN` UI/drawers; always honor `statsZh` when present).

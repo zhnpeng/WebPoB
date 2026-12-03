@@ -3,8 +3,8 @@ import { normalizeStatLineToEn } from '@webpob/i18n';
 import { normalizeGemFilterTokens } from './gemBonus.js';
 import { parseModCompositional } from './compositionalModParser.js';
 import { matchCompiledStatLine } from './statMatcher.js';
-import { POE1_EXTRA_MOD_RULES } from './modParserPoe1.js';
-import { POE2_EXTRA_MOD_RULES } from './modParserPoe2.js';
+import { POE1_EXTRA_MOD_RULES } from './poe1/modParserPoe1.js';
+import { POE2_EXTRA_MOD_RULES } from './poe2/modParserPoe2.js';
 
 function mkMod(
   name: string,

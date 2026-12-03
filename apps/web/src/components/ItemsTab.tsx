@@ -34,7 +34,7 @@ import {
   listBuildJewelSocketEntries,
   parseClusterJewelVisualMeta,
   type BuildJewelSocketEntry,
-} from '../utils/clusterSubgraphLayout';
+} from '../utils/poe1/clusterSubgraphLayout';
 import { getCatalystLabel, WORKBENCH_CATALYSTS } from '../utils/rareWorkbench';
 import {
   calculateBuildInWorker,
@@ -44,7 +44,7 @@ import {
 import { ItemCompareModal } from './ItemCompareModal';
 import { GearSummaryDrawer } from './GearSummaryDrawer';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
-import { Poe2RuneEditorPanel } from './Poe2RuneEditorPanel';
+import { Poe2RuneEditorPanel } from './poe2/Poe2RuneEditorPanel';
 import { ItemSubSocketInspector } from './ItemSubSocketInspector';
 import { RareWorkbenchPanel } from './RareWorkbenchPanel';
 import { getJewelTransparencyHint } from '../utils/jewelHints';

@@ -9,6 +9,8 @@
     "dev": "pnpm --filter @webpob/web dev",
     "build": "pnpm -r build",
     "test": "vitest run",
+    "test:poe1": "vitest run packages/calc/src/poe1 packages/calc/src/domainBoundary.test.ts apps/web/src/utils/poe1",
+    "test:poe2": "vitest run packages/calc/src/poe2 packages/calc/src/domainBoundary.test.ts packages/codec/src/poe2 apps/web/src/utils/poe2",
     "test:watch": "vitest",
     "typecheck": "pnpm -r typecheck",
     "sync:data": "tsx scripts/sync-data/src/index.ts",
