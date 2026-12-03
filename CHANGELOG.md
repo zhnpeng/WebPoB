@@ -1,3 +1,7 @@
+## v0.4.8 - 2026-12-03
+
+- Localize 100% of PoE 1 & PoE 2 base items and align uniques with Tencent CN Trade, fix CN trade securable status and add PoE 2 CN Trade2 support, prioritize localized base names in CJK gear lists, and add zero-login trade schema verification
+
 ## v0.4.7 - 2026-12-03
 
 - Guard async skill auto-pick race, defer Iron Reflexes after Life-to-Armour conversion, add zh-TW Decree of Loyalty & character import support, and handle PoE 2 Meta trigger skill groups
