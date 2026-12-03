@@ -1,7 +1,7 @@
 /** Linked-support compatibility and buff-effect scaling for PoE 2 Offerings. */
 import { type GemDefinition, type SkillGroup } from '@webpob/core';
-import { ModDB } from './modDb.js';
-import { resolveCompatibleSupports } from './supportCompatibility.js';
+import { ModDB } from '../modDb.js';
+import { resolveCompatibleSupports } from '../supportCompatibility.js';
 
 /** Linked BuffEffect supports scale Offering buffs separately from their damage. */
 export function resolvePoe2OfferingSupportEffects(

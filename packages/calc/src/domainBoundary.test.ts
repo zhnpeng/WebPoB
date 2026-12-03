@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -8,20 +9,35 @@ const REPO_ROOT = path.resolve(__dirname, '../../..');
 
 type Domain = 'poe1' | 'poe2';
 
-const DOMAIN_ROOTS: Record<Domain, string[]> = {
-  poe1: [
-    'packages/calc/src/poe1',
-    'packages/codec/src/poe1',
-    'apps/web/src/components/poe1',
-    'apps/web/src/utils/poe1',
-  ],
-  poe2: [
-    'packages/calc/src/poe2',
-    'packages/codec/src/poe2',
-    'apps/web/src/components/poe2',
-    'apps/web/src/utils/poe2',
-  ],
-};
+const SOURCE_FILE_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
+
+function discoverDomainRoots(): Record<Domain, string[]> {
+  const roots: Record<Domain, string[]> = { poe1: [], poe2: [] };
+  for (const group of ['packages', 'apps']) {
+    const groupDir = path.join(REPO_ROOT, group);
+    if (!fs.existsSync(groupDir)) continue;
+    for (const pkg of fs.readdirSync(groupDir, { withFileTypes: true })) {
+      if (!pkg.isDirectory()) continue;
+      const srcDir = path.join(groupDir, pkg.name, 'src');
+      if (!fs.existsSync(srcDir)) continue;
+      const walk = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const abs = path.join(dir, entry.name);
+          if (entry.name === 'poe1' || entry.name === 'poe2') {
+            roots[entry.name].push(path.relative(REPO_ROOT, abs).split(path.sep).join('/'));
+          } else {
+            walk(abs);
+          }
+        }
+      };
+      walk(srcDir);
+    }
+  }
+  roots.poe1.sort();
+  roots.poe2.sort();
+  return roots;
+}
 
 function collectSourceFiles(relDir: string): string[] {
   const absDir = path.join(REPO_ROOT, relDir);
@@ -32,7 +48,7 @@ function collectSourceFiles(relDir: string): string[] {
       const abs = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(abs);
-      } else if (/\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/.test(entry.name)) {
+      } else if (SOURCE_FILE_RE.test(entry.name)) {
         results.push(path.relative(REPO_ROOT, abs).split(path.sep).join('/'));
       }
     }
@@ -41,35 +57,74 @@ function collectSourceFiles(relDir: string): string[] {
   return results.sort();
 }
 
-/**
- * Strips single-line and block comments while keeping string literals intact
- * so commented examples never produce false positives.
- */
-function stripComments(source: string): string {
-  return source.replace(
-    /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
-    (match, literal) => (literal ? match : ''),
-  );
+function extractStaticString(expr: ts.Expression | undefined): string | null {
+  if (!expr) return null;
+  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+    return expr.text;
+  }
+  return null;
 }
 
-function extractModuleSpecifiers(source: string): string[] {
-  const clean = stripComments(source);
-  const specifiers: string[] = [];
-  const patterns = [
-    /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?(['"])([^'"]+)\1/g,
-    /\bimport\s*\(\s*(['"])([^'"]+)\1\s*\)/g,
-    /\bvi\.mock\s*\(\s*(['"])([^'"]+)\1/g,
-  ];
-  for (const re of patterns) {
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(clean)) !== null) {
-      if (m[2]) specifiers.push(m[2]);
-    }
+function scriptKindFor(fileName: string): ts.ScriptKind {
+  if (fileName.endsWith('.tsx')) return ts.ScriptKind.TSX;
+  if (fileName.endsWith('.jsx')) return ts.ScriptKind.JSX;
+  if (fileName.endsWith('.js') || fileName.endsWith('.mjs') || fileName.endsWith('.cjs')) {
+    return ts.ScriptKind.JS;
   }
+  return ts.ScriptKind.TS;
+}
+
+/**
+ * Extracts all static module specifiers using the TypeScript Compiler API AST:
+ * - `import ... from '...'` and side-effect `import '...'`
+ * - `export ... from '...'`
+ * - `import x = require('...')`
+ * - dynamic `import('...')` / ``import(`...`)``
+ * - `require('...')`
+ * - `vi.mock('...')` / `vi.doMock('...')` / `vi.importActual('...')`
+ */
+export function extractModuleSpecifiersAst(sourceText: string, fileName = 'virtual.ts'): string[] {
+  const sf = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true, scriptKindFor(fileName));
+  const specifiers: string[] = [];
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) {
+      const spec = extractStaticString(node.moduleSpecifier);
+      if (spec) specifiers.push(spec);
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+      const spec = extractStaticString(node.moduleSpecifier);
+      if (spec) specifiers.push(spec);
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      const spec = extractStaticString(node.moduleReference.expression);
+      if (spec) specifiers.push(spec);
+    } else if (ts.isCallExpression(node)) {
+      const arg0 = node.arguments[0];
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const spec = extractStaticString(arg0);
+        if (spec) specifiers.push(spec);
+      } else if (ts.isIdentifier(node.expression) && node.expression.text === 'require') {
+        const spec = extractStaticString(arg0);
+        if (spec) specifiers.push(spec);
+      } else if (
+        ts.isPropertyAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        node.expression.expression.text === 'vi' &&
+        (node.expression.name.text === 'mock' ||
+          node.expression.name.text === 'doMock' ||
+          node.expression.name.text === 'importActual')
+      ) {
+        const spec = extractStaticString(arg0);
+        if (spec) specifiers.push(spec);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sf);
   return specifiers;
 }
 
-function resolvesIntoDomain(fromRepoRelFile: string, specifier: string, forbidden: Domain): boolean {
+export function resolvesIntoDomain(fromRepoRelFile: string, specifier: string, forbidden: Domain): boolean {
   const segmentRe = new RegExp(`(^|/)${forbidden}(/|$)`);
   if (specifier.startsWith('.')) {
     const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(fromRepoRelFile), specifier));
@@ -78,33 +133,111 @@ function resolvesIntoDomain(fromRepoRelFile: string, specifier: string, forbidde
   return segmentRe.test(specifier);
 }
 
-function findCrossDomainViolations(sourceDomain: Domain, forbiddenDomain: Domain): {
-  scannedFiles: number;
-  violations: string[];
-} {
-  const files = DOMAIN_ROOTS[sourceDomain].flatMap(collectSourceFiles);
+function findCrossDomainViolations(
+  domainRoots: Record<Domain, string[]>,
+  sourceDomain: Domain,
+  forbiddenDomain: Domain,
+): { scannedDirs: string[]; scannedFiles: number; violations: string[] } {
+  const scannedDirs = domainRoots[sourceDomain];
+  const files = scannedDirs.flatMap(collectSourceFiles);
   const violations: string[] = [];
   for (const relFile of files) {
     const src = fs.readFileSync(path.join(REPO_ROOT, relFile), 'utf8');
-    for (const spec of extractModuleSpecifiers(src)) {
+    for (const spec of extractModuleSpecifiersAst(src, relFile)) {
       if (resolvesIntoDomain(relFile, spec, forbiddenDomain)) {
         violations.push(`${relFile} -> "${spec}"`);
       }
     }
   }
-  return { scannedFiles: files.length, violations };
+  return { scannedDirs, scannedFiles: files.length, violations };
 }
 
-describe('Single-Repo Domain Boundary Guard (poe1/ vs poe2/)', () => {
+describe('Single-Repo Domain Boundary Guard (AST)', () => {
+  const domainRoots = discoverDomainRoots();
+
+  it('auto-discovers poe1/ and poe2/ domain directories across packages/ and apps/', () => {
+    expect(domainRoots.poe1).toContain('packages/calc/src/poe1');
+    expect(domainRoots.poe1).toContain('apps/web/src/components/poe1');
+    expect(domainRoots.poe1).toContain('apps/web/src/utils/poe1');
+    expect(domainRoots.poe2).toContain('packages/calc/src/poe2');
+    expect(domainRoots.poe2).toContain('packages/codec/src/poe2');
+    expect(domainRoots.poe2).toContain('apps/web/src/components/poe2');
+    expect(domainRoots.poe2).toContain('apps/web/src/utils/poe2');
+  });
+
   it('forbids any poe1/ module or test from importing poe2/ modules', () => {
-    const { scannedFiles, violations } = findCrossDomainViolations('poe1', 'poe2');
+    const { scannedFiles, violations } = findCrossDomainViolations(domainRoots, 'poe1', 'poe2');
     expect(scannedFiles).toBeGreaterThan(0);
     expect(violations).toEqual([]);
   });
 
   it('forbids any poe2/ module or test from importing poe1/ modules', () => {
-    const { scannedFiles, violations } = findCrossDomainViolations('poe2', 'poe1');
+    const { scannedFiles, violations } = findCrossDomainViolations(domainRoots, 'poe2', 'poe1');
     expect(scannedFiles).toBeGreaterThan(0);
     expect(violations).toEqual([]);
+  });
+
+  describe('AST specifier extractor self-tests (anti-bypass & zero false positives)', () => {
+    const cases: Array<{ name: string; code: string; expectedForbidden: boolean }> = [
+      {
+        name: 'catches side-effect import sandwiched between other imports',
+        code: `import './setup.js';\nimport '../poe2/x.js';\nimport { a } from './a.js';`,
+        expectedForbidden: true,
+      },
+      {
+        name: 'catches side-effect import immediately after export const',
+        code: `export const x = 1;\nimport '../poe2/x.js';`,
+        expectedForbidden: true,
+      },
+      {
+        name: 'catches re-export from forbidden domain',
+        code: `export { foo } from '../poe2/foo.js';`,
+        expectedForbidden: true,
+      },
+      {
+        name: 'catches CommonJS require()',
+        code: `const m = require('../poe2/x');`,
+        expectedForbidden: true,
+      },
+      {
+        name: 'catches TypeScript import = require()',
+        code: `import m = require('../poe2/x');`,
+        expectedForbidden: true,
+      },
+      {
+        name: 'catches dynamic import() with single quotes',
+        code: `const m = await import('../poe2/x');`,
+        expectedForbidden: true,
+      },
+      {
+        name: 'catches dynamic import() with no-substitution template literal',
+        code: 'const m = await import(`../poe2/x`);',
+        expectedForbidden: true,
+      },
+      {
+        name: 'catches vi.mock() targeting forbidden domain',
+        code: `vi.mock('../poe2/x', () => ({}));`,
+        expectedForbidden: true,
+      },
+      {
+        name: 'ignores import-like text inside comments and string literals',
+        code: [
+          `// import '../poe2/x.js';`,
+          `/* export * from '../poe2/y.js'; require('../poe2/z'); */`,
+          `const doc = "import '../poe2/x.js'; import('../poe2/y.js');";`,
+          'const tpl = `require("../poe2/z")`;',
+          `import { ok } from '../modDb.js';`,
+        ].join('\n'),
+        expectedForbidden: false,
+      },
+    ];
+
+    it.each(cases)('$name', ({ code, expectedForbidden }) => {
+      const specs = extractModuleSpecifiersAst(code, 'packages/calc/src/poe1/virtual.ts');
+      const hasForbidden = specs.some((spec) =>
+        resolvesIntoDomain('packages/calc/src/poe1/virtual.ts', spec, 'poe2'),
+      );
+      expect(hasForbidden).toBe(expectedForbidden);
+    });
   });
 });

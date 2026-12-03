@@ -67,4 +67,4 @@ export type {
   MinionPerEntityOffence,
   MinionGroupOffenceResult,
 } from './minionOffenceEngine.js';
-export { resolvePoe2OfferingSupportEffects } from './offeringSupportRuntime.js';
+export { resolvePoe2OfferingSupportEffects } from './poe2/offeringSupportRuntime.js';

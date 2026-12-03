@@ -2900,35 +2900,39 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
       (port, viewport) => verifyPoe1NestedClusterWalkthrough(port, viewport)],
     ['poe1', 'fn-poe1-bloodline-ascendancy', 'PoE 1 Bloodline Secondary Ascendancy selector, canvas panel & focus button',
       (port, viewport) => verifyPoe1BloodlineAscendancy(port, viewport)],
-    ['poe1', 'fn-config-filter-and-endgame-jewels', 'ConfigTab Relevant-Only smart filter & PoE 1 Watcher/Forbidden builder',
+    ['both', 'fn-config-filter-and-endgame-jewels', 'ConfigTab Relevant-Only smart filter & PoE 1 Watcher/Forbidden builder',
       (port, viewport) => verifyConfigFilterAndEndgameJewels(port, viewport, builds)],
     ['poe2', 'fn-exp-tree-compare', 'Default-off lazy tree experiment, real comparison and Labs escape hatch',
       (port, viewport) => verifyExperimentalTreeCompare(port, viewport, builds)],
-    ['poe2', 'fn-trade-weighted-sum', 'Both games, three locales, Worker weights and real clipboard',
+    ['both', 'fn-trade-weighted-sum', 'Both games, three locales, Worker weights and real clipboard',
       (port, viewport) => verifyTradeWeightedSum(port, viewport, builds)],
     ['poe2', 'fn-jewel-radius-poe2-workshop', 'PoE 2 jewel radius workshop and real socket equip in three locales',
       (port, viewport) => verifyPoe2JewelWorkshop(port, viewport, builds)],
-    ['poe1', 'fn-anoint-and-tattoo', 'Dual-game anoint recipes, worker ranking, tattoo and Undo',
+    ['both', 'fn-anoint-and-tattoo', 'Dual-game anoint recipes, worker ranking, tattoo and Undo',
       (port, viewport) => verifyAnointAndTattoo(port, viewport, builds)],
     ['poe2', 'fn-poe-ninja-char-url-reject', 'Reject character URLs without game fallback', verifyCharacterUrlRejection],
     ['poe1', 'fn-item-paste-stat-effect-zh', 'CN item paste changes live calculation', verifySimplifiedItemPaste],
     ['poe1', 'fn-item-paste-stat-effect-zh-tw', 'TW item paste changes live calculation', verifyTraditionalItemPaste],
-    ['poe2', 'fn-trilingual-ui-and-calc-parity', 'Both games, three locales, seven tabs, 95% rendered affix localization',
+    ['both', 'fn-trilingual-ui-and-calc-parity', 'Both games, three locales, seven tabs, 95% rendered affix localization',
       (port, viewport) => verifyTrilingualParity(port, viewport, parityBuilds)],
     ['poe1', 'fn-edge-win-canvas-clipboard', 'HiDPI 1.25x Desktop Canvas Wheel Zoom + Real Clipboard + CN Guidance', verifyDesktopClipboard, true],
     ['poe2', 'fn-passive-tree-dealloc-undo', 'Foreign-start Gemling real canvas deallocation and Undo', verifyForeignTree],
-    ['poe1', 'fn-poe1-timeless-jewel-finder', 'Timeless seed search and live LUT equip impact',
+    ['both', 'fn-poe1-timeless-jewel-finder', 'Timeless seed search and live LUT equip impact',
       (port, viewport) => verifyTimelessFinder(port, viewport, builds)],
-    ['poe2', 'fn-items-runes-abyss-workbench', 'PoE 2 Rune Editor + Abyssal Sub-Sockets + Prefix/Suffix Rare Workbench',
+    ['both', 'fn-items-runes-abyss-workbench', 'PoE 2 Rune Editor + Abyssal Sub-Sockets + Prefix/Suffix Rare Workbench',
       verifyItemsRunesAbyssWorkbench],
-    ['poe2', 'fn-skills-dps-sort-and-spectre', 'Dual-game support DPS sort/replace & trilingual Spectre/Companion selector',
+    ['both', 'fn-skills-dps-sort-and-spectre', 'Dual-game support DPS sort/replace & trilingual Spectre/Companion selector',
       verifySkillsDpsSortAndSpectre],
   ];
-  if (only && !definitions.some(([, id]) => id === only)) throw new Error('Unknown functional check: ' + only);
+  const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;
+  if (only && !matchedOnly) throw new Error('Unknown functional check: ' + only);
+  if (only && matchedOnly && gameFilter !== 'all' && matchedOnly[0] !== 'both' && matchedOnly[0] !== gameFilter) {
+    throw new Error(`Conflicting flags: --only ${only} targets "${matchedOnly[0]}", which does not match --game ${gameFilter}`);
+  }
   const checks = [];
   for (const [game, id, title, verify, desktopOnly] of definitions) {
     if (only && id !== only) continue;
-    if (!only && gameFilter !== 'all' && game !== gameFilter) continue;
+    if (!only && gameFilter !== 'all' && game !== 'both' && game !== gameFilter) continue;
     console.log('Checking ' + id + '...');
     const started = Date.now();
     checks.push({ game, id, title, className: game === 'poe2' && id === 'fn-passive-tree-dealloc-undo' ? 'Mercenary' : 'Functional',
@@ -2993,16 +2997,34 @@ function printSummaryTable(results) {
   }
 }
 
+function parseGameFilterArg(argv) {
+  let value;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--game') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error('Missing value for --game. Expected all|poe1|poe2.');
+      }
+      value = next;
+      i++;
+    } else if (arg.startsWith('--game=')) {
+      value = arg.slice('--game='.length);
+    }
+  }
+  const resolved = value === undefined ? 'all' : value;
+  if (resolved !== 'all' && resolved !== 'poe1' && resolved !== 'poe2') {
+    throw new Error(`Invalid --game "${resolved}". Expected all|poe1|poe2.`);
+  }
+  return resolved;
+}
+
 async function main() {
   if (typeof WebSocket !== 'function' || typeof fetch !== 'function') {
     throw new Error('Node 22+ with built-in WebSocket and fetch is required.');
   }
 
-  const gameArgIdx = process.argv.indexOf('--game');
-  const gameFilter = gameArgIdx >= 0 ? process.argv[gameArgIdx + 1] : 'all';
-  if (gameFilter !== 'all' && gameFilter !== 'poe1' && gameFilter !== 'poe2') {
-    throw new Error(`Invalid --game "${gameFilter ?? ''}". Expected all|poe1|poe2.`);
-  }
+  const gameFilter = parseGameFilterArg(process.argv.slice(2));
 
   const allBuilds = loadFixtures();
   const builds = gameFilter === 'all' ? allBuilds : allBuilds.filter((b) => b.game === gameFilter);

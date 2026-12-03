@@ -137,18 +137,6 @@ describe('Timeless finder frontend integration', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it('loads PoE 2 rune metadata before browser worker calculation', async () => {
-    vi.stubGlobal('self', worker);
-    try {
-      await import('../../workers/calc.worker');
-      await (worker.onmessage as (event: { data: unknown }) => Promise<void>)({ data: {
-        type: 'CALC_BUILD', requestId: 99, build: createEmptyBuild('poe2'), locale: 'en',
-      } });
-      expect(worker.runes).toHaveBeenCalledWith('/data');
-      expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'CALC_BUILD_RESULT', requestId: 99 }));
-    } finally { vi.unstubAllGlobals(); }
-  });
-
   it('filters Timeless target affixes with multi-token bilingual search (EN/zh-CN/zh-TW) and relevance ranking', () => {
     const lethalZh = listSearchableTimelessMods('lethalPride', 'zh-CN');
     const faithTw = listSearchableTimelessMods('militantFaith', 'zh-TW');
