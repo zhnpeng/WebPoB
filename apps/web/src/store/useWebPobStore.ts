@@ -568,6 +568,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     replaceBuild: async (nextBuild, options) => {
       set({ treePaintMode: 'shared' });
+      const snapshotBuild = nextBuild;
       const calcPromise = commitBuild(nextBuild, { clearHistory: true });
       // Imported builds may target a historical tree version (old share links). Load
       // that exact passive tree so allocated nodes keep rendering correctly.
@@ -576,17 +577,24 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         await get().ensureOfficialDataLoaded(nextBuild.game, targetVersion);
       }
       await calcPromise;
-      if (options?.autoPickBestSkill && nextBuild.skills.length > 1) {
-        const snapshotId = nextBuild.id;
-        const snapshotSkillId = nextBuild.mainSkillGroupId;
-        const snapshotWs = nextBuild.activeWeaponSet;
+      const hasWeaponSwap = Boolean(
+        nextBuild.equipped['Weapon 1 Swap'] ||
+          nextBuild.equipped['Weapon 2 Swap'] ||
+          (nextBuild.game === 'poe2' && (nextBuild.tree.weaponSet2NodeIds?.length ?? 0) > 0),
+      );
+      if (
+        options?.autoPickBestSkill &&
+        nextBuild.skills.length > 0 &&
+        (nextBuild.skills.length > 1 || hasWeaponSwap) &&
+        get().build === snapshotBuild
+      ) {
+        const startSeq = calcSeq;
         try {
-          const picked = await pickBestSkillInWorker(nextBuild, get().locale);
+          const picked = await pickBestSkillInWorker(snapshotBuild, get().locale);
           const cur = get().build;
           if (
-            cur.id === snapshotId &&
-            cur.mainSkillGroupId === snapshotSkillId &&
-            cur.activeWeaponSet === snapshotWs &&
+            cur === snapshotBuild &&
+            calcSeq === startSeq &&
             picked.changed &&
             picked.totalDps > 0
           ) {
@@ -618,12 +626,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     autoPickBestDpsSkill: async () => {
-      const cur = get().build;
-      if (cur.skills.length === 0) return null;
-      const snapshotId = cur.id;
-      const picked = await pickBestSkillInWorker(cur, get().locale);
+      const snapshotBuild = get().build;
+      if (snapshotBuild.skills.length === 0) return null;
+      const startSeq = calcSeq;
+      const picked = await pickBestSkillInWorker(snapshotBuild, get().locale);
       const latest = get().build;
-      if (latest.id !== snapshotId) return picked;
+      if (latest !== snapshotBuild || calcSeq !== startSeq) return null;
       if (picked.changed && picked.totalDps > 0) {
         let upgraded: Build = {
           ...latest,

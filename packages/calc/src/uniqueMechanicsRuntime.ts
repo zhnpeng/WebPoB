@@ -2685,6 +2685,13 @@ export interface PoolConversionContext {
   socketedJewels?: readonly Item[];
   /** Optional Dexterity value (ensures Dexterity grants 0% Evasion INC under Iron Reflexes). */
   dex?: number;
+  /**
+   * When true, detects & flags `IronReflexes` without locking final `Armour` / `Evasion`
+   * overrides yet so downstream Life->Armour (`Decree of Loyalty`), Mana->Armour
+   * (`Power of Purpose`), `Radiant Faith`, Overcapped Resist, and `Unstoppable Hero`
+   * modifiers are included before Iron Reflexes resolves.
+   */
+  deferIronReflexes?: boolean;
 }
 
 export interface PoolConversionResult {
@@ -2866,7 +2873,7 @@ export function applyPoolConversionsAndKeystones(
     if (!db.flag('IronReflexes')) {
       db.addMod(mkMod('IronReflexes', 'FLAG', true, src));
     }
-    if (!db.flag('IronReflexesApplied')) {
+    if (!ctx.deferIronReflexes && !db.flag('IronReflexesApplied')) {
       const armourEval = db.calcStat('Armour');
       const evasionEval = db.calcStat('Evasion');
 

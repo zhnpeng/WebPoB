@@ -172,4 +172,38 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
     expect(cleanLines.some((line) => line.includes('+110 to maximum Life'))).toBe(true);
     expect(getDisplayItemModEntries(roundTripped.items[rtBodyId!]!.explicits).length).toBeGreaterThan(0);
   });
+
+  it('matches Traditional Chinese (zh-TW) class and ascendancy names including zhTw overlay labels', async () => {
+    const { getClassesForGame } = await import('@webpob/data');
+    // 1. Direct Traditional Chinese ascendancy via Simplified fallback (`死靈師` -> Necromancer)
+    const necroBuild = parseCharacterJsonToBuild({
+      game: 'poe1',
+      itemsJson: JSON.stringify({
+        character: { name: 'TW_Necro', class: '死靈師', level: 92 },
+        items: [],
+      }),
+    });
+    expect(necroBuild.classId).toBe('Witch');
+    expect(necroBuild.ascendancyId).toBe('Necromancer');
+
+    // 2. Taiwan-specific zhTw overlay label (e.g. `秘術家` vs custom `zhTw` override)
+    const classes = getClassesForGame('poe1');
+    const ranger = classes.find((c) => c.id === 'Ranger')!;
+    const pathfinder = ranger.ascendancies.find((a) => a.id === 'Pathfinder')!;
+    const prevZhTw = pathfinder.name.zhTw;
+    pathfinder.name.zhTw = '藥俠';
+    try {
+      const pfBuild = parseCharacterJsonToBuild({
+        game: 'poe1',
+        itemsJson: JSON.stringify({
+          character: { name: 'TW_Pathfinder', class: '藥俠', level: 96 },
+          items: [],
+        }),
+      });
+      expect(pfBuild.classId).toBe('Ranger');
+      expect(pfBuild.ascendancyId).toBe('Pathfinder');
+    } finally {
+      pathfinder.name.zhTw = prevZhTw;
+    }
+  });
 });

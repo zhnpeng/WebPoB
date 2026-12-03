@@ -14,6 +14,7 @@ import {
   getGemsForGame,
   getTreeForGame,
 } from '@webpob/data';
+import { toSimplifiedZh } from '@webpob/i18n';
 
 export interface GggCharacterPayload {
   name?: string;
@@ -259,11 +260,14 @@ export function parseCharacterJsonToBuild(params: {
   const rawClass = typeof charMeta?.class === 'string' ? charMeta.class.trim() : '';
   if (rawClass) {
     const rawClassLower = rawClass.toLowerCase();
+    const rawClassSimplified = toSimplifiedZh(rawClass);
     const exactClass = classes.find(
       (c) =>
         c.id.toLowerCase() === rawClassLower ||
         c.name.en.toLowerCase() === rawClassLower ||
-        c.name.zh === rawClass,
+        c.name.zh === rawClass ||
+        c.name.zhTw === rawClass ||
+        c.name.zh === rawClassSimplified,
     );
     if (exactClass) {
       classId = exactClass.id;
@@ -273,7 +277,9 @@ export function parseCharacterJsonToBuild(params: {
           (a) =>
             a.id.toLowerCase() === rawClassLower ||
             a.name.en.toLowerCase() === rawClassLower ||
-            a.name.zh === rawClass,
+            a.name.zh === rawClass ||
+            a.name.zhTw === rawClass ||
+            a.name.zh === rawClassSimplified,
         );
         if (asc) {
           classId = c.id;
@@ -306,10 +312,13 @@ export function parseCharacterJsonToBuild(params: {
   const matchGemId = (gemName: string): string | undefined => {
     const clean = cleanGggName(gemName).replace(/\s+Support$/i, '').toLowerCase();
     if (!clean) return undefined;
+    const cleanSimplified = toSimplifiedZh(clean);
     const found = gemsCatalog.find(
       (g) =>
         g.name.en.replace(/\s+Support$/i, '').toLowerCase() === clean ||
-        g.name.zh.toLowerCase() === clean,
+        g.name.zh.toLowerCase() === clean ||
+        g.name.zhTw?.toLowerCase() === clean ||
+        g.name.zh.toLowerCase() === cleanSimplified,
     );
     return found?.id;
   };

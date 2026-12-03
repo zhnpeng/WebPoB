@@ -788,7 +788,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^赞颂以阿曼娜姆之名亵渎的 (\d+) 个灵魂 范围内的天赋被深渊抑制 渎灵会使物品不稳定。$/, toEn: (_, n) => `Honouring ${n} souls desecrated in the name of Amanamu\nPassives in radius are Conquered by the Abyss\nDesecration makes this item Unstable` },
   { zhPattern: /^纪念 (\d+) 件(欧罗什|歐羅什|沃拉娜|梅德韦德|梅德韋德)世系值得传唱的事迹 范围内的天赋被卡古兰抑制$/, toEn: (_, n, name) => `Remembrancing ${n} songworthy deeds by the line of ${name === '欧罗什' || name === '歐羅什' ? 'Olroth' : name === '梅德韦德' || name === '梅德韋德' ? 'Medved' : 'Vorana'}\nPassives in radius are Conquered by the Kalguur` },
   { zhPattern: /^纪念 (\d+) 件(欧罗什|歐羅什|沃拉娜|梅德韦德|梅德韋德)世系值得传唱的事迹$/, toEn: (_, n, name) => `Remembrancing ${n} songworthy deeds by the line of ${name === '欧罗什' || name === '歐羅什' ? 'Olroth' : name === '梅德韦德' || name === '梅德韋德' ? 'Medved' : 'Vorana'}` },
-  { zhPattern: /^每有高于 0% 的 (\d+(?:\.\d+)?)% 混沌抗性(?:上限)?[，,]?\s*将(?:最大生命|生命上限)的 (\d+(?:\.\d+)?)% 转化为双倍的护甲$/, toEn: (_, res, life) => `Convert ${life}% of maximum Life to twice as much Armour per ${res}% Chaos Resistance above 0%` },
+  { zhPattern: /^每有(?:高[于於]|超[过過])\s*0%\s*的\s*(\d+(?:\.\d+)?)%\s*混沌抗性(?:上限)?[，,]?\s*[将將](?:最大生命|生命上限)的\s*(\d+(?:\.\d+)?)%\s*[转轉]化[为為](?:[双雙]|[两兩])倍的[护護]甲$/, toEn: (_, res, life) => `Convert ${life}% of maximum Life to twice as much Armour per ${res}% Chaos Resistance above 0%` },
   { zhPattern: /^具有能量[护護]盾[时時][，,]?\s*以[护護]甲的 (\d+)% 防[守御禦]$/, toEn: (_, n) => `Defend with ${n}% of Armour while you have Energy Shield` },
   { zhPattern: /^未[处處][于於]低能量[护護]盾[时時][，,]?\s*以[护護]甲的 (\d+)% 防[守御禦]$/, toEn: (_, n) => `Defend with ${n}% of Armour while not on Low Energy Shield` },
   { zhPattern: /^以[护護]甲的 (\d+)% 防[守御禦]$/, toEn: (_, n) => `Defend with ${n}% of Armour` },

@@ -20,6 +20,15 @@ const UTILITY_SKILL_NAME_RE =
 const MOVEMENT_FALLBACK_NAME_RE =
   /^(?:flame dash|frostblink|leap slam|shield charge|whirling blades|lightning warp|smoke mine|bodyswap|blink arrow)$/i;
 
+function isMetaTriggerGemDef(def: GemDefinition): boolean {
+  return (
+    def.tags.some((t) => /^meta$/i.test(t.trim())) ||
+    /^(?:cast on .+|cast when .+|barrier invocation|elemental invocation|reaper's invocation|spellslinger)$/i.test(
+      def.name.en.trim(),
+    )
+  );
+}
+
 function resolvePrimaryActiveGemDef(
   game: Build['game'],
   group: SkillGroup,
@@ -34,7 +43,14 @@ function resolvePrimaryActiveGemDef(
   }
   if (activeDefs.length === 0) return undefined;
   const idx = group.mainActiveSkillIndex ?? 1;
-  return activeDefs[Math.max(0, Math.min(activeDefs.length - 1, idx - 1))] ?? activeDefs[0];
+  const primary = activeDefs[Math.max(0, Math.min(activeDefs.length - 1, idx - 1))] ?? activeDefs[0]!;
+  // For Meta trigger groups (e.g. PoE 2 `Cast on Critical` + `Comet`), inspect the socketed
+  // non-utility payload active gem so the group stays eligible as a damage candidate.
+  if (isMetaTriggerGemDef(primary) && activeDefs.length > 1) {
+    const payload = activeDefs.find((d) => d !== primary && classifySkillCandidate(d) === 'damage');
+    if (payload) return payload;
+  }
+  return primary;
 }
 
 function classifySkillCandidate(

@@ -3,9 +3,16 @@ import type { CalcOutput } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
-const mocks = vi.hoisted(() => ({ calculate: vi.fn(), warm: vi.fn(), treeLoaded: vi.fn(() => true), tree: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  calculate: vi.fn(),
+  pickBest: vi.fn(),
+  warm: vi.fn(),
+  treeLoaded: vi.fn(() => true),
+  tree: vi.fn(),
+}));
 vi.mock('../workers/calcWorkerClient', () => ({
   calculateBuildInWorker: mocks.calculate,
+  pickBestSkillInWorker: mocks.pickBest,
   warmCalcWorker: mocks.warm,
   bootCalcWorkerEarly: vi.fn(),
 }));
@@ -34,6 +41,7 @@ describe('URL imports and worker calculation settlement', () => {
     vi.resetModules();
     vi.unstubAllGlobals();
     mocks.calculate.mockReset().mockImplementation(() => new Promise(() => {}));
+    mocks.pickBest.mockReset().mockImplementation(() => new Promise(() => {}));
     mocks.treeLoaded.mockReset().mockReturnValue(true);
     mocks.tree.mockReset();
     location('?import=example');
@@ -139,5 +147,150 @@ describe('URL imports and worker calculation settlement', () => {
     calculation.resolve(createEmptyCalcOutput(build));
     await loading;
     expect(store.getState()).toMatchObject({ dataLoading: false, calcReady: true });
+  });
+
+  it('discards stale pickBestSkillInWorker result during replaceBuild if user edits config before worker settles', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const base = createEmptyBuild('poe2');
+    const imported = {
+      ...base,
+      id: 'wegame-race-build',
+      mainSkillGroupId: 'sg1',
+      activeWeaponSet: 1 as const,
+      skills: [
+        { id: 'sg1', label: 'Skill 1', enabled: true, gems: [] },
+        { id: 'sg2', label: 'Skill 2', enabled: true, gems: [] },
+      ],
+    };
+    const initialCalc = deferred<CalcOutput>();
+    const userEditCalc = deferred<CalcOutput>();
+    const pickDeferred = deferred<{
+      mainSkillGroupId: string;
+      activeWeaponSet: 1 | 2;
+      totalDps: number;
+      skillName: { en: string; zh: string };
+      changed: boolean;
+      output: CalcOutput;
+    }>();
+    mocks.calculate
+      .mockReturnValueOnce(initialCalc.promise)
+      .mockReturnValueOnce(userEditCalc.promise);
+    mocks.pickBest.mockReturnValueOnce(pickDeferred.promise);
+
+    const replacing = store.getState().replaceBuild(imported, { autoPickBestSkill: true });
+    const initialOut = createEmptyCalcOutput(imported);
+    initialOut.offence.totalDps = 1000;
+    initialCalc.resolve(initialOut);
+    await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
+
+    // User modifies config while worker is still choosing best skill
+    store.getState().updateConfig({ powerCharges: 3 });
+    expect(store.getState().build.config.powerCharges).toBe(3);
+
+    // Stale pickBest result arrives AFTER user edit -> must be discarded and not cancel userEditCalc!
+    const staleOut = createEmptyCalcOutput(imported);
+    staleOut.offence.totalDps = 99999;
+    pickDeferred.resolve({
+      mainSkillGroupId: 'sg2',
+      activeWeaponSet: 2,
+      totalDps: 99999,
+      skillName: { en: 'Stale Skill', zh: '过期技能' },
+      changed: true,
+      output: staleOut,
+    });
+    await replacing;
+
+    expect(store.getState().build.mainSkillGroupId).toBe('sg1');
+    expect(store.getState().build.config.powerCharges).toBe(3);
+    expect(store.getState().calc).not.toBe(staleOut);
+    expect(store.getState().calcReady).toBe(false);
+
+    // User's latest calculation still settles normally (not cancelled by stale ++calcSeq)
+    const freshOut = createEmptyCalcOutput(store.getState().build);
+    freshOut.offence.totalDps = 42000;
+    userEditCalc.resolve(freshOut);
+    await vi.waitFor(() => expect(store.getState().calcReady).toBe(true));
+    expect(store.getState().calc).toBe(freshOut);
+  });
+
+  it('discards stale autoPickBestDpsSkill result if user edits build mid-flight', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const base = {
+      ...createEmptyBuild('poe2'),
+      id: 'manual-pick-race',
+      mainSkillGroupId: 'sg1',
+      activeWeaponSet: 1 as const,
+      skills: [
+        { id: 'sg1', label: 'Skill 1', enabled: true, gems: [] },
+        { id: 'sg2', label: 'Skill 2', enabled: true, gems: [] },
+      ],
+    };
+    store.setState({ build: base, calcReady: true });
+
+    const userEditCalc = deferred<CalcOutput>();
+    const pickDeferred = deferred<{
+      mainSkillGroupId: string;
+      activeWeaponSet: 1 | 2;
+      totalDps: number;
+      skillName: { en: string; zh: string };
+      changed: boolean;
+      output: CalcOutput;
+    }>();
+    mocks.calculate.mockReturnValueOnce(userEditCalc.promise);
+    mocks.pickBest.mockReturnValueOnce(pickDeferred.promise);
+
+    const picking = store.getState().autoPickBestDpsSkill();
+    store.getState().updateConfig({ frenzyCharges: 4 });
+
+    const staleOut = createEmptyCalcOutput(base);
+    staleOut.offence.totalDps = 88888;
+    pickDeferred.resolve({
+      mainSkillGroupId: 'sg2',
+      activeWeaponSet: 2,
+      totalDps: 88888,
+      skillName: { en: 'Stale Skill', zh: '过期技能' },
+      changed: true,
+      output: staleOut,
+    });
+    const res = await picking;
+    expect(res).toBeNull();
+    expect(store.getState().build.mainSkillGroupId).toBe('sg1');
+    expect(store.getState().build.config.frenzyCharges).toBe(4);
+    expect(store.getState().calc).not.toBe(staleOut);
+
+    const freshOut = createEmptyCalcOutput(store.getState().build);
+    freshOut.offence.totalDps = 55000;
+    userEditCalc.resolve(freshOut);
+    await vi.waitFor(() => expect(store.getState().calcReady).toBe(true));
+    expect(store.getState().calc).toBe(freshOut);
+  });
+
+  it('runs auto-pick on single-skill builds that have a second weapon set (WS1/WS2 swap)', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const swapBuild = {
+      ...createEmptyBuild('poe2'),
+      id: 'single-skill-swap',
+      mainSkillGroupId: 'sg1',
+      activeWeaponSet: 1 as const,
+      equipped: { 'Weapon 1 Swap': 'swap_staff' },
+      skills: [{ id: 'sg1', label: 'Only Skill', enabled: true, gems: [] }],
+    };
+    const initialOut = createEmptyCalcOutput(swapBuild);
+    const ws2Out = createEmptyCalcOutput(swapBuild);
+    ws2Out.offence.totalDps = 75000;
+    mocks.calculate.mockResolvedValueOnce(initialOut);
+    mocks.pickBest.mockResolvedValueOnce({
+      mainSkillGroupId: 'sg1',
+      activeWeaponSet: 2,
+      totalDps: 75000,
+      skillName: { en: 'Only Skill', zh: '单技能' },
+      changed: true,
+      output: ws2Out,
+    });
+
+    await store.getState().replaceBuild(swapBuild, { autoPickBestSkill: true });
+    expect(mocks.pickBest).toHaveBeenCalledTimes(1);
+    expect(store.getState().build.activeWeaponSet).toBe(2);
+    expect(store.getState().calc).toBe(ws2Out);
   });
 });

@@ -303,13 +303,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   const rawLifeEval = db.calcStat('Life');
   const lifeConvToEsPct = Math.min(100, Math.max(0, db.sum('BASE', 'LifeConvertToES')));
+  let unscaledLifeConvEsBase = 0;
   if (
     build.game !== 'poe1' &&
     lifeConvToEsPct > 0 &&
     (build.game === 'poe2' ? rawLifeEval.base > 0 : rawLifeEval.total > 1)
   ) {
-    const convertedBase = Math.round(rawLifeEval.base * (lifeConvToEsPct / 100));
-    db.addMod({ name: 'EnergyShield', type: 'BASE', value: convertedBase, flags: 0, keywordFlags: 0, source: 'Life Converted to Energy Shield' });
+    unscaledLifeConvEsBase = Math.round(rawLifeEval.base * (lifeConvToEsPct / 100));
+    db.addMod({ name: 'EnergyShield', type: 'BASE', value: unscaledLifeConvEsBase, flags: 0, keywordFlags: 0, source: 'Life Converted to Energy Shield' });
   }
 
   const poe2LifeTotalExtra = build.game === 'poe2' ? db.sum('BASE', 'LifeTotal') : 0;
@@ -410,6 +411,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     equippedItems: nonFlaskEquippedForUniques,
     socketedJewels: allJewelItems,
     dex,
+    deferIronReflexes: true,
   });
   // Power of Purpose (80% of Maximum Mana converted to twice that much Armour)
   if (timelessEval.powerOfPurpose) {
@@ -597,8 +599,24 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const rawTotalLifeConvPct = lifeConvToEsPct + rawLifeConvToArmourPct;
   const totalLifeConvPct = Math.min(100, rawTotalLifeConvPct);
   const lifeConvScale = rawTotalLifeConvPct > 100 ? 100 / rawTotalLifeConvPct : 1;
+  const effLifeConvToEsPct = lifeConvToEsPct * lifeConvScale;
   const effLifeConvToArmourPct = rawLifeConvToArmourPct * lifeConvScale;
   const lifeToArmourRatePct = effLifeConvToArmourPct + rawLifeGainAsArmourPct;
+  // Keep combined Life -> ES + Life -> Armour conversion proportionally capped at 100% of Life.
+  if (build.game !== 'poe1' && lifeConvScale < 1 && unscaledLifeConvEsBase > 0) {
+    const scaledLifeConvEsBase = Math.round(rawLifeEval.base * (effLifeConvToEsPct / 100));
+    const esConvDelta = scaledLifeConvEsBase - unscaledLifeConvEsBase;
+    if (esConvDelta !== 0) {
+      db.addMod({
+        name: 'EnergyShield',
+        type: 'BASE',
+        value: esConvDelta,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Life Converted to Energy Shield (100% Conversion Cap Scale)',
+      });
+    }
+  }
   if (!lifeOverriddenOne && lifeToArmourRatePct > 0 && lifeEval.base > 0) {
     const convertedArmourBase = Math.round(lifeEval.base * (lifeToArmourRatePct / 100));
     if (convertedArmourBase > 0) {
@@ -871,24 +889,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     });
   }
 
-  // Re-run Iron Reflexes pool conversion if Radiant Faith or Overcap Resist added Base/INC Armour or Evasion
-  const finalPoolConvRes =
-    ironReflexes &&
-    (hasRadiantFaith ||
-      db.flag('ArmourIncPerOvercappedFireRes') ||
-      db.flag('ArmourIncPerUncappedFireRes') ||
-      db.flag('EvasionIncPerOvercappedColdRes') ||
-      db.flag('EvasionIncPerUncappedColdRes'))
-      ? applyPoolConversionsAndKeystones({
-          game: build.game,
-          db,
-          allocatedNodes: allAllocatedNodeDefs,
-          equippedItems: nonFlaskEquippedForUniques,
-          socketedJewels: allJewelItems,
-          dex,
-        })
-      : poolConvRes;
-
   if (db.flag('EsIncAppliesToWardInstead')) {
     const esIncVal = db.calcStat('EnergyShield').incPct;
     if (esIncVal !== 0) {
@@ -926,6 +926,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       }
     }
   }
+  // Resolve deferred Iron Reflexes AFTER all late Armour/Evasion contributors
+  // (Power of Purpose, Decree of Loyalty Life->Armour, Radiant Faith, Overcapped Resist, Unstoppable Hero)
+  // have been added to `db`, so Iron Reflexes evaluates cleanly once with full pools.
+  const finalPoolConvRes = ironReflexes
+    ? applyPoolConversionsAndKeystones({
+        game: build.game,
+        db,
+        allocatedNodes: allAllocatedNodeDefs,
+        equippedItems: nonFlaskEquippedForUniques,
+        socketedJewels: allJewelItems,
+        dex,
+      })
+    : poolConvRes;
   if (ruleset.supportsSpirit && db.flag('NoSpiritFromEquipment')) {
     const equipBaseSpirit = db
       .calcStat('Spirit')
@@ -1020,7 +1033,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   // Corrupted Soul / Replica Soul Tether / Presence of Chayula: Gain/Convert X% of Maximum Life to Maximum Energy Shield
   const lifeAsExtraEsPct = Math.max(0, db.sum('BASE', 'LifeAsExtraES'));
   const totalLifeToEsPct =
-    lifeAsExtraEsPct + (build.game === 'poe1' && rawLifeEval.total > 1 ? lifeConvToEsPct : 0);
+    lifeAsExtraEsPct + (build.game === 'poe1' && rawLifeEval.total > 1 ? effLifeConvToEsPct : 0);
   let extraEsFromLife = 0;
   if (totalLifeToEsPct > 0 && rawLifeEval.total > 1 && db.calcStat('EnergyShield').total >= 0) {
     // Only add if Energy Shield is not overridden to 0 (e.g. The Agnostic / Black Scythe Training)

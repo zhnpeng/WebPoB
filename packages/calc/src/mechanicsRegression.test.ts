@@ -5242,5 +5242,220 @@ Implicits: 2
       expect(picked.changed).toBe(true);
       expect(picked.totalDps).toBeGreaterThan(0);
     });
+
+    it('preserves Decree of Loyalty Life->Armour conversion when combined with Iron Reflexes', () => {
+      const base = createSamplePoe2Build();
+      const decreeChest: Item = {
+        id: 'decree_ir_chest',
+        name: 'Decree of Loyalty',
+        baseName: 'Ancient Mail',
+        rarity: 'UNIQUE',
+        slotType: 'Body Armour',
+        quality: 0,
+        armourStats: { armour: 400 },
+        localStatsPrecomputed: true,
+        implicits: [],
+        explicits: [
+          'Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%',
+        ],
+      };
+      const evasionBoots: Item = {
+        id: 'ir_eva_boots',
+        name: 'Swift Greaves',
+        baseName: 'Laced Boots',
+        rarity: 'RARE',
+        slotType: 'Boots',
+        quality: 0,
+        armourStats: { evasion: 500 },
+        localStatsPrecomputed: true,
+        implicits: [],
+        explicits: ['+75% to Chaos Resistance'],
+      };
+      const irHelm: Item = {
+        id: 'ir_keystone_helm',
+        name: 'IR Test Helm',
+        baseName: 'Iron Crown',
+        rarity: 'RARE',
+        slotType: 'Helmet',
+        quality: 0,
+        implicits: [],
+        explicits: ['Converts all Evasion Rating to Armour'],
+      };
+
+      const withoutIr: Build = {
+        ...base,
+        items: { ...base.items, [decreeChest.id]: decreeChest, [evasionBoots.id]: evasionBoots },
+        equipped: {
+          'Body Armour': decreeChest.id,
+          Boots: evasionBoots.id,
+        },
+      };
+      const withIrOnly: Build = {
+        ...base,
+        items: { ...base.items, [evasionBoots.id]: evasionBoots, [irHelm.id]: irHelm },
+        equipped: {
+          Boots: evasionBoots.id,
+          Helmet: irHelm.id,
+        },
+      };
+      const withBoth: Build = {
+        ...base,
+        items: {
+          ...base.items,
+          [decreeChest.id]: decreeChest,
+          [evasionBoots.id]: evasionBoots,
+          [irHelm.id]: irHelm,
+        },
+        equipped: {
+          'Body Armour': decreeChest.id,
+          Boots: evasionBoots.id,
+          Helmet: irHelm.id,
+        },
+      };
+
+      const outNoIr = calculateBuild(withoutIr);
+      const outIrOnly = calculateBuild(withIrOnly);
+      const outBoth = calculateBuild(withBoth);
+
+      expect(outBoth.defence.evasion).toBe(0);
+      // Both converted Life->Armour and converted Evasion->Armour must be present under Iron Reflexes
+      expect(outBoth.defence.armour).toBeGreaterThan(outNoIr.defence.armour + 400);
+      expect(outBoth.defence.armour).toBeGreaterThan(outIrOnly.defence.armour + 1500);
+    });
+
+    it('caps combined Life->ES and Life->Armour conversions proportionally at 100% of maximum Life', () => {
+      const base = createSamplePoe2Build();
+      const lifeToEsRing: Item = {
+        id: 'cap_es_ring',
+        name: 'Conversion Ring',
+        baseName: 'Iron Ring',
+        rarity: 'RARE',
+        slotType: 'Ring 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['50% of Maximum Life Converted to Energy Shield', '+75% to Chaos Resistance'],
+      };
+      const decreeChest: Item = {
+        id: 'cap_decree_chest',
+        name: 'Decree of Loyalty',
+        baseName: 'Ancient Mail',
+        rarity: 'UNIQUE',
+        slotType: 'Body Armour',
+        quality: 0,
+        armourStats: { armour: 0 },
+        localStatsPrecomputed: true,
+        implicits: [],
+        explicits: [
+          'Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%',
+        ],
+      };
+
+      const esOnlyOut = calculateBuild({
+        ...base,
+        items: { ...base.items, [lifeToEsRing.id]: lifeToEsRing },
+        equipped: { 'Ring 1': lifeToEsRing.id },
+      });
+      const bothOut = calculateBuild({
+        ...base,
+        items: { ...base.items, [lifeToEsRing.id]: lifeToEsRing, [decreeChest.id]: decreeChest },
+        equipped: { 'Ring 1': lifeToEsRing.id, 'Body Armour': decreeChest.id },
+      });
+
+      // 50% Life->ES + 75% Life->Armour = 125% raw -> total Life converted caps at 100% (Life=1)
+      // and Life->ES scales down by 100/125 = 0.8 (strictly lower than uncontested 50% ES conversion)
+      expect(bothOut.defence.life).toBe(1);
+      expect(bothOut.defence.energyShield).toBeLessThan(esOnlyOut.defence.energyShield);
+      expect(bothOut.defence.energyShield).toBeGreaterThan(0);
+      expect(bothOut.defence.armour).toBeGreaterThan(0);
+    });
+
+    it('parses Traditional Chinese Decree of Loyalty modifiers identically to English', () => {
+      const base = createSamplePoe2Build();
+      const makeChest = (explicits: string[]): Item => ({
+        id: 'decree_tw_chest',
+        name: 'Decree of Loyalty',
+        baseName: 'Ancient Mail',
+        rarity: 'UNIQUE',
+        slotType: 'Body Armour',
+        quality: 0,
+        armourStats: { armour: 300, energyShield: 200 },
+        localStatsPrecomputed: true,
+        implicits: [],
+        explicits,
+      });
+      const resRing: Item = {
+        id: 'decree_tw_ring',
+        name: 'Chaos Res Ring',
+        baseName: 'Iron Ring',
+        rarity: 'RARE',
+        slotType: 'Ring 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['+60% to Chaos Resistance'],
+      };
+
+      const enChest = makeChest([
+        'Convert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%',
+        'Defend with 150% of Armour while you have Energy Shield',
+        'Damage over Time cannot bypass your Energy Shield',
+      ]);
+      const zhTwChest = makeChest([
+        '每有高於 0% 的 1% 混沌抗性，將最大生命的 1% 轉化為雙倍的護甲',
+        '具有能量護盾時，以護甲的 150% 防禦',
+        '持續傷害無法穿透你的能量護盾',
+      ]);
+
+      const cfgWithEs = {
+        ...base.config,
+        rawInputs: { ...base.config.rawInputs, conditionHaveEnergyShield: true },
+      };
+      const enOut = calculateBuild({
+        ...base,
+        config: cfgWithEs,
+        items: { ...base.items, [enChest.id]: enChest, [resRing.id]: resRing },
+        equipped: { 'Body Armour': enChest.id, 'Ring 1': resRing.id },
+      });
+      const zhTwOut = calculateBuild({
+        ...base,
+        config: cfgWithEs,
+        items: { ...base.items, [zhTwChest.id]: zhTwChest, [resRing.id]: resRing },
+        equipped: { 'Body Armour': zhTwChest.id, 'Ring 1': resRing.id },
+      });
+
+      expect(zhTwOut.defence.life).toBe(enOut.defence.life);
+      expect(zhTwOut.defence.armour).toBe(enOut.defence.armour);
+      expect(zhTwOut.defence.armourDefendPct).toBe(150);
+      expect(zhTwOut.defence.physDamageReduction).toBe(enOut.defence.physDamageReduction);
+      expect(zhTwOut.defence.dotCannotBypassEs).toBe(true);
+    });
+
+    it('pickBestDpsSkillAndWeaponSet keeps PoE 2 Meta trigger groups with socketed payload damage spells eligible', () => {
+      const base = createSamplePoe2Build();
+      const build: Build = {
+        ...base,
+        mainSkillGroupId: 'sg_mark',
+        skills: [
+          {
+            id: 'sg_mark',
+            label: 'Freezing Mark',
+            enabled: true,
+            gems: [{ instanceId: 'g_mark', gemId: 'poe2_freezingmark', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_coc_comet',
+            label: 'Cast on Critical Comet',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_coc', gemId: 'poe2_castoncritical', level: 20, quality: 0, enabled: true },
+              { instanceId: 'g_comet', gemId: 'poe2_comet', level: 20, quality: 20, enabled: true },
+            ],
+          },
+        ],
+      };
+
+      const picked = pickBestDpsSkillAndWeaponSet(build);
+      expect(picked.mainSkillGroupId).toBe('sg_coc_comet');
+      expect(picked.totalDps).toBeGreaterThan(0);
+    });
   });
 });
