@@ -30,6 +30,7 @@ const loadedUniquesFlag: Partial<Record<GameId, boolean>> = {};
 const uniqueNameEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const uniqueNameZhToEn: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const uniqueNameEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
+const uniqueNameEnToOfficialBaseZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const uniqueBaseEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const uniqueBaseEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 
@@ -45,10 +46,21 @@ const CURATED_UNIQUE_LOCALIZATIONS: Record<GameId, Readonly<Record<string, { zh:
     'that which was taken': { zh: '被夺之物', zhTw: '被奪之物' },
   },
   poe2: {
-    'against the darkness': { zh: '抗击黑暗', zhTw: '力抗黑暗' },
-    'from nothing': { zh: '无中生有', zhTw: '無中生有' },
-    'prism of belief': { zh: '信念棱镜', zhTw: '信仰稜鏡' },
+    'against the darkness': { zh: '抗衡黑暗', zhTw: '力抗黑暗' },
+    'from nothing': { zh: '无根之源', zhTw: '無中生有' },
+    'prism of belief': { zh: '信念的棱镜', zhTw: '信仰稜鏡' },
     megalomaniac: { zh: '妄想症', zhTw: '妄想症' },
+  },
+};
+
+/** Legacy/community zh-CN unique aliases retained for reverse lookup when importing Chinese text. */
+const LEGACY_UNIQUE_ZH_TO_EN: Record<GameId, Readonly<Record<string, string>>> = {
+  poe1: {},
+  poe2: {
+    抗击黑暗: 'Against the Darkness',
+    无中生有: 'From Nothing',
+    从无到有: 'From Nothing',
+    信念棱镜: 'Prism of Belief',
   },
 };
 
@@ -56,6 +68,7 @@ export function refreshUniqueLocaleIndex(game: GameId): void {
   uniqueNameEnToZh[game].clear();
   uniqueNameZhToEn[game].clear();
   uniqueNameEnToZhTw[game].clear();
+  uniqueNameEnToOfficialBaseZh[game].clear();
   uniqueBaseEnToZh[game].clear();
   uniqueBaseEnToZhTw[game].clear();
   for (const u of registeredUniques[game]) {
@@ -63,6 +76,9 @@ export function refreshUniqueLocaleIndex(game: GameId): void {
     if (u.zh) {
       if (!uniqueNameEnToZh[game].has(enKey)) uniqueNameEnToZh[game].set(enKey, u.zh);
       if (!uniqueNameZhToEn[game].has(u.zh)) uniqueNameZhToEn[game].set(u.zh, u.en);
+      if (u.bz && !uniqueNameEnToOfficialBaseZh[game].has(enKey)) {
+        uniqueNameEnToOfficialBaseZh[game].set(enKey, u.bz);
+      }
     }
     if (u.zhTw && !uniqueNameEnToZhTw[game].has(enKey)) {
       uniqueNameEnToZhTw[game].set(enKey, u.zhTw);
@@ -94,12 +110,24 @@ export function lookupUniqueNameEnFromZh(zhName: string, game: GameId): string |
   if (!trimmed) return undefined;
   const fromCatalog = uniqueNameZhToEn[game].get(trimmed);
   if (fromCatalog) return fromCatalog;
+  const fromLegacy = LEGACY_UNIQUE_ZH_TO_EN[game][trimmed];
+  if (fromLegacy) return fromLegacy;
   for (const [enKey, entry] of Object.entries(CURATED_UNIQUE_LOCALIZATIONS[game])) {
     if (entry.zh === trimmed || entry.zhTw === trimmed) {
       return enKey.replace(/(^|\s)([a-z])/g, (_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
     }
   }
   return undefined;
+}
+
+/**
+ * Returns the verified Simplified Chinese base type paired with a specific Unique item
+ * in the synced catalog (used to avoid sending mismatched `(name, type)` pairs to Tencent Trade).
+ */
+export function lookupUniqueOfficialBaseZh(enName: string, game: GameId): string | undefined {
+  const key = enName.trim().toLowerCase();
+  if (!key) return undefined;
+  return uniqueNameEnToOfficialBaseZh[game].get(key);
 }
 
 export function lookupUniqueBaseNameZh(enBaseName: string, game: GameId): string | undefined {

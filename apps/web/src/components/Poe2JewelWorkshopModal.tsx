@@ -7,9 +7,9 @@ import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { resolveJewelRadiusSpec } from '../utils/jewelRadius';
 
 const names = [
-  ['Against the Darkness', '抗击黑暗'], ['Controlled Metamorphosis', '可控变形'],
-  ['From Nothing', '从无到有'], ['Undying Hate', '不朽之恨'],
-  ['Heroic Tragedy', '英雄的悲歌'], ['Prism of Belief', '信仰棱镜'], ['Time-Lost', '时迭珠宝'],
+  ['Against the Darkness', '抗衡黑暗'], ['Controlled Metamorphosis', '可控变形'],
+  ['From Nothing', '无根之源'], ['Undying Hate', '不朽之恨'],
+  ['Heroic Tragedy', '英雄的悲歌'], ['Prism of Belief', '信念的棱镜'], ['Time-Lost', '时迭珠宝'],
 ] as const;
 const rings = ['Very Small', 'Small', 'Medium-Small', 'Medium', 'Medium-Large', 'Large', 'Very Large', 'Massive'];
 const ringZh = ['极小型', '小型', '中小型', '中型', '中大型', '大型', '极大型', '巨型'];

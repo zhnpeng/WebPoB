@@ -382,6 +382,7 @@ function buildTradeQuery(
   game: 'poe1' | 'poe2',
   slot: EquipmentSlotId,
   filters: Record<TradeFilterId, TradeFilterState>,
+  status: 'any' | 'securable' | 'online' = 'any',
 ): TradeQueryPayload {
   const statFilters: Array<{ id: string; value: { min: number }; disabled: boolean }> = [];
   const extraFilters: Record<string, unknown> = {};
@@ -412,7 +413,7 @@ function buildTradeQuery(
 
   return {
     query: {
-      status: { option: 'any' },
+      status: { option: status },
       stats: [{ type: 'and', filters: statFilters }],
       filters: extraFilters,
     },
@@ -486,7 +487,7 @@ export function GearSummaryDrawer({
   onSelectSlot: (slot: EquipmentSlotId) => void;
   onSelectJewelSocket?: (nodeId: number) => void;
 }) {
-  const { locale, build, treeRevision } = useWebPobStore();
+  const { locale, build, treeRevision, ensureSecondaryDataLoaded } = useWebPobStore();
   const cn = locale !== 'en';
   const l = (zh: string, en: string) => uiText(locale, zh, en);
 
@@ -502,8 +503,11 @@ export function GearSummaryDrawer({
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (open) setTradeSlot(selectedSlot);
-  }, [open, selectedSlot]);
+    if (open) {
+      setTradeSlot(selectedSlot);
+      void ensureSecondaryDataLoaded(build.game);
+    }
+  }, [open, selectedSlot, build.game, ensureSecondaryDataLoaded]);
 
   const totals = useMemo(() => computeGearTotals(build), [build]);
   const tree = useMemo(() => {
@@ -518,13 +522,21 @@ export function GearSummaryDrawer({
   const activeSlot = tradeSlot;
 
   const applicable = applicableFilters(activeSlot);
-  const payload = useMemo(() => buildTradeQuery(build.game, activeSlot, filters), [build.game, activeSlot, filters]);
+  const intlPayload = useMemo(
+    () => buildTradeQuery(build.game, activeSlot, filters, 'any'),
+    [build.game, activeSlot, filters],
+  );
+  const cnPayload = useMemo(
+    () => buildTradeQuery(build.game, activeSlot, filters, 'securable'),
+    [build.game, activeSlot, filters],
+  );
+  const payload = locale === 'zh-CN' ? cnPayload : intlPayload;
   const urls = useMemo(
     () => ({
-      intl: tradeUrl(build.game, 'intl', payload),
-      cn: tradeUrl(build.game, 'cn', payload),
+      intl: tradeUrl(build.game, 'intl', intlPayload),
+      cn: tradeUrl(build.game, 'cn', cnPayload),
     }),
-    [build.game, payload],
+    [build.game, intlPayload, cnPayload],
   );
 
   const selectedFilters = useMemo(
@@ -702,11 +714,17 @@ export function GearSummaryDrawer({
                       {getSlotLabel(locale, slot)}
                     </span>
                     <span className="flex-1 min-w-0 truncate">
-                      {item ? (
-                        <span className={`font-semibold ${RARITY_TEXT[item.rarity]}`}>
-                          {resolveLocalizedItemDisplay(item, locale, build.game).displayName}
-                        </span>
-                      ) : (
+                      {item ? (() => {
+                        const disp = resolveLocalizedItemDisplay(item, locale, build.game);
+                        return (
+                          <span className={`font-semibold ${RARITY_TEXT[item.rarity]}`}>
+                            {disp.listTitle}
+                            {disp.listSecondary && item.rarity === 'RARE' && (
+                              <span className="text-zinc-400 font-normal"> · {disp.listSecondary}</span>
+                            )}
+                          </span>
+                        );
+                      })() : (
                         <span className={isMissingCore ? 'text-amber-300/80 italic' : 'text-zinc-600 italic'}>
                           {isMissingCore ? l('空缺', 'Missing') : l('空槽位', 'Empty')}
                         </span>
@@ -759,11 +777,17 @@ export function GearSummaryDrawer({
                         {entry.label}
                       </span>
                       <span className="flex-1 min-w-0 truncate">
-                        {jItem ? (
-                          <span className={`font-semibold ${RARITY_TEXT[jItem.rarity]}`}>
-                            {resolveLocalizedItemDisplay(jItem, locale, build.game).displayName}
-                          </span>
-                        ) : (
+                        {jItem ? (() => {
+                          const jDisp = resolveLocalizedItemDisplay(jItem, locale, build.game);
+                          return (
+                            <span className={`font-semibold ${RARITY_TEXT[jItem.rarity]}`}>
+                              {jDisp.listTitle}
+                              {jDisp.listSecondary && jItem.rarity === 'RARE' && (
+                                <span className="text-zinc-400 font-normal"> · {jDisp.listSecondary}</span>
+                              )}
+                            </span>
+                          );
+                        })() : (
                           <span className="text-zinc-600 italic">{l('空珠宝槽', 'Empty Socket')}</span>
                         )}
                       </span>
@@ -878,7 +902,10 @@ export function GearSummaryDrawer({
                         ['intl', 'PoE 1 国际服', 'PoE 1 Intl', urls.intl],
                         ['cn', 'PoE 1 国服', 'PoE 1 Tencent CN', urls.cn],
                       ] as const)
-                    : ([['intl', 'PoE 2 国际服', 'PoE 2 Intl', urls.intl]] as const)
+                    : ([
+                        ['intl', 'PoE 2 国际服', 'PoE 2 Intl', urls.intl],
+                        ['cn', 'PoE 2 国服', 'PoE 2 Tencent CN', urls.cn],
+                      ] as const)
                   ).map(([key, labelZh, labelEn, url]) => (
                     <div key={key} className="flex items-center gap-1">
                       <a

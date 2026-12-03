@@ -173,13 +173,15 @@ export function TradeWeightedSumModal({
             {text('市集区域', 'Trade realm')}
             <select
               className={inputClass}
-              value={build.game === 'poe2' ? 'intl' : realm}
+              value={realm}
               onChange={(e) => setRealm(e.target.value as TradeRealm)}
             >
               <option value="intl">
                 {build.game === 'poe2' ? text('国际服（市集 2）', 'Trade2 Global') : text('国际服', 'Global')}
               </option>
-              {build.game === 'poe1' && <option value="tencent">{text('腾讯国服', 'Tencent CN')}</option>}
+              <option value="tencent">
+                {build.game === 'poe2' ? text('腾讯国服（市集 2）', 'Tencent CN (Trade2)') : text('腾讯国服', 'Tencent CN')}
+              </option>
             </select>
           </label>
           <label>
@@ -188,7 +190,7 @@ export function TradeWeightedSumModal({
               className={inputClass}
               value={league}
               placeholder={
-                build.game === 'poe1' && realm === 'tencent'
+                realm === 'tencent'
                   ? text('留空=当前赛季 / 填 永久', 'Blank = active / 永久')
                   : text('留空=当前赛季 / Standard', 'Blank = active / Standard')
               }

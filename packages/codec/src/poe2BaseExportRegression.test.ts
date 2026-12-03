@@ -264,7 +264,7 @@ describe('PoE 2 canonical bases for Desktop PoB exports', () => {
 
   it.each([
     ['圣礼束衣', 'Sacramental Robe'], ['巴洛克手套', 'Baroque Gloves'], ['奢华便鞋', 'Luxurious Slippers'],
-    ['邪恶束衣', 'Vile Robe'], ['罪孽权杖', 'Omen Sceptre'], ['红玉', 'Ruby'],
+    ['邪恶束衣', 'Vile Robe'], ['预兆权杖', 'Omen Sceptre'], ['罪孽权杖', 'Rattling Sceptre'], ['红玉', 'Ruby'],
     ['融冰咒符', 'Thawing Charm'], ['融冰护符', 'Thawing Charm'], ['终极生命药剂', 'Ultimate Life Flask'],
     ['终极魔力药剂', 'Ultimate Mana Flask'], ['非凡魔力药剂', 'Transcendent Mana Flask'],
     ['滑布外衣', 'Sleek Jacket'], ['瓦尔护手', 'Vaal Mitts'], ['瓦尔手套', 'Vaal Gloves'],
@@ -332,7 +332,7 @@ describe('PoE 2 canonical bases for Desktop PoB exports', () => {
   });
 
   it('restores a missing local Sceptre Spirit roll from the authoritative total header', () => {
-    const source = item({ baseName: '罪孽权杖', slotType: 'Weapon 1', armourStats: undefined, quality: 0,
+    const source = item({ baseName: '预兆权杖', slotType: 'Weapon 1', armourStats: undefined, quality: 0,
       implicits: ['+153 to Spirit'], explicits: ['+20 to Intelligence'] });
     const text = formatItemToPobText(source, 'poe2');
     expect(text).toContain('Omen Sceptre');

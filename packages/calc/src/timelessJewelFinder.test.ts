@@ -247,7 +247,7 @@ describe('PoE 1 Timeless Jewel Finder — real LUT reverse search and calculatio
       expect(result.tradeUrl).not.toContain('/Standard');
       expect(result.tradeUrl.startsWith(`${result.tradeBaseUrl}?q=`)).toBe(true);
       const query = JSON.parse(result.queryJson).query;
-      expect(query.status.option).toBe('any');
+      expect(query.status.option).toBe(realm === 'tencent' ? 'securable' : 'any');
       if (realm === 'tencent') {
         expect(query.name).toMatch(/[\u3400-\u9fff]/);
         expect(query.type).toMatch(/[\u3400-\u9fff]/);

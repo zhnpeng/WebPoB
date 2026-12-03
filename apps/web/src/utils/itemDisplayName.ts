@@ -1,8 +1,9 @@
-import type { GameId, Item, Locale } from '@webpob/core';
+import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import {
   getLocalizedBaseName,
   getLocalizedUniqueName,
   lookupUniqueNameEnFromZh,
+  lookupUniqueOfficialBaseZh,
   resolveBaseItemName,
 } from '@webpob/data';
 import { toTraditionalZh } from '@webpob/i18n';
@@ -17,12 +18,22 @@ export interface LocalizedItemDisplay {
   displayName: string;
   displayBase: string;
   subtitle: string;
+  /** Primary title for compact gear lists (base-first for EN-imported Rare/Magic in CJK locales). */
+  listTitle: string;
+  /** Secondary muted label for compact gear lists (e.g. random EN Rare name or Unique base). */
+  listSecondary: string;
 }
 
 type LocalizableItemFields = Pick<
   Item,
   'name' | 'nameZh' | 'nameZhTw' | 'baseName' | 'baseNameZh' | 'baseNameZhTw' | 'rarity'
->;
+> &
+  Partial<Pick<Item, 'slotType' | 'armourStats' | 'weaponStats'>>;
+
+export function getDefaultTradeStatus(realm: TradeRealm): TradeStatusOption {
+  // Tencent CN Trade (PoE 1 & PoE 2) only accepts `securable` ("立即购买") in `/api/trade{,2}/data/filters`.
+  return realm === 'tencent' ? 'securable' : 'any';
+}
 
 /**
  * Resolves a base item type name into the requested locale (`en`, `zh-CN`, or `zh-TW`),
@@ -61,8 +72,9 @@ export function resolveLocalizedBaseName(
  * Unified trilingual item display helper (`en`, `zh-CN`, `zh-TW`) for PoE 1 & PoE 2.
  *
  * - For `zh-CN`: honors `item.nameZh` / `item.baseNameZh` when present, otherwise resolves
- *   official Chinese unique & base names from loaded dictionaries (preserving random English
- *   Rare item names while localizing their base type).
+ *   official Chinese unique & base names from loaded dictionaries. Magic/Normal items with
+ *   English affixes display their localized Chinese base name; Rare items preserve their
+ *   random English name while prioritizing the Chinese base in `listTitle`.
  * - For `zh-TW`: honors `item.nameZhTw` / `item.baseNameZhTw` and official TW overlays,
  *   falling back cleanly to Traditional-converted CN catalog names when an overlay entry is
  *   missing or untranslated.
@@ -81,9 +93,8 @@ export function resolveLocalizedItemDisplay(
   );
 
   let displayName = item.name;
-  const isBaseNamedNonUnique =
-    (item.rarity === 'NORMAL' || item.rarity === 'MAGIC') &&
-    item.name.trim().toLowerCase() === item.baseName.trim().toLowerCase();
+  const isNormalOrMagic = item.rarity === 'NORMAL' || item.rarity === 'MAGIC';
+  const hasCjkBase = HAS_CJK_RE.test(displayBase);
 
   if (locale === 'zh-CN') {
     if (item.nameZh?.trim()) {
@@ -93,7 +104,7 @@ export function resolveLocalizedItemDisplay(
       if (cnUnique !== item.name && HAS_CJK_RE.test(cnUnique)) {
         displayName = cnUnique;
       }
-    } else if (isBaseNamedNonUnique) {
+    } else if (isNormalOrMagic && hasCjkBase) {
       displayName = displayBase;
     }
   } else if (locale === 'zh-TW') {
@@ -113,7 +124,7 @@ export function resolveLocalizedItemDisplay(
       }
     } else if (item.nameZh?.trim()) {
       displayName = toTraditionalZh(item.nameZh.trim());
-    } else if (isBaseNamedNonUnique) {
+    } else if (isNormalOrMagic && hasCjkBase) {
       displayName = displayBase;
     }
   }
@@ -121,15 +132,32 @@ export function resolveLocalizedItemDisplay(
   let subtitle = displayBase;
   if (locale !== 'en' && item.rarity === 'UNIQUE' && displayName !== item.name) {
     subtitle = displayBase ? `${displayBase} (${item.name})` : item.name;
+  } else if (locale !== 'en' && isNormalOrMagic && hasCjkBase && item.name.trim() && item.name.trim() !== displayBase) {
+    subtitle = item.name.trim();
   }
 
-  return { displayName, displayBase, subtitle };
+  let listTitle = displayName;
+  let listSecondary = displayBase && displayBase !== displayName ? displayBase : '';
+  if (
+    locale !== 'en' &&
+    item.rarity === 'RARE' &&
+    !HAS_CJK_RE.test(displayName) &&
+    hasCjkBase
+  ) {
+    listTitle = displayBase;
+    listSecondary = displayName.trim();
+  } else if (locale !== 'en' && isNormalOrMagic && hasCjkBase) {
+    listTitle = displayBase;
+    listSecondary = '';
+  }
+
+  return { displayName, displayBase, subtitle, listTitle, listSecondary };
 }
 
 /**
  * Returns the official Trade search base URL without hardcoded `/Standard` for the
  * default active league (`league = 'current'`). Permanent Standard uses `/Standard` on
- * Global and `/%E6%B0%B8%E4%B9%85` (`永久`) on Tencent CN.
+ * Global and `/%E6%B0%B8%E4%B9%85` (`永久`) on Tencent CN (PoE 1 & PoE 2).
  */
 export function getOfficialTradeBaseUrl(
   game: GameId,
@@ -137,6 +165,10 @@ export function getOfficialTradeBaseUrl(
   league: TradeLeague = 'current',
 ): string {
   if (game === 'poe2') {
+    if (realm === 'tencent') {
+      const root = 'https://poe.game.qq.com/trade2/search/poe2';
+      return league === 'standard' ? `${root}/%E6%B0%B8%E4%B9%85` : root;
+    }
     const root = 'https://www.pathofexile.com/trade2/search/poe2';
     return league === 'standard' ? `${root}/Standard` : root;
   }
@@ -161,13 +193,42 @@ export function buildTradeSearchUrlWithPayload(
   return `${base}?q=${encodeURIComponent(JSON.stringify(payload))}`;
 }
 
+function inferFallbackTradeCategory(item: LocalizableItemFields, game: GameId): string | undefined {
+  const slot = item.slotType as EquipmentSlotId | 'Any' | 'Jewel' | undefined;
+  const hint = `${item.baseName ?? ''} ${item.baseNameZh ?? ''} ${item.name ?? ''}`;
+  if (slot === 'Jewel' || /\bjewel\b|珠宝|珠寶|宝钻|寶鑽/i.test(hint)) return 'jewel';
+  if (slot?.startsWith('Flask') || /\bflask\b|药剂|藥劑/i.test(hint)) return 'flask';
+  if (slot?.startsWith('Charm') || /\bcharm\b|咒符|护符/i.test(hint)) return game === 'poe2' ? 'flask' : undefined;
+  if (slot === 'Body Armour') return 'armour.chest';
+  if (slot === 'Helmet') return 'armour.helmet';
+  if (slot === 'Gloves') return 'armour.gloves';
+  if (slot === 'Boots') return 'armour.boots';
+  if (slot === 'Amulet') return 'accessory.amulet';
+  if (slot === 'Ring 1' || slot === 'Ring 2') return 'accessory.ring';
+  if (slot === 'Belt') return 'accessory.belt';
+  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+    if (/\bquiver\b|箭袋/i.test(hint)) return 'armour.quiver';
+    if (/\bfocus\b|法器/i.test(hint)) return 'armour.focus';
+    if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return game === 'poe2' ? 'armour.buckler' : 'armour.shield';
+    if (/\bshield\b|盾/i.test(hint) || (!item.weaponStats && Boolean(item.armourStats))) {
+      return 'armour.shield';
+    }
+    return 'weapon';
+  }
+  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap' || item.weaponStats) return 'weapon';
+  return undefined;
+}
+
 /**
  * Builds an official Trade search URL for an individual item.
  *
  * - Omits `/Standard` by default so official Trade opens the player's current active league.
- * - Uses `status: { option: 'any' }` by default so instant-buyout / active listings are not missed.
- * - For PoE 1 Tencent CN (`poe.game.qq.com`), always resolves Unique `name` and base `type`
- *   to official Simplified Chinese (`zh-CN`) and never sends raw English names/bases.
+ * - Uses `status: { option: 'securable' }` on Tencent CN (PoE 1 & PoE 2, where `any` is rejected)
+ *   and `status: { option: 'any' }` on Global.
+ * - For Tencent CN (`poe.game.qq.com`), always resolves Unique `name` and base `type`
+ *   to official Simplified Chinese (`zh-CN`), verifies Unique `(name, type)` pairs against the
+ *   synced catalog (omitting unverified `type` to avoid invalid-query errors), never leaks raw
+ *   English names/bases, and falls back to `type_filters.category` when a base is unknown.
  */
 export function buildItemTradeSearchUrl(
   item: LocalizableItemFields,
@@ -180,16 +241,25 @@ export function buildItemTradeSearchUrl(
 ): string {
   const realm: TradeRealm = options?.realm ?? 'intl';
   const league: TradeLeague = options?.league ?? 'current';
-  const status: TradeStatusOption = options?.status ?? 'any';
+  const status: TradeStatusOption = options?.status ?? getDefaultTradeStatus(realm);
 
   const queryFields: Record<string, string> = {};
 
-  if (game === 'poe1' && realm === 'tencent') {
+  if (realm === 'tencent') {
     const zh = resolveLocalizedItemDisplay(item, 'zh-CN', game);
-    if (item.rarity === 'UNIQUE' && HAS_CJK_RE.test(zh.displayName)) {
-      queryFields.name = zh.displayName;
-    }
-    if (HAS_CJK_RE.test(zh.displayBase)) {
+    if (item.rarity === 'UNIQUE') {
+      if (HAS_CJK_RE.test(zh.displayName)) {
+        queryFields.name = zh.displayName;
+        const verifiedBase = lookupUniqueOfficialBaseZh(item.name, game);
+        if (verifiedBase && HAS_CJK_RE.test(verifiedBase)) {
+          queryFields.type = verifiedBase;
+        } else if (HAS_CJK_RE.test(zh.displayBase) && !verifiedBase && item.baseNameZh) {
+          queryFields.type = zh.displayBase;
+        }
+      } else if (HAS_CJK_RE.test(zh.displayBase)) {
+        queryFields.type = zh.displayBase;
+      }
+    } else if (HAS_CJK_RE.test(zh.displayBase)) {
       queryFields.type = zh.displayBase;
     }
   } else {
@@ -205,10 +275,24 @@ export function buildItemTradeSearchUrl(
     if (enBase.trim()) queryFields.type = enBase.trim();
   }
 
+  const fallbackCategory =
+    Object.keys(queryFields).length === 0 ? inferFallbackTradeCategory(item, game) : undefined;
+
   const payload = {
     query: {
       status: { option: status },
       ...queryFields,
+      ...(fallbackCategory
+        ? {
+            filters: {
+              type_filters: {
+                filters: {
+                  category: { option: fallbackCategory },
+                },
+              },
+            },
+          }
+        : {}),
     },
     sort: { price: 'asc' },
   };

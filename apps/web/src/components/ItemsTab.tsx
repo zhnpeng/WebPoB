@@ -17,7 +17,11 @@ import type { RankedUniqueUpgrade } from '@webpob/calc';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { buildItemTradeSearchUrl, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
+import {
+  buildItemTradeSearchUrl,
+  resolveLocalizedItemDisplay,
+  type TradeRealm,
+} from '../utils/itemDisplayName';
 import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
@@ -137,6 +141,13 @@ export function ItemsTab() {
   const [uniqueSlotFilter, setUniqueSlotFilter] = useState<(typeof UNIQUE_SLOT_FILTERS)[number]>('ALL');
   const [advisorOpen, setAdvisorOpen] = useState(false);
   const [advisorSort, setAdvisorSort] = useState<'dps' | 'ehp'>('dps');
+  const [tradeRealm, setTradeRealm] = useState<TradeRealm>(() =>
+    locale === 'zh-CN' ? 'tencent' : 'intl',
+  );
+
+  useEffect(() => {
+    setTradeRealm(locale === 'zh-CN' ? 'tencent' : 'intl');
+  }, [locale]);
 
   useEffect(() => {
     setSelectedSubSocketKey(null);
@@ -413,14 +424,11 @@ export function ItemsTab() {
         ? u.zh || u.en
         : u.en;
 
-  const displayName = (item: Item) =>
-    resolveLocalizedItemDisplay(item, locale, build.game).displayName;
+  const displayInfo = (item: Item) => resolveLocalizedItemDisplay(item, locale, build.game);
 
-  const displayBase = (item: Item) =>
-    resolveLocalizedItemDisplay(item, locale, build.game).displayBase;
+  const displayName = (item: Item) => displayInfo(item).displayName;
 
-  const displaySubtitle = (item: Item) =>
-    resolveLocalizedItemDisplay(item, locale, build.game).subtitle;
+  const displayBase = (item: Item) => displayInfo(item).displayBase;
 
   const equippedItem = build.equipped[selectedSlot]
     ? build.items[build.equipped[selectedSlot]!]
@@ -698,16 +706,25 @@ export function ItemsTab() {
                         </span>
                       )}
                     </div>
-                    {item ? (
-                      <div
-                        className={`text-xs font-semibold truncate ${RARITY_COLOR[item.rarity].split(' ')[0]} ${
-                          cantUseBodyArmour && slot === 'Body Armour' ? 'opacity-50 line-through' : ''
-                        }`}
-                      >
-                        {displayName(item)}{' '}
-                        <span className="text-zinc-400 font-normal">({displayBase(item)})</span>
-                      </div>
-                    ) : (
+                    {item ? (() => {
+                      const info = displayInfo(item);
+                      return (
+                        <div
+                          className={`text-xs font-semibold truncate ${RARITY_COLOR[item.rarity].split(' ')[0]} ${
+                            cantUseBodyArmour && slot === 'Body Armour' ? 'opacity-50 line-through' : ''
+                          }`}
+                        >
+                          {info.listTitle}
+                          {info.listSecondary && (
+                            <span className="text-zinc-400 font-normal">
+                              {item.rarity === 'RARE' && locale !== 'en'
+                                ? ` · ${info.listSecondary}`
+                                : ` (${info.listSecondary})`}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })() : (
                       <div className="text-xs text-zinc-500 italic">{t(locale, 'items.empty')}</div>
                     )}
                   </div>
@@ -794,14 +811,21 @@ export function ItemsTab() {
                                 </span>
                               )}
                             </div>
-                            {ss.equippedItem ? (
-                              <div className="text-[11px] font-semibold text-yellow-200 truncate">
-                                {displayName(ss.equippedItem)}{' '}
-                                <span className="text-zinc-400 font-normal">
-                                  ({displayBase(ss.equippedItem)})
-                                </span>
-                              </div>
-                            ) : (
+                            {ss.equippedItem ? (() => {
+                              const ssInfo = displayInfo(ss.equippedItem);
+                              return (
+                                <div className="text-[11px] font-semibold text-yellow-200 truncate">
+                                  {ssInfo.listTitle}
+                                  {ssInfo.listSecondary && (
+                                    <span className="text-zinc-400 font-normal">
+                                      {ss.equippedItem.rarity === 'RARE' && locale !== 'en'
+                                        ? ` · ${ssInfo.listSecondary}`
+                                        : ` (${ssInfo.listSecondary})`}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })() : (
                               <div className="text-[11px] text-zinc-500 italic">
                                 {uiText(locale, '空插槽（点击镶嵌）', 'Empty socket (click to equip)')}
                               </div>
@@ -912,16 +936,25 @@ export function ItemsTab() {
                             </span>
                           )}
                         </div>
-                        {jItem ? (
-                          <div
-                            className={`text-xs font-semibold truncate ${
-                              RARITY_COLOR[jItem.rarity].split(' ')[0]
-                            }`}
-                          >
-                            {displayName(jItem)}{' '}
-                            <span className="text-zinc-400 font-normal">({displayBase(jItem)})</span>
-                          </div>
-                        ) : (
+                        {jItem ? (() => {
+                          const jInfo = displayInfo(jItem);
+                          return (
+                            <div
+                              className={`text-xs font-semibold truncate ${
+                                RARITY_COLOR[jItem.rarity].split(' ')[0]
+                              }`}
+                            >
+                              {jInfo.listTitle}
+                              {jInfo.listSecondary && (
+                                <span className="text-zinc-400 font-normal">
+                                  {jItem.rarity === 'RARE' && locale !== 'en'
+                                    ? ` · ${jInfo.listSecondary}`
+                                    : ` (${jInfo.listSecondary})`}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })() : (
                           <div className="text-[11px] text-zinc-500 italic truncate">
                             {uiText(
                               locale,
@@ -1058,10 +1091,35 @@ export function ItemsTab() {
                   </button>
                 </div>
                 {activeJewelEntry.item && (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="inline-flex items-center rounded border border-[#2a3147] bg-[#0e121d] p-0.5 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setTradeRealm('tencent')}
+                        className={`px-1.5 py-0.5 rounded cursor-pointer transition ${
+                          tradeRealm === 'tencent'
+                            ? 'bg-sky-500/25 text-sky-200 font-semibold'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {uiText(locale, '国服', 'CN', '國服')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTradeRealm('intl')}
+                        className={`px-1.5 py-0.5 rounded cursor-pointer transition ${
+                          tradeRealm === 'intl'
+                            ? 'bg-sky-500/25 text-sky-200 font-semibold'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {uiText(locale, '国际服', 'Intl', '國際服')}
+                      </button>
+                    </div>
                     <a
+                      data-testid="jewel-trade-search-link"
                       href={buildItemTradeSearchUrl(activeJewelEntry.item, build.game, {
-                        realm: locale === 'zh-CN' ? 'tencent' : 'intl',
+                        realm: tradeRealm,
                       })}
                       target="_blank"
                       rel="noreferrer"
@@ -1086,8 +1144,22 @@ export function ItemsTab() {
                   className={`rounded border p-3 bg-[#0b0d14] space-y-2 ${RARITY_COLOR[activeJewelEntry.item.rarity]}`}
                 >
                   <div>
-                    <div className="text-sm font-bold">{displayName(activeJewelEntry.item)}</div>
-                    <div className="text-xs text-zinc-400">{displaySubtitle(activeJewelEntry.item)}</div>
+                    {(() => {
+                      const jInfo = displayInfo(activeJewelEntry.item);
+                      const detailSub =
+                        activeJewelEntry.item.rarity === 'RARE' &&
+                        locale !== 'en' &&
+                        jInfo.listTitle === jInfo.displayBase &&
+                        jInfo.listSecondary
+                          ? `${jInfo.listSecondary} (${activeJewelEntry.item.baseName})`
+                          : jInfo.subtitle;
+                      return (
+                        <>
+                          <div className="text-sm font-bold">{jInfo.listTitle}</div>
+                          <div className="text-xs text-zinc-400">{detailSub}</div>
+                        </>
+                      );
+                    })()}
                   </div>
                   {activeJewelEntry.item.implicits.length > 0 && (
                     <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
@@ -1199,9 +1271,36 @@ export function ItemsTab() {
                     })()}
                   </span>
                 ) : null}
+                <div className="inline-flex items-center rounded border border-[#2a3147] bg-[#0e121d] p-0.5 text-[10px]">
+                  <button
+                    type="button"
+                    data-testid="item-trade-realm-cn"
+                    onClick={() => setTradeRealm('tencent')}
+                    className={`px-1.5 py-0.5 rounded cursor-pointer transition ${
+                      tradeRealm === 'tencent'
+                        ? 'bg-sky-500/25 text-sky-200 font-semibold'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {uiText(locale, '国服', 'CN', '國服')}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="item-trade-realm-intl"
+                    onClick={() => setTradeRealm('intl')}
+                    className={`px-1.5 py-0.5 rounded cursor-pointer transition ${
+                      tradeRealm === 'intl'
+                        ? 'bg-sky-500/25 text-sky-200 font-semibold'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {uiText(locale, '国际服', 'Intl', '國際服')}
+                  </button>
+                </div>
                 <a
+                  data-testid="item-trade-search-link"
                   href={buildItemTradeSearchUrl(equippedItem, build.game, {
-                    realm: locale === 'zh-CN' ? 'tencent' : 'intl',
+                    realm: tradeRealm,
                   })}
                   target="_blank"
                   rel="noreferrer"
@@ -1220,8 +1319,22 @@ export function ItemsTab() {
           {equippedItem ? (
             <div className={`rounded border p-3 bg-[#0b0d14] space-y-2 ${RARITY_COLOR[equippedItem.rarity]}`}>
               <div>
-                <div className="text-sm font-bold">{displayName(equippedItem)}</div>
-                <div className="text-xs text-zinc-400">{displaySubtitle(equippedItem)}</div>
+                {(() => {
+                  const eqInfo = displayInfo(equippedItem);
+                  const detailSub =
+                    equippedItem.rarity === 'RARE' &&
+                    locale !== 'en' &&
+                    eqInfo.listTitle === eqInfo.displayBase &&
+                    eqInfo.listSecondary
+                      ? `${eqInfo.listSecondary} (${equippedItem.baseName})`
+                      : eqInfo.subtitle;
+                  return (
+                    <>
+                      <div className="text-sm font-bold">{eqInfo.listTitle}</div>
+                      <div className="text-xs text-zinc-400">{detailSub}</div>
+                    </>
+                  );
+                })()}
               </div>
               {(resolvedEquipped?.armourStats || resolvedEquipped?.weaponStats) && (
                 <div className="text-xs text-zinc-300 border-t border-[#232838] pt-2 flex flex-wrap gap-3 font-mono">

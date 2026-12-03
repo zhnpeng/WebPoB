@@ -346,7 +346,7 @@ export function buildWeightedSumTradeQuery({
   realm,
   slot,
   league = '',
-  status = 'any',
+  status,
   weights,
   minSum,
   itemCategory,
@@ -360,12 +360,13 @@ export function buildWeightedSumTradeQuery({
   minSum: number;
   itemCategory?: string;
 }) {
+  const effectiveStatus = status ?? (realm === 'tencent' ? 'securable' : 'any');
   const filters = weights
     .filter((s) => s.enabled !== false && Number.isFinite(s.weight) && s.weight > 0)
     .map((s) => ({ id: s.statId, value: { weight: s.weight } }));
   const queryJson = JSON.stringify({
     query: {
-      status: { option: status },
+      status: { option: effectiveStatus },
       filters: {
         type_filters: { filters: { category: { option: itemCategory ?? slotTradeCategory(slot) } } },
       },
@@ -375,13 +376,15 @@ export function buildWeightedSumTradeQuery({
   });
   const base =
     game === 'poe2'
-      ? 'https://www.pathofexile.com/trade2/search/poe2'
+      ? realm === 'tencent'
+        ? 'https://poe.game.qq.com/trade2/search/poe2'
+        : 'https://www.pathofexile.com/trade2/search/poe2'
       : realm === 'tencent'
         ? 'https://poe.game.qq.com/trade/search'
         : 'https://www.pathofexile.com/trade/search';
   const rawLeague = league.trim();
   const normalizedLeague =
-    game === 'poe1' && realm === 'tencent' && rawLeague.toLowerCase() === 'standard'
+    realm === 'tencent' && rawLeague.toLowerCase() === 'standard'
       ? '永久'
       : rawLeague;
   const leagueSegment = normalizedLeague ? `/${encodeURIComponent(normalizedLeague)}` : '';

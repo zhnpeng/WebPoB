@@ -778,7 +778,7 @@ export function buildWatchersEyeTradeSearch(params: {
 }): { tradeUrl: string; queryJson: string; statCount: number } {
   const realm: TradeRealm = params.realm ?? 'intl';
   const league: TradeLeague = params.league ?? 'current';
-  const status: TradeStatusOption = params.status ?? 'any';
+  const status: TradeStatusOption = params.status ?? (realm === 'tencent' ? 'securable' : 'any');
   const selected = params.modIds
     .map((id) => WE_MOD_BY_ID.get(id))
     .filter((m): m is WatchersEyeModEntry => Boolean(m));
@@ -1098,7 +1098,7 @@ export function buildForbiddenTradeSearch(params: {
 }): { tradeUrl: string; queryJson: string } {
   const realm: TradeRealm = params.realm ?? 'intl';
   const league: TradeLeague = params.league ?? 'current';
-  const status: TradeStatusOption = params.status ?? 'any';
+  const status: TradeStatusOption = params.status ?? (realm === 'tencent' ? 'securable' : 'any');
   const isFlame = params.which === 'flame';
 
   const payload = {

@@ -229,7 +229,11 @@ export function App() {
           if (cancelled || !code) return;
           const xml = code.startsWith('<') ? code : codec.decodePobCodeToXml(code);
           const game = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
-          await Promise.all([ensureOfficialDataLoaded(game), ensureBuildCodecDataLoaded(game)]);
+          await Promise.all([
+            ensureOfficialDataLoaded(game),
+            ensureBuildCodecDataLoaded(game),
+            ensureSecondaryDataLoaded(game),
+          ]);
           if (cancelled) return;
           const { build: imported } = codec.importBuildFromCode(xml);
           await replaceBuild(imported);
@@ -268,7 +272,11 @@ export function App() {
         const codec = await import('@webpob/codec');
         const xml = codec.decodePobCodeToXml(code);
         const game = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
-        await Promise.all([ensureOfficialDataLoaded(game), ensureBuildCodecDataLoaded(game)]);
+        await Promise.all([
+          ensureOfficialDataLoaded(game),
+          ensureBuildCodecDataLoaded(game),
+          ensureSecondaryDataLoaded(game),
+        ]);
         if (cancelled) return;
         const { build: imported } = codec.importBuildFromCode(code);
         await replaceBuild(imported);

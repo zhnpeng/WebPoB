@@ -21,7 +21,7 @@ describe('official weighted sum trade queries', () => {
     ['poe1', 'intl', 'https://www.pathofexile.com/trade/search'],
     ['poe1', 'tencent', 'https://poe.game.qq.com/trade/search'],
     ['poe2', 'intl', 'https://www.pathofexile.com/trade2/search/poe2'],
-    ['poe2', 'tencent', 'https://www.pathofexile.com/trade2/search/poe2'],
+    ['poe2', 'tencent', 'https://poe.game.qq.com/trade2/search/poe2'],
   ] as const)('%s %s uses the official realm and lossless JSON', (game, realm, base) => {
     const result = buildWeightedSumTradeQuery({ game, realm, slot: 'Boots', weights, minSum: 12.5 });
     expect(result.tradeUrl.startsWith(base + '?q=')).toBe(true);
@@ -29,7 +29,7 @@ describe('official weighted sum trade queries', () => {
     expect(new URL(result.tradeUrl).searchParams.get('q')).toBe(result.queryJson);
     expect(result.activeStatCount).toBe(1);
     const json = JSON.parse(result.queryJson);
-    expect(json.query.status.option).toBe('any');
+    expect(json.query.status.option).toBe(realm === 'tencent' ? 'securable' : 'any');
     expect(json.query.stats).toEqual([
       {
         type: 'weight',
@@ -77,6 +77,17 @@ describe('official weighted sum trade queries', () => {
       league: 'Standard',
     });
     expect(tencentStd.tradeUrl.startsWith('https://poe.game.qq.com/trade/search/%E6%B0%B8%E4%B9%85?q=')).toBe(true);
+
+    const tencentPoe2Std = buildWeightedSumTradeQuery({
+      game: 'poe2',
+      realm: 'tencent',
+      slot: 'Boots',
+      weights,
+      minSum: 1,
+      league: 'Standard',
+    });
+    expect(tencentPoe2Std.tradeUrl.startsWith('https://poe.game.qq.com/trade2/search/poe2/%E6%B0%B8%E4%B9%85?q=')).toBe(true);
+    expect(JSON.parse(tencentPoe2Std.queryJson).query.status.option).toBe('securable');
   });
 });
 

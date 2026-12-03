@@ -377,7 +377,7 @@ export function buildTimelessTradeQueryJson(params: {
   const filters = seeds.flatMap(seed => conquerors.map(c => ({ id: `explicit.pseudo_timeless_jewel_${c.toLowerCase()}`, value: { min: seed, max: seed }, disabled: false }))).slice(0, 180);
   const tencent = params.realm === 'tencent';
   const league: TimelessTradeLeague = params.league ?? 'current';
-  const statusOption: TimelessTradeStatus = params.status ?? 'any';
+  const statusOption: TimelessTradeStatus = params.status ?? (tencent ? 'securable' : 'any');
   const query = {
     query: {
       status: { option: statusOption },

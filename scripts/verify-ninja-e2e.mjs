@@ -890,6 +890,56 @@ async function verifyBuildInViewport(port, entry, viewport) {
             `${tabName} tab missing jewel socket rows for socketed nodeIds [${jewelParity.missingDomIds.join(', ')}] (rendered=${jewelParity.renderedRows}, activeSocketed=${jewelParity.activeCount})`,
           );
         }
+        if (targetLocale === 'zh-CN') {
+          const tradeLinkCheck = await cdp.evaluate(`(() => {
+            const link = document.querySelector('[data-testid="item-trade-search-link"]');
+            if (!link) return { present: false };
+            const href = link.getAttribute('href') || '';
+            try {
+              const url = new URL(href);
+              const q = JSON.parse(url.searchParams.get('q') || '{}');
+              return {
+                present: true,
+                originAndPath: url.origin + url.pathname,
+                status: q?.query?.status?.option || '',
+                name: q?.query?.name || '',
+                type: q?.query?.type || '',
+                category: q?.query?.filters?.type_filters?.filters?.category?.option || '',
+              };
+            } catch (e) {
+              return { present: true, parseError: String(e), href };
+            }
+          })()`);
+          if (tradeLinkCheck.present) {
+            const expectedPrefix =
+              entry.game === 'poe2'
+                ? 'https://poe.game.qq.com/trade2/search/poe2'
+                : 'https://poe.game.qq.com/trade/search';
+            if (tradeLinkCheck.parseError) {
+              issues.push(`Invalid Tencent CN trade link URL: ${tradeLinkCheck.parseError}`);
+            } else {
+              if (tradeLinkCheck.originAndPath !== expectedPrefix) {
+                issues.push(
+                  `Expected Tencent CN trade URL "${expectedPrefix}", got "${tradeLinkCheck.originAndPath}"`,
+                );
+              }
+              if (tradeLinkCheck.status !== 'securable') {
+                issues.push(
+                  `Expected Tencent CN trade status.option="securable", got "${tradeLinkCheck.status}"`,
+                );
+              }
+              if (tradeLinkCheck.name && !HAS_CJK_RE.test(tradeLinkCheck.name)) {
+                issues.push(`Tencent CN trade link leaked non-CJK name="${tradeLinkCheck.name}"`);
+              }
+              if (tradeLinkCheck.type && !HAS_CJK_RE.test(tradeLinkCheck.type)) {
+                issues.push(`Tencent CN trade link leaked non-CJK type="${tradeLinkCheck.type}"`);
+              }
+              if (!tradeLinkCheck.name && !tradeLinkCheck.type && !tradeLinkCheck.category) {
+                issues.push('Tencent CN trade link emitted empty query (no name, type, or category)');
+              }
+            }
+          }
+        }
       }
       if (viewport.mobile) {
         const overflow = await cdp.evaluate(`(() => ({

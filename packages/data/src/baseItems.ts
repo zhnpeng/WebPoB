@@ -89,6 +89,7 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   失落的红玉: 'Time-Lost Ruby',
   失落的翠绿: 'Time-Lost Emerald',
   失落的蓝玉: 'Time-Lost Sapphire',
+  失落的宝钻: 'Time-Lost Diamond',
   // Helmets
   卡马萨冠冕: 'Kamasan Tiara',
   先祖冠冕: 'Ancestral Tiara',
@@ -169,7 +170,8 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   反射长杖: 'Reflecting Staff',
   圣地权杖: 'Shrine Sceptre',
   克己权杖: 'Stoic Sceptre',
-  罪孽权杖: 'Omen Sceptre',
+  预兆权杖: 'Omen Sceptre',
+  罪孽权杖: 'Rattling Sceptre',
   粗制弓: 'Crude Bow',
   穿射箭袋: 'Penetrating Quiver',
   灌铅大锤: 'Leaden Greathammer',

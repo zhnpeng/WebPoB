@@ -1099,6 +1099,7 @@ export function ImportExportTab() {
       await Promise.all([
         ensureOfficialDataLoaded(preset.game),
         ensureBuildCodecDataLoaded(preset.game),
+        ensureSecondaryDataLoaded(preset.game),
       ]);
       const { build: imported } = importBuildFromCode(xml);
       await replaceBuild(imported);
@@ -1201,6 +1202,7 @@ export function ImportExportTab() {
       await Promise.all([
         ensureOfficialDataLoaded(targetGame),
         ensureBuildCodecDataLoaded(targetGame),
+        ensureSecondaryDataLoaded(targetGame),
       ]);
       const { build: imported } = importBuildFromCode(xml);
       await replaceBuild(imported);

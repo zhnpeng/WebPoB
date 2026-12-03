@@ -197,6 +197,7 @@ describe('endgameJewelBuilder — Watcher’s Eye & Forbidden Flesh / Flame', ()
       );
       expect(tencentCurrent.tradeUrl).not.toContain('/Standard');
       const tencentPayload = JSON.parse(tencentCurrent.queryJson);
+      expect(tencentPayload.query.status.option).toBe('securable');
       expect(tencentPayload.query.name).toBe('守望之眼');
       expect(tencentPayload.query.type).toBe('三相珠宝');
 
@@ -325,6 +326,7 @@ describe('endgameJewelBuilder — Watcher’s Eye & Forbidden Flesh / Flame', ()
       );
       expect(flameTradeCn.tradeUrl).not.toContain('/Standard');
       const cnJson = JSON.parse(flameTradeCn.queryJson);
+      expect(cnJson.query.status.option).toBe('securable');
       expect(cnJson.query.name).toBe('禁断之火');
       expect(cnJson.query.type).toBe('赤红珠宝');
       expect(cnJson.query.stats[0].filters[0].id).toBe(`explicit.stat_1190333629|${mastermindOpt.nodeId}`);

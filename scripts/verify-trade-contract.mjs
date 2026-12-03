@@ -1,0 +1,287 @@
+#!/usr/bin/env node
+/**
+ * Zero-login live Trade Schema Contract verifier against Tencent CN official
+ * Trade APIs (PoE 1 `/api/trade/data/*` & PoE 2 `/api/trade2/data/*`).
+ *
+ * Uses ONLY public read-only metadata endpoints (no cookies, no login, no auth).
+ * Validates:
+ *   1. `status.option = 'securable'` is accepted for both PoE 1 & PoE 2 Tencent CN.
+ *   2. Permanent league `永久` exists for both PoE 1 & PoE 2.
+ *   3. All `type_filters.category` options emitted by WebPoB exist in the official schema.
+ *   4. All weighted-sum & gear-drawer `statId`s exist in the official stats schema.
+ *   5. `poe{1,2}-bases.json` have 100% zh-CN coverage & key endgame bases match official API `type`s.
+ *   6. `poe{1,2}-uniques.json` have 0 invalid `(name, type)` pairs among Tencent-known uniques.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const DATA_DIR = path.join(ROOT, 'apps/web/public/data');
+
+const HAS_CJK_RE = /[\u3400-\u9fff]/;
+
+const REQUIRED_CATEGORIES = {
+  poe1: [
+    'weapon',
+    'armour.chest',
+    'armour.helmet',
+    'armour.gloves',
+    'armour.boots',
+    'armour.shield',
+    'armour.quiver',
+    'accessory.amulet',
+    'accessory.ring',
+    'accessory.belt',
+    'flask',
+    'jewel',
+  ],
+  poe2: [
+    'weapon',
+    'armour.chest',
+    'armour.helmet',
+    'armour.gloves',
+    'armour.boots',
+    'armour.shield',
+    'armour.buckler',
+    'armour.focus',
+    'armour.quiver',
+    'accessory.amulet',
+    'accessory.ring',
+    'accessory.belt',
+    'flask',
+    'jewel',
+  ],
+};
+
+const REQUIRED_STAT_IDS = {
+  poe1: [
+    'pseudo.pseudo_total_life',
+    'pseudo.pseudo_total_elemental_resistance',
+    'pseudo.pseudo_total_chaos_resistance',
+    'pseudo.pseudo_total_energy_shield',
+    'pseudo.pseudo_increased_movement_speed',
+    'pseudo.pseudo_total_additional_skill_gem_levels',
+    'explicit.stat_3299347043',
+    'explicit.stat_3489782002',
+    'explicit.stat_4080418644',
+    'explicit.stat_3261801346',
+    'explicit.stat_328541901',
+    'explicit.stat_2923486259',
+    'explicit.stat_809229260',
+    'explicit.stat_2144192055',
+    'explicit.stat_2250533757',
+    'explicit.stat_2974417149',
+    'explicit.stat_1509134228',
+    'explicit.stat_681332047',
+    'explicit.stat_2891184298',
+    'explicit.stat_587431675',
+    'explicit.stat_3556824919',
+    'explicit.stat_4283407333',
+    'explicit.stat_124131830',
+    'explicit.stat_1940865751',
+    'explicit.stat_2831165374',
+    'explicit.stat_3141070085',
+  ],
+  poe2: [
+    'pseudo.pseudo_total_life',
+    'pseudo.pseudo_total_elemental_resistance',
+    'pseudo.pseudo_total_chaos_resistance',
+    'pseudo.pseudo_total_energy_shield',
+    'pseudo.pseudo_increased_movement_speed',
+    'explicit.stat_3299347043',
+    'explicit.stat_3489782002',
+    'explicit.stat_4080418644',
+    'explicit.stat_3261801346',
+    'explicit.stat_328541901',
+    'explicit.stat_2923486259',
+    'explicit.stat_809229260',
+    'explicit.stat_2144192055',
+    'explicit.stat_2250533757',
+    'explicit.stat_2974417149',
+    'explicit.stat_1509134228',
+    'explicit.stat_681332047',
+    'explicit.stat_2891184298',
+    'explicit.stat_587431675',
+    'explicit.stat_3556824919',
+    'explicit.stat_4283407333',
+    'explicit.stat_124131830',
+    'explicit.stat_1940865751',
+    'explicit.stat_3141070085',
+    'explicit.stat_3981240776',
+  ],
+};
+
+const REQUIRED_ENDGAME_BASES = {
+  poe1: [
+    'Necrotic Armour',
+    'Twilight Regalia',
+    'Conquest Lamellar',
+    'Royal Plate',
+    "Lich's Circlet",
+    'Warlock Gloves',
+    'Warlock Boots',
+    'Bone Helmet',
+    'Titanium Spirit Shield',
+    'Opal Ring',
+    'Steel Ring',
+    'Crystal Belt',
+    'Stygian Vise',
+    'Profane Wand',
+    'Gemini Claw',
+    'Vaal Regalia',
+    'Heavy Belt',
+  ],
+  poe2: [
+    'Siege Crossbow',
+    'Chiming Staff',
+    'Siphoning Wand',
+    'Attuned Wand',
+    'Omen Sceptre',
+    'Rattling Sceptre',
+    'Vile Robe',
+    'Sacramental Robe',
+    'Kamasan Tiara',
+    'Utility Belt',
+    'Heavy Belt',
+    'Breach Ring',
+    'Stellar Amulet',
+    'Solar Amulet',
+  ],
+};
+
+const REQUIRED_UNIQUES = {
+  poe1: ['法师之血', '猎首', '致命的骄傲', '守望之眼', '禁断之火', '禁断之肉', '刺客之影'],
+  poe2: ['奇思妙想', '均衡之符', '智行之手', '抗衡黑暗', '无根之源', '信念的棱镜', '轰天雷', '禁域面容', '英雄的悲歌'],
+};
+
+async function fetchJson(url) {
+  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
+  return res.json();
+}
+
+let failures = 0;
+function check(label, ok, detail = '') {
+  if (ok) {
+    console.log(`  ✓ ${label}${detail ? `: ${detail}` : ''}`);
+  } else {
+    failures++;
+    console.error(`  ✗ ${label}${detail ? `: ${detail}` : ''}`);
+  }
+}
+
+async function verifyGame(game) {
+  const apiPrefix = game === 'poe2' ? 'https://poe.game.qq.com/api/trade2/data' : 'https://poe.game.qq.com/api/trade/data';
+  console.log(`\n=== Tencent CN Trade Schema Contract (${game.toUpperCase()}) ===`);
+
+  const [leaguesData, filtersData, statsData, itemsData] = await Promise.all([
+    fetchJson(`${apiPrefix}/leagues`),
+    fetchJson(`${apiPrefix}/filters`),
+    fetchJson(`${apiPrefix}/stats`),
+    fetchJson(`${apiPrefix}/items`),
+  ]);
+
+  // 1. Leagues
+  const leagueIds = new Set(leaguesData.result.map((l) => l.id));
+  check('permanent league 永久 present', leagueIds.has('永久'), `${leagueIds.size} leagues`);
+
+  // 2. Status filter
+  const statusGroup = filtersData.result.find((g) => g.id === 'status_filters');
+  const statusOptions = (statusGroup?.filters?.find((f) => f.id === 'status')?.option?.options ?? []).map((o) => o.id);
+  check('status.option=securable supported', statusOptions.includes('securable'), `options=[${statusOptions.join(', ')}]`);
+
+  // 3. Category filters
+  const typeGroup = filtersData.result.find((g) => g.id === 'type_filters');
+  const categoryIds = new Set(
+    (typeGroup?.filters?.find((f) => f.id === 'category')?.option?.options ?? [])
+      .map((o) => o.id)
+      .filter(Boolean),
+  );
+  const missingCats = REQUIRED_CATEGORIES[game].filter((c) => !categoryIds.has(c));
+  check('all WebPoB category filters valid', missingCats.length === 0, missingCats.length ? `missing: ${missingCats.join(', ')}` : `${REQUIRED_CATEGORIES[game].length}/${REQUIRED_CATEGORIES[game].length}`);
+
+  // 4. Stat IDs
+  const statIds = new Set(statsData.result.flatMap((g) => g.entries.map((e) => e.id)));
+  const missingStats = REQUIRED_STAT_IDS[game].filter((id) => !statIds.has(id));
+  check('all WebPoB weighted/drawer statIds valid', missingStats.length === 0, missingStats.length ? `missing: ${missingStats.join(', ')}` : `${REQUIRED_STAT_IDS[game].length}/${REQUIRED_STAT_IDS[game].length}`);
+
+  // 5. Bases zh-CN coverage & official endgame types
+  const apiEntries = itemsData.result.flatMap((g) => g.entries);
+  const officialTypes = new Set(apiEntries.filter((e) => e.type).map((e) => e.type.trim()));
+  const officialNames = new Set(apiEntries.filter((e) => e.name).map((e) => e.name.trim()));
+  const officialUniqueTypes = new Map();
+  for (const e of apiEntries) {
+    if (e.name && e.type) {
+      const n = e.name.trim();
+      const t = e.type.trim();
+      const arr = officialUniqueTypes.get(n) ?? [];
+      if (!arr.includes(t)) arr.push(t);
+      officialUniqueTypes.set(n, arr);
+    }
+  }
+
+  const basesPayload = JSON.parse(fs.readFileSync(path.join(DATA_DIR, `${game}-bases.json`), 'utf8'));
+  const allBaseEntries = Object.entries(basesPayload.bases);
+  const zhCovered = allBaseEntries.filter(([, b]) => typeof b.zh === 'string' && HAS_CJK_RE.test(b.zh)).length;
+  const officialBaseMatches = allBaseEntries.filter(([, b]) => typeof b.zh === 'string' && officialTypes.has(b.zh.trim())).length;
+  check(
+    `${game}-bases.json zh-CN coverage 100%`,
+    zhCovered === allBaseEntries.length,
+    `${zhCovered}/${allBaseEntries.length} zh (${officialBaseMatches} exact in live Tencent API)`,
+  );
+
+  const badEndgameBases = [];
+  for (const en of REQUIRED_ENDGAME_BASES[game]) {
+    const zh = basesPayload.bases[en]?.zh;
+    if (!zh || !officialTypes.has(zh.trim())) {
+      badEndgameBases.push(`${en}->${zh ?? '(missing)'}`);
+    }
+  }
+  check(
+    'key endgame bases match official Tencent API types',
+    badEndgameBases.length === 0,
+    badEndgameBases.length ? `mismatched: ${badEndgameBases.join(', ')}` : `${REQUIRED_ENDGAME_BASES[game].length}/${REQUIRED_ENDGAME_BASES[game].length}`,
+  );
+
+  // 6. Uniques (name, type) pair contract
+  const uniquesPayload = JSON.parse(fs.readFileSync(path.join(DATA_DIR, `${game}-uniques.json`), 'utf8'));
+  const pairMismatches = [];
+  let knownInApi = 0;
+  for (const u of uniquesPayload.uniques) {
+    if (!u.zh) continue;
+    const n = u.zh.trim();
+    if (!officialUniqueTypes.has(n)) continue;
+    knownInApi++;
+    if (u.bz && !officialUniqueTypes.get(n).includes(u.bz.trim())) {
+      pairMismatches.push(`${u.en} (${n} / ${u.bz} != [${officialUniqueTypes.get(n).join('|')}])`);
+    }
+  }
+  check(
+    `${game}-uniques.json (zh, bz) pairs 100% aligned with Tencent API`,
+    pairMismatches.length === 0,
+    pairMismatches.length ? `mismatches (${pairMismatches.length}): ${pairMismatches.slice(0, 5).join('; ')}` : `${knownInApi} Tencent-known uniques verified`,
+  );
+
+  const missingIconicUniques = REQUIRED_UNIQUES[game].filter((n) => !officialNames.has(n));
+  check(
+    'iconic unique CN names exist verbatim in Tencent API',
+    missingIconicUniques.length === 0,
+    missingIconicUniques.length ? `missing: ${missingIconicUniques.join(', ')}` : `${REQUIRED_UNIQUES[game].length}/${REQUIRED_UNIQUES[game].length}`,
+  );
+}
+
+try {
+  await verifyGame('poe1');
+  await verifyGame('poe2');
+  console.log('');
+  if (failures > 0) {
+    console.error(`FAIL: ${failures} Trade Schema Contract check(s) failed.`);
+    process.exit(1);
+  }
+  console.log('PASS: All PoE 1 & PoE 2 Tencent CN Trade Schema Contract checks passed.');
+} catch (err) {
+  console.error('ERROR running Trade Schema Contract verifier:', err);
+  process.exit(1);
+}
