@@ -13,12 +13,16 @@ const state = vi.hoisted(() => ({
   locale: 'en' as Locale,
   build: undefined as unknown as Build,
   calc: { offence: { fullDps: 0 } } as unknown as CalcOutput,
+  calcReady: false,
   updateConfig: vi.fn(),
   transformBuild: vi.fn(),
   setBuildMeta: vi.fn(),
 }));
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => state }));
-vi.mock('@webpob/calc/diagnostics', () => ({ analyzeBuildDiagnostics: () => [] }));
+vi.mock('@webpob/calc/diagnostics', async () => {
+  const { analyzeBuildDiagnostics } = await import('@webpob/calc');
+  return { analyzeBuildDiagnostics };
+});
 
 describe('combat and GitHub copy in all supported locales', () => {
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('shows the Spirit budget, overflow guidance and localized generic skill costs in %s', locale => {
@@ -57,6 +61,48 @@ describe('combat and GitHub copy in all supported locales', () => {
       state.build.skills[0]!.gems[0]!.enabled = false;
       expect(renderToStaticMarkup(createElement(ConfigTab))).toContain(locale === 'en' ? 'Off (30 Spirit)' : locale === 'zh-CN' ? '未开启 (30 精魂)' : '未開啟 (30 精魂)');
     } finally { setRegisteredGems('poe2', original); state.calc = previousCalc; }
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders real over-reserved Spirit diagnostics matching sidebar demanded Spirit in %s', locale => {
+    const previousCalc = state.calc;
+    const previousCalcReady = state.calcReady;
+    try {
+      state.locale = locale;
+      state.build = createSamplePoe2Build();
+      const baseCalc = calculateBuild(state.build);
+      state.calcReady = true;
+      state.calc = {
+        ...baseCalc,
+        defence: {
+          ...baseCalc.defence,
+          spirit: 220,
+          spiritReserved: 220,
+          spiritUnreserved: -96,
+        },
+      };
+      const sidebar = renderToStaticMarkup(createElement(SidebarStats));
+      expect(sidebar).toContain(locale === 'en' ? 'Reserved 316 (144%)' : '保留 316 (144%)');
+      if (locale === 'en') {
+        expect(sidebar).toContain('Reserved 316 Spirit out of 220 available');
+        expect(sidebar).not.toContain('Reserved 220 Spirit out of 220 available');
+        const m = sidebar.match(/Reserved\s+(\d+)\s+Spirit\s+out\s+of\s+(\d+)/i);
+        expect(m).not.toBeNull();
+        expect(Number(m![1])).toBe(316);
+        expect(Number(m![2])).toBe(220);
+        expect(Number(m![1])).toBeGreaterThan(Number(m![2]));
+      } else {
+        expect(sidebar).toContain('已保留精魂 316 超出上限 220');
+        expect(sidebar).not.toContain('已保留精魂 220 超出上限 220');
+        const m = sidebar.match(/已保留精魂\s+(\d+)\s+超[出過]上限\s+(\d+)/);
+        expect(m).not.toBeNull();
+        expect(Number(m![1])).toBe(316);
+        expect(Number(m![2])).toBe(220);
+        expect(Number(m![1])).toBeGreaterThan(Number(m![2]));
+      }
+    } finally {
+      state.calc = previousCalc;
+      state.calcReady = previousCalcReady;
+    }
   });
   it.each([
     ['en', 'Spirit &amp; Charge Skill Mechanics', 'Trinity Active', 'Projectiles (Power Charges)', 'Skill Part'],

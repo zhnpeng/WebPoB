@@ -576,6 +576,25 @@ describe('poe.ninja Imported Build Regression Suite (PoE 1 & PoE 2 Functional + 
                 `${entry.id}.diagnostics[${diag.id}].detail.zh`,
                 { requireCjk: true },
               );
+              if (diag.id === 'over_reserved_spirit') {
+                const expectedDemanded = calc.defence.spirit - calc.defence.spiritUnreserved;
+                const enDetail = localizeText(diag.detail, 'en');
+                const zhDetail = localizeText(diag.detail, 'zh-CN');
+                const enMatch = enDetail.match(/Reserved\s+(\d+)\s+Spirit\s+out\s+of\s+(\d+)/i);
+                const zhMatch = zhDetail.match(/已保留精魂\s+(\d+)\s+超出上限\s+(\d+)/);
+                expect(enMatch, `${entry.id}: over_reserved_spirit EN detail should show reserved/cap: "${enDetail}"`).not.toBeNull();
+                expect(zhMatch, `${entry.id}: over_reserved_spirit ZH detail should show reserved/cap: "${zhDetail}"`).not.toBeNull();
+                const enReserved = Number(enMatch![1]);
+                const enCap = Number(enMatch![2]);
+                const zhReserved = Number(zhMatch![1]);
+                const zhCap = Number(zhMatch![2]);
+                expect(enReserved, `${entry.id}: EN reserved must equal demanded Spirit`).toBe(expectedDemanded);
+                expect(zhReserved, `${entry.id}: ZH reserved must equal demanded Spirit`).toBe(expectedDemanded);
+                expect(enCap, `${entry.id}: EN cap must equal Spirit pool`).toBe(calc.defence.spirit);
+                expect(zhCap, `${entry.id}: ZH cap must equal Spirit pool`).toBe(calc.defence.spirit);
+                expect(enReserved, `${entry.id}: EN reserved must exceed cap`).toBeGreaterThan(enCap);
+                expect(zhReserved, `${entry.id}: ZH reserved must exceed cap`).toBeGreaterThan(zhCap);
+              }
             }
           });
 

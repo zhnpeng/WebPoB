@@ -50,13 +50,14 @@ export function analyzeBuildDiagnostics(build: Build, calc: CalcOutput): BuildDi
   }
 
   if (build.game === 'poe2' && defence.spiritUnreserved < 0) {
+    const demandedSpirit = Math.max(defence.spiritReserved, defence.spirit - defence.spiritUnreserved);
     list.push({
       id: 'over_reserved_spirit',
       severity: 'critical',
       title: { en: 'Spirit Over-Reserved', zh: '精魂保留已超过上限' },
       detail: {
-        en: `Reserved ${defence.spiritReserved} Spirit out of ${defence.spirit} available. Add +Spirit on Amulet/Body Armour or disable a persistent buff.`,
-        zh: `已保留精魂 ${defence.spiritReserved} 超出上限 ${defence.spirit}，需在项链/胸甲补充精魂或关闭部分持续光环。`,
+        en: `Reserved ${demandedSpirit} Spirit out of ${defence.spirit} available. Add +Spirit on Amulet/Body Armour or disable a persistent buff.`,
+        zh: `已保留精魂 ${demandedSpirit} 超出上限 ${defence.spirit}，需在项链/胸甲补充精魂或关闭部分持续光环。`,
       },
       actionTab: 'items',
     });

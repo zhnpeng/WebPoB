@@ -489,6 +489,21 @@ function inspectTextForLeaks(text, contextLabel) {
       issues.push(`${contextLabel}: found forbidden token "${match[0]}" (${name})`);
     }
   }
+  const spiritDiagPatterns = [
+    /已保留精魂\s+(\d+)\s+超[出過]上限\s+(\d+)/g,
+    /Reserved\s+(\d+)\s+Spirit\s+out\s+of\s+(\d+)/gi,
+  ];
+  for (const re of spiritDiagPatterns) {
+    for (const match of text.matchAll(re)) {
+      const reserved = Number(match[1]);
+      const cap = Number(match[2]);
+      if (!(reserved > cap)) {
+        issues.push(
+          `${contextLabel}: contradictory over-reserved Spirit diagnostic "${match[0]}" (reserved=${reserved} must exceed cap=${cap})`,
+        );
+      }
+    }
+  }
   return issues;
 }
 

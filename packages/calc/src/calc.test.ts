@@ -53,6 +53,55 @@ describe('@webpob/calc', () => {
     expect(set1.offence.totalDps).not.toBe(set2.offence.totalDps);
   });
 
+  it('reports actual demanded Spirit (never clamped cap) in OVER_RESERVED_SPIRIT warning and diagnostics', () => {
+    const base = createSamplePoe2Build();
+    const overReservedBuild = {
+      ...base,
+      skills: [
+        ...base.skills,
+        {
+          id: 'extra-spirit-1',
+          label: 'Extra Archmage 1',
+          enabled: true,
+          gems: [
+            { instanceId: 'extra-arch-1', gemId: 'poe2_archmage', level: 20, quality: 0, enabled: true },
+          ],
+        },
+        {
+          id: 'extra-spirit-2',
+          label: 'Extra Archmage 2',
+          enabled: true,
+          gems: [
+            { instanceId: 'extra-arch-2', gemId: 'poe2_archmage', level: 20, quality: 0, enabled: true },
+          ],
+        },
+      ],
+    };
+
+    const out = calculateBuild(overReservedBuild);
+    const spiritCap = out.defence.spirit;
+    const demandedSpirit = spiritCap - out.defence.spiritUnreserved;
+
+    expect(out.defence.spiritUnreserved).toBeLessThan(0);
+    expect(demandedSpirit).toBeGreaterThan(spiritCap);
+    expect(out.defence.spiritReserved).toBe(spiritCap);
+
+    const warn = out.warnings.find((w) => w.code === 'OVER_RESERVED_SPIRIT');
+    expect(warn).toBeDefined();
+    expect(warn!.message.en).toContain(`Spirit reserved (${demandedSpirit}) exceeds total Spirit (${spiritCap})`);
+    expect(warn!.message.zh).toContain(`精魂保留（${demandedSpirit}）已超过总精魂上限（${spiritCap}）`);
+    expect(warn!.message.en).not.toContain(`Spirit reserved (${spiritCap}) exceeds total Spirit (${spiritCap})`);
+    expect(warn!.message.zh).not.toContain(`精魂保留（${spiritCap}）已超过总精魂上限（${spiritCap}）`);
+
+    const diags = analyzeBuildDiagnostics(overReservedBuild, out);
+    const spiritDiag = diags.find((d) => d.id === 'over_reserved_spirit');
+    expect(spiritDiag).toBeDefined();
+    expect(spiritDiag!.detail.en).toContain(`Reserved ${demandedSpirit} Spirit out of ${spiritCap} available`);
+    expect(spiritDiag!.detail.zh).toContain(`已保留精魂 ${demandedSpirit} 超出上限 ${spiritCap}`);
+    expect(spiritDiag!.detail.en).not.toContain(`Reserved ${spiritCap} Spirit out of ${spiritCap} available`);
+    expect(spiritDiag!.detail.zh).not.toContain(`已保留精魂 ${spiritCap} 超出上限 ${spiritCap}`);
+  });
+
   it('produces identical calculation outputs for Chinese and English custom modifiers', () => {
     const base = createSamplePoe1Build();
     const enBuild = {

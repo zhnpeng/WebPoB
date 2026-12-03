@@ -1221,8 +1221,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     warnings.push({
       code: 'OVER_RESERVED_SPIRIT',
       message: {
-        en: `Spirit reserved (${totalSpiritReserved}) exceeds total Spirit (${spirit}).`,
-        zh: `精魂保留（${totalSpiritReserved}）已超过总精魂上限（${spirit}）。`,
+        en: `Spirit reserved (${rawSpiritReserved}) exceeds total Spirit (${spirit}).`,
+        zh: `精魂保留（${rawSpiritReserved}）已超过总精魂上限（${spirit}）。`,
       },
     });
   }
