@@ -1,3 +1,7 @@
+## v0.4.9 - 2026-12-03
+
+- Isolate PoE 1 and PoE 2 domain directories with AST boundary guard and scoped modParser runtime routing, extract PoE 2 1.0 extension modules, and fix over-reserved Spirit diagnostics/warnings to show actual demanded Spirit.
+
 ## v0.4.8 - 2026-12-03
 
 - Localize 100% of PoE 1 & PoE 2 base items and align uniques with Tencent CN Trade, fix CN trade securable status and add PoE 2 CN Trade2 support, prioritize localized base names in CJK gear lists, and add zero-login trade schema verification
