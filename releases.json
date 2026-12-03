@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.4.7",
+      "tag": "v0.4.7",
+      "commit": "3187703",
+      "deploymentId": "eea30969-10f1-409a-a636-6c7edac656e0",
+      "previewUrl": "https://eea30969.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Guard async skill auto-pick race, defer Iron Reflexes after Life-to-Armour conversion, add zh-TW Decree of Loyalty & character import support, and handle PoE 2 Meta trigger skill groups",
+      "status": "active",
+      "deployedAt": "2026-12-03T01:48:53.642Z"
+    },
+    {
       "version": "0.4.6",
       "tag": "v0.4.6",
       "commit": "869a838",
@@ -11,7 +22,7 @@
       "previewUrl": "https://52fb021b.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix Tencent CN PoE 1 character import crash with non-string mod sanitization; add PoE 2 Decree of Loyalty mechanics, Sigil of Power 0-4 stages, Heroic Tragedy Very Large (1800px) radius alignment, jewel transparency hints, and worker-backed best DPS skill auto-selection",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-02T23:51:08.807Z"
     },
     {
@@ -245,5 +256,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-02T23:51:08.807Z"
+  "updatedAt": "2026-12-03T01:48:53.642Z"
 }
