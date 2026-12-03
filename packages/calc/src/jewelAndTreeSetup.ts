@@ -11,6 +11,20 @@ import { getAscendancyStartNodeId, getTimelessJewelData, getTimelessLutBuffer } 
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { POE1_EXPANSION_SOCKETS, isClusterJewelItem } from './clusterAndReservation.js';
 import { parseModLines } from './modParser.js';
+import {
+  POE2_OFF_TREE_NOTABLES,
+  evaluatePoe2FromNothingJewel,
+  evaluatePoe2TimeLostJewel,
+  getPoe2SocketJewelEffect,
+  isPoe2AttributeTravelSmall,
+  isPoe2SinisterSocketJewel,
+  markPoe2SinisterSocketJewel,
+  setPoe2SocketJewelEffect,
+} from './poe2/jewelAndTreePoe2.js';
+export {
+  getPoe2JewelRadiusBounds,
+  prunePoe2OrphanAllocations,
+} from './poe2/jewelAndTreePoe2.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -196,20 +210,6 @@ export function getJewelRadiusPx(
     case 'Massive':
       return 2880;
   }
-}
-
-/** PoB 2 ring radii are annuli, rather than the ordinary jewel discs. */
-export function getPoe2JewelRadiusBounds(jewel: Item): { inner: number; outer: number } {
-  const ring = [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ''].join('\n').match(/(?:Radius\s*:\s*|Only affects Passives in )(Very Small|Small|Medium-Small|Medium|Medium-Large|Large|Very Large|Massive) Ring\b/i);
-  if (ring) {
-    const bounds: Record<string, [number, number]> = {
-      'very small': [650, 950], small: [800, 1100], medium: [1100, 1400],
-      'medium-small': [950, 1250], 'medium-large': [1250, 1550], large: [1400, 1700], 'very large': [1650, 1950], massive: [1800, 2100],
-    };
-    const [inner, outer] = bounds[ring[1]!.toLowerCase()]!;
-    return { inner: inner * 1.2, outer: outer * 1.2 };
-  }
-  return { inner: 0, outer: getJewelRadiusPx(resolveJewelRadiusLabel(jewel, 'poe2'), 'poe2') };
 }
 
 export function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusLabel {
@@ -603,112 +603,6 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
   },
 };
 
-/**
- * Official PoE 2 0.5 off-tree (`orbit = 0`) Distilled Emotion anoint-only notables
- * omitted from `poe2-tree-0_5.json`.
- * Source: upstream PathOfBuilding-PoE2 `src/TreeData/0_5/tree.lua`.
- */
-const POE2_OFF_TREE_NOTABLES: Readonly<
-  Record<string, { id: number; name: string; stats: readonly string[] }>
-> = {
-  paragon: {
-    id: 20686,
-    name: 'Paragon',
-    stats: ['+5% to Quality of all Skills', '+5 to all Attributes'],
-  },
-  'grace of the ancestors': {
-    id: 27704,
-    name: 'Grace of the Ancestors',
-    stats: ['10% increased Attack Speed', 'Every Rage also grants 1% increased Evasion Rating'],
-  },
-  dominion: {
-    id: 26214,
-    name: 'Dominion',
-    stats: [
-      '50% reduced effect of Archon Buffs on you',
-      'Archon Buffs have no recovery period after you lose one',
-    ],
-  },
-  "zarokh's gift": {
-    id: 11184,
-    name: "Zarokh's Gift",
-    stats: ['Sinister Jewel Socket'],
-  },
-  unfettered: {
-    id: 10169,
-    name: 'Unfettered',
-    stats: ['50% increased Armour while Bleeding', '10% increased Movement Speed while Sprinting'],
-  },
-  'growing peril': {
-    id: 13844,
-    name: 'Growing Peril',
-    stats: ['1% increased Chaos Damage over Time per Volatility'],
-  },
-  'augmented flesh': {
-    id: 17696,
-    name: 'Augmented Flesh',
-    stats: ['Grants 2 additional Skill Slots'],
-  },
-  'dark entropy': {
-    id: 20495,
-    name: 'Dark Entropy',
-    stats: ['Withered also causes enemies to deal 1% reduced Damage'],
-  },
-  "kaom's blessing": {
-    id: 3663,
-    name: "Kaom's Blessing",
-    stats: ['The next Fire Spell you cast yourself after using a Warcry is Ancestrally Boosted'],
-  },
-  'replenishing horde': {
-    id: 21251,
-    name: 'Replenishing Horde',
-    stats: [
-      '25% Chance to revive a random Permanent Minion whenever you use a Command Skill',
-      '25% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill',
-    ],
-  },
-  "storm's rebuke": {
-    id: 22726,
-    name: "Storm's Rebuke",
-    stats: ['Fully Broken Armour you inflict also increases Cold and Lightning Damage Taken from Hits'],
-  },
-  'lord of the squall': {
-    id: 27779,
-    name: 'Lord of the Squall',
-    stats: ['Grant Elemental Archon to your Minions for 5 seconds when they Revive'],
-  },
-  'mystic avalanche': {
-    id: 35046,
-    name: 'Mystic Avalanche',
-    stats: ['Final Echo of Cascadable Spells also Cascades to either side of the targeted Area along a random axis'],
-  },
-  'bastion of light': {
-    id: 37846,
-    name: 'Bastion of Light',
-    stats: [
-      'Blind Enemies 3 metres in front of you every 0.25 seconds while your Shield is raised',
-      'Raise Shield inflicts Parried for 2 seconds on Hit',
-    ],
-  },
-  "desert's scorn": {
-    id: 37967,
-    name: "Desert's Scorn",
-    stats: [
-      'Enemies standing on Chilled Ground take 25% increased Fire Damage',
-      'Enemies standing on Ignited Ground take 25% increased Cold Damage',
-    ],
-  },
-  'magnum opus': {
-    id: 39568,
-    name: 'Magnum Opus',
-    stats: ['Charms applied to you have 100% increased Effect per empty Charm slot'],
-  },
-  'thaumaturgic generator': {
-    id: 56666,
-    name: 'Thaumaturgic Generator',
-    stats: ['Grants Thaumaturgical Dynamism'],
-  },
-};
 
   const lookupNode = (name: string, preferAscendancy: boolean): PassiveNode | undefined => {
     const key = name.trim().toLowerCase();
@@ -858,110 +752,6 @@ const POE2_OFF_TREE_NOTABLES: Readonly<
  *
  * Still excludes sockets that belong exclusively to the INACTIVE PoE 2 Weapon Set.
  */
-/**
- * Tracks PoE 2 `Voices` Sinister Jewel socket items resolved by `resolveActiveSocketedJewels`.
- * Per official PoB 2 `Modules/CalcSetup.lua:120-126` (`getCorruptedJewelEffect`), `The Adorned`
- * does NOT scale Corrupted Jewels socketed into Sinister Jewel sockets.
- */
-const poe2SinisterSocketJewels = new WeakSet<Item>();
-// CalcSetup scales socketed jewels from parsed SocketedJewelEffect modifiers,
-// not from every description mentioning jewel effect. In particular, the
-// "bonuses gained from" wording has no such modifier in PoB 2's ModParser.
-const poe2SocketJewelEffects = new WeakMap<Item, number>();
-
-/** PassiveSpec:BuildAllDependsAndPaths prunes orphan allocations per allocMode.
- * Shared passives must reach a start through shared passives; a path that only
- * exists in a weapon set does not make a shared allocation valid.
- */
-export function prunePoe2OrphanAllocations(build: Build, tree: PassiveTreeData, active: Set<number>): void {
-  if (build.game !== 'poe2') return;
-  const sets = [new Set(build.tree.weaponSet1NodeIds), new Set(build.tree.weaponSet2NodeIds)];
-  const all = new Set([...build.tree.allocatedNodeIds, ...sets[0]!, ...sets[1]!]);
-  const allocationLines = [
-    ...Object.values(build.items).flatMap((item) => [...item.implicits, ...item.explicits]),
-    ...[...all].flatMap((id) => tree.nodes[id]?.stats ?? []),
-  ].map(normalizeStatLineToEn);
-  const rootIds = new Set<number>();
-  const classRoot = tree.classStartNodeIds[build.classId];
-  // An allocation without its class start is a partial modifier selection,
-  // not a complete saved tree whose connectivity can be validated.
-  if (classRoot === undefined || !all.has(classRoot)) return;
-  rootIds.add(classRoot);
-  const addRadiusRoots = (center: PassiveNode, inner: number, outer: number, nonKeystone = false) => {
-    for (const id of all) {
-      const node = tree.nodes[id];
-      if (!node || (nonKeystone && node.kind === 'keystone')) continue;
-      const distance = Math.hypot(node.x - center.x, node.y - center.y);
-      if (distance >= inner && distance <= outer) rootIds.add(id);
-    }
-  };
-  for (const [socket, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
-    if (!all.has(Number(socket))) continue;
-    const jewel = build.items[itemId];
-    if (!jewel) continue;
-    const bounds = getPoe2JewelRadiusBounds(jewel);
-    for (const line of [...jewel.implicits, ...jewel.explicits].map(normalizeStatLineToEn)) {
-      const fromNothing = line.match(/^Passives in Radius of (.+?) can be Allocated without/i);
-      if (fromNothing) {
-        const center = Object.values(tree.nodes).find((node) => node.kind === 'keystone' &&
-          node.name.en.toLowerCase() === fromNothing[1]!.toLowerCase());
-        if (center) addRadiusRoots(center, bounds.inner, bounds.outer);
-      } else if (/^(?:Passive Skills|Passives) in Radius can be Allocated without/i.test(line)) {
-        const center = tree.nodes[Number(socket)];
-        if (center) addRadiusRoots(center, bounds.inner, bounds.outer);
-      }
-      const allocates = line.match(/^Allocates (.+)$/i);
-      if (allocates) for (const id of all) {
-        if (tree.nodes[id]?.name.en.toLowerCase() === allocates[1]!.toLowerCase()) rootIds.add(id);
-      }
-    }
-  }
-  if (allocationLines.some((line) => /Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated/i.test(line))) {
-    for (const id of all) {
-      const node = tree.nodes[id];
-      if (node?.kind === 'keystone') addRadiusRoots(node, 0, getJewelRadiusPx('Medium', 'poe2'), true);
-    }
-  }
-  const unrootedAscendancies = new Set<string>();
-  for (const asc of new Set([build.ascendancyId,
-    ...[...all].map((id) => tree.nodes[id]?.ascendancyId).filter(Boolean)])) {
-    const root = getAscendancyStartNodeId(tree, asc);
-    if (root !== undefined && all.has(root)) rootIds.add(root);
-    else if (asc) unrootedAscendancies.add(asc);
-  }
-  for (const line of allocationLines) {
-    const match = line.match(/^Can Allocate (?:Passive Skills|Passives) from (?:the )?(.+?)(?:'s)? starting point$/i);
-    if (!match) continue;
-    const root = Object.entries(tree.classStartNodeIds).find(([name]) =>
-      name.toLowerCase() === match[1]!.toLowerCase())?.[1];
-    if (root !== undefined) rootIds.add(root);
-  }
-  const roots = [...rootIds].map((id) => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node));
-  if (roots.length === 0) return;
-  const reachable = [0, 1, 2].map((mode) => {
-    const seen = new Set<number>();
-    const queue = roots.map((node) => node.id);
-    for (let index = 0; index < queue.length; index++) {
-      const id = queue[index]!;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      for (const adjacent of tree.nodes[id]?.adjacent ?? []) {
-        if (!all.has(adjacent) || seen.has(adjacent)) continue;
-        const nodeMode = sets[1]!.has(adjacent) ? 2 : sets[0]!.has(adjacent) ? 1 : 0;
-        if (nodeMode === 0 || nodeMode === mode) queue.push(adjacent);
-      }
-    }
-    return seen;
-  });
-  for (const id of active) {
-    if (!tree.nodes[id] || !all.has(id)) continue;
-    const ascendancy = tree.nodes[id]!.ascendancyId;
-    if (ascendancy && unrootedAscendancies.has(ascendancy)) continue;
-    const mode = sets[1]!.has(id) ? 2 : sets[0]!.has(id) ? 1 : 0;
-    if (!reachable[mode]!.has(id)) active.delete(id);
-  }
-}
-
 export function resolveActiveSocketedJewels(
   build: Build,
   _tree: PassiveTreeData,
@@ -1061,7 +851,7 @@ export function resolveActiveSocketedJewels(
         const match = line.match(/^(\d+)% increased Effect of (?:the Socketed Jewel|Socketed (?:Abyss )?Jewels)$/i);
         if (match) effect += Number(match[1]);
       }
-      poe2SocketJewelEffects.set(jewel, effect);
+      setPoe2SocketJewelEffect(jewel, effect);
     }
     results.push({ nodeId, jewel, isVoicesOrVirtual });
   }
@@ -1072,7 +862,7 @@ export function resolveActiveSocketedJewels(
   if (build.game === 'poe2' && isFullTree) {
     for (const entry of results) {
       if (!_tree.nodes[entry.nodeId]) {
-        poe2SinisterSocketJewels.add(entry.jewel);
+        markPoe2SinisterSocketJewel(entry.jewel);
       }
     }
   } else if (build.game === 'poe2') {
@@ -1084,7 +874,7 @@ export function resolveActiveSocketedJewels(
     if (hasVoicesSinister) {
       for (const entry of results) {
         if (!_tree.nodes[entry.nodeId]) {
-          poe2SinisterSocketJewels.add(entry.jewel);
+          markPoe2SinisterSocketJewel(entry.jewel);
         }
       }
     }
@@ -1242,7 +1032,7 @@ export function computeJewelEffectScale(
   }
 
   let globalScale = 1;
-  const isPoe2Sinister = game === 'poe2' && poe2SinisterSocketJewels.has(jewel);
+  const isPoe2Sinister = game === 'poe2' && isPoe2SinisterSocketJewel(jewel);
   if (!isPoe2Sinister && isItemCorrupted(jewel)) {
     if (jewel.rarity === 'MAGIC' && adornedMagicPct > 0) {
       globalScale = 1 + adornedMagicPct / 100;
@@ -1313,7 +1103,7 @@ export function scaleJewelModLines(
   game: GameId,
   socketEffectPct = 0,
 ): { implicits: string[]; explicits: string[]; scale: JewelEffectScale } {
-  if (game === 'poe2') socketEffectPct = poe2SocketJewelEffects.get(jewel) ?? socketEffectPct;
+  if (game === 'poe2') socketEffectPct = getPoe2SocketJewelEffect(jewel) ?? socketEffectPct;
   const baseScale = computeJewelEffectScale(jewel, allJewels, game);
   const scale: JewelEffectScale =
     socketEffectPct !== 0
@@ -1512,16 +1302,6 @@ function parseRadiusResistConversionLine(line: string): RadiusResistConversionSp
   return null;
 }
 
-function isPoe2AttributeTravelSmall(node: PassiveNode): boolean {
-  if (node.kind !== 'small' || node.ascendancyId) return false;
-  if (node.stats.length === 1) {
-    const st = node.stats[0]!.trim();
-    if (/^\+\d+\s+to\s+(?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(st)) {
-      return true;
-    }
-  }
-  return node.name.en.trim().toLowerCase() === 'attribute';
-}
 
 function getAllNodesInRadius(
   socketNode: PassiveNode,
@@ -2310,7 +2090,7 @@ export function evaluateRadiusAndDistanceJewels(
         : [];
     const nonJewelPassives = inRadius.filter((n) => n.kind !== 'jewel');
 
-    // --- B. PoE 2 Time-Lost & Against the Darkness ---
+    // --- B. PoE 2 Time-Lost & Against the Darkness (delegated to poe2/jewelAndTreePoe2.ts) ---
     if (
       notableAlsoGrants.length > 0 ||
       smallAlsoGrants.length > 0 ||
@@ -2318,62 +2098,24 @@ export function evaluateRadiusAndDistanceJewels(
       notableEffectPct > 0 ||
       smallEffectPct > 0
     ) {
-      const lines: string[] = [];
-
-      for (const grantLine of notableAlsoGrants) {
-        for (const n of notables) {
-          const effPct = notableEffectByNodeId.get(n.id) ?? 0;
-          lines.push(effPct > 0 ? scaleStatLineNumeric(grantLine, 1 + effPct / 100) : grantLine);
-        }
-      }
-      for (const grantLine of smallAlsoGrants) {
-        for (const n of smalls) {
-          const effPct = smallEffectByNodeId.get(n.id) ?? 0;
-          lines.push(effPct > 0 ? scaleStatLineNumeric(grantLine, 1 + effPct / 100) : grantLine);
-        }
-      }
-      for (const grantLine of attrAlsoGrants) {
-        for (let i = 0; i < attrSmalls.length; i++) {
-          lines.push(grantLine);
-        }
-      }
-
-      if (notableEffectPct > 0) {
-        const mult = 1 + notableEffectPct / 100;
-        for (const n of notables) {
-          for (const st of n.stats) {
-            const delta = scaleStatLineDelta(st, mult);
-            if (delta) lines.push(delta);
-          }
-        }
-      }
-
-      if (smallEffectPct > 0) {
-        const mult = 1 + smallEffectPct / 100;
-        for (const n of smalls) {
-          for (const st of n.stats) {
-            const delta = scaleStatLineDelta(st, mult);
-            if (delta) lines.push(delta);
-          }
-        }
-      }
-
-      if (lines.length > 0) {
-        addedStatLines.push({
-          source: `Radius Jewel (${nodeId}): ${jewel.name}`,
-          lines,
-        });
-      }
-
-      details.push({
+      evaluatePoe2TimeLostJewel({
         nodeId,
-        jewelName: jewel.name,
-        kind: 'time-lost',
+        jewel,
         radiusLabel,
         radiusPx,
-        nodesInRadius: inRadius.length,
-        notablesInRadius: notables.length,
-        smallsInRadius: smalls.length,
+        inRadius,
+        notables,
+        smalls,
+        attrSmalls,
+        notableAlsoGrants,
+        smallAlsoGrants,
+        attrAlsoGrants,
+        notableEffectPct,
+        smallEffectPct,
+        notableEffectByNodeId,
+        smallEffectByNodeId,
+        addedStatLines,
+        details,
       });
     }
 
@@ -2486,24 +2228,17 @@ export function evaluateRadiusAndDistanceJewels(
       });
     }
 
-    // --- B2. PoE 2 From Nothing (disconnected keystone-radius allocation marker) ---
+    // --- B2. PoE 2 From Nothing (delegated to poe2/jewelAndTreePoe2.ts) ---
     if (fromNothingKeystone !== null) {
-      const ksKey = fromNothingKeystone.toLowerCase();
-      const ksNode = Object.values(tree.nodes).find(
-        (n) => n.kind === 'keystone' && n.name.en.trim().toLowerCase() === ksKey,
-      );
-      const ksAllocated = ksNode
-        ? getAllocatedNodesInRadius(ksNode, tree, activeTreeNodes, radiusPx)
-        : [];
-      details.push({
+      evaluatePoe2FromNothingJewel({
         nodeId,
-        jewelName: jewel.name,
-        kind: 'from-nothing',
+        jewel,
+        fromNothingKeystone,
+        tree,
+        activeTreeNodes,
         radiusLabel,
         radiusPx,
-        nodesInRadius: ksAllocated.length,
-        notablesInRadius: ksAllocated.filter((n) => n.kind === 'notable').length,
-        smallsInRadius: ksAllocated.filter((n) => n.kind === 'small').length,
+        details,
       });
     }
 

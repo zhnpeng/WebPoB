@@ -20,7 +20,7 @@ import {
   encodeClusterNodeId,
   isClusterJewelItem,
   isJewelItem,
-  listBuildJewelSocketEntries,
+  listPoE1JewelSocketEntries,
   parseClusterJewelVisualMeta,
   pruneDisconnectedClusterSubgraphNodes,
   synthesizePoE1ClusterSubgraphs,
@@ -47,11 +47,7 @@ describe('PoE 1 nested Cluster Jewel geometry, socket bindings & ItemsTab listin
     const poe1Tree = JSON.parse(
       fs.readFileSync(path.join(dataDir, 'poe1-tree-3_30.json'), 'utf-8'),
     ) as CompactTreePayload;
-    const poe2Tree = JSON.parse(
-      fs.readFileSync(path.join(dataDir, 'poe2-tree-0_5.json'), 'utf-8'),
-    ) as CompactTreePayload;
     registerTreeData(hydrateCompactTree(poe1Tree));
-    registerTreeData(hydrateCompactTree(poe2Tree));
   });
 
   beforeEach(() => {
@@ -149,7 +145,7 @@ describe('PoE 1 nested Cluster Jewel geometry, socket bindings & ItemsTab listin
 
     // ItemsTab listing exposes all socketed jewels across zh-CN, zh-TW, and en in hierarchical depth order
     for (const locale of ['zh-CN', 'zh-TW', 'en'] as const) {
-      const entries = listBuildJewelSocketEntries(build, tree, locale);
+      const entries = listPoE1JewelSocketEntries(build, tree, locale);
       const byId = new Map(entries.map((e) => [e.nodeId, e]));
       expect(byId.get(32763)?.depth).toBe(0);
       expect(byId.get(6910)?.depth).toBe(1);

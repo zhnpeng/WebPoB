@@ -74,7 +74,675 @@ function normalizeSlotName(slot: string): string {
  * PoE 2 Keystones, Ascendancies, and high-frequency passive/item/jewel modifier rules.
  * Appended to `PARSER_RULES` in `modParser.ts` without disturbing PoE 1 rules.
  */
+function attrCode(raw: string): 'Str' | 'Dex' | 'Int' {
+  const lower = raw.toLowerCase();
+  if (lower.startsWith('str')) return 'Str';
+  if (lower.startsWith('dex')) return 'Dex';
+  return 'Int';
+}
+
+function weaponFlags(raw: string): number {
+  const lower = raw.toLowerCase();
+  if (lower.includes('two handed')) return ModFlag.Attack | ModFlag.Weapon2H | (lower.includes('melee') ? ModFlag.WeaponMelee : 0);
+  if (lower.includes('one handed')) return ModFlag.Attack | ModFlag.Weapon1H | (lower.includes('melee') ? ModFlag.WeaponMelee : 0);
+  if (lower.includes('mace') && lower.includes('stave')) return ModFlag.Attack | ModFlag.Mace | ModFlag.Staff;
+  if (lower.includes('mace') || lower.includes('sceptre')) return ModFlag.Attack | ModFlag.Mace;
+  if (lower.includes('axe')) return ModFlag.Attack | ModFlag.Axe;
+  if (lower.includes('sword')) return ModFlag.Attack | ModFlag.Sword;
+  if (lower.includes('claw')) return ModFlag.Attack | ModFlag.Claw;
+  if (lower.includes('dagger')) return ModFlag.Attack | ModFlag.Dagger;
+  if (lower.includes('bow')) return ModFlag.Attack | ModFlag.Bow;
+  if (lower.includes('wand')) return ModFlag.Attack | ModFlag.Wand;
+  if (lower.includes('staff') || lower.includes('stave')) return ModFlag.Attack | ModFlag.Staff;
+  if (lower.includes('melee')) return ModFlag.Attack | ModFlag.WeaponMelee;
+  return ModFlag.Attack;
+}
+
+function elementKeywordFlag(raw?: string): number {
+  if (!raw) return 0;
+  switch (raw.toLowerCase()) {
+    case 'fire': return KeywordFlag.Fire;
+    case 'cold': return KeywordFlag.Cold;
+    case 'lightning': return KeywordFlag.Lightning;
+    case 'chaos': return KeywordFlag.Chaos;
+    case 'physical': return KeywordFlag.Physical;
+    case 'totem': case 'totems': return KeywordFlag.Totem;
+    case 'trap': case 'traps': return KeywordFlag.Trap;
+    case 'mine': case 'mines': return KeywordFlag.Mine;
+    case 'minion': case 'minions': return KeywordFlag.Minion;
+    case 'aura': case 'auras': return KeywordFlag.Aura;
+    case 'curse': case 'curses': case 'hex': return KeywordFlag.Curse;
+    case 'warcry': return KeywordFlag.Warcry;
+    case 'movement': return KeywordFlag.Movement;
+    default: return 0;
+  }
+}
+
+function resourceModName(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower === 'energy shield') return 'EnergyShield';
+  if (lower === 'life') return 'Life';
+  if (lower === 'mana') return 'Mana';
+  if (lower === 'armour') return 'Armour';
+  if (lower.startsWith('evasion')) return 'Evasion';
+  if (lower === 'ward') return 'Ward';
+  return raw;
+}
+
+function capFirst(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+}
+
+function dmgModName(raw?: string): string {
+  if (!raw) return 'Damage';
+  const clean = raw.trim().toLowerCase();
+  if (!clean) return 'Damage';
+  return capFirst(clean) + 'Damage';
+}
+
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  // Shared generic wording rules retained in PoE 2 table (precedence-preserving) for full PoE 1 / PoE 2 parser isolation
+  {
+    pattern: /^(\d+)% increased Damage if you(?:'ve| have) Consumed a Corpse Recently$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition' as const, var: 'ConsumedCorpseRecently' }] }],
+  },
+  {
+    pattern: /^(\d+)% increased Damage for each (?:time you've Warcried Recently|Warcry used Recently)$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'WarcryUsedRecently' }] }],
+  },
+  {
+    pattern: /^Life Leech effects are not removed (?:at Full Life|when Unreserved Life is Filled)$/i,
+    build: (_, src) => [mkMod('CanLeechLifeOnFullLife', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% less maximum (Life|Mana)$/i,
+    build: (m, src) => [mkMod(capFirst(m[2]!), 'MORE', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% less (Armour|Evasion Rating)$/i,
+    build: (m, src) => [mkMod(resourceModName(m[2]!), 'MORE', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% less Movement Speed$/i,
+    build: (m, src) => [mkMod('MovementSpeed', 'MORE', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced Movement Speed$/i,
+    build: (m, src) => [mkMod('MovementSpeed', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced Attack Speed$/i,
+    build: (m, src) => [mkMod('Speed', 'INC', -Number(m[1]), src, ModFlag.Attack)],
+  },
+  {
+    pattern: /^(\d+)% reduced Cast Speed$/i,
+    build: (m, src) => [mkMod('Speed', 'INC', -Number(m[1]), src, ModFlag.Spell)],
+  },
+  {
+    pattern: /^(\d+)% reduced Attack and Cast Speed$/i,
+    build: (m, src) => [
+      mkMod('Speed', 'INC', -Number(m[1]), src, ModFlag.Attack),
+      mkMod('Speed', 'INC', -Number(m[1]), src, ModFlag.Spell),
+    ],
+  },
+  {
+    pattern: /^(\d+)% reduced (Spell|Attack|Projectile|Melee|Area|Minion) Damage$/i,
+    build: (m, src) => {
+      const k = m[2]!.toLowerCase();
+      if (k === 'minion') return [mkMod('MinionDamage', 'INC', -Number(m[1]), src)];
+      const flag =
+        k === 'spell' ? ModFlag.Spell :
+        k === 'attack' ? ModFlag.Attack :
+        k === 'projectile' ? ModFlag.Projectile :
+        k === 'melee' ? ModFlag.Melee : ModFlag.Area;
+      return [mkMod('Damage', 'INC', -Number(m[1]), src, flag)];
+    },
+  },
+  {
+    pattern: /^(\d+)% reduced (?:Global )?Damage$/i,
+    build: (m, src) => [mkMod('Damage', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced (?:Skill Effect |Flask Effect )?Duration$/i,
+    build: (m, src) => [mkMod('Duration', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced maximum (Life|Mana|Energy Shield)$/i,
+    build: (m, src) => [mkMod(resourceModName(m[2]!), 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced (Armour|Evasion(?: Rating)?|Energy Shield|Ward)$/i,
+    build: (m, src) => [mkMod(resourceModName(m[2]!), 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced Effect of Curses on you(?: during Effect)?$/i,
+    build: (m, src) => [mkMod('CurseEffectOnSelf', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced Light Radius$/i,
+    build: (m, src) => [mkMod('LightRadius', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced Attribute Requirements$/i,
+    build: (m, src) => [mkMod('AttributeRequirements', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced Elemental Ailment Duration on you$/i,
+    build: (m, src) => [mkMod('SelfElementalAilmentDuration', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced Effect of (?:Chill|Shock|Chill and Shock|Non-Damaging Ailments) on you$/i,
+    build: (m, src) => [mkMod('SelfAilmentEffect', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced Area of Effect$/i,
+    build: (m, src) => [mkMod('AreaOfEffect', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced Accuracy Rating$/i,
+    build: (m, src) => [mkMod('Accuracy', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced (?:all )?Attributes$/i,
+    build: (m, src) => {
+      const v = -Number(m[1]);
+      return [mkMod('Str', 'INC', v, src), mkMod('Dex', 'INC', v, src), mkMod('Int', 'INC', v, src)];
+    },
+  },
+  {
+    pattern: /^(\d+)% reduced Flask Charges used$/i,
+    build: (m, src) => [mkMod('FlaskChargesUsed', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% reduced Projectile Speed$/i,
+    build: (m, src) => [mkMod('ProjectileSpeed', 'INC', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased (Strength|Dexterity|Intelligence)$/i,
+    build: (m, src) => [mkMod(attrCode(m[2]!), 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased (?:all )?Attributes$/i,
+    build: (m, src) => {
+      const v = Number(m[1]);
+      return [mkMod('Str', 'INC', v, src), mkMod('Dex', 'INC', v, src), mkMod('Int', 'INC', v, src)];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased (Armour|Evasion(?: Rating)?|Melee Physical Damage|Energy Shield|Accuracy Rating|Attack Speed|Cast Speed) per (\d+) (Strength|Dexterity|Intelligence)$/i,
+    build: (m, src) => {
+      const stat = m[2]!.replace(/\s+/g, '');
+      const attr = capFirst(m[4]!);
+      return [mkMod(`${stat}PerAttr:${attr}`, 'BASE', Number(m[1]) / Number(m[3]), src)];
+    },
+  },
+  {
+    pattern: /^(\d+)% (increased|more|less) Attack Speed with (Two Handed Melee Weapons|Two Handed Weapons|One Handed Melee Weapons|One Handed Weapons|Maces or Sceptres|Maces, Sceptres or Staves|Axes?|Swords?|Claws?|Daggers?|Bows?|Wands?|Staves|Staff|Melee Weapons|Weapons)$/i,
+    build: (m, src) => {
+      const val = m[2]!.toLowerCase() === 'less' ? -Number(m[1]) : Number(m[1]);
+      const type: ModType = m[2]!.toLowerCase() === 'increased' ? 'INC' : 'MORE';
+      return [mkMod('Speed', type, val, src, weaponFlags(m[3]!))];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased (Physical |Elemental |Fire |Cold |Lightning |Chaos )?Damage with (Two Handed Melee Weapons|Two Handed Weapons|One Handed Melee Weapons|One Handed Weapons|Maces or Sceptres|Maces, Sceptres or Staves|Axes?|Swords?|Claws?|Daggers?|Bows?|Wands?|Staves|Staff|Melee Weapons|Weapons)$/i,
+    build: (m, src) => [mkMod(dmgModName(m[2]), 'INC', Number(m[1]), src,
+      weaponFlags(m[3]!) | (/^Bows?$/i.test(m[3]!) ? ModFlag.Hit | (!m[2] ? ModFlag.Ailment : 0) : 0))],
+  },
+  {
+    pattern: /^Attack Skills deal (\d+)% increased Damage(?: with Hits and Ailments)? while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
+    build: (m, src) => {
+      const cond = m[2]!.toLowerCase();
+      const varName = cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff';
+      return [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Attack), tags: [{ type: 'Condition', var: varName }] }];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Attack Speed while (Dual Wielding|holding a Shield|wielding a Staff|Leeching)$/i,
+    build: (m, src) => {
+      const cond = m[2]!.toLowerCase();
+      const varName = cond.includes('dual')
+        ? 'DualWielding'
+        : cond.includes('shield')
+          ? 'UsingShield'
+          : cond.includes('staff')
+            ? 'UsingStaff'
+            : 'Leeching';
+      return [{ ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack), tags: [{ type: 'Condition', var: varName }] }];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Attack and Cast Speed (?:while (Channelling|Dual Wielding|holding a Shield|Leeching)|with (Chaos|Fire|Cold|Lightning|Physical|Elemental) Skills)$/i,
+    build: (m, src) => {
+      const cond = m[2]?.toLowerCase();
+      const kw = m[3] ? elementKeywordFlag(m[3]) : 0;
+      const tags: ModTag[] | undefined = cond
+        ? [
+            {
+              type: 'Condition',
+              var: cond.includes('dual')
+                ? 'DualWielding'
+                : cond.includes('shield')
+                  ? 'UsingShield'
+                  : cond.includes('channel')
+                    ? 'Channelling'
+                    : 'Leeching',
+            },
+          ]
+        : undefined;
+      return [
+        { ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack, kw), ...(tags ? { tags } : {}) },
+        { ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Spell, kw), ...(tags ? { tags } : {}) },
+      ];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased (?:Attack |Global )?Physical(?: Attack)? Damage(?: while (holding a Shield|Dual Wielding|wielding a Staff))?$/i,
+    build: (m, src) => {
+      const isAtk = /attack|shield|wielding/i.test(m[0]);
+      const cond = m[2]?.toLowerCase();
+      const tags: ModTag[] | undefined = cond
+        ? [
+            {
+              type: 'Condition',
+              var: cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff',
+            },
+          ]
+        : undefined;
+      return [{ ...mkMod('PhysicalDamage', 'INC', Number(m[1]), src, isAtk ? ModFlag.Attack : 0), ...(tags ? { tags } : {}) }];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Melee Attack Speed$/i,
+    build: (m, src) => [mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack | ModFlag.Melee)],
+  },
+  {
+    pattern: /^(\d+)% increased Life Regeneration rate$/i,
+    build: (m, src) => [mkMod('LifeRegen', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Damage while (wielding a (?:Wand|Staff|Bow|Sword|Axe|Claw|Dagger|Mace)|holding a Shield|Dual Wielding|Leeching)$/i,
+    build: (m, src) => {
+      const cond = m[2]!.toLowerCase();
+      let varName = 'Leeching';
+      if (cond.includes('dual')) varName = 'DualWielding';
+      else if (cond.includes('shield')) varName = 'UsingShield';
+      else if (cond.startsWith('wielding a ')) varName = `Using${capFirst(cond.slice('wielding a '.length))}`;
+      return [{ ...mkMod('Damage', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: varName }] }];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Accuracy Rating with (Bows|Wands|Claws|Swords|Axes|Daggers|Staves|Maces or Sceptres|Two Handed Melee Weapons|One Handed Melee Weapons)$/i,
+    build: (m, src) => [mkMod('Accuracy', 'INC', Number(m[1]), src, weaponFlags(m[2]!))],
+  },
+  {
+    pattern: /^(\d+)% increased Accuracy Rating while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
+    build: (m, src) => [mkMod('Accuracy', 'INC', Number(m[1]), src, ModFlag.Attack)],
+  },
+  {
+    pattern: /^(\d+)% increased (Trap|Mine|Totem|Brand|Channelling|Retaliation) Damage$/i,
+    build: (m, src) => {
+      const kind = m[2]!.toLowerCase();
+      const val = Number(m[1]);
+      if (kind === 'totem') return [mkMod('Damage', 'INC', val, src, 0, KeywordFlag.Totem)];
+      if (kind === 'trap') return [mkMod('Damage', 'INC', val, src, 0, KeywordFlag.Trap)];
+      if (kind === 'mine') return [mkMod('Damage', 'INC', val, src, 0, KeywordFlag.Mine)];
+      if (kind === 'channelling') {
+        return [{ ...mkMod('Damage', 'INC', val, src), tags: [{ type: 'SkillType', skillType: 'Channel' }] }];
+      }
+      return [{ ...mkMod('Damage', 'INC', val, src), tags: [{ type: 'SkillType', skillType: capFirst(kind) }] }];
+    },
+  },
+  {
+    pattern: /^(Retaliation|Channelling|Brand|Totem|Trap|Mine) Skills deal (\d+)% increased Damage$/i,
+    build: (m, src) => {
+      const kind = m[1]!.toLowerCase();
+      const val = Number(m[2]);
+      if (kind === 'totem') return [mkMod('Damage', 'INC', val, src, 0, KeywordFlag.Totem)];
+      if (kind === 'trap') return [mkMod('Damage', 'INC', val, src, 0, KeywordFlag.Trap)];
+      if (kind === 'mine') return [mkMod('Damage', 'INC', val, src, 0, KeywordFlag.Mine)];
+      if (kind === 'channelling') {
+        return [{ ...mkMod('Damage', 'INC', val, src), tags: [{ type: 'SkillType', skillType: 'Channel' }] }];
+      }
+      return [{ ...mkMod('Damage', 'INC', val, src), tags: [{ type: 'SkillType', skillType: capFirst(kind) }] }];
+    },
+  },
+  {
+    pattern: /^Minions have (\d+)% increased (Attack|Cast) Speed$/i,
+    build: (m, src) => [
+      mkMod('MinionSpeed', 'INC', Number(m[1]), src, m[2]!.toLowerCase() === 'attack' ? ModFlag.Attack : ModFlag.Spell),
+    ],
+  },
+  {
+    pattern: /^Minions have \+(\d+)% to (Chaos|Fire|Cold|Lightning) Resistance$/i,
+    build: (m, src) => [mkMod(`Minion${capFirst(m[2]!)}Resist`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Minions have \+(\d+)% to all Elemental Resistances$/i,
+    build: (m, src) => {
+      const v = Number(m[1]);
+      return [
+        mkMod('MinionFireResist', 'BASE', v, src),
+        mkMod('MinionColdResist', 'BASE', v, src),
+        mkMod('MinionLightningResist', 'BASE', v, src),
+      ];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Minion Duration$/i,
+    build: (m, src) => [mkMod('MinionDuration', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased (Energy Shield|Armour|Evasion(?: Rating)?|Defences|Armour and Evasion|Armour and Energy Shield|Evasion and Energy Shield) from Equipped (Shield|Body Armour|Helmet|Boots|Gloves)$/i,
+    build: (m, src) => {
+      const slot = m[3]!.replace(/\s+/g, '');
+      const stat = m[2]!.replace(/\s+/g, '');
+      return [mkMod(`${slot}${stat}Inc`, 'INC', Number(m[1]), src)];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased (?:Mana )?Reservation Efficiency of (?:Skills|Mana|Aura Skills|Herald Skills|Curse Aura Skills|Skills that throw Mines)$/i,
+    build: (m, src) => [mkMod(/Herald Skills/i.test(m[0]) ? 'HeraldReservationEfficiency' : /Curse Aura Skills/i.test(m[0]) ? 'CurseReservationEfficiency' : /Aura Skills/i.test(m[0]) ? 'AuraReservationEfficiency' : 'ReservationEfficiency', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% of Physical Damage from Hits taken as (Fire|Cold|Lightning|Chaos)(?: Damage)?$/i,
+    build: (m, src) => [mkMod(`PhysicalDamageTakenAs${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Area of Effect(?: while wielding a Staff)?$/i,
+    build: (m, src) => [mkMod('AreaOfEffect', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(Melee|Spell|Warcry|Banner|Retaliation) Skills have (\d+)% increased Area of Effect$/i,
+    build: (m, src) => {
+      const k = m[1]!.toLowerCase();
+      const flag = k === 'melee' ? ModFlag.Melee : k === 'spell' ? ModFlag.Spell : 0;
+      return [mkMod('AreaOfEffect', 'INC', Number(m[2]), src, flag, elementKeywordFlag(k))];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased (?:Skill Effect )?Duration$/i,
+    build: (m, src) => [mkMod('Duration', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Energy Shield Recharge Rate$/i,
+    build: (m, src) => [mkMod('EnergyShieldRecharge', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% faster start of Energy Shield Recharge$/i,
+    build: (m, src) => [mkMod('EnergyShieldRechargeFaster', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Flask Effect Duration$/i,
+    build: (m, src) => [mkMod('FlaskDuration', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Flask Charges gained$/i,
+    build: (m, src) => [mkMod('FlaskChargesGained', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased (Life|Mana) Recovery from Flasks$/i,
+    build: (m, src) => [mkMod(`Flask${capFirst(m[2]!)}Recovery`, 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased (?:Mana )?Cost Efficiency(?: of (?:Attacks|Spells|Skills|Curse Skills|Link Skills))?$/i,
+    build: (m, src) => [mkMod('ManaCostEfficiency', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% of Damage taken Recouped as (Life|Mana|Energy Shield)$/i,
+    build: (m, src) => [mkMod(`${resourceModName(m[2]!)}Recoup`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% of (?:Physical )?Attack Damage Leeched as (Life|Mana|Energy Shield)$/i,
+    build: (m, src) => [
+      mkMod(`${m[2]!.toLowerCase() === 'energy shield' ? 'Es' : capFirst(m[2]!)}Leech`, 'BASE', Number(m[1]), src, ModFlag.Attack),
+    ],
+  },
+  {
+    pattern: /^Gain (\d+) (Life|Mana|Energy Shield) per Enemy Killed$/i,
+    build: (m, src) => [mkMod(`${resourceModName(m[2]!)}OnKill`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(?:Gain|Grants) (\d+) (Life|Mana|Energy Shield) per Enemy Hit(?: with Attacks)?$/i,
+    build: (m, src) => [mkMod(`${resourceModName(m[2]!)}OnHit`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Recover (\d+)% of (Life|Mana|Energy Shield) on Kill$/i,
+    build: (m, src) => [mkMod(`${resourceModName(m[2]!)}OnKillPercent`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Movement Speed while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
+    build: (m, src) => [mkMod('MovementSpeed', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance to cause Bleeding on Hit$/i,
+    build: (m, src) => [mkMod('BleedChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance to Poison on Hit with (Attacks|Spell Damage|Spells)$/i,
+    build: (m, src) => [
+      mkMod('PoisonChance', 'BASE', Number(m[1]), src, m[2]!.toLowerCase().startsWith('spell') ? ModFlag.Spell : ModFlag.Attack),
+    ],
+  },
+  {
+    pattern: /^Damage(?: with Weapons)? Penetrates (\d+)% (?:of Enemy )?(Elemental|Fire|Cold|Lightning|Chaos) Resistances?$/i,
+    build: (m, src) => {
+      const v = Number(m[1]);
+      const el = capFirst(m[2]!);
+      if (el === 'Elemental') {
+        return [
+          mkMod('FirePenetration', 'BASE', v, src),
+          mkMod('ColdPenetration', 'BASE', v, src),
+          mkMod('LightningPenetration', 'BASE', v, src),
+        ];
+      }
+      return [mkMod(`${el}Penetration`, 'BASE', v, src)];
+    },
+  },
+  {
+    pattern: /^(Attack|Spell) Damage Penetrates (\d+)% (?:of Enemy )?(Elemental|Fire|Cold|Lightning|Chaos) Resistances?$/i,
+    build: (m, src) => {
+      const v = Number(m[2]);
+      const flag = m[1]!.toLowerCase() === 'spell' ? ModFlag.Spell : ModFlag.Attack;
+      const el = capFirst(m[3]!);
+      if (el === 'Elemental') {
+        return [
+          mkMod('FirePenetration', 'BASE', v, src, flag),
+          mkMod('ColdPenetration', 'BASE', v, src, flag),
+          mkMod('LightningPenetration', 'BASE', v, src, flag),
+        ];
+      }
+      return [mkMod(`${el}Penetration`, 'BASE', v, src, flag)];
+    },
+  },
+  {
+    pattern: /^Damaging Ailments deal damage (\d+)% Faster$/i,
+    build: (m, src) => [mkMod('AilmentFaster', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(Bleeding|Ignite|Poison) you inflict deals Damage (\d+)% Faster$/i,
+    build: (m, src) => [mkMod(`${capFirst(m[1]!)}Faster`, 'INC', Number(m[2]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased (Poison|Bleeding|Ignite|Curse|Mine|Trap|Totem) Duration(?: on Enemies)?$/i,
+    build: (m, src) => [mkMod(`${capFirst(m[2]!)}Duration`, 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Duration of Elemental Ailments on Enemies$/i,
+    build: (m, src) => [mkMod('ElementalAilmentDuration', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Effect of (Non-Damaging Ailments|Chill|Shock|Lightning Ailments|Cold Ailments|Fire Ailments|your Marks?(?: Skills)?|Marks?(?: Skills)?|Herald Buffs on you|Consecrated Ground you create|Arcane Surge on you|Onslaught on you|Buffs granted by your Golems)$/i,
+    build: (m, src) => {
+      const raw = m[2]!.toLowerCase();
+      let statName: string;
+      if (raw.includes('mark')) statName = 'MarkEffect';
+      else if (raw === 'arcane surge on you') statName = 'ArcaneSurgeEffect';
+      else if (raw === 'consecrated ground you create') statName = 'ConsecratedGroundEffect';
+      else if (raw === 'buffs granted by your golems') statName = 'GolemBuffEffect';
+      else if (raw === 'herald buffs on you') statName = 'HeraldBuffEffect';
+      else if (raw === 'onslaught on you') statName = 'OnslaughtEffect';
+      else if (raw === 'shock' || raw === 'lightning ailments') statName = 'ShockEffect';
+      else if (raw === 'chill' || raw === 'cold ailments') statName = 'ChillEffect';
+      else if (raw === 'fire ailments') statName = 'FireAilmentEffect';
+      else statName = 'NonDamagingAilmentEffect';
+      return [mkMod(statName, 'INC', Number(m[1]), src)];
+    },
+  },
+  {
+    pattern: /^Grants (\d+) Passive Skill Points?$/i,
+    build: (m, src) => [mkMod('ExtraPoints', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) metres to Melee Strike Range$/i,
+    build: (m, src) => [mkMod('MeleeWeaponRange', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Projectile Speed$/i,
+    build: (m, src) => [mkMod('ProjectileSpeed', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Totem Placement speed$/i,
+    build: (m, src) => [mkMod('TotemPlacementSpeed', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Totem Life$/i,
+    build: (m, src) => [mkMod('TotemLife', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Totems gain \+(\d+)% to all Elemental Resistances$/i,
+    build: (m, src) => [mkMod('TotemElementalResist', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Attacks used by Totems have (\d+)% increased Attack Speed$/i,
+    build: (m, src) => [mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack, KeywordFlag.Totem)],
+  },
+  {
+    pattern: /^Spells Cast by Totems have (\d+)% increased Cast Speed$/i,
+    build: (m, src) => [mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Spell, KeywordFlag.Totem)],
+  },
+  {
+    pattern: /^(\d+)% increased (Trap|Mine) Throwing Speed$/i,
+    build: (m, src) => {
+      const isMine = m[2]!.toLowerCase() === 'mine';
+      return [
+        mkMod(
+          isMine ? 'MineLayingSpeed' : 'TrapThrowingSpeed',
+          'INC',
+          Number(m[1]),
+          src,
+          0,
+          isMine ? KeywordFlag.Mine : KeywordFlag.Trap,
+        ),
+      ];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Warcry (Buff Effect|Duration|Cooldown Recovery Rate|Speed)$/i,
+    build: (m, src) => [mkMod(`Warcry${m[2]!.replace(/\s+/g, '')}`, 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(Banner|Brand|Curse|Mark|Link|Guard|Retaliation) Skills have (\d+)% increased (Duration|Cast Speed|Speed|Cooldown Recovery Rate|Aura Effect|Buff Effect)$/i,
+    build: (m, src) => [mkMod(`${capFirst(m[1]!)}${m[3]!.replace(/\s+/g, '')}`, 'INC', Number(m[2]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Block Recovery$/i,
+    build: (m, src) => [mkMod('BlockRecovery', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Stun Threshold$/i,
+    build: (m, src) => [mkMod('StunThreshold', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Gain (\d+) Rage on Melee Hit$/i,
+    build: (m, src) => [mkMod('RageOnMeleeHit', 'BASE', Number(m[1]), src),
+      mkMod('Condition:CanGainRage', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Inherent loss of Rage is (\d+)% slower$/i,
+    build: (m, src) => [mkMod('RageLossSlower', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased (Endurance|Frenzy|Power) Charge Duration$/i,
+    build: (m, src) => [mkMod(`${capFirst(m[2]!)}ChargeDuration`, 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^\+(\d+) to maximum number of Summoned (Totems|Golems|Zombies|Skeletons|Spectres|Raging Spirits)$/i,
+    build: (m, src) => {
+      const singular = m[2]!.replace(/\s+/g, '').replace(/s$/i, '');
+      return [mkMod(`Active${singular}Limit`, 'BASE', Number(m[1]), src)];
+    },
+  },
+  {
+    pattern: /^Attack Skills have \+(\d+) to maximum number of Summoned Ballista Totems$/i,
+    build: (m, src) => [mkMod('ActiveBallistaTotemsLimit', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^You can apply an additional Curse$/i,
+    build: (_, src) => [
+      mkMod('EnemyCurseLimit', 'BASE', 1, src),
+      mkMod('WhispersOfDoom', 'FLAG', true, src),
+    ],
+  },
+  {
+    pattern: /^(\d+)% increased (Valour gained|Elusive Effect|Blind Effect|Light Radius|Mirage Archer Duration)$/i,
+    build: (m, src) => [
+      mkMod(
+        m[2]!
+          .trim()
+          .split(/\s+/)
+          .map((w) => capFirst(w))
+          .join(''),
+        'INC',
+        Number(m[1]),
+        src,
+      ),
+    ],
+  },
+  {
+    pattern: /^(\d+)% increased (Rarity|Quantity) of Items found$/i,
+    build: (m, src) => [mkMod(`Loot${capFirst(m[2]!)}`, 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance to (?:Blind Enemies on Hit(?: with Attacks)?|Knock Enemies Back on hit|double Stun Duration)$/i,
+    build: (m, src) => [mkMod('CombatUtilityChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^\+1 Ring Slot$/i,
+    build: (_, src) => [mkMod('AdditionalRingSlot', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Life Recovery from Flasks also applies to Energy Shield$/i,
+    build: (_, src) => [mkMod('LifeFlaskRecoveryAppliesToEs', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(?:You )?(?:\d+% chance to )?gain Onslaught for \d+ seconds on Hit$/i,
+    build: (_, src) => {
+      const tags = [
+        { type: 'Condition' as const, var: 'HitRecently' },
+        { type: 'Condition' as const, var: 'Onslaught', neg: true },
+      ];
+      return [
+        { ...mkMod('Speed', 'INC', 20, src, ModFlag.Attack | ModFlag.Spell), tags },
+        { ...mkMod('MovementSpeed', 'INC', 20, src), tags },
+      ];
+    },
+  },
+  {
+    pattern: /^(\d+)% increased Mana Recovery Rate during Effect of any Mana Flask$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ManaRecoveryRate', 'INC', Number(m[1]), src),
+        tags: [{ type: 'Condition', var: 'UsingManaFlask' }],
+      },
+    ],
+  },
+  {
+    pattern: /^You have Consecrated Ground around you while stationary$/i,
+    build: (_, src) => [mkMod('ConsecratedGroundWhileStationary', 'FLAG', true, src)],
+  },
   {
     pattern: /^100% Surpassing chance per enemy Power to gain Mountain's Teachings on Immobilising an enemy, up to a maximum of (\d+)$/i,
     build: (_m, src) => [mkMod('HasWayOfTheMountain', 'FLAG', true, src)],

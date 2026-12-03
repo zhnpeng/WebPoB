@@ -53,7 +53,7 @@ function mapSlotDefStats(rawDef: string): Array<'Armour' | 'Evasion' | 'EnergySh
   return [];
 }
 
-const PARSER_RULES: ParserRule[] = [
+const COMMON_PRE_RULES: ParserRule[] = [
   {
     pattern: /^Gain Accuracy Rating equal to twice your Strength$/i,
     build: (_, src) => [{ ...mkMod('Accuracy', 'BASE', 2, src), tags: [{ type: 'PerStat', stat: 'Str', div: 1 }] }],
@@ -2035,8 +2035,9 @@ const PARSER_RULES: ParserRule[] = [
     pattern: /^\+(\d+) to Maximum (Power|Frenzy|Endurance) Charges?$/i,
     build: (m, src) => [mkMod(`Max${capWord(m[2]!)}Charges`, 'BASE', Number(m[1]), src)],
   },
-  ...POE1_EXTRA_MOD_RULES,
-  ...POE2_EXTRA_MOD_RULES,
+];
+
+const COMMON_POST_RULES: ParserRule[] = [
   // Equipment-slot specific Defence INC & MORE fallback (catches multi-slot, "maximum Energy Shield from Equipped Focus", hybrid & MORE variants before compositionalModParser)
   {
     pattern:
@@ -2640,8 +2641,28 @@ export interface ModParseProvenance {
   normalizedLine: string;
 }
 
+const POE1_PARSER_RULES: readonly ParserRule[] = [
+  ...COMMON_PRE_RULES,
+  ...POE1_EXTRA_MOD_RULES,
+  ...COMMON_POST_RULES,
+];
+
+const POE2_PARSER_RULES: readonly ParserRule[] = [
+  ...COMMON_PRE_RULES,
+  ...POE2_EXTRA_MOD_RULES,
+  ...COMMON_POST_RULES,
+];
+
+const ALL_PARSER_RULES: readonly ParserRule[] = [
+  ...COMMON_PRE_RULES,
+  ...POE1_EXTRA_MOD_RULES,
+  ...POE2_EXTRA_MOD_RULES,
+  ...COMMON_POST_RULES,
+];
+
 const RULE_PROVENANCE = new Map<ParserRule, { layer: ModParserLayer; ruleIndex: number }>([
-  ...PARSER_RULES.map((rule, ruleIndex) => [rule, { layer: 'handwritten-common' as const, ruleIndex }] as const),
+  ...COMMON_PRE_RULES.map((rule, ruleIndex) => [rule, { layer: 'handwritten-common' as const, ruleIndex }] as const),
+  ...COMMON_POST_RULES.map((rule, i) => [rule, { layer: 'handwritten-common' as const, ruleIndex: COMMON_PRE_RULES.length + i }] as const),
   ...POE1_EXTRA_MOD_RULES.map((rule, ruleIndex) => [rule, { layer: 'handwritten-poe1' as const, ruleIndex }] as const),
   ...POE2_EXTRA_MOD_RULES.map((rule, ruleIndex) => [rule, { layer: 'handwritten-poe2' as const, ruleIndex }] as const),
 ]);
@@ -2683,6 +2704,7 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
     if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
   }
   if (opts?.game === 'poe2' && /^\d+% increased Effect of your Mark Skills$/i.test(canonical)) return result([], 'unsupported');
+  if (opts?.game === 'poe2' && /^Grants Level \d+ Summon Triggerbots$/i.test(canonical)) return result([], 'ignored');
   if (opts?.game === 'poe2' && /^Pain Attunement$/i.test(canonical)) {
     return result([mkMod('CritDamageBonusLowLifeMore', 'BASE', 30, source), mkMod('CritDamageBonusFullLifeMore', 'BASE', -30, source)], 'matched', 'handwritten-common');
   }
@@ -2693,7 +2715,13 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
     canonical = bondedMatch[1]!.trim();
     if (!canonical) return result([], 'ignored');
   }
-  for (const rule of PARSER_RULES) {
+  const activeRules =
+    opts?.game === 'poe1'
+      ? POE1_PARSER_RULES
+      : opts?.game === 'poe2'
+        ? POE2_PARSER_RULES
+        : ALL_PARSER_RULES;
+  for (const rule of activeRules) {
     const match = canonical.match(rule.pattern);
     if (!match) continue;
     if (rule.poe1Only && opts?.game === 'poe2') return result([], 'ignored');

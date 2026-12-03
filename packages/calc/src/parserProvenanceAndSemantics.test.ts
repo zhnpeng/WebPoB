@@ -48,16 +48,55 @@ describe('Parser provenance and semantic modifier ownership', () => {
     const poe1 = parseModLineWithProvenance('100% increased Global Accuracy Rating', 'Synthetic', { game: 'poe1' });
     expect(poe1.status).toBe('matched');
     // Probe literal table rules directly by their actual identity, not by the requested game.
-    for (const [rules, layer, line] of [
-      [POE1_EXTRA_MOD_RULES, 'handwritten-poe1', '10% increased Damage while wielding two different Weapon Types'],
-      [POE2_EXTRA_MOD_RULES, 'handwritten-poe2', 'Ignore Attribute Requirements to equip Gloves'],
+    for (const [rules, layer, line, game] of [
+      [POE1_EXTRA_MOD_RULES, 'handwritten-poe1', '10% increased Damage while wielding two different Weapon Types', 'poe1'],
+      [POE2_EXTRA_MOD_RULES, 'handwritten-poe2', 'Ignore Attribute Requirements to equip Gloves', 'poe2'],
     ] as const) {
-      const result = parseModLineWithProvenance(line, 'Synthetic');
-      expect(result.status, line).toBe('matched'); expect(result.layer, line).toBe(layer);
-      expect(rules[result.ruleIndex!]?.pattern.test(result.normalizedLine)).toBe(true);
+      const legacy = parseModLineWithProvenance(line, 'Synthetic');
+      expect(legacy.status, line).toBe('matched'); expect(legacy.layer, line).toBe(layer);
+      expect(rules[legacy.ruleIndex!]?.pattern.test(legacy.normalizedLine)).toBe(true);
+      const scoped = parseModLineWithProvenance(line, 'Synthetic', { game });
+      expect(scoped.status, line).toBe('matched'); expect(scoped.layer, line).toBe(layer);
+      expect(rules[scoped.ruleIndex!]?.pattern.test(scoped.normalizedLine)).toBe(true);
     }
     const compositional = parseModLineWithProvenance('4% increased Spell Damage per Power Charge while on Low Life', 'Synthetic');
     expect(compositional.status).toBe('matched'); expect(compositional.layer).toBe('compositional');
+  });
+
+  it('strictly isolates PoE 1 and PoE 2 parser tables when opts.game is provided', () => {
+    // PoE 2-only rules MUST NOT trigger when parsing under game='poe1'
+    const poe2OnlyLines = [
+      'Ignore Attribute Requirements to equip Gloves',
+      "100% Surpassing chance per enemy Power to gain Mountain's Teachings on Immobilising an enemy, up to a maximum of 5",
+    ];
+    for (const line of poe2OnlyLines) {
+      const inPoe2 = parseModLineWithProvenance(line, 'Synthetic', { game: 'poe2' });
+      expect(inPoe2.status, line).toBe('matched');
+      expect(inPoe2.layer, line).toBe('handwritten-poe2');
+      const inPoe1 = parseModLineWithProvenance(line, 'Synthetic', { game: 'poe1' });
+      expect(inPoe1.layer, line).not.toBe('handwritten-poe2');
+      expect(inPoe1.status, line).toBe('unsupported');
+    }
+
+    // PoE 1-only rules MUST NOT trigger when parsing under game='poe2'
+    const poe1OnlyLine = 'You have Diamond Shrine Buff while affected by no Flasks';
+    const inPoe1 = parseModLineWithProvenance(poe1OnlyLine, 'Synthetic', { game: 'poe1' });
+    expect(inPoe1.status).toBe('matched');
+    expect(inPoe1.layer).toBe('handwritten-poe1');
+    const inPoe2 = parseModLineWithProvenance(poe1OnlyLine, 'Synthetic', { game: 'poe2' });
+    expect(inPoe2.layer).not.toBe('handwritten-poe1');
+    expect(inPoe2.status).toBe('unsupported');
+
+    // Divergent game semantics (Bow damage flags & Herald Reservation Efficiency) route cleanly without cross-game conditionals in poe1/
+    const bowPoe1 = parseModLine('10% increased Damage with Bows', 'Synthetic', { game: 'poe1' });
+    const bowPoe2 = parseModLine('10% increased Damage with Bows', 'Synthetic', { game: 'poe2' });
+    expect(bowPoe1[0]!.flags & ModFlag.Ailment).toBe(0);
+    expect(bowPoe2[0]!.flags & ModFlag.Ailment).toBe(ModFlag.Ailment);
+
+    const heraldPoe1 = parseModLine('8% increased Reservation Efficiency of Herald Skills', 'Synthetic', { game: 'poe1' });
+    const heraldPoe2 = parseModLine('8% increased Reservation Efficiency of Herald Skills', 'Synthetic', { game: 'poe2' });
+    expect(heraldPoe1[0]!.name).toBe('ManaReservationEfficiency');
+    expect(heraldPoe2[0]!.name).toBe('HeraldReservationEfficiency');
   });
 
   it('distinguishes ignored metadata/flavour from unsupported stat text in all locales', () => {

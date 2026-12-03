@@ -28,7 +28,8 @@ import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, normalizeStatLineToEn, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { buildTradeSearchUrlWithPayload, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
-import { isClusterJewelItem, listBuildJewelSocketEntries } from '../utils/poe1/clusterSubgraphLayout';
+import { isClusterJewelItem } from '../utils/poe1/clusterSubgraphLayout';
+import { listBuildJewelSocketEntries } from '../utils/jewelSockets';
 import { getJewelTransparencyHint } from '../utils/jewelHints';
 
 const RARITY_TEXT: Record<ItemRarity, string> = {

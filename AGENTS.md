@@ -25,10 +25,16 @@ This document is binding for all AI Agents (Codex, Claude, Antigravity, Orca Wor
 Game-specific modules and tests are physically isolated into symmetric `poe1/` and `poe2/` subdirectories while shared infrastructure and flat static data contracts (`apps/web/public/data/`) remain unchanged:
 
 - **Domain Directories**: `packages/calc/src/{poe1,poe2}`, `packages/codec/src/poe2`, `apps/web/src/components/{poe1,poe2}`, and `apps/web/src/utils/{poe1,poe2}`.
-- **Hard Import Boundary**: `packages/calc/src/domainBoundary.test.ts` statically enforces zero cross-game imports (`poe1/` MUST NEVER import `poe2/`, and `poe2/` MUST NEVER import `poe1/`). Package entry barrels (`packages/*/src/index.ts`) preserve backward-compatible public exports.
-- **New Mechanics Placement**: All new PoE 2 `1.0`-only mechanics, data tables, UI components, and tests MUST be added under `poe2/` directories so PoE 1 remains unaffected.
+- **Hard Import Boundary (TypeScript AST Gate)**: `packages/calc/src/domainBoundary.test.ts` uses the TypeScript Compiler API (`ts.createSourceFile`) with automatic recursive discovery under `packages/*/src` and `apps/*/src` to enforce zero cross-game imports (`poe1/` MUST NEVER import `poe2/`, and `poe2/` MUST NEVER import `poe1/`). Package entry barrels (`packages/*/src/index.ts`) preserve backward-compatible public exports.
+- **Runtime Parser Routing**: `packages/calc/src/modParser.ts` routes rule tables by `opts?.game` — `game: 'poe1'` executes only `COMMON + POE1_EXTRA_MOD_RULES` and `game: 'poe2'` executes only `COMMON + POE2_EXTRA_MOD_RULES`, preventing cross-game rule drift.
+- **PoE 2 `1.0` Extension Entrypoints**: All new PoE 2 `1.0`-only mechanics, data tables, UI components, and tests MUST be added under `poe2/` directories so PoE 1 remains unaffected, using the dedicated PoE 2 calc & frontend modules:
+  - `packages/calc/src/poe2/modParserPoe2.ts`
+  - `packages/calc/src/poe2/ascendancyModsPoe2.ts`
+  - `packages/calc/src/poe2/uniqueMechanicsPoe2.ts`
+  - `packages/calc/src/poe2/jewelAndTreePoe2.ts`
+  - `apps/web/src/utils/poe2/poe2JewelSockets.ts` (routed via `apps/web/src/utils/jewelSockets.ts`)
 - **Single-Game Verification Commands**:
-  - `pnpm test:poe1` / `pnpm test:poe2` (game-scoped Vitest suite + domain boundary guard)
+  - `pnpm test:poe1` / `pnpm test:poe2` (game-scoped Vitest suite + AST domain boundary guard)
   - `pnpm test:e2e:ninja -- --game poe1` / `pnpm test:e2e:ninja -- --game poe2` (default `--game all`)
 
 ### Core Engineering Invariants

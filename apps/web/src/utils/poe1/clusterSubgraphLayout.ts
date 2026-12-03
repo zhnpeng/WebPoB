@@ -1155,10 +1155,10 @@ export interface BuildJewelSocketEntry {
 }
 
 /**
- * Returns the complete, hierarchically ordered list of passive tree & nested Cluster Jewel sockets
- * for `ItemsTab` and `GearSummaryDrawer` (works across PoE 1 & PoE 2, EN / `zh-CN` / `zh-TW`).
+ * Returns the complete, hierarchically ordered list of PoE 1 passive tree & nested Cluster Jewel sockets
+ * for `ItemsTab` and `GearSummaryDrawer` (EN / `zh-CN` / `zh-TW`).
  */
-export function listBuildJewelSocketEntries(
+export function listPoE1JewelSocketEntries(
   build: Build,
   tree: PassiveTreeData,
   locale: Locale,
@@ -1167,192 +1167,149 @@ export function listBuildJewelSocketEntries(
   const activeNodeSet = new Set<number>([
     ...build.tree.allocatedNodeIds,
     ...(build.tree.clusterNodeIds ?? []),
-    ...(build.game === 'poe2'
-      ? build.activeWeaponSet === 2
-        ? build.tree.weaponSet2NodeIds
-        : build.tree.weaponSet1NodeIds
-      : []),
   ]);
 
   const entries: BuildJewelSocketEntry[] = [];
   const emitted = new Set<number>();
 
-  if (build.game === 'poe1') {
-    const subgraphs = synthesizePoE1ClusterSubgraphs(build, tree);
-    const subgraphByParent = new Map<number, VisualClusterSubgraph>();
-    for (const sg of subgraphs) {
-      subgraphByParent.set(sg.parentSocketId, sg);
-    }
-
-    // Collect all allocated OR occupied top-level jewel sockets on the main tree
-    const topSocketIds = new Set<number>();
-    for (const id of build.tree.allocatedNodeIds) {
-      if (POE1_NESTED_PROXY_SOCKET_IDS.has(id)) continue;
-      if (tree.nodes[id]?.kind === 'jewel') topSocketIds.add(id);
-    }
-    for (const idStr of Object.keys(socketed)) {
-      const id = Number(idStr);
-      if (!Number.isFinite(id) || POE1_NESTED_PROXY_SOCKET_IDS.has(id) || id >= CLUSTER_NODE_SIGNAL_BIT) {
-        continue;
-      }
-      topSocketIds.add(id);
-    }
-
-    const sortedTopIds = [...topSocketIds].sort((a, b) => {
-      // Put outer Large cluster sockets with equipped clusters first, then occupied sockets, then by nodeId
-      const aHasCluster = isClusterJewelItem(socketed[a] ? build.items[socketed[a]!] : undefined) ? 0 : 1;
-      const bHasCluster = isClusterJewelItem(socketed[b] ? build.items[socketed[b]!] : undefined) ? 0 : 1;
-      if (aHasCluster !== bHasCluster) return aHasCluster - bHasCluster;
-      const aOcc = socketed[a] ? 0 : 1;
-      const bOcc = socketed[b] ? 0 : 1;
-      if (aOcc !== bOcc) return aOcc - bOcc;
-      return a - b;
-    });
-
-    const emitPoE1SocketRecursive = (
-      nodeId: number,
-      depth: 0 | 1 | 2,
-      parentSocketId?: number,
-      allocatedHint?: boolean,
-    ) => {
-      if (emitted.has(nodeId)) return;
-      emitted.add(nodeId);
-
-      const proxySpec = POE1_EXPANSION_SOCKET_PROXIES[nodeId];
-      const itemId = socketed[nodeId];
-      const item = itemId ? build.items[itemId] : undefined;
-      const allocated = allocatedHint ?? activeNodeSet.has(nodeId);
-
-      let label: string;
-      let maxClusterSize: ClusterJewelSize | null = null;
-      if (proxySpec?.socketSize === 2) {
-        maxClusterSize = 'Large';
-        label = uiText(
-          locale,
-          `大型星团插槽 #${nodeId}`,
-          `Large Cluster Socket #${nodeId}`,
-          `大型星團插槽 #${nodeId}`,
-        );
-      } else if (proxySpec?.socketSize === 1) {
-        maxClusterSize = 'Medium';
-        label = uiText(
-          locale,
-          `中型星团子槽 #${nodeId}`,
-          `Medium Sub-Socket #${nodeId}`,
-          `中型星團子槽 #${nodeId}`,
-        );
-      } else if (proxySpec?.socketSize === 0) {
-        maxClusterSize = 'Small';
-        label = uiText(
-          locale,
-          `小型珠宝子槽 #${nodeId}`,
-          `Small Sub-Socket #${nodeId}`,
-          `小型珠寶子槽 #${nodeId}`,
-        );
-      } else {
-        label = uiText(
-          locale,
-          `天赋珠宝槽 #${nodeId}`,
-          `Jewel Socket #${nodeId}`,
-          `天賦珠寶槽 #${nodeId}`,
-        );
-      }
-
-      entries.push({
-        nodeId,
-        depth,
-        parentSocketId,
-        label,
-        allocated,
-        maxClusterSize,
-        item,
-      });
-
-      const sg = subgraphByParent.get(nodeId);
-      if (sg) {
-        for (const cn of sg.nodes) {
-          if (cn.kind === 'jewel') {
-            emitPoE1SocketRecursive(
-              cn.id,
-              Math.min(2, depth + 1) as 0 | 1 | 2,
-              nodeId,
-              cn.allocated,
-            );
-          }
-        }
-      }
-    };
-
-    for (const topId of sortedTopIds) {
-      emitPoE1SocketRecursive(topId, 0);
-    }
-
-    // Catch any remaining orphaned/synthetic `<Sockets>` entries (e.g. legacy `>= 65536` or unallocated nested sockets with items)
-    for (const [idStr, itemId] of Object.entries(socketed)) {
-      const id = Number(idStr);
-      if (!Number.isFinite(id) || emitted.has(id)) continue;
-      const item = build.items[itemId];
-      if (!item) continue;
-      const proxySpec = POE1_EXPANSION_SOCKET_PROXIES[id];
-      const depth: 0 | 1 | 2 =
-        proxySpec?.socketSize === 1 ? 1 : proxySpec?.socketSize === 0 ? 2 : 0;
-      emitted.add(id);
-      entries.push({
-        nodeId: id,
-        depth,
-        parentSocketId: proxySpec?.parentSocketId,
-        label: uiText(
-          locale,
-          `珠宝插槽 #${id}`,
-          `Jewel Socket #${id}`,
-          `珠寶插槽 #${id}`,
-        ),
-        allocated: activeNodeSet.has(id),
-        maxClusterSize:
-          proxySpec?.socketSize === 2
-            ? 'Large'
-            : proxySpec?.socketSize === 1
-              ? 'Medium'
-              : proxySpec?.socketSize === 0
-                ? 'Small'
-                : null,
-        item,
-      });
-    }
-
-    return entries;
+  const subgraphs = synthesizePoE1ClusterSubgraphs(build, tree);
+  const subgraphByParent = new Map<number, VisualClusterSubgraph>();
+  for (const sg of subgraphs) {
+    subgraphByParent.set(sg.parentSocketId, sg);
   }
 
-  // PoE 2: Collect all allocated OR occupied passive tree jewel sockets
-  const poe2SocketIds = new Set<number>();
-  for (const id of activeNodeSet) {
-    if (tree.nodes[id]?.kind === 'jewel') poe2SocketIds.add(id);
+  // Collect all allocated OR occupied top-level jewel sockets on the main tree
+  const topSocketIds = new Set<number>();
+  for (const id of build.tree.allocatedNodeIds) {
+    if (POE1_NESTED_PROXY_SOCKET_IDS.has(id)) continue;
+    if (tree.nodes[id]?.kind === 'jewel') topSocketIds.add(id);
   }
   for (const idStr of Object.keys(socketed)) {
     const id = Number(idStr);
-    if (Number.isFinite(id) && socketed[id]) poe2SocketIds.add(id);
+    if (!Number.isFinite(id) || POE1_NESTED_PROXY_SOCKET_IDS.has(id) || id >= CLUSTER_NODE_SIGNAL_BIT) {
+      continue;
+    }
+    topSocketIds.add(id);
   }
 
-  const sortedPoe2 = [...poe2SocketIds].sort((a, b) => {
+  const sortedTopIds = [...topSocketIds].sort((a, b) => {
+    // Put outer Large cluster sockets with equipped clusters first, then occupied sockets, then by nodeId
+    const aHasCluster = isClusterJewelItem(socketed[a] ? build.items[socketed[a]!] : undefined) ? 0 : 1;
+    const bHasCluster = isClusterJewelItem(socketed[b] ? build.items[socketed[b]!] : undefined) ? 0 : 1;
+    if (aHasCluster !== bHasCluster) return aHasCluster - bHasCluster;
     const aOcc = socketed[a] ? 0 : 1;
     const bOcc = socketed[b] ? 0 : 1;
     if (aOcc !== bOcc) return aOcc - bOcc;
     return a - b;
   });
 
-  for (const id of sortedPoe2) {
-    const itemId = socketed[id];
+  const emitPoE1SocketRecursive = (
+    nodeId: number,
+    depth: 0 | 1 | 2,
+    parentSocketId?: number,
+    allocatedHint?: boolean,
+  ) => {
+    if (emitted.has(nodeId)) return;
+    emitted.add(nodeId);
+
+    const proxySpec = POE1_EXPANSION_SOCKET_PROXIES[nodeId];
+    const itemId = socketed[nodeId];
     const item = itemId ? build.items[itemId] : undefined;
-    const node = tree.nodes[id];
-    const baseLabel = node
-      ? localizeText(node.name, locale)
-      : uiText(locale, '珠宝插槽', 'Jewel Socket', '珠寶插槽');
+    const allocated = allocatedHint ?? activeNodeSet.has(nodeId);
+
+    let label: string;
+    let maxClusterSize: ClusterJewelSize | null = null;
+    if (proxySpec?.socketSize === 2) {
+      maxClusterSize = 'Large';
+      label = uiText(
+        locale,
+        `大型星团插槽 #${nodeId}`,
+        `Large Cluster Socket #${nodeId}`,
+        `大型星團插槽 #${nodeId}`,
+      );
+    } else if (proxySpec?.socketSize === 1) {
+      maxClusterSize = 'Medium';
+      label = uiText(
+        locale,
+        `中型星团子槽 #${nodeId}`,
+        `Medium Sub-Socket #${nodeId}`,
+        `中型星團子槽 #${nodeId}`,
+      );
+    } else if (proxySpec?.socketSize === 0) {
+      maxClusterSize = 'Small';
+      label = uiText(
+        locale,
+        `小型珠宝子槽 #${nodeId}`,
+        `Small Sub-Socket #${nodeId}`,
+        `小型珠寶子槽 #${nodeId}`,
+      );
+    } else {
+      label = uiText(
+        locale,
+        `天赋珠宝槽 #${nodeId}`,
+        `Jewel Socket #${nodeId}`,
+        `天賦珠寶槽 #${nodeId}`,
+      );
+    }
+
+    entries.push({
+      nodeId,
+      depth,
+      parentSocketId,
+      label,
+      allocated,
+      maxClusterSize,
+      item,
+    });
+
+    const sg = subgraphByParent.get(nodeId);
+    if (sg) {
+      for (const cn of sg.nodes) {
+        if (cn.kind === 'jewel') {
+          emitPoE1SocketRecursive(
+            cn.id,
+            Math.min(2, depth + 1) as 0 | 1 | 2,
+            nodeId,
+            cn.allocated,
+          );
+        }
+      }
+    }
+  };
+
+  for (const topId of sortedTopIds) {
+    emitPoE1SocketRecursive(topId, 0);
+  }
+
+  // Catch any remaining orphaned/synthetic `<Sockets>` entries (e.g. legacy `>= 65536` or unallocated nested sockets with items)
+  for (const [idStr, itemId] of Object.entries(socketed)) {
+    const id = Number(idStr);
+    if (!Number.isFinite(id) || emitted.has(id)) continue;
+    const item = build.items[itemId];
+    if (!item) continue;
+    const proxySpec = POE1_EXPANSION_SOCKET_PROXIES[id];
+    const depth: 0 | 1 | 2 =
+      proxySpec?.socketSize === 1 ? 1 : proxySpec?.socketSize === 0 ? 2 : 0;
+    emitted.add(id);
     entries.push({
       nodeId: id,
-      depth: 0,
-      label: `${baseLabel} #${id}`,
+      depth,
+      parentSocketId: proxySpec?.parentSocketId,
+      label: uiText(
+        locale,
+        `珠宝插槽 #${id}`,
+        `Jewel Socket #${id}`,
+        `珠寶插槽 #${id}`,
+      ),
       allocated: activeNodeSet.has(id),
-      maxClusterSize: null,
+      maxClusterSize:
+        proxySpec?.socketSize === 2
+          ? 'Large'
+          : proxySpec?.socketSize === 1
+            ? 'Medium'
+            : proxySpec?.socketSize === 0
+              ? 'Small'
+              : null,
       item,
     });
   }

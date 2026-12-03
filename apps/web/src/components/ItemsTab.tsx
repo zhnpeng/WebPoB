@@ -31,10 +31,9 @@ import { detectParentItemSubSockets, type ItemSubSocketInfo } from '../utils/ite
 import {
   isClusterJewelItem,
   isJewelItem,
-  listBuildJewelSocketEntries,
   parseClusterJewelVisualMeta,
-  type BuildJewelSocketEntry,
 } from '../utils/poe1/clusterSubgraphLayout';
+import { listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
 import { getCatalystLabel, WORKBENCH_CATALYSTS } from '../utils/rareWorkbench';
 import {
   calculateBuildInWorker,
