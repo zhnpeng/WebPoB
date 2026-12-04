@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.5.0",
+      "tag": "v0.5.0",
+      "commit": "d936224",
+      "deploymentId": "746d3213-0079-4851-a74b-901e3a992fc8",
+      "previewUrl": "https://746d3213.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add rare/magic item affix Trade search modal (PoE 1 & PoE 2, CN securable + Global, local/global stat accuracy, 100%/80%/match presets) and Timeless Jewel passive tree node tooltips (Desktop hover & scrollable long tooltips, Mobile card with tattoo/override parity, active socket & weapon-set filtering, full EN/zh-CN/zh-TW localization)",
+      "status": "active",
+      "deployedAt": "2026-12-04T05:01:02.395Z"
+    },
+    {
       "version": "0.4.9",
       "tag": "v0.4.9",
       "commit": "f63bcd8",
@@ -11,7 +22,7 @@
       "previewUrl": "https://ab9b420e.webpob.pages.dev",
       "branch": "main",
       "notes": "Isolate PoE 1 and PoE 2 domain directories with AST boundary guard and scoped modParser runtime routing, extract PoE 2 1.0 extension modules, and fix over-reserved Spirit diagnostics/warnings to show actual demanded Spirit.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-03T13:58:08.909Z"
     },
     {
@@ -278,5 +289,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-03T13:58:08.909Z"
+  "updatedAt": "2026-12-04T05:01:02.395Z"
 }
