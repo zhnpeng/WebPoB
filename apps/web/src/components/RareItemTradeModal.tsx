@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, X } from 'lucide-react';
-import type { EquipmentSlotId, Item } from '@webpob/core';
+import type { Item } from '@webpob/core';
 import { localizeStatLine, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { resolveLocalizedItemDisplay, type TradeRealm } from '../utils/itemDisplayName';
@@ -8,9 +8,11 @@ import {
   buildRareItemTradeQuery,
   computePresetMinValue,
   extractItemTradeAffixes,
+  formatTradeCategoryLabel,
   inferItemTradeCategory,
   type AffixMinPreset,
   type ExtractedTradeAffix,
+  type TradeSlotOverride,
 } from '../utils/itemTradeAffixQuery';
 
 export function RareItemTradeModal({
@@ -21,7 +23,7 @@ export function RareItemTradeModal({
   onClose,
 }: {
   item: Item;
-  slotOverride?: EquipmentSlotId;
+  slotOverride?: TradeSlotOverride;
   initialRealm: TradeRealm;
   onRealmChange?: (realm: TradeRealm) => void;
   onClose: () => void;
@@ -32,7 +34,7 @@ export function RareItemTradeModal({
   const [restrictBaseType, setRestrictBaseType] = useState(true);
   const [preset, setPreset] = useState<AffixMinPreset>('80');
   const [affixes, setAffixes] = useState<ExtractedTradeAffix[]>(() =>
-    extractItemTradeAffixes(item, build.game, '80'),
+    extractItemTradeAffixes(item, build.game, '80', slotOverride),
   );
   const [copied, setCopied] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -40,10 +42,10 @@ export function RareItemTradeModal({
   const text = (zh: string, en: string, zhTw?: string) => uiText(locale, zh, en, zhTw);
 
   useEffect(() => {
-    setAffixes(extractItemTradeAffixes(item, build.game, '80'));
+    setAffixes(extractItemTradeAffixes(item, build.game, '80', slotOverride));
     setPreset('80');
     setCopied(false);
-  }, [item, build.game]);
+  }, [item, build.game, slotOverride]);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -68,6 +70,10 @@ export function RareItemTradeModal({
   const fallbackCategory = useMemo(
     () => inferItemTradeCategory(item, build.game, slotOverride),
     [item, build.game, slotOverride],
+  );
+  const fallbackCategoryLabel = useMemo(
+    () => formatTradeCategoryLabel(fallbackCategory, locale),
+    [fallbackCategory, locale],
   );
 
   const query = useMemo(
@@ -231,9 +237,9 @@ export function RareItemTradeModal({
                     `限定同底材：${query.resolvedType}`,
                   )
                 : text(
-                    `不限底材（按部位平替${fallbackCategory ? ` · ${fallbackCategory}` : ''}）`,
-                    `Any base in slot${fallbackCategory ? ` (${fallbackCategory})` : ''}`,
-                    `不限底材（按部位平替${fallbackCategory ? ` · ${fallbackCategory}` : ''}）`,
+                    `不限底材（按部位平替${fallbackCategoryLabel ? ` · ${fallbackCategoryLabel}` : ''}）`,
+                    `Any base in slot${fallbackCategoryLabel ? ` (${fallbackCategoryLabel})` : ''}`,
+                    `不限底材（按部位平替${fallbackCategoryLabel ? ` · ${fallbackCategoryLabel}` : ''}）`,
                   )}
             </span>
           </label>
@@ -333,6 +339,7 @@ export function RareItemTradeModal({
                     <input
                       type="number"
                       min={0}
+                      step="any"
                       placeholder={text('不限', 'Any', '不限')}
                       aria-label={`${localizedLine} min`}
                       disabled={!row.enabled}

@@ -8,6 +8,8 @@ import {
   buildRareItemTradeQuery,
   computePresetMinValue,
   extractItemTradeAffixes,
+  formatTradeCategoryLabel,
+  inferItemTradeCategory,
   listVerifiedTradeAffixStatIds,
 } from './itemTradeAffixQuery';
 
@@ -216,7 +218,271 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
     const wAffixes = extractItemTradeAffixes(weapon, 'poe1', '80');
     const gAffixes = extractItemTradeAffixes(gloves, 'poe1', '80');
     expect(wAffixes[0]!.statId).toBe('explicit.stat_210067635'); // local weapon IAS
+    expect(wAffixes[1]!.statId).toBe('explicit.stat_1509134228'); // local weapon % phys
     expect(gAffixes[0]!.statId).toBe('explicit.stat_681332047'); // global IAS
     expect(gAffixes[1]!.statId).toBe('explicit.stat_3680664274'); // PoE 1 Spell Suppression
+  });
+
+  it('distinguishes local vs global Critical Chance, Armour, Evasion, ES, Physical %, and Accuracy across PoE 1 & PoE 2', () => {
+    // PoE 1 Weapon: local crit, local phys%, local accuracy, vs explicit Global crit
+    const poe1Axe: Item = {
+      id: 'axe1',
+      name: 'Brimstone Cleaver',
+      baseName: 'Karui Chopper',
+      rarity: 'RARE',
+      slotType: 'Weapon 1',
+      quality: 20,
+      implicits: [],
+      explicits: [
+        '30% increased Critical Strike Chance',
+        '25% increased Global Critical Strike Chance',
+        '150% increased Physical Damage',
+        '+320 to Accuracy Rating',
+      ],
+    };
+    const axeAffixes = extractItemTradeAffixes(poe1Axe, 'poe1', '80');
+    expect(axeAffixes.map((a) => a.statId)).toEqual([
+      'explicit.stat_2375316951', // local weapon crit
+      'explicit.stat_587431675', // explicit Global crit
+      'explicit.stat_1509134228', // local weapon % phys
+      'explicit.stat_691932474', // local weapon accuracy
+    ]);
+
+    // PoE 1 Ring / Jewel: global crit, global armour/evasion, global phys%, global accuracy
+    const poe1Ring: Item = {
+      id: 'ring-global',
+      name: 'Gale Band',
+      baseName: 'Diamond Ring',
+      rarity: 'RARE',
+      slotType: 'Ring 1',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        '30% increased Critical Strike Chance',
+        '+400 to Armour',
+        '18% increased Armour',
+        '+350 to Evasion Rating',
+        '15% increased Evasion Rating',
+        '+45 to maximum Energy Shield',
+        '16% increased Physical Damage',
+        '+250 to Accuracy Rating',
+      ],
+    };
+    const ringAffixes = extractItemTradeAffixes(poe1Ring, 'poe1', '80');
+    expect(ringAffixes.map((a) => a.statId)).toEqual([
+      'explicit.stat_587431675', // global crit
+      'explicit.stat_809229260', // global flat armour
+      'explicit.stat_2866361420', // global % armour
+      'explicit.stat_2144192055', // global flat evasion
+      'explicit.stat_2106365538', // global % evasion
+      'pseudo.pseudo_total_energy_shield', // global flat ES
+      'explicit.stat_1310194496', // global % phys
+      'explicit.stat_803737631', // global accuracy
+    ]);
+
+    // PoE 1 & PoE 2 Body Armour / Shield: local flat & % armour, evasion, ES
+    for (const game of ['poe1', 'poe2'] as const) {
+      const chest: Item = {
+        id: `chest-${game}`,
+        name: 'Titan Shell',
+        baseName: game === 'poe1' ? 'Royal Plate' : 'Vile Robe',
+        rarity: 'RARE',
+        slotType: 'Body Armour',
+        quality: 20,
+        implicits: [],
+        explicits: [
+          '+400 to Armour',
+          '100% increased Armour',
+          '+350 to Evasion Rating',
+          '90% increased Evasion Rating',
+          '+85 to maximum Energy Shield',
+          '110% increased Energy Shield',
+        ],
+      };
+      const chestAffixes = extractItemTradeAffixes(chest, game, '80');
+      expect(chestAffixes.map((a) => a.statId), game).toEqual([
+        'explicit.stat_3484657501', // local flat armour
+        'explicit.stat_1062208444', // local % armour
+        'explicit.stat_53045048', // local flat evasion
+        'explicit.stat_124859000', // local % evasion
+        'explicit.stat_4052037485', // local flat ES
+        'explicit.stat_4015621042', // local % ES
+      ]);
+
+      // Shield in Weapon 2 is local defensive armour; Quiver in Weapon 2 is global!
+      const shield: Item = {
+        id: `shield-${game}`,
+        name: 'Aegis Ward',
+        baseName: 'Titanium Spirit Shield',
+        rarity: 'RARE',
+        slotType: 'Weapon 2',
+        quality: 20,
+        implicits: [],
+        explicits: ['+200 to Armour', '+90 to maximum Energy Shield'],
+      };
+      expect(extractItemTradeAffixes(shield, game, '80').map((a) => a.statId), `${game} shield`).toEqual([
+        'explicit.stat_3484657501',
+        'explicit.stat_4052037485',
+      ]);
+
+      const quiver: Item = {
+        id: `quiver-${game}`,
+        name: 'Fletched Arrow',
+        baseName: 'Broadhead Quiver',
+        rarity: 'RARE',
+        slotType: 'Weapon 2',
+        quality: 0,
+        implicits: [],
+        explicits: ['+180 to Evasion Rating', '+250 to Accuracy Rating'],
+      };
+      expect(extractItemTradeAffixes(quiver, game, '80').map((a) => a.statId), `${game} quiver`).toEqual([
+        'explicit.stat_2144192055', // global evasion
+        'explicit.stat_803737631', // global accuracy
+      ]);
+    }
+  });
+
+  it('preserves fractional affix precision without exceeding source rolls in presets and payload', () => {
+    expect(computePresetMinValue(0.4, '100')).toBe(0.4);
+    expect(computePresetMinValue(0.4, '80')).toBe(0.32);
+    expect(computePresetMinValue(1.5, '80')).toBe(1.2);
+    expect(computePresetMinValue(0.4, '80')!).toBeLessThanOrEqual(0.4);
+
+    const ring: Item = {
+      id: 'frac-ring',
+      name: 'Vital Loop',
+      baseName: 'Amethyst Ring',
+      rarity: 'RARE',
+      slotType: 'Ring 1',
+      quality: 0,
+      implicits: [],
+      explicits: ['Regenerate 0.4% of Life per second'],
+    };
+    const affixes = extractItemTradeAffixes(ring, 'poe1', '80');
+    expect(affixes[0]!.rawValue).toBe(0.4);
+    expect(affixes[0]!.minValue).toBe(0.32);
+
+    const presetQuery = buildRareItemTradeQuery({
+      item: ring,
+      game: 'poe1',
+      realm: 'intl',
+      affixes,
+      restrictBaseType: true,
+    });
+    expect(presetQuery.payload.query.stats![0]!.filters).toEqual([
+      { id: 'explicit.stat_836936635', value: { min: 0.32 } },
+    ]);
+
+    // Manual decimal edit (e.g. 0.35) is preserved verbatim in payload without flooring to 0
+    const manualQuery = buildRareItemTradeQuery({
+      item: ring,
+      game: 'poe1',
+      realm: 'intl',
+      affixes: [{ ...affixes[0]!, minValue: 0.35 }],
+      restrictBaseType: true,
+    });
+    expect(manualQuery.payload.query.stats![0]!.filters).toEqual([
+      { id: 'explicit.stat_836936635', value: { min: 0.35 } },
+    ]);
+  });
+
+  it('resolves jewel categories for PoE 2 Ruby/Sapphire/Emerald/Diamond and PoE 1 Abyss/Cluster jewels without false positives', () => {
+    for (const baseName of ['Ruby', 'Sapphire', 'Emerald', 'Diamond', 'Time-Lost Ruby', '红玉', '宝钻']) {
+      const jewel: Item = {
+        id: `p2j-${baseName}`,
+        name: 'Prismatic Heart',
+        baseName,
+        rarity: 'RARE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: ['+12% to Fire Resistance'],
+      };
+      expect(inferItemTradeCategory(jewel, 'poe2'), baseName).toBe('jewel');
+      const q = buildRareItemTradeQuery({
+        item: jewel,
+        game: 'poe2',
+        realm: 'tencent',
+        affixes: extractItemTradeAffixes(jewel, 'poe2', '80', 'Jewel'),
+        restrictBaseType: false,
+        slotOverride: 'Jewel',
+      });
+      expect(q.resolvedCategory).toBe('jewel');
+      expect(q.payload.query.filters?.type_filters.filters.category.option).toBe('jewel');
+    }
+
+    for (const baseName of ['Murderous Eye Jewel', 'Large Cluster Jewel', 'Cobalt Jewel']) {
+      const jewel: Item = {
+        id: `p1j-${baseName}`,
+        name: 'Hypnotic Shard',
+        baseName,
+        rarity: 'RARE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: ['+30 to maximum Life'],
+      };
+      expect(inferItemTradeCategory(jewel, 'poe1'), baseName).toBe('jewel');
+    }
+
+    // Lookalike non-jewel bases must NOT resolve to 'jewel'
+    const rubyRing: Item = {
+      id: 'rr',
+      name: 'Flame Loop',
+      baseName: 'Ruby Ring',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [],
+    };
+    expect(inferItemTradeCategory(rubyRing, 'poe2')).toBe('accessory.ring');
+
+    const jewelledGloves: Item = {
+      id: 'jg',
+      name: 'Gilded Grip',
+      baseName: 'Jewelled Gloves',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [],
+    };
+    expect(inferItemTradeCategory(jewelledGloves, 'poe2')).toBe('armour.gloves');
+  });
+
+  it('localizes all Trade category labels in EN, zh-CN, and zh-TW without exposing raw API keys', () => {
+    const categories = [
+      'weapon',
+      'weapon.bow',
+      'weapon.wand',
+      'armour.chest',
+      'armour.helmet',
+      'armour.gloves',
+      'armour.boots',
+      'armour.shield',
+      'armour.buckler',
+      'armour.focus',
+      'armour.quiver',
+      'accessory.amulet',
+      'accessory.ring',
+      'accessory.belt',
+      'jewel',
+      'flask',
+    ];
+    for (const cat of categories) {
+      const zhCn = formatTradeCategoryLabel(cat, 'zh-CN')!;
+      const zhTw = formatTradeCategoryLabel(cat, 'zh-TW')!;
+      const en = formatTradeCategoryLabel(cat, 'en')!;
+      expect(zhCn, `${cat} zh-CN`).toMatch(/[\u3400-\u9fff]/);
+      expect(zhCn, `${cat} zh-CN no raw key`).not.toContain('.');
+      expect(zhTw, `${cat} zh-TW`).toMatch(/[\u3400-\u9fff]/);
+      expect(zhTw, `${cat} zh-TW no raw key`).not.toContain('.');
+      expect(en, `${cat} en no raw key`).not.toContain('.');
+    }
+    // Unknown category falls back gracefully without leaking dot-key
+    expect(formatTradeCategoryLabel('future.exotic_slot', 'zh-CN')).toBe('同部位装备');
+    expect(formatTradeCategoryLabel('future.exotic_slot', 'zh-TW')).toBe('同部位裝備');
+    expect(formatTradeCategoryLabel('future.exotic_slot', 'en')).toBe('Same Slot');
   });
 });

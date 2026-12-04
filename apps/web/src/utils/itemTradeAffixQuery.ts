@@ -1,5 +1,5 @@
-import type { EquipmentSlotId, GameId, Item } from '@webpob/core';
-import { resolveBaseItemName } from '@webpob/data';
+import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
+import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import {
   getDefaultTradeStatus,
@@ -11,6 +11,7 @@ import { slotTradeCategory } from './tradeWeightedSum';
 
 export type AffixOrigin = 'implicit' | 'explicit' | 'crafted';
 export type AffixMinPreset = '100' | '80' | 'none';
+export type TradeSlotOverride = EquipmentSlotId | 'Jewel';
 
 export interface ExtractedTradeAffix {
   id: string;
@@ -34,6 +35,12 @@ interface TradeAffixRule {
   implicitStatId?: string;
   /** Optional stat ID override when item is a weapon (local weapon mods). */
   weaponStatId?: string;
+  /** Optional stat ID override when item is a local defensive armour piece (helmet/chest/gloves/boots/shield/focus/buckler). */
+  armourStatId?: string;
+  /** Restrict weaponStatId to a specific game when local weapon stat ID differs or does not exist in the other game. */
+  weaponStatGame?: GameId;
+  /** True when the rule applies only to local defensive armour pieces (e.g. local hybrid % Armour/Evasion/ES). */
+  onlyArmour?: boolean;
   labelEn: string;
   labelZh: string;
   game?: GameId;
@@ -95,16 +102,23 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
   {
     pattern: /^\+(\d+(?:\.\d+)?) to maximum Energy Shield$/i,
     statId: 'pseudo.pseudo_total_energy_shield',
-    labelEn: 'Total Maximum Energy Shield',
-    labelZh: '总最大能量护盾',
+    armourStatId: 'explicit.stat_4052037485',
+    labelEn: 'Maximum Energy Shield',
+    labelZh: '最大能量护盾',
     isPseudo: true,
   },
   {
-    pattern: /^(\d+(?:\.\d+)?)% increased (?:maximum )?Energy Shield$/i,
-    statId: 'pseudo.pseudo_increased_energy_shield',
+    pattern: /^(\d+(?:\.\d+)?)% increased maximum Energy Shield$/i,
+    statId: 'explicit.stat_2482852589',
+    labelEn: '% increased Maximum Energy Shield',
+    labelZh: '最大能量护盾提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Energy Shield$/i,
+    statId: 'explicit.stat_2482852589',
+    armourStatId: 'explicit.stat_4015621042',
     labelEn: '% increased Energy Shield',
     labelZh: '能量护盾提高 %',
-    isPseudo: true,
   },
   {
     pattern: /^\+(\d+(?:\.\d+)?) to Spirit$/i,
@@ -122,51 +136,55 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
     game: 'poe2',
   },
 
-  // --- Armour / Evasion / Suppression / Accuracy ---
+  // --- Armour / Evasion / Suppression / Accuracy (Local vs Global) ---
   {
     pattern: /^\+(\d+(?:\.\d+)?) to Armour$/i,
     statId: 'explicit.stat_809229260',
+    armourStatId: 'explicit.stat_3484657501',
     labelEn: '+ to Armour',
     labelZh: '护甲',
   },
   {
     pattern: /^(\d+(?:\.\d+)?)% increased Armour$/i,
-    statId: 'explicit.stat_1062208444',
+    statId: 'explicit.stat_2866361420',
+    armourStatId: 'explicit.stat_1062208444',
     labelEn: '% increased Armour',
     labelZh: '护甲提高 %',
   },
   {
     pattern: /^\+(\d+(?:\.\d+)?) to Evasion Rating$/i,
     statId: 'explicit.stat_2144192055',
+    armourStatId: 'explicit.stat_53045048',
     labelEn: '+ to Evasion Rating',
     labelZh: '闪避值',
   },
   {
     pattern: /^(\d+(?:\.\d+)?)% increased Evasion Rating$/i,
-    statId: 'explicit.stat_124859000',
+    statId: 'explicit.stat_2106365538',
+    armourStatId: 'explicit.stat_124859000',
     labelEn: '% increased Evasion Rating',
     labelZh: '闪避值提高 %',
   },
   {
     pattern: /^(\d+(?:\.\d+)?)% increased Armour and Evasion$/i,
     statId: 'explicit.stat_2451402625',
+    onlyArmour: true,
     labelEn: '% increased Armour and Evasion',
     labelZh: '护甲与闪避提高 %',
-    game: 'poe1',
   },
   {
     pattern: /^(\d+(?:\.\d+)?)% increased Armour and Energy Shield$/i,
     statId: 'explicit.stat_3321629045',
+    onlyArmour: true,
     labelEn: '% increased Armour and Energy Shield',
     labelZh: '护甲与能量护盾提高 %',
-    game: 'poe1',
   },
   {
     pattern: /^(\d+(?:\.\d+)?)% increased Evasion and Energy Shield$/i,
     statId: 'explicit.stat_1999113824',
+    onlyArmour: true,
     labelEn: '% increased Evasion and Energy Shield',
     labelZh: '闪避与能量护盾提高 %',
-    game: 'poe1',
   },
   {
     pattern: /^\+(\d+(?:\.\d+)?)% chance to Suppress Spell Damage$/i,
@@ -178,6 +196,7 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
   {
     pattern: /^\+(\d+(?:\.\d+)?) to Accuracy Rating$/i,
     statId: 'explicit.stat_803737631',
+    weaponStatId: 'explicit.stat_691932474',
     labelEn: '+ to Accuracy Rating',
     labelZh: '命中值',
   },
@@ -273,8 +292,16 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
 
   // --- Critical Chance & Multiplier ---
   {
-    pattern: /^(\d+(?:\.\d+)?)% increased (?:Global )?Critical (?:Strike|Hit) Chance$/i,
+    pattern: /^(\d+(?:\.\d+)?)% increased Global Critical (?:Strike|Hit) Chance$/i,
     statId: 'explicit.stat_587431675',
+    labelEn: '% increased Global Critical Chance',
+    labelZh: '全域暴击率提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Critical (?:Strike|Hit) Chance$/i,
+    statId: 'explicit.stat_587431675',
+    weaponStatId: 'explicit.stat_2375316951',
+    weaponStatGame: 'poe1',
     labelEn: '% increased Critical Chance',
     labelZh: '暴击率提高 %',
   },
@@ -307,8 +334,15 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
 
   // --- Increased Damage % ---
   {
+    pattern: /^(\d+(?:\.\d+)?)% increased Global Physical Damage$/i,
+    statId: 'explicit.stat_1310194496',
+    labelEn: '% increased Global Physical Damage',
+    labelZh: '全局物理伤害提高 %',
+  },
+  {
     pattern: /^(\d+(?:\.\d+)?)% increased Physical Damage$/i,
-    statId: 'explicit.stat_1509134228',
+    statId: 'explicit.stat_1310194496',
+    weaponStatId: 'explicit.stat_1509134228',
     labelEn: '% increased Physical Damage',
     labelZh: '物理伤害提高 %',
   },
@@ -607,7 +641,12 @@ export function listVerifiedTradeAffixStatIds(game: GameId): string[] {
   for (const rule of AFFIX_RULES) {
     if (rule.game && rule.game !== game) continue;
     ids.add(rule.statId);
-    if (rule.weaponStatId) ids.add(rule.weaponStatId);
+    if (rule.weaponStatId && (!rule.weaponStatGame || rule.weaponStatGame === game)) {
+      ids.add(rule.weaponStatId);
+    }
+    if (rule.armourStatId) {
+      ids.add(rule.armourStatId);
+    }
     if (rule.implicitStatId && !(game === 'poe2' && rule.implicitStatId === 'implicit.stat_2974417149')) {
       ids.add(rule.implicitStatId);
     }
@@ -615,14 +654,31 @@ export function listVerifiedTradeAffixStatIds(game: GameId): string[] {
   return [...ids].sort();
 }
 
+function roundUpToTwoDecimals(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function floorUpToTwoDecimals(value: number): number {
+  return Math.floor(value * 100 + 1e-9) / 100;
+}
+
 export function computePresetMinValue(
   rawValue: number | undefined,
   preset: AffixMinPreset,
 ): number | undefined {
-  if (preset === 'none' || rawValue === undefined || !Number.isFinite(rawValue)) return undefined;
+  if (preset === 'none' || rawValue === undefined || !Number.isFinite(rawValue) || rawValue <= 0) {
+    return undefined;
+  }
   const factor = preset === '100' ? 1 : 0.8;
-  const scaled = Math.floor(rawValue * factor);
-  return scaled > 0 ? scaled : Math.max(1, Math.floor(rawValue));
+  if (Number.isInteger(rawValue)) {
+    if (preset === '100') return rawValue;
+    return rawValue <= 1 ? rawValue : Math.max(1, Math.floor(rawValue * factor));
+  }
+  // Fractional affix (e.g. 0.4% Life Regen, 1.5% Leech): preserve up to 2 decimal places
+  // and guarantee the computed minimum never exceeds the source roll.
+  const scaled = floorUpToTwoDecimals(rawValue * factor);
+  if (scaled > 0) return Math.min(roundUpToTwoDecimals(rawValue), scaled);
+  return roundUpToTwoDecimals(rawValue);
 }
 
 function stripAffixMetadataTags(raw: string): {
@@ -636,12 +692,92 @@ function stripAffixMetadataTags(raw: string): {
   return { cleaned, isCrafted, isRuneOrEnchant };
 }
 
-function isWeaponLikeItem(item: Item): boolean {
-  if (item.weaponStats) return true;
-  if (item.slotType === 'Weapon 1' || item.slotType === 'Weapon 1 Swap') return true;
-  return /\b(?:wand|staff|quarterstaff|bow|crossbow|sword|axe|mace|claw|dagger|sceptre|spear|flail)\b|法杖|长杖|长矛|弓|弩|剑|斧|锤|爪|匕首|短杖/i.test(
-    `${item.baseName} ${item.baseNameZh ?? ''}`,
-  );
+const POE2_JEWEL_EXACT_BASE_RE =
+  /^(?:(?:time-lost\s+)?(?:ruby|sapphire|emerald|diamond)|(?:失落)?(?:红玉|紅玉|蓝玉|藍玉|翡翠|宝钻|寶鑽))$/i;
+
+const SHIELD_OR_FOCUS_RE = /\b(?:shield|buckler|focus)\b|盾|法器/i;
+const QUIVER_RE = /\bquiver\b|箭袋/i;
+const WEAPON_BASE_RE =
+  /\b(?:wand|staff|quarterstaff|bow|crossbow|sword|foil|rapier|axe|chopper|cleaver|hatchet|mace|maul|club|hammer|sceptre|claw|dagger|kris|sai|spear|flail|talisman)\b|法杖|长杖|長杖|细杖|細杖|长矛|長矛|弓|弩|剑|劍|斧|锤|錘|爪|匕首|短杖|连枷|連枷/i;
+const ARMOUR_BASE_RE =
+  /\b(?:plate|armour|armor|garb|regalia|robe|vest|vestment|brigandine|hauberk|doublet|coat|tunic|jacket|raiment|mantle|silks|helmet|helm|circlet|crown|burgonet|sallet|bascinet|tricorne|hood|pelt|cage|mask|gloves|gauntlets|mitts|bracers|wraps|boots|greaves|sollerets|slippers|shoes|shield|buckler|focus)\b|胸甲|板甲|法袍|外套|外衣|头盔|頭盔|头环|頭環|头冠|頭冠|手套|护手|護手|鞋子|长靴|長靴|胫甲|脛甲|盾|法器/i;
+
+function isJewelLikeItem(item: Item, slotOverride?: TradeSlotOverride): boolean {
+  if (slotOverride === 'Jewel' || (item.slotType as string) === 'Jewel') return true;
+  const baseEn = (item.baseName ?? '').trim();
+  const baseZh = (item.baseNameZh ?? '').trim();
+  if (POE2_JEWEL_EXACT_BASE_RE.test(baseEn) || (baseZh && POE2_JEWEL_EXACT_BASE_RE.test(baseZh))) {
+    return true;
+  }
+  const baseHint = `${baseEn} ${baseZh}`;
+  if (/\bjewel\b|珠宝|珠寶/i.test(baseHint)) return true;
+  return false;
+}
+
+interface ItemScope {
+  isJewel: boolean;
+  isWeapon: boolean;
+  isArmour: boolean;
+}
+
+function classifyItemScope(
+  item: Item,
+  game: GameId,
+  slotOverride?: TradeSlotOverride,
+): ItemScope {
+  const isJewel = isJewelLikeItem(item, slotOverride);
+  if (isJewel) {
+    return { isJewel: true, isWeapon: false, isArmour: false };
+  }
+
+  const slot =
+    slotOverride && slotOverride !== 'Jewel'
+      ? slotOverride
+      : item.slotType !== 'Any'
+        ? item.slotType
+        : undefined;
+  const baseText = `${item.baseName ?? ''} ${item.baseNameZh ?? ''}`;
+  const isQuiver = QUIVER_RE.test(baseText);
+  const isShieldOrFocus = SHIELD_OR_FOCUS_RE.test(baseText);
+
+  const resolvedEnBase = HAS_CJK_RE.test(item.baseName)
+    ? (resolveBaseItemName(item.baseName, game) ?? item.baseName)
+    : item.baseName;
+  const baseStats = resolvedEnBase ? getBaseItemStats(resolvedEnBase, 0, game) : undefined;
+
+  if (isQuiver) {
+    return { isJewel: false, isWeapon: false, isArmour: false };
+  }
+
+  const isWeaponSlot =
+    slot === 'Weapon 1' ||
+    slot === 'Weapon 1 Swap' ||
+    ((slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && !isShieldOrFocus && !baseStats?.armour);
+
+  const isWeapon =
+    Boolean(item.weaponStats) ||
+    Boolean(baseStats?.weapon) ||
+    isWeaponSlot ||
+    (!isShieldOrFocus && !baseStats?.armour && WEAPON_BASE_RE.test(baseText));
+
+  if (isWeapon) {
+    return { isJewel: false, isWeapon: true, isArmour: false };
+  }
+
+  const isArmourSlot =
+    slot === 'Helmet' ||
+    slot === 'Body Armour' ||
+    slot === 'Gloves' ||
+    slot === 'Boots' ||
+    ((slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && (isShieldOrFocus || Boolean(baseStats?.armour)));
+
+  const isArmour =
+    Boolean(item.armourStats) ||
+    Boolean(baseStats?.armour) ||
+    isArmourSlot ||
+    ARMOUR_BASE_RE.test(baseText);
+
+  return { isJewel: false, isWeapon: false, isArmour };
 }
 
 /**
@@ -652,9 +788,10 @@ export function extractItemTradeAffixes(
   item: Item,
   game: GameId,
   preset: AffixMinPreset = '80',
+  slotOverride?: TradeSlotOverride,
 ): ExtractedTradeAffix[] {
   const results: ExtractedTradeAffix[] = [];
-  const weaponLike = isWeaponLikeItem(item);
+  const scope = classifyItemScope(item, game, slotOverride);
   let seq = 0;
 
   const processLines = (lines: readonly string[], defaultOrigin: AffixOrigin) => {
@@ -672,6 +809,7 @@ export function extractItemTradeAffixes(
         let matchResult: RegExpMatchArray | null = null;
         for (const rule of AFFIX_RULES) {
           if (rule.game && rule.game !== game) continue;
+          if (rule.onlyArmour && !scope.isArmour) continue;
           const m = canonicalEn.match(rule.pattern);
           if (m) {
             matchedRule = rule;
@@ -682,7 +820,17 @@ export function extractItemTradeAffixes(
 
         if (matchedRule && matchResult) {
           let statId: string | undefined;
-          if (matchedRule.isPseudo) {
+          const useWeaponLocal =
+            scope.isWeapon &&
+            Boolean(matchedRule.weaponStatId) &&
+            (!matchedRule.weaponStatGame || matchedRule.weaponStatGame === game);
+          const useArmourLocal = scope.isArmour && Boolean(matchedRule.armourStatId);
+
+          if (useArmourLocal) {
+            statId = origin === 'explicit' ? matchedRule.armourStatId : undefined;
+          } else if (origin === 'explicit' && useWeaponLocal) {
+            statId = matchedRule.weaponStatId;
+          } else if (matchedRule.isPseudo) {
             statId = matchedRule.statId;
           } else if (origin === 'implicit') {
             // Only emit implicit stat IDs explicitly verified in the live Trade schema;
@@ -697,7 +845,7 @@ export function extractItemTradeAffixes(
             // Non-pseudo crafted mods: skip rather than risking an unverified crafted.* ID
             statId = undefined;
           } else {
-            statId = weaponLike && matchedRule.weaponStatId ? matchedRule.weaponStatId : matchedRule.statId;
+            statId = matchedRule.statId;
           }
 
           if (statId) {
@@ -755,26 +903,109 @@ export function extractItemTradeAffixes(
 export function inferItemTradeCategory(
   item: Item,
   game: GameId,
-  slotOverride?: EquipmentSlotId,
+  slotOverride?: TradeSlotOverride,
 ): string | undefined {
-  const slot = slotOverride ?? (item.slotType !== 'Any' ? item.slotType : undefined);
+  if (isJewelLikeItem(item, slotOverride)) return 'jewel';
+  const slot =
+    slotOverride && slotOverride !== 'Jewel'
+      ? slotOverride
+      : item.slotType !== 'Any'
+        ? item.slotType
+        : undefined;
   const hint = `${item.baseName ?? ''} ${item.baseNameZh ?? ''} ${item.name ?? ''}`;
-  if ((item.slotType as string) === 'Jewel' || /\bjewel\b|珠宝|珠寶|宝钻|寶鑽/i.test(hint)) return 'jewel';
   if (slot) {
     if (slot.startsWith('Flask')) return 'flask';
     if (slot.startsWith('Charm')) return game === 'poe2' ? 'flask' : undefined;
     return slotTradeCategory(slot, item, game);
   }
   if (/\bflask\b|药剂|藥劑/i.test(hint)) return 'flask';
-  if (/\bquiver\b|箭袋/i.test(hint)) return 'armour.quiver';
+  if (QUIVER_RE.test(hint)) return 'armour.quiver';
   if (/\bfocus\b|法器/i.test(hint)) return game === 'poe2' ? 'armour.focus' : undefined;
   if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return game === 'poe2' ? 'armour.buckler' : 'armour.shield';
   if (/\bshield\b|盾/i.test(hint)) return 'armour.shield';
   if (/\bring\b|戒指|指环/i.test(hint)) return 'accessory.ring';
-  if (/\bamulet\b|项链|護身符|护身符/i.test(hint)) return 'accessory.amulet';
+  if (/\bamulet\b|项链|項鍊|護身符|护身符/i.test(hint)) return 'accessory.amulet';
   if (/\bbelt\b|vise\b|腰带|腰帶/i.test(hint)) return 'accessory.belt';
-  if (item.weaponStats || isWeaponLikeItem(item)) return 'weapon';
+  if (/\b(?:helmet|helm|circlet|crown|burgonet|sallet|bascinet|tricorne|hood|pelt|cage|mask)\b|头盔|頭盔|头环|頭環|头冠|頭冠/i.test(hint)) {
+    return 'armour.helmet';
+  }
+  if (/\b(?:gloves|gauntlets|mitts|bracers|wraps)\b|手套|护手|護手/i.test(hint)) {
+    return 'armour.gloves';
+  }
+  if (/\b(?:boots|greaves|sollerets|slippers|shoes)\b|鞋子|长靴|長靴|胫甲|脛甲/i.test(hint)) {
+    return 'armour.boots';
+  }
+  if (/\b(?:plate|armour|armor|garb|regalia|robe|vest|vestment|brigandine|hauberk|doublet|coat|tunic|jacket|raiment|mantle|silks)\b|胸甲|板甲|法袍|外套|外衣/i.test(hint)) {
+    return 'armour.chest';
+  }
+  const scope = classifyItemScope(item, game, slotOverride);
+  if (scope.isWeapon) return 'weapon';
+  if (scope.isArmour) return 'armour';
   return undefined;
+}
+
+const TRADE_CATEGORY_LABELS: Readonly<
+  Record<string, { en: string; zhCn: string; zhTw: string }>
+> = {
+  weapon: { en: 'Weapon', zhCn: '武器', zhTw: '武器' },
+  'weapon.one': { en: 'One-Handed Weapon', zhCn: '单手武器', zhTw: '單手武器' },
+  'weapon.two': { en: 'Two-Handed Weapon', zhCn: '双手武器', zhTw: '雙手武器' },
+  'weapon.bow': { en: 'Bow', zhCn: '弓', zhTw: '弓' },
+  'weapon.crossbow': { en: 'Crossbow', zhCn: '弩', zhTw: '弩' },
+  'weapon.wand': { en: 'Wand', zhCn: '法杖', zhTw: '法杖' },
+  'weapon.staff': { en: 'Staff', zhCn: '长杖', zhTw: '長杖' },
+  'weapon.warstaff': { en: 'Quarterstaff', zhCn: '细杖', zhTw: '細杖' },
+  'weapon.sceptre': { en: 'Sceptre', zhCn: '短杖', zhTw: '短杖' },
+  'weapon.claw': { en: 'Claw', zhCn: '爪', zhTw: '爪' },
+  'weapon.dagger': { en: 'Dagger', zhCn: '匕首', zhTw: '匕首' },
+  'weapon.onesword': { en: 'One-Handed Sword', zhCn: '单手剑', zhTw: '單手劍' },
+  'weapon.twosword': { en: 'Two-Handed Sword', zhCn: '双手剑', zhTw: '雙手劍' },
+  'weapon.oneaxe': { en: 'One-Handed Axe', zhCn: '单手斧', zhTw: '單手斧' },
+  'weapon.twoaxe': { en: 'Two-Handed Axe', zhCn: '双手斧', zhTw: '雙手斧' },
+  'weapon.onemace': { en: 'One-Handed Mace', zhCn: '单手锤', zhTw: '單手錘' },
+  'weapon.twomace': { en: 'Two-Handed Mace', zhCn: '双手锤', zhTw: '雙手錘' },
+  'weapon.spear': { en: 'Spear', zhCn: '长矛', zhTw: '長矛' },
+  'weapon.flail': { en: 'Flail', zhCn: '连枷', zhTw: '連枷' },
+  armour: { en: 'Armour', zhCn: '护甲', zhTw: '護甲' },
+  'armour.helmet': { en: 'Helmet', zhCn: '头部护甲', zhTw: '頭部護甲' },
+  'armour.chest': { en: 'Body Armour', zhCn: '胸甲', zhTw: '胸甲' },
+  'armour.gloves': { en: 'Gloves', zhCn: '手套', zhTw: '手套' },
+  'armour.boots': { en: 'Boots', zhCn: '鞋子', zhTw: '鞋子' },
+  'armour.shield': { en: 'Shield', zhCn: '盾牌', zhTw: '盾牌' },
+  'armour.buckler': { en: 'Buckler', zhCn: '轻盾', zhTw: '輕盾' },
+  'armour.focus': { en: 'Focus', zhCn: '法器', zhTw: '法器' },
+  'armour.quiver': { en: 'Quiver', zhCn: '箭袋', zhTw: '箭袋' },
+  'accessory.amulet': { en: 'Amulet', zhCn: '项链', zhTw: '項鍊' },
+  'accessory.ring': { en: 'Ring', zhCn: '戒指', zhTw: '戒指' },
+  'accessory.belt': { en: 'Belt', zhCn: '腰带', zhTw: '腰帶' },
+  jewel: { en: 'Jewel', zhCn: '珠宝', zhTw: '珠寶' },
+  'jewel.base': { en: 'Jewel', zhCn: '普通珠宝', zhTw: '普通珠寶' },
+  'jewel.abyss': { en: 'Abyss Jewel', zhCn: '深渊珠宝', zhTw: '深淵珠寶' },
+  'jewel.cluster': { en: 'Cluster Jewel', zhCn: '星团珠宝', zhTw: '星團珠寶' },
+  flask: { en: 'Flask', zhCn: '药剂', zhTw: '藥劑' },
+  'flask.life': { en: 'Life Flask', zhCn: '生命药剂', zhTw: '生命藥劑' },
+  'flask.mana': { en: 'Mana Flask', zhCn: '魔力药剂', zhTw: '魔力藥劑' },
+  charm: { en: 'Charm', zhCn: '咒符', zhTw: '咒符' },
+};
+
+/**
+ * Formats an official Trade API category key (e.g. `armour.chest`) into a localized
+ * human-readable display label, never leaking raw dot-separated API keys into the UI.
+ */
+export function formatTradeCategoryLabel(
+  category: string | undefined,
+  locale: Locale,
+): string | undefined {
+  if (!category) return undefined;
+  const entry = TRADE_CATEGORY_LABELS[category];
+  if (entry) {
+    if (locale === 'zh-TW') return entry.zhTw;
+    if (locale === 'zh-CN') return entry.zhCn;
+    return entry.en;
+  }
+  if (locale === 'zh-TW') return '同部位裝備';
+  if (locale === 'zh-CN') return '同部位装备';
+  return 'Same Slot';
 }
 
 export interface RareItemTradeQueryOptions {
@@ -785,7 +1016,7 @@ export interface RareItemTradeQueryOptions {
   status?: TradeStatusOption;
   affixes: readonly ExtractedTradeAffix[];
   restrictBaseType: boolean;
-  slotOverride?: EquipmentSlotId;
+  slotOverride?: TradeSlotOverride;
   categoryOverride?: string;
 }
 
@@ -859,14 +1090,14 @@ export function buildRareItemTradeQuery(options: RareItemTradeQueryOptions): Rar
     if (!affix.matched || !affix.enabled || !affix.statId) continue;
     const min =
       affix.minValue !== undefined && Number.isFinite(affix.minValue) && affix.minValue > 0
-        ? Math.floor(affix.minValue)
+        ? roundUpToTwoDecimals(affix.minValue)
         : undefined;
     const prev = merged.get(affix.statId);
     if (!prev) {
       merged.set(affix.statId, { min, hasMin: min !== undefined });
     } else if (min !== undefined) {
       merged.set(affix.statId, {
-        min: (prev.min ?? 0) + min,
+        min: roundUpToTwoDecimals((prev.min ?? 0) + min),
         hasMin: true,
       });
     }

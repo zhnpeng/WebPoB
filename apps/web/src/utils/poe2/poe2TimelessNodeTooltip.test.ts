@@ -90,6 +90,7 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
       ],
     };
     build.items[uh.id] = uh;
+    build.tree.allocatedNodeIds = [socketId];
     build.tree.socketedJewels = { [socketId]: uh.id };
     build.tree.nodeOverrides = {
       [notableId]: {
@@ -111,10 +112,11 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
       expect(line).toMatch(/[\u3400-\u9fff]/);
     }
 
-    // Configured override inside radius
+    // Configured override inside radius (localized Chinese title present)
     const notableAnn = anns.get(notableId);
     expect(notableAnn?.mode).toBe('replace');
     expect(notableAnn?.newNameEn).toBe('Abyssal Command');
+    expect(notableAnn?.newNameZh).toMatch(/[\u3400-\u9fff]/);
     expect(notableAnn?.stats).toEqual(['25% increased Chaos Damage']);
 
     // Non-attribute small replaced with +5 Tribute; attribute small added +3 Tribute
@@ -147,6 +149,7 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
       ],
     };
     build.items[ht.id] = ht;
+    build.tree.allocatedNodeIds = [socketId];
     build.tree.socketedJewels = { [socketId]: ht.id };
 
     const anns = buildPoe2TimelessNodeAnnotations(build, poe2Tree);
@@ -197,6 +200,7 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
         ],
       };
       build.items[ht.id] = ht;
+      build.tree.allocatedNodeIds = [socketId];
       build.tree.socketedJewels = { [socketId]: ht.id };
       const anns = buildPoe2TimelessNodeAnnotations(build, poe2Tree);
       const ksAnn = anns.get(keystoneId);
@@ -208,5 +212,45 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
     } finally {
       registerTimelessJewelData('poe2', null);
     }
+  });
+
+  it('excludes unallocated sockets and respects active PoE 2 weapon sets (Set 1 vs Set 2)', () => {
+    const { socketId, keystoneId, smallId } = findPoe2SocketNearKeystoneAndSmalls(poe2Tree);
+    const build = createEmptyBuild('poe2');
+    const uh: Item = {
+      id: 'uh-ws',
+      name: 'Undying Hate',
+      nameZh: '不朽之恨',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        'Glorifying the defilement of 12345 souls in tribute to Ulaman',
+        'Passives in radius are Conquered by the Abyssals',
+      ],
+    };
+    build.items[uh.id] = uh;
+    build.tree.socketedJewels = { [socketId]: uh.id };
+
+    // 1. Unallocated socket -> zero annotations
+    build.tree.allocatedNodeIds = [];
+    build.tree.weaponSet1NodeIds = [];
+    build.tree.weaponSet2NodeIds = [];
+    build.activeWeaponSet = 1;
+    expect(buildPoe2TimelessNodeAnnotations(build, poe2Tree).size).toBe(0);
+
+    // 2. Socket allocated ONLY in Weapon Set 2
+    build.tree.weaponSet2NodeIds = [socketId];
+    // Active Weapon Set 1 -> excluded (0 annotations)
+    build.activeWeaponSet = 1;
+    expect(buildPoe2TimelessNodeAnnotations(build, poe2Tree).size).toBe(0);
+
+    // Active Weapon Set 2 -> active (keystone & unallocated target smalls annotated)
+    build.activeWeaponSet = 2;
+    const set2Anns = buildPoe2TimelessNodeAnnotations(build, poe2Tree);
+    expect(set2Anns.get(keystoneId)?.newNameZh).toBe('视野献祭');
+    expect(set2Anns.get(smallId)?.statsZh).toContain('+5 贡品');
   });
 });

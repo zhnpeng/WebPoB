@@ -1,19 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Item, PassiveTreeData } from '@webpob/core';
 import {
   createEmptyBuild,
   getTreeForGame,
   hydrateCompactTree,
+  registerTimelessJewelData,
+  registerTimelessLutBuffer,
   registerTreeData,
   type CompactTreePayload,
 } from '@webpob/data';
 import { toTraditionalZh } from '@webpob/i18n';
 import {
   buildPoe1TimelessNodeAnnotations,
+  collectPoe1TimelessLutFilesForBuild,
   POE1_CONQUEROR_KEYSTONES,
+  resolvePoe1TimelessPassiveNameZh,
 } from './poe1TimelessNodeTooltip';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -79,6 +84,7 @@ describe('PoE 1 Timeless Jewel node tooltip annotations', () => {
       ],
     };
     build.items[gv.id] = gv;
+    build.tree.allocatedNodeIds = [socketId];
     build.tree.socketedJewels = { [socketId]: gv.id };
 
     const annotations = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
@@ -121,6 +127,7 @@ describe('PoE 1 Timeless Jewel node tooltip annotations', () => {
       ],
     };
     build.items[lp.id] = lp;
+    build.tree.allocatedNodeIds = [socketId];
     build.tree.socketedJewels = { [socketId]: lp.id };
 
     const annotations = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
@@ -155,6 +162,7 @@ describe('PoE 1 Timeless Jewel node tooltip annotations', () => {
       ],
     };
     build.items[mf.id] = mf;
+    build.tree.allocatedNodeIds = [socketId];
     build.tree.socketedJewels = { [socketId]: mf.id };
 
     const mfAnns = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
@@ -179,12 +187,112 @@ describe('PoE 1 Timeless Jewel node tooltip annotations', () => {
       ],
     };
     build.items = { [eh.id]: eh };
+    build.tree.allocatedNodeIds = [socketId];
     build.tree.socketedJewels = { [socketId]: eh.id };
     const ehAnns = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
     expect(ehAnns.get(keystoneId)?.newNameEn).toBe('Supreme Ostentation');
     expect(ehAnns.get(keystoneId)?.statsZh?.length).toBeGreaterThan(0);
     expect(ehAnns.get(smallId)?.mode).toBe('replace');
     expect(ehAnns.get(smallId)?.stats).toContain('Grants nothing');
+  });
+
+  it('excludes unallocated / deallocated source sockets while still annotating unallocated target nodes around active sockets', () => {
+    const { socketId, keystoneId, smallId } = findSocketNearKeystoneAndSmalls(poe1Tree);
+    const build = createEmptyBuild('poe1');
+    const eh: Item = {
+      id: 'eh-inactive',
+      name: 'Elegant Hubris',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        'Commissioned 84200 coins to commemorate Caspiro',
+        'Passives in radius are Conquered by the Eternal Empire',
+      ],
+    };
+    build.items[eh.id] = eh;
+    build.tree.socketedJewels = { [socketId]: eh.id };
+
+    // Socket NOT allocated -> zero annotations and zero LUT files to preload
+    build.tree.allocatedNodeIds = [];
+    expect(buildPoe1TimelessNodeAnnotations(build, poe1Tree).size).toBe(0);
+    expect(collectPoe1TimelessLutFilesForBuild(build, poe1Tree)).toEqual([]);
+
+    // Allocate ONLY the source socket (target keystoneId & smallId remain unallocated)
+    build.tree.allocatedNodeIds = [socketId];
+    const activeAnns = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
+    expect(activeAnns.get(keystoneId)?.newNameEn).toBe('Supreme Ostentation');
+    expect(activeAnns.get(smallId)?.mode).toBe('replace');
+
+    // Deallocating the socket removes all annotations again
+    build.tree.allocatedNodeIds = [];
+    expect(buildPoe1TimelessNodeAnnotations(build, poe1Tree).size).toBe(0);
+  });
+
+  it('resolves real loaded Elegant Hubris LUT notables with Chinese names in zh-CN and zh-TW', () => {
+    const officialTimeless = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'poe1-timeless-jewels.json'), 'utf8'),
+    ) as {
+      legionPassives?: Record<string, { id?: string; dn?: string; ks?: boolean }>;
+      abyssAscendancyNotables?: Array<{ name?: string }>;
+    };
+    const compressed = fs.readFileSync(path.join(dataDir, 'timeless/poe1-elegant-hubris.bin'));
+    const inflated = new Uint8Array(inflateRawSync(compressed));
+    registerTimelessJewelData('poe1', officialTimeless);
+    registerTimelessLutBuffer('timeless/poe1-elegant-hubris.bin', inflated);
+
+    try {
+      const build = createEmptyBuild('poe1');
+      const socketId = 2491;
+      const eh: Item = {
+        id: 'eh-lut',
+        name: 'Elegant Hubris',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: [
+          'Commissioned 84200 coins to commemorate Caspiro',
+          'Passives in radius are Conquered by the Eternal Empire',
+        ],
+      };
+      build.items[eh.id] = eh;
+      build.tree.allocatedNodeIds = [socketId];
+      build.tree.socketedJewels = { [socketId]: eh.id };
+
+      const anns = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
+      const replacedNotables = [...anns.entries()]
+        .filter(([id, ann]) => poe1Tree.nodes[id]?.kind === 'notable' && ann.mode === 'replace')
+        .map(([, ann]) => ann);
+      expect(replacedNotables.length).toBeGreaterThanOrEqual(5);
+      for (const ann of replacedNotables) {
+        expect(ann.newNameEn).toBeTruthy();
+        expect(ann.newNameZh, `${ann.newNameEn} newNameZh`).toBeTruthy();
+        expect(ann.newNameZh, `${ann.newNameEn} contains CJK`).toMatch(/[\u3400-\u9fff]/);
+        expect(ann.newNameZh, `${ann.newNameEn} not generic fallback`).not.toContain('永恒替换天赋');
+        expect(toTraditionalZh(ann.newNameZh!)).toMatch(/[\u3400-\u9fff]/);
+      }
+
+      // Every official Eternal / Vaal / Templar replacement notable name must resolve to an explicit CN translation
+      for (const entry of Object.values(officialTimeless.legionPassives ?? {})) {
+        if (!entry.id || !entry.dn || entry.ks) continue;
+        if (!/^(?:eternal_notable|vaal_notable|templar_notable)_/.test(entry.id)) continue;
+        const zh = resolvePoe1TimelessPassiveNameZh(entry.dn);
+        expect(zh, `${entry.id} (${entry.dn})`).toMatch(/[\u3400-\u9fff]/);
+        expect(zh, `${entry.id} (${entry.dn}) direct CN`).not.toContain('永恒替换天赋');
+      }
+      for (const asc of officialTimeless.abyssAscendancyNotables ?? []) {
+        if (!asc.name) continue;
+        const zh = resolvePoe1TimelessPassiveNameZh(asc.name);
+        expect(zh, asc.name).toMatch(/[\u3400-\u9fff]/);
+        expect(zh, asc.name).not.toContain('永恒替换天赋');
+      }
+    } finally {
+      registerTimelessJewelData('poe1', null);
+    }
   });
 
   it('provides complete Chinese statsZh for every PoE 1 Conqueror Keystone', () => {

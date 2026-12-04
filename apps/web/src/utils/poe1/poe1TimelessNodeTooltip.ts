@@ -3,10 +3,12 @@ import {
   createBinaryDatasetTimelessLutLookup,
   getJewelRadiusPx,
   parseTimelessJewel,
+  resolveActiveSocketedJewels,
   resolveTimelessJewelLutFiles,
   type TimelessJewelType,
 } from '@webpob/calc';
 import { getTimelessJewelData, getTimelessLutBuffer } from '@webpob/data';
+import { localizeStatLine } from '@webpob/i18n';
 import type { TimelessNodeAnnotation } from '../timelessNodeTooltipTypes';
 
 const POE1_TIMELESS_JEWEL_ZH: Readonly<Record<string, string>> = {
@@ -321,6 +323,245 @@ const ABYSSAL_POE1_TYPES = new Set<TimelessJewelType>([
   'Reclaimed Malevolence',
 ]);
 
+const HAS_CJK_RE = /[\u3400-\u9fff]/;
+
+/**
+ * Complete Chinese localization catalog for PoE 1 Timeless Jewel replace-mode passive names
+ * (Elegant Hubris 45 notables, Glorious Vanity 36 notables + 46 smalls, Militant Faith 15 notables,
+ * Abyssal 4 ascendancy notables + attribute/stat passives, and Eternal/Templar/Kalguur smalls).
+ */
+export const POE1_TIMELESS_PASSIVE_NAME_ZH: Readonly<Record<string, string>> = {
+  // Eternal Empire (Elegant Hubris) — all 45 notables + small
+  'price of glory': '荣耀代价',
+  'flawless execution': '完美处决',
+  'brutal execution': '残酷处决',
+  'eternal resilience': '永恒坚韧',
+  'eternal fortitude': '永恒刚毅',
+  'eternal dominance': '永恒统御',
+  'eternal fervour': '永恒狂热',
+  'eternal adaptiveness': '永恒适应',
+  'eternal bloodlust': '永恒嗜血',
+  'eternal subjugation': '永恒征服',
+  'eternal separation': '永恒分离',
+  'eternal exploitation': '永恒榨取',
+  'rites of lunaris': '月影仪式',
+  'rites of solaris': '日耀仪式',
+  'virtue gem surgery': '古灵宝石手术',
+  'rural life': '田园生活',
+  'city walls': '城墙壁垒',
+  'sceptre pinnacle': '神权之巅',
+  'secret tunnels': '秘密通道',
+  'purity rebel': '纯净反叛者',
+  superiority: '优越感',
+  'slum lord': '贫民窟领主',
+  'axiom warden': '公理典狱官',
+  'gemling inquisition': '宝石审讯',
+  'gemling ambush': '宝石伏击',
+  'night of a thousand ribbons': '千缎之夜',
+  "bloody flowers' rebellion": '血花之乱',
+  "chitus' heart": '切特斯之心',
+  'gemling training': '宝石军团训练',
+  "rigwald's might": '瑞佛之力',
+  "geofri's end": '吉尔菲之终',
+  "lioneye's focus": '狮眼之专注',
+  "voll's coup": '福尔政变',
+  "dialla's wit": '达拉之智',
+  'discerning taste': '独到品味',
+  'gleaming legion': '闪耀军团',
+  'shadowy streets': '暗影街道',
+  'crematorium worker': '火葬场工人',
+  'street urchin': '街头顽童',
+  'baleful augmentation': '祸害增幅',
+  'with eyes open': '洞若观火',
+  'robust diet': '强健饮食',
+  'pooled resources': '汇集资源',
+  laureate: '桂冠诗人',
+  'war games': '战争演习',
+  'freshly brewed': '新鲜酿造',
+
+  // Vaal (Glorious Vanity) — all 36 notables + 46 smalls
+  'ritual of immolation': '焚祭仪式',
+  'revitalising flames': '焕生之焰',
+  'flesh to flames': '血肉化焰',
+  'ritual of stillness': '静谧仪式',
+  'revitalising frost': '焕生之霜',
+  'flesh to frost': '血肉化霜',
+  'ritual of thunder': '雷鸣仪式',
+  'revitalising lightning': '焕生之雷',
+  'flesh to lightning': '血肉化雷',
+  'ritual of might': '强权仪式',
+  'revitalising winds': '焕生之风',
+  'bloody savagery': '血腥野蛮',
+  'ritual of shadows': '暗影仪式',
+  'revitalising darkness': '焕生之暗',
+  'thaumaturgical aptitude': '奇术天赋',
+  hierarchy: '等级秩序',
+  'exquisite pain': '极致痛楚',
+  'ritual of flesh': '血肉仪式',
+  'flesh worship': '血肉崇拜',
+  'ritual of memory': '记忆仪式',
+  'automaton studies': '魔像研习',
+  'construct studies': '构装研习',
+  'energy flow studies': '能量流动研习',
+  'soul worship': '灵魂崇拜',
+  'blood-quenched bulwark': '血淬壁垒',
+  'thaumaturgical protection': '奇术防护',
+  'jungle paths': '丛林小径',
+  'temple paths': '神庙小径',
+  'commanding presence': '统帅威仪',
+  'ancient hex': '远古咒术',
+  'cult of fire': '烈焰教派',
+  'cult of ice': '寒冰教派',
+  'cult of lightning': '闪电教派',
+  'cult of chaos': '混沌教派',
+  'might of the vaal': '瓦尔之力',
+  'legacy of the vaal': '瓦尔遗产',
+
+  // Templar (Militant Faith) — all 15 notables + small
+  devotion: '奉献',
+  'heated devotion': '炽热奉献',
+  'calming devotion': '宁静奉献',
+  'thundrous devotion': '雷霆奉献',
+  'thoughts and prayers': '祈祷与思念',
+  zealot: '狂热者',
+  'enduring faith': '坚定信仰',
+  'powerful faith': '强权信仰',
+  'frenzied faith': '狂怒信仰',
+  cloistered: '隐修',
+  "martyr's might": '殉道者之力',
+  'intolerance of sin': '嫉恶如仇',
+  'smite the wicked': '惩戒邪恶',
+  'smite the ignorant': '惩戒愚昧',
+  'smite the heretical': '惩戒异端',
+
+  // Kalguur (Heroic Tragedy)
+  ward: '结界',
+
+  // Abyssal Ascendancy Notables
+  'sanguine bargain': '鲜血交易',
+  'ephemeral bolts': '转瞬飞矢',
+  'from below': '来自深渊',
+  'spiteful allies': '怨恨盟友',
+
+  // Vaal / Abyssal common stat passive titles
+  'fire damage': '火焰伤害',
+  'cold damage': '冰霜伤害',
+  'lightning damage': '闪电伤害',
+  'physical damage': '物理伤害',
+  'chaos damage': '混沌伤害',
+  'minion damage': '召唤生物伤害',
+  'attack damage': '攻击伤害',
+  'spell damage': '法术伤害',
+  'area damage': '范围伤害',
+  'projectile damage': '投射物伤害',
+  'damage over time': '持续伤害',
+  'area of effect': '效果区域',
+  'projectile speed': '投射物速度',
+  'critical strike chance': '暴击率',
+  'critical strike multiplier': '暴击伤害加成',
+  'attack speed': '攻击速度',
+  'cast speed': '施法速度',
+  'movement speed': '移动速度',
+  'chance to ignite': '点燃几率',
+  'ignite chance': '点燃几率',
+  'chance to freeze': '冰冻几率',
+  'freeze chance': '冰冻几率',
+  'chance to shock': '感电几率',
+  'shock chance': '感电几率',
+  duration: '持续时间',
+  'skill duration': '技能持续时间',
+  life: '生命',
+  mana: '魔力',
+  'life regeneration': '生命再生',
+  'mana regeneration': '魔力再生',
+  'energy shield regeneration': '能量护盾再生',
+  'mana recoup': '魔力补偿',
+  armour: '护甲',
+  evasion: '闪避',
+  'evasion rating': '闪避值',
+  'energy shield': '能量护盾',
+  block: '格挡',
+  'attack block': '攻击格挡',
+  'spell block': '法术格挡',
+  'attack dodge': '攻击躲避',
+  'spell dodge': '法术躲避',
+  'aura effect': '光环效果',
+  'curse effect': '诅咒效果',
+  'fire resistance': '火焰抗性',
+  'cold resistance': '冰霜抗性',
+  'lightning resistance': '闪电抗性',
+  'fire and cold resistance': '火焰与冰霜抗性',
+  'fire and lightning resistance': '火焰与闪电抗性',
+  'cold and lightning resistance': '冰霜与闪电抗性',
+  'elemental resistance': '元素抗性',
+  'chaos resistance': '混沌抗性',
+  'avoid elemental ailments': '避免元素异常状态',
+  'spell suppression': '法术伤害压制',
+  strength: '力量',
+  dexterity: '敏捷',
+  intelligence: '智慧',
+  'strength and dexterity': '力量与敏捷',
+  'strength and intelligence': '力量与智慧',
+  'dexterity and intelligence': '敏捷与智慧',
+  attributes: '全属性',
+  accuracy: '命中值',
+  'impale effect': '穿刺效果',
+  'cold ailment effect': '冰霜异常状态效果',
+  'lightning ailment effect': '闪电异常状态效果',
+  'blind chance': '致盲几率',
+  'taunt chance': '嘲讽几率',
+  'hinder chance': '阻碍几率',
+  'minion blind chance': '召唤生物致盲几率',
+  'minion taunt chance': '召唤生物嘲讽几率',
+  'minion hinder chance': '召唤生物阻碍几率',
+  'minion attack and cast speed': '召唤生物攻击与施法速度',
+  'ignite avoidance': '避免点燃',
+  'freeze avoidance': '避免冰冻',
+  'shock avoidance': '避免感电',
+  'poison avoidance': '避免中毒',
+  'bleed avoidance': '避免流血',
+  'stun avoidance': '避免晕眩',
+  'vaal passive': '瓦尔替换天赋',
+  'eternal notable': '永恒替换核心天赋',
+};
+
+function buildTreeNameZhIndex(tree: PassiveTreeData): Map<string, string> {
+  const index = new Map<string, string>();
+  for (const node of Object.values(tree.nodes)) {
+    const en = node.name?.en?.trim().toLowerCase();
+    const zh = node.name?.zh?.trim();
+    if (en && zh && HAS_CJK_RE.test(zh) && !index.has(en)) {
+      index.set(en, zh);
+    }
+  }
+  return index;
+}
+
+export function resolvePoe1TimelessPassiveNameZh(
+  nameEn: string | undefined,
+  treeNameIndex?: Map<string, string>,
+): string | undefined {
+  const trimmed = nameEn?.trim();
+  if (!trimmed) return undefined;
+  if (HAS_CJK_RE.test(trimmed)) return trimmed;
+  const key = trimmed.toLowerCase();
+  const direct = POE1_TIMELESS_PASSIVE_NAME_ZH[key];
+  if (direct) return direct;
+  const fromTree = treeNameIndex?.get(key);
+  if (fromTree) return fromTree;
+  const localized = localizeStatLine(trimmed, 'zh-CN');
+  if (HAS_CJK_RE.test(localized)) return localized;
+  return `永恒替换天赋（${trimmed}）`;
+}
+
+function resolvePoe1ActiveTreeNodes(build: Build): Set<number> {
+  const active = new Set<number>(build.tree.allocatedNodeIds);
+  for (const cid of build.tree.clusterNodeIds ?? []) {
+    active.add(cid);
+  }
+  return active;
+}
+
 function isPoe1AttributeTravelSmall(node: PassiveNode): boolean {
   if (node.kind !== 'small' || node.ascendancyId) return false;
   if (node.name.en.trim().toLowerCase() === 'attribute') return true;
@@ -359,11 +600,10 @@ export function collectPoe1TimelessLutFilesForBuild(
   tree: PassiveTreeData,
 ): string[] {
   const files = new Set<string>();
-  const socketed = build.tree.socketedJewels ?? {};
-  for (const [nodeIdStr, itemId] of Object.entries(socketed)) {
-    const socketNodeId = Number(nodeIdStr);
-    const jewel = build.items[itemId];
-    if (!jewel || !Number.isFinite(socketNodeId) || !tree.nodes[socketNodeId]) continue;
+  const activeTreeNodes = resolvePoe1ActiveTreeNodes(build);
+  const activeJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
+  for (const { nodeId: socketNodeId, jewel } of activeJewels) {
+    if (!Number.isFinite(socketNodeId) || !tree.nodes[socketNodeId]) continue;
     const parsed = parseTimelessJewel(jewel, 'poe1');
     if (!parsed) continue;
     const jewelKey = POE1_JEWEL_TYPE_TO_KEY[parsed.jewelType];
@@ -386,7 +626,7 @@ export function collectPoe1TimelessLutFilesForBuild(
 
 /**
  * Resolves per-node PoE 1 Timeless Jewel transformation annotations (replacements & additions)
- * for every passive node within any socketed PoE 1 Timeless Jewel's area of influence.
+ * for every passive node within any ACTIVE socketed PoE 1 Timeless Jewel's area of influence.
  */
 export function buildPoe1TimelessNodeAnnotations(
   build: Build,
@@ -395,18 +635,20 @@ export function buildPoe1TimelessNodeAnnotations(
   const map = new Map<number, TimelessNodeAnnotation>();
   if (build.game !== 'poe1') return map;
 
-  const socketed = build.tree.socketedJewels ?? {};
+  const activeTreeNodes = resolvePoe1ActiveTreeNodes(build);
+  const activeJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
+  if (activeJewels.length === 0) return map;
+
   const timelessData = getTimelessJewelData('poe1');
   const lutLookup = timelessData
     ? createBinaryDatasetTimelessLutLookup(timelessData, getTimelessLutBuffer)
     : undefined;
   const allocatedSet = new Set<number>(build.tree.allocatedNodeIds);
+  const treeNameIndex = buildTreeNameZhIndex(tree);
 
-  for (const [nodeIdStr, itemId] of Object.entries(socketed)) {
-    const socketNodeId = Number(nodeIdStr);
-    const jewel = build.items[itemId];
+  for (const { nodeId: socketNodeId, jewel } of activeJewels) {
     const socketNode = tree.nodes[socketNodeId];
-    if (!jewel || !socketNode) continue;
+    if (!socketNode) continue;
 
     const parsed = parseTimelessJewel(jewel, 'poe1');
     if (!parsed) continue;
@@ -461,10 +703,12 @@ export function buildPoe1TimelessNodeAnnotations(
 
       if (parsed.jewelType === 'Glorious Vanity') {
         if (hit && hit.stats.length > 0) {
+          const newNameEn = hit.name || 'Vaal Passive';
           map.set(node.id, {
             ...baseMeta,
             mode: 'replace',
-            newNameEn: hit.name || 'Vaal Passive',
+            newNameEn,
+            newNameZh: resolvePoe1TimelessPassiveNameZh(newNameEn, treeNameIndex),
             stats: [...hit.stats],
           });
         } else {
@@ -491,10 +735,12 @@ export function buildPoe1TimelessNodeAnnotations(
             statsZh: ['无任何效果（优雅的狂妄）'],
           });
         } else if (hit && hit.stats.length > 0) {
+          const newNameEn = hit.name || 'Eternal Notable';
           map.set(node.id, {
             ...baseMeta,
             mode: 'replace',
-            newNameEn: hit.name || 'Eternal Notable',
+            newNameEn,
+            newNameZh: resolvePoe1TimelessPassiveNameZh(newNameEn, treeNameIndex),
             stats: [...hit.stats],
           });
         }
@@ -513,7 +759,12 @@ export function buildPoe1TimelessNodeAnnotations(
           map.set(node.id, {
             ...baseMeta,
             mode: hit?.mode === 'replace' ? 'replace' : 'add',
-            ...(hit?.mode === 'replace' && hit.name ? { newNameEn: hit.name } : {}),
+            ...(hit?.mode === 'replace' && hit.name
+              ? {
+                  newNameEn: hit.name,
+                  newNameZh: resolvePoe1TimelessPassiveNameZh(hit.name, treeNameIndex),
+                }
+              : {}),
             stats: added,
           });
         }
@@ -532,7 +783,12 @@ export function buildPoe1TimelessNodeAnnotations(
           map.set(node.id, {
             ...baseMeta,
             mode: hit?.mode === 'replace' ? 'replace' : 'add',
-            ...(hit?.mode === 'replace' && hit.name ? { newNameEn: hit.name } : {}),
+            ...(hit?.mode === 'replace' && hit.name
+              ? {
+                  newNameEn: hit.name,
+                  newNameZh: resolvePoe1TimelessPassiveNameZh(hit.name, treeNameIndex),
+                }
+              : {}),
             stats: added,
           });
         }
@@ -564,7 +820,12 @@ export function buildPoe1TimelessNodeAnnotations(
             map.set(node.id, {
               ...baseMeta,
               mode: hit.mode,
-              ...(hit.mode === 'replace' && hit.name ? { newNameEn: hit.name } : {}),
+              ...(hit.mode === 'replace' && hit.name
+                ? {
+                    newNameEn: hit.name,
+                    newNameZh: resolvePoe1TimelessPassiveNameZh(hit.name, treeNameIndex),
+                  }
+                : {}),
               stats: [...hit.stats],
             });
           } else {
@@ -591,7 +852,12 @@ export function buildPoe1TimelessNodeAnnotations(
           map.set(node.id, {
             ...baseMeta,
             mode: hit?.mode === 'replace' ? 'replace' : 'add',
-            ...(hit?.mode === 'replace' && hit.name ? { newNameEn: hit.name } : {}),
+            ...(hit?.mode === 'replace' && hit.name
+              ? {
+                  newNameEn: hit.name,
+                  newNameZh: resolvePoe1TimelessPassiveNameZh(hit.name, treeNameIndex),
+                }
+              : {}),
             stats: added,
           });
         }
@@ -602,7 +868,12 @@ export function buildPoe1TimelessNodeAnnotations(
         map.set(node.id, {
           ...baseMeta,
           mode: hit.mode,
-          ...(hit.mode === 'replace' && hit.name ? { newNameEn: hit.name } : {}),
+          ...(hit.mode === 'replace' && hit.name
+            ? {
+                newNameEn: hit.name,
+                newNameZh: resolvePoe1TimelessPassiveNameZh(hit.name, treeNameIndex),
+              }
+            : {}),
           stats: [...hit.stats],
         });
       }

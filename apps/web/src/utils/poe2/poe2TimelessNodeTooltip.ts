@@ -1,6 +1,12 @@
 import type { Build, PassiveNode, PassiveTreeData } from '@webpob/core';
-import { getJewelRadiusPx, parseTimelessJewel } from '@webpob/calc';
+import {
+  getJewelRadiusPx,
+  parseTimelessJewel,
+  prunePoe2OrphanAllocations,
+  resolveActiveSocketedJewels,
+} from '@webpob/calc';
 import { getTimelessJewelData } from '@webpob/data';
+import { localizeStatLine } from '@webpob/i18n';
 import type { TimelessNodeAnnotation } from '../timelessNodeTooltipTypes';
 
 const POE2_TIMELESS_JEWEL_ZH: Readonly<Record<string, string>> = {
@@ -150,9 +156,53 @@ function getAllPoe2NodesInRadius(
   return out;
 }
 
+const HAS_CJK_RE = /[\u3400-\u9fff]/;
+
+function buildPoe2TreeNameZhIndex(tree: PassiveTreeData): Map<string, string> {
+  const index = new Map<string, string>();
+  for (const node of Object.values(tree.nodes)) {
+    const en = node.name?.en?.trim().toLowerCase();
+    const zh = node.name?.zh?.trim();
+    if (en && zh && HAS_CJK_RE.test(zh) && !index.has(en)) {
+      index.set(en, zh);
+    }
+  }
+  return index;
+}
+
+function resolvePoe2OverrideNameZh(
+  overrideName: string | undefined,
+  fallbackNode: PassiveNode,
+  treeNameIndex: Map<string, string>,
+): string {
+  const trimmed = overrideName?.trim();
+  if (!trimmed) return fallbackNode.name.zh || fallbackNode.name.en;
+  if (HAS_CJK_RE.test(trimmed)) return trimmed;
+  const fromTree = treeNameIndex.get(trimmed.toLowerCase());
+  if (fromTree) return fromTree;
+  const localized = localizeStatLine(trimmed, 'zh-CN');
+  if (HAS_CJK_RE.test(localized)) return localized;
+  return `永恒替换天赋（${trimmed}）`;
+}
+
+function resolvePoe2ActiveTreeNodes(build: Build, tree: PassiveTreeData): Set<number> {
+  const activeTreeNodes = new Set<number>(build.tree.allocatedNodeIds);
+  const activeSetIds =
+    build.activeWeaponSet === 2
+      ? build.tree.weaponSet2NodeIds
+      : build.tree.weaponSet1NodeIds;
+  for (const id of activeSetIds ?? []) {
+    activeTreeNodes.add(id);
+  }
+  if (Object.keys(tree.nodes).length > 50) {
+    prunePoe2OrphanAllocations(build, tree, activeTreeNodes);
+  }
+  return activeTreeNodes;
+}
+
 /**
  * Resolves per-node PoE 2 Timeless Jewel (`Heroic Tragedy` / `Undying Hate`) annotations
- * within any socketed jewel's radius:
+ * within any ACTIVE socketed jewel's radius (honoring allocated sockets and active weapon set):
  * - Replaced Conqueror Keystones
  * - Configured `nodeOverrides` inside the jewel's radius
  * - Deterministic `Undying Hate` small-node Tribute transformations (+5 replace / +3 attribute add)
@@ -164,15 +214,17 @@ export function buildPoe2TimelessNodeAnnotations(
   const map = new Map<number, TimelessNodeAnnotation>();
   if (build.game !== 'poe2') return map;
 
-  const socketed = build.tree.socketedJewels ?? {};
+  const activeTreeNodes = resolvePoe2ActiveTreeNodes(build, tree);
+  const activeJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
+  if (activeJewels.length === 0) return map;
+
   const timelessData = getTimelessJewelData('poe2');
   const overrides = build.tree.nodeOverrides ?? {};
+  const treeNameIndex = buildPoe2TreeNameZhIndex(tree);
 
-  for (const [nodeIdStr, itemId] of Object.entries(socketed)) {
-    const socketNodeId = Number(nodeIdStr);
-    const jewel = build.items[itemId];
+  for (const { nodeId: socketNodeId, jewel } of activeJewels) {
     const socketNode = tree.nodes[socketNodeId];
-    if (!jewel || !socketNode) continue;
+    if (!socketNode) continue;
 
     const parsed = parseTimelessJewel(jewel, 'poe2');
     if (!parsed) continue;
@@ -215,11 +267,13 @@ export function buildPoe2TimelessNodeAnnotations(
       // 1. Explicit node override configured inside radius takes precedence
       const override = overrides[node.id];
       if (override && override.stats.length > 0) {
+        const overrideNameEn = override.name || node.name.en;
         map.set(node.id, {
           ...baseMeta,
           mode: 'replace',
           isKeystone: node.kind === 'keystone',
-          newNameEn: override.name || node.name.en,
+          newNameEn: overrideNameEn,
+          newNameZh: resolvePoe2OverrideNameZh(override.name, node, treeNameIndex),
           stats: [...override.stats],
         });
         continue;

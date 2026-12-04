@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -45,7 +45,7 @@ import {
   isBloodlineAscendancyId,
   normalizeAscendancyTreeKey,
 } from '@webpob/data';
-import { parseTimelessJewel } from '@webpob/calc';
+import { parseTimelessJewel, resolveActiveSocketedJewels } from '@webpob/calc';
 import { isChineseLocale, localizeStatLine, localizeText, t, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { computeHeatmapInWorker, computeNodePowerInWorker } from '../workers/calcWorkerClient';
@@ -161,6 +161,8 @@ export function PassiveTreeCanvas() {
   const [hoveredNodeId, setHoveredNodeId] = useState<number | null>(null);
   const [mobileInspectedNodeId, setMobileInspectedNodeId] = useState<number | null>(null);
   const [timelessDataTick, setTimelessDataTick] = useState(0);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const [tooltipHeight, setTooltipHeight] = useState(280);
   const [isDragging, setIsDragging] = useState(false);
   const [masteryModalNodeId, setMasteryModalNodeId] = useState<number | null>(null);
   const [jewelModalNodeId, setJewelModalNodeId] = useState<number | null>(null);
@@ -279,16 +281,24 @@ export function PassiveTreeCanvas() {
 
   useEffect(() => {
     setMobileInspectedNodeId(null);
-  }, [build.game, build.id]);
+  }, [build.game, build.id, mobileToolsOpen, specManagerOpen, compareDrawerOpen, anointOpen, tattooOpen, jewelModalNodeId, finderSocket]);
 
   // Auto-load official Timeless Jewel metadata & required PoE 1 binary LUT shards in background
-  // whenever any socketed Timeless Jewel is present on the active tree.
+  // whenever any ACTIVE socketed Timeless Jewel is present on the active tree.
   useEffect(() => {
-    const socketed = build.tree.socketedJewels ?? {};
-    const hasTimeless = Object.values(socketed).some((itemId) => {
-      const jewel = build.items[itemId];
-      return Boolean(jewel && parseTimelessJewel(jewel, build.game));
-    });
+    const activeNodes = new Set<number>(build.tree.allocatedNodeIds);
+    for (const cid of build.tree.clusterNodeIds ?? []) activeNodes.add(cid);
+    if (build.game === 'poe2') {
+      const setIds =
+        build.activeWeaponSet === 2
+          ? build.tree.weaponSet2NodeIds
+          : build.tree.weaponSet1NodeIds;
+      for (const id of setIds ?? []) activeNodes.add(id);
+    }
+    const activeJewels = resolveActiveSocketedJewels(build, tree, activeNodes);
+    const hasTimeless = activeJewels.some(({ jewel }) =>
+      Boolean(parseTimelessJewel(jewel, build.game)),
+    );
     if (!hasTimeless) return;
     let alive = true;
     void (async () => {
@@ -305,7 +315,18 @@ export function PassiveTreeCanvas() {
     return () => {
       alive = false;
     };
-  }, [build.game, build.items, build.tree.socketedJewels, build.tree.allocatedNodeIds, build.classId, tree]);
+  }, [
+    build.game,
+    build.items,
+    build.activeWeaponSet,
+    build.tree.socketedJewels,
+    build.tree.allocatedNodeIds,
+    build.tree.clusterNodeIds,
+    build.tree.weaponSet1NodeIds,
+    build.tree.weaponSet2NodeIds,
+    build.classId,
+    tree,
+  ]);
 
   const specDiff = useMemo(() => computeTreeSpecNodeDiff(build.tree, effectiveCompareSpec ?? build.tree, tree), [build.tree, effectiveCompareSpec, tree]);
   const { added: diffAddedSet, removed: diffRemovedSet } = specDiff;
@@ -416,8 +437,27 @@ export function PassiveTreeCanvas() {
         setHoveredNodeId(nodeId);
         setMobileInspectedNodeId(nodeId);
       },
+      centerOnNode: (nodeId: number) => {
+        const n = visibleNodes.find((item) => item.id === nodeId);
+        if (!n) return false;
+        const targetZoom = isOfficialFull ? 0.25 : 1.0;
+        setCamera({ x: -n.x * targetZoom, y: -n.y * targetZoom, zoom: targetZoom });
+        return true;
+      },
+      getNodeClientPos: (nodeId: number) => {
+        const n = visibleNodes.find((item) => item.id === nodeId);
+        const canvas = canvasRef.current;
+        if (!n || !canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        const cx = rect.width / 2;
+        const cy = rect.height / 2;
+        return {
+          x: rect.left + cx + camera.x + n.x * camera.zoom,
+          y: rect.top + cy + camera.y + n.y * camera.zoom,
+        };
+      },
     };
-  }, [build.game, build.ascendancyId, visibleNodes, ascOffset, timelessAnnotations]);
+  }, [build.game, build.ascendancyId, visibleNodes, ascOffset, timelessAnnotations, camera, isOfficialFull]);
 
   const visibleNodeMap = useMemo(() => {
     const map = new Map<number, PassiveNode>();
@@ -2460,10 +2500,12 @@ export function PassiveTreeCanvas() {
 
   const formatTimelessNewName = (ann: TimelessNodeAnnotation): string | undefined => {
     if (locale === 'zh-TW') {
-      return ann.newNameZh ? toTraditionalZh(ann.newNameZh) : ann.newNameEn;
+      if (ann.newNameZh) return toTraditionalZh(ann.newNameZh);
+      return ann.newNameEn ? `永恆替換天賦（${ann.newNameEn}）` : undefined;
     }
     if (locale === 'zh-CN') {
-      return ann.newNameZh ?? ann.newNameEn;
+      if (ann.newNameZh) return ann.newNameZh;
+      return ann.newNameEn ? `永恒替换天赋（${ann.newNameEn}）` : undefined;
     }
     return ann.newNameEn;
   };
@@ -2496,6 +2538,46 @@ export function PassiveTreeCanvas() {
     }
     return node.stats.map((s) => localizeStatLine(s, locale));
   };
+
+  const resolveEffectiveNodeDisplay = (node: PassiveNode) => {
+    const timelessAnn = timelessAnnotations.get(node.id);
+    const isTimelessReplace = timelessAnn?.mode === 'replace';
+    const override = !isTimelessReplace ? build.tree.nodeOverrides?.[node.id] : undefined;
+    const title = isTimelessReplace
+      ? (formatTimelessNewName(timelessAnn) ?? localizeText(node.name, locale))
+      : override
+        ? overrideLabel(override, locale)
+        : localizeText(node.name, locale);
+    const secondaryTitle = isTimelessReplace
+      ? (timelessAnn.newNameZh && timelessAnn.newNameEn && timelessAnn.newNameZh !== timelessAnn.newNameEn
+          ? uiText(locale, timelessAnn.newNameEn, timelessAnn.newNameZh)
+          : null)
+      : override
+        ? uiText(
+            locale,
+            `原天赋：${localizeText(node.name, locale)}`,
+            `Original: ${localizeText(node.name, locale)}`,
+            `原天賦：${localizeText(node.name, locale)}`,
+          )
+        : (node.name.zh !== node.name.en
+            ? uiText(locale, node.name.en, node.name.zh)
+            : null);
+    return {
+      timelessAnn,
+      isTimelessReplace,
+      override,
+      title,
+      secondaryTitle,
+    };
+  };
+
+  useLayoutEffect(() => {
+    if (!hoveredNodeId) return;
+    const measured = tooltipRef.current?.offsetHeight;
+    if (measured && measured > 0) {
+      setTooltipHeight(measured);
+    }
+  }, [hoveredNodeId, timelessAnnotations, hoveredPower, locale, build.tree.nodeOverrides]);
 
   const canvasCursorClass = isDragging
     ? 'cursor-grabbing'
@@ -4245,22 +4327,28 @@ export function PassiveTreeCanvas() {
 
       {/* Rich Bilingual Hover Tooltip with Live Node Power Delta & Timeless Jewel Annotations */}
       {hoveredNode && !masteryModalNode && (() => {
-        const timelessAnn = timelessAnnotations.get(hoveredNode.id);
-        const isTimelessReplace = timelessAnn?.mode === 'replace';
-        const displayTitle = isTimelessReplace
-          ? (formatTimelessNewName(timelessAnn) ?? localizeText(hoveredNode.name, locale))
-          : localizeText(hoveredNode.name, locale);
-        const displaySecondaryTitle = isTimelessReplace
-          ? (timelessAnn.newNameZh && timelessAnn.newNameEn && timelessAnn.newNameZh !== timelessAnn.newNameEn
-              ? uiText(locale, timelessAnn.newNameEn, timelessAnn.newNameZh)
-              : null)
-          : (hoveredNode.name.zh !== hoveredNode.name.en
-              ? uiText(locale, hoveredNode.name.en, hoveredNode.name.zh)
-              : null);
+        const {
+          timelessAnn,
+          isTimelessReplace,
+          override,
+          title: displayTitle,
+          secondaryTitle: displaySecondaryTitle,
+        } = resolveEffectiveNodeDisplay(hoveredNode);
+        const containerW = containerRef.current?.clientWidth ?? 800;
+        const containerH = containerRef.current?.clientHeight ?? 600;
+        const maxTooltipHeight = Math.max(180, containerH - 24);
+        const clampedHeight = Math.min(tooltipHeight, maxTooltipHeight);
+        const tooltipLeft = Math.max(12, Math.min(mousePos.x + 18, containerW - 332));
+        const preferredTop = mousePos.y + 18;
+        const tooltipTop =
+          preferredTop + clampedHeight <= containerH - 12
+            ? preferredTop
+            : Math.max(12, Math.min(mousePos.y - clampedHeight - 12, containerH - clampedHeight - 12));
         return (
         <div
+          ref={tooltipRef}
           data-testid="tree-node-tooltip"
-          className={`pointer-events-none hidden md:block absolute z-30 w-80 rounded-md border bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm ${
+          className={`pointer-events-none hidden md:block absolute z-30 w-80 overflow-y-auto rounded-md border bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm ${
             isTimelessReplace
               ? 'border-purple-400/60'
               : timelessAnn
@@ -4268,8 +4356,9 @@ export function PassiveTreeCanvas() {
                 : 'border-amber-500/45'
           }`}
           style={{
-            left: Math.min(mousePos.x + 18, (containerRef.current?.clientWidth ?? 800) - 335),
-            top: Math.min(mousePos.y + 18, (containerRef.current?.clientHeight ?? 600) - 260),
+            left: tooltipLeft,
+            top: tooltipTop,
+            maxHeight: maxTooltipHeight,
           }}
         >
           {timelessAnn && isTimelessReplace && (
@@ -4330,8 +4419,8 @@ export function PassiveTreeCanvas() {
                   ))}
                 </div>
               </div>
-            ) : build.tree.nodeOverrides?.[hoveredNode.id] ? (
-              <div className="text-teal-200"><p>{overrideLabel(build.tree.nodeOverrides[hoveredNode.id]!, locale)}</p>{build.tree.nodeOverrides[hoveredNode.id]!.stats.map((stat, index) => <p key={index}>{overrideStatLabel(stat, locale)}</p>)}</div>
+            ) : override ? (
+              <div className="text-teal-200 space-y-0.5"><p className="font-medium">{overrideLabel(override, locale)}</p>{override.stats.map((stat, index) => <p key={index}>• {overrideStatLabel(stat, locale)}</p>)}</div>
             ) : hoveredNode.kind === 'mastery' ? (
               <div className="text-sky-300">
                 {build.tree.masteryEffects[hoveredNode.id]
@@ -4458,22 +4547,26 @@ export function PassiveTreeCanvas() {
         );
       })()}
 
-      {/* Mobile Tap Node Detail Card (includes Timeless Jewel replacement/addition annotations) */}
+      {/* Mobile Tap Node Detail Card (shares effective override + Timeless Jewel resolution with Desktop) */}
       {mobileInspectedNode && !masteryModalNode && jewelModalNodeId === null && (() => {
-        const timelessAnn = timelessAnnotations.get(mobileInspectedNode.id);
-        const isTimelessReplace = timelessAnn?.mode === 'replace';
-        const displayTitle = isTimelessReplace
-          ? (formatTimelessNewName(timelessAnn) ?? localizeText(mobileInspectedNode.name, locale))
-          : localizeText(mobileInspectedNode.name, locale);
+        const {
+          timelessAnn,
+          isTimelessReplace,
+          override,
+          title: displayTitle,
+          secondaryTitle: displaySecondaryTitle,
+        } = resolveEffectiveNodeDisplay(mobileInspectedNode);
         return (
           <div
             data-testid="mobile-node-detail-card"
-            className={`md:hidden absolute left-2 right-2 bottom-2 z-30 max-w-full rounded-lg border bg-[#0e111a]/95 p-3 text-xs shadow-2xl backdrop-blur-sm space-y-1.5 ${
+            className={`md:hidden absolute left-2 right-2 ${treeCompareEnabled ? 'bottom-14' : 'bottom-2'} z-30 max-w-full rounded-lg border bg-[#0e111a]/95 p-3 text-xs shadow-2xl backdrop-blur-sm space-y-1.5 ${
               isTimelessReplace
                 ? 'border-purple-400/60'
                 : timelessAnn
                   ? 'border-amber-400/65'
-                  : 'border-amber-500/45'
+                  : override
+                    ? 'border-teal-400/60'
+                    : 'border-amber-500/45'
             }`}
           >
             {timelessAnn && isTimelessReplace && (
@@ -4488,10 +4581,10 @@ export function PassiveTreeCanvas() {
             )}
             <div className="flex items-start justify-between gap-2 border-b border-[#262d40] pb-1">
               <div className="min-w-0">
-                <div className={`font-bold text-sm truncate ${isTimelessReplace ? 'text-purple-200' : 'text-amber-200'}`}>
+                <div className={`font-bold text-sm truncate ${isTimelessReplace ? 'text-purple-200' : override ? 'text-teal-200' : 'text-amber-200'}`}>
                   {displayTitle}
                 </div>
-                {isTimelessReplace && (
+                {isTimelessReplace ? (
                   <div className="text-[10px] text-zinc-400 truncate">
                     {uiText(
                       locale,
@@ -4500,7 +4593,9 @@ export function PassiveTreeCanvas() {
                       `原天賦：${localizeText(mobileInspectedNode.name, locale)}`,
                     )}
                   </div>
-                )}
+                ) : displaySecondaryTitle ? (
+                  <div className="text-[10px] text-zinc-400 truncate">{displaySecondaryTitle}</div>
+                ) : null}
               </div>
               <button
                 type="button"
@@ -4531,9 +4626,17 @@ export function PassiveTreeCanvas() {
                 </div>
               ) : (
                 <>
-                  {getDisplayStats(mobileInspectedNode).map((stat, idx) => (
-                    <div key={idx} className="break-words">• {stat}</div>
-                  ))}
+                  {override ? (
+                    <div data-testid="mobile-node-override-section" className="text-teal-200 space-y-0.5">
+                      {override.stats.map((stat, idx) => (
+                        <div key={idx} className="break-words">• {overrideStatLabel(stat, locale)}</div>
+                      ))}
+                    </div>
+                  ) : (
+                    getDisplayStats(mobileInspectedNode).map((stat, idx) => (
+                      <div key={idx} className="break-words">• {stat}</div>
+                    ))
+                  )}
                   {timelessAnn && timelessAnn.mode === 'add' && (
                     <div
                       data-testid="mobile-timeless-tooltip-section"

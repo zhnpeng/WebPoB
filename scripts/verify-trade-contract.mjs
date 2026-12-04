@@ -85,21 +85,31 @@ const REQUIRED_STAT_IDS = {
     'explicit.stat_328541901',
     'explicit.stat_2923486259',
     'explicit.stat_809229260',
+    'explicit.stat_3484657501',
     'explicit.stat_1062208444',
+    'explicit.stat_2866361420',
     'explicit.stat_2144192055',
+    'explicit.stat_53045048',
     'explicit.stat_124859000',
+    'explicit.stat_2106365538',
+    'explicit.stat_4052037485',
+    'explicit.stat_4015621042',
+    'explicit.stat_2482852589',
     'explicit.stat_2451402625',
     'explicit.stat_3321629045',
     'explicit.stat_1999113824',
     'explicit.stat_3680664274',
     'explicit.stat_803737631',
+    'explicit.stat_691932474',
     'explicit.stat_2250533757',
     'explicit.stat_2974417149',
     'explicit.stat_1509134228',
+    'explicit.stat_1310194496',
     'explicit.stat_681332047',
     'explicit.stat_210067635',
     'explicit.stat_2891184298',
     'explicit.stat_587431675',
+    'explicit.stat_2375316951',
     'explicit.stat_737908626',
     'explicit.stat_3556824919',
     'explicit.stat_4283407333',
@@ -165,13 +175,25 @@ const REQUIRED_STAT_IDS = {
     'explicit.stat_328541901',
     'explicit.stat_2923486259',
     'explicit.stat_809229260',
+    'explicit.stat_3484657501',
     'explicit.stat_1062208444',
+    'explicit.stat_2866361420',
     'explicit.stat_2144192055',
+    'explicit.stat_53045048',
     'explicit.stat_124859000',
+    'explicit.stat_2106365538',
+    'explicit.stat_4052037485',
+    'explicit.stat_4015621042',
+    'explicit.stat_2482852589',
+    'explicit.stat_2451402625',
+    'explicit.stat_3321629045',
+    'explicit.stat_1999113824',
     'explicit.stat_803737631',
+    'explicit.stat_691932474',
     'explicit.stat_2250533757',
     'explicit.stat_2974417149',
     'explicit.stat_1509134228',
+    'explicit.stat_1310194496',
     'explicit.stat_681332047',
     'explicit.stat_210067635',
     'explicit.stat_2891184298',
@@ -211,6 +233,48 @@ const REQUIRED_STAT_IDS = {
     'explicit.stat_3981240776',
     'explicit.stat_3984865854',
     'explicit.stat_3917489142',
+  ],
+};
+
+const REQUIRED_STAT_SEMANTICS = {
+  poe1: [
+    { id: 'explicit.stat_2375316951', mustMatch: /该装备.*暴击率|局部|区域/, mustNotMatch: /全域/ },
+    { id: 'explicit.stat_587431675', mustMatch: /全域暴击率/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_3484657501', mustMatch: /护甲.*\(区域\)/ },
+    { id: 'explicit.stat_809229260', mustMatch: /护甲/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_1062208444', mustMatch: /护甲提高.*\(区域\)/ },
+    { id: 'explicit.stat_2866361420', mustMatch: /护甲提高/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_53045048', mustMatch: /闪避值.*\(区域\)/ },
+    { id: 'explicit.stat_2144192055', mustMatch: /闪避值/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_124859000', mustMatch: /闪避值提高.*\(区域\)/ },
+    { id: 'explicit.stat_2106365538', mustMatch: /闪避值提高/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_4052037485', mustMatch: /能量护盾.*\(区域\)/ },
+    { id: 'explicit.stat_4015621042', mustMatch: /能量护盾提高.*\(区域\)/ },
+    { id: 'explicit.stat_2482852589', mustMatch: /能量护盾上限提高/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_210067635', mustMatch: /攻击速度.*\(区域\)/ },
+    { id: 'explicit.stat_681332047', mustMatch: /攻击速度/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_691932474', mustMatch: /命中值.*\(区域\)/ },
+    { id: 'explicit.stat_803737631', mustMatch: /命中值/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_1310194496', mustMatch: /全局物理伤害提高/ },
+  ],
+  poe2: [
+    { id: 'explicit.stat_587431675', mustMatch: /暴击率提高/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_3484657501', mustMatch: /护甲.*\(区域\)/ },
+    { id: 'explicit.stat_809229260', mustMatch: /护甲/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_1062208444', mustMatch: /护甲提高.*\(区域\)/ },
+    { id: 'explicit.stat_2866361420', mustMatch: /护甲提高/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_53045048', mustMatch: /闪避值.*\(区域\)/ },
+    { id: 'explicit.stat_2144192055', mustMatch: /闪避值/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_124859000', mustMatch: /闪避值提高.*\(区域\)/ },
+    { id: 'explicit.stat_2106365538', mustMatch: /闪避值提高/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_4052037485', mustMatch: /能量护盾.*\(区域\)/ },
+    { id: 'explicit.stat_4015621042', mustMatch: /能量护盾提高/ },
+    { id: 'explicit.stat_2482852589', mustMatch: /能量护盾上限提高/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_210067635', mustMatch: /攻击速度.*\(区域\)/ },
+    { id: 'explicit.stat_681332047', mustMatch: /攻击速度/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_691932474', mustMatch: /命中值.*\(区域\)/ },
+    { id: 'explicit.stat_803737631', mustMatch: /命中值/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_1310194496', mustMatch: /全局物理伤害提高/ },
   ],
 };
 
@@ -303,10 +367,35 @@ async function verifyGame(game) {
   const missingCats = REQUIRED_CATEGORIES[game].filter((c) => !categoryIds.has(c));
   check('all WebPoB category filters valid', missingCats.length === 0, missingCats.length ? `missing: ${missingCats.join(', ')}` : `${REQUIRED_CATEGORIES[game].length}/${REQUIRED_CATEGORIES[game].length}`);
 
-  // 4. Stat IDs
-  const statIds = new Set(statsData.result.flatMap((g) => g.entries.map((e) => e.id)));
-  const missingStats = REQUIRED_STAT_IDS[game].filter((id) => !statIds.has(id));
+  // 4. Stat IDs & local-vs-global official semantics
+  const statTextById = new Map();
+  for (const g of statsData.result) {
+    for (const e of g.entries) {
+      statTextById.set(e.id, e.text ?? '');
+    }
+  }
+  const missingStats = REQUIRED_STAT_IDS[game].filter((id) => !statTextById.has(id));
   check('all WebPoB weighted/drawer statIds valid', missingStats.length === 0, missingStats.length ? `missing: ${missingStats.join(', ')}` : `${REQUIRED_STAT_IDS[game].length}/${REQUIRED_STAT_IDS[game].length}`);
+
+  const semanticFailures = [];
+  for (const rule of REQUIRED_STAT_SEMANTICS[game]) {
+    const text = statTextById.get(rule.id) ?? '';
+    if (!text) {
+      semanticFailures.push(`${rule.id} missing`);
+      continue;
+    }
+    if (rule.mustMatch && !rule.mustMatch.test(text)) {
+      semanticFailures.push(`${rule.id}="${text}" !~ ${rule.mustMatch}`);
+    }
+    if (rule.mustNotMatch && rule.mustNotMatch.test(text)) {
+      semanticFailures.push(`${rule.id}="${text}" unexpectedly matched ${rule.mustNotMatch}`);
+    }
+  }
+  check(
+    'local vs global statId official descriptions verified',
+    semanticFailures.length === 0,
+    semanticFailures.length ? semanticFailures.join('; ') : `${REQUIRED_STAT_SEMANTICS[game].length}/${REQUIRED_STAT_SEMANTICS[game].length}`,
+  );
 
   // 5. Bases zh-CN coverage & official endgame types
   const apiEntries = itemsData.result.flatMap((g) => g.entries);

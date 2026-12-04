@@ -2904,180 +2904,380 @@ Implicits: 2
   });
 }
 
-async function verifyRareTradeAndTimelessTooltip(port, viewport, builds) {
+async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFilter = 'all') {
   return functionalViewport(port, viewport, async (cdp, issues) => {
-    const poe1 = builds.find((entry) => entry.id === 'poe1-juggernaut-heavy-strike') ?? builds.find((entry) => entry.game === 'poe1');
-    if (!poe1) {
-      issues.push('Missing PoE 1 fixture for rare trade & timeless tooltip check');
-      return;
-    }
+    const gamesToTest = gameFilter === 'all' ? ['poe1', 'poe2'] : [gameFilter];
+    const evidence = {};
 
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe1.pobCode.trim()}` });
-    await waitForBrowser(
-      cdp,
-      `window.__WEBPOB_STATE__?.().build.game === 'poe1' && window.__WEBPOB_STATE__?.().calcReady === true && !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id) && !window.__WEBPOB_STATE__?.().dataLoading`,
-      'PoE 1 rare trade & timeless fixture load',
-    );
-    await settledCalcSnapshot(cdp);
-
-    // Part A: Rare Item Affix Trade Search Modal (ItemsTab)
-    await cdpClick(
-      cdp,
-      viewport,
-      `Array.from(document.querySelectorAll('nav button, header button')).find(b => (b.textContent || '').trim() === '装备')`,
-      'Switch to 装备 tab',
-    );
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="item-trade-search-link"]'))`, 'ItemsTab trade link visible');
-
-    // Select a Rare equipped slot (preferring one with matched affixes)
-    await cdp.evaluate(`(() => {
-      const buttons = Array.from(document.querySelectorAll('main button'));
-      const rareSlot = buttons.find((b) => (b.className || '').includes('text-yellow') || (b.textContent || '').includes('胸甲') || (b.textContent || '').includes('戒指') || (b.textContent || '').includes('鞋子'));
-      if (rareSlot) rareSlot.click();
-    })()`);
-    await sleep(250);
-
-    // Ensure a Rare item is selected; if current slot happens to be Unique, click another slot with yellow/rare styling
-    const selectedRare = await cdp.evaluate(`(() => {
-      const link = document.querySelector('[data-testid="item-trade-search-link"]');
-      if (link && (link.textContent || '').includes('带词缀')) return true;
-      const slots = Array.from(document.querySelectorAll('main button'));
-      for (const btn of slots) {
-        if (!btn.querySelector('.text-yellow-200, .text-yellow-300, .text-blue-300')) continue;
-        btn.click();
-        return true;
-      }
-      return false;
-    })()`);
-    await sleep(250);
-    if (!selectedRare) {
-      issues.push('Could not locate a Rare/Magic equipped item slot to test affix trade modal');
-    } else {
-      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="item-trade-search-link"]')`, 'Open RareItemTradeModal');
-      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="rare-item-trade-modal"]'))`, 'RareItemTradeModal rendered');
-
-      const modalCheck = await cdp.evaluate(`(() => {
-        const modal = document.querySelector('[data-testid="rare-item-trade-modal"]');
-        const openBtn = document.querySelector('[data-testid="rare-trade-open-btn"]');
-        const matchedRows = document.querySelectorAll('[data-testid="rare-trade-matched-row"]').length;
-        const href = openBtn ? openBtn.getAttribute('href') || '' : '';
-        let parsed = null;
-        try {
-          const u = new URL(href);
-          parsed = { originPath: u.origin + u.pathname, q: JSON.parse(u.searchParams.get('q') || '{}') };
-        } catch {}
-        return {
-          overflow: modal ? modal.scrollWidth > modal.clientWidth : true,
-          pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-          matchedRows,
-          parsed,
-        };
-      })()`);
-
-      if (modalCheck.overflow || modalCheck.pageOverflow) {
-        issues.push(`RareItemTradeModal horizontal overflow on ${viewport.name}`);
-      }
-      if (modalCheck.matchedRows < 1) {
-        issues.push('RareItemTradeModal expected >= 1 matched affix row');
-      }
-      if (modalCheck.parsed?.originPath !== 'https://poe.game.qq.com/trade/search') {
-        issues.push(`RareItemTradeModal expected Tencent CN URL, got ${modalCheck.parsed?.originPath}`);
-      }
-      if (modalCheck.parsed?.q?.query?.status?.option !== 'securable') {
-        issues.push(`RareItemTradeModal expected status.option=securable, got ${modalCheck.parsed?.q?.query?.status?.option}`);
-      }
-      const initialFilters = modalCheck.parsed?.q?.query?.stats?.[0]?.filters ?? [];
-      if (initialFilters.length < 1) {
-        issues.push('RareItemTradeModal expected >= 1 active stat filter in query.stats');
+    if (gamesToTest.includes('poe1')) {
+      const poe1 =
+        builds.find((entry) => entry.id === 'poe1-scion-luminary-static-strike') ??
+        builds.find((entry) => entry.id === 'poe1-juggernaut-heavy-strike') ??
+        builds.find((entry) => entry.game === 'poe1');
+      if (!poe1) {
+        issues.push('Missing PoE 1 fixture for rare trade & timeless tooltip check');
+        return;
       }
 
-      // Toggle 'none' preset -> filters should drop value.min
-      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="rare-trade-preset-none"]')`, 'Preset none');
-      await sleep(150);
-      const noneFilters = await cdp.evaluate(`(() => {
-        const href = document.querySelector('[data-testid="rare-trade-open-btn"]')?.getAttribute('href') || '';
-        const q = JSON.parse(new URL(href).searchParams.get('q') || '{}');
-        return q?.query?.stats?.[0]?.filters || [];
-      })()`);
-      if (noneFilters.some((f) => f.value && f.value.min !== undefined)) {
-        issues.push('RareItemTradeModal preset "none" should omit value.min from filters');
-      }
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe1.pobCode.trim()}` });
+      await waitForBrowser(
+        cdp,
+        `window.__WEBPOB_STATE__?.().build.game === 'poe1' && window.__WEBPOB_STATE__?.().calcReady === true && !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id) && !window.__WEBPOB_STATE__?.().dataLoading`,
+        'PoE 1 rare trade & timeless fixture load',
+      );
+      await settledCalcSnapshot(cdp);
 
-      // Uncheck restrict-base -> switches from query.type to type_filters.category
-      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="rare-trade-restrict-base"]')`, 'Toggle restrict base');
-      await sleep(150);
-      const anyBaseQuery = await cdp.evaluate(`(() => {
-        const href = document.querySelector('[data-testid="rare-trade-open-btn"]')?.getAttribute('href') || '';
-        return JSON.parse(new URL(href).searchParams.get('q') || '{}');
-      })()`);
-      if (anyBaseQuery?.query?.type) {
-        issues.push(`Unchecking restrict-base should omit query.type, got "${anyBaseQuery.query.type}"`);
-      }
-
-      // Close modal via Escape
-      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
-      await sleep(200);
-    }
-
-    // Part B: Timeless Jewel Node Tooltip Annotation (Desktop hover + Mobile detail card)
-    await cdpClick(
-      cdp,
-      viewport,
-      `Array.from(document.querySelectorAll('nav button, header button')).find(b => (b.textContent || '').trim() === '天赋树')`,
-      'Switch to 天赋树 tab',
-    );
-    await waitForBrowser(cdp, `Boolean(window.__WEBPOB_TREE_METRICS__)`, 'PassiveTreeCanvas metrics ready');
-
-    let timelessReady = await cdp.evaluate(`(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) > 0`);
-    if (!timelessReady) {
-      // Equip a Glorious Vanity via Timeless Finder if fixture didn't already have one socketed
+      // Part A (PoE 1 zh-CN): Rare Item Affix Trade Search Modal (ItemsTab)
       await cdpClick(
         cdp,
         viewport,
-        `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(b => b.getClientRects().length)`,
-        'Open Timeless Finder to socket jewel',
+        `Array.from(document.querySelectorAll('nav button, header button')).find(b => (b.textContent || '').trim() === '装备')`,
+        'Switch to 装备 tab',
       );
-      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, 'Timeless presets loaded', 60_000);
-      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Click Timeless preset');
-      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-equip-btn"]:not(:disabled)'))`, 'Timeless search result ready', 60_000);
-      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-equip-btn"]:not(:disabled)')`, 'Equip Timeless Jewel');
-      await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) > 0`, 'Timeless node annotations populated', 30_000);
-      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
-      await sleep(250);
-    }
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="item-trade-search-link"]'))`, 'ItemsTab trade link visible');
 
-    const inspectInfo = await cdp.evaluate(`(() => {
-      const m = window.__WEBPOB_TREE_METRICS__;
-      if (!m || !m.sampleTimelessNodeId || typeof m.inspectNode !== 'function') return { ok: false };
-      m.inspectNode(m.sampleTimelessNodeId);
-      return { ok: true, count: m.timelessAnnotatedCount, nodeId: m.sampleTimelessNodeId };
-    })()`);
-    await sleep(250);
-
-    if (!inspectInfo.ok) {
-      issues.push('Failed to trigger inspectNode on Timeless-affected passive node');
-    } else {
-      const tooltipCheck = await cdp.evaluate(`(() => {
-        const isMobile = window.innerWidth < 768;
-        const container = document.querySelector(isMobile ? '[data-testid="mobile-node-detail-card"]' : '[data-testid="tree-node-tooltip"]');
-        const section = document.querySelector(isMobile ? '[data-testid="mobile-timeless-tooltip-section"]' : '[data-testid="timeless-tooltip-section"]');
-        return {
-          hasContainer: Boolean(container),
-          hasSection: Boolean(section),
-          text: container ? (container.innerText || '') : '',
-          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      const selectedRare = await cdp.evaluate(`(() => {
+        const hasRareLink = () => {
+          const link = document.querySelector('[data-testid="item-trade-search-link"]');
+          return Boolean(link && /带词缀|帶詞綴/.test(link.textContent || ''));
         };
+        if (hasRareLink()) return true;
+        const rows = Array.from(document.querySelectorAll('main .pob-panel'));
+        for (const row of rows) {
+          if (row.querySelector('.text-yellow-200, .text-yellow-300, .text-amber-300, .text-blue-300')) {
+            row.click();
+            return true;
+          }
+        }
+        return false;
       })()`);
-      if (!tooltipCheck.hasContainer || !tooltipCheck.hasSection) {
-        issues.push(`Timeless node tooltip missing on ${viewport.name}: ${JSON.stringify(tooltipCheck)}`);
-      } else if (!/永恒珠宝(替换|附加效果)/.test(tooltipCheck.text)) {
-        issues.push(`Timeless node tooltip missing Chinese annotation header on ${viewport.name}: "${tooltipCheck.text.slice(0, 140)}"`);
+      if (selectedRare) {
+        await waitForBrowser(
+          cdp,
+          `/带词缀|帶詞綴/.test(document.querySelector('[data-testid="item-trade-search-link"]')?.textContent || '')`,
+          'PoE 1 rare item selected',
+          5_000,
+        );
       }
-      if (tooltipCheck.overflow) {
-        issues.push(`Horizontal overflow while displaying Timeless node tooltip on ${viewport.name}`);
+      if (!selectedRare) {
+        issues.push('Could not locate a PoE 1 Rare/Magic equipped item slot to test affix trade modal');
+      } else {
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="item-trade-search-link"]')`, 'Open RareItemTradeModal');
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="rare-item-trade-modal"]'))`, 'RareItemTradeModal rendered');
+
+        const modalCheck = await cdp.evaluate(`(() => {
+          const modal = document.querySelector('[data-testid="rare-item-trade-modal"]');
+          const openBtn = document.querySelector('[data-testid="rare-trade-open-btn"]');
+          const matchedRows = document.querySelectorAll('[data-testid="rare-trade-matched-row"]').length;
+          const href = openBtn ? openBtn.getAttribute('href') || '' : '';
+          let parsed = null;
+          try {
+            const u = new URL(href);
+            parsed = { originPath: u.origin + u.pathname, q: JSON.parse(u.searchParams.get('q') || '{}') };
+          } catch {}
+          return {
+            overflow: modal ? modal.scrollWidth > modal.clientWidth : true,
+            pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            matchedRows,
+            parsed,
+          };
+        })()`);
+
+        if (modalCheck.overflow || modalCheck.pageOverflow) {
+          issues.push(`PoE 1 RareItemTradeModal horizontal overflow on ${viewport.name}`);
+        }
+        if (modalCheck.matchedRows < 1) {
+          issues.push('PoE 1 RareItemTradeModal expected >= 1 matched affix row');
+        }
+        if (modalCheck.parsed?.originPath !== 'https://poe.game.qq.com/trade/search') {
+          issues.push(`PoE 1 RareItemTradeModal expected Tencent CN URL, got ${modalCheck.parsed?.originPath}`);
+        }
+        if (modalCheck.parsed?.q?.query?.status?.option !== 'securable') {
+          issues.push(`PoE 1 RareItemTradeModal expected status.option=securable, got ${modalCheck.parsed?.q?.query?.status?.option}`);
+        }
+        const initialFilters = modalCheck.parsed?.q?.query?.stats?.[0]?.filters ?? [];
+        if (initialFilters.length < 1) {
+          issues.push('PoE 1 RareItemTradeModal expected >= 1 active stat filter in query.stats');
+        }
+
+        // Toggle 'none' preset -> filters should drop value.min
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="rare-trade-preset-none"]')`, 'Preset none');
+        await sleep(150);
+        const noneFilters = await cdp.evaluate(`(() => {
+          const href = document.querySelector('[data-testid="rare-trade-open-btn"]')?.getAttribute('href') || '';
+          const q = JSON.parse(new URL(href).searchParams.get('q') || '{}');
+          return q?.query?.stats?.[0]?.filters || [];
+        })()`);
+        if (noneFilters.some((f) => f.value && f.value.min !== undefined)) {
+          issues.push('PoE 1 RareItemTradeModal preset "none" should omit value.min from filters');
+        }
+
+        // Uncheck restrict-base -> switches from query.type to type_filters.category AND UI shows localized label (no raw dot-key!)
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="rare-trade-restrict-base"]')`, 'Toggle restrict base');
+        await sleep(150);
+        const anyBaseCheck = await cdp.evaluate(`(() => {
+          const modal = document.querySelector('[data-testid="rare-item-trade-modal"]');
+          const labelText = document.querySelector('[data-testid="rare-trade-restrict-base"]')?.parentElement?.innerText || '';
+          const href = document.querySelector('[data-testid="rare-trade-open-btn"]')?.getAttribute('href') || '';
+          return {
+            q: JSON.parse(new URL(href).searchParams.get('q') || '{}'),
+            labelText,
+            modalText: modal ? modal.innerText : '',
+          };
+        })()`);
+        if (anyBaseCheck.q?.query?.type) {
+          issues.push(`Unchecking restrict-base should omit query.type, got "${anyBaseCheck.q.query.type}"`);
+        }
+        if (!anyBaseCheck.q?.query?.filters?.type_filters?.filters?.category?.option) {
+          issues.push('Unchecking restrict-base should emit type_filters.category.option');
+        }
+        if (/\b(?:armour|accessory|weapon|jewel|flask)\.[a-z_]+\b/i.test(anyBaseCheck.labelText)) {
+          issues.push(`Raw Trade category key leaked into zh-CN UI: "${anyBaseCheck.labelText}"`);
+        }
+
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+        await sleep(200);
+        evidence.poe1Trade = { matchedRows: modalCheck.matchedRows, labelText: anyBaseCheck.labelText };
+      }
+
+      // Part B (PoE 1): Real pointer hover (Desktop) / real touch tap (Mobile) on Timeless-affected passive node + Mobile Tattoo override tap
+      await cdpClick(
+        cdp,
+        viewport,
+        `Array.from(document.querySelectorAll('nav button, header button')).find(b => (b.textContent || '').trim() === '天赋树')`,
+        'Switch to 天赋树 tab',
+      );
+      await waitForBrowser(cdp, `Boolean(window.__WEBPOB_TREE_METRICS__)`, 'PassiveTreeCanvas metrics ready');
+      await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) > 0`, 'PoE 1 Timeless annotations ready', 30_000);
+
+      // Pan to an annotated node and use real mouseMoved (desktop) or real touch tap (mobile)
+      const targetNodeId = await cdp.evaluate(`(() => {
+        const m = window.__WEBPOB_TREE_METRICS__;
+        if (!m || !m.sampleTimelessNodeId) return null;
+        m.centerOnNode?.(m.sampleTimelessNodeId);
+        return m.sampleTimelessNodeId;
+      })()`);
+      await sleep(300);
+
+      const pos = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.getNodeClientPos?.(${targetNodeId})`);
+      if (!targetNodeId || !pos) {
+        issues.push('Could not resolve client coordinates for Timeless-affected node');
+      } else if (!viewport.mobile) {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pos.x, y: pos.y });
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tree-node-tooltip"]'))`, 'Desktop real hover tooltip visible', 10_000);
+        const desktopCheck = await cdp.evaluate(`(() => {
+          const tip = document.querySelector('[data-testid="tree-node-tooltip"]');
+          const sec = document.querySelector('[data-testid="timeless-tooltip-section"]');
+          const canvas = document.querySelector('canvas');
+          const tipRect = tip?.getBoundingClientRect();
+          const canvasRect = canvas?.getBoundingClientRect();
+          return {
+            hasSection: Boolean(sec),
+            text: tip ? tip.innerText : '',
+            overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            clippedBottom: Boolean(tipRect && canvasRect && tipRect.bottom > canvasRect.bottom + 2),
+            clippedRight: Boolean(tipRect && canvasRect && tipRect.right > canvasRect.right + 2),
+          };
+        })()`);
+        if (!desktopCheck.hasSection || !/永恒珠宝(替换|附加效果)/.test(desktopCheck.text)) {
+          issues.push(`Desktop real hover Timeless tooltip missing Chinese section: "${desktopCheck.text.slice(0, 140)}"`);
+        }
+        if (!HAS_CJK_RE.test(desktopCheck.text)) {
+          issues.push('Desktop Timeless tooltip missing Chinese text');
+        }
+        if (desktopCheck.overflow || desktopCheck.clippedBottom || desktopCheck.clippedRight) {
+          issues.push(`Desktop Timeless tooltip clipped/overflowed: ${JSON.stringify({ overflow: desktopCheck.overflow, clippedBottom: desktopCheck.clippedBottom, clippedRight: desktopCheck.clippedRight })}`);
+        }
+        evidence.poe1DesktopHover = { targetNodeId, clippedBottom: desktopCheck.clippedBottom };
+      } else {
+        // Real touch tap on Mobile
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: Math.round(pos.x), y: Math.round(pos.y), id: 1 }],
+        });
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchEnd',
+          touchPoints: [],
+        });
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-node-detail-card"]'))`, 'Mobile real tap detail card visible', 10_000);
+        const mobileCheck = await cdp.evaluate(`(() => {
+          const card = document.querySelector('[data-testid="mobile-node-detail-card"]');
+          const sec = document.querySelector('[data-testid="mobile-timeless-tooltip-section"]');
+          return {
+            hasSection: Boolean(sec),
+            text: card ? card.innerText : '',
+            overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          };
+        })()`);
+        if (!mobileCheck.hasSection || !/永恒珠宝(替换|附加效果)/.test(mobileCheck.text)) {
+          issues.push(`Mobile real tap Timeless card missing Chinese section: "${mobileCheck.text.slice(0, 140)}"`);
+        }
+        if (mobileCheck.overflow) {
+          issues.push('Mobile horizontal overflow displaying Timeless node card');
+        }
+
+        // P1 #4 Mobile Tattoo / Node Override parity via real tap
+        const tattooBtnExists = await cdp.evaluate(`Boolean(Array.from(document.querySelectorAll('[data-testid="open-tattoo-modal-btn"]')).find(b => b.getClientRects().length))`);
+        if (tattooBtnExists) {
+          await cdpClick(
+            cdp,
+            viewport,
+            `Array.from(document.querySelectorAll('[data-testid="open-tattoo-modal-btn"]')).find(b => b.getClientRects().length)`,
+            'Open Tattoo modal on mobile',
+          );
+          await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tattoo-option"]'))`, 'Mobile tattoo options loaded');
+          const tattooNodeId = await cdp.evaluate(`Number(document.querySelector('[data-testid="tattoo-node-select"]').value)`);
+          await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="tattoo-option"]')).find(b => b.getClientRects().length)`, 'Select tattoo');
+          await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="tattoo-apply-btn"]')).find(b => b.getClientRects().length)`, 'Apply tattoo');
+          await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tattoo-active-name"]'))`, 'Tattoo applied');
+          await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="planner-close-btn"]')).find(b => b.getClientRects().length)`, 'Close tattoo modal');
+          await sleep(250);
+
+          await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.centerOnNode?.(${tattooNodeId})`);
+          await sleep(250);
+          const tattooPos = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.getNodeClientPos?.(${tattooNodeId})`);
+          if (tattooPos) {
+            await cdp.send('Input.dispatchTouchEvent', {
+              type: 'touchStart',
+              touchPoints: [{ x: Math.round(tattooPos.x), y: Math.round(tattooPos.y), id: 2 }],
+            });
+            await cdp.send('Input.dispatchTouchEvent', {
+              type: 'touchEnd',
+              touchPoints: [],
+            });
+            await sleep(250);
+            const overrideCard = await cdp.evaluate(`(() => {
+              const card = document.querySelector('[data-testid="mobile-node-detail-card"]');
+              const overrideSec = document.querySelector('[data-testid="mobile-node-override-section"]');
+              return {
+                hasOverrideSec: Boolean(overrideSec),
+                text: card ? card.innerText : '',
+                overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+              };
+            })()`);
+            if (!overrideCard.hasOverrideSec) {
+              issues.push(`Mobile tap on tattooed node #${tattooNodeId} did not render override section: "${overrideCard.text.slice(0, 140)}"`);
+            }
+            if (overrideCard.overflow) {
+              issues.push('Mobile horizontal overflow displaying tattooed node detail card');
+            }
+            evidence.poe1MobileTattoo = { tattooNodeId, hasOverrideSec: overrideCard.hasOverrideSec };
+          }
+        }
       }
     }
+
+    if (gamesToTest.includes('poe2')) {
+      const poe2 =
+        builds.find((entry) => entry.id === 'poe2-stormweaver-spark') ??
+        builds.find((entry) => entry.game === 'poe2');
+      if (!poe2) {
+        issues.push('Missing PoE 2 fixture for rare trade & zh-TW parity check');
+        return;
+      }
+
+      // Exercise PoE 2 Trade2 + Traditional Chinese (zh-TW) parity
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW#pob=${poe2.pobCode.trim()}` });
+      await waitForBrowser(
+        cdp,
+        `document.documentElement?.lang === 'zh-TW' && window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id) && !window.__WEBPOB_STATE__?.().dataLoading`,
+        'PoE 2 zh-TW rare trade fixture load',
+      );
+      await settledCalcSnapshot(cdp);
+
+      await cdpClick(
+        cdp,
+        viewport,
+        `Array.from(document.querySelectorAll('nav button, header button')).find(b => (b.textContent || '').trim() === '裝備')`,
+        'Switch to 裝備 tab (PoE 2 zh-TW)',
+      );
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="item-trade-search-link"]'))`, 'PoE 2 ItemsTab trade link visible');
+
+      const selectedRarePoe2 = await cdp.evaluate(`(() => {
+        const hasRareLink = () => {
+          const link = document.querySelector('[data-testid="item-trade-search-link"]');
+          return Boolean(link && /帶詞綴|带词缀/.test(link.textContent || ''));
+        };
+        if (hasRareLink()) return true;
+        const rows = Array.from(document.querySelectorAll('main .pob-panel'));
+        for (const row of rows) {
+          if (row.querySelector('.text-yellow-200, .text-yellow-300, .text-amber-300, .text-blue-300')) {
+            row.click();
+            return true;
+          }
+        }
+        return false;
+      })()`);
+      if (selectedRarePoe2) {
+        await waitForBrowser(
+          cdp,
+          `/帶詞綴|带词缀/.test(document.querySelector('[data-testid="item-trade-search-link"]')?.textContent || '')`,
+          'PoE 2 rare item selected',
+          5_000,
+        );
+      }
+      if (!selectedRarePoe2) {
+        issues.push('Could not locate a PoE 2 Rare/Magic equipped item slot to test Trade2 modal');
+      } else {
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="item-trade-search-link"]')`, 'Open PoE 2 RareItemTradeModal');
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="rare-item-trade-modal"]'))`, 'PoE 2 RareItemTradeModal rendered');
+
+        // Switch realm to tencent -> verify Trade2 Tencent CN endpoint + securable
+        await cdp.evaluate(`(() => {
+          const sel = document.querySelector('[data-testid="rare-trade-realm-select"]');
+          if (sel) { sel.value = 'tencent'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+        })()`);
+        await sleep(150);
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="rare-trade-restrict-base"]')`, 'Uncheck PoE 2 restrict base');
+        await sleep(150);
+
+        const poe2Modal = await cdp.evaluate(`(() => {
+          const modal = document.querySelector('[data-testid="rare-item-trade-modal"]');
+          const labelText = document.querySelector('[data-testid="rare-trade-restrict-base"]')?.parentElement?.innerText || '';
+          const openBtn = document.querySelector('[data-testid="rare-trade-open-btn"]');
+          const href = openBtn ? openBtn.getAttribute('href') || '' : '';
+          let parsed = null;
+          try {
+            const u = new URL(href);
+            parsed = { originPath: u.origin + u.pathname, q: JSON.parse(u.searchParams.get('q') || '{}') };
+          } catch {}
+          return {
+            overflow: modal ? modal.scrollWidth > modal.clientWidth : true,
+            pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            matchedRows: document.querySelectorAll('[data-testid="rare-trade-matched-row"]').length,
+            labelText,
+            parsed,
+          };
+        })()`);
+
+        if (poe2Modal.overflow || poe2Modal.pageOverflow) {
+          issues.push(`PoE 2 zh-TW RareItemTradeModal horizontal overflow on ${viewport.name}`);
+        }
+        if (poe2Modal.matchedRows < 1) {
+          issues.push('PoE 2 RareItemTradeModal expected >= 1 matched affix row');
+        }
+        if (poe2Modal.parsed?.originPath !== 'https://poe.game.qq.com/trade2/search/poe2') {
+          issues.push(`PoE 2 RareItemTradeModal expected Tencent Trade2 URL, got ${poe2Modal.parsed?.originPath}`);
+        }
+        if (poe2Modal.parsed?.q?.query?.status?.option !== 'securable') {
+          issues.push(`PoE 2 RareItemTradeModal expected status.option=securable, got ${poe2Modal.parsed?.q?.query?.status?.option}`);
+        }
+        if (!poe2Modal.parsed?.q?.query?.filters?.type_filters?.filters?.category?.option) {
+          issues.push('PoE 2 RareItemTradeModal unchecking restrict-base should emit category option');
+        }
+        if (/\b(?:armour|accessory|weapon|jewel|flask)\.[a-z_]+\b/i.test(poe2Modal.labelText)) {
+          issues.push(`Raw Trade2 category key leaked into zh-TW UI: "${poe2Modal.labelText}"`);
+        }
+
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+        await sleep(200);
+        evidence.poe2TradeTw = { matchedRows: poe2Modal.matchedRows, labelText: poe2Modal.labelText };
+      }
+    }
+
+    return evidence;
   });
 }
 
@@ -3115,8 +3315,8 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
       verifyItemsRunesAbyssWorkbench],
     ['both', 'fn-skills-dps-sort-and-spectre', 'Dual-game support DPS sort/replace & trilingual Spectre/Companion selector',
       verifySkillsDpsSortAndSpectre],
-    ['both', 'fn-rare-trade-and-timeless-tooltip', 'Rare item affix Trade search modal & Timeless Jewel node tooltip annotations',
-      (port, viewport) => verifyRareTradeAndTimelessTooltip(port, viewport, builds)],
+    ['both', 'fn-rare-trade-and-timeless-tooltip', 'Dual-game (PoE 1/2, zh-CN/zh-TW) rare affix Trade modal & real pointer Timeless/Tattoo tooltips',
+      (port, viewport) => verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFilter)],
   ];
   const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;
   if (only && !matchedOnly) throw new Error('Unknown functional check: ' + only);

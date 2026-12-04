@@ -49,6 +49,7 @@ import { getJewelTransparencyHint } from '../utils/jewelHints';
 import {
   buildRareItemTradeQuery,
   extractItemTradeAffixes,
+  type TradeSlotOverride,
 } from '../utils/itemTradeAffixQuery';
 
 const TradeWeightedSumModal = lazyWithRetry(() =>
@@ -151,7 +152,7 @@ export function ItemsTab() {
   );
   const [rareTradeTarget, setRareTradeTarget] = useState<{
     item: Item;
-    slot?: EquipmentSlotId;
+    slot?: TradeSlotOverride;
   } | null>(null);
   const closeRareTrade = useCallback(() => setRareTradeTarget(null), []);
 
@@ -1145,8 +1146,9 @@ export function ItemsTab() {
                               item: activeJewelEntry.item,
                               game: build.game,
                               realm: tradeRealm,
-                              affixes: extractItemTradeAffixes(activeJewelEntry.item, build.game, '80'),
+                              affixes: extractItemTradeAffixes(activeJewelEntry.item, build.game, '80', 'Jewel'),
                               restrictBaseType: true,
+                              slotOverride: 'Jewel',
                             }).tradeUrl
                           : buildItemTradeSearchUrl(activeJewelEntry.item, build.game, {
                               realm: tradeRealm,
@@ -1158,7 +1160,7 @@ export function ItemsTab() {
                           (activeJewelEntry.item.rarity === 'RARE' || activeJewelEntry.item.rarity === 'MAGIC')
                         ) {
                           e.preventDefault();
-                          setRareTradeTarget({ item: activeJewelEntry.item });
+                          setRareTradeTarget({ item: activeJewelEntry.item, slot: 'Jewel' });
                         }
                       }}
                       target="_blank"
@@ -1347,7 +1349,7 @@ export function ItemsTab() {
                           item: equippedItem,
                           game: build.game,
                           realm: tradeRealm,
-                          affixes: extractItemTradeAffixes(equippedItem, build.game, '80'),
+                          affixes: extractItemTradeAffixes(equippedItem, build.game, '80', selectedSlot),
                           restrictBaseType: true,
                           slotOverride: selectedSlot,
                         }).tradeUrl
