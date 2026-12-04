@@ -162,7 +162,10 @@ export function PassiveTreeCanvas() {
   const [mobileInspectedNodeId, setMobileInspectedNodeId] = useState<number | null>(null);
   const [timelessDataTick, setTimelessDataTick] = useState(0);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const tooltipHoverRef = useRef(false);
+  const tooltipLeaveTimerRef = useRef<number | null>(null);
   const [tooltipHeight, setTooltipHeight] = useState(280);
+  const [tooltipOverflowing, setTooltipOverflowing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [masteryModalNodeId, setMasteryModalNodeId] = useState<number | null>(null);
   const [jewelModalNodeId, setJewelModalNodeId] = useState<number | null>(null);
@@ -440,6 +443,10 @@ export function PassiveTreeCanvas() {
       centerOnNode: (nodeId: number) => {
         const n = visibleNodes.find((item) => item.id === nodeId);
         if (!n) return false;
+        if (cameraAnimRef.current !== null) {
+          cancelAnimationFrame(cameraAnimRef.current);
+          cameraAnimRef.current = null;
+        }
         const targetZoom = isOfficialFull ? 0.25 : 1.0;
         setCamera({ x: -n.x * targetZoom, y: -n.y * targetZoom, zoom: targetZoom });
         return true;
@@ -2289,9 +2296,9 @@ export function PassiveTreeCanvas() {
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    setMousePos({ x: sx, y: sy });
 
     if (dragRef.current.active) {
+      setMousePos({ x: sx, y: sy });
       const dx = e.clientX - dragRef.current.startX;
       const dy = e.clientY - dragRef.current.startY;
       if (!dragRef.current.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
@@ -2304,6 +2311,7 @@ export function PassiveTreeCanvas() {
 
     const clusterHit = hitTestClusterNode(sx, sy);
     if (clusterHit) {
+      setMousePos({ x: sx, y: sy });
       setHoveredNodeId(null);
       setHoveredClusterNode(clusterHit);
       return;
@@ -2312,7 +2320,27 @@ export function PassiveTreeCanvas() {
       setHoveredClusterNode(null);
     }
     const hit = hitTestNode(sx, sy);
-    setHoveredNodeId(hit);
+    if (hit !== null) {
+      setMousePos({ x: sx, y: sy });
+      if (tooltipLeaveTimerRef.current !== null) {
+        window.clearTimeout(tooltipLeaveTimerRef.current);
+        tooltipLeaveTimerRef.current = null;
+      }
+      setHoveredNodeId(hit);
+    } else if (tooltipOverflowing && hoveredNodeId !== null) {
+      // Freeze tooltip position during the brief grace window so the pointer can enter and scroll it
+      if (tooltipLeaveTimerRef.current === null) {
+        tooltipLeaveTimerRef.current = window.setTimeout(() => {
+          tooltipLeaveTimerRef.current = null;
+          if (!tooltipHoverRef.current) {
+            setHoveredNodeId(null);
+          }
+        }, 180);
+      }
+    } else {
+      setMousePos({ x: sx, y: sy });
+      setHoveredNodeId(null);
+    }
   };
 
   const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -2572,12 +2600,27 @@ export function PassiveTreeCanvas() {
   };
 
   useLayoutEffect(() => {
-    if (!hoveredNodeId) return;
-    const measured = tooltipRef.current?.offsetHeight;
-    if (measured && measured > 0) {
+    if (!hoveredNodeId) {
+      setTooltipOverflowing(false);
+      tooltipHoverRef.current = false;
+      return;
+    }
+    const el = tooltipRef.current;
+    if (!el) return;
+    const measured = el.offsetHeight;
+    if (measured > 0) {
       setTooltipHeight(measured);
     }
+    setTooltipOverflowing(el.scrollHeight > el.clientHeight + 1);
   }, [hoveredNodeId, timelessAnnotations, hoveredPower, locale, build.tree.nodeOverrides]);
+
+  useEffect(() => {
+    return () => {
+      if (tooltipLeaveTimerRef.current !== null) {
+        window.clearTimeout(tooltipLeaveTimerRef.current);
+      }
+    };
+  }, []);
 
   const canvasCursorClass = isDragging
     ? 'cursor-grabbing'
@@ -2597,11 +2640,17 @@ export function PassiveTreeCanvas() {
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
-        onMouseLeave={() => {
+        onMouseLeave={(e) => {
           dragRef.current.active = false;
           setIsDragging(false);
-          setHoveredNodeId(null);
           setHoveredClusterNode(null);
+          const related = e.relatedTarget;
+          if (related instanceof Node && tooltipRef.current?.contains(related)) {
+            return;
+          }
+          if (!tooltipHoverRef.current) {
+            setHoveredNodeId(null);
+          }
         }}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
@@ -4348,7 +4397,23 @@ export function PassiveTreeCanvas() {
         <div
           ref={tooltipRef}
           data-testid="tree-node-tooltip"
-          className={`pointer-events-none hidden md:block absolute z-30 w-80 overflow-y-auto rounded-md border bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm ${
+          onMouseEnter={() => {
+            tooltipHoverRef.current = true;
+            if (tooltipLeaveTimerRef.current !== null) {
+              window.clearTimeout(tooltipLeaveTimerRef.current);
+              tooltipLeaveTimerRef.current = null;
+            }
+          }}
+          onMouseLeave={() => {
+            tooltipHoverRef.current = false;
+            setHoveredNodeId(null);
+          }}
+          onWheel={(e) => {
+            if (tooltipOverflowing) {
+              e.stopPropagation();
+            }
+          }}
+          className={`${tooltipOverflowing ? 'pointer-events-auto' : 'pointer-events-none'} hidden md:block absolute z-30 w-80 overflow-y-auto rounded-md border bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm ${
             isTimelessReplace
               ? 'border-purple-400/60'
               : timelessAnn

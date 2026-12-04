@@ -265,6 +265,7 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
         '15% increased Evasion Rating',
         '+45 to maximum Energy Shield',
         '16% increased Physical Damage',
+        '14% increased Global Physical Damage',
         '+250 to Accuracy Rating',
       ],
     };
@@ -276,8 +277,30 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
       'explicit.stat_2144192055', // global flat evasion
       'explicit.stat_2106365538', // global % evasion
       'pseudo.pseudo_total_energy_shield', // global flat ES
-      'explicit.stat_1310194496', // global % phys
+      'explicit.stat_1509134228', // plain increased Physical Damage
+      'explicit.stat_1310194496', // explicit Global Physical Damage
       'explicit.stat_803737631', // global accuracy
+    ]);
+
+    // PoE 1 Rare Crimson Jewel: plain increased Physical Damage MUST map to explicit.stat_1509134228 (not Global Physical Damage)
+    const poe1Jewel: Item = {
+      id: 'jewel-phys',
+      name: 'Bramble Tear',
+      baseName: 'Crimson Jewel',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        '16% increased Physical Damage',
+        '12% increased Global Physical Damage',
+        '10% increased Critical Strike Chance',
+      ],
+    };
+    expect(extractItemTradeAffixes(poe1Jewel, 'poe1', '100', 'Jewel').map((a) => a.statId)).toEqual([
+      'explicit.stat_1509134228',
+      'explicit.stat_1310194496',
+      'explicit.stat_587431675',
     ]);
 
     // PoE 1 & PoE 2 Body Armour / Shield: local flat & % armour, evasion, ES

@@ -3275,6 +3275,235 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
         await sleep(200);
         evidence.poe2TradeTw = { matchedRows: poe2Modal.matchedRows, labelText: poe2Modal.labelText };
       }
+
+      // Part C (R3): PoE 2 Timeless Jewel (Undying Hate) real hover/tap tooltip + Weapon Set 1 -> 2 -> 1 active socket toggle
+      const poe2TreeRaw = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'apps/web/public/data/poe2-tree-0_5.json'), 'utf8'));
+      const poe2Nodes = Object.values(poe2TreeRaw.nodes || {});
+      let poe2SocketId = null;
+      const rSq = 1800 * 1800;
+      for (const n of poe2Nodes) {
+        if (n.k !== 'J' || n.asc) continue;
+        const nearKs = poe2Nodes.some(
+          (other) =>
+            other.id !== n.id &&
+            !other.asc &&
+            other.k === 'K' &&
+            (other.x - n.x) ** 2 + (other.y - n.y) ** 2 <= rSq,
+        );
+        const nearSmall = poe2Nodes.some(
+          (other) =>
+            other.id !== n.id &&
+            !other.asc &&
+            other.k === 's' &&
+            (other.x - n.x) ** 2 + (other.y - n.y) ** 2 <= rSq,
+        );
+        if (nearKs && nearSmall) {
+          poe2SocketId = n.id;
+          break;
+        }
+      }
+      if (!poe2SocketId) {
+        issues.push('Could not locate a PoE 2 jewel socket near keystone + small passives for R3 check');
+      } else {
+        // Compute a real connected path from Sorceress class start (54447) to poe2SocketId so PoE 2 connectivity pruning keeps it active in Set 1
+        const poe2NodeById = new Map(poe2Nodes.map((n) => [n.id, n]));
+        const sorcStart = poe2TreeRaw.classStartNodeIds?.Sorceress ?? 54447;
+        const parentMap = new Map([[sorcStart, null]]);
+        const q = [sorcStart];
+        while (q.length > 0 && !parentMap.has(poe2SocketId)) {
+          const cur = q.shift();
+          for (const nextId of poe2NodeById.get(cur)?.adj || []) {
+            if (parentMap.has(nextId)) continue;
+            const nextNode = poe2NodeById.get(nextId);
+            if (!nextNode || nextNode.asc) continue;
+            parentMap.set(nextId, cur);
+            q.push(nextId);
+          }
+        }
+        const pathToSocket = [];
+        for (let cur = poe2SocketId; cur !== null && cur !== undefined; cur = parentMap.get(cur)) {
+          pathToSocket.push(cur);
+        }
+        const sharedPathNodes = pathToSocket.filter((id) => id !== poe2SocketId);
+        const poe2TimelessXml = [
+          '<PathOfBuilding2>',
+          '  <Build level="90" className="Sorceress" ascendClassName="Stormweaver" ascendancyName="Stormweaver" buildName="PoE 2 Timeless Tooltip E2E" activeWeaponSet="1"/>',
+          '  <Tree activeSpec="1">',
+          `    <Spec title="Timeless Set1" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="1" nodes="${[...sharedPathNodes, poe2SocketId].join(',')}" weaponSet1Nodes="${poe2SocketId}" weaponSet2Nodes="">`,
+          `      <WeaponSet1 nodes="${poe2SocketId}"/>`,
+          `      <Sockets><Socket nodeId="${poe2SocketId}" itemId="1"/></Sockets>`,
+          '    </Spec>',
+          '  </Tree>',
+          '  <Items activeItemSet="1">',
+          '    <Item id="1">',
+          'Rarity: UNIQUE',
+          'Undying Hate',
+          'Timeless Jewel',
+          'Implicits: 0',
+          'Glorifying the defilement of 12345 souls in tribute to Ulaman',
+          'Passives in radius are Conquered by the Abyssals',
+          '    </Item>',
+          '    <ItemSet id="1"/>',
+          '  </Items>',
+          '  <Skills/><Config/><Notes/>',
+          '</PathOfBuilding2>',
+        ].join('\n');
+        const poe2TimelessCode = deflateSync(poe2TimelessXml).toString('base64url');
+        await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+        await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW&r3=1#pob=${poe2TimelessCode}` });
+        await waitForBrowser(
+          cdp,
+          `document.documentElement?.lang === 'zh-TW' && window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && Boolean(window.__WEBPOB_TREE_METRICS__)`,
+          'PoE 2 Timeless E2E build load',
+        );
+        await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) > 0`, 'PoE 2 Timeless annotations active in Weapon Set 1', 20_000);
+
+        const poe2TargetNodeId = await cdp.evaluate(`(() => {
+          const m = window.__WEBPOB_TREE_METRICS__;
+          if (!m || !m.sampleTimelessNodeId) return null;
+          m.centerOnNode?.(m.sampleTimelessNodeId);
+          return m.sampleTimelessNodeId;
+        })()`);
+        await sleep(300);
+        const poe2Pos = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.getNodeClientPos?.(${poe2TargetNodeId})`);
+        if (!poe2TargetNodeId || !poe2Pos) {
+          issues.push('Could not resolve client coordinates for PoE 2 Timeless-affected node');
+        } else if (!viewport.mobile) {
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: poe2Pos.x, y: poe2Pos.y });
+          await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tree-node-tooltip"]'))`, 'PoE 2 Desktop real hover Timeless tooltip', 10_000);
+          const poe2DesktopTip = await cdp.evaluate(`(() => {
+            const tip = document.querySelector('[data-testid="tree-node-tooltip"]');
+            const sec = document.querySelector('[data-testid="timeless-tooltip-section"]');
+            return {
+              hasSection: Boolean(sec),
+              text: tip ? tip.innerText : '',
+              overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            };
+          })()`);
+          if (!poe2DesktopTip.hasSection || !/永恆珠寶(替換|附加效果)/.test(poe2DesktopTip.text)) {
+            issues.push(`PoE 2 Desktop Timeless tooltip missing Traditional Chinese header: "${poe2DesktopTip.text.slice(0, 140)}"`);
+          }
+          if (!/貢品|視野獻祭/.test(poe2DesktopTip.text)) {
+            issues.push(`PoE 2 Desktop Timeless tooltip missing translated Undying Hate stats: "${poe2DesktopTip.text.slice(0, 140)}"`);
+          }
+          if (poe2DesktopTip.overflow) {
+            issues.push('PoE 2 Desktop horizontal overflow while displaying Timeless tooltip');
+          }
+        } else {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchStart',
+            touchPoints: [{ x: Math.round(poe2Pos.x), y: Math.round(poe2Pos.y), id: 3 }],
+          });
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchEnd',
+            touchPoints: [],
+          });
+          await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-node-detail-card"]'))`, 'PoE 2 Mobile real tap Timeless detail card', 10_000);
+          const poe2MobileCard = await cdp.evaluate(`(() => {
+            const card = document.querySelector('[data-testid="mobile-node-detail-card"]');
+            const sec = document.querySelector('[data-testid="mobile-timeless-tooltip-section"]');
+            return {
+              hasSection: Boolean(sec),
+              text: card ? card.innerText : '',
+              overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            };
+          })()`);
+          if (!poe2MobileCard.hasSection || !/永恆珠寶(替換|附加效果)/.test(poe2MobileCard.text)) {
+            issues.push(`PoE 2 Mobile Timeless card missing Traditional Chinese header: "${poe2MobileCard.text.slice(0, 140)}"`);
+          }
+          if (!/貢品|視野獻祭/.test(poe2MobileCard.text)) {
+            issues.push(`PoE 2 Mobile Timeless card missing translated Undying Hate stats: "${poe2MobileCard.text.slice(0, 140)}"`);
+          }
+          if (poe2MobileCard.overflow) {
+            issues.push('PoE 2 Mobile horizontal overflow displaying Timeless node card');
+          }
+        }
+
+        // Toggle Weapon Set 1 -> Weapon Set 2 -> verify inactive socket annotations drop to 0, then switch back to Set 1
+        const mobileMenuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => /菜单|菜單|選單|menu/i.test(b.getAttribute('aria-label') || ''))`;
+        const clickWeaponSet = async (setNum) => {
+          const targetLabel = viewport.mobile ? (setNum === 2 ? 'Set II' : 'Set I') : (setNum === 2 ? 'II' : 'I');
+          if (viewport.mobile) {
+            const expanded = await cdp.evaluate(`(${mobileMenuBtn})?.getAttribute('aria-expanded')`);
+            if (expanded !== 'true') {
+              await cdpClick(cdp, viewport, mobileMenuBtn, 'Open mobile topbar menu');
+              await sleep(150);
+            }
+          }
+          await cdpClick(
+            cdp,
+            viewport,
+            `Array.from(document.querySelectorAll('header button')).find(b => (b.textContent || '').trim() === ${JSON.stringify(targetLabel)} && b.getClientRects().length > 0)`,
+            `Switch PoE 2 Weapon Set to ${targetLabel}`,
+          );
+          if (viewport.mobile) {
+            const expanded = await cdp.evaluate(`(${mobileMenuBtn})?.getAttribute('aria-expanded')`);
+            if (expanded === 'true') {
+              await cdpClick(cdp, viewport, mobileMenuBtn, 'Close mobile topbar menu');
+            }
+          }
+        };
+
+        await clickWeaponSet(2);
+        await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? -1) === 0`, 'PoE 2 inactive Weapon Set 2 clears Timeless annotations', 10_000);
+        await clickWeaponSet(1);
+        await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) > 0`, 'PoE 2 active Weapon Set 1 restores Timeless annotations', 10_000);
+        evidence.poe2TimelessWeaponSet = { poe2SocketId, poe2TargetNodeId, set2Cleared: true, set1Restored: true };
+
+        // Part D (R4): Desktop overflowing tooltip must be interactively wheel-scrollable to reveal bottom lines
+        if (!viewport.mobile) {
+          const longStats = Array.from({ length: 42 }, (_, idx) => `+${idx + 1} to Maximum Life`).join('\n');
+          const longXml = [
+            '<PathOfBuilding2>',
+            '  <Build level="90" className="Sorceress" ascendClassName="Stormweaver" ascendancyName="Stormweaver" buildName="Long Tooltip Scroll E2E" activeWeaponSet="1"/>',
+            '  <Tree activeSpec="1">',
+            `    <Spec title="Long Override" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="1" nodes="${poe2TargetNodeId}">`,
+            '      <Overrides>',
+            `        <Override nodeId="${poe2TargetNodeId}" dn="Long Scrollable Override">${longStats}</Override>`,
+            '      </Overrides>',
+            '    </Spec>',
+            '  </Tree>',
+            '  <Items activeItemSet="1"><ItemSet id="1"/></Items><Skills/><Config/><Notes/>',
+            '</PathOfBuilding2>',
+          ].join('\n');
+          const longCode = deflateSync(longXml).toString('base64url');
+          await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+          await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${longCode}` });
+          await waitForBrowser(
+            cdp,
+            `window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && Boolean(window.__WEBPOB_TREE_METRICS__)`,
+            'Long tooltip scroll fixture load',
+          );
+          await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.centerOnNode?.(${poe2TargetNodeId})`);
+          await sleep(250);
+          const longPos = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.getNodeClientPos?.(${poe2TargetNodeId})`);
+          if (longPos) {
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: longPos.x, y: longPos.y });
+            await waitForBrowser(
+              cdp,
+              `(() => { const el = document.querySelector('[data-testid="tree-node-tooltip"]'); return Boolean(el && el.scrollHeight > el.clientHeight + 20 && getComputedStyle(el).pointerEvents === 'auto'); })()`,
+              'Overflowing desktop tooltip interactive scroll ready',
+              10_000,
+            );
+            const tipCenter = await cdp.evaluate(`(() => {
+              const r = document.querySelector('[data-testid="tree-node-tooltip"]').getBoundingClientRect();
+              return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            })()`);
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tipCenter.x, y: tipCenter.y });
+            await sleep(80);
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: tipCenter.x, y: tipCenter.y, deltaX: 0, deltaY: 420 });
+            await sleep(150);
+            const scrollCheck = await cdp.evaluate(`(() => {
+              const el = document.querySelector('[data-testid="tree-node-tooltip"]');
+              return el ? { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, pointerEvents: getComputedStyle(el).pointerEvents } : null;
+            })()`);
+            if (!scrollCheck || !(scrollCheck.scrollTop > 0)) {
+              issues.push(`Overflowing desktop tooltip failed to wheel-scroll: ${JSON.stringify(scrollCheck)}`);
+            }
+            evidence.desktopLongTooltipScroll = scrollCheck;
+          }
+        }
+      }
     }
 
     return evidence;

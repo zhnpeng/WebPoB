@@ -276,10 +276,41 @@ describe('PoE 1 Timeless Jewel node tooltip annotations', () => {
         expect(toTraditionalZh(ann.newNameZh!)).toMatch(/[\u3400-\u9fff]/);
       }
 
-      // Every official Eternal / Vaal / Templar replacement notable name must resolve to an explicit CN translation
+      // Real loaded Heroic Tragedy (Kalguur) LUT seed 4200 / Vorana / socket 2491
+      const htCompressed = fs.readFileSync(path.join(dataDir, 'timeless/poe1-heroic-tragedy.bin'));
+      registerTimelessLutBuffer('timeless/poe1-heroic-tragedy.bin', new Uint8Array(inflateRawSync(htCompressed)));
+      const htBuild = createEmptyBuild('poe1');
+      const ht: Item = {
+        id: 'ht-lut',
+        name: 'Heroic Tragedy',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: [
+          'Remembrancing 4200 songworthy deeds by the line of Vorana',
+          'Passives in radius are Conquered by the Kalguur',
+        ],
+      };
+      htBuild.items[ht.id] = ht;
+      htBuild.tree.allocatedNodeIds = [socketId];
+      htBuild.tree.socketedJewels = { [socketId]: ht.id };
+      const htAnns = buildPoe1TimelessNodeAnnotations(htBuild, poe1Tree);
+      const htReplacedNotables = [...htAnns.entries()]
+        .filter(([id, ann]) => poe1Tree.nodes[id]?.kind === 'notable' && ann.mode === 'replace')
+        .map(([, ann]) => ann);
+      expect(htReplacedNotables.length).toBeGreaterThanOrEqual(5);
+      for (const ann of htReplacedNotables) {
+        expect(ann.newNameZh, `Heroic Tragedy ${ann.newNameEn}`).toMatch(/[\u3400-\u9fff]/);
+        expect(ann.newNameZh, `Heroic Tragedy ${ann.newNameEn} no fallback`).not.toContain('永恒替换天赋');
+        expect(toTraditionalZh(ann.newNameZh!)).toMatch(/[\u3400-\u9fff]/);
+      }
+
+      // Every official non-Add/non-KS replacement passive across ALL PoE 1 Timeless Jewels (Eternal/Vaal/Templar/Kalguur/Abyssal)
       for (const entry of Object.values(officialTimeless.legionPassives ?? {})) {
         if (!entry.id || !entry.dn || entry.ks) continue;
-        if (!/^(?:eternal_notable|vaal_notable|templar_notable)_/.test(entry.id)) continue;
+        if (/^Add /.test(entry.dn) || /^Notable \d+$/.test(entry.dn)) continue;
         const zh = resolvePoe1TimelessPassiveNameZh(entry.dn);
         expect(zh, `${entry.id} (${entry.dn})`).toMatch(/[\u3400-\u9fff]/);
         expect(zh, `${entry.id} (${entry.dn}) direct CN`).not.toContain('永恒替换天赋');

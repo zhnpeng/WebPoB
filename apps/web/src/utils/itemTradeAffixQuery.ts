@@ -341,8 +341,7 @@ const AFFIX_RULES: readonly TradeAffixRule[] = [
   },
   {
     pattern: /^(\d+(?:\.\d+)?)% increased Physical Damage$/i,
-    statId: 'explicit.stat_1310194496',
-    weaponStatId: 'explicit.stat_1509134228',
+    statId: 'explicit.stat_1509134228',
     labelEn: '% increased Physical Damage',
     labelZh: '物理伤害提高 %',
   },

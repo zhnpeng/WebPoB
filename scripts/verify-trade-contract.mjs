@@ -255,6 +255,7 @@ const REQUIRED_STAT_SEMANTICS = {
     { id: 'explicit.stat_681332047', mustMatch: /攻击速度/, mustNotMatch: /\(区域\)/ },
     { id: 'explicit.stat_691932474', mustMatch: /命中值.*\(区域\)/ },
     { id: 'explicit.stat_803737631', mustMatch: /命中值/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_1509134228', mustMatch: /物理伤害提高/, mustNotMatch: /全局/ },
     { id: 'explicit.stat_1310194496', mustMatch: /全局物理伤害提高/ },
   ],
   poe2: [
@@ -274,6 +275,7 @@ const REQUIRED_STAT_SEMANTICS = {
     { id: 'explicit.stat_681332047', mustMatch: /攻击速度/, mustNotMatch: /\(区域\)/ },
     { id: 'explicit.stat_691932474', mustMatch: /命中值.*\(区域\)/ },
     { id: 'explicit.stat_803737631', mustMatch: /命中值/, mustNotMatch: /\(区域\)/ },
+    { id: 'explicit.stat_1509134228', mustMatch: /物理伤害提高/, mustNotMatch: /全局/ },
     { id: 'explicit.stat_1310194496', mustMatch: /全局物理伤害提高/ },
   ],
 };
