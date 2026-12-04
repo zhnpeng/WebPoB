@@ -1,3 +1,7 @@
+## v0.5.0 - 2026-12-04
+
+- Add rare/magic item affix Trade search modal (PoE 1 & PoE 2, CN securable + Global, local/global stat accuracy, 100%/80%/match presets) and Timeless Jewel passive tree node tooltips (Desktop hover & scrollable long tooltips, Mobile card with tattoo/override parity, active socket & weapon-set filtering, full EN/zh-CN/zh-TW localization)
+
 ## v0.4.9 - 2026-12-03
 
 - Isolate PoE 1 and PoE 2 domain directories with AST boundary guard and scoped modParser runtime routing, extract PoE 2 1.0 extension modules, and fix over-reserved Spirit diagnostics/warnings to show actual demanded Spirit.
