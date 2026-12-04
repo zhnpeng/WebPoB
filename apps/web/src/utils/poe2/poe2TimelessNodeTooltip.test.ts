@@ -7,10 +7,14 @@ import {
   createEmptyBuild,
   getTreeForGame,
   hydrateCompactTree,
+  registerTimelessJewelData,
   registerTreeData,
   type CompactTreePayload,
 } from '@webpob/data';
-import { buildPoe2TimelessNodeAnnotations } from './poe2TimelessNodeTooltip';
+import {
+  buildPoe2TimelessNodeAnnotations,
+  POE2_CONQUEROR_KEYSTONES,
+} from './poe2TimelessNodeTooltip';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../../../public/data');
@@ -102,6 +106,10 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
     expect(ksAnn?.isKeystone).toBe(true);
     expect(ksAnn?.newNameEn).toBe('Sacrifice of Sight');
     expect(ksAnn?.newNameZh).toBe('视野献祭');
+    expect(ksAnn?.statsZh?.length).toBeGreaterThan(0);
+    for (const line of ksAnn!.statsZh!) {
+      expect(line).toMatch(/[\u3400-\u9fff]/);
+    }
 
     // Configured override inside radius
     const notableAnn = anns.get(notableId);
@@ -145,7 +153,60 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
     const ksAnn = anns.get(keystoneId);
     expect(ksAnn?.mode).toBe('replace');
     expect(ksAnn?.newNameEn).toBe('Black Scythe Training');
-    expect(ksAnn?.newNameZh).toBe('黑镰训练');
+    expect(ksAnn?.newNameZh).toBe('黑镰的训练');
     expect(ksAnn?.stats.length).toBeGreaterThanOrEqual(2);
+    expect(ksAnn?.statsZh?.length).toBeGreaterThanOrEqual(2);
+    for (const line of ksAnn!.statsZh!) {
+      expect(line).toMatch(/[\u3400-\u9fff]/);
+    }
+  });
+
+  it('provides complete Chinese statsZh for all 8 PoE 2 Conqueror Keystones including official dataset fallback', () => {
+    const entries = Object.entries(POE2_CONQUEROR_KEYSTONES);
+    expect(entries.length).toBe(8);
+    for (const [key, info] of entries) {
+      expect(info.nameZh, `${key} nameZh`).toMatch(/[\u3400-\u9fff]/);
+      expect(info.stats.length, `${key} stats`).toBeGreaterThan(0);
+      expect(info.statsZh.length, `${key} statsZh`).toBeGreaterThan(0);
+      for (const line of info.statsZh) {
+        expect(line.trim().length, `${key} statsZh non-empty`).toBeGreaterThan(0);
+        expect(line, `${key} statsZh CJK`).toMatch(/[\u3400-\u9fff]/);
+      }
+    }
+
+    // Verify official poe2-timeless-jewels.json conquerorKeystones path preserves statsZh and CN name
+    const officialTimeless = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'poe2-timeless-jewels.json'), 'utf8'),
+    );
+    registerTimelessJewelData('poe2', officialTimeless);
+    try {
+      const { socketId, keystoneId } = findPoe2SocketNearKeystoneAndSmalls(poe2Tree);
+      const build = createEmptyBuild('poe2');
+      const ht: Item = {
+        id: 'ht2',
+        name: 'Heroic Tragedy',
+        nameZh: '英雄的悲歌',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: [
+          'Remembrancing 4200 songworthy deeds by the line of Vorana',
+          'Passives in radius are Conquered by the Kalguur',
+        ],
+      };
+      build.items[ht.id] = ht;
+      build.tree.socketedJewels = { [socketId]: ht.id };
+      const anns = buildPoe2TimelessNodeAnnotations(build, poe2Tree);
+      const ksAnn = anns.get(keystoneId);
+      expect(ksAnn?.newNameZh).toBe('黑镰的训练');
+      expect(ksAnn?.statsZh?.length).toBeGreaterThanOrEqual(2);
+      for (const line of ksAnn!.statsZh!) {
+        expect(line).toMatch(/[\u3400-\u9fff]/);
+      }
+    } finally {
+      registerTimelessJewelData('poe2', null);
+    }
   });
 });

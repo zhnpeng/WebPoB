@@ -10,8 +10,11 @@ import {
   registerTreeData,
   type CompactTreePayload,
 } from '@webpob/data';
-import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
-import { buildPoe1TimelessNodeAnnotations } from './poe1TimelessNodeTooltip';
+import { toTraditionalZh } from '@webpob/i18n';
+import {
+  buildPoe1TimelessNodeAnnotations,
+  POE1_CONQUEROR_KEYSTONES,
+} from './poe1TimelessNodeTooltip';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../../../public/data');
@@ -88,8 +91,12 @@ describe('PoE 1 Timeless Jewel node tooltip annotations', () => {
     expect(toTraditionalZh(ksAnn!.newNameZh!)).toBe('腐化之魂');
     expect(ksAnn!.jewelNameZh).toBe('光彩夺目');
     expect(ksAnn!.stats.length).toBeGreaterThanOrEqual(2);
-    // Localized CN stat renders cleanly
-    expect(localizeStatLine(ksAnn!.stats[0]!, 'zh-CN')).toMatch(/[\u3400-\u9fff]/);
+    expect(ksAnn!.statsZh).toBeDefined();
+    expect(ksAnn!.statsZh!.length).toBe(ksAnn!.stats.length);
+    for (const line of ksAnn!.statsZh!) {
+      expect(line).toMatch(/[\u3400-\u9fff]/);
+      expect(toTraditionalZh(line)).toMatch(/[\u3400-\u9fff]/);
+    }
 
     const smallAnn = annotations.get(smallId);
     expect(smallAnn).toBeDefined();
@@ -175,7 +182,22 @@ describe('PoE 1 Timeless Jewel node tooltip annotations', () => {
     build.tree.socketedJewels = { [socketId]: eh.id };
     const ehAnns = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
     expect(ehAnns.get(keystoneId)?.newNameEn).toBe('Supreme Ostentation');
+    expect(ehAnns.get(keystoneId)?.statsZh?.length).toBeGreaterThan(0);
     expect(ehAnns.get(smallId)?.mode).toBe('replace');
     expect(ehAnns.get(smallId)?.stats).toContain('Grants nothing');
+  });
+
+  it('provides complete Chinese statsZh for every PoE 1 Conqueror Keystone', () => {
+    const entries = Object.entries(POE1_CONQUEROR_KEYSTONES);
+    expect(entries.length).toBeGreaterThanOrEqual(20);
+    for (const [key, info] of entries) {
+      expect(info.nameZh, `${key} nameZh`).toMatch(/[\u3400-\u9fff]/);
+      expect(info.stats.length, `${key} stats`).toBeGreaterThan(0);
+      expect(info.statsZh.length, `${key} statsZh length`).toBe(info.stats.length);
+      for (const line of info.statsZh) {
+        expect(line.trim().length, `${key} statsZh non-empty`).toBeGreaterThan(0);
+        expect(line, `${key} statsZh CJK`).toMatch(/[\u3400-\u9fff]/);
+      }
+    }
   });
 });

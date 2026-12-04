@@ -8,19 +8,24 @@ const POE2_TIMELESS_JEWEL_ZH: Readonly<Record<string, string>> = {
   'Undying Hate': '不朽之恨',
 };
 
-interface Poe2ConquerorKeystoneInfo {
+export interface Poe2ConquerorKeystoneInfo {
   nameEn: string;
   nameZh: string;
   stats: string[];
+  statsZh: string[];
 }
 
-const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeystoneInfo>> = {
+export const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeystoneInfo>> = {
   'heroic tragedy:vorana': {
     nameEn: 'Black Scythe Training',
-    nameZh: '黑镰训练',
+    nameZh: '黑镰的训练',
     stats: [
       'Strength provides no inherent bonus to Maximum Life',
       '1% increased maximum Energy Shield per 2 Strength',
+    ],
+    statsZh: [
+      '力量不再提供最大生命的固有加成',
+      '每 2 点力量使最大能量护盾提高 1%',
     ],
   },
   'heroic tragedy:medved': {
@@ -30,6 +35,10 @@ const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeystoneInf
       'Gain no inherent bonus from Dexterity',
       '1% increased Armour per 2 Dexterity',
     ],
+    statsZh: [
+      '敏捷不再提供固有加成',
+      '每 2 点敏捷使护甲提高 1%',
+    ],
   },
   'heroic tragedy:olroth': {
     nameEn: 'Knightly Tenets',
@@ -38,12 +47,19 @@ const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeystoneInf
       'Gain no inherent bonus from Intelligence',
       '1% increased Evasion Rating per 2 Intelligence',
     ],
+    statsZh: [
+      '智慧不再提供固有加成',
+      '每 2 点智慧使闪避值提高 1%',
+    ],
   },
   'undying hate:amanamu': {
     nameEn: 'Sacrifice of Flesh',
     nameZh: '血肉献祭',
     stats: [
       'When taking damage from Hits, 20% of Life Loss is prevented, then 150% of Life Loss prevented this way is Lost over 4 seconds',
+    ],
+    statsZh: [
+      '承受击中伤害时，阻止 20% 生命损失，随后在 4 秒内逐渐失去等同于被阻止生命损失 150% 的生命',
     ],
   },
   'undying hate:kulemak': {
@@ -53,6 +69,10 @@ const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeystoneInf
       'You deal 1% more Damage per 2 total Power of your Undead Minions',
       'Undead Minions have 25% less maximum Life',
     ],
+    statsZh: [
+      '你的亡灵召唤生物每有 2 点总强度，你造成的伤害总增 1%',
+      '亡灵召唤生物的最大生命总降 25%',
+    ],
   },
   'undying hate:kurgal': {
     nameEn: 'Sacrifice of Mind',
@@ -60,6 +80,10 @@ const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeystoneInf
     stats: [
       'Mana Recovery from Regeneration Overflows maximum Mana',
       '50% less Mana Regeneration Rate',
+    ],
+    statsZh: [
+      '魔力再生提供的魔力回复可溢出最大魔力',
+      '魔力再生速度总降 50%',
     ],
   },
   'undying hate:tecrod': {
@@ -69,6 +93,10 @@ const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeystoneInf
       'Regenerate 1 Life per second per 16 Life spent in the past 4 seconds',
       '20% more Life Cost of Skills',
     ],
+    statsZh: [
+      '过去 4 秒内每消耗 16 点生命，每秒再生 1 点生命',
+      '技能的生命消耗总增 20%',
+    ],
   },
   'undying hate:ulaman': {
     nameEn: 'Sacrifice of Sight',
@@ -76,11 +104,14 @@ const POE2_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe2ConquerorKeystoneInf
     stats: [
       'Projectiles do one of the following at random: Fork an additional time, Chain an additional time, Chain from Terrain an additional time, Cannot collide with targets',
     ],
+    statsZh: [
+      '投射物随机触发以下效果之一：额外分裂 1 次、额外连锁 1 次、从地形额外连锁 1 次、无法与目标碰撞',
+    ],
   },
 };
 
 const POE2_KEYSTONE_ID_ZH: Readonly<Record<string, string>> = {
-  kalguur_keystone_1: '黑镰训练',
+  kalguur_keystone_1: '黑镰的训练',
   kalguur_keystone_2: '循环教诲',
   kalguur_keystone_3: '骑士信条',
   abyss_keystone_1: '血肉献祭',
@@ -176,6 +207,7 @@ export function buildPoe2TimelessNodeAnnotations(
           nameEn: dataKs.name,
           nameZh: POE2_KEYSTONE_ID_ZH[dataKs.keystoneId] ?? builtInKs?.nameZh ?? dataKs.name,
           stats: [...dataKs.stats],
+          statsZh: builtInKs ? [...builtInKs.statsZh] : [],
         }
       : builtInKs;
 
@@ -202,6 +234,7 @@ export function buildPoe2TimelessNodeAnnotations(
           newNameEn: resolvedKs.nameEn,
           newNameZh: resolvedKs.nameZh,
           stats: [...resolvedKs.stats],
+          ...(resolvedKs.statsZh.length > 0 ? { statsZh: [...resolvedKs.statsZh] } : {}),
         });
         continue;
       }

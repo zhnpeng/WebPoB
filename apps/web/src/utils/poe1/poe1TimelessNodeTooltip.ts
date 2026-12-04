@@ -20,7 +20,7 @@ const POE1_TIMELESS_JEWEL_ZH: Readonly<Record<string, string>> = {
   'Extinguishing Grasp': '湮灭之握',
   'Baleful Dominion': '祸害统治',
   'Destructive Aspiration': '毁灭之志',
-  'Reclaimed Malevolence': '重塑怨毒',
+  'Reclaimed Malevolence': '再造恶意',
 };
 
 type Poe1TimelessJewelKey = Parameters<typeof resolveTimelessJewelLutFiles>[0]['jewelKey'];
@@ -39,19 +39,24 @@ const POE1_JEWEL_TYPE_TO_KEY: Readonly<Record<string, Poe1TimelessJewelKey>> = {
   'Reclaimed Malevolence': 'reclaimedMalevolence',
 };
 
-interface Poe1ConquerorKeystoneInfo {
+export interface Poe1ConquerorKeystoneInfo {
   nameEn: string;
   nameZh: string;
   stats: string[];
+  statsZh: string[];
 }
 
-const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInfo>> = {
+export const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInfo>> = {
   'glorious vanity:doryani': {
     nameEn: 'Corrupted Soul',
     nameZh: '腐化之魂',
     stats: [
       '50% of Non-Chaos Damage taken bypasses Energy Shield',
       'Gain 15% of Maximum Life as Extra Maximum Energy Shield',
+    ],
+    statsZh: [
+      '受到的 50% 非混沌伤害无视能量护盾',
+      '获得等同于 15% 最大生命的额外最大能量护盾',
     ],
   },
   'glorious vanity:xibaqua': {
@@ -61,6 +66,11 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
       'All Damage taken bypasses Energy Shield',
       '50% of Elemental Damage taken as Chaos Damage',
       '+5% to maximum Chaos Resistance',
+    ],
+    statsZh: [
+      '受到的所有伤害无视能量护盾',
+      '受到的元素伤害有 50% 转为混沌伤害',
+      '+5% 最大混沌抗性',
     ],
   },
   'glorious vanity:ahuana': {
@@ -73,6 +83,13 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
       'Life Leech effects are not removed at Full Life',
       'Life Leech effects Recover Energy Shield instead while on Full Life',
     ],
+    statsZh: [
+      '能量护盾初始值为 0',
+      '无法充能或再生能量护盾',
+      '每秒损失 5% 能量护盾',
+      '满血时生命偷取效果不会移除',
+      '满血时生命偷取改为回复能量护盾',
+    ],
   },
   'lethal pride:kaom': {
     nameEn: 'Strength of Blood',
@@ -80,6 +97,10 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
     stats: [
       'Life Recovery from Non-Instant Leech is not applied',
       '2% additional Physical Damage Reduction for every 3% Life Recovery per second from Leech',
+    ],
+    statsZh: [
+      '非瞬发偷取提供的生命回复不生效',
+      '每有 3% 来自偷取的每秒生命回复，获得 2% 额外物理伤害减免',
     ],
   },
   'lethal pride:rakiata': {
@@ -89,6 +110,11 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
       '50% of Cold and Lightning Damage taken as Fire Damage',
       '50% less Cold Resistance',
       '50% less Lightning Resistance',
+    ],
+    statsZh: [
+      '受到的冰霜和闪电伤害有 50% 转为火焰伤害',
+      '冰霜抗性总降 50%',
+      '闪电抗性总降 50%',
     ],
   },
   'lethal pride:akoya': {
@@ -100,11 +126,18 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
       'Does not delay Inherent Loss of Rage',
       'Skills Cost +3 Rage',
     ],
+    statsZh: [
+      '魔力再生提供的魔力回复不生效',
+      '每有 25 点每秒魔力再生，每秒再生 1 点盛怒',
+      '不会延迟盛怒的固有衰减',
+      '技能消耗 +3 盛怒',
+    ],
   },
   'brutal restraint:balbala': {
     nameEn: 'The Traitor',
     nameZh: '叛徒',
     stats: ['Flasks Gain 4 Charges per empty Flask Slot every 5 seconds'],
+    statsZh: ['每空置一个药剂栏，每 5 秒为药剂回复 4 点充能'],
   },
   'brutal restraint:asenath': {
     nameEn: 'Dance with Death',
@@ -115,6 +148,12 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
       'Your Damage with Critical Strikes is Lucky',
       "Enemies' Damage with Critical Strikes against you is Lucky",
     ],
+    statsZh: [
+      '无法装备头部护甲',
+      '你的暴击率变为幸运',
+      '你的暴击伤害变为幸运',
+      '敌人对你造成的暴击伤害变为幸运',
+    ],
   },
   'brutal restraint:nasima': {
     nameEn: 'Second Sight',
@@ -124,6 +163,11 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
       'Blind does not affect your Light Radius',
       '25% more Melee Critical Strike Chance while Blinded',
     ],
+    statsZh: [
+      '你处于致盲状态',
+      '致盲不再影响你的照亮范围',
+      '处于致盲状态时近战暴击率总增 25%',
+    ],
   },
   'militant faith:dominus': {
     nameEn: 'Inner Conviction',
@@ -131,6 +175,10 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
     stats: [
       '3% more Spell Damage per Power Charge',
       'Gain Power Charges instead of Frenzy Charges',
+    ],
+    statsZh: [
+      '每个暴击球使法术伤害总增 3%',
+      '获得暴击球而非狂怒球',
     ],
   },
   'militant faith:maxarius': {
@@ -140,11 +188,16 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
       'Armour applies to Fire, Cold and Lightning Damage taken from Hits instead of Physical Damage',
       '-15% to all maximum Elemental Resistances',
     ],
+    statsZh: [
+      '护甲改为应用于承受的击中火焰、冰霜和闪电伤害，而非物理伤害',
+      '-15% 所有最大元素抗性',
+    ],
   },
   'militant faith:avarius': {
     nameEn: 'Power of Purpose',
     nameZh: '信念之力',
     stats: ['80% of Maximum Mana is converted to twice that much Armour'],
+    statsZh: ['80% 最大魔力转化为其两倍数值的护甲'],
   },
   'elegant hubris:cadiro': {
     nameEn: 'Supreme Decadence',
@@ -152,6 +205,10 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
     stats: [
       'Life Recovery from Flasks also applies to Energy Shield',
       '30% less Life Recovery from Flasks',
+    ],
+    statsZh: [
+      '药剂的生命回复同时作用于能量护盾',
+      '药剂的生命回复总降 30%',
     ],
   },
   'elegant hubris:victario': {
@@ -161,35 +218,52 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
       'Nearby Allies and Enemies Share Charges with you',
       'Enemies Hitting you have 10% chance to gain an Endurance, Frenzy or Power Charge',
     ],
+    statsZh: [
+      '周围的友军和敌人与你共享充能球',
+      '击中你的敌人有 10% 几率获得耐力球、狂怒球或暴击球',
+    ],
   },
   'elegant hubris:caspiro': {
     nameEn: 'Supreme Ostentation',
     nameZh: '极致浮夸',
     stats: ['Ignore Attribute Requirements', 'Gain no inherent bonuses from Attributes'],
+    statsZh: ['无视属性需求', '不再获得属性提供的固有加成'],
   },
   'heroic tragedy:vorana': {
     nameEn: 'Black Scythe Training',
-    nameZh: '黑镰训练',
+    nameZh: '黑镰的训练',
     stats: [
       'Removes all Energy Shield',
       'Chance to Evade Hits is based off of 200% of your Ward instead of your Evasion Rating',
       'Physical Damage Reduction from Hits is based off of 200% of your Ward instead of your Armour',
+    ],
+    statsZh: [
+      '移除所有能量护盾',
+      '闪避击中几率改为基于 200% 结界而非闪避值',
+      '击中物理伤害减免改为基于 200% 结界而非护甲',
     ],
   },
   'heroic tragedy:medved': {
     nameEn: 'Unbreaking',
     nameZh: '不破之志',
     stats: ['40% less Ward', 'Ward has a 60% chance to not Break'],
+    statsZh: ['结界总降 40%', '结界有 60% 几率不会破碎'],
   },
   'heroic tragedy:olroth': {
     nameEn: 'Knightly Vow',
     nameZh: '骑士誓言',
     stats: ['Knightly Vow'],
+    statsZh: ['骑士誓言'],
   },
   'heroic tragedy:uhtred': {
     nameEn: 'Celestial Mathematics',
     nameZh: '星界算术',
-    stats: ['Celestial Mathematics'],
+    stats: [
+      'While you have Unbroken Ward, your next non-channelling Attack you Use yourself breaks your Ward to gain Added Cold Damage equal to 15% of Ward',
+    ],
+    statsZh: [
+      '拥有未破碎的结界时，你亲自使用的下一次非引导攻击会击碎结界，获得等同于 15% 结界的附加冰霜伤害',
+    ],
   },
   'festering vengeance:tecrod': {
     nameEn: 'Overwhelming Hate',
@@ -197,6 +271,10 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
     stats: [
       '20% less maximum Life',
       'Increases and reductions to Maximum Life also apply to Maximum Rage at 20% Value',
+    ],
+    statsZh: [
+      '最大生命总降 20%',
+      '最大生命的提高与降低同样以 20% 效用作用于盛怒上限',
     ],
   },
   'extinguishing grasp:ulaman': {
@@ -206,11 +284,16 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
       'Take 15% more damage from Non-Critical Strikes',
       'Take 30% less damage from Critical Strikes',
     ],
+    statsZh: [
+      '承受非暴击伤害总增 15%',
+      '承受暴击伤害总降 30%',
+    ],
   },
   'baleful dominion:kurgal': {
     nameEn: 'Reconstructed Essence',
     nameZh: '重构精华',
     stats: ['Life Recoup also recovers Mana', '50% less recovery from Recoup'],
+    statsZh: ['生命补偿同样回复魔力', '补偿提供的回复总降 50%'],
   },
   'destructive aspiration:amanamu': {
     nameEn: 'The Loyal Few',
@@ -220,6 +303,12 @@ const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeystoneInf
       'Minions deal 10% more Damage while you have a Skeleton',
       'Minions gain 10% of Non-Chaos Damage as extra Chaos Damage while you have a Spectre',
       'Maximum number of raised Spectres, Skeletons and Zombies is 1',
+    ],
+    statsZh: [
+      '拥有魔卫时，召唤生物承受伤害总降 10%',
+      '拥有魔侍时，召唤生物造成伤害总增 10%',
+      '拥有灵体时，召唤生物获得等同于 10% 非混沌伤害的额外混沌伤害',
+      '魔卫、魔侍与灵体的召唤数量上限均为 1',
     ],
   },
 };
@@ -363,6 +452,7 @@ export function buildPoe1TimelessNodeAnnotations(
           newNameEn: conquerorKs.nameEn,
           newNameZh: conquerorKs.nameZh,
           stats: [...conquerorKs.stats],
+          statsZh: [...conquerorKs.statsZh],
         });
         continue;
       }
