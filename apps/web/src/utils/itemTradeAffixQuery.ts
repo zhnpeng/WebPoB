@@ -1,0 +1,926 @@
+import type { EquipmentSlotId, GameId, Item } from '@webpob/core';
+import { resolveBaseItemName } from '@webpob/data';
+import { normalizeStatLineToEn } from '@webpob/i18n';
+import {
+  getDefaultTradeStatus,
+  resolveLocalizedItemDisplay,
+  type TradeRealm,
+  type TradeStatusOption,
+} from './itemDisplayName';
+import { slotTradeCategory } from './tradeWeightedSum';
+
+export type AffixOrigin = 'implicit' | 'explicit' | 'crafted';
+export type AffixMinPreset = '100' | '80' | 'none';
+
+export interface ExtractedTradeAffix {
+  id: string;
+  origin: AffixOrigin;
+  rawLine: string;
+  canonicalEn: string;
+  matched: boolean;
+  statId?: string;
+  labelEn?: string;
+  labelZh?: string;
+  rawValue?: number;
+  minValue?: number;
+  enabled: boolean;
+  isRange?: boolean;
+}
+
+interface TradeAffixRule {
+  pattern: RegExp;
+  statId: string;
+  /** Optional stat ID override when origin === 'implicit' (only verified official implicit IDs). */
+  implicitStatId?: string;
+  /** Optional stat ID override when item is a weapon (local weapon mods). */
+  weaponStatId?: string;
+  labelEn: string;
+  labelZh: string;
+  game?: GameId;
+  /** True when the regex captures two numbers `[min, max]` to average for Trade API filtering. */
+  isRange?: boolean;
+  /** True when the stat is a pseudo aggregate (valid across implicit/explicit/crafted). */
+  isPseudo?: boolean;
+}
+
+const HAS_CJK_RE = /[\u3400-\u9fff]/;
+
+/**
+ * Verified official Trade API stat IDs cross-checked against live Tencent CN
+ * `/api/trade/data/stats` (PoE 1) and `/api/trade2/data/stats` (PoE 2).
+ *
+ * Cross-bucket core defenses/resists/attributes use `pseudo.pseudo_total_*` so
+ * implicit, explicit, fractured, and crafted mods all match real listings cleanly.
+ */
+const AFFIX_RULES: readonly TradeAffixRule[] = [
+  // --- Life / Mana / Energy Shield / Spirit ---
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to maximum Life$/i,
+    statId: 'pseudo.pseudo_total_life',
+    labelEn: 'Total Maximum Life',
+    labelZh: '总最大生命',
+    isPseudo: true,
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased maximum Life$/i,
+    statId: 'explicit.stat_983749596',
+    labelEn: '% increased Maximum Life',
+    labelZh: '最大生命提高 %',
+  },
+  {
+    pattern: /^Regenerate (\d+(?:\.\d+)?) Life per second$/i,
+    statId: 'explicit.stat_3325883026',
+    labelEn: 'Life Regeneration per second',
+    labelZh: '每秒生命再生',
+  },
+  {
+    pattern: /^Regenerate (\d+(?:\.\d+)?)% of Life per second$/i,
+    statId: 'explicit.stat_836936635',
+    labelEn: '% of Life Regenerated per second',
+    labelZh: '每秒再生生命 %',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to maximum Mana$/i,
+    statId: 'pseudo.pseudo_total_mana',
+    labelEn: 'Total Maximum Mana',
+    labelZh: '总最大魔力',
+    isPseudo: true,
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Mana Regeneration Rate$/i,
+    statId: 'explicit.stat_789117908',
+    labelEn: '% increased Mana Regeneration Rate',
+    labelZh: '魔力再生速度提高 %',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to maximum Energy Shield$/i,
+    statId: 'pseudo.pseudo_total_energy_shield',
+    labelEn: 'Total Maximum Energy Shield',
+    labelZh: '总最大能量护盾',
+    isPseudo: true,
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased (?:maximum )?Energy Shield$/i,
+    statId: 'pseudo.pseudo_increased_energy_shield',
+    labelEn: '% increased Energy Shield',
+    labelZh: '能量护盾提高 %',
+    isPseudo: true,
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to Spirit$/i,
+    statId: 'explicit.stat_3981240776',
+    implicitStatId: 'implicit.stat_3981240776',
+    labelEn: '+ to Spirit',
+    labelZh: '精魂',
+    game: 'poe2',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Spirit$/i,
+    statId: 'explicit.stat_3984865854',
+    labelEn: '% increased Spirit',
+    labelZh: '精魂提高 %',
+    game: 'poe2',
+  },
+
+  // --- Armour / Evasion / Suppression / Accuracy ---
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to Armour$/i,
+    statId: 'explicit.stat_809229260',
+    labelEn: '+ to Armour',
+    labelZh: '护甲',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Armour$/i,
+    statId: 'explicit.stat_1062208444',
+    labelEn: '% increased Armour',
+    labelZh: '护甲提高 %',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to Evasion Rating$/i,
+    statId: 'explicit.stat_2144192055',
+    labelEn: '+ to Evasion Rating',
+    labelZh: '闪避值',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Evasion Rating$/i,
+    statId: 'explicit.stat_124859000',
+    labelEn: '% increased Evasion Rating',
+    labelZh: '闪避值提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Armour and Evasion$/i,
+    statId: 'explicit.stat_2451402625',
+    labelEn: '% increased Armour and Evasion',
+    labelZh: '护甲与闪避提高 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Armour and Energy Shield$/i,
+    statId: 'explicit.stat_3321629045',
+    labelEn: '% increased Armour and Energy Shield',
+    labelZh: '护甲与能量护盾提高 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Evasion and Energy Shield$/i,
+    statId: 'explicit.stat_1999113824',
+    labelEn: '% increased Evasion and Energy Shield',
+    labelZh: '闪避与能量护盾提高 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% chance to Suppress Spell Damage$/i,
+    statId: 'explicit.stat_3680664274',
+    labelEn: 'Chance to Suppress Spell Damage',
+    labelZh: '法术伤害压制率 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to Accuracy Rating$/i,
+    statId: 'explicit.stat_803737631',
+    labelEn: '+ to Accuracy Rating',
+    labelZh: '命中值',
+  },
+
+  // --- Resistances (Pseudo total works across implicit/explicit/crafted in both PoE 1 & PoE 2) ---
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Fire Resistance$/i,
+    statId: 'pseudo.pseudo_total_fire_resistance',
+    labelEn: 'Total Fire Resistance',
+    labelZh: '总火焰抗性',
+    isPseudo: true,
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Cold Resistance$/i,
+    statId: 'pseudo.pseudo_total_cold_resistance',
+    labelEn: 'Total Cold Resistance',
+    labelZh: '总冰霜抗性',
+    isPseudo: true,
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Lightning Resistance$/i,
+    statId: 'pseudo.pseudo_total_lightning_resistance',
+    labelEn: 'Total Lightning Resistance',
+    labelZh: '总闪电抗性',
+    isPseudo: true,
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to all Elemental Resistances$/i,
+    statId: 'pseudo.pseudo_total_all_elemental_resistances',
+    labelEn: 'Total All Elemental Resistances',
+    labelZh: '所有元素抗性总和',
+    isPseudo: true,
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Chaos Resistance$/i,
+    statId: 'pseudo.pseudo_total_chaos_resistance',
+    labelEn: 'Total Chaos Resistance',
+    labelZh: '总混沌抗性',
+    isPseudo: true,
+  },
+
+  // --- Attributes ---
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to Strength$/i,
+    statId: 'pseudo.pseudo_total_strength',
+    labelEn: 'Total Strength',
+    labelZh: '总力量',
+    isPseudo: true,
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to Dexterity$/i,
+    statId: 'pseudo.pseudo_total_dexterity',
+    labelEn: 'Total Dexterity',
+    labelZh: '总敏捷',
+    isPseudo: true,
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to Intelligence$/i,
+    statId: 'pseudo.pseudo_total_intelligence',
+    labelEn: 'Total Intelligence',
+    labelZh: '总智慧',
+    isPseudo: true,
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?) to all Attributes$/i,
+    statId: 'pseudo.pseudo_total_all_attributes',
+    labelEn: 'Total All Attributes',
+    labelZh: '总全属性',
+    isPseudo: true,
+  },
+
+  // --- Speed & Movement ---
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Attack Speed$/i,
+    statId: 'explicit.stat_681332047',
+    weaponStatId: 'explicit.stat_210067635',
+    labelEn: '% increased Attack Speed',
+    labelZh: '攻击速度提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Cast Speed$/i,
+    statId: 'explicit.stat_2891184298',
+    labelEn: '% increased Cast Speed',
+    labelZh: '施法速度提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Movement Speed$/i,
+    statId: 'pseudo.pseudo_increased_movement_speed',
+    labelEn: '% increased Movement Speed',
+    labelZh: '移动速度提高 %',
+    isPseudo: true,
+  },
+
+  // --- Critical Chance & Multiplier ---
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased (?:Global )?Critical (?:Strike|Hit) Chance$/i,
+    statId: 'explicit.stat_587431675',
+    labelEn: '% increased Critical Chance',
+    labelZh: '暴击率提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Critical (?:Strike|Hit) Chance for Spells$/i,
+    statId: 'explicit.stat_737908626',
+    labelEn: '% increased Spell Critical Chance',
+    labelZh: '法术暴击率提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Spell Critical (?:Strike|Hit) Chance$/i,
+    statId: 'explicit.stat_737908626',
+    labelEn: '% increased Spell Critical Chance',
+    labelZh: '法术暴击率提高 %',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Global Critical Strike Multiplier$/i,
+    statId: 'explicit.stat_3556824919',
+    labelEn: '+% Global Critical Strike Multiplier',
+    labelZh: '全域暴击伤害加成 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^(?:\+(\d+(?:\.\d+)?)% to (?:Global )?Critical Damage Bonus|(\d+(?:\.\d+)?)% increased Critical Damage Bonus)$/i,
+    statId: 'explicit.stat_3556824919',
+    labelEn: 'Critical Damage Bonus %',
+    labelZh: '暴击伤害加成 %',
+    game: 'poe2',
+  },
+
+  // --- Increased Damage % ---
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Physical Damage$/i,
+    statId: 'explicit.stat_1509134228',
+    labelEn: '% increased Physical Damage',
+    labelZh: '物理伤害提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Spell Damage$/i,
+    statId: 'explicit.stat_2974417149',
+    implicitStatId: 'implicit.stat_2974417149',
+    labelEn: '% increased Spell Damage',
+    labelZh: '法术伤害提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Elemental Damage with Attack Skills$/i,
+    statId: 'explicit.stat_387439868',
+    labelEn: '% increased Elemental Damage with Attack Skills',
+    labelZh: '攻击技能的元素伤害提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Elemental Damage$/i,
+    statId: 'explicit.stat_3141070085',
+    labelEn: '% increased Elemental Damage',
+    labelZh: '元素伤害提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Fire Damage$/i,
+    statId: 'explicit.stat_3962278098',
+    labelEn: '% increased Fire Damage',
+    labelZh: '火焰伤害提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Cold Damage$/i,
+    statId: 'explicit.stat_3291658075',
+    labelEn: '% increased Cold Damage',
+    labelZh: '冰霜伤害提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Lightning Damage$/i,
+    statId: 'explicit.stat_2231156303',
+    labelEn: '% increased Lightning Damage',
+    labelZh: '闪电伤害提高 %',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Chaos Damage$/i,
+    statId: 'explicit.stat_736967255',
+    labelEn: '% increased Chaos Damage',
+    labelZh: '混沌伤害提高 %',
+  },
+
+  // --- Flat Added Damage (Range: average of [min, max]) ---
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Physical Damage to Attacks$/i,
+    statId: 'explicit.stat_3032590688',
+    labelEn: 'Adds Physical Damage to Attacks',
+    labelZh: '攻击附加物理伤害',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Fire Damage to Attacks$/i,
+    statId: 'explicit.stat_1573130764',
+    labelEn: 'Adds Fire Damage to Attacks',
+    labelZh: '攻击附加火焰伤害',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Cold Damage to Attacks$/i,
+    statId: 'explicit.stat_4067062424',
+    labelEn: 'Adds Cold Damage to Attacks',
+    labelZh: '攻击附加冰霜伤害',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Lightning Damage to Attacks$/i,
+    statId: 'explicit.stat_1754445556',
+    labelEn: 'Adds Lightning Damage to Attacks',
+    labelZh: '攻击附加闪电伤害',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Chaos Damage to Attacks$/i,
+    statId: 'explicit.stat_674553446',
+    labelEn: 'Adds Chaos Damage to Attacks',
+    labelZh: '攻击附加混沌伤害',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Physical Damage to Spells$/i,
+    statId: 'explicit.stat_2435536961',
+    labelEn: 'Adds Physical Damage to Spells',
+    labelZh: '法术附加物理伤害',
+    game: 'poe1',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Fire Damage to Spells$/i,
+    statId: 'explicit.stat_1133016593',
+    labelEn: 'Adds Fire Damage to Spells',
+    labelZh: '法术附加火焰伤害',
+    game: 'poe1',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Cold Damage to Spells$/i,
+    statId: 'explicit.stat_2469416729',
+    labelEn: 'Adds Cold Damage to Spells',
+    labelZh: '法术附加冰霜伤害',
+    game: 'poe1',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Lightning Damage to Spells$/i,
+    statId: 'explicit.stat_2831165374',
+    labelEn: 'Adds Lightning Damage to Spells',
+    labelZh: '法术附加闪电伤害',
+    game: 'poe1',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Physical Damage$/i,
+    statId: 'explicit.stat_1940865751',
+    labelEn: 'Adds Physical Damage',
+    labelZh: '附加物理伤害',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Fire Damage$/i,
+    statId: 'explicit.stat_709508406',
+    labelEn: 'Adds Fire Damage',
+    labelZh: '附加火焰伤害',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Cold Damage$/i,
+    statId: 'explicit.stat_1037193709',
+    labelEn: 'Adds Cold Damage',
+    labelZh: '附加冰霜伤害',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Lightning Damage$/i,
+    statId: 'explicit.stat_3336890334',
+    labelEn: 'Adds Lightning Damage',
+    labelZh: '附加闪电伤害',
+    isRange: true,
+  },
+  {
+    pattern: /^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) Chaos Damage$/i,
+    statId: 'explicit.stat_2223678961',
+    labelEn: 'Adds Chaos Damage',
+    labelZh: '附加混沌伤害',
+    isRange: true,
+  },
+
+  // --- PoE 2 Gain as Extra Elemental/Chaos Damage ---
+  {
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Damage as Extra Fire Damage$/i,
+    statId: 'explicit.stat_3015669065',
+    labelEn: 'Gain % Damage as Extra Fire',
+    labelZh: '获得额外火焰伤害 %',
+    game: 'poe2',
+  },
+  {
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Damage as Extra Cold Damage$/i,
+    statId: 'explicit.stat_2505884597',
+    labelEn: 'Gain % Damage as Extra Cold',
+    labelZh: '获得额外冰霜伤害 %',
+    game: 'poe2',
+  },
+  {
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Damage as Extra Lightning Damage$/i,
+    statId: 'explicit.stat_3278136794',
+    labelEn: 'Gain % Damage as Extra Lightning',
+    labelZh: '获得额外闪电伤害 %',
+    game: 'poe2',
+  },
+  {
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Damage as Extra Chaos Damage$/i,
+    statId: 'explicit.stat_3398787959',
+    labelEn: 'Gain % Damage as Extra Chaos',
+    labelZh: '获得额外混沌伤害 %',
+    game: 'poe2',
+  },
+
+  // --- Skill / Gem Levels ---
+  {
+    pattern: /^\+(\d+) to Level of all Skill(?: Gem)?s$/i,
+    statId: 'explicit.stat_4283407333',
+    labelEn: '+ to Level of all Skill Gems / Skills',
+    labelZh: '所有技能等级',
+  },
+  {
+    pattern: /^\+(\d+) to Level of all Spell Skill(?: Gem)?s$/i,
+    statId: 'explicit.stat_124131830',
+    labelEn: '+ to Level of all Spell Skills',
+    labelZh: '所有法术技能等级',
+  },
+  {
+    pattern: /^\+(\d+) to Level of all Fire Spell Skill(?: Gem)?s$/i,
+    statId: 'explicit.stat_591105508',
+    labelEn: '+ to Level of all Fire Spell Skills',
+    labelZh: '所有火焰法术技能等级',
+  },
+  {
+    pattern: /^\+(\d+) to Level of all Cold Spell Skill(?: Gem)?s$/i,
+    statId: 'explicit.stat_2254480358',
+    labelEn: '+ to Level of all Cold Spell Skills',
+    labelZh: '所有冰霜法术技能等级',
+  },
+  {
+    pattern: /^\+(\d+) to Level of all Lightning Spell Skill(?: Gem)?s$/i,
+    statId: 'explicit.stat_1545858329',
+    labelEn: '+ to Level of all Lightning Spell Skills',
+    labelZh: '所有闪电法术技能等级',
+  },
+  {
+    pattern: /^\+(\d+) to Level of all Physical Spell Skill(?: Gem)?s$/i,
+    statId: 'explicit.stat_1600707273',
+    labelEn: '+ to Level of all Physical Spell Skills',
+    labelZh: '所有物理法术技能等级',
+  },
+  {
+    pattern: /^\+(\d+) to Level of all Chaos Spell Skill(?: Gem)?s$/i,
+    statId: 'explicit.stat_4226189338',
+    labelEn: '+ to Level of all Chaos Spell Skills',
+    labelZh: '所有混沌法术技能等级',
+  },
+  {
+    pattern: /^\+(\d+) to Level of all Minion Skill(?: Gem)?s$/i,
+    statId: 'explicit.stat_2162097452',
+    labelEn: '+ to Level of all Minion Skills',
+    labelZh: '所有召唤生物技能等级',
+  },
+  {
+    pattern: /^\+(\d+) to Level of all Melee Skills$/i,
+    statId: 'explicit.stat_9187492',
+    labelEn: '+ to Level of all Melee Skills',
+    labelZh: '所有近战技能等级',
+    game: 'poe2',
+  },
+  {
+    pattern: /^\+(\d+) to Level of all Projectile Skills$/i,
+    statId: 'explicit.stat_1202301673',
+    labelEn: '+ to Level of all Projectile Skills',
+    labelZh: '所有投射物技能等级',
+    game: 'poe2',
+  },
+
+  // --- DoT Multipliers (PoE 1) & Item Rarity ---
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Damage over Time Multiplier$/i,
+    statId: 'explicit.stat_3988349707',
+    labelEn: '+% Damage over Time Multiplier',
+    labelZh: '持续伤害加成 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Chaos Damage over Time Multiplier$/i,
+    statId: 'explicit.stat_4055307827',
+    labelEn: '+% Chaos Damage over Time Multiplier',
+    labelZh: '混沌持续伤害加成 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Physical Damage over Time Multiplier$/i,
+    statId: 'explicit.stat_1314617696',
+    labelEn: '+% Physical Damage over Time Multiplier',
+    labelZh: '物理持续伤害加成 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Fire Damage over Time Multiplier$/i,
+    statId: 'explicit.stat_3382807662',
+    labelEn: '+% Fire Damage over Time Multiplier',
+    labelZh: '火焰持续伤害加成 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Cold Damage over Time Multiplier$/i,
+    statId: 'explicit.stat_1950806024',
+    labelEn: '+% Cold Damage over Time Multiplier',
+    labelZh: '冰霜持续伤害加成 %',
+    game: 'poe1',
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% increased Rarity of Items found$/i,
+    statId: 'explicit.stat_3917489142',
+    labelEn: '% increased Rarity of Items found',
+    labelZh: '物品稀有度提高 %',
+  },
+];
+
+/**
+ * Exhaustive list of every verified Trade `stat.id` emitted by this module,
+ * split by game so schema contract verifiers can validate 100% of them live.
+ */
+export function listVerifiedTradeAffixStatIds(game: GameId): string[] {
+  const ids = new Set<string>();
+  for (const rule of AFFIX_RULES) {
+    if (rule.game && rule.game !== game) continue;
+    ids.add(rule.statId);
+    if (rule.weaponStatId) ids.add(rule.weaponStatId);
+    if (rule.implicitStatId && !(game === 'poe2' && rule.implicitStatId === 'implicit.stat_2974417149')) {
+      ids.add(rule.implicitStatId);
+    }
+  }
+  return [...ids].sort();
+}
+
+export function computePresetMinValue(
+  rawValue: number | undefined,
+  preset: AffixMinPreset,
+): number | undefined {
+  if (preset === 'none' || rawValue === undefined || !Number.isFinite(rawValue)) return undefined;
+  const factor = preset === '100' ? 1 : 0.8;
+  const scaled = Math.floor(rawValue * factor);
+  return scaled > 0 ? scaled : Math.max(1, Math.floor(rawValue));
+}
+
+function stripAffixMetadataTags(raw: string): {
+  cleaned: string;
+  isCrafted: boolean;
+  isRuneOrEnchant: boolean;
+} {
+  const isCrafted = /\{crafted\}/i.test(raw);
+  const isRuneOrEnchant = /\{(?:rune|enchant|scourge)\}/i.test(raw);
+  const cleaned = raw.replace(/\{[^}]*\}/g, '').replace(/\s+/g, ' ').trim();
+  return { cleaned, isCrafted, isRuneOrEnchant };
+}
+
+function isWeaponLikeItem(item: Item): boolean {
+  if (item.weaponStats) return true;
+  if (item.slotType === 'Weapon 1' || item.slotType === 'Weapon 1 Swap') return true;
+  return /\b(?:wand|staff|quarterstaff|bow|crossbow|sword|axe|mace|claw|dagger|sceptre|spear|flail)\b|法杖|长杖|长矛|弓|弩|剑|斧|锤|爪|匕首|短杖/i.test(
+    `${item.baseName} ${item.baseNameZh ?? ''}`,
+  );
+}
+
+/**
+ * Normalizes a localized (EN / zh-CN / zh-TW) or PoB-tagged affix line to canonical English
+ * and maps it to a verified official PoE 1 / PoE 2 Trade API `stat.id`.
+ */
+export function extractItemTradeAffixes(
+  item: Item,
+  game: GameId,
+  preset: AffixMinPreset = '80',
+): ExtractedTradeAffix[] {
+  const results: ExtractedTradeAffix[] = [];
+  const weaponLike = isWeaponLikeItem(item);
+  let seq = 0;
+
+  const processLines = (lines: readonly string[], defaultOrigin: AffixOrigin) => {
+    for (const raw of lines) {
+      for (const part of raw.split(/\r?\n/)) {
+        const { cleaned, isCrafted, isRuneOrEnchant } = stripAffixMetadataTags(part);
+        if (!cleaned || isRuneOrEnchant) continue;
+        if (/^(?:Corrupted|Mirrored|Unidentified|Split|Synthesised Item|已污染|已复制|未鉴定)$/i.test(cleaned)) {
+          continue;
+        }
+        const origin: AffixOrigin = isCrafted ? 'crafted' : defaultOrigin;
+        const canonicalEn = normalizeStatLineToEn(cleaned).trim();
+
+        let matchedRule: TradeAffixRule | undefined;
+        let matchResult: RegExpMatchArray | null = null;
+        for (const rule of AFFIX_RULES) {
+          if (rule.game && rule.game !== game) continue;
+          const m = canonicalEn.match(rule.pattern);
+          if (m) {
+            matchedRule = rule;
+            matchResult = m;
+            break;
+          }
+        }
+
+        if (matchedRule && matchResult) {
+          let statId: string | undefined;
+          if (matchedRule.isPseudo) {
+            statId = matchedRule.statId;
+          } else if (origin === 'implicit') {
+            // Only emit implicit stat IDs explicitly verified in the live Trade schema;
+            // never fabricate unverified `implicit.stat_*` IDs!
+            if (
+              matchedRule.implicitStatId &&
+              !(game === 'poe2' && matchedRule.implicitStatId === 'implicit.stat_2974417149')
+            ) {
+              statId = matchedRule.implicitStatId;
+            }
+          } else if (origin === 'crafted') {
+            // Non-pseudo crafted mods: skip rather than risking an unverified crafted.* ID
+            statId = undefined;
+          } else {
+            statId = weaponLike && matchedRule.weaponStatId ? matchedRule.weaponStatId : matchedRule.statId;
+          }
+
+          if (statId) {
+            let rawValue: number | undefined;
+            if (matchedRule.isRange) {
+              const lo = Number(matchResult[1]);
+              const hi = Number(matchResult[2]);
+              if (Number.isFinite(lo) && Number.isFinite(hi)) {
+                rawValue = (lo + hi) / 2;
+              }
+            } else {
+              const token = matchResult[1] ?? matchResult[2];
+              const parsed = Number(token);
+              if (Number.isFinite(parsed)) {
+                rawValue = parsed;
+              }
+            }
+
+            results.push({
+              id: `affix_${seq++}`,
+              origin,
+              rawLine: cleaned,
+              canonicalEn,
+              matched: true,
+              statId,
+              labelEn: matchedRule.labelEn,
+              labelZh: matchedRule.labelZh,
+              rawValue,
+              minValue: computePresetMinValue(rawValue, preset),
+              enabled: true,
+              isRange: Boolean(matchedRule.isRange),
+            });
+            continue;
+          }
+        }
+
+        results.push({
+          id: `affix_${seq++}`,
+          origin,
+          rawLine: cleaned,
+          canonicalEn,
+          matched: false,
+          enabled: false,
+        });
+      }
+    }
+  };
+
+  processLines(item.implicits, 'implicit');
+  processLines(item.explicits, 'explicit');
+
+  return results;
+}
+
+export function inferItemTradeCategory(
+  item: Item,
+  game: GameId,
+  slotOverride?: EquipmentSlotId,
+): string | undefined {
+  const slot = slotOverride ?? (item.slotType !== 'Any' ? item.slotType : undefined);
+  const hint = `${item.baseName ?? ''} ${item.baseNameZh ?? ''} ${item.name ?? ''}`;
+  if ((item.slotType as string) === 'Jewel' || /\bjewel\b|珠宝|珠寶|宝钻|寶鑽/i.test(hint)) return 'jewel';
+  if (slot) {
+    if (slot.startsWith('Flask')) return 'flask';
+    if (slot.startsWith('Charm')) return game === 'poe2' ? 'flask' : undefined;
+    return slotTradeCategory(slot, item, game);
+  }
+  if (/\bflask\b|药剂|藥劑/i.test(hint)) return 'flask';
+  if (/\bquiver\b|箭袋/i.test(hint)) return 'armour.quiver';
+  if (/\bfocus\b|法器/i.test(hint)) return game === 'poe2' ? 'armour.focus' : undefined;
+  if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return game === 'poe2' ? 'armour.buckler' : 'armour.shield';
+  if (/\bshield\b|盾/i.test(hint)) return 'armour.shield';
+  if (/\bring\b|戒指|指环/i.test(hint)) return 'accessory.ring';
+  if (/\bamulet\b|项链|護身符|护身符/i.test(hint)) return 'accessory.amulet';
+  if (/\bbelt\b|vise\b|腰带|腰帶/i.test(hint)) return 'accessory.belt';
+  if (item.weaponStats || isWeaponLikeItem(item)) return 'weapon';
+  return undefined;
+}
+
+export interface RareItemTradeQueryOptions {
+  item: Item;
+  game: GameId;
+  realm: TradeRealm;
+  league?: string;
+  status?: TradeStatusOption;
+  affixes: readonly ExtractedTradeAffix[];
+  restrictBaseType: boolean;
+  slotOverride?: EquipmentSlotId;
+  categoryOverride?: string;
+}
+
+export interface RareItemTradeQueryResult {
+  tradeUrl: string;
+  queryJson: string;
+  activeFilterCount: number;
+  resolvedType?: string;
+  resolvedCategory?: string;
+  payload: {
+    query: {
+      status: { option: TradeStatusOption };
+      type?: string;
+      filters?: {
+        type_filters: {
+          filters: {
+            category: { option: string };
+          };
+        };
+      };
+      stats?: Array<{
+        type: 'and';
+        filters: Array<{ id: string; value?: { min: number } }>;
+      }>;
+    };
+    sort: { price: 'asc' };
+  };
+}
+
+/**
+ * Builds an official PoE 1 / PoE 2 Trade search payload & URL for a Rare / Magic item
+ * carrying user-selected verified `stat.id` filters (merging duplicate stat IDs safely).
+ */
+export function buildRareItemTradeQuery(options: RareItemTradeQueryOptions): RareItemTradeQueryResult {
+  const {
+    item,
+    game,
+    realm,
+    league = '',
+    status,
+    affixes,
+    restrictBaseType,
+    slotOverride,
+    categoryOverride,
+  } = options;
+
+  const effectiveStatus: TradeStatusOption = status ?? getDefaultTradeStatus(realm);
+
+  let resolvedType: string | undefined;
+  if (restrictBaseType) {
+    if (realm === 'tencent') {
+      const zh = resolveLocalizedItemDisplay(item, 'zh-CN', game);
+      if (HAS_CJK_RE.test(zh.displayBase)) {
+        resolvedType = zh.displayBase.trim();
+      }
+    } else {
+      const enBase = HAS_CJK_RE.test(item.baseName)
+        ? (resolveBaseItemName(item.baseName, game) ?? item.baseName)
+        : item.baseName;
+      if (enBase.trim()) resolvedType = enBase.trim();
+    }
+  }
+
+  const resolvedCategory = !resolvedType
+    ? (categoryOverride ?? inferItemTradeCategory(item, game, slotOverride))
+    : undefined;
+
+  // Merge checked matched affixes sharing the same statId (e.g. implicit + explicit Life -> single pseudo_total_life)
+  const merged = new Map<string, { min?: number; hasMin: boolean }>();
+  for (const affix of affixes) {
+    if (!affix.matched || !affix.enabled || !affix.statId) continue;
+    const min =
+      affix.minValue !== undefined && Number.isFinite(affix.minValue) && affix.minValue > 0
+        ? Math.floor(affix.minValue)
+        : undefined;
+    const prev = merged.get(affix.statId);
+    if (!prev) {
+      merged.set(affix.statId, { min, hasMin: min !== undefined });
+    } else if (min !== undefined) {
+      merged.set(affix.statId, {
+        min: (prev.min ?? 0) + min,
+        hasMin: true,
+      });
+    }
+  }
+
+  const statFilters: Array<{ id: string; value?: { min: number } }> = [];
+  for (const [id, entry] of merged.entries()) {
+    statFilters.push(entry.hasMin && entry.min !== undefined ? { id, value: { min: entry.min } } : { id });
+  }
+
+  const payload: RareItemTradeQueryResult['payload'] = {
+    query: {
+      status: { option: effectiveStatus },
+      ...(resolvedType ? { type: resolvedType } : {}),
+      ...(resolvedCategory
+        ? {
+            filters: {
+              type_filters: {
+                filters: {
+                  category: { option: resolvedCategory },
+                },
+              },
+            },
+          }
+        : {}),
+      ...(statFilters.length > 0
+        ? {
+            stats: [{ type: 'and', filters: statFilters }],
+          }
+        : {}),
+    },
+    sort: { price: 'asc' },
+  };
+
+  const queryJson = JSON.stringify(payload);
+  const base =
+    game === 'poe2'
+      ? realm === 'tencent'
+        ? 'https://poe.game.qq.com/trade2/search/poe2'
+        : 'https://www.pathofexile.com/trade2/search/poe2'
+      : realm === 'tencent'
+        ? 'https://poe.game.qq.com/trade/search'
+        : 'https://www.pathofexile.com/trade/search';
+  const rawLeague = league.trim();
+  const normalizedLeague =
+    realm === 'tencent' && rawLeague.toLowerCase() === 'standard' ? '永久' : rawLeague;
+  const leagueSegment = normalizedLeague ? `/${encodeURIComponent(normalizedLeague)}` : '';
+
+  return {
+    tradeUrl: `${base}${leagueSegment}?q=${encodeURIComponent(queryJson)}`,
+    queryJson,
+    activeFilterCount: statFilters.length,
+    resolvedType,
+    resolvedCategory,
+    payload,
+  };
+}

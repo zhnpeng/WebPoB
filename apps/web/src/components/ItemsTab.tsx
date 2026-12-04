@@ -46,9 +46,16 @@ import { Poe2RuneEditorPanel } from './poe2/Poe2RuneEditorPanel';
 import { ItemSubSocketInspector } from './ItemSubSocketInspector';
 import { RareWorkbenchPanel } from './RareWorkbenchPanel';
 import { getJewelTransparencyHint } from '../utils/jewelHints';
+import {
+  buildRareItemTradeQuery,
+  extractItemTradeAffixes,
+} from '../utils/itemTradeAffixQuery';
 
 const TradeWeightedSumModal = lazyWithRetry(() =>
   import('./TradeWeightedSumModal').then(m => ({ default: m.TradeWeightedSumModal })),
+);
+const RareItemTradeModal = lazyWithRetry(() =>
+  import('./RareItemTradeModal').then(m => ({ default: m.RareItemTradeModal })),
 );
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
 const EndgameJewelBuilderModal = lazyWithRetry(() =>
@@ -142,6 +149,11 @@ export function ItemsTab() {
   const [tradeRealm, setTradeRealm] = useState<TradeRealm>(() =>
     locale === 'zh-CN' ? 'tencent' : 'intl',
   );
+  const [rareTradeTarget, setRareTradeTarget] = useState<{
+    item: Item;
+    slot?: EquipmentSlotId;
+  } | null>(null);
+  const closeRareTrade = useCallback(() => setRareTradeTarget(null), []);
 
   useEffect(() => {
     setTradeRealm(locale === 'zh-CN' ? 'tencent' : 'intl');
@@ -1024,6 +1036,17 @@ export function ItemsTab() {
               <TradeWeightedSumModal selectedSlot={selectedSlot} onClose={closeTradeWeighted} />
             </Suspense>
           )}
+          {rareTradeTarget && (
+            <Suspense fallback={null}>
+              <RareItemTradeModal
+                item={rareTradeTarget.item}
+                slotOverride={rareTradeTarget.slot}
+                initialRealm={tradeRealm}
+                onRealmChange={setTradeRealm}
+                onClose={closeRareTrade}
+              />
+            </Suspense>
+          )}
           {endgameJewelOpen && build.game === 'poe1' && (
             <Suspense fallback={null}>
               <EndgameJewelBuilderModal
@@ -1116,15 +1139,36 @@ export function ItemsTab() {
                     </div>
                     <a
                       data-testid="jewel-trade-search-link"
-                      href={buildItemTradeSearchUrl(activeJewelEntry.item, build.game, {
-                        realm: tradeRealm,
-                      })}
+                      href={
+                        activeJewelEntry.item.rarity === 'RARE' || activeJewelEntry.item.rarity === 'MAGIC'
+                          ? buildRareItemTradeQuery({
+                              item: activeJewelEntry.item,
+                              game: build.game,
+                              realm: tradeRealm,
+                              affixes: extractItemTradeAffixes(activeJewelEntry.item, build.game, '80'),
+                              restrictBaseType: true,
+                            }).tradeUrl
+                          : buildItemTradeSearchUrl(activeJewelEntry.item, build.game, {
+                              realm: tradeRealm,
+                            })
+                      }
+                      onClick={(e) => {
+                        if (
+                          activeJewelEntry.item &&
+                          (activeJewelEntry.item.rarity === 'RARE' || activeJewelEntry.item.rarity === 'MAGIC')
+                        ) {
+                          e.preventDefault();
+                          setRareTradeTarget({ item: activeJewelEntry.item });
+                        }
+                      }}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35"
                     >
                       <ExternalLink className="w-3 h-3" />
-                      {uiText(locale, '市集搜索', 'Trade')}
+                      {activeJewelEntry.item.rarity === 'RARE' || activeJewelEntry.item.rarity === 'MAGIC'
+                        ? uiText(locale, '带词缀查市集', 'Trade w/ Affixes', '帶詞綴查市集')
+                        : uiText(locale, '市集搜索', 'Trade')}
                     </a>
                     <button
                       type="button"
@@ -1297,15 +1341,34 @@ export function ItemsTab() {
                 </div>
                 <a
                   data-testid="item-trade-search-link"
-                  href={buildItemTradeSearchUrl(equippedItem, build.game, {
-                    realm: tradeRealm,
-                  })}
+                  href={
+                    equippedItem.rarity === 'RARE' || equippedItem.rarity === 'MAGIC'
+                      ? buildRareItemTradeQuery({
+                          item: equippedItem,
+                          game: build.game,
+                          realm: tradeRealm,
+                          affixes: extractItemTradeAffixes(equippedItem, build.game, '80'),
+                          restrictBaseType: true,
+                          slotOverride: selectedSlot,
+                        }).tradeUrl
+                      : buildItemTradeSearchUrl(equippedItem, build.game, {
+                          realm: tradeRealm,
+                        })
+                  }
+                  onClick={(e) => {
+                    if (equippedItem.rarity === 'RARE' || equippedItem.rarity === 'MAGIC') {
+                      e.preventDefault();
+                      setRareTradeTarget({ item: equippedItem, slot: selectedSlot });
+                    }
+                  }}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35"
                 >
                   <ExternalLink className="w-3 h-3" />
-                  {uiText(locale, '市集搜索', 'Trade')}
+                  {equippedItem.rarity === 'RARE' || equippedItem.rarity === 'MAGIC'
+                    ? uiText(locale, '带词缀查市集', 'Trade w/ Affixes', '帶詞綴查市集')
+                    : uiText(locale, '市集搜索', 'Trade')}
                 </a>
                 <span className="text-[11px] font-mono text-zinc-400">
                   Q{equippedItem.quality}%

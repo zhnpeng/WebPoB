@@ -1,0 +1,181 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Item, PassiveTreeData } from '@webpob/core';
+import {
+  createEmptyBuild,
+  getTreeForGame,
+  hydrateCompactTree,
+  registerTreeData,
+  type CompactTreePayload,
+} from '@webpob/data';
+import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
+import { buildPoe1TimelessNodeAnnotations } from './poe1TimelessNodeTooltip';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const dataDir = path.resolve(__dirname, '../../../public/data');
+
+let poe1Tree: PassiveTreeData;
+
+beforeAll(() => {
+  const raw = JSON.parse(
+    fs.readFileSync(path.join(dataDir, 'poe1-tree-3_30.json'), 'utf8'),
+  ) as CompactTreePayload;
+  registerTreeData(hydrateCompactTree(raw));
+  poe1Tree = getTreeForGame('poe1', '3_30');
+});
+
+function findSocketNearKeystoneAndSmalls(tree: PassiveTreeData): {
+  socketId: number;
+  keystoneId: number;
+  smallId: number;
+  attrSmallId?: number;
+} {
+  const sockets = Object.values(tree.nodes).filter((n) => n.kind === 'jewel' && !n.ascendancyId);
+  const rSq = 1800 * 1800;
+  for (const sock of sockets) {
+    let keystoneId: number | undefined;
+    let smallId: number | undefined;
+    let attrSmallId: number | undefined;
+    for (const n of Object.values(tree.nodes)) {
+      if (n.id === sock.id || n.ascendancyId || n.kind === 'mastery' || n.kind === 'start' || n.kind === 'jewel') continue;
+      const dx = n.x - sock.x;
+      const dy = n.y - sock.y;
+      if (dx * dx + dy * dy > rSq) continue;
+      if (n.kind === 'keystone' && keystoneId === undefined) keystoneId = n.id;
+      if (n.kind === 'small') {
+        const isAttr = n.stats.length === 1 && /^\+(?:5|10) to (?:Strength|Dexterity|Intelligence)/i.test(n.stats[0]!);
+        if (isAttr && attrSmallId === undefined) attrSmallId = n.id;
+        if (!isAttr && smallId === undefined) smallId = n.id;
+      }
+    }
+    if (keystoneId !== undefined && smallId !== undefined && attrSmallId !== undefined) {
+      return { socketId: sock.id, keystoneId, smallId, attrSmallId };
+    }
+  }
+  throw new Error('Could not find PoE 1 jewel socket near keystone + smalls');
+}
+
+describe('PoE 1 Timeless Jewel node tooltip annotations', () => {
+  it('annotates Glorious Vanity replace-mode Conqueror Keystone and Vaal passives', () => {
+    const { socketId, keystoneId, smallId } = findSocketNearKeystoneAndSmalls(poe1Tree);
+    const build = createEmptyBuild('poe1');
+    const gv: Item = {
+      id: 'gv1',
+      name: 'Glorious Vanity',
+      nameZh: '光彩夺目',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        'Bathed in the blood of 4820 sacrificed in the name of Doryani',
+        'Passives in radius are Conquered by the Vaal',
+      ],
+    };
+    build.items[gv.id] = gv;
+    build.tree.socketedJewels = { [socketId]: gv.id };
+
+    const annotations = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
+    const ksAnn = annotations.get(keystoneId);
+    expect(ksAnn).toBeDefined();
+    expect(ksAnn!.mode).toBe('replace');
+    expect(ksAnn!.isKeystone).toBe(true);
+    expect(ksAnn!.newNameEn).toBe('Corrupted Soul');
+    expect(ksAnn!.newNameZh).toBe('腐化之魂');
+    expect(toTraditionalZh(ksAnn!.newNameZh!)).toBe('腐化之魂');
+    expect(ksAnn!.jewelNameZh).toBe('光彩夺目');
+    expect(ksAnn!.stats.length).toBeGreaterThanOrEqual(2);
+    // Localized CN stat renders cleanly
+    expect(localizeStatLine(ksAnn!.stats[0]!, 'zh-CN')).toMatch(/[\u3400-\u9fff]/);
+
+    const smallAnn = annotations.get(smallId);
+    expect(smallAnn).toBeDefined();
+    expect(smallAnn!.mode).toBe('replace');
+  });
+
+  it('annotates Lethal Pride add-mode (+2/+4 Strength) and Conqueror Keystone replacement', () => {
+    const { socketId, keystoneId, smallId, attrSmallId } = findSocketNearKeystoneAndSmalls(poe1Tree);
+    const build = createEmptyBuild('poe1');
+    const lp: Item = {
+      id: 'lp1',
+      name: 'Lethal Pride',
+      nameZh: '致命的骄傲',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        'Commanded leadership over 14210 warriors under Kaom',
+        'Passives in radius are Conquered by the Karui',
+      ],
+    };
+    build.items[lp.id] = lp;
+    build.tree.socketedJewels = { [socketId]: lp.id };
+
+    const annotations = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
+    const ksAnn = annotations.get(keystoneId);
+    expect(ksAnn?.mode).toBe('replace');
+    expect(ksAnn?.newNameEn).toBe('Strength of Blood');
+    expect(ksAnn?.newNameZh).toBe('血之力量');
+
+    const attrAnn = annotations.get(attrSmallId!);
+    expect(attrAnn?.mode).toBe('add');
+    expect(attrAnn?.stats).toContain('+2 to Strength');
+
+    const smallAnn = annotations.get(smallId);
+    expect(smallAnn?.mode).toBe('add');
+    expect(smallAnn?.stats).toContain('+4 to Strength');
+  });
+
+  it('annotates Militant Faith Devotion replacements/additions and Elegant Hubris small-node disablement', () => {
+    const { socketId, keystoneId, smallId, attrSmallId } = findSocketNearKeystoneAndSmalls(poe1Tree);
+    const build = createEmptyBuild('poe1');
+    const mf: Item = {
+      id: 'mf1',
+      name: 'Militant Faith',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        'Carved to glorify 5120 new faithful converted by High Templar Dominus',
+        'Passives in radius are Conquered by the Templars',
+      ],
+    };
+    build.items[mf.id] = mf;
+    build.tree.socketedJewels = { [socketId]: mf.id };
+
+    const mfAnns = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
+    expect(mfAnns.get(keystoneId)?.newNameEn).toBe('Inner Conviction');
+    expect(mfAnns.get(attrSmallId!)?.mode).toBe('replace');
+    expect(mfAnns.get(attrSmallId!)?.stats).toContain('+10 to Devotion');
+    expect(mfAnns.get(smallId)?.mode).toBe('add');
+    expect(mfAnns.get(smallId)?.stats).toContain('+5 to Devotion');
+
+    // Elegant Hubris disables small nodes
+    const eh: Item = {
+      id: 'eh1',
+      name: 'Elegant Hubris',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        'Commissioned 84200 coins to commemorate Caspiro',
+        'Passives in radius are Conquered by the Eternal Empire',
+      ],
+    };
+    build.items = { [eh.id]: eh };
+    build.tree.socketedJewels = { [socketId]: eh.id };
+    const ehAnns = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
+    expect(ehAnns.get(keystoneId)?.newNameEn).toBe('Supreme Ostentation');
+    expect(ehAnns.get(smallId)?.mode).toBe('replace');
+    expect(ehAnns.get(smallId)?.stats).toContain('Grants nothing');
+  });
+});
