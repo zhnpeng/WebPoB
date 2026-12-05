@@ -29,6 +29,8 @@ export interface SearchableTimelessMod {
 export interface TimelessSeedSearchParams {
   tree: PassiveTreeData; allocatedNodeIds: ReadonlySet<number> | number[]; socketNodeId: number;
   jewelKey: SearchableTimelessJewelKey; conqueror?: string; scope: 'allocated' | 'all_in_radius';
+  /** Optional explicit subset of target passive node IDs (e.g. Thread of Hope ring + manual checkboxes). */
+  selectedNodeIds?: readonly number[];
   /** Missing minCount means zero; weights rank preferences without requiring each modifier. */
   desiredMods: ReadonlyArray<{ modId: number; weight: number; minCount?: number }>;
   minTotalWeight?: number; exactSeed?: number; limit?: number; locale?: Locale;
@@ -177,7 +179,9 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
   if (!files.length) return [];
   const buffers = files.map(file => getTimelessLutBuffer(file));
   if (buffers.some(b => !b)) throw new Error('The Timeless Jewel seed table has not been loaded');
-  const cacheKey = JSON.stringify([jewelKey, socketNodeId, [...allocated].sort((a, b) => a - b), scope, desiredMods, params.minTotalWeight,
+  const selectedList = params.selectedNodeIds ? [...new Set(params.selectedNodeIds)].sort((a, b) => a - b) : null;
+  const selectedSet = selectedList ? new Set(selectedList) : null;
+  const cacheKey = JSON.stringify([jewelKey, socketNodeId, [...allocated].sort((a, b) => a - b), scope, selectedList, desiredMods, params.minTotalWeight,
     params.exactSeed, params.limit, locale, params.classId, params.ascendancyId, params.requiredAscendancyNotableId, params.conqueror,
     Object.values(tree.nodes).map(n => [n.id, n.x, n.y, n.kind, n.ascendancyId, n.name, n.adjacent])]);
   const cached = searchCache.get(tree)?.get(cacheKey);
@@ -190,7 +194,9 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
   const nodes = [...possible].map(id => tree.nodes[id]).filter((n): n is PassiveNode => Boolean(n && n.id < 65536 && !['start', 'jewel', 'mastery', 'keystone'].includes(n.kind)
     && (r2 ? true : n.kind === 'notable') && (r2 || distance(n, socket) <= data.radius ** 2)
     && (jewelKey === 'reclaimedMalevolence' ? path!.has(n.id) || Boolean(n.ascendancyId) : !n.ascendancyId)
-    && (scope === 'all_in_radius' || allocated.has(n.id) || (jewelKey === 'reclaimedMalevolence' && Boolean(n.ascendancyId)))));
+    && (selectedSet
+      ? selectedSet.has(n.id) || (jewelKey === 'reclaimedMalevolence' && Boolean(n.ascendancyId))
+      : (scope === 'all_in_radius' || allocated.has(n.id) || (jewelKey === 'reclaimedMalevolence' && Boolean(n.ascendancyId))))));
   const nodeSet = new Set(nodes.map(n => n.id)), indices = new Map(data.reachableNodeIds.map((id, i) => [id, i]));
   const globalIds = new Int32Array(256), valid = new Uint8Array(256);
   for (let byte = 0; byte < 256; byte++) {

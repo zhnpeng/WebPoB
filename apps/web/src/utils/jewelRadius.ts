@@ -2,6 +2,66 @@ import { getCleanItemModLines, stripItemModTags, type GameId, type Item, type Pa
 import { getJewelRadiusPx, getPoe2JewelRadiusBounds, resolveJewelRadiusLabel } from '@webpob/calc';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 
+export type Poe1ThreadOfHopeRingSize = 'Small' | 'Medium' | 'Large' | 'Very Large' | 'Massive';
+
+export const POE1_THREAD_OF_HOPE_RING_SIZES: readonly Poe1ThreadOfHopeRingSize[] = [
+  'Small',
+  'Medium',
+  'Large',
+  'Very Large',
+  'Massive',
+];
+
+/**
+ * Authoritative PoE 1 Thread of Hope annulus inner/outer radii (world px) from official PoB
+ * `Modules/Data.lua jewelRadii`, accounting for legacy (Small=800) vs 3.24+ (Small=960) scales.
+ */
+export function getPoe1ThreadOfHopeRingBounds(
+  size: Poe1ThreadOfHopeRingSize,
+  treeVersion?: string,
+): { inner: number; outer: number } {
+  const index = Math.max(0, POE1_THREAD_OF_HOPE_RING_SIZES.indexOf(size));
+  const legacy = getJewelRadiusPx('Small', 'poe1', treeVersion) === 800;
+  const table: ReadonlyArray<readonly [number, number]> = legacy
+    ? [[850, 1100], [1150, 1400], [1450, 1700], [1750, 2000], [1750, 2000]]
+    : [[960, 1320], [1320, 1680], [1680, 2040], [2040, 2400], [2400, 2880]];
+  const [inner, outer] = table[index]!;
+  return { inner, outer };
+}
+
+/**
+ * Extracts the PoE 1 Thread of Hope ring size from an item's mod lines / rawText.
+ * Returns `null` when the item is not a Thread of Hope or has no recognizable ring size.
+ */
+export function parsePoe1ThreadOfHopeRingSize(item: Item): Poe1ThreadOfHopeRingSize | null {
+  const isTohName =
+    /^Thread of Hope$/i.test(item.name.trim()) ||
+    item.nameZh === '希望之线' ||
+    item.nameZh === '希望之線';
+  const rawLines = [...getCleanItemModLines(item), stripItemModTags(item.rawText ?? '')].filter(Boolean);
+  const rawJoined = rawLines.join('\n');
+  const lines = rawLines.map(line => normalizeStatLineToEn(line)).join('\n');
+  const hasZhRingLine = /(?:仅影响|僅影響|只影响|只影響).*(?:圆环|圓環|环形|環形)/.test(rawJoined);
+  if (!isTohName && !/Only affects Passives in .*\bRing\b/i.test(lines) && !hasZhRingLine) {
+    return null;
+  }
+  const match = lines.match(
+    /(?:Radius\s*:\s*|Only affects Passives in (?:a\s+)?)(Small|Medium|Large|Very Large|Massive)(?:\s+Ring|\s+Radius)?/i,
+  );
+  if (match) {
+    const canonical = POE1_THREAD_OF_HOPE_RING_SIZES.find(
+      size => size.toLowerCase() === match[1]!.toLowerCase(),
+    );
+    if (canonical) return canonical;
+  }
+  if (/巨大|巨型|超大|極大|极大/.test(rawJoined)) return 'Massive';
+  if (/非常大|特大/.test(rawJoined)) return 'Very Large';
+  if (/大(?:型|范围|範圍)/.test(rawJoined)) return 'Large';
+  if (/中(?:型|范围|範圍)/.test(rawJoined)) return 'Medium';
+  if (/小(?:型|范围|範圍)/.test(rawJoined)) return 'Small';
+  return isTohName ? 'Large' : null;
+}
+
 export interface JewelRadiusSpec {
   centerX: number;
   centerY: number;
@@ -38,12 +98,10 @@ export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTr
     // Official PoB Modules/Data.lua jewelRadii; Thread of Hope uses annuli, not the ordinary discs.
     const ring = lines.match(/(?:Radius\s*:\s*|Only affects Passives in |Only affects Passives in a?\s*)(Small|Medium|Large|Very Large|Massive)(?:\s+Ring|\s+Radius)/i);
     if (ring && (item.name === 'Thread of Hope' || /\bRing\b/i.test(lines))) {
-      const labels = ['Small', 'Medium', 'Large', 'Very Large', 'Massive'];
-      const index = labels.findIndex(value => value.toLowerCase() === ring[1]!.toLowerCase());
-      const legacy = getJewelRadiusPx('Small', game, tree.version) === 800;
-      const bounds = (legacy ? [[850,1100],[1150,1400],[1450,1700],[1750,2000],[1750,2000]] :
-        [[960,1320],[1320,1680],[1680,2040],[2040,2400],[2400,2880]])[index]!;
-      [innerRadius, outerRadius] = bounds as [number, number];
+      const size = POE1_THREAD_OF_HOPE_RING_SIZES.find(value => value.toLowerCase() === ring[1]!.toLowerCase()) ?? 'Large';
+      const bounds = getPoe1ThreadOfHopeRingBounds(size, tree.version);
+      innerRadius = bounds.inner;
+      outerRadius = bounds.outer;
     }
   }
   const affectedNodeIds = Object.values(tree.nodes).filter(node => {

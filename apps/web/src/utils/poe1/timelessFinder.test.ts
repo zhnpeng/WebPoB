@@ -5,7 +5,15 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { listSearchableTimelessMods } from '@webpob/calc';
 import { chooseTimelessFinderSocket, equipTimelessFinderItem, TimelessJewelFinderModal } from '../../components/poe1/TimelessJewelFinderModal';
+import { getPoe1ThreadOfHopeRingBounds, parsePoe1ThreadOfHopeRingSize } from '../jewelRadius';
 import { filterTimelessTargetMods, getTimelessModSubtitle } from './timelessModSearch';
+import {
+  computeThreadOfHopeOverlapNotables,
+  detectEquippedThreadOfHope,
+  listOverlappingThreadOfHopeSockets,
+  listTimelessRadiusNotables,
+  resolveTimelessTargetNodeIds,
+} from './timelessThreadOfHope';
 
 const state = { build: createEmptyBuild('poe1'), locale: 'en', transformBuild: vi.fn() };
 vi.mock('../../store/useWebPobStore', () => ({ useWebPobStore: () => state }));
@@ -180,5 +188,111 @@ describe('Timeless finder frontend integration', () => {
     const withDistinctStats = hubrisEn.find(m => getTimelessModSubtitle(m) !== null);
     expect(withDistinctStats).toBeDefined();
     expect(hubrisZh.length).toBeGreaterThan(0);
+  });
+
+  it('computes PoE 1 Thread of Hope ring overlaps, auto-detects equipped ring, and resolves quick scope filters', async () => {
+    const { getTreeForGame } = await import('@webpob/data');
+    const tree = getTreeForGame('poe1');
+
+    // Verify authoritative ring bounds from jewelRadius.ts (3.24+ PoE 1 scale)
+    expect(getPoe1ThreadOfHopeRingBounds('Small')).toEqual({ inner: 960, outer: 1320 });
+    expect(getPoe1ThreadOfHopeRingBounds('Large')).toEqual({ inner: 1680, outer: 2040 });
+    expect(getPoe1ThreadOfHopeRingBounds('Massive')).toEqual({ inner: 2400, outer: 2880 });
+    const mkToh = (explicits: string[]): Item => ({
+      id: 'toh-sample',
+      name: 'Thread of Hope',
+      baseName: 'Crimson Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits,
+    });
+    expect(parsePoe1ThreadOfHopeRingSize(mkToh(['Only affects Passives in Very Large Ring']))).toBe('Very Large');
+    expect(parsePoe1ThreadOfHopeRingSize(mkToh(['只影响大型环形范围内的天赋']))).toBe('Large');
+    expect(parsePoe1ThreadOfHopeRingSize(mkToh(['只影响巨大环形范围内的天赋']))).toBe('Massive');
+    expect(parsePoe1ThreadOfHopeRingSize(mkToh(['僅影響極大範圍圓環內的天賦']))).toBe('Massive');
+
+    // Pick a jewel socket that has at least one overlapping neighbor for Large Thread of Hope
+    const jewelSockets = Object.values(tree.nodes).filter(n => n.kind === 'jewel' && !n.ascendancyId && n.id < 65536);
+    let timelessSocketId = 0;
+    let overlappingSockets: ReturnType<typeof listOverlappingThreadOfHopeSockets> = [];
+    const build = createEmptyBuild('poe1');
+    for (const sock of jewelSockets) {
+      const candidates = listOverlappingThreadOfHopeSockets(build, tree, sock.id, 'Large', 'zh-CN');
+      if (candidates.length > 0) {
+        timelessSocketId = sock.id;
+        overlappingSockets = candidates;
+        break;
+      }
+    }
+    expect(timelessSocketId).toBeGreaterThan(0);
+    expect(overlappingSockets.length).toBeGreaterThan(0);
+
+    const tohSocket = overlappingSockets[0]!;
+    const overlapIds = computeThreadOfHopeOverlapNotables(tree, timelessSocketId, tohSocket.nodeId, 'Large');
+    expect(overlapIds.length).toBe(tohSocket.overlapCount);
+    expect(overlapIds.length).toBeGreaterThan(0);
+
+    // Every overlapping notable must strictly lie inside both Timeless Large radius (1800) and ToH Large annulus [1680, 2040]
+    const timelessNode = tree.nodes[timelessSocketId]!;
+    const tohNode = tree.nodes[tohSocket.nodeId]!;
+    for (const id of overlapIds) {
+      const n = tree.nodes[id]!;
+      expect(n.kind).toBe('notable');
+      const dTimeless = Math.hypot(n.x - timelessNode.x, n.y - timelessNode.y);
+      const dToh = Math.hypot(n.x - tohNode.x, n.y - tohNode.y);
+      expect(dTimeless).toBeLessThanOrEqual(1800 + 1e-6);
+      expect(dToh).toBeGreaterThanOrEqual(1680 - 1e-6);
+      expect(dToh).toBeLessThanOrEqual(2040 + 1e-6);
+    }
+
+    // Auto-detect an equipped Thread of Hope in build
+    const tohItem: Item = {
+      id: 'item-toh-1',
+      name: 'Thread of Hope',
+      nameZh: '希望之线',
+      baseName: 'Crimson Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['Only affects Passives in Large Ring', 'Passives in Radius can be Allocated without being connected to your tree'],
+    };
+    const buildWithToh: Build = {
+      ...build,
+      items: { ...build.items, [tohItem.id]: tohItem },
+      tree: {
+        ...build.tree,
+        allocatedNodeIds: [timelessSocketId, tohSocket.nodeId],
+        socketedJewels: { [tohSocket.nodeId]: tohItem.id },
+      },
+    };
+    const detected = detectEquippedThreadOfHope(buildWithToh, tree, timelessSocketId);
+    expect(detected).toEqual({
+      socketNodeId: tohSocket.nodeId,
+      ringSize: 'Large',
+      overlapsTimeless: true,
+    });
+
+    // Quick scope filter modes produce exact expected subsets
+    const radiusNotables = listTimelessRadiusNotables(tree, timelessSocketId, new Set([overlapIds[0]!]), 'zh-CN');
+    const overlapSet = new Set(overlapIds);
+    const nonOverlapNotable = radiusNotables.find(n => !overlapSet.has(n.nodeId));
+    const allocatedIds = new Set(nonOverlapNotable ? [nonOverlapNotable.nodeId] : [overlapIds[0]!]);
+    const notablesWithAlloc = listTimelessRadiusNotables(tree, timelessSocketId, allocatedIds, 'zh-CN');
+
+    expect(resolveTimelessTargetNodeIds('toh_only', notablesWithAlloc, overlapSet)).toEqual(
+      notablesWithAlloc.filter(n => overlapSet.has(n.nodeId)).map(n => n.nodeId),
+    );
+    expect(resolveTimelessTargetNodeIds('allocated', notablesWithAlloc, overlapSet)).toEqual(
+      notablesWithAlloc.filter(n => allocatedIds.has(n.nodeId)).map(n => n.nodeId),
+    );
+    expect(resolveTimelessTargetNodeIds('allocated_plus_toh', notablesWithAlloc, overlapSet)).toEqual(
+      notablesWithAlloc.filter(n => allocatedIds.has(n.nodeId) || overlapSet.has(n.nodeId)).map(n => n.nodeId),
+    );
+    expect(resolveTimelessTargetNodeIds('all_in_radius', notablesWithAlloc, overlapSet)).toEqual(
+      notablesWithAlloc.map(n => n.nodeId),
+    );
   });
 });

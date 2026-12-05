@@ -1352,6 +1352,43 @@ async function verifyTimelessFinder(port, viewport, builds) {
     const socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
     const modalOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
     if (modalOverflow) issues.push('Timeless finder modal horizontal overflow');
+    // Exercise Thread of Hope ring linkage + quick scope & per-node filter (Desktop + Mobile 0 overflow)
+    const tohToggleReady = await cdp.evaluate(`(() => {
+      const el = document.querySelector('[data-testid="timeless-toh-toggle"]');
+      return Boolean(el && !el.disabled);
+    })()`);
+    if (!tohToggleReady) {
+      issues.push('Timeless finder Thread of Hope toggle missing or unexpectedly disabled');
+    } else {
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-toh-toggle"]')`, 'Enable Thread of Hope linkage');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="timeless-toh-socket-select"]') && document.querySelector('[data-testid="timeless-toh-size-select"]') && document.querySelectorAll('[data-testid="timeless-toh-node-badge"]').length > 0)`,
+        'Thread of Hope ring controls & overlapping notable badges',
+        10_000,
+      );
+      const tohOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+      if (tohOverflow) issues.push('Timeless finder modal horizontal overflow with Thread of Hope panel open');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-toh_only"]')`, 'Select Thread of Hope ring only scope');
+      await sleep(80);
+      const tohCounts = await cdp.evaluate(`(() => {
+        const badges = document.querySelectorAll('[data-testid="timeless-toh-node-badge"]').length;
+        const checked = document.querySelectorAll('[data-testid="timeless-node-filter-item"] input[type="checkbox"]:checked').length;
+        return { badges, checked };
+      })()`);
+      if (!(tohCounts.badges > 0 && tohCounts.checked === tohCounts.badges)) {
+        issues.push(`Thread of Hope ring-only scope mismatch: badges=${tohCounts.badges}, checked=${tohCounts.checked}`);
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-node-filter-item"] input[type="checkbox"]:checked')`, 'Toggle individual notable checkbox');
+      await sleep(80);
+      const afterUncheck = await cdp.evaluate(`document.querySelectorAll('[data-testid="timeless-node-filter-item"] input[type="checkbox"]:checked').length`);
+      if (afterUncheck !== tohCounts.checked - 1) {
+        issues.push(`Per-node checkbox toggle failed: expected ${tohCounts.checked - 1}, got ${afterUncheck}`);
+      }
+      // Restore default state before running baseline Lethal Pride search
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-toh-toggle"]')`, 'Disable Thread of Hope linkage');
+      await sleep(80);
+    }
     // Exercise target affix searchable combobox (bilingual keyword filtering + zero dropdown overflow)
     await cdp.evaluate(`(() => {
       const input = document.querySelector('[data-testid="timeless-mod-search-input"]');

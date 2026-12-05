@@ -22,6 +22,10 @@ import {
 } from '@webpob/core';
 import { getGemById } from '@webpob/data';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
+import {
+  buildInactiveWeaponSetGemBonusDb,
+  resolvePoe2SkillGroupSourceWeaponSet,
+} from './auraAndBuffRuntime.js';
 import { applyPoolZeroingAndKeystoneRules, evaluateAurasAndWatchersEye } from './clusterAndReservation.js';
 import { type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
@@ -1202,20 +1206,67 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         }
       }
     }
-    // PoE 2 Sigil of Power effective level scaling (includes +Spell / +All Skill levels from gear, e.g. Whispering Ice +9)
-    let bestSigilGem: { level: number } | undefined;
+    // PoE 2 Sigil of Power effective level scaling (includes +Spell / +All Skill levels from its source
+    // weapon set, including cross-weapon-set Chiming Staff in Weapon Set 2 while casting from Weapon Set 1).
+    let bestSigilEffLevel = 0;
+    const swapSigilBonusCache = new Map<1 | 2, ModDB>();
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
-      if (grp.weaponSets && grp.weaponSets.length > 0 && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
+      const sourceWeaponSet = resolvePoe2SkillGroupSourceWeaponSet(grp, build.activeWeaponSet);
+      const slotItem =
+        grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
+      const groupSocketedRules = slotItem
+        ? parseSocketedGemBonuses([...slotItem.implicits, ...slotItem.explicits])
+        : [];
+      let groupSupportLevelBonus = 0;
+      const groupSupportTagBonus = new Map<string, number>();
+      for (const sup of grp.gems) {
+        if (!sup.enabled) continue;
+        const supDef = getGemById('poe2', sup.gemId);
+        if (!supDef || supDef.category !== 'support' || !supDef.compiledMods) continue;
+        for (const cm of supDef.compiledMods) {
+          if (cm.type !== 'BASE' || typeof cm.value !== 'number') continue;
+          if (cm.name === 'SupportedGemLevel') {
+            groupSupportLevelBonus += cm.value;
+          } else if (cm.name.startsWith('SupportedGemLevel:')) {
+            const reqTag = cm.name.slice('SupportedGemLevel:'.length).trim().toLowerCase();
+            if (reqTag) {
+              groupSupportTagBonus.set(reqTag, (groupSupportTagBonus.get(reqTag) ?? 0) + cm.value);
+            }
+          }
+        }
+      }
       for (const gm of grp.gems) {
-        if (!gm.enabled) continue;
+        if (!gm.enabled || gm.enableGlobal1 === false) continue;
         const gd = getGemById('poe2', gm.gemId);
         if (gd && gd.name.en.trim().toLowerCase() === 'sigil of power') {
-          if (!bestSigilGem || gm.level > bestSigilGem.level) bestSigilGem = { level: gm.level };
+          let gemBonusDb = db;
+          if (sourceWeaponSet !== build.activeWeaponSet) {
+            let cached = swapSigilBonusCache.get(sourceWeaponSet);
+            if (!cached) {
+              cached = buildInactiveWeaponSetGemBonusDb(build, db, sourceWeaponSet);
+              swapSigilBonusCache.set(sourceWeaponSet, cached);
+            }
+            gemBonusDb = cached;
+          }
+          const gemBon = resolveGemBonuses(gd, gemBonusDb, groupSocketedRules);
+          const legacyBonus = Math.round(
+            gemBonusDb.sum('BASE', ['AllSkillGemLevel', 'SpellSkillGemLevel']),
+          );
+          const tags = new Set(gd.tags.map((t) => t.toLowerCase()));
+          let tagBonus = 0;
+          for (const [reqTag, val] of groupSupportTagBonus.entries()) {
+            if (tags.has(reqTag)) tagBonus += val;
+          }
+          const effLv = Math.min(
+            40,
+            Math.max(1, gm.level + gemBon.levelBonus + legacyBonus + groupSupportLevelBonus + tagBonus),
+          );
+          if (effLv > bestSigilEffLevel) bestSigilEffLevel = effLv;
         }
       }
     }
-    if (bestSigilGem) {
+    if (bestSigilEffLevel > 0) {
       const rawSigilVal = cfg.rawInputs?.sigilOfPowerStages;
       const parsedSigil =
         rawSigilVal === undefined || rawSigilVal === null || rawSigilVal === ''
@@ -1226,14 +1277,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         : 1;
       db.setMultiplier('SigilOfPowerStage', sigilStages);
       if (sigilStages > 0) {
-        const effSigilLv = Math.min(
-          40,
-          Math.max(
-            1,
-            bestSigilGem.level +
-              Math.round(db.sum('BASE', ['GemLevel:all', 'GemLevel:spell', 'AllSkillGemLevel', 'SpellSkillGemLevel'])),
-          ),
-        );
+        const effSigilLv = bestSigilEffLevel;
         const perStageMore = 10 + Math.floor((effSigilLv - 1) / 4);
         const desiredSigilMore = perStageMore * sigilStages;
         const existingSigilMore = db

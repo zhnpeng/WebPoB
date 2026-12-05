@@ -5156,6 +5156,167 @@ Implicits: 2
       expect(stage4Out.offence.totalDps).toBeGreaterThan(stage1Out.offence.totalDps * 1.3);
     });
 
+    it('applies PoE 2 cross-weapon-set Sigil of Power from WS2 Chiming Staff with WS2 spell levels while excluding WS2 spirit auras', () => {
+      const base = createSamplePoe2Build();
+      const ws1Wand = {
+        id: 'ws1_wand',
+        name: 'WS1 Fire Wand',
+        baseName: 'Siphoning Wand',
+        rarity: 'RARE' as const,
+        slotType: 'Weapon 1' as const,
+        quality: 0,
+        weaponStats: {
+          physicalMin: 8,
+          physicalMax: 16,
+          critChance: 7,
+          attacksPerSecond: 1.2,
+          weaponType: 'Wand' as const,
+          twoHanded: false,
+        },
+        implicits: [],
+        explicits: ['+2 to Level of all Spell Skills'],
+      };
+      const ws2ChimingStaff = {
+        id: 'ws2_chiming_staff',
+        name: 'WS2 Chiming Staff',
+        baseName: 'Chiming Staff',
+        rarity: 'RARE' as const,
+        slotType: 'Weapon 1 Swap' as const,
+        quality: 0,
+        weaponStats: {
+          physicalMin: 12,
+          physicalMax: 24,
+          critChance: 7,
+          attacksPerSecond: 1.1,
+          weaponType: 'Staff' as const,
+          twoHanded: true,
+        },
+        implicits: ['Grants Skill: Level 18 Sigil of Power'],
+        explicits: ['+6 to Level of all Spell Skills'],
+      };
+      const flameblastGroup = {
+        id: 'sg_ws1_flameblast',
+        label: 'Flameblast',
+        enabled: true,
+        weaponSets: [1] as Array<1 | 2>,
+        gems: [{ instanceId: 'g_flameblast', gemId: 'poe2_flameblast', level: 20, quality: 0, enabled: true }],
+      };
+      const ws2SigilGroup = {
+        id: 'sg_ws2_sigil',
+        label: 'Chiming Staff Sigil of Power',
+        slot: 'Weapon 1 Swap' as const,
+        source: 'Item:ws2_chiming_staff',
+        enabled: true,
+        weaponSets: [2] as Array<1 | 2>,
+        gems: [
+          {
+            instanceId: 'g_ws2_sigil',
+            gemId: 'poe2_sigilofpower',
+            fromItem: true,
+            level: 18,
+            quality: 0,
+            enabled: true,
+          },
+        ],
+      };
+      const ws2SpiritAuraGroup = {
+        id: 'sg_ws2_archmage',
+        label: 'WS2 Archmage (Inactive Spirit Aura)',
+        enabled: true,
+        weaponSets: [2] as Array<1 | 2>,
+        gems: [{ instanceId: 'g_ws2_archmage', gemId: 'poe2_archmage', level: 20, quality: 0, enabled: true }],
+      };
+
+      const makeVariant = (opts: {
+        stages?: number;
+        sigilEnabled?: boolean;
+        includeWs2SpiritAura?: boolean;
+        includeExtraLowerSigil?: boolean;
+      }): Build => ({
+        ...base,
+        activeWeaponSet: 1,
+        mainSkillGroupId: flameblastGroup.id,
+        items: {
+          ...base.items,
+          [ws1Wand.id]: ws1Wand,
+          [ws2ChimingStaff.id]: ws2ChimingStaff,
+        },
+        equipped: {
+          ...base.equipped,
+          'Weapon 1': ws1Wand.id,
+          'Weapon 2': undefined,
+          'Weapon 1 Swap': ws2ChimingStaff.id,
+          'Weapon 2 Swap': undefined,
+        },
+        skills: [
+          flameblastGroup,
+          { ...ws2SigilGroup, enabled: opts.sigilEnabled ?? true },
+          ...(opts.includeWs2SpiritAura ? [ws2SpiritAuraGroup] : []),
+          ...(opts.includeExtraLowerSigil
+            ? [
+                {
+                  id: 'sg_ws1_low_sigil',
+                  label: 'Lower Level Sigil',
+                  enabled: true,
+                  weaponSets: [1] as Array<1 | 2>,
+                  gems: [
+                    {
+                      instanceId: 'g_ws1_low_sigil',
+                      gemId: 'poe2_sigilofpower',
+                      level: 10,
+                      quality: 0,
+                      enabled: true,
+                    },
+                  ],
+                },
+              ]
+            : []),
+        ],
+        config: {
+          ...base.config,
+          rawInputs: opts.stages === undefined ? {} : { sigilOfPowerStages: opts.stages },
+        },
+      });
+
+      const disabledOut = calculateBuild(makeVariant({ sigilEnabled: false }));
+      const stage0Out = calculateBuild(makeVariant({ stages: 0, includeWs2SpiritAura: true }));
+      const stage1Out = calculateBuild(makeVariant({ stages: 1, includeWs2SpiritAura: true }));
+      const stage4Out = calculateBuild(makeVariant({ stages: 4, includeWs2SpiritAura: true }));
+      const stage4WithoutWs2Aura = calculateBuild(makeVariant({ stages: 4, includeWs2SpiritAura: false }));
+      const stage4WithDupLowerSigil = calculateBuild(
+        makeVariant({ stages: 4, includeWs2SpiritAura: false, includeExtraLowerSigil: true }),
+      );
+
+      // Stage 0 matches disabled completely
+      expect(stage0Out.offence.totalDps).toBeCloseTo(disabledOut.offence.totalDps, 4);
+
+      // WS2 Chiming Staff has base Lv.18 + WS2 (+6 all Spell Skills) = effLv 24
+      // => 10 + floor((24 - 1) / 4) = 15% MORE Spell Damage per stage (NOT WS1 +2 => Lv.20 => 14%).
+      expect(stage1Out.offence.averageHit / disabledOut.offence.averageHit).toBeCloseTo(1.15, 2);
+      expect(stage4Out.offence.averageHit / disabledOut.offence.averageHit).toBeCloseTo(1.6, 2);
+      expect(stage1Out.offence.totalDps / disabledOut.offence.totalDps).toBeGreaterThan(1.145);
+      expect(stage4Out.offence.totalDps / disabledOut.offence.totalDps).toBeGreaterThan(1.58);
+
+      // Verify strict weapon-set level isolation: removing WS2 +6 Spell Skills drops Sigil to Lv.18 (14%/stage = 56% at 4 stages),
+      // proving WS1's +Spell Skills do NOT leak into WS2's Sigil of Power effective level.
+      const ws2NoBonusBuild = makeVariant({ stages: 4, includeWs2SpiritAura: false });
+      ws2NoBonusBuild.items[ws2ChimingStaff.id] = { ...ws2ChimingStaff, explicits: [] };
+      ws2NoBonusBuild.items[ws1Wand.id] = { ...ws1Wand, explicits: ['+6 to Level of all Spell Skills'] };
+      const ws2NoBonusDisabled = makeVariant({ sigilEnabled: false });
+      ws2NoBonusDisabled.items[ws2ChimingStaff.id] = { ...ws2ChimingStaff, explicits: [] };
+      ws2NoBonusDisabled.items[ws1Wand.id] = { ...ws1Wand, explicits: ['+6 to Level of all Spell Skills'] };
+      const ws2NoBonusStage4Out = calculateBuild(ws2NoBonusBuild);
+      const ws2NoBonusDisabledOut = calculateBuild(ws2NoBonusDisabled);
+      expect(ws2NoBonusStage4Out.offence.averageHit / ws2NoBonusDisabledOut.offence.averageHit).toBeCloseTo(1.56, 2);
+
+      // Inactive WS2 Spirit Aura (Archmage) must NOT reserve spirit or add damage to WS1 Flameblast
+      expect(stage4Out.offence.totalDps).toBeCloseTo(stage4WithoutWs2Aura.offence.totalDps, 4);
+      expect(stage4Out.defence.spiritReserved).toBe(stage4WithoutWs2Aura.defence.spiritReserved);
+
+      // Duplicate lower-level Sigil of Power must deduplicate to highest effective level (no double-counting)
+      expect(stage4WithDupLowerSigil.offence.totalDps).toBeCloseTo(stage4WithoutWs2Aura.offence.totalDps, 4);
+    });
+
     it('pickBestDpsSkillAndWeaponSet ignores utility/curse/mark/sigil groups and selects highest-DPS WS2 skill', () => {
       const base = createSamplePoe2Build();
       const weakCrossbow = {

@@ -10,6 +10,20 @@ import { parseItemText } from '@webpob/codec';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { filterTimelessTargetMods, getTimelessModSubtitle } from '../../utils/poe1/timelessModSearch';
+import {
+  computeThreadOfHopeOverlapNotables,
+  detectEquippedThreadOfHope,
+  formatThreadOfHopeRingSizeLabel,
+  listOverlappingThreadOfHopeSockets,
+  listTimelessRadiusNotables,
+  pickOverlappingThreadOfHopeRingSize,
+  resolveTimelessTargetNodeIds,
+  type TimelessNodeFilterMode,
+} from '../../utils/poe1/timelessThreadOfHope';
+import {
+  POE1_THREAD_OF_HOPE_RING_SIZES,
+  type Poe1ThreadOfHopeRingSize,
+} from '../../utils/jewelRadius';
 import { searchTimelessJewelsInWorker } from '../../workers/calcWorkerClient';
 import type { TimelessLiveMatch } from '../../workers/calc.worker';
 
@@ -38,6 +52,12 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const [devotionVariant2, setDevotionVariant2] = useState(1);
   const [requiredAscendancy, setRequiredAscendancy] = useState('');
   const [scope, setScope] = useState<'allocated' | 'all_in_radius'>('allocated');
+  const [filterMode, setFilterMode] = useState<TimelessNodeFilterMode>('allocated');
+  const [tohEnabled, setTohEnabled] = useState(false);
+  const [tohSocketId, setTohSocketId] = useState<number>(0);
+  const [tohRingSize, setTohRingSize] = useState<Poe1ThreadOfHopeRingSize>('Large');
+  const [customSelectedNodeIds, setCustomSelectedNodeIds] = useState<number[] | null>(null);
+  const [nodeFilterOpen, setNodeFilterOpen] = useState(false);
   const [desired, setDesired] = useState<Array<{ modId: number; weight: number; minCount: number }>>([]);
   const [filter, setFilter] = useState('');
   const [modDropdownOpen, setModDropdownOpen] = useState(false);
@@ -97,19 +117,77 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   }, [onClose]);
   const jewels = useMemo(() => ready ? listTimelessFinderJewels(locale) : [], [ready, locale]);
   const jewel = jewels.find(jewel => jewel.id === jewelKey);
+  const tree = useMemo(
+    () => (ready ? getTreeForGame('poe1', build.tree.treeVersion) : null),
+    [ready, build.tree.treeVersion],
+  );
+  const allocatedSet = useMemo(() => new Set(build.tree.allocatedNodeIds), [build.tree.allocatedNodeIds]);
   const sockets = useMemo(() => {
-    if (!ready) return [];
-    const tree = getTreeForGame('poe1', build.tree.treeVersion);
-    return listTimelessJewelSockets(tree, new Set(build.tree.allocatedNodeIds), build.tree.socketedJewels, locale)
+    if (!ready || !tree) return [];
+    return listTimelessJewelSockets(tree, allocatedSet, build.tree.socketedJewels, locale)
       .filter(entry => resolveTimelessJewelLutFiles({ jewelKey, socketNodeId: entry.nodeId, tree,
         classId: build.classId, allocatedNodeIds: build.tree.allocatedNodeIds }).length > 0);
-  }, [ready, build.tree, build.classId, jewelKey, locale]);
+  }, [ready, tree, allocatedSet, build.tree.socketedJewels, build.tree.allocatedNodeIds, build.classId, jewelKey, locale]);
   useEffect(() => {
     if (!sockets.length) return;
     const selected = chooseTimelessFinderSocket(sockets, socket)!;
     setSocket(selected.socketNodeId);
     setScope(selected.scope);
+    setFilterMode(selected.scope);
+    setCustomSelectedNodeIds(null);
   }, [sockets, socket]);
+  const radiusNotables = useMemo(
+    () => (tree && socket ? listTimelessRadiusNotables(tree, socket, allocatedSet, locale) : []),
+    [tree, socket, allocatedSet, locale],
+  );
+  const tohSockets = useMemo(
+    () => (tree && socket ? listOverlappingThreadOfHopeSockets(build, tree, socket, tohRingSize, locale) : []),
+    [build, tree, socket, tohRingSize, locale],
+  );
+  useEffect(() => {
+    if (!tree || !socket) return;
+    const equipped = detectEquippedThreadOfHope(build, tree, socket);
+    if (equipped && equipped.overlapsTimeless) {
+      setTohEnabled(true);
+      setTohSocketId(equipped.socketNodeId);
+      setTohRingSize(equipped.ringSize);
+      setFilterMode('allocated_plus_toh');
+      setCustomSelectedNodeIds(null);
+      return;
+    }
+    setTohEnabled(false);
+    setTohSocketId(prev => (tohSockets.some(s => s.nodeId === prev) ? prev : (tohSockets[0]?.nodeId ?? 0)));
+    setCustomSelectedNodeIds(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tree, socket]);
+  useEffect(() => {
+    if (!tohSockets.length) {
+      if (tohSocketId !== 0) setTohSocketId(0);
+      return;
+    }
+    if (!tohSockets.some(s => s.nodeId === tohSocketId)) {
+      setTohSocketId(tohSockets[0]!.nodeId);
+    }
+  }, [tohSockets, tohSocketId]);
+  const tohOverlapIds = useMemo(
+    () =>
+      tree && socket && tohEnabled && tohSocketId
+        ? computeThreadOfHopeOverlapNotables(tree, socket, tohSocketId, tohRingSize)
+        : [],
+    [tree, socket, tohEnabled, tohSocketId, tohRingSize],
+  );
+  const tohOverlapSet = useMemo(() => new Set(tohOverlapIds), [tohOverlapIds]);
+  const effectiveNodeIds = useMemo(
+    () =>
+      customSelectedNodeIds ??
+      resolveTimelessTargetNodeIds(filterMode, radiusNotables, tohOverlapSet),
+    [customSelectedNodeIds, filterMode, radiusNotables, tohOverlapSet],
+  );
+  const effectiveNodeIdSet = useMemo(() => new Set(effectiveNodeIds), [effectiveNodeIds]);
+  const usesExplicitNodeFilter =
+    customSelectedNodeIds !== null ||
+    filterMode === 'allocated_plus_toh' ||
+    filterMode === 'toh_only';
   const selectedConqueror = jewel?.conquerors.find(entry => entry.id === conqueror) ?? jewel?.conquerors[0];
   const mods = useMemo(() => jewel?.supportsSeedSearch ? listSearchableTimelessMods(jewelKey, locale) : [], [jewel, jewelKey, locale]);
   const filteredMods = useMemo(() => filterTimelessTargetMods(mods, filter, locale), [mods, filter, locale]);
@@ -126,9 +204,12 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     const ticket = ++generation.current;
     setBusy(true); setError(false); setRows([]);
     try {
+      const effectiveScope: 'allocated' | 'all_in_radius' =
+        usesExplicitNodeFilter ? 'all_in_radius' : scope;
       const items = await searchTimelessJewelsInWorker(build, { socketNodeId: socket, jewelKey, conqueror: conqueror === 'any' ? 'any' : selectedConqueror?.id,
         devotionVariant1, devotionVariant2, ...(requiredAscendancy ? { requiredAscendancyNotableId: requiredAscendancy } : {}),
-        scope, desiredMods: nextDesired, minTotalWeight: minimum, ...(exactSeed ? { exactSeed: Number(exactSeed) } : {}), limit: 30 }, locale);
+        scope: effectiveScope, ...(usesExplicitNodeFilter ? { selectedNodeIds: effectiveNodeIds } : {}),
+        desiredMods: nextDesired, minTotalWeight: minimum, ...(exactSeed ? { exactSeed: Number(exactSeed) } : {}), limit: 30 }, locale);
       if (generation.current === ticket) setRows(items);
     } catch { if (generation.current === ticket) setError(true); }
     finally { if (generation.current === ticket) setBusy(false); }
@@ -210,7 +291,191 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         {jewelKey === 'reclaimedMalevolence' && <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.requiredAscendancy')}<select data-testid="timeless-zorath-ascendancy" className={inputClass} value={requiredAscendancy} onChange={event => { invalidate(); setRequiredAscendancy(event.target.value); }}><option value="">{t(locale, 'timeless.anyConqueror')}</option>{ascendancyNotables.map(mod => <option key={mod.id} value={mod.id}>{mod.name}</option>)}</select></label>}
         <p className="text-xs">{t(locale, 'timeless.seedRange')}: {jewel.minSeed}–{jewel.maxSeed}</p>
         {!jewel.supportsSeedSearch ? <><p className="break-words text-sm text-amber-200">{jewel.unsupportedReason}</p><label className="grid gap-1 text-xs">{t(locale, 'timeless.seed')}<input className={inputClass} type="number" min={100} max={8000} value={exactSeed || 100} onChange={event => setExactSeed(event.target.value)} /></label>{actions(Number(exactSeed || 100))}</> : <>
-          <div className="flex min-w-0 flex-wrap gap-2" aria-label={t(locale, 'timeless.scope')}>{(['allocated', 'all_in_radius'] as const).map(value => <button key={value} type="button" aria-pressed={scope === value} className={`${buttonClass} ${scope === value ? 'ring-1 ring-amber-300 bg-amber-500/30' : 'opacity-70'}`} onClick={() => { invalidate(); setScope(value); }}>{t(locale, value === 'allocated' ? 'timeless.allocated' : 'timeless.allInRadius')}</button>)}</div>
+          {/* Thread of Hope Ring Linkage + Quick Scope & Per-Node Filter */}
+          <div data-testid="timeless-toh-panel" className="min-w-0 space-y-2 rounded-lg border border-[#2b344c] bg-[#0a0e17] p-2.5 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none font-medium text-cyan-200">
+                <input
+                  type="checkbox"
+                  data-testid="timeless-toh-toggle"
+                  checked={tohEnabled}
+                  disabled={!tohSockets.length}
+                  onChange={event => {
+                    const checked = event.target.checked;
+                    invalidate();
+                    setTohEnabled(checked);
+                    setCustomSelectedNodeIds(null);
+                    if (checked) {
+                      const targetTohSocketId =
+                        tohSockets.some(s => s.nodeId === tohSocketId)
+                          ? tohSocketId
+                          : (tohSockets[0]?.nodeId ?? 0);
+                      if (targetTohSocketId) {
+                        setTohSocketId(targetTohSocketId);
+                        if (tree && socket) {
+                          const bestSize = pickOverlappingThreadOfHopeRingSize(
+                            tree,
+                            socket,
+                            targetTohSocketId,
+                            tohRingSize,
+                          );
+                          if (bestSize !== tohRingSize) setTohRingSize(bestSize);
+                        }
+                      }
+                      setFilterMode('allocated_plus_toh');
+                      setScope('all_in_radius');
+                      setNodeFilterOpen(true);
+                    } else if (filterMode === 'allocated_plus_toh' || filterMode === 'toh_only') {
+                      setFilterMode('allocated');
+                      setScope('allocated');
+                    }
+                  }}
+                  className="accent-cyan-400"
+                />
+                <span>{uiText(locale, '通途圆环联动（希望之线 / Thread of Hope）', 'Thread of Hope Ring Linkage', '通途圓環聯動（希望之線 / Thread of Hope）')}</span>
+              </label>
+              {tohEnabled && (
+                <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200">
+                  {uiText(locale, `重叠 ${tohOverlapIds.length} 个核心天赋`, `${tohOverlapIds.length} overlapping notables`, `重疊 ${tohOverlapIds.length} 個核心天賦`)}
+                </span>
+              )}
+            </div>
+            {tohEnabled && tohSockets.length > 0 && (
+              <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="grid min-w-0 gap-1 text-[11px] text-zinc-300">
+                  <span>{uiText(locale, '相邻通途珠宝孔位', 'Adjacent Thread of Hope Socket', '相鄰通途珠寶孔位')}</span>
+                  <select
+                    data-testid="timeless-toh-socket-select"
+                    className={inputClass}
+                    value={tohSocketId}
+                    onChange={event => {
+                      const nextSocketId = Number(event.target.value);
+                      invalidate();
+                      setTohSocketId(nextSocketId);
+                      if (tree && socket && nextSocketId) {
+                        const bestSize = pickOverlappingThreadOfHopeRingSize(tree, socket, nextSocketId, tohRingSize);
+                        if (bestSize !== tohRingSize) setTohRingSize(bestSize);
+                      }
+                      setCustomSelectedNodeIds(null);
+                    }}
+                  >
+                    {tohSockets.map(entry => (
+                      <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid min-w-0 gap-1 text-[11px] text-zinc-300">
+                  <span>{uiText(locale, '通途圆环尺寸', 'Thread of Hope Ring Size', '通途圓環尺寸')}</span>
+                  <select
+                    data-testid="timeless-toh-size-select"
+                    className={inputClass}
+                    value={tohRingSize}
+                    onChange={event => {
+                      invalidate();
+                      setTohRingSize(event.target.value as Poe1ThreadOfHopeRingSize);
+                      setCustomSelectedNodeIds(null);
+                    }}
+                  >
+                    {POE1_THREAD_OF_HOPE_RING_SIZES.map(size => (
+                      <option key={size} value={size}>{formatThreadOfHopeRingSizeLabel(size, locale)}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label={t(locale, 'timeless.scope')}>
+              {(
+                [
+                  { id: 'allocated' as const, label: t(locale, 'timeless.allocated'), show: true },
+                  { id: 'allocated_plus_toh' as const, label: uiText(locale, '已点 + 通途范围', 'Allocated + ToH Ring', '已點 + 通途範圍'), show: tohEnabled },
+                  { id: 'toh_only' as const, label: uiText(locale, '仅通途圆环内', 'ToH Ring Only', '僅通途圓環內'), show: tohEnabled },
+                  { id: 'all_in_radius' as const, label: t(locale, 'timeless.allInRadius'), show: true },
+                ]
+              ).filter(item => item.show).map(item => {
+                const active = customSelectedNodeIds === null && filterMode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`timeless-scope-${item.id}`}
+                    aria-pressed={active}
+                    className={`${buttonClass} ${active ? 'ring-1 ring-amber-300 bg-amber-500/30' : 'opacity-70'}`}
+                    onClick={() => {
+                      invalidate();
+                      setFilterMode(item.id);
+                      setScope(item.id === 'allocated' ? 'allocated' : 'all_in_radius');
+                      setCustomSelectedNodeIds(null);
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+              {radiusNotables.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="timeless-node-filter-toggle"
+                  aria-expanded={nodeFilterOpen}
+                  onClick={() => setNodeFilterOpen(v => !v)}
+                  className="ml-auto rounded border border-zinc-700 bg-zinc-900/90 hover:bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 cursor-pointer"
+                >
+                  {uiText(
+                    locale,
+                    `节点过滤 (${effectiveNodeIds.length}/${radiusNotables.length}) ${nodeFilterOpen ? '▴' : '▾'}`,
+                    `Filter Nodes (${effectiveNodeIds.length}/${radiusNotables.length}) ${nodeFilterOpen ? '▴' : '▾'}`,
+                    `節點篩選 (${effectiveNodeIds.length}/${radiusNotables.length}) ${nodeFilterOpen ? '▴' : '▾'}`,
+                  )}
+                </button>
+              )}
+            </div>
+            {nodeFilterOpen && radiusNotables.length > 0 && (
+              <div
+                data-testid="timeless-node-filter-list"
+                className="grid max-h-40 grid-cols-1 gap-1 overflow-y-auto rounded border border-[#242c40] bg-[#0d121d] p-2 sm:grid-cols-2"
+              >
+                {radiusNotables.map(notable => {
+                  const checked = effectiveNodeIdSet.has(notable.nodeId);
+                  const inToh = tohOverlapSet.has(notable.nodeId);
+                  return (
+                    <label
+                      key={notable.nodeId}
+                      data-testid="timeless-node-filter-item"
+                      className={`flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1 text-[11px] cursor-pointer ${
+                        checked ? 'bg-amber-500/10 text-zinc-100' : 'text-zinc-400 hover:bg-white/5'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={event => {
+                          invalidate();
+                          const nextSet = new Set(effectiveNodeIds);
+                          if (event.target.checked) nextSet.add(notable.nodeId);
+                          else nextSet.delete(notable.nodeId);
+                          setCustomSelectedNodeIds([...nextSet]);
+                        }}
+                        className="accent-amber-400 shrink-0"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{notable.name}</span>
+                      {notable.allocated && (
+                        <span className="shrink-0 rounded border border-emerald-500/40 bg-emerald-500/15 px-1 py-0 text-[9px] text-emerald-300">
+                          {uiText(locale, '已点', 'Alloc', '已點')}
+                        </span>
+                      )}
+                      {inToh && (
+                        <span
+                          data-testid="timeless-toh-node-badge"
+                          className="shrink-0 rounded border border-cyan-400/50 bg-cyan-500/20 px-1 py-0 text-[9px] font-semibold text-cyan-200"
+                        >
+                          {uiText(locale, '通途', 'ToH', '通途')}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <div className="min-w-0 space-y-2"><h3 className="text-xs text-zinc-400">{t(locale, 'timeless.presets')}</h3><div className="flex min-w-0 flex-wrap gap-2">{presets.map(mod => <button type="button" key={mod.id} data-testid="timeless-preset-chip" className={buttonClass} onClick={() => addMod(mod.id, true)}>{mod.displayName}</button>)}</div></div>
           <div ref={modSearchContainerRef} className="relative min-w-0 space-y-1.5">
             <div className="flex min-w-0 items-center justify-between gap-2 text-xs">

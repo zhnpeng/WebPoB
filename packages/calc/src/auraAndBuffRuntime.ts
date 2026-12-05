@@ -10,6 +10,7 @@ import {
   type GemInstance,
   type Item,
   type Mod,
+  type SkillGroup,
 } from '@webpob/core';
 import { getGemById, resolveGemFromPobRef } from '@webpob/data';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
@@ -554,6 +555,90 @@ export interface CandidateAura {
   isAuraCurse: boolean;
 }
 
+/**
+ * Resolves the weapon set (1 or 2) that owns a PoE 2 skill group, based on its
+ * equipped slot (`Weapon 1/2` vs `Weapon 1/2 Swap`) or explicit `weaponSets` binding.
+ */
+export function resolvePoe2SkillGroupSourceWeaponSet(
+  group: SkillGroup,
+  activeWeaponSet: 1 | 2,
+): 1 | 2 {
+  if (group.slot === 'Weapon 1 Swap' || group.slot === 'Weapon 2 Swap') return 2;
+  if (group.slot === 'Weapon 1' || group.slot === 'Weapon 2') return 1;
+  if (
+    group.weaponSets &&
+    group.weaponSets.length > 0 &&
+    !group.weaponSets.includes(activeWeaponSet)
+  ) {
+    return group.weaponSets[0]!;
+  }
+  return activeWeaponSet;
+}
+
+/**
+ * Builds a scoped ModDB containing gem level & quality modifiers as seen when casting
+ * from an inactive weapon set (e.g. Weapon Set 2 `Chiming Staff` casting `Sigil of Power`
+ * while Weapon Set 1 is active): preserves all non-weapon gear/tree gem level bonuses,
+ * excludes the currently active weapon slots, and applies the inactive weapon set's slots.
+ */
+export function buildInactiveWeaponSetGemBonusDb(
+  build: Build,
+  playerDb: ModDB,
+  sourceWeaponSet: 1 | 2,
+): ModDB {
+  const scopedDb = new ModDB();
+  const activeWeaponSlots: readonly EquipmentSlotId[] =
+    build.activeWeaponSet === 2 ? ['Weapon 1 Swap', 'Weapon 2 Swap'] : ['Weapon 1', 'Weapon 2'];
+  const isFromActiveWeaponSlot = (source: string): boolean =>
+    activeWeaponSlots.some(
+      (slot) => source.startsWith(`Item (${slot}):`) || source.startsWith(`Unique (${slot}):`),
+    );
+
+  for (const prefix of ['GemLevel:', 'GemQuality:', 'AllSkillGemLevel', 'SpellSkillGemLevel'] as const) {
+    for (const [key, mods] of playerDb.entriesByPrefix(prefix)) {
+      if (
+        (prefix === 'AllSkillGemLevel' || prefix === 'SpellSkillGemLevel') &&
+        key !== prefix
+      ) {
+        continue;
+      }
+      for (const mod of mods) {
+        if (!isFromActiveWeaponSlot(mod.source)) {
+          scopedDb.addMod(mod);
+        }
+      }
+    }
+  }
+
+  const sourceSlots: readonly EquipmentSlotId[] =
+    sourceWeaponSet === 2 ? ['Weapon 1 Swap', 'Weapon 2 Swap'] : ['Weapon 1', 'Weapon 2'];
+  const mainSourceItemId = build.equipped[sourceSlots[0]!];
+  const mainSourceItem = mainSourceItemId ? build.items[mainSourceItemId] : undefined;
+  const slotsToInspect: readonly EquipmentSlotId[] = mainSourceItem?.weaponStats?.twoHanded
+    ? [sourceSlots[0]!]
+    : sourceSlots;
+
+  for (const slot of slotsToInspect) {
+    const itemId = build.equipped[slot];
+    const item = itemId ? build.items[itemId] : undefined;
+    if (!item) continue;
+    const lines = collectCleanItemLines(item);
+    const parsed = parseModLines(lines, `Item (${slot}): ${item.name}`, { game: build.game });
+    for (const mod of parsed) {
+      if (
+        mod.name.startsWith('GemLevel:') ||
+        mod.name.startsWith('GemQuality:') ||
+        mod.name === 'AllSkillGemLevel' ||
+        mod.name === 'SpellSkillGemLevel'
+      ) {
+        scopedDb.addMod(mod);
+      }
+    }
+  }
+
+  return scopedDb;
+}
+
 export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   const { build, playerDb } = ctx;
   const minionDb = ctx.minionDb ?? new ModDB();
@@ -885,22 +970,58 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       }
     }
   }
+  const explicitSigilZeroBuild =
+    build.config.rawInputs?.sigilOfPowerStages === 0 ||
+    build.config.rawInputs?.sigilOfPowerStage === 0;
+  const inactiveWeaponSetGemBonusCache = new Map<1 | 2, ModDB>();
+  const getInactiveWeaponSetGemBonusDb = (sourceWeaponSet: 1 | 2): ModDB => {
+    let cached = inactiveWeaponSetGemBonusCache.get(sourceWeaponSet);
+    if (!cached) {
+      cached = buildInactiveWeaponSetGemBonusDb(build, playerDb, sourceWeaponSet);
+      inactiveWeaponSetGemBonusCache.set(sourceWeaponSet, cached);
+    }
+    return cached;
+  };
   for (let groupIdx = 0; groupIdx < auraSkillGroups.length; groupIdx++) {
     const group = auraSkillGroups[groupIdx]!;
     if (!group.enabled) continue;
-    if (
+    const isInactiveWeaponSetGroup =
       build.game === 'poe2' &&
-      group.weaponSets &&
-      !group.weaponSets.includes(build.activeWeaponSet)
-    ) {
-      continue;
-    }
+      Boolean(
+        group.weaponSets &&
+          group.weaponSets.length > 0 &&
+          !group.weaponSets.includes(build.activeWeaponSet),
+      );
+    let isInactiveWeaponSlotGroup = false;
     if (group.slot) {
       const isSwapSlot = group.slot === 'Weapon 1 Swap' || group.slot === 'Weapon 2 Swap';
       const isMainWeaponSlot = group.slot === 'Weapon 1' || group.slot === 'Weapon 2';
-      if (build.activeWeaponSet === 1 && isSwapSlot) continue;
-      if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+      if (build.activeWeaponSet === 1 && isSwapSlot) isInactiveWeaponSlotGroup = true;
+      if (build.activeWeaponSet === 2 && isMainWeaponSlot) isInactiveWeaponSlotGroup = true;
     }
+    const isInactiveWeaponContext = isInactiveWeaponSetGroup || isInactiveWeaponSlotGroup;
+    // PoE 2 Sigil of Power is a persistent ground spell often cast via weapon swap
+    // (e.g. Chiming Staff in Weapon Set 2) before switching back to Weapon Set 1.
+    // Permit ONLY enabled Sigil of Power gems from an inactive weapon set/slot as
+    // ground-buff candidates while strictly excluding all other skills/spirit auras/supports.
+    const inactiveSigilOnlyMode =
+      build.game === 'poe2' &&
+      isInactiveWeaponContext &&
+      !explicitSigilZeroBuild &&
+      group.gems.some((gm) => {
+        if (!gm.enabled || gm.enableGlobal1 === false) return false;
+        const gd = lookupGem('poe2', gm.gemId);
+        return gd?.name.en.trim().toLowerCase() === 'sigil of power';
+      });
+    if (isInactiveWeaponContext && !inactiveSigilOnlyMode) {
+      continue;
+    }
+    const groupGemBonusDb =
+      inactiveSigilOnlyMode
+        ? getInactiveWeaponSetGemBonusDb(
+            resolvePoe2SkillGroupSourceWeaponSet(group, build.activeWeaponSet),
+          )
+        : playerDb;
 
     const slotItem =
       group.slot && build.equipped[group.slot]
@@ -1055,6 +1176,29 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       if (!supInst.enabled) continue;
       const supDef = lookupGem(build.game, supInst.gemId);
       if (!supDef || supDef.category !== 'support') continue;
+      if (inactiveSigilOnlyMode) {
+        // Inactive weapon-set Sigil of Power only inherits direct supported gem level/quality
+        // scaling (e.g. Dialla's Desire / Mastery), never global exposure/on-hit/spirit effects.
+        if (supDef.compiledMods) {
+          for (const cm of supDef.compiledMods) {
+            if (cm.type !== 'BASE' || typeof cm.value !== 'number') continue;
+            if (cm.name === 'SupportedGemLevel') {
+              groupEmpowerBonus += cm.value;
+            } else if (cm.name === 'SupportedGemQuality') {
+              groupEnhanceQualityBonus += cm.value;
+            } else if (cm.name.startsWith('SupportedGemLevel:')) {
+              const reqTag = cm.name.slice('SupportedGemLevel:'.length).trim().toLowerCase();
+              if (reqTag) {
+                groupSupportedGemLevelByTag.set(
+                  reqTag,
+                  (groupSupportedGemLevelByTag.get(reqTag) ?? 0) + cm.value,
+                );
+              }
+            }
+          }
+        }
+        continue;
+      }
       if (build.game === 'poe2') {
         const supSpirit = supInst.spiritReservationOverride ?? supDef.spiritReservation ?? 0;
         if (supSpirit > 0) {
@@ -1280,8 +1424,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     }
 
     // Evaluate active auras / buffs / curses in this skill group
-    const chayulaInstance = build.game === 'poe2' ? group.gems.find((gem) =>
-      gem.enabled && lookupGem('poe2', gem.gemId)?.id === 'poe2_handofchayula') : undefined;
+    const chayulaInstance =
+      build.game === 'poe2' && !inactiveSigilOnlyMode
+        ? group.gems.find(
+            (gem) => gem.enabled && lookupGem('poe2', gem.gemId)?.id === 'poe2_handofchayula',
+          )
+        : undefined;
     const chayulaDefinition = chayulaInstance && lookupGem('poe2', chayulaInstance.gemId);
     let chayulaMarkEffect = 0;
     if (chayulaInstance && chayulaDefinition) {
@@ -1291,12 +1439,14 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       // SupportHandOfChayulaPlayer: 20..39% MarkEffect, plus 0.5% per quality.
       chayulaMarkEffect = 20 + Math.floor((level - 1) / 2) + Math.trunc(quality * 0.5);
     }
-    const groupHasBlasphemy = group.gems.some((gm) => {
-      if (!gm.enabled) return false;
-      const gd = lookupGem(build.game, gm.gemId);
-      const ln = gd?.name.en.trim().toLowerCase() ?? '';
-      return ln === 'blasphemy' || ln === 'awakened blasphemy' || ln === 'eldritch blasphemy';
-    });
+    const groupHasBlasphemy =
+      !inactiveSigilOnlyMode &&
+      group.gems.some((gm) => {
+        if (!gm.enabled) return false;
+        const gd = lookupGem(build.game, gm.gemId);
+        const ln = gd?.name.en.trim().toLowerCase() ?? '';
+        return ln === 'blasphemy' || ln === 'awakened blasphemy' || ln === 'eldritch blasphemy';
+      });
     if (build.game === 'poe2' && groupHasBlasphemy) {
       const instance = group.gems.find((gem) => gem.enabled && lookupGem('poe2', gem.gemId)?.id === 'poe2_blasphemy');
       const definition = instance && lookupGem('poe2', instance.gemId);
@@ -1349,6 +1499,9 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       for (const { def, fromVaalGem } of subGems) {
         const tags = new Set(def.tags.map((t) => t.toLowerCase()));
         const lowerGemName = def.name.en.trim().toLowerCase();
+        if (inactiveSigilOnlyMode && lowerGemName !== 'sigil of power') {
+          continue;
+        }
 
         // PoE 1 Exposure utility skills & Pacts (even when not isGlobalBuff)
         if (build.game === 'poe1' && def.category === 'active') {
@@ -1548,7 +1701,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           fromVaalGem && !tags.has('vaal')
             ? { ...def, tags: [...def.tags, 'vaal'] }
             : def;
-        const gemBon = resolveGemBonuses(defForBonus, playerDb, groupSocketedRules);
+        const gemBon = resolveGemBonuses(defForBonus, groupGemBonusDb, groupSocketedRules);
         const awakenedBonus = isAura && !isEnemyOnlyAura ? groupAwakenedGenAuraLevelBonus : 0;
         let groupTaggedLevelBonus = 0;
         for (const [reqTag, bonus] of groupSupportedGemLevelByTag.entries()) {
