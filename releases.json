@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.5.1",
+      "tag": "v0.5.1",
+      "commit": "aa3642a",
+      "deploymentId": "61fa467e-178d-44ab-bca2-656a7546a839",
+      "previewUrl": "https://61fa467e.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 1 Timeless Jewel Finder Thread of Hope ring filter + Tencent trade URL length budget; PoE 2 cross-weapon-set Sigil of Power ground buff with source weapon/rune/Focus isolation",
+      "status": "active",
+      "deployedAt": "2026-12-05T11:57:30.772Z"
+    },
+    {
       "version": "0.5.0",
       "tag": "v0.5.0",
       "commit": "d936224",
@@ -11,7 +22,7 @@
       "previewUrl": "https://746d3213.webpob.pages.dev",
       "branch": "main",
       "notes": "Add rare/magic item affix Trade search modal (PoE 1 & PoE 2, CN securable + Global, local/global stat accuracy, 100%/80%/match presets) and Timeless Jewel passive tree node tooltips (Desktop hover & scrollable long tooltips, Mobile card with tattoo/override parity, active socket & weapon-set filtering, full EN/zh-CN/zh-TW localization)",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-04T05:01:02.395Z"
     },
     {
@@ -289,5 +300,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-04T05:01:02.395Z"
+  "updatedAt": "2026-12-05T11:57:30.772Z"
 }
