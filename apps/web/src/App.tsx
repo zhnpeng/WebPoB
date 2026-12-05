@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { t, type MessageKey, uiText } from '@webpob/i18n';
 import { useWebPobStore, type ActiveTab } from './store/useWebPobStore';
-import { decodePobInputInWorker } from './workers/importPobWorkerClient';
+import { importBuildInWorker } from './workers/importPobWorkerClient';
 import { TopBar } from './components/TopBar';
 import { SidebarStats } from './components/SidebarStats';
 import { PassiveTreeCanvas } from './components/PassiveTreeCanvas';
@@ -228,7 +228,7 @@ export function App() {
           }
           const code = await codec.fetchRemoteBuildCode(importUrl, proxy);
           if (cancelled || !code) return;
-          const { xml, game } = await decodePobInputInWorker(code);
+          const { build: imported, game } = await importBuildInWorker(code);
           if (cancelled) return;
           await Promise.all([
             ensureOfficialDataLoaded(game),
@@ -236,7 +236,6 @@ export function App() {
             ensureSecondaryDataLoaded(game),
           ]);
           if (cancelled) return;
-          const { build: imported } = codec.importBuildFromCode(xml);
           await replaceBuild(imported);
           pendingUrlImportRef.current = false;
           if (cancelled) return;
@@ -270,10 +269,7 @@ export function App() {
         return;
       }
       try {
-        const [{ xml, game }, codec] = await Promise.all([
-          decodePobInputInWorker(code),
-          import('@webpob/codec'),
-        ]);
+        const { build: imported, game } = await importBuildInWorker(code);
         if (cancelled) return;
         await Promise.all([
           ensureOfficialDataLoaded(game),
@@ -281,7 +277,6 @@ export function App() {
           ensureSecondaryDataLoaded(game),
         ]);
         if (cancelled) return;
-        const { build: imported } = codec.importBuildFromCode(xml);
         await replaceBuild(imported);
         pendingUrlImportRef.current = false;
         if (cancelled) return;

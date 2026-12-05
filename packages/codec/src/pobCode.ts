@@ -591,6 +591,9 @@ export const MAX_POB_COMPRESSED_BYTES = 1_572_864;
 export const MAX_POB_INFLATED_BYTES = 8 * 1024 * 1024;
 export const MAX_POB_XML_CHARS = 8 * 1024 * 1024;
 export const MAX_XML_ITEMS = 1000;
+export const MAX_XML_ITEM_SETS = 32;
+export const MAX_XML_SPECS = 64;
+export const MAX_XML_SKILL_SETS = 32;
 export const MAX_XML_SKILL_GROUPS = 256;
 export const MAX_XML_GEMS_PER_GROUP = 64;
 export const MAX_XML_MINION_IDS = 128;
@@ -874,6 +877,9 @@ export function xmlToBuild(xml: string): Build {
   const itemSetBlockRegex = /<ItemSet\b([^>]*?)(?:\/>|>([\s\S]*?)<\/ItemSet>)/gi;
   let isMatch: RegExpExecArray | null;
   while ((isMatch = itemSetBlockRegex.exec(itemsSectionXml)) !== null) {
+    if (itemSets.length >= MAX_XML_ITEM_SETS) {
+      throw new Error(`PoB XML exceeds maximum allowed <ItemSet> count (${MAX_XML_ITEM_SETS}).`);
+    }
     const isAttrs = parseAttributes(isMatch[1]!);
     const isInner = isMatch[2] ?? '';
     const { eq, fl } = parseSlotsFromBlock(isInner);
@@ -929,13 +935,21 @@ export function xmlToBuild(xml: string): Build {
   const treeSpecIds: Array<string | undefined> = [];
   const treeSpecPhreciaModLines: string[][] = [];
   const specBlockRegex = /<Spec\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Spec>)/gi;
+  const fullSpecTreeCache = new WeakMap<object, boolean>();
   let spMatch: RegExpExecArray | null;
   while ((spMatch = specBlockRegex.exec(treeSectionXml)) !== null) {
+    if (treeSpecs.length >= MAX_XML_SPECS) {
+      throw new Error(`PoB XML exceeds maximum allowed <Spec> count (${MAX_XML_SPECS}).`);
+    }
     const specAttrs = parseAttributes(spMatch[1]!);
     const specInner = spMatch[2] ?? '';
     const specTree = getTreeForGame(game, specAttrs.treeVersion);
     const specStartNodeId = specTree.classStartNodeIds[classDef.id] ?? defaultStartNodeId;
-    const isFullSpecTree = Object.keys(specTree.nodes).length >= 500;
+    let isFullSpecTree = fullSpecTreeCache.get(specTree);
+    if (isFullSpecTree === undefined) {
+      isFullSpecTree = Object.keys(specTree.nodes).length >= 500;
+      fullSpecTreeCache.set(specTree, isFullSpecTree);
+    }
     const keepSpecNode = (id: number): boolean =>
       isFullSpecTree ? Boolean(specTree.nodes[id]) : id > 0 && id < 65536;
     const ws1ChildMatch = specInner.match(/<WeaponSet1\b[^>]*\bnodes="([^"]*)"/i);
@@ -1344,6 +1358,9 @@ export function xmlToBuild(xml: string): Build {
   const skillSetBlockRegex = /<SkillSet\b([^>]*?)(?:\/>|>([\s\S]*?)<\/SkillSet>)/gi;
   let ssMatch: RegExpExecArray | null;
   while ((ssMatch = skillSetBlockRegex.exec(skillsSectionXml)) !== null) {
+    if (skillSets.length >= MAX_XML_SKILL_SETS) {
+      throw new Error(`PoB XML exceeds maximum allowed <SkillSet> count (${MAX_XML_SKILL_SETS}).`);
+    }
     const ssAttrs = parseAttributes(ssMatch[1]!);
     const ssInner = ssMatch[2] ?? '';
     const setId = ssAttrs.id || String(skillSets.length + 1);

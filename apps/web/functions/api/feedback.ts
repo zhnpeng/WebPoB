@@ -16,8 +16,14 @@ import {
   type R2BucketLike,
 } from './_feedbackCrypto';
 
+export interface KVNamespaceLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+}
+
 export interface FeedbackFunctionEnv {
   FEEDBACK_ASSETS?: R2BucketLike;
+  FEEDBACK_RATE_LIMIT_KV?: KVNamespaceLike;
   FEEDBACK_MEDIA_SECRET?: string;
   FEEDBACK_MEDIA_TTL_SEC?: string;
   FEEDBACK_GITHUB_TOKEN?: string;
@@ -65,10 +71,11 @@ const VALID_POB_CODE_RE = /^[A-Za-z0-9+/_=-]+$/;
 
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const DEFAULT_RATE_LIMIT_MAX = 10; // 10 submissions per 10 minutes per IP
-const DEFAULT_GLOBAL_LIMIT_MAX = 120; // 120 submissions per 10 minutes per isolate
+const DEFAULT_GLOBAL_LIMIT_MAX = 120; // 120 submissions per 10 minutes (shared KV when bound, else per-isolate L1 shield)
 const DEFAULT_PREREAD_LIMIT_MAX = 30; // 30 raw POST attempts per 10 minutes per IP
 const DEFAULT_COOLDOWN_SEC = 5; // 5s anti-double-click cooldown
 const MAX_RATE_BUCKETS = 2000;
+const KV_OP_TIMEOUT_MS = 2_000;
 
 interface RateBucket {
   timestamps: number[];
@@ -77,12 +84,12 @@ interface RateBucket {
 
 const rateBuckets = new Map<string, RateBucket>();
 const preReadBuckets = new Map<string, RateBucket>();
-let globalTimestamps: number[] = [];
+let isolateTimestamps: number[] = [];
 
 export function __resetFeedbackRateLimitForTests(): void {
   rateBuckets.clear();
   preReadBuckets.clear();
-  globalTimestamps = [];
+  isolateTimestamps = [];
 }
 
 export function __getFeedbackRateBucketCountForTests(): number {
@@ -187,9 +194,9 @@ function checkPreReadBudget(
 ): { allowed: true } | { allowed: false; retryAfterSec: number; reason: 'cooldown' | 'window' | 'saturated' } {
   const { maxPerWindow, globalMaxPerWindow, cooldownMs } = resolveRateLimitConfig(env);
 
-  globalTimestamps = globalTimestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
-  if (globalTimestamps.length >= globalMaxPerWindow) {
-    const oldest = globalTimestamps[0]!;
+  isolateTimestamps = isolateTimestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+  if (isolateTimestamps.length >= globalMaxPerWindow) {
+    const oldest = isolateTimestamps[0]!;
     return {
       allowed: false,
       retryAfterSec: Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000)),
@@ -249,9 +256,9 @@ function consumeRateLimit(
 ): { allowed: true } | { allowed: false; retryAfterSec: number; reason: 'cooldown' | 'window' | 'saturated' } {
   const { maxPerWindow, globalMaxPerWindow, cooldownMs } = resolveRateLimitConfig(env);
 
-  globalTimestamps = globalTimestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
-  if (globalTimestamps.length >= globalMaxPerWindow) {
-    const oldest = globalTimestamps[0]!;
+  isolateTimestamps = isolateTimestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+  if (isolateTimestamps.length >= globalMaxPerWindow) {
+    const oldest = isolateTimestamps[0]!;
     return {
       allowed: false,
       retryAfterSec: Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000)),
@@ -287,8 +294,50 @@ function consumeRateLimit(
   bucket.timestamps.push(now);
   bucket.lastAt = now;
   rateBuckets.set(ip, bucket);
-  globalTimestamps.push(now);
+  isolateTimestamps.push(now);
   return { allowed: true };
+}
+
+/**
+ * Optional cross-isolate shared fixed-window quota backed by Cloudflare KV (`FEEDBACK_RATE_LIMIT_KV`).
+ * Enforces both per-IP and cross-edge global submission caps across isolates/restarts when bound.
+ */
+async function checkAndConsumeSharedKvQuota(
+  ip: string,
+  now: number,
+  env: FeedbackFunctionEnv,
+): Promise<{ allowed: true } | { allowed: false; retryAfterSec: number }> {
+  const kv = env.FEEDBACK_RATE_LIMIT_KV;
+  if (!kv) return { allowed: true };
+  const { maxPerWindow, globalMaxPerWindow } = resolveRateLimitConfig(env);
+  const windowId = Math.floor(now / RATE_LIMIT_WINDOW_MS);
+  const retryAfterSec = Math.max(
+    1,
+    Math.ceil(((windowId + 1) * RATE_LIMIT_WINDOW_MS - now) / 1000),
+  );
+  const ipKey = `rl:ip:${windowId}:${ip}`;
+  const globalKey = `rl:global:${windowId}`;
+  const ttlSec = Math.ceil(RATE_LIMIT_WINDOW_MS / 1000) + 60;
+
+  try {
+    const [ipRaw, globalRaw] = await Promise.all([
+      withOperationTimeout(kv.get(ipKey), KV_OP_TIMEOUT_MS, 'KV get ip'),
+      withOperationTimeout(kv.get(globalKey), KV_OP_TIMEOUT_MS, 'KV get global'),
+    ]);
+    const ipCount = Number.parseInt(ipRaw ?? '0', 10) || 0;
+    const globalCount = Number.parseInt(globalRaw ?? '0', 10) || 0;
+    if (ipCount >= maxPerWindow || globalCount >= globalMaxPerWindow) {
+      return { allowed: false, retryAfterSec };
+    }
+    await Promise.all([
+      withOperationTimeout(kv.put(ipKey, String(ipCount + 1), { expirationTtl: ttlSec }), KV_OP_TIMEOUT_MS, 'KV put ip'),
+      withOperationTimeout(kv.put(globalKey, String(globalCount + 1), { expirationTtl: ttlSec }), KV_OP_TIMEOUT_MS, 'KV put global'),
+    ]);
+    return { allowed: true };
+  } catch {
+    // Fail closed if shared quota store is configured but unavailable
+    return { allowed: false, retryAfterSec: 30 };
+  }
 }
 
 function sanitizeShortText(raw: unknown, maxLen: number): string {
@@ -512,13 +561,22 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
     }
   }
 
-  // 5. Friendly per-IP rate limiting (default 10 / 10 min + 5s cooldown, LRU hard-capped)
-  const rl = consumeRateLimit(clientIp, Date.now(), env);
+  // 5. Friendly per-IP & cross-isolate quota (L1 isolate fail-closed + optional shared KV)
+  const nowMs = Date.now();
+  const rl = consumeRateLimit(clientIp, nowMs, env);
   if (!rl.allowed) {
     return jsonResponse(
       { ok: false, code: 'rate_limited', retryAfterSec: rl.retryAfterSec },
       429,
       { 'Retry-After': String(rl.retryAfterSec) },
+    );
+  }
+  const sharedRl = await checkAndConsumeSharedKvQuota(clientIp, nowMs, env);
+  if (!sharedRl.allowed) {
+    return jsonResponse(
+      { ok: false, code: 'rate_limited', retryAfterSec: sharedRl.retryAfterSec },
+      429,
+      { 'Retry-After': String(sharedRl.retryAfterSec) },
     );
   }
 
@@ -584,6 +642,8 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
   }
 
   // 8. Persist screenshots & server-verified PoB payload to private R2 with expiring HMAC-signed URLs
+  //    Track late-completing R2 puts via context.waitUntil so timed-out puts are automatically deleted if they resolve later.
+  const submissionId = crypto.randomUUID();
   const nowMonth = new Date().toISOString().slice(0, 7);
   const publicOrigin = (env.FEEDBACK_PUBLIC_ORIGIN ?? '').trim() || new URL(request.url).origin;
   const mediaSecret = (env.FEEDBACK_MEDIA_SECRET ?? '').trim();
@@ -592,6 +652,7 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
   const uploadedKeys: string[] = [];
   const screenshotUrls: string[] = [];
   let buildCodeUrl = '';
+  let submissionAborted = false;
 
   const cleanupUploadedObjects = async () => {
     if (!env.FEEDBACK_ASSETS?.delete || uploadedKeys.length === 0) return;
@@ -602,35 +663,46 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
     }
   };
 
+  const putTrackedR2 = async (
+    key: string,
+    value: Uint8Array | string,
+    contentType: string,
+  ): Promise<void> => {
+    const r2 = env.FEEDBACK_ASSETS!;
+    const rawPut = r2.put(key, value, { httpMetadata: { contentType } });
+    // Register late-completion cleanup so if this put times out and later succeeds, it self-deletes cleanly
+    const lateCleanup = rawPut.then(
+      () => {
+        if (submissionAborted && r2.delete) {
+          return withOperationTimeout(r2.delete(key), R2_OP_TIMEOUT_MS, 'R2 late delete').catch(() => undefined);
+        }
+        return undefined;
+      },
+      () => undefined,
+    );
+    context.waitUntil(lateCleanup);
+    await withOperationTimeout(rawPut, R2_OP_TIMEOUT_MS, 'R2 put');
+    uploadedKeys.push(key);
+  };
+
   if (env.FEEDBACK_ASSETS && mediaSecret) {
     try {
       for (const img of decodedImages) {
         const key = `screenshots/${nowMonth}/${crypto.randomUUID()}.${img.ext}`;
-        await withOperationTimeout(
-          env.FEEDBACK_ASSETS.put(key, img.bytes, { httpMetadata: { contentType: img.mime } }),
-          R2_OP_TIMEOUT_MS,
-          'R2 put screenshot',
-        );
-        uploadedKeys.push(key);
+        await putTrackedR2(key, img.bytes, img.mime);
         screenshotUrls.push(
           await buildSignedFeedbackMediaUrl(publicOrigin, key, mediaSecret, { ttlSec: mediaTtlSec }),
         );
       }
       if (pobCode) {
         const buildKey = `builds/${nowMonth}/${crypto.randomUUID()}.txt`;
-        await withOperationTimeout(
-          env.FEEDBACK_ASSETS.put(buildKey, pobCode, {
-            httpMetadata: { contentType: 'text/plain; charset=utf-8' },
-          }),
-          R2_OP_TIMEOUT_MS,
-          'R2 put build',
-        );
-        uploadedKeys.push(buildKey);
+        await putTrackedR2(buildKey, pobCode, 'text/plain; charset=utf-8');
         buildCodeUrl = await buildSignedFeedbackMediaUrl(publicOrigin, buildKey, mediaSecret, {
           ttlSec: mediaTtlSec,
         });
       }
     } catch {
+      submissionAborted = true;
       await cleanupUploadedObjects();
       return jsonResponse({ ok: false, code: 'storage_upload_failed' }, 502);
     }
@@ -645,6 +717,7 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
   const safeUserAgent = userAgent ? escapeMarkdownTableCell(userAgent) : '';
 
   const envRows = [
+    `| 提交编号 | \`${submissionId}\` |`,
     `| 分类 | ${CATEGORY_LABELS[category]} |`,
     `| 游戏 / 天赋树 | \`${game}\` / \`${safeTreeVersion}\` |`,
     `| WebPoB 版本 | \`${safeVersion}\`${safeGitSha ? ` (\`${safeGitSha}\`)` : ''} |`,
@@ -704,10 +777,15 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
   const issueTitle = buildIssueTitle(category, game, description);
   const issueBody = bodySections.join('\n');
 
-  // 10. Create Issue in Private GitHub Repository (only cleanup R2 when Issue creation is confirmed failed)
+  // 10. Create Issue in Private GitHub Repository
+  //     Three-state cleanup rule (B4):
+  //       - 'rejected' (explicit non-2xx HTTP status): Issue definitely not created -> delete R2 objects immediately.
+  //       - 'created' (HTTP 2xx): Issue exists -> keep R2 objects even if reading 2xx JSON fails.
+  //       - 'ambiguous' (network/timeout before HTTP status): Issue may have been created -> preserve R2 objects
+  //         (submissionId enables deduplication; R2 90-day lifecycle reclaims genuine orphans).
   let issueNumber = 0;
   let issueHtmlUrl = '';
-  let issueConfirmedCreated = false;
+  let ghOutcome: 'pending' | 'created' | 'rejected' | 'ambiguous' = 'pending';
   const ghDeadline = Date.now() + GITHUB_TIMEOUT_MS;
   const ghController = typeof AbortController === 'function' ? new AbortController() : null;
   const ghTimer = ghController ? setTimeout(() => ghController.abort(), GITHUB_TIMEOUT_MS) : null;
@@ -729,12 +807,13 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
       }),
     });
     if (!ghRes.ok) {
+      ghOutcome = 'rejected';
+      submissionAborted = true;
       await ghRes.body?.cancel?.().catch(() => undefined);
       await cleanupUploadedObjects();
       return jsonResponse({ ok: false, code: 'upstream_issue_failed' }, 502);
     }
-    // Issue is confirmed created on GitHub (2xx); never delete its referenced R2 attachments even if body read fails
-    issueConfirmedCreated = true;
+    ghOutcome = 'created';
     const ghRaw = await readBodyTextBounded(
       ghRes,
       256 * 1024,
@@ -745,7 +824,11 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
     issueNumber = Number(ghData.number ?? 0);
     issueHtmlUrl = typeof ghData.html_url === 'string' ? ghData.html_url : '';
   } catch {
-    if (!issueConfirmedCreated) {
+    if (ghOutcome === 'pending') {
+      ghOutcome = 'ambiguous';
+    }
+    if (ghOutcome === 'rejected') {
+      submissionAborted = true;
       await cleanupUploadedObjects();
     }
     return jsonResponse({ ok: false, code: 'upstream_issue_failed' }, 502);

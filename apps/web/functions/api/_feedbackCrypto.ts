@@ -46,8 +46,14 @@ export interface R2BucketLike {
 export const FEEDBACK_MEDIA_KEY_RE =
   /^(?:screenshots\/\d{4}-\d{2}\/[0-9a-f-]{36}\.(?:png|jpg|webp)|builds\/\d{4}-\d{2}\/[0-9a-f-]{36}\.txt)$/;
 
+const MAX_SEMANTIC_JSON_CHARS = 32_768;
+const MAX_SEMANTIC_JSON_DEPTH = 6;
+
 function redactJsonValueRecursive(val: unknown, depth: number): unknown {
-  if (depth > 6 || val === null || typeof val !== 'object') return val;
+  if (val === null || typeof val !== 'object') return val;
+  if (depth > MAX_SEMANTIC_JSON_DEPTH) {
+    return '[REDACTED_COMPLEX_JSON]';
+  }
   if (Array.isArray(val)) {
     return val.map((item) => redactJsonValueRecursive(item, depth + 1));
   }
@@ -55,12 +61,20 @@ function redactJsonValueRecursive(val: unknown, depth: number): unknown {
   for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
     if (SENSITIVE_KEY_NAME_RE.test(k.trim())) {
       out[k] = '[REDACTED]';
-    } else if (typeof v === 'string' && v.startsWith('{') && v.endsWith('}') && v.length <= 8192) {
-      try {
-        const nested = JSON.parse(v);
-        out[k] = JSON.stringify(redactJsonValueRecursive(nested, depth + 1));
-      } catch {
-        out[k] = v;
+    } else if (
+      typeof v === 'string' &&
+      ((v.trim().startsWith('{') && v.trim().endsWith('}')) ||
+        (v.trim().startsWith('[') && v.trim().endsWith(']')))
+    ) {
+      if (v.length > 8192) {
+        out[k] = '[REDACTED_OVERSIZED_JSON]';
+      } else {
+        try {
+          const nested = JSON.parse(v);
+          out[k] = JSON.stringify(redactJsonValueRecursive(nested, depth + 1));
+        } catch {
+          out[k] = v;
+        }
       }
     } else {
       out[k] = redactJsonValueRecursive(v, depth + 1);
@@ -69,20 +83,78 @@ function redactJsonValueRecursive(val: unknown, depth: number): unknown {
   return out;
 }
 
-function redactSemanticJsonLine(line: string): string {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith('{') || !trimmed.endsWith('}') || trimmed.length > 32_768) {
-    return line;
-  }
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (parsed && typeof parsed === 'object') {
-      return JSON.stringify(redactJsonValueRecursive(parsed, 0));
+function redactEmbeddedJsonStructures(raw: string): string {
+  if (!raw.includes('{') && !raw.includes('[')) return raw;
+  let out = '';
+  let i = 0;
+  const len = raw.length;
+  while (i < len) {
+    const ch = raw[i];
+    if (ch !== '{' && ch !== '[') {
+      out += ch;
+      i++;
+      continue;
     }
-  } catch {
-    // Fall through to regex passes
+    const open = ch;
+    const close = ch === '{' ? '}' : ']';
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+    for (let j = i; j < len; j++) {
+      const c = raw[j];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (c === '\\') {
+          escaped = true;
+        } else if (c === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (c === '"') {
+        inString = true;
+      } else if (c === open) {
+        depth++;
+      } else if (c === close) {
+        depth--;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end === -1) {
+      out += ch;
+      i++;
+      continue;
+    }
+    const candidate = raw.slice(i, end + 1);
+    if (candidate.length > MAX_SEMANTIC_JSON_CHARS) {
+      if (/"[^"]+"\s*:/.test(candidate)) {
+        out += '[REDACTED_OVERSIZED_JSON]';
+        i = end + 1;
+        continue;
+      }
+      out += ch;
+      i++;
+      continue;
+    }
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object') {
+        out += JSON.stringify(redactJsonValueRecursive(parsed, 0));
+        i = end + 1;
+        continue;
+      }
+    } catch {
+      // Not valid JSON; advance one character
+    }
+    out += ch;
+    i++;
   }
-  return line;
+  return out;
 }
 
 function redactUrlsInText(raw: string): string {
@@ -119,10 +191,7 @@ function redactUrlsInText(raw: string): string {
 
 export function redactFeedbackText(raw: string): string {
   if (!raw) return '';
-  const semanticJson = raw
-    .split('\n')
-    .map((line) => redactSemanticJsonLine(line))
-    .join('\n');
+  const semanticJson = redactEmbeddedJsonStructures(raw);
   const semanticUrls = redactUrlsInText(semanticJson);
   return semanticUrls
     .replace(PRIVATE_KEY_BLOCK_RE, '[REDACTED_PRIVATE_KEY]')
@@ -315,13 +384,82 @@ export async function withOperationTimeout<T>(promise: Promise<T>, timeoutMs: nu
   }
 }
 
+function unescapeXmlEntities(str: string): string {
+  return str
+    .replace(/&#x0*a;/gi, '\n')
+    .replace(/&#0*10;/g, '\n')
+    .replace(/&#x0*d;/gi, '\r')
+    .replace(/&#0*13;/g, '\r')
+    .replace(/&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, '>')
+    .replace(/&lt;/g, '<')
+    .replace(/&amp;/g, '&');
+}
+
+function escapeXmlEntities(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 /**
- * Server-side bounded PoB share code verification & sanitization (SEC-02):
+ * Entity-aware server XML sanitizer:
+ * 1. Verifies strict `<PathOfBuilding[2]>...</PathOfBuilding[2]>` root envelope (no DTD).
+ * 2. Strips all `<Notes>...</Notes>` and `<Notes .../>` elements unconditionally.
+ * 3. Decodes XML entities in free-text attributes (`string`, `title`, `dn`, `label`, `source`, `name`)
+ *    and `<Item>` / `<Override>` bodies BEFORE semantic redaction, then re-encodes XML entities.
+ */
+function sanitizePobXmlEntityAware(xml: string): string | null {
+  const trimmed = xml.trim();
+  if (/<!DOCTYPE\b|<!ENTITY\b/i.test(trimmed)) {
+    return null;
+  }
+  const rootMatch = trimmed.match(/^(?:<\?xml[^>]*\?>\s*)?<(PathOfBuilding2?)\b/i);
+  if (!rootMatch) {
+    return null;
+  }
+  const rootTag = rootMatch[1]!;
+  if (!new RegExp(`<\\/${rootTag}>\\s*$`, 'i').test(trimmed)) {
+    return null;
+  }
+
+  let out = trimmed
+    .replace(/<Notes\b[^>]*>[\s\S]*?<\/Notes>/gi, '<Notes></Notes>')
+    .replace(/<Notes\b[^>]*\/>/gi, '<Notes></Notes>');
+
+  // Decode -> redact -> re-encode free-text XML attributes (handles `&quot;token&quot;` etc.)
+  out = out.replace(
+    /(\b(?:string|title|dn|label|source|name)\s*=\s*")([^"]*)(")/gi,
+    (_m, prefix: string, rawVal: string, suffix: string) => {
+      const decoded = unescapeXmlEntities(rawVal);
+      const redacted = redactFeedbackText(decoded);
+      return `${prefix}${escapeXmlEntities(redacted)}${suffix}`;
+    },
+  );
+
+  // Decode -> redact -> re-encode `<Item>` and `<Override>` text bodies
+  out = out.replace(
+    /(<(?:Item|Override)\b[^>]*>)([\s\S]*?)(<\/(?:Item|Override)>)/gi,
+    (_m, openTag: string, body: string, closeTag: string) => {
+      const decoded = unescapeXmlEntities(body);
+      const redacted = redactFeedbackText(decoded);
+      return `${openTag}${escapeXmlEntities(redacted)}${closeTag}`;
+    },
+  );
+
+  return out;
+}
+
+/**
+ * Server-side bounded PoB share code verification & entity-aware sanitization (B2 / SEC-02):
  * 1. Base64URL-decodes and boundedly inflates (`<= 2 MiB`) via native Web `DecompressionStream('deflate')`.
- * 2. Verifies the XML contains a `<PathOfBuilding` root element.
- * 3. Unconditionally strips `<Notes>...</Notes>` and runs `redactFeedbackText` on XML content.
+ * 2. Verifies strict `<PathOfBuilding[2]>...</PathOfBuilding[2]>` root envelope.
+ * 3. Strips `<Notes>` and redacts decoded XML attributes & item/override bodies, then re-encodes.
  * 4. Re-compresses cleanly via `CompressionStream('deflate')` to Base64URL.
- * Returns `null` if invalid, corrupt, non-PoB XML, or exceeds size bounds.
  */
 export async function verifyAndSanitizeServerPobCode(
   rawCode: string,
@@ -336,7 +474,6 @@ export async function verifyAndSanitizeServerPobCode(
   if (!compressed || compressed.byteLength === 0) return null;
 
   try {
-    // 1. Bounded streaming inflate (cancels immediately on zip-bomb overflow)
     const inflateStream = new ReadableStream<BufferSource>({
       start(controller) {
         controller.enqueue(compressed as BufferSource);
@@ -370,15 +507,11 @@ export async function verifyAndSanitizeServerPobCode(
       offset += c.byteLength;
     }
     const xml = new TextDecoder('utf-8').decode(inflated);
-    if (!/<PathOfBuilding2?\b/i.test(xml)) {
+    const sanitizedXml = sanitizePobXmlEntityAware(xml);
+    if (!sanitizedXml) {
       return null;
     }
 
-    // 2. Unconditionally strip <Notes>...</Notes> and scrub plaintext credentials
-    const strippedNotes = xml.replace(/<Notes\b[^>]*>[\s\S]*?<\/Notes>/gi, '<Notes></Notes>');
-    const sanitizedXml = redactFeedbackText(strippedNotes);
-
-    // 3. Re-compress cleanly back to standard PoB Base64URL
     const encodedBytes = new TextEncoder().encode(sanitizedXml);
     const deflateStream = new ReadableStream<BufferSource>({
       start(controller) {

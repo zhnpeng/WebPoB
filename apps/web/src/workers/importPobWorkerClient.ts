@@ -1,25 +1,26 @@
-import type { GameId } from '@webpob/core';
+import type { Build, GameId } from '@webpob/core';
 
-const DEFAULT_DECODE_TIMEOUT_MS = 8_000;
+const DEFAULT_IMPORT_TIMEOUT_MS = 15_000;
 
 /**
- * Decodes a PoB share code (or raw XML) in a dedicated, terminable Web Worker with a strict
- * wall-clock budget so hostile high-ratio or pathological inputs never block the main thread.
- * Falls back to bounded in-thread decoding only in non-Worker environments (e.g. unit tests).
+ * Decodes AND parses a PoB share code (or raw XML) into a `Build` inside a dedicated,
+ * terminable Web Worker with a strict wall-clock budget so hostile high-ratio or
+ * pathological XML payloads never block the main thread.
+ * Falls back to bounded in-thread parsing only in non-Worker environments (e.g. Node tests).
  */
-export async function decodePobInputInWorker(
+export async function importBuildInWorker(
   input: string,
-  timeoutMs = DEFAULT_DECODE_TIMEOUT_MS,
-): Promise<{ xml: string; game: GameId }> {
+  timeoutMs = DEFAULT_IMPORT_TIMEOUT_MS,
+): Promise<{ build: Build; game: GameId }> {
   if (typeof Worker === 'undefined') {
     const codec = await import('@webpob/codec');
     const trimmed = input.trim();
     const xml = trimmed.startsWith('<') ? trimmed : codec.decodePobCodeToXml(trimmed);
-    const game: GameId = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
-    return { xml, game };
+    const { build } = codec.importBuildFromCode(xml);
+    return { build, game: build.game };
   }
 
-  return new Promise<{ xml: string; game: GameId }>((resolve, reject) => {
+  return new Promise<{ build: Build; game: GameId }>((resolve, reject) => {
     const worker = new Worker(new URL('./importPob.worker.ts', import.meta.url), {
       type: 'module',
     });
@@ -36,13 +37,13 @@ export async function decodePobInputInWorker(
 
     const timer = setTimeout(() => {
       if (finish()) {
-        reject(new Error(`PoB decode timed out after ${timeoutMs}ms (terminated worker).`));
+        reject(new Error(`PoB import timed out after ${timeoutMs}ms (terminated worker).`));
       }
     }, timeoutMs);
 
     worker.onmessage = (
       event: MessageEvent<
-        | { id: number; ok: true; xml: string; game: GameId }
+        | { id: number; ok: true; build: Build; game: GameId }
         | { id: number; ok: false; error: string }
       >,
     ) => {
@@ -50,9 +51,9 @@ export async function decodePobInputInWorker(
       if (!data || data.id !== reqId) return;
       if (!finish()) return;
       if (data.ok) {
-        resolve({ xml: data.xml, game: data.game });
+        resolve({ build: data.build, game: data.game });
       } else {
-        reject(new Error(data.error || 'Failed to decode PoB code'));
+        reject(new Error(data.error || 'Failed to import PoB code'));
       }
     };
 

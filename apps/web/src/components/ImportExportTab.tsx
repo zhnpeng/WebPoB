@@ -18,7 +18,6 @@ import {
   buildCharacterWindowUrls,
   buildToPobXml,
   CharacterImportError,
-  decodePobCodeToXml,
   encodeBuildToPobCode,
   fetchCharacterProfileBuild,
   fetchRemoteBuildCode,
@@ -31,6 +30,7 @@ import {
 } from '@webpob/codec';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { importBuildInWorker } from '../workers/importPobWorkerClient';
 
 // ---------------------------------------------------------------------------
 // Curated Build Presets (validated against official PoE 1 3.30 / PoE 2 0.5 data)
@@ -1196,15 +1196,12 @@ export function ImportExportTab() {
       if (/^https?:\/\//i.test(raw)) {
         code = await fetchRemoteBuildCode(raw, effectiveProxy);
       }
-      const trimmedCode = code.trim();
-      const xml = trimmedCode.startsWith('<') ? trimmedCode : decodePobCodeToXml(trimmedCode);
-      const targetGame = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
+      const { build: imported, game: targetGame } = await importBuildInWorker(code);
       await Promise.all([
         ensureOfficialDataLoaded(targetGame),
         ensureBuildCodecDataLoaded(targetGame),
         ensureSecondaryDataLoaded(targetGame),
       ]);
-      const { build: imported } = importBuildFromCode(xml);
       await replaceBuild(imported);
       setMessage({ ok: true, text: `${t(locale, 'import.success')} (${imported.name})` });
       setImportInput('');

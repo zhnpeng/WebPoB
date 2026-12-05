@@ -14,14 +14,17 @@ import {
   __resetFeedbackRateLimitForTests,
   onRequest as feedbackOnRequest,
   type FeedbackFunctionEnv,
+  type KVNamespaceLike,
 } from '../../functions/api/feedback';
 import { onRequest as mediaOnRequest } from '../../functions/api/feedback-media/[[key]]';
 import {
   BoundedReadError,
   buildSignedFeedbackMediaUrl,
   readBodyTextBounded,
+  verifyAndSanitizeServerPobCode,
   type R2BucketLike,
 } from '../../functions/api/_feedbackCrypto';
+import { importBuildInWorker } from '../workers/importPobWorkerClient';
 
 // Valid 1x1 transparent PNG (starts with PNG magic bytes 89 50 4E 47 0D 0A 1A 0A)
 const VALID_PNG_DATA_URL =
@@ -98,6 +101,8 @@ describe('feedbackClient (native feedback sanitization & API client)', () => {
     const input = [
       'Cookie: POESESSID=first_secret; cf_clearance=second_secret; other_cookie=third_secret',
       '{"authorization":"Bearer \\"quoted_secret\\"","\\u0074oken":"unicode_key_secret","ok":"visible"}',
+      '{\n  "\\u0074oken": "multiline_pretty_secret",\n  "safe": true\n}',
+      '{"a":{"b":{"c":{"d":{"e":{"f":{"g":{"token":"deep_secret_must_fail_closed"}}}}}}}}',
       'https://example.test/?POESESSID%3Dencoded_secret_99',
       'https://user:urlpass@example.test/path?%74oken=pct_key_secret_88&lang=zh-CN',
       pem,
@@ -108,11 +113,15 @@ describe('feedbackClient (native feedback sanitization & API client)', () => {
     expect(out).not.toContain('third_secret');
     expect(out).not.toContain('quoted_secret');
     expect(out).not.toContain('unicode_key_secret');
+    expect(out).not.toContain('multiline_pretty_secret');
+    expect(out).not.toContain('deep_secret_must_fail_closed');
+    expect(out).toContain('[REDACTED_COMPLEX_JSON]');
     expect(out).not.toContain('encoded_secret_99');
     expect(out).not.toContain('pct_key_secret_88');
     expect(out).not.toContain('urlpass');
     expect(out).not.toContain('MIIE_SYNTHETIC_KEY');
     expect(out).toContain('"ok":"visible"');
+    expect(out).toContain('"safe":true');
   });
 
   it('strips build.notes and scrubs active build.tree, nodeOverrides, skills.source, and PoE 1/2 free-text BEFORE encoding (B2 / SEC-02)', () => {
@@ -645,6 +654,106 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
       waitUntil: () => undefined,
     });
     expect(thirdGlobal.status).toBe(429);
+
+    // B2 (Round 2): Server entity-aware PoB XML sanitization strips XML-entity encoded JSON tokens & rejects DTD
+    const xmlWithEntityToken = [
+      '<PathOfBuilding2>',
+      '  <Build level="90" className="Witch" />',
+      '  <Config><ConfigSet id="1">',
+      '    <Input name="customMods" string="{&quot;token&quot;:&quot;xml_entity_secret_99&quot;}" />',
+      '  </ConfigSet></Config>',
+      '  <Notes>POESESSID=raw_notes_secret</Notes>',
+      '</PathOfBuilding2>',
+    ].join('\n');
+    const { deflateSync } = await import('node:zlib');
+    const rawEntityCode = deflateSync(Buffer.from(xmlWithEntityToken, 'utf8'))
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    const sanitizedServerCode = await verifyAndSanitizeServerPobCode(rawEntityCode);
+    expect(sanitizedServerCode).toBeTruthy();
+    const reDecoded = decodePobCodeToXml(sanitizedServerCode!);
+    expect(reDecoded).not.toContain('xml_entity_secret_99');
+    expect(reDecoded).not.toContain('raw_notes_secret');
+    expect(reDecoded).toContain('[REDACTED]');
+    expect(reDecoded).toContain('<Notes></Notes>');
+
+    // Rejects DTD / invalid root envelope
+    const dtdCode = deflateSync(Buffer.from('<!DOCTYPE foo><PathOfBuilding></PathOfBuilding>', 'utf8'))
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    expect(await verifyAndSanitizeServerPobCode(dtdCode)).toBeNull();
+
+    // B3 (Round 2): Cross-isolate shared KV quota enforces global cap even when per-isolate Map is reset
+    const kvStore = new Map<string, string>();
+    const sharedKv: KVNamespaceLike = {
+      async get(k) { return kvStore.get(k) ?? null; },
+      async put(k, v) { kvStore.set(k, v); },
+    };
+    const { env: kvEnv } = makeEnv({
+      FEEDBACK_RATE_LIMIT_KV: sharedKv,
+      FEEDBACK_GLOBAL_LIMIT_MAX: '2',
+      FEEDBACK_TELEGRAM_BOT_TOKEN: '',
+      FEEDBACK_TELEGRAM_CHAT_ID: '',
+    });
+    for (let i = 0; i < 2; i++) {
+      // Simulate fresh isolate on every request!
+      __resetFeedbackRateLimitForTests();
+      const r = await feedbackOnRequest({
+        request: makeRequest({ category: 'feature', description: 'Shared KV cross-isolate test' }, `198.51.150.${i}`),
+        env: kvEnv,
+        waitUntil: () => undefined,
+      });
+      expect(r.status).toBe(201);
+    }
+    __resetFeedbackRateLimitForTests();
+    const kvBlocked = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'Blocked across fresh isolate by shared KV' }, '198.51.150.99'),
+      env: kvEnv,
+      waitUntil: () => undefined,
+    });
+    expect(kvBlocked.status).toBe(429);
+
+    // B4 (Round 2): Ambiguous GitHub network error before HTTP status preserves R2 attachments
+    __resetFeedbackRateLimitForTests();
+    const { env: ambEnv, r2: ambR2 } = makeEnv({ FEEDBACK_TELEGRAM_BOT_TOKEN: '', FEEDBACK_TELEGRAM_CHAT_ID: '' });
+    globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error('network reset after send'));
+    const netErrRes = await feedbackOnRequest({
+      request: makeRequest(
+        {
+          category: 'calc',
+          description: 'Network dropped before GitHub response headers arrived',
+          images: [VALID_PNG_DATA_URL],
+        },
+        '203.0.113.105',
+      ),
+      env: ambEnv,
+      waitUntil: () => undefined,
+    });
+    expect(netErrRes.status).toBe(502);
+    expect(ambR2.store.size).toBe(1);
+
+    // B1 (Round 2): importBuildInWorker terminates hung worker cleanly on timeout
+    const origWorker = globalThis.Worker;
+    let terminated = false;
+    class HungMockWorker {
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: ErrorEvent) => void) | null = null;
+      postMessage() {
+        // intentionally never responds
+      }
+      terminate() {
+        terminated = true;
+      }
+    }
+    globalThis.Worker = HungMockWorker as unknown as typeof Worker;
+    try {
+      await expect(importBuildInWorker('eJz_hung_payload', 25)).rejects.toThrow(/timed out/i);
+      expect(terminated).toBe(true);
+    } finally {
+      globalThis.Worker = origWorker;
+    }
   });
 
   it('allows 10 submissions per 10 minutes per IP by default and rate-limits the 11th (plus cooldown & optional Turnstile)', async () => {

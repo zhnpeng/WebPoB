@@ -376,6 +376,7 @@ const REVERSIBLE_ITEM_RULES = ITEM_TEMPLATES.map(([en, zh]) => ({
 }));
 
 const MAX_STAT_LINE_CHARS = 512;
+const MAX_STAT_BLOCK_LINES = 512;
 
 /** Client descriptions use indexed arguments because Chinese can reorder rolls. */
 function compileClientTemplate(template: string): { pattern: RegExp; indices: number[] } {
@@ -2873,10 +2874,18 @@ const POE2_CN_FIXED_STATS: Record<string, string> = {
 /** PoE 2 Desktop PoB uses different critical-stat wording from PoE 1. */
 export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 'import' | 'export'; item?: boolean }): string {
   if (typeof rawLine !== 'string') return '';
-  if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
   if (/[\r\n]/.test(rawLine)) {
-    return rawLine.split(/\r?\n/).map(line => normalizeStatLineToPoe2En(line, options)).join('\n');
+    const lines = rawLine.split(/\r?\n/);
+    if (lines.length > MAX_STAT_BLOCK_LINES) {
+      return lines
+        .slice(0, MAX_STAT_BLOCK_LINES)
+        .map((line) => normalizeStatLineToPoe2En(line, options))
+        .concat(lines.slice(MAX_STAT_BLOCK_LINES))
+        .join('\n');
+    }
+    return lines.map((line) => normalizeStatLineToPoe2En(line, options)).join('\n');
   }
+  if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
   if (/^\s*(?:#|\/\/)/.test(rawLine) || !rawLine.trim()) return rawLine;
   const tags = rawLine.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
   return normalizeStatLineToEn(rawLine.slice(tags.length)).split(/\r?\n/).map(line => {

@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { deflate } from 'pako';
+import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   decodePobCodeToXml,
   importBuildFromCode,
   MAX_POB_ENCODED_CHARS,
   MAX_POB_XML_CHARS,
   MAX_XML_CONFIG_INPUTS,
+  MAX_XML_ITEM_SETS,
   MAX_XML_ITEMS,
   MAX_XML_MINION_IDS,
+  MAX_XML_SKILL_SETS,
+  MAX_XML_SPECS,
   xmlToBuild,
 } from './pobCode.js';
 import { MAX_ATTRS_PER_TAG, MAX_TAG_HEADER_CHARS, parseAttributes } from './pobXmlHelpers.js';
@@ -69,9 +73,18 @@ describe('codec security hardening (B1: SEC-01 & SEC-09)', () => {
     expect(() => parseAttributes('id="1" title="unclosed')).toThrow(/unterminated attribute quote/i);
   });
 
-  it('enforces explicit XML element count budgets (Items, Spectres, Config Inputs) and O(1) Set deduplication', () => {
+  it('enforces explicit XML element count budgets (Items, ItemSets, Specs, SkillSets, Spectres, Config Inputs) and O(1) Set deduplication', () => {
     const tooManyItems = `<PathOfBuilding><Build level="1" className="Witch" /><Items>${'<Item id="1">Rarity: Normal\nIron Ring</Item>'.repeat(MAX_XML_ITEMS + 1)}</Items></PathOfBuilding>`;
     expect(() => xmlToBuild(tooManyItems)).toThrow(/exceeds maximum allowed <Item> count/i);
+
+    const tooManyItemSets = `<PathOfBuilding><Build level="1" className="Witch" /><Items>${'<ItemSet id="1" />'.repeat(MAX_XML_ITEM_SETS + 1)}</Items></PathOfBuilding>`;
+    expect(() => xmlToBuild(tooManyItemSets)).toThrow(/exceeds maximum allowed <ItemSet> count/i);
+
+    const tooManySpecs = `<PathOfBuilding><Build level="1" className="Witch" /><Tree>${'<Spec title="S" nodes="" />'.repeat(MAX_XML_SPECS + 1)}</Tree></PathOfBuilding>`;
+    expect(() => xmlToBuild(tooManySpecs)).toThrow(/exceeds maximum allowed <Spec> count/i);
+
+    const tooManySkillSets = `<PathOfBuilding><Build level="1" className="Witch" /><Skills>${'<SkillSet id="1" />'.repeat(MAX_XML_SKILL_SETS + 1)}</Skills></PathOfBuilding>`;
+    expect(() => xmlToBuild(tooManySkillSets)).toThrow(/exceeds maximum allowed <SkillSet> count/i);
 
     const manySpectres = Array.from({ length: MAX_XML_MINION_IDS + 1 }, (_, i) => `<Spectre id="sp_${i}" />`).join('');
     const tooManySpectres = `<PathOfBuilding><Build level="1" className="Witch">${manySpectres}</Build></PathOfBuilding>`;
@@ -80,5 +93,23 @@ describe('codec security hardening (B1: SEC-01 & SEC-09)', () => {
     const manyInputs = Array.from({ length: MAX_XML_CONFIG_INPUTS + 1 }, (_, i) => `<Input name="k${i}" boolean="true" />`).join('');
     const tooManyInputs = `<PathOfBuilding><Build level="1" className="Witch" /><Config><ConfigSet id="1">${manyInputs}</ConfigSet></Config></PathOfBuilding>`;
     expect(() => xmlToBuild(tooManyInputs)).toThrow(/exceeds maximum allowed <Input> count/i);
+  });
+
+  it('normalizes legitimate multi-line PoE 2 customMods blocks exceeding 512 total chars while capping individual oversized lines', () => {
+    const line = '5% increased Critical Strike Chance';
+    const multiLineBlock = Array.from({ length: 20 }, () => line).join('\n');
+    expect(multiLineBlock.length).toBeGreaterThan(512);
+
+    const normalized = normalizeStatLineToPoe2En(multiLineBlock);
+    const outLines = normalized.split('\n');
+    expect(outLines).toHaveLength(20);
+    for (const outLine of outLines) {
+      expect(outLine).toBe('5% increased Critical Hit Chance');
+    }
+
+    // Individual oversized single line (>512 chars) is safely skipped without regex backtracking
+    const giantSingleLine = `${'a '.repeat(300)}5% increased Critical Strike Chance`;
+    expect(giantSingleLine.length).toBeGreaterThan(512);
+    expect(normalizeStatLineToPoe2En(giantSingleLine)).toBe(giantSingleLine);
   });
 });

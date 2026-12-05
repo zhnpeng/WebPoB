@@ -69,8 +69,14 @@ const SENSITIVE_KEY_NAME_RE =
 
 const INLINE_URL_RE = /https?:\/\/[^\s<>"'`)\]}]+/gi;
 
+const MAX_SEMANTIC_JSON_CHARS = 32_768;
+const MAX_SEMANTIC_JSON_DEPTH = 6;
+
 function redactJsonValueRecursive(val: unknown, depth: number): unknown {
-  if (depth > 6 || val === null || typeof val !== 'object') return val;
+  if (val === null || typeof val !== 'object') return val;
+  if (depth > MAX_SEMANTIC_JSON_DEPTH) {
+    return '[REDACTED_COMPLEX_JSON]';
+  }
   if (Array.isArray(val)) {
     return val.map((item) => redactJsonValueRecursive(item, depth + 1));
   }
@@ -78,12 +84,20 @@ function redactJsonValueRecursive(val: unknown, depth: number): unknown {
   for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
     if (SENSITIVE_KEY_NAME_RE.test(k.trim())) {
       out[k] = '[REDACTED]';
-    } else if (typeof v === 'string' && v.startsWith('{') && v.endsWith('}') && v.length <= 8192) {
-      try {
-        const nested = JSON.parse(v);
-        out[k] = JSON.stringify(redactJsonValueRecursive(nested, depth + 1));
-      } catch {
-        out[k] = v;
+    } else if (
+      typeof v === 'string' &&
+      ((v.trim().startsWith('{') && v.trim().endsWith('}')) ||
+        (v.trim().startsWith('[') && v.trim().endsWith(']')))
+    ) {
+      if (v.length > 8192) {
+        out[k] = '[REDACTED_OVERSIZED_JSON]';
+      } else {
+        try {
+          const nested = JSON.parse(v);
+          out[k] = JSON.stringify(redactJsonValueRecursive(nested, depth + 1));
+        } catch {
+          out[k] = v;
+        }
       }
     } else {
       out[k] = redactJsonValueRecursive(v, depth + 1);
@@ -92,20 +106,83 @@ function redactJsonValueRecursive(val: unknown, depth: number): unknown {
   return out;
 }
 
-function redactSemanticJsonLine(line: string): string {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith('{') || !trimmed.endsWith('}') || trimmed.length > 32_768) {
-    return line;
-  }
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (parsed && typeof parsed === 'object') {
-      return JSON.stringify(redactJsonValueRecursive(parsed, 0));
+/**
+ * Scans single-line AND pretty-printed multi-line embedded JSON objects/arrays in O(n),
+ * parses them semantically (decoding Unicode-escaped keys like `\u0074oken`), redacts
+ * sensitive keys recursively, and fails closed on depth/size overflow.
+ */
+function redactEmbeddedJsonStructures(raw: string): string {
+  if (!raw.includes('{') && !raw.includes('[')) return raw;
+  let out = '';
+  let i = 0;
+  const len = raw.length;
+  while (i < len) {
+    const ch = raw[i];
+    if (ch !== '{' && ch !== '[') {
+      out += ch;
+      i++;
+      continue;
     }
-  } catch {
-    // Not a standalone JSON object line; fall through to regex passes
+    const open = ch;
+    const close = ch === '{' ? '}' : ']';
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+    for (let j = i; j < len; j++) {
+      const c = raw[j];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (c === '\\') {
+          escaped = true;
+        } else if (c === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (c === '"') {
+        inString = true;
+      } else if (c === open) {
+        depth++;
+      } else if (c === close) {
+        depth--;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end === -1) {
+      out += ch;
+      i++;
+      continue;
+    }
+    const candidate = raw.slice(i, end + 1);
+    if (candidate.length > MAX_SEMANTIC_JSON_CHARS) {
+      if (/"[^"]+"\s*:/.test(candidate)) {
+        out += '[REDACTED_OVERSIZED_JSON]';
+        i = end + 1;
+        continue;
+      }
+      out += ch;
+      i++;
+      continue;
+    }
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object') {
+        out += JSON.stringify(redactJsonValueRecursive(parsed, 0));
+        i = end + 1;
+        continue;
+      }
+    } catch {
+      // Not valid JSON; advance one character and keep scanning
+    }
+    out += ch;
+    i++;
   }
-  return line;
+  return out;
 }
 
 function redactUrlsInText(raw: string): string {
@@ -142,10 +219,7 @@ function redactUrlsInText(raw: string): string {
 
 export function redactSensitiveText(raw: string): string {
   if (!raw) return '';
-  const semanticJson = raw
-    .split('\n')
-    .map((line) => redactSemanticJsonLine(line))
-    .join('\n');
+  const semanticJson = redactEmbeddedJsonStructures(raw);
   const semanticUrls = redactUrlsInText(semanticJson);
   return semanticUrls
     .replace(PRIVATE_KEY_BLOCK_RE, '[REDACTED_PRIVATE_KEY]')
