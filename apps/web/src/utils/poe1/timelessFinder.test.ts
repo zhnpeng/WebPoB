@@ -18,6 +18,7 @@ import {
   listOverlappingThreadOfHopeSockets,
   listTimelessRadiusNotables,
   resolveTimelessTargetNodeIds,
+  resolveTimelessWorkerFilterArgs,
 } from './timelessThreadOfHope';
 
 const state = { build: createEmptyBuild('poe1'), locale: 'en', transformBuild: vi.fn() };
@@ -318,5 +319,79 @@ describe('Timeless finder frontend integration', () => {
     expect(resolveTimelessTargetNodeIds('all_in_radius', notablesWithAlloc, overlapSet)).toEqual(
       notablesWithAlloc.map(n => n.nodeId),
     );
+
+    // Worker filter args: starting from `all_in_radius` and manually toggling a notable checkbox
+    // MUST force `scope: 'allocated'` so unallocated small passives never pollute Total Str/Dex/Devotion.
+    expect(
+      resolveTimelessWorkerFilterArgs({
+        supportsCircularNodeFilter: true,
+        filterMode: 'all_in_radius',
+        customSelectedNodeIds: null,
+        fallbackScope: 'all_in_radius',
+        effectiveNodeIds: [861, 862],
+      }),
+    ).toEqual({ scope: 'all_in_radius' });
+
+    expect(
+      resolveTimelessWorkerFilterArgs({
+        supportsCircularNodeFilter: true,
+        filterMode: 'all_in_radius',
+        customSelectedNodeIds: [861],
+        fallbackScope: 'all_in_radius',
+        effectiveNodeIds: [861],
+      }),
+    ).toEqual({ scope: 'allocated', selectedNodeIds: [861] });
+
+    expect(
+      resolveTimelessWorkerFilterArgs({
+        supportsCircularNodeFilter: true,
+        filterMode: 'allocated_plus_toh',
+        customSelectedNodeIds: null,
+        fallbackScope: 'allocated',
+        effectiveNodeIds: [861, 862],
+      }),
+    ).toEqual({ scope: 'allocated', selectedNodeIds: [861, 862] });
+
+    expect(
+      resolveTimelessWorkerFilterArgs({
+        supportsCircularNodeFilter: false,
+        filterMode: 'all_in_radius',
+        customSelectedNodeIds: [861],
+        fallbackScope: 'all_in_radius',
+        effectiveNodeIds: [861],
+      }),
+    ).toEqual({ scope: 'all_in_radius' });
+
+    // End-to-end check with real Lethal Pride LUT: `all_in_radius` -> manual single notable `[861]`
+    // sends `scope: 'allocated'` so unallocated small passives contribute 0 to Total Strength (-2).
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { inflateRawSync } = await import('node:zlib');
+    const { registerTimelessLutBuffer } = await import('@webpob/data');
+    const { searchTimelessJewelSeeds } = await import('@webpob/calc');
+    const lpFile = 'timeless/poe1-lethal-pride.bin';
+    const lpBin = new Uint8Array(
+      inflateRawSync(fs.readFileSync(path.resolve(__dirname, '../../../public/data', lpFile))),
+    );
+    registerTimelessLutBuffer(lpFile, lpBin);
+    const manualFilterArgs = resolveTimelessWorkerFilterArgs({
+      supportsCircularNodeFilter: true,
+      filterMode: 'all_in_radius',
+      customSelectedNodeIds: [861],
+      fallbackScope: 'all_in_radius',
+      effectiveNodeIds: [861],
+    });
+    const manualSearchRes = searchTimelessJewelSeeds({
+      jewelKey: 'lethalPride',
+      socketNodeId: 26725,
+      tree,
+      allocatedNodeIds: new Set([26725, 861]),
+      ...manualFilterArgs,
+      desiredMods: [{ modId: -2, weight: 1, minCount: 0 }],
+      exactSeed: 10000,
+      locale: 'zh-CN',
+    });
+    expect(manualSearchRes).toHaveLength(1);
+    expect(manualSearchRes[0]!.totalScore).toBe(0);
   });
 });

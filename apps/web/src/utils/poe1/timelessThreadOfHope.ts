@@ -272,6 +272,34 @@ export function resolveTimelessTargetNodeIds(
   return notables.filter(n => n.allocated).map(n => n.nodeId);
 }
 
+/**
+ * Resolves the `{ scope, selectedNodeIds }` payload sent to the Timeless seed search worker.
+ * Only uncustomized `all_in_radius` mode counts unallocated small passives for Total Str/Dex/Devotion;
+ * any explicit node subset (Thread of Hope mode or manual per-notable checkbox toggle, even when
+ * starting from `all_in_radius`) uses `scope: 'allocated'` so unallocated small nodes never inflate
+ * pseudo-stat scores or `minCount` thresholds.
+ */
+export function resolveTimelessWorkerFilterArgs(params: {
+  supportsCircularNodeFilter: boolean;
+  filterMode: TimelessNodeFilterMode;
+  customSelectedNodeIds: readonly number[] | null;
+  fallbackScope: 'allocated' | 'all_in_radius';
+  effectiveNodeIds: readonly number[];
+}): { scope: 'allocated' | 'all_in_radius'; selectedNodeIds?: number[] } {
+  const usesExplicitNodeFilter =
+    params.supportsCircularNodeFilter &&
+    (params.customSelectedNodeIds !== null ||
+      params.filterMode === 'allocated_plus_toh' ||
+      params.filterMode === 'toh_only');
+  const scope: 'allocated' | 'all_in_radius' = params.supportsCircularNodeFilter
+    ? (!usesExplicitNodeFilter && params.filterMode === 'all_in_radius' ? 'all_in_radius' : 'allocated')
+    : params.fallbackScope;
+  return {
+    scope,
+    ...(usesExplicitNodeFilter ? { selectedNodeIds: [...params.effectiveNodeIds] } : {}),
+  };
+}
+
 export function formatThreadOfHopeRingSizeLabel(
   size: Poe1ThreadOfHopeRingSize,
   locale: Locale,

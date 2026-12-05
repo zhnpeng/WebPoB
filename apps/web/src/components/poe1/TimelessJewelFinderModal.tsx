@@ -18,6 +18,7 @@ import {
   listTimelessRadiusNotables,
   pickOverlappingThreadOfHopeRingSize,
   resolveTimelessTargetNodeIds,
+  resolveTimelessWorkerFilterArgs,
   type TimelessNodeFilterMode,
 } from '../../utils/poe1/timelessThreadOfHope';
 import {
@@ -195,11 +196,17 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   );
   const effectiveNodeIdSet = useMemo(() => new Set(effectiveNodeIds), [effectiveNodeIds]);
   const supportsCircularNodeFilter = jewelKey !== 'reclaimedMalevolence';
-  const usesExplicitNodeFilter =
-    supportsCircularNodeFilter &&
-    (customSelectedNodeIds !== null ||
-      filterMode === 'allocated_plus_toh' ||
-      filterMode === 'toh_only');
+  const workerFilterArgs = useMemo(
+    () =>
+      resolveTimelessWorkerFilterArgs({
+        supportsCircularNodeFilter,
+        filterMode,
+        customSelectedNodeIds,
+        fallbackScope: scope,
+        effectiveNodeIds,
+      }),
+    [supportsCircularNodeFilter, filterMode, customSelectedNodeIds, scope, effectiveNodeIds],
+  );
   const selectedConqueror = jewel?.conquerors.find(entry => entry.id === conqueror) ?? jewel?.conquerors[0];
   const mods = useMemo(() => jewel?.supportsSeedSearch ? listSearchableTimelessMods(jewelKey, locale) : [], [jewel, jewelKey, locale]);
   const filteredMods = useMemo(() => filterTimelessTargetMods(mods, filter, locale), [mods, filter, locale]);
@@ -216,16 +223,9 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     const ticket = ++generation.current;
     setBusy(true); setError(false); setRows([]);
     try {
-      // Keep `scope` aligned with small-passive semantics: only `all_in_radius` counts unallocated
-      // small nodes for Total Strength/Dexterity/Devotion; `allocated` / `allocated_plus_toh` /
-      // `toh_only` / custom notable subsets keep `allocated` small-passive scoring.
-      const effectiveScope: 'allocated' | 'all_in_radius' =
-        supportsCircularNodeFilter
-          ? (filterMode === 'all_in_radius' ? 'all_in_radius' : 'allocated')
-          : scope;
       const items = await searchTimelessJewelsInWorker(build, { socketNodeId: socket, jewelKey, conqueror: conqueror === 'any' ? 'any' : selectedConqueror?.id,
         devotionVariant1, devotionVariant2, ...(requiredAscendancy ? { requiredAscendancyNotableId: requiredAscendancy } : {}),
-        scope: effectiveScope, ...(usesExplicitNodeFilter ? { selectedNodeIds: effectiveNodeIds } : {}),
+        ...workerFilterArgs,
         desiredMods: nextDesired, minTotalWeight: minimum, ...(exactSeed ? { exactSeed: Number(exactSeed) } : {}), limit: 30 }, locale);
       if (generation.current === ticket) setRows(items);
     } catch { if (generation.current === ticket) setError(true); }
