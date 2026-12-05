@@ -166,27 +166,6 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
 
         <div className="flex items-center gap-1 shrink-0">
           {betaBadge}
-          {availableUpdate && (
-            <button
-              type="button"
-              data-testid="mobile-update-btn"
-              onClick={() => setUpdateModalOpen(true)}
-              title={uiText(
-                locale,
-                `发现新版本 v${availableUpdate.latestVersion}，点击查看更新内容`,
-                `New version v${availableUpdate.latestVersion} available — tap to view changes`,
-                `發現新版本 v${availableUpdate.latestVersion}，點擊查看更新內容`,
-              )}
-              className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/75 shadow-[0_0_10px_rgba(245,158,11,0.28)] transition cursor-pointer whitespace-nowrap"
-              aria-label={uiText(locale, '发现新版本，查看更新内容', 'New version available, view release notes', '發現新版本，查看更新內容')}
-            >
-              <span className="relative flex h-1.5 w-1.5 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-400" />
-              </span>
-              <span>{uiText(locale, '更新', 'New', '更新')}</span>
-            </button>
-          )}
           <button
             type="button"
             data-testid="mobile-topbar-feedback-btn"
@@ -245,6 +224,27 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               </>
             )}
           </div>
+          {availableUpdate && (
+            <button
+              type="button"
+              data-testid="mobile-update-btn"
+              onClick={() => setUpdateModalOpen(true)}
+              title={uiText(
+                locale,
+                `发现新版本 v${availableUpdate.latestVersion}，点击查看更新内容`,
+                `New version v${availableUpdate.latestVersion} available — tap to view changes`,
+                `發現新版本 v${availableUpdate.latestVersion}，點擊查看更新內容`,
+              )}
+              className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/75 shadow-[0_0_10px_rgba(245,158,11,0.28)] transition cursor-pointer whitespace-nowrap"
+              aria-label={uiText(locale, '发现新版本，查看更新内容', 'New version available, view release notes', '發現新版本，查看更新內容')}
+            >
+              <span className="relative flex h-1.5 w-1.5 shrink-0">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-400" />
+              </span>
+              <span>{uiText(locale, '更新', 'New', '更新')}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
