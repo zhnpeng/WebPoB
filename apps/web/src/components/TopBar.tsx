@@ -189,6 +189,17 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           )}
           <button
             type="button"
+            data-testid="mobile-topbar-feedback-btn"
+            onClick={() => setFeedbackOpen(true)}
+            title={uiText(locale, '问题反馈与建议（免登录直提，支持贴图）', 'Feedback & Bug Report', '問題回饋與建議（免登入直提，支援貼圖）')}
+            className="flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-emerald-950 bg-emerald-400 hover:bg-emerald-300 border border-emerald-300/80 shadow-[0_0_10px_rgba(52,211,153,0.28)] transition cursor-pointer whitespace-nowrap"
+            aria-label={uiText(locale, '问题反馈', 'Feedback', '問題回饋')}
+          >
+            <MessageSquarePlus className="w-3 h-3 shrink-0" />
+            <span>{uiText(locale, '反馈', 'Bug', '回饋')}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void handleCopyShareUrl()}
             title={uiText(locale, '复制直达分享链接', 'Copy Shareable URL')}
             className="p-1.5 rounded text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 transition cursor-pointer"
@@ -865,10 +876,11 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           data-testid="topbar-feedback-btn"
           onClick={() => setFeedbackOpen(true)}
           title={uiText(locale, '问题反馈与建议（免登录直提，支持贴图）', 'Feedback & Bug Report (no login, screenshot paste)', '問題回饋與建議（免登入直提，支援貼圖）')}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 transition cursor-pointer"
+          className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold text-emerald-950 bg-emerald-400 hover:bg-emerald-300 border border-emerald-300/80 shadow-[0_0_12px_rgba(52,211,153,0.35)] transition cursor-pointer whitespace-nowrap"
         >
-          <MessageSquarePlus className="w-3.5 h-3.5" />
-          <span className="hidden 2xl:inline">{uiText(locale, '反馈', 'Feedback', '回饋')}</span>
+          <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden lg:inline">{uiText(locale, '问题反馈', 'Feedback', '問題回饋')}</span>
+          <span className="lg:hidden">{uiText(locale, '反馈', 'Bug', '回饋')}</span>
         </button>
 
         <GitHubStarButton locale={locale} />
