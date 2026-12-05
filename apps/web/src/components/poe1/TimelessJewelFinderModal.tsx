@@ -128,13 +128,23 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
       .filter(entry => resolveTimelessJewelLutFiles({ jewelKey, socketNodeId: entry.nodeId, tree,
         classId: build.classId, allocatedNodeIds: build.tree.allocatedNodeIds }).length > 0);
   }, [ready, tree, allocatedSet, build.tree.socketedJewels, build.tree.allocatedNodeIds, build.classId, jewelKey, locale]);
+  const lastSyncedSocketRef = useRef<number | null>(null);
   useEffect(() => {
     if (!sockets.length) return;
     const selected = chooseTimelessFinderSocket(sockets, socket)!;
-    setSocket(selected.socketNodeId);
-    setScope(selected.scope);
-    setFilterMode(selected.scope);
-    setCustomSelectedNodeIds(null);
+    const socketChanged =
+      lastSyncedSocketRef.current === null ||
+      selected.socketNodeId !== socket ||
+      selected.socketNodeId !== lastSyncedSocketRef.current;
+    if (selected.socketNodeId !== socket) {
+      setSocket(selected.socketNodeId);
+    }
+    if (socketChanged) {
+      lastSyncedSocketRef.current = selected.socketNodeId;
+      setScope(selected.scope);
+      setFilterMode(selected.scope);
+      setCustomSelectedNodeIds(null);
+    }
   }, [sockets, socket]);
   const radiusNotables = useMemo(
     () => (tree && socket ? listTimelessRadiusNotables(tree, socket, allocatedSet, locale) : []),
@@ -184,10 +194,12 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     [customSelectedNodeIds, filterMode, radiusNotables, tohOverlapSet],
   );
   const effectiveNodeIdSet = useMemo(() => new Set(effectiveNodeIds), [effectiveNodeIds]);
+  const supportsCircularNodeFilter = jewelKey !== 'reclaimedMalevolence';
   const usesExplicitNodeFilter =
-    customSelectedNodeIds !== null ||
-    filterMode === 'allocated_plus_toh' ||
-    filterMode === 'toh_only';
+    supportsCircularNodeFilter &&
+    (customSelectedNodeIds !== null ||
+      filterMode === 'allocated_plus_toh' ||
+      filterMode === 'toh_only');
   const selectedConqueror = jewel?.conquerors.find(entry => entry.id === conqueror) ?? jewel?.conquerors[0];
   const mods = useMemo(() => jewel?.supportsSeedSearch ? listSearchableTimelessMods(jewelKey, locale) : [], [jewel, jewelKey, locale]);
   const filteredMods = useMemo(() => filterTimelessTargetMods(mods, filter, locale), [mods, filter, locale]);
@@ -204,8 +216,13 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     const ticket = ++generation.current;
     setBusy(true); setError(false); setRows([]);
     try {
+      // Keep `scope` aligned with small-passive semantics: only `all_in_radius` counts unallocated
+      // small nodes for Total Strength/Dexterity/Devotion; `allocated` / `allocated_plus_toh` /
+      // `toh_only` / custom notable subsets keep `allocated` small-passive scoring.
       const effectiveScope: 'allocated' | 'all_in_radius' =
-        usesExplicitNodeFilter ? 'all_in_radius' : scope;
+        supportsCircularNodeFilter
+          ? (filterMode === 'all_in_radius' ? 'all_in_radius' : 'allocated')
+          : scope;
       const items = await searchTimelessJewelsInWorker(build, { socketNodeId: socket, jewelKey, conqueror: conqueror === 'any' ? 'any' : selectedConqueror?.id,
         devotionVariant1, devotionVariant2, ...(requiredAscendancy ? { requiredAscendancyNotableId: requiredAscendancy } : {}),
         scope: effectiveScope, ...(usesExplicitNodeFilter ? { selectedNodeIds: effectiveNodeIds } : {}),
@@ -291,10 +308,11 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         {jewelKey === 'reclaimedMalevolence' && <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.requiredAscendancy')}<select data-testid="timeless-zorath-ascendancy" className={inputClass} value={requiredAscendancy} onChange={event => { invalidate(); setRequiredAscendancy(event.target.value); }}><option value="">{t(locale, 'timeless.anyConqueror')}</option>{ascendancyNotables.map(mod => <option key={mod.id} value={mod.id}>{mod.name}</option>)}</select></label>}
         <p className="text-xs">{t(locale, 'timeless.seedRange')}: {jewel.minSeed}–{jewel.maxSeed}</p>
         {!jewel.supportsSeedSearch ? <><p className="break-words text-sm text-amber-200">{jewel.unsupportedReason}</p><label className="grid gap-1 text-xs">{t(locale, 'timeless.seed')}<input className={inputClass} type="number" min={100} max={8000} value={exactSeed || 100} onChange={event => setExactSeed(event.target.value)} /></label>{actions(Number(exactSeed || 100))}</> : <>
-          {/* Thread of Hope Ring Linkage + Quick Scope & Per-Node Filter */}
+          {/* Thread of Hope Ring Linkage + Quick Scope & Per-Node Filter (circular jewels only; Zorath uses path nodes) */}
+          {supportsCircularNodeFilter ? (
           <div data-testid="timeless-toh-panel" className="min-w-0 space-y-2 rounded-lg border border-[#2b344c] bg-[#0a0e17] p-2.5 text-xs">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <label className="inline-flex items-center gap-2 cursor-pointer select-none font-medium text-cyan-200">
+              <label className="inline-flex min-w-0 items-center gap-2 cursor-pointer select-none font-medium text-cyan-200">
                 <input
                   type="checkbox"
                   data-testid="timeless-toh-toggle"
@@ -306,24 +324,24 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
                     setTohEnabled(checked);
                     setCustomSelectedNodeIds(null);
                     if (checked) {
-                      const targetTohSocketId =
-                        tohSockets.some(s => s.nodeId === tohSocketId)
-                          ? tohSocketId
-                          : (tohSockets[0]?.nodeId ?? 0);
-                      if (targetTohSocketId) {
-                        setTohSocketId(targetTohSocketId);
-                        if (tree && socket) {
+                      const targetTohSocket =
+                        tohSockets.find(s => s.nodeId === tohSocketId) ?? tohSockets[0];
+                      if (targetTohSocket) {
+                        setTohSocketId(targetTohSocket.nodeId);
+                        if (targetTohSocket.equippedRingSize) {
+                          setTohRingSize(targetTohSocket.equippedRingSize);
+                        } else if (tree && socket) {
                           const bestSize = pickOverlappingThreadOfHopeRingSize(
                             tree,
                             socket,
-                            targetTohSocketId,
+                            targetTohSocket.nodeId,
                             tohRingSize,
                           );
                           if (bestSize !== tohRingSize) setTohRingSize(bestSize);
                         }
                       }
                       setFilterMode('allocated_plus_toh');
-                      setScope('all_in_radius');
+                      setScope('allocated');
                       setNodeFilterOpen(true);
                     } else if (filterMode === 'allocated_plus_toh' || filterMode === 'toh_only') {
                       setFilterMode('allocated');
@@ -350,9 +368,12 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
                     value={tohSocketId}
                     onChange={event => {
                       const nextSocketId = Number(event.target.value);
+                      const nextSocket = tohSockets.find(s => s.nodeId === nextSocketId);
                       invalidate();
                       setTohSocketId(nextSocketId);
-                      if (tree && socket && nextSocketId) {
+                      if (nextSocket?.equippedRingSize) {
+                        setTohRingSize(nextSocket.equippedRingSize);
+                      } else if (tree && socket && nextSocketId) {
                         const bestSize = pickOverlappingThreadOfHopeRingSize(tree, socket, nextSocketId, tohRingSize);
                         if (bestSize !== tohRingSize) setTohRingSize(bestSize);
                       }
@@ -476,6 +497,21 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
               </div>
             )}
           </div>
+          ) : (
+            <div className="flex min-w-0 flex-wrap gap-2" aria-label={t(locale, 'timeless.scope')}>
+              {(['allocated', 'all_in_radius'] as const).map(value => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={scope === value}
+                  className={buttonClass}
+                  onClick={() => { invalidate(); setScope(value); }}
+                >
+                  {t(locale, value === 'allocated' ? 'timeless.allocated' : 'timeless.allInRadius')}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="min-w-0 space-y-2"><h3 className="text-xs text-zinc-400">{t(locale, 'timeless.presets')}</h3><div className="flex min-w-0 flex-wrap gap-2">{presets.map(mod => <button type="button" key={mod.id} data-testid="timeless-preset-chip" className={buttonClass} onClick={() => addMod(mod.id, true)}>{mod.displayName}</button>)}</div></div>
           <div ref={modSearchContainerRef} className="relative min-w-0 space-y-1.5">
             <div className="flex min-w-0 items-center justify-between gap-2 text-xs">

@@ -221,7 +221,12 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
   const countPoints = weights.has(pseudoId);
   let smallPoints = 0;
   if (countPoints) for (const n of Object.values(tree.nodes)) {
-    if (n.kind !== 'small' || n.ascendancyId || n.id >= 65536 || distance(n, socket) > data.radius ** 2 || (scope === 'allocated' && !allocated.has(n.id))) continue;
+    if (n.kind !== 'small' || n.ascendancyId || n.id >= 65536 || distance(n, socket) > data.radius ** 2) continue;
+    // Small-passive pseudo-stat contributions (Total Strength / Dexterity / Devotion) follow `scope`:
+    // only `all_in_radius` counts unallocated small passives; `allocated` (including Thread of Hope
+    // and per-notable custom subsets) counts strictly allocated small passives so unallocated small
+    // nodes never inflate pseudo-stat scores or minCount thresholds.
+    if (scope !== 'all_in_radius' && !allocated.has(n.id)) continue;
     const attribute = /^(?:Strength|Dexterity|Intelligence)$/.test(n.name.en);
     smallPoints += pseudoId === -4 ? attribute ? 10 : 5 : attribute ? 2 : 4;
   }
@@ -365,6 +370,8 @@ const TIMELESS_BASE_ZH_CN: Partial<Record<TimelessFinderJewelId, string>> = {
   reclaimedMalevolence: '聚合之凝珠宝',
 };
 
+export const TENCENT_TRADE_URL_MAX_LEN = 4600;
+
 export function buildTimelessTradeQueryJson(params: {
   jewelKey: TimelessFinderJewelId;
   seeds: number[];
@@ -373,33 +380,69 @@ export function buildTimelessTradeQueryJson(params: {
   league?: TimelessTradeLeague;
   status?: TimelessTradeStatus;
   devotionVariantIds?: number[];
-}): { tradeBaseUrl: string; tradeUrl: string; queryJson: string } {
+}): { tradeBaseUrl: string; tradeUrl: string; queryJson: string; includedSeedCount: number } {
   const seeds = [...new Set(params.seeds)];
   if (!seeds.length) throw new RangeError('At least one seed is required');
   seeds.forEach(seed => validateSeed(params.jewelKey, seed));
   const conquerors = params.conqueror === 'any' ? listTimelessFinderJewels('en').find(j => j.id === params.jewelKey)!.conquerors.map(c => c.id)
     : [conquerorFor(params.jewelKey, params.conqueror).conqueror];
-  // Official Trade /api/trade/data/stats provides these conqueror-specific numeric seed filters.
-  const filters = seeds.flatMap(seed => conquerors.map(c => ({ id: `explicit.pseudo_timeless_jewel_${c.toLowerCase()}`, value: { min: seed, max: seed }, disabled: false }))).slice(0, 180);
   const tencent = params.realm === 'tencent';
   const league: TimelessTradeLeague = params.league ?? 'current';
   const statusOption: TimelessTradeStatus = params.status ?? (tencent ? 'securable' : 'any');
-  const query = {
-    query: {
-      status: { option: statusOption },
-      name: tencent ? message('zh-CN', `jewel.${params.jewelKey}`) : EN_NAMES[params.jewelKey],
-      type: tencent ? (TIMELESS_BASE_ZH_CN[params.jewelKey] ?? '永恒珠宝') : (TIMELESS_BASE_EN[params.jewelKey] ?? 'Timeless Jewel'),
-      stats: [{ type: 'count', value: { min: 1 }, filters },
-        ...(params.jewelKey === 'militantFaith' && params.devotionVariantIds?.length ? [{ type: 'and', filters: [...new Set(params.devotionVariantIds)].map(id => {
-          const mod = dataset().devotionVariants.find(v => v.id === id); if (!mod) throw new RangeError('Invalid Devotion variant');
-          return { id: mod.tradeStatId, disabled: false };
-        }) }] : [])],
-    },
-    sort: { price: 'asc' },
-  };
   const rootUrl = tencent ? 'https://poe.game.qq.com/trade/search' : 'https://www.pathofexile.com/trade/search';
   const leaguePath = league === 'standard' ? (tencent ? '/%E6%B0%B8%E4%B9%85' : '/Standard') : '';
   const tradeBaseUrl = `${rootUrl}${leaguePath}`;
-  const queryJson = JSON.stringify(query);
-  return { tradeBaseUrl, tradeUrl: `${tradeBaseUrl}?q=${encodeURIComponent(queryJson)}`, queryJson };
+  const devotionGroup =
+    params.jewelKey === 'militantFaith' && params.devotionVariantIds?.length
+      ? [{
+          type: 'and',
+          filters: [...new Set(params.devotionVariantIds)].map(id => {
+            const mod = dataset().devotionVariants.find(v => v.id === id);
+            if (!mod) throw new RangeError('Invalid Devotion variant');
+            return { id: mod.tradeStatId, disabled: false };
+          }),
+        }]
+      : [];
+
+  const maxSeedsByFilterCap = Math.max(1, Math.min(seeds.length, Math.floor(180 / Math.max(1, conquerors.length))));
+  const buildForSeedCount = (count: number) => {
+    const slice = seeds.slice(0, count);
+    // Official Trade /api/trade/data/stats provides these conqueror-specific numeric seed filters.
+    const filters = slice
+      .flatMap(seed => conquerors.map(c => ({ id: `explicit.pseudo_timeless_jewel_${c.toLowerCase()}`, value: { min: seed, max: seed }, disabled: false })))
+      .slice(0, 180);
+    const query = {
+      query: {
+        status: { option: statusOption },
+        name: tencent ? message('zh-CN', `jewel.${params.jewelKey}`) : EN_NAMES[params.jewelKey],
+        type: tencent ? (TIMELESS_BASE_ZH_CN[params.jewelKey] ?? '永恒珠宝') : (TIMELESS_BASE_EN[params.jewelKey] ?? 'Timeless Jewel'),
+        stats: [{ type: 'count', value: { min: 1 }, filters }, ...devotionGroup],
+      },
+      sort: { price: 'asc' },
+    };
+    const queryJson = JSON.stringify(query);
+    const tradeUrl = `${tradeBaseUrl}?q=${encodeURIComponent(queryJson)}`;
+    return { queryJson, tradeUrl, includedSeedCount: slice.length };
+  };
+
+  let built = buildForSeedCount(maxSeedsByFilterCap);
+  if (tencent && built.tradeUrl.length > TENCENT_TRADE_URL_MAX_LEN && maxSeedsByFilterCap > 1) {
+    // Dynamically pack the maximum number of seeds within Tencent CN's URL length safety budget.
+    let lo = 1;
+    let hi = maxSeedsByFilterCap;
+    let best = buildForSeedCount(1);
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const candidate = buildForSeedCount(mid);
+      if (candidate.tradeUrl.length <= TENCENT_TRADE_URL_MAX_LEN) {
+        best = candidate;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    built = best;
+  }
+
+  return { tradeBaseUrl, tradeUrl: built.tradeUrl, queryJson: built.queryJson, includedSeedCount: built.includedSeedCount };
 }

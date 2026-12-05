@@ -12,10 +12,16 @@ import {
   type Mod,
   type SkillGroup,
 } from '@webpob/core';
-import { getGemById, resolveGemFromPobRef } from '@webpob/data';
+import { getGemById, getPoe2RunesData, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
+import {
+  collectExtraSocketedEquipment,
+  evaluatePoe2MagebloodLegacies,
+  scaleModLineByMultiplier,
+} from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
+import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
 
 import { injectCompiledGemMods } from './actorBusRuntime.js';
 import {
@@ -556,6 +562,23 @@ export interface CandidateAura {
 }
 
 /**
+ * Resolves the configured Sigil of Power stage count from raw config inputs,
+ * accepting both `sigilOfPowerStages` (canonical) and `sigilOfPowerStage` (legacy alias)
+ * as numeric or numeric-string values. Returns `undefined` when unset.
+ */
+export function resolveConfiguredSigilOfPowerStages(
+  rawInputs?: Record<string, string | number | boolean>,
+): number | undefined {
+  const raw = rawInputs?.sigilOfPowerStages ?? rawInputs?.sigilOfPowerStage;
+  if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean') {
+    return undefined;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return undefined;
+  return Math.min(4, Math.max(0, Math.round(parsed)));
+}
+
+/**
  * Resolves the weapon set (1 or 2) that owns a PoE 2 skill group, based on its
  * equipped slot (`Weapon 1/2` vs `Weapon 1/2 Swap`) or explicit `weaponSets` binding.
  */
@@ -575,23 +598,45 @@ export function resolvePoe2SkillGroupSourceWeaponSet(
   return activeWeaponSet;
 }
 
+function isGemLevelOrQualityMod(mod: Mod): boolean {
+  return (
+    mod.name.startsWith('GemLevel:') ||
+    mod.name.startsWith('GemQuality:') ||
+    mod.name === 'AllSkillGemLevel' ||
+    mod.name === 'SpellSkillGemLevel'
+  );
+}
+
 /**
  * Builds a scoped ModDB containing gem level & quality modifiers as seen when casting
  * from an inactive weapon set (e.g. Weapon Set 2 `Chiming Staff` casting `Sigil of Power`
  * while Weapon Set 1 is active): preserves all non-weapon gear/tree gem level bonuses,
- * excludes the currently active weapon slots, and applies the inactive weapon set's slots.
+ * excludes all active-weapon-slot sources (items, uniques, PoE 2 runes, extra weapon sockets,
+ * and Focus/Quiver effect scaling), and evaluates the inactive weapon set's items, unbaked
+ * PoE 2 runes, Mageblood Legacies, extra weapon sockets, and off-hand exceptions.
  */
 export function buildInactiveWeaponSetGemBonusDb(
   build: Build,
   playerDb: ModDB,
   sourceWeaponSet: 1 | 2,
 ): ModDB {
+  if (sourceWeaponSet === build.activeWeaponSet) {
+    return playerDb;
+  }
+
   const scopedDb = new ModDB();
   const activeWeaponSlots: readonly EquipmentSlotId[] =
     build.activeWeaponSet === 2 ? ['Weapon 1 Swap', 'Weapon 2 Swap'] : ['Weapon 1', 'Weapon 2'];
   const isFromActiveWeaponSlot = (source: string): boolean =>
+    source.startsWith('Focus Effect (') ||
+    source.startsWith('Quiver Effect (') ||
     activeWeaponSlots.some(
-      (slot) => source.startsWith(`Item (${slot}):`) || source.startsWith(`Unique (${slot}):`),
+      (slot) =>
+        source.startsWith(`Item (${slot}):`) ||
+        source.startsWith(`Unique (${slot}):`) ||
+        source.startsWith(`PoE 2 Rune (${slot}):`) ||
+        source.startsWith(`Socketed (${slot} `) ||
+        source.startsWith(`Socketed (${slot}):`),
     );
 
   for (const prefix of ['GemLevel:', 'GemQuality:', 'AllSkillGemLevel', 'SpellSkillGemLevel'] as const) {
@@ -612,28 +657,127 @@ export function buildInactiveWeaponSetGemBonusDb(
 
   const sourceSlots: readonly EquipmentSlotId[] =
     sourceWeaponSet === 2 ? ['Weapon 1 Swap', 'Weapon 2 Swap'] : ['Weapon 1', 'Weapon 2'];
-  const mainSourceItemId = build.equipped[sourceSlots[0]!];
-  const mainSourceItem = mainSourceItemId ? build.items[mainSourceItemId] : undefined;
-  const slotsToInspect: readonly EquipmentSlotId[] = mainSourceItem?.weaponStats?.twoHanded
-    ? [sourceSlots[0]!]
-    : sourceSlots;
+  const mainSlot = sourceSlots[0]!;
+  const offSlot = sourceSlots[1]!;
+  const mainSourceItem = build.equipped[mainSlot] ? build.items[build.equipped[mainSlot]!] : undefined;
+  const offSourceItem = build.equipped[offSlot] ? build.items[build.equipped[offSlot]!] : undefined;
 
-  for (const slot of slotsToInspect) {
-    const itemId = build.equipped[slot];
-    const item = itemId ? build.items[itemId] : undefined;
-    if (!item) continue;
-    const lines = collectCleanItemLines(item);
-    const parsed = parseModLines(lines, `Item (${slot}): ${item.name}`, { game: build.game });
-    for (const mod of parsed) {
-      if (
-        mod.name.startsWith('GemLevel:') ||
-        mod.name.startsWith('GemQuality:') ||
-        mod.name === 'AllSkillGemLevel' ||
-        mod.name === 'SpellSkillGemLevel'
-      ) {
+  let hasInstrumentsOfPower = false;
+  if (build.game === 'poe2' && mainSourceItem?.weaponStats?.twoHanded && offSourceItem && /Focus/i.test(offSourceItem.baseName)) {
+    const tree = getTreeForGame('poe2', build.tree.treeVersion);
+    const sourceTreeNodes = new Set<number>([
+      ...build.tree.allocatedNodeIds,
+      ...(sourceWeaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds),
+    ]);
+    for (const nodeId of sourceTreeNodes) {
+      if (tree.nodes[nodeId]?.name.en === 'Instruments of Power') {
+        hasInstrumentsOfPower = true;
+        break;
+      }
+    }
+  }
+
+  const allowOffHandWithTwoHander = (() => {
+    if (!mainSourceItem?.weaponStats?.twoHanded || !offSourceItem) return true;
+    const weaponType = mainSourceItem.weaponStats.weaponType;
+    if (weaponType === 'Bow' && /quiver/i.test(offSourceItem.baseName)) return true;
+    if (
+      playerDb.flag('GiantsBlood') &&
+      (weaponType === 'Axe' || weaponType === 'Mace' || weaponType === 'Sword')
+    ) {
+      return true;
+    }
+    if (
+      build.game === 'poe2' &&
+      weaponType === 'Talisman' &&
+      playerDb.flag('LordOfTheWilds') &&
+      /Sceptre/i.test(offSourceItem.baseName) &&
+      offSourceItem.rarity !== 'UNIQUE'
+    ) {
+      return true;
+    }
+    if (build.game === 'poe2' && weaponType === 'Staff' && /Focus/i.test(offSourceItem.baseName) && hasInstrumentsOfPower) {
+      return true;
+    }
+    return false;
+  })();
+
+  const sourceEquipped: Array<{ slot: EquipmentSlotId; item: Item }> = [];
+  if (mainSourceItem) sourceEquipped.push({ slot: mainSlot, item: mainSourceItem });
+  if (offSourceItem && allowOffHandWithTwoHander) {
+    sourceEquipped.push({ slot: offSlot, item: offSourceItem });
+  }
+
+  const allowBonded =
+    build.game === 'poe2' &&
+    (build.ascendancyId.toLowerCase().includes('shaman') || playerDb.flag('WisdomOfTheMaji'));
+  const modOpts = { game: build.game, allowBonded, playerLevel: build.level };
+  const addGemMods = (mods: readonly Mod[]) => {
+    for (const mod of mods) {
+      if (isGemLevelOrQualityMod(mod)) {
         scopedDb.addMod(mod);
       }
     }
+  };
+
+  for (const { slot, item } of sourceEquipped) {
+    const src = `Item (${slot}): ${item.name}`;
+    addGemMods(parseModLines(collectCleanItemLines(item), src, modOpts));
+    if (build.game === 'poe2') {
+      const legacyLines = evaluatePoe2MagebloodLegacies(item);
+      if (legacyLines.length > 0) {
+        addGemMods(parseModLines(legacyLines, `${src} [Mage's Legacy]`, modOpts));
+      }
+    }
+  }
+
+  // Evaluate unbaked PoE 2 socketed runes/idols/soul cores on inactive weapon slots
+  if (build.game === 'poe2' && sourceEquipped.length > 0) {
+    const poe2RunesEval = evaluatePoe2UnbakedSocketedRunes(sourceEquipped, 'poe2', {
+      datasetRunes: getPoe2RunesData(),
+      allowBonded,
+    });
+    for (const entry of poe2RunesEval.addedStatLines) {
+      addGemMods(parseModLines(entry.lines, entry.source, modOpts));
+    }
+    if (poe2RunesEval.addedMods.length > 0) {
+      addGemMods(poe2RunesEval.addedMods);
+    }
+
+    // Apply FocusEffect scaling (e.g. Instruments of Power -50% Focus Effect) if WS offhand is a Focus
+    const offFocus = sourceEquipped.find(
+      ({ slot, item }) => slot === offSlot && /Focus/i.test(item.baseName),
+    );
+    const focusEffectPct = playerDb.sum('INC', 'FocusEffect');
+    if (offFocus && focusEffectPct !== 0) {
+      const focusRatio = focusEffectPct / 100;
+      const focusSign = focusEffectPct > 0 ? `+${focusEffectPct}%` : `${focusEffectPct}%`;
+      const focusSrc = `Focus Effect (${focusSign} Focus: ${offFocus.item.name})`;
+      for (const line of collectCleanItemLines(offFocus.item)) {
+        const parsed = parseModLines([line], focusSrc, modOpts);
+        for (const mod of parsed) {
+          if (isGemLevelOrQualityMod(mod) && mod.type === 'BASE' && typeof mod.value === 'number') {
+            const delta = Math.trunc(mod.value * focusRatio);
+            if (delta !== 0) {
+              scopedDb.addMod({ ...mod, value: delta, source: focusSrc });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Extra abyssal / jewel sockets on inactive weapon slots
+  const sourceSocketSlotRe =
+    sourceWeaponSet === 2
+      ? /^Weapon [12] Swap\s+(?:Abyssal|Jewel)\s+Socket/i
+      : /^Weapon [12]\s+(?:Abyssal|Jewel)\s+Socket/i;
+  for (const { slot, item: extraItem, effectMult } of collectExtraSocketedEquipment(build)) {
+    if (!sourceSocketSlotRe.test(slot)) continue;
+    const src = `Socketed (${slot}): ${extraItem.name}`;
+    const lines = [...extraItem.implicits, ...extraItem.explicits];
+    const scaled = effectMult !== 1 ? lines.map((l) => scaleModLineByMultiplier(l, effectMult)) : lines;
+    addGemMods(parseModLines(scaled, src, modOpts));
   }
 
   return scopedDb;
@@ -970,11 +1114,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       }
     }
   }
-  const explicitSigilZeroBuild =
-    build.config.rawInputs?.sigilOfPowerStages === 0 ||
-    build.config.rawInputs?.sigilOfPowerStage === 0;
+  const configuredSigilStages = resolveConfiguredSigilOfPowerStages(build.config.rawInputs);
+  const explicitSigilZeroBuild = configuredSigilStages === 0;
   const inactiveWeaponSetGemBonusCache = new Map<1 | 2, ModDB>();
   const getInactiveWeaponSetGemBonusDb = (sourceWeaponSet: 1 | 2): ModDB => {
+    if (sourceWeaponSet === build.activeWeaponSet) return playerDb;
     let cached = inactiveWeaponSetGemBonusCache.get(sourceWeaponSet);
     if (!cached) {
       cached = buildInactiveWeaponSetGemBonusDb(build, playerDb, sourceWeaponSet);
@@ -1165,8 +1309,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     };
 
     // Item-granted supports in the skill group's slot
-    for (const itemSup of slotAuraInfo.itemGrantedSupports) {
-      applySupportByName(itemSup.name, itemSup.level, 0);
+    if (!inactiveSigilOnlyMode) {
+      for (const itemSup of slotAuraInfo.itemGrantedSupports) {
+        applySupportByName(itemSup.name, itemSup.level, 0);
+      }
     }
 
     // Linked support gems in this skill group
@@ -1587,15 +1733,13 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         if (isArcaneCloakBuff && build.config.rawInputs?.arcaneCloakUsedRecentlyCheck === true) {
           playerDb.setCondition('ArcaneCloakUsedRecently', true);
         }
-        const explicitSigilZero =
-          build.config.rawInputs?.sigilOfPowerStages === 0 ||
-          build.config.rawInputs?.sigilOfPowerStage === 0;
+        const explicitSigilZero = configuredSigilStages === 0;
         const isSigilOfPowerBuff =
           lowerGemName === 'sigil of power' &&
           !explicitSigilZero &&
           (build.game === 'poe2' ||
             (playerDb.getEvalContext().multipliers.SigilOfPowerStage ?? 0) > 0 ||
-            build.config.rawInputs?.sigilOfPowerStages === undefined);
+            configuredSigilStages === undefined);
         if (
           isSigilOfPowerBuff &&
           (hasStatSource(playerDb, 'Damage', 'MORE', 'Sigil of Power') ||

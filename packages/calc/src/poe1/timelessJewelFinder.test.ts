@@ -14,6 +14,7 @@ import { calculateBuild, createBinaryDatasetTimelessLutLookup, evaluateTimelessJ
 import { buildTimelessJewelItemText, buildTimelessTradeQueryJson, getPopularTimelessModPresets,
   listSearchableTimelessMods, listTimelessFinderJewels, listTimelessJewelSockets, searchTimelessJewelSeeds,
   resolveTimelessJewelLutFiles, listMilitantFaithDevotionMods, listZorathAscendancyNotables,
+  TENCENT_TRADE_URL_MAX_LEN,
   type SearchableTimelessJewelKey, type TimelessSeedSearchParams } from './timelessJewelFinder.js';
 
 const dataDir = path.resolve(__dirname, '../../../../apps/web/public/data');
@@ -531,5 +532,129 @@ describe('Timeless R2 gateway and complete trilingual catalogue', () => {
         expect(notable.stats.join(' ')).not.toMatch(leaks);
       }
     }
+  });
+
+  it('handles selectedNodeIds empty/dedup/order-independent filtering without polluting smallPoints pseudo-stats (Total Str/Dex/Devotion)', () => {
+    const targetSocket = 26725;
+    const oneNotable = 861;
+    const minimalAlloc = new Set([targetSocket, oneNotable]);
+
+    // Empty selectedNodeIds must return [] strictly (never fall back to all_in_radius)
+    expect(
+      searchTimelessJewelSeeds({
+        ...params('lethalPride'),
+        socketNodeId: targetSocket,
+        allocatedNodeIds: minimalAlloc,
+        scope: 'allocated',
+        selectedNodeIds: [],
+        desiredMods: [],
+      }),
+    ).toEqual([]);
+
+    // Order-independent & deduplicated selectedNodeIds produce identical results and cache keys
+    const allInSocket = searchTimelessJewelSeeds({
+      ...params('lethalPride'),
+      socketNodeId: targetSocket,
+      allocatedNodeIds: minimalAlloc,
+      scope: 'all_in_radius',
+      desiredMods: [],
+      exactSeed: 10000,
+    })[0]!;
+    const subsetIds = allInSocket.notableChanges.slice(0, 2).map(c => c.nodeId);
+    expect(subsetIds.length).toBe(2);
+    const orderedA = searchTimelessJewelSeeds({
+      ...params('lethalPride'),
+      socketNodeId: targetSocket,
+      allocatedNodeIds: minimalAlloc,
+      scope: 'allocated',
+      selectedNodeIds: [subsetIds[0]!, subsetIds[1]!, subsetIds[0]!],
+      desiredMods: [],
+      exactSeed: 10000,
+    });
+    const orderedB = searchTimelessJewelSeeds({
+      ...params('lethalPride'),
+      socketNodeId: targetSocket,
+      allocatedNodeIds: minimalAlloc,
+      scope: 'allocated',
+      selectedNodeIds: [subsetIds[1]!, subsetIds[0]!],
+      desiredMods: [],
+      exactSeed: 10000,
+    });
+    expect(orderedA).toEqual(orderedB);
+    expect(orderedA[0]!.notableChanges.map(c => c.nodeId).sort((a, b) => a - b)).toEqual(
+      [...subsetIds].sort((a, b) => a - b),
+    );
+
+    // Pseudo-stat scoring across Lethal Pride (-2), Brutal Restraint (-3), Militant Faith (-4):
+    // with `scope: 'allocated'` and zero allocated small nodes, selectedNodeIds must NOT add unallocated radius small nodes!
+    for (const [jewelKey, pseudoId, seed] of [
+      ['lethalPride', -2, 10000],
+      ['brutalRestraint', -3, 500],
+      ['militantFaith', -4, 2000],
+    ] as const) {
+      const allocBaseline = searchTimelessJewelSeeds({
+        ...params(jewelKey),
+        socketNodeId: targetSocket,
+        allocatedNodeIds: minimalAlloc,
+        scope: 'allocated',
+        desiredMods: [{ modId: pseudoId, weight: 1, minCount: 0 }],
+        exactSeed: seed,
+      })[0]!;
+      const explicitAllocatedSmall = searchTimelessJewelSeeds({
+        ...params(jewelKey),
+        socketNodeId: targetSocket,
+        allocatedNodeIds: minimalAlloc,
+        scope: 'allocated',
+        selectedNodeIds: [oneNotable],
+        desiredMods: [{ modId: pseudoId, weight: 1, minCount: 0 }],
+        exactSeed: seed,
+      })[0]!;
+      const allRadiusSmall = searchTimelessJewelSeeds({
+        ...params(jewelKey),
+        socketNodeId: targetSocket,
+        allocatedNodeIds: minimalAlloc,
+        scope: 'all_in_radius',
+        selectedNodeIds: [oneNotable],
+        desiredMods: [{ modId: pseudoId, weight: 1, minCount: 0 }],
+        exactSeed: seed,
+      })[0]!;
+      expect(explicitAllocatedSmall.totalScore).toBe(allocBaseline.totalScore);
+      expect(allRadiusSmall.totalScore).toBeGreaterThan(explicitAllocatedSmall.totalScore);
+
+      // When minCount exceeds actual allocated + notable pseudo-stat points, seed must be filtered out
+      const blockedByMinCount = searchTimelessJewelSeeds({
+        ...params(jewelKey),
+        socketNodeId: targetSocket,
+        allocatedNodeIds: minimalAlloc,
+        scope: 'allocated',
+        selectedNodeIds: [oneNotable],
+        desiredMods: [{ modId: pseudoId, weight: 1, minCount: explicitAllocatedSmall.totalScore + 1 }],
+        exactSeed: seed,
+      });
+      expect(blockedByMinCount).toEqual([]);
+    }
+  });
+
+  it('enforces Tencent CN batch trade URL length safety budget (<= 4600 chars) even for Militant Faith any-conqueror + Devotion variants', () => {
+    const tenSeeds = [2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009];
+    const devotionIds = listMilitantFaithDevotionMods('zh-CN')
+      .filter(m => m.id !== 1)
+      .slice(0, 2)
+      .map(m => m.id);
+    const worstCase = buildTimelessTradeQueryJson({
+      jewelKey: 'militantFaith',
+      seeds: tenSeeds,
+      conqueror: 'any',
+      realm: 'tencent',
+      league: 'standard',
+      status: 'securable',
+      devotionVariantIds: devotionIds,
+    });
+    expect(worstCase.tradeUrl.length).toBeLessThanOrEqual(TENCENT_TRADE_URL_MAX_LEN);
+    expect(worstCase.includedSeedCount).toBeGreaterThanOrEqual(1);
+    expect(worstCase.includedSeedCount).toBeLessThanOrEqual(tenSeeds.length);
+    const parsed = JSON.parse(worstCase.queryJson);
+    expect(parsed.query.stats[0].filters).toHaveLength(worstCase.includedSeedCount * 3);
+    expect(parsed.query.stats[1].filters).toHaveLength(2);
   });
 });

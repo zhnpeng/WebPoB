@@ -5627,4 +5627,63 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_cross_weapon_set_sigil_of_power',
+    title: 'PoE 2 — Cross-Weapon-Set Sigil of Power (WS2 Chiming Staff +6 Spell Levels buffing WS1 Comet at 4 Stages)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Cross-Weapon-Set Sigil of Power"/>
+  <Tree activeSpec="1">
+    <Spec title="Tree" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="false" label="Comet WS1">
+        <Gem gemId="Metadata/Items/Gems/SkillGemComet" skillId="CometPlayer" nameSpec="Comet" variantId="Comet" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" slot="Weapon 1 Swap" source="Item:2:WS2 Chiming Staff, Chiming Staff" set1="false" set2="true" label="Sigil of Power WS2">
+        <Gem skillId="SigilOfPowerPlayer" nameSpec="Sigil of Power" level="18" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+WS1 Wand
+Siphoning Wand
+ItemLevel: 81
+Quality: 0
+Implicits: 0
++2 to Level of all Spell Skills
+    </Item>
+    <Item id="2">
+Rarity: RARE
+WS2 Chiming Staff
+Chiming Staff
+ItemLevel: 81
+Quality: 0
+Implicits: 1
+Grants Skill: Level 18 Sigil of Power
++6 to Level of all Spell Skills
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Scholar Band
+Sapphire Ring
+ItemLevel: 81
+Quality: 0
+Implicits: 0
++200 to Intelligence
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 1 Swap" itemId="2"/>
+      <Slot name="Ring 1" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="sigilOfPowerStages" number="4"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
 );

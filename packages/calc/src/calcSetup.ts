@@ -24,6 +24,7 @@ import { getGemById } from '@webpob/data';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
 import {
   buildInactiveWeaponSetGemBonusDb,
+  resolveConfiguredSigilOfPowerStages,
   resolvePoe2SkillGroupSourceWeaponSet,
 } from './auraAndBuffRuntime.js';
 import { applyPoolZeroingAndKeystoneRules, evaluateAurasAndWatchersEye } from './clusterAndReservation.js';
@@ -1267,14 +1268,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       }
     }
     if (bestSigilEffLevel > 0) {
-      const rawSigilVal = cfg.rawInputs?.sigilOfPowerStages;
-      const parsedSigil =
-        rawSigilVal === undefined || rawSigilVal === null || rawSigilVal === ''
-          ? 1
-          : Number(rawSigilVal);
-      const sigilStages = Number.isFinite(parsedSigil)
-        ? Math.min(4, Math.max(0, Math.round(parsedSigil)))
-        : 1;
+      const sigilStages = resolveConfiguredSigilOfPowerStages(cfg.rawInputs) ?? 1;
       db.setMultiplier('SigilOfPowerStage', sigilStages);
       if (sigilStages > 0) {
         const effSigilLv = bestSigilEffLevel;

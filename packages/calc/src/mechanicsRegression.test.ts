@@ -19,6 +19,7 @@ import {
   registerBaseItems,
   registerClusterNotables,
   registerGemsData,
+  registerPoe2RunesData,
   registerTreeData,
   resolveBaseItemName,
   type CompactBaseItemsPayload,
@@ -5315,6 +5316,163 @@ Implicits: 2
 
       // Duplicate lower-level Sigil of Power must deduplicate to highest effective level (no double-counting)
       expect(stage4WithDupLowerSigil.offence.totalDps).toBeCloseTo(stage4WithoutWs2Aura.offence.totalDps, 4);
+    });
+
+    it('strictly isolates PoE 2 socketed +Spell runes across weapon sets for Sigil of Power (4 combinations, bidirectional WS, mixed group & stage=0 aliases)', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      registerPoe2RunesData(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-runes.json'), 'utf8')));
+      const base = createSamplePoe2Build();
+      const wisdomRuneRaw = [
+        'Rarity: RARE',
+        'Test Staff',
+        'Chiming Staff',
+        'Sockets: S',
+        "Rune: Hedgewitch Assandra's Rune of Wisdom",
+        'Implicits: 1',
+        'Grants Skill: Level 20 Sigil of Power',
+      ].join('\n');
+      const makeCasterWeapon = (id: string, slotType: 'Weapon 1' | 'Weapon 1 Swap', baseName: 'Siphoning Wand' | 'Chiming Staff', withWisdomRune: boolean) => ({
+        id,
+        name: id,
+        baseName,
+        rarity: 'RARE' as const,
+        slotType,
+        quality: 0,
+        weaponStats: {
+          physicalMin: 10,
+          physicalMax: 20,
+          critChance: 7,
+          attacksPerSecond: 1.2,
+          weaponType: (baseName === 'Chiming Staff' ? 'Staff' : 'Wand') as 'Staff' | 'Wand',
+          twoHanded: baseName === 'Chiming Staff',
+        },
+        implicits: baseName === 'Chiming Staff' ? ['Grants Skill: Level 20 Sigil of Power'] : [],
+        explicits: [],
+        ...(withWisdomRune
+          ? {
+              sockets: 'S',
+              runes: ["Hedgewitch Assandra's Rune of Wisdom"],
+              rawText:
+                baseName === 'Chiming Staff'
+                  ? wisdomRuneRaw
+                  : [
+                      'Rarity: RARE',
+                      id,
+                      baseName,
+                      'Sockets: S',
+                      "Rune: Hedgewitch Assandra's Rune of Wisdom",
+                      'Implicits: 0',
+                    ].join('\n'),
+            }
+          : {}),
+      });
+
+      const runCase = (opts: {
+        activeWeaponSet: 1 | 2;
+        ws1Rune: boolean;
+        ws2Rune: boolean;
+        sigilEnabled?: boolean;
+        rawInputs?: Record<string, string | number | boolean>;
+        mixedInactiveGroup?: boolean;
+      }) => {
+        const sigilSlot: 'Weapon 1 Swap' | 'Weapon 1' = opts.activeWeaponSet === 1 ? 'Weapon 1 Swap' : 'Weapon 1';
+        const sigilWs: 1 | 2 = opts.activeWeaponSet === 1 ? 2 : 1;
+        const w1 = makeCasterWeapon(
+          'w_set1',
+          'Weapon 1',
+          sigilSlot === 'Weapon 1' ? 'Chiming Staff' : 'Siphoning Wand',
+          opts.ws1Rune,
+        );
+        const w2 = makeCasterWeapon(
+          'w_set2',
+          'Weapon 1 Swap',
+          sigilSlot === 'Weapon 1 Swap' ? 'Chiming Staff' : 'Siphoning Wand',
+          opts.ws2Rune,
+        );
+        const mainGroup = {
+          id: 'sg_main_comet',
+          label: 'Comet',
+          enabled: true,
+          weaponSets: [opts.activeWeaponSet] as Array<1 | 2>,
+          gems: [{ instanceId: 'g_comet', gemId: 'poe2_comet', level: 20, quality: 0, enabled: true }],
+        };
+        const sigilGroup = {
+          id: 'sg_cross_sigil',
+          label: 'Cross-WS Sigil of Power',
+          slot: sigilSlot,
+          enabled: opts.sigilEnabled ?? true,
+          weaponSets: [sigilWs] as Array<1 | 2>,
+          gems: [
+            {
+              instanceId: 'g_sigil',
+              gemId: 'poe2_sigilofpower',
+              fromItem: true,
+              level: 20,
+              quality: 0,
+              enabled: true,
+            },
+            ...(opts.mixedInactiveGroup
+              ? [
+                  { instanceId: 'g_mix_arch', gemId: 'poe2_archmage', level: 20, quality: 0, enabled: true },
+                  { instanceId: 'g_mix_flam', gemId: 'poe2_flammability', level: 20, quality: 0, enabled: true },
+                  { instanceId: 'g_mix_fexp', gemId: 'poe2_sup_fire_exposure', level: 1, quality: 0, enabled: true },
+                ]
+              : []),
+          ],
+        };
+        const b: Build = {
+          ...base,
+          activeWeaponSet: opts.activeWeaponSet,
+          mainSkillGroupId: mainGroup.id,
+          items: { ...base.items, [w1.id]: w1, [w2.id]: w2 },
+          equipped: {
+            ...base.equipped,
+            'Weapon 1': w1.id,
+            'Weapon 2': undefined,
+            'Weapon 1 Swap': w2.id,
+            'Weapon 2 Swap': undefined,
+          },
+          skills: [mainGroup, sigilGroup],
+          config: { ...base.config, rawInputs: opts.rawInputs ?? { sigilOfPowerStages: 4 } },
+        };
+        return calculateBuild(b);
+      };
+
+      // Active WS1 casting Comet, inactive WS2 Chiming Staff (base Lv.20 Sigil: 4 stages = 56% MORE; +1 Wisdom Rune -> Lv.21 = 60% MORE)
+      const disabledWs1NoRune = runCase({ activeWeaponSet: 1, ws1Rune: false, ws2Rune: false, sigilEnabled: false });
+      const disabledWs1WithRune = runCase({ activeWeaponSet: 1, ws1Rune: true, ws2Rune: false, sigilEnabled: false });
+      const noneRuneOut = runCase({ activeWeaponSet: 1, ws1Rune: false, ws2Rune: false });
+      const ws1OnlyRuneOut = runCase({ activeWeaponSet: 1, ws1Rune: true, ws2Rune: false });
+      const ws2OnlyRuneOut = runCase({ activeWeaponSet: 1, ws1Rune: false, ws2Rune: true });
+      const bothRunesOut = runCase({ activeWeaponSet: 1, ws1Rune: true, ws2Rune: true });
+
+      // 1) Neither has rune => Lv.20 Sigil => 1.56x
+      expect(noneRuneOut.offence.averageHit / disabledWs1NoRune.offence.averageHit).toBeCloseTo(1.56, 2);
+      // 2) WS1 ONLY has +1 Spell rune => must NOT leak into WS2 Sigil (stays Lv.20 = 1.56x, NOT 1.60x!)
+      expect(ws1OnlyRuneOut.offence.averageHit / disabledWs1WithRune.offence.averageHit).toBeCloseTo(1.56, 2);
+      // 3) WS2 ONLY has +1 Spell rune => WS2 Sigil upgrades to Lv.21 => 1.60x!
+      expect(ws2OnlyRuneOut.offence.averageHit / disabledWs1NoRune.offence.averageHit).toBeCloseTo(1.6, 2);
+      // 4) Both have +1 Spell rune => WS2 Sigil gets WS2's +1 (Lv.21 = 1.60x), Comet gets WS1's +1
+      expect(bothRunesOut.offence.averageHit / disabledWs1WithRune.offence.averageHit).toBeCloseTo(1.6, 2);
+
+      // 5) Bidirectional: Active WS2 casting Comet, inactive WS1 Chiming Staff with +1 Wisdom Rune
+      const disabledWs2 = runCase({ activeWeaponSet: 2, ws1Rune: false, ws2Rune: true, sigilEnabled: false });
+      const ws2ActiveNoWs1Rune = runCase({ activeWeaponSet: 2, ws1Rune: false, ws2Rune: true });
+      const ws2ActiveWithWs1Rune = runCase({ activeWeaponSet: 2, ws1Rune: true, ws2Rune: true });
+      expect(ws2ActiveNoWs1Rune.offence.averageHit / disabledWs2.offence.averageHit).toBeCloseTo(1.56, 2);
+      expect(ws2ActiveWithWs1Rune.offence.averageHit / disabledWs2.offence.averageHit).toBeCloseTo(1.6, 2);
+
+      // 6) Same-group mixed Archmage / Flammability / Fire Exposure inside inactive WS2 Sigil group must NOT leak
+      const mixedOut = runCase({ activeWeaponSet: 1, ws1Rune: false, ws2Rune: true, mixedInactiveGroup: true });
+      expect(mixedOut.offence.totalDps).toBeCloseTo(ws2OnlyRuneOut.offence.totalDps, 4);
+      expect(mixedOut.defence.spiritReserved).toBe(ws2OnlyRuneOut.defence.spiritReserved);
+
+      // 7) Singular `sigilOfPowerStage: 0` and string `'0'` match disabled build across offence + defence
+      const singularZero = runCase({ activeWeaponSet: 1, ws1Rune: false, ws2Rune: true, rawInputs: { sigilOfPowerStage: 0 } });
+      const stringZero = runCase({ activeWeaponSet: 1, ws1Rune: false, ws2Rune: true, rawInputs: { sigilOfPowerStages: '0' } });
+      expect(singularZero.offence).toEqual(disabledWs1NoRune.offence);
+      expect(stringZero.offence).toEqual(disabledWs1NoRune.offence);
+      expect(singularZero.defence).toEqual(disabledWs1NoRune.defence);
     });
 
     it('pickBestDpsSkillAndWeaponSet ignores utility/curse/mark/sigil groups and selects highest-DPS WS2 skill', () => {

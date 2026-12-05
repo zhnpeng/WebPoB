@@ -5,11 +5,16 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { listSearchableTimelessMods } from '@webpob/calc';
 import { chooseTimelessFinderSocket, equipTimelessFinderItem, TimelessJewelFinderModal } from '../../components/poe1/TimelessJewelFinderModal';
-import { getPoe1ThreadOfHopeRingBounds, parsePoe1ThreadOfHopeRingSize } from '../jewelRadius';
+import {
+  getPoe1ThreadOfHopeRingBounds,
+  parsePoe1ThreadOfHopeRingSize,
+  POE1_THREAD_OF_HOPE_RING_SIZES,
+} from '../jewelRadius';
 import { filterTimelessTargetMods, getTimelessModSubtitle } from './timelessModSearch';
 import {
   computeThreadOfHopeOverlapNotables,
   detectEquippedThreadOfHope,
+  formatThreadOfHopeRingSizeLabel,
   listOverlappingThreadOfHopeSockets,
   listTimelessRadiusNotables,
   resolveTimelessTargetNodeIds,
@@ -194,13 +199,16 @@ describe('Timeless finder frontend integration', () => {
     const { getTreeForGame } = await import('@webpob/data');
     const tree = getTreeForGame('poe1');
 
-    // Verify authoritative ring bounds from jewelRadius.ts (3.24+ PoE 1 scale)
-    expect(getPoe1ThreadOfHopeRingBounds('Small')).toEqual({ inner: 960, outer: 1320 });
-    expect(getPoe1ThreadOfHopeRingBounds('Large')).toEqual({ inner: 1680, outer: 2040 });
-    expect(getPoe1ThreadOfHopeRingBounds('Massive')).toEqual({ inner: 2400, outer: 2880 });
-    const mkToh = (explicits: string[]): Item => ({
+    // Verify authoritative ring bounds from jewelRadius.ts (3.16+ vs legacy <= 3.15 PoE 1 scales)
+    expect(getPoe1ThreadOfHopeRingBounds('Small', '3_30')).toEqual({ inner: 960, outer: 1320 });
+    expect(getPoe1ThreadOfHopeRingBounds('Large', '3_30')).toEqual({ inner: 1680, outer: 2040 });
+    expect(getPoe1ThreadOfHopeRingBounds('Very Large', '3_30')).toEqual({ inner: 2040, outer: 2400 });
+    expect(getPoe1ThreadOfHopeRingBounds('Massive', '3_30')).toEqual({ inner: 2400, outer: 2880 });
+    expect(getPoe1ThreadOfHopeRingBounds('Small', '3_15')).toEqual({ inner: 850, outer: 1100 });
+    expect(getPoe1ThreadOfHopeRingBounds('Small', '3_16')).toEqual({ inner: 960, outer: 1320 });
+    const mkToh = (explicits: string[], name = 'Thread of Hope'): Item => ({
       id: 'toh-sample',
-      name: 'Thread of Hope',
+      name,
       baseName: 'Crimson Jewel',
       rarity: 'UNIQUE',
       slotType: 'Any',
@@ -208,10 +216,26 @@ describe('Timeless finder frontend integration', () => {
       implicits: [],
       explicits,
     });
-    expect(parsePoe1ThreadOfHopeRingSize(mkToh(['Only affects Passives in Very Large Ring']))).toBe('Very Large');
+    // Full 5-tier EN / zh-CN / zh-TW round-trip matrix between UI labels and ring-size parser
+    for (const size of POE1_THREAD_OF_HOPE_RING_SIZES) {
+      for (const loc of ['en', 'zh-CN', 'zh-TW'] as const) {
+        const label = formatThreadOfHopeRingSizeLabel(size, loc);
+        const modLine =
+          loc === 'en'
+            ? `Only affects Passives in ${label}`
+            : loc === 'zh-TW'
+              ? `僅影響${label}內的天賦`
+              : `仅影响${label}内的天赋`;
+        const itemName = loc === 'en' ? 'Thread of Hope' : loc === 'zh-TW' ? '希望之線' : '希望之线';
+        expect(parsePoe1ThreadOfHopeRingSize(mkToh([modLine], itemName)), `${size}/${loc}`).toBe(size);
+      }
+    }
     expect(parsePoe1ThreadOfHopeRingSize(mkToh(['只影响大型环形范围内的天赋']))).toBe('Large');
+    expect(parsePoe1ThreadOfHopeRingSize(mkToh(['仅影响极大环形范围内的天赋']))).toBe('Very Large');
+    expect(parsePoe1ThreadOfHopeRingSize(mkToh(['僅影響極大範圍圓環內的天賦']))).toBe('Very Large');
     expect(parsePoe1ThreadOfHopeRingSize(mkToh(['只影响巨大环形范围内的天赋']))).toBe('Massive');
-    expect(parsePoe1ThreadOfHopeRingSize(mkToh(['僅影響極大範圍圓環內的天賦']))).toBe('Massive');
+    expect(parsePoe1ThreadOfHopeRingSize(mkToh(['仅影响小环内的天赋'], '希望之线'))).toBe('Small');
+    expect(parsePoe1ThreadOfHopeRingSize(mkToh(['Unrecognized text'], 'Thread of Hope'))).toBeNull();
 
     // Pick a jewel socket that has at least one overlapping neighbor for Large Thread of Hope
     const jewelSockets = Object.values(tree.nodes).filter(n => n.kind === 'jewel' && !n.ascendancyId && n.id < 65536);

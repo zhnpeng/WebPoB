@@ -437,6 +437,19 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
   if (build.game === 'poe2' && archmageLevel === 0) {
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
+      if (
+        grp.weaponSets &&
+        grp.weaponSets.length > 0 &&
+        !grp.weaponSets.includes(build.activeWeaponSet)
+      ) {
+        continue;
+      }
+      if (grp.slot) {
+        const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+        const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+        if (build.activeWeaponSet === 1 && isSwapSlot) continue;
+        if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+      }
       for (const gi of grp.gems) {
         if (!gi.enabled) continue;
         const d = getGemById(build.game, gi.gemId);

@@ -1079,7 +1079,7 @@ export function analyzeConfigRelevance(
     section: 'buffsAndAilments',
     labelEn: 'Sigil of Power Stages (0–4)',
     labelZhCn: '威能法印层数 (Sigil of Power, 0–4 层)',
-    labelZhTw: '威能法印層數 (Sigil of Power, 0–4 層)',
+    labelZhTw: '威能法印 / 咒符之力層數 (Sigil of Power, 0–4 層)',
     keywords: ['sigil of power', 'sigil', 'stage', 'stages', 'spell damage', '威能法印', '咒符之力', '法印', '层数', '層數'],
     mechanicallyRelevant: sig.hasSigilOfPower || /sigil of power|威能法印|咒符之力/i.test(sig.corpus),
     isCustomized: raw.sigilOfPowerStages !== undefined && Number(raw.sigilOfPowerStages) !== 1,

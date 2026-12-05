@@ -14,7 +14,7 @@ export const POE1_THREAD_OF_HOPE_RING_SIZES: readonly Poe1ThreadOfHopeRingSize[]
 
 /**
  * Authoritative PoE 1 Thread of Hope annulus inner/outer radii (world px) from official PoB
- * `Modules/Data.lua jewelRadii`, accounting for legacy (Small=800) vs 3.24+ (Small=960) scales.
+ * `Modules/Data.lua jewelRadii`, accounting for legacy (<= 3.15, Small=800) vs 3.16+ (Small=960) scales.
  */
 export function getPoe1ThreadOfHopeRingBounds(
   size: Poe1ThreadOfHopeRingSize,
@@ -34,19 +34,22 @@ export function getPoe1ThreadOfHopeRingBounds(
  * Returns `null` when the item is not a Thread of Hope or has no recognizable ring size.
  */
 export function parsePoe1ThreadOfHopeRingSize(item: Item): Poe1ThreadOfHopeRingSize | null {
+  const trimmedName = item.name.trim();
   const isTohName =
-    /^Thread of Hope$/i.test(item.name.trim()) ||
+    /^Thread of Hope$/i.test(trimmedName) ||
+    trimmedName === '希望之线' ||
+    trimmedName === '希望之線' ||
     item.nameZh === '希望之线' ||
     item.nameZh === '希望之線';
   const rawLines = [...getCleanItemModLines(item), stripItemModTags(item.rawText ?? '')].filter(Boolean);
   const rawJoined = rawLines.join('\n');
   const lines = rawLines.map(line => normalizeStatLineToEn(line)).join('\n');
-  const hasZhRingLine = /(?:仅影响|僅影響|只影响|只影響).*(?:圆环|圓環|环形|環形)/.test(rawJoined);
+  const hasZhRingLine = /(?:仅影响|僅影響|只影响|只影響).*(?:圆环|圓環|环形|環形|环|環)|(?:小环|中环|大环|极大环|巨环|小環|中環|大環|極大環|巨環)/.test(rawJoined);
   if (!isTohName && !/Only affects Passives in .*\bRing\b/i.test(lines) && !hasZhRingLine) {
     return null;
   }
   const match = lines.match(
-    /(?:Radius\s*:\s*|Only affects Passives in (?:a\s+)?)(Small|Medium|Large|Very Large|Massive)(?:\s+Ring|\s+Radius)?/i,
+    /(?:Radius\s*:\s*|Only affects Passives in (?:a\s+)?|\b)(Small|Medium|Large|Very Large|Massive)(?:\s+Ring|\s+Radius)\b/i,
   );
   if (match) {
     const canonical = POE1_THREAD_OF_HOPE_RING_SIZES.find(
@@ -54,12 +57,14 @@ export function parsePoe1ThreadOfHopeRingSize(item: Item): Poe1ThreadOfHopeRingS
     );
     if (canonical) return canonical;
   }
-  if (/巨大|巨型|超大|極大|极大/.test(rawJoined)) return 'Massive';
-  if (/非常大|特大/.test(rawJoined)) return 'Very Large';
-  if (/大(?:型|范围|範圍)/.test(rawJoined)) return 'Large';
-  if (/中(?:型|范围|範圍)/.test(rawJoined)) return 'Medium';
-  if (/小(?:型|范围|範圍)/.test(rawJoined)) return 'Small';
-  return isTohName ? 'Large' : null;
+  // Consistent 5-tier CN/TW ring size mapping matching official PoE translations & UI labels:
+  // Massive = 巨环/巨大/巨型/超大; Very Large = 极大环/极大/非常大/特大; Large = 大环/大型/大范围; Medium = 中环/中型/中范围; Small = 小环/小型/小范围.
+  if (/巨环|巨環|巨大|巨型|超大/.test(rawJoined)) return 'Massive';
+  if (/极大|極大|非常大|特大/.test(rawJoined)) return 'Very Large';
+  if (/大(?:型|范围|範圍|环|環)/.test(rawJoined)) return 'Large';
+  if (/中(?:型|范围|範圍|环|環)/.test(rawJoined)) return 'Medium';
+  if (/小(?:型|范围|範圍|环|環)/.test(rawJoined)) return 'Small';
+  return null;
 }
 
 export interface JewelRadiusSpec {
@@ -96,10 +101,9 @@ export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTr
     if (/\bRing\b/i.test(lines)) { innerRadius = bounds.inner; outerRadius = bounds.outer; }
   } else {
     // Official PoB Modules/Data.lua jewelRadii; Thread of Hope uses annuli, not the ordinary discs.
-    const ring = lines.match(/(?:Radius\s*:\s*|Only affects Passives in |Only affects Passives in a?\s*)(Small|Medium|Large|Very Large|Massive)(?:\s+Ring|\s+Radius)/i);
-    if (ring && (item.name === 'Thread of Hope' || /\bRing\b/i.test(lines))) {
-      const size = POE1_THREAD_OF_HOPE_RING_SIZES.find(value => value.toLowerCase() === ring[1]!.toLowerCase()) ?? 'Large';
-      const bounds = getPoe1ThreadOfHopeRingBounds(size, tree.version);
+    const parsedRingSize = parsePoe1ThreadOfHopeRingSize(item);
+    if (parsedRingSize) {
+      const bounds = getPoe1ThreadOfHopeRingBounds(parsedRingSize, tree.version);
       innerRadius = bounds.inner;
       outerRadius = bounds.outer;
     }

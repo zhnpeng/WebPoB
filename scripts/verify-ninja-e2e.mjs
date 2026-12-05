@@ -1385,7 +1385,15 @@ async function verifyTimelessFinder(port, viewport, builds) {
       if (afterUncheck !== tohCounts.checked - 1) {
         issues.push(`Per-node checkbox toggle failed: expected ${tohCounts.checked - 1}, got ${afterUncheck}`);
       }
-      // Restore default state before running baseline Lethal Pride search
+      // Run an actual seed search with Thread of Hope + Allocated scope enabled to verify selectedNodeIds end-to-end
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-allocated_plus_toh"]')`, 'Select Allocated + Thread of Hope scope');
+      await sleep(60);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Run ToH-filtered seed search');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'ToH-filtered Timeless seed search results', 60_000);
+      const tohSearchOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+      if (tohSearchOverflow) issues.push('Timeless finder modal horizontal overflow after ToH-filtered seed search');
+      // Remove added preset mod & restore default state before running baseline Lethal Pride search
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-finder-modal"] button[aria-label="移除"]')`, 'Remove ToH test desired mod');
       await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-toh-toggle"]')`, 'Disable Thread of Hope linkage');
       await sleep(80);
     }
