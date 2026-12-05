@@ -744,20 +744,22 @@ export function buildInactiveWeaponSetGemBonusDb(
       addGemMods(poe2RunesEval.addedMods);
     }
 
-    // Apply FocusEffect scaling (e.g. Instruments of Power -50% Focus Effect) if WS offhand is a Focus
+    // Apply FocusEffect scaling (e.g. Disciple of Varashta `Instruments of Power`:
+    // `EffectOfBonusesFromFocus` = -50), matching `equipmentAndFlasks.ts:1447-1485`
+    // clamp (`Math.max(0, 1 + pct / 100) - 1`) and `m_modf(round(val * scale, 2))` rounding.
     const offFocus = sourceEquipped.find(
-      ({ slot, item }) => slot === offSlot && /Focus/i.test(item.baseName),
+      ({ slot, item }) => slot === offSlot && /\bfocus\b/i.test(item.baseName),
     );
-    const focusEffectPct = playerDb.sum('INC', 'FocusEffect');
-    if (offFocus && focusEffectPct !== 0) {
-      const focusRatio = focusEffectPct / 100;
-      const focusSign = focusEffectPct > 0 ? `+${focusEffectPct}%` : `${focusEffectPct}%`;
+    const focusEffectPct = playerDb.sum('INC', ['FocusEffect', 'EffectOfBonusesFromFocus']);
+    const focusScale = Math.max(0, 1 + focusEffectPct / 100) - 1;
+    if (offFocus && Math.abs(focusScale) > 1e-9) {
+      const focusSign = focusEffectPct >= 0 ? `+${focusEffectPct}%` : `${focusEffectPct}%`;
       const focusSrc = `Focus Effect (${focusSign} Focus: ${offFocus.item.name})`;
       for (const line of collectCleanItemLines(offFocus.item)) {
         const parsed = parseModLines([line], focusSrc, modOpts);
         for (const mod of parsed) {
           if (isGemLevelOrQualityMod(mod) && mod.type === 'BASE' && typeof mod.value === 'number') {
-            const delta = Math.trunc(mod.value * focusRatio);
+            const delta = Math.trunc(Math.round(mod.value * focusScale * 100) / 100);
             if (delta !== 0) {
               scopedDb.addMod({ ...mod, value: delta, source: focusSrc });
             }

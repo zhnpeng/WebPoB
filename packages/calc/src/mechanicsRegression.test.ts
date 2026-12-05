@@ -5475,6 +5475,143 @@ Implicits: 2
       expect(singularZero.defence).toEqual(disabledWs1NoRune.defence);
     });
 
+    it('applies Disciple of Varashta Instruments of Power (-50% Focus Effect) identically to active and cross-weapon-set Sigil of Power', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      registerTreeData(
+        hydrateCompactTree(
+          JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-tree-0_5.json'), 'utf8')) as CompactTreePayload,
+        ),
+      );
+      registerGemsData(
+        'poe2',
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8')) as CompactGemsPayload,
+      );
+      const base = createSamplePoe2Build();
+      const poe2Tree = getTreeForGame('poe2', base.tree.treeVersion);
+      const instrumentsNode = Object.values(poe2Tree.nodes).find(
+        (n) => n.name.en === 'Instruments of Power',
+      );
+      expect(instrumentsNode).toBeDefined();
+
+      const ws1Wand = {
+        id: 'iop_ws1_wand',
+        name: 'WS1 Wand',
+        baseName: 'Siphoning Wand',
+        rarity: 'RARE' as const,
+        slotType: 'Weapon 1' as const,
+        quality: 0,
+        weaponStats: {
+          physicalMin: 8,
+          physicalMax: 16,
+          critChance: 7,
+          attacksPerSecond: 1.2,
+          weaponType: 'Wand' as const,
+          twoHanded: false,
+        },
+        implicits: [],
+        explicits: [],
+      };
+      const ws2Staff = {
+        id: 'iop_ws2_staff',
+        name: 'WS2 Chiming Staff',
+        baseName: 'Chiming Staff',
+        rarity: 'RARE' as const,
+        slotType: 'Weapon 1 Swap' as const,
+        quality: 0,
+        weaponStats: {
+          physicalMin: 10,
+          physicalMax: 20,
+          critChance: 7,
+          attacksPerSecond: 1.1,
+          weaponType: 'Staff' as const,
+          twoHanded: true,
+        },
+        implicits: ['Grants Skill: Level 19 Sigil of Power'],
+        explicits: [],
+      };
+      const ws2Focus = {
+        id: 'iop_ws2_focus',
+        name: 'WS2 Spell Focus',
+        baseName: 'Tonal Focus',
+        rarity: 'RARE' as const,
+        slotType: 'Weapon 2 Swap' as const,
+        quality: 0,
+        armourStats: { energyShield: 80 },
+        implicits: [],
+        explicits: ['+2 to Level of all Spell Skills'],
+      };
+
+      const buildForWs = (activeWeaponSet: 1 | 2): Build => ({
+        ...base,
+        ascendancyId: 'Disciple of Varashta',
+        activeWeaponSet,
+        tree: {
+          ...base.tree,
+          allocatedNodeIds: [...new Set([...base.tree.allocatedNodeIds, instrumentsNode!.id])],
+          weaponSet1NodeIds: [],
+          weaponSet2NodeIds: [],
+        },
+        items: {
+          ...base.items,
+          [ws1Wand.id]: ws1Wand,
+          [ws2Staff.id]: ws2Staff,
+          [ws2Focus.id]: ws2Focus,
+        },
+        equipped: {
+          ...base.equipped,
+          'Weapon 1': ws1Wand.id,
+          'Weapon 2': undefined,
+          'Weapon 1 Swap': ws2Staff.id,
+          'Weapon 2 Swap': ws2Focus.id,
+        },
+        mainSkillGroupId: 'sg_iop_comet',
+        skills: [
+          {
+            id: 'sg_iop_comet',
+            label: 'Comet',
+            enabled: true,
+            weaponSets: [1, 2],
+            gems: [{ instanceId: 'g_iop_comet', gemId: 'poe2_comet', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_iop_sigil',
+            label: 'WS2 Sigil of Power',
+            slot: 'Weapon 1 Swap',
+            enabled: true,
+            weaponSets: [2],
+            gems: [
+              {
+                instanceId: 'g_iop_sigil',
+                gemId: 'poe2_sigilofpower',
+                fromItem: true,
+                level: 19,
+                quality: 0,
+                enabled: true,
+              },
+            ],
+          },
+        ],
+        config: {
+          ...base.config,
+          rawInputs: { sigilOfPowerStages: 4 },
+        },
+      });
+
+      const extractSigilMorePct = (activeWeaponSet: 1 | 2): number => {
+        const setup = runCalcSetup(buildForWs(activeWeaponSet));
+        const sigilSources = setup.db
+          .calcStat('Damage', ModFlag.Spell)
+          .sources.filter((s) => s.type === 'MORE' && typeof s.value === 'number' && /sigil of power/i.test(s.source));
+        return sigilSources.reduce((acc, s) => acc + (s.value as number), 0);
+      };
+
+      // Lv.19 Sigil + Focus (+2 Spell Skills * (1 - 50%) = +1) => effLv 20 => 14% * 4 = 56% MORE (NOT Lv.21 / 60%)
+      const crossWsMore = extractSigilMorePct(1);
+      const activeWsMore = extractSigilMorePct(2);
+      expect(activeWsMore).toBeCloseTo(56, 4);
+      expect(crossWsMore).toBeCloseTo(activeWsMore, 4);
+    });
+
     it('pickBestDpsSkillAndWeaponSet ignores utility/curse/mark/sigil groups and selects highest-DPS WS2 skill', () => {
       const base = createSamplePoe2Build();
       const weakCrossbow = {
