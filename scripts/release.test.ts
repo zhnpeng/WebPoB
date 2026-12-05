@@ -22,6 +22,8 @@ const {
   categorizeReleaseCommits,
   buildGitHubReleaseNotes,
   resolveBuildEnv,
+  validatePublicGitIdentity,
+  scanPublicReleaseText,
 } = release;
 
 const RELEASES = [
@@ -388,5 +390,28 @@ describe('GitHub release notes generation', () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it('enforces SEC-10 public git identity and prohibited release text privacy gates', () => {
+    expect(validatePublicGitIdentity('WebPoB Maintainer <webpob-maintainer@example.invalid> 1700000000 +0800').domain).toBe(
+      'example.invalid',
+    );
+    expect(validatePublicGitIdentity('Alice <12345+alice@users.noreply.github.com> 1700000000 +0800').domain).toBe(
+      'users.noreply.github.com',
+    );
+    expect(() =>
+      validatePublicGitIdentity(`Dev <dev@laptop.${'loc'}${'al'}> 1700000000 +0800`),
+    ).toThrow(/privacy gate/);
+    expect(() =>
+      validatePublicGitIdentity('Personal <alice@gmail.com> 1700000000 +0800'),
+    ).toThrow(/privacy gate/);
+
+    expect(() => scanPublicReleaseText('Fix PoE 2 calculation parity and UI layout', '--notes')).not.toThrow();
+    expect(() =>
+      scanPublicReleaseText(`Deployed from /${'Users'}/alice/repo`, '--notes'),
+    ).toThrow(/privacy gate/);
+    expect(() =>
+      scanPublicReleaseText(`Token ${'gh'}${'p_'}1234567890abcdef123456`, '--reason'),
+    ).toThrow(/privacy gate/);
   });
 });

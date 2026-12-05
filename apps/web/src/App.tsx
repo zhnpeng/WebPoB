@@ -278,14 +278,25 @@ export function App() {
           ensureSecondaryDataLoaded(game),
         ]);
         if (cancelled) return;
-        const { build: imported } = codec.importBuildFromCode(code);
+        const { build: imported } = codec.importBuildFromCode(xml);
         await replaceBuild(imported);
         pendingUrlImportRef.current = false;
         if (cancelled) return;
+        setImportErrorToast(null);
         setHashToast(imported.name);
         setTimeout(() => setHashToast(null), 4000);
       } catch (err) {
         console.warn('[WebPoB] Failed to load #pob URL hash build:', err);
+        const activeLocale = useWebPobStore.getState().locale;
+        const detail = err instanceof Error ? err.message : String(err);
+        setImportErrorToast(
+          uiText(
+            activeLocale,
+            `分享码导入失败：${detail}`,
+            `Failed to import #pob build: ${detail}`,
+            `分享碼匯入失敗：${detail}`,
+          ),
+        );
         pendingUrlImportRef.current = false;
         void ensureOfficialDataLoaded(useWebPobStore.getState().build.game);
       }

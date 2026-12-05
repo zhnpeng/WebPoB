@@ -5,6 +5,7 @@ import { useWebPobStore } from '../store/useWebPobStore';
 import {
   buildFallbackDiagnosticText,
   compressImageToDataUrl,
+  createSanitizedBuildForFeedback,
   formatFeedbackErrorMessage,
   getTurnstileSiteKey,
   MAX_FEEDBACK_DESCRIPTION_LEN,
@@ -202,7 +203,7 @@ export function FeedbackModal({ open, onClose, appVersion, gitSha }: FeedbackMod
     if (!attachBuild) return undefined;
     try {
       const { encodeBuildToPobCode } = await import('@webpob/codec');
-      return encodeBuildToPobCode(build);
+      return encodeBuildToPobCode(createSanitizedBuildForFeedback(build));
     } catch {
       return undefined;
     }
@@ -593,9 +594,9 @@ export function FeedbackModal({ open, onClose, appVersion, gitSha }: FeedbackMod
               <span className="min-w-0 text-[11px] leading-snug text-zinc-300">
                 {uiText(
                   locale,
-                  `附带当前构筑（${build.game.toUpperCase()} / ${build.tree.treeVersion}）与基础版本信息（自动抹除 Cookie/Token 等敏感信息）`,
-                  `Include current build (${build.game.toUpperCase()} / ${build.tree.treeVersion}) & version metadata (auto-sanitized)`,
-                  `附帶目前流派（${build.game.toUpperCase()} / ${build.tree.treeVersion}）與基礎版本資訊（自動抹除 Cookie/Token 等敏感資訊）`,
+                  `附带当前构筑（${build.game.toUpperCase()} / ${build.tree.treeVersion}）用于复现（自动剥离笔记并清理常见凭据，请勿在装备/名称中留存隐私）`,
+                  `Include current build (${build.game.toUpperCase()} / ${build.tree.treeVersion}) for repro (strips Notes & scrubs common credentials; avoid private info)`,
+                  `附帶目前流派（${build.game.toUpperCase()} / ${build.tree.treeVersion}）用於重現（自動剝離筆記並清理常見憑據，請勿在裝備/名稱中留存隱私）`,
                 )}
               </span>
             </label>

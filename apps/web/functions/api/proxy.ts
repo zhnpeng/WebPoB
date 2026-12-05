@@ -88,34 +88,79 @@ export function resolveSafeProxyContentType(
   return fallback;
 }
 
+const UPSTREAM_TIMEOUT_MS = 15_000;
+const POST_REQUEST_MAX_BYTES = 4096;
+const GITHUB_STARS_MAX_BYTES = 256 * 1024;
+
+async function fetchWithDeadline(
+  url: string,
+  init: RequestInit,
+  deadlineMs: number,
+): Promise<Response> {
+  const remaining = deadlineMs - Date.now();
+  if (remaining <= 0) {
+    throw new Error('Upstream request timed out');
+  }
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), remaining) : null;
+  try {
+    return await fetch(url, controller ? { ...init, signal: controller.signal } : init);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 async function readBoundedText(
-  res: Response,
+  res: Request | Response,
   maxBytes = MAX_UPSTREAM_BYTES,
-): Promise<{ ok: true; text: string } | { ok: false }> {
+  deadlineMs = Date.now() + UPSTREAM_TIMEOUT_MS,
+): Promise<{ ok: true; text: string } | { ok: false; reason: 'too_large' | 'timeout' }> {
   const declaredLength = Number(res.headers?.get?.('content-length') ?? '');
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
     await res.body?.cancel?.().catch(() => undefined);
-    return { ok: false };
+    return { ok: false, reason: 'too_large' };
   }
   if (!res.body || typeof res.body.getReader !== 'function') {
     const text = await res.text();
-    if (new TextEncoder().encode(text).byteLength > maxBytes) return { ok: false };
+    if (new TextEncoder().encode(text).byteLength > maxBytes) return { ok: false, reason: 'too_large' };
     return { ok: true, text };
   }
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
-      if (total > maxBytes) {
+  try {
+    while (true) {
+      const remaining = deadlineMs - Date.now();
+      if (remaining <= 0) {
         await reader.cancel().catch(() => undefined);
-        return { ok: false };
+        return { ok: false, reason: 'timeout' };
       }
-      chunks.push(value);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const step = await Promise.race([
+        reader.read(),
+        new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), remaining);
+        }),
+      ]).finally(() => {
+        if (timer !== undefined) clearTimeout(timer);
+      });
+      if (step === 'timeout') {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, reason: 'timeout' };
+      }
+      const { done, value } = step;
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return { ok: false, reason: 'too_large' };
+        }
+        chunks.push(value);
+      }
     }
+  } finally {
+    reader.releaseLock();
   }
   const merged = new Uint8Array(total);
   let offset = 0;
@@ -128,18 +173,28 @@ async function readBoundedText(
 
 async function fetchAllowlistedGetUpstream(
   initialUrl: URL,
+  deadlineMs = Date.now() + UPSTREAM_TIMEOUT_MS,
 ): Promise<{ ok: true; response: Response } | { ok: false; status: number; error: string }> {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
-    const upstream = await fetch(currentUrl.toString(), {
-      method: 'GET',
-      redirect: 'manual',
-      headers: {
-        'User-Agent': 'WebPoB-Proxy/1.0 (+https://webpob.pages.dev)',
-      },
-      // Cloudflare-specific upstream caching hint (ignored outside Workers runtime)
-      ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
-    });
+    let upstream: Response;
+    try {
+      upstream = await fetchWithDeadline(
+        currentUrl.toString(),
+        {
+          method: 'GET',
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'WebPoB-Proxy/1.0 (+https://webpob.pages.dev)',
+          },
+          // Cloudflare-specific upstream caching hint (ignored outside Workers runtime)
+          ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
+        },
+        deadlineMs,
+      );
+    } catch {
+      return { ok: false, status: 504, error: 'Upstream request timed out' };
+    }
 
     if (!REDIRECT_STATUSES.has(upstream.status)) {
       return { ok: true, response: upstream };
@@ -220,10 +275,14 @@ export const onRequest = async (context: {
       return jsonError(403, `POST target not allowed: ${targetUrl.hostname}${targetUrl.pathname}`);
     }
 
-    const rawBody = await request.text();
-    if (rawBody.length > 4096) {
-      return jsonError(413, 'Request body too large');
+    const postDeadline = Date.now() + UPSTREAM_TIMEOUT_MS;
+    const boundedReq = await readBoundedText(request, POST_REQUEST_MAX_BYTES, postDeadline);
+    if (!boundedReq.ok) {
+      return boundedReq.reason === 'timeout'
+        ? jsonError(408, 'Request body read timed out')
+        : jsonError(413, 'Request body too large');
     }
+    const rawBody = boundedReq.text;
 
     const cacheUrl = new URL(reqUrl.origin + reqUrl.pathname);
     cacheUrl.searchParams.set('url', targetUrl.toString());
@@ -236,26 +295,37 @@ export const onRequest = async (context: {
       }
     }
 
-    const upstream = await fetch(targetUrl.toString(), {
-      method: 'POST',
-      redirect: 'manual',
-      headers: {
-        'Content-Type': 'application/json',
-        'Origin': 'https://www.wegame.com.cn',
-        'Referer': 'https://www.wegame.com.cn/helper/poe2/',
-        'User-Agent': 'Mozilla/5.0 (compatible; WebPoB-Proxy/1.0; +https://webpob.pages.dev)',
-      },
-      body: rawBody,
-    });
+    let upstream: Response;
+    try {
+      upstream = await fetchWithDeadline(
+        targetUrl.toString(),
+        {
+          method: 'POST',
+          redirect: 'manual',
+          headers: {
+            'Content-Type': 'application/json',
+            'Origin': 'https://www.wegame.com.cn',
+            'Referer': 'https://www.wegame.com.cn/helper/poe2/',
+            'User-Agent': 'Mozilla/5.0 (compatible; WebPoB-Proxy/1.0; +https://webpob.pages.dev)',
+          },
+          body: rawBody,
+        },
+        postDeadline,
+      );
+    } catch {
+      return jsonError(504, 'Upstream POST request timed out');
+    }
 
     if (REDIRECT_STATUSES.has(upstream.status)) {
       await upstream.body?.cancel?.().catch(() => undefined);
       return jsonError(403, 'Upstream redirect not allowed for POST target');
     }
 
-    const bounded = await readBoundedText(upstream);
+    const bounded = await readBoundedText(upstream, MAX_UPSTREAM_BYTES, postDeadline);
     if (!bounded.ok) {
-      return jsonError(413, 'Upstream response too large');
+      return bounded.reason === 'timeout'
+        ? jsonError(504, 'Upstream response timed out')
+        : jsonError(413, 'Upstream response too large');
     }
     const body = bounded.text;
     const isCacheable = upstream.status === 200 && body.includes('"error_code":0');
@@ -309,16 +379,25 @@ export const onRequest = async (context: {
       });
     }
     try {
-      const ghRes = await fetch(targetUrl.toString(), {
-        redirect: 'manual',
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'WebPoB-Proxy/1.0 (+https://webpob.pages.dev)',
+      const ghDeadline = Date.now() + 8_000;
+      const ghRes = await fetchWithDeadline(
+        targetUrl.toString(),
+        {
+          redirect: 'manual',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'WebPoB-Proxy/1.0 (+https://webpob.pages.dev)',
+          },
+          ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
         },
-        ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
-      });
+        ghDeadline,
+      );
       if (ghRes.ok) {
-        const ghJson = (await ghRes.json()) as { stargazers_count?: unknown };
+        const ghBounded = await readBoundedText(ghRes, GITHUB_STARS_MAX_BYTES, ghDeadline);
+        if (!ghBounded.ok) {
+          throw new Error('GitHub stars response exceeded bounds');
+        }
+        const ghJson = JSON.parse(ghBounded.text) as { stargazers_count?: unknown };
         const count =
           typeof ghJson?.stargazers_count === 'number' && Number.isFinite(ghJson.stargazers_count)
             ? Math.max(0, Math.floor(ghJson.stargazers_count))
@@ -374,15 +453,18 @@ export const onRequest = async (context: {
     }
   }
 
-  const fetched = await fetchAllowlistedGetUpstream(targetUrl);
+  const getDeadline = Date.now() + UPSTREAM_TIMEOUT_MS;
+  const fetched = await fetchAllowlistedGetUpstream(targetUrl, getDeadline);
   if (!fetched.ok) {
     return jsonError(fetched.status, fetched.error);
   }
   const upstream = fetched.response;
 
-  const bounded = await readBoundedText(upstream);
+  const bounded = await readBoundedText(upstream, MAX_UPSTREAM_BYTES, getDeadline);
   if (!bounded.ok) {
-    return jsonError(413, 'Upstream response too large');
+    return bounded.reason === 'timeout'
+      ? jsonError(504, 'Upstream response timed out')
+      : jsonError(413, 'Upstream response too large');
   }
   const body = bounded.text;
   const isCacheable = upstream.status === 200 && body.length > 0;

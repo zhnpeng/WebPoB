@@ -1,4 +1,4 @@
-import type { GameId, Locale } from '@webpob/core';
+import type { Build, GameId, Item, Locale } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
 
 export type FeedbackCategory = 'calc' | 'import' | 'i18n-ui' | 'feature';
@@ -45,11 +45,19 @@ export const MAX_COMPRESSED_IMAGE_BYTES = Math.floor(1.2 * 1024 * 1024);
 export const MIN_FEEDBACK_DESCRIPTION_LEN = 5;
 export const MAX_FEEDBACK_DESCRIPTION_LEN = 4000;
 
+const PRIVATE_KEY_BLOCK_RE = new RegExp(
+  `-----${'BEGIN'} [A-Z ]*${'PRIVATE'} ${'KEY'}-----[\\s\\S]*?-----${'END'} [A-Z ]*${'PRIVATE'} ${'KEY'}-----`,
+  'g',
+);
+
+const SENSITIVE_HEADER_LINE_RE =
+  /(^|[\r\n])(\s*(?:Cookie|Set-Cookie|Authorization)\s*:\s*)[^\r\n]+/gi;
+
 const SENSITIVE_KEY_VALUE_RE =
-  /(\b(?:POESESSID|Cookie|Set-Cookie|Authorization|access_token|refresh_token|id_token|token|session_id|session|api_key|apikey|secret)\b\s*[:=]\s*)(?:(?:Bearer|Basic|Token)\s+)?([^\s&;#,`"')}\]]+)/gi;
+  /(\b(?:POESESSID|Cookie|Set-Cookie|Authorization|access_token|refresh_token|id_token|token|session_id|session|api_key|apikey|secret)\b(?:\s*[:=]\s*|%3[dDaA]))(?:(?:Bearer|Basic|Token)(?:\s+|%20))?([^\s&;#,`"')}\]]+)/gi;
 
 const SENSITIVE_JSON_FIELD_RE =
-  /("(?:POESESSID|Cookie|Set-Cookie|Authorization|access_token|refresh_token|id_token|token|session_id|session|api_key|apikey|secret)"\s*:\s*")([^"]*)(")/gi;
+  /("(?:POESESSID|Cookie|Set-Cookie|Authorization|access_token|refresh_token|id_token|token|session_id|session|api_key|apikey|secret)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi;
 
 const AUTH_HEADER_SCHEME_RE = /(\b(?:Bearer|Basic)\s+)([A-Za-z0-9._~+/=-]{8,})/gi;
 
@@ -59,21 +67,106 @@ const KNOWN_SECRET_TOKEN_RE =
 export function redactSensitiveText(raw: string): string {
   if (!raw) return '';
   return raw
+    .replace(PRIVATE_KEY_BLOCK_RE, '[REDACTED_PRIVATE_KEY]')
+    .replace(SENSITIVE_HEADER_LINE_RE, '$1$2[REDACTED]')
     .replace(SENSITIVE_JSON_FIELD_RE, '$1[REDACTED]$3')
     .replace(SENSITIVE_KEY_VALUE_RE, '$1[REDACTED]')
     .replace(AUTH_HEADER_SCHEME_RE, '$1[REDACTED]')
     .replace(KNOWN_SECRET_TOKEN_RE, '[REDACTED]');
 }
 
+/**
+ * Strict allowlist URL sanitizer: keeps ONLY origin + pathname + optional `?lang=`,
+ * stripping userinfo (`user:pass@`), `?import=...`, unknown query params, and `#pob=...` hashes.
+ */
 export function sanitizePageUrl(rawUrl?: string): string {
   const value = (rawUrl ?? '').trim();
   if (!value) return '';
-  const redacted = redactSensitiveText(value);
-  const hashIdx = redacted.indexOf('#pob=');
-  if (hashIdx >= 0 && redacted.length - hashIdx > 64) {
-    return `${redacted.slice(0, hashIdx)}#pob=[TRUNCATED:${redacted.length - hashIdx - 5}chars]`;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    const safeOrigin = `${parsed.protocol}//${parsed.host}`;
+    const safePath = parsed.pathname.slice(0, 128);
+    const lang = parsed.searchParams.get('lang')?.trim();
+    const safeQuery =
+      lang && /^(?:zh-CN|zh-TW|en)$/i.test(lang) ? `?lang=${encodeURIComponent(lang)}` : '';
+    return `${safeOrigin}${safePath}${safeQuery}`;
+  } catch {
+    const stripped = redactSensitiveText(value).split(/[?#]/)[0] ?? '';
+    return stripped.slice(0, 200);
   }
-  return redacted.length > 320 ? `${redacted.slice(0, 260)}...[len=${redacted.length}]` : redacted;
+}
+
+function sanitizeItemForFeedback(item: Item): Item {
+  return {
+    ...item,
+    name: redactSensitiveText(item.name),
+    ...(item.nameZh ? { nameZh: redactSensitiveText(item.nameZh) } : {}),
+    ...(item.nameZhTw ? { nameZhTw: redactSensitiveText(item.nameZhTw) } : {}),
+    baseName: redactSensitiveText(item.baseName),
+    ...(item.baseNameZh ? { baseNameZh: redactSensitiveText(item.baseNameZh) } : {}),
+    ...(item.baseNameZhTw ? { baseNameZhTw: redactSensitiveText(item.baseNameZhTw) } : {}),
+    ...(item.rawText ? { rawText: redactSensitiveText(item.rawText) } : {}),
+    implicits: item.implicits.map((line) => redactSensitiveText(line)),
+    explicits: item.explicits.map((line) => redactSensitiveText(line)),
+  };
+}
+
+/**
+ * Produces a diagnostic copy of the current build BEFORE zlib/Base64 encoding:
+ * strips `build.notes` completely and scrubs common credentials from free-text fields
+ * while preserving full calculation state for bug reproduction.
+ */
+export function createSanitizedBuildForFeedback(build: Build): Build {
+  const sanitizedItems: Record<string, Item> = {};
+  for (const [id, item] of Object.entries(build.items)) {
+    sanitizedItems[id] = sanitizeItemForFeedback(item);
+  }
+
+  return {
+    ...build,
+    name: redactSensitiveText(build.name),
+    notes: '',
+    items: sanitizedItems,
+    skills: build.skills.map((group) => ({
+      ...group,
+      ...(group.label ? { label: redactSensitiveText(group.label) } : {}),
+    })),
+    ...(build.treeSpecs
+      ? {
+          treeSpecs: build.treeSpecs.map((spec) => ({
+            ...spec,
+            title: redactSensitiveText(spec.title),
+          })),
+        }
+      : {}),
+    ...(build.itemSets
+      ? {
+          itemSets: build.itemSets.map((set) => ({
+            ...set,
+            title: redactSensitiveText(set.title),
+          })),
+        }
+      : {}),
+    ...(build.skillSets
+      ? {
+          skillSets: build.skillSets.map((set) => ({
+            ...set,
+            title: redactSensitiveText(set.title),
+            skills: set.skills.map((group) => ({
+              ...group,
+              ...(group.label ? { label: redactSensitiveText(group.label) } : {}),
+            })),
+          })),
+        }
+      : {}),
+    config: {
+      ...build.config,
+      customMods: redactSensitiveText(build.config.customMods),
+    },
+  };
 }
 
 export function getTurnstileSiteKey(override?: string): string {

@@ -18,13 +18,81 @@ export function unescapeXml(str: string): string {
     .replace(/&amp;/g, '&');
 }
 
+const FORBIDDEN_ATTR_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_TAG_HEADER_CHARS = 65_536;
+const MAX_ATTRS_PER_TAG = 128;
+
+function isAttrNameChar(code: number): boolean {
+  return (
+    (code >= 97 && code <= 122) || // a-z
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 48 && code <= 57) || // 0-9
+    code === 95 || // _
+    code === 58 || // :
+    code === 45 // -
+  );
+}
+
+function isAsciiWhitespace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13;
+}
+
+/**
+ * Linear-time O(n) XML attribute parser with strict header/attribute caps
+ * and prototype-pollution key guards (avoids unanchored regex backtracking).
+ */
 export function parseAttributes(tagHeader: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  const attrRegex = /([a-zA-Z0-9_:-]+)\s*=\s*"([^"]*)"/g;
-  let match: RegExpExecArray | null;
-  while ((match = attrRegex.exec(tagHeader)) !== null) {
-    attrs[match[1]!] = unescapeXml(match[2]!);
+  const len = Math.min(tagHeader.length, MAX_TAG_HEADER_CHARS);
+  let i = 0;
+  let count = 0;
+
+  while (i < len && count < MAX_ATTRS_PER_TAG) {
+    // Advance to the start of the next candidate attribute name
+    while (i < len && !isAttrNameChar(tagHeader.charCodeAt(i))) {
+      i++;
+    }
+    if (i >= len) break;
+
+    const nameStart = i;
+    while (i < len && isAttrNameChar(tagHeader.charCodeAt(i))) {
+      i++;
+    }
+    const nameEnd = i;
+
+    // Skip optional whitespace before '='
+    while (i < len && isAsciiWhitespace(tagHeader.charCodeAt(i))) {
+      i++;
+    }
+    if (i >= len || tagHeader.charCodeAt(i) !== 61 /* '=' */) {
+      continue;
+    }
+    i++; // consume '='
+
+    // Skip optional whitespace after '='
+    while (i < len && isAsciiWhitespace(tagHeader.charCodeAt(i))) {
+      i++;
+    }
+    if (i >= len || tagHeader.charCodeAt(i) !== 34 /* '"' */) {
+      continue;
+    }
+    i++; // consume opening '"'
+
+    const valStart = i;
+    const closeQuote = tagHeader.indexOf('"', valStart);
+    if (closeQuote === -1 || closeQuote >= len) {
+      break;
+    }
+    const key = tagHeader.slice(nameStart, nameEnd);
+    const rawVal = tagHeader.slice(valStart, closeQuote);
+    i = closeQuote + 1;
+
+    if (!FORBIDDEN_ATTR_KEYS.has(key)) {
+      attrs[key] = unescapeXml(rawVal);
+      count++;
+    }
   }
+
   return attrs;
 }
 

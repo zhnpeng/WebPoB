@@ -1,4 +1,4 @@
-import { deflate, inflate } from 'pako';
+import { deflate, Inflate } from 'pako';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import {
   KeywordFlag,
@@ -585,13 +585,83 @@ export function encodeBuildToPobCode(build: Build): string {
   return bytesToBase64Url(compressed);
 }
 
+/** Security bounds for PoB share code & XML decoding (guards against zip bombs / browser OOM). */
+export const MAX_POB_ENCODED_CHARS = 2 * 1024 * 1024;
+export const MAX_POB_COMPRESSED_BYTES = 1_572_864;
+export const MAX_POB_INFLATED_BYTES = 8 * 1024 * 1024;
+export const MAX_POB_XML_CHARS = 8 * 1024 * 1024;
+const INFLATE_INPUT_SLICE_BYTES = 64 * 1024;
+const REMOTE_BUILD_FETCH_TIMEOUT_MS = 20_000;
+
+export interface DecodePobOptions {
+  maxEncodedChars?: number;
+  maxCompressedBytes?: number;
+  maxInflatedBytes?: number;
+}
+
 /**
- * Decodes a Path of Building share code (Base64URL + zlib) back into raw XML string.
+ * Decodes a Path of Building share code (Base64URL + zlib) back into raw XML string
+ * using streaming bounded inflation so malicious high-ratio payloads abort immediately.
  */
-export function decodePobCodeToXml(code: string): string {
+export function decodePobCodeToXml(code: string, options: DecodePobOptions = {}): string {
+  const maxEncoded = options.maxEncodedChars ?? MAX_POB_ENCODED_CHARS;
+  const maxCompressed = options.maxCompressedBytes ?? MAX_POB_COMPRESSED_BYTES;
+  const maxInflated = options.maxInflatedBytes ?? MAX_POB_INFLATED_BYTES;
+
+  if (code.length > maxEncoded) {
+    throw new Error(`PoB share code exceeds maximum allowed length (${maxEncoded} chars).`);
+  }
   const bytes = base64UrlToBytes(code);
-  const inflated = inflate(bytes);
-  return new TextDecoder('utf-8').decode(inflated);
+  if (bytes.byteLength > maxCompressed) {
+    throw new Error(`Compressed PoB payload exceeds maximum allowed size (${maxCompressed} bytes).`);
+  }
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  let overflowError: Error | null = null;
+
+  const inflator = new Inflate();
+  inflator.onData = (chunk: Uint8Array | ArrayBuffer | string) => {
+    if (overflowError) return;
+    const buf =
+      chunk instanceof Uint8Array
+        ? chunk
+        : chunk instanceof ArrayBuffer
+          ? new Uint8Array(chunk)
+          : new TextEncoder().encode(chunk);
+    totalBytes += buf.byteLength;
+    if (totalBytes > maxInflated) {
+      overflowError = new Error(
+        `Decompressed PoB XML exceeds maximum allowed size (${maxInflated} bytes).`,
+      );
+      throw overflowError;
+    }
+    // Copy slice because pako may reuse internal output buffers across onData calls
+    chunks.push(buf.slice());
+  };
+
+  try {
+    for (let offset = 0; offset < bytes.byteLength; offset += INFLATE_INPUT_SLICE_BYTES) {
+      const end = Math.min(offset + INFLATE_INPUT_SLICE_BYTES, bytes.byteLength);
+      const isLast = end >= bytes.byteLength;
+      inflator.push(bytes.subarray(offset, end), isLast);
+      if (overflowError) throw overflowError;
+      if (inflator.err) {
+        throw new Error(inflator.msg || `zlib inflate failed (code ${inflator.err})`);
+      }
+    }
+  } catch (err) {
+    if (overflowError) throw overflowError;
+    throw err;
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let pos = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, pos);
+    pos += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8').decode(combined);
 }
 
 function parseNodeList(raw: string | undefined): number[] {
@@ -687,6 +757,9 @@ const PHRECIA_ALTERNATE_NODE_STATS: Readonly<Record<number, readonly string[]>> 
  * Parses official Path of Building XML (PoE 1 or PoE 2) into a WebPoB `Build` object.
  */
 export function xmlToBuild(xml: string): Build {
+  if (xml.length > MAX_POB_XML_CHARS) {
+    throw new Error(`PoB XML exceeds maximum allowed length (${MAX_POB_XML_CHARS} chars).`);
+  }
   const trimmedXml = xml.trim();
   if (/^(?:<!doctype\s+html\b|<html\b)/i.test(trimmedXml)) {
     throw new Error(
@@ -1997,6 +2070,9 @@ export function xmlToBuild(xml: string): Build {
 export function importBuildFromCode(input: string): { build: Build; xml: string } {
   const trimmed = input.trim();
   const xml = trimmed.startsWith('<') ? trimmed : decodePobCodeToXml(trimmed);
+  if (xml.length > MAX_POB_XML_CHARS) {
+    throw new Error(`PoB XML exceeds maximum allowed length (${MAX_POB_XML_CHARS} chars).`);
+  }
   const build = xmlToBuild(xml);
   return { build, xml };
 }
@@ -2072,15 +2148,53 @@ export async function fetchRemoteBuildCode(url: string, corsProxyBase?: string):
   const target = corsProxyBase?.trim()
     ? `${corsProxyBase.replace(/\/+$/, '')}/?url=${encodeURIComponent(rawEndpoint)}`
     : rawEndpoint;
-  const response = await fetch(target);
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} fetching ${rawEndpoint}`);
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), REMOTE_BUILD_FETCH_TIMEOUT_MS) : null;
+  try {
+    const response = await fetch(target, controller ? { signal: controller.signal } : undefined);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} fetching ${rawEndpoint}`);
+    }
+    let text: string;
+    if (response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > MAX_POB_XML_CHARS) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error(`Remote PoB response exceeds maximum allowed size (${MAX_POB_XML_CHARS} bytes).`);
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const merged = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        merged.set(c, off);
+        off += c.byteLength;
+      }
+      text = new TextDecoder('utf-8').decode(merged).trim();
+    } else {
+      text = (await response.text()).trim();
+      if (text.length > MAX_POB_XML_CHARS) {
+        throw new Error(`Remote PoB response exceeds maximum allowed size (${MAX_POB_XML_CHARS} chars).`);
+      }
+    }
+    if (/^(?:<!doctype\s+html\b|<html\b)/i.test(text)) {
+      throw new Error(
+        `The URL returned an HTML webpage instead of a raw PoB share code (${rawEndpoint}). Please paste a raw PoB code or a supported share link (pobb.in / poe.ninja/pob / maxroll.gg / WeGame).`,
+      );
+    }
+    return text;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  const text = (await response.text()).trim();
-  if (/^(?:<!doctype\s+html\b|<html\b)/i.test(text)) {
-    throw new Error(
-      `The URL returned an HTML webpage instead of a raw PoB share code (${rawEndpoint}). Please paste a raw PoB code or a supported share link (pobb.in / poe.ninja/pob / maxroll.gg / WeGame).`,
-    );
-  }
-  return text;
 }

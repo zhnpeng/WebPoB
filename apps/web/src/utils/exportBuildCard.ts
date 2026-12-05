@@ -6,6 +6,14 @@ function fmt(n: number): string {
   return Math.round(n).toLocaleString('en-US');
 }
 
+function escapeMarkdownInline(raw: string): string {
+  return raw
+    .replace(/\r?\n/g, ' ')
+    .replace(/([\\`*_{}[\]()#+\-.!|<>])/g, '\\$1')
+    .replace(/@([A-Za-z0-9-]+)/g, '@\u200b$1')
+    .trim();
+}
+
 export function buildSummaryToMarkdown(
   build: Build,
   calc: CalcOutput,
@@ -15,15 +23,19 @@ export function buildSummaryToMarkdown(
   const classes = getClassesForGame(build.game);
   const cls = classes.find((c) => c.id === build.classId);
   const asc = cls?.ascendancies.find((a) => a.id === build.ascendancyId);
-  const classLabel = cls ? localizeText(cls.name, locale) : build.classId;
-  const ascLabel = asc ? localizeText(asc.name, locale) : build.ascendancyId || (uiText(locale, '无升华', 'None'));
+  const classLabel = escapeMarkdownInline(cls ? localizeText(cls.name, locale) : build.classId);
+  const ascLabel = escapeMarkdownInline(
+    asc ? localizeText(asc.name, locale) : build.ascendancyId || uiText(locale, '无升华', 'None'),
+  );
+  const safeBuildName = escapeMarkdownInline(build.name);
+  const safeMainSkill = escapeMarkdownInline(localizeText(calc.offence.mainSkillName, locale));
   const gameTag = build.game === 'poe2' ? 'PoE 2 (0.5)' : 'PoE 1 (3.30)';
   const o = calc.offence;
   const d = calc.defence;
 
   const lines: string[] = [
-    `### ${build.name} — ${gameTag}`,
-    `**${classLabel} (${ascLabel}) Lv.${build.level}** · ${localizeText(o.mainSkillName, locale)}`,
+    `### ${safeBuildName} — ${gameTag}`,
+    `**${classLabel} (${ascLabel}) Lv.${build.level}** · ${safeMainSkill}`,
     '',
     `| ${uiText(locale, '进攻指标', 'Offence')} | ${uiText(locale, '数值', 'Value')} | ${uiText(locale, '防御指标', 'Defence')} | ${uiText(locale, '数值', 'Value')} |`,
     '| --- | ---: | --- | ---: |',
@@ -41,7 +53,10 @@ export function buildSummaryToMarkdown(
   ];
 
   if (shareUrl) {
-    lines.push('', `> WebPoB Share Link: ${shareUrl}`);
+    const safeShareUrl = shareUrl.replace(/[\r\n<>]/g, '').trim();
+    if (/^https?:\/\//i.test(safeShareUrl)) {
+      lines.push('', `> WebPoB Share Link: <${safeShareUrl}>`);
+    }
   }
   return lines.join('\n');
 }

@@ -149,17 +149,32 @@ export default {
       }
     }
 
+    const deadlineMs = Date.now() + 15_000;
     let currentUrl = targetUrl;
     let upstream: Response | null = null;
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
-      const candidate = await fetch(currentUrl.toString(), {
-        method: 'GET',
-        redirect: 'manual',
-        headers: {
-          'User-Agent': 'WebPoB-CORS-Proxy/0.2 (+https://github.com/zhnpeng/WebPoB)',
-        },
-        ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
-      });
+      const remaining = deadlineMs - Date.now();
+      if (remaining <= 0) {
+        return jsonError(504, 'Upstream request timed out');
+      }
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), remaining) : null;
+      let candidate: Response;
+      try {
+        candidate = await fetch(currentUrl.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          ...(controller ? { signal: controller.signal } : {}),
+          headers: {
+            'User-Agent': 'WebPoB-CORS-Proxy/0.2 (+https://github.com/zhnpeng/WebPoB)',
+          },
+          ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
+        });
+      } catch {
+        return jsonError(504, 'Upstream request timed out');
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
       if (!REDIRECT_STATUSES.has(candidate.status)) {
         upstream = candidate;
         break;

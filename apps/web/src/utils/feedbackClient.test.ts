@@ -1,18 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getSampleBuild } from '@webpob/data';
+import { decodePobCodeToXml, encodeBuildToPobCode } from '@webpob/codec';
 import {
   buildFallbackDiagnosticText,
+  createSanitizedBuildForFeedback,
   formatFeedbackErrorMessage,
   redactSensitiveText,
   sanitizePageUrl,
   submitFeedbackToApi,
 } from './feedbackClient';
 import {
+  __getFeedbackRateBucketCountForTests,
   __resetFeedbackRateLimitForTests,
   onRequest as feedbackOnRequest,
   type FeedbackFunctionEnv,
 } from '../../functions/api/feedback';
 import { onRequest as mediaOnRequest } from '../../functions/api/feedback-media/[[key]]';
-import type { R2BucketLike } from '../../functions/api/_feedbackCrypto';
+import {
+  buildSignedFeedbackMediaUrl,
+  type R2BucketLike,
+} from '../../functions/api/_feedbackCrypto';
 
 // Valid 1x1 transparent PNG (starts with PNG magic bytes 89 50 4E 47 0D 0A 1A 0A)
 const VALID_PNG_DATA_URL =
@@ -49,6 +56,10 @@ function createMockR2(): {
         httpMetadata: { contentType: item.contentType },
       };
     },
+    async delete(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      for (const k of list) store.delete(k);
+    },
   };
   return { bucket, store };
 }
@@ -67,13 +78,56 @@ describe('feedbackClient (native feedback sanitization & API client)', () => {
     expect(cleaned).toContain('[REDACTED]');
   });
 
-  it('sanitizes page URLs without stripping #pob= truncation markers when tokens appear in query', () => {
+  it('sanitizes page URLs using strict allowlist (keeps only origin, path, and ?lang; strips userinfo, ?import, unknown params, and #pob)', () => {
     const longPob = 'A'.repeat(120);
-    const url = `https://webpob.pages.dev/?lang=zh-CN&token=leak123#pob=${longPob}`;
+    const url = `https://user:pass@webpob.pages.dev/?lang=zh-CN&token=leak123&import=https://pobb.in/abc#pob=${longPob}`;
     const out = sanitizePageUrl(url);
+    expect(out).toBe('https://webpob.pages.dev/?lang=zh-CN');
+    expect(out).not.toContain('user:pass');
     expect(out).not.toContain('leak123');
-    expect(out).toContain('token=[REDACTED]');
-    expect(out).toContain('#pob=[TRUNCATED:120chars]');
+    expect(out).not.toContain('pobb.in');
+    expect(out).not.toContain('#pob=');
+  });
+
+  it('redacts full multi-Cookie header lines, escaped JSON values, URL-encoded credentials, and PEM blocks (SEC-06)', () => {
+    const pem = `-----${'BEGIN'} ${'PRIVATE'} ${'KEY'}-----\nMIIE_SYNTHETIC_KEY\n-----${'END'} ${'PRIVATE'} ${'KEY'}-----`;
+    const input = [
+      'Cookie: POESESSID=first_secret; cf_clearance=second_secret; other_cookie=third_secret',
+      '{"authorization":"Bearer \\"quoted_secret\\"","ok":"visible"}',
+      'https://example.test/?POESESSID%3Dencoded_secret_99',
+      pem,
+    ].join('\n');
+    const out = redactSensitiveText(input);
+    expect(out).not.toContain('first_secret');
+    expect(out).not.toContain('second_secret');
+    expect(out).not.toContain('third_secret');
+    expect(out).not.toContain('quoted_secret');
+    expect(out).not.toContain('encoded_secret_99');
+    expect(out).not.toContain('MIIE_SYNTHETIC_KEY');
+    expect(out).toContain('"ok":"visible"');
+  });
+
+  it('strips build.notes and scrubs free-text credentials BEFORE zlib/Base64 encoding (SEC-02)', () => {
+    const sample = getSampleBuild('poe2');
+    const sensitiveBuild = {
+      ...sample,
+      name: 'My Build POESESSID=build_name_secret',
+      notes: 'Private notes with Cookie: POESESSID=notes_secret_123; cf_clearance=notes_secret_456',
+      config: {
+        ...sample.config,
+        customMods: '+10 to Strength\ntoken=custom_mod_secret_789',
+      },
+    };
+    const sanitized = createSanitizedBuildForFeedback(sensitiveBuild);
+    expect(sanitized.notes).toBe('');
+
+    const encoded = encodeBuildToPobCode(sanitized);
+    const decodedXml = decodePobCodeToXml(encoded);
+    expect(decodedXml).not.toContain('notes_secret_123');
+    expect(decodedXml).not.toContain('notes_secret_456');
+    expect(decodedXml).not.toContain('build_name_secret');
+    expect(decodedXml).not.toContain('custom_mod_secret_789');
+    expect(decodedXml).toContain('+10 to Strength');
   });
 
   it('produces trilingual fallback diagnostics and error messages across EN / zh-CN / zh-TW', () => {
@@ -323,6 +377,7 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     expect(mediaOk.status).toBe(200);
     expect(mediaOk.headers.get('Content-Type')).toBe('image/png');
     expect(mediaOk.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(mediaOk.headers.get('Cache-Control')).toBe('private, no-store');
 
     const badSigUrl = fullSignedUrl.replace(/sig=[0-9a-f]{64}/, `sig=${'0'.repeat(64)}`);
     const mediaDenied = await mediaOnRequest({
@@ -331,6 +386,133 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
       env: { FEEDBACK_ASSETS: env.FEEDBACK_ASSETS, FEEDBACK_MEDIA_SECRET: env.FEEDBACK_MEDIA_SECRET },
     });
     expect(mediaDenied.status).toBe(403);
+
+    // SEC-07: expired signed URL must be rejected with 403
+    const expiredUrl = await buildSignedFeedbackMediaUrl(
+      'https://webpob.pages.dev',
+      imgKey!,
+      env.FEEDBACK_MEDIA_SECRET!,
+      { nowSec: Math.floor(Date.now() / 1000) - 3600, ttlSec: 60 },
+    );
+    const mediaExpired = await mediaOnRequest({
+      request: new Request(expiredUrl, { method: 'GET' }),
+      params: { key: imgKey! },
+      env: { FEEDBACK_ASSETS: env.FEEDBACK_ASSETS, FEEDBACK_MEDIA_SECRET: env.FEEDBACK_MEDIA_SECRET },
+    });
+    expect(mediaExpired.status).toBe(403);
+  });
+
+  it('safely fences Markdown description/metadata (SEC-05), cleans up R2 orphans on GitHub failure (SEC-08), rejects chunked >6MiB streams (SEC-03), and enforces LRU cap (SEC-04)', async () => {
+    const { env, r2 } = makeEnv({ FEEDBACK_TELEGRAM_BOT_TOKEN: '', FEEDBACK_TELEGRAM_CHAT_ID: '' });
+
+    // SEC-05: fence breakout attempt + Markdown table pipe + @mention
+    const fetchSpy = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({ number: 91, html_url: 'https://github.com/example-owner/example-private-feedback/issues/91' }), {
+        status: 201,
+      }),
+    );
+    globalThis.fetch = fetchSpy;
+    const mdRes = await feedbackOnRequest({
+      request: makeRequest(
+        {
+          category: 'calc',
+          description: 'Test ```\n### Fake Heading\n![tracker](https://evil.example.test/x.png)\n@admin',
+          contact: 'alice | **bold** | @everyone',
+          meta: {
+            version: 'v0.5.3',
+            game: 'poe2',
+            treeVersion: '0_5',
+            locale: 'zh-CN',
+            url: 'https://webpob.pages.dev/?lang=zh-CN&import=https://pobb.in/secret',
+          },
+        },
+        '203.0.113.101',
+      ),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(mdRes.status).toBe(201);
+    const mdIssue = JSON.parse(String(fetchSpy.mock.calls[0]![1]?.body)) as { body: string };
+    // Dynamic 4-backtick fence wraps description containing 3 backticks
+    expect(mdIssue.body).toContain('````text\n');
+    expect(mdIssue.body).toContain('\\|');
+    expect(mdIssue.body).not.toContain('pobb.in/secret');
+
+    // SEC-08: R2 orphan cleanup when GitHub Issue creation returns 500
+    globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response('upstream error', { status: 500 }),
+    );
+    const failRes = await feedbackOnRequest({
+      request: makeRequest(
+        {
+          category: 'calc',
+          description: 'Trigger upstream GitHub failure to test R2 cleanup',
+          images: [VALID_PNG_DATA_URL],
+          pobCode: 'eJz_valid_pob_code_sample',
+        },
+        '203.0.113.102',
+      ),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(failRes.status).toBe(502);
+    expect(r2.store.size).toBe(0);
+
+    // SEC-03: streaming request WITHOUT Content-Length exceeding 6 MiB aborts early with 413
+    const chunk = new Uint8Array(1024 * 1024).fill(65); // 1 MiB chunk
+    let emitted = 0;
+    let streamCancelled = false;
+    const hugeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (emitted >= 20) {
+          controller.close();
+          return;
+        }
+        emitted++;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        streamCancelled = true;
+      },
+    });
+    const streamReq = new Request('https://webpob.pages.dev/api/feedback', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://webpob.pages.dev',
+        'CF-Connecting-IP': '203.0.113.103',
+      },
+      body: hugeStream,
+      // @ts-expect-error Node undici duplex option for streaming Request
+      duplex: 'half',
+    });
+    const streamRes = await feedbackOnRequest({
+      request: streamReq,
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(streamRes.status).toBe(413);
+    expect(streamCancelled).toBe(true);
+    // Aborted right after crossing 6 MiB (+1 highWaterMark prefetch), far below 20 MiB
+    expect(emitted).toBeLessThan(10);
+
+    // SEC-04: LRU hard cap stays <= 2000 even across >2050 distinct active IPs
+    __resetFeedbackRateLimitForTests();
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async () =>
+      new Response(JSON.stringify({ number: 1, html_url: 'https://github.com/example-owner/example-private-feedback/issues/1' }), {
+        status: 201,
+      }),
+    );
+    for (let i = 0; i < 2050; i++) {
+      const ip = `198.51.${Math.floor(i / 250)}.${i % 250}`;
+      const r = await feedbackOnRequest({
+        request: makeRequest({ category: 'feature', description: 'LRU capacity verification test' }, ip),
+        env,
+        waitUntil: () => undefined,
+      });
+      expect(r.status).toBe(201);
+    }
+    expect(__getFeedbackRateBucketCountForTests()).toBeLessThanOrEqual(2000);
   });
 
   it('allows 10 submissions per 10 minutes per IP by default and rate-limits the 11th (plus cooldown & optional Turnstile)', async () => {

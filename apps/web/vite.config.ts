@@ -150,9 +150,26 @@ function attachLocalEdgeRoutes(middlewares: {
       next();
       return;
     }
+    const MAX_DEV_PROXY_BODY_BYTES = 64 * 1024;
     const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    let totalBytes = 0;
+    let exceeded = false;
+    req.on('data', (chunk: Buffer) => {
+      if (exceeded) return;
+      totalBytes += chunk.byteLength;
+      if (totalBytes > MAX_DEV_PROXY_BODY_BYTES) {
+        exceeded = true;
+        chunks.length = 0;
+        res.statusCode = 413;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ error: 'Request body too large' }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on('end', () => {
+      if (exceeded) return;
       void (async () => {
         try {
           const host = req.headers.host ?? '127.0.0.1:4173';

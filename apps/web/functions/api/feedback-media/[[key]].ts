@@ -1,7 +1,6 @@
 import {
   FEEDBACK_MEDIA_KEY_RE,
-  hmacSha256Hex,
-  timingSafeEqualHex,
+  verifySignedFeedbackMedia,
   type R2BucketLike,
 } from '../_feedbackCrypto';
 
@@ -53,13 +52,14 @@ export async function onRequest(context: FeedbackMediaContext): Promise<Response
   }
 
   const url = new URL(request.url);
+  const exp = (url.searchParams.get('exp') ?? '').trim();
   const sig = (url.searchParams.get('sig') ?? '').trim().toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(sig)) {
-    return new Response('Forbidden', { status: 403, headers: SECURITY_HEADERS });
-  }
-  const expected = await hmacSha256Hex(secret, key);
-  if (!timingSafeEqualHex(sig, expected)) {
-    return new Response('Forbidden', { status: 403, headers: SECURITY_HEADERS });
+  const valid = await verifySignedFeedbackMedia(key, exp, sig, secret);
+  if (!valid) {
+    return new Response('Forbidden', {
+      status: 403,
+      headers: { ...SECURITY_HEADERS, 'Cache-Control': 'no-store' },
+    });
   }
 
   const object = await env.FEEDBACK_ASSETS.get(key);
@@ -70,7 +70,7 @@ export async function onRequest(context: FeedbackMediaContext): Promise<Response
   const headers = new Headers({
     ...SECURITY_HEADERS,
     'Content-Type': resolveContentType(key, object.httpMetadata?.contentType),
-    'Cache-Control': 'private, max-age=86400',
+    'Cache-Control': 'private, no-store',
   });
   if (object.httpEtag) {
     headers.set('ETag', object.httpEtag);
