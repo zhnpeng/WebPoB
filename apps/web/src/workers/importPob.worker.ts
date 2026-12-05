@@ -14,6 +14,7 @@ import {
 } from '@webpob/codec';
 import {
   configureDataCdnBase,
+  hasOfficialTreeLoaded,
   loadDataManifest,
   loadOfficialBaseItems,
   loadOfficialClasses,
@@ -57,8 +58,17 @@ function countTagMatches(xml: string, re: RegExp, limit: number, label: string):
   }
 }
 
-async function hydrateWorkerCodecData(game: GameId, xml: string): Promise<void> {
-  await loadDataManifest('/data');
+function normalizeTreeVersionKey(raw: string): string {
+  return raw.trim().replace(/\./g, '_');
+}
+
+export async function hydrateWorkerCodecData(
+  game: GameId,
+  xml: string,
+  basePath = '/data',
+): Promise<void> {
+  const manifest = await loadDataManifest(basePath);
+  const manifestTrees = manifest?.games?.[game]?.trees ?? {};
   const treeVersions = new Set<string>();
   const tvRe = /\btreeVersion="([A-Za-z0-9_.-]+)"/g;
   let m: RegExpExecArray | null;
@@ -67,49 +77,63 @@ async function hydrateWorkerCodecData(game: GameId, xml: string): Promise<void> 
     if (treeVersions.size >= 16) break;
   }
 
+  // Load default latest tree first with exact `(game, basePath, treeVersion)` signature
+  await loadOfficialTree(game, basePath);
+
+  // Load every requested historical treeVersion with exact `(game, basePath, tv)` order
+  // and fail explicitly if a manifest-declared historical tree fails to load (never silently drop historical nodes)
+  for (const tv of treeVersions) {
+    const normTv = normalizeTreeVersionKey(tv);
+    const isManifestHistorical = Boolean(manifestTrees[tv] || manifestTrees[normTv]);
+    await loadOfficialTree(game, basePath, tv);
+    if (isManifestHistorical && !hasOfficialTreeLoaded(game, normTv)) {
+      throw new Error(`Failed to load required ${game} passive tree version "${tv}".`);
+    }
+  }
+
   await Promise.all([
-    loadOfficialClasses(game, '/data').catch(() => undefined),
-    loadOfficialTree(game, undefined, '/data').catch(() => undefined),
-    ...[...treeVersions].map((tv) => loadOfficialTree(game, tv, '/data').catch(() => undefined)),
-    loadOfficialGems(game, '/data').catch(() => undefined),
-    loadOfficialBaseItems(game, '/data').catch(() => undefined),
-    loadOfficialUniques(game, '/data').catch(() => undefined),
+    loadOfficialClasses(game, basePath),
+    loadOfficialGems(game, basePath),
+    loadOfficialBaseItems(game, basePath).catch(() => undefined),
+    loadOfficialUniques(game, basePath).catch(() => undefined),
     game === 'poe1'
-      ? loadOfficialClusterNotables('/data').catch(() => undefined)
-      : loadOfficialPoe2Runes('/data').catch(() => undefined),
+      ? loadOfficialClusterNotables(basePath).catch(() => undefined)
+      : loadOfficialPoe2Runes(basePath).catch(() => undefined),
   ]);
 }
 
-self.onmessage = async (event: MessageEvent<ImportBuildRequest>) => {
-  const { id, input } = event.data;
-  try {
-    const trimmed = input.trim();
-    const xml = trimmed.startsWith('<') ? trimmed : decodePobCodeToXml(trimmed);
-    if (xml.length > MAX_POB_XML_CHARS) {
-      throw new Error(`PoB XML exceeds maximum allowed length (${MAX_POB_XML_CHARS} chars).`);
+if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
+  self.onmessage = async (event: MessageEvent<ImportBuildRequest>) => {
+    const { id, input } = event.data;
+    try {
+      const trimmed = input.trim();
+      const xml = trimmed.startsWith('<') ? trimmed : decodePobCodeToXml(trimmed);
+      if (xml.length > MAX_POB_XML_CHARS) {
+        throw new Error(`PoB XML exceeds maximum allowed length (${MAX_POB_XML_CHARS} chars).`);
+      }
+      // Pre-screen ALL structural XML budgets inside the terminable Worker
+      countTagMatches(xml, /<Item\b/gi, MAX_XML_ITEMS, '<Item>');
+      countTagMatches(xml, /<ItemSet\b/gi, MAX_XML_ITEM_SETS, '<ItemSet>');
+      countTagMatches(xml, /<Spec\b/gi, MAX_XML_SPECS, '<Spec>');
+      countTagMatches(xml, /<SkillSet\b/gi, MAX_XML_SKILL_SETS, '<SkillSet>');
+      countTagMatches(xml, /<Skill(?=\s|>|\/)/gi, MAX_XML_SKILL_GROUPS * 8, '<Skill>');
+      countTagMatches(xml, /<(?:Input|Placeholder)\b/gi, MAX_XML_CONFIG_INPUTS * 8, '<Input>');
+      countTagMatches(xml, /<(?:Spectre|BeastCompanion)\b/gi, MAX_XML_MINION_IDS * 2, '<Spectre/BeastCompanion>');
+
+      const game: GameId = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
+      await hydrateWorkerCodecData(game, xml, '/data');
+
+      // Run FULL XML -> Build parsing inside the terminable Worker (never blocks main thread)
+      const { build } = importBuildFromCode(xml);
+      const response: ImportBuildSuccess = { id, ok: true, build, game };
+      self.postMessage(response);
+    } catch (err) {
+      const response: ImportBuildError = {
+        id,
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+      self.postMessage(response);
     }
-    // Pre-screen ALL structural XML budgets inside the terminable Worker
-    countTagMatches(xml, /<Item\b/gi, MAX_XML_ITEMS, '<Item>');
-    countTagMatches(xml, /<ItemSet\b/gi, MAX_XML_ITEM_SETS, '<ItemSet>');
-    countTagMatches(xml, /<Spec\b/gi, MAX_XML_SPECS, '<Spec>');
-    countTagMatches(xml, /<SkillSet\b/gi, MAX_XML_SKILL_SETS, '<SkillSet>');
-    countTagMatches(xml, /<Skill(?=\s|>|\/)/gi, MAX_XML_SKILL_GROUPS * 8, '<Skill>');
-    countTagMatches(xml, /<(?:Input|Placeholder)\b/gi, MAX_XML_CONFIG_INPUTS * 8, '<Input>');
-    countTagMatches(xml, /<(?:Spectre|BeastCompanion)\b/gi, MAX_XML_MINION_IDS * 2, '<Spectre/BeastCompanion>');
-
-    const game: GameId = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
-    await hydrateWorkerCodecData(game, xml);
-
-    // Run FULL XML -> Build parsing inside the terminable Worker (never blocks main thread)
-    const { build } = importBuildFromCode(xml);
-    const response: ImportBuildSuccess = { id, ok: true, build, game };
-    self.postMessage(response);
-  } catch (err) {
-    const response: ImportBuildError = {
-      id,
-      ok: false,
-      error: err instanceof Error ? err.message : String(err),
-    };
-    self.postMessage(response);
-  }
-};
+  };
+}

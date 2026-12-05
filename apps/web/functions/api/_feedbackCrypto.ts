@@ -48,6 +48,8 @@ export const FEEDBACK_MEDIA_KEY_RE =
 
 const MAX_SEMANTIC_JSON_CHARS = 32_768;
 const MAX_SEMANTIC_JSON_DEPTH = 6;
+const MAX_JSON_PARSE_CALLS = 16;
+const MAX_TOTAL_JSON_PARSE_CHARS = 65_536;
 
 function redactJsonValueRecursive(val: unknown, depth: number): unknown {
   if (val === null || typeof val !== 'object') return val;
@@ -83,76 +85,112 @@ function redactJsonValueRecursive(val: unknown, depth: number): unknown {
   return out;
 }
 
+/**
+ * Strictly single-pass O(n) stack-based scanner for embedded single-line and multi-line JSON
+ * objects/arrays. Never rescans unclosed `{`/`[` suffixes (eliminates O(n^2) worst case),
+ * caps total JSON.parse calls and input bytes, and fails closed on depth/size overflow.
+ */
 function redactEmbeddedJsonStructures(raw: string): string {
   if (!raw.includes('{') && !raw.includes('[')) return raw;
-  let out = '';
-  let i = 0;
   const len = raw.length;
-  while (i < len) {
-    const ch = raw[i];
-    if (ch !== '{' && ch !== '[') {
-      out += ch;
-      i++;
-      continue;
-    }
-    const open = ch;
-    const close = ch === '{' ? '}' : ']';
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    let end = -1;
-    for (let j = i; j < len; j++) {
-      const c = raw[j];
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-        } else if (c === '\\') {
-          escaped = true;
-        } else if (c === '"') {
-          inString = false;
-        }
-        continue;
-      }
-      if (c === '"') {
-        inString = true;
-      } else if (c === open) {
-        depth++;
-      } else if (c === close) {
-        depth--;
-        if (depth === 0) {
-          end = j;
-          break;
-        }
+  const stack: Array<{ expectedClose: string; start: number; children: Array<{ start: number; end: number }> }> = [];
+  const topLevelSpans: Array<{ start: number; end: number }> = [];
+  const flushUnclosedStack = (): void => {
+    for (const frame of stack) {
+      for (const child of frame.children) {
+        topLevelSpans.push(child);
       }
     }
-    if (end === -1) {
-      out += ch;
-      i++;
+    stack.length = 0;
+  };
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < len; i++) {
+    const c = raw[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (c === '\\') {
+        escaped = true;
+      } else if (c === '"') {
+        inString = false;
+      }
       continue;
     }
-    const candidate = raw.slice(i, end + 1);
+    if (c === '"') {
+      if (stack.length > 0) inString = true;
+      continue;
+    }
+    if (c === '{' || c === '[') {
+      stack.push({ expectedClose: c === '{' ? '}' : ']', start: i, children: [] });
+      continue;
+    }
+    if (c === '}' || c === ']') {
+      if (stack.length === 0) continue;
+      const top = stack[stack.length - 1]!;
+      if (top.expectedClose === c) {
+        stack.pop();
+        const span = { start: top.start, end: i };
+        if (stack.length === 0) {
+          topLevelSpans.push(span);
+        } else {
+          stack[stack.length - 1]!.children.push(span);
+        }
+      } else {
+        flushUnclosedStack();
+      }
+    }
+  }
+  if (stack.length > 0) {
+    flushUnclosedStack();
+  }
+
+  if (topLevelSpans.length === 0) return raw;
+
+  let out = '';
+  let cursor = 0;
+  let parseCalls = 0;
+  let totalParsedChars = 0;
+
+  for (const span of topLevelSpans) {
+    if (span.start < cursor) continue;
+    out += raw.slice(cursor, span.start);
+    const candidate = raw.slice(span.start, span.end + 1);
+    const looksLikeJsonObject = /"[^"]+"\s*:/.test(candidate);
+
     if (candidate.length > MAX_SEMANTIC_JSON_CHARS) {
-      if (/"[^"]+"\s*:/.test(candidate)) {
-        out += '[REDACTED_OVERSIZED_JSON]';
-        i = end + 1;
-        continue;
-      }
-      out += ch;
-      i++;
+      out += looksLikeJsonObject ? '[REDACTED_OVERSIZED_JSON]' : candidate;
+      cursor = span.end + 1;
       continue;
     }
+
+    if (
+      parseCalls >= MAX_JSON_PARSE_CALLS ||
+      totalParsedChars + candidate.length > MAX_TOTAL_JSON_PARSE_CHARS
+    ) {
+      out += looksLikeJsonObject ? '[REDACTED_OVERSIZED_JSON]' : candidate;
+      cursor = span.end + 1;
+      continue;
+    }
+
+    parseCalls++;
+    totalParsedChars += candidate.length;
     try {
       const parsed: unknown = JSON.parse(candidate);
       if (parsed && typeof parsed === 'object') {
         out += JSON.stringify(redactJsonValueRecursive(parsed, 0));
-        i = end + 1;
-        continue;
+      } else {
+        out += candidate;
       }
     } catch {
-      // Not valid JSON; advance one character
+      out += candidate;
     }
-    out += ch;
-    i++;
+    cursor = span.end + 1;
+  }
+
+  if (cursor < len) {
+    out += raw.slice(cursor);
   }
   return out;
 }
@@ -431,10 +469,14 @@ function sanitizePobXmlEntityAware(xml: string): string | null {
     .replace(/<Notes\b[^>]*>[\s\S]*?<\/Notes>/gi, '<Notes></Notes>')
     .replace(/<Notes\b[^>]*\/>/gi, '<Notes></Notes>');
 
-  // Decode -> redact -> re-encode free-text XML attributes (handles `&quot;token&quot;` etc.)
+  // Decode -> redact -> re-encode ALL non-numeric/non-boolean XML attribute values
+  // (covers buildName, string, title, dn, label, source, name, nameSpec, and any future free-text attrs)
   out = out.replace(
-    /(\b(?:string|title|dn|label|source|name)\s*=\s*")([^"]*)(")/gi,
+    /(\b[A-Za-z0-9_:-]+\s*=\s*")([^"]*)(")/g,
     (_m, prefix: string, rawVal: string, suffix: string) => {
+      if (!rawVal || /^(?:true|false|-?\d+(?:[.,_-]\d+)*)$/i.test(rawVal)) {
+        return `${prefix}${rawVal}${suffix}`;
+      }
       const decoded = unescapeXmlEntities(rawVal);
       const redacted = redactFeedbackText(decoded);
       return `${prefix}${escapeXmlEntities(redacted)}${suffix}`;

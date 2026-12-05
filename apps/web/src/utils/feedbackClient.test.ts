@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getSampleBuild } from '@webpob/data';
+import { getSampleBuild, hasOfficialTreeLoaded } from '@webpob/data';
 import { decodePobCodeToXml, encodeBuildToPobCode } from '@webpob/codec';
 import {
   buildFallbackDiagnosticText,
@@ -13,8 +13,8 @@ import {
   __getFeedbackRateBucketCountForTests,
   __resetFeedbackRateLimitForTests,
   onRequest as feedbackOnRequest,
+  type AtomicRateLimiterLike,
   type FeedbackFunctionEnv,
-  type KVNamespaceLike,
 } from '../../functions/api/feedback';
 import { onRequest as mediaOnRequest } from '../../functions/api/feedback-media/[[key]]';
 import {
@@ -25,6 +25,7 @@ import {
   type R2BucketLike,
 } from '../../functions/api/_feedbackCrypto';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
+import { hydrateWorkerCodecData } from '../workers/importPob.worker';
 
 // Valid 1x1 transparent PNG (starts with PNG magic bytes 89 50 4E 47 0D 0A 1A 0A)
 const VALID_PNG_DATA_URL =
@@ -655,10 +656,11 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     });
     expect(thirdGlobal.status).toBe(429);
 
-    // B2 (Round 2): Server entity-aware PoB XML sanitization strips XML-entity encoded JSON tokens & rejects DTD
+    // B2 (Round 2 & 3): Server entity-aware PoB XML sanitization strips XML-entity encoded JSON tokens,
+    // scrubs buildName (and any non-numeric free-text XML attribute), and rejects DTD
     const xmlWithEntityToken = [
       '<PathOfBuilding2>',
-      '  <Build level="90" className="Witch" />',
+      '  <Build level="90" className="Witch" buildName="My Build token=build_name_server_secret" />',
       '  <Config><ConfigSet id="1">',
       '    <Input name="customMods" string="{&quot;token&quot;:&quot;xml_entity_secret_99&quot;}" />',
       '  </ConfigSet></Config>',
@@ -674,9 +676,33 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     expect(sanitizedServerCode).toBeTruthy();
     const reDecoded = decodePobCodeToXml(sanitizedServerCode!);
     expect(reDecoded).not.toContain('xml_entity_secret_99');
+    expect(reDecoded).not.toContain('build_name_server_secret');
     expect(reDecoded).not.toContain('raw_notes_secret');
     expect(reDecoded).toContain('[REDACTED]');
     expect(reDecoded).toContain('<Notes></Notes>');
+
+    // B2 (Round 3): O(n) single-pass JSON scanner handles N unclosed `{` linearly AND still redacts nested valid JSON
+    const unclosedPrefix = '{'.repeat(50_000) + '{"\\u0074oken":"nested_after_unclosed_secret"}';
+    const t0 = Date.now();
+    const unclosedOut = redactSensitiveText(unclosedPrefix);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(unclosedOut).not.toContain('nested_after_unclosed_secret');
+    expect(unclosedOut).toContain('[REDACTED]');
+
+    // B2 (Round 3): oversized description is rejected BEFORE redaction with 413 description_too_long
+    const hugeDescRes = await feedbackOnRequest({
+      request: makeRequest(
+        {
+          category: 'calc',
+          description: '{'.repeat(8_001),
+        },
+        '203.0.113.106',
+      ),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(hugeDescRes.status).toBe(413);
+    expect(await hugeDescRes.json()).toEqual({ ok: false, code: 'description_too_long' });
 
     // Rejects DTD / invalid root envelope
     const dtdCode = deflateSync(Buffer.from('<!DOCTYPE foo><PathOfBuilding></PathOfBuilding>', 'utf8'))
@@ -685,35 +711,168 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
       .replace(/\//g, '_');
     expect(await verifyAndSanitizeServerPobCode(dtdCode)).toBeNull();
 
-    // B3 (Round 2): Cross-isolate shared KV quota enforces global cap even when per-isolate Map is reset
-    const kvStore = new Map<string, string>();
-    const sharedKv: KVNamespaceLike = {
-      async get(k) { return kvStore.get(k) ?? null; },
-      async put(k, v) { kvStore.set(k, v); },
+    // B3 (Round 3): Atomic cross-isolate shared limiter prevents concurrent over-admission (cap = 1 -> strictly ONE 201, ONE 429)
+    __resetFeedbackRateLimitForTests();
+    let globalRemaining = 1;
+    const atomicGlobalLimiter: AtomicRateLimiterLike = {
+      async limit() {
+        // Atomic check-and-decrement before async I/O hop (simulates Cloudflare Workers Rate Limiter / DO)
+        const granted = globalRemaining > 0;
+        if (granted) globalRemaining--;
+        await Promise.resolve();
+        return { success: granted };
+      },
     };
-    const { env: kvEnv } = makeEnv({
-      FEEDBACK_RATE_LIMIT_KV: sharedKv,
-      FEEDBACK_GLOBAL_LIMIT_MAX: '2',
+    const concurrentGhSpy = vi.fn<typeof fetch>().mockImplementation(async () =>
+      new Response(JSON.stringify({ number: 88, html_url: 'https://github.com/example-owner/example-private-feedback/issues/88' }), {
+        status: 201,
+      }),
+    );
+    globalThis.fetch = concurrentGhSpy;
+    const { env: atomicEnv } = makeEnv({
+      FEEDBACK_GLOBAL_LIMITER: atomicGlobalLimiter,
       FEEDBACK_TELEGRAM_BOT_TOKEN: '',
       FEEDBACK_TELEGRAM_CHAT_ID: '',
     });
-    for (let i = 0; i < 2; i++) {
-      // Simulate fresh isolate on every request!
-      __resetFeedbackRateLimitForTests();
-      const r = await feedbackOnRequest({
-        request: makeRequest({ category: 'feature', description: 'Shared KV cross-isolate test' }, `198.51.150.${i}`),
-        env: kvEnv,
+    const [concA, concB] = await Promise.all([
+      feedbackOnRequest({
+        request: makeRequest({ category: 'feature', description: 'Concurrent request A' }, '198.51.150.1'),
+        env: atomicEnv,
         waitUntil: () => undefined,
-      });
-      expect(r.status).toBe(201);
-    }
-    __resetFeedbackRateLimitForTests();
-    const kvBlocked = await feedbackOnRequest({
-      request: makeRequest({ category: 'feature', description: 'Blocked across fresh isolate by shared KV' }, '198.51.150.99'),
-      env: kvEnv,
+      }),
+      feedbackOnRequest({
+        request: makeRequest({ category: 'feature', description: 'Concurrent request B' }, '198.51.150.2'),
+        env: atomicEnv,
+        waitUntil: () => undefined,
+      }),
+    ]);
+    const statuses = [concA.status, concB.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 429]);
+    expect(concurrentGhSpy).toHaveBeenCalledTimes(1);
+
+    // Per-IP atomic limiter rejection must NOT consume global limiter budget
+    let globalCalls = 0;
+    const { env: ipFirstEnv } = makeEnv({
+      FEEDBACK_RATE_LIMITER: { async limit() { return { success: false }; } },
+      FEEDBACK_GLOBAL_LIMITER: {
+        async limit() {
+          globalCalls++;
+          return { success: true };
+        },
+      },
+      FEEDBACK_TELEGRAM_BOT_TOKEN: '',
+      FEEDBACK_TELEGRAM_CHAT_ID: '',
+    });
+    const ipBlocked = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'Blocked by IP atomic limiter' }, '198.51.150.3'),
+      env: ipFirstEnv,
       waitUntil: () => undefined,
     });
-    expect(kvBlocked.status).toBe(429);
+    expect(ipBlocked.status).toBe(429);
+    expect(globalCalls).toBe(0);
+
+    // Atomic limiter error fails closed with 429
+    const { env: errLimiterEnv } = makeEnv({
+      FEEDBACK_GLOBAL_LIMITER: {
+        async limit() {
+          throw new Error('limiter outage');
+        },
+      },
+      FEEDBACK_TELEGRAM_BOT_TOKEN: '',
+      FEEDBACK_TELEGRAM_CHAT_ID: '',
+    });
+    const errLimiterRes = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'Limiter failure must fail closed' }, '198.51.150.4'),
+      env: errLimiterEnv,
+      waitUntil: () => undefined,
+    });
+    expect(errLimiterRes.status).toBe(429);
+
+    // FEEDBACK_REQUIRE_SHARED_LIMITER=true fails closed (503 on POST, enabled=false on GET) when no limiter is bound
+    const { env: reqSharedEnv } = makeEnv({
+      FEEDBACK_REQUIRE_SHARED_LIMITER: 'true',
+      FEEDBACK_TELEGRAM_BOT_TOKEN: '',
+      FEEDBACK_TELEGRAM_CHAT_ID: '',
+    });
+    const reqSharedGet = await feedbackOnRequest({
+      request: new Request('https://webpob.pages.dev/api/feedback', { method: 'GET' }),
+      env: reqSharedEnv,
+      waitUntil: () => undefined,
+    });
+    expect((await reqSharedGet.json()) as Record<string, unknown>).toMatchObject({ enabled: false });
+    const reqSharedPost = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'Requires shared limiter' }, '198.51.150.5'),
+      env: reqSharedEnv,
+      waitUntil: () => undefined,
+    });
+    expect(reqSharedPost.status).toBe(503);
+    expect(await reqSharedPost.json()).toEqual({ ok: false, code: 'feedback_not_configured' });
+
+    // B1 (Round 3): hydrateWorkerCodecData calls loadOfficialTree(game, basePath, tv) in exact param order
+    // and fails explicitly if a manifest-declared historical tree fails to load
+    const requestedUrls: string[] = [];
+    const minimalTreePayload = (ver: string, nodeId: number) => ({
+      game: 'poe1',
+      version: ver,
+      bounds: { minX: 0, maxX: 100, minY: 0, maxY: 100 },
+      groups: {},
+      classStartNodeIds: { 1: nodeId },
+      nodes: [{ id: nodeId, en: `Node ${ver}`, k: 's', x: 0, y: 0, adj: [] }],
+    });
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith('/mock-worker-data/manifest.json')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 1,
+            generatedAt: '2026-01-01T00:00:00Z',
+            games: {
+              poe1: {
+                latestTreeVersion: '3_28',
+                trees: {
+                  '3_28': 'poe1-tree-3_28.json',
+                  '3_26': 'poe1-tree-3_26.json',
+                  '3_25': 'poe1-tree-3_25.json',
+                },
+                classes: 'poe1-classes.json',
+                gems: 'poe1-gems.json',
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/mock-worker-data/poe1-tree-3_28.json')) {
+        return new Response(JSON.stringify(minimalTreePayload('3_28', 99328)), { status: 200 });
+      }
+      if (url.includes('/mock-worker-data/poe1-tree-3_26.json')) {
+        return new Response(JSON.stringify(minimalTreePayload('3_26', 99326)), { status: 200 });
+      }
+      if (url.includes('/mock-worker-data/poe1-classes.json')) {
+        return new Response(JSON.stringify({ game: 'poe1', classes: [] }), { status: 200 });
+      }
+      if (url.includes('/mock-worker-data/poe1-gems.json')) {
+        return new Response(JSON.stringify({ game: 'poe1', count: 0, gems: [] }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    await hydrateWorkerCodecData(
+      'poe1',
+      '<PathOfBuilding><Tree><Spec treeVersion="3_26" nodes="99326"/></Tree></PathOfBuilding>',
+      '/mock-worker-data',
+    );
+    expect(requestedUrls.some((u) => u.includes('/mock-worker-data/poe1-tree-3_26.json'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('/3_26/'))).toBe(false);
+    expect(hasOfficialTreeLoaded('poe1', '3_26')).toBe(true);
+
+    await expect(
+      hydrateWorkerCodecData(
+        'poe1',
+        '<PathOfBuilding><Tree><Spec treeVersion="3_25" nodes="99325"/></Tree></PathOfBuilding>',
+        '/mock-worker-data',
+      ),
+    ).rejects.toThrow(/Failed to load required poe1 passive tree version "3_25"/);
 
     // B4 (Round 2): Ambiguous GitHub network error before HTTP status preserves R2 attachments
     __resetFeedbackRateLimitForTests();

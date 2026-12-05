@@ -16,14 +16,19 @@ import {
   type R2BucketLike,
 } from './_feedbackCrypto';
 
-export interface KVNamespaceLike {
-  get(key: string): Promise<string | null>;
-  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+/**
+ * Atomic cross-isolate rate limiter interface matching Cloudflare Workers native
+ * Rate Limiting API (`env.RATE_LIMITER.limit({ key })`) or an atomic Durable Object stub.
+ */
+export interface AtomicRateLimiterLike {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
 export interface FeedbackFunctionEnv {
   FEEDBACK_ASSETS?: R2BucketLike;
-  FEEDBACK_RATE_LIMIT_KV?: KVNamespaceLike;
+  FEEDBACK_RATE_LIMITER?: AtomicRateLimiterLike;
+  FEEDBACK_GLOBAL_LIMITER?: AtomicRateLimiterLike;
+  FEEDBACK_REQUIRE_SHARED_LIMITER?: string;
   FEEDBACK_MEDIA_SECRET?: string;
   FEEDBACK_MEDIA_TTL_SEC?: string;
   FEEDBACK_GITHUB_TOKEN?: string;
@@ -71,11 +76,11 @@ const VALID_POB_CODE_RE = /^[A-Za-z0-9+/_=-]+$/;
 
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const DEFAULT_RATE_LIMIT_MAX = 10; // 10 submissions per 10 minutes per IP
-const DEFAULT_GLOBAL_LIMIT_MAX = 120; // 120 submissions per 10 minutes (shared KV when bound, else per-isolate L1 shield)
+const DEFAULT_GLOBAL_LIMIT_MAX = 120; // 120 submissions per 10 minutes (shared atomic limiter when bound, else per-isolate L1 shield)
 const DEFAULT_PREREAD_LIMIT_MAX = 30; // 30 raw POST attempts per 10 minutes per IP
 const DEFAULT_COOLDOWN_SEC = 5; // 5s anti-double-click cooldown
 const MAX_RATE_BUCKETS = 2000;
-const KV_OP_TIMEOUT_MS = 2_000;
+const LIMITER_OP_TIMEOUT_MS = 2_000;
 
 interface RateBucket {
   timestamps: number[];
@@ -299,50 +304,56 @@ function consumeRateLimit(
 }
 
 /**
- * Optional cross-isolate shared fixed-window quota backed by Cloudflare KV (`FEEDBACK_RATE_LIMIT_KV`).
- * Enforces both per-IP and cross-edge global submission caps across isolates/restarts when bound.
+ * Atomic cross-isolate rate limiter backed by Cloudflare Workers Rate Limiting API or Durable Object.
+ * Unlike KV read-modify-write, each `limit({ key })` call is atomic under concurrent requests across isolates.
+ * When `FEEDBACK_REQUIRE_SHARED_LIMITER === 'true'`, missing bindings fail closed (503).
  */
-async function checkAndConsumeSharedKvQuota(
+async function checkAtomicSharedRateLimiters(
   ip: string,
-  now: number,
   env: FeedbackFunctionEnv,
-): Promise<{ allowed: true } | { allowed: false; retryAfterSec: number }> {
-  const kv = env.FEEDBACK_RATE_LIMIT_KV;
-  if (!kv) return { allowed: true };
-  const { maxPerWindow, globalMaxPerWindow } = resolveRateLimitConfig(env);
-  const windowId = Math.floor(now / RATE_LIMIT_WINDOW_MS);
-  const retryAfterSec = Math.max(
-    1,
-    Math.ceil(((windowId + 1) * RATE_LIMIT_WINDOW_MS - now) / 1000),
-  );
-  const ipKey = `rl:ip:${windowId}:${ip}`;
-  const globalKey = `rl:global:${windowId}`;
-  const ttlSec = Math.ceil(RATE_LIMIT_WINDOW_MS / 1000) + 60;
-
-  try {
-    const [ipRaw, globalRaw] = await Promise.all([
-      withOperationTimeout(kv.get(ipKey), KV_OP_TIMEOUT_MS, 'KV get ip'),
-      withOperationTimeout(kv.get(globalKey), KV_OP_TIMEOUT_MS, 'KV get global'),
-    ]);
-    const ipCount = Number.parseInt(ipRaw ?? '0', 10) || 0;
-    const globalCount = Number.parseInt(globalRaw ?? '0', 10) || 0;
-    if (ipCount >= maxPerWindow || globalCount >= globalMaxPerWindow) {
-      return { allowed: false, retryAfterSec };
+): Promise<{ allowed: true } | { allowed: false; status: 429 | 503; retryAfterSec?: number }> {
+  const ipLimiter = env.FEEDBACK_RATE_LIMITER;
+  const globalLimiter = env.FEEDBACK_GLOBAL_LIMITER;
+  if (!ipLimiter && !globalLimiter) {
+    if (env.FEEDBACK_REQUIRE_SHARED_LIMITER === 'true') {
+      return { allowed: false, status: 503 };
     }
-    await Promise.all([
-      withOperationTimeout(kv.put(ipKey, String(ipCount + 1), { expirationTtl: ttlSec }), KV_OP_TIMEOUT_MS, 'KV put ip'),
-      withOperationTimeout(kv.put(globalKey, String(globalCount + 1), { expirationTtl: ttlSec }), KV_OP_TIMEOUT_MS, 'KV put global'),
-    ]);
+    return { allowed: true };
+  }
+  try {
+    // Check per-IP atomic limiter first so an already rate-limited IP never burns global budget
+    if (ipLimiter) {
+      const ipRes = await withOperationTimeout(
+        ipLimiter.limit({ key: `ip:${ip}` }),
+        LIMITER_OP_TIMEOUT_MS,
+        'atomic ip limiter',
+      );
+      if (ipRes.success !== true) {
+        return { allowed: false, status: 429, retryAfterSec: 60 };
+      }
+    }
+    if (globalLimiter) {
+      const globalRes = await withOperationTimeout(
+        globalLimiter.limit({ key: 'global:feedback' }),
+        LIMITER_OP_TIMEOUT_MS,
+        'atomic global limiter',
+      );
+      if (globalRes.success !== true) {
+        return { allowed: false, status: 429, retryAfterSec: 60 };
+      }
+    }
     return { allowed: true };
   } catch {
-    // Fail closed if shared quota store is configured but unavailable
-    return { allowed: false, retryAfterSec: 30 };
+    // Fail closed if atomic shared limiter is configured but unreachable/timed out
+    return { allowed: false, status: 429, retryAfterSec: 30 };
   }
 }
 
 function sanitizeShortText(raw: unknown, maxLen: number): string {
   if (typeof raw !== 'string') return '';
-  return redactFeedbackText(raw).trim().slice(0, maxLen);
+  // Pre-cap BEFORE running JSON/regex redaction so multi-megabyte single fields never waste CPU
+  const preCapped = raw.trim().slice(0, Math.min(maxLen * 2, 16_384));
+  return redactFeedbackText(preCapped).trim().slice(0, maxLen);
 }
 
 const CATEGORY_LABELS: Record<FeedbackCategory, string> = {
@@ -462,10 +473,13 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
       (env.FEEDBACK_GITHUB_TOKEN ?? '').trim() &&
         VALID_REPO_RE.test((env.FEEDBACK_GITHUB_REPO ?? '').trim()),
     );
+    const limiterConfigured =
+      env.FEEDBACK_REQUIRE_SHARED_LIMITER !== 'true' ||
+      Boolean(env.FEEDBACK_RATE_LIMITER || env.FEEDBACK_GLOBAL_LIMITER);
     return jsonResponse(
       {
         ok: true,
-        enabled: githubConfigured,
+        enabled: githubConfigured && limiterConfigured,
         turnstileEnabled: Boolean((env.TURNSTILE_SECRET_KEY ?? '').trim()),
         mediaEnabled: Boolean(env.FEEDBACK_ASSETS && (env.FEEDBACK_MEDIA_SECRET ?? '').trim()),
         maxImages: MAX_IMAGES,
@@ -538,13 +552,16 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
     return jsonResponse({ ok: false, code: 'feedback_not_configured' }, 503);
   }
 
-  // 3. Validate core payload fields
+  // 3. Validate core payload fields (pre-bound raw description length BEFORE redaction)
   const rawCategory = typeof payload.category === 'string' ? payload.category.trim() : '';
   if (!VALID_CATEGORIES.has(rawCategory as FeedbackCategory)) {
     return jsonResponse({ ok: false, code: 'invalid_category' }, 400);
   }
   const category = rawCategory as FeedbackCategory;
 
+  if (typeof payload.description === 'string' && payload.description.length > MAX_DESCRIPTION_LEN * 2) {
+    return jsonResponse({ ok: false, code: 'description_too_long' }, 413);
+  }
   const description = sanitizeShortText(payload.description, MAX_DESCRIPTION_LEN);
   if (description.length < MIN_DESCRIPTION_LEN) {
     return jsonResponse({ ok: false, code: 'description_too_short' }, 400);
@@ -561,7 +578,7 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
     }
   }
 
-  // 5. Friendly per-IP & cross-isolate quota (L1 isolate fail-closed + optional shared KV)
+  // 5. Friendly per-IP & atomic cross-isolate quota (L1 isolate fail-closed + atomic RateLimiter/DO)
   const nowMs = Date.now();
   const rl = consumeRateLimit(clientIp, nowMs, env);
   if (!rl.allowed) {
@@ -571,12 +588,15 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
       { 'Retry-After': String(rl.retryAfterSec) },
     );
   }
-  const sharedRl = await checkAndConsumeSharedKvQuota(clientIp, nowMs, env);
+  const sharedRl = await checkAtomicSharedRateLimiters(clientIp, env);
   if (!sharedRl.allowed) {
+    if (sharedRl.status === 503) {
+      return jsonResponse({ ok: false, code: 'feedback_not_configured' }, 503);
+    }
     return jsonResponse(
-      { ok: false, code: 'rate_limited', retryAfterSec: sharedRl.retryAfterSec },
+      { ok: false, code: 'rate_limited', retryAfterSec: sharedRl.retryAfterSec ?? 60 },
       429,
-      { 'Retry-After': String(sharedRl.retryAfterSec) },
+      { 'Retry-After': String(sharedRl.retryAfterSec ?? 60) },
     );
   }
 
