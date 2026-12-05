@@ -1,3 +1,7 @@
+## v0.5.2 - 2026-12-05
+
+- Add native in-app Feedback modal (Cloudflare Pages Functions + private R2 + GitHub Issue + Telegram push) and non-intrusive top-right update indicator with trilingual changelog modal
+
 ## v0.5.1 - 2026-12-05
 
 - PoE 1 Timeless Jewel Finder Thread of Hope ring filter + Tencent trade URL length budget; PoE 2 cross-weapon-set Sigil of Power ground buff with source weapon/rune/Focus isolation
