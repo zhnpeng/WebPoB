@@ -1,3 +1,7 @@
+## v0.5.1 - 2026-12-05
+
+- PoE 1 Timeless Jewel Finder Thread of Hope ring filter + Tencent trade URL length budget; PoE 2 cross-weapon-set Sigil of Power ground buff with source weapon/rune/Focus isolation
+
 ## v0.5.0 - 2026-12-04
 
 - Add rare/magic item affix Trade search modal (PoE 1 & PoE 2, CN securable + Global, local/global stat accuracy, 100%/80%/match presets) and Timeless Jewel passive tree node tooltips (Desktop hover & scrollable long tooltips, Mobile card with tattoo/override parity, active socket & weapon-set filtering, full EN/zh-CN/zh-TW localization)
