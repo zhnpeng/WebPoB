@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.5.2",
+      "tag": "v0.5.2",
+      "commit": "0925487",
+      "deploymentId": "ff62087a-0c9a-446f-abb3-caa6c9f38653",
+      "previewUrl": "https://ff62087a.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add native in-app Feedback modal (Cloudflare Pages Functions + private R2 + GitHub Issue + Telegram push) and non-intrusive top-right update indicator with trilingual changelog modal",
+      "status": "active",
+      "deployedAt": "2026-12-05T14:11:17.665Z"
+    },
+    {
       "version": "0.5.1",
       "tag": "v0.5.1",
       "commit": "aa3642a",
@@ -11,7 +22,7 @@
       "previewUrl": "https://61fa467e.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 1 Timeless Jewel Finder Thread of Hope ring filter + Tencent trade URL length budget; PoE 2 cross-weapon-set Sigil of Power ground buff with source weapon/rune/Focus isolation",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-05T11:57:30.772Z"
     },
     {
@@ -300,5 +311,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-05T11:57:30.772Z"
+  "updatedAt": "2026-12-05T14:11:17.665Z"
 }
