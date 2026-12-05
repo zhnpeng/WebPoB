@@ -2,6 +2,12 @@ name = "webpob"
 pages_build_output_dir = "dist"
 compatibility_date = "2025-01-01"
 
+[vars]
+FEEDBACK_REQUIRE_SHARED_LIMITER = "true"
+FEEDBACK_GLOBAL_LIMIT_MAX = "120"
+FEEDBACK_RATE_LIMIT_MAX = "10"
+FEEDBACK_COOLDOWN_SEC = "5"
+
 [[r2_buckets]]
 binding = "TIMELESS_LUTS"
 bucket_name = "webpob-timeless-luts"
@@ -9,8 +15,19 @@ bucket_name = "webpob-timeless-luts"
 [[r2_buckets]]
 binding = "FEEDBACK_ASSETS"
 bucket_name = "webpob-feedback"
+
+[[durable_objects.bindings]]
+name = "FEEDBACK_QUOTA_DO"
+class_name = "FeedbackQuotaDO"
+script_name = "webpob-feedback-quota"
 
 [env.preview]
+[env.preview.vars]
+FEEDBACK_REQUIRE_SHARED_LIMITER = "true"
+FEEDBACK_GLOBAL_LIMIT_MAX = "120"
+FEEDBACK_RATE_LIMIT_MAX = "10"
+FEEDBACK_COOLDOWN_SEC = "5"
+
 [[env.preview.r2_buckets]]
 binding = "TIMELESS_LUTS"
 bucket_name = "webpob-timeless-luts"
@@ -18,3 +35,8 @@ bucket_name = "webpob-timeless-luts"
 [[env.preview.r2_buckets]]
 binding = "FEEDBACK_ASSETS"
 bucket_name = "webpob-feedback"
+
+[[env.preview.durable_objects.bindings]]
+name = "FEEDBACK_QUOTA_DO"
+class_name = "FeedbackQuotaDO"
+script_name = "webpob-feedback-quota"

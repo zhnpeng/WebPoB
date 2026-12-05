@@ -1,0 +1,10 @@
+{
+  "name": "@webpob/feedback-quota-do",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "echo 'Cloudflare Durable Object Worker ready for wrangler deploy'",
+    "typecheck": "echo 'Checked via workspace TypeScript'"
+  }
+}

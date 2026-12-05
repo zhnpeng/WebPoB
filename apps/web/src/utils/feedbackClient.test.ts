@@ -13,7 +13,7 @@ import {
   __getFeedbackRateBucketCountForTests,
   __resetFeedbackRateLimitForTests,
   onRequest as feedbackOnRequest,
-  type AtomicRateLimiterLike,
+  type DurableObjectNamespaceLike,
   type FeedbackFunctionEnv,
 } from '../../functions/api/feedback';
 import { onRequest as mediaOnRequest } from '../../functions/api/feedback-media/[[key]]';
@@ -21,11 +21,16 @@ import {
   BoundedReadError,
   buildSignedFeedbackMediaUrl,
   readBodyTextBounded,
+  redactFeedbackText,
   verifyAndSanitizeServerPobCode,
   type R2BucketLike,
 } from '../../functions/api/_feedbackCrypto';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
 import { hydrateWorkerCodecData } from '../workers/importPob.worker';
+import feedbackQuotaWorkerDefault, {
+  FeedbackQuotaDO,
+  type DurableObjectStorageLike,
+} from '../../../feedback-quota-do/src/index';
 
 // Valid 1x1 transparent PNG (starts with PNG magic bytes 89 50 4E 47 0D 0A 1A 0A)
 const VALID_PNG_DATA_URL =
@@ -289,6 +294,7 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
       enabled: true,
       turnstileEnabled: false,
       mediaEnabled: true,
+      globalQuotaEnabled: false,
       maxImages: 3,
     });
   });
@@ -704,6 +710,52 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     expect(hugeDescRes.status).toBe(413);
     expect(await hugeDescRes.json()).toEqual({ ok: false, code: 'description_too_long' });
 
+    // B2 (Round 4): oversized contact is rejected BEFORE redaction with 413 contact_too_long
+    const hugeContactRes = await feedbackOnRequest({
+      request: makeRequest(
+        {
+          category: 'calc',
+          description: 'Valid feedback description',
+          contact: 'a'.repeat(241),
+        },
+        '203.0.113.107',
+      ),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(hugeContactRes.status).toBe(413);
+    expect(await hugeContactRes.json()).toEqual({ ok: false, code: 'contact_too_long' });
+
+    // B2 (Round 4): client & server parity — balanced non-JSON wrappers, failed JSON parents,
+    // arrays, truncated Unicode-escaped JSON, and budget exhaustion must ALL scrub sensitive keys
+    for (const redactor of [redactSensitiveText, redactFeedbackText]) {
+      const standalone = '{"\\u0074oken":"ctx_secret_1","safe":"ok"}';
+      const bracketWrapped = '[diagnostic {"\\u0074oken":"ctx_secret_2","safe":"ok"}]';
+      const braceWrapped = '{diagnostic {"\\u0074oken":"ctx_secret_3","safe":"ok"}}';
+      const failedParent = '[true invalid {"\\u0074oken":"ctx_secret_4","safe":"ok"}]';
+      const jsonArray = '[{"\\u0074oken":"ctx_secret_5","ok":1}]';
+      const truncatedJson = '{"\\u0074oken":"truncated_secret_6';
+      const overBudget =
+        Array.from({ length: 18 }, (_, i) => `{"k":${i}}`).join(' ') +
+        ' {"\\u0074oken":"budget_exhausted_secret_7"}';
+
+      for (const [sample, secret] of [
+        [standalone, 'ctx_secret_1'],
+        [bracketWrapped, 'ctx_secret_2'],
+        [braceWrapped, 'ctx_secret_3'],
+        [failedParent, 'ctx_secret_4'],
+        [jsonArray, 'ctx_secret_5'],
+        [truncatedJson, 'truncated_secret_6'],
+        [overBudget, 'budget_exhausted_secret_7'],
+      ] as const) {
+        const cleaned = redactor(sample);
+        expect(cleaned).not.toContain(secret);
+        expect(cleaned).toContain('[REDACTED');
+      }
+      expect(redactor(bracketWrapped)).toContain('"safe":"ok"');
+      expect(redactor(braceWrapped)).toContain('"safe":"ok"');
+    }
+
     // Rejects DTD / invalid root envelope
     const dtdCode = deflateSync(Buffer.from('<!DOCTYPE foo><PathOfBuilding></PathOfBuilding>', 'utf8'))
       .toString('base64')
@@ -711,102 +763,238 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
       .replace(/\//g, '_');
     expect(await verifyAndSanitizeServerPobCode(dtdCode)).toBeNull();
 
-    // B3 (Round 3): Atomic cross-isolate shared limiter prevents concurrent over-admission (cap = 1 -> strictly ONE 201, ONE 429)
-    __resetFeedbackRateLimitForTests();
-    let globalRemaining = 1;
-    const atomicGlobalLimiter: AtomicRateLimiterLike = {
-      async limit() {
-        // Atomic check-and-decrement before async I/O hop (simulates Cloudflare Workers Rate Limiter / DO)
-        const granted = globalRemaining > 0;
-        if (granted) globalRemaining--;
-        await Promise.resolve();
-        return { success: granted };
-      },
+    // B3 (Round 4): Real FeedbackQuotaDO class concurrency test with async-delayed storage
+    const createAsyncDoNamespace = (): {
+      namespace: DurableObjectNamespaceLike;
+      doInstance: FeedbackQuotaDO;
+      storageMap: Map<string, unknown>;
+      fetchCalls: number;
+    } => {
+      const storageMap = new Map<string, unknown>();
+      const asyncStorage: DurableObjectStorageLike = {
+        async get<T>(key: string): Promise<T | undefined> {
+          // Deliberate async timer hop to expose any non-serialized read-modify-write race
+          await new Promise((r) => setTimeout(r, 5));
+          const val = storageMap.get(key);
+          return val === undefined ? undefined : (structuredClone(val) as T);
+        },
+        async put(key: string, value: unknown): Promise<void> {
+          await new Promise((r) => setTimeout(r, 5));
+          storageMap.set(key, structuredClone(value));
+        },
+      };
+      const doInstance = new FeedbackQuotaDO({ storage: asyncStorage });
+      const holder = {
+        doInstance,
+        storageMap,
+        fetchCalls: 0,
+        namespace: {
+          idFromName(name: string) {
+            return `do:${name}`;
+          },
+          get() {
+            return {
+              fetch(input: RequestInfo | URL, init?: RequestInit) {
+                holder.fetchCalls++;
+                return doInstance.fetch(new Request(input, init));
+              },
+            };
+          },
+        } satisfies DurableObjectNamespaceLike,
+      };
+      return holder;
     };
+
+    // 1. Direct real FeedbackQuotaDO concurrency: 4 simultaneous requests with globalMaxPerWindow=1 -> strictly 1 allowed, 3 rejected
+    const directDo = createAsyncDoNamespace();
+    const directResults = await Promise.all(
+      ['198.51.160.1', '198.51.160.2', '198.51.160.3', '198.51.160.4'].map((ip) =>
+        directDo.doInstance.fetch(
+          new Request('https://feedback-quota.internal/check', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ip,
+              maxPerWindow: 10,
+              globalMaxPerWindow: 1,
+              windowMs: 600_000,
+              cooldownMs: 0,
+            }),
+          }),
+        ),
+      ),
+    );
+    const directStatuses = directResults.map((r) => r.status).sort((a, b) => a - b);
+    expect(directStatuses).toEqual([200, 429, 429, 429]);
+    const persisted = directDo.storageMap.get('quota_state_v1') as { global: number[] };
+    expect(persisted.global).toHaveLength(1);
+
+    // Public default Worker fetch must return 404 (DO is internal binding only)
+    const publicDoRes = await feedbackQuotaWorkerDefault.fetch();
+    expect(publicDoRes.status).toBe(404);
+
+    // 2. End-to-end /api/feedback handler + real FeedbackQuotaDO concurrency (3 concurrent IPs, cap=1 -> strictly ONE 201, TWO 429, GitHub called ONCE)
+    __resetFeedbackRateLimitForTests();
+    const realDo = createAsyncDoNamespace();
     const concurrentGhSpy = vi.fn<typeof fetch>().mockImplementation(async () =>
       new Response(JSON.stringify({ number: 88, html_url: 'https://github.com/example-owner/example-private-feedback/issues/88' }), {
         status: 201,
       }),
     );
     globalThis.fetch = concurrentGhSpy;
-    const { env: atomicEnv } = makeEnv({
-      FEEDBACK_GLOBAL_LIMITER: atomicGlobalLimiter,
+    const { env: doEnv } = makeEnv({
+      FEEDBACK_QUOTA_DO: realDo.namespace,
+      FEEDBACK_REQUIRE_SHARED_LIMITER: 'true',
+      FEEDBACK_GLOBAL_LIMIT_MAX: '1',
       FEEDBACK_TELEGRAM_BOT_TOKEN: '',
       FEEDBACK_TELEGRAM_CHAT_ID: '',
     });
-    const [concA, concB] = await Promise.all([
+    const doGet = await feedbackOnRequest({
+      request: new Request('https://webpob.pages.dev/api/feedback', { method: 'GET' }),
+      env: doEnv,
+      waitUntil: () => undefined,
+    });
+    expect(await doGet.json()).toMatchObject({ enabled: true, globalQuotaEnabled: true });
+
+    const [concA, concB, concC] = await Promise.all([
       feedbackOnRequest({
-        request: makeRequest({ category: 'feature', description: 'Concurrent request A' }, '198.51.150.1'),
-        env: atomicEnv,
+        request: makeRequest({ category: 'feature', description: 'Concurrent DO request A' }, '198.51.150.1'),
+        env: doEnv,
         waitUntil: () => undefined,
       }),
       feedbackOnRequest({
-        request: makeRequest({ category: 'feature', description: 'Concurrent request B' }, '198.51.150.2'),
-        env: atomicEnv,
+        request: makeRequest({ category: 'feature', description: 'Concurrent DO request B' }, '198.51.150.2'),
+        env: doEnv,
+        waitUntil: () => undefined,
+      }),
+      feedbackOnRequest({
+        request: makeRequest({ category: 'feature', description: 'Concurrent DO request C' }, '198.51.150.3'),
+        env: doEnv,
         waitUntil: () => undefined,
       }),
     ]);
-    const statuses = [concA.status, concB.status].sort((a, b) => a - b);
-    expect(statuses).toEqual([201, 429]);
+    const statuses = [concA.status, concB.status, concC.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 429, 429]);
     expect(concurrentGhSpy).toHaveBeenCalledTimes(1);
 
-    // Per-IP atomic limiter rejection must NOT consume global limiter budget
-    let globalCalls = 0;
-    const { env: ipFirstEnv } = makeEnv({
-      FEEDBACK_RATE_LIMITER: { async limit() { return { success: false }; } },
-      FEEDBACK_GLOBAL_LIMITER: {
-        async limit() {
-          globalCalls++;
-          return { success: true };
-        },
-      },
+    // Fresh simulated isolate (L1 reset) hitting the SAME shared DO is still blocked globally
+    __resetFeedbackRateLimitForTests();
+    const crossIsolateBlocked = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'Fresh isolate still blocked by DO' }, '198.51.150.99'),
+      env: doEnv,
+      waitUntil: () => undefined,
+    });
+    expect(crossIsolateBlocked.status).toBe(429);
+
+    // 3. Per-IP rejection inside DO does NOT burn global quota
+    const perIpDo = createAsyncDoNamespace();
+    const { env: perIpDoEnv } = makeEnv({
+      FEEDBACK_QUOTA_DO: perIpDo.namespace,
+      FEEDBACK_RATE_LIMIT_MAX: '1',
+      FEEDBACK_GLOBAL_LIMIT_MAX: '2',
+      FEEDBACK_COOLDOWN_SEC: '0',
       FEEDBACK_TELEGRAM_BOT_TOKEN: '',
       FEEDBACK_TELEGRAM_CHAT_ID: '',
     });
+    __resetFeedbackRateLimitForTests();
+    expect(
+      (
+        await feedbackOnRequest({
+          request: makeRequest({ category: 'feature', description: 'IP A first admitted' }, '198.51.170.1'),
+          env: perIpDoEnv,
+          waitUntil: () => undefined,
+        })
+      ).status,
+    ).toBe(201);
+    __resetFeedbackRateLimitForTests();
+    expect(
+      (
+        await feedbackOnRequest({
+          request: makeRequest({ category: 'feature', description: 'IP A second rejected without burning global' }, '198.51.170.1'),
+          env: perIpDoEnv,
+          waitUntil: () => undefined,
+        })
+      ).status,
+    ).toBe(429);
+    __resetFeedbackRateLimitForTests();
+    expect(
+      (
+        await feedbackOnRequest({
+          request: makeRequest({ category: 'feature', description: 'IP B still gets remaining global slot #2' }, '198.51.170.2'),
+          env: perIpDoEnv,
+          waitUntil: () => undefined,
+        })
+      ).status,
+    ).toBe(201);
+
+    // 4. Optional edge per-IP pre-shield rejection must NOT wake/burn FEEDBACK_QUOTA_DO
+    const untouchedDo = createAsyncDoNamespace();
+    const { env: ipShieldFirstEnv } = makeEnv({
+      FEEDBACK_RATE_LIMITER: { async limit() { return { success: false }; } },
+      FEEDBACK_QUOTA_DO: untouchedDo.namespace,
+      FEEDBACK_TELEGRAM_BOT_TOKEN: '',
+      FEEDBACK_TELEGRAM_CHAT_ID: '',
+    });
+    __resetFeedbackRateLimitForTests();
     const ipBlocked = await feedbackOnRequest({
-      request: makeRequest({ category: 'feature', description: 'Blocked by IP atomic limiter' }, '198.51.150.3'),
-      env: ipFirstEnv,
+      request: makeRequest({ category: 'feature', description: 'Blocked by edge per-IP pre-shield' }, '198.51.150.3'),
+      env: ipShieldFirstEnv,
       waitUntil: () => undefined,
     });
     expect(ipBlocked.status).toBe(429);
-    expect(globalCalls).toBe(0);
+    expect(untouchedDo.fetchCalls).toBe(0);
 
-    // Atomic limiter error fails closed with 429
-    const { env: errLimiterEnv } = makeEnv({
-      FEEDBACK_GLOBAL_LIMITER: {
-        async limit() {
-          throw new Error('limiter outage');
-        },
+    // 5. DO outage/error fails closed with 429
+    const { env: errDoEnv } = makeEnv({
+      FEEDBACK_QUOTA_DO: {
+        idFromName: (n) => n,
+        get: () => ({
+          async fetch() {
+            throw new Error('DO outage');
+          },
+        }),
       },
       FEEDBACK_TELEGRAM_BOT_TOKEN: '',
       FEEDBACK_TELEGRAM_CHAT_ID: '',
     });
-    const errLimiterRes = await feedbackOnRequest({
-      request: makeRequest({ category: 'feature', description: 'Limiter failure must fail closed' }, '198.51.150.4'),
-      env: errLimiterEnv,
+    __resetFeedbackRateLimitForTests();
+    const errDoRes = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'DO failure must fail closed' }, '198.51.150.4'),
+      env: errDoEnv,
       waitUntil: () => undefined,
     });
-    expect(errLimiterRes.status).toBe(429);
+    expect(errDoRes.status).toBe(429);
 
-    // FEEDBACK_REQUIRE_SHARED_LIMITER=true fails closed (503 on POST, enabled=false on GET) when no limiter is bound
-    const { env: reqSharedEnv } = makeEnv({
-      FEEDBACK_REQUIRE_SHARED_LIMITER: 'true',
-      FEEDBACK_TELEGRAM_BOT_TOKEN: '',
-      FEEDBACK_TELEGRAM_CHAT_ID: '',
-    });
-    const reqSharedGet = await feedbackOnRequest({
-      request: new Request('https://webpob.pages.dev/api/feedback', { method: 'GET' }),
-      env: reqSharedEnv,
-      waitUntil: () => undefined,
-    });
-    expect((await reqSharedGet.json()) as Record<string, unknown>).toMatchObject({ enabled: false });
-    const reqSharedPost = await feedbackOnRequest({
-      request: makeRequest({ category: 'feature', description: 'Requires shared limiter' }, '198.51.150.5'),
-      env: reqSharedEnv,
-      waitUntil: () => undefined,
-    });
-    expect(reqSharedPost.status).toBe(503);
-    expect(await reqSharedPost.json()).toEqual({ ok: false, code: 'feedback_not_configured' });
+    // 6. FEEDBACK_REQUIRE_SHARED_LIMITER=true REJECTS BOTH missing bindings AND per-IP-only binding (requires FEEDBACK_QUOTA_DO!)
+    for (const partialEnv of [
+      makeEnv({
+        FEEDBACK_REQUIRE_SHARED_LIMITER: 'true',
+        FEEDBACK_TELEGRAM_BOT_TOKEN: '',
+        FEEDBACK_TELEGRAM_CHAT_ID: '',
+      }).env,
+      makeEnv({
+        FEEDBACK_REQUIRE_SHARED_LIMITER: 'true',
+        FEEDBACK_RATE_LIMITER: { async limit() { return { success: true }; } },
+        FEEDBACK_TELEGRAM_BOT_TOKEN: '',
+        FEEDBACK_TELEGRAM_CHAT_ID: '',
+      }).env,
+    ]) {
+      __resetFeedbackRateLimitForTests();
+      const strictGet = await feedbackOnRequest({
+        request: new Request('https://webpob.pages.dev/api/feedback', { method: 'GET' }),
+        env: partialEnv,
+        waitUntil: () => undefined,
+      });
+      expect(await strictGet.json()).toMatchObject({ enabled: false, globalQuotaEnabled: false });
+
+      const strictPost = await feedbackOnRequest({
+        request: makeRequest({ category: 'feature', description: 'Strict mode requires global DO' }, '198.51.150.5'),
+        env: partialEnv,
+        waitUntil: () => undefined,
+      });
+      expect(strictPost.status).toBe(503);
+      expect(await strictPost.json()).toEqual({ ok: false, code: 'feedback_not_configured' });
+    }
 
     // B1 (Round 3): hydrateWorkerCodecData calls loadOfficialTree(game, basePath, tv) in exact param order
     // and fails explicitly if a manifest-declared historical tree fails to load
