@@ -1,0 +1,89 @@
+[
+  {
+    "version": "0.5.2",
+    "date": "2026-12-05",
+    "notes": {
+      "zh-CN": [
+        "新增站内原生问题反馈弹窗：免登录、支持 Ctrl+V 粘贴截图与一键脱敏附带当前构筑",
+        "新增版本更新提醒：检测到新版本时在右上角醒目提示，点击可查看更新内容并按需手动刷新"
+      ],
+      "zh-TW": [
+        "新增站內原生問題回饋彈窗：免登入、支援 Ctrl+V 貼上截圖與一鍵脫敏附帶目前構築",
+        "新增版本更新提醒：偵測到新版本時於右上角醒目提示，點擊可查看更新內容並按需手動重新整理"
+      ],
+      "en": [
+        "Added native in-app Feedback modal with no login required, Ctrl+V screenshot paste, and sanitized build attachment",
+        "Added non-intrusive top-right update indicator with interactive release notes modal and manual refresh control"
+      ]
+    }
+  },
+  {
+    "version": "0.5.1",
+    "date": "2026-12-05",
+    "notes": {
+      "zh-CN": [
+        "PoE 1 永生珠宝查询器新增「希望之线」环形范围过滤与国服市集链接长度预算控制",
+        "PoE 2 修复跨武器组「力量印记」地面增益的源武器、符文与法器效能隔离计算"
+      ],
+      "zh-TW": [
+        "PoE 1 永恆珠寶查詢器新增「希望之線」環形範圍過濾與交易連結長度控制",
+        "PoE 2 修正跨武器組「力量印記」地面增益的源武器、符文與法器效能隔離計算"
+      ],
+      "en": [
+        "PoE 1 Timeless Jewel Finder: added Thread of Hope ring filter and trade URL length budgeting",
+        "PoE 2: fixed cross-weapon-set Sigil of Power ground buff isolation for weapon, rune, and Focus modifiers"
+      ]
+    }
+  },
+  {
+    "version": "0.5.0",
+    "date": "2026-12-04",
+    "notes": {
+      "zh-CN": [
+        "新增稀有/魔法装备词缀一键搜市集弹窗（支持 PoE 1 & PoE 2 国服/国际服与 100%/80% 预设）",
+        "新增永生珠宝天赋树节点悬停与移动端卡片提示，完整覆盖简中/繁中/英文"
+      ],
+      "zh-TW": [
+        "新增稀有/魔法裝備詞綴一鍵搜市集彈窗（支援 PoE 1 & PoE 2 國際服/國服與 100%/80% 預設）",
+        "新增永恆珠寶天賦樹節點懸停與行動端卡片提示，完整覆蓋簡中/繁中/英文"
+      ],
+      "en": [
+        "Added rare/magic item affix Trade search modal for PoE 1 & PoE 2 (Global & CN) with 100%/80% presets",
+        "Added Timeless Jewel passive tree tooltips on desktop and mobile with full EN/zh-CN/zh-TW localization"
+      ]
+    }
+  },
+  {
+    "version": "0.4.9",
+    "date": "2026-12-03",
+    "notes": {
+      "zh-CN": [
+        "重构 PoE 1 与 PoE 2 计算引擎域隔离架构，提升跨版本稳定性",
+        "修复 PoE 2 精魂超额保留诊断信息，准确显示实际所需精魂"
+      ],
+      "zh-TW": [
+        "重構 PoE 1 與 PoE 2 計算引擎域隔離架構，提升跨版本穩定性",
+        "修正 PoE 2 精魂超額保留診斷資訊，準確顯示實際所需精魂"
+      ],
+      "en": [
+        "Isolated PoE 1 and PoE 2 calculation domains with scoped modParser routing",
+        "Fixed PoE 2 over-reserved Spirit diagnostics to display actual demanded Spirit"
+      ]
+    }
+  },
+  {
+    "version": "0.4.8",
+    "date": "2026-12-03",
+    "notes": {
+      "zh-CN": [
+        "补全 100% PoE 1 & PoE 2 基底装备与国服暗金汉化，新增 PoE 2 国服市集检索支持"
+      ],
+      "zh-TW": [
+        "補全 100% PoE 1 & PoE 2 基底裝備與暗金在地化，新增 PoE 2 交易市集檢索支援"
+      ],
+      "en": [
+        "Completed 100% PoE 1 & PoE 2 base item localization and added PoE 2 CN Trade2 search support"
+      ]
+    }
+  }
+]

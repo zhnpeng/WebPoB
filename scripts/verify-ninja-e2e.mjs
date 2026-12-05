@@ -3555,6 +3555,242 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
   });
 }
 
+async function verifyNativeFeedbackModal(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const openFeedbackModal = async (localeLabel) => {
+      if (viewport.mobile) {
+        const menuLocator = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => /菜单|菜單|選單|menu/i.test(b.getAttribute('aria-label') || ''))`;
+        await cdpClick(cdp, viewport, menuLocator, `Open mobile menu (${localeLabel})`);
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-feedback-btn"]'))`, `Mobile feedback button (${localeLabel})`, 10_000);
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-feedback-btn"]')`, `Click mobile feedback button (${localeLabel})`);
+      } else {
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="topbar-feedback-btn"]')`, `Click topbar feedback button (${localeLabel})`);
+      }
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="feedback-modal"]'))`, `Feedback modal (${localeLabel})`, 15_000);
+    };
+
+    // 1. zh-CN flow: open modal, verify 0 overflow, validation fallback, and mocked POST /api/feedback submit -> #FB-88
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await waitForBrowser(cdp, `typeof window.__WEBPOB_STATE__ === 'function' && window.__WEBPOB_STATE__().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'Feedback E2E zh-CN load');
+    await openFeedbackModal('zh-CN');
+
+    const zhCheck = await cdp.evaluate(`(() => {
+      const modal = document.querySelector('[data-testid="feedback-modal"]');
+      return {
+        text: modal ? modal.innerText : '',
+        modalOverflow: modal ? modal.scrollWidth > modal.clientWidth : true,
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
+    if (zhCheck.modalOverflow || zhCheck.pageOverflow) {
+      issues.push(`zh-CN feedback modal overflow: modal=${zhCheck.modalOverflow}, page=${zhCheck.pageOverflow}`);
+    }
+    if (!zhCheck.text.includes('问题反馈与建议')) {
+      issues.push(`zh-CN feedback modal missing title: "${zhCheck.text.slice(0, 120)}"`);
+    }
+
+    // Category pill toggle + short description validation + fallback copy button
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="feedback-category-feature"]')`, 'Select feature category');
+    await fillControl(cdp, `document.querySelector('[data-testid="feedback-description-input"]')`, 'abc');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="feedback-submit-btn"]')`, 'Submit short description');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="feedback-error-alert"]') && document.querySelector('[data-testid="feedback-copy-fallback-btn"]'))`, 'Short description error & fallback copy button', 10_000);
+
+    // Intercept /api/feedback POST to verify client redaction + #FB-88 success card without touching real GitHub/Telegram
+    await cdp.evaluate(`(() => {
+      window.__WEBPOB_FEEDBACK_CAPTURE__ = null;
+      const origFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.endsWith('/api/feedback')) {
+          window.__WEBPOB_FEEDBACK_CAPTURE__ = JSON.parse(String(init && init.body || '{}'));
+          return new Response(JSON.stringify({ ok: true, issueNumber: 88, ticketId: 'FB-88', imagesUploaded: 0 }), {
+            status: 201,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return origFetch(input, init);
+      };
+    })()`);
+
+    await fillControl(cdp, `document.querySelector('[data-testid="feedback-description-input"]')`, 'Testing native feedback modal with POESESSID=secret_leak_check');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="feedback-submit-btn"]')`, 'Submit valid feedback');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="feedback-success-card"]'))`, 'Feedback success card', 10_000);
+
+    const submitVerify = await cdp.evaluate(`(() => {
+      const ticket = document.querySelector('[data-testid="feedback-ticket-id"]')?.textContent?.trim() || '';
+      const captured = window.__WEBPOB_FEEDBACK_CAPTURE__;
+      const modal = document.querySelector('[data-testid="feedback-modal"]');
+      return {
+        ticket,
+        category: captured?.category || '',
+        description: captured?.description || '',
+        hasPobCode: Boolean(captured?.pobCode && captured.pobCode.length > 20),
+        overflow: modal ? modal.scrollWidth > modal.clientWidth : true,
+      };
+    })()`);
+    if (submitVerify.ticket !== '#FB-88') issues.push(`Expected ticket #FB-88, got "${submitVerify.ticket}"`);
+    if (submitVerify.category !== 'feature') issues.push(`Expected category "feature", got "${submitVerify.category}"`);
+    if (submitVerify.description.includes('secret_leak_check') || !submitVerify.description.includes('[REDACTED]')) {
+      issues.push(`Client-side POESESSID redaction failed: "${submitVerify.description}"`);
+    }
+    if (!submitVerify.hasPobCode) issues.push('Attached build PoB code missing from submitted payload');
+    if (submitVerify.overflow) issues.push('Horizontal overflow on feedback success card');
+
+    // 2. zh-TW locale parity + 0 overflow
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
+    await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && typeof window.__WEBPOB_STATE__ === 'function' && window.__WEBPOB_STATE__().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'Feedback E2E zh-TW load');
+    await openFeedbackModal('zh-TW');
+    const twCheck = await cdp.evaluate(`(() => {
+      const modal = document.querySelector('[data-testid="feedback-modal"]');
+      return {
+        text: modal ? modal.innerText : '',
+        modalOverflow: modal ? modal.scrollWidth > modal.clientWidth : true,
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
+    if (twCheck.modalOverflow || twCheck.pageOverflow) {
+      issues.push(`zh-TW feedback modal overflow: modal=${twCheck.modalOverflow}, page=${twCheck.pageOverflow}`);
+    }
+    if (!twCheck.text.includes('問題回饋與建議') || !twCheck.text.includes('送出回饋')) {
+      issues.push(`zh-TW feedback modal missing Traditional Chinese copy: "${twCheck.text.slice(0, 140)}"`);
+    }
+
+    return { submitVerify };
+  });
+}
+
+async function verifyUpdateNotification(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const mockVersionPayload = {
+      version: '9.9.9',
+      gitSha: '9999999',
+      gitTag: 'v9.9.9',
+      branch: 'main',
+      builtAt: '2026-12-06T12:00:00.000Z',
+      changelog: [
+        {
+          version: '9.9.9',
+          date: '2026-12-06',
+          notes: {
+            'zh-CN': ['测试新版本说明：站内反馈与更新日志弹窗上线'],
+            'zh-TW': ['測試新版本說明：站內回饋與更新日誌彈窗上線'],
+            en: ['Test release note: native feedback & update notes modal'],
+          },
+        },
+      ],
+    };
+
+    // Intercept /version.json BEFORE page load so the real update checker detects v9.9.9 passively
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        window.__WEBPOB_NO_RELOAD_TOKEN__ = 'stay-put-' + Math.random().toString(36).slice(2);
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const url = typeof input === 'string' ? input : (input && input.url) || '';
+          if (url.includes('/version.json')) {
+            return new Response(${JSON.stringify(JSON.stringify(mockVersionPayload))}, {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return origFetch(input, init);
+        };
+      })();`,
+    });
+
+    const btnSelector = viewport.mobile
+      ? '[data-testid="mobile-update-btn"]'
+      : '[data-testid="topbar-update-btn"]';
+
+    // 1. zh-CN: verify top-right badge appears passively WITHOUT auto-opening modal or reloading
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await waitForBrowser(cdp, `typeof window.__WEBPOB_STATE__ === 'function' && window.__WEBPOB_STATE__().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'Update E2E zh-CN load');
+    const initialToken = await cdp.evaluate(`window.__WEBPOB_NO_RELOAD_TOKEN__`);
+
+    await waitForBrowser(cdp, `Boolean(document.querySelector('${btnSelector}'))`, `Top-right update button (${viewport.mobile ? 'mobile' : 'desktop'})`, 12_000);
+
+    const passiveCheck = await cdp.evaluate(`(() => {
+      const btn = document.querySelector('${btnSelector}');
+      const rect = btn ? btn.getBoundingClientRect() : null;
+      return {
+        modalAutoOpened: Boolean(document.querySelector('[data-testid="update-notes-modal"]')),
+        token: window.__WEBPOB_NO_RELOAD_TOKEN__,
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        btnText: btn ? btn.textContent?.trim() : '',
+        inTopRight: Boolean(rect && rect.top >= 0 && rect.top < 64 && rect.right <= window.innerWidth + 1 && rect.left > window.innerWidth * 0.45),
+      };
+    })()`);
+    if (passiveCheck.modalAutoOpened) {
+      issues.push('Update modal must NOT auto-open and interrupt user');
+    }
+    if (passiveCheck.token !== initialToken) {
+      issues.push('Page must NOT auto-reload when an update is detected');
+    }
+    if (passiveCheck.pageOverflow) {
+      issues.push('Horizontal overflow after top-right update indicator appeared');
+    }
+    if (!passiveCheck.inTopRight) {
+      issues.push(`Update indicator is not positioned in top-right header: ${JSON.stringify(passiveCheck)}`);
+    }
+
+    // 2. Click top-right indicator -> modal opens with version, zh-CN changelog, and manual refresh button
+    await cdpClick(cdp, viewport, `document.querySelector('${btnSelector}')`, 'Click top-right update indicator');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-notes-modal"]'))`, 'Update notes modal open', 10_000);
+
+    const modalCheck = await cdp.evaluate(`(() => {
+      const modal = document.querySelector('[data-testid="update-notes-modal"]');
+      return {
+        text: modal ? modal.innerText : '',
+        latestBadge: document.querySelector('[data-testid="update-latest-version-badge"]')?.textContent?.trim() || '',
+        hasRefreshBtn: Boolean(document.querySelector('[data-testid="update-refresh-btn"]')),
+        hasLaterBtn: Boolean(document.querySelector('[data-testid="update-later-btn"]')),
+        modalOverflow: modal ? modal.scrollWidth > modal.clientWidth : true,
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
+    if (modalCheck.modalOverflow || modalCheck.pageOverflow) {
+      issues.push(`Update notes modal overflow: modal=${modalCheck.modalOverflow}, page=${modalCheck.pageOverflow}`);
+    }
+    if (!modalCheck.latestBadge.includes('v9.9.9')) {
+      issues.push(`Expected latest version badge v9.9.9, got "${modalCheck.latestBadge}"`);
+    }
+    if (!modalCheck.text.includes('测试新版本说明：站内反馈与更新日志弹窗上线')) {
+      issues.push(`Missing zh-CN changelog text in modal: "${modalCheck.text.slice(0, 180)}"`);
+    }
+    if (!modalCheck.hasRefreshBtn || !modalCheck.hasLaterBtn) {
+      issues.push(`Missing refresh/later buttons: ${JSON.stringify(modalCheck)}`);
+    }
+
+    // 3. Click "Later" -> modal closes without reloading, top-right badge stays accessible
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="update-later-btn"]')`, 'Click Later button');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="update-notes-modal"]')`, 'Update modal closes on Later', 5_000);
+    const afterLater = await cdp.evaluate(`({
+      token: window.__WEBPOB_NO_RELOAD_TOKEN__,
+      btnStillVisible: Boolean(document.querySelector('${btnSelector}')),
+    })`);
+    if (afterLater.token !== initialToken) {
+      issues.push('Clicking Later unexpectedly reloaded the page');
+    }
+    if (!afterLater.btnStillVisible) {
+      issues.push('Top-right update button disappeared after clicking Later');
+    }
+
+    // 4. zh-TW locale parity check
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
+    await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && Boolean(document.querySelector('${btnSelector}'))`, 'Update E2E zh-TW badge', 12_000);
+    await cdpClick(cdp, viewport, `document.querySelector('${btnSelector}')`, 'Open update modal (zh-TW)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-notes-modal"]'))`, 'Update modal (zh-TW)', 10_000);
+    const twText = await cdp.evaluate(`document.querySelector('[data-testid="update-notes-modal"]')?.innerText || ''`);
+    if (!twText.includes('測試新版本說明：站內回饋與更新日誌彈窗上線') || !twText.includes('立即重新整理更新')) {
+      issues.push(`zh-TW update modal missing Traditional Chinese copy: "${twText.slice(0, 180)}"`);
+    }
+
+    return { passiveCheck, modalCheck };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '', gameFilter = 'all') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -3591,6 +3827,10 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
       verifySkillsDpsSortAndSpectre],
     ['both', 'fn-rare-trade-and-timeless-tooltip', 'Dual-game (PoE 1/2, zh-CN/zh-TW) rare affix Trade modal & real pointer Timeless/Tattoo tooltips',
       (port, viewport) => verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFilter)],
+    ['both', 'fn-native-feedback-modal', 'Native Feedback Modal (zh-CN/zh-TW, Desktop/Mobile 0 overflow, sanitization & mocked POST submit)',
+      (port, viewport) => verifyNativeFeedbackModal(port, viewport)],
+    ['both', 'fn-update-notification', 'Top-Right Update Indicator & Changelog Modal (no auto-reload/popup, zh-CN/zh-TW, Desktop/Mobile 0 overflow)',
+      (port, viewport) => verifyUpdateNotification(port, viewport)],
   ];
   const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;
   if (only && !matchedOnly) throw new Error('Unknown functional check: ' + only);

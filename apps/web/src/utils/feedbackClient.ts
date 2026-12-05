@@ -1,0 +1,311 @@
+import type { GameId, Locale } from '@webpob/core';
+import { uiText } from '@webpob/i18n';
+
+export type FeedbackCategory = 'calc' | 'import' | 'i18n-ui' | 'feature';
+
+export interface FeedbackEnvMeta {
+  version: string;
+  gitSha?: string;
+  game: GameId;
+  treeVersion: string;
+  locale: Locale;
+  url?: string;
+  userAgent?: string;
+}
+
+export interface FeedbackAttachment {
+  id: string;
+  name: string;
+  dataUrl: string;
+  sizeBytes: number;
+}
+
+export interface FeedbackSubmitPayload {
+  category: FeedbackCategory;
+  description: string;
+  contact?: string;
+  images: string[];
+  pobCode?: string;
+  website?: string;
+  turnstileToken?: string;
+  meta: FeedbackEnvMeta;
+}
+
+export interface FeedbackSubmitResult {
+  ok: boolean;
+  ticketId?: string;
+  issueNumber?: number;
+  imagesUploaded?: number;
+  code?: string;
+  retryAfterSec?: number;
+}
+
+export const MAX_FEEDBACK_IMAGES = 3;
+export const MAX_COMPRESSED_IMAGE_BYTES = Math.floor(1.2 * 1024 * 1024);
+export const MIN_FEEDBACK_DESCRIPTION_LEN = 5;
+export const MAX_FEEDBACK_DESCRIPTION_LEN = 4000;
+
+const SENSITIVE_KEY_VALUE_RE =
+  /(\b(?:POESESSID|Cookie|Set-Cookie|Authorization|access_token|refresh_token|id_token|token|session_id|session|api_key|apikey|secret)\b\s*[:=]\s*)(?:(?:Bearer|Basic|Token)\s+)?([^\s&;#,`"')}\]]+)/gi;
+
+const SENSITIVE_JSON_FIELD_RE =
+  /("(?:POESESSID|Cookie|Set-Cookie|Authorization|access_token|refresh_token|id_token|token|session_id|session|api_key|apikey|secret)"\s*:\s*")([^"]*)(")/gi;
+
+const AUTH_HEADER_SCHEME_RE = /(\b(?:Bearer|Basic)\s+)([A-Za-z0-9._~+/=-]{8,})/gi;
+
+const KNOWN_SECRET_TOKEN_RE =
+  /\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|AKIA[0-9A-Z]{16})\b/g;
+
+export function redactSensitiveText(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(SENSITIVE_JSON_FIELD_RE, '$1[REDACTED]$3')
+    .replace(SENSITIVE_KEY_VALUE_RE, '$1[REDACTED]')
+    .replace(AUTH_HEADER_SCHEME_RE, '$1[REDACTED]')
+    .replace(KNOWN_SECRET_TOKEN_RE, '[REDACTED]');
+}
+
+export function sanitizePageUrl(rawUrl?: string): string {
+  const value = (rawUrl ?? '').trim();
+  if (!value) return '';
+  const redacted = redactSensitiveText(value);
+  const hashIdx = redacted.indexOf('#pob=');
+  if (hashIdx >= 0 && redacted.length - hashIdx > 64) {
+    return `${redacted.slice(0, hashIdx)}#pob=[TRUNCATED:${redacted.length - hashIdx - 5}chars]`;
+  }
+  return redacted.length > 320 ? `${redacted.slice(0, 260)}...[len=${redacted.length}]` : redacted;
+}
+
+export function getTurnstileSiteKey(override?: string): string {
+  if (override !== undefined) return override.trim();
+  const envVal =
+    typeof import.meta !== 'undefined' &&
+    typeof (import.meta as { env?: Record<string, unknown> }).env?.VITE_TURNSTILE_SITE_KEY === 'string'
+      ? ((import.meta as { env?: Record<string, string> }).env?.VITE_TURNSTILE_SITE_KEY ?? '')
+      : '';
+  return envVal.trim();
+}
+
+export function estimateDataUrlBytes(dataUrl: string): number {
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) return 0;
+  const b64 = dataUrl.slice(comma + 1).replace(/\s+/g, '');
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed to read image data URL'));
+    };
+    reader.onerror = () => reject(new Error('FileReader error'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Image decode failed'));
+    img.src = src;
+  });
+}
+
+/**
+ * Compresses an uploaded/pasted image to WebP (falling back to JPEG) within max 1920px
+ * and <= 1.2 MiB so screenshots stay sharp while uploading cleanly in under 2 seconds.
+ */
+export async function compressImageToDataUrl(
+  file: Blob,
+  opts?: { maxDimension?: number; maxBytes?: number },
+): Promise<{ dataUrl: string; sizeBytes: number }> {
+  const maxDimension = opts?.maxDimension ?? 1920;
+  const maxBytes = opts?.maxBytes ?? MAX_COMPRESSED_IMAGE_BYTES;
+  const rawType = (file.type || '').toLowerCase();
+  if (!/^image\/(png|jpeg|jpg|webp)$/.test(rawType)) {
+    throw new Error('unsupported_image_format');
+  }
+
+  const rawDataUrl = await readBlobAsDataUrl(file);
+  const rawBytes = estimateDataUrlBytes(rawDataUrl);
+
+  // If browser Canvas is unavailable (e.g., SSR/unit test) or file is already tiny WebP/JPEG, return directly
+  if (typeof document === 'undefined') {
+    if (rawBytes > maxBytes) throw new Error('image_too_large');
+    return { dataUrl: rawDataUrl, sizeBytes: rawBytes };
+  }
+
+  try {
+    const img = await loadImageElement(rawDataUrl);
+    const scale = Math.min(1, maxDimension / Math.max(1, img.naturalWidth, img.naturalHeight));
+    const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+    const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+
+    // Preserve small crisp PNG/WebP screenshots when no resize is needed and size is already well below budget
+    if (scale === 1 && rawBytes <= Math.min(maxBytes, 350 * 1024)) {
+      return { dataUrl: rawDataUrl, sizeBytes: rawBytes };
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      if (rawBytes > maxBytes) throw new Error('image_too_large');
+      return { dataUrl: rawDataUrl, sizeBytes: rawBytes };
+    }
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    for (const mime of ['image/webp', 'image/jpeg'] as const) {
+      for (const quality of [0.85, 0.72, 0.58]) {
+        const candidate = canvas.toDataURL(mime, quality);
+        if (!candidate.startsWith(`data:${mime};base64,`)) continue;
+        const sizeBytes = estimateDataUrlBytes(candidate);
+        if (sizeBytes <= maxBytes) {
+          return { dataUrl: candidate, sizeBytes };
+        }
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'image_too_large') throw err;
+    if (rawBytes <= maxBytes) {
+      return { dataUrl: rawDataUrl, sizeBytes: rawBytes };
+    }
+  }
+
+  throw new Error('image_too_large');
+}
+
+export function buildFallbackDiagnosticText(params: {
+  category: FeedbackCategory;
+  description: string;
+  contact?: string;
+  pobCode?: string;
+  meta: FeedbackEnvMeta;
+}): string {
+  const { locale } = params.meta;
+  const cleanDesc = redactSensitiveText(params.description.trim());
+  const cleanContact = redactSensitiveText((params.contact ?? '').trim());
+  const cleanUrl = sanitizePageUrl(params.meta.url);
+  const cleanPob = params.pobCode ? redactSensitiveText(params.pobCode.trim()) : '';
+  const pobSummary =
+    cleanPob.length > 260
+      ? `${cleanPob.slice(0, 180)} ...[total=${cleanPob.length} chars]... ${cleanPob.slice(-60)}`
+      : cleanPob;
+
+  const lines = [
+    uiText(locale, '[WebPoB 问题反馈诊断信息]', '[WebPoB Feedback Diagnostic]', '[WebPoB 問題回饋診斷資訊]'),
+    `${uiText(locale, '分类', 'Category', '分類')}: ${params.category}`,
+    `${uiText(locale, '游戏 / 天赋树', 'Game / Tree', '遊戲 / 天賦樹')}: ${params.meta.game} / ${params.meta.treeVersion}`,
+    `${uiText(locale, '版本', 'Version', '版本')}: ${params.meta.version}${params.meta.gitSha ? ` (${params.meta.gitSha})` : ''}`,
+    `${uiText(locale, '语言', 'Locale', '語言')}: ${locale}`,
+    ...(cleanUrl ? [`${uiText(locale, '页面', 'Page', '頁面')}: ${cleanUrl}`] : []),
+    ...(cleanContact ? [`${uiText(locale, '联系方式', 'Contact', '聯絡方式')}: ${cleanContact}`] : []),
+    ...(cleanDesc ? ['', `${uiText(locale, '问题描述', 'Description', '問題描述')}:`, cleanDesc] : []),
+    ...(pobSummary ? ['', `${uiText(locale, '构筑码（脱敏摘要）', 'Build Code (Sanitized)', '流派碼（脫敏摘要）')}:`, pobSummary] : []),
+  ];
+  return lines.join('\n');
+}
+
+export function formatFeedbackErrorMessage(
+  code: string | undefined,
+  locale: Locale,
+  retryAfterSec?: number,
+): string {
+  switch (code) {
+    case 'description_too_short':
+      return uiText(
+        locale,
+        '请至少填写 5 个字符的问题描述。',
+        'Please enter at least 5 characters in the description.',
+        '請至少填寫 5 個字元的問題描述。',
+      );
+    case 'rate_limited':
+      return uiText(
+        locale,
+        `提交过于频繁，请 ${retryAfterSec ?? 10} 秒后再试。`,
+        `Too many submissions. Please retry in ${retryAfterSec ?? 10}s.`,
+        `提交過於頻繁，請 ${retryAfterSec ?? 10} 秒後再試。`,
+      );
+    case 'turnstile_failed':
+      return uiText(
+        locale,
+        '安全校验未通过，请刷新弹窗后重试。',
+        'Security verification failed. Please retry.',
+        '安全驗證未通過，請重新開啟彈窗後重試。',
+      );
+    case 'image_too_large':
+      return uiText(
+        locale,
+        '单张截图压缩后仍超过 1.2 MB，请裁剪后重试。',
+        'Image exceeds 1.2 MB after compression. Please crop and retry.',
+        '單張截圖壓縮後仍超過 1.2 MB，請裁切後重試。',
+      );
+    case 'unsupported_image_format':
+      return uiText(
+        locale,
+        '仅支持 PNG / JPG / WebP 格式图片。',
+        'Only PNG, JPG, and WebP images are supported.',
+        '僅支援 PNG / JPG / WebP 格式圖片。',
+      );
+    case 'feedback_not_configured':
+      return uiText(
+        locale,
+        '当前环境尚未开启直提服务，可点击下方按钮复制脱敏诊断信息反馈给我们。',
+        'Direct feedback submission is not configured in this environment. Copy the sanitized diagnostic summary below instead.',
+        '目前環境尚未啟用直提服務，可點擊下方按鈕複製脫敏診斷資訊回饋給我們。',
+      );
+    default:
+      return uiText(
+        locale,
+        '提交失败，请稍后重试，或点击下方按钮复制脱敏诊断信息。',
+        'Submission failed. Please retry or copy the sanitized diagnostic summary below.',
+        '提交失敗，請稍後重試，或點擊下方按鈕複製脫敏診斷資訊。',
+      );
+  }
+}
+
+export async function submitFeedbackToApi(
+  payload: FeedbackSubmitPayload,
+  fetchImpl: typeof fetch = fetch,
+): Promise<FeedbackSubmitResult> {
+  const sanitizedPayload: FeedbackSubmitPayload = {
+    ...payload,
+    description: redactSensitiveText(payload.description.trim()),
+    contact: payload.contact ? redactSensitiveText(payload.contact.trim()) : undefined,
+    pobCode: payload.pobCode ? redactSensitiveText(payload.pobCode.trim()) : undefined,
+    meta: {
+      ...payload.meta,
+      url: sanitizePageUrl(payload.meta.url),
+    },
+  };
+
+  try {
+    const res = await fetchImpl('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sanitizedPayload),
+    });
+    const data = (await res.json().catch(() => ({}))) as FeedbackSubmitResult;
+    if (res.ok && data.ok) {
+      return {
+        ok: true,
+        ticketId: data.ticketId,
+        issueNumber: data.issueNumber,
+        imagesUploaded: data.imagesUploaded,
+      };
+    }
+    const retryHeader = Number(res.headers.get('Retry-After') ?? '');
+    return {
+      ok: false,
+      code: data.code || (res.status === 429 ? 'rate_limited' : res.status === 503 ? 'feedback_not_configured' : 'submit_failed'),
+      retryAfterSec: data.retryAfterSec ?? (Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : undefined),
+    };
+  } catch {
+    return { ok: false, code: 'network_error' };
+  }
+}

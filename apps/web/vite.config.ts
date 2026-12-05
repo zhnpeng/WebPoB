@@ -47,12 +47,90 @@ const gitBranch = branchRaw === 'HEAD' ? 'main' : branchRaw;
 const gitTag = readGit('git describe --tags --exact-match', '');
 const builtAt = new Date().toISOString();
 
+interface RawChangelogEntry {
+  version: string;
+  date?: string;
+  notes: {
+    'zh-CN'?: string[];
+    'zh-TW'?: string[];
+    en?: string[];
+  };
+}
+
+function compareSemverBuild(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function loadVersionChangelog(currentVersion: string, currentBuiltAt: string): RawChangelogEntry[] {
+  const normalizedCurrent = currentVersion.replace(/^v/i, '').trim();
+  const entries: RawChangelogEntry[] = [];
+  const changelogPath = path.resolve(__dirname, 'changelog.json');
+  try {
+    const raw = JSON.parse(fs.readFileSync(changelogPath, 'utf8'));
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (item && typeof item.version === 'string' && item.notes && typeof item.notes === 'object') {
+          const ver = item.version.replace(/^v/i, '').trim();
+          if (normalizedCurrent && compareSemverBuild(ver, normalizedCurrent) > 0) {
+            continue;
+          }
+          entries.push({
+            version: ver,
+            date: typeof item.date === 'string' ? item.date : undefined,
+            notes: {
+              'zh-CN': Array.isArray(item.notes['zh-CN']) ? item.notes['zh-CN'].map(String) : undefined,
+              'zh-TW': Array.isArray(item.notes['zh-TW']) ? item.notes['zh-TW'].map(String) : undefined,
+              en: Array.isArray(item.notes.en) ? item.notes.en.map(String) : undefined,
+            },
+          });
+        }
+      }
+    }
+  } catch {
+    // ignore missing/malformed changelog.json
+  }
+
+  if (normalizedCurrent && !entries.some((e) => e.version === normalizedCurrent)) {
+    // Fallback: synthesize from releases.json matching currentVersion if maintainer bumped without editing changelog.json
+    try {
+      const releasesPath = path.resolve(__dirname, '../../releases.json');
+      const rel = JSON.parse(fs.readFileSync(releasesPath, 'utf8')) as {
+        releases?: Array<{ version?: string; notes?: string; deployedAt?: string }>;
+      };
+      const matched = rel.releases?.find((r) => String(r.version ?? '').replace(/^v/i, '') === normalizedCurrent);
+      const fallbackText = typeof matched?.notes === 'string' ? matched.notes.trim() : '';
+      if (fallbackText) {
+        entries.unshift({
+          version: normalizedCurrent,
+          date:
+            typeof matched?.deployedAt === 'string'
+              ? matched.deployedAt.slice(0, 10)
+              : currentBuiltAt.slice(0, 10),
+          notes: { en: [fallbackText] },
+        });
+      }
+    } catch {
+      // ignore fallback errors
+    }
+  }
+
+  return entries.slice(0, 8);
+}
+
 const versionInfo = {
   version: appVersion,
   gitSha,
   gitTag,
   branch: gitBranch,
   builtAt,
+  changelog: loadVersionChangelog(appVersion, builtAt),
 };
 const versionJson = `${JSON.stringify(versionInfo, null, 2)}\n`;
 

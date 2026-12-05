@@ -1,0 +1,396 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildFallbackDiagnosticText,
+  formatFeedbackErrorMessage,
+  redactSensitiveText,
+  sanitizePageUrl,
+  submitFeedbackToApi,
+} from './feedbackClient';
+import {
+  __resetFeedbackRateLimitForTests,
+  onRequest as feedbackOnRequest,
+  type FeedbackFunctionEnv,
+} from '../../functions/api/feedback';
+import { onRequest as mediaOnRequest } from '../../functions/api/feedback-media/[[key]]';
+import type { R2BucketLike } from '../../functions/api/_feedbackCrypto';
+
+// Valid 1x1 transparent PNG (starts with PNG magic bytes 89 50 4E 47 0D 0A 1A 0A)
+const VALID_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+// HTML spoofed with data:image/png header (must be rejected by magic bytes)
+const SPOOFED_PNG_DATA_URL =
+  'data:image/png;base64,' + Buffer.from('<html><script>alert(1)</script></html>').toString('base64');
+
+function createMockR2(): {
+  bucket: R2BucketLike;
+  store: Map<string, { value: Uint8Array | string; contentType?: string }>;
+} {
+  const store = new Map<string, { value: Uint8Array | string; contentType?: string }>();
+  const bucket: R2BucketLike = {
+    async put(key, value, options) {
+      const normalized =
+        value instanceof ArrayBuffer ? new Uint8Array(value) : value;
+      store.set(key, { value: normalized, contentType: options?.httpMetadata?.contentType });
+    },
+    async get(key) {
+      const item = store.get(key);
+      if (!item) return null;
+      const bytes =
+        typeof item.value === 'string' ? new TextEncoder().encode(item.value) : item.value;
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes);
+          controller.close();
+        },
+      });
+      return {
+        body: stream,
+        httpEtag: '"mock-etag"',
+        httpMetadata: { contentType: item.contentType },
+      };
+    },
+  };
+  return { bucket, store };
+}
+
+describe('feedbackClient (native feedback sanitization & API client)', () => {
+  it('redacts POESESSID, Cookie, Authorization, Bearer, token, secret, and GitHub tokens', () => {
+    const syntheticToken = `${'gh'}${'p_'}1234567890abcdef1234567890`;
+    const raw =
+      `Cookie: POESESSID=abc123456; Authorization: Bearer secret_jwt_token_999; token=xyz987; api_key=key_123; ${syntheticToken}`;
+    const cleaned = redactSensitiveText(raw);
+    expect(cleaned).not.toContain('abc123456');
+    expect(cleaned).not.toContain('secret_jwt_token_999');
+    expect(cleaned).not.toContain('xyz987');
+    expect(cleaned).not.toContain('key_123');
+    expect(cleaned).not.toContain(syntheticToken);
+    expect(cleaned).toContain('[REDACTED]');
+  });
+
+  it('sanitizes page URLs without stripping #pob= truncation markers when tokens appear in query', () => {
+    const longPob = 'A'.repeat(120);
+    const url = `https://webpob.pages.dev/?lang=zh-CN&token=leak123#pob=${longPob}`;
+    const out = sanitizePageUrl(url);
+    expect(out).not.toContain('leak123');
+    expect(out).toContain('token=[REDACTED]');
+    expect(out).toContain('#pob=[TRUNCATED:120chars]');
+  });
+
+  it('produces trilingual fallback diagnostics and error messages across EN / zh-CN / zh-TW', () => {
+    const zhTw = buildFallbackDiagnosticText({
+      category: 'calc',
+      description: 'Cookie: POESESSID=secret1 威能法印數值異常',
+      pobCode: 'B'.repeat(400),
+      meta: {
+        version: 'v0.5.2',
+        gitSha: 'abc1234',
+        game: 'poe2',
+        treeVersion: '0_5',
+        locale: 'zh-TW',
+        url: 'https://webpob.pages.dev/?lang=zh-TW',
+      },
+    });
+    expect(zhTw).toContain('[WebPoB 問題回饋診斷資訊]');
+    expect(zhTw).not.toContain('secret1');
+    expect(zhTw).toContain('[total=400 chars]');
+
+    expect(formatFeedbackErrorMessage('rate_limited', 'zh-CN', 15)).toContain('15 秒');
+    expect(formatFeedbackErrorMessage('rate_limited', 'en', 15)).toContain('15s');
+    expect(formatFeedbackErrorMessage('feedback_not_configured', 'zh-TW')).toContain('複製脫敏診斷資訊');
+  });
+
+  it('submits sanitized payloads and handles 201 / 429 / 503 responses gracefully', async () => {
+    const mockFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true, ticketId: 'FB-42', issueNumber: 42, imagesUploaded: 1 }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const ok = await submitFeedbackToApi(
+      {
+        category: 'calc',
+        description: 'POESESSID=leak999 DPS off by 5%',
+        images: [VALID_PNG_DATA_URL],
+        meta: { version: 'v0.5.2', game: 'poe2', treeVersion: '0_5', locale: 'zh-CN' },
+      },
+      mockFetch,
+    );
+    expect(ok).toEqual({ ok: true, ticketId: 'FB-42', issueNumber: 42, imagesUploaded: 1 });
+    const sentBody = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body));
+    expect(sentBody.description).not.toContain('leak999');
+
+    mockFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: false, code: 'rate_limited', retryAfterSec: 12 }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'Retry-After': '12' },
+      }),
+    );
+    const limited = await submitFeedbackToApi(
+      {
+        category: 'calc',
+        description: 'Another report',
+        images: [],
+        meta: { version: 'v0.5.2', game: 'poe2', treeVersion: '0_5', locale: 'zh-CN' },
+      },
+      mockFetch,
+    );
+    expect(limited).toEqual({ ok: false, code: 'rate_limited', retryAfterSec: 12 });
+  });
+});
+
+describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    __resetFeedbackRateLimitForTests();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  function makeEnv(overrides?: Partial<FeedbackFunctionEnv>): {
+    env: FeedbackFunctionEnv;
+    r2: ReturnType<typeof createMockR2>;
+  } {
+    const r2 = createMockR2();
+    const env: FeedbackFunctionEnv = {
+      FEEDBACK_ASSETS: r2.bucket,
+      FEEDBACK_MEDIA_SECRET: '00000000000000000000000000000001',
+      FEEDBACK_GITHUB_TOKEN: 'test-gh-token-placeholder',
+      FEEDBACK_GITHUB_REPO: 'example-owner/example-private-feedback',
+      FEEDBACK_TELEGRAM_BOT_TOKEN: '123456:test-telegram-token',
+      FEEDBACK_TELEGRAM_CHAT_ID: '100000001',
+      FEEDBACK_COOLDOWN_SEC: '0',
+      FEEDBACK_RATE_LIMIT_MAX: '10',
+      ...overrides,
+    };
+    return { env, r2 };
+  }
+
+  function makeRequest(body: Record<string, unknown>, ip = '203.0.113.10'): Request {
+    return new Request('https://webpob.pages.dev/api/feedback', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://webpob.pages.dev',
+        'CF-Connecting-IP': ip,
+      },
+      body: JSON.stringify(body),
+    });
+  }
+
+  it('exposes safe GET capability probe without leaking repo names or secrets', async () => {
+    const { env } = makeEnv();
+    const res = await feedbackOnRequest({
+      request: new Request('https://webpob.pages.dev/api/feedback', { method: 'GET' }),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain('example-private-feedback');
+    expect(text).not.toContain('test-gh-token');
+    expect(JSON.parse(text)).toEqual({
+      ok: true,
+      enabled: true,
+      turnstileEnabled: false,
+      mediaEnabled: true,
+      maxImages: 3,
+    });
+  });
+
+  it('silently swallows honeypot submissions with zero R2 / GitHub / Telegram calls', async () => {
+    const { env, r2 } = makeEnv();
+    const fetchSpy = vi.fn<typeof fetch>();
+    globalThis.fetch = fetchSpy;
+    const res = await feedbackOnRequest({
+      request: makeRequest({
+        category: 'calc',
+        description: 'Spam bot payload',
+        website: 'https://spam.example.test',
+      }),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(res.status).toBe(200);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(r2.store.size).toBe(0);
+  });
+
+  it('rejects spoofed image payloads via magic-byte verification', async () => {
+    const { env } = makeEnv();
+    const res = await feedbackOnRequest({
+      request: makeRequest({
+        category: 'calc',
+        description: 'Screenshot looks wrong in PoE 2',
+        images: [SPOOFED_PNG_DATA_URL],
+      }),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, code: 'unsupported_image_format' });
+  });
+
+  it('stores screenshots & PoB code in private R2, creates private GitHub Issue, pushes Telegram, and serves HMAC-signed media', async () => {
+    const { env, r2 } = makeEnv();
+    const pending: Promise<unknown>[] = [];
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('api.github.com/repos/example-owner/example-private-feedback/issues')) {
+        return new Response(
+          JSON.stringify({
+            number: 77,
+            html_url: 'https://github.com/example-owner/example-private-feedback/issues/77',
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('api.telegram.org/bot')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    globalThis.fetch = fetchSpy;
+
+    const res = await feedbackOnRequest({
+      request: makeRequest({
+        category: 'calc',
+        description: 'Sigil of Power stage 4 mismatch (POESESSID=secret_should_vanish)',
+        contact: 'bilibili_tester',
+        images: [VALID_PNG_DATA_URL],
+        pobCode: 'eJzVTEST_POB_CODE_SAMPLE',
+        meta: {
+          version: 'v0.5.2',
+          gitSha: '1234abc',
+          game: 'poe2',
+          treeVersion: '0_5',
+          locale: 'zh-CN',
+          url: 'https://webpob.pages.dev/?lang=zh-CN#pob=SECRET',
+        },
+      }),
+      env,
+      waitUntil: (p) => pending.push(p),
+    });
+    await Promise.all(pending);
+
+    expect(res.status).toBe(201);
+    const json = (await res.json()) as Record<string, unknown>;
+    expect(json).toEqual({
+      ok: true,
+      issueNumber: 77,
+      ticketId: 'FB-77',
+      imagesUploaded: 1,
+    });
+    // Must NEVER leak private GitHub repo name or issue URL in public HTTP response
+    expect(JSON.stringify(json)).not.toContain('example-private-feedback');
+
+    // Verify R2 stored 1 PNG screenshot + 1 build text file
+    const keys = [...r2.store.keys()];
+    const imgKey = keys.find((k) => k.startsWith('screenshots/') && k.endsWith('.png'));
+    const buildKey = keys.find((k) => k.startsWith('builds/') && k.endsWith('.txt'));
+    expect(imgKey).toBeDefined();
+    expect(buildKey).toBeDefined();
+
+    // Verify GitHub Issue body redacted POESESSID and embedded signed media URL
+    const ghCall = fetchSpy.mock.calls.find(([u]) => String(u).includes('api.github.com'));
+    expect(ghCall).toBeDefined();
+    const ghBody = JSON.parse(String(ghCall![1]?.body)) as { title: string; body: string; labels: string[] };
+    expect(ghBody.title).toContain('[CALC][POE2]');
+    expect(ghBody.body).not.toContain('secret_should_vanish');
+    expect(ghBody.body).toContain('[REDACTED]');
+    expect(ghBody.labels).toEqual(['user-feedback', 'calc', 'poe2', 'zh-CN']);
+    const signedUrlMatch = ghBody.body.match(/https:\/\/webpob\.pages\.dev\/api\/feedback-media\/([^)\s]+)/);
+    expect(signedUrlMatch).toBeTruthy();
+
+    // Verify Telegram Bot notification fired with private issue link
+    const tgCall = fetchSpy.mock.calls.find(([u]) => String(u).includes('api.telegram.org'));
+    expect(tgCall).toBeDefined();
+    const tgPayload = JSON.parse(String(tgCall![1]?.body)) as { chat_id: string; text: string };
+    expect(tgPayload.chat_id).toBe('100000001');
+    expect(tgPayload.text).toContain('FB-77');
+    expect(tgPayload.text).toContain('issues/77');
+
+    // Verify signed media endpoint serves the image with valid sig and blocks invalid sig
+    const fullSignedUrl = signedUrlMatch![0]!;
+    const mediaOk = await mediaOnRequest({
+      request: new Request(fullSignedUrl, { method: 'GET' }),
+      params: { key: imgKey! },
+      env: { FEEDBACK_ASSETS: env.FEEDBACK_ASSETS, FEEDBACK_MEDIA_SECRET: env.FEEDBACK_MEDIA_SECRET },
+    });
+    expect(mediaOk.status).toBe(200);
+    expect(mediaOk.headers.get('Content-Type')).toBe('image/png');
+    expect(mediaOk.headers.get('X-Content-Type-Options')).toBe('nosniff');
+
+    const badSigUrl = fullSignedUrl.replace(/sig=[0-9a-f]{64}/, `sig=${'0'.repeat(64)}`);
+    const mediaDenied = await mediaOnRequest({
+      request: new Request(badSigUrl, { method: 'GET' }),
+      params: { key: imgKey! },
+      env: { FEEDBACK_ASSETS: env.FEEDBACK_ASSETS, FEEDBACK_MEDIA_SECRET: env.FEEDBACK_MEDIA_SECRET },
+    });
+    expect(mediaDenied.status).toBe(403);
+  });
+
+  it('allows 10 submissions per 10 minutes per IP by default and rate-limits the 11th (plus cooldown & optional Turnstile)', async () => {
+    const { env } = makeEnv({ FEEDBACK_TELEGRAM_BOT_TOKEN: '', FEEDBACK_TELEGRAM_CHAT_ID: '' });
+    let nextIssue = 1;
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async () => {
+      const num = nextIssue++;
+      return new Response(
+        JSON.stringify({
+          number: num,
+          html_url: `https://github.com/example-owner/example-private-feedback/issues/${num}`,
+        }),
+        { status: 201 },
+      );
+    });
+
+    for (let i = 0; i < 10; i++) {
+      const res = await feedbackOnRequest({
+        request: makeRequest({ category: 'feature', description: `Feature idea number ${i + 1}` }, '203.0.113.55'),
+        env,
+        waitUntil: () => undefined,
+      });
+      expect(res.status).toBe(201);
+    }
+
+    const eleventh = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'Eleventh request within 10 min' }, '203.0.113.55'),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(eleventh.status).toBe(429);
+    expect(eleventh.headers.get('Retry-After')).toBeTruthy();
+
+    // Default 5s anti-double-click cooldown blocks immediate second submit from same IP
+    const { env: cooldownEnv } = makeEnv({
+      FEEDBACK_COOLDOWN_SEC: undefined,
+      FEEDBACK_TELEGRAM_BOT_TOKEN: '',
+      FEEDBACK_TELEGRAM_CHAT_ID: '',
+    });
+    const firstCooldown = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'First submission before cooldown' }, '203.0.113.77'),
+      env: cooldownEnv,
+      waitUntil: () => undefined,
+    });
+    expect(firstCooldown.status).toBe(201);
+    const secondCooldown = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'Immediate duplicate click' }, '203.0.113.77'),
+      env: cooldownEnv,
+      waitUntil: () => undefined,
+    });
+    expect(secondCooldown.status).toBe(429);
+
+    // Optional Turnstile: enforced when TURNSTILE_SECRET_KEY is configured
+    const { env: tsEnv } = makeEnv({ TURNSTILE_SECRET_KEY: 'test-turnstile-secret' });
+    const tsFail = await feedbackOnRequest({
+      request: makeRequest({ category: 'calc', description: 'Missing turnstile token' }, '203.0.113.99'),
+      env: tsEnv,
+      waitUntil: () => undefined,
+    });
+    expect(tsFail.status).toBe(403);
+    expect(await tsFail.json()).toEqual({ ok: false, code: 'turnstile_failed' });
+  });
+});

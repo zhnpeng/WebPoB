@@ -6,7 +6,15 @@ compatibility_date = "2025-01-01"
 binding = "TIMELESS_LUTS"
 bucket_name = "webpob-timeless-luts"
 
+[[r2_buckets]]
+binding = "FEEDBACK_ASSETS"
+bucket_name = "webpob-feedback"
+
 [env.preview]
 [[env.preview.r2_buckets]]
 binding = "TIMELESS_LUTS"
 bucket_name = "webpob-timeless-luts"
+
+[[env.preview.r2_buckets]]
+binding = "FEEDBACK_ASSETS"
+bucket_name = "webpob-feedback"

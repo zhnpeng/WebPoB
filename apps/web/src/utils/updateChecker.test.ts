@@ -1,0 +1,135 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  compareSemver,
+  detectAppUpdate,
+  fetchLatestVersionPayload,
+  getLocalizedReleaseNotes,
+  normalizeRemoteVersionPayload,
+  type RemoteVersionPayload,
+} from './updateChecker';
+
+describe('updateChecker', () => {
+  it('compares semver strings accurately including optional v prefix', () => {
+    expect(compareSemver('0.5.2', '0.5.1')).toBe(1);
+    expect(compareSemver('v0.5.1', '0.5.2')).toBe(-1);
+    expect(compareSemver('v0.5.2', '0.5.2')).toBe(0);
+    expect(compareSemver('0.10.0', '0.9.9')).toBe(1);
+    expect(compareSemver('1.0.0', '0.99.99')).toBe(1);
+  });
+
+  it('normalizes valid /version.json payloads and rejects malformed responses', () => {
+    expect(normalizeRemoteVersionPayload(null)).toBeNull();
+    expect(normalizeRemoteVersionPayload({ version: 'not-a-semver' })).toBeNull();
+
+    const parsed = normalizeRemoteVersionPayload({
+      version: 'v0.5.2',
+      gitSha: 'abc1234',
+      builtAt: '2026-12-05T12:00:00Z',
+      changelog: [
+        {
+          version: 'v0.5.2',
+          date: '2026-12-05',
+          notes: {
+            'zh-CN': ['新增原生反馈弹窗'],
+            'zh-TW': ['新增原生回饋彈窗'],
+            en: ['Added native feedback modal'],
+          },
+        },
+        { version: 'bad', notes: {} },
+      ],
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed?.version).toBe('0.5.2');
+    expect(parsed?.changelog).toHaveLength(1);
+    expect(parsed?.changelog?.[0]?.version).toBe('0.5.2');
+  });
+
+  it('collects multi-version changelog entries between currentVersion and latestVersion (newest first)', () => {
+    const remote: RemoteVersionPayload = {
+      version: '0.5.2',
+      gitSha: 'f00ba11',
+      builtAt: '2026-12-05T12:00:00Z',
+      changelog: [
+        { version: '0.5.0', date: '2026-12-04', notes: { 'zh-CN': ['旧版本 0.5.0'] } },
+        { version: '0.5.2', date: '2026-12-05', notes: { 'zh-CN': ['新版本 0.5.2'] } },
+        { version: '0.5.1', date: '2026-12-05', notes: { 'zh-CN': ['中间版本 0.5.1'] } },
+        { version: '0.5.3', date: '2026-12-06', notes: { 'zh-CN': ['未发布版本 0.5.3'] } },
+      ],
+    };
+
+    const update = detectAppUpdate({ version: '0.5.0', gitSha: 'd936224' }, remote);
+    expect(update).not.toBeNull();
+    expect(update?.latestVersion).toBe('0.5.2');
+    expect(update?.isSameVersionHotfix).toBe(false);
+    expect(update?.entries.map((e) => e.version)).toEqual(['0.5.2', '0.5.1']);
+  });
+
+  it('detects same-version hotfixes via gitSha while ignoring dev builds and downgrades', () => {
+    const remote: RemoteVersionPayload = {
+      version: '0.5.2',
+      gitSha: '2222222',
+      changelog: [{ version: '0.5.2', notes: { en: ['Hotfix build'] } }],
+    };
+
+    // Same version + different real SHA -> detected as hotfix
+    const hotfix = detectAppUpdate({ version: '0.5.2', gitSha: '1111111' }, remote);
+    expect(hotfix).not.toBeNull();
+    expect(hotfix?.isSameVersionHotfix).toBe(true);
+    expect(hotfix?.entries).toHaveLength(1);
+
+    // Same version + same SHA -> no update
+    expect(detectAppUpdate({ version: '0.5.2', gitSha: '2222222' }, remote)).toBeNull();
+
+    // Local dev placeholder SHA -> no false positive
+    expect(detectAppUpdate({ version: '0.5.2', gitSha: 'dev' }, remote)).toBeNull();
+
+    // Older remote version (e.g. stale edge cache) -> never prompt downgrade
+    expect(detectAppUpdate({ version: '0.5.3', gitSha: '3333333' }, remote)).toBeNull();
+  });
+
+  it('resolves localized changelog bullets with graceful fallback across zh-CN / zh-TW / en', () => {
+    const trilingual = {
+      version: '0.5.2',
+      notes: {
+        'zh-CN': ['简体更新说明'],
+        'zh-TW': ['繁體更新說明'],
+        en: ['English release note'],
+      },
+    };
+    expect(getLocalizedReleaseNotes(trilingual, 'zh-CN')).toEqual(['简体更新说明']);
+    expect(getLocalizedReleaseNotes(trilingual, 'zh-TW')).toEqual(['繁體更新說明']);
+    expect(getLocalizedReleaseNotes(trilingual, 'en')).toEqual(['English release note']);
+
+    const enOnly = { version: '0.5.2', notes: { en: ['English fallback'] } };
+    expect(getLocalizedReleaseNotes(enOnly, 'zh-CN')).toEqual(['English fallback']);
+    expect(getLocalizedReleaseNotes(enOnly, 'zh-TW')).toEqual(['English fallback']);
+
+    const cnOnly = { version: '0.5.2', notes: { 'zh-CN': ['仅简体'] } };
+    expect(getLocalizedReleaseNotes(cnOnly, 'zh-TW')).toEqual(['仅简体']);
+    expect(getLocalizedReleaseNotes(cnOnly, 'en')).toEqual(['仅简体']);
+  });
+
+  it('fetches /version.json with cache: no-store and returns null gracefully on non-JSON or network errors', async () => {
+    const okFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ version: '0.5.2', gitSha: 'abcdef1', changelog: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const payload = await fetchLatestVersionPayload(okFetch);
+    expect(payload?.version).toBe('0.5.2');
+    expect(okFetch).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/version\.json\?_=\d+$/),
+      expect.objectContaining({ cache: 'no-store' }),
+    );
+
+    const htmlFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response('<html>502</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+    );
+    expect(await fetchLatestVersionPayload(htmlFetch)).toBeNull();
+
+    const failFetch = vi.fn<typeof fetch>().mockRejectedValue(new Error('offline'));
+    expect(await fetchLatestVersionPayload(failFetch)).toBeNull();
+  });
+});

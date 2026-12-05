@@ -1,14 +1,21 @@
 import { Suspense, useMemo, useState } from 'react';
-import { Check, ChevronDown, Download, FileText, FolderOpen, Globe, Image as ImageIcon, Link2, Menu, PlusCircle, Redo2, RotateCcw, Search, Swords, Undo2, X } from 'lucide-react';
+import { Check, ChevronDown, Download, FileText, FolderOpen, Globe, Image as ImageIcon, Link2, Menu, MessageSquarePlus, PlusCircle, Redo2, RotateCcw, Search, Sparkles, Swords, Undo2, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import { getAvailableBloodlinesForTree, getClassesForGame, getTreeForGame, type BloodlineAscendancyDef } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
+import { useAppUpdateChecker } from '../utils/updateChecker';
 import { GitHubStarButton } from './GitHubStarButton';
 
 const BuildLibraryModal = lazyWithRetry(() =>
   import('./BuildLibraryModal').then((m) => ({ default: m.BuildLibraryModal })),
+);
+const FeedbackModal = lazyWithRetry(() =>
+  import('./FeedbackModal').then((m) => ({ default: m.FeedbackModal })),
+);
+const UpdateNotesModal = lazyWithRetry(() =>
+  import('./UpdateNotesModal').then((m) => ({ default: m.UpdateNotesModal })),
 );
 
 const LOCALE_OPTIONS: ReadonlyArray<{ id: Locale; shortLabel: string; label: string; sub: string }> = [
@@ -48,11 +55,17 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     createNewBuild,
   } = useWebPobStore();
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [cardMenuOpen, setCardMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
+  const availableUpdate = useAppUpdateChecker({
+    currentVersion: APP_VERSION,
+    currentGitSha: GIT_SHA,
+  });
   const currentLocaleOption = LOCALE_OPTIONS.find((o) => o.id === locale) ?? LOCALE_OPTIONS[0]!;
 
   const classes = getClassesForGame(build.game);
@@ -153,6 +166,27 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
 
         <div className="flex items-center gap-1 shrink-0">
           {betaBadge}
+          {availableUpdate && (
+            <button
+              type="button"
+              data-testid="mobile-update-btn"
+              onClick={() => setUpdateModalOpen(true)}
+              title={uiText(
+                locale,
+                `发现新版本 v${availableUpdate.latestVersion}，点击查看更新内容`,
+                `New version v${availableUpdate.latestVersion} available — tap to view changes`,
+                `發現新版本 v${availableUpdate.latestVersion}，點擊查看更新內容`,
+              )}
+              className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/75 shadow-[0_0_10px_rgba(245,158,11,0.28)] transition cursor-pointer whitespace-nowrap"
+              aria-label={uiText(locale, '发现新版本，查看更新内容', 'New version available, view release notes', '發現新版本，查看更新內容')}
+            >
+              <span className="relative flex h-1.5 w-1.5 shrink-0">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-400" />
+              </span>
+              <span>{uiText(locale, '更新', 'New', '更新')}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleCopyShareUrl()}
@@ -456,6 +490,19 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 <span className="truncate">{t(locale, 'topbar.newBuild')}</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              data-testid="mobile-feedback-btn"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setFeedbackOpen(true);
+              }}
+              className="w-full flex items-center justify-center gap-2 rounded px-3 py-2 text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 cursor-pointer"
+            >
+              <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+              <span>{uiText(locale, '问题反馈 / 建议', 'Feedback / Report Bug', '問題回饋 / 建議')}</span>
+            </button>
 
             <GitHubStarButton
               locale={locale}
@@ -813,12 +860,69 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           )}
         </div>
 
+        <button
+          type="button"
+          data-testid="topbar-feedback-btn"
+          onClick={() => setFeedbackOpen(true)}
+          title={uiText(locale, '问题反馈与建议（免登录直提，支持贴图）', 'Feedback & Bug Report (no login, screenshot paste)', '問題回饋與建議（免登入直提，支援貼圖）')}
+          className="flex items-center gap-1 rounded px-2 py-1 text-xs text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 transition cursor-pointer"
+        >
+          <MessageSquarePlus className="w-3.5 h-3.5" />
+          <span className="hidden 2xl:inline">{uiText(locale, '反馈', 'Feedback', '回饋')}</span>
+        </button>
+
         <GitHubStarButton locale={locale} />
+
+        {availableUpdate && (
+          <button
+            type="button"
+            data-testid="topbar-update-btn"
+            onClick={() => setUpdateModalOpen(true)}
+            title={uiText(
+              locale,
+              `发现新版本 v${availableUpdate.latestVersion}，点击查看更新内容与刷新`,
+              `New version v${availableUpdate.latestVersion} available — click to view changes`,
+              `發現新版本 v${availableUpdate.latestVersion}，點擊查看更新內容與重新整理`,
+            )}
+            className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold text-amber-100 bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/80 shadow-[0_0_14px_rgba(245,158,11,0.3)] transition cursor-pointer whitespace-nowrap"
+          >
+            <span className="relative flex h-2 w-2 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400" />
+            </span>
+            <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>
+              {uiText(locale, '有更新', 'Update', '有更新')}
+              <span className="hidden xl:inline font-mono ml-1 text-amber-200">
+                v{availableUpdate.latestVersion}
+              </span>
+            </span>
+          </button>
+        )}
       </div>
       </div>
       {libraryOpen && (
         <Suspense fallback={null}>
           <BuildLibraryModal open={libraryOpen} onClose={() => setLibraryOpen(false)} />
+        </Suspense>
+      )}
+      {feedbackOpen && (
+        <Suspense fallback={null}>
+          <FeedbackModal
+            open={feedbackOpen}
+            onClose={() => setFeedbackOpen(false)}
+            appVersion={APP_VERSION}
+            gitSha={GIT_SHA}
+          />
+        </Suspense>
+      )}
+      {updateModalOpen && availableUpdate && (
+        <Suspense fallback={null}>
+          <UpdateNotesModal
+            open={updateModalOpen}
+            update={availableUpdate}
+            onClose={() => setUpdateModalOpen(false)}
+          />
         </Suspense>
       )}
     </header>
