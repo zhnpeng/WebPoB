@@ -1,4 +1,4 @@
-import type { Build, GameId, Item, Locale } from '@webpob/core';
+import type { Build, GameId, Item, Locale, SkillGroup, TreeSpec } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
 
 export type FeedbackCategory = 'calc' | 'import' | 'i18n-ui' | 'feature';
@@ -64,9 +64,90 @@ const AUTH_HEADER_SCHEME_RE = /(\b(?:Bearer|Basic)\s+)([A-Za-z0-9._~+/=-]{8,})/g
 const KNOWN_SECRET_TOKEN_RE =
   /\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|AKIA[0-9A-Z]{16})\b/g;
 
+const SENSITIVE_KEY_NAME_RE =
+  /^(?:poesessid|cookie|set-cookie|authorization|access_token|refresh_token|id_token|token|session_id|session|api_key|apikey|secret)$/i;
+
+const INLINE_URL_RE = /https?:\/\/[^\s<>"'`)\]}]+/gi;
+
+function redactJsonValueRecursive(val: unknown, depth: number): unknown {
+  if (depth > 6 || val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) {
+    return val.map((item) => redactJsonValueRecursive(item, depth + 1));
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (SENSITIVE_KEY_NAME_RE.test(k.trim())) {
+      out[k] = '[REDACTED]';
+    } else if (typeof v === 'string' && v.startsWith('{') && v.endsWith('}') && v.length <= 8192) {
+      try {
+        const nested = JSON.parse(v);
+        out[k] = JSON.stringify(redactJsonValueRecursive(nested, depth + 1));
+      } catch {
+        out[k] = v;
+      }
+    } else {
+      out[k] = redactJsonValueRecursive(v, depth + 1);
+    }
+  }
+  return out;
+}
+
+function redactSemanticJsonLine(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}') || trimmed.length > 32_768) {
+    return line;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object') {
+      return JSON.stringify(redactJsonValueRecursive(parsed, 0));
+    }
+  } catch {
+    // Not a standalone JSON object line; fall through to regex passes
+  }
+  return line;
+}
+
+function redactUrlsInText(raw: string): string {
+  return raw.replace(INLINE_URL_RE, (match) => {
+    try {
+      const parsed = new URL(match);
+      let mutated = false;
+      if (parsed.username || parsed.password) {
+        parsed.username = '';
+        parsed.password = '';
+        mutated = true;
+      }
+      const entries = [...parsed.searchParams.entries()];
+      if (entries.length > 0) {
+        for (const [k] of entries) {
+          let decodedKey = k;
+          try {
+            decodedKey = decodeURIComponent(k);
+          } catch {
+            // keep raw key
+          }
+          if (SENSITIVE_KEY_NAME_RE.test(decodedKey.trim())) {
+            parsed.searchParams.set(k, '[REDACTED]');
+            mutated = true;
+          }
+        }
+      }
+      return mutated ? parsed.toString() : match;
+    } catch {
+      return match;
+    }
+  });
+}
+
 export function redactSensitiveText(raw: string): string {
   if (!raw) return '';
-  return raw
+  const semanticJson = raw
+    .split('\n')
+    .map((line) => redactSemanticJsonLine(line))
+    .join('\n');
+  const semanticUrls = redactUrlsInText(semanticJson);
+  return semanticUrls
     .replace(PRIVATE_KEY_BLOCK_RE, '[REDACTED_PRIVATE_KEY]')
     .replace(SENSITIVE_HEADER_LINE_RE, '$1$2[REDACTED]')
     .replace(SENSITIVE_JSON_FIELD_RE, '$1[REDACTED]$3')
@@ -76,7 +157,7 @@ export function redactSensitiveText(raw: string): string {
 }
 
 /**
- * Strict allowlist URL sanitizer: keeps ONLY origin + pathname + optional `?lang=`,
+ * Strict fail-closed allowlist URL sanitizer: keeps ONLY origin + pathname + optional `?lang=`,
  * stripping userinfo (`user:pass@`), `?import=...`, unknown query params, and `#pob=...` hashes.
  */
 export function sanitizePageUrl(rawUrl?: string): string {
@@ -94,9 +175,34 @@ export function sanitizePageUrl(rawUrl?: string): string {
       lang && /^(?:zh-CN|zh-TW|en)$/i.test(lang) ? `?lang=${encodeURIComponent(lang)}` : '';
     return `${safeOrigin}${safePath}${safeQuery}`;
   } catch {
-    const stripped = redactSensitiveText(value).split(/[?#]/)[0] ?? '';
-    return stripped.slice(0, 200);
+    return '';
   }
+}
+
+function sanitizeTreeSpecForFeedback(spec: TreeSpec): TreeSpec {
+  let sanitizedOverrides: TreeSpec['nodeOverrides'] | undefined;
+  if (spec.nodeOverrides) {
+    sanitizedOverrides = {};
+    for (const [nodeIdStr, ov] of Object.entries(spec.nodeOverrides)) {
+      sanitizedOverrides[Number(nodeIdStr)] = {
+        ...(ov.name ? { name: redactSensitiveText(ov.name) } : {}),
+        stats: ov.stats.map((line) => redactSensitiveText(line)),
+      };
+    }
+  }
+  return {
+    ...spec,
+    title: redactSensitiveText(spec.title),
+    ...(sanitizedOverrides ? { nodeOverrides: sanitizedOverrides } : {}),
+  };
+}
+
+function sanitizeSkillGroupForFeedback(group: SkillGroup): SkillGroup {
+  return {
+    ...group,
+    ...(group.label ? { label: redactSensitiveText(group.label) } : {}),
+    ...(group.source ? { source: redactSensitiveText(group.source) } : {}),
+  };
 }
 
 function sanitizeItemForFeedback(item: Item): Item {
@@ -116,8 +222,9 @@ function sanitizeItemForFeedback(item: Item): Item {
 
 /**
  * Produces a diagnostic copy of the current build BEFORE zlib/Base64 encoding:
- * strips `build.notes` completely and scrubs common credentials from free-text fields
- * while preserving full calculation state for bug reproduction.
+ * strips `build.notes` completely and scrubs common credentials from ALL exported free-text
+ * fields (including active `build.tree`, `treeSpecs`, `nodeOverrides`, `skills.source`, items,
+ * and `customMods`) while preserving full calculation state for bug reproduction.
  */
 export function createSanitizedBuildForFeedback(build: Build): Build {
   const sanitizedItems: Record<string, Item> = {};
@@ -129,17 +236,12 @@ export function createSanitizedBuildForFeedback(build: Build): Build {
     ...build,
     name: redactSensitiveText(build.name),
     notes: '',
+    tree: sanitizeTreeSpecForFeedback(build.tree),
     items: sanitizedItems,
-    skills: build.skills.map((group) => ({
-      ...group,
-      ...(group.label ? { label: redactSensitiveText(group.label) } : {}),
-    })),
+    skills: build.skills.map((group) => sanitizeSkillGroupForFeedback(group)),
     ...(build.treeSpecs
       ? {
-          treeSpecs: build.treeSpecs.map((spec) => ({
-            ...spec,
-            title: redactSensitiveText(spec.title),
-          })),
+          treeSpecs: build.treeSpecs.map((spec) => sanitizeTreeSpecForFeedback(spec)),
         }
       : {}),
     ...(build.itemSets
@@ -155,10 +257,7 @@ export function createSanitizedBuildForFeedback(build: Build): Build {
           skillSets: build.skillSets.map((set) => ({
             ...set,
             title: redactSensitiveText(set.title),
-            skills: set.skills.map((group) => ({
-              ...group,
-              ...(group.label ? { label: redactSensitiveText(group.label) } : {}),
-            })),
+            skills: set.skills.map((group) => sanitizeSkillGroupForFeedback(group)),
           })),
         }
       : {}),

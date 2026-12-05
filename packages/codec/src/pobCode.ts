@@ -590,6 +590,11 @@ export const MAX_POB_ENCODED_CHARS = 2 * 1024 * 1024;
 export const MAX_POB_COMPRESSED_BYTES = 1_572_864;
 export const MAX_POB_INFLATED_BYTES = 8 * 1024 * 1024;
 export const MAX_POB_XML_CHARS = 8 * 1024 * 1024;
+export const MAX_XML_ITEMS = 1000;
+export const MAX_XML_SKILL_GROUPS = 256;
+export const MAX_XML_GEMS_PER_GROUP = 64;
+export const MAX_XML_MINION_IDS = 128;
+export const MAX_XML_CONFIG_INPUTS = 1000;
 const INFLATE_INPUT_SLICE_BYTES = 64 * 1024;
 const REMOTE_BUILD_FETCH_TIMEOUT_MS = 20_000;
 
@@ -802,7 +807,12 @@ export function xmlToBuild(xml: string): Build {
   const numIdToItemId = new Map<string, string>();
   const itemRegex = /<Item\b([^>]*)>([\s\S]*?)<\/Item>/gi;
   let itemMatch: RegExpExecArray | null;
+  let itemCount = 0;
   while ((itemMatch = itemRegex.exec(xml)) !== null) {
+    itemCount++;
+    if (itemCount > MAX_XML_ITEMS) {
+      throw new Error(`PoB XML exceeds maximum allowed <Item> count (${MAX_XML_ITEMS}).`);
+    }
     const attrs = parseAttributes(itemMatch[1]!);
     const numId = attrs.id ?? String(numIdToItemId.size + 1);
     const body = unescapeXml(itemMatch[2] ?? '').trim();
@@ -1045,6 +1055,9 @@ export function xmlToBuild(xml: string): Build {
     let groupCounter = 1;
     while ((skillMatch = skillRegex.exec(blockXml)) !== null) {
       xmlOrdinal++;
+      if (xmlOrdinal > MAX_XML_SKILL_GROUPS) {
+        throw new Error(`PoB XML exceeds maximum allowed <Skill> group count (${MAX_XML_SKILL_GROUPS}).`);
+      }
       const attrs = parseAttributes(skillMatch[1]!);
       const inner = skillMatch[2] ?? '';
       const gems: GemInstance[] = [];
@@ -1052,7 +1065,12 @@ export function xmlToBuild(xml: string): Build {
       const gemRegex = /<Gem(?=\s|>|\/)([^>]*?)(?:\/>|>([\s\S]*?)<\/Gem>)/gi;
       let gemMatch: RegExpExecArray | null;
       let gemCounter = 1;
+      let gemCount = 0;
       while ((gemMatch = gemRegex.exec(inner)) !== null) {
+        gemCount++;
+        if (gemCount > MAX_XML_GEMS_PER_GROUP) {
+          throw new Error(`PoB XML exceeds maximum allowed <Gem> count per group (${MAX_XML_GEMS_PER_GROUP}).`);
+        }
         const gAttrs = parseAttributes(gemMatch[1]!);
         const gemInner = gemMatch[2] ?? '';
         const matchedId = matchGemId(
@@ -1405,7 +1423,7 @@ export function xmlToBuild(xml: string): Build {
   let explicitEnemyEvasion = false;
   const questCustomModLines: string[] = [...activeSpecPhreciaModLines];
   const rawInputs: Record<string, boolean | number | string> = {};
-  const spectreIds: string[] = [];
+  const spectreIdSet = new Set<string>();
   const buildSectionMatch = trimmedXml.match(/<Build\b[^>]*>([\s\S]*?)<\/Build>/i);
   const spectreSearchBlocks = [
     ...(buildSectionMatch ? [buildSectionMatch[1]!] : []),
@@ -1417,28 +1435,36 @@ export function xmlToBuild(xml: string): Build {
     while ((spm = spRegex.exec(sBlock)) !== null) {
       const spAttrs = parseAttributes(spm[1]!);
       const sid = spAttrs.id?.trim();
-      if (sid && !spectreIds.includes(sid)) {
-        spectreIds.push(sid);
+      if (sid) {
+        if (!spectreIdSet.has(sid) && spectreIdSet.size >= MAX_XML_MINION_IDS) {
+          throw new Error(`PoB XML exceeds maximum allowed <Spectre> count (${MAX_XML_MINION_IDS}).`);
+        }
+        spectreIdSet.add(sid);
       }
     }
     if (game === 'poe2') {
       const bcRegex = /<BeastCompanion\b([^>]*)\/?>/gi;
       let bcm: RegExpExecArray | null;
-      const beastIds: string[] = [];
+      const beastIdSet = new Set<string>();
       while ((bcm = bcRegex.exec(sBlock)) !== null) {
         const bcAttrs = parseAttributes(bcm[1]!);
         const bid = bcAttrs.id?.trim();
-        if (bid && !beastIds.includes(bid)) beastIds.push(bid);
+        if (bid) {
+          if (!beastIdSet.has(bid) && beastIdSet.size >= MAX_XML_MINION_IDS) {
+            throw new Error(`PoB XML exceeds maximum allowed <BeastCompanion> count (${MAX_XML_MINION_IDS}).`);
+          }
+          beastIdSet.add(bid);
+        }
       }
-      if (beastIds.length > 0) {
+      if (beastIdSet.size > 0) {
         // Store the `<Build><BeastCompanion>` bank in `rawInputs.beastCompanionIds` without
         // overwriting unconfigured `SummonBeast` / `TameBeast` gems whose `skillMinion` was intentionally unset.
-        rawInputs.beastCompanionIds = beastIds.join(',');
+        rawInputs.beastCompanionIds = [...beastIdSet].join(',');
       }
     }
   }
-  if (spectreIds.length > 0) {
-    rawInputs.spectreIds = spectreIds.join(',');
+  if (spectreIdSet.size > 0) {
+    rawInputs.spectreIds = [...spectreIdSet].join(',');
   }
   const decodeCustomModString = (raw: string): string =>
     raw
@@ -1452,7 +1478,12 @@ export function xmlToBuild(xml: string): Build {
   const activeConfigXml = extractActiveConfigSetXml(xml);
   const inputRegex = /<(Input|Placeholder)\b([^>]*)\/?>/gi;
   let inputMatch: RegExpExecArray | null;
+  let inputCount = 0;
   while ((inputMatch = inputRegex.exec(activeConfigXml)) !== null) {
+    inputCount++;
+    if (inputCount > MAX_XML_CONFIG_INPUTS) {
+      throw new Error(`PoB XML exceeds maximum allowed <Input> count (${MAX_XML_CONFIG_INPUTS}).`);
+    }
     const elemTag = inputMatch[1]!.toLowerCase();
     const attrs = parseAttributes(inputMatch[2]!);
     const key = attrs.name;

@@ -4,16 +4,16 @@
     "date": "2026-12-05",
     "notes": {
       "zh-CN": [
-        "全面安全加固：PoB 分享码流式有界解压防内存耗尽、线性时间 XML 属性解析并消除 #pob= 二次解压",
-        "反馈隐私与边缘防护升级：构筑编码前自动剥离笔记与清理凭证、流式请求体积限制、有时效图片签名与上游超时保护"
+        "构筑导入安全加固：分享链接改用独立可终止 Worker 流式有界解压、XML 元素与属性上限校验及消除 #pob= 二次解压",
+        "反馈隐私与边缘防护升级：前后端双端剥离构筑笔记与清理常见凭据、流式请求体限额、有时效图片签名及全链路超时取消"
       ],
       "zh-TW": [
-        "全面安全加固：PoB 分享碼串流有界解壓防記憶體耗盡、線性時間 XML 屬性解析並消除 #pob= 二次解壓",
-        "回饋隱私與邊緣防護升級：構築編碼前自動剝離筆記與清理憑證、串流請求體積限制、有時效圖片簽名與上游逾時保護"
+        "構築匯入安全加固：分享連結改用獨立可終止 Worker 串流有界解壓、XML 元素與屬性上限校驗並消除 #pob= 二次解壓",
+        "回饋隱私與邊緣防護升級：前後端雙端剝離構築筆記與清理常見憑據、串流請求體限額、有時效圖片簽名與全鏈路逾時取消"
       ],
       "en": [
-        "Security hardening: streaming bounded zlib inflate against zip bombs, linear-time XML attribute parsing, and single-pass #pob= decoding",
-        "Feedback & edge hardening: pre-compression build Notes stripping & redaction, streaming body caps, expiring signed media URLs, and upstream timeouts"
+        "Import hardening: dedicated terminable Web Worker for streaming bounded zlib inflate, explicit XML element/attribute limits, and single-pass #pob= decoding",
+        "Feedback & edge hardening: client + server build Notes stripping & common credential scrubbing, streaming body caps, expiring signed media URLs, and end-to-end timeouts"
       ]
     }
   },

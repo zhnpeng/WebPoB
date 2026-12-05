@@ -19,8 +19,8 @@ export function unescapeXml(str: string): string {
 }
 
 const FORBIDDEN_ATTR_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const MAX_TAG_HEADER_CHARS = 65_536;
-const MAX_ATTRS_PER_TAG = 128;
+export const MAX_TAG_HEADER_CHARS = 256 * 1024;
+export const MAX_ATTRS_PER_TAG = 256;
 
 function isAttrNameChar(code: number): boolean {
   return (
@@ -39,15 +39,18 @@ function isAsciiWhitespace(code: number): boolean {
 
 /**
  * Linear-time O(n) XML attribute parser with strict header/attribute caps
- * and prototype-pollution key guards (avoids unanchored regex backtracking).
+ * (throws explicitly on overflow instead of silently truncating) and prototype-key guards.
  */
 export function parseAttributes(tagHeader: string): Record<string, string> {
+  if (tagHeader.length > MAX_TAG_HEADER_CHARS) {
+    throw new Error(`XML tag header exceeds maximum allowed length (${MAX_TAG_HEADER_CHARS} chars).`);
+  }
   const attrs: Record<string, string> = {};
-  const len = Math.min(tagHeader.length, MAX_TAG_HEADER_CHARS);
+  const len = tagHeader.length;
   let i = 0;
   let count = 0;
 
-  while (i < len && count < MAX_ATTRS_PER_TAG) {
+  while (i < len) {
     // Advance to the start of the next candidate attribute name
     while (i < len && !isAttrNameChar(tagHeader.charCodeAt(i))) {
       i++;
@@ -80,16 +83,19 @@ export function parseAttributes(tagHeader: string): Record<string, string> {
 
     const valStart = i;
     const closeQuote = tagHeader.indexOf('"', valStart);
-    if (closeQuote === -1 || closeQuote >= len) {
-      break;
+    if (closeQuote === -1) {
+      throw new Error('Malformed XML tag header: unterminated attribute quote.');
     }
     const key = tagHeader.slice(nameStart, nameEnd);
     const rawVal = tagHeader.slice(valStart, closeQuote);
     i = closeQuote + 1;
 
     if (!FORBIDDEN_ATTR_KEYS.has(key)) {
-      attrs[key] = unescapeXml(rawVal);
       count++;
+      if (count > MAX_ATTRS_PER_TAG) {
+        throw new Error(`XML tag exceeds maximum allowed attribute count (${MAX_ATTRS_PER_TAG}).`);
+      }
+      attrs[key] = unescapeXml(rawVal);
     }
   }
 

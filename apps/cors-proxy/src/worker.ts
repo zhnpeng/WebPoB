@@ -63,31 +63,61 @@ function jsonError(status: number, error: string): Response {
   });
 }
 
-async function readBoundedText(res: Response): Promise<{ ok: true; text: string } | { ok: false }> {
+async function readBoundedText(
+  res: Response,
+  deadlineMs = Date.now() + 15_000,
+  controller?: AbortController | null,
+): Promise<{ ok: true; text: string } | { ok: false; reason: 'too_large' | 'timeout' }> {
   const declaredLength = Number(res.headers?.get?.('content-length') ?? '');
   if (Number.isFinite(declaredLength) && declaredLength > MAX_UPSTREAM_BYTES) {
+    controller?.abort();
     await res.body?.cancel?.().catch(() => undefined);
-    return { ok: false };
+    return { ok: false, reason: 'too_large' };
   }
   if (!res.body || typeof res.body.getReader !== 'function') {
     const text = await res.text();
-    if (new TextEncoder().encode(text).byteLength > MAX_UPSTREAM_BYTES) return { ok: false };
+    if (new TextEncoder().encode(text).byteLength > MAX_UPSTREAM_BYTES) return { ok: false, reason: 'too_large' };
     return { ok: true, text };
   }
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
-      if (total > MAX_UPSTREAM_BYTES) {
+  try {
+    while (true) {
+      const remaining = deadlineMs - Date.now();
+      if (remaining <= 0) {
+        controller?.abort();
         await reader.cancel().catch(() => undefined);
-        return { ok: false };
+        return { ok: false, reason: 'timeout' };
       }
-      chunks.push(value);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const step = await Promise.race([
+        reader.read(),
+        new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), remaining);
+        }),
+      ]).finally(() => {
+        if (timer !== undefined) clearTimeout(timer);
+      });
+      if (step === 'timeout') {
+        controller?.abort();
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, reason: 'timeout' };
+      }
+      const { done, value } = step;
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_UPSTREAM_BYTES) {
+          controller?.abort();
+          await reader.cancel().catch(() => undefined);
+          return { ok: false, reason: 'too_large' };
+        }
+        chunks.push(value);
+      }
     }
+  } finally {
+    reader.releaseLock();
   }
   const merged = new Uint8Array(total);
   let offset = 0;
@@ -150,80 +180,84 @@ export default {
     }
 
     const deadlineMs = Date.now() + 15_000;
-    let currentUrl = targetUrl;
-    let upstream: Response | null = null;
-    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
-      const remaining = deadlineMs - Date.now();
-      if (remaining <= 0) {
-        return jsonError(504, 'Upstream request timed out');
+    const sharedController = typeof AbortController === 'function' ? new AbortController() : null;
+    const sharedTimer = sharedController ? setTimeout(() => sharedController.abort(), 15_000) : null;
+    try {
+      let currentUrl = targetUrl;
+      let upstream: Response | null = null;
+      for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+        const remaining = deadlineMs - Date.now();
+        if (remaining <= 0) {
+          return jsonError(504, 'Upstream request timed out');
+        }
+        let candidate: Response;
+        try {
+          candidate = await fetch(currentUrl.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            ...(sharedController ? { signal: sharedController.signal } : {}),
+            headers: {
+              'User-Agent': 'WebPoB-CORS-Proxy/0.2 (+https://github.com/zhnpeng/WebPoB)',
+            },
+            ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
+          });
+        } catch {
+          return jsonError(504, 'Upstream request timed out');
+        }
+        if (!REDIRECT_STATUSES.has(candidate.status)) {
+          upstream = candidate;
+          break;
+        }
+        const location = candidate.headers.get('location');
+        await candidate.body?.cancel?.().catch(() => undefined);
+        if (!location) {
+          return jsonError(502, 'Upstream redirect missing Location header');
+        }
+        let nextUrl: URL;
+        try {
+          nextUrl = new URL(location, currentUrl);
+        } catch {
+          return jsonError(502, 'Invalid upstream redirect URL');
+        }
+        if (!isAllowedTarget(nextUrl)) {
+          return jsonError(403, `Redirect target not allowed: ${nextUrl.protocol}//${nextUrl.host}`);
+        }
+        currentUrl = nextUrl;
       }
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), remaining) : null;
-      let candidate: Response;
-      try {
-        candidate = await fetch(currentUrl.toString(), {
-          method: 'GET',
-          redirect: 'manual',
-          ...(controller ? { signal: controller.signal } : {}),
-          headers: {
-            'User-Agent': 'WebPoB-CORS-Proxy/0.2 (+https://github.com/zhnpeng/WebPoB)',
-          },
-          ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
-        });
-      } catch {
-        return jsonError(504, 'Upstream request timed out');
-      } finally {
-        if (timer !== null) clearTimeout(timer);
-      }
-      if (!REDIRECT_STATUSES.has(candidate.status)) {
-        upstream = candidate;
-        break;
-      }
-      const location = candidate.headers.get('location');
-      await candidate.body?.cancel?.().catch(() => undefined);
-      if (!location) {
-        return jsonError(502, 'Upstream redirect missing Location header');
-      }
-      let nextUrl: URL;
-      try {
-        nextUrl = new URL(location, currentUrl);
-      } catch {
-        return jsonError(502, 'Invalid upstream redirect URL');
-      }
-      if (!isAllowedTarget(nextUrl)) {
-        return jsonError(403, `Redirect target not allowed: ${nextUrl.protocol}//${nextUrl.host}`);
-      }
-      currentUrl = nextUrl;
-    }
 
-    if (!upstream) {
-      return jsonError(502, 'Too many upstream redirects');
-    }
+      if (!upstream) {
+        return jsonError(502, 'Too many upstream redirects');
+      }
 
-    const bounded = await readBoundedText(upstream);
-    if (!bounded.ok) {
-      return jsonError(413, 'Upstream response too large');
-    }
-    const body = bounded.text;
-    const isCacheable = upstream.status === 200 && body.length > 0;
-    const response = new Response(body, {
-      status: upstream.status,
-      headers: {
-        ...BASE_HEADERS,
-        'Content-Type': resolveSafeContentType(upstream.headers.get('Content-Type')),
-        'Cache-Control': isCacheable
-          ? 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400'
-          : 'no-store',
-        'X-WebPoB-Cache': 'MISS',
-      },
-    });
+      const bounded = await readBoundedText(upstream, deadlineMs, sharedController);
+      if (!bounded.ok) {
+        return bounded.reason === 'timeout'
+          ? jsonError(504, 'Upstream response timed out')
+          : jsonError(413, 'Upstream response too large');
+      }
+      const body = bounded.text;
+      const isCacheable = upstream.status === 200 && body.length > 0;
+      const response = new Response(body, {
+        status: upstream.status,
+        headers: {
+          ...BASE_HEADERS,
+          'Content-Type': resolveSafeContentType(upstream.headers.get('Content-Type')),
+          'Cache-Control': isCacheable
+            ? 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400'
+            : 'no-store',
+          'X-WebPoB-Cache': 'MISS',
+        },
+      });
 
-    if (isCacheable && edgeCache) {
-      const putPromise = edgeCache.put(cacheKey, response.clone()).catch(() => undefined);
-      if (ctx?.waitUntil) ctx.waitUntil(putPromise);
-      else await putPromise;
-    }
+      if (isCacheable && edgeCache) {
+        const putPromise = edgeCache.put(cacheKey, response.clone()).catch(() => undefined);
+        if (ctx?.waitUntil) ctx.waitUntil(putPromise);
+        else await putPromise;
+      }
 
-    return response;
+      return response;
+    } finally {
+      if (sharedTimer !== null) clearTimeout(sharedTimer);
+    }
   },
 };

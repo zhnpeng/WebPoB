@@ -6,10 +6,12 @@ import {
   detectImageMagicBytes,
   escapeMarkdownTableCell,
   escapeTelegramHtml,
-  fetchWithTimeout,
+  fetchWithDeadlineAndRead,
   readBodyTextBounded,
   redactFeedbackText,
   sanitizeFeedbackPageUrl,
+  verifyAndSanitizeServerPobCode,
+  withOperationTimeout,
   wrapSafeMarkdownCodeBlock,
   type R2BucketLike,
 } from './_feedbackCrypto';
@@ -24,7 +26,9 @@ export interface FeedbackFunctionEnv {
   FEEDBACK_TELEGRAM_CHAT_ID?: string;
   TURNSTILE_SECRET_KEY?: string;
   FEEDBACK_RATE_LIMIT_MAX?: string;
+  FEEDBACK_GLOBAL_LIMIT_MAX?: string;
   FEEDBACK_COOLDOWN_SEC?: string;
+  FEEDBACK_TRUST_XFF?: string;
   FEEDBACK_ALLOWED_ORIGINS?: string;
   FEEDBACK_PUBLIC_ORIGIN?: string;
 }
@@ -48,6 +52,7 @@ const BODY_READ_TIMEOUT_MS = 12_000;
 const TURNSTILE_TIMEOUT_MS = 8_000;
 const GITHUB_TIMEOUT_MS = 12_000;
 const TELEGRAM_TIMEOUT_MS = 8_000;
+const R2_OP_TIMEOUT_MS = 8_000;
 const MAX_IMAGES = 3;
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024; // 1.5 MiB per decoded screenshot
 const MAX_IMAGE_BASE64_CHARS = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 64;
@@ -60,6 +65,8 @@ const VALID_POB_CODE_RE = /^[A-Za-z0-9+/_=-]+$/;
 
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const DEFAULT_RATE_LIMIT_MAX = 10; // 10 submissions per 10 minutes per IP
+const DEFAULT_GLOBAL_LIMIT_MAX = 120; // 120 submissions per 10 minutes per isolate
+const DEFAULT_PREREAD_LIMIT_MAX = 30; // 30 raw POST attempts per 10 minutes per IP
 const DEFAULT_COOLDOWN_SEC = 5; // 5s anti-double-click cooldown
 const MAX_RATE_BUCKETS = 2000;
 
@@ -69,9 +76,13 @@ interface RateBucket {
 }
 
 const rateBuckets = new Map<string, RateBucket>();
+const preReadBuckets = new Map<string, RateBucket>();
+let globalTimestamps: number[] = [];
 
 export function __resetFeedbackRateLimitForTests(): void {
   rateBuckets.clear();
+  preReadBuckets.clear();
+  globalTimestamps = [];
 }
 
 export function __getFeedbackRateBucketCountForTests(): number {
@@ -127,43 +138,107 @@ function isOriginAllowed(request: Request, env: FeedbackFunctionEnv): boolean {
   return configured.some((allowed) => allowed === parsedOrigin.origin || allowed === host);
 }
 
-function extractClientIp(request: Request): string {
+function extractClientIp(request: Request, env: FeedbackFunctionEnv): string {
   const cfIp = request.headers.get('CF-Connecting-IP')?.trim();
   if (cfIp) return cfIp;
-  const xff = request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
-  if (xff) return xff;
+  if (env.FEEDBACK_TRUST_XFF === 'true') {
+    const xff = request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
+    if (xff) return xff;
+  }
   return 'unknown';
 }
 
-function resolveRateLimitConfig(env: FeedbackFunctionEnv): { maxPerWindow: number; cooldownMs: number } {
+function resolveRateLimitConfig(env: FeedbackFunctionEnv): {
+  maxPerWindow: number;
+  globalMaxPerWindow: number;
+  cooldownMs: number;
+} {
   const parsedMax = Number(env.FEEDBACK_RATE_LIMIT_MAX ?? DEFAULT_RATE_LIMIT_MAX);
   const maxPerWindow =
     Number.isFinite(parsedMax) && parsedMax >= 1 ? Math.min(100, Math.floor(parsedMax)) : DEFAULT_RATE_LIMIT_MAX;
+  const parsedGlobal = Number(env.FEEDBACK_GLOBAL_LIMIT_MAX ?? DEFAULT_GLOBAL_LIMIT_MAX);
+  const globalMaxPerWindow =
+    Number.isFinite(parsedGlobal) && parsedGlobal >= 1
+      ? Math.min(10_000, Math.floor(parsedGlobal))
+      : DEFAULT_GLOBAL_LIMIT_MAX;
   const parsedCooldown = Number(env.FEEDBACK_COOLDOWN_SEC ?? DEFAULT_COOLDOWN_SEC);
   const cooldownMs =
     (Number.isFinite(parsedCooldown) && parsedCooldown >= 0 ? Math.min(60, parsedCooldown) : DEFAULT_COOLDOWN_SEC) *
     1000;
-  return { maxPerWindow, cooldownMs };
+  return { maxPerWindow, globalMaxPerWindow, cooldownMs };
 }
 
-function peekRateLimit(
+function pruneExpiredBuckets(map: Map<string, RateBucket>, now: number): void {
+  for (const [k, b] of map.entries()) {
+    if (now - b.lastAt > RATE_LIMIT_WINDOW_MS) {
+      map.delete(k);
+    }
+  }
+}
+
+/**
+ * Cheap pre-read attempt gate: caps raw POST attempts per IP and fails closed
+ * when all MAX_RATE_BUCKETS slots hold active in-window IPs (never evicting active quotas).
+ */
+function checkPreReadBudget(
   ip: string,
   now: number,
   env: FeedbackFunctionEnv,
-): { allowed: true } | { allowed: false; retryAfterSec: number; reason: 'cooldown' | 'window' } {
-  const bucket = rateBuckets.get(ip);
-  if (!bucket) return { allowed: true };
-  const { maxPerWindow, cooldownMs } = resolveRateLimitConfig(env);
-  const active = bucket.timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
-  if (cooldownMs > 0 && bucket.lastAt > 0 && now - bucket.lastAt < cooldownMs) {
-    const retryAfterSec = Math.max(1, Math.ceil((cooldownMs - (now - bucket.lastAt)) / 1000));
-    return { allowed: false, retryAfterSec, reason: 'cooldown' };
+): { allowed: true } | { allowed: false; retryAfterSec: number; reason: 'cooldown' | 'window' | 'saturated' } {
+  const { maxPerWindow, globalMaxPerWindow, cooldownMs } = resolveRateLimitConfig(env);
+
+  globalTimestamps = globalTimestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+  if (globalTimestamps.length >= globalMaxPerWindow) {
+    const oldest = globalTimestamps[0]!;
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000)),
+      reason: 'window',
+    };
   }
-  if (active.length >= maxPerWindow) {
-    const oldest = active[0]!;
-    const retryAfterSec = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000));
-    return { allowed: false, retryAfterSec, reason: 'window' };
+
+  // Check existing submission quota first without consuming
+  const subBucket = rateBuckets.get(ip);
+  if (subBucket) {
+    const active = subBucket.timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+    if (cooldownMs > 0 && subBucket.lastAt > 0 && now - subBucket.lastAt < cooldownMs) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((cooldownMs - (now - subBucket.lastAt)) / 1000)),
+        reason: 'cooldown',
+      };
+    }
+    if (active.length >= maxPerWindow) {
+      const oldest = active[0]!;
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000)),
+        reason: 'window',
+      };
+    }
   }
+
+  // Enforce pre-read attempt budget without evicting active buckets
+  const existingPre = preReadBuckets.get(ip);
+  if (!existingPre && preReadBuckets.size >= MAX_RATE_BUCKETS) {
+    pruneExpiredBuckets(preReadBuckets, now);
+    if (preReadBuckets.size >= MAX_RATE_BUCKETS) {
+      return { allowed: false, retryAfterSec: 30, reason: 'saturated' };
+    }
+  }
+  const preBucket: RateBucket = existingPre ?? { timestamps: [], lastAt: 0 };
+  preBucket.timestamps = preBucket.timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+  if (preBucket.timestamps.length >= DEFAULT_PREREAD_LIMIT_MAX) {
+    const oldest = preBucket.timestamps[0]!;
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000)),
+      reason: 'window',
+    };
+  }
+  preBucket.timestamps.push(now);
+  preBucket.lastAt = now;
+  preReadBuckets.set(ip, preBucket);
   return { allowed: true };
 }
 
@@ -171,16 +246,33 @@ function consumeRateLimit(
   ip: string,
   now: number,
   env: FeedbackFunctionEnv,
-): { allowed: true } | { allowed: false; retryAfterSec: number; reason: 'cooldown' | 'window' } {
-  const { maxPerWindow, cooldownMs } = resolveRateLimitConfig(env);
+): { allowed: true } | { allowed: false; retryAfterSec: number; reason: 'cooldown' | 'window' | 'saturated' } {
+  const { maxPerWindow, globalMaxPerWindow, cooldownMs } = resolveRateLimitConfig(env);
+
+  globalTimestamps = globalTimestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+  if (globalTimestamps.length >= globalMaxPerWindow) {
+    const oldest = globalTimestamps[0]!;
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000)),
+      reason: 'window',
+    };
+  }
+
   const existing = rateBuckets.get(ip);
+  if (!existing && rateBuckets.size >= MAX_RATE_BUCKETS) {
+    // Only prune genuinely expired buckets; never evict an active in-window IP (fail closed instead)
+    pruneExpiredBuckets(rateBuckets, now);
+    if (rateBuckets.size >= MAX_RATE_BUCKETS) {
+      return { allowed: false, retryAfterSec: 30, reason: 'saturated' };
+    }
+  }
+
   const bucket: RateBucket = existing ?? { timestamps: [], lastAt: 0 };
   bucket.timestamps = bucket.timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
 
   if (cooldownMs > 0 && bucket.lastAt > 0 && now - bucket.lastAt < cooldownMs) {
     const retryAfterSec = Math.max(1, Math.ceil((cooldownMs - (now - bucket.lastAt)) / 1000));
-    // Refresh LRU position without growing map
-    rateBuckets.delete(ip);
     rateBuckets.set(ip, bucket);
     return { allowed: false, retryAfterSec, reason: 'cooldown' };
   }
@@ -188,29 +280,14 @@ function consumeRateLimit(
   if (bucket.timestamps.length >= maxPerWindow) {
     const oldest = bucket.timestamps[0]!;
     const retryAfterSec = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000));
-    rateBuckets.delete(ip);
     rateBuckets.set(ip, bucket);
     return { allowed: false, retryAfterSec, reason: 'window' };
   }
 
-  // Enforce strict LRU hard cap so Map size can never grow unbounded under multi-IP floods
-  if (!existing && rateBuckets.size >= MAX_RATE_BUCKETS) {
-    for (const [k, b] of rateBuckets.entries()) {
-      if (now - b.lastAt > RATE_LIMIT_WINDOW_MS) {
-        rateBuckets.delete(k);
-        if (rateBuckets.size < MAX_RATE_BUCKETS) break;
-      } else {
-        // Because JS Map preserves insertion/refresh order, the first non-expired key is the LRU oldest
-        rateBuckets.delete(k);
-        break;
-      }
-    }
-  }
-
   bucket.timestamps.push(now);
   bucket.lastAt = now;
-  if (existing) rateBuckets.delete(ip);
   rateBuckets.set(ip, bucket);
+  globalTimestamps.push(now);
   return { allowed: true };
 }
 
@@ -248,18 +325,18 @@ async function verifyTurnstile(
       response: token,
       ...(remoteIp && remoteIp !== 'unknown' ? { remoteip: remoteIp } : {}),
     });
-    const res = await fetchWithTimeout(
+    const res = await fetchWithDeadlineAndRead(
       'https://challenges.cloudflare.com/turnstile/v0/siteverify',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
       },
+      16 * 1024,
       TURNSTILE_TIMEOUT_MS,
     );
     if (!res.ok) return false;
-    const raw = await readBodyTextBounded(res, 16 * 1024, TURNSTILE_TIMEOUT_MS);
-    const data = JSON.parse(raw) as { success?: boolean };
+    const data = JSON.parse(res.text) as { success?: boolean };
     return data.success === true;
   } catch {
     return false;
@@ -297,7 +374,7 @@ async function sendTelegramNotification(
   ];
 
   try {
-    await fetchWithTimeout(
+    await fetchWithDeadlineAndRead(
       `https://api.telegram.org/bot${token}/sendMessage`,
       {
         method: 'POST',
@@ -309,6 +386,7 @@ async function sendTelegramNotification(
           disable_web_page_preview: true,
         }),
       },
+      32 * 1024,
       TELEGRAM_TIMEOUT_MS,
     );
   } catch {
@@ -359,9 +437,9 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
     return jsonResponse({ ok: false, code: 'forbidden_origin' }, 403);
   }
 
-  // Cheap pre-read rate check so rate-limited IPs are rejected before reading a 6 MiB body
-  const clientIp = extractClientIp(request);
-  const preRl = peekRateLimit(clientIp, Date.now(), env);
+  // Cheap pre-read rate & global budget check before reading a 6 MiB body
+  const clientIp = extractClientIp(request, env);
+  const preRl = checkPreReadBudget(clientIp, Date.now(), env);
   if (!preRl.allowed) {
     return jsonResponse(
       { ok: false, code: 'rate_limited', retryAfterSec: preRl.retryAfterSec },
@@ -493,12 +571,19 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
   const userAgent = sanitizeShortText(metaObj.userAgent || request.headers.get('User-Agent') || '', 200);
 
   const rawPobCode = typeof payload.pobCode === 'string' ? payload.pobCode.trim() : '';
-  const pobCode =
-    rawPobCode && rawPobCode.length <= MAX_POB_CODE_LEN && VALID_POB_CODE_RE.test(rawPobCode)
-      ? rawPobCode
-      : '';
+  let pobCode = '';
+  if (rawPobCode) {
+    if (rawPobCode.length > MAX_POB_CODE_LEN || !VALID_POB_CODE_RE.test(rawPobCode)) {
+      return jsonResponse({ ok: false, code: 'invalid_build_code' }, 400);
+    }
+    const verified = await verifyAndSanitizeServerPobCode(rawPobCode);
+    if (!verified) {
+      return jsonResponse({ ok: false, code: 'invalid_build_code' }, 400);
+    }
+    pobCode = verified;
+  }
 
-  // 8. Persist screenshots & optional PoB payload to private R2 with expiring HMAC-signed URLs
+  // 8. Persist screenshots & server-verified PoB payload to private R2 with expiring HMAC-signed URLs
   const nowMonth = new Date().toISOString().slice(0, 7);
   const publicOrigin = (env.FEEDBACK_PUBLIC_ORIGIN ?? '').trim() || new URL(request.url).origin;
   const mediaSecret = (env.FEEDBACK_MEDIA_SECRET ?? '').trim();
@@ -511,7 +596,7 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
   const cleanupUploadedObjects = async () => {
     if (!env.FEEDBACK_ASSETS?.delete || uploadedKeys.length === 0) return;
     try {
-      await env.FEEDBACK_ASSETS.delete(uploadedKeys);
+      await withOperationTimeout(env.FEEDBACK_ASSETS.delete(uploadedKeys), R2_OP_TIMEOUT_MS, 'R2 delete');
     } catch {
       // Best-effort cleanup; R2 lifecycle rule remains as safety net
     }
@@ -521,7 +606,11 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
     try {
       for (const img of decodedImages) {
         const key = `screenshots/${nowMonth}/${crypto.randomUUID()}.${img.ext}`;
-        await env.FEEDBACK_ASSETS.put(key, img.bytes, { httpMetadata: { contentType: img.mime } });
+        await withOperationTimeout(
+          env.FEEDBACK_ASSETS.put(key, img.bytes, { httpMetadata: { contentType: img.mime } }),
+          R2_OP_TIMEOUT_MS,
+          'R2 put screenshot',
+        );
         uploadedKeys.push(key);
         screenshotUrls.push(
           await buildSignedFeedbackMediaUrl(publicOrigin, key, mediaSecret, { ttlSec: mediaTtlSec }),
@@ -529,9 +618,13 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
       }
       if (pobCode) {
         const buildKey = `builds/${nowMonth}/${crypto.randomUUID()}.txt`;
-        await env.FEEDBACK_ASSETS.put(buildKey, pobCode, {
-          httpMetadata: { contentType: 'text/plain; charset=utf-8' },
-        });
+        await withOperationTimeout(
+          env.FEEDBACK_ASSETS.put(buildKey, pobCode, {
+            httpMetadata: { contentType: 'text/plain; charset=utf-8' },
+          }),
+          R2_OP_TIMEOUT_MS,
+          'R2 put build',
+        );
         uploadedKeys.push(buildKey);
         buildCodeUrl = await buildSignedFeedbackMediaUrl(publicOrigin, buildKey, mediaSecret, {
           ttlSec: mediaTtlSec,
@@ -586,7 +679,7 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
   }
 
   if (pobCode) {
-    bodySections.push('', '### 附带构筑（客户端已剥离笔记）', '');
+    bodySections.push('', '### 附带构筑（服务端已校验并剥离笔记）', '');
     if (pobCode.length <= INLINE_POB_LINK_MAX_LEN) {
       bodySections.push(
         `- [一键在 WebPoB 打开复现](${publicOrigin.replace(/\/+$/, '')}/?lang=${encodeURIComponent(locale)}#pob=${pobCode})`,
@@ -611,40 +704,53 @@ export async function onRequest(context: FeedbackFunctionContext): Promise<Respo
   const issueTitle = buildIssueTitle(category, game, description);
   const issueBody = bodySections.join('\n');
 
-  // 10. Create Issue in Private GitHub Repository (cleanup R2 attachments on failure)
+  // 10. Create Issue in Private GitHub Repository (only cleanup R2 when Issue creation is confirmed failed)
   let issueNumber = 0;
   let issueHtmlUrl = '';
+  let issueConfirmedCreated = false;
+  const ghDeadline = Date.now() + GITHUB_TIMEOUT_MS;
+  const ghController = typeof AbortController === 'function' ? new AbortController() : null;
+  const ghTimer = ghController ? setTimeout(() => ghController.abort(), GITHUB_TIMEOUT_MS) : null;
   try {
-    const ghRes = await fetchWithTimeout(
-      `https://api.github.com/repos/${ghRepo}/issues`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${ghToken}`,
-          Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': 'WebPoB-Feedback-Function/1.0',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          title: issueTitle,
-          body: issueBody,
-          labels: ['user-feedback', category, game, locale],
-        }),
+    const ghRes = await fetch(`https://api.github.com/repos/${ghRepo}/issues`, {
+      method: 'POST',
+      ...(ghController ? { signal: ghController.signal } : {}),
+      headers: {
+        Authorization: `Bearer ${ghToken}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'WebPoB-Feedback-Function/1.0',
+        'Content-Type': 'application/json',
       },
-      GITHUB_TIMEOUT_MS,
-    );
+      body: JSON.stringify({
+        title: issueTitle,
+        body: issueBody,
+        labels: ['user-feedback', category, game, locale],
+      }),
+    });
     if (!ghRes.ok) {
+      await ghRes.body?.cancel?.().catch(() => undefined);
       await cleanupUploadedObjects();
       return jsonResponse({ ok: false, code: 'upstream_issue_failed' }, 502);
     }
-    const ghRaw = await readBodyTextBounded(ghRes, 256 * 1024, GITHUB_TIMEOUT_MS);
+    // Issue is confirmed created on GitHub (2xx); never delete its referenced R2 attachments even if body read fails
+    issueConfirmedCreated = true;
+    const ghRaw = await readBodyTextBounded(
+      ghRes,
+      256 * 1024,
+      Math.max(1, ghDeadline - Date.now()),
+      ghController,
+    );
     const ghData = JSON.parse(ghRaw) as { number?: number; html_url?: string };
     issueNumber = Number(ghData.number ?? 0);
     issueHtmlUrl = typeof ghData.html_url === 'string' ? ghData.html_url : '';
   } catch {
-    await cleanupUploadedObjects();
+    if (!issueConfirmedCreated) {
+      await cleanupUploadedObjects();
+    }
     return jsonResponse({ ok: false, code: 'upstream_issue_failed' }, 502);
+  } finally {
+    if (ghTimer !== null) clearTimeout(ghTimer);
   }
 
   const ticketId = `FB-${issueNumber}`;

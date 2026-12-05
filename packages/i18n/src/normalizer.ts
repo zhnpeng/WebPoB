@@ -375,6 +375,8 @@ const REVERSIBLE_ITEM_RULES = ITEM_TEMPLATES.map(([en, zh]) => ({
   enPattern: itemTemplatePattern(en), zhPattern: itemTemplatePattern(zh, true), en, zh,
 }));
 
+const MAX_STAT_LINE_CHARS = 512;
+
 /** Client descriptions use indexed arguments because Chinese can reorder rolls. */
 function compileClientTemplate(template: string): { pattern: RegExp; indices: number[] } {
   const indices: number[] = [];
@@ -386,7 +388,8 @@ function compileClientTemplate(template: string): { pattern: RegExp; indices: nu
     }
     return piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*').replace(/%/g, '%\\s*');
   });
-  return { pattern: new RegExp(`^${pieces.join('')}$`, 'i'), indices };
+  const collapsed = pieces.join('').replace(/(?:\\s\*){2,}/g, '\\s*');
+  return { pattern: new RegExp(`^${collapsed}$`, 'i'), indices };
 }
 
 function formatClientTemplate(template: string, compiled: { indices: number[] }, match: RegExpMatchArray): string {
@@ -2870,6 +2873,7 @@ const POE2_CN_FIXED_STATS: Record<string, string> = {
 /** PoE 2 Desktop PoB uses different critical-stat wording from PoE 1. */
 export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 'import' | 'export'; item?: boolean }): string {
   if (typeof rawLine !== 'string') return '';
+  if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
   if (/[\r\n]/.test(rawLine)) {
     return rawLine.split(/\r?\n/).map(line => normalizeStatLineToPoe2En(line, options)).join('\n');
   }
@@ -2933,6 +2937,8 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
 }
 
 export function normalizeStatLineToEn(rawLine: string): string {
+  if (typeof rawLine !== 'string') return '';
+  if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
   if (typeof rawLine !== 'string') return '';
   // Preserve English keys embedded in PoE 2 / WeGame inline markup before stripping brackets:
   // e.g. "配置 [DeliriumAnoint_Paragon|典范]" -> "Allocates Paragon"
@@ -3166,6 +3172,8 @@ export function normalizeStatLineToEn(rawLine: string): string {
  * Formats a canonical English stat line into the active UI locale.
  */
 export function localizeStatLine(enLine: string, locale: Locale): string {
+  if (typeof enLine !== 'string') return '';
+  if (enLine.length > MAX_STAT_LINE_CHARS) return enLine;
   if (locale === 'en') return enLine;
   const trimmed = enLine.trim();
   const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);

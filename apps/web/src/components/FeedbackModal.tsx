@@ -329,9 +329,9 @@ export function FeedbackModal({ open, onClose, appVersion, gitSha }: FeedbackMod
             <p className="mt-0.5 text-[11px] text-zinc-400">
               {uiText(
                 locale,
-                '免登录直提 · 支持 Ctrl+V 直接粘贴游戏面板截图 · 自动脱敏当前构筑',
-                'No login required · Press Ctrl+V to paste screenshots · Auto-sanitized build info',
-                '免登入直提 · 支援 Ctrl+V 直接貼上遊戲面板截圖 · 自動脫敏目前流派',
+                '免登录直提 · 支持 Ctrl+V 直接粘贴游戏面板截图 · 构筑自动剥离笔记',
+                'No login required · Press Ctrl+V to paste screenshots · Build notes stripped',
+                '免登入直提 · 支援 Ctrl+V 直接貼上遊戲面板截圖 · 流派自動剝離筆記',
               )}
             </p>
           </div>

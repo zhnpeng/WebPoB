@@ -392,7 +392,7 @@ describe('GitHub release notes generation', () => {
     }
   });
 
-  it('enforces SEC-10 public git identity and prohibited release text privacy gates', () => {
+  it('enforces B5 / SEC-10 strict public git identity allowlist and prohibited release text privacy gates', () => {
     expect(validatePublicGitIdentity('WebPoB Maintainer <webpob-maintainer@example.invalid> 1700000000 +0800').domain).toBe(
       'example.invalid',
     );
@@ -405,13 +405,52 @@ describe('GitHub release notes generation', () => {
     expect(() =>
       validatePublicGitIdentity('Personal <alice@gmail.com> 1700000000 +0800'),
     ).toThrow(/privacy gate/);
+    // Explicit allowlist rejects arbitrary corporate/personal domains and single-label hostnames too
+    expect(() =>
+      validatePublicGitIdentity('Person <person@personal.example.test> 1700000000 +0800'),
+    ).toThrow(/privacy gate/);
+    expect(() =>
+      validatePublicGitIdentity('Dev <dev@workstation> 1700000000 +0800'),
+    ).toThrow(/privacy gate/);
 
     expect(() => scanPublicReleaseText('Fix PoE 2 calculation parity and UI layout', '--notes')).not.toThrow();
+    // Synthetic placeholders are permitted
+    expect(() =>
+      scanPublicReleaseText('Contact maintainer@example.invalid with CLOUDFLARE_ACCOUNT_ID=00000000000000000000000000000001', '--notes'),
+    ).not.toThrow();
     expect(() =>
       scanPublicReleaseText(`Deployed from /${'Users'}/alice/repo`, '--notes'),
     ).toThrow(/privacy gate/);
     expect(() =>
       scanPublicReleaseText(`Token ${'gh'}${'p_'}1234567890abcdef123456`, '--reason'),
     ).toThrow(/privacy gate/);
+    expect(() =>
+      scanPublicReleaseText('CLOUDFLARE_ACCOUNT_ID=1234567890abcdef1234567890abcdef', '--notes'),
+    ).toThrow(/privacy gate/);
+    expect(() =>
+      scanPublicReleaseText('Contact private.user@corp-domain.org for details', '--reason'),
+    ).toThrow(/privacy gate/);
+
+    // recordDeployLog fails closed BEFORE writing files if entry note contains prohibited text
+    const tmp = mkdtempSync(join(tmpdir(), 'webpob-priv-log-'));
+    try {
+      expect(() =>
+        recordDeployLog(
+          {
+            action: 'ROLLBACK',
+            env: 'Production',
+            version: 'v0.5.2',
+            commit: 'abc1234',
+            deployment: '11111111',
+            result: 'Smoke 4/4 PASS',
+            note: `leaked path /${'Users'}/dev/secret`,
+          },
+          { docsDir: tmp, mirrorDocsDir: '' },
+        ),
+      ).toThrow(/privacy gate/);
+      expect(existsSync(join(tmp, 'DEPLOY_LOG.md'))).toBe(false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

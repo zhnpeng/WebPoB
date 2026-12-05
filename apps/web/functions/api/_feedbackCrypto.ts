@@ -1,7 +1,7 @@
 /**
- * Shared security, redaction, bounded streaming I/O, image magic-byte validation,
- * Markdown escaping, and expiring HMAC-SHA256 signing helpers for WebPoB native
- * feedback Cloudflare Pages Functions.
+ * Shared security, semantic redaction, bounded streaming I/O, server-side PoB Notes
+ * stripping/validation, image magic-byte validation, Markdown escaping, and expiring
+ * HMAC-SHA256 signing helpers for WebPoB native feedback Cloudflare Pages Functions.
  * Prefixed with `_` so Cloudflare Pages does not expose this module as an HTTP route.
  */
 
@@ -24,8 +24,14 @@ const AUTH_HEADER_SCHEME_RE = /(\b(?:Bearer|Basic)\s+)([A-Za-z0-9._~+/=-]{8,})/g
 const KNOWN_SECRET_TOKEN_RE =
   /\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|AKIA[0-9A-Z]{16})\b/g;
 
+const SENSITIVE_KEY_NAME_RE =
+  /^(?:poesessid|cookie|set-cookie|authorization|access_token|refresh_token|id_token|token|session_id|session|api_key|apikey|secret)$/i;
+
+const INLINE_URL_RE = /https?:\/\/[^\s<>"'`)\]}]+/gi;
+
 export const DEFAULT_FEEDBACK_MEDIA_TTL_SEC = 90 * 24 * 60 * 60; // 90 days (matches R2 lifecycle)
 export const MAX_FEEDBACK_MEDIA_TTL_SEC = 90 * 24 * 60 * 60;
+export const MAX_SERVER_POB_INFLATED_BYTES = 2 * 1024 * 1024; // 2 MiB max server-verified PoB XML
 
 export interface R2BucketLike {
   get(key: string): Promise<{ body: ReadableStream; httpEtag?: string; httpMetadata?: { contentType?: string } } | null>;
@@ -40,9 +46,85 @@ export interface R2BucketLike {
 export const FEEDBACK_MEDIA_KEY_RE =
   /^(?:screenshots\/\d{4}-\d{2}\/[0-9a-f-]{36}\.(?:png|jpg|webp)|builds\/\d{4}-\d{2}\/[0-9a-f-]{36}\.txt)$/;
 
+function redactJsonValueRecursive(val: unknown, depth: number): unknown {
+  if (depth > 6 || val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) {
+    return val.map((item) => redactJsonValueRecursive(item, depth + 1));
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (SENSITIVE_KEY_NAME_RE.test(k.trim())) {
+      out[k] = '[REDACTED]';
+    } else if (typeof v === 'string' && v.startsWith('{') && v.endsWith('}') && v.length <= 8192) {
+      try {
+        const nested = JSON.parse(v);
+        out[k] = JSON.stringify(redactJsonValueRecursive(nested, depth + 1));
+      } catch {
+        out[k] = v;
+      }
+    } else {
+      out[k] = redactJsonValueRecursive(v, depth + 1);
+    }
+  }
+  return out;
+}
+
+function redactSemanticJsonLine(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}') || trimmed.length > 32_768) {
+    return line;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object') {
+      return JSON.stringify(redactJsonValueRecursive(parsed, 0));
+    }
+  } catch {
+    // Fall through to regex passes
+  }
+  return line;
+}
+
+function redactUrlsInText(raw: string): string {
+  return raw.replace(INLINE_URL_RE, (match) => {
+    try {
+      const parsed = new URL(match);
+      let mutated = false;
+      if (parsed.username || parsed.password) {
+        parsed.username = '';
+        parsed.password = '';
+        mutated = true;
+      }
+      const entries = [...parsed.searchParams.entries()];
+      if (entries.length > 0) {
+        for (const [k] of entries) {
+          let decodedKey = k;
+          try {
+            decodedKey = decodeURIComponent(k);
+          } catch {
+            // keep raw key
+          }
+          if (SENSITIVE_KEY_NAME_RE.test(decodedKey.trim())) {
+            parsed.searchParams.set(k, '[REDACTED]');
+            mutated = true;
+          }
+        }
+      }
+      return mutated ? parsed.toString() : match;
+    } catch {
+      return match;
+    }
+  });
+}
+
 export function redactFeedbackText(raw: string): string {
   if (!raw) return '';
-  return raw
+  const semanticJson = raw
+    .split('\n')
+    .map((line) => redactSemanticJsonLine(line))
+    .join('\n');
+  const semanticUrls = redactUrlsInText(semanticJson);
+  return semanticUrls
     .replace(PRIVATE_KEY_BLOCK_RE, '[REDACTED_PRIVATE_KEY]')
     .replace(SENSITIVE_HEADER_LINE_RE, '$1$2[REDACTED]')
     .replace(SENSITIVE_JSON_FIELD_RE, '$1[REDACTED]$3')
@@ -52,7 +134,7 @@ export function redactFeedbackText(raw: string): string {
 }
 
 /**
- * Strict allowlist URL sanitizer: keeps ONLY origin + pathname + optional `?lang=`,
+ * Strict fail-closed allowlist URL sanitizer: keeps ONLY origin + pathname + optional `?lang=`,
  * stripping userinfo, `?import=...`, unknown query params, and `#pob=...`.
  */
 export function sanitizeFeedbackPageUrl(raw: unknown): string {
@@ -120,13 +202,15 @@ export class BoundedReadError extends Error {
 }
 
 /**
- * Reads a Request/Response body as UTF-8 text while enforcing a strict byte limit
- * chunk-by-chunk (canceling the underlying ReadableStream immediately on overflow).
+ * Reads a Request/Response body as UTF-8 text while enforcing BOTH a strict byte limit
+ * and an end-to-end deadline, always canceling the ReadableStream (and aborting an
+ * optional AbortController) immediately on overflow or timeout.
  */
 export async function readBodyTextBounded(
   source: Request | Response,
   maxBytes: number,
   timeoutMs = 15_000,
+  controller?: AbortController | null,
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   if (source.body && typeof source.body.getReader === 'function') {
@@ -137,26 +221,30 @@ export async function readBodyTextBounded(
       while (true) {
         const remaining = deadline - Date.now();
         if (remaining <= 0) {
+          controller?.abort();
           await reader.cancel().catch(() => undefined);
-          throw new BoundedReadError('request_timeout', 'Request body read timed out');
+          throw new BoundedReadError('request_timeout', 'Body read timed out');
         }
         let timerId: ReturnType<typeof setTimeout> | undefined;
-        const readResult = await Promise.race([
+        const step = await Promise.race([
           reader.read(),
-          new Promise<never>((_, reject) => {
-            timerId = setTimeout(
-              () => reject(new BoundedReadError('request_timeout', 'Request body read timed out')),
-              remaining,
-            );
+          new Promise<'timeout'>((resolve) => {
+            timerId = setTimeout(() => resolve('timeout'), remaining);
           }),
         ]).finally(() => {
           if (timerId !== undefined) clearTimeout(timerId);
         });
-        if (readResult.done) break;
-        const chunk = readResult.value;
+        if (step === 'timeout') {
+          controller?.abort();
+          await reader.cancel().catch(() => undefined);
+          throw new BoundedReadError('request_timeout', 'Body read timed out');
+        }
+        if (step.done) break;
+        const chunk = step.value;
         if (!chunk) continue;
         totalBytes += chunk.byteLength;
         if (totalBytes > maxBytes) {
+          controller?.abort();
           await reader.cancel().catch(() => undefined);
           throw new BoundedReadError('payload_too_large', `Payload exceeds ${maxBytes} bytes`);
         }
@@ -184,19 +272,150 @@ export async function readBodyTextBounded(
 }
 
 /**
- * Fetches an upstream URL with an AbortController deadline.
+ * Performs an upstream fetch + bounded response body read under ONE unified end-to-end
+ * deadline and AbortController, canceling the body on non-OK status or timeout.
  */
-export async function fetchWithTimeout(
+export async function fetchWithDeadlineAndRead(
   url: string,
   init: RequestInit,
+  maxBytes: number,
   timeoutMs: number,
-): Promise<Response> {
+): Promise<{ ok: boolean; status: number; text: string }> {
+  const deadline = Date.now() + timeoutMs;
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
-    return await fetch(url, controller ? { ...init, signal: controller.signal } : init);
+    const res = await fetch(url, controller ? { ...init, signal: controller.signal } : init);
+    if (!res.ok) {
+      await res.body?.cancel?.().catch(() => undefined);
+      return { ok: false, status: res.status, text: '' };
+    }
+    const remaining = Math.max(1, deadline - Date.now());
+    const text = await readBodyTextBounded(res, maxBytes, remaining, controller);
+    return { ok: true, status: res.status, text };
   } finally {
     if (timer !== null) clearTimeout(timer);
+  }
+}
+
+/**
+ * Wraps an async storage/RPC operation with a bounded timeout so hung bindings never stall indefinitely.
+ */
+export async function withOperationTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * Server-side bounded PoB share code verification & sanitization (SEC-02):
+ * 1. Base64URL-decodes and boundedly inflates (`<= 2 MiB`) via native Web `DecompressionStream('deflate')`.
+ * 2. Verifies the XML contains a `<PathOfBuilding` root element.
+ * 3. Unconditionally strips `<Notes>...</Notes>` and runs `redactFeedbackText` on XML content.
+ * 4. Re-compresses cleanly via `CompressionStream('deflate')` to Base64URL.
+ * Returns `null` if invalid, corrupt, non-PoB XML, or exceeds size bounds.
+ */
+export async function verifyAndSanitizeServerPobCode(
+  rawCode: string,
+  maxInflatedBytes = MAX_SERVER_POB_INFLATED_BYTES,
+): Promise<string | null> {
+  if (typeof DecompressionStream !== 'function' || typeof CompressionStream !== 'function') {
+    return null;
+  }
+  const normalized = rawCode.trim().replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (normalized.length % 4)) % 4;
+  const compressed = decodeBase64ToBytes(normalized + '='.repeat(padLen));
+  if (!compressed || compressed.byteLength === 0) return null;
+
+  try {
+    // 1. Bounded streaming inflate (cancels immediately on zip-bomb overflow)
+    const inflateStream = new ReadableStream<BufferSource>({
+      start(controller) {
+        controller.enqueue(compressed as BufferSource);
+        controller.close();
+      },
+    }).pipeThrough(new DecompressionStream('deflate'));
+
+    const reader = inflateStream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxInflatedBytes) {
+          await reader.cancel().catch(() => undefined);
+          return null;
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const inflated = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      inflated.set(c, offset);
+      offset += c.byteLength;
+    }
+    const xml = new TextDecoder('utf-8').decode(inflated);
+    if (!/<PathOfBuilding2?\b/i.test(xml)) {
+      return null;
+    }
+
+    // 2. Unconditionally strip <Notes>...</Notes> and scrub plaintext credentials
+    const strippedNotes = xml.replace(/<Notes\b[^>]*>[\s\S]*?<\/Notes>/gi, '<Notes></Notes>');
+    const sanitizedXml = redactFeedbackText(strippedNotes);
+
+    // 3. Re-compress cleanly back to standard PoB Base64URL
+    const encodedBytes = new TextEncoder().encode(sanitizedXml);
+    const deflateStream = new ReadableStream<BufferSource>({
+      start(controller) {
+        controller.enqueue(encodedBytes as BufferSource);
+        controller.close();
+      },
+    }).pipeThrough(new CompressionStream('deflate'));
+
+    const outReader = deflateStream.getReader();
+    const outChunks: Uint8Array[] = [];
+    let outTotal = 0;
+    try {
+      while (true) {
+        const { done, value } = await outReader.read();
+        if (done) break;
+        if (!value) continue;
+        outTotal += value.byteLength;
+        outChunks.push(value);
+      }
+    } finally {
+      outReader.releaseLock();
+    }
+
+    const outBytes = new Uint8Array(outTotal);
+    let outOffset = 0;
+    for (const c of outChunks) {
+      outBytes.set(c, outOffset);
+      outOffset += c.byteLength;
+    }
+    let binary = '';
+    const sliceLen = 0x8000;
+    for (let i = 0; i < outBytes.length; i += sliceLen) {
+      binary += String.fromCharCode(...outBytes.subarray(i, i + sliceLen));
+    }
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_');
+  } catch {
+    return null;
   }
 }
 

@@ -88,31 +88,45 @@ const PROHIBITED_RELEASE_PATTERNS = [
   { label: 'Windows local path', re: new RegExp(`C:\\\\${'Users'}\\\\`, 'i') },
   { label: 'mDNS local hostname', re: new RegExp(`\\.${'loc'}${'al'}\\b`, 'i') },
   { label: 'Cloudflare dashboard account ID', re: new RegExp(`dash\\.cloudflare\\.com/[0-9a-f]{32}`, 'i') },
+  {
+    label: 'Cloudflare account ID assignment',
+    re: /\b(?:CLOUDFLARE_ACCOUNT_ID|CF_ACCOUNT_ID|account_id)\s*[:=]\s*["']?(?!0{31}[01]\b)[0-9a-f]{32}\b/i,
+  },
   { label: 'GitHub classic token', re: new RegExp(`\\b${'gh'}[pousr]_[A-Za-z0-9_]{12,}\\b`) },
   { label: 'GitHub fine-grained token', re: new RegExp(`\\b${'github'}_${'pat'}_[A-Za-z0-9_]{12,}\\b`) },
   { label: 'AWS access key', re: new RegExp(`\\b${'AKIA'}[0-9A-Z]{16}\\b`) },
   { label: 'PEM private key block', re: new RegExp(`${'BEGIN'} [A-Z ]*${'PRIVATE'} ${'KEY'}`) },
 ];
 
-const PERSONAL_EMAIL_DOMAINS = new Set([
-  'gmail.com',
-  'qq.com',
-  '163.com',
-  '126.com',
-  'icloud.com',
-  'me.com',
-  'outlook.com',
-  'hotmail.com',
-  'live.com',
-  'yahoo.com',
-  'foxmail.com',
+const ALLOWED_PUBLIC_IDENTITY_DOMAINS = new Set([
+  'users.noreply.github.com',
+  'example.invalid',
+  'webpob.dev',
 ]);
 
+const ALLOWED_PUBLIC_TEXT_EMAIL_DOMAINS = new Set([
+  'users.noreply.github.com',
+  'example.invalid',
+  'example.test',
+  'webpob.dev',
+]);
+
+const INLINE_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\b/g;
+
+function gitOutStrict(args, opts = {}) {
+  const r = runCapture('git', args, opts);
+  if (r.status !== 0) {
+    throw new Error(`privacy gate: git ${args.join(' ')} failed (exit=${r.status}): ${(r.stderr || '').trim()}`);
+  }
+  return r.stdout.trim();
+}
+
 /**
- * Validates that a Git author/committer ident uses a public maintainer or noreply email
- * (rejects mDNS local hostnames and common personal consumer email domains per AGENTS.md §2.1).
+ * Validates that a Git author/committer ident uses an explicitly allowlisted public
+ * maintainer or GitHub noreply identity (rejects personal/corporate/unapproved domains
+ * and single-label hostnames per AGENTS.md §2.1).
  */
-export function validatePublicGitIdentity(ident, role = 'GIT_AUTHOR_IDENT') {
+export function validatePublicGitIdentity(ident, role = 'GIT_AUTHOR_IDENT', allowedEmailsEnv = process.env.WEBPOB_ALLOWED_GIT_EMAILS) {
   const raw = String(ident ?? '').trim();
   const match = raw.match(/<([^>\s]+)>/);
   if (!match) {
@@ -124,17 +138,23 @@ export function validatePublicGitIdentity(ident, role = 'GIT_AUTHOR_IDENT') {
     throw new Error(`privacy gate: malformed email in ${role}`);
   }
   const domain = email.slice(atIdx + 1);
-  if (domain.endsWith(`.${'loc'}${'al'}`) || domain === 'localhost' || PERSONAL_EMAIL_DOMAINS.has(domain)) {
-    throw new Error(
-      `privacy gate: ${role} uses a non-public domain ("${domain}"). Configure public git user.name/user.email first.`,
-    );
+  const extraAllowed = new Set(
+    String(allowedEmailsEnv ?? '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  if (extraAllowed.has(email) || ALLOWED_PUBLIC_IDENTITY_DOMAINS.has(domain)) {
+    return { email, domain };
   }
-  return { email, domain };
+  throw new Error(
+    `privacy gate: ${role} ("${domain}") is not in the explicit public identity allowlist (use GitHub noreply or WebPoB maintainer identity).`,
+  );
 }
 
 /**
- * Scans public release text (--notes, --reason, staged diff additions) for prohibited
- * paths, credentials, or account IDs per AGENTS.md §2.2/§2.3.
+ * Scans public release text (--notes, --reason, generated deploy records, staged diff additions)
+ * for prohibited paths, credentials, account IDs, or non-public email addresses per AGENTS.md §2.2/§2.3.
  */
 export function scanPublicReleaseText(text, sourceLabel = 'release text') {
   const value = String(text ?? '');
@@ -144,13 +164,21 @@ export function scanPublicReleaseText(text, sourceLabel = 'release text') {
       throw new Error(`privacy gate: prohibited content (${rule.label}) detected in ${sourceLabel}`);
     }
   }
+  INLINE_EMAIL_RE.lastIndex = 0;
+  let emailMatch;
+  while ((emailMatch = INLINE_EMAIL_RE.exec(value)) !== null) {
+    const domain = String(emailMatch[1] ?? '').toLowerCase();
+    if (!ALLOWED_PUBLIC_TEXT_EMAIL_DOMAINS.has(domain)) {
+      throw new Error(`privacy gate: prohibited content (non-public email domain "${domain}") detected in ${sourceLabel}`);
+    }
+  }
 }
 
 function assertReleasePrivacyGate({ notes = '', checkIdentity = false } = {}) {
   scanPublicReleaseText(notes, '--notes');
   if (checkIdentity) {
-    validatePublicGitIdentity(gitOut(['var', 'GIT_AUTHOR_IDENT']), 'GIT_AUTHOR_IDENT');
-    validatePublicGitIdentity(gitOut(['var', 'GIT_COMMITTER_IDENT']), 'GIT_COMMITTER_IDENT');
+    validatePublicGitIdentity(gitOutStrict(['var', 'GIT_AUTHOR_IDENT']), 'GIT_AUTHOR_IDENT');
+    validatePublicGitIdentity(gitOutStrict(['var', 'GIT_COMMITTER_IDENT']), 'GIT_COMMITTER_IDENT');
   }
 }
 
@@ -740,6 +768,7 @@ export function recordDeployLog(rawEntry, {
   const entry = { at: new Date().toISOString(), ...rawEntry };
   const fileName = buildDeployRecordFileName(entry.at, entry.action, entry.version);
   const recordMarkdown = renderDeployRecordMarkdown(entry);
+  scanPublicReleaseText(recordMarkdown, `deploy record ${fileName}`);
   writeDeployRecordAndIndex(docsDir, entry, fileName, recordMarkdown);
   // Only mirror to a separate, explicitly configured docs directory.
   if (!mirrorDocsDir?.trim()) return;
@@ -785,7 +814,7 @@ function worktreeRebuild({ release, dryRun = false } = {}) {
   const buildEnv = resolveBuildEnv(REPO_ROOT, process.env);
   try {
     runInherit('git', ['worktree', 'add', '--detach', tmpDir, gitRef]);
-    runInherit('pnpm', ['install', '--prefer-offline'], { cwd: tmpDir, env: buildEnv });
+    runInherit('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], { cwd: tmpDir, env: buildEnv });
     runInherit('pnpm', ['-r', 'build'], { cwd: tmpDir, env: buildEnv });
     runInherit('npx', ['--no-install', 'wrangler', 'pages', 'deploy', 'dist', '--project-name', CF_PROJECT, '--branch', 'main'], { cwd: path.join(tmpDir, 'apps/web') });
     return { success: true, gitRef, tmpDir };
@@ -799,6 +828,11 @@ async function cmdRollback(positional, flags) {
   const dryRun = flagTrue(flags['dry-run']);
   const rebuild = flagTrue(flags.rebuild);
   const target = positional[0];
+  const explicitReason = typeof flags.reason === 'string' && flags.reason ? flags.reason : '';
+  // Validate rollback reason BEFORE any Cloudflare API side effects or worktree rebuild
+  if (explicitReason) {
+    scanPublicReleaseText(explicitReason, '--reason');
+  }
   const state = loadReleaseState();
   const deployments = listDeployments();
   const resolved = resolveRollbackTarget({
@@ -824,7 +858,7 @@ async function cmdRollback(positional, flags) {
     const smoke = await runSmoke({ baseUrl: PROD_URL });
     printSmoke(smoke);
     if (!dryRun) {
-      const reason = typeof flags.reason === 'string' && flags.reason ? flags.reason : `rebuild rollback via ${result.gitRef}`;
+      const reason = explicitReason || `rebuild rollback via ${result.gitRef}`;
       state.rollbacks.unshift({ at: new Date().toISOString(), target: resolved.tag || resolved.version || resolved.commit, via: 'rebuild', reason, smokeOk: smoke.ok });
       setActiveRelease(state, resolved.deploymentId);
       saveReleaseState(state);
@@ -854,8 +888,7 @@ async function cmdRollback(positional, flags) {
 
   const smoke = await runSmoke({ baseUrl: PROD_URL });
   printSmoke(smoke);
-  const reason = typeof flags.reason === 'string' && flags.reason ? flags.reason : 'instant rollback';
-  scanPublicReleaseText(reason, '--reason');
+  const reason = explicitReason || 'instant rollback';
   state.rollbacks.unshift({
     at: new Date().toISOString(),
     target: resolved.tag || resolved.version || String(resolved.deploymentId).slice(0, 8),
@@ -966,7 +999,7 @@ async function cmdDeploy(flags) {
     : null;
 
   if (shouldVersion) {
-    const preStaged = gitOut(['diff', '--cached', '--name-only']);
+    const preStaged = gitOutStrict(['diff', '--cached', '--name-only']);
     if (preStaged) {
       throw new Error(`privacy gate: unexpected pre-staged files found before release commit:\n${preStaged}`);
     }
@@ -976,7 +1009,7 @@ async function cmdDeploy(flags) {
     const versionedFiles = ['package.json', 'apps/web/package.json', 'CHANGELOG.md']
       .filter((rel) => fs.existsSync(path.join(REPO_ROOT, rel)));
     runInherit('git', ['add', ...versionedFiles]);
-    const stagedDiff = gitOut(['diff', '--cached', '--unified=0']);
+    const stagedDiff = gitOutStrict(['diff', '--cached', '--unified=0']);
     const addedLines = stagedDiff
       .split(/\r?\n/)
       .filter((l) => l.startsWith('+') && !l.startsWith('+++'))

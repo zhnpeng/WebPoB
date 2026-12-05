@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { t, type MessageKey, uiText } from '@webpob/i18n';
 import { useWebPobStore, type ActiveTab } from './store/useWebPobStore';
+import { decodePobInputInWorker } from './workers/importPobWorkerClient';
 import { TopBar } from './components/TopBar';
 import { SidebarStats } from './components/SidebarStats';
 import { PassiveTreeCanvas } from './components/PassiveTreeCanvas';
@@ -227,8 +228,8 @@ export function App() {
           }
           const code = await codec.fetchRemoteBuildCode(importUrl, proxy);
           if (cancelled || !code) return;
-          const xml = code.startsWith('<') ? code : codec.decodePobCodeToXml(code);
-          const game = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
+          const { xml, game } = await decodePobInputInWorker(code);
+          if (cancelled) return;
           await Promise.all([
             ensureOfficialDataLoaded(game),
             ensureBuildCodecDataLoaded(game),
@@ -269,9 +270,11 @@ export function App() {
         return;
       }
       try {
-        const codec = await import('@webpob/codec');
-        const xml = codec.decodePobCodeToXml(code);
-        const game = /<PathOfBuilding2\b/i.test(xml) ? 'poe2' : 'poe1';
+        const [{ xml, game }, codec] = await Promise.all([
+          decodePobInputInWorker(code),
+          import('@webpob/codec'),
+        ]);
+        if (cancelled) return;
         await Promise.all([
           ensureOfficialDataLoaded(game),
           ensureBuildCodecDataLoaded(game),

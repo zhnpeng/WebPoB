@@ -17,7 +17,9 @@ import {
 } from '../../functions/api/feedback';
 import { onRequest as mediaOnRequest } from '../../functions/api/feedback-media/[[key]]';
 import {
+  BoundedReadError,
   buildSignedFeedbackMediaUrl,
+  readBodyTextBounded,
   type R2BucketLike,
 } from '../../functions/api/_feedbackCrypto';
 
@@ -87,14 +89,17 @@ describe('feedbackClient (native feedback sanitization & API client)', () => {
     expect(out).not.toContain('leak123');
     expect(out).not.toContain('pobb.in');
     expect(out).not.toContain('#pob=');
+    // Fail closed on non-URL input (matches server sanitizeFeedbackPageUrl)
+    expect(sanitizePageUrl('not-a-valid-url?token=leak')).toBe('');
   });
 
-  it('redacts full multi-Cookie header lines, escaped JSON values, URL-encoded credentials, and PEM blocks (SEC-06)', () => {
+  it('redacts full multi-Cookie header lines, semantic JSON Unicode-escaped keys, percent-encoded URL keys, and PEM blocks (B2 / SEC-06)', () => {
     const pem = `-----${'BEGIN'} ${'PRIVATE'} ${'KEY'}-----\nMIIE_SYNTHETIC_KEY\n-----${'END'} ${'PRIVATE'} ${'KEY'}-----`;
     const input = [
       'Cookie: POESESSID=first_secret; cf_clearance=second_secret; other_cookie=third_secret',
-      '{"authorization":"Bearer \\"quoted_secret\\"","ok":"visible"}',
+      '{"authorization":"Bearer \\"quoted_secret\\"","\\u0074oken":"unicode_key_secret","ok":"visible"}',
       'https://example.test/?POESESSID%3Dencoded_secret_99',
+      'https://user:urlpass@example.test/path?%74oken=pct_key_secret_88&lang=zh-CN',
       pem,
     ].join('\n');
     const out = redactSensitiveText(input);
@@ -102,32 +107,55 @@ describe('feedbackClient (native feedback sanitization & API client)', () => {
     expect(out).not.toContain('second_secret');
     expect(out).not.toContain('third_secret');
     expect(out).not.toContain('quoted_secret');
+    expect(out).not.toContain('unicode_key_secret');
     expect(out).not.toContain('encoded_secret_99');
+    expect(out).not.toContain('pct_key_secret_88');
+    expect(out).not.toContain('urlpass');
     expect(out).not.toContain('MIIE_SYNTHETIC_KEY');
     expect(out).toContain('"ok":"visible"');
   });
 
-  it('strips build.notes and scrubs free-text credentials BEFORE zlib/Base64 encoding (SEC-02)', () => {
-    const sample = getSampleBuild('poe2');
-    const sensitiveBuild = {
-      ...sample,
-      name: 'My Build POESESSID=build_name_secret',
-      notes: 'Private notes with Cookie: POESESSID=notes_secret_123; cf_clearance=notes_secret_456',
-      config: {
-        ...sample.config,
-        customMods: '+10 to Strength\ntoken=custom_mod_secret_789',
-      },
-    };
-    const sanitized = createSanitizedBuildForFeedback(sensitiveBuild);
-    expect(sanitized.notes).toBe('');
+  it('strips build.notes and scrubs active build.tree, nodeOverrides, skills.source, and PoE 1/2 free-text BEFORE encoding (B2 / SEC-02)', () => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      const sample = getSampleBuild(game);
+      const sensitiveBuild = {
+        ...sample,
+        name: 'My Build POESESSID=build_name_secret',
+        notes: 'Private notes with Cookie: POESESSID=notes_secret_123; cf_clearance=notes_secret_456',
+        tree: {
+          ...sample.tree,
+          title: 'Active Tree token=active_tree_secret_111',
+          nodeOverrides: {
+            1001: {
+              name: 'Override secret=override_name_secret_222',
+              stats: ['+10 to Strength', 'api_key=override_stat_secret_333'],
+            },
+          },
+        },
+        skills: sample.skills.map((s, idx) =>
+          idx === 0 ? { ...s, label: 'Main token=skill_label_444', source: 'Item:1:secret=skill_src_555' } : s,
+        ),
+        config: {
+          ...sample.config,
+          customMods: '+10 to Strength\ntoken=custom_mod_secret_789',
+        },
+      };
+      const sanitized = createSanitizedBuildForFeedback(sensitiveBuild);
+      expect(sanitized.notes).toBe('');
 
-    const encoded = encodeBuildToPobCode(sanitized);
-    const decodedXml = decodePobCodeToXml(encoded);
-    expect(decodedXml).not.toContain('notes_secret_123');
-    expect(decodedXml).not.toContain('notes_secret_456');
-    expect(decodedXml).not.toContain('build_name_secret');
-    expect(decodedXml).not.toContain('custom_mod_secret_789');
-    expect(decodedXml).toContain('+10 to Strength');
+      const encoded = encodeBuildToPobCode(sanitized);
+      const decodedXml = decodePobCodeToXml(encoded);
+      expect(decodedXml).not.toContain('notes_secret_123');
+      expect(decodedXml).not.toContain('notes_secret_456');
+      expect(decodedXml).not.toContain('build_name_secret');
+      expect(decodedXml).not.toContain('active_tree_secret_111');
+      expect(decodedXml).not.toContain('override_name_secret_222');
+      expect(decodedXml).not.toContain('override_stat_secret_333');
+      expect(decodedXml).not.toContain('skill_label_444');
+      expect(decodedXml).not.toContain('skill_src_555');
+      expect(decodedXml).not.toContain('custom_mod_secret_789');
+      expect(decodedXml).toContain('+10 to Strength');
+    }
   });
 
   it('produces trilingual fallback diagnostics and error messages across EN / zh-CN / zh-TW', () => {
@@ -309,15 +337,22 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     });
     globalThis.fetch = fetchSpy;
 
+    // Deliberately send a REAL compressed PoB code that still has <Notes> to verify server-side Notes stripping (B2)
+    const rawBuildWithNotes = {
+      ...getSampleBuild('poe2'),
+      notes: 'Server MUST strip this POESESSID=untrusted_client_notes_secret',
+    };
+    const untrustedPobCode = encodeBuildToPobCode(rawBuildWithNotes);
+
     const res = await feedbackOnRequest({
       request: makeRequest({
         category: 'calc',
         description: 'Sigil of Power stage 4 mismatch (POESESSID=secret_should_vanish)',
         contact: 'bilibili_tester',
         images: [VALID_PNG_DATA_URL],
-        pobCode: 'eJzVTEST_POB_CODE_SAMPLE',
+        pobCode: untrustedPobCode,
         meta: {
-          version: 'v0.5.2',
+          version: 'v0.5.3',
           gitSha: '1234abc',
           game: 'poe2',
           treeVersion: '0_5',
@@ -331,6 +366,13 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     await Promise.all(pending);
 
     expect(res.status).toBe(201);
+    // Verify server-side stored R2 build had <Notes> stripped before storage!
+    const storedBuildKey = [...r2.store.keys()].find((k) => k.startsWith('builds/'));
+    expect(storedBuildKey).toBeDefined();
+    const storedBuildCode = String(r2.store.get(storedBuildKey!)!.value);
+    const decodedStoredXml = decodePobCodeToXml(storedBuildCode);
+    expect(decodedStoredXml).not.toContain('untrusted_client_notes_secret');
+    expect(decodedStoredXml).toContain('<Notes></Notes>');
     const json = (await res.json()) as Record<string, unknown>;
     expect(json).toEqual({
       ok: true,
@@ -438,7 +480,24 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     expect(mdIssue.body).toContain('\\|');
     expect(mdIssue.body).not.toContain('pobb.in/secret');
 
-    // SEC-08: R2 orphan cleanup when GitHub Issue creation returns 500
+    // B2: server rejects corrupt / non-PoB pobCode with 400 invalid_build_code
+    const badPobRes = await feedbackOnRequest({
+      request: makeRequest(
+        {
+          category: 'calc',
+          description: 'Submit invalid garbage PoB code',
+          pobCode: 'eJz_not_a_real_zlib_pob_code',
+        },
+        '203.0.113.101',
+      ),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(badPobRes.status).toBe(400);
+    expect(await badPobRes.json()).toEqual({ ok: false, code: 'invalid_build_code' });
+
+    // SEC-08 / B4: R2 orphan cleanup when GitHub Issue creation returns 500
+    const validSampleCode = encodeBuildToPobCode(getSampleBuild('poe2'));
     globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
       new Response('upstream error', { status: 500 }),
     );
@@ -448,7 +507,7 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
           category: 'calc',
           description: 'Trigger upstream GitHub failure to test R2 cleanup',
           images: [VALID_PNG_DATA_URL],
-          pobCode: 'eJz_valid_pob_code_sample',
+          pobCode: validSampleCode,
         },
         '203.0.113.102',
       ),
@@ -457,6 +516,44 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     });
     expect(failRes.status).toBe(502);
     expect(r2.store.size).toBe(0);
+
+    // B4: when GitHub returns 201 (Issue created) but response body fails to parse, R2 attachments must NOT be deleted
+    globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response('not-json-body', { status: 201 }),
+    );
+    const ambiguousRes = await feedbackOnRequest({
+      request: makeRequest(
+        {
+          category: 'calc',
+          description: 'GitHub 201 succeeded but response body unreadable',
+          images: [VALID_PNG_DATA_URL],
+        },
+        '203.0.113.104',
+      ),
+      env,
+      waitUntil: () => undefined,
+    });
+    expect(ambiguousRes.status).toBe(502);
+    expect(r2.store.size).toBe(1);
+    r2.store.clear();
+
+    // B4: readBodyTextBounded timeout must cancel stream AND abort controller
+    let stalledCancelled = false;
+    const stalledStream = new ReadableStream<Uint8Array>({
+      pull() {
+        return new Promise(() => undefined); // never resolves
+      },
+      cancel() {
+        stalledCancelled = true;
+      },
+    });
+    const abortCtrl = new AbortController();
+    const stalledResponse = new Response(stalledStream);
+    await expect(readBodyTextBounded(stalledResponse, 1024, 30, abortCtrl)).rejects.toBeInstanceOf(
+      BoundedReadError,
+    );
+    expect(stalledCancelled).toBe(true);
+    expect(abortCtrl.signal.aborted).toBe(true);
 
     // SEC-03: streaming request WITHOUT Content-Length exceeding 6 MiB aborts early with 413
     const chunk = new Uint8Array(1024 * 1024).fill(65); // 1 MiB chunk
@@ -496,23 +593,58 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     // Aborted right after crossing 6 MiB (+1 highWaterMark prefetch), far below 20 MiB
     expect(emitted).toBeLessThan(10);
 
-    // SEC-04: LRU hard cap stays <= 2000 even across >2050 distinct active IPs
+    // B3 / SEC-04: fail-closed saturation at 2000 active buckets (never evicts active IPs) + global budget
     __resetFeedbackRateLimitForTests();
+    const { env: satEnv } = makeEnv({
+      FEEDBACK_TELEGRAM_BOT_TOKEN: '',
+      FEEDBACK_TELEGRAM_CHAT_ID: '',
+      FEEDBACK_GLOBAL_LIMIT_MAX: '5000',
+    });
     globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async () =>
       new Response(JSON.stringify({ number: 1, html_url: 'https://github.com/example-owner/example-private-feedback/issues/1' }), {
         status: 201,
       }),
     );
-    for (let i = 0; i < 2050; i++) {
+    for (let i = 0; i < 2000; i++) {
       const ip = `198.51.${Math.floor(i / 250)}.${i % 250}`;
       const r = await feedbackOnRequest({
-        request: makeRequest({ category: 'feature', description: 'LRU capacity verification test' }, ip),
-        env,
+        request: makeRequest({ category: 'feature', description: 'Active bucket capacity test' }, ip),
+        env: satEnv,
         waitUntil: () => undefined,
       });
       expect(r.status).toBe(201);
     }
-    expect(__getFeedbackRateBucketCountForTests()).toBeLessThanOrEqual(2000);
+    expect(__getFeedbackRateBucketCountForTests()).toBe(2000);
+    // 2001st distinct active IP fails closed with 429 without evicting IP #0
+    const overflowIp = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'Overflow 2001st active IP' }, '198.51.250.1'),
+      env: satEnv,
+      waitUntil: () => undefined,
+    });
+    expect(overflowIp.status).toBe(429);
+    expect(__getFeedbackRateBucketCountForTests()).toBe(2000);
+
+    // Global per-window budget caps total submissions even across fresh IPs
+    __resetFeedbackRateLimitForTests();
+    const { env: globalCapEnv } = makeEnv({
+      FEEDBACK_TELEGRAM_BOT_TOKEN: '',
+      FEEDBACK_TELEGRAM_CHAT_ID: '',
+      FEEDBACK_GLOBAL_LIMIT_MAX: '2',
+    });
+    for (let i = 0; i < 2; i++) {
+      const r = await feedbackOnRequest({
+        request: makeRequest({ category: 'feature', description: 'Global cap test' }, `198.51.99.${i}`),
+        env: globalCapEnv,
+        waitUntil: () => undefined,
+      });
+      expect(r.status).toBe(201);
+    }
+    const thirdGlobal = await feedbackOnRequest({
+      request: makeRequest({ category: 'feature', description: 'Exceeds global cap' }, '198.51.99.99'),
+      env: globalCapEnv,
+      waitUntil: () => undefined,
+    });
+    expect(thirdGlobal.status).toBe(429);
   });
 
   it('allows 10 submissions per 10 minutes per IP by default and rate-limits the 11th (plus cooldown & optional Turnstile)', async () => {
