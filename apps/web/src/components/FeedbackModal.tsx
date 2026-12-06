@@ -479,15 +479,22 @@ export function FeedbackModal({
   const [boardFilter, setBoardFilter] = useState<FeedbackBoardFilter>('all');
   const [boardQuery, setBoardQuery] = useState('');
   const boardReqSeqRef = useRef(0);
+  const boardAbortRef = useRef<AbortController | null>(null);
 
   const turnstileSiteKey = getTurnstileSiteKey();
 
   const refreshBoard = useCallback(async () => {
+    boardAbortRef.current?.abort();
+    const controller = new AbortController();
+    boardAbortRef.current = controller;
     const seq = ++boardReqSeqRef.current;
     setBoardLoading(true);
     setBoardLoadError(false);
-    const result = await fetchFeedbackBoard();
-    if (seq !== boardReqSeqRef.current) return;
+    const result = await fetchFeedbackBoard(fetch, { signal: controller.signal });
+    if (seq !== boardReqSeqRef.current || controller.signal.aborted) return;
+    if (boardAbortRef.current === controller) {
+      boardAbortRef.current = null;
+    }
     setBoardLoading(false);
     if (result.ok) {
       setBoardItems(result.payload.items);
@@ -513,6 +520,9 @@ export function FeedbackModal({
     void refreshBoard();
     return () => {
       boardReqSeqRef.current += 1;
+      boardAbortRef.current?.abort();
+      boardAbortRef.current = null;
+      setBoardLoading(false);
     };
   }, [open, activeTab, refreshBoard]);
 

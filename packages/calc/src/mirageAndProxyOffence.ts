@@ -399,6 +399,8 @@ export interface MirageContributionsInput {
   hitChance: number;
 }
 export interface MirageContributionsResult {
+  mirageAndWispsHitDps: number;
+  mirageAndWispsPoisonDps: number;
   mirageAndWispsDps: number;
 }
 export function computeMirageContributions(input: MirageContributionsInput): MirageContributionsResult {
@@ -409,9 +411,11 @@ export function computeMirageContributions(input: MirageContributionsInput): Mir
     mainGroup, hitRateForDps, speedExact, dpsMult,
     hitChance,
   } = input;
-  let mirageAndWispsDps = 0;
+  let mirageAndWispsHitDps = 0;
+  let mirageAndWispsPoisonDps = 0;
   if (build.game === 'poe1') {
-    const mirageableDps = hitDps + impaleDps + poisonDps;
+    const mirageableHitDps = hitDps + impaleDps;
+    const mirageableDps = mirageableHitDps + poisonDps;
     if (
       mirageableDps > 0 &&
       (skillDb.flag('triggeredByMirageArcher') || compatibleSupportNames.has('mirage archer'))
@@ -422,7 +426,8 @@ export function computeMirageContributions(input: MirageContributionsInput): Mir
       const maLessSpd = rawMaSpd !== 0 ? rawMaSpd : -60;
       const maLessDmg = rawMaDmg !== 0 ? rawMaDmg : -31;
       const maMult = maCount * Math.max(0, 1 + maLessSpd / 100) * Math.max(0, 1 + maLessDmg / 100);
-      mirageAndWispsDps += mirageableDps * maMult;
+      mirageAndWispsHitDps += mirageableHitDps * maMult;
+      mirageAndWispsPoisonDps += poisonDps * maMult;
     }
     if (
       mirageableDps > 0 &&
@@ -433,7 +438,8 @@ export function computeMirageContributions(input: MirageContributionsInput): Mir
         skillDb.sum('BASE', 'SacredWispsAdditionalMaxCount', flags, kwFlags)));
       const swCastChance = build.config.enemyIsBoss !== 'None' ? 0.5 : 0.25;
       const swMult = swCount * swCastChance * Math.max(0, 1 + swLessDmg / 100);
-      mirageAndWispsDps += mirageableDps * swMult;
+      mirageAndWispsHitDps += mirageableHitDps * swMult;
+      mirageAndWispsPoisonDps += poisonDps * swMult;
     }
     if (linkedGeneralsCryGem && avgHitWithCrit > 0) {
       const gcDef = getGemById('poe1', linkedGeneralsCryGem.gemId)!;
@@ -473,8 +479,12 @@ export function computeMirageContributions(input: MirageContributionsInput): Mir
       const gcHitDps = avgHitWithCrit * warriorRate * dpsMult * channelHits * (hitChance / 100);
       const gcImpaleDps =
         impaleDps > 0 && hitDps > 0 ? impaleDps * (gcHitDps / hitDps) : 0;
-      mirageAndWispsDps += (gcHitDps + gcImpaleDps) - (hitDps + impaleDps);
+      mirageAndWispsHitDps += (gcHitDps + gcImpaleDps) - (hitDps + impaleDps);
     }
   }
-  return { mirageAndWispsDps };
+  return {
+    mirageAndWispsHitDps,
+    mirageAndWispsPoisonDps,
+    mirageAndWispsDps: mirageAndWispsHitDps + mirageAndWispsPoisonDps,
+  };
 }

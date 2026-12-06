@@ -1,4 +1,4 @@
-import type { Build, EquipmentSlotId, GameId, Item } from '@webpob/core';
+import type { Build, EquipmentSlotId, GameId, Item, Mod } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import type { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
@@ -1670,10 +1670,22 @@ export function applyEquippedGlovesBootsBonusEffect(
     if (!slotEntry) continue;
     const scale = Math.max(0, 1 + bonusPct / 100) - 1;
     if (Math.abs(scale) <= 1e-9) continue;
-    const isReduction = scale < 0;
     const signLabel = bonusPct >= 0 ? `+${bonusPct}%` : `${bonusPct}%`;
     const slotSrc = `${slotCfg.slot} Effect (${signLabel} ${slotCfg.slot}: ${slotEntry.item.name})`;
-    let appliedAny = false;
+    const highPrecisionStatNames = new Set([
+      'LifeRegenPercent',
+      'ManaRegenPercent',
+      'EnergyShieldRegenPercent',
+      'LifeRegen',
+      'ManaRegen',
+      'EnergyShieldRegen',
+      'BaseCritChance',
+      'CritChance',
+    ]);
+    // Upstream PoB1 `CalcSetup.lua:1278-1302` + `ModStore.lua:56-84`:
+    // Parse item mods FIRST, merge identical mods, then scale ONLY numeric `mod.value`
+    // so `PerStat.div`, `StatThreshold`, `Condition`, `Multiplier`, and `Duration` tags stay intact.
+    const mergedMods = new Map<string, Mod>();
     for (const raw of [...slotEntry.item.implicits, ...slotEntry.item.explicits]) {
       const line = cleanModLine(raw);
       if (
@@ -1684,33 +1696,35 @@ export function applyEquippedGlovesBootsBonusEffect(
       ) {
         continue;
       }
-      let anyNonZero = false;
-      const deltaLine = line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_m, sign: string, numStr: string) => {
-        const rawNum = Number(numStr);
-        const dotIdx = numStr.indexOf('.');
-        const decimals = dotIdx === -1 ? 0 : numStr.length - dotIdx - 1;
-        let delta: number;
-        if (decimals === 0) {
-          delta = Math.trunc(Math.round(rawNum * scale * 100) / 100);
-        } else {
-          const factor = Math.pow(10, decimals);
-          delta = Math.trunc(Math.round(rawNum * scale * factor * 100) / 100) / factor;
+      const parsed = parseModLines([line], slotSrc);
+      for (const mod of parsed) {
+        if (
+          typeof mod.value !== 'number' ||
+          !Number.isFinite(mod.value) ||
+          (mod.type !== 'BASE' && mod.type !== 'INC' && mod.type !== 'MORE')
+        ) {
+          continue;
         }
-        const mag = isReduction ? -delta : delta;
-        if (mag !== 0) anyNonZero = true;
-        return `${sign}${decimals > 0 ? mag.toFixed(decimals).replace(/\.?0+$/, '') : String(Math.max(0, mag))}`;
-      });
-      if (!anyNonZero) continue;
-      const parsed = parseModLines([deltaLine], slotSrc);
-      if (parsed.length === 0) continue;
-      const adjusted = isReduction
-        ? parsed.map((m) =>
-            typeof m.value === 'number' && (m.type === 'BASE' || m.type === 'INC' || m.type === 'MORE')
-              ? { ...m, value: -m.value }
-              : m,
-          )
-        : parsed;
-      db.addMods(adjusted);
+        const key = `${mod.name}|${mod.type}|${mod.flags}|${mod.keywordFlags}|${mod.target ?? ''}|${mod.omniDiv ?? ''}|${JSON.stringify(mod.tags ?? [])}`;
+        const existing = mergedMods.get(key);
+        if (existing && typeof existing.value === 'number') {
+          existing.value += mod.value;
+        } else {
+          mergedMods.set(key, { ...mod, source: slotSrc });
+        }
+      }
+    }
+    let appliedAny = false;
+    for (const mod of mergedMods.values()) {
+      const rawVal = mod.value as number;
+      if (rawVal === 0) continue;
+      const useHighPrecision =
+        highPrecisionStatNames.has(mod.name) || Math.floor(rawVal) !== rawVal;
+      const delta = useHighPrecision
+        ? Math.floor(Math.round(rawVal * scale * 10000) / 100) / 100
+        : Math.trunc(Math.round(rawVal * scale * 100) / 100);
+      if (delta === 0) continue;
+      db.addMod({ ...mod, value: delta, source: slotSrc });
       appliedAny = true;
     }
     if (appliedAny) {

@@ -215,6 +215,9 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       if (snap.game === 'poe1' && typeof o.ManaCost === 'number') {
         expect(out.offence.manaCost).toBe(Math.round(o.ManaCost));
       }
+      if (snap.game === 'poe1' && typeof o.LifeCost === 'number' && o.LifeCost > 0) {
+        expect(out.offence.lifeCost ?? 0).toBe(Math.round(o.LifeCost));
+      }
       if (snap.game === 'poe1' && typeof o.LifeRegen === 'number') {
         expectWithinPct(out.defence.lifeRegen, o.LifeRegen, 0.5, 0.2);
       }
@@ -224,7 +227,10 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       if (typeof o.EnergyShieldRegen === 'number') {
         expectWithinPct(out.defence.esRegen, o.EnergyShieldRegen, 0.5, 0.2);
       }
-      if (snap.id === 'poe1_v054_b1_rf_full_dps_zero_cost') {
+      if (
+        snap.id === 'poe1_v054_b1_rf_full_dps_zero_cost' ||
+        snap.id === 'poe1_v054_m1_ea_barrage_part1_explosion'
+      ) {
         expectWithinPct(out.offence.totalDps, o.CombinedDPS!, 0.5, 1);
       }
       if (snap.id === 'poe1_v054_b4_pantheon_tukohama_stationary' && typeof o.PhysicalDamageReduction === 'number') {

@@ -958,21 +958,68 @@ export function parsePublicFeedbackBoardResponse(raw: unknown): PublicFeedbackBo
   return { schemaVersion: 1, updatedAt, items };
 }
 
+export const FEEDBACK_BOARD_TIMEOUT_MS = 8_000;
+
 export async function fetchFeedbackBoard(
   fetchImpl: typeof fetch = fetch,
+  opts?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<{ ok: boolean; payload: PublicFeedbackBoardPayload }> {
-  try {
-    const res = await fetchImpl('/api/feedback-board', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) {
-      return { ok: false, payload: { schemaVersion: 1, updatedAt: '', items: [] } };
+  const emptyPayload: PublicFeedbackBoardPayload = { schemaVersion: 1, updatedAt: '', items: [] };
+  const externalSignal = opts?.signal;
+  if (externalSignal?.aborted) {
+    return { ok: false, payload: emptyPayload };
+  }
+  const timeoutMs =
+    typeof opts?.timeoutMs === 'number' && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+      ? opts.timeoutMs
+      : FEEDBACK_BOARD_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onExternalAbort: (() => void) | undefined;
+
+  const cancelPromise = new Promise<never>((_, reject) => {
+    const fail = (reason: string) => {
+      if (!controller.signal.aborted) {
+        controller.abort();
+      }
+      reject(new Error(reason));
+    };
+    timer = setTimeout(() => fail('Feedback board request timed out'), timeoutMs);
+    if (externalSignal) {
+      onExternalAbort = () => fail('Feedback board request aborted');
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
-    const raw: unknown = await res.json();
-    return { ok: true, payload: parsePublicFeedbackBoardResponse(raw) };
+  });
+  // Suppress unhandled rejection if the request settles right as abort/timeout fires.
+  cancelPromise.catch(() => {});
+
+  try {
+    const raw = await Promise.race([
+      (async (): Promise<{ ok: true; data: unknown } | { ok: false }> => {
+        const res = await fetchImpl('/api/feedback-board', {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          return { ok: false };
+        }
+        const data: unknown = await res.json();
+        return { ok: true, data };
+      })(),
+      cancelPromise,
+    ]);
+    if (!raw.ok) {
+      return { ok: false, payload: emptyPayload };
+    }
+    return { ok: true, payload: parsePublicFeedbackBoardResponse(raw.data) };
   } catch {
-    return { ok: false, payload: { schemaVersion: 1, updatedAt: '', items: [] } };
+    return { ok: false, payload: emptyPayload };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (externalSignal && onExternalAbort) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 

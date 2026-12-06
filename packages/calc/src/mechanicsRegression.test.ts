@@ -8286,4 +8286,304 @@ Implicits: 2
       expect(ryslathaLow.db.sum('INC', 'FlaskLifeRecovery')).toBe(60);
     });
   });
+
+  describe('Codex Pre-Release Review Fixes (M1–M4)', () => {
+    it('M1: cancels Barrage sequential-projectile multiplier on Explosive Arrow Part 1/2 explosions while preserving fuse stacking & Part 3 arrow Barrage', () => {
+      const base = createSamplePoe1Build();
+      const shortBow = makeWeapon({
+        id: 'bow_ea_m1',
+        name: 'Synthetic Short Bow',
+        baseName: 'Short Bow',
+        weaponStats: { weaponType: 'Bow', twoHanded: true, physicalMin: 10, physicalMax: 20, attacksPerSecond: 1.5, critChance: 5 },
+      });
+      const mkEaBuild = (skillPart: 1 | 2 | 3, withBarrage: boolean, stageCount?: number): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        items: { [shortBow.id]: shortBow },
+        equipped: { 'Weapon 1': shortBow.id },
+        tree: { ...base.tree, allocatedNodeIds: [50459], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_ea',
+            label: 'Explosive Arrow',
+            enabled: true,
+            gems: [
+              {
+                instanceId: 'g_ea',
+                gemId: 'poe1_explosivearrow',
+                level: 20,
+                quality: 0,
+                enabled: true,
+                skillPart,
+                ...(stageCount !== undefined ? { stageCount } : {}),
+              },
+              ...(withBarrage
+                ? [{ instanceId: 'g_bar', gemId: 'poe1_supportbarrage', level: 20, quality: 0, enabled: true }]
+                : []),
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_ea',
+        config: { ...base.config, enemyShocked: false, shockValue: 0, enemyArmour: 0, enemyEvasion: 0, rawInputs: {} },
+      });
+
+      // Part 1 (20 fuses) + Barrage: explosion happens at most once per 1s base duration (timeToMaxFuses > 1s here),
+      // so hitDps must equal averageHit * 1/s * hitChance (NOT multiplied by 5 Barrage projectiles!).
+      const p1Barrage = calculateBuild(mkEaBuild(1, true, 20));
+      expect(p1Barrage.offence.hitDps).toBeCloseTo(
+        p1Barrage.offence.averageHit * (p1Barrage.offence.hitChance / 100),
+        0,
+      );
+
+      // Part 2 (Maximum Sustainable Fuses) + Barrage: Barrage increases stacked fuses vs no Barrage,
+      // yet explosion hitDps still equals averageHit * (1 / duration) * hitChance (no 5x explosion multiplier).
+      const p2NoBarrage = calculateBuild(mkEaBuild(2, false));
+      const p2Barrage = calculateBuild(mkEaBuild(2, true));
+      expect(p2Barrage.offence.averageHit).toBeGreaterThan(p2NoBarrage.offence.averageHit);
+      expect(p2Barrage.offence.hitDps).toBeCloseTo(
+        p2Barrage.offence.averageHit * (p2Barrage.offence.hitChance / 100),
+        0,
+      );
+
+      // Part 3 (Arrow Hit) + Barrage: retains normal Barrage sequential-projectile DPS scaling (5 projectiles).
+      const p3Barrage = calculateBuild(mkEaBuild(3, true));
+      expect(p3Barrage.offence.hitDps).toBeCloseTo(
+        p3Barrage.offence.averageHit * p3Barrage.offence.speed * 5 * (p3Barrage.offence.hitChance / 100),
+        -1,
+      );
+    });
+
+    it('M2: scales only parsed mod.value for Gloves/Boots Runegraft bonus effect without corrupting PerStat.div or StatThreshold tags', () => {
+      const base = createSamplePoe1Build();
+      const omeyocanBoots = {
+        id: 'it_omeyocan',
+        name: 'Synthetic Omeyocan',
+        baseName: 'Carnal Boots',
+        rarity: 'RARE' as const,
+        slotType: 'Boots' as const,
+        quality: 0,
+        implicits: [],
+        explicits: ['20% increased Evasion Rating per 500 Maximum Mana'],
+      };
+      const thresholdGloves = {
+        id: 'it_dex_gloves',
+        name: 'Synthetic Dex Gloves',
+        baseName: 'Rawhide Gloves',
+        rarity: 'RARE' as const,
+        slotType: 'Gloves' as const,
+        quality: 0,
+        implicits: [],
+        explicits: ['10% increased Attack Speed if you have at least 150 Dexterity'],
+      };
+      const manaChest = {
+        id: 'it_mana_chest',
+        name: 'Synthetic Mana Chest',
+        baseName: 'Zodiac Leather',
+        rarity: 'RARE' as const,
+        slotType: 'Body Armour' as const,
+        quality: 0,
+        implicits: [],
+        explicits: ['+500 to maximum Mana'],
+      };
+      const mkRunegraftBuild = (customMods: string, classId: 'Ranger' | 'Witch' = 'Ranger'): Build => ({
+        ...base,
+        level: 90,
+        classId,
+        ascendancyId: 'None',
+        items: {
+          [omeyocanBoots.id]: omeyocanBoots,
+          [thresholdGloves.id]: thresholdGloves,
+          [manaChest.id]: manaChest,
+        },
+        equipped: {
+          Boots: omeyocanBoots.id,
+          Gloves: thresholdGloves.id,
+          'Body Armour': manaChest.id,
+        },
+        tree: { ...base.tree, allocatedNodeIds: [classId === 'Ranger' ? 50459 : 54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_arc',
+            label: 'Arc',
+            enabled: true,
+            gems: [{ instanceId: 'g_arc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_arc',
+        config: { ...base.config, customMods, rawInputs: {} },
+      });
+
+      // Mana >= 1000 -> floor(Mana/500) = 2:
+      // Unscaled Omeyocan gives +40% Evasion INC; -20% Boots gives +32% (NOT 0%!); +20% Boots gives +48%.
+      const baseSetup = runCalcSetup(mkRunegraftBuild(''));
+      const reducedSetup = runCalcSetup(mkRunegraftBuild('20% reduced bonuses gained from Equipped Boots'));
+      const increasedSetup = runCalcSetup(mkRunegraftBuild('20% increased bonuses gained from Equipped Boots'));
+      for (const s of [baseSetup, reducedSetup, increasedSetup]) {
+        s.db.setStat('Mana', 1000);
+        s.db.setStat('Dex', 160);
+      }
+      expect(baseSetup.db.sum('INC', 'Evasion')).toBe(40);
+      expect(reducedSetup.db.sum('INC', 'Evasion')).toBe(32);
+      expect(increasedSetup.db.sum('INC', 'Evasion')).toBe(48);
+
+      // Threshold mod (`if you have at least 150 Dexterity`) on Gloves with -20% Gloves effect:
+      // Must stay 0% when Dex=100 (threshold 150 NOT shrunk to 30!) and scale 10% -> 8% when Dex=160.
+      const glovesRedSetup = runCalcSetup(mkRunegraftBuild('20% reduced bonuses gained from Equipped Gloves', 'Witch'));
+      glovesRedSetup.db.setStat('Dex', 100);
+      expect(glovesRedSetup.db.sum('INC', 'Speed', ModFlag.Attack)).toBe(0);
+      glovesRedSetup.db.setStat('Dex', 160);
+      expect(glovesRedSetup.db.sum('INC', 'Speed', ModFlag.Attack)).toBe(8);
+    });
+
+    it('M3: resolves per-level native LifeCost (Lv.1/20/30 + gem level bonuses) and scales life-cost-based added damage', () => {
+      const base = createSamplePoe1Build();
+      const mkGemBuild = (gemId: string, level: number, customMods = ''): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'None',
+        items: {},
+        equipped: {},
+        tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_life',
+            label: 'Life Skill',
+            enabled: true,
+            gems: [{ instanceId: 'g_life', gemId, level, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_life',
+        config: { ...base.config, customMods, rawInputs: {} },
+      });
+
+      // Blood Rage: Lv.1 = 12, Lv.20 = 29, Lv.30 = 35
+      expect(calculateBuild(mkGemBuild('poe1_bloodrage', 1)).offence.lifeCost).toBe(12);
+      expect(calculateBuild(mkGemBuild('poe1_bloodrage', 20)).offence.lifeCost).toBe(29);
+      expect(calculateBuild(mkGemBuild('poe1_bloodrage', 30)).offence.lifeCost).toBe(35);
+
+      // Exsanguinate: Lv.1 = 16, Lv.20 = 46, Lv.20 +2 all Spell Gems = Lv.22 -> 48, Lv.30 = 56
+      expect(calculateBuild(mkGemBuild('poe1_exsanguinate', 1)).offence.lifeCost).toBe(16);
+      expect(calculateBuild(mkGemBuild('poe1_exsanguinate', 20)).offence.lifeCost).toBe(46);
+      expect(calculateBuild(mkGemBuild('poe1_exsanguinate', 20, '+2 to Level of all Spell Skill Gems')).offence.lifeCost).toBe(48);
+      expect(calculateBuild(mkGemBuild('poe1_exsanguinate', 30)).offence.lifeCost).toBe(56);
+
+      // Wild Strike of Extremes: Life cost scales per level (14 / 28 / 35) alongside Mana cost
+      expect(calculateBuild(mkGemBuild('poe1_wildstrikealtx', 1)).offence.lifeCost).toBe(14);
+      expect(calculateBuild(mkGemBuild('poe1_wildstrikealtx', 20)).offence.lifeCost).toBe(28);
+      expect(calculateBuild(mkGemBuild('poe1_wildstrikealtx', 30)).offence.lifeCost).toBe(35);
+
+      // Added Chaos from Life Cost (`25% of Life Cost`): Lv.30 (56 -> +14 flat) adds more Chaos than Lv.1 (16 -> +4 flat)
+      const unlightMod = 'Skills gain Added Chaos Damage equal to 25% of Life Cost, if Life Cost is not higher than the maximum you could spend';
+      const exsLv1 = calculateBuild(mkGemBuild('poe1_exsanguinate', 1, unlightMod));
+      const exsLv30 = calculateBuild(mkGemBuild('poe1_exsanguinate', 30, unlightMod));
+      expect(exsLv30.offence.damageByType.Chaos.average).toBeGreaterThan(exsLv1.offence.damageByType.Chaos.average * 3);
+    });
+
+    it('M4: enforces unified 35,791,394 FullDPS DoT cap across Mirage Archer proxy poison and Player+Minion poison before culling', () => {
+      const base = createSamplePoe1Build();
+      const poisonBow = makeWeapon({
+        id: 'bow_poison_m4',
+        name: 'Synthetic Poison Bow',
+        baseName: 'Imperial Bow',
+        weaponStats: { weaponType: 'Bow', twoHanded: true, physicalMin: 1, physicalMax: 2, attacksPerSecond: 1.45, critChance: 5 },
+        explicits: ['Adds 200 to 300 Chaos Damage'],
+      });
+      const DOT_CAP = 35_791_394;
+
+      // 1. Player Poison (~31.7M) + Mirage Archer Poison (~8.7M) = ~40.4M raw -> capped at 35,791,394 BEFORE 10% Culling Strike!
+      const mirageBuild: Build = {
+        ...base,
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        items: { [poisonBow.id]: poisonBow },
+        equipped: { 'Weapon 1': poisonBow.id },
+        tree: { ...base.tree, allocatedNodeIds: [50459], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_sa',
+            label: 'Poison Split Arrow',
+            enabled: true,
+            includeInFullDps: true,
+            gems: [
+              { instanceId: 'g_sa', gemId: 'poe1_splitarrow', level: 20, quality: 0, enabled: true },
+              { instanceId: 'g_ma', gemId: 'poe1_supportmiragearcher', level: 20, quality: 0, enabled: true },
+              { instanceId: 'g_cu', gemId: 'poe1_supportcullingstrike', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_sa',
+        config: {
+          ...base.config,
+          enemyShocked: false,
+          shockValue: 0,
+          enemyChaosResist: 0,
+          customMods: "100% chance to Poison on Hit\n8000000% increased Damage with Poison\nYour Hits can't be Evaded",
+          rawInputs: {},
+        },
+      };
+      const mirageOut = calculateBuild(mirageBuild);
+      expect(mirageOut.offence.poisonDps).toBeGreaterThan(25_000_000);
+      expect(mirageOut.offence.poisonDps).toBeLessThan(DOT_CAP);
+      // Capped DoT (35,791,394) + small hit (~800), then multiplied by 100/90 = ~39,769,098 (NOT >44M uncapped!)
+      expect(mirageOut.offence.fullDps).toBeGreaterThan(DOT_CAP * (100 / 90));
+      expect(mirageOut.offence.fullDps).toBeLessThan((DOT_CAP + 5_000) * (100 / 90));
+
+      // 2. Player Poison + 20x Poison SRS Minions crossing 35,791,394 + Culling Strike -> unified DoT cap applies across both!
+      const hybridBuild: Build = {
+        ...mirageBuild,
+        skills: [
+          {
+            id: 'sg_srs',
+            label: 'Poison SRS',
+            enabled: true,
+            includeInFullDps: true,
+            gems: [
+              { instanceId: 'g_srs', gemId: 'poe1_summonragingspirit', level: 20, quality: 0, enabled: true, count: 20 },
+              { instanceId: 'g_cp', gemId: 'poe1_supportchancetopoison', level: 20, quality: 0, enabled: true },
+            ],
+          },
+          {
+            id: 'sg_sa',
+            label: 'Poison Split Arrow',
+            enabled: true,
+            includeInFullDps: true,
+            gems: [
+              { instanceId: 'g_sa', gemId: 'poe1_splitarrow', level: 20, quality: 0, enabled: true },
+              { instanceId: 'g_cu', gemId: 'poe1_supportcullingstrike', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_srs',
+        config: {
+          ...mirageBuild.config,
+          customMods: [
+            "100% chance to Poison on Hit",
+            "8000000% increased Damage with Poison",
+            "Your Hits can't be Evaded",
+            "Minions have 100% chance to Poison Enemies on Hit",
+            "Minions deal 500000% increased Damage",
+          ].join('\n'),
+        },
+      };
+      const hybridOut = calculateBuild(hybridBuild);
+      const srsOnlyOut = calculateBuild({
+        ...hybridBuild,
+        skills: [hybridBuild.skills[0]!],
+      });
+      // Both Player (~29.2M) and 20x SRS (~18.4M) are individually below DOT_CAP,
+      // yet their combined ~47.6M Poison must cap ONCE at 35,791,394 before 100/90 cull!
+      const srsTotalPoison = srsOnlyOut.offence.poisonDps * 20;
+      expect(srsTotalPoison).toBeGreaterThan(10_000_000);
+      expect(srsTotalPoison).toBeLessThan(DOT_CAP);
+      expect(mirageOut.offence.poisonDps + srsTotalPoison).toBeGreaterThan(DOT_CAP);
+      const srsTotalHit = srsOnlyOut.offence.hitDps * 20;
+      const expectedMaxHybrid = (srsTotalHit + mirageOut.offence.hitDps + DOT_CAP) * (100 / 90);
+      expect(srsOnlyOut.offence.fullDps!).toBeLessThanOrEqual(srsTotalHit + DOT_CAP + 1);
+      expect(hybridOut.offence.fullDps!).toBeCloseTo(expectedMaxHybrid, -2);
+    });
+  });
 });

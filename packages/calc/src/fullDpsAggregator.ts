@@ -252,15 +252,12 @@ export function aggregateFullDps(
       const count = Math.max(1, res.activeCount);
       const comp = res.fullDpsComponents;
       let groupContribRaw = 0;
-      if (res.groupStackingDps !== undefined) {
-        sumHitAndProxyDps += res.groupStackingDps;
-        if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
-        if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
-        groupContribRaw = res.groupStackingDps + res.offence.igniteDps + res.offence.bleedDps;
-      } else if (comp) {
-        const hitAndProxy = (comp.hitDps + comp.impaleDps + comp.mirageAndWispsDps) * count;
+      if (comp) {
+        const scaleCount = comp.alreadyCountScaled ? 1 : count;
+        const hitAndProxy = (comp.hitDps + comp.impaleDps + comp.mirageAndWispsDps) * scaleCount;
         const stackingDot =
-          comp.poisonDps * count + comp.spellDotDps * (comp.dotCanStack ? count : 1);
+          (comp.poisonDps + (comp.mirageAndWispsPoisonDps ?? 0)) * scaleCount +
+          comp.spellDotDps * (comp.dotCanStack ? scaleCount : 1);
         sumHitAndProxyDps += hitAndProxy;
         sumStackingDotDps += stackingDot;
         if (comp.igniteDps > maxIgnite) maxIgnite = comp.igniteDps;
@@ -283,13 +280,21 @@ export function aggregateFullDps(
             )) *
           comp.cullMult *
           comp.reservationDpsMult;
-      } else {
-        const groupHit =
-          (res.offence.hitDps + (res.offence.impaleDps ?? 0) + res.offence.poisonDps) * count;
-        sumHitAndProxyDps += groupHit;
+      } else if (res.groupStackingDps !== undefined) {
+        sumHitAndProxyDps += res.groupStackingDps;
         if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
         if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
-        groupContribRaw = groupHit + res.offence.igniteDps + res.offence.bleedDps;
+        groupContribRaw = res.groupStackingDps + res.offence.igniteDps + res.offence.bleedDps;
+      } else {
+        const groupHit = (res.offence.hitDps + (res.offence.impaleDps ?? 0)) * count;
+        const groupPoison = res.offence.poisonDps * count;
+        sumHitAndProxyDps += groupHit;
+        sumStackingDotDps += groupPoison;
+        if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
+        if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
+        groupContribRaw =
+          groupHit +
+          Math.min(DOT_DPS_CAP, groupPoison + res.offence.igniteDps + res.offence.bleedDps);
       }
       const contribDps = Math.round(groupContribRaw * 100) / 100;
       breakdown.push({

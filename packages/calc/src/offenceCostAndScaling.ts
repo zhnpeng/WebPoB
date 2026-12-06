@@ -10,7 +10,7 @@ import {
   type GemDefinition,
   type GemInstance,
 } from '@webpob/core';
-import { getGemById, getRuleset } from '@webpob/data';
+import { getGemById, getRuleset, resolvePoe1ActiveBaseLifeCost } from '@webpob/data';
 import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
@@ -653,7 +653,7 @@ export interface OffenceCostAndExertionResult {
  * `offence.manaPerSecond`, and `skillDb` `ManaCost`/`LifeCost` share a single source of truth.
  */
 export function computeSkillResourceCosts(input: {
-  activeLevelEntry: { manaCost?: number } | undefined;
+  activeLevelEntry: { manaCost?: number; skillData?: Record<string, number> } | undefined;
   activeDef: GemDefinition;
   activeLevel: number;
   build: Build;
@@ -750,8 +750,14 @@ export function computeSkillResourceCosts(input: {
       estManaCost = Math.max(0, Math.round(c));
     }
 
-    const baseLifeDirect =
-      (activeDef.skillData?.baseLifeCost ?? 0) + skillDb.sum('BASE', 'LifeCostBase', flags, kwFlags);
+    const baseLifeOverride = skillDb.override('BaseLifeCostOverride', flags, kwFlags);
+    const baseLifeFromGem =
+      baseLifeOverride ??
+      resolvePoe1ActiveBaseLifeCost(activeDef.id, activeLevel) ??
+      (typeof activeLevelEntry?.skillData?.baseLifeCost === 'number'
+        ? activeLevelEntry.skillData.baseLifeCost
+        : (activeDef.skillData?.baseLifeCost ?? 0));
+    const baseLifeDirect = baseLifeFromGem + skillDb.sum('BASE', 'LifeCostBase', flags, kwFlags);
     const lifeBaseConverted = costLifeInstead
       ? rawFinalBaseMana
       : !costEsInstead && (hybridLifeCostPct + additionalLifeCostPct) > 0

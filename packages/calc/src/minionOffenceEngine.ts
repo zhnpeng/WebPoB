@@ -1033,18 +1033,24 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   const totalSkillDotDps =
     input.skillData?.dotCanStack ? perMinionAilments.skillDot.totalDps * activeCount : perMinionAilments.skillDot.totalDps;
 
+  const dotCap = 35_791_394;
   const perMinionTotalDps =
     perMinionHitDps +
     perMinionImpaleDps +
-    perMinionAilments.poison.totalDps +
-    perMinionAilments.bleed.totalDps +
-    perMinionAilments.ignite.totalDps +
-    perMinionAilments.skillDot.totalDps;
+    Math.min(
+      dotCap,
+      perMinionAilments.poison.totalDps +
+        perMinionAilments.bleed.totalDps +
+        perMinionAilments.ignite.totalDps +
+        perMinionAilments.skillDot.totalDps,
+    );
 
   const totalHitDps = perMinionHitDps * activeCount;
   const totalImpaleDps = perMinionImpaleDps * activeCount;
   const totalGroupDps =
-    totalHitDps + totalImpaleDps + totalPoisonDps + totalBleedDps + totalIgniteDps + totalSkillDotDps;
+    totalHitDps +
+    totalImpaleDps +
+    Math.min(dotCap, totalPoisonDps + totalBleedDps + totalIgniteDps + totalSkillDotDps);
 
   return {
     game,

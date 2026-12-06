@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { fetchFeedbackBoard } from './feedbackClient';
 import {
   onRequest as feedbackBoardOnRequest,
   PUBLIC_FEEDBACK_BOARD_KEY,
@@ -336,5 +337,42 @@ describe('/api/feedback-board Pages Function', () => {
       updatedAt: '',
       items: [],
     });
+  });
+
+  it('degrades in finite time when fetch or response.json() hangs or is aborted via AbortSignal', async () => {
+    // 1. Never-resolving fetch() times out cleanly and triggers internal AbortController signal
+    let capturedSignal: AbortSignal | undefined;
+    const hangingFetch: typeof fetch = (_input, init) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    };
+    const fetchTimedOut = await fetchFeedbackBoard(hangingFetch, { timeoutMs: 25 });
+    expect(fetchTimedOut.ok).toBe(false);
+    expect(fetchTimedOut.payload.items).toEqual([]);
+    expect(capturedSignal?.aborted).toBe(true);
+
+    // 2. Never-resolving response.json() body stream also degrades cleanly within timeoutMs
+    const hangingBodyFetch: typeof fetch = async () =>
+      ({
+        ok: true,
+        json: () => new Promise<unknown>(() => {}),
+      }) as unknown as Response;
+    const bodyTimedOut = await fetchFeedbackBoard(hangingBodyFetch, { timeoutMs: 25 });
+    expect(bodyTimedOut.ok).toBe(false);
+    expect(bodyTimedOut.payload.items).toEqual([]);
+
+    // 3. External AbortSignal cancels in-flight fetch immediately (e.g. modal close / tab switch)
+    const external = new AbortController();
+    let abortedForwardSignal: AbortSignal | undefined;
+    const slowFetch: typeof fetch = (_input, init) => {
+      abortedForwardSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    };
+    const pending = fetchFeedbackBoard(slowFetch, { signal: external.signal, timeoutMs: 5_000 });
+    external.abort();
+    const cancelled = await pending;
+    expect(cancelled.ok).toBe(false);
+    expect(cancelled.payload.items).toEqual([]);
+    expect(abortedForwardSignal?.aborted).toBe(true);
   });
 });

@@ -2782,4 +2782,168 @@ Regenerate 2% of Life per second
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe1_v054_m1_ea_barrage_part1_explosion',
+    title: 'PoE 1 — Explosive Arrow Part 1 (20 Fuses) + Barrage Support (No Multi-Proj Explosion Double Count)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: EA Part 1 + Barrage"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="EA Barrage">
+        <Gem gemId="Metadata/Items/Gems/SkillGemExplosiveArrow" skillId="ExplosiveArrow" nameSpec="Explosive Arrow" level="20" quality="0" skillPart="1" skillStageCount="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemBarrage" skillId="SupportBarrage" nameSpec="Barrage" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Short Bow
+Short Bow
+Quality: 0
+Implicits: 0
+Adds 10 to 20 Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_m2_runegraft_omeyocan_per_stat',
+    title: 'PoE 1 — Runegraft of the Bound Boots -20% Preserves PerStat Div on Omeyocan Evasion per 500 Mana',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Runegraft Omeyocan PerStat"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Omeyocan Boots
+Carnal Boots
+Quality: 0
+Implicits: 0
+20% increased Evasion Rating per 500 Maximum Mana
++30% to Lightning Resistance
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Synthetic Chest
+Zodiac Leather
+Quality: 0
+Implicits: 0
++500 to maximum Mana
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Boots" itemId="1"/>
+      <Slot name="Body Armour" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="20% reduced bonuses gained from Equipped Boots"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_m3_exsanguinate_lvl30_life_cost',
+    title: 'PoE 1 — Exsanguinate Lv.30 + Controlled Destruction Per-Level Native LifeCost & Added Chaos',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Exsanguinate Lv30 LifeCost"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Exsanguinate">
+        <Gem gemId="Metadata/Items/Gems/SkillGemExsanguinate" skillId="Exsanguinate" nameSpec="Exsanguinate" level="30" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemControlledDestruction" skillId="SupportControlledDestruction" nameSpec="Controlled Destruction" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Skills gain Added Chaos Damage equal to 25% of Life Cost, if Life Cost is not higher than the maximum you could spend"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_m3_exsanguinate_lvl1_life_cost',
+    title: 'PoE 1 — Exsanguinate Lv.1 Per-Level Native LifeCost (16, not Lv.20 46)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Exsanguinate Lv1 LifeCost"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Exsanguinate Lv1">
+        <Gem gemId="Metadata/Items/Gems/SkillGemExsanguinate" skillId="Exsanguinate" nameSpec="Exsanguinate" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_m4_mirage_poison_dot_cap_cull',
+    title: 'PoE 1 — Mirage Archer Poison + Culling Strike Unified 35.79M DoT Cap Before Cull Multiplier',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Mirage Poison DoT Cap + Cull"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Poison Split Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSplitArrow" skillId="SplitArrow" nameSpec="Split Arrow" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemMirageArcher" skillId="SupportMirageArcher" nameSpec="Mirage Archer" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemCullingStrike" skillId="SupportCullingStrike" nameSpec="Culling Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Poison Bow
+Imperial Bow
+Quality: 0
+Implicits: 0
+Adds 200 to 300 Chaos Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="100% chance to Poison on Hit
+10000000% increased Damage with Poison
+Your Hits can't be Evaded"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 ];

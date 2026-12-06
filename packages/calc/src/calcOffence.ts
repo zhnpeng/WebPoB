@@ -426,7 +426,7 @@ function computeGroupOffence(
     const pm = minionRes.perMinion;
     const minionCostFlags = activeDef.modFlags | ModFlag.Spell;
     const minionCostKw = activeDef.keywordFlags | KeywordFlag.Minion;
-    const { manaCost } = computeSkillResourceCosts({
+    const { manaCost, lifeCost } = computeSkillResourceCosts({
       activeLevelEntry,
       activeDef,
       activeLevel,
@@ -451,11 +451,22 @@ function computeGroupOffence(
         : pm.speed;
     return {
       activeCount: minionRes.activeCount,
-      groupStackingDps:
-        minionRes.total.hitDps +
-        minionRes.total.impaleDps +
-        minionRes.total.poisonDps +
-        minionRes.total.skillDotDps,
+      fullDpsComponents: {
+        hitDps: minionRes.total.hitDps,
+        impaleDps: minionRes.total.impaleDps,
+        poisonDps: minionRes.total.poisonDps,
+        spellDotDps: minionRes.total.skillDotDps,
+        dotCanStack: true,
+        causticGroundDps: 0,
+        burningGroundDps: 0,
+        mirageAndWispsDps: 0,
+        mirageAndWispsPoisonDps: 0,
+        igniteDps: minionRes.total.igniteDps,
+        bleedDps: minionRes.total.bleedDps,
+        cullMult: 1,
+        reservationDpsMult: 1,
+        alreadyCountScaled: true,
+      },
       offence: {
         mainSkillName: activeDef.name,
         ...(chosenActiveInst?.instanceId ? { mainSkillGemInstanceId: chosenActiveInst.instanceId } : {}),
@@ -480,6 +491,7 @@ function computeGroupOffence(
         totalDps: pm.totalDps,
         manaCost,
         manaPerSecond: Math.round(manaCost * castSpeed * 10) / 10,
+        ...(lifeCost > 0 ? { lifeCost } : {}),
       },
     };
   }
@@ -1429,6 +1441,7 @@ function computeGroupOffence(
     linkedGeneralsCryGem,
     isExertableMelee,
     manaCost: resolvedManaCost,
+    lifeCost: resolvedLifeCost,
   } = computeOffenceCostAndExertion({
     activeLevelEntry, activeDef, activeLevel, build,
     compatibleSupportNames, poe1SupportCostMultiplier, skillDb, flags,
@@ -1806,6 +1819,7 @@ function computeGroupOffence(
   // Must run BEFORE Step E (damage/crit) so `ExplosiveArrowStage` and `ExplosiveArrowStageAfterFirst`
   // MORE damage multipliers apply to both explosion hit damage and Ignite DPS.
   let eaHitTimeOverride: number | undefined;
+  let eaBarrageProjToCancel = 1;
   if (build.game === 'poe1' && activeNameLower === 'explosive arrow') {
     const eaPart = resolvedPartStats?.partIndex ?? 1;
     if (eaPart === 1 || eaPart === 2) {
@@ -1844,9 +1858,12 @@ function computeGroupOffence(
         : 1;
       const eaBarrageProj =
         skillDb.flag('SequentialProjectiles', flags, kwFlags) &&
-        !skillDb.flag('NoAdditionalProjectiles', flags, kwFlags)
+        !skillDb.flag('OneShotProj', flags, kwFlags) &&
+        !skillDb.flag('NoAdditionalProjectiles', flags, kwFlags) &&
+        !skillDb.flag('SingleProjectile', flags, kwFlags)
           ? Math.max(1, projCount)
           : 1;
+      eaBarrageProjToCancel = eaBarrageProj;
       const fuseApplicationRate =
         (hitChance / 100) * eaCadence.speedExact * eaActiveTotems * eaBarrageProj;
       const existingEaStage = skillDb.getEvalContext().multipliers.ExplosiveArrowStage;
@@ -1952,6 +1969,9 @@ function computeGroupOffence(
     ? Math.max(1, chosenActiveInst?.stageCount ?? mainGroup.stageCount ?? 1) : whirlingStrikes;
   if (hollowFormChannel || sustainedFocus || sustainedResonance) hitRateForDps = speedExact;
   if (eaHitTimeOverride !== undefined && eaHitTimeOverride > 0) hitRateForDps = 1 / eaHitTimeOverride;
+  // Upstream PoB1 `act_dex.lua:6723` (`explosiveArrowFunc`): Barrage projectiles accelerate EA fuse
+  // stacking above, so cancel out the sequential-projectile damage multiplier on Part 1/2 explosions.
+  if (eaBarrageProjToCancel > 1) dpsMult /= eaBarrageProjToCancel;
   hitRateForDps *= strikesPerUse;
   const hitDps = effectiveCanHit
     ? Math.round(avgHitWithCrit * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100
@@ -2193,7 +2213,7 @@ function computeGroupOffence(
   const burningGroundDps = capPoe1Dot(dotResult.burningGroundDps ?? 0);
 
   // Mirage Archer, Sacred Wisps & General's Cry CombinedDPS contribution (CalcMirages.lua / CalcOffence.lua)
-  let { mirageAndWispsDps } = computeMirageContributions({
+  const { mirageAndWispsHitDps, mirageAndWispsPoisonDps } = computeMirageContributions({
     build, hitDps, impaleDps, poisonDps,
     skillDb, compatibleSupportNames, flags, kwFlags,
     activeSkillData, linkedGeneralsCryGem, avgHitWithCrit, activeNameLower,
@@ -2299,13 +2319,17 @@ function computeGroupOffence(
     : Math.round(
         (hitDps +
           impaleDps +
-          Math.min(DOT_DPS_CAP, igniteDps +
-          bleedDps +
-          poisonDps +
-          spellDotDps +
-          causticGroundDps +
-          burningGroundDps) +
-          mirageAndWispsDps) *
+          mirageAndWispsHitDps +
+          Math.min(
+            DOT_DPS_CAP,
+            igniteDps +
+              bleedDps +
+              poisonDps +
+              mirageAndWispsPoisonDps +
+              spellDotDps +
+              causticGroundDps +
+              burningGroundDps,
+          )) *
           cullMult * reservationDpsMult *
           100,
       ) / 100;
@@ -2334,7 +2358,8 @@ function computeGroupOffence(
       dotCanStack,
       causticGroundDps,
       burningGroundDps,
-      mirageAndWispsDps,
+      mirageAndWispsDps: mirageAndWispsHitDps,
+      mirageAndWispsPoisonDps,
       igniteDps,
       bleedDps,
       cullMult,
@@ -2368,6 +2393,7 @@ function computeGroupOffence(
       ...(triggerRate !== undefined ? { triggerRate } : {}),
       manaCost,
       manaPerSecond,
+      ...(resolvedLifeCost > 0 ? { lifeCost: resolvedLifeCost } : {}),
     },
   };
 }

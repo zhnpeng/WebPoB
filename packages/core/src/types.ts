@@ -743,6 +743,8 @@ export interface CalcOffenceOutput {
   triggerRate?: number;
   manaCost: number;
   manaPerSecond: number;
+  /** Upfront Life cost per use (e.g. Exsanguinate, Reap, Blood Rage, Lifetap, Blood Magic). */
+  lifeCost?: number;
 }
 
 export interface SpiritReservationEntry {

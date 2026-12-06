@@ -35,6 +35,7 @@ export interface OracleNumericOutput {
   CritMultiplier: number;
   HitChance: number;
   ManaCost: number;
+  LifeCost?: number;
   Life: number;
   LifeUnreserved: number;
   LifeRegen: number;

@@ -18,11 +18,16 @@ export interface FullDpsGroupComponents {
   dotCanStack: boolean;
   causticGroundDps: number;
   burningGroundDps: number;
+  /** Hit/Impale portion of Mirage Archer, Sacred Wisps & General's Cry proxy DPS (excludes proxy DoT). */
   mirageAndWispsDps: number;
+  /** Poison DoT portion of Mirage Archer & Sacred Wisps proxy DPS (subject to unified DoT cap). */
+  mirageAndWispsPoisonDps?: number;
   igniteDps: number;
   bleedDps: number;
   cullMult: number;
   reservationDpsMult: number;
+  /** True when component values are already scaled across `activeCount` (e.g. minion totals). */
+  alreadyCountScaled?: boolean;
 }
 export type GroupOffenceCalculator = (
   build: Build,
