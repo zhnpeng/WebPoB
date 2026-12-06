@@ -100,9 +100,271 @@ const ITEM_STAT_SUBJECTS: ReadonlyArray<readonly [string, string]> = [
   ['Explicit Physical Modifier magnitudes', '物理显式词缀幅度'], ['Mana Burn rate', '魔力燃烧速率'],
   ['Damage with Bow Skills', '弓技能伤害'], ['Damage with Quarterstaves', '节杖伤害'],
   ['Damage with Spears', '战矛伤害'], ['Damage with Maces', '锤类伤害'],
+  // Equipment crafting pools, including Abyss, Breach and Essence modifiers.
+  ['Critical Hit Chance with Traps', '陷阱暴击率'],
+  ['Strength and Dexterity', '力量和敏捷'], ['Strength and Intelligence', '力量和智慧'],
+  ['Dexterity and Intelligence', '敏捷和智慧'], ['chance to Poison', '中毒几率'],
+  ['Grenade Damage', '手雷伤害'], ['Grenade Duration', '手雷持续时间'],
+  ['Reload Speed', '装填速度'], ['Weapon Swap Speed', '武器切换速度'],
+  ['Archon Buff duration', '执政官增益持续时间'], ['Runic Ward Regeneration Rate', '符文结界再生率'],
+  ['Life Cost Efficiency', '生命消耗效能'], ['Rage Cost Efficiency', '怒火消耗效能'],
+  ['Cost Efficiency of Attacks', '攻击消耗效能'], ['Deflection Rating', '偏斜值'],
+  ['Ailment Threshold', '异常状态阈值'],
+  ['Duration of Ailments on You', '自身异常状态持续时间'],
+  ['Explicit Fire Modifier magnitudes', '火焰显式词缀幅度'],
+  ['Explicit Cold Modifier magnitudes', '冰霜显式词缀幅度'],
+  ['Explicit Lightning Modifier magnitudes', '闪电显式词缀幅度'],
+  ['Explicit Mana Modifier magnitudes', '魔力显式词缀幅度'],
+  ['Explicit Critical Modifier magnitudes', '暴击显式词缀幅度'],
+  ['Fishing Line Strength', '鱼线强度'], ['Fishing Pool Consumption', '鱼群消耗'],
+  ['Fishing Range', '钓鱼范围'], ['Quantity of Fish Caught', '钓获鱼类数量'],
+  ['Rarity of Fish Caught', '钓获鱼类稀有度'],
+  ['Effect of Chill and Shock on you', '自身冰缓和感电效果'],
+  ['Effect of Freeze on you', '自身冻结效果'],
+];
+
+// Native client wording for shared crafting/passive descriptions. Indexed rolls
+// preserve thresholds when Chinese moves them before the modifier magnitude.
+// ITEM_TEMPLATES also retains legacy wording for existing clipboard imports.
+const CRAFT_ITEM_CLIENT_TEMPLATES: readonly OfficialItemTemplateTuple[] = [
+  ["{0}% reduced Effect of Chill and Shock on you", "你身上的冰缓和感电效果降低 {0}%", "減少 {0}% 你身上冰緩和感電的效果"],
+  ["Inherent Rage Loss starts {0} second later", "固有的怒火损失延迟 {0} 秒开始", "失去固有盛怒的時間延緩 {0} 秒"],
+  ["{0}% increased Cost Efficiency of Attacks", "攻击的消耗效能提高 {0}%", "增加 {0}% 攻擊的消耗效用"],
+  ["{0}% chance for Flasks you use to not consume Charges", "你使用药剂时有 {0}% 的几率不消耗次数", "{0}% 機率使你使用藥劑時不消耗充能"],
+  ["Inherent Rage Loss starts {0} seconds later", "固有的怒火损失延迟 {0} 秒开始", "開始失去固有盛怒的時間延後 {0} 秒"],
+  ["{0}% reduced Duration of Ailments on You", "你处于异常状态的时间减少{0}%", "減少 {0}% 你身上的異常狀態持續時間"],
+  ["Skills fire an additional Projectile", "技能会发射一枚额外投射物", "技能有額外一個投射物"],
+  ["{0}% chance to gain a Power Charge when you Block", "格挡时有 {0}% 的几率获得暴击球", "格擋時有 {0}% 機率獲得暴擊球"],
+  ["{0}% increased Attack Speed when on Full Life", "满血时攻击速度加快 {0}%", "滿血時增加 {0}% 攻擊速度"],
+  ["Invocated skills have {0}% increased Maximum Energy", "祈唤技能的能量上限提高 {0}%", "增加{0}%祈願技能的最大能量"],
+  ["Projectiles deal {0}% increased Damage with Hits against Enemies further than {1}m", "投射物对 {1} 米外的敌人造成的击中伤害提高 {0}%", "增加{0}%投射物對距離超過{1}公尺的敵人造成的擊中傷害"],
+  ["Invocated Spells deal {0}% increased Damage", "祈唤法术伤害提高 {0}%", "祈願法術增加{0}%造成的傷害"],
+  ["{0}% Chance to build an additional Combo on Hit", "击中时有 {0}% 的几率额外积累一次连击", "擊中時有{0}%機率額外累積一個連擊"],
+  ["{0}% of Spell Mana Cost Converted to Life Cost", "法术魔力消耗的 {0}% 转化为生命消耗", "{0}%法術魔力消耗轉換為生命消耗"],
+  ["{0}% increased Archon Buff duration", "执政官增益状态持续时间提高 {0}%", "增加{0}%統治者持續時間"],
+  ["{0}% increased Spell Damage while wielding a Melee Weapon", "装备近战武器时法术伤害提高 {0}%", "使用近戰武器時，增加{0}%法術傷害"],
+  ["Projectiles have {0}% increased Critical Damage Bonus against Enemies within {1}m", "投射物对 {1} 米内的敌人的暴击伤害加成提高 {0}%", "增加{0}%投射物對{1}公尺內敵人的暴擊傷害加成"],
+  ["Projectiles deal {0}% increased Damage with Hits against Enemies within {1}m", "投射物对 {1} 米内的敌人造成的击中伤害提高 {0}%", "增加{0}%投射物對距離{1}公尺內的敵人造成的擊中傷害"],
+  ["Arrows Pierce an additional Target", "箭矢会穿透 1 个额外目标", "箭矢會穿透額外1名目標"],
+  ["{0}% chance for Attack Hits to apply Incision", "攻击击中有 {0}% 的几率施加创口", "攻擊擊中時，有{0}%機率施加切割"],
+  ["Projectiles have {0}% increased Critical Hit Chance against Enemies further than {1}m", "投射物暴击率提高 {0}%，对 {1} 米外敌人生效", "增加{0}%投射物對距離超過{1}公尺的敵人暴擊機率"],
+  ["{0}% of Damage taken from Deflected Hits Recouped as Life", "偏转击中造成伤害的 {0}% 吸纳为生命", "承受來自偏斜擊中的傷害時，受到傷害的{0}%補償為生命"],
+  ["Sealed Skills have {0}% increased Seal gain frequency", "封印技能获得封印的频率提高 {0}%", "增加{0}%被封印的技能獲取封印的頻率"],
+  ["{0}% chance for Mace Slam Skills you use yourself to cause an additional Aftershock", "你对自己使用的锤类猛击技能有 {0}% 的几率造成一次额外余震", "你自身使用的錘重擊技能有{0}%機率造成額外一次餘震"],
+  ["Charms gain {0} charges per Second", "护符每秒获得 {0} 次充能", "護符每秒獲得{0}充能"],
+  ["Projectiles have {0}% chance to Fork if you've dealt a Melee Hit in the past eight seconds", "若你在过去 8 秒内造成过近战击中，投射物有 {0}% 的几率分叉", "如果你在過去8秒內以近戰擊中，則投射物有{0}%機率分裂"],
+  ["{0}% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill", "每当你使用指令技能时，有 {0}% 超额几率获得一层傀儡大师", "每當你使用號令技能時，有{0}%滿溢機率獲得一層傀儡大師"],
+  ["Hits have {0}% reduced Critical Hit Chance against you", "击中对你的暴击率降低 {0}%", "對你的擊中減少{0}%暴擊率"],
+  ["Leech Life {0}% faster", "生命偷取速度加快 {0}%", "加快{0}%生命偷取速度"],
+  ["{0}% reduced Grenade Damage", "榴弹伤害降低 {0}%", "減少{0}%擲彈傷害"],
+  ["{0}% increased Grenade Damage", "榴弹伤害提高 {0}%", "增加{0}%擲彈傷害"],
+  ["{0}% increased Damage while you have a Totem", "当你有图腾存在时，伤害提高 {0}%", "當你有一個圖騰，增加{0}%傷害"],
+  ["Skills which create Fissures have a {0}% chance to create an additional Fissure", "生成裂缝的技能有 {0}% 几率生成一道额外裂缝", "創造裂縫的技能有{0}%機率創造額外一道裂縫"],
+  ["Invocated Spells have {0}% chance to consume half as much Energy", "祈唤法术有 {0}% 的几率消耗一半能量", "祈願法術有{0}%機率消耗一半的能量"],
+  ["Melee Attack Skills have +{0} to maximum number of Summoned Totems", "近战攻击技能获得 +{0} 召唤图腾数量上限", "近戰攻擊技能+{0}召喚圖騰的最大數量"],
+  ["{0}% increased Life Regeneration rate during Effect of any Life Flask", "任意生命药剂生效期间，生命回复速度提高 {0}%", "在任何生命藥劑效果期間，增加{0}%生命回復率"],
+  ["{0}% increased Magnitude of Impales inflicted with Spells", "法术造成的穿刺强度提高 {0}%", "增加{0}%法術所造成之穿刺的幅度"],
+  ["Attack Hits Aggravate any Bleeding on targets which is older than {0} seconds", "攻击击中会使目标身上已消减 {0} 秒的流血效果变为恶性", "攻擊擊中會加劇目標身上任何超過{0}秒的流血"],
+  ["+{0} to Limit for Elemental Skills", "元素技能上限 +{0}", "元素技能的上限+{0}"],
+  ["Prevent +{0}% of Damage from Deflected Hits", "阻止 +{0}% 的偏转击中伤害", "抵禦偏斜擊中的+{0}%傷害"],
+  ["+{0}% to Thorns Critical Hit Chance", "荆棘暴击率 +{0}%", "+{0}%荊棘的暴擊率"],
+  ["Minions Break Armour equal to {0}% of Physical damage dealt", "召唤生物粉碎护甲，相当于造成物理伤害的 {0}%", "召喚物破壞的護甲值等同於所造成物理傷害的{0}%"],
+  ["Projectile Attacks have a {0}% chance to fire two additional Projectiles while moving", "移动时，投射物攻击有 {0}% 的几率额外发射两个投射物", "移動時，投射物攻擊有{0}%機率發射2個額外投射物"],
+  ["Grenade Skills have +{0} Cooldown Use", "榴弹技能拥有 +{0} 次冷却使用次数", "擲彈技能有+{0}次冷卻使用次數"],
+  ["Increases and Reductions to Projectile Speed also apply to Damage with Bows", "投射物速度的增幅和减益也会作用于弓类伤害", "投射物速度增減也會套用於弓的傷害"],
+  ["{0}% increased Life Regeneration Rate while moving", "移动时生命再生速度提高 {0}%", "移動時增加{0}%的生命回復率"],
+  ["Your Heavy Stun buildup empties {0}% faster", "你的重度晕眩积蓄清空速度加快 {0}%", "你的沉重暈眩累積消退速度加快{0}%"],
+  ["Gain {0}% of Physical Damage as Extra Cold Damage against Dazed Enemies", "攻击恍惚敌人会获得额外冰霜伤害，相当于物理伤害的 {0}%", "對於受目眩敵人，獲得等同於物理傷害{0}%的額外冰冷傷害"],
+  ["Grenades have {0}% chance to activate a second time", "榴弹有 {0}% 的几率再次激活", "擲彈有{0}%機率啟動第二次"],
 ];
 
 const ITEM_TEMPLATES: Array<readonly [string, string]> = [
+  // PoE 1 bench crafts and corrupted implicits retain their own terminology.
+  ['+#% Chaos Resistance against Damage Over Time', '对持续伤害的混沌抗性 +#%'],
+  ['#% chance to Avoid Damage of each Element from Hits during Soul Gain Prevention', '阻灵术期间有 #% 几率避免各元素的击中伤害'],
+  ['+# to Armour during Soul Gain Prevention', '阻灵术期间护甲 +#'],
+  ['You have Onslaught during Soul Gain Prevention', '阻灵术期间获得猛攻'],
+  ['+#% Critical Strike Multiplier while a Rare or Unique Enemy is within # metres', '暴击伤害加成 +#%，在 # 米内有稀有或传奇敌人时生效'],
+  ['#% increased Attack Speed while a Rare or Unique Enemy is within # metres', '攻击速度提高 #%，在 # 米内有稀有或传奇敌人时生效'],
+  ['Regenerate # Energy Shield per second while a Rare or Unique Enemy is within # metres', '每秒再生 # 能量护盾，在 # 米内有稀有或传奇敌人时生效'],
+  ['Shock Enemies within # metres for # Seconds when you Focus', '专注时使 # 米内的敌人感电，持续 # 秒'],
+  ['#% of Evasion Rating is Regenerated as Life per second while Focused', '专注时每秒再生等于闪避值 #% 的生命'],
+  ['You are Immune to Ailments while Focused', '专注时免疫异常状态'],
+  ['You have Vaal Pact while Focused', '专注时获得瓦尔冥约'],
+  ['Minions Recover #% of their Life when you Focus', '你专注时召唤生物回复其生命的 #%'],
+  ['+#% to Item Rarity from Slain Rare or Unique Enemies', '击败稀有或传奇敌人的物品稀有度 +#%'],
+  ['Banner Skills have #% increased Aura Effect', '战旗技能的光环效果提高 #%'],
+  ['Trigger Level # Summon Spectral Wolf on Kill', '击败时触发 # 级召唤幽狼'],
+  ['+#% to Item Rarity during Effect', '效果期间物品稀有度 +#%'],
+  ['Prevent +#% of Reflected Damage during Effect', '效果期间额外防止 #% 反射伤害'],
+  ['# Prefix Modifier cannot be changed', '# 个前缀词缀无法被改变'],
+  ['# Prefix Modifiers cannot be changed', '# 个前缀词缀无法被改变'],
+  ['Prefix Modifiers cannot be changed', '前缀词缀无法被改变'],
+  ['# Suffix Modifier cannot be changed', '# 个后缀词缀无法被改变'],
+  ['# Suffix Modifiers cannot be changed', '# 个后缀词缀无法被改变'],
+  ['Suffix Modifiers cannot be changed', '后缀词缀无法被改变'],
+  ['Cannot roll Attack Modifiers', '无法出现攻击词缀'],
+  ['Cannot roll Caster Modifiers', '无法出现法术词缀'],
+  ['#% chance to Cause Monsters to Flee', '有 #% 几率使怪物逃跑'],
+  ['Can have up to # additional Trap placed at a time', '同时放置的陷阱数量上限额外 +#'],
+  ['Arrows Pierce an additional Target', '箭矢额外穿透一个目标'],
+  ['You can catch Corrupted Fish', '你可以钓到腐化的鱼'],
+  ['+# to Global Evasion Rating while moving', '移动时全局闪避值 +#'],
+  ['Arrows Chain +# times', '箭矢连锁次数 +#'],
+  ['Skills fire an additional Projectile', '技能额外发射一个投射物'],
+  ['Curse Enemies with Conductivity on Hit', '击中时对敌人施加导电诅咒'],
+  ['Curse Enemies with Punishment on Hit', '击中时对敌人施加惩戒诅咒'],
+  ['+#% chance to Suppress Spell Damage while moving', '移动时法术伤害压制率 +#%'],
+  ['Gain a Frenzy Charge after Spending a total of # Mana', '累计消耗 # 魔力后获得一个狂怒球'],
+  ['Projectiles deal #% increased Damage with Hits and Ailments for each time they have Chained', '投射物每连锁一次，其击中和异常状态伤害提高 #%'],
+  ['Projectiles deal #% increased Damage with Hits and Ailments for each Enemy Pierced', '投射物每穿透一个敌人，其击中和异常状态伤害提高 #%'],
+  ['Unaffected by Desecrated Ground', '不受亵渎地面影响'],
+  ['#% reduced Damage taken from Projectile Hits', '受到的投射物击中伤害降低 #%'],
+  ['Regenerate # Life per second while moving', '移动时每秒再生 # 生命'],
+  ['Versatile Combatant', '全能斗士'],
+  ['+# to Level of Socketed Trap or Mine Gems', '插槽中的陷阱或地雷宝石等级 +#'],
+  ['+# to Level of Socketed Warcry Gems', '插槽中的战吼宝石等级 +#'],
+  ['+#% to Item Rarity', '物品稀有度 +#%'],
+  ['+# to Critical Damage Bonus with Traps', '陷阱暴击伤害加成 +#'],
+  ['+#% to Critical Damage Bonus with Traps', '陷阱暴击伤害加成 +#%'],
+  ['Triggers Level # Spectral Spirits when Equipped +# to maximum number of Spectral Spirits', '装备时触发 # 级幽魂之灵，幽魂之灵数量上限 +#'],
+  ['Inflict Anaemia on Hit Anaemia allows +# Corrupted Blood debuffs to be inflicted on enemies', '击中时施加贫血，贫血使敌人可被施加的腐化之血减益数量 +#'],
+  ['Enemies Hindered by you take #% increased Elemental Damage', '被你阻滞的敌人受到的元素伤害提高 #%'],
+  ['+# Charm Slots', '护符栏位 +#'],
+  ['Grenade Skills have +# Cooldown Use', '手雷技能冷却使用次数 +#'],
+  ['Grenade Skills have +# Cooldown Uses', '手雷技能冷却使用次数 +#'],
+  ['Bears the Mark of the Abyssal Lord', '带有深渊领主印记'],
+  ['+#% chance to Block Projectile Attack Damage', '格挡投射物攻击伤害的几率 +#%'],
+  ['Rhoa Feather Lure', '恐喙鸟羽毛鱼饵'], ['Karui Stone Hook', '卡鲁石制鱼钩'],
+  ['Leech Life #% faster', '生命偷取加快 #%'],
+  ['Socketed Gems deal # to # Added Fire Damage', '插槽中的宝石附加 # 至 # 点火焰伤害'],
+  ['Socketed Gems have +#% Critical Hit Chance', '插槽中的宝石暴击率 +#%'],
+  ['# to # Added Cold Damage per Frenzy Charge', '每个狂怒球附加 # 至 # 点冰霜伤害'],
+  ['You and your Minions take #% reduced Reflected Damage', '你和你的召唤生物受到的反射伤害降低 #%'],
+  ['#% chance to gain a Power Charge when you Block', '格挡时有 #% 几率获得一个暴击球'],
+  ['Chill Nearby Enemies when you Block', '格挡时冰缓周围敌人'],
+  ['#% chance to Recover #% of maximum Mana when you use a Skill', '使用技能时有 #% 几率回复最大魔力的 #%'],
+  ['#% chance to Crush on Hit', '击中时有 #% 几率施加碾压'],
+  ['#% chance to gain a Power, Frenzy, or Endurance Charge on kill', '击败时有 #% 几率获得一个暴击球、狂怒球或耐力球'],
+  ['Socketed Non-Curse Aura Gems have #% increased Aura Effect', '插槽中的非诅咒光环宝石的光环效果提高 #%'],
+  ['Cast Level # Fire Burst on Hit', '击中时施放 # 级烈焰爆破'],
+  ['Triggers Level # Spectral Spirits when Equipped', '装备时触发 # 级幽魂之灵'],
+  ['+# to maximum number of Spectral Spirits', '幽魂之灵数量上限 +#'],
+  ['Gain Onslaught for # seconds when Hit', '被击中时获得猛攻，持续 # 秒'],
+  ['You gain Onslaught for # seconds when Hit', '被击中时你获得猛攻，持续 # 秒'],
+  ['Your Hits inflict Decay, dealing # Chaos Damage per second for # seconds', '你的击中施加腐化，每秒造成 # 点混沌伤害，持续 # 秒'],
+  ['#% increased Movement speed while on Burning, Chilled or Shocked ground', '在燃烧、冰缓或感电地面上时移动速度提高 #%'],
+  ['#% increased Mana Regeneration Rate while Shocked', '感电时魔力再生率提高 #%'],
+  ['Recover #% of your maximum Mana when you Block', '格挡时回复最大魔力的 #%'],
+  ['Inflict Anaemia on Hit', '击中时施加贫血'],
+  ['Anaemia allows +# Corrupted Blood debuffs to be inflicted on enemies', '贫血使敌人可被施加的腐化之血减益数量 +#'],
+  ['+#% to Fire Spell Critical Hit Chance', '火焰法术暴击率 +#%'],
+  ['Sealed Skills have +# to maximum Seals', '封印技能的封印数量上限 +#'],
+  ['+# to maximum number of Elemental Infusions', '元素灌注数量上限 +#'],
+  ['Sealed Skills have #% increased Seal gain frequency', '封印技能的封印获取频率提高 #%'],
+  ['Offering Skills have #% increased Buff effect', '奉献技能的增益效果提高 #%'],
+  ['Minions Break Armour equal to #% of Physical damage dealt', '召唤生物破坏护甲，数值等于造成的物理伤害的 #%'],
+  ['Minions have #% increased Magnitude of Damaging Ailments', '召唤生物的伤害性异常状态强度提高 #%'],
+  ['Minions have #% increased Skill Speed with Command Skills', '召唤生物的指令技能速度提高 #%'],
+  ['#% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill', '每当你使用指令技能时，有 #% 超额几率获得一层傀儡大师'],
+  ['Invocated skills have #% increased Maximum Energy', '祈愿技能的能量上限提高 #%'],
+  ['#% increased Magnitude of Impales inflicted with Spells', '法术施加的穿刺强度提高 #%'],
+  ["Skills have #% chance to not remove Elemental Infusions but still count as consuming them if you've lost an Archon Buff in the past # seconds", '技能有 #% 几率不移除元素灌注但仍视为消耗，条件为你在过去 # 秒内失去过执政官增益'],
+  ['#% increased Magnitude of Elemental Ailments you inflict with Spells', '你用法术施加的元素异常状态强度提高 #%'],
+  ['#% to gain Archon of Undeath when you create an Offering', '创造奉献时有 #% 几率获得不死执政官'],
+  ['#% increased Minion Damage per different Command Skill used in the past # seconds', '召唤生物伤害提高 #%，每种过去 # 秒内使用过的不同指令技能分别生效'],
+  ['Your Minions are Gigantic if they have Revived Recently', '你的召唤生物若近期复活过则会变得巨大'],
+  ['#% increased Attack Speed while missing Runic Ward', '缺失符文结界时攻击速度提高 #%'],
+  ['Recover # Runic Ward when a Charm is used', '护符使用时回复 # 符文结界'],
+  ['#% chance to Chain an additional time', '有 #% 几率额外连锁一次'],
+  ["#% chance to gain Nature's Archon when your Plants Overgrow", '你的植物繁茂生长时有 #% 几率获得自然执政官'],
+  ['+# to Limit for Elemental Skills', '元素技能数量上限 +#'],
+  ['#% chance for Skills to retain #% of Glory on use', '技能使用时有 #% 几率保留 #% 荣耀'],
+  ['Tempest Bells are destroyed after an additional # Hits', '风暴之钟在额外承受 # 次击中后才会被摧毁'],
+  ['+# to maximum number of Summoned Ballista Totems', '召唤的弩炮图腾数量上限 +#'],
+  ['Lightning Damage from Hits also Contributes to Flammability and Ignite Magnitudes', '击中的闪电伤害也计入易燃和点燃强度'],
+  ['#% more Attack damage while on Low Mana', '低魔时攻击伤害总增 #%'],
+  ['Gain # Life per Enemy Hit with Attacks if you have dealt a Critical Hit Recently', '若你近期造成过暴击，攻击每击中一个敌人获得 # 生命'],
+  ['Prevent +#% of Damage from Deflected Hits', '偏斜击中额外防止 #% 伤害'],
+  ['Chance to Poison is calculated from your base chance to inflict Bleeding instead', '中毒几率改为根据你的基础流血几率计算'],
+  ['Chance to inflict Bleeding is calculated from your base chance to Poison instead', '流血几率改为根据你的基础中毒几率计算'],
+  ['Attack Hits Aggravate any Bleeding on targets which is older than # seconds', '攻击击中使目标身上已持续超过 # 秒的流血加剧'],
+  ['Gain #% of Physical Damage as Extra Cold Damage against Dazed Enemies', '对迷乱敌人获得物理伤害的 #% 作为额外冰霜伤害'],
+  ['Life Leech can Overflow Maximum Life', '生命偷取可以溢出最大生命'],
+  ['#% increased Attack Speed when on Full Life', '满血时攻击速度提高 #%'],
+  ['Burning Enemies you kill have a #% chance to Explode, dealing a tenth of their maximum Life as Fire Damage', '你击败的燃烧敌人有 #% 几率爆炸，造成其最大生命十分之一的火焰伤害'],
+  ['+# to Ailment Threshold', '异常状态阈值 +#'],
+  ['Enemies take #% increased Damage for each Elemental Ailment type among your Ailments on them', '敌人身上每种由你施加的元素异常状态使其受到的伤害提高 #%'],
+  ['#% increased Evasion while Leeching', '偷取时闪避提高 #%'],
+  ['Damage with Weapons Penetrates #% Chaos Resistance', '武器伤害穿透 #% 混沌抗性'],
+  ['Gain # Life per Cursed Enemy Hit with Attacks', '攻击每击中一个被诅咒的敌人获得 # 生命'],
+  ['Gain # Mana per Cursed Enemy Hit with Attacks', '攻击每击中一个被诅咒的敌人获得 # 魔力'],
+  ['Melee Attacks fire an additional Projectile', '近战攻击额外发射一个投射物'],
+  ['Melee Attacks fire # additional Projectiles', '近战攻击额外发射 # 个投射物'],
+  ['Projectiles have #% chance to Shock', '投射物有 #% 几率造成感电'],
+  ['Attacks Chain an additional time', '攻击额外连锁一次'],
+  ['Attacks Chain # additional times', '攻击额外连锁 # 次'],
+  ["Projectiles have #% chance to Fork if you've dealt a Melee Hit in the past eight seconds", '若你在过去八秒内造成过近战击中，投射物有 #% 几率分裂'],
+  ['When your Marks are Consumed, they have #% chance to Mark another Enemy within # metres', '你的印记被消耗时，有 #% 几率标记 # 米内的另一个敌人'],
+  ['#% increased Damage with Hits against Marked Enemy', '对被标记敌人的击中伤害提高 #%'],
+  ['Projectiles have #% chance to Fork', '投射物有 #% 几率分裂'],
+  ['#% chance for Remnants you pick up to count as picking up an additional Remnant', '拾取残余时有 #% 几率视为额外拾取一个残余'],
+  ['#% chance to gain a Power Charge when you Stun', '晕眩敌人时有 #% 几率获得一个暴击球'],
+  ['#% of Damage taken from Deflected Hits Recouped as Life', '承受的偏斜击中伤害的 #% 补偿为生命'],
+  ['Charms gain # charges per Second', '护符每秒获得 # 次充能'],
+  ['Life Flasks gain # charges per Second', '生命药剂每秒获得 # 次充能'],
+  ['Recover #% of your maximum Mana when an Enemy dies in your Presence', '敌人在你的在场范围内死亡时回复最大魔力的 #%'],
+  ['Non-Channelling Skills Cost # Mana', '非引导技能魔力消耗 #'],
+  ['Dazes on Hit', '击中时造成迷乱'],
+  ['Attacks have added Chaos damage equal to #% of maximum Life', '攻击附加等于最大生命 #% 的混沌伤害'],
+  ['#% increased Damage for each Poison on you up to a maximum of #%', '自身每层中毒使伤害提高 #%，最多提高 #%'],
+  ['#% increased Movement Speed for each Poison on you up to a maximum of #%', '自身每层中毒使移动速度提高 #%，最多提高 #%'],
+  ['Regenerate #% of maximum Life per second while Frozen', '冻结时每秒再生最大生命的 #%'],
+  ['#% increased Damage with Hits per Curse on Enemy', '敌人身上每个诅咒使击中伤害提高 #%'],
+  ['Gain #% of Physical Damage as Extra Fire Damage per Rage', '每点怒火获得物理伤害的 #% 作为额外火焰伤害'],
+  ['Spells have #% increased Cooldown Recovery Rate', '法术的冷却回复速度提高 #%'],
+  ['Inherent Rage loss starts # second later', '固有怒火流失延后 # 秒开始'],
+  ['Inherent Rage loss starts # seconds later', '固有怒火流失延后 # 秒开始'],
+  ['#% chance to build an additional Combo on Hit', '击中时有 #% 几率额外积攒一点连击'],
+  ['+# to Level of all Mark Skills', '所有印记技能等级 +#'],
+  ['#% chance for Attack Hits to apply Incision', '攻击击中有 #% 几率施加切创'],
+  ["#% increased Skill Speed if you've consumed a Frenzy Charge Recently", '若你近期消耗过狂怒球，技能速度提高 #%'],
+  ['#% chance for Flasks you use to not consume Charges', '你使用的药剂有 #% 几率不消耗充能'],
+  ['#% increased Life Regeneration rate during Effect of any Life Flask', '任意生命药剂效果期间生命再生率提高 #%'],
+  ["#% reduced Slowing Potency of Debuffs on You if you've used a Charm Recently", '若你近期使用过护符，自身减益的减速强度降低 #%'],
+  ['# to # Fire Thorns damage per # maximum Life', '提供 # 至 # 点火焰荆棘伤害，每 # 点最大生命生效一次'],
+  ['+#% to Thorns Critical Hit Chance', '荆棘暴击率 +#%'],
+  ['Hits have #% reduced Critical Hit Chance against you', '击中对你的暴击率降低 #%'],
+  ['#% of Physical Damage taken as Lightning while your Shield is raised', '举盾时承受的物理伤害的 #% 转为闪电伤害'],
+  ['You take #% of damage from Blocked Hits with a raised Shield', '你承受举盾格挡的击中伤害的 #%'],
+  ['Shield Skills fully Break Armour when they Heavy Stun targets', '盾牌技能造成重度晕眩时完全破坏目标护甲'],
+  ['Your Heavy Stun buildup empties #% faster', '你的重度晕眩积蓄值清空速度加快 #%'],
+  ['#% increased Spell Damage while wielding a Melee Weapon', '持近战武器时法术伤害提高 #%'],
+  ['#% of Spell Mana Cost Converted to Life Cost', '法术魔力消耗的 #% 转为生命消耗'],
+  ['Invocated Spells deal #% increased Damage', '祈愿法术造成的伤害提高 #%'],
+  ['#% chance when collecting an Elemental Infusion to gain an additional Elemental Infusion of the same type', '拾取元素灌注时有 #% 几率额外获得一个同类型的元素灌注'],
+  ['Increases and Reductions to Projectile Speed also apply to Damage with Bows', '投射物速度的提高和降低也套用于弓类伤害'],
+  ['Projectile Attacks have a #% chance to fire two additional Projectiles while moving', '移动时投射物攻击有 #% 几率额外发射两个投射物'],
+  ['Projectiles deal #% increased Damage with Hits against Enemies within #m', '投射物击中伤害提高 #%，对 # 米内敌人生效'],
+  ['Projectiles have #% increased Critical Damage Bonus against Enemies within #m', '投射物暴击伤害加成提高 #%，对 # 米内敌人生效'],
+  ['Projectiles deal #% increased Damage with Hits against Enemies further than #m', '投射物击中伤害提高 #%，对 # 米外敌人生效'],
+  ['Projectiles have #% increased Critical Hit Chance against Enemies further than #m', '投射物暴击率提高 #%，对 # 米外敌人生效'],
+  ["#% increased Magnitude of Shock if you've consumed a Frenzy Charge Recently", '若你近期消耗过狂怒球，感电强度提高 #%'],
+  ["#% increased Magnitude of Ignite if you've consumed an Endurance Charge Recently", '若你近期消耗过耐力球，点燃强度提高 #%'],
+  ["#% increased Freeze Buildup if you've consumed an Power Charge Recently", '若你近期消耗过暴击球，冻结积蓄值提高 #%'],
+  ['Equipment and Skill Gems have #% reduced Attribute Requirements', '装备和技能宝石的属性需求降低 #%'],
+  ['Invocated Spells have #% chance to consume half as much Energy', '祈愿法术有 #% 几率仅消耗一半能量'],
+  ['#% increased Spell Damage per # Maximum Life', '法术伤害提高 #%，每 # 点最大生命生效一次'],
+  ['#% increased Cast Speed while on Full Mana', '满魔时施法速度提高 #%'],
+  ['Melee Attack Skills have +# to maximum number of Summoned Totems', '近战攻击技能召唤的图腾数量上限 +#'],
+  ['#% increased Damage while you have a Totem', '拥有图腾时伤害提高 #%'],
+  ['Skills which create Fissures have a #% chance to create an additional Fissure', '产生裂隙的技能有 #% 几率额外产生一个裂隙'],
+  ['#% chance for Mace Slam Skills you use yourself to cause an additional Aftershock', '你亲自使用的锤类猛击技能有 #% 几率额外产生一次余震'],
+  ['Recover #% of Maximum Life when you expend at least # Combo', '回复最大生命的 #%，条件为消耗至少 # 点连击'],
+  ['Recover #% of Maximum Mana when you expend at least # Combo', '回复最大魔力的 #%，条件为消耗至少 # 点连击'],
+  ['Grenades have #% chance to activate a second time', '手雷有 #% 几率再次触发'],
+  ['#% increased Life Regeneration Rate while moving', '移动时生命再生率提高 #%'],
+  ['#% chance to Poison on Hit with this weapon', '此武器击中时有 #% 几率造成中毒'],
   ["Your Hits can't be Evaded", '你的击中无法被闪避'],
   ['Possessed by Spirit Of The Stag for # seconds on use', '使用时被雄鹿之灵附身 # 秒'],
   ['Possessed by Spirit Of The Cat for # seconds on use', '使用时被灵猫之灵附身 # 秒'],
@@ -296,12 +558,47 @@ const ITEM_TEMPLATES: Array<readonly [string, string]> = [
   ['Your Critical Damage Bonus is #%', '你的暴击伤害加成为 #%'],
 ];
 
+for (const [en, zh] of [
+  ['Purity of Elements', '元素净化'], ['Purity of Fire', '火焰净化'],
+  ['Purity of Ice', '冰霜净化'], ['Purity of Lightning', '闪电净化'],
+  ["Assassin's Mark", '刺客印记'], ["Sniper's Mark", '狙击印记'],
+  ['Wrath', '雷霆'], ['Hatred', '憎恨'], ['Anger', '愤怒'], ['Determination', '坚定'],
+  ['Grace', '优雅'], ['Discipline', '纪律'], ['Clarity', '清晰'], ['Haste', '迅捷'],
+  ['Vitality', '活力'], ['Malevolence', '怨毒'], ['Zealotry', '奋锐光环'], ['Pride', '骄傲'],
+  ['Elemental Weakness', '元素要害'], ['Vulnerability', '脆弱'], ['Frostbite', '冻伤'],
+  ['Flammability', '易燃'], ['Conductivity', '导电'], ['Temporal Chains', '时空锁链'],
+  ['Despair', '绝望'],
+]) {
+  ITEM_TEMPLATES.push([`Grants Level # ${en}`, `授予 # 级${zh}`]);
+  ITEM_TEMPLATES.push([`${en} has #% increased Aura Effect`, `${zh}的光环效果提高 #%`]);
+  ITEM_TEMPLATES.push([`${en} has #% increased Mana Reservation Efficiency`, `${zh}的魔力保留效能提高 #%`]);
+}
+for (const [en, zh] of [
+  ['Cast when Stunned', '晕眩时施放'], ['Cast On Critical Strike', '暴击时施放'],
+  ['Melee Splash', '近战伤害扩散'], ['Added Fire Damage', '附加火焰伤害'],
+  ['Stun', '晕眩'], ['Elemental Proliferation', '元素扩散'], ['Additional Accuracy', '额外命中'],
+  ['Multistrike', '多重打击'], ['Increased Area of Effect', '增大范围'], ['Life Leech', '生命偷取'],
+  ['Increased Critical Damage', '提高暴击伤害'], ['Fork', '分裂'],
+  ['Elemental Damage with Attacks', '攻击元素伤害'], ['Faster Casting', '快速施法'],
+  ['Blind', '致盲'], ['Lifetap', '赤炼'], ['Faster Projectiles', '快速投射'], ['Chain', '连锁'],
+  ['Multiple Projectiles', '多重投射'], ['Fortify', '护体'], ['Life Gain on Hit', '击中生命回复'],
+  ['Momentum', '动量'], ['Inspiration', '启迪'], ['Elemental Penetration', '元素穿透'],
+  ['Added Chaos Damage', '附加混沌伤害'], ['Cruelty', '残暴'], ['Rage', '怒火'], ['Impale', '穿刺'],
+]) {
+  ITEM_TEMPLATES.push([`Socketed Gems are Supported by Level # ${en} Support`, `插槽中的宝石受到 # 级${zh}辅助`]);
+}
+
 for (const [en, zh] of ITEM_STAT_SUBJECTS) {
   for (const [direction, directionZh] of [['increased', '提高'], ['reduced', '降低'], ['more', '总增'], ['less', '总降']]) {
     ITEM_TEMPLATES.push([`#% ${direction} ${en}`, `${zh}${directionZh} #%`]);
   }
 }
 for (const [en, zh] of [['Fire', '火焰'], ['Cold', '冰霜'], ['Lightning', '闪电'], ['Chaos', '混沌'], ['Physical', '物理']]) {
+  ITEM_TEMPLATES.push([`Gain #% of Damage as Extra ${en} Damage with Spells`, `法术获得伤害的 #% 作为额外${zh}伤害`]);
+  ITEM_TEMPLATES.push([`Gain #% of Damage as Extra ${en} Damage while you are missing Runic Ward`, `缺失符文结界时获得伤害的 #% 作为额外${zh}伤害`]);
+  ITEM_TEMPLATES.push([`#% of ${en} Damage taken Recouped as Life`, `承受的${zh}伤害的 #% 补偿为生命`]);
+  ITEM_TEMPLATES.push([`Enemies Hindered by you take #% increased ${en} Damage`, `被你阻滞的敌人受到的${zh}伤害提高 #%`]);
+  ITEM_TEMPLATES.push([`Attacks with this Weapon Penetrate #% ${en} Resistance`, `此武器的攻击穿透 #% ${zh}抗性`]);
   ITEM_TEMPLATES.push([`Gain #% of Damage as Extra ${en} Damage`, `获得相当于伤害 #% 的额外${zh}伤害`]);
   ITEM_TEMPLATES.push([`#% of Physical Damage from Hits taken as ${en} Damage`, `承受的物理击中伤害的 #% 转为${zh}伤害`]);
   ITEM_TEMPLATES.push([`#% to Critical Strike Multiplier with ${en} Skills`, `${zh}技能的暴击伤害加成 #%`]);
@@ -334,6 +631,7 @@ ITEM_TEMPLATES.push(['Commissioned # coins to commemorate Caspiro', '铸造 # �
   ['All Mage\'s Legacies have #% increased effect per duplicate Mage\'s Legacy you have', '每个重复的法师传承使所有法师传承效果提高 #%'],
   ['This Jewel\'s Socket has #% increased effect per Allocated Passive Skill between it and your Class\' starting location', '此珠宝插槽与职业起点之间每个已配置天赋使其效果提高 #%']);
 for (const [en, zh] of [['Fire', '火焰'], ['Cold', '冰霜'], ['Lightning', '闪电']]) {
+  ITEM_TEMPLATES.push([`#% increased ${en} Damage if you've collected a ${en} Infusion in the last # seconds`, `${zh}伤害提高 #%，条件为在过去 # 秒内拾取过${zh}灌注`]);
   ITEM_TEMPLATES.push([`Inflict ${en} Exposure on Hit, applying #% to ${en} Resistance`, `击中时施加${zh}曝露，施加 #% ${zh}抗性`]);
 }
 for (const [en, zh] of [['Frozen', '冻结'], ['Shocked', '感电'], ['Ignited', '点燃'], ['Stunned', '晕眩'], ['Poisoned', '中毒']]) {
@@ -364,7 +662,7 @@ for (const [en, zh] of [['Totem', '图腾'], ['Trap', '陷阱'], ['Mine', '地�
 }
 
 function itemTemplatePattern(template: string, chinese = false): RegExp {
-  const escaped = template.split('#').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([+-]?\\d+(?:\\.\\d+)?)');
+  const escaped = template.split('#').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([+-]?(?:\\d+(?:\\.\\d+)?|\\([+-]?\\d+(?:\\.\\d+)?-[+-]?\\d+(?:\\.\\d+)?\\)))');
   return new RegExp(`^${chinese ? escaped.replace(/提高/g, '(?:提高|增加)').replace(/降低/g, '(?:降低|减少)').replace(/和/g, '(?:和|与)') : escaped}$`, 'i');
 }
 function fillItemTemplate(template: string, values: string[]): string {
@@ -411,8 +709,17 @@ function formatTraditionalStat(chinese: string): string {
     .replace(/^(.+?)更少\s*([+-]?(?:[\d.]+|\{\d+\}))%$/, '$2% 更少$1');
 }
 
-function canonicalClientEnglish(english: string): string {
+function canonicalCraftCounts(english: string): string {
   return english
+    // Chinese uses the same noun for singular and plural counts.
+    .replace(/^Grenade Skills have \+(\d+) Cooldown Uses?$/i, (_, count: string) =>
+      `Grenade Skills have +${count} Cooldown Use${Number(count) === 1 ? '' : 's'}`)
+    .replace(/^Inherent Rage Loss starts (\d+) seconds? later$/i, (_, count: string) =>
+      `Inherent Rage Loss starts ${count} second${Number(count) === 1 ? '' : 's'} later`);
+}
+
+function canonicalClientEnglish(english: string): string {
+  return canonicalCraftCounts(english)
     .replace(/^Grenade Skills Fire 1 additional Projectiles?$/i, 'Grenade Skills fire an additional Projectile')
     .replace(/^([+-]?[\d.]+) Maximum Life per Level$/i, '$1 to maximum Life per Level')
     .replace(/^Break ([\d.]+)% increased Armour$/i, '$1% increased Armour Break')
@@ -495,7 +802,7 @@ export function registerOfficialItemTemplates(
   if (officialTemplateCount === templates.length) return officialTemplateCount;
   officialEnglish.clear();
   officialChinese.clear();
-  for (const [en, cn, tw] of templates) {
+  for (const [en, cn, tw] of [...templates, ...CRAFT_ITEM_CLIENT_TEMPLATES]) {
     const rule: OfficialItemRule = tw !== undefined ? { en, cn, tw } : { en, cn };
     const englishKey = clientTemplateKey(en);
     const enBucket = officialEnglish.get(englishKey);
@@ -3063,7 +3370,7 @@ export function normalizeStatLineToEn(rawLine: string): string {
   if (twPrefix) return wrapBonded(normalizeStatLineToEn(`${twPrefix[3]}${/增加|提高/.test(twPrefix[1]!) ? '提高' : '降低'} ${twPrefix[2]}%`));
   for (const rule of REVERSIBLE_ITEM_RULES) {
     const match = normalized.match(rule.zhPattern);
-    if (match) return wrapBonded(fillItemTemplate(rule.en, match.slice(1)));
+    if (match) return wrapBonded(canonicalCraftCounts(fillItemTemplate(rule.en, match.slice(1))));
   }
   if (POE2_CN_FIXED_STATS[normalized]) return wrapBonded(POE2_CN_FIXED_STATS[normalized]!);
 
@@ -3189,8 +3496,18 @@ export function normalizeStatLineToEn(rawLine: string): string {
 export function localizeStatLine(enLine: string, locale: Locale): string {
   if (typeof enLine !== 'string') return '';
   if (enLine.length > MAX_STAT_LINE_CHARS) return enLine;
-  if (locale === 'en') return enLine;
-  const trimmed = enLine.trim();
+  // Crafting data uses the same inline links as PoE 2 client descriptions.
+  // Resolve their display text before matching and in English previews too.
+  const clean = enLine.replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1');
+  if (locale === 'en') return clean;
+  if (/\r?\n/.test(clean)) {
+    // Lua fractional stat-order entries wrap one description across lines.
+    // Keep unrecognized blocks intact, as callers may rely on line boundaries.
+    const joined = localizeStatLine(clean.replace(/\s*\r?\n\s*/g, ' '), locale);
+    if (/[\u3400-\u9fff]/.test(joined) && !/[a-z]{3,}/i.test(joined)) return joined;
+    return locale === 'zh-TW' ? toTraditionalZh(clean) : clean;
+  }
+  const trimmed = clean.trim().replace(/\s*\r?\n\s*/g, ' ');
   const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);
   const body = bondedMatch ? bondedMatch[1]!.trim() : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';

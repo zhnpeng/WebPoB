@@ -1,0 +1,393 @@
+import { describe, expect, it } from 'vitest';
+import { localizeStatLine, normalizeStatLineToEn } from './normalizer.js';
+import { toTraditionalZh } from './traditional.js';
+
+// Upstream equipment descriptions, including inactive/legacy tiers. Keep these
+// self-contained so the regression suite never depends on an upstream checkout.
+// Fractional statOrder continuations are joined into their complete description.
+const craftingPools: Record<string, readonly string[]> = {
+  "Base + Essence": [
+    "(100-109)% increased Critical Hit Chance with Traps",
+    "+(35-39)% to Critical Damage Bonus with Traps",
+    "+2 Charm Slots",
+    "Grenade Skills have +1 Cooldown Use",
+    "Grenade Skills have +2 Cooldown Uses",
+    "Bears the Mark of the Abyssal Lord",
+    "+(11-12)% chance to Block Projectile Attack Damage",
+    "(20-40)% increased Fishing Line Strength",
+    "(15-30)% reduced Fishing Pool Consumption",
+    "Rhoa Feather Lure",
+    "Karui Stone Hook",
+    "(30-50)% increased Fishing Range",
+    "(15-20)% increased Quantity of Fish Caught",
+    "(25-40)% increased Rarity of Fish Caught",
+    "Leech Life 150% faster",
+    "Socketed Gems deal 175 to 225 Added Fire Damage",
+    "Socketed Gems have +3.5% Critical Hit Chance",
+    "4 to 7 Added Cold Damage per Frenzy Charge",
+    "8 to 12 Added Cold Damage per Frenzy Charge",
+    "You and your Minions take 40% reduced Reflected Damage",
+    "25% chance to gain a Power Charge when you Block",
+    "Chill Nearby Enemies when you Block",
+    "10% chance to Recover 10% of maximum Mana when you use a Skill",
+    "(15-25)% chance to Crush on Hit",
+    "16% chance to gain a Power, Frenzy, or Endurance Charge on kill",
+    "Socketed Non-Curse Aura Gems have 20% increased Aura Effect",
+    "Cast Level 20 Fire Burst on Hit",
+    "Triggers Level 20 Spectral Spirits when Equipped +3 to maximum number of Spectral Spirits",
+    "Gain Onslaught for 3 seconds when Hit",
+    "You gain Onslaught for 6 seconds when Hit",
+    "Your Hits inflict Decay, dealing 700 Chaos Damage per second for 8 seconds",
+    "12% increased Movement speed while on Burning, Chilled or Shocked ground",
+    "70% increased Mana Regeneration Rate while Shocked",
+    "Recover 5% of your maximum Mana when you Block",
+    "(26-30)% of Fire Damage taken Recouped as Life",
+    "(26-30)% of Cold Damage taken Recouped as Life",
+    "(26-30)% of Lightning Damage taken Recouped as Life",
+    "Inflict Anaemia on Hit Anaemia allows +(2-3) Corrupted Blood debuffs to be inflicted on enemies",
+    "+(4-5)% to Fire Spell Critical Hit Chance",
+    "Sealed Skills have +1 to maximum Seals",
+    "+1 to maximum number of Elemental Infusions",
+    "Sealed Skills have (21-35)% increased Seal gain frequency",
+    "Offering Skills have (16-23)% increased Buff effect",
+    "Minions Break Armour equal to (2-4)% of Physical damage dealt",
+    "Minions have (40-49)% increased Magnitude of Damaging Ailments",
+    "Minions have (20-30)% increased Skill Speed with Command Skills",
+    "Gain (8-12)% of Damage as Extra Lightning Damage with Spells",
+    "Gain (8-12)% of Damage as Extra Fire Damage with Spells",
+    "Gain (8-12)% of Damage as Extra Cold Damage with Spells",
+    "Invocated skills have (25-35)% increased Maximum Energy",
+    "(20-30)% increased Magnitude of Impales inflicted with Spells",
+    "(41-59)% increased Fire Damage if you've collected a Fire Infusion in the last 8 seconds",
+    "(41-59)% increased Lightning Damage if you've collected a Lightning Infusion in the last 8 seconds",
+    "(41-59)% increased Cold Damage if you've collected a Cold Infusion in the last 8 seconds",
+    "Skills have (40-50)% chance to not remove Elemental Infusions but still count as consuming them if you've lost an Archon Buff in the past 6 seconds",
+    "(30-40)% increased Magnitude of Elemental Ailments you inflict with Spells",
+    "(35-42)% increased Archon Buff duration",
+    "(35-50)% to gain Archon of Undeath when you create an Offering",
+    "(7-12)% increased Minion Damage per different Command Skill used in the past 15 seconds",
+    "Your Minions are Gigantic if they have Revived Recently",
+    "(15-20)% increased Runic Ward Regeneration Rate",
+    "Gain (42-52)% of Damage as Extra Fire Damage while you are missing Runic Ward",
+    "(10-15)% increased Attack Speed while missing Runic Ward",
+    "Recover (32-45) Runic Ward when a Charm is used",
+    "(25-35)% chance to Chain an additional time",
+    "(25-50)% chance to gain Nature's Archon when your Plants Overgrow",
+    "+1 to Limit for Elemental Skills",
+    "(60-75)% chance for Skills to retain 40% of Glory on use",
+    "Tempest Bells are destroyed after an additional (4-5) Hits",
+    "+2 to maximum number of Summoned Ballista Totems",
+    "Lightning Damage from Hits also Contributes to Flammability and Ignite Magnitudes",
+    "(26-27)% more Attack damage while on Low Mana",
+    "Gain (16-24) Life per Enemy Hit with Attacks if you have dealt a Critical Hit Recently",
+    "Prevent +3% of Damage from Deflected Hits",
+    "Prevent +4% of Damage from Deflected Hits",
+    "Prevent +5% of Damage from Deflected Hits",
+    "Prevent +6% of Damage from Deflected Hits",
+    "Prevent +7% of Damage from Deflected Hits",
+    "(7-9)% increased Strength and Dexterity",
+    "(7-9)% increased Strength and Intelligence",
+    "(7-9)% increased Dexterity and Intelligence",
+    "Chance to Poison is calculated from your base chance to inflict Bleeding instead",
+    "Chance to inflict Bleeding is calculated from your base chance to Poison instead",
+    "Attack Hits Aggravate any Bleeding on targets which is older than (3-4) seconds",
+    "Gain (11-15)% of Physical Damage as Extra Cold Damage against Dazed Enemies",
+    "Life Leech can Overflow Maximum Life",
+    "(17-23)% increased Attack Speed when on Full Life",
+    "Burning Enemies you kill have a (31-50)% chance to Explode, dealing a tenth of their maximum Life as Fire Damage",
+    "+(26-40) to Ailment Threshold",
+    "Enemies take (11-15)% increased Damage for each Elemental Ailment type among your Ailments on them",
+    "(15-35)% increased Evasion while Leeching",
+    "Damage with Weapons Penetrates (10-17)% Chaos Resistance",
+    "Gain (1-10) Life per Cursed Enemy Hit with Attacks",
+    "Gain (1-10) Mana per Cursed Enemy Hit with Attacks",
+    "Melee Attacks fire an additional Projectile",
+    "Melee Attacks fire 2 additional Projectiles",
+    "Melee Attacks fire 3 additional Projectiles",
+    "Projectiles have (26-30)% chance to Shock",
+    "Attacks Chain an additional time",
+    "Attacks Chain 2 additional times",
+    "Projectiles have (65-85)% chance to Fork if you've dealt a Melee Hit in the past eight seconds",
+    "When your Marks are Consumed, they have (20-29)% chance to Mark another Enemy within 3 metres",
+    "(20-29)% increased Damage with Hits against Marked Enemy",
+    "Projectiles have (45-65)% chance to Fork",
+    "(15-16)% chance for Remnants you pick up to count as picking up an additional Remnant",
+    "(10-30)% chance to gain a Power Charge when you Stun",
+    "(12-23)% of Damage taken from Deflected Hits Recouped as Life",
+    "Charms gain (0.13-0.27) charges per Second",
+    "Life Flasks gain (0.13-0.27) charges per Second",
+    "Recover (2-6)% of your maximum Mana when an Enemy dies in your Presence",
+    "Non-Channelling Skills Cost -(8-3) Mana",
+    "Dazes on Hit",
+    "Attacks have added Chaos damage equal to (1-3)% of maximum Life",
+    "(20-35)% increased Damage for each Poison on you up to a maximum of 75%",
+    "(17-25)% increased Movement Speed for each Poison on you up to a maximum of 50%",
+    "Regenerate (5-15)% of maximum Life per second while Frozen",
+    "(10-20)% increased Damage with Hits per Curse on Enemy",
+    "Gain 1% of Physical Damage as Extra Fire Damage per Rage",
+    "Spells have (21-25)% increased Cooldown Recovery Rate",
+    "Gain (42-52)% of Damage as Extra Cold Damage while you are missing Runic Ward",
+    "Gain (42-52)% of Damage as Extra Lightning Damage while you are missing Runic Ward",
+    "Gain (42-52)% of Damage as Extra Chaos Damage while you are missing Runic Ward",
+    "(5-50)% reduced Duration of Ailments on You",
+    "(35-60)% increased Rage Cost Efficiency",
+    "Inherent Rage loss starts 1 second later",
+    "Inherent Rage loss starts (3-5) seconds later",
+    "(40-60)% chance to build an additional Combo on Hit",
+    "(15-20)% increased Explicit Fire Modifier magnitudes",
+    "(15-20)% increased Explicit Lightning Modifier magnitudes",
+    "(15-20)% increased Explicit Cold Modifier magnitudes",
+    "(25-30)% increased Explicit Mana Modifier magnitudes",
+    "(20-30)% increased Explicit Critical Modifier magnitudes",
+    "Leech Life (15-25)% faster",
+    "+(3-4) to Level of all Mark Skills",
+    "+(20-30)% to Fire Resistance",
+    "Gain (10-20)% of Physical Damage as Extra Cold Damage",
+    "Gain 15% of Physical Damage as Extra Cold Damage",
+    "+(10-20) to Spirit",
+    "(10-20)% increased Deflection Rating",
+    "(15-25)% increased Critical Damage Bonus",
+    "(10-15)% increased Life Cost Efficiency",
+    "(15-25)% increased Exposure Effect",
+    "(20-30)% increased Stun Buildup",
+    "(20-30)% increased Ailment Threshold",
+    "(10-20)% increased Damage with Quarterstaves",
+    "(10-20)% increased Damage with Spears",
+  ],
+  "Abyss": [
+    "(20-30)% increased chance to Poison",
+    "(15-25)% chance for Attack Hits to apply Incision",
+    "(8-12)% increased Skill Speed if you've consumed a Frenzy Charge Recently",
+    "Life Flasks gain (0.1-0.2) charges per Second",
+    "(10-15)% chance for Flasks you use to not consume Charges",
+    "(20-30)% increased Life Regeneration rate during Effect of any Life Flask",
+    "(17-25)% reduced Slowing Potency of Debuffs on You if you've used a Charm Recently",
+    "Charms gain (0.1-0.2) charges per Second",
+    "2 to 4 Fire Thorns damage per 100 maximum Life",
+    "+(2-4)% to Thorns Critical Hit Chance",
+    "Hits have (17-25)% reduced Critical Hit Chance against you",
+    "Prevent +(3-5)% of Damage from Deflected Hits",
+    "(30-40)% of Physical Damage taken as Lightning while your Shield is raised",
+    "You take (8-15)% of damage from Blocked Hits with a raised Shield",
+    "Shield Skills fully Break Armour when they Heavy Stun targets",
+    "Your Heavy Stun buildup empties (30-40)% faster",
+    "(61-79)% increased Spell Damage while wielding a Melee Weapon",
+    "(15-25)% of Spell Mana Cost Converted to Life Cost",
+    "Offering Skills have (12-20)% increased Buff effect",
+    "Invocated Spells deal (75-89)% increased Damage",
+    "(15-25)% chance when collecting an Elemental Infusion to gain an additional Elemental Infusion of the same type",
+    "Increases and Reductions to Projectile Speed also apply to Damage with Bows",
+    "Projectile Attacks have a (10-18)% chance to fire two additional Projectiles while moving",
+    "Projectiles deal (85-109)% increased Damage with Hits against Enemies within 2m",
+    "Projectiles have (27-38)% increased Critical Damage Bonus against Enemies within 2m",
+    "Projectiles deal (60-79)% increased Damage with Hits against Enemies further than 6m",
+    "Projectiles have (25-34)% increased Critical Hit Chance against Enemies further than 6m",
+    "(20-30)% increased Magnitude of Shock if you've consumed a Frenzy Charge Recently",
+    "(20-30)% increased Magnitude of Ignite if you've consumed an Endurance Charge Recently",
+    "(20-30)% increased Freeze Buildup if you've consumed an Power Charge Recently",
+    "(20-30)% chance for Skills to retain 40% of Glory on use",
+    "Equipment and Skill Gems have (10-15)% reduced Attribute Requirements",
+    "Invocated Spells have (10-20)% chance to consume half as much Energy",
+    "(4-5)% increased Spell Damage per 100 Maximum Life",
+    "(25-35)% increased Archon Buff duration",
+    "+(1-2) to maximum number of Elemental Infusions",
+    "(26-36)% increased Cast Speed while on Full Mana",
+    "Enemies Hindered by you take (4-7)% increased Physical Damage",
+    "Enemies Hindered by you take (4-7)% increased Elemental Damage",
+    "Enemies Hindered by you take (4-7)% increased Chaos Damage",
+    "Attacks with this Weapon Penetrate (15-25)% Lightning Resistance",
+    "Attacks with this Weapon Penetrate (15-25)% Fire Resistance",
+    "Attacks with this Weapon Penetrate (15-25)% Cold Resistance",
+    "(8-15)% increased Cost Efficiency of Attacks",
+    "Melee Attack Skills have +1 to maximum number of Summoned Totems",
+    "(86-99)% increased Damage while you have a Totem",
+    "Skills which create Fissures have a (25-31)% chance to create an additional Fissure",
+    "(16-23)% chance for Mace Slam Skills you use yourself to cause an additional Aftershock",
+    "Recover (6-12)% of Maximum Life when you expend at least 10 Combo",
+    "(25-40)% chance to build an additional Combo on Hit",
+    "Recover (4-6)% of Maximum Mana when you expend at least 10 Combo",
+    "+1 to maximum number of Summoned Ballista Totems",
+    "Attacks Chain an additional time",
+    "Grenade Skills have +1 Cooldown Use",
+    "(101-121)% increased Grenade Damage",
+    "(20-30)% increased Grenade Duration",
+    "Grenades have (15-25)% chance to activate a second time",
+    "(17-25)% increased Reload Speed",
+    "(40-50)% increased Life Regeneration Rate while moving",
+  ],
+  "Breach": [
+    "Inflict Anaemia on Hit Anaemia allows +(2-3) Corrupted Blood debuffs to be inflicted on enemies",
+    "+(4-5)% to Fire Spell Critical Hit Chance",
+    "Sealed Skills have +1 to maximum Seals",
+    "+1 to maximum number of Elemental Infusions",
+    "Sealed Skills have (21-35)% increased Seal gain frequency",
+    "Offering Skills have (23-30)% increased Buff effect",
+    "Minions Break Armour equal to (2-4)% of Physical damage dealt",
+    "Minions have (35-45)% increased Magnitude of Damaging Ailments",
+    "Minions have (20-30)% increased Skill Speed with Command Skills",
+    "(40-50)% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill",
+    "Gain (8-12)% of Damage as Extra Lightning Damage with Spells",
+    "Gain (8-12)% of Damage as Extra Fire Damage with Spells",
+    "Gain (8-12)% of Damage as Extra Cold Damage with Spells",
+    "Invocated skills have (25-35)% increased Maximum Energy",
+    "(20-30)% increased Magnitude of Impales inflicted with Spells",
+    "(41-59)% increased Fire Damage if you've collected a Fire Infusion in the last 8 seconds",
+    "(41-59)% increased Lightning Damage if you've collected a Lightning Infusion in the last 8 seconds",
+    "(41-59)% increased Cold Damage if you've collected a Cold Infusion in the last 8 seconds",
+    "Skills have (40-50)% chance to not remove Elemental Infusions but still count as consuming them if you've lost an Archon Buff in the past 6 seconds",
+    "(30-40)% increased Magnitude of Elemental Ailments you inflict with Spells",
+    "(40-50)% increased Archon Buff duration",
+    "(35-50)% to gain Archon of Undeath when you create an Offering",
+    "(7-12)% increased Minion Damage per different Command Skill used in the past 15 seconds",
+    "Your Minions are Gigantic if they have Revived Recently",
+    "Gain (10-20)% of Physical Damage as Extra Cold Damage",
+    "Minions have +(50-100)% Surpassing chance to fire an additional Projectile",
+    "Temporary Minion Skills have +1 to Limit of Minions summoned",
+    "(25-35)% increased Exposure Effect",
+    "(20-39)% increased effect of Archon Buffs on you",
+    "5% of Damage from Hits is taken from your Spectres' Life before you",
+    "(7-10)% increased Reservation Efficiency of Minion Skills",
+    "Minions' Strikes have Melee Splash",
+    "(35-49)% increased Minion Duration",
+  ],
+  "Corrupted": [
+    "(20-30)% increased Weapon Swap Speed",
+    "Life Flasks gain (0.08-0.17) charges per Second",
+    "Charms gain (0.08-0.17) charges per Second",
+    "(10-15)% chance to Poison on Hit with this weapon",
+  ],
+  "PoE 1 Base / Crafted / Influence / Corrupted": [
+    "+(60-79) to maximum Life",
+    "(80-100)% increased Armour and Evasion",
+    "Adds (10-15) to (20-30) Physical Damage",
+    "Can have up to 3 Crafted Modifiers",
+    "Prefix Modifiers cannot be changed",
+    "Suffix Modifiers cannot be changed",
+    "Cannot roll Attack Modifiers",
+    "Cannot roll Caster Modifiers",
+    "(21-25)% reduced Effect of Chill and Shock on you",
+    "+(10-15)% Chaos Resistance against Damage Over Time",
+    "Shock Enemies within 3 metres for 4 Seconds when you Focus",
+    "You are Immune to Ailments while Focused",
+    "You have Vaal Pact while Focused",
+    "Minions Recover 100% of their Life when you Focus",
+    "1% of Evasion Rating is Regenerated as Life per second while Focused",
+    "Banner Skills have (10-20)% increased Aura Effect",
+    "+(20-30)% Critical Strike Multiplier while a Rare or Unique Enemy is within 6 metres",
+    "Regenerate 150 Energy Shield per second while a Rare or Unique Enemy is within 6 metres",
+    "Trigger Level 10 Summon Spectral Wolf on Kill",
+    "(5-10)% chance to Avoid Damage of each Element from Hits during Soul Gain Prevention",
+    "+(100-150) to Armour during Soul Gain Prevention",
+    "You have Onslaught during Soul Gain Prevention",
+    "+(1-2) to Level of Socketed Vaal Gems",
+    "+2 to Level of Socketed Trap or Mine Gems",
+    "+2 to Level of Socketed Warcry Gems",
+    "+1 to Maximum Frenzy Charges",
+    "Curse Enemies with Vulnerability on Hit",
+    "Curse Enemies with Conductivity on Hit",
+    "Curse Enemies with Punishment on Hit",
+    "Gain (5-10)% of Physical Damage as Extra Chaos Damage",
+    "Socketed Gems are Supported by Level 12 Cast On Critical Strike Support",
+    "Socketed Gems are Supported by Level 10 Increased Area of Effect Support",
+    "Socketed Gems are Supported by Level 10 Lifetap Support",
+    "Grants Level 23 Purity of Fire",
+    "Grants Level 23 Despair",
+    "Projectiles deal (20-30)% increased Damage with Hits and Ailments for each time they have Chained",
+    "Unaffected by Desecrated Ground",
+    "(4-6)% reduced Damage taken from Projectile Hits",
+    "Gain a Frenzy Charge after Spending a total of 200 Mana",
+    "Versatile Combatant",
+  ],
+};
+
+describe('equipment crafting descriptions across PoE 1 and PoE 2', () => {
+  it('restores singular and plural crafting counts after a Chinese clipboard round trip', () => {
+    for (const line of [
+      'Grenade Skills have +1 Cooldown Use', 'Grenade Skills have +2 Cooldown Uses',
+      'Inherent Rage Loss starts 1 second later', 'Inherent Rage Loss starts 10 seconds later',
+    ]) {
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        expect(normalizeStatLineToEn(localizeStatLine(line, locale))).toBe(line);
+      }
+    }
+  });
+
+  it('resolves PoE 2 inline links for all three preview languages', () => {
+    const marked = 'Gain (10-20)% of [PhysicalDamage|Physical Damage] as Extra [ColdDamage|Cold Damage]';
+    const plain = 'Gain (10-20)% of Physical Damage as Extra Cold Damage';
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      expect(localizeStatLine(marked, locale)).toBe(localizeStatLine(plain, locale));
+      expect(localizeStatLine(marked, locale)).not.toMatch(/\[[^\]]*\||[\[\]]/);
+    }
+  });
+
+  it('localizes complete descriptions wrapped across Lua stat lines', () => {
+    for (const line of [
+      'Inflict Anaemia on Hit\nAnaemia allows +(2-3) Corrupted Blood debuffs to be inflicted on enemies',
+      '(15-25)% chance when collecting an Elemental Infusion to gain an\nadditional Elemental Infusion of the same type',
+      'Burning Enemies you kill have a (31-50)% chance to Explode, dealing a\ntenth of their maximum Life as Fire Damage',
+    ]) {
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        expect(localizeStatLine(line, locale)).toMatch(/[\u3400-\u9fff]/);
+        expect(localizeStatLine(line, locale)).not.toMatch(/[a-z]{3,}|\[[^\]]*\|/i);
+      }
+      expect(localizeStatLine(line, 'en')).toBe(line);
+    }
+  });
+
+  it('keeps different rolls and fixed thresholds attached to their mechanics', () => {
+    for (const [en, cn] of [
+      ['23% chance for Skills to retain 40% of Glory on use', '技能使用时有 23% 几率保留 40% 荣耀'],
+      ['2 to 4 Fire Thorns damage per 100 maximum Life', '提供 2 至 4 点火焰荆棘伤害，每 100 点最大生命生效一次'],
+      ['Projectiles deal 27% increased Damage with Hits against Enemies within 2m', '投射物对 2 米内的敌人造成的击中伤害提高 27%'],
+      ['Recover 15% of Maximum Life when you expend at least 10 Combo', '回复最大生命的 15%，条件为消耗至少 10 点连击'],
+      ["Skills have 45% chance to not remove Elemental Infusions but still count as consuming them if you've lost an Archon Buff in the past 6 seconds", '技能有 45% 几率不移除元素灌注但仍视为消耗，条件为你在过去 6 秒内失去过执政官增益'],
+    ] as const) {
+      expect(localizeStatLine(en, 'zh-CN')).toBe(cn);
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        expect(normalizeStatLineToEn(localizeStatLine(en, locale))).toBe(en);
+      }
+    }
+  });
+
+  it('preserves signed and decimal ranges without changing clipboard interpolation', () => {
+    for (const line of [
+      'Gain (10-20)% of Damage as Extra Cold Damage with Spells',
+      'Non-Channelling Skills Cost -(5-10) Mana',
+      'Charms gain (0.1-0.3) charges per Second',
+      '(-20--10)% increased Reload Speed',
+    ]) {
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const localized = localizeStatLine(line, locale);
+        expect(localized).toMatch(/[\u3400-\u9fff]/);
+        expect(localized).not.toMatch(/[a-z]{3,}/i);
+        expect(localized).toContain(line.match(/\([^)]*\)/)![0]);
+      }
+    }
+    expect(normalizeStatLineToEn('装填速度提高 (10-20)%')).toBe('15% increased Reload Speed');
+  });
+
+  for (const [pool, lines] of Object.entries(craftingPools)) {
+    describe(pool, () => {
+      it.each(lines)('%s', line => {
+        // Exercise both tier-picker ranges and the concrete values on an item.
+        const concrete = line.replace(/\(([+-]?[\d.]+)-([+-]?[\d.]+)\)/g,
+          (_, low: string, high: string) => String((Number(low) + Number(high)) / 2));
+        for (const input of new Set([line, concrete])) {
+          for (const locale of ['zh-CN', 'zh-TW'] as const) {
+            const localized = localizeStatLine(input, locale);
+            expect(localized, locale + '/' + input).toMatch(/[\u3400-\u9fff]/);
+            expect(localized, locale + '/' + input).not.toMatch(/[a-z]{3,}|\[[^\]]*\||\{\d+\}/i);
+            expect(localized, locale + '/' + input).not.toContain('++');
+            if (locale === 'zh-TW') expect(toTraditionalZh(localized)).toBe(localized);
+            // A preview must preserve every range, rather than silently rolling it.
+            for (const range of input.match(/\([+-]?[\d.]+-[+-]?[\d.]+\)/g) ?? []) {
+              expect(localized, locale + '/' + input).toContain(range);
+            }
+          }
+          expect(localizeStatLine(input, 'en')).toBe(input);
+        }
+      });
+    });
+  }
+});
