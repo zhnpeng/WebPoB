@@ -585,6 +585,18 @@ function redactItemAndOverrideBodies(xml: string): string {
     const lt = xml.indexOf('<', i);
     if (lt < 0) break;
 
+    // Skip XML comments and CDATA sections outside tags so commented/CDATA `<Item>`/`<Override>` markers are ignored
+    if (xml.startsWith('<!--', lt)) {
+      const commentEnd = xml.indexOf('-->', lt + 4);
+      i = commentEnd < 0 ? len : commentEnd + 3;
+      continue;
+    }
+    if (xml.startsWith('<![CDATA[', lt)) {
+      const cdataEnd = xml.indexOf(']]>', lt + 9);
+      i = cdataEnd < 0 ? len : cdataEnd + 3;
+      continue;
+    }
+
     let tagName: 'item' | 'override' | null = null;
     let nameEnd = -1;
     if (
@@ -647,9 +659,20 @@ function redactItemAndOverrideBodies(xml: string): string {
     let closeStart = -1;
     let closeEnd = -1;
     while (searchPos < len) {
-      const idx = xml.indexOf('</', searchPos);
+      const idx = xml.indexOf('<', searchPos);
       if (idx < 0) break;
+      if (xml.startsWith('<!--', idx)) {
+        const commentEnd = xml.indexOf('-->', idx + 4);
+        searchPos = commentEnd < 0 ? len : commentEnd + 3;
+        continue;
+      }
+      if (xml.startsWith('<![CDATA[', idx)) {
+        const cdataEnd = xml.indexOf(']]>', idx + 9);
+        searchPos = cdataEnd < 0 ? len : cdataEnd + 3;
+        continue;
+      }
       if (
+        xml[idx + 1] === '/' &&
         idx + 2 + tagLen <= len &&
         xml.slice(idx + 2, idx + 2 + tagLen).toLowerCase() === tagName
       ) {
@@ -661,7 +684,7 @@ function redactItemAndOverrideBodies(xml: string): string {
           break;
         }
       }
-      searchPos = idx + 2;
+      searchPos = idx + 1;
     }
 
     if (closeStart < 0) {

@@ -193,8 +193,14 @@ describe('Issue #9 Offence Telemetry, Gloves Pseudo-Links, Projectiles & Enemy D
     ).toBe('龍捲射擊額外發射 1 支次級投射物');
 
     expect(
-      localizeBreakdownSource('Support: Slower Projectiles (Gloves Lv.25)', 'zh-CN'),
-    ).toContain('装备自带辅助');
+      localizeBreakdownSource('Support: Slower Projectiles (Gloves Lv.25)', 'zh-CN', 'poe1'),
+    ).toBe('装备自带辅助 (手套 Lv.25): 投射物减速(辅)');
+    expect(
+      localizeBreakdownSource('Support: Faster Attacks', 'zh-CN', 'poe1'),
+    ).toBe('辅助宝石: 快速攻击（辅）');
+    expect(
+      localizeBreakdownSource('Skill: Tornado Shot (Quality)', 'zh-CN', 'poe1'),
+    ).toBe('主动技能: 龙卷射击（品质）');
     expect(
       localizeBreakdownSource('Hit Confirmation (91% Hit Chance)', 'zh-CN'),
     ).toBe('命中检定（命中率 91%）');
@@ -261,6 +267,18 @@ describe('Issue #9 Offence Telemetry, Gloves Pseudo-Links, Projectiles & Enemy D
     expect(skillsHtml).toContain('data-applied="false"');
     expect(skillsHtml).toContain('不兼容当前技能');
     expect(skillsHtml).toContain('装备自带 +1 辅助');
+
+    // Group with no active gem shows `无已启用主动技能` and does not display an active item-support count badge
+    const buildNoActive: Build = {
+      ...base,
+      skills: [{ ...base.skills[0]!, gems: [] }],
+    };
+    mockStore.build = buildNoActive;
+    mockStore.calc = calculateBuild(buildNoActive);
+    const noActiveHtml = renderToStaticMarkup(createElement(SkillsTab));
+    expect(noActiveHtml).toContain('data-applied="false"');
+    expect(noActiveHtml).toContain('无已启用主动技能');
+    expect(noActiveHtml).not.toContain('data-testid="skill-group-item-supports-badge"');
   });
 
   it('resolves all 3 Gloves built-in supports + 2 socketed bonuses via shared calc helper', () => {

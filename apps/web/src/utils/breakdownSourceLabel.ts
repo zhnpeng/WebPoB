@@ -1,5 +1,6 @@
-import type { EquipmentSlotId, Locale } from '@webpob/core';
-import { getSlotLabel, uiText } from '@webpob/i18n';
+import type { EquipmentSlotId, GameId, Locale } from '@webpob/core';
+import { findGemByName } from '@webpob/data';
+import { getSlotLabel, localizeText, uiText } from '@webpob/i18n';
 
 const KNOWN_SLOTS: readonly EquipmentSlotId[] = [
   'Weapon 1',
@@ -119,9 +120,22 @@ function localizeAttrName(attr: string, locale: Locale): string {
   return attr;
 }
 
+function localizeGemNameIfKnown(rawName: string, locale: Locale, game?: GameId): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) return rawName;
+  const order: GameId[] = game === 'poe2' ? ['poe2', 'poe1'] : ['poe1', 'poe2'];
+  for (const g of order) {
+    const hit = findGemByName(g, trimmed);
+    if (hit) {
+      return localizeText(hit.name, locale);
+    }
+  }
+  return rawName;
+}
+
 /**
  * Extracts and localizes known trailing suffixes (`[Physical]..[Chaos]`, `[Implicit]`,
- * `(Enemy)`, `(Enemy Res)`, `(Enemy Debuff)`, `(Boss Curse Effect)`, `(Squire)`, etc.)
+ * `(Enemy)`, `(Enemy Res)`, `(Enemy Debuff)`, `(Boss Curse Effect)`, `(Squire)`, `(Quality)`, etc.)
  * so prefix + core + suffix are all cleanly localized without leaking English tags.
  */
 function peelTrailingProvenanceSuffixes(
@@ -131,7 +145,7 @@ function peelTrailingProvenanceSuffixes(
   let core = input.trim();
   const localizedSuffixes: string[] = [];
 
-  for (let guard = 0; guard < 5; guard++) {
+  for (let guard = 0; guard < 6; guard++) {
     const mDmg = core.match(/\s*\[(Physical|Fire|Cold|Lightning|Chaos)\]$/i);
     if (mDmg) {
       const tuple = DAMAGE_TYPE_TAG_LABELS[mDmg[1]!.toLowerCase()]!;
@@ -177,6 +191,12 @@ function peelTrailingProvenanceSuffixes(
       core = core.slice(0, mSquire.index).trimEnd();
       continue;
     }
+    const mQuality = core.match(/\s*\(Quality\)$/i);
+    if (mQuality) {
+      localizedSuffixes.unshift(uiText(locale, '（品质）', ' (Quality)', '（品質）'));
+      core = core.slice(0, mQuality.index).trimEnd();
+      continue;
+    }
     const mAttrParen = core.match(/\s*\((Strength|Dexterity|Intelligence)\s+(\d+)\)$/i);
     if (mAttrParen) {
       localizedSuffixes.unshift(
@@ -191,7 +211,7 @@ function peelTrailingProvenanceSuffixes(
   return { core, suffix: localizedSuffixes.join('') };
 }
 
-function localizeCoreSource(core: string, locale: Locale): string {
+function localizeCoreSource(core: string, locale: Locale, game?: GameId): string {
   const exact = EXACT_PROVENANCE_LABELS[core.toLowerCase()];
   if (exact) {
     return uiText(locale, ...exact);
@@ -228,15 +248,25 @@ function localizeCoreSource(core: string, locale: Locale): string {
   const mSup = core.match(/^Support:\s*(.+?)\s*\(([^)]+)\s+Lv\.(\d+)\)$/);
   if (mSup) {
     const slotText = localizeSlotName(mSup[2]!, locale);
-    return `${uiText(locale, '装备自带辅助', 'Item Support', '裝備自帶輔助')} (${slotText} Lv.${mSup[3]}): ${mSup[1]}`;
+    const localizedGem = localizeGemNameIfKnown(mSup[1]!, locale, game);
+    return `${uiText(locale, '装备自带辅助', 'Item Support', '裝備自帶輔助')} (${slotText} Lv.${mSup[3]}): ${localizedGem}`;
   }
 
   for (const [prefix, tuple] of PREFIX_PROVENANCE_LABELS) {
     if (core.startsWith(prefix)) {
       const rest = core.slice(prefix.length).trim();
+      const isGemPrefixed =
+        prefix === 'Support: ' ||
+        prefix === 'Skill: ' ||
+        prefix === 'Aura/Buff: ' ||
+        prefix === 'Aura: ' ||
+        prefix === 'Curse: ' ||
+        prefix === 'Mark: ';
       const localizedRest = EXACT_PROVENANCE_LABELS[rest.toLowerCase()]
         ? uiText(locale, ...EXACT_PROVENANCE_LABELS[rest.toLowerCase()]!)
-        : rest;
+        : isGemPrefixed
+          ? localizeGemNameIfKnown(rest, locale, game)
+          : rest;
       return `${uiText(locale, ...tuple)}: ${localizedRest}`;
     }
   }
@@ -304,9 +334,9 @@ function localizeCoreSource(core: string, locale: Locale): string {
  * `Pantheon: ...`, `Hit Confirmation (...)`, trailing `[Physical]`..`[Chaos]` & `(Enemy)` tags,
  * etc.) for Chinese UI and strips PoE 2 `[Key|Display]` inline markup across all locales.
  */
-export function localizeBreakdownSource(rawSource: string, locale: Locale): string {
+export function localizeBreakdownSource(rawSource: string, locale: Locale, game?: GameId): string {
   const cleaned = stripPoe2Markup(rawSource);
   if (locale === 'en') return cleaned;
   const { core, suffix } = peelTrailingProvenanceSuffixes(cleaned, locale);
-  return `${localizeCoreSource(core, locale)}${suffix}`;
+  return `${localizeCoreSource(core, locale, game)}${suffix}`;
 }

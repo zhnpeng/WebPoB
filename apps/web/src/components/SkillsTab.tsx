@@ -1810,7 +1810,9 @@ export function SkillsTab() {
                                   ? uiText(locale, '已被更高等级覆盖', 'Superseded', '已被更高等級覆蓋')
                                   : sup.inactiveReason === 'incompatible'
                                     ? uiText(locale, '不兼容当前技能', 'Incompatible', '不相容當前技能')
-                                    : uiText(locale, '技能类型不匹配', 'Scope mismatch', '技能類型不符')}
+                                    : sup.inactiveReason === 'no_active'
+                                      ? uiText(locale, '无已启用主动技能', 'No active skill', '無已啟用主動技能')
+                                      : uiText(locale, '技能类型不匹配', 'Scope mismatch', '技能類型不符')}
                             </span>
                           </div>
                         ))}
@@ -1849,7 +1851,9 @@ export function SkillsTab() {
                                 ? uiText(locale, '已生效', 'Active', '已生效')
                                 : sup.inactiveReason === 'higher_socketed'
                                   ? uiText(locale, '已被更高等级覆盖', 'Superseded', '已被更高等級覆蓋')
-                                  : uiText(locale, '不兼容当前技能', 'Incompatible', '不相容當前技能')}
+                                  : sup.inactiveReason === 'no_active'
+                                    ? uiText(locale, '无已启用主动技能', 'No active skill', '無已啟用主動技能')
+                                    : uiText(locale, '不兼容当前技能', 'Incompatible', '不相容當前技能')}
                             </span>
                           </div>
                         ))}

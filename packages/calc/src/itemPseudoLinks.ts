@@ -54,7 +54,7 @@ export interface SquireBridgedSupportSummary {
   level: number;
   quality: number;
   applied: boolean;
-  inactiveReason?: 'incompatible' | 'higher_socketed';
+  inactiveReason?: 'incompatible' | 'higher_socketed' | 'no_active';
 }
 
 export interface SkillGroupPseudoLinksReport {
@@ -448,6 +448,7 @@ export function resolveSkillGroupPseudoLinks(
     }
   }
 
+  const usedEngineIndices = new Set<number>();
   const supports: ItemGrantedSupportSummary[] = parsedSupports.map((entry, idx) => {
     const instId = itemSupportIds[idx]!;
     if (!primaryActive) {
@@ -458,14 +459,38 @@ export function resolveSkillGroupPseudoLinks(
         slot: entry.slot,
         itemName: entry.itemName,
         ...(entry.requiredScope ? { requiredScope: entry.requiredScope } : {}),
-        applied: true,
+        applied: false,
+        inactiveReason: 'no_active' as const,
       };
     }
-    // If engine output for this exact main skill group is available, prefer its authoritative
-    // applied/inactiveReason (covers passive-tree Runegraft/Mastery support level bonuses too).
-    const engineMatch = opts?.engineItemSupports?.find(
-      (es) => es.gemId === entry.gem.id && es.level === entry.level && es.slot === entry.slot,
-    );
+    // If engine output for this exact main skill group is available, consume each matching engine
+    // entry at most once (preferring exact ordinal index) so duplicate equal-level entries never
+    // reuse the first entry's `applied: true` status.
+    let engineMatch: ItemGrantedSupportSummary | undefined;
+    const engineList = opts?.engineItemSupports;
+    if (engineList && engineList.length > 0) {
+      const atIdx = engineList[idx];
+      if (
+        atIdx &&
+        !usedEngineIndices.has(idx) &&
+        atIdx.gemId === entry.gem.id &&
+        atIdx.level === entry.level &&
+        atIdx.slot === entry.slot
+      ) {
+        usedEngineIndices.add(idx);
+        engineMatch = atIdx;
+      } else {
+        for (let eIdx = 0; eIdx < engineList.length; eIdx++) {
+          if (usedEngineIndices.has(eIdx)) continue;
+          const cand = engineList[eIdx]!;
+          if (cand.gemId === entry.gem.id && cand.level === entry.level && cand.slot === entry.slot) {
+            usedEngineIndices.add(eIdx);
+            engineMatch = cand;
+            break;
+          }
+        }
+      }
+    }
     if (engineMatch) {
       return {
         gemId: entry.gem.id,
@@ -510,7 +535,8 @@ export function resolveSkillGroupPseudoLinks(
         name: sq.def.name,
         level: sq.inst.level,
         quality: sq.inst.quality,
-        applied: true,
+        applied: false,
+        inactiveReason: 'no_active' as const,
       };
     }
     const isCompat = compatibleInstanceIds.has(sq.syntheticId);

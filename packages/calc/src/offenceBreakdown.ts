@@ -410,15 +410,24 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     } else if (
       build.game === 'poe2' &&
       penVal > 0 &&
-      Math.abs((cappedEnemyRes - penVal) - effRes) > 0.1
+      effRes >= 0 &&
+      cappedEnemyRes - penVal < effRes - 0.1
     ) {
       resNoteEn = `Enemy Res ${cappedEnemyRes}% (Pen ${penVal}%, PoE 2 pen floor) → Effective ${effRes}%`;
       resNoteZh = `敌人抗性 ${cappedEnemyRes}%（穿透 ${penVal}%，受 PoE 2 穿透下限约束）→ 最终抗性 ${effRes}%`;
       resNoteZhTw = `敵人抗性 ${cappedEnemyRes}%（穿透 ${penVal}%，受 PoE 2 穿透下限約束）→ 最終抗性 ${effRes}%`;
+    } else if (Math.abs((cappedEnemyRes - penVal) - effRes) > 0.15) {
+      // Conditional penetration (e.g. Non-Crit / Crit-only pen) or partial chance to ignore resistances:
+      // avoid asserting a false `cappedRes - pen = effRes` subtraction equation.
+      const baseResStr = rawEnemyRes > 75 ? `${rawEnemyRes}% (capped 75%)` : `${cappedEnemyRes}%`;
+      const baseResStrZh = rawEnemyRes > 75 ? `${rawEnemyRes}%（上限 75%）` : `${cappedEnemyRes}%`;
+      resNoteEn = `Enemy Res ${baseResStr} (Base Pen ${penVal}%, with conditional pen/ignore) → Effective ${effRes}%`;
+      resNoteZh = `敌人抗性 ${baseResStrZh}（基础穿透 ${penVal}%，含条件穿透/无视）→ 最终抗性 ${effRes}%`;
+      resNoteZhTw = `敵人抗性 ${baseResStrZh}（基礎穿透 ${penVal}%，含條件穿透/無視）→ 最終抗性 ${effRes}%`;
     } else if (rawEnemyRes > 75) {
       resNoteEn = `Enemy Res ${rawEnemyRes}% (capped 75%) − Pen ${penVal}% = Effective ${effRes}%`;
       resNoteZh = `敌人抗性 ${rawEnemyRes}%（上限 75%）− 穿透 ${penVal}% = 最终抗性 ${effRes}%`;
-      resNoteZhTw = `敵人抗性 ${rawEnemyRes}%（上限 75%）− 穿透 ${penVal}% = 最終抗性 ${effRes}%`;
+      resNoteZhTw = `敵人抗性 ${rawEnemyRes}%（上限 75%）− 穿透 ${penVal}% = 最终抗性 ${effRes}%`;
     } else {
       resNoteEn = `Enemy Res ${cappedEnemyRes}% − Pen ${penVal}% = Effective ${effRes}%`;
       resNoteZh = `敌人抗性 ${cappedEnemyRes}% − 穿透 ${penVal}% = 最终抗性 ${effRes}%`;

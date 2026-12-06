@@ -1515,4 +1515,38 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
     expect(sanitizedXml).toContain('</Override   >');
     expect(sanitizedXml).toContain('</Item\t >');
   });
+
+  it('ignores tag-like markers inside XML comments and CDATA when redacting <Item>/<Override> bodies', async () => {
+    const rawXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<PathOfBuilding>',
+      '  <Build level="95" className="Ranger" mainSocketGroup="1" />',
+      '  <!-- <Override id="99"> commented opening tag must not swallow Skills -->',
+      '  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true"><Gem gemId="poe1_tornadoshot" nameSpec="Tornado Shot" level="20" quality="20" enabled="true" /></Skill></SkillSet></Skills>',
+      '  <Items activeItemSet="1">',
+      '    <Item id="1">',
+      'Rarity: RARE',
+      'Test Gloves',
+      '<!-- </Item> fake closing tag inside comment -->',
+      '<![CDATA[</Item> fake closing tag inside cdata]]>',
+      'Note: token=after_comment_and_cdata_secret',
+      '    </Item>',
+      '  </Items>',
+      '</PathOfBuilding>',
+    ].join('\n');
+
+    const { deflateSync } = await import('node:zlib');
+    const rawCode = deflateSync(Buffer.from(rawXml, 'utf8'))
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+
+    const sanitizedCode = await verifyAndSanitizeServerPobCode(rawCode);
+    expect(sanitizedCode).toBeTruthy();
+    const sanitizedXml = decodePobCodeToXml(sanitizedCode!);
+    expect(sanitizedXml).toContain('<Skills activeSkillSet="1">');
+    expect(sanitizedXml).not.toContain('&lt;Skills');
+    expect(sanitizedXml).not.toContain('after_comment_and_cdata_secret');
+  });
 });
