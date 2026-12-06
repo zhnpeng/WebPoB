@@ -1,5 +1,13 @@
-import type { EquipmentSlotId, Item, Locale } from '@webpob/core';
-import type { BaseItemStatsEntry } from '@webpob/data';
+import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
+import {
+  baseMatchesEquipmentSlot,
+  getAvailablePoolsForGame,
+  hasOfficialCraftModsLoaded,
+  matchItemModLineToCraftFamily,
+  type BaseItemStatsEntry,
+  type CraftModFamily,
+  type CraftModPoolId,
+} from '@webpob/data';
 import { toTraditionalZh } from '@webpob/i18n';
 
 export type CraftCategory = 'weapon' | 'armour' | 'accessory';
@@ -24,6 +32,13 @@ export interface ActiveWorkbenchAffix {
   /** Roll position along the numeric range, clamped to 0..100. */
   roll: number;
   crafted: boolean;
+  pool?: CraftModPoolId;
+  familyId?: string;
+  group?: string;
+  tierId?: string;
+  tierNumber?: number;
+  ilvl?: number;
+  affixName?: string;
 }
 
 export interface CatalystDef {
@@ -181,7 +196,10 @@ export function serializeWorkbenchAffix(
 ): string {
   const scale = getCatalystScaleForTags(affix.tags, catalystId, catalystQuality);
   const body = interpolateAffixTemplate(affix.template, affix.roll, scale);
-  return affix.crafted ? `{crafted}${body}` : body;
+  return body
+    .split('\n')
+    .map((line) => (affix.crafted ? `{crafted}${line}` : line))
+    .join('\n');
 }
 
 export function getDefaultAffixesForCategory(category: CraftCategory): ActiveWorkbenchAffix[] {
@@ -249,6 +267,305 @@ export function toggleWorkbenchAffixCrafted(
   return list.map((a) => (a.defId === defId ? { ...a, crafted: !a.crafted } : a));
 }
 
+export function getCraftPoolLabel(
+  pool: CraftModPoolId | 'all',
+  locale: Locale,
+  _game: GameId,
+): string {
+  const labels = {
+    all: ['全部词缀池', 'All Pools', '全部詞綴池'],
+    base: ['基础词缀', 'Base', '基礎詞綴'],
+    abyss: ['深渊词缀', 'Abyss', '深淵詞綴'],
+    breach: ['裂隙词缀', 'Breach', '裂隙詞綴'],
+    essence: ['精华词缀', 'Essence', '精華詞綴'],
+    crafted: ['工艺台词缀', 'Crafted', '工藝台詞綴'],
+    influence: ['势力词缀', 'Influence', '勢力詞綴'],
+    corrupted: ['腐化基底', 'Corrupted', '腐化基底'],
+  };
+  return labels[pool][locale === 'en' ? 1 : locale === 'zh-TW' ? 2 : 0]!;
+}
+
+export function getExplicitPoolsForGame(game: GameId): readonly CraftModPoolId[] {
+  return getAvailablePoolsForGame(game).filter((pool) => pool !== 'corrupted');
+}
+
+export type WorkbenchSlotEntry = ActiveWorkbenchAffix | null;
+export interface ActiveCorruptedImplicit {
+  familyId: string;
+  tierId: string;
+  group: string;
+  template: string;
+  tags: readonly string[];
+  roll: number;
+  ilvl?: number;
+}
+
+export function createActiveAffixFromFamily(
+  family: CraftModFamily,
+  tierIndex = 0,
+  roll = 50,
+): ActiveWorkbenchAffix {
+  const tier = family.tiers[tierIndex] ?? family.tiers[0];
+  if (!tier || family.kind === 'corrupted')
+    throw new Error('An explicit affix requires an explicit family with tiers');
+  return {
+    defId: family.id,
+    familyId: family.id,
+    pool: family.pool,
+    kind: family.kind,
+    group: family.group,
+    template: tier.template,
+    tags: family.modTags,
+    tierId: tier.id,
+    tierNumber: tier.tier,
+    ilvl: tier.ilvl,
+    affixName: tier.affix,
+    roll: clampRollPct(roll),
+    crafted: family.pool === 'crafted',
+  };
+}
+
+export function switchAffixTier(
+  affix: ActiveWorkbenchAffix,
+  family: CraftModFamily,
+  tierId: string,
+): ActiveWorkbenchAffix {
+  const index = family.tiers.findIndex((tier) => tier.id === tierId);
+  if (index < 0) return affix;
+  return {
+    ...createActiveAffixFromFamily(family, index, affix.roll),
+    crafted: affix.crafted,
+  };
+}
+
+export function setSlotAffix(
+  slots: readonly WorkbenchSlotEntry[],
+  slotIdx: number,
+  affix: WorkbenchSlotEntry,
+): WorkbenchSlotEntry[] {
+  const next = Array.from({ length: 3 }, (_, index) => slots[index] ?? null);
+  if (Number.isInteger(slotIdx) && slotIdx >= 0 && slotIdx < 3) next[slotIdx] = affix;
+  return next;
+}
+
+/** The caller uses these synthetic families only until the game's official data has loaded. */
+export function getFallbackFamiliesForSlot(
+  slot: EquipmentSlotId,
+  kind: AffixKind,
+): CraftModFamily[] {
+  return WORKBENCH_AFFIX_POOL.filter(
+    (def) => def.category === getCraftCategoryForSlot(slot) && def.kind === kind,
+  ).map((def) => ({
+    id: def.id,
+    kind: def.kind,
+    pool: 'base',
+    group: def.id,
+    weightKeys: [],
+    modTags: def.tags,
+    tiers: [{ id: `${def.id}:1`, tier: 1, ilvl: 1, template: def.template }],
+  }));
+}
+
+export function filterBasesForWorkbenchSlot(
+  allBases: Array<{ name: string; entry: BaseItemStatsEntry }>,
+  slot: EquipmentSlotId,
+  game: GameId,
+  search: string,
+  _locale: Locale,
+  resolveBaseLabel: (name: string) => string,
+): Array<{ name: string; entry: BaseItemStatsEntry }> {
+  let bases = allBases.filter(({ name, entry }) =>
+    baseMatchesEquipmentSlot(slot, entry, game, name),
+  );
+  if (bases.length === 0) {
+    const category = getCraftCategoryForSlot(slot);
+    bases = allBases.filter(
+      ({ entry }) =>
+        !entry.itemType &&
+        (category === 'weapon'
+          ? !!entry.weapon
+          : category === 'armour'
+            ? !!entry.armour
+            : !entry.weapon && !entry.armour),
+    );
+  }
+  const query = search.trim().toLocaleLowerCase();
+  return bases.filter(
+    ({ name }) =>
+      !query ||
+      name.toLocaleLowerCase().includes(query) ||
+      resolveBaseLabel(name).toLocaleLowerCase().includes(query),
+  );
+}
+
+export interface LoadedWorkbenchState {
+  baseName: string;
+  quality: number;
+  catalyst: string;
+  catalystQuality: number;
+  prefixes: [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry];
+  suffixes: [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry];
+  corruptedImplicit: ActiveCorruptedImplicit | null;
+  preservedImplicits: string[];
+  preservedCustomExplicits: string[];
+  preservedSockets?: string;
+  preservedRunes?: string[];
+  sourceItemName?: string;
+  sourceCorrupted?: boolean;
+}
+
+function matchFallbackLine(line: string, slot: EquipmentSlotId) {
+  const crafted = line.includes('{crafted}');
+  const body = line.replace(/\{[^}]*\}/g, '').trim();
+  for (const kind of ['prefix', 'suffix'] as const) {
+    for (const family of getFallbackFamiliesForSlot(slot, kind)) {
+      const tier = family.tiers[0]!;
+      // Enumerate the integer roll positions rather than accepting text-only matches with out-of-range values.
+      for (let roll = 0; roll <= 100; roll++) {
+        if (interpolateAffixTemplate(tier.template, roll) === body)
+          return { family, tier, roll, crafted };
+      }
+    }
+  }
+  return null;
+}
+
+const stripCrafted = (line: string) => line.replace(/\{crafted\}/g, '');
+
+function collectCompanionLines(
+  lines: readonly string[],
+  template: string,
+  lineIndex: number,
+  consumed: ReadonlySet<number>,
+  crafted: boolean,
+): number[] | null {
+  const shape = (line: string) =>
+    stripCrafted(line)
+      .replace(/\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/g, '0')
+      .replace(/[+-]?\d+(?:\.\d+)?/g, '#');
+  const indices: number[] = [];
+  const candidates = lines.map((_, i) => i).filter((i) => i >= lineIndex);
+  for (const templateLine of template.split('\n')) {
+    const companion = candidates.find(
+      (i) =>
+        !consumed.has(i) &&
+        !indices.includes(i) &&
+        lines[i]!.includes('{crafted}') === crafted &&
+        shape(lines[i]!) === shape(templateLine),
+    );
+    if (companion === undefined) return null;
+    indices.push(companion);
+  }
+  return indices.includes(lineIndex) ? indices : null;
+}
+
+export function loadEquippedItemIntoWorkbench(
+  item: Item,
+  game: GameId,
+  slot: EquipmentSlotId,
+  baseEntry?: BaseItemStatsEntry,
+): LoadedWorkbenchState {
+  const state: LoadedWorkbenchState = {
+    baseName: item.baseName,
+    quality: item.quality,
+    catalyst: item.catalyst ?? '',
+    catalystQuality: item.catalystQuality ?? 0,
+    prefixes: [null, null, null],
+    suffixes: [null, null, null],
+    corruptedImplicit: null,
+    preservedImplicits: [],
+    preservedCustomExplicits: [],
+    preservedSockets: item.sockets,
+    preservedRunes: item.runes ? [...item.runes] : undefined,
+    sourceItemName: item.name,
+    sourceCorrupted: item.corrupted,
+  };
+  const consumedImplicits = new Set<number>();
+  for (const [lineIndex, line] of item.implicits.entries()) {
+    if (consumedImplicits.has(lineIndex)) continue;
+    const match =
+      item.corrupted && !state.corruptedImplicit
+        ? matchItemModLineToCraftFamily(line, {
+            game,
+            slot,
+            baseEntry,
+            kind: 'corrupted',
+          })
+        : null;
+    const companions = match
+      ? collectCompanionLines(
+          item.implicits,
+          match.tier.template,
+          lineIndex,
+          consumedImplicits,
+          false,
+        )
+      : null;
+    if (match && companions) {
+      for (const i of companions) consumedImplicits.add(i);
+      const original = companions.map((i) => item.implicits[i]!).join('\n');
+      state.corruptedImplicit = {
+        familyId: match.family.id,
+        group: match.family.group,
+        tierId: match.tier.id,
+        template:
+          interpolateAffixTemplate(match.tier.template, match.roll) === original
+            ? match.tier.template
+            : original,
+        tags: match.family.modTags,
+        roll: clampRollPct(match.roll),
+        ilvl: match.tier.ilvl,
+      };
+    } else state.preservedImplicits.push(line);
+  }
+  const groups = new Set<string>();
+  const consumed = new Set<number>();
+  for (const [lineIndex, line] of item.explicits.entries()) {
+    if (consumed.has(lineIndex)) continue;
+    const match =
+      matchItemModLineToCraftFamily(line, { game, slot, baseEntry }) ??
+      (!hasOfficialCraftModsLoaded(game) ? matchFallbackLine(line, slot) : null);
+    if (!match || match.family.kind === 'corrupted' || groups.has(match.family.group)) {
+      state.preservedCustomExplicits.push(line);
+      continue;
+    }
+    const slots = match.family.kind === 'prefix' ? state.prefixes : state.suffixes;
+    const index = slots.indexOf(null);
+    if (index < 0) {
+      state.preservedCustomExplicits.push(line);
+      continue;
+    }
+    const tierIndex = match.family.tiers.findIndex((tier) => tier.id === match.tier.id);
+    const affix = createActiveAffixFromFamily(match.family, tierIndex, match.roll);
+    // Claim every companion line of a hybrid once, so tier changes cannot duplicate its stats.
+    // Incomplete hybrids remain custom lines rather than introducing stats absent from the source.
+    const companionIndices = collectCompanionLines(
+      item.explicits,
+      affix.template,
+      lineIndex,
+      consumed,
+      match.crafted,
+    );
+    if (!companionIndices) {
+      state.preservedCustomExplicits.push(line);
+      continue;
+    }
+    for (const i of companionIndices) consumed.add(i);
+    // Independently rolled hybrid values are preserved exactly until a tier is explicitly selected.
+    const original = companionIndices.map((i) => stripCrafted(item.explicits[i]!)).join('\n');
+    slots[index] = {
+      ...affix,
+      template:
+        interpolateAffixTemplate(affix.template, affix.roll) === original
+          ? affix.template
+          : original,
+      crafted: match.crafted,
+    };
+    groups.add(match.family.group);
+  }
+  return state;
+}
+
 export function buildCraftedRareItem(opts: {
   id?: string;
   baseName: string;
@@ -258,17 +575,48 @@ export function buildCraftedRareItem(opts: {
   affixes: readonly ActiveWorkbenchAffix[];
   catalyst?: string;
   catalystQuality?: number;
+  corruptedImplicit?: ActiveCorruptedImplicit | null;
+  preservedImplicits?: readonly string[];
+  preservedCustomExplicits?: readonly string[];
+  sockets?: string;
+  runes?: readonly string[];
+  corrupted?: boolean;
 }): Item {
   const canUseCatalyst = isCatalystSlot(opts.slot);
   const activeCatalyst = canUseCatalyst && opts.catalyst ? opts.catalyst : '';
   const activeCatQual =
-    activeCatalyst && opts.catalystQuality ? Math.max(0, Math.min(20, Math.round(opts.catalystQuality))) : 0;
+    activeCatalyst && opts.catalystQuality
+      ? Math.max(0, Math.min(20, Math.round(opts.catalystQuality)))
+      : 0;
 
   const prefixes = opts.affixes.filter((a) => a.kind === 'prefix').slice(0, MAX_PREFIXES);
   const suffixes = opts.affixes.filter((a) => a.kind === 'suffix').slice(0, MAX_SUFFIXES);
   const ordered = [...prefixes, ...suffixes];
 
-  const explicits = ordered.map((a) => serializeWorkbenchAffix(a, activeCatalyst, activeCatQual));
+  const explicits = ordered.flatMap((a) =>
+    serializeWorkbenchAffix(a, activeCatalyst, activeCatQual).split('\n'),
+  );
+  explicits.push(...(opts.preservedCustomExplicits ?? []).flatMap((line) => line.split('\n')));
+  const defaultImplicits = opts.baseEntry?.implicit?.split('\n') ?? [];
+  let implicits = [...(opts.preservedImplicits ?? defaultImplicits)];
+  if (opts.corruptedImplicit) {
+    implicits = implicits.filter(
+      (line) =>
+        !defaultImplicits.some(
+          (template) =>
+            template === line ||
+            Array.from({ length: 101 }, (_, roll) =>
+              interpolateAffixTemplate(template, roll),
+            ).includes(line),
+        ),
+    );
+    implicits.push(
+      ...interpolateAffixTemplate(
+        opts.corruptedImplicit.template,
+        opts.corruptedImplicit.roll,
+      ).split('\n'),
+    );
+  }
 
   // Catalyst scaling is already baked into `explicits` so live WebPoB calculations reflect the
   // boosted values immediately. Omit `catalyst` / `catalystQuality` headers on the crafted Item so
@@ -282,8 +630,11 @@ export function buildCraftedRareItem(opts: {
     quality: Math.max(0, Math.min(30, Math.round(opts.quality))),
     weaponStats: opts.baseEntry?.weapon,
     armourStats: opts.baseEntry?.armour,
-    implicits: opts.baseEntry?.implicit ? [opts.baseEntry.implicit] : [],
+    implicits,
     explicits,
+    ...(opts.corruptedImplicit || opts.corrupted ? { corrupted: true } : {}),
+    ...(opts.sockets !== undefined ? { sockets: opts.sockets } : {}),
+    ...(opts.runes !== undefined ? { runes: [...opts.runes] } : {}),
     localStatsPrecomputed: false,
   };
 }
