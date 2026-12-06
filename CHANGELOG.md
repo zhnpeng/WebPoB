@@ -1,3 +1,7 @@
+## v0.5.4 - 2026-12-06
+
+- Sanitized public Feedback Fix Progress board (/api/feedback-board), PoE 2 72-pair class-switch passive tree overlap fix & skill quality/Self-Chill support, and PoE 1 upstream PoB parity (Omniscience, multi-link gloves, aura reservation & Tattoos, Full DPS DoT & unified cap, skill mana/life costs, Life/Mana/ES regen, Pantheon & lossless XML round-trip)
+
 ## v0.5.3 - 2026-12-06
 
 - Security hardening (SEC-01..SEC-10): terminable Web Worker PoB import & XML bounds, dual-side build Notes/credential sanitization, streaming body limits, expiring signed feedback media, global FeedbackQuotaDO Durable Object rate limiter, and release privacy gates
