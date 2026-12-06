@@ -1,14 +1,21 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TreeSpec, PassiveTreeData } from '@webpob/core';
 import {
   createEmptyBuild,
+  findShortestPathToNode,
   getTreeForGame,
   getAscendancyStartNodeId,
+  hydrateCompactTree,
   registerTreeData,
+  type CompactTreePayload,
 } from '@webpob/data';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import {
   buildBuildForTreeSpec,
+  collectCanonicalSpecNodeSet,
   computeTreeSpecNodeDiff,
   diffCalcOutputs,
   resolveTreeSpecCompareIndex,
@@ -282,5 +289,111 @@ describe('tree spec store management', () => {
     const original = useWebPobStore.getState().build;
     useWebPobStore.getState().deleteTreeSpec(0);
     expect(useWebPobStore.getState().build).toBe(original);
+  });
+
+  it('canonicalizes PoE 2 legacy shadow node IDs across spec diff, weapon-set counts, and store toggle/undo/redo', () => {
+    const poe2TreePath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../public/data/poe2-tree-0_5.json',
+    );
+    const poe2Tree = hydrateCompactTree(
+      JSON.parse(fs.readFileSync(poe2TreePath, 'utf8')) as CompactTreePayload,
+    );
+    registerTreeData(poe2Tree);
+    expect(poe2Tree.nodes[54594]?.shadowOfNodeId).toBe(5777);
+
+    // 1. Equivalent specs where Spec A stores legacy shadow #54594 and Spec B stores canonical #5777
+    //    must report zero diff, zero respecPoints, zero ws1/ws2 changes, and identical canonical edge sets.
+    const druidStart = poe2Tree.classStartNodeIds.Druid!;
+    const pathTo5777 = findShortestPathToNode(poe2Tree, new Set([druidStart]), 5777);
+    expect(pathTo5777.length).toBeGreaterThan(0);
+    const prefix = [druidStart, ...pathTo5777.slice(0, -1)];
+
+    const specAliasWs1 = spec(prefix, [54594], []);
+    const specCanonWs1 = spec(prefix, [5777], []);
+    const eqWs1Diff = computeTreeSpecNodeDiff(specAliasWs1, specCanonWs1, poe2Tree);
+    expect(eqWs1Diff.added.size).toBe(0);
+    expect(eqWs1Diff.removed.size).toBe(0);
+    expect(eqWs1Diff.respecPoints).toBe(0);
+    expect(eqWs1Diff.ws1ChangedCount).toBe(0);
+    expect(eqWs1Diff.ws2ChangedCount).toBe(0);
+    expect(eqWs1Diff.shared.has(5777)).toBe(true);
+    expect([...collectCanonicalSpecNodeSet(specAliasWs1, poe2Tree)]).toEqual(
+      [...collectCanonicalSpecNodeSet(specCanonWs1, poe2Tree)],
+    );
+
+    const eqWs2Diff = computeTreeSpecNodeDiff(spec(prefix, [], [54594]), spec(prefix, [], [5777]), poe2Tree);
+    expect(eqWs2Diff.added.size).toBe(0);
+    expect(eqWs2Diff.removed.size).toBe(0);
+    expect(eqWs2Diff.ws2ChangedCount).toBe(0);
+
+    const addedAliasDiff = computeTreeSpecNodeDiff(spec([...prefix, 54594]), spec(prefix), poe2Tree);
+    expect(addedAliasDiff.added.has(5777)).toBe(true);
+    expect(addedAliasDiff.added.has(54594)).toBe(false);
+    expect(collectCanonicalSpecNodeSet(spec([...prefix, 54594]), poe2Tree).has(5777)).toBe(true);
+
+    // 2. Store togglePassiveNode on legacy shadow #54594 across shared / set1 / set2 modes:
+    //    clicking canonical #5777 must cleanly deallocate #54594, re-allocate canonical #5777, and support undo/redo.
+    const makeDruidState = (allocatedNodeIds: number[], ws1: number[] = [], ws2: number[] = []) => {
+      const base = createEmptyBuild('poe2');
+      const build = {
+        ...base,
+        classId: 'Druid',
+        ascendancyId: 'Oracle',
+        tree: {
+          ...base.tree,
+          treeVersion: '0_5',
+          allocatedNodeIds,
+          weaponSet1NodeIds: ws1,
+          weaponSet2NodeIds: ws2,
+        },
+      };
+      useWebPobStore.setState({
+        build,
+        past: [],
+        future: [],
+        treePaintMode: 'shared',
+      });
+    };
+
+    // 2a. Shared mode
+    makeDruidState([...prefix, 54594]);
+    useWebPobStore.getState().togglePassiveNode(5777);
+    expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(54594);
+    expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(5777);
+    useWebPobStore.getState().togglePassiveNode(5777);
+    expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(5777);
+    expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(54594);
+    useWebPobStore.getState().undo();
+    expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(5777);
+    useWebPobStore.getState().undo();
+    expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(54594);
+    useWebPobStore.getState().redo();
+    expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(54594);
+    expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(5777);
+
+    // 2b. Weapon Set 1 mode
+    makeDruidState(prefix, [54594], []);
+    useWebPobStore.getState().setTreePaintMode('set1');
+    useWebPobStore.getState().togglePassiveNode(5777);
+    expect(useWebPobStore.getState().build.tree.weaponSet1NodeIds).toEqual([]);
+    useWebPobStore.getState().togglePassiveNode(5777);
+    expect(useWebPobStore.getState().build.tree.weaponSet1NodeIds).toEqual([5777]);
+    useWebPobStore.getState().undo();
+    expect(useWebPobStore.getState().build.tree.weaponSet1NodeIds).toEqual([]);
+    useWebPobStore.getState().redo();
+    expect(useWebPobStore.getState().build.tree.weaponSet1NodeIds).toEqual([5777]);
+
+    // 2c. Weapon Set 2 mode
+    makeDruidState(prefix, [], [54594]);
+    useWebPobStore.getState().setTreePaintMode('set2');
+    useWebPobStore.getState().togglePassiveNode(5777);
+    expect(useWebPobStore.getState().build.tree.weaponSet2NodeIds).toEqual([]);
+    useWebPobStore.getState().togglePassiveNode(5777);
+    expect(useWebPobStore.getState().build.tree.weaponSet2NodeIds).toEqual([5777]);
+    useWebPobStore.getState().undo();
+    expect(useWebPobStore.getState().build.tree.weaponSet2NodeIds).toEqual([]);
+    useWebPobStore.getState().redo();
+    expect(useWebPobStore.getState().build.tree.weaponSet2NodeIds).toEqual([5777]);
   });
 });

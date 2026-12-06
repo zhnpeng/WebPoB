@@ -29,6 +29,7 @@ import {
 } from '@webpob/data';
 import {
   calculateBuild,
+  computeNodePower,
   pickBestDpsSkillAndWeaponSet,
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
@@ -36,6 +37,7 @@ import {
   parseModLine,
   resolvePoe2ItemLocalRuneLines,
 } from './index.js';
+import { computeNodePowerBatch } from './calcBreakdown.js';
 import { ModFlag, type Build, type Item, type GemDefinition, type CompiledGemMod } from '@webpob/core';
 import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
@@ -8754,6 +8756,54 @@ Implicits: 2
       expect(withBoth.defence.armour).toBe(withPrimary.defence.armour);
       expect(withBoth.defence.energyShield).toBe(withPrimary.defence.energyShield);
       expect(withBoth.allocatedPoints).toBe(withPrimary.allocatedPoints);
+
+      // NodePower regression: removing an unrelated leaf node must preserve legacy shadow #54594
+      // (both in shared allocations and in weapon sets 1 & 2) so its ES/Armour bonus is NOT spuriously lost!
+      const pathSet = new Set([druidStart, ...pathTo5777]);
+      const unrelatedLeaf = poe2Tree.nodes[druidStart]!.adjacent.find((adjId) => {
+        const adjNode = poe2Tree.nodes[adjId];
+        return (
+          adjNode &&
+          !adjNode.isClassOptionShadow &&
+          !adjNode.ascendancyId &&
+          !pathSet.has(adjId) &&
+          !adjNode.stats.some((s) => /energy shield|intelligence|attribute/i.test(s))
+        );
+      })!;
+      expect(unrelatedLeaf).toBeDefined();
+
+      // 1. Shared allocation: legacy #54594 + unrelated leaf
+      const sharedAliasBuild = mkDruidBuild([druidStart, ...prefixPath, 54594, unrelatedLeaf]);
+      const sharedUnrelatedDelta = computeNodePower(sharedAliasBuild, unrelatedLeaf);
+      const sharedTargetDelta = computeNodePower(sharedAliasBuild, 5777);
+      expect(sharedUnrelatedDelta.isAllocated).toBe(true);
+      expect(sharedUnrelatedDelta.esDelta).toBe(0);
+      expect(sharedTargetDelta.isAllocated).toBe(true);
+      expect(sharedTargetDelta.esDelta).toBeLessThan(0);
+
+      // Batch advisor must match computeNodePower cleanly for both unrelated and canonical target
+      const batchRes = computeNodePowerBatch(sharedAliasBuild, [unrelatedLeaf, 5777]);
+      expect(batchRes.get(unrelatedLeaf)?.esDelta).toBe(0);
+      expect(batchRes.get(5777)?.esDelta).toBe(sharedTargetDelta.esDelta);
+
+      // 2. Weapon Set 1 & Weapon Set 2 allocations: removing unrelated leaf preserves legacy #54594
+      for (const activeWeaponSet of [1, 2] as const) {
+        const wsBuild: Build = {
+          ...mkDruidBuild([druidStart, ...prefixPath]),
+          activeWeaponSet,
+          tree: {
+            ...mkDruidBuild([druidStart, ...prefixPath]).tree,
+            weaponSet1NodeIds: activeWeaponSet === 1 ? [54594, unrelatedLeaf] : [54594],
+            weaponSet2NodeIds: activeWeaponSet === 2 ? [54594, unrelatedLeaf] : [54594],
+          },
+        };
+        const wsUnrelatedDelta = computeNodePower(wsBuild, unrelatedLeaf);
+        const wsTargetDelta = computeNodePower(wsBuild, 5777);
+        expect(wsUnrelatedDelta.isAllocated).toBe(true);
+        expect(wsUnrelatedDelta.esDelta).toBe(0);
+        expect(wsTargetDelta.isAllocated).toBe(true);
+        expect(wsTargetDelta.esDelta).toBeLessThan(0);
+      }
     });
   });
 });

@@ -34,6 +34,7 @@ import {
   loadOfficialTree,
   loadOfficialUniques,
   removePassiveNodeWithWeaponSets,
+  resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
 import type { BestDpsSkillSelection } from '@webpob/calc';
@@ -728,21 +729,48 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       commitBuild(next);
     },
 
-    togglePassiveNode: (nodeId) => {
+    togglePassiveNode: (rawNodeId) => {
       const cur = get().build;
       const mode = get().treePaintMode;
       const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
 
       if (
         cur.game === 'poe1' &&
-        (nodeId >= CLUSTER_NODE_SIGNAL_BIT || POE1_NESTED_PROXY_SOCKET_IDS.has(nodeId))
+        (rawNodeId >= CLUSTER_NODE_SIGNAL_BIT || POE1_NESTED_PROXY_SOCKET_IDS.has(rawNodeId))
       ) {
-        const nextBuild = toggleClusterSubgraphNode(cur, tree, nodeId);
+        const nextBuild = toggleClusterSubgraphNode(cur, tree, rawNodeId);
         if (nextBuild !== cur) commitBuild(nextBuild);
         return;
       }
 
-      const startId = tree.classStartNodeIds[cur.classId] ?? cur.tree.allocatedNodeIds[0] ?? 0;
+      const canonicalizeIds = (ids: readonly number[]): number[] => {
+        const out: number[] = [];
+        const seen = new Set<number>();
+        for (const rawId of ids) {
+          const cid = resolveCanonicalPassiveNodeId(tree, rawId);
+          if (!seen.has(cid)) {
+            seen.add(cid);
+            out.push(cid);
+          }
+        }
+        return out;
+      };
+
+      const nodeId = resolveCanonicalPassiveNodeId(tree, rawNodeId);
+      const canonicalShared = canonicalizeIds(cur.tree.allocatedNodeIds);
+      const canonicalWs1 = canonicalizeIds(cur.tree.weaponSet1NodeIds);
+      const canonicalWs2 = canonicalizeIds(cur.tree.weaponSet2NodeIds);
+      const canonicalCur: Build = {
+        ...cur,
+        tree: {
+          ...cur.tree,
+          allocatedNodeIds: canonicalShared,
+          weaponSet1NodeIds: canonicalWs1,
+          weaponSet2NodeIds: canonicalWs2,
+        },
+      };
+
+      const startId = tree.classStartNodeIds[cur.classId] ?? canonicalShared[0] ?? 0;
       const ascStartId = getAscendancyStartNodeId(tree, cur.ascendancyId);
       const secondaryAscStartId =
         cur.game === 'poe1' ? getAscendancyStartNodeId(tree, cur.secondaryAscendancyId) : undefined;
@@ -752,20 +780,20 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
       // Auto-seed primary or secondary (Bloodline) ascendancy start node when allocating in that panel
       const clickedNode = tree.nodes[nodeId];
-      const isCurrentlyAllocated = cur.tree.allocatedNodeIds.includes(nodeId);
+      const isCurrentlyAllocated = canonicalShared.includes(nodeId);
       const clickedIsBloodline = isBloodlineAscendancyId(clickedNode?.ascendancyId);
       const targetAscStartId = clickedIsBloodline ? secondaryAscStartId : ascStartId;
       const baseAlloc =
         !isCurrentlyAllocated &&
         clickedNode?.ascendancyId &&
         targetAscStartId &&
-        !cur.tree.allocatedNodeIds.includes(targetAscStartId)
-          ? [...cur.tree.allocatedNodeIds, targetAscStartId]
-          : cur.tree.allocatedNodeIds;
+        !canonicalShared.includes(targetAscStartId)
+          ? [...canonicalShared, targetAscStartId]
+          : canonicalShared;
 
       const sharedSet = new Set(baseAlloc);
-      const set1Set = new Set(cur.tree.weaponSet1NodeIds);
-      const set2Set = new Set(cur.tree.weaponSet2NodeIds);
+      const set1Set = new Set(canonicalWs1);
+      const set2Set = new Set(canonicalWs2);
 
       if (cur.game === 'poe2' && (mode === 'set1' || mode === 'set2') && !clickedNode?.ascendancyId) {
         const targetSet = mode === 'set1' ? set1Set : set2Set;
@@ -775,23 +803,23 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             tree,
             {
               allocatedNodeIds: baseAlloc,
-              weaponSet1NodeIds: cur.tree.weaponSet1NodeIds,
-              weaponSet2NodeIds: cur.tree.weaponSet2NodeIds,
+              weaponSet1NodeIds: canonicalWs1,
+              weaponSet2NodeIds: canonicalWs2,
             },
             rootIds,
             nodeId,
             mode,
           );
           const candidate: Build = {
-            ...cur,
+            ...canonicalCur,
             tree: {
-              ...cur.tree,
+              ...canonicalCur.tree,
               allocatedNodeIds: next.allocatedNodeIds,
               weaponSet1NodeIds: next.weaponSet1NodeIds,
               weaponSet2NodeIds: next.weaponSet2NodeIds,
             },
           };
-          const pruned = pruneInvalidJumpNodes(cur, candidate, tree, rootIds);
+          const pruned = pruneInvalidJumpNodes(canonicalCur, candidate, tree, rootIds);
           commitBuild({
             ...candidate,
             tree: {
@@ -804,27 +832,30 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           const combined = new Set([...sharedSet, ...targetSet]);
           const fullAlloc = new Set([...sharedSet, ...set1Set, ...set2Set]);
           let path: number[];
-          if (canAllocateDisconnectedNode(cur, tree, nodeId, fullAlloc)) {
+          if (canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc)) {
             path = [nodeId];
           } else {
             path = findShortestPathToNode(tree, combined, nodeId);
-            if (path.length === 0 && canAllocateDisconnectedNode(cur, tree, nodeId, fullAlloc, { graphUnreachable: true })) {
+            if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc, { graphUnreachable: true })) {
               path = [nodeId];
             }
           }
+          if (path.length === 0) return;
           for (const id of path) {
             otherSet.delete(id);
             targetSet.add(id);
           }
+          commitBuild({
+            ...canonicalCur,
+            tree: {
+              ...canonicalCur.tree,
+              allocatedNodeIds: baseAlloc,
+              weaponSet1NodeIds: [...set1Set],
+              weaponSet2NodeIds: [...set2Set],
+            },
+          });
+          return;
         }
-        commitBuild({
-          ...cur,
-          tree: {
-            ...cur.tree,
-            weaponSet1NodeIds: [...set1Set],
-            weaponSet2NodeIds: [...set2Set],
-          },
-        });
         return;
       }
 
@@ -834,23 +865,23 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           tree,
           {
             allocatedNodeIds: baseAlloc,
-            weaponSet1NodeIds: cur.tree.weaponSet1NodeIds,
-            weaponSet2NodeIds: cur.tree.weaponSet2NodeIds,
+            weaponSet1NodeIds: canonicalWs1,
+            weaponSet2NodeIds: canonicalWs2,
           },
           rootIds,
           nodeId,
           'shared',
         );
         const candidate: Build = {
-          ...cur,
+          ...canonicalCur,
           tree: {
-            ...cur.tree,
+            ...canonicalCur.tree,
             allocatedNodeIds: next.allocatedNodeIds,
             weaponSet1NodeIds: next.weaponSet1NodeIds,
             weaponSet2NodeIds: next.weaponSet2NodeIds,
           },
         };
-        const pruned = pruneInvalidJumpNodes(cur, candidate, tree, rootIds);
+        const pruned = pruneInvalidJumpNodes(canonicalCur, candidate, tree, rootIds);
         const withJumpPruned: Build = {
           ...candidate,
           tree: {
@@ -872,24 +903,24 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             ? new Set([...sharedSet, ...set1Set, ...set2Set])
             : sharedSet;
         let path: number[];
-        if (canAllocateDisconnectedNode(cur, tree, nodeId, effectiveAllocSet)) {
+        if (canAllocateDisconnectedNode(canonicalCur, tree, nodeId, effectiveAllocSet)) {
           path = [nodeId];
         } else {
           path = findShortestPathToNode(tree, effectiveAllocSet, nodeId);
-          if (path.length === 0 && canAllocateDisconnectedNode(cur, tree, nodeId, effectiveAllocSet, { graphUnreachable: true })) {
+          if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, effectiveAllocSet, { graphUnreachable: true })) {
             path = [nodeId];
           }
         }
         if (path.length === 0) return;
-        const nextAllocated = [...baseAlloc, ...path];
+        const nextAllocated = [...new Set([...baseAlloc, ...path])];
         const nextSet = new Set(nextAllocated);
         commitBuild({
-          ...cur,
+          ...canonicalCur,
           tree: {
-            ...cur.tree,
+            ...canonicalCur.tree,
             allocatedNodeIds: nextAllocated,
-            weaponSet1NodeIds: cur.tree.weaponSet1NodeIds.filter((id) => !nextSet.has(id)),
-            weaponSet2NodeIds: cur.tree.weaponSet2NodeIds.filter((id) => !nextSet.has(id)),
+            weaponSet1NodeIds: canonicalWs1.filter((id) => !nextSet.has(id)),
+            weaponSet2NodeIds: canonicalWs2.filter((id) => !nextSet.has(id)),
           },
         });
       }

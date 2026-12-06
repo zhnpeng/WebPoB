@@ -21,15 +21,19 @@ export function buildBuildForTreeSpec(build: Build, spec: TreeSpec): Build {
   return { ...structuredClone(metadata), tree, treeSpecs: [tree], activeTreeSpecIndex: 0 };
 }
 
-const nodes = (s: TreeSpec, tree?: PassiveTreeData) =>
-  new Set(
-    [...s.allocatedNodeIds, ...s.weaponSet1NodeIds, ...s.weaponSet2NodeIds].map((id) =>
-      tree ? (tree.nodes[id]?.shadowOfNodeId ?? id) : id,
-    ),
+const canonicalizeIds = (ids: readonly number[], tree?: PassiveTreeData) =>
+  new Set(ids.map((id) => (tree ? (tree.nodes[id]?.shadowOfNodeId ?? id) : id)));
+
+export function collectCanonicalSpecNodeSet(spec: TreeSpec, tree?: PassiveTreeData): Set<number> {
+  return canonicalizeIds(
+    [...spec.allocatedNodeIds, ...spec.weaponSet1NodeIds, ...spec.weaponSet2NodeIds],
+    tree,
   );
-const symmetricCount = (a: number[], b: number[]) => {
-  const x = new Set(a),
-    y = new Set(b);
+}
+
+const symmetricCount = (a: readonly number[], b: readonly number[], tree?: PassiveTreeData) => {
+  const x = canonicalizeIds(a, tree),
+    y = canonicalizeIds(b, tree);
   return [...x].filter((id) => !y.has(id)).length + [...y].filter((id) => !x.has(id)).length;
 };
 export function computeTreeSpecNodeDiff(
@@ -37,8 +41,8 @@ export function computeTreeSpecNodeDiff(
   compareSpec: TreeSpec,
   tree?: PassiveTreeData,
 ) {
-  const current = nodes(currentTree, tree),
-    baseline = nodes(compareSpec, tree);
+  const current = collectCanonicalSpecNodeSet(currentTree, tree),
+    baseline = collectCanonicalSpecNodeSet(compareSpec, tree);
   const added = new Set([...current].filter((id) => !baseline.has(id)));
   const removed = new Set([...baseline].filter((id) => !current.has(id)));
   const shared = new Set([...current].filter((id) => baseline.has(id)));
@@ -51,8 +55,8 @@ export function computeTreeSpecNodeDiff(
     removed,
     shared,
     respecPoints,
-    ws1ChangedCount: symmetricCount(currentTree.weaponSet1NodeIds, compareSpec.weaponSet1NodeIds),
-    ws2ChangedCount: symmetricCount(currentTree.weaponSet2NodeIds, compareSpec.weaponSet2NodeIds),
+    ws1ChangedCount: symmetricCount(currentTree.weaponSet1NodeIds, compareSpec.weaponSet1NodeIds, tree),
+    ws2ChangedCount: symmetricCount(currentTree.weaponSet2NodeIds, compareSpec.weaponSet2NodeIds, tree),
   };
 }
 

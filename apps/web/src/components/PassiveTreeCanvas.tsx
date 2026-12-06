@@ -62,7 +62,7 @@ import {
 } from '../utils/ascendancyArt';
 
 import { ErrorBoundary } from './ErrorBoundary';
-import { computeTreeSpecNodeDiff, resolveTreeSpecCompareIndex } from '../utils/treeSpecCompare';
+import { collectCanonicalSpecNodeSet, computeTreeSpecNodeDiff, resolveTreeSpecCompareIndex } from '../utils/treeSpecCompare';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { overrideLabel, overrideStatLabel } from '../utils/poe1/tattooEditor';
@@ -1781,8 +1781,8 @@ export function PassiveTreeCanvas() {
 
     // Route overlays use the same arc geometry as the tree, including removed branches.
     if (treeCompareEnabled && effectiveCompareSpec) {
-      const currentNodes = new Set([...build.tree.allocatedNodeIds, ...build.tree.weaponSet1NodeIds, ...build.tree.weaponSet2NodeIds]);
-      const baselineNodes = new Set([...effectiveCompareSpec.allocatedNodeIds, ...effectiveCompareSpec.weaponSet1NodeIds, ...effectiveCompareSpec.weaponSet2NodeIds]);
+      const currentNodes = collectCanonicalSpecNodeSet(build.tree, tree);
+      const baselineNodes = collectCanonicalSpecNodeSet(effectiveCompareSpec, tree);
       ctx.save();
       ctx.lineWidth = activeLineWidth * 1.4;
       ctx.setLineDash([7 * invZoom, 5 * invZoom]);

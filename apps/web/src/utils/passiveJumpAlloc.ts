@@ -223,7 +223,9 @@ function computeSupportedNodes(
   tree: PassiveTreeData,
   rootIds: number[],
 ): { allocatedSet: Set<number>; graphReachable: Set<number>; supported: Set<number> } {
-  const allocatedSet = new Set<number>(getEffectiveAllocatedSet(build));
+  const allocatedSet = new Set<number>(
+    [...getEffectiveAllocatedSet(build)].map((id) => tree.nodes[id]?.shadowOfNodeId ?? id),
+  );
   const roots = collectEffectiveTreeRoots(tree, allocatedSet, rootIds);
   const graphReachable = bfsReachable(tree, allocatedSet, roots);
 
