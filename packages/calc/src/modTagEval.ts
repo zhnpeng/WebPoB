@@ -202,12 +202,15 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
     const val = resolveThresholdValue(name, ctx, true);
     return upper ? val <= thresh : val >= thresh;
   }
-  if (varExpr.startsWith('AffectedByHeraldOf')) {
-    const alt = `AffectedByHeraldof${varExpr.slice('AffectedByHeraldOf'.length)}`;
-    if (ctx.conditions[alt]) return true;
-  } else if (varExpr.startsWith('AffectedByHeraldof')) {
-    const alt = `AffectedByHeraldOf${varExpr.slice('AffectedByHeraldof'.length)}`;
-    if (ctx.conditions[alt]) return true;
+  if (varExpr.startsWith('AffectedBy')) {
+    const rest = varExpr.slice('AffectedBy'.length);
+    if (rest.includes('Of')) {
+      const alt = `AffectedBy${rest.replace(/Of/g, 'of')}`;
+      if (ctx.conditions[alt]) return true;
+    } else if (rest.includes('of')) {
+      const alt = `AffectedBy${rest.replace(/of/g, 'Of')}`;
+      if (ctx.conditions[alt]) return true;
+    }
   }
   if (varExpr === 'EnemyExposure') {
     const fireExp =

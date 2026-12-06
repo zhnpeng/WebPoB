@@ -637,6 +637,96 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   } else if (
     build.game === 'poe1' &&
     !isAttack &&
+    (skillDb.flag('Condition:SupportedBySpellslinger') ||
+      compatibleSupportNames.has('spellslinger') ||
+      mainGroup.gems.some((g) => {
+        if (!g.enabled) return false;
+        const gd = getGemById('poe1', g.gemId);
+        const gn = (gd?.name.en ?? '').trim().toLowerCase();
+        return gd?.id === 'poe1_spellslinger' || gd?.id === 'poe1_supportspellslinger' || gn === 'spellslinger' || gn === 'spellslinger support';
+      }))
+  ) {
+    // PoE 1 Spellslinger: triggers supported spells on Wand attack (0.6s base cooldown + level CDR)
+    const ssGem = mainGroup.gems.find((g) => {
+      if (!g.enabled) return false;
+      const gd = getGemById('poe1', g.gemId);
+      const gn = (gd?.name.en ?? '').trim().toLowerCase();
+      return gd?.id === 'poe1_spellslinger' || gd?.id === 'poe1_supportspellslinger' || gn === 'spellslinger' || gn === 'spellslinger support';
+    });
+    const ssLv = Math.max(1, ssGem?.level ?? 20);
+    const hasSsCdr = skillDb
+      .calcStat('CooldownRecovery', flags, kwFlags)
+      .sources.some((s) => /spellslinger/i.test(s.source));
+    const ssBuiltInCdr = hasSsCdr ? 0 : Math.max(0, (ssLv - 1) * 2);
+    const totalCdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags) + ssBuiltInCdr);
+    let wandAttackAps = 0;
+    const isWandEquipped =
+      mainWeaponStats?.weaponType === 'Wand' || offWeaponStats?.weaponType === 'Wand';
+    if (isWandEquipped) {
+      let bestWandGroup: { group: typeof mainGroup; gemIdx: number; priority: number } | undefined;
+      for (const grp of build.skills) {
+        if (!grp.enabled || grp.id === mainGroup.id) continue;
+        if (grp.slot) {
+          if (build.activeWeaponSet === 1 && (grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap')) continue;
+          if (build.activeWeaponSet === 2 && (grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2')) continue;
+        }
+        let activeIdx = 0;
+        for (const gm of grp.gems) {
+          if (!gm.enabled) continue;
+          const gd = getGemById('poe1', gm.gemId);
+          if (!gd || gd.category !== 'active') continue;
+          activeIdx++;
+          if ((gd.modFlags & ModFlag.Attack) === 0) continue;
+          const st = new Set((gd.skillTypes ?? []).map((t) => t.toLowerCase()));
+          if (st.has('movement') || st.has('travel') || st.has('melee')) continue;
+          const gn = gd.name.en.trim().toLowerCase();
+          const priority =
+            gn === 'frenzy' || gn === 'power siphon' || gn.startsWith('kinetic ') || gn === 'barrage'
+              ? 2
+              : 1;
+          if (!bestWandGroup || priority > bestWandGroup.priority) {
+            bestWandGroup = { group: grp, gemIdx: activeIdx, priority };
+          }
+        }
+      }
+      if (bestWandGroup) {
+        const wandSource = computeGroupOffence(
+          build,
+          baseBuses,
+          _defence,
+          { ...bestWandGroup.group, mainActiveSkillIndex: bestWandGroup.gemIdx },
+          uniqueGearResult,
+          activePowerCharges,
+          squireBridgedSupports,
+          preUniqueRes,
+          postUniqueRes,
+          expandPoe2LocalRunes,
+        ).offence;
+        wandAttackAps = wandSource.speed;
+      } else {
+        const wandWep = mainWeaponStats?.weaponType === 'Wand' ? mainWeaponStats : offWeaponStats;
+        const wandAtkFlags = ModFlag.Attack | ModFlag.Hit | ModFlag.Wand | ModFlag.Projectile;
+        wandAttackAps =
+          (wandWep?.attacksPerSecond ?? 1.5) *
+          Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', wandAtkFlags, KeywordFlag.Attack) / 100) *
+          skillDb.more('Speed', wandAtkFlags, KeywordFlag.Attack) *
+          actionSpeedMult;
+      }
+    }
+    const trigRes = computeTriggeredSkillRate({
+      cooldown: 0.6,
+      icdrPct: totalCdr,
+      attackAps: wandAttackAps > 0 ? wandAttackAps : undefined,
+      attackHitChancePct: 100,
+      attackCritChancePct: 100,
+    });
+    const effRate = (trigRes.syncedTriggerRate ?? trigRes.effectiveTriggerRate) *
+      (skillDb.flag('HaveTriggerBots') ? 2 : 1);
+    speedExact = effRate;
+    triggerRate = Math.round(effRate * 100) / 100;
+  } else if (
+    build.game === 'poe1' &&
+    !isAttack &&
     (mainGroup.slot === 'Weapon 1' || mainGroup.slot === 'Weapon 2')
   ) {
     // PoE 1 Weapon-Triggered Spells: Mjolner (0.25s CD on hit, Lightning spells) & Cospri's Malice (0.25s CD on melee crit, Cold spells)

@@ -397,17 +397,19 @@ export function runCalcSetup(build: Build): CalcSetupResult {
               });
             }
           } else if (enemyVar === 'OnBrittleGround' && rawVal && build.game === 'poe1') {
-            auraEnemyDb.setCondition('Brittle', true);
-            db.setCondition('EnemyBrittle', true);
-            if (!cfg.rawInputs.conditionEnemyBrittle) {
-              auraEnemyDb.addMod({
-                name: 'SelfCritChance',
-                type: 'BASE',
-                value: 2,
-                flags: 0,
-                keywordFlags: 0,
-                source: 'Brittle Ground',
-              });
+            if (db.flag('DropsBrittleGround')) {
+              auraEnemyDb.setCondition('Brittle', true);
+              db.setCondition('EnemyBrittle', true);
+              if (!cfg.rawInputs.conditionEnemyBrittle) {
+                auraEnemyDb.addMod({
+                  name: 'SelfCritChance',
+                  type: 'BASE',
+                  value: 2,
+                  flags: 0,
+                  keywordFlags: 0,
+                  source: 'Brittle Ground',
+                });
+              }
             }
           } else if (enemyVar === 'Scorched' && rawVal && build.game === 'poe1') {
             const scorchVal =
@@ -427,18 +429,20 @@ export function runCalcSetup(build: Build): CalcSetupResult {
               }
             }
           } else if (enemyVar === 'OnScorchedGround' && rawVal && build.game === 'poe1') {
-            auraEnemyDb.setCondition('Scorched', true);
-            db.setCondition('EnemyScorched', true);
-            if (!cfg.rawInputs.conditionEnemyScorched) {
-              for (const r of ['FireResist', 'ColdResist', 'LightningResist'] as const) {
-                auraEnemyDb.addMod({
-                  name: r,
-                  type: 'BASE',
-                  value: -10,
-                  flags: 0,
-                  keywordFlags: 0,
-                  source: 'Scorched Ground',
-                });
+            if (db.flag('DropsScorchedGround')) {
+              auraEnemyDb.setCondition('Scorched', true);
+              db.setCondition('EnemyScorched', true);
+              if (!cfg.rawInputs.conditionEnemyScorched) {
+                for (const r of ['FireResist', 'ColdResist', 'LightningResist'] as const) {
+                  auraEnemyDb.addMod({
+                    name: r,
+                    type: 'BASE',
+                    value: -10,
+                    flags: 0,
+                    keywordFlags: 0,
+                    source: 'Scorched Ground',
+                  });
+                }
               }
             }
           }
@@ -510,14 +514,24 @@ export function runCalcSetup(build: Build): CalcSetupResult {
             });
           } else if (rawKey === 'buffMassiveShrine' && rawVal) {
             db.addMod({ name: 'ShrineBuff:Massive', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Massive Shrine' });
+          } else if (rawKey === 'buffLesserMassiveShrine' && rawVal) {
+            db.addMod({ name: 'ShrineBuff:LesserMassive', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Lesser Massive Shrine' });
           } else if (rawKey === 'buffBrutalShrine' && rawVal) {
             db.addMod({ name: 'ShrineBuff:Brutal', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Brutal Shrine' });
+          } else if (rawKey === 'buffLesserBrutalShrine' && rawVal) {
+            db.addMod({ name: 'ShrineBuff:LesserBrutal', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Lesser Brutal Shrine' });
           } else if (rawKey === 'buffAccelerationShrine' && rawVal) {
             db.addMod({ name: 'ShrineBuff:Acceleration', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Acceleration Shrine' });
+          } else if (rawKey === 'buffLesserAccelerationShrine' && rawVal) {
+            db.addMod({ name: 'ShrineBuff:LesserAcceleration', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Lesser Acceleration Shrine' });
           } else if (rawKey === 'buffImpenetrableShrine' && rawVal) {
             db.addMod({ name: 'ShrineBuff:Impenetrable', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine' });
+          } else if (rawKey === 'buffLesserImpenetrableShrine' && rawVal) {
+            db.addMod({ name: 'ShrineBuff:LesserImpenetrable', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine' });
           } else if (rawKey === 'buffResistanceShrine' && rawVal) {
             db.addMod({ name: 'ShrineBuff:Resistance', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Resistance Shrine' });
+          } else if (rawKey === 'buffLesserResistanceShrine' && rawVal) {
+            db.addMod({ name: 'ShrineBuff:LesserResistance', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Lesser Resistance Shrine' });
           } else if (rawKey === 'buffAdrenaline' && rawVal) {
             db.addMod({ name: 'Damage', type: 'INC', value: 100, flags: 0, keywordFlags: 0, source: 'Adrenaline' });
             db.addMod({ name: 'Speed', type: 'INC', value: 25, flags: ModFlag.Attack, keywordFlags: 0, source: 'Adrenaline' });
@@ -1044,6 +1058,17 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       item.explicits.some((line) => /^Offering Skills Triggered this way also affect you$/i.test(line)))) {
     db.addMod({ name: 'OfferingsAffectPlayer', type: 'FLAG', value: true, flags: 0, keywordFlags: 0,
       source: 'Triggered Offerings affect you' });
+  }
+  if (build.game === 'poe1') {
+    const preMaxPower = Math.max(0, Math.round(3 + db.sum('BASE', 'MaxPowerCharges')));
+    const preMaxFrenzy = Math.max(0, Math.round(3 + db.sum('BASE', 'MaxFrenzyCharges')));
+    const preMaxEndurance = Math.max(0, Math.round(3 + db.sum('BASE', 'MaxEnduranceCharges')));
+    db.setStat('PowerChargesMax', preMaxPower);
+    db.setStat('FrenzyChargesMax', preMaxFrenzy);
+    db.setStat('EnduranceChargesMax', preMaxEndurance);
+    db.setMultiplier('PowerChargesMax', preMaxPower);
+    db.setMultiplier('FrenzyChargesMax', preMaxFrenzy);
+    db.setMultiplier('EnduranceChargesMax', preMaxEndurance);
   }
   if (build.game === 'poe2') db.setCondition('GemlingQuality', db.flag('GemlingQuality'));
   const auraEval = evaluateAurasAndWatchersEye({

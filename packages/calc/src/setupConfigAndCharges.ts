@@ -105,7 +105,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
 
     const pantheonMinor = cfg.pantheonMinor ?? 'None';
     if (pantheonMinor === 'Shakari') {
-      db.addMod({ name: 'ChaosResist', type: 'BASE', value: 5, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Shakari' });
+      // Upstream PoB1 Data/Pantheons.lua:194: "5% reduced Chaos Damage taken" (not +5% Chaos Resistance)
+      db.addMod({ name: 'ChaosDamageTaken', type: 'INC', value: -5, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Shakari' });
     } else if (pantheonMinor === 'Gruthkul') {
       db.addMod({ name: 'PhysDamageReduction', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Gruthkul' });
     } else if (pantheonMinor === 'Tukohama') {
@@ -781,15 +782,17 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   }
   if (db.sum('BASE', 'ShrineBuff:LesserImpenetrable') > 0 && db.sum('BASE', 'ShrineBuff:Impenetrable') <= 0) {
     const pct = Math.floor(50 * shrineEffMult + 1e-9);
-    db.addMod({ name: 'Armour', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine' });
-    db.addMod({ name: 'Evasion', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine' });
-    db.addMod({ name: 'EnergyShield', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine' });
+    // Upstream PoB1 grants separate Armour and Evasion mods (not hybrid ArmourAndEvasion),
+    // so Iron Reflexes applies both Armour INC and Evasion INC to converted Evasion.
+    db.addMod({ name: 'Armour', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine (Armour)' });
+    db.addMod({ name: 'Evasion', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine (Evasion)' });
+    db.addMod({ name: 'EnergyShield', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Lesser Impenetrable Shrine (ES)' });
   }
   if (db.sum('BASE', 'ShrineBuff:Impenetrable') > 0) {
     const pct = Math.floor(100 * shrineEffMult + 1e-9);
-    db.addMod({ name: 'Armour', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine' });
-    db.addMod({ name: 'Evasion', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine' });
-    db.addMod({ name: 'EnergyShield', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine' });
+    db.addMod({ name: 'Armour', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine (Armour)' });
+    db.addMod({ name: 'Evasion', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine (Evasion)' });
+    db.addMod({ name: 'EnergyShield', type: 'INC', value: pct, flags: 0, keywordFlags: 0, source: 'Impenetrable Shrine (ES)' });
   }
   if (db.sum('BASE', 'ShrineBuff:LesserResistance') > 0 && db.sum('BASE', 'ShrineBuff:Resistance') <= 0) {
     const resPct = Math.floor(25 * shrineEffMult + 1e-9);
@@ -1115,13 +1118,31 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       };
       const phantasmLimByLv = (lv: number): number =>
         lv <= 3 ? 5 : lv <= 6 ? 6 : lv <= 9 ? 7 : lv <= 12 ? 8 : lv <= 16 ? 9 : lv <= 20 ? 10 : lv <= 25 ? 11 : lv <= 31 ? 12 : 13;
-      const CONG_MORES = [30, 34, 38, 42, 44, 46, 48, 50];
+      const CONG_MORES = [30, 34, 38, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64];
       let totalNonVaalMinions = 0;
       let basePhantasmSum = 0;
       let hasTriggeredPhantasm = false;
       let bestPhantasmCong = 0;
       let distinctGolems = 0;
       const seenMinionSkills = new Set<string>();
+      // Item-granted skills (e.g. Soulwrest `Triggered Summon Phantasm` in Weapon 1) are automatically
+      // supported by all support gems socketed in the same item slot, even in separate unlinked groups.
+      const slotCongMore = new Map<string, number>();
+      for (const grp of build.skills) {
+        if (!grp.enabled || !grp.slot) continue;
+        if (build.activeWeaponSet === 1 && (grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap')) continue;
+        if (build.activeWeaponSet === 2 && (grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2')) continue;
+        for (const gm of grp.gems) {
+          if (!gm.enabled) continue;
+          const gd = getGemById('poe1', gm.gemId);
+          const nm = (gd?.name.en ?? gm.gemId).toLowerCase();
+          if (nm === 'congregation' || /congregation/i.test(gm.gemId)) {
+            const cLv = Math.max(1, Math.min(CONG_MORES.length, gm.level || 1));
+            const val = CONG_MORES[cLv - 1] ?? 30;
+            slotCongMore.set(grp.slot, Math.max(slotCongMore.get(grp.slot) ?? 0, val));
+          }
+        }
+      }
       for (const grp of build.skills) {
         if (!grp.enabled) continue;
         if (grp.slot) {
@@ -1149,7 +1170,10 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
           if (isTrigPhant || isSupPhant) {
             if (isTrigPhant) hasTriggeredPhantasm = true;
             basePhantasmSum += phantasmLimByLv(gm.level || 20);
-            bestPhantasmCong = Math.max(bestPhantasmCong, grpCongMore);
+            const effectiveCong = isTrigPhant && grp.slot
+              ? Math.max(grpCongMore, slotCongMore.get(grp.slot) ?? 0)
+              : grpCongMore;
+            bestPhantasmCong = Math.max(bestPhantasmCong, effectiveCong);
             continue;
           }
           if (!gd || gd.category !== 'active') continue;
@@ -1339,6 +1363,12 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setStat('PowerCharges', activePower);
   db.setStat('FrenzyCharges', activeFrenzy);
   db.setStat('EnduranceCharges', activeEndurance);
+  db.setStat('PowerChargesMax', maxPower);
+  db.setStat('FrenzyChargesMax', maxFrenzy);
+  db.setStat('EnduranceChargesMax', maxEndurance);
+  db.setMultiplier('PowerChargesMax', maxPower);
+  db.setMultiplier('FrenzyChargesMax', maxFrenzy);
+  db.setMultiplier('EnduranceChargesMax', maxEndurance);
   db.setMultiplier('RemovablePowerCharge', Math.max(0, activePower - minPower));
   db.setMultiplier('RemovableFrenzyCharge', Math.max(0, activeFrenzy - minFrenzy));
   db.setMultiplier('RemovableEnduranceCharge', Math.max(0, activeEndurance - minEndurance));

@@ -1914,7 +1914,10 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         name: 'Onslaught',
         type: 'FLAG',
         value: true,
-        tags: [{ type: 'Condition', var: 'BeenHitRecently' }],
+        tags: [
+          { type: 'Condition', var: 'BeenHitRecently' },
+          { type: 'MultiplierThreshold', var: 'EnduranceCharge', threshold: 1 },
+        ],
       }),
     ]);
   });

@@ -628,6 +628,14 @@ export function buildToPobXml(build: Build): string {
   if (cfg.pantheonMinor && cfg.pantheonMinor !== 'None') {
     lines.push(`      <Input name="pantheonMinorGod" string="${escapeXml(cfg.pantheonMinor)}" />`);
   }
+  if (
+    !poe2 &&
+    typeof cfg.rawInputs?.resistancePenalty === 'number' &&
+    Number.isFinite(cfg.rawInputs.resistancePenalty) &&
+    cfg.rawInputs.resistancePenalty !== -60
+  ) {
+    lines.push(`      <Input name="resistancePenalty" number="${cfg.rawInputs.resistancePenalty}" />`);
+  }
   const customMods = poe2 ? normalizeStatLineToPoe2En(cfg.customMods) : cfg.customMods;
   const overrideMods = poe2 ? exportPoe2NodeOverrideMods(build) : [];
   if (customMods.trim() || overrideMods.length) {

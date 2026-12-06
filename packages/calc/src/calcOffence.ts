@@ -1775,6 +1775,77 @@ function computeGroupOffence(
     }
   }
 
+  // PoE 1 Explosive Arrow fuse calculation (upstream Data/Skills/act_dex.lua:6701-6750 explosiveArrowFunc)
+  // Must run BEFORE Step E (damage/crit) so `ExplosiveArrowStage` and `ExplosiveArrowStageAfterFirst`
+  // MORE damage multipliers apply to both explosion hit damage and Ignite DPS.
+  let eaHitTimeOverride: number | undefined;
+  if (build.game === 'poe1' && activeNameLower === 'explosive arrow') {
+    const eaPart = resolvedPartStats?.partIndex ?? 1;
+    if (eaPart === 1 || eaPart === 2) {
+      const fuseLimit = Math.max(
+        1,
+        Math.floor(skillDb.sum('BASE', 'ExplosiveArrowMaxFuseCount', flags, kwFlags) || 20),
+      );
+      const baseDur = Number(activeSkillData?.duration ?? 1);
+      const eaDuration =
+        baseDur *
+        Math.max(0.05, 1 + skillDb.sum('INC', 'Duration', flags, kwFlags) / 100) *
+        skillDb.more('Duration', flags, kwFlags);
+      const eaCadence = computeSkillCadence({
+        effectiveSkillTypeSet, activeDef, isNonWeaponAttack, build,
+        isUnarmedConcoction, forceMainHand, mainWeaponStats, isDualWield,
+        offWeaponStats, skillDb, flags, kwFlags,
+        weaponStats, activeSkillData, offHandAttackTimeMs, isShieldOffHandAttack,
+        usePartOverride, resolvedPartStats, activeWeapons, offSlotLabel,
+        isAttack, expandPoe2LocalRunes, mainSlotLabel, compatibleSupportNames,
+        postUniqueRes, specialSkillDmg, activeNameLower, proxyKwFlags,
+        mainGroup, linkedSnipe, linkedSnipeStages, activeCandidates,
+        computeGroupOffence, baseBuses, _defence, uniqueGearResult,
+        activePowerCharges, squireBridgedSupports, preUniqueRes, triggerAttackDef,
+        groupEnemyDb, weaponBaseCrit: 0, enemyCritBonus: 0, hasDiamondShrine: false,
+        poe2MetaResolution, supportCandidates, socketedRules, groupMinionDb,
+        weaponModFlags, activeLevel, hollowBellInput,
+      });
+      const isTotemEa = (kwFlags & KeywordFlag.Totem) !== 0;
+      const eaActiveTotems = isTotemEa
+        ? Math.max(
+            1,
+            skillDb.getEvalContext().multipliers.SummonedTotem ??
+              skillDb.getEvalContext().stats.ActiveTotemLimit ??
+              1,
+          )
+        : 1;
+      const eaBarrageProj =
+        skillDb.flag('SequentialProjectiles', flags, kwFlags) &&
+        !skillDb.flag('NoAdditionalProjectiles', flags, kwFlags)
+          ? Math.max(1, projCount)
+          : 1;
+      const fuseApplicationRate =
+        (hitChance / 100) * eaCadence.speedExact * eaActiveTotems * eaBarrageProj;
+      const existingEaStage = skillDb.getEvalContext().multipliers.ExplosiveArrowStage;
+      const explicitEaStage = chosenActiveInst?.stageCount ?? mainGroup.stageCount;
+      const fuses =
+        eaPart === 2
+          ? Math.max(1, Math.min(Math.floor(fuseApplicationRate * eaDuration) + 1, fuseLimit))
+          : Math.max(
+              1,
+              Math.min(
+                fuseLimit,
+                explicitEaStage ?? (existingEaStage && existingEaStage > 0 ? existingEaStage : fuseLimit),
+              ),
+            );
+      skillDb.setMultiplier('ExplosiveArrowStage', fuses);
+      skillDb.setMultiplier('ExplosiveArrowStageAfterFirst', Math.max(0, fuses - 1));
+      if (fuseApplicationRate > 0) {
+        const timeToMaxFuses = fuseLimit / fuseApplicationRate;
+        eaHitTimeOverride =
+          eaPart === 2 || fuses >= fuseLimit
+            ? Math.min(eaDuration, timeToMaxFuses)
+            : eaDuration;
+      }
+    }
+  }
+
   // Step E: Crit Chance & Crit Multiplier (PoE 1 additive CritMulti vs PoE 2 scaled CritDamageBonus + Lucky/Bifurcated)
   let {
     weaponBaseCrit, enemyCritBonus, hasDiamondShrine, totalAvgHit,
@@ -1853,6 +1924,7 @@ function computeGroupOffence(
   const strikesPerUse = hollowFormChannel
     ? Math.max(1, chosenActiveInst?.stageCount ?? mainGroup.stageCount ?? 1) : whirlingStrikes;
   if (hollowFormChannel || sustainedFocus || sustainedResonance) hitRateForDps = speedExact;
+  if (eaHitTimeOverride !== undefined && eaHitTimeOverride > 0) hitRateForDps = 1 / eaHitTimeOverride;
   hitRateForDps *= strikesPerUse;
   const hitDps = effectiveCanHit
     ? Math.round(avgHitWithCrit * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100
@@ -2210,8 +2282,15 @@ function computeGroupOffence(
           cullMult * reservationDpsMult *
           100,
       ) / 100;
+  const isPoe1InstantBuffDisplayZeroSpeed =
+    build.game === 'poe1' &&
+    !isAttack &&
+    effectiveSkillTypeSet.has('instant') &&
+    effectiveSkillTypeSet.has('buff') &&
+    triggerRate === undefined;
+  const displaySpeed = isPoe1InstantBuffDisplayZeroSpeed ? 0 : speed;
   const manaCost = activeLevelEntry?.manaCost ?? activeDef.manaCost ?? 15;
-  const manaPerSecond = Math.round(manaCost * speed * 10) / 10;
+  const manaPerSecond = Math.round(manaCost * displaySpeed * 10) / 10;
 
   return {
     activeCount,
@@ -2229,7 +2308,7 @@ function computeGroupOffence(
       skillType: isAttack ? 'Attack' : 'Spell',
       damageByType,
       averageHit: avgHitWithCrit,
-      speed,
+      speed: displaySpeed,
       critChance,
       critMultiplier,
       hitChance,

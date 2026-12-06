@@ -230,7 +230,12 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     });
   }
 
-  // Endgame campaign resistance penalties
+  // Endgame campaign resistance penalties (upstream PoB1 CalcSetup.lua:617-620 honors configInput.resistancePenalty)
+  const rawPoe1ResistPenalty = build.game === 'poe1' ? build.config.rawInputs?.resistancePenalty : undefined;
+  const poe1ResistPenalty =
+    typeof rawPoe1ResistPenalty === 'number' && Number.isFinite(rawPoe1ResistPenalty)
+      ? rawPoe1ResistPenalty
+      : ruleset.endgameResistPenalty;
   if (build.game === 'poe2' && ruleset.endgameResistPenalty === -50) {
     // PoB 2 CalcSetup.lua: -60% Campaign Penalty + +10% per-element Act 1-3 Quest Bonus (net -50%)
     // Splitting them lets Smith of Kitava: Coal Stoker convert the +10% Fire quest bonus (+5% Cold/Lightning)
@@ -241,12 +246,17 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     db.addMod({ name: 'ColdResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Cold' });
     db.addMod({ name: 'LightningResist', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Campaign Quest: Lightning' });
   } else {
-    db.addMod({ name: 'FireResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
-    db.addMod({ name: 'ColdResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
-    db.addMod({ name: 'LightningResist', type: 'BASE', value: ruleset.endgameResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    const elePenalty = build.game === 'poe1' ? poe1ResistPenalty : ruleset.endgameResistPenalty;
+    if (elePenalty !== 0) {
+      db.addMod({ name: 'FireResist', type: 'BASE', value: elePenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+      db.addMod({ name: 'ColdResist', type: 'BASE', value: elePenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+      db.addMod({ name: 'LightningResist', type: 'BASE', value: elePenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+    }
   }
-  if (ruleset.endgameChaosResistPenalty !== 0) {
-    db.addMod({ name: 'ChaosResist', type: 'BASE', value: ruleset.endgameChaosResistPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
+  const chaosPenalty =
+    build.game === 'poe1' ? poe1ResistPenalty : ruleset.endgameChaosResistPenalty;
+  if (chaosPenalty !== 0) {
+    db.addMod({ name: 'ChaosResist', type: 'BASE', value: chaosPenalty, flags: 0, keywordFlags: 0, source: 'Campaign Penalty' });
   }
 
   // Base max resists & crit multi

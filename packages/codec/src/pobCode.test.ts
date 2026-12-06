@@ -148,4 +148,30 @@ describe('pobCode enemy defense config round-trip & upstream defaults', () => {
     expect(roundTripped.config.shockValue).toBe(0);
     expect(roundTripped.ascendancyId).toBe('Deadeye');
   });
+
+  it('round-trips non-default PoE 1 resistancePenalty (0, -30) and omits default -60', () => {
+    const base = createSamplePoe1Build();
+    for (const penalty of [0, -30] as const) {
+      const custom = {
+        ...base,
+        config: {
+          ...base.config,
+          rawInputs: { ...(base.config.rawInputs ?? {}), resistancePenalty: penalty },
+        },
+      };
+      const xml = buildToPobXml(custom);
+      expect(xml).toContain(`<Input name="resistancePenalty" number="${penalty}" />`);
+      const decoded = importBuildFromCode(encodeBuildToPobCode(custom)).build;
+      expect(decoded.config.rawInputs?.resistancePenalty).toBe(penalty);
+    }
+
+    const defaultXml = buildToPobXml({
+      ...base,
+      config: {
+        ...base.config,
+        rawInputs: { ...(base.config.rawInputs ?? {}), resistancePenalty: -60 },
+      },
+    });
+    expect(defaultXml).not.toContain('name="resistancePenalty"');
+  });
 });

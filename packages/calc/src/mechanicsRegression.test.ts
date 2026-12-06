@@ -7415,4 +7415,605 @@ Implicits: 2
       expect(threeTasalio.offence.damageByType.Physical.average / noTattoo.offence.damageByType.Physical.average).toBeCloseTo(1.39 / 1.35, 2);
     });
   });
+
+  describe('PoE 1 3.30 Upstream Alignment Mechanics (Waves 1–3)', () => {
+    it('applies Soul of Shakari as -5% Chaos Damage Taken (not +5% Chaos Res), honors resistancePenalty, and matches AffectedBy*of* casing on Purity of Elements', () => {
+      const base = createSamplePoe1Build();
+      const cleanBuild: Build = {
+        ...base,
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'None',
+        items: {},
+        equipped: {},
+        tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_arc',
+            label: 'Arc',
+            enabled: true,
+            gems: [{ instanceId: 'g_arc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_poe',
+            label: 'Purity of Elements',
+            enabled: true,
+            gems: [{ instanceId: 'g_poe', gemId: 'poe1_purityofelements', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_arc',
+        config: {
+          ...base.config,
+          pantheonMinor: 'None',
+          rawInputs: {},
+          customMods: '+40% to Chaos Resistance while affected by Purity of Elements',
+        },
+      };
+
+      const defaultPen = calculateBuild(cleanBuild);
+      const act5Pen = calculateBuild({
+        ...cleanBuild,
+        config: { ...cleanBuild.config, rawInputs: { resistancePenalty: -30 } },
+      });
+      const act1Pen = calculateBuild({
+        ...cleanBuild,
+        config: { ...cleanBuild.config, rawInputs: { resistancePenalty: 0 } },
+      });
+      // Watcher's Eye `while affected by Purity of Elements` (+40% Chaos Res) must apply with default -60 penalty -> -20% Chaos Res
+      expect(defaultPen.defence.chaosResist).toBe(-20);
+      expect(act5Pen.defence.chaosResist).toBe(10);
+      expect(act1Pen.defence.chaosResist).toBe(40);
+      expect(act5Pen.defence.fireResist - defaultPen.defence.fireResist).toBe(30);
+
+      // Soul of Shakari must leave Chaos Resist untouched while reducing Chaos Damage Taken by 5%
+      const withShakari = calculateBuild({
+        ...cleanBuild,
+        config: { ...cleanBuild.config, pantheonMinor: 'Shakari' },
+      });
+      expect(withShakari.defence.chaosResist).toBe(defaultPen.defence.chaosResist);
+      const shakariDb = runCalcSetup({
+        ...cleanBuild,
+        config: { ...cleanBuild.config, pantheonMinor: 'Shakari' },
+      }).db;
+      expect(shakariDb.sum('INC', 'ChaosDamageTaken')).toBeLessThanOrEqual(-5);
+    });
+
+    it('enforces Weapon/Shield conditional tags, Cannot Block Attack/Spell Damage flags, and Main/Off Hand item mod gating', () => {
+      const base = createSamplePoe1Build();
+      const sword = makeWeapon({
+        id: 'sw_main',
+        name: 'Plain Sword',
+        baseName: 'Jewelled Foil',
+        weaponStats: { weaponType: 'Sword', twoHanded: false, physicalMin: 50, physicalMax: 100, attacksPerSecond: 1.6, critChance: 5.5 },
+      });
+      const offHandWeapon: Item = {
+        ...sword,
+        id: 'sw_off',
+        name: 'Offhand Dagger',
+        explicits: ['+15% to all Elemental Resistances while in Off Hand', '+12% to Fire Resistance while in Main Hand'],
+      };
+      const saffellShield: Item = {
+        id: 'sh_saffell',
+        name: "Foulborn Saffell's Frame",
+        baseName: 'Branded Kite Shield',
+        rarity: 'UNIQUE',
+        slotType: 'Weapon 2',
+        quality: 0,
+        armourStats: { armour: 100, energyShield: 30, blockChance: 24 },
+        implicits: [],
+        explicits: ['Cannot Block Attack Damage', '+20% Chance to Block Spell Damage'],
+        localStatsPrecomputed: true,
+      };
+      const mkBuild = (equipped: Build['equipped'], customMods = ''): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Duelist',
+        ascendancyId: 'None',
+        bandit: 'None',
+        items: { [sword.id]: sword, [offHandWeapon.id]: offHandWeapon, [saffellShield.id]: saffellShield },
+        equipped,
+        tree: { ...base.tree, allocatedNodeIds: [50986], socketedJewels: {} },
+        config: { ...base.config, rawInputs: {}, customMods },
+      });
+
+      // Conditional `while holding a Shield` EleRes must NOT apply without a Shield, and MUST apply with a Shield
+      const condMod = '+10% to all Elemental Resistances while holding a Shield\n+6% Chance to Block Attack Damage while holding a Shield';
+      const noShield = calculateBuild(mkBuild({ 'Weapon 1': sword.id }, condMod));
+      const withShield = calculateBuild(mkBuild({ 'Weapon 1': sword.id, 'Weapon 2': saffellShield.id }, condMod));
+      expect(noShield.defence.fireResist).toBe(-60);
+      expect(withShield.defence.fireResist).toBe(-50);
+      // Cannot Block Attack Damage zeroes Attack Block while keeping Spell Block intact
+      expect(withShield.defence.blockChance).toBe(0);
+      expect(withShield.defence.spellBlockChance).toBe(20);
+
+      // `while in Off Hand` applies ONLY when equipped in Weapon 2, and `while in Main Hand` ONLY in Weapon 1
+      const inMain = calculateBuild(mkBuild({ 'Weapon 1': offHandWeapon.id }));
+      const inOff = calculateBuild(mkBuild({ 'Weapon 1': sword.id, 'Weapon 2': offHandWeapon.id }));
+      expect(inMain.defence.fireResist).toBe(-48);
+      expect(inMain.defence.coldResist).toBe(-60);
+      expect(inOff.defence.fireResist).toBe(-45);
+      expect(inOff.defence.coldResist).toBe(-45);
+    });
+
+    it('keeps Impenetrable Shrine Armour & Evasion separate under Iron Reflexes, scales Perfect Guardian Turtle by monster level, and applies Veteran Awareness & Rallying Icon', () => {
+      const base = createSamplePoe1Build();
+      const evaChest: Item = {
+        id: 'chest_eva',
+        name: 'Plain Garb',
+        baseName: 'Assassin\'s Garb',
+        rarity: 'RARE',
+        slotType: 'Body Armour',
+        quality: 0,
+        armourStats: { armour: 200, evasion: 1000 },
+        implicits: [],
+        explicits: [],
+        localStatsPrecomputed: true,
+      };
+      const irBase: Build = {
+        ...base,
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        bandit: 'None',
+        items: { [evaChest.id]: evaChest },
+        equipped: { 'Body Armour': evaChest.id },
+        tree: { ...base.tree, allocatedNodeIds: [50459, 10661], socketedJewels: {} }, // 10661 = Iron Reflexes
+        skills: [
+          {
+            id: 'sg_guard',
+            label: 'Steelskin',
+            enabled: true,
+            gems: [{ instanceId: 'g_ss', gemId: 'poe1_quickguard', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_banner',
+            label: 'War Banner',
+            enabled: true,
+            gems: [{ instanceId: 'g_wb', gemId: 'poe1_warbanner', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        config: {
+          ...base.config,
+          rawInputs: { buffImpenetrableShrine: true, bannerPlanted: true, bannerValour: 50 },
+          customMods: '+10% to all Elemental Resistances and maximum Elemental Resistances while affected by a Non-Vaal Guard Skill\n20% additional Physical Damage Reduction while affected by a Non-Vaal Guard Skill\nBanners also grant +5% to all Elemental Resistances to you and Allies',
+        },
+      };
+
+      const withShrine = calculateBuild(irBase);
+      const withoutShrine = calculateBuild({
+        ...irBase,
+        config: { ...irBase.config, rawInputs: { bannerPlanted: true, bannerValour: 50 } },
+      });
+      // Under Iron Reflexes, Impenetrable Shrine grants separate +100% Armour INC and +100% Evasion INC -> converted Evasion gets +200% INC (3x)
+      expect(withShrine.defence.armour).toBeGreaterThan(withoutShrine.defence.armour * 2.5);
+      // Veteran's Awareness (+10% EleRes & MaxEleRes while affected by Steelskin) + Rallying Icon (+5% EleRes scaled by Valour)
+      expect(withShrine.defence.fireMaxResist).toBe(85);
+      expect(withShrine.defence.fireResist).toBeGreaterThanOrEqual(-60 + 10 + 5);
+
+      // Perfect Guardian Turtle (`AzmeriTurtleDetermination`) scales exact Base Armour by Raise Spectre monster level
+      const mkTurtle = (spectreLevel: number): number => {
+        const res = runCalcSetup({
+          ...base,
+          level: 90,
+          classId: 'Witch',
+          ascendancyId: 'None',
+          items: {},
+          equipped: {},
+          tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+          skills: [
+            {
+              id: 'sg_spec',
+              label: 'Raise Spectre',
+              enabled: true,
+              gems: [{ instanceId: 'g_rs', gemId: 'poe1_raisespectre', level: spectreLevel, quality: 0, enabled: true, skillMinion: 'TurtleHigh' }],
+            },
+          ],
+          config: { ...base.config, rawInputs: {} },
+        });
+        return res.db.sum('BASE', 'Armour');
+      };
+      expect(mkTurtle(24)).toBe(928);
+      expect(mkTurtle(27)).toBe(1111);
+    });
+
+    it('resolves Conjoined Spire Totem SkillType alias, Retaliation Cooldown Recovery Rate, and Explosive Arrow Part 1/Part 2 fuse math', () => {
+      const base = createSamplePoe1Build();
+      // 1. Conjoined Spire (+80% MORE Damage with Totem Skills) on Shockwave Totem of Authority
+      const totemBuild: Build = {
+        ...base,
+        level: 90,
+        classId: 'Templar',
+        ascendancyId: 'None',
+        items: {},
+        equipped: {},
+        tree: { ...base.tree, allocatedNodeIds: [61525], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_totem',
+            label: 'Shockwave Totem of Authority',
+            enabled: true,
+            gems: [{ instanceId: 'g_st', gemId: 'poe1_shockwavetotemaltx', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_totem',
+        config: { ...base.config, enemyArmour: 0, rawInputs: {}, customMods: '' },
+      };
+      const totemPlain = calculateBuild(totemBuild);
+      const totemConjoined = calculateBuild({
+        ...totemBuild,
+        config: { ...totemBuild.config, customMods: 'Skills used by Totems deal 80% more Damage per maximum number of Summoned Totems' },
+      });
+      expect(totemConjoined.offence.averageHit / totemPlain.offence.averageHit).toBeCloseTo(1.8, 2);
+
+      // 2. Retaliation CDR (`Retaliation Skills have 60% increased Cooldown Recovery Rate`) accelerates Swordstorm speed
+      const sword = makeWeapon({
+        id: 'sw_retal',
+        name: 'Plain Sword',
+        baseName: 'Jewelled Foil',
+        weaponStats: { weaponType: 'Sword', twoHanded: false, physicalMin: 100, physicalMax: 200, attacksPerSecond: 1.6, critChance: 5.5 },
+      });
+      const retalBuild: Build = {
+        ...base,
+        level: 90,
+        classId: 'Duelist',
+        ascendancyId: 'None',
+        items: { [sword.id]: sword },
+        equipped: { 'Weapon 1': sword.id, 'Weapon 2': sword.id },
+        tree: { ...base.tree, allocatedNodeIds: [50986], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_sw',
+            label: 'Swordstorm',
+            enabled: true,
+            gems: [{ instanceId: 'g_sw', gemId: 'poe1_swordstorm', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_sw',
+        config: { ...base.config, rawInputs: {}, customMods: '' },
+      };
+      const retalPlain = calculateBuild(retalBuild);
+      const retalFast = calculateBuild({
+        ...retalBuild,
+        config: { ...retalBuild.config, customMods: 'Retaliation Skills have 60% increased Cooldown Recovery Rate' },
+      });
+      expect(retalFast.offence.speed / retalPlain.offence.speed).toBeGreaterThan(1.5);
+
+      // 3. Explosive Arrow Part 1 (default max 20 fuses vs explicit 5 fuses) & Part 2 (Maximum Sustainable Fuses)
+      const bow = makeWeapon({
+        id: 'bow_ea',
+        name: 'Plain Bow',
+        baseName: 'Short Bow',
+        weaponStats: { weaponType: 'Bow', twoHanded: true, physicalMin: 40, physicalMax: 80, attacksPerSecond: 2.0, critChance: 5 },
+      });
+      const mkEa = (part: number, stageCount?: number): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        items: { [bow.id]: bow },
+        equipped: { 'Weapon 1': bow.id },
+        tree: { ...base.tree, allocatedNodeIds: [50459], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_ea',
+            label: 'Explosive Arrow',
+            enabled: true,
+            stageCount,
+            gems: [{ instanceId: 'g_ea', gemId: 'poe1_explosivearrow', level: 20, quality: 0, enabled: true, skillPart: part }],
+          },
+        ],
+        mainSkillGroupId: 'sg_ea',
+        config: { ...base.config, rawInputs: {}, enemyFireResist: 0, enemyArmour: 0, enemyEvasion: 0 },
+      });
+      const eaPart1Default = calculateBuild(mkEa(1));
+      const eaPart1Five = calculateBuild(mkEa(1, 5));
+      const eaPart2Sustain = calculateBuild(mkEa(2));
+      // Part 1 default uses max stages (20), far larger than explicit 5 stages; Part 2 scales by sustainable fuses (~2 fuses at 2.0 APS * 1.0s)
+      expect(eaPart1Default.offence.averageHit).toBeGreaterThan(eaPart1Five.offence.averageHit * 3);
+      expect(eaPart2Sustain.offence.averageHit).toBeGreaterThan(0);
+      expect(eaPart2Sustain.offence.averageHit).toBeLessThan(eaPart1Default.offence.averageHit);
+    });
+
+    it('enforces PoE 1 pure DoT 0% Crit (preserving CritMulti), Instant Buff 0 Speed, Daresso Endurance Charge gate, and Brittle Ground gear gate', () => {
+      const base = createSamplePoe1Build();
+      // 1. Pure DoT (Wintertide Brand): 0% critChance while keeping critMultiplier >= 150%
+      const dotRes = calculateBuild({
+        ...base,
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'None',
+        items: {},
+        equipped: {},
+        tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_wtb',
+            label: 'Wintertide Brand',
+            enabled: true,
+            gems: [{ instanceId: 'g_wtb', gemId: 'poe1_wintertidebrand', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_wtb',
+        config: { ...base.config, rawInputs: {}, customMods: '' },
+      });
+      expect(dotRes.offence.critChance).toBe(0);
+      expect(dotRes.offence.critMultiplier).toBeGreaterThanOrEqual(150);
+
+      // 2. Herald of Thunder: 0% base crit, 0 display speed, and Brittle Ground checkbox WITHOUT boots must NOT add +2% base crit
+      const brittleBoots: Item = {
+        id: 'boots_brittle',
+        name: 'Brittle Boots',
+        baseName: 'Sorcerer Boots',
+        rarity: 'RARE',
+        slotType: 'Boots',
+        quality: 0,
+        implicits: ['While a Unique Enemy is in your Presence, Drops Brittle Ground while moving, lasting 4 seconds'],
+        explicits: [],
+      };
+      const mkHot = (withBoots: boolean, isBoss: 'None' | 'Pinnacle'): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'None',
+        items: withBoots ? { [brittleBoots.id]: brittleBoots } : {},
+        equipped: withBoots ? { Boots: brittleBoots.id } : {},
+        tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_hot',
+            label: 'Herald of Thunder',
+            enabled: true,
+            gems: [{ instanceId: 'g_hot', gemId: 'poe1_heraldofthunder', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_hot',
+        config: {
+          ...base.config,
+          usePowerCharges: false,
+          powerCharges: 0,
+          enemyIsBoss: isBoss,
+          rawInputs: { conditionEnemyOnBrittleGround: true },
+          customMods: '',
+        },
+      });
+      const hotNoBoots = calculateBuild(mkHot(false, 'Pinnacle'));
+      const hotBootsNonUnique = calculateBuild(mkHot(true, 'None'));
+      const hotBootsUnique = calculateBuild(mkHot(true, 'Pinnacle'));
+      expect(hotNoBoots.offence.speed).toBe(0);
+      expect(hotNoBoots.offence.critChance).toBe(0);
+      expect(hotBootsNonUnique.offence.critChance).toBe(0);
+      expect(hotBootsUnique.offence.critChance).toBeCloseTo(2, 1);
+
+      // 3. Daresso's Defiance Onslaught requires EnduranceCharge >= 1 even when BeenHitRecently is true
+      const sword = makeWeapon({
+        id: 'sw_dar',
+        name: 'Plain Sword',
+        baseName: 'Jewelled Foil',
+        weaponStats: { weaponType: 'Sword', twoHanded: false, physicalMin: 50, physicalMax: 100, attacksPerSecond: 1.5, critChance: 5 },
+      });
+      const daressoChest: Item = {
+        id: 'chest_dar',
+        name: "Daresso's Defiance",
+        baseName: 'Full Dragonscale',
+        rarity: 'UNIQUE',
+        slotType: 'Body Armour',
+        quality: 0,
+        implicits: [],
+        explicits: ['You gain Onslaught for 5 seconds per Endurance Charge when Hit'],
+      };
+      const mkDaresso = (useEndurance: boolean): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Duelist',
+        ascendancyId: 'None',
+        items: { [sword.id]: sword, [daressoChest.id]: daressoChest },
+        equipped: { 'Weapon 1': sword.id, 'Body Armour': daressoChest.id },
+        tree: { ...base.tree, allocatedNodeIds: [50986], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_frenzy',
+            label: 'Frenzy',
+            enabled: true,
+            gems: [{ instanceId: 'g_fr', gemId: 'poe1_frenzy', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_frenzy',
+        config: {
+          ...base.config,
+          onslaught: false,
+          useEnduranceCharges: useEndurance,
+          enduranceCharges: useEndurance ? 3 : 0,
+          rawInputs: { conditionBeenHitRecently: true },
+        },
+      });
+      const darZeroEnd = calculateBuild(mkDaresso(false));
+      const darWithEnd = calculateBuild(mkDaresso(true));
+      expect(darWithEnd.offence.speed / darZeroEnd.offence.speed).toBeCloseTo(1.2, 2);
+    });
+
+    it('guards orphaned Abyssal Sockets, scales Runegraft of the Bound Gloves/Boots, links unlinked same-slot Congregation to Soulwrest, and wires Spellslinger + Deathmarked', () => {
+      const base = createSamplePoe1Build();
+      // 1. Orphaned Belt Abyssal Socket 1 on Heavy Belt (0 Abyssal Sockets) MUST be ignored, while Stygian Vise applies it
+      const abyssJewel: Item = {
+        id: 'aj_orphan',
+        name: 'Test Eye',
+        baseName: 'Hypnotic Eye Jewel',
+        rarity: 'RARE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: ['+20 to Intelligence', '+12% to all Elemental Resistances'],
+      };
+      const heavyBelt: Item = {
+        id: 'belt_heavy',
+        name: 'Mageblood',
+        baseName: 'Heavy Belt',
+        rarity: 'UNIQUE',
+        slotType: 'Belt',
+        quality: 0,
+        implicits: ['+30 to Strength'],
+        explicits: [],
+      };
+      const stygianBelt: Item = {
+        id: 'belt_stygian',
+        name: 'Plain Stygian',
+        baseName: 'Stygian Vise',
+        rarity: 'RARE',
+        slotType: 'Belt',
+        quality: 0,
+        implicits: ['Has 1 Abyssal Socket'],
+        explicits: [],
+      };
+      const mkAbyssBuild = (belt: Item): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'None',
+        bandit: 'None',
+        items: { [belt.id]: belt, [abyssJewel.id]: abyssJewel },
+        equipped: { Belt: belt.id, 'Belt Abyssal Socket 1': abyssJewel.id } as Build['equipped'],
+        tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        config: { ...base.config, rawInputs: {}, customMods: '' },
+      });
+      const heavyOut = calculateBuild(mkAbyssBuild(heavyBelt));
+      const stygianOut = calculateBuild(mkAbyssBuild(stygianBelt));
+      expect(stygianOut.defence.fireResist - heavyOut.defence.fireResist).toBe(12);
+      expect(heavyOut.defence.fireResist).toBe(-60);
+
+      // 2. Runegraft of the Bound (`20% increased bonuses gained from Equipped Gloves` / `20% reduced ... Boots`)
+      const gloves: Item = {
+        id: 'glv_bound',
+        name: 'Test Gloves',
+        baseName: 'Titan Gauntlets',
+        rarity: 'RARE',
+        slotType: 'Gloves',
+        quality: 0,
+        implicits: [],
+        explicits: ['+35% to Chaos Resistance'],
+      };
+      const boots: Item = {
+        id: 'bts_bound',
+        name: 'Test Boots',
+        baseName: 'Titan Greaves',
+        rarity: 'RARE',
+        slotType: 'Boots',
+        quality: 0,
+        implicits: [],
+        explicits: ['+30% to Fire Resistance'],
+      };
+      const boundBase: Build = {
+        ...base,
+        level: 90,
+        classId: 'Marauder',
+        ascendancyId: 'None',
+        items: { [gloves.id]: gloves, [boots.id]: boots },
+        equipped: { Gloves: gloves.id, Boots: boots.id },
+        tree: { ...base.tree, allocatedNodeIds: [47175], socketedJewels: {} },
+        config: { ...base.config, rawInputs: {}, customMods: '' },
+      };
+      const boundPlain = calculateBuild(boundBase);
+      const boundScaled = calculateBuild({
+        ...boundBase,
+        config: {
+          ...boundBase.config,
+          customMods: '20% increased bonuses gained from Equipped Gloves\n20% reduced bonuses gained from Equipped Boots',
+        },
+      });
+      // Gloves +35% Chaos -> +42% (+7); Boots +30% Fire -> +24% (-6)
+      expect(boundScaled.defence.chaosResist - boundPlain.defence.chaosResist).toBe(7);
+      expect(boundScaled.defence.fireResist - boundPlain.defence.fireResist).toBe(-6);
+
+      // 3. Same-slot unlinked Congregation supports Soulwrest item-granted Triggered Summon Phantasm
+      const soulwrestSetup = runCalcSetup({
+        ...base,
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'None',
+        items: {},
+        equipped: {},
+        tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_cong',
+            label: 'Congregation',
+            slot: 'Weapon 1',
+            enabled: true,
+            gems: [{ instanceId: 'g_cong', gemId: 'poe1_supportcongregation', level: 4, quality: 20, enabled: true }],
+          },
+          {
+            id: 'sg_sw_ph',
+            label: 'Soulwrest',
+            slot: 'Weapon 1',
+            source: 'Item:1:Soulwrest',
+            enabled: true,
+            gems: [{ instanceId: 'g_ph', gemId: 'TriggeredSummonGhostOnKill', level: 25, quality: 0, enabled: true }],
+          },
+        ],
+        config: { ...base.config, rawInputs: {} },
+      });
+      // Lv.25 Triggered Summon Phantasm = 11 base; Lv.4 Congregation = +42% MORE -> floor(11 * 1.42) = 15
+      expect(soulwrestSetup.db.getEvalContext().multipliers.NonVaalSummonedMinion).toBe(15);
+
+      // 4. Spellslinger mana reservation + wand trigger rate + Assassin Deathmarked Mark Effect per max Power Charge
+      const wand = makeWeapon({
+        id: 'wand_ss',
+        name: 'Test Wand',
+        baseName: 'Prophecy Wand',
+        weaponStats: { weaponType: 'Wand', twoHanded: false, physicalMin: 40, physicalMax: 80, attacksPerSecond: 1.5, critChance: 8 },
+      });
+      const ssBuild: Build = {
+        ...base,
+        level: 90,
+        classId: 'Shadow',
+        ascendancyId: 'Assassin',
+        items: { [wand.id]: wand },
+        equipped: { 'Weapon 1': wand.id },
+        tree: { ...base.tree, allocatedNodeIds: [44683], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_fr',
+            label: 'Frenzy',
+            enabled: true,
+            gems: [{ instanceId: 'g_fr', gemId: 'poe1_frenzy', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_ss',
+            label: 'Spellslinger VD',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_ss', gemId: 'poe1_spellslinger', level: 20, quality: 20, enabled: true },
+              { instanceId: 'g_vd', gemId: 'poe1_volatiledead', level: 20, quality: 20, enabled: true, skillPart: 1 },
+            ],
+          },
+          {
+            id: 'sg_am',
+            label: "Assassin's Mark",
+            enabled: true,
+            gems: [{ instanceId: 'g_am', gemId: 'poe1_assassinsmark', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_ss',
+        config: {
+          ...base.config,
+          usePowerCharges: true,
+          powerCharges: 6,
+          rawInputs: {},
+          customMods: '+3 to Maximum Power Charges\n10% increased Effect of your Marks per maximum Power Charge',
+        },
+      };
+      const ssRes = calculateBuild(ssBuild);
+      const ssNoDeathmarked = calculateBuild({
+        ...ssBuild,
+        config: { ...ssBuild.config, customMods: '+3 to Maximum Power Charges' },
+      });
+      // Spellslinger reserves >= 20% Mana, sets triggerRate > 0 (clearing showAverage so totalDps >= hitDps)
+      expect(ssRes.defence.mana - ssRes.defence.manaUnreserved).toBeGreaterThanOrEqual(
+        Math.floor(ssRes.defence.mana * 0.2),
+      );
+      expect(ssRes.offence.triggerRate).toBeGreaterThan(1.4);
+      expect(ssRes.offence.totalDps).toBeGreaterThanOrEqual(ssRes.offence.hitDps);
+      // Deathmarked (+60% Mark Effect at 6 max Power Charges) increases Assassin's Mark Crit Multiplier & Crit Chance
+      expect(ssRes.offence.critMultiplier).toBeGreaterThan(ssNoDeathmarked.offence.critMultiplier + 15);
+    });
+  });
 });

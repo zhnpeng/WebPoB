@@ -94,6 +94,12 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     curseColdRes, postUniqueRes, curseLightRes, uniqueGearResult,
     preUniqueRes, curseChaosRes,
   } = input;
+  const isPoe1NonHitDot =
+    build.game === 'poe1' &&
+    !isAttack &&
+    (Boolean(activeSkillData?.noDirectHit) ||
+      (Boolean(activeDef.skillTypes?.includes('DamageOverTime')) &&
+        !activeDef.skillTypes?.includes('Damage')));
   const neverCrit = skillDb.flag('NeverCrit', flags, kwFlags);
   const isPoe1PerfectAgony = build.game === 'poe1' && skillDb.flag('PerfectAgony', flags, kwFlags);
   const noCritExtra =
@@ -143,13 +149,20 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
           ? (mainWeaponStats.critChance + offWeaponStats.critChance) / 2
           : (weaponStats?.critChance ?? sdataBaseCrit ?? activeDef.baseCritChance ?? 5);
   const weaponBaseCrit = weaponCritOverride !== null ? weaponCritOverride : rawWeaponBaseCrit;
+  // Real PoE 1 spells from poe1-gems.json (with populated skillTypes) that omit critChance
+  // (e.g. Herald of Thunder, Herald of Ice, Death Walk, Shield Shatter) have 0% base crit, not 6%.
+  const defaultSpellBaseCrit =
+    build.game === 'poe1' && (activeDef.skillTypes?.length ?? 0) > 0 ? 0 : 6;
   const resolvedSkillBaseCrit = !isAttack && spellCritOverride !== null
     ? spellCritOverride
     : isAttack
       ? weaponBaseCrit
-      : (sdataBaseCrit ?? activeDef.baseCritChance ?? 6);
-  const baseCrit = build.game === 'poe2' && ((!isAttack && !isSpell) || activeSkillData?.noDirectHit)
-    ? 0 : resolvedSkillBaseCrit + enemyCritBonus + flatBaseCrit;
+      : (sdataBaseCrit ?? activeDef.baseCritChance ?? defaultSpellBaseCrit);
+  const baseCrit =
+    (build.game === 'poe2' && ((!isAttack && !isSpell) || activeSkillData?.noDirectHit)) ||
+    isPoe1NonHitDot
+      ? 0
+      : resolvedSkillBaseCrit + enemyCritBonus + flatBaseCrit;
   // PoE 2 Inexorable Critical I / II (`SecondsSinceInevitableCrit` default 10s + `InevitableCritCap` / `InevitableCritMultCap` clamping)
   if (build.game === 'poe2') {
     const inevCritCap = skillDb.sum('BASE', 'Multiplier:InevitableCritCap', flags, kwFlags);
@@ -288,7 +301,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       skillDb.flag('CritChanceUnlucky', flags, kwFlags);
     const pCrit = preLuckyCrit / 100;
     const preBifurcateCrit =
-      !neverCrit && !hasDiamondShrine
+      !neverCrit && !isPoe1NonHitDot && !hasDiamondShrine
         ? isUnexcitingCrit && isLuckyCrit !== isUnluckyCrit
           ? (3 * pCrit * pCrit - 2 * pCrit * pCrit * pCrit) * 100
           : isLuckyCrit && !isUnluckyCrit
@@ -298,10 +311,10 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
               : preLuckyCrit
         : preLuckyCrit;
     let postUseCrit =
-      hasBifurcatedCrit && !neverCrit && !hasDiamondShrine
+      hasBifurcatedCrit && !neverCrit && !isPoe1NonHitDot && !hasDiamondShrine
         ? (1 - Math.pow(1 - preBifurcateCrit / 100, 2)) * 100
         : preBifurcateCrit;
-    if (!neverCrit && !hasDiamondShrine) {
+    if (!neverCrit && !isPoe1NonHitDot && !hasDiamondShrine) {
       if (skillDb.flag('Every3UseCrit', flags, kwFlags)) {
         postUseCrit = (2 * postUseCrit + 100) / 3;
       }
@@ -312,7 +325,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         postUseCrit = (5 * postUseCrit + 100) / 6;
       }
     }
-    const postBifurcateCrit = postUseCrit;
+    const postBifurcateCrit = isPoe1NonHitDot ? 0 : postUseCrit;
     critChance = Math.round(postBifurcateCrit * (isAttack ? hitChance / 100 : 1) * 100) / 100;
     const overridePoe1Multi = skillDb.override('CritMultiplierOverride', flags, kwFlags);
     const enemyCritMultiInc = 1 + groupEnemyDb.sum('INC', 'SelfCritMultiplier', flags, kwFlags) / 100;

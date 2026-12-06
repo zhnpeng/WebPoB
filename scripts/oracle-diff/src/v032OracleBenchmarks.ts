@@ -2347,4 +2347,287 @@ Adds 30 to 60 Physical Damage
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe1_v054_shakari_respen_purity_we',
+    title: 'PoE 1 — Soul of Shakari + resistancePenalty(-30) + Purity of Elements Watcher\'s Eye + Veteran\'s Awareness + Rallying Icon',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" pantheonMinorGod="Shakari" mainSocketGroup="1" buildName="Oracle: Shakari ResPen Purity WE"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Purity of Elements">
+        <Gem gemId="Metadata/Items/Gems/SkillGemPurity" skillId="PurityOfElements" nameSpec="Purity of Elements" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Steelskin">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSteelskin" skillId="QuickGuard" nameSpec="Steelskin" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="War Banner">
+        <Gem gemId="Metadata/Items/Gems/SkillGemWarBanner" skillId="WarBanner" nameSpec="War Banner" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <ItemSet id="1"/>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="pantheonMinorGod" string="Shakari"/>
+      <Input name="resistancePenalty" number="-30"/>
+      <Input name="bannerPlanted" boolean="true"/>
+      <Input name="bannerValour" number="50"/>
+      <Input name="customMods" string="+40% to Chaos Resistance while affected by Purity of Elements
++10% to all Elemental Resistances and maximum Elemental Resistances while affected by a Non-Vaal Guard Skill
+Banners also grant +5% to all Elemental Resistances to you and Allies"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_block_gates_retaliation_cdr',
+    title: 'PoE 1 — Conditional Shield/DW Block & EleRes + Cannot Block Attack Damage + Off-Hand Gating + Swordstorm Retaliation CDR',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Block Gates Retaliation CDR"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Swordstorm">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSwordstorm" skillId="Swordstorm" nameSpec="Swordstorm" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Main Sword
+Jewelled Foil
+Quality: 20
+Implicits: 0
+120% increased Physical Damage
+Adds 20 to 40 Physical Damage
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Synthetic Offhand Sword
+Jewelled Foil
+Quality: 20
+Implicits: 0
+120% increased Physical Damage
+Adds 20 to 40 Physical Damage
++15% to all Elemental Resistances while in Off Hand
++12% to Fire Resistance while in Main Hand
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="+10% to all Elemental Resistances while holding a Shield
++8% Chance to Block Attack Damage while Dual Wielding
+Retaliation Skills have 60% increased Cooldown Recovery Rate"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_ea_fuses_and_gates',
+    title: 'PoE 1 — Explosive Arrow Part 2 Sustainable Fuses + Daresso Endurance Gate + Brittle Ground Gear Gate',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: EA Sustainable Fuses and Gates"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Explosive Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemExplosiveArrow" skillId="ExplosiveArrow" nameSpec="Explosive Arrow" level="20" quality="0" skillPart="2" skillPartCalcs="2" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic EA Bow
+Short Bow
+Quality: 20
+Implicits: 0
+20% increased Attack Speed
+Hits can't be Evaded
+Adds 15 to 30 Cold Damage
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Daresso's Defiance
+Full Dragonscale
+Quality: 0
+Implicits: 0
+You gain Onslaught for 5 seconds per Endurance Charge when Hit
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Body Armour" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="conditionBeenHitRecently" boolean="true"/>
+      <Input name="conditionEnemyOnBrittleGround" boolean="true"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_ir_shrine_spellslinger_deathmarked',
+    title: 'PoE 1 — Iron Reflexes + Impenetrable Shrine + Spellslinger Volatile Dead + Assassin Deathmarked',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Shadow" ascendClassName="Assassin" mainSocketGroup="2" buildName="Oracle: IR Shrine Spellslinger Deathmarked"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="6" ascendClassId="1" nodes="44683"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Frenzy">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFrenzy" skillId="Frenzy" nameSpec="Frenzy" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="2" mainActiveSkillCalcs="2" label="Spellslinger VD">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpellslinger" skillId="Spellslinger" nameSpec="Spellslinger" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemVolatileDead" skillId="VolatileDead" nameSpec="Volatile Dead" level="20" quality="20" skillPart="1" skillPartCalcs="1" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Assassin's Mark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemAssassinsMark" skillId="AssassinsMark" nameSpec="Assassin's Mark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Spellslinger Wand
+Prophecy Wand
+Quality: 20
+Implicits: 0
+100% increased Physical Damage
+Adds 20 to 40 Fire Damage
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Synthetic Evasion Chest
+Assassin's Garb
+Quality: 0
+Implicits: 0
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+The Gull
+Raven Mask
+Quality: 0
+Implicits: 0
+Trigger Level 1 Create Lesser Shrine when you Kill an Enemy
+50% increased Effect of Shrine Buffs on you
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Body Armour" itemId="2"/>
+      <Slot name="Helmet" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="usePowerCharges" boolean="true"/>
+      <Input name="buffLesserImpenetrableShrine" boolean="true"/>
+      <Input name="customMods" string="Converts all Evasion Rating to Armour. Dexterity provides no bonus to Evasion Rating
++3 to Maximum Power Charges
+10% increased Effect of your Marks per maximum Power Charge"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_runegraft_bound_orphaned_abyss_totem',
+    title: 'PoE 1 — Runegraft of the Bound (+20% Gloves / -20% Boots) + Orphaned Belt Abyssal Socket + Shockwave Totem Conjoined Spire',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Templar" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Runegraft Bound Orphaned Abyss Totem"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="5" ascendClassId="0" nodes="61525"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Shockwave Totem">
+        <Gem gemId="Metadata/Items/Gems/SkillGemShockwaveTotem" skillId="ShockwaveTotemAltX" variantId="ShockwaveTotemAltX" nameSpec="Shockwave Totem of Authority" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Bound Gloves
+Titan Gauntlets
+Quality: 0
+Implicits: 0
++35% to Chaos Resistance
++60 to maximum Life
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Synthetic Bound Boots
+Titan Greaves
+Quality: 0
+Implicits: 0
++30% to Fire Resistance
++50 to maximum Life
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Synthetic Plain Belt
+Heavy Belt
+Quality: 0
+Implicits: 1
++30 to Strength
+    </Item>
+    <Item id="4">
+Rarity: RARE
+Orphaned Abyss Jewel
+Hypnotic Eye Jewel
+Implicits: 0
++20 to Intelligence
++12% to all Elemental Resistances
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Gloves" itemId="1"/>
+      <Slot name="Boots" itemId="2"/>
+      <Slot name="Belt" itemId="3"/>
+      <Slot name="Belt Abyssal Socket 1" itemId="4"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="20% increased bonuses gained from Equipped Gloves
+20% reduced bonuses gained from Equipped Boots
+Skills used by Totems deal 80% more Damage per maximum number of Summoned Totems"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 ];

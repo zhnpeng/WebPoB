@@ -736,7 +736,11 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^Attack Skills deal (\d+)% increased Damage with Ailments while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
-    build: (m, src) => [mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Attack | ModFlag.Ailment)],
+    build: (m, src) => {
+      const cond = m[2]!.toLowerCase();
+      const varName = cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff';
+      return [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Attack | ModFlag.Ailment), tags: [{ type: 'Condition', var: varName }] }];
+    },
   },
   {
     pattern: /^Attack Skills deal (\d+)% increased Damage(?: with Hits and Ailments)? while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
@@ -862,7 +866,11 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(\d+)% increased Accuracy Rating while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
-    build: (m, src) => [mkMod('Accuracy', 'INC', Number(m[1]), src, ModFlag.Attack)],
+    build: (m, src) => {
+      const cond = m[2]!.toLowerCase();
+      const varName = cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff';
+      return [{ ...mkMod('Accuracy', 'INC', Number(m[1]), src, ModFlag.Attack), tags: [{ type: 'Condition', var: varName }] }];
+    },
   },
   {
     pattern: /^(\d+)% increased (Melee|Attack) Critical Strike Chance(?: while (?:Dual Wielding|holding a Shield|wielding a Staff))?$/i,
@@ -1068,10 +1076,26 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   // 5. Defences, Block, Suppression, Reservation, Flasks & Recovery
   // =========================================================================
   {
-    pattern: /^\+?(\d+)% Chance to Block (Attack|Spell) Damage while (?:holding a Shield|Dual Wielding|wielding a Staff|Dual Wielding or holding a Shield|holding a Staff or Shield)$/i,
-    build: (m, src) => [
-      mkMod(m[2]!.toLowerCase() === 'spell' ? 'SpellBlockChance' : 'BlockChance', 'BASE', Number(m[1]), src),
-    ],
+    pattern: /^\+?(\d+)% Chance to Block (Attack|Spell) Damage while (holding a Shield|Dual Wielding|wielding a Staff|Dual Wielding or holding a Shield|holding a Staff or Shield)$/i,
+    build: (m, src) => {
+      const cond = m[3]!.toLowerCase();
+      const varName =
+        cond.includes('dual') && cond.includes('shield')
+          ? 'DualWielding|UsingShield'
+          : cond.includes('staff') && cond.includes('shield')
+            ? 'UsingStaff|UsingShield'
+            : cond.includes('dual')
+              ? 'DualWielding'
+              : cond.includes('shield')
+                ? 'UsingShield'
+                : 'UsingStaff';
+      return [
+        {
+          ...mkMod(m[2]!.toLowerCase() === 'spell' ? 'SpellBlockChance' : 'BlockChance', 'BASE', Number(m[1]), src),
+          tags: [{ type: 'Condition', var: varName }],
+        },
+      ];
+    },
   },
   {
     pattern: /^(\d+)% Chance to Block (Attack|Spell) Damage$/i,
@@ -1086,15 +1110,46 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     ],
   },
   {
-    pattern: /^\+(\d+)% (?:to )?(?:all )?Elemental Resistances while (?:holding a Shield|Dual Wielding|wielding a Staff)$/i,
+    pattern: /^\+(\d+)% (?:to )?(?:all )?Elemental Resistances while (holding a Shield|Dual Wielding|wielding a Staff)$/i,
     build: (m, src) => {
       const v = Number(m[1]);
+      const cond = m[2]!.toLowerCase();
+      const varName = cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff';
+      const tags: ModTag[] = [{ type: 'Condition', var: varName }];
       return [
-        mkMod('FireResist', 'BASE', v, src),
-        mkMod('ColdResist', 'BASE', v, src),
-        mkMod('LightningResist', 'BASE', v, src),
+        { ...mkMod('FireResist', 'BASE', v, src), tags },
+        { ...mkMod('ColdResist', 'BASE', v, src), tags },
+        { ...mkMod('LightningResist', 'BASE', v, src), tags },
       ];
     },
+  },
+  {
+    pattern: /^\+(\d+)% to all Elemental Resistances and maximum Elemental Resistances while affected by a Non-Vaal Guard Skill$/i,
+    build: (m, src) => {
+      const v = Number(m[1]);
+      const tags: ModTag[] = [{ type: 'Condition', var: 'AffectedByNonVaalGuardSkill' }];
+      return [
+        { ...mkMod('FireResist', 'BASE', v, src), tags },
+        { ...mkMod('ColdResist', 'BASE', v, src), tags },
+        { ...mkMod('LightningResist', 'BASE', v, src), tags },
+        { ...mkMod('FireResistMax', 'BASE', v, src), tags },
+        { ...mkMod('ColdResistMax', 'BASE', v, src), tags },
+        { ...mkMod('LightningResistMax', 'BASE', v, src), tags },
+      ];
+    },
+  },
+  {
+    pattern: /^(\d+)% additional Physical Damage Reduction while affected by a Non-Vaal Guard Skill$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('PhysDamageReduction', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Condition', var: 'AffectedByNonVaalGuardSkill' }],
+      },
+    ],
+  },
+  {
+    pattern: /^Banners also grant \+(\d+)% to all Elemental Resistances to you and (?:nearby )?Allies$/i,
+    build: (m, src) => [mkMod('BannerBonusAllEleResist', 'BASE', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% (increased|reduced) Defences$/i,
@@ -1475,7 +1530,19 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(Banner|Brand|Curse|Mark|Link|Guard|Retaliation) Skills have (\d+)% increased (Duration|Cast Speed|Speed|Cooldown Recovery Rate|Aura Effect|Buff Effect)$/i,
-    build: (m, src) => [mkMod(`${capFirst(m[1]!)}${m[3]!.replace(/\s+/g, '')}`, 'INC', Number(m[2]), src)],
+    build: (m, src) => {
+      const skillKind = capFirst(m[1]!);
+      const statKind = m[3]!.replace(/\s+/g, '');
+      if (skillKind === 'Retaliation' && statKind === 'CooldownRecoveryRate') {
+        return [
+          {
+            ...mkMod('CooldownRecovery', 'INC', Number(m[2]), src),
+            tags: [{ type: 'SkillType', skillType: 'Retaliation' }],
+          },
+        ];
+      }
+      return [mkMod(`${skillKind}${statKind}`, 'INC', Number(m[2]), src)];
+    },
   },
   {
     pattern: /^(\d+)% increased Cooldown Recovery Rate (?:of|for) (Movement|Stance|Travel) Skills$/i,
@@ -1882,6 +1949,28 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
         tags: [{ type: 'Condition' as const, var: 'Elusive' }],
       },
     ],
+  },
+  // Assassin Deathmarked (`10% increased Effect of your Marks per maximum Power Charge`)
+  {
+    pattern: /^(\d+)% increased Effect of your Marks per maximum (Power|Frenzy|Endurance) Charge$/i,
+    build: (m, src) => {
+      const ch = m[2]!.charAt(0).toUpperCase() + m[2]!.slice(1).toLowerCase();
+      return [
+        {
+          ...mkMod('MarkEffect', 'INC', Number(m[1]), src),
+          tags: [{ type: 'PerStat' as const, stat: `${ch}ChargesMax`, div: 1 }],
+        },
+      ];
+    },
+  },
+  // Runegraft of the Bound & Equipped slot bonus scaling (`ModParser.lua:4744-4745`)
+  {
+    pattern: /^(\d+)% (increased|reduced) (?:Effect of )?Bonuses? gained from Equipped (Gloves|Boots|Quiver|Amulet|Focus)$/i,
+    build: (m, src) => {
+      const sign = m[2]!.toLowerCase() === 'reduced' ? -1 : 1;
+      const slot = m[3]!.charAt(0).toUpperCase() + m[3]!.slice(1).toLowerCase();
+      return [mkMod(`EffectOfBonusesFrom${slot}`, 'INC', sign * Number(m[1]), src)];
+    },
   },
   // 6. Umbral Army (per SRS / Zombie / Skeleton / Spectre / Phantasm)
   {
@@ -3292,11 +3381,14 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod('ShockDuration', 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^You gain Onslaught for \d+ seconds per Endurance Charge when Hit$/i,
+    pattern: /^You gain Onslaught for \d+ seconds? per Endurance Charge when Hit$/i,
     build: (_, src) => [
       {
         ...mkMod('Onslaught', 'FLAG', true, src),
-        tags: [{ type: 'Condition' as const, var: 'BeenHitRecently' }],
+        tags: [
+          { type: 'Condition' as const, var: 'BeenHitRecently' },
+          { type: 'MultiplierThreshold' as const, var: 'EnduranceCharge', threshold: 1 },
+        ],
       },
     ],
   },
@@ -3478,8 +3570,17 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('GhostDance', 'FLAG', true, src)],
   },
   {
-    pattern: /^Drops Brittle Ground while moving, lasting \d+ seconds?$/i,
-    build: (_, src) => [mkMod('DropsBrittleGround', 'FLAG', true, src)],
+    pattern: /^(?:While a (Unique Enemy|Pinnacle Atlas Boss) is in your Presence, )?Drops Brittle Ground while moving, lasting \d+ seconds?$/i,
+    build: (m, src) => {
+      const presence = m[1]?.toLowerCase();
+      const tags =
+        presence === 'unique enemy'
+          ? [{ type: 'Condition' as const, var: 'EnemyRareOrUnique' }]
+          : presence === 'pinnacle atlas boss'
+            ? [{ type: 'Condition' as const, var: 'EnemyPinnacleBoss' }]
+            : undefined;
+      return [{ ...mkMod('DropsBrittleGround', 'FLAG', true, src), ...(tags ? { tags } : {}) }];
+    },
   },
   {
     pattern: /^\+(\d+) to maximum Divine Charges$/i,
@@ -3607,8 +3708,17 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('KnockbackChance', 'BASE', 100, src, ModFlag.Melee)],
   },
   {
-    pattern: /^Drops Scorched Ground while moving(?:, lasting \d+ seconds)?$/i,
-    build: (_, src) => [mkMod('DropsScorchedGround', 'FLAG', true, src)],
+    pattern: /^(?:While a (Unique Enemy|Pinnacle Atlas Boss) is in your Presence, )?Drops Scorched Ground while moving(?:, lasting \d+ seconds?)?$/i,
+    build: (m, src) => {
+      const presence = m[1]?.toLowerCase();
+      const tags =
+        presence === 'unique enemy'
+          ? [{ type: 'Condition' as const, var: 'EnemyRareOrUnique' }]
+          : presence === 'pinnacle atlas boss'
+            ? [{ type: 'Condition' as const, var: 'EnemyPinnacleBoss' }]
+            : undefined;
+      return [{ ...mkMod('DropsScorchedGround', 'FLAG', true, src), ...(tags ? { tags } : {}) }];
+    },
   },
   {
     pattern: /^Every second, inflict Withered on nearby Enemies(?: for \d+ seconds)?$/i,

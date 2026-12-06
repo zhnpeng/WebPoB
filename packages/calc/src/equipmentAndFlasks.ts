@@ -929,8 +929,24 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
       const socketIdx = Number(mAbyss[2]);
       const parentId = equippedMap[parentSlot];
       const parentItem = parentId ? build.items[parentId] : undefined;
-      if (parentItem?.sockets) {
-        const abyssCount = (parentItem.sockets.match(/A/gi) ?? []).length;
+      if (parentItem) {
+        const socketACount = parentItem.sockets
+          ? (parentItem.sockets.match(/A/gi) ?? []).length
+          : 0;
+        let modAbyssCount = 0;
+        for (const raw of [...parentItem.implicits, ...parentItem.explicits]) {
+          const mHas = raw.replace(/\{[^}]*\}/g, '').match(/Has (\d+) Abyssal Sockets?/i);
+          if (mHas) modAbyssCount += Number(mHas[1]) || 0;
+        }
+        const baseLower = parentItem.baseName.trim().toLowerCase();
+        const nameLower = parentItem.name.trim().toLowerCase();
+        const knownAbyssCount =
+          nameLower === 'darkness enthroned'
+            ? 2
+            : baseLower === 'stygian vise'
+              ? 1
+              : 0;
+        const abyssCount = Math.max(socketACount, modAbyssCount, knownAbyssCount);
         if (socketIdx > abyssCount) continue;
       }
       const effectPct = extractSocketedAbyssalJewelEffectPct(parentItem);
@@ -1513,6 +1529,8 @@ export function evaluateSpecialUniqueGearMechanics(
     }
   }
 
+  applyEquippedGlovesBootsBonusEffect(db, equippedItems, appliedSources);
+
   // Apply Ralakesh's Impatience charge flags & min-equals-max syncing
   if (ralakeshCharges.power) {
     db.addMod({
@@ -1630,4 +1648,81 @@ export function evaluateSpecialUniqueGearMechanics(
     svalinnLuckyBlock,
     appliedSources,
   };
+}
+
+/**
+ * Applies PoE 1 `EffectOfBonusesFromGloves` / `EffectOfBonusesFromBoots` scaling
+ * (e.g. `Runegraft of the Bound` or custom modifiers; upstream `CalcSetup.lua:1278-1305`).
+ * Idempotent per slot via `GlovesBonusEffectApplied` / `BootsBonusEffectApplied` flags.
+ */
+export function applyEquippedGlovesBootsBonusEffect(
+  db: ModDB,
+  equippedItems: ReadonlyArray<{ slot: string; item: Item }>,
+  appliedSources: string[],
+): void {
+  for (const slotCfg of [
+    { slot: 'Gloves' as const, stat: 'EffectOfBonusesFromGloves', flag: 'GlovesBonusEffectApplied' },
+    { slot: 'Boots' as const, stat: 'EffectOfBonusesFromBoots', flag: 'BootsBonusEffectApplied' },
+  ]) {
+    const bonusPct = db.sum('INC', slotCfg.stat);
+    if (bonusPct === 0 || db.flag(slotCfg.flag)) continue;
+    const slotEntry = equippedItems.find(({ slot }) => slot === slotCfg.slot);
+    if (!slotEntry) continue;
+    const scale = Math.max(0, 1 + bonusPct / 100) - 1;
+    if (Math.abs(scale) <= 1e-9) continue;
+    const isReduction = scale < 0;
+    const signLabel = bonusPct >= 0 ? `+${bonusPct}%` : `${bonusPct}%`;
+    const slotSrc = `${slotCfg.slot} Effect (${signLabel} ${slotCfg.slot}: ${slotEntry.item.name})`;
+    let appliedAny = false;
+    for (const raw of [...slotEntry.item.implicits, ...slotEntry.item.explicits]) {
+      const line = cleanModLine(raw);
+      if (
+        !line ||
+        /^\+\d+ to (?:Armour|Evasion Rating|maximum Energy Shield)$/i.test(line) ||
+        /^\d+% (?:increased|reduced) (?:Armour|Evasion(?: Rating)?|Energy Shield)(?: and (?:Armour|Evasion(?: Rating)?|Energy Shield))*$/i.test(line) ||
+        /^(?:Grants Skill:|Corrupted$|Mirrored$|Unidentified$|Requires Level|Socketed )/i.test(line)
+      ) {
+        continue;
+      }
+      let anyNonZero = false;
+      const deltaLine = line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_m, sign: string, numStr: string) => {
+        const rawNum = Number(numStr);
+        const dotIdx = numStr.indexOf('.');
+        const decimals = dotIdx === -1 ? 0 : numStr.length - dotIdx - 1;
+        let delta: number;
+        if (decimals === 0) {
+          delta = Math.trunc(Math.round(rawNum * scale * 100) / 100);
+        } else {
+          const factor = Math.pow(10, decimals);
+          delta = Math.trunc(Math.round(rawNum * scale * factor * 100) / 100) / factor;
+        }
+        const mag = isReduction ? -delta : delta;
+        if (mag !== 0) anyNonZero = true;
+        return `${sign}${decimals > 0 ? mag.toFixed(decimals).replace(/\.?0+$/, '') : String(Math.max(0, mag))}`;
+      });
+      if (!anyNonZero) continue;
+      const parsed = parseModLines([deltaLine], slotSrc);
+      if (parsed.length === 0) continue;
+      const adjusted = isReduction
+        ? parsed.map((m) =>
+            typeof m.value === 'number' && (m.type === 'BASE' || m.type === 'INC' || m.type === 'MORE')
+              ? { ...m, value: -m.value }
+              : m,
+          )
+        : parsed;
+      db.addMods(adjusted);
+      appliedAny = true;
+    }
+    if (appliedAny) {
+      db.addMod({
+        name: slotCfg.flag,
+        type: 'FLAG',
+        value: true,
+        flags: 0,
+        keywordFlags: 0,
+        source: slotSrc,
+      });
+      appliedSources.push(slotSrc);
+    }
+  }
 }

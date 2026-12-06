@@ -165,13 +165,22 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
 
   if (isAttack) {
     const partAtkMultPct = usePartOverride ? resolvedPartStats?.attackDamageMultiplierPct : undefined;
+    const eaExplosionBaseMultPct =
+      build.game === 'poe1' &&
+      activeDef.id === 'poe1_explosivearrow' &&
+      (resolvedPartStats?.partIndex ?? mainGroup.skillPart ?? 1) !== 3 &&
+      typeof activeSkillData?.baseMultiplier === 'number' &&
+      activeSkillData.baseMultiplier > 0
+        ? activeSkillData.baseMultiplier * 100
+        : undefined;
     const baseAtkPct =
+      eaExplosionBaseMultPct ??
       partAtkMultPct ??
       activeLevelEntry?.attackDamageMultiplierPct ??
       activeDef.attackDamageMultiplierPct ??
       100;
     const atkMult =
-      activeLevelEntry || partAtkMultPct !== undefined
+      activeLevelEntry || partAtkMultPct !== undefined || eaExplosionBaseMultPct !== undefined
         ? baseAtkPct / 100
         : (baseAtkPct / 100) * Math.pow(1.03, activeLevel - 20);
     // PoB 2 CalcOffence.lua:4131-4136: all PoE 2 attacks (including Concoctions) scale added flat damage by level-scaled `baseMultiplier` (`atkMult`)
@@ -679,7 +688,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     }
   }
 
-  // PoE 1 Spellslinger (adds Equipped Wand damage to supported Spells)
+  // PoE 1 Spellslinger (upstream CalcOffence.lua:917-926 & act_int.lua:17228-17275)
   if (
     build.game === 'poe1' &&
     !isAttack &&
@@ -687,19 +696,42 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       linkedSupportNames.has('spellslinger') ||
       mainGroup.gems.some((g) => g.enabled && getGemById('poe1', g.gemId)?.id === 'poe1_spellslinger'))
   ) {
+    const ssGem = mainGroup.gems.find((g) => {
+      if (!g.enabled) return false;
+      const gd = getGemById('poe1', g.gemId);
+      const gn = (gd?.name.en ?? '').trim().toLowerCase();
+      return gd?.id === 'poe1_spellslinger' || gd?.id === 'poe1_supportspellslinger' || gn === 'spellslinger' || gn === 'spellslinger support';
+    });
+    const ssLv = Math.max(1, ssGem?.level ?? 20);
+    const ssQual = Math.max(0, ssGem?.quality ?? 0);
+    const wandPct = (ssLv <= 30 ? 60 + (ssLv - 1) * 6 : 234 + (ssLv - 30) * 3) + ssQual;
+    const wandMult = wandPct / 100;
     const wands = [mainWeaponStats, offWeaponStats].filter(
       (w): w is NonNullable<typeof w> => Boolean(w && w.weaponType === 'Wand'),
     );
-    for (const w of wands) {
-      baseMin.Physical += w.physicalMin * effectiveness;
-      baseMax.Physical += w.physicalMax * effectiveness;
-      if (w.elementalDamage) {
-        for (const [el, rng] of Object.entries(w.elementalDamage)) {
-          if (!rng) continue;
-          const dt = el as DamageType;
-          baseMin[dt] += rng[0] * effectiveness;
-          baseMax[dt] += rng[1] * effectiveness;
+    const wandDiv = wands.length === 2 ? 2 : 1;
+    if (wands.length > 0) {
+      let physMin = 0;
+      let physMax = 0;
+      const eleMins: Partial<Record<DamageType, number>> = {};
+      const eleMaxs: Partial<Record<DamageType, number>> = {};
+      for (const w of wands) {
+        physMin += w.physicalMin;
+        physMax += w.physicalMax;
+        if (w.elementalDamage) {
+          for (const [el, rng] of Object.entries(w.elementalDamage)) {
+            if (!rng) continue;
+            const dt = el as DamageType;
+            eleMins[dt] = (eleMins[dt] ?? 0) + rng[0];
+            eleMaxs[dt] = (eleMaxs[dt] ?? 0) + rng[1];
+          }
         }
+      }
+      baseMin.Physical += Math.floor((physMin / wandDiv) * wandMult) * effectiveness;
+      baseMax.Physical += Math.floor((physMax / wandDiv) * wandMult) * effectiveness;
+      for (const dt of Object.keys(eleMins) as DamageType[]) {
+        baseMin[dt] += Math.floor(((eleMins[dt] ?? 0) / wandDiv) * wandMult) * effectiveness;
+        baseMax[dt] += Math.floor(((eleMaxs[dt] ?? 0) / wandDiv) * wandMult) * effectiveness;
       }
     }
   }

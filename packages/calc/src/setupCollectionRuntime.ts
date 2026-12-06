@@ -28,6 +28,7 @@ import {
   weaponTypeToModFlags,
 } from './calcSharedHelpers.js';
 import {
+  applyEquippedGlovesBootsBonusEffect,
   collectExtraSocketedEquipment,
   evaluateActiveFlasks,
   evaluatePoe2MagebloodLegacies,
@@ -457,8 +458,20 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const keepGlobalWeaponMod = (mod: Mod): boolean => !(unresolvedWeapon &&
       mod.type === 'BASE' && mod.flags === 0 && mod.keywordFlags === 0 &&
       /^(Physical|Lightning|Cold|Fire|Chaos)(Min|Max)$/.test(mod.name));
-    const parsedImpMods = parseModLines(effectiveImplicits, `${src} [Implicit]`, thisItemModOpts).filter(keepGlobalWeaponMod);
-    const parsedExpMods = parseModLines(effectiveExplicits, src, thisItemModOpts).filter(keepGlobalWeaponMod);
+    const isOffHandSlot = slot === 'Weapon 2' || slot === 'Weapon 2 Swap';
+    const isMainHandSlot = slot === 'Weapon 1' || slot === 'Weapon 1 Swap';
+    const filterAndStripHandSlot = (lines: readonly string[]): string[] => {
+      const out: string[] = [];
+      for (const line of lines) {
+        const clean = line.replace(/\{[^}]*\}/g, '').trim();
+        if (/\bwhile in Off Hand\b/i.test(clean) && !isOffHandSlot) continue;
+        if (/\bwhile in Main Hand\b/i.test(clean) && !isMainHandSlot) continue;
+        out.push(line.replace(/\s+while in (?:Main|Off) Hand\b/gi, '').trim());
+      }
+      return out;
+    };
+    const parsedImpMods = parseModLines(filterAndStripHandSlot(effectiveImplicits), `${src} [Implicit]`, thisItemModOpts).filter(keepGlobalWeaponMod);
+    const parsedExpMods = parseModLines(filterAndStripHandSlot(effectiveExplicits), src, thisItemModOpts).filter(keepGlobalWeaponMod);
     if (build.game === 'poe1' && resolved.weaponStats) {
       for (const mod of [...parsedImpMods, ...parsedExpMods]) {
         mod.tags = mod.tags?.map((tag) => tag.type === 'Multiplier' &&
@@ -1098,6 +1111,9 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   });
   if (parsedCustomAffixMods.length > 0) {
     db.addMods(parsedCustomAffixMods);
+    if (build.game === 'poe1') {
+      applyEquippedGlovesBootsBonusEffect(db, nonFlaskEquippedForUniques, uniqueGearResult.appliedSources);
+    }
   }
   // PoE 1 Oath of the Maji: "Defences from Equipped Body Armour are doubled if it has no Socketed Gems"
   if (

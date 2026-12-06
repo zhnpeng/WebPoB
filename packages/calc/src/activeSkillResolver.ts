@@ -450,6 +450,12 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         }
       }
       activeCandidates.push({ inst: gemInst, def });
+      if (build.game === 'poe1' && def.id === 'poe1_spellslinger') {
+        const ssSupport = getGemById('poe1', 'poe1_supportspellslinger');
+        if (ssSupport) {
+          supportCandidates.push({ gem: ssSupport, instance: gemInst, enabled: true });
+        }
+      }
       const secondary = getPoe2SecondaryGrantedEffect(def, (id) => getGemById(build.game, id));
       if (secondary) activeCandidates.push({ inst: secondary.id === 'poe2_defaultunarmedattack'
         ? { ...gemInst, level: 1, quality: 0, fromItem: true } : gemInst, def: secondary });
@@ -852,6 +858,24 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     if ((activeDef.modFlags & ModFlag.Attack) !== 0) {
       skillTypeMap['Attack'] = true;
       skillTypeMap['attack'] = true;
+    }
+    if (
+      skillTypeMap['SummonsTotem'] ||
+      skillTypeMap['UsedByTotem'] ||
+      effectiveSkillTypeSet.has('summonstotem') ||
+      effectiveSkillTypeSet.has('totem') ||
+      (activeDef.keywordFlags & KeywordFlag.Totem) !== 0
+    ) {
+      skillTypeMap['Totem'] = true;
+      skillTypeMap['totem'] = true;
+    }
+    if (
+      skillTypeMap['Retaliation'] ||
+      effectiveSkillTypeSet.has('retaliation') ||
+      activeDef.tags.some((t) => t.toLowerCase() === 'retaliation')
+    ) {
+      skillTypeMap['Retaliation'] = true;
+      skillTypeMap['retaliation'] = true;
     }
     if (
       Boolean((chosen as { fromVaalGem?: boolean }).fromVaalGem && /^Vaal\s+/i.test(activeDef.name.en)) ||

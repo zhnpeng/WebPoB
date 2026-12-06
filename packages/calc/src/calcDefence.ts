@@ -1358,18 +1358,24 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       });
     }
   }
-  const rawAttackBlock = db.calcStat('BlockChance').total;
-  const blockChance = Math.min(maxAttackBlock, Math.max(0, Math.floor(rawAttackBlock + 1e-6)));
+  const cannotBlockAttacks = db.flag('CannotBlockAttacks');
+  const cannotBlockSpells = db.flag('CannotBlockSpells');
+  const rawAttackBlock = cannotBlockAttacks ? 0 : db.calcStat('BlockChance').total;
+  const blockChance = cannotBlockAttacks
+    ? 0
+    : Math.min(maxAttackBlock, Math.max(0, Math.floor(rawAttackBlock + 1e-6)));
   db.setStat('BlockChance', blockChance);
-  let rawSpellBlock = db.calcStat('SpellBlockChance').total;
-  if (keystonePoolResult.versatileCombatant) {
+  let rawSpellBlock = cannotBlockSpells ? 0 : db.calcStat('SpellBlockChance').total;
+  if (!cannotBlockSpells && keystonePoolResult.versatileCombatant) {
     const finalOvercap = Math.max(0, Math.floor(rawAttackBlock + 1e-6) - maxAttackBlock);
     const deltaBonus = finalOvercap * 2 - keystonePoolResult.versatileCombatantSpellBlockBonus;
     if (deltaBonus !== 0) {
       rawSpellBlock += deltaBonus;
     }
   }
-  const spellBlockChance = Math.min(maxSpellBlock, Math.max(0, Math.round(rawSpellBlock)));
+  const spellBlockChance = cannotBlockSpells
+    ? 0
+    : Math.min(maxSpellBlock, Math.max(0, Math.round(rawSpellBlock)));
   db.setStat('SpellBlockChance', spellBlockChance);
   const spellSuppressionChance = ruleset.supportsSpellSuppression &&
     !(build.game === 'poe1' && (db.flag('Acrobatics') || db.flag('ConvertSpellSuppressionToSpellDodge')))
@@ -1604,7 +1610,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     isTwoHanded: usingTwoHanded,
   });
   db.setStat('Accuracy', Math.round(db.calcStatTotal('Accuracy')));
-  if (postUniqueRes.ironFortressBlockBonus > 0) {
+  if (!cannotBlockAttacks && postUniqueRes.ironFortressBlockBonus > 0) {
     defence.blockChance = Math.min(
       maxAttackBlock,
       Math.max(0, Math.floor(db.calcStat('BlockChance').total + 1e-6)),

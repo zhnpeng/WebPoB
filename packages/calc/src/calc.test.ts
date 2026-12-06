@@ -655,7 +655,7 @@ describe('@webpob/calc', () => {
     ]);
   });
 
-  it('applies flat Physical Damage Reduction and Shakari Pantheon chaos resistance', () => {
+  it('applies flat Physical Damage Reduction and Shakari Pantheon reduced Chaos Damage taken', () => {
     const base = createSamplePoe1Build();
     const baseOut = calculateBuild(base);
     const pdrOut = calculateBuild({
@@ -665,11 +665,14 @@ describe('@webpob/calc', () => {
     expect(pdrOut.defence.physDamageReduction).toBeCloseTo(baseOut.defence.physDamageReduction + 8, 1);
     expect(pdrOut.defence.maxPhysHitTaken).toBeGreaterThan(baseOut.defence.maxPhysHitTaken);
 
-    const shakariOut = calculateBuild({
+    const shakariBuild = {
       ...base,
-      config: { ...base.config, pantheonMinor: 'Shakari' },
-    });
-    expect(shakariOut.defence.chaosResist).toBe(baseOut.defence.chaosResist + 5);
+      config: { ...base.config, pantheonMinor: 'Shakari' as const },
+    };
+    const shakariOut = calculateBuild(shakariBuild);
+    // Upstream PoB1 Data/Pantheons.lua:194: Soul of Shakari grants 5% reduced Chaos Damage taken, not +5% Chaos Resist.
+    expect(shakariOut.defence.chaosResist).toBe(baseOut.defence.chaosResist);
+    expect(shakariOut.defence.effectiveHitPool).toBeGreaterThanOrEqual(baseOut.defence.effectiveHitPool);
 
     const solarisOut = calculateBuild({
       ...base,

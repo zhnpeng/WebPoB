@@ -1020,6 +1020,24 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         }
         playerMods = collectModsFromDb(tmpPlayer);
         playerDb.addMods(playerMods);
+        // Rallying Icon: "Banners also grant +5% to all Elemental Resistances to you and Allies"
+        // Upstream PoB1 scales banner-granted mods by the planted Banner aura's playerMult (AuraEffect * Valour).
+        if (build.game === 'poe1' && isBannerAura && playerMult > 0) {
+          const bannerEleResBase = playerDb.sum('BASE', 'BannerBonusAllEleResist');
+          if (bannerEleResBase > 0) {
+            const scaledBannerEleRes = Math.floor(bannerEleResBase * playerMult + 1e-9);
+            if (scaledBannerEleRes > 0) {
+              const bannerResSrc = `${sourceLabel} (Rallying Icon)`;
+              const bonusMods: Mod[] = [
+                mkMod('FireResist', 'BASE', scaledBannerEleRes, bannerResSrc),
+                mkMod('ColdResist', 'BASE', scaledBannerEleRes, bannerResSrc),
+                mkMod('LightningResist', 'BASE', scaledBannerEleRes, bannerResSrc),
+              ];
+              playerDb.addMods(bonusMods);
+              playerMods.push(...bonusMods);
+            }
+          }
+        }
         // Propagate Condition:* flags set by allyCmods (e.g. HaveFireGolem / HaveLightningGolem) onto playerDb
         const tmpConds = tmpPlayer.getEvalContext().conditions;
         for (const [ck, cv] of Object.entries(tmpConds)) {
@@ -1103,10 +1121,13 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         activeAurasAffectingPlayer.add(auraKey);
         const noSpace = auraKey.replace(/\s+/g, '');
         playerDb.setCondition(`AffectedBy${noSpace}`, true);
+        // Normalize preposition casing (`PurityofElements` <-> `PurityOfElements`, `HeraldofIce` <-> `HeraldOfIce`)
+        const pascalOf = noSpace.replace(/of/g, 'Of');
+        const lowerOf = noSpace.replace(/Of/g, 'of');
+        if (pascalOf !== noSpace) playerDb.setCondition(`AffectedBy${pascalOf}`, true);
+        if (lowerOf !== noSpace) playerDb.setCondition(`AffectedBy${lowerOf}`, true);
         if (isHerald) {
           playerDb.setCondition('AffectedByHerald', true);
-          playerDb.setCondition(`AffectedBy${noSpace.replace(/Of/g, 'of')}`, true);
-          playerDb.setCondition(`AffectedBy${noSpace.replace(/of/g, 'Of')}`, true);
         }
       }
       if (appliesToMinions) {
@@ -1159,6 +1180,123 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       activeAurasAffectingPlayer.add(canonical);
       const noSpace = canonical.replace(/\s+/g, '');
       playerDb.setCondition(`AffectedBy${noSpace}`, true);
+      const pascalOf = noSpace.replace(/of/g, 'Of');
+      const lowerOf = noSpace.replace(/Of/g, 'of');
+      if (pascalOf !== noSpace) playerDb.setCondition(`AffectedBy${pascalOf}`, true);
+      if (lowerOf !== noSpace) playerDb.setCondition(`AffectedBy${lowerOf}`, true);
+    }
+  }
+
+  // PoE 1 Non-Vaal Guard Skill condition (Veteran's Awareness: "+10% to all Elemental Resistances and
+  // maximum Elemental Resistances while affected by a Non-Vaal Guard Skill") & Spellslinger mana reservation.
+  if (build.game === 'poe1') {
+    const NON_VAAL_GUARD_SKILLS = new Set([
+      'molten shell',
+      'steelskin',
+      'immortal call',
+      'arcane cloak',
+      'bone armour',
+    ]);
+    const globalBloodMagicSlinger = playerDb.flag('BloodMagic');
+    for (const grp of build.skills) {
+      if (!grp.enabled) continue;
+      if (grp.slot) {
+        const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+        const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+        if (build.activeWeaponSet === 1 && isSwapSlot) continue;
+        if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+      }
+      // 1. Non-Vaal Guard Skill condition
+      for (const gm of grp.gems) {
+        if (!gm.enabled) continue;
+        const gd = lookupGem('poe1', gm.gemId);
+        const gName = (gd?.name.en ?? gm.nameSpec ?? '').trim().toLowerCase();
+        if (NON_VAAL_GUARD_SKILLS.has(gName) && gm.enableGlobal1 !== false) {
+          playerDb.setCondition('AffectedByNonVaalGuardSkill', true);
+        } else if (gName === 'vaal molten shell' && gm.enableGlobal2 !== false) {
+          playerDb.setCondition('AffectedByNonVaalGuardSkill', true);
+        }
+      }
+      // 2. Spellslinger Mana Reservation (upstream PoB1 act_int.lua SupportSpellslinger: 20% base * support multipliers)
+      const hasSpellslinger = grp.gems.some((gm) => {
+        if (!gm.enabled) return false;
+        const gd = lookupGem('poe1', gm.gemId);
+        const gName = (gd?.name.en ?? gm.nameSpec ?? '').trim().toLowerCase();
+        return gName === 'spellslinger' || gName === 'spellslinger support';
+      });
+      if (hasSpellslinger) {
+        let groupMult = 1;
+        let groupHasArrogance = false;
+        const slotItem = grp.slot ? build.items[build.equipped[grp.slot] ?? ''] : undefined;
+        const slotIsPrismGuardian = Boolean(slotItem && /prism guardian/i.test(slotItem.name));
+        for (const gm of grp.gems) {
+          if (!gm.enabled) continue;
+          const gd = lookupGem('poe1', gm.gemId);
+          if (!gd || gd.category !== 'support') continue;
+          const sName = gd.name.en.trim().toLowerCase();
+          if (sName === 'spellslinger' || sName === 'spellslinger support') continue;
+          if (sName.startsWith('arrogance')) {
+            groupHasArrogance = true;
+          }
+          const lvCostMult = gd.levelScaling?.[gm.level]?.skillData?.supportCostMultiplier;
+          const baseCostMult = gd.skillData?.supportCostMultiplier;
+          const costMult =
+            typeof lvCostMult === 'number'
+              ? lvCostMult
+              : typeof baseCostMult === 'number'
+                ? baseCostMult
+                : 1;
+          if (Number.isFinite(costMult) && costMult > 0 && costMult !== 1) {
+            groupMult *= costMult;
+          }
+        }
+        const reservesLife = groupHasArrogance || slotIsPrismGuardian || globalBloodMagicSlinger;
+        for (const gm of grp.gems) {
+          if (!gm.enabled) continue;
+          const gd = lookupGem('poe1', gm.gemId);
+          if (!gd || gd.category !== 'active') continue;
+          const isSpell =
+            (gd.modFlags & ModFlag.Spell) !== 0 ||
+            gd.tags.some((t) => t.toLowerCase() === 'spell');
+          const alreadyHasRes =
+            (gd.manaReservationPct ?? 0) > 0 ||
+            (gd.manaReservationFlat ?? 0) > 0 ||
+            Boolean(gd.skillTypes?.some((t) => /^(?:HasReservation|Trapped|RemoteMined|SummonsTotem)$/i.test(t)));
+          if (!isSpell || alreadyHasRes) continue;
+          const effTotal = reservesLife ? globalLifeResEff : globalManaResEff;
+          const { effectivePct, effectiveFlat } = computeReservationAmounts(
+            20,
+            0,
+            groupMult,
+            effTotal,
+            reservesLife ? maxLife : maxMana,
+          );
+          const entry: AuraReservationEntry = {
+            gemId: gd.id,
+            gemName: `${gd.name.en} (Spellslinger)`,
+            pool: reservesLife ? 'Life' : 'Mana',
+            basePct: 20,
+            baseFlat: 0,
+            multiplier: Math.round(groupMult * 1000) / 1000,
+            localEfficiencyPct: 0,
+            effectivePct,
+            effectiveFlat,
+            zeroedByBlessing: false,
+          };
+          if (reservesLife) {
+            lifeReservations.push(entry);
+            totalLifeReservedPct += effectivePct;
+            totalLifeReservedFlat += effectiveFlat;
+          } else {
+            manaReservations.push(entry);
+            totalManaReservedPct += effectivePct;
+            totalManaReservedFlat += effectiveFlat;
+          }
+        }
+      }
+    }
+    if (build.config.activeGuardSkill && build.config.activeGuardSkill !== 'None') {
+      playerDb.setCondition('AffectedByNonVaalGuardSkill', true);
     }
   }
 
@@ -1255,6 +1393,14 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           const item = grp.slot ? build.items[build.equipped[grp.slot] ?? ''] : undefined;
           const rules = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
           const level = Math.min(40, gm.level + resolveGemBonuses(gd, playerDb, rules).levelBonus);
+          // Upstream PoB1 Data/Skills/act_int.lua RaiseSpectre levels[1..40] raised_spectre_level table
+          const RAISE_SPECTRE_MINION_LEVELS: ReadonlyArray<number> = [
+            0, 28, 31, 34, 37, 40, 42, 44, 46, 48, 50,
+            52, 54, 56, 58, 60, 62, 64, 66, 68, 70,
+            72, 73, 75, 76, 78, 79, 81, 82, 84, 85,
+            86, 87, 88, 89, 90, 91, 92, 93, 94, 95,
+          ];
+          const fallbackMinionLevel = RAISE_SPECTRE_MINION_LEVELS[Math.max(1, Math.min(40, level))] ?? 70;
           activeRaiseSpectreGems.push({
             skillMinion:
               gm.skillMinion && !/^(?:none|nil)$/i.test(gm.skillMinion.trim())
@@ -1262,7 +1408,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
                 : undefined,
             enableGlobal1: gm.enableGlobal1,
             enableGlobal2: gm.enableGlobal2,
-            monsterLevel: Number(gd.levelScaling?.[level]?.skillData?.minionLevel ?? gd.skillData?.minionLevel ?? 70),
+            monsterLevel: Number(gd.levelScaling?.[level]?.skillData?.minionLevel ?? fallbackMinionLevel),
           });
         }
       }
@@ -1355,11 +1501,15 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             ]);
           }
         } else if (key === 'turtlehigh') {
-          // Perfect Guardian Turtle: Determination (44% MORE Armour, +1440 BASE Armour) + 5% PDR (`enableGlobal1`)
+          // Perfect Guardian Turtle: AzmeriTurtleDetermination (44% MORE Armour + monster-level scaled BASE Armour)
+          // Upstream PoB1 Data/Skills/spectre.lua:12252 & CalcTools.lua:207-214
+          const turtleBaseArmour = Math.round(
+            poe1MonsterSpellDamage(specGem?.monsterLevel ?? 70, 15, 0.025000000372529) * 0.31400001049042,
+          );
           if (!specGem || specGem.enableGlobal1 !== false) {
             applySpectreAura('Determination', 'Spectre: Determination (Perfect Guardian Turtle)', [
               { name: 'Armour', type: 'MORE', value: 44, flags: 0, keywordFlags: 0, source: '' },
-              { name: 'Armour', type: 'BASE', value: 1440, flags: 0, keywordFlags: 0, source: '' },
+              { name: 'Armour', type: 'BASE', value: turtleBaseArmour, flags: 0, keywordFlags: 0, source: '' },
             ]);
           }
           if (!specGem || specGem.enableGlobal1 !== false) {
