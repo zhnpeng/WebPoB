@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.6.0",
+    "date": "2026-12-06",
+    "notes": {
+      "zh-CN": [
+        "装备栏全新分层框选：按武器、护甲、首饰、药剂、咒符（PoE 2）与移植物（PoE 1）分组折叠展示，与天赋盘珠宝统一视觉，告别混排",
+        "桌面端左右分栏制作体验：选中装备卡片（含 PoE 2 符文/灵魂核心）与稀有装备制作台并排展示，支持「一键载入当前装备」直接微调已有词缀并保留原有插槽/符文与催化剂精度",
+        "双游官方结构化词缀制作台：固定前 3 条（P1–P3）+ 后 3 条（S1–S3）+ 独立腐化基底槽位，支持按部位精准过滤中英文基底、下拉切换词缀池（PoE 2 基础/深渊/裂隙/精华；PoE 1 基础/工艺台/精华/势力）、可搜索词缀子菜单、右侧 T 阶（T1..Tn）快选与实时 DPS/EHP 收益模拟，PoE 2 全词缀池与 PoE 1 工艺/势力/腐化词缀实现 100% 简繁中文化"
+      ],
+      "zh-TW": [
+        "裝備欄全新分層框選：依武器、護甲、飾品、藥劑、咒符（PoE 2）與移植物（PoE 1）分組折疊展示，與天賦盤珠寶統一視覺，告別混排",
+        "桌面端左右分欄製作體驗：選中裝備卡片（含 PoE 2 符文／靈魂核心）與稀有裝備製作台並排展示，支援「一鍵載入目前裝備」直接微調既有詞綴並保留原有插槽／符文與催化劑精度",
+        "雙遊官方結構化詞綴製作台：固定前 3 條（P1–P3）＋ 後 3 條（S1–S3）＋ 獨立腐化基底欄位，支援依部位精準過濾中英文基底、下拉切換詞綴池（PoE 2 基礎／深淵／裂隙／精華；PoE 1 基礎／工藝台／精華／勢力）、可搜尋詞綴子選單、右側 T 階（T1..Tn）快選與即時 DPS／EHP 收益模擬，PoE 2 全詞綴池與 PoE 1 工藝／勢力／腐化詞綴達成 100% 簡繁中文化"
+      ],
+      "en": [
+        "Grouped equipment slots: organized Weapons, Armour, Accessories, Flasks, Charms (PoE 2), and Grafts (PoE 1) into clean collapsible sections matching Passive Tree Jewels",
+        "Side-by-side desktop crafting workspace: paired the Selected Item card (including PoE 2 Runes & Soul Cores) alongside the Rare Crafting Bench with 1-click Load Equipped Item preserving sockets, runes, provenance tags, and exact Catalyst values",
+        "Official structured affix & tier workbench: fixed P1–P3 Prefixes, S1–S3 Suffixes, and dedicated Corrupted Implicit slot with exact slot-level base filtering, pool dropdowns (PoE 2 Base/Abyss/Breach/Essence; PoE 1 Base/Crafted/Essence/Influence), searchable affix submenu, right-side T1–Tn tier quick-picker, live DPS/EHP simulation, and 100% EN/ZH-CN/ZH-TW localization"
+      ]
+    }
+  },
+  {
     "version": "0.5.5",
     "date": "2026-12-06",
     "notes": {
