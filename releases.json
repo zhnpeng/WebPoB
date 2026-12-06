@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.6.0",
+      "tag": "v0.6.0",
+      "commit": "43a6394",
+      "deploymentId": "fb60667e-5fd1-47ee-9e04-a5a3c018afa5",
+      "previewUrl": "https://fb60667e.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Equipment slot grouping, side-by-side desktop crafting workspace, official PoE 1 & PoE 2 structured affix pools (Base/Abyss/Breach/Essence/Crafted/Influence/Corrupted) with searchable submenu, right-side T1-Tn tier selector, 1-click Load Equipped Item, and 100% trilingual crafting mod localization",
+      "status": "active",
+      "deployedAt": "2026-12-06T14:05:27.764Z"
+    },
+    {
       "version": "0.5.5",
       "tag": "v0.5.5",
       "commit": "2a24c73",
@@ -11,7 +22,7 @@
       "previewUrl": "https://6a444107.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 1 Bloodline ascendancy orbit layout with zero overlap and main-tree initial/spec-switch framing, Crystallised Omniscience sidebar total & resist/penetration bonus display, and 1280px desktop TopBar/search polish",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-06T11:56:01.126Z"
     },
     {
@@ -344,5 +355,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-06T11:56:01.126Z"
+  "updatedAt": "2026-12-06T14:05:27.764Z"
 }
