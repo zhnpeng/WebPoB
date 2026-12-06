@@ -193,6 +193,9 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
         db.flag('CannotBeChilled') ||
         db.flag('ElementalAilmentImmune') ||
         db.flag('ElementalAilmentsImmune'));
+    const suppAvoidPct =
+      db.sum('BASE', 'SpellSuppressionAppliesToAilmentAvoidPct') ||
+      (db.flag('SpellSuppressionAppliesToAilmentAvoidance') ? 50 : 0);
     const avoidChill =
       build.game === 'poe1'
         ? chillImmune
@@ -202,19 +205,17 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
                 100,
                 db.sum('BASE', ['AvoidChill', 'AvoidAilments', 'AvoidElementalAilments']) +
                   (db.flag('ShockAvoidAppliesToElementalAilments') ? db.sum('BASE', 'AvoidShock') : 0) +
-                  (db.sum('BASE', 'SpellSuppressionAppliesToAilmentAvoidPct') > 0
-                    ? Math.floor(
-                        (Math.min(100, db.sum('BASE', 'SpellSuppressionChance')) *
-                          db.sum('BASE', 'SpellSuppressionAppliesToAilmentAvoidPct')) /
-                          100,
-                      )
+                  // Upstream PoB1 `CalcPerform.lua:890`: convert uncapped SpellSuppressionChance modifiers
+                  // before clamping total ailment avoidance to 100%.
+                  (suppAvoidPct > 0
+                    ? (db.sum('BASE', 'SpellSuppressionChance') * suppAvoidPct) / 100
                     : 0),
               ),
             )
         : 0;
     if (avoidChill < 100) {
       const defaultChill = build.game === 'poe2' ? 30 : 10;
-      const maxChillOverride = db.calcStat('ChillMax').total;
+      const maxChillOverride = db.override('ChillMax') ?? db.calcStat('ChillMax').total;
       const maxChill = maxChillOverride > 0 ? maxChillOverride : build.game === 'poe2' ? 50 : 30;
       const rawEff = Number(cfg.rawInputs?.conditionChilledEffect);
       const baseChillVal = Number.isFinite(rawEff) && rawEff > 0 ? rawEff : defaultChill;
@@ -764,7 +765,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const mods = temporal ? resolveGemLevelEntry(temporal, level)?.compiledMods ?? temporal.compiledMods ?? [] : [];
     const slow = mods.find((mod) => mod.name === 'TemporalChainsActionSpeed' &&
       mod.tags?.some((tag) => tag.type === 'Condition' && tag.var === 'RareOrUnique' && tag.neg));
-    if (typeof slow?.value === 'number') db.addMod({ name: 'ActionSpeed', type: 'INC',
+    if (typeof slow?.value === 'number') db.addMod({ name: 'TemporalChainsActionSpeed', type: 'INC',
       value: Math.ceil(slow.value * 0.5 * Math.max(0, 1 + db.sum('INC', 'CurseEffectOnSelf') / 100)),
       flags: 0, keywordFlags: 0, source: 'Temporal Chains on Self' });
   }

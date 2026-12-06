@@ -1,5 +1,6 @@
 /** PoE 2 rune catalog, socketed rune matching and unbaked item stat resolution. */
 import { ModFlag, type EquipmentSlotId, type GameId, type Item, type Mod } from '@webpob/core';
+import { resolvePoe2RuneNameToEn } from '@webpob/data';
 import { scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import { mkMod, stripPobTags } from '../timelessRuntimeHelpers.js';
 export type Poe2RuneSlotCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
@@ -517,8 +518,8 @@ export function extractRawRuneNames(item: Item): string[] {
   const itemWithRunes = item as Item & { runes?: string[] };
   if (Array.isArray(itemWithRunes.runes) && itemWithRunes.runes.length > 0) {
     for (const r of itemWithRunes.runes) {
-      const trimmed = r.trim();
-      if (trimmed && !/^none$/i.test(trimmed)) out.push(trimmed);
+      const canonical = resolvePoe2RuneNameToEn(r);
+      if (canonical && !/^none$/i.test(canonical)) out.push(canonical);
     }
     return out;
   }
@@ -526,8 +527,8 @@ export function extractRawRuneNames(item: Item): string[] {
   const re = /^\s*Rune\s*[:：]\s*(.+?)\s*$/gim;
   let m: RegExpExecArray | null;
   while ((m = re.exec(item.rawText)) !== null) {
-    const name = m[1]!.trim();
-    if (name && !/^none$/i.test(name)) out.push(name);
+    const canonical = resolvePoe2RuneNameToEn(m[1]!);
+    if (canonical && !/^none$/i.test(canonical)) out.push(canonical);
   }
   return out;
 }

@@ -3791,6 +3791,127 @@ async function verifyUpdateNotification(port, viewport) {
   });
 }
 
+async function verifyQualityBadgesAndSelfChill(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="E2E: Quality Badges &amp; Self-Chill"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Gloves" label="Gloves Dual">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemCleave" skillId="Cleave" nameSpec="Cleave" level="20" quality="20" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Helmet" label="Non-Main Enhance">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemEnhance" skillId="SupportEnhance" nameSpec="Enhance" level="4" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Spell Quality Gloves
+Sorcerer Gloves
+Quality: 0
+Sockets: W-W-W-W
+Implicits: 0
++10% to Quality of Socketed Spell Gems
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Local Quality Helm
+Hubris Circlet
+Quality: 0
+Sockets: W-W-W-W
+Implicits: 0
++6% to Quality of Socketed Gems
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+Winterweave
+Coral Ring
+Implicits: 0
+The Effect of Chill on you is reversed
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Gloves" itemId="1"/>
+      <Slot name="Helmet" itemId="2"/>
+      <Slot name="Ring 1" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="+5% to Quality of all Skill Gems"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`;
+    const code = deflateSync(Buffer.from(xml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${code}` });
+    await waitForBrowser(cdp, `(() => {
+      const s = window.__WEBPOB_STATE__?.();
+      return document.documentElement?.lang === 'zh-CN' && s && !s.dataLoading && s.calcReady === true &&
+        s.build.game === 'poe1' && !s.build.id.startsWith('sample-');
+    })()`, 'Quality/Self-Chill build import');
+    const beforeSnap = await settledCalcSnapshot(cdp);
+
+    // 1. Skills tab: verify exact per-active-gem quality badges (+15% -> 35% Fireball, +5% -> 25% Cleave, +35% -> 55% non-main Arc) + 0 overflow
+    await cdpClick(cdp, viewport, navButton('技能'), 'Skills tab');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="effective-gem-quality-badge"]').length >= 3`, 'Effective gem quality badges');
+    const badgeTexts = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="effective-gem-quality-badge"]')).map(el => el.textContent?.trim() || '')`);
+    const expectedBadges = ['+15% → 35%', '+5% → 25%', '+35% → 55%'];
+    for (const exp of expectedBadges) {
+      if (!badgeTexts.includes(exp)) {
+        issues.push(`Skills tab missing expected quality badge "${exp}", got: ${JSON.stringify(badgeTexts)}`);
+      }
+    }
+    await inspectFunctionalTab(cdp, `Skills quality badges (${viewport.name})`, issues);
+
+    // 2. Calcs tab: verify Q35% display + 0 horizontal overflow
+    await cdpClick(cdp, viewport, navButton('计算明细'), 'Calcs tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('main')?.innerText?.includes('Q35%'))`, 'Calcs Q35% header');
+    await inspectFunctionalTab(cdp, `Calcs quality header (${viewport.name})`, issues);
+
+    // 3. Config tab: verify Winterweave makes Player Chilled visible under Relevant Only, toggle ON & set 30% -> +30% DPS & MoveSpeed, 0 overflow
+    await cdpClick(cdp, viewport, navButton('配置'), 'Config tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-chilled"]'))`, 'Config Self-Chill toggle');
+    await inspectFunctionalTab(cdp, `Config Self-Chill (${viewport.name})`, issues);
+
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-player-chilled"]')`, 'Toggle Player Chilled ON');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-chill-effect"]'))`, 'Self-Chill effect input');
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="config-player-chill-effect"]');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(input, '30');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitForBrowser(cdp, `(() => {
+      const s = window.__WEBPOB_STATE__?.();
+      const persisted = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}');
+      return s && s.calcReady === true &&
+        Number(persisted?.build?.config?.rawInputs?.conditionChilledEffect) === 30;
+    })()`, 'Self-Chill 30% committed');
+    const afterSnap = await settledCalcSnapshot(cdp);
+    const hitDpsRatio = (afterSnap.hitDps || 0) / Math.max(1, beforeSnap.hitDps || 1);
+    if (Math.abs(hitDpsRatio - 1.3) > 0.02) {
+      issues.push(`Expected Winterweave 30% Reverse-Chill to boost Hit DPS by ~1.30x, got ${hitDpsRatio.toFixed(3)}x (${beforeSnap.hitDps} -> ${afterSnap.hitDps})`);
+    }
+    const pageOverflowAfter = await cdp.evaluate(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
+    if (pageOverflowAfter) {
+      issues.push(`Horizontal overflow after enabling Self-Chill on ${viewport.name}`);
+    }
+
+    return { badgeTexts, beforeHitDps: beforeSnap.hitDps, afterHitDps: afterSnap.hitDps, hitDpsRatio };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '', gameFilter = 'all') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -3831,6 +3952,8 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
       (port, viewport) => verifyNativeFeedbackModal(port, viewport)],
     ['both', 'fn-update-notification', 'Top-Right Update Indicator & Changelog Modal (no auto-reload/popup, zh-CN/zh-TW, Desktop/Mobile 0 overflow)',
       (port, viewport) => verifyUpdateNotification(port, viewport)],
+    ['both', 'fn-quality-badges-and-self-chill', 'SkillsTab Per-Active-Gem Quality Badges (F8) + Calcs Q% + ConfigTab Self-Chill Live DPS/RWD (Desktop/Mobile 0 overflow)',
+      (port, viewport) => verifyQualityBadgesAndSelfChill(port, viewport)],
   ];
   const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;
   if (only && !matchedOnly) throw new Error('Unknown functional check: ' + only);

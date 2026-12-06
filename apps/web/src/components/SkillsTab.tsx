@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { resolveSkillGemQualityBadge } from '../utils/skillGemQuality';
 import {
   ArrowLeftRight,
   ArrowUpDown,
@@ -1630,24 +1631,17 @@ export function SkillsTab() {
                             className="pob-input rounded w-12 px-1.5 py-0.5 text-center font-mono text-xs"
                           />
                           {def.category === 'active' && (() => {
-                            const isMainActive =
-                              group.id === build.mainSkillGroupId &&
-                              calc.offence.mainSkillQuality !== undefined &&
-                              calc.offence.mainSkillBaseQuality !== undefined &&
-                              gemInst.quality === calc.offence.mainSkillBaseQuality;
-                            const qualityBonus = isMainActive
-                              ? Math.max(0, calc.offence.mainSkillQuality! - calc.offence.mainSkillBaseQuality!)
-                              : Math.max(0, calc.offence.globalSkillQualityBonus ?? 0);
-                            if (qualityBonus <= 0) return null;
-                            const effectiveQ = gemInst.quality + qualityBonus;
+                            const badge = resolveSkillGemQualityBadge(gemInst, calc.offence);
+                            if (!badge) return null;
+                            const { qualityBonus, effectiveQuality: effectiveQ } = badge;
                             return (
                               <span
                                 data-testid="effective-gem-quality-badge"
                                 title={uiText(
                                   locale,
-                                  `已叠加全局/升华/装备技能品质 +${qualityBonus}%，实际生效品质 ${effectiveQ}%`,
+                                  `已叠加升华/装备/雕像/辅助技能品质 +${qualityBonus}%，实际生效品质 ${effectiveQ}%`,
                                   `Effective quality ${effectiveQ}% (base ${gemInst.quality}% + ${qualityBonus}% from Ascendancy / gear / idols / supports)`,
-                                  `已疊加全域/昇華/裝備技能品質 +${qualityBonus}%，實際生效品質 ${effectiveQ}%`,
+                                  `已疊加昇華/裝備/雕像/輔助技能品質 +${qualityBonus}%，實際生效品質 ${effectiveQ}%`,
                                 )}
                                 className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono text-emerald-300 tabular-nums whitespace-nowrap"
                               >

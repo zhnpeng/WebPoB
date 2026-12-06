@@ -60,7 +60,7 @@ export interface ActiveSkillResolutionResult {
   socketedRules: SocketedGemBonusRule[];
   consumeMatchingSocketBonus: (def: GemDefinition, gemInstanceId?: string) => { qualBonus: number; diallaLevelBonus: number; diallaQualBonus: number; };
   poe1SupportCostMultiplier: number;
-  supportCandidates: { gem: GemDefinition; instance: GemInstance; enabled: boolean; preScaledBySquire?: boolean; }[];
+  supportCandidates: { gem: GemDefinition; instance: GemInstance; enabled: boolean; preScaledBySquire?: boolean; requiredScope?: string; }[];
   supportEffectiveLevels: Map<string, number>;
   triggerAttackDef: GemDefinition | undefined;
   poe2MetaResolution: Poe2MetaGemResolution | null;
@@ -400,7 +400,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
   };
 
   const activeCandidates: Array<{ inst: GemInstance; def: GemDefinition; fromVaalGem?: boolean }> = [];
-  const supportCandidates: Array<{ gem: GemDefinition; instance: GemInstance; enabled: boolean; preScaledBySquire?: boolean }> = [];
+  const supportCandidates: Array<{ gem: GemDefinition; instance: GemInstance; enabled: boolean; preScaledBySquire?: boolean; requiredScope?: string }> = [];
 
   for (const gemInst of mainGroup.gems) {
     if (!gemInst.enabled) continue;
@@ -525,7 +525,11 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       }
     }
   }
-  // Instantiate PoE 1 item-granted pseudo-link supports (`Socketed [Scope] Gems/Skills are Supported by Level X <Support>`)
+  // Instantiate PoE 1 item-granted pseudo-link supports (`Socketed [Scope] Gems/Skills are Supported by Level X <Support>`).
+  // Keep each item-granted support independent with its `requiredScope` and `fromItem: true` so:
+  // 1. Scope filtering happens AFTER the real active skill (`mainActiveSkillIndex` / Vaal / delegation) is chosen.
+  // 2. Effective (level, quality) comparison follows upstream PoB1 `CalcSetup.lua:440` (`addBestSupport`),
+  //    never grafting physical gem quality or `+Level of Socketed Support Gems` onto an item-granted support.
   if (build.game === 'poe1' && slotItem) {
     const LEGACY_SUPPORT_ALIASES: Record<string, string> = {
       poison: 'Chance to Poison',
@@ -535,28 +539,14 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       'weapon elemental damage': 'Elemental Damage with Attacks',
       'hypothermia': 'Hypothermia',
     };
-    const activeMatchesScope = (scopeRaw: string): boolean => {
-      const scope = scopeRaw.trim().toLowerCase();
-      if (!scope || scope === 'skill') return true;
-      const candidateActive = activeCandidates[0]?.def;
-      if (!candidateActive) return true;
-      const tags = new Set(candidateActive.tags.map((t) => t.toLowerCase()));
-      if (scope === 'attack') return (candidateActive.modFlags & ModFlag.Attack) !== 0 || tags.has('attack');
-      if (scope === 'spell') return (candidateActive.modFlags & ModFlag.Spell) !== 0 || tags.has('spell');
-      if (scope === 'melee') return (candidateActive.modFlags & ModFlag.Melee) !== 0 || tags.has('melee');
-      if (scope === 'projectile') return (candidateActive.modFlags & ModFlag.Projectile) !== 0 || tags.has('projectile');
-      if (scope === 'bow') return (candidateActive.modFlags & ModFlag.Bow) !== 0 || tags.has('bow');
-      if (scope === 'trap and mine') return tags.has('trap') || tags.has('mine');
-      return tags.has(scope);
-    };
-    const existingById = new Map(supportCandidates.map((s) => [s.gem.id, s]));
+    let itemSupSeq = 0;
     for (const rawLine of [...slotItem.implicits, ...slotItem.explicits]) {
       const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
       const mSup = clean.match(
         /^Socketed (?:(Attack|Spell|Skill|Melee|Projectile|Bow|Minion|Trap and Mine|Trap|Mine|Movement|Vaal|Aura|Curse|Warcry|Golem|Fire|Cold|Lightning|Chaos|Physical) )?(?:Gems|Skills) are Supported by Level (\d+) (.+)$/i,
       );
       if (!mSup) continue;
-      if (mSup[1] && !activeMatchesScope(mSup[1])) continue;
+      const requiredScope = mSup[1]?.trim().toLowerCase() || undefined;
       const supLevel = Math.max(1, Math.min(40, Number(mSup[2])));
       const strippedName = mSup[3]!.trim().replace(/\s+Support$/i, '');
       const canonicalSupName = LEGACY_SUPPORT_ALIASES[strippedName.toLowerCase()] ?? strippedName;
@@ -567,17 +557,10 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       ];
       const supDef = supCandidates.find((d) => d && d.category === 'support');
       if (!supDef) continue;
-      const existing = existingById.get(supDef.id);
-      if (existing) {
-        if (supLevel > existing.instance.level) {
-          existing.instance = { ...existing.instance, level: supLevel };
-        }
-        continue;
-      }
-      const entry = {
+      supportCandidates.push({
         gem: supDef,
         instance: {
-          instanceId: `item_sup_${slotItem.id}_${supDef.id}`,
+          instanceId: `item_sup_${slotItem.id}_${supDef.id}_${itemSupSeq++}`,
           gemId: supDef.id,
           level: supLevel,
           quality: 0,
@@ -586,9 +569,8 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         },
         enabled: true,
         preScaledBySquire: true,
-      };
-      existingById.set(supDef.id, entry);
-      supportCandidates.push(entry);
+        requiredScope,
+      });
     }
   }
 
@@ -608,20 +590,25 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
 
   // Tree-granted supports (for example Tukohama) support attacks socketed in
   // the specified equipment slot, including when a disabled copy is present.
-  if (build.game === 'poe1' && mainGroup.slot && activeCandidates.some((candidate) =>
-    (candidate.def.modFlags & ModFlag.Attack) !== 0)) {
+  if (build.game === 'poe1' && mainGroup.slot) {
     for (const [name] of skillDb.entriesByPrefix(`ExtraSupport:${mainGroup.slot}:`)) {
       const level = skillDb.sum('BASE', name);
       const supportName = name.slice(`ExtraSupport:${mainGroup.slot}:`.length);
       const definition = resolveGemFromPobRef('poe1', { nameSpec: supportName });
       if (level <= 0 || definition?.category !== 'support') continue;
-      const existing = supportCandidates.find((candidate) => candidate.gem.id === definition.id);
-      if (existing && existing.instance.level >= level) continue;
-      if (existing) supportCandidates.splice(supportCandidates.indexOf(existing), 1);
-      supportCandidates.push({ gem: definition, enabled: true, instance: {
-        instanceId: `tree-support-${definition.id}`, gemId: definition.id,
-        level, quality: 0, enabled: true, fromItem: true,
-      } });
+      supportCandidates.push({
+        gem: definition,
+        enabled: true,
+        requiredScope: 'attack',
+        instance: {
+          instanceId: `tree-support-${definition.id}`,
+          gemId: definition.id,
+          level,
+          quality: 0,
+          enabled: true,
+          fromItem: true,
+        },
+      });
     }
   }
 
@@ -695,9 +682,26 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const supportCompatDef = activeDef.skillData?.usesDefaultSkillFlags
       ? activeCandidates[0]?.def ?? activeDefForSupportCompat
       : activeDefForSupportCompat;
+    const activeMatchesItemSupportScope = (scopeRaw: string | undefined, targetDef: GemDefinition): boolean => {
+      if (!scopeRaw) return true;
+      const scope = scopeRaw.trim().toLowerCase();
+      if (!scope || scope === 'skill') return true;
+      const tags = new Set(targetDef.tags.map((t) => t.toLowerCase()));
+      if (scope === 'attack') return (targetDef.modFlags & ModFlag.Attack) !== 0 || tags.has('attack');
+      if (scope === 'spell') return (targetDef.modFlags & ModFlag.Spell) !== 0 || tags.has('spell');
+      if (scope === 'melee') return (targetDef.modFlags & ModFlag.Melee) !== 0 || tags.has('melee');
+      if (scope === 'projectile') return (targetDef.modFlags & ModFlag.Projectile) !== 0 || tags.has('projectile');
+      if (scope === 'bow') return (targetDef.modFlags & ModFlag.Bow) !== 0 || tags.has('bow');
+      if (scope === 'trap and mine') return tags.has('trap') || tags.has('mine');
+      if (scope === 'vaal') return tags.has('vaal') || /^vaal\s+/i.test(targetDef.name.en);
+      return tags.has(scope);
+    };
+    const scopedSupportCandidates = supportCandidates.filter((entry) =>
+      activeMatchesItemSupportScope(entry.requiredScope, activeDef!),
+    );
     const supportResolution = resolveCompatibleSupports(
       supportCompatDef,
-      activeDef.id === 'poe2_bloodbarrierplayer' ? [] : supportCandidates,
+      activeDef.id === 'poe2_bloodbarrierplayer' ? [] : scopedSupportCandidates,
       { activeInstance: chosen.inst },
     );
     if (build.game === 'poe2') {
@@ -1024,13 +1028,40 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       baseBuses.playerDb.sum('BASE', 'GemLevelSup:non-exceptional'),
     );
 
+    // Resolve effective (level, quality) independently for every compatible support source
+    // (physical gem vs item/tree-granted `fromItem` support) and pick ONE complete winning source
+    // per support id (`level` desc, tie-break `quality` desc; Awakened supersedes base), matching
+    // upstream PoB1 `CalcSetup.lua:440` (`addBestSupport`).
+    interface ResolvedSupportChoice {
+      supEntry: (typeof supportResolution.compatible)[number];
+      def: GemDefinition;
+      lower: string;
+      supSock: { qualBonus: number; diallaLevelBonus: number; diallaQualBonus: number };
+      effSupLevel: number;
+      effSupQuality: number;
+    }
+    const resolvedCompatibleSupports: ResolvedSupportChoice[] = [];
     for (const supEntry of supportResolution.compatible) {
       const def = supEntry.gem as GemDefinition;
       const gemInst = supEntry.instance;
+      const lower = def.name.en.trim().toLowerCase().replace(/\s+support$/i, '');
       const isSquireBridged = Boolean(
         (supEntry as { preScaledBySquire?: boolean }).preScaledBySquire,
       );
-      const supSock = isSquireBridged || gemInst.fromItem
+      if (gemInst.fromItem) {
+        // Item-granted / tree-granted pseudo-link supports have fixed level and 0 quality:
+        // they never receive socketed or global +Level/+Quality or Dialla's socket bonuses.
+        resolvedCompatibleSupports.push({
+          supEntry,
+          def,
+          lower,
+          supSock: { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 },
+          effSupLevel: Math.min(40, Math.max(1, gemInst.level)),
+          effSupQuality: 0,
+        });
+        continue;
+      }
+      const supSock = isSquireBridged
         ? { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 }
         : consumeMatchingSocketBonus(def, gemInst.instanceId);
       const explicitSupCorrupted = (gemInst as { corrupted?: boolean }).corrupted;
@@ -1046,7 +1077,6 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       const supBonus = isSquireBridged
         ? resolveGemBonuses(def, baseBuses.playerDb, [], { isCorrupted: supIsCorrupted })
         : resolveGemBonuses(def, baseBuses.playerDb, socketedRules, { isCorrupted: supIsCorrupted });
-      const lower = def.name.en.trim().toLowerCase().replace(/\s+support$/i, '');
       const isExceptionalSupport =
         lower === 'empower' ||
         lower === 'awakened empower' ||
@@ -1064,6 +1094,42 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         Math.max(1, gemInst.level + supBonus.levelBonus + extraNonExc + extraCritSupLv + supSock.diallaLevelBonus),
       );
       const effSupQuality = gemInst.quality + supBonus.qualityBonus + supSock.diallaQualBonus;
+      resolvedCompatibleSupports.push({ supEntry, def, lower, supSock, effSupLevel, effSupQuality });
+    }
+
+    const bestSupports: ResolvedSupportChoice[] = [];
+    for (const candidate of resolvedCompatibleSupports) {
+      let replacedOrSuperseded = false;
+      const candBaseLower = candidate.lower.startsWith('awakened ') ? candidate.lower.slice(9) : null;
+      for (let idx = 0; idx < bestSupports.length; idx++) {
+        const other = bestSupports[idx]!;
+        const otherBaseLower = other.lower.startsWith('awakened ') ? other.lower.slice(9) : null;
+        if (candidate.def.id === other.def.id) {
+          replacedOrSuperseded = true;
+          if (
+            candidate.effSupLevel > other.effSupLevel ||
+            (candidate.effSupLevel === other.effSupLevel && candidate.effSupQuality > other.effSupQuality)
+          ) {
+            bestSupports[idx] = candidate;
+          }
+          break;
+        }
+        if (candBaseLower && candBaseLower === other.lower) {
+          replacedOrSuperseded = true;
+          bestSupports[idx] = candidate;
+          break;
+        }
+        if (otherBaseLower && otherBaseLower === candidate.lower) {
+          replacedOrSuperseded = true;
+          break;
+        }
+      }
+      if (!replacedOrSuperseded) {
+        bestSupports.push(candidate);
+      }
+    }
+
+    for (const { def, lower, supSock, effSupLevel, effSupQuality } of bestSupports) {
       supportEffectiveLevels.set(def.id, effSupLevel);
       if (build.game === 'poe1') {
         poe1SupportCostMultiplier *= Number(resolveGemLevelEntry(def, effSupLevel)?.skillData?.supportCostMultiplier ??
@@ -1649,4 +1715,204 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     activeCandidates, socketedRules, consumeMatchingSocketBonus, poe1SupportCostMultiplier,
     supportCandidates, supportEffectiveLevels, triggerAttackDef, poe2MetaResolution,
   };
+}
+
+/**
+ * Computes the exact effective quality bonus (`effectiveQuality - baseQuality`) for EVERY
+ * active gem instance across all skill groups (global + Ascendancy + gear/idols + slot-filtered
+ * socketed rules + Dialla's socket bonuses + compatible linked Enhance / Dialla's Desire supports).
+ * Keyed by `GemInstance.instanceId` so UI quality badges never conflate sibling active gems or
+ * lose local/support quality bonuses on non-main skill groups.
+ */
+export function computeAllActiveGemQualityBonuses(
+  build: Build,
+  playerDb: ModDB,
+  mainGroup?: SkillGroup,
+  mainOffence?: Pick<
+    import('@webpob/core').CalcOffenceOutput,
+    'mainSkillGemInstanceId' | 'mainSkillQuality' | 'mainSkillBaseQuality'
+  >,
+): Record<string, number> {
+  const bonuses: Record<string, number> = {};
+  const gemcraftNonExceptionalBonus = Math.round(playerDb.sum('BASE', 'GemLevelSup:non-exceptional'));
+
+  for (const group of build.skills) {
+    const slotItem =
+      group.slot && build.equipped[group.slot]
+        ? build.items[build.equipped[group.slot]!]
+        : undefined;
+    const socketedRules = slotItem
+      ? parseSocketedGemBonuses([...slotItem.implicits, ...slotItem.explicits])
+      : [];
+
+    const slotSocketColors: string[] = [];
+    let isDiallasMalefaction = false;
+    if (build.game === 'poe1' && slotItem) {
+      isDiallasMalefaction = [...slotItem.implicits, ...slotItem.explicits].some((line) =>
+        /^Gems Socketed in Red Sockets have \+\d+ to Level$/i.test(line),
+      );
+      if (slotItem.sockets) {
+        for (const ch of slotItem.sockets.toUpperCase()) {
+          if (ch === 'R' || ch === 'G' || ch === 'B' || ch === 'W' || ch === 'A') {
+            slotSocketColors.push(ch);
+          }
+        }
+      } else {
+        let defaultCol: string | null = null;
+        if (slotItem.armourStats) {
+          const a = slotItem.armourStats.armour ?? 0;
+          const e = slotItem.armourStats.evasion ?? 0;
+          const es = slotItem.armourStats.energyShield ?? 0;
+          if (a >= e && a >= es && a > 0) defaultCol = 'R';
+          else if (e >= a && e >= es && e > 0) defaultCol = 'G';
+          else if (es > 0) defaultCol = 'B';
+        } else if (slotItem.weaponStats) {
+          const wt = slotItem.weaponStats.weaponType;
+          if (wt === 'Wand' || wt === 'Staff') defaultCol = 'B';
+          else if (wt === 'Bow' || wt === 'Claw' || wt === 'Dagger') defaultCol = 'G';
+          else defaultCol = 'R';
+        }
+        if (defaultCol) {
+          for (let i = 0; i < 6; i++) slotSocketColors.push(defaultCol);
+        }
+      }
+    }
+    const gemSocketColorByInstance = new Map<string, string>();
+    if (build.game === 'poe1' && slotSocketColors.length > 0) {
+      let sockCursor = 0;
+      for (const gm of group.gems) {
+        if (gm.fromItem) continue;
+        const col = slotSocketColors[sockCursor];
+        if (col) gemSocketColorByInstance.set(gm.instanceId, col);
+        sockCursor++;
+      }
+    }
+    const computeSocketBonus = (
+      def: GemDefinition,
+      gemInstanceId: string,
+    ): { qualBonus: number; diallaLevelBonus: number; diallaQualBonus: number } => {
+      if (build.game !== 'poe1' || !slotItem || slotSocketColors.length === 0) {
+        return { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 };
+      }
+      const colorKey = def.color === 'red' ? 'R' : def.color === 'green' ? 'G' : def.color === 'blue' ? 'B' : null;
+      const sockCol = gemSocketColorByInstance.get(gemInstanceId);
+      const qualBonus = colorKey && sockCol === colorKey ? 10 : 0;
+      let diallaLevelBonus = 0;
+      let diallaQualBonus = 0;
+      if (isDiallasMalefaction) {
+        let redLv = 2;
+        let greenQual = 30;
+        for (const rawL of [...slotItem.implicits, ...slotItem.explicits]) {
+          const cl = rawL.replace(/^\{[^}]*\}/g, '').trim();
+          const mRed = cl.match(/^Gems Socketed in Red Sockets have \+(\d+) to Level$/i);
+          if (mRed) redLv = Number(mRed[1]);
+          const mGreen = cl.match(/^Gems Socketed in Green Sockets have \+(\d+)% Quality$/i);
+          if (mGreen) greenQual = Number(mGreen[1]);
+        }
+        if (sockCol === 'R' || (!sockCol && colorKey === 'R')) diallaLevelBonus = redLv;
+        else if (sockCol === 'G' || (!sockCol && colorKey === 'G')) diallaQualBonus = greenQual;
+      }
+      return { qualBonus, diallaLevelBonus, diallaQualBonus };
+    };
+
+    const groupSupports: Array<{ gem: GemDefinition; instance: GemInstance; enabled: boolean }> = [];
+    for (const gm of group.gems) {
+      if (!gm.enabled) continue;
+      const gd = getGemById(build.game, gm.gemId);
+      if (gd?.category === 'support') {
+        groupSupports.push({ gem: gd, instance: gm, enabled: true });
+      }
+    }
+
+    for (const gemInst of group.gems) {
+      const def = getGemById(build.game, gemInst.gemId);
+      if (!def || def.category !== 'active') continue;
+      if (
+        group.id === mainGroup?.id &&
+        mainOffence?.mainSkillGemInstanceId &&
+        gemInst.instanceId === mainOffence.mainSkillGemInstanceId &&
+        mainOffence.mainSkillQuality !== undefined &&
+        mainOffence.mainSkillBaseQuality !== undefined
+      ) {
+        bonuses[gemInst.instanceId] = Math.max(
+          0,
+          mainOffence.mainSkillQuality - mainOffence.mainSkillBaseQuality,
+        );
+        continue;
+      }
+      if (gemInst.fromItem) {
+        bonuses[gemInst.instanceId] = 0;
+        continue;
+      }
+      const sock = computeSocketBonus(def, gemInst.instanceId);
+      const explicitCorrupted = (gemInst as { corrupted?: boolean }).corrupted;
+      const isCorrupted =
+        explicitCorrupted !== undefined
+          ? explicitCorrupted
+          : Boolean(
+              (build.game === 'poe1' && (gemInst.level >= 21 || gemInst.quality >= 21)) ||
+                def.tags.some((t) => t.toLowerCase() === 'vaal') ||
+                (build.game === 'poe1' &&
+                  socketedRules.some((r) => r.filterKey.split('+').includes('corrupted'))),
+            );
+      const activeBonus = resolveGemBonuses(def, playerDb, socketedRules, { isCorrupted });
+
+      let supportQualBonus = 0;
+      if (groupSupports.length > 0) {
+        const compat = resolveCompatibleSupports(def, groupSupports, { activeInstance: gemInst });
+        const bestEnhanceByLower = new Map<string, number>();
+        for (const supEntry of compat.compatible) {
+          const sDef = supEntry.gem;
+          const sInst = supEntry.instance;
+          const lower = sDef.name.en.trim().toLowerCase().replace(/\s+support$/i, '');
+          const sSock = sInst.fromItem
+            ? { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 }
+            : computeSocketBonus(sDef, sInst.instanceId);
+          const sExplicitCorrupted = (sInst as { corrupted?: boolean }).corrupted;
+          const sCorrupted =
+            sExplicitCorrupted !== undefined
+              ? sExplicitCorrupted
+              : Boolean(
+                  sInst.level >= 21 ||
+                    sInst.quality >= 21 ||
+                    (/^awakened\s+/i.test(sDef.name.en) && sInst.level >= 6),
+                );
+          const sBonus = sInst.fromItem
+            ? { levelBonus: 0, qualityBonus: 0 }
+            : resolveGemBonuses(sDef, playerDb, socketedRules, { isCorrupted: sCorrupted });
+          const isExceptional =
+            lower === 'empower' ||
+            lower === 'awakened empower' ||
+            lower === 'enhance' ||
+            lower === 'awakened enhance' ||
+            lower === 'enlighten' ||
+            lower === 'awakened enlighten';
+          const extraNonExc = !sInst.fromItem && !isExceptional ? gemcraftNonExceptionalBonus : 0;
+          const effSupLv = sInst.fromItem
+            ? Math.min(40, Math.max(1, sInst.level))
+            : Math.min(40, Math.max(1, sInst.level + sBonus.levelBonus + extraNonExc + sSock.diallaLevelBonus));
+
+          if (lower === 'enhance' || lower === 'awakened enhance') {
+            const qGrant = Math.max(0, effSupLv - 1) * 8;
+            const prev = bestEnhanceByLower.get('enhance') ?? 0;
+            if (qGrant > prev) bestEnhanceByLower.set('enhance', qGrant);
+          } else if (build.game === 'poe2') {
+            const supLvCmods = resolveGemLevelEntry(sDef, effSupLv)?.compiledMods ?? sDef.compiledMods ?? [];
+            for (const cm of supLvCmods) {
+              if (cm.name === 'SupportedGemQuality' && cm.type === 'BASE' && typeof cm.value === 'number') {
+                supportQualBonus += cm.value;
+              }
+            }
+          }
+        }
+        supportQualBonus += bestEnhanceByLower.get('enhance') ?? 0;
+      }
+
+      bonuses[gemInst.instanceId] = Math.max(
+        0,
+        activeBonus.qualityBonus + supportQualBonus + sock.diallaQualBonus + sock.qualBonus,
+      );
+    }
+  }
+  return bonuses;
 }

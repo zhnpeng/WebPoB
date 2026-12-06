@@ -880,7 +880,7 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
             Math.max(0.001, (1 + cryDb.sum('INC', ['CooldownRecovery', 'WarcryCooldownRecoveryRate'], 0, cryKw) / 100) * cryDb.more('CooldownRecovery', 0, cryKw));
           if (storedUses <= 1) cooldown = Math.ceil(cooldown / 0.033) * 0.033;
           const castTime = autoexerted || cryDb.flag('InstantWarcry', 0, cryKw) ? 0 : Math.max(0.033,
-            (gd.castTime ?? 0.8) / (Math.max(0.001, 1 + cryDb.sum('INC', 'WarcrySpeed', 0, cryKw) / 100) * cryDb.more('WarcrySpeed', 0, cryKw) * exertActionSpeed));
+            (gd.castTime ?? 0.8) / Math.max(0.001, Math.max(0.001, 1 + cryDb.sum('INC', 'WarcrySpeed', 0, cryKw) / 100) * cryDb.more('WarcrySpeed', 0, cryKw) * exertActionSpeed));
           const uptime = Math.min(1, exerts * storedUses / Math.max(0.001, exertAttackRate * (cooldown + castTime)));
           exertingWarcries.set(wn, warcryModeMax ? 1 : uptime);
         }

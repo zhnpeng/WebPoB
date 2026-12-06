@@ -255,8 +255,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       skillDb.more('SealRepeatPenalty', flags, kwFlags);
     const castSpeedMod = Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
       skillDb.more('Speed', flags, kwFlags);
-    const actionSpeed = Math.max(skillDb.max('MinimumActionSpeed', flags, kwFlags) ?? 0,
-      100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags)) / 100;
+    const actionSpeed = calcActionSpeedMod(skillDb, build.game, flags, kwFlags);
     if (sealFrequency > 0 && actionSpeed > 0) {
       const extraHits = sealGainMod / sealFrequency * (activeDef.castTime ?? 0.75) /
         (1.1 * castSpeedMod * actionSpeed) * sealRepeatMod;
@@ -866,7 +865,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       channelDb.more('Speed', channelFlags, channelKw);
     const illusions = (build.config.usePowerCharges && (build.config.powerCharges ?? 0) > 0 ? 3 : 1) *
       Math.max(1, poe2MetaResolution?.metaGem?.count ?? 1);
-    const channelActionSpeed = Math.max(0.01, 1 + channelDb.sum('INC', 'ActionSpeed', channelFlags, channelKw) / 100);
+    const channelActionSpeed = calcActionSpeedMod(channelDb, build.game, channelFlags, channelKw);
     speedExact = 0.7 * channelSpeedMult * channelActionSpeed * illusions;
   }
   const sustainedFocus = martialArtistOption(build, 'hollowBellsTriggerDps') &&

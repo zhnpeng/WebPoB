@@ -1,6 +1,7 @@
 /** FullDPS group evaluation and strongest non-stacking ailment aggregation. */
 import { type Build, type CalcDefenceOutput, type CalcOffenceOutput, type Item } from '@webpob/core';
 import { getGemById } from '@webpob/data';
+import { computeAllActiveGemQualityBonuses } from './activeSkillResolver.js';
 import { getActiveEquippedItems, mergeModDbInto } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from './poe2/martialArtistRuntime.js';
@@ -268,6 +269,13 @@ export function aggregateFullDps(
       mainResult.offence.fullDpsBreakdown = breakdown;
     }
   }
+
+  mainResult.offence.activeGemQualityBonusByInstanceId = computeAllActiveGemQualityBonuses(
+    build,
+    baseBuses.playerDb,
+    mainGroup,
+    mainResult.offence,
+  );
 
   return mainResult.offence;
 }

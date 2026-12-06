@@ -438,6 +438,7 @@ function computeGroupOffence(
         minionRes.total.skillDotDps,
       offence: {
         mainSkillName: activeDef.name,
+        ...(chosenActiveInst?.instanceId ? { mainSkillGemInstanceId: chosenActiveInst.instanceId } : {}),
         mainSkillLevel: activeLevel,
         mainSkillBaseLevel: activeBaseLevel,
         mainSkillQuality: activeQuality,
@@ -2219,6 +2220,7 @@ function computeGroupOffence(
     attackCritRate: isAttack ? hitRateForDps * hitChance / 100 * critChance / 100 : 0,
     offence: {
       mainSkillName: activeDef.name,
+      ...(chosenActiveInst?.instanceId ? { mainSkillGemInstanceId: chosenActiveInst.instanceId } : {}),
       mainSkillLevel: activeLevel,
       mainSkillBaseLevel: activeBaseLevel,
       mainSkillQuality: activeQuality,

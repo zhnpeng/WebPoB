@@ -937,7 +937,7 @@ export function analyzeConfigRelevance(
       '冰牙指環',
     ],
     mechanicallyRelevant:
-      /winterweave|sierran inheritance|call of the void|fulcrum|auxium|icefang orbit|effect of chill on you is reversed|while you are chilled|while chilled|on chilled ground|reduced effect of chill on you|unaffected by chill|冬织|冬織|冬日之织|冬日之織|山岭的传承|山嶺的傳承|虚空召唤|虛空召喚|支点|支點|冰牙指环|冰牙指環|冰缓效果反转|冰緩效果反轉/.test(
+      /winterweave|sierran inheritance|call of the void|fulcrum|auxium|icefang orbit|effect of chill on you is reversed|while you are chilled|while chilled|on chilled ground|(?:increased|reduced) effect of chill on you|unaffected by chill|冬织|冬織|冬日之织|冬日之織|山岭的传承|山嶺的傳承|虚空召唤|虛空召喚|支点|支點|冰牙指环|冰牙指環|冰缓效果反转|冰緩效果反轉/.test(
         sig.corpus,
       ),
     isCustomized:

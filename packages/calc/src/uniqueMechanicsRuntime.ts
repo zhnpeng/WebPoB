@@ -1017,8 +1017,29 @@ export function evaluatePreStatBuildEnablingUniques(
     appliedSources,
   };
 
-  if (crystallisedOmniscienceActive && !ctx.deferOmniscience) {
-    resolveCrystallisedOmniscience(db, result, ctx.classBaseAttributes);
+  if (crystallisedOmniscienceActive) {
+    if (ctx.deferOmniscience) {
+      // Lock Str/Dex/Int to class base values and set the CrystallisedOmniscience flag
+      // IMMEDIATELY before Flasks, Auras, Watcher's Eye, and PerStat modifiers run so no
+      // equipment Str/Dex/Int leaks into prematurely baked AuraEffect / FlaskEffect values,
+      // while leaving raw BASE/INC/MORE attribute mods in `db` for final Omniscience
+      // aggregation in `resolveCrystallisedOmniscience` after `primeSetupConfig`.
+      const src = 'Unique: Crystallised Omniscience';
+      const baseStr = inferClassBaseAttr(db, 'Str', ctx.classBaseAttributes?.str);
+      const baseDex = inferClassBaseAttr(db, 'Dex', ctx.classBaseAttributes?.dex);
+      const baseInt = inferClassBaseAttr(db, 'Int', ctx.classBaseAttributes?.int);
+      if (!hasStatSource(db, 'Str', 'OVERRIDE', src)) {
+        db.addMod(mkMod('Str', 'OVERRIDE', baseStr, src));
+        db.addMod(mkMod('Dex', 'OVERRIDE', baseDex, src));
+        db.addMod(mkMod('Int', 'OVERRIDE', baseInt, src));
+      }
+      if (!db.flag('CrystallisedOmniscience')) {
+        db.addMod(mkMod('CrystallisedOmniscience', 'FLAG', true, src));
+      }
+      result.restoredBaseAttributes = { str: baseStr, dex: baseDex, int: baseInt };
+    } else {
+      resolveCrystallisedOmniscience(db, result, ctx.classBaseAttributes);
+    }
   }
 
   return result;
@@ -1040,26 +1061,39 @@ export function resolveCrystallisedOmniscience(
   const baseDex = inferClassBaseAttr(db, 'Dex', classBaseAttributes?.dex);
   const baseInt = inferClassBaseAttr(db, 'Int', classBaseAttributes?.int);
 
-  // Sum signed non-base attribute flat modifiers across Str/Dex/Int with multi-attribute
-  // provenance (`omniDiv: 2 | 3`) so `+all Attributes`, dual attributes, `% increased Attributes`,
-  // and `% reduced Attributes` (e.g. Runegraft of the Fortress) each apply to Omniscience once.
-  const nonBaseAttrFlat = db.sumOmni('BASE', ['Str', 'Dex', 'Int']) - baseStr - baseDex - baseInt;
-  const omniFlat = Math.max(0, db.sum('BASE', ['Omniscience', 'Omni']) + nonBaseAttrFlat);
-  const omniInc = db.sum('INC', ['Omniscience', 'Omni']) + db.sumOmni('INC', ['Str', 'Dex', 'Int']);
-  const omniMore = db.more(['Omniscience', 'Omni']) * db.moreOmni(['Str', 'Dex', 'Int']);
-  const omniscienceTotal = Math.max(
-    0,
-    Math.floor(omniFlat * Math.max(0, 1 + omniInc / 100) * omniMore + 1e-9),
-  );
+  // Restore Str/Dex/Int strictly to class base values (idempotent if locked early during setup)
+  if (!hasStatSource(db, 'Str', 'OVERRIDE', src)) {
+    db.addMod(mkMod('Str', 'OVERRIDE', baseStr, src));
+    db.addMod(mkMod('Dex', 'OVERRIDE', baseDex, src));
+    db.addMod(mkMod('Int', 'OVERRIDE', baseInt, src));
+  }
+  if (!db.flag('CrystallisedOmniscience')) {
+    db.addMod(mkMod('CrystallisedOmniscience', 'FLAG', true, src));
+  }
 
-  // Restore Str/Dex/Int strictly to class base values
-  db.addMod(mkMod('Str', 'OVERRIDE', baseStr, src));
-  db.addMod(mkMod('Dex', 'OVERRIDE', baseDex, src));
-  db.addMod(mkMod('Int', 'OVERRIDE', baseInt, src));
+  // Two-pass evaluation aligning with upstream PoB1 `CalcPerform.lua:493`:
+  // `output.Omni = max(round(calcLib.val(modDB, "Omni")), 0)`.
+  // Sum signed non-base attribute flat/inc/more modifiers across Str/Dex/Int with multi-attribute
+  // provenance (`omniDiv: 2 | 3`, `omniGroupId`) so `+all Attributes`, dual attributes, `% increased/reduced
+  // Attributes` (e.g. Runegraft of the Fortress), and `% more Attributes` each apply once.
+  let omniscienceTotal = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    const nonBaseAttrFlat = db.sumOmni('BASE', ['Str', 'Dex', 'Int']) - baseStr - baseDex - baseInt;
+    const omniFlat = Math.max(0, db.sum('BASE', ['Omniscience', 'Omni']) + nonBaseAttrFlat);
+    const omniInc = db.sum('INC', ['Omniscience', 'Omni']) + db.sumOmni('INC', ['Str', 'Dex', 'Int']);
+    const omniMore = db.more(['Omniscience', 'Omni']) * db.moreOmni(['Str', 'Dex', 'Int']);
+    omniscienceTotal = Math.max(
+      0,
+      Math.round(omniFlat * Math.max(0, 1 + omniInc / 100) * omniMore),
+    );
+    db.setStat('Omniscience', omniscienceTotal);
+    db.setStat('Omni', omniscienceTotal);
+  }
 
-  db.addMod(mkMod('CrystallisedOmniscience', 'FLAG', true, src));
   db.addMod(mkMod('Omniscience', 'OVERRIDE', omniscienceTotal, src));
+  db.addMod(mkMod('Omni', 'OVERRIDE', omniscienceTotal, src));
   db.setStat('Omniscience', omniscienceTotal);
+  db.setStat('Omni', omniscienceTotal);
 
   const resDiv = Math.max(1, preUniqueRes.omniResDivisor ?? 15);
   const penDiv = Math.max(1, preUniqueRes.omniPenDivisor ?? 15);

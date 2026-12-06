@@ -207,6 +207,19 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       if ((o.FullDPS ?? 0) > 0 && out.offence.fullDps !== undefined) {
         expectWithinPct(out.offence.fullDps, o.FullDPS!, 0.5, 1);
       }
+      if (
+        (snap.id === 'poe1_winterweave_self_chill' ||
+          snap.id === 'poe2_self_chill_move_speed' ||
+          snap.id === 'poe1_overcapped_suppression_chill_avoid') &&
+        o.EffectiveMovementSpeedMod !== undefined
+      ) {
+        expectWithinPct(
+          out.defence.movementSpeedPct,
+          Math.round(o.EffectiveMovementSpeedMod * 100),
+          0.5,
+          1,
+        );
+      }
     });
   }
 });

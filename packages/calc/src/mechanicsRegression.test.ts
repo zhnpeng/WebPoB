@@ -46,6 +46,9 @@ import { computeDeflectChance, computeIncomingEvadeChance } from './calcDefence.
 import { evaluatePersistentBuffAndStanceSkills } from './multiPartAndMetaRuntime.js';
 import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
 import { computeMinionGroupOffence } from './minionOffenceEngine.js';
+import { calcActionSpeedMod } from './calcSharedHelpers.js';
+import { countPoe2EquipmentAugments, resolveItemEffectiveStats } from './localItem.js';
+import { parseModLines } from './modParser.js';
 
 describe('Conversion hardening mechanism regressions', () => {
   const cmod = (name: string, value: number | boolean, type: CompiledGemMod['type'] = 'BASE'): CompiledGemMod =>
@@ -6329,6 +6332,485 @@ Implicits: 2
       // Pathfinder Relentless Pursuit ignores negative slow (-30%) while STILL applying positive reversed chill (+30%)
       expect(poe2RelentlessSlow.offence.speed).toBe(poe2Neutral.offence.speed);
       expect(poe2RelentlessReversed.offence.speed / poe2Neutral.offence.speed).toBeCloseTo(1.3, 2);
+    });
+  });
+
+  describe('v0.5.4 Round 2 audit closure regressions (F1-F12)', () => {
+    it('F1 & F9: CN/TW/EN Panther Idol only unlocks Idol Bonded (+8% Chaos Res) and never unlocks sibling non-Idol Emergent Possibility (+13% Chaos Res), plus TW countPoe2EquipmentAugments parity', () => {
+      const makeMixedRobe = (pantherName: string, extraUnknownRune = false): Item => {
+        const rawLines = [
+          'Rarity: RARE',
+          'Mixed Bonded Robe',
+          'Silk Robe',
+          `Sockets: ${extraUnknownRune ? 'S S S' : 'S S'}`,
+          `Rune: ${pantherName}`,
+          'Rune: Emergent Possibility',
+          ...(extraUnknownRune ? ['Rune: Unreleased Custom Rune'] : []),
+          'Implicits: 2',
+          '{rune}Bonded: +8% to Chaos Resistance',
+          '{rune}Bonded: +13% to Chaos Resistance',
+          'Idols socketed in this item gain the benefits of their Bonded modifiers',
+        ];
+        return {
+          id: 'body_mixed_bonded',
+          name: 'Mixed Bonded Robe',
+          baseName: 'Silk Robe',
+          rarity: 'RARE',
+          slotType: 'Body Armour',
+          quality: 0,
+          runes: extraUnknownRune
+            ? [pantherName, 'Emergent Possibility', 'Unreleased Custom Rune']
+            : [pantherName, 'Emergent Possibility'],
+          implicits: [
+            '{rune}Bonded: +8% to Chaos Resistance',
+            '{rune}Bonded: +13% to Chaos Resistance',
+          ],
+          explicits: ['Idols socketed in this item gain the benefits of their Bonded modifiers'],
+          rawText: rawLines.join('\n'),
+        };
+      };
+
+      const poe2Base = createEmptyBuild('poe2');
+      const runMixed = (pantherName: string, extraUnknownRune = false) => {
+        const body = makeMixedRobe(pantherName, extraUnknownRune);
+        return calculateBuild({
+          ...poe2Base,
+          level: 90,
+          classId: 'sorceress',
+          ascendancyId: 'None',
+          items: { [body.id]: body },
+          equipped: { 'Body Armour': body.id },
+          skills: [
+            {
+              id: 'sg_spark',
+              label: 'Spark',
+              enabled: true,
+              gems: [{ instanceId: 'g_spark', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true }],
+            },
+          ],
+          mainSkillGroupId: 'sg_spark',
+        });
+      };
+
+      // Full calculateBuild (both refreshed path and non-refreshed unknown-rune path): strictly +8% (NOT +21%)
+      expect(runMixed('Panther Idol').defence.chaosResist).toBe(8);
+      expect(runMixed('黑豹雕像').defence.chaosResist).toBe(8);
+      expect(runMixed('黑豹神像').defence.chaosResist).toBe(8);
+      expect(runMixed('黑豹雕像', true).defence.chaosResist).toBe(8);
+      expect(runMixed('Panther Idol', true).defence.chaosResist).toBe(8);
+
+      // Direct resolveItemEffectiveStats on aggregated Bonded (+21% = +8% Idol + +13% non-Idol): splits cleanly
+      const aggregatedBody: Item = {
+        ...makeMixedRobe('黑豹雕像'),
+        implicits: ['{rune}Bonded: +21% to Chaos Resistance'],
+      };
+      const effAgg = resolveItemEffectiveStats(aggregatedBody, 'poe2', { allowBonded: false });
+      expect(effAgg.globalImplicits).toContain('+8% to Chaos Resistance');
+      expect(effAgg.globalImplicits).toContain('Bonded: +13% to Chaos Resistance');
+
+      // F9: countPoe2EquipmentAugments parity across CN, TW (including 瑪薩留斯/法利賽/諂媚者), and EN
+      const makeAugItem = (runes: string[]): Item => ({
+        id: 'aug_test',
+        name: 'Aug Test',
+        baseName: 'Silk Robe',
+        rarity: 'RARE',
+        slotType: 'Body Armour',
+        quality: 0,
+        runes,
+        implicits: [],
+        explicits: [],
+      });
+      expect(countPoe2EquipmentAugments([makeAugItem(['玛萨留斯之雕像', '法利赛之雕像', '谄媚者之雕像'])])).toEqual({
+        idols: 3,
+        nonIdols: 0,
+      });
+      expect(countPoe2EquipmentAugments([makeAugItem(['瑪薩留斯之雕像', '法利賽之雕像', '諂媚者之雕像'])])).toEqual({
+        idols: 3,
+        nonIdols: 0,
+      });
+      expect(countPoe2EquipmentAugments([makeAugItem(['Idol of Maxarius', 'Idol of the Pharisee', 'Idol of the Sycophant'])])).toEqual({
+        idols: 3,
+        nonIdols: 0,
+      });
+    });
+
+    it('F3, F10 & F12: Crystallised Omniscience blocks premature Str/Dex/Int PerStat leakage into Auras/Flasks, uses upstream nearest rounding (29.7 -> 30), and preserves distinct same-source more Attributes lines', () => {
+      // F3: Ranger + Omniscience + Discipline Lv20 + PerStat AuraEffect & FlaskEffect per 10 Strength
+      const makeOmniStageBuild = (extraStr: number): Build => {
+        const base = createEmptyBuild('poe1');
+        const omni: Item = {
+          id: 'am_omni_f3',
+          name: 'Crystallised Omniscience',
+          baseName: 'Onyx Amulet',
+          rarity: 'UNIQUE',
+          slotType: 'Amulet',
+          quality: 0,
+          implicits: [],
+          explicits: [
+            'Modifiers to Attributes instead apply to Omniscience',
+            '+1% to all Elemental Resistances per 15 Omniscience',
+            'Penetrate 1% Elemental Resistances per 15 Omniscience',
+          ],
+        };
+        const chest: Item = {
+          id: 'body_str_f3',
+          name: 'Str Chest',
+          baseName: 'Astral Plate',
+          rarity: 'RARE',
+          slotType: 'Body Armour',
+          quality: 0,
+          implicits: [],
+          explicits: extraStr > 0 ? [`+${extraStr} to Strength`] : [],
+        };
+        const jadeFlask: Item = {
+          id: 'flask_jade_f3',
+          name: 'Jade Flask',
+          baseName: 'Jade Flask',
+          rarity: 'NORMAL',
+          slotType: 'Flask 1',
+          quality: 0,
+          implicits: [],
+          explicits: ['+1500 to Evasion Rating'],
+        };
+        return {
+          ...base,
+          level: 90,
+          classId: 'ranger',
+          ascendancyId: 'None',
+          items: { [omni.id]: omni, [chest.id]: chest, [jadeFlask.id]: jadeFlask },
+          equipped: { Amulet: omni.id, 'Body Armour': chest.id, 'Flask 1': jadeFlask.id },
+          activeFlaskSlots: { 'Flask 1': true },
+          skills: [
+            {
+              id: 'sg_main',
+              label: 'Fireball',
+              enabled: true,
+              slot: 'Body Armour',
+              gems: [{ instanceId: 'g_fb', gemId: 'poe1_fireball', level: 20, quality: 0, enabled: true }],
+            },
+            {
+              id: 'sg_disc',
+              label: 'Discipline',
+              enabled: true,
+              gems: [{ instanceId: 'g_disc', gemId: 'poe1_discipline', level: 20, quality: 0, enabled: true }],
+            },
+          ],
+          mainSkillGroupId: 'sg_main',
+          config: {
+            ...base.config,
+            customMods: [
+              '10% increased effect of Non-Curse Auras from your Skills per 10 Strength',
+              '10% increased effect of Flasks on you per 10 Strength',
+            ].join('\n'),
+          },
+        };
+      };
+
+      const out0 = calculateBuild(makeOmniStageBuild(0));
+      const out100 = calculateBuild(makeOmniStageBuild(100));
+      const out1000 = calculateBuild(makeOmniStageBuild(1000));
+
+      // Ranger base Str is 14 in all three cases -> Discipline ES and Flask Evasion must be IDENTICAL (zero leakage!)
+      expect(out0.defence.str).toBe(14);
+      expect(out100.defence.str).toBe(14);
+      expect(out1000.defence.str).toBe(14);
+      expect(out100.defence.energyShield).toBe(out0.defence.energyShield);
+      expect(out1000.defence.energyShield).toBe(out0.defence.energyShield);
+      expect(out100.defence.evasion).toBe(out0.defence.evasion);
+      expect(out1000.defence.evasion).toBe(out0.defence.evasion);
+      // Meanwhile Omniscience all-res scales with +1000 Str (+66% res)
+      expect(out1000.defence.fireResist).toBe(out0.defence.fireResist + Math.floor(1000 / 15));
+
+      // F10: Upstream nearest rounding (`Math.round`): 27 * 1.1 = 29.7 -> 30 Omni -> +2% all res (not 29 -> +1%)
+      const makeOmniRounding = (flatDex: number, incPct: number) => {
+        const base = createEmptyBuild('poe1');
+        const omni: Item = {
+          id: 'am_omni_f10',
+          name: 'Crystallised Omniscience',
+          baseName: 'Onyx Amulet',
+          rarity: 'UNIQUE',
+          slotType: 'Amulet',
+          quality: 0,
+          implicits: [],
+          explicits: [
+            'Modifiers to Attributes instead apply to Omniscience',
+            '+1% to all Elemental Resistances per 15 Omniscience',
+            'Penetrate 1% Elemental Resistances per 15 Omniscience',
+          ],
+        };
+        return calculateBuild({
+          ...base,
+          level: 90,
+          classId: 'ranger',
+          ascendancyId: 'None',
+          items: { [omni.id]: omni },
+          equipped: { Amulet: omni.id },
+          skills: [
+            {
+              id: 'sg_main',
+              label: 'Fireball',
+              enabled: true,
+              gems: [{ instanceId: 'g_fb', gemId: 'poe1_fireball', level: 20, quality: 0, enabled: true }],
+            },
+          ],
+          mainSkillGroupId: 'sg_main',
+          config: {
+            ...base.config,
+            customMods: `+${flatDex} to Dexterity\n${incPct}% increased Dexterity`,
+          },
+        });
+      };
+      // 27 * 1.10 = 29.7 -> rounds to 30 -> -60 + 2 = -58 Fire Resist
+      expect(makeOmniRounding(27, 10).defence.fireResist).toBe(-58);
+      // 25 * 1.18 = 29.5 -> rounds to 30 -> -60 + 2 = -58 Fire Resist
+      expect(makeOmniRounding(25, 18).defence.fireResist).toBe(-58);
+      // 26 * 1.13 = 29.38 -> rounds to 29 -> -60 + 1 = -59 Fire Resist
+      expect(makeOmniRounding(26, 13).defence.fireResist).toBe(-59);
+
+      // F12: Distinct same-source `15% more Attributes` lines must NOT collapse; each applies once across Str/Dex/Int
+      const dbOne = new ModDB();
+      dbOne.addMods(parseModLines(['15% more Attributes'], 'SameSource', { game: 'poe1' }));
+      expect(dbOne.more('Str')).toBeCloseTo(1.15, 6);
+      expect(dbOne.moreOmni(['Str', 'Dex', 'Int'])).toBeCloseTo(1.15, 6);
+
+      const dbTwo = new ModDB();
+      dbTwo.addMods(
+        parseModLines(['15% more Attributes', '15% more Attributes'], 'SameSource', { game: 'poe1' }),
+      );
+      expect(dbTwo.more('Str')).toBeCloseTo(1.32, 6);
+      expect(dbTwo.moreOmni(['Str', 'Dex', 'Int'])).toBeCloseTo(1.32, 6);
+    });
+
+    it('F4 & F5: Multi-link Gloves evaluate scope on chosen active skill (not activeCandidates[0]) and select one complete winning support source per upstream addBestSupport', () => {
+      const base = createEmptyBuild('poe1');
+
+      // F4: Scoped `Socketed Spell Gems are Supported by Level 20 Faster Casting` across gem ordering & selection
+      const spellGloves: Item = {
+        id: 'gloves_f4',
+        name: 'Spell Gloves',
+        baseName: 'Sorcerer Gloves',
+        rarity: 'RARE',
+        slotType: 'Gloves',
+        quality: 0,
+        implicits: [],
+        explicits: ['Socketed Spell Gems are Supported by Level 20 Faster Casting'],
+      };
+      const runOrder = (gemIds: string[], mainActiveSkillIndex: number) =>
+        calculateBuild({
+          ...base,
+          level: 90,
+          classId: 'witch',
+          ascendancyId: 'None',
+          items: { [spellGloves.id]: spellGloves },
+          equipped: { Gloves: spellGloves.id },
+          skills: [
+            {
+              id: 'sg_gloves',
+              label: 'Gloves',
+              enabled: true,
+              slot: 'Gloves',
+              mainActiveSkillIndex,
+              gems: gemIds.map((gemId, idx) => ({
+                instanceId: `g_${idx}`,
+                gemId,
+                level: 20,
+                quality: 0,
+                enabled: true,
+              })),
+            },
+          ],
+          mainSkillGroupId: 'sg_gloves',
+        });
+
+      const onlyFireball = runOrder(['poe1_fireball'], 1);
+      const cleaveThenFireballPick2 = runOrder(['poe1_cleave', 'poe1_fireball'], 2);
+      const fireballThenCleavePick1 = runOrder(['poe1_fireball', 'poe1_cleave'], 1);
+      expect(cleaveThenFireballPick2.offence.speed).toBe(onlyFireball.offence.speed);
+      expect(cleaveThenFireballPick2.offence.totalDps).toBe(onlyFireball.offence.totalDps);
+      expect(fireballThenCleavePick1.offence.speed).toBe(onlyFireball.offence.speed);
+
+      // F5: addBestSupport — item Lv20 Q0 vs physical Lv10 Q0 (+2 Support), Lv10 Q20, Lv18 Q20 (+2), Lv19 Q0 (+2)
+      const runBestSupport = (opts: {
+        plusTwoSupport: boolean;
+        physicalFc?: { level: number; quality: number };
+      }) => {
+        const gloves: Item = {
+          id: 'gloves_f5',
+          name: 'Best Support Gloves',
+          baseName: 'Sorcerer Gloves',
+          rarity: 'RARE',
+          slotType: 'Gloves',
+          quality: 0,
+          implicits: [],
+          explicits: [
+            ...(opts.plusTwoSupport ? ['+2 to Level of Socketed Support Gems'] : []),
+            'Socketed Gems are Supported by Level 20 Faster Casting',
+          ],
+        };
+        const gems = [
+          { instanceId: 'g_fb', gemId: 'poe1_fireball', level: 20, quality: 0, enabled: true },
+          ...(opts.physicalFc
+            ? [
+                {
+                  instanceId: 'g_fc',
+                  gemId: 'poe1_supportfastercasting',
+                  level: opts.physicalFc.level,
+                  quality: opts.physicalFc.quality,
+                  enabled: true,
+                },
+              ]
+            : []),
+        ];
+        return calculateBuild({
+          ...base,
+          level: 90,
+          classId: 'witch',
+          ascendancyId: 'None',
+          items: { [gloves.id]: gloves },
+          equipped: { Gloves: gloves.id },
+          skills: [{ id: 'sg_f5', label: 'Gloves', enabled: true, slot: 'Gloves', gems }],
+          mainSkillGroupId: 'sg_f5',
+        });
+      };
+
+      const itemOnlyLv20Q0 = runBestSupport({ plusTwoSupport: true });
+      const withPhysLv10Q0Plus2 = runBestSupport({
+        plusTwoSupport: true,
+        physicalFc: { level: 10, quality: 0 },
+      });
+      const withPhysLv10Q20 = runBestSupport({
+        plusTwoSupport: false,
+        physicalFc: { level: 10, quality: 20 },
+      });
+      const withPhysLv18Q20Plus2 = runBestSupport({
+        plusTwoSupport: true,
+        physicalFc: { level: 18, quality: 20 },
+      });
+      const withPhysLv19Q0Plus2 = runBestSupport({
+        plusTwoSupport: true,
+        physicalFc: { level: 19, quality: 0 },
+      });
+
+      // Item Lv20 Q0 MUST win cleanly without inheriting +2 level (Lv22) or physical Q20!
+      expect(withPhysLv10Q0Plus2.offence.speed).toBe(itemOnlyLv20Q0.offence.speed);
+      expect(withPhysLv10Q20.offence.speed).toBe(itemOnlyLv20Q0.offence.speed);
+      // Physical Lv18+2 = Lv20 Q20 beats Item Lv20 Q0 on quality tie-break
+      expect(withPhysLv18Q20Plus2.offence.speed).toBeGreaterThan(itemOnlyLv20Q0.offence.speed);
+      // Physical Lv19+2 = Lv21 Q0 beats Item Lv20 Q0 on level
+      expect(withPhysLv19Q0Plus2.offence.speed).toBeGreaterThan(itemOnlyLv20Q0.offence.speed);
+    });
+
+    it('F6, F7 & F11: Hollow Form uses calcActionSpeedMod, overcapped Spell Suppression converts before 100% cap, and calcActionSpeedMod aligns with upstream TC cap / MaxReduction / zero floor', () => {
+      // F6: PoE 2 Hollow Form channel cadence respects UnaffectedBySlows, ActionSpeedCannotBeReducedBelowBase, MinimumActionSpeed & Reversed Chill
+      const poe2Empty = createEmptyBuild('poe2');
+      const qstaff: Item = {
+        id: 'w_qstaff_f6',
+        name: 'Test Quarterstaff',
+        baseName: 'Gothic Quarterstaff',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['Adds 20 to 40 Physical Damage'],
+        weaponStats: {
+          physicalMin: 40,
+          physicalMax: 80,
+          attacksPerSecond: 1.4,
+          critChance: 10,
+          weaponType: 'Quarterstaff',
+          twoHanded: true,
+        },
+      };
+      const runHollow = (extraCustomMods: string, chilled: boolean) =>
+        calculateBuild({
+          ...poe2Empty,
+          level: 90,
+          classId: 'monk',
+          ascendancyId: 'None',
+          items: { [qstaff.id]: qstaff },
+          equipped: { 'Weapon 1': qstaff.id },
+          skills: [
+            {
+              id: 'sg_hf',
+              label: 'Hollow Form',
+              enabled: true,
+              gems: [
+                { instanceId: 'g_hf', gemId: 'poe2_hollowform', level: 20, quality: 0, enabled: true },
+                { instanceId: 'g_wa', gemId: 'poe2_whirlingassault', level: 20, quality: 0, enabled: true },
+              ],
+            },
+          ],
+          mainSkillGroupId: 'sg_hf',
+          config: {
+            ...poe2Empty.config,
+            customMods: extraCustomMods,
+            rawInputs: {
+              hollowFormChannelDps: true,
+              ...(chilled ? { conditionChilled: true, conditionChilledEffect: 30 } : {}),
+            },
+          },
+        });
+
+      const hfNeutral = runHollow('', false);
+      const hfChilled = runHollow('', true);
+      const hfNoSlows = runHollow('Your speed is unaffected by Slows', true);
+      const hfMinBase = runHollow('Action Speed cannot be modified to below Base Value', true);
+      const hfReversed = runHollow('The Effect of Chill on you is reversed', true);
+
+      expect(hfChilled.offence.speed / hfNeutral.offence.speed).toBeCloseTo(0.7, 2);
+      expect(hfNoSlows.offence.speed).toBeCloseTo(hfNeutral.offence.speed, 4);
+      expect(hfMinBase.offence.speed).toBeCloseTo(hfNeutral.offence.speed, 4);
+      expect(hfReversed.offence.speed / hfNeutral.offence.speed).toBeCloseTo(1.3, 2);
+
+      // F7: Overcapped 200% Spell Suppression converts to 100% Elemental Ailment Avoidance before clamping
+      const poe1Base = createSamplePoe1Build();
+      const runSuppChill = (customMods: string) =>
+        calculateBuild({
+          ...poe1Base,
+          config: {
+            ...poe1Base.config,
+            customMods,
+            rawInputs: { conditionChilled: true, conditionChilledEffect: 30 },
+          },
+        });
+      const neutralPoe1 = calculateBuild(poe1Base);
+      const supp200 = runSuppChill(
+        '200% chance to Suppress Spell Damage\nModifiers to Chance to Suppress Spell Damage also apply to Chance to Avoid Elemental Ailments at 50% of their Value',
+      );
+      const supp100 = runSuppChill(
+        '100% chance to Suppress Spell Damage\nModifiers to Chance to Suppress Spell Damage also apply to Chance to Avoid Elemental Ailments at 50% of their Value',
+      );
+      const supp150PlusAvoid25 = runSuppChill(
+        '150% chance to Suppress Spell Damage\n+25% chance to Avoid Elemental Ailments\nModifiers to Chance to Suppress Spell Damage also apply to Chance to Avoid Elemental Ailments at 50% of their Value',
+      );
+      expect(supp200.offence.speed).toBe(neutralPoe1.offence.speed);
+      expect(supp100.offence.speed / neutralPoe1.offence.speed).toBeCloseTo(0.7, 2);
+      expect(supp150PlusAvoid25.offence.speed).toBe(neutralPoe1.offence.speed);
+
+      // F11: calcActionSpeedMod exact upstream parity (zero floor, TC cap -75, MaximumActionSpeedReduction, PoE2 UnaffectedBySlows)
+      const dbZero = new ModDB();
+      dbZero.addMod({ name: 'ActionSpeed', type: 'INC', value: -100, flags: 0, keywordFlags: 0, source: 'test' });
+      expect(calcActionSpeedMod(dbZero, 'poe1')).toBe(0);
+
+      const dbTc20 = new ModDB();
+      dbTc20.addMod({ name: 'TemporalChainsActionSpeed', type: 'INC', value: -20, flags: 0, keywordFlags: 0, source: 'TC' });
+      expect(calcActionSpeedMod(dbTc20, 'poe1')).toBeCloseTo(0.8, 6);
+
+      const dbTc90 = new ModDB();
+      dbTc90.addMod({ name: 'TemporalChainsActionSpeed', type: 'INC', value: -90, flags: 0, keywordFlags: 0, source: 'TC' });
+      expect(calcActionSpeedMod(dbTc90, 'poe1')).toBeCloseTo(0.25, 6); // capped at -75%
+
+      const dbMaxRed = new ModDB();
+      dbMaxRed.addMod({ name: 'ActionSpeed', type: 'INC', value: 30, flags: 0, keywordFlags: 0, source: 'test' });
+      dbMaxRed.addMod({ name: 'MaximumActionSpeedReduction', type: 'MAX', value: 8, flags: 0, keywordFlags: 0, source: 'test' });
+      expect(calcActionSpeedMod(dbMaxRed, 'poe1')).toBeCloseTo(0.92, 6);
+
+      const dbPoe2NoSlows = new ModDB();
+      dbPoe2NoSlows.addMod({ name: 'UnaffectedBySlows', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Pathfinder' });
+      dbPoe2NoSlows.addMod({ name: 'ActionSpeed', type: 'INC', value: -30, flags: 0, keywordFlags: 0, source: 'Chill' });
+      dbPoe2NoSlows.addMod({ name: 'ActionSpeed', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Reverse' });
+      dbPoe2NoSlows.addMod({ name: 'TemporalChainsActionSpeed', type: 'INC', value: -25, flags: 0, keywordFlags: 0, source: 'TC' });
+      expect(calcActionSpeedMod(dbPoe2NoSlows, 'poe2')).toBeCloseTo(1.2, 6);
     });
   });
 });

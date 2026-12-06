@@ -167,6 +167,11 @@ export interface Mod {
    * so PoE 1 Crystallised Omniscience counts each multi-attribute modifier exactly once.
    */
   omniDiv?: 2 | 3;
+  /**
+   * Stable monotonic group identity shared by sibling attribute modifiers emitted from one logical
+   * multi-attribute stat line so `moreOmni` collapses siblings without collapsing distinct lines.
+   */
+  omniGroupId?: number;
 }
 
 export type PassiveNodeKind = 'start' | 'small' | 'notable' | 'keystone' | 'mastery' | 'jewel';
@@ -693,12 +698,16 @@ export interface DamageRange {
 
 export interface CalcOffenceOutput {
   mainSkillName: LocalizedText;
+  /** Exact `GemInstance.instanceId` of the chosen active skill gem (avoids ambiguity when multiple active gems share the same base quality). */
+  mainSkillGemInstanceId?: string;
   mainSkillLevel?: number;
   mainSkillBaseLevel?: number;
   mainSkillQuality?: number;
   mainSkillBaseQuality?: number;
   /** Global `+X% to Quality of all Skills` bonus (e.g. PoE 2 Gemling + Fox Idol + Amulet + Paragon). */
   globalSkillQualityBonus?: number;
+  /** Exact effective quality bonus (`effectiveQuality - baseQuality`) per active `GemInstance.instanceId` across all skill groups. */
+  activeGemQualityBonusByInstanceId?: Record<string, number>;
   skillType: 'Attack' | 'Spell' | 'None';
   damageByType: Record<DamageType, DamageRange>;
   averageHit: number;

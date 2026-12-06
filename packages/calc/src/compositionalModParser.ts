@@ -1111,6 +1111,13 @@ function lookupModName(rawStem: string): ModNameTarget | undefined {
   return undefined;
 }
 
+let _nextOmniGroupId = 1;
+
+/** Allocates a unique monotonic identity for a logical multi-attribute modifier group. */
+export function nextOmniGroupId(): number {
+  return _nextOmniGroupId++;
+}
+
 function emitFromTarget(
   target: ModNameTarget,
   modType: ModType,
@@ -1152,6 +1159,7 @@ function emitFromTarget(
     (names.length === 2 || names.length === 3) &&
     names.every((n) => n === 'Str' || n === 'Dex' || n === 'Int');
   const omniDiv = isMultiAttrTarget ? (names.length as 2 | 3) : undefined;
+  const omniGroupId = omniDiv ? nextOmniGroupId() : undefined;
 
   return names.map((statName, idx) => {
     const m = emitScopedMod(
@@ -1164,7 +1172,7 @@ function emitFromTarget(
       target.keywordFlags ?? 0,
       target.tags ?? [],
     );
-    return omniDiv ? { ...m, omniDiv } : m;
+    return omniDiv ? { ...m, omniDiv, omniGroupId } : m;
   });
 }
 

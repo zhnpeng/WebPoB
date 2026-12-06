@@ -81,7 +81,7 @@ describe('formatItemToPobText defensive resilience against non-string runtime mo
     expect(normalizeStatLineToPoe2En(null as unknown as string)).toBe('');
   });
 
-  it('scales untagged PoB XML attribute modifiers with Intrinsic Catalyst (CatalystQuality: 20)', () => {
+  it('scales tagged Intrinsic Catalyst mods per upstream PoB1 and stays idempotent across parse->format->parse & build round-trips', () => {
     const pobRingText = [
       'Rarity: RARE',
       'Omni Band',
@@ -89,18 +89,66 @@ describe('formatItemToPobText defensive resilience against non-string runtime mo
       'Catalyst: Intrinsic',
       'CatalystQuality: 20',
       'Implicits: 1',
-      '+16 to all Attributes',
-      '{crafted}+20 to Strength and Intelligence',
-      '15% increased Attributes',
+      '{tags:attribute}+16 to all Attributes',
+      '{tags:attribute}{crafted}+20 to Strength and Intelligence',
+      '{tags:attribute}{range:1}+(16-20) to Strength',
+      '{tags:attribute}15% increased Attributes',
+      '{tags:attribute}{unscalable}+10 to Dexterity',
+      '+20 to Intelligence',
       '+35% to Fire Resistance',
     ].join('\n');
-    const parsed = parseItemText(pobRingText, 'poe1');
-    expect(parsed).not.toBeNull();
-    expect(parsed!.implicits).toContain('+19 to all Attributes');
-    expect(parsed!.explicits).toContain('+24 to Strength and Intelligence');
-    expect(parsed!.explicits).toContain('18% increased Attributes');
-    // Resistance mod must NOT be scaled by Intrinsic Catalyst
-    expect(parsed!.explicits).toContain('+35% to Fire Resistance');
+    const first = parseItemText(pobRingText, 'poe1');
+    expect(first).not.toBeNull();
+    // Tagged lines scale by 1.2x (floor toward zero), matching upstream PoB1 `Item.lua:36`
+    expect(first!.implicits).toEqual(['+19 to all Attributes']);
+    expect(first!.explicits).toEqual([
+      '+24 to Strength and Intelligence',
+      '+24 to Strength',
+      '18% increased Attributes',
+      '+10 to Dexterity', // {unscalable} is never scaled
+      '+20 to Intelligence', // untagged / already-baked line is never scaled
+      '+35% to Fire Resistance', // non-attribute tag is never scaled
+    ]);
+
+    // Multi-pass item text round-trip (`parse -> format -> parse -> format -> parse`) must be 100% idempotent
+    const second = parseItemText(formatItemToPobText(first!, 'poe1'), 'poe1');
+    const third = parseItemText(formatItemToPobText(second!, 'poe1'), 'poe1');
+    expect(second!.implicits).toEqual(first!.implicits);
+    expect(second!.explicits).toEqual(first!.explicits);
+    expect(third!.implicits).toEqual(first!.implicits);
+    expect(third!.explicits).toEqual(first!.explicits);
+    expect(third!.catalyst).toBe('Intrinsic');
+    expect(third!.catalystQuality).toBe(20);
+
+    // Full build -> PoB share code -> build -> PoB share code -> build idempotence
+    const base = getSampleBuild('poe1');
+    const withRing = {
+      ...base,
+      items: { ...base.items, 'cat-ring-1': { ...first!, id: 'cat-ring-1' } },
+      equipped: { ...base.equipped, 'Ring 1': 'cat-ring-1' },
+    };
+    const reimported1 = importBuildFromCode(encodeBuildToPobCode(withRing)).build;
+    const reimported2 = importBuildFromCode(encodeBuildToPobCode(reimported1)).build;
+    const ring1 = Object.values(reimported1.items).find((it) => it.name === 'Omni Band');
+    const ring2 = Object.values(reimported2.items).find((it) => it.name === 'Omni Band');
+    expect(ring1?.implicits).toEqual(first!.implicits);
+    expect(ring1?.explicits).toEqual(first!.explicits);
+    expect(ring2?.implicits).toEqual(first!.implicits);
+    expect(ring2?.explicits).toEqual(first!.explicits);
+
+    // Already-baked in-game copy (`Quality (Attribute Modifiers): +20%`) without `{tags:}` must never rescale
+    const ingameBaked = [
+      'Rarity: RARE',
+      'Baked Ring',
+      'Amethyst Ring',
+      'Quality (Attribute Modifiers): +20%',
+      'Implicits: 0',
+      '+24 to Strength',
+    ].join('\n');
+    const baked1 = parseItemText(ingameBaked, 'poe1');
+    const baked2 = parseItemText(formatItemToPobText(baked1!, 'poe1'), 'poe1');
+    expect(baked1!.explicits).toEqual(['+24 to Strength']);
+    expect(baked2!.explicits).toEqual(['+24 to Strength']);
   });
 
   it('round-trips PoE 1 & PoE 2 Self-Chill config inputs (conditionChilled, conditionChilledEffect, conditionSelfChill) through PoB XML', () => {

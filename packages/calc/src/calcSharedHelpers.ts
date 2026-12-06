@@ -604,12 +604,17 @@ export function expandPerPlayerLevelMods(lines: readonly string[], level: number
   });
 }
 
+const TEMPORAL_CHAINS_EFFECT_CAP = 75; // Upstream PoB1 Data.lua:241 & PoB2 Data.lua:244
+
 /**
  * Shared Action Speed multiplier matching upstream PoB1 (`CalcPerform.lua:1157-1167`) &
  * PoB2 (`CalcPerform.lua:1021-1043`):
- * - In PoE 2, `UnaffectedBySlows` (Pathfinder Relentless Pursuit) sums ONLY positive ActionSpeed
- *   modifiers so reversed Chill still speeds up while negative slows are ignored.
- * - Both games respect `MinimumActionSpeed` (Kaom's Roots / Unstoppable = 100%, Trickster One Step Ahead = 105%).
+ * - Combines `ActionSpeed` with `TemporalChainsActionSpeed` (clamped at `-TemporalChainsEffectCap`).
+ * - In PoE 2, `UnaffectedBySlows` / `ActionSpeedCannotBeReducedBelowBase` (Pathfinder Relentless
+ *   Pursuit) sums ONLY positive `ActionSpeed` and `TemporalChainsActionSpeed` modifiers so reversed
+ *   Chill still speeds up while negative slows are ignored.
+ * - Respects `MinimumActionSpeed` (Kaom's Roots / Unstoppable = 100%, Trickster One Step Ahead = 105%)
+ *   and `MaximumActionSpeedReduction` cap; allows `0` without injecting an artificial 1% floor.
  */
 export function calcActionSpeedMod(
   db: ModDB,
@@ -621,11 +626,22 @@ export function calcActionSpeedMod(
     game === 'poe2' &&
     (db.flag('UnaffectedBySlows', flags, kwFlags) ||
       db.flag('ActionSpeedCannotBeReducedBelowBase', flags, kwFlags));
-  const actionSpeedInc = unaffectedBySlows
+  const actionSpeedSum = unaffectedBySlows
     ? db.sumPositive('INC', 'ActionSpeed', flags, kwFlags)
     : db.sum('INC', 'ActionSpeed', flags, kwFlags);
+  const tempChainsSum = unaffectedBySlows
+    ? db.sumPositive('INC', 'TemporalChainsActionSpeed', flags, kwFlags)
+    : db.sum('INC', 'TemporalChainsActionSpeed', flags, kwFlags);
   const minActionSpeedPct =
     db.max('MinimumActionSpeed', flags, kwFlags) ??
     (game === 'poe1' && db.flag('OneStepAhead', flags, kwFlags) ? 105 : 0);
-  return Math.max(minActionSpeedPct, Math.max(1, 100 + actionSpeedInc)) / 100;
+  const maxActionSpeedReduction = db.max('MaximumActionSpeedReduction', flags, kwFlags);
+
+  let actionSpeedMod =
+    1 + (Math.max(-TEMPORAL_CHAINS_EFFECT_CAP, tempChainsSum) + actionSpeedSum) / 100;
+  actionSpeedMod = Math.max(minActionSpeedPct / 100, actionSpeedMod);
+  if (maxActionSpeedReduction !== null) {
+    actionSpeedMod = Math.min((100 - maxActionSpeedReduction) / 100, actionSpeedMod);
+  }
+  return Math.max(0, actionSpeedMod);
 }

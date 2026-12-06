@@ -28,6 +28,7 @@ import {
   getTimelessJewelData,
   getTimelessLutBuffer,
   getTreeForGame,
+  resolvePoe2RuneNameToEn,
 } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { computeSmallPassiveEffectMultiplier, scaleSmallPassiveMods } from './ascendancyMods.js';
@@ -114,7 +115,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       return item;
     }
     const rawRuneMatches = [...item.rawText.matchAll(/^\s*Rune\s*[:：]\s*(.+?)\s*$/gim)]
-      .map((m) => m[1]!.trim())
+      .map((m) => resolvePoe2RuneNameToEn(m[1]!.trim()))
       .filter((r) => Boolean(r) && !/^none$/i.test(r));
     if (rawRuneMatches.length === 0) return item;
     const lowerDatasetKeys = new Set(Object.keys(poe2RunesDataset.runes).map((k) => k.trim().toLowerCase()));

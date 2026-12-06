@@ -5844,4 +5844,271 @@ The Effect of Chill on you is reversed
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_fox_idol_bonded_quality',
+    title: 'PoE 2 — Fox Idol Bonded (+5% to Quality of all Skills) on Non-Shaman Flameblast',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Fox Idol Bonded Quality"/>
+  <Tree activeSpec="1">
+    <Spec title="Tree" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="false" label="Flameblast">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFlameblast" skillId="FlameblastPlayer" nameSpec="Flameblast" variantId="Flameblast" level="20" quality="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Idol Robe
+Silk Robe
+Sockets: S
+Rune: Fox Idol
+Implicits: 2
+{rune}Idols socketed in this item gain the benefits of their Bonded modifiers
+{rune}Bonded: +5% to Quality of all Skills
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Quality Amulet
+Gold Amulet
+Implicits: 0
++5% to Quality of all Skills
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+      <Slot name="Amulet" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_panther_idol_vs_non_idol_bonded',
+    title: 'PoE 2 — Panther Idol (+8% Chaos Res) vs Non-Idol Emergent Possibility (+13% Chaos Res Stays Locked)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Panther Idol Bonded Provenance"/>
+  <Tree activeSpec="1">
+    <Spec title="Tree" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="false" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Mixed Augment Robe
+Silk Robe
+Sockets: S S
+Rune: Panther Idol
+Rune: Emergent Possibility
+Implicits: 2
+{rune}Bonded: +8% to Chaos Resistance
+{rune}Bonded: +13% to Chaos Resistance
+Idols socketed in this item gain the benefits of their Bonded modifiers
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_self_chill_move_speed',
+    title: 'PoE 2 — Reverse-Chill Action Speed on Cast Speed & Movement Speed (+30% ActionSpeed, No Armour Penalty)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Self-Chill Movement Speed"/>
+  <Tree activeSpec="1">
+    <Spec title="Tree" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="false" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Reverse Chill Ring
+Gold Ring
+Implicits: 0
+The Effect of Chill on you is reversed
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Ring 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionChilled" boolean="true"/><Input name="conditionChilledEffect" number="30"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe1_intrinsic_catalyst_attributes',
+    title: 'PoE 1 — Intrinsic Catalyst 20% Scales Tagged Attribute Mods Only (Untagged & Unscalable Unchanged)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE1 Intrinsic Catalyst"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Fireball">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Intrinsic Band
+Amethyst Ring
+Catalyst: Intrinsic
+CatalystQuality: 20
+Implicits: 0
+{tags:attribute}+20 to Strength
+{tags:attribute}{unscalable}+10 to Dexterity
++20 to Intelligence
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Ring 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_omniscience_rounding_boundary',
+    title: 'PoE 1 — Crystallised Omniscience Nearest Rounding Boundary (27 * 1.1 = 29.7 -> 30 Omni -> +2% Res)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE1 Omni Rounding Boundary"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Fireball">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Crystallised Omniscience
+Onyx Amulet
+Implicits: 0
+Modifiers to Attributes instead apply to Omniscience
++1% to all Elemental Resistances per 15 Omniscience
+Penetrate 1% Elemental Resistances per 15 Omniscience
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Rounding Vest
+Astral Plate
+Implicits: 0
++27 to Dexterity
+10% increased Dexterity
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Amulet" itemId="1"/>
+      <Slot name="Body Armour" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_multilink_gloves_best_support',
+    title: 'PoE 1 — Multi-Link Gloves addBestSupport (Item Lv20 Q0 Beats Socketed Lv10 Q20 Even w/ +2 Support Level)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE1 Gloves addBestSupport"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Gloves" label="Fireball">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemFasterCasting" skillId="SupportFasterCasting" nameSpec="Faster Casting" level="10" quality="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Caster Link Gloves
+Sorcerer Gloves
+Quality: 0
+Implicits: 0
++2 to Level of Socketed Support Gems
+Socketed Gems are Supported by Level 20 Faster Casting
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Gloves" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_overcapped_suppression_chill_avoid',
+    title: 'PoE 1 — Overcapped 200% Spell Suppression -> 100% Elemental Ailment Avoidance Negates 30% Self-Chill',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE1 Suppression Chill Avoid"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Fireball">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Avoidance Vest
+Assassin's Garb
+Quality: 0
+Implicits: 0
+200% chance to Suppress Spell Damage
+Modifiers to Chance to Suppress Spell Damage also apply to Chance to Avoid Elemental Ailments at 50% of their Value
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionChilled" boolean="true"/><Input name="conditionChilledEffect" number="30"/></ConfigSet></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 );

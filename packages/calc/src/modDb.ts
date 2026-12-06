@@ -495,25 +495,34 @@ export class ModDB {
 
   /**
    * Evaluates `MORE` attribute multipliers for PoE 1 Crystallised Omniscience without
-   * double/triple-multiplying multi-attribute `MORE` modifiers.
+   * double/triple-multiplying sibling mods from the same logical multi-attribute line,
+   * while preserving distinct logical lines and matching PoB `ModList:MoreInternal`
+   * nearest-percent bucket rounding.
    */
   moreOmni(names: readonly string[]): number {
     const ctx = this.getQueryEvalContext(0, 0);
     let result = 1;
-    const seenMulti = new Set<string>();
+    const seenGroups = new Set<number>();
+    const seenFallback = new Set<string>();
     for (const mod of this.collect(names, 0, 0)) {
       if (mod.type !== 'MORE' || typeof mod.value !== 'number') continue;
       const evalRes = evaluateModTags(mod, ctx);
       if (!evalRes.active) continue;
-      if (mod.omniDiv && mod.omniDiv > 1) {
-        const key = `${mod.source}|${mod.value}|${mod.omniDiv}`;
-        if (seenMulti.has(key)) continue;
-        seenMulti.add(key);
-      }
       const v = applyModTagEval(mod.value, evalRes);
+      if (mod.omniDiv && mod.omniDiv > 1) {
+        if (mod.omniGroupId !== undefined) {
+          if (seenGroups.has(mod.omniGroupId)) continue;
+          seenGroups.add(mod.omniGroupId);
+        } else {
+          const key = `${mod.source}|${v}|${mod.omniDiv}`;
+          if (seenFallback.has(key)) continue;
+          seenFallback.add(key);
+        }
+      }
       result *= 1 + v / 100;
     }
-    return Math.max(0, result);
+    result = Math.max(0, result);
+    return Math.floor(result * 100 + 0.5) / 100;
   }
 
   more(

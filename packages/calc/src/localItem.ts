@@ -631,12 +631,62 @@ function applyPoe2SocketedAugmentBonuses(
   return { implicits: outImplicits, explicits: outExplicits };
 }
 
+function replaceNumericValues(line: string, newNums: readonly number[]): string {
+  let idx = 0;
+  return line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (full, sign: string) => {
+    if (idx >= newNums.length) return full;
+    const val = newNums[idx++]!;
+    const rounded = Math.round(val * 10000) / 10000;
+    return `${sign}${rounded}`;
+  });
+}
+
+function getIdolSlotSubEntries(
+  item: Item,
+  entry: Record<string, { type?: string; lines?: string[]; bonded?: string[] }>,
+  actsAsOtherSlot: boolean,
+): Array<{ type?: string; lines?: string[]; bonded?: string[] }> {
+  const { broad, specific } = getItemAugmentSlotTypes(item);
+  if (actsAsOtherSlot || broad === 'belt') {
+    const out: Array<{ type?: string; lines?: string[]; bonded?: string[] }> = [];
+    const seen = new Set<object>();
+    for (const sub of Object.values(entry)) {
+      if (sub && typeof sub === 'object' && !seen.has(sub)) {
+        seen.add(sub);
+        out.push(sub);
+      }
+    }
+    return out;
+  }
+
+  const candidateKeys: string[] = [];
+  if (specific) candidateKeys.push(specific);
+  if (specific === 'buckler') candidateKeys.push('shield');
+  if (specific === 'wand' || specific === 'staff' || specific === 'sceptre') {
+    candidateKeys.push('caster');
+  }
+  if (broad === 'weapon' || specific === 'wand' || specific === 'staff') {
+    candidateKeys.push('martial weapon wand or staff');
+  }
+  if (broad && !candidateKeys.includes(broad)) candidateKeys.push(broad);
+
+  for (const key of candidateKeys) {
+    if (entry[key]) return [entry[key]!];
+  }
+  return [];
+}
+
 /**
  * Upstream PoB 2 `Classes/Item.lua:2232-2240, 2824`:
  * When an item carries `"Idols socketed in this item gain the benefits of their Bonded modifiers"`
  * (e.g. `Fox Idol` or `The Brass Dome` / `Darkness Enthroned`), bonded modifiers originating from
  * socketed `Idol`-type augments are unlocked even on non-Shaman characters, while bonded modifiers
- * from non-Idol Runes (e.g. `Rune of the Blossom`) remain locked unless `allowBonded` is true.
+ * from non-Idol Runes (e.g. `Rune of the Blossom`, `Emergent Possibility`) remain locked unless
+ * `allowBonded` is true.
+ *
+ * Uses slot-scoped, value-budgeted provenance matching so non-Idol runes that share the same stat
+ * template as a socketed Idol (e.g. `Panther Idol` +8% Chaos Res alongside `Emergent Possibility`
+ * +13% Chaos Res) are never falsely unlocked.
  */
 function unlockSocketedIdolBondedLines(
   item: Item,
@@ -645,10 +695,11 @@ function unlockSocketedIdolBondedLines(
   allowBonded?: boolean,
 ): string[] {
   if (game !== 'poe2' || allowBonded) return [...lines];
-  const hasIdolBondedEnabler = [...item.implicits, ...item.explicits].some((l) =>
-    /Idols socketed in this item gain the benefits of their Bonded modifiers/i.test(
-      normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()),
-    ),
+  const allClean = [...item.implicits, ...item.explicits].map((l) =>
+    normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim()),
+  );
+  const hasIdolBondedEnabler = allClean.some((clean) =>
+    /Idols socketed in this item gain the benefits of their Bonded modifiers/i.test(clean),
   );
   if (!hasIdolBondedEnabler) return [...lines];
 
@@ -667,23 +718,75 @@ function unlockSocketedIdolBondedLines(
     });
   }
 
+  let augmentEffectPct = 0;
+  let actsAsOtherSlot = false;
+  for (const clean of allClean) {
+    if (/Socketed Items.*as though it was|Socketed Items act as/i.test(clean)) {
+      actsAsOtherSlot = true;
+    }
+    const mEff = clean.match(/^(\d+)% increased effect of Socketed Augment Items$/i);
+    if (mEff) augmentEffectPct += Number(mEff[1]);
+  }
+  const idolMult = 1 + augmentEffectPct / 100;
+
+  const exactIdolCounts = new Map<string, { count: number; tpl: string; nums: number[] }>();
+  const idolTemplateBudgets = new Map<string, { nums: number[]; count: number }>();
+  const nonIdolTemplateSums = new Map<string, number[]>();
+
+  const registerIdolLine = (rawBonded: string): void => {
+    const scaled = idolMult !== 1 ? scaleRuneLineByEffect(rawBonded, idolMult) : rawBonded;
+    const body = normalizeStatLineToEn(scaled).replace(/^Bonded\s*:\s*/i, '').trim();
+    if (!body) return;
+    const tpl = normalizeBondedTemplate(body);
+    const nums = extractNumericSignature(body);
+    const exactKey = body.toLowerCase();
+    const prevExact = exactIdolCounts.get(exactKey);
+    if (prevExact) {
+      prevExact.count += 1;
+    } else {
+      exactIdolCounts.set(exactKey, { count: 1, tpl, nums });
+    }
+    const prevBudget = idolTemplateBudgets.get(tpl);
+    if (prevBudget && prevBudget.nums.length === nums.length) {
+      for (let i = 0; i < nums.length; i++) prevBudget.nums[i] = (prevBudget.nums[i] ?? 0) + nums[i]!;
+      prevBudget.count += 1;
+    } else if (!prevBudget) {
+      idolTemplateBudgets.set(tpl, { nums: [...nums], count: 1 });
+    }
+  };
+
+  const registerNonIdolLine = (rawBonded: string): void => {
+    const scaled = idolMult !== 1 ? scaleRuneLineByEffect(rawBonded, idolMult) : rawBonded;
+    const body = normalizeStatLineToEn(scaled).replace(/^Bonded\s*:\s*/i, '').trim();
+    if (!body) return;
+    const tpl = normalizeBondedTemplate(body);
+    const nums = extractNumericSignature(body);
+    if (nums.length === 0) return;
+    const prev = nonIdolTemplateSums.get(tpl);
+    if (prev && prev.length === nums.length) {
+      for (let i = 0; i < nums.length; i++) prev[i] = (prev[i] ?? 0) + nums[i]!;
+    } else if (!prev) {
+      nonIdolTemplateSums.set(tpl, [...nums]);
+    }
+  };
+
   const ds = getPoe2RunesData();
-  const idolBondedTemplates = new Set<string>();
   if (ds?.runes) {
-    const byLower = new Map<string, Record<string, { type?: string; bonded?: string[] }>>();
+    const byLower = new Map<string, Record<string, { type?: string; lines?: string[]; bonded?: string[] }>>();
     for (const [k, v] of Object.entries(ds.runes)) {
       if (v && typeof v === 'object') {
-        byLower.set(k.trim().toLowerCase(), v as Record<string, { type?: string; bonded?: string[] }>);
+        byLower.set(k.trim().toLowerCase(), v as Record<string, { type?: string; lines?: string[]; bonded?: string[] }>);
       }
     }
     for (const rn of runeNames) {
       const entry = byLower.get(rn.trim().toLowerCase());
       if (!entry) continue;
-      for (const sub of Object.values(entry)) {
-        if (sub?.type === 'Idol' && Array.isArray(sub.bonded)) {
-          for (const bl of sub.bonded) {
-            idolBondedTemplates.add(normalizeBondedTemplate(bl));
-          }
+      for (const sub of getIdolSlotSubEntries(item, entry, actsAsOtherSlot)) {
+        if (!Array.isArray(sub.bonded)) continue;
+        if (sub.type === 'Idol') {
+          for (const bl of sub.bonded) registerIdolLine(bl);
+        } else {
+          for (const bl of sub.bonded) registerNonIdolLine(bl);
         }
       }
     }
@@ -691,21 +794,90 @@ function unlockSocketedIdolBondedLines(
     // Minimal built-in fallback when poe2-runes.json dataset is not loaded (e.g. isolated unit tests)
     for (const rn of runeNames) {
       if (rn.trim().toLowerCase() === 'fox idol') {
-        idolBondedTemplates.add(normalizeBondedTemplate('+5% to Quality of all Skills'));
-        idolBondedTemplates.add(normalizeBondedTemplate('Minions have 30% increased Area of Effect'));
+        registerIdolLine('+5% to Quality of all Skills');
+        registerIdolLine('Minions have 30% increased Area of Effect');
       }
     }
   }
-  if (idolBondedTemplates.size === 0) return [...lines];
+  if (idolTemplateBudgets.size === 0) return [...lines];
 
-  return lines.map((rawLine) => {
+  const resolved: Array<string[] | null> = new Array(lines.length).fill(null);
+
+  // Pass 1: Consume exact individual Idol Bonded lines first so sibling non-Idol lines with the
+  // same template cannot steal an Idol's budget.
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i]!;
     const stripped = rawLine.replace(/\{[^}]*\}/g, '').trim();
     const en = normalizeStatLineToEn(stripped);
-    if (!/^Bonded\s*:/i.test(en)) return rawLine;
-    const tpl = normalizeBondedTemplate(en);
-    if (!idolBondedTemplates.has(tpl)) return rawLine;
-    return en.replace(/^Bonded\s*:\s*/i, '').trim();
-  });
+    if (!/^Bonded\s*:/i.test(en)) {
+      resolved[i] = [rawLine];
+      continue;
+    }
+    const body = en.replace(/^Bonded\s*:\s*/i, '').trim();
+    const exactEntry = exactIdolCounts.get(body.toLowerCase());
+    if (exactEntry && exactEntry.count > 0) {
+      exactEntry.count -= 1;
+      const budget = idolTemplateBudgets.get(exactEntry.tpl);
+      if (budget && budget.count > 0) {
+        budget.count -= 1;
+        for (let j = 0; j < exactEntry.nums.length && j < budget.nums.length; j++) {
+          budget.nums[j] = Math.max(0, (budget.nums[j] ?? 0) - exactEntry.nums[j]!);
+        }
+      }
+      resolved[i] = [body];
+    }
+  }
+
+  // Pass 2: Handle remaining Bonded lines (multi-Idol aggregates, boolean Idol mods, or aggregated
+  // Idol + non-Idol lines where only the proven Idol portion is unlocked).
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const pass1 = resolved[i];
+    if (pass1) {
+      out.push(...pass1);
+      continue;
+    }
+    const rawLine = lines[i]!;
+    const stripped = rawLine.replace(/\{[^}]*\}/g, '').trim();
+    const en = normalizeStatLineToEn(stripped);
+    const body = en.replace(/^Bonded\s*:\s*/i, '').trim();
+    const tpl = normalizeBondedTemplate(body);
+    const budget = idolTemplateBudgets.get(tpl);
+    if (!budget || budget.count <= 0) {
+      out.push(rawLine);
+      continue;
+    }
+    const actualNums = extractNumericSignature(body);
+    if (actualNums.length === 0 && budget.nums.length === 0) {
+      budget.count -= 1;
+      out.push(body);
+      continue;
+    }
+    if (actualNums.length === budget.nums.length && budget.nums.every((v) => v > 1e-6)) {
+      const matchesBudget = actualNums.every((v, idx) => Math.abs(v - budget.nums[idx]!) < 1e-6);
+      if (matchesBudget) {
+        budget.count = 0;
+        for (let j = 0; j < budget.nums.length; j++) budget.nums[j] = 0;
+        out.push(body);
+        continue;
+      }
+      const nonIdolNums = nonIdolTemplateSums.get(tpl);
+      if (
+        nonIdolNums &&
+        nonIdolNums.length === actualNums.length &&
+        actualNums.every((v, idx) => Math.abs(v - (budget.nums[idx]! + nonIdolNums[idx]!)) < 1e-6)
+      ) {
+        const unlockedIdolPart = replaceNumericValues(body, budget.nums);
+        const lockedNonIdolPart = `Bonded: ${replaceNumericValues(body, nonIdolNums)}`;
+        budget.count = 0;
+        for (let j = 0; j < budget.nums.length; j++) budget.nums[j] = 0;
+        out.push(unlockedIdolPart, lockedNonIdolPart);
+        continue;
+      }
+    }
+    out.push(rawLine);
+  }
+  return out;
 }
 
 const ARMOUR_BASE_NAME_RE =

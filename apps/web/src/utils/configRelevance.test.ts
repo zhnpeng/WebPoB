@@ -331,5 +331,19 @@ describe('configRelevance smart filter & trilingual search', () => {
     });
     expect(relWw.byId.playerChilled?.visible).toBe(true);
     expect(relWw.byId.playerChilled?.relevant).toBe(true);
+
+    // Generic `increased effect of chill on you` also triggers Self-Chill relevance
+    const poe1IncChill = getSampleBuild('poe1');
+    poe1IncChill.config = {
+      ...poe1IncChill.config,
+      customMods: '25% increased effect of Chill on you',
+    };
+    const relIncChill = analyzeConfigRelevance(poe1IncChill, calculateBuild(poe1IncChill), {
+      relevantOnly: true,
+      searchQuery: '',
+      spiritRows: [],
+    });
+    expect(relIncChill.byId.playerChilled?.visible).toBe(true);
+    expect(relIncChill.byId.playerChilled?.relevant).toBe(true);
   });
 });
