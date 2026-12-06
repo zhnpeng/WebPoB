@@ -45,6 +45,15 @@ Game-specific modules and tests are physically isolated into symmetric `poe1/` a
 4. **Cache Hygiene**: Keep `apps/web/public/sw.js` Network-First for `/data/*` and bump the SW cache version whenever caching strategy changes; keep `/version.json` `Cache-Control: no-store` in `apps/web/public/_headers`.
 5. **Cloudflare Pages Function Integrity**: Never deploy `apps/web/dist` from the repo root (`wrangler pages deploy` MUST run from `apps/web` via `scripts/release.mjs`, otherwise `/api/proxy` is dropped).
 
+### Parallel Multi-Worker Execution Discipline (Speed & Throughput)
+
+To maximize delivery speed on multi-module features, dual-game work, and complex bug fixes without sacrificing engineering rigor:
+
+1. **Fan Out Multiple `codex` Workers by Default**: Whenever a task naturally decomposes into 2 or more independent tracks (e.g., data pipeline/loaders, localization, frontend layout, calculation logic, or test suites), proactively dispatch multiple concurrent `codex` workers in parallel (in isolated child worktrees for write tracks) rather than executing sequentially in a single agent loop.
+2. **Enforce Disjoint File Ownership & Explicit Contracts**: Before dispatching write workers, lock shared TypeScript types, JSON schemas, and `data-testid`/API contracts up front, and assign strictly non-overlapping file paths to each worker so merges stay conflict-free.
+3. **Parallelize Research, Verification & Independent Review**: Use parallel read-only subagents/workers for upstream PoB data auditing and codebase exploration, and always run an independent read-only `codex` review worker before release sign-off.
+4. **Single-Point Integration & Full Gate**: The lead coordinating agent integrates all worker branches/patches, resolves cross-module edges, runs the full Verification Matrix (§3), enforces the Privacy Gate (§2), and keeps git history clean.
+
 ---
 
 ## 2. Mandatory Privacy, PII & Secret Leak Gate
