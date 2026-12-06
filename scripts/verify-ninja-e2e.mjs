@@ -3596,9 +3596,42 @@ async function verifyNativeFeedbackModal(port, viewport) {
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="feedback-submit-btn"]')`, 'Submit short description');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="feedback-error-alert"]') && document.querySelector('[data-testid="feedback-copy-fallback-btn"]'))`, 'Short description error & fallback copy button', 10_000);
 
-    // Intercept /api/feedback POST to verify client redaction + #FB-88 success card without touching real GitHub/Telegram
+    // Intercept /api/feedback POST & /api/feedback-board GET to verify client redaction, #FB-88 ticket persistence,
+    // pending-ticket reassurance banner, and pinned "我提交的" badge without touching live GitHub/Telegram/R2
     await cdp.evaluate(`(() => {
       window.__WEBPOB_FEEDBACK_CAPTURE__ = null;
+      window.__WEBPOB_MOCK_BOARD_ITEMS__ = [
+        {
+          ticketId: 'FB-2',
+          category: 'calc',
+          game: 'poe2',
+          status: 'fixed',
+          title: {
+            'zh-CN': '古灵升华与狐狸雕像全局品质未生效',
+            'zh-TW': '古靈昇華與狐狸神像全域品質未生效',
+            en: 'Gemling + Fox Idol global quality not applied',
+          },
+          note: {
+            'zh-CN': '已统一按主技能解析并展示最终品质徽标。',
+            'zh-TW': '已統一按主技能解析並展示最終品質徽標。',
+            en: 'Unified active skill quality resolution.',
+          },
+          fixedInVersion: 'v0.5.4',
+          updatedDate: '2026-12-06',
+        },
+        {
+          ticketId: 'FB-5',
+          category: 'import',
+          game: 'poe1',
+          status: 'in_progress',
+          title: {
+            'zh-CN': '分享链接导入提示优化中',
+            'zh-TW': '分享連結匯入提示最佳化中',
+            en: 'Improving share-link import guidance',
+          },
+          updatedDate: '2026-12-05',
+        },
+      ];
       const origFetch = window.fetch.bind(window);
       window.fetch = async (input, init) => {
         const url = typeof input === 'string' ? input : (input && input.url) || '';
@@ -3606,6 +3639,17 @@ async function verifyNativeFeedbackModal(port, viewport) {
           window.__WEBPOB_FEEDBACK_CAPTURE__ = JSON.parse(String(init && init.body || '{}'));
           return new Response(JSON.stringify({ ok: true, issueNumber: 88, ticketId: 'FB-88', imagesUploaded: 0 }), {
             status: 201,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.includes('/api/feedback-board')) {
+          return new Response(JSON.stringify({
+            ok: true,
+            schemaVersion: 1,
+            updatedAt: '2026-12-06T03:00:00Z',
+            items: window.__WEBPOB_MOCK_BOARD_ITEMS__,
+          }), {
+            status: 200,
             headers: { 'Content-Type': 'application/json' },
           });
         }
@@ -3626,6 +3670,7 @@ async function verifyNativeFeedbackModal(port, viewport) {
         category: captured?.category || '',
         description: captured?.description || '',
         hasPobCode: Boolean(captured?.pobCode && captured.pobCode.length > 20),
+        hasViewBoardBtn: Boolean(document.querySelector('[data-testid="feedback-view-board-btn"]')),
         overflow: modal ? modal.scrollWidth > modal.clientWidth : true,
       };
     })()`);
@@ -3635,9 +3680,71 @@ async function verifyNativeFeedbackModal(port, viewport) {
       issues.push(`Client-side POESESSID redaction failed: "${submitVerify.description}"`);
     }
     if (!submitVerify.hasPobCode) issues.push('Attached build PoB code missing from submitted payload');
+    if (!submitVerify.hasViewBoardBtn) issues.push('Success card missing "查看修复进展" quick button');
     if (submitVerify.overflow) issues.push('Horizontal overflow on feedback success card');
 
-    // 2. zh-TW locale parity + 0 overflow
+    // 1b. Switch to "修复进展" board tab via success CTA -> verify pending #FB-88 banner, filtering, and search
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="feedback-view-board-btn"]')`, 'Open fix progress board from success card');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="feedback-board-list"]') && document.querySelector('[data-testid="feedback-pending-tickets-banner"]'))`, 'Feedback board & pending ticket banner', 10_000);
+    const boardPendingCheck = await cdp.evaluate(`(() => {
+      const modal = document.querySelector('[data-testid="feedback-modal"]');
+      const banner = document.querySelector('[data-testid="feedback-pending-tickets-banner"]')?.textContent || '';
+      const ids = Array.from(document.querySelectorAll('[data-testid="feedback-board-item"]')).map(el => el.getAttribute('data-ticket-id'));
+      return {
+        banner,
+        ids,
+        modalOverflow: modal ? modal.scrollWidth > modal.clientWidth : true,
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
+    if (!boardPendingCheck.banner.includes('#FB-88')) {
+      issues.push(`Pending ticket banner missing #FB-88: "${boardPendingCheck.banner}"`);
+    }
+    if (boardPendingCheck.ids.join(',') !== 'FB-2,FB-5') {
+      issues.push(`Expected initial board items [FB-2,FB-5], got [${boardPendingCheck.ids.join(',')}]`);
+    }
+    if (boardPendingCheck.modalOverflow || boardPendingCheck.pageOverflow) {
+      issues.push(`zh-CN feedback board overflow: modal=${boardPendingCheck.modalOverflow}, page=${boardPendingCheck.pageOverflow}`);
+    }
+
+    // Filter fixed-only & search by ticket ID
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="feedback-board-filter-fixed"]')`, 'Filter fixed feedback items');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="feedback-board-item"]').length === 1`, 'Fixed filter count === 1', 5_000);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="feedback-board-filter-all"]')`, 'Reset board filter to all');
+    await fillControl(cdp, `document.querySelector('[data-testid="feedback-board-search-input"]')`, 'FB-5');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="feedback-board-item"]').length === 1 && document.querySelector('[data-testid="feedback-board-item"]')?.getAttribute('data-ticket-id') === 'FB-5'`, 'Search FB-5 on board', 5_000);
+    await fillControl(cdp, `document.querySelector('[data-testid="feedback-board-search-input"]')`, '');
+
+    // 1c. Simulate #FB-88 published on the board (with older date) -> refresh -> verify pinned at top with "我提交的" badge
+    await cdp.evaluate(`(() => {
+      window.__WEBPOB_MOCK_BOARD_ITEMS__.push({
+        ticketId: 'FB-88',
+        category: 'feature',
+        game: 'poe1',
+        status: 'received',
+        title: { 'zh-CN': '已受理的本地提交单号测试', 'zh-TW': '已受理的本機提交單號測試', en: 'Triaged user ticket test' },
+        updatedDate: '2026-12-03',
+      });
+    })()`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="feedback-board-refresh-btn"]')`, 'Refresh feedback board');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="feedback-pending-tickets-banner"]') && document.querySelector('[data-testid="feedback-board-item"]')?.getAttribute('data-ticket-id') === 'FB-88'`, 'Pinned #FB-88 on board', 10_000);
+    const pinnedCheck = await cdp.evaluate(`(() => {
+      const first = document.querySelector('[data-testid="feedback-board-item"]');
+      const badge = first?.querySelector('[data-testid="feedback-my-ticket-badge"]')?.textContent?.trim() || '';
+      const modal = document.querySelector('[data-testid="feedback-modal"]');
+      return {
+        firstId: first?.getAttribute('data-ticket-id') || '',
+        firstMine: first?.getAttribute('data-mine') || '',
+        badge,
+        modalOverflow: modal ? modal.scrollWidth > modal.clientWidth : true,
+      };
+    })()`);
+    if (pinnedCheck.firstId !== 'FB-88' || pinnedCheck.firstMine !== 'true' || !pinnedCheck.badge.includes('我提交的')) {
+      issues.push(`Expected #FB-88 pinned with "我提交的" badge, got ${JSON.stringify(pinnedCheck)}`);
+    }
+    if (pinnedCheck.modalOverflow) issues.push('Horizontal overflow on pinned board card');
+
+    // 2. zh-TW locale parity + board tab + 0 overflow (keep localStorage #FB-88 persisted across navigation!)
     await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
     await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && typeof window.__WEBPOB_STATE__ === 'function' && window.__WEBPOB_STATE__().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'Feedback E2E zh-TW load');
     await openFeedbackModal('zh-TW');
@@ -3652,11 +3759,62 @@ async function verifyNativeFeedbackModal(port, viewport) {
     if (twCheck.modalOverflow || twCheck.pageOverflow) {
       issues.push(`zh-TW feedback modal overflow: modal=${twCheck.modalOverflow}, page=${twCheck.pageOverflow}`);
     }
-    if (!twCheck.text.includes('問題回饋與建議') || !twCheck.text.includes('送出回饋')) {
+    if (!twCheck.text.includes('問題回饋與建議') || !twCheck.text.includes('送出回饋') || !twCheck.text.includes('修復進展')) {
       issues.push(`zh-TW feedback modal missing Traditional Chinese copy: "${twCheck.text.slice(0, 140)}"`);
     }
 
-    return { submitVerify };
+    await cdp.evaluate(`(() => {
+      const origFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.includes('/api/feedback-board')) {
+          return new Response(JSON.stringify({
+            ok: true,
+            schemaVersion: 1,
+            updatedAt: '2026-12-06T03:00:00Z',
+            items: [
+              {
+                ticketId: 'FB-2',
+                category: 'calc',
+                game: 'poe2',
+                status: 'fixed',
+                title: {
+                  'zh-CN': '古灵升华与狐狸雕像全局品质未生效',
+                  'zh-TW': '古靈昇華與狐狸神像全域品質未生效',
+                  en: 'Gemling + Fox Idol global quality not applied',
+                },
+                fixedInVersion: 'v0.5.4',
+                updatedDate: '2026-12-06',
+              },
+            ],
+          }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return origFetch(input, init);
+      };
+    })()`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="feedback-tab-board"]')`, 'Switch to zh-TW fix progress tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="feedback-board-list"]') && document.querySelector('[data-testid="feedback-pending-tickets-banner"]'))`, 'zh-TW feedback board rendered', 10_000);
+    const twBoardCheck = await cdp.evaluate(`(() => {
+      const modal = document.querySelector('[data-testid="feedback-modal"]');
+      const banner = document.querySelector('[data-testid="feedback-pending-tickets-banner"]')?.textContent || '';
+      return {
+        text: modal ? modal.innerText : '',
+        banner,
+        modalOverflow: modal ? modal.scrollWidth > modal.clientWidth : true,
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
+    if (twBoardCheck.modalOverflow || twBoardCheck.pageOverflow) {
+      issues.push(`zh-TW feedback board overflow: modal=${twBoardCheck.modalOverflow}, page=${twBoardCheck.pageOverflow}`);
+    }
+    if (!twBoardCheck.text.includes('排查修復中') || !twBoardCheck.text.includes('已修復') || !twBoardCheck.text.includes('古靈昇華') || !twBoardCheck.banner.includes('#FB-88')) {
+      issues.push(`zh-TW feedback board missing Traditional copy or persisted #FB-88 banner: "${twBoardCheck.text.slice(0, 180)}"`);
+    }
+
+    return { submitVerify, pinnedCheck };
   });
 }
 

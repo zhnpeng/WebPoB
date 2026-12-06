@@ -1,14 +1,28 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getSampleBuild, hasOfficialTreeLoaded } from '@webpob/data';
 import { decodePobCodeToXml, encodeBuildToPobCode } from '@webpob/codec';
 import {
   buildFallbackDiagnosticText,
   createSanitizedBuildForFeedback,
+  fetchFeedbackBoard,
+  filterAndSortFeedbackBoard,
   formatFeedbackErrorMessage,
+  getPendingMyTickets,
+  loadMyFeedbackTickets,
+  MAX_MY_FEEDBACK_TICKETS,
+  MY_FEEDBACK_TICKETS_STORAGE_KEY,
+  normalizeFeedbackTicketId,
   redactSensitiveText,
+  resolveLocalizedBoardText,
   sanitizePageUrl,
+  saveMyFeedbackTicket,
   submitFeedbackToApi,
+  type PublicFeedbackBoardItem,
 } from './feedbackClient';
+import { FeedbackBoardView, FeedbackModal } from '../components/FeedbackModal';
+import { useWebPobStore } from '../store/useWebPobStore';
 import {
   __getFeedbackRateBucketCountForTests,
   __resetFeedbackRateLimitForTests,
@@ -1162,5 +1176,244 @@ describe('Cloudflare Pages Functions: /api/feedback & /api/feedback-media', () =
     });
     expect(tsFail.status).toBe(403);
     expect(await tsFail.json()).toEqual({ ok: false, code: 'turnstile_failed' });
+  });
+});
+
+describe('feedback board client state, ticket tracking, and trilingual UI rendering', () => {
+  function createMemoryStorage() {
+    const store = new Map<string, string>();
+    return {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      rawMap: store,
+    };
+  }
+
+  it('persists, deduplicates, sorts newest-first, and caps local ticket history at 30 entries', () => {
+    const storage = createMemoryStorage();
+
+    expect(normalizeFeedbackTicketId('#FB-42')).toBe('FB-42');
+    expect(normalizeFeedbackTicketId('invalid-ticket')).toBeNull();
+
+    for (let i = 1; i <= 35; i += 1) {
+      const iso = `2026-12-${String(Math.min(28, Math.floor((i - 1) / 2) + 1)).padStart(2, '0')}T${String(i % 24).padStart(2, '0')}:00:00Z`;
+      saveMyFeedbackTicket(
+        { ticketId: `FB-${i}`, submittedAt: iso, category: 'calc', game: 'poe2' },
+        storage,
+      );
+    }
+
+    const loaded = loadMyFeedbackTickets(storage);
+    expect(loaded).toHaveLength(MAX_MY_FEEDBACK_TICKETS);
+    // Newest entry is at top; oldest entries beyond 30 are evicted
+    expect(loaded[0]?.ticketId).toBe('FB-35');
+    expect(loaded.some((t) => t.ticketId === 'FB-1')).toBe(false);
+
+    // Re-saving an existing ticket updates timestamp without duplicating
+    const updated = saveMyFeedbackTicket(
+      { ticketId: 'FB-20', submittedAt: '2026-12-31T23:59:59Z', category: 'import', game: 'poe1' },
+      storage,
+    );
+    expect(updated).toHaveLength(MAX_MY_FEEDBACK_TICKETS);
+    expect(updated[0]?.ticketId).toBe('FB-20');
+    expect(updated.filter((t) => t.ticketId === 'FB-20')).toHaveLength(1);
+
+    // Corrupted localStorage JSON degrades gracefully to empty list
+    storage.rawMap.set(MY_FEEDBACK_TICKETS_STORAGE_KEY, '{not-json');
+    expect(loadMyFeedbackTickets(storage)).toEqual([]);
+  });
+
+  it('pins user-owned tickets first, filters by status and search query, and detects pending local tickets', async () => {
+    const items: PublicFeedbackBoardItem[] = [
+      {
+        ticketId: 'FB-10',
+        category: 'calc',
+        game: 'poe2',
+        status: 'fixed',
+        title: {
+          'zh-CN': '古灵全局品质加成修复',
+          'zh-TW': '古靈全域品質加成修復',
+          en: 'Gemling global skill quality fix',
+        },
+        note: {
+          'zh-CN': '已修复品质徽标显示',
+          en: 'Fixed quality badge display',
+        },
+        fixedInVersion: 'v0.5.4',
+        updatedDate: '2026-12-06',
+      },
+      {
+        ticketId: 'FB-3',
+        category: 'import',
+        game: 'poe1',
+        status: 'in_progress',
+        title: { 'zh-CN': '全知手套多连排查中' },
+        updatedDate: '2026-12-04',
+      },
+      {
+        ticketId: 'FB-7',
+        category: 'i18n-ui',
+        game: 'both',
+        status: 'needs_info',
+        title: { 'zh-CN': '繁体词缀显示待确认' },
+        updatedDate: '2026-12-05',
+      },
+    ];
+
+    const myTickets = [
+      { ticketId: 'FB-99', submittedAt: '2026-12-06T03:00:00Z' },
+      { ticketId: 'FB-3', submittedAt: '2026-12-04T08:00:00Z' },
+    ];
+
+    // Pending detection: FB-99 is not yet published on the board, FB-3 is
+    const pending = getPendingMyTickets(myTickets, items);
+    expect(pending.map((t) => t.ticketId)).toEqual(['FB-99']);
+
+    // Sorting: user-owned FB-3 (2026-12-04) MUST be pinned above newer FB-10 (2026-12-06)
+    const allSorted = filterAndSortFeedbackBoard(items, myTickets, {
+      filter: 'all',
+      query: '',
+      locale: 'zh-CN',
+    });
+    expect(allSorted.map((e) => [e.item.ticketId, e.isMine])).toEqual([
+      ['FB-3', true],
+      ['FB-10', false],
+      ['FB-7', false],
+    ]);
+
+    // Status filter: fixed vs active
+    const fixedOnly = filterAndSortFeedbackBoard(items, myTickets, {
+      filter: 'fixed',
+      query: '',
+      locale: 'zh-CN',
+    });
+    expect(fixedOnly.map((e) => e.item.ticketId)).toEqual(['FB-10']);
+
+    const activeOnly = filterAndSortFeedbackBoard(items, myTickets, {
+      filter: 'active',
+      query: '',
+      locale: 'zh-CN',
+    });
+    expect(activeOnly.map((e) => e.item.ticketId)).toEqual(['FB-3', 'FB-7']);
+
+    // Search by ticket ID or English/Chinese keyword
+    expect(
+      filterAndSortFeedbackBoard(items, myTickets, { filter: 'all', query: '#fb-10', locale: 'zh-CN' }).map(
+        (e) => e.item.ticketId,
+      ),
+    ).toEqual(['FB-10']);
+    expect(
+      filterAndSortFeedbackBoard(items, myTickets, { filter: 'all', query: 'Gemling', locale: 'en' }).map(
+        (e) => e.item.ticketId,
+      ),
+    ).toEqual(['FB-10']);
+
+    // Automatic zh-TW fallback via toTraditionalZh when zh-TW is omitted
+    expect(resolveLocalizedBoardText({ 'zh-CN': '国服导入排查修复中' }, 'zh-TW')).not.toContain('国');
+    expect(resolveLocalizedBoardText({ 'zh-CN': '测试', en: 'Test EN' }, 'en')).toBe('Test EN');
+
+    // fetchFeedbackBoard cleanly parses API payload and degrades on HTTP error
+    const okRes = await fetchFeedbackBoard(
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ ok: true, schemaVersion: 1, updatedAt: '2026-12-06', items }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ) as unknown as typeof fetch,
+    );
+    expect(okRes.ok).toBe(true);
+    expect(okRes.payload.items).toHaveLength(3);
+
+    const failRes = await fetchFeedbackBoard(
+      vi.fn().mockResolvedValue(new Response('Error', { status: 500 })) as unknown as typeof fetch,
+    );
+    expect(failRes.ok).toBe(false);
+    expect(failRes.payload.items).toEqual([]);
+  });
+
+  it('renders FeedbackModal tabs and FeedbackBoardView cleanly across zh-CN, zh-TW, and en', () => {
+    const prevLocale = useWebPobStore.getState().locale;
+    const sampleItems: PublicFeedbackBoardItem[] = [
+      {
+        ticketId: 'FB-2',
+        category: 'calc',
+        game: 'poe2',
+        status: 'fixed',
+        title: {
+          'zh-CN': '古灵全局品质未生效',
+          'zh-TW': '古靈全域品質未生效',
+          en: 'Gemling global quality not applied',
+        },
+        note: {
+          'zh-CN': '已在 v0.5.4 修复',
+          'zh-TW': '已在 v0.5.4 修復',
+          en: 'Fixed in v0.5.4',
+        },
+        fixedInVersion: 'v0.5.4',
+        updatedDate: '2026-12-06',
+      },
+    ];
+    const myTickets = [
+      { ticketId: 'FB-88', submittedAt: '2026-12-06T03:30:00Z' },
+      { ticketId: 'FB-2', submittedAt: '2026-12-05T10:00:00Z' },
+    ];
+
+    try {
+      for (const locale of ['zh-CN', 'zh-TW', 'en'] as const) {
+        useWebPobStore.setState({ locale });
+        const modalHtml = renderToStaticMarkup(
+          createElement(FeedbackModal, {
+            open: true,
+            onClose: () => undefined,
+            appVersion: '0.5.4',
+            gitSha: 'abc1234',
+          }),
+        );
+        expect(modalHtml).toContain('data-testid="feedback-tab-submit"');
+        expect(modalHtml).toContain('data-testid="feedback-tab-board"');
+
+        const boardHtml = renderToStaticMarkup(
+          createElement(FeedbackBoardView, {
+            locale,
+            items: sampleItems,
+            myTickets,
+            loading: false,
+            loadError: false,
+            updatedAt: '2026-12-06T03:00:00Z',
+            filter: 'all',
+            searchQuery: '',
+            onFilterChange: () => undefined,
+            onSearchChange: () => undefined,
+            onRefresh: () => undefined,
+            onSwitchToSubmit: () => undefined,
+          }),
+        );
+
+        expect(boardHtml).toContain('data-testid="feedback-pending-tickets-banner"');
+        expect(boardHtml).toContain('#FB-88');
+        expect(boardHtml).toContain('data-testid="feedback-my-ticket-badge"');
+        expect(boardHtml).toContain('v0.5.4');
+        expect(boardHtml).toContain('2026-12-06');
+
+        if (locale === 'zh-CN') {
+          expect(boardHtml).toContain('我提交的');
+          expect(boardHtml).toContain('已修复');
+          expect(boardHtml).toContain('古灵全局品质未生效');
+        } else if (locale === 'zh-TW') {
+          expect(boardHtml).toContain('我提交的');
+          expect(boardHtml).toContain('已修復');
+          expect(boardHtml).toContain('古靈全域品質未生效');
+          expect(boardHtml).toContain('審核歸類');
+        } else {
+          expect(boardHtml).toContain('Mine');
+          expect(boardHtml).toContain('Fixed');
+          expect(boardHtml).toContain('Gemling global quality not applied');
+        }
+      }
+    } finally {
+      useWebPobStore.setState({ locale: prevLocale });
+    }
   });
 });

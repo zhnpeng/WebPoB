@@ -1,7 +1,43 @@
 import type { Build, GameId, Item, Locale, SkillGroup, TreeSpec } from '@webpob/core';
-import { uiText } from '@webpob/i18n';
+import { toTraditionalZh, uiText } from '@webpob/i18n';
 
 export type FeedbackCategory = 'calc' | 'import' | 'i18n-ui' | 'feature';
+export type PublicFeedbackStatus = 'received' | 'in_progress' | 'fixed' | 'needs_info';
+export type PublicFeedbackGame = 'poe1' | 'poe2' | 'both';
+export type FeedbackBoardFilter = 'all' | 'active' | 'fixed';
+
+export interface PublicFeedbackLocalizedText {
+  'zh-CN': string;
+  'zh-TW'?: string;
+  en?: string;
+}
+
+export interface PublicFeedbackBoardItem {
+  ticketId: string;
+  category: FeedbackCategory;
+  game: PublicFeedbackGame;
+  status: PublicFeedbackStatus;
+  title: PublicFeedbackLocalizedText;
+  note?: PublicFeedbackLocalizedText;
+  fixedInVersion?: string;
+  updatedDate: string;
+}
+
+export interface PublicFeedbackBoardPayload {
+  schemaVersion: 1;
+  updatedAt: string;
+  items: PublicFeedbackBoardItem[];
+}
+
+export interface MyFeedbackTicketRecord {
+  ticketId: string;
+  submittedAt: string;
+  category?: FeedbackCategory;
+  game?: GameId;
+}
+
+export const MY_FEEDBACK_TICKETS_STORAGE_KEY = 'webpob_my_feedback_tickets_v1';
+export const MAX_MY_FEEDBACK_TICKETS = 30;
 
 export interface FeedbackEnvMeta {
   version: string;
@@ -719,4 +755,281 @@ export async function submitFeedbackToApi(
   } catch {
     return { ok: false, code: 'network_error' };
   }
+}
+
+const VALID_BOARD_TICKET_ID_RE = /^FB-[A-Za-z0-9_-]{1,24}$/;
+const VALID_BOARD_CATEGORIES = new Set<FeedbackCategory>(['calc', 'import', 'i18n-ui', 'feature']);
+const VALID_BOARD_GAMES = new Set<PublicFeedbackGame>(['poe1', 'poe2', 'both']);
+const VALID_BOARD_STATUSES = new Set<PublicFeedbackStatus>(['received', 'in_progress', 'fixed', 'needs_info']);
+const VALID_BOARD_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function getDefaultLocalStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    // ignore storage access restrictions in private mode / sandboxed iframes
+  }
+  return null;
+}
+
+export function normalizeFeedbackTicketId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/^#+/, '');
+  return VALID_BOARD_TICKET_ID_RE.test(cleaned) ? cleaned : null;
+}
+
+export function loadMyFeedbackTickets(
+  storage?: Pick<Storage, 'getItem'> | null,
+): MyFeedbackTicketRecord[] {
+  const store = storage === undefined ? getDefaultLocalStorage() : storage;
+  if (!store) return [];
+  try {
+    const raw = store.getItem(MY_FEEDBACK_TICKETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const byId = new Map<string, MyFeedbackTicketRecord>();
+    for (const entry of parsed) {
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue;
+      const obj = entry as Record<string, unknown>;
+      const ticketId = normalizeFeedbackTicketId(obj.ticketId);
+      if (!ticketId) continue;
+      const submittedAt =
+        typeof obj.submittedAt === 'string' && obj.submittedAt.trim()
+          ? obj.submittedAt.trim().slice(0, 40)
+          : '';
+      const category =
+        typeof obj.category === 'string' && VALID_BOARD_CATEGORIES.has(obj.category as FeedbackCategory)
+          ? (obj.category as FeedbackCategory)
+          : undefined;
+      const game = obj.game === 'poe1' || obj.game === 'poe2' ? obj.game : undefined;
+      const key = ticketId.toUpperCase();
+      const prev = byId.get(key);
+      if (!prev || submittedAt > prev.submittedAt) {
+        byId.set(key, {
+          ticketId,
+          submittedAt,
+          ...(category ? { category } : {}),
+          ...(game ? { game } : {}),
+        });
+      }
+    }
+    return [...byId.values()]
+      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
+      .slice(0, MAX_MY_FEEDBACK_TICKETS);
+  } catch {
+    return [];
+  }
+}
+
+export function saveMyFeedbackTicket(
+  record: {
+    ticketId: string;
+    submittedAt?: string;
+    category?: FeedbackCategory;
+    game?: GameId;
+  },
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
+): MyFeedbackTicketRecord[] {
+  const store = storage === undefined ? getDefaultLocalStorage() : storage;
+  const existing = loadMyFeedbackTickets(store);
+  const ticketId = normalizeFeedbackTicketId(record.ticketId);
+  if (!ticketId) return existing;
+
+  const submittedAt = (record.submittedAt ?? new Date().toISOString()).trim().slice(0, 40);
+  const nextRecord: MyFeedbackTicketRecord = {
+    ticketId,
+    submittedAt,
+    ...(record.category && VALID_BOARD_CATEGORIES.has(record.category) ? { category: record.category } : {}),
+    ...(record.game === 'poe1' || record.game === 'poe2' ? { game: record.game } : {}),
+  };
+
+  const dedupeKey = ticketId.toUpperCase();
+  const merged = [
+    nextRecord,
+    ...existing.filter((item) => item.ticketId.toUpperCase() !== dedupeKey),
+  ]
+    .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
+    .slice(0, MAX_MY_FEEDBACK_TICKETS);
+
+  if (store) {
+    try {
+      store.setItem(MY_FEEDBACK_TICKETS_STORAGE_KEY, JSON.stringify(merged));
+    } catch {
+      // ignore quota / privacy errors
+    }
+  }
+  return merged;
+}
+
+export function resolveLocalizedBoardText(
+  copy: PublicFeedbackLocalizedText,
+  locale: Locale,
+): string {
+  if (locale === 'en') {
+    return copy.en?.trim() || copy['zh-CN'];
+  }
+  if (locale === 'zh-TW') {
+    return copy['zh-TW']?.trim() || toTraditionalZh(copy['zh-CN']);
+  }
+  return copy['zh-CN'];
+}
+
+export function parsePublicFeedbackBoardResponse(raw: unknown): PublicFeedbackBoardPayload {
+  const empty: PublicFeedbackBoardPayload = { schemaVersion: 1, updatedAt: '', items: [] };
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return empty;
+  const obj = raw as Record<string, unknown>;
+  if (obj.schemaVersion !== 1 || !Array.isArray(obj.items)) return empty;
+
+  const updatedAt = typeof obj.updatedAt === 'string' ? obj.updatedAt.trim().slice(0, 40) : '';
+  const items: PublicFeedbackBoardItem[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of obj.items) {
+    if (items.length >= 100) break;
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    const ticketId = normalizeFeedbackTicketId(item.ticketId);
+    if (!ticketId) continue;
+    const key = ticketId.toUpperCase();
+    if (seen.has(key)) continue;
+
+    const category = item.category as FeedbackCategory;
+    const game = item.game as PublicFeedbackGame;
+    const status = item.status as PublicFeedbackStatus;
+    const updatedDate = typeof item.updatedDate === 'string' ? item.updatedDate.trim() : '';
+    if (
+      !VALID_BOARD_CATEGORIES.has(category) ||
+      !VALID_BOARD_GAMES.has(game) ||
+      !VALID_BOARD_STATUSES.has(status) ||
+      !VALID_BOARD_DATE_RE.test(updatedDate)
+    ) {
+      continue;
+    }
+
+    const rawTitle = item.title;
+    if (typeof rawTitle !== 'object' || rawTitle === null || Array.isArray(rawTitle)) continue;
+    const titleObj = rawTitle as Record<string, unknown>;
+    const titleZh = typeof titleObj['zh-CN'] === 'string' ? titleObj['zh-CN'].trim() : '';
+    if (!titleZh) continue;
+    const title: PublicFeedbackLocalizedText = {
+      'zh-CN': titleZh,
+      ...(typeof titleObj['zh-TW'] === 'string' && titleObj['zh-TW'].trim()
+        ? { 'zh-TW': titleObj['zh-TW'].trim() }
+        : {}),
+      ...(typeof titleObj.en === 'string' && titleObj.en.trim() ? { en: titleObj.en.trim() } : {}),
+    };
+
+    let note: PublicFeedbackLocalizedText | undefined;
+    if (typeof item.note === 'object' && item.note !== null && !Array.isArray(item.note)) {
+      const noteObj = item.note as Record<string, unknown>;
+      const noteZh = typeof noteObj['zh-CN'] === 'string' ? noteObj['zh-CN'].trim() : '';
+      if (noteZh) {
+        note = {
+          'zh-CN': noteZh,
+          ...(typeof noteObj['zh-TW'] === 'string' && noteObj['zh-TW'].trim()
+            ? { 'zh-TW': noteObj['zh-TW'].trim() }
+            : {}),
+          ...(typeof noteObj.en === 'string' && noteObj.en.trim() ? { en: noteObj.en.trim() } : {}),
+        };
+      }
+    }
+
+    const fixedInVersion =
+      typeof item.fixedInVersion === 'string' && item.fixedInVersion.trim()
+        ? item.fixedInVersion.trim().slice(0, 32)
+        : undefined;
+
+    seen.add(key);
+    items.push({
+      ticketId,
+      category,
+      game,
+      status,
+      title,
+      ...(note ? { note } : {}),
+      ...(fixedInVersion ? { fixedInVersion } : {}),
+      updatedDate,
+    });
+  }
+
+  return { schemaVersion: 1, updatedAt, items };
+}
+
+export async function fetchFeedbackBoard(
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; payload: PublicFeedbackBoardPayload }> {
+  try {
+    const res = await fetchImpl('/api/feedback-board', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      return { ok: false, payload: { schemaVersion: 1, updatedAt: '', items: [] } };
+    }
+    const raw: unknown = await res.json();
+    return { ok: true, payload: parsePublicFeedbackBoardResponse(raw) };
+  } catch {
+    return { ok: false, payload: { schemaVersion: 1, updatedAt: '', items: [] } };
+  }
+}
+
+export function getPendingMyTickets(
+  myTickets: readonly MyFeedbackTicketRecord[],
+  boardItems: readonly PublicFeedbackBoardItem[],
+): MyFeedbackTicketRecord[] {
+  if (!myTickets.length) return [];
+  const published = new Set(boardItems.map((item) => item.ticketId.toUpperCase()));
+  return myTickets.filter((ticket) => !published.has(ticket.ticketId.toUpperCase()));
+}
+
+export function filterAndSortFeedbackBoard(
+  items: readonly PublicFeedbackBoardItem[],
+  myTickets: readonly MyFeedbackTicketRecord[],
+  opts: { filter: FeedbackBoardFilter; query: string; locale: Locale },
+): Array<{ item: PublicFeedbackBoardItem; isMine: boolean }> {
+  const mySet = new Set(myTickets.map((ticket) => ticket.ticketId.toUpperCase()));
+  const q = opts.query.trim().toLowerCase();
+
+  const matched: Array<{ item: PublicFeedbackBoardItem; isMine: boolean; index: number }> = [];
+  items.forEach((item, index) => {
+    if (opts.filter === 'fixed' && item.status !== 'fixed') return;
+    if (opts.filter === 'active' && item.status === 'fixed') return;
+
+    if (q) {
+      const haystacks = [
+        item.ticketId,
+        `#${item.ticketId}`,
+        item.fixedInVersion ?? '',
+        resolveLocalizedBoardText(item.title, opts.locale),
+        item.title['zh-CN'],
+        item.title['zh-TW'] ?? '',
+        item.title.en ?? '',
+        item.note ? resolveLocalizedBoardText(item.note, opts.locale) : '',
+        item.note?.['zh-CN'] ?? '',
+        item.note?.['zh-TW'] ?? '',
+        item.note?.en ?? '',
+      ];
+      if (!haystacks.some((text) => text.toLowerCase().includes(q))) {
+        return;
+      }
+    }
+
+    matched.push({
+      item,
+      isMine: mySet.has(item.ticketId.toUpperCase()),
+      index,
+    });
+  });
+
+  matched.sort((a, b) => {
+    if (a.isMine !== b.isMine) return a.isMine ? -1 : 1;
+    const dateCmp = b.item.updatedDate.localeCompare(a.item.updatedDate);
+    if (dateCmp !== 0) return dateCmp;
+    return a.index - b.index;
+  });
+
+  return matched.map(({ item, isMine }) => ({ item, isMine }));
 }
