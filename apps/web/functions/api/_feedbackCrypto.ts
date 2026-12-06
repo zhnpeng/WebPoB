@@ -573,6 +573,68 @@ function isXmlTagNameDelimiter(ch: string | undefined): boolean {
  * - Matches closing tags case-insensitively with optional XML whitespace (`</Item  >`, `</Override\t>`).
  * - Avoids quadratic regex backtracking on large or malformed inputs.
  */
+/**
+ * Sanitizes logical XML text content inside `<Item>...</Item>` and `<Override>...</Override>` bodies:
+ * - Strips XML comments (`<!-- ... -->`) so comment delimiters/contents never become literal item text.
+ * - Unwraps CDATA (`<![CDATA[...]]>`) without entity-decoding it, redacts secrets, and XML-escapes the text
+ *   so logical XML textContent is preserved without leaking CDATA delimiters.
+ * - Decodes, redacts, and re-escapes ordinary text segments.
+ */
+function sanitizeXmlTextBody(body: string): string {
+  const len = body.length;
+  const parts: string[] = [];
+  let pos = 0;
+
+  while (pos < len) {
+    const nextComment = body.indexOf('<!--', pos);
+    const nextCdata = body.indexOf('<![CDATA[', pos);
+    let nextSpecial = -1;
+    let kind: 'comment' | 'cdata' | null = null;
+    if (nextComment >= 0 && (nextCdata < 0 || nextComment < nextCdata)) {
+      nextSpecial = nextComment;
+      kind = 'comment';
+    } else if (nextCdata >= 0) {
+      nextSpecial = nextCdata;
+      kind = 'cdata';
+    }
+
+    if (nextSpecial < 0) {
+      const textSeg = body.slice(pos);
+      if (textSeg) {
+        parts.push(escapeXmlEntities(redactFeedbackText(unescapeXmlEntities(textSeg))));
+      }
+      break;
+    }
+
+    if (nextSpecial > pos) {
+      const textSeg = body.slice(pos, nextSpecial);
+      parts.push(escapeXmlEntities(redactFeedbackText(unescapeXmlEntities(textSeg))));
+    }
+
+    if (kind === 'comment') {
+      const end = body.indexOf('-->', nextSpecial + 4);
+      if (end < 0) {
+        // Unterminated comment: drop remainder safely (never leak raw secret text)
+        break;
+      }
+      pos = end + 3;
+    } else {
+      const end = body.indexOf(']]>', nextSpecial + 9);
+      if (end < 0) {
+        // Unterminated CDATA: redact and escape remaining text safely
+        const rawCdata = body.slice(nextSpecial + 9);
+        parts.push(escapeXmlEntities(redactFeedbackText(rawCdata)));
+        break;
+      }
+      const rawCdata = body.slice(nextSpecial + 9, end);
+      parts.push(escapeXmlEntities(redactFeedbackText(rawCdata)));
+      pos = end + 3;
+    }
+  }
+
+  return parts.join('');
+}
+
 function redactItemAndOverrideBodies(xml: string): string {
   const len = xml.length;
   const out: string[] = [];
@@ -696,9 +758,7 @@ function redactItemAndOverrideBodies(xml: string): string {
 
     out.push(xml.slice(cursor, openTagEnd));
     const body = xml.slice(openTagEnd, closeStart);
-    const decoded = unescapeXmlEntities(body);
-    const redacted = redactFeedbackText(decoded);
-    out.push(escapeXmlEntities(redacted));
+    out.push(sanitizeXmlTextBody(body));
     out.push(xml.slice(closeStart, closeEnd));
     cursor = closeEnd;
     i = closeEnd;

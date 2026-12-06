@@ -1527,8 +1527,8 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
       '    <Item id="1">',
       'Rarity: RARE',
       'Test Gloves',
-      '<!-- </Item> fake closing tag inside comment -->',
-      '<![CDATA[</Item> fake closing tag inside cdata]]>',
+      '<!-- </Item> fake closing tag inside comment token=comment_secret -->',
+      '<![CDATA[Adds 10 to 20 Fire Damage & token=cdata_secret </Item>]]>',
       'Note: token=after_comment_and_cdata_secret',
       '    </Item>',
       '  </Items>',
@@ -1547,6 +1547,13 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
     const sanitizedXml = decodePobCodeToXml(sanitizedCode!);
     expect(sanitizedXml).toContain('<Skills activeSkillSet="1">');
     expect(sanitizedXml).not.toContain('&lt;Skills');
+    expect(sanitizedXml).not.toContain('comment_secret');
+    expect(sanitizedXml).not.toContain('cdata_secret');
     expect(sanitizedXml).not.toContain('after_comment_and_cdata_secret');
+    // Logical XML body text must NOT turn comment or CDATA delimiters into literal item text
+    expect(sanitizedXml).not.toContain('&lt;!--');
+    expect(sanitizedXml).not.toContain('&lt;![CDATA[');
+    expect(sanitizedXml).not.toContain(']]&gt;');
+    expect(sanitizedXml).toContain('Adds 10 to 20 Fire Damage &amp; token=[REDACTED]');
   });
 });
