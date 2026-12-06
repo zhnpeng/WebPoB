@@ -1,3 +1,7 @@
+## v0.6.0 - 2026-12-06
+
+- Equipment slot grouping, side-by-side desktop crafting workspace, official PoE 1 & PoE 2 structured affix pools (Base/Abyss/Breach/Essence/Crafted/Influence/Corrupted) with searchable submenu, right-side T1-Tn tier selector, 1-click Load Equipped Item, and 100% trilingual crafting mod localization
+
 ## v0.5.5 - 2026-12-06
 
 - PoE 1 Bloodline ascendancy orbit layout with zero overlap and main-tree initial/spec-switch framing, Crystallised Omniscience sidebar total & resist/penetration bonus display, and 1280px desktop TopBar/search polish
