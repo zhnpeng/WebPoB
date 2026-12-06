@@ -24,9 +24,10 @@ import type {
   WeaponSetId,
 } from '@webpob/core';
 import { getGemsForGame, getRuleset, type SpectreCompanionRole } from '@webpob/data';
-import type { RankedSupportRecommendation } from '@webpob/calc';
-import { getSlotLabel, localizeText, t, uiText } from '@webpob/i18n';
+import { resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '@webpob/calc';
+import { getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { searchGemsCatalog, type GemCategoryFilter } from '../utils/gemSearch';
 import {
   applyGemSkillPart,
@@ -1170,6 +1171,24 @@ export function SkillsTab() {
             return def?.category === 'active';
           });
           const isOptimizerOpen = optimizerGroupId === group.id;
+          const pseudoLinks = resolveSkillGroupPseudoLinks(
+            build,
+            group,
+            isMain && calc.offence.offenceSummary?.itemGrantedSupports
+              ? { engineItemSupports: calc.offence.offenceSummary.itemGrantedSupports }
+              : undefined,
+          );
+          const slotItem = group.slot && build.equipped[group.slot] ? build.items[build.equipped[group.slot]!] : undefined;
+          const localizedSlotItemName = slotItem
+            ? resolveLocalizedItemDisplay(slotItem, locale, build.game).displayBase
+            : pseudoLinks.itemName;
+          const activeItemSupportCount =
+            pseudoLinks.supports.filter((s) => s.applied).length +
+            pseudoLinks.squireBridgedSupports.filter((s) => s.applied).length;
+          const hasPseudoLinksOrBonuses =
+            pseudoLinks.supports.length > 0 ||
+            pseudoLinks.squireBridgedSupports.length > 0 ||
+            pseudoLinks.socketedBonusLines.length > 0;
 
           return (
             <div
@@ -1217,6 +1236,26 @@ export function SkillsTab() {
                               : undefined,
                         },
                         locale,
+                      )}
+                    </span>
+                  )}
+                  {activeItemSupportCount > 0 && (
+                    <span
+                      data-testid="skill-group-item-supports-badge"
+                      className="inline-flex items-center gap-1 rounded-full border border-indigo-400/50 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-200 shrink-0"
+                      title={uiText(
+                        locale,
+                        `该插槽装备自带 ${activeItemSupportCount} 个已生效辅助技能（多连已计入伤害计算）`,
+                        `${activeItemSupportCount} active built-in support(s) granted by equipped item`,
+                        `該插槽裝備自帶 ${activeItemSupportCount} 個已生效輔助技能（多連已計入傷害計算）`,
+                      )}
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      {uiText(
+                        locale,
+                        `装备自带 +${activeItemSupportCount} 辅助`,
+                        `+${activeItemSupportCount} Item Support${activeItemSupportCount > 1 ? 's' : ''}`,
+                        `裝備自帶 +${activeItemSupportCount} 輔助`,
                       )}
                     </span>
                   )}
@@ -1438,7 +1477,7 @@ export function SkillsTab() {
                       }`}
                     >
                       <div className="flex flex-wrap min-w-0 items-center justify-between gap-2">
-                        <div className="flex flex-1 items-center gap-2 min-w-0">
+                        <div className="flex flex-1 min-w-[10rem] items-center gap-2">
                           <input
                             type="checkbox"
                             checked={gemInst.enabled}
@@ -1711,6 +1750,127 @@ export function SkillsTab() {
                     </div>
                   );
                 })}
+
+                {hasPseudoLinksOrBonuses && group.slot && (
+                  <div
+                    data-testid="skill-group-pseudo-links"
+                    className="rounded-md border border-indigo-500/35 bg-indigo-950/15 px-2.5 py-2 space-y-1.5 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span className="font-semibold text-indigo-200 flex items-center gap-1 min-w-0">
+                        <Sparkles className="w-3 h-3 text-indigo-300 shrink-0" />
+                        <span className="truncate">
+                          {uiText(
+                            locale,
+                            `装备自带辅助与插槽加成 — ${getSlotLabel(locale, group.slot)}${localizedSlotItemName ? ` (${localizedSlotItemName})` : ''}`,
+                            `Built-in Item Supports & Socketed Bonuses — ${getSlotLabel(locale, group.slot)}${localizedSlotItemName ? ` (${localizedSlotItemName})` : ''}`,
+                            `裝備自帶輔助與插槽加成 — ${getSlotLabel(locale, group.slot)}${localizedSlotItemName ? ` (${localizedSlotItemName})` : ''}`,
+                          )}
+                        </span>
+                      </span>
+                      <span className="text-[10px] font-mono text-emerald-300/90 shrink-0">
+                        {uiText(locale, '已自动计入计算', 'Included in Calc', '已自動計入計算')}
+                      </span>
+                    </div>
+
+                    {(pseudoLinks.supports.length > 0 || pseudoLinks.squireBridgedSupports.length > 0) && (
+                      <div className="space-y-1">
+                        {pseudoLinks.supports.map((sup, idx) => (
+                          <div
+                            key={`${sup.gemId}-${sup.level}-${idx}`}
+                            data-testid="item-granted-support-row"
+                            data-applied={sup.applied ? 'true' : 'false'}
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2 py-1 text-xs min-w-0 ${
+                              sup.applied
+                                ? 'border-indigo-400/35 bg-[#0e1324]'
+                                : 'border-[#252b3d] bg-[#0b0e17] opacity-70'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="px-1.5 py-0.5 rounded border border-indigo-400/40 bg-indigo-500/20 text-[10px] font-semibold text-indigo-200 shrink-0">
+                                {uiText(locale, '装备自带', 'ITEM', '裝備自帶')}
+                              </span>
+                              <span className="font-semibold text-zinc-100 truncate">
+                                {localizeText(sup.name, locale)}
+                              </span>
+                              <span className="font-mono text-[11px] text-amber-300 shrink-0">
+                                Lv.{sup.level}
+                              </span>
+                            </div>
+                            <span
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${
+                                sup.applied
+                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                  : 'border-zinc-600/50 bg-zinc-800/50 text-zinc-400'
+                              }`}
+                            >
+                              {sup.applied
+                                ? uiText(locale, '已生效', 'Active', '已生效')
+                                : sup.inactiveReason === 'higher_socketed'
+                                  ? uiText(locale, '已被更高等级覆盖', 'Superseded', '已被更高等級覆蓋')
+                                  : sup.inactiveReason === 'incompatible'
+                                    ? uiText(locale, '不兼容当前技能', 'Incompatible', '不相容當前技能')
+                                    : uiText(locale, '技能类型不匹配', 'Scope mismatch', '技能類型不符')}
+                            </span>
+                          </div>
+                        ))}
+
+                        {pseudoLinks.squireBridgedSupports.map((sup, idx) => (
+                          <div
+                            key={`squire-${sup.gemId}-${idx}`}
+                            data-testid="item-granted-support-row"
+                            data-applied={sup.applied ? 'true' : 'false'}
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2 py-1 text-xs min-w-0 ${
+                              sup.applied
+                                ? 'border-amber-400/35 bg-[#15121e]'
+                                : 'border-[#252b3d] bg-[#0b0e17] opacity-70'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="px-1.5 py-0.5 rounded border border-amber-400/40 bg-amber-500/20 text-[10px] font-semibold text-amber-200 shrink-0">
+                                {uiText(locale, '侍从副手', 'SQUIRE', '侍從副手')}
+                              </span>
+                              <span className="font-semibold text-zinc-100 truncate">
+                                {localizeText(sup.name, locale)}
+                              </span>
+                              <span className="font-mono text-[11px] text-amber-300 shrink-0">
+                                Lv.{sup.level}
+                                {sup.quality > 0 ? ` Q${sup.quality}%` : ''}
+                              </span>
+                            </div>
+                            <span
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${
+                                sup.applied
+                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                  : 'border-zinc-600/50 bg-zinc-800/50 text-zinc-400'
+                              }`}
+                            >
+                              {sup.applied
+                                ? uiText(locale, '已生效', 'Active', '已生效')
+                                : sup.inactiveReason === 'higher_socketed'
+                                  ? uiText(locale, '已被更高等级覆盖', 'Superseded', '已被更高等級覆蓋')
+                                  : uiText(locale, '不兼容当前技能', 'Incompatible', '不相容當前技能')}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {pseudoLinks.socketedBonusLines.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {pseudoLinks.socketedBonusLines.map((line) => (
+                          <span
+                            key={line}
+                            data-testid="item-socketed-bonus-chip"
+                            className="rounded border border-sky-500/35 bg-sky-950/25 px-2 py-0.5 text-[11px] text-sky-200 break-words max-w-full"
+                          >
+                            {localizeStatLine(line, locale)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Searchable Add Gem Picker + Smart Support DPS Sorter / Quick Compare */}

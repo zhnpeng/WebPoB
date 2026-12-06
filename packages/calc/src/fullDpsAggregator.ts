@@ -140,6 +140,8 @@ export function aggregateFullDps(
     preUniqueRes,
     postUniqueRes,
     expandPoe2LocalRunes,
+    undefined,
+    true,
   );
 
   if (mainResult.offence.skillType === 'None') {
@@ -163,6 +165,8 @@ export function aggregateFullDps(
         preUniqueRes,
         postUniqueRes,
         expandPoe2LocalRunes,
+        undefined,
+        true,
       );
       if (candidateRes.offence.skillType !== 'None') {
         mainGroup = candidateGrp;
@@ -182,9 +186,9 @@ export function aggregateFullDps(
     const containsBell = (group: Build['skills'][number] | undefined) => group?.gems.some((gem) => gem.enabled &&
       (isMartialArtistSkill(getGemById('poe2', gem.gemId), 'poe2_hollowfocus', 'HollowFocusPlayer') ||
        isMartialArtistSkill(getGemById('poe2', gem.gemId), 'poe2_hollowresonance', 'HollowResonancePlayer')));
-    const evaluateGroup = (group: Build['skills'][number], input?: HollowBellInput) => computeGroupOffence(
+    const evaluateGroup = (group: Build['skills'][number], input?: HollowBellInput, withBreakdowns = false) => computeGroupOffence(
       build, baseBuses, defence, group, uniqueGearResult, activePowerCharges,
-      squireBridge.bridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes, input);
+      squireBridge.bridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes, input, withBreakdowns);
     let primary = !containsBell(mainGroup) ? mainResult : undefined;
     if (containsBell(mainGroup)) {
       for (const group of enabledGroups) {
@@ -206,7 +210,7 @@ export function aggregateFullDps(
       // shockwave's accuracy must not reduce this trigger event rate.
       hollowBellInput.focusCritRate += focus.bellTriggerRate ?? 0;
     }
-    if (mainGroup && containsBell(mainGroup)) mainResult = evaluateGroup(mainGroup, hollowBellInput);
+    if (mainGroup && containsBell(mainGroup)) mainResult = evaluateGroup(mainGroup, hollowBellInput, true);
   }
 
   // PoB-compatible Full DPS aggregation across all enabled `includeInFullDps` skill groups
@@ -247,6 +251,7 @@ export function aggregateFullDps(
               postUniqueRes,
               expandPoe2LocalRunes,
               hollowBellInput,
+              false,
             );
       if (res.offence.skillType === 'None') continue;
       const count = Math.max(1, res.activeCount);

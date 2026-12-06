@@ -711,11 +711,53 @@ export interface StatBreakdownRow {
   label: string;
   labelZh: string;
   labelZhTw?: string;
+  /** Optional grouping category for the Calcs Breakdown inspector (`offence` vs `defence`). */
+  category?: 'offence' | 'defence';
+  /** Optional display unit hint for total/base formatting in Calcs Breakdown UI. */
+  unit?: '%' | 'x' | '/s' | '';
+  /** Optional concise contextual explanation (e.g. sheet vs effective crit, accuracy vs enemy evasion). */
+  note?: string;
+  noteZh?: string;
+  noteZhTw?: string;
   base: number;
   incPct: number;
   moreMultiplier: number;
   total: number;
   sources: Array<{ source: string; type: ModType; value: number | string }>;
+}
+
+export interface ItemGrantedSupportSummary {
+  gemId: string;
+  name: LocalizedText;
+  level: number;
+  slot: EquipmentSlotId;
+  itemName: string;
+  requiredScope?: string;
+  applied: boolean;
+  inactiveReason?: 'scope' | 'higher_socketed' | 'incompatible';
+}
+
+export interface CalcOffenceSummary {
+  baseCritChance: number;
+  incCritChancePct: number;
+  moreCritChanceMult: number;
+  preEffectiveCritChance: number;
+  effectiveCritChance: number;
+  dominantDamageType?: DamageType;
+  dominantIncDamagePct: number;
+  dominantMoreDamageMult: number;
+  dominantEnemyResistPct?: number;
+  dominantPenetrationPct?: number;
+  dominantEnemyDamageTakenPct?: number;
+  doubleDamageChance?: number;
+  tripleDamageChance?: number;
+  doubleDamageMult?: number;
+  accuracyRating?: number;
+  enemyEvasion?: number;
+  cannotBeEvaded?: boolean;
+  projectileCount?: number;
+  secondaryProjectileCount?: number;
+  itemGrantedSupports?: ItemGrantedSupportSummary[];
 }
 
 export interface DamageRange {
@@ -741,8 +783,26 @@ export interface CalcOffenceOutput {
   averageHit: number;
   speed: number;
   critChance: number;
+  /** Sheet / unconfirmed Critical Strike Chance % before Attack Accuracy confirmation (`critChance / hitChance`). */
+  preEffectiveCritChance?: number;
   critMultiplier: number;
   hitChance: number;
+  /** Effective Accuracy Rating for Attack skills (rounded integer). */
+  accuracyRating?: number;
+  /** Effective Enemy Evasion Rating used to compute Attack Hit Chance (rounded integer). */
+  enemyEvasion?: number;
+  /** True when hits cannot be evaded (Resolute Technique, Hits can't be Evaded, etc.). */
+  cannotBeEvaded?: boolean;
+  /** Total primary projectiles fired per use (set for projectile skills). */
+  projectileCount?: number;
+  /** Secondary projectiles fired per primary projectile (e.g. Tornado Shot: 3 base + Helmet/Gloves enchants). */
+  secondaryProjectileCount?: number;
+  /** Effective chance % to deal Double Damage (including on-crit double damage weighted by crit chance). */
+  doubleDamageChance?: number;
+  /** Compact offence multiplier pipeline summary for the Calcs tab. */
+  offenceSummary?: CalcOffenceSummary;
+  /** Structured offence breakdown rows assembled into `CalcOutput.breakdowns` for the main skill. */
+  offenceBreakdowns?: StatBreakdownRow[];
   effectiveCritMultiplier: number;
   hitDps: number;
   impaleDps?: number;

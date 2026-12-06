@@ -6111,4 +6111,66 @@ Modifiers to Chance to Suppress Spell Damage also apply to Chance to Avoid Eleme
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe1_tornado_shot_gloves_secondary_proj',
+    title: 'PoE 1 — Tornado Shot Part 2 + 8-Link Gloves Pseudo-Links + Helmet/Gloves Secondary Projectiles',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE1 Tornado Shot 8L Gloves + Secondary Projectiles"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Gloves" label="Tornado Shot">
+        <Gem gemId="Metadata/Items/Gems/SkillGemTornadoShot" skillId="TornadoShot" nameSpec="Tornado Shot" level="20" quality="20" skillPart="2" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemIncreasedCriticalDamage" skillId="SupportIncreasedCriticalDamage" nameSpec="Increased Critical Damage" level="20" quality="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Gale Spine
+Spine Bow
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+Adds 20 to 40 Physical Damage
+25% increased Critical Strike Chance
+Bow Attacks fire 2 additional Arrows
++230 to Accuracy Rating
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Gale Crown
+Hubris Circlet
+Quality: 0
+Implicits: 1
+Tornado Shot fires 2 additional secondary Projectiles
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Tempest Grip
+Gripped Gloves
+Quality: 0
+Implicits: 1
+Tornado Shot fires an additional secondary Projectile
+Socketed Gems are Supported by Level 25 Faster Attacks Support
+Socketed Gems are Supported by Level 25 Slower Projectiles Support
+Socketed Gems are Supported by Level 25 Faster Projectiles Support
+Socketed Attacks have +90% to Critical Strike Multiplier
+Socketed Gems have 16% more Attack and Cast Speed
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Helmet" itemId="2"/>
+      <Slot name="Gloves" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 );

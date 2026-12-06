@@ -9,6 +9,7 @@ import {
   primeOffenceScaling,
 } from './offenceCostAndScaling.js';
 import { computeOffenceCriticalHit } from './offenceCritAndMitigation.js';
+import { buildOffenceBreakdowns } from './offenceBreakdown.js';
 import { computeOffenceBaseDamage } from './offenceWeaponAndBaseDamage.js';
 import { computeSkillCadence } from './trapMineTotemOffence.js';
 /**
@@ -98,6 +99,7 @@ function computeGroupOffence(
   postUniqueRes?: PostPoolUniqueResult,
   expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
   hollowBellInput?: HollowBellInput,
+  includeBreakdowns = false,
 ): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackCritRate?: number; bellTriggerRate?: number } {
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
@@ -137,6 +139,7 @@ function computeGroupOffence(
     groupEnemyDb, groupMinionDb, activeBaseLevel, compatibleSupportNames,
     activeCandidates, socketedRules, consumeMatchingSocketBonus, poe1SupportCostMultiplier,
     supportCandidates, supportEffectiveLevels, triggerAttackDef, poe2MetaResolution,
+    appliedItemSupports,
   } = resolveActiveSkill({ baseBuses, build, mainGroup, squireBridgedSupports, uniqueGearResult, _defence });
 
   if (!activeDef) {
@@ -1661,6 +1664,8 @@ function computeGroupOffence(
 
   // Step D: Accuracy / Hit Chance (exact PoE 1 & PoE 2 PoB formulas incl. Enemy Blind & AccuracyVsEnemy)
   let hitChance = 100;
+  let accuracyRating: number | undefined;
+  let effectiveEnemyEvasion: number | undefined;
   const cannotBeEvaded =
     skillDb.flag('HitsCantBeEvaded', flags, kwFlags) ||
     skillDb.flag('CannotBeEvaded', flags, kwFlags) ||
@@ -1708,6 +1713,8 @@ function computeGroupOffence(
         groupEnemyDb.more('Evasion') *
         enemyBlindMult,
     );
+    accuracyRating = Math.floor(accuracy);
+    effectiveEnemyEvasion = Math.round(enemyEvaBase <= 0 ? 0 : enemyEva);
     const hitChanceMod =
       Math.max(0, 1 + skillDb.sum('INC', 'HitChance', flags, kwFlags) / 100) *
       skillDb.more('HitChance', flags, kwFlags);
@@ -1900,12 +1907,7 @@ function computeGroupOffence(
   }
 
   // Step E: Crit Chance & Crit Multiplier (PoE 1 additive CritMulti vs PoE 2 scaled CritDamageBonus + Lucky/Bifurcated)
-  let {
-    weaponBaseCrit, enemyCritBonus, hasDiamondShrine, totalAvgHit,
-    effectiveCritMultiplier, doubleDamageMult, critChance, preMitigationHitByType,
-    noCritExtra, critMultiplier, damageByType, rawPoe1CritMulti,
-    isPoe1PerfectAgony,
-  } = computeOffenceCriticalHit({
+  const critHitResult = computeOffenceCriticalHit({
     skillDb, flags, kwFlags, build,
     groupEnemyDb, isAttack, mainWeaponStats, isShieldOffHandAttack,
     activeSkillData, offHandSetMin, isNonWeaponAttack, activeDef,
@@ -1918,6 +1920,12 @@ function computeGroupOffence(
     curseColdRes, postUniqueRes, curseLightRes, uniqueGearResult,
     preUniqueRes, curseChaosRes,
   });
+  let {
+    weaponBaseCrit, enemyCritBonus, hasDiamondShrine, totalAvgHit,
+    effectiveCritMultiplier, doubleDamageMult, critChance, preMitigationHitByType,
+    noCritExtra, critMultiplier, damageByType, rawPoe1CritMulti,
+    isPoe1PerfectAgony,
+  } = critHitResult;
 
   // Step F: Attack / Cast Speed (with Dual-Wield harmonic APS, Trap/Mine throw times, Cooldowns & CoC)
   let { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance, baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate } = computeSkillCadence({
@@ -2348,6 +2356,54 @@ function computeGroupOffence(
       (skillDb.flag('DotCanStackAsTotems', flags, kwFlags) && (kwFlags & KeywordFlag.Totem) !== 0),
   );
 
+  const isProjectileSkill = Boolean(
+    (flags & ModFlag.Projectile) !== 0 ||
+      effectiveSkillTypeSet.has('projectile') ||
+      activeDef.tags.some((tag) => tag.toLowerCase() === 'projectile'),
+  );
+  const secondaryProjectileCount =
+    build.game === 'poe1' &&
+    (activeNameLower === 'tornado shot' || activeNameLower === 'tornado shot of cloudburst')
+      ? Math.max(0, Math.round(skillDb.sum('BASE', 'tornadoShotSecondaryProjectiles', flags, kwFlags) || 3))
+      : undefined;
+  const speedScaleDenom =
+    Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
+    skillDb.more('Speed', flags, kwFlags) *
+    Math.max(0.1, actionSpeedMult);
+  const approxBaseSpeed =
+    displaySpeed > 0 && speedScaleDenom > 0
+      ? Math.round((displaySpeed / speedScaleDenom) * 100) / 100
+      : 0;
+  const breakdownBundle = includeBreakdowns
+    ? buildOffenceBreakdowns({
+        build,
+        skillDb,
+        groupEnemyDb,
+        flags,
+        kwFlags,
+        isAttack,
+        activeNameLower,
+        speed: displaySpeed,
+        baseSpeed: approxBaseSpeed,
+        hitChance,
+        ...(accuracyRating !== undefined ? { accuracyRating } : {}),
+        ...(effectiveEnemyEvasion !== undefined ? { enemyEvasion: effectiveEnemyEvasion } : {}),
+        cannotBeEvaded,
+        isProjectileSkill,
+        ...(isProjectileSkill ? { projectileCount: projCount } : {}),
+        ...(secondaryProjectileCount !== undefined ? { secondaryProjectileCount } : {}),
+        baseDamageByType: {
+          Physical: { min: finalBaseMin.Physical, max: finalBaseMax.Physical },
+          Fire: { min: finalBaseMin.Fire, max: finalBaseMax.Fire },
+          Cold: { min: finalBaseMin.Cold, max: finalBaseMax.Cold },
+          Lightning: { min: finalBaseMin.Lightning, max: finalBaseMax.Lightning },
+          Chaos: { min: finalBaseMin.Chaos, max: finalBaseMax.Chaos },
+        },
+        critResult: critHitResult,
+        appliedItemSupports,
+      })
+    : undefined;
+
   return {
     activeCount,
     fullDpsComponents: {
@@ -2381,8 +2437,21 @@ function computeGroupOffence(
       averageHit: avgHitWithCrit,
       speed: displaySpeed,
       critChance,
+      preEffectiveCritChance: critHitResult.preEffectiveCritChance,
       critMultiplier,
       hitChance,
+      ...(isAttack && accuracyRating !== undefined ? { accuracyRating } : {}),
+      ...(isAttack && effectiveEnemyEvasion !== undefined ? { enemyEvasion: effectiveEnemyEvasion } : {}),
+      ...(isAttack && cannotBeEvaded ? { cannotBeEvaded: true } : {}),
+      ...(isProjectileSkill ? { projectileCount: projCount } : {}),
+      ...(secondaryProjectileCount !== undefined ? { secondaryProjectileCount } : {}),
+      ...(critHitResult.doubleDamageChance > 0 ? { doubleDamageChance: critHitResult.doubleDamageChance } : {}),
+      ...(breakdownBundle
+        ? {
+            offenceSummary: breakdownBundle.offenceSummary,
+            offenceBreakdowns: breakdownBundle.offenceBreakdowns,
+          }
+        : {}),
       effectiveCritMultiplier: Math.round(effectiveCritMultiplier * 100) / 100,
       hitDps,
       ...(impaleDps > 0 ? { impaleDps } : {}),

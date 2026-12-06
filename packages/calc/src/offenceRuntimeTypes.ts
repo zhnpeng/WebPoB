@@ -41,6 +41,7 @@ export type GroupOffenceCalculator = (
   postUniqueRes?: PostPoolUniqueResult,
   expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
   hollowBellInput?: HollowBellInput,
+  includeBreakdowns?: boolean,
 ) => {
   offence: CalcOffenceOutput;
   activeCount: number;

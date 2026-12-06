@@ -6,7 +6,7 @@ import {
   type DamageType,
   type GameId,
 } from '@webpob/core';
-import { getGemsForGame, getTreeForGame } from '@webpob/data';
+import { getGemsForGame, getTreeForGame, resolveDefaultEnemyDefences } from '@webpob/data';
 import { collectAllocatedAnointNodes } from '@webpob/calc';
 import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import {
@@ -733,6 +733,35 @@ export function analyzeConfigRelevance(
     keywords: ['chaos resist', 'enemy resist', '混抗', '混沌抗性'],
     mechanicallyRelevant: sig.dealsDamage.Chaos || sig.hasPoison,
     isCustomized: !STANDARD_CHAOS_PRESETS.has(cfg.enemyChaosResist),
+  });
+
+  const defaultEnemyDefences = resolveDefaultEnemyDefences(
+    build.game,
+    cfg.enemyIsBoss,
+    cfg.enemyLevel,
+    { isUber: Boolean(raw.__enemyIsUber) },
+  );
+
+  pushControl({
+    id: 'enemyArmour',
+    section: 'enemy',
+    labelEn: 'Enemy Armour',
+    labelZhCn: '敌人护甲 (Armour)',
+    labelZhTw: '敵人護甲 (Armour)',
+    keywords: ['enemy armour', 'armor', 'pdr', '敌人护甲', '敵人護甲', '物理减伤'],
+    mechanicallyRelevant: sig.dealsDamage.Physical || sig.hasImpale,
+    isCustomized: cfg.enemyArmour !== defaultEnemyDefences.enemyArmour,
+  });
+
+  pushControl({
+    id: 'enemyEvasion',
+    section: 'enemy',
+    labelEn: 'Enemy Evasion',
+    labelZhCn: '敌人闪避 (Evasion)',
+    labelZhTw: '敵人閃避 (Evasion)',
+    keywords: ['enemy evasion', 'accuracy', 'hit chance', '敌人闪避', '敵人閃避', '命中', '闪避'],
+    mechanicallyRelevant: sig.isAttack,
+    isCustomized: cfg.enemyEvasion !== defaultEnemyDefences.enemyEvasion,
   });
 
   // 5. Endgame Buffs, Debuffs, Ailments & Combat Conditions

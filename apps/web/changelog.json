@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.6.2",
+    "date": "2026-12-07",
+    "notes": {
+      "zh-CN": [
+        "进攻与伤害来源完整拆解面板：「计算」页新增核心增伤倍率总览（伤害提高/总增、面板与有效暴击、命中与敌闪、攻速/施速、投射物数量、元素穿透与双倍伤害），并在明细与来源追踪表补齐全部进攻词缀来源，直观看清每一项增伤构成与最优提升方向",
+        "暴击率 / 命中率与投射物数量显式展示：左侧面板同步展示「有效暴击（面板暴击）」「命中率（命中值）」及投射物与龙卷射击次级投射物数量；修复头盔/手套「龙卷射击额外发射次级投射物」词缀解析与中文化（含龙卷射击多箭综合阶段计算）；「配置」页开放敌人护甲与闪避数值编辑及预设一键同步",
+        "多连装备自带辅助透明展示与反馈诊断修复：「技能」页与「计算」页直观列出手套/头盔/武器/侍从盾牌自带辅助宝石（如 Lv.25 快速攻击/投射物减速/快速投射）与插槽词缀加成并标明生效状态；修复含 PoE 1 纹身自闭合 `<Override />` 标签的诊断 PoB 导出被异常转义的问题"
+      ],
+      "zh-TW": [
+        "進攻與傷害來源完整拆解面板：「計算」頁新增核心增傷倍率總覽（傷害提高／更多、面板與有效暴擊、命中與敵閃、攻速／施速、投射物數量、元素穿透與雙倍傷害），並在明細與來源追蹤表補齊全部進攻詞綴來源，直觀看清每一項增傷構成與最優提升方向",
+        "暴擊率／命中率與投射物數量顯式展示：左側面板同步展示「有效暴擊（面板暴擊）」「命中率（命中值）」及投射物與龍捲射擊次級投射物數量；修復頭盔／手套「龍捲射擊額外發射次級投射物」詞綴解析與中文化（含龍捲射擊多箭綜合階段計算）；「設定」頁開放敵人護甲與閃避數值編輯及預設一鍵同步",
+        "多連裝備自帶輔助透明展示與回饋診斷修復：「技能」頁與「計算」頁直觀列出手套／頭盔／武器／侍從盾牌自帶輔助寶石（如 Lv.25 快速攻擊／投射物減速／快速投射）與插槽詞綴加成並標明生效狀態；修復含 PoE 1 刺青自閉合 `<Override />` 標籤的診斷 PoB 匯出被異常轉義的問題"
+      ],
+      "en": [
+        "Full Offence & Damage Source Breakdowns in Calcs: added an Offence Multiplier & Projectile Summary strip plus complete Offence Breakdown rows (Damage Inc/More, Base & Added Flat, Attack/Cast Speed, Sheet vs Effective Crit, Crit Multiplier, Accuracy Rating, Projectile & Secondary Projectile Count, Penetration & Enemy Taken, and Double Damage) with full source attribution",
+        "Transparent Sheet vs Effective Crit, Accuracy, Projectiles & Enemy Defences: sidebar now surfaces Sheet Crit alongside Effective Crit when hit chance < 100%, Accuracy Rating with enemy evasion tooltip, and Projectile / Tornado Shot secondary projectile counts; fixed Tornado Shot secondary projectile implicit parsing & Part 2 scaling; exposed editable Enemy Armour & Evasion with 1-click preset sync in Config",
+        "Visible Built-in Multi-Link Item Supports & Feedback Sanitizer Fix: Skills and Calcs tabs now clearly display item-granted built-in supports (e.g. 8-link Gloves Lv.25 supports, The Squire) and localized socketed-gem bonuses with active/superseded status; fixed server PoB feedback sanitization corrupting `<Skills>` when PoE 1 Tattoo self-closing `<Override ... />` tags are present"
+      ]
+    }
+  },
+  {
     "version": "0.6.1",
     "date": "2026-12-06",
     "notes": {

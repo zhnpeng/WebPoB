@@ -158,6 +158,10 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
     return {
       ...defOut,
       offence: offOut.offence,
+      breakdowns: [
+        ...offOut.breakdowns.filter((r) => r.category === 'offence'),
+        ...defOut.breakdowns.filter((r) => r.category !== 'offence'),
+      ],
     };
   }
   return calculateBuildSingleWeaponSet(inputBuild);

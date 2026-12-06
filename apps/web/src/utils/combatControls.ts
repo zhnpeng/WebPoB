@@ -111,6 +111,11 @@ export function localizeSkillPartLabel(def: GemDefinition, part: SkillPartDefini
     'first form': ['第一形态', 'First Form', '第一型態'], 'second form': ['第二形态', 'Second Form', '第二型態'],
     blood: ['血姿态', 'Blood', '血姿態'], 'blood stance': ['血姿态', 'Blood Stance', '血姿態'],
     sand: ['沙姿态', 'Sand', '沙姿態'], 'sand stance': ['沙姿态', 'Sand Stance', '沙姿態'],
+    'single projectile': ['单支投射物', 'Single Projectile', '單支投射物'],
+    'combined average projectiles': ['综合平均投射物', 'Combined Average Projectiles', '綜合平均投射物'],
+    'all projectiles': ['全部投射物', 'All Projectiles', '全部投射物'],
+    'secondary projectile': ['次级投射物', 'Secondary Projectile', '次級投射物'],
+    'secondary projectiles': ['次级投射物', 'Secondary Projectiles', '次級投射物'],
   };
   const label = labels[part.name?.trim().toLowerCase()];
   return label ? uiText(locale, ...label) : part.name || `#${part.index}`;

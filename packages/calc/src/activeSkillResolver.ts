@@ -9,12 +9,18 @@ import {
   type CalcDefenceOutput,
   type GemDefinition,
   type GemInstance,
+  type ItemGrantedSupportSummary,
 } from '@webpob/core';
 import { getGemById, resolveGemFromPobRef } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
+import {
+  activeMatchesItemSupportScope,
+  parseItemGrantedSupports,
+  selectBestSupportChoices,
+} from './itemPseudoLinks.js';
 import { isMartialArtistSkill, martialArtistOption } from './poe2/martialArtistRuntime.js';
 import { ModDB } from './modDb.js';
 import { isMinionSupportCombatStat } from './actorBusRuntime.js';
@@ -70,6 +76,7 @@ export interface ActiveSkillResolutionResult {
   supportEffectiveLevels: Map<string, number>;
   triggerAttackDef: GemDefinition | undefined;
   poe2MetaResolution: Poe2MetaGemResolution | null;
+  appliedItemSupports: ItemGrantedSupportSummary[];
 }
 export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSkillResolutionResult {
   const { baseBuses, build, mainGroup, squireBridgedSupports, uniqueGearResult, _defence } = input;
@@ -545,46 +552,36 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
   // 1. Scope filtering happens AFTER the real active skill (`mainActiveSkillIndex` / Vaal / delegation) is chosen.
   // 2. Effective (level, quality) comparison follows upstream PoB1 `CalcSetup.lua:440` (`addBestSupport`),
   //    never grafting physical gem quality or `+Level of Socketed Support Gems` onto an item-granted support.
-  if (build.game === 'poe1' && slotItem) {
-    const LEGACY_SUPPORT_ALIASES: Record<string, string> = {
-      poison: 'Chance to Poison',
-      'increased duration': 'More Duration',
-      onslaught: 'Momentum',
-      'melee damage on full life': 'Damage on Full Life',
-      'weapon elemental damage': 'Elemental Damage with Attacks',
-      'hypothermia': 'Hypothermia',
-    };
+  const parsedItemSupports =
+    build.game === 'poe1' && slotItem && mainGroup.slot
+      ? parseItemGrantedSupports(slotItem, mainGroup.slot)
+      : [];
+  const itemSupportMetaByInstanceId = new Map<
+    string,
+    { slot: NonNullable<SkillGroup['slot']>; itemName: string; requiredScope?: string }
+  >();
+  if (parsedItemSupports.length > 0 && slotItem) {
     let itemSupSeq = 0;
-    for (const rawLine of [...slotItem.implicits, ...slotItem.explicits]) {
-      const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
-      const mSup = clean.match(
-        /^Socketed (?:(Attack|Spell|Skill|Melee|Projectile|Bow|Minion|Trap and Mine|Trap|Mine|Movement|Vaal|Aura|Curse|Warcry|Golem|Fire|Cold|Lightning|Chaos|Physical) )?(?:Gems|Skills) are Supported by Level (\d+) (.+)$/i,
-      );
-      if (!mSup) continue;
-      const requiredScope = mSup[1]?.trim().toLowerCase() || undefined;
-      const supLevel = Math.max(1, Math.min(40, Number(mSup[2])));
-      const strippedName = mSup[3]!.trim().replace(/\s+Support$/i, '');
-      const canonicalSupName = LEGACY_SUPPORT_ALIASES[strippedName.toLowerCase()] ?? strippedName;
-      // Prefer support-category gem (`<Name> Support`) before bare `<Name>` to avoid active collisions (e.g. Barrage)
-      const supCandidates = [
-        resolveGemFromPobRef('poe1', { nameSpec: `${canonicalSupName} Support` }),
-        resolveGemFromPobRef('poe1', { nameSpec: canonicalSupName }),
-      ];
-      const supDef = supCandidates.find((d) => d && d.category === 'support');
-      if (!supDef) continue;
+    for (const parsed of parsedItemSupports) {
+      const instanceId = `item_sup_${slotItem.id}_${parsed.gem.id}_${itemSupSeq++}`;
+      itemSupportMetaByInstanceId.set(instanceId, {
+        slot: parsed.slot,
+        itemName: parsed.itemName,
+        ...(parsed.requiredScope ? { requiredScope: parsed.requiredScope } : {}),
+      });
       supportCandidates.push({
-        gem: supDef,
+        gem: parsed.gem,
         instance: {
-          instanceId: `item_sup_${slotItem.id}_${supDef.id}_${itemSupSeq++}`,
-          gemId: supDef.id,
-          level: supLevel,
+          instanceId,
+          gemId: parsed.gem.id,
+          level: parsed.level,
           quality: 0,
           enabled: true,
           fromItem: true,
         },
         enabled: true,
         preScaledBySquire: true,
-        requiredScope,
+        requiredScope: parsed.requiredScope,
       });
     }
   }
@@ -602,6 +599,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
   const supportEffectiveLevels = new Map<string, number>();
   let poe1SupportCostMultiplier = 1;
   let effectiveSkillTypeSet = new Set<string>();
+  const appliedItemSupports: ItemGrantedSupportSummary[] = [];
 
   // Tree-granted supports (for example Tukohama) support attacks socketed in
   // the specified equipment slot, including when a disabled copy is present.
@@ -658,7 +656,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         effectiveSkillTypeSet, chosenActiveInst, activeQuality, skillDb,
         groupEnemyDb, groupMinionDb, activeBaseLevel, compatibleSupportNames,
         activeCandidates, socketedRules, consumeMatchingSocketBonus, poe1SupportCostMultiplier,
-        supportCandidates, supportEffectiveLevels, triggerAttackDef, poe2MetaResolution,
+        supportCandidates, supportEffectiveLevels, triggerAttackDef, poe2MetaResolution, appliedItemSupports,
       };
     }
     if (martialArtistOption(build, 'hollowBellsTriggerDps') &&
@@ -721,20 +719,6 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const supportCompatDef = activeDef.skillData?.usesDefaultSkillFlags
       ? activeCandidates[0]?.def ?? activeDefForSupportCompat
       : activeDefForSupportCompat;
-    const activeMatchesItemSupportScope = (scopeRaw: string | undefined, targetDef: GemDefinition): boolean => {
-      if (!scopeRaw) return true;
-      const scope = scopeRaw.trim().toLowerCase();
-      if (!scope || scope === 'skill') return true;
-      const tags = new Set(targetDef.tags.map((t) => t.toLowerCase()));
-      if (scope === 'attack') return (targetDef.modFlags & ModFlag.Attack) !== 0 || tags.has('attack');
-      if (scope === 'spell') return (targetDef.modFlags & ModFlag.Spell) !== 0 || tags.has('spell');
-      if (scope === 'melee') return (targetDef.modFlags & ModFlag.Melee) !== 0 || tags.has('melee');
-      if (scope === 'projectile') return (targetDef.modFlags & ModFlag.Projectile) !== 0 || tags.has('projectile');
-      if (scope === 'bow') return (targetDef.modFlags & ModFlag.Bow) !== 0 || tags.has('bow');
-      if (scope === 'trap and mine') return tags.has('trap') || tags.has('mine');
-      if (scope === 'vaal') return tags.has('vaal') || /^vaal\s+/i.test(targetDef.name.en);
-      return tags.has(scope);
-    };
     const scopedSupportCandidates = supportCandidates.filter((entry) =>
       activeMatchesItemSupportScope(entry.requiredScope, activeDef!),
     );
@@ -1154,39 +1138,39 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       resolvedCompatibleSupports.push({ supEntry, def, lower, supSock, effSupLevel, effSupQuality });
     }
 
-    const bestSupports: ResolvedSupportChoice[] = [];
-    for (const candidate of resolvedCompatibleSupports) {
-      let replacedOrSuperseded = false;
-      const candBaseLower = candidate.lower.startsWith('awakened ') ? candidate.lower.slice(9) : null;
-      for (let idx = 0; idx < bestSupports.length; idx++) {
-        const other = bestSupports[idx]!;
-        const otherBaseLower = other.lower.startsWith('awakened ') ? other.lower.slice(9) : null;
-        if (candidate.def.id === other.def.id) {
-          replacedOrSuperseded = true;
-          if (
-            candidate.effSupLevel > other.effSupLevel ||
-            (candidate.effSupLevel === other.effSupLevel && candidate.effSupQuality > other.effSupQuality)
-          ) {
-            bestSupports[idx] = candidate;
-          }
-          break;
-        }
-        if (candBaseLower && candBaseLower === other.lower) {
-          replacedOrSuperseded = true;
-          bestSupports[idx] = candidate;
-          break;
-        }
-        if (otherBaseLower && otherBaseLower === candidate.lower) {
-          replacedOrSuperseded = true;
-          break;
-        }
-      }
-      if (!replacedOrSuperseded) {
-        bestSupports.push(candidate);
-      }
+    const bestSupports = selectBestSupportChoices(resolvedCompatibleSupports);
+
+    const winningInstanceIds = new Set(bestSupports.map((b) => b.supEntry.instance.instanceId));
+    const compatibleInstanceIds = new Set(
+      supportResolution.compatible.map((c) => c.instance.instanceId),
+    );
+    for (const [instId, meta] of itemSupportMetaByInstanceId.entries()) {
+      const cand = supportCandidates.find((c) => c.instance.instanceId === instId);
+      if (!cand) continue;
+      const isScopeOk = activeMatchesItemSupportScope(meta.requiredScope, activeDef!);
+      const isWinner = winningInstanceIds.has(instId);
+      const isCompat = compatibleInstanceIds.has(instId);
+      appliedItemSupports.push({
+        gemId: cand.gem.id,
+        name: cand.gem.name,
+        level: cand.instance.level,
+        slot: meta.slot,
+        itemName: meta.itemName,
+        ...(meta.requiredScope ? { requiredScope: meta.requiredScope } : {}),
+        applied: isWinner,
+        ...(!isWinner
+          ? {
+              inactiveReason: !isScopeOk
+                ? ('scope' as const)
+                : isCompat
+                  ? ('higher_socketed' as const)
+                  : ('incompatible' as const),
+            }
+          : {}),
+      });
     }
 
-    for (const { def, lower, supSock, effSupLevel, effSupQuality } of bestSupports) {
+    for (const { supEntry, def, lower, supSock, effSupLevel, effSupQuality } of bestSupports) {
       supportEffectiveLevels.set(def.id, effSupLevel);
       if (build.game === 'poe1') {
         poe1SupportCostMultiplier *= Number(resolveGemLevelEntry(def, effSupLevel)?.skillData?.supportCostMultiplier ??
@@ -1368,7 +1352,12 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
             })()
           : def.compiledMods);
       const effectiveStats = levelEntry?.stats ?? def.stats;
-      const supSrc = `Support: ${def.name.en}`;
+      const itemMeta = itemSupportMetaByInstanceId.get(supEntry.instance.instanceId);
+      const supSrc = itemMeta
+        ? `Support: ${def.name.en} (${itemMeta.slot} Lv.${effSupLevel})`
+        : supEntry.instance.fromItem
+          ? `Support: ${def.name.en} (${mainGroup.slot ?? 'Item'} Lv.${effSupLevel})`
+          : `Support: ${def.name.en}`;
 
       const isCocSupport =
         lower === 'cast on critical strike' || lower === 'awakened cast on critical strike';
@@ -1770,7 +1759,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     effectiveSkillTypeSet, chosenActiveInst, activeQuality, skillDb,
     groupEnemyDb, groupMinionDb, activeBaseLevel, compatibleSupportNames,
     activeCandidates, socketedRules, consumeMatchingSocketBonus, poe1SupportCostMultiplier,
-    supportCandidates, supportEffectiveLevels, triggerAttackDef, poe2MetaResolution,
+    supportCandidates, supportEffectiveLevels, triggerAttackDef, poe2MetaResolution, appliedItemSupports,
   };
 }
 

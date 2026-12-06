@@ -181,6 +181,18 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (match, source) => [mkMod(`ExtraSupport:${match[1]}:${match[3]}`, 'BASE', Number(match[2]), source)],
   },
   {
+    poe1Only: true,
+    pattern: /^Tornado Shot fires (an|\d+) additional secondary Projectiles?$/i,
+    build: (match, source) => [
+      mkMod(
+        'tornadoShotSecondaryProjectiles',
+        'BASE',
+        match[1]!.toLowerCase() === 'an' ? 1 : Number(match[1]),
+        source,
+      ),
+    ],
+  },
+  {
     pattern: /^Hits that deal Elemental Damage remove Exposure to those Elements and inflict Exposure to other Elements$/i,
     build: (_, source) => [mkMod('ElementalEquilibrium', 'FLAG', true, source)],
   },
