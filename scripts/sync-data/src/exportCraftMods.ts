@@ -19,7 +19,9 @@ const influence = /_(shaper|elder|crusader|adjudicator|basilisk|eyrie)$/;
 const wearableTypes = new Set(['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Ring', 'Amulet', 'Belt',
   'Shield', 'Buckler', 'Focus', 'Quiver', 'Wand', 'Staff', 'Quarterstaff', 'Warstaff', 'Bow', 'Crossbow',
   'Spear', 'Sceptre', 'Talisman', 'Flail', 'One Handed Mace', 'Two Handed Mace', 'One Handed Axe',
-  'Two Handed Axe', 'One Handed Sword', 'Two Handed Sword', 'Thrusting One Handed Sword', 'Dagger', 'Rune Dagger', 'Claw']);
+  'Two Handed Axe', 'One Handed Sword', 'Two Handed Sword', 'Thrusting One Handed Sword',
+  'One Hand Axe', 'One Hand Sword', 'One Hand Mace', 'Two Hand Axe', 'Two Hand Sword', 'Two Hand Mace',
+  'Dagger', 'Rune Dagger', 'Claw']);
 
 // Exact weapon-class aliases avoid offering a two-handed Essence tier on a one-handed base.
 function typeTag(type: string): string {
@@ -146,11 +148,19 @@ async function exportGame(game: GameId): Promise<void> {
   const add = (id: string, mod: Lua, pool: CraftModPoolId, wk: string[], ek: string[] = [], ilvl = Number(mod.level ?? 1)) => {
     const template = templateOf(mod);
     if (!wk.length || !template) return;
+    // PoB gives continuation text a fractional order after the same stat.
+    // Fractional orders can also represent independent effects, so check the text.
+    const softWraps = template.split('\n').flatMap((line, i) => {
+      const order = mod.statOrder?.[i];
+      return i > 0 && !Number.isInteger(order) && Math.floor(order) === Math.floor(mod.statOrder?.[i - 1])
+        && /^[a-z]/.test(line.trimStart()) ? [i] : [];
+    });
     const kind: CraftModKind = /Corrupted/.test(mod.type) ? 'corrupted' : mod.type === 'Prefix' ? 'prefix' : 'suffix';
     const group = String(mod.group ?? id);
     const key = `${pool}:${kind}:${group}:${signature(template)}`;
     const family = groups.get(key) ?? { pool, kind, group, rows: [] };
-    family.rows.push({ tier: { id, tier: 0, ilvl, template, ...(mod.affix ? { affix: mod.affix } : {}) }, wk: sorted(wk), ek: sorted(ek), tags: list(mod.modTags) });
+    family.rows.push({ tier: { id, tier: 0, ilvl, template, ...(softWraps.length ? { softWraps } : {}),
+      ...(mod.affix ? { affix: mod.affix } : {}) }, wk: sorted(wk), ek: sorted(ek), tags: list(mod.modTags) });
     groups.set(key, family);
   };
   for (const [id, mod] of Object.entries(explicit) as [string, Lua][]) {

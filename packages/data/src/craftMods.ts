@@ -23,6 +23,8 @@ export interface CraftModTier {
   ilvl: number;
   /** Stat template lines joined by '\n' if multi-line. */
   template: string;
+  /** Zero-based template lines that continue the preceding stat sentence. */
+  softWraps?: readonly number[];
   /** Optional affix name (e.g. "of the Titan", "Tyrannical"). */
   affix?: string;
   /** Optional tier-specific positive weight keys when narrower than the family's weight keys. */
@@ -143,14 +145,16 @@ export function queryCraftModFamilies(opts: {
 }
 
 const NUMERIC_TOKEN = /\(([+-]?\d*\.?\d+)\s*-\s*([+-]?\d*\.?\d+)\)|([+-]?\d*\.?\d+)/g;
-function numericPattern(text: string): { skeleton: string; ranges: [number, number][] } {
+function numericPattern(text: string): { skeleton: string; lineCount: number; ranges: [number, number][] } {
   const ranges: [number, number][] = [];
-  const skeleton = text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2')
+  const statLines = text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2')
+    .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const skeleton = statLines.map(line => line
     .replace(NUMERIC_TOKEN, (_all, low: string | undefined, high: string | undefined, fixed: string | undefined) => {
       ranges.push(low !== undefined ? [Number(low), Number(high)] : [Number(fixed), Number(fixed)]);
       return '#';
-    }).replace(/[+-](?=#)/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
-  return { skeleton, ranges };
+    }).replace(/[+-](?=#)/g, '').replace(/\s+/g, ' ').toLowerCase()).join('\n');
+  return { skeleton, lineCount: statLines.length, ranges };
 }
 
 export function matchItemModLineToCraftFamily(
@@ -174,8 +178,16 @@ export function matchItemModLineToCraftFamily(
         : kind === 'corrupted' ? (family.pool === 'corrupted' ? 0 : 1)
         : family.pool === 'base' ? 0 : 1;
       for (const tier of family.tiers) {
-        const candidate = numericPattern(tier.template);
-        if (candidate.skeleton !== parsed.skeleton || candidate.ranges.length !== parsed.ranges.length) continue;
+        let candidate = numericPattern(tier.template);
+        const { softWraps } = tier;
+        if (softWraps?.length && parsed.lineCount < candidate.lineCount) {
+          const [first, ...rest] = tier.template.split('\n');
+          const unwrapped = rest.reduce((text, stat, index) =>
+            text + (softWraps.includes(index + 1) ? ' ' : '\n') + stat.trim(), first!);
+          candidate = numericPattern(unwrapped);
+        }
+        if (candidate.lineCount !== parsed.lineCount ||
+            candidate.skeleton !== parsed.skeleton || candidate.ranges.length !== parsed.ranges.length) continue;
         let distance = 0;
         const positions: number[] = [];
         for (let i = 0; i < candidate.ranges.length; i++) {

@@ -32,6 +32,9 @@ function query(game: GameId, slot: EquipmentSlotId, base: string, pool: CraftMod
     .flatMap(k => queryCraftModFamilies({ game, slot, baseEntry, pool, kind: k }));
 }
 
+const mainHandSlots = ['Weapon 1', 'Weapon 1 Swap'] as const;
+const offHandSlots = ['Weapon 2', 'Weapon 2 Swap'] as const;
+
 describe('upstream craft contracts', () => {
   it.each(['poe1', 'poe2'] as const)('%s loads every expected equipment pool with canonical tiers', game => {
     const payload = contracts[game].mods;
@@ -158,6 +161,26 @@ describe('upstream craft contracts', () => {
     expect(life.tiers[0]!.ilvl).toBeGreaterThan(1);
   });
 
+  it.each([
+    ['Bandit Hatchet', 'One Hand Axe', 'one_hand_axe', 'axe', false],
+    ['Broadsword', 'One Hand Sword', 'one_hand_sword', 'sword', false],
+    ['Akoyan Club', 'One Hand Mace', 'one_hand_mace', 'mace', false],
+    ['Arched Greataxe', 'Two Hand Axe', 'two_hand_axe', 'axe', true],
+    ['Ancient Greatblade', 'Two Hand Sword', 'two_hand_sword', 'sword', true],
+    ['Aberrant Sledge', 'Two Hand Mace', 'two_hand_mace', 'mace', true],
+  ] as const)('uses the upstream weapon slots and Essence tiers for %s', (name, type, classTag, weaponTag, twoHanded) => {
+    const entry = getBaseItemStats(name, 0, 'poe2')!;
+    expect(entry.itemType).toBe(type);
+    expect(entry.craftTags).toEqual(expect.arrayContaining([classTag, weaponTag]));
+    for (const slot of mainHandSlots) expect(baseMatchesEquipmentSlot(slot, entry, 'poe2')).toBe(true);
+    for (const slot of offHandSlots) expect(baseMatchesEquipmentSlot(slot, entry, 'poe2')).toBe(!twoHanded);
+    const ids = query('poe2', 'Weapon 1', name, 'essence').flatMap(f => f.tiers.map(t => t.id));
+    expect(ids).toContain(twoHanded ? 'LocalAddedPhysicalDamageTwoHand7' : 'LocalAddedPhysicalDamage7');
+    expect(ids).not.toContain(twoHanded ? 'LocalAddedPhysicalDamage7' : 'LocalAddedPhysicalDamageTwoHand7');
+    expect(ids).toContain(twoHanded ? 'EssenceAttackSkillLevel2H1' : 'EssenceAttackSkillLevel1H1');
+    expect(ids).not.toContain(twoHanded ? 'EssenceAttackSkillLevel1H1' : 'EssenceAttackSkillLevel2H1');
+  });
+
   it('uses tier eligibility and explicit empty exclusion overrides without mutating the registry', () => {
     registerCraftMods({ game: 'poe2', version: 'test', families: [{
       id: 'base:suffix:Example', pool: 'base', kind: 'suffix', group: 'Example',
@@ -219,6 +242,41 @@ describe('matching imported item lines', () => {
     expect(matchItemModLineToCraftFamily('Your dreams become a thousand dancing penguins', opts)).toBeNull();
   });
 
+  it('matches both stat lines of a real Sceptre hybrid', () => {
+    const opts = { game: 'poe2', slot: 'Weapon 1', baseEntry: getBaseItemStats('Rattling Sceptre', 0, 'poe2') } as const;
+    const spirit = '37% increased Spirit';
+    const mana = '+44 to maximum Mana';
+    expect(matchItemModLineToCraftFamily(spirit + '\n' + mana, opts)).toMatchObject({
+      family: { group: 'LocalIncreasedSpiritAndMana' },
+      tier: { id: 'LocalIncreasedSpiritAndMana7' },
+    });
+    expect(matchItemModLineToCraftFamily(spirit + ' ' + mana, opts)).toBeNull();
+    expect(matchItemModLineToCraftFamily(spirit, opts)?.family.group).not.toBe('LocalIncreasedSpiritAndMana');
+    expect(matchItemModLineToCraftFamily('37% increased\nSpirit +44 to maximum Mana', opts)).toBeNull();
+  });
+
+  it('matches the Abyss Infusion sentence wrapped or on one line', () => {
+    const opts = { game: 'poe2', slot: 'Weapon 2', baseEntry: getBaseItemStats('Antler Focus', 0, 'poe2') } as const;
+    const first = '20% chance when collecting an Elemental Infusion to gain an';
+    const second = 'additional Elemental Infusion of the same type';
+    for (const separator of ['\n', ' ']) {
+      expect(matchItemModLineToCraftFamily(first + separator + second, opts)).toMatchObject({
+        family: { pool: 'abyss' },
+        tier: { id: 'AbyssModFocusKurgalSuffixChanceForAdditionalInfusion' },
+        roll: 50,
+      });
+    }
+  });
+
+  it('matches the desecrated Low Life attack damage prefix on a Sapphire Ring', () => {
+    const opts = { game: 'poe2', slot: 'Ring 1', baseEntry: getBaseItemStats('Sapphire Ring', 0, 'poe2') } as const;
+    expect(matchItemModLineToCraftFamily('{desecrated}20% increased Attack Damage while on Low Life', opts)).toMatchObject({
+      family: { pool: 'abyss' },
+      tier: { id: 'AbyssModRingAmuletUlamanPrefixAttackDamageWhileLowLife' },
+      roll: 50,
+    });
+  });
+
   it('handles multiline damage, signed ranges, fixed numbers and boosted catalyst rolls', () => {
     registerCraftMods({ game: 'poe2', version: 'test', families: [{
       id: 'base:prefix:Damage', pool: 'base', kind: 'prefix', group: 'Damage', weightKeys: ['ring'], modTags: [], tiers: [
@@ -233,6 +291,29 @@ describe('matching imported item lines', () => {
 });
 
 describe('equipment slot selection', () => {
+  it.each(['poe1', 'poe2'] as const)('maps all shipped %s bases with supported equipment slots', game => {
+    const slots: EquipmentSlotId[] = [
+      ...mainHandSlots, ...offHandSlots, 'Helmet', 'Body Armour', 'Gloves', 'Boots',
+      'Amulet', 'Ring 1', 'Belt', 'Flask 1', 'Flask 2', 'Charm 1', 'Graft 1',
+    ];
+    for (const [name, base] of Object.entries(contracts[game].bases.bases)) {
+      // Transcendent Limbs use PoB2 Arm and Leg slots, absent from EquipmentSlotId.
+      if (!base.t || base.t === 'Transcendent Limb') continue;
+      const entry = getBaseItemStats(name, 0, game)!;
+      expect(slots.some(slot => baseMatchesEquipmentSlot(slot, entry, game, name)), name).toBe(true);
+    }
+  });
+
+  it.each([
+    ['Adherent Bow', true], ['Alloy Crossbow', true], ['Aegis Quarterstaff', true],
+    ['Ashen Staff', true], ['Alpha Talisman', true], ['Aged Tower Shield', false],
+    ['Aegis Buckler', false], ['Antler Focus', false], ['Blunt Quiver', false],
+  ] as const)('uses the correct PoE2 weapon sets for %s', (name, mainHand) => {
+    const entry = getBaseItemStats(name, 0, 'poe2')!;
+    for (const slot of mainHandSlots) expect(baseMatchesEquipmentSlot(slot, entry, 'poe2')).toBe(mainHand);
+    for (const slot of offHandSlots) expect(baseMatchesEquipmentSlot(slot, entry, 'poe2')).toBe(!mainHand);
+  });
+
   it.each(['poe1', 'poe2'] as const)('separates armour and jewellery slots in %s', game => {
     const slots: EquipmentSlotId[] = ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt'];
     for (const slot of slots) {
