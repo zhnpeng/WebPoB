@@ -439,6 +439,53 @@ const POE2_DISTILLED_ANOINT_NOTABLES: ReadonlyArray<{
   { id: 56666, en: 'Thaumaturgic Generator', stats: ['Grants Thaumaturgical Dynamism'] },
 ];
 
+const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
+
+function sanitizePoe2ClassOptionStatZh(zhLine: string, enLine: string): string | undefined {
+  let cleaned = zhLine
+    .replace(/\[(?:[^|\]]+\|)([^\]]+)\]/g, '$1')
+    .trim();
+  // Strip mislabeled local-equipment prefixes (e.g. "该装备的护甲提高 16%") on global passive stats.
+  if (!/\b(?:on this item|local)\b/i.test(enLine)) {
+    cleaned = cleaned.replace(/^该装备的(护甲|闪避值?|能量护盾)/, '$1');
+  }
+  return CJK_CHAR_RE.test(cleaned) ? cleaned : undefined;
+}
+
+/** Maps a legacy/shadow PoE 2 class-option node ID back to its canonical primary node ID. */
+export function resolveCanonicalPassiveNodeId(tree: PassiveTreeData, nodeId: number): number {
+  return tree.nodes[nodeId]?.shadowOfNodeId ?? nodeId;
+}
+
+/**
+ * Projects a PoE 2 switchable passive node onto the active `ascendancyId` / `classId` option
+ * (name, stats, and localized display lines). Returns `node` unchanged when no override applies.
+ */
+export function resolvePassiveNodeForClass(
+  node: PassiveNode,
+  game: GameId,
+  classId?: string,
+  ascendancyId?: string,
+): PassiveNode {
+  if (game !== 'poe2' || !node.classOptions) return node;
+  const opt =
+    (ascendancyId ? node.classOptions[ascendancyId] : undefined) ??
+    (classId ? node.classOptions[classId] : undefined);
+  if (!opt) return node;
+  return {
+    ...node,
+    name: {
+      en: opt.name,
+      zh: opt.nameZh ?? opt.name,
+      ...(opt.nameZhTw ? { zhTw: opt.nameZhTw } : {}),
+    },
+    stats: opt.stats,
+    // Replace rather than inherit default-class localized lines so UI never mixes default & override classes.
+    statsZh: opt.statsZh,
+    statsZhTw: opt.statsZhTw,
+  };
+}
+
 export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData {
   const nodes: Record<number, PassiveNode> = {};
   for (const cn of payload.nodes) {
@@ -470,6 +517,63 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
           }
         : {}),
     };
+  }
+
+  // PoE 2 compact trees (0_1–0_5) include same-(x, y) shadow nodes with zero incoming graph
+  // references alongside `co` (`classOptions`) primary nodes (Huntress / Druid / Witch / Abyssal Lich).
+  // Mark shadows so canvas/search/hit-test skip them while preserving `tree.nodes[shadowId]` for
+  // legacy lookups and merging valid localized shadow metadata into the primary node's `classOptions`.
+  if (payload.game === 'poe2') {
+    const byCoord = new Map<string, PassiveNode[]>();
+    const hasIncomingEdge = new Set<number>();
+    for (const node of Object.values(nodes)) {
+      for (const dstId of node.adjacent) {
+        hasIncomingEdge.add(dstId);
+      }
+      if (node.x <= -90000 || node.y <= -90000) continue;
+      const key = `${Math.round(node.x * 10)}:${Math.round(node.y * 10)}`;
+      let bucket = byCoord.get(key);
+      if (!bucket) {
+        bucket = [];
+        byCoord.set(key, bucket);
+      }
+      bucket.push(node);
+    }
+    for (const bucket of byCoord.values()) {
+      if (bucket.length < 2) continue;
+      const primary = bucket.find((n) => n.classOptions && Object.keys(n.classOptions).length > 0);
+      if (!primary?.classOptions) continue;
+      const optionEntries = Object.entries(primary.classOptions);
+      for (const candidate of bucket) {
+        if (candidate === primary) continue;
+        if (candidate.classOptions && Object.keys(candidate.classOptions).length > 0) continue;
+        if (hasIncomingEdge.has(candidate.id)) continue;
+        candidate.isClassOptionShadow = true;
+        candidate.shadowOfNodeId = primary.id;
+        const matched =
+          optionEntries.find(([, opt]) => opt.name === candidate.name.en) ??
+          (optionEntries.length === 1 ? optionEntries[0] : undefined);
+        if (!matched) continue;
+        const [, opt] = matched;
+        opt.shadowNodeId = candidate.id;
+        const zhName = candidate.name.zh?.trim();
+        if (zhName && zhName !== candidate.name.en && CJK_CHAR_RE.test(zhName)) {
+          opt.nameZh = zhName;
+        }
+        const zhTwName = candidate.name.zhTw?.trim();
+        if (zhTwName && zhTwName !== candidate.name.en && CJK_CHAR_RE.test(zhTwName)) {
+          opt.nameZhTw = zhTwName;
+        }
+        if (candidate.statsZh && candidate.statsZh.length === opt.stats.length) {
+          const sanitized = candidate.statsZh.map((zhLine, i) =>
+            sanitizePoe2ClassOptionStatZh(zhLine, opt.stats[i] ?? ''),
+          );
+          if (sanitized.some(Boolean)) {
+            opt.statsZh = sanitized.map((line, i) => line ?? opt.stats[i] ?? '');
+          }
+        }
+      }
+    }
   }
 
   if (payload.game === 'poe1') {

@@ -21,8 +21,12 @@ export function buildBuildForTreeSpec(build: Build, spec: TreeSpec): Build {
   return { ...structuredClone(metadata), tree, treeSpecs: [tree], activeTreeSpecIndex: 0 };
 }
 
-const nodes = (s: TreeSpec) =>
-  new Set([...s.allocatedNodeIds, ...s.weaponSet1NodeIds, ...s.weaponSet2NodeIds]);
+const nodes = (s: TreeSpec, tree?: PassiveTreeData) =>
+  new Set(
+    [...s.allocatedNodeIds, ...s.weaponSet1NodeIds, ...s.weaponSet2NodeIds].map((id) =>
+      tree ? (tree.nodes[id]?.shadowOfNodeId ?? id) : id,
+    ),
+  );
 const symmetricCount = (a: number[], b: number[]) => {
   const x = new Set(a),
     y = new Set(b);
@@ -33,8 +37,8 @@ export function computeTreeSpecNodeDiff(
   compareSpec: TreeSpec,
   tree?: PassiveTreeData,
 ) {
-  const current = nodes(currentTree),
-    baseline = nodes(compareSpec);
+  const current = nodes(currentTree, tree),
+    baseline = nodes(compareSpec, tree);
   const added = new Set([...current].filter((id) => !baseline.has(id)));
   const removed = new Set([...baseline].filter((id) => !current.has(id)));
   const shared = new Set([...current].filter((id) => baseline.has(id)));

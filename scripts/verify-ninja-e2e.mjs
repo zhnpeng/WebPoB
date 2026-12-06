@@ -776,15 +776,59 @@ async function verifyBuildInViewport(port, entry, viewport) {
           }
         }
       }
-      // PoE 2 ascendancy medallion projection drift guard: every ascendancy node must sit inside the center medallion (r <= 1550)
-      if (entry.game === 'poe2' && entry.ascendancyName && entry.ascendancyName !== 'None') {
+      // PoE 2 ascendancy medallion projection drift & class-option shadow overlap guard (Issues #4/#5):
+      // every ascendancy node must sit inside the center medallion (r <= 1550), and zero visible nodes may share (x, y).
+      if (entry.game === 'poe2') {
         const tm = loadedSnapshot.treeMetrics;
-        if (!tm || tm.ascNodeCount <= 0) {
-          issues.push(`Expected PoE 2 ascendancy nodes to render in medallion, got ascNodeCount=${tm?.ascNodeCount ?? 0}`);
-        } else if (tm.ascMaxProjectedRadius > 1550) {
-          issues.push(
-            `PoE 2 ascendancy nodes drifted outside center medallion: maxRadius=${tm.ascMaxProjectedRadius} (expected <= 1550)`,
-          );
+        if (!tm) {
+          issues.push('Expected window.__WEBPOB_TREE_METRICS__ to be populated on PoE 2 PassiveTreeCanvas');
+        } else {
+          if (entry.ascendancyName && entry.ascendancyName !== 'None') {
+            if (tm.ascNodeCount <= 0) {
+              issues.push(`Expected PoE 2 ascendancy nodes to render in medallion, got ascNodeCount=${tm.ascNodeCount ?? 0}`);
+            } else if (tm.ascMaxProjectedRadius > 1550) {
+              issues.push(
+                `PoE 2 ascendancy nodes drifted outside center medallion: maxRadius=${tm.ascMaxProjectedRadius} (expected <= 1550)`,
+              );
+            }
+          }
+          if (tm.duplicateVisibleCoordCount !== 0) {
+            issues.push(
+              `PoE 2 visible passive tree has overlapping same-coordinate nodes: duplicateVisibleCoordCount=${tm.duplicateVisibleCoordCount} (expected 0)`,
+            );
+          }
+        }
+        if (entry.id === 'poe2-stormweaver-spark' || entry.id === 'poe2-oracle-spell-totem' || entry.id === 'poe2-bloodmage-crit-detonate-dead') {
+          const switchProbe = await cdp.evaluate(`(() => {
+            const tm = window.__WEBPOB_TREE_METRICS__;
+            if (!tm || typeof tm.getVisibleNodeInfo !== 'function') return null;
+            return {
+              n5777: tm.getVisibleNodeInfo(5777),
+              s54594: tm.getVisibleNodeInfo(54594),
+              n1755: tm.getVisibleNodeInfo(1755),
+              s31707: tm.getVisibleNodeInfo(31707),
+            };
+          })()`);
+          if (!switchProbe) {
+            issues.push('Missing getVisibleNodeInfo probe on PoE 2 tree metrics');
+          } else {
+            if (switchProbe.s54594 !== null || switchProbe.s31707 !== null) {
+              issues.push(`PoE 2 class-option shadow nodes leaked into visible canvas: ${JSON.stringify({ s54594: switchProbe.s54594, s31707: switchProbe.s31707 })}`);
+            }
+            if (entry.id === 'poe2-stormweaver-spark' && switchProbe.n5777?.en !== 'Deadly Swarm') {
+              issues.push(`Expected Stormweaver node #5777 to display "Deadly Swarm", got ${JSON.stringify(switchProbe.n5777)}`);
+            }
+            if (entry.id === 'poe2-oracle-spell-totem') {
+              if (switchProbe.n5777?.en !== 'Natural Essence') {
+                issues.push(`Expected Druid node #5777 to display "Natural Essence", got ${JSON.stringify(switchProbe.n5777)}`);
+              } else if ((switchProbe.n5777.statsZh || []).some((s) => s.includes('该装备'))) {
+                issues.push(`Druid node #5777 statsZh still contains mislabeled local prefix: ${JSON.stringify(switchProbe.n5777.statsZh)}`);
+              }
+            }
+            if (entry.id === 'poe2-bloodmage-crit-detonate-dead' && switchProbe.n1755?.en !== 'Spell and Minion Damage') {
+              issues.push(`Expected Witch node #1755 to display "Spell and Minion Damage", got ${JSON.stringify(switchProbe.n1755)}`);
+            }
+          }
         }
       }
       // PoE 1 Canvas Cluster Jewel geometry & child socket binding invariants guard

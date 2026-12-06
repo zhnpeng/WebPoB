@@ -29,6 +29,7 @@ import {
   getTimelessJewelData,
   getTimelessLutBuffer,
   getTreeForGame,
+  resolveCanonicalPassiveNodeId,
   resolvePoe2RuneNameToEn,
 } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -279,9 +280,11 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   }
 
   // 2. Passive Skill Tree (Shared + PoE 1 cluster subgraph IDs + PoE 2 active weapon set nodes + Anoints + Jewels + Radius/Tattoos)
-  const activeTreeNodes = new Set<number>(build.tree.allocatedNodeIds);
+  const activeTreeNodes = new Set<number>(
+    build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
+  );
   for (const cid of build.tree.clusterNodeIds ?? []) {
-    activeTreeNodes.add(cid);
+    activeTreeNodes.add(resolveCanonicalPassiveNodeId(tree, cid));
   }
   if (ruleset.supportsWeaponSetPassives) {
     const setNodes =
@@ -289,7 +292,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         ? build.tree.weaponSet2NodeIds
         : build.tree.weaponSet1NodeIds;
     for (const id of setNodes) {
-      activeTreeNodes.add(id);
+      activeTreeNodes.add(resolveCanonicalPassiveNodeId(tree, id));
     }
   }
 
@@ -530,7 +533,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     // Supply game context only for the changed speed/burning rules, preserving
     // legacy passive parsing for unrelated game-exclusive phrasing.
     const gameAwareStats = effectiveStats.filter((line) => (build.game === 'poe2' && /Reservation|Spirit/i.test(line)) || /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage|Effect of your Mark Skills)$/i.test(normalizeStatLineToEn(line)));
-    const nodeSource = `Tree: ${tattooOverride?.name ?? node.name.en}`;
+    const nodeSource = `Tree: ${tattooOverride?.name ?? poe2ClassOpt?.name ?? node.name.en}`;
     let parsedNodeMods = [
       ...parseModLines(effectiveStats.filter((line) => !gameAwareStats.includes(line)), nodeSource),
       ...parseModLines(gameAwareStats, nodeSource, { game: build.game }),

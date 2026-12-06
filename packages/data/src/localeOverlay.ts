@@ -113,6 +113,20 @@ export function applyLocaleOverlayToTree(tree: PassiveTreeData): void {
         }
       }
     }
+    if (node.classOptions) {
+      for (const opt of Object.values(node.classOptions)) {
+        if (opt.shadowNodeId === undefined) continue;
+        const shadowKey = String(opt.shadowNodeId);
+        const twOptName = pack.nodes[shadowKey];
+        if (twOptName) opt.nameZhTw = twOptName;
+        const twOptStats = pack.nodeStats[shadowKey];
+        if (twOptStats && twOptStats.length === opt.stats.length) {
+          opt.statsZhTw = twOptStats.map((line, i) =>
+            interpolateLocaleStat(line || opt.statsZh?.[i] || opt.stats[i] || '', opt.stats[i] ?? ''),
+          );
+        }
+      }
+    }
   }
 }
 

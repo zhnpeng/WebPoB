@@ -99,7 +99,7 @@ export function matchesAnointSearch(node: PassiveNode, recipe: string[], query: 
 
 export function anointCandidates(build: Build, tree: PassiveTreeData, recipes: AnointRecipes): PassiveNode[] {
   const allocated = new Set([...build.tree.allocatedNodeIds, ...build.tree.weaponSet1NodeIds, ...build.tree.weaponSet2NodeIds]);
-  return Object.values(tree.nodes).filter(node => node.kind === 'notable' && recipes[node.id] && !allocated.has(node.id));
+  return Object.values(tree.nodes).filter(node => !node.isClassOptionShadow && node.kind === 'notable' && recipes[node.id] && !allocated.has(node.id));
 }
 
 export interface RankedAnoint { nodeId: number; dpsPct: number; ehpPct: number }

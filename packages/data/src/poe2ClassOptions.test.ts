@@ -1,0 +1,157 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  applyLocaleOverlayToTree,
+  hydrateCompactTree,
+  normalizeAscendancyTreeKey,
+  registerLocaleOverlay,
+  resolveCanonicalPassiveNodeId,
+  resolvePassiveNodeForClass,
+  type CompactTreePayload,
+  type LocaleOverlayPack,
+} from './index.js';
+
+const DATA_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../../apps/web/public/data',
+);
+
+function loadJson<T>(filename: string): T {
+  return JSON.parse(fs.readFileSync(path.join(DATA_DIR, filename), 'utf8')) as T;
+}
+
+describe('PoE 2 switchable class-option shadow deduplication (Issues #4/#5)', () => {
+  it('marks all same-coordinate class-option shadow nodes across PoE 2 0_1–0_5 with zero visible coordinate overlaps and keeps PoE 1 untouched', () => {
+    const expectedPoe2Shadows: Array<[string, number]> = [
+      ['poe2-tree-0_1.json', 20],
+      ['poe2-tree-0_2.json', 38],
+      ['poe2-tree-0_3.json', 61],
+      ['poe2-tree-0_4.json', 72],
+      ['poe2-tree-0_5.json', 72],
+    ];
+
+    for (const [file, expectedCount] of expectedPoe2Shadows) {
+      const tree = hydrateCompactTree(loadJson<CompactTreePayload>(file));
+      const allNodes = Object.values(tree.nodes);
+      const shadows = allNodes.filter((n) => n.isClassOptionShadow);
+      expect(shadows.length, `${file} shadow count`).toBe(expectedCount);
+
+      for (const s of shadows) {
+        expect(s.shadowOfNodeId).toBeTypeOf('number');
+        const primary = tree.nodes[s.shadowOfNodeId!];
+        expect(primary).toBeDefined();
+        expect(primary!.classOptions).toBeDefined();
+        expect(resolveCanonicalPassiveNodeId(tree, s.id)).toBe(primary!.id);
+      }
+
+      // Verify zero duplicate coordinates among visible nodes for every active class/ascendancy.
+      const combos: Array<[string, string]> = [
+        ['Sorceress', 'Stormweaver'],
+        ['Druid', 'Oracle'],
+        ['Huntress', 'Amazon'],
+        ['Witch', 'Lich'],
+        ['Witch', 'Abyssal Lich'],
+        ['Ranger', 'Deadeye'],
+      ];
+      for (const [classId, ascendancyId] of combos) {
+        const ascKey = normalizeAscendancyTreeKey(ascendancyId);
+        const visible = allNodes
+          .filter((n) => {
+            if (n.isClassOptionShadow) return false;
+            if (!n.ascendancyId) return true;
+            return n.ascendancyId.toLowerCase() === ascKey;
+          })
+          .map((n) => resolvePassiveNodeForClass(n, 'poe2', classId, ascendancyId));
+
+        const seen = new Set<string>();
+        let duplicates = 0;
+        for (const n of visible) {
+          if (n.x <= -90000 || n.y <= -90000) continue;
+          const key = `${Math.round(n.x * 10)}:${Math.round(n.y * 10)}`;
+          if (seen.has(key)) duplicates++;
+          else seen.add(key);
+        }
+        expect(duplicates, `${file} ${classId}/${ascendancyId} duplicate coords`).toBe(0);
+      }
+    }
+
+    // PoE 1 tree must remain completely untouched (zero class-option shadows).
+    const poe1Tree = hydrateCompactTree(loadJson<CompactTreePayload>('poe1-tree-3_30.json'));
+    expect(Object.values(poe1Tree.nodes).filter((n) => n.isClassOptionShadow)).toHaveLength(0);
+  });
+
+  it('dynamically resolves Huntress, Druid, Witch, and Abyssal Lich class options with clean Chinese stats and zero zh-TW cross-class leakage', () => {
+    const tree = hydrateCompactTree(loadJson<CompactTreePayload>('poe2-tree-0_5.json'));
+    registerLocaleOverlay('poe2', 'zh-TW', loadJson<LocaleOverlayPack>('poe2-i18n-zh-TW.json'));
+    applyLocaleOverlayToTree(tree);
+
+    // 1. Druid switchable node #5777 (default: Deadly Swarm; shadow #54594: Natural Essence)
+    const n5777 = tree.nodes[5777]!;
+    const s54594 = tree.nodes[54594]!;
+    expect(s54594.isClassOptionShadow).toBe(true);
+    expect(s54594.shadowOfNodeId).toBe(5777);
+
+    const stormweaver5777 = resolvePassiveNodeForClass(n5777, 'poe2', 'Sorceress', 'Stormweaver');
+    expect(stormweaver5777.name.en).toBe('Deadly Swarm');
+    expect(stormweaver5777.name.zh).toBe('群凶毕至');
+
+    const druid5777 = resolvePassiveNodeForClass(n5777, 'poe2', 'Druid', 'Oracle');
+    expect(druid5777.name.en).toBe('Natural Essence');
+    expect(druid5777.stats).toContain('16% increased Armour');
+    // Mislabeled local-equipment prefix "该装备的护甲提高 16%" must be cleaned to "护甲提高 16%".
+    expect(druid5777.statsZh?.[0]).toBe('护甲提高 16%');
+    expect(druid5777.statsZh?.some((s) => s.includes('该装备'))).toBe(false);
+    // Default class zh-TW overlay must NOT leak onto the Druid override!
+    expect(druid5777.name.zhTw).toBeUndefined();
+    expect(druid5777.statsZhTw).toBeUndefined();
+
+    // 2. Witch switchable node #1755 (default: Spell Damage; shadow #31707: Spell and Minion Damage)
+    const n1755 = tree.nodes[1755]!;
+    expect(tree.nodes[31707]?.isClassOptionShadow).toBe(true);
+    expect(tree.nodes[31707]?.shadowOfNodeId).toBe(1755);
+    const sorc1755 = resolvePassiveNodeForClass(n1755, 'poe2', 'Sorceress', 'Stormweaver');
+    expect(sorc1755.name.en).toBe('Spell Damage');
+    const witch1755 = resolvePassiveNodeForClass(n1755, 'poe2', 'Witch', 'Blood Mage');
+    expect(witch1755.name.en).toBe('Spell and Minion Damage');
+    expect(witch1755.name.zh).toBe('法术和召唤生物伤害');
+    expect(witch1755.statsZh).toEqual(['法术伤害提高 8%', '召唤生物的伤害提高 8%']);
+
+    // 3. Huntress switchable node (find first Huntress primary in 0_5)
+    const huntressPrimary = Object.values(tree.nodes).find(
+      (n) => !n.isClassOptionShadow && Boolean(n.classOptions?.Huntress),
+    )!;
+    expect(huntressPrimary).toBeDefined();
+    const huntressShadowId = huntressPrimary.classOptions!.Huntress!.shadowNodeId!;
+    expect(tree.nodes[huntressShadowId]?.isClassOptionShadow).toBe(true);
+    expect(tree.nodes[huntressShadowId]?.shadowOfNodeId).toBe(huntressPrimary.id);
+    const huntressResolved = resolvePassiveNodeForClass(huntressPrimary, 'poe2', 'Huntress', 'Amazon');
+    expect(huntressResolved.name.en).toBe(huntressPrimary.classOptions!.Huntress!.name);
+    expect(huntressResolved.stats).toEqual(huntressPrimary.classOptions!.Huntress!.stats);
+    expect(huntressResolved.statsZh?.length).toBe(huntressResolved.stats.length);
+
+    // 4. Abyssal Lich ascendancy switchable node #2516 (Lich: Price of Power -> Abyssal Lich: Steward of Kulemak)
+    const n2516 = tree.nodes[2516]!;
+    expect(tree.nodes[11705]?.isClassOptionShadow).toBe(true);
+    expect(tree.nodes[11705]?.shadowOfNodeId).toBe(2516);
+    const lich2516 = resolvePassiveNodeForClass(n2516, 'poe2', 'Witch', 'Lich');
+    expect(lich2516.name.en).toBe('Price of Power');
+    const abyssal2516 = resolvePassiveNodeForClass(n2516, 'poe2', 'Witch', 'Abyssal Lich');
+    expect(abyssal2516.name.en).toBe('Steward of Kulemak');
+    expect(abyssal2516.statsZh?.[0]).toContain('深渊幻象');
+    expect(abyssal2516.name.zhTw).toBeUndefined();
+    expect(abyssal2516.statsZhTw).toBeUndefined();
+
+    // 5. Verify zero class-option statsZh lines retain raw PoE 2 [Key|Display] markup or "该装备" prefix
+    for (const node of Object.values(tree.nodes)) {
+      if (!node.classOptions) continue;
+      for (const opt of Object.values(node.classOptions)) {
+        for (const line of opt.statsZh ?? []) {
+          expect(line).not.toMatch(/\[[^\]|]+\|[^\]]+\]/);
+          expect(line).not.toContain('该装备');
+        }
+      }
+    }
+  });
+});

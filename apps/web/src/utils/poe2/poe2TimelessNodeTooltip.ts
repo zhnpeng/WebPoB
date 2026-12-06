@@ -143,7 +143,7 @@ function getAllPoe2NodesInRadius(
   const rSq = radiusPx * radiusPx;
   const out: PassiveNode[] = [];
   for (const node of Object.values(tree.nodes)) {
-    if (node.id === socketNode.id) continue;
+    if (node.isClassOptionShadow || node.id === socketNode.id) continue;
     if (node.ascendancyId || node.kind === 'mastery' || node.kind === 'start' || node.kind === 'jewel') {
       continue;
     }

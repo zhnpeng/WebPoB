@@ -44,6 +44,8 @@ import {
   loadTimelessLutBuffer,
   isBloodlineAscendancyId,
   normalizeAscendancyTreeKey,
+  resolveCanonicalPassiveNodeId,
+  resolvePassiveNodeForClass,
 } from '@webpob/data';
 import { parseTimelessJewel, resolveActiveSocketedJewels } from '@webpob/calc';
 import { isChineseLocale, localizeStatLine, localizeText, t, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
@@ -392,36 +394,63 @@ export function PassiveTreeCanvas() {
   }, [build.game, build.classId, build.ascendancyId, isOfficialFull, ascTreeKey, artManifest, tree]);
 
   // Filter visible nodes: main passive tree + selected primary Ascendancy + PoE 1 Bloodline Secondary Ascendancy.
-  // Hide PoE 1 nested cluster proxy placeholders (`Medium Jewel Socket` / unallocated `Charm Socket`) from static base-tree
-  // rendering — nested cluster sockets are synthesized dynamically with exact PoB 1 coordinates when a parent Cluster Jewel exists.
+  // Hide PoE 1 nested cluster proxy placeholders (`Medium Jewel Socket` / unallocated `Charm Socket`) and
+  // PoE 2 same-coordinate class-option shadow nodes (`isClassOptionShadow`); project PoE 2 switchable nodes
+  // onto the active `ascendancyId` / `classId` so canvas labels, search, hit-test, and tooltips never overlap.
   const visibleNodes = useMemo(() => {
     const out: PassiveNode[] = [];
     const shiftAsc = ascOffset.dx !== 0 || ascOffset.dy !== 0;
-    const allocatedSet = new Set<number>(build.tree.allocatedNodeIds);
+    const allocatedSet = new Set<number>(
+      build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
+    );
     for (const n of Object.values(tree.nodes)) {
+      if (n.isClassOptionShadow) {
+        continue;
+      }
       if (shouldHideStaticPassiveTreeProxyNode(n, build.game, isOfficialFull, allocatedSet)) {
         continue;
       }
-      if (!n.ascendancyId) {
-        out.push(n);
+      const resolved = resolvePassiveNodeForClass(n, build.game, build.classId, build.ascendancyId);
+      if (!resolved.ascendancyId) {
+        out.push(resolved);
       } else {
-        const nodeAscKey = n.ascendancyId.toLowerCase();
+        const nodeAscKey = resolved.ascendancyId.toLowerCase();
         if (ascTreeKey && nodeAscKey === ascTreeKey) {
-          out.push(shiftAsc ? { ...n, x: n.x + ascOffset.dx, y: n.y + ascOffset.dy } : n);
+          out.push(shiftAsc ? { ...resolved, x: resolved.x + ascOffset.dx, y: resolved.y + ascOffset.dy } : resolved);
         } else if (secondaryAscTreeKey && nodeAscKey === secondaryAscTreeKey) {
-          out.push(n);
+          out.push(resolved);
         }
       }
     }
     return out;
-  }, [tree, build.game, build.tree.allocatedNodeIds, isOfficialFull, ascTreeKey, secondaryAscTreeKey, ascOffset]);
+  }, [
+    tree,
+    build.game,
+    build.classId,
+    build.ascendancyId,
+    build.tree.allocatedNodeIds,
+    isOfficialFull,
+    ascTreeKey,
+    secondaryAscTreeKey,
+    ascOffset,
+  ]);
 
-  // Expose live projected ascendancy geometry metrics for browser E2E drift detection
+  // Expose live projected ascendancy & coordinate-dedup geometry metrics for browser E2E drift detection
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let ascNodeCount = 0;
     let ascMaxProjectedRadius = 0;
+    const seenCoords = new Set<string>();
+    let duplicateVisibleCoordCount = 0;
     for (const n of visibleNodes) {
+      if (n.x > -90000 && n.y > -90000) {
+        const coordKey = `${Math.round(n.x * 10)}:${Math.round(n.y * 10)}`;
+        if (seenCoords.has(coordKey)) {
+          duplicateVisibleCoordCount++;
+        } else {
+          seenCoords.add(coordKey);
+        }
+      }
       if (n.ascendancyId) {
         ascNodeCount++;
         const r = Math.hypot(n.x, n.y);
@@ -430,12 +459,28 @@ export function PassiveTreeCanvas() {
     }
     (window as unknown as Record<string, unknown>).__WEBPOB_TREE_METRICS__ = {
       game: build.game,
+      classId: build.classId,
       ascendancyId: build.ascendancyId,
+      visibleNodeCount: visibleNodes.length,
+      duplicateVisibleCoordCount,
       ascNodeCount,
       ascMaxProjectedRadius: Math.round(ascMaxProjectedRadius),
       ascOffset,
       timelessAnnotatedCount: timelessAnnotations.size,
       sampleTimelessNodeId: timelessAnnotations.keys().next().value ?? null,
+      getVisibleNodeInfo: (nodeId: number) => {
+        const n = visibleNodes.find((item) => item.id === nodeId);
+        return n
+          ? {
+              id: n.id,
+              en: n.name.en,
+              zh: n.name.zh,
+              zhTw: n.name.zhTw ?? null,
+              stats: n.stats,
+              statsZh: n.statsZh ?? null,
+            }
+          : null;
+      },
       inspectNode: (nodeId: number | null) => {
         setHoveredNodeId(nodeId);
         setMobileInspectedNodeId(nodeId);
@@ -464,7 +509,7 @@ export function PassiveTreeCanvas() {
         };
       },
     };
-  }, [build.game, build.ascendancyId, visibleNodes, ascOffset, timelessAnnotations, camera, isOfficialFull]);
+  }, [build.game, build.classId, build.ascendancyId, visibleNodes, ascOffset, timelessAnnotations, camera, isOfficialFull]);
 
   const visibleNodeMap = useMemo(() => {
     const map = new Map<number, PassiveNode>();
@@ -660,9 +705,18 @@ export function PassiveTreeCanvas() {
     return edges;
   }, [visibleNodes, visibleNodeMap, tree, ascOffset]);
 
-  const sharedSet = useMemo(() => new Set(build.tree.allocatedNodeIds), [build.tree.allocatedNodeIds]);
-  const set1Set = useMemo(() => new Set(build.tree.weaponSet1NodeIds), [build.tree.weaponSet1NodeIds]);
-  const set2Set = useMemo(() => new Set(build.tree.weaponSet2NodeIds), [build.tree.weaponSet2NodeIds]);
+  const sharedSet = useMemo(
+    () => new Set(build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id))),
+    [build.tree.allocatedNodeIds, tree],
+  );
+  const set1Set = useMemo(
+    () => new Set(build.tree.weaponSet1NodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id))),
+    [build.tree.weaponSet1NodeIds, tree],
+  );
+  const set2Set = useMemo(
+    () => new Set(build.tree.weaponSet2NodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id))),
+    [build.tree.weaponSet2NodeIds, tree],
+  );
 
   const centerOnBuild = useCallback(() => {
     const startId = tree.classStartNodeIds[build.classId];
@@ -1037,11 +1091,11 @@ export function PassiveTreeCanvas() {
   const allocatedTreeSet = useMemo(
     () =>
       new Set<number>([
-        ...build.tree.allocatedNodeIds,
-        ...build.tree.weaponSet1NodeIds,
-        ...build.tree.weaponSet2NodeIds,
+        ...sharedSet,
+        ...set1Set,
+        ...set2Set,
       ]),
-    [build.tree.allocatedNodeIds, build.tree.weaponSet1NodeIds, build.tree.weaponSet2NodeIds],
+    [sharedSet, set1Set, set2Set],
   );
 
   const jumpDrawerNodes = useMemo(() => {
@@ -1082,7 +1136,12 @@ export function PassiveTreeCanvas() {
 
   const allocatedSummary = useMemo(() => {
     const allocatedNodes = [...allocatedTreeSet]
-      .map((id) => tree.nodes[id])
+      .map((id) => {
+        const visible = visibleNodeMap.get(id);
+        if (visible) return visible;
+        const raw = tree.nodes[id];
+        return raw ? resolvePassiveNodeForClass(raw, build.game, build.classId, build.ascendancyId) : undefined;
+      })
       .filter((node): node is PassiveNode => Boolean(node));
 
     const keystones = allocatedNodes.filter((node) => node.kind === 'keystone');
@@ -1156,7 +1215,16 @@ export function PassiveTreeCanvas() {
       smallPassives,
       modifiers,
     };
-  }, [allocatedTreeSet, tree.nodes, build.tree.masteryEffects, locale]);
+  }, [
+    allocatedTreeSet,
+    visibleNodeMap,
+    tree.nodes,
+    build.game,
+    build.classId,
+    build.ascendancyId,
+    build.tree.masteryEffects,
+    locale,
+  ]);
 
   const copyAllocatedSummary = useCallback(async () => {
     const sections: string[] = [];
@@ -1211,7 +1279,15 @@ export function PassiveTreeCanvas() {
   const topPowerNodes = useMemo(() => {
     if (!heatmapEnabled || heatmapMap.size === 0) return [];
     const items = [...heatmapMap.values()]
-      .map((item) => ({ item, node: tree.nodes[item.nodeId] }))
+      .map((item) => {
+        const visible = visibleNodeMap.get(item.nodeId);
+        if (visible) return { item, node: visible };
+        const raw = tree.nodes[item.nodeId];
+        return {
+          item,
+          node: raw ? resolvePassiveNodeForClass(raw, build.game, build.classId, build.ascendancyId) : undefined,
+        };
+      })
       .filter((x): x is { item: NodePowerHeatItem; node: PassiveNode } => Boolean(x.node));
     items.sort((a, b) => {
       if (heatmapSort === 'dpsPerPoint') return b.item.dpsPerPoint - a.item.dpsPerPoint || b.item.dpsDeltaPct - a.item.dpsDeltaPct;
@@ -1220,7 +1296,7 @@ export function PassiveTreeCanvas() {
       return b.item.ehpDeltaPct - a.item.ehpDeltaPct;
     });
     return items.slice(0, 12);
-  }, [heatmapEnabled, heatmapMap, heatmapSort, tree]);
+  }, [heatmapEnabled, heatmapMap, heatmapSort, visibleNodeMap, tree, build.game, build.classId, build.ascendancyId]);
 
   const jumpToSearchMatch = (nextIndex: number) => {
     if (matchedSearchList.length === 0) return;
@@ -2511,10 +2587,17 @@ export function PassiveTreeCanvas() {
     return () => canvas.removeEventListener('wheel', onWheel);
   }, [isOfficialFull, cancelCameraAnimation]);
 
-  const hoveredNode = hoveredNodeId !== null ? tree.nodes[hoveredNodeId] : null;
-  const mobileInspectedNode =
-    mobileInspectedNodeId !== null ? tree.nodes[mobileInspectedNodeId] : null;
-  const masteryModalNode = masteryModalNodeId !== null ? tree.nodes[masteryModalNodeId] : null;
+  const resolveDisplayNodeById = (nodeId: number | null): PassiveNode | null => {
+    if (nodeId === null) return null;
+    const canonicalId = resolveCanonicalPassiveNodeId(tree, nodeId);
+    const visible = visibleNodeMap.get(canonicalId);
+    if (visible) return visible;
+    const raw = tree.nodes[canonicalId];
+    return raw ? resolvePassiveNodeForClass(raw, build.game, build.classId, build.ascendancyId) : null;
+  };
+  const hoveredNode = resolveDisplayNodeById(hoveredNodeId);
+  const mobileInspectedNode = resolveDisplayNodeById(mobileInspectedNodeId);
+  const masteryModalNode = resolveDisplayNodeById(masteryModalNodeId);
 
   const formatTimelessJewelLabel = (ann: TimelessNodeAnnotation): string => {
     if (locale === 'zh-TW') {

@@ -8697,5 +8697,63 @@ Implicits: 2
       expect(srsOnlyOut.offence.fullDps!).toBeLessThanOrEqual(srsTotalHit + DOT_CAP + 1);
       expect(hybridOut.offence.fullDps!).toBeCloseTo(expectedMaxHybrid, -2);
     });
+
+    it('Issues #4/#5: canonicalizes PoE 2 class-option shadow node IDs in calc without orphan pruning or double counting', () => {
+      const poe2Tree = getTreeForGame('poe2', '0_5');
+      expect(poe2Tree.nodes[54594]?.isClassOptionShadow).toBe(true);
+      expect(poe2Tree.nodes[54594]?.shadowOfNodeId).toBe(5777);
+
+      const base = createSamplePoe2Build();
+      const druidStart = poe2Tree.classStartNodeIds.Druid!;
+      const pathTo5777 = findShortestPathToNode(poe2Tree, new Set([druidStart]), 5777);
+      expect(pathTo5777.length).toBeGreaterThan(0);
+
+      const armourChest: Item = {
+        id: 'it_poe2_armour',
+        name: 'Synthetic Plate',
+        baseName: 'Full Plate',
+        rarity: 'RARE',
+        slotType: 'Body Armour',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+        armourStats: { armour: 500, energyShield: 200 },
+      };
+      const mkDruidBuild = (allocatedNodeIds: number[]): Build => ({
+        ...base,
+        level: 50,
+        classId: 'Druid',
+        ascendancyId: 'Oracle',
+        items: { [armourChest.id]: armourChest },
+        equipped: { 'Body Armour': armourChest.id },
+        tree: {
+          ...base.tree,
+          treeVersion: '0_5',
+          allocatedNodeIds,
+          weaponSet1NodeIds: [],
+          weaponSet2NodeIds: [],
+          socketedJewels: {},
+          masteryEffects: {},
+          attributeOverrides: {},
+        },
+        config: { ...base.config, customMods: '', rawInputs: {} },
+      });
+
+      const prefixPath = pathTo5777.slice(0, -1);
+      const withoutNode = calculateBuild(mkDruidBuild([druidStart, ...prefixPath]));
+      const withPrimary = calculateBuild(mkDruidBuild([druidStart, ...prefixPath, 5777]));
+      const withShadow = calculateBuild(mkDruidBuild([druidStart, ...prefixPath, 54594]));
+      const withBoth = calculateBuild(mkDruidBuild([druidStart, ...prefixPath, 5777, 54594]));
+
+      // Druid's Natural Essence grants 16% increased Armour & 16% increased maximum ES (not Sorceress's Deadly Swarm minion dmg).
+      expect(withPrimary.defence.armour).toBeGreaterThan(withoutNode.defence.armour);
+      expect(withPrimary.defence.energyShield).toBeGreaterThan(withoutNode.defence.energyShield);
+      // Legacy shadow ID #54594 maps smoothly to primary #5777 without orphan pruning or double counting.
+      expect(withShadow.defence.armour).toBe(withPrimary.defence.armour);
+      expect(withShadow.defence.energyShield).toBe(withPrimary.defence.energyShield);
+      expect(withBoth.defence.armour).toBe(withPrimary.defence.armour);
+      expect(withBoth.defence.energyShield).toBe(withPrimary.defence.energyShield);
+      expect(withBoth.allocatedPoints).toBe(withPrimary.allocatedPoints);
+    });
   });
 });

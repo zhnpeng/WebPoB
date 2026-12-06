@@ -16,6 +16,7 @@ import {
   getAscendancyStartNodeId,
   getTreeForGame,
   removeNodeAndPruneDisconnected,
+  resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
 import type { CalcSetupResult } from './calcSetup.js';
 import type { CalcDefenceResult } from './calcDefence.js';
@@ -103,13 +104,16 @@ export function assembleCalcOutput(
   const ascStartNodeId = getAscendancyStartNodeId(tree, build.ascendancyId);
   const secondaryAscStartNodeId =
     build.game === 'poe1' ? getAscendancyStartNodeId(tree, build.secondaryAscendancyId) : undefined;
-  const allocatedPoints = build.tree.allocatedNodeIds.filter((id) => {
+  const canonicalAllocated = [
+    ...new Set(build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id))),
+  ];
+  const allocatedPoints = canonicalAllocated.filter((id) => {
     if (id === startNodeId) return false;
     const node = tree.nodes[id];
     if (!node) return false;
     return !node.ascendancyId;
   }).length;
-  const ascendancyPoints = build.tree.allocatedNodeIds.filter((id) => {
+  const ascendancyPoints = canonicalAllocated.filter((id) => {
     if (id === ascStartNodeId || id === secondaryAscStartNodeId) return false;
     const node = tree.nodes[id];
     return Boolean(node?.ascendancyId);
@@ -138,11 +142,12 @@ function createNodePowerContext(build: Build) {
   const rootIds = ascStartNodeId ? [startNodeId, ascStartNodeId] : [startNodeId];
 
   const allAllocated = new Set<number>([
-    ...build.tree.allocatedNodeIds,
+    ...build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
     ...(build.game === 'poe2'
-      ? build.activeWeaponSet === 2
-        ? build.tree.weaponSet2NodeIds
-        : build.tree.weaponSet1NodeIds
+      ? (build.activeWeaponSet === 2
+          ? build.tree.weaponSet2NodeIds
+          : build.tree.weaponSet1NodeIds
+        ).map((id) => resolveCanonicalPassiveNodeId(tree, id))
       : []),
   ]);
 

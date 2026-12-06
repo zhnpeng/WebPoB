@@ -103,7 +103,7 @@ export function resolveEntwinedRealitiesRings(
     if (!ks || ks.kind !== 'keystone' || ks.ascendancyId) continue;
     const affectedNodeIds = Object.values(tree.nodes)
       .filter((node) => {
-        if (node.id === ks.id || node.ascendancyId) return false;
+        if (node.isClassOptionShadow || node.id === ks.id || node.ascendancyId) return false;
         if (node.kind !== 'small' && node.kind !== 'notable') return false;
         return Math.hypot(node.x - ks.x, node.y - ks.y) <= outerRadius;
       })

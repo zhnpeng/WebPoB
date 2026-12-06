@@ -109,7 +109,7 @@ export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTr
     }
   }
   const affectedNodeIds = Object.values(tree.nodes).filter(node => {
-    if (node.ascendancyId || !['small', 'notable', 'keystone'].includes(node.kind)) return false;
+    if (node.isClassOptionShadow || node.ascendancyId || !['small', 'notable', 'keystone'].includes(node.kind)) return false;
     const distance = Math.hypot(node.x - center.x, node.y - center.y);
     return distance >= innerRadius && distance <= outerRadius;
   }).map(node => node.id);

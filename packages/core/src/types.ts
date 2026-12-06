@@ -183,6 +183,17 @@ export interface MasteryEffect {
   statsZhTw?: string[];
 }
 
+export interface PassiveNodeClassOption {
+  name: string;
+  nameZh?: string;
+  nameZhTw?: string;
+  stats: string[];
+  statsZh?: string[];
+  statsZhTw?: string[];
+  /** Optional PoE 2 shadow node ID whose localized data was merged into this class option. */
+  shadowNodeId?: number;
+}
+
 export interface PassiveNode {
   id: number;
   name: LocalizedText;
@@ -209,7 +220,15 @@ export interface PassiveNode {
   /** Mastery effect choices for PoE 1 mastery nodes. */
   masteryEffects?: MasteryEffect[];
   /** PoE 2 class/ascendancy-specific node overrides (`isSwitchable` starting/ascendancy nodes). */
-  classOptions?: Record<string, { name: string; stats: string[] }>;
+  classOptions?: Record<string, PassiveNodeClassOption>;
+  /**
+   * True for PoE 2 same-coordinate class-switchable shadow nodes whose localized metadata
+   * has been merged into their primary node's `classOptions`. Hidden from canvas/search/hit-test
+   * while retained in `tree.nodes` for backward-compatible ID lookups.
+   */
+  isClassOptionShadow?: boolean;
+  /** Canonical primary node ID that owns this PoE 2 class-option shadow node. */
+  shadowOfNodeId?: number;
   /** Optional icon tag for canvas badge rendering. */
   iconTag?: string;
 }
