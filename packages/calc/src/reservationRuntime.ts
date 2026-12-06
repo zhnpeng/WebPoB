@@ -53,6 +53,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     perSkillEffectPct,
     perSkillEffectScannedSources,
     perSkillResEffPct,
+    perSkillResEffScannedSources,
     sublimeOnlyAuraLower,
     curseOnHitEntries,
     itemExposureBase,
@@ -358,12 +359,36 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       if (effQuality > 0) scaledQualityMods.push({ name: 'ManaCostNoMult', type: 'BASE',
         value: effQuality * 0.1, target: 'player', flags: 0, keywordFlags: 0, tags });
     }
-    const rawCombinedMods =
-      baseCompiledMods && baseCompiledMods.length > 0
-        ? [...baseCompiledMods, ...scaledQualityMods]
-        : scaledQualityMods.length > 0
-          ? scaledQualityMods
-          : undefined;
+    const rawCombinedMods = (() => {
+      const base = baseCompiledMods && baseCompiledMods.length > 0 ? baseCompiledMods : [];
+      if (base.length === 0 && scaledQualityMods.length === 0) return undefined;
+      if (base.length === 0) return scaledQualityMods;
+      if (scaledQualityMods.length === 0) return base;
+      // Upstream PoB (`CalcTools.buildSkillInstanceStats`) sums gem level + quality stat values
+      // BEFORE `CalcPerform` scales and truncates by `AuraEffect` / `BuffEffect` / `CurseEffect`
+      // (e.g. Purity of Fire Lv.21 Q20 with 6% AuraEffect: floor((42 + 10) * 1.06) = 55, not 44 + 10 = 54).
+      const merged = base.map((m) => ({ ...m }));
+      const modKey = (m: (typeof merged)[number]) =>
+        `${m.name}|${m.type}|${m.flags ?? 0}|${m.keywordFlags ?? 0}|${m.target ?? ''}|${JSON.stringify(m.tags ?? [])}`;
+      const idxByKey = new Map<string, number>();
+      for (let i = 0; i < merged.length; i++) {
+        const m = merged[i]!;
+        if ((m.type === 'BASE' || m.type === 'INC') && typeof m.value === 'number') {
+          idxByKey.set(modKey(m), i);
+        }
+      }
+      for (const qm of scaledQualityMods) {
+        if ((qm.type === 'BASE' || qm.type === 'INC') && typeof qm.value === 'number') {
+          const hit = idxByKey.get(modKey(qm));
+          if (hit !== undefined && typeof merged[hit]!.value === 'number') {
+            merged[hit] = { ...merged[hit]!, value: (merged[hit]!.value as number) + qm.value };
+            continue;
+          }
+        }
+        merged.push(qm);
+      }
+      return merged;
+    })();
     let compiledMods =
       rawCombinedMods && lowerAuraName === 'sigil of power'
         ? rawCombinedMods.filter((m, idx, arr) => {
@@ -634,12 +659,41 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       (perSkillEffectPct.get(lowerAuraName) ?? 0) +
       (baseAuraNameLower !== lowerAuraName ? (perSkillEffectPct.get(baseAuraNameLower) ?? 0) : 0);
     const skillSpecificEffectPct = itemSkillSpecificEffectPct + dbPerAuraEffectPct;
+    const dbSkillSpecificResEffPct = (() => {
+      const targetLower = new Set(
+        baseAuraNameLower !== lowerAuraName
+          ? [lowerAuraName, baseAuraNameLower]
+          : [lowerAuraName],
+      );
+      let sum = 0;
+      const collectStat = (statName: string, skillKeyLower: string) => {
+        const res = playerDb.calcStat(statName);
+        for (const s of res.sources) {
+          if (s.type !== 'INC' || typeof s.value !== 'number') continue;
+          const normSrc = s.source.replace(/\s*\[Implicit\]$/i, '');
+          if (perSkillResEffScannedSources.has(`${skillKeyLower}|${normSrc}`)) continue;
+          sum += s.value;
+        }
+      };
+      for (const k of targetLower) {
+        collectStat(`SkillManaReservationEfficiency:${k}`, k);
+      }
+      for (const [statName] of playerDb.entriesByPrefix('ManaReservationEfficiency:')) {
+        const suffixLower = statName.slice('ManaReservationEfficiency:'.length).trim().toLowerCase();
+        if (targetLower.has(suffixLower)) {
+          collectStat(statName, suffixLower);
+        }
+      }
+      return sum;
+    })();
     const skillSpecificResEffPct =
       (perSkillResEffPct.get(lowerAuraName) ?? 0) +
       (baseAuraNameLower !== lowerAuraName ? (perSkillResEffPct.get(baseAuraNameLower) ?? 0) : 0) +
-      playerDb.sum('INC', `SkillManaReservationEfficiency:${lowerAuraName}`) +
+      dbSkillSpecificResEffPct;
+    const skillSpecificResIncPct =
+      playerDb.sum('INC', `SkillReservationInc:${lowerAuraName}`) +
       (baseAuraNameLower !== lowerAuraName
-        ? playerDb.sum('INC', `SkillManaReservationEfficiency:${baseAuraNameLower}`)
+        ? playerDb.sum('INC', `SkillReservationInc:${baseAuraNameLower}`)
         : 0);
 
     const auraEffectPctForPlayer = isAura
@@ -705,6 +759,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           reservationMult,
           totalEff,
           reservesLife ? maxLife : maxMana,
+          skillSpecificResIncPct,
         );
         if (!reservesLife) {
           effectiveReservedPctForSupremeEgo = effectivePct;
@@ -718,6 +773,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           baseFlat,
           multiplier: Math.round(reservationMult * 1000) / 1000,
           localEfficiencyPct: cand.localResEffPct + skillSpecificResEffPct,
+          ...(skillSpecificResIncPct !== 0 ? { reservationIncPct: skillSpecificResIncPct } : {}),
           effectivePct,
           effectiveFlat,
           zeroedByBlessing: false,

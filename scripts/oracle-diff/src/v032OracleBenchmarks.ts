@@ -2193,4 +2193,158 @@ Implicits: 2
   <Notes/>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe1_v054_allies_res_purity_hatred_res',
+    title: 'PoE 1 — Allies-within-6m Elemental Res + Purity of Fire Q20 AuraEffect + Hatred 50% increased Reservation',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Allies Res Purity Hatred Res"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459,39821,52904,444"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Weapon 1" label="Tornado Shot">
+        <Gem gemId="Metadata/Items/Gems/SkillGemTornadoShot" skillId="TornadoShot" nameSpec="Tornado Shot" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Auras">
+        <Gem gemId="Metadata/Items/Gems/SkillGemPurityOfFire" skillId="FireResistAura" nameSpec="Purity of Fire" level="21" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemHatred" skillId="Hatred" nameSpec="Hatred" level="21" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemHeraldOfPurity" skillId="HeraldOfLight" nameSpec="Herald of Purity" level="21" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemAdditionalXPPlus" skillId="SupportEnlightenPlus" nameSpec="Awakened Enlighten" level="5" quality="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Reservation Bow
+Spine Bow
+Quality: 20
+Implicits: 0
+200% increased Physical Damage
+Adds 30 to 60 Physical Damage
+Hatred has 50% increased Reservation
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="You and Allies within 6 metres have +19% to Elemental Resistances
+6% increased effect of Non-Curse Auras from your Skills
+42% increased Mana Reservation Efficiency of Skills
+Hatred has 100% increased Mana Reservation Efficiency"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_tempered_bow_momentum_shock_cond',
+    title: 'PoE 1 — Baked Tempering Orb Bow + Multi-Link Gloves + Momentum Avg Stacks + Shocked Condition (0% Effect)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Tempered Bow Momentum Shocked"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459,39821,52904"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Gloves" label="Tornado Shot">
+        <Gem gemId="Metadata/Items/Gems/SkillGemTornadoShot" skillId="TornadoShot" nameSpec="Tornado Shot" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemMomentum" skillId="SupportMomentum" nameSpec="Momentum" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Tempered Bow
+Spine Bow
+Quality: 30
+Implicits: 2
+25% reduced Explicit Critical Modifier magnitudes
+10% increased Explicit Physical Modifier magnitudes
+300% increased Physical Damage
+Adds 50 to 100 Physical Damage
+23% increased Critical Strike Chance
+15% less Global Damage
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Synthetic Multi Link Gloves
+Gripped Gloves
+Quality: 20
+Implicits: 0
+Socketed Gems are Supported by Level 25 Faster Attacks Support
+Socketed Gems are Supported by Level 25 Slower Projectiles Support
+Socketed Attacks have +90% to Critical Strike Multiplier
+Socketed Gems have 16% more Attack and Cast Speed
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Gloves" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="conditionEnemyShocked" boolean="true"/>
+      <Input name="customMods" string="42% increased Critical Strike Chance against Shocked Enemies"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_tattoo_dn_override_snipers_mark',
+    title: 'PoE 1 — Self-Closing Tattoo <Override dn="..."> Hydration (3x Tasalio Scout) + Deadeye Focal Point + Sniper\'s Mark',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="Deadeye" mainSocketGroup="1" buildName="Oracle: Tattoo Overrides Snipers Mark"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="2" nodes="50459,39821,52904,444,45035,59370,56856,53086,5443">
+      <Overrides>
+        <Override nodeId="52904" dn="Tattoo of the Tasalio Scout"/>
+        <Override nodeId="444" dn="Tattoo of the Tasalio Scout"/>
+        <Override nodeId="59370" dn="Tattoo of the Tasalio Scout"/>
+      </Overrides>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Weapon 1" label="Tornado Shot">
+        <Gem gemId="Metadata/Items/Gems/SkillGemTornadoShot" skillId="TornadoShot" nameSpec="Tornado Shot" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Helmet" label="Mark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSnipersMark" skillId="SnipersMark" nameSpec="Sniper&apos;s Mark" level="21" quality="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Bow
+Spine Bow
+Quality: 20
+Implicits: 0
+200% increased Physical Damage
+Adds 30 to 60 Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="pantheonMajorGod" string="TheBrineKing"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 ];

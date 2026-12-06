@@ -1084,7 +1084,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   // Resistances
   {
-    pattern: /^([+-]?\d+)% to all Elemental Resistances$/i,
+    pattern: /^([+-]?\d+)% to (?:all )?Elemental Resistances$/i,
     build: (m, src) => {
       const v = Number(m[1]);
       return [
@@ -1092,6 +1092,15 @@ const COMMON_PRE_RULES: ParserRule[] = [
         mkMod('ColdResist', 'BASE', v, src),
         mkMod('LightningResist', 'BASE', v, src),
       ];
+    },
+  },
+  // Per-skill increased/reduced Reservation (e.g. Crucible/Heist "Hatred has 50% increased Reservation")
+  {
+    pattern: /^([A-Za-z' ]+?) has (\d+)% (increased|reduced) (?:Mana )?Reservation$/i,
+    build: (m, src) => {
+      const skillKey = m[1]!.trim().toLowerCase();
+      const sign = m[3]!.toLowerCase() === 'reduced' ? -1 : 1;
+      return [mkMod(`SkillReservationInc:${skillKey}`, 'INC', sign * Number(m[2]), src)];
     },
   },
   {
@@ -2734,6 +2743,20 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
   if (opts?.game) {
     const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, { allowBonded: opts.allowBonded });
     if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
+  }
+  // Unconditional player+allies aura-radius prefix (e.g. That Which Was Taken:
+  // "You and Allies within 6 metres have +19% to Elemental Resistances")
+  const mAlliesHave = canonical.match(
+    /^You and (?:nearby Allies|Allies within \d+(?:\.\d+)? metres) (?:have|gain) (.+)$/i,
+  );
+  if (mAlliesHave) {
+    const innerLine = mAlliesHave[1]!.trim();
+    if (innerLine && innerLine.toLowerCase() !== canonical.toLowerCase()) {
+      const innerProv = parseModLineWithProvenance(innerLine, source, opts);
+      if (innerProv.mods.length > 0) {
+        return result(innerProv.mods, 'matched', innerProv.layer, innerProv.ruleIndex);
+      }
+    }
   }
   let mods = parseModCompositional(canonical, source, { allowBonded: opts?.allowBonded });
   if (/\bfrom Equipped\b/i.test(canonical)) mods = mods.filter(m => !['Armour', 'Evasion', 'EnergyShield'].includes(m.name));

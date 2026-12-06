@@ -9,6 +9,7 @@ import type {
 } from '@webpob/core';
 import type { ActiveSocketedJewel } from './jewelAndTreeSetup.js';
 import type { TimelessJewelResult } from './timelessAndTattooRuntime.js';
+import { hydratePoe1NodeOverrides } from './poe1/tattooPassivesData.js';
 import {
   ModFlag,
   type Build,
@@ -345,13 +346,17 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     anointNodes.length > 0
       ? new Set<number>([...activeTreeNodes, ...anointNodes.map((n) => n.id)])
       : activeTreeNodes;
+  const hydratedNodeOverrides =
+    build.game === 'poe1'
+      ? hydratePoe1NodeOverrides(build.tree.nodeOverrides)
+      : (build.tree.nodeOverrides ?? {});
   const radiusJewelEval = evaluateRadiusAndDistanceJewels(
     scaledRadiusJewels,
     tree,
     activeTreeNodesForRadius,
     classStartIdForRadius,
     clusterAdjacency.size > 0 ? clusterAdjacency : undefined,
-    build.tree.nodeOverrides,
+    hydratedNodeOverrides,
   );
   const timelessDataset = getTimelessJewelData(build.game);
   const timelessLutLookup = createBinaryDatasetTimelessLutLookup(
@@ -384,7 +389,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   const smallPassiveMult = computeSmallPassiveEffectMultiplier(allAllocatedNodeDefs);
 
   const attrOverrides = build.tree.attributeOverrides ?? {};
-  const nodeOverrides = build.tree.nodeOverrides ?? {};
+  const nodeOverrides = hydratedNodeOverrides;
   const resolvePoe2ClassOption = (node: { classOptions?: Record<string, { name: string; stats: string[] }> }) => {
     if (build.game !== 'poe2' || !node.classOptions) return undefined;
     return (

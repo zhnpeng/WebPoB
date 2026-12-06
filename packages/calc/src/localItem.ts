@@ -1072,14 +1072,18 @@ export function resolveItemEffectiveStats(
     return scaleRuneLineByEffect(mGrant[1]!.trim(), steps);
   };
 
-  // PoB `Classes/Item.lua:503-506`: trade-sourced / precomputed items (`Unique ID:` without `Crafted: true`)
-  // already have Tailoring / Tempering Orb explicit magnitude scaling baked into explicit numbers.
-  // For unbaked / PoB-crafted items (`!localStatsPrecomputed`), scale local explicit lines before accumulating.
+  // PoB `Classes/Item.lua:968,1413` (`if self.advancedCopy or self.crafted`):
+  // Only PoB-crafted items (`Crafted: true`), unrolled range templates (`(#-#)` / `{range:...}`),
+  // or synthetic programmatic items without `rawText` need Tailoring / Tempering Orb explicit
+  // magnitude scaling. Imported/trade/exported items already have explicit magnitudes baked in.
+  const hasUnrolledRangeMarker = effectiveExplicits.some((l) =>
+    /\{range:|\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/.test(l),
+  );
   const canApplyExplicitMagnitude =
     !item.localStatsPrecomputed &&
     (!item.rawText ||
       /^\s*Crafted\s*:\s*true/im.test(item.rawText) ||
-      !/^\s*Unique ID\s*:/im.test(item.rawText));
+      hasUnrolledRangeMarker);
   const explicitMagScales = canApplyExplicitMagnitude
     ? extractExplicitMagnitudeScales([...effectiveImplicits, ...effectiveExplicits])
     : null;

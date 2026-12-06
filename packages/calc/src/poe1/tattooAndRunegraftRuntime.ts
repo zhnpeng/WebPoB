@@ -10,6 +10,7 @@ import {
   stripPobTags,
 } from '../timelessRuntimeHelpers.js';
 import { canonicalCapitalize } from '../timelessTreeRuntime.js';
+import { hydratePoe1NodeOverrides } from './tattooPassivesData.js';
 const KNOWN_KARUI_TRIBES: readonly string[] = [
   'Ramako',
   'Hinekora',
@@ -99,7 +100,7 @@ export function evaluateTattoosAndRunegrafts(
   let runegraftCount = 0;
   let nonExceptionalSupportLevelBonus = 0;
 
-  const nodeOverrides = build.tree.nodeOverrides ?? {};
+  const nodeOverrides = hydratePoe1NodeOverrides(build.tree.nodeOverrides);
   const skipNative = Boolean(options?.skipNativelyParsedRunegraftStats);
 
   // 1. Count all allocated Tattoos by Karui tribe and Runegrafts

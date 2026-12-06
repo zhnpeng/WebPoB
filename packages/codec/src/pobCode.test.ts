@@ -97,4 +97,55 @@ describe('pobCode enemy defense config round-trip & upstream defaults', () => {
     expect(decoded.config.enemyArmour).toBe(41326);
     expect(decoded.config.enemyEvasion).toBe(8120);
   });
+
+  it('exports PoE 1 desktop-compatible Pantheon major god (TheBrineKing), ascendClassId, shock config keys, and Timeless Jewel Radius: Large', () => {
+    const base = createSamplePoe1Build();
+    const build = {
+      ...base,
+      classId: 'Ranger',
+      ascendancyId: 'Deadeye',
+      items: {
+        ...base.items,
+        j_lp: {
+          id: 'j_lp',
+          name: 'Lethal Pride',
+          baseName: 'Timeless Jewel',
+          rarity: 'UNIQUE' as const,
+          slotType: 'Any' as const,
+          quality: 0,
+          implicits: [],
+          explicits: ['Commanded leadership over 15749 warriors under Akoya', 'Passives in radius are Conquered by the Karui'],
+        },
+      },
+      tree: {
+        ...base.tree,
+        socketedJewels: { 60735: 'j_lp' },
+      },
+      config: {
+        ...base.config,
+        pantheonMajor: 'BrineKing' as const,
+        pantheonMinor: 'Abberath' as const,
+        enemyShocked: true,
+        shockValue: 0,
+      },
+    };
+
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('pantheonMajorGod" string="TheBrineKing"');
+    expect(xml).toContain('ascendClassId="2"');
+    expect(xml).toContain('name="conditionEnemyShocked" boolean="true"');
+    expect(xml).not.toContain('name="conditionShockEffect"');
+    expect(xml).toContain('Lethal Pride\nTimeless Jewel\nRadius: Large');
+
+    // Non-BrineKing major gods must remain unprefixed (`Arakaali`, `Solaris`, `Lunaris`).
+    const arakaaliXml = buildToPobXml({ ...build, config: { ...build.config, pantheonMajor: 'Arakaali' } });
+    expect(arakaaliXml).toContain('pantheonMajorGod" string="Arakaali"');
+
+    // Round-trip back to Build preserves canonical WebPoB internal fields.
+    const roundTripped = xmlToBuild(xml);
+    expect(roundTripped.config.pantheonMajor).toBe('BrineKing');
+    expect(roundTripped.config.enemyShocked).toBe(true);
+    expect(roundTripped.config.shockValue).toBe(0);
+    expect(roundTripped.ascendancyId).toBe('Deadeye');
+  });
 });

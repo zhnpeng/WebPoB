@@ -7135,5 +7135,284 @@ Implicits: 2
       expect(discSelected.offence.activeGemQualityBonusByInstanceId?.['g_disc']).toBe(39);
       expect(discSelected.offence.activeGemQualityBonusByInstanceId?.['g_fb']).toBe(5);
     });
+
+    it('parses allies-within-metres Elemental Resistances, combines Purity base+quality before AuraEffect, and applies per-skill increased Reservation with upstream summed-percent ceiling', () => {
+      const poe1Base = createSamplePoe1Build();
+      const twwtJewel: Item = {
+        id: 'twwt_synth',
+        name: 'That Which Was Taken',
+        baseName: 'Crimson Jewel',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: ['You and Allies within 6 metres have +19% to Elemental Resistances'],
+      };
+      const hatredBow = makeWeapon({
+        id: 'bow_hatred_res',
+        name: 'Synthetic Reservation Bow',
+        baseName: 'Spine Bow',
+        quality: 0,
+        weaponStats: {
+          weaponType: 'Bow',
+          twoHanded: true,
+          physicalMin: 50,
+          physicalMax: 100,
+          attacksPerSecond: 1.4,
+          critChance: 6.5,
+        },
+        explicits: ['Hatred has 50% increased Reservation'],
+      });
+      const buildWithout: Build = {
+        ...poe1Base,
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        bandit: 'None',
+        items: {},
+        equipped: {},
+        tree: { ...poe1Base.tree, allocatedNodeIds: [50459], socketedJewels: {}, nodeOverrides: {} },
+        skills: [
+          {
+            id: 'sg_auras',
+            label: 'Auras',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_pof', gemId: 'poe1_purityoffire', level: 21, quality: 20, enabled: true },
+              { instanceId: 'g_hatred', gemId: 'poe1_hatred', level: 21, quality: 0, enabled: true },
+              { instanceId: 'g_hop', gemId: 'poe1_heraldofpurity', level: 21, quality: 20, enabled: true },
+              { instanceId: 'g_enl', gemId: 'poe1_supportawakenedenlighten', level: 5, quality: 20, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_auras',
+        config: {
+          ...poe1Base.config,
+          usePowerCharges: false,
+          useFrenzyCharges: false,
+          useEnduranceCharges: false,
+          onslaught: false,
+          enemyShocked: false,
+          shockValue: 0,
+          customMods: '6% increased effect of Non-Curse Auras from your Skills\n42% increased Mana Reservation Efficiency of Skills\nHatred has 100% increased Mana Reservation Efficiency',
+        },
+      };
+      const resWithout = calculateBuild(buildWithout);
+      // Purity of Fire Lv.21 (42% base) + Q20 (10% quality) = 52%, scaled by 6% AuraEffect -> floor(52 * 1.06) = 55% (not 44 + 10 = 54%).
+      // Campaign penalty -60% + 55% = -5% Fire Resistance.
+      expect(resWithout.defence.fireResist).toBe(-5);
+
+      // Adding That Which Was Taken (+19% to Elemental Resistances for you and allies within 6m) raises all 3 ele resists by +19%.
+      const buildWithJewelAndBow: Build = {
+        ...buildWithout,
+        items: { [twwtJewel.id]: twwtJewel, [hatredBow.id]: hatredBow },
+        equipped: { 'Weapon 1': hatredBow.id },
+        tree: { ...buildWithout.tree, allocatedNodeIds: [50459, 60735], socketedJewels: { 60735: twwtJewel.id } },
+      };
+      const resWith = calculateBuild(buildWithJewelAndBow);
+      expect(resWith.defence.fireResist).toBe(14);
+      expect(resWith.defence.coldResist).toBe(-41);
+      expect(resWith.defence.lightningResist).toBe(-41);
+      // Hatred has 50% increased Reservation raises Hatred's reservation by 1.5x before efficiency division.
+      expect(resWith.defence.manaUnreserved).toBeLessThan(resWithout.defence.manaUnreserved);
+      // Verify summed-percent ceiling (`CalcPerform.lua:576`):
+      // Purity of Fire 35*0.84/1.42 = 20.70%, HoP 25*0.84/1.42 = 14.79%, Hatred 50*0.84*1.5/2.42 = 26.03% -> sum = 61.52%.
+      const expectedManaReserved = Math.ceil(resWith.defence.mana * (61.52 / 100) - 1e-9);
+      expect(resWith.defence.mana - resWith.defence.manaUnreserved).toBe(expectedManaReserved);
+    });
+
+    it('does not double-scale baked Tempering Orb explicit modifier magnitudes on imported weapons without Unique ID, while still scaling Crafted: true items', () => {
+      const bakedRawText = [
+        'Rarity: RARE',
+        'Synthetic Tempered Bow',
+        'Spine Bow',
+        'Quality: 30',
+        'Implicits: 2',
+        '25% reduced Explicit Critical Modifier magnitudes',
+        '10% increased Explicit Physical Modifier magnitudes',
+        '300% increased Physical Damage',
+        'Adds 50 to 100 Physical Damage',
+        '23% increased Critical Strike Chance',
+      ].join('\n');
+      const bakedBow: Item = {
+        id: 'baked_bow',
+        name: 'Synthetic Tempered Bow',
+        baseName: 'Spine Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 30,
+        localStatsPrecomputed: false,
+        weaponStats: {
+          weaponType: 'Bow',
+          twoHanded: true,
+          physicalMin: 38,
+          physicalMax: 115,
+          attacksPerSecond: 1.4,
+          critChance: 6.5,
+        },
+        implicits: [
+          '25% reduced Explicit Critical Modifier magnitudes',
+          '10% increased Explicit Physical Modifier magnitudes',
+        ],
+        explicits: [
+          '300% increased Physical Damage',
+          'Adds 50 to 100 Physical Damage',
+          '23% increased Critical Strike Chance',
+        ],
+        rawText: bakedRawText,
+      };
+      const resolvedBaked = resolveItemEffectiveStats(bakedBow, 'poe1');
+      // Baked numbers must NOT be re-scaled:
+      // PhysMin = round((38 + 50) * (1 + 3.00) * 1.30) = 458, PhysMax = round((115 + 100) * 4.00 * 1.30) = 1118
+      // Crit = round(6.5 * 1.23 * 100) / 100 = 8.0
+      expect(resolvedBaked.weaponStats?.physicalMin).toBe(458);
+      expect(resolvedBaked.weaponStats?.physicalMax).toBe(1118);
+      expect(resolvedBaked.weaponStats?.critChance).toBe(8);
+
+      // Crafted: true items MUST still apply Tempering Orb explicit modifier magnitudes (`Item.lua:1413`).
+      const craftedBow: Item = {
+        ...bakedBow,
+        id: 'crafted_bow',
+        rawText: bakedRawText.replace('Quality: 30', 'Crafted: true\nQuality: 30'),
+      };
+      const resolvedCrafted = resolveItemEffectiveStats(craftedBow, 'poe1');
+      expect(resolvedCrafted.weaponStats?.physicalMin).toBeGreaterThan(resolvedBaked.weaponStats!.physicalMin);
+      expect(resolvedCrafted.weaponStats?.critChance).toBeLessThan(resolvedBaked.weaponStats!.critChance);
+    });
+
+    it('aligns PoE 1 Momentum average stacks (2 default, honoring explicit config) and conditionEnemyShocked with shockValue=0 (condition only, no fake 15% DamageTaken)', () => {
+      const poe1Base = createSamplePoe1Build();
+      const plainBow = makeWeapon({
+        id: 'plain_bow_ms',
+        name: 'Plain Bow',
+        baseName: 'Spine Bow',
+        quality: 0,
+        weaponStats: {
+          weaponType: 'Bow',
+          twoHanded: true,
+          physicalMin: 100,
+          physicalMax: 200,
+          attacksPerSecond: 1.5,
+          critChance: 6,
+        },
+      });
+      const mkMomentumBuild = (cfgPatch: Partial<Build['config']>, extraMods = ''): Build => ({
+        ...poe1Base,
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        items: { [plainBow.id]: plainBow },
+        equipped: { 'Weapon 1': plainBow.id },
+        tree: { ...poe1Base.tree, allocatedNodeIds: [50459], socketedJewels: {}, nodeOverrides: {} },
+        skills: [
+          {
+            id: 'sg_ts',
+            label: 'Tornado Shot',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_ts', gemId: 'poe1_tornadoshot', level: 20, quality: 0, enabled: true },
+              { instanceId: 'g_mom', gemId: 'poe1_supportmomentum', level: 1, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_ts',
+        config: {
+          ...poe1Base.config,
+          usePowerCharges: false,
+          useFrenzyCharges: false,
+          useEnduranceCharges: false,
+          onslaught: false,
+          enemyShocked: false,
+          shockValue: 0,
+          enemyFireResist: 0,
+          enemyColdResist: 0,
+          enemyLightningResist: 0,
+          enemyArmour: 0,
+          enemyEvasion: 0,
+          rawInputs: {},
+          customMods: extraMods,
+          ...cfgPatch,
+        },
+      });
+
+      // Momentum Lv.1 grants 15% Attack Speed per stack. Base APS = 1.5 * 0.8 = 1.2.
+      // Upstream PoB 1 default = (3 + 1) / 2 = 2 stacks -> +30% Attack Speed -> 1.2 * 1.30 = 1.56 APS.
+      const defaultMom = calculateBuild(mkMomentumBuild({}));
+      const explicitThreeMom = calculateBuild(mkMomentumBuild({ rawInputs: { MomentumStacks: 3 } }));
+      expect(defaultMom.offence.speed).toBeCloseTo(1.56, 2);
+      expect(explicitThreeMom.offence.speed).toBeCloseTo(1.74, 2);
+
+      // PoE 1 enemyShocked=true with shockValue=0 activates `against Shocked Enemies` condition without inventing 15% DamageTaken.
+      const unshocked = calculateBuild(mkMomentumBuild({ enemyShocked: false, shockValue: 0 }, '100% increased Critical Strike Chance against Shocked Enemies'));
+      const shockedZero = calculateBuild(mkMomentumBuild({ enemyShocked: true, shockValue: 0 }, '100% increased Critical Strike Chance against Shocked Enemies'));
+      const shockedTwenty = calculateBuild(mkMomentumBuild({ enemyShocked: true, shockValue: 20 }, '100% increased Critical Strike Chance against Shocked Enemies'));
+      expect(shockedZero.offence.critChance).toBeGreaterThan(unshocked.offence.critChance * 1.8);
+      // Pre-crit hit damage is unchanged when shockValue=0 (no bogus 15% shock DamageTaken)
+      expect(shockedZero.offence.damageByType.Physical.average).toBeCloseTo(unshocked.offence.damageByType.Physical.average, 1);
+      // Explicit shockValue=20 applies exact +20% DamageTaken
+      expect(shockedTwenty.offence.damageByType.Physical.average / shockedZero.offence.damageByType.Physical.average).toBeCloseTo(1.2, 2);
+    });
+
+    it('hydrates self-closing PoE 1 Tattoo <Override dn="..."> entries with empty stats from official TattooPassives data', () => {
+      const poe1Base = createSamplePoe1Build();
+      const plainBow = makeWeapon({
+        id: 'plain_bow_tattoo',
+        name: 'Plain Bow',
+        baseName: 'Spine Bow',
+        quality: 0,
+        weaponStats: {
+          weaponType: 'Bow',
+          twoHanded: true,
+          physicalMin: 100,
+          physicalMax: 200,
+          attacksPerSecond: 1.5,
+          critChance: 6,
+        },
+      });
+      const mkTattooBuild = (nodeOverrides: Build['tree']['nodeOverrides']): Build => ({
+        ...poe1Base,
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        items: { [plainBow.id]: plainBow },
+        equipped: { 'Weapon 1': plainBow.id },
+        tree: {
+          ...poe1Base.tree,
+          allocatedNodeIds: [50459, 39821, 52904, 444, 45035, 59370],
+          socketedJewels: {},
+          nodeOverrides,
+        },
+        skills: [
+          {
+            id: 'sg_ts',
+            label: 'Tornado Shot',
+            enabled: true,
+            gems: [{ instanceId: 'g_ts', gemId: 'poe1_tornadoshot', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_mark',
+            label: "Sniper's Mark",
+            enabled: true,
+            gems: [{ instanceId: 'g_sm', gemId: 'poe1_snipers_mark', level: 21, quality: 20, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_ts',
+        config: { ...poe1Base.config, enemyShocked: false, shockValue: 0, enemyArmour: 0, enemyEvasion: 0 },
+      });
+
+      const noTattoo = calculateBuild(mkTattooBuild({
+        52904: { stats: [] },
+        444: { stats: [] },
+        59370: { stats: [] },
+      }));
+      // Self-closing `<Override nodeId="..." dn="Tattoo of the Tasalio Scout" />` parses as `{ name, stats: [] }`.
+      const threeTasalio = calculateBuild(mkTattooBuild({
+        52904: { name: 'Tattoo of the Tasalio Scout', stats: [] },
+        444: { name: 'Tattoo of the Tasalio Scout', stats: [] },
+        59370: { name: 'Tattoo of the Tasalio Scout', stats: [] },
+      }));
+      // 3x Tattoo of the Tasalio Scout = +12% Mark Effect -> Sniper's Mark Lv.21 Q20 (35% base) rises from +35% to +39% ProjectileDamageTaken.
+      expect(threeTasalio.offence.damageByType.Physical.average / noTattoo.offence.damageByType.Physical.average).toBeCloseTo(1.39 / 1.35, 2);
+    });
   });
 });

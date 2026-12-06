@@ -88,6 +88,32 @@ const POE1_CLASS_TO_NUM: Record<string, number> = {
   Shadow: 6,
 };
 
+// Official PoB 1 3.30 tree.lua ascendancy indices (`classes[i].ascendancies[1..3]`)
+const POE1_ASCENDANCY_TO_NUM: Record<string, number> = {
+  Ascendant: 1,
+  Reliquarian: 2,
+  Luminary: 3,
+  Juggernaut: 1,
+  Berserker: 2,
+  Chieftain: 3,
+  Warden: 1,
+  Raider: 1,
+  Deadeye: 2,
+  Pathfinder: 3,
+  Occultist: 1,
+  Elementalist: 2,
+  Necromancer: 3,
+  Slayer: 1,
+  Gladiator: 2,
+  Champion: 3,
+  Inquisitor: 1,
+  Hierophant: 2,
+  Guardian: 3,
+  Assassin: 1,
+  Trickster: 2,
+  Saboteur: 3,
+};
+
 // Official PoB 2 0.5 tree.lua class indices (`classes[1..8]`) & internal integer IDs (`integerId`)
 const POE2_CLASS_META: Record<string, { treeClassId: number; internalId: number }> = {
   Ranger: { treeClassId: 1, internalId: 2 },
@@ -197,7 +223,10 @@ export function buildToPobXml(build: Build): string {
     build.game === 'poe2'
       ? (poe2ClassMeta?.treeClassId ?? 3)
       : (POE1_CLASS_TO_NUM[build.classId] ?? 3);
-  const ascendClassNum = build.game === 'poe2' ? (poe2AscMeta?.ascendClassId ?? 0) : 0;
+  const ascendClassNum =
+    build.game === 'poe2'
+      ? (poe2AscMeta?.ascendClassId ?? 0)
+      : (POE1_ASCENDANCY_TO_NUM[build.ascendancyId] ?? 0);
   const poe2InternalClassAttrs =
     build.game === 'poe2'
       ? `${poe2ClassMeta ? ` classInternalId="${poe2ClassMeta.internalId}"` : ''} ascendancyInternalId="${escapeXml(poe2AscMeta?.internalId ?? '')}"`
@@ -543,8 +572,10 @@ export function buildToPobXml(build: Build): string {
   lines.push(`      <Input name="useEnduranceCharges" boolean="${cfg.useEnduranceCharges}" />`);
   lines.push(`      <Input name="${poe2 ? 'overrideEnduranceCharges' : 'enduranceCharges'}" number="${cfg.enduranceCharges}" />`);
   lines.push(`      <Input name="buffOnslaught" boolean="${cfg.onslaught}" />`);
-  lines.push(`      <Input name="${poe2 ? 'conditionEnemyShocked' : 'enemyShocked'}" boolean="${cfg.enemyShocked}" />`);
-  lines.push(`      <Input name="${poe2 ? 'conditionShockEffect' : 'shockValue'}" number="${cfg.shockValue}" />`);
+  lines.push(`      <Input name="conditionEnemyShocked" boolean="${cfg.enemyShocked}" />`);
+  if (cfg.shockValue > 0 || poe2) {
+    lines.push(`      <Input name="conditionShockEffect" number="${cfg.shockValue}" />`);
+  }
   for (const key of ['configResonanceCount', 'elementalConfluxElement', 'windDancerStacks',
     'scavengedPlatingStacks', 'inDemonForm', 'demonFormStacks',
     'conditionChilled', 'conditionChilledEffect', 'conditionOnChilledGround', 'conditionSelfChill'] as const) {
@@ -591,7 +622,8 @@ export function buildToPobXml(build: Build): string {
     lines.push(`      <Input name="activeGuardSkill" string="${escapeXml(cfg.activeGuardSkill)}" />`);
   }
   if (cfg.pantheonMajor && cfg.pantheonMajor !== 'None') {
-    lines.push(`      <Input name="pantheonMajorGod" string="${escapeXml(cfg.pantheonMajor)}" />`);
+    const pobMajorGod = cfg.pantheonMajor === 'BrineKing' ? 'TheBrineKing' : cfg.pantheonMajor;
+    lines.push(`      <Input name="pantheonMajorGod" string="${escapeXml(pobMajorGod)}" />`);
   }
   if (cfg.pantheonMinor && cfg.pantheonMinor !== 'None') {
     lines.push(`      <Input name="pantheonMinorGod" string="${escapeXml(cfg.pantheonMinor)}" />`);

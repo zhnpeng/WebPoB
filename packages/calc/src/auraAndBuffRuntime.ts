@@ -82,6 +82,7 @@ export interface AuraReservationEntry {
   baseFlat: number;
   multiplier: number;
   localEfficiencyPct: number;
+  reservationIncPct?: number;
   effectivePct: number;
   effectiveFlat: number;
   zeroedByBlessing: boolean;
@@ -492,6 +493,7 @@ export function computeReservationAmounts(
   mult: number,
   totalEfficiencyPct: number,
   poolMax: number,
+  reservationIncPct = 0,
 ): { effectivePct: number; effectiveFlat: number } {
   const clampedEff = Math.max(-90, totalEfficiencyPct);
   const effDiv = 1 + clampedEff / 100;
@@ -499,16 +501,35 @@ export function computeReservationAmounts(
   let effectiveFlat = 0;
 
   if (basePct > 0) {
-    // Matches PoB1 CalcPerform: basePercentVal = trunc(pct * 100 * mult); reservedPercent = round(basePercentVal / effDiv) / 100
+    // Matches PoB1 CalcPerform.lua:2114-2120:
+    // basePercentVal = trunc(pct * 100 * mult);
+    // modifiedPercent = basePercentVal + trunc(basePercentVal * inc / 100);
+    // reservedPercent = round(modifiedPercent / effDiv) / 100
     const basePercentVal = Math.trunc(basePct * 100 * mult + 1e-6);
-    effectivePct = Math.max(0, Math.round(basePercentVal / effDiv) / 100);
+    const incDeltaPct =
+      reservationIncPct !== 0
+        ? Math.trunc(
+            (basePercentVal * reservationIncPct) / 100 +
+              Math.sign(basePercentVal * reservationIncPct) * 1e-6,
+          )
+        : 0;
+    const modifiedPercent = Math.max(0, basePercentVal + incDeltaPct);
+    effectivePct = Math.max(0, Math.round(modifiedPercent / effDiv) / 100);
     if (poolMax > 0) {
       effectiveFlat += Math.ceil(poolMax * (effectivePct / 100) - 1e-9);
     }
   }
   if (baseFlat > 0) {
     const baseFlatVal = Math.trunc(baseFlat * mult + 1e-6);
-    const flatRes = Math.max(0, Math.round(baseFlatVal / effDiv));
+    const incDeltaFlat =
+      reservationIncPct !== 0
+        ? Math.trunc(
+            (baseFlatVal * reservationIncPct) / 100 +
+              Math.sign(baseFlatVal * reservationIncPct) * 1e-6,
+          )
+        : 0;
+    const modifiedFlat = Math.max(0, baseFlatVal + incDeltaFlat);
+    const flatRes = Math.max(0, Math.round(modifiedFlat / effDiv));
     effectiveFlat += flatRes;
     if (poolMax > 0) {
       effectivePct += Math.round((flatRes / poolMax) * 10000) / 100;
@@ -814,6 +835,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   const perSkillEffectPct = new Map<string, number>();
   const perSkillEffectScannedSources = new Set<string>();
   const perSkillResEffPct = new Map<string, number>();
+  const perSkillResEffScannedSources = new Set<string>();
   let sublimeOnlyAuraLower: string | null = null;
   const curseOnHitEntries: Array<{ curseName: string; effectPct: number; source: string }> = [];
   let hasReplicaFarrulOnslaught = false;
@@ -896,6 +918,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       if (mSkillRes) {
         const key = mSkillRes[1]!.trim().toLowerCase();
         perSkillResEffPct.set(key, (perSkillResEffPct.get(key) ?? 0) + Number(mSkillRes[2]));
+        perSkillResEffScannedSources.add(`${key}|${label}`);
         continue;
       }
       const mSublime = line.match(/^Aura Skills other than ([A-Za-z' ]+?) are Disabled$/i);
@@ -2118,6 +2141,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     perSkillEffectPct,
     perSkillEffectScannedSources,
     perSkillResEffPct,
+    perSkillResEffScannedSources,
     sublimeOnlyAuraLower,
     curseOnHitEntries,
     itemExposureBase,

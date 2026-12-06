@@ -40,7 +40,11 @@ export function aggregateFullDps(
   const shockOverrideVal = Math.max(0, globalDb.sum('BASE', 'ShockOverride'));
   const shockMinBase = Math.max(0, globalDb.sum('BASE', 'ShockMinimum'));
   if (build.config.enemyShocked || shockOverrideVal > 0 || shockMinBase > 0) {
-    const defaultShock = build.game === 'poe2' ? 20 : 15;
+    if (build.config.enemyShocked) {
+      baseBuses.playerDb.setCondition('EnemyShocked', true);
+      baseBuses.enemyDb.setCondition('Shocked', true);
+    }
+    const defaultShock = 20;
     const shockEffMult =
       Math.max(
         0,
@@ -58,26 +62,16 @@ export function aggregateFullDps(
           ? ['ShockEffect', 'EnemyShockEffect', 'EnemyShockMagnitude', 'AilmentMagnitude', 'ShockMagnitude']
           : ['ShockEffect', 'EnemyShockEffect', 'NonDamagingAilmentEffect'],
       );
-    // Keep potential magnitude for Lightning Conduit even without Shocked.
-    const mainGroupForShock = build.skills.find(group => group.id === build.mainSkillGroupId);
-    const usesTotem = build.game === 'poe1' && mainGroupForShock?.gems.some(gem => {
-      const def = gem.enabled ? getGemById(build.game, gem.gemId) : undefined;
-      return def?.tags.includes('totem') || def?.skillTypes?.some(type => /^(?:totem|summonsattacktotem)$/i.test(type));
-    });
-    const usesMinion = build.game === 'poe1' && mainGroupForShock?.gems.some(gem => {
-      const definition = gem.enabled && getGemById('poe1', gem.gemId);
-      return definition && (definition.minionBase || definition.skillTypes?.includes('CreatesMinion'));
-    });
-    const shockSocketItem = mainGroupForShock?.slot && build.items[build.equipped[mainGroupForShock.slot]!];
-    const usesWeaponTrigger = build.game === 'poe1' && shockSocketItem &&
-      [...shockSocketItem.implicits, ...shockSocketItem.explicits].some(line =>
-        /^Trigger a Socketed (?:Lightning|Cold) Spell on (?:Melee )?(?:Critical Strike|Hit)/i.test(line));
+    // Upstream PoB 1 (`CalcPerform.lua:3718`): `conditionEnemyShocked` with `conditionShockEffect = 0`
+    // enables `Condition:Shocked` without inventing a default 15% DamageTaken shock; only explicit
+    // `shockValue > 0`, guaranteed `ShockOverride`, or `ShockMinimum` (e.g. Shaper of Storms) applies
+    // Shock `DamageTaken`. PoE 2 Shock is always a flat 20% base magnitude scaled by Shock Magnitude.
     const scaledDefaultShock = build.config.enemyShocked
       ? build.game === 'poe2'
         ? Math.max(build.config.shockValue, Math.floor(defaultShock * shockEffMult + 1e-9))
         : build.config.shockValue > 0
           ? build.config.shockValue
-          : usesTotem || usesMinion || usesWeaponTrigger ? 0 : Math.floor(defaultShock * shockEffMult + 1e-9)
+          : 0
       : 0;
     // Upstream PoB 1 CalcOffence.lua (Shaper of Storms): ShockMinimum (25%) scales with ShockEffect!
     const scaledShockMin = shockMinBase > 0 ? Math.floor(shockMinBase * shockEffMult + 1e-9) : 0;

@@ -80,7 +80,8 @@ describe('PoE 2 canonical bases for Desktop PoB exports', () => {
     }
     const poe1 = buildToPobXml({ ...build, game: 'poe1' });
     expect(poe1).toContain('name="enemyIsBoss" string="Guardian"');
-    expect(poe1).toContain('name="enemyShocked"');
+    expect(poe1).toContain('name="conditionEnemyShocked" boolean="true"');
+    expect(poe1).toContain('name="conditionShockEffect" number="37"');
     expect(poe1).toContain('name="powerCharges"');
   });
 

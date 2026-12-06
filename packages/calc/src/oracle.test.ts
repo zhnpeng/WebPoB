@@ -107,6 +107,9 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       if (snap.id === 'poe1_kernel_f1_cross_attribute_per_stat') {
         expect(out.defence.life).toBe(o.Life);
       }
+      if (snap.id === 'poe1_v054_allies_res_purity_hatred_res') {
+        expect(out.defence.manaUnreserved).toBe(Math.round(o.ManaUnreserved!));
+      }
       if (snap.id === 'poe1_kernel_f6_undeniable_iron_fortress') {
         const setup = runCalcSetup(build);
         runCalcDefence(build, setup);

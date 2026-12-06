@@ -16,6 +16,7 @@ import {
   type PostPoolUniqueResult,
 } from './uniqueMechanicsRuntime.js';
 import type { CalcSetupResult } from './calcSetup.js';
+import { computeReservationAmounts } from './auraAndBuffRuntime.js';
 import { calcActionSpeedMod, injectAttributeScaling, resolveGemLevelEntry } from './calcSharedHelpers.js';
 
 type BreakdownCore = Omit<StatBreakdownRow, 'label' | 'labelZh'>;
@@ -658,28 +659,45 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const lifeResEff = Math.max(-90, db.sum('INC', 'LifeReservationEfficiency') + genericResEff);
   let totalLifeReservedFlat = 0;
   if (life > 1) {
+    let totalLifeReservedBaseFlat = 0;
+    let totalLifeReservedPct = 0;
     for (const res of auraEval.lifeReservations) {
       if (res.zeroedByBlessing) continue;
-      const effDiv = 1 + Math.max(-90, lifeResEff + res.localEfficiencyPct) / 100;
       if (res.basePct > 0) {
-        const basePercentVal = Math.trunc(res.basePct * 100 * res.multiplier + 1e-6);
-        const effPct = Math.max(0, Math.round(basePercentVal / effDiv) / 100);
-        totalLifeReservedFlat += Math.ceil(life * (effPct / 100) - 1e-9);
+        const { effectivePct } = computeReservationAmounts(
+          res.basePct,
+          0,
+          res.multiplier,
+          lifeResEff + res.localEfficiencyPct,
+          0,
+          res.reservationIncPct ?? 0,
+        );
+        totalLifeReservedPct += effectivePct;
       }
       if (res.baseFlat > 0) {
-        const baseFlatVal = Math.trunc(res.baseFlat * res.multiplier + 1e-6);
-        const effFlat = Math.max(0, Math.round(baseFlatVal / effDiv));
-        totalLifeReservedFlat += effFlat;
+        const { effectiveFlat } = computeReservationAmounts(
+          0,
+          res.baseFlat,
+          res.multiplier,
+          lifeResEff + res.localEfficiencyPct,
+          life,
+          res.reservationIncPct ?? 0,
+        );
+        totalLifeReservedBaseFlat += effectiveFlat;
       }
     }
     const extraLifeResPct = Math.max(0, db.sum('BASE', 'ExtraLifeReserved'));
     if (extraLifeResPct > 0) {
-      totalLifeReservedFlat += Math.ceil(life * (extraLifeResPct / 100) - 1e-9);
+      totalLifeReservedPct += extraLifeResPct;
     }
     if (build.game === 'poe2') {
       const converted = evaluateSpiritReservations(build, db, 0);
-      totalLifeReservedFlat += Math.ceil(life * converted.lifePercent / 100 - 1e-9);
+      totalLifeReservedPct += converted.lifePercent;
     }
+    // Upstream PoB CalcPerform.lua:576: sum reserved percentage across skills before ceiling.
+    totalLifeReservedFlat =
+      totalLifeReservedBaseFlat +
+      (totalLifeReservedPct > 0 ? Math.ceil(life * (totalLifeReservedPct / 100) - 1e-9) : 0);
   }
   const lifeUnreserved = Math.max(0, life - totalLifeReservedFlat);
   const lifeReservedForStats = Math.min(life, totalLifeReservedFlat);
@@ -730,21 +748,36 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   let totalManaReservedFlat = 0;
   let totalManaReservedPctExact = 0;
   if (mana > 0) {
+    let totalManaReservedBaseFlat = 0;
     for (const res of auraEval.manaReservations) {
       if (res.zeroedByBlessing) continue;
-      const effDiv = 1 + Math.max(-90, manaResEff + res.localEfficiencyPct) / 100;
       if (res.basePct > 0) {
-        const basePercentVal = Math.trunc(res.basePct * 100 * res.multiplier + 1e-6);
-        const effPct = Math.max(0, Math.round(basePercentVal / effDiv) / 100);
-        totalManaReservedPctExact += effPct;
-        totalManaReservedFlat += Math.ceil(mana * (effPct / 100) - 1e-9);
+        const { effectivePct } = computeReservationAmounts(
+          res.basePct,
+          0,
+          res.multiplier,
+          manaResEff + res.localEfficiencyPct,
+          0,
+          res.reservationIncPct ?? 0,
+        );
+        totalManaReservedPctExact += effectivePct;
       }
       if (res.baseFlat > 0) {
-        const baseFlatVal = Math.trunc(res.baseFlat * res.multiplier + 1e-6);
-        const effFlat = Math.max(0, Math.round(baseFlatVal / effDiv));
-        totalManaReservedFlat += effFlat;
+        const { effectiveFlat } = computeReservationAmounts(
+          0,
+          res.baseFlat,
+          res.multiplier,
+          manaResEff + res.localEfficiencyPct,
+          mana,
+          res.reservationIncPct ?? 0,
+        );
+        totalManaReservedBaseFlat += effectiveFlat;
       }
     }
+    // Upstream PoB CalcPerform.lua:576: sum reserved percentage across skills before ceiling.
+    totalManaReservedFlat =
+      totalManaReservedBaseFlat +
+      (totalManaReservedPctExact > 0 ? Math.ceil(mana * (totalManaReservedPctExact / 100) - 1e-9) : 0);
   }
   const hasRadiantFaith =
     build.game === 'poe1' &&

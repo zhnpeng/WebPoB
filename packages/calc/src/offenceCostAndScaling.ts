@@ -341,10 +341,28 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
       }
     }
   }
-  // PoE 1 Momentum Support (`MomentumStacks` default 3 -> +60% Attack Speed INC on Shield Charge/attacks)
+  // PoE 1 Momentum Support (`CalcOffence.lua:1042-1054`):
+  // Honor explicit `MomentumStacks` config (clamped to `MomentumStacksMax`), otherwise use PoB's
+  // average formula `min((maxMomentumStacks + extraMomentumStacks) / 2, maxMomentumStacks)`
+  // (for standard non-channelling attacks: max=3, extra=1 -> average = 2 stacks).
   if (build.game === 'poe1' && compatibleSupportNames.has('momentum')) {
-    skillDb.setMultiplier('MomentumStacks', 3);
-    skillDb.setStat('MomentumStacks', 3);
+    const maxMomentumStacks = Math.max(
+      1,
+      skillDb.sum('BASE', 'MomentumStacksMax', flags, kwFlags) || 3,
+    );
+    const isChannellingSkill =
+      effectiveSkillTypeSet.has('channelling') ||
+      effectiveSkillTypeSet.has('channel') ||
+      activeDef.tags.some((t) => t.toLowerCase() === 'channelling');
+    const extraMomentumStacks =
+      skillDb.sum('BASE', 'MomentumStacksExtra', flags, kwFlags) || (isChannellingSkill ? 0 : 1);
+    const rawCfgMomentum = Number(build.config.rawInputs?.MomentumStacks);
+    const momentumStacks =
+      Number.isFinite(rawCfgMomentum) && build.config.rawInputs?.MomentumStacks !== undefined
+        ? Math.max(0, Math.min(maxMomentumStacks, rawCfgMomentum))
+        : Math.min((maxMomentumStacks + extraMomentumStacks) / 2, maxMomentumStacks);
+    skillDb.setMultiplier('MomentumStacks', momentumStacks);
+    skillDb.setStat('MomentumStacks', momentumStacks);
   }
   // Activate the compiled Frostbolt damage modifier for either transfigured nova.
   if (
