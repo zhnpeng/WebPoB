@@ -8,8 +8,9 @@ import {
   type BaseItemStatsEntry,
   type CraftModFamily,
   type CraftModPoolId,
+  type CraftModTier,
 } from '@webpob/data';
-import { toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 
 export type CraftCategory = 'weapon' | 'armour' | 'accessory';
 export type AffixKind = 'prefix' | 'suffix';
@@ -33,6 +34,8 @@ export interface ActiveWorkbenchAffix {
   /** Roll position along the numeric range, clamped to 0..100. */
   roll: number;
   crafted: boolean;
+  desecrated?: boolean;
+  fractured?: boolean;
   pool?: CraftModPoolId;
   familyId?: string;
   group?: string;
@@ -199,8 +202,20 @@ export function serializeWorkbenchAffix(
   const body = interpolateAffixTemplate(affix.template, affix.roll, scale);
   return body
     .split('\n')
-    .map((line) => (affix.crafted ? `{crafted}${line}` : line))
+    .map((line) => {
+      const existing = getModProvenance(line);
+      const missing = PROVENANCE_FLAGS.filter((flag) => affix[flag] && !existing[flag]);
+      return missing.map((flag) => `{${flag}}`).join('') + line;
+    })
     .join('\n');
+}
+
+export function localizeWorkbenchPreview(template: string, locale: Locale): string {
+  return template
+    .replace(/[ \t]*\r?\n[ \t]*(?=[a-z])/g, ' ')
+    .split(/\r?\n/)
+    .map((line) => localizeStatLine(line, locale))
+    .join(' / ');
 }
 
 export function getDefaultAffixesForCategory(category: CraftCategory): ActiveWorkbenchAffix[] {
@@ -336,6 +351,8 @@ export function switchAffixTier(
   return {
     ...createActiveAffixFromFamily(family, index, affix.roll),
     crafted: affix.crafted,
+    desecrated: affix.desecrated,
+    fractured: affix.fractured,
   };
 }
 
@@ -498,49 +515,165 @@ export interface LoadedWorkbenchState {
   sourceCorrupted?: boolean;
 }
 
+export interface LoadEquippedRequest {
+  id: number;
+  slot: EquipmentSlotId;
+  itemId: string;
+}
+
+export function matchesLoadEquippedRequest(
+  request: LoadEquippedRequest | null | undefined,
+  slot: EquipmentSlotId,
+  equippedItemId: string | undefined,
+): request is LoadEquippedRequest {
+  return !!request && request.slot === slot && request.itemId === equippedItemId;
+}
+
+const PROVENANCE_FLAGS = ['crafted', 'desecrated', 'fractured'] as const;
+
+function stripModAnnotations(line: string): string {
+  return line
+    .replace(/\{(?:crafted|desecrated|fractured|mutated|scourge|(?:tags|range|variant):[^}]+)\}/gi, '')
+    .trim();
+}
+
+function getModProvenance(line: string) {
+  return {
+    crafted: /\{crafted\}/i.test(line),
+    desecrated: /\{desecrated\}/i.test(line),
+    fractured: /\{fractured\}/i.test(line),
+  };
+}
+
 function matchFallbackLine(line: string, slot: EquipmentSlotId) {
-  const crafted = line.includes('{crafted}');
-  const body = line.replace(/\{[^}]*\}/g, '').trim();
+  const body = stripModAnnotations(line);
   for (const kind of ['prefix', 'suffix'] as const) {
     for (const family of getFallbackFamiliesForSlot(slot, kind)) {
       const tier = family.tiers[0]!;
       // Enumerate the integer roll positions rather than accepting text-only matches with out-of-range values.
       for (let roll = 0; roll <= 100; roll++) {
         if (interpolateAffixTemplate(tier.template, roll) === body)
-          return { family, tier, roll, crafted };
+          return { family, tier, roll };
       }
     }
   }
   return null;
 }
 
-const stripCrafted = (line: string) => line.replace(/\{crafted\}/g, '');
+function numericModLine(line: string) {
+  const values: number[] = [];
+  const shape = stripModAnnotations(line)
+    .replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2')
+    .replace(/[+-]?\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)|[+-]?\d+(?:\.\d+)?/g, (token) => {
+      values.push(Number(token));
+      return '#';
+    })
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  return { shape, values };
+}
+
+function getRollPositions(line: string, low: string, high: string): number[] | null {
+  const actual = numericModLine(line);
+  const start = numericModLine(low);
+  const end = numericModLine(high);
+  if (actual.shape !== start.shape || start.shape !== end.shape) return null;
+
+  const positions: number[] = [];
+  for (const [index, value] of actual.values.entries()) {
+    const min = start.values[index]!;
+    const max = end.values[index]!;
+    if (!(value >= Math.min(min, max) && value <= Math.max(min, max))) return null;
+    if (min !== max) positions.push((value - min) / (max - min) * 100);
+  }
+  return positions;
+}
 
 function collectCompanionLines(
   lines: readonly string[],
   template: string,
   lineIndex: number,
   consumed: ReadonlySet<number>,
-  crafted: boolean,
+  matchesValues?: (line: string, templateLineIndex: number) => boolean,
 ): number[] | null {
-  const shape = (line: string) =>
-    stripCrafted(line)
-      .replace(/\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/g, '0')
-      .replace(/[+-]?\d+(?:\.\d+)?/g, '#');
+  const provenance = getModProvenance(lines[lineIndex]!);
   const indices: number[] = [];
-  const candidates = lines.map((_, i) => i).filter((i) => i >= lineIndex);
-  for (const templateLine of template.split('\n')) {
+  const candidates = lines.map((_, i) => i).filter((i) => i >= lineIndex && !consumed.has(i));
+  for (const [index, templateLine] of template.split('\n').entries()) {
+    const { shape } = numericModLine(templateLine);
     const companion = candidates.find(
-      (i) =>
-        !consumed.has(i) &&
-        !indices.includes(i) &&
-        lines[i]!.includes('{crafted}') === crafted &&
-        shape(lines[i]!) === shape(templateLine),
+      (i) => {
+        const line = lines[i]!;
+        const candidate = getModProvenance(line);
+        return !indices.includes(i) &&
+          PROVENANCE_FLAGS.every((flag) => candidate[flag] === provenance[flag]) &&
+          numericModLine(line).shape === shape &&
+          (!matchesValues || matchesValues(line, index));
+      },
     );
     if (companion === undefined) return null;
     indices.push(companion);
   }
   return indices.includes(lineIndex) ? indices : null;
+}
+
+function findExactRoll(template: string, original: string, scale: number, preferred: number) {
+  let closest: number | undefined;
+  for (let roll = 0; roll <= 100; roll++) {
+    if (interpolateAffixTemplate(template, roll, scale) === original &&
+      (closest === undefined || Math.abs(roll - preferred) < Math.abs(closest - preferred))) {
+      closest = roll;
+    }
+  }
+  return closest;
+}
+
+interface EquippedAffixMatch {
+  family: CraftModFamily;
+  tier: CraftModTier;
+  roll: number;
+  indices: number[];
+  preference: number;
+  distance: number;
+}
+
+function matchEquippedTier(
+  family: CraftModFamily,
+  tier: CraftModTier,
+  lines: readonly string[],
+  lineIndex: number,
+  consumed: ReadonlySet<number>,
+  scale: number,
+): EquippedAffixMatch | null {
+  const start = interpolateAffixTemplate(tier.template, 0, scale).split('\n');
+  const end = interpolateAffixTemplate(tier.template, 100, scale).split('\n');
+  const positionsFor = (line: string, index: number) => getRollPositions(line, start[index]!, end[index]!);
+  const indices = collectCompanionLines(
+    lines, tier.template, lineIndex, consumed, (line, index) => positionsFor(line, index) !== null,
+  );
+  if (!indices) return null;
+
+  const positions = indices.flatMap((i, index) => positionsFor(lines[i]!, index) ?? []);
+  const inferred = positions.length
+    ? positions.reduce((sum, position) => sum + position, 0) / positions.length
+    : 50;
+  const original = indices.map((i) => stripModAnnotations(lines[i]!)).join('\n');
+  const exact = findExactRoll(tier.template, original, scale, inferred);
+  if (scale > 1 && exact === undefined) return null;
+  const { crafted, desecrated } = getModProvenance(lines[lineIndex]!);
+  const preferredPool = crafted ? family.pool === 'crafted'
+    : desecrated ? family.pool === 'abyss' || family.pool === 'breach'
+    : family.pool === 'base';
+  return {
+    family,
+    tier,
+    indices,
+    roll: exact ?? clampRollPct(inferred),
+    preference: preferredPool ? 0 : 1,
+    distance: exact === undefined
+      ? positions.reduce((sum, position) => sum + Math.abs(position - inferred), 0)
+      : 0,
+  };
 }
 
 export function loadEquippedItemIntoWorkbench(
@@ -582,7 +715,6 @@ export function loadEquippedItemIntoWorkbench(
           match.tier.template,
           lineIndex,
           consumedImplicits,
-          false,
         )
       : null;
     if (match && companions) {
@@ -604,48 +736,91 @@ export function loadEquippedItemIntoWorkbench(
   }
   const groups = new Set<string>();
   const consumed = new Set<number>();
-  for (const [lineIndex, line] of item.explicits.entries()) {
-    if (consumed.has(lineIndex)) continue;
-    const match =
-      matchItemModLineToCraftFamily(line, { game, slot, baseEntry }) ??
-      (!hasOfficialCraftModsLoaded(game) ? matchFallbackLine(line, slot) : null);
-    if (!match || match.family.kind === 'corrupted' || groups.has(match.family.group)) {
-      state.preservedCustomExplicits.push(line);
-      continue;
-    }
-    const slots = match.family.kind === 'prefix' ? state.prefixes : state.suffixes;
+  const official = hasOfficialCraftModsLoaded(game);
+  const catalystScale = (family: CraftModFamily) => isCatalystSlot(slot)
+    ? getCatalystScaleForTags(family.modTags, state.catalyst, state.catalystQuality)
+    : 1;
+  const slotsFor = (family: CraftModFamily) =>
+    family.kind === 'prefix' ? state.prefixes : state.suffixes;
+  const canPlace = (family: CraftModFamily) =>
+    family.kind !== 'corrupted' && !groups.has(family.group) && slotsFor(family).includes(null);
+
+  const placeAffix = ({ family, tier, roll, indices }: Omit<EquippedAffixMatch, 'preference' | 'distance'>) => {
+    const slots = slotsFor(family);
     const index = slots.indexOf(null);
-    if (index < 0) {
-      state.preservedCustomExplicits.push(line);
-      continue;
-    }
-    const tierIndex = match.family.tiers.findIndex((tier) => tier.id === match.tier.id);
-    const affix = createActiveAffixFromFamily(match.family, tierIndex, match.roll);
-    // Claim every companion line of a hybrid once, so tier changes cannot duplicate its stats.
-    // Incomplete hybrids remain custom lines rather than introducing stats absent from the source.
-    const companionIndices = collectCompanionLines(
-      item.explicits,
-      affix.template,
-      lineIndex,
-      consumed,
-      match.crafted,
-    );
-    if (!companionIndices) {
-      state.preservedCustomExplicits.push(line);
-      continue;
-    }
-    for (const i of companionIndices) consumed.add(i);
-    // Independently rolled hybrid values are preserved exactly until a tier is explicitly selected.
-    const original = companionIndices.map((i) => stripCrafted(item.explicits[i]!)).join('\n');
+    const affix = createActiveAffixFromFamily(family, family.tiers.indexOf(tier), roll);
+    const original = indices.map((i) => stripModAnnotations(item.explicits[i]!)).join('\n');
+    // Hybrid stats can roll independently. Keep the imported values until a tier is picked.
     slots[index] = {
       ...affix,
       template:
-        interpolateAffixTemplate(affix.template, affix.roll) === original
-          ? affix.template
-          : original,
-      crafted: match.crafted,
+        interpolateAffixTemplate(tier.template, roll, catalystScale(family)) === original
+          ? tier.template : original,
+      ...getModProvenance(item.explicits[indices[0]!]!),
     };
-    groups.add(match.family.group);
+    for (const i of indices) consumed.add(i);
+    groups.add(family.group);
+  };
+
+  type Candidate = { family: CraftModFamily; tier: CraftModTier; scale: number };
+  const hybrids = new Map<string, Candidate[]>();
+  const scaledSingles = new Map<string, Candidate[]>();
+  for (const kind of ['prefix', 'suffix'] as const) {
+    const families = official
+      ? queryCraftModFamilies({ game, slot, baseEntry, kind })
+      : getFallbackFamiliesForSlot(slot, kind);
+    for (const family of families) {
+      const scale = catalystScale(family);
+      for (const tier of family.tiers) {
+        const lines = tier.template.split('\n');
+        if (lines.length === 1 && scale === 1) continue;
+        const candidates = lines.length > 1 ? hybrids : scaledSingles;
+        for (const shape of new Set(lines.map((line) => numericModLine(line).shape))) {
+          const candidate = { family, tier, scale };
+          const existing = candidates.get(shape);
+          if (existing) existing.push(candidate);
+          else candidates.set(shape, [candidate]);
+        }
+      }
+    }
+  }
+
+  const findBest = (candidates: readonly Candidate[], lineIndex: number) => {
+    let best: EquippedAffixMatch | null = null;
+    for (const { family, tier, scale } of candidates) {
+      if (!canPlace(family)) continue;
+      const match = matchEquippedTier(family, tier, item.explicits, lineIndex, consumed, scale);
+      if (match && (!best || match.preference < best.preference ||
+        (match.preference === best.preference && match.distance < best.distance))) {
+        best = match;
+      }
+    }
+    return best;
+  };
+
+  // Claim complete hybrids before their lines can be taken by matching single-stat families.
+  for (const [lineIndex, line] of item.explicits.entries()) {
+    if (consumed.has(lineIndex)) continue;
+    const match = findBest(hybrids.get(numericModLine(line).shape) ?? [], lineIndex);
+    if (match) placeAffix(match);
+  }
+  for (const [lineIndex, line] of item.explicits.entries()) {
+    if (consumed.has(lineIndex)) continue;
+    // The codec already applied catalyst quality. Recover a tier and roll that reproduce the
+    // baked line exactly so the bench can apply that quality to the original, unscaled roll.
+    const scaled = findBest(scaledSingles.get(numericModLine(line).shape) ?? [], lineIndex);
+    if (scaled) {
+      placeAffix(scaled);
+      continue;
+    }
+    const match = matchItemModLineToCraftFamily(line, { game, slot, baseEntry }) ??
+      (!official ? matchFallbackLine(line, slot) : null);
+    if (match && canPlace(match.family) && catalystScale(match.family) === 1 &&
+      !match.tier.template.includes('\n') && numericModLine(match.tier.template).shape === numericModLine(line).shape) {
+      placeAffix({ ...match, indices: [lineIndex] });
+    } else {
+      state.preservedCustomExplicits.push(line);
+    }
   }
   return state;
 }

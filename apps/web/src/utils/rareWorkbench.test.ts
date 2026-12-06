@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { formatItemToPobText, parseItemText } from '@webpob/codec';
 import * as data from '@webpob/data';
-import type { Item, Locale } from '@webpob/core';
+import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
+import { localizeStatLine } from '@webpob/i18n';
 import type { BaseItemStatsEntry, CraftModFamily, CraftModPoolId } from '@webpob/data';
 import {
   buildCraftedRareItem,
@@ -13,6 +17,8 @@ import {
   getExplicitPoolsForGame,
   getFallbackFamiliesForSlot,
   loadEquippedItemIntoWorkbench,
+  localizeWorkbenchPreview,
+  matchesLoadEquippedRequest,
   serializeWorkbenchAffix,
   setSlotAffix,
   switchAffixTier,
@@ -71,6 +77,24 @@ const item: Item = {
   explicits: ['+105 to maximum Life', 'Special modifier with no craft family'],
 };
 afterEach(() => vi.restoreAllMocks());
+
+function loadOfficialWorkbenchFixtures(game: GameId) {
+  const read = (name: string) =>
+    JSON.parse(readFileSync(fileURLToPath(new URL(
+      `../../public/data/${game}-${name}.json`, import.meta.url,
+    )), 'utf8'));
+  data.registerBaseItems(read('bases'));
+  data.registerCraftMods(read('craft-mods'));
+}
+
+function buildLoadedItem(item: Item, slot: EquipmentSlotId, game: GameId) {
+  const baseEntry = data.getBaseItemStats(item.baseName, 0, game);
+  expect(baseEntry?.craftTags?.length).toBeGreaterThan(0);
+  const loaded = loadEquippedItemIntoWorkbench(item, game, slot, baseEntry);
+  const affixes = [...loaded.prefixes, ...loaded.suffixes].filter((affix) => affix !== null);
+  const crafted = buildCraftedRareItem({ ...loaded, slot, baseEntry, affixes });
+  return { loaded, affixes, crafted };
+}
 
 describe('workbench pools and localization', () => {
   it('offers game-specific explicit pools with corruption kept separate', () => {
@@ -239,7 +263,7 @@ describe('loading equipped items without losing stats', () => {
           ? { family: life, tier: life.tiers[0]!, roll: 50, crafted: false }
           : null,
       );
-    const loaded = loadEquippedItemIntoWorkbench(item, 'poe2', 'Belt', belt);
+    const loaded = loadEquippedItemIntoWorkbench({ ...item, catalyst: 'Prismatic' }, 'poe2', 'Belt', belt);
     expect(loaded.prefixes).toHaveLength(3);
     expect(loaded.suffixes).toEqual([null, null, null]);
     expect(loaded.prefixes[0]).toMatchObject({
@@ -250,7 +274,7 @@ describe('loading equipped items without losing stats', () => {
     expect(loaded.preservedCustomExplicits).toEqual(['Special modifier with no craft family']);
     expect(loaded).toMatchObject({
       quality: 12,
-      catalyst: 'Fertile',
+      catalyst: 'Prismatic',
       catalystQuality: 15,
       preservedSockets: 'S S',
       preservedRunes: ['Iron Rune', 'Iron Rune'],
@@ -270,6 +294,7 @@ describe('loading equipped items without losing stats', () => {
     const loaded = loadEquippedItemIntoWorkbench(
       {
         ...item,
+        catalyst: '',
         explicits: [
           '+85 to maximum Life',
           '{crafted}+45% to Fire Resistance',
@@ -301,6 +326,7 @@ describe('loading equipped items without losing stats', () => {
     const loaded = loadEquippedItemIntoWorkbench(
       {
         ...item,
+        catalyst: '',
         explicits: [
           '+105 to maximum Life',
           '+106 to maximum Life',
@@ -337,12 +363,9 @@ describe('loading equipped items without losing stats', () => {
       ],
     };
     vi.spyOn(data, 'hasOfficialCraftModsLoaded').mockReturnValue(true);
-    vi.spyOn(data, 'matchItemModLineToCraftFamily').mockReturnValue({
-      family: hybrid,
-      tier: hybrid.tiers[0]!,
-      roll: 50,
-      crafted: false,
-    });
+    vi.spyOn(data, 'queryCraftModFamilies').mockImplementation(({ kind }) =>
+      kind === 'prefix' ? [hybrid] : [],
+    );
     const source = {
       ...item,
       catalyst: '',
@@ -351,6 +374,8 @@ describe('loading equipped items without losing stats', () => {
     const loaded = loadEquippedItemIntoWorkbench(source, 'poe2', 'Belt');
     expect(loaded.prefixes.filter(Boolean)).toHaveLength(1);
     expect(loaded.preservedCustomExplicits).toEqual([]);
+    const rerolled = switchAffixTier(loaded.prefixes[0]!, hybrid, 'hybrid2');
+    expect(rerolled.roll).toBe(70);
     expect(
       buildCraftedRareItem({
         baseName: item.baseName,
@@ -364,9 +389,9 @@ describe('loading equipped items without losing stats', () => {
         baseName: item.baseName,
         slot: 'Belt',
         quality: 0,
-        affixes: [switchAffixTier(loaded.prefixes[0]!, hybrid, 'hybrid2')],
+        affixes: [rerolled],
       }).explicits,
-    ).toEqual(['+85 to maximum Life', '+25 to maximum Mana']);
+    ).toEqual(['+87 to maximum Life', '+27 to maximum Mana']);
     const incomplete = loadEquippedItemIntoWorkbench(
       { ...source, explicits: ['+105 to maximum Life'] },
       'poe2',
@@ -374,6 +399,15 @@ describe('loading equipped items without losing stats', () => {
     );
     expect(incomplete.prefixes.filter(Boolean)).toHaveLength(0);
     expect(incomplete.preservedCustomExplicits).toEqual(['+105 to maximum Life']);
+
+    const mixedProvenance = ['{fractured}+105 to maximum Life', '+49 to maximum Mana'];
+    const mixed = loadEquippedItemIntoWorkbench(
+      { ...source, explicits: mixedProvenance },
+      'poe2',
+      'Belt',
+    );
+    expect(mixed.prefixes.filter(Boolean)).toHaveLength(0);
+    expect(mixed.preservedCustomExplicits).toEqual(mixedProvenance);
   });
   it('recognizes corruption only on corrupted items and preserves other implicits', () => {
     const corrupted: CraftModFamily = {
@@ -458,6 +492,31 @@ describe('slot-specific bilingual base search', () => {
 });
 
 describe('workbench rendering contract', () => {
+  it('accepts a load request only for the originally selected slot and item', () => {
+    const request = { id: 1, slot: 'Belt', itemId: item.id } as const;
+    expect(matchesLoadEquippedRequest(request, 'Belt', item.id)).toBe(true);
+    expect(matchesLoadEquippedRequest(request, 'Ring 1', item.id)).toBe(false);
+    expect(matchesLoadEquippedRequest(request, 'Belt', 'replacement')).toBe(false);
+    expect(matchesLoadEquippedRequest(request, 'Belt', undefined)).toBe(false);
+    expect(matchesLoadEquippedRequest(null, 'Belt', item.id)).toBe(false);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)(
+    'localizes wrapped sentences and separate hybrid stats in %s',
+    (locale) => {
+      const wrapped = '(15-25)% chance when collecting an Elemental Infusion to gain an';
+      const continuation = 'additional Elemental Infusion of the same type';
+      expect(localizeWorkbenchPreview(wrapped + '\n' + continuation, locale)).toBe(
+        localizeStatLine(wrapped + ' ' + continuation, locale),
+      );
+      const spirit = '37% increased Spirit';
+      const mana = '+44 to maximum Mana';
+      expect(localizeWorkbenchPreview(spirit + '\n' + mana, locale)).toBe(
+        [spirit, mana].map((line) => localizeStatLine(line, locale)).join(' / '),
+      );
+    },
+  );
+
   it.each(['poe1', 'poe2'] as const)(
     'renders six fixed slots, separate corruption and game pools for %s',
     (game) => {
@@ -580,5 +639,80 @@ describe('workbench rendering contract', () => {
     );
     expect(html).toContain('data-testid="rare-workbench"');
     expect(html).not.toContain('data-testid="workbench-prefix-list"');
+  });
+});
+
+describe('loading real craft registry items', () => {
+  it('recovers a catalyst-scaled life roll and keeps it exact after PoB export and import', () => {
+    loadOfficialWorkbenchFixtures('poe1');
+    const parsed = parseItemText([
+      'Rarity: RARE',
+      'Test Ring',
+      'Amethyst Ring',
+      'Catalyst: Fertile',
+      'CatalystQuality: 20',
+      '{tags:life}+88 to maximum Life',
+    ].join('\n'));
+    expect(parsed?.explicits).toEqual(['+105 to maximum Life']);
+    const { loaded, affixes, crafted } = buildLoadedItem(parsed!, 'Ring 1', 'poe1');
+    expect(loaded.preservedCustomExplicits).toEqual([]);
+    expect(affixes).toHaveLength(1);
+    expect(serializeWorkbenchAffix(affixes[0]!)).toBe('+88 to maximum Life');
+    expect(crafted.explicits).toEqual(parsed!.explicits);
+    expect(parseItemText(formatItemToPobText(crafted))?.explicits).toEqual(parsed!.explicits);
+    expect(crafted.catalyst).toBeUndefined();
+    expect(crafted.catalystQuality).toBeUndefined();
+
+    const special = { ...parsed!, explicits: ['+999 to maximum Life'] };
+    const custom = buildLoadedItem(special, 'Ring 1', 'poe1');
+    expect(custom.affixes).toEqual([]);
+    expect(custom.loaded.preservedCustomExplicits).toEqual(special.explicits);
+    expect(custom.crafted.explicits).toEqual(special.explicits);
+  });
+
+  it('loads the Rattling Sceptre spirit and mana hybrid into one prefix', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const sceptre: Item = {
+      id: 'test-sceptre',
+      name: 'Test Sceptre',
+      baseName: 'Rattling Sceptre',
+      slotType: 'Weapon 1',
+      rarity: 'RARE',
+      quality: 0,
+      implicits: [],
+      explicits: ['37% increased Spirit', '+44 to maximum Mana'],
+    };
+    const { loaded, affixes, crafted } = buildLoadedItem(sceptre, 'Weapon 1', 'poe2');
+    expect(affixes).toHaveLength(1);
+    expect(loaded.prefixes[0]?.tierId).toBe('LocalIncreasedSpiritAndMana7');
+    expect(loaded.preservedCustomExplicits).toEqual([]);
+    expect(crafted.explicits).toEqual(sceptre.explicits);
+  });
+
+  it('loads a desecrated Sapphire Ring prefix with its provenance', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const ring: Item = {
+      id: 'test-ring',
+      name: 'Test Ring',
+      baseName: 'Sapphire Ring',
+      slotType: 'Ring 1',
+      rarity: 'RARE',
+      quality: 0,
+      implicits: [],
+      explicits: ['{desecrated}20% increased Attack Damage while on Low Life'],
+    };
+    const { loaded, crafted } = buildLoadedItem(ring, 'Ring 1', 'poe2');
+    expect(loaded.prefixes[0]).toMatchObject({ pool: 'abyss', desecrated: true });
+    expect(loaded.preservedCustomExplicits).toEqual([]);
+    expect(crafted.explicits).toEqual(ring.explicits);
+
+    const fractured = buildLoadedItem({
+      ...ring,
+      explicits: ['{desecrated}{fractured}{tags:attack}20% increased Attack Damage while on Low Life'],
+    }, 'Ring 1', 'poe2');
+    expect(fractured.loaded.prefixes[0]).toMatchObject({ fractured: true, desecrated: true });
+    expect(fractured.crafted.explicits).toEqual([
+      '{desecrated}{fractured}20% increased Attack Damage while on Low Life',
+    ]);
   });
 });

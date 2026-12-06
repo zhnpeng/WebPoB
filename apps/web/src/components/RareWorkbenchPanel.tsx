@@ -30,6 +30,8 @@ import {
   interpolateAffixTemplate,
   isCatalystSlot,
   loadEquippedItemIntoWorkbench,
+  localizeWorkbenchPreview,
+  matchesLoadEquippedRequest,
   setSlotAffix,
   switchAffixTier,
   templateHasRollRange,
@@ -38,8 +40,11 @@ import {
   type ActiveWorkbenchAffix,
   type AffixKind,
   type LoadedWorkbenchState,
+  type LoadEquippedRequest,
   type WorkbenchSlotEntry,
 } from '../utils/rareWorkbench';
+
+export type { LoadEquippedRequest } from '../utils/rareWorkbench';
 
 export interface RareWorkbenchPanelProps {
   selectedSlot: EquipmentSlotId;
@@ -47,7 +52,8 @@ export interface RareWorkbenchPanelProps {
   onEquipped: (item: Item, slot: EquipmentSlotId) => void;
   equippedItem?: Item;
   defaultOpen?: boolean;
-  loadEquippedNonce?: number;
+  loadEquippedRequest?: LoadEquippedRequest | null;
+  onLoadEquippedHandled?: (id: number) => void;
   compact?: boolean;
 }
 
@@ -91,7 +97,8 @@ export function RareWorkbenchPanel({
   onEquipped,
   equippedItem,
   defaultOpen = true,
-  loadEquippedNonce = 0,
+  loadEquippedRequest,
+  onLoadEquippedHandled,
   compact = false,
 }: RareWorkbenchPanelProps) {
   const { locale, build, calc, addItem, equipItem } = useWebPobStore();
@@ -108,7 +115,7 @@ export function RareWorkbenchPanel({
   const [feedback, setFeedback] = useState('');
   const submenuRef = useRef<HTMLDivElement>(null);
   const pickerButtonRef = useRef<HTMLButtonElement | null>(null);
-  const lastNonce = useRef(0);
+  const lastHandledRequest = useRef<number | null>(null);
   const context = useRef(`${build.game}:${selectedSlot}`);
   const hydratedDefaultKey = useRef('');
   const showCatalyst = isCatalystSlot(selectedSlot);
@@ -199,11 +206,13 @@ export function RareWorkbenchPanel({
     );
   };
   useEffect(() => {
-    if (loadEquippedNonce > 0 && loadEquippedNonce !== lastNonce.current && equippedItem) {
-      lastNonce.current = loadEquippedNonce;
+    if (matchesLoadEquippedRequest(loadEquippedRequest, selectedSlot, equippedItem?.id) &&
+      lastHandledRequest.current !== loadEquippedRequest.id) {
+      lastHandledRequest.current = loadEquippedRequest.id;
       loadEquipped();
+      onLoadEquippedHandled?.(loadEquippedRequest.id);
     }
-  }, [loadEquippedNonce, equippedItem, selectedSlot, build.game]);
+  }, [loadEquippedRequest, onLoadEquippedHandled, equippedItem, selectedSlot, build.game]);
   useEffect(() => {
     if (!feedback) return;
     const timer = window.setTimeout(() => setFeedback(''), 3500);
@@ -328,15 +337,8 @@ export function RareWorkbenchPanel({
     );
   };
   const preview = (template: string, roll = 50, scale = 1) =>
-    template
-      .split('\n')
-      .map((line) => localizeStatLine(interpolateAffixTemplate(line, roll, scale), locale))
-      .join(' / ');
-  const rangePreview = (template: string) =>
-    template
-      .split('\n')
-      .map((line) => localizeStatLine(line, locale))
-      .join(' / ');
+    localizeWorkbenchPreview(interpolateAffixTemplate(template, roll, scale), locale);
+  const rangePreview = (template: string) => localizeWorkbenchPreview(template, locale);
   const poolLabel = (pool: Pool) => getCraftPoolLabel(pool, locale, build.game);
   const poolBadge = (pool: CraftModPoolId) => (
     <span className={`rounded border px-1 py-0.5 text-[9px] ${poolColors[pool]}`}>

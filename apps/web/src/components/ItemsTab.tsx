@@ -50,7 +50,7 @@ import { GearSummaryDrawer } from './GearSummaryDrawer';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { Poe2RuneEditorPanel } from './poe2/Poe2RuneEditorPanel';
 import { ItemSubSocketInspector } from './ItemSubSocketInspector';
-import { RareWorkbenchPanel } from './RareWorkbenchPanel';
+import { RareWorkbenchPanel, type LoadEquippedRequest } from './RareWorkbenchPanel';
 import { getJewelTransparencyHint } from '../utils/jewelHints';
 import {
   buildRareItemTradeQuery,
@@ -147,7 +147,8 @@ export function ItemsTab() {
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<EquipmentSlotId>('Weapon 1');
   const [collapsedGroups, setCollapsedGroups] = useState<Partial<Record<EquipmentSlotGroupId, boolean>>>({});
-  const [loadWorkbenchNonce, setLoadWorkbenchNonce] = useState(0);
+  const [loadWorkbenchRequest, setLoadWorkbenchRequest] = useState<LoadEquippedRequest | null>(null);
+  const loadWorkbenchRequestId = useRef(0);
   const [selectedJewelSocketId, setSelectedJewelSocketId] = useState<number | null>(null);
   const [tradeWeightedOpen, setTradeWeightedOpen] = useState(false);
   const closeTradeWeighted = useCallback(() => setTradeWeightedOpen(false), []);
@@ -170,6 +171,14 @@ export function ItemsTab() {
     slot?: TradeSlotOverride;
   } | null>(null);
   const closeRareTrade = useCallback(() => setRareTradeTarget(null), []);
+
+  useEffect(() => {
+    setLoadWorkbenchRequest(null);
+  }, [selectedSlot, selectedJewelSocketId, selectedSubSocketKey, build.id]);
+
+  const handleWorkbenchLoad = useCallback((id: number) => {
+    setLoadWorkbenchRequest((current) => current?.id === id ? null : current);
+  }, []);
 
   useEffect(() => {
     setTradeRealm(locale === 'zh-CN' ? 'tencent' : 'intl');
@@ -1367,7 +1376,11 @@ export function ItemsTab() {
                 <button
                   type="button"
                   data-testid="load-equipped-to-workbench-btn"
-                  onClick={() => setLoadWorkbenchNonce((nonce) => nonce + 1)}
+                  onClick={() => setLoadWorkbenchRequest({
+                    id: ++loadWorkbenchRequestId.current,
+                    slot: selectedSlot,
+                    itemId: equippedItem.id,
+                  })}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/40 cursor-pointer"
                 >
                   {uiText(locale, '载入制作台', 'Edit in Bench', '載入製作台')}
@@ -1557,7 +1570,8 @@ export function ItemsTab() {
               allBases={allBases}
               equippedItem={equippedItem}
               defaultOpen={true}
-              loadEquippedNonce={loadWorkbenchNonce}
+              loadEquippedRequest={loadWorkbenchRequest}
+              onLoadEquippedHandled={handleWorkbenchLoad}
               compact={true}
               onEquipped={(finalItem, slot) => {
                 setStatusMsg({
