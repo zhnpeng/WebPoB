@@ -10,7 +10,7 @@ import {
   type CraftModPoolId,
   type CraftModTier,
 } from '@webpob/data';
-import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
 
 export type CraftCategory = 'weapon' | 'armour' | 'accessory';
 export type AffixKind = 'prefix' | 'suffix';
@@ -193,15 +193,24 @@ export function interpolateAffixTemplate(
   );
 }
 
+/** Joins mid-sentence wrapped newlines (continuation starting with lowercase) while keeping multi-stat hybrid line breaks. */
+function unwrapWrappedTemplate(template: string): string {
+  return template.replace(/[ \t]*\r?\n[ \t]*(?=[a-z])/g, ' ');
+}
+
+function splitLogicalTemplateLines(template: string): string[] {
+  return unwrapWrappedTemplate(template).split(/\r?\n/);
+}
+
 export function serializeWorkbenchAffix(
   affix: ActiveWorkbenchAffix,
   catalystId = '',
   catalystQuality = 0,
 ): string {
   const scale = getCatalystScaleForTags(affix.tags, catalystId, catalystQuality);
-  const body = interpolateAffixTemplate(affix.template, affix.roll, scale);
+  const body = interpolateAffixTemplate(unwrapWrappedTemplate(affix.template), affix.roll, scale);
   return body
-    .split('\n')
+    .split(/\r?\n/)
     .map((line) => {
       const existing = getModProvenance(line);
       const missing = PROVENANCE_FLAGS.filter((flag) => affix[flag] && !existing[flag]);
@@ -211,9 +220,7 @@ export function serializeWorkbenchAffix(
 }
 
 export function localizeWorkbenchPreview(template: string, locale: Locale): string {
-  return template
-    .replace(/[ \t]*\r?\n[ \t]*(?=[a-z])/g, ' ')
-    .split(/\r?\n/)
+  return splitLogicalTemplateLines(template)
     .map((line) => localizeStatLine(line, locale))
     .join(' / ');
 }
@@ -530,6 +537,7 @@ export function matchesLoadEquippedRequest(
 }
 
 const PROVENANCE_FLAGS = ['crafted', 'desecrated', 'fractured'] as const;
+type ModProvenance = Record<(typeof PROVENANCE_FLAGS)[number], boolean>;
 
 function stripModAnnotations(line: string): string {
   return line
@@ -537,12 +545,96 @@ function stripModAnnotations(line: string): string {
     .trim();
 }
 
-function getModProvenance(line: string) {
+function getModProvenance(line: string): ModProvenance {
   return {
-    crafted: /\{crafted\}/i.test(line),
-    desecrated: /\{desecrated\}/i.test(line),
-    fractured: /\{fractured\}/i.test(line),
+    crafted: /\{crafted\}|\(crafted\)|（(?:工艺|工藝)）/i.test(line),
+    desecrated: /\{desecrated\}|\(desecrated\)|（(?:亵渎|褻瀆)）/i.test(line),
+    fractured: /\{fractured\}|\(fractured\)|（分裂）/i.test(line),
   };
+}
+
+function applyModProvenance(line: string, provenance: ModProvenance): string {
+  const existing = getModProvenance(line);
+  const prefix = PROVENANCE_FLAGS
+    .filter((flag) => provenance[flag] && !existing[flag])
+    .map((flag) => `{${flag}}`)
+    .join('');
+  return prefix + line;
+}
+
+/**
+ * Recovers `{crafted}` / `{desecrated}` / `{fractured}` provenance stripped from `item.explicits`
+ * during `parseItemText` by re-scanning `item.rawText` in order (skipping implicit lines first).
+ */
+function recoverExplicitLinesWithProvenance(item: Item): string[] {
+  if (!item.rawText || item.explicits.length === 0) return [...item.explicits];
+
+  const danglingEndRe =
+    /\b(?:for|per|between|while|among|with|from|into|of|to|an|or|and|is|are|as|than|their|your|if|when|until|without|containing)$/i;
+  const mergedRaw: string[] = [];
+  for (const raw of item.rawText.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('---') || /^\/\//.test(trimmed) || /\{disabled\}/i.test(trimmed)) {
+      continue;
+    }
+    if (
+      mergedRaw.length > 0 &&
+      !trimmed.startsWith('<') &&
+      !/^(?:Corrupted|Mirrored|Split|Unidentified|Fractured|Synthesised|Grants\s+Skill:|Allocates\s)/i.test(trimmed)
+    ) {
+      const prev = mergedRaw[mergedRaw.length - 1]!;
+      if (!trimmed.startsWith('{')) {
+        if (/^[a-z]/.test(trimmed) || danglingEndRe.test(prev.replace(/\s+$/, ''))) {
+          mergedRaw[mergedRaw.length - 1] = `${prev.replace(/\s+$/, '')} ${trimmed}`;
+          continue;
+        }
+      } else {
+        const prevTags = prev.match(/^((?:\{[^}]+\})+)/)?.[1] ?? '';
+        const curTags = trimmed.match(/^((?:\{[^}]+\})+)/)?.[1] ?? '';
+        if (prevTags && curTags === prevTags) {
+          const prevBody = prev.slice(prevTags.length).replace(/\s+$/, '');
+          const curBody = trimmed.slice(curTags.length).trim();
+          if (curBody && (/^[a-z]/.test(curBody) || danglingEndRe.test(prevBody))) {
+            mergedRaw[mergedRaw.length - 1] = `${prevTags}${prevBody} ${curBody}`;
+            continue;
+          }
+        }
+      }
+    }
+    mergedRaw.push(trimmed);
+  }
+
+  type Hint = { shape: string; valuesKey: string; provenance: ModProvenance; used: boolean };
+  const hints: Hint[] = [];
+  for (const rawLine of mergedRaw) {
+    const normalized = normalizeStatLineToEn(rawLine);
+    if (!normalized) continue;
+    const parsed = numericModLine(normalized);
+    hints.push({
+      shape: parsed.shape,
+      valuesKey: parsed.values.join(','),
+      provenance: getModProvenance(rawLine),
+      used: false,
+    });
+  }
+
+  const consumeHint = (line: string): Hint | undefined => {
+    const parsed = numericModLine(line);
+    const valuesKey = parsed.values.join(',');
+    const exact = hints.find((h) => !h.used && h.shape === parsed.shape && h.valuesKey === valuesKey);
+    const chosen = exact ?? hints.find((h) => !h.used && h.shape === parsed.shape);
+    if (chosen) chosen.used = true;
+    return chosen;
+  };
+
+  for (const implicitLine of item.implicits) {
+    consumeHint(implicitLine);
+  }
+
+  return item.explicits.map((line) => {
+    const hint = consumeHint(line);
+    return hint ? applyModProvenance(line, hint.provenance) : line;
+  });
 }
 
 function matchFallbackLine(line: string, slot: EquipmentSlotId) {
@@ -599,7 +691,7 @@ function collectCompanionLines(
   const provenance = getModProvenance(lines[lineIndex]!);
   const indices: number[] = [];
   const candidates = lines.map((_, i) => i).filter((i) => i >= lineIndex && !consumed.has(i));
-  for (const [index, templateLine] of template.split('\n').entries()) {
+  for (const [index, templateLine] of splitLogicalTemplateLines(template).entries()) {
     const { shape } = numericModLine(templateLine);
     const companion = candidates.find(
       (i) => {
@@ -645,11 +737,12 @@ function matchEquippedTier(
   consumed: ReadonlySet<number>,
   scale: number,
 ): EquippedAffixMatch | null {
-  const start = interpolateAffixTemplate(tier.template, 0, scale).split('\n');
-  const end = interpolateAffixTemplate(tier.template, 100, scale).split('\n');
+  const normalizedTemplate = unwrapWrappedTemplate(tier.template);
+  const start = interpolateAffixTemplate(normalizedTemplate, 0, scale).split(/\r?\n/);
+  const end = interpolateAffixTemplate(normalizedTemplate, 100, scale).split(/\r?\n/);
   const positionsFor = (line: string, index: number) => getRollPositions(line, start[index]!, end[index]!);
   const indices = collectCompanionLines(
-    lines, tier.template, lineIndex, consumed, (line, index) => positionsFor(line, index) !== null,
+    lines, normalizedTemplate, lineIndex, consumed, (line, index) => positionsFor(line, index) !== null,
   );
   if (!indices) return null;
 
@@ -658,7 +751,7 @@ function matchEquippedTier(
     ? positions.reduce((sum, position) => sum + position, 0) / positions.length
     : 50;
   const original = indices.map((i) => stripModAnnotations(lines[i]!)).join('\n');
-  const exact = findExactRoll(tier.template, original, scale, inferred);
+  const exact = findExactRoll(normalizedTemplate, original, scale, inferred);
   if (scale > 1 && exact === undefined) return null;
   const { crafted, desecrated } = getModProvenance(lines[lineIndex]!);
   const preferredPool = crafted ? family.pool === 'crafted'
@@ -725,7 +818,7 @@ export function loadEquippedItemIntoWorkbench(
         group: match.family.group,
         tierId: match.tier.id,
         template:
-          interpolateAffixTemplate(match.tier.template, match.roll) === original
+          interpolateAffixTemplate(unwrapWrappedTemplate(match.tier.template), match.roll) === original
             ? match.tier.template
             : original,
         tags: match.family.modTags,
@@ -736,6 +829,7 @@ export function loadEquippedItemIntoWorkbench(
   }
   const groups = new Set<string>();
   const consumed = new Set<number>();
+  const explicitLines = recoverExplicitLinesWithProvenance(item);
   const official = hasOfficialCraftModsLoaded(game);
   const catalystScale = (family: CraftModFamily) => isCatalystSlot(slot)
     ? getCatalystScaleForTags(family.modTags, state.catalyst, state.catalystQuality)
@@ -749,14 +843,15 @@ export function loadEquippedItemIntoWorkbench(
     const slots = slotsFor(family);
     const index = slots.indexOf(null);
     const affix = createActiveAffixFromFamily(family, family.tiers.indexOf(tier), roll);
-    const original = indices.map((i) => stripModAnnotations(item.explicits[i]!)).join('\n');
+    const normalizedTemplate = unwrapWrappedTemplate(tier.template);
+    const original = indices.map((i) => stripModAnnotations(explicitLines[i]!)).join('\n');
     // Hybrid stats can roll independently. Keep the imported values until a tier is picked.
     slots[index] = {
       ...affix,
       template:
-        interpolateAffixTemplate(tier.template, roll, catalystScale(family)) === original
+        interpolateAffixTemplate(normalizedTemplate, roll, catalystScale(family)) === original
           ? tier.template : original,
-      ...getModProvenance(item.explicits[indices[0]!]!),
+      ...getModProvenance(explicitLines[indices[0]!]!),
     };
     for (const i of indices) consumed.add(i);
     groups.add(family.group);
@@ -772,7 +867,7 @@ export function loadEquippedItemIntoWorkbench(
     for (const family of families) {
       const scale = catalystScale(family);
       for (const tier of family.tiers) {
-        const lines = tier.template.split('\n');
+        const lines = splitLogicalTemplateLines(tier.template);
         if (lines.length === 1 && scale === 1) continue;
         const candidates = lines.length > 1 ? hybrids : scaledSingles;
         for (const shape of new Set(lines.map((line) => numericModLine(line).shape))) {
@@ -789,7 +884,7 @@ export function loadEquippedItemIntoWorkbench(
     let best: EquippedAffixMatch | null = null;
     for (const { family, tier, scale } of candidates) {
       if (!canPlace(family)) continue;
-      const match = matchEquippedTier(family, tier, item.explicits, lineIndex, consumed, scale);
+      const match = matchEquippedTier(family, tier, explicitLines, lineIndex, consumed, scale);
       if (match && (!best || match.preference < best.preference ||
         (match.preference === best.preference && match.distance < best.distance))) {
         best = match;
@@ -799,12 +894,12 @@ export function loadEquippedItemIntoWorkbench(
   };
 
   // Claim complete hybrids before their lines can be taken by matching single-stat families.
-  for (const [lineIndex, line] of item.explicits.entries()) {
+  for (const [lineIndex, line] of explicitLines.entries()) {
     if (consumed.has(lineIndex)) continue;
     const match = findBest(hybrids.get(numericModLine(line).shape) ?? [], lineIndex);
     if (match) placeAffix(match);
   }
-  for (const [lineIndex, line] of item.explicits.entries()) {
+  for (const [lineIndex, line] of explicitLines.entries()) {
     if (consumed.has(lineIndex)) continue;
     // The codec already applied catalyst quality. Recover a tier and roll that reproduce the
     // baked line exactly so the bench can apply that quality to the original, unscaled roll.
@@ -815,8 +910,10 @@ export function loadEquippedItemIntoWorkbench(
     }
     const match = matchItemModLineToCraftFamily(line, { game, slot, baseEntry }) ??
       (!official ? matchFallbackLine(line, slot) : null);
+    const normalizedMatchedTemplate = match ? unwrapWrappedTemplate(match.tier.template) : '';
     if (match && canPlace(match.family) && catalystScale(match.family) === 1 &&
-      !match.tier.template.includes('\n') && numericModLine(match.tier.template).shape === numericModLine(line).shape) {
+      !normalizedMatchedTemplate.includes('\n') &&
+      numericModLine(normalizedMatchedTemplate).shape === numericModLine(line).shape) {
       placeAffix({ ...match, indices: [lineIndex] });
     } else {
       state.preservedCustomExplicits.push(line);
@@ -871,9 +968,9 @@ export function buildCraftedRareItem(opts: {
     );
     implicits.push(
       ...interpolateAffixTemplate(
-        opts.corruptedImplicit.template,
+        unwrapWrappedTemplate(opts.corruptedImplicit.template),
         opts.corruptedImplicit.roll,
-      ).split('\n'),
+      ).split(/\r?\n/),
     );
   }
 

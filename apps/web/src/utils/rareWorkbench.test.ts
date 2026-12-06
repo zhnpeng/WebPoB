@@ -715,4 +715,80 @@ describe('loading real craft registry items', () => {
       '{desecrated}{fractured}20% increased Attack Damage while on Low Life',
     ]);
   });
+
+  it('recovers crafted/desecrated/fractured provenance through the normal parseItemText import path', () => {
+    loadOfficialWorkbenchFixtures('poe1');
+    const poe1Parsed = parseItemText([
+      'Rarity: RARE',
+      'Bench Band',
+      'Amethyst Ring',
+      'Implicits: 1',
+      '+20% to Chaos Resistance',
+      '{crafted}+32% to Fire Resistance',
+      '{fractured}+75 to maximum Life',
+    ].join('\n'), 'poe1-prov', 'poe1');
+    expect(poe1Parsed).not.toBeNull();
+    // parseItemText strips brace tags from explicits, keeping them in rawText
+    expect(poe1Parsed!.explicits).toEqual(['+32% to Fire Resistance', '+75 to maximum Life']);
+    const poe1Res = buildLoadedItem(poe1Parsed!, 'Ring 1', 'poe1');
+    expect(poe1Res.loaded.preservedCustomExplicits).toEqual([]);
+    expect(poe1Res.loaded.suffixes[0]).toMatchObject({ pool: 'crafted', crafted: true });
+    expect(poe1Res.loaded.prefixes[0]).toMatchObject({ fractured: true });
+    expect(poe1Res.crafted.explicits).toContain('{crafted}+32% to Fire Resistance');
+    expect(poe1Res.crafted.explicits).toContain('{fractured}+75 to maximum Life');
+
+    // Re-importing the formatted PoB text still recovers provenance cleanly
+    const reimported = parseItemText(formatItemToPobText(poe1Res.crafted, 'poe1'), 'poe1-rt', 'poe1');
+    const poe1Rt = buildLoadedItem(reimported!, 'Ring 1', 'poe1');
+    expect(poe1Rt.loaded.suffixes[0]).toMatchObject({ pool: 'crafted', crafted: true });
+    expect(poe1Rt.loaded.prefixes[0]).toMatchObject({ fractured: true });
+
+    loadOfficialWorkbenchFixtures('poe2');
+    const poe2Parsed = parseItemText([
+      'Rarity: RARE',
+      'Abyss Band',
+      'Sapphire Ring',
+      'Implicits: 1',
+      '+25% to Cold Resistance',
+      '{desecrated}20% increased Attack Damage while on Low Life',
+      '{fractured}+70 to maximum Life',
+    ].join('\n'), 'poe2-prov', 'poe2');
+    expect(poe2Parsed).not.toBeNull();
+    const poe2Res = buildLoadedItem(poe2Parsed!, 'Ring 1', 'poe2');
+    expect(poe2Res.loaded.preservedCustomExplicits).toEqual([]);
+    expect(poe2Res.loaded.prefixes[0]).toMatchObject({ pool: 'abyss', desecrated: true });
+    expect(poe2Res.loaded.prefixes[1]).toMatchObject({ fractured: true });
+    expect(poe2Res.crafted.explicits).toContain('{desecrated}20% increased Attack Damage while on Low Life');
+    expect(poe2Res.crafted.explicits).toContain('{fractured}+70 to maximum Life');
+  });
+
+  it('hydrates wrapped Antler Focus Abyss Elemental Infusion suffix after parseItemText joins the sentence', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const parsedFocus = parseItemText([
+      'Rarity: RARE',
+      'Infusion Focus',
+      'Antler Focus',
+      'Implicits: 0',
+      '{desecrated}20% chance when collecting an Elemental Infusion to gain an',
+      'additional Elemental Infusion of the same type',
+    ].join('\n'), 'poe2-focus', 'poe2');
+    expect(parsedFocus).not.toBeNull();
+    expect(parsedFocus!.explicits).toEqual([
+      '20% chance when collecting an Elemental Infusion to gain an additional Elemental Infusion of the same type',
+    ]);
+    const { loaded, affixes, crafted } = buildLoadedItem(parsedFocus!, 'Weapon 2', 'poe2');
+    expect(loaded.preservedCustomExplicits).toEqual([]);
+    expect(affixes).toHaveLength(1);
+    expect(loaded.suffixes[0]).toMatchObject({
+      pool: 'abyss',
+      group: 'ChanceToGainAdditionalInfusion',
+      desecrated: true,
+    });
+    expect(crafted.explicits).toEqual([
+      '{desecrated}20% chance when collecting an Elemental Infusion to gain an additional Elemental Infusion of the same type',
+    ]);
+    // Verify Chinese previews have zero English fragments
+    expect(localizeWorkbenchPreview(loaded.suffixes[0]!.template, 'zh-CN')).not.toMatch(/[A-Za-z]{3,}/);
+    expect(localizeWorkbenchPreview(loaded.suffixes[0]!.template, 'zh-TW')).not.toMatch(/[A-Za-z]{3,}/);
+  });
 });
