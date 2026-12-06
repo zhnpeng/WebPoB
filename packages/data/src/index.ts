@@ -15,3 +15,4 @@ export * from './spectreCatalog.js';
 export * from './bloodlineAscendancies.js';
 export * from './poe2RunesZh.js';
 export * from './enemyPresets.js';
+export * from './craftMods.js';

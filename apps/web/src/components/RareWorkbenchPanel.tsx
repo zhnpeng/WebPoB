@@ -27,10 +27,18 @@ import {
   type WorkbenchAffixDef,
 } from '../utils/rareWorkbench';
 
-interface RareWorkbenchPanelProps {
+export interface RareWorkbenchPanelProps {
   selectedSlot: EquipmentSlotId;
   allBases: Array<{ name: string; entry: BaseItemStatsEntry }>;
   onEquipped: (item: Item, slot: EquipmentSlotId) => void;
+  /** Currently equipped item in `selectedSlot`, for 1-click "Load Equipped Item" into the workbench. */
+  equippedItem?: Item;
+  /** Whether the workbench starts expanded by default. */
+  defaultOpen?: boolean;
+  /** Incrementing nonce triggered by external "Edit in Workbench" action to load `equippedItem`. */
+  loadEquippedNonce?: number;
+  /** Compact side-by-side layout when rendered beside the item preview card on desktop. */
+  compact?: boolean;
 }
 
 export function RareWorkbenchPanel({

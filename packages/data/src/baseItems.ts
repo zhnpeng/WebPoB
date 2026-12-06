@@ -1,10 +1,14 @@
-import type { ArmourBaseStats, GameId, WeaponBaseStats } from '@webpob/core';
+import type { ArmourBaseStats, EquipmentSlotId, GameId, WeaponBaseStats } from '@webpob/core';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
 export interface BaseItemStatsEntry {
   armour?: ArmourBaseStats;
   weapon?: WeaponBaseStats;
   implicit?: string;
+  /** Official upstream base item type (e.g. "Boots", "Body Armour", "Wand", "Ring"). */
+  itemType?: string;
+  /** Official upstream crafting weight tags (e.g. ["boots", "armour", "str_armour"]). */
+  craftTags?: readonly string[];
 }
 
 export interface CompactBaseItemsPayload {
@@ -21,6 +25,10 @@ export interface CompactBaseItemsPayload {
       we?: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', [number, number]>>;
       /** Default base implicit text */
       i?: string;
+      /** Official upstream base item type */
+      t?: string;
+      /** Official upstream crafting weight tags */
+      g?: string[];
       /** Optional localized base names supplied by enriched data contracts. */
       zh?: string;
       zhTw?: string;
@@ -363,6 +371,12 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
     if (compact.i) {
       entry.implicit = compact.i;
     }
+    if (compact.t) {
+      entry.itemType = compact.t;
+    }
+    if (Array.isArray(compact.g) && compact.g.length > 0) {
+      entry.craftTags = compact.g;
+    }
     target[name] = entry;
     if (compact.zh) {
       localizedBaseNames[payload.game].set(compact.zh, name);
@@ -457,5 +471,38 @@ export function getBaseItemStats(
         }
       : undefined,
     implicit: entry.implicit,
+    ...(entry.itemType ? { itemType: entry.itemType } : {}),
+    ...(entry.craftTags ? { craftTags: entry.craftTags } : {}),
   };
+}
+
+/** Fallback crafting weight tags for a slot when base metadata is unavailable. */
+export function getFallbackCraftTagsForSlot(slot: EquipmentSlotId, _game: GameId): readonly string[] {
+  if (slot === 'Helmet') return ['helmet', 'armour'];
+  if (slot === 'Body Armour') return ['body_armour', 'armour'];
+  if (slot === 'Gloves') return ['gloves', 'armour'];
+  if (slot === 'Boots') return ['boots', 'armour'];
+  if (slot === 'Amulet') return ['amulet'];
+  if (slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') return ['ring'];
+  if (slot === 'Belt') return ['belt'];
+  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') return ['shield', 'focus', 'quiver', 'one_hand_weapon', 'weapon'];
+  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap') return ['weapon', 'one_hand_weapon', 'two_hand_weapon'];
+  return [];
+}
+
+/** Returns whether a base item belongs to the given equipment slot. */
+export function baseMatchesEquipmentSlot(
+  slot: EquipmentSlotId,
+  entry: BaseItemStatsEntry,
+  _game: GameId,
+  _baseName?: string,
+): boolean {
+  if (slot.startsWith('Weapon')) return Boolean(entry.weapon || entry.itemType === 'Shield' || entry.itemType === 'Focus' || entry.itemType === 'Quiver' || entry.itemType === 'Wand' || entry.itemType === 'Sceptre');
+  if (slot === 'Helmet' || slot === 'Body Armour' || slot === 'Gloves' || slot === 'Boots') {
+    return entry.itemType ? entry.itemType === slot : Boolean(entry.armour);
+  }
+  if (slot === 'Amulet') return entry.itemType === 'Amulet';
+  if (slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') return entry.itemType === 'Ring';
+  if (slot === 'Belt') return entry.itemType === 'Belt';
+  return false;
 }

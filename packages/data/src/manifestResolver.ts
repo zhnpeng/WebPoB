@@ -19,6 +19,7 @@ export interface DataManifestGame {
   runes?: string;
   statMatcher?: string;
   passiveMods?: string;
+  craftMods?: string;
   /** Optional on-demand locale overlay files (e.g. `{ "zh-TW": "poe1-i18n-zh-TW.json" }`). */
   i18n?: Partial<Record<Locale, string>>;
 }
