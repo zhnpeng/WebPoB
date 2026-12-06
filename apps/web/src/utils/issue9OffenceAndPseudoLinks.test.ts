@@ -199,6 +199,15 @@ describe('Issue #9 Offence Telemetry, Gloves Pseudo-Links, Projectiles & Enemy D
       localizeBreakdownSource('Support: Faster Attacks', 'zh-CN', 'poe1'),
     ).toBe('辅助宝石: 快速攻击（辅）');
     expect(
+      localizeBreakdownSource('Support: Faster Attacks (Lv.20)', 'zh-CN', 'poe1'),
+    ).toBe('辅助宝石: 快速攻击（辅） (Lv.20)');
+    expect(
+      localizeBreakdownSource('Support: Slower Projectiles (Lv.25)', 'zh-TW', 'poe1'),
+    ).toContain('Lv.25');
+    expect(
+      localizeBreakdownSource('Support: Slower Projectiles (Lv.25)', 'zh-TW', 'poe1'),
+    ).not.toContain('Slower Projectiles');
+    expect(
       localizeBreakdownSource('Skill: Tornado Shot (Quality)', 'zh-CN', 'poe1'),
     ).toBe('主动技能: 龙卷射击（品质）');
     expect(

@@ -124,10 +124,22 @@ function localizeGemNameIfKnown(rawName: string, locale: Locale, game?: GameId):
   const trimmed = rawName.trim();
   if (!trimmed) return rawName;
   const order: GameId[] = game === 'poe2' ? ['poe2', 'poe1'] : ['poe1', 'poe2'];
-  for (const g of order) {
-    const hit = findGemByName(g, trimmed);
-    if (hit) {
-      return localizeText(hit.name, locale);
+  const lookup = (candidate: string): string | null => {
+    for (const g of order) {
+      const hit = findGemByName(g, candidate);
+      if (hit) return localizeText(hit.name, locale);
+    }
+    return null;
+  };
+  const direct = lookup(trimmed);
+  if (direct) return direct;
+
+  // Handle level- or note-decorated gem provenance such as `Unholy Trinity (Lv.20)` or `Rage (Lv.20, >=10 Rage)`
+  const mDecorated = trimmed.match(/^(.+?)\s*\(([^)]+)\)$/);
+  if (mDecorated) {
+    const baseHit = lookup(mDecorated[1]!.trim());
+    if (baseHit) {
+      return `${baseHit} (${mDecorated[2]!.trim()})`;
     }
   }
   return rawName;
