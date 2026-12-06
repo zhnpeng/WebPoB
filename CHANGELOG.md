@@ -1,3 +1,7 @@
+## v0.5.5 - 2026-12-06
+
+- PoE 1 Bloodline ascendancy orbit layout with zero overlap and main-tree initial/spec-switch framing, Crystallised Omniscience sidebar total & resist/penetration bonus display, and 1280px desktop TopBar/search polish
+
 ## v0.5.4 - 2026-12-06
 
 - Sanitized public Feedback Fix Progress board (/api/feedback-board), PoE 2 72-pair class-switch passive tree overlap fix & skill quality/Self-Chill support, and PoE 1 upstream PoB parity (Omniscience, multi-link gloves, aura reservation & Tattoos, Full DPS DoT & unified cap, skill mana/life costs, Life/Mana/ES regen, Pantheon & lossless XML round-trip)
