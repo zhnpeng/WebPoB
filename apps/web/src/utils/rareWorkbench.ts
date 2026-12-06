@@ -4,6 +4,7 @@ import {
   getAvailablePoolsForGame,
   hasOfficialCraftModsLoaded,
   matchItemModLineToCraftFamily,
+  queryCraftModFamilies,
   type BaseItemStatsEntry,
   type CraftModFamily,
   type CraftModPoolId,
@@ -346,6 +347,89 @@ export function setSlotAffix(
   const next = Array.from({ length: 3 }, (_, index) => slots[index] ?? null);
   if (Number.isInteger(slotIdx) && slotIdx >= 0 && slotIdx < 3) next[slotIdx] = affix;
   return next;
+}
+
+const DEFAULT_PREFIX_GROUPS = [
+  'MovementVelocity',
+  'IncreasedLife',
+  'LocalPhysicalDamagePercent',
+  'LocalPhysicalDamage',
+  'LocalPhysicalDamageTwoHanded',
+  'SpellDamage',
+  'LocalEnergyShieldPercent',
+  'LocalEnergyShield',
+  'EnergyShield',
+] as const;
+
+const DEFAULT_SUFFIX_GROUPS = [
+  'FireResistance',
+  'LightningResistance',
+  'ColdResistance',
+  'IncreasedAttackSpeed',
+  'IncreasedCastSpeed',
+  'CriticalStrikeChance',
+  'CriticalStrikeMultiplier',
+  'Strength',
+  'Dexterity',
+  'Intelligence',
+] as const;
+
+/**
+ * Builds starter 3-slot prefix/suffix arrays backed by official T1 craft families for the exact
+ * base item whenever official craft mods are loaded, leaving at least one free Prefix & Suffix
+ * slot for immediate experimentation and keeping right-side T-tier selectors active on first open.
+ */
+export function getDefaultSlotsForBase(
+  game: GameId,
+  slot: EquipmentSlotId,
+  baseEntry?: BaseItemStatsEntry,
+): {
+  prefixes: [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry];
+  suffixes: [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry];
+} {
+  if (hasOfficialCraftModsLoaded(game)) {
+    const pick = (kind: AffixKind, priority: readonly string[], limit: number) => {
+      const families = queryCraftModFamilies({ game, slot, baseEntry, kind, pool: 'base' });
+      const chosen: ActiveWorkbenchAffix[] = [];
+      const seenGroups = new Set<string>();
+      for (const group of priority) {
+        if (chosen.length >= limit) break;
+        const match = families.find(
+          (f) => f.group === group && f.tiers.length > 0 && !seenGroups.has(f.group),
+        );
+        if (match) {
+          chosen.push(createActiveAffixFromFamily(match, 0, 50));
+          seenGroups.add(match.group);
+        }
+      }
+      if (chosen.length === 0 && families[0] && families[0].tiers.length > 0) {
+        chosen.push(createActiveAffixFromFamily(families[0], 0, 50));
+      }
+      return setSlotAffix(chosen, -1, null) as [
+        WorkbenchSlotEntry,
+        WorkbenchSlotEntry,
+        WorkbenchSlotEntry,
+      ];
+    };
+    const isWeapon = slot.startsWith('Weapon');
+    return {
+      prefixes: pick('prefix', DEFAULT_PREFIX_GROUPS, isWeapon ? 2 : slot === 'Boots' ? 2 : 1),
+      suffixes: pick('suffix', DEFAULT_SUFFIX_GROUPS, isWeapon ? 1 : 2),
+    };
+  }
+  const defaults = getDefaultAffixesForCategory(getCraftCategoryForSlot(slot));
+  return {
+    prefixes: setSlotAffix(
+      defaults.filter((affix) => affix.kind === 'prefix'),
+      -1,
+      null,
+    ) as [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry],
+    suffixes: setSlotAffix(
+      defaults.filter((affix) => affix.kind === 'suffix'),
+      -1,
+      null,
+    ) as [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry],
+  };
 }
 
 /** The caller uses these synthetic families only until the game's official data has loaded. */

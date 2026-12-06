@@ -24,7 +24,7 @@ import {
   getCatalystScaleForTags,
   getCraftCategoryForSlot,
   getCraftPoolLabel,
-  getDefaultAffixesForCategory,
+  getDefaultSlotsForBase,
   getExplicitPoolsForGame,
   getFallbackFamiliesForSlot,
   interpolateAffixTemplate,
@@ -66,23 +66,19 @@ const inputClass = 'pob-input rounded px-2 py-1 text-xs min-w-0 max-w-full';
 const buttonClass =
   'rounded border border-[#343e57] bg-[#171d2c] px-2 py-1 text-[11px] hover:border-yellow-400/60 cursor-pointer';
 
-function cleanState(slot: EquipmentSlotId): LoadedWorkbenchState {
-  const defaults = getDefaultAffixesForCategory(getCraftCategoryForSlot(slot));
+function cleanState(
+  game: 'poe1' | 'poe2',
+  slot: EquipmentSlotId,
+  baseEntry?: BaseItemStatsEntry,
+): LoadedWorkbenchState {
+  const { prefixes, suffixes } = getDefaultSlotsForBase(game, slot, baseEntry);
   return {
     baseName: '',
     quality: 20,
     catalyst: '',
     catalystQuality: 20,
-    prefixes: setSlotAffix(
-      defaults.filter((affix) => affix.kind === 'prefix'),
-      -1,
-      null,
-    ) as LoadedWorkbenchState['prefixes'],
-    suffixes: setSlotAffix(
-      defaults.filter((affix) => affix.kind === 'suffix'),
-      -1,
-      null,
-    ) as LoadedWorkbenchState['suffixes'],
+    prefixes,
+    suffixes,
     corruptedImplicit: null,
     preservedImplicits: [],
     preservedCustomExplicits: [],
@@ -102,7 +98,8 @@ export function RareWorkbenchPanel({
   const text = (zh: string, en: string, tw?: string) =>
     locale === 'zh-TW' && tw ? tw : uiText(locale, zh, en);
   const [craftOpen, setCraftOpen] = useState(defaultOpen);
-  const [draft, setDraft] = useState(() => cleanState(selectedSlot));
+  const [draft, setDraft] = useState(() => cleanState(build.game, selectedSlot));
+  const [isPristineDefault, setIsPristineDefault] = useState(true);
   const [baseSearch, setBaseSearch] = useState('');
   const [revision, setRevision] = useState(0);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -113,6 +110,7 @@ export function RareWorkbenchPanel({
   const pickerButtonRef = useRef<HTMLButtonElement | null>(null);
   const lastNonce = useRef(0);
   const context = useRef(`${build.game}:${selectedSlot}`);
+  const hydratedDefaultKey = useRef('');
   const showCatalyst = isCatalystSlot(selectedSlot);
   const explicitPools = getExplicitPoolsForGame(build.game);
   const labelBase = (name: string) => resolveLocalizedBaseName(name, locale, build.game);
@@ -160,18 +158,35 @@ export function RareWorkbenchPanel({
     const next = `${build.game}:${selectedSlot}`;
     if (context.current !== next) {
       context.current = next;
-      setDraft(cleanState(selectedSlot));
+      setDraft(cleanState(build.game, selectedSlot, slotBases[0]?.entry));
+      setIsPristineDefault(true);
       setBaseSearch('');
       setPicker(null);
       setPools({});
       setFeedback('');
     }
-  }, [selectedSlot, build.game]);
+  }, [selectedSlot, build.game, slotBases]);
+
+  // Once official craft mods or slot bases finish loading asynchronously, upgrade untouched
+  // starter defaults so right-side T1/T2/T3 tier dropdowns are immediately active for the base.
+  useEffect(() => {
+    if (!isPristineDefault || !hasOfficialCraftModsLoaded(build.game)) return;
+    const key = `${build.game}:${selectedSlot}:${effectiveBase?.name ?? ''}:${revision}`;
+    if (hydratedDefaultKey.current === key) return;
+    hydratedDefaultKey.current = key;
+    const { prefixes, suffixes } = getDefaultSlotsForBase(
+      build.game,
+      selectedSlot,
+      effectiveBase?.entry,
+    );
+    setDraft((previous) => ({ ...previous, prefixes, suffixes }));
+  }, [build.game, selectedSlot, effectiveBase?.name, effectiveBase?.entry, revision, isPristineDefault]);
 
   const loadEquipped = () => {
     if (!equippedItem) return;
     const baseEntry = allBases.find((base) => base.name === equippedItem.baseName)?.entry;
     setDraft(loadEquippedItemIntoWorkbench(equippedItem, build.game, selectedSlot, baseEntry));
+    setIsPristineDefault(false);
     setBaseSearch('');
     setPicker(null);
     setPools({});
@@ -299,6 +314,7 @@ export function RareWorkbenchPanel({
 
   const updateSlot = (kind: AffixKind, index: number, affix: WorkbenchSlotEntry) => {
     const key = kind === 'prefix' ? 'prefixes' : 'suffixes';
+    setIsPristineDefault(false);
     setDraft((previous) => ({
       ...previous,
       [key]: setSlotAffix(previous[key], index, affix),
@@ -315,6 +331,11 @@ export function RareWorkbenchPanel({
     template
       .split('\n')
       .map((line) => localizeStatLine(interpolateAffixTemplate(line, roll, scale), locale))
+      .join(' / ');
+  const rangePreview = (template: string) =>
+    template
+      .split('\n')
+      .map((line) => localizeStatLine(line, locale))
       .join(' / ');
   const poolLabel = (pool: Pool) => getCraftPoolLabel(pool, locale, build.game);
   const poolBadge = (pool: CraftModPoolId) => (
@@ -348,6 +369,7 @@ export function RareWorkbenchPanel({
         roll: 50,
         ilvl: tier.ilvl,
       };
+      setIsPristineDefault(false);
       setDraft((previous) => ({ ...previous, corruptedImplicit: implicit }));
     } else updateSlot(family.kind, index, createActiveAffixFromFamily(family, tierIndex));
     setPicker(null);
@@ -366,7 +388,7 @@ export function RareWorkbenchPanel({
       (family) =>
         (pool === 'all' || family.pool === pool) &&
         (!query ||
-          `${preview(family.tiers[0]!.template)} ${family.tiers.map((tier) => tier.template).join(' ')}`
+          `${rangePreview(family.tiers[0]!.template)} ${preview(family.tiers[0]!.template)} ${family.tiers.map((tier) => tier.template).join(' ')} ${family.group}`
             .toLocaleLowerCase()
             .includes(query)),
     );
@@ -424,7 +446,7 @@ export function RareWorkbenchPanel({
                 className="flex-1 min-w-0 basis-40 text-left p-1 hover:text-yellow-200 cursor-pointer"
               >
                 <span className="block break-words text-[11px]">
-                  {preview(family.tiers[0]!.template)}
+                  {rangePreview(family.tiers[0]!.template)}
                 </span>
                 <span className="flex flex-wrap items-center gap-1 mt-1">
                   {pool === 'all' && poolBadge(family.pool)}
@@ -485,8 +507,8 @@ export function RareWorkbenchPanel({
       tier.template
         .match(/\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)|[+-]?\d+(?:\.\d+)?/g)
         ?.slice(0, 2)
-        .join(' / ') ?? '';
-    return `T${tier.tier} · ${numbers} · ${text('物等', 'ilvl')} ${tier.ilvl}`;
+        .join('/') ?? '';
+    return numbers ? `T${tier.tier} · ${numbers} (Lv.${tier.ilvl})` : `T${tier.tier} (Lv.${tier.ilvl})`;
   };
   const renderSlots = (kind: AffixKind) => {
     const slots = kind === 'prefix' ? draft.prefixes : draft.suffixes;
@@ -564,7 +586,7 @@ export function RareWorkbenchPanel({
                         data-testid={`workbench-slot-tier-${kind}-${index}`}
                         value={affix.tierId ?? family.tiers[0]!.id}
                         aria-label={text('词缀阶级', 'Affix tier')}
-                        className={`${inputClass} !text-[10px] !px-1 w-32 max-w-[32vw]`}
+                        className={`${inputClass} !text-[10px] !px-1.5 w-40 max-w-[48vw]`}
                         onChange={(event) =>
                           updateSlot(
                             kind,
@@ -651,7 +673,8 @@ export function RareWorkbenchPanel({
             type="button"
             className={buttonClass}
             onClick={() => {
-              setDraft(cleanState(selectedSlot));
+              setDraft(cleanState(build.game, selectedSlot, effectiveBase?.entry));
+              setIsPristineDefault(true);
               setBaseSearch('');
               setPicker(null);
               setPools({});
@@ -699,11 +722,13 @@ export function RareWorkbenchPanel({
               className={inputClass}
               aria-label={text('装备基底', 'Item base')}
               onChange={(event) => {
+                const nextBase = slotBases.find((base) => base.name === event.target.value);
                 setDraft((previous) => ({
-                  ...cleanState(selectedSlot),
+                  ...cleanState(build.game, selectedSlot, nextBase?.entry),
                   baseName: event.target.value,
                   quality: previous.quality,
                 }));
+                setIsPristineDefault(true);
                 setPicker(null);
               }}
             >

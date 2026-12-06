@@ -9,6 +9,7 @@ import {
   createActiveAffixFromFamily,
   filterBasesForWorkbenchSlot,
   getCraftPoolLabel,
+  getDefaultSlotsForBase,
   getExplicitPoolsForGame,
   getFallbackFamiliesForSlot,
   loadEquippedItemIntoWorkbench,
@@ -517,8 +518,56 @@ describe('workbench rendering contract', () => {
     );
     expect(html).toContain('data-testid="workbench-slot-tier-prefix-0"');
     expect(html).toContain('value="life3"');
-    expect(html).toContain('T3 · (60-70) · ilvl 44');
+    expect(html).toContain('T3 · (60-70) (Lv.44)');
     expect(html).toContain('xl:grid-cols-2');
+  });
+  it('hydrates official base-specific T1 defaults via getDefaultSlotsForBase so tier selectors are ready immediately', () => {
+    const bootsBase: BaseItemStatsEntry = {
+      itemType: 'Boots',
+      craftTags: ['boots', 'armour', 'dex_armour'],
+      armour: { evasion: 180 },
+    };
+    const moveSpeed: CraftModFamily = {
+      id: 'base:prefix:MovementVelocity',
+      pool: 'base',
+      kind: 'prefix',
+      group: 'MovementVelocity',
+      weightKeys: ['boots'],
+      modTags: ['speed'],
+      tiers: [
+        { id: 'ms1', tier: 1, ilvl: 82, template: '(30-35)% increased Movement Speed' },
+        { id: 'ms2', tier: 2, ilvl: 65, template: '(20-25)% increased Movement Speed' },
+      ],
+    };
+    const bootLife: CraftModFamily = {
+      ...life,
+      id: 'base:prefix:IncreasedLife',
+      group: 'IncreasedLife',
+      weightKeys: ['boots'],
+    };
+    const bootFire: CraftModFamily = {
+      id: 'base:suffix:FireResistance',
+      pool: 'base',
+      kind: 'suffix',
+      group: 'FireResistance',
+      weightKeys: ['boots'],
+      modTags: ['resistance', 'elemental'],
+      tiers: [
+        { id: 'fr1', tier: 1, ilvl: 82, template: '+(42-48)% to Fire Resistance' },
+      ],
+    };
+    vi.spyOn(data, 'hasOfficialCraftModsLoaded').mockReturnValue(true);
+    vi.spyOn(data, 'queryCraftModFamilies').mockImplementation(({ kind }) =>
+      kind === 'prefix' ? [moveSpeed, bootLife] : kind === 'suffix' ? [bootFire] : [],
+    );
+
+    const defaults = getDefaultSlotsForBase('poe2', 'Boots', bootsBase);
+    expect(defaults.prefixes[0]?.familyId).toBe('base:prefix:MovementVelocity');
+    expect(defaults.prefixes[0]?.tierNumber).toBe(1);
+    expect(defaults.prefixes[1]?.familyId).toBe('base:prefix:IncreasedLife');
+    expect(defaults.prefixes[2]).toBeNull();
+    expect(defaults.suffixes[0]?.familyId).toBe('base:suffix:FireResistance');
+    expect(defaults.suffixes[1]).toBeNull();
   });
   it('honors a collapsed initial state without removing the bench root', () => {
     const html = renderToStaticMarkup(
