@@ -6,19 +6,28 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
 import * as data from '@webpob/data';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
-import { localizeStatLine } from '@webpob/i18n';
+import { localizeStatLine, registerOfficialItemTemplates } from '@webpob/i18n';
 import type { BaseItemStatsEntry, CraftModFamily, CraftModPoolId } from '@webpob/data';
 import {
+  appendWorkbenchSlot,
   buildCraftedRareItem,
   createActiveAffixFromFamily,
   filterBasesForWorkbenchSlot,
+  formatBaseItemSummary,
+  getBaseAffixSlotLimits,
+  getBaseSubtypeKey,
+  getBaseSubtypeLabel,
   getCraftPoolLabel,
   getDefaultSlotsForBase,
   getExplicitPoolsForGame,
   getFallbackFamiliesForSlot,
+  interpolateAffixTemplate,
+  listBaseSubtypeOptions,
   loadEquippedItemIntoWorkbench,
   localizeWorkbenchPreview,
   matchesLoadEquippedRequest,
+  MAX_WORKBENCH_AFFIX_SLOTS,
+  removeWorkbenchSlot,
   serializeWorkbenchAffix,
   setSlotAffix,
   switchAffixTier,
@@ -79,12 +88,13 @@ const item: Item = {
 afterEach(() => vi.restoreAllMocks());
 
 function loadOfficialWorkbenchFixtures(game: GameId) {
-  const read = (name: string) =>
+  const read = (file: string) =>
     JSON.parse(readFileSync(fileURLToPath(new URL(
-      `../../public/data/${game}-${name}.json`, import.meta.url,
+      `../../public/data/${file}`, import.meta.url,
     )), 'utf8'));
-  data.registerBaseItems(read('bases'));
-  data.registerCraftMods(read('craft-mods'));
+  registerOfficialItemTemplates(read('i18n-item-templates.json'));
+  data.registerBaseItems(read(`${game}-bases.json`));
+  data.registerCraftMods(read(`${game}-craft-mods.json`));
 }
 
 function buildLoadedItem(item: Item, slot: EquipmentSlotId, game: GameId) {
@@ -311,7 +321,7 @@ describe('loading equipped items without losing stats', () => {
     });
     expect(loaded.preservedCustomExplicits).toEqual(['+99999 to maximum Life']);
   });
-  it('preserves duplicate groups and overflow instead of dropping or overwriting mods', () => {
+  it('auto-expands slots for extra distinct affixes up to 6 while preserving duplicate groups and 7th+ overflow', () => {
     vi.spyOn(data, 'hasOfficialCraftModsLoaded').mockReturnValue(true);
     vi.spyOn(data, 'matchItemModLineToCraftFamily').mockImplementation((line) => ({
       family: {
@@ -333,16 +343,57 @@ describe('loading equipped items without losing stats', () => {
           '+107 to maximum Life',
           '+108 to maximum Life',
           '+109 to maximum Life',
+          '+104 to maximum Life',
+          '+103 to maximum Life',
+          '+102 to maximum Life',
         ],
       },
       'poe2',
       'Belt',
     );
-    expect(loaded.prefixes.filter(Boolean)).toHaveLength(3);
+    expect(loaded.prefixes).toHaveLength(MAX_WORKBENCH_AFFIX_SLOTS);
+    expect(loaded.prefixes.filter(Boolean)).toHaveLength(6);
     expect(loaded.preservedCustomExplicits).toEqual([
       '+106 to maximum Life',
-      '+109 to maximum Life',
+      '+102 to maximum Life',
     ]);
+    // Crafting a 4+ prefix item retains all expanded prefixes instead of silently truncating at 3
+    const crafted = buildCraftedRareItem({
+      baseName: item.baseName,
+      slot: 'Belt',
+      quality: 0,
+      affixes: loaded.prefixes.filter((a): a is NonNullable<typeof a> => a !== null),
+    });
+    expect(crafted.explicits).toHaveLength(6);
+  });
+
+  it('parses base Prefix/Suffix cap implicits (including escaped \\n) and expands/shrinks slots dynamically', () => {
+    const duskRing: BaseItemStatsEntry = {
+      itemType: 'Ring',
+      implicit: '+1 Prefix Modifier allowed\\n-1 Suffix Modifier allowed',
+    };
+    const compositeRing: BaseItemStatsEntry = {
+      itemType: 'Ring',
+      implicit: '+3 Prefix Modifiers allowed\n-3 Suffix Modifiers allowed',
+    };
+    expect(getBaseAffixSlotLimits(duskRing)).toEqual({ prefixes: 4, suffixes: 2 });
+    expect(getBaseAffixSlotLimits(compositeRing)).toEqual({ prefixes: 6, suffixes: 0 });
+    expect(getBaseAffixSlotLimits(duskRing, ['+10% to Fire Resistance'])).toEqual({
+      prefixes: 3,
+      suffixes: 3,
+    });
+
+    // Dynamic slot append & remove helpers
+    let slots = [createActiveAffixFromFamily(life, 0), null, null];
+    slots = appendWorkbenchSlot(slots);
+    expect(slots).toHaveLength(4);
+    slots = setSlotAffix(slots, 3, createActiveAffixFromFamily(life, 1));
+    expect(slots[3]?.tierId).toBe('life2');
+    for (let i = 0; i < 5; i++) slots = appendWorkbenchSlot(slots);
+    expect(slots).toHaveLength(MAX_WORKBENCH_AFFIX_SLOTS);
+    slots = removeWorkbenchSlot(slots, 5, 3);
+    expect(slots).toHaveLength(5);
+    expect(removeWorkbenchSlot([null, null, null], 2, 3)).toHaveLength(3);
   });
   it('claims multi-line hybrids once and keeps independent rolls exact across crafting and tier changes', () => {
     const hybrid: CraftModFamily = {
@@ -489,6 +540,320 @@ describe('slot-specific bilingual base search', () => {
       [],
     );
   });
+  it('classifies PoE 1 & PoE 2 weapon/offhand/armour subtypes accurately and filters by subtype + implicit + multi-token search', () => {
+    const richBases: Array<{ name: string; entry: BaseItemStatsEntry }> = [
+      {
+        name: 'Dueling Wand',
+        entry: {
+          itemType: 'Wand',
+          craftTags: ['wand', 'one_hand_weapon', 'weapon'],
+          implicit: 'Grants Skill: Spellslinger',
+        },
+      },
+      {
+        name: 'Sinister Quarterstaff',
+        entry: {
+          itemType: 'Quarterstaff',
+          craftTags: ['warstaff', 'two_hand_weapon', 'weapon'],
+          weapon: {
+            physicalMin: 40,
+            physicalMax: 84,
+            attacksPerSecond: 1.4,
+            critChance: 10,
+            weaponType: 'Quarterstaff',
+            twoHanded: true,
+          },
+          implicit: '+(10-14)% to Chaos Resistance',
+        },
+      },
+      {
+        name: 'Titanium Spirit Shield',
+        entry: {
+          itemType: 'Shield',
+          craftTags: ['armour', 'focus', 'int_armour', 'shield'],
+          armour: { energyShield: 77, blockChance: 25 },
+        },
+      },
+      {
+        name: 'Antler Focus',
+        entry: {
+          itemType: 'Focus',
+          craftTags: ['armour', 'focus', 'int_armour'],
+          armour: { energyShield: 54 },
+        },
+      },
+      {
+        name: 'Plated Buckler',
+        entry: {
+          itemType: 'Shield',
+          craftTags: ['armour', 'buckler', 'dex_armour', 'shield'],
+          armour: { evasion: 140, blockChance: 20 },
+        },
+      },
+      {
+        name: 'Sacramental Robe',
+        entry: {
+          itemType: 'Body Armour',
+          craftTags: ['armour', 'body_armour', 'int_armour'],
+          armour: { energyShield: 210 },
+        },
+      },
+      {
+        name: 'Runic Crown',
+        entry: {
+          itemType: 'Helmet',
+          craftTags: ['armour', 'helmet', 'ward_armour'],
+          armour: { ward: 189 },
+        },
+      },
+      {
+        name: 'Amethyst Ring',
+        entry: {
+          itemType: 'Ring',
+          craftTags: ['ring'],
+          implicit: '+(17-23)% to Chaos Resistance',
+        },
+      },
+    ];
+    const label = (name: string) =>
+      ({
+        'Dueling Wand': '决斗法杖',
+        'Sinister Quarterstaff': '邪恶节杖',
+        'Titanium Spirit Shield': '钛金灵盾',
+        'Antler Focus': '鹿角法器',
+        'Plated Buckler': '嵌板轻盾',
+        'Sacramental Robe': '圣礼长袍',
+        'Runic Crown': '符文之冠',
+        'Amethyst Ring': '紫晶戒指',
+      })[name] ?? name;
+
+    // PoE 1 Spirit Shield with both `shield` & `focus` tags stays `shield`; PoE 2 Antler Focus is `focus`; Buckler is `buckler`.
+    expect(getBaseSubtypeKey(richBases[2]!.entry, 'Weapon 2')).toBe('shield');
+    expect(getBaseSubtypeKey(richBases[3]!.entry, 'Weapon 2')).toBe('focus');
+    expect(getBaseSubtypeKey(richBases[4]!.entry, 'Weapon 2')).toBe('buckler');
+    expect(getBaseSubtypeKey(richBases[1]!.entry, 'Weapon 1')).toBe('quarterstaff');
+    expect(getBaseSubtypeKey(richBases[5]!.entry, 'Body Armour')).toBe('es');
+    expect(getBaseSubtypeKey(richBases[6]!.entry, 'Helmet')).toBe('ward');
+    expect(getBaseSubtypeKey(richBases[7]!.entry, 'Ring 1')).toBeNull();
+    // Tag-only weapon fallbacks when itemType metadata is absent
+    expect(getBaseSubtypeKey({ craftTags: ['sceptre', 'weapon'] }, 'Weapon 1')).toBe('sceptre');
+    expect(getBaseSubtypeKey({ craftTags: ['spear', 'weapon'] }, 'Weapon 1')).toBe('spear');
+    expect(getBaseSubtypeKey({ craftTags: ['flail', 'weapon'] }, 'Weapon 1')).toBe('flail');
+
+    // Subtype labels across trilingual locales
+    expect(getBaseSubtypeLabel('quarterstaff', 'zh-CN')).toBe('节杖');
+    expect(getBaseSubtypeLabel('quarterstaff', 'zh-TW')).toBe('細杖');
+    expect(getBaseSubtypeLabel('quarterstaff', 'en')).toBe('Quarterstaff');
+    expect(getBaseSubtypeLabel('buckler', 'zh-TW')).toBe('輕盾');
+
+    // Subtype filtering + synonym/implicit/multi-token search
+    expect(
+      filterBasesForWorkbenchSlot(richBases, 'Weapon 1', 'poe2', '细杖 混沌', 'zh-CN', label).map(
+        (b) => b.name,
+      ),
+    ).toEqual(['Sinister Quarterstaff']);
+    expect(
+      filterBasesForWorkbenchSlot(richBases, 'Weapon 2', 'poe2', '', 'zh-CN', label, 'focus').map(
+        (b) => b.name,
+      ),
+    ).toEqual(['Antler Focus']);
+    expect(
+      filterBasesForWorkbenchSlot(richBases, 'Weapon 2', 'poe2', '轻盾', 'zh-CN', label).map(
+        (b) => b.name,
+      ),
+    ).toEqual(['Plated Buckler']);
+    expect(
+      filterBasesForWorkbenchSlot(richBases, 'Body Armour', 'poe2', '护盾', 'zh-CN', label).map(
+        (b) => b.name,
+      ),
+    ).toEqual(['Sacramental Robe']);
+    expect(
+      filterBasesForWorkbenchSlot(richBases, 'Ring 1', 'poe2', '混沌抗性', 'zh-CN', label).map(
+        (b) => b.name,
+      ),
+    ).toEqual(['Amethyst Ring']);
+    // Cross-locale implicit search: Chinese implicit queries work even when UI locale is 'en' or the opposite Chinese dialect
+    for (const uiLocale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      expect(
+        filterBasesForWorkbenchSlot(richBases, 'Ring 1', 'poe2', '混沌抗性', uiLocale, label).map(
+          (b) => b.name,
+        ),
+      ).toEqual(['Amethyst Ring']);
+    }
+
+    // Subtype option list omits null accessory groups and orders offhands cleanly
+    expect(listBaseSubtypeOptions([richBases[7]!], 'Ring 1', 'zh-CN')).toEqual([]);
+    const w2Bases = filterBasesForWorkbenchSlot(richBases, 'Weapon 2', 'poe2', '', 'zh-CN', label);
+    expect(listBaseSubtypeOptions(w2Bases, 'Weapon 2', 'zh-CN').map((o) => o.key)).toEqual([
+      'shield',
+      'buckler',
+      'focus',
+      'wand',
+    ]);
+  });
+
+  it('formats concise base stat and cleaned implicit summaries without leaking variant/unscalable markup', () => {
+    const lamentSummary = formatBaseItemSummary(
+      {
+        itemType: 'Amulet',
+        implicit: [
+          '-1 Prefix Modifier allowed',
+          '{variant:1}Grants Skill: Level (1-20) Arctic Armour',
+          '{variant:2}Grants Skill: Level (1-20) Herald of Ash',
+          '{variant:3}Grants Skill: Level (1-20) Herald of Ice',
+        ].join('\n'),
+      },
+      'zh-CN',
+    );
+    expect(lamentSummary.implicit).not.toMatch(/\{variant:|{unscalable}|\[[^|\]]+\|[^\]]+\]/);
+    expect(lamentSummary.implicit).toContain('(+2)');
+
+    const weaponSummary = formatBaseItemSummary(
+      {
+        itemType: 'Quarterstaff',
+        weapon: {
+          physicalMin: 40,
+          physicalMax: 84,
+          elementalDamage: { Lightning: [6, 92] },
+          attacksPerSecond: 1.4,
+          critChance: 10,
+          weaponType: 'Quarterstaff',
+          twoHanded: true,
+        },
+        implicit: '{unscalable}+(10-14)% to [Chaos|Chaos Resistance]',
+      },
+      'en',
+    );
+    expect(weaponSummary.stats).toBe('Phys 40-84 · Light 6-92 · 1.4/s · 10% Crit');
+    expect(weaponSummary.implicit).not.toMatch(/\{unscalable}|\[[^|\]]+\|[^\]]+\]/);
+  });
+
+  it('keeps official PoE 1 & PoE 2 base subtypes accurate with zero markup leaks in summaries', () => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      loadOfficialWorkbenchFixtures(game);
+      const allOfficial = data.listBaseItemsForGame(game);
+      const w1 = filterBasesForWorkbenchSlot(allOfficial, 'Weapon 1', game, '', 'zh-CN', (n) => n);
+      const w2 = filterBasesForWorkbenchSlot(allOfficial, 'Weapon 2', game, '', 'zh-CN', (n) => n);
+      const body = filterBasesForWorkbenchSlot(allOfficial, 'Body Armour', game, '', 'zh-CN', (n) => n);
+      expect(listBaseSubtypeOptions(w1, 'Weapon 1', 'zh-CN').length).toBeGreaterThanOrEqual(8);
+      expect(listBaseSubtypeOptions(body, 'Body Armour', 'zh-CN').length).toBeGreaterThanOrEqual(6);
+
+      const w2Keys = listBaseSubtypeOptions(w2, 'Weapon 2', 'zh-CN').map((o) => o.key);
+      expect(w2Keys).toContain('shield');
+      expect(w2Keys).toContain('quiver');
+      if (game === 'poe1') {
+        expect(w2Keys).not.toContain('focus');
+      } else {
+        expect(w2Keys).toContain('focus');
+        expect(w2Keys).toContain('buckler');
+        // Cross-dialect search: CN query `裂隙` still matches Breach Ring even when displayed in zh-TW or EN
+        const breachMatches = filterBasesForWorkbenchSlot(
+          allOfficial,
+          'Ring 1',
+          'poe2',
+          '裂隙',
+          'zh-TW',
+          (n) => (n === 'Breach Ring' ? '裂痕戒指' : n),
+        );
+        expect(breachMatches.some((b) => b.name === 'Breach Ring')).toBe(true);
+      }
+
+      for (const base of allOfficial) {
+        for (const loc of ['en', 'zh-CN', 'zh-TW'] as const) {
+          const summary = formatBaseItemSummary(base.entry, loc);
+          expect(summary.implicit).not.toMatch(/\{(?:variant|unscalable|tags|range|crafted)/i);
+          expect(summary.implicit).not.toMatch(/\[[^|\]]+\|[^\]]+\]/);
+          expect(summary.implicit).not.toContain('\\n');
+        }
+      }
+      if (game === 'poe2') {
+        expect(getBaseAffixSlotLimits(data.getBaseItemStats('Dusk Ring', 0, 'poe2'))).toEqual({
+          prefixes: 4,
+          suffixes: 2,
+        });
+        expect(getBaseAffixSlotLimits(data.getBaseItemStats('Gloam Ring', 0, 'poe2'))).toEqual({
+          prefixes: 2,
+          suffixes: 4,
+        });
+        expect(getBaseAffixSlotLimits(data.getBaseItemStats('Penumbra Ring', 0, 'poe2'))).toEqual({
+          prefixes: 5,
+          suffixes: 1,
+        });
+        expect(getBaseAffixSlotLimits(data.getBaseItemStats('Tenebrous Ring', 0, 'poe2'))).toEqual({
+          prefixes: 1,
+          suffixes: 5,
+        });
+        expect(getBaseAffixSlotLimits(data.getBaseItemStats('Absent Amulet', 0, 'poe2'))).toEqual({
+          prefixes: 2,
+          suffixes: 2,
+        });
+        // Cross-dialect implicit search on Penumbra Ring works in EN, zh-CN, and zh-TW UI
+        for (const uiLocale of ['en', 'zh-CN', 'zh-TW'] as const) {
+          for (const query of ['允许的前缀', '允許的前綴', '+2 Prefix']) {
+            const matches = filterBasesForWorkbenchSlot(
+              allOfficial,
+              'Ring 1',
+              'poe2',
+              query,
+              uiLocale,
+              (n) => n,
+            );
+            expect(matches.some((b) => b.name === 'Penumbra Ring')).toBe(true);
+          }
+        }
+        // Variant 2+ implicit lines (e.g. Lament Amulet Herald of Ash) remain searchable
+        const lamentHits = filterBasesForWorkbenchSlot(
+          allOfficial,
+          'Amulet',
+          'poe2',
+          'Herald of Ash',
+          'en',
+          (n) => n,
+        );
+        expect(lamentHits.some((b) => b.name === 'Lament Amulet')).toBe(true);
+
+        // Crafting multi-variant bases (Absent / Lament / Portent Amulet) emits only 1 active variant
+        // skill without `{variant:N}` tags and preserves all implicits across PoB text round-trip.
+        for (const [amuletName, expectedImplicits] of [
+          ['Absent Amulet', 3],
+          ['Lament Amulet', 2],
+          ['Portent Amulet', 2],
+        ] as const) {
+          const baseEntry = data.getBaseItemStats(amuletName, 0, 'poe2');
+          const crafted = buildCraftedRareItem({
+            baseName: amuletName,
+            baseEntry,
+            slot: 'Amulet',
+            quality: 20,
+            affixes: [],
+          });
+          expect(crafted.implicits).toHaveLength(expectedImplicits);
+          expect(crafted.implicits.join('\n')).not.toMatch(/\{variant:|\{unscalable\}|\\n/);
+          const roundTrip = parseItemText(formatItemToPobText(crafted, 'poe2'), 'rt-amulet', 'poe2');
+          expect(roundTrip?.implicits).toEqual(
+            crafted.implicits.map((line) => interpolateAffixTemplate(line, 50)),
+          );
+        }
+      } else {
+        expect(getBaseAffixSlotLimits(data.getBaseItemStats('Cogwork Ring', 0, 'poe1'))).toEqual({
+          prefixes: 2,
+          suffixes: 4,
+        });
+        expect(getBaseAffixSlotLimits(data.getBaseItemStats('Composite Ring', 0, 'poe1'))).toEqual({
+          prefixes: 6,
+          suffixes: 0,
+        });
+        expect(getBaseAffixSlotLimits(data.getBaseItemStats('Ratcheting Ring', 0, 'poe1'))).toEqual({
+          prefixes: 0,
+          suffixes: 6,
+        });
+        expect(getBaseAffixSlotLimits(data.getBaseItemStats('Simplex Amulet', 0, 'poe1'))).toEqual({
+          prefixes: 1,
+          suffixes: 2,
+        });
+      }
+    }
+  });
 });
 
 describe('workbench rendering contract', () => {
@@ -542,6 +907,8 @@ describe('workbench rendering contract', () => {
       expect(html.match(/data-testid="workbench-suffix-slot-[012]"/g)).toHaveLength(3);
       for (const id of [
         'rare-workbench',
+        'workbench-base-picker',
+        'workbench-base-summary',
         'workbench-prefix-list',
         'workbench-suffix-list',
         'workbench-equip-btn',
@@ -550,6 +917,11 @@ describe('workbench rendering contract', () => {
       ]) {
         expect(html).toContain(`data-testid="${id}"`);
       }
+      expect(html).toContain('data-testid="workbench-add-prefix-slot"');
+      expect(html).toContain('data-testid="workbench-add-suffix-slot"');
+      expect(html).toContain('data-base-name="Leather Belt"');
+      expect(html).toContain('data-base-count="1"');
+      expect(html).not.toContain('data-testid="workbench-base-select"');
       expect(html).toContain('(1 bases)');
       expect(html).not.toContain('xl:grid-cols-2');
       expect(html).toContain(game === 'poe1' ? 'value="crafted"' : 'value="abyss"');
@@ -557,6 +929,107 @@ describe('workbench rendering contract', () => {
       expect(html).not.toContain('value="corrupted"');
     },
   );
+  it('renders localized base subtype badge and stats summary on the searchable base picker trigger', () => {
+    const previous = useWebPobStore.getState();
+    vi.spyOn(webStore, 'useWebPobStore').mockReturnValue({
+      ...previous,
+      build: data.getSampleBuild('poe2'),
+      locale: 'zh-CN',
+    });
+    const html = renderToStaticMarkup(
+      createElement(RareWorkbenchPanel, {
+        selectedSlot: 'Weapon 1',
+        allBases: [
+          {
+            name: 'Sinister Quarterstaff',
+            entry: {
+              itemType: 'Quarterstaff',
+              craftTags: ['warstaff', 'two_hand_weapon', 'weapon'],
+              weapon: {
+                physicalMin: 40,
+                physicalMax: 84,
+                attacksPerSecond: 1.4,
+                critChance: 10,
+                weaponType: 'Quarterstaff',
+                twoHanded: true,
+              },
+            },
+          },
+          {
+            name: 'Dueling Wand',
+            entry: {
+              itemType: 'Wand',
+              craftTags: ['wand', 'one_hand_weapon', 'weapon'],
+            },
+          },
+        ],
+        onEquipped: () => {},
+        compact: true,
+      }),
+    );
+    expect(html).toContain('data-testid="workbench-base-picker"');
+    expect(html).toContain('data-base-count="2"');
+    expect(html).toContain('节杖');
+    expect(html).toContain('物理 40-84');
+  });
+  it('renders base-specific expanded Prefix/Suffix counts for PoE 2 Penumbra Ring (5P/1S) and PoE 1 Composite Ring (6P/0S)', () => {
+    const previous = useWebPobStore.getState();
+    vi.spyOn(webStore, 'useWebPobStore').mockReturnValue({
+      ...previous,
+      build: data.getSampleBuild('poe2'),
+      locale: 'zh-CN',
+    });
+    const penumbraHtml = renderToStaticMarkup(
+      createElement(RareWorkbenchPanel, {
+        selectedSlot: 'Ring 1',
+        allBases: [
+          {
+            name: 'Penumbra Ring',
+            entry: {
+              itemType: 'Ring',
+              craftTags: ['ring'],
+              implicit: '+2 Prefix Modifiers allowed\n-2 Suffix Modifiers allowed',
+            },
+          },
+        ],
+        onEquipped: () => {},
+        compact: true,
+      }),
+    );
+    expect(penumbraHtml.match(/data-testid="workbench-prefix-slot-\d+"/g)).toHaveLength(5);
+    expect(penumbraHtml.match(/data-testid="workbench-suffix-slot-\d+"/g)).toHaveLength(1);
+    expect(penumbraHtml).toContain('data-testid="workbench-prefix-base-cap"');
+    expect(penumbraHtml).toContain('基底 5');
+    expect(penumbraHtml).toContain('data-testid="workbench-add-prefix-slot"');
+
+    vi.spyOn(webStore, 'useWebPobStore').mockReturnValue({
+      ...previous,
+      build: data.getSampleBuild('poe1'),
+      locale: 'en',
+    });
+    const compositeHtml = renderToStaticMarkup(
+      createElement(RareWorkbenchPanel, {
+        selectedSlot: 'Ring 1',
+        allBases: [
+          {
+            name: 'Composite Ring',
+            entry: {
+              itemType: 'Ring',
+              craftTags: ['ring'],
+              implicit: '+3 Prefix Modifiers allowed\n-3 Suffix Modifiers allowed',
+            },
+          },
+        ],
+        onEquipped: () => {},
+        compact: true,
+      }),
+    );
+    expect(compositeHtml.match(/data-testid="workbench-prefix-slot-\d+"/g)).toHaveLength(6);
+    expect(compositeHtml.match(/data-testid="workbench-suffix-slot-\d+"/g)).toBeNull();
+    expect(compositeHtml).not.toContain('data-testid="workbench-add-prefix-slot"');
+    expect(compositeHtml).toContain('data-testid="workbench-add-suffix-slot"');
+    expect(compositeHtml).toContain('allows 0 suffixes by default');
+  });
   it('shows official tier choices on the right of filled slots', () => {
     const previous = useWebPobStore.getState();
     vi.spyOn(webStore, 'useWebPobStore').mockReturnValue({

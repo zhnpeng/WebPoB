@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Hammer, Plus, Wrench, X } from 'lucide-react';
+import { Check, ChevronDown, Hammer, Plus, Search, Wrench, X } from 'lucide-react';
 import type { EquipmentSlotId, Item } from '@webpob/core';
 import {
   hasOfficialCraftModsLoaded,
@@ -16,10 +16,15 @@ import { useWebPobStore } from '../store/useWebPobStore';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
 import { resolveLocalizedBaseName } from '../utils/itemDisplayName';
 import {
+  appendWorkbenchSlot,
   buildCraftedRareItem,
   clampRollPct,
   createActiveAffixFromFamily,
   filterBasesForWorkbenchSlot,
+  formatBaseItemSummary,
+  getBaseAffixSlotLimits,
+  getBaseSubtypeKey,
+  getBaseSubtypeLabel,
   getCatalystLabel,
   getCatalystScaleForTags,
   getCraftCategoryForSlot,
@@ -29,9 +34,14 @@ import {
   getFallbackFamiliesForSlot,
   interpolateAffixTemplate,
   isCatalystSlot,
+  listBaseSubtypeOptions,
   loadEquippedItemIntoWorkbench,
   localizeWorkbenchPreview,
   matchesLoadEquippedRequest,
+  MAX_PREFIXES,
+  MAX_SUFFIXES,
+  MAX_WORKBENCH_AFFIX_SLOTS,
+  removeWorkbenchSlot,
   setSlotAffix,
   switchAffixTier,
   templateHasRollRange,
@@ -39,6 +49,8 @@ import {
   type ActiveCorruptedImplicit,
   type ActiveWorkbenchAffix,
   type AffixKind,
+  type BaseItemSummary,
+  type BaseSubtypeKey,
   type LoadedWorkbenchState,
   type LoadEquippedRequest,
   type WorkbenchSlotEntry,
@@ -105,9 +117,22 @@ export function RareWorkbenchPanel({
   const text = (zh: string, en: string, tw?: string) =>
     locale === 'zh-TW' && tw ? tw : uiText(locale, zh, en);
   const [craftOpen, setCraftOpen] = useState(defaultOpen);
-  const [draft, setDraft] = useState(() => cleanState(build.game, selectedSlot));
+  const [draft, setDraft] = useState(() => {
+    const initialBase = filterBasesForWorkbenchSlot(
+      allBases,
+      selectedSlot,
+      build.game,
+      '',
+      locale,
+      (name) => resolveLocalizedBaseName(name, locale, build.game),
+    )[0];
+    return cleanState(build.game, selectedSlot, initialBase?.entry);
+  });
   const [isPristineDefault, setIsPristineDefault] = useState(true);
+  const [basePickerOpen, setBasePickerOpen] = useState(false);
   const [baseSearch, setBaseSearch] = useState('');
+  const [baseSubtype, setBaseSubtype] = useState<BaseSubtypeKey | 'all'>('all');
+  const [baseActiveIndex, setBaseActiveIndex] = useState(0);
   const [revision, setRevision] = useState(0);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [search, setSearch] = useState('');
@@ -115,6 +140,9 @@ export function RareWorkbenchPanel({
   const [feedback, setFeedback] = useState('');
   const submenuRef = useRef<HTMLDivElement>(null);
   const pickerButtonRef = useRef<HTMLButtonElement | null>(null);
+  const baseSubmenuRef = useRef<HTMLDivElement>(null);
+  const basePickerButtonRef = useRef<HTMLButtonElement | null>(null);
+  const baseListboxRef = useRef<HTMLDivElement>(null);
   const lastHandledRequest = useRef<number | null>(null);
   const context = useRef(`${build.game}:${selectedSlot}`);
   const hydratedDefaultKey = useRef('');
@@ -128,14 +156,24 @@ export function RareWorkbenchPanel({
       ),
     [allBases, selectedSlot, build.game, locale],
   );
+  const baseSubtypeOptions = useMemo(
+    () => listBaseSubtypeOptions(slotBases, selectedSlot, locale),
+    [slotBases, selectedSlot, locale],
+  );
   const filteredBases = useMemo(
     () =>
-      filterBasesForWorkbenchSlot(allBases, selectedSlot, build.game, baseSearch, locale, (name) =>
-        resolveLocalizedBaseName(name, locale, build.game),
+      filterBasesForWorkbenchSlot(
+        slotBases,
+        selectedSlot,
+        build.game,
+        baseSearch,
+        locale,
+        (name) => resolveLocalizedBaseName(name, locale, build.game),
+        baseSubtype,
       ),
-    [allBases, selectedSlot, build.game, baseSearch, locale],
+    [slotBases, selectedSlot, build.game, baseSearch, locale, baseSubtype],
   );
-  // Search changes the menu options, never the selected base or its simulated stats.
+  // Search and subtype filters narrow the base menu without altering the selected base.
   const effectiveBase =
     slotBases.find((base) => base.name === draft.baseName) ??
     (draft.sourceItemName && draft.baseName
@@ -144,6 +182,43 @@ export function RareWorkbenchPanel({
           entry: {},
         })
       : slotBases[0]);
+  const effectiveBaseSubtype = effectiveBase
+    ? getBaseSubtypeKey(effectiveBase.entry, selectedSlot)
+    : null;
+  const effectiveBaseSummary = useMemo(
+    () =>
+      effectiveBase
+        ? formatBaseItemSummary(effectiveBase.entry, locale)
+        : { stats: '', implicit: '' },
+    [effectiveBase, locale],
+  );
+  const baseAffixLimits = useMemo(
+    () =>
+      getBaseAffixSlotLimits(
+        effectiveBase?.entry,
+        draft.sourceItemName &&
+          (draft.preservedImplicits.length > 0 ||
+            Boolean(draft.corruptedImplicit) ||
+            Boolean(draft.sourceCorrupted))
+          ? draft.preservedImplicits
+          : undefined,
+      ),
+    [
+      effectiveBase?.entry,
+      draft.sourceItemName,
+      draft.preservedImplicits,
+      draft.corruptedImplicit,
+      draft.sourceCorrupted,
+    ],
+  );
+  const baseSummaries = useMemo(() => {
+    const map = new Map<string, BaseItemSummary>();
+    if (!basePickerOpen) return map;
+    for (const base of slotBases) {
+      map.set(base.name, formatBaseItemSummary(base.entry, locale));
+    }
+    return map;
+  }, [basePickerOpen, slotBases, locale]);
 
   useEffect(() => {
     let cancelled = false;
@@ -167,7 +242,9 @@ export function RareWorkbenchPanel({
       context.current = next;
       setDraft(cleanState(build.game, selectedSlot, slotBases[0]?.entry));
       setIsPristineDefault(true);
+      setBasePickerOpen(false);
       setBaseSearch('');
+      setBaseSubtype('all');
       setPicker(null);
       setPools({});
       setFeedback('');
@@ -194,7 +271,9 @@ export function RareWorkbenchPanel({
     const baseEntry = allBases.find((base) => base.name === equippedItem.baseName)?.entry;
     setDraft(loadEquippedItemIntoWorkbench(equippedItem, build.game, selectedSlot, baseEntry));
     setIsPristineDefault(false);
+    setBasePickerOpen(false);
     setBaseSearch('');
+    setBaseSubtype('all');
     setPicker(null);
     setPools({});
     setCraftOpen(true);
@@ -245,6 +324,43 @@ export function RareWorkbenchPanel({
       document.removeEventListener('keydown', onKey);
     };
   }, [picker]);
+  useEffect(() => {
+    if (!basePickerOpen) return;
+    const close = () => {
+      setBasePickerOpen(false);
+      basePickerButtonRef.current?.focus();
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !baseSubmenuRef.current?.contains(event.target) &&
+        !basePickerButtonRef.current?.contains(event.target)
+      ) {
+        setBasePickerOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close();
+      }
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [basePickerOpen]);
+  useEffect(() => {
+    if (!basePickerOpen) return;
+    if (baseSearch || baseSubtype !== 'all') {
+      setBaseActiveIndex(0);
+      return;
+    }
+    const selectedIdx = filteredBases.findIndex((base) => base.name === effectiveBase?.name);
+    setBaseActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
+  }, [basePickerOpen, baseSearch, baseSubtype, filteredBases, effectiveBase?.name]);
 
   const families = useMemo(() => {
     const query = (kind: CraftModKind) =>
@@ -329,12 +445,75 @@ export function RareWorkbenchPanel({
       [key]: setSlotAffix(previous[key], index, affix),
     }));
   };
+  const addExtraSlot = (kind: AffixKind) => {
+    const key = kind === 'prefix' ? 'prefixes' : 'suffixes';
+    setIsPristineDefault(false);
+    setDraft((previous) => ({
+      ...previous,
+      [key]: appendWorkbenchSlot(previous[key], MAX_WORKBENCH_AFFIX_SLOTS),
+    }));
+  };
+  const removeSlotAt = (kind: AffixKind, index: number, minSlots: number) => {
+    const key = kind === 'prefix' ? 'prefixes' : 'suffixes';
+    setIsPristineDefault(false);
+    setDraft((previous) => ({
+      ...previous,
+      [key]: removeWorkbenchSlot(previous[key], index, minSlots),
+    }));
+    setPicker((previous) => {
+      if (!previous || previous.kind !== kind) return previous;
+      if (previous.index === index) return null;
+      return previous.index > index ? { ...previous, index: previous.index - 1 } : previous;
+    });
+    setPools((previous) => {
+      const next: Record<string, Pool> = {};
+      const prefixKey = `${kind}-`;
+      for (const [entryKey, value] of Object.entries(previous)) {
+        if (!entryKey.startsWith(prefixKey)) {
+          next[entryKey] = value;
+          continue;
+        }
+        const slotIndex = Number(entryKey.slice(prefixKey.length));
+        if (!Number.isInteger(slotIndex) || slotIndex === index) continue;
+        next[`${kind}-${slotIndex > index ? slotIndex - 1 : slotIndex}`] = value;
+      }
+      return next;
+    });
+  };
   const openPicker = (kind: CraftModKind, index: number, button: HTMLButtonElement) => {
     pickerButtonRef.current = button;
+    setBasePickerOpen(false);
     setSearch('');
     setPicker((previous) =>
       previous?.kind === kind && previous.index === index ? null : { kind, index },
     );
+  };
+  const selectBase = (baseName: string) => {
+    // Reselecting the already-active base closes the menu without discarding the current draft.
+    if (baseName !== effectiveBase?.name) {
+      const nextBase = slotBases.find((base) => base.name === baseName);
+      setDraft((previous) => ({
+        ...cleanState(build.game, selectedSlot, nextBase?.entry),
+        baseName,
+        quality: previous.quality,
+      }));
+      setIsPristineDefault(true);
+      setPicker(null);
+      setPools({});
+    }
+    setBasePickerOpen(false);
+    setBaseSearch('');
+    setBaseSubtype('all');
+    basePickerButtonRef.current?.focus();
+  };
+  const moveBaseActiveIndex = (nextIndex: number) => {
+    if (filteredBases.length === 0) return;
+    const clamped = Math.max(0, Math.min(filteredBases.length - 1, nextIndex));
+    setBaseActiveIndex(clamped);
+    const optionEl = baseListboxRef.current?.querySelector<HTMLElement>(
+      `#workbench-base-option-${clamped}`,
+    );
+    optionEl?.scrollIntoView({ block: 'nearest' });
   };
   const preview = (template: string, roll = 50, scale = 1) =>
     localizeWorkbenchPreview(interpolateAffixTemplate(template, roll, scale), locale);
@@ -514,18 +693,98 @@ export function RareWorkbenchPanel({
   };
   const renderSlots = (kind: AffixKind) => {
     const slots = kind === 'prefix' ? draft.prefixes : draft.suffixes;
+    const defaultCap = kind === 'prefix' ? baseAffixLimits.prefixes : baseAffixLimits.suffixes;
+    const standardCap = kind === 'prefix' ? MAX_PREFIXES : MAX_SUFFIXES;
     return (
       <section
         data-testid={`workbench-${kind}-list`}
         className="rounded-md border border-[#293148] bg-[#0b0e17] p-2.5 space-y-2 min-w-0"
       >
-        <div className="flex items-center justify-between text-[11px]">
-          <strong className={kind === 'prefix' ? 'text-sky-300' : 'text-amber-300'}>
-            {kind === 'prefix' ? text('前缀', 'Prefixes') : text('后缀', 'Suffixes')}
-          </strong>
-          <span className="text-zinc-500">{slots.filter(Boolean).length}/3</span>
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <strong className={kind === 'prefix' ? 'text-sky-300' : 'text-amber-300'}>
+              {kind === 'prefix' ? text('前缀', 'Prefixes', '前綴') : text('后缀', 'Suffixes', '後綴')}
+            </strong>
+            <span className="text-zinc-500 font-mono">
+              {slots.filter(Boolean).length}/{slots.length}
+            </span>
+            {defaultCap !== standardCap && (
+              <span
+                data-testid={`workbench-${kind}-base-cap`}
+                className="rounded border border-indigo-400/35 bg-indigo-500/10 px-1 py-0.5 text-[9px] text-indigo-200"
+              >
+                {text(`基底 ${defaultCap}`, `Base ${defaultCap}`)}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {slots.length > defaultCap && (
+              <button
+                type="button"
+                data-testid={`workbench-remove-${kind}-slot`}
+                aria-label={
+                  kind === 'prefix'
+                    ? text('减少前缀槽位', 'Remove extra prefix slot', '減少前綴槽位')
+                    : text('减少后缀槽位', 'Remove extra suffix slot', '減少後綴槽位')
+                }
+                title={
+                  kind === 'prefix'
+                    ? text('减少 1 个扩展前缀槽位', 'Remove last extra prefix slot', '減少 1 個擴展前綴槽位')
+                    : text('减少 1 个扩展后缀槽位', 'Remove last extra suffix slot', '減少 1 個擴展後綴槽位')
+                }
+                onClick={() => removeSlotAt(kind, slots.length - 1, defaultCap)}
+                className={`${buttonClass} !px-1.5 !py-0.5 !text-[10px] text-zinc-400 hover:text-rose-300`}
+              >
+                −
+              </button>
+            )}
+            {slots.length < MAX_WORKBENCH_AFFIX_SLOTS && (
+              <button
+                type="button"
+                data-testid={`workbench-add-${kind}-slot`}
+                title={
+                  kind === 'prefix'
+                    ? text(
+                        `新增前缀槽位（最多 ${MAX_WORKBENCH_AFFIX_SLOTS} 条，适配额外前缀工艺或特殊基底）`,
+                        `Add prefix slot (up to ${MAX_WORKBENCH_AFFIX_SLOTS}, e.g. PoE 2 extra prefix or special bases)`,
+                        `新增前綴槽位（最多 ${MAX_WORKBENCH_AFFIX_SLOTS} 條，適配額外前綴工藝或特殊基底）`,
+                      )
+                    : text(
+                        `新增后缀槽位（最多 ${MAX_WORKBENCH_AFFIX_SLOTS} 条，适配额外后缀工艺或特殊基底）`,
+                        `Add suffix slot (up to ${MAX_WORKBENCH_AFFIX_SLOTS}, e.g. PoE 2 extra suffix or special bases)`,
+                        `新增後綴槽位（最多 ${MAX_WORKBENCH_AFFIX_SLOTS} 條，適配額外後綴工藝或特殊基底）`,
+                      )
+                }
+                onClick={() => addExtraSlot(kind)}
+                className={`${buttonClass} inline-flex items-center gap-0.5 !px-1.5 !py-0.5 !text-[10px] ${
+                  kind === 'prefix'
+                    ? 'text-sky-200 border-sky-500/40'
+                    : 'text-amber-200 border-amber-500/40'
+                }`}
+              >
+                <Plus className="w-2.5 h-2.5" />
+                {text('槽位', 'Slot')}
+              </button>
+            )}
+          </div>
         </div>
+        {slots.length === 0 && (
+          <p className="rounded border border-dashed border-[#2b344b] px-2.5 py-2 text-[10px] text-zinc-500">
+            {kind === 'prefix'
+              ? text(
+                  '该基底默认允许 0 条前缀，可点击上方「+ 槽位」手动扩展',
+                  'This base allows 0 prefixes by default. Click "+ Slot" above to expand.',
+                  '該基底預設允許 0 條前綴，可點擊上方「+ 槽位」手動擴展',
+                )
+              : text(
+                  '该基底默认允许 0 条后缀，可点击上方「+ 槽位」手动扩展',
+                  'This base allows 0 suffixes by default. Click "+ Slot" above to expand.',
+                  '該基底預設允許 0 條後綴，可點擊上方「+ 槽位」手動擴展',
+                )}
+          </p>
+        )}
         {slots.map((affix, index) => {
+          const isExtraSlot = index >= defaultCap;
           const family = families[kind].find(
             (entry) => entry.id === (affix?.familyId ?? affix?.defId),
           );
@@ -581,6 +840,18 @@ export function RareWorkbenchPanel({
                         : text('选择后缀词缀...', 'Pick Suffix...')}
                   </span>
                 </button>
+                {!affix && isExtraSlot && (
+                  <button
+                    type="button"
+                    data-testid={`workbench-remove-slot-${kind}-${index}`}
+                    aria-label={text('移除扩展槽位', 'Remove extra slot', '移除擴展槽位')}
+                    title={text('移除该扩展槽位', 'Remove this extra slot', '移除該擴展槽位')}
+                    className="p-1 text-zinc-500 hover:text-rose-300 cursor-pointer shrink-0"
+                    onClick={() => removeSlotAt(kind, index, defaultCap)}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
                 {affix && (
                   <div className="flex items-center gap-1 ml-auto min-w-0">
                     {family && family.tiers.length > 1 && (
@@ -677,7 +948,9 @@ export function RareWorkbenchPanel({
             onClick={() => {
               setDraft(cleanState(build.game, selectedSlot, effectiveBase?.entry));
               setIsPristineDefault(true);
+              setBasePickerOpen(false);
               setBaseSearch('');
+              setBaseSubtype('all');
               setPicker(null);
               setPools({});
               setFeedback('');
@@ -691,6 +964,7 @@ export function RareWorkbenchPanel({
             aria-expanded={craftOpen}
             onClick={() => {
               setCraftOpen((open) => !open);
+              setBasePickerOpen(false);
               setPicker(null);
             }}
           >
@@ -710,59 +984,282 @@ export function RareWorkbenchPanel({
       )}
       {craftOpen && (
         <div className="space-y-3 text-xs border-t border-[#293148] pt-3 min-w-0">
-          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] gap-2">
-            <input
-              value={baseSearch}
-              onChange={(event) => setBaseSearch(event.target.value)}
-              placeholder={text('搜索基底...', 'Filter base item...')}
-              aria-label={text('搜索基底', 'Search bases')}
-              className={inputClass}
-            />
-            <select
-              data-testid="workbench-base-select"
-              value={effectiveBase?.name ?? ''}
-              className={inputClass}
-              aria-label={text('装备基底', 'Item base')}
-              onChange={(event) => {
-                const nextBase = slotBases.find((base) => base.name === event.target.value);
-                setDraft((previous) => ({
-                  ...cleanState(build.game, selectedSlot, nextBase?.entry),
-                  baseName: event.target.value,
-                  quality: previous.quality,
-                }));
-                setIsPristineDefault(true);
-                setPicker(null);
-              }}
-            >
-              {effectiveBase && !filteredBases.some((base) => base.name === effectiveBase.name) && (
-                <option value={effectiveBase.name}>{labelBase(effectiveBase.name)}</option>
-              )}
-              {filteredBases.map((base) => (
-                <option key={base.name} value={base.name}>
-                  {labelBase(base.name)}
-                </option>
-              ))}
-            </select>
-            <label className="flex items-center gap-2 rounded border border-[#293148] px-2 py-1 text-zinc-400">
-              {text('品质', 'Quality')}
-              <input
-                type="number"
-                min={0}
-                max={30}
-                value={draft.quality}
-                onChange={(event) =>
-                  setDraft((previous) => ({
-                    ...previous,
-                    quality: Math.max(0, Math.min(30, Number(event.target.value) || 0)),
-                  }))
-                }
-                className={`${inputClass} w-14 !px-1`}
-              />
-            </label>
+          <div className="space-y-2 min-w-0">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
+              <button
+                ref={basePickerButtonRef}
+                type="button"
+                data-testid="workbench-base-picker"
+                data-base-name={effectiveBase?.name ?? ''}
+                data-base-count={slotBases.length}
+                aria-expanded={basePickerOpen}
+                aria-haspopup="listbox"
+                aria-label={text('选择装备基底', 'Select item base', '選擇裝備基底')}
+                onClick={() => {
+                  setPicker(null);
+                  setBasePickerOpen((open) => !open);
+                }}
+                className="pob-input flex-1 min-w-0 rounded px-2.5 py-1.5 text-xs flex items-center justify-between gap-2 text-left hover:border-yellow-400/60 cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  {effectiveBaseSubtype && (
+                    <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200 shrink-0">
+                      {getBaseSubtypeLabel(effectiveBaseSubtype, locale)}
+                    </span>
+                  )}
+                  <span className="truncate font-medium text-zinc-100 min-w-0">
+                    {effectiveBase
+                      ? labelBase(effectiveBase.name)
+                      : text('选择基底...', 'Select base...', '選擇基底...')}
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-zinc-400 shrink-0 transition-transform ${basePickerOpen ? 'rotate-180 text-yellow-300' : ''}`}
+                />
+              </button>
+              <label className="flex items-center gap-1.5 rounded border border-[#293148] px-2 py-1 text-zinc-400 shrink-0">
+                {text('品质', 'Quality', '品質')}
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  value={draft.quality}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      quality: Math.max(0, Math.min(30, Number(event.target.value) || 0)),
+                    }))
+                  }
+                  className={`${inputClass} w-14 !px-1`}
+                />
+              </label>
+            </div>
+            {!basePickerOpen && (effectiveBaseSummary.stats || effectiveBaseSummary.implicit) && (
+              <div
+                data-testid="workbench-base-summary"
+                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-[10px] min-w-0"
+              >
+                {effectiveBaseSummary.stats && (
+                  <span className="font-mono text-zinc-400">{effectiveBaseSummary.stats}</span>
+                )}
+                {effectiveBaseSummary.implicit && (
+                  <span className="text-sky-300/90 break-words">
+                    {effectiveBaseSummary.implicit}
+                  </span>
+                )}
+              </div>
+            )}
+            {basePickerOpen && (
+              <div
+                ref={baseSubmenuRef}
+                data-testid="workbench-base-submenu"
+                className="rounded-md border border-yellow-500/35 bg-[#0b101d] p-2 space-y-2 min-w-0 w-full"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      autoFocus
+                      role="combobox"
+                      aria-expanded={true}
+                      aria-controls="workbench-base-listbox"
+                      aria-autocomplete="list"
+                      aria-activedescendant={
+                        filteredBases[baseActiveIndex]
+                          ? `workbench-base-option-${baseActiveIndex}`
+                          : undefined
+                      }
+                      data-testid="workbench-base-search"
+                      value={baseSearch}
+                      onChange={(event) => setBaseSearch(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                        if (event.key === 'ArrowDown') {
+                          event.preventDefault();
+                          moveBaseActiveIndex(baseActiveIndex + 1);
+                        } else if (event.key === 'ArrowUp') {
+                          event.preventDefault();
+                          moveBaseActiveIndex(baseActiveIndex - 1);
+                        } else if (event.key === 'Home') {
+                          event.preventDefault();
+                          moveBaseActiveIndex(0);
+                        } else if (event.key === 'End') {
+                          event.preventDefault();
+                          moveBaseActiveIndex(filteredBases.length - 1);
+                        } else if (event.key === 'Enter' && filteredBases.length > 0) {
+                          event.preventDefault();
+                          const target =
+                            filteredBases[baseActiveIndex] ?? filteredBases[0];
+                          if (target) selectBase(target.name);
+                        }
+                      }}
+                      aria-label={text('搜索基底或底材', 'Search base or item type', '搜尋基底或底材')}
+                      placeholder={text(
+                        '搜索基底 / 底材 / 词缀（如 法杖、护盾）...',
+                        'Search base, type, or implicit...',
+                        '搜尋基底 / 底材 / 詞綴（如 法杖、護盾）...',
+                      )}
+                      className={`${inputClass} w-full !pl-7 ${baseSearch ? '!pr-7' : ''}`}
+                    />
+                    {baseSearch && (
+                      <button
+                        type="button"
+                        aria-label={text('清空基底搜索', 'Clear base search', '清空基底搜尋')}
+                        onClick={() => setBaseSearch('')}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                  <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                    {filteredBases.length}/{slotBases.length}
+                  </span>
+                  <button
+                    type="button"
+                    className={`${buttonClass} shrink-0`}
+                    aria-label={text('关闭基底菜单', 'Close base menu', '關閉基底選單')}
+                    onClick={() => {
+                      setBasePickerOpen(false);
+                      basePickerButtonRef.current?.focus();
+                    }}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+                {baseSubtypeOptions.length >= 2 && (
+                  <div
+                    data-testid="workbench-base-subtypes"
+                    className="flex flex-wrap items-center gap-1 min-w-0"
+                  >
+                    <button
+                      type="button"
+                      data-testid="workbench-base-subtype-all"
+                      aria-pressed={baseSubtype === 'all'}
+                      onClick={() => setBaseSubtype('all')}
+                      className={`${buttonClass} !px-1.5 !py-0.5 !text-[10px] ${
+                        baseSubtype === 'all'
+                          ? 'text-yellow-200 border-yellow-400/70 bg-yellow-500/10'
+                          : 'text-zinc-400'
+                      }`}
+                    >
+                      {text('全部底材', 'All Types', '全部底材')} ({slotBases.length})
+                    </button>
+                    {baseSubtypeOptions.map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        data-testid={`workbench-base-subtype-${opt.key}`}
+                        aria-pressed={baseSubtype === opt.key}
+                        onClick={() =>
+                          setBaseSubtype((current) => (current === opt.key ? 'all' : opt.key))
+                        }
+                        className={`${buttonClass} !px-1.5 !py-0.5 !text-[10px] ${
+                          baseSubtype === opt.key
+                            ? 'text-yellow-200 border-yellow-400/70 bg-yellow-500/10'
+                            : 'text-zinc-400'
+                        }`}
+                      >
+                        {opt.label} ({opt.count})
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div
+                  ref={baseListboxRef}
+                  id="workbench-base-listbox"
+                  role="listbox"
+                  aria-label={text('可选装备基底', 'Available item bases', '可選裝備基底')}
+                  className="max-h-60 overflow-y-auto space-y-1 min-w-0"
+                >
+                  {filteredBases.map((base, optionIndex) => {
+                    const isSelected = effectiveBase?.name === base.name;
+                    const isActive = optionIndex === baseActiveIndex;
+                    const localized = labelBase(base.name);
+                    const subtype = getBaseSubtypeKey(base.entry, selectedSlot);
+                    const summary = baseSummaries.get(base.name) ?? { stats: '', implicit: '' };
+                    return (
+                      <button
+                        key={base.name}
+                        id={`workbench-base-option-${optionIndex}`}
+                        type="button"
+                        role="option"
+                        tabIndex={-1}
+                        aria-selected={isSelected}
+                        data-testid="workbench-base-option"
+                        data-base-name={base.name}
+                        data-active={isActive ? 'true' : undefined}
+                        onMouseEnter={() => setBaseActiveIndex(optionIndex)}
+                        onClick={() => selectBase(base.name)}
+                        className={`w-full text-left rounded border p-1.5 transition cursor-pointer min-w-0 ${
+                          isSelected
+                            ? 'border-yellow-400/70 bg-yellow-500/10'
+                            : isActive
+                              ? 'border-yellow-400/60 bg-[#192236]'
+                              : 'border-[#273148] bg-[#131a29] hover:border-yellow-400/50 hover:bg-[#192236]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1 min-w-0">
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            {isSelected && <Check className="w-3 h-3 text-yellow-300 shrink-0" />}
+                            <span
+                              className={`text-[11px] font-medium break-words ${
+                                isSelected ? 'text-yellow-200' : 'text-zinc-100'
+                              }`}
+                            >
+                              {localized}
+                            </span>
+                            {locale !== 'en' && localized !== base.name && (
+                              <span className="text-[10px] text-zinc-500 truncate">
+                                {base.name}
+                              </span>
+                            )}
+                          </span>
+                          {subtype && baseSubtype === 'all' && (
+                            <span className="rounded border border-zinc-600/40 px-1 py-0.5 text-[9px] text-zinc-400 shrink-0">
+                              {getBaseSubtypeLabel(subtype, locale)}
+                            </span>
+                          )}
+                        </div>
+                        {(summary.stats || summary.implicit) && (
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] min-w-0">
+                            {summary.stats && (
+                              <span className="font-mono text-zinc-400">{summary.stats}</span>
+                            )}
+                            {summary.implicit && (
+                              <span className="text-sky-300/90 break-words">
+                                {summary.implicit}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                  {filteredBases.length === 0 && (
+                    <div className="py-4 text-center space-y-1.5">
+                      <p className="text-zinc-500 text-[11px]">
+                        {text('没有符合条件的基底', 'No matching bases', '沒有符合條件的基底')}
+                      </p>
+                      {(baseSearch || baseSubtype !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBaseSearch('');
+                            setBaseSubtype('all');
+                          }}
+                          className={`${buttonClass} text-amber-200`}
+                        >
+                          {text('清除筛选', 'Clear filters', '清除篩選')}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
-          {filteredBases.length === 0 && (
-            <p className="text-zinc-500">{text('没有符合条件的基底', 'No matching bases')}</p>
-          )}
           {showCatalyst && (
             <div className="flex flex-wrap items-center gap-2 rounded border border-fuchsia-500/25 bg-[#10101b] p-2">
               <span className="text-fuchsia-300 text-[11px]">

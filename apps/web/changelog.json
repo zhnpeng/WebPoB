@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.6.1",
+    "date": "2026-12-06",
+    "notes": {
+      "zh-CN": [
+        "稀有装备制作台基底 / 底材一体化搜索选择器：点击基底下拉菜单即可在可选项内直接搜索（支持简中/繁中/英文基底名、底材类型与基底词缀多关键词匹配，并兼容跨简繁术语如「裂隙/裂痕」「节杖/细杖」）",
+        "按武器类型与护甲防御体系分组筛选底材：武器/副手提供法杖、节杖、战矛、战弩、魔符、盾牌、轻盾、法器等快捷标签，护甲提供护甲/闪避/能量护盾/复合防御筛选，并实时预览基底属性与本地化基底词缀",
+        "前/后缀槽位动态扩展与特殊基底适配：支持手动「+ 槽位 / −」扩展至最多 6 前缀 / 6 后缀（覆盖 PoE 2 额外前缀/后缀工艺），并自动识别暮色/薄暮/半影/暗黑/齿轮/复合等改写前后缀上限的特殊基底；一键载入超额前后缀装备时自动展开全部可编辑槽位"
+      ],
+      "zh-TW": [
+        "稀有裝備製作台基底／底材一體化搜尋選擇器：點擊基底下拉選單即可在可選項內直接搜尋（支援簡中／繁中／英文基底名、底材類型與基底詞綴多關鍵字匹配，並相容跨簡繁術語如「裂痕／裂隙」「細杖／節杖」）",
+        "依武器類型與護甲防禦體系分組篩選底材：武器／副手提供法杖、細杖、戰矛、戰弩、魔符、盾牌、輕盾、法器等快捷標籤，護甲提供護甲／閃避／能量護盾／複合防禦篩選，並即時預覽基底屬性與本地化基底詞綴",
+        "前／後綴槽位動態擴展與特殊基底適配：支援手動「+ 槽位 / −」擴展至最多 6 前綴／6 後綴（覆蓋 PoE 2 額外前綴／後綴工藝），並自動識別暮色／薄暮／半影／暗黑／齒輪／複合等改寫前後綴上限的特殊基底；一鍵載入超額前後綴裝備時自動展開全部可編輯槽位"
+      ],
+      "en": [
+        "Integrated searchable base & item-type picker in the Rare Crafting Bench: search directly inside the open base options by EN/ZH-CN/ZH-TW base name, weapon/armour subtype, or base implicit with multi-token matching",
+        "Subtype & defence-archetype filter pills with live base previews: quickly filter Weapons/Offhands by weapon class (Wand, Quarterstaff, Spear, Crossbow, Talisman, Shield, Buckler, Focus, etc.) and Armour by defence archetype while viewing base stats and cleaned localized implicits",
+        "Dynamic Prefix/Suffix slot expansion & base-cap awareness: expand Prefixes or Suffixes up to 6 slots each via '+ Slot / -' (covering PoE 2 extra prefix/suffix crafts), automatically adapt default slot counts for Dusk/Gloam/Penumbra/Tenebrous/Cogwork/Composite/Ratcheting bases, and auto-expand slots when loading equipped 4+ prefix/suffix items"
+      ]
+    }
+  },
+  {
     "version": "0.6.0",
     "date": "2026-12-06",
     "notes": {

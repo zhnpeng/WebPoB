@@ -2220,8 +2220,74 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
     await cdpClick(cdp, viewport, navButton('裝備'), 'PoE 2 zh-TW Items tab');
     await waitForBrowser(
       cdp,
-      `Boolean(document.querySelector('[data-testid="slot-group-weapons"]') && document.querySelector('[data-testid="slot-group-charms"]') && document.querySelector('[data-testid="workbench-base-select"]')?.options.length > 0)`,
+      `Boolean(document.querySelector('[data-testid="slot-group-weapons"]') && document.querySelector('[data-testid="slot-group-charms"]') && Number(document.querySelector('[data-testid="workbench-base-picker"]')?.dataset.baseCount) > 0)`,
       'PoE 2 grouped slots and structured workbench loaded',
+    );
+
+    // Searchable Base & Subtype Picker on Weapon 1: open submenu, verify subtype filter pills, search inside options, select a Wand
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Open Weapon 1 base picker');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelector('[data-testid="workbench-base-subtype-wand"]') && document.querySelectorAll('[data-testid="workbench-base-option"]').length > 50)`,
+      'Weapon 1 searchable base submenu and subtype pills visible',
+    );
+    const openBaseOverflow = await cdp.evaluate(`({
+      doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      main: document.querySelector('main') ? document.querySelector('main').scrollWidth - document.querySelector('main').clientWidth : 0,
+    })`);
+    if (openBaseOverflow.doc > 1 || openBaseOverflow.main > 1) {
+      issues.push(`PoE 2 Weapon 1 open base submenu ${viewport.name}: horizontal overflow (${JSON.stringify(openBaseOverflow)})`);
+    }
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-subtype-wand"]')`, 'Filter Weapon 1 to Wand subtype');
+    await waitForBrowser(
+      cdp,
+      `(() => {
+        const pill = document.querySelector('[data-testid="workbench-base-subtype-wand"]');
+        const opts = Array.from(document.querySelectorAll('[data-testid="workbench-base-option"]'));
+        return pill?.getAttribute('aria-pressed') === 'true' && opts.length > 0 && opts.length < 40 && opts.some(o => o.dataset.baseName === 'Dueling Wand') && !opts.some(o => /Bow|Sword|Mace|Axe|Spear|Crossbow/i.test(o.dataset.baseName || ''));
+      })()`,
+      'Weapon 1 filtered to Wand bases only',
+    );
+    await fillControl(cdp, `document.querySelector('[data-testid="workbench-base-search"]')`, 'Dueling');
+    await waitForBrowser(
+      cdp,
+      `(() => {
+        const opts = Array.from(document.querySelectorAll('[data-testid="workbench-base-option"]'));
+        return opts.length >= 1 && opts.some(o => o.dataset.baseName === 'Dueling Wand');
+      })()`,
+      'In-dropdown base search matched Dueling Wand',
+    );
+    const wandOptionText = await cdp.evaluate(`document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]')?.innerText || ''`);
+    if (!/[\u4e00-\u9fff]/.test(wandOptionText) || /\[[^|\]]+\|[^\]]+\]/.test(wandOptionText)) {
+      throw new Error(`Weapon 1 zh-TW base option localization check failed: ${wandOptionText}`);
+    }
+    // IME composition Enter (keyCode 229) must NOT submit or close the base search submenu
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="workbench-base-search"]');
+      const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'keyCode', { value: 229 });
+      input.dispatchEvent(ev);
+    })()`);
+    await sleep(100);
+    if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-testid="workbench-base-submenu"]'))`))) {
+      throw new Error('IME composition Enter unexpectedly closed base picker submenu');
+    }
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]')`, 'Select Dueling Wand from searchable base menu');
+    await waitForBrowser(
+      cdp,
+      `!document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelector('[data-testid="workbench-base-picker"]')?.dataset.baseName === 'Dueling Wand'`,
+      'Base picker updated to Dueling Wand and submenu closed',
+    );
+    // Reselecting the already-selected base must preserve expanded P4 slots without resetting draft
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-add-prefix-slot"]')`, 'Expand Dueling Wand to 4 prefix slots');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid^="workbench-prefix-slot-"]').length === 4`, 'Dueling Wand P4 expanded');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Reopen base picker on Dueling Wand');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]'))`, 'Dueling Wand option visible');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]')`, 'Reselect current Dueling Wand');
+    await waitForBrowser(
+      cdp,
+      `!document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelectorAll('[data-testid^="workbench-prefix-slot-"]').length === 4`,
+      'Reselecting current base preserved 4-prefix draft',
     );
 
     // Verify all 5 PoE 2 slot groups + Jewels section render, and collapse/expand works
@@ -2285,29 +2351,51 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
       await new Promise((r) => setTimeout(r, 150));
     }
 
-    // Select Ring 1 -> verify slot-level base filtering (only Ring bases in zh-TW) + Abyss + Breach + Base T-tier + Corrupted Implicit
+    // Select Ring 1 -> verify slot-level base filtering (only Ring bases in zh-TW) + in-dropdown base search + Abyss + Breach + Base T-tier + Corrupted Implicit
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 1"]')`, 'Select Ring 1');
     await waitForBrowser(
       cdp,
       `(() => {
-        const sel = document.querySelector('[data-testid="workbench-base-select"]');
-        if (!sel || sel.options.length < 3) return false;
+        const picker = document.querySelector('[data-testid="workbench-base-picker"]');
+        if (!picker || Number(picker.dataset.baseCount) < 3) return false;
         const pool = document.querySelector('[data-testid="workbench-slot-pool-prefix-0"]');
         return Boolean(pool && Array.from(pool.options).some(o => o.value === 'abyss' && !o.textContent.includes('(0)')));
       })()`,
       'Ring 1 official bases and Abyss/Breach pools ready',
     );
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Open Ring 1 searchable base menu');
+    await waitForBrowser(
+      cdp,
+      `document.querySelectorAll('[data-testid="workbench-base-option"]').length >= 3`,
+      'Ring 1 base options visible in submenu',
+    );
     const ringBaseCheck = await cdp.evaluate(`(() => {
-      const opts = Array.from(document.querySelector('[data-testid="workbench-base-select"]').options).map(o => ({ v: o.value, t: o.textContent }));
+      const opts = Array.from(document.querySelectorAll('[data-testid="workbench-base-option"]')).map(o => ({ v: o.dataset.baseName || '', t: o.innerText || '' }));
       return {
         count: opts.length,
+        hasSubtypesBar: Boolean(document.querySelector('[data-testid="workbench-base-subtypes"]')),
         allRingLike: opts.every(o => /Ring|Signet|Hoop/i.test(o.v)),
         hasLocalizedCjk: opts.some(o => /[\\u4e00-\\u9fff]/.test(o.t)),
       };
     })()`);
-    if (!ringBaseCheck.allRingLike || !ringBaseCheck.hasLocalizedCjk) {
+    if (ringBaseCheck.hasSubtypesBar || !ringBaseCheck.allRingLike || !ringBaseCheck.hasLocalizedCjk) {
       throw new Error(`Ring 1 base filter check failed: ${JSON.stringify(ringBaseCheck)}`);
     }
+    await fillControl(cdp, `document.querySelector('[data-testid="workbench-base-search"]')`, '裂痕');
+    await waitForBrowser(
+      cdp,
+      `(() => {
+        const opts = Array.from(document.querySelectorAll('[data-testid="workbench-base-option"]'));
+        return opts.length >= 1 && opts.every(o => /Breach Ring/i.test(o.dataset.baseName || '') || /裂痕|裂隙/.test(o.innerText || ''));
+      })()`,
+      'Ring 1 in-dropdown CJK search narrowed to Breach Ring',
+    );
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-option"]')`, 'Select searched Breach Ring');
+    await waitForBrowser(
+      cdp,
+      `!document.querySelector('[data-testid="workbench-base-submenu"]') && /Breach Ring/i.test(document.querySelector('[data-testid="workbench-base-picker"]')?.dataset.baseName || '')`,
+      'Breach Ring selected from searchable base picker',
+    );
 
     const selectPool = async (testId, poolVal) => {
       await cdp.evaluate(`(() => {
@@ -2341,6 +2429,22 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P2 Breach mod');
     await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P2 submenu closed');
 
+    // P3 + dynamic P4 slot expansion (PoE 2 extra prefix support): add P4, fill P3 & P4, verify 4 prefixes craft cleanly
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-add-prefix-slot"]')`, 'Expand Prefix slots to P4');
+    await waitForBrowser(
+      cdp,
+      `document.querySelectorAll('[data-testid^="workbench-prefix-slot-"]').length === 4 && Boolean(document.querySelector('[data-testid="workbench-remove-prefix-slot"]'))`,
+      'P4 prefix slot expanded with shrink button',
+    );
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-prefix-2"]')`, 'Open P3 submenu');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'P3 submenu entries');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P3 mod');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P3 submenu closed');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-prefix-3"]')`, 'Open P4 submenu');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'P4 submenu entries');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P4 mod');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P4 submenu closed');
+
     // S1: Switch right-side T-tier dropdown to a lower tier and verify live text updates
     await waitForBrowser(
       cdp,
@@ -2373,12 +2477,12 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick Corrupted Implicit');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-corrupted-clear"]'))`, 'Corrupted Implicit selected');
 
-    // Equip crafted corrupted ring and verify build state updates cleanly
+    // Equip crafted corrupted ring (with 4 expanded prefixes + suffixes) and verify build state updates cleanly
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-equip-btn"]')`, 'Equip crafted PoE 2 Ring');
     await waitForBrowser(
       cdp,
-      `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; const r = b.items[b.equipped['Ring 1']]; return Boolean(r && r.name.startsWith('Crafted ') && r.corrupted === true && r.implicits.length > 0); })()`,
-      'Crafted corrupted Ring equipped',
+      `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; const r = b.items[b.equipped['Ring 1']]; return Boolean(r && r.name.startsWith('Crafted ') && r.corrupted === true && r.implicits.length > 0 && r.explicits.length >= 6); })()`,
+      'Crafted corrupted Ring with 4+ prefixes equipped',
     );
     await inspectFunctionalTab(cdp, `PoE 2 zh-TW Grouped Items & Workbench ${viewport.name}`, issues);
 
@@ -2405,6 +2509,20 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
         return vals.includes('crafted') && vals.includes('influence') && !vals.includes('abyss');
       })()`,
       'PoE 1 crafted and influence pools present',
+    );
+    // Verify PoE 1 zh-CN searchable base picker shows weapon subtype pills and closes cleanly on Escape
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Open PoE 1 Weapon 1 base picker');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelector('[data-testid="workbench-base-subtype-wand"]') && document.querySelector('[data-testid="workbench-base-subtype-bow"]'))`,
+      'PoE 1 Weapon 1 subtype pills rendered in zh-CN',
+    );
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await waitForBrowser(
+      cdp,
+      `!document.querySelector('[data-testid="workbench-base-submenu"]')`,
+      'PoE 1 base submenu closed via Escape key',
     );
     await inspectFunctionalTab(cdp, `PoE 1 zh-CN Grouped Items & Workbench ${viewport.name}`, issues);
 

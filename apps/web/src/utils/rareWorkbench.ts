@@ -2,6 +2,7 @@ import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import {
   baseMatchesEquipmentSlot,
   getAvailablePoolsForGame,
+  getLocalizedBaseName,
   hasOfficialCraftModsLoaded,
   matchItemModLineToCraftFamily,
   queryCraftModFamilies,
@@ -17,6 +18,7 @@ export type AffixKind = 'prefix' | 'suffix';
 
 export const MAX_PREFIXES = 3;
 export const MAX_SUFFIXES = 3;
+export const MAX_WORKBENCH_AFFIX_SLOTS = 6;
 
 export interface WorkbenchAffixDef {
   id: string;
@@ -391,14 +393,88 @@ export function switchAffixTier(
   };
 }
 
+export interface BaseAffixSlotLimits {
+  prefixes: number;
+  suffixes: number;
+}
+
+function splitBaseImplicitLines(implicit?: string): string[] {
+  if (!implicit) return [];
+  return implicit
+    .replace(/\\n/g, '\n')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Computes default Prefix/Suffix slot counts from a base item's implicits (e.g. PoE 2
+ * Dusk/Gloam/Penumbra/Tenebrous rings & amulets, Absent/Lament/Portent amulets, and PoE 1
+ * Cogwork/Geodesic/Helical/Manifold/Composite/Ratcheting rings & Simplex/Focused amulets).
+ */
+export function getBaseAffixSlotLimits(
+  baseEntry?: BaseItemStatsEntry,
+  implicits?: readonly string[],
+): BaseAffixSlotLimits {
+  let prefixes = MAX_PREFIXES;
+  let suffixes = MAX_SUFFIXES;
+  const lines =
+    implicits !== undefined
+      ? implicits.flatMap((line) => splitBaseImplicitLines(line))
+      : splitBaseImplicitLines(baseEntry?.implicit);
+  for (const raw of lines) {
+    const cleaned = stripModAnnotations(raw)
+      .replace(/\{unscalable\}/gi, '')
+      .trim();
+    const match = cleaned.match(/^([+-]\d+)\s+(Prefix|Suffix)\s+Modifiers?\s+allowed$/i);
+    if (!match) continue;
+    const delta = Number(match[1]);
+    if (!Number.isFinite(delta)) continue;
+    if (match[2]!.toLowerCase() === 'prefix') prefixes += delta;
+    else suffixes += delta;
+  }
+  return {
+    prefixes: Math.max(0, Math.min(MAX_WORKBENCH_AFFIX_SLOTS, prefixes)),
+    suffixes: Math.max(0, Math.min(MAX_WORKBENCH_AFFIX_SLOTS, suffixes)),
+  };
+}
+
 export function setSlotAffix(
   slots: readonly WorkbenchSlotEntry[],
   slotIdx: number,
   affix: WorkbenchSlotEntry,
+  minLength?: number,
 ): WorkbenchSlotEntry[] {
-  const next = Array.from({ length: 3 }, (_, index) => slots[index] ?? null);
-  if (Number.isInteger(slotIdx) && slotIdx >= 0 && slotIdx < 3) next[slotIdx] = affix;
+  const targetLen =
+    minLength !== undefined
+      ? Math.max(0, Math.min(MAX_WORKBENCH_AFFIX_SLOTS, minLength))
+      : slots.length > 0
+        ? Math.min(MAX_WORKBENCH_AFFIX_SLOTS, slots.length)
+        : MAX_PREFIXES;
+  const next = Array.from({ length: targetLen }, (_, index) => slots[index] ?? null);
+  if (Number.isInteger(slotIdx) && slotIdx >= 0 && slotIdx < targetLen) next[slotIdx] = affix;
   return next;
+}
+
+export function appendWorkbenchSlot(
+  slots: readonly WorkbenchSlotEntry[],
+  maxSlots = MAX_WORKBENCH_AFFIX_SLOTS,
+): WorkbenchSlotEntry[] {
+  const cap = Math.max(0, Math.min(MAX_WORKBENCH_AFFIX_SLOTS, maxSlots));
+  if (slots.length >= cap) return [...slots];
+  return [...slots, null];
+}
+
+export function removeWorkbenchSlot(
+  slots: readonly WorkbenchSlotEntry[],
+  slotIdx: number,
+  minSlots = 0,
+): WorkbenchSlotEntry[] {
+  const floor = Math.max(0, minSlots);
+  if (slots.length <= floor || !Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= slots.length) {
+    return [...slots];
+  }
+  return [...slots.slice(0, slotIdx), ...slots.slice(slotIdx + 1)];
 }
 
 const DEFAULT_PREFIX_GROUPS = [
@@ -427,25 +503,29 @@ const DEFAULT_SUFFIX_GROUPS = [
 ] as const;
 
 /**
- * Builds starter 3-slot prefix/suffix arrays backed by official T1 craft families for the exact
- * base item whenever official craft mods are loaded, leaving at least one free Prefix & Suffix
- * slot for immediate experimentation and keeping right-side T-tier selectors active on first open.
+ * Builds starter base-aware prefix/suffix arrays backed by official T1 craft families for the
+ * exact base item whenever official craft mods are loaded, adapting automatically to bases with
+ * modified Prefix/Suffix caps (e.g. Dusk/Penumbra/Cogwork/Composite rings) while leaving room
+ * for experimentation and keeping right-side T-tier selectors active on first open.
  */
 export function getDefaultSlotsForBase(
   game: GameId,
   slot: EquipmentSlotId,
   baseEntry?: BaseItemStatsEntry,
 ): {
-  prefixes: [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry];
-  suffixes: [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry];
+  prefixes: WorkbenchSlotEntry[];
+  suffixes: WorkbenchSlotEntry[];
 } {
+  const limits = getBaseAffixSlotLimits(baseEntry);
   if (hasOfficialCraftModsLoaded(game)) {
-    const pick = (kind: AffixKind, priority: readonly string[], limit: number) => {
+    const pick = (kind: AffixKind, priority: readonly string[], limit: number, slotCount: number) => {
+      if (slotCount <= 0) return [];
+      const cappedLimit = Math.min(limit, slotCount);
       const families = queryCraftModFamilies({ game, slot, baseEntry, kind, pool: 'base' });
       const chosen: ActiveWorkbenchAffix[] = [];
       const seenGroups = new Set<string>();
       for (const group of priority) {
-        if (chosen.length >= limit) break;
+        if (chosen.length >= cappedLimit) break;
         const match = families.find(
           (f) => f.group === group && f.tiers.length > 0 && !seenGroups.has(f.group),
         );
@@ -454,33 +534,31 @@ export function getDefaultSlotsForBase(
           seenGroups.add(match.group);
         }
       }
-      if (chosen.length === 0 && families[0] && families[0].tiers.length > 0) {
+      if (chosen.length === 0 && cappedLimit > 0 && families[0] && families[0].tiers.length > 0) {
         chosen.push(createActiveAffixFromFamily(families[0], 0, 50));
       }
-      return setSlotAffix(chosen, -1, null) as [
-        WorkbenchSlotEntry,
-        WorkbenchSlotEntry,
-        WorkbenchSlotEntry,
-      ];
+      return setSlotAffix(chosen, -1, null, slotCount);
     };
     const isWeapon = slot.startsWith('Weapon');
     return {
-      prefixes: pick('prefix', DEFAULT_PREFIX_GROUPS, isWeapon ? 2 : slot === 'Boots' ? 2 : 1),
-      suffixes: pick('suffix', DEFAULT_SUFFIX_GROUPS, isWeapon ? 1 : 2),
+      prefixes: pick('prefix', DEFAULT_PREFIX_GROUPS, isWeapon ? 2 : slot === 'Boots' ? 2 : 1, limits.prefixes),
+      suffixes: pick('suffix', DEFAULT_SUFFIX_GROUPS, isWeapon ? 1 : 2, limits.suffixes),
     };
   }
   const defaults = getDefaultAffixesForCategory(getCraftCategoryForSlot(slot));
   return {
     prefixes: setSlotAffix(
-      defaults.filter((affix) => affix.kind === 'prefix'),
+      defaults.filter((affix) => affix.kind === 'prefix').slice(0, limits.prefixes),
       -1,
       null,
-    ) as [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry],
+      limits.prefixes,
+    ),
     suffixes: setSlotAffix(
-      defaults.filter((affix) => affix.kind === 'suffix'),
+      defaults.filter((affix) => affix.kind === 'suffix').slice(0, limits.suffixes),
       -1,
       null,
-    ) as [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry],
+      limits.suffixes,
+    ),
   };
 }
 
@@ -502,13 +580,364 @@ export function getFallbackFamiliesForSlot(
   }));
 }
 
+export type BaseSubtypeKey =
+  | 'shield'
+  | 'buckler'
+  | 'focus'
+  | 'quiver'
+  | 'wand'
+  | 'sceptre'
+  | 'staff'
+  | 'warstaff'
+  | 'quarterstaff'
+  | 'bow'
+  | 'crossbow'
+  | 'spear'
+  | 'talisman'
+  | 'flail'
+  | 'one_hand_sword'
+  | 'two_hand_sword'
+  | 'one_hand_axe'
+  | 'two_hand_axe'
+  | 'one_hand_mace'
+  | 'two_hand_mace'
+  | 'dagger'
+  | 'claw'
+  | 'armour'
+  | 'evasion'
+  | 'es'
+  | 'armour_evasion'
+  | 'armour_es'
+  | 'evasion_es'
+  | 'hybrid'
+  | 'ward'
+  | 'special'
+  | 'other';
+
+export interface BaseSubtypeOption {
+  key: BaseSubtypeKey;
+  label: string;
+  count: number;
+}
+
+const BASE_SUBTYPE_ORDER: readonly BaseSubtypeKey[] = [
+  'shield',
+  'buckler',
+  'focus',
+  'quiver',
+  'wand',
+  'sceptre',
+  'staff',
+  'warstaff',
+  'quarterstaff',
+  'bow',
+  'crossbow',
+  'spear',
+  'talisman',
+  'flail',
+  'one_hand_sword',
+  'two_hand_sword',
+  'one_hand_axe',
+  'two_hand_axe',
+  'one_hand_mace',
+  'two_hand_mace',
+  'dagger',
+  'claw',
+  'armour',
+  'evasion',
+  'es',
+  'armour_evasion',
+  'armour_es',
+  'evasion_es',
+  'hybrid',
+  'ward',
+  'special',
+  'other',
+];
+
+const BASE_SUBTYPE_LABELS: Record<BaseSubtypeKey, readonly [string, string, string]> = {
+  shield: ['盾牌', 'Shield', '盾牌'],
+  buckler: ['轻盾', 'Buckler', '輕盾'],
+  focus: ['法器', 'Focus', '法器'],
+  quiver: ['箭袋', 'Quiver', '箭袋'],
+  wand: ['法杖', 'Wand', '法杖'],
+  sceptre: ['权杖', 'Sceptre', '權杖'],
+  staff: ['长杖', 'Staff', '長杖'],
+  warstaff: ['战杖', 'Warstaff', '戰杖'],
+  quarterstaff: ['节杖', 'Quarterstaff', '細杖'],
+  bow: ['弓', 'Bow', '弓'],
+  crossbow: ['战弩', 'Crossbow', '戰弩'],
+  spear: ['战矛', 'Spear', '戰矛'],
+  talisman: ['魔符', 'Talisman', '魔符'],
+  flail: ['连枷', 'Flail', '連枷'],
+  one_hand_sword: ['单手剑', '1H Sword', '單手劍'],
+  two_hand_sword: ['双手剑', '2H Sword', '雙手劍'],
+  one_hand_axe: ['单手斧', '1H Axe', '單手斧'],
+  two_hand_axe: ['双手斧', '2H Axe', '雙手斧'],
+  one_hand_mace: ['单手锤', '1H Mace', '單手錘'],
+  two_hand_mace: ['双手锤', '2H Mace', '雙手錘'],
+  dagger: ['匕首', 'Dagger', '匕首'],
+  claw: ['爪', 'Claw', '爪'],
+  armour: ['护甲', 'Armour', '護甲'],
+  evasion: ['闪避', 'Evasion', '閃避'],
+  es: ['能量护盾', 'Energy Shield', '能量護盾'],
+  armour_evasion: ['护甲/闪避', 'Armour/Eva', '護甲/閃避'],
+  armour_es: ['护甲/护盾', 'Armour/ES', '護甲/護盾'],
+  evasion_es: ['闪避/护盾', 'Eva/ES', '閃避/護盾'],
+  hybrid: ['综合防御', 'Hybrid', '綜合防禦'],
+  ward: ['结界', 'Ward', '結界'],
+  special: ['特殊基底', 'Special', '特殊基底'],
+  other: ['其他', 'Other', '其他'],
+};
+
+const BASE_SUBTYPE_SEARCH_SYNONYMS: Partial<Record<BaseSubtypeKey, string>> = {
+  quarterstaff: '细杖 节杖 細杖 節杖 warstaff',
+  crossbow: '弩',
+  spear: '矛 长矛 長矛',
+  es: 'es 护盾 護盾',
+  armour_evasion: 'ar ev',
+  armour_es: 'ar es',
+  evasion_es: 'ev es',
+  one_hand_sword: 'sword rapier 剑 劍 细剑',
+  two_hand_sword: 'sword greatsword 剑 劍',
+  one_hand_axe: 'axe 斧',
+  two_hand_axe: 'axe 斧',
+  one_hand_mace: 'mace 锤 錘',
+  two_hand_mace: 'mace 锤 錘',
+};
+
+export function getBaseSubtypeLabel(subtype: BaseSubtypeKey, locale: Locale): string {
+  const entry = BASE_SUBTYPE_LABELS[subtype];
+  return entry[locale === 'en' ? 1 : locale === 'zh-TW' ? 2 : 0]!;
+}
+
+/**
+ * Classifies a base item into a slot-appropriate subtype / defence archetype for quick filtering.
+ * Returns `null` for single-archetype accessory slots (`Ring`, `Amulet`, `Belt`).
+ */
+export function getBaseSubtypeKey(
+  entry: BaseItemStatsEntry,
+  slot: EquipmentSlotId,
+): BaseSubtypeKey | null {
+  const category = getCraftCategoryForSlot(slot);
+  if (category === 'accessory') return null;
+
+  const tags = entry.craftTags ?? [];
+  const type = entry.itemType?.trim() ?? '';
+
+  if (category === 'weapon') {
+    if (type === 'Buckler' || tags.includes('buckler')) return 'buckler';
+    // PoE 1 Spirit Shields carry both `shield` and `focus` craftTags with itemType `Shield`.
+    if (type === 'Focus' || (type !== 'Shield' && tags.includes('focus') && !tags.includes('shield'))) {
+      return 'focus';
+    }
+    if (type === 'Shield' || tags.includes('shield')) return 'shield';
+    if (type === 'Quiver' || tags.includes('quiver')) return 'quiver';
+
+    if (type === 'Quarterstaff') return 'quarterstaff';
+    if (type === 'Warstaff' || (type === 'Staff' && tags.includes('warstaff'))) return 'warstaff';
+    if (type === 'Staff') return 'staff';
+    if (type === 'Wand') return 'wand';
+    if (type === 'Sceptre') return 'sceptre';
+    if (type === 'Bow') return 'bow';
+    if (type === 'Crossbow') return 'crossbow';
+    if (type === 'Spear') return 'spear';
+    if (type === 'Talisman') return 'talisman';
+    if (type === 'Flail') return 'flail';
+    if (/^(?:Thrusting )?One Hand(?:ed)? Sword$/i.test(type)) return 'one_hand_sword';
+    if (/^Two Hand(?:ed)? Sword$/i.test(type)) return 'two_hand_sword';
+    if (/^One Hand(?:ed)? Axe$/i.test(type)) return 'one_hand_axe';
+    if (/^Two Hand(?:ed)? Axe$/i.test(type)) return 'two_hand_axe';
+    if (/^One Hand(?:ed)? Mace$/i.test(type)) return 'one_hand_mace';
+    if (/^Two Hand(?:ed)? Mace$/i.test(type)) return 'two_hand_mace';
+    if (/^(?:Rune )?Dagger$/i.test(type)) return 'dagger';
+    if (type === 'Claw') return 'claw';
+
+    if (tags.includes('sceptre')) return 'sceptre';
+    if (tags.includes('spear')) return 'spear';
+    if (tags.includes('flail')) return 'flail';
+    if (tags.includes('talisman')) return 'talisman';
+    if (tags.includes('wand')) return 'wand';
+    if (tags.includes('bow')) return 'bow';
+    if (tags.includes('crossbow')) return 'crossbow';
+    if (tags.includes('warstaff')) return 'warstaff';
+    if (tags.includes('staff')) return 'staff';
+    if (tags.includes('two_hand_sword')) return 'two_hand_sword';
+    if (tags.includes('one_hand_sword')) return 'one_hand_sword';
+    if (tags.includes('two_hand_axe')) return 'two_hand_axe';
+    if (tags.includes('one_hand_axe')) return 'one_hand_axe';
+    if (tags.includes('two_hand_mace')) return 'two_hand_mace';
+    if (tags.includes('one_hand_mace')) return 'one_hand_mace';
+    if (tags.includes('dagger') || tags.includes('rune_dagger')) return 'dagger';
+    if (tags.includes('claw')) return 'claw';
+
+    const weaponType = entry.weapon?.weaponType;
+    const twoHanded = Boolean(entry.weapon?.twoHanded);
+    if (weaponType === 'Wand') return 'wand';
+    if (weaponType === 'Bow') return 'bow';
+    if (weaponType === 'Crossbow') return 'crossbow';
+    if (weaponType === 'Staff') return tags.includes('warstaff') ? 'warstaff' : 'staff';
+    if (weaponType === 'Quarterstaff') return 'quarterstaff';
+    if (weaponType === 'Talisman') return 'talisman';
+    if (weaponType === 'Dagger') return 'dagger';
+    if (weaponType === 'Claw') return 'claw';
+    if (weaponType === 'Sword') return twoHanded ? 'two_hand_sword' : 'one_hand_sword';
+    if (weaponType === 'Axe') return twoHanded ? 'two_hand_axe' : 'one_hand_axe';
+    if (weaponType === 'Mace') return twoHanded ? 'two_hand_mace' : 'one_hand_mace';
+    if (entry.armour?.blockChance) return 'shield';
+    return 'other';
+  }
+
+  // Armour slots (Helmet / Body Armour / Gloves / Boots): classify by defence archetype.
+  if (tags.includes('ward_armour')) return 'ward';
+  if (tags.includes('str_dex_int_armour')) return 'hybrid';
+  if (tags.includes('str_dex_armour')) return 'armour_evasion';
+  if (tags.includes('str_int_armour')) return 'armour_es';
+  if (tags.includes('dex_int_armour')) return 'evasion_es';
+  if (tags.includes('str_armour')) return 'armour';
+  if (tags.includes('dex_armour')) return 'evasion';
+  if (tags.includes('int_armour')) return 'es';
+
+  const hasArmour = (entry.armour?.armour ?? 0) > 0;
+  const hasEvasion = (entry.armour?.evasion ?? 0) > 0;
+  const hasEs = (entry.armour?.energyShield ?? 0) > 0;
+  const hasWard = (entry.armour?.ward ?? 0) > 0;
+  if (hasArmour && hasEvasion && hasEs) return 'hybrid';
+  if (hasArmour && hasEvasion) return 'armour_evasion';
+  if (hasArmour && hasEs) return 'armour_es';
+  if (hasEvasion && hasEs) return 'evasion_es';
+  if (hasArmour) return 'armour';
+  if (hasEvasion) return 'evasion';
+  if (hasEs) return 'es';
+  if (hasWard) return 'ward';
+  return 'special';
+}
+
+export function listBaseSubtypeOptions(
+  bases: ReadonlyArray<{ name: string; entry: BaseItemStatsEntry }>,
+  slot: EquipmentSlotId,
+  locale: Locale,
+): BaseSubtypeOption[] {
+  const counts = new Map<BaseSubtypeKey, number>();
+  for (const base of bases) {
+    const key = getBaseSubtypeKey(base.entry, slot);
+    if (!key) continue;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return BASE_SUBTYPE_ORDER.filter((key) => counts.has(key)).map((key) => ({
+    key,
+    label: getBaseSubtypeLabel(key, locale),
+    count: counts.get(key)!,
+  }));
+}
+
+function stripBaseImplicitAnnotations(line: string): string {
+  return line
+    .replace(/\{(?:unscalable|crafted|desecrated|fractured|mutated|scourge|(?:tags|range|variant):[^}]+)\}/gi, '')
+    .replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2')
+    .trim();
+}
+
+function extractBaseImplicitDisplayLines(implicit?: string): {
+  lines: string[];
+  extraVariants: number;
+} {
+  if (!implicit) return { lines: [], extraVariants: 0 };
+  const rawLines = splitBaseImplicitLines(unwrapWrappedTemplate(implicit.replace(/\\n/g, '\n')));
+  const lines: string[] = [];
+  let extraVariants = 0;
+  for (const raw of rawLines) {
+    const variantMatch = raw.match(/\{variant:(\d+(?:,\d+)*)\}/i);
+    if (variantMatch) {
+      const variants = variantMatch[1]!.split(',');
+      if (!variants.includes('1')) {
+        extraVariants += 1;
+        continue;
+      }
+    }
+    const cleaned = stripBaseImplicitAnnotations(raw);
+    if (cleaned) lines.push(cleaned);
+  }
+  return { lines, extraVariants };
+}
+
+export interface BaseItemSummary {
+  stats: string;
+  implicit: string;
+}
+
+const ELEMENT_SHORT_LABELS: Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', readonly [string, string, string]> = {
+  Fire: ['火', 'Fire', '火'],
+  Cold: ['冰', 'Cold', '冰'],
+  Lightning: ['电', 'Light', '電'],
+  Chaos: ['混', 'Chaos', '混'],
+};
+
+/** Formats concise base stats and cleaned localized implicit text for workbench base options. */
+export function formatBaseItemSummary(
+  entry: BaseItemStatsEntry,
+  locale: Locale,
+): BaseItemSummary {
+  const pickLabel = (zh: string, en: string, tw?: string) =>
+    locale === 'en' ? en : locale === 'zh-TW' ? (tw ?? toTraditionalZh(zh)) : zh;
+  const statsParts: string[] = [];
+
+  if (entry.weapon) {
+    const w = entry.weapon;
+    if (w.physicalMax > 0) {
+      statsParts.push(`${pickLabel('物理', 'Phys')} ${w.physicalMin}-${w.physicalMax}`);
+    }
+    if (w.elementalDamage) {
+      for (const el of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+        const range = w.elementalDamage[el];
+        if (range && range[1] > 0) {
+          const elLabel = ELEMENT_SHORT_LABELS[el][locale === 'en' ? 1 : locale === 'zh-TW' ? 2 : 0]!;
+          statsParts.push(`${elLabel} ${range[0]}-${range[1]}`);
+        }
+      }
+    }
+    if (w.attacksPerSecond > 0) {
+      statsParts.push(`${w.attacksPerSecond.toFixed(2).replace(/\.?0+$/, '')}/s`);
+    }
+    if (w.critChance > 0) {
+      statsParts.push(`${w.critChance}%${pickLabel('暴', ' Crit')}`);
+    }
+  }
+
+  if (entry.armour) {
+    const a = entry.armour;
+    if (a.armour) statsParts.push(`${pickLabel('护甲', 'AR', '護甲')} ${a.armour}`);
+    if (a.evasion) statsParts.push(`${pickLabel('闪避', 'EV', '閃避')} ${a.evasion}`);
+    if (a.energyShield) statsParts.push(`${pickLabel('护盾', 'ES', '護盾')} ${a.energyShield}`);
+    if (a.ward) statsParts.push(`${pickLabel('结界', 'Ward', '結界')} ${a.ward}`);
+    if (a.blockChance) statsParts.push(`${pickLabel('格挡', 'Block', '格擋')} ${a.blockChance}%`);
+  }
+
+  const { lines, extraVariants } = extractBaseImplicitDisplayLines(entry.implicit);
+  const maxImplicitLines = statsParts.length > 0 ? 1 : 2;
+  const previewLines = lines
+    .slice(0, maxImplicitLines)
+    .map((line) => localizeWorkbenchPreview(line, locale));
+  const omittedCount = Math.max(0, lines.length - maxImplicitLines) + extraVariants;
+  let implicit = previewLines.join(' · ');
+  if (implicit && omittedCount > 0) {
+    implicit += ` (+${omittedCount})`;
+  }
+
+  return {
+    stats: statsParts.join(' · '),
+    implicit,
+  };
+}
+
 export function filterBasesForWorkbenchSlot(
   allBases: Array<{ name: string; entry: BaseItemStatsEntry }>,
   slot: EquipmentSlotId,
   game: GameId,
   search: string,
-  _locale: Locale,
+  locale: Locale,
   resolveBaseLabel: (name: string) => string,
+  subtypeFilter: BaseSubtypeKey | 'all' = 'all',
 ): Array<{ name: string; entry: BaseItemStatsEntry }> {
   let bases = allBases.filter(({ name, entry }) =>
     baseMatchesEquipmentSlot(slot, entry, game, name),
@@ -525,13 +954,55 @@ export function filterBasesForWorkbenchSlot(
             : !entry.weapon && !entry.armour),
     );
   }
-  const query = search.trim().toLocaleLowerCase();
-  return bases.filter(
-    ({ name }) =>
-      !query ||
-      name.toLocaleLowerCase().includes(query) ||
-      resolveBaseLabel(name).toLocaleLowerCase().includes(query),
-  );
+  if (subtypeFilter !== 'all') {
+    bases = bases.filter(({ entry }) => getBaseSubtypeKey(entry, slot) === subtypeFilter);
+  }
+  const tokens = search
+    .trim()
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return bases;
+
+  const hasCjkToken = tokens.some((token) => /[\u3400-\u9fff]/.test(token));
+  const localizeImplicitLineForSearch = (line: string, targetLocale: 'zh-CN' | 'zh-TW'): string => {
+    const direct = localizeWorkbenchPreview(line, targetLocale);
+    if (/[\u3400-\u9fff]/.test(direct)) return direct;
+    return localizeWorkbenchPreview(interpolateAffixTemplate(line, 50), targetLocale);
+  };
+
+  return bases.filter(({ name, entry }) => {
+    const subtype = getBaseSubtypeKey(entry, slot);
+    const subtypeTerms = subtype
+      ? `${BASE_SUBTYPE_LABELS[subtype].join(' ')} ${BASE_SUBTYPE_SEARCH_SYNONYMS[subtype] ?? ''}`
+      : '';
+    const extraTags = entry.craftTags?.includes('runeforged')
+      ? 'runeforged 符文 符文锻造 符文鍛造 ward 结界 結界'
+      : entry.armour?.ward
+        ? 'ward 结界 結界'
+        : '';
+    const cleanedImplicitLines = splitBaseImplicitLines(entry.implicit)
+      .map(stripBaseImplicitAnnotations)
+      .filter(Boolean);
+    const rawImplicit = cleanedImplicitLines.join(' ');
+    const cnName = getLocalizedBaseName(name, 'zh-CN', game);
+    const twName = getLocalizedBaseName(name, 'zh-TW', game);
+    const fastHaystack = `${name} ${resolveBaseLabel(name)} ${cnName} ${twName} ${entry.itemType ?? ''} ${subtypeTerms} ${extraTags} ${rawImplicit}`.toLocaleLowerCase();
+    if (tokens.every((token) => fastHaystack.includes(token))) return true;
+
+    if (cleanedImplicitLines.length > 0 && hasCjkToken) {
+      const localizedParts: string[] = [];
+      for (const line of cleanedImplicitLines) {
+        localizedParts.push(
+          localizeImplicitLineForSearch(line, 'zh-CN'),
+          localizeImplicitLineForSearch(line, 'zh-TW'),
+        );
+      }
+      const combined = `${fastHaystack} ${localizedParts.join(' ').toLocaleLowerCase()}`;
+      return tokens.every((token) => combined.includes(token));
+    }
+    return false;
+  });
 }
 
 export interface LoadedWorkbenchState {
@@ -539,8 +1010,8 @@ export interface LoadedWorkbenchState {
   quality: number;
   catalyst: string;
   catalystQuality: number;
-  prefixes: [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry];
-  suffixes: [WorkbenchSlotEntry, WorkbenchSlotEntry, WorkbenchSlotEntry];
+  prefixes: WorkbenchSlotEntry[];
+  suffixes: WorkbenchSlotEntry[];
   corruptedImplicit: ActiveCorruptedImplicit | null;
   preservedImplicits: string[];
   preservedCustomExplicits: string[];
@@ -803,13 +1274,17 @@ export function loadEquippedItemIntoWorkbench(
   slot: EquipmentSlotId,
   baseEntry?: BaseItemStatsEntry,
 ): LoadedWorkbenchState {
+  const limits = getBaseAffixSlotLimits(
+    baseEntry,
+    item.implicits.length > 0 || item.corrupted ? item.implicits : undefined,
+  );
   const state: LoadedWorkbenchState = {
     baseName: item.baseName,
     quality: item.quality,
     catalyst: item.catalyst ?? '',
     catalystQuality: item.catalystQuality ?? 0,
-    prefixes: [null, null, null],
-    suffixes: [null, null, null],
+    prefixes: Array.from({ length: limits.prefixes }, () => null),
+    suffixes: Array.from({ length: limits.suffixes }, () => null),
     corruptedImplicit: null,
     preservedImplicits: [],
     preservedCustomExplicits: [],
@@ -864,12 +1339,19 @@ export function loadEquippedItemIntoWorkbench(
     : 1;
   const slotsFor = (family: CraftModFamily) =>
     family.kind === 'prefix' ? state.prefixes : state.suffixes;
-  const canPlace = (family: CraftModFamily) =>
-    family.kind !== 'corrupted' && !groups.has(family.group) && slotsFor(family).includes(null);
+  const canPlace = (family: CraftModFamily) => {
+    if (family.kind === 'corrupted' || groups.has(family.group)) return false;
+    const slots = slotsFor(family);
+    return slots.includes(null) || slots.length < MAX_WORKBENCH_AFFIX_SLOTS;
+  };
 
   const placeAffix = ({ family, tier, roll, indices }: Omit<EquippedAffixMatch, 'preference' | 'distance'>) => {
     const slots = slotsFor(family);
-    const index = slots.indexOf(null);
+    let index = slots.indexOf(null);
+    if (index < 0) {
+      slots.push(null);
+      index = slots.length - 1;
+    }
     const affix = createActiveAffixFromFamily(family, family.tiers.indexOf(tier), roll);
     const normalizedTemplate = unwrapWrappedTemplate(tier.template);
     const original = indices.map((i) => stripModAnnotations(explicitLines[i]!)).join('\n');
@@ -973,20 +1455,23 @@ export function buildCraftedRareItem(opts: {
       ? Math.max(0, Math.min(20, Math.round(opts.catalystQuality)))
       : 0;
 
-  const prefixes = opts.affixes.filter((a) => a.kind === 'prefix').slice(0, MAX_PREFIXES);
-  const suffixes = opts.affixes.filter((a) => a.kind === 'suffix').slice(0, MAX_SUFFIXES);
+  const prefixes = opts.affixes.filter((a) => a.kind === 'prefix').slice(0, MAX_WORKBENCH_AFFIX_SLOTS);
+  const suffixes = opts.affixes.filter((a) => a.kind === 'suffix').slice(0, MAX_WORKBENCH_AFFIX_SLOTS);
   const ordered = [...prefixes, ...suffixes];
 
   const explicits = ordered.flatMap((a) =>
     serializeWorkbenchAffix(a, activeCatalyst, activeCatQual).split('\n'),
   );
   explicits.push(...(opts.preservedCustomExplicits ?? []).flatMap((line) => line.split('\n')));
-  const defaultImplicits = opts.baseEntry?.implicit?.split('\n') ?? [];
-  let implicits = [...(opts.preservedImplicits ?? defaultImplicits)];
+  const activeDefaultImplicits = extractBaseImplicitDisplayLines(opts.baseEntry?.implicit).lines;
+  const allBaseImplicitTemplates = splitBaseImplicitLines(opts.baseEntry?.implicit)
+    .map(stripBaseImplicitAnnotations)
+    .filter(Boolean);
+  let implicits = [...(opts.preservedImplicits ?? activeDefaultImplicits)];
   if (opts.corruptedImplicit) {
     implicits = implicits.filter(
       (line) =>
-        !defaultImplicits.some(
+        !allBaseImplicitTemplates.some(
           (template) =>
             template === line ||
             Array.from({ length: 101 }, (_, roll) =>
