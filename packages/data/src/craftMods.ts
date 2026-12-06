@@ -1,5 +1,6 @@
 import type { EquipmentSlotId, GameId } from '@webpob/core';
 import type { BaseItemStatsEntry } from './baseItems.js';
+import { getFallbackCraftTagsForSlot } from './baseItems.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
 export type CraftModPoolId =
@@ -121,19 +122,76 @@ export function queryCraftModFamilies(opts: {
   pool?: CraftModPoolId | 'all';
 }): CraftModFamily[] {
   const { game, kind, pool = 'all' } = opts;
-  return dynamicCraftMods[game].filter(
-    (f) => f.kind === kind && (pool === 'all' || f.pool === pool),
-  );
+  const active = new Set(opts.baseEntry?.craftTags?.length
+    ? opts.baseEntry.craftTags : getFallbackCraftTagsForSlot(opts.slot, game));
+  const eligible = (wk: readonly string[], ek: readonly string[] = []) =>
+    wk.some(k => active.has(k)) && !ek.some(k => active.has(k));
+  return dynamicCraftMods[game].filter(f => f.kind === kind && (pool === 'all' || f.pool === pool))
+    .flatMap(f => {
+      // Family exclusions are the intersection across tiers; overrides carry
+      // each tier's exact restrictions (including an explicit empty array).
+      if (!eligible(f.weightKeys, f.excludeKeys)) return [];
+      const seen = new Set<string>();
+      const tiers = f.tiers.filter(t => {
+        if (!eligible(t.wk ?? f.weightKeys, t.ek ?? f.excludeKeys) || seen.has(t.template)) return false;
+        seen.add(t.template);
+        return true;
+      })
+        .map((t, i) => ({ ...t, tier: i + 1 }));
+      return tiers.length ? [{ ...f, tiers }] : [];
+    }).sort((a, b) => a.group.localeCompare(b.group) || a.id.localeCompare(b.id));
+}
+
+const NUMERIC_TOKEN = /\(([+-]?\d*\.?\d+)\s*-\s*([+-]?\d*\.?\d+)\)|([+-]?\d*\.?\d+)/g;
+function numericPattern(text: string): { skeleton: string; ranges: [number, number][] } {
+  const ranges: [number, number][] = [];
+  const skeleton = text.replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2')
+    .replace(NUMERIC_TOKEN, (_all, low: string | undefined, high: string | undefined, fixed: string | undefined) => {
+      ranges.push(low !== undefined ? [Number(low), Number(high)] : [Number(fixed), Number(fixed)]);
+      return '#';
+    }).replace(/[+-](?=#)/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return { skeleton, ranges };
 }
 
 export function matchItemModLineToCraftFamily(
-  _line: string,
-  _opts: {
+  line: string,
+  opts: {
     game: GameId;
     slot: EquipmentSlotId;
     baseEntry?: BaseItemStatsEntry;
     kind?: CraftModKind;
   },
 ): MatchedCraftAffix | null {
-  return null;
+  const crafted = /\{crafted\}/i.test(line);
+  const desecrated = /\{desecrated\}/i.test(line);
+  const parsed = numericPattern(line.replace(/\{[^}]*\}/g, '').trim());
+  const kinds: CraftModKind[] = opts.kind ? [opts.kind] : ['prefix', 'suffix'];
+  let best: { result: MatchedCraftAffix; distance: number; preference: number } | undefined;
+  for (const kind of kinds) {
+    for (const family of queryCraftModFamilies({ ...opts, kind })) {
+      const preference = crafted ? (family.pool === 'crafted' ? 0 : 1)
+        : desecrated ? (family.pool === 'abyss' || family.pool === 'breach' ? 0 : 1)
+        : kind === 'corrupted' ? (family.pool === 'corrupted' ? 0 : 1)
+        : family.pool === 'base' ? 0 : 1;
+      for (const tier of family.tiers) {
+        const candidate = numericPattern(tier.template);
+        if (candidate.skeleton !== parsed.skeleton || candidate.ranges.length !== parsed.ranges.length) continue;
+        let distance = 0;
+        const positions: number[] = [];
+        for (let i = 0; i < candidate.ranges.length; i++) {
+          const [a, b] = candidate.ranges[i]!;
+          const min = Math.min(a, b), max = Math.max(a, b);
+          const [actualLow, actualHigh] = parsed.ranges[i]!;
+          const actual = (actualLow + actualHigh) / 2;
+          distance += Math.max(0, min - actualLow, actualHigh - max) / Math.max(1, max - min);
+          if (a !== b) positions.push((actual - a) / (b - a));
+        }
+        if (!best || preference < best.preference || (preference === best.preference && distance < best.distance)) {
+          const roll = positions.length ? Math.max(0, Math.min(100, positions.reduce((a, b) => a + b, 0) / positions.length * 100)) : 50;
+          best = { result: { family, tier, roll, crafted }, distance, preference };
+        }
+      }
+    }
+  }
+  return best?.result ?? null;
 }

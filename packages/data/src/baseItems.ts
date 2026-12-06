@@ -477,7 +477,7 @@ export function getBaseItemStats(
 }
 
 /** Fallback crafting weight tags for a slot when base metadata is unavailable. */
-export function getFallbackCraftTagsForSlot(slot: EquipmentSlotId, _game: GameId): readonly string[] {
+export function getFallbackCraftTagsForSlot(slot: EquipmentSlotId, game: GameId): readonly string[] {
   if (slot === 'Helmet') return ['helmet', 'armour'];
   if (slot === 'Body Armour') return ['body_armour', 'armour'];
   if (slot === 'Gloves') return ['gloves', 'armour'];
@@ -485,8 +485,10 @@ export function getFallbackCraftTagsForSlot(slot: EquipmentSlotId, _game: GameId
   if (slot === 'Amulet') return ['amulet'];
   if (slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') return ['ring'];
   if (slot === 'Belt') return ['belt'];
-  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') return ['shield', 'focus', 'quiver', 'one_hand_weapon', 'weapon'];
-  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap') return ['weapon', 'one_hand_weapon', 'two_hand_weapon'];
+  const oneHand = ['wand', 'sceptre', 'dagger', 'rune_dagger', 'claw', 'sword', 'axe', 'mace', 'one_hand_sword', 'one_hand_axe', 'one_hand_mace', 'one_hand_weapon', 'weapon'];
+  if (game === 'poe2') oneHand.push('flail', 'spear');
+  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') return [...oneHand, 'shield', 'quiver', ...(game === 'poe2' ? ['focus', 'buckler'] : [])];
+  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap') return [...oneHand, 'staff', 'warstaff', 'bow', 'two_hand_weapon', 'two_hand_sword', 'two_hand_axe', 'two_hand_mace', ...(game === 'poe2' ? ['crossbow', 'talisman'] : [])];
   return [];
 }
 
@@ -494,15 +496,39 @@ export function getFallbackCraftTagsForSlot(slot: EquipmentSlotId, _game: GameId
 export function baseMatchesEquipmentSlot(
   slot: EquipmentSlotId,
   entry: BaseItemStatsEntry,
-  _game: GameId,
-  _baseName?: string,
+  game: GameId,
+  baseName?: string,
 ): boolean {
-  if (slot.startsWith('Weapon')) return Boolean(entry.weapon || entry.itemType === 'Shield' || entry.itemType === 'Focus' || entry.itemType === 'Quiver' || entry.itemType === 'Wand' || entry.itemType === 'Sceptre');
-  if (slot === 'Helmet' || slot === 'Body Armour' || slot === 'Gloves' || slot === 'Boots') {
-    return entry.itemType ? entry.itemType === slot : Boolean(entry.armour);
+  const tags = entry.craftTags ?? [];
+  const type = entry.itemType;
+  const offhand = ['Shield', 'Buckler', 'Focus', 'Quiver'].includes(type ?? '') || tags.some(t => ['shield', 'buckler', 'focus', 'quiver'].includes(t));
+  const weaponType = /^(?:Wand|Staff|Quarterstaff|Warstaff|Bow|Crossbow|Spear|Sceptre|Talisman|Flail|(?:One|Two) Handed (?:Mace|Axe|Sword)|Thrusting One Handed Sword|Dagger|Rune Dagger|Claw)$/.test(type ?? '');
+  const weapon = !offhand && (weaponType || Boolean(entry.weapon) || tags.some(t => ['weapon', 'wand', 'staff', 'sceptre', 'warstaff'].includes(t)));
+  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap') return weapon;
+  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+    if (offhand) return true;
+    if (type) return /^(?:Wand|Sceptre|Dagger|Rune Dagger|Claw|Flail|Spear|One Handed (?:Mace|Axe|Sword)|Thrusting One Handed Sword)$/.test(type);
+    return weapon && (entry.weapon ? !entry.weapon.twoHanded : tags.includes('one_hand_weapon') || tags.includes('wand') || tags.includes('sceptre'));
   }
-  if (slot === 'Amulet') return entry.itemType === 'Amulet';
-  if (slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') return entry.itemType === 'Ring';
-  if (slot === 'Belt') return entry.itemType === 'Belt';
+  const slotType = slot.startsWith('Ring ') ? 'Ring' : slot;
+  if (!['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring', 'Belt'].includes(slotType)) return false;
+  if (type) return type === slotType;
+  if (tags.length) return tags.includes(slotType.toLowerCase().replace(/ /g, '_'));
+  // Offline contracts predate type metadata. Recognize their names without treating
+  // every energy-shield base as a valid helmet, body armour, gloves AND boots.
+  if (baseName) {
+    const patterns: Record<string, RegExp> = {
+      Helmet: /(?:Helmet|Helm|Circlet|Crown|Hood|Mask|Cap|Burgonet|Sallet|Tricorne)$/i,
+      'Body Armour': /(?:Regalia|Plate|Garb|Vest|Robe|Armour|Tunic|Mail|Coat|Silks|Vestment)$/i,
+      Gloves: /(?:Gloves|Gauntlets|Mitts|Grips|Wraps)$/i,
+      Boots: /(?:Boots|Greaves|Slippers|Shoes|Sabatons|Sandals)$/i,
+      Ring: /Ring$/i, Amulet: /Amulet$/i, Belt: /(?:Belt|Sash|Vise)$/i,
+    };
+    return patterns[slotType]!.test(baseName);
+  }
+  if (entry.weapon || offhand) return false;
+  // Older callers may omit both a name and metadata; retain an armour fallback.
+  if (entry.armour) return ['Helmet', 'Body Armour', 'Gloves', 'Boots'].includes(slotType);
+  void game;
   return false;
 }

@@ -81,6 +81,10 @@ describe('manifest.json data contract', () => {
         const file = entry[field];
         if (!fs.existsSync(path.join(PUBLIC_DATA_DIR, file))) missing.push(`${game} ${field}: ${file}`);
       }
+      expect(entry.craftMods).toBe(`${game}-craft-mods.json`);
+      if (!entry.craftMods || !fs.existsSync(path.join(PUBLIC_DATA_DIR, entry.craftMods))) {
+        missing.push(`${game} craftMods: ${entry.craftMods}`);
+      }
       if (entry.ascendancyArt && !fs.existsSync(path.join(PUBLIC_DATA_DIR, entry.ascendancyArt))) {
         missing.push(`${game} ascendancyArt: ${entry.ascendancyArt}`);
       }

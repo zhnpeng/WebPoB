@@ -1,0 +1,270 @@
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { EquipmentSlotId, GameId } from '@webpob/core';
+import {
+  BASE_ITEM_STATS, baseMatchesEquipmentSlot, getBaseItemStats, getFallbackCraftTagsForSlot,
+  registerBaseItems, type CompactBaseItemsPayload,
+} from './baseItems.js';
+import {
+  getAvailablePoolsForGame, getCraftModsForGame, hasOfficialCraftModsLoaded,
+  matchItemModLineToCraftFamily, queryCraftModFamilies, registerCraftMods,
+  type CompactCraftModsPayload, type CraftModKind, type CraftModPoolId,
+} from './craftMods.js';
+
+const read = <T>(file: string): T => JSON.parse(fs.readFileSync(fileURLToPath(new URL(`../../../apps/web/public/data/${file}`, import.meta.url)), 'utf8'));
+const contracts = Object.fromEntries((['poe1', 'poe2'] as const).map(game => [game, {
+  mods: read<CompactCraftModsPayload>(`${game}-craft-mods.json`),
+  bases: read<CompactBaseItemsPayload>(`${game}-bases.json`),
+}])) as Record<GameId, { mods: CompactCraftModsPayload; bases: CompactBaseItemsPayload }>;
+
+beforeEach(() => {
+  for (const game of ['poe1', 'poe2'] as const) {
+    registerBaseItems(contracts[game].bases);
+    registerCraftMods(contracts[game].mods);
+  }
+});
+
+function query(game: GameId, slot: EquipmentSlotId, base: string, pool: CraftModPoolId | 'all' = 'all', kind?: CraftModKind) {
+  const baseEntry = getBaseItemStats(base, 0, game);
+  expect(baseEntry, `missing base ${base}`).toBeDefined();
+  return (kind ? [kind] : ['prefix', 'suffix', 'corrupted'] as const)
+    .flatMap(k => queryCraftModFamilies({ game, slot, baseEntry, pool, kind: k }));
+}
+
+describe('upstream craft contracts', () => {
+  it.each(['poe1', 'poe2'] as const)('%s loads every expected equipment pool with canonical tiers', game => {
+    const payload = contracts[game].mods;
+    expect(registerCraftMods(payload)).toBeGreaterThan(500);
+    expect(hasOfficialCraftModsLoaded(game)).toBe(true);
+    expect(new Set(payload.families.map(f => f.id)).size).toBe(payload.families.length);
+    expect(payload.version).toBe(game === 'poe1' ? '3_30' : '0_5');
+    for (const pool of getAvailablePoolsForGame(game)) {
+      expect(payload.families.filter(f => f.pool === pool).length, pool).toBeGreaterThan(0);
+    }
+    for (const family of getCraftModsForGame(game)) {
+      expect(family.weightKeys.length).toBeGreaterThan(0);
+      expect(family.weightKeys).not.toContain('default');
+      expect(family.weightKeys.join(' ')).not.toMatch(/(?:breach_desecration|ulaman_mod|amanamu_mod|kurgal_mod|_shaper|_elder)/);
+      expect(family.tiers.map(t => t.tier)).toEqual(family.tiers.map((_, i) => i + 1));
+      expect(family.tiers.map(t => t.ilvl)).toEqual(family.tiers.map(t => t.ilvl).sort((a, b) => b - a));
+      for (const tier of family.tiers) {
+        expect(tier.template).not.toMatch(/\[[^\]]+\|/);
+        expect(tier.template.length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('enriches all existing bases and preserves translated names and base stats', () => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      for (const base of Object.values(contracts[game].bases.bases)) {
+        expect(base.t).toBeTruthy();
+        expect(base.g).toEqual([...new Set(base.g)].sort());
+        expect(base.g).not.toContain('default');
+      }
+    }
+    expect(contracts.poe1.bases.bases['Vaal Regalia']).toMatchObject({ a: [0, 0, 197, 0], zh: '瓦尔法衣', t: 'Body Armour' });
+    expect(getBaseItemStats('Dueling Wand', 0, 'poe2')).toMatchObject({ itemType: 'Wand', craftTags: expect.arrayContaining(['wand']) });
+    expect(getBaseItemStats('Wrapped Quarterstaff', 0, 'poe2')?.itemType).toBe('Quarterstaff');
+    expect(getBaseItemStats('Ashen Staff', 0, 'poe2')?.itemType).toBe('Staff');
+  });
+
+  it('keeps caster Staff and martial Quarterstaff crafting pools separate', () => {
+    const caster = query('poe2', 'Weapon 1', 'Ashen Staff', 'base', 'prefix');
+    const martial = query('poe2', 'Weapon 1', 'Wrapped Quarterstaff', 'base', 'prefix');
+    expect(caster.some(f => f.tiers.some(t => /increased Spell Damage/.test(t.template)))).toBe(true);
+    expect(caster.some(f => /^LocalIncreasedPhysicalDamage/.test(f.group))).toBe(false);
+    expect(martial.some(f => /^LocalIncreasedPhysicalDamage/.test(f.group))).toBe(true);
+  });
+
+  it('gives PoE2 boots Movement Speed, Abyss and corrupted equipment mods', () => {
+    const boots = query('poe2', 'Boots', 'Dragonscale Boots');
+    expect(boots.some(f => f.pool === 'base' && f.group === 'MovementVelocity')).toBe(true);
+    expect(boots.some(f => f.pool === 'abyss')).toBe(true);
+    expect(boots.some(f => f.pool === 'corrupted')).toBe(true);
+    expect(boots.some(f => /^LocalIncreasedPhysicalDamage$/.test(f.group))).toBe(false);
+    expect(boots.some(f => f.pool === 'breach')).toBe(false);
+  });
+
+  it.each(['Breach Ring', 'Ruby Ring'])('gives %s all PoE2 pools and renumbers its strongest Strength tier to T1', base => {
+    const families = query('poe2', 'Ring 1', base);
+    expect(new Set(families.map(f => f.pool))).toEqual(new Set(getAvailablePoolsForGame('poe2')));
+    const strength = families.find(f => f.pool === 'base' && f.group === 'Strength')!;
+    expect(strength.tiers[0]).toMatchObject({ id: 'Strength8', tier: 1 });
+    expect(strength.tiers.some(t => t.id === 'Strength9')).toBe(false);
+    expect(families.filter(f => f.pool === 'breach').flatMap(f => f.tiers).some(t => t.id.startsWith('GenesisTreeRing'))).toBe(true);
+    expect(families.filter(f => f.pool === 'breach').every(f => f.weightKeys.includes('ring'))).toBe(true);
+  });
+
+  it('resolves every Breach slot using exclusion weights, including IDs without a slot prefix', () => {
+    const families = contracts.poe2.mods.families.filter(f => f.pool === 'breach');
+    for (const f of families) {
+      expect(f.weightKeys).toHaveLength(1);
+      expect(['amulet', 'ring', 'belt']).toContain(f.weightKeys[0]);
+      for (const t of f.tiers) {
+        const named = t.id.match(/^GenesisTree(Amulet|Ring|Belt)/)?.[1]?.toLowerCase();
+        if (named) expect(f.weightKeys).toEqual([named]);
+      }
+    }
+    expect(families.find(f => f.tiers.some(t => t.id === 'GenesisTreeFireSpellBaseCriticalChance'))?.weightKeys).toEqual(['amulet']);
+  });
+
+  it('honors Abyss attribute exclusions on exact helmet bases', () => {
+    const id = 'AbyssModHelmKurgalSuffixArcaneSurgeEffect';
+    const intBase = { itemType: 'Helmet', craftTags: ['helmet', 'armour', 'int_armour'] };
+    const strBase = { itemType: 'Helmet', craftTags: ['helmet', 'armour', 'str_armour'] };
+    const opts = { game: 'poe2' as const, slot: 'Helmet' as const, kind: 'suffix' as const, pool: 'abyss' as const };
+    expect(queryCraftModFamilies({ ...opts, baseEntry: intBase }).some(f => f.tiers.some(t => t.id === id))).toBe(true);
+    expect(queryCraftModFamilies({ ...opts, baseEntry: strBase }).some(f => f.tiers.some(t => t.id === id))).toBe(false);
+    expect(queryCraftModFamilies(opts).some(f => f.tiers.some(t => t.id === id))).toBe(true);
+  });
+
+  it('gives wands caster mods without requiring weapon damage stats', () => {
+    const wand = getBaseItemStats('Dueling Wand', 0, 'poe2')!;
+    expect(wand.weapon).toBeUndefined();
+    expect(baseMatchesEquipmentSlot('Weapon 1', wand, 'poe2')).toBe(true);
+    expect(baseMatchesEquipmentSlot('Weapon 2', wand, 'poe2')).toBe(true);
+    const families = query('poe2', 'Weapon 1', 'Dueling Wand', 'base');
+    expect(families.some(f => f.tiers.some(t => /Spell Damage/.test(t.template)))).toBe(true);
+    expect(families.some(f => f.group === 'MovementVelocity')).toBe(false);
+  });
+
+  it('applies zero weights between positive weights without dropping an earlier valid match', () => {
+    // IncreasedEnergyShield10 has amulet=1, ring=0, genesis_tree_caster=1.
+    // Rings carry genesis_tree_caster too, but their earlier zero still wins.
+    expect(query('poe2', 'Ring 1', 'Ruby Ring', 'base').some(f => f.tiers.some(t => t.id === 'IncreasedEnergyShield10'))).toBe(false);
+    expect(query('poe2', 'Amulet', 'Amber Amulet', 'base').some(f => f.tiers.some(t => t.id === 'IncreasedEnergyShield10'))).toBe(true);
+    // Multiple positive clauses can match one base; they represent one real tier.
+    const ids = query('poe2', 'Amulet', 'Amber Amulet', 'base').flatMap(f => f.tiers).map(t => t.id);
+    expect(ids.filter(id => id === 'IncreasedEnergyShield10')).toHaveLength(1);
+  });
+
+  it('gives Vaal Regalia all five PoE1 pools and keeps default-weight life tiers', () => {
+    const families = query('poe1', 'Body Armour', 'Vaal Regalia');
+    expect(new Set(families.map(f => f.pool))).toEqual(new Set(getAvailablePoolsForGame('poe1')));
+    const life = families.find(f => f.pool === 'base' && f.group === 'IncreasedLife')!;
+    expect(life.tiers.some(t => t.id === 'IncreasedLife6')).toBe(true);
+    expect(life.tiers[0]?.id).toBe('IncreasedLife12');
+    expect(query('poe1', 'Weapon 1', 'Imbued Wand', 'base').some(f => f.group === 'IncreasedLife')).toBe(false);
+  });
+
+  it('maps Essence tiers to exact weapon classes and includes exclusive zero-weight mods', () => {
+    const oneHand = query('poe1', 'Weapon 1', 'Rusted Sword', 'essence', 'prefix');
+    const twoHand = query('poe1', 'Weapon 1', 'Corroded Blade', 'essence', 'prefix');
+    expect(oneHand.some(f => f.tiers.some(t => /LocalAddedColdDamageTwoHand/.test(t.id)))).toBe(false);
+    expect(twoHand.some(f => f.tiers.some(t => /LocalAddedColdDamageTwoHand/.test(t.id)))).toBe(true);
+    expect(query('poe2', 'Body Armour', 'Grand Regalia', 'essence').some(f => f.tiers.some(t => t.id.startsWith('Essence')))).toBe(true);
+    const life = contracts.poe1.mods.families.find(f => f.pool === 'essence' && f.group === 'IncreasedLife')!;
+    expect(life.tiers[0]!.ilvl).toBeGreaterThan(1);
+  });
+
+  it('uses tier eligibility and explicit empty exclusion overrides without mutating the registry', () => {
+    registerCraftMods({ game: 'poe2', version: 'test', families: [{
+      id: 'base:suffix:Example', pool: 'base', kind: 'suffix', group: 'Example',
+      weightKeys: ['ring', 'belt'], modTags: [], tiers: [
+        { id: 'BeltTop', tier: 1, ilvl: 80, template: '+(30-40) to Strength', wk: ['belt'] },
+        { id: 'RingTop', tier: 2, ilvl: 60, template: '+(20-29) to Strength', ek: ['int_armour'] },
+        { id: 'Unrestricted', tier: 3, ilvl: 20, template: '+(10-19) to Strength', ek: [] },
+      ],
+    }] });
+    const result = queryCraftModFamilies({ game: 'poe2', slot: 'Ring 1', kind: 'suffix', baseEntry: { craftTags: ['ring', 'int_armour'] } });
+    expect(result[0]?.tiers).toEqual([expect.objectContaining({ id: 'Unrestricted', tier: 1 })]);
+    expect(getCraftModsForGame('poe2')[0]?.tiers[2]?.tier).toBe(3);
+    expect(queryCraftModFamilies({ game: 'poe2', slot: 'Boots', kind: 'suffix' })).toEqual([]);
+  });
+});
+
+describe('matching imported item lines', () => {
+  it('infers a 56 percent Life roll from an 80–89 range', () => {
+    registerCraftMods({ game: 'poe2', version: 'test', families: [{
+      id: 'base:prefix:Life', pool: 'base', kind: 'prefix', group: 'Life', weightKeys: ['boots'], modTags: ['life'], tiers: [
+        { id: 'LifeHigh', tier: 1, ilvl: 60, template: '+(90-99) to maximum Life' },
+        { id: 'LifeMiddle', tier: 2, ilvl: 40, template: '+(80-89) to maximum Life' },
+        { id: 'LifeLow', tier: 3, ilvl: 20, template: '+(70-79) to maximum Life' },
+      ],
+    }] });
+    const match = matchItemModLineToCraftFamily('+85 to maximum Life', { game: 'poe2', slot: 'Boots' })!;
+    expect(match.tier.id).toBe('LifeMiddle');
+    expect(match.roll).toBeCloseTo(55.5556, 3);
+  });
+  it('matches real PoE2 ranges and numeric rolls and strips PoB annotations', () => {
+    const opts = { game: 'poe2' as const, slot: 'Boots' as const, baseEntry: getBaseItemStats('Dragonscale Boots', 0, 'poe2') };
+    const match = matchItemModLineToCraftFamily('{fractured}{tags:resource,mana}{range:0.5}{variant:1}+85 to maximum Mana', opts)!;
+    expect(match.family.pool).toBe('base');
+    expect(match.tier.id).toBe('IncreasedMana7');
+    expect(match.roll).toBeCloseTo(55.5556, 3);
+    expect(match.crafted).toBe(false);
+    expect(matchItemModLineToCraftFamily('+(80-89) to maximum Mana', opts)?.roll).toBe(50);
+    expect(matchItemModLineToCraftFamily('+92 to maximum Life', opts)?.tier.id).toBe('IncreasedLife7');
+    expect(matchItemModLineToCraftFamily('30% increased Movement Speed', opts)?.tier.id).toBe('MovementVelocity5');
+    expect(matchItemModLineToCraftFamily('30% increased Movement Speed', opts)?.roll).toBe(50);
+  });
+
+  it('matches PoE1 life and prefers crafted Fire Resistance over a base tier', () => {
+    const opts = { game: 'poe1' as const, slot: 'Body Armour' as const, baseEntry: getBaseItemStats('Vaal Regalia', 0, 'poe1') };
+    expect(matchItemModLineToCraftFamily('+92 to maximum Life', opts)?.tier.id).toBe('IncreasedLife6');
+    const crafted = matchItemModLineToCraftFamily('{crafted}+32% to Fire Resistance', opts)!;
+    expect(crafted).toMatchObject({ crafted: true, roll: 50, family: { pool: 'crafted' } });
+    expect(crafted.tier.template).toBe('+(29-35)% to Fire Resistance');
+    expect(matchItemModLineToCraftFamily('+32% to Fire Resistance', opts)?.family.pool).toBe('base');
+  });
+
+  it('prefers desecrated and corrupted pools and rejects unknown unique text', () => {
+    const opts = { game: 'poe2' as const, slot: 'Ring 1' as const, baseEntry: getBaseItemStats('Ruby Ring', 0, 'poe2') };
+    const family = query('poe2', 'Ring 1', 'Ruby Ring', 'breach')[0]!;
+    const match = matchItemModLineToCraftFamily(`{desecrated}${family.tiers[0]!.template}`, opts);
+    expect(['abyss', 'breach']).toContain(match?.family.pool);
+    const corrupted = query('poe2', 'Ring 1', 'Ruby Ring', 'corrupted')[0]!;
+    expect(matchItemModLineToCraftFamily(corrupted.tiers[0]!.template, { ...opts, kind: 'corrupted' })?.family.pool).toBe('corrupted');
+    expect(matchItemModLineToCraftFamily('Your dreams become a thousand dancing penguins', opts)).toBeNull();
+  });
+
+  it('handles multiline damage, signed ranges, fixed numbers and boosted catalyst rolls', () => {
+    registerCraftMods({ game: 'poe2', version: 'test', families: [{
+      id: 'base:prefix:Damage', pool: 'base', kind: 'prefix', group: 'Damage', weightKeys: ['ring'], modTags: [], tiers: [
+        { id: 'Top', tier: 1, ilvl: 80, template: 'Adds (10-20) to (30-40) Fire Damage\n-(-10--5)% to Cold Resistance' },
+        { id: 'Low', tier: 2, ilvl: 20, template: 'Adds (1-9) to (10-20) Fire Damage\n-(-20--15)% to Cold Resistance' },
+      ],
+    }] });
+    const opts = { game: 'poe2' as const, slot: 'Ring 1' as const };
+    expect(matchItemModLineToCraftFamily('Adds 15 to 35 Fire Damage\n-7.5% to Cold Resistance', opts)).toMatchObject({ tier: { id: 'Top' }, roll: 50 });
+    expect(matchItemModLineToCraftFamily('Adds 24 to 48 Fire Damage\n-3% to Cold Resistance', opts)).toMatchObject({ tier: { id: 'Top' }, roll: 100 });
+  });
+});
+
+describe('equipment slot selection', () => {
+  it.each(['poe1', 'poe2'] as const)('separates armour and jewellery slots in %s', game => {
+    const slots: EquipmentSlotId[] = ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt'];
+    for (const slot of slots) {
+      const type = slot.startsWith('Ring ') ? 'Ring' : slot;
+      for (const other of slots) expect(baseMatchesEquipmentSlot(other, { itemType: type }, game)).toBe(other === slot || (slot.startsWith('Ring ') && other.startsWith('Ring ')));
+      expect(baseMatchesEquipmentSlot(slot, { craftTags: [type.toLowerCase().replace(/ /g, '_')] }, game)).toBe(true);
+    }
+  });
+
+  it('separates mainhand, offhand and two-handed weapon classes', () => {
+    for (const type of ['Shield', 'Buckler', 'Focus', 'Quiver']) {
+      expect(baseMatchesEquipmentSlot('Weapon 1', { itemType: type }, 'poe2')).toBe(false);
+      expect(baseMatchesEquipmentSlot('Weapon 2 Swap', { itemType: type }, 'poe2')).toBe(true);
+    }
+    for (const type of ['Wand', 'Sceptre', 'Dagger', 'Rune Dagger', 'Claw', 'Flail', 'Spear', 'One Handed Sword', 'Thrusting One Handed Sword']) {
+      expect(baseMatchesEquipmentSlot('Weapon 1 Swap', { itemType: type }, 'poe2')).toBe(true);
+      expect(baseMatchesEquipmentSlot('Weapon 2', { itemType: type }, 'poe2')).toBe(true);
+    }
+    for (const type of ['Staff', 'Warstaff', 'Quarterstaff', 'Bow', 'Crossbow', 'Talisman', 'Two Handed Mace']) {
+      expect(baseMatchesEquipmentSlot('Weapon 1', { itemType: type }, 'poe2')).toBe(true);
+      expect(baseMatchesEquipmentSlot('Weapon 2', { itemType: type }, 'poe2')).toBe(false);
+    }
+    expect(baseMatchesEquipmentSlot('Weapon 1', { itemType: 'Flask' }, 'poe2')).toBe(false);
+  });
+
+  it('recognizes offline base names and provides useful fallback tags', () => {
+    expect(baseMatchesEquipmentSlot('Body Armour', BASE_ITEM_STATS['Vaal Regalia']!, 'poe1', 'Vaal Regalia')).toBe(true);
+    expect(baseMatchesEquipmentSlot('Helmet', BASE_ITEM_STATS['Vaal Regalia']!, 'poe1', 'Vaal Regalia')).toBe(false);
+    expect(baseMatchesEquipmentSlot('Boots', BASE_ITEM_STATS['Sorcerer Boots']!, 'poe1', 'Sorcerer Boots')).toBe(true);
+    expect(baseMatchesEquipmentSlot('Weapon 2', BASE_ITEM_STATS['Spine Bow']!, 'poe1')).toBe(false);
+    expect(getFallbackCraftTagsForSlot('Boots', 'poe2')).toEqual(['boots', 'armour']);
+    expect(getFallbackCraftTagsForSlot('Weapon 2', 'poe2')).toContain('focus');
+    expect(getFallbackCraftTagsForSlot('Weapon 1', 'poe1')).not.toContain('focus');
+  });
+});
