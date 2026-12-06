@@ -420,7 +420,10 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         const tl = t.toLowerCase();
         return tl === 'remotemined' || tl === 'mine';
       });
-    if (def.category === 'active' && (build.game === 'poe1' || !def.isAuraOrBuff || isDamagingMineSkill ||
+    const isExplicitQualityTarget = Boolean(
+      input.targetActiveInstanceId && gemInst.instanceId === input.targetActiveInstanceId,
+    );
+    if (def.category === 'active' && (isExplicitQualityTarget || build.game === 'poe1' || !def.isAuraOrBuff || isDamagingMineSkill ||
       (martialArtistOption(build, 'hollowBellsTriggerDps') && isMartialArtistSkill(def, 'poe2_hollowfocus', 'HollowFocusPlayer')) ||
       (build.game === 'poe2' && Boolean(resolvePoe2MinionProfile(gemInst, def.minionBase))))) {
       if (build.game === 'poe1' && /^Vaal\s+/i.test(def.name.en)) {
@@ -1749,11 +1752,15 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
 
 /**
  * Computes the exact effective quality bonus (`effectiveQuality - baseQuality`) for EVERY
- * active gem instance across all skill groups by reusing `resolveActiveSkill` directly.
- * Guarantees strict main-skill-switch invariance across The Squire cross-slot supports,
- * item/tree-granted supports (e.g. `Supported by Level 3 Enhance`), `AmuletSupportsBodyArmour`,
- * duplicate PoE 2 quality supports (`addBestSupport` deduplication), matching socket colours,
- * and Dialla's Malefaction socket bonuses.
+ * active gem instance across all skill groups by reusing `resolveActiveSkill` with an explicit
+ * `targetActiveInstanceId` (never taking a `mainOffence` shortcut that could reflect a fallback
+ * skill like Default Attack, and allowing targeted PoE 2 persistent buff/spirit skills such as
+ * Ghost Dance and Grim Feast to evaluate their compatible supports).
+ *
+ * Because the calculation does not depend on `mainSkillGroupId` or `mainActiveSkillIndex`,
+ * main-skill-switch invariance holds strictly by construction across all active gems (damage
+ * skills, PoE 1 Auras, PoE 2 persistent buffs, The Squire, item-granted Enhance, and duplicate
+ * quality supports).
  */
 export function computeAllActiveGemQualityBonuses(input: {
   build: Build;
@@ -1761,13 +1768,8 @@ export function computeAllActiveGemQualityBonuses(input: {
   defence: CalcDefenceOutput;
   squireBridgedSupports: GemInstance[];
   uniqueGearResult?: SpecialUniqueGearResult;
-  mainGroup?: SkillGroup;
-  mainOffence?: Pick<
-    import('@webpob/core').CalcOffenceOutput,
-    'mainSkillGemInstanceId' | 'mainSkillQuality' | 'mainSkillBaseQuality'
-  >;
 }): Record<string, number> {
-  const { build, baseBuses, defence, squireBridgedSupports, uniqueGearResult, mainGroup, mainOffence } = input;
+  const { build, baseBuses, defence, squireBridgedSupports, uniqueGearResult } = input;
   const bonuses: Record<string, number> = {};
 
   for (const group of build.skills) {
@@ -1776,19 +1778,6 @@ export function computeAllActiveGemQualityBonuses(input: {
       if (!def || def.category !== 'active') continue;
       if (gemInst.fromItem) {
         bonuses[gemInst.instanceId] = 0;
-        continue;
-      }
-      if (
-        group.id === mainGroup?.id &&
-        mainOffence?.mainSkillGemInstanceId &&
-        gemInst.instanceId === mainOffence.mainSkillGemInstanceId &&
-        mainOffence.mainSkillQuality !== undefined &&
-        mainOffence.mainSkillBaseQuality !== undefined
-      ) {
-        bonuses[gemInst.instanceId] = Math.max(
-          0,
-          mainOffence.mainSkillQuality - mainOffence.mainSkillBaseQuality,
-        );
         continue;
       }
       const evalGroup: SkillGroup = gemInst.enabled

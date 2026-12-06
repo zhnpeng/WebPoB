@@ -3924,6 +3924,10 @@ The Effect of Chill on you is reversed
       <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="false" label="Spark">
         <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="20" enabled="true"/>
       </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="false" label="Ghost Dance">
+        <Gem gemId="Metadata/Items/Gems/SkillGemGhostDance" skillId="GhostDancePlayer" nameSpec="Ghost Dance" variantId="GhostDance" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemDiallasDesire" skillId="SupportDiallasDesirePlayer" nameSpec="Dialla's Desire" level="1" quality="0" enabled="true"/>
+      </Skill>
     </SkillSet>
   </Skills>
   <Items activeItemSet="1">
@@ -3956,10 +3960,10 @@ The Effect of Chill on you is reversed
     const poe2Before = await settledCalcSnapshot(cdp);
 
     await cdpClick(cdp, viewport, navButton('技能'), 'PoE 2 Skills tab (zh-TW)');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="effective-gem-quality-badge"]').length >= 1`, 'PoE 2 Fox Idol quality badge');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="effective-gem-quality-badge"]').length >= 2`, 'PoE 2 Fox Idol + Ghost Dance quality badges');
     const poe2Badges = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="effective-gem-quality-badge"]')).map(el => el.textContent?.trim() || '')`);
-    if (!poe2Badges.includes('+5% → 25%')) {
-      issues.push(`PoE 2 zh-TW Skills tab missing Fox Idol badge "+5% → 25%", got: ${JSON.stringify(poe2Badges)}`);
+    if (!poe2Badges.includes('+5% → 25%') || !poe2Badges.includes('+10% → 30%')) {
+      issues.push(`PoE 2 zh-TW Skills tab missing Spark (+5% → 25%) or Ghost Dance (+10% → 30%) badge, got: ${JSON.stringify(poe2Badges)}`);
     }
     await inspectFunctionalTab(cdp, `PoE 2 Skills Fox Idol zh-TW (${viewport.name})`, issues);
 

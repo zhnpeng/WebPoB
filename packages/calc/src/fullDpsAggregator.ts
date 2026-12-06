@@ -276,8 +276,6 @@ export function aggregateFullDps(
     defence,
     squireBridgedSupports: squireBridge.bridgedSupports,
     uniqueGearResult,
-    mainGroup,
-    mainOffence: mainResult.offence,
   });
 
   return mainResult.offence;

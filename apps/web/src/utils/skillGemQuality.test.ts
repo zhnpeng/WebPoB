@@ -32,6 +32,17 @@ describe('resolveSkillGemQualityBadge & per-active-gem quality map (F8)', () => 
     registerBaseItems(
       JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-bases.json'), 'utf8')) as CompactBaseItemsPayload,
     );
+    const poe2TreeRaw = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'poe2-tree-0_5.json'), 'utf8'),
+    ) as CompactTreePayload;
+    registerTreeData(hydrateCompactTree(poe2TreeRaw));
+    registerGemsData(
+      'poe2',
+      JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8')) as CompactGemsPayload,
+    );
+    registerBaseItems(
+      JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-bases.json'), 'utf8')) as CompactBaseItemsPayload,
+    );
   });
 
   it('distinguishes sibling active gems with identical base quality in the same filtered slot and preserves non-main local/support quality', () => {
@@ -208,6 +219,102 @@ describe('resolveSkillGemQualityBadge & per-active-gem quality map (F8)', () => 
     expect(resolveSkillGemQualityBadge(fbInst, arcMain.offence)).toEqual({
       qualityBonus: 24,
       effectiveQuality: 44,
+    });
+  });
+
+  it('preserves exact quality badges for PoE 2 persistent skills (Ghost Dance / Grim Feast) and PoE 1 main-selected Aura (Discipline) (R3-1 & R3-2)', () => {
+    // R3-1: PoE 2 Ghost Dance & Grim Feast + Dialla's Desire
+    const poe2Base = createEmptyBuild('poe2');
+    const poe2Build: Build = {
+      ...poe2Base,
+      level: 90,
+      classId: 'sorceress',
+      skills: [
+        {
+          id: 'sg_sp',
+          label: 'Spark',
+          enabled: true,
+          gems: [{ instanceId: 'g_sp', gemId: 'poe2_spark', level: 20, quality: 20, enabled: true }],
+        },
+        {
+          id: 'sg_gd',
+          label: 'Ghost Dance',
+          enabled: true,
+          gems: [
+            { instanceId: 'g_gd', gemId: 'poe2_ghostdance', level: 20, quality: 20, enabled: true },
+            { instanceId: 'g_d1', gemId: 'poe2_diallasdesiresupport', level: 1, quality: 0, enabled: true },
+          ],
+        },
+        {
+          id: 'sg_gf',
+          label: 'Grim Feast',
+          enabled: true,
+          gems: [
+            { instanceId: 'g_gf', gemId: 'poe2_grimfeast', level: 20, quality: 20, enabled: true },
+            { instanceId: 'g_d2', gemId: 'poe2_diallasdesiresupport', level: 1, quality: 0, enabled: true },
+          ],
+        },
+      ],
+      mainSkillGroupId: 'sg_sp',
+    };
+    const poe2Out = calculateBuild(poe2Build);
+    expect(resolveSkillGemQualityBadge({ instanceId: 'g_gd', quality: 20 }, poe2Out.offence)).toEqual({
+      qualityBonus: 5,
+      effectiveQuality: 25,
+    });
+    expect(resolveSkillGemQualityBadge({ instanceId: 'g_gf', quality: 20 }, poe2Out.offence)).toEqual({
+      qualityBonus: 5,
+      effectiveQuality: 25,
+    });
+
+    // R3-2: PoE 1 Discipline selected as main vs non-main stays 59Q (+39%)
+    const poe1Base = createEmptyBuild('poe1');
+    const spellHelm: Item = {
+      id: 'helm_spell_q_ui',
+      name: 'Spell Circlet',
+      baseName: 'Hubris Circlet',
+      rarity: 'RARE',
+      slotType: 'Helmet',
+      sockets: 'W-W-W-W',
+      quality: 0,
+      implicits: [],
+      explicits: ['+10% to Quality of Socketed Spell Gems'],
+    };
+    const makePoe1Disc = (mainSkillGroupId: string): Build => ({
+      ...poe1Base,
+      level: 90,
+      classId: 'witch',
+      items: { [spellHelm.id]: spellHelm },
+      equipped: { Helmet: spellHelm.id },
+      skills: [
+        {
+          id: 'sg_fb',
+          label: 'Fireball',
+          enabled: true,
+          gems: [{ instanceId: 'g_fb', gemId: 'poe1_fireball', level: 20, quality: 20, enabled: true }],
+        },
+        {
+          id: 'sg_disc',
+          label: 'Discipline',
+          enabled: true,
+          slot: 'Helmet',
+          gems: [
+            { instanceId: 'g_disc', gemId: 'poe1_discipline', level: 20, quality: 20, enabled: true },
+            { instanceId: 'g_enh', gemId: 'poe1_supportenhance', level: 4, quality: 0, enabled: true },
+          ],
+        },
+      ],
+      mainSkillGroupId,
+      config: { ...poe1Base.config, customMods: '+5% to Quality of all Skill Gems' },
+    });
+    const discInst = { instanceId: 'g_disc', quality: 20 };
+    expect(resolveSkillGemQualityBadge(discInst, calculateBuild(makePoe1Disc('sg_fb')).offence)).toEqual({
+      qualityBonus: 39,
+      effectiveQuality: 59,
+    });
+    expect(resolveSkillGemQualityBadge(discInst, calculateBuild(makePoe1Disc('sg_disc')).offence)).toEqual({
+      qualityBonus: 39,
+      effectiveQuality: 59,
     });
   });
 });

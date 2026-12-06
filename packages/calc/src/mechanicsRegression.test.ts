@@ -6999,5 +6999,141 @@ Implicits: 2
         expect(protoOut.defence.life).toBeGreaterThan(0);
       }
     });
+
+    it('R3-1 & R3-2: PoE 2 persistent buff skills (Ghost Dance / Grim Feast + Dialla\'s Desire) and PoE 1 main-selected Auras (Discipline + Enhance + Spell Slot Q) retain exact invariant quality bonuses', () => {
+      // R3-1: PoE 2 Ghost Dance & Grim Feast (`isAuraOrBuff: true`) linked to Dialla's Desire
+      // must keep their +5% support quality (matching Spirit reservation 22 at 25Q) whether
+      // enabled or disabled and with or without global skill quality.
+      const poe2Empty = createEmptyBuild('poe2');
+      const runPoe2Persistent = (opts: { ghostEnabled: boolean; globalQualityPct: number }) =>
+        calculateBuild({
+          ...poe2Empty,
+          level: 90,
+          classId: 'sorceress',
+          ascendancyId: 'None',
+          skills: [
+            {
+              id: 'sg_spark',
+              label: 'Spark',
+              enabled: true,
+              gems: [{ instanceId: 'g_spark', gemId: 'poe2_spark', level: 20, quality: 20, enabled: true }],
+            },
+            {
+              id: 'sg_ghost',
+              label: 'Ghost Dance',
+              enabled: true,
+              gems: [
+                { instanceId: 'g_ghost', gemId: 'poe2_ghostdance', level: 20, quality: 20, enabled: opts.ghostEnabled },
+                { instanceId: 'g_gd_dialla', gemId: 'poe2_diallasdesiresupport', level: 1, quality: 0, enabled: true },
+              ],
+            },
+            {
+              id: 'sg_grim',
+              label: 'Grim Feast',
+              enabled: true,
+              gems: [
+                { instanceId: 'g_grim', gemId: 'poe2_grimfeast', level: 20, quality: 20, enabled: true },
+                { instanceId: 'g_gf_dialla', gemId: 'poe2_diallasdesiresupport', level: 1, quality: 0, enabled: true },
+              ],
+            },
+          ],
+          mainSkillGroupId: 'sg_spark',
+          config: {
+            ...poe2Empty.config,
+            customMods: opts.globalQualityPct > 0 ? `+${opts.globalQualityPct}% to Quality of all Skills` : '',
+          },
+        });
+
+      const poe2NoGlobal = runPoe2Persistent({ ghostEnabled: true, globalQualityPct: 0 });
+      expect(poe2NoGlobal.offence.activeGemQualityBonusByInstanceId?.['g_ghost']).toBe(5);
+      expect(poe2NoGlobal.offence.activeGemQualityBonusByInstanceId?.['g_grim']).toBe(5);
+      // Ghost Dance Spirit reservation (30 * 0.9 / 1.25 = 21.6 -> ceil = 22) matches 25Q; Grim Feast is 30 * 0.9 = 27
+      expect(poe2NoGlobal.defence.spiritReserved).toBeGreaterThanOrEqual(22);
+
+      // Single Ghost Dance group check for exact Spirit reservation = 22 matching 25Q
+      const ghostOnlyOut = calculateBuild({
+        ...poe2Empty,
+        level: 90,
+        classId: 'sorceress',
+        ascendancyId: 'None',
+        skills: [
+          {
+            id: 'sg_spark',
+            label: 'Spark',
+            enabled: true,
+            gems: [{ instanceId: 'g_spark', gemId: 'poe2_spark', level: 20, quality: 20, enabled: true }],
+          },
+          {
+            id: 'sg_ghost',
+            label: 'Ghost Dance',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_ghost', gemId: 'poe2_ghostdance', level: 20, quality: 20, enabled: true },
+              { instanceId: 'g_gd_dialla', gemId: 'poe2_diallasdesiresupport', level: 1, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_spark',
+      });
+      expect(ghostOnlyOut.defence.spiritReserved).toBe(22);
+      expect(ghostOnlyOut.offence.activeGemQualityBonusByInstanceId?.['g_ghost']).toBe(5);
+
+      const poe2DisabledAndGlobal = runPoe2Persistent({ ghostEnabled: false, globalQualityPct: 5 });
+      expect(poe2DisabledAndGlobal.offence.activeGemQualityBonusByInstanceId?.['g_ghost']).toBe(10);
+      expect(poe2DisabledAndGlobal.offence.activeGemQualityBonusByInstanceId?.['g_grim']).toBe(10);
+
+      // R3-2: PoE 1 Discipline (20Q + Lv4 Enhance +24 + Helmet Spell +10 + Global +5 = 59Q / bonus 39)
+      // must NEVER drop to Default Attack's 49Q (bonus 29) when Discipline is selected as mainSkillGroupId!
+      const poe1Empty = createEmptyBuild('poe1');
+      const spellHelm: Item = {
+        id: 'helm_disc_spell_q',
+        name: 'Spell Quality Circlet',
+        baseName: 'Hubris Circlet',
+        rarity: 'RARE',
+        slotType: 'Helmet',
+        sockets: 'W-W-W-W',
+        quality: 0,
+        implicits: [],
+        explicits: ['+10% to Quality of Socketed Spell Gems'],
+      };
+      const makeDiscBuild = (mainSkillGroupId: string): Build => ({
+        ...poe1Empty,
+        level: 90,
+        classId: 'witch',
+        ascendancyId: 'None',
+        items: { [spellHelm.id]: spellHelm },
+        equipped: { Helmet: spellHelm.id },
+        skills: [
+          {
+            id: 'sg_fb',
+            label: 'Fireball',
+            enabled: true,
+            gems: [{ instanceId: 'g_fb', gemId: 'poe1_fireball', level: 20, quality: 20, enabled: true }],
+          },
+          {
+            id: 'sg_disc',
+            label: 'Discipline',
+            enabled: true,
+            slot: 'Helmet',
+            gems: [
+              { instanceId: 'g_disc', gemId: 'poe1_discipline', level: 20, quality: 20, enabled: true },
+              { instanceId: 'g_enh', gemId: 'poe1_supportenhance', level: 4, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId,
+        config: {
+          ...poe1Empty.config,
+          customMods: '+5% to Quality of all Skill Gems',
+        },
+      });
+
+      const fbSelected = calculateBuild(makeDiscBuild('sg_fb'));
+      const discSelected = calculateBuild(makeDiscBuild('sg_disc'));
+
+      expect(fbSelected.offence.activeGemQualityBonusByInstanceId?.['g_disc']).toBe(39);
+      expect(discSelected.offence.activeGemQualityBonusByInstanceId?.['g_disc']).toBe(39);
+      expect(discSelected.offence.activeGemQualityBonusByInstanceId?.['g_fb']).toBe(5);
+    });
   });
 });
