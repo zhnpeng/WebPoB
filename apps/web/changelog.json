@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.5.5",
+    "date": "2026-12-06",
+    "notes": {
+      "zh-CN": [
+        "PoE 1 血脉升华盘渲染升级：全部 16 个血脉升华盘按上游轨道精确展开零重叠，导入或切换天赋方案时自动聚焦主天赋树",
+        "全知构筑体验优化：左侧「基础属性」面板显式展示全知总值与实际全元素抗性/穿透加成，并优化 1280px 桌面顶栏与搜索框防裁切排版"
+      ],
+      "zh-TW": [
+        "PoE 1 血脈昇華盤渲染升級：全部 16 個血脈昇華盤依上游軌道精確展開零重疊，匯入或切換天賦方案時自動聚焦主天賦樹",
+        "全知構築體驗最佳化：左側「基礎屬性」面板顯式展示全知總值與實際全元素抗性/穿透加成，並最佳化 1280px 桌面頂欄與搜尋框防裁切排版"
+      ],
+      "en": [
+        "PoE 1 Bloodline ascendancy layout: unfolded all 16 Bloodline panels along upstream orbits with zero overlap, and prioritized main passive tree framing on initial load and spec switches",
+        "Omniscience & desktop polish: display Crystallised Omniscience total and elemental resist/penetration bonus in the stats sidebar, and prevent TopBar/search placeholder clipping at 1280px widths"
+      ]
+    }
+  },
+  {
     "version": "0.5.4",
     "date": "2026-12-06",
     "notes": {
