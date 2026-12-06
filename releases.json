@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.5.3",
+      "tag": "v0.5.3",
+      "commit": "3e8a1d3",
+      "deploymentId": "f109cbab-063c-46d2-95c9-a6fc1d024084",
+      "previewUrl": "https://f109cbab.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Security hardening (SEC-01..SEC-10): terminable Web Worker PoB import & XML bounds, dual-side build Notes/credential sanitization, streaming body limits, expiring signed feedback media, global FeedbackQuotaDO Durable Object rate limiter, and release privacy gates",
+      "status": "active",
+      "deployedAt": "2026-12-06T00:02:17.823Z"
+    },
+    {
       "version": "0.5.2",
       "tag": "v0.5.2",
       "commit": "0925487",
@@ -11,7 +22,7 @@
       "previewUrl": "https://ff62087a.webpob.pages.dev",
       "branch": "main",
       "notes": "Add native in-app Feedback modal (Cloudflare Pages Functions + private R2 + GitHub Issue + Telegram push) and non-intrusive top-right update indicator with trilingual changelog modal",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-05T14:11:17.665Z"
     },
     {
@@ -311,5 +322,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-05T14:11:17.665Z"
+  "updatedAt": "2026-12-06T00:02:17.823Z"
 }
