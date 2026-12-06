@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { plannerText } from './PlannerDialog';
-import { ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, GitCompareArrows, Layers, Power, PowerOff, Search, Shield, Sparkles, Trash2, TrendingUp, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
 import { getDisplayItemModEntries, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
   getBaseItemStats,
@@ -28,6 +28,12 @@ import {
   hasCantUseBodyArmour,
 } from '../utils/itemSlotRules';
 import { detectParentItemSubSockets, type ItemSubSocketInfo } from '../utils/itemSubSockets';
+import {
+  getEquipmentSlotGroupLabel,
+  groupEquipmentSlots,
+  isCraftableEquipmentSlot,
+  type EquipmentSlotGroupId,
+} from '../utils/itemSlotGroups';
 import {
   isClusterJewelItem,
   parseClusterJewelVisualMeta,
@@ -111,7 +117,14 @@ const UNIQUE_SLOT_FILTERS = [
   'Jewel',
 ] as const;
 
-
+const SLOT_GROUP_ICONS = {
+  weapons: Swords,
+  armour: Shield,
+  accessories: Gem,
+  flasks: FlaskConical,
+  charms: Star,
+  grafts: Sprout,
+} satisfies Record<EquipmentSlotGroupId, typeof Swords>;
 
 export function ItemsTab() {
   const [anointOpen, setAnointOpen] = useState(false);
@@ -133,6 +146,8 @@ export function ItemsTab() {
   const [pasteText, setPasteText] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<EquipmentSlotId>('Weapon 1');
+  const [collapsedGroups, setCollapsedGroups] = useState<Partial<Record<EquipmentSlotGroupId, boolean>>>({});
+  const [loadWorkbenchNonce, setLoadWorkbenchNonce] = useState(0);
   const [selectedJewelSocketId, setSelectedJewelSocketId] = useState<number | null>(null);
   const [tradeWeightedOpen, setTradeWeightedOpen] = useState(false);
   const closeTradeWeighted = useCallback(() => setTradeWeightedOpen(false), []);
@@ -166,6 +181,15 @@ export function ItemsTab() {
   }, [build.game, build.id]);
 
   const ruleset = getRuleset(build.game);
+  const equipmentSlots = useMemo(() => {
+    // These imported slots are optional and are absent from the default rulesets.
+    const optionalSlots: EquipmentSlotId[] = ['Ring 3', 'Graft 1', 'Graft 2'];
+    return [...new Set([
+      ...ruleset.equipmentSlots,
+      ...optionalSlots.filter((slot) => Boolean(build.equipped[slot])),
+    ])];
+  }, [ruleset.equipmentSlots, build.equipped]);
+  const slotGroups = useMemo(() => groupEquipmentSlots(equipmentSlots), [equipmentSlots]);
   const presets = getPresetItemsForGame(build.game);
 
   const officialUniques = useMemo(() => {
@@ -457,14 +481,14 @@ export function ItemsTab() {
 
   const subSocketsByParent = useMemo(() => {
     const map = new Map<EquipmentSlotId, ItemSubSocketInfo[]>();
-    for (const slot of ruleset.equipmentSlots) {
+    for (const slot of equipmentSlots) {
       const itemId = build.equipped[slot];
       const item = itemId ? build.items[itemId] : undefined;
       const list = detectParentItemSubSockets(slot, item, build);
       if (list.length > 0) map.set(slot, list);
     }
     return map;
-  }, [ruleset.equipmentSlots, build]);
+  }, [equipmentSlots, build]);
 
   const activeSubSocket = useMemo<ItemSubSocketInfo | null>(() => {
     if (!selectedSubSocketKey) return null;
@@ -543,7 +567,7 @@ export function ItemsTab() {
     };
   }, [itemSets, activeItemSetIdx, build, calc, locale]);
 
-  const trackedSlots = ruleset.equipmentSlots.filter(
+  const trackedSlots = equipmentSlots.filter(
     (slot) => !(build.game === 'poe2' && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')),
   );
   const equippedCount = trackedSlots.filter((slot) => {
@@ -553,7 +577,7 @@ export function ItemsTab() {
     return Boolean(build.equipped[slot]);
   }).length;
 
-  const equippedFlaskSlots = ruleset.equipmentSlots.filter(
+  const equippedFlaskSlots = equipmentSlots.filter(
     (slot) => slot.startsWith('Flask ') && Boolean(build.equipped[slot]),
   );
   const allFlasksActive =
@@ -570,10 +594,10 @@ export function ItemsTab() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+    <div className="h-full overflow-y-auto p-3 sm:p-4 xl:p-4 grid grid-cols-1 lg:grid-cols-12 xl:grid-cols-[276px_minmax(0,1fr)] 2xl:grid-cols-[316px_minmax(0,1fr)] gap-3.5 sm:gap-4 items-start">
       {anointOpen && <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>}
       {/* Left: Equipment Slots */}
-      <div className="lg:col-span-5 space-y-2.5">
+      <div className="lg:col-span-4 xl:col-span-1 space-y-2.5 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-amber-200">{t(locale, 'items.title')}</h2>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -643,8 +667,8 @@ export function ItemsTab() {
           </div>
         </div>
         {itemSetBaselineDelta && (
-          <div className="rounded bg-[#111624] border border-sky-500/30 px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2 font-mono">
-            <span className="font-sans text-zinc-400">
+          <div className="rounded bg-[#111624] border border-sky-500/30 px-2.5 py-1.5 text-[11px] flex flex-wrap items-center justify-between gap-2 font-mono min-w-0">
+            <span className="font-sans text-zinc-400 min-w-0 break-words">
               {uiText(locale, `对比「${itemSets[0]!.title}」:`, `vs "${itemSets[0]!.title}":`)}
             </span>
             <span className="flex items-center gap-2">
@@ -658,7 +682,7 @@ export function ItemsTab() {
           </div>
         )}
         {build.game === 'poe1' && equippedFlaskSlots.length > 0 && (
-          <div className="rounded bg-[#111624] border border-[#2a3147] px-2.5 py-1.5 flex items-center justify-between gap-2">
+          <div className="rounded bg-[#111624] border border-[#2a3147] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] text-zinc-400 flex items-center gap-1.5">
               <FlaskConical className="w-3.5 h-3.5 text-emerald-300" />
               {uiText(locale, `药剂 (${equippedFlaskSlots.filter((slot) => build.activeFlaskSlots?.[slot]).length}/${equippedFlaskSlots.length} 已启用)`, `Flasks (${equippedFlaskSlots.filter((slot) => build.activeFlaskSlots?.[slot]).length}/${equippedFlaskSlots.length} active)`)}
@@ -679,8 +703,33 @@ export function ItemsTab() {
             </button>
           </div>
         )}
-        <div className="space-y-1.5">
-          {ruleset.equipmentSlots.map((slot) => {
+        {slotGroups.map((group) => {
+          const GroupIcon = SLOT_GROUP_ICONS[group.id];
+          const collapsed = Boolean(collapsedGroups[group.id]);
+          const occupiedCount = group.slots.filter((slot) => Boolean(build.equipped[slot])).length;
+          return (
+            <section
+              key={group.id}
+              data-testid={`slot-group-${group.id}`}
+              className="rounded-lg border border-[#2a3147] bg-[#101521] p-2 space-y-1.5 min-w-0"
+            >
+              <button
+                type="button"
+                data-testid={`slot-group-toggle-${group.id}`}
+                aria-expanded={!collapsed}
+                onClick={() => setCollapsedGroups((current) => ({ ...current, [group.id]: !current[group.id] }))}
+                className="flex w-full items-center gap-1.5 rounded px-1 py-1 text-xs font-bold text-amber-200 hover:bg-[#1a2030] cursor-pointer"
+              >
+                <GroupIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="min-w-0 flex-1 text-left">{getEquipmentSlotGroupLabel(group.id, locale)}</span>
+                <span className="font-mono text-[10px] font-normal px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/25 text-amber-200">
+                  {occupiedCount}/{group.slots.length}
+                </span>
+                {collapsed ? <ChevronRight className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
+              </button>
+              {!collapsed && (
+                <div className="space-y-1.5 min-w-0">
+          {group.slots.map((slot) => {
             const itemId = build.equipped[slot];
             const item = itemId ? build.items[itemId] : undefined;
             const isSelected = selectedSlot === slot && !selectedSubSocketKey && selectedJewelSocketId === null;
@@ -688,16 +737,17 @@ export function ItemsTab() {
             return (
               <div key={slot} className="space-y-1">
                 <div
+                  data-testid={`equipment-slot-${slot}`}
                   onClick={() => {
                     setSelectedSlot(slot);
                     setSelectedSubSocketKey(null);
                     setSelectedJewelSocketId(null);
                   }}
-                  className={`pob-panel rounded-md px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition ${
+                  className={`pob-panel rounded-md px-2 py-2 flex flex-wrap items-center justify-between gap-1.5 min-w-0 cursor-pointer transition ${
                     isSelected ? 'ring-1 ring-amber-500/70 bg-[#191e2c]' : 'hover:bg-[#171b27]'
                   }`}
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1 basis-28">
                     <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
                       <span>{getSlotLabel(locale, slot)}</span>
                       {slot === 'Amulet' && <button type="button" data-testid="open-anoint-modal-btn" onClick={event => { event.stopPropagation(); setAnointOpen(true); }} className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-xs text-amber-200">{plannerText(locale, 'Anoint', '涂油选择', '塗油選擇')}</button>}
@@ -740,7 +790,7 @@ export function ItemsTab() {
                     )}
                   </div>
                   {item && (
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1 shrink-0 max-w-full">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -863,15 +913,19 @@ export function ItemsTab() {
               </div>
             );
           })}
-        </div>
+                </div>
+              )}
+            </section>
+          );
+        })}
 
         {/* Passive Tree & Nested Cluster Jewels Section */}
         <div
           ref={jewelSectionRef}
           data-testid="items-jewel-sockets-section"
-          className="pt-2 border-t border-[#23293d] space-y-1.5"
+          className="rounded-lg border border-[#2a3147] bg-[#101521] p-2 space-y-1.5 min-w-0"
         >
-          <div className="flex items-center justify-between gap-2 px-0.5">
+          <div className="flex items-center justify-between gap-2 px-1 py-1">
             <h3 className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
               <Diamond className="w-3.5 h-3.5 shrink-0" />
               {uiText(
@@ -1016,7 +1070,7 @@ export function ItemsTab() {
       </div>
 
       {/* Right: Sub-Socket Inspector + Selected Slot Inspector + Runes + Upgraded Workbench */}
-      <div className="lg:col-span-7 space-y-4">
+      <div className="lg:col-span-8 xl:col-span-1 space-y-4 min-w-0">
         {activeSubSocket && (
           <ItemSubSocketInspector
             subSocket={activeSubSocket}
@@ -1031,7 +1085,14 @@ export function ItemsTab() {
         )}
 
         {/* Selected Slot Item Tooltip Card */}
-        <div className="pob-panel rounded-lg p-4">
+        <div
+          data-testid="items-workspace-split"
+          className={!activeJewelEntry && isCraftableEquipmentSlot(selectedSlot)
+            ? 'grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-start min-w-0'
+            : 'min-w-0'}
+        >
+        <div className={!activeJewelEntry && isCraftableEquipmentSlot(selectedSlot) ? 'xl:col-span-5 min-w-0 space-y-3' : 'min-w-0'}>
+        <div className="pob-panel rounded-lg p-3 min-w-0 break-words">
           {tradeWeightedOpen && (
             <Suspense fallback={null}>
               <TradeWeightedSumModal selectedSlot={selectedSlot} onClose={closeTradeWeighted} />
@@ -1288,7 +1349,7 @@ export function ItemsTab() {
           ) : (
             <>
           <div className="flex flex-wrap items-center justify-between border-b border-[#252b3d] pb-2 mb-3 gap-2">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
                 <Shield className="w-4 h-4 shrink-0" />
                 {getSlotLabel(locale, selectedSlot)}
@@ -1302,6 +1363,16 @@ export function ItemsTab() {
                 <GitCompareArrows className="w-3 h-3" />
                 {uiText(locale, '对比 / 编辑', 'Compare / Edit')}
               </button>
+              {equippedItem && isCraftableEquipmentSlot(selectedSlot) && (
+                <button
+                  type="button"
+                  data-testid="load-equipped-to-workbench-btn"
+                  onClick={() => setLoadWorkbenchNonce((nonce) => nonce + 1)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/40 cursor-pointer"
+                >
+                  {uiText(locale, '载入制作台', 'Edit in Bench', '載入製作台')}
+                </button>
+              )}
             </div>
             {equippedItem && (
               <div className="flex flex-wrap items-center gap-2">
@@ -1476,31 +1547,41 @@ export function ItemsTab() {
             </>
           )}
         </div>
+        </div>
 
         {/* Upgraded Prefix / Suffix Rare Item Crafting Workbench */}
-        <RareWorkbenchPanel
-          selectedSlot={selectedSlot}
-          allBases={allBases}
-          onEquipped={(finalItem, slot) => {
-            setStatusMsg({
-              ok: true,
-              text: uiText(
-                locale,
-                `已制作并装备 ${finalItem.name} → ${getSlotLabel(locale, slot)}`,
-                `Crafted & equipped ${finalItem.name} → ${getSlotLabel(locale, slot)}`,
-              ),
-            });
-          }}
-        />
+        {!activeJewelEntry && isCraftableEquipmentSlot(selectedSlot) && (
+          <div className="xl:col-span-7 min-w-0">
+            <RareWorkbenchPanel
+              selectedSlot={selectedSlot}
+              allBases={allBases}
+              equippedItem={equippedItem}
+              defaultOpen={true}
+              loadEquippedNonce={loadWorkbenchNonce}
+              compact={true}
+              onEquipped={(finalItem, slot) => {
+                setStatusMsg({
+                  ok: true,
+                  text: uiText(
+                    locale,
+                    `已制作并装备 ${finalItem.name} → ${getSlotLabel(locale, slot)}`,
+                    `Crafted & equipped ${finalItem.name} → ${getSlotLabel(locale, slot)}`,
+                  ),
+                });
+              }}
+            />
+          </div>
+        )}
+        </div>
 
         {/* Smart Unique Upgrade Advisor (live DPS/EHP ranking for selected slot) */}
-        <div className="pob-panel rounded-lg p-4 space-y-3 border-emerald-500/30">
+        <div className="pob-panel rounded-lg p-4 space-y-3 border-emerald-500/30 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
               <TrendingUp className="w-4 h-4" />
               {uiText(locale, `暗金升级推荐 — ${getSlotLabel(locale, selectedSlot)}`, `Unique Upgrade Advisor — ${getSlotLabel(locale, selectedSlot)}`)}
             </h3>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {advisorOpen && (
                 <div className="flex items-center rounded bg-[#0c0f18] border border-[#252c40] p-0.5 text-[11px]">
                   <button
@@ -1618,7 +1699,7 @@ export function ItemsTab() {
         </div>
 
         {/* Official Bilingual Unique Item Browser (1,304 PoE 1 / 427 PoE 2 Uniques) */}
-        <div className="pob-panel rounded-lg p-4 space-y-3">
+        <div className="pob-panel rounded-lg p-4 space-y-3 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-bold text-orange-300 flex items-center gap-1.5">
               <Sparkles className="w-4 h-4" />
@@ -1632,7 +1713,7 @@ export function ItemsTab() {
                   value={uniqueSearch}
                   onChange={(e) => setUniqueSearch(e.target.value)}
                   placeholder={uiText(locale, '搜暗金名/词缀 (如 猎首 / 薛朗)...', 'Search unique or mod...')}
-                  className="pob-input rounded pl-7 pr-2 py-1 text-xs w-52"
+                  className="pob-input rounded pl-7 pr-2 py-1 text-xs w-52 max-w-full"
                 />
               </div>
               <select
@@ -1712,7 +1793,7 @@ export function ItemsTab() {
               </div>
             ))}
             {filteredUniques.length === 0 && (
-              <div className="col-span-2 text-center text-xs text-zinc-500 py-4">
+              <div className="col-span-full text-center text-xs text-zinc-500 py-4">
                 {uiText(locale, '未找到匹配的传奇装备', 'No matching unique items found')}
               </div>
             )}
@@ -1720,13 +1801,13 @@ export function ItemsTab() {
         </div>
 
         {/* Bilingual Ctrl+C Item Text Parser */}
-        <div className="pob-panel rounded-lg p-4 space-y-3">
+        <div className="pob-panel rounded-lg p-4 space-y-3 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
               <ClipboardPaste className="w-4 h-4" />
               {t(locale, 'items.pasteTitle')}
             </h3>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setPasteText(EXAMPLE_ZH_ITEM)}
@@ -1752,15 +1833,15 @@ export function ItemsTab() {
             className="pob-input w-full rounded p-2.5 text-xs font-mono"
           />
 
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs min-w-0 break-words">
               {statusMsg && (
                 <span className={statusMsg.ok ? 'text-emerald-400' : 'text-rose-400'}>
                   {statusMsg.text}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleParse(false)}
@@ -1780,7 +1861,7 @@ export function ItemsTab() {
         </div>
 
         {/* Starter Preset Library */}
-        <div className="pob-panel rounded-lg p-4 space-y-2.5">
+        <div className="pob-panel rounded-lg p-4 space-y-2.5 min-w-0">
           <h3 className="text-xs font-bold text-amber-200">{t(locale, 'items.presetLibrary')}</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
             {presets.map((item) => (

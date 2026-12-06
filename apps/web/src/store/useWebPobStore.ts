@@ -27,6 +27,7 @@ import {
   loadOfficialBaseItems,
   loadOfficialClasses,
   loadOfficialClusterNotables,
+  loadOfficialCraftMods,
   loadOfficialGems,
   loadOfficialPassiveMods,
   loadOfficialPoe2Runes,
@@ -383,6 +384,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const task = Promise.all([
         get().ensureBuildCodecDataLoaded(game),
         loadOfficialBaseItems(game, '/data'),
+        loadOfficialCraftMods(game, '/data'),
         loadOfficialUniques(game, '/data'),
         loadOfficialStatMatcher(game, '/data'),
         loadOfficialPassiveMods(game, '/data'),

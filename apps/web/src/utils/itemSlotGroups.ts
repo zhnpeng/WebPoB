@@ -1,0 +1,53 @@
+import type { EquipmentSlotId, Locale } from '@webpob/core';
+import { uiText } from '@webpob/i18n';
+
+export type EquipmentSlotGroupId = 'weapons' | 'armour' | 'accessories' | 'flasks' | 'charms' | 'grafts';
+
+export interface EquipmentSlotGroup {
+  id: EquipmentSlotGroupId;
+  slots: EquipmentSlotId[];
+}
+
+const SLOT_GROUPS: readonly EquipmentSlotGroup[] = [
+  { id: 'weapons', slots: ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap'] },
+  { id: 'armour', slots: ['Helmet', 'Body Armour', 'Gloves', 'Boots'] },
+  { id: 'accessories', slots: ['Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt'] },
+  { id: 'flasks', slots: ['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] },
+  { id: 'charms', slots: ['Charm 1', 'Charm 2', 'Charm 3'] },
+  { id: 'grafts', slots: ['Graft 1', 'Graft 2'] },
+];
+
+const KNOWN_SLOTS = new Set(SLOT_GROUPS.flatMap((group) => group.slots));
+const CRAFTABLE_SLOTS = new Set(
+  SLOT_GROUPS.filter((group) => ['weapons', 'armour', 'accessories'].includes(group.id))
+    .flatMap((group) => group.slots),
+);
+
+/** Keep category and slot order stable even when an imported loadout is unordered. */
+export function groupEquipmentSlots(slots: readonly EquipmentSlotId[]): EquipmentSlotGroup[] {
+  const available = new Set(slots);
+  const futureSlots = [...available].filter((slot) => !KNOWN_SLOTS.has(slot));
+  return SLOT_GROUPS.map((group) => ({
+    id: group.id,
+    slots: [
+      ...group.slots.filter((slot) => available.has(slot)),
+      // Future equipment remains visible until its dedicated category is added.
+      ...(group.id === 'accessories' ? futureSlots : []),
+    ],
+  })).filter((group) => group.slots.length > 0);
+}
+
+export function getEquipmentSlotGroupLabel(groupId: EquipmentSlotGroupId, locale: Locale): string {
+  switch (groupId) {
+    case 'weapons': return uiText(locale, '武器', 'Weapons', '武器');
+    case 'armour': return uiText(locale, '护甲', 'Armour', '護甲');
+    case 'accessories': return uiText(locale, '首饰', 'Accessories', '飾品');
+    case 'flasks': return uiText(locale, '药剂', 'Flasks', '藥劑');
+    case 'charms': return uiText(locale, '咒符', 'Charms', '咒符');
+    case 'grafts': return uiText(locale, '移植物', 'Grafts', '移植物');
+  }
+}
+
+export function isCraftableEquipmentSlot(slot: EquipmentSlotId): boolean {
+  return CRAFTABLE_SLOTS.has(slot);
+}
