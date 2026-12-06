@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.5.5",
+      "tag": "v0.5.5",
+      "commit": "2a24c73",
+      "deploymentId": "6a444107-283f-4cd3-8098-d862d767f92d",
+      "previewUrl": "https://6a444107.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 1 Bloodline ascendancy orbit layout with zero overlap and main-tree initial/spec-switch framing, Crystallised Omniscience sidebar total & resist/penetration bonus display, and 1280px desktop TopBar/search polish",
+      "status": "active",
+      "deployedAt": "2026-12-06T11:56:01.126Z"
+    },
+    {
       "version": "0.5.4",
       "tag": "v0.5.4",
       "commit": "b7bcde4",
@@ -11,7 +22,7 @@
       "previewUrl": "https://1dd6587d.webpob.pages.dev",
       "branch": "main",
       "notes": "Sanitized public Feedback Fix Progress board (/api/feedback-board), PoE 2 72-pair class-switch passive tree overlap fix & skill quality/Self-Chill support, and PoE 1 upstream PoB parity (Omniscience, multi-link gloves, aura reservation & Tattoos, Full DPS DoT & unified cap, skill mana/life costs, Life/Mana/ES regen, Pantheon & lossless XML round-trip)",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-06T10:22:03.910Z"
     },
     {
@@ -333,5 +344,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-06T10:22:03.910Z"
+  "updatedAt": "2026-12-06T11:56:01.126Z"
 }
