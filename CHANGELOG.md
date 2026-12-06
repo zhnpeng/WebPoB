@@ -1,3 +1,7 @@
+## v0.6.1 - 2026-12-06
+
+- Searchable workbench base & subtype picker, dynamic prefix/suffix slot expansion (up to 6/6) with base-cap awareness
+
 ## v0.6.0 - 2026-12-06
 
 - Equipment slot grouping, side-by-side desktop crafting workspace, official PoE 1 & PoE 2 structured affix pools (Base/Abyss/Breach/Essence/Crafted/Influence/Corrupted) with searchable submenu, right-side T1-Tn tier selector, 1-click Load Equipped Item, and 100% trilingual crafting mod localization
