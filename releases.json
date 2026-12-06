@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.6.1",
+      "tag": "v0.6.1",
+      "commit": "3877c85",
+      "deploymentId": "a288a71c-254b-4cfc-819b-eb05728d4815",
+      "previewUrl": "https://a288a71c.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Searchable workbench base & subtype picker, dynamic prefix/suffix slot expansion (up to 6/6) with base-cap awareness",
+      "status": "active",
+      "deployedAt": "2026-12-06T15:13:07.296Z"
+    },
+    {
       "version": "0.6.0",
       "tag": "v0.6.0",
       "commit": "43a6394",
@@ -11,7 +22,7 @@
       "previewUrl": "https://fb60667e.webpob.pages.dev",
       "branch": "main",
       "notes": "Equipment slot grouping, side-by-side desktop crafting workspace, official PoE 1 & PoE 2 structured affix pools (Base/Abyss/Breach/Essence/Crafted/Influence/Corrupted) with searchable submenu, right-side T1-Tn tier selector, 1-click Load Equipped Item, and 100% trilingual crafting mod localization",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-06T14:05:27.764Z"
     },
     {
@@ -355,5 +366,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-06T14:05:27.764Z"
+  "updatedAt": "2026-12-06T15:13:07.296Z"
 }
