@@ -9773,6 +9773,57 @@ Implicits: 2
       expect(sqFc?.applied).toBe(false);
       expect(sqFc?.inactiveReason).toBe('incompatible');
       expect(sqFa?.applied).toBe(true);
+
+      // Duplicate equal-level item supports (implicit + explicit) must not reuse index 0's `applied: true`
+      const dupGloves: Item = {
+        ...glovesItem,
+        id: 'gloves_dup',
+        implicits: ['Socketed Gems are Supported by Level 20 Faster Attacks Support'],
+        explicits: ['Socketed Gems are Supported by Level 20 Faster Attacks Support'],
+      };
+      const buildDup: Build = {
+        ...poe1Base,
+        level: 95,
+        classId: 'Ranger',
+        items: { bow_compat: bowItem, gloves_dup: dupGloves },
+        equipped: { 'Weapon 1': 'bow_compat', Gloves: 'gloves_dup' },
+        skills: [
+          {
+            id: 'sg_dup',
+            label: 'Dup Gloves',
+            slot: 'Gloves',
+            enabled: true,
+            gems: [{ instanceId: 'g_ts', gemId: 'poe1_tornadoshot', level: 20, quality: 20, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_dup',
+      };
+      const dupCalc = calculateBuild(buildDup);
+      const dupEngine = dupCalc.offence.offenceSummary?.itemGrantedSupports ?? [];
+      const dupUi = resolveSkillGroupPseudoLinks(buildDup, buildDup.skills[0]!, {
+        engineItemSupports: dupEngine,
+      });
+      expect(dupEngine).toHaveLength(2);
+      expect(dupUi.supports).toHaveLength(2);
+      expect(dupUi.supports[0]!.applied).toBe(true);
+      expect(dupUi.supports[1]!.applied).toBe(false);
+      expect(dupUi.supports[1]!.inactiveReason).toBe('higher_socketed');
+
+      // Skill group with NO active gem marks item-granted & Squire supports as inactive (`no_active`)
+      const noActiveGroup = { ...buildCompat.skills[0]!, gems: [] };
+      const noActiveReport = resolveSkillGroupPseudoLinks(buildCompat, noActiveGroup);
+      expect(noActiveReport.supports.length).toBeGreaterThan(0);
+      expect(noActiveReport.supports.every((s) => !s.applied && s.inactiveReason === 'no_active')).toBe(true);
+      const noActiveSquireReport = resolveSkillGroupPseudoLinks(buildSquire, {
+        ...buildSquire.skills[0]!,
+        gems: [],
+      });
+      expect(noActiveSquireReport.squireBridgedSupports.length).toBeGreaterThan(0);
+      expect(
+        noActiveSquireReport.squireBridgedSupports.every(
+          (s) => !s.applied && s.inactiveReason === 'no_active',
+        ),
+      ).toBe(true);
     });
 
     it('computes PoE 2 Lucky/Bifurcated crit without false Sheet*Hit equations, attributes Spell base crit accurately, and reports exact capped/floored/ignored/inverted resistance notes', () => {
@@ -9938,6 +9989,14 @@ Implicits: 2
       const invertPen = invertOut.breakdowns.find((b) => b.label === 'Fire Penetration & Enemy Res');
       expect(invertPen?.note).toContain('Inverted Res');
       expect(invertPen?.note).toContain('Effective -50%');
+
+      // Conditional penetration (`Non-Critical Strikes Penetrate 20%`) must NOT emit false `Enemy Res 50% − Pen 0% = Effective ...`
+      const condPenOut = calculateBuild(
+        makeFireSpell(50, 'Non-Critical Strikes Penetrate 20% of Enemy Elemental Resistances'),
+      );
+      const condPen = condPenOut.breakdowns.find((b) => b.label === 'Fire Penetration & Enemy Res');
+      expect(condPen?.note).toContain('conditional pen/ignore');
+      expect(condPen?.note).not.toContain('− Pen 0% =');
     });
   });
 });

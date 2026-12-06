@@ -892,7 +892,7 @@ export function CalcsTab() {
                 className="flex items-center justify-between gap-2 rounded bg-[#0c0e15] px-2.5 py-1.5 border border-[#1f2436]"
               >
                 <span className="text-zinc-300 truncate">
-                  {localizeBreakdownSource(src.source, locale)}
+                  {localizeBreakdownSource(src.source, locale, build.game)}
                 </span>
                 <span className="font-mono shrink-0">
                   <span className="text-[10px] px-1 py-0.5 rounded bg-[#1b2133] text-zinc-400 mr-1.5">

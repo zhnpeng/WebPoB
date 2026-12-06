@@ -734,7 +734,7 @@ export interface ItemGrantedSupportSummary {
   itemName: string;
   requiredScope?: string;
   applied: boolean;
-  inactiveReason?: 'scope' | 'higher_socketed' | 'incompatible';
+  inactiveReason?: 'scope' | 'higher_socketed' | 'incompatible' | 'no_active';
 }
 
 export interface CalcOffenceSummary {
