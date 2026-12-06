@@ -2767,7 +2767,8 @@ async function verifyPoe1BloodlineAscendancy(port, viewport) {
 <PathOfBuilding>
   <Build level="100" targetVersion="3_0" className="Ranger" ascendClassName="Deadeye" mainSocketGroup="1" buildName="Omni Ranger"/>
   <Tree activeSpec="1">
-    <Spec title="Default" classId="2" ascendClassId="2" secondaryAscendClassId="8" treeVersion="3_30" nodes="50459,39821,45035,52904,2094,59370,465"/>
+    <Spec title="With Bloodline" classId="2" ascendClassId="2" secondaryAscendClassId="8" treeVersion="3_30" nodes="50459,39821,45035,52904,2094,59370,465"/>
+    <Spec title="No Bloodline" classId="2" ascendClassId="2" treeVersion="3_30" nodes="50459,39821,45035,52904,2094,59370,465"/>
   </Tree>
   <Skills activeSkillSet="1" defaultGemLevel="20" defaultGemQuality="0">
     <SkillSet id="1">
@@ -2860,6 +2861,77 @@ Attribute Requirements can be satisfied by 20% of Omniscience
         if (afterBloodlineClick.dist > 500 || afterBloodlineClick.dup !== 0) {
           issues.push(
             `Clicking Bloodline button did not focus Aul Bloodline cleanly on ${viewport.name}: dist=${afterBloodlineClick.dist}, dup=${afterBloodlineClick.dup}`,
+          );
+        }
+
+        // Switching from a Bloodline-focused Spec A to a no-Bloodline Spec B MUST automatically re-center
+        // back onto the main passive tree (never stranded in blank Bloodline space), and switching back to
+        // Spec A (unallocated Bloodline) MUST remain focused on the main passive tree.
+        const specSelectExpr = `document.querySelector('select[aria-label="天赋方案"], select[aria-label="Tree Spec"], select[aria-label="天賦方案"]')`;
+        await waitForBrowser(cdp, `Boolean(${specSelectExpr}) && ${specSelectExpr}.options.length >= 2`, 'Multi-spec tree selector');
+        await cdp.evaluate(`(() => {
+          const sel = ${specSelectExpr};
+          const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+          setter.call(sel, '1');
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await waitForBrowser(
+          cdp,
+          `window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyId === '' && window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyCenter === null`,
+          'Switched to Spec 2 (no Bloodline)',
+        );
+        await sleep(300);
+        const afterSpecNoBl = await cdp.evaluate(`(() => {
+          const tm = window.__WEBPOB_TREE_METRICS__;
+          return {
+            dup: tm?.duplicateVisibleCoordCount ?? -1,
+            viewWorldX: tm?.camera?.viewWorldX ?? null,
+            viewWorldY: tm?.camera?.viewWorldY ?? null,
+          };
+        })()`);
+        if (
+          afterSpecNoBl.dup !== 0 ||
+          afterSpecNoBl.viewWorldX === null ||
+          afterSpecNoBl.viewWorldY === null ||
+          afterSpecNoBl.viewWorldY > 6000 ||
+          afterSpecNoBl.viewWorldX < 0
+        ) {
+          issues.push(
+            `Switching to no-Bloodline spec left camera stranded off main tree on ${viewport.name}: ${JSON.stringify(afterSpecNoBl)}`,
+          );
+        }
+
+        // Switch back to Spec 1 (unallocated Aul Bloodline) — camera must remain cleanly centered on main tree
+        await cdp.evaluate(`(() => {
+          const sel = ${specSelectExpr};
+          const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+          setter.call(sel, '0');
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await waitForBrowser(
+          cdp,
+          `window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyId === 'bloodline_aul' && Boolean(window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyCenter)`,
+          'Switched back to Spec 1 (with unallocated Bloodline)',
+        );
+        await sleep(450);
+        const afterSpecBackBl = await cdp.evaluate(`(() => {
+          const tm = window.__WEBPOB_TREE_METRICS__;
+          const cam = tm?.camera;
+          const sec = tm?.secondaryAscendancyCenter;
+          return {
+            dup: tm?.duplicateVisibleCoordCount ?? -1,
+            viewWorldX: cam?.viewWorldX ?? null,
+            viewWorldY: cam?.viewWorldY ?? null,
+            dist: cam && sec ? Math.round(Math.hypot(cam.viewWorldX - sec.x, cam.viewWorldY - sec.y)) : -1,
+          };
+        })()`);
+        if (
+          afterSpecBackBl.dup !== 0 ||
+          afterSpecBackBl.dist < 2500 ||
+          (afterSpecBackBl.viewWorldY ?? 99999) > 6000
+        ) {
+          issues.push(
+            `Switching back to unallocated Bloodline spec drifted camera off main tree on ${viewport.name}: ${JSON.stringify(afterSpecBackBl)}`,
           );
         }
       }

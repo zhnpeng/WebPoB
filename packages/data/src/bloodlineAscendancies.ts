@@ -392,39 +392,44 @@ export function unfoldCollapsedPoe1BloodlineNodes(
           .map((n) => `${Math.round(n.x / 40)}:${Math.round(n.y / 40)}`),
       );
 
-      // Build BFS parent tree from hub across fallback nodes
+      // Build BFS parent tree from hub across fallback nodes first, then seed disconnected components.
       const parentOf = new Map<number, number>();
       const childrenOf = new Map<number, number[]>();
-      const queue: number[] = [];
+      const drainBfsQueue = (queue: number[]): void => {
+        while (queue.length > 0) {
+          const cur = queue.shift()!;
+          const node = groupNodeById.get(cur);
+          if (!node) continue;
+          for (const adjId of [...node.adjacent].sort((a, b) => a - b)) {
+            if (fallbackSet.has(adjId) && !parentOf.has(adjId)) {
+              parentOf.set(adjId, cur);
+              let kids = childrenOf.get(cur);
+              if (!kids) {
+                kids = [];
+                childrenOf.set(cur, kids);
+              }
+              kids.push(adjId);
+              queue.push(adjId);
+            }
+          }
+        }
+      };
+
+      const initialQueue: number[] = [];
       if (hub) {
         for (const adjId of [...hub.adjacent].sort((a, b) => a - b)) {
           if (fallbackSet.has(adjId) && !parentOf.has(adjId)) {
             parentOf.set(adjId, hub.id);
-            queue.push(adjId);
+            initialQueue.push(adjId);
           }
         }
       }
+      drainBfsQueue(initialQueue);
+
       for (const n of [...fallbackNodes].sort((a, b) => a.id - b.id)) {
         if (!parentOf.has(n.id)) {
           parentOf.set(n.id, hub?.id ?? -1);
-          queue.push(n.id);
-        }
-      }
-      while (queue.length > 0) {
-        const cur = queue.shift()!;
-        const node = groupNodeById.get(cur);
-        if (!node) continue;
-        for (const adjId of [...node.adjacent].sort((a, b) => a - b)) {
-          if (fallbackSet.has(adjId) && !parentOf.has(adjId)) {
-            parentOf.set(adjId, cur);
-            let kids = childrenOf.get(cur);
-            if (!kids) {
-              kids = [];
-              childrenOf.set(cur, kids);
-            }
-            kids.push(adjId);
-            queue.push(adjId);
-          }
+          drainBfsQueue([n.id]);
         }
       }
 

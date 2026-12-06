@@ -95,7 +95,7 @@ describe('PoE 1 Bloodline Secondary Ascendancy orbit layout unfolding', () => {
     }
   });
 
-  it('falls back to deterministic radial layout for unknown/future collapsed bloodline panels', () => {
+  it('falls back to deterministic radial layout preserving multi-hop BFS topology for unknown/future collapsed bloodline panels', () => {
     const syntheticPayload: CompactTreePayload = {
       game: 'poe1',
       version: '3_31',
@@ -107,17 +107,38 @@ describe('PoE 1 Bloodline Secondary Ascendancy orbit layout unfolding', () => {
         { id: 900001, en: 'Future Bloodline', k: 's', x: 500, y: 1500, g: 99, o: 0, r: 0, a: 0, asc: 'bloodline_future', adj: [900002, 900003] },
         { id: 900002, en: 'Branch A Small', k: 's', x: 500, y: 1500, g: 99, o: 2, r: 0, a: 0, asc: 'bloodline_future', adj: [900001, 900004] },
         { id: 900003, en: 'Branch B Small', k: 's', x: 500, y: 1500, g: 99, o: 2, r: 0, a: 0, asc: 'bloodline_future', adj: [900001, 900005] },
-        { id: 900004, en: 'Branch A Notable', k: 'n', x: 500, y: 1500, g: 99, o: 3, r: 0, a: 0, asc: 'bloodline_future', adj: [900002, 900006] },
+        { id: 900004, en: 'Branch A Notable', k: 'n', x: 500, y: 1500, g: 99, o: 3, r: 0, a: 0, asc: 'bloodline_future', adj: [900002, 900006, 900007, 900008] },
         { id: 900005, en: 'Branch B Notable', k: 'n', x: 500, y: 1500, g: 99, o: 3, r: 0, a: 0, asc: 'bloodline_future', adj: [900003] },
         { id: 900006, en: 'Satellite Option', k: 's', x: 920, y: 1500, g: 100, o: 0, r: 0, a: 0, asc: 'bloodline_future', adj: [900004] },
+        { id: 900007, en: 'Branch A Leaf 1', k: 'n', x: 500, y: 1500, g: 99, o: 4, r: 0, a: 0, asc: 'bloodline_future', adj: [900004] },
+        { id: 900008, en: 'Branch A Leaf 2', k: 'n', x: 500, y: 1500, g: 99, o: 4, r: 0, a: 0, asc: 'bloodline_future', adj: [900004] },
+        // Disconnected 2-hop component in the same group (not adjacent to hub)
+        { id: 900020, en: 'Detached Small', k: 's', x: 500, y: 1500, g: 99, o: 2, r: 0, a: 0, asc: 'bloodline_future', adj: [900021] },
+        { id: 900021, en: 'Detached Notable', k: 'n', x: 500, y: 1500, g: 99, o: 3, r: 0, a: 0, asc: 'bloodline_future', adj: [900020] },
       ],
     };
     const tree = hydrateCompactTree(syntheticPayload);
-    const blIds = [900001, 900002, 900003, 900004, 900005, 900006];
+    const blIds = [900001, 900002, 900003, 900004, 900005, 900006, 900007, 900008, 900020, 900021];
     const coords = new Set(blIds.map((id) => `${tree.nodes[id]!.x},${tree.nodes[id]!.y}`));
-    expect(coords.size).toBe(6);
+    expect(coords.size).toBe(blIds.length);
     expect(tree.groups?.[99]).toEqual({ x: 500, y: 1500 });
-    // Branch A Notable should orient toward Satellite Option on the +X side (x > 500)
-    expect(tree.nodes[900004]!.x).toBeGreaterThan(700);
+
+    // Multi-hop topological continuity: Branch A Small (o=2) -> Branch A Notable (o=3) share the
+    // exact same radial ray pointing toward Satellite Option (+X, angle = pi/2, y = 1500).
+    expect(tree.nodes[900002]!.angle).toBeCloseTo(Math.PI / 2, 4);
+    expect(tree.nodes[900004]!.angle).toBeCloseTo(tree.nodes[900002]!.angle!, 4);
+    expect(tree.nodes[900002]!.x).toBe(662);
+    expect(tree.nodes[900004]!.x).toBe(835);
+    expect(tree.nodes[900004]!.y).toBe(1500);
+
+    // 3rd-hop children (Leaf 1 & Leaf 2 on orbit 4) fan symmetrically on opposite sides of Notable A
+    expect(tree.nodes[900007]!.x).toBeGreaterThan(900);
+    expect(tree.nodes[900008]!.x).toBeGreaterThan(900);
+    expect(tree.nodes[900007]!.y).toBeLessThan(1500);
+    expect(tree.nodes[900008]!.y).toBeGreaterThan(1500);
+
+    // Branch B (2-hop) and Detached component (2-hop) each preserve parent->child radial alignment
+    expect(tree.nodes[900005]!.angle).toBeCloseTo(tree.nodes[900003]!.angle!, 4);
+    expect(tree.nodes[900021]!.angle).toBeCloseTo(tree.nodes[900020]!.angle!, 4);
   });
 });

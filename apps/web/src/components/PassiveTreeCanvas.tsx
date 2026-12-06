@@ -918,8 +918,10 @@ export function PassiveTreeCanvas() {
     (build.game === 'poe2' &&
       (build.tree.weaponSet1NodeIds.length > 0 || build.tree.weaponSet2NodeIds.length > 0));
 
+  const buildFocusContextKey = `${build.id}:${build.game}:${activeTreeSpecIdx}`;
+
   useEffect(() => {
-    const frameKey = `${build.id}:${build.game}:${treeRevision}:${hasAllocatedNodes ? 'alloc' : 'empty'}`;
+    const frameKey = `${buildFocusContextKey}:${treeRevision}:${hasAllocatedNodes ? 'alloc' : 'empty'}`;
     if (lastAutoFrameKeyRef.current === frameKey) return;
     lastAutoFrameKeyRef.current = frameKey;
 
@@ -959,7 +961,7 @@ export function PassiveTreeCanvas() {
     }
     centerOnBuild();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [build.id, build.game, treeRevision, hasAllocatedNodes]);
+  }, [buildFocusContextKey, treeRevision, hasAllocatedNodes]);
 
   const focusSecondaryAscendancy = useCallback(() => {
     if (!secondaryAscendancyCenter) return;
@@ -977,8 +979,6 @@ export function PassiveTreeCanvas() {
       380,
     );
   }, [secondaryAscendancyCenter, isOfficialFull, animateCamera]);
-
-  const buildFocusContextKey = `${build.id}:${build.game}:${activeTreeSpecIdx}`;
 
   // Smoothly pan to the Ascendancy / Bloodline medallion ONLY when the user manually switches
   // the selector within the same build/game/spec — never on initial open, import, or build switch.
