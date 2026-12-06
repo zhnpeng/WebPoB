@@ -167,6 +167,13 @@ async function loadExistingSnapshots(outPath: string): Promise<Map<string, Oracl
 }
 
 async function main() {
+  const seenBenchIds = new Set<string>();
+  for (const bench of ORACLE_BENCHMARKS) {
+    if (seenBenchIds.has(bench.id)) {
+      throw new Error(`Duplicate Oracle benchmark id detected: "${bench.id}". Every benchmark must have a unique id.`);
+    }
+    seenBenchIds.add(bench.id);
+  }
   const forceAll = process.argv.includes('--force');
   console.log(
     `=== Generating Official PathOfBuilding Golden Snapshots (LuaJIT Oracle${forceAll ? ', --force' : ', incremental'}) ===\n`,

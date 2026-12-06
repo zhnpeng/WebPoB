@@ -270,12 +270,15 @@ export function aggregateFullDps(
     }
   }
 
-  mainResult.offence.activeGemQualityBonusByInstanceId = computeAllActiveGemQualityBonuses(
+  mainResult.offence.activeGemQualityBonusByInstanceId = computeAllActiveGemQualityBonuses({
     build,
-    baseBuses.playerDb,
+    baseBuses,
+    defence,
+    squireBridgedSupports: squireBridge.bridgedSupports,
+    uniqueGearResult,
     mainGroup,
-    mainResult.offence,
-  );
+    mainOffence: mainResult.offence,
+  });
 
   return mainResult.offence;
 }

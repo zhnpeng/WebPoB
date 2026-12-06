@@ -115,12 +115,15 @@ const IDOL_TRAD_TO_SIMP: Readonly<Record<string, string>> = {
   '彫': '雕',
 };
 
+const POE2_IDOL_ZH_MAP: ReadonlyMap<string, string> = new Map(Object.entries(POE2_IDOL_ZH_TO_EN));
+const IDOL_TRAD_TO_SIMP_MAP: ReadonlyMap<string, string> = new Map(Object.entries(IDOL_TRAD_TO_SIMP));
+
 function toSimplifiedIdolZh(input: string): string {
   let out = '';
   let changed = false;
   for (const ch of input) {
-    const mapped = IDOL_TRAD_TO_SIMP[ch];
-    if (mapped) {
+    const mapped = IDOL_TRAD_TO_SIMP_MAP.get(ch);
+    if (mapped !== undefined) {
       out += mapped;
       changed = true;
     } else {
@@ -132,33 +135,36 @@ function toSimplifiedIdolZh(input: string): string {
 
 /**
  * Resolves a PoE 2 socketable Idol/Rune name (CN, TW, or EN) to its canonical English key
- * in `poe2-runes.json`, preserving unknown names as-is.
+ * in `poe2-runes.json`, safely preserving unknown names (including Object.prototype keys
+ * such as `constructor`, `toString`, `__proto__`, `hasOwnProperty`) as plain strings.
  */
 export function resolvePoe2RuneNameToEn(raw: string): string {
+  if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  const direct = POE2_IDOL_ZH_TO_EN[trimmed];
-  if (direct) return direct;
+  const direct = POE2_IDOL_ZH_MAP.get(trimmed);
+  if (direct !== undefined) return direct;
 
   const simp = toSimplifiedIdolZh(trimmed);
-  const directSimp = POE2_IDOL_ZH_TO_EN[simp];
-  if (directSimp) return directSimp;
+  const directSimp = POE2_IDOL_ZH_MAP.get(simp);
+  if (directSimp !== undefined) return directSimp;
 
   // Normalize suffix variants: `神像` -> `雕像`, `的雕像` -> `之雕像`, `<Name>雕像` <-> `<Name>之雕像`
   const asDiaoxiang = simp.endsWith('神像') ? `${simp.slice(0, -2)}雕像` : simp;
-  if (POE2_IDOL_ZH_TO_EN[asDiaoxiang]) return POE2_IDOL_ZH_TO_EN[asDiaoxiang]!;
+  const fromDiaoxiang = POE2_IDOL_ZH_MAP.get(asDiaoxiang);
+  if (fromDiaoxiang !== undefined) return fromDiaoxiang;
 
   if (asDiaoxiang.endsWith('的雕像')) {
-    const asZhi = `${asDiaoxiang.slice(0, -3)}之雕像`;
-    if (POE2_IDOL_ZH_TO_EN[asZhi]) return POE2_IDOL_ZH_TO_EN[asZhi]!;
+    const asZhi = POE2_IDOL_ZH_MAP.get(`${asDiaoxiang.slice(0, -3)}之雕像`);
+    if (asZhi !== undefined) return asZhi;
   }
   if (asDiaoxiang.endsWith('雕像') && !asDiaoxiang.endsWith('之雕像')) {
-    const asZhi = `${asDiaoxiang.slice(0, -2)}之雕像`;
-    if (POE2_IDOL_ZH_TO_EN[asZhi]) return POE2_IDOL_ZH_TO_EN[asZhi]!;
+    const asZhi = POE2_IDOL_ZH_MAP.get(`${asDiaoxiang.slice(0, -2)}之雕像`);
+    if (asZhi !== undefined) return asZhi;
   }
   if (asDiaoxiang.endsWith('之雕像')) {
-    const withoutZhi = `${asDiaoxiang.slice(0, -3)}雕像`;
-    if (POE2_IDOL_ZH_TO_EN[withoutZhi]) return POE2_IDOL_ZH_TO_EN[withoutZhi]!;
+    const withoutZhi = POE2_IDOL_ZH_MAP.get(`${asDiaoxiang.slice(0, -3)}雕像`);
+    if (withoutZhi !== undefined) return withoutZhi;
   }
 
   return trimmed;

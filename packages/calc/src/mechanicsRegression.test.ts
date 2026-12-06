@@ -6472,13 +6472,34 @@ Implicits: 2
           implicits: [],
           explicits: ['+1500 to Evasion Rating'],
         };
+        const flaskModRing: Item = {
+          id: 'ring_flask_per_str_f3',
+          name: 'Flask Scaling Ring',
+          baseName: 'Iron Ring',
+          rarity: 'RARE',
+          slotType: 'Ring 1',
+          quality: 0,
+          implicits: [],
+          // Placed on an equipped item so FlaskEffect enters `db` BEFORE `evaluateActiveFlasks` runs.
+          explicits: ['10% increased Flask Effect per 10 Strength'],
+        };
         return {
           ...base,
           level: 90,
           classId: 'ranger',
           ascendancyId: 'None',
-          items: { [omni.id]: omni, [chest.id]: chest, [jadeFlask.id]: jadeFlask },
-          equipped: { Amulet: omni.id, 'Body Armour': chest.id, 'Flask 1': jadeFlask.id },
+          items: {
+            [omni.id]: omni,
+            [chest.id]: chest,
+            [jadeFlask.id]: jadeFlask,
+            [flaskModRing.id]: flaskModRing,
+          },
+          equipped: {
+            Amulet: omni.id,
+            'Body Armour': chest.id,
+            'Flask 1': jadeFlask.id,
+            'Ring 1': flaskModRing.id,
+          },
           activeFlaskSlots: { 'Flask 1': true },
           skills: [
             {
@@ -6498,19 +6519,26 @@ Implicits: 2
           mainSkillGroupId: 'sg_main',
           config: {
             ...base.config,
-            customMods: [
-              '10% increased effect of Non-Curse Auras from your Skills per 10 Strength',
-              '10% increased effect of Flasks on you per 10 Strength',
-            ].join('\n'),
+            customMods: '10% increased effect of Non-Curse Auras from your Skills per 10 Strength',
           },
         };
       };
 
-      const out0 = calculateBuild(makeOmniStageBuild(0));
-      const out100 = calculateBuild(makeOmniStageBuild(100));
-      const out1000 = calculateBuild(makeOmniStageBuild(1000));
+      const build0 = makeOmniStageBuild(0);
+      const build0NoFlask: Build = { ...build0, activeFlaskSlots: {} };
+      const build100 = makeOmniStageBuild(100);
+      const build1000 = makeOmniStageBuild(1000);
+      const setup0 = runCalcSetup(build0);
+      const setup1000 = runCalcSetup(build1000);
+      const out0 = calculateBuild(build0);
+      const out0NoFlask = calculateBuild(build0NoFlask);
+      const out100 = calculateBuild(build100);
+      const out1000 = calculateBuild(build1000);
 
-      // Ranger base Str is 14 in all three cases -> Discipline ES and Flask Evasion must be IDENTICAL (zero leakage!)
+      // Ranger base Str is 14 in all three cases -> FlaskEffect (10% from floor(14/10)*10) & AuraEffect (10%) are genuinely active and invariant!
+      expect(setup0.db.sum('INC', 'FlaskEffect')).toBe(10);
+      expect(setup1000.db.sum('INC', 'FlaskEffect')).toBe(10);
+      expect(out0.defence.evasion).toBeGreaterThan(out0NoFlask.defence.evasion);
       expect(out0.defence.str).toBe(14);
       expect(out100.defence.str).toBe(14);
       expect(out1000.defence.str).toBe(14);
@@ -6811,6 +6839,165 @@ Implicits: 2
       dbPoe2NoSlows.addMod({ name: 'ActionSpeed', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Reverse' });
       dbPoe2NoSlows.addMod({ name: 'TemporalChainsActionSpeed', type: 'INC', value: -25, flags: 0, keywordFlags: 0, source: 'TC' });
       expect(calcActionSpeedMod(dbPoe2NoSlows, 'poe2')).toBeCloseTo(1.2, 6);
+    });
+
+    it('R2-1 & R2-2: Non-main gem quality is strictly invariant across main-skill switching (The Squire, item-granted Enhance, duplicate PoE2 Dialla\'s Desire), and prototype-named runes never throw', () => {
+      // R2-1A: The Squire bridges Lv4 Enhance (+24% Q) from Weapon 2 to Main Hand Wand Fireball regardless of selected main group
+      const poe1Base = createEmptyBuild('poe1');
+      const wand: Item = {
+        id: 'w1_wand',
+        name: 'Test Wand',
+        baseName: 'Prophecy Wand',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        sockets: 'W-W-W',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      };
+      const squire: Item = {
+        id: 'w2_squire',
+        name: 'The Squire',
+        baseName: 'Elegant Round Shield',
+        rarity: 'UNIQUE',
+        slotType: 'Weapon 2',
+        sockets: 'W-W-W',
+        quality: 0,
+        implicits: [],
+        explicits: ['Socketed Support Gems can also Support Skills from your Main Hand'],
+      };
+      const enhanceGloves: Item = {
+        id: 'gloves_item_enh',
+        name: 'Enhance Gloves',
+        baseName: 'Sorcerer Gloves',
+        rarity: 'RARE',
+        slotType: 'Gloves',
+        sockets: 'W-W-W-W',
+        quality: 0,
+        implicits: [],
+        explicits: ['Socketed Gems are Supported by Level 3 Enhance'],
+      };
+      const makeSquireAndGlovesBuild = (mainSkillGroupId: string): Build => ({
+        ...poe1Base,
+        level: 90,
+        classId: 'witch',
+        ascendancyId: 'None',
+        items: { [wand.id]: wand, [squire.id]: squire, [enhanceGloves.id]: enhanceGloves },
+        equipped: { 'Weapon 1': wand.id, 'Weapon 2': squire.id, Gloves: enhanceGloves.id },
+        skills: [
+          {
+            id: 'sg_mainhand',
+            label: 'Main Hand Fireball',
+            enabled: true,
+            slot: 'Weapon 1',
+            gems: [{ instanceId: 'fb_mainhand', gemId: 'poe1_fireball', level: 20, quality: 20, enabled: true }],
+          },
+          {
+            id: 'sg_squire',
+            label: 'The Squire Enhance',
+            enabled: true,
+            slot: 'Weapon 2',
+            gems: [{ instanceId: 'enh_squire', gemId: 'poe1_supportenhance', level: 4, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_gloves_enh',
+            label: 'Gloves Fireball',
+            enabled: true,
+            slot: 'Gloves',
+            gems: [{ instanceId: 'fb_gloves', gemId: 'poe1_fireball', level: 20, quality: 20, enabled: true }],
+          },
+          {
+            id: 'sg_arc_helm',
+            label: 'Helmet Arc',
+            enabled: true,
+            slot: 'Helmet',
+            gems: [{ instanceId: 'arc_helm', gemId: 'poe1_arc', level: 20, quality: 20, enabled: true }],
+          },
+        ],
+        mainSkillGroupId,
+      });
+
+      const outMainHand = calculateBuild(makeSquireAndGlovesBuild('sg_mainhand'));
+      const outGloves = calculateBuild(makeSquireAndGlovesBuild('sg_gloves_enh'));
+      const outArc = calculateBuild(makeSquireAndGlovesBuild('sg_arc_helm'));
+
+      // Strict main-skill-switch invariance: The Squire (+24Q) & item-granted Lv3 Enhance (+16Q) stay identical regardless of which group is main!
+      expect(outMainHand.offence.mainSkillQuality).toBe(44);
+      expect(outMainHand.offence.activeGemQualityBonusByInstanceId?.['fb_mainhand']).toBe(24);
+      expect(outArc.offence.activeGemQualityBonusByInstanceId?.['fb_mainhand']).toBe(24);
+
+      expect(outGloves.offence.mainSkillQuality).toBe(36);
+      expect(outGloves.offence.activeGemQualityBonusByInstanceId?.['fb_gloves']).toBe(16);
+      expect(outArc.offence.activeGemQualityBonusByInstanceId?.['fb_gloves']).toBe(16);
+
+      // R2-1C: PoE 2 duplicate Dialla's Desire instances deduplicate identically whether Spark is main or non-main
+      const poe2Empty = createEmptyBuild('poe2');
+      const makeDupDiallaBuild = (mainSkillGroupId: string): Build => ({
+        ...poe2Empty,
+        level: 90,
+        classId: 'sorceress',
+        ascendancyId: 'None',
+        skills: [
+          {
+            id: 'sg_spark_dup',
+            label: 'Spark Duplicate Dialla',
+            enabled: true,
+            gems: [
+              { instanceId: 'spark_dup', gemId: 'poe2_spark', level: 20, quality: 20, enabled: true },
+              { instanceId: 'dialla_1', gemId: 'poe2_diallasdesiresupport', level: 1, quality: 0, enabled: true },
+              { instanceId: 'dialla_2', gemId: 'poe2_diallasdesiresupport', level: 1, quality: 0, enabled: true },
+            ],
+          },
+          {
+            id: 'sg_fb_other',
+            label: 'Flameblast',
+            enabled: true,
+            gems: [{ instanceId: 'fb_other', gemId: 'poe2_flameblast', level: 20, quality: 20, enabled: true }],
+          },
+        ],
+        mainSkillGroupId,
+      });
+      const sparkMain = calculateBuild(makeDupDiallaBuild('sg_spark_dup'));
+      const fbMain = calculateBuild(makeDupDiallaBuild('sg_fb_other'));
+      const expectedSingleDiallaBonus = (sparkMain.offence.mainSkillQuality ?? 20) - 20;
+      expect(expectedSingleDiallaBonus).toBeGreaterThan(0);
+      expect(sparkMain.offence.activeGemQualityBonusByInstanceId?.['spark_dup']).toBe(expectedSingleDiallaBonus);
+      expect(fbMain.offence.activeGemQualityBonusByInstanceId?.['spark_dup']).toBe(expectedSingleDiallaBonus);
+
+      // R2-2: Unknown rune names matching Object.prototype keys (`constructor`, `toString`, `__proto__`, `hasOwnProperty`) must never throw
+      for (const protoRune of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+        const rawText = [
+          'Rarity: RARE',
+          'Proto Test Robe',
+          'Silk Robe',
+          'Sockets: S',
+          `Rune: ${protoRune}`,
+          'Implicits: 0',
+          '+40 to maximum Life',
+        ].join('\n');
+        const parsed = parseItemText(rawText, 'poe2');
+        expect(parsed).not.toBeNull();
+        const itemWithProto: Item = { ...parsed!, id: `proto_${protoRune}`, runes: [protoRune], rawText };
+        const protoOut = calculateBuild({
+          ...poe2Empty,
+          level: 90,
+          classId: 'sorceress',
+          ascendancyId: 'None',
+          items: { [itemWithProto.id]: itemWithProto },
+          equipped: { 'Body Armour': itemWithProto.id },
+          skills: [
+            {
+              id: 'sg_sp',
+              label: 'Spark',
+              enabled: true,
+              gems: [{ instanceId: 'g_sp', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true }],
+            },
+          ],
+          mainSkillGroupId: 'sg_sp',
+        });
+        expect(Number.isFinite(protoOut.defence.life)).toBe(true);
+        expect(protoOut.defence.life).toBeGreaterThan(0);
+      }
     });
   });
 });

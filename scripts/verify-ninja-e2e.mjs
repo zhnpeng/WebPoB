@@ -3903,12 +3903,78 @@ The Effect of Chill on you is reversed
     if (Math.abs(hitDpsRatio - 1.3) > 0.02) {
       issues.push(`Expected Winterweave 30% Reverse-Chill to boost Hit DPS by ~1.30x, got ${hitDpsRatio.toFixed(3)}x (${beforeSnap.hitDps} -> ${afterSnap.hitDps})`);
     }
+    const moveSpeedRatio = (afterSnap.movementSpeedPct || 0) / Math.max(1, beforeSnap.movementSpeedPct || 1);
+    if (Math.abs(moveSpeedRatio - 1.3) > 0.02) {
+      issues.push(`Expected Winterweave 30% Reverse-Chill to boost Movement Speed by ~1.30x, got ${moveSpeedRatio.toFixed(3)}x (${beforeSnap.movementSpeedPct}% -> ${afterSnap.movementSpeedPct}%)`);
+    }
     const pageOverflowAfter = await cdp.evaluate(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
     if (pageOverflowAfter) {
       issues.push(`Horizontal overflow after enabling Self-Chill on ${viewport.name}`);
     }
 
-    return { badgeTexts, beforeHitDps: beforeSnap.hitDps, afterHitDps: afterSnap.hitDps, hitDpsRatio };
+    // 4. PoE 2 + zh-TW check: Fox Idol (狐狸神像) quality badge + Sierran Inheritance Self-Chill UI & 0 overflow
+    const poe2Xml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="E2E: PoE2 Fox Idol &amp; Sierran"/>
+  <Tree activeSpec="1">
+    <Spec title="Tree" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="false" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Sierran Inheritance
+Marabout Garb
+Sockets: S
+Rune: 狐狸神像
+Implicits: 1
+{rune}Bonded: +5% to Quality of all Skills
+Idols socketed in this item gain the benefits of their Bonded modifiers
+The Effect of Chill on you is reversed
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`;
+    const poe2Code = deflateSync(Buffer.from(poe2Xml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW#pob=${poe2Code}` });
+    await waitForBrowser(cdp, `(() => {
+      const s = window.__WEBPOB_STATE__?.();
+      return document.documentElement?.lang === 'zh-TW' && s && !s.dataLoading && s.calcReady === true &&
+        s.build.game === 'poe2' && !s.build.id.startsWith('sample-');
+    })()`, 'PoE 2 Fox Idol / Sierran zh-TW import');
+    const poe2Before = await settledCalcSnapshot(cdp);
+
+    await cdpClick(cdp, viewport, navButton('技能'), 'PoE 2 Skills tab (zh-TW)');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="effective-gem-quality-badge"]').length >= 1`, 'PoE 2 Fox Idol quality badge');
+    const poe2Badges = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="effective-gem-quality-badge"]')).map(el => el.textContent?.trim() || '')`);
+    if (!poe2Badges.includes('+5% → 25%')) {
+      issues.push(`PoE 2 zh-TW Skills tab missing Fox Idol badge "+5% → 25%", got: ${JSON.stringify(poe2Badges)}`);
+    }
+    await inspectFunctionalTab(cdp, `PoE 2 Skills Fox Idol zh-TW (${viewport.name})`, issues);
+
+    await cdpClick(cdp, viewport, navButton('設定'), 'PoE 2 Config tab (zh-TW)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-chilled"]'))`, 'PoE 2 Self-Chill toggle');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-player-chilled"]')`, 'Toggle PoE 2 Player Chilled ON');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-self-chill"]'))`, 'PoE 2 ChilledSelf checkbox');
+    const poe2After = await settledCalcSnapshot(cdp);
+    const poe2HitRatio = (poe2After.hitDps || 0) / Math.max(1, poe2Before.hitDps || 1);
+    if (Math.abs(poe2HitRatio - 1.3) > 0.02) {
+      issues.push(`Expected PoE 2 Sierran default 30% Reverse-Chill to boost Hit DPS by ~1.30x, got ${poe2HitRatio.toFixed(3)}x (${poe2Before.hitDps} -> ${poe2After.hitDps})`);
+    }
+    await inspectFunctionalTab(cdp, `PoE 2 Config Self-Chill zh-TW (${viewport.name})`, issues);
+
+    return { badgeTexts, hitDpsRatio, moveSpeedRatio, poe2Badges, poe2HitRatio };
   });
 }
 

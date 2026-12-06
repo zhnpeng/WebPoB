@@ -2396,7 +2396,7 @@ Implicits: 1
 </PathOfBuilding>`,
   },
   {
-    id: 'poe1_keystone_pain_attunement_low_life',
+    id: 'poe1_keystone_pain_attunement_low_life_lv90',
     title: 'PoE 1 — Keystone: Pain Attunement Low Life (30% More Spell Damage)',
     game: 'poe1',
     xml: `<?xml version="1.0" encoding="UTF-8"?>
@@ -2568,7 +2568,7 @@ Adds 15 to 45 Lightning Damage
 </PathOfBuilding2>`,
   },
   {
-    id: 'poe2_bow_lightning_arrow_ranger',
+    id: 'poe2_bow_lightning_arrow_ranger_base',
     title: 'PoE 2 — Bow Attack: Lightning Arrow Lv.20 + Rapid Attacks I',
     game: 'poe2',
     xml: `<?xml version="1.0" encoding="UTF-8"?>

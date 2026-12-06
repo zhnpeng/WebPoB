@@ -140,4 +140,74 @@ describe('resolveSkillGemQualityBadge & per-active-gem quality map (F8)', () => 
       ),
     ).toBeNull();
   });
+
+  it('preserves exact quality badges across main-skill switching for The Squire and item-granted Enhance (R2-1)', () => {
+    const base = createEmptyBuild('poe1');
+    const wand: Item = {
+      id: 'w1_wand_ui',
+      name: 'Test Wand',
+      baseName: 'Prophecy Wand',
+      rarity: 'RARE',
+      slotType: 'Weapon 1',
+      sockets: 'W-W-W',
+      quality: 0,
+      implicits: [],
+      explicits: [],
+    };
+    const squire: Item = {
+      id: 'w2_squire_ui',
+      name: 'The Squire',
+      baseName: 'Elegant Round Shield',
+      rarity: 'UNIQUE',
+      slotType: 'Weapon 2',
+      sockets: 'W-W-W',
+      quality: 0,
+      implicits: [],
+      explicits: ['Socketed Support Gems can also Support Skills from your Main Hand'],
+    };
+    const makeBuild = (mainSkillGroupId: string): Build => ({
+      ...base,
+      level: 90,
+      classId: 'witch',
+      items: { [wand.id]: wand, [squire.id]: squire },
+      equipped: { 'Weapon 1': wand.id, 'Weapon 2': squire.id },
+      skills: [
+        {
+          id: 'sg_fb',
+          label: 'Wand Fireball',
+          enabled: true,
+          slot: 'Weapon 1',
+          gems: [{ instanceId: 'fb_mh', gemId: 'poe1_fireball', level: 20, quality: 20, enabled: true }],
+        },
+        {
+          id: 'sg_sq',
+          label: 'Squire Enhance',
+          enabled: true,
+          slot: 'Weapon 2',
+          gems: [{ instanceId: 'enh_sq', gemId: 'poe1_supportenhance', level: 4, quality: 0, enabled: true }],
+        },
+        {
+          id: 'sg_arc',
+          label: 'Helmet Arc',
+          enabled: true,
+          slot: 'Helmet',
+          gems: [{ instanceId: 'arc_h', gemId: 'poe1_arc', level: 20, quality: 20, enabled: true }],
+        },
+      ],
+      mainSkillGroupId,
+    });
+
+    const fbMain = calculateBuild(makeBuild('sg_fb'));
+    const arcMain = calculateBuild(makeBuild('sg_arc'));
+    const fbInst = { instanceId: 'fb_mh', quality: 20 };
+
+    expect(resolveSkillGemQualityBadge(fbInst, fbMain.offence)).toEqual({
+      qualityBonus: 24,
+      effectiveQuality: 44,
+    });
+    expect(resolveSkillGemQualityBadge(fbInst, arcMain.offence)).toEqual({
+      qualityBonus: 24,
+      effectiveQuality: 44,
+    });
+  });
 });

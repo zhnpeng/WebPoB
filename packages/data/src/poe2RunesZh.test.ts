@@ -69,5 +69,12 @@ describe('resolvePoe2RuneNameToEn (F9 complete CN/TW/suffix coverage for all 35 
     expect(resolvePoe2RuneNameToEn('法利賽人神像')).toBe('Idol of the Pharisee');
     expect(resolvePoe2RuneNameToEn('馬克薩里烏斯神像')).toBe('Idol of Maxarius');
     expect(resolvePoe2RuneNameToEn('Emergent Possibility')).toBe('Emergent Possibility');
+
+    // R2-2: Object.prototype property names must safely pass through as strings, never returning inherited functions/objects
+    for (const protoKey of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf']) {
+      const resolved = resolvePoe2RuneNameToEn(protoKey);
+      expect(typeof resolved).toBe('string');
+      expect(resolved).toBe(protoKey);
+    }
   });
 });

@@ -98,6 +98,7 @@ export function App() {
           coldResist: s.calc.defence.coldResist,
           lightningResist: s.calc.defence.lightningResist,
           chaosResist: s.calc.defence.chaosResist,
+          movementSpeedPct: s.calc.defence.movementSpeedPct,
           effectiveHitPool: s.calc.defence.effectiveHitPool,
         },
       };

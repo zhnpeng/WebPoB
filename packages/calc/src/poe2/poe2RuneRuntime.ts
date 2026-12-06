@@ -497,7 +497,9 @@ export function hasBakedRuneImplicits(
         break;
       }
     }
-    const fb = POE2_RUNE_CATALOG[lowerName];
+    const fb = Object.prototype.hasOwnProperty.call(POE2_RUNE_CATALOG, lowerName)
+      ? POE2_RUNE_CATALOG[lowerName]
+      : undefined;
     const fbSub = fb?.[slotCategory];
     if (fbSub) {
       for (const l of fbSub.stats) {
@@ -854,7 +856,9 @@ export function resolvePoe2ItemLocalRuneLines(
       continue;
     }
 
-    const fallback = POE2_RUNE_CATALOG[lowerName];
+    const fallback = Object.prototype.hasOwnProperty.call(POE2_RUNE_CATALOG, lowerName)
+      ? POE2_RUNE_CATALOG[lowerName]
+      : undefined;
     const fbSub = fallback?.[slotCategory];
     if (fbSub?.isLocalDefenceOrPhys) {
       const mult = fallback?.isSoulCore ? soulCoreMult : runeMult;
@@ -889,7 +893,10 @@ export function evaluatePoe2UnbakedSocketedRunes(
   const lookupRune = (rawName: string): Poe2RuneDef | null => {
     const ext = options?.runesLookup?.lookupRune?.(rawName);
     if (ext) return ext;
-    return POE2_RUNE_CATALOG[rawName.trim().toLowerCase()] ?? null;
+    const key = rawName.trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(POE2_RUNE_CATALOG, key)
+      ? (POE2_RUNE_CATALOG[key] ?? null)
+      : null;
   };
 
   // Count total socketed Idols across all active equipped items for per-Idol scaling runes

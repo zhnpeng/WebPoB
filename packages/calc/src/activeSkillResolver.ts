@@ -42,6 +42,12 @@ export interface ActiveSkillResolutionInput {
   squireBridgedSupports: GemInstance[];
   uniqueGearResult: SpecialUniqueGearResult | undefined;
   _defence: CalcDefenceOutput;
+  /**
+   * Optional exact `GemInstance.instanceId` override used when computing per-active-gem effective
+   * quality across non-main groups so every gem uses the exact same support/socket pipeline as the
+   * main skill without triggering Aura -> Default Attack fallback.
+   */
+  targetActiveInstanceId?: string;
 }
 export interface ActiveSkillResolutionResult {
   activeCount: number;
@@ -617,17 +623,41 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       ? poe2MetaResolution.payloadActives
       : activeCandidates;
 
-  if (effectiveActiveCandidates.length > 0) {
-    const pickIdx = Math.max(
+  if (effectiveActiveCandidates.length > 0 || (input.targetActiveInstanceId && activeCandidates.length > 0)) {
+    let pickIdx = Math.max(
       0,
       Math.min(effectiveActiveCandidates.length - 1, (mainGroup.mainActiveSkillIndex ?? 1) - 1),
     );
-    let chosen = effectiveActiveCandidates[pickIdx]!;
+    let chosen = effectiveActiveCandidates[pickIdx];
+    if (input.targetActiveInstanceId) {
+      const matchedPayloadIdx = effectiveActiveCandidates.findIndex(
+        (c) => c.inst.instanceId === input.targetActiveInstanceId,
+      );
+      if (matchedPayloadIdx >= 0) {
+        pickIdx = matchedPayloadIdx;
+        chosen = effectiveActiveCandidates[pickIdx]!;
+      } else {
+        const matchedRaw = activeCandidates.find((c) => c.inst.instanceId === input.targetActiveInstanceId);
+        if (matchedRaw) {
+          chosen = matchedRaw;
+        }
+      }
+    }
+    if (!chosen) {
+      return {
+        activeCount, activeDef, activeLevel, resolvedPartStats,
+        effectiveSkillTypeSet, chosenActiveInst, activeQuality, skillDb,
+        groupEnemyDb, groupMinionDb, activeBaseLevel, compatibleSupportNames,
+        activeCandidates, socketedRules, consumeMatchingSocketBonus, poe1SupportCostMultiplier,
+        supportCandidates, supportEffectiveLevels, triggerAttackDef, poe2MetaResolution,
+      };
+    }
     if (martialArtistOption(build, 'hollowBellsTriggerDps') &&
         isMartialArtistSkill(chosen.def, 'poe2_hollowfocus', 'HollowFocusPlayer')) {
       chosen = { ...chosen, inst: { ...chosen.inst, skillPart: 2, statSetIndex: 2 } };
     }
-    if (build.game === 'poe1' && chosen.def.tags.some(tag => tag.toLowerCase() === 'aura') &&
+    if (!input.targetActiveInstanceId &&
+        build.game === 'poe1' && chosen.def.tags.some(tag => tag.toLowerCase() === 'aura') &&
         !(chosen.def.skillTypes ?? []).some(type => /^(Damage|DamageOverTime)$/i.test(type))) {
       // PoB falls back to the weapon's default attack when the selected entry
       // only supplies an aura and has no offensive active effect.
@@ -1719,114 +1749,35 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
 
 /**
  * Computes the exact effective quality bonus (`effectiveQuality - baseQuality`) for EVERY
- * active gem instance across all skill groups (global + Ascendancy + gear/idols + slot-filtered
- * socketed rules + Dialla's socket bonuses + compatible linked Enhance / Dialla's Desire supports).
- * Keyed by `GemInstance.instanceId` so UI quality badges never conflate sibling active gems or
- * lose local/support quality bonuses on non-main skill groups.
+ * active gem instance across all skill groups by reusing `resolveActiveSkill` directly.
+ * Guarantees strict main-skill-switch invariance across The Squire cross-slot supports,
+ * item/tree-granted supports (e.g. `Supported by Level 3 Enhance`), `AmuletSupportsBodyArmour`,
+ * duplicate PoE 2 quality supports (`addBestSupport` deduplication), matching socket colours,
+ * and Dialla's Malefaction socket bonuses.
  */
-export function computeAllActiveGemQualityBonuses(
-  build: Build,
-  playerDb: ModDB,
-  mainGroup?: SkillGroup,
+export function computeAllActiveGemQualityBonuses(input: {
+  build: Build;
+  baseBuses: ActorModBuses;
+  defence: CalcDefenceOutput;
+  squireBridgedSupports: GemInstance[];
+  uniqueGearResult?: SpecialUniqueGearResult;
+  mainGroup?: SkillGroup;
   mainOffence?: Pick<
     import('@webpob/core').CalcOffenceOutput,
     'mainSkillGemInstanceId' | 'mainSkillQuality' | 'mainSkillBaseQuality'
-  >,
-): Record<string, number> {
+  >;
+}): Record<string, number> {
+  const { build, baseBuses, defence, squireBridgedSupports, uniqueGearResult, mainGroup, mainOffence } = input;
   const bonuses: Record<string, number> = {};
-  const gemcraftNonExceptionalBonus = Math.round(playerDb.sum('BASE', 'GemLevelSup:non-exceptional'));
 
   for (const group of build.skills) {
-    const slotItem =
-      group.slot && build.equipped[group.slot]
-        ? build.items[build.equipped[group.slot]!]
-        : undefined;
-    const socketedRules = slotItem
-      ? parseSocketedGemBonuses([...slotItem.implicits, ...slotItem.explicits])
-      : [];
-
-    const slotSocketColors: string[] = [];
-    let isDiallasMalefaction = false;
-    if (build.game === 'poe1' && slotItem) {
-      isDiallasMalefaction = [...slotItem.implicits, ...slotItem.explicits].some((line) =>
-        /^Gems Socketed in Red Sockets have \+\d+ to Level$/i.test(line),
-      );
-      if (slotItem.sockets) {
-        for (const ch of slotItem.sockets.toUpperCase()) {
-          if (ch === 'R' || ch === 'G' || ch === 'B' || ch === 'W' || ch === 'A') {
-            slotSocketColors.push(ch);
-          }
-        }
-      } else {
-        let defaultCol: string | null = null;
-        if (slotItem.armourStats) {
-          const a = slotItem.armourStats.armour ?? 0;
-          const e = slotItem.armourStats.evasion ?? 0;
-          const es = slotItem.armourStats.energyShield ?? 0;
-          if (a >= e && a >= es && a > 0) defaultCol = 'R';
-          else if (e >= a && e >= es && e > 0) defaultCol = 'G';
-          else if (es > 0) defaultCol = 'B';
-        } else if (slotItem.weaponStats) {
-          const wt = slotItem.weaponStats.weaponType;
-          if (wt === 'Wand' || wt === 'Staff') defaultCol = 'B';
-          else if (wt === 'Bow' || wt === 'Claw' || wt === 'Dagger') defaultCol = 'G';
-          else defaultCol = 'R';
-        }
-        if (defaultCol) {
-          for (let i = 0; i < 6; i++) slotSocketColors.push(defaultCol);
-        }
-      }
-    }
-    const gemSocketColorByInstance = new Map<string, string>();
-    if (build.game === 'poe1' && slotSocketColors.length > 0) {
-      let sockCursor = 0;
-      for (const gm of group.gems) {
-        if (gm.fromItem) continue;
-        const col = slotSocketColors[sockCursor];
-        if (col) gemSocketColorByInstance.set(gm.instanceId, col);
-        sockCursor++;
-      }
-    }
-    const computeSocketBonus = (
-      def: GemDefinition,
-      gemInstanceId: string,
-    ): { qualBonus: number; diallaLevelBonus: number; diallaQualBonus: number } => {
-      if (build.game !== 'poe1' || !slotItem || slotSocketColors.length === 0) {
-        return { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 };
-      }
-      const colorKey = def.color === 'red' ? 'R' : def.color === 'green' ? 'G' : def.color === 'blue' ? 'B' : null;
-      const sockCol = gemSocketColorByInstance.get(gemInstanceId);
-      const qualBonus = colorKey && sockCol === colorKey ? 10 : 0;
-      let diallaLevelBonus = 0;
-      let diallaQualBonus = 0;
-      if (isDiallasMalefaction) {
-        let redLv = 2;
-        let greenQual = 30;
-        for (const rawL of [...slotItem.implicits, ...slotItem.explicits]) {
-          const cl = rawL.replace(/^\{[^}]*\}/g, '').trim();
-          const mRed = cl.match(/^Gems Socketed in Red Sockets have \+(\d+) to Level$/i);
-          if (mRed) redLv = Number(mRed[1]);
-          const mGreen = cl.match(/^Gems Socketed in Green Sockets have \+(\d+)% Quality$/i);
-          if (mGreen) greenQual = Number(mGreen[1]);
-        }
-        if (sockCol === 'R' || (!sockCol && colorKey === 'R')) diallaLevelBonus = redLv;
-        else if (sockCol === 'G' || (!sockCol && colorKey === 'G')) diallaQualBonus = greenQual;
-      }
-      return { qualBonus, diallaLevelBonus, diallaQualBonus };
-    };
-
-    const groupSupports: Array<{ gem: GemDefinition; instance: GemInstance; enabled: boolean }> = [];
-    for (const gm of group.gems) {
-      if (!gm.enabled) continue;
-      const gd = getGemById(build.game, gm.gemId);
-      if (gd?.category === 'support') {
-        groupSupports.push({ gem: gd, instance: gm, enabled: true });
-      }
-    }
-
     for (const gemInst of group.gems) {
       const def = getGemById(build.game, gemInst.gemId);
       if (!def || def.category !== 'active') continue;
+      if (gemInst.fromItem) {
+        bonuses[gemInst.instanceId] = 0;
+        continue;
+      }
       if (
         group.id === mainGroup?.id &&
         mainOffence?.mainSkillGemInstanceId &&
@@ -1840,78 +1791,31 @@ export function computeAllActiveGemQualityBonuses(
         );
         continue;
       }
-      if (gemInst.fromItem) {
-        bonuses[gemInst.instanceId] = 0;
-        continue;
+      const evalGroup: SkillGroup = gemInst.enabled
+        ? group
+        : {
+            ...group,
+            gems: group.gems.map((g) =>
+              g.instanceId === gemInst.instanceId ? { ...g, enabled: true } : g,
+            ),
+          };
+      const resolved = resolveActiveSkill({
+        baseBuses,
+        build,
+        mainGroup: evalGroup,
+        squireBridgedSupports,
+        uniqueGearResult,
+        _defence: defence,
+        targetActiveInstanceId: gemInst.instanceId,
+      });
+      if (resolved.chosenActiveInst?.instanceId === gemInst.instanceId) {
+        bonuses[gemInst.instanceId] = Math.max(0, resolved.activeQuality - gemInst.quality);
+      } else {
+        bonuses[gemInst.instanceId] = Math.max(
+          0,
+          Math.round(baseBuses.playerDb.sum('BASE', 'GemQuality:all')),
+        );
       }
-      const sock = computeSocketBonus(def, gemInst.instanceId);
-      const explicitCorrupted = (gemInst as { corrupted?: boolean }).corrupted;
-      const isCorrupted =
-        explicitCorrupted !== undefined
-          ? explicitCorrupted
-          : Boolean(
-              (build.game === 'poe1' && (gemInst.level >= 21 || gemInst.quality >= 21)) ||
-                def.tags.some((t) => t.toLowerCase() === 'vaal') ||
-                (build.game === 'poe1' &&
-                  socketedRules.some((r) => r.filterKey.split('+').includes('corrupted'))),
-            );
-      const activeBonus = resolveGemBonuses(def, playerDb, socketedRules, { isCorrupted });
-
-      let supportQualBonus = 0;
-      if (groupSupports.length > 0) {
-        const compat = resolveCompatibleSupports(def, groupSupports, { activeInstance: gemInst });
-        const bestEnhanceByLower = new Map<string, number>();
-        for (const supEntry of compat.compatible) {
-          const sDef = supEntry.gem;
-          const sInst = supEntry.instance;
-          const lower = sDef.name.en.trim().toLowerCase().replace(/\s+support$/i, '');
-          const sSock = sInst.fromItem
-            ? { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 }
-            : computeSocketBonus(sDef, sInst.instanceId);
-          const sExplicitCorrupted = (sInst as { corrupted?: boolean }).corrupted;
-          const sCorrupted =
-            sExplicitCorrupted !== undefined
-              ? sExplicitCorrupted
-              : Boolean(
-                  sInst.level >= 21 ||
-                    sInst.quality >= 21 ||
-                    (/^awakened\s+/i.test(sDef.name.en) && sInst.level >= 6),
-                );
-          const sBonus = sInst.fromItem
-            ? { levelBonus: 0, qualityBonus: 0 }
-            : resolveGemBonuses(sDef, playerDb, socketedRules, { isCorrupted: sCorrupted });
-          const isExceptional =
-            lower === 'empower' ||
-            lower === 'awakened empower' ||
-            lower === 'enhance' ||
-            lower === 'awakened enhance' ||
-            lower === 'enlighten' ||
-            lower === 'awakened enlighten';
-          const extraNonExc = !sInst.fromItem && !isExceptional ? gemcraftNonExceptionalBonus : 0;
-          const effSupLv = sInst.fromItem
-            ? Math.min(40, Math.max(1, sInst.level))
-            : Math.min(40, Math.max(1, sInst.level + sBonus.levelBonus + extraNonExc + sSock.diallaLevelBonus));
-
-          if (lower === 'enhance' || lower === 'awakened enhance') {
-            const qGrant = Math.max(0, effSupLv - 1) * 8;
-            const prev = bestEnhanceByLower.get('enhance') ?? 0;
-            if (qGrant > prev) bestEnhanceByLower.set('enhance', qGrant);
-          } else if (build.game === 'poe2') {
-            const supLvCmods = resolveGemLevelEntry(sDef, effSupLv)?.compiledMods ?? sDef.compiledMods ?? [];
-            for (const cm of supLvCmods) {
-              if (cm.name === 'SupportedGemQuality' && cm.type === 'BASE' && typeof cm.value === 'number') {
-                supportQualBonus += cm.value;
-              }
-            }
-          }
-        }
-        supportQualBonus += bestEnhanceByLower.get('enhance') ?? 0;
-      }
-
-      bonuses[gemInst.instanceId] = Math.max(
-        0,
-        activeBonus.qualityBonus + supportQualBonus + sock.diallaQualBonus + sock.qualBonus,
-      );
     }
   }
   return bonuses;
