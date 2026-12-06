@@ -574,65 +574,62 @@ function isXmlTagNameDelimiter(ch: string | undefined): boolean {
  * - Avoids quadratic regex backtracking on large or malformed inputs.
  */
 /**
- * Sanitizes logical XML text content inside `<Item>...</Item>` and `<Override>...</Override>` bodies:
+ * Sanitizes logical XML text content inside `<Item>...</Item>` and `<Override>...</Override>` bodies
+ * in a single linear O(N) pass:
  * - Strips XML comments (`<!-- ... -->`) so comment delimiters/contents never become literal item text.
- * - Unwraps CDATA (`<![CDATA[...]]>`) without entity-decoding it, redacts secrets, and XML-escapes the text
- *   so logical XML textContent is preserved without leaking CDATA delimiters.
- * - Decodes, redacts, and re-escapes ordinary text segments.
+ * - Unwraps CDATA (`<![CDATA[...]]>`) without entity-decoding it.
+ * - Entity-decodes plain text segments, concatenates the full logical text FIRST so secrets spanning
+ *   comment/CDATA boundaries cannot evade redaction, then redacts and XML-escapes the result once.
  */
 function sanitizeXmlTextBody(body: string): string {
   const len = body.length;
-  const parts: string[] = [];
-  let pos = 0;
+  const logicalParts: string[] = [];
+  let textStart = 0;
+  let scanPos = 0;
 
-  while (pos < len) {
-    const nextComment = body.indexOf('<!--', pos);
-    const nextCdata = body.indexOf('<![CDATA[', pos);
-    let nextSpecial = -1;
-    let kind: 'comment' | 'cdata' | null = null;
-    if (nextComment >= 0 && (nextCdata < 0 || nextComment < nextCdata)) {
-      nextSpecial = nextComment;
-      kind = 'comment';
-    } else if (nextCdata >= 0) {
-      nextSpecial = nextCdata;
-      kind = 'cdata';
-    }
+  while (scanPos < len) {
+    const lt = body.indexOf('<', scanPos);
+    if (lt < 0) break;
 
-    if (nextSpecial < 0) {
-      const textSeg = body.slice(pos);
-      if (textSeg) {
-        parts.push(escapeXmlEntities(redactFeedbackText(unescapeXmlEntities(textSeg))));
+    if (body.startsWith('<!--', lt)) {
+      if (lt > textStart) {
+        logicalParts.push(unescapeXmlEntities(body.slice(textStart, lt)));
       }
-      break;
-    }
-
-    if (nextSpecial > pos) {
-      const textSeg = body.slice(pos, nextSpecial);
-      parts.push(escapeXmlEntities(redactFeedbackText(unescapeXmlEntities(textSeg))));
-    }
-
-    if (kind === 'comment') {
-      const end = body.indexOf('-->', nextSpecial + 4);
+      const end = body.indexOf('-->', lt + 4);
       if (end < 0) {
-        // Unterminated comment: drop remainder safely (never leak raw secret text)
+        // Unterminated comment: drop remainder safely
+        textStart = len;
         break;
       }
-      pos = end + 3;
-    } else {
-      const end = body.indexOf(']]>', nextSpecial + 9);
+      textStart = end + 3;
+      scanPos = textStart;
+      continue;
+    }
+
+    if (body.startsWith('<![CDATA[', lt)) {
+      if (lt > textStart) {
+        logicalParts.push(unescapeXmlEntities(body.slice(textStart, lt)));
+      }
+      const end = body.indexOf(']]>', lt + 9);
       if (end < 0) {
-        // Unterminated CDATA: redact and escape remaining text safely
-        const rawCdata = body.slice(nextSpecial + 9);
-        parts.push(escapeXmlEntities(redactFeedbackText(rawCdata)));
+        logicalParts.push(body.slice(lt + 9));
+        textStart = len;
         break;
       }
-      const rawCdata = body.slice(nextSpecial + 9, end);
-      parts.push(escapeXmlEntities(redactFeedbackText(rawCdata)));
-      pos = end + 3;
+      logicalParts.push(body.slice(lt + 9, end));
+      textStart = end + 3;
+      scanPos = textStart;
+      continue;
     }
+
+    scanPos = lt + 1;
   }
 
-  return parts.join('');
+  if (textStart < len) {
+    logicalParts.push(unescapeXmlEntities(body.slice(textStart)));
+  }
+
+  return escapeXmlEntities(redactFeedbackText(logicalParts.join('')));
 }
 
 function redactItemAndOverrideBodies(xml: string): string {
