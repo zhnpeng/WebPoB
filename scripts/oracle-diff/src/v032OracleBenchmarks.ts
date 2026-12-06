@@ -2946,4 +2946,98 @@ Your Hits can't be Evaded"/>
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe1_v054_m2_gloves_more_and_regen_pos',
+    title: 'PoE 1 — Gloves +20% Bonus Effect Merges MORE (2.20x * 1.30x Amulet) & 1/2-Decimal Regen Precision',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Gloves +20% MORE &amp; Precision"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic More Gloves
+Silk Gloves
+Quality: 0
+Implicits: 0
+100% more Damage
+Regenerate 12.7 Life per second
+Regenerate 1.77% of Life per second
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Independent More Amulet
+Paua Amulet
+Quality: 0
+Implicits: 0
+30% more Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Gloves" itemId="1"/>
+      <Slot name="Amulet" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="20% increased bonuses gained from Equipped Gloves"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_m2_boots_more_and_regen_neg',
+    title: 'PoE 1 — Boots -20% Bonus Effect Merges MORE (1.80x * 1.30x Amulet) & Negative 1/2-Decimal Regen Floor',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Boots -20% MORE &amp; Negative Floor"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic More Boots
+Wool Shoes
+Quality: 0
+Implicits: 0
+100% more Damage
+Regenerate 12.7 Life per second
+Regenerate 1.77% of Life per second
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Independent More Amulet
+Paua Amulet
+Quality: 0
+Implicits: 0
+30% more Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Boots" itemId="1"/>
+      <Slot name="Amulet" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="20% reduced bonuses gained from Equipped Boots"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 ];

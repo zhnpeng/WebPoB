@@ -1650,6 +1650,78 @@ export function evaluateSpecialUniqueGearMechanics(
   };
 }
 
+// Upstream PoB1 `Modules/Data.lua:434-554` (`data.defaultHighPrecision` & `data.highPrecisionMods`)
+const DEFAULT_HIGH_PRECISION = 1;
+const HIGH_PRECISION_MODS: Readonly<Record<string, Readonly<Partial<Record<Mod['type'], number>>>>> = {
+  CritChance: { BASE: 2 },
+  BaseCritChance: { BASE: 2 },
+  SelfCritChance: { BASE: 2 },
+  LifeRegenPercent: { BASE: 2 },
+  ManaRegenPercent: { BASE: 2 },
+  EnergyShieldRegenPercent: { BASE: 2 },
+  LifeRegen: { BASE: 1 },
+  ManaRegen: { BASE: 1 },
+  EnergyShieldRegen: { BASE: 1 },
+  RageRegen: { BASE: 1 },
+  LifeDegenPercent: { BASE: 2 },
+  LifeDegenPercentTincture: { BASE: 2 },
+  ManaDegenPercent: { BASE: 2 },
+  ManaDegenPercentTincture: { BASE: 2 },
+  EnergyShieldDegenPercent: { BASE: 2 },
+  LifeDegen: { BASE: 1 },
+  ManaDegen: { BASE: 1 },
+  EnergyShieldDegen: { BASE: 1 },
+  LifeLeech: { BASE: 2 },
+  ManaLeech: { BASE: 2 },
+  EsLeech: { BASE: 2 },
+  EnergyShieldLeech: { BASE: 2 },
+  DamageLifeLeech: { BASE: 2 },
+  PhysicalDamageLifeLeech: { BASE: 2 },
+  ElementalDamageLifeLeech: { BASE: 2 },
+  FireDamageLifeLeech: { BASE: 2 },
+  ColdDamageLifeLeech: { BASE: 2 },
+  LightningDamageLifeLeech: { BASE: 2 },
+  ChaosDamageLifeLeech: { BASE: 2 },
+  DamageManaLeech: { BASE: 2 },
+  PhysicalDamageManaLeech: { BASE: 2 },
+  ElementalDamageManaLeech: { BASE: 2 },
+  FireDamageManaLeech: { BASE: 2 },
+  ColdDamageManaLeech: { BASE: 2 },
+  LightningDamageManaLeech: { BASE: 2 },
+  ChaosDamageManaLeech: { BASE: 2 },
+  DamageEnergyShieldLeech: { BASE: 2 },
+  PhysicalDamageEnergyShieldLeech: { BASE: 2 },
+  ElementalDamageEnergyShieldLeech: { BASE: 2 },
+  FireDamageEnergyShieldLeech: { BASE: 2 },
+  ColdDamageEnergyShieldLeech: { BASE: 2 },
+  LightningDamageEnergyShieldLeech: { BASE: 2 },
+  ChaosDamageEnergyShieldLeech: { BASE: 2 },
+  SupportManaMultiplier: { MORE: 4 },
+};
+
+/**
+ * Upstream PoB1 `ModStoreClass:ScaleAddMod` (`ModStore.lua:76-84`) + `Common.lua:710-716`:
+ * - Uses `HIGH_PRECISION_MODS[name][type]` when defined, else `DEFAULT_HIGH_PRECISION` (1) for
+ *   non-integer values, applying `Math.floor(value * scale * 10^p) / 10^p`.
+ * - Otherwise truncates `round(value * scale, 2)` toward zero (`Math.trunc`).
+ */
+export function scaleModNumericValue(
+  name: string,
+  type: Mod['type'],
+  value: number,
+  scale: number,
+): number {
+  const precision =
+    HIGH_PRECISION_MODS[name]?.[type] ??
+    (Math.floor(value) !== value ? DEFAULT_HIGH_PRECISION : undefined);
+  if (precision !== undefined) {
+    const power = 10 ** precision;
+    return Math.floor(value * scale * power) / power;
+  }
+  const rounded2 = Math.floor(value * scale * 100 + 0.5) / 100;
+  return Math.trunc(rounded2);
+}
+
 /**
  * Applies PoE 1 `EffectOfBonusesFromGloves` / `EffectOfBonusesFromBoots` scaling
  * (e.g. `Runegraft of the Bound` or custom modifiers; upstream `CalcSetup.lua:1278-1305`).
@@ -1665,27 +1737,20 @@ export function applyEquippedGlovesBootsBonusEffect(
     { slot: 'Boots' as const, stat: 'EffectOfBonusesFromBoots', flag: 'BootsBonusEffectApplied' },
   ]) {
     const bonusPct = db.sum('INC', slotCfg.stat);
-    if (bonusPct === 0 || db.flag(slotCfg.flag)) continue;
+    const bonusMore = db.more(slotCfg.stat);
+    const mult = Math.max(0, (1 + bonusPct / 100) * bonusMore);
+    if (Math.abs(mult - 1) <= 1e-9 || db.flag(slotCfg.flag)) continue;
     const slotEntry = equippedItems.find(({ slot }) => slot === slotCfg.slot);
     if (!slotEntry) continue;
-    const scale = Math.max(0, 1 + bonusPct / 100) - 1;
-    if (Math.abs(scale) <= 1e-9) continue;
-    const signLabel = bonusPct >= 0 ? `+${bonusPct}%` : `${bonusPct}%`;
+    const scale = mult - 1;
+    const effPct = Math.round(scale * 100);
+    const signLabel = effPct >= 0 ? `+${effPct}%` : `${effPct}%`;
     const slotSrc = `${slotCfg.slot} Effect (${signLabel} ${slotCfg.slot}: ${slotEntry.item.name})`;
-    const highPrecisionStatNames = new Set([
-      'LifeRegenPercent',
-      'ManaRegenPercent',
-      'EnergyShieldRegenPercent',
-      'LifeRegen',
-      'ManaRegen',
-      'EnergyShieldRegen',
-      'BaseCritChance',
-      'CritChance',
-    ]);
-    // Upstream PoB1 `CalcSetup.lua:1278-1302` + `ModStore.lua:56-84`:
+    const slotItemSourcePrefix = `Item (${slotCfg.slot}): `;
+    // Upstream PoB1 `CalcSetup.lua:1278-1305` + `ModStore.lua:56-84`:
     // Parse item mods FIRST, merge identical mods, then scale ONLY numeric `mod.value`
     // so `PerStat.div`, `StatThreshold`, `Condition`, `Multiplier`, and `Duration` tags stay intact.
-    const mergedMods = new Map<string, Mod>();
+    const mergedMods = new Map<string, { mod: Mod; count: number }>();
     for (const raw of [...slotEntry.item.implicits, ...slotEntry.item.explicits]) {
       const line = cleanModLine(raw);
       if (
@@ -1696,7 +1761,7 @@ export function applyEquippedGlovesBootsBonusEffect(
       ) {
         continue;
       }
-      const parsed = parseModLines([line], slotSrc);
+      const parsed = parseModLines([line], slotSrc, { game: 'poe1' });
       for (const mod of parsed) {
         if (
           typeof mod.value !== 'number' ||
@@ -1707,22 +1772,29 @@ export function applyEquippedGlovesBootsBonusEffect(
         }
         const key = `${mod.name}|${mod.type}|${mod.flags}|${mod.keywordFlags}|${mod.target ?? ''}|${mod.omniDiv ?? ''}|${JSON.stringify(mod.tags ?? [])}`;
         const existing = mergedMods.get(key);
-        if (existing && typeof existing.value === 'number') {
-          existing.value += mod.value;
+        if (existing && typeof existing.mod.value === 'number') {
+          existing.mod.value += mod.value;
+          existing.count += 1;
         } else {
-          mergedMods.set(key, { ...mod, source: slotSrc });
+          mergedMods.set(key, { mod: { ...mod, source: slotSrc }, count: 1 });
         }
       }
     }
     let appliedAny = false;
-    for (const mod of mergedMods.values()) {
+    for (const { mod, count } of mergedMods.values()) {
       const rawVal = mod.value as number;
       if (rawVal === 0) continue;
-      const useHighPrecision =
-        highPrecisionStatNames.has(mod.name) || Math.floor(rawVal) !== rawVal;
-      const delta = useHighPrecision
-        ? Math.floor(Math.round(rawVal * scale * 10000) / 100) / 100
-        : Math.trunc(Math.round(rawVal * scale * 100) / 100);
+      const delta = scaleModNumericValue(mod.name, mod.type, rawVal, scale);
+      if (mod.type === 'MORE') {
+        if (delta === 0 && count <= 1) continue;
+        // Upstream `CalcSetup.lua:1286-1288`: merge scaled `MORE` delta back into the slot's own
+        // modifier instead of adding an independent multiplicative `MORE` factor to the DB.
+        const mergedVal = rawVal + delta;
+        if (db.mergeSlotMoreMod(slotItemSourcePrefix, mod, mergedVal, slotSrc)) {
+          appliedAny = true;
+        }
+        continue;
+      }
       if (delta === 0) continue;
       db.addMod({ ...mod, value: delta, source: slotSrc });
       appliedAny = true;

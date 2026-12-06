@@ -49,6 +49,7 @@ import { computeMinionGroupOffence } from './minionOffenceEngine.js';
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { countPoe2EquipmentAugments, resolveItemEffectiveStats } from './localItem.js';
 import { parseModLines } from './modParser.js';
+import { scaleModNumericValue } from './equipmentAndFlasks.js';
 
 describe('Conversion hardening mechanism regressions', () => {
   const cmod = (name: string, value: number | boolean, type: CompiledGemMod['type'] = 'BASE'): CompiledGemMod =>
@@ -8435,6 +8436,117 @@ Implicits: 2
       expect(glovesRedSetup.db.sum('INC', 'Speed', ModFlag.Attack)).toBe(0);
       glovesRedSetup.db.setStat('Dex', 160);
       expect(glovesRedSetup.db.sum('INC', 'Speed', ModFlag.Attack)).toBe(8);
+    });
+
+    it('M2 (MORE & precision): merges scaled MORE mods in-place without polluting independent MORE multipliers and aligns upstream 1/2-decimal & negative-floor precision', () => {
+      const base = createSamplePoe1Build();
+      const moreGloves: Item = {
+        id: 'it_more_gloves',
+        name: 'Synthetic More Gloves',
+        baseName: 'Silk Gloves',
+        rarity: 'RARE',
+        slotType: 'Gloves',
+        quality: 0,
+        implicits: [],
+        explicits: [
+          '100% more Damage',
+          'Regenerate 12.7 Life per second',
+          'Regenerate 1.77% of Life per second',
+          '27% increased Global Critical Strike Chance',
+        ],
+      };
+      const splitMoreGloves: Item = {
+        ...moreGloves,
+        id: 'it_split_more_gloves',
+        implicits: ['50% more Damage'],
+        explicits: ['50% more Damage'],
+      };
+      const otherMoreAmulet: Item = {
+        id: 'it_other_more_amulet',
+        name: 'Independent More Amulet',
+        baseName: 'Paua Amulet',
+        rarity: 'RARE',
+        slotType: 'Amulet',
+        quality: 0,
+        implicits: [],
+        explicits: ['30% more Damage'],
+      };
+      const mkMoreBuild = (customMods: string, opts?: { withAmulet?: boolean; gloves?: Item }): Build => {
+        const gloves = opts?.gloves ?? moreGloves;
+        const items: Record<string, Item> = { [gloves.id]: gloves };
+        const equipped: Build['equipped'] = { Gloves: gloves.id };
+        if (opts?.withAmulet) {
+          items[otherMoreAmulet.id] = otherMoreAmulet;
+          equipped.Amulet = otherMoreAmulet.id;
+        }
+        return {
+          ...base,
+          level: 90,
+          classId: 'Witch',
+          ascendancyId: 'None',
+          items,
+          equipped,
+          tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+          skills: [
+            {
+              id: 'sg_arc',
+              label: 'Arc',
+              enabled: true,
+              gems: [{ instanceId: 'g_arc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }],
+            },
+          ],
+          mainSkillGroupId: 'sg_arc',
+          config: { ...base.config, customMods, rawInputs: {} },
+        };
+      };
+
+      // 1. Single-slot MORE scaling merges into the original modifier (NOT a separate MORE factor):
+      //    +20% -> 120% more = 2.20x (NOT 2.00 * 1.20 = 2.40x)
+      //    -20% -> 80% more  = 1.80x (NOT 2.00 * 0.80 = 1.60x)
+      //    -100% -> 0% more  = 1.00x (NOT 2.00 * 0.00 = 0.00x)
+      const baseSetup = runCalcSetup(mkMoreBuild(''));
+      const posSetup = runCalcSetup(mkMoreBuild('20% increased bonuses gained from Equipped Gloves'));
+      const negSetup = runCalcSetup(mkMoreBuild('20% reduced bonuses gained from Equipped Gloves'));
+      const zeroSetup = runCalcSetup(mkMoreBuild('100% reduced bonuses gained from Equipped Gloves'));
+      expect(baseSetup.db.more('Damage')).toBeCloseTo(2.0, 6);
+      expect(posSetup.db.more('Damage')).toBeCloseTo(2.2, 6);
+      expect(negSetup.db.more('Damage')).toBeCloseTo(1.8, 6);
+      expect(zeroSetup.db.more('Damage')).toBeCloseTo(1.0, 6);
+
+      // 2. Independent MORE source (Amulet 30% more Damage) stays multiplicative and untouched:
+      //    +20% -> 2.20 * 1.30 = 2.86x; -20% -> 1.80 * 1.30 = 2.34x
+      const posWithAmulet = runCalcSetup(mkMoreBuild('20% increased bonuses gained from Equipped Gloves', { withAmulet: true }));
+      const negWithAmulet = runCalcSetup(mkMoreBuild('20% reduced bonuses gained from Equipped Gloves', { withAmulet: true }));
+      expect(posWithAmulet.db.more('Damage')).toBeCloseTo(2.2 * 1.3, 6);
+      expect(negWithAmulet.db.more('Damage')).toBeCloseTo(1.8 * 1.3, 6);
+
+      // 3. Duplicate identical MORE mods on the same slot (50% implicit + 50% explicit) merge before scaling:
+      //    Upstream CalcSetup.lua:1280-1289 -> combined 100% + 20% = 120% -> single 2.20x multiplier.
+      const splitPosSetup = runCalcSetup(
+        mkMoreBuild('20% increased bonuses gained from Equipped Gloves', { gloves: splitMoreGloves }),
+      );
+      expect(splitPosSetup.db.more('Damage')).toBeCloseTo(2.2, 6);
+
+      // 4. Precision alignment (Modules/Data.lua:434-554 + ModStore.lua:76-84):
+      //    - LifeRegen BASE (1 decimal): 12.7 +20% -> delta +2.5 (15.2, NOT 15.24); -20% -> delta -2.6 (10.1)
+      //    - LifeRegenPercent BASE (2 decimals): 1.77 +20% -> delta +0.35 (2.12); -20% -> delta -0.36 (1.41)
+      //    - CritChance INC (integer, NOT in highPrecisionMods for INC): 27 +20% -> delta +5 (32, NOT 32.4)
+      expect(posSetup.db.sum('BASE', 'LifeRegen')).toBeCloseTo(15.2, 6);
+      expect(negSetup.db.sum('BASE', 'LifeRegen')).toBeCloseTo(10.1, 6);
+      expect(posSetup.db.sum('BASE', 'LifeRegenPercent')).toBeCloseTo(2.12, 6);
+      expect(negSetup.db.sum('BASE', 'LifeRegenPercent')).toBeCloseTo(1.41, 6);
+      expect(posSetup.db.sum('INC', 'CritChance') - baseSetup.db.sum('INC', 'CritChance')).toBe(5);
+      expect(negSetup.db.sum('INC', 'CritChance') - baseSetup.db.sum('INC', 'CritChance')).toBe(-5);
+
+      // 5. Direct unit checks for default 1-decimal high precision & type-scoped 2-decimal precision
+      expect(scaleModNumericValue('LifeRegen', 'BASE', 12.7, 0.2)).toBe(2.5);
+      expect(scaleModNumericValue('LifeRegen', 'BASE', 12.7, -0.2)).toBe(-2.6);
+      expect(scaleModNumericValue('LifeRegenPercent', 'BASE', 1.77, 0.2)).toBe(0.35);
+      expect(scaleModNumericValue('LifeRegenPercent', 'BASE', 1.77, -0.2)).toBe(-0.36);
+      expect(scaleModNumericValue('BaseCritChance', 'BASE', 1.75, 0.2)).toBe(0.35);
+      expect(scaleModNumericValue('CritChance', 'INC', 27, 0.2)).toBe(5);
+      expect(scaleModNumericValue('Speed', 'INC', 1.75, 0.2)).toBe(0.3);
+      expect(scaleModNumericValue('Speed', 'INC', 1.75, -0.2)).toBe(-0.4);
     });
 
     it('M3: resolves per-level native LifeCost (Lv.1/20/30 + gem level bonuses) and scales life-cost-based added damage', () => {

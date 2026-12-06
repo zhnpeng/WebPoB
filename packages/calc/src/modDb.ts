@@ -306,6 +306,46 @@ export class ModDB {
     }
   }
 
+  /**
+   * Merges all matching `MORE` modifiers originating from a specific equipment slot source prefix
+   * (e.g. `Item (Gloves): `) in-place into a single modifier with `mergedValue` so equipment bonus
+   * scaling (upstream `CalcSetup.lua:1278-1305` `combinedList:MergeMod(mod, true)`) updates the
+   * slot's own `MORE` factor rather than appending an independent multiplicative `MORE` modifier.
+   */
+  mergeSlotMoreMod(
+    slotSourcePrefix: string,
+    template: Mod,
+    mergedValue: number,
+    scaledSource: string,
+  ): boolean {
+    const bucket = this.store.get(template.name);
+    if (!bucket) return false;
+    const targetTags = JSON.stringify(template.tags ?? []);
+    let firstMatchIdx = -1;
+    for (let i = 0; i < bucket.length; i++) {
+      const cur = bucket[i]!;
+      if (
+        cur.type !== 'MORE' ||
+        !cur.source.startsWith(slotSourcePrefix) ||
+        cur.flags !== template.flags ||
+        cur.keywordFlags !== template.keywordFlags ||
+        (cur.target ?? '') !== (template.target ?? '') ||
+        (cur.omniDiv ?? '') !== (template.omniDiv ?? '') ||
+        JSON.stringify(cur.tags ?? []) !== targetTags
+      ) {
+        continue;
+      }
+      if (firstMatchIdx === -1) {
+        firstMatchIdx = i;
+        bucket[i] = { ...cur, value: mergedValue, source: scaledSource };
+      } else {
+        bucket.splice(i, 1);
+        i--;
+      }
+    }
+    return firstMatchIdx !== -1;
+  }
+
   clone(): ModDB {
     const copy = new ModDB();
     const chain: ModDB[] = [];

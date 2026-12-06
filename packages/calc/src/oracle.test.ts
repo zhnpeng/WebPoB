@@ -229,7 +229,9 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       }
       if (
         snap.id === 'poe1_v054_b1_rf_full_dps_zero_cost' ||
-        snap.id === 'poe1_v054_m1_ea_barrage_part1_explosion'
+        snap.id === 'poe1_v054_m1_ea_barrage_part1_explosion' ||
+        snap.id === 'poe1_v054_m2_gloves_more_and_regen_pos' ||
+        snap.id === 'poe1_v054_m2_boots_more_and_regen_neg'
       ) {
         expectWithinPct(out.offence.totalDps, o.CombinedDPS!, 0.5, 1);
       }
