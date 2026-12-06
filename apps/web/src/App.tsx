@@ -19,6 +19,7 @@ import { SidebarStats } from './components/SidebarStats';
 import { PassiveTreeCanvas } from './components/PassiveTreeCanvas';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { lazyWithRetry } from './utils/lazyWithRetry';
+import { formatRemoteImportError } from './utils/importErrors';
 import type { CommandPaletteMode } from './components/CommandPaletteModal';
 
 const CommandPaletteModal = lazyWithRetry(() =>
@@ -214,14 +215,13 @@ export function App() {
           const ninjaChar = codec.parsePoeNinjaCharacterUrl(importUrl);
           if (ninjaChar) {
             const activeLocale = useWebPobStore.getState().locale;
-            const sampleLink =
-              ninjaChar.game === 'poe2' ? 'poe.ninja/poe2/pob/xxxx' : 'poe.ninja/poe1/pob/xxxx';
             pendingUrlImportRef.current = false;
             setImportErrorToast(
               uiText(
                 activeLocale,
-                `poe.ninja 角色页（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）无法直接导入：请在角色页点击「Copy PoB code」复制 PoB 码或 ${sampleLink} 短链接后再导入。`,
-                `Cannot import poe.ninja character page (${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}) directly: click "Copy PoB code" on that page and paste the PoB code or ${sampleLink} link.`,
+                `poe.ninja 角色页（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）无法直接导入：请在浏览器打开角色页，点击「Copy PoB code」复制 PoB 分享码后直接粘贴导入。`,
+                `Cannot import poe.ninja character page (${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}) directly: open the page in your browser, click "Copy PoB code", and paste the PoB code directly into WebPoB.`,
+                `poe.ninja 角色頁（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）無法直接匯入：請在瀏覽器開啟角色頁，點擊「Copy PoB code」複製 PoB 分享碼後直接貼上匯入。`,
               ),
             );
             void ensureOfficialDataLoaded(useWebPobStore.getState().build.game);
@@ -247,7 +247,7 @@ export function App() {
         } catch (err) {
           console.warn('[WebPoB] Failed to load ?import URL build:', err);
           const activeLocale = useWebPobStore.getState().locale;
-          const detail = err instanceof Error ? err.message : String(err);
+          const detail = formatRemoteImportError(err, activeLocale);
           setImportErrorToast(
             uiText(activeLocale, `分享链接导入失败：${detail}`, `Failed to import URL: ${detail}`),
           );

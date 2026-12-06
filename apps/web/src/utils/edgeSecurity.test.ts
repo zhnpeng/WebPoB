@@ -113,6 +113,33 @@ describe('Edge Function security boundaries', () => {
     expect(res.status).toBe(413);
   });
 
+  it('marks Cloudflare-challenged upstream 403 responses without caching or returning HTML MIME', async () => {
+    vi.stubGlobal('caches', {});
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('<!doctype html><html><title>Just a moment...</title></html>', {
+          status: 403,
+          headers: {
+            'Content-Type': 'text/html; charset=UTF-8',
+            'cf-mitigated': 'challenge',
+          },
+        }),
+      ),
+    );
+
+    const res = await proxyOnRequest({
+      request: new Request(
+        `https://example.test/api/proxy?url=${encodeURIComponent('https://poe.ninja/poe1/pob/raw/sample')}`,
+      ),
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.get('X-WebPoB-Upstream-Challenge')).toBe('cloudflare');
+    expect(res.headers.get('Access-Control-Expose-Headers')).toContain('X-WebPoB-Upstream-Challenge');
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(res.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+  });
+
   it('sets nosniff and sandbox CSP headers on Timeless R2 gateway responses', async () => {
     vi.stubGlobal('caches', {});
     const res = await timelessLutOnRequest({

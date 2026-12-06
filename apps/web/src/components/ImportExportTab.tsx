@@ -31,6 +31,7 @@ import {
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
+import { formatRemoteImportError } from '../utils/importErrors';
 
 // ---------------------------------------------------------------------------
 // Curated Build Presets (validated against official PoE 1 3.30 / PoE 2 0.5 data)
@@ -1179,14 +1180,13 @@ export function ImportExportTab() {
 
       const ninjaChar = parsePoeNinjaCharacterUrl(raw);
       if (ninjaChar) {
-        const sampleLink =
-          ninjaChar.game === 'poe2' ? 'poe.ninja/poe2/pob/xxxx' : 'poe.ninja/poe1/pob/xxxx';
         setMessage({
           ok: false,
           text: uiText(
             locale,
-            `检测到 poe.ninja 角色详情页链接（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）。poe.ninja 角色页受 Cloudflare 防护，无法直接抓取网页；请在该页面点击「Copy PoB code」复制 PoB 分享码，或复制 ${sampleLink} 短链接后再导入。`,
-            `Detected a poe.ninja character webpage (${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}). poe.ninja character pages are Cloudflare-protected and cannot be fetched directly; click "Copy PoB code" on that page and paste the PoB code or ${sampleLink} link instead.`,
+            `检测到 poe.ninja 角色详情页链接（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）。poe.ninja 受 Cloudflare 人机校验防护，无法直接抓取网页；请在浏览器中打开该页面，点击「Copy PoB code」复制 PoB 分享码后直接粘贴导入。`,
+            `Detected a poe.ninja character webpage (${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}). poe.ninja is protected behind Cloudflare verification and cannot be fetched directly; open the page in your browser, click "Copy PoB code", and paste the PoB code directly into WebPoB.`,
+            `偵測到 poe.ninja 角色詳情頁連結（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）。poe.ninja 受 Cloudflare 人機驗證防護，無法直接擷取網頁；請在瀏覽器中開啟該頁面，點擊「Copy PoB code」複製 PoB 分享碼後直接貼上匯入。`,
           ),
         });
         return;
@@ -1208,7 +1208,7 @@ export function ImportExportTab() {
     } catch (err) {
       setMessage({
         ok: false,
-        text: `${t(locale, 'import.error')} ${err instanceof Error ? err.message : String(err)}`,
+        text: `${t(locale, 'import.error')} ${formatRemoteImportError(err, locale)}`,
       });
     } finally {
       setLoading(false);

@@ -2192,6 +2192,54 @@ export function resolveShareUrl(inputUrl: string): string | null {
   return null;
 }
 
+export type RemoteBuildFetchErrorCode =
+  | 'POE_NINJA_CHARACTER_PAGE'
+  | 'POE_NINJA_CHALLENGE'
+  | 'UPSTREAM_HTML'
+  | 'HTTP_ERROR';
+
+export class RemoteBuildFetchError extends Error {
+  readonly code: RemoteBuildFetchErrorCode;
+  readonly status?: number;
+  readonly endpoint?: string;
+  readonly sourceUrl?: string;
+
+  constructor(
+    code: RemoteBuildFetchErrorCode,
+    message: string,
+    details: { status?: number; endpoint?: string; sourceUrl?: string } = {},
+  ) {
+    super(message);
+    this.name = 'RemoteBuildFetchError';
+    this.code = code;
+    this.status = details.status;
+    this.endpoint = details.endpoint;
+    this.sourceUrl = details.sourceUrl;
+  }
+}
+
+export function isPoeNinjaUrl(inputUrl: string): boolean {
+  try {
+    const parsed = new URL(inputUrl.trim());
+    return parsed.hostname === 'poe.ninja' || parsed.hostname === 'www.poe.ninja';
+  } catch {
+    return false;
+  }
+}
+
+function hasCloudflareChallengeHeader(headers: Headers | undefined): boolean {
+  if (!headers || typeof headers.get !== 'function') return false;
+  if (headers.get('cf-mitigated')?.trim()) return true;
+  if (headers.get('x-webpob-upstream-challenge')?.toLowerCase() === 'cloudflare') return true;
+  return false;
+}
+
+function looksLikeCloudflareChallengeHtml(text: string): boolean {
+  return /cf-challenge|__cf_chl_|Attention Required!\s*\|\s*Cloudflare|<title>\s*Just a moment\.\.\.\s*<\/title>/i.test(
+    text,
+  );
+}
+
 /**
  * Fetches a PoB code from a `pobb.in`, `poe.ninja`, `maxroll.gg`, or `pastebin.com` URL, optionally routing through
  * a lightweight CORS proxy (e.g. `https://proxy.example.workers.dev/?url=...`).
@@ -2199,12 +2247,14 @@ export function resolveShareUrl(inputUrl: string): string | null {
 export async function fetchRemoteBuildCode(url: string, corsProxyBase?: string): Promise<string> {
   const ninjaChar = parsePoeNinjaCharacterUrl(url);
   if (ninjaChar) {
-    const exampleLink = ninjaChar.game === 'poe2' ? 'poe.ninja/poe2/pob/xxxx' : 'poe.ninja/poe1/pob/xxxx';
-    throw new Error(
-      `poe.ninja character webpage (${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}) cannot be fetched directly because poe.ninja protects character pages behind Cloudflare. Click "Copy PoB code" on that page and paste the PoB code or ${exampleLink} link instead.`,
+    throw new RemoteBuildFetchError(
+      'POE_NINJA_CHARACTER_PAGE',
+      `poe.ninja character webpage (${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}) cannot be fetched directly because poe.ninja protects character pages behind Cloudflare. Open the page in your browser, click "Copy PoB code", and paste the PoB code directly into WebPoB.`,
+      { sourceUrl: url },
     );
   }
   const rawEndpoint = resolveShareUrl(url) ?? url.trim();
+  const poeNinjaTarget = isPoeNinjaUrl(rawEndpoint) || isPoeNinjaUrl(url);
   const target = corsProxyBase?.trim()
     ? `${corsProxyBase.replace(/\/+$/, '')}/?url=${encodeURIComponent(rawEndpoint)}`
     : rawEndpoint;
@@ -2212,8 +2262,20 @@ export async function fetchRemoteBuildCode(url: string, corsProxyBase?: string):
   const timer = controller ? setTimeout(() => controller.abort(), REMOTE_BUILD_FETCH_TIMEOUT_MS) : null;
   try {
     const response = await fetch(target, controller ? { signal: controller.signal } : undefined);
+    const challengeHeader = hasCloudflareChallengeHeader(response.headers);
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status} fetching ${rawEndpoint}`);
+      if (poeNinjaTarget && (challengeHeader || response.status === 403 || response.status === 503)) {
+        throw new RemoteBuildFetchError(
+          'POE_NINJA_CHALLENGE',
+          `poe.ninja blocked automated fetching (${rawEndpoint}, HTTP ${response.status}) with Cloudflare verification. Open the link in your browser, click "Copy PoB code", and paste the PoB code directly into WebPoB (or use a pobb.in / maxroll.gg link).`,
+          { status: response.status, endpoint: rawEndpoint, sourceUrl: url },
+        );
+      }
+      throw new RemoteBuildFetchError(
+        'HTTP_ERROR',
+        `HTTP ${response.status} fetching ${rawEndpoint}`,
+        { status: response.status, endpoint: rawEndpoint, sourceUrl: url },
+      );
     }
     let text: string;
     if (response.body && typeof response.body.getReader === 'function') {
@@ -2249,8 +2311,17 @@ export async function fetchRemoteBuildCode(url: string, corsProxyBase?: string):
       }
     }
     if (/^(?:<!doctype\s+html\b|<html\b)/i.test(text)) {
-      throw new Error(
+      if (poeNinjaTarget && (challengeHeader || looksLikeCloudflareChallengeHtml(text))) {
+        throw new RemoteBuildFetchError(
+          'POE_NINJA_CHALLENGE',
+          `poe.ninja returned a Cloudflare verification page instead of raw PoB code (${rawEndpoint}). Open the link in your browser, click "Copy PoB code", and paste the PoB code directly into WebPoB (or use a pobb.in / maxroll.gg link).`,
+          { status: response.status, endpoint: rawEndpoint, sourceUrl: url },
+        );
+      }
+      throw new RemoteBuildFetchError(
+        'UPSTREAM_HTML',
         `The URL returned an HTML webpage instead of a raw PoB share code (${rawEndpoint}). Please paste a raw PoB code or a supported share link (pobb.in / poe.ninja/pob / maxroll.gg / WeGame).`,
+        { status: response.status, endpoint: rawEndpoint, sourceUrl: url },
       );
     }
     return text;

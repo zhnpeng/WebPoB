@@ -32,6 +32,7 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Expose-Headers': 'X-WebPoB-Upstream-Challenge',
 };
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -468,6 +469,9 @@ export const onRequest = async (context: {
   }
   const body = bounded.text;
   const isCacheable = upstream.status === 200 && body.length > 0;
+  const upstreamChallenge = upstream.headers.get('cf-mitigated')?.trim()
+    ? 'cloudflare'
+    : undefined;
   const response = new Response(body, {
     status: upstream.status,
     headers: {
@@ -480,6 +484,7 @@ export const onRequest = async (context: {
         ? 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400'
         : 'no-store',
       'X-WebPoB-Cache': 'MISS',
+      ...(upstreamChallenge ? { 'X-WebPoB-Upstream-Challenge': upstreamChallenge } : {}),
     },
   });
 

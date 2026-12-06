@@ -3,18 +3,18 @@
   "description": "Public China-server (CN) PoE 1 & PoE 2 community share links verified end-to-end via /api/proxy and ?import= URL loading.",
   "builds": [
     {
-      "id": "cn-poe1-ninja-necromancer-spiders",
+      "id": "cn-poe1-pobbin-juggernaut-glacial-hammer",
       "game": "poe1",
-      "title": "CN PoE 1 Necromancer Spiders (poe.ninja)",
-      "importUrl": "https://poe.ninja/poe1/pob/9d4c8",
-      "className": "Witch",
-      "ascendancyName": "Necromancer",
-      "level": 94,
+      "title": "CN PoE 1 Juggernaut Glacial Hammer (pobb.in)",
+      "importUrl": "https://pobb.in/Dl7v8Irpg3wC",
+      "className": "Marauder",
+      "ascendancyName": "Juggernaut",
+      "level": 95,
       "expected": {
         "minAllocatedNodes": 60,
         "minItems": 6,
         "minSkills": 2,
-        "expectPositiveDps": false,
+        "expectPositiveDps": true,
         "expectPositiveEhp": true
       }
     },

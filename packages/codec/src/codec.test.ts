@@ -12,6 +12,7 @@ import {
   parseCharacterJsonToBuild,
   parseItemText,
   parsePoeNinjaCharacterUrl,
+  RemoteBuildFetchError,
   resolveShareUrl,
   resolveItemBaseName,
   xmlToBuild,
@@ -575,6 +576,65 @@ Twice Corrupted
           game: 'poe1',
         }),
       ).rejects.toMatchObject({ code: 'CHARACTER_NOT_FOUND' });
+    });
+  });
+
+  describe('poe.ninja Cloudflare verification guidance', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('classifies poe.ninja PoE 1 & PoE 2 403/challenge responses as POE_NINJA_CHALLENGE with Copy PoB code guidance', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response('<!doctype html><html><title>Just a moment...</title></html>', {
+          status: 403,
+          headers: { 'X-WebPoB-Upstream-Challenge': 'cloudflare' },
+        }),
+      );
+
+      await expect(
+        fetchRemoteBuildCode('https://poe.ninja/poe1/pob/sample123', '/api/proxy'),
+      ).rejects.toMatchObject({
+        name: 'RemoteBuildFetchError',
+        code: 'POE_NINJA_CHALLENGE',
+        status: 403,
+        message: expect.stringMatching(/Cloudflare verification.*Copy PoB code/i),
+      });
+
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response('Forbidden', { status: 403 }),
+      );
+
+      await expect(
+        fetchRemoteBuildCode('https://poe.ninja/poe2/pob/sample456', '/api/proxy'),
+      ).rejects.toBeInstanceOf(RemoteBuildFetchError);
+
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response('<!doctype html><!-- https://poe.ninja/cf-challenge.html --><html></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        }),
+      );
+
+      await expect(
+        fetchRemoteBuildCode('https://poe.ninja/poe1/pob/sample789', '/api/proxy'),
+      ).rejects.toMatchObject({
+        code: 'POE_NINJA_CHALLENGE',
+      });
+    });
+
+    it('keeps non-poe.ninja HTTP 403 responses classified as generic HTTP_ERROR', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response('Forbidden', { status: 403 }),
+      );
+
+      await expect(
+        fetchRemoteBuildCode('https://pobb.in/sample123', '/api/proxy'),
+      ).rejects.toMatchObject({
+        name: 'RemoteBuildFetchError',
+        code: 'HTTP_ERROR',
+        status: 403,
+      });
     });
   });
 });
