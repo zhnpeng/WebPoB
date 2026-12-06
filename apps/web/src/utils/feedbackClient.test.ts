@@ -1529,6 +1529,9 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
       'Test Gloves',
       '<!-- </Item> fake closing tag inside comment token=comment_secret -->',
       '<![CDATA[Adds 10 to 20 Fire Damage & token=cdata_secret </Item>]]>',
+      'POESESSID=<!-- split -->secret_across_comment',
+      '<![CDATA[api_key=]]>secret_across_cdata',
+      `${'<!-- pad -->'.repeat(4_000)}`,
       'Note: token=after_comment_and_cdata_secret',
       '    </Item>',
       '  </Items>',
@@ -1542,13 +1545,18 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
       .replace(/\//g, '_')
       .replace(/=+$/g, '');
 
+    const t0 = performance.now();
     const sanitizedCode = await verifyAndSanitizeServerPobCode(rawCode);
+    const elapsedMs = performance.now() - t0;
     expect(sanitizedCode).toBeTruthy();
+    expect(elapsedMs).toBeLessThan(1000);
     const sanitizedXml = decodePobCodeToXml(sanitizedCode!);
     expect(sanitizedXml).toContain('<Skills activeSkillSet="1">');
     expect(sanitizedXml).not.toContain('&lt;Skills');
     expect(sanitizedXml).not.toContain('comment_secret');
     expect(sanitizedXml).not.toContain('cdata_secret');
+    expect(sanitizedXml).not.toContain('secret_across_comment');
+    expect(sanitizedXml).not.toContain('secret_across_cdata');
     expect(sanitizedXml).not.toContain('after_comment_and_cdata_secret');
     // Logical XML body text must NOT turn comment or CDATA delimiters into literal item text
     expect(sanitizedXml).not.toContain('&lt;!--');
