@@ -175,9 +175,11 @@ export function interpolateAffixTemplate(
 ): string {
   const clamped = clampRollPct(rollPct);
   const ratio = clamped / 100;
-  return template.replace(
+  let replacedRange = false;
+  const interpolated = template.replace(
     /\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g,
     (_full, minStr: string, maxStr: string) => {
+      replacedRange = true;
       const min = Number(minStr);
       const max = Number(maxStr);
       const minDec = minStr.includes('.') ? minStr.length - minStr.indexOf('.') - 1 : 0;
@@ -191,6 +193,32 @@ export function interpolateAffixTemplate(
       return decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
     },
   );
+  if (replacedRange || catalystScale <= 1) return interpolated;
+  // Fixed-value craft templates (e.g. PoE 1 Master bench `+32% to Fire Resistance`) still scale
+  // with matching Jewellery Catalysts, skipping tags and non-scalable divisors/durations/levels.
+  const tagPrefix = interpolated.match(/^((?:\{[^}]+\}\s*)+)/)?.[1] ?? '';
+  const body = interpolated.slice(tagPrefix.length);
+  const scaledBody = body.replace(
+    /([+-]?)(\d+(?:\.\d+)?)/g,
+    (full, sign: string, numStr: string, offset: number, src: string) => {
+      const before = src.slice(Math.max(0, offset - 20), offset);
+      const after = src.slice(offset + full.length, offset + full.length + 14);
+      if (
+        /\b(?:level|per|every|up to|for|within|over|last|past|at least|at most|maximum of)\s+$/i.test(before) ||
+        /^\s*(?:seconds?|metres?|meters?|stacks?|times?|enemies|allies)\b/i.test(after)
+      ) {
+        return full;
+      }
+      const decimals = numStr.includes('.') ? numStr.length - numStr.indexOf('.') - 1 : 0;
+      const factor = Math.pow(10, decimals);
+      let val = Number(numStr);
+      if (sign === '-') val = -val;
+      val = Math.trunc(val * catalystScale * factor + Math.sign(val) * 1e-9) / factor;
+      const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
+      return sign === '+' && val > 0 ? `+${formatted}` : formatted;
+    },
+  );
+  return tagPrefix + scaledBody;
 }
 
 /** Joins mid-sentence wrapped newlines (continuation starting with lowercase) while keeping multi-stat hybrid line breaks. */

@@ -791,4 +791,81 @@ describe('loading real craft registry items', () => {
     expect(localizeWorkbenchPreview(loaded.suffixes[0]!.template, 'zh-CN')).not.toMatch(/[A-Za-z]{3,}/);
     expect(localizeWorkbenchPreview(loaded.suffixes[0]!.template, 'zh-TW')).not.toMatch(/[A-Za-z]{3,}/);
   });
+
+  it('hydrates catalyst-scaled ranged and fixed-value crafted affixes into the crafted pool without double-scaling', () => {
+    loadOfficialWorkbenchFixtures('poe1');
+
+    // 1. Legal PoE 1 Ring ranged craft (Master7: +(21-28)% Fire Res) under Prismatic Catalyst 20%
+    const ringRanged = parseItemText([
+      'Rarity: RARE',
+      'Prismatic Bench Ring',
+      'Amethyst Ring',
+      'Catalyst: Prismatic',
+      'CatalystQuality: 20',
+      'Implicits: 1',
+      '+20% to Chaos Resistance',
+      '{crafted}{tags:resistance}+28% to Fire Resistance',
+    ].join('\n'), 'poe1-cat-crafted-ring', 'poe1');
+    expect(ringRanged?.explicits).toEqual(['+33% to Fire Resistance']);
+    const ringRes = buildLoadedItem(ringRanged!, 'Ring 1', 'poe1');
+    expect(ringRes.loaded.preservedCustomExplicits).toEqual([]);
+    expect(ringRes.loaded.suffixes[0]).toMatchObject({
+      pool: 'crafted',
+      crafted: true,
+      group: 'FireResistance',
+    });
+    expect(ringRes.crafted.explicits).toEqual(['{crafted}+33% to Fire Resistance']);
+    expect(parseItemText(formatItemToPobText(ringRes.crafted, 'poe1'), 'poe1-cat-rt1', 'poe1')?.explicits).toEqual([
+      '+33% to Fire Resistance',
+    ]);
+
+    // 2. Legal PoE 1 Ring fixed-value craft (-5 Mana Cost) under Fertile Catalyst 20% -> -6
+    const ringFixed = parseItemText([
+      'Rarity: RARE',
+      'Fertile Bench Ring',
+      'Amethyst Ring',
+      'Catalyst: Fertile',
+      'CatalystQuality: 20',
+      'Implicits: 1',
+      '+20% to Chaos Resistance',
+      '{crafted}{tags:mana}Non-Channelling Skills have -5 to Total Mana Cost',
+    ].join('\n'), 'poe1-cat-fixed-ring', 'poe1');
+    expect(ringFixed?.explicits).toEqual(['Non-Channelling Skills have -6 to Total Mana Cost']);
+    const fixedRes = buildLoadedItem(ringFixed!, 'Ring 1', 'poe1');
+    expect(fixedRes.loaded.preservedCustomExplicits).toEqual([]);
+    expect(fixedRes.loaded.prefixes[0]).toMatchObject({
+      pool: 'crafted',
+      crafted: true,
+    });
+    expect(fixedRes.crafted.explicits).toEqual([
+      '{crafted}Non-Channelling Skills have -6 to Total Mana Cost',
+    ]);
+    expect(parseItemText(formatItemToPobText(fixedRes.crafted, 'poe1'), 'poe1-cat-rt2', 'poe1')?.explicits).toEqual([
+      'Non-Channelling Skills have -6 to Total Mana Cost',
+    ]);
+
+    // 3. Legal PoE 1 Belt ranged craft (Master8: +(29-35)% Fire Res) under Prismatic Catalyst 20% -> +38%
+    const beltCraft = parseItemText([
+      'Rarity: RARE',
+      'Prismatic Bench Belt',
+      'Heavy Belt',
+      'Catalyst: Prismatic',
+      'CatalystQuality: 20',
+      'Implicits: 1',
+      '+30 to Strength',
+      '{crafted}{tags:resistance}+32% to Fire Resistance',
+    ].join('\n'), 'poe1-cat-crafted-belt', 'poe1');
+    expect(beltCraft?.explicits).toEqual(['+38% to Fire Resistance']);
+    const beltRes = buildLoadedItem(beltCraft!, 'Belt', 'poe1');
+    expect(beltRes.loaded.preservedCustomExplicits).toEqual([]);
+    expect(beltRes.loaded.suffixes[0]).toMatchObject({
+      pool: 'crafted',
+      crafted: true,
+      group: 'FireResistance',
+    });
+    expect(beltRes.crafted.explicits).toEqual(['{crafted}+38% to Fire Resistance']);
+    expect(parseItemText(formatItemToPobText(beltRes.crafted, 'poe1'), 'poe1-cat-rt3', 'poe1')?.explicits).toEqual([
+      '+38% to Fire Resistance',
+    ]);
+  });
 });
