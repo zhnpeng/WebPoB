@@ -84,14 +84,22 @@ export function analyzeBuildDiagnostics(build: Build, calc: CalcOutput): BuildDi
   if (missingEle.length > 0) {
     const severe =
       defence.fireResist < 60 || defence.coldResist < 60 || defence.lightningResist < 60;
+    const isPoe2 = build.game === 'poe2';
     list.push({
       id: 'uncapped_ele_res',
       severity: severe ? 'critical' : 'warning',
-      title: { en: 'Elemental Resistances Uncapped', zh: '元素抗性未满上限' },
-      detail: {
-        en: `Missing ${missingEle.join(', ')}. Craft resistances on rings/belt/boots or select Bandit Alira (+15% all res).`,
-        zh: `${missingEleZh.join('、')}。建议通过戒指/腰带制作台补抗，或盗贼选择阿莉亚（+15%全抗）。`,
-      },
+      title: { en: 'Elemental Resistances Uncapped', zh: '元素抗性未满上限', zhTw: '元素抗性未滿上限' },
+      detail: isPoe2
+        ? {
+            en: `Missing ${missingEle.join(', ')}. Cap elemental resistances via gear affixes, socketed Runes / Soul Cores, or passive tree nodes.`,
+            zh: `${missingEleZh.join('、')}。建议通过装备词缀、符文/灵魂核心插槽或天赋树补足元素抗性。`,
+            zhTw: `${missingEleZh.join('、')}。建議透過裝備詞綴、符文／靈魂核心插槽或天賦樹補足元素抗性。`,
+          }
+        : {
+            en: `Missing ${missingEle.join(', ')}. Craft resistances on rings/belt/boots or select Bandit Alira (+15% all res).`,
+            zh: `${missingEleZh.join('、')}。建议通过戒指/腰带制作台补抗，或盗贼选择阿莉亚（+15%全抗）。`,
+            zhTw: `${missingEleZh.join('、')}。建議透過戒指/腰帶工藝台補抗，或盜賊選擇阿莉亞（+15%全抗）。`,
+          },
       actionTab: 'items',
     });
   }

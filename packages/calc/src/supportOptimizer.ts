@@ -213,7 +213,16 @@ export function rankSupportGemsForGroup(
       : { ...build, mainSkillGroupId: evalMainGroupId };
   const runner = prepareBuildOffenceRunner(baseBuild);
   const baseOut = runner.baseline;
-  const baseDps = baseOut.offence.totalDps;
+  // Align DPS objective with itemOptimizer (`fullDps ?? totalDps`) whenever Full DPS is active
+  // and this group contributes to Full DPS (either marked `includeInFullDps` or a pure buff/aura
+  // group evaluated against the build's overall offence). Standalone damaging groups excluded
+  // from Full DPS fall back to their own `totalDps` so support deltas remain responsive.
+  const useFullDpsObjective =
+    baseOut.offence.fullDps !== undefined &&
+    (Boolean(group.includeInFullDps) || damagingActives.length === 0);
+  const readDps = (out: CalcOutput): number =>
+    useFullDpsObjective ? (out.offence.fullDps ?? out.offence.totalDps) : out.offence.totalDps;
+  const baseDps = readDps(baseOut);
   const baseSpiritCost = getTotalSpiritCost(baseOut);
 
   const baselineAllSupports = group.gems
@@ -275,7 +284,7 @@ export function rankSupportGemsForGroup(
     });
 
     const nextOut = runner.evaluateSkills(nextSkills);
-    const nextDps = nextOut.offence.totalDps;
+    const nextDps = readDps(nextOut);
     const dpsDelta = nextDps - baseDps;
     if (!options.includeNonPositive && dpsDelta <= 0.5) continue;
 

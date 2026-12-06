@@ -171,13 +171,56 @@ export function computeNodePowerWithRunner(
       return { nodeId, isAllocated: true, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
     }
     const pruned = removeNodeAndPruneDisconnected(tree, [...allAllocated], rootIds, nodeId);
+    const prunedSet = new Set(pruned);
+    const nextShared = build.tree.allocatedNodeIds.filter((id) => prunedSet.has(id));
+    const sharedChanged = nextShared.length !== build.tree.allocatedNodeIds.length;
+
+    let nextWs1: number[];
+    let nextWs2: number[];
+    if (build.game === 'poe2') {
+      if (build.activeWeaponSet === 2) {
+        nextWs2 = build.tree.weaponSet2NodeIds.filter((id) => prunedSet.has(id));
+        if (sharedChanged && build.tree.weaponSet1NodeIds.length > 0) {
+          const ws1Pruned = new Set(
+            removeNodeAndPruneDisconnected(
+              tree,
+              [...build.tree.allocatedNodeIds, ...build.tree.weaponSet1NodeIds],
+              rootIds,
+              nodeId,
+            ),
+          );
+          nextWs1 = build.tree.weaponSet1NodeIds.filter((id) => ws1Pruned.has(id));
+        } else {
+          nextWs1 = build.tree.weaponSet1NodeIds;
+        }
+      } else {
+        nextWs1 = build.tree.weaponSet1NodeIds.filter((id) => prunedSet.has(id));
+        if (sharedChanged && build.tree.weaponSet2NodeIds.length > 0) {
+          const ws2Pruned = new Set(
+            removeNodeAndPruneDisconnected(
+              tree,
+              [...build.tree.allocatedNodeIds, ...build.tree.weaponSet2NodeIds],
+              rootIds,
+              nodeId,
+            ),
+          );
+          nextWs2 = build.tree.weaponSet2NodeIds.filter((id) => ws2Pruned.has(id));
+        } else {
+          nextWs2 = build.tree.weaponSet2NodeIds;
+        }
+      }
+    } else {
+      nextWs1 = build.tree.weaponSet1NodeIds.filter((id) => prunedSet.has(id));
+      nextWs2 = build.tree.weaponSet2NodeIds.filter((id) => prunedSet.has(id));
+    }
+
     simulatedBuild = {
       ...build,
       tree: {
         ...build.tree,
-        allocatedNodeIds: pruned,
-        weaponSet1NodeIds: build.tree.weaponSet1NodeIds.filter((id) => pruned.includes(id)),
-        weaponSet2NodeIds: build.tree.weaponSet2NodeIds.filter((id) => pruned.includes(id)),
+        allocatedNodeIds: nextShared,
+        weaponSet1NodeIds: nextWs1,
+        weaponSet2NodeIds: nextWs2,
       },
     };
   } else {
@@ -185,13 +228,55 @@ export function computeNodePowerWithRunner(
     if (path.length === 0) {
       return { nodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
     }
-    simulatedBuild = {
-      ...build,
-      tree: {
-        ...build.tree,
-        allocatedNodeIds: [...build.tree.allocatedNodeIds, ...path],
-      },
-    };
+    const pathSet = new Set(path);
+    const sharedSet = new Set(build.tree.allocatedNodeIds);
+    const activeWsNodes =
+      build.game === 'poe2'
+        ? build.activeWeaponSet === 2
+          ? build.tree.weaponSet2NodeIds
+          : build.tree.weaponSet1NodeIds
+        : [];
+    const attachesToShared = path.some((id) =>
+      (tree.nodes[id]?.adjacent ?? []).some((neighbor) => sharedSet.has(neighbor)),
+    );
+    const allocateIntoActiveWeaponSet =
+      build.game === 'poe2' && activeWsNodes.length > 0 && !attachesToShared;
+
+    if (allocateIntoActiveWeaponSet) {
+      if (build.activeWeaponSet === 2) {
+        simulatedBuild = {
+          ...build,
+          tree: {
+            ...build.tree,
+            weaponSet1NodeIds: build.tree.weaponSet1NodeIds.filter((id) => !pathSet.has(id)),
+            weaponSet2NodeIds: [...new Set([...build.tree.weaponSet2NodeIds, ...path])],
+          },
+        };
+      } else {
+        simulatedBuild = {
+          ...build,
+          tree: {
+            ...build.tree,
+            weaponSet1NodeIds: [...new Set([...build.tree.weaponSet1NodeIds, ...path])],
+            weaponSet2NodeIds: build.tree.weaponSet2NodeIds.filter((id) => !pathSet.has(id)),
+          },
+        };
+      }
+    } else {
+      simulatedBuild = {
+        ...build,
+        tree: {
+          ...build.tree,
+          allocatedNodeIds: [...new Set([...build.tree.allocatedNodeIds, ...path])],
+          ...(build.game === 'poe2'
+            ? {
+                weaponSet1NodeIds: build.tree.weaponSet1NodeIds.filter((id) => !pathSet.has(id)),
+                weaponSet2NodeIds: build.tree.weaponSet2NodeIds.filter((id) => !pathSet.has(id)),
+              }
+            : {}),
+        },
+      };
+    }
   }
 
   const nextOut = calculateFn(simulatedBuild);
@@ -239,8 +324,13 @@ export function computeNodePowerBatch(
     return mods;
   };
   const calculateCandidate = (candidate: Build): CalcOutput => {
-    if (runner.canReuseNodes && build.tree.allocatedNodeIds.every(id => candidate.tree.allocatedNodeIds.includes(id))) {
-      const added = candidate.tree.allocatedNodeIds.filter(id => !allocated.has(id));
+    if (
+      runner.canReuseNodes &&
+      candidate.tree.weaponSet1NodeIds === build.tree.weaponSet1NodeIds &&
+      candidate.tree.weaponSet2NodeIds === build.tree.weaponSet2NodeIds &&
+      build.tree.allocatedNodeIds.every((id) => candidate.tree.allocatedNodeIds.includes(id))
+    ) {
+      const added = candidate.tree.allocatedNodeIds.filter((id) => !allocated.has(id));
       const mods = added.map(getPlainMods);
       if (mods.length && mods.every((value): value is Mod[] => value !== null)) {
         return runner.evaluateNodeMods(candidate, mods.flat());

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Filter, Search, X } from 'lucide-react';
 import type { Build, BuildConfig } from '@webpob/core';
+import { resolveDefaultEnemyDefences } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
@@ -916,28 +917,19 @@ export function ConfigTab() {
                     value={cfg.enemyIsBoss}
                     onChange={(e) => {
                       const nextBoss = e.target.value as BuildConfig['enemyIsBoss'];
-                      const preset =
-                        nextBoss === 'Pinnacle'
-                          ? {
-                              enemyFireResist: 50,
-                              enemyColdResist: 50,
-                              enemyLightningResist: 50,
-                              enemyChaosResist: 30,
-                            }
-                          : nextBoss === 'Guardian'
-                            ? {
-                                enemyFireResist: 40,
-                                enemyColdResist: 40,
-                                enemyLightningResist: 40,
-                                enemyChaosResist: 25,
-                              }
-                            : {
-                                enemyFireResist: 0,
-                                enemyColdResist: 0,
-                                enemyLightningResist: 0,
-                                enemyChaosResist: 0,
-                              };
-                      updateConfig({ enemyIsBoss: nextBoss, ...preset });
+                      const preset = resolveDefaultEnemyDefences(
+                        build.game,
+                        nextBoss,
+                        cfg.enemyLevel,
+                      );
+                      const nextRawInputs = cfg.rawInputs?.__enemyIsUber
+                        ? { ...cfg.rawInputs, __enemyIsUber: false }
+                        : undefined;
+                      updateConfig({
+                        enemyIsBoss: nextBoss,
+                        ...preset,
+                        ...(nextRawInputs ? { rawInputs: nextRawInputs } : {}),
+                      });
                     }}
                     className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"
                   >
@@ -956,7 +948,34 @@ export function ConfigTab() {
                     min={1}
                     max={100}
                     value={cfg.enemyLevel}
-                    onChange={(e) => updateConfig({ enemyLevel: Number(e.target.value) || 84 })}
+                    onChange={(e) => {
+                      const nextLevel = Math.max(
+                        1,
+                        Math.min(100, Number(e.target.value) || (build.game === 'poe2' ? 82 : 84)),
+                      );
+                      const isUber = Boolean(cfg.rawInputs?.__enemyIsUber);
+                      const prevDefaults = resolveDefaultEnemyDefences(
+                        build.game,
+                        cfg.enemyIsBoss,
+                        cfg.enemyLevel,
+                        { isUber },
+                      );
+                      const nextDefaults = resolveDefaultEnemyDefences(
+                        build.game,
+                        cfg.enemyIsBoss,
+                        nextLevel,
+                        { isUber },
+                      );
+                      updateConfig({
+                        enemyLevel: nextLevel,
+                        ...(cfg.enemyArmour === prevDefaults.enemyArmour
+                          ? { enemyArmour: nextDefaults.enemyArmour }
+                          : {}),
+                        ...(cfg.enemyEvasion === prevDefaults.enemyEvasion
+                          ? { enemyEvasion: nextDefaults.enemyEvasion }
+                          : {}),
+                      });
+                    }}
                     className="pob-input rounded w-20 shrink-0 px-2 py-1 text-center font-mono"
                   />
                 </div>

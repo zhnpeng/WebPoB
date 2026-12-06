@@ -26,6 +26,8 @@ import {
   getRuleset,
   getTreeForGame,
   resolveBloodlineAscendancyId,
+  resolveDefaultEnemyDefences,
+  resolveDefaultEnemyLevel,
   resolveGemFromPobRef,
 } from '@webpob/data';
 import { formatItemToPobText, parseItemText, type ParseItemOptions } from './itemParser.js';
@@ -508,12 +510,32 @@ export function buildToPobXml(build: Build): string {
   // <Config>
   const cfg = build.config;
   const poe2 = build.game === 'poe2';
+  const isUber = Boolean(cfg.rawInputs?.__enemyIsUber);
   const boss = poe2 && cfg.enemyIsBoss === 'Guardian' ? 'Boss'
-    : poe2 && cfg.enemyIsBoss === 'Pinnacle' && cfg.rawInputs?.__enemyIsUber ? 'Uber' : cfg.enemyIsBoss;
+    : poe2 && cfg.enemyIsBoss === 'Pinnacle' && isUber ? 'Uber' : cfg.enemyIsBoss;
+  const defaultEnemyDefences = resolveDefaultEnemyDefences(
+    build.game,
+    cfg.enemyIsBoss,
+    cfg.enemyLevel,
+    { isUber },
+  );
   lines.push(`  <Config activeConfigSet="1">`);
   lines.push(`    <ConfigSet id="1">`);
   lines.push(`      <Input name="enemyLevel" number="${cfg.enemyLevel}" />`);
   lines.push(`      <Input name="enemyIsBoss" string="${escapeXml(boss)}" />`);
+  for (const field of [
+    'enemyFireResist',
+    'enemyColdResist',
+    'enemyLightningResist',
+    'enemyChaosResist',
+    'enemyArmour',
+    'enemyEvasion',
+  ] as const) {
+    const val = cfg[field];
+    if (typeof val === 'number' && Number.isFinite(val) && val !== defaultEnemyDefences[field]) {
+      lines.push(`      <Input name="${field}" number="${val}" />`);
+    }
+  }
   lines.push(`      <Input name="usePowerCharges" boolean="${cfg.usePowerCharges}" />`);
   lines.push(`      <Input name="${poe2 ? 'overridePowerCharges' : 'powerCharges'}" number="${cfg.powerCharges}" />`);
   lines.push(`      <Input name="useFrenzyCharges" boolean="${cfg.useFrenzyCharges}" />`);
@@ -1446,7 +1468,9 @@ export function xmlToBuild(xml: string): Build {
   };
   let banditFromConfig: Build['bandit'] | undefined;
   let explicitEnemyLevel = false;
-  let explicitEnemyEleRes = false;
+  let explicitEnemyFireRes = false;
+  let explicitEnemyColdRes = false;
+  let explicitEnemyLightningRes = false;
   let explicitEnemyChaosRes = false;
   let explicitEnemyArmour = false;
   let explicitEnemyEvasion = false;
@@ -1614,15 +1638,15 @@ export function xmlToBuild(xml: string): Build {
     }
     if (key === 'enemyFireResist' && attrs.number !== undefined) {
       config.enemyFireResist = Number(attrs.number);
-      explicitEnemyEleRes = true;
+      explicitEnemyFireRes = true;
     }
     if (key === 'enemyColdResist' && attrs.number !== undefined) {
       config.enemyColdResist = Number(attrs.number);
-      explicitEnemyEleRes = true;
+      explicitEnemyColdRes = true;
     }
     if (key === 'enemyLightningResist' && attrs.number !== undefined) {
       config.enemyLightningResist = Number(attrs.number);
-      explicitEnemyEleRes = true;
+      explicitEnemyLightningRes = true;
     }
     if (key === 'enemyChaosResist' && attrs.number !== undefined) {
       config.enemyChaosResist = Number(attrs.number);
@@ -1750,73 +1774,24 @@ export function xmlToBuild(xml: string): Build {
       ? stripPoe2NodeOverrideMods(customModParts.join('\n'), activeTreeSpec.nodeOverrides)
       : customModParts.join('\n');
   }
-  // Apply PoB default enemy resistances when enemyIsBoss was explicitly set to None or Boss/Guardian without manual enemy*Resist
-  if (!explicitEnemyEleRes) {
-    if (config.enemyIsBoss === 'None') {
-      const normalEleRes = 0;
-      config.enemyFireResist = normalEleRes;
-      config.enemyColdResist = normalEleRes;
-      config.enemyLightningResist = normalEleRes;
-    } else if (config.enemyIsBoss === 'Guardian') {
-      const bossEleRes = game === 'poe2' ? 30 : 40;
-      config.enemyFireResist = bossEleRes;
-      config.enemyColdResist = bossEleRes;
-      config.enemyLightningResist = bossEleRes;
-    }
-  }
-  if (!explicitEnemyChaosRes) {
-    if (config.enemyIsBoss === 'None') {
-      config.enemyChaosResist = 0;
-    } else if (config.enemyIsBoss === 'Guardian') {
-      config.enemyChaosResist = game === 'poe2' ? 0 : 25;
-    }
-  }
-  // Resolve default enemyLevel per official PoB 1 (`CalcSetup.lua:523`) & PoB 2 (`ConfigOptions.lua:1987-2123`):
-  // - PoE 2 Pinnacle/Uber Bosses default to level 82 (minimum 82); Normal/Standard Bosses default to min(85, charLevel).
-  // - PoE 1 Pinnacle/Uber Bosses default to level 84; Normal/Guardian Bosses default to min(84, charLevel).
+  const isUber = Boolean(rawInputs.__enemyIsUber);
+  // Resolve default enemyLevel per official PoB 1 (`CalcSetup.lua:523`) & PoB 2 (`ConfigOptions.lua:1987-2123`)
   if (!explicitEnemyLevel) {
-    if (game === 'poe2') {
-      config.enemyLevel =
-        config.enemyIsBoss === 'Pinnacle' ? 82 : Math.min(85, Math.max(1, level));
-    } else {
-      config.enemyLevel =
-        config.enemyIsBoss === 'Pinnacle' ? 84 : Math.min(84, Math.max(1, level));
-    }
+    config.enemyLevel = resolveDefaultEnemyLevel(game, config.enemyIsBoss, level, { isUber });
   }
-  // Scale PoE 2 default enemy evasion & armour by `enemyLevel` & boss tier per official PoB2 `ConfigOptions.lua` & `Data/Bosses.lua`
-  if (game === 'poe2') {
-    const POE2_MONSTER_EVASION: readonly number[] = [
-      24, 30, 36, 43, 49, 56, 63, 70, 77, 84, 91, 98, 105, 113, 120, 128, 136, 144, 152, 160,
-      168, 176, 185, 193, 202, 211, 220, 229, 238, 247, 257, 266, 276, 286, 296, 306, 316, 326, 337, 347,
-      358, 369, 380, 391, 403, 414, 426, 438, 449, 462, 474, 486, 499, 511, 524, 537, 551, 564, 578, 591,
-      605, 619, 634, 648, 663, 677, 692, 708, 723, 738, 754, 770, 786, 803, 819, 836, 853, 870, 887, 905,
-      923, 941, 959, 977, 996, 1015, 1034, 1053, 1073, 1093, 1113, 1133, 1154, 1174, 1195, 1217, 1238, 1260, 1282, 1304,
-    ];
-    const POE2_MONSTER_ARMOUR: readonly number[] = [
-      3, 6, 8, 10, 13, 16, 19, 22, 26, 30, 34, 39, 43, 49, 54, 60, 67, 73, 81, 89,
-      97, 106, 116, 126, 137, 149, 161, 174, 189, 204, 220, 237, 255, 274, 295, 317, 340, 364, 391, 418,
-      448, 479, 512, 547, 585, 624, 666, 711, 758, 808, 861, 917, 976, 1039, 1105, 1176, 1250, 1329, 1412, 1500,
-      1594, 1692, 1796, 1906, 2023, 2146, 2276, 2413, 2558, 2712, 2874, 3044, 3225, 3416, 3617, 3829, 4053, 4290, 4540, 4803,
-      5081, 5375, 5684, 6011, 6355, 6718, 7101, 7505, 7930, 8379, 8852, 9351, 9877, 10431, 11015, 11630, 12279, 12962, 13682, 14441,
-    ];
-    const isUber = Boolean(rawInputs.__enemyIsUber);
-    const effectiveTableLevel =
-      config.enemyIsBoss === 'Pinnacle' ? Math.max(82, config.enemyLevel) : config.enemyLevel;
-    const lvIdx = Math.max(0, Math.min(99, Math.round(effectiveTableLevel) - 1));
-    // Exact PoB 2 `Data/Bosses.lua` means: PinnacleArmourMean=150%, PinnacleEvasionMean=124.9091%,
-    // UberArmourMean=125%, UberEvasionMean=116.5714%; None / Standard Boss use 100% monster table.
-    const armMult = config.enemyIsBoss === 'Pinnacle' ? (isUber ? 1.25 : 1.5) : 1;
-    const evaMult =
-      config.enemyIsBoss === 'Pinnacle'
-        ? (isUber ? 116.57142857142857 : 124.9090909090909) / 100
-        : 1;
-    if (!explicitEnemyEvasion) {
-      config.enemyEvasion = Math.round(POE2_MONSTER_EVASION[lvIdx]! * evaMult);
-    }
-    if (!explicitEnemyArmour) {
-      config.enemyArmour = Math.round(POE2_MONSTER_ARMOUR[lvIdx]! * armMult);
-    }
-  }
+  // Apply official PoB 1 & PoB 2 default enemy resists, armour & evasion for any non-explicit field
+  const defaultEnemy = resolveDefaultEnemyDefences(
+    game,
+    config.enemyIsBoss,
+    config.enemyLevel,
+    { isUber },
+  );
+  if (!explicitEnemyFireRes) config.enemyFireResist = defaultEnemy.enemyFireResist;
+  if (!explicitEnemyColdRes) config.enemyColdResist = defaultEnemy.enemyColdResist;
+  if (!explicitEnemyLightningRes) config.enemyLightningResist = defaultEnemy.enemyLightningResist;
+  if (!explicitEnemyChaosRes) config.enemyChaosResist = defaultEnemy.enemyChaosResist;
+  if (!explicitEnemyArmour) config.enemyArmour = defaultEnemy.enemyArmour;
+  if (!explicitEnemyEvasion) config.enemyEvasion = defaultEnemy.enemyEvasion;
 
   // Parse optional PoB <Party><ImportedBuffs> aurabot / party buffs
   const partyMatch = xml.match(/<Party\b([^>]*)>([\s\S]*?)<\/Party>/i);

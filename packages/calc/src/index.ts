@@ -35,3 +35,8 @@ export * from './multiPartAndMetaRuntime.js';
 export * from './uniqueMechanicsRuntime.js';
 export * from './timelessAndTattooRuntime.js';
 export * from './poe1/timelessJewelFinder.js';
+export {
+  resolveDefaultEnemyDefences,
+  resolveDefaultEnemyLevel,
+  type EnemyDefensePreset,
+} from '@webpob/data';
