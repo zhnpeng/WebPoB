@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.5.4",
+    "date": "2026-12-06",
+    "notes": {
+      "zh-CN": [
+        "反馈弹窗新增「修复进展」脱敏公开看板：支持追踪已受理与已修复工单，自动置顶本机提交单号",
+        "PoE 2 天赋树修复 72 对职业/升华切换节点同坐标重叠显示错误（含右下角女猎手与左上角德鲁伊区），并新增技能品质来源明细与自冰缓支持",
+        "PoE 1 与上游 PoB 深度对齐：修复全知全元素抗性/多连手套内置辅助/光环保留与范围抗性/纹身词缀、Full DPS 持续伤害与统一上限、技能蓝耗/血耗及生命魔力护盾回复、众神殿与桌面 PoB XML 无损互导"
+      ],
+      "zh-TW": [
+        "回饋彈窗新增「修復進展」脫敏公開看板：支援追蹤已受理與已修復工單，自動置頂本機提交單號",
+        "PoE 2 天賦樹修正 72 對職業/昇華切換節點同座標重疊顯示錯誤（含右下角女獵手與左上角德魯伊區），並新增技能品質來源明細與自冰緩支援",
+        "PoE 1 與上游 PoB 深度對齊：修正全知全元素抗性/多連手套內建輔助/光環保留與範圍抗性/紋身詞綴、Full DPS 持續傷害與統一上限、技能魔耗/血耗及生命魔力護盾回復、眾神殿與桌面 PoB XML 無損互導"
+      ],
+      "en": [
+        "Added sanitized public Fix Progress board tab in the Feedback modal with automatic highlighting for tickets submitted from this browser",
+        "PoE 2: fixed 72 overlapping class/ascendancy switch nodes on the passive tree (Huntress, Druid, Witch, Abyssal Lich), plus skill quality breakdown and Self-Chill support",
+        "PoE 1 upstream PoB parity: fixed Crystallised Omniscience resistances, multi-link gloves built-in supports, aura reservation & Tattoos, Full DPS DoT & unified cap, skill mana/life costs, Life/Mana/ES regen, Pantheon & lossless PoB 1 XML round-trip"
+      ]
+    }
+  },
+  {
     "version": "0.5.3",
     "date": "2026-12-05",
     "notes": {
