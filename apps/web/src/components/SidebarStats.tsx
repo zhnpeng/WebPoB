@@ -364,6 +364,48 @@ export function SidebarStats() {
             <div className="font-bold text-zinc-100">{defence.int}</div>
           </div>
         </div>
+        {(defence.omniscience ?? 0) > 0 && (
+          <div
+            data-testid="sidebar-omniscience-card"
+            className="mt-1.5 rounded bg-gradient-to-r from-violet-950/45 via-[#111526] to-amber-950/35 border border-violet-400/40 px-2.5 py-1.5"
+          >
+            <div className="flex items-baseline justify-between gap-2 text-xs">
+              <span className="font-semibold text-violet-300 truncate">
+                {t(locale, 'sidebar.omniscience')}
+              </span>
+              <span
+                data-testid="sidebar-omniscience-value"
+                className="font-mono font-bold text-sm text-amber-200 tabular-nums whitespace-nowrap"
+              >
+                {fmtNum(defence.omniscience!)}
+              </span>
+            </div>
+            {(() => {
+              const resBonus = defence.omniscienceResBonus ?? Math.floor(defence.omniscience! / 15);
+              const penBonus = defence.omnisciencePenBonus ?? Math.floor(defence.omniscience! / 15);
+              if (resBonus <= 0 && penBonus <= 0) return null;
+              const bonusLabel =
+                resBonus === penBonus
+                  ? uiText(
+                      locale,
+                      `+${resBonus}% 全元素抗性与穿透`,
+                      `+${resBonus}% All Ele Res & Pen`,
+                      `+${resBonus}% 全元素抗性與穿透`,
+                    )
+                  : uiText(
+                      locale,
+                      `+${resBonus}% 全元素抗性 / +${penBonus}% 元素穿透`,
+                      `+${resBonus}% All Ele Res / +${penBonus}% Ele Pen`,
+                      `+${resBonus}% 全元素抗性 / +${penBonus}% 元素穿透`,
+                    );
+              return (
+                <div className="mt-0.5 text-[10px] font-mono text-violet-200/80 leading-snug">
+                  {bonusLabel}
+                </div>
+              );
+            })()}
+          </div>
+        )}
       </div>
 
       {/* Passive Points Summary */}

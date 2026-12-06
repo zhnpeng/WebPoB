@@ -104,6 +104,14 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       expect(out.defence.str).toBe(Math.round(o.Str!));
       expect(out.defence.dex).toBe(Math.round(o.Dex!));
       expect(out.defence.int).toBe(Math.round(o.Int!));
+      if (snap.id === 'poe1_omniscience_rounding_boundary') {
+        expect(out.defence.omniscience).toBe(30);
+        expect(out.defence.omniscienceResBonus).toBe(2);
+      } else if (/Crystallised Omniscience/i.test(snap.xml)) {
+        expect(out.defence.omniscience).toBeGreaterThan(0);
+      } else {
+        expect(out.defence.omniscience).toBeUndefined();
+      }
       if (snap.id === 'poe1_kernel_f1_cross_attribute_per_stat') {
         expect(out.defence.life).toBe(o.Life);
       }

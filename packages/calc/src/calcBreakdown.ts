@@ -87,6 +87,17 @@ export function assembleCalcOutput(
     { label: 'Strength', labelZh: '力量', ...strStat, total: str },
     { label: 'Dexterity', labelZh: '敏捷', ...dexStat, total: dex },
     { label: 'Intelligence', labelZh: '智慧', ...intStat, total: int },
+    ...(build.game === 'poe1' && setup.preUniqueRes.crystallisedOmniscienceActive
+      ? [
+          {
+            label: 'Omniscience',
+            labelZh: '全知',
+            labelZhTw: '全知',
+            ...db.calcStat('Omniscience'),
+            total: defence.omniscience ?? setup.preUniqueRes.omniscienceTotal,
+          },
+        ]
+      : []),
     { label: 'Movement Speed (%)', labelZh: '移动速度 (%)', ...moveSpeedEval, total: defence.movementSpeedPct },
     ...(momPct > 0
       ? [

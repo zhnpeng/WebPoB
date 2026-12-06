@@ -1495,6 +1495,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     str,
     dex,
     int,
+    ...(build.game === 'poe1' && preUniqueRes.crystallisedOmniscienceActive
+      ? {
+          omniscience: preUniqueRes.omniscienceTotal,
+          omniscienceResBonus: preUniqueRes.omniscienceAllResBonus,
+          omnisciencePenBonus: preUniqueRes.omniscienceElePenBonus,
+        }
+      : {}),
     life,
     lifeUnreserved,
     lifeRegen,

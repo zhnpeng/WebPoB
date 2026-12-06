@@ -80,6 +80,11 @@ import {
   synthesizePoE1ClusterSubgraphs,
   type VisualClusterNode,
 } from '../utils/poe1/clusterSubgraphLayout';
+import {
+  computeAllocatedCamera,
+  computeMainTreeCenterCamera,
+  shouldAutoPanToAscendancy,
+} from '../utils/treeCameraFocus';
 
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
 const TattooNodeModal = lazyWithRetry(() => import('./poe1/TattooNodeModal'));
@@ -209,6 +214,11 @@ export function PassiveTreeCanvas() {
   const [artManifest, setArtManifest] = useState<AscendancyArtManifest | null>(null);
   const [artTick, setArtTick] = useState(0);
   const cameraAnimRef = useRef<number | null>(null);
+  const initialTreeSpecIdx = Math.max(
+    0,
+    Math.min((build.treeSpecs?.length ?? 1) - 1, build.activeTreeSpecIndex ?? 0),
+  );
+  const prevBuildContextRef = useRef<string>(`${build.id}:${build.game}:${initialTreeSpecIdx}`);
   const prevAscRef = useRef<string>(build.ascendancyId);
   const prevSecondaryAscRef = useRef<string>(build.secondaryAscendancyId ?? '');
   const lastAutoFrameKeyRef = useRef<string>('');
@@ -435,82 +445,6 @@ export function PassiveTreeCanvas() {
     ascOffset,
   ]);
 
-  // Expose live projected ascendancy & coordinate-dedup geometry metrics for browser E2E drift detection
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    let ascNodeCount = 0;
-    let ascMaxProjectedRadius = 0;
-    const seenCoords = new Set<string>();
-    let duplicateVisibleCoordCount = 0;
-    for (const n of visibleNodes) {
-      if (n.x > -90000 && n.y > -90000) {
-        const coordKey = `${Math.round(n.x * 10)}:${Math.round(n.y * 10)}`;
-        if (seenCoords.has(coordKey)) {
-          duplicateVisibleCoordCount++;
-        } else {
-          seenCoords.add(coordKey);
-        }
-      }
-      if (n.ascendancyId) {
-        ascNodeCount++;
-        const r = Math.hypot(n.x, n.y);
-        if (r > ascMaxProjectedRadius) ascMaxProjectedRadius = r;
-      }
-    }
-    (window as unknown as Record<string, unknown>).__WEBPOB_TREE_METRICS__ = {
-      game: build.game,
-      classId: build.classId,
-      ascendancyId: build.ascendancyId,
-      visibleNodeCount: visibleNodes.length,
-      duplicateVisibleCoordCount,
-      ascNodeCount,
-      ascMaxProjectedRadius: Math.round(ascMaxProjectedRadius),
-      ascOffset,
-      timelessAnnotatedCount: timelessAnnotations.size,
-      sampleTimelessNodeId: timelessAnnotations.keys().next().value ?? null,
-      getVisibleNodeInfo: (nodeId: number) => {
-        const n = visibleNodes.find((item) => item.id === nodeId);
-        return n
-          ? {
-              id: n.id,
-              en: n.name.en,
-              zh: n.name.zh,
-              zhTw: n.name.zhTw ?? null,
-              stats: n.stats,
-              statsZh: n.statsZh ?? null,
-            }
-          : null;
-      },
-      inspectNode: (nodeId: number | null) => {
-        setHoveredNodeId(nodeId);
-        setMobileInspectedNodeId(nodeId);
-      },
-      centerOnNode: (nodeId: number) => {
-        const n = visibleNodes.find((item) => item.id === nodeId);
-        if (!n) return false;
-        if (cameraAnimRef.current !== null) {
-          cancelAnimationFrame(cameraAnimRef.current);
-          cameraAnimRef.current = null;
-        }
-        const targetZoom = isOfficialFull ? 0.25 : 1.0;
-        setCamera({ x: -n.x * targetZoom, y: -n.y * targetZoom, zoom: targetZoom });
-        return true;
-      },
-      getNodeClientPos: (nodeId: number) => {
-        const n = visibleNodes.find((item) => item.id === nodeId);
-        const canvas = canvasRef.current;
-        if (!n || !canvas) return null;
-        const rect = canvas.getBoundingClientRect();
-        const cx = rect.width / 2;
-        const cy = rect.height / 2;
-        return {
-          x: rect.left + cx + camera.x + n.x * camera.zoom,
-          y: rect.top + cy + camera.y + n.y * camera.zoom,
-        };
-      },
-    };
-  }, [build.game, build.classId, build.ascendancyId, visibleNodes, ascOffset, timelessAnnotations, camera, isOfficialFull]);
-
   const visibleNodeMap = useMemo(() => {
     const map = new Map<number, PassiveNode>();
     for (const n of visibleNodes) map.set(n.id, n);
@@ -575,6 +509,103 @@ export function PassiveTreeCanvas() {
     }
     return { x: cx, y: cy, radius: maxDist + 180, count: secNodes.length };
   }, [visibleNodes, build.game, secondaryAscTreeKey]);
+
+  // Expose live projected ascendancy, camera focus & coordinate-dedup geometry metrics for browser E2E drift detection
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let ascNodeCount = 0;
+    let ascMaxProjectedRadius = 0;
+    const seenCoords = new Set<string>();
+    let duplicateVisibleCoordCount = 0;
+    for (const n of visibleNodes) {
+      if (n.x > -90000 && n.y > -90000) {
+        const coordKey = `${Math.round(n.x * 10)}:${Math.round(n.y * 10)}`;
+        if (seenCoords.has(coordKey)) {
+          duplicateVisibleCoordCount++;
+        } else {
+          seenCoords.add(coordKey);
+        }
+      }
+      if (n.ascendancyId) {
+        ascNodeCount++;
+        const r = Math.hypot(n.x, n.y);
+        if (r > ascMaxProjectedRadius) ascMaxProjectedRadius = r;
+      }
+    }
+    const safeZoom = Math.max(1e-6, camera.zoom);
+    (window as unknown as Record<string, unknown>).__WEBPOB_TREE_METRICS__ = {
+      game: build.game,
+      classId: build.classId,
+      ascendancyId: build.ascendancyId,
+      secondaryAscendancyId: build.secondaryAscendancyId ?? '',
+      visibleNodeCount: visibleNodes.length,
+      duplicateVisibleCoordCount,
+      ascNodeCount,
+      ascMaxProjectedRadius: Math.round(ascMaxProjectedRadius),
+      ascOffset,
+      secondaryAscendancyCenter,
+      camera: {
+        x: camera.x,
+        y: camera.y,
+        zoom: camera.zoom,
+        viewWorldX: Math.round(-camera.x / safeZoom),
+        viewWorldY: Math.round(-camera.y / safeZoom),
+      },
+      timelessAnnotatedCount: timelessAnnotations.size,
+      sampleTimelessNodeId: timelessAnnotations.keys().next().value ?? null,
+      getVisibleNodeInfo: (nodeId: number) => {
+        const n = visibleNodes.find((item) => item.id === nodeId);
+        return n
+          ? {
+              id: n.id,
+              en: n.name.en,
+              zh: n.name.zh,
+              zhTw: n.name.zhTw ?? null,
+              stats: n.stats,
+              statsZh: n.statsZh ?? null,
+            }
+          : null;
+      },
+      inspectNode: (nodeId: number | null) => {
+        setHoveredNodeId(nodeId);
+        setMobileInspectedNodeId(nodeId);
+      },
+      centerOnNode: (nodeId: number) => {
+        const n = visibleNodes.find((item) => item.id === nodeId);
+        if (!n) return false;
+        if (cameraAnimRef.current !== null) {
+          cancelAnimationFrame(cameraAnimRef.current);
+          cameraAnimRef.current = null;
+        }
+        const targetZoom = isOfficialFull ? 0.25 : 1.0;
+        setCamera({ x: -n.x * targetZoom, y: -n.y * targetZoom, zoom: targetZoom });
+        return true;
+      },
+      getNodeClientPos: (nodeId: number) => {
+        const n = visibleNodes.find((item) => item.id === nodeId);
+        const canvas = canvasRef.current;
+        if (!n || !canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        const cx = rect.width / 2;
+        const cy = rect.height / 2;
+        return {
+          x: rect.left + cx + camera.x + n.x * camera.zoom,
+          y: rect.top + cy + camera.y + n.y * camera.zoom,
+        };
+      },
+    };
+  }, [
+    build.game,
+    build.classId,
+    build.ascendancyId,
+    build.secondaryAscendancyId,
+    visibleNodes,
+    ascOffset,
+    secondaryAscendancyCenter,
+    timelessAnnotations,
+    camera,
+    isOfficialFull,
+  ]);
 
   const bloodlineDef = useMemo(
     () => (build.game === 'poe1' ? getBloodlineById(build.secondaryAscendancyId) : undefined),
@@ -718,41 +749,39 @@ export function PassiveTreeCanvas() {
     [build.tree.weaponSet2NodeIds, tree],
   );
 
+  const cancelCameraAnimation = useCallback(() => {
+    if (cameraAnimRef.current !== null) {
+      cancelAnimationFrame(cameraAnimRef.current);
+      cameraAnimRef.current = null;
+    }
+  }, []);
+
   const centerOnBuild = useCallback(() => {
-    const startId = tree.classStartNodeIds[build.classId];
-    const focusIds =
-      build.tree.allocatedNodeIds.length > 1
-        ? build.tree.allocatedNodeIds
-        : startId
-          ? [startId]
-          : [];
-
-    let sumX = 0;
-    let sumY = 0;
-    let count = 0;
-    for (const id of focusIds) {
-      const n = tree.nodes[id];
-      if (n && !n.ascendancyId) {
-        sumX += n.x;
-        sumY += n.y;
-        count++;
-      }
-    }
-
-    const defaultZoom = isOfficialFull ? (build.game === 'poe2' ? 0.12 : 0.13) : 0.62;
-    if (build.game === 'poe2' && isOfficialFull && count <= 1) {
-      // Frame the iconic PoE 2 central Ascendancy portrait medallion & class starts ring
-      setCamera({ x: 0, y: 0, zoom: 0.14 });
-    } else if (count > 0) {
-      const cx = sumX / count;
-      const cy = sumY / count;
-      setCamera({ x: -cx * defaultZoom, y: -cy * defaultZoom, zoom: defaultZoom });
-    } else {
-      setCamera({ x: 0, y: 0, zoom: defaultZoom });
-    }
-  }, [tree, build.classId, build.tree.allocatedNodeIds, build.game, isOfficialFull]);
+    cancelCameraAnimation();
+    setCamera(
+      computeMainTreeCenterCamera({
+        tree,
+        game: build.game,
+        classId: build.classId,
+        allocatedNodeIds: build.tree.allocatedNodeIds,
+        weaponSet1NodeIds: build.tree.weaponSet1NodeIds,
+        weaponSet2NodeIds: build.tree.weaponSet2NodeIds,
+        isOfficialFull,
+      }),
+    );
+  }, [
+    cancelCameraAnimation,
+    tree,
+    build.classId,
+    build.tree.allocatedNodeIds,
+    build.tree.weaponSet1NodeIds,
+    build.tree.weaponSet2NodeIds,
+    build.game,
+    isOfficialFull,
+  ]);
 
   const fitWholeTree = useCallback(() => {
+    cancelCameraAnimation();
     const container = containerRef.current;
     const w = container?.clientWidth ?? 1000;
     const h = container?.clientHeight ?? 700;
@@ -766,15 +795,12 @@ export function PassiveTreeCanvas() {
     } else {
       setCamera({ x: 0, y: 0, zoom: 0.6 });
     }
-  }, [tree]);
+  }, [cancelCameraAnimation, tree]);
 
   // Smoothly animate { x, y, zoom } camera state to frame a target
   const animateCamera = useCallback(
     (target: { x: number; y: number; zoom: number }, durationMs = 380) => {
-      if (cameraAnimRef.current !== null) {
-        cancelAnimationFrame(cameraAnimRef.current);
-        cameraAnimRef.current = null;
-      }
+      cancelCameraAnimation();
       const start = { ...camera };
       const startTime = performance.now();
       const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
@@ -794,21 +820,14 @@ export function PassiveTreeCanvas() {
       };
       cameraAnimRef.current = requestAnimationFrame(tick);
     },
-    [camera],
+    [camera, cancelCameraAnimation],
   );
 
   useEffect(() => {
     return () => {
-      if (cameraAnimRef.current !== null) cancelAnimationFrame(cameraAnimRef.current);
+      cancelCameraAnimation();
     };
-  }, []);
-
-  const cancelCameraAnimation = useCallback(() => {
-    if (cameraAnimRef.current !== null) {
-      cancelAnimationFrame(cameraAnimRef.current);
-      cameraAnimRef.current = null;
-    }
-  }, []);
+  }, [cancelCameraAnimation]);
 
   const panToNode = useCallback(
     (nodeId: number) => {
@@ -835,53 +854,44 @@ export function PassiveTreeCanvas() {
 
   // Frame only the player's allocated passives (shared + PoE 2 weapon sets + PoE 1 cluster subgraphs)
   const fitAllocated = useCallback(() => {
-    const allocatedIds = new Set<number>([
-      ...build.tree.allocatedNodeIds,
-      ...(build.game === 'poe2'
-        ? [...build.tree.weaponSet1NodeIds, ...build.tree.weaponSet2NodeIds]
-        : []),
-    ]);
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    let count = 0;
-    for (const id of allocatedIds) {
-      const node = visibleNodeMap.get(id) ?? tree.nodes[id];
-      if (!node) continue;
-      minX = Math.min(minX, node.x);
-      maxX = Math.max(maxX, node.x);
-      minY = Math.min(minY, node.y);
-      maxY = Math.max(maxY, node.y);
-      count++;
-    }
+    const container = containerRef.current;
+    const extraAllocatedCoords: Array<{ x: number; y: number }> = [];
     for (const sg of clusterSubGraphs) {
       for (const cn of sg.nodes) {
-        if (!cn.allocated) continue;
-        minX = Math.min(minX, cn.x);
-        maxX = Math.max(maxX, cn.x);
-        minY = Math.min(minY, cn.y);
-        maxY = Math.max(maxY, cn.y);
-        count++;
+        if (cn.allocated) extraAllocatedCoords.push({ x: cn.x, y: cn.y });
       }
     }
-    if (count === 0) {
+    const target = computeAllocatedCamera({
+      tree,
+      visibleNodeMap,
+      game: build.game,
+      allocatedNodeIds: build.tree.allocatedNodeIds,
+      weaponSet1NodeIds: build.tree.weaponSet1NodeIds,
+      weaponSet2NodeIds: build.tree.weaponSet2NodeIds,
+      extraAllocatedCoords,
+      secondaryAscStartNodeId,
+      bloodlineAllocatedCount,
+      viewportWidth: container?.clientWidth ?? 1000,
+      viewportHeight: container?.clientHeight ?? 700,
+      isOfficialFull,
+    });
+    if (!target) {
       centerOnBuild();
       return;
     }
-    const container = containerRef.current;
-    const w = container?.clientWidth ?? 1000;
-    const h = container?.clientHeight ?? 700;
-    const padWorld = isOfficialFull ? 520 : 140;
-    const spanX = Math.max(isOfficialFull ? 700 : 260, maxX - minX + padWorld * 2);
-    const spanY = Math.max(isOfficialFull ? 700 : 260, maxY - minY + padWorld * 2);
-    const minZoom = isOfficialFull ? 0.025 : 0.3;
-    const maxZoom = isOfficialFull ? 0.75 : 2.2;
-    const zoom = Math.max(minZoom, Math.min(maxZoom, Math.min(w / spanX, h / spanY)));
-    const midX = (minX + maxX) / 2;
-    const midY = (minY + maxY) / 2;
-    animateCamera({ x: -midX * zoom, y: -midY * zoom, zoom }, 420);
-  }, [build.tree, build.game, visibleNodeMap, clusterSubGraphs, tree, isOfficialFull, centerOnBuild, animateCamera]);
+    animateCamera(target, 420);
+  }, [
+    build.tree,
+    build.game,
+    visibleNodeMap,
+    clusterSubGraphs,
+    tree,
+    secondaryAscStartNodeId,
+    bloodlineAllocatedCount,
+    isOfficialFull,
+    centerOnBuild,
+    animateCamera,
+  ]);
 
   const focusAscendancy = useCallback(() => {
     if (!ascendancyCenter) return;
@@ -901,7 +911,8 @@ export function PassiveTreeCanvas() {
   }, [ascendancyCenter, isOfficialFull, animateCamera]);
 
   // Auto-center whenever game, build, or official tree loads.
-  // On mobile (< 768px), auto-frame all allocated passives so imported builds are immediately readable.
+  // Always prioritize main passive tree (never drift to unallocated/isolated Bloodline panels).
+  // On mobile (< 768px), auto-frame allocated main-tree passives so imported builds are immediately readable.
   const hasAllocatedNodes =
     build.tree.allocatedNodeIds.length > 1 ||
     (build.game === 'poe2' &&
@@ -912,54 +923,37 @@ export function PassiveTreeCanvas() {
     if (lastAutoFrameKeyRef.current === frameKey) return;
     lastAutoFrameKeyRef.current = frameKey;
 
+    cancelCameraAnimation();
     const container = containerRef.current;
     const isMobileViewport = Boolean(
       (container && container.clientWidth > 0 && container.clientWidth < 768) ||
         (typeof window !== 'undefined' && window.innerWidth < 768),
     );
     if (isMobileViewport && hasAllocatedNodes) {
-      const allocatedIds = new Set<number>([
-        ...build.tree.allocatedNodeIds,
-        ...(build.game === 'poe2'
-          ? [...build.tree.weaponSet1NodeIds, ...build.tree.weaponSet2NodeIds]
-          : []),
-      ]);
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      let count = 0;
-      for (const id of allocatedIds) {
-        const node = visibleNodeMap.get(id) ?? tree.nodes[id];
-        if (!node) continue;
-        minX = Math.min(minX, node.x);
-        maxX = Math.max(maxX, node.x);
-        minY = Math.min(minY, node.y);
-        maxY = Math.max(maxY, node.y);
-        count++;
-      }
+      const extraAllocatedCoords: Array<{ x: number; y: number }> = [];
       for (const sg of clusterSubGraphs) {
         for (const cn of sg.nodes) {
-          if (!cn.allocated) continue;
-          minX = Math.min(minX, cn.x);
-          maxX = Math.max(maxX, cn.x);
-          minY = Math.min(minY, cn.y);
-          maxY = Math.max(maxY, cn.y);
-          count++;
+          if (cn.allocated) extraAllocatedCoords.push({ x: cn.x, y: cn.y });
         }
       }
-      if (count > 0) {
-        const w = container?.clientWidth || window.innerWidth || 390;
-        const h = container?.clientHeight || Math.max(400, window.innerHeight - 100);
-        const padWorld = isOfficialFull ? 640 : 160;
-        const spanX = Math.max(isOfficialFull ? 700 : 260, maxX - minX + padWorld * 2);
-        const spanY = Math.max(isOfficialFull ? 700 : 260, maxY - minY + padWorld * 2);
-        const minZoom = isOfficialFull ? 0.025 : 0.3;
-        const maxZoom = isOfficialFull ? 0.75 : 2.2;
-        const zoom = Math.max(minZoom, Math.min(maxZoom, Math.min(w / spanX, h / spanY)));
-        const midX = (minX + maxX) / 2;
-        const midY = (minY + maxY) / 2;
-        setCamera({ x: -midX * zoom, y: -midY * zoom, zoom });
+      const mobileTarget = computeAllocatedCamera({
+        tree,
+        visibleNodeMap,
+        game: build.game,
+        allocatedNodeIds: build.tree.allocatedNodeIds,
+        weaponSet1NodeIds: build.tree.weaponSet1NodeIds,
+        weaponSet2NodeIds: build.tree.weaponSet2NodeIds,
+        extraAllocatedCoords,
+        secondaryAscStartNodeId,
+        bloodlineAllocatedCount,
+        preferMainTreeOnly: true,
+        viewportWidth: container?.clientWidth || window.innerWidth || 390,
+        viewportHeight: container?.clientHeight || Math.max(400, window.innerHeight - 100),
+        isOfficialFull,
+        padWorld: isOfficialFull ? 640 : 160,
+      });
+      if (mobileTarget) {
+        setCamera(mobileTarget);
         return;
       }
     }
@@ -984,26 +978,41 @@ export function PassiveTreeCanvas() {
     );
   }, [secondaryAscendancyCenter, isOfficialFull, animateCamera]);
 
-  // Smoothly pan to the Ascendancy medallion whenever the user switches Ascendancy
+  const buildFocusContextKey = `${build.id}:${build.game}:${activeTreeSpecIdx}`;
+
+  // Smoothly pan to the Ascendancy / Bloodline medallion ONLY when the user manually switches
+  // the selector within the same build/game/spec — never on initial open, import, or build switch.
   useEffect(() => {
-    if (prevAscRef.current !== build.ascendancyId) {
-      prevAscRef.current = build.ascendancyId;
-      if (build.ascendancyId && ascendancyCenter) {
+    const prevContext = prevBuildContextRef.current;
+    const prevAsc = prevAscRef.current;
+    const prevSec = prevSecondaryAscRef.current;
+    const nextAsc = build.ascendancyId;
+    const nextSec = build.secondaryAscendancyId ?? '';
+
+    prevBuildContextRef.current = buildFocusContextKey;
+    prevAscRef.current = nextAsc;
+    prevSecondaryAscRef.current = nextSec;
+
+    if (shouldAutoPanToAscendancy(prevContext, buildFocusContextKey, prevSec, nextSec)) {
+      if (secondaryAscendancyCenter) {
+        focusSecondaryAscendancy();
+      }
+      return;
+    }
+    if (shouldAutoPanToAscendancy(prevContext, buildFocusContextKey, prevAsc, nextAsc)) {
+      if (ascendancyCenter) {
         focusAscendancy();
       }
     }
-  }, [build.ascendancyId, ascendancyCenter, focusAscendancy]);
-
-  // Smoothly pan to the Bloodline medallion whenever the user selects a PoE 1 Bloodline Ascendancy
-  useEffect(() => {
-    const nextSec = build.secondaryAscendancyId ?? '';
-    if (prevSecondaryAscRef.current !== nextSec) {
-      prevSecondaryAscRef.current = nextSec;
-      if (nextSec && secondaryAscendancyCenter) {
-        focusSecondaryAscendancy();
-      }
-    }
-  }, [build.secondaryAscendancyId, secondaryAscendancyCenter, focusSecondaryAscendancy]);
+  }, [
+    buildFocusContextKey,
+    build.ascendancyId,
+    build.secondaryAscendancyId,
+    ascendancyCenter,
+    secondaryAscendancyCenter,
+    focusAscendancy,
+    focusSecondaryAscendancy,
+  ]);
 
   // Background Web Worker batch Node Power Heatmap when enabled
   useEffect(() => {
@@ -1805,6 +1814,13 @@ export function PassiveTreeCanvas() {
     const showKeystoneLabels = isOfficialFull ? camera.zoom >= 0.055 : true;
     const showNotableLabels = isOfficialFull ? camera.zoom >= 0.14 : true;
     const showSmallLabels = isOfficialFull ? camera.zoom >= 0.34 : camera.zoom >= 0.95;
+    const pendingLabels: Array<{
+      text: string;
+      x: number;
+      y: number;
+      font: string;
+      fillStyle: string;
+    }> = [];
 
     for (const node of visibleNodes) {
       if (
@@ -2062,14 +2078,31 @@ export function PassiveTreeCanvas() {
         const fontPx = Math.round(
           (node.kind === 'keystone' || node.kind === 'start' ? 12.5 : 11) * invZoom,
         );
-        ctx.font = `${node.kind === 'keystone' || node.kind === 'start' ? '700' : '600'} ${fontPx}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        ctx.fillStyle =
-          isShared || isSet1 || isSet2 || isHovered || isSearchHit || isJumpHighlighted
-            ? '#fef3c7'
-            : '#9ca7c2';
-        ctx.fillText(localizeText(node.name, locale), node.x, node.y + r + 4 * invZoom);
+        pendingLabels.push({
+          text: localizeText(node.name, locale),
+          x: node.x,
+          y: node.y + r + 4 * invZoom,
+          font: `${node.kind === 'keystone' || node.kind === 'start' ? '700' : '600'} ${fontPx}px sans-serif`,
+          fillStyle:
+            isShared || isSet1 || isSet2 || isHovered || isSearchHit || isJumpHighlighted
+              ? '#fef3c7'
+              : '#9ca7c2',
+        });
+      }
+    }
+
+    // Render node labels in a top pass with subtle dark halo so adjacent node circles never occlude text
+    if (pendingLabels.length > 0) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(11, 13, 18, 0.88)';
+      ctx.lineWidth = Math.max(2, 3 * invZoom);
+      for (const lbl of pendingLabels) {
+        ctx.font = lbl.font;
+        ctx.strokeText(lbl.text, lbl.x, lbl.y);
+        ctx.fillStyle = lbl.fillStyle;
+        ctx.fillText(lbl.text, lbl.x, lbl.y);
       }
     }
 
@@ -2751,6 +2784,7 @@ export function PassiveTreeCanvas() {
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
+              data-testid="mobile-tree-search-input"
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -2759,8 +2793,8 @@ export function PassiveTreeCanvas() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') jumpToSearchMatch(searchIdx + 1);
               }}
-              placeholder={t(locale, 'tree.searchPlaceholder')}
-              className="pob-input rounded-md pl-8 pr-8 py-1.5 text-xs w-full shadow-lg"
+              placeholder={uiText(locale, '搜索天赋 / 词缀...', 'Search passives...', '搜尋天賦 / 詞綴...')}
+              className={`pob-input rounded-md pl-8 ${searchQuery.trim() ? 'pr-8' : 'pr-2.5'} py-1.5 text-xs w-full shadow-lg`}
             />
             {searchQuery.trim() && (
               <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-amber-300 font-mono">
@@ -3027,6 +3061,7 @@ export function PassiveTreeCanvas() {
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
+              data-testid="tree-search-input"
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -3036,7 +3071,7 @@ export function PassiveTreeCanvas() {
                 if (e.key === 'Enter') jumpToSearchMatch(searchIdx + 1);
               }}
               placeholder={t(locale, 'tree.searchPlaceholder')}
-              className="pob-input rounded-md pl-8 pr-12 py-1.5 text-xs w-64 shadow-lg"
+              className={`pob-input rounded-md pl-8 ${searchQuery.trim() ? 'pr-10' : 'pr-3'} py-1.5 text-xs w-64 lg:w-72 shadow-lg`}
             />
             {searchQuery.trim() && (
               <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-amber-300 font-mono">

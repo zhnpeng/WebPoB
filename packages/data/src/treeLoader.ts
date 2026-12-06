@@ -19,6 +19,7 @@ import {
 import { getGemsForGame, POE1_GEMS, POE2_GEMS, setRegisteredGems } from './gems.js';
 import { getClassesForGame, registerClassesData } from './classes.js';
 import { getTreeForGame, hasOfficialTreeLoaded, registerTreeData, setLatestTreeVersion } from './trees.js';
+import { unfoldCollapsedPoe1BloodlineNodes } from './bloodlineAscendancies.js';
 import {
   applyLocaleOverlayToClasses,
   applyLocaleOverlayToGems,
@@ -576,7 +577,9 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
     }
   }
 
+  const groups: Record<number, { x: number; y: number }> = { ...payload.groups };
   if (payload.game === 'poe1') {
+    unfoldCollapsedPoe1BloodlineNodes(nodes, groups);
     for (const bn of POE1_BLIGHTED_ANOINT_NOTABLES) {
       if (!nodes[bn.id]) {
         nodes[bn.id] = {
@@ -626,7 +629,7 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
     version: payload.version,
     isOfficialFull: true,
     bounds: payload.bounds,
-    groups: payload.groups,
+    groups,
     nodes,
     classStartNodeIds: payload.classStartNodeIds,
   };

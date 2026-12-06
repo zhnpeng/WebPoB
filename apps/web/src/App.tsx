@@ -93,6 +93,7 @@ export function App() {
           armour: s.calc.defence.armour,
           evasion: s.calc.defence.evasion,
           ward: s.calc.defence.ward ?? 0,
+          omniscience: s.calc.defence.omniscience,
           spirit: s.calc.defence.spirit,
           spiritUnreserved: s.calc.defence.spiritUnreserved,
           fireResist: s.calc.defence.fireResist,

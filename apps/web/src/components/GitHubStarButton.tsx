@@ -101,7 +101,7 @@ export function GitHubStarButton({
       <span className="inline-flex items-center gap-1.5 px-2 py-1">
         <GitHubMark className="w-3.5 h-3.5 text-zinc-200 group-hover:text-white transition shrink-0" />
         <Star className="w-3 h-3 text-amber-400 group-hover:fill-amber-400 transition shrink-0" />
-        <span className="hidden xl:inline font-semibold tracking-tight">Star</span>
+        <span className="hidden 2xl:inline font-semibold tracking-tight">Star</span>
       </span>
       {formattedCount !== null && (
         <span

@@ -776,6 +776,14 @@ async function verifyBuildInViewport(port, entry, viewport) {
           }
         }
       }
+      // Visible passive tree coordinate-overlap guard (PoE 1 Bloodline unfolding + PoE 2 class-option shadow dedup)
+      if (loadedSnapshot.treeMetrics) {
+        if (loadedSnapshot.treeMetrics.duplicateVisibleCoordCount !== 0) {
+          issues.push(
+            `${entry.game.toUpperCase()} visible passive tree has overlapping same-coordinate nodes: duplicateVisibleCoordCount=${loadedSnapshot.treeMetrics.duplicateVisibleCoordCount} (expected 0)`,
+          );
+        }
+      }
       // PoE 2 ascendancy medallion projection drift & class-option shadow overlap guard (Issues #4/#5):
       // every ascendancy node must sit inside the center medallion (r <= 1550), and zero visible nodes may share (x, y).
       if (entry.game === 'poe2') {
@@ -2708,13 +2716,25 @@ async function verifyPoe1BloodlineAscendancy(port, viewport) {
       issues.push(`Expected >= 14 Bloodline options in ${selectTestId}, got ${optionCount}`);
     }
 
-    // Select Aul Bloodline (奥尔血脉)
-    await cdp.evaluate(`(() => {
-      const sel = document.querySelector('[data-testid="${selectTestId}"]');
-      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-      setter.call(sel, 'bloodline_aul');
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
+    // Select Aul Bloodline (奥尔血脉) and verify zero overlapping Bloodline node coordinates
+    for (const bloodlineId of ['bloodline_warlock', 'bloodline_abyssal', 'bloodline_aul']) {
+      await cdp.evaluate(`(() => {
+        const sel = document.querySelector('[data-testid="${selectTestId}"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+        setter.call(sel, '${bloodlineId}');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+
+      await waitForBrowser(
+        cdp,
+        `window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyId === '${bloodlineId}' && Boolean(window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyCenter)`,
+        `Bloodline ${bloodlineId} rendered`,
+      );
+      const dupCount = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.duplicateVisibleCoordCount ?? -1`);
+      if (dupCount !== 0) {
+        issues.push(`Bloodline ${bloodlineId} has overlapping visible nodes: duplicateVisibleCoordCount=${dupCount}`);
+      }
+    }
 
     await waitForBrowser(
       cdp,
@@ -2739,7 +2759,259 @@ async function verifyPoe1BloodlineAscendancy(port, viewport) {
     }
 
     await inspectFunctionalTab(cdp, `poe1 bloodline ${viewport.name}`, issues);
-    return { optionCount, selected: 'bloodline_aul' };
+
+    // Part 2 (v0.5.5 H1 + H2): Open a Ranger/Deadeye build with unallocated Aul Bloodline (0 pts) + Crystallised Omniscience (1,911).
+    // Initial viewport MUST stay focused on the main passive tree (NOT Aul Bloodline), duplicateVisibleCoordCount === 0,
+    // and the left attributes panel MUST display Omniscience 1,911 across zh-CN / zh-TW / en with 0 overflow.
+    const omniBloodlineXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="100" targetVersion="3_0" className="Ranger" ascendClassName="Deadeye" mainSocketGroup="1" buildName="Omni Ranger"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" classId="2" ascendClassId="2" secondaryAscendClassId="8" treeVersion="3_30" nodes="50459,39821,45035,52904,2094,59370,465"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemLevel="20" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" slot="Weapon 1" mainActiveSkill="1">
+        <Gem nameSpec="Tornado Shot" skillId="TornadoShot" level="20" quality="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Crystallised Omniscience
+Onyx Amulet
+Implicits: 0
+Modifiers to Attributes instead apply to Omniscience
++1% to all Elemental Resistances per 15 Omniscience
+Penetrate 1% Elemental Resistances per 15 Omniscience
+Attribute Requirements can be satisfied by 20% of Omniscience
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Amulet" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Placeholder name="customMods" string="+1891 to Dexterity"/>
+    </ConfigSet>
+  </Config>
+</PathOfBuilding>`;
+    const omniBloodlineCode = deflateSync(Buffer.from(omniBloodlineXml, 'utf8')).toString('base64url');
+
+    for (const [lang, expectedLabel] of [['zh-CN', '全知'], ['zh-TW', '全知'], ['en', 'Omniscience']]) {
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${lang}#pob=${omniBloodlineCode}` });
+      await waitForBrowser(
+        cdp,
+        `window.__WEBPOB_STATE__?.().build?.classId === 'Ranger' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyId === 'bloodline_aul' && Boolean(window.__WEBPOB_TREE_METRICS__?.camera)`,
+        `Omni + unallocated Bloodline build ready (${lang})`,
+      );
+      await sleep(500);
+      const focusProbe = await cdp.evaluate(`(() => {
+        const tm = window.__WEBPOB_TREE_METRICS__;
+        const st = window.__WEBPOB_STATE__?.();
+        const cam = tm?.camera;
+        const sec = tm?.secondaryAscendancyCenter;
+        const distToBloodline = cam && sec ? Math.hypot(cam.viewWorldX - sec.x, cam.viewWorldY - sec.y) : -1;
+        return {
+          dup: tm?.duplicateVisibleCoordCount ?? -1,
+          viewWorldX: cam?.viewWorldX ?? null,
+          viewWorldY: cam?.viewWorldY ?? null,
+          secX: sec?.x ?? null,
+          secY: sec?.y ?? null,
+          distToBloodline: Math.round(distToBloodline),
+          calcOmni: st?.calc?.omniscience ?? null,
+        };
+      })()`);
+
+      if (focusProbe.dup !== 0) {
+        issues.push(`Omni+Bloodline (${lang} ${viewport.name}) duplicateVisibleCoordCount=${focusProbe.dup} (expected 0)`);
+      }
+      if (focusProbe.distToBloodline < 2500 || (focusProbe.viewWorldY ?? 99999) > 9000) {
+        issues.push(
+          `Initial camera drifted toward unallocated Aul Bloodline on ${lang} ${viewport.name}: view=(${focusProbe.viewWorldX},${focusProbe.viewWorldY}), bloodline=(${focusProbe.secX},${focusProbe.secY}), dist=${focusProbe.distToBloodline}`,
+        );
+      }
+      if (focusProbe.calcOmni !== 1911) {
+        issues.push(`Expected calc.omniscience=1911 on ${lang}, got ${focusProbe.calcOmni}`);
+      }
+
+      if (lang === 'zh-CN') {
+        // Clicking the Bloodline button must explicitly switch camera to Aul Bloodline
+        if (isMobile) {
+          const toolsBtn = `Array.from(document.querySelectorAll('button')).find(b => /工具|Tools/.test(b.textContent || ''))`;
+          await cdpClick(cdp, viewport, toolsBtn, 'Open mobile tools to click Bloodline');
+          await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-focus-bloodline-btn"]'))`, 'Mobile Bloodline focus button (omni build)');
+          await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-focus-bloodline-btn"]')`, 'Click mobile Bloodline focus button (omni build)');
+        } else {
+          await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="focus-bloodline-btn"]'))`, 'Desktop Bloodline focus button (omni build)');
+          await cdpClick(cdp, viewport, `document.querySelector('[data-testid="focus-bloodline-btn"]')`, 'Click desktop Bloodline focus button (omni build)');
+        }
+        await sleep(550);
+        const afterBloodlineClick = await cdp.evaluate(`(() => {
+          const tm = window.__WEBPOB_TREE_METRICS__;
+          const cam = tm?.camera;
+          const sec = tm?.secondaryAscendancyCenter;
+          return {
+            dup: tm?.duplicateVisibleCoordCount ?? -1,
+            dist: cam && sec ? Math.round(Math.hypot(cam.viewWorldX - sec.x, cam.viewWorldY - sec.y)) : 99999,
+          };
+        })()`);
+        if (afterBloodlineClick.dist > 500 || afterBloodlineClick.dup !== 0) {
+          issues.push(
+            `Clicking Bloodline button did not focus Aul Bloodline cleanly on ${viewport.name}: dist=${afterBloodlineClick.dist}, dup=${afterBloodlineClick.dup}`,
+          );
+        }
+      }
+
+      // Verify Omniscience card in sidebar (desktop) or mobile stats drawer
+      if (isMobile) {
+        const statsBtn = `Array.from(document.querySelectorAll('nav button')).find(b => /面板|Stats/.test(b.textContent || ''))`;
+        await waitForBrowser(cdp, `Boolean(${statsBtn})`, `Mobile stats drawer button (${lang})`);
+        await cdpClick(cdp, viewport, statsBtn, `Open mobile stats drawer (${lang})`);
+      }
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="sidebar-omniscience-card"]'))`,
+        `Sidebar Omniscience card visible (${lang})`,
+      );
+      const omniUi = await cdp.evaluate(`(() => {
+        const card = document.querySelector('[data-testid="sidebar-omniscience-card"]');
+        const val = document.querySelector('[data-testid="sidebar-omniscience-value"]');
+        return {
+          text: card?.textContent || '',
+          valueText: val?.textContent?.trim() || '',
+          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth || document.body.scrollWidth > window.innerWidth,
+        };
+      })()`);
+      if (!omniUi.text.includes(expectedLabel) || omniUi.valueText !== '1,911' || !omniUi.text.includes('+127%')) {
+        issues.push(`Sidebar Omniscience card mismatch (${lang} ${viewport.name}): text="${omniUi.text}", value="${omniUi.valueText}"`);
+      }
+      if (omniUi.overflow) {
+        issues.push(`Horizontal overflow with Omniscience card open (${lang} ${viewport.name})`);
+      }
+      if (isMobile) {
+        await cdpClick(cdp, viewport, `document.querySelector('button[aria-label="Close stats drawer"]')`, `Close mobile stats drawer (${lang})`);
+      }
+    }
+
+    return { optionCount, selected: 'bloodline_aul', omniVerified: 1911 };
+  });
+}
+
+async function verifyTopbarAndSearchPolish(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    const checkWidths = viewport.mobile ? [{ width: 390, height: 844 }] : [{ width: 1280, height: 800 }, { width: 1440, height: 860 }];
+    const checked = [];
+
+    for (const dim of checkWidths) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: dim.width,
+        height: dim.height,
+        deviceScaleFactor: viewport.mobile ? 2 : 1,
+        mobile: viewport.mobile,
+      });
+
+      for (const locale of ['zh-CN', 'zh-TW', 'en']) {
+        await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}` });
+        await waitForBrowser(
+          cdp,
+          `Boolean(document.querySelector('canvas')) && !window.__WEBPOB_STATE__?.().dataLoading && window.__WEBPOB_STATE__?.().calcReady === true`,
+          `Loaded ${locale} at ${dim.width}x${dim.height}`,
+        );
+
+        for (const game of ['poe1', 'poe2']) {
+          const currentGame = await cdp.evaluate(`window.__WEBPOB_STATE__?.().build?.game`);
+          if (currentGame !== game) {
+            if (viewport.mobile) {
+              const mobileMenuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => b.getAttribute('aria-label') !== 'Toggle language')`;
+              await cdpClick(cdp, viewport, mobileMenuBtn, 'Open mobile menu to switch game');
+              const gameBtn = `Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === '${game === 'poe2' ? 'PoE 2' : 'PoE 1'}')`;
+              await cdpClick(cdp, viewport, gameBtn, `Switch to ${game}`);
+              await cdpClick(cdp, viewport, mobileMenuBtn, 'Close mobile menu');
+            } else {
+              const gameBtn = `Array.from(document.querySelectorAll('header button')).find(b => b.textContent?.trim() === '${game === 'poe2' ? 'PoE 2' : 'PoE 1'}')`;
+              await cdpClick(cdp, viewport, gameBtn, `Switch to ${game}`);
+            }
+            await waitForBrowser(
+              cdp,
+              `window.__WEBPOB_STATE__?.().build?.game === '${game}' && !window.__WEBPOB_STATE__?.().dataLoading && window.__WEBPOB_STATE__?.().calcReady === true`,
+              `Switched to ${game} (${locale} ${dim.width}px)`,
+            );
+          }
+
+          const classTargets = game === 'poe1' ? ['Ranger', 'Templar'] : ['Sorceress', 'Druid'];
+          for (const targetClass of (viewport.mobile ? [classTargets[0]] : classTargets)) {
+            if (!viewport.mobile) {
+              await cdp.evaluate(`(() => {
+                const sel = document.querySelector('[data-testid="topbar-class-select"]');
+                if (!sel || sel.value === '${targetClass}') return;
+                const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+                setter.call(sel, '${targetClass}');
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+              })()`);
+              await sleep(120);
+            }
+
+            const audit = await cdp.evaluate(`(() => {
+              const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth || document.body.scrollWidth > window.innerWidth;
+              const canvas = document.createElement('canvas');
+              const ctx = canvas.getContext('2d');
+              const measure = (text, el) => {
+                if (!ctx || !el) return 0;
+                const cs = window.getComputedStyle(el);
+                ctx.font = cs.font || (cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily);
+                return ctx.measureText(text).width;
+              };
+              const isMobile = ${viewport.mobile ? 'true' : 'false'};
+              const searchInput = document.querySelector(isMobile ? '[data-testid="mobile-tree-search-input"]' : '[data-testid="tree-search-input"]');
+              let placeholderClipped = false;
+              let placeholderInfo = null;
+              if (searchInput) {
+                const cs = window.getComputedStyle(searchInput);
+                const availW = searchInput.clientWidth - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0');
+                const textW = measure(searchInput.placeholder || '', searchInput);
+                placeholderClipped = textW > availW + 2;
+                placeholderInfo = { text: searchInput.placeholder, textW: Math.round(textW), availW: Math.round(availW) };
+              }
+              let classClipped = false;
+              let classInfo = null;
+              if (!isMobile) {
+                const header = document.querySelector('header');
+                const meta = document.querySelector('[data-testid="topbar-build-meta"]');
+                const sel = document.querySelector('[data-testid="topbar-class-select"]');
+                if (header && meta && sel) {
+                  const hr = header.getBoundingClientRect();
+                  const mr = meta.getBoundingClientRect();
+                  const sr = sel.getBoundingClientRect();
+                  const selectedText = sel.options[sel.selectedIndex]?.text?.trim() || '';
+                  const textW = measure(selectedText, sel);
+                  const outsideMeta = sr.right > mr.right + 1 || sr.left < mr.left - 1;
+                  const outsideHeader = sr.right > hr.right + 1;
+                  const textTooWide = textW + 20 > sr.width;
+                  classClipped = outsideMeta || outsideHeader || textTooWide;
+                  classInfo = { selectedText, textW: Math.round(textW), selectW: Math.round(sr.width), metaScrollW: meta.scrollWidth, metaClientW: meta.clientWidth, outsideMeta, outsideHeader, textTooWide };
+                }
+              }
+              return { overflow, placeholderClipped, placeholderInfo, classClipped, classInfo };
+            })()`);
+
+            checked.push({ width: dim.width, locale, game, targetClass, ...audit });
+            if (audit.overflow) {
+              issues.push(`Horizontal overflow at ${dim.width}x${dim.height} (${game} ${locale} ${targetClass})`);
+            }
+            if (audit.classClipped) {
+              issues.push(`TopBar class select clipped at ${dim.width}x${dim.height} (${game} ${locale} ${targetClass}): ${JSON.stringify(audit.classInfo)}`);
+            }
+            if (audit.placeholderClipped) {
+              issues.push(`Tree search placeholder clipped at ${dim.width}x${dim.height} (${game} ${locale} ${targetClass}): ${JSON.stringify(audit.placeholderInfo)}`);
+            }
+          }
+        }
+      }
+    }
+    return { checkedCount: checked.length };
   });
 }
 
@@ -4226,6 +4498,8 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
       (port, viewport) => verifyUpdateNotification(port, viewport)],
     ['both', 'fn-quality-badges-and-self-chill', 'SkillsTab Per-Active-Gem Quality Badges (F8) + Calcs Q% + ConfigTab Self-Chill Live DPS/RWD (Desktop/Mobile 0 overflow)',
       (port, viewport) => verifyQualityBadgesAndSelfChill(port, viewport)],
+    ['both', 'fn-topbar-search-rwd-polish', 'TopBar Class Dropdown & Tree Search Anti-Clipping + Zero Overflow (1280x800 / 1440x860 / 390x844, EN/ZH-CN/ZH-TW)',
+      (port, viewport) => verifyTopbarAndSearchPolish(port, viewport)],
   ];
   const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;
   if (only && !matchedOnly) throw new Error('Unknown functional check: ' + only);

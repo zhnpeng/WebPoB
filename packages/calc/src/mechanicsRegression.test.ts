@@ -9397,5 +9397,75 @@ Implicits: 2
       expect(outBase.offence.lifeCost).toBe(2048);
       expect(outBase.offence.manaCost).toBe(0);
     });
+
+    it('exposes defence.omniscience & exact res/pen bonuses only when Crystallised Omniscience is active in PoE 1', () => {
+      const poe1Base = createEmptyBuild('poe1');
+      const makeOmniAmulet = (div: 15 | 10): Item => ({
+        id: 'amulet_omni',
+        name: 'Crystallised Omniscience',
+        baseName: 'Onyx Amulet',
+        rarity: 'UNIQUE',
+        slotType: 'Amulet',
+        quality: 0,
+        implicits: [],
+        explicits: [
+          'Modifiers to Attributes instead apply to Omniscience',
+          `+1% to all Elemental Resistances per ${div} Omniscience`,
+          `Penetrate 1% Elemental Resistances per ${div} Omniscience`,
+          'Attribute Requirements can be satisfied by 20% of Omniscience',
+        ],
+      });
+
+      // 1. Modern per-15 Crystallised Omniscience with +1911 total Omniscience -> +127% All Ele Res & Ele Pen
+      const omni1911 = calculateBuild({
+        ...poe1Base,
+        level: 100,
+        classId: 'Ranger',
+        ascendancyId: 'Deadeye',
+        items: { amulet_omni: makeOmniAmulet(15) },
+        equipped: { Amulet: 'amulet_omni' },
+        config: {
+          ...poe1Base.config,
+          customMods: '+1911 to Dexterity',
+        },
+      });
+      expect(omni1911.defence.str).toBe(14);
+      expect(omni1911.defence.dex).toBe(32);
+      expect(omni1911.defence.int).toBe(14);
+      expect(omni1911.defence.omniscience).toBe(1911);
+      expect(omni1911.defence.omniscienceResBonus).toBe(127);
+      expect(omni1911.defence.omnisciencePenBonus).toBe(127);
+      expect(omni1911.defence.fireResist).toBe(67); // -60 + 127 = 67
+      expect(omni1911.breakdowns.find((b) => b.label === 'Omniscience')?.total).toBe(1911);
+
+      // 2. Legacy per-10 variant -> +191% All Ele Res & Ele Pen
+      const omniLegacy = calculateBuild({
+        ...poe1Base,
+        level: 100,
+        classId: 'Ranger',
+        ascendancyId: 'Deadeye',
+        items: { amulet_omni: makeOmniAmulet(10) },
+        equipped: { Amulet: 'amulet_omni' },
+        config: {
+          ...poe1Base.config,
+          customMods: '+1911 to Dexterity',
+        },
+      });
+      expect(omniLegacy.defence.omniscience).toBe(1911);
+      expect(omniLegacy.defence.omniscienceResBonus).toBe(191);
+      expect(omniLegacy.defence.omnisciencePenBonus).toBe(191);
+
+      // 3. Non-Omniscience PoE 1 build & PoE 2 build must leave omniscience fields undefined
+      const plainPoe1 = calculateBuild(poe1Base);
+      expect(plainPoe1.defence.omniscience).toBeUndefined();
+      expect(plainPoe1.defence.omniscienceResBonus).toBeUndefined();
+      expect(plainPoe1.defence.omnisciencePenBonus).toBeUndefined();
+      expect(plainPoe1.breakdowns.some((b) => b.label === 'Omniscience')).toBe(false);
+
+      const plainPoe2 = calculateBuild(createEmptyBuild('poe2'));
+      expect(plainPoe2.defence.omniscience).toBeUndefined();
+      expect(plainPoe2.defence.omniscienceResBonus).toBeUndefined();
+      expect(plainPoe2.defence.omnisciencePenBonus).toBeUndefined();
+    });
   });
 });

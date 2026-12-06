@@ -791,6 +791,12 @@ export interface CalcDefenceOutput {
   str: number;
   dex: number;
   int: number;
+  /** Total Omniscience when Crystallised Omniscience is active (PoE 1). */
+  omniscience?: number;
+  /** All Elemental Resistances % bonus granted by Crystallised Omniscience (PoE 1). */
+  omniscienceResBonus?: number;
+  /** Elemental Penetration % bonus granted by Crystallised Omniscience (PoE 1). */
+  omnisciencePenBonus?: number;
   life: number;
   lifeUnreserved: number;
   lifeRegen: number;
