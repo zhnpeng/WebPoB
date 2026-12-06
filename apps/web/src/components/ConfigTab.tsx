@@ -1024,6 +1024,94 @@ export function ConfigTab() {
                     ))}
                 </div>
               )}
+
+              {(isVisible('enemyArmour') || isVisible('enemyEvasion')) && (
+                <div className="grid min-w-0 grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-[#1e2436]">
+                  {isVisible('enemyArmour') && (
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <span className="text-zinc-400 truncate">
+                        {uiText(locale, '敌人护甲', 'Enemy Armour', '敵人護甲')}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        data-testid="config-enemy-armour-input"
+                        value={cfg.enemyArmour}
+                        onChange={(e) =>
+                          updateConfig({ enemyArmour: Math.max(0, Number(e.target.value) || 0) })
+                        }
+                        className="pob-input rounded w-24 shrink-0 px-2 py-1 text-center font-mono"
+                      />
+                    </div>
+                  )}
+                  {isVisible('enemyEvasion') && (
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <span className="text-zinc-400 truncate">
+                        {uiText(locale, '敌人闪避', 'Enemy Evasion', '敵人閃避')}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        data-testid="config-enemy-evasion-input"
+                        value={cfg.enemyEvasion}
+                        onChange={(e) =>
+                          updateConfig({ enemyEvasion: Math.max(0, Number(e.target.value) || 0) })
+                        }
+                        className="pob-input rounded w-24 shrink-0 px-2 py-1 text-center font-mono"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(() => {
+                const presetDef = resolveDefaultEnemyDefences(
+                  build.game,
+                  cfg.enemyIsBoss,
+                  cfg.enemyLevel,
+                  { isUber: Boolean(raw.__enemyIsUber) },
+                );
+                const defMismatch =
+                  cfg.enemyArmour !== presetDef.enemyArmour ||
+                  cfg.enemyEvasion !== presetDef.enemyEvasion;
+                if (!defMismatch || (!isVisible('enemyArmour') && !isVisible('enemyEvasion'))) {
+                  return null;
+                }
+                const bossLabel =
+                  cfg.enemyIsBoss === 'Pinnacle'
+                    ? t(locale, 'config.enemyPinnacle')
+                    : cfg.enemyIsBoss === 'Guardian'
+                      ? t(locale, 'config.enemyGuardian')
+                      : t(locale, 'config.enemyNormal');
+                return (
+                  <div
+                    data-testid="enemy-defence-preset-mismatch"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/35 bg-amber-950/20 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <span className="text-amber-200/90 min-w-0 break-words">
+                      {uiText(
+                        locale,
+                        `当前护甲/闪避与「${bossLabel} Lv.${cfg.enemyLevel}」预设 (${presetDef.enemyArmour.toLocaleString()} / ${presetDef.enemyEvasion.toLocaleString()}) 不一致`,
+                        `Armour/Evasion differs from "${bossLabel} Lv.${cfg.enemyLevel}" preset (${presetDef.enemyArmour.toLocaleString()} / ${presetDef.enemyEvasion.toLocaleString()})`,
+                        `目前護甲/閃避與「${bossLabel} Lv.${cfg.enemyLevel}」預設 (${presetDef.enemyArmour.toLocaleString()} / ${presetDef.enemyEvasion.toLocaleString()}) 不一致`,
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="reset-enemy-defences-btn"
+                      onClick={() =>
+                        updateConfig({
+                          enemyArmour: presetDef.enemyArmour,
+                          enemyEvasion: presetDef.enemyEvasion,
+                        })
+                      }
+                      className="rounded border border-amber-400/50 bg-amber-500/20 hover:bg-amber-500/30 px-2 py-0.5 text-[10px] font-semibold text-amber-100 shrink-0 cursor-pointer"
+                    >
+                      {uiText(locale, '同步为预设默认值', 'Reset to Preset', '同步為預設值')}
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>

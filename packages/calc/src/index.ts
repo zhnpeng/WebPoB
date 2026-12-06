@@ -20,6 +20,8 @@ export * from './setupConfigAndCharges.js';
 export * from './offenceCostAndScaling.js';
 export * from './offenceWeaponAndBaseDamage.js';
 export * from './offenceCritAndMitigation.js';
+export * from './offenceBreakdown.js';
+export * from './itemPseudoLinks.js';
 export * from './calcBreakdown.js';
 export * from './calcCoverage.js';
 export * from './engine.js';

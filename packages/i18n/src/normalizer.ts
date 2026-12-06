@@ -252,10 +252,18 @@ const CRAFT_ITEM_CLIENT_TEMPLATES: readonly OfficialItemTemplateTuple[] = [
   ["Your Heavy Stun buildup empties {0}% faster", "你的重度晕眩积蓄清空速度加快 {0}%", "你的沉重暈眩累積消退速度加快{0}%"],
   ["Gain {0}% of Physical Damage as Extra Cold Damage against Dazed Enemies", "攻击恍惚敌人会获得额外冰霜伤害，相当于物理伤害的 {0}%", "對於受目眩敵人，獲得等同於物理傷害{0}%的額外冰冷傷害"],
   ["Grenades have {0}% chance to activate a second time", "榴弹有 {0}% 的几率再次激活", "擲彈有{0}%機率啟動第二次"],
+  ["Tornado Shot fires {0} additional secondary Projectiles", "龙卷射击额外发射 {0} 支次级投射物", "龍捲射擊額外發射 {0} 支次級投射物"],
+  ["Tornado Shot fires an additional secondary Projectile", "龙卷射击额外发射 1 支次级投射物", "龍捲射擊額外發射 1 支次級投射物"],
 ];
 
 const ITEM_TEMPLATES: Array<readonly [string, string]> = [
   // PoE 1 bench crafts and corrupted implicits retain their own terminology.
+  ['Tornado Shot fires # additional secondary Projectiles', '龙卷射击额外发射 # 支次级投射物'],
+  ['Tornado Shot fires an additional secondary Projectile', '龙卷射击额外发射 1 支次级投射物'],
+  ['Socketed Gems have #% more Attack and Cast Speed', '插槽内宝石的攻击和施法速度总增 #%'],
+  ['Socketed Gems deal #% more Attack Damage', '插槽内宝石造成的攻击伤害总增 #%'],
+  ['Socketed Gems deal #% more Elemental Damage', '插槽内宝石造成的元素伤害总增 #%'],
+  ['Socketed Gems deal #% more Damage over Time', '插槽内宝石造成的持续伤害总增 #%'],
   ['+#% Chaos Resistance against Damage Over Time', '对持续伤害的混沌抗性 +#%'],
   ['#% chance to Avoid Damage of each Element from Hits during Soul Gain Prevention', '阻灵术期间有 #% 几率避免各元素的击中伤害'],
   ['+# to Armour during Soul Gain Prevention', '阻灵术期间护甲 +#'],

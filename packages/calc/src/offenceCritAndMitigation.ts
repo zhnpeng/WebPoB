@@ -67,11 +67,18 @@ export interface OffenceCriticalHitInput {
 }
 export interface OffenceCriticalHitResult {
   weaponBaseCrit: number;
+  skillBaseCrit: number;
+  baseCritChance: number;
+  critIncPct: number;
+  critMoreMult: number;
   enemyCritBonus: number;
   hasDiamondShrine: boolean;
   totalAvgHit: number;
   effectiveCritMultiplier: number;
   doubleDamageMult: number;
+  doubleDamageChance: number;
+  tripleDamageChance: number;
+  preEffectiveCritChance: number;
   critChance: number;
   preMitigationHitByType: Record<DamageType, number>;
   noCritExtra: boolean;
@@ -79,6 +86,14 @@ export interface OffenceCriticalHitResult {
   damageByType: Record<DamageType, DamageRange>;
   rawPoe1CritMulti: number;
   isPoe1PerfectAgony: boolean;
+  dominantDamageType?: DamageType;
+  dominantPacketStatNames: string[];
+  enemyResistByType: Partial<Record<DamageType, number>>;
+  effectiveEnemyResistByType: Partial<Record<DamageType, number>>;
+  resistModeByType: Partial<Record<DamageType, 'normal' | 'ignored' | 'crit_ignored' | 'inverted' | 'lowest' | 'highest'>>;
+  penetrationByType: Partial<Record<DamageType, number>>;
+  damageTakenIncByType: Partial<Record<DamageType, number>>;
+  damageTakenMoreByType: Partial<Record<DamageType, number>>;
 }
 export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): OffenceCriticalHitResult {
   const {
@@ -194,6 +209,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   const effFullLife = Boolean(skillDb.getEvalContext().conditions.FullLife);
 
   let critChance: number;
+  let preEffectiveCritChance: number;
   let critMultiplier: number;
   let effectiveCritMultiplier: number;
   let rawPoe1CritMulti = 150;
@@ -246,6 +262,13 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     critChance = hasInevitable && effPoe2Crit >= 100
       ? 100
       : Math.round(effPoe2Crit * 100) / 100;
+    const rawPreAccPoe2 =
+      hasDiamondShrine && !neverCrit
+        ? 100
+        : hasInevitable && effPoe2Crit >= 100
+          ? 100
+          : poe2Crit.preAccuracyCritChance;
+    preEffectiveCritChance = Math.round(rawPreAccPoe2 * 100) / 100;
     critMultiplier = neverCrit ? 0 : Math.round(poe2Crit.critMultiplierPct);
     effectiveCritMultiplier =
       neverCrit || noCritExtra ? 1 : 1 + (critChance / 100) * Math.max(0, poe2Crit.critMultiplierPct / 100 - 1);
@@ -326,6 +349,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       }
     }
     const postBifurcateCrit = isPoe1NonHitDot ? 0 : postUseCrit;
+    preEffectiveCritChance = Math.round(postBifurcateCrit * 100) / 100;
     critChance = Math.round(postBifurcateCrit * (isAttack ? hitChance / 100 : 1) * 100) / 100;
     const overridePoe1Multi = skillDb.override('CritMultiplierOverride', flags, kwFlags);
     const enemyCritMultiInc = 1 + groupEnemyDb.sum('INC', 'SelfCritMultiplier', flags, kwFlags) / 100;
@@ -377,6 +401,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       if (isStrongerPulsePart) {
         // Stronger Pulse: guaranteed crit + full pulseDamage MORE
         if (!neverCrit && !hasDiamondShrine) {
+          preEffectiveCritChance = 100;
           critChance = 100;
           effectiveCritMultiplier = noCritExtra ? 1 : Math.max(1, critMultiplier / 100);
         }
@@ -540,6 +565,17 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   const hasUnluckyHits = !isUnexcitingDmg && skillDb.flag('DamageIsUnlucky', flags | ModFlag.Hit, kwFlags);
   const hasLightningNoCritLucky = !isUnexcitingDmg && skillDb.flag('LightningNoCritLucky', flags | ModFlag.Hit, kwFlags);
   let totalAvgHit = 0;
+  let dominantDamageType: DamageType | undefined;
+  let dominantDamageAvg = -1;
+  let dominantPacketStatNames: string[] = ['Damage'];
+  const enemyResistByType: Partial<Record<DamageType, number>> = {};
+  const effectiveEnemyResistByType: Partial<Record<DamageType, number>> = {};
+  const resistModeByType: Partial<
+    Record<DamageType, 'normal' | 'ignored' | 'crit_ignored' | 'inverted' | 'lowest' | 'highest'>
+  > = {};
+  const penetrationByType: Partial<Record<DamageType, number>> = {};
+  const damageTakenIncByType: Partial<Record<DamageType, number>> = {};
+  const damageTakenMoreByType: Partial<Record<DamageType, number>> = {};
 
   const poe2ArmourBroken =
     build.game === 'poe2' &&
@@ -577,6 +613,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     }
     let rawMin = 0;
     let rawMax = 0;
+    let bestPacketAvgForType = -1;
+    let bestPacketStatsForType: string[] = ['Damage', `${dt}Damage`];
     const typeMinMore =
       globalMinMore * skillDb.more([`${dt}MinDamage`, `Min${dt}Damage`], flags, kwFlags);
     const typeMaxMore =
@@ -599,8 +637,15 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         rollTypes.flatMap(type => [`${type}MinDamage`, `Min${type}Damage`]), flags, kwFlags) : typeMinMore;
       const packetMaxMore = build.game === 'poe1' ? globalMaxMore * skillDb.more(
         rollTypes.flatMap(type => [`${type}MaxDamage`, `Max${type}Damage`]), flags, kwFlags) : typeMaxMore;
-      rawMin += pMin * mult * packetMinMore;
-      rawMax += pMax * mult * packetMaxMore;
+      const pktMin = pMin * mult * packetMinMore;
+      const pktMax = pMax * mult * packetMaxMore;
+      const pktAvg = (pktMin + pktMax) / 2;
+      if (pktAvg > bestPacketAvgForType) {
+        bestPacketAvgForType = pktAvg;
+        bestPacketStatsForType = statNames;
+      }
+      rawMin += pktMin;
+      rawMax += pktMax;
     }
     const typeLuckyChance = isUnexcitingDmg
       ? 0
@@ -730,6 +775,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       const pen =
         skillDb.sum('BASE', `${dt}Penetration`, flags, kwFlags) +
         skillDb.sum('BASE', 'ElementalPenetration', flags, kwFlags);
+      enemyResistByType[dt] = Math.round(baseEnemyRes * 10) / 10;
+      penetrationByType[dt] = Math.round(pen * 10) / 10;
       const poe2MinPen =
         build.game === 'poe2'
           ? (skillDb.override('ElementalPenetrationMinimum', flags, kwFlags) ?? 0)
@@ -750,8 +797,10 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       const effBaseEnemyRes = hitsIgnoreNonNegEleRes ? Math.min(0, baseEnemyRes) : baseEnemyRes;
       const nonCritElePen = skillDb.sum('BASE', 'NonCritElePen', flags, kwFlags);
       const critElePen = build.game === 'poe1' ? skillDb.sum('BASE', [`Crit${dt}Penetration`, 'CritElementalPenetration'], flags, kwFlags) : 0;
+      let eleResMode: 'normal' | 'ignored' | 'crit_ignored' | 'inverted' | 'lowest' | 'highest' = 'normal';
       if (hitsIgnoreEleRes) {
         enemyFactor = 1;
+        eleResMode = 'ignored';
       } else if (hasRakiata || invertEleResChance > 0 || uniqueGearResult?.enemyResistLowestElement) {
         const resEval = computeEffectiveEnemyResistance(effBaseEnemyRes, {
           element: dt,
@@ -768,6 +817,10 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
           critChancePct: neverCrit || noCritExtra ? 0 : critChance,
         });
         enemyFactor = resEval.damageMult;
+        if (resEval.ignoredOnCrit && critChance >= 100) eleResMode = 'crit_ignored';
+        else if (resEval.inverted) eleResMode = 'inverted';
+        else if (resEval.usedLowest) eleResMode = 'lowest';
+        else if (resEval.ignoredOnCrit) eleResMode = 'crit_ignored';
       } else {
         const minPenFloor = poe2MinPen ?? 0;
         const nonCritRes =
@@ -787,6 +840,9 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
           const nonCritMult = Math.max(0.05, 1 - nonCritRes / 100);
           const critMult = Math.max(0.05, 1 - critRes / 100);
           enemyFactor = ((1 - critFrac) * nonCritMult + critFrac * critFactor * critMult) / effectiveCritMultiplier;
+          if (critIgnoresEleRes || (critIgnoresNonNegEleRes && effBaseEnemyRes > 0)) {
+            eleResMode = 'crit_ignored';
+          }
         } else {
           enemyFactor = 1 - nonCritRes / 100;
         }
@@ -797,7 +853,10 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       );
       if (ignoreEleResChance > 0) {
         enemyFactor = (1 - ignoreEleResChance) * enemyFactor + ignoreEleResChance;
+        if (ignoreEleResChance >= 1) eleResMode = 'ignored';
       }
+      effectiveEnemyResistByType[dt] = Math.round((1 - enemyFactor) * 1000) / 10;
+      resistModeByType[dt] = eleResMode;
     } else if (dt === 'Chaos') {
       typeDmgTakenInc += groupEnemyDb.sum('INC', 'ChaosDamageTaken', flags, kwFlags);
       typeDmgTakenMore *= groupEnemyDb.more('ChaosDamageTaken', flags, kwFlags);
@@ -810,14 +869,18 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         preUniqueRes?.enemyChaosResistOverride !== undefined
           ? preUniqueRes.enemyChaosResistOverride
           : Math.min(75, build.config.enemyChaosResist + curseChaosRes);
+      enemyResistByType[dt] = Math.round(baseChaosEnemyRes * 10) / 10;
+      penetrationByType[dt] = Math.round(chaosPen * 10) / 10;
       const hitsIgnoreChaosRes =
         skillDb.flag('IgnoreChaosResistance', flags, kwFlags) ||
         groupEnemyDb.flag('SelfIgnoreChaosResistance', flags, kwFlags);
       const usesLowestRes =
         build.game === 'poe1' &&
         skillDb.flag('ChaosDamageUsesLowestResistance', flags, kwFlags);
+      let chaosResMode: 'normal' | 'ignored' | 'crit_ignored' | 'inverted' | 'lowest' | 'highest' = 'normal';
       if (hitsIgnoreChaosRes) {
         enemyFactor = 1;
+        chaosResMode = 'ignored';
       } else if (
         usesLowestRes ||
         (build.game === 'poe1' && skillDb.flag('ChaosDamageUsesHighestResistance', flags, kwFlags))
@@ -848,6 +911,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         const lowest = candRes[0]!;
         const effRes = lowest.res - lowest.pen;
         enemyFactor = 1 - effRes / 100;
+        chaosResMode = usesLowestRes ? 'lowest' : 'highest';
       } else {
         const effRes = baseChaosEnemyRes - chaosPen;
         enemyFactor = 1 - effRes / 100;
@@ -858,9 +922,14 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       );
       if (ignoreChaosResChance > 0) {
         enemyFactor = (1 - ignoreChaosResChance) * enemyFactor + ignoreChaosResChance;
+        if (ignoreChaosResChance >= 1) chaosResMode = 'ignored';
       }
+      effectiveEnemyResistByType[dt] = Math.round((1 - enemyFactor) * 1000) / 10;
+      resistModeByType[dt] = chaosResMode;
     }
 
+    damageTakenIncByType[dt] = Math.round(typeDmgTakenInc * 10) / 10;
+    damageTakenMoreByType[dt] = Math.round(typeDmgTakenMore * 1000) / 1000;
     const finalMult =
       Math.max(0.05, enemyFactor) * Math.max(0, 1 + typeDmgTakenInc / 100) * typeDmgTakenMore;
     const min = rawMin * finalMult;
@@ -880,12 +949,30 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       average = (min + max) / 2;
     }
     damageByType[dt] = { min: Math.round(min), max: Math.round(max), average: Math.round(average * 100) / 100 };
+    if (average > dominantDamageAvg) {
+      dominantDamageAvg = average;
+      dominantDamageType = dt;
+      dominantPacketStatNames = bestPacketStatsForType;
+    }
     totalAvgHit += average;
   }
   return {
-    weaponBaseCrit, enemyCritBonus, hasDiamondShrine, totalAvgHit,
-    effectiveCritMultiplier, doubleDamageMult, critChance, preMitigationHitByType,
+    weaponBaseCrit, skillBaseCrit: resolvedSkillBaseCrit, baseCritChance: Math.round(baseCrit * 100) / 100,
+    critIncPct: Math.round(critInc * 10) / 10, critMoreMult: Math.round(critMore * 1000) / 1000,
+    enemyCritBonus, hasDiamondShrine, totalAvgHit,
+    effectiveCritMultiplier, doubleDamageMult,
+    doubleDamageChance: Math.round(effDoubleDamagePct * 10) / 10,
+    tripleDamageChance: Math.round(tripleDamagePct * 10) / 10,
+    preEffectiveCritChance, critChance, preMitigationHitByType,
     noCritExtra, critMultiplier, damageByType, rawPoe1CritMulti,
     isPoe1PerfectAgony,
+    ...(dominantDamageType ? { dominantDamageType } : {}),
+    dominantPacketStatNames,
+    enemyResistByType,
+    effectiveEnemyResistByType,
+    resistModeByType,
+    penetrationByType,
+    damageTakenIncByType,
+    damageTakenMoreByType,
   };
 }

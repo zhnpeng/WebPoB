@@ -77,6 +77,8 @@ export interface Poe2CritOptions {
 export interface Poe2CritResult {
   /** Resolved base crit chance % after overrides and flat additions. */
   baseCritChance: number;
+  /** Crit chance % after INC/MORE and cap, BEFORE Accuracy hit confirmation. */
+  preAccuracyCritChance: number;
   /** Crit chance % after INC/MORE, clamped to [0, 100], before Lucky/Bifurcated. */
   preLuckyCritChance: number;
   /** Crit chance % after Lucky, before Bifurcated. */
@@ -115,6 +117,7 @@ export function computePoe2CritMultiplier(opts: Poe2CritOptions): Poe2CritResult
   if (opts.neverCrit) {
     return {
       baseCritChance: 0,
+      preAccuracyCritChance: 0,
       preLuckyCritChance: 0,
       preBifurcateCritChance: 0,
       effectiveCritChance: 0,
@@ -150,6 +153,20 @@ export function computePoe2CritMultiplier(opts: Poe2CritOptions): Poe2CritResult
       : opts.critChanceCap !== undefined
         ? clamp(Math.min(rawCritChance, opts.critChanceCap), 0, 100)
         : clamp(rawCritChance, 0, 100);
+  const applyPostAccuracyRerolls = (basePct: number): number => {
+    let out = basePct;
+    if (opts.luckyCrit) {
+      out = (1 - Math.pow(1 - out / 100, 2)) * 100;
+    }
+    if (opts.bifurcatedCrit) {
+      out = (1 - Math.pow(1 - out / 100, 2)) * 100;
+    }
+    if (opts.inevitableCrits && out > 0) {
+      out = 100;
+    }
+    return out;
+  };
+  const preAccuracyCritChance = applyPostAccuracyRerolls(cappedCritChance);
   const preLuckyCritChance =
     opts.accuracyHitChancePct !== undefined && opts.critChanceOverride !== 100
       ? clamp(cappedCritChance * (opts.accuracyHitChancePct / 100), 0, 100)
@@ -188,6 +205,7 @@ export function computePoe2CritMultiplier(opts: Poe2CritOptions): Poe2CritResult
   if (opts.noCritMultiplier) {
     return {
       baseCritChance,
+      preAccuracyCritChance,
       preLuckyCritChance,
       preBifurcateCritChance,
       effectiveCritChance,
@@ -233,6 +251,7 @@ export function computePoe2CritMultiplier(opts: Poe2CritOptions): Poe2CritResult
 
   return {
     baseCritChance,
+    preAccuracyCritChance,
     preLuckyCritChance,
     preBifurcateCritChance,
     effectiveCritChance,

@@ -1416,4 +1416,103 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
       useWebPobStore.setState({ locale: prevLocale });
     }
   });
+
+  it('preserves XML structure when PoE 1 Tattoo self-closing <Override ... /> tags precede <Skills> and <Item>', async () => {
+    const rawXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<PathOfBuilding>',
+      '  <Build level="100" className="Ranger" ascendClassName="Deadeye" mainSocketGroup="1" />',
+      '  <Tree activeSpec="1">',
+      '    <Spec title="Default" treeVersion="3_30" nodes="50459,12412,20807">',
+      '      <Overrides>',
+      '        <Override nodeId="12412" dn="Tattoo of the Tasalio Scout" />',
+      '        <Override nodeId="20807" dn="Tattoo of the Ramako Makanga" />',
+      '        <Override nodeId="99999" dn="Custom Override">POESESSID=secret_override_val</Override>',
+      '      </Overrides>',
+      '    </Spec>',
+      '  </Tree>',
+      '  <Skills activeSkillSet="1">',
+      '    <SkillSet id="1">',
+      '      <Skill enabled="true" slot="Gloves">',
+      '        <Gem gemId="poe1_tornadoshot" nameSpec="Tornado Shot" level="20" quality="20" enabled="true" />',
+      '      </Skill>',
+      '    </SkillSet>',
+      '  </Skills>',
+      '  <Items activeItemSet="1">',
+      '    <Item id="1">',
+      'Rarity: RARE',
+      'Gripped Gloves',
+      'Note: token=secret_item_val',
+      'Socketed Gems are Supported by Level 25 Faster Attacks Support',
+      '    </Item>',
+      '  </Items>',
+      '  <Notes>secret note should be stripped</Notes>',
+      '</PathOfBuilding>',
+    ].join('\n');
+
+    const { deflateSync } = await import('node:zlib');
+    const rawCode = deflateSync(Buffer.from(rawXml, 'utf8'))
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+
+    const sanitizedCode = await verifyAndSanitizeServerPobCode(rawCode);
+    expect(sanitizedCode).toBeTruthy();
+
+    const sanitizedXml = decodePobCodeToXml(sanitizedCode!);
+    expect(sanitizedXml).toContain('<Override nodeId="12412" dn="Tattoo of the Tasalio Scout" />');
+    expect(sanitizedXml).toContain('<Override nodeId="20807" dn="Tattoo of the Ramako Makanga" />');
+    expect(sanitizedXml).toContain('<Skills activeSkillSet="1">');
+    expect(sanitizedXml).toContain('<Gem gemId="poe1_tornadoshot" nameSpec="Tornado Shot"');
+    expect(sanitizedXml).not.toContain('&lt;Skills');
+    expect(sanitizedXml).not.toContain('&lt;Gem');
+    expect(sanitizedXml).not.toContain('secret_override_val');
+    expect(sanitizedXml).not.toContain('secret_item_val');
+    expect(sanitizedXml).not.toContain('secret note should be stripped');
+    expect(sanitizedXml).toContain('Socketed Gems are Supported by Level 25 Faster Attacks Support');
+  });
+
+  it('handles quoted slash/gt attributes, closing-tag whitespace, and large self-closing whitespace in linear time', async () => {
+    const padding = ' '.repeat(80_000);
+    const rawXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<PathOfBuilding>',
+      '  <Build level="95" className="Ranger" mainSocketGroup="1" />',
+      '  <Tree activeSpec="1">',
+      '    <Spec title="Default" treeVersion="3_30" nodes="50459">',
+      '      <Overrides>',
+      `        <Override nodeId="12412" dn="Path/A > B" ${padding}/>`,
+      `        <Override nodeId='20807' dn='Single/Quote > Safe'>POESESSID=override_ws_secret</Override   >`,
+      '      </Overrides>',
+      '    </Spec>',
+      '  </Tree>',
+      '  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true"><Gem gemId="poe1_tornadoshot" nameSpec="Tornado Shot" level="20" quality="20" enabled="true" /></Skill></SkillSet></Skills>',
+      '  <Items activeItemSet="1">',
+      '    <Item id="1" note="a/b > c">Rarity: RARE\nTest Bow\nNote: token=item_ws_secret\n</Item\t >',
+      '  </Items>',
+      '</PathOfBuilding>',
+    ].join('\n');
+
+    const { deflateSync } = await import('node:zlib');
+    const rawCode = deflateSync(Buffer.from(rawXml, 'utf8'))
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+
+    const t0 = performance.now();
+    const sanitizedCode = await verifyAndSanitizeServerPobCode(rawCode);
+    const elapsedMs = performance.now() - t0;
+
+    expect(sanitizedCode).toBeTruthy();
+    expect(elapsedMs).toBeLessThan(1000);
+    const sanitizedXml = decodePobCodeToXml(sanitizedCode!);
+    expect(sanitizedXml).toContain('<Skills activeSkillSet="1">');
+    expect(sanitizedXml).not.toContain('&lt;Skills');
+    expect(sanitizedXml).not.toContain('override_ws_secret');
+    expect(sanitizedXml).not.toContain('item_ws_secret');
+    expect(sanitizedXml).toContain('</Override   >');
+    expect(sanitizedXml).toContain('</Item\t >');
+  });
 });

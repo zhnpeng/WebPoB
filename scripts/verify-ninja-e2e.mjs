@@ -4894,6 +4894,283 @@ The Effect of Chill on you is reversed
   });
 }
 
+async function verifyOffenceBreakdownProjectilesAndGloves(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const navButton = (label) =>
+      `Array.from(document.querySelectorAll('nav button')).find((b) => (b.textContent || '').trim() === ${JSON.stringify(label)})`;
+    const tsXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="100" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="Deadeye" mainSocketGroup="1" buildName="E2E: Tornado Shot 8L Gloves"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="2" nodes="50459,26067"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Gloves" label="Tornado Shot">
+        <Gem gemId="Metadata/Items/Gems/SkillGemTornadoShot" skillId="TornadoShot" nameSpec="Tornado Shot" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemIncreasedCriticalDamage" skillId="SupportIncreasedCriticalDamage" nameSpec="Increased Critical Damage" level="21" quality="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Gale Spine
+Spine Bow
+Quality: 20
+Implicits: 0
+200% increased Physical Damage
+Adds 30 to 60 Physical Damage
+25% increased Critical Strike Chance
+Bow Attacks fire 2 additional Arrows
++230 to Accuracy Rating
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Arrow Feather
+Sharktooth Arrow Quiver
+Quality: 0
+Implicits: 1
+Bow Attacks fire an additional Arrow
+Bow Attacks fire an additional Arrow
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Gale Crown
+Hubris Circlet
+Quality: 0
+Implicits: 1
+Tornado Shot fires 2 additional secondary Projectiles
+    </Item>
+    <Item id="4">
+Rarity: RARE
+Tempest Grip
+Gripped Gloves
+Quality: 20
+Implicits: 1
+Tornado Shot fires an additional secondary Projectile
+Socketed Gems are Supported by Level 25 Faster Attacks Support
+Socketed Gems are Supported by Level 25 Slower Projectiles Support
+Socketed Gems are Supported by Level 25 Faster Projectiles Support
+Socketed Attacks have +90% to Critical Strike Multiplier
+Socketed Gems have 16% more Attack and Cast Speed
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+      <Slot name="Helmet" itemId="3"/>
+      <Slot name="Gloves" itemId="4"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyLevel" number="84"/>
+      <Input name="enemyIsBoss" string="None"/>
+      <Input name="enemyArmour" number="61989"/>
+      <Input name="enemyEvasion" number="10143"/>
+      <Input name="customMods" string="+2% to Critical Strike Chance&#10;1200% increased Critical Strike Chance&#10;20% chance to deal Double Damage"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`;
+    const pobCode = deflateSync(Buffer.from(tsXml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+
+    // 1. Load in zh-CN and verify SidebarStats (Sheet vs Effective Crit, Accuracy, Projectiles + Secondary)
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${pobCode}` });
+    await waitForBrowser(cdp, `(() => {
+      const s = window.__WEBPOB_STATE__?.();
+      return document.documentElement?.lang === 'zh-CN' && s && !s.dataLoading && s.calcReady === true &&
+        s.build.game === 'poe1' && !s.build.id.startsWith('sample-');
+    })()`, 'Issue #9 PoE 1 TS 8L Gloves import (zh-CN)');
+    const beforeSnap = await settledCalcSnapshot(cdp);
+
+    // On mobile, SidebarStats is rendered inside the Stats tab or drawer; verify sidebar on desktop
+    if (!viewport.mobile) {
+      const sidebarCheck = await cdp.evaluate(`(() => {
+        const crit = document.querySelector('[data-testid="sidebar-crit-chance-row"]')?.textContent || '';
+        const hit = document.querySelector('[data-testid="sidebar-hit-chance-row"]')?.textContent || '';
+        const proj = document.querySelector('[data-testid="sidebar-projectiles-row"]')?.textContent || '';
+        const dd = document.querySelector('[data-testid="sidebar-double-damage-row"]')?.textContent || '';
+        return { crit, hit, proj, dd };
+      })()`);
+      if (!sidebarCheck.crit.includes('面板 100%')) {
+        issues.push(`Sidebar Crit row missing sheet crit sub-label "面板 100%", got: ${JSON.stringify(sidebarCheck.crit)}`);
+      }
+      if (!sidebarCheck.proj.includes('+6 次级')) {
+        issues.push(`Sidebar Projectiles row missing "+6 次级", got: ${JSON.stringify(sidebarCheck.proj)}`);
+      }
+      if (!sidebarCheck.dd.includes('20.0%')) {
+        issues.push(`Sidebar Double Damage row missing "20.0%", got: ${JSON.stringify(sidebarCheck.dd)}`);
+      }
+    }
+
+    // 2. SkillsTab: verify 8-link Gloves built-in supports & localized socketed bonus chips
+    await cdpClick(cdp, viewport, navButton('技能'), 'Skills tab (zh-CN)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="skill-group-pseudo-links"]'))`, 'Gloves pseudo-links panel');
+    const skillsCheck = await cdp.evaluate(`(() => {
+      const badge = document.querySelector('[data-testid="skill-group-item-supports-badge"]')?.textContent || '';
+      const rows = Array.from(document.querySelectorAll('[data-testid="item-granted-support-row"]')).map(el => ({
+        text: el.textContent || '',
+        applied: el.getAttribute('data-applied'),
+      }));
+      const chips = Array.from(document.querySelectorAll('[data-testid="item-socketed-bonus-chip"]')).map(el => el.textContent || '');
+      const panelText = document.querySelector('[data-testid="skill-group-pseudo-links"]')?.textContent || '';
+      const partOptions = Array.from(document.querySelectorAll('[data-testid="socketed-gem-row"] select option')).map(el => el.textContent || '');
+      return { badge, rows, chips, panelText, partOptions };
+    })()`);
+    if (!skillsCheck.badge.includes('+3')) {
+      issues.push(`SkillsTab item supports badge expected +3, got: ${JSON.stringify(skillsCheck.badge)}`);
+    }
+    if (skillsCheck.rows.length !== 3 || !skillsCheck.rows.every((r) => r.applied === 'true')) {
+      issues.push(`SkillsTab expected 3 active item-granted supports on Gloves, got: ${JSON.stringify(skillsCheck.rows)}`);
+    }
+    if (skillsCheck.chips.length < 2 || skillsCheck.panelText.includes('Gripped Gloves') || skillsCheck.panelText.includes('Socketed Gems have')) {
+      issues.push(`SkillsTab Gloves pseudo-links leaked English or missed chips: ${JSON.stringify(skillsCheck)}`);
+    }
+    if (!skillsCheck.partOptions.some((t) => t.includes('单支投射物'))) {
+      issues.push(`SkillsTab Tornado Shot part dropdown missing zh-CN label "单支投射物", got: ${JSON.stringify(skillsCheck.partOptions)}`);
+    }
+    await inspectFunctionalTab(cdp, `Issue #9 Skills Gloves 8L zh-CN (${viewport.name})`, issues);
+
+    // On Desktop, also verify zero horizontal overflow at 1280x800 on SkillsTab
+    if (!viewport.mobile) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await sleep(150);
+      await inspectFunctionalTab(cdp, 'Issue #9 Skills Gloves 8L zh-CN (1280x800)', issues);
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+      await sleep(150);
+    }
+
+    // 3. CalcsTab: verify Offence Multiplier Summary, Projectile card, Gloves banner, and Offence Breakdown inspector
+    await cdpClick(cdp, viewport, navButton('计算明细'), 'Calcs tab (zh-CN)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-offence-summary"]'))`, 'Calcs Offence Summary');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="breakdown-filter-offence"]')`, 'Filter Offence breakdowns');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="breakdown-row-offence"]').length >= 6`, 'Offence breakdown rows');
+    // Click Base & Added Damage row first to ensure zero raw `[Physical]`..`[Chaos]` provenance leaks
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('基础与附加点伤'))`, 'Select Flat Damage breakdown row');
+    await sleep(120);
+    const flatSourcesText = await cdp.evaluate(`document.querySelector('main')?.textContent || ''`);
+    if (/\[(Physical|Fire|Cold|Lightning|Chaos)\]/i.test(flatSourcesText)) {
+      issues.push('CalcsTab zh-CN Base & Added Damage sources leaked raw English damage-type tag [Physical..Chaos]');
+    }
+    // Click Critical Strike Chance row and verify sheet-vs-effective note
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('暴击几率'))`, 'Select Crit breakdown row');
+    await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes('面板暴击 100.0%')`, 'Crit sheet-vs-effective note');
+    const calcsCheck = await cdp.evaluate(`(() => {
+      const projCard = document.querySelector('[data-testid="calcs-projectile-card"]')?.textContent || '';
+      const banner = document.querySelector('[data-testid="calcs-item-supports-banner"]')?.textContent || '';
+      const note = document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '';
+      const offenceCount = document.querySelectorAll('[data-testid="breakdown-row-offence"]').length;
+      return { projCard, banner, note, offenceCount };
+    })()`);
+    if (!calcsCheck.projCard.includes('6 次级')) {
+      issues.push(`CalcsTab projectile card missing secondary count, got: ${JSON.stringify(calcsCheck.projCard)}`);
+    }
+    if (!calcsCheck.banner.includes('Lv.25')) {
+      issues.push(`CalcsTab active item-supports banner missing Lv.25, got: ${JSON.stringify(calcsCheck.banner)}`);
+    }
+    await inspectFunctionalTab(cdp, `Issue #9 Calcs Offence Breakdowns zh-CN (${viewport.name})`, issues);
+    if (!viewport.mobile) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await sleep(150);
+      await inspectFunctionalTab(cdp, 'Issue #9 Calcs Offence Breakdowns zh-CN (1280x800)', issues);
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+      await sleep(150);
+    }
+
+    // 4. ConfigTab: verify Enemy Evasion input + mismatch banner + one-click reset raises Hit Chance & DPS
+    await cdpClick(cdp, viewport, navButton('配置'), 'Config tab (zh-CN)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="reset-enemy-defences-btn"]'))`, 'Enemy defence mismatch reset button');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="reset-enemy-defences-btn"]')`, 'Reset Enemy Armour/Evasion to Normal Lv.84 preset');
+    await waitForBrowser(cdp, `Number(document.querySelector('[data-testid="config-enemy-evasion-input"]')?.value) === 8120`, 'Enemy evasion updated to 8120');
+    const afterReset = await settledCalcSnapshot(cdp);
+    if (!((afterReset.hitDps || 0) > (beforeSnap.hitDps || 0))) {
+      issues.push(`Expected resetting mismatched Pinnacle evasion (10143 -> 8120) to increase Hit DPS, got ${beforeSnap.hitDps} -> ${afterReset.hitDps}`);
+    }
+    await inspectFunctionalTab(cdp, `Issue #9 Config Enemy Evasion Reset zh-CN (${viewport.name})`, issues);
+
+    // 5. Verify zh-TW and en locales on the same Issue #9 build
+    for (const [lang, skillsNav, calcsNav, expectProjSub, expectCritNote] of [
+      ['zh-TW', '技能', '計算明細', '+6 次級', '面板暴擊 100.0%'],
+      ['en', 'Skills', 'Calcs', '+6 sec', 'Sheet Crit 100.0%'],
+    ]) {
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${lang}#pob=${pobCode}` });
+      await waitForBrowser(cdp, `(() => {
+        const s = window.__WEBPOB_STATE__?.();
+        return document.documentElement?.lang === '${lang}' && s && !s.dataLoading && s.calcReady === true &&
+          s.build.game === 'poe1' && !s.build.id.startsWith('sample-');
+      })()`, `Issue #9 PoE 1 TS 8L Gloves import (${lang})`);
+      if (!viewport.mobile) {
+        const sbProj = await cdp.evaluate(`document.querySelector('[data-testid="sidebar-projectiles-row"]')?.textContent || ''`);
+        if (!sbProj.includes(expectProjSub)) {
+          issues.push(`Sidebar Projectiles (${lang}) missing "${expectProjSub}", got: ${JSON.stringify(sbProj)}`);
+        }
+      }
+      await cdpClick(cdp, viewport, navButton(skillsNav), `Skills tab (${lang})`);
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="skill-group-pseudo-links"]'))`, `Gloves pseudo-links (${lang})`);
+      await inspectFunctionalTab(cdp, `Issue #9 Skills (${lang}, ${viewport.name})`, issues);
+
+      await cdpClick(cdp, viewport, navButton(calcsNav), `Calcs tab (${lang})`);
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-offence-summary"]'))`, `Calcs Offence Summary (${lang})`);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="breakdown-filter-offence"]')`, `Filter Offence breakdowns (${lang})`);
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => /(暴擊機率|Critical Strike Chance)/.test(el.textContent || ''))`, `Select Crit breakdown (${lang})`);
+      await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes(${JSON.stringify(expectCritNote)})`, `Crit sheet-vs-effective note (${lang})`);
+      await inspectFunctionalTab(cdp, `Issue #9 Calcs (${lang}, ${viewport.name})`, issues);
+    }
+
+    // 6. Verify PoE 2 offence breakdowns & zero false Sheet×Hit crit gap on a PoE 2 Lucky-crit spell
+    const poe2SpellXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" className="Sorceress" ascendClassName="Stormweaver" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="0_5" nodes=""/></Tree>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true" label="Spark">
+        <Gem gemId="poe2_spark" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyLightningResist" number="15"/>
+      <Input name="customMods" string="Your Critical Hit Chance is Lucky&#10;Damage Penetrates 30% Lightning Resistance"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`;
+    const poe2Code = deflateSync(Buffer.from(poe2SpellXml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe2Code}` });
+    await waitForBrowser(cdp, `(() => {
+      const s = window.__WEBPOB_STATE__?.();
+      return document.documentElement?.lang === 'zh-CN' && s && !s.dataLoading && s.calcReady === true &&
+        s.build.game === 'poe2' && !s.build.id.startsWith('sample-');
+    })()`, 'Issue #9 PoE 2 Lucky-crit Spell import (zh-CN)');
+    await cdpClick(cdp, viewport, navButton('计算明细'), 'PoE 2 Calcs tab (zh-CN)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-offence-summary"]'))`, 'PoE 2 Calcs Offence Summary');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="breakdown-filter-offence"]')`, 'PoE 2 Filter Offence breakdowns');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="breakdown-row-offence"]').length >= 5`, 'PoE 2 Offence breakdown rows');
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('暴击几率'))`, 'PoE 2 Select Crit breakdown row');
+    await sleep(120);
+    const poe2CritNote = await cdp.evaluate(`document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || ''`);
+    if (poe2CritNote.includes('面板暴击')) {
+      issues.push(`PoE 2 100%-hit Lucky Spell falsely displayed Sheet×Hit note: ${JSON.stringify(poe2CritNote)}`);
+    }
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('穿透与减抗'))`, 'PoE 2 Select Lightning Pen breakdown row');
+    await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes('最终抗性 0%')`, 'PoE 2 pen floor 0% note');
+    await inspectFunctionalTab(cdp, `Issue #9 PoE 2 Calcs Offence Breakdowns (${viewport.name})`, issues);
+
+    return {
+      beforeHitDps: beforeSnap.hitDps,
+      afterResetHitDps: afterReset.hitDps,
+      offenceRows: calcsCheck.offenceCount,
+    };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '', gameFilter = 'all') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -4940,6 +5217,8 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
       (port, viewport) => verifyTopbarAndSearchPolish(port, viewport)],
     ['both', 'fn-items-grouping-and-structured-workbench', 'Issue #6 Equipment Slot Grouping + Side-by-Side Workspace + Structured Affix Pools & Tier Quick-Picker (PoE 2 zh-TW & PoE 1 zh-CN, 1280/1440/390)',
       (port, viewport) => verifyItemsGroupingAndStructuredWorkbench(port, viewport)],
+    ['both', 'fn-issue9-offence-projectiles-gloves', 'Issue #9 Offence Breakdowns, Sheet vs Effective Crit, Projectiles + Secondary, 8L Gloves Pseudo-Links & Enemy Evasion Preset Sync (PoE 1 & PoE 2, zh-CN/zh-TW/en, 1440/1280/390)',
+      (port, viewport) => verifyOffenceBreakdownProjectilesAndGloves(port, viewport)],
   ];
   const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;
   if (only && !matchedOnly) throw new Error('Unknown functional check: ' + only);

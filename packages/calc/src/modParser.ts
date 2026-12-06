@@ -581,7 +581,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
     build: (_, src) => [mkMod('EnergyShieldIncreasedBySpellBlock', 'FLAG', true, src)],
   },
   {
-    pattern: /^Your Critical Strike Chance is Lucky$/i,
+    pattern: /^(?:Your )?Critical (?:Strike|Hit) Chance is Lucky$/i,
     build: (_, src) => [mkMod('CritChanceIsLucky', 'FLAG', true, src)],
   },
   {

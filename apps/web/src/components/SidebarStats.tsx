@@ -15,14 +15,22 @@ function StatRow({
   value,
   valueClass = 'text-zinc-100',
   sub,
+  title,
+  testId,
 }: {
   label: string;
   value: string;
   valueClass?: string;
   sub?: string;
+  title?: string;
+  testId?: string;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-2 py-0.5 text-xs">
+    <div
+      data-testid={testId}
+      title={title}
+      className="flex items-baseline justify-between gap-2 py-0.5 text-xs"
+    >
       <span className="text-zinc-400 truncate">{label}</span>
       <span className={`font-mono font-semibold tabular-nums whitespace-nowrap ${valueClass}`}>
         {value}
@@ -218,9 +226,101 @@ export function SidebarStats() {
           value={`${offence.speed.toFixed(2)} /s`}
           valueClass={offence.triggerRate !== undefined ? 'text-cyan-300' : 'text-zinc-100'}
         />
-        <StatRow label={t(locale, 'sidebar.critChance')} value={`${offence.critChance.toFixed(1)}%`} valueClass="text-yellow-300" />
+        {(() => {
+          const hasSheetCritGap =
+            offence.hitChance < 100 &&
+            offence.preEffectiveCritChance !== undefined &&
+            Math.abs(offence.preEffectiveCritChance - offence.critChance) >= 0.05;
+          const isLinearHitCrit =
+            hasSheetCritGap &&
+            Math.abs(
+              offence.preEffectiveCritChance! * (offence.hitChance / 100) - offence.critChance,
+            ) < 0.25;
+          const critSub = hasSheetCritGap
+            ? `(${uiText(locale, '面板', 'Sheet', '面板')} ${offence.preEffectiveCritChance!.toFixed(0)}%)`
+            : undefined;
+          const critTitle = hasSheetCritGap
+            ? isLinearHitCrit
+              ? uiText(
+                  locale,
+                  `有效暴击 ${offence.critChance.toFixed(1)}% = 面板暴击 ${offence.preEffectiveCritChance!.toFixed(1)}% × 命中率 ${offence.hitChance}%`,
+                  `Effective Crit ${offence.critChance.toFixed(1)}% = Sheet Crit ${offence.preEffectiveCritChance!.toFixed(1)}% × Hit Chance ${offence.hitChance}%`,
+                  `有效暴擊 ${offence.critChance.toFixed(1)}% = 面板暴擊 ${offence.preEffectiveCritChance!.toFixed(1)}% × 命中率 ${offence.hitChance}%`,
+                )
+              : uiText(
+                  locale,
+                  `满命中暴击 ${offence.preEffectiveCritChance!.toFixed(1)}% → 有效暴击 ${offence.critChance.toFixed(1)}%（命中率 ${offence.hitChance}%，含幸运/分岔重掷）`,
+                  `100%-Hit Crit ${offence.preEffectiveCritChance!.toFixed(1)}% → Effective ${offence.critChance.toFixed(1)}% (Hit Chance ${offence.hitChance}%, with Lucky/Bifurcated reroll)`,
+                  `滿命中暴擊 ${offence.preEffectiveCritChance!.toFixed(1)}% → 有效暴擊 ${offence.critChance.toFixed(1)}%（命中率 ${offence.hitChance}%，含幸運/分岔重擲）`,
+                )
+            : undefined;
+          return (
+            <StatRow
+              testId="sidebar-crit-chance-row"
+              label={t(locale, 'sidebar.critChance')}
+              value={`${offence.critChance.toFixed(1)}%`}
+              sub={critSub}
+              title={critTitle}
+              valueClass="text-yellow-300"
+            />
+          );
+        })()}
         <StatRow label={t(locale, 'sidebar.critMulti')} value={`${offence.critMultiplier}%`} valueClass="text-yellow-200" />
-        <StatRow label={t(locale, 'sidebar.hitChance')} value={`${offence.hitChance}%`} />
+        <StatRow
+          testId="sidebar-hit-chance-row"
+          label={t(locale, 'sidebar.hitChance')}
+          value={`${offence.hitChance}%`}
+          sub={
+            offence.cannotBeEvaded
+              ? `(${uiText(locale, '必中', "Can't Evade", '必中')})`
+              : offence.accuracyRating !== undefined
+                ? `(${fmtNum(offence.accuracyRating)})`
+                : undefined
+          }
+          title={
+            offence.cannotBeEvaded
+              ? uiText(locale, '攻击必中（无法被闪避）', "Hits can't be Evaded", '攻擊必中（無法被閃避）')
+              : offence.accuracyRating !== undefined && offence.enemyEvasion !== undefined
+                ? uiText(
+                    locale,
+                    `命中值 ${fmtNum(offence.accuracyRating)} vs 敌人闪避 ${fmtNum(offence.enemyEvasion)}`,
+                    `Accuracy ${fmtNum(offence.accuracyRating)} vs Enemy Evasion ${fmtNum(offence.enemyEvasion)}`,
+                    `命中值 ${fmtNum(offence.accuracyRating)} vs 敵人閃避 ${fmtNum(offence.enemyEvasion)}`,
+                  )
+                : undefined
+          }
+        />
+        {offence.projectileCount !== undefined && (
+          <StatRow
+            testId="sidebar-projectiles-row"
+            label={uiText(locale, '投射物数量', 'Projectiles', '投射物數量')}
+            value={`${offence.projectileCount}`}
+            sub={
+              (offence.secondaryProjectileCount ?? 0) > 0
+                ? `(+${offence.secondaryProjectileCount} ${uiText(locale, '次级', 'sec', '次級')})`
+                : undefined
+            }
+            title={
+              (offence.secondaryProjectileCount ?? 0) > 0
+                ? uiText(
+                    locale,
+                    `主投射物 ${offence.projectileCount} 支，每支分裂 ${offence.secondaryProjectileCount} 支次级投射物`,
+                    `${offence.projectileCount} primary projectiles, ${offence.secondaryProjectileCount} secondary each`,
+                    `主投射物 ${offence.projectileCount} 支，每支分裂 ${offence.secondaryProjectileCount} 支次級投射物`,
+                  )
+                : undefined
+            }
+            valueClass="text-cyan-300"
+          />
+        )}
+        {(offence.doubleDamageChance ?? 0) > 0 && (
+          <StatRow
+            testId="sidebar-double-damage-row"
+            label={uiText(locale, '双倍伤害几率', 'Double Damage', '雙倍傷害機率')}
+            value={`${offence.doubleDamageChance!.toFixed(1)}%`}
+            valueClass="text-amber-300"
+          />
+        )}
         <StatRow label={t(locale, 'sidebar.manaCost')} value={`${offence.manaCost}`} sub={`(${offence.manaPerSecond}/s)`} />
       </div>
 

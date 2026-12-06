@@ -73,43 +73,56 @@ export function assembleCalcOutput(
     defence.esLeechRate = Math.round(Math.min(rawEsLeech, capEsLeech));
   }
 
-  // 9. Build transparent Calcs Breakdown rows
-  const breakdowns: StatBreakdownRow[] = [
-    { label: 'Maximum Life', labelZh: '最大生命', ...lifeEval, total: life },
-    { label: 'Maximum Energy Shield', labelZh: '最大能量护盾', ...esEval, total: energyShield },
-    ...(ward > 0 ? [{ label: 'Ward', labelZh: '结界', ...wardEval, total: ward }] : []),
-    { label: 'Maximum Mana', labelZh: '最大魔力', ...manaEval, total: mana },
+  // 9. Build transparent Calcs Breakdown rows (Offence rows first, then Defence & Attributes)
+  const offenceRows: StatBreakdownRow[] = (offence.offenceBreakdowns ?? []).map((row) => ({
+    ...row,
+    category: row.category ?? 'offence',
+  }));
+  const defenceRows: StatBreakdownRow[] = [
+    { label: 'Maximum Life', labelZh: '最大生命', labelZhTw: '最大生命', category: 'defence', ...lifeEval, total: life },
+    { label: 'Maximum Energy Shield', labelZh: '最大能量护盾', labelZhTw: '最大能量護盾', category: 'defence', ...esEval, total: energyShield },
+    ...(ward > 0 ? [{ label: 'Ward', labelZh: '结界', labelZhTw: '結界', category: 'defence' as const, ...wardEval, total: ward }] : []),
+    { label: 'Maximum Mana', labelZh: '最大魔力', labelZhTw: '最大魔力', category: 'defence', ...manaEval, total: mana },
     ...(ruleset.supportsSpirit
-      ? [{ label: 'Spirit', labelZh: '精魂', ...spiritEval, total: spirit }]
+      ? [{ label: 'Spirit', labelZh: '精魂', labelZhTw: '精魂', category: 'defence' as const, ...spiritEval, total: spirit }]
       : []),
-    { label: 'Armour', labelZh: '护甲', ...armourEval, total: armour },
-    { label: 'Evasion Rating', labelZh: '闪避值', ...evasionEval, total: evasion },
-    { label: 'Strength', labelZh: '力量', ...strStat, total: str },
-    { label: 'Dexterity', labelZh: '敏捷', ...dexStat, total: dex },
-    { label: 'Intelligence', labelZh: '智慧', ...intStat, total: int },
+    { label: 'Armour', labelZh: '护甲', labelZhTw: '護甲', category: 'defence', ...armourEval, total: armour },
+    { label: 'Evasion Rating', labelZh: '闪避值', labelZhTw: '閃避值', category: 'defence', ...evasionEval, total: evasion },
+    { label: 'Strength', labelZh: '力量', labelZhTw: '力量', category: 'defence', ...strStat, total: str },
+    { label: 'Dexterity', labelZh: '敏捷', labelZhTw: '敏捷', category: 'defence', ...dexStat, total: dex },
+    { label: 'Intelligence', labelZh: '智慧', labelZhTw: '智慧', category: 'defence', ...intStat, total: int },
     ...(build.game === 'poe1' && setup.preUniqueRes.crystallisedOmniscienceActive
       ? [
           {
             label: 'Omniscience',
             labelZh: '全知',
             labelZhTw: '全知',
+            category: 'defence' as const,
             ...db.calcStat('Omniscience'),
             total: defence.omniscience ?? setup.preUniqueRes.omniscienceTotal,
           },
         ]
       : []),
-    { label: 'Movement Speed (%)', labelZh: '移动速度 (%)', ...moveSpeedEval, total: defence.movementSpeedPct },
+    { label: 'Movement Speed (%)', labelZh: '移动速度 (%)', labelZhTw: '移動速度 (%)', category: 'defence', unit: '%' as const, ...moveSpeedEval, total: defence.movementSpeedPct },
     ...(momPct > 0
       ? [
           {
             label: 'Mind Over Matter (%)',
             labelZh: '心灵升华魔力承伤 (%)',
+            labelZhTw: '心靈昇華魔力承傷 (%)',
+            category: 'defence' as const,
+            unit: '%' as const,
             ...db.calcStat('DamageTakenFromManaBeforeLife'),
             total: momPct,
           },
         ]
       : []),
   ];
+  const breakdowns: StatBreakdownRow[] = [...offenceRows, ...defenceRows];
+  // Avoid duplicating breakdown arrays inside `offence` once assembled into `CalcOutput.breakdowns`
+  const cleanOffence: CalcOffenceOutput = offence.offenceBreakdowns
+    ? { ...offence, offenceBreakdowns: undefined }
+    : offence;
 
   // Exclude start node and ascendancy nodes from main passive point count (just like PoB)
   const startNodeId = tree.classStartNodeIds[build.classId];
@@ -135,7 +148,7 @@ export function assembleCalcOutput(
 
   return {
     game: build.game,
-    offence,
+    offence: cleanOffence,
     defence,
     breakdowns,
     allocatedPoints,

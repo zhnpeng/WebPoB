@@ -558,6 +558,135 @@ function escapeXmlEntities(str: string): string {
  * 3. Decodes XML entities in free-text attributes (`string`, `title`, `dn`, `label`, `source`, `name`)
  *    and `<Item>` / `<Override>` bodies BEFORE semantic redaction, then re-encodes XML entities.
  */
+function isXmlAsciiWhitespace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n';
+}
+
+function isXmlTagNameDelimiter(ch: string | undefined): boolean {
+  return ch === undefined || ch === '>' || ch === '/' || isXmlAsciiWhitespace(ch);
+}
+
+/**
+ * Linear-time O(N) XML scanner for non-self-closing `<Item>...</Item>` and `<Override>...</Override>` text bodies.
+ * - Handles single- and double-quoted attribute values (including `/` and `>` inside quotes).
+ * - Skips self-closing tags such as PoE 1 Tattoo `<Override nodeId="12412" dn="Tattoo ..." />`.
+ * - Matches closing tags case-insensitively with optional XML whitespace (`</Item  >`, `</Override\t>`).
+ * - Avoids quadratic regex backtracking on large or malformed inputs.
+ */
+function redactItemAndOverrideBodies(xml: string): string {
+  const len = xml.length;
+  const out: string[] = [];
+  let cursor = 0;
+  let i = 0;
+  let noMoreCloseItem = false;
+  let noMoreCloseOverride = false;
+
+  while (i < len) {
+    const lt = xml.indexOf('<', i);
+    if (lt < 0) break;
+
+    let tagName: 'item' | 'override' | null = null;
+    let nameEnd = -1;
+    if (
+      lt + 9 <= len &&
+      xml.slice(lt + 1, lt + 9).toLowerCase() === 'override' &&
+      isXmlTagNameDelimiter(xml[lt + 9])
+    ) {
+      tagName = 'override';
+      nameEnd = lt + 9;
+    } else if (
+      lt + 5 <= len &&
+      xml.slice(lt + 1, lt + 5).toLowerCase() === 'item' &&
+      isXmlTagNameDelimiter(xml[lt + 5])
+    ) {
+      tagName = 'item';
+      nameEnd = lt + 5;
+    }
+
+    if (!tagName) {
+      i = lt + 1;
+      continue;
+    }
+
+    if ((tagName === 'item' && noMoreCloseItem) || (tagName === 'override' && noMoreCloseOverride)) {
+      i = nameEnd;
+      continue;
+    }
+
+    // Scan opening tag attributes until unquoted `>`
+    let j = nameEnd;
+    let quote: '"' | "'" | null = null;
+    let foundGt = false;
+    while (j < len) {
+      const ch = xml[j]!;
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        foundGt = true;
+        break;
+      }
+      j++;
+    }
+    if (!foundGt) {
+      break;
+    }
+
+    // Check whether the opening tag is self-closing (`/>`, outside attribute quotes)
+    let prev = j - 1;
+    while (prev >= nameEnd && isXmlAsciiWhitespace(xml[prev]!)) prev--;
+    if (prev >= nameEnd && xml[prev] === '/') {
+      i = j + 1;
+      continue;
+    }
+
+    const openTagEnd = j + 1;
+    const tagLen = tagName.length;
+    let searchPos = openTagEnd;
+    let closeStart = -1;
+    let closeEnd = -1;
+    while (searchPos < len) {
+      const idx = xml.indexOf('</', searchPos);
+      if (idx < 0) break;
+      if (
+        idx + 2 + tagLen <= len &&
+        xml.slice(idx + 2, idx + 2 + tagLen).toLowerCase() === tagName
+      ) {
+        let k = idx + 2 + tagLen;
+        while (k < len && isXmlAsciiWhitespace(xml[k]!)) k++;
+        if (k < len && xml[k] === '>') {
+          closeStart = idx;
+          closeEnd = k + 1;
+          break;
+        }
+      }
+      searchPos = idx + 2;
+    }
+
+    if (closeStart < 0) {
+      if (tagName === 'item') noMoreCloseItem = true;
+      else noMoreCloseOverride = true;
+      i = openTagEnd;
+      continue;
+    }
+
+    out.push(xml.slice(cursor, openTagEnd));
+    const body = xml.slice(openTagEnd, closeStart);
+    const decoded = unescapeXmlEntities(body);
+    const redacted = redactFeedbackText(decoded);
+    out.push(escapeXmlEntities(redacted));
+    out.push(xml.slice(closeStart, closeEnd));
+    cursor = closeEnd;
+    i = closeEnd;
+  }
+
+  if (cursor < len) {
+    out.push(xml.slice(cursor));
+  }
+  return out.join('');
+}
+
 function sanitizePobXmlEntityAware(xml: string): string | null {
   const trimmed = xml.trim();
   if (/<!DOCTYPE\b|<!ENTITY\b/i.test(trimmed)) {
@@ -590,15 +719,9 @@ function sanitizePobXmlEntityAware(xml: string): string | null {
     },
   );
 
-  // Decode -> redact -> re-encode `<Item>` and `<Override>` text bodies
-  out = out.replace(
-    /(<(?:Item|Override)\b[^>]*>)([\s\S]*?)(<\/(?:Item|Override)>)/gi,
-    (_m, openTag: string, body: string, closeTag: string) => {
-      const decoded = unescapeXmlEntities(body);
-      const redacted = redactFeedbackText(decoded);
-      return `${openTag}${escapeXmlEntities(redacted)}${closeTag}`;
-    },
-  );
+  // Decode -> redact -> re-encode non-self-closing `<Item>...</Item>` and `<Override>...</Override>` text bodies
+  // in linear time without regex backtracking or matching self-closing Tattoo `<Override ... />` tags.
+  out = redactItemAndOverrideBodies(out);
 
   return out;
 }

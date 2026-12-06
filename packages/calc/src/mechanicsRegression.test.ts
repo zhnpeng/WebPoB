@@ -36,6 +36,7 @@ import {
   hasCantUseBodyArmour,
   parseModLine,
   resolvePoe2ItemLocalRuneLines,
+  resolveSkillGroupPseudoLinks,
 } from './index.js';
 import { computeNodePowerBatch } from './calcBreakdown.js';
 import { ModFlag, type Build, type Item, type GemDefinition, type CompiledGemMod } from '@webpob/core';
@@ -9466,6 +9467,477 @@ Implicits: 2
       expect(plainPoe2.defence.omniscience).toBeUndefined();
       expect(plainPoe2.defence.omniscienceResBonus).toBeUndefined();
       expect(plainPoe2.defence.omnisciencePenBonus).toBeUndefined();
+    });
+
+    it('parses Tornado Shot secondary projectiles, exposes sheet vs effective crit & accuracy, and populates offence breakdowns + Gloves pseudo-links (PoE 1 & PoE 2)', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      registerGemsData(
+        'poe1',
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8')) as CompactGemsPayload,
+      );
+      registerBaseItems(
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-bases.json'), 'utf8')) as CompactBaseItemsPayload,
+      );
+      const poe1Base = createEmptyBuild('poe1');
+      const bowItem: Item = {
+        id: 'bow_ts',
+        name: 'Gale Spine',
+        baseName: 'Spine Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 20,
+        implicits: [],
+        explicits: [
+          '150% increased Physical Damage',
+          'Adds 20 to 40 Physical Damage',
+          '25% increased Critical Strike Chance',
+          'Bow Attacks fire 2 additional Arrows',
+          '+200 to Accuracy Rating',
+        ],
+      };
+      const quiverItem: Item = {
+        id: 'quiver_ts',
+        name: 'Arrow Feather',
+        baseName: 'Sharktooth Arrow Quiver',
+        rarity: 'RARE',
+        slotType: 'Weapon 2',
+        quality: 0,
+        implicits: ['Bow Attacks fire an additional Arrow'],
+        explicits: ['Bow Attacks fire an additional Arrow'],
+      };
+      const helmetWithSecondary: Item = {
+        id: 'helm_ts',
+        name: 'Gale Crown',
+        baseName: 'Hubris Circlet',
+        rarity: 'RARE',
+        slotType: 'Helmet',
+        quality: 0,
+        implicits: ['Tornado Shot fires 2 additional secondary Projectiles'],
+        explicits: [],
+      };
+      const gloves8Link: Item = {
+        id: 'gloves_ts_8l',
+        name: 'Tempest Grip',
+        baseName: 'Gripped Gloves',
+        rarity: 'RARE',
+        slotType: 'Gloves',
+        quality: 20,
+        implicits: ['Tornado Shot fires an additional secondary Projectile'],
+        explicits: [
+          'Socketed Gems are Supported by Level 25 Faster Attacks Support',
+          'Socketed Gems are Supported by Level 25 Slower Projectiles Support',
+          'Socketed Gems are Supported by Level 25 Faster Projectiles Support',
+          'Socketed Attacks have +90% to Critical Strike Multiplier',
+          'Socketed Gems have 16% more Attack and Cast Speed',
+        ],
+      };
+      const makeTsBuild = (opts: { skillPart?: number; withSecondaryEnchants?: boolean }): Build => ({
+        ...poe1Base,
+        level: 95,
+        classId: 'Ranger',
+        ascendancyId: 'Deadeye',
+        items: {
+          bow_ts: bowItem,
+          quiver_ts: quiverItem,
+          ...(opts.withSecondaryEnchants !== false ? { helm_ts: helmetWithSecondary } : {}),
+          gloves_ts_8l: opts.withSecondaryEnchants !== false
+            ? gloves8Link
+            : { ...gloves8Link, implicits: [] },
+        },
+        equipped: {
+          'Weapon 1': 'bow_ts',
+          'Weapon 2': 'quiver_ts',
+          ...(opts.withSecondaryEnchants !== false ? { Helmet: 'helm_ts' } : {}),
+          Gloves: 'gloves_ts_8l',
+        },
+        skills: [
+          {
+            id: 'sg_gloves_ts',
+            label: 'Gloves Tornado Shot',
+            slot: 'Gloves',
+            enabled: true,
+            gems: [
+              {
+                instanceId: 'g_ts',
+                gemId: 'poe1_tornadoshot',
+                level: 20,
+                quality: 20,
+                enabled: true,
+                ...(opts.skillPart ? { skillPart: opts.skillPart } : {}),
+              },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_gloves_ts',
+        config: {
+          ...poe1Base.config,
+          enemyIsBoss: 'None',
+          enemyLevel: 84,
+          enemyFireResist: 0,
+          enemyColdResist: 0,
+          enemyLightningResist: 0,
+          enemyChaosResist: 0,
+          enemyArmour: 0,
+          enemyEvasion: 10143,
+          customMods: [
+            '+1200 to Accuracy Rating',
+            '+2% to Critical Strike Chance',
+            '1200% increased Critical Strike Chance',
+            '20% chance to deal Double Damage',
+          ].join('\n'),
+        },
+      });
+
+      const part1Out = calculateBuild(makeTsBuild({ skillPart: 1, withSecondaryEnchants: true }));
+      // 1. Primary (1 base + 2 Bow + 2 Quiver = 5) & Secondary Projectiles (3 base + 2 Helmet + 1 Gloves = 6)
+      expect(part1Out.offence.projectileCount).toBe(5);
+      expect(part1Out.offence.secondaryProjectileCount).toBe(6);
+
+      // 2. Sheet (pre-effective) crit is capped at 100%, while effective crit = 100% * hitChance (< 100%)
+      expect(part1Out.offence.hitChance).toBeLessThan(100);
+      expect(part1Out.offence.hitChance).toBeGreaterThan(50);
+      expect(part1Out.offence.preEffectiveCritChance).toBe(100);
+      expect(part1Out.offence.critChance).toBeCloseTo(part1Out.offence.hitChance, 1);
+      expect(part1Out.offence.accuracyRating).toBeGreaterThan(0);
+      expect(part1Out.offence.enemyEvasion).toBe(10143);
+      expect(part1Out.offence.doubleDamageChance).toBe(20);
+
+      // 3. Part 2 ("Combined Average Projectiles") scales up when Helmet (+2) & Gloves (+1) secondary projectiles are present
+      const part2Base = calculateBuild(makeTsBuild({ skillPart: 2, withSecondaryEnchants: false }));
+      const part2Ench = calculateBuild(makeTsBuild({ skillPart: 2, withSecondaryEnchants: true }));
+      expect(part2Base.offence.secondaryProjectileCount).toBe(3);
+      expect(part2Ench.offence.secondaryProjectileCount).toBe(6);
+      // With 5 primary arrows: base mult = 1 + 0.6*5 = 4.0 vs enchanted mult = 1 + 1.0*5 = 6.0 (exact 1.5x ratio!)
+      expect(part2Ench.offence.hitDps / part2Base.offence.hitDps).toBeCloseTo(1.5, 2);
+
+      // 4. Gloves 8-link pseudo-links are reported in offenceSummary & offence breakdown provenance
+      expect(part1Out.offence.offenceSummary?.itemGrantedSupports).toHaveLength(3);
+      expect(part1Out.offence.offenceSummary?.itemGrantedSupports?.every((s) => s.applied)).toBe(true);
+      const offenceRows = part1Out.breakdowns.filter((b) => b.category === 'offence');
+      expect(offenceRows.length).toBeGreaterThanOrEqual(7);
+      const critRow = offenceRows.find((b) => b.label === 'Critical Strike Chance');
+      expect(critRow?.note).toContain('Sheet Crit 100.0%');
+      expect(critRow?.noteZh).toContain('面板暴击 100.0%');
+      const accRow = offenceRows.find((b) => b.label === 'Accuracy Rating');
+      expect(accRow?.total).toBe(part1Out.offence.accuracyRating);
+      expect(accRow?.noteZh).toContain('10,143');
+      const projRow = offenceRows.find((b) => b.label === 'Projectile Count');
+      expect(projRow?.total).toBe(5);
+      const secProjRow = offenceRows.find((b) => b.label === 'Secondary Projectiles');
+      expect(secProjRow?.total).toBe(6);
+      const speedRow = offenceRows.find((b) => b.label === 'Attack Speed');
+      expect(speedRow?.sources.some((s) => /Faster Attacks \(Gloves Lv\.25\)/.test(s.source))).toBe(true);
+      const dmgScaleRow = offenceRows.find((b) => b.label.includes('Damage Scaling'));
+      expect(dmgScaleRow?.sources.some((s) => /Slower Projectiles \(Gloves Lv\.25\)/.test(s.source))).toBe(true);
+
+      // 5. PoE 2 parity: attack/projectile builds also emit offence telemetry & offence breakdowns
+      const poe2Sample = createSamplePoe2Build();
+      const poe2Out = calculateBuild(poe2Sample);
+      expect(poe2Out.offence.preEffectiveCritChance).toBeDefined();
+      expect(poe2Out.breakdowns.some((b) => b.category === 'offence')).toBe(true);
+      expect(poe2Out.breakdowns.some((b) => b.category === 'defence')).toBe(true);
+    });
+
+    it('keeps resolveSkillGroupPseudoLinks strictly aligned with engine for incompatible supports, effective socketed levels, and Squire', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      registerGemsData(
+        'poe1',
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8')) as CompactGemsPayload,
+      );
+      registerBaseItems(
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-bases.json'), 'utf8')) as CompactBaseItemsPayload,
+      );
+
+      const poe1Base = createEmptyBuild('poe1');
+      const bowItem: Item = {
+        id: 'bow_compat',
+        name: 'Test Bow',
+        baseName: 'Spine Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 20,
+        implicits: [],
+        explicits: ['150% increased Physical Damage'],
+      };
+      // Gloves with:
+      // 1) Unscoped Faster Casting Support Lv.20 -> incompatible with Tornado Shot (Attack)
+      // 2) Faster Attacks Support Lv.20 + `+2 to Level of Socketed Support Gems` -> beaten by socketed Lv.19 Faster Attacks (eff Lv.21!)
+      // 3) Slower Projectiles Support Lv.25 -> active!
+      const glovesItem: Item = {
+        id: 'gloves_compat',
+        name: 'Test Gloves',
+        baseName: 'Gripped Gloves',
+        rarity: 'RARE',
+        slotType: 'Gloves',
+        quality: 20,
+        implicits: [],
+        explicits: [
+          '+2 to Level of Socketed Support Gems',
+          'Socketed Gems are Supported by Level 20 Faster Casting Support',
+          'Socketed Gems are Supported by Level 20 Faster Attacks Support',
+          'Socketed Gems are Supported by Level 25 Slower Projectiles Support',
+        ],
+      };
+      const buildCompat: Build = {
+        ...poe1Base,
+        level: 95,
+        classId: 'Ranger',
+        items: { bow_compat: bowItem, gloves_compat: glovesItem },
+        equipped: { 'Weapon 1': 'bow_compat', Gloves: 'gloves_compat' },
+        skills: [
+          {
+            id: 'sg_compat',
+            label: 'TS Gloves',
+            slot: 'Gloves',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_ts', gemId: 'poe1_tornadoshot', level: 20, quality: 20, enabled: true },
+              { instanceId: 'g_fa19', gemId: 'poe1_supportfasterattacks', level: 19, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_compat',
+      };
+
+      const engineOut = calculateBuild(buildCompat);
+      const engineSupports = engineOut.offence.offenceSummary?.itemGrantedSupports ?? [];
+      const uiReport = resolveSkillGroupPseudoLinks(buildCompat, buildCompat.skills[0]!);
+
+      expect(uiReport.supports).toHaveLength(3);
+      expect(engineSupports).toHaveLength(3);
+      for (let i = 0; i < 3; i++) {
+        expect(uiReport.supports[i]!.applied).toBe(engineSupports[i]!.applied);
+        expect(uiReport.supports[i]!.inactiveReason).toBe(engineSupports[i]!.inactiveReason);
+      }
+      const fc = uiReport.supports.find((s) => /faster\s+casting/i.test(s.name.en));
+      expect(fc?.applied).toBe(false);
+      expect(fc?.inactiveReason).toBe('incompatible');
+      const fa = uiReport.supports.find((s) => /faster\s+attacks/i.test(s.name.en));
+      expect(fa?.applied).toBe(false);
+      expect(fa?.inactiveReason).toBe('higher_socketed');
+      const sp = uiReport.supports.find((s) => /slower\s+projectiles/i.test(s.name.en));
+      expect(sp?.applied).toBe(true);
+
+      // The Squire bridging an incompatible Spell support (Faster Casting) + compatible Attack support (Faster Attacks) into Weapon 1
+      const claw: Item = {
+        id: 'claw_sq',
+        name: 'Test Claw',
+        baseName: 'Imperial Claw',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 20,
+        implicits: [],
+        explicits: ['150% increased Physical Damage'],
+      };
+      const squire: Item = {
+        id: 'shield_squire',
+        name: 'The Squire',
+        baseName: 'Elegant Round Shield',
+        rarity: 'UNIQUE',
+        slotType: 'Weapon 2',
+        quality: 20,
+        implicits: [],
+        explicits: ['Socketed Support Gems can also Support Skills from your Main Hand'],
+      };
+      const buildSquire: Build = {
+        ...poe1Base,
+        level: 95,
+        classId: 'Ranger',
+        items: { claw_sq: claw, shield_squire: squire },
+        equipped: { 'Weapon 1': 'claw_sq', 'Weapon 2': 'shield_squire' },
+        skills: [
+          {
+            id: 'sg_mh',
+            label: 'MH Attack',
+            slot: 'Weapon 1',
+            enabled: true,
+            gems: [{ instanceId: 'g_cy', gemId: 'poe1_cyclone', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_sq',
+            label: 'Squire Supports',
+            slot: 'Weapon 2',
+            enabled: true,
+            gems: [
+              { instanceId: 'sq_fc', gemId: 'poe1_supportfastercasting', level: 20, quality: 0, enabled: true },
+              { instanceId: 'sq_fa', gemId: 'poe1_supportfasterattacks', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_mh',
+      };
+      const squireReport = resolveSkillGroupPseudoLinks(buildSquire, buildSquire.skills[0]!);
+      expect(squireReport.squireBridgedSupports).toHaveLength(2);
+      const sqFc = squireReport.squireBridgedSupports.find((s) => /faster\s+casting/i.test(s.name.en));
+      const sqFa = squireReport.squireBridgedSupports.find((s) => /faster\s+attacks/i.test(s.name.en));
+      expect(sqFc?.applied).toBe(false);
+      expect(sqFc?.inactiveReason).toBe('incompatible');
+      expect(sqFa?.applied).toBe(true);
+    });
+
+    it('computes PoE 2 Lucky/Bifurcated crit without false Sheet*Hit equations, attributes Spell base crit accurately, and reports exact capped/floored/ignored/inverted resistance notes', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      registerGemsData(
+        'poe1',
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8')) as CompactGemsPayload,
+      );
+      registerGemsData(
+        'poe2',
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8')) as CompactGemsPayload,
+      );
+
+      // 1. PoE 2 Spell with Lucky Crit & distinct weapon crit vs spell base crit
+      const poe2SpellBase = createEmptyBuild('poe2');
+      const wand: Item = {
+        id: 'poe2_wand',
+        name: 'Crit Wand',
+        baseName: 'Withered Wand',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['+10% to Spell Critical Hit Chance'],
+        weaponStats: {
+          weaponType: 'Wand',
+          twoHanded: false,
+          physicalMin: 10,
+          physicalMax: 20,
+          attacksPerSecond: 1.4,
+          critChance: 12.5,
+        },
+      };
+      const poe2SpellBuild: Build = {
+        ...poe2SpellBase,
+        level: 90,
+        classId: 'Sorceress',
+        items: { poe2_wand: wand },
+        equipped: { 'Weapon 1': 'poe2_wand' },
+        skills: [
+          {
+            id: 'sg_spark',
+            label: 'Spark',
+            enabled: true,
+            gems: [{ instanceId: 'g_spark', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_spark',
+        config: {
+          ...poe2SpellBase.config,
+          enemyLightningResist: 15,
+          customMods: [
+            'Your Critical Hit Chance is Lucky',
+            'Damage Penetrates 30% Lightning Resistance',
+          ].join('\n'),
+        },
+      };
+      const poe2SpellOut = calculateBuild(poe2SpellBuild);
+      // Spell hits always have 100% hit chance, so preEffectiveCritChance === critChance even with Lucky Crit!
+      expect(poe2SpellOut.offence.preEffectiveCritChance).toBeCloseTo(poe2SpellOut.offence.critChance, 2);
+      const poe2CritRow = poe2SpellOut.breakdowns.find((b) => b.label === 'Critical Strike Chance');
+      expect(poe2CritRow?.note).toBeUndefined();
+      const baseSpellCritSrc = poe2CritRow?.sources.find((s) => s.source === 'Skill Base Crit Chance');
+      expect(baseSpellCritSrc).toBeDefined();
+      expect(Number(baseSpellCritSrc?.value)).not.toBe(12.5); // Must use Spark's own base crit, not wand's 12.5% weapon crit!
+      // PoE 2 pen floor (0%): 15% Enemy Lightning Res with 30% Pen -> Effective 0%, NOT -15%!
+      const poe2PenRow = poe2SpellOut.breakdowns.find((b) => b.label === 'Lightning Penetration & Enemy Res');
+      expect(poe2PenRow?.note).toContain('Effective 0%');
+      expect(poe2PenRow?.note).toContain('PoE 2 pen floor');
+
+      // 2. PoE 2 Attack with <100% hit + Lucky Crit -> non-linear note (NOT Sheet × Hit = Effective!)
+      const poe2Bow: Item = {
+        id: 'poe2_bow',
+        name: 'Test Bow',
+        baseName: 'Dualstring Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['100% increased Physical Damage'],
+        weaponStats: {
+          weaponType: 'Bow',
+          twoHanded: true,
+          physicalMin: 100,
+          physicalMax: 200,
+          attacksPerSecond: 1.4,
+          critChance: 10,
+        },
+      };
+      const poe2LuckyAtk: Build = {
+        ...poe2SpellBase,
+        level: 90,
+        classId: 'Ranger',
+        items: { poe2_bow: poe2Bow },
+        equipped: { 'Weapon 1': 'poe2_bow' },
+        skills: [
+          {
+            id: 'sg_la',
+            label: 'Lightning Arrow',
+            enabled: true,
+            gems: [{ instanceId: 'g_la', gemId: 'poe2_lightningarrow', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_la',
+        config: {
+          ...poe2SpellBase.config,
+          enemyEvasion: 25000,
+          customMods: [
+            '400% increased Critical Hit Chance',
+            'Your Critical Hit Chance is Lucky',
+          ].join('\n'),
+        },
+      };
+      const poe2LuckyAtkOut = calculateBuild(poe2LuckyAtk);
+      expect(poe2LuckyAtkOut.offence.hitChance).toBeLessThan(100);
+      expect(poe2LuckyAtkOut.offence.preEffectiveCritChance!).toBeGreaterThan(poe2LuckyAtkOut.offence.critChance);
+      const poe2AtkCritRow = poe2LuckyAtkOut.breakdowns.find((b) => b.label === 'Critical Strike Chance');
+      expect(poe2AtkCritRow?.note).toContain('Lucky/Bifurcated');
+      expect(poe2AtkCritRow?.note).not.toContain('× Hit Chance');
+
+      // 3. PoE 1 Overcapped 90% enemy res (capped at 75%), IgnoreElementalResistances, and InvertEnemyEleRes
+      const poe1FireBase = createEmptyBuild('poe1');
+      const makeFireSpell = (enemyFireResist: number, customMods: string): Build => ({
+        ...poe1FireBase,
+        level: 90,
+        classId: 'Witch',
+        skills: [
+          {
+            id: 'sg_fb',
+            label: 'Fireball',
+            enabled: true,
+            gems: [{ instanceId: 'g_fb', gemId: 'poe1_fireball', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_fb',
+        config: {
+          ...poe1FireBase.config,
+          enemyFireResist,
+          customMods,
+        },
+      });
+
+      const overcapOut = calculateBuild(makeFireSpell(90, 'Damage Penetrates 20% Fire Resistance'));
+      const overcapPen = overcapOut.breakdowns.find((b) => b.label === 'Fire Penetration & Enemy Res');
+      expect(overcapPen?.note).toContain('capped 75%');
+      expect(overcapPen?.note).toContain('Effective 55%');
+
+      const ignoreOut = calculateBuild(
+        makeFireSpell(
+          50,
+          [
+            '+10% to Critical Strike Chance',
+            '1200% increased Critical Strike Chance',
+            'Critical Strikes ignore Enemy Monster Elemental Resistances',
+          ].join('\n'),
+        ),
+      );
+      const ignorePen = ignoreOut.breakdowns.find((b) => b.label === 'Fire Penetration & Enemy Res');
+      expect(ignorePen?.note).toContain('Crits Ignore Res');
+      expect(ignorePen?.note).toContain('Effective 0%');
+
+      const invertOut = calculateBuild(makeFireSpell(50, 'Hits treat Enemy Monster Elemental Resistance values as inverted'));
+      const invertPen = invertOut.breakdowns.find((b) => b.label === 'Fire Penetration & Enemy Res');
+      expect(invertPen?.note).toContain('Inverted Res');
+      expect(invertPen?.note).toContain('Effective -50%');
     });
   });
 });
