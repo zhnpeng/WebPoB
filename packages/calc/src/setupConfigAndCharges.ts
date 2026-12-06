@@ -108,11 +108,64 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       // Upstream PoB1 Data/Pantheons.lua:194: "5% reduced Chaos Damage taken" (not +5% Chaos Resistance)
       db.addMod({ name: 'ChaosDamageTaken', type: 'INC', value: -5, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Shakari' });
     } else if (pantheonMinor === 'Gruthkul') {
-      db.addMod({ name: 'PhysDamageReduction', type: 'BASE', value: 1, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Gruthkul' });
+      // Upstream PoB1 Data/Pantheons.lua:150: "1% additional Physical Damage Reduction for each Hit you've taken Recently up to a maximum of 5%"
+      db.addMod({
+        name: 'PhysDamageReduction',
+        type: 'BASE',
+        value: 1,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Pantheon: Soul of Gruthkul',
+        tags: [{ type: 'Multiplier', var: 'BeenHitRecently', limit: 5 }],
+      });
     } else if (pantheonMinor === 'Tukohama') {
-      db.addMod({ name: 'PhysDamageReduction', type: 'BASE', value: 3, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Tukohama' });
+      // Upstream PoB1 Data/Pantheons.lua:207,213:
+      // "3% additional Physical Damage Reduction per second you've been stationary, up to a maximum of 9%"
+      // "Regenerate 2% of Life per second while stationary"
+      db.addMod({
+        name: 'PhysDamageReduction',
+        type: 'BASE',
+        value: 3,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Pantheon: Soul of Tukohama',
+        tags: [
+          { type: 'Condition', var: 'Stationary' },
+          { type: 'Multiplier', var: 'StationarySeconds', limit: 3 },
+        ],
+      });
+      db.addMod({
+        name: 'LifeRegenPercent',
+        type: 'BASE',
+        value: 2,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Pantheon: Soul of Tukohama',
+        tags: [{ type: 'Condition', var: 'Stationary' }],
+      });
     } else if (pantheonMinor === 'Garukhan') {
-      db.addMod({ name: 'MovementSpeed', type: 'INC', value: 5, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Garukhan' });
+      // Upstream PoB1 Data/Pantheons.lua:243,249,251:
+      // "60% reduced Effect of Shock on you", "Cannot be Blinded", "You cannot be Maimed" (no Movement Speed bonus)
+      db.addMod({ name: 'ShockEffectOnSelf', type: 'INC', value: -60, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Garukhan' });
+      db.addMod({ name: 'AvoidBlind', type: 'BASE', value: 100, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Garukhan' });
+      db.addMod({ name: 'AvoidMaim', type: 'BASE', value: 100, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Garukhan' });
+    } else if (pantheonMinor === 'Yugul') {
+      // Upstream PoB1 Data/Pantheons.lua:167,175:
+      // "You and your Minions prevent +50% of Reflected Damage", "30% reduced Effect of Curses on you"
+      db.addMod({ name: 'ReflectDamageTaken', type: 'INC', value: -50, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Yugul' });
+      db.addMod({ name: 'CurseEffectOnSelf', type: 'INC', value: -30, flags: 0, keywordFlags: 0, source: 'Pantheon: Soul of Yugul' });
+    } else if (pantheonMinor === 'Ryslatha') {
+      // Upstream PoB1 Data/Pantheons.lua:264:
+      // "60% increased Life Recovery from Flasks used when on Low Life"
+      db.addMod({
+        name: 'FlaskLifeRecovery',
+        type: 'INC',
+        value: 60,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Pantheon: Soul of Ryslatha',
+        tags: [{ type: 'Condition', var: 'LowLife' }],
+      });
     }
   }
 

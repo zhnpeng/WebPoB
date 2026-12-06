@@ -279,7 +279,15 @@ export function buildToPobXml(build: Build): string {
   const secondaryAscBuildAttr = buildSecondaryBloodline
     ? ` secondaryAscendClassName="${escapeXml(buildSecondaryBloodline.pobName)}"`
     : '';
-  const buildOpenAttrs = `level="${build.level}" targetVersion="${targetVersion}" className="${escapeXml(build.classId)}" ascendClassName="${escapeXml(build.ascendancyId)}" ascendancyName="${escapeXml(build.ascendancyId)}"${secondaryAscBuildAttr} mainSocketGroup="${mainIdx}" activeWeaponSet="${build.activeWeaponSet}" bandit="${escapeXml(build.bandit ?? 'None')}" buildName="${escapeXml(build.name)}"`;
+  const buildPantheonAttrs =
+    build.game === 'poe1'
+      ? ` pantheonMajorGod="${escapeXml(
+          build.config.pantheonMajor === 'BrineKing'
+            ? 'TheBrineKing'
+            : (build.config.pantheonMajor ?? 'None'),
+        )}" pantheonMinorGod="${escapeXml(build.config.pantheonMinor ?? 'None')}"`
+      : '';
+  const buildOpenAttrs = `level="${build.level}" targetVersion="${targetVersion}" className="${escapeXml(build.classId)}" ascendClassName="${escapeXml(build.ascendancyId)}" ascendancyName="${escapeXml(build.ascendancyId)}"${secondaryAscBuildAttr}${buildPantheonAttrs} mainSocketGroup="${mainIdx}" activeWeaponSet="${build.activeWeaponSet}" bandit="${escapeXml(build.bandit ?? 'None')}" buildName="${escapeXml(build.name)}"`;
   if (spectreIdsToWrite.length > 0 || beastCompanionIdsToWrite.length > 0) {
     lines.push(`  <Build ${buildOpenAttrs}>`);
     for (const sid of spectreIdsToWrite) {
@@ -550,8 +558,79 @@ export function buildToPobXml(build: Build): string {
   );
   lines.push(`  <Config activeConfigSet="1">`);
   lines.push(`    <ConfigSet id="1">`);
-  lines.push(`      <Input name="enemyLevel" number="${cfg.enemyLevel}" />`);
-  lines.push(`      <Input name="enemyIsBoss" string="${escapeXml(boss)}" />`);
+
+  // Build deduplicated ordered <Input> map: seed canonical BuildConfig entries first, then merge
+  // generic `cfg.rawInputs` pass-through keys without losing non-whitelisted PoB config inputs.
+  type ConfigInputEntry =
+    | { kind: 'boolean'; value: boolean }
+    | { kind: 'number'; value: number }
+    | { kind: 'string'; value: string };
+  const configInputs = new Map<string, ConfigInputEntry>();
+  const setBool = (name: string, value: boolean) => configInputs.set(name, { kind: 'boolean', value });
+  const setNum = (name: string, value: number) => {
+    if (Number.isFinite(value)) configInputs.set(name, { kind: 'number', value });
+  };
+  const setStr = (name: string, value: string) => configInputs.set(name, { kind: 'string', value });
+
+  // Canonical BuildConfig keys (owned by typed fields above rawInputs so UI/config mutations always win).
+  const CANONICAL_CONFIG_KEYS = new Set<string>([
+    'enemyLevel',
+    'enemyIsBoss',
+    'enemyFireResist',
+    'enemyColdResist',
+    'enemyLightningResist',
+    'enemyChaosResist',
+    'enemyArmour',
+    'enemyEvasion',
+    'usePowerCharges',
+    'powerCharges',
+    'overridePowerCharges',
+    'useFrenzyCharges',
+    'frenzyCharges',
+    'overrideFrenzyCharges',
+    'useEnduranceCharges',
+    'enduranceCharges',
+    'overrideEnduranceCharges',
+    'buffOnslaught',
+    'conditionEnemyShocked',
+    'conditionShockEffect',
+    'haveMountainsTeachings',
+    'hollowFormChannelDps',
+    'hollowBellsTriggerDps',
+    'conditionEnemyChilled',
+    'conditionLowLife',
+    'conditionFullLife',
+    'buffArcaneSurge',
+    'buffTailwind',
+    'conditionEnemyIntimidated',
+    'conditionEnemyUnnerved',
+    'conditionEnemyBlinded',
+    'conditionEnemyTaunted',
+    'multiplierWitheredStackCount',
+    'conditionEnemyFireExposure',
+    'conditionEnemyColdExposure',
+    'conditionEnemyLightningExposure',
+    'multiplierRage',
+    'buffFortification',
+    'overrideFortification',
+    'activeGuardSkill',
+    'pantheonMajorGod',
+    'pantheonMajor',
+    'pantheonMinorGod',
+    'pantheonMinor',
+    'resistancePenalty',
+    'bandit',
+    'customMods',
+  ]);
+  const INTERNAL_RAW_INPUT_KEYS = new Set<string>([
+    'spectreIds',
+    'beastCompanionIds',
+    'enemyDistancePlaceholder',
+    'selfCurseCount',
+  ]);
+
+  setNum('enemyLevel', cfg.enemyLevel);
+  setStr('enemyIsBoss', boss);
   for (const field of [
     'enemyFireResist',
     'enemyColdResist',
@@ -562,71 +641,52 @@ export function buildToPobXml(build: Build): string {
   ] as const) {
     const val = cfg[field];
     if (typeof val === 'number' && Number.isFinite(val) && val !== defaultEnemyDefences[field]) {
-      lines.push(`      <Input name="${field}" number="${val}" />`);
+      setNum(field, val);
     }
   }
-  lines.push(`      <Input name="usePowerCharges" boolean="${cfg.usePowerCharges}" />`);
-  lines.push(`      <Input name="${poe2 ? 'overridePowerCharges' : 'powerCharges'}" number="${cfg.powerCharges}" />`);
-  lines.push(`      <Input name="useFrenzyCharges" boolean="${cfg.useFrenzyCharges}" />`);
-  lines.push(`      <Input name="${poe2 ? 'overrideFrenzyCharges' : 'frenzyCharges'}" number="${cfg.frenzyCharges}" />`);
-  lines.push(`      <Input name="useEnduranceCharges" boolean="${cfg.useEnduranceCharges}" />`);
-  lines.push(`      <Input name="${poe2 ? 'overrideEnduranceCharges' : 'enduranceCharges'}" number="${cfg.enduranceCharges}" />`);
-  lines.push(`      <Input name="buffOnslaught" boolean="${cfg.onslaught}" />`);
-  lines.push(`      <Input name="conditionEnemyShocked" boolean="${cfg.enemyShocked}" />`);
+  setBool('usePowerCharges', cfg.usePowerCharges);
+  setNum(poe2 ? 'overridePowerCharges' : 'powerCharges', cfg.powerCharges);
+  setBool('useFrenzyCharges', cfg.useFrenzyCharges);
+  setNum(poe2 ? 'overrideFrenzyCharges' : 'frenzyCharges', cfg.frenzyCharges);
+  setBool('useEnduranceCharges', cfg.useEnduranceCharges);
+  setNum(poe2 ? 'overrideEnduranceCharges' : 'enduranceCharges', cfg.enduranceCharges);
+  setBool('buffOnslaught', cfg.onslaught);
+  setBool('conditionEnemyShocked', cfg.enemyShocked);
   if (cfg.shockValue > 0 || poe2) {
-    lines.push(`      <Input name="conditionShockEffect" number="${cfg.shockValue}" />`);
+    setNum('conditionShockEffect', cfg.shockValue);
   }
-  for (const key of ['configResonanceCount', 'elementalConfluxElement', 'windDancerStacks',
-    'scavengedPlatingStacks', 'inDemonForm', 'demonFormStacks',
-    'conditionChilled', 'conditionChilledEffect', 'conditionOnChilledGround', 'conditionSelfChill'] as const) {
-    const value = cfg.rawInputs?.[key];
-    const isBoolKey =
-      key === 'inDemonForm' ||
-      key === 'conditionChilled' ||
-      key === 'conditionOnChilledGround' ||
-      key === 'conditionSelfChill';
-    if (
-      key === 'inDemonForm'
-        ? typeof value === 'boolean'
-        : isBoolKey
-          ? value === true
-          : typeof value === 'number' && Number.isFinite(value)
-    ) {
-      lines.push(`      <Input name="${key}" ${typeof value === 'boolean' ? 'boolean' : 'number'}="${value}" />`);
-    }
-  }
-  if (cfg.haveMountainsTeachings) lines.push(`      <Input name="haveMountainsTeachings" boolean="true" />`);
-  if (cfg.hollowFormChannelDps) lines.push(`      <Input name="hollowFormChannelDps" boolean="true" />`);
-  if (cfg.hollowBellsTriggerDps) lines.push(`      <Input name="hollowBellsTriggerDps" boolean="true" />`);
-  if (cfg.enemyChilled) lines.push(`      <Input name="conditionEnemyChilled" boolean="true" />`);
-  if (cfg.conditionLowLife) lines.push(`      <Input name="conditionLowLife" boolean="true" />`);
-  if (cfg.conditionFullLife) lines.push(`      <Input name="conditionFullLife" boolean="true" />`);
-  if (cfg.buffArcaneSurge) lines.push(`      <Input name="buffArcaneSurge" boolean="true" />`);
-  if (cfg.buffTailwind) lines.push(`      <Input name="buffTailwind" boolean="true" />`);
-  if (cfg.enemyIntimidated) lines.push(`      <Input name="conditionEnemyIntimidated" boolean="true" />`);
-  if (cfg.enemyUnnerved) lines.push(`      <Input name="conditionEnemyUnnerved" boolean="true" />`);
-  if (cfg.enemyBlinded) lines.push(`      <Input name="conditionEnemyBlinded" boolean="true" />`);
-  if (cfg.enemyTaunted) lines.push(`      <Input name="conditionEnemyTaunted" boolean="true" />`);
-  if (cfg.witheredStacks) lines.push(`      <Input name="multiplierWitheredStackCount" number="${cfg.witheredStacks}" />`);
-  if (cfg.enemyFireExposure) lines.push(`      <Input name="conditionEnemyFireExposure" boolean="true" />`);
-  if (cfg.enemyColdExposure) lines.push(`      <Input name="conditionEnemyColdExposure" boolean="true" />`);
-  if (cfg.enemyLightningExposure) lines.push(`      <Input name="conditionEnemyLightningExposure" boolean="true" />`);
-  if (cfg.rage && cfg.rage > 0) lines.push(`      <Input name="multiplierRage" number="${cfg.rage}" />`);
+  if (cfg.haveMountainsTeachings) setBool('haveMountainsTeachings', true);
+  if (cfg.hollowFormChannelDps) setBool('hollowFormChannelDps', true);
+  if (cfg.hollowBellsTriggerDps) setBool('hollowBellsTriggerDps', true);
+  if (cfg.enemyChilled) setBool('conditionEnemyChilled', true);
+  if (cfg.conditionLowLife) setBool('conditionLowLife', true);
+  if (cfg.conditionFullLife) setBool('conditionFullLife', true);
+  if (cfg.buffArcaneSurge) setBool('buffArcaneSurge', true);
+  if (cfg.buffTailwind) setBool('buffTailwind', true);
+  if (cfg.enemyIntimidated) setBool('conditionEnemyIntimidated', true);
+  if (cfg.enemyUnnerved) setBool('conditionEnemyUnnerved', true);
+  if (cfg.enemyBlinded) setBool('conditionEnemyBlinded', true);
+  if (cfg.enemyTaunted) setBool('conditionEnemyTaunted', true);
+  if (cfg.witheredStacks) setNum('multiplierWitheredStackCount', cfg.witheredStacks);
+  if (cfg.enemyFireExposure) setBool('conditionEnemyFireExposure', true);
+  if (cfg.enemyColdExposure) setBool('conditionEnemyColdExposure', true);
+  if (cfg.enemyLightningExposure) setBool('conditionEnemyLightningExposure', true);
+  if (cfg.rage && cfg.rage > 0) setNum('multiplierRage', cfg.rage);
   if (cfg.fortified) {
-    lines.push(`      <Input name="buffFortification" boolean="true" />`);
+    setBool('buffFortification', true);
     if (cfg.fortificationStacks !== undefined && cfg.fortificationStacks !== 20) {
-      lines.push(`      <Input name="overrideFortification" number="${cfg.fortificationStacks}" />`);
+      setNum('overrideFortification', cfg.fortificationStacks);
     }
   }
   if (cfg.activeGuardSkill && cfg.activeGuardSkill !== 'None') {
-    lines.push(`      <Input name="activeGuardSkill" string="${escapeXml(cfg.activeGuardSkill)}" />`);
+    setStr('activeGuardSkill', cfg.activeGuardSkill);
   }
   if (cfg.pantheonMajor && cfg.pantheonMajor !== 'None') {
     const pobMajorGod = cfg.pantheonMajor === 'BrineKing' ? 'TheBrineKing' : cfg.pantheonMajor;
-    lines.push(`      <Input name="pantheonMajorGod" string="${escapeXml(pobMajorGod)}" />`);
+    setStr('pantheonMajorGod', pobMajorGod);
   }
   if (cfg.pantheonMinor && cfg.pantheonMinor !== 'None') {
-    lines.push(`      <Input name="pantheonMinorGod" string="${escapeXml(cfg.pantheonMinor)}" />`);
+    setStr('pantheonMinorGod', cfg.pantheonMinor);
   }
   if (
     !poe2 &&
@@ -634,7 +694,45 @@ export function buildToPobXml(build: Build): string {
     Number.isFinite(cfg.rawInputs.resistancePenalty) &&
     cfg.rawInputs.resistancePenalty !== -60
   ) {
-    lines.push(`      <Input name="resistancePenalty" number="${cfg.rawInputs.resistancePenalty}" />`);
+    setNum('resistancePenalty', cfg.rawInputs.resistancePenalty);
+  }
+
+  // Generic pass-through for all non-canonical, non-internal PoB `<Input>` keys in `cfg.rawInputs`.
+  if (cfg.rawInputs) {
+    const hasNumericStationary =
+      typeof cfg.rawInputs.multiplierStationarySeconds === 'number' &&
+      Number.isFinite(cfg.rawInputs.multiplierStationarySeconds);
+    for (const [key, value] of Object.entries(cfg.rawInputs)) {
+      if (!key || key.startsWith('__') || INTERNAL_RAW_INPUT_KEYS.has(key) || CANONICAL_CONFIG_KEYS.has(key)) {
+        continue;
+      }
+      // Re-serialize PoB 1 numeric `conditionStationary` cleanly (avoid emitting synthetic `multiplierStationarySeconds` separately).
+      if (key === 'multiplierStationarySeconds' && hasNumericStationary) {
+        setNum('conditionStationary', value as number);
+        continue;
+      }
+      if (key === 'conditionStationary' && hasNumericStationary) {
+        setNum('conditionStationary', cfg.rawInputs.multiplierStationarySeconds as number);
+        continue;
+      }
+      if (typeof value === 'boolean') {
+        setBool(key, value);
+      } else if (typeof value === 'number' && Number.isFinite(value)) {
+        setNum(key, value);
+      } else if (typeof value === 'string') {
+        setStr(key, value);
+      }
+    }
+  }
+
+  for (const [name, entry] of configInputs.entries()) {
+    if (entry.kind === 'boolean') {
+      lines.push(`      <Input name="${escapeXml(name)}" boolean="${entry.value}" />`);
+    } else if (entry.kind === 'number') {
+      lines.push(`      <Input name="${escapeXml(name)}" number="${entry.value}" />`);
+    } else {
+      lines.push(`      <Input name="${escapeXml(name)}" string="${escapeXml(entry.value)}" />`);
+    }
   }
   const customMods = poe2 ? normalizeStatLineToPoe2En(cfg.customMods) : cfg.customMods;
   const overrideMods = poe2 ? exportPoe2NodeOverrideMods(build) : [];
@@ -1488,6 +1586,46 @@ export function xmlToBuild(xml: string): Build {
 
   // Parse <Config> inputs using clean official PoB defaults (`enemyIsBoss` defaults to Pinnacle in both PoB1 & PoB2!)
   const ruleset = getRuleset(game);
+  const normalizePantheonMajor = (
+    raw: string | undefined,
+  ): Build['config']['pantheonMajor'] | undefined => {
+    if (!raw) return undefined;
+    const normalized = raw.trim().replace(/^The/, '');
+    if (
+      normalized === 'None' ||
+      normalized === 'BrineKing' ||
+      normalized === 'Lunaris' ||
+      normalized === 'Solaris' ||
+      normalized === 'Arakaali'
+    ) {
+      return normalized;
+    }
+    return undefined;
+  };
+  const normalizePantheonMinor = (
+    raw: string | undefined,
+  ): Build['config']['pantheonMinor'] | undefined => {
+    if (!raw) return undefined;
+    const normalized = raw.trim();
+    if (
+      normalized === 'None' ||
+      normalized === 'Abberath' ||
+      normalized === 'Gruthkul' ||
+      normalized === 'Ralakesh' ||
+      normalized === 'Shakari' ||
+      normalized === 'Tukohama' ||
+      normalized === 'Garukhan' ||
+      normalized === 'Yugul' ||
+      normalized === 'Ryslatha'
+    ) {
+      return normalized;
+    }
+    return undefined;
+  };
+  const buildPantheonMajor =
+    game === 'poe1' ? normalizePantheonMajor(buildAttrs.pantheonMajorGod || buildAttrs.pantheonMajor) : undefined;
+  const buildPantheonMinor =
+    game === 'poe1' ? normalizePantheonMinor(buildAttrs.pantheonMinorGod || buildAttrs.pantheonMinor) : undefined;
   const config: Build['config'] = {
     ...createDefaultConfig(),
     enemyLevel: 84,
@@ -1505,6 +1643,8 @@ export function xmlToBuild(xml: string): Build {
     enemyShocked: false,
     shockValue: 0,
     enemyChilled: false,
+    ...(buildPantheonMajor ? { pantheonMajor: buildPantheonMajor } : {}),
+    ...(buildPantheonMinor ? { pantheonMinor: buildPantheonMinor } : {}),
   };
   let banditFromConfig: Build['bandit'] | undefined;
   let explicitEnemyLevel = false;
@@ -1763,28 +1903,15 @@ export function xmlToBuild(xml: string): Build {
       }
     }
     if ((key === 'pantheonMajorGod' || key === 'pantheonMajor') && attrs.string) {
-      const normalized = attrs.string.replace(/^The/, '');
-      if (
-        normalized === 'None' ||
-        normalized === 'BrineKing' ||
-        normalized === 'Lunaris' ||
-        normalized === 'Solaris' ||
-        normalized === 'Arakaali'
-      ) {
+      const normalized = normalizePantheonMajor(attrs.string);
+      if (normalized) {
         config.pantheonMajor = normalized;
       }
     }
     if ((key === 'pantheonMinorGod' || key === 'pantheonMinor') && attrs.string) {
-      if (
-        attrs.string === 'None' ||
-        attrs.string === 'Abberath' ||
-        attrs.string === 'Gruthkul' ||
-        attrs.string === 'Ralakesh' ||
-        attrs.string === 'Shakari' ||
-        attrs.string === 'Tukohama' ||
-        attrs.string === 'Garukhan'
-      ) {
-        config.pantheonMinor = attrs.string;
+      const normalized = normalizePantheonMinor(attrs.string);
+      if (normalized) {
+        config.pantheonMinor = normalized;
       }
     }
     if (key === 'customMods' && attrs.string) {

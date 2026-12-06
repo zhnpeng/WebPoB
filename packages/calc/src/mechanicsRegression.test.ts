@@ -8016,4 +8016,274 @@ Implicits: 2
       expect(ssRes.offence.critMultiplier).toBeGreaterThan(ssNoDeathmarked.offence.critMultiplier + 15);
     });
   });
+
+  describe('Plan B — PoE 1 Upstream Alignment (FullDPS DoT, ManaCost, Regen, Pantheon)', () => {
+    it('B1: aggregates normal player path DoT/ground/proxy FullDPS (Righteous Fire + multi-skill culling)', () => {
+      const base = createSamplePoe1Build();
+      const rfBuild: Build = {
+        ...base,
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'None',
+        items: {},
+        equipped: {},
+        tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_rf',
+            label: 'Righteous Fire',
+            enabled: true,
+            includeInFullDps: true,
+            gems: [{ instanceId: 'g_rf', gemId: 'poe1_righteousfire', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_rf',
+        config: { ...base.config, enemyFireResist: 50, enemyShocked: false, shockValue: 0, rawInputs: {} },
+      };
+      const rfOut = calculateBuild(rfBuild);
+      expect(rfOut.offence.totalDps).toBeCloseTo(393.75, 1);
+      expect(rfOut.offence.fullDps).toBeCloseTo(rfOut.offence.totalDps, 1);
+      expect(rfOut.offence.manaCost).toBe(0);
+      expect(rfOut.offence.manaPerSecond).toBe(0);
+
+      // Multi-skill FullDPS: Righteous Fire (spell DoT + 39% more spell damage buff) + Arc (hit) + Culling Strike (10% cull -> /0.9)
+      const comboSkills = [
+        ...rfBuild.skills,
+        {
+          id: 'sg_arc',
+          label: 'Arc',
+          enabled: true,
+          includeInFullDps: true,
+          gems: [
+            { instanceId: 'g_arc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true },
+            { instanceId: 'g_cull', gemId: 'poe1_supportcullingstrike', level: 20, quality: 0, enabled: true },
+          ],
+        },
+      ];
+      const comboOut = calculateBuild({ ...rfBuild, skills: comboSkills });
+      // Same build with RF buff active but excluded from FullDPS
+      const arcOnlyOut = calculateBuild({
+        ...rfBuild,
+        skills: [
+          { ...rfBuild.skills[0]!, includeInFullDps: false },
+          comboSkills[1]!,
+        ],
+        mainSkillGroupId: 'sg_arc',
+      });
+      // FullDPS applies the highest cull multiplier (100/90) across combined RF DoT + Arc Hit
+      expect(comboOut.offence.fullDps).toBeCloseTo(
+        arcOnlyOut.offence.totalDps + rfOut.offence.totalDps * (100 / 90),
+        0,
+      );
+    });
+
+    it('B2: resolves unified offence.manaCost & manaPerSecond across support multipliers, flat reduction, Lifetap, and zero-cost skills', () => {
+      const base = createSamplePoe1Build();
+      const mkFrostboltTotem = (extraGems: Build['skills'][number]['gems'] = [], customMods = ''): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'None',
+        items: {},
+        equipped: {},
+        tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_fb',
+            label: 'Frostbolt Totem',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_fb', gemId: 'poe1_frostbolt', level: 20, quality: 0, enabled: true },
+              { instanceId: 'g_st', gemId: 'poe1_supportspelltotem', level: 20, quality: 0, enabled: true },
+              { instanceId: 'g_cp', gemId: 'poe1_supportcoldpenetration', level: 20, quality: 0, enabled: true },
+              ...extraGems,
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_fb',
+        config: { ...base.config, customMods, rawInputs: {} },
+      });
+
+      // Frostbolt Lv20 (25) * Spell Totem (2.0) * Cold Penetration (1.3) = 65
+      const baseTotem = calculateBuild(mkFrostboltTotem());
+      expect(baseTotem.offence.manaCost).toBe(65);
+      expect(baseTotem.offence.manaPerSecond).toBeCloseTo(65 * baseTotem.offence.speed, 1);
+
+      // Adding Controlled Destruction (1.4) + Added Cold Damage (1.2): 25 * 2.0 * 1.3 * 1.4 * 1.2 = 109.2 -> 109
+      const fiveLink = calculateBuild(
+        mkFrostboltTotem([
+          { instanceId: 'g_cd', gemId: 'poe1_supportcontrolleddestruction', level: 20, quality: 0, enabled: true },
+          { instanceId: 'g_ac', gemId: 'poe1_supportaddedcolddamage', level: 20, quality: 0, enabled: true },
+        ]),
+      );
+      expect(fiveLink.offence.manaCost).toBe(109);
+
+      // Flat mana cost reduction (`Non-Channelling Skills have -7 to Total Mana Cost`): 65 - 7 = 58
+      const reduced = calculateBuild(mkFrostboltTotem([], 'Non-Channelling Skills have -7 to Total Mana Cost'));
+      expect(reduced.offence.manaCost).toBe(58);
+
+      // Lifetap converts skill cost from Mana to Life -> manaCost = 0
+      const lifetap = calculateBuild(
+        mkFrostboltTotem([{ instanceId: 'g_lt', gemId: 'poe1_supportlifetap', level: 20, quality: 0, enabled: true }]),
+      );
+      expect(lifetap.offence.manaCost).toBe(0);
+      expect(lifetap.offence.manaPerSecond).toBe(0);
+    });
+
+    it('B3: computes Life/Mana/ES regen with INC/MORE/RecoveryRate, NoRegen flags, Zealot\'s Oath, and PoE 2 4% base mana regen', () => {
+      const base = createSamplePoe1Build();
+      const circlet = {
+        id: 'it_es_helm',
+        name: 'Synthetic Circlet',
+        baseName: 'Hubris Circlet',
+        rarity: 'RARE' as const,
+        slotType: 'Helmet' as const,
+        quality: 0,
+        implicits: [],
+        explicits: ['+200 to maximum Energy Shield'],
+      };
+      const mkRegenBuild = (customMods: string): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'None',
+        items: { [circlet.id]: circlet },
+        equipped: { Helmet: circlet.id },
+        tree: { ...base.tree, allocatedNodeIds: [54447], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_arc',
+            label: 'Arc',
+            enabled: true,
+            gems: [{ instanceId: 'g_arc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_arc',
+        config: { ...base.config, customMods, rawInputs: {} },
+      });
+
+      // 1. INC/MORE/RecoveryRate + Flat Mana & ES Regen
+      const fullRegen = calculateBuild(
+        mkRegenBuild(
+          [
+            'Regenerate 100 Life per second',
+            '100% increased Life Regeneration rate',
+            '20% increased Life Recovery rate',
+            'Regenerate 50 Mana per second',
+            '50% increased Mana Regeneration rate',
+            'Regenerate 40 Energy Shield per second',
+            '50% increased Energy Shield Regeneration rate',
+          ].join('\n'),
+        ),
+      );
+      expect(fullRegen.defence.lifeRegen).toBeCloseTo(240, 1);
+      expect(fullRegen.defence.manaRegen).toBeCloseTo(90.5, 1);
+      expect(fullRegen.defence.esRegen).toBeCloseTo(60, 1);
+
+      // 2. Zealot's Oath zeroes Life Regen and transfers flat + % Life Regen to Energy Shield Regen
+      const zoOut = calculateBuild(
+        mkRegenBuild(
+          [
+            'Life Regeneration is applied to Energy Shield instead',
+            'Regenerate 80 Life per second',
+            'Regenerate 2% of Life per second',
+            '25% increased Energy Shield Recovery rate',
+          ].join('\n'),
+        ),
+      );
+      expect(zoOut.defence.lifeRegen).toBe(0);
+      expect(zoOut.defence.esRegen).toBeCloseTo(
+        Math.round((80 + zoOut.defence.energyShield * 0.02) * 1.25 * 10) / 10,
+        1,
+      );
+
+      // 3. Cannot Regenerate Life / Mana zeroes the corresponding regen
+      const noRegen = calculateBuild(
+        mkRegenBuild('Regenerate 100 Life per second\nCannot Regenerate Life\nCannot Regenerate Mana'),
+      );
+      expect(noRegen.defence.lifeRegen).toBe(0);
+      expect(noRegen.defence.manaRegen).toBe(0);
+
+      // 4. PoE 2 base Mana Regen is 4% of max Mana (vs PoE 1 1.75%)
+      const poe2Base = createSamplePoe2Build();
+      const poe2Out = calculateBuild({
+        ...poe2Base,
+        items: {},
+        equipped: {},
+        tree: { ...poe2Base.tree, allocatedNodeIds: [54447], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} },
+        config: { ...poe2Base.config, customMods: '', rawInputs: {} },
+      });
+      expect(poe2Out.defence.manaRegen).toBeCloseTo(Math.round(poe2Out.defence.mana * 0.04 * 10) / 10, 1);
+    });
+
+    it('B4: enforces upstream Pantheon minor god rules (Garukhan no MS, Tukohama stationary PDR/regen, Gruthkul hits, Yugul & Ryslatha)', () => {
+      const base = createSamplePoe1Build();
+      const mkPantheonBuild = (
+        pantheonMinor: NonNullable<Build['config']['pantheonMinor']>,
+        rawInputs: Record<string, boolean | number | string> = {},
+        extraCfg: Partial<Build['config']> = {},
+      ): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Marauder',
+        ascendancyId: 'None',
+        items: {},
+        equipped: {},
+        tree: { ...base.tree, allocatedNodeIds: [47175], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_arc',
+            label: 'Arc',
+            enabled: true,
+            gems: [{ instanceId: 'g_arc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_arc',
+        config: {
+          ...base.config,
+          pantheonMajor: 'None',
+          pantheonMinor,
+          rawInputs,
+          ...extraCfg,
+        },
+      });
+
+      const noneOut = calculateBuild(mkPantheonBuild('None'));
+
+      // Garukhan: NO bogus +5% Movement Speed; grants -60% ShockEffectOnSelf + Blind/Maim avoidance
+      const garukhanBuild = mkPantheonBuild('Garukhan');
+      const garukhanOut = calculateBuild(garukhanBuild);
+      const garukhanSetup = runCalcSetup(garukhanBuild);
+      expect(garukhanOut.defence.movementSpeedPct).toBe(noneOut.defence.movementSpeedPct);
+      expect(garukhanSetup.db.sum('INC', 'ShockEffectOnSelf')).toBe(-60);
+      expect(garukhanSetup.db.sum('BASE', 'AvoidBlind')).toBe(100);
+      expect(garukhanSetup.db.sum('BASE', 'AvoidMaim')).toBe(100);
+
+      // Tukohama: 0 PDR & 0 LifeRegen when moving; +9% PDR & +2% Life/s when stationary 3s+
+      const tukohamaMoving = calculateBuild(mkPantheonBuild('Tukohama', {}));
+      const tukohamaStat3 = calculateBuild(mkPantheonBuild('Tukohama', { conditionStationary: 3 }));
+      expect(tukohamaMoving.defence.physDamageReduction).toBe(noneOut.defence.physDamageReduction);
+      expect(tukohamaMoving.defence.lifeRegen).toBe(0);
+      expect(tukohamaStat3.defence.physDamageReduction).toBe(noneOut.defence.physDamageReduction + 9);
+      expect(tukohamaStat3.defence.lifeRegen).toBeCloseTo((tukohamaStat3.defence.life * 0.02), 0);
+
+      // Gruthkul: 0 PDR when not hit recently; +3% PDR at 3 hits, capped at +5% PDR at 8 hits
+      const gruthkul0 = calculateBuild(mkPantheonBuild('Gruthkul', {}));
+      const gruthkul3 = calculateBuild(mkPantheonBuild('Gruthkul', { multiplierBeenHitRecently: 3 }));
+      const gruthkul8 = calculateBuild(mkPantheonBuild('Gruthkul', { multiplierBeenHitRecently: 8 }));
+      expect(gruthkul0.defence.physDamageReduction).toBe(noneOut.defence.physDamageReduction);
+      expect(gruthkul3.defence.physDamageReduction).toBe(noneOut.defence.physDamageReduction + 3);
+      expect(gruthkul8.defence.physDamageReduction).toBe(noneOut.defence.physDamageReduction + 5);
+
+      // Yugul (-50% reflect, -30% curse effect) & Ryslatha (+60% flask life recovery on Low Life)
+      const yugulSetup = runCalcSetup(mkPantheonBuild('Yugul'));
+      expect(yugulSetup.db.sum('INC', 'ReflectDamageTaken')).toBe(-50);
+      expect(yugulSetup.db.sum('INC', 'CurseEffectOnSelf')).toBe(-30);
+
+      const ryslathaFull = runCalcSetup(mkPantheonBuild('Ryslatha', {}, { conditionLowLife: false }));
+      const ryslathaLow = runCalcSetup(mkPantheonBuild('Ryslatha', {}, { conditionLowLife: true }));
+      expect(ryslathaFull.db.sum('INC', 'FlaskLifeRecovery')).toBe(0);
+      expect(ryslathaLow.db.sum('INC', 'FlaskLifeRecovery')).toBe(60);
+    });
+  });
 });

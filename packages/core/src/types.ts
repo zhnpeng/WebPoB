@@ -547,7 +547,16 @@ export interface BuildConfig {
   /** PoE 1 Pantheon major god. */
   pantheonMajor?: 'None' | 'BrineKing' | 'Lunaris' | 'Solaris' | 'Arakaali';
   /** PoE 1 Pantheon minor god. */
-  pantheonMinor?: 'None' | 'Abberath' | 'Gruthkul' | 'Ralakesh' | 'Shakari' | 'Tukohama' | 'Garukhan';
+  pantheonMinor?:
+    | 'None'
+    | 'Abberath'
+    | 'Gruthkul'
+    | 'Ralakesh'
+    | 'Shakari'
+    | 'Tukohama'
+    | 'Garukhan'
+    | 'Yugul'
+    | 'Ryslatha';
   /** PoE 2 Martial Artist — Way of the Mountain binary buff (+15% more Attack Damage, +50% more Stun Threshold). */
   haveMountainsTeachings?: boolean;
   /** PoE 2 Martial Artist — Hollow Form sustained channel illusion spawn rate & Power-Charge (+2) parallel DPS mode. */

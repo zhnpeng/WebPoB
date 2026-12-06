@@ -2630,4 +2630,156 @@ Skills used by Totems deal 80% more Damage per maximum number of Summoned Totems
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe1_v054_b1_rf_full_dps_zero_cost',
+    title: 'PoE 1 — Righteous Fire Normal Player Path FullDPS & Zero Mana Cost',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: RF FullDPS Zero Cost"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Righteous Fire">
+        <Gem gemId="Metadata/Items/Gems/SkillGemRighteousFire" skillId="RighteousFire" nameSpec="Righteous Fire" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_b2_mana_cost_totem_pen_flat',
+    title: 'PoE 1 — Frostbolt + Spell Totem + Cold Penetration + Flat Mana Cost Reduction',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Frostbolt Totem Pen Flat Cost"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Frostbolt Totem">
+        <Gem gemId="Metadata/Items/Gems/SkillGemFrostbolt" skillId="Frostbolt" nameSpec="Frostbolt" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemSpellTotem" skillId="SupportSpellTotem" nameSpec="Spell Totem" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemColdPenetration" skillId="SupportColdPenetration" nameSpec="Cold Penetration" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Non-Channelling Skills have -7 to Total Mana Cost"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_b3_regen_rate_recovery',
+    title: 'PoE 1 — Life/Mana/ES Regen Rate & Recovery Rate Mod Contract',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Regen Rate &amp; Recovery Rate"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Circlet
+Hubris Circlet
+Quality: 0
+Implicits: 0
++100 to maximum Energy Shield
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Helmet" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Regenerate 100 Life per second
+100% increased Life Regeneration rate
+20% increased Life Recovery rate
+Regenerate 50 Mana per second
+50% increased Mana Regeneration rate
+Regenerate 40 Energy Shield per second
+50% increased Energy Shield Regeneration rate"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_b3_zealots_oath_es_regen',
+    title: 'PoE 1 — Zealot\'s Oath Life Regen Transfer to Energy Shield Regen',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Zealot's Oath ES Regen"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Circlet
+Hubris Circlet
+Quality: 0
+Implicits: 0
++200 to maximum Energy Shield
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Helmet" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Life Regeneration is applied to Energy Shield instead
+Regenerate 80 Life per second
+Regenerate 2% of Life per second
+25% increased Energy Shield Recovery rate"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_b4_pantheon_tukohama_stationary',
+    title: 'PoE 1 — Build Pantheon Minor Tukohama Stationary PDR & Life Regen',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" pantheonMajorGod="None" pantheonMinorGod="Tukohama" mainSocketGroup="1" buildName="Oracle: Pantheon Tukohama Stationary"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="pantheonMinorGod" string="Tukohama"/>
+      <Input name="conditionStationary" number="3"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 ];

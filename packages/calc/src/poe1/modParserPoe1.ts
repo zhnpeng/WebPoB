@@ -462,8 +462,14 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     ],
   },
   {
-    pattern: /^(\d+)% reduced (?:Mana )?Cost(?: of (?:Skills|Attacks|Spells))?$/i,
-    build: (m, src) => [mkMod('ManaCost', 'INC', -Number(m[1]), src)],
+    pattern: /^(\d+)% reduced (Mana |Life )?Cost(?: of (Skills|Attacks|Spells))?$/i,
+    build: (m, src) => {
+      const res = (m[2] ?? '').trim().toLowerCase();
+      const name = res === 'mana' ? 'ManaCost' : res === 'life' ? 'LifeCost' : 'Cost';
+      const scope = (m[3] ?? '').toLowerCase();
+      const flags = scope === 'attacks' ? ModFlag.Attack : scope === 'spells' ? ModFlag.Spell : 0;
+      return [mkMod(name, 'INC', -Number(m[1]), src, flags)];
+    },
   },
   {
     pattern: /^(\d+)% reduced (?:Global )?(Physical|Fire|Cold|Lightning|Chaos|Elemental) Damage$/i,
@@ -1251,8 +1257,17 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% increased (?:Mana )?Cost Efficiency(?: of (?:Attacks|Spells|Skills|Curse Skills|Link Skills))?$/i,
-    build: (m, src) => [mkMod('ManaCostEfficiency', 'INC', Number(m[1]), src)],
+    pattern: /^(\d+)% increased (Mana |Life )?Cost Efficiency(?: of (?:Attacks|Spells|Skills|Curse Skills|Link Skills))?$/i,
+    build: (m, src) => {
+      const scope = (m[2] ?? '').trim().toLowerCase();
+      const name =
+        scope === 'mana'
+          ? 'ManaCostEfficiency'
+          : scope === 'life'
+            ? 'LifeCostEfficiency'
+            : 'CostEfficiency';
+      return [mkMod(name, 'INC', Number(m[1]), src)];
+    },
   },
   {
     pattern: /^Non-Channelling Skills have ([+-]?\d+) to Total Mana Cost$/i,
@@ -3519,6 +3534,18 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     pattern: /^Life Regeneration is applied to Energy Shield instead$/i,
     build: (_, src) => [mkMod('ZealotsOath', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% of Life Regeneration also applies to Energy Shield$/i,
+    build: (m, src) => [mkMod('LifeRegenAppliesToEnergyShield', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Cannot Regenerate (Life|Mana|Energy Shield)$/i,
+    build: (m, src) => {
+      const res = m[1]!.toLowerCase();
+      const name = res === 'life' ? 'NoLifeRegen' : res === 'mana' ? 'NoManaRegen' : 'NoEnergyShieldRegen';
+      return [mkMod(name, 'FLAG', true, src)];
+    },
   },
   {
     pattern: /^Energy Shield Recharge instead applies to Life$/i,

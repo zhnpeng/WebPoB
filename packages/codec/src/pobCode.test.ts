@@ -174,4 +174,75 @@ describe('pobCode enemy defense config round-trip & upstream defaults', () => {
     });
     expect(defaultXml).not.toContain('name="resistancePenalty"');
   });
+
+  it('imports and exports PoE 1 Pantheon gods on <Build> (including Yugul & Ryslatha) without requiring <ConfigSet> inputs', () => {
+    for (const minor of ['Yugul', 'Ryslatha', 'Tukohama'] as const) {
+      const xmlIn = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" pantheonMajorGod="TheBrineKing" pantheonMinorGod="${minor}" mainSocketGroup="1" />
+  <Tree activeSpec="1"><Spec treeVersion="3_30" nodes="54447" /></Tree>
+  <Config activeConfigSet="1"><ConfigSet id="1" /></Config>
+</PathOfBuilding>`;
+      const decoded = xmlToBuild(xmlIn);
+      expect(decoded.config.pantheonMajor).toBe('BrineKing');
+      expect(decoded.config.pantheonMinor).toBe(minor);
+
+      const exportedXml = buildToPobXml(decoded);
+      expect(exportedXml).toContain('pantheonMajorGod="TheBrineKing"');
+      expect(exportedXml).toContain(`pantheonMinorGod="${minor}"`);
+      const roundTripped = importBuildFromCode(encodeBuildToPobCode(decoded)).build;
+      expect(roundTripped.config.pantheonMajor).toBe('BrineKing');
+      expect(roundTripped.config.pantheonMinor).toBe(minor);
+    }
+  });
+
+  it('losslessly round-trips arbitrary non-whitelisted PoB rawInputs without duplicate <Input> tags while keeping canonical BuildConfig authoritative', () => {
+    const base = createSamplePoe1Build();
+    const withRawInputs = {
+      ...base,
+      config: {
+        ...base.config,
+        enemyShocked: true,
+        shockValue: 25,
+        rawInputs: {
+          conditionKilledRecently: true,
+          multiplierNearbyEnemies: 3,
+          bannerPlanted: true,
+          conditionStationary: true,
+          multiplierStationarySeconds: 3,
+          enemyMultiplierEnemyPresenceSeconds: 4,
+          customStringOption: 'PermaBuff',
+          // Stale canonical & internal keys must NOT duplicate or leak
+          conditionEnemyShocked: false,
+          __internalMarker: true,
+          spectreIds: 'Metadata/Monsters/Test',
+          selfCurseCount: 2,
+        },
+      },
+    };
+    const xml = buildToPobXml(withRawInputs);
+    // Zero duplicate `<Input name="...">` entries
+    const inputNames = Array.from(xml.matchAll(/<Input\s+name="([^"]+)"/g), (m) => m[1]!);
+    expect(new Set(inputNames).size).toBe(inputNames.length);
+    // Internal keys never leak into `<ConfigSet>`
+    expect(xml).not.toContain('__internalMarker');
+    expect(xml).not.toContain('name="spectreIds"');
+    expect(xml).not.toContain('name="selfCurseCount"');
+    // Canonical field (`enemyShocked = true`) overrides stale `rawInputs.conditionEnemyShocked = false`
+    expect(xml).toContain('<Input name="conditionEnemyShocked" boolean="true" />');
+    // Numeric stationary collapses cleanly back to PoB 1 `<Input name="conditionStationary" number="3" />`
+    expect(xml).toContain('<Input name="conditionStationary" number="3" />');
+    expect(xml).not.toContain('name="multiplierStationarySeconds"');
+
+    const decoded = importBuildFromCode(encodeBuildToPobCode(withRawInputs)).build;
+    expect(decoded.config.enemyShocked).toBe(true);
+    expect(decoded.config.shockValue).toBe(25);
+    expect(decoded.config.rawInputs?.conditionKilledRecently).toBe(true);
+    expect(decoded.config.rawInputs?.multiplierNearbyEnemies).toBe(3);
+    expect(decoded.config.rawInputs?.bannerPlanted).toBe(true);
+    expect(decoded.config.rawInputs?.conditionStationary).toBe(true);
+    expect(decoded.config.rawInputs?.multiplierStationarySeconds).toBe(3);
+    expect(decoded.config.rawInputs?.enemyMultiplierEnemyPresenceSeconds).toBe(4);
+    expect(decoded.config.rawInputs?.customStringOption).toBe('PermaBuff');
+  });
 });

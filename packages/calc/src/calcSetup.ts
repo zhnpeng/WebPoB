@@ -467,6 +467,8 @@ export function runCalcSetup(build: Build): CalcSetupResult {
             db.setCondition('Chilled', true);
           } else if (rawKey === 'conditionSelfChill') {
             db.setCondition('ChilledSelf', rawVal);
+          } else if (rawKey === 'conditionStationary' && rawVal && cfg.rawInputs.multiplierStationarySeconds === undefined) {
+            db.setMultiplier('StationarySeconds', 1);
           }
         } else if (
           (rawKey === 'risingTempestLightning' ||
@@ -567,12 +569,18 @@ export function runCalcSetup(build: Build): CalcSetupResult {
             db.setCondition('AtMostOneNearbyRareOrUniqueEnemy', true);
           } else if (multVar === 'StationarySeconds' && rawVal > 0) {
             db.setCondition('Stationary', true);
+          } else if (multVar === 'BeenHitRecently' && rawVal > 0) {
+            db.setCondition('BeenHitRecently', true);
           } else if (multVar === 'NonVaalSummonedMinion') {
             if (cfg.rawInputs?.multiplierSummonedMinion === undefined) {
               db.setMultiplier('SummonedMinion', rawVal);
               db.setStat('SummonedMinion', rawVal);
             }
           }
+        } else if (rawKey === 'conditionStationary') {
+          const secs = Math.max(0, rawVal);
+          db.setMultiplier('StationarySeconds', secs);
+          if (secs > 0) db.setCondition('Stationary', true);
         } else if (rawKey === 'enemyMultiplierEnemyPresenceSeconds') {
           db.setMultiplier('PresenceSeconds', rawVal);
           db.setStat('PresenceSeconds', rawVal);

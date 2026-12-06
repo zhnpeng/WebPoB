@@ -1,8 +1,13 @@
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { resolveActiveSkill } from './activeSkillResolver.js';
 import { aggregateFullDps } from './fullDpsAggregator.js';
+import type { FullDpsGroupComponents } from './offenceRuntimeTypes.js';
 import { computeMirageContributions, computeProxySequence } from './mirageAndProxyOffence.js';
-import { computeOffenceCostAndExertion, primeOffenceScaling } from './offenceCostAndScaling.js';
+import {
+  computeOffenceCostAndExertion,
+  computeSkillResourceCosts,
+  primeOffenceScaling,
+} from './offenceCostAndScaling.js';
 import { computeOffenceCriticalHit } from './offenceCritAndMitigation.js';
 import { computeOffenceBaseDamage } from './offenceWeaponAndBaseDamage.js';
 import { computeSkillCadence } from './trapMineTotemOffence.js';
@@ -93,7 +98,7 @@ function computeGroupOffence(
   postUniqueRes?: PostPoolUniqueResult,
   expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
   hollowBellInput?: HollowBellInput,
-): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; attackHitRate?: number; attackCritRate?: number; bellTriggerRate?: number } {
+): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackCritRate?: number; bellTriggerRate?: number } {
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
     Lightning: { min: 0, max: 0, average: 0 },
@@ -419,7 +424,22 @@ function computeGroupOffence(
       },
     });
     const pm = minionRes.perMinion;
-    const manaCost = activeLevelEntry?.manaCost ?? activeDef.manaCost ?? 15;
+    const minionCostFlags = activeDef.modFlags | ModFlag.Spell;
+    const minionCostKw = activeDef.keywordFlags | KeywordFlag.Minion;
+    const { manaCost } = computeSkillResourceCosts({
+      activeLevelEntry,
+      activeDef,
+      activeLevel,
+      build,
+      compatibleSupportNames,
+      poe1SupportCostMultiplier,
+      skillDb,
+      flags: minionCostFlags,
+      kwFlags: minionCostKw,
+      isAttack: false,
+      effectiveSkillTypeSet,
+      _defence,
+    });
     const castSpeed =
       activeDef.castTime && activeDef.castTime > 0
         ? Math.round(
@@ -1402,7 +1422,14 @@ function computeGroupOffence(
       }
     }
   }
-  let { repeatCountVal, repeatQueryFlags, poe1FistOfWarHitEffect, linkedGeneralsCryGem, isExertableMelee } = computeOffenceCostAndExertion({
+  let {
+    repeatCountVal,
+    repeatQueryFlags,
+    poe1FistOfWarHitEffect,
+    linkedGeneralsCryGem,
+    isExertableMelee,
+    manaCost: resolvedManaCost,
+  } = computeOffenceCostAndExertion({
     activeLevelEntry, activeDef, activeLevel, build,
     compatibleSupportNames, poe1SupportCostMultiplier, skillDb, flags,
     kwFlags, isAttack, effectiveSkillTypeSet, _defence,
@@ -2289,11 +2316,30 @@ function computeGroupOffence(
     effectiveSkillTypeSet.has('buff') &&
     triggerRate === undefined;
   const displaySpeed = isPoe1InstantBuffDisplayZeroSpeed ? 0 : speed;
-  const manaCost = activeLevelEntry?.manaCost ?? activeDef.manaCost ?? 15;
+  const manaCost = resolvedManaCost;
   const manaPerSecond = Math.round(manaCost * displaySpeed * 10) / 10;
+  const dotCanStack = Boolean(
+    activeSkillData?.dotCanStack ||
+      skillDb.flag('DotCanStack', flags, kwFlags) ||
+      (skillDb.flag('DotCanStackAsTotems', flags, kwFlags) && (kwFlags & KeywordFlag.Totem) !== 0),
+  );
 
   return {
     activeCount,
+    fullDpsComponents: {
+      hitDps,
+      impaleDps,
+      poisonDps,
+      spellDotDps,
+      dotCanStack,
+      causticGroundDps,
+      burningGroundDps,
+      mirageAndWispsDps,
+      igniteDps,
+      bleedDps,
+      cullMult,
+      reservationDpsMult,
+    },
     ...(sustainedFocus ? { bellTriggerRate: speedExact } : {}),
     attackHitRate: isAttack ? hitRateForDps * hitChance / 100 : 0,
     attackCritRate: isAttack ? hitRateForDps * hitChance / 100 * critChance / 100 : 0,

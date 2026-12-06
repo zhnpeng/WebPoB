@@ -210,6 +210,11 @@ export function aggregateFullDps(
   }
 
   // PoB-compatible Full DPS aggregation across all enabled `includeInFullDps` skill groups
+  // Mirrors upstream PoB1 `Calcs.lua:261-335`: hit/impale/poison/mirage stack by count;
+  // skill DoT stacks by count only when `dotCanStack`; ignite/bleed/burningGround/causticGround
+  // take the strongest source; total combined DoT is capped at PoE's 32-bit/min cap;
+  // highest culling & enemy reservation multipliers apply to the aggregated Full DPS.
+  const DOT_DPS_CAP = 35_791_394;
   const fullDpsGroups = build.skills.filter(
     (g) =>
       g.enabled &&
@@ -217,9 +222,14 @@ export function aggregateFullDps(
       (build.game !== 'poe2' || !g.weaponSets || g.weaponSets.includes(build.activeWeaponSet)),
   );
   if (fullDpsGroups.length > 0) {
-    let sumHitAndStackDps = 0;
+    let sumHitAndProxyDps = 0;
+    let sumStackingDotDps = 0;
     let maxIgnite = 0;
     let maxBleed = 0;
+    let maxBurningGround = 0;
+    let maxCausticGround = 0;
+    let maxCullMult = 1;
+    let maxReservationDpsMult = 1;
     const breakdown: NonNullable<CalcOffenceOutput['fullDpsBreakdown']> = [];
     for (const grp of fullDpsGroups) {
       const res =
@@ -240,15 +250,48 @@ export function aggregateFullDps(
             );
       if (res.offence.skillType === 'None') continue;
       const count = Math.max(1, res.activeCount);
-      const groupHit =
-        res.groupStackingDps !== undefined
-          ? res.groupStackingDps
-          : (res.offence.hitDps + (res.offence.impaleDps ?? 0) + res.offence.poisonDps) * count;
-      sumHitAndStackDps += groupHit;
-      if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
-      if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
-      const contribDps =
-        Math.round((groupHit + res.offence.igniteDps + res.offence.bleedDps) * 100) / 100;
+      const comp = res.fullDpsComponents;
+      let groupContribRaw = 0;
+      if (res.groupStackingDps !== undefined) {
+        sumHitAndProxyDps += res.groupStackingDps;
+        if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
+        if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
+        groupContribRaw = res.groupStackingDps + res.offence.igniteDps + res.offence.bleedDps;
+      } else if (comp) {
+        const hitAndProxy = (comp.hitDps + comp.impaleDps + comp.mirageAndWispsDps) * count;
+        const stackingDot =
+          comp.poisonDps * count + comp.spellDotDps * (comp.dotCanStack ? count : 1);
+        sumHitAndProxyDps += hitAndProxy;
+        sumStackingDotDps += stackingDot;
+        if (comp.igniteDps > maxIgnite) maxIgnite = comp.igniteDps;
+        if (comp.bleedDps > maxBleed) maxBleed = comp.bleedDps;
+        if (comp.burningGroundDps > maxBurningGround) maxBurningGround = comp.burningGroundDps;
+        if (comp.causticGroundDps > maxCausticGround) maxCausticGround = comp.causticGroundDps;
+        if (comp.cullMult > maxCullMult) maxCullMult = comp.cullMult;
+        if (comp.reservationDpsMult > maxReservationDpsMult) {
+          maxReservationDpsMult = comp.reservationDpsMult;
+        }
+        groupContribRaw =
+          (hitAndProxy +
+            Math.min(
+              DOT_DPS_CAP,
+              stackingDot +
+                comp.igniteDps +
+                comp.bleedDps +
+                comp.burningGroundDps +
+                comp.causticGroundDps,
+            )) *
+          comp.cullMult *
+          comp.reservationDpsMult;
+      } else {
+        const groupHit =
+          (res.offence.hitDps + (res.offence.impaleDps ?? 0) + res.offence.poisonDps) * count;
+        sumHitAndProxyDps += groupHit;
+        if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
+        if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
+        groupContribRaw = groupHit + res.offence.igniteDps + res.offence.bleedDps;
+      }
+      const contribDps = Math.round(groupContribRaw * 100) / 100;
       breakdown.push({
         groupId: grp.id,
         label: grp.label,
@@ -258,8 +301,12 @@ export function aggregateFullDps(
       });
     }
     if (breakdown.length > 0) {
+      const totalDot = Math.min(
+        DOT_DPS_CAP,
+        sumStackingDotDps + maxIgnite + maxBleed + maxBurningGround + maxCausticGround,
+      );
       mainResult.offence.fullDps =
-        Math.round((sumHitAndStackDps + maxIgnite + maxBleed) * 100) / 100;
+        Math.round((sumHitAndProxyDps + totalDot) * maxCullMult * maxReservationDpsMult * 100) / 100;
       mainResult.offence.fullDpsBreakdown = breakdown;
     }
   }

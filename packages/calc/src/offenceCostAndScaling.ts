@@ -643,7 +643,189 @@ export interface OffenceCostAndExertionResult {
   poe1FistOfWarHitEffect: number;
   linkedGeneralsCryGem: GemInstance | undefined;
   isExertableMelee: boolean;
+  manaCost: number;
+  lifeCost: number;
 }
+
+/**
+ * Shared upstream-aligned resource cost resolver (`CalcOffence.lua:1718-1865`)
+ * used by both normal player skills and minion-summoning skills so `offence.manaCost`,
+ * `offence.manaPerSecond`, and `skillDb` `ManaCost`/`LifeCost` share a single source of truth.
+ */
+export function computeSkillResourceCosts(input: {
+  activeLevelEntry: { manaCost?: number } | undefined;
+  activeDef: GemDefinition;
+  activeLevel: number;
+  build: Build;
+  compatibleSupportNames: Set<string>;
+  poe1SupportCostMultiplier: number;
+  skillDb: ModDB;
+  flags: number;
+  kwFlags: number;
+  isAttack: boolean;
+  effectiveSkillTypeSet: Set<string>;
+  _defence: CalcDefenceOutput;
+}): { manaCost: number; lifeCost: number } {
+  const {
+    activeLevelEntry, activeDef, activeLevel, build,
+    compatibleSupportNames, poe1SupportCostMultiplier, skillDb, flags,
+    kwFlags, isAttack, effectiveSkillTypeSet, _defence,
+  } = input;
+  if (skillDb.flag('HasNoCost', flags, kwFlags)) {
+    return { manaCost: 0, lifeCost: 0 };
+  }
+  const hasLevelManaCost = activeLevelEntry?.manaCost !== undefined;
+  const hasOfficialLevelEntry = activeLevelEntry !== undefined;
+  const isOfficialSkill = (activeDef.skillTypes?.length ?? 0) > 0;
+  const baseOverride = skillDb.override('BaseManaCostOverride', flags, kwFlags);
+  const rawBaseMana =
+    baseOverride ??
+    activeLevelEntry?.manaCost ??
+    (isOfficialSkill ? (activeDef.manaCost ?? 0) : (activeDef.manaCost ?? Math.round(8 + activeLevel * 1.6)));
+  // Official `poe1-gems.json` delta-compresses `levelScaling` relative to Lv.20: when an entry exists
+  // for `activeLevel` with `manaCost === undefined`, its cost equals `activeDef.manaCost` (no 1.09^n fallback).
+  const levelScaledMana =
+    baseOverride !== null || hasLevelManaCost || hasOfficialLevelEntry || rawBaseMana === 0
+      ? rawBaseMana
+      : rawBaseMana * Math.pow(1.09, Math.max(0, activeLevel - 20));
+  const rawSupMult =
+    build.game === 'poe2'
+      ? Math.pow(1.12, Math.max(0, compatibleSupportNames.size))
+      : poe1SupportCostMultiplier * skillDb.more('SupportManaMultiplier', flags, kwFlags);
+  // Upstream PoB1 `CalcOffence.lua:1720`: support cost multipliers are truncated to 4 decimal places.
+  const supCostMult =
+    build.game === 'poe1' ? Math.floor(rawSupMult * 10000 + 1e-9) / 10000 : rawSupMult;
+
+  const costLifeInstead =
+    skillDb.flag('BloodMagic', flags, kwFlags) ||
+    skillDb.flag('CostLifeInsteadOfMana', flags, kwFlags) ||
+    (build.game === 'poe1' && compatibleSupportNames.has('lifetap'));
+  const costEsInstead = skillDb.flag('CostESInsteadOfManaOrLife', flags, kwFlags);
+  const hybridLifeCostPct = Math.min(
+    100,
+    Math.max(
+      0,
+      skillDb.sum('BASE', ['HybridManaAndLifeCost_Life', 'SkillManaCostConvertToLifeCost'], flags, kwFlags),
+    ),
+  );
+  const additionalLifeCostPct = Math.max(0, skillDb.sum('BASE', 'ManaCostAsLifeCost', flags, kwFlags));
+  const lifeCostConvPct = Math.min(
+    100,
+    Math.max(costLifeInstead ? 100 : 0, hybridLifeCostPct),
+  );
+
+  if (build.game === 'poe1') {
+    const baseManaTotal = levelScaledMana + skillDb.sum('BASE', 'ManaCostBase', flags, kwFlags);
+    const manaCostNoMult = skillDb.sum('BASE', 'ManaCostNoMult', flags, kwFlags);
+    const rawFinalBaseMana = Math.floor(baseManaTotal * supCostMult + 1e-9) + manaCostNoMult;
+    const manaInc = skillDb.sum('INC', ['ManaCost', 'Cost', 'SkillCost'], flags, kwFlags);
+    const manaMoreType = skillDb.more('ManaCost', flags, kwFlags);
+    const manaMoreCost = skillDb.more('Cost', flags, kwFlags);
+    const manaCostEff = Math.max(
+      0.01,
+      (1 + skillDb.sum('INC', ['ManaCostEfficiency', 'CostEfficiency'], flags, kwFlags) / 100) *
+        skillDb.more(['ManaCostEfficiency', 'CostEfficiency'], flags, kwFlags),
+    );
+    const manaFlatTotal = skillDb.sum('BASE', ['ManaCost', 'Cost'], flags, kwFlags);
+    let estManaCost = 0;
+    if (!costLifeInstead && !costEsInstead && (rawFinalBaseMana > 0 || manaFlatTotal > 0)) {
+      let c = rawFinalBaseMana;
+      c =
+        manaInc < 0
+          ? Math.max(0, Math.ceil((1 + manaInc / 100) * c - 1e-9))
+          : Math.max(0, Math.floor((1 + manaInc / 100) * c + 1e-9));
+      c =
+        manaMoreType < 1
+          ? Math.max(0, Math.ceil(manaMoreType * c - 1e-9))
+          : Math.max(0, Math.floor(manaMoreType * c + 1e-9));
+      c =
+        manaMoreCost < 1
+          ? Math.max(0, Math.ceil(manaMoreCost * c - 1e-9))
+          : Math.max(0, Math.floor(manaMoreCost * c + 1e-9));
+      c = Math.max(0, Math.round(c / manaCostEff));
+      c = Math.max(0, c + manaFlatTotal);
+      if (hybridLifeCostPct > 0) {
+        c = Math.max(0, Math.floor((1 - hybridLifeCostPct / 100) * c + 1e-9));
+      }
+      estManaCost = Math.max(0, Math.round(c));
+    }
+
+    const baseLifeDirect =
+      (activeDef.skillData?.baseLifeCost ?? 0) + skillDb.sum('BASE', 'LifeCostBase', flags, kwFlags);
+    const lifeBaseConverted = costLifeInstead
+      ? rawFinalBaseMana
+      : !costEsInstead && (hybridLifeCostPct + additionalLifeCostPct) > 0
+        ? Math.round(rawFinalBaseMana * ((hybridLifeCostPct + additionalLifeCostPct) / 100))
+        : 0;
+    const rawFinalBaseLife = Math.floor(baseLifeDirect * supCostMult + 1e-9) + lifeBaseConverted;
+    const lifeInc = skillDb.sum('INC', ['LifeCost', 'Cost', 'SkillCost'], flags, kwFlags);
+    const lifeMoreType = skillDb.more('LifeCost', flags, kwFlags);
+    const lifeMoreCost = skillDb.more('Cost', flags, kwFlags);
+    const lifeCostEff = Math.max(
+      0.01,
+      (1 + skillDb.sum('INC', ['LifeCostEfficiency', 'CostEfficiency'], flags, kwFlags) / 100) *
+        skillDb.more(['LifeCostEfficiency', 'CostEfficiency'], flags, kwFlags),
+    );
+    const lifeFlatTotal =
+      skillDb.sum('BASE', ['LifeCost', 'Cost'], flags, kwFlags) +
+      (costLifeInstead ? Math.max(0, skillDb.sum('BASE', 'ManaCost', flags, kwFlags)) : 0) +
+      (!costLifeInstead && hybridLifeCostPct > 0
+        ? Math.round(Math.max(0, skillDb.sum('BASE', 'ManaCost', flags, kwFlags)) * (hybridLifeCostPct / 100))
+        : 0);
+    let estLifeCost = 0;
+    if (!costEsInstead && (rawFinalBaseLife > 0 || lifeFlatTotal > 0)) {
+      let lc = rawFinalBaseLife;
+      lc =
+        lifeInc < 0
+          ? Math.max(0, Math.ceil((1 + lifeInc / 100) * lc - 1e-9))
+          : Math.max(0, Math.floor((1 + lifeInc / 100) * lc + 1e-9));
+      lc =
+        lifeMoreType < 1
+          ? Math.max(0, Math.ceil(lifeMoreType * lc - 1e-9))
+          : Math.max(0, Math.floor(lifeMoreType * lc + 1e-9));
+      lc =
+        lifeMoreCost < 1
+          ? Math.max(0, Math.ceil(lifeMoreCost * lc - 1e-9))
+          : Math.max(0, Math.floor(lifeMoreCost * lc + 1e-9));
+      lc = Math.max(0, Math.round(lc / lifeCostEff));
+      estLifeCost = Math.max(0, Math.round(lc + lifeFlatTotal));
+    }
+    return { manaCost: estManaCost, lifeCost: estLifeCost };
+  }
+
+  // PoE 2 cost resolution (preserve `1.12^n` heuristic only on `estLifeCost` for Blood Magic / Atalui's Bloodletting;
+  // do not fabricate a 1.12x multiplier on public `offence.manaCost` when a support has no explicit SupportManaMultiplier).
+  const baseSkillLifeManaCost = levelScaledMana * supCostMult;
+  const lifeCostMore = skillDb.more('LifeCost', flags, kwFlags);
+  const nonChanLifeCostPct =
+    !isAttack &&
+    !effectiveSkillTypeSet.has('channelling') &&
+    !effectiveSkillTypeSet.has('channel')
+      ? Math.max(0, skillDb.sum('BASE', 'NonChannellingSpellLifeCostPct', flags, kwFlags))
+      : 0;
+  const extraNonChanLifeCost =
+    nonChanLifeCostPct > 0 ? Math.round((_defence.life * nonChanLifeCostPct) / 100) : 0;
+  const estLifeCost =
+    Math.round(((baseSkillLifeManaCost * lifeCostConvPct) / 100) * lifeCostMore) + extraNonChanLifeCost;
+  const poe2ManaBase = levelScaledMana * skillDb.more('SupportManaMultiplier', flags, kwFlags);
+  const manaIncPoe2 = skillDb.sum('INC', ['ManaCost', 'Cost'], flags, kwFlags);
+  const manaMorePoe2 = skillDb.more(['ManaCost', 'Cost'], flags, kwFlags);
+  const manaFlatPoe2 = skillDb.sum('BASE', ['ManaCost', 'Cost'], flags, kwFlags);
+  const rawManaPoe2 =
+    costLifeInstead || costEsInstead || poe2ManaBase <= 0
+      ? 0
+      : Math.max(
+          0,
+          Math.round(
+            Math.max(0, poe2ManaBase * (1 - lifeCostConvPct / 100)) *
+              Math.max(0, 1 + manaIncPoe2 / 100) *
+              manaMorePoe2 +
+              manaFlatPoe2,
+          ),
+        );
+  return { manaCost: rawManaPoe2, lifeCost: estLifeCost };
+}
+
 export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput): OffenceCostAndExertionResult {
   const {
     activeLevelEntry, activeDef, activeLevel, build,
@@ -654,39 +836,11 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     weaponStats, usePartOverride, resolvedPartStats, groupMinionDb,
     postUniqueRes, activePowerCharges,
   } = input;
-  const hasLevelManaCost = activeLevelEntry?.manaCost !== undefined;
-  const rawBaseMana = activeLevelEntry?.manaCost ?? activeDef.manaCost ?? Math.round(8 + activeLevel * 1.6);
-  const levelScaledMana = hasLevelManaCost
-    ? rawBaseMana
-    : rawBaseMana * Math.pow(1.09, Math.max(0, activeLevel - 20));
-  const supCostMult =
-    build.game === 'poe2'
-      ? Math.pow(1.12, Math.max(0, compatibleSupportNames.size))
-      : poe1SupportCostMultiplier;
-  const baseSkillManaCost = levelScaledMana * supCostMult;
-  const lifeCostConvPct = Math.min(
-    100,
-    Math.max(
-      skillDb.flag('BloodMagic') ? 100 : 0,
-      skillDb.sum('BASE', ['HybridManaAndLifeCost_Life', 'SkillManaCostConvertToLifeCost'], flags, kwFlags),
-    ),
-  );
-  const lifeCostMore = skillDb.more('LifeCost', flags, kwFlags);
-  const nonChanLifeCostPct =
-    build.game === 'poe2' &&
-    !isAttack &&
-    !effectiveSkillTypeSet.has('channelling') &&
-    !effectiveSkillTypeSet.has('channel')
-      ? Math.max(0, skillDb.sum('BASE', 'NonChannellingSpellLifeCostPct', flags, kwFlags))
-      : 0;
-  const extraNonChanLifeCost =
-    nonChanLifeCostPct > 0 ? Math.round((_defence.life * nonChanLifeCostPct) / 100) : 0;
-  const estLifeCost = build.game === 'poe1'
-    ? Math.floor(((levelScaledMana * lifeCostConvPct / 100 + skillDb.sum('BASE', 'LifeCostBase', flags, kwFlags)) *
-      supCostMult * Math.max(0, 1 + skillDb.sum('INC', ['Cost', 'LifeCost', 'ManaCost'], flags, kwFlags) / 100) *
-      skillDb.more(['Cost', 'LifeCost'], flags, kwFlags)) + 1e-6)
-    : Math.round(((baseSkillManaCost * lifeCostConvPct) / 100) * lifeCostMore) + extraNonChanLifeCost;
-  const estManaCost = Math.max(0, Math.round(baseSkillManaCost - estLifeCost));
+  const { manaCost: estManaCost, lifeCost: estLifeCost } = computeSkillResourceCosts({
+    activeLevelEntry, activeDef, activeLevel, build,
+    compatibleSupportNames, poe1SupportCostMultiplier, skillDb, flags,
+    kwFlags, isAttack, effectiveSkillTypeSet, _defence,
+  });
   skillDb.setStat('LifeCost', estLifeCost);
   skillDb.setStat('ManaCost', estManaCost);
   if (build.game === 'poe1' && estLifeCost <= _defence.lifeUnreserved) {
@@ -1272,5 +1426,13 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
       });
     }
   }
-  return { repeatCountVal, repeatQueryFlags, poe1FistOfWarHitEffect, linkedGeneralsCryGem, isExertableMelee };
+  return {
+    repeatCountVal,
+    repeatQueryFlags,
+    poe1FistOfWarHitEffect,
+    linkedGeneralsCryGem,
+    isExertableMelee,
+    manaCost: estManaCost,
+    lifeCost: estLifeCost,
+  };
 }

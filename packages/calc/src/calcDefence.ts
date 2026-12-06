@@ -1382,10 +1382,83 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? Math.min(100, Math.round(db.override('SpellSuppressionChance') ?? db.sum('BASE', 'SpellSuppressionChance')))
     : 0;
 
-  const lifeRegen =
-    Math.round((db.sum('BASE', 'LifeRegen') + (life * db.sum('BASE', 'LifeRegenPercent')) / 100) * 10) / 10;
-  const manaRegenInc = db.sum('INC', 'ManaRegen');
-  const manaRegen = Math.round(mana * 0.0175 * (1 + manaRegenInc / 100) * 10) / 10;
+  // Recovery Rate & Regeneration (upstream PoB1 `CalcDefence.lua:1235-1337` + PoE 2 4% base mana regen)
+  const lifeRecoveryRateMod = db.flag('CannotRecoverLifeOutsideLeech')
+    ? 1
+    : Math.max(
+        0,
+        (1 + db.sum('INC', ['LifeRecoveryRate', 'RecoveryRate']) / 100) *
+          db.more(['LifeRecoveryRate', 'RecoveryRate']),
+      );
+  const manaRecoveryRateMod = Math.max(
+    0,
+    (1 + db.sum('INC', ['ManaRecoveryRate', 'RecoveryRate']) / 100) *
+      db.more(['ManaRecoveryRate', 'RecoveryRate']),
+  );
+  const esRecoveryRateMod = Math.max(
+    0,
+    (1 + db.sum('INC', ['EnergyShieldRecoveryRate', 'RecoveryRate']) / 100) *
+      db.more(['EnergyShieldRecoveryRate', 'RecoveryRate']),
+  );
+
+  let manaRegen = 0;
+  if (!db.flag('NoManaRegen') && !db.flag('CannotGainMana')) {
+    const baseManaRegenPct = build.game === 'poe2' ? 4 : 1.75;
+    const manaRegenBase =
+      db.sum('BASE', 'ManaRegen') + (mana * (baseManaRegenPct + db.sum('BASE', 'ManaRegenPercent'))) / 100;
+    const manaRegenInc = db.sum('INC', 'ManaRegen');
+    const manaRegenMore = db.more('ManaRegen');
+    manaRegen =
+      Math.round(
+        manaRegenBase * Math.max(0, 1 + manaRegenInc / 100) * manaRegenMore * manaRecoveryRateMod * 10,
+      ) / 10;
+  }
+
+  let esRegenExtraFlat = 0;
+  let esRegenExtraPct = 0;
+  let esRecoveryFromLife = 0;
+  let lifeRegen = 0;
+  if (db.flag('NoLifeRegen') || db.flag('CannotGainLife') || db.flag('CannotRecoverLifeOutsideLeech')) {
+    lifeRegen = 0;
+  } else if (db.flag('ZealotsOath')) {
+    lifeRegen = 0;
+    const lifeBase = db.sum('BASE', 'LifeRegen');
+    if (lifeBase > 0) esRegenExtraFlat += lifeBase;
+    const lifePercent = db.sum('BASE', 'LifeRegenPercent');
+    if (lifePercent > 0) esRegenExtraPct += lifePercent;
+  } else {
+    const lifeRegenToEsPct = Math.min(100, Math.max(0, db.sum('BASE', 'LifeRegenAppliesToEnergyShield')));
+    if (lifeRegenToEsPct > 0) {
+      const conv = lifeRegenToEsPct / 100;
+      esRegenExtraFlat += Math.floor(db.sum('BASE', 'LifeRegen') * conv * 100) / 100;
+      esRegenExtraPct += Math.floor(db.sum('BASE', 'LifeRegenPercent') * conv * 100) / 100;
+    }
+    const lifeRegenBase = db.sum('BASE', 'LifeRegen') + (life * db.sum('BASE', 'LifeRegenPercent')) / 100;
+    const lifeRegenInc = db.sum('INC', 'LifeRegen');
+    const lifeRegenMore = db.more('LifeRegen');
+    const lifeRegenRaw = lifeRegenBase * Math.max(0, 1 + lifeRegenInc / 100) * lifeRegenMore;
+    if (
+      lifeRegenRaw !== 0 &&
+      (db.flag('LifeRegenerationRecoversEnergyShield') ||
+        (db.flag('ConsecratedGroundEsRegen') && Boolean(db.getEvalContext().conditions.OnConsecratedGround)))
+    ) {
+      esRecoveryFromLife += lifeRegenRaw;
+    }
+    lifeRegen = Math.round(lifeRegenRaw * lifeRecoveryRateMod * 10) / 10;
+  }
+
+  let esRegen = 0;
+  if (!db.flag('NoEnergyShieldRegen') && !db.flag('CannotGainEnergyShield')) {
+    const esRegenBase =
+      db.sum('BASE', 'EnergyShieldRegen') +
+      esRegenExtraFlat +
+      (energyShield * (db.sum('BASE', 'EnergyShieldRegenPercent') + esRegenExtraPct)) / 100;
+    const esRegenInc = db.sum('INC', 'EnergyShieldRegen');
+    const esRegenMore = db.more('EnergyShieldRegen');
+    const esRegenRaw = esRegenBase * Math.max(0, 1 + esRegenInc / 100) * esRegenMore;
+    const esRecoveryExtra = db.sum('BASE', 'EnergyShieldRecovery') + esRecoveryFromLife;
+    esRegen = Math.round((esRegenRaw + esRecoveryExtra) * esRecoveryRateMod * 10) / 10;
+  }
 
   // Effective Hit Pool & Max Hit Taken (including Ward, Eldritch Battery & Divine Flesh Ele-Taken-as-Chaos)
   const momPct = Math.min(100, db.sum('BASE', 'DamageTakenFromManaBeforeLife'));
@@ -1423,7 +1496,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     lifeUnreserved,
     lifeRegen,
     energyShield,
-    esRegen: 0,
+    esRegen,
     ...(ward > 0 ? { ward } : {}),
     mana,
     manaUnreserved,

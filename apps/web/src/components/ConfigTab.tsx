@@ -863,9 +863,9 @@ export function ConfigTab() {
                         <option value="Gruthkul">
                           {uiText(
                             locale,
-                            '格鲁斯寇 (Gruthkul +5% PDR)',
-                            'Soul of Gruthkul (+5% PDR)',
-                            '格魯斯寇 (Gruthkul +5% 物減)',
+                            '格鲁斯寇 (Gruthkul 受击最高+5% PDR)',
+                            'Soul of Gruthkul (up to +5% PDR on Hit)',
+                            '格魯斯寇 (Gruthkul 受擊最高+5% 物減)',
                           )}
                         </option>
                         <option value="Ralakesh">
@@ -882,17 +882,33 @@ export function ConfigTab() {
                         <option value="Tukohama">
                           {uiText(
                             locale,
-                            '图克哈玛 (Tukohama +2% 回复/+3% PDR)',
-                            'Soul of Tukohama (+2% Regen / +3% PDR)',
-                            '圖克哈瑪 (Tukohama +2% 回復/+3% 物減)',
+                            '图克哈玛 (Tukohama 静止+2%回复/+9% PDR)',
+                            'Soul of Tukohama (Stationary +2% Regen / up to +9% PDR)',
+                            '圖克哈瑪 (Tukohama 靜止+2%回復/+9% 物減)',
                           )}
                         </option>
                         <option value="Garukhan">
                           {uiText(
                             locale,
-                            '绝望之母 (Garukhan +5% 移速)',
-                            'Soul of Garukhan (+5% Move Speed)',
-                            '絕望之母 (Garukhan +5% 移速)',
+                            '绝望之母 (Garukhan -60%感电/免致盲瘫痪)',
+                            'Soul of Garukhan (-60% Shock / Blind & Maim Immune)',
+                            '絕望之母 (Garukhan -60%感電/免致盲癱瘓)',
+                          )}
+                        </option>
+                        <option value="Yugul">
+                          {uiText(
+                            locale,
+                            '伊果 (Yugul -30%诅咒/-50%反伤)',
+                            'Soul of Yugul (-30% Curse / -50% Reflect)',
+                            '伊果 (Yugul -30%詛咒/-50%反傷)',
+                          )}
+                        </option>
+                        <option value="Ryslatha">
+                          {uiText(
+                            locale,
+                            '瑞斯拉萨 (Ryslatha 低血+60%药水回复)',
+                            'Soul of Ryslatha (+60% Low Life Flask Recovery)',
+                            '瑞斯拉薩 (Ryslatha 低血+60%藥水回復)',
                           )}
                         </option>
                       </select>
