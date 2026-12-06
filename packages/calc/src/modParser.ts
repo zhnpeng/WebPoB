@@ -805,7 +805,13 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   {
     pattern: /^(?:Gain|Adds) (?:Added )?Chaos Damage equal to (\d+)% of Ward$/i,
-    build: (m, src) => [mkMod('WardAsChaosPct', 'BASE', Number(m[1]), src)],
+    build: (m, src, opts) =>
+      opts?.game === 'poe1'
+        ? ['ChaosMin', 'ChaosMax'].map((name) => ({
+            ...mkMod(name, 'BASE', 1, src),
+            tags: [{ type: 'PercentStat' as const, stat: 'Ward', percent: Number(m[1]) }],
+          }))
+        : [mkMod('WardAsChaosPct', 'BASE', Number(m[1]), src)],
   },
   {
     pattern: /^Minions have (\d+)% chance to Poison Enemies on Hit$/i,

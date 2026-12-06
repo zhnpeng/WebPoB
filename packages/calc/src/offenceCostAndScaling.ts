@@ -405,7 +405,6 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
     build.game === 'poe1' &&
     (((skillDb.flag('EnemyIntimidatedWhileRage') || groupEnemyDb.flag('IntimidatedWhileRage')) &&
       (skillDb.getEvalContext().multipliers.Rage ?? 0) > 0) ||
-      skillDb.sum('BASE', isAttack ? 'IntimidateOnHitChance' : ['IntimidateOnHitChance', 'ChanceToIntimidateOnHit'], flags, kwFlags) > 0 ||
       skillDb.flag('IntimidateOnHit', flags, kwFlags)) &&
     !build.config.enemyIntimidated &&
     !groupEnemyDb.getEvalContext().conditions.Intimidated

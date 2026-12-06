@@ -931,6 +931,8 @@ export function computeSkillSpecialDamage(
 // ============================================================================
 
 export interface EffectiveEnemyResistanceOptions {
+  /** PoE 1 caps resistance before penetration; effective resistance can fall below the floor. */
+  allowPenetrationBelowResistFloor?: boolean;
   /** Damage element being evaluated (default 'Lightning'). */
   element?: DamageType;
   /** All elemental resistances of the enemy (required for Sacred Flame lowest-res lookup). */
@@ -1024,7 +1026,9 @@ export function computeEffectiveEnemyResistance(
         ? clamp(Math.max(opts.minPenRes, cappedR - pen), minFloor, maxCap)
         : cappedR;
     }
-    return clamp(cappedR - pen, minFloor, maxCap);
+    return opts.allowPenetrationBelowResistFloor
+      ? cappedR - pen
+      : clamp(cappedR - pen, minFloor, maxCap);
   };
   const normalRes = applyPen(res);
   const invertedRes = applyPen(-res);

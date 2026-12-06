@@ -301,6 +301,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     }
   }
   if (cfg.enemyIntimidated) {
+    db.setCondition('EnemyIntimidated', true);
+    auraEnemyDb.setCondition('Intimidated', true);
     db.addMod({ name: 'EnemyDamageTaken', type: 'INC', value: 10, flags: ModFlag.Attack, keywordFlags: 0, source: 'Intimidated' });
   }
   if (

@@ -758,7 +758,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     baseMax[redirectAddedDamage ?? dt] += addMax * handEffectiveness;
   }
   if (build.game === 'poe1' && isAttack && !isShieldOffHandAttack && mainWeaponStats) {
-    const lifeFire = skillDb.sum('BASE', 'WeaponAddedFireFromLifePct', flags, kwFlags) * _defence.life / 100;
+    const lifeFire = Math.ceil(skillDb.sum('BASE', 'WeaponAddedFireFromLifePct', flags, kwFlags) * _defence.life / 100);
     const weaponMultiplier = (usePartOverride ? resolvedPartStats?.attackDamageMultiplierPct : undefined) ??
       activeLevelEntry?.attackDamageMultiplierPct ?? activeDef.attackDamageMultiplierPct ?? 100;
     baseMin[redirectAddedDamage ?? 'Fire'] += lifeFire * weaponMultiplier / 100;

@@ -1558,6 +1558,16 @@ function computeGroupOffence(
           1e-9,
       )
     : 0;
+  if (consecGroundTakenInc > 0) {
+    groupEnemyDb.addMod({
+      name: 'DamageTaken',
+      type: 'INC',
+      value: consecGroundTakenInc,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Consecrated Ground',
+    });
+  }
   const yokePerAilment = skillDb.sum('BASE', 'EnemyDamageTakenPerAilmentType', flags, kwFlags);
   let yokeTakenInc = 0;
   if (yokePerAilment > 0) {
@@ -1583,7 +1593,6 @@ function computeGroupOffence(
     groupEnemyDb.sum('INC', 'DamageTaken', flags, kwFlags) +
     ((flags & ModFlag.Projectile) !== 0 ? groupEnemyDb.sum('INC', 'ProjectileDamageTaken', flags, kwFlags) : 0) +
     ((flags & ModFlag.Area) !== 0 ? groupEnemyDb.sum('INC', 'AreaDamageTaken', flags, kwFlags) : 0) +
-    consecGroundTakenInc +
     yokeTakenInc +
     mineNearbyTakenInc;
   const enemyGlobalDmgTakenMore = groupEnemyDb.more('DamageTaken', flags, kwFlags);
@@ -2082,16 +2091,7 @@ function computeGroupOffence(
         }
       : {}),
   };
-  if (fowAvgMult > 1) {
-    skillDb.addMod({
-      name: 'DotDamage',
-      type: 'MORE',
-      value: (fowAvgMult - 1) * 100,
-      flags: ModFlag.Ailment | ModFlag.Dot,
-      keywordFlags: 0,
-      source: 'Fist of War (Ailment Average)',
-    });
-  }
+  if (fowAvgMult > 1) mergedSkillData.fistOfWarAilmentEffect = fowAvgMult;
   if (specialSkillDmg.ailmentMoreMult !== 1) {
     skillDb.addMod({
       name: 'DotDamage',

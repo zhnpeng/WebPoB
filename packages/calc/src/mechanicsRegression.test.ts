@@ -8805,5 +8805,597 @@ Implicits: 2
         expect(wsTargetDelta.esDelta).toBeLessThan(0);
       }
     });
+
+    it('P90 Group A1: Tinctures do not set UsingFlask (preserving no-Flask Shrine buffs), PoE 1 penetration subtracts below -200% floor, and condition-only Shock stays 0', () => {
+      const base = createEmptyBuild('poe1');
+      const axe = makeWeapon({
+        id: 'axe_p90_a1',
+        name: 'Synthetic Despot Axe',
+        baseName: 'Despot Axe',
+        quality: 20,
+        explicits: ['160% increased Physical Damage', 'Adds 40 to 80 Physical Damage', "Hits can't be Evaded"],
+        weaponStats: {
+          weaponType: 'Axe',
+          twoHanded: true,
+          physicalMin: 300,
+          physicalMax: 500,
+          attacksPerSecond: 1.5,
+          critChance: 5,
+        },
+      });
+      const tincture: Item = {
+        id: 'tinc_p90_a1',
+        name: 'Sap of the Seasons',
+        baseName: 'Prismatic Tincture',
+        rarity: 'UNIQUE',
+        slotType: 'Flask 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['Melee Weapon Damage Penetrates 1% Elemental Resistances per Mana Burn, up to a maximum of 200%'],
+      };
+      const utilFlask: Item = {
+        id: 'flask_p90_a1',
+        name: 'Granite Flask',
+        baseName: 'Granite Flask',
+        rarity: 'NORMAL',
+        slotType: 'Flask 2',
+        quality: 0,
+        implicits: [],
+        explicits: ['+1500 to Armour'],
+      };
+      const shrineBelt: Item = {
+        id: 'belt_p90_a1',
+        name: 'Shrine Belt',
+        baseName: 'Leather Belt',
+        rarity: 'RARE',
+        slotType: 'Belt',
+        quality: 0,
+        implicits: [],
+        explicits: ['You have Greater Shocking Shrine Buff while affected by no Flasks'],
+      };
+      const mkBuild = (activeFlaskSlots: Record<string, boolean>, extraMods = ''): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Templar',
+        ascendancyId: 'None',
+        items: { [axe.id]: axe, [tincture.id]: tincture, [utilFlask.id]: utilFlask, [shrineBelt.id]: shrineBelt },
+        equipped: { 'Weapon 1': axe.id, Belt: shrineBelt.id, 'Flask 1': tincture.id, 'Flask 2': utilFlask.id },
+        activeFlaskSlots,
+        skills: [
+          {
+            id: 'sg_ss',
+            label: 'Static Strike',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_ss', gemId: 'poe1_staticstrike', level: 20, quality: 0, enabled: true },
+              { instanceId: 'g_ptl', gemId: 'poe1_supportphysicaltolightning', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_ss',
+        config: {
+          ...base.config,
+          enemyFireResist: 50,
+          enemyColdResist: 50,
+          enemyLightningResist: 50,
+          enemyShocked: true,
+          shockValue: 0,
+          rawInputs: { multiplierManaBurnStacks: 200 },
+          customMods: [
+            '160% increased Effect of Shrine Buffs on you',
+            '15% chance to treat Enemy Monster Elemental Resistance values as inverted',
+            '15% chance to Intimidate Enemies for 4 seconds on Hit with Attacks',
+            extraMods,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        },
+      });
+
+      const withTinctureOnly = calculateBuild(mkBuild({ 'Flask 1': true }));
+      const withRealFlask = calculateBuild(mkBuild({ 'Flask 1': true, 'Flask 2': true }));
+      const withExtra5Pen = calculateBuild(mkBuild({ 'Flask 1': true }, 'Damage Penetrates 5% Lightning Resistance'));
+
+      // Active Tincture must NOT set UsingFlask -> Greater Shocking Shrine adds floor(30*2.6)=78% Phys as Lightning!
+      expect(withTinctureOnly.offence.damageByType.Lightning.average).toBeGreaterThan(
+        withRealFlask.offence.damageByType.Lightning.average * 1.4,
+      );
+      // PoE 1 penetration subtracts below -200% floor: 200 pen -> 0.85*2.5 + 0.15*3.5 = 2.65; 205 pen -> 2.70
+      expect(
+        withExtra5Pen.offence.damageByType.Lightning.average /
+          withTinctureOnly.offence.damageByType.Lightning.average,
+      ).toBeCloseTo(2.7 / 2.65, 3);
+      // Unsupported Intimidate chance does not activate +10% without explicit config; explicit config adds +10%
+      const withExplicitIntimidate = calculateBuild({
+        ...mkBuild({ 'Flask 1': true }),
+        config: { ...mkBuild({ 'Flask 1': true }).config, enemyIntimidated: true },
+      });
+      expect(withExplicitIntimidate.offence.averageHit / withTinctureOnly.offence.averageHit).toBeCloseTo(1.1, 3);
+    });
+
+    it('P90 Group A2: Consecrated Ground DamageTaken applies to Ignite once, Blasphemy applies constant 25% LESS CurseEffect, and Hexblast of Contradiction uses highest resistance', () => {
+      const base = createEmptyBuild('poe1');
+      const foil = makeWeapon({
+        id: 'foil_p90_a2',
+        name: 'Spellblade Foil',
+        baseName: 'Jewelled Foil',
+        quality: 0,
+        explicits: ['Adds 60 to 120 Fire Damage'],
+        weaponStats: {
+          weaponType: 'Sword',
+          twoHanded: false,
+          physicalMin: 20,
+          physicalMax: 40,
+          attacksPerSecond: 1.6,
+          critChance: 5.5,
+          elementalDamage: { Fire: [60, 120] },
+        },
+      });
+      const mkHex = (opts: {
+        gemId: 'poe1_hexblastaltx' | 'poe1_hexblast';
+        onConsecGround: boolean;
+        blasphemyQuality: number;
+        blasphemyGemId?: 'poe1_supportblasphemy' | 'poe1_supportawakenedblasphemy';
+        enemyColdResist?: number;
+        enemyFireResist?: number;
+      }): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Templar',
+        ascendancyId: 'None',
+        items: { [foil.id]: foil },
+        equipped: { 'Weapon 1': foil.id },
+        skills: [
+          {
+            id: 'sg_hb',
+            label: 'Hexblast',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_hb', gemId: opts.gemId, level: 20, quality: 20, enabled: true },
+              { instanceId: 'g_sb', gemId: 'poe1_supportspellblade', level: 20, quality: 0, enabled: true },
+            ],
+          },
+          {
+            id: 'sg_curse',
+            label: 'Blasphemy',
+            enabled: true,
+            gems: [
+              {
+                instanceId: 'g_blas',
+                gemId: opts.blasphemyGemId ?? 'poe1_supportblasphemy',
+                level: 20,
+                quality: opts.blasphemyQuality,
+                enabled: true,
+              },
+              { instanceId: 'g_flam', gemId: 'poe1_flammability', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_hb',
+        config: {
+          ...base.config,
+          enemyFireResist: opts.enemyFireResist ?? 10,
+          enemyColdResist: opts.enemyColdResist ?? 50,
+          enemyLightningResist: 0,
+          enemyChaosResist: 30,
+          enemyShocked: true,
+          shockValue: 0,
+          rawInputs: {
+            conditionEnemyCursed: true,
+            ...(opts.onConsecGround ? { conditionEnemyOnConsecratedGround: true } : {}),
+          },
+          customMods: [
+            'Consecrated Ground you create applies 15% increased Damage taken to Enemies',
+            '75% increased Effect of Consecrated Ground you create',
+            '100% chance to Ignite',
+          ].join('\n'),
+        },
+      });
+
+      const contraNoGround = calculateBuild(
+        mkHex({ gemId: 'poe1_hexblastaltx', onConsecGround: false, blasphemyQuality: 0 }),
+      );
+      const contraColdZero = calculateBuild(
+        mkHex({ gemId: 'poe1_hexblastaltx', onConsecGround: false, blasphemyQuality: 0, enemyColdResist: 0 }),
+      );
+      const contraWithGround = calculateBuild(
+        mkHex({ gemId: 'poe1_hexblastaltx', onConsecGround: true, blasphemyQuality: 0 }),
+      );
+      const contraBlasQ20 = calculateBuild(
+        mkHex({ gemId: 'poe1_hexblastaltx', onConsecGround: true, blasphemyQuality: 20 }),
+      );
+      const contraAwkBlas = calculateBuild(
+        mkHex({
+          gemId: 'poe1_hexblastaltx',
+          onConsecGround: true,
+          blasphemyQuality: 20,
+          blasphemyGemId: 'poe1_supportawakenedblasphemy',
+        }),
+      );
+      const normalHexFireLow = calculateBuild(
+        mkHex({ gemId: 'poe1_hexblast', onConsecGround: false, blasphemyQuality: 0, enemyFireResist: 10 }),
+      );
+      const normalHexFireHigh = calculateBuild(
+        mkHex({ gemId: 'poe1_hexblast', onConsecGround: false, blasphemyQuality: 0, enemyFireResist: 50 }),
+      );
+
+      // Consecrated Ground: floor(15 * 1.75) = +26% DamageTaken applies equally (once!) to both Hits and Ignite
+      expect(contraWithGround.offence.averageHit / contraNoGround.offence.averageHit).toBeCloseTo(1.26, 3);
+      expect(contraWithGround.offence.igniteDps / contraNoGround.offence.igniteDps).toBeCloseTo(1.26, 3);
+      // PoE 1 Blasphemy & Awakened Blasphemy: constant 0.75 MORE CurseEffect, quality grants AoE only (no CurseEffect)
+      expect(contraBlasQ20.offence.igniteDps).toBe(contraWithGround.offence.igniteDps);
+      expect(contraAwkBlas.offence.igniteDps).toBe(contraWithGround.offence.igniteDps);
+      // Hexblast of Contradiction uses HIGHEST enemy res (Cold=50 -> 0.50x; Cold=0 -> Chaos=30 -> 0.70x => 1.40x ratio)
+      expect(
+        contraColdZero.offence.damageByType.Chaos.average / contraNoGround.offence.damageByType.Chaos.average,
+      ).toBeCloseTo(0.7 / 0.5, 3);
+      // Standard Hexblast uses LOWEST enemy res (Flammability Lv20 -36 * 0.75 = -27 -> Fire 10-27=-17% -> 1.17x vs Lightning 0% -> 1.00x)
+      expect(
+        normalHexFireLow.offence.damageByType.Chaos.average / normalHexFireHigh.offence.damageByType.Chaos.average,
+      ).toBeCloseTo(1.17 / 1.0, 2);
+    });
+
+    it('P90 Group B1: Runegraft of the Bound skips local Ward, keeps Nightgrip PercentStat(Ward,12%) unscaled at +20% (and scales BASE 1->2 at +100%), and floors fractional Ynda Ward', () => {
+      const base = createEmptyBuild('poe1');
+      const nightgrip: Item = {
+        id: 'gloves_ng_b1',
+        name: 'Nightgrip',
+        baseName: 'Runic Gages',
+        rarity: 'UNIQUE',
+        slotType: 'Gloves',
+        quality: 20,
+        localStatsPrecomputed: true,
+        armourStats: { ward: 104 },
+        implicits: [],
+        explicits: [
+          '27% increased Ward',
+          '+23% to Chaos Resistance',
+          'Gain Added Chaos Damage equal to 12% of Ward',
+          '76% of Damage taken bypasses Ward',
+        ],
+      };
+      const boots: Item = {
+        id: 'boots_b1',
+        name: 'Gale Sole',
+        baseName: 'Runic Sabatons',
+        rarity: 'RARE',
+        slotType: 'Boots',
+        quality: 20,
+        localStatsPrecomputed: true,
+        armourStats: { ward: 132 },
+        implicits: ['+1% to maximum Fire Resistance'],
+        explicits: ['+113 to maximum Life', '+40% to Fire Resistance'],
+      };
+      const body: Item = {
+        id: 'body_b1',
+        name: 'Bramble Jack',
+        baseName: 'Conquest Lamellar',
+        rarity: 'RARE',
+        slotType: 'Body Armour',
+        quality: 28,
+        localStatsPrecomputed: true,
+        armourStats: { armour: 3359, evasion: 3400 },
+        implicits: [],
+        explicits: [],
+      };
+      const ynda: Item = {
+        id: 'belt_ynda_b1',
+        name: "Ynda's Stand",
+        baseName: 'Studded Belt',
+        rarity: 'UNIQUE',
+        slotType: 'Belt',
+        quality: 0,
+        implicits: [],
+        explicits: ['Gain Ward instead of 60% of Armour and Evasion Rating from Equipped Body Armour'],
+      };
+      const mkWardBuild = (customMods: string): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        items: { [nightgrip.id]: nightgrip, [boots.id]: boots, [body.id]: body, [ynda.id]: ynda },
+        equipped: { Gloves: nightgrip.id, Boots: boots.id, 'Body Armour': body.id, Belt: ynda.id },
+        skills: [
+          {
+            id: 'sg_fb',
+            label: 'Fireball',
+            enabled: true,
+            gems: [{ instanceId: 'g_fb', gemId: 'poe1_fireball', level: 1, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_fb',
+        config: { ...base.config, customMods },
+      });
+
+      const plain = calculateBuild(mkWardBuild(''));
+      const bound20 = calculateBuild(
+        mkWardBuild('20% increased bonuses gained from Equipped Gloves\n20% reduced bonuses gained from Equipped Boots'),
+      );
+      const bound100 = calculateBuild(mkWardBuild('100% increased bonuses gained from Equipped Gloves'));
+
+      // Local Ward (104 + 132 + 4055.4 = 4291.4 -> floor 4291) must NOT gain global Ward INC from Nightgrip's local 27%
+      expect(plain.defence.ward).toBe(4291);
+      expect(bound20.defence.ward).toBe(4291);
+      // Ordinary global Gloves/Boots mods still scale: +23 ChaosRes -> +27 (-33 total), +113 Life -> +91 (-22 delta), +1 max Fire unchanged
+      expect(bound20.defence.chaosResist - plain.defence.chaosResist).toBe(4);
+      expect(bound20.defence.life - plain.defence.life).toBe(-22);
+      expect(bound20.defence.fireMaxResist).toBe(plain.defence.fireMaxResist);
+      // Nightgrip PercentStat(Ward, 12%) stays BASE 1 at +20% (same Chaos damage), but doubles BASE 1 -> 2 at +100%
+      expect(bound20.offence.damageByType.Chaos.average).toBe(plain.offence.damageByType.Chaos.average);
+      expect(bound100.offence.damageByType.Chaos.average / plain.offence.damageByType.Chaos.average).toBeCloseTo(2, 3);
+    });
+
+    it('P90 Group B2: Enemy debuff states stay off until configured, Attack Skills Shield Damage scales Bleed, Exposure takes strongest source, Skitterbots+Unbound reads compiled ShockEffect, and PercentLife/FoW round faithfully', () => {
+      const base = createEmptyBuild('poe1');
+      const axe = makeWeapon({
+        id: 'axe_b2',
+        name: 'Synthetic Bleed Axe',
+        baseName: 'Vaal Hatchet',
+        quality: 20,
+        explicits: ['150% increased Physical Damage', 'Adds 30 to 60 Physical Damage', "Hits can't be Evaded"],
+        weaponStats: {
+          weaponType: 'Axe',
+          twoHanded: false,
+          physicalMin: 150,
+          physicalMax: 300,
+          attacksPerSecond: 1.4,
+          critChance: 5,
+        },
+      });
+      const shield: Item = {
+        id: 'shield_b2',
+        name: 'Plain Shield',
+        baseName: 'Colossal Tower Shield',
+        rarity: 'RARE',
+        slotType: 'Weapon 2',
+        quality: 0,
+        localStatsPrecomputed: true,
+        armourStats: { armour: 300, blockChance: 24 },
+        implicits: [],
+        explicits: [],
+      };
+      const mkEvisc = (opts: {
+        withCapabilities: boolean;
+        rawInputs?: Record<string, boolean | number | string>;
+        enemyIntimidated?: boolean;
+        withShield: boolean;
+        shieldDamageInc?: number;
+      }): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Duelist',
+        ascendancyId: 'None',
+        items: { [axe.id]: axe, [shield.id]: shield },
+        equipped: { 'Weapon 1': axe.id, ...(opts.withShield ? { 'Weapon 2': shield.id } : {}) },
+        skills: [
+          {
+            id: 'sg_ev',
+            label: 'Eviscerate',
+            enabled: true,
+            skillPart: 2,
+            gems: [{ instanceId: 'g_ev', gemId: 'poe1_eviscerate', level: 20, quality: 0, enabled: true }],
+          },
+          ...(opts.withCapabilities
+            ? [
+                {
+                  id: 'sg_maim',
+                  label: 'Secondary Maim',
+                  enabled: true,
+                  gems: [
+                    { instanceId: 'g_bs', gemId: 'poe1_bladestorm', level: 20, quality: 0, enabled: true },
+                    { instanceId: 'g_maim', gemId: 'poe1_supportmaim', level: 20, quality: 0, enabled: true },
+                  ],
+                },
+              ]
+            : []),
+        ],
+        mainSkillGroupId: 'sg_ev',
+        config: {
+          ...base.config,
+          enemyArmour: 20000,
+          enemyShocked: false,
+          shockValue: 0,
+          enemyIntimidated: Boolean(opts.enemyIntimidated),
+          rawInputs: opts.rawInputs,
+          customMods: [
+            '100% chance to cause Bleeding on Hit',
+            ...(opts.withCapabilities
+              ? [
+                  '15% chance to Intimidate Enemies for 4 seconds on Hit with Attacks',
+                  'Crush Enemies for 4 seconds when you Hit them while they are on Full Life',
+                ]
+              : []),
+            ...(opts.shieldDamageInc
+              ? [`Attack Skills deal ${opts.shieldDamageInc}% increased Damage while holding a Shield`]
+              : []),
+          ].join('\n'),
+        },
+      });
+
+      const plainEvisc = calculateBuild(mkEvisc({ withCapabilities: false, withShield: true }));
+      const capUnconfigured = calculateBuild(mkEvisc({ withCapabilities: true, withShield: true }));
+      // Unconfigured Intimidate chance, Full-Life Crush, and secondary Maim must NOT alter hit or bleed DPS
+      expect(capUnconfigured.offence.hitDps).toBe(plainEvisc.offence.hitDps);
+      expect(capUnconfigured.offence.bleedDps).toBe(plainEvisc.offence.bleedDps);
+      // Explicit conditions activate each debuff cleanly
+      const withMaimed = calculateBuild(
+        mkEvisc({ withCapabilities: true, withShield: true, rawInputs: { conditionEnemyMaimed: true } }),
+      );
+      const withCrushed = calculateBuild(
+        mkEvisc({ withCapabilities: true, withShield: true, rawInputs: { conditionEnemyCrushed: true } }),
+      );
+      expect(withMaimed.offence.bleedDps / plainEvisc.offence.bleedDps).toBeCloseTo(1.1, 3);
+      expect(withCrushed.offence.hitDps).toBeGreaterThan(plainEvisc.offence.hitDps);
+
+      // Attack Skills deal 36% increased Damage while holding a Shield scales Bleed too (KeywordFlag.Attack)
+      const withShieldMod = calculateBuild(mkEvisc({ withCapabilities: false, withShield: true, shieldDamageInc: 36 }));
+      expect(withShieldMod.offence.bleedDps).toBeGreaterThan(plainEvisc.offence.bleedDps);
+
+      // Exposure strongest-source selection + Skitterbots + Unbound Q0 == Q20 (25% shock) + matching socket quality on Golem
+      const greyAxe = makeWeapon({
+        id: 'axe_cf_b2',
+        name: 'Life Fire Axe',
+        baseName: 'Spectral Axe',
+        sockets: 'R',
+        quality: 0,
+        explicits: [
+          "Attacks with this Weapon have Added Fire Damage equal to 15% of Player's Maximum Life",
+          "Hits can't be Evaded",
+        ],
+        weaponStats: {
+          weaponType: 'Axe',
+          twoHanded: false,
+          physicalMin: 10,
+          physicalMax: 20,
+          attacksPerSecond: 1.3,
+          critChance: 5,
+        },
+      });
+      const mkCf = (opts: { includeWeakExposure: boolean; unboundQuality: number; matchingSocket: boolean }): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Duelist',
+        ascendancyId: 'None',
+        items: {
+          [greyAxe.id]: { ...greyAxe, sockets: opts.matchingSocket ? 'R' : 'B' },
+          [shield.id]: shield,
+        },
+        equipped: { 'Weapon 1': greyAxe.id, 'Weapon 2': shield.id },
+        skills: [
+          {
+            id: 'sg_cf',
+            label: 'Crushing Fist',
+            enabled: true,
+            gems: [{ instanceId: 'g_cf', gemId: 'poe1_crushingfist', level: 20, quality: 20, enabled: true }],
+          },
+          {
+            id: 'sg_pyro',
+            label: 'Pyroclast Mine',
+            enabled: true,
+            gems: [{ instanceId: 'g_pyro', gemId: 'poe1_pyroclastminealtx', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_skit',
+            label: 'Skitterbots',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_skit', gemId: 'poe1_summonskitterbots', level: 17, quality: 0, enabled: true },
+              {
+                instanceId: 'g_unb',
+                gemId: 'poe1_supportunboundailments',
+                level: 18,
+                quality: opts.unboundQuality,
+                enabled: true,
+              },
+            ],
+          },
+          {
+            id: 'sg_golem',
+            label: 'Flame Golem',
+            enabled: true,
+            slot: 'Weapon 1',
+            gems: [{ instanceId: 'g_fg', gemId: 'poe1_summonflamegolem', level: 18, quality: 20, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_cf',
+        config: {
+          ...base.config,
+          enemyArmour: 0,
+          enemyFireResist: 50,
+          customMods: [
+            '+10% to Quality of Socketed Gems of matching Colour',
+            ...(opts.includeWeakExposure ? ['Inflict Fire Exposure on Hit, applying -10% to Fire Resistance'] : []),
+          ].join('\n'),
+        },
+      });
+
+      const withBothExpQ20 = calculateBuild(mkCf({ includeWeakExposure: true, unboundQuality: 20, matchingSocket: true }));
+      const withStrongOnlyQ0 = calculateBuild(mkCf({ includeWeakExposure: false, unboundQuality: 0, matchingSocket: true }));
+      const withOffColorSocket = calculateBuild(mkCf({ includeWeakExposure: false, unboundQuality: 0, matchingSocket: false }));
+      // Weak -10% exposure must NOT stack onto Pyroclast Mine's -25% exposure; Unbound Q20 == Q0 (no shock effect from quality)
+      expect(withBothExpQ20.offence.averageHit).toBe(withStrongOnlyQ0.offence.averageHit);
+      // Matching red socket grants +10Q to Flame Golem (29% INC vs 27% INC)
+      expect(withStrongOnlyQ0.offence.averageHit).toBeGreaterThan(withOffColorSocket.offence.averageHit);
+    });
+
+    it('P90 Group C: Corrupting Fever Lv.34 resolves exact base DoT, item-granted Vulnerability ignores +gem levels, Pride uses enemy DebuffEffect, and PhysicalDamage MORE rounds independently', () => {
+      const base = createEmptyBuild('poe1');
+      const curseGloves: Item = {
+        id: 'gloves_vuln_c',
+        name: 'Curse Gloves',
+        baseName: 'Wool Gloves',
+        rarity: 'RARE',
+        slotType: 'Gloves',
+        quality: 0,
+        implicits: [],
+        explicits: ['Curse Enemies with Vulnerability on Hit'],
+      };
+      const mkCfBuild = (extraMods: string): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Witch',
+        ascendancyId: 'None',
+        items: { [curseGloves.id]: curseGloves },
+        equipped: { Gloves: curseGloves.id },
+        skills: [
+          {
+            id: 'sg_cf',
+            label: 'Corrupting Fever',
+            enabled: true,
+            includeInFullDps: true,
+            gems: [
+              { instanceId: 'g_cf', gemId: 'poe1_corruptingfever', level: 26, quality: 0, enabled: true },
+              { instanceId: 'g_brut', gemId: 'poe1_supportawakenedbrutality', level: 5, quality: 0, enabled: true },
+            ],
+          },
+          {
+            id: 'sg_pride',
+            label: 'Pride',
+            enabled: true,
+            gems: [{ instanceId: 'g_pride', gemId: 'poe1_pride', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_hop',
+            label: 'Herald of Purity',
+            enabled: true,
+            gems: [{ instanceId: 'g_hop', gemId: 'poe1_heraldofpurity', level: 20, quality: 0, enabled: true }],
+          },
+          {
+            id: 'sg_maim',
+            label: 'Secondary Maim',
+            enabled: true,
+            gems: [
+              { instanceId: 'g_wb', gemId: 'poe1_whirlingblades', level: 20, quality: 0, enabled: true },
+              { instanceId: 'g_m', gemId: 'poe1_supportmaim', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        mainSkillGroupId: 'sg_cf',
+        config: {
+          ...base.config,
+          enemyIsBoss: 'None',
+          enemyShocked: false,
+          shockValue: 0,
+          customMods: [
+            '+8 to Level of all Physical Spell Skill Gems',
+            '54% increased Damage with Skills that Cost Life',
+            '40% increased Physical Damage with Skills that Cost Life',
+            '15% increased Effect of Non-Curse Auras from your Skills on Enemies',
+            extraMods,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        },
+      });
+
+      const outBase = calculateBuild(mkCfBuild(''));
+      const outWithSelfAura = calculateBuild(mkCfBuild('10% increased Effect of Auras on you'));
+      // Player-only AuraEffect must NOT scale Pride's enemy PhysicalDamageTaken debuff
+      expect(outWithSelfAura.offence.totalDps).toBe(outBase.offence.totalDps);
+      // Matches upstream LuaJIT exact value: 84050.49 (Lv.34 PhysicalDot=1850.7667, Lv.1 Vuln=15%, Pride=floor(21*1.15)=24%, HoP 1.14 * AwkBrut 1.44 = 1.6416)
+      expect(outBase.offence.totalDps).toBeCloseTo(84050.49, 1);
+      expect(outBase.offence.lifeCost).toBe(2048);
+      expect(outBase.offence.manaCost).toBe(0);
+    });
   });
 });

@@ -130,6 +130,22 @@ function dmgModName(raw?: string): string {
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
+    pattern: /^(\d+)% increased Effect of Non-Curse Auras from your Skills on Enemies$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('DebuffEffect', 'INC', Number(m[1]), src),
+        tags: [
+          { type: 'SkillType', skillType: 'Aura' },
+          { type: 'SkillType', skillType: 'AppliesCurse', neg: true },
+        ],
+      },
+      {
+        ...mkMod('AuraEffect', 'INC', Number(m[1]), src),
+        tags: [{ type: 'SkillName', skillName: 'Death Aura' }],
+      },
+    ],
+  },
+  {
     poe1Only: true,
     pattern: /^([\d.]+)% increased Damage while wielding two different Weapon Types$/i,
     build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src),
@@ -753,7 +769,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => {
       const cond = m[2]!.toLowerCase();
       const varName = cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff';
-      return [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Attack), tags: [{ type: 'Condition', var: varName }] }];
+      return [{ ...mkMod('Damage', 'INC', Number(m[1]), src, 0, KeywordFlag.Attack), tags: [{ type: 'Condition', var: varName }] }];
     },
   },
   {
@@ -2284,7 +2300,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [
       {
         ...mkMod('EnemyDamageTaken', 'INC', 10, src, ModFlag.Attack),
-        tags: [{ type: 'Condition' as const, var: 'EnemyIntimidated', neg: true }],
+        tags: [{ type: 'Condition' as const, var: 'Intimidated', neg: true }],
       },
     ],
   },

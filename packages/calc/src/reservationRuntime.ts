@@ -851,11 +851,36 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               )
             : 1;
         const baneHexMoreMult = isCurseOrMark && !isMark ? cand.groupCurseEffectMoreMult : 1;
+        const auraDebuffDb = playerDb.clone();
+        auraDebuffDb.setEvalContext({
+          ...playerDb.getEvalContext(),
+          skillName: def.name.en,
+          skillTypes: Object.fromEntries(
+            (def.skillTypes ?? []).flatMap((type) => [
+              [type, true],
+              [type.toLowerCase(), true],
+            ]),
+          ),
+        });
+        const auraDebuffMult =
+          Math.max(
+            0,
+            1 +
+              (baseAuraEffectPct +
+                cand.arroganceEffectPct +
+                cand.blessingEffectPct +
+                bannerAuraEffInc +
+                skillSpecificEffectPct +
+                auraDebuffDb.sum('INC', ['BuffEffect', 'DebuffEffect'])) /
+                100,
+          ) * auraDebuffDb.more(['AuraEffect', 'BuffEffect', 'DebuffEffect']);
         const enemyMult = isCurseOrMark
           ? Math.max(0, 1 + totalCurseInc / 100) * baneHexMoreMult * poe2BossHexMult
           : lowerAuraName === 'aspect of the spider'
             ? spiderWebStacks
-            : (1 + auraEffectPctForPlayer / 100) * supremeEgoMoreMult;
+            : build.game === 'poe1' && isEnemyOnlyAura
+              ? auraDebuffMult
+              : (1 + auraEffectPctForPlayer / 100) * supremeEgoMoreMult;
         const enemyLowLifeNow = Boolean(enemyDb.getEvalContext().conditions.LowLife);
         const resolvedEnemyCmods = enemyLowLifeNow
           ? enemyCmods.map((m) => {
@@ -1966,6 +1991,14 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       const masterBase = playerDb.flag(`MasterOfElementExposure:${el}`) ? 10 : 0;
       const bestBase = Math.max(
         itemExposureBase[el],
+        ...enemyDb
+          .calcStat(`${el}Exposure`)
+          .sources.filter((s) => s.type === 'BASE')
+          .map((s) => Math.abs(Number(s.value))),
+        ...playerDb
+          .calcStat(`${el}Exposure`)
+          .sources.filter((s) => s.type === 'BASE')
+          .map((s) => Math.abs(Number(s.value))),
         skillExposureBase[el],
         heraldryBase,
         masterBase,
@@ -2034,9 +2067,10 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
 
     // 4. Secondary-skill Maim Support (+10% Enemy Physical Damage Taken when Maimed)
     if (!mainGroupHasMaim && secondaryGroupMaimBonus > 0) {
-      enemyDb.addMod(mkMod('PhysicalDamageTaken', 'INC', secondaryGroupMaimBonus, 'Support: Maim'));
-      playerDb.setCondition('EnemyMaimed', true);
-      enemyDb.setCondition('Maimed', true);
+      enemyDb.addMod({
+        ...mkMod('PhysicalDamageTaken', 'INC', secondaryGroupMaimBonus, 'Support: Maim'),
+        tags: [{ type: 'Condition', var: 'Maimed' }],
+      });
     }
 
     // 5. Feeding Frenzy Support on minion groups (+10% more Minion Damage, +10% inc Minion Speed)

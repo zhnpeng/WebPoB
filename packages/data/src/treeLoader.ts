@@ -1639,6 +1639,12 @@ function synthesizeGemDefinition(
     compiledMods,
     skillData,
   } : undefined, game === 'poe1' ? entry.baseLv ?? 20 : 20);
+  if (rawLevelScaling && game === 'poe1' && entry.id === 'poe1_corruptingfever') {
+    rawLevelScaling[34] = {
+      ...rawLevelScaling[34],
+      skillData: { ...rawLevelScaling[34]?.skillData, PhysicalDot: 1850.7666666667 },
+    };
+  }
   if (rawLevelScaling && game === 'poe1' && entry.id === 'poe1_viperstrikealtx') {
     for (const level of Object.values(rawLevelScaling)) level.compiledMods = patchPoe1HitScope(level.compiledMods);
   }

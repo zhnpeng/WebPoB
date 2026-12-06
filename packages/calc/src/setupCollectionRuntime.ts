@@ -391,7 +391,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       const mNightgrip = checkLine.match(
         /^(?:Gain|Adds) Chaos Damage equal to (\d+)% of Ward$/i,
       );
-      if (mNightgrip) nightgripWardChaosPct += Number(mNightgrip[1]);
+      if (build.game !== 'poe1' && mNightgrip) nightgripWardChaosPct += Number(mNightgrip[1]);
     }
     const hasStalkingPanther =
       build.game === 'poe2' &&
@@ -926,7 +926,10 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     db.addMod({
       name: 'Ward',
       type: 'BASE',
-      value: Math.floor(((bodyLocalArmour + bodyLocalEvasion) * clampedYndaPct) / 100),
+      value:
+        build.game === 'poe1'
+          ? ((bodyLocalArmour + bodyLocalEvasion) * clampedYndaPct) / 100
+          : Math.floor(((bodyLocalArmour + bodyLocalEvasion) * clampedYndaPct) / 100),
       flags: 0,
       keywordFlags: 0,
       source: "Unique: Ynda's Stand",
@@ -1049,7 +1052,14 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     disableUtilityFlasks:
       db.flag('DisableUtilityFlasks') || db.flag('UtilityFlasksDoNotApplyToPlayer'),
   });
-  if (flaskEval.activeSlots.length > 0 || cfg.rawInputs?.conditionUsingFlask === true) {
+  if (
+    flaskEval.activeSlots.some((slot) => {
+      const itemId = build.equipped[slot];
+      const item = itemId ? build.items[itemId] : undefined;
+      return Boolean(item && !/\btincture\b/i.test(item.baseName) && !/\btincture\b/i.test(item.name));
+    }) ||
+    cfg.rawInputs?.conditionUsingFlask === true
+  ) {
     db.setCondition('UsingFlask', true);
   }
   if (flaskEval.perFlask.some((f) => /\btincture\b/i.test(f.itemName))) {

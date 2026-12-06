@@ -113,7 +113,7 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       }),
     ]);
     expect(parseModLine('Attack Skills deal 10% increased Damage while Dual Wielding', 'tree')).toEqual([
-      expect.objectContaining({ name: 'Damage', type: 'INC', value: 10, flags: ModFlag.Attack }),
+      expect.objectContaining({ name: 'Damage', type: 'INC', value: 10, flags: 0, keywordFlags: KeywordFlag.Attack }),
     ]);
     expect(parseModLine('4% increased Attack Speed while Dual Wielding', 'tree')).toEqual([
       expect.objectContaining({ name: 'Speed', type: 'INC', value: 4, flags: ModFlag.Attack }),
@@ -1247,7 +1247,7 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         name: 'EnemyDamageTaken',
         type: 'INC',
         value: 10,
-        tags: [{ type: 'Condition', var: 'EnemyIntimidated', neg: true }],
+        tags: [{ type: 'Condition', var: 'Intimidated', neg: true }],
       }),
     ]);
     expect(parseModLine('15% chance to gain Onslaught for 4 seconds on Kill', 'Item: Boots')).toEqual([

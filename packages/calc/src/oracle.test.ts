@@ -231,9 +231,16 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
         snap.id === 'poe1_v054_b1_rf_full_dps_zero_cost' ||
         snap.id === 'poe1_v054_m1_ea_barrage_part1_explosion' ||
         snap.id === 'poe1_v054_m2_gloves_more_and_regen_pos' ||
-        snap.id === 'poe1_v054_m2_boots_more_and_regen_neg'
+        snap.id === 'poe1_v054_m2_boots_more_and_regen_neg' ||
+        snap.id.startsWith('poe1_v054_p90_')
       ) {
         expectWithinPct(out.offence.totalDps, o.CombinedDPS!, 0.5, 1);
+        if ((o.IgniteDPS ?? 0) > 0) {
+          expectWithinPct(out.offence.igniteDps, o.IgniteDPS!, 0.5, 1);
+        }
+        if ((o.BleedDPS ?? 0) > 0) {
+          expectWithinPct(out.offence.bleedDps, o.BleedDPS!, 0.5, 1);
+        }
       }
       if (snap.id === 'poe1_v054_b4_pantheon_tukohama_stationary' && typeof o.PhysicalDamageReduction === 'number') {
         expect(out.defence.physDamageReduction).toBe(Math.round(o.PhysicalDamageReduction));

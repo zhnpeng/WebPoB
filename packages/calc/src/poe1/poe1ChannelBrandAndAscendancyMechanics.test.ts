@@ -59,10 +59,15 @@ describe('PoE 1 channel, brand and ascendancy regression mechanisms', () => {
     expect(calculateBuild(build).offence.averageHit).toBeCloseTo(withMastery, 2);
   });
 
-  it('applies on-hit Intimidate as the same non-stacking enemy debuff', () => {
+  it('does not auto-enable Intimidate from chance-on-hit without config, while guaranteed Intimidate does not stack', () => {
     const build = buildFor();
     const baseline = calculateBuild(build).offence.averageHit;
     build.config.customMods = '10% chance to Intimidate Enemies for 4 seconds on Hit with Attacks';
+    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline, 2);
+    build.config.enemyIntimidated = true;
+    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.1, 2);
+    build.config.enemyIntimidated = false;
+    build.config.customMods = 'Nearby Enemies are Intimidated';
     expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.1, 2);
     build.config.enemyIntimidated = true;
     expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.1, 2);

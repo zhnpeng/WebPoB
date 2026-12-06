@@ -1262,10 +1262,14 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         // The curse-support variant applies 35% LESS curse effect (separate from duration).
         if (build.game === 'poe1') groupCurseEffectMoreMult *= 0.65;
       } else if (lower === 'blasphemy' || lower === 'awakened blasphemy') {
-        const isAwk = lower === 'awakened blasphemy';
-        const basePenalty = isAwk ? -(22 - Math.floor(effLevel / 2)) : -(25 - Math.floor(effLevel / 4));
-        const qualBonus = Math.trunc(Math.max(0, effQuality) * 0.5);
-        groupCurseEffectInc += basePenalty + qualBonus;
+        if (build.game === 'poe1') {
+          groupCurseEffectMoreMult *= 0.75;
+        } else {
+          const isAwk = lower === 'awakened blasphemy';
+          const basePenalty = isAwk ? -(22 - Math.floor(effLevel / 2)) : -(25 - Math.floor(effLevel / 4));
+          const qualBonus = Math.trunc(Math.max(0, effQuality) * 0.5);
+          groupCurseEffectInc += basePenalty + qualBonus;
+        }
       } else if (lower === 'bonechill') {
         groupHasBonechill = true;
         // PoB1 Data/Skills/sup_int.lua:566-587: Bonechill grants (24 + effLevel)% increased Effect of Chill (Lv20 = 44%)
@@ -1280,7 +1284,13 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         groupCdrInc += Math.max(0, 5 + effLevel);
       } else if (lower === 'unbound ailments' || lower === 'awakened unbound ailments') {
         const isAwk = lower === 'awakened unbound ailments';
-        groupSkitterbotAilmentEffectInc += (isAwk ? 55 + effLevel * 2 : 35 + effLevel) + Math.trunc(Math.max(0, effQuality) * 0.5);
+        const unboundDef = lookupGem(
+          build.game,
+          isAwk ? 'poe1_supportawakenedunboundailments' : 'poe1_supportunboundailments',
+        );
+        const unboundMods = unboundDef && resolveAuraLevelCompiledMods(unboundDef, effLevel);
+        const effect = unboundMods?.find((mod) => mod.name === 'EnemyShockEffect' && mod.type === 'INC');
+        groupSkitterbotAilmentEffectInc += typeof effect?.value === 'number' ? effect.value : 0;
       } else if (lower === 'enlighten' || lower === 'awakened enlighten') {
         groupEnlightenMult *= Math.max(0.5, 1 - Math.max(0, effLevel - 1) * 0.04);
       } else if (lower === 'generosity' || lower === 'awakened generosity') {
@@ -1876,13 +1886,23 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         for (const [reqTag, bonus] of groupSupportedGemLevelByTag.entries()) {
           if (tags.has(reqTag)) groupTaggedLevelBonus += bonus;
         }
-        const effLevel = Math.min(
-          40,
-          Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus),
-        );
+        const effLevel = gemInst.fromItem
+          ? gemInst.level
+          : Math.min(
+              40,
+              Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus),
+            );
         const buffColor = def.color === 'green' ? 'G' : def.color === 'red' ? 'R' : def.color === 'blue' ? 'B' : undefined;
-        const matchingSocketQuality = build.game === 'poe1' && (isBloodRageBuff || isOfferingBuff || isArcaneCloakBuff) && buffColor && socketColorByGem.get(gemInst.instanceId) === buffColor ? 10 : 0;
-        const effQuality = Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingSocketQuality);
+        const matchingSocketQuality =
+          build.game === 'poe1' &&
+          (isBloodRageBuff || isOfferingBuff || isArcaneCloakBuff || isGolemBuff || isAura) &&
+          buffColor &&
+          socketColorByGem.get(gemInst.instanceId) === buffColor
+            ? 10
+            : 0;
+        const effQuality = gemInst.fromItem
+          ? (gemInst.quality ?? 0)
+          : Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingSocketQuality);
 
         let extraSpiritReservation = 0;
         if (build.game === 'poe2' && poe2GroupSpiritSupportByFamily.size > 0 && def.category === 'active') {

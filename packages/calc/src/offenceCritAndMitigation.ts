@@ -641,7 +641,6 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
           );
       const isEnemyCrushed =
         (skillDb.flag('CrushesEnemiesOnHit', flags, kwFlags) ||
-          (build.game === 'poe1' && skillDb.flag('CrushOnFullLifeHit', flags, kwFlags)) ||
           Boolean(build.config.rawInputs?.conditionEnemyCrushed) ||
           Boolean(groupEnemyDb.getEvalContext().conditions.Crushed));
       // Upstream PoB 2 CalcSetup.lua:106: Crushed enemies have -15% Physical Damage Reduction
@@ -758,6 +757,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
           element: dt,
           allElementalResists: allEnemyEle,
           penetrationPct: pen,
+          allowPenetrationBelowResistFloor: build.game === 'poe1',
           ...(poe2MinPen !== undefined ? { minPenRes: poe2MinPen } : {}),
           invertEnemyEleRes: hasRakiata,
           invertChance: invertEleResChance,
@@ -815,11 +815,13 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         groupEnemyDb.flag('SelfIgnoreChaosResistance', flags, kwFlags);
       const usesLowestRes =
         build.game === 'poe1' &&
-        (skillDb.flag('ChaosDamageUsesLowestResistance', flags, kwFlags) ||
-          activeNameLower.startsWith('hexblast'));
+        skillDb.flag('ChaosDamageUsesLowestResistance', flags, kwFlags);
       if (hitsIgnoreChaosRes) {
         enemyFactor = 1;
-      } else if (usesLowestRes) {
+      } else if (
+        usesLowestRes ||
+        (build.game === 'poe1' && skillDb.flag('ChaosDamageUsesHighestResistance', flags, kwFlags))
+      ) {
         const candRes: Array<{ el: 'Fire' | 'Cold' | 'Lightning' | 'Chaos'; res: number; pen: number }> = [
           {
             el: 'Fire',
@@ -842,7 +844,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
           },
           { el: 'Chaos', res: baseChaosEnemyRes, pen: chaosPen },
         ];
-        candRes.sort((a, b) => a.res - b.res);
+        candRes.sort((a, b) => (usesLowestRes ? a.res - b.res : b.res - a.res));
         const lowest = candRes[0]!;
         const effRes = lowest.res - lowest.pen;
         enemyFactor = 1 - effRes / 100;

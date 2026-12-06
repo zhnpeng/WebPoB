@@ -3040,4 +3040,338 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe1_v054_p90_tincture_shrine_pen_shock_cond',
+    title: 'PoE 1 — Tincture Excludes UsingFlask (Greater Shocking Shrine) + Unclamped Pen Floor + Condition-Only Shock & Unsupported Intimidate Chance',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Templar" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Tincture Shrine Pen Shock Cond"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="5" ascendClassId="0" nodes="61525"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Static Strike">
+        <Gem gemId="Metadata/Items/Gems/SkillGemStaticStrike" skillId="StaticStrike" nameSpec="Static Strike" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemPhysicalToLightning" skillId="SupportPhysicalToLightning" nameSpec="Physical to Lightning" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Phys Axe
+Despot Axe
+Quality: 20
+Implicits: 0
+160% increased Physical Damage
+Adds 40 to 80 Physical Damage
+Hits can't be Evaded
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Sap of the Seasons
+Prismatic Tincture
+Quality: 0
+Implicits: 0
+Melee Weapon Damage Penetrates 1% Elemental Resistances per Mana Burn, up to a maximum of 200%
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Synthetic Shrine Belt
+Leather Belt
+Quality: 0
+Implicits: 0
+You have Greater Shocking Shrine Buff while affected by no Flasks
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Belt" itemId="3"/>
+      <Slot name="Flask 1" itemId="2" active="true"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyIsBoss" string="Pinnacle"/>
+      <Input name="conditionEnemyShocked" boolean="true"/>
+      <Input name="multiplierManaBurnStacks" number="200"/>
+      <Input name="customMods" string="160% increased Effect of Shrine Buffs on you
+Hits have 15% chance to treat Enemy Monster Elemental Resistance values as inverted
+15% chance to Intimidate Enemies for 4 seconds on Hit with Attacks"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_p90_consec_ground_blasphemy_hexblast_highest',
+    title: 'PoE 1 — Consecrated Ground DamageTaken on Ignite + Blasphemy 25% Less CurseEffect + Hexblast of Contradiction Highest Resistance',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Templar" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Consec Ground Blasphemy Hexblast Highest"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="5" ascendClassId="0" nodes="61525"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Hexblast">
+        <Gem gemId="Metadata/Items/Gems/SkillGemHexblast" skillId="HexblastAltX" variantId="HexblastAltX" nameSpec="Hexblast of Contradiction" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemSpellblade" skillId="SupportSpellblade" nameSpec="Spellblade" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Blasphemy Flammability">
+        <Gem gemId="Metadata/Items/Gems/SupportGemBlasphemy" skillId="SupportBlasphemy" nameSpec="Blasphemy" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemFlammability" skillId="Flammability" nameSpec="Flammability" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Spellblade Sword
+Jewelled Foil
+Quality: 0
+Implicits: 0
+Adds 60 to 120 Fire Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyIsBoss" string="Pinnacle"/>
+      <Input name="conditionEnemyOnConsecratedGround" boolean="true"/>
+      <Input name="conditionEnemyCursed" boolean="true"/>
+      <Input name="conditionEnemyShocked" boolean="true"/>
+      <Input name="customMods" string="Consecrated Ground you create applies 15% increased Damage taken to Enemies
+75% increased Effect of Consecrated Ground you create
+100% chance to Ignite"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_p90_runegraft_local_ward_percentstat',
+    title: 'PoE 1 — Runegraft Bound Skips Local Ward + Nightgrip PercentStat(Ward,12%) + Ynda Fractional Ward Floor',
+    game: 'poe1',
+    xml: `<PathOfBuilding><Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" /><Tree activeSpec="1"><Spec treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459" /></Tree><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="1" quality="0" enabled="true" /></Skill></SkillSet></Skills><Items activeItemSet="1"><Item id="8">
+Rarity: UNIQUE
+Nightgrip
+Runic Gages
+Ward: 104
+WardBasePercentile: 0.6935
+Quality: 20
+Implicits: 0
+27% increased Ward
++23% to Chaos Resistance
+Gain Added Chaos Damage equal to 12% of Ward
+76% of Damage taken bypasses Ward
+Corrupted
+</Item><Item id="11">
+Rarity: RARE
+Gale Sole
+Runic Sabatons
+Ward: 132
+WardBasePercentile: 0.5333
+Quality: 20
+Implicits: 2
+Ignites you inflict deal Damage 5% faster
++1% to maximum Fire Resistance
++113 to maximum Life
++39% to Fire Resistance
++34% to Cold Resistance
++47% to Lightning Resistance
+10% increased Movement Speed
+</Item><Item id="13">
+Rarity: RARE
+Bramble Jack
+Conquest Lamellar
+Armour: 3359
+ArmourBasePercentile: 0.843
+Evasion: 3400
+EvasionBasePercentile: 0.844
+Quality: 28
+Implicits: 3
+{crafted}8% increased Explicit Defence Modifier magnitudes
+11% increased maximum Energy Shield
++2% to maximum Fire Resistance
++54 to Dexterity
++342 to Armour
++356 to Evasion Rating
+127% increased Armour and Evasion
++46% to Lightning Resistance
+10% increased Stun and Block Recovery
+{crafted}6% increased Attributes
+</Item><Item id="17">
+Rarity: RELIC
+Ynda's Stand
+Studded Belt
+Implicits: 1
+23% increased Stun Duration on Enemies
+Regenerate 37.7 Life per second
++22% to Fire Resistance
++29% to Cold Resistance
+Gain Ward instead of 60% of Armour and Evasion Rating from Equipped Body Armour
+</Item><ItemSet id="1"><Slot name="Gloves" itemId="8" /><Slot name="Boots" itemId="11" /><Slot name="Body Armour" itemId="13" /><Slot name="Belt" itemId="17" /></ItemSet></Items><Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="20% increased bonuses gained from Equipped Gloves
+20% reduced bonuses gained from Equipped Boots" /></ConfigSet></Config><Notes /></PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_p90_eviscerate_enemy_state_shield_bleed',
+    title: 'PoE 1 — Eviscerate Unconfigured Intimidate/Maim/Crush Gating + Attack Skills Shield Damage KeywordFlag.Attack Bleed',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Eviscerate State Gating Shield Bleed"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Eviscerate">
+        <Gem gemId="Metadata/Items/Gems/SkillGemEviscerate" skillId="Eviscerate" nameSpec="Eviscerate" level="20" quality="0" skillPart="2" skillPartCalcs="2" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemVolatility" skillId="SupportVolatility" nameSpec="Volatility" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemCruelty" skillId="SupportCruelty" nameSpec="Cruelty" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Secondary Maim">
+        <Gem gemId="Metadata/Items/Gems/SkillGemBladestorm" skillId="Bladestorm" nameSpec="Bladestorm" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemMaim" skillId="SupportMaim" nameSpec="Maim" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Bleed Axe
+Vaal Hatchet
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+Adds 30 to 60 Physical Damage
+Hits can't be Evaded
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Synthetic Plain Shield
+Colossal Tower Shield
+Quality: 0
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyIsBoss" string="Pinnacle"/>
+      <Input name="customMods" string="15% chance to Intimidate Enemies for 4 seconds on Hit with Attacks
+Crush Enemies for 4 seconds when you Hit them while they are on Full Life
+Attack Skills deal 36% increased Damage while holding a Shield
+100% chance to cause Bleeding on Hit
+Retaliation Skills have 50% increased Cooldown Recovery Rate"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_p90_crushing_fist_exposure_skitter_fow',
+    title: 'PoE 1 — Strongest Exposure Dedup + Skitterbots Unbound Compiled Effect + Matching Socket Quality + PercentLife Ceil + Exact Fist of War Ignite',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: Crushing Fist Exposure Skitterbots FoW"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Crushing Fist">
+        <Gem gemId="Metadata/Items/Gems/SkillGemCrushingFist" skillId="CrushingFist" nameSpec="Crushing Fist" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemFistOfWar" skillId="SupportFistOfWar" nameSpec="Fist of War" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemCruelty" skillId="SupportCruelty" nameSpec="Cruelty" level="1" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Pyroclast Mine">
+        <Gem gemId="Metadata/Items/Gems/SkillGemPyroclastMine" skillId="PyroclastMineAltX" variantId="PyroclastMineAltX" nameSpec="Pyroclast Mine of Sabotage" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Skitterbots">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonSkitterbots" skillId="SummonSkitterbots" nameSpec="Summon Skitterbots" level="17" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemUnboundAilments" skillId="SupportUnboundAilments" nameSpec="Unbound Ailments" level="18" quality="20" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Weapon 1" label="Flame Golem">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonFlameGolem" skillId="SummonFlameGolem" nameSpec="Summon Flame Golem" level="18" quality="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Synthetic Life Fire Axe
+Spectral Axe
+Sockets: R
+Quality: 0
+Implicits: 0
+Attacks with this Weapon have Added Fire Damage equal to 15% of Player's Maximum Life
+Hits can't be Evaded
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Synthetic Plain Shield
+Colossal Tower Shield
+Quality: 0
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyArmour" number="0"/>
+      <Input name="enemyFireResist" number="50"/>
+      <Input name="conditionEnemyIgnited" boolean="true"/>
+      <Input name="customMods" string="+1000 to maximum Life
++10% to Quality of Socketed Gems of matching Colour
+Inflict Fire Exposure on Hit, applying -10% to Fire Resistance
+100% chance to Ignite
+Retaliation Skills have 50% increased Cooldown Recovery Rate"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_v054_p90_cf_native_lifecost_phys_dot_scope',
+    title: 'PoE 1 — Corrupting Fever Lv.34 Exact DoT + Item-Granted Vulnerability Level Gate + Pride DebuffEffect + PhysicalDamage MORE Scope',
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" mainSocketGroup="1" bandit="None" buildName="Oracle: Native Life-Cost Physical DoT" />
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447" /></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" includeInFullDPS="true" slot="Body Armour">
+      <Gem skillId="CorruptingFever" nameSpec="Corrupting Fever" level="26" quality="0" enabled="true" />
+      <Gem skillId="SupportBrutalityPlus" nameSpec="Awakened Brutality" level="5" quality="0" enabled="true" />
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" slot="Helmet"><Gem skillId="Pride" nameSpec="Pride" level="20" quality="0" enabled="true" /></Skill>
+    <Skill enabled="true" mainActiveSkill="1" slot="Boots"><Gem skillId="HeraldOfPurity" nameSpec="Herald of Purity" level="20" quality="0" enabled="true" /></Skill>
+    <Skill enabled="true" mainActiveSkill="1" slot="Weapon 1">
+      <Gem skillId="WhirlingBlades" nameSpec="Whirling Blades" level="20" quality="0" enabled="true" />
+      <Gem skillId="SupportMaim" nameSpec="Maim" level="20" quality="0" enabled="true" />
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">Rarity: RARE
+Synthetic Curse Gloves
+Wool Gloves
+Implicits: 0
+Curse Enemies with Vulnerability on Hit
+</Item>
+    <ItemSet id="1"><Slot name="Gloves" itemId="1" /></ItemSet>
+  </Items>
+  <Config>
+    <Input name="enemyIsBoss" string="None" />
+    <Input name="customMods" string="+8 to Level of all Physical Spell Skill Gems
+54% increased Damage with Skills that Cost Life
+40% increased Physical Damage with Skills that Cost Life
+15% increased Effect of Non-Curse Auras from your Skills on Enemies
+10% increased Effect of Auras on you" />
+  </Config>
+</PathOfBuilding>`,
+  },
 ];

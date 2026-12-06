@@ -852,6 +852,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             0.3 *
             weightedSource *
             ruthlessBlowAilmentEffect *
+            (game === 'poe1' ? Number(skillData?.fistOfWarAilmentEffect ?? 1) : 1) *
             poisonRepeatMult *
             poisonEffectMod *
             poisonFasterMult *
@@ -1177,6 +1178,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             baseCoeff *
             weightedSource *
             ruthlessBlowAilmentEffect *
+            (game === 'poe1' ? Number(skillData?.fistOfWarAilmentEffect ?? 1) : 1) *
             bleedRepeatMult *
             bleedEffectMod *
             poe1BleedFasterMult *
@@ -1547,6 +1549,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             0.9 *
             weightedSource *
             ruthlessBlowAilmentEffect *
+            (game === 'poe1' ? Number(skillData?.fistOfWarAilmentEffect ?? 1) : 1) *
             igniteRepeatMult *
             igniteEffectMod *
             igniteFasterMult;

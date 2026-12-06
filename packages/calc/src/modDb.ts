@@ -96,10 +96,13 @@ export class ModDB {
     return null;
   }
 
-  // Generic Damage multipliers in a skill ModList and its parent ModDB
-  // round independently in PoB. Other stat buckets retain their existing rules.
+  // Damage and PhysicalDamage multipliers round independently in the skill ModList and its parent ModDB.
   separateInheritedDamageMultipliers(): void {
-    this.inheritedMoreMods = new Set(this.entriesByPrefix('').flatMap(([, mods]) => mods).filter(mod => mod.type === 'MORE' && mod.name === 'Damage'));
+    this.inheritedMoreMods = new Set(
+      this.entriesByPrefix('')
+        .flatMap(([, mods]) => mods)
+        .filter((mod) => mod.type === 'MORE' && (mod.name === 'Damage' || mod.name === 'PhysicalDamage')),
+    );
   }
 
   private evalContext: ModEvalContext = createEmptyEvalContext();

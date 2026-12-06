@@ -1164,7 +1164,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const energyShield = esZeroOverride
     ? 0
     : Math.round(clampedEsEvalTotal + extraEsFromLife + extraEsFromMana + extraSlotEs + poe2EsTotalExtra);
-  const ward = Math.round(wardEval.total + poe2WardTotalExtra);
+  const ward =
+    build.game === 'poe1'
+      ? Math.max(0, Math.floor(wardEval.total))
+      : Math.round(wardEval.total + poe2WardTotalExtra);
   const spirit = ruleset.supportsSpirit && !db.flag('ZeroSpirit') ? Math.round(spiritEval.total) : 0;
 
   const evasionAsExtraArmourPct = Math.max(0, db.sum('BASE', 'EvasionAsExtraArmour'));
@@ -1693,6 +1696,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     defence.energyShield = postUniqueRes.energyBlade.postBladeEs;
     db.setStat('EnergyShield', postUniqueRes.energyBlade.postBladeEs);
   }
+  db.setStat('Ward', ward);
   const totalWardChaosPct = Math.max(nightgripWardChaosPct, db.sum('BASE', 'WardAsChaosPct'));
   if (totalWardChaosPct > 0 && ward > 0) {
     const wardChaos = Math.floor((ward * totalWardChaosPct) / 100);

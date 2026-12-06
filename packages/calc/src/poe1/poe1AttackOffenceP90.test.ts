@@ -167,7 +167,7 @@ describe('PoE 1 attack offence mechanisms', () => {
     build.config.customMods += '\n+1000 to maximum Life';
     const extraLife = calculateBuild(build);
     expect(extraLife.offence.damageByType.Fire.average / initial.offence.damageByType.Fire.average)
-      .toBeCloseTo(extraLife.defence.life / initial.defence.life, 3);
+      .toBeCloseTo(Math.ceil(extraLife.defence.life * 0.1) / Math.ceil(initial.defence.life * 0.1), 4);
   });
 
   it('applies spell damage to retaliation attacks at the semantic conversion percentage', () => {

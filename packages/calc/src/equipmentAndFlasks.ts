@@ -2,6 +2,7 @@ import type { Build, EquipmentSlotId, GameId, Item, Mod } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import type { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
+import { resolveItemEffectiveStats } from './localItem.js';
 
 /**
  * Extra equipment socket slots beyond standard `EquipmentSlotId`:
@@ -1751,7 +1752,8 @@ export function applyEquippedGlovesBootsBonusEffect(
     // Parse item mods FIRST, merge identical mods, then scale ONLY numeric `mod.value`
     // so `PerStat.div`, `StatThreshold`, `Condition`, `Multiplier`, and `Duration` tags stay intact.
     const mergedMods = new Map<string, { mod: Mod; count: number }>();
-    for (const raw of [...slotEntry.item.implicits, ...slotEntry.item.explicits]) {
+    const resolved = resolveItemEffectiveStats(slotEntry.item, 'poe1');
+    for (const raw of [...resolved.globalImplicits, ...resolved.globalExplicits]) {
       const line = cleanModLine(raw);
       if (
         !line ||
