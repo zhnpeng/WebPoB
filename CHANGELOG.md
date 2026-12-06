@@ -1,3 +1,7 @@
+## v0.5.3 - 2026-12-06
+
+- Security hardening (SEC-01..SEC-10): terminable Web Worker PoB import & XML bounds, dual-side build Notes/credential sanitization, streaming body limits, expiring signed feedback media, global FeedbackQuotaDO Durable Object rate limiter, and release privacy gates
+
 ## v0.5.2 - 2026-12-05
 
 - Add native in-app Feedback modal (Cloudflare Pages Functions + private R2 + GitHub Issue + Telegram push) and non-intrusive top-right update indicator with trilingual changelog modal
