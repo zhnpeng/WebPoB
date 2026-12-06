@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.5.4",
+      "tag": "v0.5.4",
+      "commit": "b7bcde4",
+      "deploymentId": "1dd6587d-238c-4039-8212-f6e7eacc22a6",
+      "previewUrl": "https://1dd6587d.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Sanitized public Feedback Fix Progress board (/api/feedback-board), PoE 2 72-pair class-switch passive tree overlap fix & skill quality/Self-Chill support, and PoE 1 upstream PoB parity (Omniscience, multi-link gloves, aura reservation & Tattoos, Full DPS DoT & unified cap, skill mana/life costs, Life/Mana/ES regen, Pantheon & lossless XML round-trip)",
+      "status": "active",
+      "deployedAt": "2026-12-06T10:22:03.910Z"
+    },
+    {
       "version": "0.5.3",
       "tag": "v0.5.3",
       "commit": "3e8a1d3",
@@ -11,7 +22,7 @@
       "previewUrl": "https://f109cbab.webpob.pages.dev",
       "branch": "main",
       "notes": "Security hardening (SEC-01..SEC-10): terminable Web Worker PoB import & XML bounds, dual-side build Notes/credential sanitization, streaming body limits, expiring signed feedback media, global FeedbackQuotaDO Durable Object rate limiter, and release privacy gates",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-06T00:02:17.823Z"
     },
     {
@@ -322,5 +333,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-06T00:02:17.823Z"
+  "updatedAt": "2026-12-06T10:22:03.910Z"
 }
