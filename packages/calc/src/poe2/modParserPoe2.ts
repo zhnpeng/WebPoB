@@ -233,8 +233,26 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('SelfElementalAilmentDuration', 'INC', -Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% reduced Effect of (?:Chill|Shock|Chill and Shock|Non-Damaging Ailments) on you$/i,
-    build: (m, src) => [mkMod('SelfAilmentEffect', 'INC', -Number(m[1]), src)],
+    pattern: /^The Effect of Chill on you is reversed$/i,
+    build: (_, src) => [mkMod('SelfChillEffectIsReversed', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Action Speed cannot be modified to below Base Value$/i,
+    build: (_, src) => [mkMod('MinimumActionSpeed', 'MAX', 100, src)],
+  },
+  {
+    pattern: /^(\d+)% (reduced|increased) Effect of (Chill|Shock|Chill and Shock|Non-Damaging Ailments) on you$/i,
+    build: (m, src) => {
+      const val = (m[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(m[1]);
+      const kind = m[3]!.toLowerCase();
+      if (kind === 'chill') return [mkMod('SelfChillEffect', 'INC', val, src)];
+      if (kind === 'shock') return [mkMod('SelfShockEffect', 'INC', val, src)];
+      return [
+        mkMod('SelfChillEffect', 'INC', val, src),
+        mkMod('SelfShockEffect', 'INC', val, src),
+        mkMod('SelfAilmentEffect', 'INC', val, src),
+      ];
+    },
   },
   {
     pattern: /^(\d+)% reduced Area of Effect$/i,

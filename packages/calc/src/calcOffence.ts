@@ -1,3 +1,4 @@
+import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { resolveActiveSkill } from './activeSkillResolver.js';
 import { aggregateFullDps } from './fullDpsAggregator.js';
 import { computeMirageContributions, computeProxySequence } from './mirageAndProxyOffence.js';
@@ -156,6 +157,8 @@ function computeGroupOffence(
       },
     };
   }
+  const activeBaseQuality = chosenActiveInst?.quality ?? 0;
+  const globalSkillQualityBonus = Math.max(0, Math.round(baseBuses.playerDb.sum('BASE', 'GemQuality:all')));
 
   const activeLevelEntry = resolveGemLevelEntry(activeDef, activeLevel);
   const usePartOverride = Boolean(
@@ -438,6 +441,8 @@ function computeGroupOffence(
         mainSkillLevel: activeLevel,
         mainSkillBaseLevel: activeBaseLevel,
         mainSkillQuality: activeQuality,
+        mainSkillBaseQuality: activeBaseQuality,
+        ...(globalSkillQualityBonus > 0 ? { globalSkillQualityBonus } : {}),
         skillType: 'Spell',
         damageByType: pm.damageByType,
         averageHit: pm.averageHit,
@@ -1247,9 +1252,7 @@ function computeGroupOffence(
       const effTraumaDur = baseTraumaDur * durMult;
       const wAps = weaponStats?.attacksPerSecond ?? 1.2;
       const atkSpdMult = activeDef.attackSpeedMultiplier ?? 0.85;
-      const minActionSpeed = skillDb.max('MinimumActionSpeed', flags, kwFlags) ??
-        (skillDb.flag('OneStepAhead', flags, kwFlags) ? 105 : 0);
-      const actionSpeed = Math.max(minActionSpeed, 100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags), 1) / 100;
+      const actionSpeed = calcActionSpeedMod(skillDb, build.game, flags, kwFlags);
       const speedPerTrauma = skillDb.sum('INC', 'SpeedPerTrauma', flags, kwFlags);
       const speedInc = skillDb.sum('INC', 'Speed', flags, kwFlags);
       const rateBeforeInc =
@@ -2219,6 +2222,8 @@ function computeGroupOffence(
       mainSkillLevel: activeLevel,
       mainSkillBaseLevel: activeBaseLevel,
       mainSkillQuality: activeQuality,
+      mainSkillBaseQuality: activeBaseQuality,
+      ...(globalSkillQualityBonus > 0 ? { globalSkillQualityBonus } : {}),
       skillType: isAttack ? 'Attack' : 'Spell',
       damageByType,
       averageHit: avgHitWithCrit,

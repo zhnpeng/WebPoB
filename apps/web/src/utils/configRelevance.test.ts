@@ -309,5 +309,27 @@ describe('configRelevance smart filter & trilingual search', () => {
         ],
       }),
     ).toBe(10);
+
+    // Self-Chill relevance: automatically visible under Relevant Only when Winterweave is equipped
+    const poe1WithWw = getSampleBuild('poe1');
+    const wwId = 'ring_winterweave';
+    poe1WithWw.items[wwId] = {
+      id: wwId,
+      name: 'Winterweave',
+      baseName: 'Coral Ring',
+      rarity: 'UNIQUE',
+      slotType: 'Ring 1',
+      quality: 0,
+      implicits: [],
+      explicits: ['The Effect of Chill on you is reversed'],
+    };
+    poe1WithWw.equipped['Ring 1'] = wwId;
+    const relWw = analyzeConfigRelevance(poe1WithWw, calculateBuild(poe1WithWw), {
+      relevantOnly: true,
+      searchQuery: '',
+      spiritRows: [],
+    });
+    expect(relWw.byId.playerChilled?.visible).toBe(true);
+    expect(relWw.byId.playerChilled?.relevant).toBe(true);
   });
 });

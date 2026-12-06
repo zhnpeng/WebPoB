@@ -11,7 +11,7 @@ import {
   type GemInstance,
 } from '@webpob/core';
 import { getGemById, getRuleset } from '@webpob/data';
-import { resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
@@ -783,10 +783,7 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
       ? flags | ModFlag.Cast | ModFlag.Spell : flags;
     const exertSpeed = Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', exertSpeedFlags, kwFlags) / 100) *
       skillDb.more('Speed', exertSpeedFlags, kwFlags) / Math.max(0.1, skillDb.more('SkillAttackTime', exertSpeedFlags, kwFlags));
-    const exertActionSpeed = Math.max(
-      skillDb.max('MinimumActionSpeed', flags, kwFlags) ?? 0,
-      100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags), 100,
-    ) / 100;
+    const exertActionSpeed = calcActionSpeedMod(skillDb, build.game, flags, kwFlags);
     const exertAttackRate = exertActionSpeed / Math.max(0.001,
       exertBaseTime / exertSpeed + Math.max(0, skillDb.sum('BASE', 'TotalAttackTime', flags, kwFlags)));
     if (effectiveSkillTypeSet.has('slam')) {
@@ -841,10 +838,8 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
             const colour = def.color === 'red' ? 'R' : def.color === 'green' ? 'G' : def.color === 'blue' ? 'B' : undefined;
             return colour && crySocketColours[index] === colour ? 10 : 0;
           };
-          // Socketed modifiers are deliberately excluded from the global bus.
-          // Reintroduce them only for this item's warcries (e.g. extra stored uses).
-          cryDb.addMods(parseModLines(cryItemLines, `Warcry Item: ${cryItem?.name ?? ''}`, { game: 'poe1' })
-            .filter((m) => m.tags?.some((t) => t.type === 'SocketedIn' && !t.slotName)));
+          // Slot-scoped `SocketedIn` modifiers (e.g. extra cooldown uses) are stamped with `slotName`
+          // in `setupCollectionRuntime.ts` and automatically evaluated against `cryDb`'s `socketedIn: grp.slot`.
           const cryBonus = resolveGemBonuses(gd, baseBuses.playerDb, crySocketRules);
           const cryLevel = Math.min(40, Math.max(1, gm.level + cryBonus.levelBonus));
           const cryEntry = resolveGemLevelEntry(gd, cryLevel);

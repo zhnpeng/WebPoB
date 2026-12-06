@@ -40,7 +40,10 @@ import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
 import { injectCompiledGemMods } from './skillActorRuntime.js';
 import { spiritSkillAvailability } from './poe2/spiritReservation.js';
 import { evaluateTimelessJewels } from './timelessAndTattooRuntime.js';
-import { type PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
+import {
+  resolveCrystallisedOmniscience,
+  type PreStatUniqueResult,
+} from './uniqueMechanicsRuntime.js';
 
 export interface CalcSetupResult {
   attackShrines: boolean;
@@ -456,6 +459,10 @@ export function runCalcSetup(build: Build): CalcSetupResult {
           }
           if (rawKey === 'conditionHitMeleeRecently') {
             db.setCondition('HitWithMeleeAttackRecently', rawVal);
+          } else if (rawKey === 'conditionOnChilledGround' && rawVal) {
+            db.setCondition('Chilled', true);
+          } else if (rawKey === 'conditionSelfChill') {
+            db.setCondition('ChilledSelf', rawVal);
           }
         } else if (
           (rawKey === 'risingTempestLightning' ||
@@ -1666,6 +1673,15 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     shieldLocalEs, slotAttrReqs, beltCharmSlots, corruptedEquippedCount,
     tree, uniqueGearResult,
   });
+
+  if (preUniqueRes.crystallisedOmniscienceActive) {
+    resolveCrystallisedOmniscience(db, preUniqueRes, {
+      str: classDef.baseStr,
+      dex: classDef.baseDex,
+      int: classDef.baseInt,
+    });
+    evaluateAttributesTwoPass(db);
+  }
 
   return {
     attackShrines,

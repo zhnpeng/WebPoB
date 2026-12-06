@@ -993,22 +993,22 @@ const COMMON_PRE_RULES: ParserRule[] = [
   {
     pattern: /^\+(\d+) to Strength and Dexterity$/i,
     build: (m, src) => [
-      mkMod('Str', 'BASE', Number(m[1]), src),
-      mkMod('Dex', 'BASE', Number(m[1]), src),
+      { ...mkMod('Str', 'BASE', Number(m[1]), src), omniDiv: 2 },
+      { ...mkMod('Dex', 'BASE', Number(m[1]), src), omniDiv: 2 },
     ],
   },
   {
     pattern: /^\+(\d+) to Strength and Intelligence$/i,
     build: (m, src) => [
-      mkMod('Str', 'BASE', Number(m[1]), src),
-      mkMod('Int', 'BASE', Number(m[1]), src),
+      { ...mkMod('Str', 'BASE', Number(m[1]), src), omniDiv: 2 },
+      { ...mkMod('Int', 'BASE', Number(m[1]), src), omniDiv: 2 },
     ],
   },
   {
     pattern: /^\+(\d+) to Dexterity and Intelligence$/i,
     build: (m, src) => [
-      mkMod('Dex', 'BASE', Number(m[1]), src),
-      mkMod('Int', 'BASE', Number(m[1]), src),
+      { ...mkMod('Dex', 'BASE', Number(m[1]), src), omniDiv: 2 },
+      { ...mkMod('Int', 'BASE', Number(m[1]), src), omniDiv: 2 },
     ],
   },
   {
@@ -1016,9 +1016,9 @@ const COMMON_PRE_RULES: ParserRule[] = [
     build: (m, src) => {
       const v = Number(m[1]);
       return [
-        mkMod('Str', 'BASE', v, src),
-        mkMod('Dex', 'BASE', v, src),
-        mkMod('Int', 'BASE', v, src),
+        { ...mkMod('Str', 'BASE', v, src), omniDiv: 3 },
+        { ...mkMod('Dex', 'BASE', v, src), omniDiv: 3 },
+        { ...mkMod('Int', 'BASE', v, src), omniDiv: 3 },
       ];
     },
   },

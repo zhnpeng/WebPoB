@@ -20,6 +20,7 @@ import {
   getLocaleOverlay,
   getTreeForGame,
   getUniquesForGame,
+  resolvePoe2RuneNameToEn,
 } from '@webpob/data';
 import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 
@@ -520,7 +521,7 @@ function extractGemLevelAndQuality(props?: WeGameProperty[]): {
     if (/^(?:等级|Level)$/i.test(name)) {
       const n = parseFirstNumber(val0);
       if (n !== null) level = Math.max(1, Math.min(30, Math.round(n)));
-    } else if (/^(?:品质|Quality)$/i.test(name)) {
+    } else if (/^(?:品质|品質|Quality)$/i.test(name)) {
       const n = parseFirstNumber(val0);
       if (n !== null) quality = Math.max(0, Math.min(30, Math.round(n)));
     } else if (
@@ -819,7 +820,10 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
         );
       } else {
         const rawAugment = cleanWeGameMarkup(si.baseType || si.typeLine || si.name);
-        if (rawAugment) runes.push(resolveCanonicalBaseZh(rawAugment) ?? rawAugment);
+        if (rawAugment) {
+          const canonicalRune = resolvePoe2RuneNameToEn(rawAugment);
+          runes.push(canonicalRune !== rawAugment ? canonicalRune : (resolveCanonicalBaseZh(rawAugment) ?? rawAugment));
+        }
       }
     }
     const socketCount = Array.isArray(rawEq.sockets) && rawEq.sockets.length > 0 ? rawEq.sockets.length : undefined;

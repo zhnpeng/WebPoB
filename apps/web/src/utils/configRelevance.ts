@@ -904,6 +904,50 @@ export function analyzeConfigRelevance(
   });
 
   pushControl({
+    id: 'playerChilled',
+    section: 'buffsAndAilments',
+    labelEn: 'Are you Chilled? (Self-Chill / Reverse Chill)',
+    labelZhCn: '你处于冰缓状态 (自冰缓 / 冬织反转加速)',
+    labelZhTw: '你處於冰緩狀態 (自冰緩 / 冬織反轉加速)',
+    keywords: [
+      'self chill',
+      'self-chill',
+      'chilled',
+      'reverse chill',
+      'winterweave',
+      'sierran inheritance',
+      'call of the void',
+      'fulcrum',
+      'auxium',
+      'icefang orbit',
+      'action speed',
+      '自冰缓',
+      '自冰緩',
+      '冬织',
+      '冬織',
+      '冬日之织',
+      '冬日之織',
+      '山岭的传承',
+      '山嶺的傳承',
+      '虚空召唤',
+      '虛空召喚',
+      '支点',
+      '支點',
+      '冰牙指环',
+      '冰牙指環',
+    ],
+    mechanicallyRelevant:
+      /winterweave|sierran inheritance|call of the void|fulcrum|auxium|icefang orbit|effect of chill on you is reversed|while you are chilled|while chilled|on chilled ground|reduced effect of chill on you|unaffected by chill|冬织|冬織|冬日之织|冬日之織|山岭的传承|山嶺的傳承|虚空召唤|虛空召喚|支点|支點|冰牙指环|冰牙指環|冰缓效果反转|冰緩效果反轉/.test(
+        sig.corpus,
+      ),
+    isCustomized:
+      Boolean(raw.conditionChilled) ||
+      Boolean(raw.conditionOnChilledGround) ||
+      Boolean(raw.conditionSelfChill) ||
+      Number(raw.conditionChilledEffect ?? 0) > 0,
+  });
+
+  pushControl({
     id: 'enemyChilled',
     section: 'buffsAndAilments',
     labelEn: 'Enemy Chilled',

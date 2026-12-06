@@ -785,7 +785,14 @@ function matchPostPeelStructural(state: PeelState, source: string): Mod[] | null
     /^Unaffected by (Shocked Ground|Burning Ground|Chilled Ground|Desecrated Ground|Caustic Ground|Bleeding|Poison|Ignite|Shock|Chill|Freeze|Curses|Blind|Maim|Hinder)$/i,
   );
   if (m) {
-    return [emitScopedMod(`UnaffectedBy${toPascalCase(m[1]!)}`, 'FLAG', true, source, state)];
+    const kind = toPascalCase(m[1]!);
+    const out = [emitScopedMod(`UnaffectedBy${kind}`, 'FLAG', true, source, state)];
+    if (kind === 'Chill') {
+      // Upstream PoB1/PoB2 ModParser.lua: `Unaffected by Chill` keeps Condition:Chilled active
+      // while zeroing Chill's ActionSpeed impact via `SelfChillEffect MORE -100`.
+      out.push(emitScopedMod('SelfChillEffect', 'MORE', -100, source, state));
+    }
+    return out;
   }
   m = s.match(/^Socketed Gems are Supported by Level (\d+) (.+)$/i);
   if (m) {
@@ -1141,8 +1148,13 @@ function emitFromTarget(
     ];
   }
 
-  return names.map((statName, idx) =>
-    emitScopedMod(
+  const isMultiAttrTarget =
+    (names.length === 2 || names.length === 3) &&
+    names.every((n) => n === 'Str' || n === 'Dex' || n === 'Int');
+  const omniDiv = isMultiAttrTarget ? (names.length as 2 | 3) : undefined;
+
+  return names.map((statName, idx) => {
+    const m = emitScopedMod(
       statName,
       finalType,
       value,
@@ -1151,8 +1163,9 @@ function emitFromTarget(
       (target.flags ?? 0) | (target.perNameFlags?.[idx] ?? 0),
       target.keywordFlags ?? 0,
       target.tags ?? [],
-    ),
-  );
+    );
+    return omniDiv ? { ...m, omniDiv } : m;
+  });
 }
 
 function matchFormAndLookup(state: PeelState, source: string): Mod[] {

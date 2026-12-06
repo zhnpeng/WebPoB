@@ -1291,6 +1291,85 @@ export function ConfigTab() {
               </label>
             )}
 
+            {isVisible('playerChilled') && (
+              <div className="flex flex-col gap-1.5 min-w-0 rounded border border-cyan-500/25 bg-cyan-500/5 px-2.5 py-2">
+                <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="config-player-chilled"
+                    checked={Boolean(raw.conditionChilled)}
+                    onChange={(e) => setRawBool('conditionChilled', e.target.checked)}
+                    className="accent-cyan-400 shrink-0"
+                  />
+                  <span className="min-w-0 break-words text-cyan-200">
+                    {uiText(
+                      locale,
+                      '你处于冰缓状态 (自冰缓 / 配合冬织等反转行动速度)',
+                      'Are you Chilled? (Self-Chill / Winterweave Reverse Chill)',
+                      '你處於冰緩狀態 (自冰緩 / 配合冬織等反轉行動速度)',
+                    )}
+                  </span>
+                </label>
+                {Boolean(raw.conditionChilled) && (
+                  <div className="pl-5 flex flex-wrap items-center gap-3 text-xs">
+                    <label className="flex items-center gap-1.5 text-zinc-300">
+                      <span>
+                        {uiText(
+                          locale,
+                          '自身冰缓幅度 (%)',
+                          'Effect of Chill on you (%)',
+                          '自身冰緩幅度 (%)',
+                        )}
+                      </span>
+                      <input
+                        type="number"
+                        data-testid="config-player-chill-effect"
+                        min={0}
+                        max={build.game === 'poe2' ? 50 : 30}
+                        placeholder={build.game === 'poe2' ? '30' : '10'}
+                        value={
+                          typeof raw.conditionChilledEffect === 'number' && raw.conditionChilledEffect > 0
+                            ? raw.conditionChilledEffect
+                            : ''
+                        }
+                        onChange={(e) => {
+                          const rawVal = e.target.value.trim();
+                          const cap = build.game === 'poe2' ? 50 : 30;
+                          const num = rawVal === '' ? 0 : Math.max(0, Math.min(cap, Math.round(Number(rawVal) || 0)));
+                          setRawNum('conditionChilledEffect', num);
+                        }}
+                        className="pob-input rounded w-16 px-1.5 py-0.5 text-center font-mono text-xs text-cyan-200"
+                      />
+                      <span className="text-[10px] text-zinc-400">
+                        {build.game === 'poe2'
+                          ? uiText(locale, '(默认 30 / 上限 50)', '(default 30 / max 50)', '(預設 30 / 上限 50)')
+                          : uiText(locale, '(默认 10 / 上限 30)', '(default 10 / max 30)', '(預設 10 / 上限 30)')}
+                      </span>
+                    </label>
+                    {build.game === 'poe2' && (
+                      <label className="flex items-center gap-1.5 cursor-pointer text-cyan-100">
+                        <input
+                          type="checkbox"
+                          data-testid="config-player-self-chill"
+                          checked={Boolean(raw.conditionSelfChill)}
+                          onChange={(e) => setRawBool('conditionSelfChill', e.target.checked)}
+                          className="accent-cyan-400 shrink-0"
+                        />
+                        <span>
+                          {uiText(
+                            locale,
+                            '由自身施加冰缓 (叠加你的冰缓幅度词缀)',
+                            'Did you Chill yourself? (adds Chill Magnitude)',
+                            '由自身施加冰緩 (疊加你的冰緩幅度詞綴)',
+                          )}
+                        </span>
+                      </label>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {isVisible('enemyChilled') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { Item } from '@webpob/core';
 import { getCleanItemModLines, getDisplayItemModEntries, stripItemModTags } from '@webpob/core';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
-import { formatItemToPobText } from './itemParser.js';
+import { formatItemToPobText, parseItemText } from './itemParser.js';
+import { decodePobCodeToXml, encodeBuildToPobCode, importBuildFromCode } from './pobCode.js';
+import { getSampleBuild } from '@webpob/data';
 
 describe('formatItemToPobText defensive resilience against non-string runtime mods', () => {
   it('never throws TypeError: raw.match is not a function when item mods contain objects/numbers/nulls (PoE 1)', () => {
@@ -77,5 +79,55 @@ describe('formatItemToPobText defensive resilience against non-string runtime mo
     expect(stripItemModTags(123 as unknown as string)).toBe('');
     expect(normalizeStatLineToEn({ description: 'x' } as unknown as string)).toBe('');
     expect(normalizeStatLineToPoe2En(null as unknown as string)).toBe('');
+  });
+
+  it('scales untagged PoB XML attribute modifiers with Intrinsic Catalyst (CatalystQuality: 20)', () => {
+    const pobRingText = [
+      'Rarity: RARE',
+      'Omni Band',
+      'Amethyst Ring',
+      'Catalyst: Intrinsic',
+      'CatalystQuality: 20',
+      'Implicits: 1',
+      '+16 to all Attributes',
+      '{crafted}+20 to Strength and Intelligence',
+      '15% increased Attributes',
+      '+35% to Fire Resistance',
+    ].join('\n');
+    const parsed = parseItemText(pobRingText, 'poe1');
+    expect(parsed).not.toBeNull();
+    expect(parsed!.implicits).toContain('+19 to all Attributes');
+    expect(parsed!.explicits).toContain('+24 to Strength and Intelligence');
+    expect(parsed!.explicits).toContain('18% increased Attributes');
+    // Resistance mod must NOT be scaled by Intrinsic Catalyst
+    expect(parsed!.explicits).toContain('+35% to Fire Resistance');
+  });
+
+  it('round-trips PoE 1 & PoE 2 Self-Chill config inputs (conditionChilled, conditionChilledEffect, conditionSelfChill) through PoB XML', () => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      const sample = getSampleBuild(game);
+      const build = {
+        ...sample,
+        config: {
+          ...sample.config,
+          rawInputs: {
+            ...sample.config.rawInputs,
+            conditionChilled: true,
+            conditionChilledEffect: game === 'poe2' ? 40 : 30,
+            ...(game === 'poe2' ? { conditionSelfChill: true } : {}),
+          },
+        },
+      };
+      const code = encodeBuildToPobCode(build);
+      const xml = decodePobCodeToXml(code);
+      expect(xml).toContain('name="conditionChilled" boolean="true"');
+      expect(xml).toContain(`name="conditionChilledEffect" number="${game === 'poe2' ? 40 : 30}"`);
+      const reimported = importBuildFromCode(code).build;
+      expect(reimported.config.rawInputs?.conditionChilled).toBe(true);
+      expect(reimported.config.rawInputs?.conditionChilledEffect).toBe(game === 'poe2' ? 40 : 30);
+      if (game === 'poe2') {
+        expect(reimported.config.rawInputs?.conditionSelfChill).toBe(true);
+      }
+    }
   });
 });

@@ -162,6 +162,11 @@ export interface Mod {
   target?: 'skill' | 'player' | 'enemy' | 'minion';
   condition?: ModCondition;
   tags?: ModTag[];
+  /**
+   * Divisor for multi-attribute modifiers (`+X to all Attributes` -> 3, `+X to Str and Dex` -> 2)
+   * so PoE 1 Crystallised Omniscience counts each multi-attribute modifier exactly once.
+   */
+  omniDiv?: 2 | 3;
 }
 
 export type PassiveNodeKind = 'start' | 'small' | 'notable' | 'keystone' | 'mastery' | 'jewel';
@@ -691,6 +696,9 @@ export interface CalcOffenceOutput {
   mainSkillLevel?: number;
   mainSkillBaseLevel?: number;
   mainSkillQuality?: number;
+  mainSkillBaseQuality?: number;
+  /** Global `+X% to Quality of all Skills` bonus (e.g. PoE 2 Gemling + Fox Idol + Amulet + Paragon). */
+  globalSkillQualityBonus?: number;
   skillType: 'Attack' | 'Spell' | 'None';
   damageByType: Record<DamageType, DamageRange>;
   averageHit: number;

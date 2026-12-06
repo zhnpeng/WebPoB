@@ -273,9 +273,9 @@ export function evaluateTattoosAndRunegrafts(
         const alreadyNative = skipNative && parseModLines([line], src).length > 0;
         if (!alreadyNative) {
           addedMods.push(
-            mkMod('Str', 'INC', val, src),
-            mkMod('Dex', 'INC', val, src),
-            mkMod('Int', 'INC', val, src),
+            { ...mkMod('Str', 'INC', val, src), omniDiv: 3 },
+            { ...mkMod('Dex', 'INC', val, src), omniDiv: 3 },
+            { ...mkMod('Int', 'INC', val, src), omniDiv: 3 },
           );
         }
         continue;

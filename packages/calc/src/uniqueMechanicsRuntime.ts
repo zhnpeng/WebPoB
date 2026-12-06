@@ -582,6 +582,11 @@ export interface PreStatUniqueContext {
   /** Character class base attributes (used by Crystallised Omniscience to restore base Str/Dex/Int). */
   classBaseAttributes?: { str: number; dex: number; int: number };
   game?: GameId;
+  /**
+   * When true, detects Crystallised Omniscience & its divisors but defers final resolution to
+   * `resolveCrystallisedOmniscience` after Flasks, Widowhail, Custom Mods, Party Mods, and Config.
+   */
+  deferOmniscience?: boolean;
 }
 
 export interface PreStatUniqueResult {
@@ -589,6 +594,8 @@ export interface PreStatUniqueResult {
   omniscienceTotal: number;
   omniscienceAllResBonus: number;
   omniscienceElePenBonus: number;
+  omniResDivisor?: number;
+  omniPenDivisor?: number;
   restoredBaseAttributes: { str: number; dex: number; int: number } | null;
   allSkillGemQualityBonus: number;
   allSkillGemLevelBonus: number;
@@ -993,90 +1000,13 @@ export function evaluatePreStatBuildEnablingUniques(
     }
   }
 
-  // Resolve Crystallised Omniscience attribute redirection
-  if (crystallisedOmniscienceActive) {
-    const src = 'Unique: Crystallised Omniscience';
-    const baseStr = inferClassBaseAttr(db, 'Str', ctx.classBaseAttributes?.str);
-    const baseDex = inferClassBaseAttr(db, 'Dex', ctx.classBaseAttributes?.dex);
-    const baseInt = inferClassBaseAttr(db, 'Int', ctx.classBaseAttributes?.int);
-
-    const strEval = db.calcStat('Str');
-    const dexEval = db.calcStat('Dex');
-    const intEval = db.calcStat('Int');
-
-    const nonBaseStr = Math.max(0, strEval.base - baseStr);
-    const nonBaseDex = Math.max(0, dexEval.base - baseDex);
-    const nonBaseInt = Math.max(0, intEval.base - baseInt);
-
-    // PoB1 CalcPerform.lua:473-484 — subtract double/triple-dipped hybrid ("+X to Str and Dex") and
-    // "+X to all Attributes" / "% increased Attributes" modifiers so each modifier applies to Omniscience once.
-    let multiAttrBaseReduction = 0;
-    let multiAttrIncReduction = 0;
-    const allEquippedAndJewels = [
-      ...ctx.equippedItems.map((e) => e.item),
-      ...(ctx.socketedJewels ?? []),
-    ];
-    for (const eqItem of allEquippedAndJewels) {
-      for (const rawLine of [...eqItem.implicits, ...eqItem.explicits]) {
-        const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
-        const mAll = clean.match(/^\+(\d+)\s+to\s+all\s+Attributes$/i);
-        if (mAll) {
-          multiAttrBaseReduction += 2 * Number(mAll[1]);
-          continue;
-        }
-        const mDual = clean.match(
-          /^\+(\d+)\s+to\s+(?:Strength|Dexterity|Intelligence)\s+and\s+(?:Strength|Dexterity|Intelligence)$/i,
-        );
-        if (mDual) {
-          multiAttrBaseReduction += Number(mDual[1]);
-          continue;
-        }
-        const mAllInc = clean.match(/^(\d+)%\s+increased\s+(?:all\s+)?Attributes$/i);
-        if (mAllInc) {
-          multiAttrIncReduction += 2 * Number(mAllInc[1]);
-        }
-      }
-    }
-
-    const omniFlat = Math.max(
-      0,
-      db.sum('BASE', 'Omniscience') + nonBaseStr + nonBaseDex + nonBaseInt - multiAttrBaseReduction,
-    );
-    const omniInc =
-      db.sum('INC', 'Omniscience') + strEval.incPct + dexEval.incPct + intEval.incPct - multiAttrIncReduction;
-    const omniMore = db.more('Omniscience');
-    omniscienceTotal = Math.max(0, Math.floor(omniFlat * Math.max(0, 1 + omniInc / 100) * omniMore + 1e-9));
-
-    // Restore Str/Dex/Int to class base ONLY
-    db.addMod(mkMod('Str', 'OVERRIDE', baseStr, src));
-    db.addMod(mkMod('Dex', 'OVERRIDE', baseDex, src));
-    db.addMod(mkMod('Int', 'OVERRIDE', baseInt, src));
-    restoredBaseAttributes = { str: baseStr, dex: baseDex, int: baseInt };
-
-    db.addMod(mkMod('CrystallisedOmniscience', 'FLAG', true, src));
-    db.addMod(mkMod('Omniscience', 'OVERRIDE', omniscienceTotal, src));
-    db.setStat('Omniscience', omniscienceTotal);
-
-    omniscienceAllResBonus = Math.floor(omniscienceTotal / omniResDivisor);
-    omniscienceElePenBonus = Math.floor(omniscienceTotal / omniPenDivisor);
-
-    if (omniscienceAllResBonus > 0) {
-      db.addMod(mkMod('FireResist', 'BASE', omniscienceAllResBonus, src));
-      db.addMod(mkMod('ColdResist', 'BASE', omniscienceAllResBonus, src));
-      db.addMod(mkMod('LightningResist', 'BASE', omniscienceAllResBonus, src));
-    }
-    if (omniscienceElePenBonus > 0) {
-      db.addMod(mkMod('FirePenetration', 'BASE', omniscienceElePenBonus, src));
-      db.addMod(mkMod('ColdPenetration', 'BASE', omniscienceElePenBonus, src));
-      db.addMod(mkMod('LightningPenetration', 'BASE', omniscienceElePenBonus, src));
-    }
-  }
-
-  return {
+  const result: PreStatUniqueResult = {
     crystallisedOmniscienceActive,
     omniscienceTotal,
     omniscienceAllResBonus,
     omniscienceElePenBonus,
+    omniResDivisor,
+    omniPenDivisor,
     restoredBaseAttributes,
     allSkillGemQualityBonus,
     allSkillGemLevelBonus,
@@ -1086,6 +1016,71 @@ export function evaluatePreStatBuildEnablingUniques(
     doryanisPrototypeActive,
     appliedSources,
   };
+
+  if (crystallisedOmniscienceActive && !ctx.deferOmniscience) {
+    resolveCrystallisedOmniscience(db, result, ctx.classBaseAttributes);
+  }
+
+  return result;
+}
+
+/**
+ * Resolves PoE 1 Crystallised Omniscience attribute redirection AFTER all attribute sources
+ * (passive tree, masteries, cluster/abyssal/Adorned jewels, flasks, Widowhail quiver scaling,
+ * custom modifiers, party mods, and config conditions/multipliers) have been populated into `db`.
+ */
+export function resolveCrystallisedOmniscience(
+  db: ModDB,
+  preUniqueRes: PreStatUniqueResult,
+  classBaseAttributes?: { str: number; dex: number; int: number },
+): void {
+  if (!preUniqueRes.crystallisedOmniscienceActive) return;
+  const src = 'Unique: Crystallised Omniscience';
+  const baseStr = inferClassBaseAttr(db, 'Str', classBaseAttributes?.str);
+  const baseDex = inferClassBaseAttr(db, 'Dex', classBaseAttributes?.dex);
+  const baseInt = inferClassBaseAttr(db, 'Int', classBaseAttributes?.int);
+
+  // Sum signed non-base attribute flat modifiers across Str/Dex/Int with multi-attribute
+  // provenance (`omniDiv: 2 | 3`) so `+all Attributes`, dual attributes, `% increased Attributes`,
+  // and `% reduced Attributes` (e.g. Runegraft of the Fortress) each apply to Omniscience once.
+  const nonBaseAttrFlat = db.sumOmni('BASE', ['Str', 'Dex', 'Int']) - baseStr - baseDex - baseInt;
+  const omniFlat = Math.max(0, db.sum('BASE', ['Omniscience', 'Omni']) + nonBaseAttrFlat);
+  const omniInc = db.sum('INC', ['Omniscience', 'Omni']) + db.sumOmni('INC', ['Str', 'Dex', 'Int']);
+  const omniMore = db.more(['Omniscience', 'Omni']) * db.moreOmni(['Str', 'Dex', 'Int']);
+  const omniscienceTotal = Math.max(
+    0,
+    Math.floor(omniFlat * Math.max(0, 1 + omniInc / 100) * omniMore + 1e-9),
+  );
+
+  // Restore Str/Dex/Int strictly to class base values
+  db.addMod(mkMod('Str', 'OVERRIDE', baseStr, src));
+  db.addMod(mkMod('Dex', 'OVERRIDE', baseDex, src));
+  db.addMod(mkMod('Int', 'OVERRIDE', baseInt, src));
+
+  db.addMod(mkMod('CrystallisedOmniscience', 'FLAG', true, src));
+  db.addMod(mkMod('Omniscience', 'OVERRIDE', omniscienceTotal, src));
+  db.setStat('Omniscience', omniscienceTotal);
+
+  const resDiv = Math.max(1, preUniqueRes.omniResDivisor ?? 15);
+  const penDiv = Math.max(1, preUniqueRes.omniPenDivisor ?? 15);
+  const omniscienceAllResBonus = Math.floor(omniscienceTotal / resDiv);
+  const omniscienceElePenBonus = Math.floor(omniscienceTotal / penDiv);
+
+  if (omniscienceAllResBonus > 0) {
+    db.addMod(mkMod('FireResist', 'BASE', omniscienceAllResBonus, src));
+    db.addMod(mkMod('ColdResist', 'BASE', omniscienceAllResBonus, src));
+    db.addMod(mkMod('LightningResist', 'BASE', omniscienceAllResBonus, src));
+  }
+  if (omniscienceElePenBonus > 0) {
+    db.addMod(mkMod('FirePenetration', 'BASE', omniscienceElePenBonus, src));
+    db.addMod(mkMod('ColdPenetration', 'BASE', omniscienceElePenBonus, src));
+    db.addMod(mkMod('LightningPenetration', 'BASE', omniscienceElePenBonus, src));
+  }
+
+  preUniqueRes.omniscienceTotal = omniscienceTotal;
+  preUniqueRes.omniscienceAllResBonus = omniscienceAllResBonus;
+  preUniqueRes.omniscienceElePenBonus = omniscienceElePenBonus;
+  preUniqueRes.restoredBaseAttributes = { str: baseStr, dex: baseDex, int: baseInt };
 }
 
 export interface EnergyBladeTransformResult {

@@ -16,7 +16,7 @@ import {
   type PostPoolUniqueResult,
 } from './uniqueMechanicsRuntime.js';
 import type { CalcSetupResult } from './calcSetup.js';
-import { injectAttributeScaling, resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { calcActionSpeedMod, injectAttributeScaling, resolveGemLevelEntry } from './calcSharedHelpers.js';
 
 type BreakdownCore = Omit<StatBreakdownRow, 'label' | 'labelZh'>;
 
@@ -1415,7 +1415,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     chaosResist,
     chaosResistOvercap: chaosImmune ? 0 : Math.max(0, chaosRaw - chaosMaxResist),
     chaosMaxResist,
-    movementSpeedPct: Math.round(moveSpeedEval.total),
+    movementSpeedPct: Math.round(moveSpeedEval.total * calcActionSpeedMod(db, build.game)),
     effectiveHitPool: 0,
     maxPhysHitTaken: 0,
     maxEleHitTaken: 0,

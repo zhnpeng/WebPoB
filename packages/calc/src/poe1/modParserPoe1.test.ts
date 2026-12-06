@@ -1834,7 +1834,7 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       }),
     ]);
     expect(parseModLine('Socketed Spells have +50% to Critical Strike Multiplier', 'Item')).toEqual([
-      expect.objectContaining({ name: 'SocketedCritMultiplier', type: 'BASE', value: 50 }),
+      expect.objectContaining({ name: 'CritMultiplier', type: 'BASE', value: 50, flags: ModFlag.Spell }),
     ]);
     expect(parseModLine('36% increased Effect of the Buff granted by your Stone Golems', 'Item')).toEqual([
       expect.objectContaining({ name: 'GolemBuffEffect:Stone', type: 'INC', value: 36 }),

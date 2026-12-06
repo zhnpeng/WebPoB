@@ -9,6 +9,7 @@ import {
   type Build,
   type DamageType,
   type EquipmentSlotId,
+  type GameId,
   type GemDefinition,
   type Item,
   type PassiveNode,
@@ -601,4 +602,30 @@ export function expandPerPlayerLevelMods(lines: readonly string[], level: number
     if (!m) return rawLine;
     return `+${Number(m[1]) * level} to ${m[2]}`;
   });
+}
+
+/**
+ * Shared Action Speed multiplier matching upstream PoB1 (`CalcPerform.lua:1157-1167`) &
+ * PoB2 (`CalcPerform.lua:1021-1043`):
+ * - In PoE 2, `UnaffectedBySlows` (Pathfinder Relentless Pursuit) sums ONLY positive ActionSpeed
+ *   modifiers so reversed Chill still speeds up while negative slows are ignored.
+ * - Both games respect `MinimumActionSpeed` (Kaom's Roots / Unstoppable = 100%, Trickster One Step Ahead = 105%).
+ */
+export function calcActionSpeedMod(
+  db: ModDB,
+  game: GameId,
+  flags = 0,
+  kwFlags = 0,
+): number {
+  const unaffectedBySlows =
+    game === 'poe2' &&
+    (db.flag('UnaffectedBySlows', flags, kwFlags) ||
+      db.flag('ActionSpeedCannotBeReducedBelowBase', flags, kwFlags));
+  const actionSpeedInc = unaffectedBySlows
+    ? db.sumPositive('INC', 'ActionSpeed', flags, kwFlags)
+    : db.sum('INC', 'ActionSpeed', flags, kwFlags);
+  const minActionSpeedPct =
+    db.max('MinimumActionSpeed', flags, kwFlags) ??
+    (game === 'poe1' && db.flag('OneStepAhead', flags, kwFlags) ? 105 : 0);
+  return Math.max(minActionSpeedPct, Math.max(1, 100 + actionSpeedInc)) / 100;
 }

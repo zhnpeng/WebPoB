@@ -450,6 +450,72 @@ export class ModDB {
     return total;
   }
 
+  /**
+   * Sums strictly positive `BASE` or `INC` modifiers (used for PoE 2 `UnaffectedBySlows`
+   * ActionSpeed semantics where negative slows are ignored while positive buffs like
+   * reversed Chill still apply).
+   */
+  sumPositive(
+    modType: 'BASE' | 'INC',
+    names: string | readonly string[],
+    flags = 0,
+    keywordFlags = 0,
+  ): number {
+    const ctx = this.getQueryEvalContext(flags, keywordFlags);
+    let total = 0;
+    for (const mod of this.collect(names, flags, keywordFlags)) {
+      if (mod.type === modType && typeof mod.value === 'number') {
+        const evalRes = evaluateModTags(mod, ctx);
+        if (!evalRes.active) continue;
+        const v = applyModTagEval(mod.value, evalRes);
+        if (v > 0) total += v;
+      }
+    }
+    return total;
+  }
+
+  /**
+   * Sums attribute modifiers for PoE 1 Crystallised Omniscience, dividing multi-attribute
+   * modifiers (`omniDiv: 2 | 3`) so each `+all Attributes` / `+% increased/reduced Attributes`
+   * / dual-attribute modifier contributes exactly once across Str/Dex/Int.
+   */
+  sumOmni(modType: 'BASE' | 'INC', names: readonly string[]): number {
+    const ctx = this.getQueryEvalContext(0, 0);
+    let total = 0;
+    for (const mod of this.collect(names, 0, 0)) {
+      if (mod.type === modType && typeof mod.value === 'number') {
+        const evalRes = evaluateModTags(mod, ctx);
+        if (!evalRes.active) continue;
+        const v = applyModTagEval(mod.value, evalRes);
+        total += v / (mod.omniDiv ?? 1);
+      }
+    }
+    return total;
+  }
+
+  /**
+   * Evaluates `MORE` attribute multipliers for PoE 1 Crystallised Omniscience without
+   * double/triple-multiplying multi-attribute `MORE` modifiers.
+   */
+  moreOmni(names: readonly string[]): number {
+    const ctx = this.getQueryEvalContext(0, 0);
+    let result = 1;
+    const seenMulti = new Set<string>();
+    for (const mod of this.collect(names, 0, 0)) {
+      if (mod.type !== 'MORE' || typeof mod.value !== 'number') continue;
+      const evalRes = evaluateModTags(mod, ctx);
+      if (!evalRes.active) continue;
+      if (mod.omniDiv && mod.omniDiv > 1) {
+        const key = `${mod.source}|${mod.value}|${mod.omniDiv}`;
+        if (seenMulti.has(key)) continue;
+        seenMulti.add(key);
+      }
+      const v = applyModTagEval(mod.value, evalRes);
+      result *= 1 + v / 100;
+    }
+    return Math.max(0, result);
+  }
+
   more(
     names: string | readonly string[],
     flags = 0,

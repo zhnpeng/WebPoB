@@ -14,7 +14,7 @@ import {
   type Item,
 } from '@webpob/core';
 import { getBaseItemStats, getGemById } from '@webpob/data';
-import { resolveGemLevelEntry, weaponTypeToModFlags } from './calcSharedHelpers.js';
+import { calcActionSpeedMod, resolveGemLevelEntry, weaponTypeToModFlags } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import {
@@ -450,14 +450,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       skillDb.addMod({ name: 'ActionSpeed', type: 'INC', value: twVal, flags: 0, keywordFlags: 0, source: 'Tailwind' });
     }
   }
-  const minActionSpeedPct =
-    build.game === 'poe1'
-      ? (skillDb.max('MinimumActionSpeed', flags, kwFlags) ??
-        (skillDb.flag('OneStepAhead', flags, kwFlags) ? 105 : 0))
-      : 0;
   const actionSpeedMult = build.game === 'poe1' && (proxyKwFlags & KeywordFlag.Totem) !== 0
     ? Math.max(0.01, 1 + skillDb.sum('INC', 'TotemActionSpeed') / 100)
-    : Math.max(minActionSpeedPct, Math.max(1, 100 + skillDb.sum('INC', 'ActionSpeed', flags, kwFlags))) / 100;
+    : calcActionSpeedMod(skillDb, build.game, flags, kwFlags);
   let speedExact = totalUseTimeSec > 0 ? (1 / totalUseTimeSec) * actionSpeedMult : 0;
   if (build.game === 'poe2' && activeDef.castTime === 0 && effectiveSkillTypeSet.has('noattackorcasttime')) {
     speedExact = 0;

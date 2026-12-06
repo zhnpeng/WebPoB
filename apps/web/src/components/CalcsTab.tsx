@@ -485,7 +485,14 @@ export function CalcsTab() {
                 {calc.offence.mainSkillBaseLevel !== undefined &&
                   calc.offence.mainSkillLevel > calc.offence.mainSkillBaseLevel &&
                   ` (+${calc.offence.mainSkillLevel - calc.offence.mainSkillBaseLevel})`}
-                {calc.offence.mainSkillQuality ? ` · Q${calc.offence.mainSkillQuality}%` : ''}
+                {calc.offence.mainSkillQuality !== undefined && calc.offence.mainSkillQuality > 0
+                  ? ` · Q${calc.offence.mainSkillQuality}%${
+                      calc.offence.mainSkillBaseQuality !== undefined &&
+                      calc.offence.mainSkillQuality > calc.offence.mainSkillBaseQuality
+                        ? ` (+${calc.offence.mainSkillQuality - calc.offence.mainSkillBaseQuality}%)`
+                        : ''
+                    }`
+                  : ''}
               </span>
             )}
           </h3>

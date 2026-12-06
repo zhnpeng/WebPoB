@@ -11,6 +11,7 @@ import {
   type GemInstance,
 } from '@webpob/core';
 import { getGemById, resolveGemFromPobRef } from '@webpob/data';
+import { normalizeStatLineToEn } from '@webpob/i18n';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
@@ -524,32 +525,70 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       }
     }
   }
-  // Instantiate PoE 1 item-granted pseudo-link supports (`Socketed Gems are Supported by Level X <Support>`)
+  // Instantiate PoE 1 item-granted pseudo-link supports (`Socketed [Scope] Gems/Skills are Supported by Level X <Support>`)
   if (build.game === 'poe1' && slotItem) {
-    const existingSupIds = new Set(supportCandidates.map((s) => s.gem.id));
+    const LEGACY_SUPPORT_ALIASES: Record<string, string> = {
+      poison: 'Chance to Poison',
+      'increased duration': 'More Duration',
+      onslaught: 'Momentum',
+      'melee damage on full life': 'Damage on Full Life',
+      'weapon elemental damage': 'Elemental Damage with Attacks',
+      'hypothermia': 'Hypothermia',
+    };
+    const activeMatchesScope = (scopeRaw: string): boolean => {
+      const scope = scopeRaw.trim().toLowerCase();
+      if (!scope || scope === 'skill') return true;
+      const candidateActive = activeCandidates[0]?.def;
+      if (!candidateActive) return true;
+      const tags = new Set(candidateActive.tags.map((t) => t.toLowerCase()));
+      if (scope === 'attack') return (candidateActive.modFlags & ModFlag.Attack) !== 0 || tags.has('attack');
+      if (scope === 'spell') return (candidateActive.modFlags & ModFlag.Spell) !== 0 || tags.has('spell');
+      if (scope === 'melee') return (candidateActive.modFlags & ModFlag.Melee) !== 0 || tags.has('melee');
+      if (scope === 'projectile') return (candidateActive.modFlags & ModFlag.Projectile) !== 0 || tags.has('projectile');
+      if (scope === 'bow') return (candidateActive.modFlags & ModFlag.Bow) !== 0 || tags.has('bow');
+      if (scope === 'trap and mine') return tags.has('trap') || tags.has('mine');
+      return tags.has(scope);
+    };
+    const existingById = new Map(supportCandidates.map((s) => [s.gem.id, s]));
     for (const rawLine of [...slotItem.implicits, ...slotItem.explicits]) {
-      const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
-      const mSup = clean.match(/^Socketed Gems are Supported by Level (\d+) (.+)$/i);
+      const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+      const mSup = clean.match(
+        /^Socketed (?:(Attack|Spell|Skill|Melee|Projectile|Bow|Minion|Trap and Mine|Trap|Mine|Movement|Vaal|Aura|Curse|Warcry|Golem|Fire|Cold|Lightning|Chaos|Physical) )?(?:Gems|Skills) are Supported by Level (\d+) (.+)$/i,
+      );
       if (!mSup) continue;
-      const supLevel = Math.max(1, Math.min(40, Number(mSup[1])));
-      const supName = mSup[2]!.trim().replace(/\s+Support$/i, '');
-      const supDef = resolveGemFromPobRef('poe1', { nameSpec: supName });
-      if (supDef && supDef.category === 'support' && !existingSupIds.has(supDef.id)) {
-        existingSupIds.add(supDef.id);
-        supportCandidates.push({
-          gem: supDef,
-          instance: {
-            instanceId: `item_sup_${slotItem.id}_${supDef.id}`,
-            gemId: supDef.id,
-            level: supLevel,
-            quality: 0,
-            enabled: true,
-            fromItem: true,
-          },
-          enabled: true,
-          preScaledBySquire: true,
-        });
+      if (mSup[1] && !activeMatchesScope(mSup[1])) continue;
+      const supLevel = Math.max(1, Math.min(40, Number(mSup[2])));
+      const strippedName = mSup[3]!.trim().replace(/\s+Support$/i, '');
+      const canonicalSupName = LEGACY_SUPPORT_ALIASES[strippedName.toLowerCase()] ?? strippedName;
+      // Prefer support-category gem (`<Name> Support`) before bare `<Name>` to avoid active collisions (e.g. Barrage)
+      const supCandidates = [
+        resolveGemFromPobRef('poe1', { nameSpec: `${canonicalSupName} Support` }),
+        resolveGemFromPobRef('poe1', { nameSpec: canonicalSupName }),
+      ];
+      const supDef = supCandidates.find((d) => d && d.category === 'support');
+      if (!supDef) continue;
+      const existing = existingById.get(supDef.id);
+      if (existing) {
+        if (supLevel > existing.instance.level) {
+          existing.instance = { ...existing.instance, level: supLevel };
+        }
+        continue;
       }
+      const entry = {
+        gem: supDef,
+        instance: {
+          instanceId: `item_sup_${slotItem.id}_${supDef.id}`,
+          gemId: supDef.id,
+          level: supLevel,
+          quality: 0,
+          enabled: true,
+          fromItem: true,
+        },
+        enabled: true,
+        preScaledBySquire: true,
+      };
+      existingById.set(supDef.id, entry);
+      supportCandidates.push(entry);
     }
   }
 
@@ -800,19 +839,63 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         Boolean((chosen as { fromVaalGem?: boolean }).fromVaalGem && /^Vaal\s+/i.test(activeDef.name.en)) ||
         effectiveSkillTypeSet.has('vaal');
       const slotModSrc = `Item (${mainGroup.slot ?? 'Socketed'}): ${slotItem.name}`;
+      const hasSlotMod = (
+        statName: string,
+        type: 'BASE' | 'INC' | 'MORE',
+        val: number,
+        flags: number,
+        lifeCondition?: string,
+      ): boolean =>
+        skillDb.entriesByPrefix(statName).some(([, mods]) =>
+          mods.some(
+            (mod) =>
+              mod.name === statName &&
+              mod.type === type &&
+              Number(mod.value) === val &&
+              mod.flags === flags &&
+              mod.source.includes(slotItem.name) &&
+              (lifeCondition
+                ? mod.tags?.some((tag) => tag.type === 'Condition' && tag.var === lifeCondition)
+                : !mod.tags?.some((tag) => tag.type === 'Condition')),
+          ),
+        );
+      const addSlotModIfMissing = (
+        statName: string,
+        type: 'BASE' | 'INC' | 'MORE',
+        val: number,
+        flags: number,
+        keywordFlags = 0,
+        lifeCondition?: string,
+      ) => {
+        if (!hasSlotMod(statName, type, val, flags, lifeCondition)) {
+          skillDb.addMod({
+            name: statName,
+            type,
+            value: val,
+            flags,
+            keywordFlags,
+            source: slotModSrc,
+            ...(lifeCondition ? { tags: [{ type: 'Condition' as const, var: lifeCondition }] } : {}),
+          });
+        }
+      };
+
       for (const rawLine of [...slotItem.implicits, ...slotItem.explicits]) {
-        const line = rawLine.replace(/\{[^}]*\}/g, '').trim();
+        const line = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
         let m = line.match(
-          /^Socketed (?:(Vaal) )?(?:Gems|Skills) deal (\d+)% (more|less) (Attack |Spell |Elemental |Physical |Chaos |Fire |Cold |Lightning |Area |Projectile )?Damage( over Time)?(?: while on (Low|Full) Life)?$/i,
+          /^Socketed (?:(Vaal) )?(?:(Attacks|Spells)|(?:Gems|Skills)) deal (\d+)% (more|less) (Attack |Spell |Elemental |Physical |Chaos |Fire |Cold |Lightning |Area |Projectile )?Damage( over Time)?(?: while on (Low|Full) Life)?$/i,
         );
         if (m) {
           if (m[1] && !isVaalActive) continue;
-          const val = (m[3]!.toLowerCase() === 'less' ? -1 : 1) * Number(m[2]);
-          const qual = (m[4] ?? '').trim().toLowerCase();
-          const isDot = Boolean(m[5]);
-          const lifeCondition = m[6] ? `${m[6].toLowerCase() === 'low' ? 'Low' : 'Full'}Life` : undefined;
+          const directScope = (m[2] ?? '').toLowerCase();
+          const val = (m[4]!.toLowerCase() === 'less' ? -1 : 1) * Number(m[3]);
+          const qual = (m[5] ?? '').trim().toLowerCase();
+          const isDot = Boolean(m[6]);
+          const lifeCondition = m[7] ? `${m[7].toLowerCase() === 'low' ? 'Low' : 'Full'}Life` : undefined;
           let statName = 'Damage';
           let mFlags = isDot ? ModFlag.Dot : 0;
+          if (directScope === 'attacks') mFlags |= ModFlag.Attack;
+          else if (directScope === 'spells') mFlags |= ModFlag.Spell;
           if (qual === 'attack') mFlags |= ModFlag.Attack;
           else if (qual === 'spell') mFlags |= ModFlag.Spell;
           else if (qual === 'area') mFlags |= ModFlag.Area;
@@ -823,76 +906,100 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
           else if (qual === 'fire') statName = 'FireDamage';
           else if (qual === 'cold') statName = 'ColdDamage';
           else if (qual === 'lightning') statName = 'LightningDamage';
-          const alreadyFromSocketedIn = skillDb.entriesByPrefix(statName).some(([, mods]) => mods.some((mod) =>
-            mod.name === statName && mod.type === 'MORE' && Number(mod.value) === val && mod.flags === mFlags &&
-            mod.source.includes(slotItem.name) &&
-            (lifeCondition
-              ? mod.tags?.some((tag) => tag.type === 'Condition' && tag.var === lifeCondition)
-              : !mod.tags?.some((tag) => tag.type === 'Condition')),
-          ));
-          if (!alreadyFromSocketedIn) {
-            skillDb.addMod({ name: statName, type: 'MORE', value: val, flags: mFlags, keywordFlags: 0, source: slotModSrc,
-              ...(lifeCondition ? { tags: [{ type: 'Condition' as const, var: lifeCondition }] } : {}) });
+          addSlotModIfMissing(statName, 'MORE', val, mFlags, 0, lifeCondition);
+          continue;
+        }
+        m = line.match(/^Socketed (?:(Attacks|Spells)|(?:Gems|Skills)) have (\d+)% (more|less) (Attack and Cast|Attack|Cast) Speed$/i);
+        if (m) {
+          const val = (m[3]!.toLowerCase() === 'less' ? -1 : 1) * Number(m[2]);
+          const kind = m[4]!.toLowerCase();
+          if (kind === 'attack and cast' || kind === 'attack') {
+            addSlotModIfMissing('Speed', 'MORE', val, ModFlag.Attack);
+          }
+          if (kind === 'attack and cast' || kind === 'cast') {
+            addSlotModIfMissing('Speed', 'MORE', val, ModFlag.Spell);
           }
           continue;
         }
-        m = line.match(/^Socketed (?:Gems|Skills) have (\d+)% (more|less) (Attack and Cast|Attack|Cast) Speed$/i);
+        // Essence of Horror (`+3.5% Critical Strike Chance` without `to`) + Shaper/Elder (`Socketed Attacks/Spells have +X% to Critical Strike Chance`)
+        m = line.match(/^Socketed (?:(Attacks|Spells)|(?:(Attack|Spell) )?(?:Gems|Skills)) have \+(\d+(?:\.\d+)?)% (?:to )?Critical Strike Chance$/i);
         if (m) {
-          const val = (m[2]!.toLowerCase() === 'less' ? -1 : 1) * Number(m[1]);
-          const kind = m[3]!.toLowerCase();
-          if (
-            (kind === 'attack and cast' || kind === 'attack') &&
-            !skillDb
-              .calcStat('Speed', ModFlag.Attack, 0)
-              .sources.some((s) => s.type === 'MORE' && Number(s.value) === val && s.source.includes(slotItem.name))
-          ) {
-            skillDb.addMod({ name: 'Speed', type: 'MORE', value: val, flags: ModFlag.Attack, keywordFlags: 0, source: slotModSrc });
-          }
-          if (
-            (kind === 'attack and cast' || kind === 'cast') &&
-            !skillDb
-              .calcStat('Speed', ModFlag.Spell, 0)
-              .sources.some((s) => s.type === 'MORE' && Number(s.value) === val && s.source.includes(slotItem.name))
-          ) {
-            skillDb.addMod({ name: 'Speed', type: 'MORE', value: val, flags: ModFlag.Spell, keywordFlags: 0, source: slotModSrc });
-          }
+          const scope = (m[1] ?? m[2] ?? '').toLowerCase();
+          const flags = scope.startsWith('attack') ? ModFlag.Attack : scope.startsWith('spell') ? ModFlag.Spell : 0;
+          addSlotModIfMissing('BaseCritChance', 'BASE', Number(m[3]), flags);
           continue;
         }
-        m = line.match(/^Socketed (?:Gems|Skills) have \+(\d+(?:\.\d+)?)% to Critical Strike Chance$/i);
+        m = line.match(/^Socketed (?:(Attacks|Spells)|(?:(Attack|Spell) )?(?:Gems|Skills)) have \+(\d+)% to Critical Strike Multiplier$/i);
         if (m) {
-          skillDb.addMod({ name: 'BaseCritChance', type: 'BASE', value: Number(m[1]), flags: 0, keywordFlags: 0, source: slotModSrc });
+          const scope = (m[1] ?? m[2] ?? '').toLowerCase();
+          const flags = scope.startsWith('attack') ? ModFlag.Attack : scope.startsWith('spell') ? ModFlag.Spell : 0;
+          addSlotModIfMissing('CritMultiplier', 'BASE', Number(m[3]), flags);
           continue;
         }
-        m = line.match(/^Socketed (?:Gems|Skills) have \+(\d+)% to Critical Strike Multiplier$/i);
+        // Shaper/Elder hybrid speed, crit, AoE, and damage (`Socketed Gems/Attacks/Spells have/deal X% increased ...`)
+        m = line.match(
+          /^Socketed (?:(Attacks|Spells)|(?:(Attack|Spell|Vaal) )?(?:Gems|Skills)) (?:have|deal|gain) (\d+)% increased (Attack and Cast Speed|Attack Speed|Cast Speed|Critical Strike Chance|Area of Effect|Projectile Speed|Damage over Time|(?:Attack |Spell |Elemental |Physical |Chaos |Fire |Cold |Lightning |Area |Projectile |Trap |Mine )?Damage)$/i,
+        );
         if (m) {
-          skillDb.addMod({ name: 'CritMultiplier', type: 'BASE', value: Number(m[1]), flags: 0, keywordFlags: 0, source: slotModSrc });
-          continue;
-        }
-        m = line.match(/^Socketed (?:Attack |Spell )?(?:Gems|Skills) have (\d+)% increased (Attack Speed|Cast Speed|Critical Strike Chance|Area of Effect|Damage)$/i);
-        if (m) {
-          const val = Number(m[1]);
-          const target = m[2]!.toLowerCase();
-          if (target === 'attack speed') {
-            skillDb.addMod({ name: 'Speed', type: 'INC', value: val, flags: ModFlag.Attack, keywordFlags: 0, source: slotModSrc });
+          const scope = (m[1] ?? m[2] ?? '').toLowerCase();
+          if (scope === 'vaal' && !isVaalActive) continue;
+          const scopeFlags = scope.startsWith('attack') ? ModFlag.Attack : scope.startsWith('spell') ? ModFlag.Spell : 0;
+          const val = Number(m[3]);
+          const target = m[4]!.toLowerCase();
+          if (target === 'attack and cast speed') {
+            addSlotModIfMissing('Speed', 'INC', val, ModFlag.Attack);
+            addSlotModIfMissing('Speed', 'INC', val, ModFlag.Spell);
+          } else if (target === 'attack speed') {
+            addSlotModIfMissing('Speed', 'INC', val, ModFlag.Attack);
           } else if (target === 'cast speed') {
-            skillDb.addMod({ name: 'Speed', type: 'INC', value: val, flags: ModFlag.Spell, keywordFlags: 0, source: slotModSrc });
+            addSlotModIfMissing('Speed', 'INC', val, ModFlag.Spell);
           } else if (target === 'critical strike chance') {
-            skillDb.addMod({ name: 'CritChance', type: 'INC', value: val, flags: 0, keywordFlags: 0, source: slotModSrc });
+            addSlotModIfMissing('CritChance', 'INC', val, scopeFlags);
           } else if (target === 'area of effect') {
-            skillDb.addMod({ name: 'AreaOfEffect', type: 'INC', value: val, flags: 0, keywordFlags: 0, source: slotModSrc });
+            addSlotModIfMissing('AreaOfEffect', 'INC', val, scopeFlags);
+          } else if (target === 'projectile speed') {
+            addSlotModIfMissing('ProjectileSpeed', 'INC', val, scopeFlags);
+          } else if (target === 'damage over time') {
+            addSlotModIfMissing('Damage', 'INC', val, scopeFlags | ModFlag.Dot);
+          } else if (target === 'projectile damage') {
+            addSlotModIfMissing('Damage', 'INC', val, scopeFlags | ModFlag.Projectile);
+          } else if (target === 'area damage') {
+            addSlotModIfMissing('Damage', 'INC', val, scopeFlags | ModFlag.Area);
+          } else if (target === 'attack damage') {
+            addSlotModIfMissing('Damage', 'INC', val, scopeFlags | ModFlag.Attack);
+          } else if (target === 'spell damage') {
+            addSlotModIfMissing('Damage', 'INC', val, scopeFlags | ModFlag.Spell);
+          } else if (target === 'trap damage') {
+            addSlotModIfMissing('Damage', 'INC', val, scopeFlags, KeywordFlag.Trap);
+          } else if (target === 'mine damage') {
+            addSlotModIfMissing('Damage', 'INC', val, scopeFlags, KeywordFlag.Mine);
+          } else if (target === 'elemental damage') {
+            addSlotModIfMissing('ElementalDamage', 'INC', val, scopeFlags);
+          } else if (target === 'physical damage') {
+            addSlotModIfMissing('PhysicalDamage', 'INC', val, scopeFlags);
+          } else if (target === 'fire damage') {
+            addSlotModIfMissing('FireDamage', 'INC', val, scopeFlags);
+          } else if (target === 'cold damage') {
+            addSlotModIfMissing('ColdDamage', 'INC', val, scopeFlags);
+          } else if (target === 'lightning damage') {
+            addSlotModIfMissing('LightningDamage', 'INC', val, scopeFlags);
+          } else if (target === 'chaos damage') {
+            addSlotModIfMissing('ChaosDamage', 'INC', val, scopeFlags);
           } else {
-            skillDb.addMod({ name: 'Damage', type: 'INC', value: val, flags: 0, keywordFlags: 0, source: slotModSrc });
+            addSlotModIfMissing('Damage', 'INC', val, scopeFlags);
           }
           continue;
         }
-        m = line.match(/^Socketed (?:Vaal )?(?:Gems|Skills) (?:gain|have) (\d+)% increased Damage$/i);
+        // Essence of Hysteria Gloves (`Socketed Gems deal 175 to 225 extra Fire Damage`)
+        m = line.match(/^Socketed (?:Gems|Skills) deal (\d+) to (\d+) extra (Fire|Cold|Lightning|Chaos|Physical) Damage$/i);
         if (m) {
-          if (/^Socketed Vaal/i.test(line) && !isVaalActive) continue;
-          skillDb.addMod({ name: 'Damage', type: 'INC', value: Number(m[1]), flags: 0, keywordFlags: 0, source: slotModSrc });
+          const el = m[3]!.charAt(0).toUpperCase() + m[3]!.slice(1).toLowerCase();
+          addSlotModIfMissing(`${el}Min`, 'BASE', Number(m[1]), 0);
+          addSlotModIfMissing(`${el}Max`, 'BASE', Number(m[2]), 0);
           continue;
         }
         if (/^Socketed (?:Gems|Skills) deal Double Damage$/i.test(line)) {
-          skillDb.addMod({ name: 'DoubleDamageChance', type: 'BASE', value: 100, flags: 0, keywordFlags: 0, source: slotModSrc });
+          addSlotModIfMissing('DoubleDamageChance', 'BASE', 100, 0);
         }
       }
     }

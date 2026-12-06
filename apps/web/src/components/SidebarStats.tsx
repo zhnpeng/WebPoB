@@ -140,6 +140,17 @@ export function SidebarStats() {
                     (+{offence.mainSkillLevel - offence.mainSkillBaseLevel})
                   </span>
                 )}
+              {offence.mainSkillQuality !== undefined && offence.mainSkillQuality > 0 && (
+                <span className="ml-1">
+                  · Q{offence.mainSkillQuality}%
+                  {offence.mainSkillBaseQuality !== undefined &&
+                    offence.mainSkillQuality > offence.mainSkillBaseQuality && (
+                      <span className="text-emerald-300 font-semibold ml-0.5">
+                        (+{offence.mainSkillQuality - offence.mainSkillBaseQuality}%)
+                      </span>
+                    )}
+                </span>
+              )}
             </span>
           )}
         </div>

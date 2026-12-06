@@ -163,7 +163,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const tailwindActionSpd = Math.floor(8 * Math.max(0, 1 + tailwindEffInc / 100) + 1e-9);
     if (tailwindActionSpd > 0) {
       db.addMod({ name: 'ActionSpeed', type: 'INC', value: tailwindActionSpd, flags: 0, keywordFlags: 0, source: 'Tailwind' });
-      db.addMod({ name: 'MovementSpeed', type: 'MORE', value: tailwindActionSpd, flags: 0, keywordFlags: 0, source: 'Tailwind' });
     }
   } else if (build.game === 'poe2') {
     const rawTw = Number(cfg.rawInputs?.multiplierTailwind ?? db.getEvalContext().multipliers.Tailwind ?? 0);
@@ -175,6 +174,75 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       db.addMod({ name: 'MovementSpeed', type: 'INC', value: twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
       db.addMod({ name: 'DeflectEffect', type: 'INC', value: twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
       db.addMod({ name: 'Evasion', type: 'INC', value: 10 * twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
+    }
+  }
+  // Player Self-Chill / Reverse-Chill Action Speed (upstream PoB1 CalcPerform.lua:884-897 & PoB2 CalcPerform.lua:756-766)
+  // Winterweave (PoE 1) & Sierran Inheritance (PoE 2) emit `SelfChillEffectIsReversed`, flipping Chill into +ActionSpeed.
+  const playerIsChilled =
+    Boolean(cfg.rawInputs?.conditionChilled) ||
+    Boolean(cfg.rawInputs?.conditionOnChilledGround) ||
+    Boolean(db.getEvalContext().conditions.Chilled) ||
+    Boolean(db.getEvalContext().conditions.OnChilledGround) ||
+    db.flag('Condition:Chilled') ||
+    db.flag('Condition:OnChilledGround');
+  if (playerIsChilled) {
+    db.setCondition('Chilled', true);
+    const chillImmune =
+      build.game === 'poe1' &&
+      (db.flag('ChillImmune') ||
+        db.flag('CannotBeChilled') ||
+        db.flag('ElementalAilmentImmune') ||
+        db.flag('ElementalAilmentsImmune'));
+    const avoidChill =
+      build.game === 'poe1'
+        ? chillImmune
+          ? 100
+          : Math.floor(
+              Math.min(
+                100,
+                db.sum('BASE', ['AvoidChill', 'AvoidAilments', 'AvoidElementalAilments']) +
+                  (db.flag('ShockAvoidAppliesToElementalAilments') ? db.sum('BASE', 'AvoidShock') : 0) +
+                  (db.sum('BASE', 'SpellSuppressionAppliesToAilmentAvoidPct') > 0
+                    ? Math.floor(
+                        (Math.min(100, db.sum('BASE', 'SpellSuppressionChance')) *
+                          db.sum('BASE', 'SpellSuppressionAppliesToAilmentAvoidPct')) /
+                          100,
+                      )
+                    : 0),
+              ),
+            )
+        : 0;
+    if (avoidChill < 100) {
+      const defaultChill = build.game === 'poe2' ? 30 : 10;
+      const maxChillOverride = db.calcStat('ChillMax').total;
+      const maxChill = maxChillOverride > 0 ? maxChillOverride : build.game === 'poe2' ? 50 : 30;
+      const rawEff = Number(cfg.rawInputs?.conditionChilledEffect);
+      const baseChillVal = Number.isFinite(rawEff) && rawEff > 0 ? rawEff : defaultChill;
+      let selfChillEffectMult =
+        Math.max(0, 1 + db.sum('INC', 'SelfChillEffect') / 100) * db.more('SelfChillEffect');
+      if (
+        build.game === 'poe2' &&
+        (cfg.rawInputs?.conditionSelfChill === true ||
+          Boolean(db.getEvalContext().conditions.ChilledSelf) ||
+          db.flag('Condition:ChilledSelf'))
+      ) {
+        selfChillEffectMult += db.sum('INC', 'EnemyChillMagnitude') / 100;
+      }
+      const effChill = Math.min(
+        maxChill,
+        Math.max(0, Math.floor(baseChillVal * Math.max(0, selfChillEffectMult) + 1e-9)),
+      );
+      if (effChill > 0) {
+        const sign = db.flag('SelfChillEffectIsReversed') ? 1 : -1;
+        db.addMod({
+          name: 'ActionSpeed',
+          type: 'INC',
+          value: effChill * sign,
+          flags: 0,
+          keywordFlags: 0,
+          source: 'Chill',
+        });
+      }
     }
   }
   if (cfg.enemyIntimidated) {

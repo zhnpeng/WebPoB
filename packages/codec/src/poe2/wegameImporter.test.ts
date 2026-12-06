@@ -437,6 +437,7 @@ describe('parseWeGamePoe2Build', () => {
     expect(body.explicits).toContain('11% increased Global Defences per Socket filled');
     expect(body.explicits).toContain('+14 to Spirit per Socket filled');
     expect(body.implicits).toContain('Idols socketed in this item gain the benefits of their Bonded modifiers');
+    expect(body.runes).toContain('Fox Idol');
     expect(body.implicits).toContain('45% less maximum Life');
 
     // 4. Kalandra's Touch + Estra's Path + equipment-socketed Jewel extraction

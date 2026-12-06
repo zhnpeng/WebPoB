@@ -295,15 +295,20 @@ export const STAGE1_PREFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'SocketedIn', slotName: 'Ring 2' }] }),
   },
   {
-    regex: /^Socketed (?:(Attack|Spell|Melee|Minion|Aura|Curse|Golem|Travel|Warcry|Vaal|Fire|Cold|Lightning|Chaos|Physical) )?(?:Gems|Skills) (?:have |deal |gain )/i,
+    regex: /^Socketed (?:(Attacks|Spells)|(?:(Attack|Spell|Melee|Projectile|Bow|Trap|Mine|Minion|Aura|Curse|Golem|Travel|Warcry|Vaal|Fire|Cold|Lightning|Chaos|Physical) )?(?:Gems|Skills)) (?:have |deal |gain )/i,
     apply: (m) => {
-      const scope = (m[1] ?? '').toLowerCase();
+      const directScope = (m[1] ?? '').toLowerCase();
+      const scope = directScope === 'attacks' ? 'attack' : directScope === 'spells' ? 'spell' : (m[2] ?? '').toLowerCase();
       let flags = 0;
       let keywordFlags = 0;
       const tags: ModTag[] = [{ type: 'SocketedIn' }];
       if (scope === 'attack') flags = ModFlag.Attack;
       else if (scope === 'spell') flags = ModFlag.Spell;
       else if (scope === 'melee') flags = ModFlag.Melee;
+      else if (scope === 'projectile') flags = ModFlag.Projectile;
+      else if (scope === 'bow') flags = ModFlag.Bow;
+      else if (scope === 'trap') keywordFlags = KeywordFlag.Trap;
+      else if (scope === 'mine') keywordFlags = KeywordFlag.Mine;
       else if (scope === 'minion' || scope === 'golem') keywordFlags = KeywordFlag.Minion;
       else if (scope === 'aura') keywordFlags = KeywordFlag.Aura;
       else if (scope === 'curse') keywordFlags = KeywordFlag.Curse;
@@ -1767,7 +1772,7 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   attributes: { names: ['Str', 'Dex', 'Int'] },
   'all attributes': { names: ['Str', 'Dex', 'Int'] },
   'any attribute': { names: ['AnyAttribute'] },
-  omniscience: { names: ['Omni'] },
+  omniscience: { names: ['Omniscience'] },
   devotion: { names: ['Devotion'] },
   'attribute requirements': { names: ['AttributeRequirements'] },
   'strength requirement': { names: ['StrRequirement'] },

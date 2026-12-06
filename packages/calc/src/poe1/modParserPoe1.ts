@@ -527,8 +527,28 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod('SelfElementalAilmentDuration', 'INC', -Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% reduced Effect of (?:Chill|Shock|Chill and Shock|Non-Damaging Ailments) on you$/i,
-    build: (m, src) => [mkMod('SelfAilmentEffect', 'INC', -Number(m[1]), src)],
+    pattern: /^The Effect of Chill on you is reversed$/i,
+    build: (_, src) => [mkMod('SelfChillEffectIsReversed', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^You are Chilled when you are Poisoned$/i,
+    build: (_, src) => [
+      { ...mkMod('Condition:Chilled', 'FLAG', true, src), tags: [{ type: 'Condition' as const, var: 'Poisoned' }] },
+    ],
+  },
+  {
+    pattern: /^(\d+)% (reduced|increased) Effect of (Chill|Shock|Chill and Shock|Non-Damaging Ailments) on you$/i,
+    build: (m, src) => {
+      const val = (m[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(m[1]);
+      const kind = m[3]!.toLowerCase();
+      if (kind === 'chill') return [mkMod('SelfChillEffect', 'INC', val, src)];
+      if (kind === 'shock') return [mkMod('SelfShockEffect', 'INC', val, src)];
+      return [
+        mkMod('SelfChillEffect', 'INC', val, src),
+        mkMod('SelfShockEffect', 'INC', val, src),
+        mkMod('SelfAilmentEffect', 'INC', val, src),
+      ];
+    },
   },
   {
     pattern: /^You take (\d+)% reduced Extra Damage from Critical Strikes$/i,
@@ -554,7 +574,11 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^(\d+)% reduced (?:all )?Attributes$/i,
     build: (m, src) => {
       const v = -Number(m[1]);
-      return [mkMod('Str', 'INC', v, src), mkMod('Dex', 'INC', v, src), mkMod('Int', 'INC', v, src)];
+      return [
+        { ...mkMod('Str', 'INC', v, src), omniDiv: 3 },
+        { ...mkMod('Dex', 'INC', v, src), omniDiv: 3 },
+        { ...mkMod('Int', 'INC', v, src), omniDiv: 3 },
+      ];
     },
   },
   {
@@ -581,14 +605,25 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^(\d+)% increased (?:all )?Attributes$/i,
     build: (m, src) => {
       const v = Number(m[1]);
-      return [mkMod('Str', 'INC', v, src), mkMod('Dex', 'INC', v, src), mkMod('Int', 'INC', v, src)];
+      return [
+        { ...mkMod('Str', 'INC', v, src), omniDiv: 3 },
+        { ...mkMod('Dex', 'INC', v, src), omniDiv: 3 },
+        { ...mkMod('Int', 'INC', v, src), omniDiv: 3 },
+      ];
     },
   },
   {
     pattern: /^(\d+)% increased (Strength|Dexterity|Intelligence) and (Strength|Dexterity|Intelligence)$/i,
     build: (m, src) => [
-      mkMod(attrCode(m[2]!), 'INC', Number(m[1]), src),
-      mkMod(attrCode(m[3]!), 'INC', Number(m[1]), src),
+      { ...mkMod(attrCode(m[2]!), 'INC', Number(m[1]), src), omniDiv: 2 },
+      { ...mkMod(attrCode(m[3]!), 'INC', Number(m[1]), src), omniDiv: 2 },
+    ],
+  },
+  {
+    pattern: /^(\d+)% reduced (Strength|Dexterity|Intelligence) and (Strength|Dexterity|Intelligence)$/i,
+    build: (m, src) => [
+      { ...mkMod(attrCode(m[2]!), 'INC', -Number(m[1]), src), omniDiv: 2 },
+      { ...mkMod(attrCode(m[3]!), 'INC', -Number(m[1]), src), omniDiv: 2 },
     ],
   },
   {
@@ -1471,8 +1506,15 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod('StunThreshold', 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% chance to Avoid (?:being Stunned|Elemental Ailments|being Poisoned|Bleeding|being Chilled|being Frozen|being Shocked|being Ignited)$/i,
-    build: (m, src) => [mkMod('AvoidAilmentOrStun', 'BASE', Number(m[1]), src)],
+    pattern: /^(\d+)% chance to Avoid (being Stunned|Elemental Ailments|being Poisoned|Bleeding|being Chilled|being Frozen|being Shocked|being Ignited)$/i,
+    build: (m, src) => {
+      const v = Number(m[1]);
+      const kind = m[2]!.toLowerCase();
+      if (kind === 'being chilled') return [mkMod('AvoidChill', 'BASE', v, src)];
+      if (kind === 'being shock' || kind === 'being shocked') return [mkMod('AvoidShock', 'BASE', v, src)];
+      if (kind === 'elemental ailments') return [mkMod('AvoidElementalAilments', 'BASE', v, src)];
+      return [mkMod('AvoidAilmentOrStun', 'BASE', v, src)];
+    },
   },
   {
     pattern: /^Cannot be Stunned$/i,
@@ -3115,7 +3157,15 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^Socketed Spells have \+(\d+)% to Critical Strike Multiplier$/i,
-    build: (m, src) => [mkMod('SocketedCritMultiplier', 'BASE', Number(m[1]), src, ModFlag.Spell)],
+    build: (m, src) => [
+      { ...mkMod('CritMultiplier', 'BASE', Number(m[1]), src, ModFlag.Spell), tags: [makeSocketedInTag(src)] },
+    ],
+  },
+  {
+    pattern: /^Socketed Attacks have \+(\d+)% to Critical Strike Multiplier$/i,
+    build: (m, src) => [
+      { ...mkMod('CritMultiplier', 'BASE', Number(m[1]), src, ModFlag.Attack), tags: [makeSocketedInTag(src)] },
+    ],
   },
   {
     pattern: /^(\d+)% increased Effect of the Buff granted by your (Stone|Chaos|Flame|Ice|Lightning|Carrion) Golems$/i,

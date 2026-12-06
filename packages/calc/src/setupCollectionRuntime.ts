@@ -581,8 +581,19 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         }
       }
     }
-    const globalImpMods = parsedImpMods.filter((m) => !m.tags?.some((t) => t.type === 'SocketedIn' && !t.slotName));
-    const globalExpMods = parsedExpMods.filter((m) => !m.tags?.some((t) => t.type === 'SocketedIn' && !t.slotName));
+    const stampSlotSocketedIn = (mods: typeof parsedImpMods) =>
+      mods.map((m) =>
+        m.tags?.some((t) => t.type === 'SocketedIn' && !t.slotName)
+          ? {
+              ...m,
+              tags: m.tags.map((t) =>
+                t.type === 'SocketedIn' && !t.slotName ? { ...t, slotName: slot } : t,
+              ),
+            }
+          : m,
+      );
+    const globalImpMods = stampSlotSocketedIn(parsedImpMods);
+    const globalExpMods = stampSlotSocketedIn(parsedExpMods);
     db.addMods(globalImpMods);
     db.addMods(globalExpMods);
     if (build.game === 'poe1') {
@@ -998,6 +1009,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   }
 
   // Pre-stat Build-Enabling Uniques BEFORE Auras so Ashes of the Stars (+GemLevel/+GemQuality) scales Aura Gems too!
+  // Crystallised Omniscience is deferred until after Flasks, Widowhail, Custom Mods, Party Mods, and primeSetupConfig.
   const preUniqueRes: PreStatUniqueResult = evaluatePreStatBuildEnablingUniques({
     db,
     equippedItems: nonFlaskEquippedForUniques,
@@ -1008,6 +1020,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       int: classDef.baseInt,
     },
     game: build.game,
+    deferOmniscience: true,
   });
 
   evaluateAttributesTwoPass(db);

@@ -1,5 +1,5 @@
 import type { ArmourBaseStats, GameId, Item, WeaponBaseStats } from '@webpob/core';
-import { getBaseItemStats, getPoe2RunesData } from '@webpob/data';
+import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { normalizeWeaponType } from './offenceUpgrade.js';
 
@@ -310,7 +310,7 @@ function extractItemRuneNames(item: Item): string[] {
   const runeNames: string[] = [];
   if (Array.isArray(item.runes)) {
     for (const r of item.runes) {
-      const cleaned = r.trim();
+      const cleaned = resolvePoe2RuneNameToEn(r);
       if (cleaned && cleaned.toLowerCase() !== 'none') runeNames.push(cleaned);
     }
   }
@@ -318,7 +318,7 @@ function extractItemRuneNames(item: Item): string[] {
     for (const raw of item.rawText.split(/\r?\n/)) {
       const m = raw.match(/^\s*Rune\s*:\s*(.+)$/i);
       if (m) {
-        const cleaned = m[1]!.trim();
+        const cleaned = resolvePoe2RuneNameToEn(m[1]!);
         if (cleaned && cleaned.toLowerCase() !== 'none') runeNames.push(cleaned);
       }
     }

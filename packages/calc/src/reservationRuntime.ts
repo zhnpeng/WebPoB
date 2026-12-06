@@ -19,6 +19,7 @@ import {
   type EvaluatedAuraEntry,
   type WatchersEyeEvaluatedLine,
 } from './auraAndBuffRuntime.js';
+import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
@@ -1871,7 +1872,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           const baseCastTime = Math.max(0.1, mainActiveDef.castTime ?? 0.7);
           let spellSpdInc = playerDb.sum('INC', 'Speed', ModFlag.Spell, KeywordFlag.Spell);
           const spellSpdMore = playerDb.more('Speed', ModFlag.Spell, KeywordFlag.Spell);
-          const actionSpeedMult = Math.max(0.1, 1 + playerDb.sum('INC', 'ActionSpeed') / 100);
+          const actionSpeedMult = calcActionSpeedMod(playerDb, build.game);
           const hasOnslaughtSpeedAlready = hasStatSource(playerDb, 'Speed', 'INC', 'Onslaught');
           if (!hasOnslaughtSpeedAlready) {
             const hasSilverFlask = Object.entries(build.equipped).some(([slot, itemId]) => {

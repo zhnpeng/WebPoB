@@ -204,6 +204,7 @@ export function parseItemText(
   const runes: string[] = [];
   let catalyst: string | undefined;
   let catalystQuality: number | undefined;
+  let hasExplicitCatalystHeader = false;
   let levelReq: number | undefined;
   let implicitCountHint: number | null = null;
   let variantListCount = 0;
@@ -368,13 +369,17 @@ export function parseItemText(
     const catalystMatch = line.match(/^Catalyst\s*[:：]\s*(.+)$/i);
     if (catalystMatch) {
       const catName = catalystMatch[1]!.trim();
-      if (catName) catalyst = catName;
+      if (catName) {
+        catalyst = catName;
+        hasExplicitCatalystHeader = true;
+      }
       continue;
     }
 
     const catalystQualMatch = line.match(/^CatalystQuality\s*[:：]\s*\+?(\d+)%?$/i);
     if (catalystQualMatch) {
       catalystQuality = Number(catalystQualMatch[1]);
+      hasExplicitCatalystHeader = true;
       continue;
     }
 
@@ -732,6 +737,20 @@ export function parseItemText(
       if (/\{suffix\}/i.test(rawLine)) lineTags.push('suffix');
       if (lineTags.length > 0 && activeCatalystTags.some((ct) => lineTags.includes(ct))) {
         catMult = 1 + catalystQuality / 100;
+      } else if (
+        lineTags.length === 0 &&
+        hasExplicitCatalystHeader &&
+        activeCatalystTags.includes('attribute')
+      ) {
+        // PoB XML crafted/synthesised/implicit attribute lines often omit `{tags:attribute}`
+        const plainAttr = rawLine.replace(/\{[^}]*\}/g, '').trim();
+        if (
+          /^(?:\+(?:\(\d+-\d+\)|\d+)\s+to\s+(?:all\s+Attributes|Strength|Dexterity|Intelligence|(?:Strength|Dexterity|Intelligence)\s+and\s+(?:Strength|Dexterity|Intelligence))|(?:\(\d+-\d+\)|\d+)%\s+(?:increased|reduced)\s+(?:all\s+)?(?:Attributes|Strength|Dexterity|Intelligence|(?:Strength|Dexterity|Intelligence)\s+and\s+(?:Strength|Dexterity|Intelligence)))$/i.test(
+            plainAttr,
+          )
+        ) {
+          catMult = 1 + catalystQuality / 100;
+        }
       }
     }
     let interpolated: string;

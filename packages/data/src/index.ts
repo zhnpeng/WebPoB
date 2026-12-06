@@ -13,3 +13,4 @@ export * from './statMatcher.js';
 export * from './localeOverlay.js';
 export * from './spectreCatalog.js';
 export * from './bloodlineAscendancies.js';
+export * from './poe2RunesZh.js';

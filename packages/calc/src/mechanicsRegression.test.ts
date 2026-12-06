@@ -5913,5 +5913,422 @@ Implicits: 2
       expect(picked.mainSkillGroupId).toBe('sg_coc_comet');
       expect(picked.totalDps).toBeGreaterThan(0);
     });
+
+    it('PoE 2 global skill quality stacks Gemling + Fox Idol CN/TW Bonded + Amulet + Paragon and exposes base/bonus quality', () => {
+      const base = createSamplePoe2Build();
+      const makeBuildWithFoxRune = (foxRuneName: string): Build => {
+        const body: Item = {
+          id: 'body_fox',
+          name: 'Decree of Loyalty',
+          baseName: 'Ancient Mail',
+          rarity: 'UNIQUE',
+          slotType: 'Body Armour',
+          quality: 20,
+          runes: [foxRuneName],
+          implicits: [
+            'Idols socketed in this item gain the benefits of their Bonded modifiers',
+            'Bonded: +5% to Quality of all Skills',
+          ],
+          explicits: [],
+        };
+        const amulet: Item = {
+          id: 'amulet_qual',
+          name: 'Quality Amulet',
+          baseName: 'Gold Amulet',
+          rarity: 'RARE',
+          slotType: 'Amulet',
+          quality: 0,
+          implicits: ['Allocates Paragon'],
+          explicits: ['+5% to Quality of all Skills'],
+        };
+        return {
+          ...base,
+          mainSkillGroupId: 'sg_fb',
+          skills: [
+            {
+              id: 'sg_fb',
+              label: 'Flameblast',
+              enabled: true,
+              gems: [
+                {
+                  instanceId: 'g_fb',
+                  gemId: 'poe2_flameblast',
+                  level: 21,
+                  quality: 23,
+                  stageCount: 10,
+                  enabled: true,
+                },
+              ],
+            },
+          ],
+          items: { ...base.items, [body.id]: body, [amulet.id]: amulet },
+          equipped: { 'Body Armour': body.id, Amulet: amulet.id },
+          config: {
+            ...base.config,
+            customMods: '+6% to Quality of all Skills',
+          },
+        };
+      };
+
+      const cnOut = calculateBuild(makeBuildWithFoxRune('狐狸雕像'));
+      const twOut = calculateBuild(makeBuildWithFoxRune('狐狸神像'));
+      const enOut = calculateBuild(makeBuildWithFoxRune('Fox Idol'));
+
+      // 23 base + 6 Gemling + 5 Paragon + 5 Amulet + 5 Fox Idol = 44% effective quality (+21% global)
+      expect(enOut.offence.mainSkillBaseQuality).toBe(23);
+      expect(enOut.offence.globalSkillQualityBonus).toBe(21);
+      expect(enOut.offence.mainSkillQuality).toBe(44);
+      expect(cnOut.offence.mainSkillQuality).toBe(44);
+      expect(twOut.offence.mainSkillQuality).toBe(44);
+      expect(cnOut.offence.igniteDps).toBe(enOut.offence.igniteDps);
+      expect(twOut.offence.igniteDps).toBe(enOut.offence.igniteDps);
+    });
+
+    it('PoE 1 Crystallised Omniscience includes Widowhail quiver, customMods, and avoids triple-penalizing reduced Attributes', () => {
+      const base = createSamplePoe1Build();
+      const omniAmulet: Item = {
+        id: 'omni_amu',
+        name: 'Crystallised Omniscience',
+        baseName: 'Onyx Amulet',
+        rarity: 'UNIQUE',
+        slotType: 'Amulet',
+        quality: 0,
+        implicits: ['+16 to all Attributes'],
+        explicits: [
+          'Modifiers to Attributes instead apply to Omniscience',
+          '+1% to all Elemental Resistances per 15 Omniscience',
+          'Penetrate 1% Elemental Resistances per 15 Omniscience',
+        ],
+      };
+      const widowhail: Item = {
+        id: 'bow_widow',
+        name: 'Widowhail',
+        baseName: 'Crude Bow',
+        rarity: 'UNIQUE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['250% increased bonuses gained from Equipped Quiver'],
+        weaponStats: {
+          physicalMin: 10,
+          physicalMax: 20,
+          attacksPerSecond: 1.4,
+          critChance: 5,
+          weaponType: 'Bow',
+          twoHanded: true,
+        },
+      };
+      const quiver: Item = {
+        id: 'quiv_dex',
+        name: 'Dex Quiver',
+        baseName: 'Broadhead Arrow Quiver',
+        rarity: 'RARE',
+        slotType: 'Weapon 2',
+        quality: 0,
+        implicits: [],
+        explicits: ['+55 to Dexterity'],
+      };
+      const chest: Item = {
+        id: 'chest_attr',
+        name: 'Attr Chest',
+        baseName: 'Astral Plate',
+        rarity: 'RARE',
+        slotType: 'Body Armour',
+        quality: 0,
+        implicits: [],
+        explicits: ['+600 to Dexterity'],
+      };
+
+      const withoutWidow = calculateBuild({
+        ...base,
+        items: { ...base.items, [omniAmulet.id]: omniAmulet, [quiver.id]: quiver, [chest.id]: chest },
+        equipped: { Amulet: omniAmulet.id, 'Weapon 2': quiver.id, 'Body Armour': chest.id },
+      });
+      const withWidow = calculateBuild({
+        ...base,
+        items: {
+          ...base.items,
+          [omniAmulet.id]: omniAmulet,
+          [widowhail.id]: widowhail,
+          [quiver.id]: quiver,
+          [chest.id]: chest,
+        },
+        equipped: {
+          Amulet: omniAmulet.id,
+          'Weapon 1': widowhail.id,
+          'Weapon 2': quiver.id,
+          'Body Armour': chest.id,
+        },
+      });
+      // Widowhail 250% * +55 Dex = +137 extra Omniscience => +9% all Elemental Resistances!
+      expect(withWidow.defence.fireResist - withoutWidow.defence.fireResist).toBe(9);
+      expect(withWidow.defence.coldResist - withoutWidow.defence.coldResist).toBe(9);
+      expect(withWidow.defence.lightningResist - withoutWidow.defence.lightningResist).toBe(9);
+
+      // Runegraft of the Fortress (`10% reduced Attributes`) must reduce omniInc by -10% ONCE, NOT -30%!
+      const zeroTreeBase = { ...base, tree: { ...base.tree, allocatedNodeIds: [] } };
+      const with10Reduced = calculateBuild({
+        ...zeroTreeBase,
+        items: { ...base.items, [omniAmulet.id]: omniAmulet, [chest.id]: chest },
+        equipped: { Amulet: omniAmulet.id, 'Body Armour': chest.id },
+        config: {
+          ...base.config,
+          customMods: '+284 to Dexterity\n10% reduced Attributes',
+        },
+      });
+      const without10Reduced = calculateBuild({
+        ...zeroTreeBase,
+        items: { ...base.items, [omniAmulet.id]: omniAmulet, [chest.id]: chest },
+        equipped: { Amulet: omniAmulet.id, 'Body Armour': chest.id },
+        config: {
+          ...base.config,
+          customMods: '+284 to Dexterity',
+        },
+      });
+      // Flat Omni = 16 + 600 + 284 = 900 -> 60% res without reduction; with -10% -> 810 -> 54% res (delta -6%, NOT -18%!)
+      expect(without10Reduced.defence.fireResist - with10Reduced.defence.fireResist).toBe(6);
+    });
+
+    it('PoE 1 multi-link Gloves apply item-granted supports (including Barrage without collision) and Essence/Shaper/Elder socketed mods only to Gloves slot', () => {
+      const base = createSamplePoe1Build();
+      const wand: Item = {
+        id: 'wand_1',
+        name: 'Test Bow',
+        baseName: 'Spine Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+        weaponStats: {
+          physicalMin: 150,
+          physicalMax: 300,
+          attacksPerSecond: 1.5,
+          critChance: 6.5,
+          weaponType: 'Bow',
+          twoHanded: true,
+        },
+      };
+      const multiLinkGloves: Item = {
+        id: 'gloves_ml',
+        name: 'Horror Shaper Gloves',
+        baseName: 'Slink Gloves',
+        rarity: 'RARE',
+        slotType: 'Gloves',
+        quality: 0,
+        implicits: [],
+        explicits: [
+          'Socketed Gems are Supported by Level 20 Faster Attacks',
+          'Socketed Gems have +3.5% Critical Strike Chance',
+          'Socketed Attacks have +50% to Critical Strike Multiplier',
+          'Socketed Gems have 16% increased Attack and Cast Speed',
+          'Socketed Gems deal 20% increased Projectile Damage',
+          'Socketed Gems deal 175 to 225 extra Fire Damage',
+        ],
+      };
+      const plainGloves: Item = {
+        ...multiLinkGloves,
+        id: 'gloves_plain',
+        name: 'Plain Gloves',
+        explicits: [],
+      };
+      const makeBuild = (slot: 'Gloves' | 'Body Armour', gloves: Item): Build => ({
+        ...base,
+        mainSkillGroupId: 'sg_ts',
+        skills: [
+          {
+            id: 'sg_ts',
+            label: 'Tornado Shot',
+            slot,
+            enabled: true,
+            gems: [{ instanceId: 'g_ts', gemId: 'poe1_tornadoshot', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        items: { ...base.items, [wand.id]: wand, [gloves.id]: gloves },
+        equipped: { 'Weapon 1': wand.id, Gloves: gloves.id },
+      });
+
+      const plainOut = calculateBuild(makeBuild('Gloves', plainGloves));
+      const glovesOut = calculateBuild(makeBuild('Gloves', multiLinkGloves));
+      const bodyOut = calculateBuild(makeBuild('Body Armour', multiLinkGloves));
+
+      // Multi-link Gloves must substantially raise speed, critChance, critMultiplier, averageHit, and DPS
+      expect(glovesOut.offence.speed).toBeGreaterThan(plainOut.offence.speed * 1.4);
+      expect(glovesOut.offence.critChance).toBeGreaterThan(plainOut.offence.critChance * 1.4);
+      expect(glovesOut.offence.critMultiplier).toBe(plainOut.offence.critMultiplier + 50);
+      expect(glovesOut.offence.totalDps).toBeGreaterThan(plainOut.offence.totalDps * 2.0);
+      // Must NOT leak onto Body Armour skills
+      expect(bodyOut.offence.totalDps).toBeCloseTo(plainOut.offence.totalDps, 2);
+      expect(bodyOut.offence.speed).toBe(plainOut.offence.speed);
+
+      // Barrage Support pseudo-link must resolve to support gem (not active Barrage) without dropping
+      const barrageGloves: Item = {
+        ...plainGloves,
+        id: 'gloves_barrage',
+        name: 'Barrage Gloves',
+        explicits: ['Socketed Gems are Supported by Level 20 Barrage'],
+      };
+      const barrageOut = calculateBuild(makeBuild('Gloves', barrageGloves));
+      expect(barrageOut.offence.totalDps).not.toBe(plainOut.offence.totalDps);
+    });
+
+    it('PoE 1 & PoE 2 Self-Chill / Reverse-Chill (Winterweave, Sierran Inheritance, Icefang Orbit, Unaffected by Chill, Relentless Pursuit) scales ActionSpeed on speed, DPS, and movement speed', () => {
+      // 1. PoE 1: normal Chill (-30%) vs Winterweave Reverse-Chill (+30%) vs 50% reduced Chill Effect (+15%) vs Unaffected / Avoid
+      const rawPoe1 = createSamplePoe1Build();
+      const blankRing: Item = {
+        id: 'ring_blank',
+        name: 'Plain Ring',
+        baseName: 'Coral Ring',
+        rarity: 'NORMAL',
+        slotType: 'Ring 1',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      };
+      const poe1Base: Build = {
+        ...rawPoe1,
+        items: { ...rawPoe1.items, [blankRing.id]: blankRing },
+        equipped: { ...rawPoe1.equipped, 'Ring 1': blankRing.id },
+      };
+      const winterweaveEn: Item = {
+        id: 'ring_ww',
+        name: 'Winterweave',
+        baseName: 'Coral Ring',
+        rarity: 'UNIQUE',
+        slotType: 'Ring 1',
+        quality: 0,
+        implicits: [],
+        explicits: ['The Effect of Chill on you is reversed'],
+      };
+      const winterweaveZh: Item = {
+        ...winterweaveEn,
+        id: 'ring_ww_zh',
+        explicits: ['你身上的冰缓效果反转'],
+      };
+
+      const neutral = calculateBuild(poe1Base);
+      const chilled30 = calculateBuild({
+        ...poe1Base,
+        config: { ...poe1Base.config, rawInputs: { conditionChilled: true, conditionChilledEffect: 30 } },
+      });
+      const reversed30 = calculateBuild({
+        ...poe1Base,
+        items: { ...poe1Base.items, [winterweaveEn.id]: winterweaveEn },
+        equipped: { ...poe1Base.equipped, 'Ring 1': winterweaveEn.id },
+        config: { ...poe1Base.config, rawInputs: { conditionChilled: true, conditionChilledEffect: 30 } },
+      });
+      const reversed30Zh = calculateBuild({
+        ...poe1Base,
+        items: { ...poe1Base.items, [winterweaveZh.id]: winterweaveZh },
+        equipped: { ...poe1Base.equipped, 'Ring 1': winterweaveZh.id },
+        config: { ...poe1Base.config, rawInputs: { conditionChilled: true, conditionChilledEffect: 30 } },
+      });
+      const reversedReduced50 = calculateBuild({
+        ...poe1Base,
+        items: { ...poe1Base.items, [winterweaveEn.id]: winterweaveEn },
+        equipped: { ...poe1Base.equipped, 'Ring 1': winterweaveEn.id },
+        config: {
+          ...poe1Base.config,
+          customMods: '50% reduced Effect of Chill on you',
+          rawInputs: { conditionChilled: true, conditionChilledEffect: 30 },
+        },
+      });
+      const unaffected = calculateBuild({
+        ...poe1Base,
+        items: { ...poe1Base.items, [winterweaveEn.id]: winterweaveEn },
+        equipped: { ...poe1Base.equipped, 'Ring 1': winterweaveEn.id },
+        config: {
+          ...poe1Base.config,
+          customMods: 'Unaffected by Chill',
+          rawInputs: { conditionChilled: true, conditionChilledEffect: 30 },
+        },
+      });
+      const avoided100 = calculateBuild({
+        ...poe1Base,
+        items: { ...poe1Base.items, [winterweaveEn.id]: winterweaveEn },
+        equipped: { ...poe1Base.equipped, 'Ring 1': winterweaveEn.id },
+        config: {
+          ...poe1Base.config,
+          customMods: '100% chance to Avoid being Chilled',
+          rawInputs: { conditionChilled: true, conditionChilledEffect: 30 },
+        },
+      });
+      const icefangAuto = calculateBuild({
+        ...poe1Base,
+        items: { ...poe1Base.items, [winterweaveEn.id]: winterweaveEn },
+        equipped: { ...poe1Base.equipped, 'Ring 1': winterweaveEn.id },
+        config: {
+          ...poe1Base.config,
+          customMods: 'You are Chilled when you are Poisoned',
+          rawInputs: { conditionPoisoned: true, conditionChilledEffect: 30 },
+        },
+      });
+
+      expect(chilled30.offence.speed / neutral.offence.speed).toBeCloseTo(0.7, 2);
+      expect(chilled30.defence.movementSpeedPct).toBe(Math.round(neutral.defence.movementSpeedPct * 0.7));
+      expect(reversed30.offence.speed / neutral.offence.speed).toBeCloseTo(1.3, 2);
+      expect(reversed30.offence.totalDps / neutral.offence.totalDps).toBeCloseTo(1.3, 2);
+      expect(reversed30.defence.movementSpeedPct).toBe(Math.round(neutral.defence.movementSpeedPct * 1.3));
+      expect(reversed30Zh.offence.totalDps).toBe(reversed30.offence.totalDps);
+      expect(reversedReduced50.offence.speed / neutral.offence.speed).toBeCloseTo(1.15, 2);
+      expect(unaffected.offence.speed).toBe(neutral.offence.speed);
+      expect(avoided100.offence.speed).toBe(neutral.offence.speed);
+      expect(icefangAuto.offence.speed / neutral.offence.speed).toBeCloseTo(1.3, 2);
+
+      // 2. PoE 2: Sierran Inheritance Reverse-Chill (default 30%, max 50%) & Pathfinder Relentless Pursuit
+      const poe2Base = createSamplePoe2Build();
+      const sierran: Item = {
+        id: 'body_sierran',
+        name: 'Sierran Inheritance',
+        baseName: 'Marabout Garb',
+        rarity: 'UNIQUE',
+        slotType: 'Body Armour',
+        quality: 0,
+        implicits: [],
+        explicits: ['The Effect of Chill on you is reversed'],
+      };
+      const poe2Neutral = calculateBuild(poe2Base);
+      const poe2ChilledDefault = calculateBuild({
+        ...poe2Base,
+        config: { ...poe2Base.config, rawInputs: { conditionChilled: true } },
+      });
+      const poe2ReversedDefault = calculateBuild({
+        ...poe2Base,
+        items: { ...poe2Base.items, [sierran.id]: sierran },
+        equipped: { ...poe2Base.equipped, 'Body Armour': sierran.id },
+        config: { ...poe2Base.config, rawInputs: { conditionChilled: true } },
+      });
+      const poe2Reversed50 = calculateBuild({
+        ...poe2Base,
+        items: { ...poe2Base.items, [sierran.id]: sierran },
+        equipped: { ...poe2Base.equipped, 'Body Armour': sierran.id },
+        config: { ...poe2Base.config, rawInputs: { conditionChilled: true, conditionChilledEffect: 50 } },
+      });
+      const poe2RelentlessSlow = calculateBuild({
+        ...poe2Base,
+        config: {
+          ...poe2Base.config,
+          customMods: 'Your speed is unaffected by Slows',
+          rawInputs: { conditionChilled: true },
+        },
+      });
+      const poe2RelentlessReversed = calculateBuild({
+        ...poe2Base,
+        items: { ...poe2Base.items, [sierran.id]: sierran },
+        equipped: { ...poe2Base.equipped, 'Body Armour': sierran.id },
+        config: {
+          ...poe2Base.config,
+          customMods: 'Your speed is unaffected by Slows',
+          rawInputs: { conditionChilled: true },
+        },
+      });
+
+      expect(poe2ChilledDefault.offence.speed / poe2Neutral.offence.speed).toBeCloseTo(0.7, 2);
+      expect(poe2ReversedDefault.offence.speed / poe2Neutral.offence.speed).toBeCloseTo(1.3, 2);
+      expect(poe2Reversed50.offence.speed / poe2Neutral.offence.speed).toBeCloseTo(1.5, 2);
+      // Pathfinder Relentless Pursuit ignores negative slow (-30%) while STILL applying positive reversed chill (+30%)
+      expect(poe2RelentlessSlow.offence.speed).toBe(poe2Neutral.offence.speed);
+      expect(poe2RelentlessReversed.offence.speed / poe2Neutral.offence.speed).toBeCloseTo(1.3, 2);
+    });
   });
 });
