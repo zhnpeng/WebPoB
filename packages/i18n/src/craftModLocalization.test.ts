@@ -1,6 +1,106 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { localizeStatLine, normalizeStatLineToEn } from './normalizer.js';
 import { toTraditionalZh } from './traditional.js';
+
+interface CatalogFamily {
+  id: string;
+  pool: string;
+  tiers: { id: string; template: string }[];
+}
+
+function readCatalog(game: 'poe1' | 'poe2'): CatalogFamily[] {
+  const file = path.resolve(__dirname, '../../../apps/web/public/data', `${game}-craft-mods.json`);
+  return (JSON.parse(readFileSync(file, 'utf8')) as { families: CatalogFamily[] }).families;
+}
+
+function rollMidpoint(template: string): string {
+  return template.replace(/\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g, (_, min: string, max: string) => {
+    // Match the precision and rounding used in the workbench's 50% roll.
+    const decimals = Math.max(min.split('.')[1]?.length ?? 0, max.split('.')[1]?.length ?? 0);
+    const factor = 10 ** decimals;
+    return String(Math.round((Number(min) + (Number(max) - Number(min)) / 2) * factor) / factor);
+  });
+}
+
+const chineseLocales = ['zh-CN', 'zh-TW'] as const;
+const hasChinese = /[\u3400-\u9fff]/;
+const untranslatedText = /[a-z\[\]]|\{\d+\}/i;
+
+function assertLocalized(localized: string, context: string) {
+  expect(localized, context).toMatch(hasChinese);
+  expect(localized, context).not.toMatch(untranslatedText);
+}
+
+describe('shipping crafting catalogs', () => {
+  const poe1 = readCatalog('poe1');
+  const poe2 = readCatalog('poe2');
+  const infusion = poe2.find(family => family.id === 'abyss:suffix:ChanceToGainAdditionalInfusion')!;
+
+  it.each(chineseLocales)('localizes the wrapped PoE 2 Abyss infusion in %s', locale => {
+    const template = infusion.tiers[0]!.template;
+    expect(template).toContain('gain an\nadditional');
+    for (const [input, roll] of [[template, '(15-25)'], [rollMidpoint(template), '20']]) {
+      const localized = localizeStatLine(input!, locale);
+      assertLocalized(localized, input!);
+      expect(localized).toContain(`${roll}%`);
+      expect(localized).toBe(localizeStatLine(input!.replace('\n', ' '), locale));
+      expect(localized).toBe(localizeStatLine(input!.replace('\n', '\r\n\t'), locale));
+      expect(localized).toBe(localizeStatLine(input!.replace('\n', '   '), locale));
+    }
+  });
+
+  it.each([
+    ['Socketed Gems are Supported by Level 20 Concentrated Effect Support', '集中效应', '集中效應'],
+    ['Socketed Attacks have -15 to Total Mana Cost', '-15', '-15'],
+    ['Socketed Gems deal 30% more Elemental Damage', '元素伤害', '元素傷害'],
+    ['Adds 1 to 3 Cold Damage to Attacks with this Weapon per 10 Dexterity', '每拥有 10 点敏捷', '每有 10 點敏捷'],
+    ['25% chance to Shock Attackers for 4 seconds on Block', '25% 几率', '25% 機率'],
+  ])('localizes and round-trips the PoE 1 Influence stat %s', (input, cn, tw) => {
+    for (const [locale, wording] of [['zh-CN', cn], ['zh-TW', tw]] as const) {
+      const localized = localizeStatLine(input, locale);
+      assertLocalized(localized, locale);
+      expect(localized).toContain(wording);
+      expect(normalizeStatLineToEn(localized)).toBe(input);
+    }
+  });
+
+  it.each([
+    { game: 'PoE 1', pool: 'base', catalog: poe1 },
+    { game: 'PoE 1', pool: 'crafted', catalog: poe1 },
+    { game: 'PoE 1', pool: 'essence', catalog: poe1 },
+    { game: 'PoE 1', pool: 'influence', catalog: poe1 },
+    { game: 'PoE 1', pool: 'corrupted', catalog: poe1 },
+    { game: 'PoE 2', pool: 'base', catalog: poe2 },
+    { game: 'PoE 2', pool: 'abyss', catalog: poe2 },
+    { game: 'PoE 2', pool: 'breach', catalog: poe2 },
+    { game: 'PoE 2', pool: 'essence', catalog: poe2 },
+    { game: 'PoE 2', pool: 'corrupted', catalog: poe2 },
+  ])('localizes every $game $pool family and tier', ({ catalog, pool }) => {
+    const families = catalog.filter(family => family.pool === pool);
+    expect(families.length).toBeGreaterThan(0);
+    for (const family of families) {
+      for (const { id, template } of family.tiers) {
+        for (const input of new Set([template, rollMidpoint(template)])) {
+          for (const locale of chineseLocales) {
+            const context = `${family.id}/${id}/${locale}/${input}`;
+            const localized = localizeStatLine(input, locale);
+            assertLocalized(localized, context);
+            for (const range of input.match(/\([+-]?[\d.]+-[+-]?[\d.]+\)/g) ?? []) {
+              expect(localized, context).toContain(range);
+            }
+            // Independent stats can be localized individually. A wrapped sentence
+            // takes the complete-description path and produces one line.
+            if (localized.includes('\n')) {
+              expect(localized, context).toBe(input.split('\n').map(line => localizeStatLine(line, locale)).join('\n'));
+            }
+          }
+        }
+      }
+    }
+  });
+});
 
 // Upstream equipment descriptions, including inactive/legacy tiers. Keep these
 // self-contained so the regression suite never depends on an upstream checkout.

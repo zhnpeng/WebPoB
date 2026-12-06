@@ -53,6 +53,8 @@ const ITEM_STAT_SUBJECTS: ReadonlyArray<readonly [string, string]> = [
   ['Energy Shield from Equipped Focus', '装备的法器提供的能量护盾'],
   ['Critical Strike Chance with Melee Weapons', '近战武器暴击率'], ['Graftblood gained', '获得的移植物之血'],
   ['Damage with Bows', '弓类伤害'], ['Attack Speed with Claws', '爪类攻击速度'],
+  ['Physical Damage over Time', '物理持续伤害'],
+  ['Energy Shield Recovery rate', '能量护盾回复速率'],
   ['Defences from Equipped Shield', '装备的盾牌提供的防御'],
   ['Effect of Buffs granted by your Golems', '魔像提供的增益效果'],
   ['Effect of Non-Curse Auras from your Skills on Enemies', '你的技能的非诅咒光环对敌人的效果'],
@@ -123,10 +125,84 @@ const ITEM_STAT_SUBJECTS: ReadonlyArray<readonly [string, string]> = [
   ['Effect of Freeze on you', '自身冻结效果'],
 ];
 
+const POE1_INFLUENCE_SUPPORT_GEMS: ReadonlyArray<readonly [string, string, string]> = [
+  ['Advanced Traps', '高级陷阱', '進階陷阱'],
+  ['Ancestral Call', '先祖召唤', '先祖怒嚎'],
+  ['Arcane Surge', '秘术增强', '秘能波動'],
+  ['Ballista Totem', '弩炮图腾', '砲塔圖騰'],
+  ['Blastchain Mine', '链爆地雷', '連鎖爆破地雷'],
+  ['Brutality', '残暴', '殘虐'],
+  ['Burning Damage', '增加燃烧伤害', '燃燒傷害'],
+  ['Cast on Melee Kill', '近战击败时施放', '近戰擊殺時施放'],
+  ['Cast when Damage Taken', '受伤时施放', '受傷時施放'],
+  ['Cast while Channelling', '吟唱时施放', '引導時施放'],
+  ['Chance to Bleed', '流血几率', '機率流血'],
+  ['Chance to Poison', '低阶毒化', '機率中毒'],
+  ['Cold Penetration', '冰霜穿透', '冰冷穿透'],
+  ['Concentrated Effect', '集中效应', '集中效應'],
+  ['Controlled Destruction', '精准破坏', '精準破壞'],
+  ['Critical Strike Affliction', '毒化', '暴擊苦痛'],
+  ['Efficacy', '效能', '效能'],
+  ['Elemental Focus', '元素集中', '元素集中'],
+  ['Endurance Charge on Melee Stun', '近战击晕获得耐力球', '近戰擊暈獲得耐力球'],
+  ['Faster Attacks', '快速攻击', '快速攻擊'],
+  ['Fire Penetration', '火焰穿透', '火焰穿透'],
+  ['Hypothermia', '急冻', '急凍'],
+  ['Immolate', '献祭', '犧牲'],
+  ['Increased Critical Strikes', '提高暴击', '增加暴擊率'],
+  ['Innervate', '闪电支配', '亢奮'],
+  ['Item Rarity', '物品稀有度增幅', '物品稀有度增幅'],
+  ['Less Duration', '缩短时间', '持續時間縮短'],
+  ['Lightning Penetration', '闪电穿透', '閃電穿透'],
+  ['Maim', '瘫痪', '癱瘓'],
+  ['Mana Leech', '魔力偷取', '魔力偷取'],
+  ['Melee Physical Damage', '近战物理伤害', '近戰物理傷害'],
+  ['Minion Damage', '召唤生物伤害', '召喚物傷害'],
+  ['Minion Life', '召唤生物生命', '召喚物生命'],
+  ['More Duration', '持续时间总增', '持續時間延長'],
+  ['Power Charge On Critical', '暴击获得暴击球', '暴擊獲得暴擊球'],
+  ['Ruthless', '无情', '殘暴'],
+  ['Slower Projectiles', '投射物减速', '投射物減速'],
+  ['Spell Cascade', '多重范围施法', '秘能爆發'],
+  ['Spell Echo', '法术回响', '施放迴響'],
+  ['Spell Totem', '法术图腾', '法術圖騰'],
+  ['Trap', '陷阱', '陷阱'],
+  ['Trap and Mine Damage', '陷阱及地雷伤害', '陷阱及地雷傷害'],
+  ['Unbound Ailments', '异常爆发', '無邊異能'],
+  ['Volley', '齐射', '齊射'],
+];
+
 // Native client wording for shared crafting/passive descriptions. Indexed rolls
 // preserve thresholds when Chinese moves them before the modifier magnitude.
 // ITEM_TEMPLATES also retains legacy wording for existing clipboard imports.
 const CRAFT_ITEM_CLIENT_TEMPLATES: readonly OfficialItemTemplateTuple[] = [
+  ...POE1_INFLUENCE_SUPPORT_GEMS.map(([en, cn, tw]): OfficialItemTemplateTuple => [
+    `Socketed Gems are Supported by Level {0} ${en} Support`,
+    `插槽中的宝石受到 {0} 级${cn}辅助`,
+    `插槽中的寶石由 {0} 級的${tw}輔助`,
+  ]),
+  ['Grants Level {0} Herald of Ice', '授予 {0} 级寒冰之捷', '授予 {0} 級冰霜之捷'],
+  ["{0}% increased Maximum total Life Recovery per second from Leech", "偷取的每秒最大生命总恢复量提高 {0}%", "增加 {0}% 來自偷取每秒最大總生命恢復"],
+  ["{0}% increased Maximum total Energy Shield Recovery per second from Leech", "偷取的每秒最大能量护盾总恢复量提高 {0}%", "增加 {0}% 來自偷取每秒最大總能量護盾恢復"],
+  ["Enemies within {0} metres are Blinded", "{0} 米内的敌人被致盲", "{0} 公尺內的敵人被致盲"],
+  ["{0}% chance to Ignore Stuns while Casting", "施法时有 {0}% 的几率无视眩晕", "施放時，有 {0}% 機率無視暈眩"],
+  ["{0}% increased Area of Effect if you've Killed Recently", "若你近期内有击败敌人，则效果区域扩大 {0}%", "若你近期有擊殺，增加 {0}% 範圍效果"],
+  ["{0}% increased Area of Effect if you have Stunned an Enemy Recently", "若你近期内晕眩过敌人，则效果区域扩大 {0}%", "若近期有暈眩敵人，增加 {0}% 範圍效果"],
+  ["{0}% increased Attack Speed if you've been Hit Recently", "若你近期内被击中，则攻击速度提高 {0}%", "若你近期被擊中，增加 {0}% 攻擊速度"],
+  ["{0}% increased Attack Speed if you've Killed Recently", "若你近期内有击败敌人，则攻击速度提高 {0}%", "若你近期有擊殺，增加 {0}% 攻擊速度"],
+  ["{0}% chance to gain an Endurance Charge when you Block", "格挡时 {0}% 的几率获得耐力球", "格擋時 {0}% 機率獲得耐力球"],
+  ["{0}% chance to gain a Frenzy Charge when you Block", "你格挡时有 {0}% 的几率获得 1 个狂怒球", "當你格擋時有 {0}% 機率獲得 1 顆狂怒球"],
+  ["{0} Armour if you've Blocked Recently", "格挡后的近期内 {0} 护甲", "近期若你有格擋則 {0} 護甲"],
+  ["Grants Level {0} Envy", "获得 {0} 级嫉妒技能", "獲得 {0} 級嫉妒技能"],
+  ["Melee Hits which Stun have {0}% chance to Fortify", "带眩晕效果的近战击中有 {0}% 的几率提供护体状态", "近戰擊中造成暈眩有 {0}% 機率護體"],
+  ["Skills supported by Unleash have +{0} to maximum number of Seals", "技能被释出辅助时 +{0} 封印数量上限", "受到釋出輔助的技能的封印數量上限 +{0}"],
+  ["{0}% increased Mana Recovery rate", "魔力回复率提高 {0}%", "增加 {0}% 魔力恢復率"],
+  ["{0}% chance to Defend with {1}% of Armour", "护甲值有 {0}% 的几率以 {1}% 进行防御", "有 {0}% 機率以 {1}% 護甲值防禦"],
+  ["{0}% increased Critical Strike Chance against Blinded Enemies", "对致盲敌人的暴击率提高 {0}%", "對致盲的敵人增加 {0}% 暴擊率"],
+  ["Your hits can't be Evaded Never deal Critical Strikes", "你的击中无法被闪避\n无法造成暴击", "你的擊中不能被閃避\n不能造成暴擊"],
+  ["Chance to Block Attack Damage is doubled Chance to Block Spell Damage is doubled You take {0}% of Damage from Blocked Hits", "攻击格挡率翻倍\n法术格挡率翻倍\n被格挡的击中对你造成 {0}% 伤害", "格擋攻擊傷害率加倍\n格擋法術傷害率加倍\n你承受 {0}% 已格擋擊中的傷害"],
+  ['Adds {0} to {1} Cold Damage to Attacks with this Weapon per {2} Dexterity', '每拥有 {2} 点敏捷，此武器的攻击附加 {0} 至 {1} 点冰霜伤害', '每有 {2} 點敏捷，此武器的攻擊附加 {0} 至 {1} 點冰冷傷害'],
+  ['{0}% chance to Shock Attackers for {1} seconds on Block', '格挡时有 {0}% 几率使攻击者感电 {1} 秒'],
   ["{0}% reduced Effect of Chill and Shock on you", "你身上的冰缓和感电效果降低 {0}%", "減少 {0}% 你身上冰緩和感電的效果"],
   ["Inherent Rage Loss starts {0} second later", "固有的怒火损失延迟 {0} 秒开始", "失去固有盛怒的時間延緩 {0} 秒"],
   ["{0}% increased Cost Efficiency of Attacks", "攻击的消耗效能提高 {0}%", "增加 {0}% 攻擊的消耗效用"],
@@ -507,6 +583,54 @@ const ITEM_TEMPLATES: Array<readonly [string, string]> = [
   ['# Life Regeneration per second', '每秒生命再生 #'],
   ['Non-Channelling Skills have # to Total Mana Cost', '非持续吟唱技能的总魔力消耗 #'],
   ['Channelling Skills have # to Total Mana Cost', '持续吟唱技能的总魔力消耗 #'],
+  ['Socketed Attacks have # to Total Mana Cost', '插槽中的攻击技能的总魔力消耗 #'],
+  ['Socketed Gems deal #% more Elemental Damage', '插槽中的宝石造成的元素伤害总增 #%'],
+  ['Socketed Attacks have #% to Critical Strike Multiplier', '插槽中的攻击技能的暴击伤害加成 #%'],
+  ['Socketed Attacks have #% to Critical Strike Chance', '插槽中的攻击技能的暴击率 #%'],
+  ['Socketed Movement Skills Cost no Mana', '插槽中的位移技能不消耗魔力'],
+  ['Socketed Gems Chain # additional times', '插槽中的宝石额外连锁 # 次'],
+  ['Projectiles from Socketed Gems Fork', '插槽中宝石发射的投射物会分裂'],
+  ['Adds # to # Cold Damage against Chilled or Frozen Enemies', '对冰缓或冻结的敌人附加 # 至 # 点冰霜伤害'],
+  ['# to # Fire Damage per Endurance Charge', '每个耐力球附加 # 至 # 点火焰伤害'],
+  ['# to # Lightning Damage per Power Charge', '每个暴击球附加 # 至 # 点闪电伤害'],
+  ['#% to Damage over Time Multiplier for Poison inflicted with this Weapon', '此武器施加的中毒的持续伤害加成 #%'],
+  ['+#% Chance to Block Attack Damage if there are at least # Enemies within # metres', '有 +#% 几率格挡攻击伤害，条件为至少有 # 名敌人在 # 米内'],
+  ['#% increased Area of Effect per # Strength', '效果范围提高 #%，每 # 点力量生效一次'],
+  ['#% increased Attack Speed while Fortified', '拥有护体时，攻击速度提高 #%'],
+  ['#% increased Critical Strike Chance against Poisoned Enemies', '对中毒敌人的暴击率提高 #%'],
+  ['#% to Critical Strike Multiplier if you haven\'t dealt a Critical Strike Recently', '近期内没有造成暴击时，暴击伤害加成 #%'],
+  ['#% to Critical Strike Multiplier against Enemies that are on Full Life', '对满血敌人的暴击伤害加成 #%'],
+  ['#% to Critical Strike Multiplier if you have Blocked Recently', '近期内格挡过时，暴击伤害加成 #%'],
+  ['#% chance to deal Double Damage if you have Stunned an Enemy Recently', '近期内击晕过敌人时，有 #% 几率造成双倍伤害'],
+  ['#% increased Physical Attack Damage while Dual Wielding', '双持武器时，物理攻击伤害提高 #%'],
+  ['Enemies Killed with Attack or Spell Hits Explode, dealing #% of their Life as Fire Damage', '被攻击或法术击中击败的敌人会爆炸，造成其生命 #% 的火焰伤害'],
+  ['Enemies have #% reduced Evasion if you have Hit them Recently', '近期内被你击中过的敌人的闪避降低 #%'],
+  ['#% chance to gain a Frenzy Charge when you Hit a Rare or Unique Enemy', '击中稀有或传奇敌人时有 #% 几率获得一个狂怒球'],
+  ['#% chance to Gain Arcane Surge when you deal a Critical Strike', '造成暴击时有 #% 几率获得秘术增强'],
+  ['#% chance to gain an Endurance Charge when you Hit a Bleeding Enemy', '击中流血的敌人时有 #% 几率获得一个耐力球'],
+  ['Gain an Endurance Charge every # seconds while Stationary', '静止时每 # 秒获得一个耐力球'],
+  ['When you Kill a Rare Monster, #% chance to gain one of its Modifiers for # seconds', '击败稀有怪物时有 #% 几率获得其一个词缀，持续 # 秒'],
+  ['Auras from your Skills grant #% increased Damage to you and Allies', '你的技能的光环使你和友军的伤害提高 #%'],
+  ['#% increased Projectile Attack Damage per # Accuracy Rating', '投射物攻击伤害提高 #%，每 # 点命中值生效一次'],
+  ['Gain # Life per Blinded Enemy Hit with this Weapon', '此武器每击中一个致盲的敌人便获得 # 点生命'],
+  ['Hits with this Weapon have #% chance to ignore Enemy Physical Damage Reduction', '此武器的击中有 #% 几率无视敌人的物理伤害减免'],
+  ['+# metres to Melee Strike Range if you have Killed Recently', '近期内击败过敌人时，近战打击范围 +# 米'],
+  ['#% increased Movement Speed if you\'ve Hit an Enemy Recently', '近期内击中过敌人时，移动速度提高 #%'],
+  ['#% to Physical Damage over Time Multiplier with Attack Skills', '攻击技能的物理持续伤害加成 #%'],
+  ['#% to Item Rarity from Slain Unique Enemies', '击败传奇敌人掉落的物品稀有度 #%'],
+  ['You are affected by Delirium Fog', '你受到惊悸迷雾影响'],
+  ['Drops Burning Ground while moving, dealing # Fire Damage per second for # seconds', '移动时留下燃烧地面，每秒造成 # 点火焰伤害，持续 # 秒'],
+  ['#% chance to Recover #% of Mana when you use a Skill', '使用技能时有 #% 几率回复 #% 魔力'],
+  ['You and your Minions prevent #% of Reflected Damage', '你和召唤生物阻止 #% 的反射伤害'],
+  ['Chill Enemies within # metres when you Block', '格挡时使 # 米内的敌人冰缓'],
+  ['Socketed Gems gain #% of Physical Damage as extra Lightning Damage', '插槽中的宝石获得相当于物理伤害 #% 的额外闪电伤害'],
+  ['+#% Chance to Block Spell Damage while on Low Life', '低血时有 +#% 几率格挡法术伤害'],
+  ['+#% Chance to Block Attack Damage if you have Blocked Attack Damage Recently', '近期内格挡过攻击伤害时，有 +#% 几率格挡攻击伤害'],
+  ['+#% Chance to Block Spell Damage if you have Blocked Spell Damage Recently', '近期内格挡过法术伤害时，有 +#% 几率格挡法术伤害'],
+  ['#% chance to gain an Endurance Charge on Critical Strike', '暴击时有 #% 几率获得一个耐力球'],
+  ['Remove Chill and Freeze when you use a Flask', '使用药剂时移除冰缓和冻结'],
+  ['Remove Ignite and Burning when you use a Flask', '使用药剂时移除点燃和燃烧'],
+  ['Remove Shock when you use a Flask', '使用药剂时移除感电'],
   ['# Suffix Modifier allowed', '允许 # 个后缀词缀'], ['# Suffix Modifiers allowed', '允许 # 个后缀词缀数量'],
   ['# Prefix Modifier allowed', '允许 # 个前缀词缀'], ['# Prefix Modifiers allowed', '允许 # 个前缀词缀数量'],
   ['Implicit Modifiers Cannot Be Changed', '基底词缀无法改变'],
@@ -574,6 +698,13 @@ for (const [en, zh] of [
   ITEM_TEMPLATES.push([`${en} has #% increased Mana Reservation Efficiency`, `${zh}的魔力保留效能提高 #%`]);
 }
 for (const [en, zh] of [
+  ['Convocation', '号召'], ['Intimidating Cry', '威吓战吼'], ['Enduring Cry', '坚决战吼'],
+  ['Rallying Cry', '激励战吼'], ['Decoy Totem', '诱饵图腾'],
+  ['Herald of Ash', '灰烬之捷'], ['Herald of Thunder', '闪电之捷'],
+]) {
+  ITEM_TEMPLATES.push([`Grants Level # ${en}`, `授予 # 级${zh}`]);
+}
+for (const [en, zh] of [
   ['Cast when Stunned', '晕眩时施放'], ['Cast On Critical Strike', '暴击时施放'],
   ['Melee Splash', '近战伤害扩散'], ['Added Fire Damage', '附加火焰伤害'],
   ['Stun', '晕眩'], ['Elemental Proliferation', '元素扩散'], ['Additional Accuracy', '额外命中'],
@@ -603,11 +734,29 @@ for (const [en, zh] of [['Fire', '火焰'], ['Cold', '冰霜'], ['Lightning', '�
   ITEM_TEMPLATES.push([`#% of Physical Damage from Hits taken as ${en} Damage`, `承受的物理击中伤害的 #% 转为${zh}伤害`]);
   ITEM_TEMPLATES.push([`#% to Critical Strike Multiplier with ${en} Skills`, `${zh}技能的暴击伤害加成 #%`]);
   ITEM_TEMPLATES.push([`Adds # to # ${en} Damage to Spells and Attacks`, `法术和攻击附加 # 至 # 点${zh}伤害`]);
+  ITEM_TEMPLATES.push([`#% of ${en} Damage Leeched as Energy Shield`, `${zh}伤害的 #% 偷取为能量护盾`]);
+  ITEM_TEMPLATES.push([`#% chance to inflict ${en} Exposure on Hit`, `击中时有 #% 几率施加${zh}曝露`]);
+  ITEM_TEMPLATES.push([`Enemies within # metres have #% to ${en} Resistance`, `# 米内的敌人的${zh}抗性 #%`]);
   for (const [otherEn, otherZh] of [['Fire', '火焰'], ['Cold', '冰霜'], ['Lightning', '闪电'], ['Chaos', '混沌'], ['Physical', '物理'], ['Elemental', '元素']]) {
     if (otherEn === en) continue;
     ITEM_TEMPLATES.push([`#% of ${otherEn} Damage Converted to ${en} Damage`, `#% ${otherZh}伤害转化为${zh}伤害`]);
     ITEM_TEMPLATES.push([`Gain #% of ${otherEn} Damage as Extra ${en} Damage`, `获得相当于${otherZh}伤害 #% 的额外${zh}伤害`]);
   }
+}
+for (const [en, zh] of [['Elemental', '元素'], ['Physical', '物理']]) {
+  ITEM_TEMPLATES.push([`You and your Minions prevent #% of Reflected ${en} Damage`, `你和召唤生物阻止 #% 的反射${zh}伤害`]);
+  ITEM_TEMPLATES.push([`Enemies within # metres take #% increased ${en} Damage`, `# 米内的敌人受到的${zh}伤害提高 #%`]);
+}
+for (const [en, zh] of [
+  ['Attack Speed', '攻击速度'],
+  ['Cast Speed', '施法速度'], ['Critical Strike Chance', '暴击率'],
+]) {
+  for (const contraction of ["you've", 'you have']) {
+    ITEM_TEMPLATES.push([`#% increased ${en} if ${contraction} Killed Recently`, `近期内击败过敌人时，${zh}提高 #%`]);
+  }
+}
+for (const [en, zh] of [['Chilling', '冰缓'], ['Igniting', '点燃'], ['Shocking', '感电']]) {
+  ITEM_TEMPLATES.push([`You have ${en} Conflux for # seconds every # seconds`, `获得${zh}汇流，持续 # 秒，每隔 # 秒生效一次`]);
 }
 for (const [en, zh] of [['Life', '生命'], ['Mana', '魔力'], ['Energy Shield', '能量护盾']]) {
   ITEM_TEMPLATES.push([`Regenerate # ${en} per second`, `每秒再生 # 点${zh}`]);
@@ -3501,13 +3650,15 @@ export function localizeStatLine(enLine: string, locale: Locale): string {
   const clean = enLine.replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1');
   if (locale === 'en') return clean;
   if (/\r?\n/.test(clean)) {
-    // Lua fractional stat-order entries wrap one description across lines.
-    // Keep unrecognized blocks intact, as callers may rely on line boundaries.
-    const joined = localizeStatLine(clean.replace(/\s*\r?\n\s*/g, ' '), locale);
-    if (/[\u3400-\u9fff]/.test(joined) && !/[a-z]{3,}/i.test(joined)) return joined;
+    // Lua descriptions can wrap one sentence or list several independent stats.
+    const joined = localizeStatLine(clean.replace(/\s+/g, ' '), locale);
+    if (isLocalizedItemDescription(joined)) return joined;
+
+    const lines = clean.split(/\r?\n/).map(line => localizeStatLine(line, locale));
+    if (lines.every(line => !line || isLocalizedItemDescription(line))) return lines.join('\n');
     return locale === 'zh-TW' ? toTraditionalZh(clean) : clean;
   }
-  const trimmed = clean.trim().replace(/\s*\r?\n\s*/g, ' ');
+  const trimmed = clean.trim().replace(/\s+/g, ' ');
   const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);
   const body = bondedMatch ? bondedMatch[1]!.trim() : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
@@ -3556,5 +3707,10 @@ export function localizeStatLine(enLine: string, locale: Locale): string {
   }
   const translated = translateItemName(body, false, locale);
   if (translated) return prefix + translated;
-  return `${prefix}${locale === 'zh-TW' ? toTraditionalZh(body) : body}`;
+  const original = bondedMatch ? clean.trim().replace(/^Bonded:\s*/i, '') : clean.trim();
+  return `${prefix}${locale === 'zh-TW' ? toTraditionalZh(original) : original}`;
+}
+
+function isLocalizedItemDescription(description: string): boolean {
+  return /[\u3400-\u9fff]/.test(description) && !/[a-z]/i.test(description);
 }
