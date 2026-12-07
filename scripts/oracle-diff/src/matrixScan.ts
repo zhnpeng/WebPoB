@@ -1,0 +1,888 @@
+import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import type { CalcOutput, GameId } from '../../../packages/core/src/index.js';
+import { xmlToBuild } from '../../../packages/codec/src/index.js';
+import { calculateBuild } from '../../../packages/calc/src/index.js';
+import { doesTypeExpressionMatch } from '../../../packages/calc/src/supportCompatibility.js';
+import {
+  hydrateCompactTree, registerBaseItems, registerGemsData, registerPoe2RunesData,
+  registerTreeData, type CompactBaseItemsPayload, type CompactGemEntry,
+  type CompactGemsPayload, type CompactTreePayload,
+} from '../../../packages/data/src/index.js';
+import { ORACLE_BENCHMARKS } from './benchmarks.js';
+
+const run = promisify(execFile);
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const DATA = path.join(ROOT, 'apps/web/public/data');
+const RUNNER = fileURLToPath(new URL('../lua/run_oracle_batch.lua', import.meta.url));
+const VERSIONS = { poe1: '3_30', poe2: '0_5' } as const;
+const MODES = ['skills', 'supports', 'mechanics'] as const;
+type Mode = typeof MODES[number];
+
+interface Options {
+  game: GameId | 'both';
+  mode: Mode | 'all';
+  concurrency: number;
+  limit?: number;
+  out?: string;
+  mdOut?: string;
+}
+
+export interface Effect {
+  skillId: string;
+  name: string;
+  support: boolean;
+  gemId?: string;
+  variantId?: string;
+  level?: number;
+  weaponTypes: string[];
+  dualWield?: boolean;
+  differentWeapons?: boolean;
+  shield?: boolean;
+  unarmed?: boolean;
+}
+
+interface Weapon {
+  name: string;
+  type: string;
+  oneHand: boolean;
+  damage: number;
+  level: number;
+}
+
+interface Catalog {
+  effects: Effect[];
+  weapons: Weapon[];
+}
+
+interface Equipment {
+  main?: Weapon;
+  off?: Weapon;
+}
+
+interface MatrixGem {
+  entry: CompactGemEntry;
+  effect: Effect;
+  skillIds: string[];
+}
+
+interface Probe {
+  id: string;
+  game: GameId;
+  mode: Mode;
+  name: string;
+  pattern: string;
+  xml?: string;
+  skip?: string;
+  expectedSkills?: string[];
+  expectedWebSkill?: string;
+  supportIds?: string[];
+  baseline?: { id: string; xml: string };
+  reservation?: boolean;
+}
+
+type Metrics = Partial<Record<Metric, number>>;
+interface OracleRecord extends Metrics {
+  id: string;
+  ok: boolean;
+  error?: string;
+  disabled?: string;
+  skillId?: string;
+  skillName?: string;
+  part?: string;
+  minion?: boolean;
+  supports?: string[];
+}
+
+function xmlEscape(text: string) {
+  return text.replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;',
+  })[character]!);
+}
+
+function xmlAttributes(attributes: Record<string, string | number | undefined>) {
+  return Object.entries(attributes)
+    .filter((entry): entry is [string, string | number] => entry[1] !== undefined)
+    .map(([key, value]) => `${key}="${xmlEscape(String(value))}"`)
+    .join(' ');
+}
+
+function normalize(value: string) {
+  return value.toLowerCase().replace(/\bsupport$/i, '').replace(/[^a-z0-9]/g, '');
+}
+
+function resolveGem(game: GameId, entry: CompactGemEntry, catalog: Catalog): MatrixGem | undefined {
+  const aliases = new Set([entry.id.replace(/^poe[12]_/, ''), ...(entry.altIds ?? [])].map(normalize));
+  const name = normalize(entry.en);
+  const matches = catalog.effects.filter(effect => {
+    if (effect.support !== (entry.cat === 'support')) return false;
+    return [effect.skillId, effect.variantId, effect.gemId?.split('/').at(-1)]
+      .some(value => value && aliases.has(normalize(value)));
+  });
+  const byScore = (effect: Effect) => Number(normalize(effect.name) === name) * 2 + Number(Boolean(effect.gemId)) * 4;
+  matches.sort((left, right) => byScore(right) - byScore(left));
+  // An exact-name fallback is safe only when upstream has a unique matching gem.
+  const named = catalog.effects.filter(effect => effect.gemId &&
+    effect.support === (entry.cat === 'support') && normalize(effect.name) === name);
+  const effect = matches[0] ?? (named.length === 1 ? named[0] : undefined);
+  if (!effect) return undefined;
+  const skillIds = [effect.skillId, ...matches.filter(candidate =>
+    !candidate.gemId && normalize(candidate.name) === name).map(candidate => candidate.skillId)];
+  // PoE 2 crossbow gems grant a load action and a separate firing skill.
+  if (game === 'poe2' && effect.name.startsWith('Load ')) {
+    skillIds.push(effect.skillId.replace('AmmoPlayer', 'Player'));
+  }
+  return { entry, effect, skillIds };
+}
+
+export function selectWeapon(
+  effect: Effect, tags: readonly string[], weapons: readonly Weapon[], support?: Effect,
+): Equipment | undefined {
+  const attack = tags.includes('attack');
+  const allowed = (type: string) => [effect, support].every(source =>
+    !source?.weaponTypes.length || source.weaponTypes.includes(type));
+  const unarmed = effect.unarmed || (effect.weaponTypes.length === 1 && effect.weaponTypes[0] === 'None');
+  const candidates = weapons.filter(weapon => weapon.level <= 90);
+  const shield = effect.shield ? candidates.filter(weapon => weapon.type === 'Shield')
+    .sort((left, right) => Math.abs(60 - left.level) - Math.abs(60 - right.level))[0] : undefined;
+  if (effect.shield && !shield) return undefined;
+  if (unarmed) return allowed('None') ? { off: shield } : undefined;
+  const preferred = !attack || tags.includes('wand') ? 'Wand' : tags.includes('bow') ? 'Bow' :
+    tags.includes('crossbow') || tags.includes('ammunition') ? 'Crossbow' :
+    tags.includes('spear') ? 'Spear' : tags.includes('quarterstaff') ? 'Staff' : 'One Hand Sword';
+  const rank = (weapon: Weapon) => Number(weapon.type.replace('Handed', 'Hand') === preferred);
+  const compatible = candidates.filter(weapon =>
+    weapon.type !== 'Shield' && allowed(weapon.type) &&
+    (!attack || weapon.damage > 0) && (!(effect.dualWield || shield) || weapon.oneHand));
+  compatible.sort((left, right) => rank(right) - rank(left) ||
+    Math.abs(60 - left.level) - Math.abs(60 - right.level) ||
+    right.damage - left.damage || left.name.localeCompare(right.name));
+  for (const main of compatible) {
+    if (!effect.dualWield) return { main, off: shield };
+    const off = compatible.find(weapon => !effect.differentWeapons || weapon.type !== main.type);
+    if (off) return { main, off };
+  }
+  return allowed('None') && !effect.dualWield && effect.weaponTypes.length > 0 ? { off: shield } : undefined;
+}
+
+export interface ProbeGroup {
+  gems: Array<{ effect: Effect; name: string }>;
+  active?: number;
+  includeInFullDPS?: boolean;
+  firingCrossbow?: boolean;
+}
+
+export function buildProbeXml(
+  game: GameId, groups: ProbeGroup[], equipment: Equipment, options: {
+    mainGroup?: number;
+    items?: Array<{ slot: string; text: string }>;
+    config?: Record<string, number | boolean | string>;
+  } = {},
+) {
+  const poe2 = game === 'poe2';
+  const root = poe2 ? 'PathOfBuilding2' : 'PathOfBuilding';
+  const items = [
+    ...([['Weapon 1', equipment.main], ['Weapon 2', equipment.off]] as const)
+      .flatMap(([slot, base]) => base ? [{ slot, text: `Rarity: NORMAL\n${base.name}\nImplicits: 0` }] : []),
+    { slot: 'Amulet', text: `Rarity: RARE\nMatrix Attributes\n${poe2 ? 'Azure' : 'Paua'} Amulet\nImplicits: 0\n+400 to all Attributes` },
+    ...(options.items ?? []),
+  ];
+  const skillXml = groups.map(group => {
+    const gems = group.gems.map(({ effect, name }) => `<Gem ${xmlAttributes({
+      gemId: effect.gemId, variantId: effect.variantId, skillId: effect.skillId,
+      nameSpec: name, level: effect.level ?? 20, quality: 0, enabled: 'true',
+      enableGlobal2: group.firingCrossbow ? 'true' : undefined,
+    })}/>`).join('\n');
+    return `<Skill ${xmlAttributes({
+      enabled: 'true', slot: 'Body Armour', mainActiveSkill: group.active ?? 1,
+      mainActiveSkillCalcs: group.active ?? 1, set1: 'true', set2: 'true',
+      includeInFullDPS: group.includeInFullDPS ? 'true' : undefined,
+    })}>
+      ${gems}
+    </Skill>`;
+  }).join('\n');
+  const inputs = Object.entries(options.config ?? {}).map(([name, value]) =>
+    `<Input ${xmlAttributes({ name, [typeof value === 'boolean' ? 'boolean' : typeof value]: String(value) })}/>`,
+  ).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<${root}>
+  <Build level="90" targetVersion="${poe2 ? '0_1' : '3_0'}" className="${poe2 ? 'Sorceress' : 'Witch'}" ascendClassName="None" bandit="None" mainSocketGroup="${options.mainGroup ?? 1}"/>
+  <Tree activeSpec="1"><Spec treeVersion="${VERSIONS[game]}" classId="${poe2 ? 7 : 3}" ${poe2 ? 'classInternalId="7"' : ''} ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0"><SkillSet id="1">
+    ${skillXml}
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    ${items.map(({ text }, index) => `<Item id="${index + 1}">\n${xmlEscape(text)}\n</Item>`).join('\n')}
+    <ItemSet id="1">${items.map(({ slot }, index) => `<Slot name="${xmlEscape(slot)}" itemId="${index + 1}"/>`).join('')}</ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">${inputs}</ConfigSet></Config>
+</${root}>`;
+}
+
+function linked(gems: MatrixGem[], active = 1): ProbeGroup {
+  return {
+    gems: gems.map(({ effect, entry }) => ({ effect, name: entry.en })),
+    active,
+    firingCrossbow: gems[0]?.effect.name.startsWith('Load '),
+  };
+}
+
+function skillPattern(gem: CompactGemEntry) {
+  const tags = gem.tags;
+  if (tags.includes('ammunition')) return 'Crossbow ammunition';
+  if (tags.includes('meta') || tags.includes('trigger')) return 'Triggered or item-granted skills';
+  if (gem.mb || tags.includes('minion')) return 'Minion skills';
+  if (tags.includes('damage_over_time')) return 'Damage over time';
+  if (tags.includes('attack') && gem.asm !== undefined && gem.asm !== 1) return 'Attack speed multipliers';
+  if (tags.includes('attack')) return 'Weapon attacks';
+  return tags.includes('spell') ? 'Spells' : 'Other skills';
+}
+
+function skillProbes(game: GameId, entries: CompactGemEntry[], catalog: Catalog, gems: Map<string, MatrixGem>): Probe[] {
+  return entries.filter(entry => entry.cat === 'active').map(entry => {
+    const probe: Probe = { id: `skill-${entry.id}`, game, mode: 'skills', name: entry.en, pattern: skillPattern(entry) };
+    const gem = gems.get(entry.id);
+    if (!gem) return { ...probe, skip: 'No matching upstream skill or gem ID' };
+    const equipment = selectWeapon(gem.effect, entry.tags, catalog.weapons);
+    if (!equipment) return { ...probe, skip: 'No compatible weapon loadout' };
+    const reservation = game === 'poe2' && Boolean(entry.sr);
+    return {
+      ...probe, reservation, expectedSkills: gem.skillIds, expectedWebSkill: entry.en,
+      xml: buildProbeXml(game, [linked([gem])], equipment, reservation ? {
+        items: [{ slot: 'Body Armour', text: 'Rarity: RARE\nMatrix Spirit\nSilk Robe\nImplicits: 0\n+250 to Spirit' }],
+      } : {}),
+    };
+  });
+}
+
+// Fixed, ordered samples of commonly linked damage, speed, trigger, ailment and minion supports.
+const SUPPORTS = {
+  poe1: [
+    'Faster Attacks', 'Multistrike', 'Elemental Damage with Attacks', 'Inspiration', 'Trinity',
+    'Greater Multiple Projectiles', 'Returning Projectiles', 'Mirage Archer', 'Barrage', 'Pierce',
+    'Chain', 'Fork', 'Added Cold Damage', 'Added Lightning Damage', 'Added Fire Damage', 'Brutality',
+    'Vicious Projectiles', 'Vile Toxins', 'Chance to Poison', 'Deadly Ailments', 'Unbound Ailments',
+    'Swift Affliction', 'Void Manipulation', 'Withering Touch', 'Melee Physical Damage', 'Fortify',
+    'Ruthless', 'Close Combat', 'Impale', 'Pulverise', 'Trauma', 'Lifetap', 'Increased Critical Strikes',
+    'Increased Critical Damage', 'Cast On Critical Strike', 'Cast while Channelling', 'Spellslinger',
+    'Faster Casting', 'Spell Echo', 'Unleash', 'Controlled Destruction', 'Elemental Focus',
+    'Fire Penetration', 'Cold Penetration', 'Lightning Penetration', 'Combustion', 'Concentrated Effect',
+    'Efficacy', 'Empower', 'Minion Damage', 'Minion Speed', 'Feeding Frenzy', 'Predator', 'Meat Shield',
+    'Blastchain Mine', 'Trap', 'Spell Totem',
+  ],
+  poe2: [
+    'Rapid Attacks I', 'Rapid Attacks II', 'Rapid Casting I', 'Rapid Casting II', 'Rapid Casting III',
+    'Brutality I', 'Brutality II', 'Brutality III', 'Heft', 'Close Combat I', 'Close Combat II',
+    'Rage I', 'Rage II', 'Rage III', 'Execute I', 'Execute II', 'Execute III', 'Ambush',
+    'Inexorable Critical I', 'Inexorable Critical II', 'Supercritical', 'Pinpoint Critical',
+    'Multishot I', 'Multishot II', 'Pierce I', 'Pierce II', 'Chain I', 'Chain II',
+    'Projectile Acceleration I', 'Projectile Acceleration II', 'Concentrated Area',
+    'Magnified Area I', 'Magnified Area II', 'Spell Echo', 'Controlled Destruction',
+    'Fire Penetration I', 'Fire Penetration II', 'Cold Penetration', 'Lightning Penetration',
+    'Fire Attunement', 'Cold Attunement', 'Lightning Attunement', 'Immolate', 'Poison I', 'Poison II',
+    'Deadly Poison I', 'Deadly Poison II', 'Withering Touch', 'Minion Mastery', 'Minion Instability',
+    'Minion Splash I', 'Minion Splash II', 'Minion Pact I', 'Hulking Minions', 'Crazed Minions',
+    'Feeding Frenzy I', 'Last Gasp', 'Elemental Armament II',
+  ],
+} as const;
+
+function supportMatches(support: CompactGemEntry, active: CompactGemEntry) {
+  const playerTypes = new Set(active.stypes?.map(type => type.toLowerCase()));
+  const minionTypes = new Set(active.mstypes?.map(type => type.toLowerCase()));
+  const required = !support.reqTypes?.length || doesTypeExpressionMatch(support.reqTypes, playerTypes, minionTypes);
+  return required && (!support.excTypes?.length ||
+    !doesTypeExpressionMatch(support.excTypes, playerTypes, minionTypes));
+}
+
+function supportProbes(game: GameId, catalog: Catalog, gems: Map<string, MatrixGem>): Probe[] {
+  const values = [...gems.values()];
+  const names = new Map<string, MatrixGem>();
+  for (const gem of values) names.set(`${gem.entry.cat}/${normalize(gem.entry.en)}`, gem);
+  const get = (name: string) => names.get(`active/${normalize(name)}`);
+  const canonical = (game === 'poe1'
+    ? ['Heavy Strike', 'Lightning Arrow', 'Fireball', 'Spark', 'Ice Nova', 'Raise Zombie', 'Summon Skeletons', 'Puncture', 'Toxic Rain', 'Cyclone']
+    : ['Mace Strike', 'Lightning Arrow', 'Fireball', 'Spark', 'Ice Nova', 'Skeletal Warrior', 'Raise Zombie', 'Earthquake', 'Rapid Shot'])
+    .flatMap(name => get(name) ?? []);
+  const candidates = [...new Set([...canonical, ...values.filter(({ entry, effect }) =>
+    entry.cat === 'active' && effect.gemId && (entry.bd || entry.am || entry.mb))])];
+  return SUPPORTS[game].map(name => {
+    const probe: Probe = { id: `support-${game}-${normalize(name)}`, name, game, mode: 'supports', pattern: 'Linked support effects' };
+    const slinger = name === 'Spellslinger' && game === 'poe1';
+    const support = slinger ? get(name) : names.get(`support/${normalize(name)}`);
+    const trigger = slinger || (game === 'poe1' && name.startsWith('Cast '));
+    if (!support || (support.entry.cat !== 'support' && !slinger)) {
+      return { ...probe, skip: 'Support absent in the current catalog' };
+    }
+    const payload = trigger ? get('Fireball') : undefined;
+    const source = trigger ? get(slinger ? 'Frenzy' : 'Cyclone') : undefined;
+    const pact = name === 'Minion Pact I';
+    const preferred = support.entry.tags.includes('minion') && !pact ? [...candidates].sort((left, right) =>
+      Number(Boolean(right.entry.mb)) - Number(Boolean(left.entry.mb))) : candidates;
+    const active = payload ?? preferred.find(gem => supportMatches(support.entry, gem.entry) &&
+      selectWeapon(gem.effect, gem.entry.tags, catalog.weapons, support.effect));
+    if (!active || (trigger && !source)) return { ...probe, skip: 'No compatible canonical active skill' };
+    const weaponSkill = source ?? active;
+    const equipment = selectWeapon(weaponSkill.effect, slinger ? ['attack', 'wand'] : weaponSkill.entry.tags,
+      catalog.weapons, support.effect);
+    if (!equipment) return { ...probe, skip: 'No compatible weapon loadout' };
+    const base = slinger ? [linked([source!]), linked([active])] : [linked(source ? [source, active] : [active], source ? 2 : 1)];
+    const linkedGroups = slinger ? [base[0]!, linked([support, active], 2)] :
+      [linked(source ? [source, active, support] : [active, support], source ? 2 : 1)];
+    const companion = pact ? get('Skeletal Warrior') : undefined;
+    if (companion) {
+      base.push(linked([companion]));
+      linkedGroups.push(linked([companion]));
+    }
+    const options = { mainGroup: slinger ? 2 : 1, config: /^(?:Execute|Ambush)\b/.test(name)
+      ? { [name === 'Ambush' ? 'conditionEnemyFullLife' : 'conditionEnemyLowLife']: true } : undefined };
+    return {
+      ...probe, pattern: trigger ? 'Trigger supports' : probe.pattern,
+      xml: buildProbeXml(game, linkedGroups, equipment, options),
+      baseline: { id: `${probe.id}-baseline`, xml: buildProbeXml(game, base, equipment, options) },
+      expectedSkills: active.skillIds, expectedWebSkill: active.entry.en,
+      supportIds: trigger ? undefined : support.skillIds,
+    };
+  });
+}
+
+const MECHANIC_BENCHMARKS = {
+  poe1: [
+    ['poe1_tornado_shot_gloves_secondary_proj', 'Pseudo-links and projectile parts'],
+    ['poe1_spectre_naval_officer_warlord', 'Configured support spectres'],
+    ['poe1_animate_guardian_kingmaker_tyrant', 'Animate Guardian equipment'],
+    ['poe1_unique_crystallised_omniscience_ele_pen_res', 'Attribute conversion'],
+    ['poe1_glacial_hammer_trauma_100pct_asm', 'Trauma stacks'],
+    ['poe1_coc_trigger_cdr_ice_nova', 'Trigger rate'],
+    ['poe1_v054_ir_shrine_spellslinger_deathmarked', 'Trigger rate'],
+    ['poe1_tornadoshot_80pct_asm_boots_tailwind', 'Attack speed multipliers'],
+    ['poe1_kernel_ambidexterity_alternating_dual_wield', 'Attack speed multipliers'],
+  ],
+  poe2: [
+    ['poe2_weapon_set2_passives_swap', 'Weapon set passives'],
+    ['poe2_keystone_giants_blood_2h_shield', "Giant's Blood"],
+    ['poe2_crossbow_additional_bolt_instant_reload', 'Crossbow reload'],
+    ['poe2_sorc_archmage_spark_spirit', 'Spirit reservation'],
+    ['poe2_keystone_chaos_inoculation_es', 'Energy shield and Chaos Inoculation'],
+    ['poe2_kernel_f4_incoming_evade_deflection', 'Deflection'],
+    ['poe2_cross_weapon_set_sigil_of_power', 'Weapon set passives'],
+    ['poe2_keystone_hollow_palm_weapon_set2_unarmed', 'Unarmed weapon set'],
+  ],
+} as const;
+
+function mechanicProbes(game: GameId, catalog: Catalog, gems: Map<string, MatrixGem>): Probe[] {
+  const probes: Probe[] = MECHANIC_BENCHMARKS[game].map(([id, pattern]) => {
+    const benchmark = ORACLE_BENCHMARKS.find(entry => entry.id === id && entry.game === game);
+    if (!benchmark) throw new Error(`Missing mechanic benchmark ${id}`);
+    return { id: `mechanic-${id}`, game, mode: 'mechanics', name: benchmark.title, pattern, xml: benchmark.xml };
+  });
+  const add = (id: string, name: string, pattern: string, xml: string) =>
+    probes.push({ id: `mechanic-${game}-${id}`, game, mode: 'mechanics', name, pattern, xml });
+  const get = (name: string) => {
+    const gem = [...gems.values()].find(candidate => candidate.entry.en.toLowerCase() === name.toLowerCase());
+    if (!gem) throw new Error(`Missing mechanic gem ${name} for ${game}`);
+    return gem;
+  };
+  if (game === 'poe1') {
+    for (const name of ['Cyclone', 'Blade Flurry', 'Heavy Strike']) {
+      const gem = get(name);
+      const equipment = selectWeapon(gem.effect, gem.entry.tags, catalog.weapons)!;
+      add(normalize(name), name, 'Attack speed multipliers', buildProbeXml(game, [linked([gem])], equipment, {
+        config: { customMods: '25% increased Attack Speed\n10% increased Action Speed' },
+      }));
+    }
+    const spell = get('Fireball');
+    const channel = get('Cyclone');
+    const trigger = get('Cast while Channelling');
+    const gear = selectWeapon(channel.effect, channel.entry.tags, catalog.weapons)!;
+    add('cwc', 'Cyclone Cast while Channelling Fireball', 'Trigger rate',
+      buildProbeXml(game, [linked([channel, spell, trigger], 2)], gear));
+    const wand = selectWeapon(spell.effect, spell.entry.tags, catalog.weapons)!;
+    add('kalandra', "Kalandra's Touch mirrored ring", 'Mirrored ring', buildProbeXml(game, [linked([spell])], wand, {
+      items: [
+        { slot: 'Ring 1', text: 'Rarity: RARE\nMatrix Ring\nCoral Ring\nImplicits: 0\n+55 to maximum Life\n+25 to Intelligence' },
+        { slot: 'Ring 2', text: "Rarity: UNIQUE\nKalandra's Touch\nRing\nImplicits: 0\nReflects opposite Ring" },
+      ],
+    }));
+  } else {
+    const weaponSet = probes.find(probe => probe.id.endsWith('weapon_set2_passives_swap'))!;
+    add('weapon-set-1', 'Weapon Set I passive allocation', 'Weapon set passives',
+      weaponSet.xml!.replace('useSecondWeaponSet="true"', 'useSecondWeaponSet="false"'));
+    const spell = get('Fireball');
+    const meta = get('Cast on Critical');
+    const spark = get('Spark');
+    const wand = selectWeapon(spell.effect, spell.entry.tags, catalog.weapons)!;
+    add('cast-on-crit-spirit', 'Cast on Critical Fireball with Spark', 'Spirit reservation and meta gems',
+      buildProbeXml(game, [linked([spark]), linked([meta, spell], 2)], wand, {
+        mainGroup: 2,
+        items: [{ slot: 'Body Armour', text: 'Rarity: RARE\nMatrix Spirit\nSilk Robe\nImplicits: 0\n+250 to Spirit' }],
+      }));
+    const crossbow = probes.find(probe => probe.id.endsWith('crossbow_additional_bolt_instant_reload'))!;
+    add('reload-speed', 'Crossbow additional bolt and 40% increased reload speed', 'Crossbow reload',
+      crossbow.xml!.replace('Loads an additional bolt\n', 'Loads an additional bolt\n40% increased Reload Speed\n'));
+  }
+  return probes;
+}
+
+type Gap = 'SPEED_GAP' | 'DPS_GAP' | 'CRIT_HIT_GAP' | 'COST_RESOURCE_GAP' | 'DEFENCE_GAP' | 'MINOR_GAP' | 'ZERO_VS_NONZERO';
+type Status = Gap | 'PASS' | 'ORACLE_SKIPPED' | 'ERROR';
+
+const METRICS = {
+  Speed: ['SPEED_GAP', 0.02, 0.02],
+  SkillTriggerRate: ['SPEED_GAP', 0.02, 0.02],
+  AverageDamage: ['DPS_GAP', 0.05, 1],
+  AverageHit: ['DPS_GAP', 0.05, 1],
+  TotalDPS: ['DPS_GAP', 0.05, 1],
+  CombinedDPS: ['DPS_GAP', 0.05, 1],
+  FullDPS: ['DPS_GAP', 0.05, 1],
+  IgniteDPS: ['DPS_GAP', 0.05, 1],
+  BleedDPS: ['DPS_GAP', 0.05, 1],
+  TotalPoisonDPS: ['DPS_GAP', 0.05, 1],
+  ImpaleDPS: ['DPS_GAP', 0.05, 1],
+  CritChance: ['CRIT_HIT_GAP', 0.02, 0.05],
+  CritMultiplier: ['CRIT_HIT_GAP', 0.02, 1],
+  HitChance: ['CRIT_HIT_GAP', 0.02, 1],
+  ManaCost: ['COST_RESOURCE_GAP', 0.02, 1],
+  LifeCost: ['COST_RESOURCE_GAP', 0.02, 1],
+  Mana: ['COST_RESOURCE_GAP', 0.02, 1],
+  ManaUnreserved: ['COST_RESOURCE_GAP', 0.02, 1],
+  Spirit: ['COST_RESOURCE_GAP', 0.02, 1],
+  SpiritReserved: ['COST_RESOURCE_GAP', 0.02, 1],
+  SpiritUnreserved: ['COST_RESOURCE_GAP', 0.02, 1],
+  Life: ['DEFENCE_GAP', 0.02, 1],
+  LifeRegen: ['DEFENCE_GAP', 0.02, 0.2],
+  EnergyShield: ['DEFENCE_GAP', 0.02, 1],
+  Armour: ['DEFENCE_GAP', 0.02, 1],
+  Evasion: ['DEFENCE_GAP', 0.02, 1],
+  BlockChance: ['DEFENCE_GAP', 0.02, 1],
+  ChaosResist: ['DEFENCE_GAP', 0.02, 1],
+  FireResist: ['DEFENCE_GAP', 0.02, 1],
+  DeflectionRating: ['DEFENCE_GAP', 0.02, 1],
+  DeflectChance: ['DEFENCE_GAP', 0.02, 1],
+  Str: ['DEFENCE_GAP', 0.02, 1],
+  Dex: ['DEFENCE_GAP', 0.02, 1],
+  Int: ['DEFENCE_GAP', 0.02, 1],
+  EffectiveMovementSpeedMod: ['DEFENCE_GAP', 0.02, 0.01],
+} as const;
+type Metric = keyof typeof METRICS;
+const OFFENCE = (Object.keys(METRICS) as Metric[]).filter(metric =>
+  ['SPEED_GAP', 'DPS_GAP', 'CRIT_HIT_GAP'].includes(METRICS[metric][0]) ||
+  metric === 'ManaCost' || metric === 'LifeCost');
+const DAMAGE = OFFENCE.filter(metric => METRICS[metric][0] === 'DPS_GAP');
+const MARGINAL = OFFENCE.filter(metric => METRICS[metric][0] !== 'CRIT_HIT_GAP' ||
+  metric === 'CritChance' || metric === 'CritMultiplier');
+
+interface Difference {
+  metric: Metric;
+  oracle: number;
+  web: number;
+  relative: number | null;
+  signedAbsolute: number;
+  gap: Gap | null;
+  zeroMismatch: boolean;
+  comparison: 'direct' | 'support-factor';
+}
+
+export function classify(oracle: Metrics, web: Metrics, metrics: readonly Metric[],
+  baseline?: { oracle: Metrics; web: Metrics }): {
+    differences: Difference[]; gaps: Gap[]; status: Status;
+  } {
+  const differences: Difference[] = [];
+  for (const metric of metrics) {
+    let expected = oracle[metric];
+    let actual = web[metric];
+    if (expected === undefined || actual === undefined) continue;
+    const [family, threshold, absolute] = METRICS[metric];
+    const beforeOracle = baseline?.oracle[metric];
+    const beforeWeb = baseline?.web[metric];
+    const marginal = beforeOracle !== undefined && beforeWeb !== undefined && beforeOracle > 0 && beforeWeb > 0;
+    if (marginal) {
+      expected /= beforeOracle;
+      actual /= beforeWeb;
+    }
+    const signedAbsolute = actual - expected;
+    const relative = expected !== 0 ? signedAbsolute / Math.abs(expected) : null;
+    const zeroMismatch = expected === 0 && actual > 0 || actual === 0 && expected > 0;
+    const differs = Math.abs(signedAbsolute) > (marginal ? 0.002 : absolute) && (relative === null || Math.abs(relative) > 0.02 + 1e-12);
+    const gap = zeroMismatch ? 'ZERO_VS_NONZERO' : differs ?
+      (relative === null || Math.abs(relative) > threshold + 1e-12 ? family : 'MINOR_GAP') : null;
+    differences.push({ metric, oracle: expected, web: actual, relative, signedAbsolute, gap, zeroMismatch,
+      comparison: marginal ? 'support-factor' : 'direct' });
+  }
+  const gaps = [...new Set(differences.flatMap(({ gap, metric }) => gap === 'ZERO_VS_NONZERO'
+    ? [gap, METRICS[metric][0]] : gap ? [gap] : []))];
+  const priority = ['ZERO_VS_NONZERO', 'SPEED_GAP', 'DPS_GAP', 'CRIT_HIT_GAP',
+    'COST_RESOURCE_GAP', 'DEFENCE_GAP', 'MINOR_GAP'] as const;
+  return { differences, gaps, status: priority.find(gap => gaps.includes(gap)) ?? 'PASS' };
+}
+
+function oracleMetrics(record: OracleRecord): Metrics {
+  return {
+    ...record,
+    CritMultiplier: record.CritMultiplier === undefined ? undefined :
+      record.CritMultiplier > 10 ? record.CritMultiplier : record.CritMultiplier * 100,
+    TotalDPS: record.TotalDPS ?? 0,
+    CombinedDPS: record.CombinedDPS ?? 0,
+    IgniteDPS: record.IgniteDPS ?? 0,
+    BleedDPS: record.BleedDPS ?? 0,
+    TotalPoisonDPS: record.TotalPoisonDPS ?? 0,
+    ImpaleDPS: record.ImpaleDPS ?? 0,
+    SkillTriggerRate: record.SkillTriggerRate ?? 0,
+    ManaCost: record.ManaCost ?? 0,
+    LifeCost: record.LifeCost ?? 0,
+    SpiritReserved: record.SpiritReserved ?? (record.Spirit !== undefined && record.SpiritUnreserved !== undefined
+      ? record.Spirit - record.SpiritUnreserved : undefined),
+  };
+}
+
+function webMetrics({ offence, defence }: CalcOutput): Metrics {
+  return {
+    Speed: offence.speed, SkillTriggerRate: offence.triggerRate ?? 0,
+    AverageDamage: offence.averageHit * offence.hitChance / 100, AverageHit: offence.averageHit,
+    TotalDPS: offence.hitDps, CombinedDPS: offence.totalDps, FullDPS: offence.fullDps ?? 0,
+    IgniteDPS: offence.igniteDps, BleedDPS: offence.bleedDps, TotalPoisonDPS: offence.poisonDps,
+    ImpaleDPS: offence.impaleDps ?? 0, CritChance: offence.critChance,
+    CritMultiplier: offence.critMultiplier, HitChance: offence.hitChance,
+    ManaCost: offence.manaCost, LifeCost: offence.lifeCost ?? 0,
+    Life: defence.life, LifeRegen: defence.lifeRegen, EnergyShield: defence.energyShield,
+    Mana: defence.mana, ManaUnreserved: defence.manaUnreserved,
+    Spirit: defence.spirit, SpiritReserved: defence.spiritReserved, SpiritUnreserved: defence.spiritUnreserved,
+    Armour: defence.armour, Evasion: defence.evasion, Str: defence.str, Dex: defence.dex, Int: defence.int,
+    EffectiveMovementSpeedMod: defence.movementSpeedPct / 100,
+    DeflectionRating: defence.deflectionRating ?? 0, DeflectChance: defence.deflectChance ?? 0,
+    ChaosResist: defence.chaosResist, FireResist: defence.fireResist, BlockChance: defence.blockChance,
+  };
+}
+
+interface Result {
+  id: string;
+  game: GameId;
+  mode: Mode;
+  name: string;
+  pattern: string;
+  status: Status;
+  reason?: string;
+  oracle?: OracleRecord;
+  web?: Metrics;
+  webSkill?: string;
+  baseline?: { oracle: OracleRecord; web: Metrics };
+  gaps?: Gap[];
+  differences?: Difference[];
+}
+
+function evaluate(probe: Probe, records: Map<string, OracleRecord>): Result {
+  const { id, game, mode, name, pattern, xml } = probe;
+  const row = { id, game, mode, name, pattern };
+  if (!xml) return { ...row, status: 'ORACLE_SKIPPED', reason: probe.skip };
+  const oracle = records.get(id);
+  if (!oracle?.ok) return { ...row, status: 'ERROR', reason: oracle?.error ?? 'Missing batch result', oracle };
+  const oracleRow = { ...row, oracle };
+  if (oracle.disabled) return { ...oracleRow, status: 'ORACLE_SKIPPED', reason: oracle.disabled };
+  if (probe.expectedSkills && !probe.expectedSkills.includes(oracle.skillId ?? '')) {
+    return { ...oracleRow, status: 'ORACLE_SKIPPED', reason: `Unexpected upstream active effect ${oracle.skillId ?? '(none)'}` };
+  }
+  if (probe.supportIds && !oracle.supports?.some(support => probe.supportIds!.includes(support))) {
+    return { ...oracleRow, status: 'ORACLE_SKIPPED', reason: 'Upstream did not apply the linked support' };
+  }
+  try {
+    const output = calculateBuild(xmlToBuild(xml));
+    const web = webMetrics(output);
+    const webSkill = output.offence.mainSkillName.en;
+    const pairedRow = { ...oracleRow, web, webSkill };
+    const upstream = oracleMetrics(oracle);
+    const oracleDamage = DAMAGE.some(metric => (upstream[metric] ?? 0) > 0);
+    const webDamage = DAMAGE.some(metric => (web[metric] ?? 0) > 0);
+    const differentSkill = probe.expectedWebSkill && normalize(probe.expectedWebSkill) !== normalize(webSkill);
+    const spiritMetrics = ['Spirit', 'SpiritReserved', 'SpiritUnreserved'] as const;
+    if (probe.reservation && !oracleDamage && (!webDamage || differentSkill)) {
+      return { ...pairedRow, ...classify(upstream, web, spiritMetrics) };
+    }
+    if (mode !== 'mechanics' && !oracleDamage && (!webDamage || differentSkill) && !probe.baseline) {
+      return { ...pairedRow, status: 'ORACLE_SKIPPED', reason: 'Upstream selected a non-damaging skill' };
+    }
+    if (differentSkill) {
+      return { ...pairedRow, status: 'ERROR', reason: `WebPoB selected ${webSkill || '(none)'} instead of ${probe.expectedWebSkill}` };
+    }
+    if (probe.baseline) {
+      const rawBase = records.get(probe.baseline.id);
+      if (!rawBase?.ok || rawBase.disabled) {
+        return { ...pairedRow, status: 'ERROR', reason: rawBase?.error ?? rawBase?.disabled ?? 'Missing upstream support baseline' };
+      }
+      if (probe.expectedSkills && !probe.expectedSkills.includes(rawBase.skillId ?? '')) {
+        return { ...pairedRow, status: 'ORACLE_SKIPPED', reason: `Unexpected upstream baseline effect ${rawBase.skillId ?? '(none)'}` };
+      }
+      const baselineOutput = calculateBuild(xmlToBuild(probe.baseline.xml));
+      const base = { oracle: oracleMetrics(rawBase), web: webMetrics(baselineOutput) };
+      return { ...pairedRow, baseline: { oracle: rawBase, web: base.web }, ...classify(upstream, web, MARGINAL, base) };
+    }
+    const metrics = mode === 'mechanics' ? Object.keys(METRICS) as Metric[] :
+      probe.reservation ? [...OFFENCE, ...spiritMetrics] : OFFENCE;
+    return { ...pairedRow, ...classify(upstream, web, metrics) };
+  } catch (error) {
+    return { ...oracleRow, status: 'ERROR', reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function readData<T>(filename: string): T {
+  return JSON.parse(readFileSync(path.join(DATA, filename), 'utf8')) as T;
+}
+
+function registerData(game: GameId) {
+  const payload = readData<CompactGemsPayload>(`${game}-gems.json`);
+  registerGemsData(game, payload);
+  registerTreeData(hydrateCompactTree(readData<CompactTreePayload>(`${game}-tree-${VERSIONS[game]}.json`)));
+  registerBaseItems(readData<CompactBaseItemsPayload>(`${game}-bases.json`));
+  if (game === 'poe2') registerPoe2RunesData(readData('poe2-runes.json'));
+  return payload.gems;
+}
+
+async function upstreamPaths(game: GameId) {
+  const cache = path.join(path.resolve(process.env.WEBPOB_ORACLE_ROOT ?? ROOT), '.cache');
+  const repo = path.join(cache, game === 'poe1' ? 'upstream-pob' : 'upstream-pob2');
+  const cwd = path.join(repo, 'src');
+  const executable = process.env.LUAJIT_BIN ?? path.join(cache, 'luajit-src/src/luajit');
+  const runtime = path.join(repo, 'runtime/lua');
+  const env = {
+    ...process.env,
+    LUA_PATH: `${runtime}/?.lua;${runtime}/?/init.lua;${cwd}/?.lua;;`,
+    LUA_CPATH: `${path.join(cache, 'clibs/?.so')};;`,
+  };
+  const { stdout } = await run('git', ['rev-parse', 'HEAD'], { cwd });
+  return { cwd, executable, env, revision: stdout.trim() };
+}
+
+async function runLua(upstream: Awaited<ReturnType<typeof upstreamPaths>>, arg: string, scratch: string) {
+  await mkdir(scratch, { recursive: true });
+  const { stdout } = await run(upstream.executable, [RUNNER, arg, scratch], {
+    cwd: upstream.cwd, env: upstream.env, maxBuffer: 32 * 1024 * 1024,
+  });
+  // Sprite/data warnings can precede the markers.
+  const start = '__ORACLE_BATCH_START__\n';
+  const begin = stdout.indexOf(start);
+  const end = stdout.lastIndexOf('__ORACLE_BATCH_END__');
+  if (begin === -1 || end < begin) throw new Error(`Incomplete Lua batch output for ${arg}`);
+  return stdout.slice(begin + start.length, end).trim().split('\n').filter(Boolean);
+}
+
+async function runChunk(upstream: Awaited<ReturnType<typeof upstreamPaths>>, probes: Probe[], dir: string) {
+  const files = probes.flatMap(probe => [
+    { id: probe.id, xml: probe.xml! }, ...(probe.baseline ? [probe.baseline] : []),
+  ]);
+  await mkdir(dir, { recursive: true });
+  const manifest = path.join(dir, 'manifest.tsv');
+  const paths = await Promise.all(files.map(async ({ id, xml }, index) => {
+    const file = path.join(dir, `${index}.xml`);
+    await writeFile(file, xml);
+    return `${id}\t${file}`;
+  }));
+  await writeFile(manifest, paths.join('\n'));
+  try {
+    const lines = await runLua(upstream, manifest, path.join(dir, 'pob-user'));
+    return lines.map(line => JSON.parse(line) as OracleRecord);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return files.map(({ id }) => ({ id, ok: false, error: message }));
+  }
+}
+
+function positiveInt(value: string | undefined, flag: string) {
+  if (!value || !/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new Error(`${flag} requires a positive integer`);
+  }
+  return Number(value);
+}
+
+export function parseOptions(args: string[]): Options {
+  const options: Options = { game: 'both', mode: 'all', concurrency: 4 };
+  const flags = args[0] === '--' ? args.slice(1) : args;
+  for (let index = 0; index < flags.length; index += 2) {
+    const flag = flags[index];
+    const value = flags[index + 1];
+    switch (flag) {
+      case '--game':
+        if (value !== 'poe1' && value !== 'poe2' && value !== 'both') throw new Error('Expected --game poe1|poe2|both');
+        options.game = value;
+        break;
+      case '--mode':
+        if (value !== 'skills' && value !== 'supports' && value !== 'mechanics' && value !== 'all') {
+          throw new Error('Expected --mode skills|supports|mechanics|all');
+        }
+        options.mode = value;
+        break;
+      case '--limit': options.limit = positiveInt(value, flag); break;
+      case '--concurrency': options.concurrency = positiveInt(value, flag); break;
+      case '--out':
+      case '--md-out':
+        if (!value || value.startsWith('--')) throw new Error(`${flag} requires a path`);
+        options[flag === '--out' ? 'out' : 'mdOut'] = value;
+        break;
+      default: throw new Error(`Unknown option ${flag}`);
+    }
+  }
+  return options;
+}
+
+function summarize(results: Result[]) {
+  const passed = results.filter(row => row.status === 'PASS').length;
+  const skipped = results.filter(row => row.status === 'ORACLE_SKIPPED').length;
+  const errors = results.filter(row => row.status === 'ERROR').length;
+  const compared = results.length - skipped - errors;
+  const gaps = Object.fromEntries([...new Set(results.flatMap(row => row.gaps ?? []))].sort()
+    .map(gap => [gap, results.filter(row => row.gaps?.includes(gap)).length]));
+  return {
+    total: results.length, compared, passed, skipped, errors, gaps, withGaps: compared - passed,
+    passRate: compared ? passed / compared : null, skipRate: results.length ? skipped / results.length : null,
+  };
+}
+
+function rankGaps(results: Result[]) {
+  const groups = new Map<string, { game: GameId; pattern: string; family: Gap; gap: Gap; examples: Map<string, {
+    id: string; name: string; difference: Difference;
+  }> }>();
+  const magnitude = (diff: Difference) => Math.abs(diff.relative ?? 1);
+  for (const row of results) {
+    for (const diff of row.differences ?? []) {
+      if (!diff.gap || diff.gap === 'MINOR_GAP') continue;
+      const family = METRICS[diff.metric][0];
+      const key = `${row.game}/${row.pattern}/${family}/${diff.gap}`;
+      const group = groups.get(key) ?? {
+        game: row.game, pattern: row.pattern, family, gap: diff.gap, examples: new Map(),
+      };
+      const previous = group.examples.get(row.id)?.difference;
+      if (!previous || magnitude(diff) > magnitude(previous)) {
+        group.examples.set(row.id, { id: row.id, name: row.name, difference: diff });
+      }
+      groups.set(key, group);
+    }
+  }
+  return [...groups.values()].map(group => ({
+    ...group,
+    count: group.examples.size,
+    examples: [...group.examples.values()].sort((a, b) => magnitude(b.difference) - magnitude(a.difference)),
+  })).sort((a, b) => b.count - a.count || a.pattern.localeCompare(b.pattern) || a.family.localeCompare(b.family));
+}
+
+const pct = (value: number | null) => value === null ? '—' : `${(value * 100).toFixed(1)}%`;
+
+function markdown(report: { runtimeSeconds: number; coverage: Array<ReturnType<typeof summarize> & { game: string; mode: string }>;
+  revisions: Record<string, string>; rankedGaps: ReturnType<typeof rankGaps>; results: Result[] }) {
+  const cell = (value: string) => value.replaceAll('|', '\\|').replaceAll('\n', ' ');
+  const reasons = new Map<string, number>();
+  for (const row of report.results) {
+    if (row.status !== 'ERROR' && row.status !== 'ORACLE_SKIPPED') continue;
+    const reason = row.reason?.split('\n')[0] ?? row.status;
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  }
+  return [
+    '# Oracle matrix scan', '',
+    `Runtime ${report.runtimeSeconds.toFixed(1)} s. ${Object.entries(report.revisions).map(([game, revision]) =>
+      `${game} ${revision.slice(0, 12)}`).join(' · ')}.`, '',
+    '| Game | Mode | Total | Compared | Pass | Pass rate | Gaps | Skip | Skip rate | Error |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ...report.coverage.map(row => `| ${row.game} | ${row.mode} | ${row.total} | ${row.compared} | ${row.passed} | ${pct(row.passRate)} | ${row.withGaps} | ${row.skipped} | ${pct(row.skipRate)} | ${row.errors} |`),
+    '', 'Pass rate uses compared probes. Skip rate uses all planned probes.', '',
+    '## Most frequent gap patterns', '',
+    'Support factors use supported ÷ unsupported when both baselines are positive. Patterns group observed differences by probe family.',
+    '', '| Game | Probe family | Metric family | Gap | Probes | Examples (PoB → WebPoB) |',
+    '| --- | --- | --- | --- | ---: | --- |',
+    ...report.rankedGaps.slice(0, 15).map(group =>
+      `| ${group.game} | ${cell(group.pattern)} | ${group.family} | ${group.gap} | ${group.count} | ${group.examples.slice(0, 3).map(({ name, difference }) =>
+        `${cell(name)} (${difference.metric} ${difference.oracle.toPrecision(4)} → ${difference.web.toPrecision(4)})`).join(', ')} |`),
+    '', '## Skip and error reasons', '',
+    ...[...reasons].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([reason, count]) => `- ${count} × ${reason}`),
+    '',
+  ].join('\n');
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log('pnpm oracle:matrix [--game poe1|poe2|both] [--mode skills|supports|mechanics|all] [--limit N] [--concurrency N] [--out PATH] [--md-out PATH]');
+    return;
+  }
+  const options = parseOptions(args);
+  const games: GameId[] = options.game === 'both' ? ['poe1', 'poe2'] : [options.game];
+  const modes: readonly Mode[] = options.mode === 'all' ? MODES : [options.mode];
+  const scratch = await mkdtemp(path.join(tmpdir(), 'webpob-oracle-matrix-'));
+  const start = performance.now();
+  try {
+    const prepare = async (game: GameId) => {
+      const upstream = await upstreamPaths(game);
+      const [line] = await runLua(upstream, '--catalog', path.join(scratch, game, 'catalog'));
+      if (!line) throw new Error(`Empty upstream gem catalog for ${game}`);
+      const catalog = JSON.parse(line) as Catalog;
+      const entries = registerData(game);
+      const gems = new Map(entries.flatMap(entry => {
+        const match = resolveGem(game, entry, catalog);
+        return match ? [[entry.id, match] as const] : [];
+      }));
+      const planned: Record<Mode, () => Probe[]> = {
+        skills: () => skillProbes(game, entries, catalog, gems),
+        supports: () => supportProbes(game, catalog, gems),
+        mechanics: () => mechanicProbes(game, catalog, gems),
+      };
+      const probes = modes.flatMap(mode => planned[mode]().slice(0, options.limit));
+      return { game, upstream, probes };
+    };
+    const plans = [];
+    for (let offset = 0; offset < games.length; offset += options.concurrency) {
+      const group = await Promise.allSettled(games.slice(offset, offset + options.concurrency).map(prepare));
+      for (const plan of group) {
+        if (plan.status === 'rejected') throw plan.reason;
+        plans.push(plan.value);
+      }
+    }
+    const tasks = plans.map(({ game, probes, upstream }) => {
+      const runnable = probes.filter(probe => probe.xml);
+      const chunks = Math.min(options.concurrency, runnable.length);
+      return Array.from({ length: chunks }, (_, index) => () => runChunk(upstream,
+        runnable.filter((_, probeIndex) => probeIndex % chunks === index), path.join(scratch, game, `batch-${index}`)));
+    });
+    const records = new Map<string, OracleRecord>();
+    // Queue jobs round-robin across games so both datasets make progress together.
+    const ordered = Array.from({ length: Math.max(...tasks.map(group => group.length)) }, (_, index) =>
+      tasks.flatMap(group => group[index] ?? [])).flat();
+    let cursor = 0;
+    const workers = await Promise.allSettled(Array.from({ length: Math.min(options.concurrency, ordered.length) }, async () => {
+      for (let task = ordered[cursor++]; task; task = ordered[cursor++]) {
+        for (const record of await task()) records.set(record.id, record);
+      }
+    }));
+    for (const worker of workers) if (worker.status === 'rejected') throw worker.reason;
+    const results = plans.flatMap(({ probes }) => probes.map(probe => evaluate(probe, records)));
+    const coverage = plans.flatMap(({ game }) => modes.map(mode => ({
+      game, mode, ...summarize(results.filter(row => row.game === game && row.mode === mode)),
+    })));
+    const report = {
+      runtimeSeconds: (performance.now() - start) / 1000,
+      revisions: Object.fromEntries(plans.map(({ game, upstream }) => [game, upstream.revision])),
+      summary: summarize(results), coverage, rankedGaps: rankGaps(results), results,
+    };
+    for (const [filename, output] of [
+      [options.out, () => `${JSON.stringify(report, null, 2)}\n`],
+      [options.mdOut, () => markdown(report)],
+    ] as const) {
+      if (!filename) continue;
+      await mkdir(path.dirname(path.resolve(filename)), { recursive: true });
+      await writeFile(filename, output());
+    }
+    for (const row of coverage) {
+      console.log(`${row.game} ${row.mode}: ${row.total} probes, ${row.passed} pass (${pct(row.passRate)}), ${row.withGaps} gaps, ${row.skipped} skipped, ${row.errors} errors`);
+    }
+    console.log(`${report.summary.total} probes in ${report.runtimeSeconds.toFixed(1)}s`);
+    if (report.summary.compared === 0 && report.summary.errors > 0) process.exitCode = 1;
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
