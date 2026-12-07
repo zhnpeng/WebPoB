@@ -69,12 +69,15 @@ describe('Timeless finder search readiness', () => {
   it.each([0, 1, -1])('blocks unqualified searches at minimum %s', minimum => {
     expect(evaluateTimelessSearchGuard({ ...empty, minimum, exactSeed: ' ', requiredAscendancy: ' ' })).toEqual({ allowed: false, reason: 'missing_desired_mods' });
   });
-  it('permits exact seed inspection without criteria and preserves a qualified minimum', () => {
-    expect(evaluateTimelessSearchGuard({ ...empty, minimum: 5, exactSeed: '104' })).toEqual({ allowed: true, effectiveMinTotalWeight: 0 });
+  it('permits exact seed inspection without criteria while flagging overridden positive minimum', () => {
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum: 0, exactSeed: '104' })).toEqual({ allowed: true, effectiveMinTotalWeight: 0 });
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum: 5, exactSeed: '104' })).toEqual({ allowed: true, effectiveMinTotalWeight: 0, overriddenMinimum: 5 });
     expect(evaluateTimelessSearchGuard({ ...empty, minimum: 5, exactSeed: '104', desired: nonPositive })).toEqual({ allowed: true, effectiveMinTotalWeight: 5 });
   });
-  it.each([1, 0, -1])('permits ascendancy-only searches at minimum %s', minimum => {
-    expect(evaluateTimelessSearchGuard({ ...empty, minimum, requiredAscendancy: '123' })).toEqual({ allowed: true, effectiveMinTotalWeight: Math.min(minimum, 0) });
+  it('preserves positive minimum on ascendancy-only searches and allows non-positive minimum', () => {
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum: 5, requiredAscendancy: '123' })).toEqual({ allowed: false, reason: 'no_positive_weight_for_minimum' });
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum: 0, requiredAscendancy: '123' })).toEqual({ allowed: true, effectiveMinTotalWeight: 0 });
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum: -1, requiredAscendancy: '123' })).toEqual({ allowed: true, effectiveMinTotalWeight: -1 });
   });
   it('requires a positive weight only for positive minimum scores', () => {
     expect(evaluateTimelessSearchGuard({ ...empty, minimum: 1, desired: nonPositive })).toEqual({ allowed: false, reason: 'no_positive_weight_for_minimum' });
@@ -110,13 +113,34 @@ describe('Timeless finder search readiness', () => {
   it('detects all supported jewel families from generated item text', () => {
     const build = createEmptyBuild('poe1');
     const socket = { nodeId: 1, label: '', allocated: true, allocatedNotableCount: 2, totalNotableCount: 14 };
-    for (const jewel of listTimelessFinderJewels('en')) {
+    const jewels = listTimelessFinderJewels('en');
+    for (const jewel of jewels) {
       const conqueror = jewel.conquerors[0]!.id;
       const parsed = parseItemText(buildTimelessJewelItemText({ jewelKey: jewel.id, seed: jewel.minSeed, conqueror }), 'seed', 'poe1')!;
       build.items.seed = parsed;
       build.tree.socketedJewels = { 1: 'seed' };
-      expect(detectEquippedTimelessJewel(build, [socket])).toEqual({ socketNodeId: 1, jewelKey: jewel.id, conqueror });
+      expect(detectEquippedTimelessJewel(build, [socket], undefined, jewels)).toEqual({ socketNodeId: 1, jewelKey: jewel.id, conqueror });
     }
+  });
+  it.each([
+    ['Militant Faith', 'militantFaith', 'Venarius', 'Carved to glorify 2000 new faithful converted by High Templar Venarius'],
+    ['Glorious Vanity', 'gloriousVanity', 'Zerphi', 'Bathed in the blood of 100 sacrificed in the name of Zerphi'],
+    ['Lethal Pride', 'lethalPride', 'Kiloava', 'Commanded leadership over 10000 warriors under Kiloava'],
+    ['Brutal Restraint', 'brutalRestraint', 'Deshret', 'Denoted service of 500 dekhara in the akhara of Deshret'],
+    ['Elegant Hubris', 'elegantHubris', 'Chitus', 'Commissioned 2000 coins to commemorate Chitus'],
+    ['Heroic Tragedy', 'heroicTragedy', 'Olroth', 'Remembrancing 100 songworthy deeds by the line of Olroth'],
+  ] as const)('detects equipped legacy %s (%s) without silently substituting a modern conqueror', (name, jewelKey, legacyConqueror, line) => {
+    const build = createEmptyBuild('poe1');
+    const socket = { nodeId: 1, label: '', allocated: true, allocatedNotableCount: 2, totalNotableCount: 14 };
+    const jewels = listTimelessFinderJewels('en');
+    build.items.legacy = { ...item, id: 'legacy', name, explicits: [line] };
+    build.tree.socketedJewels = { 1: 'legacy' };
+    expect(detectEquippedTimelessJewel(build, [socket], undefined, jewels)).toEqual({
+      socketNodeId: 1,
+      jewelKey,
+      conqueror: 'any',
+      legacyConqueror,
+    });
   });
 });
 
