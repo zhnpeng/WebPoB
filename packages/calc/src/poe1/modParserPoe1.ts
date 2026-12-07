@@ -2185,13 +2185,14 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('DualWieldBonusesDoubled', 'FLAG', true, src)],
   },
   {
-    pattern: /^Deal (\d+)% more Damage with Hits and Ailments to Rare and Unique Enemies for each second they've ever been in your Presence, up to a maximum of (\d+)%$/i,
+    pattern: /^Deal (\d+)% more Damage with Hits and Ailments to Rare and Unique Enemies for (?:each second|every (\d+) seconds?) they've ever been in your Presence, up to a maximum of (\d+)%$/i,
     build: (m, src) => {
       const perSec = Number(m[1]);
-      const maxPct = Number(m[2]);
+      const interval = Number(m[2] ?? 1);
+      const maxPct = Number(m[3]);
       const tags = [
         { type: 'Condition' as const, var: 'EnemyRareOrUnique' },
-        { type: 'Multiplier' as const, var: 'PresenceSeconds', limit: Math.floor(maxPct / Math.max(1, perSec)) },
+        { type: 'Multiplier' as const, var: 'PresenceSeconds', ...(interval > 1 ? { div: interval } : {}), limit: Math.floor(maxPct / Math.max(1, perSec)) },
       ];
       return [
         { ...mkMod('Damage', 'MORE', perSec, src, ModFlag.Hit), tags },

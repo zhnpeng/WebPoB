@@ -32,3 +32,15 @@ describe('PoE 1 enemy resistance scaling', () => {
     expect(scaled.averageHit).toBeGreaterThan(baseline.averageHit);
   });
 });
+
+describe('PoE 1 presence duration damage', () => {
+  beforeAll(registerOracleData);
+
+  it('counts completed two-second intervals and caps the damage bonus', () => {
+    const build = xmlToBuild(snapshots.find((snapshot) => snapshot.id === 'poe1_p95_spell_presence_interval')!.xml);
+    const at = (seconds: number) => calculateBuild({ ...build, config: { ...build.config, rawInputs: { ...build.config.rawInputs, enemyMultiplierEnemyPresenceSeconds: seconds } } }).offence.averageHit;
+    const baseline = at(0);
+    expect(at(21) / baseline).toBeCloseTo(1.1, 2);
+    expect(at(120) / baseline).toBeCloseTo(1.5, 2);
+  });
+});

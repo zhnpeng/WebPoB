@@ -46,3 +46,18 @@ Nearby Enemies have 50% increased Fire and Cold Resistances
   <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
 </PathOfBuilding>`,
 });
+
+POE1_P95_SPELL_BENCHMARKS.push({
+  id: 'poe1_p95_spell_presence_interval',
+  title: 'PoE 1 damage per two seconds of enemy presence',
+  game: 'poe1',
+  xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Deal 1% more Damage with Hits and Ailments to Rare and Unique Enemies for every 2 seconds they've ever been in your Presence, up to a maximum of 50%"/><Input name="enemyMultiplierEnemyPresenceSeconds" number="20"/><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+});
