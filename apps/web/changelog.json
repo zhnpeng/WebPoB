@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.6.3",
+    "date": "2026-12-07",
+    "notes": {
+      "zh-CN": [
+        "PoE 1 辅助灵体光环计算与独立开关：完整补齐完美海军军官（精准光环命中/暴击 + 自动激活精准三相珠宝 + 降低承受冰伤 5%）、完美督军（随灵体等级成长的活力秒回光环 + 活力三相珠宝）及全套荒林/裂隙辅助灵体（三元素净化、清晰、舞动之剑、符文骷髅、斩击恐魔、托沃之徒、索伏之选等），精确对齐桌面版 PoB 1 怪物等级成长公式",
+        "单颗「召唤灵体」支持多灵体独立开关：在「技能」页与「配置」页均提供直观的辅助灵体独立开关与搜索面板，单颗宝石即可同时勾选多个辅助灵体并逐个独立启停，实时刷新命中、暴击、攻速、秒回与 EHP，且自动避免与自身同名光环重复叠加",
+        "伤害来源词缀全中文化逐条列出：在「基础与附加点伤」补齐武器/技能原生基础伤害并标注伤害效用；新增「伤害转换与额外附加」与「每秒生命回复」明细行；来源追踪全面汉化天赋节点名、星团核心/小点、传奇装备、深渊插槽与灵体光环名称，并提供按类型（总增/提高/基础）与来源分组（装备/天赋/技能/光环灵体/药剂配置）筛选及按贡献度排序"
+      ],
+      "zh-TW": [
+        "PoE 1 輔助幽魂光環計算與獨立開關：完整補齊完美海軍軍官（精準光環命中／暴擊 + 自動啟動精準三相珠寶 + 降低承受冰冷傷害 5%）、完美督軍（隨幽魂等級成長的活力秒回光環 + 活力三相珠寶）及全套荒林／裂痕輔助幽魂（三元素淨化、清晰、舞動之劍、符文骷髏、斬擊恐魔、托沃之徒、索伏之選等），精確對齊桌面版 PoB 1 怪物等級成長公式",
+        "單顆「召喚幽魂」支援多幽魂獨立開關：在「技能」頁與「設定」頁皆提供直覺的輔助幽魂獨立開關與搜尋面板，單顆寶石即可同時勾選多個輔助幽魂並逐個獨立啟停，即時更新命中、暴擊、攻速、秒回與 EHP，且自動避免與自身同名光環重複疊加",
+        "傷害來源詞綴全中文化逐條列出：於「基礎與附加點傷」補齊武器／技能原生基礎傷害並標註傷害效用；新增「傷害轉換與額外附加」與「每秒生命回復」明細列；來源追蹤全面中文化天賦節點名、星團核心／小點、傳奇裝備、深淵插槽與幽魂光環名稱，並提供依類型（更多／提高／基礎）與來源分組（裝備／天賦／技能／光環幽魂／藥劑設定）篩選及依貢獻排序"
+      ],
+      "en": [
+        "PoE 1 Support Spectre Buff Calculation & Exact PoB1 Scaling: added full support for Perfect Naval Officer (level-scaled Precision aura Accuracy + Crit Chance, activates Precision Watcher's Eye mods, plus 5% reduced Cold Damage taken), Perfect Warlord (exact monster-level-scaled Vitality aura Life Regen + Vitality Watcher's Eye), and all Azmeri / Breach support Spectres (Purity of Ice/Fire/Lightning, Clarity, Dancing Sword, Runic Skeleton, Slashing Horror, They of Tul, Xoph's Favoured) matching upstream PoB 1 formulas",
+        "Multi-Spectre Activation & Independent Per-Spectre Toggles: added a searchable Support Spectre Buff Toggles panel in both Skills and Config tabs so a single Raise Spectre gem can enable multiple support Spectres simultaneously with independent per-Spectre on/off switches, updating Hit Chance, Crit, Speed, Regen, and EHP live without double-counting player auras",
+        "Complete Localized Damage Source Modifier Listing: Base & Added Damage now includes Weapon/Skill base damage and Added Damage Effectiveness; added Conversion & Gain as Extra and Life Regeneration breakdown rows; fully localized passive node names, cluster notables, unique/base items, abyssal sockets, and Spectre auras in zh-CN/zh-TW, with clickable summary jump cards, ModType/Source-Category filters, and impact sorting"
+      ]
+    }
+  },
+  {
     "version": "0.6.2",
     "date": "2026-12-07",
     "notes": {

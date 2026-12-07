@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDownWideNarrow,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -16,12 +17,21 @@ import {
   type Build,
   type CalcOutput,
   type DamageType,
+  type ModType,
   type UnparsedModCategory,
 } from '@webpob/core';
-import { getSampleBuild } from '@webpob/data';
+import { getSampleBuild, getTreeForGame } from '@webpob/data';
 import { DAMAGE_TYPE_LABELS, getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { localizeBreakdownSource } from '../utils/breakdownSourceLabel';
+import {
+  buildPassiveNodeNameMap,
+  classifyBreakdownSourceCategory,
+  extractBreakdownSortValue,
+  localizeBreakdownModType,
+  localizeBreakdownSource,
+  localizeBreakdownValue,
+  type BreakdownSourceCategory,
+} from '../utils/breakdownSourceLabel';
 import { listSavedBuilds, type SavedBuildRecord } from '../storage/buildLibrary';
 import { calculateBatchInWorker, calculateBuildInWorker } from '../workers/calcWorkerClient';
 
@@ -62,6 +72,10 @@ export function CalcsTab() {
   const { offence, defence } = calc;
   const [breakdownFilter, setBreakdownFilter] = useState<'all' | 'offence' | 'defence'>('all');
   const [selectedLabel, setSelectedLabel] = useState<string>('');
+  const [sourceTypeFilter, setSourceTypeFilter] = useState<'all' | ModType>('all');
+  const [sourceCategoryFilter, setSourceCategoryFilter] = useState<'all' | BreakdownSourceCategory>('all');
+  const [sortSourcesByImpact, setSortSourcesByImpact] = useState(true);
+  const breakdownSectionRef = useRef<HTMLDivElement | null>(null);
   const [savedBuilds, setSavedBuilds] = useState<SavedBuildRecord[]>([]);
   const [compareId, setCompareId] = useState<string>('sample_current_game');
   const [curveMode, setCurveMode] = useState<'gem' | 'char'>('gem');
@@ -358,6 +372,80 @@ export function CalcsTab() {
   const defenceBreakdownCount = calc.breakdowns.length - offenceBreakdownCount;
   const selectedRow =
     filteredBreakdowns.find((r) => r.label === selectedLabel) ?? filteredBreakdowns[0];
+
+  useEffect(() => {
+    setSourceTypeFilter('all');
+    setSourceCategoryFilter('all');
+  }, [selectedRow?.label]);
+
+  const sourceLabelContext = useMemo(() => {
+    const tree = getTreeForGame(build.game, build.tree.treeVersion);
+    return {
+      build,
+      tree,
+      nodeNameMap: buildPassiveNodeNameMap(tree),
+    };
+  }, [build]);
+
+  const jumpToBreakdownRow = (predicate: (label: string) => boolean) => {
+    const target = calc.breakdowns.find((r) => predicate(r.label));
+    if (!target) return;
+    if (breakdownFilter === 'defence' && target.category === 'offence') {
+      setBreakdownFilter('all');
+    } else if (breakdownFilter === 'offence' && target.category !== 'offence') {
+      setBreakdownFilter('all');
+    }
+    setSelectedLabel(target.label);
+    breakdownSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  const selectedSourceTypeCounts = useMemo(() => {
+    const counts: Partial<Record<ModType, number>> = {};
+    for (const s of selectedRow?.sources ?? []) {
+      counts[s.type] = (counts[s.type] ?? 0) + 1;
+    }
+    return counts;
+  }, [selectedRow]);
+
+  const selectedSourceCategoryCounts = useMemo(() => {
+    const counts: Partial<Record<BreakdownSourceCategory, number>> = {};
+    for (const s of selectedRow?.sources ?? []) {
+      if (sourceTypeFilter !== 'all' && s.type !== sourceTypeFilter) continue;
+      const cat = classifyBreakdownSourceCategory(s.source);
+      counts[cat] = (counts[cat] ?? 0) + 1;
+    }
+    return counts;
+  }, [selectedRow, sourceTypeFilter]);
+
+  const visibleSelectedSources = useMemo(() => {
+    const raw = selectedRow?.sources ?? [];
+    const filtered = raw.filter((s) => {
+      if (sourceTypeFilter !== 'all' && s.type !== sourceTypeFilter) return false;
+      if (
+        sourceCategoryFilter !== 'all' &&
+        classifyBreakdownSourceCategory(s.source) !== sourceCategoryFilter
+      ) {
+        return false;
+      }
+      return true;
+    });
+    if (!sortSourcesByImpact) return filtered;
+    const typeRank: Record<string, number> = { OVERRIDE: 0, MORE: 1, INC: 2, BASE: 3, FLAG: 4 };
+    return [...filtered].sort((a, b) => {
+      const ra = typeRank[a.type] ?? 9;
+      const rb = typeRank[b.type] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return extractBreakdownSortValue(b) - extractBreakdownSortValue(a);
+    });
+  }, [selectedRow, sourceTypeFilter, sourceCategoryFilter, sortSourcesByImpact]);
+
+  const modTypeBadgeClass = (type: ModType): string => {
+    if (type === 'MORE') return 'bg-amber-500/20 text-amber-200 border border-amber-400/35';
+    if (type === 'INC') return 'bg-sky-500/20 text-sky-200 border border-sky-400/35';
+    if (type === 'BASE') return 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35';
+    if (type === 'OVERRIDE') return 'bg-violet-500/20 text-violet-200 border border-violet-400/35';
+    return 'bg-[#1b2133] text-zinc-300 border border-[#2a334c]';
+  };
   const formatBreakdownValue = (val: number, unit?: '' | '%' | 'x' | '/s') => {
     if (unit === 'x') return `×${val.toFixed(2)}`;
     if (unit === '/s') return `${val.toFixed(2)} /s`;
@@ -601,16 +689,30 @@ export function CalcsTab() {
             data-testid="calcs-offence-summary"
             className="mt-3 pt-3 border-t border-[#242a3c] space-y-2.5"
           >
-            <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">
-              {uiText(
-                locale,
-                '核心增伤倍率与投射物总览',
-                'Offence Multipliers & Projectile Summary',
-                '核心增傷倍率與投射物總覽',
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+              <span className="uppercase tracking-wider text-zinc-400 font-semibold">
+                {uiText(
+                  locale,
+                  '核心增伤倍率与投射物总览',
+                  'Offence Multipliers & Projectile Summary',
+                  '核心增傷倍率與投射物總覽',
+                )}
+              </span>
+              <span className="text-zinc-500">
+                {uiText(
+                  locale,
+                  '点击卡片可直达对应词缀来源明细',
+                  'Click any card to inspect modifier sources',
+                  '點擊卡片可直達對應詞綴來源明細',
+                )}
+              </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
-              <div className="rounded bg-[#0c0e15] border border-[#1f2436] px-2.5 py-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => jumpToBreakdownRow((l) => /Damage Scaling/i.test(l))}
+                className="rounded bg-[#0c0e15] border border-[#1f2436] hover:border-amber-400/45 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
+              >
                 <div className="text-[10px] text-zinc-400 truncate">
                   {uiText(locale, '伤害提高 / 总增', 'Inc / More Dmg', '傷害提高 / 更多')}
                 </div>
@@ -618,8 +720,12 @@ export function CalcsTab() {
                   +{Math.round(offence.offenceSummary.dominantIncDamagePct)}% · ×
                   {offence.offenceSummary.dominantMoreDamageMult.toFixed(2)}
                 </div>
-              </div>
-              <div className="rounded bg-[#0c0e15] border border-[#1f2436] px-2.5 py-1.5 min-w-0">
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToBreakdownRow((l) => l === 'Critical Strike Chance')}
+                className="rounded bg-[#0c0e15] border border-[#1f2436] hover:border-yellow-400/45 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
+              >
                 <div className="text-[10px] text-zinc-400 truncate">
                   {uiText(locale, '暴击率 (面板 / 有效)', 'Crit (Sheet / Eff)', '暴擊率 (面板 / 有效)')}
                 </div>
@@ -639,8 +745,12 @@ export function CalcsTab() {
                 <div className="text-[10px] font-mono text-zinc-500 truncate">
                   {uiText(locale, '暴伤', 'Multi', '暴傷')} {offence.critMultiplier}%
                 </div>
-              </div>
-              <div className="rounded bg-[#0c0e15] border border-[#1f2436] px-2.5 py-1.5 min-w-0">
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToBreakdownRow((l) => l === 'Accuracy Rating')}
+                className="rounded bg-[#0c0e15] border border-[#1f2436] hover:border-cyan-400/45 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
+              >
                 <div className="text-[10px] text-zinc-400 truncate">
                   {uiText(locale, '命中率 / 命中值', 'Hit / Accuracy', '命中率 / 命中值')}
                 </div>
@@ -663,8 +773,12 @@ export function CalcsTab() {
                       {offence.offenceSummary.enemyEvasion.toLocaleString()}
                     </div>
                   )}
-              </div>
-              <div className="rounded bg-[#0c0e15] border border-[#1f2436] px-2.5 py-1.5 min-w-0">
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToBreakdownRow((l) => l === 'Attack Speed' || l === 'Cast Speed')}
+                className="rounded bg-[#0c0e15] border border-[#1f2436] hover:border-sky-400/45 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
+              >
                 <div className="text-[10px] text-zinc-400 truncate">
                   {offence.skillType === 'Attack'
                     ? uiText(locale, '攻击速度', 'Attack Speed', '攻擊速度')
@@ -673,11 +787,13 @@ export function CalcsTab() {
                 <div className="font-mono font-bold text-sky-300 truncate">
                   {offence.speed.toFixed(2)} /s
                 </div>
-              </div>
+              </button>
               {offence.offenceSummary.projectileCount !== undefined && (
-                <div
+                <button
+                  type="button"
                   data-testid="calcs-projectile-card"
-                  className="rounded bg-[#0c0e15] border border-cyan-500/35 px-2.5 py-1.5 min-w-0"
+                  onClick={() => jumpToBreakdownRow((l) => l === 'Projectile Count')}
+                  className="rounded bg-[#0c0e15] border border-cyan-500/35 hover:border-cyan-400/70 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
                 >
                   <div className="text-[10px] text-cyan-300/90 truncate">
                     {uiText(locale, '投射物数量', 'Projectiles', '投射物數量')}
@@ -696,11 +812,21 @@ export function CalcsTab() {
                       )}
                     </div>
                   )}
-                </div>
+                </button>
               )}
               {(offence.offenceSummary.dominantPenetrationPct !== undefined ||
                 (offence.offenceSummary.doubleDamageChance ?? 0) > 0) && (
-                <div className="rounded bg-[#0c0e15] border border-[#1f2436] px-2.5 py-1.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    jumpToBreakdownRow((l) =>
+                      offence.offenceSummary?.dominantPenetrationPct !== undefined
+                        ? /Penetration & Enemy Res/i.test(l)
+                        : /Double|Damage Taken/i.test(l),
+                    )
+                  }
+                  className="rounded bg-[#0c0e15] border border-[#1f2436] hover:border-emerald-400/45 hover:bg-[#131826] px-2.5 py-1.5 min-w-0 text-left cursor-pointer transition"
+                >
                   <div className="text-[10px] text-zinc-400 truncate">
                     {offence.offenceSummary.dominantPenetrationPct !== undefined
                       ? uiText(locale, '抗性穿透 / 承伤', 'Pen / Taken', '抗性穿透 / 承傷')
@@ -723,7 +849,7 @@ export function CalcsTab() {
                       {offence.offenceSummary.dominantEnemyDamageTakenPct}%
                     </div>
                   ) : null}
-                </div>
+                </button>
               )}
             </div>
 
@@ -758,8 +884,8 @@ export function CalcsTab() {
       </div>
 
       {/* Stat Breakdown Table + Source Inspector */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-7 pob-panel rounded-lg p-4 space-y-2.5">
+      <div ref={breakdownSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-6 pob-panel rounded-lg p-4 space-y-2.5 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
             <span className="text-xs font-bold text-amber-200">
               {uiText(locale, '进攻与防御明细', 'Offence & Defence Breakdowns', '進攻與防禦明細')}
@@ -843,6 +969,11 @@ export function CalcsTab() {
                           }`}
                         />
                         {uiText(locale, row.labelZh, row.label, row.labelZhTw)}
+                        {row.sources.length > 0 && (
+                          <span className="ml-1.5 font-mono text-[10px] text-zinc-500">
+                            ({row.sources.length})
+                          </span>
+                        )}
                       </td>
                       <td className="py-2 text-right text-zinc-300 whitespace-nowrap">
                         {formatBreakdownBase(row.base, row.unit)}
@@ -865,17 +996,45 @@ export function CalcsTab() {
         </div>
 
         {/* Source Attribution Panel */}
-        <div className="lg:col-span-5 pob-panel rounded-lg p-4">
-          <h3 className="text-xs font-bold text-amber-200 border-b border-[#242a3c] pb-2 mb-2">
-            {t(locale, 'calcs.sources')} —{' '}
-            {selectedRow
-              ? uiText(locale, selectedRow.labelZh, selectedRow.label, selectedRow.labelZhTw)
-              : ''}
-          </h3>
+        <div
+          data-testid="calcs-source-inspector"
+          className="lg:col-span-6 pob-panel rounded-lg p-4 min-w-0 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2 min-w-0">
+            <h3 className="text-xs font-bold text-amber-200 min-w-0 break-words">
+              {t(locale, 'calcs.sources')} —{' '}
+              {selectedRow
+                ? uiText(locale, selectedRow.labelZh, selectedRow.label, selectedRow.labelZhTw)
+                : ''}
+              {selectedRow && (
+                <span className="ml-1.5 font-mono text-[10px] font-normal text-zinc-400">
+                  ({visibleSelectedSources.length}/{selectedRow.sources.length})
+                </span>
+              )}
+            </h3>
+            {selectedRow && selectedRow.sources.length > 1 && (
+              <button
+                type="button"
+                data-testid="breakdown-sort-toggle"
+                onClick={() => setSortSourcesByImpact((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium border cursor-pointer transition shrink-0 ${
+                  sortSourcesByImpact
+                    ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                    : 'bg-[#0c0e15] border-[#252c42] text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <ArrowDownWideNarrow className="w-3 h-3" />
+                {sortSourcesByImpact
+                  ? uiText(locale, '按贡献排序', 'By Impact', '按貢獻排序')
+                  : uiText(locale, '默认顺序', 'Default Order', '預設順序')}
+              </button>
+            )}
+          </div>
+
           {selectedRow && (selectedRow.note || selectedRow.noteZh) && (
             <div
               data-testid="breakdown-selected-note"
-              className="mb-2 rounded border border-amber-500/30 bg-amber-950/20 px-2.5 py-1.5 text-[11px] text-amber-100/95"
+              className="rounded border border-amber-500/30 bg-amber-950/20 px-2.5 py-1.5 text-[11px] text-amber-100/95 break-words"
             >
               {uiText(
                 locale,
@@ -885,34 +1044,125 @@ export function CalcsTab() {
               )}
             </div>
           )}
-          <div className="space-y-1 max-h-96 overflow-y-auto text-xs">
-            {selectedRow?.sources.map((src, idx) => (
-              <div
-                key={idx}
-                className="flex items-center justify-between gap-2 rounded bg-[#0c0e15] px-2.5 py-1.5 border border-[#1f2436]"
+
+          {/* Mod Type Filter Pills (BASE / INC / MORE) */}
+          {selectedRow && Object.keys(selectedSourceTypeCounts).length > 1 && (
+            <div
+              data-testid="breakdown-source-type-filters"
+              className="flex flex-wrap items-center gap-1 text-[10px]"
+            >
+              <button
+                type="button"
+                data-testid="source-type-filter-all"
+                onClick={() => setSourceTypeFilter('all')}
+                className={`px-2 py-0.5 rounded border font-medium cursor-pointer transition ${
+                  sourceTypeFilter === 'all'
+                    ? 'bg-amber-500/25 border-amber-400/45 text-amber-100'
+                    : 'bg-[#0c0e15] border-[#242b3f] text-zinc-400 hover:text-zinc-200'
+                }`}
               >
-                <span className="text-zinc-300 truncate">
-                  {localizeBreakdownSource(src.source, locale, build.game)}
+                {uiText(locale, '全部类型', 'All Types', '全部類型')} ({selectedRow.sources.length})
+              </button>
+              {(['MORE', 'INC', 'BASE', 'OVERRIDE'] as const).map((mt) => {
+                const cnt = selectedSourceTypeCounts[mt] ?? 0;
+                if (cnt === 0) return null;
+                return (
+                  <button
+                    key={mt}
+                    type="button"
+                    data-testid={`source-type-filter-${mt.toLowerCase()}`}
+                    onClick={() => setSourceTypeFilter(mt)}
+                    className={`px-2 py-0.5 rounded border font-medium cursor-pointer transition ${
+                      sourceTypeFilter === mt
+                        ? modTypeBadgeClass(mt)
+                        : 'bg-[#0c0e15] border-[#242b3f] text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {localizeBreakdownModType(mt, locale)} ({cnt})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Source Category Filter Pills (Gear / Tree / Skills / Auras & Spectres / Config) */}
+          {selectedRow &&
+            selectedRow.sources.length >= 4 &&
+            Object.keys(selectedSourceCategoryCounts).length > 1 && (
+              <div
+                data-testid="breakdown-source-category-filters"
+                className="flex flex-wrap items-center gap-1 text-[10px]"
+              >
+                {(
+                  [
+                    { id: 'all' as const, label: uiText(locale, '全部来源', 'All Sources', '全部來源') },
+                    { id: 'gear' as const, label: uiText(locale, '装备', 'Gear', '裝備') },
+                    { id: 'tree' as const, label: uiText(locale, '天赋与珠宝', 'Tree & Jewels', '天賦與珠寶') },
+                    { id: 'skills' as const, label: uiText(locale, '技能与辅助', 'Skills & Supports', '技能與輔助') },
+                    { id: 'auras' as const, label: uiText(locale, '光环与灵体', 'Auras & Spectres', '光環與幽魂') },
+                    { id: 'config' as const, label: uiText(locale, '药剂与配置', 'Flasks & Config', '藥劑與配置') },
+                  ]
+                ).map((cat) => {
+                  const cnt =
+                    cat.id === 'all'
+                      ? Object.values(selectedSourceCategoryCounts).reduce((a, b) => a + (b ?? 0), 0)
+                      : (selectedSourceCategoryCounts[cat.id] ?? 0);
+                  if (cat.id !== 'all' && cnt === 0) return null;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      data-testid={`source-cat-filter-${cat.id}`}
+                      onClick={() => setSourceCategoryFilter(cat.id)}
+                      className={`px-2 py-0.5 rounded border font-medium cursor-pointer transition ${
+                        sourceCategoryFilter === cat.id
+                          ? 'bg-cyan-500/20 border-cyan-400/45 text-cyan-100'
+                          : 'bg-[#0c0e15] border-[#1f2638] text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {cat.label} ({cnt})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+          <div
+            data-testid="breakdown-source-list"
+            className="space-y-1 max-h-[30rem] overflow-y-auto text-xs pr-0.5"
+          >
+            {visibleSelectedSources.map((src, idx) => (
+              <div
+                key={`${src.source}-${src.type}-${idx}`}
+                data-testid="breakdown-source-item"
+                className="flex items-start justify-between gap-2 rounded bg-[#0c0e15] px-2.5 py-1.5 border border-[#1f2436] min-w-0"
+              >
+                <span className="text-zinc-200 break-words min-w-0 leading-snug">
+                  {localizeBreakdownSource(src.source, locale, build.game, sourceLabelContext)}
                 </span>
-                <span className="font-mono shrink-0">
-                  <span className="text-[10px] px-1 py-0.5 rounded bg-[#1b2133] text-zinc-400 mr-1.5">
-                    {src.type}
+                <span className="font-mono shrink-0 flex items-center gap-1.5 pt-0.5">
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-sans font-semibold ${modTypeBadgeClass(src.type)}`}
+                  >
+                    {localizeBreakdownModType(src.type, locale)}
                   </span>
-                  <span className="text-amber-200 font-semibold">
+                  <span className="text-amber-200 font-semibold whitespace-nowrap">
                     {typeof src.value === 'number'
                       ? src.type === 'BASE'
                         ? `${src.value >= 0 ? '+' : ''}${src.value}`
                         : src.type === 'OVERRIDE'
                           ? `=${src.value}`
                           : `${src.value >= 0 ? '+' : ''}${src.value}%`
-                      : src.value}
+                      : localizeBreakdownValue(src.value, locale)}
                   </span>
                 </span>
               </div>
             ))}
-            {selectedRow && selectedRow.sources.length === 0 && (
+            {selectedRow && visibleSelectedSources.length === 0 && (
               <div className="text-xs text-zinc-500 py-3 text-center">
-                {uiText(locale, '无额外词缀来源（使用基础值）', 'Base value only (no additional modifiers)', '無額外詞綴來源（使用基礎值）')}
+                {selectedRow.sources.length > 0
+                  ? uiText(locale, '当前筛选条件下无匹配词缀来源', 'No modifiers match the active filter.', '目前篩選條件下無匹配詞綴來源')
+                  : uiText(locale, '无额外词缀来源（使用基础值）', 'Base value only (no additional modifiers)', '無額外詞綴來源（使用基礎值）')}
               </div>
             )}
           </div>

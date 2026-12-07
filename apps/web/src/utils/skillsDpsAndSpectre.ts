@@ -1,6 +1,7 @@
 import type { Build, GameId, GemDefinition, GemInstance, Locale } from '@webpob/core';
 import {
   findSpectreCompanionEntry,
+  getPoe1SupportBuffSpectres,
   getSpectreCompanionCatalog,
   type SpectreCompanionEntry,
   type SpectreCompanionRole,
@@ -241,6 +242,22 @@ export function applySpectreOrCompanionSelection(
   } else {
     delete nextRawInputs.spectreIds;
   }
+  if (canonicalId && typeof nextRawInputs.disabledSpectreBuffs === 'string') {
+    const canonTail = canonicalId.split('/').pop()?.toLowerCase() ?? '';
+    const remainingDisabled = nextRawInputs.disabledSpectreBuffs
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => {
+        if (!s) return false;
+        const t = (findSpectreCompanionEntry('poe1', s)?.id ?? s).split('/').pop()?.toLowerCase() ?? '';
+        return t !== canonTail;
+      });
+    if (remainingDisabled.length > 0) {
+      nextRawInputs.disabledSpectreBuffs = remainingDisabled.join(',');
+    } else {
+      delete nextRawInputs.disabledSpectreBuffs;
+    }
+  }
 
   return {
     ...build,
@@ -250,6 +267,273 @@ export function applySpectreOrCompanionSelection(
       rawInputs: nextRawInputs,
     },
   };
+}
+
+function parseCsvSpectreIds(raw: unknown): string[] {
+  if (typeof raw !== 'string') return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function canonicalizePoe1SpectreId(sid: string): string {
+  return findSpectreCompanionEntry('poe1', sid)?.id ?? sid.trim();
+}
+
+function poe1SpectreTailKey(sid: string): string {
+  return canonicalizePoe1SpectreId(sid).split('/').pop()?.toLowerCase() ?? '';
+}
+
+export function hasRaiseSpectreGem(build: Build): { hasAny: boolean; hasEnabled: boolean } {
+  if (build.game !== 'poe1') return { hasAny: false, hasEnabled: false };
+  let hasAny = false;
+  let hasEnabled = false;
+  for (const grp of build.skills) {
+    const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+    const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+    const slotActive =
+      !grp.slot ||
+      !(
+        (build.activeWeaponSet === 1 && isSwapSlot) ||
+        (build.activeWeaponSet === 2 && isMainWeaponSlot)
+      );
+    for (const gm of grp.gems) {
+      if (!/^poe1_raisespectre/i.test(gm.gemId)) continue;
+      hasAny = true;
+      if (grp.enabled && gm.enabled && slotActive) {
+        hasEnabled = true;
+      }
+    }
+  }
+  return { hasAny, hasEnabled };
+}
+
+export interface Poe1SpectreBuffStateSummary {
+  masterEnabled: boolean;
+  /** Canonical Spectre IDs currently active (toggled ON and not muted). */
+  enabledIds: string[];
+  /** Canonical Spectre IDs implicitly attached to a Raise Spectre gem / bank but explicitly switched OFF. */
+  mutedIds: string[];
+  /** Canonical Spectre IDs implied by `gem.skillMinion` or `<Build><Spectre>` bank. */
+  implicitIds: string[];
+}
+
+/**
+ * Computes the effective independent per-Spectre buff toggle states for a PoE 1 build,
+ * mirroring `reservationRuntime.ts` resolution order (`gem.skillMinion`, `spectreIds` bank,
+ * `activeSpectreBuffs`, and `disabledSpectreBuffs`).
+ */
+export function getEffectivePoe1SpectreBuffStates(build: Build): Poe1SpectreBuffStateSummary {
+  if (build.game !== 'poe1') {
+    return { masterEnabled: true, enabledIds: [], mutedIds: [], implicitIds: [] };
+  }
+  const masterEnabled = build.config.rawInputs?.raiseSpectreEnableBuffs !== false;
+  const bankIds = parseCsvSpectreIds(build.config.rawInputs?.spectreIds);
+  const explicitActiveIds = parseCsvSpectreIds(build.config.rawInputs?.activeSpectreBuffs).map(
+    canonicalizePoe1SpectreId,
+  );
+  const disabledKeys = new Set(
+    parseCsvSpectreIds(build.config.rawInputs?.disabledSpectreBuffs).map(poe1SpectreTailKey),
+  );
+
+  const implicitIds: string[] = [];
+  const seenImplicit = new Set<string>();
+  let bankCursor = 0;
+  for (const grp of build.skills) {
+    if (!grp.enabled) continue;
+    const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+    const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+    if (
+      (build.activeWeaponSet === 1 && isSwapSlot) ||
+      (build.activeWeaponSet === 2 && isMainWeaponSlot)
+    ) {
+      continue;
+    }
+    for (const gm of grp.gems) {
+      if (!gm.enabled || !/^poe1_raisespectre/i.test(gm.gemId)) continue;
+      const direct =
+        gm.skillMinion && !/^(?:none|nil)$/i.test(gm.skillMinion.trim())
+          ? gm.skillMinion.trim()
+          : undefined;
+      const picked = direct ?? (bankCursor < bankIds.length ? bankIds[bankCursor++] : undefined);
+      if (!picked) continue;
+      const canon = canonicalizePoe1SpectreId(picked);
+      const key = poe1SpectreTailKey(canon);
+      if (key && !seenImplicit.has(key)) {
+        seenImplicit.add(key);
+        implicitIds.push(canon);
+      }
+    }
+  }
+
+  const enabledIds: string[] = [];
+  const mutedIds: string[] = [];
+  const seenEnabled = new Set<string>();
+  const seenMuted = new Set<string>();
+
+  for (const cid of implicitIds) {
+    const key = poe1SpectreTailKey(cid);
+    if (!key) continue;
+    if (disabledKeys.has(key)) {
+      if (!seenMuted.has(key)) {
+        seenMuted.add(key);
+        mutedIds.push(cid);
+      }
+    } else if (!seenEnabled.has(key)) {
+      seenEnabled.add(key);
+      enabledIds.push(cid);
+    }
+  }
+  for (const cid of explicitActiveIds) {
+    const key = poe1SpectreTailKey(cid);
+    if (!key || disabledKeys.has(key) || seenEnabled.has(key)) continue;
+    seenEnabled.add(key);
+    enabledIds.push(cid);
+  }
+
+  return { masterEnabled, enabledIds, mutedIds, implicitIds };
+}
+
+/**
+ * Pure `Build -> Build` updater that independently switches a single PoE 1 Support Spectre's buff ON or OFF.
+ * Allows activating multiple distinct support Spectres simultaneously even with a single `Raise Spectre` gem,
+ * and allows muting an imported gem/bank Spectre without deleting the skill gem.
+ */
+export function togglePoe1SupportSpectreBuff(
+  build: Build,
+  monsterId: string,
+  enabled: boolean,
+): Build {
+  if (build.game !== 'poe1') return build;
+  const canonicalId = canonicalizePoe1SpectreId(monsterId);
+  const targetKey = poe1SpectreTailKey(canonicalId);
+  if (!targetKey) return build;
+
+  const nextRawInputs = { ...(build.config.rawInputs ?? {}) };
+  const currentActive = parseCsvSpectreIds(nextRawInputs.activeSpectreBuffs).map(canonicalizePoe1SpectreId);
+  const currentDisabled = parseCsvSpectreIds(nextRawInputs.disabledSpectreBuffs).map(canonicalizePoe1SpectreId);
+  const currentBank = parseCsvSpectreIds(nextRawInputs.spectreIds);
+
+  const boundGemKeys = new Set<string>();
+  for (const grp of build.skills) {
+    for (const gm of grp.gems) {
+      if (!/^poe1_raisespectre/i.test(gm.gemId)) continue;
+      if (gm.skillMinion && !/^(?:none|nil)$/i.test(gm.skillMinion.trim())) {
+        boundGemKeys.add(poe1SpectreTailKey(gm.skillMinion));
+      }
+    }
+  }
+
+  if (enabled) {
+    const nextDisabled = currentDisabled.filter((s) => poe1SpectreTailKey(s) !== targetKey);
+    const nextActive = currentActive.some((s) => poe1SpectreTailKey(s) === targetKey)
+      ? currentActive
+      : [...currentActive, canonicalId];
+    nextRawInputs.activeSpectreBuffs = nextActive.join(',');
+    if (nextDisabled.length > 0) {
+      nextRawInputs.disabledSpectreBuffs = nextDisabled.join(',');
+    } else {
+      delete nextRawInputs.disabledSpectreBuffs;
+    }
+    if (nextRawInputs.raiseSpectreEnableBuffs === false) {
+      delete nextRawInputs.raiseSpectreEnableBuffs;
+    }
+  } else {
+    const nextActive = currentActive.filter((s) => poe1SpectreTailKey(s) !== targetKey);
+    if (nextActive.length > 0) {
+      nextRawInputs.activeSpectreBuffs = nextActive.join(',');
+    } else {
+      delete nextRawInputs.activeSpectreBuffs;
+    }
+
+    // If this Spectre was only in `spectreIds` bank (not bound to a gem's `skillMinion`), remove it cleanly;
+    // if bound to a gem's `skillMinion`, record it in `disabledSpectreBuffs` so its buff turns OFF cleanly.
+    const nextBank = boundGemKeys.has(targetKey)
+      ? currentBank
+      : currentBank.filter((s) => poe1SpectreTailKey(s) !== targetKey);
+    if (nextBank.length > 0) {
+      nextRawInputs.spectreIds = nextBank.join(',');
+    } else {
+      delete nextRawInputs.spectreIds;
+    }
+
+    if (boundGemKeys.has(targetKey)) {
+      const nextDisabled = currentDisabled.some((s) => poe1SpectreTailKey(s) === targetKey)
+        ? currentDisabled
+        : [...currentDisabled, canonicalId];
+      nextRawInputs.disabledSpectreBuffs = nextDisabled.join(',');
+    }
+  }
+
+  return {
+    ...build,
+    config: {
+      ...build.config,
+      rawInputs: nextRawInputs,
+    },
+  };
+}
+
+export function setPoe1SpectreBuffsMasterEnabled(build: Build, enabled: boolean): Build {
+  if (build.game !== 'poe1') return build;
+  const nextRawInputs = { ...(build.config.rawInputs ?? {}) };
+  if (enabled) {
+    delete nextRawInputs.raiseSpectreEnableBuffs;
+  } else {
+    nextRawInputs.raiseSpectreEnableBuffs = false;
+  }
+  return {
+    ...build,
+    config: {
+      ...build.config,
+      rawInputs: nextRawInputs,
+    },
+  };
+}
+
+/** Searches PoE 1 buff-granting Support Spectres for the independent toggle picker. */
+export function searchPoe1SupportBuffSpectres(
+  query: string,
+  locale: Locale = 'zh-CN',
+): SpectreCompanionEntry[] {
+  const catalog = getPoe1SupportBuffSpectres();
+  const raw = query.trim().toLowerCase();
+  if (!raw) return [...catalog];
+  const simplifiedQuery = toSimplifiedZh(raw);
+  const tokens = raw.split(/\s+/).filter(Boolean);
+  return catalog
+    .filter((entry) => {
+      const haystack = [
+        entry.id,
+        entry.name.en,
+        entry.name.zh,
+        entry.name.zhTw ?? '',
+        entry.summary.en,
+        entry.summary.zh,
+        entry.summary.zhTw ?? '',
+        ...(entry.aliases ?? []),
+        ...entry.searchKeywords,
+      ]
+        .join(' ')
+        .toLowerCase();
+      const simplifiedHaystack = toSimplifiedZh(haystack);
+      return tokens.every((tok) => {
+        const sTok = toSimplifiedZh(tok);
+        return (
+          haystack.includes(tok) ||
+          simplifiedHaystack.includes(sTok) ||
+          (simplifiedQuery && simplifiedHaystack.includes(simplifiedQuery))
+        );
+      });
+    })
+    .sort((a, b) => {
+      const aName = localizeText(a.name, locale).toLowerCase();
+      const bName = localizeText(b.name, locale).toLowerCase();
+      const aPrefix = aName.startsWith(raw) || a.name.en.toLowerCase().startsWith(raw) ? 0 : 1;
+      const bPrefix = bName.startsWith(raw) || b.name.en.toLowerCase().startsWith(raw) ? 0 : 1;
+      return aPrefix - bPrefix;
+    });
 }
 
 export function searchSpectreCompanionCatalog(

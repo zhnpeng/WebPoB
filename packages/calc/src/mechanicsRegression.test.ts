@@ -9998,5 +9998,215 @@ Implicits: 2
       expect(condPen?.note).toContain('conditional pen/ignore');
       expect(condPen?.note).not.toContain('− Pen 0% =');
     });
+
+    it('computes PoE 1 Perfect Naval Officer Precision (+Watcher Eye) & Perfect Warlord Vitality with multi-Spectre per-Spectre toggles and complete Base/Conversion damage breakdowns', () => {
+      const base = createSamplePoe1Build();
+      const bowItem: Item = {
+        id: 'bow_test',
+        name: 'Test Spine Bow',
+        baseName: 'Spine Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 20,
+        implicits: [],
+        explicits: ['150% increased Physical Damage'],
+        weaponStats: {
+          physicalMin: 200,
+          physicalMax: 400,
+          attacksPerSecond: 1.5,
+          critChance: 6.5,
+          weaponType: 'Bow',
+          twoHanded: true,
+        },
+      };
+      const glovesItem: Item = {
+        id: 'gloves_test',
+        name: 'Cold Conv Gloves',
+        baseName: 'Slink Gloves',
+        rarity: 'RARE',
+        slotType: 'Gloves',
+        quality: 0,
+        implicits: ['35% of Physical Damage Converted to Cold Damage'],
+        explicits: ['Adds 10 to 20 Cold Damage to Attacks'],
+      };
+      const watchersEye: Item = {
+        id: 'jewel_we',
+        name: "Watcher's Eye",
+        baseName: 'Prismatic Jewel',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: [
+          '15% increased Attack Speed while affected by Precision',
+          'Gain 25 Life per Enemy Hit while affected by Vitality',
+        ],
+      };
+
+      const makeSpectreBuild = (rawInputs: Record<string, string | number | boolean>, rsEnabled = true): Build => ({
+        ...base,
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'None',
+        items: {
+          bow_test: bowItem,
+          gloves_test: glovesItem,
+          jewel_we: watchersEye,
+        },
+        equipped: {
+          'Weapon 1': 'bow_test',
+          Gloves: 'gloves_test',
+        },
+        tree: {
+          ...base.tree,
+          allocatedNodeIds: [50459],
+          socketedJewels: { 50459: 'jewel_we' },
+        },
+        skills: [
+          {
+            id: 'sg_main',
+            label: 'Main Bow',
+            slot: 'Weapon 1',
+            enabled: true,
+            gems: [{ instanceId: 'g_ts', gemId: 'poe1_lightning_arrow', level: 20, quality: 20, enabled: true }],
+          },
+          {
+            id: 'sg_rs',
+            label: 'Spectres',
+            slot: 'Boots',
+            enabled: true,
+            gems: [
+              {
+                instanceId: 'g_rs',
+                gemId: 'poe1_raisespectre',
+                level: 20,
+                quality: 20,
+                enabled: rsEnabled,
+              },
+            ],
+          },
+          {
+            id: 'sg_hatred',
+            label: 'Hatred',
+            enabled: true,
+            gems: [{ instanceId: 'g_hatred', gemId: 'poe1_hatred', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_main',
+        config: {
+          ...base.config,
+          enemyLevel: 84,
+          enemyEvasion: 3200,
+          rawInputs,
+          customMods: '',
+        },
+      });
+
+      const plain = calculateBuild(makeSpectreBuild({}));
+      const both = calculateBuild(
+        makeSpectreBuild({
+          activeSpectreBuffs:
+            'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_,Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh',
+        }),
+      );
+      const navalMuted = calculateBuild(
+        makeSpectreBuild({
+          activeSpectreBuffs:
+            'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_,Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh',
+          disabledSpectreBuffs: 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_',
+        }),
+      );
+      const masterOff = calculateBuild(
+        makeSpectreBuild({
+          activeSpectreBuffs:
+            'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_,Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh',
+          raiseSpectreEnableBuffs: false,
+        }),
+      );
+      const gemDisabled = calculateBuild(
+        makeSpectreBuild(
+          {
+            activeSpectreBuffs:
+              'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_,Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh',
+          },
+          false,
+        ),
+      );
+
+      // Single Raise Spectre gem activates BOTH Perfect Naval Officer (Lv70 Precision: +385 Acc, +38% Crit, Watcher's Eye 15% AS)
+      // and Perfect Warlord (Lv70 Vitality: +56.2/s Life Regen) simultaneously!
+      expect((both.offence.accuracyRating ?? 0) - (plain.offence.accuracyRating ?? 0)).toBe(385);
+      expect(both.offence.speed).toBeGreaterThan(plain.offence.speed * 1.1);
+      expect(both.defence.lifeRegen - plain.defence.lifeRegen).toBeCloseTo(56.2, 1);
+      expect(both.breakdowns.find((b) => b.label === 'Accuracy Rating')?.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            source: 'Spectre: Precision (Perfect Naval Officer)',
+            type: 'BASE',
+            value: 385,
+          }),
+        ]),
+      );
+      expect(both.breakdowns.find((b) => b.label === 'Life Regeneration')?.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            source: 'Spectre: Vitality (Perfect Warlord)',
+            type: 'BASE',
+          }),
+        ]),
+      );
+
+      // Independent per-Spectre mute turns OFF Perfect Naval Officer while keeping Perfect Warlord Vitality active
+      expect(navalMuted.offence.accuracyRating).toBe(plain.offence.accuracyRating);
+      expect(navalMuted.offence.speed).toBeCloseTo(plain.offence.speed, 2);
+      expect(navalMuted.defence.lifeRegen - plain.defence.lifeRegen).toBeCloseTo(56.2, 1);
+
+      // Master toggle OFF or Raise Spectre gem disabled disables all Spectre buffs cleanly
+      expect(masterOff.offence.accuracyRating).toBe(plain.offence.accuracyRating);
+      expect(masterOff.defence.lifeRegen).toBe(plain.defence.lifeRegen);
+      expect(gemDisabled.offence.accuracyRating).toBe(plain.offence.accuracyRating);
+      expect(gemDisabled.defence.lifeRegen).toBe(plain.defence.lifeRegen);
+
+      // Non-Perfect Naval Officer (`AdmiralMid__`) grants Precision ONLY, NOT Perfect-only -5% ColdDamageTaken
+      const midSetup = runCalcSetup(
+        makeSpectreBuild({ activeSpectreBuffs: 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralMid__' }),
+      );
+      const highSetup = runCalcSetup(
+        makeSpectreBuild({ activeSpectreBuffs: 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_' }),
+      );
+      expect(midSetup.db.sum('BASE', 'Accuracy')).toBe(highSetup.db.sum('BASE', 'Accuracy'));
+      expect(midSetup.db.sum('INC', 'ColdDamageTaken')).toBe(0);
+      expect(highSetup.db.sum('INC', 'ColdDamageTaken')).toBe(-5);
+
+      // Additional Azmeri support Spectres (Purity of Ice, Clarity, Dancing Sword, Runic Skeleton, Slashing Horror)
+      const plainSetup = runCalcSetup(makeSpectreBuild({}));
+      const azmeriSetup = runCalcSetup(
+        makeSpectreBuild({
+          activeSpectreBuffs: [
+            'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/Hailrake/HailrakeHigh',
+            'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/ManaPhantasmHigh',
+            'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AnimatedSwordHigh_',
+            'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/MegaSkeletonHigh',
+            'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/DualstrikeDemonHigh',
+          ].join(','),
+        }),
+      );
+      expect(azmeriSetup.db.sum('BASE', 'ColdResist') - plainSetup.db.sum('BASE', 'ColdResist')).toBeGreaterThanOrEqual(29);
+      expect(azmeriSetup.db.sum('BASE', 'ColdResistMax') - plainSetup.db.sum('BASE', 'ColdResistMax')).toBe(1);
+      expect(azmeriSetup.db.sum('BASE', 'ManaRegen')).toBeCloseTo(1139 / 60, 1);
+      expect(azmeriSetup.db.sum('BASE', 'ImpaleChance')).toBe(20);
+      expect(azmeriSetup.db.sum('INC', 'ImpaleEffect')).toBe(30);
+      expect(azmeriSetup.db.more('PhysicalDamage', ModFlag.Attack)).toBeCloseTo(1.05, 4);
+      expect(azmeriSetup.db.sum('BASE', 'PhysicalDamageGainAsFire')).toBe(5);
+
+      // Complete Base & Added Damage (Weapon Base + Flat Added) + Conversion & Gain as Extra rows
+      const baseDmgRow = both.breakdowns.find((b) => b.label === 'Base & Added Damage');
+      expect(baseDmgRow?.sources.some((s) => s.source.includes('Item (Weapon 1): Test Spine Bow [Physical]'))).toBe(true);
+      expect(baseDmgRow?.sources.some((s) => s.source.includes('Item (Gloves): Cold Conv Gloves [Cold]'))).toBe(true);
+      const convGainRow = both.breakdowns.find((b) => b.label === 'Conversion & Gain as Extra');
+      expect(convGainRow).toBeDefined();
+      expect(convGainRow?.sources.some((s) => /\[Phys → Cold\]/.test(s.source))).toBe(true);
+      expect(convGainRow?.sources.some((s) => /Hatred.*\[Phys Extra Cold\]/.test(s.source))).toBe(true);
+    });
   });
 });

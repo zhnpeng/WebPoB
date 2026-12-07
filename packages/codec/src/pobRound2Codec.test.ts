@@ -626,6 +626,32 @@ Bismuth Flask
     expect(reDecodedSpectre.config.customMods).toBe(decodedSpectreBuild.config.customMods);
     expect(reDecodedSpectre.config.rawInputs?.spectreIds).toBe(decodedSpectreBuild.config.rawInputs?.spectreIds);
 
+    // Issue #10: PoE 1 independent per-Spectre buff toggles (`activeSpectreBuffs` / `disabledSpectreBuffs`) round-trip & emit `<Build><Spectre>`
+    const toggledSpectreBuild = {
+      ...decodedSpectreBuild,
+      config: {
+        ...decodedSpectreBuild.config,
+        rawInputs: {
+          ...(decodedSpectreBuild.config.rawInputs ?? {}),
+          activeSpectreBuffs:
+            'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_,Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh',
+          disabledSpectreBuffs: 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/KudukuHigh',
+        },
+      },
+    };
+    const toggledSpectreXml = buildToPobXml(toggledSpectreBuild);
+    expect(toggledSpectreXml).toContain('<Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_" />');
+    expect(toggledSpectreXml).toContain('<Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh" />');
+    expect(toggledSpectreXml).toContain('name="activeSpectreBuffs"');
+    expect(toggledSpectreXml).toContain('name="disabledSpectreBuffs"');
+    const reDecodedToggled = xmlToBuild(toggledSpectreXml);
+    expect(reDecodedToggled.config.rawInputs?.activeSpectreBuffs).toBe(
+      toggledSpectreBuild.config.rawInputs?.activeSpectreBuffs,
+    );
+    expect(reDecodedToggled.config.rawInputs?.disabledSpectreBuffs).toBe(
+      toggledSpectreBuild.config.rawInputs?.disabledSpectreBuffs,
+    );
+
     // Wave 7D: PoE 2 historical treeVersion="0_3" <WeaponSet1/2> and <AttributeOverride> survive xmlToBuild without being dropped by stub/mismatched trees
     const poe2WsOverrideXml = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>

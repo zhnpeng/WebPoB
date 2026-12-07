@@ -1386,17 +1386,59 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     }
   }
 
-  // PoE 1 Support Spectre Auras (`gem.skillMinion` and/or `<Build><Spectre id="..."/>` -> `build.config.rawInputs.spectreIds`):
+  // PoE 1 Support Spectre Auras (`gem.skillMinion`, `<Build><Spectre id="..."/>` -> `rawInputs.spectreIds`,
+  // and per-Spectre independent buff toggles `rawInputs.activeSpectreBuffs` / `rawInputs.disabledSpectreBuffs`):
   // Only activate when an enabled `Raise Spectre` active gem is present in an active skill group,
-  // and never double-count a canonical aura already affecting the player from their own skills or Party.
-  if (build.game === 'poe1') {
-    const bankSpectreIds =
-      typeof build.config.rawInputs?.spectreIds === 'string'
-        ? build.config.rawInputs.spectreIds
+  // respect upstream PoB 1 `raiseSpectreEnableBuffs !== false`, and never double-count a canonical aura
+  // already affecting the player from their own skills or Party.
+  if (build.game === 'poe1' && build.config.rawInputs?.raiseSpectreEnableBuffs !== false) {
+    const parseCsvIds = (raw: unknown): string[] =>
+      typeof raw === 'string'
+        ? raw
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean)
         : [];
+    const resolveSpectreTailKey = (sid: string): string => {
+      const rawTail = sid.split('/').pop()?.toLowerCase() ?? '';
+      // Keep non-Perfect `Mid` Azmeri corpse keys distinct so they never over-grant Perfect-only buffs.
+      if (
+        rawTail === 'admiralmid__' ||
+        rawTail === 'admiralmid' ||
+        rawTail === 'kudukumid' ||
+        rawTail === 'casterdemonmid' ||
+        rawTail === 'turtlemid_' ||
+        rawTail === 'turtlemid' ||
+        rawTail === 'harvestbirdmid' ||
+        rawTail === 'animatedswordmid' ||
+        rawTail === 'oakmid' ||
+        rawTail === 'manaphantasmmid' ||
+        rawTail === 'geofrimid_' ||
+        rawTail === 'geofrilow' ||
+        rawTail === 'robotargusmid'
+      ) {
+        return rawTail;
+      }
+      const catalogMatch = findSpectreCompanionEntry('poe1', sid);
+      const canonicalId = catalogMatch?.id ?? sid;
+      return canonicalId.split('/').pop()?.toLowerCase() ?? rawTail;
+    };
+    const poe1LinearInterp = (
+      actorLevel: number,
+      req1: number,
+      val1: number,
+      req2: number,
+      val2: number,
+    ): number => {
+      if (req2 === req1) return Math.round(val1);
+      return Math.round(val1 + ((val2 - val1) * (actorLevel - req1)) / (req2 - req1));
+    };
+
+    const bankSpectreIds = parseCsvIds(build.config.rawInputs?.spectreIds);
+    const activeSpectreBuffIds = parseCsvIds(build.config.rawInputs?.activeSpectreBuffs);
+    const disabledSpectreKeys = new Set(
+      parseCsvIds(build.config.rawInputs?.disabledSpectreBuffs).map(resolveSpectreTailKey),
+    );
     const activeRaiseSpectreGems: Array<{
       skillMinion?: string;
       enableGlobal1?: boolean;
@@ -1450,6 +1492,14 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         resolvedSpectrePairs.push({ sid: bankSpectreIds[bankCursor++]!, specGem });
       }
     }
+    if (activeRaiseSpectreGems.length > 0 && activeSpectreBuffIds.length > 0) {
+      const bestSpecGem = activeRaiseSpectreGems.reduce((best, cur) =>
+        cur.monsterLevel > best.monsterLevel ? cur : best,
+      );
+      for (const extraSid of activeSpectreBuffIds) {
+        resolvedSpectrePairs.push({ sid: extraSid, specGem: bestSpecGem });
+      }
+    }
     if (resolvedSpectrePairs.length > 0) {
       const applySpectreAura = (canonicalAura: string, source: string, mods: Mod[]) => {
         if (activeAurasAffectingPlayer.has(canonicalAura)) return;
@@ -1461,47 +1511,91 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         minionDb.addMods(mods.map((m) => ({ ...m, source })));
       };
       const seenSpectreKeys = new Set<string>();
-      // In PoB 1, each enabled Raise Spectre gem represents one active spectre type; `<Build><Spectre>`
-      // is the build's full spectre bank, so cap active bank entries to `activeRaiseSpectreGems.length`.
       for (const { sid, specGem } of resolvedSpectrePairs) {
-        const catalogMatch = findSpectreCompanionEntry('poe1', sid);
-        const canonicalId = catalogMatch?.id ?? sid;
-        const key = canonicalId.split('/').pop()?.toLowerCase() ?? '';
-        if (!key || seenSpectreKeys.has(key)) continue;
+        const key = resolveSpectreTailKey(sid);
+        if (!key || seenSpectreKeys.has(key) || disabledSpectreKeys.has(key)) continue;
         seenSpectreKeys.add(key);
-        if (key === 'casterdemonhigh') {
-          minionDb.addMod({ name: 'CritMultiplier', type: 'BASE', value: 30,
-            flags: 0, keywordFlags: 0, source: 'Spectre: Perfect Pain Artist' });
-          // Perfect Pain Artist: Zealotry (12% MORE Spell Damage, 30% INC Spell Crit)
-          applySpectreAura('Zealotry', 'Spectre: Zealotry (Perfect Pain Artist)', [
-            { name: 'Damage', type: 'MORE', value: 12, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
-            { name: 'CritChance', type: 'INC', value: 30, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
+        const mLv = specGem?.monsterLevel ?? 70;
+        if (key === 'admiralhigh_' || key === 'admiralhigh' || key === 'admiralmid__' || key === 'admiralmid') {
+          // Perfect Naval Officer / Naval Officer: AzmeriAdmiralPrecision (upstream Data/Skills/spectre.lua)
+          const isPerfect = key === 'admiralhigh_' || key === 'admiralhigh';
+          const label = isPerfect ? 'Perfect Naval Officer' : 'Naval Officer';
+          const precEff = poe1MonsterSpellDamage(mLv, 15, 0.0070000002160668);
+          const precAcc = Math.round(precEff * 0.55150002241135);
+          const precCritInc = Math.round(precEff * 0.054299999028444);
+          applySpectreAura('Precision', `Spectre: Precision (${label})`, [
+            { name: 'Accuracy', type: 'BASE', value: precAcc, flags: 0, keywordFlags: 0, source: '' },
+            { name: 'CritChance', type: 'INC', value: precCritInc, flags: 0, keywordFlags: 0, source: '' },
           ]);
-        } else if (key === 'robotargusmid' || key === 'robotargushigh') {
+          if (isPerfect) {
+            const coldMod: Mod = {
+              name: 'ColdDamageTaken',
+              type: 'INC',
+              value: -5,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Spectre: Perfect Naval Officer',
+            };
+            playerDb.addMod(coldMod);
+            minionDb.addMod(coldMod);
+          }
+        } else if (key === 'casterdemonhigh' || key === 'casterdemonmid') {
+          const isPerfect = key === 'casterdemonhigh';
+          const label = isPerfect ? 'Perfect Pain Artist' : 'Pain Artist';
+          const critMultiMod: Mod = {
+            name: 'CritMultiplier',
+            type: 'BASE',
+            value: 30,
+            flags: 0,
+            keywordFlags: 0,
+            source: `Spectre: ${label}`,
+          };
+          playerDb.addMod(critMultiMod);
+          minionDb.addMod(critMultiMod);
+          if (isPerfect) {
+            // Perfect Pain Artist: AzmeriCasterDemonSpellDamageAura (Zealotry, linear interp Lv 0..80)
+            const spellMore = poe1LinearInterp(mLv, 0, 10, 80, 12);
+            const spellCritInc = poe1LinearInterp(mLv, 0, 20, 80, 29);
+            applySpectreAura('Zealotry', 'Spectre: Zealotry (Perfect Pain Artist)', [
+              { name: 'Damage', type: 'MORE', value: spellMore, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
+              { name: 'CritChance', type: 'INC', value: spellCritInc, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
+            ]);
+          }
+        } else if (key === 'robotargusmid' || key === 'robotargushigh' || key === 'robotargushigh__') {
           minionDb.addMods([
             { ...mkMod('Damage', 'INC', 100, 'Spectre: Hulking Miscreation'), tags: [{ type: 'Condition' as const, var: 'MinionConstruct' }] },
             { ...mkMod('Speed', 'INC', 30, 'Spectre: Hulking Miscreation'), tags: [{ type: 'Condition' as const, var: 'MinionConstruct' }] },
           ]);
-        } else if (key === 'geofrihigh' || key === 'geofrilow') {
-          const damage = poe1MonsterSpellDamage(specGem?.monsterLevel ?? 70, 1.5, 0.028000000864267);
-          applySpectreAura('Smite', 'Spectre: Smite (Blasphemer)', [
-            mkMod('LightningMin', 'BASE', Math.round(damage * 0.1), ''),
-            mkMod('LightningMax', 'BASE', Math.round(damage * 1.9), ''),
-          ]);
-          if (key === 'geofrihigh' && specGem?.enableGlobal2 !== false && !activeAurasAll.has('Vulnerability')) {
+        } else if (key === 'geofrihigh' || key === 'geofrimid_' || key === 'geofrilow') {
+          if (key !== 'geofrilow') {
+            const damage = poe1MonsterSpellDamage(mLv, 1.5, 0.028000000864267);
+            applySpectreAura('Smite', 'Spectre: Smite (Blasphemer)', [
+              mkMod('LightningMin', 'BASE', Math.round(damage * 0.1), ''),
+              mkMod('LightningMax', 'BASE', Math.round(damage * 1.9), ''),
+            ]);
+          }
+          if (
+            build.config.rawInputs?.raiseSpectreEnableCurses !== false &&
+            specGem?.enableGlobal2 !== false &&
+            !activeAurasAll.has('Vulnerability')
+          ) {
             enemyDb.addMod(mkMod('PhysicalDamageTaken', 'INC', 29, 'Spectre: Vulnerability (Perfect Blasphemer)'));
             playerDb.addMod(mkMod('BleedChance', 'BASE', 29, 'Spectre: Vulnerability (Perfect Blasphemer)'));
             minionDb.addMod(mkMod('BleedChance', 'BASE', 29, 'Spectre: Vulnerability (Perfect Blasphemer)'));
           }
-        } else if (key === 'kudukuhigh') {
-          // Perfect Spirit of Fortune: Wrath (18% MORE Spell Lightning Damage, 12-190 Attack Lightning)
-          // + AllyModifier LightningLuckHits (Lightning Damage with Hits is Lucky).
-          applySpectreAura('Wrath', 'Spectre: Wrath (Perfect Spirit of Fortune)', [
+        } else if (key === 'kudukuhigh' || key === 'kudukumid') {
+          // Perfect Spirit of Fortune / Spirit of Fortune: AzmeriKudukuWrath (monster-level scaled)
+          const isPerfect = key === 'kudukuhigh';
+          const label = isPerfect ? 'Perfect Spirit of Fortune' : 'Spirit of Fortune';
+          const wrathEff = poe1MonsterSpellDamage(mLv, 2, 0.028500000014901);
+          const wrathMin = Math.round(wrathEff * 0.019999999552965);
+          const wrathMax = Math.round(wrathEff * 0.28000000119209);
+          applySpectreAura('Wrath', `Spectre: Wrath (${label})`, [
             { name: 'LightningDamage', type: 'MORE', value: 18, flags: ModFlag.Spell, keywordFlags: 0, source: '' },
-            { name: 'LightningMin', type: 'BASE', value: 12, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
-            { name: 'LightningMax', type: 'BASE', value: 190, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
+            { name: 'LightningMin', type: 'BASE', value: wrathMin, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
+            { name: 'LightningMax', type: 'BASE', value: wrathMax, flags: ModFlag.Attack, keywordFlags: 0, source: '' },
           ]);
-          if (playerDb.sum('BASE', 'LightningLuckyHitsChance') < 100) {
+          if (isPerfect && playerDb.sum('BASE', 'LightningLuckyHitsChance') < 100) {
             playerDb.addMod({
               name: 'LightningLuckyHitsChance',
               type: 'BASE',
@@ -1525,26 +1619,29 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               { name: 'MovementSpeed', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: src },
             ]);
           }
-        } else if (key === 'turtlehigh') {
-          // Perfect Guardian Turtle: AzmeriTurtleDetermination (44% MORE Armour + monster-level scaled BASE Armour)
-          // Upstream PoB1 Data/Skills/spectre.lua:12252 & CalcTools.lua:207-214
-          const turtleBaseArmour = Math.round(
-            poe1MonsterSpellDamage(specGem?.monsterLevel ?? 70, 15, 0.025000000372529) * 0.31400001049042,
-          );
-          if (!specGem || specGem.enableGlobal1 !== false) {
-            applySpectreAura('Determination', 'Spectre: Determination (Perfect Guardian Turtle)', [
-              { name: 'Armour', type: 'MORE', value: 44, flags: 0, keywordFlags: 0, source: '' },
-              { name: 'Armour', type: 'BASE', value: turtleBaseArmour, flags: 0, keywordFlags: 0, source: '' },
-            ]);
+        } else if (key === 'turtlehigh' || key === 'turtlemid_' || key === 'turtlemid') {
+          const isPerfect = key === 'turtlehigh';
+          if (isPerfect) {
+            // Perfect Guardian Turtle: AzmeriTurtleDetermination (44% MORE Armour + monster-level scaled BASE Armour)
+            // Upstream PoB1 Data/Skills/spectre.lua:12252 & CalcTools.lua:207-214
+            const turtleBaseArmour = Math.round(
+              poe1MonsterSpellDamage(mLv, 15, 0.025000000372529) * 0.31400001049042,
+            );
+            if (!specGem || specGem.enableGlobal1 !== false) {
+              applySpectreAura('Determination', 'Spectre: Determination (Perfect Guardian Turtle)', [
+                { name: 'Armour', type: 'MORE', value: 44, flags: 0, keywordFlags: 0, source: '' },
+                { name: 'Armour', type: 'BASE', value: turtleBaseArmour, flags: 0, keywordFlags: 0, source: '' },
+              ]);
+            }
           }
           if (!specGem || specGem.enableGlobal1 !== false) {
             playerDb.addMod({
               name: 'PhysicalDamageReduction',
               type: 'BASE',
-              value: 5,
+              value: isPerfect ? 5 : 3,
               flags: 0,
               keywordFlags: 0,
-              source: 'Spectre: Perfect Guardian Turtle',
+              source: isPerfect ? 'Spectre: Perfect Guardian Turtle' : 'Spectre: Guardian Turtle',
             });
           }
         } else if (key === 'tigerhigh') {
@@ -1560,23 +1657,117 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             { name: 'PhysicalDamageGainAsCold', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: '' },
             { name: 'ColdDamage', type: 'MORE', value: 16, flags: 0, keywordFlags: 0, source: '' },
           ]);
-        } else if (key === 'harvestbirdhigh') {
-          // Perfect Primal Thunderbird: Grace (30% MORE Evasion, +1600 BASE Evasion)
-          applySpectreAura('Grace', 'Spectre: Grace (Perfect Primal Thunderbird)', [
-            { name: 'Evasion', type: 'MORE', value: 30, flags: 0, keywordFlags: 0, source: '' },
-            { name: 'Evasion', type: 'BASE', value: 1600, flags: 0, keywordFlags: 0, source: '' },
-          ]);
-        } else if (key === 'oakhigh') {
-          // Perfect Warlord: Vitality (+190 Life Regen)
-          applySpectreAura('Vitality', 'Spectre: Vitality (Perfect Warlord)', [
-            { name: 'LifeRegen', type: 'BASE', value: 190, flags: 0, keywordFlags: 0, source: '' },
+        } else if (key === 'harvestbirdhigh' || key === 'harvestbirdmid') {
+          // Perfect Primal Thunderbird: AzmeriBirdGrace (30% MORE Evasion + monster-level BASE Evasion) + Screech (-20% Lightning Exposure)
+          if (key === 'harvestbirdhigh') {
+            const graceBaseEva = Math.round(poe1MonsterSpellDamage(mLv, 15, 0.025000000372529));
+            applySpectreAura('Grace', 'Spectre: Grace (Perfect Primal Thunderbird)', [
+              { name: 'Evasion', type: 'MORE', value: 30, flags: 0, keywordFlags: 0, source: '' },
+              { name: 'Evasion', type: 'BASE', value: graceBaseEva, flags: 0, keywordFlags: 0, source: '' },
+            ]);
+          }
+          enemyDb.addMod({
+            name: 'LightningExposure',
+            type: 'BASE',
+            value: -20,
+            flags: 0,
+            keywordFlags: 0,
+            source: 'Spectre: Screech (Primal Thunderbird)',
+          });
+          enemyDb.setCondition('LightningExposure', true);
+          playerDb.setCondition('EnemyLightningExposure', true);
+        } else if (key === 'oakhigh' || key === 'oakmid') {
+          // Perfect Warlord / Warlord: AzmeriOakVitality (monster-level scaled Life Regen/s, matching PoB1 LuaJIT)
+          const label = key === 'oakhigh' ? 'Perfect Warlord' : 'Warlord';
+          const vitPerMin = Math.round(
+            poe1MonsterSpellDamage(mLv, 315, 0.0070000002160668) * 0.2301000058651,
+          );
+          applySpectreAura('Vitality', `Spectre: Vitality (${label})`, [
+            { name: 'LifeRegen', type: 'BASE', value: vitPerMin / 60, flags: 0, keywordFlags: 0, source: '' },
           ]);
         } else if (key === 'goddesshigh') {
-          // Perfect Judgemental Spirit: Discipline (+180 ES, +30% ES Recharge)
+          // Perfect Judgemental Spirit: AzmeriGoddessDiscipline (monster-level scaled ES + 30% ES Recharge)
+          const discBaseEs = Math.round(poe1MonsterSpellDamage(mLv, 5, 0.0089999996125698));
           applySpectreAura('Discipline', 'Spectre: Discipline (Perfect Judgemental Spirit)', [
-            { name: 'EnergyShield', type: 'BASE', value: 180, flags: 0, keywordFlags: 0, source: '' },
+            { name: 'EnergyShield', type: 'BASE', value: discBaseEs, flags: 0, keywordFlags: 0, source: '' },
             { name: 'EnergyShieldRecharge', type: 'INC', value: 30, flags: 0, keywordFlags: 0, source: '' },
           ]);
+        } else if (key === 'hailrakehigh') {
+          // Perfect Frozen Cannibal: AzmeriHailrakeColdResistAura (Purity of Ice, linear interp Lv 1..80)
+          const coldRes = poe1LinearInterp(mLv, 1, 20, 80, 31);
+          const coldResMax = poe1LinearInterp(mLv, 1, 0, 80, 1);
+          applySpectreAura('Purity of Ice', 'Spectre: Purity of Ice (Perfect Frozen Cannibal)', [
+            { name: 'ColdResist', type: 'BASE', value: coldRes, flags: 0, keywordFlags: 0, source: '' },
+            ...(coldResMax > 0
+              ? [{ name: 'ColdResistMax', type: 'BASE' as const, value: coldResMax, flags: 0, keywordFlags: 0, source: '' }]
+              : []),
+          ]);
+        } else if (key === 'firefuryhigh_' || key === 'firefuryhigh') {
+          // Perfect Fiery Cannibal: AzmeriFirefuryFireResistAura (Purity of Fire, linear interp Lv 1..80)
+          const fireRes = poe1LinearInterp(mLv, 1, 20, 80, 31);
+          const fireResMax = poe1LinearInterp(mLv, 1, 0, 80, 1);
+          applySpectreAura('Purity of Fire', 'Spectre: Purity of Fire (Perfect Fiery Cannibal)', [
+            { name: 'FireResist', type: 'BASE', value: fireRes, flags: 0, keywordFlags: 0, source: '' },
+            ...(fireResMax > 0
+              ? [{ name: 'FireResistMax', type: 'BASE' as const, value: fireResMax, flags: 0, keywordFlags: 0, source: '' }]
+              : []),
+          ]);
+        } else if (key === 'tentacleminionhigh') {
+          // Perfect Eldritch Eye: AzmeriTentacleMinionLightningResistAura (Purity of Lightning, linear interp Lv 1..80)
+          const lightRes = poe1LinearInterp(mLv, 1, 20, 80, 31);
+          const lightResMax = poe1LinearInterp(mLv, 1, 0, 80, 1);
+          applySpectreAura('Purity of Lightning', 'Spectre: Purity of Lightning (Perfect Eldritch Eye)', [
+            { name: 'LightningResist', type: 'BASE', value: lightRes, flags: 0, keywordFlags: 0, source: '' },
+            ...(lightResMax > 0
+              ? [{ name: 'LightningResistMax', type: 'BASE' as const, value: lightResMax, flags: 0, keywordFlags: 0, source: '' }]
+              : []),
+          ]);
+        } else if (key === 'manaphantasmhigh' || key === 'manaphantasmmid') {
+          // Perfect Primal Demiurge / Primal Demiurge: AzmeriPhantasmClarity (1139/min = 18.98/s Mana Regen)
+          const label = key === 'manaphantasmhigh' ? 'Perfect Primal Demiurge' : 'Primal Demiurge';
+          applySpectreAura('Clarity', `Spectre: Clarity (${label})`, [
+            { name: 'ManaRegen', type: 'BASE', value: 1139 / 60, flags: 0, keywordFlags: 0, source: '' },
+          ]);
+        } else if (key === 'animatedswordhigh_' || key === 'animatedswordhigh' || key === 'animatedswordmid') {
+          // Perfect Dancing Sword / Dancing Sword: +20% Impale Chance (+30% Impale Effect for Perfect)
+          const isPerfect = key !== 'animatedswordmid';
+          const src = isPerfect ? 'Spectre: Perfect Dancing Sword' : 'Spectre: Dancing Sword';
+          const mods: Mod[] = [
+            mkMod('ImpaleChance', 'BASE', 20, src),
+            ...(isPerfect ? [mkMod('ImpaleEffect', 'INC', 30, src)] : []),
+          ];
+          playerDb.addMods(mods);
+          minionDb.addMods(mods);
+        } else if (key === 'megaskeletonhigh') {
+          // Perfect Runic Skeleton: PlayerModifier 5% More Attack Physical Damage
+          playerDb.addMod({
+            name: 'PhysicalDamage',
+            type: 'MORE',
+            value: 5,
+            flags: ModFlag.Attack,
+            keywordFlags: 0,
+            source: 'Spectre: Perfect Runic Skeleton',
+          });
+        } else if (key === 'dualstrikedemonhigh') {
+          // Perfect Slashing Horror: PlayerModifier 5% Physical Damage as Extra Fire
+          playerDb.addMod(mkMod('PhysicalDamageGainAsFire', 'BASE', 5, 'Spectre: Perfect Slashing Horror'));
+        } else if (key === 'minerlargecommanderbreachspectre') {
+          // They of Tul: Snow Cloak (+15% Chance to Avoid All Damage)
+          const src = 'Spectre: Snow Cloak (They of Tul)';
+          const avoidMods = [
+            mkMod('AvoidPhysicalDamageChance', 'BASE', 15, src),
+            mkMod('AvoidFireDamageChance', 'BASE', 15, src),
+            mkMod('AvoidColdDamageChance', 'BASE', 15, src),
+            mkMod('AvoidLightningDamageChance', 'BASE', 15, src),
+            mkMod('AvoidChaosDamageChance', 'BASE', 15, src),
+          ];
+          playerDb.addMods(avoidMods);
+          minionDb.addMods(avoidMods);
+        } else if (key === 'hellionbreachhowlspectre') {
+          // Xoph's Favoured: Empowering Howl (+20% Physical Damage as Extra Fire)
+          const src = "Spectre: Empowering Howl (Xoph's Favoured)";
+          playerDb.addMod(mkMod('PhysicalDamageGainAsFire', 'BASE', 20, src));
+          minionDb.addMod(mkMod('PhysicalDamageGainAsFire', 'BASE', 20, src));
         } else if (key === 'monkeychiefbloodenrage') {
           // Carnage Chieftain: Mass Frenzy (3 Frenzy Charges to minions, and to player if not already enabled)
           if (!build.config.rawInputs?.minionsUseFrenzyCharges) {
@@ -1599,25 +1790,36 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           if (!build.config.usePowerCharges) {
             playerDb.addMod(mkMod('CritChance', 'INC', 150, 'Spectre: Mass Power (Host Chieftain)'));
           }
-        } else if (key === 'crusaderarenamaster' || key === 'arenamaster') {
-          // Arena Master: Banner Warcry (+20% Attack/Cast Speed & +20% Increased Damage to Allies)
+        } else if (
+          key === 'crusaderarenamaster' ||
+          key === 'adjudicatorgrandmasterspectre' ||
+          key === 'arenamaster'
+        ) {
+          // Arena Master: Arena Master's Presence (+20% Attack/Cast/Move Speed & +20% Increased Damage to Allies)
           const src = 'Spectre: Arena Master';
           playerDb.addMods([
             mkMod('Speed', 'INC', 20, src, ModFlag.Attack),
             mkMod('Speed', 'INC', 20, src, ModFlag.Cast),
+            mkMod('MovementSpeed', 'INC', 20, src),
             mkMod('Damage', 'INC', 20, src),
           ]);
           minionDb.addMods([
             mkMod('Speed', 'INC', 20, src),
+            mkMod('MovementSpeed', 'INC', 20, src),
             mkMod('Damage', 'INC', 20, src),
           ]);
-        } else if (key === 'hellscapepaleelite1') {
-          // Pale Seraphim: Debuff (+15% increased Damage Taken on Enemies)
+        } else if (key === 'hellscapepaleelite1' || key === 'hellscapepaleelite2spectre') {
+          // Pale Seraphim: Thunder Web Debuff (+15% increased Damage Taken on Enemies)
           enemyDb.addMod(mkMod('DamageTaken', 'INC', 15, 'Spectre: Pale Seraphim'));
         } else if (key === 'demonbosshigh') {
-          // Perfect Blood Demon: Pride-style Physical Damage Taken aura on Enemies
+          // Perfect Blood Demon: AzmeriDemonPhysicalDamageAura (Pride, linear interp Lv 1..80: min 15..17, max 30..34)
           if (!activeAurasAll.has('Pride')) {
-            enemyDb.addMod(mkMod('PhysicalDamageTaken', 'MORE', 19, 'Spectre: Pride (Perfect Blood Demon)'));
+            const prideEffCfg = String(build.config.rawInputs?.prideEffect ?? '').toLowerCase();
+            const prideVal =
+              prideEffCfg === 'initial' || prideEffCfg === 'min'
+                ? poe1LinearInterp(mLv, 1, 15, 80, 17)
+                : poe1LinearInterp(mLv, 1, 30, 80, 34);
+            enemyDb.addMod(mkMod('PhysicalDamageTaken', 'MORE', prideVal, 'Spectre: Pride (Perfect Blood Demon)'));
           }
         }
       }

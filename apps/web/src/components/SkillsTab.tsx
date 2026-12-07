@@ -50,6 +50,7 @@ import {
   searchSpectreCompanionCatalog,
   type SpectreSelectorKind,
 } from '../utils/skillsDpsAndSpectre';
+import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
 import { calculateBatchInWorker, rankSupportGemsInWorker } from '../workers/calcWorkerClient';
 
 const GEM_COLOR_BADGE: Record<string, string> = {
@@ -1747,6 +1748,16 @@ export function SkillsTab() {
                           }
                         />
                       )}
+                      {spectreKind === 'poe1-spectre' &&
+                        group.gems.find((g) => /^poe1_raisespectre/i.test(g.gemId))?.instanceId ===
+                          gemInst.instanceId && (
+                          <Poe1SpectreBuffsPanel
+                            build={build}
+                            locale={locale}
+                            onTransformBuild={transformBuild}
+                            compact
+                          />
+                        )}
                     </div>
                   );
                 })}

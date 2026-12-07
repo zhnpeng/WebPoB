@@ -6173,4 +6173,63 @@ Socketed Gems have 16% more Attack and Cast Speed
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe1_spectre_naval_officer_warlord',
+    title: 'PoE 1 — Perfect Naval Officer (Precision + Watcher Eye + -5% Cold Taken) + Perfect Warlord (Vitality)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE1 Perfect Naval Officer + Perfect Warlord">
+    <Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_"/>
+    <Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh"/>
+  </Build>
+  <Tree activeSpec="1">
+    <Spec title="Spectre Buffs" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,36634">
+      <Sockets>
+        <Socket nodeId="36634" itemId="2"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Weapon 1" label="Lightning Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrow" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" slot="Boots" label="Spectre Naval Officer">
+        <Gem gemId="Metadata/Items/Gems/SkillGemRaiseSpectre" skillId="RaiseSpectre" nameSpec="Raise Spectre" level="20" quality="0" enabled="true" skillMinion="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_" enableGlobal1="true" enableGlobal2="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" slot="Helmet" label="Spectre Warlord">
+        <Gem gemId="Metadata/Items/Gems/SkillGemRaiseSpectre" skillId="RaiseSpectre" nameSpec="Raise Spectre" level="20" quality="0" enabled="true" skillMinion="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh" enableGlobal1="true" enableGlobal2="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Gale Spine
+Spine Bow
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+Adds 20 to 40 Physical Damage
++230 to Accuracy Rating
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Watcher's Eye
+Prismatic Jewel
+Implicits: 0
+4% increased maximum Energy Shield
+4% increased maximum Life
+4% increased maximum Mana
+15% increased Attack Speed while affected by Precision
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 );

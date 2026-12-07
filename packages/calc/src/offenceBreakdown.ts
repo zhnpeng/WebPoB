@@ -33,6 +33,12 @@ export interface BuildOffenceBreakdownsInput {
   projectileCount?: number;
   secondaryProjectileCount?: number;
   baseDamageByType: Record<DamageType, { min: number; max: number }>;
+  /** Weapon or skill innate base damage (scaled by attack multiplier / gem level) before flat added mods. */
+  preFlatBaseDamageByType?: Record<DamageType, { min: number; max: number }>;
+  /** Label describing the innate weapon/skill source for `preFlatBaseDamageByType` (e.g. `Item (Weapon 1): ...` or `Skill: ...`). */
+  innateBaseDamageSource?: string;
+  /** Effective added damage effectiveness multiplier (e.g. `1.97` for 197% Tornado Shot). */
+  addedDamageEffectiveness?: number;
   critResult: OffenceCriticalHitResult;
   appliedItemSupports: ItemGrantedSupportSummary[];
 }
@@ -86,6 +92,9 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     projectileCount,
     secondaryProjectileCount,
     baseDamageByType,
+    preFlatBaseDamageByType,
+    innateBaseDamageSource,
+    addedDamageEffectiveness,
     critResult,
     appliedItemSupports,
   } = input;
@@ -128,49 +137,177 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     sources: dmgScaleSources,
   });
 
-  // 2. Base & Added Flat Damage (average pre-scaling flat damage across all types)
-  const flatSources: Array<{ source: string; type: ModType; value: number | string }> = [];
+  // 2. Base & Added Flat Damage (innate weapon/skill base + all flat added sources across types)
+  const flatSourceEntries: Array<{
+    source: string;
+    type: ModType;
+    value: number | string;
+    sortWeight: number;
+  }> = [];
   let totalFlatAvg = 0;
+  const effMult =
+    addedDamageEffectiveness !== undefined && Number.isFinite(addedDamageEffectiveness) && addedDamageEffectiveness > 0
+      ? addedDamageEffectiveness
+      : 1;
+  const innateSourcePrefix =
+    innateBaseDamageSource ?? (isAttack ? 'Weapon Base Damage' : 'Skill Base Damage');
   for (const dt of DAMAGE_TYPES) {
     const r = baseDamageByType[dt];
     const avg = (r.min + r.max) / 2;
     if (avg > 0) totalFlatAvg += avg;
+
+    // Innate Weapon / Skill Base Damage (already scaled by Attack Damage Multiplier / Gem Level)
+    const innateRange = preFlatBaseDamageByType?.[dt];
+    if (innateRange && (innateRange.min > 0.5 || innateRange.max > 0.5)) {
+      const iMin = Math.round(innateRange.min);
+      const iMax = Math.round(innateRange.max);
+      flatSourceEntries.push({
+        source: `${innateSourcePrefix} [${dt}]`,
+        type: 'BASE',
+        value: `${iMin}–${iMax}`,
+        sortWeight: (innateRange.min + innateRange.max) / 2 + 1e6,
+      });
+    }
+
     const minEv = skillDb.calcStat(`${dt}Min`, flags, kwFlags);
     const maxEv = skillDb.calcStat(`${dt}Max`, flags, kwFlags);
-    const bySource = new Map<string, { min: number; max: number }>();
+    const enemyMinEv = groupEnemyDb.calcStat(`Self${dt}Min`, flags, kwFlags);
+    const enemyMaxEv = groupEnemyDb.calcStat(`Self${dt}Max`, flags, kwFlags);
+    const bySource = new Map<string, { min: number; max: number; scaled: boolean }>();
     for (const s of minEv.sources) {
       if (s.type !== 'BASE' || typeof s.value !== 'number') continue;
-      const cur = bySource.get(s.source) ?? { min: 0, max: 0 };
+      const cur = bySource.get(s.source) ?? { min: 0, max: 0, scaled: true };
       cur.min += s.value;
       bySource.set(s.source, cur);
     }
     for (const s of maxEv.sources) {
       if (s.type !== 'BASE' || typeof s.value !== 'number') continue;
-      const cur = bySource.get(s.source) ?? { min: 0, max: 0 };
+      const cur = bySource.get(s.source) ?? { min: 0, max: 0, scaled: true };
       cur.max += s.value;
       bySource.set(s.source, cur);
     }
+    for (const s of enemyMinEv.sources) {
+      if (s.type !== 'BASE' || typeof s.value !== 'number') continue;
+      const key = `${s.source} (Enemy)`;
+      const cur = bySource.get(key) ?? { min: 0, max: 0, scaled: false };
+      cur.min += s.value;
+      bySource.set(key, cur);
+    }
+    for (const s of enemyMaxEv.sources) {
+      if (s.type !== 'BASE' || typeof s.value !== 'number') continue;
+      const key = `${s.source} (Enemy)`;
+      const cur = bySource.get(key) ?? { min: 0, max: 0, scaled: false };
+      cur.max += s.value;
+      bySource.set(key, cur);
+    }
     for (const [src, pair] of bySource.entries()) {
-      if (pair.min === 0 && pair.max === 0) continue;
-      flatSources.push({
+      if (Math.abs(pair.min) < 1e-6 && Math.abs(pair.max) < 1e-6) continue;
+      const scaledMin = Math.round(pair.min * (pair.scaled ? effMult : 1));
+      const scaledMax = Math.round(pair.max * (pair.scaled ? effMult : 1));
+      const rawMin = Math.round(pair.min);
+      const rawMax = Math.round(pair.max);
+      const showScaledSuffix =
+        pair.scaled && Math.abs(effMult - 1) >= 0.015 && (scaledMin !== rawMin || scaledMax !== rawMax);
+      flatSourceEntries.push({
         source: `${src} [${dt}]`,
         type: 'BASE',
-        value: `${Math.round(pair.min)}–${Math.round(pair.max)}`,
+        value: showScaledSuffix ? `${rawMin}–${rawMax} (→${scaledMin}–${scaledMax})` : `${rawMin}–${rawMax}`,
+        sortWeight: (scaledMin + scaledMax) / 2,
       });
     }
   }
+  flatSourceEntries.sort((a, b) => b.sortWeight - a.sortWeight);
+  const flatSources = flatSourceEntries.map(({ source, type, value }) => ({ source, type, value }));
   if (totalFlatAvg > 0 || flatSources.length > 0) {
+    const effPct = Math.round(effMult * 100);
+    const hasEffNote = Math.abs(effPct - 100) >= 2;
     rows.push({
       label: 'Base & Added Damage',
       labelZh: '基础与附加点伤',
       labelZhTw: '基礎與附加點傷',
       category: 'offence',
       unit: '',
+      ...(hasEffNote
+        ? {
+            note: `Added Damage Effectiveness ${effPct}% · Total post-conversion base average ${Math.round(totalFlatAvg).toLocaleString()}`,
+            noteZh: `伤害效用 ${effPct}% · 转换与额外附加后总基础均伤 ${Math.round(totalFlatAvg).toLocaleString()}`,
+            noteZhTw: `傷害效用 ${effPct}% · 轉換與額外附加後總基礎均傷 ${Math.round(totalFlatAvg).toLocaleString()}`,
+          }
+        : {}),
       base: Math.round(totalFlatAvg),
       incPct: 0,
       moreMultiplier: 1,
       total: Math.round(totalFlatAvg),
       sources: flatSources,
+    });
+  }
+
+  // 2b. Damage Conversion & Gain as Extra Damage (Hatred, Herald of Ash, Gloves conversion, Archmage, etc.)
+  const CONV_AND_GAIN_SPECS: ReadonlyArray<{
+    stat: string;
+    tag: string;
+    kind: 'convert' | 'gain';
+  }> = [
+    { stat: 'PhysicalDamageConvertToFire', tag: 'Phys → Fire', kind: 'convert' },
+    { stat: 'PhysicalDamageConvertToCold', tag: 'Phys → Cold', kind: 'convert' },
+    { stat: 'PhysicalDamageConvertToLightning', tag: 'Phys → Lightning', kind: 'convert' },
+    { stat: 'PhysicalDamageConvertToChaos', tag: 'Phys → Chaos', kind: 'convert' },
+    { stat: 'LightningDamageConvertToCold', tag: 'Lightning → Cold', kind: 'convert' },
+    { stat: 'LightningDamageConvertToFire', tag: 'Lightning → Fire', kind: 'convert' },
+    { stat: 'LightningDamageConvertToChaos', tag: 'Lightning → Chaos', kind: 'convert' },
+    { stat: 'ColdDamageConvertToFire', tag: 'Cold → Fire', kind: 'convert' },
+    { stat: 'ColdDamageConvertToChaos', tag: 'Cold → Chaos', kind: 'convert' },
+    { stat: 'FireDamageConvertToChaos', tag: 'Fire → Chaos', kind: 'convert' },
+    { stat: 'PhysicalDamageGainAsFire', tag: 'Phys Extra Fire', kind: 'gain' },
+    { stat: 'PhysicalDamageGainAsCold', tag: 'Phys Extra Cold', kind: 'gain' },
+    { stat: 'PhysicalDamageGainAsLightning', tag: 'Phys Extra Lightning', kind: 'gain' },
+    { stat: 'PhysicalDamageGainAsChaos', tag: 'Phys Extra Chaos', kind: 'gain' },
+    { stat: 'LightningDamageGainAsCold', tag: 'Lightning Extra Cold', kind: 'gain' },
+    { stat: 'LightningDamageGainAsFire', tag: 'Lightning Extra Fire', kind: 'gain' },
+    { stat: 'LightningDamageGainAsChaos', tag: 'Lightning Extra Chaos', kind: 'gain' },
+    { stat: 'ColdDamageGainAsFire', tag: 'Cold Extra Fire', kind: 'gain' },
+    { stat: 'ColdDamageGainAsChaos', tag: 'Cold Extra Chaos', kind: 'gain' },
+    { stat: 'FireDamageGainAsChaos', tag: 'Fire Extra Chaos', kind: 'gain' },
+    { stat: 'ElementalDamageGainAsChaos', tag: 'Ele Extra Chaos', kind: 'gain' },
+    { stat: 'NonChaosDamageGainAsChaos', tag: 'Non-Chaos Extra Chaos', kind: 'gain' },
+    { stat: 'DamageGainAsFire', tag: 'Extra Fire', kind: 'gain' },
+    { stat: 'DamageGainAsCold', tag: 'Extra Cold', kind: 'gain' },
+    { stat: 'DamageGainAsLightning', tag: 'Extra Lightning', kind: 'gain' },
+    { stat: 'DamageGainAsChaos', tag: 'Extra Chaos', kind: 'gain' },
+  ];
+  const convGainSources: Array<{ source: string; type: ModType; value: number | string }> = [];
+  let totalGainExtraPct = 0;
+  let totalConvertPct = 0;
+  for (const spec of CONV_AND_GAIN_SPECS) {
+    const ev = skillDb.calcStat(spec.stat, flags, kwFlags);
+    for (const s of ev.sources) {
+      if (s.type !== 'BASE' || typeof s.value !== 'number' || Math.abs(s.value) < 1e-6) continue;
+      if (spec.kind === 'gain') totalGainExtraPct += s.value;
+      else totalConvertPct += s.value;
+      convGainSources.push({
+        source: `${s.source} [${spec.tag}]`,
+        type: 'BASE',
+        value: `${s.value >= 0 ? '+' : ''}${round1(s.value)}%`,
+      });
+    }
+  }
+  if (convGainSources.length > 0) {
+    const gainRounded = round1(totalGainExtraPct);
+    const convRounded = round1(totalConvertPct);
+    rows.push({
+      label: 'Conversion & Gain as Extra',
+      labelZh: '伤害转换与额外附加',
+      labelZhTw: '傷害轉換與額外附加',
+      category: 'offence',
+      unit: '%',
+      note: `Gain as Extra +${gainRounded}%${convRounded > 0 ? ` · Conversion total ${convRounded}%` : ''}`,
+      noteZh: `额外附加总计 +${gainRounded}%${convRounded > 0 ? ` · 元素/混沌转换总计 ${convRounded}%` : ''}`,
+      noteZhTw: `額外附加總計 +${gainRounded}%${convRounded > 0 ? ` · 元素/混沌轉換總計 ${convRounded}%` : ''}`,
+      base: gainRounded,
+      incPct: 0,
+      moreMultiplier: 1,
+      total: gainRounded,
+      sources: convGainSources,
     });
   }
 
