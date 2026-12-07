@@ -1,11 +1,14 @@
 import type { Build, GameId, GemDefinition, GemInstance, Locale } from '@webpob/core';
 import {
+  animateGuardianPresetsConflict,
   canonicalizePoe1SpectreIdPreservingVariant,
   findPoe1AnimateGuardianPreset,
   findSpectreCompanionEntry,
   getPoe1AnimateGuardianPresets,
   getPoe1SupportBuffSpectres,
   getSpectreCompanionCatalog,
+  POE1_ANIMATE_GUARDIAN_EQUIP_SLOTS,
+  resolveEffectivePoe1AnimateGuardianPresets,
   resolvePoe1SpectreTailKey,
   type Poe1AnimateGuardianPreset,
   type Poe1AnimateGuardianSlot,
@@ -516,8 +519,14 @@ export function hasAnimateGuardianGem(build: Build): { hasAny: boolean; hasEnabl
 
 export interface Poe1AnimateGuardianStateSummary {
   masterEnabled: boolean;
-  /** Active quick-toggle AG preset IDs from `rawInputs.activeAnimateGuardianItems`. */
+  /** All selected quick-toggle AG preset IDs from `rawInputs.activeAnimateGuardianItems`. */
   activePresetIds: string[];
+  /** Selected preset IDs that actually apply in calculation (not overridden by a bound ItemSet slot or conflict). */
+  effectivePresetIds: string[];
+  /** Selected preset IDs currently ignored by calculation because their physical slot is occupied in the bound ItemSet. */
+  overriddenPresetIds: string[];
+  /** Physical AG slots occupied by the bound `<ItemSet>`. */
+  occupiedBoundSlots: Poe1AnimateGuardianSlot[];
   /** Distinct bound PoB `<ItemSet>` ID (only when different from the player's active ItemSet). */
   boundItemSetId?: string;
   boundItemSetTitle?: string;
@@ -527,67 +536,51 @@ export interface Poe1AnimateGuardianStateSummary {
   availableAltItemSets: Array<{ id: string; title: string; itemCount: number }>;
 }
 
-const AG_EQUIP_SLOTS = ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots'] as const;
-
 export function getEffectivePoe1AnimateGuardianState(build: Build): Poe1AnimateGuardianStateSummary {
   if (build.game !== 'poe1') {
-    return { masterEnabled: true, activePresetIds: [], boundItemNames: [], availableAltItemSets: [] };
+    return {
+      masterEnabled: true,
+      activePresetIds: [],
+      effectivePresetIds: [],
+      overriddenPresetIds: [],
+      occupiedBoundSlots: [],
+      boundItemNames: [],
+      availableAltItemSets: [],
+    };
   }
   const masterEnabled = build.config.rawInputs?.animateGuardianEnableBuffs !== false;
-  const activePresetIds = parseCsvSpectreIds(build.config.rawInputs?.activeAnimateGuardianItems).filter(
-    (id) => Boolean(findPoe1AnimateGuardianPreset(id)),
-  );
-
+  const resolved = resolveEffectivePoe1AnimateGuardianPresets(build);
   const activePlayerSetId = build.itemSets?.[build.activeItemSetIndex ?? 0]?.id;
   const availableAltItemSets = (build.itemSets ?? [])
     .filter((s) => s.id !== activePlayerSetId)
     .map((s) => ({
       id: s.id,
       title: s.title || `Item Set ${s.id}`,
-      itemCount: AG_EQUIP_SLOTS.filter((slot) => Boolean(s.equipped[slot] && build.items[s.equipped[slot]!])).length,
+      itemCount: POE1_ANIMATE_GUARDIAN_EQUIP_SLOTS.filter((slot) =>
+        Boolean(s.equipped[slot] && build.items[s.equipped[slot]!]),
+      ).length,
     }));
-
-  let boundGemSetId: string | undefined;
-  for (const grp of build.skills) {
-    if (!grp.enabled) continue;
-    for (const gm of grp.gems) {
-      if (!gm.enabled || !/^poe1_animateguardian/i.test(gm.gemId)) continue;
-      if (gm.skillMinionItemSet?.trim()) {
-        boundGemSetId = gm.skillMinionItemSet.trim();
-        break;
-      }
-    }
-    if (boundGemSetId) break;
-  }
-
-  const boundSet =
-    boundGemSetId && boundGemSetId !== activePlayerSetId
-      ? build.itemSets?.find((s) => s.id === boundGemSetId)
-      : undefined;
-  const boundItemNames: string[] = [];
-  if (boundSet) {
-    for (const slot of AG_EQUIP_SLOTS) {
-      const itemId = boundSet.equipped[slot];
-      const item = itemId ? build.items[itemId] : undefined;
-      if (!item) continue;
-      boundItemNames.push((item.name && item.name !== 'New Item' ? item.name : item.baseName).trim());
-    }
-  }
 
   return {
     masterEnabled,
-    activePresetIds,
-    boundItemSetId: boundSet?.id,
-    boundItemSetTitle: boundSet ? boundSet.title || `Item Set ${boundSet.id}` : undefined,
-    boundItemNames,
+    activePresetIds: resolved.selectedPresetIds,
+    effectivePresetIds: resolved.effectivePresetIds,
+    overriddenPresetIds: resolved.overriddenPresetIds,
+    occupiedBoundSlots: [...resolved.occupiedSlots],
+    boundItemSetId: resolved.boundItemSet?.id,
+    boundItemSetTitle: resolved.boundItemSet
+      ? resolved.boundItemSet.title || `Item Set ${resolved.boundItemSet.id}`
+      : undefined,
+    boundItemNames: resolved.boundItemNames,
     availableAltItemSets,
   };
 }
 
 /**
  * Pure `Build -> Build` updater toggling a single PoE 1 Animate Guardian equipment preset ON or OFF.
- * Automatically replaces any conflicting preset in the same `exclusiveGroup` (e.g. switching Kingmaker <-> Dying Breath)
- * while allowing non-conflicting slots (and Eldritch Gloves Debuff + Exposure) to coexist cleanly.
+ * Automatically replaces any physically conflicting preset (same slot/exclusive group, or Unique gloves
+ * such as Asenath's Gentle Touch vs Eldritch Exposure implicits) while allowing compatible Eldritch glove
+ * debuff + exposure presets to coexist cleanly.
  */
 export function togglePoe1AnimateGuardianPreset(
   build: Build,
@@ -607,7 +600,7 @@ export function togglePoe1AnimateGuardianPreset(
   if (enabled) {
     nextIds = currentIds.filter((id) => {
       const p = findPoe1AnimateGuardianPreset(id);
-      return p && p.id !== target.id && p.exclusiveGroup !== target.exclusiveGroup;
+      return p && !animateGuardianPresetsConflict(p, target);
     });
     nextIds.push(target.id);
     if (nextRawInputs.animateGuardianEnableBuffs === false) {

@@ -10484,16 +10484,69 @@ Implicits: 2
         cursePlain.auraEval.enemyDb.sum('BASE', 'ColdResist'),
       );
 
-      // 4. Leer Cast (+50% Damage), Garb of the Ephemeral (Action Speed floor + EnemyCannotCrit), Sign of the Sin Eater (Ailment immune)
+      // 4. Leer Cast (+50% Damage), Garb of the Ephemeral (MinimumActionSpeed MAX 100 floors Self-Chill + EnemyCannotCrit), Sign of the Sin Eater (Ailment immune)
       const utilSetup = runCalcSetup(
         makeAgBuild({
           activeAnimateGuardianItems: 'sign_of_the_sin_eater,leer_cast,garb_of_the_ephemeral',
         }),
       );
       expect(utilSetup.db.sum('INC', 'Damage')).toBeGreaterThanOrEqual(50);
-      expect(utilSetup.db.flag('ActionSpeedCannotBeModifiedBelowBase')).toBe(true);
+      expect(utilSetup.db.max('MinimumActionSpeed')).toBe(100);
       expect(utilSetup.db.flag('EnemyCannotCrit')).toBe(true);
       expect(utilSetup.db.flag('ElementalAilmentImmune')).toBe(true);
+      // Real calculated Action Speed floor under 30% Self-Chill: Garb restores speed & movement speed to unchilled base!
+      const chilledNoGarb = calculateBuild(
+        makeAgBuild({ conditionChilled: true, conditionChilledEffect: 30 }),
+      );
+      const chilledWithGarb = calculateBuild(
+        makeAgBuild({
+          conditionChilled: true,
+          conditionChilledEffect: 30,
+          activeAnimateGuardianItems: 'garb_of_the_ephemeral',
+        }),
+      );
+      expect(chilledNoGarb.offence.speed).toBeCloseTo(plain.offence.speed * 0.7, 2);
+      expect(chilledWithGarb.offence.speed).toBeCloseTo(plain.offence.speed, 2);
+      expect(chilledWithGarb.defence.movementSpeedPct).toBe(plain.defence.movementSpeedPct);
+
+      // 4b. Physical slot occupancy: bound rare helmet (with NO aura/debuff mods) blocks Crown of the Tyrant preset!
+      const rareHelmAgBuild = makeAgBuild({ activeAnimateGuardianItems: 'crown_of_the_tyrant_green' });
+      const rareAgHelm: Item = {
+        id: 'ag_rare_helm',
+        name: 'Plain Rare Helm',
+        baseName: 'Hubris Circlet',
+        rarity: 'RARE',
+        slotType: 'Helmet',
+        quality: 0,
+        implicits: [],
+        explicits: ['+100 to maximum Life'],
+      };
+      rareHelmAgBuild.items.ag_rare_helm = rareAgHelm;
+      rareHelmAgBuild.itemSets = [
+        { id: '1', title: 'Player', equipped: { 'Weapon 1': 'ag_bow' } },
+        { id: '2', title: 'AG', equipped: { Helmet: 'ag_rare_helm' } },
+      ];
+      rareHelmAgBuild.activeItemSetIndex = 0;
+      rareHelmAgBuild.skills[1]!.gems[0]!.skillMinionItemSet = '2';
+      const rareHelmOut = calculateBuild(rareHelmAgBuild);
+      expect(rareHelmOut.offence.totalDps).toBe(plain.offence.totalDps);
+
+      // 4c. Unique Gloves conflict: Asenath's Gentle Touch blocks Eldritch Exposure Gloves in raw CSV!
+      const asenathConflictSetup = runCalcSetup(
+        makeAgBuild({ activeAnimateGuardianItems: 'asenaths_gentle_touch,gloves_cold_exposure' }),
+      );
+      expect(asenathConflictSetup.auraEval.enemyDb.sum('BASE', 'ColdResist')).toBe(0);
+
+      // 4d. Inactive weapon-swap AG gem applies zero buffs & zero Scorch
+      const swapAgBuild = makeAgBuild(
+        { activeAnimateGuardianItems: 'kingmaker,legacy_of_fury' },
+        { withItemSet2: true },
+      );
+      swapAgBuild.skills[1]!.slot = 'Weapon 1 Swap';
+      swapAgBuild.activeWeaponSet = 1;
+      const swapOut = calculateBuild(swapAgBuild);
+      expect(swapOut.offence.totalDps).toBe(plain.offence.totalDps);
+      expect(swapOut.defence.maxPhysHitTaken).toBe(plain.defence.maxPhysHitTaken);
 
       // 5. Legacy of Fury Scorch (-14% Ele Res) + Intimidate Gloves + Cold Exposure Gloves (no double-count!)
       const legacy = calculateBuild(makeAgBuild({ activeAnimateGuardianItems: 'legacy_of_fury' }));

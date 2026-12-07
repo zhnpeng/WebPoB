@@ -1,4 +1,4 @@
-import type { LocalizedText } from '@webpob/core';
+import type { Build, EquipmentSlotId, GemInstance, ItemSetSpec, LocalizedText } from '@webpob/core';
 
 export type Poe1AnimateGuardianSlot = 'weapon' | 'helmet' | 'body' | 'gloves' | 'boots';
 
@@ -10,11 +10,22 @@ export type Poe1AnimateGuardianExclusiveGroup =
   | 'gloves_exposure'
   | 'boots';
 
+export const POE1_ANIMATE_GUARDIAN_EQUIP_SLOTS: readonly EquipmentSlotId[] = [
+  'Weapon 1',
+  'Weapon 2',
+  'Helmet',
+  'Body Armour',
+  'Gloves',
+  'Boots',
+];
+
 export interface Poe1AnimateGuardianPreset {
   id: string;
   slot: Poe1AnimateGuardianSlot;
   /** Presets sharing an `exclusiveGroup` replace each other when toggled ON (e.g. one Weapon / one Helmet). */
   exclusiveGroup: Poe1AnimateGuardianExclusiveGroup;
+  /** Additional exclusive groups blocked by this item (e.g. Unique gloves cannot carry Eldritch Exposure implicits). */
+  blocksExclusiveGroups?: readonly Poe1AnimateGuardianExclusiveGroup[];
   /** Canonical PoB English item name when representing a specific unique item (used to dedupe with bound ItemSets). */
   canonicalItemName?: string;
   name: LocalizedText;
@@ -295,6 +306,7 @@ export const POE1_ANIMATE_GUARDIAN_PRESETS: readonly Poe1AnimateGuardianPreset[]
     id: 'asenaths_gentle_touch',
     slot: 'gloves',
     exclusiveGroup: 'gloves_debuff',
+    blocksExclusiveGroups: ['gloves_debuff', 'gloves_exposure'],
     canonicalItemName: "Asenath's Gentle Touch",
     name: {
       en: "Asenath's Gentle Touch",
@@ -402,4 +414,189 @@ export function getPoe1AnimateGuardianPresets(): readonly Poe1AnimateGuardianPre
 
 export function findPoe1AnimateGuardianPreset(id: string): Poe1AnimateGuardianPreset | undefined {
   return PRESET_BY_ID.get(id.trim().toLowerCase());
+}
+
+/**
+ * Returns true if two Animate Guardian presets physically conflict (same slot/exclusive group,
+ * or one is a Unique item that precludes Eldritch implicits on the same slot such as Asenath's Gentle Touch).
+ */
+export function animateGuardianPresetsConflict(
+  a: Poe1AnimateGuardianPreset,
+  b: Poe1AnimateGuardianPreset,
+): boolean {
+  if (a.id === b.id || a.exclusiveGroup === b.exclusiveGroup) return true;
+  if (a.blocksExclusiveGroups?.includes(b.exclusiveGroup)) return true;
+  if (b.blocksExclusiveGroups?.includes(a.exclusiveGroup)) return true;
+  return false;
+}
+
+export interface ResolvedActivePoe1AnimateGuardian {
+  activeGem?: GemInstance;
+  boundItemSet?: ItemSetSpec;
+  /** Physical AG slots occupied by any item in `boundItemSet`. */
+  occupiedSlots: Set<Poe1AnimateGuardianSlot>;
+  /** Exclusive groups blocked because the corresponding physical slot is occupied in `boundItemSet`. */
+  occupiedExclusiveGroups: Set<Poe1AnimateGuardianExclusiveGroup>;
+  /** Canonical lowercase names of items equipped in `boundItemSet`. */
+  boundItemNamesLower: Set<string>;
+  /** Display names of items equipped in the 6 AG slots of `boundItemSet`. */
+  boundItemNames: string[];
+}
+
+function equipSlotToAgSlot(slot: EquipmentSlotId): Poe1AnimateGuardianSlot | undefined {
+  if (slot === 'Weapon 1' || slot === 'Weapon 2') return 'weapon';
+  if (slot === 'Helmet') return 'helmet';
+  if (slot === 'Body Armour') return 'body';
+  if (slot === 'Gloves') return 'gloves';
+  if (slot === 'Boots') return 'boots';
+  return undefined;
+}
+
+function agSlotToExclusiveGroups(
+  slot: Poe1AnimateGuardianSlot,
+): readonly Poe1AnimateGuardianExclusiveGroup[] {
+  switch (slot) {
+    case 'weapon':
+      return ['weapon'];
+    case 'helmet':
+      return ['helmet'];
+    case 'body':
+      return ['body'];
+    case 'gloves':
+      return ['gloves_debuff', 'gloves_exposure'];
+    case 'boots':
+      return ['boots'];
+  }
+}
+
+/**
+ * Shared active `Animate Guardian` gem & bound `<ItemSet>` resolver used by both `@webpob/calc`
+ * and `apps/web` UI so weapon-swap gating, main-skill priority, and physical slot occupancy never diverge.
+ */
+export function resolveActivePoe1AnimateGuardian(build: Build): ResolvedActivePoe1AnimateGuardian {
+  const empty: ResolvedActivePoe1AnimateGuardian = {
+    occupiedSlots: new Set(),
+    occupiedExclusiveGroups: new Set(),
+    boundItemNamesLower: new Set(),
+    boundItemNames: [],
+  };
+  if (build.game !== 'poe1') return empty;
+
+  let activeGem: GemInstance | undefined;
+  for (const grp of build.skills) {
+    if (!grp.enabled) continue;
+    if (grp.slot) {
+      const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+      const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+      if (build.activeWeaponSet === 1 && isSwapSlot) continue;
+      if (build.activeWeaponSet === 2 && isMainWeaponSlot) continue;
+    }
+    const isMain = grp.id === build.mainSkillGroupId;
+    for (const gm of grp.gems) {
+      if (!gm.enabled || !/^poe1_animateguardian/i.test(gm.gemId)) continue;
+      if (isMain) {
+        activeGem = gm;
+        break;
+      }
+      if (!activeGem) activeGem = gm;
+    }
+    if (activeGem && isMain) break;
+  }
+  if (!activeGem) return empty;
+
+  const activePlayerSetId = build.itemSets?.[build.activeItemSetIndex ?? 0]?.id;
+  const boundSetId = activeGem.skillMinionItemSet?.trim();
+  const boundItemSet =
+    boundSetId && build.itemSets && boundSetId !== activePlayerSetId
+      ? build.itemSets.find((s) => s.id === boundSetId)
+      : undefined;
+
+  const occupiedSlots = new Set<Poe1AnimateGuardianSlot>();
+  const occupiedExclusiveGroups = new Set<Poe1AnimateGuardianExclusiveGroup>();
+  const boundItemNamesLower = new Set<string>();
+  const boundItemNames: string[] = [];
+
+  if (boundItemSet) {
+    for (const slot of POE1_ANIMATE_GUARDIAN_EQUIP_SLOTS) {
+      const itemId = boundItemSet.equipped[slot];
+      const item = itemId ? build.items[itemId] : undefined;
+      if (!item) continue;
+      const agSlot = equipSlotToAgSlot(slot);
+      if (agSlot) {
+        occupiedSlots.add(agSlot);
+        for (const eg of agSlotToExclusiveGroups(agSlot)) {
+          occupiedExclusiveGroups.add(eg);
+        }
+      }
+      const disp = (item.name && item.name !== 'New Item' ? item.name : item.baseName).trim();
+      if (disp) boundItemNames.push(disp);
+      if (item.name?.trim()) boundItemNamesLower.add(item.name.trim().toLowerCase());
+    }
+  }
+
+  return {
+    activeGem,
+    boundItemSet,
+    occupiedSlots,
+    occupiedExclusiveGroups,
+    boundItemNamesLower,
+    boundItemNames,
+  };
+}
+
+export interface ResolvedPoe1AnimateGuardianPresets extends ResolvedActivePoe1AnimateGuardian {
+  selectedPresetIds: string[];
+  effectivePresetIds: string[];
+  /** Selected presets skipped because their physical slot is occupied by `boundItemSet` or conflicts with an earlier preset. */
+  overriddenPresetIds: string[];
+}
+
+/**
+ * Shared preset reconciliation used by both `@webpob/calc` and `apps/web` UI:
+ * resolves which selected presets actually apply vs which are overridden by a bound `<ItemSet>` slot
+ * or physical item conflict (e.g. Asenath's Gentle Touch vs Eldritch Exposure Gloves).
+ */
+export function resolveEffectivePoe1AnimateGuardianPresets(
+  build: Build,
+): ResolvedPoe1AnimateGuardianPresets {
+  const base = resolveActivePoe1AnimateGuardian(build);
+  const raw = build.config.rawInputs?.activeAnimateGuardianItems;
+  const selectedPresetIds =
+    typeof raw === 'string'
+      ? raw
+          .split(',')
+          .map((s) => s.trim())
+          .filter((id) => Boolean(findPoe1AnimateGuardianPreset(id)))
+      : [];
+
+  const effectivePresetIds: string[] = [];
+  const overriddenPresetIds: string[] = [];
+  const acceptedPresets: Poe1AnimateGuardianPreset[] = [];
+
+  for (const rawId of selectedPresetIds) {
+    const preset = findPoe1AnimateGuardianPreset(rawId);
+    if (!preset) continue;
+    const blockedByBoundSlot =
+      base.occupiedSlots.has(preset.slot) ||
+      base.occupiedExclusiveGroups.has(preset.exclusiveGroup) ||
+      (preset.canonicalItemName
+        ? base.boundItemNamesLower.has(preset.canonicalItemName.toLowerCase())
+        : false);
+    const blockedByEarlierPreset = acceptedPresets.some((prev) =>
+      animateGuardianPresetsConflict(prev, preset),
+    );
+    if (blockedByBoundSlot || blockedByEarlierPreset) {
+      overriddenPresetIds.push(preset.id);
+      continue;
+    }
+    acceptedPresets.push(preset);
+    effectivePresetIds.push(preset.id);
+  }
+
+  return {
+    ...base,
+    selectedPresetIds,
+    effectivePresetIds,
+    overriddenPresetIds,
+  };
 }

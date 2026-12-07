@@ -40,6 +40,14 @@ export function Poe1AnimateGuardianPanel({
     () => new Set(agState.activePresetIds.map((id) => id.toLowerCase())),
     [agState.activePresetIds],
   );
+  const overriddenSet = useMemo(
+    () => new Set(agState.overriddenPresetIds.map((id) => id.toLowerCase())),
+    [agState.overriddenPresetIds],
+  );
+  const occupiedSlotSet = useMemo(
+    () => new Set(agState.occupiedBoundSlots),
+    [agState.occupiedBoundSlots],
+  );
   const activePresets = useMemo(
     () =>
       agState.activePresetIds
@@ -54,7 +62,7 @@ export function Poe1AnimateGuardianPanel({
 
   if (build.game !== 'poe1') return null;
 
-  const totalActiveCount = agState.activePresetIds.length + agState.boundItemNames.length;
+  const totalActiveCount = agState.effectivePresetIds.length + agState.boundItemNames.length;
   const effectiveOn = agState.masterEnabled && hasEnabled && totalActiveCount > 0;
 
   return (
@@ -191,21 +199,42 @@ export function Poe1AnimateGuardianPanel({
       {/* Active Loadout Quick Chips */}
       {activePresets.length > 0 && (
         <div data-testid="ag-active-chips" className="flex flex-wrap items-center gap-1.5">
-          {activePresets.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              data-testid={`ag-active-chip-${preset.id}`}
-              onClick={() =>
-                onTransformBuild((cur) => togglePoe1AnimateGuardianPreset(cur, preset.id, false))
-              }
-              className="inline-flex items-center gap-1 rounded-full border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 px-2 py-0.5 text-[11px] text-emerald-100 cursor-pointer transition"
-              title={uiText(locale, '点击取消穿戴', 'Click to unequip', '點擊取消穿戴')}
-            >
-              <span>{localizeText(preset.name, locale)}</span>
-              <X className="w-3 h-3 text-emerald-300" />
-            </button>
-          ))}
+          {activePresets.map((preset) => {
+            const isOverridden = overriddenSet.has(preset.id.toLowerCase());
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`ag-active-chip-${preset.id}`}
+                onClick={() =>
+                  onTransformBuild((cur) => togglePoe1AnimateGuardianPreset(cur, preset.id, false))
+                }
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] cursor-pointer transition ${
+                  isOverridden
+                    ? 'border-amber-400/45 bg-amber-500/15 hover:bg-amber-500/25 text-amber-100'
+                    : 'border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-100'
+                }`}
+                title={
+                  isOverridden
+                    ? uiText(
+                        locale,
+                        '该部位已被绑定的 PoB 装备组占用（当前已忽略，点击移除）',
+                        'Slot occupied by bound PoB ItemSet (ignored; click to remove)',
+                        '該部位已被綁定的 PoB 裝備組佔用（目前已忽略，點擊移除）',
+                      )
+                    : uiText(locale, '点击取消穿戴', 'Click to unequip', '點擊取消穿戴')
+                }
+              >
+                <span>{localizeText(preset.name, locale)}</span>
+                {isOverridden && (
+                  <span className="text-[9px] text-amber-300">
+                    ({uiText(locale, '已覆盖', 'overridden', '已覆蓋')})
+                  </span>
+                )}
+                <X className={`w-3 h-3 ${isOverridden ? 'text-amber-300' : 'text-emerald-300'}`} />
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -285,7 +314,9 @@ export function Poe1AnimateGuardianPanel({
         ) : (
           filteredPresets.map((preset) => {
             const isOn = activeSet.has(preset.id.toLowerCase());
-            const effectiveActive = isOn && agState.masterEnabled && hasEnabled;
+            const isOverridden = overriddenSet.has(preset.id.toLowerCase());
+            const slotOccupiedBySet = occupiedSlotSet.has(preset.slot);
+            const effectiveActive = isOn && !isOverridden && agState.masterEnabled && hasEnabled;
             const slotMeta = POE1_ANIMATE_GUARDIAN_SLOTS.find((s) => s.id === preset.slot);
             return (
               <label
@@ -294,9 +325,11 @@ export function Poe1AnimateGuardianPanel({
                 className={`flex items-start gap-2 rounded-md border px-2.5 py-2 cursor-pointer transition min-w-0 ${
                   effectiveActive
                     ? 'border-emerald-500/50 bg-emerald-950/25 text-zinc-100'
-                    : isOn
-                      ? 'border-amber-500/40 bg-amber-950/20 text-zinc-200'
-                      : 'border-[#1f2638] bg-[#0c101b] hover:border-[#2e3852] text-zinc-300'
+                    : isOverridden
+                      ? 'border-amber-500/45 bg-amber-950/20 text-zinc-300'
+                      : isOn
+                        ? 'border-amber-500/40 bg-amber-950/20 text-zinc-200'
+                        : 'border-[#1f2638] bg-[#0c101b] hover:border-[#2e3852] text-zinc-300'
                 }`}
               >
                 <input
@@ -326,16 +359,24 @@ export function Poe1AnimateGuardianPanel({
                         className={`text-[9px] px-1.5 py-0.5 rounded font-mono ${
                           effectiveActive
                             ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35'
-                            : isOn
+                            : isOverridden
                               ? 'bg-amber-500/20 text-amber-200 border border-amber-400/35'
-                              : 'bg-[#171d2d] text-zinc-500 border border-[#242d44]'
+                              : isOn
+                                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/35'
+                                : slotOccupiedBySet
+                                  ? 'bg-[#171d2d] text-zinc-400 border border-[#2c3652]'
+                                  : 'bg-[#171d2d] text-zinc-500 border border-[#242d44]'
                         }`}
                       >
                         {effectiveActive
                           ? uiText(locale, '生效中', 'ON', '生效中')
-                          : isOn
-                            ? uiText(locale, '待启用', 'QUEUED', '待啟用')
-                            : uiText(locale, '关闭', 'OFF', '關閉')}
+                          : isOverridden
+                            ? uiText(locale, '装备组覆盖', 'OVERRIDDEN', '裝備組覆蓋')
+                            : isOn
+                              ? uiText(locale, '待启用', 'QUEUED', '待啟用')
+                              : slotOccupiedBySet
+                                ? uiText(locale, '装备组已占', 'IN SET', '裝備組已佔')
+                                : uiText(locale, '关闭', 'OFF', '關閉')}
                       </span>
                     </div>
                   </div>

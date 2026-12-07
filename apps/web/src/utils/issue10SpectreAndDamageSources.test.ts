@@ -368,11 +368,71 @@ describe('Issue #10: PoE 1 Support Spectre independent toggles & localized damag
       'gloves_cold_exposure',
     ]);
 
-    // Master toggle & ItemSet binding
+    // Physical Unique Gloves conflict: Asenath's Gentle Touch replaces BOTH Intimidate & Eldritch Exposure, and vice-versa
+    const withAsenath = togglePoe1AnimateGuardianPreset(b, 'asenaths_gentle_touch', true);
+    expect(getEffectivePoe1AnimateGuardianState(withAsenath).activePresetIds).toEqual([
+      'kingmaker',
+      'crown_of_the_tyrant_green',
+      'asenaths_gentle_touch',
+    ]);
+    const backToExposure = togglePoe1AnimateGuardianPreset(withAsenath, 'gloves_cold_exposure', true);
+    expect(getEffectivePoe1AnimateGuardianState(backToExposure).activePresetIds).toEqual([
+      'kingmaker',
+      'crown_of_the_tyrant_green',
+      'gloves_cold_exposure',
+    ]);
+
+    // Master toggle & ItemSet binding + physical slot override tracking & weapon-swap parity
     const masterOff = setPoe1AnimateGuardianMasterEnabled(b, false);
     expect(getEffectivePoe1AnimateGuardianState(masterOff).masterEnabled).toBe(false);
     const bound = setPoe1AnimateGuardianItemSet(b, '2');
     expect(getEffectivePoe1AnimateGuardianState(bound).boundItemSetId).toBe('2');
+
+    // Bound ItemSet 2 with a rare Helmet overrides Crown of the Tyrant preset in both state summary & SSR count badge!
+    const rareAgHelm: Item = {
+      id: 'ag_rare_helm',
+      name: 'Plain Rare Helm',
+      baseName: 'Hubris Circlet',
+      rarity: 'RARE',
+      slotType: 'Helmet',
+      quality: 0,
+      implicits: [],
+      explicits: ['+100 to maximum Life'],
+    };
+    const boundWithRareHelm: Build = {
+      ...bound,
+      items: { ...bound.items, ag_rare_helm: rareAgHelm },
+      itemSets: [
+        { id: '1', title: 'Player', equipped: bound.equipped },
+        { id: '2', title: 'AG Gear', equipped: { Helmet: 'ag_rare_helm' } },
+      ],
+    };
+    const overrideState = getEffectivePoe1AnimateGuardianState(boundWithRareHelm);
+    expect(overrideState.overriddenPresetIds).toEqual(['crown_of_the_tyrant_green']);
+    expect(overrideState.effectivePresetIds).toEqual(['kingmaker', 'gloves_intimidate', 'gloves_cold_exposure']);
+    const htmlOverride = renderToStaticMarkup(
+      createElement(Poe1AnimateGuardianPanel, { build: boundWithRareHelm, locale: 'zh-CN', onTransformBuild: () => {} }),
+    );
+    // 3 effective presets + 1 bound item = 4 (NOT 5!) and renders explicit override pill
+    expect(htmlOverride).toContain('4 件生效');
+    expect(htmlOverride).toContain('装备组覆盖');
+
+    // Weapon-swap parity: an AG gem in an inactive weapon swap is ignored in favor of active-set gem
+    const swapParityBuild: Build = {
+      ...withAg,
+      activeWeaponSet: 1,
+      skills: [
+        {
+          id: 'sg_ag_swap',
+          label: 'Swap AG',
+          slot: 'Weapon 1 Swap',
+          enabled: true,
+          gems: [{ instanceId: 'g_ag_swap', gemId: 'poe1_animateguardian', level: 20, quality: 0, enabled: true, skillMinionItemSet: '2' }],
+        },
+        ...withAg.skills,
+      ],
+    };
+    expect(getEffectivePoe1AnimateGuardianState(swapParityBuild).boundItemSetId).toBeUndefined();
 
     // Bilingual search (including alternate CN names like 垂死之息 / 狂怒遗产)
     expect(searchPoe1AnimateGuardianPresets('王者之刃', 'all', 'zh-CN')[0]?.id).toBe('kingmaker');
