@@ -2495,7 +2495,11 @@ export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDef
       modFlags: 0, keywordFlags: 0, stats: [], castTime: 1 / 1.65, baseCritChance: 0,
       skillData: { usesDefaultSkillFlags: 1 } };
   }
-  if (def.id === 'poe2_temperweapon') return lookup('poe2_temperweaponcombustionplayer');
+  if (def.id === 'poe2_temperweapon') {
+    const combustion = lookup('poe2_temperweaponcombustionplayer');
+    // Combust is an empowered hit's triggered effect and has no independent attack time.
+    return combustion && { ...combustion, castTime: 0 };
+  }
   const secondary = POE2_SECONDARY_EFFECTS[def.id];
   if (!secondary) return undefined;
   const baseline = secondary.levelScaling?.[20];

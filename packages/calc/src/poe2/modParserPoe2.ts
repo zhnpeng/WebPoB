@@ -2811,6 +2811,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       }));
     },
   },
+  {
+    pattern: /^Enemies in your Presence count as being on Low Life$/i,
+    build: (_, src) => [mkMod('EnemiesInPresenceCountAsLowLife', 'FLAG', true, src)],
+  },
   // Turning of the Seasons (Tree:62523): "Enemies in your Presence have Exposure" (20% base Exposure)
   {
     pattern: /^Enemies in your Presence have Exposure$/i,

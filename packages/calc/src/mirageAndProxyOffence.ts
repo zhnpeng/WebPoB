@@ -28,6 +28,7 @@ export interface ProxySequenceInput {
 }
 export interface ProxySequenceResult {
   hitRateForDps: number;
+  ailmentApplicationRate?: number;
   dpsMult: number;
 }
 export function computeProxySequence(input: ProxySequenceInput): ProxySequenceResult {
@@ -269,6 +270,7 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
 
   // Separate periodic/pulse hit rate (`hitTimeOverride`, `hitTimeMultiplier`, `hitFrequency`, Brand `repeatFrequency`) from display Cast/Attack `speed`
   let hitRateForDps = speedExact;
+  let ailmentApplicationRate: number | undefined;
   // PoB1 Static Strike beams pulse independently of weapon and action speed.
   if (build.game === 'poe1' && isAttack && activeNameLower === 'static strike' &&
     partIdxForDps === 2 && typeof activeSkillData?.repeatFrequency === 'number' &&
@@ -322,7 +324,14 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
       1,
       Number(skillDb.getEvalContext().multipliers[`${noSpaceSkill}Stage`] ?? 1),
     );
-    hitRateForDps = 1 / Math.max(activeSkillData.minChannelTime, chStages / speedExact);
+    const channelReleaseRate = 1 / Math.max(activeSkillData.minChannelTime, chStages / speedExact);
+    if (typeof activeSkillData.channelTimeOverride === 'number') {
+      // PoB's displayed hit DPS uses cast speed for these channels.
+      // The release cadence still governs ailment application.
+      ailmentApplicationRate = channelReleaseRate;
+    } else {
+      hitRateForDps = channelReleaseRate;
+    }
   } else if (build.game === 'poe2' && activeNameLower === 'bonestorm') {
     const bsStages = Math.max(1, skillDb.getEvalContext().multipliers.BonestormStage ?? 20);
     hitRateForDps = speedExact / Math.max(1, Math.ceil(bsStages / Math.max(1, projCount)));
@@ -376,7 +385,7 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
     hitRateForDps =
       (1 / activeSkillData.repeatFrequency) * Math.max(0.05, 1 + heraldFreqInc / 100) * heraldFreqMore;
   }
-  return { hitRateForDps, dpsMult };
+  return { hitRateForDps, ailmentApplicationRate, dpsMult };
 }
 
 export interface MirageContributionsInput {

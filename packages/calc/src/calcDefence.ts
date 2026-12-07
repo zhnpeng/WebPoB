@@ -1661,6 +1661,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const inPresence = effEnemyDist <= Math.floor(radius * Math.sqrt(areaMultiplier));
     db.setCondition('EnemyInPresence', inPresence);
     auraEnemyDb.setCondition('EnemyInPresence', inPresence);
+    const enemyOnLowLife = Boolean(build.config.rawInputs?.conditionEnemyLowLife) ||
+      (inPresence && db.flag('EnemiesInPresenceCountAsLowLife'));
+    if (enemyOnLowLife) {
+      db.setCondition('EnemyLowLife', true);
+      auraEnemyDb.setCondition('LowLife', true);
+    }
   }
   if (build.game === 'poe2' && db.flag('ExposureInPresence') &&
     auraEnemyDb.getEvalContext().conditions.EnemyInPresence) {
