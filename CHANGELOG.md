@@ -1,3 +1,7 @@
+## v0.6.5 - 2026-12-07
+
+- PoE 1 & PoE 2 calculation accuracy hardening driving CombinedDPS P95 to 4.8% and HitDPS P95 to 4.9% across 391 community builds (General's Cry, Winter Orb, Holy Relic, Champion, Stormblast Mine, PoE 2 Warrior/Warcry/Curse/Whirlwind/Blazing Critical/Gemling mechanics), breakdown math & trilingual localization invariant suites, and batched LuaJIT oracle matrix scanner
+
 ## v0.6.4 - 2026-12-07
 
 - Transparent Attack/Cast Speed breakdown with Skill Attack Speed Multiplier & grouped Action Speed provenance, full cadence engine/breakdown parity (dual-wield, MineThrowCount, triggers, tick-rounded cooldowns, crossbow reload, Hollow Form, zero-speed attribution), Trauma 100% base-speed default fix, and trilingual localization (#12)
