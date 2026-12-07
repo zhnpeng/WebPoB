@@ -2450,6 +2450,13 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('CharmSlots', 'BASE', Number(m[1]), src)],
   },
 
+  {
+    pattern: /^(\d+)% increased (Melee|Projectile) Damage if you've dealt a (Melee Hit|Projectile Attack Hit) in the past eight seconds$/i,
+    build: (m, src) => [{
+      ...mkMod('Damage', 'INC', Number(m[1]), src, m[2]!.toLowerCase() === 'melee' ? ModFlag.Melee : ModFlag.Projectile),
+      tags: [{ type: 'Condition', var: m[3]!.toLowerCase() === 'melee hit' ? 'HitMeleeRecently' : 'HitProjectileRecently' }],
+    }],
+  },
   // Conditional Damage (check canonical parseConditionalSuffix first so Elemental Ailment / Exposure / Herald of Blood
   // stay distinct, then fall back to compositionalModParser; return [] for unmatched more/less so later rules run!)
   {
@@ -3186,7 +3193,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [
       {
         ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Spell),
-        tags: [{ type: 'Multiplier', var: 'Rage' }],
+        tags: [{ type: 'Multiplier', var: 'RageEffect' }],
       },
     ],
   },

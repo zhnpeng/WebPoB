@@ -532,7 +532,9 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         : splitEffectiveStats;
     // Supply game context only for the changed speed/burning rules, preserving
     // legacy passive parsing for unrelated game-exclusive phrasing.
-    const gameAwareStats = effectiveStats.filter((line) => (build.game === 'poe2' && /Reservation|Spirit/i.test(line)) || /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage|Effect of your Mark Skills)$/i.test(normalizeStatLineToEn(line)));
+    const gameAwareStats = effectiveStats.filter((line) =>
+      (build.game === 'poe2' && /Reservation|Spirit|dealt a (?:Melee Hit|Projectile Attack Hit) in the past eight seconds/i.test(normalizeStatLineToEn(line))) ||
+      /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage|Effect of your Mark Skills)$/i.test(normalizeStatLineToEn(line)));
     const nodeSource = `Tree: ${tattooOverride?.name ?? poe2ClassOpt?.name ?? node.name.en}`;
     let parsedNodeMods = [
       ...parseModLines(effectiveStats.filter((line) => !gameAwareStats.includes(line)), nodeSource),
@@ -673,7 +675,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     );
     const gameAwareAnointStats = splitAnointStats.filter(
       (line) =>
-        (build.game === 'poe2' && /Reservation|Spirit/i.test(line)) ||
+        (build.game === 'poe2' && /Reservation|Spirit|dealt a (?:Melee Hit|Projectile Attack Hit) in the past eight seconds/i.test(normalizeStatLineToEn(line))) ||
         /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage|Effect of your Mark Skills)$/i.test(
           normalizeStatLineToEn(line),
         ),
@@ -918,7 +920,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
 
   // Radius & Distance Jewel synthetic grants (Time-Lost, Against the Darkness, Light of Meaning, Might of the Meek, Split Personality, Attr Conversion)
   for (const entry of radiusJewelEval.addedStatLines) {
-    db.addMods(parseModLines(entry.lines, entry.source));
+    db.addMods(parseModLines(entry.lines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
   }
   if (radiusJewelEval.addedMods.length > 0) {
     db.addMods(radiusJewelEval.addedMods);
