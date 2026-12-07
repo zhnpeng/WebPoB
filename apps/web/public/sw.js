@@ -1,4 +1,4 @@
-const CACHE_NAME = 'webpob-offline-v7';
+const CACHE_NAME = 'webpob-offline-v8';
 
 /**
  * Optional allowed CDN origin injected dynamically via `/sw.js?cdnOrigin=<encodeURIComponent(origin)>`
@@ -45,9 +45,12 @@ function dedupedFetch(cacheKey, fetcher) {
   if (existing) {
     return existing.then((res) => res.clone());
   }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
   const promise = Promise.resolve()
-    .then(fetcher)
+    .then(() => fetcher(controller.signal))
     .finally(() => {
+      clearTimeout(timer);
       inflightRequests.delete(cacheKey);
     });
   inflightRequests.set(cacheKey, promise);
@@ -82,7 +85,7 @@ async function handleCacheFirstAsset(req, url, evictSamePathname) {
   if (isCacheableResponse(cached)) {
     return cached;
   }
-  const res = await dedupedFetch(url.href, () => fetch(req));
+  const res = await dedupedFetch(url.href, signal => fetch(req, { signal }));
   if (isCacheableResponse(res)) {
     const copy = res.clone();
     if (evictSamePathname) {
@@ -96,7 +99,7 @@ async function handleCacheFirstAsset(req, url, evictSamePathname) {
 
 async function handleNetworkFirstData(req, url) {
   try {
-    const res = await dedupedFetch(`nf:${url.href}`, () => fetch(req, { cache: 'no-cache' }));
+    const res = await dedupedFetch(`nf:${url.href}`, signal => fetch(req, { cache: 'no-cache', signal }));
     if (isCacheableResponse(res)) {
       const copy = res.clone();
       void caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));

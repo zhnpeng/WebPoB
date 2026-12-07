@@ -1464,6 +1464,13 @@ async function verifyTimelessFinder(port, viewport, builds) {
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-mod-search-clear"]')`, 'Timeless control');
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    // The cold search must expose a cancel action without overflowing the modal.
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="timeless-preset-chip"]')).find(button => button.textContent.includes('20'))`, 'Start cancellable Timeless search');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-cancel"]'))`, 'Timeless cancel button');
+    const cancelOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+    if (cancelOverflow) issues.push('Timeless finder modal horizontal overflow while searching');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-cancel"]')`, 'Cancel Timeless search');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="timeless-cancel"]')`, 'Timeless search cancellation');
     await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="timeless-preset-chip"]')).find(button => button.textContent.includes('20'))`, 'Timeless control');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'Timeless seed search', 90_000);
     const seed = await cdp.evaluate(`document.querySelector('[data-testid="timeless-seed-row"] strong').textContent`);

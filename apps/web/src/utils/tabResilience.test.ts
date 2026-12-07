@@ -242,7 +242,7 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     expect(html).toContain('<meta name="google" content="notranslate"');
 
     const sw = fs.readFileSync(path.join(webDir, 'public/sw.js'), 'utf8');
-    expect(sw).toContain('webpob-offline-v7');
+    expect(sw).toContain('webpob-offline-v8');
     expect(sw).toMatch(/text\\\/html/i);
 
     // Execute sw.js inside an isolated Service Worker VM with dynamic ?cdnOrigin=https%3A%2F%2Fcdn.example.test
@@ -291,6 +291,7 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     };
 
     const sandbox = {
+      AbortController, setTimeout, clearTimeout,
       URL,
       Request,
       Response,
@@ -370,9 +371,9 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     // 3. Updating ?v=2222222222 fetches new version AND evicts stale ?v=1111111111 entry
     await dispatchFetch('https://example.test/data/poe1-tree-3_30.json?v=2222222222');
     await new Promise((r) => setTimeout(r, 15));
-    const v7Map = stores.get('webpob-offline-v7')!;
-    expect(v7Map.has('https://example.test/data/poe1-tree-3_30.json?v=2222222222')).toBe(true);
-    expect(v7Map.has('https://example.test/data/poe1-tree-3_30.json?v=1111111111')).toBe(false);
+    const v8Map = stores.get('webpob-offline-v8')!;
+    expect(v8Map.has('https://example.test/data/poe1-tree-3_30.json?v=2222222222')).toBe(true);
+    expect(v8Map.has('https://example.test/data/poe1-tree-3_30.json?v=1111111111')).toBe(false);
 
     // 4. Allowed CDN origin: ONLY versioned /data/*?v=<hash> is intercepted Cache-First;
     //    manifest.json, unversioned /data/*, and unknown origins are NOT intercepted;
@@ -387,7 +388,7 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     nextResponseOpaque = true;
     await dispatchFetch('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111');
     await new Promise((r) => setTimeout(r, 10));
-    expect(v7Map.has('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111')).toBe(false);
+    expect(v8Map.has('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111')).toBe(false);
 
     // Valid CORS CDN response IS cached (2nd hit = 0 network fetches) & stale ?v= evicted
     const beforeCdn = fetchCalls.length;
@@ -395,11 +396,11 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     await new Promise((r) => setTimeout(r, 10));
     await dispatchFetch('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111');
     expect(fetchCalls.length - beforeCdn).toBe(1);
-    expect(v7Map.has('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111')).toBe(true);
+    expect(v8Map.has('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111')).toBe(true);
 
     await dispatchFetch('https://cdn.example.test/data/poe1-gems.json?v=bbbb222222');
     await new Promise((r) => setTimeout(r, 15));
-    expect(v7Map.has('https://cdn.example.test/data/poe1-gems.json?v=bbbb222222')).toBe(true);
-    expect(v7Map.has('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111')).toBe(false);
+    expect(v8Map.has('https://cdn.example.test/data/poe1-gems.json?v=bbbb222222')).toBe(true);
+    expect(v8Map.has('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111')).toBe(false);
   });
 });
