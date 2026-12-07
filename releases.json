@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.6.6",
+      "tag": "v0.6.6",
+      "commit": "677dbae",
+      "deploymentId": "cf8d5280-4a0d-4f5f-8bcc-f810bc004f07",
+      "previewUrl": "https://cf8d5280.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Overhaul PoE 1 & PoE 2 EHP/MaxHit mitigation, fix PoE 2 non-hit skill/crit defaults, shield attacks, support mana multipliers, Minion Pact, Spirit Walker Idolatry resists, PoE 1 armour move penalties, CwC/CoC/Energy Blade socket quality, harden Oracle/matrix regression gates (2,143 probes), and fix PoE 1 Timeless Jewel Finder timeouts and SW body-abort handling.",
+      "status": "active",
+      "deployedAt": "2026-12-07T14:58:10.326Z"
+    },
+    {
       "version": "0.6.5",
       "tag": "v0.6.5",
       "commit": "aeb2346",
@@ -11,7 +22,7 @@
       "previewUrl": "https://99ccbbea.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 1 & PoE 2 calculation accuracy hardening driving CombinedDPS P95 to 4.8% and HitDPS P95 to 4.9% across 391 community builds (General's Cry, Winter Orb, Holy Relic, Champion, Stormblast Mine, PoE 2 Warrior/Warcry/Curse/Whirlwind/Blazing Critical/Gemling mechanics), breakdown math & trilingual localization invariant suites, and batched LuaJIT oracle matrix scanner",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-07T11:07:39.596Z"
     },
     {
@@ -410,5 +421,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-07T11:07:39.596Z"
+  "updatedAt": "2026-12-07T14:58:10.326Z"
 }
