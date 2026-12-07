@@ -1,3 +1,7 @@
+## v0.6.3 - 2026-12-07
+
+- PoE 1 Support Spectre buffs with independent per-Spectre toggles (Perfect Naval Officer, Perfect Warlord, Azmeri/Breach), PoE 1 Animate Guardian gear & buff calculation (presets + bound ItemSet, unified strongest-magnitude Scorch), and fully localized damage source modifier breakdowns.
+
 ## v0.6.2 - 2026-12-07
 
 - Full Offence & Damage Source Breakdowns in Calcs, Sheet vs Effective Crit & Accuracy clarity, Tornado Shot secondary projectiles, built-in multi-link item supports UI, Enemy Armour/Evasion preset sync, and linear-time XML feedback sanitizer
