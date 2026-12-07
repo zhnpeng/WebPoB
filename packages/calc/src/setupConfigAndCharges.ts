@@ -1679,6 +1679,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   if (build.game === 'poe1' && activeEndurance > 0) {
     // Official PoE 1 3.25+ / 3.30 Endurance Charges: +4% Phys & Ele Damage Reduction per charge (no longer +4% Ele Res)
     db.addMod({ name: 'PhysDamageReduction', type: 'BASE', value: activeEndurance * 4, flags: 0, keywordFlags: 0, source: `Endurance Charges (${activeEndurance})` });
+    db.addMod({ name: 'ElementalDamageReduction', type: 'BASE', value: activeEndurance * 4, flags: 0, keywordFlags: 0, source: `Endurance Charges (${activeEndurance})` });
   }
   injectChargeScaling(db, 'Power', activePower);
   injectChargeScaling(db, 'Frenzy', ordinaryFrenzy);
@@ -1706,6 +1707,11 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
         source: 'Worthy Foe (Taunted Enemy)',
       });
     }
+  }
+
+  if (cfg.enemyBlinded || db.flag('NearbyEnemiesBlinded')) {
+    db.setCondition('EnemyBlinded', true);
+    auraEnemyDb.setCondition('Blinded', true);
   }
 
   // Phase 17 endgame ascendancy / defence mechanics (after tree, items & custom mods load)

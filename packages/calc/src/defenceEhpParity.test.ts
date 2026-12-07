@@ -105,4 +105,49 @@ describe('Incoming hit mitigation and EHP', () => {
     const actual = calculateBuild(xmlToBuild(snapshot.xml)).defence.effectiveHitPool;
     expect(Math.abs(actual / snapshot.oracle.TotalEHP! - 1)).toBeLessThanOrEqual(0.005);
   });
+
+  it('clamps PoE 2 enemy elemental penetration at zero resistance and applies PoE 2 CI chaos immunity', () => {
+    const negRes = defence('poe2', [mod('Life', 1000)], { enemyIsBoss: 'Pinnacle', rawInputs: { enemyFirePen: 10 } });
+    const noPen = defence('poe2', [mod('Life', 1000)], { enemyIsBoss: 'Pinnacle', rawInputs: { enemyFirePen: 0 } });
+    expect(negRes.fireResist).toBeLessThanOrEqual(0);
+    expect(negRes.maxFireHitTaken).toBe(noPen.maxFireHitTaken);
+
+    const poe2Ci = defence('poe2', [mod('EnergyShield', 1000), mod('ChaosInoculation', true)]);
+    expect(poe2Ci.maxChaosHitTaken).toBeGreaterThan(poe2Ci.maxPhysHitTaken);
+  });
+
+  it('applies PoE 1 Endurance Charge elemental damage reduction and Doryani lightning armour', () => {
+    const base = defence('poe1', [mod('Life', 1000), mod('FireResist', 75)]);
+    const withEnd = defence('poe1', [mod('Life', 1000), mod('FireResist', 75)], {
+      useEnduranceCharges: true, enduranceCharges: 4,
+    });
+    expect(withEnd.maxFireHitTaken).toBeGreaterThan(base.maxFireHitTaken!);
+
+    const negLight = defence('poe1', [mod('Life', 1000), mod('Armour', 20000), mod('LightningResist', -60)]);
+    const doryani = defence('poe1', [
+      mod('Life', 1000), mod('Armour', 20000), mod('LightningResist', -60), mod('DoryanisPrototype', true),
+    ]);
+    expect(doryani.maxLightningHitTaken).toBeGreaterThan(negLight.maxLightningHitTaken! * 2);
+  });
+
+  it('applies full ward buffer on a single lethal hit and activates EnemyBlinded from NearbyEnemiesBlinded', () => {
+    const rawInputs = { enemyPhysicalDamage: 5000, enemyFireDamage: 0, enemyColdDamage: 0, enemyLightningDamage: 0, enemyChaosDamage: 0, enemyCritChance: 0 };
+    const noWard = defence('poe1', [mod('Life', 1000)], { rawInputs });
+    const withWard = defence('poe1', [mod('Life', 1000), mod('Ward', 1000)], { rawInputs });
+    expect(withWard.effectiveHitPool).toBeCloseTo(noWard.effectiveHitPool * 2, -1);
+
+    const build = createEmptyBuild('poe1');
+    build.level = 90;
+    build.tree.allocatedNodeIds = [];
+    build.config = { ...build.config, enemyEvasion: 10143, enemyBlinded: false };
+    build.skills = [{
+      id: 'atk', label: 'Atk', enabled: true,
+      gems: [{ instanceId: 'g1', gemId: 'poe1_cyclone', level: 20, quality: 0, enabled: true }],
+    }];
+    build.mainSkillGroupId = 'atk';
+    registerOracleData();
+    const baseHit = calculateBuild({ ...build, config: { ...build.config, customMods: '+2800 to Accuracy Rating' } }).offence.hitChance;
+    const blindedHit = calculateBuild({ ...build, config: { ...build.config, customMods: '+2800 to Accuracy Rating\nNearby Enemies are Blinded' } }).offence.hitChance;
+    expect(blindedHit).toBeGreaterThan(baseHit);
+  });
 });
