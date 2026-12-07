@@ -1,3 +1,4 @@
+import { POE1_P95_SPELL_BENCHMARKS } from './poe1P95SpellBenchmarks.js';
 import type { GameId } from '@webpob/core';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '../../../packages/i18n/src/normalizer.js';
 import { POE2_EXPANSION_BENCHMARKS } from './poe2ExpansionBenchmarks.js';
@@ -6428,3 +6429,5 @@ Hits can't be Evaded
 );
 
 ORACLE_BENCHMARKS.push(...POE2_TAIL_BENCHMARKS);
+
+ORACLE_BENCHMARKS.push(...POE1_P95_SPELL_BENCHMARKS);

@@ -365,7 +365,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         : 0;
     const baseExtraCritPct =
       overridePoe1Multi !== null
-        ? Math.max(0, overridePoe1Multi - 100)
+        ? Math.max(0, (overridePoe1Multi - 100 + enemyCritMulti) * enemyCritMultiInc)
         : Math.max(0, (skillDb.sum('BASE', 'CritMultiplier', flags, kwFlags) + seethingFuryCritMulti + iceSpearSecondFormQualMulti - 100 + enemyCritMulti) * enemyCritMultiInc);
     rawPoe1CritMulti = Math.round(100 + baseExtraCritPct);
     let effPoe1CritMulti = rawPoe1CritMulti;

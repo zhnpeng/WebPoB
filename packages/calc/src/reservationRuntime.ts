@@ -213,6 +213,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         (lowerCurseMark === 'freezing mark' ||
           lowerCurseMark === 'voltaic mark' ||
           lowerCurseMark === 'pounce');
+      if (build.game === 'poe1' && appliedHexCount + appliedMarkCount >= curseLimit) return;
+      if (appliedCurseNamesLower.has(lowerCurseMark) && build.game === 'poe1') return;
       if (isMark) {
         if (appliedMarkCount >= 1 && !isPoe2SecondaryMarkBuff) return;
         if (!isPoe2SecondaryMarkBuff) appliedMarkCount++;
@@ -2099,6 +2101,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     for (const entry of curseOnHitEntries) {
       const lowerCurse = entry.curseName.trim().toLowerCase();
       if (appliedCurseNamesLower.has(lowerCurse)) continue;
+      if (appliedHexCount + appliedMarkCount >= curseLimit) continue;
       const cDef = resolveGemFromPobRef('poe1', { nameSpec: entry.curseName });
       if (!cDef) continue;
       const isMark = cDef.tags.some((t) => t.toLowerCase() === 'mark');
