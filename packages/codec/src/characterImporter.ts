@@ -50,7 +50,9 @@ export interface GggRawItem {
   explicitMods?: unknown;
   craftedMods?: unknown;
   enchantMods?: unknown;
+  runeMods?: unknown;
   fracturedMods?: unknown;
+  desecratedMods?: unknown;
   utilityMods?: unknown;
   scourgeMods?: unknown;
   crucibleMods?: unknown;
@@ -104,16 +106,32 @@ const INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   Amulet: 'Amulet',
   Ring: 'Ring 1',
   Ring2: 'Ring 2',
+  Ring3: 'Ring 3',
   Belt: 'Belt',
+  BrequelGrafts: 'Graft 1',
+  BrequelGrafts2: 'Graft 2',
 };
+
+// Matches upstream PathOfBuilding-PoE2 TreeData/0_5/tree.lua `jewelSlots` (0-indexed `item.x`).
+const POE2_JEWEL_SLOTS = [
+  26725, 36634, 33989, 41263, 60735, 61834, 31683, 28475,
+  6230, 48768, 34483, 7960, 46882, 55190, 61419, 2491,
+  54127, 32763, 26196, 33631, 21984, 59740, 63132, 36044,
+  17788, 62152, 26178, 23960, 39087, 3367, 11184,
+] as const;
 
 function mapFrameTypeToRarity(frameType?: number): ItemRarity {
   switch (frameType) {
     case 1:
+    case 12:
       return 'MAGIC';
     case 2:
+    case 13:
       return 'RARE';
     case 3:
+    case 9:
+    case 10:
+    case 14:
       return 'UNIQUE';
     default:
       return 'NORMAL';
@@ -214,6 +232,7 @@ function convertRawItem(
 
   const implicits = [
     ...extractModStrings(raw.enchantMods),
+    ...extractModStrings(raw.runeMods),
     ...extractModStrings(raw.implicitMods),
     ...extractModStrings(raw.utilityMods),
   ];
@@ -221,6 +240,7 @@ function convertRawItem(
     ...extractModStrings(raw.fracturedMods),
     ...extractModStrings(raw.explicitMods),
     ...extractModStrings(raw.craftedMods),
+    ...extractModStrings(raw.desecratedMods),
     ...extractModStrings(raw.scourgeMods),
     ...extractModStrings(raw.crucibleMods),
     ...extractModStrings(raw.mutatedMods),
@@ -252,13 +272,42 @@ function readJson<T>(input: string | T | undefined): T | undefined {
   return typeof input === 'string' ? (input.trim() ? JSON.parse(input) as T : undefined) : input;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function getApiErrorMessage(payload: unknown): string | undefined {
+  if (!isRecord(payload)) return undefined;
+  const candidate = payload.error ?? (isRecord(payload.character) ? payload.character.error : undefined);
+  if (!candidate) return undefined;
+  if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  if (isRecord(candidate) && typeof candidate.message === 'string' && candidate.message.trim()) {
+    return candidate.message.trim();
+  }
+  return 'Upstream API returned an error payload.';
+}
+
+function isRecognizableRawItem(entry: unknown): entry is GggRawItem {
+  if (!isRecord(entry)) return false;
+  return (
+    (typeof entry.baseType === 'string' && entry.baseType.trim().length > 0) ||
+    (typeof entry.typeLine === 'string' && entry.typeLine.trim().length > 0) ||
+    (typeof entry.name === 'string' && entry.name.trim().length > 0) ||
+    (typeof entry.inventoryId === 'string' && entry.inventoryId.trim().length > 0)
+  );
+}
+
 function getOAuthCharacter(payload: unknown): GggOAuthCharacter | undefined {
-  if (!payload || typeof payload !== 'object') return;
-  const candidate = ('character' in payload ? payload.character : payload) as GggOAuthCharacter | undefined;
-  if (!candidate || typeof candidate !== 'object') return;
-  if (candidate.passives || Array.isArray(candidate.equipment) ||
-      Array.isArray(candidate.skills) || Array.isArray(candidate.jewels)) {
-    return candidate;
+  if (!isRecord(payload)) return;
+  const candidate = 'character' in payload ? payload.character : payload;
+  if (!isRecord(candidate)) return;
+  if (
+    isRecord(candidate.passives) ||
+    Array.isArray(candidate.equipment) ||
+    Array.isArray(candidate.skills) ||
+    Array.isArray(candidate.jewels)
+  ) {
+    return candidate as GggOAuthCharacter;
   }
 }
 
@@ -300,19 +349,85 @@ export function parseCharacterJsonToBuild(params: {
 }): Build {
   const passivesPayload = readJson(params.passivesJson);
   const itemsPayload = readJson(params.itemsJson);
+  if (passivesPayload === undefined && itemsPayload === undefined) {
+    throw new Error('At least one character JSON payload is required.');
+  }
+  if (passivesPayload !== undefined && !isRecord(passivesPayload)) {
+    throw new Error('Character passives JSON must be an object.');
+  }
+  if (itemsPayload !== undefined && !isRecord(itemsPayload)) {
+    throw new Error('Character items JSON must be an object.');
+  }
+  const apiError = getApiErrorMessage(passivesPayload) ?? getApiErrorMessage(itemsPayload);
+  if (apiError) {
+    throw new Error(`Character JSON contains an API error: ${apiError}`);
+  }
+
   const oauthCharacter = getOAuthCharacter(itemsPayload) ?? getOAuthCharacter(passivesPayload);
   const game = params.game ?? (oauthCharacter ? 'poe2' : 'poe1');
   const passives = oauthCharacter?.passives ?? (passivesPayload as GggPassiveSkillsResponse | undefined);
   const legacyItems = itemsPayload as GggItemsResponse | undefined;
+  const charMeta = oauthCharacter ?? (isRecord(legacyItems?.character) ? legacyItems.character : undefined);
+
+  const parsedHashes = parsePassiveHashes(passives?.hashes);
+  const parsedHashesEx = parsePassiveHashes(passives?.hashes_ex);
+  const weaponSet1NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set1))];
+  const weaponSet2NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set2))];
+  const equipment = oauthCharacter?.equipment ?? legacyItems?.items;
+
+  const rawJewels: GggRawItem[] = [];
+  const seenJewelKeys = new Set<string>();
+  const seenJewelRefs = new Set<object>();
+  const pushRawJewel = (raw: unknown) => {
+    if (!isRecognizableRawItem(raw) || seenJewelRefs.has(raw)) return;
+    const key = typeof raw.id === 'string'
+      ? raw.id.trim()
+      : typeof raw.id === 'number' && Number.isFinite(raw.id)
+        ? String(raw.id)
+        : '';
+    if (key && seenJewelKeys.has(key)) return;
+    if (key) seenJewelKeys.add(key);
+    seenJewelRefs.add(raw);
+    rawJewels.push(raw);
+  };
+  for (const j of Array.isArray(oauthCharacter?.jewels) ? oauthCharacter.jewels : []) {
+    pushRawJewel(j);
+  }
+  for (const j of Array.isArray(passives?.items) ? passives.items : []) {
+    pushRawJewel(j);
+  }
+  for (const rawItem of Array.isArray(equipment) ? equipment : []) {
+    if (isRecord(rawItem) && rawItem.inventoryId === 'PassiveJewels') {
+      pushRawJewel(rawItem);
+    }
+  }
+
+  const rawClass = typeof charMeta?.class === 'string' ? charMeta.class.trim() : '';
+  const charMetaName = typeof charMeta?.name === 'string' ? charMeta.name.trim() : '';
+  const hasPassivesData =
+    parsedHashes.length > 0 ||
+    parsedHashesEx.length > 0 ||
+    weaponSet1NodeIds.length > 0 ||
+    weaponSet2NodeIds.length > 0;
+  const hasEquipmentData = Array.isArray(equipment) && equipment.some(isRecognizableRawItem);
+  const hasSkillsData = Array.isArray(oauthCharacter?.skills) && oauthCharacter.skills.some(isRecognizableRawItem);
+  if (
+    !charMetaName &&
+    !rawClass &&
+    !hasPassivesData &&
+    !hasEquipmentData &&
+    rawJewels.length === 0 &&
+    !hasSkillsData
+  ) {
+    throw new Error('Character JSON does not contain recognizable character, passive tree, item, jewel, or skill data.');
+  }
 
   const tree = getTreeForGame(game);
   const classes = getClassesForGame(game);
-  const charMeta = oauthCharacter ?? legacyItems?.character;
 
   // Match class or ascendancy name from GGG / Tencent CN character payload
   let classId = classes[0]!.id;
   let ascendancyId = '';
-  const rawClass = typeof charMeta?.class === 'string' ? charMeta.class.trim() : '';
   if (rawClass) {
     const rawClassLower = rawClass.toLowerCase();
     const rawClassSimplified = toSimplifiedZh(rawClass);
@@ -346,12 +461,10 @@ export function parseCharacterJsonToBuild(params: {
   }
 
   const startNodeId = tree.classStartNodeIds[classId] ?? Object.values(tree.classStartNodeIds)[0]!;
-  const weaponSet1NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set1))];
-  const weaponSet2NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set2))];
   const hashSet = new Set([
     startNodeId,
-    ...parsePassiveHashes(passives?.hashes),
-    ...parsePassiveHashes(passives?.hashes_ex),
+    ...parsedHashes,
+    ...parsedHashesEx,
     ...weaponSet1NodeIds,
     ...weaponSet2NodeIds,
   ]);
@@ -420,13 +533,15 @@ export function parseCharacterJsonToBuild(params: {
   };
 
   let idx = 0;
-  const equipment = oauthCharacter?.equipment ?? legacyItems?.items;
   for (const rawItem of Array.isArray(equipment) ? equipment : []) {
     if (!rawItem || typeof rawItem !== 'object') continue;
     idx++;
     const slot = oauthCharacter ? resolveOAuthSlot(rawItem, equipped) : resolveSlot(rawItem);
     if (!slot) continue;
     const item = convertRawItem(rawItem, game, idx, slot);
+    if (items[item.id]) {
+      item.id = `${item.id}_${idx}`;
+    }
     items[item.id] = item;
     equipped[slot] = item.id;
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) {
@@ -437,6 +552,43 @@ export function parseCharacterJsonToBuild(params: {
       addSkillGroup(rawItem.socketedItems, idx, slot);
     }
   }
+
+  const socketedJewels: Record<number, string> = {};
+  const unmappedJewelIds: string[] = [];
+  for (const rawJewel of rawJewels) {
+    idx++;
+    const item = convertRawItem(rawJewel, game, idx);
+    if (items[item.id]) {
+      item.id = `${item.id}_${idx}`;
+    }
+    items[item.id] = item;
+
+    const exactNodeId =
+      game === 'poe2' &&
+      typeof rawJewel.x === 'number' &&
+      Number.isInteger(rawJewel.x) &&
+      rawJewel.x >= 0 &&
+      rawJewel.x < POE2_JEWEL_SLOTS.length
+        ? POE2_JEWEL_SLOTS[rawJewel.x]
+        : undefined;
+    if (exactNodeId !== undefined && !socketedJewels[exactNodeId]) {
+      socketedJewels[exactNodeId] = item.id;
+      hashSet.add(exactNodeId);
+    } else {
+      unmappedJewelIds.push(item.id);
+    }
+  }
+  if (unmappedJewelIds.length > 0) {
+    const freeAllocatedJewelNodes = [...hashSet]
+      .filter((nodeId) => tree.nodes[nodeId]?.kind === 'jewel' && !socketedJewels[nodeId])
+      .sort((a, b) => a - b);
+    for (const jewelItemId of unmappedJewelIds) {
+      const freeNode = freeAllocatedJewelNodes.shift();
+      if (freeNode === undefined) break;
+      socketedJewels[freeNode] = jewelItemId;
+    }
+  }
+
   for (const rawSkill of Array.isArray(oauthCharacter?.skills) ? oauthCharacter.skills : []) {
     if (!rawSkill || typeof rawSkill !== 'object') continue;
     const supports = Array.isArray(rawSkill.socketedItems) ? rawSkill.socketedItems : [];
@@ -479,7 +631,6 @@ export function parseCharacterJsonToBuild(params: {
         ? Number(charMeta.level)
         : NaN;
   const level = Number.isFinite(rawLevel) ? Math.max(1, Math.min(100, Math.trunc(rawLevel))) : 90;
-  const charMetaName = typeof charMeta?.name === 'string' ? charMeta.name.trim() : '';
   const buildName =
     params.characterName?.trim() ||
     charMetaName ||
@@ -505,6 +656,7 @@ export function parseCharacterJsonToBuild(params: {
       weaponSet1NodeIds,
       weaponSet2NodeIds,
       masteryEffects,
+      ...(Object.keys(socketedJewels).length > 0 ? { socketedJewels } : {}),
     },
     skills,
     mainSkillGroupId,
