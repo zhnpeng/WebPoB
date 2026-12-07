@@ -67,9 +67,12 @@ function weapon(type: 'Crossbow' | 'Quarterstaff' | 'Mace'): Item {
 }
 
 describe('PoE 2 player offence parity mechanisms', () => {
-  it('matches upstream supported Mark-effect wording without enabling historical unparsed text', () => {
-    expect(parseModLine('10% increased Effect of your Mark Skills', 'Synthetic', { game: 'poe2' })).toEqual([]);
-    expect(parseModLine('10% increased Effect of your Marks', 'Synthetic', { game: 'poe2' }).length).toBeGreaterThan(0);
+  it('parses current Mark-effect wordings', () => {
+    const markEffect = parseModLine('10% increased Effect of your Marks', 'Synthetic', { game: 'poe2' });
+    expect(markEffect).toEqual([expect.objectContaining({ name: 'MarkEffect', type: 'INC', value: 10 })]);
+    expect(parseModLine('10% increased Mark Effect', 'Synthetic', { game: 'poe2' })).toEqual(markEffect);
+    expect(parseModLine('10% increased Effect of your Mark Skills', 'Synthetic', { game: 'poe2' })).toEqual(markEffect);
+    expect(parseModLine('10% increased Effect of your Mark Skills', 'Tree: Legacy Passive', { game: 'poe2' })).toEqual([]);
   });
 
   it('does not interpret unsupported historical radius-effect wording as an upstream jewel function', () => {
@@ -549,10 +552,11 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(parseModLine('*Synthetic Skill Gains 59% of damage as extra Fire damage', 'Custom')).toEqual([]);
   });
 
-  it('matches the supported companion-presence wording without enabling historical unparsed text', () => {
-    expect(parseModLine('8% increased Damage while in the Presence of your Companion', 'Synthetic', { game: 'poe2' })).toEqual([]);
+  it('parses both Companion Presence wordings with the same condition', () => {
     const db = new ModDB();
-    db.addMods(parseModLine('8% increased Damage while your Companion is in your Presence', 'Synthetic', { game: 'poe2' }));
+    const whilePresent = parseModLine('8% increased Damage while your Companion is in your Presence', 'Synthetic', { game: 'poe2' });
+    expect(parseModLine('8% increased Damage while in the Presence of your Companion', 'Synthetic', { game: 'poe2' })).toEqual(whilePresent);
+    db.addMods(whilePresent);
     expect(db.sum('INC', 'Damage')).toBe(0);
     db.setCondition('CompanionInPresence', true);
     expect(db.sum('INC', 'Damage')).toBe(8);
@@ -820,9 +824,10 @@ describe('PoE 2 player offence parity mechanisms', () => {
     build.equipped['Weapon 1'] = 'weapon';
     build.config.enemyArmour = 0;
     build.config.enemyEvasion = 0;
+    build.config.customMods = '+50 to Spirit';
     build.skills[0]!.gems.push(gem('poe2_minionpactsupporttwo', { level: 1 }));
     const before = calculateBuild(build).offence.averageHit;
-    build.skills.push({ id: 'minion', label: 'Sacrifice', enabled: true, gems: [gem('poe2_skeletalwarrior')] });
+    build.skills.push({ id: 'minion', label: 'Sacrifice', enabled: true, gems: [gem('poe2_skeletalsniper')] });
     expect(calculateBuild(build).offence.averageHit / before).toBeCloseTo(1.35, 2);
   });
 

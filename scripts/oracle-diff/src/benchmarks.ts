@@ -6432,3 +6432,97 @@ Hits can't be Evaded
 );
 
 ORACLE_BENCHMARKS.push(...POE2_TAIL_BENCHMARKS, ...POE1_P95_SPELL_BENCHMARKS, ...POE2_P95_WARRIOR_BENCHMARKS, ...POE2_P95_OTHER_BENCHMARKS, ...POE1_P95_MELEE_BENCHMARKS);
+
+type Poe2AuditGem = [name: string, gem: string, effect: string, level?: number];
+
+const auditSpark: Poe2AuditGem = ['Spark', 'SkillGemSpark', 'SparkPlayer'];
+const auditShield = 'Rarity: NORMAL\nSplintered Tower Shield\nImplicits: 0';
+const auditShieldOptions = {
+  shield: auditShield,
+  inputs: '<Input name="customMods" string="100% reduced Block Chance"/>',
+};
+const auditFlatDamage = 'Rarity: RARE\nSynthetic Ring\nRuby Ring\nImplicits: 0\nAdds 20 to 30 Fire Damage to Spells\nAdds 20 to 30 Lightning Damage to Attacks';
+
+function poe2AuditBenchmark(
+  key: string,
+  title: string,
+  groups: Poe2AuditGem[][],
+  options: { ring?: string; shield?: string; weapon?: string; inputs?: string } = {},
+): OracleBenchmarkCase {
+  const skillGroups = groups.map((gems) => {
+    const gemXml = gems.map(([name, gem, effect, level = 20]) =>
+      `<Gem ${gem ? `gemId="Metadata/Items/Gems/${gem}" ` : ''}skillId="${effect}" nameSpec="${name}" level="${level}" quality="0" enabled="true"/>`,
+    ).join('\n        ');
+    return `<Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+        ${gemXml}
+      </Skill>`;
+  });
+  const items = [
+    ...(options.ring ? [[1, 'Ring 1', options.ring]] : []),
+    ...(options.shield ? [[2, 'Weapon 2', options.shield]] : []),
+    ...(options.weapon ? [[3, 'Weapon 1', options.weapon]] : []),
+  ];
+  return {
+    id: `poe2_audit_${key}`,
+    title: `PoE 2 — ${title}`,
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+      ${skillGroups.join('\n      ')}
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    ${items.map(([id, , item]) => `<Item id="${id}">\n${item}\n</Item>`).join('\n    ')}
+    <ItemSet id="1">${items.map(([id, slot]) => `<Slot name="${slot}" itemId="${id}"/>`).join('')}</ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">${options.inputs ?? ''}</ConfigSet></Config>
+</PathOfBuilding2>`,
+  };
+}
+
+const auditMinionPact: Poe2AuditGem = ['Minion Pact I', '', 'SupportMinionPactPlayer', 1];
+const auditSkeletalWarrior: Poe2AuditGem = ['Skeletal Warrior', 'SkillGemSkeletalWarriorWeaponSkill', 'SummonSkeletalWarriorsPlayer'];
+const auditSkeletalSniper: Poe2AuditGem = ['Skeletal Sniper', 'SkillGemSkeletalSniper', 'SummonSkeletalSnipersPlayer'];
+const auditSpiritRing = 'Rarity: RARE\nSynthetic Spirit\nRuby Ring\nImplicits: 0\n+100 to Spirit';
+
+ORACLE_BENCHMARKS.push(
+  poe2AuditBenchmark('barrage', 'Barrage cannot hit with flat damage on gear', [
+    [['Barrage', 'SkillGemBarrage', 'BarragePlayer']],
+  ], { ring: auditFlatDamage, weapon: 'Rarity: NORMAL\nCrude Bow\nImplicits: 0' }),
+  poe2AuditBenchmark('bone_offering', 'Bone Offering cannot hit with flat damage on gear', [
+    [['Bone Offering', 'SkillGemBoneOffering', 'BoneOfferingPlayer']],
+  ], { ring: auditFlatDamage }),
+  poe2AuditBenchmark('demon_form', 'Demon Form cannot hit with flat damage on gear', [
+    [['Demon Form', 'SkillGemAscendancyDemonForm', 'DemonFormPlayer']],
+  ], { ring: auditFlatDamage }),
+  poe2AuditBenchmark('contagion', 'Contagion preserves its Chaos DoT with flat damage on gear', [
+    [['Contagion', 'SkillGemContagion', 'ContagionPlayer']],
+  ], { ring: auditFlatDamage }),
+  poe2AuditBenchmark('shield_charge', 'Shield Charge uses the equipped shield armour', [
+    [['Shield Charge', 'SkillGemShieldCharge', 'ShieldChargePlayer']],
+  ], auditShieldOptions),
+  poe2AuditBenchmark('resonating_shield', 'Resonating Shield uses the equipped shield armour', [
+    [['Resonating Shield', 'SkillGemResonatingShield', 'ResonatingShieldPlayer']],
+  ], auditShieldOptions),
+  poe2AuditBenchmark('brutality', 'Brutality III can bypass enemy armour', [
+    [['Bone Cage', 'SkillGemBoneCage', 'BoneCagePlayer'],
+      ['Brutality III', 'SupportGemBrutalityThree', 'SupportBrutalityPlayerThree', 1]],
+  ], { inputs: '<Input name="enemyArmour" number="800"/>' }),
+  poe2AuditBenchmark('spell_echo', 'Spell Echo applies its mana multiplier once', [
+    [['Bone Cage', 'SkillGemBoneCage', 'BoneCagePlayer'], ['Spell Echo', '', 'SupportSpellEchoPlayer', 1]],
+  ]),
+  poe2AuditBenchmark('archmage', 'Archmage adds a percentage of maximum Mana to Spark cost', [
+    [auditSpark],
+    [['Archmage', 'SkillGemArchmage', 'ArchmagePlayer']],
+  ], { ring: auditSpiritRing }),
+  poe2AuditBenchmark('minion_pact_absent', 'Minion Pact I has no bonus without the minion’s granting weapon', [
+    [auditSpark, auditMinionPact],
+    [auditSkeletalWarrior],
+  ]),
+  poe2AuditBenchmark('minion_pact_present', 'Minion Pact I gains damage with a summonable minion', [
+    [auditSpark, auditMinionPact],
+    [auditSkeletalSniper],
+  ], { ring: auditSpiritRing, inputs: '<Input name="multiplierMinionsInPresence" number="1"/>' }),
+);

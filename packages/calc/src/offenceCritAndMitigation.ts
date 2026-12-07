@@ -39,6 +39,7 @@ export interface OffenceCriticalHitInput {
   offWeaponStats: WeaponBaseStats | undefined;
   weaponStats: WeaponBaseStats | undefined;
   isSpell: boolean;
+  effectiveCanHit: boolean;
   linkedSupportNames: Set<string>;
   ruleset: GameRuleset;
   hitChance: number;
@@ -102,7 +103,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     groupEnemyDb, isAttack, mainWeaponStats, isShieldOffHandAttack,
     activeSkillData, offHandSetMin, isNonWeaponAttack, activeDef,
     isUnarmedConcoction, isDualWield, offWeaponStats, weaponStats,
-    isSpell, linkedSupportNames, ruleset, hitChance, handHitChances,
+    isSpell, effectiveCanHit, linkedSupportNames, ruleset, hitChance, handHitChances,
     weaponModFlags, activeNameLower, resolvedPartStats, chosenActiveInst,
     activeQuality, specialSkillDmg, repeatCountVal, repeatQueryFlags,
     baseDoubleDamagePct, baseTripleDamagePct, emptyRanges, packets,
@@ -116,13 +117,14 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     (Boolean(activeSkillData?.noDirectHit) ||
       (Boolean(activeDef.skillTypes?.includes('DamageOverTime')) &&
         !activeDef.skillTypes?.includes('Damage')));
+  const cannotHitPoe2 = build.game === 'poe2' && !effectiveCanHit;
   const neverCrit = skillDb.flag('NeverCrit', flags, kwFlags);
   const isPoe1PerfectAgony = build.game === 'poe1' && skillDb.flag('PerfectAgony', flags, kwFlags);
   const noCritExtra =
     skillDb.flag('NoCritExtraDamage', flags, kwFlags) ||
     skillDb.flag('ElementalOverload', flags, kwFlags) ||
     isPoe1PerfectAgony;
-  const hasDiamondShrine = skillDb.flag('DiamondShrineCrit');
+  const hasDiamondShrine = !cannotHitPoe2 && skillDb.flag('DiamondShrineCrit');
   const enemyCritBonus = groupEnemyDb.sum('BASE', ['SelfCritChance', 'CritChance'], flags, kwFlags);
   let flatBaseCrit = skillDb.sum('BASE', ['BaseCritChance', 'CritChance'], flags, kwFlags);
   const enemyCritMulti = groupEnemyDb.sum('BASE', ['SelfCritMultiplier', 'CritMultiplier'], flags, kwFlags);
@@ -168,14 +170,14 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   // Real PoE 1 spells from poe1-gems.json (with populated skillTypes) that omit critChance
   // (e.g. Herald of Thunder, Herald of Ice, Death Walk, Shield Shatter) have 0% base crit, not 6%.
   const defaultSpellBaseCrit =
-    build.game === 'poe1' && (activeDef.skillTypes?.length ?? 0) > 0 ? 0 : 6;
+    build.game === 'poe2' || (activeDef.skillTypes?.length ?? 0) > 0 ? 0 : 6;
   const resolvedSkillBaseCrit = !isAttack && spellCritOverride !== null
     ? spellCritOverride
     : isAttack
       ? weaponBaseCrit
       : (sdataBaseCrit ?? activeDef.baseCritChance ?? defaultSpellBaseCrit);
   const baseCrit =
-    (build.game === 'poe2' && ((!isAttack && !isSpell) || activeSkillData?.noDirectHit)) ||
+    (build.game === 'poe2' && (cannotHitPoe2 || (!isAttack && !isSpell))) ||
     isPoe1NonHitDot
       ? 0
       : resolvedSkillBaseCrit + enemyCritBonus + flatBaseCrit;
@@ -233,7 +235,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     const overridePoe2Bonus =
       skillDb.override('CritDamageBonusOverride', flags, kwFlags) ??
       skillDb.override('CritMultiplier', flags, kwFlags);
-    const critChanceOverride = activeSkillData?.noDirectHit ? 0 : skillDb.override('CritChance', flags, kwFlags);
+    const critChanceOverride = cannotHitPoe2 ? 0 : skillDb.override('CritChance', flags, kwFlags);
     const hasInevitable = skillDb.flag('InevitableCriticalHits', flags, kwFlags);
     const poe2Crit = computePoe2CritMultiplier({
       baseCritChance: hasDiamondShrine ? 100 : baseCrit,
@@ -709,19 +711,19 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         // hit used by the armour formula here, using the same exert attack rate.
         const armourHit = rawAvg * doubleDamageMult * poe1FistOfWarHitEffect;
         const armPdrNonCrit = eArm > 0 ? eArm / (eArm + ruleset.armourFormulaFactor * armourHit) : 0;
-        let ignorePdrChance = build.game === 'poe1'
-          ? Math.min(100, Math.max(0, skillDb.sum('BASE',
-              ['ChanceToIgnoreEnemyPhysicalDamageReduction', 'EnemyPhysicalDamageReductionIgnoreChance'], flags, kwFlags) +
-              groupEnemyDb.sum('BASE', 'PhysicalDamageReductionIgnoreChance', flags, kwFlags)))
+        const ignorePdr = skillDb.sum('BASE', 'ChanceToIgnoreEnemyPhysicalDamageReduction', flags, kwFlags);
+        const legacyIgnorePdr = build.game === 'poe1'
+          ? skillDb.sum('BASE', 'EnemyPhysicalDamageReductionIgnoreChance', flags, kwFlags) +
+            groupEnemyDb.sum('BASE', 'PhysicalDamageReductionIgnoreChance', flags, kwFlags)
           : 0;
-        if (build.game === 'poe1' && ignorePdrChance > 0 && ignorePdrChance < 100) {
+        let ignorePdrChance = Math.min(100, Math.max(0, ignorePdr + legacyIgnorePdr));
+        if (ignorePdrChance > 0 && ignorePdrChance < 100) {
           const mode = build.config.rawInputs?.ChanceToIgnoreEnemyPhysicalDamageReductionMode;
           if (mode === 'MAX') ignorePdrChance = 100;
           else if (mode === 'MIN') ignorePdrChance = 0;
         }
-        const fullyIgnorePdr = build.game === 'poe1' && skillDb.flag('IgnoreEnemyPhysicalDamageReduction', flags, kwFlags);
-        const partialIgnore = build.game === 'poe1'
-          ? skillDb.sum('BASE', 'PartialIgnoreEnemyPhysicalDamageReduction', flags, kwFlags) : 0;
+        const fullyIgnorePdr = skillDb.flag('IgnoreEnemyPhysicalDamageReduction', flags, kwFlags);
+        const partialIgnore = skillDb.sum('BASE', 'PartialIgnoreEnemyPhysicalDamageReduction', flags, kwFlags);
         const effectivePdr = (armourPdr: number) => {
           if (fullyIgnorePdr || ignorePdrChance >= 100) return 0;
           const pdr = Math.max(pdrFloor, Math.min(pdrCap, armourPdr + baseEnemyPdr));

@@ -549,6 +549,9 @@ local function extractLevelSnapshot(ge, ss, level)
   local lvl = (ge.levels and ge.levels[level]) or (ss and ss.levels and ss.levels[level]) or {}
   local ssLvl = (ss and ss.levels and ss.levels[level]) or lvl
   local out = {}
+  if isPoe2 and ge.support and type(lvl.manaMultiplier) == "number" then
+    out.sdata = { manaMultiplier = lvl.manaMultiplier }
+  end
 
   -- Base spell damage
   local dmg = {}
@@ -757,6 +760,7 @@ for gemId, g in pairs(data.gems or {}) do
         if lv20.am then rec.am = lv20.am end
         if lv20.de then rec.de = lv20.de end
         if lv20.mc then rec.mc = lv20.mc end
+        if lv20.sdata then rec.sdata = lv20.sdata end
         if lv20.st then rec.st = lv20.st end
 
         -- Quality stats
@@ -777,7 +781,7 @@ for gemId, g in pairs(data.gems or {}) do
         for _, L in ipairs(SAMPLE_LEVELS) do
           if ge.levels and ge.levels[L] and L ~= targetLv then
             local snap = extractLevelSnapshot(ge, ss, L)
-            if snap and (snap.bd or snap.am or snap.st) then
+            if snap and (snap.bd or snap.am or snap.st or snap.sdata) then
               ls[tostring(L)] = snap
               lsCount = lsCount + 1
             end

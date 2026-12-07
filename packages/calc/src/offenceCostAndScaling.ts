@@ -98,15 +98,15 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
       skillDb.setMultiplier('FreezeShockIgniteOnEnemy', fsiCount);
     }
   }
-  // PoE 2 Minion Pact II (`MultiplierThreshold:MinionPresenceCount:1`): auto-detect ONLY sacrificeable active minions
+  // PoE 2 Minion Pact requires a sacrificeable active minion.
   // (exclude Companion/Rhoa Mount linked with Brutus' Brain or unconfigured companion mounts!)
   if (
     build.game === 'poe2' &&
-    (skillDb.getEvalContext().multipliers.MinionPresenceCount ?? 0) <= 0 &&
+    skillDb.getEvalContext().multipliers.MinionPresenceCount === undefined &&
     build.config.rawInputs?.multiplierMinionPresenceCount === undefined
   ) {
     const hasSacrificeableMinion = build.skills.some((grp) => {
-      if (!grp.enabled) return false;
+      if (!grp.enabled || (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet ?? 1))) return false;
       const hasBrutusBrain = grp.gems.some((gm) => {
         if (!gm.enabled) return false;
         const gd = getGemById('poe2', gm.gemId);
@@ -117,9 +117,24 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
         if (!gm.enabled) return false;
         const gd = getGemById('poe2', gm.gemId);
         if (!gd || gd.category !== 'active') return false;
+        if (gd.skillData?.requiresItemSource && !gm.fromItem) {
+          // Older exports also serialize a configured minion separately from
+          // the item skill, which can be in another weapon set.
+          return Boolean(gm.skillMinion && build.skills.some((source) =>
+            source.enabled && source.source?.startsWith('Item:') && source.slot &&
+            build.equipped[source.slot] && source.gems.some((granted) =>
+              granted.enabled && granted.gemId === gm.gemId && granted.level === gm.level)));
+        }
         const n = gd.name.en.trim().toLowerCase();
         if (n === 'rhoa mount') return false;
-        return Boolean(gd.minionBase || gd.tags.some((t) => t.toLowerCase() === 'minion'));
+        const reservation = _defence.spiritReservations?.find((entry) =>
+          entry.groupId === grp.id && entry.instanceId === gm.instanceId);
+        if (reservation && (!reservation.activeInWeaponSet || reservation.count === 0 ||
+          reservation.reserved > _defence.spirit ||
+          (reservation.reserved > 0 && _defence.spiritReserved >= _defence.spirit &&
+            (_defence.spiritReservations?.reduce((sum, entry) => sum + entry.reserved, 0) ?? 0) > _defence.spirit))) return false;
+        const types = gd.skillTypes?.map((type) => type.toLowerCase()) ?? [];
+        return !types.includes('offering') && (types.includes('createsminion') || Boolean(gd.minionBase));
       });
     });
     if (hasSacrificeableMinion) {
@@ -687,13 +702,9 @@ export function computeSkillResourceCosts(input: {
     baseOverride !== null || hasLevelManaCost || hasOfficialLevelEntry || rawBaseMana === 0
       ? rawBaseMana
       : rawBaseMana * Math.pow(1.09, Math.max(0, activeLevel - 20));
-  const rawSupMult =
-    build.game === 'poe2'
-      ? Math.pow(1.12, Math.max(0, compatibleSupportNames.size))
-      : poe1SupportCostMultiplier * skillDb.more('SupportManaMultiplier', flags, kwFlags);
-  // Upstream PoB1 `CalcOffence.lua:1720`: support cost multipliers are truncated to 4 decimal places.
-  const supCostMult =
-    build.game === 'poe1' ? Math.floor(rawSupMult * 10000 + 1e-9) / 10000 : rawSupMult;
+  const rawSupMult = poe1SupportCostMultiplier * skillDb.more('SupportManaMultiplier', flags, kwFlags);
+  // Upstream truncates the product of support cost multipliers to four decimal places.
+  const supCostMult = Math.floor(rawSupMult * 10000 + 1e-9) / 10000;
 
   const costLifeInstead =
     skillDb.flag('BloodMagic', flags, kwFlags) ||
@@ -798,9 +809,7 @@ export function computeSkillResourceCosts(input: {
     return { manaCost: estManaCost, lifeCost: estLifeCost };
   }
 
-  // PoE 2 cost resolution (preserve `1.12^n` heuristic only on `estLifeCost` for Blood Magic / Atalui's Bloodletting;
-  // do not fabricate a 1.12x multiplier on public `offence.manaCost` when a support has no explicit SupportManaMultiplier).
-  const baseSkillLifeManaCost = levelScaledMana * supCostMult;
+  const baseSkillLifeManaCost = levelScaledMana * Math.pow(1.12, compatibleSupportNames.size);
   const lifeCostMore = skillDb.more('LifeCost', flags, kwFlags);
   const nonChanLifeCostPct =
     !isAttack &&
@@ -812,7 +821,8 @@ export function computeSkillResourceCosts(input: {
     nonChanLifeCostPct > 0 ? Math.round((_defence.life * nonChanLifeCostPct) / 100) : 0;
   const estLifeCost =
     Math.round(((baseSkillLifeManaCost * lifeCostConvPct) / 100) * lifeCostMore) + extraNonChanLifeCost;
-  const poe2ManaBase = levelScaledMana * skillDb.more('SupportManaMultiplier', flags, kwFlags);
+  const poe2ManaBase = Math.floor(levelScaledMana * supCostMult +
+    skillDb.sum('BASE', 'ManaCostNoMult', flags, kwFlags) + 1e-9);
   const manaIncPoe2 = skillDb.sum('INC', ['ManaCost', 'Cost'], flags, kwFlags);
   const manaMorePoe2 = skillDb.more(['ManaCost', 'Cost'], flags, kwFlags);
   const manaFlatPoe2 = skillDb.sum('BASE', ['ManaCost', 'Cost'], flags, kwFlags);
