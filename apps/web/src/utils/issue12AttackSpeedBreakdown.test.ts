@@ -88,8 +88,61 @@ describe('Issue #12 Attack Speed & Action Speed breakdown source localization', 
 
     expect(localizeBreakdownSource('Tailwind (Action Speed)', 'zh-CN', 'poe1', ctx)).toBe('顺风（行动速度）');
     expect(localizeBreakdownSource('Tailwind (Action Speed)', 'zh-TW', 'poe1', ctx)).toBe('順風（行動速度）');
+    expect(localizeBreakdownSource('Action Speed Total', 'zh-CN', 'poe1', ctx)).toBe('行动速度总计');
+    expect(localizeBreakdownSource('Action Speed Total', 'zh-TW', 'poe1', ctx)).toBe('行動速度總計');
+    expect(localizeBreakdownSource('Totem Action Speed Total', 'zh-CN', 'poe1', ctx)).toBe('图腾行动速度总计');
+    expect(localizeBreakdownSource('Totem Action Speed Total', 'zh-TW', 'poe1', ctx)).toBe('圖騰行動速度總計');
     expect(localizeBreakdownSource('Action Speed Floor', 'zh-CN', 'poe1', ctx)).toBe('行动速度下限');
     expect(localizeBreakdownSource('Action Speed Cap', 'zh-TW', 'poe1', ctx)).toBe('行動速度上限');
+    expect(localizeBreakdownSource('Action Speed Frozen', 'zh-CN', 'poe1', ctx)).toBe('行动速度归零');
+    expect(localizeBreakdownSource('Action Speed Frozen', 'zh-TW', 'poe1', ctx)).toBe('行動速度歸零');
+
+    // Real engine Action Speed / Shrine / Tailwind Effect / Cadence labels in both zh-CN and zh-TW
+    expect(localizeBreakdownSource('Temporal Chains on Self (Action Speed)', 'zh-CN', 'poe1', ctx)).toBe(
+      '自身时空锁链（行动速度）',
+    );
+    expect(localizeBreakdownSource('Temporal Chains on Self (Action Speed)', 'zh-TW', 'poe1', ctx)).toBe(
+      '自身時空鎖鏈（行動速度）',
+    );
+    expect(localizeBreakdownSource('Temporal Chains Cap', 'zh-CN', 'poe1', ctx)).toBe('时空锁链上限');
+    expect(localizeBreakdownSource('Temporal Chains Cap', 'zh-TW', 'poe1', ctx)).toBe('時空鎖鏈上限');
+    expect(localizeBreakdownSource('Acceleration Shrine (Action Speed)', 'zh-CN', 'poe1', ctx)).toBe(
+      '加速神殿（行动速度）',
+    );
+    expect(localizeBreakdownSource('Acceleration Shrine (Action Speed)', 'zh-TW', 'poe1', ctx)).toBe(
+      '加速神殿（行動速度）',
+    );
+    expect(localizeBreakdownSource('Lesser Acceleration Shrine (Action Speed)', 'zh-CN', 'poe1', ctx)).toBe(
+      '次级加速神殿（行动速度）',
+    );
+    expect(localizeBreakdownSource('Lesser Acceleration Shrine (Action Speed)', 'zh-TW', 'poe1', ctx)).toBe(
+      '次級加速神殿（行動速度）',
+    );
+    const twEffZh = localizeBreakdownSource('Item (Boots): Item (Tailwind Effect) (Action Speed)', 'zh-CN', 'poe1', ctx);
+    expect(twEffZh).toContain('（顺风效果）（行动速度）');
+    expect(twEffZh).not.toMatch(/Tailwind Effect|Action Speed|Boots/);
+    const twEffTw = localizeBreakdownSource('Item (Boots): Item (Tailwind Effect) (Action Speed)', 'zh-TW', 'poe1', ctx);
+    expect(twEffTw).toContain('（順風效果）（行動速度）');
+    expect(twEffTw).not.toMatch(/Tailwind Effect|Action Speed|Boots/);
+
+    expect(localizeBreakdownSource('Mine Throw Count (5 Mines)', 'zh-CN', 'poe1', ctx)).toBe('地雷单次投掷（5 颗）');
+    expect(localizeBreakdownSource('Mine Throw Count (5 Mines)', 'zh-TW', 'poe1', ctx)).toBe('地雷單次投擲（5 顆）');
+    expect(localizeBreakdownSource('Hollow Form Clones (×3)', 'zh-CN', 'poe2', ctx)).toBe('虚空魅影分身（×3）');
+    expect(localizeBreakdownSource('Hollow Form Clones (×3)', 'zh-TW', 'poe2', ctx)).toBe('空無型態分身（×3）');
+    expect(localizeBreakdownSource('Hollow Form Channel Base', 'zh-CN', 'poe2', ctx)).toBe('虚空魅影引导基础速率');
+    expect(localizeBreakdownSource('Hollow Form Channel Base', 'zh-TW', 'poe2', ctx)).toBe('空無型態引導基礎速率');
+    expect(localizeBreakdownSource('Cooldown Cap', 'zh-CN', 'poe1', ctx)).toBe('冷却上限');
+    expect(localizeBreakdownSource('Cooldown Cap', 'zh-TW', 'poe1', ctx)).toBe('冷卻上限');
+    expect(localizeBreakdownSource('Instant Skill', 'zh-CN', 'poe1', ctx)).toBe('瞬发技能');
+    expect(localizeBreakdownSource('Zero Crossbow Bolts', 'zh-TW', 'poe2', ctx)).toBe('戰弩彈藥為 0');
+    expect(localizeBreakdownSource('Weapon Local Attack Speed', 'zh-CN', 'poe2', ctx)).toBe('武器本地攻击速度');
+    expect(localizeBreakdownSource('Weapon Local Attack Speed', 'zh-TW', 'poe2', ctx)).toBe('武器本地攻擊速度');
+    expect(localizeBreakdownSource('Custom Mod (Base Time)', 'zh-CN', 'poe1', ctx)).toBe('自定义词缀（基础时间）');
+    expect(localizeBreakdownSource('Custom Mod (Main Hand)', 'zh-CN', 'poe1', ctx)).toBe('自定义词缀（主手）');
+    expect(localizeBreakdownSource('Custom Mod (Off Hand)', 'zh-TW', 'poe1', ctx)).toBe('自訂詞綴（副手）');
+    const cocZh = localizeBreakdownSource('Trigger Rate: Cast on Critical Strike', 'zh-CN', 'poe1', ctx);
+    expect(cocZh).toContain('触发频率:');
+    expect(cocZh).not.toMatch(/Trigger Rate|Cast on Critical Strike/);
   });
 
   it('classifies speed provenance categories and extracts impact sort weights accurately', () => {
@@ -98,6 +151,9 @@ describe('Issue #12 Attack Speed & Action Speed breakdown source localization', 
     expect(classifyBreakdownSourceCategory('Skill Base Attack Speed: Tornado Shot')).toBe('skills');
     expect(classifyBreakdownSourceCategory('Fixed Skill Base APS')).toBe('skills');
     expect(classifyBreakdownSourceCategory('Trap Base Throw Rate')).toBe('skills');
+    expect(classifyBreakdownSourceCategory('Mine Throw Count (5 Mines)')).toBe('skills');
+    expect(classifyBreakdownSourceCategory('Hollow Form Clones (×3)')).toBe('skills');
+    expect(classifyBreakdownSourceCategory('Trigger Rate: Cast when Stunned')).toBe('skills');
     expect(classifyBreakdownSourceCategory('Item (Boots): Item [Implicit] (Action Speed)')).toBe('gear');
     expect(classifyBreakdownSourceCategory('Tailwind (Action Speed)')).toBe('config');
 

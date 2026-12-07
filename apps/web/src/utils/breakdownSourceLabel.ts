@@ -82,7 +82,7 @@ export function classifyBreakdownSourceCategory(rawSource: string): BreakdownSou
   ) {
     return 'auras';
   }
-  if (/^(?:Support:|Skill:|Skill Base |Fixed Skill Base|Trap Base |Mine Base |Snipe|Channelled Snipe|Uptime Scaled)/i.test(s)) {
+  if (/^(?:Support:|Channel support:|Skill:|Skill Base |Fixed Skill Base|Trap Base |Mine Base |Mine Throw Count|Hollow Form |Trigger Rate:|Snipe|Channelled Snipe|Uptime Scaled)/i.test(s)) {
     return 'skills';
   }
   return 'config';
@@ -167,6 +167,7 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'unarmed base damage': ['空手基础伤害', 'Unarmed Base Damage', '空手基礎傷害'],
   'weapon / skill base aps': ['武器 / 技能基础攻速', 'Weapon / Skill Base APS', '武器 / 技能基礎攻速'],
   'weapon base aps': ['武器基础攻速', 'Weapon Base APS', '武器基礎攻速'],
+  'weapon local attack speed': ['武器本地攻击速度', 'Weapon Local Attack Speed', '武器本地攻擊速度'],
   'dual wield base aps': ['双持武器基础攻速', 'Dual Wield Base APS', '雙持武器基礎攻速'],
   'fixed skill base aps': ['技能固定基础攻速', 'Fixed Skill Base APS', '技能固定基礎攻速'],
   'unarmed base aps': ['空手基础攻速', 'Unarmed Base APS', '空手基礎攻速'],
@@ -174,9 +175,35 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'trap base throw rate': ['陷阱基础投掷速度', 'Trap Base Throw Rate', '陷阱基礎投擲速度'],
   'mine base throw rate': ['地雷基础投掷速度', 'Mine Base Throw Rate', '地雷基礎投擲速度'],
   'skill base cast rate': ['技能基础施法速度', 'Skill Base Cast Rate', '技能基礎施放速度'],
+  'action speed total': ['行动速度总计', 'Action Speed Total', '行動速度總計'],
+  'totem action speed total': ['图腾行动速度总计', 'Totem Action Speed Total', '圖騰行動速度總計'],
   'action speed floor': ['行动速度下限', 'Action Speed Floor', '行動速度下限'],
   'action speed cap': ['行动速度上限', 'Action Speed Cap', '行動速度上限'],
+  'action speed frozen': ['行动速度归零', 'Action Speed Frozen', '行動速度歸零'],
   'temporal chains': ['时空锁链', 'Temporal Chains', '時空鎖鏈'],
+  'temporal chains on self': ['自身时空锁链', 'Temporal Chains on Self', '自身時空鎖鏈'],
+  'temporal chains cap': ['时空锁链上限', 'Temporal Chains Cap', '時空鎖鏈上限'],
+  chill: ['冰缓', 'Chill', '冰緩'],
+  'onslaught effect': ['猛攻效果', 'Onslaught Effect', '猛攻效果'],
+  'acceleration shrine': ['加速神殿', 'Acceleration Shrine', '加速神殿'],
+  'lesser acceleration shrine': ['次级加速神殿', 'Lesser Acceleration Shrine', '次級加速神殿'],
+  'echoing shrine': ['回响神殿', 'Echoing Shrine', '迴響神殿'],
+  'diamond shrine': ['钻石神殿', 'Diamond Shrine', '鑽石神殿'],
+  'massive shrine': ['巨灵神殿', 'Massive Shrine', '巨靈神殿'],
+  'lesser massive shrine': ['次级巨灵神殿', 'Lesser Massive Shrine', '次級巨靈神殿'],
+  'brutal shrine': ['残暴神殿', 'Brutal Shrine', '殘暴神殿'],
+  'lesser brutal shrine': ['次级残暴神殿', 'Lesser Brutal Shrine', '次級殘暴神殿'],
+  'resonating shrine': ['共鸣神殿', 'Resonating Shrine', '共鳴神殿'],
+  'impenetrable shrine': ['铁壁神殿', 'Impenetrable Shrine', '鐵壁神殿'],
+  'lesser impenetrable shrine': ['次级铁壁神殿', 'Lesser Impenetrable Shrine', '次級鐵壁神殿'],
+  'resistance shrine': ['抗性神殿', 'Resistance Shrine', '抗性神殿'],
+  'lesser resistance shrine': ['次级抗性神殿', 'Lesser Resistance Shrine', '次級抗性神殿'],
+  'cooldown cap': ['冷却上限', 'Cooldown Cap', '冷卻上限'],
+  'crossbow reload cycle': ['战弩装填周期', 'Crossbow Reload Cycle', '戰弩裝填週期'],
+  'instant skill': ['瞬发技能', 'Instant Skill', '瞬發技能'],
+  'zero crossbow bolts': ['战弩弹药为 0', 'Zero Crossbow Bolts', '戰弩彈藥為 0'],
+  'no attack / cast time': ['无攻击 / 施法时间', 'No Attack / Cast Time', '無攻擊 / 施放時間'],
+  'hollow form channel base': ['虚空魅影引导基础速率', 'Hollow Form Channel Base', '空無型態引導基礎速率'],
   'action speed (tailwind / boots)': [
     '行动速度（顺风 / 鞋履）',
     'Action Speed (Tailwind / Boots)',
@@ -249,7 +276,9 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
 
 const PREFIX_PROVENANCE_LABELS: ReadonlyArray<[string, [string, string, string]]> = [
   ['Support: ', ['辅助宝石', 'Support', '輔助寶石']],
+  ['Channel support: ', ['引导辅助', 'Channel Support', '引導輔助']],
   ['Skill Base Attack Speed: ', ['技能攻击速度效用', 'Skill Base Attack Speed', '技能攻擊速度效用']],
+  ['Trigger Rate: ', ['触发频率', 'Trigger Rate', '觸發頻率']],
   ['Skill: ', ['主动技能', 'Skill', '主動技能']],
   ['Tree: ', ['天赋', 'Tree', '天賦']],
   ['Mastery: ', ['专精', 'Mastery', '專精']],
@@ -596,6 +625,30 @@ function peelTrailingProvenanceSuffixes(
       core = core.slice(0, mSkillAtkTime.index).trimEnd();
       continue;
     }
+    const mBaseTime = core.match(/\s*\(Base Time\)$/i);
+    if (mBaseTime) {
+      localizedSuffixes.unshift(uiText(locale, '（基础时间）', ' (Base Time)', '（基礎時間）'));
+      core = core.slice(0, mBaseTime.index).trimEnd();
+      continue;
+    }
+    const mTailwindEff = core.match(/\s*\(Tailwind Effect\)$/i);
+    if (mTailwindEff) {
+      localizedSuffixes.unshift(uiText(locale, '（顺风效果）', ' (Tailwind Effect)', '（順風效果）'));
+      core = core.slice(0, mTailwindEff.index).trimEnd();
+      continue;
+    }
+    const mMainHand = core.match(/\s*\(Main Hand\)$/i);
+    if (mMainHand) {
+      localizedSuffixes.unshift(uiText(locale, '（主手）', ' (Main Hand)', '（主手）'));
+      core = core.slice(0, mMainHand.index).trimEnd();
+      continue;
+    }
+    const mOffHand = core.match(/\s*\(Off Hand\)$/i);
+    if (mOffHand) {
+      localizedSuffixes.unshift(uiText(locale, '（副手）', ' (Off Hand)', '（副手）'));
+      core = core.slice(0, mOffHand.index).trimEnd();
+      continue;
+    }
     const mQuality = core.match(/\s*\(Quality\)$/i);
     if (mQuality) {
       localizedSuffixes.unshift(uiText(locale, '（品质）', ' (Quality)', '（品質）'));
@@ -682,7 +735,9 @@ function localizeCoreSource(
       const rest = core.slice(prefix.length).trim();
       const isGemPrefixed =
         prefix === 'Support: ' ||
+        prefix === 'Channel support: ' ||
         prefix === 'Skill Base Attack Speed: ' ||
+        prefix === 'Trigger Rate: ' ||
         prefix === 'Skill: ' ||
         prefix === 'Aura/Buff: ' ||
         prefix === 'Aura: ' ||
@@ -798,6 +853,36 @@ function localizeCoreSource(
   const mAttr = core.match(/^(Strength|Dexterity|Intelligence) \((\d+)\)$/i);
   if (mAttr) {
     return `${localizeAttrName(mAttr[1]!, locale)} (${mAttr[2]})`;
+  }
+
+  const mMineThrow = core.match(/^Mine Throw Count \((\d+) Mines\)$/i);
+  if (mMineThrow) {
+    return uiText(
+      locale,
+      `地雷单次投掷（${mMineThrow[1]} 颗）`,
+      core,
+      `地雷單次投擲（${mMineThrow[1]} 顆）`,
+    );
+  }
+
+  const mHollowClones = core.match(/^Hollow Form Clones \(×(\d+)\)$/i);
+  if (mHollowClones) {
+    return uiText(
+      locale,
+      `虚空魅影分身（×${mHollowClones[1]}）`,
+      core,
+      `空無型態分身（×${mHollowClones[1]}）`,
+    );
+  }
+
+  const mTailwindStacks = core.match(/^Tailwind \((\d+)\)$/i);
+  if (mTailwindStacks) {
+    return uiText(
+      locale,
+      `顺风（${mTailwindStacks[1]} 层）`,
+      core,
+      `順風（${mTailwindStacks[1]} 層）`,
+    );
   }
 
   const mLv = core.match(/^Level (\d+)$/);

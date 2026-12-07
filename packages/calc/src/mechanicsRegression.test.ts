@@ -10807,14 +10807,20 @@ Implicits: 2
             type: 'BASE',
             value: '×80% (→1.76 /s)',
           }),
+          expect.objectContaining({ source: 'Action Speed Total', type: 'MORE', value: 14 }),
           expect.objectContaining({
             source: 'Item (Boots): Phantom Stride [Implicit] (Action Speed)',
-            type: 'MORE',
-            value: 6,
+            type: 'FLAG',
+            value: '+6%',
           }),
-          expect.objectContaining({ source: 'Tailwind (Action Speed)', type: 'MORE', value: 8 }),
+          expect.objectContaining({ source: 'Tailwind (Action Speed)', type: 'FLAG', value: '+8%' }),
         ]),
       );
+      // Multiplicative MORE rows reproduce `moreMultiplier` without double-compounding additive Action Speed
+      const combatMoreProduct = combatRow!.sources
+        .filter((s) => s.type === 'MORE' && typeof s.value === 'number')
+        .reduce((prod, s) => prod * (1 + Number(s.value) / 100), 1);
+      expect(combatMoreProduct).toBeCloseTo(combatRow!.moreMultiplier, 2);
       expect(combatRow!.sources.some((s) => s.source === 'Action Speed (Tailwind / Boots)')).toBe(false);
 
       // Disabling combat-only buffs (Tailwind, Onslaught, Frenzy, Momentum) drops APS cleanly
@@ -10981,6 +10987,354 @@ Implicits: 2
           }),
         ]),
       );
+
+      // 7. Codex review regression coverage for all omitted cadence stages & clamps:
+      // 7a. Dual-wield per-hand speed (MainHand / OffHand differential attack speed)
+      const dwBase = createSamplePoe1Build();
+      const dwSword1: Item = {
+        id: 'dw1',
+        name: 'Fast Foil',
+        baseName: 'Jewelled Foil',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 20,
+        weaponStats: { weaponType: 'Sword', twoHanded: false, physicalMin: 40, physicalMax: 80, attacksPerSecond: 1.8, critChance: 5.5 },
+        implicits: [],
+        explicits: [],
+      };
+      const dwAxe2: Item = {
+        id: 'dw2',
+        name: 'Heavy Axe',
+        baseName: 'Siege Axe',
+        rarity: 'RARE',
+        slotType: 'Weapon 2',
+        quality: 20,
+        weaponStats: { weaponType: 'Axe', twoHanded: false, physicalMin: 50, physicalMax: 90, attacksPerSecond: 1.4, critChance: 5 },
+        implicits: [],
+        explicits: [],
+      };
+      const dwRes = calculateBuild({
+        ...dwBase,
+        tree: { ...dwBase.tree, allocatedNodeIds: [] },
+        items: { dw1: dwSword1, dw2: dwAxe2 },
+        equipped: { 'Weapon 1': 'dw1', 'Weapon 2': 'dw2' },
+        mainSkillGroupId: 'sg_dw',
+        skills: [
+          {
+            id: 'sg_dw',
+            label: 'Double Strike',
+            enabled: true,
+            gems: [{ instanceId: 'ds', gemId: 'poe1_doublestrike', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        config: {
+          ...dwBase.config,
+          customMods: '30% increased Attack Speed with Off Hand while Dual Wielding',
+        },
+      });
+      const dwRow = dwRes.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(dwRow.note).toContain('Dual-Wield Per-Hand Avg');
+      expect(dwRow.noteZh).toContain('双持分手法速平均');
+      expect(dwRow.sources.some((s) => /\(Off Hand\)$/.test(s.source))).toBe(true);
+
+      // 7b. Multi-mine MineThrowCount (Minefield throws 5 mines -> ×3.57 effective mines/s)
+      const mineBase = createSamplePoe1Build();
+      const mineRes = calculateBuild({
+        ...mineBase,
+        tree: { ...mineBase.tree, allocatedNodeIds: [] },
+        items: {},
+        equipped: {},
+        mainSkillGroupId: 'sg_mine',
+        skills: [
+          {
+            id: 'sg_mine',
+            label: 'Icicle Mine',
+            enabled: true,
+            gems: [
+              { instanceId: 'im', gemId: 'poe1_iciclemine', level: 20, quality: 0, enabled: true },
+              { instanceId: 'mf', gemId: 'poe1_supportminefield', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+      });
+      const mineRow = mineRes.breakdowns.find((r) => r.label === 'Cast Speed')!;
+      expect(mineRow.note).toContain('Mine Throw Count ×5');
+      expect(mineRow.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Mine Base Throw Rate', type: 'BASE' }),
+          expect.objectContaining({ source: 'Mine Throw Count (5 Mines)', type: 'MORE' }),
+        ]),
+      );
+      // Minefield has less Mine Throwing Speed (~0.54x) * 5-mine cadence (5/1.4 = 3.57x) -> ~1.93x total MORE
+      expect(mineRow.moreMultiplier).toBeCloseTo(1.93, 1);
+      expect(mineRow.base * (1 + mineRow.incPct / 100) * mineRow.moreMultiplier).toBeCloseTo(mineRow.total, 1);
+
+      // 7c. Replacement trigger rate (Cast when Stunned) replaces self-cast speed without ordinary cast modifiers
+      const cwsBase = createSamplePoe1Build();
+      const cwsRes = calculateBuild({
+        ...cwsBase,
+        tree: { ...cwsBase.tree, allocatedNodeIds: [] },
+        items: {},
+        equipped: {},
+        mainSkillGroupId: 'sg_cws',
+        skills: [
+          {
+            id: 'sg_cws',
+            label: 'CwS Arc',
+            enabled: true,
+            gems: [
+              { instanceId: 'arc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true },
+              { instanceId: 'cws', gemId: 'poe1_supportcastwhenstunned', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        config: {
+          ...cwsBase.config,
+          customMods: '60% increased Cast Speed',
+        },
+      });
+      const cwsRow = cwsRes.breakdowns.find((r) => r.label === 'Cast Speed')!;
+      expect(cwsRow.note).toContain('Replacement Trigger Rate');
+      expect(cwsRow.noteZh).toContain('触发频率替代主动施法');
+      expect(cwsRow.incPct).toBe(0);
+      expect(cwsRow.moreMultiplier).toBe(1);
+      expect(cwsRow.sources).toEqual([
+        expect.objectContaining({ source: 'Trigger Rate: Cast when Stunned', type: 'OVERRIDE' }),
+      ]);
+
+      // 7d. Effective tick-rounded cooldown cap displays actual tick-rounded cooldown & cap rate
+      const cdBase = createSamplePoe1Build();
+      const cdRes = calculateBuild({
+        ...cdBase,
+        tree: { ...cdBase.tree, allocatedNodeIds: [] },
+        items: {},
+        equipped: {},
+        mainSkillGroupId: 'sg_cd',
+        skills: [
+          {
+            id: 'sg_cd',
+            label: 'Frostblink',
+            enabled: true,
+            gems: [{ instanceId: 'fb', gemId: 'poe1_frostblink', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        config: {
+          ...cdBase.config,
+          customMods: '100% increased Cooldown Recovery Rate\n500% increased Cast Speed',
+        },
+      });
+      const cdRow = cdRes.breakdowns.find((r) => r.label === 'Cast Speed')!;
+      expect(cdRow.note).toContain('Cooldown Capped:');
+      expect(cdRow.note).not.toContain('(2.4s)');
+      expect(cdRow.sources).toEqual(
+        expect.arrayContaining([expect.objectContaining({ source: 'Cooldown Cap', type: 'OVERRIDE' })]),
+      );
+
+      // 7e. Zero-speed skills (Instant Skill Blood Rage & -100% Action Speed frozen) emit clean zero explanation without synthetic 10% floor
+      const instBase = createSamplePoe1Build();
+      const instRes = calculateBuild({
+        ...instBase,
+        tree: { ...instBase.tree, allocatedNodeIds: [] },
+        items: {},
+        equipped: {},
+        mainSkillGroupId: 'sg_br',
+        skills: [
+          {
+            id: 'sg_br',
+            label: 'Blood Rage',
+            enabled: true,
+            gems: [{ instanceId: 'br', gemId: 'poe1_bloodrage', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        config: {
+          ...instBase.config,
+          customMods: '50% increased Cast Speed',
+        },
+      });
+      const instRow = instRes.breakdowns.find((r) => r.label === 'Cast Speed')!;
+      expect(instRow.total).toBe(0);
+      expect(instRow.base).toBe(0);
+      expect(instRow.sources).toEqual([
+        expect.objectContaining({ source: 'Instant Skill', type: 'OVERRIDE', value: '0.00 /s' }),
+      ]);
+
+      const frozenBuild = makeTsSpeedBuild({ tailwind: false, boots: false });
+      frozenBuild.config.customMods = '100% reduced Action Speed';
+      const frozenRes = calculateBuild(frozenBuild);
+      const frozenRow = frozenRes.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(frozenRow.total).toBe(0);
+      expect(frozenRow.moreMultiplier).toBe(0);
+      expect(frozenRow.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Action Speed Frozen', type: 'OVERRIDE', value: '0%' }),
+          expect.objectContaining({ source: 'Action Speed Total', type: 'MORE', value: -100 }),
+        ]),
+      );
+
+      // 7f. Temporal Chains > 75% clamp explicitly surfaces `Temporal Chains Cap` (-75%)
+      const tcBuild = makeTsSpeedBuild({ tailwind: false, boots: false });
+      tcBuild.config.customMods = '500% increased Effect of Curses on you';
+      tcBuild.config.rawInputs = {
+        ...tcBuild.config.rawInputs,
+        playerCursedWithTemporalChains: 20,
+      };
+      const tcRes = calculateBuild(tcBuild);
+      const tcRow = tcRes.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(tcRow.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Temporal Chains on Self (Action Speed)', type: 'FLAG' }),
+          expect.objectContaining({ source: 'Temporal Chains Cap', type: 'OVERRIDE', value: '-75%' }),
+          expect.objectContaining({ source: 'Action Speed Total', type: 'MORE', value: -75 }),
+        ]),
+      );
+
+      // 7f2. PoE 2 Conductive Runes (`castTimeOverridesAttackTime`) separates raw cast rate from local weapon attack speed
+      const crBase = createSamplePoe2Build();
+      const crStaff: Item = {
+        id: 'cr_staff',
+        name: 'Swift Staff',
+        baseName: 'Gothic Quarterstaff',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        weaponStats: { weaponType: 'Quarterstaff', twoHanded: true, physicalMin: 30, physicalMax: 60, attacksPerSecond: 1.5, critChance: 10 },
+        implicits: [],
+        explicits: ['25% increased Attack Speed'],
+      };
+      const crRes = calculateBuild({
+        ...crBase,
+        tree: { ...crBase.tree, allocatedNodeIds: [] },
+        items: { cr_staff: crStaff },
+        equipped: { 'Weapon 1': 'cr_staff' },
+        mainSkillGroupId: 'sg_cr',
+        skills: [
+          {
+            id: 'sg_cr',
+            label: 'Conductive Runes',
+            enabled: true,
+            gems: [{ instanceId: 'cr', gemId: 'poe2_conductiverunes', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+      });
+      const crRow = crRes.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(crRow.base).toBeCloseTo(1.25, 2);
+      expect(crRow.note).toContain('Skill Base Cast Rate 1.00 × Local Weapon Speed (+25%) = 1.25 /s');
+      expect(crRow.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Skill Base Cast Rate', type: 'BASE', value: '1.00 /s' }),
+          expect.objectContaining({ source: 'Weapon Local Attack Speed', type: 'BASE', value: '+25% (→1.25 /s)' }),
+        ]),
+      );
+
+      // 7g. Flat BASE Speed provenance (`Leap Slam` +0.55s base attack time) is shown even when skill attackSpeedMultiplier === 100%
+      const leapBuild = makeTraumaBuild();
+      leapBuild.skills = [
+        {
+          id: 'sg_leap',
+          label: 'Leap Slam',
+          enabled: true,
+          gems: [{ instanceId: 'ls', gemId: 'poe1_leapslam', level: 20, quality: 0, enabled: true }],
+        },
+      ];
+      leapBuild.mainSkillGroupId = 'sg_leap';
+      const flatTimeRes = calculateBuild(leapBuild);
+      const flatTimeRow = flatTimeRes.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(flatTimeRow.base).toBeLessThan(1.62);
+      expect(flatTimeRow.note).toContain('base time');
+      expect(flatTimeRow.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Weapon Base APS', type: 'BASE' }),
+          expect.objectContaining({ source: 'Skill: Leap Slam (Base Time)', type: 'BASE' }),
+        ]),
+      );
+
+      // 7h. PoE 2 Crossbow: 100% Instant Reload does NOT claim reload adjustment; partial reload shows exact reload cycle
+      const xbowBase = createSamplePoe2Build();
+      const xbowItem: Item = {
+        id: 'xb1',
+        name: 'Iron Bolt',
+        baseName: 'Makeshift Crossbow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        weaponStats: { weaponType: 'Crossbow', twoHanded: true, physicalMin: 20, physicalMax: 40, attacksPerSecond: 1.6, critChance: 5 },
+        implicits: [],
+        explicits: [],
+      };
+      const mkXbow = (extraMod: string): Build => ({
+        ...xbowBase,
+        tree: { ...xbowBase.tree, allocatedNodeIds: [] },
+        items: { xb1: xbowItem },
+        equipped: { 'Weapon 1': 'xb1' },
+        mainSkillGroupId: 'sg_xb',
+        skills: [
+          {
+            id: 'sg_xb',
+            label: 'Crossbow',
+            enabled: true,
+            gems: [{ instanceId: 'xb', gemId: 'poe2_explosiveshot', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        config: { ...xbowBase.config, customMods: extraMod },
+      });
+      const xbowPartial = calculateBuild(mkXbow(''));
+      const xbowInstant = calculateBuild(mkXbow('100% chance when you Reload a Crossbow to be immediate'));
+      const xbowPartialRow = xbowPartial.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      const xbowInstantRow = xbowInstant.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(xbowPartialRow.note).toContain('Includes Crossbow Reload');
+      expect(xbowPartialRow.sources.some((s) => s.source === 'Crossbow Reload Cycle')).toBe(true);
+      expect(xbowInstantRow.note ?? '').not.toContain('Includes Crossbow Reload');
+      expect(xbowInstantRow.sources.some((s) => s.source === 'Crossbow Reload Cycle')).toBe(false);
+
+      // 7i. PoE 2 Hollow Form channel DPS isolates channel supports & clone multiplier without payload modifiers
+      const hfBase = createSamplePoe2Build();
+      const hfStaff: Item = {
+        id: 'hf_staff',
+        name: 'Bell Staff',
+        baseName: 'Gothic Quarterstaff',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        weaponStats: { weaponType: 'Quarterstaff', twoHanded: true, physicalMin: 40, physicalMax: 80, attacksPerSecond: 1.4, critChance: 10 },
+        implicits: [],
+        explicits: [],
+      };
+      const hfRes = calculateBuild({
+        ...hfBase,
+        classId: 'Monk',
+        ascendancyId: 'Invoker',
+        tree: { ...hfBase.tree, allocatedNodeIds: [] },
+        items: { hf_staff: hfStaff },
+        equipped: { 'Weapon 1': 'hf_staff' },
+        mainSkillGroupId: 'sg_hf',
+        skills: [
+          {
+            id: 'sg_hf',
+            label: 'Hollow Form',
+            enabled: true,
+            gems: [
+              { instanceId: 'hf', gemId: 'poe2_hollowform', level: 20, quality: 0, enabled: true },
+              { instanceId: 'is', gemId: 'poe2_icestrike', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        config: {
+          ...hfBase.config,
+          usePowerCharges: true,
+          powerCharges: 3,
+          rawInputs: { hollowFormChannelDps: true, usePowerCharges: true, powerCharges: 3 },
+        },
+      });
+      const hfRow = hfRes.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(hfRow.base).toBeCloseTo(0.7, 2);
+      expect(hfRow.note).toContain('Hollow Form Channel 0.70 /s × 3 Clones');
+      expect(hfRow.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Hollow Form Channel Base', type: 'BASE', value: '0.70 /s' }),
+          expect.objectContaining({ source: 'Hollow Form Clones (×3)', type: 'MORE', value: 200 }),
+        ]),
+      );
+      expect(hfRow.sources.some((s) => s.source === 'Weapon Base APS')).toBe(false);
     });
   });
 });
