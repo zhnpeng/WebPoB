@@ -695,7 +695,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         totalLifeReservedBaseFlat += effectiveFlat;
       }
     }
-    const extraLifeResPct = Math.max(0, db.sum('BASE', 'ExtraLifeReserved'));
+    const extraLifeResPct = Math.max(0, db.sum('BASE', build.game === 'poe2'
+      ? ['ExtraLifeReserved', 'LifeReservedPct']
+      : 'ExtraLifeReserved'));
     if (extraLifeResPct > 0) {
       totalLifeReservedPct += extraLifeResPct;
     }

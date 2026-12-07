@@ -2005,11 +2005,21 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   {
     pattern: /^(?:Strength's Damage bonus applies to all Spell Damage as well|Iron Will)$/i,
-    build: (_, src) => [mkMod('IronWill', 'FLAG', true, src)],
+    build: (m, src, opts) => opts?.game === 'poe2' && /^Iron Will$/i.test(m[0]!)
+      ? [
+          { ...mkMod('Damage', 'INC', 1, src, ModFlag.Attack | ModFlag.Projectile), tags: [{ type: 'PerStat', stat: 'Str', div: 2 }] },
+          mkMod('NoStrLifeBonus', 'FLAG', true, src),
+        ]
+      : [mkMod('IronWill', 'FLAG', true, src)],
   },
   {
     pattern: /^(?:Strength's Damage bonus applies to Projectile Attack Damage as well|Iron Grip)$/i,
-    build: (_, src) => [mkMod('IronGrip', 'FLAG', true, src)],
+    build: (m, src, opts) => opts?.game === 'poe2' && /^Iron Grip$/i.test(m[0]!)
+      ? [
+          { ...mkMod('Damage', 'INC', 1, src, ModFlag.Spell), tags: [{ type: 'PerStat', stat: 'Str', div: 2 }] },
+          mkMod('NoStrLifeBonus', 'FLAG', true, src),
+        ]
+      : [mkMod('IronGrip', 'FLAG', true, src)],
   },
   {
     pattern: /^(\d+)% (increased|more|less) Damage taken$/i,

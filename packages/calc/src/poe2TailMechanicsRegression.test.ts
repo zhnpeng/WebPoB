@@ -1,8 +1,46 @@
 import { describe, expect, it } from 'vitest';
 import { createSamplePoe2Build, registerGemsData } from '@webpob/data';
 import { calculateBuild } from './engine.js';
+import { ModFlag } from '@webpob/core';
+import { parseModLine } from './modParser.js';
 
 describe('PoE 2 tail mechanics regressions', () => {
+  it('routes Strength damage from Iron Grip to spells and Iron Will to projectile attacks', () => {
+    for (const [line, flags] of [
+      ['Iron Grip', ModFlag.Spell],
+      ['Iron Will', ModFlag.Attack | ModFlag.Projectile],
+    ] as const) {
+      expect(parseModLine(line, 'Synthetic item', { game: 'poe2' })).toEqual([
+        expect.objectContaining({ name: 'Damage', type: 'INC', value: 1, flags,
+          tags: [{ type: 'PerStat', stat: 'Str', div: 2 }] }),
+        expect.objectContaining({ name: 'NoStrLifeBonus', type: 'FLAG', value: true }),
+      ]);
+    }
+  });
+
+  it('includes fixed life reservation when evaluating low-life critical damage', () => {
+    registerGemsData('poe2', { game: 'poe2', count: 1, gems: [{
+      id: 'tail_crit_spell', en: 'Synthetic Crit Spell', cat: 'active', color: 'blue',
+      tags: ['spell'], stypes: ['Spell'], ct: 1, cc: 10, bd: { Fire: [100, 100] },
+    }] });
+    const build = createSamplePoe2Build();
+    build.items = {};
+    build.equipped = {};
+    build.tree = { ...build.tree, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} };
+    build.skills = [{ id: 'main', label: 'Synthetic spell', enabled: true,
+      gems: [{ instanceId: 'active', gemId: 'tail_crit_spell', enabled: true, level: 20, quality: 0 }] }];
+    build.mainSkillGroupId = 'main';
+    build.config = { ...build.config, conditionLowLife: false,
+      customMods: '30% more Critical Damage Bonus when on Low Life' };
+    const full = calculateBuild(build);
+    expect(full.offence.critMultiplier).toBe(200);
+
+    build.config.customMods += '\nReserves 75% of Life';
+    const reserved = calculateBuild(build);
+    expect(reserved.defence.lifeUnreserved).toBe(Math.floor(reserved.defence.life / 4));
+    expect(reserved.offence.critMultiplier).toBe(230);
+  });
+
   it('uses cast speed for hits when a channel specifies its own stage interval', () => {
     registerGemsData('poe2', { game: 'poe2', count: 1, gems: [{
       id: 'tail_channel', en: 'Synthetic Fire Channel', cat: 'active', color: 'blue',
