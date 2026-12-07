@@ -67,6 +67,32 @@ const POE2_MONSTER_ACCURACY = [
   2038, 2114, 2192, 2273, 2357, 2444, 2534, 2626, 2722, 2821, 2923, 3029, 3138, 3251, 3368, 3488, 3613, 3741, 3874, 4011,
 ] as const;
 
+// Upstream Data/Misc.lua monster damage by level.
+const POE1_MONSTER_DAMAGE = [
+  4.99, 5.56, 6.16, 6.81, 7.5, 8.23, 9.0, 9.82, 10.7, 11.62,
+  12.6, 13.64, 14.74, 15.91, 17.14, 18.45, 19.83, 21.29, 22.84, 24.47,
+  26.19, 28.01, 29.94, 31.96, 34.11, 36.36, 38.75, 41.26, 43.91, 46.7,
+  49.65, 52.75, 56.01, 59.45, 63.08, 66.89, 70.91, 75.13, 79.58, 84.26,
+  89.18, 94.35, 99.8, 105.52, 111.53, 117.86, 124.5, 131.49, 138.83, 146.53,
+  154.63, 163.14, 172.07, 181.45, 191.3, 201.63, 212.48, 223.87, 235.83, 248.37,
+  261.53, 275.33, 289.82, 305.01, 320.94, 337.65, 355.18, 373.55, 392.81, 413.01,
+  434.18, 456.37, 479.62, 504.0, 529.54, 556.3, 584.35, 613.73, 644.5, 676.75,
+  710.52, 745.89, 782.94, 821.73, 862.36, 904.9, 949.44, 996.07, 1044.89, 1096.0,
+  1149.5, 1205.5, 1264.11, 1325.45, 1389.64, 1456.82, 1527.12, 1600.68, 1677.64, 1758.17,
+] as const;
+const POE2_MONSTER_DAMAGE = [
+  9.16, 10.26, 11.39, 12.57, 13.78, 15.03, 16.32, 17.65, 19.02, 20.44,
+  21.9, 23.41, 24.97, 26.57, 28.23, 29.93, 31.69, 33.5, 35.37, 37.29,
+  39.27, 41.31, 43.41, 45.57, 47.8, 50.09, 52.45, 54.88, 57.37, 59.94,
+  62.59, 65.31, 68.1, 70.98, 73.94, 76.98, 80.11, 83.32, 86.63, 90.02,
+  93.51, 97.1, 100.79, 104.57, 108.46, 112.46, 116.57, 120.78, 125.12, 129.56,
+  134.13, 138.82, 143.64, 148.58, 153.66, 158.87, 164.21, 169.7, 175.34, 181.12,
+  187.05, 193.14, 199.38, 205.79, 212.36, 219.11, 226.03, 233.12, 240.4, 247.86,
+  255.52, 263.37, 271.42, 279.68, 288.14, 296.82, 305.72, 314.84, 324.19, 333.78,
+  343.6, 353.67, 364.0, 374.58, 385.42, 396.53, 407.92, 419.58, 431.54, 443.79,
+  456.34, 469.2, 482.38, 495.87, 509.7, 523.86, 538.37, 553.23, 568.46, 584.05,
+] as const;
+
 export function getMonsterAccuracy(game: Build['game'], level: number): number {
   const index = clamp(Number.isFinite(level) ? Math.round(level) : 1, 1, 100) - 1;
   return (game === 'poe2' ? POE2_MONSTER_ACCURACY : POE1_MONSTER_ACCURACY)[index]!;
@@ -1225,12 +1251,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   let guardPool = 0;
   if (cfg.activeGuardSkill === 'MoltenShell') {
     const guardShield = Math.min(5000, Math.floor(armour * 0.1));
-    guardPool = Math.round(guardShield * 0.75);
+    guardPool = guardShield;
   } else if (cfg.activeGuardSkill === 'Steelskin') {
-    guardPool = Math.round(2209 * 0.7);
+    guardPool = 2209;
   } else if (cfg.activeGuardSkill === 'ArcaneCloak') {
     const spentMana = manaUnreserved * 0.64;
-    guardPool = Math.round(spentMana * 0.75);
+    guardPool = Math.round(spentMana);
     const alreadyHasArcaneCloakLightning = db
       .calcStat('LightningMax', ModFlag.Hit)
       .sources.some((s) => /arcane cloak/i.test(s.source));
@@ -1479,8 +1505,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   // Effective Hit Pool & Max Hit Taken (including Ward, Eldritch Battery & Divine Flesh Ele-Taken-as-Chaos)
   const momPct = Math.min(100, db.sum('BASE', 'DamageTakenFromManaBeforeLife'));
 
-  const avgEleRes = (fireResist + coldResist + lightningResist) / 3;
-  const eleAsChaosFrac = Math.min(1, Math.max(0, db.sum('BASE', 'EleTakenAsChaos') / 100));
   const maxFortifyCap = Math.max(
     0,
     20 + Math.round(db.sum('BASE', 'MaxFortification') + db.sum('BASE', 'MaximumFortification')),
@@ -1496,27 +1520,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? 0
     : Math.min(40, Math.max(cfgFortifyStacks, minFortifyStacks));
   const fortifyTakenMult = 1 - fortifyStacks / 100;
-  const globalTakenMult = Math.max(
-    0.1,
-    (1 + db.sum('INC', 'DamageTaken') / 100) * db.more('DamageTaken'),
-  );
-  let eleTakenFactor =
-    Math.max(
-      0.1,
-      (1 - eleAsChaosFrac) * (1 - avgEleRes / 100) + eleAsChaosFrac * (1 - chaosResist / 100),
-    ) *
-    fortifyTakenMult *
-    globalTakenMult;
-  const armourAppliesToElePct = db.sum('BASE', ['ArmourAppliesToEle', 'ArmourAppliesToElementalPct']);
-  if (armourAppliesToElePct > 0 && effectiveDefendArmour > 0) {
-    const effectiveEleArmour = effectiveDefendArmour * (armourAppliesToElePct / 100);
-    const eleArmourMitigation =
-      effectiveEleArmour / (effectiveEleArmour + ruleset.armourFormulaFactor * 1500);
-    eleTakenFactor *= 1 - eleArmourMitigation;
-  }
-  eleTakenFactor = Math.max(0.05, eleTakenFactor);
-  const physTakenFactor =
-    Math.max(0.1, 1 - physDamageReduction / 100) * fortifyTakenMult * globalTakenMult;
   const defence: CalcDefenceOutput = {
     str,
     dex,
@@ -1759,21 +1762,127 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     }
   }
 
-  const eldritchBattery = db.flag('EldritchBattery');
+  const types = ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos'] as const;
+  const resistances = [0, lightningResist, coldResist, fireResist, chaosResist];
+  const rawConfig = cfg.rawInputs ?? {};
+  const inputNumber = (name: string, fallback: number) => {
+    const value = Number(rawConfig[name] ?? fallback);
+    return Number.isFinite(value) ? value : fallback;
+  };
+  const boss = rawConfig.enemyIsBoss ?? cfg.enemyIsBoss;
+  const uber = boss === 'Uber';
+  const pinnacle = boss === 'Pinnacle' || uber;
+  const enemyPen = uber ? 8 : pinnacle ? 3 : 0;
+  const isPoe1 = build.game === 'poe1';
+  const category = rawConfig.enemyDamageType ?? 'Average';
+  const spellShare = category === 'Spell' || category === 'SpellProjectile' ? 1
+    : category === 'Average' ? 0.5 : 0;
+  const suppressionEffect = clamp((isPoe1 ? 40 : 50) + db.sum('BASE', 'SpellSuppressionEffect'), 0, 100) / 100;
+  const guaranteedSuppress = spellSuppressionChance === 100 ? 1 - spellShare * suppressionEffect : 1;
+  const conversion = types.map((from, i) => {
+    const row = types.map((to, j) => i === j ? 0 : Math.max(0,
+      db.sum('BASE', [from + 'DamageTakenAs' + to, (from === 'Physical' ? 'Phys' : from) + 'TakenAs' + to]) +
+      (i > 0 && i < 4 && j === 4 ? db.sum('BASE', 'EleTakenAsChaos') : 0) +
+      (i === 0 && j > 0 && j < 4 ? db.sum('BASE', 'PhysicalDamageTakenAsRandomElement') / 3 : 0)));
+    const shifted = row.reduce((sum, value) => sum + value, 0);
+    row[i] = Math.max(0, 100 - shifted);
+    return row.map(value => value / Math.max(100, shifted));
+  });
+  const armourAppliesToElePct = db.sum('BASE', ['ArmourAppliesToEle', 'ArmourAppliesToElementalPct']);
+  const taken = (incoming: readonly number[], suppression: number) => {
+    const shifted = types.map((_, j) => incoming.reduce((sum, hit, i) => sum + hit * conversion[i]![j]!, 0));
+    return shifted.map((hit, i) => {
+      if (hit <= 0 || (i === 4 && chaosImmune && isPoe1)) return 0;
+      const type = types[i]!;
+      const elemental = i > 0 && i < 4;
+      const penetration = i === 0 ? 0 : inputNumber('enemy' + type + 'Pen', elemental ? enemyPen : 0);
+      const afterResist = hit * Math.max(0, 1 - (resistances[i]! - penetration) / 100);
+      const appliedArmour = i === 0 ? effectiveDefendArmour : elemental ? effectiveDefendArmour * armourAppliesToElePct / 100 : 0;
+      const armourReduction = appliedArmour > 0 ? appliedArmour / (appliedArmour + ruleset.armourFormulaFactor * afterResist) : 0;
+      const reduction = clamp(armourReduction + (i === 0 ? flatPdr / 100 : 0), 0, 0.9);
+      const overwhelm = i === 0 ? inputNumber('enemyPhysicalOverwhelm', 0) / 100 : 0;
+      const names = ['DamageTaken', type + 'DamageTaken', ...(elemental ? ['ElementalDamageTaken'] : [])];
+      const multiplier = Math.max(0, 1 + db.sum('INC', names) / 100) * db.more(names) * fortifyTakenMult;
+      return afterResist * (1 - Math.max(0, reduction - overwhelm)) * multiplier * suppression;
+    });
+  };
+
+  const eldritchBattery = isPoe1 && db.flag('EldritchBattery');
   const esProtectingLife = eldritchBattery ? 0 : defence.energyShield;
   const esProtectingMana = eldritchBattery ? defence.energyShield : 0;
-  const effectiveManaBuffer = momPct > 0 ? Math.min(defence.manaUnreserved + esProtectingMana,
-    Math.round(defence.life * momPct / (100 - momPct + 0.01))) : 0;
-  const totalPool = Math.max(0, defence.life + esProtectingLife + (defence.ward ?? 0) + effectiveManaBuffer + guardPool);
-  // Blended encounter: equal attack/spell shares. Suppression mitigates only spells;
-  // evasion/block mitigate attacks, spell block mitigates spells, and deflection mitigates attacks.
-  const attackTaken = (1 - defence.evadeChance / 100) * (1 - defence.blockChance / 100) *
-    (1 - deflectChance / 100 * deflectEffect / 100);
-  const spellTaken = (1 - defence.spellBlockChance / 100) * (1 - spellSuppressionChance / 100 * 0.5);
-  const blendedTaken = Math.max(0.000001, (attackTaken + spellTaken) / 2);
-  defence.maxPhysHitTaken = Math.round(totalPool / physTakenFactor);
-  defence.maxEleHitTaken = Math.round(totalPool / eleTakenFactor);
-  defence.effectiveHitPool = Math.round(totalPool / Math.max(0.000001, (physTakenFactor + eleTakenFactor) / 2) / blendedTaken);
+  const lifePool = defence.lifeUnreserved;
+  const manaPool = defence.manaUnreserved + esProtectingMana;
+  const effectiveManaBuffer = momPct >= 100 ? manaPool : Math.min(manaPool, lifePool * clamp(momPct, 0, 99) / (100 - clamp(momPct, 0, 99)));
+  const guardRate = cfg.activeGuardSkill === 'Steelskin' ? 0.7 : 0.75;
+  const esBypass = types.map((type, i) => db.flag('AllDamageBypassEs') ? 1 : i === 4
+    ? (isPoe1 && !db.flag('ChaosDamageDoesNotBypassES') ? 1 - clamp(db.sum('BASE', 'ChaosDamageNotBypassEsPct'), 0, 100) / 100 : 0)
+    : clamp(Math.max(db.flag('CorruptedSoul') ? 50 : 0, db.sum('BASE', ['NonChaosDamageBypassEs', 'NonChaosDamageBypassesES', type + 'EnergyShieldBypass'])), 0, 100) / 100);
+  const wardPool = defence.ward ?? 0;
+  const persistentWard = db.flag('Condition:WardNotBreak') || db.sum('BASE', 'WardAvoidBreakChance') >= 100;
+
+  // Pool depletion follows the incoming damage split. Chaos bypass and Corrupted Soul
+  // can exhaust life while some shield remains. PoE 2 chaos consumes double ES.
+  const survives = (damage: readonly number[], hits: number) => {
+    const perHit = damage.reduce((sum, value) => sum + value, 0);
+    const wardAbsorbed = Math.min(perHit * hits, wardPool * (persistentWard ? hits : Math.min(1, hits)));
+    const afterWard = Math.max(0, perHit * hits - wardAbsorbed);
+    const afterGuard = afterWard - Math.min(guardPool, afterWard * guardRate);
+    let remainingEs = esProtectingLife;
+    let lifeAndManaDamage = 0;
+    for (let i = types.length - 1; i >= 0; i--) {
+      const amount = perHit > 0 ? damage[i]! / perHit * afterGuard : 0;
+      const esMultiplier = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
+      const absorbed = Math.min(remainingEs / esMultiplier, amount * (1 - esBypass[i]!));
+      remainingEs -= absorbed * esMultiplier;
+      lifeAndManaDamage += amount - absorbed;
+    }
+    return lifeAndManaDamage <= lifePool + effectiveManaBuffer;
+  };
+  const solve = (survival: (value: number) => boolean) => {
+    let lower = 0;
+    let upper = 1;
+    const cap = 1e12;
+    while (upper < cap && survival(upper)) upper *= 2;
+    upper = Math.min(upper, cap);
+    for (let iteration = 0; iteration < 44; iteration++) {
+      const middle = (lower + upper) / 2;
+      if (survival(middle)) lower = middle;
+      else upper = middle;
+    }
+    return lower;
+  };
+  const maxHits = types.map((_, i) => Math.round(solve(hit =>
+    survives(taken(types.map((_, j) => i === j ? hit : 0), guaranteedSuppress), 1))));
+  defence.maxPhysHitTaken = maxHits[0]!;
+  defence.maxLightningHitTaken = maxHits[1]!;
+  defence.maxColdHitTaken = maxHits[2]!;
+  defence.maxFireHitTaken = maxHits[3]!;
+  defence.maxChaosHitTaken = maxHits[4]!;
+  defence.maxEleHitTaken = Math.min(...maxHits.slice(1, 4));
+
+  const monsterDamage = isPoe1 ? POE1_MONSTER_DAMAGE : POE2_MONSTER_DAMAGE;
+  const level = clamp(Math.round(cfg.enemyLevel), 1, monsterDamage.length);
+  const normal = boss === 'None';
+  const bossMultiplier = normal ? (isPoe1 ? 1 : 1 / 4.4) : uber ? 10 / 4.25 : pinnacle ? 8 / 4.4 : 4 / 4.4;
+  const defaultDamage = Math.round(monsterDamage[level - 1]! * 1.5 * bossMultiplier);
+  const incoming = types.map((type, i) => Math.max(0, inputNumber('enemy' + type + 'Damage',
+    normal && isPoe1 && i > 0 ? 0 : i === 4 ? Math.round(defaultDamage / (uber ? 4 : 2.5)) : defaultDamage)));
+  const enemyCritEffect = 1 + clamp(inputNumber('enemyCritChance', 5), 0, 100) / 100 *
+    inputNumber('enemyCritDamage', 30) / 100 * (1 - defence.evadeChance / 100 * (1 - spellShare)) *
+    (1 - clamp(db.sum('BASE', 'CritExtraDamageReduction'), 0, 100) / 100);
+  const blockDamage = clamp(db.override('DamageTakenFromBlockedHits') ?? db.sum('BASE', 'DamageTakenFromBlockedHits'), 0, 100) / 100;
+  const blockMultiplier = 1 - ((1 - spellShare) * defence.blockChance + spellShare * defence.spellBlockChance) / 100 * (1 - blockDamage);
+  const suppressionMultiplier = 1 - spellShare * spellSuppressionChance / 100 * suppressionEffect;
+  const deflectionMultiplier = 1 - deflectChance / 100 * deflectEffect / 100;
+  const attackNotHit = (1 - defence.evadeChance / 100) * (1 - clamp(db.sum('BASE', 'AttackDodgeChance'), 0, 75) / 100);
+  const spellNotHit = 1 - clamp(db.sum('BASE', 'SpellDodgeChance'), 0, 75) / 100;
+  const hitChance = (1 - spellShare) * attackNotHit + spellShare * spellNotHit;
+  const damage = taken(incoming.map((hit, i) => {
+    const names = ['Damage', types[i]! + 'Damage', ...(i > 0 && i < 4 ? ['ElementalDamage'] : [])];
+    return hit * enemyCritEffect * Math.max(0, 1 + auraEnemyDb.sum('INC', names) / 100) * auraEnemyDb.more(names);
+  }), 1).map(hit => hit * blockMultiplier * suppressionMultiplier * deflectionMultiplier);
+  const enemyTotal = incoming.reduce((sum, hit) => sum + hit, 0);
+  defence.effectiveHitPool = Math.round(Math.min(1e12, enemyTotal * solve(hits => survives(damage, hits)) / Math.max(1e-12, hitChance)));
 
   return {
     defence,

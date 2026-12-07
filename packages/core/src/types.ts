@@ -901,6 +901,10 @@ export interface CalcDefenceOutput {
   effectiveHitPool: number;
   maxPhysHitTaken: number;
   maxEleHitTaken: number;
+  maxFireHitTaken?: number;
+  maxColdHitTaken?: number;
+  maxLightningHitTaken?: number;
+  maxChaosHitTaken?: number;
   lifeLeechRate?: number;
   esLeechRate?: number;
 }
