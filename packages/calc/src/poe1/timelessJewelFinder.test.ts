@@ -336,6 +336,76 @@ describe('R2 Timeless shards — synthetic clean-clone coverage and optional rea
     expect(() => indexTimelessShard(Uint8Array.from([1, 2, 3]))).toThrow();
   });
 
+  it('scores Glorious Vanity fire damage ID zero by matching nodes and reports node kinds', () => {
+    const jewelKey = 'gloriousVanity' as const;
+    const meta = data.jewels[jewelKey];
+    const localId = (id: number) => Number(Object.entries(meta.localToGlobal).find(([, global]) => global === id)![0]);
+    const fire = localId(0), cold = localId(1), notable = localId(407);
+    const center = tree.nodes[socket]!;
+    const nodeIds = [1, 2, 3, 4];
+    const miniature: PassiveTreeData = { ...tree, nodes: {
+      [socket]: center,
+      ...Object.fromEntries(nodeIds.map(id => [id, {
+        ...center, id, kind: id === 4 ? 'notable' : 'small',
+        name: { en: id === 4 ? 'Notable' : 'Strength' }, adjacent: [],
+      }])),
+    } };
+    const counts = [1, 3, 2];
+    const records = nodeIds.map((id, index) => Array.from({ length: meta.numSeeds }, (_, seedIndex) =>
+      id === 4 ? [notable, 20, 8] : [index < (counts[seedIndex] ?? 0) ? fire : cold, 9]));
+    const shard = bytes(['GVS1', le16(nodeIds.length), le16(meta.numSeeds), nodeIds.flatMap(le16),
+      records.flatMap(row => row.map(record => record.length)), records.flat(2)]);
+    const file = resolveTimelessJewelLutFiles({ jewelKey, socketNodeId: socket })[0]!;
+    const previous = getTimelessLutBuffer(file);
+    registerTimelessLutBuffer(file, shard);
+    try {
+      const search: TimelessSeedSearchParams = {
+        tree: miniature, allocatedNodeIds: [socket, ...nodeIds], socketNodeId: socket,
+        jewelKey, scope: 'allocated', desiredMods: [{ modId: 0, weight: 1 }],
+      };
+      const zero = searchTimelessJewelSeeds({ ...search, exactSeed: 103 })[0]!;
+      expect(zero.totalScore).toBe(0);
+      expect(zero.matchedCounts[0]).toBe(0);
+      expect(searchTimelessJewelSeeds({ ...search, exactSeed: 103, minTotalWeight: 1 })).toEqual([]);
+      const ranked = searchTimelessJewelSeeds({ ...search, minTotalWeight: 1 });
+      expect(ranked.map(m => [m.seed, m.totalScore, m.matchedCounts[0]])).toEqual([[101, 3, 3], [102, 2, 2], [100, 1, 1]]);
+      expect(searchTimelessJewelSeeds({ ...search, minTotalWeight: 2 })).toEqual(ranked.slice(0, 2));
+      expect(searchTimelessJewelSeeds({ ...search, desiredMods: [{ modId: 0, weight: 1, minCount: 2 }] })).toEqual(ranked.slice(0, 2));
+      expect(ranked[0]!.notableChanges.map(n => [n.nodeId, n.nodeKind])).toEqual([
+        [1, 'small'], [2, 'small'], [3, 'small'], [4, 'notable'],
+      ]);
+    } finally {
+      if (previous) registerTimelessLutBuffer(file, previous);
+    }
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('orders and localizes notable-first catalogues and presets in %s', locale => {
+    for (const key of [...keys, ...r2Keys]) {
+      const mods = listSearchableTimelessMods(key, locale);
+      const tiers = mods.map(m => m.tier);
+      const pseudoCount = ['lethalPride', 'brutalRestraint', 'militantFaith'].includes(key) ? 1 : 0;
+      const notableCount = mods.filter(m => /_notable(?:_|$)/.test(m.rawId)).length;
+      expect(notableCount).toBeGreaterThan(0);
+      expect(tiers).toEqual([
+        ...Array(pseudoCount).fill('pseudo'), ...Array(notableCount).fill('notable'),
+        ...Array(mods.length - pseudoCount - notableCount).fill('small'),
+      ]);
+      const presets = getPopularTimelessModPresets(key, locale);
+      expect(presets).toHaveLength(key === 'militantFaith' ? 5 : 6);
+      expect(presets.every(m => m.tier === 'notable' && /_notable(?:_|$)/.test(m.rawId))).toBe(true);
+      if (key === 'gloriousVanity') {
+        expect(presets.map(m => m.id)).toEqual([407, 396, 401, 388, 393, 412]);
+      }
+      for (const preset of presets) {
+        for (const line of [preset.displayName, ...preset.statLines]) {
+          expect(line.trim()).not.toBe('');
+          expect(line).not.toMatch(leaks);
+          if (locale !== 'en') expect(line).toMatch(/[\u3400-\u9fff]/);
+        }
+      }
+    }
+  });
+
   it.each(r2Keys)('%s decodes registered shards, searches and calculates affected node stats', key => {
     const files = registerFor(key);
     expect(files.length).toBeGreaterThan(0);
