@@ -56,7 +56,7 @@ async function readResponseBody(res, signal) {
   const reader = res.body.getReader();
   const onAbort = () => {
     try {
-      void reader.cancel();
+      Promise.resolve(reader.cancel()).catch(() => {});
     } catch {
       // ignore cancel errors
     }
@@ -154,7 +154,7 @@ function dedupedFetch(cacheKey, fetcher) {
         if (aborted) {
           try {
             if (res && res.body && typeof res.body.cancel === 'function') {
-              void res.body.cancel();
+              Promise.resolve(res.body.cancel()).catch(() => {});
             }
           } catch {
             // ignore cancel error

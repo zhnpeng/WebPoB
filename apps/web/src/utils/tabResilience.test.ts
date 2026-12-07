@@ -521,5 +521,95 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     const retryRes = await dispatchFetch(targetUrl);
     expect(attempt).toBe(2);
     expect(await retryRes.json()).toEqual({ ok: true, attempt: 2 });
+
+    // Regression: when the underlying stream errors with AbortError on signal abort,
+    // reader.cancel() and late res.body.cancel() must NOT produce unhandled rejections.
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      attempt = 0;
+      const errMockFetch = async (_input: Request | string, init?: RequestInit) => {
+        attempt += 1;
+        if (attempt === 1) {
+          const erroringBody = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array([4, 5, 6]));
+              init?.signal?.addEventListener('abort', () => {
+                const err = new Error('Fetch body aborted');
+                err.name = 'AbortError';
+                controller.error(err);
+              }, { once: true });
+            },
+          });
+          return new Response(erroringBody, {
+            status: 200,
+            headers: { 'content-type': 'application/octet-stream' },
+          });
+        }
+        // Attempt 2: headers arrive AFTER timeout already fired, with a rejecting body.cancel()
+        await new Promise((r) => setTimeout(r, 40));
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          type: 'basic',
+          headers: new Headers({ 'content-type': 'application/octet-stream' }),
+          body: {
+            cancel: () => Promise.reject(new Error('late cancel failed')),
+          },
+        } as unknown as Response;
+      };
+      const errListeners: Record<string, Array<(ev: unknown) => void>> = {};
+      const errSandbox = {
+        AbortController,
+        setTimeout: fastSetTimeout,
+        clearTimeout,
+        URL,
+        Request,
+        Response,
+        Headers,
+        Promise,
+        Map,
+        Set,
+        fetch: errMockFetch,
+        caches: {
+          open: openCache,
+          keys: async () => [...stores.keys()],
+          delete: async (k: string) => stores.delete(k),
+          match: async () => undefined,
+        },
+        self: {
+          location: { origin: 'https://example.test', href: 'https://example.test/sw.js' },
+          skipWaiting: () => {},
+          clients: { claim: () => {} },
+          addEventListener: (type: string, fn: (ev: unknown) => void) => {
+            (errListeners[type] ??= []).push(fn);
+          },
+        },
+      };
+      vm.runInNewContext(sw, errSandbox);
+      const dispatchErrFetch = (url: string): Promise<Response> => {
+        let responded: Promise<Response> | null = null;
+        const req = new Request(url, { method: 'GET' });
+        for (const fn of errListeners.fetch ?? []) {
+          fn({ request: req, respondWith: (p: Promise<Response>) => { responded = p; } });
+        }
+        if (!responded) throw new Error(`SW did not respond to ${url}`);
+        return responded;
+      };
+
+      const errUrl = 'https://example.test/data/timeless/poe1-errored-abort.bin?v=cafe0001';
+      await expect(dispatchErrFetch(errUrl)).rejects.toMatchObject({ name: 'AbortError' });
+      const lateUrl = 'https://example.test/data/timeless/poe1-late-headers.bin?v=cafe0002';
+      await expect(dispatchErrFetch(lateUrl)).rejects.toMatchObject({ name: 'AbortError' });
+      // Allow late headers + cancel rejection microtasks/timers to flush
+      await new Promise((r) => setTimeout(r, 60));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });
