@@ -1,3 +1,7 @@
+## v0.6.4 - 2026-12-07
+
+- Transparent Attack/Cast Speed breakdown with Skill Attack Speed Multiplier & grouped Action Speed provenance, full cadence engine/breakdown parity (dual-wield, MineThrowCount, triggers, tick-rounded cooldowns, crossbow reload, Hollow Form, zero-speed attribution), Trauma 100% base-speed default fix, and trilingual localization (#12)
+
 ## v0.6.3 - 2026-12-07
 
 - PoE 1 Support Spectre buffs with independent per-Spectre toggles (Perfect Naval Officer, Perfect Warlord, Azmeri/Breach), PoE 1 Animate Guardian gear & buff calculation (presets + bound ItemSet, unified strongest-magnitude Scorch), and fully localized damage source modifier breakdowns.
