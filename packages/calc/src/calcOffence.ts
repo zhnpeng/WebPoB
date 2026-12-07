@@ -908,6 +908,17 @@ function computeGroupOffence(
       flags: ModFlag.Projectile, keywordFlags: 0, source: 'Arc alternate quality',
       tags: [{ type: 'Multiplier', var: 'ChainRemaining' }] });
   }
+  if (build.game === 'poe2' && activeDef.id === 'poe2_windserpentsfury' && skillDb.flag('GemlingQuality')) {
+    // WindSerpentsFuryPlayer.altQualityStats grants 1% extra chaos damage per quality.
+    skillDb.addMod({
+      name: 'SkillDamageGainAsChaos',
+      type: 'BASE',
+      value: Math.trunc(Math.max(0, activeQuality)),
+      flags: 0,
+      keywordFlags: 0,
+      source: "Wind Serpent's Fury alternate quality",
+    });
+  }
   const projCount =
     addProjAsChains || skillDb.flag('NoAdditionalProjectiles', flags, kwFlags) ||
     skillDb.flag('SingleProjectile', flags, kwFlags)

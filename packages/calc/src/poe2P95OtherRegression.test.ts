@@ -1,6 +1,6 @@
 import { xmlToBuild } from '@webpob/codec';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { calculateBuild } from './index.js';
+import { calculateBuild, runCalcSetup } from './index.js';
 import { registerOracleData, snapshots } from './oracleTestFixtures.js';
 
 describe('PoE 2 curse priority and added spell damage', () => {
@@ -60,5 +60,19 @@ describe('PoE 2 curse priority and added spell damage', () => {
     build.config.customMods = build.config.customMods.replace('50% increased Rage Effect', '');
     const withBaseRageEffect = calculateBuild(build).offence.hitDps;
     expect(withExtraRageEffect / withBaseRageEffect).toBeCloseTo(1.6 / 1.4, 2);
+  });
+
+  it('suppresses Blazing Critical when its linked skill requires an unavailable weapon', () => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_blazing_critical_weapon_requirement')!.xml);
+    expect(calculateBuild(build).offence.damageByType.Fire.average).toBe(0);
+  });
+
+  it('adds Wind Serpent chaos damage and applies the alternate Sniper Mark penalty to the enemy', () => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_gemling_wind_serpent_and_snipers_mark')!.xml);
+    const withMark = calculateBuild(build).offence;
+    expect(withMark.damageByType.Chaos.average).toBeGreaterThan(0);
+    expect(runCalcSetup(build).auraEnemyDb.more('Damage')).toBeCloseTo(0.88);
+    build.skills.find(group => group.gems.some(gem => gem.gemId === 'poe2_snipersmark'))!.enabled = false;
+    expect(calculateBuild(build).offence.hitDps).toBe(withMark.hitDps);
   });
 });

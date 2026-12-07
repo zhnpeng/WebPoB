@@ -33,6 +33,7 @@ import {
   stripPobTags,
 } from './reservationHelpers.js';
 import { canSupportActiveSkill } from './supportCompatibility.js';
+import { spiritSkillAvailability } from './poe2/spiritReservation.js';
 
 export const WATCHERS_EYE_AURAS: readonly string[] = [
   'Purity of Lightning',
@@ -1472,6 +1473,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           supNameL === 'direstrike i' ||
           supNameL === 'direstrike ii'
         ) {
+          if (supNameL === 'blazing critical' && !group.gems.some((active) => {
+            if (!active.enabled || active.enableGlobal1 === false) return false;
+            const def = lookupGem('poe2', active.gemId);
+            return def && def.category !== 'support' &&
+              spiritSkillAvailability(build, group, active, def, playerDb) !== 'weapon_requirement';
+          })) continue;
           collectPoe2OnHitSupportBuff(supDef, effSupLevel, supNameL);
         } else if (supNameL === 'ice bite' || supNameL === 'ice bite i' || supNameL === 'ice bite ii') {
           if (groupIdx === mainGroupIndex) {

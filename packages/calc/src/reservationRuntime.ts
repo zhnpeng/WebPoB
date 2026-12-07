@@ -367,6 +367,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       if (effQuality > 0) scaledQualityMods.push({ name: 'ManaCostNoMult', type: 'BASE',
         value: effQuality * 0.1, target: 'player', flags: 0, keywordFlags: 0, tags });
     }
+    if (build.game === 'poe2' && def.id === 'poe2_snipersmark' && playerDb.flag('GemlingQuality')) {
+      // The mark applies its alternate-quality penalty to the marked enemy.
+      const lessDamage = Math.trunc(effQuality * 0.5);
+      if (lessDamage > 0) scaledQualityMods.push({ name: 'Damage', type: 'MORE', value: -lessDamage,
+        target: 'enemy', flags: 0, keywordFlags: 0 });
+    }
     const rawCombinedMods = (() => {
       const base = baseCompiledMods && baseCompiledMods.length > 0 ? baseCompiledMods : [];
       if (base.length === 0 && scaledQualityMods.length === 0) return undefined;
