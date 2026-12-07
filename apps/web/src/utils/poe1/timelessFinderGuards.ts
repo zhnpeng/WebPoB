@@ -58,6 +58,36 @@ export interface DetectedEquippedTimelessJewel {
   legacyConqueror?: string;
 }
 
+const LEGACY_FINDER_PATTERNS: ReadonlyArray<{
+  pattern: RegExp;
+  jewelKey: TimelessFinderJewelId;
+}> = [
+  { pattern: /Bathed in the blood of \d+ sacrificed in the name of (Zerphi)\b/i, jewelKey: 'gloriousVanity' },
+  { pattern: /Commanded leadership over \d+ warriors under (Kiloava)\b/i, jewelKey: 'lethalPride' },
+  { pattern: /Denoted service of \d+ dekhara in the akhara of (Deshret)\b/i, jewelKey: 'brutalRestraint' },
+  { pattern: /Commissioned \d+ coins to commemorate (Chitus)\b/i, jewelKey: 'elegantHubris' },
+];
+
+function detectLegacyTimelessText(item: Build['items'][string]): { jewelKey: TimelessFinderJewelId; conqueror: string } | null {
+  const lines = [
+    ...item.implicits,
+    ...item.explicits,
+    ...(item.rawText ? item.rawText.split(/\r?\n/) : []),
+  ];
+  for (const raw of lines) {
+    for (const part of raw.split(/\r?\n/)) {
+      for (const { pattern, jewelKey } of LEGACY_FINDER_PATTERNS) {
+        const m = part.match(pattern);
+        if (m?.[1]) {
+          const cap = m[1][0]!.toUpperCase() + m[1].slice(1).toLowerCase();
+          return { jewelKey, conqueror: cap };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function detectEquippedTimelessJewel(
   build: Build,
   sockets: readonly TimelessFinderSocket[],
@@ -69,13 +99,21 @@ export function detectEquippedTimelessJewel(
   for (const socket of candidates) {
     const itemId = build.tree.socketedJewels?.[socket.nodeId];
     const item = itemId && build.items[itemId];
-    const parsed = item && parseTimelessJewel(item);
-    const jewelKey = parsed && jewelKeys[parsed.jewelType];
-    if (!parsed || !jewelKey) continue;
+    if (!item) continue;
+    const parsed = parseTimelessJewel(item);
+    const parsedJewelKey = parsed && jewelKeys[parsed.jewelType];
+    const legacy = !parsed || !parsedJewelKey ? detectLegacyTimelessText(item) : null;
+    const detected = parsed && parsedJewelKey
+      ? { jewelKey: parsedJewelKey, conqueror: parsed.conqueror, fromLegacy: false }
+      : legacy
+        ? { ...legacy, fromLegacy: true }
+        : null;
+    if (!detected) continue;
+    const { jewelKey, conqueror, fromLegacy } = detected;
     const jewelMeta = jewels?.find(entry => entry.id === jewelKey);
     if (jewelMeta) {
       const matched = jewelMeta.conquerors.find(
-        entry => entry.id.toLowerCase() === parsed.conqueror.toLowerCase(),
+        entry => entry.id.toLowerCase() === conqueror.toLowerCase(),
       );
       if (matched) {
         return { socketNodeId: socket.nodeId, jewelKey, conqueror: matched.id };
@@ -84,10 +122,12 @@ export function detectEquippedTimelessJewel(
         socketNodeId: socket.nodeId,
         jewelKey,
         conqueror: jewelMeta.conquerors.length > 1 ? 'any' : (jewelMeta.conquerors[0]?.id ?? ''),
-        ...(parsed.conqueror ? { legacyConqueror: parsed.conqueror } : {}),
+        ...(conqueror ? { legacyConqueror: conqueror } : {}),
       };
     }
-    return { socketNodeId: socket.nodeId, jewelKey, conqueror: parsed.conqueror };
+    return fromLegacy
+      ? { socketNodeId: socket.nodeId, jewelKey, conqueror: 'any', legacyConqueror: conqueror }
+      : { socketNodeId: socket.nodeId, jewelKey, conqueror };
   }
   return null;
 }
