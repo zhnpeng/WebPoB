@@ -841,8 +841,16 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     weaponStats, usePartOverride, resolvedPartStats, groupMinionDb,
     postUniqueRes, activePowerCharges,
   } = input;
+  const generalsCryExcludedTypes = [
+    'summonstotem', 'trapped', 'remotemined', 'hasreservation', 'vaal',
+    'instant', 'spell', 'triggered', 'inbuilttrigger', 'ownercannotuse', 'cooldown',
+  ];
+  const excludedFromGeneralsCry =
+    generalsCryExcludedTypes.some((t) => effectiveSkillTypeSet.has(t)) ||
+    (typeof activeSkillData?.cooldown === 'number' && activeSkillData.cooldown > 0);
   const linkedGeneralsCryGem =
     build.game === 'poe1' && isAttack && (flags & ModFlag.Melee) !== 0 &&
+    !excludedFromGeneralsCry &&
     (activeNameLower === 'blade flurry' || (!effectiveSkillTypeSet.has('channel') &&
       !activeDef.tags.some((t) => t.toLowerCase() === 'channelling')))
       ? mainGroup.gems.find((g) => g.enabled && getGemById('poe1', g.gemId)?.name.en === "General's Cry")
@@ -888,9 +896,8 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
   const ruthlessHitMult = skillDb.sum('BASE', 'RuthlessBlowHitMultiplier', flags, kwFlags);
   const ruthlessBlowPeriod = Math.max(1, skillDb.sum('BASE', 'RuthlessBlowMaxCount', flags, kwFlags) || 3);
   const usedByMirage = build.game === 'poe1' && Boolean(skillDb.getEvalContext().conditions.usedByMirage ||
-    activeSkillData?.triggeredByGeneralsCry || (isAttack && (flags & ModFlag.Melee) !== 0 &&
-      !effectiveSkillTypeSet.has('channel') && !effectiveSkillTypeSet.has('channelling') &&
-      mainGroup.gems.some((gem) => gem.enabled && getGemById('poe1', gem.gemId)?.name.en === "General's Cry")));
+    activeSkillData?.triggeredByGeneralsCry || (linkedGeneralsCryGem &&
+      !effectiveSkillTypeSet.has('channel') && !effectiveSkillTypeSet.has('channelling')));
   if (usedByMirage) skillDb.setCondition('usedByMirage', true);
   const mirageCanReachRuthless = !usedByMirage || Number(activeSkillData?.mirageUses ?? 0) > ruthlessBlowPeriod;
   if (ruthlessHitMult > 0 && mirageCanReachRuthless) {

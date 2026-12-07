@@ -489,7 +489,7 @@ interface Difference {
 
 export function classify(oracle: Metrics, web: Metrics, metrics: readonly Metric[],
   baseline?: { oracle: Metrics; web: Metrics }): {
-    differences: Difference[]; gaps: Gap[]; status: Status;
+    differences: Difference[]; gaps: Gap[]; status: Status; reason?: string;
   } {
   const differences: Difference[] = [];
   for (const metric of metrics) {
@@ -512,6 +512,9 @@ export function classify(oracle: Metrics, web: Metrics, metrics: readonly Metric
       (relative === null || Math.abs(relative) > threshold + 1e-12 ? family : 'MINOR_GAP') : null;
     differences.push({ metric, oracle: expected, web: actual, relative, signedAbsolute, gap, zeroMismatch,
       comparison: marginal ? 'support-factor' : 'direct' });
+  }
+  if (differences.length === 0) {
+    return { differences, gaps: [], status: 'ERROR', reason: 'No shared metrics to compare' };
   }
   const gaps = [...new Set(differences.flatMap(({ gap, metric }) => gap === 'ZERO_VS_NONZERO'
     ? [gap, METRICS[metric][0]] : gap ? [gap] : []))];
@@ -574,7 +577,7 @@ interface Result {
   differences?: Difference[];
 }
 
-function evaluate(probe: Probe, records: Map<string, OracleRecord>): Result {
+export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Result {
   const { id, game, mode, name, pattern, xml } = probe;
   const row = { id, game, mode, name, pattern };
   if (!xml) return { ...row, status: 'ORACLE_SKIPPED', reason: probe.skip };
@@ -616,6 +619,14 @@ function evaluate(probe: Probe, records: Map<string, OracleRecord>): Result {
         return { ...pairedRow, status: 'ORACLE_SKIPPED', reason: `Unexpected upstream baseline effect ${rawBase.skillId ?? '(none)'}` };
       }
       const baselineOutput = calculateBuild(xmlToBuild(probe.baseline.xml));
+      const baseWebSkill = baselineOutput.offence.mainSkillName.en;
+      if (probe.expectedWebSkill && normalize(probe.expectedWebSkill) !== normalize(baseWebSkill)) {
+        return {
+          ...pairedRow,
+          status: 'ERROR',
+          reason: `WebPoB baseline selected ${baseWebSkill || '(none)'} instead of ${probe.expectedWebSkill}`,
+        };
+      }
       const base = { oracle: oracleMetrics(rawBase), web: webMetrics(baselineOutput) };
       return { ...pairedRow, baseline: { oracle: rawBase, web: base.web }, ...classify(upstream, web, MARGINAL, base) };
     }

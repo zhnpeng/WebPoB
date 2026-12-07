@@ -145,6 +145,13 @@ const DAMAGE_TYPE_TAG_LABELS: Record<string, [string, string, string]> = {
   'non-chaos': ['非混沌', 'Non-Chaos', '非混沌'],
 };
 
+function ownLabel<T>(record: Record<string, T>, key: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
+const ITEM_NAME_PROVENANCE_PREFIX_RE =
+  /^(?:Item|Socketed|Flask|PoE 2 Rune|Unique) \([^)]+\):\s*|^(?:Unique|Animate Guardian|Guardian):\s*/;
+
 const QUALIFIER_TAG_LABELS: Record<string, [string, string, string]> = {
   'projectile speed': ['投射物速度', 'Projectile Speed', '投射物速度'],
   'attack speed': ['攻击速度', 'Attack Speed', '攻擊速度'],
@@ -525,14 +532,14 @@ function localizeSpectreOrCompanionRest(
   if (mWithMonster) {
     const left = mWithMonster[1]!.trim();
     const right = mWithMonster[2]!.trim();
-    const leftExact = EXACT_PROVENANCE_LABELS[left.toLowerCase()];
+    const leftExact = ownLabel(EXACT_PROVENANCE_LABELS, left.toLowerCase());
     const leftMonster = findSpectreCompanionEntry(effectiveGame, left);
     const locLeft = leftExact
       ? uiText(locale, ...leftExact)
       : leftMonster
         ? localizeText(leftMonster.name, locale)
         : localizeGemNameIfKnown(left, locale, effectiveGame);
-    const rightExact = EXACT_PROVENANCE_LABELS[right.toLowerCase()];
+    const rightExact = ownLabel(EXACT_PROVENANCE_LABELS, right.toLowerCase());
     const rightMonster = findSpectreCompanionEntry(effectiveGame, right);
     const locRight = rightExact
       ? uiText(locale, ...rightExact)
@@ -734,9 +741,15 @@ function peelTrailingProvenanceSuffixes(
       continue;
     }
     const qualifier = core.match(/\s*\(([^()]+)\)$/);
-    if (qualifier && !EXACT_PROVENANCE_LABELS[core.toLowerCase()]) {
+    if (
+      qualifier &&
+      !ITEM_NAME_PROVENANCE_PREFIX_RE.test(core) &&
+      !ownLabel(EXACT_PROVENANCE_LABELS, core.toLowerCase())
+    ) {
       const text = qualifier[1]!;
-      const exact = EXACT_PROVENANCE_LABELS[text.toLowerCase()] ?? QUALIFIER_TAG_LABELS[text.toLowerCase()];
+      const exact =
+        ownLabel(EXACT_PROVENANCE_LABELS, text.toLowerCase()) ??
+        ownLabel(QUALIFIER_TAG_LABELS, text.toLowerCase());
       const count = text.match(/^(>=)?(\d+) (Rage|Devotion|Power Charges|Exerting Warcries)$/);
       const exposure = text.match(/^(\d+(?:\.\d+)?%) base$/);
       const stage = text.match(/^(Lv\.\d+) Stage (\d+) Scaling$/);
@@ -772,7 +785,7 @@ function localizeCoreSource(
   game?: GameId,
   context?: BreakdownSourceContext,
 ): string {
-  const exact = EXACT_PROVENANCE_LABELS[core.toLowerCase()];
+  const exact = ownLabel(EXACT_PROVENANCE_LABELS, core.toLowerCase());
   if (exact) {
     return uiText(locale, ...exact);
   }
@@ -864,8 +877,9 @@ function localizeCoreSource(
       const className = prefix === 'Class: ' && game
         ? getClassesForGame(game).find((entry) => entry.name.en === rest)?.name
         : undefined;
-      const localizedRest = className ? localizeText(className, locale) : EXACT_PROVENANCE_LABELS[rest.toLowerCase()]
-        ? uiText(locale, ...EXACT_PROVENANCE_LABELS[rest.toLowerCase()]!)
+      const exactRest = ownLabel(EXACT_PROVENANCE_LABELS, rest.toLowerCase());
+      const localizedRest = className ? localizeText(className, locale) : exactRest
+        ? uiText(locale, ...exactRest)
         : isSpectrePrefixed
           ? localizeSpectreOrCompanionRest(rest, locale, game)
           : isTreePrefixed
@@ -1026,7 +1040,7 @@ function localizeCoreSource(
     const rawNode = mNodeQual[1]!.trim();
     const rawQual = mNodeQual[2]!.trim();
     const locNode = localizePassiveNodeName(rawNode, locale, context);
-    const qualTuple = QUALIFIER_TAG_LABELS[rawQual.toLowerCase()];
+    const qualTuple = ownLabel(QUALIFIER_TAG_LABELS, rawQual.toLowerCase());
     if (locNode !== rawNode || qualTuple) {
       const locQual = qualTuple ? uiText(locale, ...qualTuple) : rawQual;
       return `${locNode} (${locQual})`;
