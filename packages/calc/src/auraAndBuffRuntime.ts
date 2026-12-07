@@ -1121,6 +1121,16 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   let poe2IceBiteBest: { def: GemDefinition; effLevel: number; tier: number } | null = null;
   const poe2PersistentSupFamilyBest = new Map<string, { def: GemDefinition; effLevel: number; tier: number }>();
   const poe2OnHitSupportBuffs = new Map<string, { mod: CompiledGemMod; source: string }>();
+  const collectPoe2OnHitSupportBuff = (def: GemDefinition, level: number, family: string) => {
+    for (const mod of resolveAuraLevelCompiledMods(def, level) ?? []) {
+      if (mod.target !== 'player') continue;
+      const key = JSON.stringify([family, mod.name, mod.type, mod.flags, mod.keywordFlags, mod.tags]);
+      const previous = poe2OnHitSupportBuffs.get(key);
+      if (!previous || Number(mod.value) > Number(previous.mod.value)) {
+        poe2OnHitSupportBuffs.set(key, { mod, source: `Support Buff: ${def.name.en}` });
+      }
+    }
+  };
   const resolvePoe2PersistentSupFamily = (
     supNameRaw: string,
   ): { family: string; tier: number } | null => {
@@ -1176,6 +1186,19 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       if (build.activeWeaponSet === 2 && isMainWeaponSlot) isInactiveWeaponSlotGroup = true;
     }
     const isInactiveWeaponContext = isInactiveWeaponSetGroup || isInactiveWeaponSlotGroup;
+    // Blazing Critical's five-second attack buff can persist after a weapon swap.
+    if (build.game === 'poe2' && isInactiveWeaponContext && build.config.rawInputs?.conditionCritRecently) {
+      for (const gem of group.gems) {
+        const support = gem.enabled && gem.enableGlobal1 !== false ? lookupGem('poe2', gem.gemId) : undefined;
+        if (support?.id !== 'poe2_blazingcriticalsupport') continue;
+        if (group.gems.some(active => {
+          const def = active.enabled && active.enableGlobal1 !== false ? lookupGem('poe2', active.gemId) : undefined;
+          return def?.category === 'active' && canSupportActiveSkill(support, def);
+        })) {
+          collectPoe2OnHitSupportBuff(support, gem.level, 'blazing critical');
+        }
+      }
+    }
     // PoE 2 Sigil of Power is a persistent ground spell often cast via weapon swap
     // (e.g. Chiming Staff in Weapon Set 2) before switching back to Weapon Set 1.
     // Permit ONLY enabled Sigil of Power gems from an inactive weapon set/slot as
@@ -1449,20 +1472,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           supNameL === 'direstrike i' ||
           supNameL === 'direstrike ii'
         ) {
-          const globalSupCmods = resolveAuraLevelCompiledMods(supDef, effSupLevel);
-          if (globalSupCmods && globalSupCmods.length > 0) {
-            const pMods = globalSupCmods.filter((m) => m.target === 'player');
-            for (const mod of pMods) {
-              // Multiple skills can grant the same named buff; only its
-              // strongest value applies to the player (CalcPerform buffList).
-              const family = supNameL;
-              const key = JSON.stringify([family, mod.name, mod.type, mod.flags, mod.keywordFlags, mod.tags]);
-              const previous = poe2OnHitSupportBuffs.get(key);
-              if (!previous || Number(mod.value) > Number(previous.mod.value)) {
-                poe2OnHitSupportBuffs.set(key, { mod, source: `Support Buff: ${supDef.name.en}` });
-              }
-            }
-          }
+          collectPoe2OnHitSupportBuff(supDef, effSupLevel, supNameL);
         } else if (supNameL === 'ice bite' || supNameL === 'ice bite i' || supNameL === 'ice bite ii') {
           if (groupIdx === mainGroupIndex) {
             poe2IceBiteOnMain = true;

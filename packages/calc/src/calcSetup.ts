@@ -455,6 +455,10 @@ export function runCalcSetup(build: Build): CalcSetupResult {
               /^Flask \d$/.test(slot) && build.activeFlaskSlots?.[slot as EquipmentSlotId] === true &&
               build.items[id!]?.baseName === flaskType));
           }
+          if (build.game === 'poe2' && rawVal &&
+            (rawKey === 'conditionHitMeleeRecently' || rawKey === 'conditionHitProjectileRecently')) {
+            db.setCondition('HitRecently', true);
+          }
           if (rawKey === 'conditionHitMeleeRecently') {
             db.setCondition('HitWithMeleeAttackRecently', rawVal);
           } else if (rawKey === 'conditionOnChilledGround' && rawVal) {
@@ -464,6 +468,12 @@ export function runCalcSetup(build: Build): CalcSetupResult {
           } else if (rawKey === 'conditionStationary' && rawVal && cfg.rawInputs.multiplierStationarySeconds === undefined) {
             db.setMultiplier('StationarySeconds', 1);
           }
+        } else if (build.game === 'poe2' && rawVal &&
+          (rawKey === 'whirlwindBuffFire' || rawKey === 'whirlwindBuffCold' || rawKey === 'whirlwindBuffLightning')) {
+          db.setCondition(rawKey[0]!.toUpperCase() + rawKey.slice(1), true);
+          const ailment = rawKey === 'whirlwindBuffFire' ? 'Ignited' : rawKey === 'whirlwindBuffCold' ? 'Chilled' : 'Shocked';
+          db.setCondition(`Enemy${ailment}`, true);
+          auraEnemyDb.setCondition(ailment, true);
         } else if (
           (rawKey === 'risingTempestLightning' ||
             rawKey === 'risingTempestCold' ||

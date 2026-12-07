@@ -779,7 +779,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           type: 'INC',
           value: 2,
           flags: ModFlag.Spell,
-          tags: [{ type: 'Multiplier', var: 'Rage' }],
+          tags: [{ type: 'Multiplier', var: 'RageEffect' }],
         }),
       ]);
       expect(

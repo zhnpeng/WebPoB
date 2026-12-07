@@ -28,4 +28,37 @@ describe('PoE 2 curse priority and added spell damage', () => {
     expect(withFlameWall).toMatchObject({ min: 27, max: 41 });
     expect(withoutFlameWall).toMatchObject({ min: 0, max: 0 });
   });
+
+  it('counts an ignited enemy from the Whirlwind fire buff', () => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_twister_whirlwind_and_recent_hits')!.xml);
+    const withWhirlwind = calculateBuild(build).offence.averageHit;
+    build.config.rawInputs!.whirlwindBuffFire = false;
+    const withoutWhirlwind = calculateBuild(build).offence.averageHit;
+    build.config.rawInputs!.conditionEnemyIgnited = true;
+    expect(withWhirlwind).toBeGreaterThan(withoutWhirlwind);
+    expect(withWhirlwind).toBe(calculateBuild(build).offence.averageHit);
+  });
+
+  it('applies recent-melee-hit projectile damage while the condition is enabled', () => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_twister_whirlwind_and_recent_hits')!.xml);
+    const afterMeleeHit = calculateBuild(build).offence.averageHit;
+    build.config.rawInputs!.conditionHitMeleeRecently = false;
+    expect(afterMeleeHit).toBeGreaterThan(calculateBuild(build).offence.averageHit);
+  });
+
+  it('retains Blazing Critical from the alternate set after a recent critical hit', () => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_twister_whirlwind_and_recent_hits')!.xml);
+    const withBuff = calculateBuild(build).offence.damageByType.Fire.average;
+    build.config.rawInputs!.conditionCritRecently = false;
+    expect(withBuff).toBeGreaterThan(0);
+    expect(calculateBuild(build).offence.damageByType.Fire.average).toBe(0);
+  });
+
+  it('scales Mystical Rage by effective Rage', () => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_mystical_rage')!.xml);
+    const withExtraRageEffect = calculateBuild(build).offence.hitDps;
+    build.config.customMods = build.config.customMods.replace('50% increased Rage Effect', '');
+    const withBaseRageEffect = calculateBuild(build).offence.hitDps;
+    expect(withExtraRageEffect / withBaseRageEffect).toBeCloseTo(1.6 / 1.4, 2);
+  });
 });
