@@ -134,7 +134,7 @@ describe('Incoming hit mitigation and EHP', () => {
     const rawInputs = { enemyPhysicalDamage: 5000, enemyFireDamage: 0, enemyColdDamage: 0, enemyLightningDamage: 0, enemyChaosDamage: 0, enemyCritChance: 0 };
     const noWard = defence('poe1', [mod('Life', 1000)], { rawInputs });
     const withWard = defence('poe1', [mod('Life', 1000), mod('Ward', 1000)], { rawInputs });
-    expect(withWard.effectiveHitPool).toBeCloseTo(noWard.effectiveHitPool * 2, -1);
+    expect(withWard.effectiveHitPool - noWard.effectiveHitPool).toBe(1000);
 
     const build = createEmptyBuild('poe1');
     build.level = 90;
