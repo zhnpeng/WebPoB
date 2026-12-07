@@ -230,7 +230,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     mainGroup, linkedSnipe, linkedSnipeStages, activeCandidates,
     computeGroupOffence, baseBuses, _defence, uniqueGearResult,
     activePowerCharges, squireBridgedSupports, preUniqueRes, triggerAttackDef,
-    groupEnemyDb, weaponBaseCrit, enemyCritBonus, hasDiamondShrine,
+    groupEnemyDb, weaponBaseCrit, enemyCritBonus,
     poe2MetaResolution, supportCandidates, socketedRules, groupMinionDb,
     weaponModFlags, activeLevel, hollowBellInput,
   } = input;
@@ -828,10 +828,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
             Math.max(0, 1 + skillDb.sum('INC', 'CritChance', atkFlags, atkKw) / 100) *
             skillDb.more('CritChance', atkFlags, atkKw),
         );
-    if (build.game === 'poe1' && (compatibleSupportNames.has('controlled destruction') ||
-      compatibleSupportNames.has('awakened controlled destruction') || hasDiamondShrine)) {
-      // The trigger attack has its own support eligibility and skill context.
-      // Spell-only supports must not change the attack's critical strike chance.
+    if (build.game === 'poe1') {
       const triggerIndex = activeCandidates.findIndex((candidate) => candidate.def === triggerAttackDef);
       const attack = computeGroupOffence(build, baseBuses, _defence,
         { ...mainGroup, mainActiveSkillIndex: triggerIndex + 1 }, uniqueGearResult,
@@ -839,9 +836,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
         expandPoe2LocalRunes).offence;
       atkAps = attack.speed;
       atkHitChance = attack.hitChance;
-      // The reported attack critical chance already contains its accuracy
-      // validation; computeTriggeredSkillRate applies that validation below.
-      atkPreCrit = attack.hitChance > 0 ? attack.critChance * 100 / attack.hitChance : 0;
+      atkPreCrit = attack.critChance;
     }
     const trigRes = computeTriggeredSkillRate({
       cooldown: 0.15,
@@ -868,10 +863,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       return n === 'cast while channelling' || n === 'awakened cast while channelling';
     });
     const isAwk = Boolean(cwcGem && /awakened/i.test(getGemById('poe1', cwcGem.gemId)?.name.en ?? ''));
-    const cwcLv = Math.max(1, cwcGem?.level ?? (isAwk ? 5 : 20));
-    const interval = isAwk
-      ? Math.max(0.28, 0.35 - Math.max(0, cwcLv - 1) * 0.0125)
-      : Math.max(0.30, 0.445 - Math.max(0, cwcLv - 1) * 0.005);
+    const interval = skillDb.sum('BASE', 'CwcTriggerInterval') || (isAwk ? 0.30 : 0.32);
     const effRate = 1 / interval;
     speedExact = effRate;
     triggerRate = Math.round(effRate * 100) / 100;
