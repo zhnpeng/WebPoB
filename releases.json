@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.6.4",
+      "tag": "v0.6.4",
+      "commit": "a2957f5",
+      "deploymentId": "3b12e1a7-4d81-4d69-8507-ce323b7e13c3",
+      "previewUrl": "https://3b12e1a7.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Transparent Attack/Cast Speed breakdown with Skill Attack Speed Multiplier & grouped Action Speed provenance, full cadence engine/breakdown parity (dual-wield, MineThrowCount, triggers, tick-rounded cooldowns, crossbow reload, Hollow Form, zero-speed attribution), Trauma 100% base-speed default fix, and trilingual localization (#12)",
+      "status": "active",
+      "deployedAt": "2026-12-07T07:03:35.144Z"
+    },
+    {
       "version": "0.6.3",
       "tag": "v0.6.3",
       "commit": "74439bc",
@@ -11,7 +22,7 @@
       "previewUrl": "https://60ea8f96.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 1 Support Spectre buffs with independent per-Spectre toggles (Perfect Naval Officer, Perfect Warlord, Azmeri/Breach), PoE 1 Animate Guardian gear & buff calculation (presets + bound ItemSet, unified strongest-magnitude Scorch), and fully localized damage source modifier breakdowns.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-07T04:24:31.488Z"
     },
     {
@@ -388,5 +399,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-07T04:24:31.488Z"
+  "updatedAt": "2026-12-07T07:03:35.144Z"
 }
