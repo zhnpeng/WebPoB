@@ -7,16 +7,17 @@ export function evaluateTimelessSearchGuard({ desired, minimum, exactSeed, requi
   exactSeed: string;
   requiredAscendancy: string;
 }): { allowed: true; effectiveMinTotalWeight: number } | { allowed: false; reason: 'missing_desired_mods' | 'no_positive_weight_for_minimum' } {
-  if (exactSeed.trim()) return { allowed: true, effectiveMinTotalWeight: desired.length ? minimum : 0 };
+  const safeMin = Number.isFinite(minimum) ? minimum : 0;
+  if (exactSeed.trim()) return { allowed: true, effectiveMinTotalWeight: desired.length ? safeMin : 0 };
   if (!desired.length) {
     return requiredAscendancy.trim()
-      ? { allowed: true, effectiveMinTotalWeight: Math.min(minimum, 0) }
+      ? { allowed: true, effectiveMinTotalWeight: Math.min(safeMin, 0) }
       : { allowed: false, reason: 'missing_desired_mods' };
   }
-  if (minimum > 0 && !desired.some(mod => mod.weight > 0)) {
+  if (safeMin > 0 && !desired.some(mod => Number.isFinite(mod.weight) && mod.weight > 0)) {
     return { allowed: false, reason: 'no_positive_weight_for_minimum' };
   }
-  return { allowed: true, effectiveMinTotalWeight: minimum };
+  return { allowed: true, effectiveMinTotalWeight: safeMin };
 }
 
 const jewelKeys: Record<string, TimelessFinderJewelId> = {

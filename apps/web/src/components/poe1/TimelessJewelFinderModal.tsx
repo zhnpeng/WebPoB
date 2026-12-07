@@ -142,7 +142,16 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     if (ready && tree && !initialSocketRef.current) {
       initialSocketRef.current = true;
       const equipped = detectEquippedTimelessJewel(build, allSockets, socketNodeId);
-      if (equipped) {
+      const equippedSupported =
+        equipped &&
+        resolveTimelessJewelLutFiles({
+          jewelKey: equipped.jewelKey,
+          socketNodeId: equipped.socketNodeId,
+          tree,
+          classId: build.classId,
+          allocatedNodeIds: build.tree.allocatedNodeIds,
+        }).length > 0;
+      if (equipped && equippedSupported) {
         const selected = chooseTimelessFinderSocket(allSockets, equipped.socketNodeId)!;
         setJewelKey(equipped.jewelKey);
         setConqueror(equipped.conqueror ?? '');
@@ -266,6 +275,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
       }
       return;
     }
+    setModDropdownOpen(false);
     const ticket = generation.current;
     const controller = new AbortController();
     searchController.current = controller;
@@ -693,13 +703,13 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
             )}
           </div>
           {desired.length > 0 && <div data-testid="timeless-desired-list" className="min-w-0 space-y-2 break-words rounded border border-zinc-700 p-2">{desired.map((mod, index) => <div key={mod.modId} className="flex min-w-0 flex-wrap items-center gap-2 text-xs"><span className="min-w-0 flex-1 basis-40 break-words">{mods.find(entry => entry.id === mod.modId)?.displayName}</span>
-            {(['weight', 'minCount'] as const).map(key => <label key={key} className="grid gap-1">{t(locale, key === 'weight' ? 'timeless.weight' : 'timeless.minCount')}<input className={`${inputClass} w-20`} type="number" min={key === 'minCount' ? 0 : undefined} value={mod[key]} onChange={event => { invalidate(); setDesired(current => current.map((entry, i) => i === index ? { ...entry, [key]: key === 'minCount' ? Math.max(0, Math.floor(Number(event.target.value))) : Number(event.target.value) } : entry)); }} /></label>)}
+            {(['weight', 'minCount'] as const).map(key => <label key={key} className="grid gap-1">{t(locale, key === 'weight' ? 'timeless.weight' : 'timeless.minCount')}<input className={`${inputClass} w-20`} type="number" min={key === 'minCount' ? 0 : undefined} value={mod[key]} onChange={event => { invalidate(); const parsed = Number(event.target.value); const safeVal = Number.isFinite(parsed) ? parsed : 0; setDesired(current => current.map((entry, i) => i === index ? { ...entry, [key]: key === 'minCount' ? Math.max(0, Math.floor(safeVal)) : safeVal } : entry)); }} /></label>)}
             <button type="button" className={buttonClass} aria-label={uiText(locale, '移除', 'Remove', '移除')} onClick={() => { invalidate(); setDesired(current => current.filter(entry => entry.modId !== mod.modId)); }}>×</button></div>)}</div>}
-          <div className="flex min-w-0 flex-wrap items-end gap-3"><label className="grid gap-1 text-xs">{t(locale, 'timeless.minTotalWeight')}<input data-testid="timeless-min-score-input" type="number" className={`${inputClass} w-24`} value={minimum} onChange={event => { invalidate(); setMinimum(Number(event.target.value)); }} /></label><label className="grid gap-1 text-xs">{t(locale, 'timeless.exactSeed')}<input type="number" min={jewel.minSeed} max={jewel.maxSeed} step={jewel.seedStep} className={`${inputClass} w-28`} value={exactSeed} onChange={event => { invalidate(); setExactSeed(event.target.value); }} /></label><button type="button" data-testid="timeless-search-btn" className={buttonClass} disabled={busy || !socket} onClick={() => void search()}>{t(locale, busy ? 'timeless.searching' : 'timeless.search')}</button>{busy && <button type="button" data-testid="timeless-cancel" className={buttonClass} onClick={invalidate}>{t(locale, 'timeless.cancel')}</button>}</div>
+          <div className="flex min-w-0 flex-wrap items-end gap-3"><label className="grid gap-1 text-xs">{t(locale, 'timeless.minTotalWeight')}<input data-testid="timeless-min-score-input" type="number" className={`${inputClass} w-24`} value={minimum} onChange={event => { invalidate(); const parsed = Number(event.target.value); setMinimum(Number.isFinite(parsed) ? parsed : 0); }} /></label><label className="grid gap-1 text-xs">{t(locale, 'timeless.exactSeed')}<input type="number" min={jewel.minSeed} max={jewel.maxSeed} step={jewel.seedStep} className={`${inputClass} w-28`} value={exactSeed} onChange={event => { invalidate(); setExactSeed(event.target.value); }} /></label><button type="button" data-testid="timeless-search-btn" className={buttonClass} disabled={busy || !socket} onClick={() => void search()}>{t(locale, busy ? 'timeless.searching' : 'timeless.search')}</button>{busy && <button type="button" data-testid="timeless-cancel" className={buttonClass} onClick={invalidate}>{t(locale, 'timeless.cancel')}</button>}</div>
           {searchGuidance && <p data-testid="timeless-search-guidance" role="status" className="min-w-0 break-words rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">{searchGuidance}</p>}
           <div aria-live="polite" className="min-w-0 space-y-3"><div className="flex min-w-0 flex-wrap items-center gap-2"><h3 className="text-sm font-bold">{t(locale, 'timeless.results')} ({rows.length})</h3>{rows.length > 0 && <><button type="button" data-testid="timeless-batch-trade-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), true)}>{t(locale, 'timeless.openBatchTrade')}</button><button type="button" data-testid="timeless-batch-copy-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), false)}>{t(locale, 'timeless.copyBatchQuery')}</button></>}</div>{!busy && !rows.length && !searchGuidance && <p className="text-xs text-zinc-400">{t(locale, 'timeless.noResults')}</p>}{rows.map(row => <article key={row.seed} data-testid="timeless-seed-row" className="min-w-0 space-y-2 rounded border border-[#343b54] p-3">
             <div className="flex min-w-0 flex-wrap gap-2 text-xs"><strong>#{row.seed}</strong><span>{t(locale, 'timeless.score')}: {row.totalScore}</span><span>{changesSmallPassives ? uiText(locale, '匹配节点', 'Matched nodes', '符合節點') : t(locale, 'timeless.matches')}: {row.allocatedMatchedNotables} / {row.totalMatchedNotables}</span>{row.impact && <><span className="text-emerald-300">{row.impact.dpsDeltaPct >= 0 ? '+' : ''}{row.impact.dpsDeltaPct.toFixed(1)}% DPS</span><span className="text-sky-300">{row.impact.ehpDeltaPct >= 0 ? '+' : ''}{row.impact.ehpDeltaPct.toFixed(1)}% EHP</span></>}</div>
-            {actions(row.seed)}<details className="min-w-0 break-words text-xs"><summary className="cursor-pointer">{t(locale, 'timeless.notableChanges')}</summary>{row.notableChanges.map(change => <div key={change.nodeId} className="mt-2"><strong>{change.mode === 'add' ? '+' : '↻'} {change.nodeName} {tree?.nodes[change.nodeId]?.kind === 'small' && <span className="min-w-0 break-words text-zinc-400">{uiText(locale, '[小点]', '[Small]', '[小點]')}</span>} {change.allocated ? `· ${t(locale, 'timeless.allocated')}` : ''}</strong>{change.stats.map((line, index) => <p key={index}>{line}</p>)}</div>)}{row.keystoneReplace && <p className="mt-2">{row.keystoneReplace.targetKeystoneName} → {row.keystoneReplace.newKeystoneName}: {row.keystoneReplace.stats.join(' · ')}</p>}</details>
+            {actions(row.seed)}<details className="min-w-0 break-words text-xs"><summary className="cursor-pointer">{t(locale, 'timeless.notableChanges')}</summary>{row.notableChanges.map(change => <div key={change.nodeId} className="mt-2"><strong>{change.mode === 'add' ? '+' : '↻'} {change.nodeName} {(change.nodeKind === 'small' || (!change.nodeKind && tree?.nodes[change.nodeId]?.kind === 'small')) && <span className="min-w-0 break-words text-zinc-400">{uiText(locale, '[小点]', '[Small]', '[小點]')}</span>} {change.allocated ? `· ${t(locale, 'timeless.allocated')}` : ''}</strong>{change.stats.map((line, index) => <p key={index}>{line}</p>)}</div>)}{row.keystoneReplace && <p className="mt-2">{row.keystoneReplace.targetKeystoneName} → {row.keystoneReplace.newKeystoneName}: {row.keystoneReplace.stats.join(' · ')}</p>}</details>
           </article>)}</div>
         </>}
       </div>}
