@@ -384,15 +384,27 @@ export function resolveActiveSkillPartAndStats(
         selectedPart?.attackDamageMultiplierPct ??
         gemDef.attackDamageMultiplierPct);
 
+  const partSdataAsm =
+    typeof selectedPart?.skillData?.attackSpeedMultiplier === 'number'
+      ? Math.max(0.05, 1 + selectedPart.skillData.attackSpeedMultiplier / 100)
+      : undefined;
+  const gemSdataAsm =
+    typeof gemDef.skillData?.attackSpeedMultiplier === 'number'
+      ? Math.max(0.05, 1 + gemDef.skillData.attackSpeedMultiplier / 100)
+      : undefined;
   const attackSpeedMultiplier = partHasOwnLevelMap
     ? (partLevelEntry?.attackSpeedMultiplier ??
         selectedPart?.attackSpeedMultiplier ??
+        partSdataAsm ??
         baseLevelEntry?.attackSpeedMultiplier ??
         gemDef.attackSpeedMultiplier ??
+        gemSdataAsm ??
         1)
     : (baseLevelEntry?.attackSpeedMultiplier ??
         selectedPart?.attackSpeedMultiplier ??
+        partSdataAsm ??
         gemDef.attackSpeedMultiplier ??
+        gemSdataAsm ??
         1);
 
   const critChance =

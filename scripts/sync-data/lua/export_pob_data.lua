@@ -739,7 +739,7 @@ for gemId, g in pairs(data.gems or {}) do
         end
         local crit = (ssLvl20 and ssLvl20.critChance) or (lvl20 and lvl20.critChance)
         if crit and crit > 0 then rec.cc = crit end
-        if lvl20 and lvl20.attackSpeedMultiplier and lvl20.attackSpeedMultiplier ~= 100 then
+        if lvl20 and lvl20.attackSpeedMultiplier and lvl20.attackSpeedMultiplier ~= 0 then
           rec.asm = math.floor((1 + lvl20.attackSpeedMultiplier / 100) * 1000 + 0.5) / 1000
         elseif stats20 and stats20["active_skill_attack_speed_+%_final"] and stats20["active_skill_attack_speed_+%_final"] ~= 0 then
           rec.asm = math.floor((1 + stats20["active_skill_attack_speed_+%_final"] / 100) * 1000 + 0.5) / 1000

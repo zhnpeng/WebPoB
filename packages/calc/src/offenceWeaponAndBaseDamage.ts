@@ -910,9 +910,15 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     const estWepAps = fixedAttackTime && fixedAttackTime > 0
       ? 1000 / fixedAttackTime
       : weaponStats?.attacksPerSecond ?? 1.2;
+    const estAtkSpdMult =
+      (usePartOverride ? resolvedPartStats?.attackSpeedMultiplier : undefined) ??
+      activeDef.attackSpeedMultiplier ??
+      (typeof activeSkillData?.attackSpeedMultiplier === 'number'
+        ? Math.max(0.05, 1 + activeSkillData.attackSpeedMultiplier / 100)
+        : 1);
     const estAtkSpd =
       estWepAps *
-      (activeDef.attackSpeedMultiplier ?? 1) *
+      estAtkSpdMult *
       Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
       skillDb.more('Speed', flags, kwFlags);
     let infernalUptime = 0;

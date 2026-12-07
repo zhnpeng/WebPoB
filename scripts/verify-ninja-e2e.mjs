@@ -5054,6 +5054,13 @@ Socketed Gems have 16% more Attack and Cast Speed
     if (/\[(Physical|Fire|Cold|Lightning|Chaos)\]/i.test(flatSourcesText)) {
       issues.push('CalcsTab zh-CN Base & Added Damage sources leaked raw English damage-type tag [Physical..Chaos]');
     }
+    // Click Attack Speed row and verify Issue #12 Skill Base Attack Speed (80%) breakdown note & localized sources
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('攻击速度'))`, 'Select Attack Speed breakdown row');
+    await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes('技能攻击速度效用 80%')`, 'Attack Speed 80% multiplier note (zh-CN)');
+    const speedSourcesZh = await cdp.evaluate(`document.querySelector('[data-testid="breakdown-source-list"]')?.textContent || ''`);
+    if (!speedSourcesZh.includes('武器基础攻速') || !speedSourcesZh.includes('技能攻击速度效用: 龙卷射击') || /Weapon Base APS|Skill Base Attack Speed/.test(speedSourcesZh)) {
+      issues.push(`CalcsTab zh-CN Attack Speed sources missing localized 80% multiplier or leaked English: ${JSON.stringify(speedSourcesZh.slice(0, 220))}`);
+    }
     // Click Critical Strike Chance row and verify sheet-vs-effective note
     await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('暴击几率'))`, 'Select Crit breakdown row');
     await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes('面板暴击 100.0%')`, 'Crit sheet-vs-effective note');
@@ -5091,9 +5098,9 @@ Socketed Gems have 16% more Attack and Cast Speed
     await inspectFunctionalTab(cdp, `Issue #9 Config Enemy Evasion Reset zh-CN (${viewport.name})`, issues);
 
     // 5. Verify zh-TW and en locales on the same Issue #9 build
-    for (const [lang, skillsNav, calcsNav, expectProjSub, expectCritNote] of [
-      ['zh-TW', '技能', '計算明細', '+6 次級', '面板暴擊 100.0%'],
-      ['en', 'Skills', 'Calcs', '+6 sec', 'Sheet Crit 100.0%'],
+    for (const [lang, skillsNav, calcsNav, expectProjSub, expectCritNote, expectSpeedNote] of [
+      ['zh-TW', '技能', '計算明細', '+6 次級', '面板暴擊 100.0%', '技能攻擊速度效用 80%'],
+      ['en', 'Skills', 'Calcs', '+6 sec', 'Sheet Crit 100.0%', 'Skill Attack Speed 80%'],
     ]) {
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
       await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${lang}#pob=${pobCode}` });
@@ -5115,6 +5122,8 @@ Socketed Gems have 16% more Attack and Cast Speed
       await cdpClick(cdp, viewport, navButton(calcsNav), `Calcs tab (${lang})`);
       await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-offence-summary"]'))`, `Calcs Offence Summary (${lang})`);
       await cdpClick(cdp, viewport, `document.querySelector('[data-testid="breakdown-filter-offence"]')`, `Filter Offence breakdowns (${lang})`);
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => /(攻擊速度|Attack Speed)/.test(el.textContent || ''))`, `Select Attack Speed breakdown (${lang})`);
+      await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes(${JSON.stringify(expectSpeedNote)})`, `Attack Speed 80% multiplier note (${lang})`);
       await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => /(暴擊機率|Critical Strike Chance)/.test(el.textContent || ''))`, `Select Crit breakdown (${lang})`);
       await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes(${JSON.stringify(expectCritNote)})`, `Crit sheet-vs-effective note (${lang})`);
       await inspectFunctionalTab(cdp, `Issue #9 Calcs (${lang}, ${viewport.name})`, issues);

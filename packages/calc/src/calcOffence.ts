@@ -1287,7 +1287,12 @@ function computeGroupOffence(
         skillDb.more('Duration', flags, kwFlags);
       const effTraumaDur = baseTraumaDur * durMult;
       const wAps = weaponStats?.attacksPerSecond ?? 1.2;
-      const atkSpdMult = activeDef.attackSpeedMultiplier ?? 0.85;
+      const atkSpdMult =
+        (usePartOverride ? resolvedPartStats?.attackSpeedMultiplier : undefined) ??
+        activeDef.attackSpeedMultiplier ??
+        (typeof activeSkillData?.attackSpeedMultiplier === 'number'
+          ? Math.max(0.05, 1 + activeSkillData.attackSpeedMultiplier / 100)
+          : 1);
       const actionSpeed = calcActionSpeedMod(skillDb, build.game, flags, kwFlags);
       const speedPerTrauma = skillDb.sum('INC', 'SpeedPerTrauma', flags, kwFlags);
       const speedInc = skillDb.sum('INC', 'Speed', flags, kwFlags);
@@ -1928,7 +1933,7 @@ function computeGroupOffence(
   } = critHitResult;
 
   // Step F: Attack / Cast Speed (with Dual-Wield harmonic APS, Trap/Mine throw times, Cooldowns & CoC)
-  let { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance, baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate } = computeSkillCadence({
+  let { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance, baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate, speedBreakdownMeta } = computeSkillCadence({
     effectiveSkillTypeSet, activeDef, isNonWeaponAttack, build,
     isUnarmedConcoction, forceMainHand, mainWeaponStats, isDualWield,
     offWeaponStats, skillDb, flags, kwFlags,
@@ -2366,14 +2371,6 @@ function computeGroupOffence(
     (activeNameLower === 'tornado shot' || activeNameLower === 'tornado shot of cloudburst')
       ? Math.max(0, Math.round(skillDb.sum('BASE', 'tornadoShotSecondaryProjectiles', flags, kwFlags) || 3))
       : undefined;
-  const speedScaleDenom =
-    Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
-    skillDb.more('Speed', flags, kwFlags) *
-    Math.max(0.1, actionSpeedMult);
-  const approxBaseSpeed =
-    displaySpeed > 0 && speedScaleDenom > 0
-      ? Math.round((displaySpeed / speedScaleDenom) * 100) / 100
-      : 0;
   const innateBaseDamageSource = isAttack
     ? isShieldOffHandAttack
       ? activeWeapons.off
@@ -2397,7 +2394,8 @@ function computeGroupOffence(
         isAttack,
         activeNameLower,
         speed: displaySpeed,
-        baseSpeed: approxBaseSpeed,
+        baseSpeed: displaySpeed > 0 ? speedBreakdownMeta.effectiveBaseSpeed : 0,
+        speedBreakdownMeta: displaySpeed > 0 ? speedBreakdownMeta : undefined,
         hitChance,
         ...(accuracyRating !== undefined ? { accuracyRating } : {}),
         ...(effectiveEnemyEvasion !== undefined ? { enemyEvasion: effectiveEnemyEvasion } : {}),

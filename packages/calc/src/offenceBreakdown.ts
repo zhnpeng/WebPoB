@@ -14,6 +14,7 @@ import {
 } from '@webpob/core';
 import type { ModDB } from './modDb.js';
 import type { OffenceCriticalHitResult } from './offenceCritAndMitigation.js';
+import type { SpeedBreakdownMeta } from './trapMineTotemOffence.js';
 
 export interface BuildOffenceBreakdownsInput {
   build: Build;
@@ -25,6 +26,8 @@ export interface BuildOffenceBreakdownsInput {
   activeNameLower: string;
   speed: number;
   baseSpeed: number;
+  /** Exact speed breakdown metadata from `computeSkillCadence` (weapon base APS, skill speed multiplier, flags, action speed). */
+  speedBreakdownMeta?: SpeedBreakdownMeta;
   hitChance: number;
   accuracyRating?: number;
   enemyEvasion?: number;
@@ -88,6 +91,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     activeNameLower,
     speed,
     baseSpeed,
+    speedBreakdownMeta,
     hitChance,
     accuracyRating,
     enemyEvasion,
@@ -331,29 +335,230 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     });
   }
 
-  // 3. Attack / Cast Speed
-  const speedEval = skillDb.calcStat('Speed', flags, kwFlags);
-  const actionSpeedInc = skillDb.sum('INC', 'ActionSpeed');
-  const speedSources = dedupeSources([
-    ...(baseSpeed > 0
-      ? [{ source: isAttack ? 'Weapon / Skill Base APS' : 'Skill Base Cast Rate', type: 'BASE' as ModType, value: round2(baseSpeed) }]
-      : []),
-    ...speedEval.sources.filter((s) => s.type === 'INC' || s.type === 'MORE'),
-    ...(actionSpeedInc !== 0
-      ? [{ source: 'Action Speed (Tailwind / Boots)', type: 'MORE' as ModType, value: round1(actionSpeedInc) }]
-      : []),
-  ]);
-  const effSpeedMore = round2(
-    speedEval.moreMultiplier * Math.max(0.1, 1 + actionSpeedInc / 100),
+  // 3. Attack / Cast Speed (explicitly showing Weapon Base APS × Skill Attack Speed Multiplier & real Action Speed sources)
+  const speedStatNames = speedBreakdownMeta?.speedStatNames ?? ['Speed'];
+  const speedIncFlags = speedBreakdownMeta?.speedQueryFlags ?? flags;
+  const speedMoreFlags = speedBreakdownMeta?.speedMoreQueryFlags ?? flags;
+  const speedIncEval = skillDb.calcStat(speedStatNames, speedIncFlags, kwFlags);
+  const speedMoreEval =
+    speedMoreFlags === speedIncFlags
+      ? speedIncEval
+      : skillDb.calcStat(speedStatNames, speedMoreFlags, kwFlags);
+
+  const speedMeta = speedBreakdownMeta;
+  const effectiveBaseAps = speedMeta ? speedMeta.effectiveBaseSpeed : baseSpeed;
+  const baseSpeedLabelMap: Record<
+    SpeedBreakdownMeta['baseSpeedKind'],
+    { source: string; en: string; zh: string; zhTw: string }
+  > = {
+    weapon: { source: 'Weapon Base APS', en: 'Weapon Base APS', zh: '武器基础攻速', zhTw: '武器基礎攻速' },
+    dual_wield: { source: 'Dual Wield Base APS', en: 'Dual Wield Base APS', zh: '双持武器基础攻速', zhTw: '雙持武器基礎攻速' },
+    fixed_attack: { source: 'Fixed Skill Base APS', en: 'Fixed Skill Base APS', zh: '技能固定基础攻速', zhTw: '技能固定基礎攻速' },
+    unarmed: { source: 'Unarmed Base APS', en: 'Unarmed Base APS', zh: '空手基础攻速', zhTw: '空手基礎攻速' },
+    non_weapon_attack: { source: 'Skill Base Attack Rate', en: 'Skill Base Attack Rate', zh: '技能基础攻速', zhTw: '技能基礎攻速' },
+    cast_override: { source: 'Skill Base Cast Rate', en: 'Skill Base Cast Rate', zh: '技能基础施法速度', zhTw: '技能基礎施放速度' },
+    trap: { source: 'Trap Base Throw Rate', en: 'Trap Base Throw Rate', zh: '陷阱基础投掷速度', zhTw: '陷阱基礎投擲速度' },
+    mine: { source: 'Mine Base Throw Rate', en: 'Mine Base Throw Rate', zh: '地雷基础投掷速度', zhTw: '地雷基礎投擲速度' },
+    spell: { source: 'Skill Base Cast Rate', en: 'Skill Base Cast Rate', zh: '技能基础施法速度', zhTw: '技能基礎施放速度' },
+  };
+  const baseKindInfo = speedMeta ? baseSpeedLabelMap[speedMeta.baseSpeedKind] : undefined;
+  const hasSkillAsmFactor = Boolean(
+    speedMeta &&
+      isAttack &&
+      speedMeta.rawBaseSpeed > 0 &&
+      Math.abs(speedMeta.skillAttackSpeedMultiplier - 1) >= 0.005,
   );
+  const speedBaseSources: Array<{ source: string; type: ModType; value: number | string }> = [];
+  if (effectiveBaseAps > 0) {
+    if (hasSkillAsmFactor && speedMeta && baseKindInfo) {
+      const asmPct = Math.round(speedMeta.skillAttackSpeedMultiplier * 100);
+      speedBaseSources.push({
+        source: baseKindInfo.source,
+        type: 'BASE',
+        value: `${round2(speedMeta.rawBaseSpeed).toFixed(2)} /s`,
+      });
+      speedBaseSources.push({
+        source: `Skill Base Attack Speed: ${speedMeta.activeSkillName}`,
+        type: 'BASE',
+        value: `×${asmPct}% (→${round2(effectiveBaseAps).toFixed(2)} /s)`,
+      });
+    } else {
+      speedBaseSources.push({
+        source: baseKindInfo?.source ?? (isAttack ? 'Weapon / Skill Base APS' : 'Skill Base Cast Rate'),
+        type: 'BASE',
+        value: round2(effectiveBaseAps),
+      });
+    }
+  }
+
+  const skillTimeMoreSources: Array<{ source: string; type: ModType; value: number | string }> = [];
+  if (speedMeta && Math.abs(speedMeta.skillTimeDiv - 1) >= 0.005) {
+    const timeEval = skillDb.calcStat('SkillAttackTime', speedIncFlags, kwFlags);
+    for (const s of timeEval.sources) {
+      if (s.type !== 'MORE' || typeof s.value !== 'number') continue;
+      const denom = 1 + s.value / 100;
+      if (denom <= 0.05) continue;
+      skillTimeMoreSources.push({
+        source: `${s.source} (Skill Attack Time)`,
+        type: 'MORE',
+        value: round1((1 / denom - 1) * 100),
+      });
+    }
+  }
+
+  // Real Action Speed sources (individual Boots / Tailwind / Ascendancy / AG / Chill / Floor)
+  const isTotemActionSpeed = speedMeta?.isTotemActionSpeed ?? false;
+  const actionSpeedTag = isTotemActionSpeed ? 'Totem Action Speed' : 'Action Speed';
+  const actionEval = isTotemActionSpeed
+    ? skillDb.calcStat('TotemActionSpeed', 0, 0)
+    : skillDb.calcStat('ActionSpeed', flags, kwFlags);
+  const unaffectedBySlows =
+    !isTotemActionSpeed &&
+    build.game === 'poe2' &&
+    (skillDb.flag('UnaffectedBySlows', flags, kwFlags) ||
+      skillDb.flag('ActionSpeedCannotBeReducedBelowBase', flags, kwFlags));
+  const actionSpeedSources: Array<{ source: string; type: ModType; value: number | string }> = [];
+  let rawActionIncSum = 0;
+  for (const s of actionEval.sources) {
+    if (s.type !== 'INC' || typeof s.value !== 'number') continue;
+    if (unaffectedBySlows && s.value < 0) continue;
+    rawActionIncSum += s.value;
+    actionSpeedSources.push({
+      source: `${s.source} (${actionSpeedTag})`,
+      type: 'MORE',
+      value: round1(s.value),
+    });
+  }
+  let rawTempChainsSum = 0;
+  if (!isTotemActionSpeed) {
+    const tcEval = skillDb.calcStat('TemporalChainsActionSpeed', flags, kwFlags);
+    for (const s of tcEval.sources) {
+      if (s.type !== 'INC' || typeof s.value !== 'number') continue;
+      if (unaffectedBySlows && s.value < 0) continue;
+      rawTempChainsSum += s.value;
+      actionSpeedSources.push({
+        source: `${s.source} (Action Speed)`,
+        type: 'MORE',
+        value: round1(s.value),
+      });
+    }
+  }
+  const appliedActionSpeedMult =
+    speedMeta?.actionSpeedMult ?? Math.max(0.1, 1 + (rawActionIncSum + Math.max(-75, rawTempChainsSum)) / 100);
+  const unclampedActionMult = 1 + (rawActionIncSum + Math.max(-75, rawTempChainsSum)) / 100;
+  if (Math.abs(appliedActionSpeedMult - unclampedActionMult) >= 0.005) {
+    actionSpeedSources.push({
+      source: appliedActionSpeedMult > unclampedActionMult ? 'Action Speed Floor' : 'Action Speed Cap',
+      type: 'OVERRIDE',
+      value: `${Math.round(appliedActionSpeedMult * 100)}%`,
+    });
+  }
+
+  const specialHitRateSources: Array<{ source: string; type: ModType; value: number | string }> = [];
+  if (speedMeta && Math.abs(speedMeta.hitRateIncPct) >= 0.05) {
+    specialHitRateSources.push({
+      source: `Skill: ${speedMeta.activeSkillName}`,
+      type: 'INC',
+      value: round1(speedMeta.hitRateIncPct),
+    });
+  }
+  if (speedMeta && Math.abs(speedMeta.hitRateMoreMult - 1) >= 0.005) {
+    specialHitRateSources.push({
+      source: `Skill: ${speedMeta.activeSkillName}`,
+      type: 'MORE',
+      value: round1((speedMeta.hitRateMoreMult - 1) * 100),
+    });
+  }
+
+  const speedSources = dedupeSources([
+    ...speedBaseSources,
+    ...speedIncEval.sources.filter((s) => s.type === 'INC'),
+    ...speedMoreEval.sources.filter((s) => s.type === 'MORE'),
+    ...specialHitRateSources,
+    ...skillTimeMoreSources,
+    ...actionSpeedSources,
+  ]);
+  const reportedSpeedInc = speedMeta ? speedMeta.speedInc : speedIncEval.incPct;
+  const reportedSpeedMore = speedMeta ? speedMeta.speedMore : speedMoreEval.moreMultiplier;
+  const effSpeedMore = round2(reportedSpeedMore * appliedActionSpeedMult);
+
+  const speedNoteEn: string[] = [];
+  const speedNoteZh: string[] = [];
+  const speedNoteZhTw: string[] = [];
+  if (hasSkillAsmFactor && speedMeta && baseKindInfo) {
+    const asmPct = Math.round(speedMeta.skillAttackSpeedMultiplier * 100);
+    const rawStr = round2(speedMeta.rawBaseSpeed).toFixed(2);
+    const effStr = round2(effectiveBaseAps).toFixed(2);
+    const flatSuffixEn =
+      Math.abs(speedMeta.flatBaseSpeedTime) >= 0.005
+        ? ` (${speedMeta.flatBaseSpeedTime > 0 ? '+' : ''}${round2(speedMeta.flatBaseSpeedTime)}s base time)`
+        : '';
+    const flatSuffixZh =
+      Math.abs(speedMeta.flatBaseSpeedTime) >= 0.005
+        ? `（${speedMeta.flatBaseSpeedTime > 0 ? '+' : ''}${round2(speedMeta.flatBaseSpeedTime)}s 基础时间）`
+        : '';
+    const flatSuffixZhTw =
+      Math.abs(speedMeta.flatBaseSpeedTime) >= 0.005
+        ? `（${speedMeta.flatBaseSpeedTime > 0 ? '+' : ''}${round2(speedMeta.flatBaseSpeedTime)}s 基礎時間）`
+        : '';
+    speedNoteEn.push(`${baseKindInfo.en} ${rawStr} × Skill Attack Speed ${asmPct}%${flatSuffixEn} = ${effStr} /s`);
+    speedNoteZh.push(`${baseKindInfo.zh} ${rawStr} × 技能攻击速度效用 ${asmPct}%${flatSuffixZh} = ${effStr} /s`);
+    speedNoteZhTw.push(`${baseKindInfo.zhTw} ${rawStr} × 技能攻擊速度效用 ${asmPct}%${flatSuffixZhTw} = ${effStr} /s`);
+  }
+  if (Math.abs(appliedActionSpeedMult - 1) >= 0.005) {
+    const actDelta = Math.round((appliedActionSpeedMult - 1) * 100);
+    const actSign = actDelta >= 0 ? '+' : '';
+    const sheetHintEn = !isTotemActionSpeed ? ', excluded from in-game sheet' : '';
+    const sheetHintZh = !isTotemActionSpeed ? '，游戏内站街面板不计入' : '';
+    const sheetHintZhTw = !isTotemActionSpeed ? '，遊戲內面板不計入' : '';
+    speedNoteEn.push(
+      `${isTotemActionSpeed ? 'Totem Action Speed' : 'Action Speed'} ×${appliedActionSpeedMult.toFixed(2)} (${actSign}${actDelta}%${sheetHintEn})`,
+    );
+    speedNoteZh.push(
+      `${isTotemActionSpeed ? '图腾行动速度' : '行动速度'} ×${appliedActionSpeedMult.toFixed(2)}（${actSign}${actDelta}%${sheetHintZh}）`,
+    );
+    speedNoteZhTw.push(
+      `${isTotemActionSpeed ? '圖騰行動速度' : '行動速度'} ×${appliedActionSpeedMult.toFixed(2)}（${actSign}${actDelta}%${sheetHintZhTw}）`,
+    );
+  }
+  if (speedMeta && speedMeta.extraTotalTimeSec >= 0.005) {
+    const extraStr = round2(speedMeta.extraTotalTimeSec);
+    speedNoteEn.push(`+${extraStr}s Added Base Time`);
+    speedNoteZh.push(`+${extraStr}s 额外基础时间`);
+    speedNoteZhTw.push(`+${extraStr}s 額外基礎時間`);
+  }
+  if (speedMeta?.triggerRate !== undefined) {
+    const trigStr = round2(speedMeta.triggerRate);
+    speedNoteEn.push(`Trigger Rate ${trigStr} /s`);
+    speedNoteZh.push(`触发频率 ${trigStr} /s`);
+    speedNoteZhTw.push(`觸發頻率 ${trigStr} /s`);
+  } else if (speedMeta?.isCooldownCapped && speedMeta.effCooldown !== undefined) {
+    const cdStr = round2(speedMeta.effCooldown);
+    speedNoteEn.push(`Cooldown Capped (${cdStr}s)`);
+    speedNoteZh.push(`受冷却上限限制（${cdStr}s）`);
+    speedNoteZhTw.push(`受冷卻上限限制（${cdStr}s）`);
+  }
+  if (speedMeta?.isCrossbowReloadAdjusted) {
+    speedNoteEn.push('Includes Crossbow Reload');
+    speedNoteZh.push('含弩装填周期');
+    speedNoteZhTw.push('含弩裝填週期');
+  }
+
   rows.push({
     label: isAttack ? 'Attack Speed' : 'Cast Speed',
     labelZh: isAttack ? '攻击速度' : '施法速度',
     labelZhTw: isAttack ? '攻擊速度' : '施放速度',
     category: 'offence',
     unit: '/s',
-    base: round2(baseSpeed),
-    incPct: round1(speedEval.incPct),
+    ...(speedNoteEn.length > 0
+      ? {
+          note: speedNoteEn.join(' · '),
+          noteZh: speedNoteZh.join(' · '),
+          noteZhTw: speedNoteZhTw.join(' · '),
+        }
+      : {}),
+    base: round2(effectiveBaseAps),
+    incPct: round1(reportedSpeedInc),
     moreMultiplier: effSpeedMore,
     total: round2(speed),
     sources: speedSources,
