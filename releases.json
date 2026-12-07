@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.6.5",
+      "tag": "v0.6.5",
+      "commit": "aeb2346",
+      "deploymentId": "99ccbbea-ee5e-4bb2-83f8-102757d4590f",
+      "previewUrl": "https://99ccbbea.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 1 & PoE 2 calculation accuracy hardening driving CombinedDPS P95 to 4.8% and HitDPS P95 to 4.9% across 391 community builds (General's Cry, Winter Orb, Holy Relic, Champion, Stormblast Mine, PoE 2 Warrior/Warcry/Curse/Whirlwind/Blazing Critical/Gemling mechanics), breakdown math & trilingual localization invariant suites, and batched LuaJIT oracle matrix scanner",
+      "status": "active",
+      "deployedAt": "2026-12-07T11:07:39.596Z"
+    },
+    {
       "version": "0.6.4",
       "tag": "v0.6.4",
       "commit": "a2957f5",
@@ -11,7 +22,7 @@
       "previewUrl": "https://3b12e1a7.webpob.pages.dev",
       "branch": "main",
       "notes": "Transparent Attack/Cast Speed breakdown with Skill Attack Speed Multiplier & grouped Action Speed provenance, full cadence engine/breakdown parity (dual-wield, MineThrowCount, triggers, tick-rounded cooldowns, crossbow reload, Hollow Form, zero-speed attribution), Trauma 100% base-speed default fix, and trilingual localization (#12)",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-07T07:03:35.144Z"
     },
     {
@@ -399,5 +410,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-07T07:03:35.144Z"
+  "updatedAt": "2026-12-07T11:07:39.596Z"
 }
