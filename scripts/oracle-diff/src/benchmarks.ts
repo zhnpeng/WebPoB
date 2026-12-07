@@ -5434,7 +5434,7 @@ Historic
 function kernelMechanismGolden(
   id: string, game: GameId, title: string, className: string, classId: number,
   nodes: string, skill: string, skillId: string, customMods: string,
-  items: Array<{ slot: string; text: string }> = [], ascendancy = 'None',
+  items: Array<{ slot: string; text: string }> = [], ascendancy = 'None', configInputs = '',
 ): OracleBenchmarkCase {
   const poe2 = game === 'poe2';
   const root = poe2 ? 'PathOfBuilding2' : 'PathOfBuilding';
@@ -5450,12 +5450,23 @@ function kernelMechanismGolden(
 ${item.text}
 </Item>`).join('\n')}
 <ItemSet id="1">${items.map((item, index) => `<Slot name="${item.slot}" itemId="${index + 1}"/>`).join('')}</ItemSet></Items>
-<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="${escape(customMods)}"/></ConfigSet></Config>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="${escape(customMods)}"/>${configInputs}</ConfigSet></Config>
 </${root}>` };
 }
 const KERNEL_BOW = { slot: 'Weapon 1', text: 'Rarity: RARE\nConversion Probe\nRecurve Bow\nImplicits: 0' };
 const KERNEL_MAUL = { slot: 'Weapon 1', text: 'Rarity: RARE\nStrength Probe\nDriftwood Maul\nImplicits: 0' };
+const PHYSICAL_EHP_PROBE = '<Input name="enemyIsBoss" string="None"/><Input name="enemyPhysicalDamage" number="1000"/>' +
+  '<Input name="enemyLightningDamage" number="0"/><Input name="enemyColdDamage" number="0"/>' +
+  '<Input name="enemyFireDamage" number="0"/><Input name="enemyChaosDamage" number="0"/>' +
+  '<Input name="enemyCritChance" number="0"/><Input name="enemyDamageType" string="Spell"/>';
 ORACLE_BENCHMARKS.push(
+  kernelMechanismGolden('poe1_ehp_lucky_block_recovery', 'poe1',
+    'PoE 1 — Lucky block with finite life recovery', 'Witch', 3, '54447', 'Fireball', 'Fireball',
+    '+2000 to maximum Life\n+40% Chance to Block Spell Damage\nChance to Block is Lucky\nRecover 30 Life when you Block',
+    [], 'None', PHYSICAL_EHP_PROBE),
+  kernelMechanismGolden('poe2_ehp_spell_evasion', 'poe2',
+    'PoE 2 — Spell hits use evasion', 'Witch', 1, '54447', 'Bone Cage', 'BoneCage',
+    '+2000 to maximum Life\n+10000 to Evasion Rating', [], 'None', PHYSICAL_EHP_PROBE),
   kernelMechanismGolden('poe1_kernel_f1_cross_attribute_per_stat', 'poe1',
     'PoE 1 — Cross-attribute Intelligence to Strength two-pass evaluation',
     'Witch', 3, '54447', 'Fireball', 'Fireball',

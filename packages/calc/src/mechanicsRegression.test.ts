@@ -45,7 +45,7 @@ import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } fr
 import { runCalcSetup } from './calcSetup.js';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { buildPoe2ConversionMatrix, convertDamage, DMG_BIT } from './damageConversion.js';
-import { computeDeflectChance, computeIncomingEvadeChance } from './calcDefence.js';
+import { computeDeflectChance, computeIncomingEvadeChance, runCalcDefence } from './calcDefence.js';
 import { evaluatePersistentBuffAndStanceSkills } from './multiPartAndMetaRuntime.js';
 import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
 import { computeMinionGroupOffence } from './minionOffenceEngine.js';
@@ -53,6 +53,21 @@ import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { countPoe2EquipmentAugments, resolveItemEffectiveStats } from './localItem.js';
 import { parseModLines } from './modParser.js';
 import { scaleModNumericValue } from './equipmentAndFlasks.js';
+
+describe('Effective hit pool', () => {
+  it.each(['poe1', 'poe2'] as const)('uses %s spell evasion rules for repeated spell hits', game => {
+    const build = createEmptyBuild(game);
+    build.config.rawInputs = {
+      enemyDamageType: 'Spell', enemyPhysicalDamage: 100, enemyFireDamage: 0,
+      enemyColdDamage: 0, enemyLightningDamage: 0, enemyChaosDamage: 0, enemyCritChance: 0,
+    };
+    const setup = runCalcSetup(build);
+    setup.db.addMods(parseModLines(['+10000 to Evasion Rating'], 'Synthetic', { game }));
+    const out = runCalcDefence(build, setup).defence;
+    const hitChance = game === 'poe2' ? 1 - out.evadeChance / 100 : 1;
+    expect(out.effectiveHitPool).toBe(Math.round(out.lifeUnreserved / hitChance));
+  });
+});
 
 describe('Conversion hardening mechanism regressions', () => {
   const cmod = (name: string, value: number | boolean, type: CompiledGemMod['type'] = 'BASE'): CompiledGemMod =>
