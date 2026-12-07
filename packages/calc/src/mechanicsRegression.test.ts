@@ -10680,5 +10680,307 @@ Implicits: 2
       expect(gemOff.offence.totalDps).toBe(plain.offence.totalDps);
       expect(gemOff.defence.maxPhysHitTaken).toBe(plain.defence.maxPhysHitTaken);
     });
+
+    it('PoE 1 & PoE 2 Attack Speed Multiplier transparency, Action Speed provenance, Trauma 100% base speed & special speed breakdowns (Issue #12)', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      for (const game of ['poe1', 'poe2'] as const) {
+        registerGemsData(
+          game,
+          JSON.parse(fs.readFileSync(path.join(dataDir, `${game}-gems.json`), 'utf8')) as CompactGemsPayload,
+        );
+        registerBaseItems(
+          JSON.parse(fs.readFileSync(path.join(dataDir, `${game}-bases.json`), 'utf8')) as CompactBaseItemsPayload,
+        );
+      }
+
+      // 1. PoE 1 Tornado Shot (80% base attack speed) with 2.20 APS Spine Bow (1.40 base + 57% local AS),
+      //    16% more Gloves, Awakened Vicious Projectiles (-10% less), Boots 6% Action Speed, and Tailwind (+8% Action Speed).
+      const makeTsSpeedBuild = (opts?: {
+        tailwind?: boolean;
+        onslaught?: boolean;
+        frenzy?: boolean;
+        momentum?: boolean;
+        boots?: boolean;
+      }): Build => {
+        const base = createSamplePoe1Build();
+        const items: Record<string, Item> = {
+          bow: {
+            id: 'bow',
+            name: 'Gale Spine',
+            baseName: 'Spine Bow',
+            rarity: 'RARE',
+            slotType: 'Weapon 1',
+            quality: 30,
+            localStatsPrecomputed: false,
+            weaponStats: {
+              weaponType: 'Bow',
+              twoHanded: true,
+              physicalMin: 38,
+              physicalMax: 115,
+              attacksPerSecond: 1.4,
+              critChance: 6.5,
+            },
+            implicits: ['8% increased Attack Speed'],
+            explicits: [
+              '200% increased Physical Damage',
+              'Adds 40 to 80 Physical Damage',
+              '19% increased Attack Speed',
+              '30% increased Attack Speed',
+            ],
+          },
+          gloves: {
+            id: 'gloves',
+            name: 'Storm Grip',
+            baseName: 'Gripped Gloves',
+            rarity: 'RARE',
+            slotType: 'Gloves',
+            quality: 20,
+            implicits: [],
+            explicits: [
+              'Socketed Gems are Supported by Level 25 Faster Attacks Support',
+              'Socketed Gems have 16% more Attack and Cast Speed',
+              '14% increased Attack Speed',
+            ],
+          },
+          boots: {
+            id: 'boots',
+            name: 'Phantom Stride',
+            baseName: 'Phantom Boots',
+            rarity: 'RARE',
+            slotType: 'Boots',
+            quality: 20,
+            implicits: ['6% increased Action Speed'],
+            explicits: [],
+          },
+        };
+        const gems = [
+          { instanceId: 'ts', gemId: 'poe1_tornadoshot', level: 20, quality: 20, enabled: true },
+          { instanceId: 'avp', gemId: 'poe1_supportawakenedviciousprojectiles', level: 6, quality: 20, enabled: true },
+          ...(opts?.momentum !== false
+            ? [{ instanceId: 'mom', gemId: 'poe1_supportmomentum', level: 1, quality: 0, enabled: true }]
+            : []),
+        ];
+        return {
+          ...base,
+          level: 95,
+          classId: 'Ranger',
+          ascendancyId: 'Deadeye',
+          tree: { ...base.tree, allocatedNodeIds: [] },
+          items,
+          equipped: {
+            'Weapon 1': 'bow',
+            Gloves: 'gloves',
+            ...(opts?.boots !== false ? { Boots: 'boots' } : {}),
+          },
+          mainSkillGroupId: 'sg_ts',
+          skills: [{ id: 'sg_ts', label: 'Tornado Shot', slot: 'Gloves', enabled: true, gems }],
+          config: {
+            ...base.config,
+            buffTailwind: opts?.tailwind ?? true,
+            onslaught: opts?.onslaught ?? true,
+            useFrenzyCharges: opts?.frenzy ?? true,
+            frenzyCharges: 3,
+            rawInputs: {
+              ...(opts?.tailwind ?? true ? { buffTailwind: true } : {}),
+              ...(opts?.onslaught ?? true ? { buffOnslaught: true } : {}),
+              ...(opts?.frenzy ?? true ? { useFrenzyCharges: true, frenzyCharges: 3 } : {}),
+            },
+          },
+        };
+      };
+
+      const combatRes = calculateBuild(makeTsSpeedBuild());
+      const combatRow = combatRes.breakdowns.find((r) => r.label === 'Attack Speed');
+      expect(combatRow).toBeDefined();
+      // Spine Bow 1.40 * (1 + 8% + 19% + 30%) = 2.198 ≈ 2.20 -> × 80% = 1.76
+      expect(combatRow!.base).toBeCloseTo(1.76, 2);
+      expect(combatRow!.note).toContain('Weapon Base APS 2.20 × Skill Attack Speed 80% = 1.76 /s');
+      expect(combatRow!.note).toContain('Action Speed ×1.14 (+14%, excluded from in-game sheet)');
+      expect(combatRow!.noteZh).toContain('武器基础攻速 2.20 × 技能攻击速度效用 80% = 1.76 /s');
+      expect(combatRow!.noteZh).toContain('行动速度 ×1.14（+14%，游戏内站街面板不计入）');
+      expect(combatRow!.noteZhTw).toContain('武器基礎攻速 2.20 × 技能攻擊速度效用 80% = 1.76 /s');
+      expect(combatRow!.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Weapon Base APS', type: 'BASE', value: '2.20 /s' }),
+          expect.objectContaining({
+            source: 'Skill Base Attack Speed: Tornado Shot',
+            type: 'BASE',
+            value: '×80% (→1.76 /s)',
+          }),
+          expect.objectContaining({
+            source: 'Item (Boots): Phantom Stride [Implicit] (Action Speed)',
+            type: 'MORE',
+            value: 6,
+          }),
+          expect.objectContaining({ source: 'Tailwind (Action Speed)', type: 'MORE', value: 8 }),
+        ]),
+      );
+      expect(combatRow!.sources.some((s) => s.source === 'Action Speed (Tailwind / Boots)')).toBe(false);
+
+      // Disabling combat-only buffs (Tailwind, Onslaught, Frenzy, Momentum) drops APS cleanly
+      const hideoutRes = calculateBuild(
+        makeTsSpeedBuild({ tailwind: false, onslaught: false, frenzy: false, momentum: false }),
+      );
+      expect(hideoutRes.offence.speed).toBeLessThan(combatRes.offence.speed * 0.72);
+      const hideoutRow = hideoutRes.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(hideoutRow.note).toContain('Action Speed ×1.06 (+6%, excluded from in-game sheet)');
+      expect(hideoutRow.sources.some((s) => s.source.includes('Tailwind'))).toBe(false);
+
+      // 2. PoE 1 Trauma Support on a 100% base-speed strike (Glacial Hammer, asm omitted -> 1.0, NOT 0.85!)
+      const makeTraumaBuild = (customMods = ''): Build => {
+        const base = createSamplePoe1Build();
+        const mace: Item = {
+          id: 'mace',
+          name: 'Iron Breaker',
+          baseName: 'Behemoth Mace',
+          rarity: 'RARE',
+          slotType: 'Weapon 1',
+          quality: 20,
+          localStatsPrecomputed: false,
+          weaponStats: {
+            weaponType: 'Mace',
+            twoHanded: false,
+            physicalMin: 40,
+            physicalMax: 80,
+            attacksPerSecond: 1.35,
+            critChance: 5,
+          },
+          implicits: [],
+          explicits: ['150% increased Physical Damage', '20% increased Attack Speed'],
+        };
+        return {
+          ...base,
+          level: 90,
+          classId: 'Marauder',
+          ascendancyId: 'Juggernaut',
+          tree: { ...base.tree, allocatedNodeIds: [] },
+          items: { mace },
+          equipped: { 'Weapon 1': 'mace' },
+          mainSkillGroupId: 'sg_gh',
+          skills: [
+            {
+              id: 'sg_gh',
+              label: 'Glacial Hammer',
+              enabled: true,
+              gems: [
+                { instanceId: 'gh', gemId: 'poe1_glacialhammer', level: 20, quality: 0, enabled: true },
+                { instanceId: 'tr', gemId: 'poe1_supporttrauma', level: 20, quality: 0, enabled: true },
+              ],
+            },
+          ],
+          config: {
+            ...base.config,
+            customMods: `Hits can't be Evaded\n${customMods}`.trim(),
+          },
+        };
+      };
+      const ghTrauma = calculateBuild(makeTraumaBuild());
+      const ghTraumaSlow = calculateBuild(makeTraumaBuild('15% less Attack Speed'));
+      // 1.0 vs 0.85 base attack speed increases BOTH attack rate (+17.6%) and sustainable Trauma stacks per hit!
+      expect(ghTrauma.offence.averageHit).toBeGreaterThan(ghTraumaSlow.offence.averageHit * 1.07);
+      expect(ghTrauma.offence.totalDps / ghTraumaSlow.offence.totalDps).toBeGreaterThan(1.25);
+
+      // 3. Action Speed Floor override (100% floor under Chill -15%)
+      const floorBuild = makeTsSpeedBuild({ tailwind: false, boots: false });
+      floorBuild.config.customMods =
+        '15% reduced Action Speed\nAction Speed cannot be modified to below Base Value';
+      const floorRes = calculateBuild(floorBuild);
+      const floorRow = floorRes.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(floorRow.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Action Speed Floor', type: 'OVERRIDE', value: '100%' }),
+        ]),
+      );
+
+      // 4. Wilma's Requital (Cast Speed increases apply to Attack Speed; Cast Speed MORE does not)
+      const wilmaBuild = makeTsSpeedBuild({ tailwind: false, onslaught: false, frenzy: false, momentum: false });
+      wilmaBuild.config.customMods =
+        'Increases and Reductions to Cast Speed apply to Attack Speed\n30% increased Cast Speed\n20% more Cast Speed';
+      const wilmaRes = calculateBuild(wilmaBuild);
+      const wilmaRow = wilmaRes.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(wilmaRow.sources.some((s) => s.type === 'INC' && s.value === 30)).toBe(true);
+      expect(wilmaRow.sources.some((s) => s.type === 'MORE' && s.value === 20)).toBe(false);
+
+      // 5. Trap Throwing Speed breakdown uses Trap Base Throw Rate + TrapThrowingSpeed sources
+      const trapBase = createSamplePoe1Build();
+      const trapRes = calculateBuild({
+        ...trapBase,
+        tree: { ...trapBase.tree, allocatedNodeIds: [] },
+        items: {},
+        equipped: {},
+        mainSkillGroupId: 'sg_trap',
+        skills: [
+          {
+            id: 'sg_trap',
+            label: 'Explosive Trap',
+            enabled: true,
+            gems: [{ instanceId: 'et', gemId: 'poe1_explosivetrap', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        config: {
+          ...trapBase.config,
+          customMods: '40% increased Trap Throwing Speed',
+        },
+      });
+      const trapRow = trapRes.breakdowns.find((r) => r.label === 'Cast Speed')!;
+      expect(trapRow.base).toBeCloseTo(1.67, 2);
+      expect(trapRow.incPct).toBe(40);
+      expect(trapRow.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Trap Base Throw Rate', type: 'BASE' }),
+          expect.objectContaining({ type: 'INC', value: 40 }),
+        ]),
+      );
+
+      // 6. PoE 2 Rain of Arrows (80% base attack speed) shows Weapon Base APS × Skill Attack Speed 80%
+      const poe2Base = createSamplePoe2Build();
+      const poe2Bow: Item = {
+        id: 'p2bow',
+        name: 'Ash Bow',
+        baseName: 'Shortbow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        weaponStats: {
+          weaponType: 'Bow',
+          twoHanded: true,
+          physicalMin: 20,
+          physicalMax: 40,
+          attacksPerSecond: 1.25,
+          critChance: 5,
+        },
+        implicits: [],
+        explicits: ['50% increased Physical Damage'],
+      };
+      const poe2Res = calculateBuild({
+        ...poe2Base,
+        tree: { ...poe2Base.tree, allocatedNodeIds: [] },
+        items: { p2bow: poe2Bow },
+        equipped: { 'Weapon 1': 'p2bow' },
+        mainSkillGroupId: 'sg_p2roa',
+        skills: [
+          {
+            id: 'sg_p2roa',
+            label: 'Rain of Arrows',
+            enabled: true,
+            gems: [{ instanceId: 'roa', gemId: 'poe2_rainofarrows', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+      });
+      const poe2Row = poe2Res.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(poe2Row.base).toBeCloseTo(1.0, 2);
+      expect(poe2Row.note).toContain('Weapon Base APS 1.25 × Skill Attack Speed 80% = 1.00 /s');
+      expect(poe2Row.noteZh).toContain('武器基础攻速 1.25 × 技能攻击速度效用 80% = 1.00 /s');
+      expect(poe2Row.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Weapon Base APS', type: 'BASE', value: '1.25 /s' }),
+          expect.objectContaining({
+            source: 'Skill Base Attack Speed: Rain of Arrows',
+            type: 'BASE',
+            value: '×80% (→1.00 /s)',
+          }),
+        ]),
+      );
+    });
   });
 });

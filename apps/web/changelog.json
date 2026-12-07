@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.6.4",
+    "date": "2026-12-07",
+    "notes": {
+      "zh-CN": [
+        "攻击/施法速度计算明细全面透明化（含技能攻击速度效用与逐条行动速度来源）：「攻击速度」明细现在显式拆分展示「武器基础攻速 × 技能攻击速度效用（如龙卷射击 80%）= 技能有效基础攻速」，并逐条列出各行动速度来源（鞋履基底、顺风、图腾行动速度、下限/上限覆盖等）且在顶部公式说明标注游戏内站街面板不计入行动速度",
+        "速度来源追踪多场景对齐计算引擎：修复威尔玛的报应（施法速度套用攻击速度）、陷阱投掷速度、地雷投掷速度、技能攻击时间倍率及冷却/触发上限在「攻击/施法速度」明细中的来源遗漏与反推基础攻速失真问题，同时支持简中/繁中/英文全量本地化与分类筛选",
+        "修复非碎骨打击类创伤辅助技能的可持续创伤层数默认攻速倍率偏差（100% 基础攻速技能不再误按 85% 计算），并统一补齐 PoE 1 / PoE 2 多阶段技能与数据导出脚本的攻速效用边界处理"
+      ],
+      "zh-TW": [
+        "攻擊／施放速度計算明細全面透明化（含技能攻擊速度效用與逐條行動速度來源）：「攻擊速度」明細現在顯式拆分展示「武器基礎攻速 × 技能攻擊速度效用（如龍捲射擊 80%）= 技能有效基礎攻速」，並逐條列出各行動速度來源（鞋子基底、順風、圖騰行動速度、下限／上限覆蓋等）且於頂部公式說明標註遊戲內面板不計入行動速度",
+        "速度來源追蹤多場景對齊計算引擎：修復威爾瑪的報應（施放速度套用攻擊速度）、陷阱投擲速度、地雷投擲速度、技能攻擊時間倍率及冷卻／觸發上限於「攻擊／施放速度」明細中的來源遺漏與反推基礎攻速失真問題，同時支援簡中／繁中／英文全量本地化與分類篩選",
+        "修復非碎骨打擊類創傷輔助技能的可持續創傷層數預設攻速倍率偏差（100% 基礎攻速技能不再誤按 85% 計算），並統一補齊 PoE 1 ／ PoE 2 多階段技能與資料匯出腳本的攻速效用邊界處理"
+      ],
+      "en": [
+        "Transparent Attack / Cast Speed Breakdown with Skill Attack Speed Multiplier & Individual Action Speed Sources: Attack Speed breakdown now explicitly displays Weapon Base APS × Skill Base Attack Speed (e.g. Tornado Shot 80%) = Effective Base APS, lists each real Action Speed source (Boots implicit, Tailwind, Totem Action Speed, Floor/Cap overrides), and notes that PoE's in-game sheet excludes Action Speed",
+        "Exact Speed Provenance Parity Across Mechanics: aligned Attack/Cast Speed breakdown queries with the engine for Wilma's Requital (Cast Speed applying to Attack Speed), Trap Throwing Speed, Mine Laying Speed, SkillAttackTime multipliers, special hit-rate stages, and Cooldown/Trigger caps across EN/ZH-CN/ZH-TW",
+        "Fixed Trauma Support sustainable stack attack-speed default for non-Boneshatter 100% base-speed strike skills (no longer defaulting to 0.85 when gem asm is omitted) and aligned multi-part / PoE 2 Infernal Cry / gem export script attackSpeedMultiplier handling"
+      ]
+    }
+  },
+  {
     "version": "0.6.3",
     "date": "2026-12-07",
     "notes": {

@@ -6321,4 +6321,105 @@ Enemies within 3 metres are Scorched
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe1_tornadoshot_80pct_asm_boots_tailwind',
+    title: 'PoE 1: Tornado Shot (80% Base Attack Speed) + 2.20 APS Bow + 8L Gloves + Boots 6% & Tailwind 8% Action Speed',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="95" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="Deadeye" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="2" ascendClassId="2" nodes=""/></Tree>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" slot="Gloves" label="Tornado Shot">
+        <Gem gemId="Metadata/Items/Gems/SkillGemTornadoShot" skillId="TornadoShot" nameSpec="Tornado Shot" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemViciousProjectilesPlus" skillId="SupportAwakenedViciousProjectiles" nameSpec="Awakened Vicious Projectiles" level="6" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemOnslaught" skillId="SupportMomentum" nameSpec="Momentum" level="1" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Gale Spine
+Spine Bow
+Quality: 30
+Implicits: 1
+8% increased Attack Speed
+200% increased Physical Damage
+Adds 40 to 80 Physical Damage
+19% increased Attack Speed
+30% increased Attack Speed
++230 to Accuracy Rating
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Storm Grip
+Gripped Gloves
+Quality: 20
+Implicits: 0
+Socketed Gems are Supported by Level 25 Faster Attacks Support
+Socketed Gems have 16% more Attack and Cast Speed
+14% increased Attack Speed
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Phantom Stride
+Phantom Boots
+Quality: 20
+Implicits: 1
+6% increased Action Speed
+    </Item>
+    <ItemSet id="1" title="Default">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Gloves" itemId="2"/>
+      <Slot name="Boots" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="buffTailwind" boolean="true"/>
+      <Input name="buffOnslaught" boolean="true"/>
+      <Input name="useFrenzyCharges" boolean="true"/>
+      <Input name="frenzyCharges" number="3"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_glacial_hammer_trauma_100pct_asm',
+    title: 'PoE 1: Glacial Hammer (100% Base Attack Speed) + Trauma Support Sustainable Stacks Parity',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="Juggernaut" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="1" ascendClassId="1" nodes=""/></Tree>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" label="Glacial Hammer">
+        <Gem gemId="Metadata/Items/Gems/SkillGemGlacialHammer" skillId="GlacialHammer" nameSpec="Glacial Hammer" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemTrauma" skillId="SupportTrauma" nameSpec="Trauma" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Iron Breaker
+Behemoth Mace
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+20% increased Attack Speed
+Hits can't be Evaded
+    </Item>
+    <ItemSet id="1" title="Default">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 );

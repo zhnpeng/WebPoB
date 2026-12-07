@@ -82,7 +82,7 @@ export function classifyBreakdownSourceCategory(rawSource: string): BreakdownSou
   ) {
     return 'auras';
   }
-  if (/^(?:Support:|Skill:|Snipe|Channelled Snipe|Uptime Scaled)/i.test(s)) {
+  if (/^(?:Support:|Skill:|Skill Base |Fixed Skill Base|Trap Base |Mine Base |Snipe|Channelled Snipe|Uptime Scaled)/i.test(s)) {
     return 'skills';
   }
   return 'config';
@@ -94,6 +94,11 @@ export function extractBreakdownSortValue(src: { type: ModType; value: number | 
     return Number.isFinite(src.value) ? Math.abs(src.value) : 0;
   }
   const str = String(src.value);
+  // Handle multiplier strings like `×80% (→1.76 /s)` -> impact distance from 100%
+  const multPctMatch = str.match(/^×(\d+(?:\.\d+)?)%/);
+  if (multPctMatch) {
+    return Math.abs(Number(multPctMatch[1]) - 100);
+  }
   // Handle scaled range strings like `12–24 (→24–47)` -> prefer scaled right-hand average
   const arrowMatch = str.match(/→\s*([+-]?\d+(?:\.\d+)?)\s*[–-]\s*([+-]?\d+(?:\.\d+)?)/);
   if (arrowMatch) {
@@ -161,7 +166,17 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'skill base damage': ['技能基础伤害', 'Skill Base Damage', '技能基礎傷害'],
   'unarmed base damage': ['空手基础伤害', 'Unarmed Base Damage', '空手基礎傷害'],
   'weapon / skill base aps': ['武器 / 技能基础攻速', 'Weapon / Skill Base APS', '武器 / 技能基礎攻速'],
+  'weapon base aps': ['武器基础攻速', 'Weapon Base APS', '武器基礎攻速'],
+  'dual wield base aps': ['双持武器基础攻速', 'Dual Wield Base APS', '雙持武器基礎攻速'],
+  'fixed skill base aps': ['技能固定基础攻速', 'Fixed Skill Base APS', '技能固定基礎攻速'],
+  'unarmed base aps': ['空手基础攻速', 'Unarmed Base APS', '空手基礎攻速'],
+  'skill base attack rate': ['技能基础攻速', 'Skill Base Attack Rate', '技能基礎攻速'],
+  'trap base throw rate': ['陷阱基础投掷速度', 'Trap Base Throw Rate', '陷阱基礎投擲速度'],
+  'mine base throw rate': ['地雷基础投掷速度', 'Mine Base Throw Rate', '地雷基礎投擲速度'],
   'skill base cast rate': ['技能基础施法速度', 'Skill Base Cast Rate', '技能基礎施放速度'],
+  'action speed floor': ['行动速度下限', 'Action Speed Floor', '行動速度下限'],
+  'action speed cap': ['行动速度上限', 'Action Speed Cap', '行動速度上限'],
+  'temporal chains': ['时空锁链', 'Temporal Chains', '時空鎖鏈'],
   'action speed (tailwind / boots)': [
     '行动速度（顺风 / 鞋履）',
     'Action Speed (Tailwind / Boots)',
@@ -234,6 +249,7 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
 
 const PREFIX_PROVENANCE_LABELS: ReadonlyArray<[string, [string, string, string]]> = [
   ['Support: ', ['辅助宝石', 'Support', '輔助寶石']],
+  ['Skill Base Attack Speed: ', ['技能攻击速度效用', 'Skill Base Attack Speed', '技能攻擊速度效用']],
   ['Skill: ', ['主动技能', 'Skill', '主動技能']],
   ['Tree: ', ['天赋', 'Tree', '天賦']],
   ['Mastery: ', ['专精', 'Mastery', '專精']],
@@ -558,6 +574,28 @@ function peelTrailingProvenanceSuffixes(
       core = core.slice(0, mElExp.index).trimEnd();
       continue;
     }
+    const mActionSpd = core.match(/\s*\(Action Speed\)$/i);
+    if (mActionSpd) {
+      localizedSuffixes.unshift(uiText(locale, '（行动速度）', ' (Action Speed)', '（行動速度）'));
+      core = core.slice(0, mActionSpd.index).trimEnd();
+      continue;
+    }
+    const mTotemActionSpd = core.match(/\s*\(Totem Action Speed\)$/i);
+    if (mTotemActionSpd) {
+      localizedSuffixes.unshift(
+        uiText(locale, '（图腾行动速度）', ' (Totem Action Speed)', '（圖騰行動速度）'),
+      );
+      core = core.slice(0, mTotemActionSpd.index).trimEnd();
+      continue;
+    }
+    const mSkillAtkTime = core.match(/\s*\(Skill Attack Time\)$/i);
+    if (mSkillAtkTime) {
+      localizedSuffixes.unshift(
+        uiText(locale, '（技能攻击时间）', ' (Skill Attack Time)', '（技能攻擊時間）'),
+      );
+      core = core.slice(0, mSkillAtkTime.index).trimEnd();
+      continue;
+    }
     const mQuality = core.match(/\s*\(Quality\)$/i);
     if (mQuality) {
       localizedSuffixes.unshift(uiText(locale, '（品质）', ' (Quality)', '（品質）'));
@@ -644,6 +682,7 @@ function localizeCoreSource(
       const rest = core.slice(prefix.length).trim();
       const isGemPrefixed =
         prefix === 'Support: ' ||
+        prefix === 'Skill Base Attack Speed: ' ||
         prefix === 'Skill: ' ||
         prefix === 'Aura/Buff: ' ||
         prefix === 'Aura: ' ||

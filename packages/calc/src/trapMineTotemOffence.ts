@@ -86,6 +86,59 @@ export interface SkillCadenceInput {
   activeLevel: number;
   hollowBellInput: HollowBellInput | undefined;
 }
+export interface SpeedBreakdownMeta {
+  /** Base attack/cast/throw rate BEFORE `skillAttackSpeedMultiplier` and flat base speed time. */
+  rawBaseSpeed: number;
+  baseSpeedKind:
+    | 'weapon'
+    | 'dual_wield'
+    | 'fixed_attack'
+    | 'unarmed'
+    | 'non_weapon_attack'
+    | 'cast_override'
+    | 'trap'
+    | 'mine'
+    | 'spell';
+  /** Active skill attack speed multiplier actually applied to base rate (e.g. `0.8` for Tornado Shot 80%). */
+  skillAttackSpeedMultiplier: number;
+  /** Flat base attack/cast time modifier (`BASE` `Speed`, seconds). */
+  flatBaseSpeedTime: number;
+  /** Effective base rate (`1 / baseTimeSec`) AFTER `skillAttackSpeedMultiplier` & flat base time, BEFORE INC/MORE/ActionSpeed. */
+  effectiveBaseSpeed: number;
+  /** Stat names queried for INC/MORE speed. */
+  speedStatNames: string[];
+  /** ModFlags queried for INC speed (e.g. includes Cast/Spell for Wilma's Requital, Melee for Multistrike). */
+  speedQueryFlags: number;
+  /** ModFlags queried for MORE speed. */
+  speedMoreQueryFlags: number;
+  /** Total INC% speed applied (including special hit-rate INC). */
+  speedInc: number;
+  /** Extra skill-specific hit-rate INC% (e.g. Winter Orb stages). */
+  hitRateIncPct: number;
+  /** Total MORE speed multiplier applied BEFORE Action Speed. */
+  speedMore: number;
+  /** Extra skill-specific hit-rate MORE multiplier (e.g. Winter Orb channelling). */
+  hitRateMoreMult: number;
+  /** Extra flat `TotalAttackTime` / `TotalCastTime` added after scaling (seconds). */
+  extraTotalTimeSec: number;
+  /** `SkillAttackTime` MORE divisor (`1` when unused). */
+  skillTimeDiv: number;
+  /** Action Speed multiplier applied (`TotemActionSpeed` for PoE 1 totems, else `calcActionSpeedMod`). */
+  actionSpeedMult: number;
+  /** Whether Action Speed came from `TotemActionSpeed`. */
+  isTotemActionSpeed: boolean;
+  /** Whether final speed was capped by cooldown (`effCooldown`). */
+  isCooldownCapped: boolean;
+  /** Whether final speed was adjusted by PoE 2 Crossbow reload cycle. */
+  isCrossbowReloadAdjusted: boolean;
+  /** Trigger rate (CoC / CwS / Snipe / Martial Artist bells), if triggered. */
+  triggerRate?: number;
+  /** Effective cooldown in seconds, if any. */
+  effCooldown?: number;
+  /** Active skill English display name. */
+  activeSkillName: string;
+}
+
 export interface SkillCadenceResult {
   speedExact: number;
   effCooldown: number | undefined;
@@ -97,6 +150,7 @@ export interface SkillCadenceResult {
   isTrapSkill: boolean;
   isMineSkill: boolean;
   triggerRate: number | undefined;
+  speedBreakdownMeta: SpeedBreakdownMeta;
 }
 export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResult {
   const {
@@ -304,10 +358,17 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
 
   const flatBaseSpeedTime = skillDb.sum('BASE', 'Speed', flags, kwFlags);
   let baseTimeSec: number;
+  let baseSpeedKind: SpeedBreakdownMeta['baseSpeedKind'] = 'spell';
+  let rawBaseSpeed = 0;
+  let appliedAtkSpeedMult = 1;
   if (isMineSkill) {
     baseTimeSec = 0.3;
+    baseSpeedKind = 'mine';
+    rawBaseSpeed = 1 / 0.3;
   } else if (isTrapSkill) {
     baseTimeSec = 0.6;
+    baseSpeedKind = 'trap';
+    rawBaseSpeed = 1 / 0.6;
   } else if (isAttack) {
     if (build.game === 'poe2' && Boolean(activeSkillData?.castTimeOverridesAttackTime)) {
       let localWepSpdInc = 0;
@@ -324,14 +385,35 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
         }
       }
       baseTimeSec = (activeDef.castTime ?? 1) / Math.max(0.1, 1 + localWepSpdInc / 100);
+      baseSpeedKind = 'cast_override';
+      rawBaseSpeed = baseTimeSec > 0 ? 1 / baseTimeSec : 0;
     } else if (skillFixedAttackTimeMs !== undefined) {
       baseTimeSec = skillFixedAttackTimeMs / 1000 / Math.max(0.05, resolvedAtkSpeedMult) + flatBaseSpeedTime;
+      baseSpeedKind = 'fixed_attack';
+      rawBaseSpeed = 1000 / skillFixedAttackTimeMs;
+      appliedAtkSpeedMult = resolvedAtkSpeedMult;
     } else {
       baseTimeSec = 1 / Math.max(0.05, weaponBaseAps * resolvedAtkSpeedMult) + flatBaseSpeedTime;
+      baseSpeedKind = isNonWeaponAttack
+        ? 'non_weapon_attack'
+        : (build.game === 'poe2' && isUnarmedConcoction) || (!weaponStats && !mainWeaponStats)
+          ? 'unarmed'
+          : isDualWield &&
+              mainWeaponStats &&
+              offWeaponStats &&
+              !forceMainHand &&
+              !(build.game === 'poe1' && skillDb.flag('UseOffhandAttackSpeed', flags, kwFlags))
+            ? 'dual_wield'
+            : 'weapon';
+      rawBaseSpeed = weaponBaseAps;
+      appliedAtkSpeedMult = resolvedAtkSpeedMult;
     }
   } else {
     baseTimeSec = (activeDef.castTime ?? 0.75) + flatBaseSpeedTime;
+    baseSpeedKind = 'spell';
+    rawBaseSpeed = 1 / Math.max(0.001, activeDef.castTime ?? 0.75);
   }
+  const effectiveBaseSpeed = baseTimeSec > 0 ? 1 / baseTimeSec : 0;
   const hasMultistrikeSup =
     compatibleSupportNames.has('multistrike') ||
     compatibleSupportNames.has('awakened multistrike') ||
@@ -367,6 +449,16 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
         keywordFlags: 0, source: 'Onslaught' });
     }
   }
+  const speedStatNames =
+    build.game === 'poe1' && isMineSkill
+      ? ['MineLayingSpeed']
+      : build.game === 'poe1' && isTrapSkill
+        ? ['TrapThrowingSpeed']
+        : isMineSkill
+          ? ['Speed', 'MineLayingSpeed']
+          : isTrapSkill
+            ? ['Speed', 'TrapThrowingSpeed']
+            : ['Speed'];
   const speedInc =
     (build.game === 'poe1' && isMineSkill
       ? skillDb.sum('INC', 'MineLayingSpeed', speedQueryFlags, kwFlags)
@@ -449,7 +541,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       skillDb.addMod({ name: 'ActionSpeed', type: 'INC', value: twVal, flags: 0, keywordFlags: 0, source: 'Tailwind' });
     }
   }
-  const actionSpeedMult = build.game === 'poe1' && (proxyKwFlags & KeywordFlag.Totem) !== 0
+  const isTotemActionSpeed = build.game === 'poe1' && (proxyKwFlags & KeywordFlag.Totem) !== 0;
+  const actionSpeedMult = isTotemActionSpeed
     ? Math.max(0.01, 1 + skillDb.sum('INC', 'TotemActionSpeed') / 100)
     : calcActionSpeedMod(skillDb, build.game, flags, kwFlags);
   let speedExact = totalUseTimeSec > 0 ? (1 / totalUseTimeSec) * actionSpeedMult : 0;
@@ -488,6 +581,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     supportAddedCooldown +
     Math.max(0, skillDb.sum('BASE', 'CooldownTime', flags, kwFlags));
   const effCooldown = rawEffCooldown > 0 ? rawEffCooldown : undefined;
+  let isCooldownCapped = false;
   if (effCooldown && effCooldown > 0 && !specialSkillDmg.bypassCooldown) {
     const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
     const cdRepeats = Math.max(1, 1 + skillDb.sum('BASE', 'RepeatCount', flags, kwFlags));
@@ -496,6 +590,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     const cooldownTime = build.game === 'poe1' && Number(activeSkillData?.storedUses ?? 1) <= 1
       ? Math.ceil(rawCooldownTime / 0.033 - 1e-9) * 0.033 : rawCooldownTime;
     const cdRate = cdRepeats / cooldownTime;
+    if (cdRate < speedExact) isCooldownCapped = true;
     speedExact = Math.min(speedExact, cdRate);
   }
   let triggerRate: number | undefined;
@@ -904,6 +999,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       !effectiveSkillTypeSet.has('grenade')) {
     speedExact = 0;
   }
+  let isCrossbowReloadAdjusted = false;
   if (crossbowBaseReload > 0 && crossbowBoltCount > 0 && speedExact > 0) {
     const noConsumePct = Math.min(
       100,
@@ -923,6 +1019,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
         (1 - instantReloadPct / 100);
       const totalFiringTime = effBolts / speedExact;
       speedExact = effBolts / Math.max(0.01, totalFiringTime + effReloadSec);
+      isCrossbowReloadAdjusted = true;
     }
   }
   // The channel spawns parallel one-use clones. Its clock belongs to the meta
@@ -967,5 +1064,30 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   if (sustainedResonance) speedExact = hollowResonanceTriggerRate(
     skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags),
     (hollowBellInput?.critRate ?? 0) + (hollowBellInput?.focusCritRate ?? 0));
-  return { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance, baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate };
+  const effectiveTriggerRate =
+    triggerRate ?? (sustainedFocus || sustainedResonance ? Math.round(speedExact * 100) / 100 : undefined);
+  const speedBreakdownMeta: SpeedBreakdownMeta = {
+    rawBaseSpeed: hollowFormChannel ? 0.7 : rawBaseSpeed,
+    baseSpeedKind,
+    skillAttackSpeedMultiplier: hollowFormChannel ? 1 : appliedAtkSpeedMult,
+    flatBaseSpeedTime,
+    effectiveBaseSpeed: hollowFormChannel ? 0.7 : effectiveBaseSpeed,
+    speedStatNames,
+    speedQueryFlags,
+    speedMoreQueryFlags,
+    speedInc,
+    hitRateIncPct: specialSkillDmg.hitRateIncPct,
+    speedMore,
+    hitRateMoreMult: isPoe2Flicker ? 1 : specialSkillDmg.hitRateMoreMult,
+    extraTotalTimeSec: extraTotalAttackTime + extraTotalCastTime,
+    skillTimeDiv,
+    actionSpeedMult,
+    isTotemActionSpeed,
+    isCooldownCapped,
+    isCrossbowReloadAdjusted,
+    ...(effectiveTriggerRate !== undefined ? { triggerRate: effectiveTriggerRate } : {}),
+    ...(effCooldown !== undefined ? { effCooldown } : {}),
+    activeSkillName: activeDef.name.en,
+  };
+  return { speedExact, effCooldown, actionSpeedMult, hollowFormChannel, sustainedFocus, sustainedResonance, baseSkillCooldown, isTrapSkill, isMineSkill, triggerRate, speedBreakdownMeta };
 }
