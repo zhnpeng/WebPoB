@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.6.2",
+      "tag": "v0.6.2",
+      "commit": "8382f24",
+      "deploymentId": "a1c4b749-46d8-4ed6-acde-710c241e1010",
+      "previewUrl": "https://a1c4b749.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Full Offence & Damage Source Breakdowns in Calcs, Sheet vs Effective Crit & Accuracy clarity, Tornado Shot secondary projectiles, built-in multi-link item supports UI, Enemy Armour/Evasion preset sync, and linear-time XML feedback sanitizer",
+      "status": "active",
+      "deployedAt": "2026-12-07T00:51:00.871Z"
+    },
+    {
       "version": "0.6.1",
       "tag": "v0.6.1",
       "commit": "3877c85",
@@ -11,7 +22,7 @@
       "previewUrl": "https://a288a71c.webpob.pages.dev",
       "branch": "main",
       "notes": "Searchable workbench base & subtype picker, dynamic prefix/suffix slot expansion (up to 6/6) with base-cap awareness",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-06T15:13:07.296Z"
     },
     {
@@ -366,5 +377,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-06T15:13:07.296Z"
+  "updatedAt": "2026-12-07T00:51:00.871Z"
 }
