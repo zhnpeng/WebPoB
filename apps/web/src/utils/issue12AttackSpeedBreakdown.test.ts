@@ -143,6 +143,19 @@ describe('Issue #12 Attack Speed & Action Speed breakdown source localization', 
     const cocZh = localizeBreakdownSource('Trigger Rate: Cast on Critical Strike', 'zh-CN', 'poe1', ctx);
     expect(cocZh).toContain('触发频率:');
     expect(cocZh).not.toMatch(/Trigger Rate|Cast on Critical Strike/);
+    const cwcZh = localizeBreakdownSource('Trigger Rate: Cast while Channelling', 'zh-CN', 'poe1', ctx);
+    expect(cwcZh).toContain('触发频率:');
+    expect(cwcZh).not.toMatch(/Trigger Rate|Cast while Channelling/);
+    const ssZh = localizeBreakdownSource('Trigger Rate: Spellslinger', 'zh-CN', 'poe1', ctx);
+    expect(ssZh).toContain('触发频率:');
+    expect(ssZh).not.toMatch(/Trigger Rate|Spellslinger/);
+    expect(localizeBreakdownSource('Trigger Rate: Mjölner', 'zh-CN', 'poe1', ctx)).toBe('触发频率: 雷锤');
+    expect(localizeBreakdownSource('Trigger Rate: Mjölner', 'zh-TW', 'poe1', ctx)).toBe('觸發頻率: 雷錘');
+    expect(localizeBreakdownSource("Trigger Rate: Cospri's Malice", 'zh-CN', 'poe1', ctx)).toBe(
+      '触发频率: 卡斯普里的怨恨',
+    );
+    expect(localizeBreakdownSource('Speed Multiplier Reduced to 0%', 'zh-CN', 'poe1', ctx)).toBe('速度倍率归零');
+    expect(localizeBreakdownSource('Speed Multiplier Reduced to 0%', 'zh-TW', 'poe1', ctx)).toBe('速度倍率歸零');
   });
 
   it('classifies speed provenance categories and extracts impact sort weights accurately', () => {

@@ -180,6 +180,11 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'action speed floor': ['行动速度下限', 'Action Speed Floor', '行動速度下限'],
   'action speed cap': ['行动速度上限', 'Action Speed Cap', '行動速度上限'],
   'action speed frozen': ['行动速度归零', 'Action Speed Frozen', '行動速度歸零'],
+  'speed multiplier reduced to 0%': ['速度倍率归零', 'Speed Multiplier Reduced to 0%', '速度倍率歸零'],
+  'mjölner': ['雷锤', 'Mjölner', '雷錘'],
+  mjolner: ['雷锤', 'Mjölner', '雷錘'],
+  "cospri's malice": ['卡斯普里的怨恨', "Cospri's Malice", '卡斯普里的怨恨'],
+  'meta trigger': ['元技能触发', 'Meta Trigger', '元技能觸發'],
   'temporal chains': ['时空锁链', 'Temporal Chains', '時空鎖鏈'],
   'temporal chains on self': ['自身时空锁链', 'Temporal Chains on Self', '自身時空鎖鏈'],
   'temporal chains cap': ['时空锁链上限', 'Temporal Chains Cap', '時空鎖鏈上限'],
@@ -757,11 +762,16 @@ function localizeCoreSource(
           ? localizeSpectreOrCompanionRest(rest, locale, game)
           : isTreePrefixed
             ? localizePassiveNodeName(rest, locale, context)
-            : isGemPrefixed
-              ? localizeGemNameIfKnown(rest, locale, game)
-              : prefix === 'Unique: ' || prefix === 'Animate Guardian: '
-                ? localizeItemNameIfKnown(rest, locale, game, undefined, context)
-                : rest;
+            : prefix === 'Trigger Rate: '
+              ? (() => {
+                  const gemLoc = localizeGemNameIfKnown(rest, locale, game);
+                  return gemLoc !== rest ? gemLoc : localizeItemNameIfKnown(rest, locale, game, undefined, context);
+                })()
+              : isGemPrefixed
+                ? localizeGemNameIfKnown(rest, locale, game)
+                : prefix === 'Unique: ' || prefix === 'Animate Guardian: '
+                  ? localizeItemNameIfKnown(rest, locale, game, undefined, context)
+                  : rest;
       return `${uiText(locale, ...tuple)}: ${localizedRest}`;
     }
   }

@@ -178,17 +178,29 @@ export interface SpeedBreakdownMeta {
   /** Effective bolts fired per reload cycle (only set when `effReloadSec > 0`). */
   crossbowEffBolts?: number;
   /** Replacement trigger rate mode when trigger cadence replaces ordinary self-cast/attack rate. */
-  triggerKind?: 'snipe' | 'cws' | 'coc' | 'hollow_focus' | 'hollow_resonance';
+  triggerKind?:
+    | 'snipe'
+    | 'cws'
+    | 'coc'
+    | 'cwc'
+    | 'spellslinger'
+    | 'weapon_trigger'
+    | 'poe2_meta'
+    | 'hollow_focus'
+    | 'hollow_resonance';
   /** Trigger source gem/mechanic label (English, localized in UI). */
   triggerLabel?: string;
-  /** Trigger rate (CoC / CwS / Snipe / Martial Artist bells), if triggered. */
+  /** Localized trigger source labels (`zh-CN` / `zh-TW`) for formula notes. */
+  triggerLabelZh?: string;
+  triggerLabelZhTw?: string;
+  /** Trigger rate (CoC / CwS / CwC / Spellslinger / Mjolner / Cospri / Snipe / PoE 2 Meta / Martial Artist bells), if triggered. */
   triggerRate?: number;
   /** Raw base cooldown in seconds, if any. */
   effCooldown?: number;
   /** Isolated meta-channel breakdown for PoE 2 Hollow Form channel DPS. */
   hollowFormMeta?: HollowFormSpeedBreakdownMeta;
   /** Explicit zero-speed reason so breakdown avoids unrelated modifiers or synthetic floors. */
-  zeroSpeedReason?: 'instant_buff' | 'no_ammo' | 'zero_action_speed' | 'no_use_time';
+  zeroSpeedReason?: 'instant_buff' | 'no_ammo' | 'zero_action_speed' | 'zero_speed_modifier' | 'no_use_time';
   /** Active skill English display name. */
   activeSkillName: string;
 }
@@ -644,8 +656,14 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   if (build.game === 'poe2' && activeDef.castTime === 0 && effectiveSkillTypeSet.has('noattackorcasttime')) {
     speedExact = 0;
     zeroSpeedReason = 'no_use_time';
+  } else if (baseTimeSec > 0 && combinedSpeedMult <= 0) {
+    speedExact = 0;
+    zeroSpeedReason = 'zero_speed_modifier';
   } else if (actionSpeedMult <= 0 && totalUseTimeSec > 0) {
+    speedExact = 0;
     zeroSpeedReason = 'zero_action_speed';
+  } else if (speedExact <= 0) {
+    zeroSpeedReason = 'no_use_time';
   }
   // PoE 1 MineThrowCount (Minefield +4 -> 5 / 1.4 = 3.571x effective mines/sec; PoB1 CalcOffence.lua:1365-1377)
   let mineThrowCount = 1;
@@ -705,6 +723,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   let triggerRate: number | undefined;
   let triggerKind: SpeedBreakdownMeta['triggerKind'];
   let triggerLabel: string | undefined;
+  let triggerLabelZh: string | undefined;
+  let triggerLabelZhTw: string | undefined;
 
   if (linkedSnipe && linkedSnipeStages > 0) {
     const index = activeCandidates.indexOf(linkedSnipe);
@@ -716,6 +736,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     triggerRate = Math.round(speedExact * 100) / 100;
     triggerKind = 'snipe';
     triggerLabel = 'Snipe';
+    triggerLabelZh = '狙击';
+    triggerLabelZhTw = '狙擊';
+    zeroSpeedReason = undefined;
   } else if (build.game === 'poe1' && !isAttack && compatibleSupportNames.has('cast when stunned')) {
     const cdr = skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags);
     speedExact = computeTriggeredSkillRate({ cooldown: 0.1, icdrPct: cdr,
@@ -723,9 +746,15 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     triggerRate = Math.round(speedExact * 100) / 100;
     triggerKind = 'cws';
     triggerLabel = 'Cast when Stunned';
+    triggerLabelZh = '晕眩时施放';
+    triggerLabelZhTw = '暈眩時施放';
+    zeroSpeedReason = undefined;
   } else if (!isAttack && skillDb.flag('CastOnCrit') && triggerAttackDef) {
     triggerKind = 'coc';
     triggerLabel = 'Cast on Critical Strike';
+    triggerLabelZh = '暴击时施放';
+    triggerLabelZhTw = '暴擊時施放';
+    zeroSpeedReason = undefined;
     const cdr = Math.max(0, skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags));
     const atkFlags = triggerAttackDef.modFlags | ModFlag.Attack | ModFlag.Hit | weaponTypeToModFlags(weaponStats?.weaponType, weaponStats?.twoHanded);
     const atkKw = triggerAttackDef.keywordFlags | KeywordFlag.Attack | KeywordFlag.Hit;
@@ -846,6 +875,11 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     const effRate = 1 / interval;
     speedExact = effRate;
     triggerRate = Math.round(effRate * 100) / 100;
+    triggerKind = 'cwc';
+    triggerLabel = isAwk ? 'Awakened Cast While Channelling' : 'Cast while Channelling';
+    triggerLabelZh = isAwk ? '吟唱时施放（强辅）' : '吟唱时施放';
+    triggerLabelZhTw = isAwk ? '引導時施放（覺醒）' : '引導時施放';
+    zeroSpeedReason = undefined;
   } else if (
     build.game === 'poe1' &&
     !isAttack &&
@@ -936,6 +970,11 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       (skillDb.flag('HaveTriggerBots') ? 2 : 1);
     speedExact = effRate;
     triggerRate = Math.round(effRate * 100) / 100;
+    triggerKind = 'spellslinger';
+    triggerLabel = 'Spellslinger';
+    triggerLabelZh = '法术节魔';
+    triggerLabelZhTw = '法術節魔';
+    zeroSpeedReason = undefined;
   } else if (
     build.game === 'poe1' &&
     !isAttack &&
@@ -1030,6 +1069,11 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
         const effRate = (trigRes.syncedTriggerRate ?? trigRes.effectiveTriggerRate) / Math.max(1, sameSlotSpells);
         speedExact = effRate;
         triggerRate = Math.round(effRate * 100) / 100;
+        triggerKind = 'weapon_trigger';
+        triggerLabel = isMjolner ? 'Mjölner' : "Cospri's Malice";
+        triggerLabelZh = isMjolner ? '雷锤' : '卡斯普里的怨恨';
+        triggerLabelZhTw = isMjolner ? '雷錘' : '卡斯普里的怨恨';
+        zeroSpeedReason = undefined;
       }
     }
   } else if (
@@ -1038,6 +1082,12 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   ) {
     speedExact = poe2MetaResolution.estimatedTriggerRate;
     triggerRate = poe2MetaResolution.estimatedTriggerRate;
+    triggerKind = 'poe2_meta';
+    triggerLabel = poe2MetaResolution.metaDef?.name.en ?? 'Meta Trigger';
+    triggerLabelZh = poe2MetaResolution.metaDef?.name.zh ?? '元技能触发';
+    triggerLabelZhTw =
+      poe2MetaResolution.metaDef?.name.zhTw ?? poe2MetaResolution.metaDef?.name.zh ?? '元技能觸發';
+    zeroSpeedReason = undefined;
   }
   // PoE 2 Crossbows: adjust effective firing rate ONLY when skill explicitly defines `reloadTime > 0` (CalcOffence.lua:3020)
   const crossbowBoltCount =
@@ -1116,6 +1166,11 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       !effectiveSkillTypeSet.has('grenade')) {
     speedExact = 0;
     zeroSpeedReason = 'no_ammo';
+    triggerKind = undefined;
+    triggerLabel = undefined;
+    triggerLabelZh = undefined;
+    triggerLabelZhTw = undefined;
+    triggerRate = undefined;
   }
   let isCrossbowReloadAdjusted = false;
   let crossbowReloadSec: number | undefined;
@@ -1179,7 +1234,17 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       Math.max(1, poe2MetaResolution?.metaGem?.count ?? 1);
     const channelActionSpeed = calcActionSpeedMod(channelDb, build.game, channelFlags, channelKw);
     speedExact = 0.7 * channelSpeedMult * channelActionSpeed * illusions;
-    if (channelActionSpeed <= 0) zeroSpeedReason = 'zero_action_speed';
+    triggerKind = undefined;
+    triggerLabel = undefined;
+    triggerLabelZh = undefined;
+    triggerLabelZhTw = undefined;
+    triggerRate = undefined;
+    zeroSpeedReason =
+      channelSpeedMult <= 0
+        ? 'zero_speed_modifier'
+        : channelActionSpeed <= 0
+          ? 'zero_action_speed'
+          : undefined;
     const channelUnaffected =
       build.game === 'poe2' &&
       (channelDb.flag('UnaffectedBySlows', channelFlags, channelKw) ||
@@ -1221,6 +1286,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags), hollowBellInput?.hitRate ?? 0);
     triggerKind = 'hollow_focus';
     triggerLabel = 'Hollow Focus';
+    triggerLabelZh = '虚空钟灵';
+    triggerLabelZhTw = '空無專注';
+    zeroSpeedReason = undefined;
   }
   if (sustainedResonance) {
     speedExact = hollowResonanceTriggerRate(
@@ -1228,6 +1296,9 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       (hollowBellInput?.critRate ?? 0) + (hollowBellInput?.focusCritRate ?? 0));
     triggerKind = 'hollow_resonance';
     triggerLabel = 'Hollow Resonance';
+    triggerLabelZh = '虚空和鸣';
+    triggerLabelZhTw = '空無共鳴';
+    zeroSpeedReason = undefined;
   }
   const effectiveTriggerRate =
     triggerRate ?? (sustainedFocus || sustainedResonance ? Math.round(speedExact * 100) / 100 : undefined);
@@ -1255,11 +1326,11 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     ...(isCooldownCapped && !triggerKind && effectiveCooldownSec !== undefined
       ? { effectiveCooldownSec, cooldownRepeats, cooldownCapRate }
       : {}),
-    isCrossbowReloadAdjusted,
-    ...(isCrossbowReloadAdjusted && crossbowReloadSec !== undefined
+    isCrossbowReloadAdjusted: triggerKind || hollowFormChannel ? false : isCrossbowReloadAdjusted,
+    ...(isCrossbowReloadAdjusted && !triggerKind && !hollowFormChannel && crossbowReloadSec !== undefined
       ? { crossbowReloadSec, crossbowEffBolts }
       : {}),
-    ...(triggerKind ? { triggerKind, triggerLabel } : {}),
+    ...(triggerKind ? { triggerKind, triggerLabel, triggerLabelZh, triggerLabelZhTw } : {}),
     ...(effectiveTriggerRate !== undefined ? { triggerRate: effectiveTriggerRate } : {}),
     ...(effCooldown !== undefined ? { effCooldown } : {}),
     ...(hollowFormMeta ? { hollowFormMeta } : {}),
