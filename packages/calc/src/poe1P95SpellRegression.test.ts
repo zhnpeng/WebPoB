@@ -44,3 +44,16 @@ describe('PoE 1 presence duration damage', () => {
     expect(at(120) / baseline).toBeCloseTo(1.5, 2);
   });
 });
+
+describe('PoE 1 overlapping radius jewel effects', () => {
+  beforeAll(registerOracleData);
+
+  it('scales Light of Meaning grants on passives affected by Might of the Meek', () => {
+    const build = xmlToBuild(snapshots.find(snapshot => snapshot.id === 'poe1_p95_spell_radius_overlap')!.xml);
+    const scaled = calculateBuild(build);
+    const row = scaled.breakdowns.find(row => row.label === 'Lightning Damage Scaling')!;
+    const grants = row.sources.filter(source => source.source.includes('The Light of Meaning'));
+    expect(grants.some(source => source.value === 9)).toBe(true);
+    expect(grants.every(source => source.value === 9)).toBe(true);
+  });
+});

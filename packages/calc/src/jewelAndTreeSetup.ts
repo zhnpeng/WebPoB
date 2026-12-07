@@ -1795,6 +1795,29 @@ export function evaluateRadiusAndDistanceJewels(
     }
   }
 
+  // PoB1 applies radius additions before PassiveSkillHasNoEffect and PassiveSkillEffect.
+  const poe1PassiveEffectByNode = new Map<number, number>();
+  const poe1DisabledNotables = new Set<number>();
+  if (tree.game === 'poe1') {
+    for (const { jewel, socketNode, allLines } of preparedJewels) {
+      if (!socketNode) continue;
+      const effect = allLines.reduce((sum, line) =>
+        sum + Number(line.match(/^(\d+)% increased Effect of non-Keystone Passive Skills in Radius$/i)?.[1] ?? 0), 0);
+      const disables = allLines.some(line => /^Notable Passive Skills in Radius grant nothing$/i.test(line));
+      if (!effect && !disables) continue;
+      const radius = getJewelRadiusPx(resolveJewelRadiusLabel(jewel, tree.game), tree.game, tree.version);
+      const nodes = [...getAllocatedNodesInRadius(socketNode, tree, activeTreeNodes, radius),
+        ...unnaturalGrantedUnallocNodes.values()].filter(node =>
+        (node.x - socketNode.x) ** 2 + (node.y - socketNode.y) ** 2 <= radius ** 2);
+      for (const node of nodes) {
+        if (node.kind === 'notable' && disables) poe1DisabledNotables.add(node.id);
+        if (node.kind === 'small' || node.kind === 'notable') {
+          poe1PassiveEffectByNode.set(node.id, (poe1PassiveEffectByNode.get(node.id) ?? 0) + effect);
+        }
+      }
+    }
+  }
+
   for (const { nodeId, jewel, socketNode, lowerName, allLines } of preparedJewels) {
 
     // --- A. Split Personality (BFS shortest-path distance scaling) ---
@@ -2297,32 +2320,18 @@ export function evaluateRadiusAndDistanceJewels(
     // excluding allocated smalls disabled by Unnatural Instinct and including unallocated
     // smalls granted by an overlapping Unnatural Instinct.
     if (allAlsoGrants.length > 0) {
-      const effectiveCount = (() => {
-        let cnt = 0;
-        for (const n of nonJewelPassives) {
-          if (n.kind === 'keystone') continue;
-          if (unnaturalSuppressedIds.has(n.id)) continue;
-          cnt++;
-        }
-        if (unnaturalGrantedUnallocNodes.size > 0) {
-          const rSq = radiusPx * radiusPx;
-          for (const n of unnaturalGrantedUnallocNodes.values()) {
-            if (n.id === socketNode.id) continue;
-            const dx = n.x - socketNode.x;
-            const dy = n.y - socketNode.y;
-            if (dx * dx + dy * dy <= rSq) {
-              cnt++;
-            }
-          }
-        }
-        return cnt;
-      })();
-      const lines: string[] = [];
-      for (const grantLine of allAlsoGrants) {
-        for (let i = 0; i < effectiveCount; i++) {
-          lines.push(grantLine);
-        }
+      const effectiveNodes = nonJewelPassives.filter(n =>
+        n.kind !== 'keystone' && !unnaturalSuppressedIds.has(n.id) && !poe1DisabledNotables.has(n.id));
+      const rSq = radiusPx * radiusPx;
+      for (const n of unnaturalGrantedUnallocNodes.values()) {
+        if (n.id === socketNode.id) continue;
+        const dx = n.x - socketNode.x;
+        const dy = n.y - socketNode.y;
+        if (dx * dx + dy * dy <= rSq) effectiveNodes.push(n);
       }
+      const effectiveCount = effectiveNodes.length;
+      const lines = allAlsoGrants.flatMap(grantLine => effectiveNodes.map(node =>
+        scaleStatLineNumeric(grantLine, 1 + (poe1PassiveEffectByNode.get(node.id) ?? 0) / 100)));
       if (lines.length > 0) {
         addedStatLines.push({
           source: `The Light of Meaning (${nodeId}): ${jewel.name}`,
