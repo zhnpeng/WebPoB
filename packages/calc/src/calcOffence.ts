@@ -785,7 +785,9 @@ function computeGroupOffence(
   if (effEnduranceCharges > 0) {
     skillDb.setMultiplier('EnduranceCharge', effEnduranceCharges);
     skillDb.setStat('EnduranceCharges', effEnduranceCharges);
-    skillDb.setMultiplier('RemovableEnduranceCharge', effEnduranceCharges);
+    skillDb.setMultiplier('RemovableEnduranceCharge', build.game === 'poe1'
+      ? Math.max(0, effEnduranceCharges - skillDb.sum('BASE', 'MinEnduranceCharges'))
+      : effEnduranceCharges);
   }
   if (
     (build.config.enemyChilled || skillDb.getEvalContext().conditions.EnemyChilled) &&

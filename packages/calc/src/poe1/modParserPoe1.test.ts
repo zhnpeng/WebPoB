@@ -1916,7 +1916,7 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         value: true,
         tags: [
           { type: 'Condition', var: 'BeenHitRecently' },
-          { type: 'MultiplierThreshold', var: 'EnduranceCharge', threshold: 1 },
+          { type: 'MultiplierThreshold', var: 'RemovableEnduranceCharge', threshold: 1 },
         ],
       }),
     ]);
