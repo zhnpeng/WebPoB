@@ -33,7 +33,7 @@ import {
   stripPobTags,
 } from './reservationHelpers.js';
 import { canSupportActiveSkill } from './supportCompatibility.js';
-import { spiritSkillAvailability } from './poe2/spiritReservation.js';
+import { meetsPoe2SkillWeaponRequirement, spiritSkillAvailability } from './poe2/spiritReservation.js';
 
 export const WATCHERS_EYE_AURAS: readonly string[] = [
   'Purity of Lightning',
@@ -1187,14 +1187,18 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       if (build.activeWeaponSet === 2 && isMainWeaponSlot) isInactiveWeaponSlotGroup = true;
     }
     const isInactiveWeaponContext = isInactiveWeaponSetGroup || isInactiveWeaponSlotGroup;
-    // Blazing Critical's five-second attack buff can persist after a weapon swap.
+    // Blazing Critical's five-second attack buff can persist after a weapon swap,
+    // provided the linked attack meets the source weapon set's weapon requirement.
     if (build.game === 'poe2' && isInactiveWeaponContext && build.config.rawInputs?.conditionCritRecently) {
+      const sourceWeaponSet = resolvePoe2SkillGroupSourceWeaponSet(group, build.activeWeaponSet);
       for (const gem of group.gems) {
         const support = gem.enabled && gem.enableGlobal1 !== false ? lookupGem('poe2', gem.gemId) : undefined;
         if (support?.id !== 'poe2_blazingcriticalsupport') continue;
         if (group.gems.some(active => {
           const def = active.enabled && active.enableGlobal1 !== false ? lookupGem('poe2', active.gemId) : undefined;
-          return def?.category === 'active' && canSupportActiveSkill(support, def);
+          return def?.category === 'active' &&
+            canSupportActiveSkill(support, def) &&
+            meetsPoe2SkillWeaponRequirement(build, group, active, def, sourceWeaponSet, playerDb);
         })) {
           collectPoe2OnHitSupportBuff(support, gem.level, 'blazing critical');
         }

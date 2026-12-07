@@ -67,6 +67,17 @@ describe('PoE 2 curse priority and added spell damage', () => {
     expect(calculateBuild(build).offence.damageByType.Fire.average).toBe(0);
   });
 
+  it('gates inactive-set persistent Blazing Critical on the source weapon set requirement', () => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_twister_whirlwind_and_recent_hits')!.xml);
+    const inactiveGroup = build.skills.find(group => group.gems.some(g => g.gemId === 'poe2_blazingcriticalsupport'))!;
+    expect(inactiveGroup.weaponSets).toEqual([2]);
+    // With a compatible weapon in Weapon Set 2, persistent Blazing Critical applies after swap to Set 1.
+    expect(calculateBuild(build).offence.damageByType.Fire.average).toBeGreaterThan(0);
+    // Remove Weapon Set 2's weapon so the inactive-set attack cannot meet its weapon requirement.
+    delete build.equipped['Weapon 1 Swap'];
+    expect(calculateBuild(build).offence.damageByType.Fire.average).toBe(0);
+  });
+
   it('adds Wind Serpent chaos damage and applies the alternate Sniper Mark penalty to the enemy', () => {
     const build = xmlToBuild(snapshots.find(s => s.id === 'poe2_p95_other_gemling_wind_serpent_and_snipers_mark')!.xml);
     const withMark = calculateBuild(build).offence;

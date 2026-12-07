@@ -71,6 +71,21 @@ describe('PoE 1 Stormblast Mine enemy aura', () => {
     const baseline = hitAt(0);
     expect(hitAt(18) / baseline).toBeCloseTo(1.72, 2);
     expect(hitAt(50) / baseline).toBeCloseTo(2.5, 2);
+
+    // Legacy group-level skillMineCount on <Skill> propagates to mine gems without an explicit per-gem count,
+    // while explicit per-gem skillMineCount="0" stays zero.
+    const rawXml = snapshots.find(snapshot => snapshot.id === 'poe1_p95_spell_stormblast_mine')!.xml;
+    const legacyGroupXml = rawXml
+      .replace('<Skill enabled="true" slot="Boots">', '<Skill enabled="true" slot="Boots" skillMineCount="18">')
+      .replace(' skillMineCount="18"/>', '/>');
+    const legacyBuild = xmlToBuild(legacyGroupXml);
+    expect(calculateBuild(legacyBuild).offence.averageHit / baseline).toBeCloseTo(1.72, 2);
+
+    const explicitZeroXml = rawXml
+      .replace('<Skill enabled="true" slot="Boots">', '<Skill enabled="true" slot="Boots" skillMineCount="18">')
+      .replace(' skillMineCount="18"/>', ' skillMineCount="0"/>');
+    const explicitZeroBuild = xmlToBuild(explicitZeroXml);
+    expect(calculateBuild(explicitZeroBuild).offence.averageHit).toBeCloseTo(baseline, 2);
   });
 });
 
