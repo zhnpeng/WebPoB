@@ -1393,6 +1393,17 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
 
       const isCocSupport =
         lower === 'cast on critical strike' || lower === 'awakened cast on critical strike';
+      if (build.game === 'poe1' &&
+          (lower === 'cast while channelling' || lower === 'awakened cast while channelling') &&
+          !effectiveSkillTypeSet.has('channel') && !effectiveSkillTypeSet.has('channelling')) {
+        const interval = supCmods?.find(mod => mod.name === 'triggerTime')?.value;
+        if (typeof interval === 'number') {
+          skillDb.addMod({ name: 'CwcTriggerInterval', type: 'BASE', value: interval,
+            flags: 0, keywordFlags: 0, source: supSrc });
+        }
+        skillDb.addMod({ name: 'Damage', type: 'MORE', value: -20,
+          flags: 0, keywordFlags: 0, source: supSrc });
+      }
       if (isCocSupport) {
         skillDb.addMod({
           name: 'CastOnCrit',

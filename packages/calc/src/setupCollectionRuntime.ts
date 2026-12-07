@@ -407,6 +407,23 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const effArmour = resolved.armourStats?.armour ?? 0;
     const effEvasion = Math.round((resolved.armourStats?.evasion ?? 0) * slotEvaMult);
     const effEs = resolved.armourStats?.energyShield ?? 0;
+    const isShield = (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') &&
+      ((resolved.armourStats?.blockChance ?? 0) > 0 || /shield|buckler/i.test(item.baseName));
+    const penaltyFreeBase = build.game === 'poe1'
+      ? ['Glorious Plate', "Assassin's Garb", 'Golden Mantle'].includes(item.baseName)
+      : /buckler|^(?:Rune(?:forged|mastered) )?Garment$|Golden Mantle|Runefather's Grasping Mail/i.test(item.baseName);
+    if (!penaltyFreeBase && ((slot === 'Body Armour' && resolved.armourStats) || isShield)) {
+      const heavy = slot === 'Body Armour' && effArmour > 0 && effEvasion === 0 &&
+        !/\bplate vest\b/i.test(item.baseName);
+      const ignoresPenalty = allAllocatedNodeDefs.some(node =>
+        node.name.en === 'Art of the Gladiator' ||
+        (node.stats ?? []).some(line => /ignore all movement penalties from armour/i.test(line)));
+      if (!ignoresPenalty && !db.flag('NoMoveSpeedPenalty')) {
+        db.addMod({ name: 'MovementSpeed', type: build.game === 'poe2' ? 'BASE' : 'INC',
+          value: heavy ? -5 : -3, flags: 0, keywordFlags: 0, source: `${src} (Movement Penalty)`,
+          condition: { type: 'Condition', var: 'IgnoreMovementPenalties', neg: true } });
+      }
+    }
     if (slot === 'Body Armour') {
       bodyLocalArmour = effArmour;
       bodyLocalEvasion = effEvasion;

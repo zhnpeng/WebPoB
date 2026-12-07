@@ -2065,6 +2065,17 @@ function computeGroupOffence(
     fowAvgMult = poe1FistOfWarHitEffect > 1 ? poe1FistOfWarHitEffect : 1 + (fowDmgMult / 100) * fowUptime;
   }
 
+  if (build.game === 'poe1' && activeSkillData) {
+    if (activeNameLower === 'penance brand') {
+      const energy = skillDb.sum('BASE', 'Multiplier:PenanceBrandMaxEnergy', flags, kwFlags) || 20;
+      const frequency = (1 + skillDb.sum('INC', ['Speed', 'BrandActivationFrequency'], flags, kwFlags) / 100) *
+        skillDb.more('BrandActivationFrequency', flags, kwFlags);
+      activeSkillData.hitTimeOverride = Number(activeSkillData.repeatFrequency ?? 0.1) * energy / Math.max(0.01, frequency);
+    } else if (activeNameLower === 'divine ire of disintegration') {
+      activeSkillData.hitTimeMultiplier = Math.max(1, skillDb.getEvalContext().multipliers.DivineIreofDisintegrationStage ?? 10);
+    }
+  }
+
   // Dynamic PoB `preDamageFunc` multi-projectile & sequence `dpsMultiplier` rules
   let { hitRateForDps, dpsMult } = computeProxySequence({
     resolvedPartStats, skillDb, flags, kwFlags,
