@@ -2415,6 +2415,8 @@ function computeGroupOffence(
         preFlatBaseDamageByType: computeOffenceBaseDamageResult.preFlatBaseDamageByType,
         innateBaseDamageSource,
         addedDamageEffectiveness: computeOffenceBaseDamageResult.effectiveness,
+        flatScaleByType: computeOffenceBaseDamageResult.flatScaleByType,
+        doubleHitsDualWield,
         critResult: critHitResult,
         appliedItemSupports,
       })

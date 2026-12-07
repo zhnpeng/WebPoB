@@ -57,6 +57,7 @@ export function assembleCalcOutput(
     evasionEval,
     moveSpeedEval,
     momPct,
+    lifeRecoveryRateMod,
   } = def;
 
   // Leech rates are capped by the standard PoE maximum recovery per second.
@@ -80,6 +81,17 @@ export function assembleCalcOutput(
   }));
   const lifeRegenEval = db.calcStat('LifeRegen');
   const lifeRegenPctEval = db.calcStat('LifeRegenPercent');
+  const lifeRecRateEval = db.calcStat(['LifeRecoveryRate', 'RecoveryRate']);
+  const lifeRecRateSources =
+    Math.abs(lifeRecoveryRateMod - 1) > 1e-4
+      ? lifeRecRateEval.sources
+          .filter((s) => (s.type === 'INC' || s.type === 'MORE') && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
+          .map((s) => ({
+            source: `${s.source} (Life Recovery Rate)`,
+            type: s.type,
+            value: Math.round((s.value as number) * 10) / 10,
+          }))
+      : [];
   const lifeRegenSources = [
     ...lifeRegenEval.sources.map((s) => ({
       ...s,
@@ -92,9 +104,12 @@ export function assembleCalcOutput(
         type: 'BASE' as const,
         value: `${Math.round(((life * (s.value as number)) / 100) * 10) / 10} (${s.value}% Life)`,
       })),
+    ...lifeRecRateSources,
   ];
   const lifeRegenBaseTotal =
     Math.round((lifeRegenEval.base + (life * lifeRegenPctEval.base) / 100) * 10) / 10;
+  const effLifeRegenMore =
+    Math.round(lifeRegenEval.moreMultiplier * lifeRecoveryRateMod * 100) / 100;
 
   const defenceRows: StatBreakdownRow[] = [
     { label: 'Maximum Life', labelZh: '最大生命', labelZhTw: '最大生命', category: 'defence', ...lifeEval, total: life },
@@ -106,9 +121,16 @@ export function assembleCalcOutput(
             labelZhTw: '每秒生命回復',
             category: 'defence' as const,
             unit: '/s' as const,
+            ...(Math.abs(lifeRecoveryRateMod - 1) > 1e-4
+              ? {
+                  note: `Includes Life Recovery Rate ×${lifeRecoveryRateMod.toFixed(2)}`,
+                  noteZh: `已计入生命回复速率倍率 ×${lifeRecoveryRateMod.toFixed(2)}`,
+                  noteZhTw: `已計入生命回復速率倍率 ×${lifeRecoveryRateMod.toFixed(2)}`,
+                }
+              : {}),
             base: lifeRegenBaseTotal,
             incPct: Math.round(lifeRegenEval.incPct * 10) / 10,
-            moreMultiplier: Math.round(lifeRegenEval.moreMultiplier * 100) / 100,
+            moreMultiplier: effLifeRegenMore,
             total: defence.lifeRegen,
             sources: lifeRegenSources,
           },

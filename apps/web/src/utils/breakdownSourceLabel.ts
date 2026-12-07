@@ -78,7 +78,7 @@ export function classifyBreakdownSourceCategory(rawSource: string): BreakdownSou
     return 'tree';
   }
   if (
-    /^(?:Aura\/Buff:|Aura:|Curse:|Mark:|Spectre:|Companion:|Minion aura:|Party|Phantasmal Might|Righteous Fire)/i.test(s)
+    /^(?:Aura\/Buff:|Aura:|Curse:|Mark:|Spectre:|Companion:|Animate Guardian:|Minion aura:|Party|Phantasmal Might|Righteous Fire)/i.test(s)
   ) {
     return 'auras';
   }
@@ -223,6 +223,13 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
     '投射物速度轉弓類傷害',
   ],
   'feathered fletching': ['羽毛箭矢', 'Feathered Fletching', '羽毛箭矢'],
+  'influence helmet (-9% fire res)': ['势力头盔（-9% 火焰抗性）', 'Influence Helmet (-9% Fire Res)', '勢力頭盔（-9% 火焰抗性）'],
+  'influence helmet (-9% cold res)': ['势力头盔（-9% 冰霜抗性）', 'Influence Helmet (-9% Cold Res)', '勢力頭盔（-9% 冰冷抗性）'],
+  'influence helmet (-9% lightning res)': ['势力头盔（-9% 闪电抗性）', 'Influence Helmet (-9% Lightning Res)', '勢力頭盔（-9% 閃電抗性）'],
+  'influence helmet (-9% chaos res)': ['势力头盔（-9% 混沌抗性）', 'Influence Helmet (-9% Chaos Res)', '勢力頭盔（-9% 混沌抗性）'],
+  'intimidate gloves': ['威吓手套', 'Intimidate Gloves', '威嚇手套'],
+  'unnerve gloves': ['惊恐手套', 'Unnerve Gloves', '驚恐手套'],
+  'eldritch gloves': ['古灵手套', 'Eldritch Gloves', '古靈手套'],
 };
 
 const PREFIX_PROVENANCE_LABELS: ReadonlyArray<[string, [string, string, string]]> = [
@@ -243,6 +250,7 @@ const PREFIX_PROVENANCE_LABELS: ReadonlyArray<[string, [string, string, string]]
   ['Mark: ', ['印记', 'Mark', '印記']],
   ['Spectre: ', ['灵体', 'Spectre', '幽魂']],
   ['Companion: ', ['伙伴', 'Companion', '盟友']],
+  ['Animate Guardian: ', ['幻化守卫', 'Animate Guardian', '幻化守衛']],
   ['Minion aura: ', ['召唤物光环', 'Minion Aura', '召喚物光環']],
   ['Custom Mod: ', ['自定义词缀', 'Custom Mod', '自訂詞綴']],
 ];
@@ -515,6 +523,41 @@ function peelTrailingProvenanceSuffixes(
       core = core.slice(0, mSquire.index).trimEnd();
       continue;
     }
+    const mLifeRec = core.match(/\s*\(Life Recovery Rate\)$/i);
+    if (mLifeRec) {
+      localizedSuffixes.unshift(
+        uiText(locale, '（生命回复速率）', ' (Life Recovery Rate)', '（生命回復速率）'),
+      );
+      core = core.slice(0, mLifeRec.index).trimEnd();
+      continue;
+    }
+    const mScorched = core.match(/\s*\(Scorched\)$/i);
+    if (mScorched) {
+      localizedSuffixes.unshift(uiText(locale, '（烧灼）', ' (Scorched)', '（燒灼）'));
+      core = core.slice(0, mScorched.index).trimEnd();
+      continue;
+    }
+    const mIntimidated = core.match(/\s*\(Intimidated\)$/i);
+    if (mIntimidated) {
+      localizedSuffixes.unshift(uiText(locale, '（威吓）', ' (Intimidated)', '（威嚇）'));
+      core = core.slice(0, mIntimidated.index).trimEnd();
+      continue;
+    }
+    const mUnnerved = core.match(/\s*\(Unnerved\)$/i);
+    if (mUnnerved) {
+      localizedSuffixes.unshift(uiText(locale, '（惊恐）', ' (Unnerved)', '（驚恐）'));
+      core = core.slice(0, mUnnerved.index).trimEnd();
+      continue;
+    }
+    const mElExp = core.match(/\s*\((Fire|Cold|Lightning) Exposure\)$/i);
+    if (mElExp) {
+      const tuple = DAMAGE_TYPE_TAG_LABELS[mElExp[1]!.toLowerCase()]!;
+      localizedSuffixes.unshift(
+        uiText(locale, `（${tuple[0]}曝露）`, ` (${tuple[1]} Exposure)`, `（${tuple[2]}曝曬）`),
+      );
+      core = core.slice(0, mElExp.index).trimEnd();
+      continue;
+    }
     const mQuality = core.match(/\s*\(Quality\)$/i);
     if (mQuality) {
       localizedSuffixes.unshift(uiText(locale, '（品质）', ' (Quality)', '（品質）'));
@@ -622,7 +665,7 @@ function localizeCoreSource(
             ? localizePassiveNodeName(rest, locale, context)
             : isGemPrefixed
               ? localizeGemNameIfKnown(rest, locale, game)
-              : prefix === 'Unique: '
+              : prefix === 'Unique: ' || prefix === 'Animate Guardian: '
                 ? localizeItemNameIfKnown(rest, locale, game, undefined, context)
                 : rest;
       return `${uiText(locale, ...tuple)}: ${localizedRest}`;

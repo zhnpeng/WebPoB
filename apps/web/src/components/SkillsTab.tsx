@@ -51,6 +51,7 @@ import {
   type SpectreSelectorKind,
 } from '../utils/skillsDpsAndSpectre';
 import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
+import { Poe1AnimateGuardianPanel } from './Poe1AnimateGuardianPanel';
 import { calculateBatchInWorker, rankSupportGemsInWorker } from '../workers/calcWorkerClient';
 
 const GEM_COLOR_BADGE: Record<string, string> = {
@@ -1752,6 +1753,17 @@ export function SkillsTab() {
                         group.gems.find((g) => /^poe1_raisespectre/i.test(g.gemId))?.instanceId ===
                           gemInst.instanceId && (
                           <Poe1SpectreBuffsPanel
+                            build={build}
+                            locale={locale}
+                            onTransformBuild={transformBuild}
+                            compact
+                          />
+                        )}
+                      {build.game === 'poe1' &&
+                        /^poe1_animateguardian/i.test(gemInst.gemId) &&
+                        group.gems.find((g) => /^poe1_animateguardian/i.test(g.gemId))?.instanceId ===
+                          gemInst.instanceId && (
+                          <Poe1AnimateGuardianPanel
                             build={build}
                             locale={locale}
                             onTransformBuild={transformBuild}

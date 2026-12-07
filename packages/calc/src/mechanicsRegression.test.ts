@@ -10000,6 +10000,16 @@ Implicits: 2
     });
 
     it('computes PoE 1 Perfect Naval Officer Precision (+Watcher Eye) & Perfect Warlord Vitality with multi-Spectre per-Spectre toggles and complete Base/Conversion damage breakdowns', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      registerTreeData(
+        hydrateCompactTree(
+          JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-tree-3_30.json'), 'utf8')) as CompactTreePayload,
+        ),
+      );
+      registerGemsData(
+        'poe1',
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8')) as CompactGemsPayload,
+      );
       const base = createSamplePoe1Build();
       const bowItem: Item = {
         id: 'bow_test',
@@ -10068,7 +10078,7 @@ Implicits: 2
             label: 'Main Bow',
             slot: 'Weapon 1',
             enabled: true,
-            gems: [{ instanceId: 'g_ts', gemId: 'poe1_lightning_arrow', level: 20, quality: 20, enabled: true }],
+            gems: [{ instanceId: 'g_ts', gemId: 'poe1_lightningarrow', level: 20, quality: 20, enabled: true }],
           },
           {
             id: 'sg_rs',
@@ -10205,8 +10215,333 @@ Implicits: 2
       expect(baseDmgRow?.sources.some((s) => s.source.includes('Item (Gloves): Cold Conv Gloves [Cold]'))).toBe(true);
       const convGainRow = both.breakdowns.find((b) => b.label === 'Conversion & Gain as Extra');
       expect(convGainRow).toBeDefined();
+      expect(convGainRow?.unit).toBe('count');
+      expect(convGainRow?.total).toBe(convGainRow?.sources.length);
+      expect(convGainRow?.note).toContain('Phys → Cold 35%');
+      expect(convGainRow?.note).toContain('Phys Extra Cold +39%');
       expect(convGainRow?.sources.some((s) => /\[Phys → Cold\]/.test(s.source))).toBe(true);
       expect(convGainRow?.sources.some((s) => /Hatred.*\[Phys Extra Cold\]/.test(s.source))).toBe(true);
+
+      // Life Regeneration breakdown includes LifeRecoveryRate multiplier & provenance sources
+      const recBuild = makeSpectreBuild({
+        activeSpectreBuffs: 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh',
+      });
+      recBuild.config.customMods = '20% increased Life Recovery Rate';
+      const recOut = calculateBuild(recBuild);
+      const lifeRegenRow = recOut.breakdowns.find((b) => b.label === 'Life Regeneration');
+      expect(lifeRegenRow?.moreMultiplier).toBeCloseTo(1.2, 2);
+      expect(lifeRegenRow?.sources.some((s) => /\(Life Recovery Rate\)/.test(s.source))).toBe(true);
+
+      // Non-Perfect GeofriLow (Imperfect Blasphemer): Vulnerability 25% without Smite; mute uses exact variant key
+      const geofriLowSetup = runCalcSetup(
+        makeSpectreBuild({ activeSpectreBuffs: 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/GeofriLow' }),
+      );
+      expect(geofriLowSetup.auraEval.enemyDb.sum('INC', 'PhysicalDamageTaken')).toBe(25);
+      expect(geofriLowSetup.db.sum('BASE', 'LightningMax')).toBe(0);
+      const geofriLowMuted = runCalcSetup(
+        makeSpectreBuild({
+          activeSpectreBuffs: 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/GeofriLow',
+          disabledSpectreBuffs: 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/GeofriLow',
+        }),
+      );
+      expect(geofriLowMuted.auraEval.enemyDb.sum('INC', 'PhysicalDamageTaken')).toBe(0);
+
+      // Dual-wield Cleave (both hands hit simultaneously -> doubled flat added damage) reflects exact per-hand scale in Base & Added Damage
+      const dwSword1: Item = {
+        id: 'dw_s1',
+        name: 'Sword Main',
+        baseName: 'Jewelled Foil',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+        weaponStats: { physicalMin: 50, physicalMax: 100, attacksPerSecond: 1.6, critChance: 5.5, weaponType: 'Sword', twoHanded: false },
+      };
+      const dwSword2: Item = {
+        id: 'dw_s2',
+        name: 'Sword Off',
+        baseName: 'Jewelled Foil',
+        rarity: 'RARE',
+        slotType: 'Weapon 2',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+        weaponStats: { physicalMin: 50, physicalMax: 100, attacksPerSecond: 1.6, critChance: 5.5, weaponType: 'Sword', twoHanded: false },
+      };
+      const dwBuild: Build = {
+        ...base,
+        level: 90,
+        classId: 'Duelist',
+        ascendancyId: 'None',
+        items: { dw_s1: dwSword1, dw_s2: dwSword2, gloves_test: glovesItem },
+        equipped: { 'Weapon 1': 'dw_s1', 'Weapon 2': 'dw_s2', Gloves: 'gloves_test' },
+        tree: { ...base.tree, allocatedNodeIds: [], socketedJewels: {} },
+        skills: [
+          {
+            id: 'sg_cleave',
+            label: 'Cleave',
+            slot: 'Weapon 1',
+            enabled: true,
+            gems: [{ instanceId: 'g_cleave', gemId: 'poe1_cleave', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_cleave',
+        config: { ...base.config, rawInputs: {}, customMods: '' },
+      };
+      const dwOut = calculateBuild(dwBuild);
+      const dwBaseRow = dwOut.breakdowns.find((b) => b.label === 'Base & Added Damage');
+      const dwColdFlat = dwBaseRow?.sources.find((s) => s.source.includes('Cold Conv Gloves [Cold]'));
+      // Cleave hits with both hands simultaneously at 60% per hand -> 1.2× flat effectiveness vs single hand!
+      expect(dwColdFlat).toBeDefined();
+      expect(String(dwColdFlat?.value)).toContain('→');
+    });
+
+    it('computes PoE 1 Animate Guardian quick presets & bound ItemSet buffs (Kingmaker, Crown of the Tyrant R/G/B/W, Dying Breath, Leer Cast, Garb, Legacy of Fury, Intimidate/Unnerve/Exposure) with zero double-counting', () => {
+      const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+      registerTreeData(
+        hydrateCompactTree(
+          JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-tree-3_30.json'), 'utf8')) as CompactTreePayload,
+        ),
+      );
+      registerGemsData(
+        'poe1',
+        JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8')) as CompactGemsPayload,
+      );
+      const base = createSamplePoe1Build();
+      const bowItem: Item = {
+        id: 'ag_bow',
+        name: 'Test Spine Bow',
+        baseName: 'Spine Bow',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 20,
+        implicits: [],
+        explicits: ['150% increased Physical Damage'],
+        weaponStats: {
+          physicalMin: 180,
+          physicalMax: 360,
+          attacksPerSecond: 1.5,
+          critChance: 7,
+          weaponType: 'Bow',
+          twoHanded: true,
+        },
+      };
+      const makeAgBuild = (
+        rawInputs: Record<string, string | number | boolean>,
+        opts: { agEnabled?: boolean; configPatch?: Partial<Build['config']>; withCurse?: boolean; withItemSet2?: boolean } = {},
+      ): Build => {
+        const kingmakerItem: Item = {
+          id: 'ag_km',
+          name: 'Kingmaker',
+          baseName: 'Despot Axe',
+          rarity: 'UNIQUE',
+          slotType: 'Weapon 1',
+          quality: 0,
+          implicits: [],
+          explicits: [
+            'Allies within 3 metres have +50% to Critical Strike Multiplier',
+            'Allies within 3 metres have Culling Strike',
+            'Allies within 3 metres have +10 Fortification',
+          ],
+        };
+        const tyrantGreenItem: Item = {
+          id: 'ag_tyrant',
+          name: 'Crown of the Tyrant',
+          baseName: 'Magistrate Crown',
+          rarity: 'UNIQUE',
+          slotType: 'Helmet',
+          sockets: 'G',
+          quality: 0,
+          implicits: [],
+          explicits: [
+            'Enemies within 6 metres have -10% to all Resistances',
+            'You and Allies within 6 metres have 56 to 88 added Cold Damage per Green Socket',
+          ],
+        };
+        const legacyBootsItem: Item = {
+          id: 'ag_legacy',
+          name: 'Legacy of Fury',
+          baseName: 'Wyrmscale Boots',
+          rarity: 'UNIQUE',
+          slotType: 'Boots',
+          quality: 0,
+          implicits: [],
+          explicits: ['Enemies within 3 metres are Scorched', '40% increased Effect of Scorch'],
+        };
+        return {
+          ...base,
+          level: 90,
+          classId: 'Ranger',
+          ascendancyId: 'None',
+          items: {
+            ag_bow: bowItem,
+            ...(opts.withItemSet2 ? { ag_km: kingmakerItem, ag_tyrant: tyrantGreenItem, ag_legacy: legacyBootsItem } : {}),
+          },
+          equipped: { 'Weapon 1': 'ag_bow' },
+          ...(opts.withItemSet2
+            ? {
+                itemSets: [
+                  { id: '1', title: 'Player', equipped: { 'Weapon 1': 'ag_bow' } },
+                  { id: '2', title: 'Animate Guardian', equipped: { 'Weapon 1': 'ag_km', Helmet: 'ag_tyrant', Boots: 'ag_legacy' } },
+                ],
+                activeItemSetIndex: 0,
+              }
+            : {}),
+          tree: { ...base.tree, allocatedNodeIds: [50459], socketedJewels: {} },
+          skills: [
+            {
+              id: 'sg_main',
+              label: 'Main',
+              slot: 'Weapon 1',
+              enabled: true,
+              gems: [{ instanceId: 'g_la', gemId: 'poe1_lightningarrow', level: 20, quality: 0, enabled: true }],
+            },
+            {
+              id: 'sg_ag',
+              label: 'AG',
+              slot: 'Boots',
+              enabled: true,
+              gems: [
+                {
+                  instanceId: 'g_ag',
+                  gemId: 'poe1_animateguardian',
+                  level: 20,
+                  quality: 20,
+                  enabled: opts.agEnabled ?? true,
+                  ...(opts.withItemSet2 ? { skillMinionItemSet: '2' } : {}),
+                },
+              ],
+            },
+            ...(opts.withCurse
+              ? [
+                  {
+                    id: 'sg_curse',
+                    label: 'Frostbite',
+                    enabled: true,
+                    gems: [{ instanceId: 'g_fb', gemId: 'poe1_frostbite', level: 20, quality: 0, enabled: true }],
+                  },
+                ]
+              : []),
+          ],
+          mainSkillGroupId: 'sg_main',
+          config: {
+            ...base.config,
+            enemyColdResist: 40,
+            enemyFireResist: 40,
+            enemyLightningResist: 40,
+            enemyChaosResist: 40,
+            fortified: false,
+            enemyIntimidated: false,
+            enemyUnnerved: false,
+            rawInputs,
+            customMods: '',
+            ...(opts.configPatch ?? {}),
+          },
+        };
+      };
+
+      const plain = calculateBuild(makeAgBuild({}));
+
+      // 1. Kingmaker preset: +50% Crit Multi, Culling Strike (10%), +10 Fortification (+11.1% Max Phys Hit)
+      const km = calculateBuild(makeAgBuild({ activeAnimateGuardianItems: 'kingmaker' }));
+      expect(km.offence.critMultiplier - plain.offence.critMultiplier).toBe(50);
+      expect(km.offence.totalDps).toBeGreaterThan(plain.offence.totalDps * 1.1);
+      expect(km.defence.maxPhysHitTaken / plain.defence.maxPhysHitTaken).toBeCloseTo(1 / 0.9, 2);
+      expect(km.breakdowns.find((b) => b.label === 'Critical Strike Multiplier')?.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Animate Guardian: Kingmaker', type: 'BASE', value: 50 }),
+        ]),
+      );
+      // Fortification no double-count when player already has 20 stacks configured
+      const fort20Plain = calculateBuild(makeAgBuild({}, { configPatch: { fortified: true, fortificationStacks: 20 } }));
+      const fort20Km = calculateBuild(
+        makeAgBuild({ activeAnimateGuardianItems: 'kingmaker' }, { configPatch: { fortified: true, fortificationStacks: 20 } }),
+      );
+      expect(fort20Km.defence.maxPhysHitTaken).toBe(fort20Plain.defence.maxPhysHitTaken);
+
+      // 2. Crown of the Tyrant all 4 socket colors (Red Fire, Green Cold, Blue Lightning, White Chaos) + -10% all res
+      const tyrantRed = runCalcSetup(makeAgBuild({ activeAnimateGuardianItems: 'crown_of_the_tyrant_red' }));
+      const tyrantGreen = runCalcSetup(makeAgBuild({ activeAnimateGuardianItems: 'crown_of_the_tyrant_green' }));
+      const tyrantBlue = runCalcSetup(makeAgBuild({ activeAnimateGuardianItems: 'crown_of_the_tyrant_blue' }));
+      const tyrantWhite = runCalcSetup(makeAgBuild({ activeAnimateGuardianItems: 'crown_of_the_tyrant_white' }));
+      expect(tyrantRed.db.sum('BASE', 'FireMin')).toBe(64);
+      expect(tyrantRed.db.sum('BASE', 'FireMax')).toBe(96);
+      expect(tyrantGreen.db.sum('BASE', 'ColdMin')).toBe(56);
+      expect(tyrantGreen.db.sum('BASE', 'ColdMax')).toBe(88);
+      expect(tyrantBlue.db.sum('BASE', 'LightningMin')).toBe(16);
+      expect(tyrantBlue.db.sum('BASE', 'LightningMax')).toBe(144);
+      expect(tyrantWhite.db.sum('BASE', 'ChaosMin')).toBe(47);
+      expect(tyrantWhite.db.sum('BASE', 'ChaosMax')).toBe(61);
+      expect(tyrantGreen.auraEval.enemyDb.sum('BASE', 'ColdResist')).toBe(-10);
+      expect(tyrantGreen.auraEval.enemyDb.sum('BASE', 'ChaosResist')).toBe(-10);
+
+      // 3. Dying Breath: +18% Damage & +18% Curse Effect scaling Frostbite on enemy
+      const cursePlain = runCalcSetup(makeAgBuild({}, { withCurse: true }));
+      const curseDyingBreath = runCalcSetup(makeAgBuild({ activeAnimateGuardianItems: 'dying_breath' }, { withCurse: true }));
+      expect(curseDyingBreath.db.sum('INC', 'Damage') - cursePlain.db.sum('INC', 'Damage')).toBe(18);
+      expect(curseDyingBreath.auraEval.enemyDb.sum('BASE', 'ColdResist')).toBeLessThan(
+        cursePlain.auraEval.enemyDb.sum('BASE', 'ColdResist'),
+      );
+
+      // 4. Leer Cast (+50% Damage), Garb of the Ephemeral (Action Speed floor + EnemyCannotCrit), Sign of the Sin Eater (Ailment immune)
+      const utilSetup = runCalcSetup(
+        makeAgBuild({
+          activeAnimateGuardianItems: 'sign_of_the_sin_eater,leer_cast,garb_of_the_ephemeral',
+        }),
+      );
+      expect(utilSetup.db.sum('INC', 'Damage')).toBeGreaterThanOrEqual(50);
+      expect(utilSetup.db.flag('ActionSpeedCannotBeModifiedBelowBase')).toBe(true);
+      expect(utilSetup.db.flag('EnemyCannotCrit')).toBe(true);
+      expect(utilSetup.db.flag('ElementalAilmentImmune')).toBe(true);
+
+      // 5. Legacy of Fury Scorch (-14% Ele Res) + Intimidate Gloves + Cold Exposure Gloves (no double-count!)
+      const legacy = calculateBuild(makeAgBuild({ activeAnimateGuardianItems: 'legacy_of_fury' }));
+      expect(legacy.offence.totalDps).toBeGreaterThan(plain.offence.totalDps * 1.1);
+      const intimAg = calculateBuild(makeAgBuild({ activeAnimateGuardianItems: 'gloves_intimidate' }));
+      const intimCfgOnly = calculateBuild(makeAgBuild({}, { configPatch: { enemyIntimidated: true } }));
+      const intimBoth = calculateBuild(
+        makeAgBuild({ activeAnimateGuardianItems: 'gloves_intimidate' }, { configPatch: { enemyIntimidated: true } }),
+      );
+      expect(intimAg.offence.totalDps).toBeCloseTo(intimCfgOnly.offence.totalDps, 1);
+      expect(intimBoth.offence.totalDps).toBeCloseTo(intimCfgOnly.offence.totalDps, 1);
+
+      const expAg = calculateBuild(makeAgBuild({ activeAnimateGuardianItems: 'gloves_cold_exposure' }));
+      const expBoth = calculateBuild(
+        makeAgBuild({ activeAnimateGuardianItems: 'gloves_cold_exposure' }, { configPatch: { enemyColdExposure: true } }),
+      );
+      // AG Eldritch Cold Exposure (-11%) beats Config Cold Exposure (-10%) without stacking!
+      expect(expBoth.offence.totalDps).toBeCloseTo(expAg.offence.totalDps, 1);
+
+      // 6. Native bound ItemSet 2 (Kingmaker + Green Tyrant + Legacy of Fury) matches presets AND deduplicates when both are set!
+      const itemSetOnly = calculateBuild(makeAgBuild({}, { withItemSet2: true }));
+      const presetEquiv = calculateBuild(
+        makeAgBuild({ activeAnimateGuardianItems: 'kingmaker,crown_of_the_tyrant_green,legacy_of_fury' }),
+      );
+      const itemSetPlusDupPresets = calculateBuild(
+        makeAgBuild(
+          { activeAnimateGuardianItems: 'kingmaker,crown_of_the_tyrant_green,legacy_of_fury' },
+          { withItemSet2: true },
+        ),
+      );
+      expect(itemSetOnly.offence.totalDps).toBeCloseTo(presetEquiv.offence.totalDps, 1);
+      expect(itemSetPlusDupPresets.offence.totalDps).toBeCloseTo(itemSetOnly.offence.totalDps, 1);
+      expect(itemSetOnly.defence.maxPhysHitTaken).toBe(presetEquiv.defence.maxPhysHitTaken);
+
+      // 7. Master toggle OFF & disabled Animate Guardian gem cleanly disable all AG buffs
+      const masterOff = calculateBuild(
+        makeAgBuild(
+          { activeAnimateGuardianItems: 'kingmaker,crown_of_the_tyrant_green', animateGuardianEnableBuffs: false },
+          { withItemSet2: true },
+        ),
+      );
+      const gemOff = calculateBuild(
+        makeAgBuild({ activeAnimateGuardianItems: 'kingmaker,crown_of_the_tyrant_green' }, { agEnabled: false, withItemSet2: true }),
+      );
+      expect(masterOff.offence.totalDps).toBe(plain.offence.totalDps);
+      expect(masterOff.defence.maxPhysHitTaken).toBe(plain.defence.maxPhysHitTaken);
+      expect(gemOff.offence.totalDps).toBe(plain.offence.totalDps);
+      expect(gemOff.defence.maxPhysHitTaken).toBe(plain.defence.maxPhysHitTaken);
     });
   });
 });

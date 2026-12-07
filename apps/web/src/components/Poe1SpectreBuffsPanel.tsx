@@ -1,7 +1,12 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, Search, Sparkles, X } from 'lucide-react';
 import type { Build, Locale } from '@webpob/core';
-import { findSpectreCompanionEntry, getPoe1SupportBuffSpectres } from '@webpob/data';
+import {
+  findSpectreCompanionEntry,
+  getPoe1SupportBuffSpectres,
+  resolvePoe1SpectreTailKey,
+  type SpectreCompanionEntry,
+} from '@webpob/data';
 import { localizeText, uiText } from '@webpob/i18n';
 import {
   getEffectivePoe1SpectreBuffStates,
@@ -34,36 +39,73 @@ export function Poe1SpectreBuffsPanel({
   const buffState = useMemo(() => getEffectivePoe1SpectreBuffStates(build), [build]);
 
   const enabledKeySet = useMemo(
-    () => new Set(buffState.enabledIds.map((id) => id.split('/').pop()?.toLowerCase() ?? '')),
+    () => new Set(buffState.enabledIds.map(resolvePoe1SpectreTailKey)),
     [buffState.enabledIds],
   );
   const mutedKeySet = useMemo(
-    () => new Set(buffState.mutedIds.map((id) => id.split('/').pop()?.toLowerCase() ?? '')),
+    () => new Set(buffState.mutedIds.map(resolvePoe1SpectreTailKey)),
     [buffState.mutedIds],
   );
 
   const allCatalog = useMemo(() => getPoe1SupportBuffSpectres(), []);
+  const catalogByTailKey = useMemo(() => {
+    const map = new Map<string, SpectreCompanionEntry>();
+    for (const entry of allCatalog) {
+      map.set(resolvePoe1SpectreTailKey(entry.id), entry);
+    }
+    return map;
+  }, [allCatalog]);
   const filteredCatalog = useMemo(
     () => searchPoe1SupportBuffSpectres(query, locale),
     [query, locale],
   );
 
-  // Always surface active/muted Spectres at the top, followed by top popular buff Spectres.
+  // Always surface active/muted Spectres at the top (preserving exact non-Perfect variants),
+  // followed by top popular buff Spectres.
   const displayedEntries = useMemo(() => {
     if (query.trim()) return filteredCatalog;
-    const pinned: typeof allCatalog[number][] = [];
-    const pinnedIds = new Set<string>();
+    type DisplayEntry = Pick<SpectreCompanionEntry, 'id' | 'name' | 'summary'>;
+    const pinned: DisplayEntry[] = [];
+    const pinnedTailKeys = new Set<string>();
     for (const id of [...buffState.enabledIds, ...buffState.mutedIds]) {
-      const entry = findSpectreCompanionEntry('poe1', id);
-      if (entry && !pinnedIds.has(entry.id)) {
-        pinnedIds.add(entry.id);
-        pinned.push(entry);
+      const tk = resolvePoe1SpectreTailKey(id);
+      if (!tk || pinnedTailKeys.has(tk)) continue;
+      const exactCatalog = catalogByTailKey.get(tk);
+      if (exactCatalog) {
+        pinnedTailKeys.add(tk);
+        pinned.push(exactCatalog);
+      } else {
+        const fallback = findSpectreCompanionEntry('poe1', id);
+        const rawTail = id.split('/').pop() ?? id;
+        const variantEntry: DisplayEntry = fallback
+          ? {
+              id,
+              name: {
+                en: `${fallback.name.en.replace(/^Perfect\s+/i, '')} (${rawTail})`,
+                zh: `${fallback.name.zh.replace(/^完美/, '')}（${rawTail}）`,
+                zhTw: `${(fallback.name.zhTw ?? fallback.name.zh).replace(/^完美/, '')}（${rawTail}）`,
+              },
+              summary: fallback.summary,
+            }
+          : {
+              id,
+              name: { en: rawTail, zh: rawTail, zhTw: rawTail },
+              summary: {
+                en: 'Imported Spectre variant',
+                zh: '构筑导入灵体变体',
+                zhTw: '構築匯入幽魂變體',
+              },
+            };
+        pinnedTailKeys.add(tk);
+        pinned.push(variantEntry);
       }
     }
-    const rest = allCatalog.filter((e) => !pinnedIds.has(e.id));
+    const rest: DisplayEntry[] = allCatalog.filter(
+      (e) => !pinnedTailKeys.has(resolvePoe1SpectreTailKey(e.id)),
+    );
     const ordered = [...pinned, ...rest];
     return expandedAll ? ordered : ordered.slice(0, Math.max(DEFAULT_VISIBLE_COUNT, pinned.length));
-  }, [allCatalog, filteredCatalog, query, buffState.enabledIds, buffState.mutedIds, expandedAll]);
+  }, [allCatalog, catalogByTailKey, filteredCatalog, query, buffState.enabledIds, buffState.mutedIds, expandedAll]);
 
   const hiddenCount = Math.max(0, allCatalog.length - displayedEntries.length);
 
@@ -190,7 +232,7 @@ export function Poe1SpectreBuffsPanel({
           </div>
         ) : (
           displayedEntries.map((entry) => {
-            const tailKey = entry.id.split('/').pop()?.toLowerCase() ?? '';
+            const tailKey = resolvePoe1SpectreTailKey(entry.id);
             const isOn = enabledKeySet.has(tailKey);
             const isMuted = mutedKeySet.has(tailKey);
             const effectiveActive = isOn && buffState.masterEnabled && hasEnabled;

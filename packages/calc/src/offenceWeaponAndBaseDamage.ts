@@ -86,6 +86,8 @@ export interface OffenceBaseDamageResult {
   effectiveness: number;
   /** Pre-flat weapon/skill base damage (already scaled by attack damage multiplier / level factor) for breakdown attribution. */
   preFlatBaseDamageByType: Record<DamageType, { min: number; max: number }>;
+  /** Exact evaluated per-type flat added damage scale (including dual-wield main/off-hand scaling & double-hit). */
+  flatScaleByType: Record<DamageType, number>;
 }
 export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): OffenceBaseDamageResult {
   const {
@@ -755,6 +757,13 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       : skillDb.flag('CryogenesisCold') && _defence.dex > Math.max(_defence.str, _defence.int)
         ? 'Cold' : undefined
     : undefined;
+  const flatScaleByType: Record<DamageType, number> = {
+    Physical: flatEffectiveness,
+    Fire: flatEffectiveness,
+    Cold: flatEffectiveness,
+    Lightning: flatEffectiveness,
+    Chaos: flatEffectiveness,
+  };
   for (const dt of DAMAGE_TYPES) {
     const addMin = skillDb.sum('BASE', `${dt}Min`, flags, kwFlags);
     const addMax = skillDb.sum('BASE', `${dt}Max`, flags, kwFlags);
@@ -765,6 +774,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         : alternatingDualWield
           ? effectiveness * ((handDamageScale(dt, 'main') + handDamageScale(dt, 'off')) / 2)
           : flatEffectiveness;
+    flatScaleByType[dt] = handEffectiveness;
     baseMin[redirectAddedDamage ?? dt] += addMin * handEffectiveness;
     baseMax[redirectAddedDamage ?? dt] += addMax * handEffectiveness;
   }
@@ -1147,6 +1157,6 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     isShieldOffHandAttack, offHandSetMin, isUnarmedConcoction, linkedSupportNames,
     specialSkillDmg, packets, forceMainHand, offHandAttackTimeMs,
     finalBaseMin, finalBaseMax, doubleHitsDualWield, finalBaseAvg,
-    effectiveness, preFlatBaseDamageByType,
+    effectiveness, preFlatBaseDamageByType, flatScaleByType,
   };
 }

@@ -241,7 +241,6 @@ export function buildToPobXml(build: Build): string {
 
   // <Build>
   const rawSpectreIds = build.config.rawInputs?.spectreIds;
-  const rawActiveSpectreBuffs = build.config.rawInputs?.activeSpectreBuffs;
   const spectreIdsToWrite =
     typeof rawSpectreIds === 'string' && rawSpectreIds.trim().length > 0
       ? rawSpectreIds
@@ -249,13 +248,6 @@ export function buildToPobXml(build: Build): string {
           .map((s) => s.trim())
           .filter(Boolean)
       : [];
-  if (build.game === 'poe1' && typeof rawActiveSpectreBuffs === 'string' && rawActiveSpectreBuffs.trim().length > 0) {
-    for (const sid of rawActiveSpectreBuffs.split(',').map((s) => s.trim()).filter(Boolean)) {
-      if (!spectreIdsToWrite.includes(sid)) {
-        spectreIdsToWrite.push(sid);
-      }
-    }
-  }
   const beastCompanionIdsToWrite: string[] = [];
   const allSkillGroupsForBuildBank = [
     ...build.skills,

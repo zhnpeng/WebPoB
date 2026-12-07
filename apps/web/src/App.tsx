@@ -90,6 +90,7 @@ export function App() {
           accuracyRating: s.calc.offence.accuracyRating ?? 0,
           hitChance: s.calc.offence.hitChance,
           critChance: s.calc.offence.critChance,
+          critMultiplier: s.calc.offence.critMultiplier,
           speed: s.calc.offence.speed,
           life: s.calc.defence.life,
           lifeRegen: s.calc.defence.lifeRegen,
