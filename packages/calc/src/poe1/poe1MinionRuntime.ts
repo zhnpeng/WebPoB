@@ -1,5 +1,9 @@
 import { KeywordFlag, ModFlag, type Build, type GemInstance } from '@webpob/core';
-import { findSpectreCompanionEntry } from '@webpob/data';
+import {
+  findSpectreCompanionEntry,
+  POE1_ANIMATE_GUARDIAN_EQUIP_SLOTS,
+  resolveActivePoe1AnimateGuardian,
+} from '@webpob/data';
 import { type MinionBaseProfile } from '../skillActorRuntime.js';
 import { getPoe1SpellTotemLevel, getPoe1TotemBaseLife } from '../multiPartAndMetaRuntime.js';
 import { ModDB } from '../modDb.js';
@@ -10,34 +14,52 @@ export function poe1MonsterSpellDamage(level: number, baseEffectiveness: number,
     Math.pow(1 + incrementalEffectiveness, level - 1);
 }
 
-/** Nearby Scorch sources supply a base magnitude; guardian equipment scales its own source. */
+/**
+ * Resolves strongest PoE 1 nearby Scorch magnitude (upstream CalcPerform.lua:3708 uses MAX across sources,
+ * never summing multiple weak sources). Guardian Scorch uses the active weapon-set AG gem and its distinct
+ * bound ItemSet (never falling back to the player's own ItemSet or inactive weapon swap).
+ */
 export function poe1NearbyScorch(build: Build, playerDb: ModDB, enemyDb: ModDB): number {
   if (build.game !== 'poe1') return 0;
-  const sources = new Set(enemyDb.entriesByPrefix('Scorched').flatMap(([, mods]) =>
-    mods.filter((mod) => mod.type === 'FLAG' && mod.value === true).map((mod) => mod.source)));
-  let magnitude = sources.size * 10 * Math.max(0, 1 + playerDb.sum('INC', ['EnemyScorchEffect', 'ScorchEffect']) / 100);
-  const sets = new Set<string>();
+  const hasEnemyScorchedFlag = enemyDb
+    .entriesByPrefix('Scorched')
+    .some(([, mods]) => mods.some((mod) => mod.type === 'FLAG' && mod.value === true));
+  const playerScorch = hasEnemyScorchedFlag
+    ? 10 * Math.max(0, 1 + playerDb.sum('INC', ['EnemyScorchEffect', 'ScorchEffect']) / 100)
+    : 0;
+
+  let agScorch = 0;
   if (build.config.rawInputs?.animateGuardianEnableBuffs !== false) {
-    for (const group of build.skills) {
-      if (!group.enabled) continue;
-      for (const gem of group.gems) {
-        if (!gem.enabled || !gem.gemId.startsWith('poe1_animateguardian')) continue;
-        const set = build.itemSets?.find((itemSet) => itemSet.id === gem.skillMinionItemSet) ?? build.itemSets?.[0];
-        const key = set?.id ?? 'active';
-        if (sets.has(key)) continue;
-        sets.add(key);
-        const equipped = set?.equipped ?? build.equipped;
-        for (const slot of ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
+    const resolved = resolveActivePoe1AnimateGuardian(build);
+    if (resolved.activeGem) {
+      // Only read a distinct bound AG ItemSet (or direct `build.equipped` when no ItemSets exist at all).
+      const equipped = resolved.boundItemSet
+        ? resolved.boundItemSet.equipped
+        : !build.itemSets?.length
+          ? build.equipped
+          : undefined;
+      if (equipped) {
+        let agHasScorch = false;
+        let agScorchEffect = 0;
+        for (const slot of POE1_ANIMATE_GUARDIAN_EQUIP_SLOTS) {
           const item = build.items[equipped[slot] ?? ''];
-          const lines = [...(item?.implicits ?? []), ...(item?.explicits ?? [])];
-          if (!lines.some((line) => /^(?:Nearby Enemies|Enemies within [\d.]+ metres) are Scorched$/i.test(line.trim()))) continue;
-          const effect = lines.reduce((total, line) => total + Number(line.trim().match(/^([\d.]+)% increased Effect of Scorch$/i)?.[1] ?? 0), 0);
-          magnitude += 10 * (1 + effect / 100);
+          if (!item) continue;
+          const lines = [...(item.implicits ?? []), ...(item.explicits ?? [])];
+          if (lines.some((line) => /^(?:Nearby Enemies|Enemies within [\d.]+ metres) are Scorched$/i.test(line.trim()))) {
+            agHasScorch = true;
+          }
+          for (const line of lines) {
+            const m = line.trim().match(/^([\d.]+)% increased Effect of Scorch$/i);
+            if (m) agScorchEffect += Number(m[1]);
+          }
+        }
+        if (agHasScorch) {
+          agScorch = 10 * Math.max(0, 1 + agScorchEffect / 100);
         }
       }
     }
   }
-  return Math.min(30, Math.floor(magnitude));
+  return Math.min(30, Math.floor(Math.max(playerScorch, agScorch) + 1e-9));
 }
 
 export interface Poe1SelectedMinion {

@@ -102,12 +102,22 @@ describe('PoE 1 minion and trigger mechanism regressions', () => {
     expect(run('100% increased Fire Damage')).toBeGreaterThan(run('') * 1.9);
   });
 
-  it('scales a nearby Scorch source from guardian equipment independently', () => {
+  it('scales a nearby Scorch source from guardian equipment independently and takes the strongest single source without stacking', () => {
     const build = buildXml('<Gem nameSpec="Animate Guardian" level="20" quality="0" enabled="true" skillMinionItemSet="2"/>',
       '<Item id="1">Rarity: NORMAL\nIron Greaves\nNearby Enemies are Scorched\n40% increased Effect of Scorch</Item><ItemSet id="1"/><ItemSet id="2"><Slot name="Boots" itemId="1"/></ItemSet>');
     const enemy = new ModDB();
     enemy.addMod(mod('Scorched', 'FLAG', true));
-    expect(poe1NearbyScorch(build, new ModDB(), enemy)).toBe(24);
+    // Strongest single source wins: AG's 14% beats player's unscaled 10% (never stacked to 24%)
+    expect(poe1NearbyScorch(build, new ModDB(), enemy)).toBe(14);
+    // Player's own +100% Scorch Effect scales player Scorch to 20% without scaling AG's 14%
+    const scaledPlayer = new ModDB();
+    scaledPlayer.addMod({ name: 'EnemyScorchEffect', type: 'INC', value: 100, flags: 0, keywordFlags: 0, source: 'test' });
+    expect(poe1NearbyScorch(build, scaledPlayer, enemy)).toBe(20);
+    // Inactive weapon-swap AG must not contribute Scorch
+    build.skills[0]!.slot = 'Weapon 1 Swap';
+    build.activeWeaponSet = 1;
+    expect(poe1NearbyScorch(build, new ModDB(), new ModDB())).toBe(0);
+    build.skills[0]!.slot = 'Boots';
     build.game = 'poe2';
     expect(poe1NearbyScorch(build, new ModDB(), enemy)).toBe(0);
   });
