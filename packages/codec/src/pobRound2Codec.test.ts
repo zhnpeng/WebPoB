@@ -756,4 +756,30 @@ Bismuth Flask
     );
     expect(roundTripped.config.rawInputs?.animateGuardianEnableBuffs).toBe(false);
   });
+
+  it('propagates legacy group-level skillMineCount to mine gems while honoring explicit per-gem zero', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build className="Templar" ascendClassName="Inquisitor" level="95" mainSocketGroup="1" />
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" nodes="" /></Tree>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true" label="Main">
+        <Gem nameSpec="Arc" level="20" quality="0" enabled="true" />
+      </Skill>
+      <Skill enabled="true" label="Legacy Mine" skillMineCount="18">
+        <Gem nameSpec="Fireball" level="20" quality="0" enabled="true" />
+      </Skill>
+      <Skill enabled="true" label="Explicit Zero Mine" skillMineCount="18">
+        <Gem nameSpec="Fireball" level="20" quality="0" enabled="true" skillMineCount="0" />
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1" /></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1" /></Config>
+</PathOfBuilding>`;
+    const decoded = xmlToBuild(xml);
+    expect(decoded.skills[1]?.gems[0]?.mineCount).toBe(18);
+    expect(decoded.skills[2]?.gems[0]?.mineCount).toBe(0);
+  });
 });

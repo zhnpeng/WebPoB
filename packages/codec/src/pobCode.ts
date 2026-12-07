@@ -22,6 +22,7 @@ import {
   createDefaultConfig,
   getBloodlineById,
   getClassesForGame,
+  getGemById,
   getGemsForGame,
   getRuleset,
   getTreeForGame,
@@ -1484,8 +1485,30 @@ export function xmlToBuild(xml: string): Build {
         const groupEnabled =
           attrs.enabled !== undefined ? attrs.enabled !== 'false' : attrs.active !== 'false';
         const groupId = `${prefix}_sg_${groupCounter}`;
-        const resolvedMineCount =
-          parsePositiveIntAttr(attrs.skillMineCount) ?? firstEnabledGemMineCount;
+        const legacyGroupMineCount =
+          parsePositiveIntAttr(attrs.skillMineCount) ?? (attrs.skillMineCount === '0' ? 0 : undefined);
+        const resolvedMineCount = legacyGroupMineCount ?? firstEnabledGemMineCount;
+        if (legacyGroupMineCount !== undefined) {
+          const isMineGem = (g: GemInstance) => {
+            const def = getGemById(game, g.gemId);
+            if (def?.category === 'support') return false;
+            return Boolean(
+              def?.tags.some((t: string) => t.toLowerCase() === 'mine') ||
+              def?.skillTypes?.some((t: string) => t.toLowerCase() === 'mine') ||
+              (/\bmine\b/i.test(g.nameSpec ?? g.gemId) && !/support/i.test(g.nameSpec ?? g.gemId)),
+            );
+          };
+          const mineTargets = gems.filter(isMineGem);
+          const targets =
+            mineTargets.length > 0
+              ? mineTargets
+              : gems.filter((g) => g.enabled && getGemById(game, g.gemId)?.category !== 'support').slice(0, 1);
+          for (const g of targets) {
+            if (g.mineCount === undefined) {
+              g.mineCount = legacyGroupMineCount;
+            }
+          }
+        }
         if (resolvedMineCount !== undefined) {
           groupMineCounts.set(groupId, resolvedMineCount);
         }
