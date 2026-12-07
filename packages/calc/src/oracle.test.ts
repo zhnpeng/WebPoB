@@ -1,43 +1,42 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { inflateRawSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-  hydrateCompactTree,
-  registerBaseItems,
-  registerClusterNotables,
-  registerGemsData,
-  registerPoe2RunesData,
-  registerTimelessJewelData,
-  registerTimelessLutBuffer,
-  registerTreeData,
-  getGemById,
-  type CompactBaseItemsPayload,
-  type CompactClusterNotablesPayload,
-  type CompactGemsPayload,
-  type CompactTreePayload,
-} from '@webpob/data';
+import { getGemById } from '@webpob/data';
 import { ModFlag } from '@webpob/core';
 import { xmlToBuild } from '@webpob/codec';
 import { calculateBuild, runCalcDefence, runCalcSetup } from './index.js';
 import { buildPoe2ConversionMatrix } from './damageConversion.js';
 import { ModDB } from './modDb.js';
 import { injectCompiledGemMods } from './actorBusRuntime.js';
+import { registerOracleData, rootDir, snapshots } from './oracleTestFixtures.js';
 
-interface OracleSnapshot {
-  id: string;
-  title: string;
-  game: 'poe1' | 'poe2';
-  xml: string;
-  pobCommit: string;
-  oracle: Record<string, number>;
-}
-
-const rootDir = process.cwd();
-const snapFile = path.join(rootDir, 'fixtures/oracle/snapshots.json');
-const snapshots: OracleSnapshot[] = fs.existsSync(snapFile)
-  ? (JSON.parse(fs.readFileSync(snapFile, 'utf-8')) as { snapshots: OracleSnapshot[] }).snapshots
-  : [];
+// Existing golden snapshots with known metric divergences. The IDs are metric-specific
+// so all other fixtures, including any new fixture, exercise the global gate.
+const combinedDPSOutliers = new Set([
+  'poe1_minion_srs_necromancer', // PoB 948.692193, WebPoB 975.68
+  'poe1_full_dps_multi_srs_20x', // PoB 948.692193, WebPoB 975.68
+  'poe1_ice_trap_shadow_cold', // PoB 4194.267, WebPoB 2516.44
+  'poe1_necromancer_mindless_aggression_srs_20', // PoB 786.729386, WebPoB 801.41
+  'poe1_trap_ice_trap_support', // PoB 1825.396875, WebPoB 1216.84
+  'poe1_mine_pyroclast_high_impact', // PoB 1562.578875, WebPoB 404.02
+  'poe1_minion_summon_raging_spirit', // PoB 421.044474, WebPoB 433.19
+  'poe1_v054_m3_exsanguinate_lvl30_life_cost', // PoB 31066.712722, WebPoB 22840.52
+  'poe1_v054_m3_exsanguinate_lvl1_life_cost', // PoB 87.009375, WebPoB 601.58
+  'poe1_v054_m4_mirage_poison_dot_cap_cull', // PoB 42803378.886558, WebPoB 39769098.28
+]);
+const igniteDPSOutliers = new Set([
+  'poe1_minion_srs_necromancer', // PoB 177.737368, WebPoB 205.01
+  'poe1_full_dps_multi_srs_20x', // PoB 177.737368, WebPoB 205.01
+  'poe1_necromancer_mindless_aggression_srs_20', // PoB 95.55, WebPoB 110.21
+  'poe1_minion_summon_raging_spirit', // PoB 78.882632, WebPoB 91.02
+]);
+const chaosResistOutliers = new Set([
+  'poe1_ci_es_witch', // PoB -60, WebPoB 100
+  'poe1_ci_discipline_high_es_gear', // PoB -60, WebPoB 100
+]);
+const blockChanceOutliers = new Set([
+  'poe2_asc_warbringer_turtle_charm_block', // PoB 39, WebPoB 45
+]);
 
 function expectWithinPct(actual: number, expected: number, maxRelPct: number, maxAbs = 1) {
   const absDiff = Math.abs(actual - expected);
@@ -47,42 +46,11 @@ function expectWithinPct(actual: number, expected: number, maxRelPct: number, ma
 }
 
 describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.30 & PoE 2 0.5)', () => {
-  beforeAll(() => {
-    const dataDir = path.join(rootDir, 'apps/web/public/data');
-    const poe1Tree = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-tree-3_30.json'), 'utf-8')) as CompactTreePayload;
-    const poe2Tree = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-tree-0_5.json'), 'utf-8')) as CompactTreePayload;
-    const poe1Gems = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf-8')) as CompactGemsPayload;
-    const poe2Gems = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf-8')) as CompactGemsPayload;
-    const poe1Bases = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-bases.json'), 'utf-8')) as CompactBaseItemsPayload;
-    const poe2Bases = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-bases.json'), 'utf-8')) as CompactBaseItemsPayload;
-    const poe1Clusters = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-clusters.json'), 'utf-8')) as CompactClusterNotablesPayload;
-    const poe2Runes = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-runes.json'), 'utf-8')) as unknown;
-    registerTreeData(hydrateCompactTree(poe1Tree));
-    registerTreeData(hydrateCompactTree(poe2Tree));
-    registerGemsData('poe1', poe1Gems);
-    registerGemsData('poe2', poe2Gems);
-    registerBaseItems(poe1Bases);
-    registerBaseItems(poe2Bases);
-    registerClusterNotables(poe1Clusters);
-    registerPoe2RunesData(poe2Runes);
-    for (const game of ['poe1', 'poe2'] as const) {
-      const file = path.join(dataDir, `${game}-timeless-jewels.json`);
-      if (fs.existsSync(file)) registerTimelessJewelData(game, JSON.parse(fs.readFileSync(file, 'utf8')));
-    }
-    for (const file of fs.readdirSync(path.join(dataDir, 'timeless')).filter(name => /^poe1-.*\.bin$/.test(name))) {
-      registerTimelessLutBuffer(`timeless/${file}`, inflateRawSync(fs.readFileSync(path.join(dataDir, 'timeless', file))));
-    }
-    const shardFile = path.join(rootDir, 'fixtures/oracle/timeless-r2-golden-shards.json');
-    // Deflate-raw cells retain the original seed columns; unrelated cells are empty.
-    {
-      expect(fs.statSync(shardFile).size).toBeLessThan(40 * 1024);
-      const shards = JSON.parse(fs.readFileSync(shardFile, 'utf8')) as Record<string, string>;
-      for (const [key, encoded] of Object.entries(shards)) registerTimelessLutBuffer(key, inflateRawSync(Buffer.from(encoded, 'base64')));
-    }
-  });
+  beforeAll(registerOracleData);
 
   it('has official LuaJIT golden snapshots loaded with unique benchmark IDs', () => {
-    expect(snapshots.length).toBeGreaterThanOrEqual(358);
+    expect(snapshots.length).toBeGreaterThanOrEqual(389);
+    expect(fs.statSync(path.join(rootDir, 'fixtures/oracle/timeless-r2-golden-shards.json')).size).toBeLessThan(40 * 1024);
     const uniqueIds = new Set(snapshots.map((s) => s.id));
     expect(uniqueIds.size).toBe(snapshots.length);
   });
@@ -180,7 +148,12 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       if (snap.game === 'poe2') {
         expectWithinPct(out.defence.spirit, o.Spirit!, 0.5, 1);
         expectWithinPct(out.defence.spiritUnreserved, o.SpiritUnreserved!, 0.5, 1);
+      }
+      if (!chaosResistOutliers.has(snap.id)) {
         expect(out.defence.chaosResist).toBe(Math.round(o.ChaosResist!));
+      }
+      if (!blockChanceOutliers.has(snap.id)) {
+        expect(out.defence.blockChance).toBe(Math.round(o.BlockChance!));
       }
       if ((o.SpiritReserved ?? 0) > 0) {
         expect(out.defence.spiritReserved).toBe(Math.round(o.SpiritReserved!));
@@ -211,20 +184,25 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       const webAvgDamage = out.offence.averageHit * (out.offence.hitChance / 100);
       expectWithinPct(webAvgDamage, o.AverageDamage || o.AverageHit || 0, 0.5, 1);
       expectWithinPct(out.offence.hitDps, o.TotalDPS!, 0.5, 1);
+      if (!combinedDPSOutliers.has(snap.id)) {
+        expectWithinPct(out.offence.totalDps, o.CombinedDPS!, 0.5, 1);
+      }
+      if (!igniteDPSOutliers.has(snap.id)) {
+        expectWithinPct(out.offence.igniteDps, o.IgniteDPS!, 0.5, 1);
+      }
+      expectWithinPct(out.offence.bleedDps, o.BleedDPS!, 0.5, 1);
+      expectWithinPct(out.offence.poisonDps, o.TotalPoisonDPS!, 0.5, 1);
+      if (typeof o.LifeCost === 'number') {
+        expect(out.offence.lifeCost ?? 0).toBe(Math.round(o.LifeCost));
+      }
       if ((o.ImpaleDPS ?? 0) > 0) {
         expectWithinPct(out.offence.impaleDps ?? 0, o.ImpaleDPS!, 0.5, 1);
-        if ((o.BleedDPS ?? 0) === 0 && (o.IgniteDPS ?? 0) === 0 && (o.TotalPoisonDPS ?? 0) === 0) {
-          expectWithinPct(out.offence.totalDps, o.CombinedDPS!, 0.5, 1);
-        }
       }
       if ((o.FullDPS ?? 0) > 0) {
         expectWithinPct(out.offence.fullDps ?? 0, o.FullDPS!, 0.5, 1);
       }
       if (snap.game === 'poe1' && typeof o.ManaCost === 'number') {
         expect(out.offence.manaCost).toBe(Math.round(o.ManaCost));
-      }
-      if (snap.game === 'poe1' && typeof o.LifeCost === 'number' && o.LifeCost > 0) {
-        expect(out.offence.lifeCost ?? 0).toBe(Math.round(o.LifeCost));
       }
       if (snap.game === 'poe1' && typeof o.LifeRegen === 'number') {
         expectWithinPct(out.defence.lifeRegen, o.LifeRegen, 0.5, 0.2);
@@ -234,21 +212,6 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       }
       if (typeof o.EnergyShieldRegen === 'number') {
         expectWithinPct(out.defence.esRegen, o.EnergyShieldRegen, 0.5, 0.2);
-      }
-      if (
-        snap.id === 'poe1_v054_b1_rf_full_dps_zero_cost' ||
-        snap.id === 'poe1_v054_m1_ea_barrage_part1_explosion' ||
-        snap.id === 'poe1_v054_m2_gloves_more_and_regen_pos' ||
-        snap.id === 'poe1_v054_m2_boots_more_and_regen_neg' ||
-        snap.id.startsWith('poe1_v054_p90_')
-      ) {
-        expectWithinPct(out.offence.totalDps, o.CombinedDPS!, 0.5, 1);
-        if ((o.IgniteDPS ?? 0) > 0) {
-          expectWithinPct(out.offence.igniteDps, o.IgniteDPS!, 0.5, 1);
-        }
-        if ((o.BleedDPS ?? 0) > 0) {
-          expectWithinPct(out.offence.bleedDps, o.BleedDPS!, 0.5, 1);
-        }
       }
       if (snap.id === 'poe1_v054_b4_pantheon_tukohama_stationary' && typeof o.PhysicalDamageReduction === 'number') {
         expect(out.defence.physDamageReduction).toBe(Math.round(o.PhysicalDamageReduction));

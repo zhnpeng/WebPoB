@@ -10,6 +10,7 @@ import type {
 import {
   findGemByName,
   findSpectreCompanionEntry,
+  getClassesForGame,
   getClusterNotable,
   getLocalizedBaseName,
   getLocalizedUniqueName,
@@ -159,6 +160,58 @@ const QUALIFIER_TAG_LABELS: Record<string, [string, string, string]> = {
 };
 
 const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
+  'life after conversion': ['生命转化后的调整', 'Life After Conversion', '生命轉化後的調整'],
+  'evasion after equipment modifiers': ['装备词缀调整的闪避', 'Evasion After Equipment Modifiers', '裝備詞綴調整的閃避'],
+  'armour after equipment modifiers and conversion': ['装备词缀与转化调整的护甲', 'Armour After Equipment Modifiers and Conversion', '裝備詞綴與轉化調整的護甲'],
+  'energy shield after equipment modifiers and conversion': ['装备词缀与转化调整的能量护盾', 'Energy Shield After Equipment Modifiers and Conversion', '裝備詞綴與轉化調整的能量護盾'],
+  'damage multiplier rounding': ['伤害倍率舍入', 'Damage Multiplier Rounding', '傷害倍率四捨五入'],
+  'alternating weapon speed': ['双持交替攻击速度', 'Alternating Weapon Speed', '雙持交替攻擊速度'],
+  'added base time': ['额外基础时间', 'Added Base Time', '額外基礎時間'],
+  'speed multiplier rounding': ['速度倍率舍入', 'Speed Multiplier Rounding', '速度倍率四捨五入'],
+  'life recovery rate total': ['生命回复速率总计', 'Life Recovery Rate Total', '生命回復速率總計'],
+  'custom modifiers': ['自定义词缀', 'Custom Modifiers', '自訂詞綴'],
+  'campaign base spirit': ['剧情基础精魂', 'Campaign Base Spirit', '劇情基礎精魂'],
+  'campaign quest bonus': ['剧情任务奖励', 'Campaign Quest Bonus', '劇情任務獎勵'],
+  'consecrated ground': ['奉献地面', 'Consecrated Ground', '奉獻地面'],
+  'dual wielding': ['双持加成', 'Dual Wielding', '雙持加成'],
+  'exerted attacks': ['竭尽攻击', 'Exerted Attacks', '竭盡攻擊'],
+  'greater shocking shrine': ['高级感电神殿', 'Greater Shocking Shrine', '高級感電神殿'],
+  'life converted to armour': ['生命转为护甲', 'Life Converted to Armour', '生命轉為護甲'],
+  'life converted to energy shield': ['生命转为能量护盾', 'Life Converted to Energy Shield', '生命轉為能量護盾'],
+  'life cost added damage': ['生命消耗附加伤害', 'Life Cost Added Damage', '生命消耗附加傷害'],
+  'lightningdamage from missing resistance': ['缺失抗性提供的闪电伤害', 'LightningDamage from Missing Resistance', '缺失抗性提供的閃電傷害'],
+  'overcapped resistance penetration deduplication': ['超上限抗性穿透去重', 'Overcapped Resistance Penetration Deduplication', '超上限抗性穿透去重'],
+  'transfiguration of mind': ['心灵升华', 'Transfiguration of Mind', '心靈昇華'],
+  'inner conviction': ['内在信念', 'Inner Conviction', '內在信念'],
+  'attribute stacking': ['属性堆叠', 'Attribute Stacking', '屬性堆疊'],
+  'triggered skill': ['触发技能', 'Triggered Skill', '觸發技能'],
+  'hollow focus': ['虚空凝聚', 'Hollow Focus', '空無凝聚'],
+  'hollow resonance': ['虚空和鸣', 'Hollow Resonance', '空無共鳴'],
+  'ring bonus scaler': ['戒指加成倍率', 'Ring Bonus Scaler', '戒指加成倍率'],
+  'quiver effect': ['箭袋效果', 'Quiver Effect', '箭袋效果'],
+  'amulet effect': ['项链效果', 'Amulet Effect', '項鍊效果'],
+  'gloves effect': ['手套效果', 'Gloves Effect', '手套效果'],
+  'boots effect': ['鞋履效果', 'Boots Effect', '鞋履效果'],
+  'soul of tukohama': ['图克哈玛之魂', 'Soul of Tukohama', '圖克哈瑪之魂'],
+  'oak': ['欧克', 'Oak', '歐克'],
+  'alira': ['阿莉亚', 'Alira', '阿莉亞'],
+  'kraityn': ['克雷顿', 'Kraityn', '克雷頓'],
+  'ingenuity': ['独创', 'Ingenuity', '獨創'],
+  'exposure': ['曝露', 'Exposure', '曝曬'],
+  'average repeat': ['平均重复', 'Average Repeat', '平均重複'],
+  'average': ['平均', 'Average', '平均'],
+  'low life': ['低血', 'Low Life', '低血'],
+  'exerted': ['竭尽', 'Exerted', '竭盡'],
+  'cannot gain spirit from equipment': ['无法从装备获得精魂', 'Cannot gain Spirit from Equipment', '無法從裝備獲得精魂'],
+  'body armour energy shield': ['胸甲能量护盾', 'Body Armour Energy Shield', '胸甲能量護盾'],
+  'helmet energy shield': ['头盔能量护盾', 'Helmet Energy Shield', '頭盔能量護盾'],
+  'body armour evasion': ['胸甲闪避值', 'Body Armour Evasion', '胸甲閃避值'],
+  'body armour doubled': ['胸甲防御翻倍', 'Body Armour doubled', '胸甲防禦翻倍'],
+  'body armour -> ward': ['胸甲转为结界', 'Body Armour -> Ward', '胸甲轉為結界'],
+  'es -> mana': ['能量护盾转为魔力', 'ES -> Mana', '能量護盾轉為魔力'],
+  'taunted enemy': ['受嘲讽的敌人', 'Taunted Enemy', '受嘲諷的敵人'],
+  'vulnerability on hit': ['击中时施加脆弱', 'Vulnerability on Hit', '擊中時施加脆弱'],
+  'es': ['能量护盾', 'ES', '能量護盾'],
   'skill base projectile': ['技能基础投射物', 'Skill Base Projectile', '技能基礎投射物'],
   'weapon base crit chance': ['武器基础暴击率', 'Weapon Base Crit Chance', '武器基礎暴擊率'],
   'skill base crit chance': ['技能基础暴击率', 'Skill Base Crit Chance', '技能基礎暴擊率'],
@@ -292,6 +345,8 @@ const PREFIX_PROVENANCE_LABELS: ReadonlyArray<[string, [string, string, string]]
   ['Class: ', ['职业', 'Class', '職業']],
   ['Anoint: ', ['涂油', 'Anoint', '塗油']],
   ['Config: ', ['配置', 'Config', '配置']],
+  ['Bandit: ', ['盗贼奖励', 'Bandit', '盜賊獎勵']],
+  ['Guardian: ', ['守卫', 'Guardian', '守衛']],
   ['Pantheon: ', ['万神殿', 'Pantheon', '萬神殿']],
   ['Unique: ', ['传奇机制', 'Unique', '傳奇機制']],
   ['Aura/Buff: ', ['光环/增益', 'Aura/Buff', '光環/增益']],
@@ -312,6 +367,11 @@ function stripPoe2Markup(text: string): string {
 function localizeSlotName(slot: string, locale: Locale): string {
   if (KNOWN_SLOTS.includes(slot as EquipmentSlotId)) {
     return getSlotLabel(locale, slot as EquipmentSlotId);
+  }
+  const extraSlot = slot.match(/^(Quiver|Arm)(?: (\d+))?$/);
+  if (extraSlot) {
+    const label = extraSlot[1] === 'Quiver' ? uiText(locale, '箭袋', 'Quiver', '箭袋') : uiText(locale, '手臂', 'Arm', '手臂');
+    return extraSlot[2] ? `${label} ${extraSlot[2]}` : label;
   }
   const mAbyss = slot.match(/^(.+?)\s+Abyssal Socket\s+(\d+)$/i);
   if (mAbyss) {
@@ -499,6 +559,11 @@ function peelTrailingProvenanceSuffixes(
   const localizedSuffixes: string[] = [];
 
   for (let guard = 0; guard < 6; guard++) {
+    if (core.endsWith(' [LUT]')) {
+      localizedSuffixes.unshift(uiText(locale, ' [查表]', ' [LUT]', ' [查表]'));
+      core = core.slice(0, -6);
+      continue;
+    }
     const mDmg = core.match(/\s*\[(Physical|Fire|Cold|Lightning|Chaos)\]$/i);
     if (mDmg) {
       const tuple = DAMAGE_TYPE_TAG_LABELS[mDmg[1]!.toLowerCase()]!;
@@ -668,6 +733,33 @@ function peelTrailingProvenanceSuffixes(
       core = core.slice(0, mAttrParen.index).trimEnd();
       continue;
     }
+    const qualifier = core.match(/\s*\(([^()]+)\)$/);
+    if (qualifier && !EXACT_PROVENANCE_LABELS[core.toLowerCase()]) {
+      const text = qualifier[1]!;
+      const exact = EXACT_PROVENANCE_LABELS[text.toLowerCase()] ?? QUALIFIER_TAG_LABELS[text.toLowerCase()];
+      const count = text.match(/^(>=)?(\d+) (Rage|Devotion|Power Charges|Exerting Warcries)$/);
+      const exposure = text.match(/^(\d+(?:\.\d+)?%) base$/);
+      const stage = text.match(/^(Lv\.\d+) Stage (\d+) Scaling$/);
+      const minAttribute = text.match(/^min Str\/Int = (\d+)$/);
+      const levelRage = text.match(/^(Lv\.\d+), (>=\d+) Rage$/);
+      const local = exact ? uiText(locale, ...exact)
+        : stage ? uiText(locale, `${stage[1]} 第 ${stage[2]} 阶段加成`, text, `${stage[1]} 第 ${stage[2]} 階段加成`)
+        : minAttribute ? uiText(locale, `力量与智慧中的较低值 = ${minAttribute[1]}`, text, `力量與智慧中的較低值 = ${minAttribute[1]}`)
+        : levelRage ? uiText(locale, `${levelRage[1]}，${levelRage[2]} 盛怒`, text, `${levelRage[1]}，${levelRage[2]} 盛怒`)
+        : count ? `${count[1] ?? ''}${count[2]} ${{
+          Rage: uiText(locale, '盛怒', 'Rage', '盛怒'),
+          Devotion: uiText(locale, '奉献', 'Devotion', '奉獻'),
+          'Power Charges': uiText(locale, '暴击球', 'Power Charges', '暴擊球'),
+          'Exerting Warcries': uiText(locale, '个增助战吼', 'Exerting Warcries', '個增助戰吼'),
+        }[count[3]!]}`
+        : exposure ? uiText(locale, `基础 ${exposure[1]}`, text, `基礎 ${exposure[1]}`)
+        : undefined;
+      if (local) {
+        localizedSuffixes.unshift(` (${local})`);
+        core = core.slice(0, qualifier.index).trimEnd();
+        continue;
+      }
+    }
     break;
   }
 
@@ -710,6 +802,19 @@ function localizeCoreSource(
     if (!rest || rest === 'Item') return `${prefix} (${slotText})`;
     const locRest = localizeItemNameIfKnown(rest, locale, game, undefined, context);
     return `${prefix} (${slotText}): ${locRest}`;
+  }
+
+  const mGearEffect = core.match(/^(.+?) \(([+-]\d+(?:\.\d+)?%) ([^:]+): (.+)\)$/);
+  if (mGearEffect) {
+    const [, mechanic, percent, slot, item] = mGearEffect as [string, string, string, string, string];
+    const effect = localizeCoreSource(mechanic, locale, game, context);
+    return `${effect} (${percent} ${localizeSlotName(slot, locale)}: ${localizeItemNameIfKnown(item, locale, game, slot, context)})`;
+  }
+  const mGearSource = core.match(/^(PoE 2 Rune|Unique) \(([^)]+)\):\s*(.+)$/);
+  if (mGearSource) {
+    const [, kind, slot, item] = mGearSource as [string, string, string, string];
+    const prefix = kind === 'Unique' ? uiText(locale, '传奇机制', 'Unique', '傳奇機制') : uiText(locale, '符文', 'PoE 2 Rune', '符文');
+    return `${prefix} (${localizeSlotName(slot, locale)}): ${localizeItemNameIfKnown(item, locale, game, slot, context)}`;
   }
 
   const mItem = core.match(/^Item \(([^)]+)\):\s*(.+)$/);
@@ -756,7 +861,10 @@ function localizeCoreSource(
         prefix === 'Anoint: ' ||
         prefix === 'Keystone: ';
       const isSpectrePrefixed = prefix === 'Spectre: ' || prefix === 'Companion: ';
-      const localizedRest = EXACT_PROVENANCE_LABELS[rest.toLowerCase()]
+      const className = prefix === 'Class: ' && game
+        ? getClassesForGame(game).find((entry) => entry.name.en === rest)?.name
+        : undefined;
+      const localizedRest = className ? localizeText(className, locale) : EXACT_PROVENANCE_LABELS[rest.toLowerCase()]
         ? uiText(locale, ...EXACT_PROVENANCE_LABELS[rest.toLowerCase()]!)
         : isSpectrePrefixed
           ? localizeSpectreOrCompanionRest(rest, locale, game)
@@ -769,7 +877,7 @@ function localizeCoreSource(
                 })()
               : isGemPrefixed
                 ? localizeGemNameIfKnown(rest, locale, game)
-                : prefix === 'Unique: ' || prefix === 'Animate Guardian: '
+                : prefix === 'Unique: ' || prefix === 'Animate Guardian: ' || prefix === 'Guardian: '
                   ? localizeItemNameIfKnown(rest, locale, game, undefined, context)
                   : rest;
       return `${uiText(locale, ...tuple)}: ${localizedRest}`;
@@ -860,9 +968,15 @@ function localizeCoreSource(
     return `${uiText(locale, '属性堆叠', 'Attribute Stacking', '屬性堆疊')} (${localizeAttrName(mAttrStack[1]!, locale)} ${mAttrStack[2]})`;
   }
 
-  const mAttr = core.match(/^(Strength|Dexterity|Intelligence) \((\d+)\)$/i);
+  const mAttr = core.match(/^(Strength|Dexterity|Intelligence) \((\d+)(, overridden damage bonus)?\)$/i);
   if (mAttr) {
-    return `${localizeAttrName(mAttr[1]!, locale)} (${mAttr[2]})`;
+    const qualifier = mAttr[3] ? uiText(locale, '，伤害加成被覆盖', mAttr[3], '，傷害加成被覆蓋') : '';
+    return `${localizeAttrName(mAttr[1]!, locale)} (${mAttr[2]}${qualifier})`;
+  }
+
+  const witherStacks = core.match(/^Withered \((\d+)\)$/);
+  if (witherStacks) {
+    return uiText(locale, `凋零（${witherStacks[1]} 层）`, core, `凋零（${witherStacks[1]} 層）`);
   }
 
   const mMineThrow = core.match(/^Mine Throw Count \((\d+) Mines\)$/i);
@@ -947,5 +1061,5 @@ export function localizeBreakdownSource(
   const cleaned = stripPoe2Markup(rawSource);
   if (locale === 'en') return cleaned;
   const { core, suffix } = peelTrailingProvenanceSuffixes(cleaned, locale);
-  return `${localizeCoreSource(core, locale, game, context)}${suffix}`;
+  return stripPoe2Markup(`${localizeCoreSource(core, locale, game, context)}${suffix}`);
 }
