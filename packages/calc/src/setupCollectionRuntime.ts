@@ -37,7 +37,7 @@ import {
   scaleModLineByMultiplier,
   type SpecialUniqueGearResult,
 } from './equipmentAndFlasks.js';
-import { resolveItemEffectiveStats } from './localItem.js';
+import { countPoe2EquipmentAugments, resolveItemEffectiveStats } from './localItem.js';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
@@ -113,6 +113,11 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     classDef,
   } = input;
   const equippedItems = getActiveEquippedItems(build);
+  if (build.game === 'poe2') {
+    const augments = countPoe2EquipmentAugments(equippedItems.map(({ item }) => item));
+    db.setMultiplier('IdolsInEquipment', augments.idols);
+    db.setMultiplier('NonIdolAugmentsInEquipment', augments.nonIdols);
+  }
   // PoE 2 Shaman ascendancy ("Shaman" / 萨满) unlocks Bonded ("Bonded:" / "羁绊：") modifiers on all items.
   // Items with "gain the benefits of their Bonded modifiers" unlock Bonded modifiers locally on that item only.
   // Per PoB2 CalcSetup.lua:1143 (`canUseBonded = nodesModsList:Flag(nil, "CanUseBonded")`), global Bonded

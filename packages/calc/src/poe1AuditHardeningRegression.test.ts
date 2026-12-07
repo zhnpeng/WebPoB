@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createEmptyBuild, registerBaseItems, registerGemsData } from '@webpob/data';
+import { createEmptyBuild, getTreeForGame, registerBaseItems, registerGemsData, registerPassiveMods, registerTreeData, hydrateCompactTree, registerPoe2RunesData } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
 import { calculateBuild } from './index.js';
+import { countPoe2EquipmentAugments } from './localItem.js';
+import { runCalcSetup } from './calcSetup.js';
 
 beforeAll(() => {
   for (const game of ['poe1', 'poe2'] as const) {
@@ -10,6 +12,38 @@ beforeAll(() => {
     registerBaseItems(data('bases'));
     registerGemsData(game, data('gems'));
   }
+});
+
+it('recovers a missing structured sibling without repeating the parsed stat', () => {
+  const tree = getTreeForGame('poe1');
+  const id = 999001;
+  const node = { id, name: { en: 'Mixed Test', zh: '测试' }, kind: 'notable' as const, x: 0, y: 0, adjacent: [], stats: ['+10 to Strength', 'Unsupported test line'] };
+  registerTreeData({ ...tree, nodes: { ...tree.nodes, [id]: node } });
+  registerPassiveMods({ game: 'poe1', source: 'synthetic', generatedAt: '', defs: [[{ n: 'Str', t: 'BASE' }], [{ n: 'Dex', t: 'BASE' }]], nodes: { [id]: [[0, 10], [1, 20]] } });
+  const build = spellBuild('poe1_fireball');
+  build.tree.allocatedNodeIds.push(id);
+  try {
+    const db = runCalcSetup(build).db;
+    expect(db.calcStat('Str').sources.filter(s => s.source === 'Tree: Mixed Test').map(s => s.value)).toEqual([10]);
+    expect(db.calcStat('Dex').sources.filter(s => s.source === 'Tree: Mixed Test').map(s => s.value)).toEqual([20]);
+  } finally {
+    registerTreeData(tree);
+    registerPassiveMods({ game: 'poe1', source: 'synthetic', generatedAt: '', defs: [], nodes: {} });
+  }
+});
+
+it('counts identified non-idol augments and applies Idolatry before defence evaluation', () => {
+  const data = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../../apps/web/public/data/poe2-${name}.json`, import.meta.url), 'utf8'));
+  registerTreeData(hydrateCompactTree(data('tree-0_5')));
+  registerPoe2RunesData(data('runes'));
+  const build = createEmptyBuild('poe2');
+  const chest = parseItemText('Rarity: RARE\nTest Chest\nSilk Robe\nSockets: S S S\nImplicits: 0', 'chest', 'poe2')!;
+  chest.runes = ['Fox Idol', 'Test Rune', '测试符文'];
+  expect(countPoe2EquipmentAugments([chest])).toEqual({ idols: 1, nonIdols: 2 });
+  build.items = { chest };
+  build.equipped = { 'Body Armour': 'chest' };
+  build.config.customMods = '-4% to all Elemental Resistances per non-Idol Augment in your Equipment';
+  expect(runCalcSetup(build).db.sum('BASE', 'FireResist')).toBe(-58);
 });
 
 function spellBuild(...ids: string[]) {

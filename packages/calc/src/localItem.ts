@@ -334,8 +334,8 @@ export function countPoe2EquipmentAugments(items: readonly Item[]): { idols: num
     for (const name of extractItemRuneNames(item)) {
       const entry = Object.entries(runes).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
       const type = entry && Object.values(entry).find(value => value?.type)?.type;
-      if (type === 'Idol') counts.idols++;
-      else if (type) counts.nonIdols++;
+      if (type === 'Idol' || (!type && /\bidol\b|雕像|神像/i.test(name))) counts.idols++;
+      else if (type || /\brune\b|\bsoul core\b|符文|魂核|灵魂核心|靈魂核心/i.test(name)) counts.nonIdols++;
     }
   }
   return counts;
