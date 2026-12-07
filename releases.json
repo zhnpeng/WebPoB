@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.6.8",
+      "tag": "v0.6.8",
+      "commit": "f252727",
+      "deploymentId": "d7a8dcde-f1d9-4837-b6b6-cf293c821b4f",
+      "previewUrl": "https://d7a8dcde.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix PoE 1 Timeless Jewel Finder Glorious Vanity modId=0 scoring collision, add notable-first presets and catalogue ordering, add clear selected-affix UX and empty-criteria/minimum-score search guidance, auto-detect equipped Timeless Jewels (including explicit legacy conqueror notices), and distinguish small vs notable node matches.",
+      "status": "active",
+      "deployedAt": "2026-12-07T23:38:45.247Z"
+    },
+    {
       "version": "0.6.7",
       "tag": "v0.6.7",
       "commit": "10e323a",
@@ -11,7 +22,7 @@
       "previewUrl": "https://29820d32.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix PoE 2 international/CN official character import guidance and OAuth JSON import (including weapon sets, Ring 3, charms, passive jewels, and strict payload validation); fix PoE 1 character-window #tag/realm=pc URLs, 429/Cloudflare error prioritization, and proxy edge-cache JSON validation.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-07T16:35:36.717Z"
     },
     {
@@ -432,5 +443,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-07T16:35:36.717Z"
+  "updatedAt": "2026-12-07T23:38:45.247Z"
 }
