@@ -166,6 +166,9 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         auraEnemyDb.addMod(pm);
       } else {
         db.addMod(pm);
+        if (build.game === 'poe1' && pm.source.startsWith('Party (Aura):')) {
+          auraMinionDb.addMod({ ...pm, target: 'minion' });
+        }
       }
     }
   }

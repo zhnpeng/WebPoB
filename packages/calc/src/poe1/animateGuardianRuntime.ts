@@ -68,7 +68,10 @@ function applyItemLinesFromAnimateGuardian(
   const itemLabel = (item.name && item.name !== 'New Item' ? item.name : item.baseName).trim() || 'Item';
   const src = `Animate Guardian: ${itemLabel}`;
 
-  const lines = [...(item.implicits ?? []), ...(item.explicits ?? [])];
+  // Imported item text can join these aura modifiers to the preceding stat.
+  const joinedAuraMod = /(?<!\band)(?<!\bof)(?<!\bto)\s+(?=nearby (?:Allies have (?:Culling Strike|\+\d+% to Critical Strike Multiplier|\+\d+ Fortification)|Enemies have -\d+% to all Resistances)\b)/i;
+  const lines = [...(item.implicits ?? []), ...(item.explicits ?? [])].flatMap((line) =>
+    line.split(joinedAuraMod));
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line) continue;

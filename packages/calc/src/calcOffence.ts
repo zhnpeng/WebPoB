@@ -492,7 +492,7 @@ function computeGroupOffence(
         mirageAndWispsPoisonDps: 0,
         igniteDps: minionRes.total.igniteDps,
         bleedDps: minionRes.total.bleedDps,
-        cullMult: 1,
+        cullMult: minionRes.cullMultiplier,
         reservationDpsMult: 1,
         alreadyCountScaled: true,
       },

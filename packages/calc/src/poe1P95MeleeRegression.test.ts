@@ -67,4 +67,22 @@ describe('PoE 1 melee offence and supporting buffs', () => {
     expect(calculateBuild({ ...build, skills: [build.skills[0]!] }).offence.speed)
       .toBeGreaterThan(triggered.offence.speed);
   });
+
+  it('combines Guardian and party critical multipliers and applies culling once', () => {
+    const build = synthetic('poe1_p95_minion_guardian_party_culling');
+    const both = calculateBuild(build).offence;
+    expect(both.critMultiplier).toBe(230);
+    expect(both.totalDps).toBeCloseTo(both.hitDps / 0.9, 2);
+    build.config.importedPartyMods = [];
+    const guardianOnly = calculateBuild(build).offence;
+    expect(guardianOnly.critMultiplier).toBe(180);
+    expect(guardianOnly.totalDps).toBeCloseTo(guardianOnly.hitDps / 0.9, 2);
+  });
+
+  it('counts sockets from preceding groups in the same equipment slot', () => {
+    const build = synthetic('poe1_p95_matching_socket_quality_offset');
+    const twoGroups = calculateBuild(build).offence;
+    const oneGroup = calculateBuild({ ...build, skills: build.skills.slice(1) }).offence;
+    expect(twoGroups.hitDps).toBeLessThan(oneGroup.hitDps);
+  });
 });
