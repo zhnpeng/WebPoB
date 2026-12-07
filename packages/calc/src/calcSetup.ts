@@ -417,33 +417,27 @@ export function runCalcSetup(build: Build): CalcSetupResult {
                 ? Math.max(0, Math.min(30, cfg.rawInputs.conditionScorchedEffect))
                 : 30;
             if (scorchVal > 0) {
-              for (const r of ['FireResist', 'ColdResist', 'LightningResist'] as const) {
-                auraEnemyDb.addMod({
-                  name: r,
-                  type: 'BASE',
-                  value: -scorchVal,
-                  flags: 0,
-                  keywordFlags: 0,
-                  source: 'Scorched',
-                });
-              }
+              auraEnemyDb.addMod({
+                name: 'ScorchOverride',
+                type: 'MAX',
+                value: scorchVal,
+                flags: 0,
+                keywordFlags: 0,
+                source: 'Scorched',
+              });
             }
           } else if (enemyVar === 'OnScorchedGround' && rawVal && build.game === 'poe1') {
             if (db.flag('DropsScorchedGround')) {
               auraEnemyDb.setCondition('Scorched', true);
               db.setCondition('EnemyScorched', true);
-              if (!cfg.rawInputs.conditionEnemyScorched) {
-                for (const r of ['FireResist', 'ColdResist', 'LightningResist'] as const) {
-                  auraEnemyDb.addMod({
-                    name: r,
-                    type: 'BASE',
-                    value: -10,
-                    flags: 0,
-                    keywordFlags: 0,
-                    source: 'Scorched Ground',
-                  });
-                }
-              }
+              auraEnemyDb.addMod({
+                name: 'ScorchOverride',
+                type: 'MAX',
+                value: 10,
+                flags: 0,
+                keywordFlags: 0,
+                source: 'Scorched Ground',
+              });
             }
           }
         } else if (rawKey === 'conditionOldSpear' && rawVal) {

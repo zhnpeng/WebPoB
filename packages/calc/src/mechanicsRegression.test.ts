@@ -10548,9 +10548,93 @@ Implicits: 2
       expect(swapOut.offence.totalDps).toBe(plain.offence.totalDps);
       expect(swapOut.defence.maxPhysHitTaken).toBe(plain.defence.maxPhysHitTaken);
 
-      // 5. Legacy of Fury Scorch (-14% Ele Res) + Intimidate Gloves + Cold Exposure Gloves (no double-count!)
+      // 5. Competing PoE 1 Scorch sources: single strongest magnitude wins across Config, Skitterbot, Player gear & AG!
+      const scorchPlain = calculateBuild(makeAgBuild({}));
+      const scorchCfg10 = calculateBuild(makeAgBuild({ conditionEnemyScorched: true, conditionScorchedEffect: 10 }));
+      const scorchCfg20 = calculateBuild(makeAgBuild({ conditionEnemyScorched: true, conditionScorchedEffect: 20 }));
       const legacy = calculateBuild(makeAgBuild({ activeAnimateGuardianItems: 'legacy_of_fury' }));
-      expect(legacy.offence.totalDps).toBeGreaterThan(plain.offence.totalDps * 1.1);
+      // Configured Scorch 10% must NOT suppress stronger AG Legacy of Fury 14% (and must NOT stack to 24%!)
+      const agPlusCfg10 = calculateBuild(
+        makeAgBuild({ activeAnimateGuardianItems: 'legacy_of_fury', conditionEnemyScorched: true, conditionScorchedEffect: 10 }),
+      );
+      expect(legacy.offence.totalDps).toBeGreaterThan(scorchCfg10.offence.totalDps);
+      expect(agPlusCfg10.offence.totalDps).toBeCloseTo(legacy.offence.totalDps, 1);
+      // Stronger Configured Scorch 20% beats AG 14% without stacking
+      const agPlusCfg20 = calculateBuild(
+        makeAgBuild({ activeAnimateGuardianItems: 'legacy_of_fury', conditionEnemyScorched: true, conditionScorchedEffect: 20 }),
+      );
+      expect(agPlusCfg20.offence.totalDps).toBeCloseTo(scorchCfg20.offence.totalDps, 1);
+      // Turning AG master toggle OFF with Config 10% restores exact Config 10% DPS!
+      const agOffPlusCfg10 = calculateBuild(
+        makeAgBuild({
+          activeAnimateGuardianItems: 'legacy_of_fury',
+          animateGuardianEnableBuffs: false,
+          conditionEnemyScorched: true,
+          conditionScorchedEffect: 10,
+        }),
+      );
+      expect(agOffPlusCfg10.offence.totalDps).toBeCloseTo(scorchCfg10.offence.totalDps, 1);
+      // Competing Scorching Skitterbot (10% base vs 20% at +100% Skitterbot Ailment Effect) + AG Legacy of Fury (14%) never stacks!
+      const makeSkitterAgBuild = (rawInputs: Record<string, string | number | boolean>, customMods = ''): Build => {
+        const b = makeAgBuild(rawInputs);
+        b.skills.push({
+          id: 'sg_skitter',
+          label: 'Skitterbots',
+          enabled: true,
+          gems: [{ instanceId: 'g_skitter', gemId: 'poe1_summonskitterbots', level: 20, quality: 0, enabled: true }],
+        });
+        b.config.customMods = `Summon Skitterbots also summons a Scorching Skitterbot${customMods ? `\n${customMods}` : ''}`;
+        return b;
+      };
+      const skitter10Only = calculateBuild(makeSkitterAgBuild({}));
+      const skitter10PlusCfg14 = calculateBuild(
+        makeSkitterAgBuild({ conditionEnemyScorched: true, conditionScorchedEffect: 14 }),
+      );
+      const skitter10PlusAg14 = calculateBuild(makeSkitterAgBuild({ activeAnimateGuardianItems: 'legacy_of_fury' }));
+      const skitter10PlusAgOff = calculateBuild(
+        makeSkitterAgBuild({ activeAnimateGuardianItems: 'legacy_of_fury', animateGuardianEnableBuffs: false }),
+      );
+      // AG 14% beats Skitterbot 10% -> exact -14% Ele Res (matches Config 14% + Skitterbots, NOT stacked -24%!)
+      expect(skitter10PlusAg14.offence.totalDps).toBeGreaterThan(skitter10Only.offence.totalDps);
+      expect(skitter10PlusAg14.offence.totalDps).toBeCloseTo(skitter10PlusCfg14.offence.totalDps, 1);
+      expect(skitter10PlusAgOff.offence.totalDps).toBeCloseTo(skitter10Only.offence.totalDps, 1);
+      const skitterAgPenNote = skitter10PlusAg14.breakdowns.find((b) => /Penetration & Enemy Res/i.test(b.label))?.note ?? '';
+      expect(skitterAgPenNote).toContain('26%'); // 40% base res - 14% Scorch = 26% (NOT 40 - 24 = 16%!)
+      // Boosted Skitterbot 20% beats AG 14% -> exact -20% Ele Res (NOT stacked -34%!)
+      const skitter20Only = calculateBuild(
+        makeSkitterAgBuild({}, '100% increased Effect of Non-Damaging Ailments inflicted by Summoned Skitterbots'),
+      );
+      const skitter20PlusAg14 = calculateBuild(
+        makeSkitterAgBuild(
+          { activeAnimateGuardianItems: 'legacy_of_fury' },
+          '100% increased Effect of Non-Damaging Ailments inflicted by Summoned Skitterbots',
+        ),
+      );
+      expect(skitter20PlusAg14.offence.totalDps).toBeCloseTo(skitter20Only.offence.totalDps, 1);
+      const skitter20PenNote = skitter20PlusAg14.breakdowns.find((b) => /Penetration & Enemy Res/i.test(b.label))?.note ?? '';
+      expect(skitter20PenNote).toContain('20%'); // 40% base res - 20% Scorch = 20% (NOT 40 - 34 = 6%!)
+      // Player-equipped Legacy of Fury (14%) + Config 10% + AG Legacy of Fury (14%) + unbound AG never stacks or suppresses!
+      const playerLofBuild = makeAgBuild({
+        activeAnimateGuardianItems: 'legacy_of_fury',
+        conditionEnemyScorched: true,
+        conditionScorchedEffect: 10,
+      });
+      playerLofBuild.items.player_lof = {
+        id: 'player_lof',
+        name: 'Legacy of Fury',
+        baseName: 'Wyrmscale Boots',
+        rarity: 'UNIQUE',
+        slotType: 'Boots',
+        quality: 0,
+        implicits: [],
+        explicits: ['Enemies within 3 metres are Scorched', '40% increased Effect of Scorch'],
+      };
+      playerLofBuild.equipped.Boots = 'player_lof';
+      const playerLofPlusAg = calculateBuild(playerLofBuild);
+      expect(playerLofPlusAg.offence.totalDps).toBeCloseTo(legacy.offence.totalDps, 1);
+      expect(scorchPlain.offence.totalDps).toBeLessThan(legacy.offence.totalDps);
+
+      // 5b. Intimidate Gloves + Cold Exposure Gloves (no double-count!)
       const intimAg = calculateBuild(makeAgBuild({ activeAnimateGuardianItems: 'gloves_intimidate' }));
       const intimCfgOnly = calculateBuild(makeAgBuild({}, { configPatch: { enemyIntimidated: true } }));
       const intimBoth = calculateBuild(

@@ -2,7 +2,7 @@ import { KeywordFlag, ModFlag, type Build, type GemInstance } from '@webpob/core
 import {
   findSpectreCompanionEntry,
   POE1_ANIMATE_GUARDIAN_EQUIP_SLOTS,
-  resolveActivePoe1AnimateGuardian,
+  resolveEffectivePoe1AnimateGuardianPresets,
 } from '@webpob/data';
 import { type MinionBaseProfile } from '../skillActorRuntime.js';
 import { getPoe1SpellTotemLevel, getPoe1TotemBaseLife } from '../multiPartAndMetaRuntime.js';
@@ -16,8 +16,8 @@ export function poe1MonsterSpellDamage(level: number, baseEffectiveness: number,
 
 /**
  * Resolves strongest PoE 1 nearby Scorch magnitude (upstream CalcPerform.lua:3708 uses MAX across sources,
- * never summing multiple weak sources). Guardian Scorch uses the active weapon-set AG gem and its distinct
- * bound ItemSet (never falling back to the player's own ItemSet or inactive weapon swap).
+ * never summing multiple weak sources). Guardian Scorch uses ONLY the active weapon-set AG gem's distinct
+ * bound ItemSet or active `legacy_of_fury` preset — never falling back to the player's own equipped gear.
  */
 export function poe1NearbyScorch(build: Build, playerDb: ModDB, enemyDb: ModDB): number {
   if (build.game !== 'poe1') return 0;
@@ -30,19 +30,13 @@ export function poe1NearbyScorch(build: Build, playerDb: ModDB, enemyDb: ModDB):
 
   let agScorch = 0;
   if (build.config.rawInputs?.animateGuardianEnableBuffs !== false) {
-    const resolved = resolveActivePoe1AnimateGuardian(build);
+    const resolved = resolveEffectivePoe1AnimateGuardianPresets(build);
     if (resolved.activeGem) {
-      // Only read a distinct bound AG ItemSet (or direct `build.equipped` when no ItemSets exist at all).
-      const equipped = resolved.boundItemSet
-        ? resolved.boundItemSet.equipped
-        : !build.itemSets?.length
-          ? build.equipped
-          : undefined;
-      if (equipped) {
+      if (resolved.boundItemSet) {
         let agHasScorch = false;
         let agScorchEffect = 0;
         for (const slot of POE1_ANIMATE_GUARDIAN_EQUIP_SLOTS) {
-          const item = build.items[equipped[slot] ?? ''];
+          const item = build.items[resolved.boundItemSet.equipped[slot] ?? ''];
           if (!item) continue;
           const lines = [...(item.implicits ?? []), ...(item.explicits ?? [])];
           if (lines.some((line) => /^(?:Nearby Enemies|Enemies within [\d.]+ metres) are Scorched$/i.test(line.trim()))) {
@@ -57,9 +51,125 @@ export function poe1NearbyScorch(build: Build, playerDb: ModDB, enemyDb: ModDB):
           agScorch = 10 * Math.max(0, 1 + agScorchEffect / 100);
         }
       }
+      if (resolved.effectivePresetIds.includes('legacy_of_fury')) {
+        agScorch = Math.max(agScorch, 14);
+      }
     }
   }
   return Math.min(30, Math.floor(Math.max(playerScorch, agScorch) + 1e-9));
+}
+
+/**
+ * Single authoritative PoE 1 Scorch reconciler (upstream CalcPerform.lua:3708-3721):
+ * compares EVERY PoE 1 Scorch candidate (Config `conditionEnemyScorched`, `Scorched Ground`,
+ * `Scorching Skitterbot`, player gear `Legacy of Fury`, custom nearby `Scorched` flag, and active
+ * Animate Guardian bound `ItemSet` / `legacy_of_fury` preset), takes the single strongest magnitude
+ * (capped at 30%), and adjusts `enemyDb` relative to total already-applied per-element Scorch resist
+ * mods so competing sources never suppress a stronger source and never stack.
+ */
+export function reconcilePoe1StrongestScorch(
+  build: Build,
+  playerDb: ModDB,
+  enemyDb: ModDB,
+): number {
+  if (build.game !== 'poe1') return 0;
+
+  let targetScorch = 0;
+  let winningSource = 'Scorched';
+  const consider = (mag: number, source: string) => {
+    const clean = Math.min(30, Math.max(0, Math.floor(mag + 1e-9)));
+    if (clean > targetScorch) {
+      targetScorch = clean;
+      winningSource = source;
+    }
+  };
+
+  // 1. All registered `ScorchOverride` candidates (Config Scorched, Scorched Ground, Scorching Skitterbot, AG Legacy of Fury)
+  for (const [, mods] of enemyDb.entriesByPrefix('ScorchOverride')) {
+    for (const m of mods) {
+      if ((m.type === 'MAX' || m.type === 'BASE') && typeof m.value === 'number' && m.value > 0) {
+        consider(m.value, m.source || 'Scorched');
+      }
+    }
+  }
+
+  // 2. Direct Config fallback (in case called without calcSetup's ScorchOverride pass)
+  if (build.config.rawInputs?.conditionEnemyScorched) {
+    const cfgVal =
+      typeof build.config.rawInputs.conditionScorchedEffect === 'number'
+        ? build.config.rawInputs.conditionScorchedEffect
+        : 30;
+    consider(cfgVal, 'Scorched');
+  }
+
+  // 3. Nearby player flag + active AG bound ItemSet / preset Scorch
+  const nearbyVal = poe1NearbyScorch(build, playerDb, enemyDb);
+  if (nearbyVal > 0) {
+    consider(nearbyVal, 'Nearby Scorch');
+  }
+
+  // 4. Already-applied per-element Scorch resist mods (e.g. player's Legacy of Fury from uniqueMechanicsRuntime):
+  // track BOTH strongest individual source AND total applied sum per element (to undo any stacking).
+  const appliedSum = { Fire: 0, Cold: 0, Lightning: 0 };
+  for (const [, mods] of enemyDb.entriesByPrefix('')) {
+    for (const m of mods) {
+      if (
+        m.type !== 'BASE' ||
+        typeof m.value !== 'number' ||
+        !/scorch/i.test(m.source)
+      ) {
+        continue;
+      }
+      if (m.name === 'ElementalResist') {
+        if (m.value < 0) consider(-m.value, m.source);
+        appliedSum.Fire += -m.value;
+        appliedSum.Cold += -m.value;
+        appliedSum.Lightning += -m.value;
+      } else if (m.name === 'FireResist') {
+        if (m.value < 0) consider(-m.value, m.source);
+        appliedSum.Fire += -m.value;
+      } else if (m.name === 'ColdResist') {
+        if (m.value < 0) consider(-m.value, m.source);
+        appliedSum.Cold += -m.value;
+      } else if (m.name === 'LightningResist') {
+        if (m.value < 0) consider(-m.value, m.source);
+        appliedSum.Lightning += -m.value;
+      }
+    }
+  }
+
+  const deltaFire = targetScorch - appliedSum.Fire;
+  const deltaCold = targetScorch - appliedSum.Cold;
+  const deltaLightning = targetScorch - appliedSum.Lightning;
+  const sourceForDelta = (d: number) => (d > 0 ? winningSource : 'Scorch (Strongest Only)');
+
+  if (deltaFire === deltaCold && deltaCold === deltaLightning) {
+    if (deltaFire !== 0) {
+      enemyDb.addMod({
+        name: 'ElementalResist',
+        type: 'BASE',
+        value: -deltaFire,
+        flags: 0,
+        keywordFlags: 0,
+        source: sourceForDelta(deltaFire),
+      });
+    }
+  } else {
+    if (deltaFire !== 0) {
+      enemyDb.addMod({ name: 'FireResist', type: 'BASE', value: -deltaFire, flags: 0, keywordFlags: 0, source: sourceForDelta(deltaFire) });
+    }
+    if (deltaCold !== 0) {
+      enemyDb.addMod({ name: 'ColdResist', type: 'BASE', value: -deltaCold, flags: 0, keywordFlags: 0, source: sourceForDelta(deltaCold) });
+    }
+    if (deltaLightning !== 0) {
+      enemyDb.addMod({ name: 'LightningResist', type: 'BASE', value: -deltaLightning, flags: 0, keywordFlags: 0, source: sourceForDelta(deltaLightning) });
+    }
+  }
+
+  if (targetScorch > 0) {
+    enemyDb.setCondition('Scorched', true);
+  }
+  return targetScorch;
 }
 
 export interface Poe1SelectedMinion {

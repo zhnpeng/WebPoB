@@ -863,12 +863,9 @@ export function evaluatePreStatBuildEnablingUniques(
         continue;
       }
 
-      // 8b. Legacy of Fury ("Nearby Enemies are Scorched" — base -10% Ele Res, scaled by Scorch Effect, cap 30%)
-      if (/^Nearby Enemies are Scorched$/i.test(line)) {
-        if (
-          !db.getEvalContext().conditions.EnemyScorched &&
-          !hasStatSource(db, 'EnemyFireResist', 'BASE', 'Scorch')
-        ) {
+      // 8b. Legacy of Fury ("Nearby Enemies are Scorched" / "Enemies within 3 metres are Scorched" — base -10% Ele Res, scaled by Scorch Effect, cap 30%)
+      if (/^(?:Nearby Enemies|Enemies within [\d.]+ metres) are Scorched$/i.test(line)) {
+        if (!hasStatSource(db, 'EnemyFireResist', 'BASE', 'Scorch')) {
           let localScorchEff = 0;
           for (const otherLine of lines) {
             const mScEff = otherLine.match(/^(\d+)% increased Effect of Scorch$/i);

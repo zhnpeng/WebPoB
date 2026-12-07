@@ -26,42 +26,15 @@ function countSocketColor(sockets: string | undefined, letter: 'R' | 'G' | 'B' |
   return count;
 }
 
-function getExistingScorchMagnitude(playerDb: ModDB, enemyDb: ModDB): number {
-  let strongest = 0;
-  for (const [, mods] of enemyDb.entriesByPrefix('')) {
-    for (const m of mods) {
-      if (
-        m.type === 'BASE' &&
-        /^(?:Elemental|Fire|Cold|Lightning)Resist$/.test(m.name) &&
-        typeof m.value === 'number' &&
-        m.value < 0 &&
-        /scorch/i.test(m.source)
-      ) {
-        strongest = Math.max(strongest, -m.value);
-      }
-    }
-  }
-  for (const s of playerDb.calcStat('EnemyFireResist').sources) {
-    if (s.type === 'BASE' && typeof s.value === 'number' && s.value < 0 && /scorch/i.test(s.source)) {
-      strongest = Math.max(strongest, -s.value);
-    }
-  }
-  return strongest;
-}
-
 function applyScorchFromAnimateGuardian(
   scorchVal: number,
   source: string,
-  build: Build,
   playerDb: ModDB,
   enemyDb: ModDB,
 ): void {
-  if (scorchVal <= 0 || build.config.rawInputs?.conditionEnemyScorched) return;
-  const existing = getExistingScorchMagnitude(playerDb, enemyDb);
-  const delta = Math.max(0, scorchVal - existing);
-  if (delta > 0) {
-    enemyDb.addMod(mkMod('ElementalResist', 'BASE', -delta, source));
-  }
+  const clamped = Math.min(30, Math.max(0, Math.floor(scorchVal + 1e-9)));
+  if (clamped <= 0) return;
+  enemyDb.addMod(mkMod('ScorchOverride', 'MAX', clamped, source));
   playerDb.setCondition('EnemyScorched', true);
   enemyDb.setCondition('Scorched', true);
 }
@@ -218,10 +191,10 @@ function applyItemLinesFromAnimateGuardian(
       continue;
     }
 
-    // 9. Legacy of Fury: Nearby Enemies / Enemies within 3 metres are Scorched (strongest-wins, no stacking)
+    // 9. Legacy of Fury: Nearby Enemies / Enemies within 3 metres are Scorched (reconciled via strongest-wins ScorchOverride)
     if (/^(?:Nearby Enemies|Enemies within [\d.]+ metres) are Scorched$/i.test(line)) {
       const scorchVal = Math.min(30, Math.floor(10 * Math.max(0, 1 + agScorchEffectInc / 100) + 1e-9));
-      applyScorchFromAnimateGuardian(scorchVal, `${src} (Scorched)`, build, playerDb, enemyDb);
+      applyScorchFromAnimateGuardian(scorchVal, `${src} (Scorched)`, playerDb, enemyDb);
       continue;
     }
 
@@ -421,7 +394,7 @@ function applyAnimateGuardianPreset(
       break;
     case 'legacy_of_fury': {
       // Legacy of Fury mid-roll: 40% increased Effect of Scorch -> -14% all Elemental Resistances
-      applyScorchFromAnimateGuardian(14, 'Animate Guardian: Legacy of Fury (Scorched)', build, playerDb, enemyDb);
+      applyScorchFromAnimateGuardian(14, 'Animate Guardian: Legacy of Fury (Scorched)', playerDb, enemyDb);
       break;
     }
     case 'windscream':

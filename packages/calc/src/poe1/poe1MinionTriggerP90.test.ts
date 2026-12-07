@@ -113,6 +113,11 @@ describe('PoE 1 minion and trigger mechanism regressions', () => {
     const scaledPlayer = new ModDB();
     scaledPlayer.addMod({ name: 'EnemyScorchEffect', type: 'INC', value: 100, flags: 0, keywordFlags: 0, source: 'test' });
     expect(poe1NearbyScorch(build, scaledPlayer, enemy)).toBe(20);
+    // Unbound AG with no ItemSets must NOT scan player's equipped gear as AG gear
+    const unboundBuild = buildXml('<Gem nameSpec="Animate Guardian" level="20" quality="0" enabled="true"/>',
+      '<Item id="1">Rarity: NORMAL\nIron Greaves\nNearby Enemies are Scorched\n40% increased Effect of Scorch</Item><Slot name="Boots" itemId="1"/>');
+    delete unboundBuild.itemSets;
+    expect(poe1NearbyScorch(unboundBuild, new ModDB(), new ModDB())).toBe(0);
     // Inactive weapon-swap AG must not contribute Scorch
     build.skills[0]!.slot = 'Weapon 1 Swap';
     build.activeWeaponSet = 1;

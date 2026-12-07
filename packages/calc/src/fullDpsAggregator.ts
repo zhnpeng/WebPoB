@@ -8,7 +8,7 @@ import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from 
 import { ModDB } from './modDb.js';
 import { collectSquireSupportsForMainHand } from './multiPartAndMetaRuntime.js';
 import type { GroupOffenceCalculator } from './offenceRuntimeTypes.js';
-import { poe1NearbyScorch } from './poe1/poe1MinionRuntime.js';
+import { reconcilePoe1StrongestScorch } from './poe1/poe1MinionRuntime.js';
 import { splitModDBIntoActorBuses } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
 export function aggregateFullDps(
@@ -27,15 +27,8 @@ export function aggregateFullDps(
   const baseBuses = splitModDBIntoActorBuses(globalDb, { game: build.game });
   if (auraMinionDb) mergeModDbInto(baseBuses.minionDb, auraMinionDb);
   if (auraEnemyDb) mergeModDbInto(baseBuses.enemyDb, auraEnemyDb);
-  if (build.game === 'poe1' && !build.config.rawInputs?.conditionEnemyScorched) {
-    const existingScorch = Math.max(0, ...baseBuses.enemyDb.entriesByPrefix('').flatMap(([, mods]) =>
-      mods.filter((mod) => mod.type === 'BASE' && /^(?:Elemental|Fire|Cold|Lightning)Resist$/.test(mod.name) &&
-        /Scorch/i.test(mod.source)).map((mod) => -Number(mod.value))));
-    const scorch = Math.max(0, poe1NearbyScorch(build, globalDb, baseBuses.enemyDb) - existingScorch);
-    if (scorch > 0) {
-      baseBuses.enemyDb.addMod({ name: 'ElementalResist', type: 'BASE', value: -scorch,
-        flags: 0, keywordFlags: 0, source: 'Nearby Scorch' });
-    }
+  if (build.game === 'poe1') {
+    reconcilePoe1StrongestScorch(build, globalDb, baseBuses.enemyDb);
   }
   const shockOverrideVal = Math.max(0, globalDb.sum('BASE', 'ShockOverride'));
   const shockMinBase = Math.max(0, globalDb.sum('BASE', 'ShockMinimum'));
