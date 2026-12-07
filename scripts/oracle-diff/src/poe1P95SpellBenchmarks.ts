@@ -1,0 +1,48 @@
+import type { OracleBenchmarkCase } from './benchmarks.js';
+
+export const POE1_P95_SPELL_BENCHMARKS: OracleBenchmarkCase[] = [
+  ...[false, true].map((twoCurses): OracleBenchmarkCase => ({
+    id: `poe1_p95_spell_mark_hex_${twoCurses ? 'two' : 'one'}`,
+    title: `PoE 1 Arc with ${twoCurses ? 'two curse slots' : 'one curse slot'} and fixed critical multiplier`,
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/></Skill>
+    <Skill enabled="true" slot="Weapon 1"><Gem gemId="Metadata/Items/Gems/SkillGemAssassinsMark" skillId="AssassinsMark" nameSpec="Assassin's Mark" level="20" quality="0" enabled="true"/></Skill>
+    <Skill enabled="true" slot="Boots"><Gem gemId="Metadata/Items/Gems/SkillGemConductivity" skillId="Conductivity" nameSpec="Conductivity" level="20" quality="0" enabled="true"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Synthetic Gloves
+Deerskin Gloves
+Implicits: 0
+Your Critical Strike Multiplier is 300%
+  </Item><ItemSet id="1"><Slot name="Gloves" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="${twoCurses ? 'You can apply an additional Curse' : ''}"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  })),
+];
+
+POE1_P95_SPELL_BENCHMARKS.push({
+  id: 'poe1_p95_spell_enemy_resist_increase',
+  title: 'PoE 1 Fireball hit scales enemy resistance with increased resistance',
+  game: 'poe1',
+  xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill>
+    <Skill enabled="true" slot="Boots"><Gem gemId="Metadata/Items/Gems/SkillGemFlammability" skillId="Flammability" nameSpec="Flammability" level="20" quality="0" enabled="true"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Synthetic Helmet
+Hubris Circlet
+Implicits: 0
+Nearby Enemies have 50% increased Fire and Cold Resistances
+  </Item><ItemSet id="1"><Slot name="Helmet" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`,
+});

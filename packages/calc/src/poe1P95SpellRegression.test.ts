@@ -1,0 +1,34 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { xmlToBuild } from '@webpob/codec';
+import { calculateBuild } from './engine.js';
+import { registerOracleData, snapshots } from './oracleTestFixtures.js';
+
+describe('PoE 1 curse limits and fixed critical multiplier', () => {
+  beforeAll(registerOracleData);
+
+  it('uses the higher-priority hex when the mark competes for the same curse slot', () => {
+    const result = calculateBuild(xmlToBuild(snapshots.find((snapshot) => snapshot.id === 'poe1_p95_spell_mark_hex_one')!.xml)).offence;
+    expect(result.critMultiplier).toBe(300);
+    expect(result.critChance).toBe(6);
+  });
+
+  it('adds enemy-side critical damage to a fixed player multiplier when both curses fit', () => {
+    const result = calculateBuild(xmlToBuild(snapshots.find((snapshot) => snapshot.id === 'poe1_p95_spell_mark_hex_two')!.xml)).offence;
+    expect(result.critMultiplier).toBe(349);
+    expect(result.critChance).toBeGreaterThan(6);
+  });
+});
+
+describe('PoE 1 enemy resistance scaling', () => {
+  beforeAll(registerOracleData);
+
+  it('scales negative enemy fire resistance before hit mitigation', () => {
+    const build = xmlToBuild(snapshots.find((snapshot) => snapshot.id === 'poe1_p95_spell_enemy_resist_increase')!.xml);
+    build.config.enemyFireResist = 0;
+    const scaled = calculateBuild(build).offence;
+    const helmet = build.items[build.equipped.Helmet!]!;
+    const baseline = calculateBuild({ ...build, items: { ...build.items, [helmet.id]: { ...helmet, explicits: [] } } }).offence;
+    expect(scaled.offenceSummary!.dominantEnemyResistPct).toBeCloseTo(baseline.offenceSummary!.dominantEnemyResistPct! * 1.5, 1);
+    expect(scaled.averageHit).toBeGreaterThan(baseline.averageHit);
+  });
+});

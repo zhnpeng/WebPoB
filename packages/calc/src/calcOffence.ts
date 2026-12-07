@@ -1662,9 +1662,18 @@ function computeGroupOffence(
     if (magnitude > 0) groupEnemyDb.addMod({ name: `${element}Resist`, type: 'BASE', value: -magnitude,
       flags: 0, keywordFlags: 0, source: `${element} Exposure` });
   }
-  const curseFireRes = curseEleRes + groupEnemyDb.sum('BASE', 'FireResist', flags, kwFlags);
-  const curseColdRes = curseEleRes + groupEnemyDb.sum('BASE', 'ColdResist', flags, kwFlags);
-  const curseLightRes = curseEleRes + groupEnemyDb.sum('BASE', 'LightningResist', flags, kwFlags);
+  // PoB1 scales the entire enemy resistance, including the configured base, before penetration.
+  const enemyElementalResistDelta = (element: 'Fire' | 'Cold' | 'Lightning', base: number) => {
+    const statNames = [`${element}Resist`, 'ElementalResist'];
+    const delta = curseEleRes + groupEnemyDb.sum('BASE', `${element}Resist`, flags, kwFlags);
+    if (build.game !== 'poe1') return delta;
+    const scale = Math.max(0, 1 + groupEnemyDb.sum('INC', statNames, flags, kwFlags) / 100) *
+      groupEnemyDb.more(statNames, flags, kwFlags);
+    return Math.max(-200, (base + delta) * scale) - base;
+  };
+  const curseFireRes = enemyElementalResistDelta('Fire', build.config.enemyFireResist);
+  const curseColdRes = enemyElementalResistDelta('Cold', build.config.enemyColdResist);
+  const curseLightRes = enemyElementalResistDelta('Lightning', build.config.enemyLightningResist);
   const curseChaosRes = groupEnemyDb.sum('BASE', 'ChaosResist', flags, kwFlags);
 
   // Step D: Accuracy / Hit Chance (exact PoE 1 & PoE 2 PoB formulas incl. Enemy Blind & AccuracyVsEnemy)

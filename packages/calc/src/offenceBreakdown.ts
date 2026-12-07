@@ -1111,7 +1111,13 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     const enemyResEval = groupEnemyDb.calcStat(enemyResNames, flags, kwFlags);
     const penSources = dedupeSources([
       ...penEval.sources,
-      ...enemyResEval.sources.map((s) => ({ ...s, source: `${s.source} (Enemy Res)` })),
+      ...enemyResEval.sources.map((s) => ({
+        ...s,
+        source: `${s.source} (Enemy Res)`,
+        // Resistance scaling affects the enemy's resistance rather than the displayed penetration.
+        ...(build.game === 'poe1' && (s.type === 'INC' || s.type === 'MORE')
+          ? { type: 'FLAG' as const, value: `${s.value}%` } : {}),
+      })),
     ]);
     const rawEnemyRes = round1(domRes ?? 0);
     const cappedEnemyRes = round1(Math.min(75, domRes ?? 0));
