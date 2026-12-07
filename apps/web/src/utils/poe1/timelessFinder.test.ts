@@ -11,6 +11,9 @@ import {
   POE1_THREAD_OF_HOPE_RING_SIZES,
 } from '../jewelRadius';
 import { filterTimelessTargetMods, getTimelessModSubtitle } from './timelessModSearch';
+import { detectEquippedTimelessJewel, evaluateTimelessSearchGuard, hasSmallPassiveTimelessChanges, isTimelessSmallNodeMod } from './timelessFinderGuards';
+import { buildTimelessJewelItemText, listTimelessFinderJewels } from '@webpob/calc';
+import { parseItemText } from '@webpob/codec';
 import {
   computeThreadOfHopeOverlapNotables,
   detectEquippedThreadOfHope,
@@ -23,6 +26,19 @@ import {
 
 const state = { build: createEmptyBuild('poe1'), locale: 'en', transformBuild: vi.fn() };
 vi.mock('../../store/useWebPobStore', () => ({ useWebPobStore: () => state }));
+const loadedRender = vi.hoisted(() => ({ ready: false }));
+vi.mock('react', async importOriginal => {
+  const react = await importOriginal<typeof import('react')>();
+  return { ...react, useState: <T,>(initial: T | (() => T)) => {
+    // SSR does not run the metadata-loading effect. Start the modal's first state
+    // (ready) at true once to verify the actual loaded controls.
+    if (loadedRender.ready && initial === false) {
+      loadedRender.ready = false;
+      return react.useState(true as T);
+    }
+    return react.useState(initial);
+  } };
+});
 
 const worker = vi.hoisted(() => ({ postMessage: vi.fn(), onmessage: undefined as unknown,
   buffers: new Map<string, Uint8Array>(),
@@ -46,6 +62,64 @@ vi.mock('@webpob/data', async importOriginal => {
 const item: Item = { id: 'seed', name: 'Lethal Pride', baseName: 'Timeless Jewel', rarity: 'UNIQUE', slotType: 'Any',
   quality: 0, implicits: [], explicits: [] };
 
+describe('Timeless finder search readiness', () => {
+  const empty = { desired: [], minimum: 0, exactSeed: '', requiredAscendancy: '' };
+  const positive = [{ modId: 12, weight: 1, minCount: 1 }];
+  const nonPositive = [{ modId: 12, weight: 0, minCount: 1 }, { modId: 13, weight: -1, minCount: 0 }];
+  it.each([0, 1, -1])('blocks unqualified searches at minimum %s', minimum => {
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum, exactSeed: ' ', requiredAscendancy: ' ' })).toEqual({ allowed: false, reason: 'missing_desired_mods' });
+  });
+  it('permits exact seed inspection without criteria and preserves a qualified minimum', () => {
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum: 5, exactSeed: '104' })).toEqual({ allowed: true, effectiveMinTotalWeight: 0 });
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum: 5, exactSeed: '104', desired: nonPositive })).toEqual({ allowed: true, effectiveMinTotalWeight: 5 });
+  });
+  it.each([1, 0, -1])('permits ascendancy-only searches at minimum %s', minimum => {
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum, requiredAscendancy: '123' })).toEqual({ allowed: true, effectiveMinTotalWeight: Math.min(minimum, 0) });
+  });
+  it('requires a positive weight only for positive minimum scores', () => {
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum: 1, desired: nonPositive })).toEqual({ allowed: false, reason: 'no_positive_weight_for_minimum' });
+    expect(evaluateTimelessSearchGuard({ ...empty, desired: nonPositive })).toEqual({ allowed: true, effectiveMinTotalWeight: 0 });
+    expect(evaluateTimelessSearchGuard({ ...empty, minimum: 2, desired: [...nonPositive, ...positive] })).toEqual({ allowed: true, effectiveMinTotalWeight: 2 });
+  });
+  it('detects the requested socket first and otherwise scans allocated sockets', () => {
+    const build = createEmptyBuild('poe1');
+    const sockets = [1, 2, 3, 4].map(nodeId => ({ nodeId, label: '', allocated: nodeId !== 1, allocatedNotableCount: 2, totalNotableCount: 14 }));
+    build.items.gv = { ...item, id: 'gv', name: 'Glorious Vanity', explicits: ['Bathed in the blood of 104 sacrificed in the name of Doryani'] };
+    build.items.lp = { ...item, id: 'lp', explicits: ['Commanded leadership over 10000 warriors under Kaom'] };
+    build.items.ordinary = item;
+    build.tree.socketedJewels = { 1: 'lp', 2: 'gv', 3: 'lp', 4: 'ordinary' };
+    expect(detectEquippedTimelessJewel(build, sockets)).toEqual({ socketNodeId: 2, jewelKey: 'gloriousVanity', conqueror: 'Doryani' });
+    expect(detectEquippedTimelessJewel(build, sockets, 3)).toEqual({ socketNodeId: 3, jewelKey: 'lethalPride', conqueror: 'Kaom' });
+    expect(detectEquippedTimelessJewel(build, sockets, 1)?.socketNodeId).toBe(1);
+    expect(detectEquippedTimelessJewel(build, sockets, 99)?.socketNodeId).toBe(2);
+    expect(detectEquippedTimelessJewel(build, sockets, 4)).toBeNull();
+    expect(detectEquippedTimelessJewel(build, [])).toBeNull();
+  });
+  it.each(['gloriousVanity', 'festeringVengeance', 'extinguishingGrasp', 'balefulDominion', 'destructiveAspiration', 'reclaimedMalevolence'] as const)('recognizes small-passive jewel %s', jewelKey => {
+    expect(hasSmallPassiveTimelessChanges(jewelKey)).toBe(true);
+  });
+  it.each(['lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'] as const)('recognizes notable-only jewel %s', jewelKey => {
+    expect(hasSmallPassiveTimelessChanges(jewelKey)).toBe(false);
+  });
+  it('classifies small passives by raw id and excludes synthetic totals', () => {
+    expect(isTimelessSmallNodeMod({ id: 0, rawId: 'vaal_small_1' })).toBe(true);
+    expect(isTimelessSmallNodeMod({ id: 2, rawId: 'vaal_notable_1' })).toBe(false);
+    expect(isTimelessSmallNodeMod({ id: 2, rawId: 'vaal_notable' })).toBe(false);
+    expect(isTimelessSmallNodeMod({ id: -2, rawId: 'total_strength' })).toBe(false);
+  });
+  it('detects all supported jewel families from generated item text', () => {
+    const build = createEmptyBuild('poe1');
+    const socket = { nodeId: 1, label: '', allocated: true, allocatedNotableCount: 2, totalNotableCount: 14 };
+    for (const jewel of listTimelessFinderJewels('en')) {
+      const conqueror = jewel.conquerors[0]!.id;
+      const parsed = parseItemText(buildTimelessJewelItemText({ jewelKey: jewel.id, seed: jewel.minSeed, conqueror }), 'seed', 'poe1')!;
+      build.items.seed = parsed;
+      build.tree.socketedJewels = { 1: 'seed' };
+      expect(detectEquippedTimelessJewel(build, [socket])).toEqual({ socketNodeId: 1, jewelKey: jewel.id, conqueror });
+    }
+  });
+});
+
 describe('Timeless finder frontend integration', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
@@ -59,6 +133,22 @@ describe('Timeless finder frontend integration', () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain(title);
     expect(html).toContain(loading);
+    expect(html).not.toMatch(/timeless\.|\[[^\]|]+\|[^\]]+\]|\{\d+\}|\bundefined\b|\bNaN\b/);
+  });
+
+  it.each([
+    ['en', 'Desired modifiers (0 selected)', 'Browse affixes', 'No target affixes selected'],
+    ['zh-CN', '已选 0 项', '展开词缀列表', '尚未添加目标词缀'],
+    ['zh-TW', '已選 0 項', '展開詞綴列表', '尚未添加目標詞綴'],
+  ])('renders localized empty criteria controls in loaded %s UI', (locale, count, toggle, hint) => {
+    state.locale = locale!;
+    loadedRender.ready = true;
+    const html = renderToStaticMarkup(createElement(TimelessJewelFinderModal, { onClose: vi.fn() }));
+    expect(html).toContain(count);
+    expect(html).toContain(toggle);
+    expect(html).toContain(hint);
+    expect(html).toContain('data-testid="timeless-desired-empty-hint"');
+    expect(html).toContain('aria-pressed="false"');
     expect(html).not.toMatch(/timeless\.|\[[^\]|]+\|[^\]]+\]|\{\d+\}|\bundefined\b|\bNaN\b/);
   });
 
