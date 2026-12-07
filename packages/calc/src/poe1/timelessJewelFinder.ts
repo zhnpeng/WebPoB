@@ -24,7 +24,7 @@ export interface TimelessFinderSocket {
   nearbyKeystoneName?: string; allocatedNotableCount: number; totalNotableCount: number;
 }
 export interface SearchableTimelessMod {
-  id: number; rawId: string; mode: 'add' | 'replace'; displayName: string; statLines: string[]; searchText: string;
+  id: number; rawId: string; tier?: 'notable' | 'small' | 'pseudo'; mode: 'add' | 'replace'; displayName: string; statLines: string[]; searchText: string;
 }
 export interface TimelessSeedSearchParams {
   tree: PassiveTreeData; allocatedNodeIds: ReadonlySet<number> | number[]; socketNodeId: number;
@@ -39,7 +39,7 @@ export interface TimelessSeedSearchParams {
 export interface TimelessSeedMatch {
   seed: number; totalScore: number; matchedCounts: Record<number, number>;
   totalMatchedNotables: number; allocatedMatchedNotables: number;
-  notableChanges: Array<{ nodeId: number; nodeName: string; allocated: boolean; mode: 'add' | 'replace'; replacementName?: string; stats: string[]; matchedModId?: number }>;
+  notableChanges: Array<{ nodeId: number; nodeName: string; nodeKind?: 'notable' | 'small'; allocated: boolean; mode: 'add' | 'replace'; replacementName?: string; stats: string[]; matchedModId?: number }>;
   keystoneReplace?: { targetKeystoneNodeId: number; targetKeystoneName: string; newKeystoneName: string; stats: string[] };
 }
 
@@ -113,7 +113,7 @@ function modDescription(id: number, entry: LegionPassive, locale: Locale): Searc
   const translatedNameZhCn = localizeStatLine(entry.dn, 'zh-CN');
   const translatedNameZhTw = localizeStatLine(entry.dn, 'zh-TW');
   const displayName = locale === 'en' ? entry.dn.trim() : /[\u3400-\u9fff]/.test(translatedName) ? translatedName : statLines.join(' · ');
-  return { id, rawId: entry.id, mode: mode(entry), displayName, statLines,
+  return { id, rawId: entry.id, tier: isNotable(entry) ? 'notable' : 'small', mode: mode(entry), displayName, statLines,
     searchText: [entry.dn, entry.id, ...entry.sd, displayName, translatedNameZhCn, translatedNameZhTw, ...statLines, ...statLinesZhCn, ...statLinesZhTw]
       .join(' ').toLocaleLowerCase(locale) };
 }
@@ -124,12 +124,13 @@ export function listSearchableTimelessMods(jewelKey: SearchableTimelessJewelKey,
     const entry = data.legionPassives[String(id)];
     return entry && !entry.ks && entry.sd.length && (r2 || isNotable(entry)) ? [modDescription(id, entry, locale)] : [];
   });
+  mods.sort((a, b) => Number(b.tier === 'notable') - Number(a.tier === 'notable'));
   const pseudo = jewelKey === 'lethalPride' ? [-2, 'totalStrength'] : jewelKey === 'brutalRestraint' ? [-3, 'totalDexterity'] : jewelKey === 'militantFaith' ? [-4, 'totalDevotion'] : null;
   if (pseudo) {
     const key = String(pseudo[1]);
     const label = message(locale, key);
     mods.unshift({
-      id: Number(pseudo[0]), rawId: key, mode: 'add', displayName: label, statLines: [label],
+      id: Number(pseudo[0]), rawId: key, tier: 'pseudo', mode: 'add', displayName: label, statLines: [label],
       searchText: [key, message('en', key), message('zh-CN', key), message('zh-TW', key)].join(' ').toLocaleLowerCase(locale),
     });
   }
@@ -139,11 +140,16 @@ const PRESETS: Partial<Record<SearchableTimelessJewelKey, number[]>> = {
   lethalPride: [44, 40, 41, 64, 62, 63], brutalRestraint: [83, 76, 89, 91, 67, 90],
   militantFaith: [93, 438, 434, 432, 431], elegantHubris: [467, 469, 481, 448, 450, 453],
   heroicTragedy: [507, 511, 509, 499, 512, 505],
+  gloriousVanity: [407, 396, 401, 388, 393, 412],
 };
 function dataStatLines(id: number): string[] { return dataset().legionPassives[String(id)]?.sd ?? []; }
 export function getPopularTimelessModPresets(jewelKey: SearchableTimelessJewelKey, locale: Locale): SearchableTimelessMod[] {
   const mods = listSearchableTimelessMods(jewelKey, locale);
-  return PRESETS[jewelKey]?.flatMap(id => mods.find(mod => mod.id === id) ?? []) ?? mods.filter(m => /damage|life|resistance|armour|energy[_ ]shield|ascendancy/i.test([m.rawId, ...dataStatLines(m.id)].join(' '))).slice(0, 6);
+  const presets = PRESETS[jewelKey];
+  if (presets) return presets.flatMap(id => mods.find(mod => mod.id === id) ?? []);
+  const notables = mods.filter(m => m.tier === 'notable');
+  const priority = notables.filter(m => /damage|life|resistance|armour|energy[_ ]shield|ascendancy/i.test([m.rawId, ...dataStatLines(m.id)].join(' ')));
+  return [...priority, ...notables.filter(m => !priority.includes(m)), ...mods.filter(m => m.tier === 'small')].slice(0, 6);
 }
 
 export function resolveTimelessJewelLutFiles(params: { jewelKey: TimelessFinderJewelId; socketNodeId: number; tree?: PassiveTreeData; classId?: string; allocatedNodeIds?: Iterable<number> }): string[] {
@@ -217,8 +223,8 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
   if (!limit || !nodes.length) return [];
   const requiredAsc = params.requiredAscendancyNotableId === undefined ? undefined : data.abyssAscendancyNotables.find(n => n.id === params.requiredAscendancyNotableId || n.globalId === Number(params.requiredAscendancyNotableId))?.globalId;
   if (params.requiredAscendancyNotableId !== undefined && (requiredAsc === undefined || !asc || !params.ascendancyId)) return [];
-  const pseudoId = jewelKey === 'lethalPride' ? -2 : jewelKey === 'brutalRestraint' ? -3 : jewelKey === 'militantFaith' ? -4 : 0;
-  const countPoints = weights.has(pseudoId);
+  const pseudoId: number | null = jewelKey === 'lethalPride' ? -2 : jewelKey === 'brutalRestraint' ? -3 : jewelKey === 'militantFaith' ? -4 : null;
+  const countPoints = pseudoId !== null && weights.has(pseudoId);
   let smallPoints = 0;
   if (countPoints) for (const n of Object.values(tree.nodes)) {
     if (n.kind !== 'small' || n.ascendancyId || n.id >= 65536 || distance(n, socket) > data.radius ** 2) continue;
@@ -279,7 +285,7 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
     points = smallPoints; matching = 0; allocatedMatching = 0; ascMatched = false; nodeMatches.clear();
     visit(s);
     let score = 0, acceptable = requiredAsc === undefined || ascMatched;
-    for (const mod of requested) { const count = mod.modId === pseudoId ? points : counts[mod.modId] ?? 0; score += count * mod.weight; if (count < mod.minCount) acceptable = false; }
+    for (const mod of requested) { const count = pseudoId !== null && mod.modId === pseudoId ? points : counts[mod.modId] ?? 0; score += count * mod.weight; if (count < mod.minCount) acceptable = false; }
     for (const id of touched) counts[id] = 0; touched.length = 0;
     if (!acceptable || score < (params.minTotalWeight ?? -Infinity)) continue;
     const row = { index: s, score, matched: matching, allocated: allocatedMatching };
@@ -293,7 +299,7 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
   const result = winners.map(row => {
     points = smallPoints; nodeMatches.clear(); visit(row.index);
     const matchedCounts: Record<number, number> = {};
-    for (const mod of requested) matchedCounts[mod.modId] = mod.modId === pseudoId ? points : counts[mod.modId] ?? 0;
+    for (const mod of requested) matchedCounts[mod.modId] = pseudoId !== null && mod.modId === pseudoId ? points : counts[mod.modId] ?? 0;
     if (!requested.length) for (const id of touched) matchedCounts[id] = counts[id]!;
     for (const id of touched) counts[id] = 0; touched.length = 0;
     const selected = path ? new Set([...path, ...(asc ? getTimelessAscendancyNodes(asc, row.index, params.ascendancyId) : [])]) : nodeSet;
@@ -303,7 +309,7 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
       const hit = lookup.lookupNode!(desc.name, seed, node.id, socketNodeId); if (!hit || !hit.stats.length) return [];
       const id = !r2 ? globalIds[lut[indices.get(node.id)! * desc.numSeeds + row.index]!]! : hit.components?.find(c => weights.has(c.id))?.id;
       const name = hit.name ? localizeStatLine(hit.name, locale) : undefined;
-      return [{ nodeId: node.id, nodeName: localizeText(node.name, locale), allocated: allocated.has(node.id), mode: hit.mode,
+      return [{ nodeId: node.id, nodeKind: node.kind === 'small' ? 'small' as const : 'notable' as const, nodeName: localizeText(node.name, locale), allocated: allocated.has(node.id), mode: hit.mode,
         ...(hit.mode === 'replace' ? { replacementName: locale !== 'en' && !/[\u3400-\u9fff]/.test(name ?? '') ? hit.stats.map(l => localizeStatLine(l, locale)).join(' · ') : name } : {}),
         stats: hit.stats.map(line => localizeStatLine(line, locale)), ...(id !== undefined && weights.has(id) ? { matchedModId: id } : {}) }];
     });
