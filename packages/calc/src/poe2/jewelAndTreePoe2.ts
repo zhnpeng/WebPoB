@@ -418,6 +418,7 @@ export interface Poe2TimeLostEvalParams {
   smallEffectPct: number;
   notableEffectByNodeId: ReadonlyMap<number, number>;
   smallEffectByNodeId: ReadonlyMap<number, number>;
+  globalSmallPassiveEffect: number;
   addedStatLines: Array<{ source: string; lines: string[] }>;
   details: RadiusAndDistanceJewelDetail[];
 }
@@ -439,6 +440,7 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
     smallEffectPct,
     notableEffectByNodeId,
     smallEffectByNodeId,
+    globalSmallPassiveEffect,
     addedStatLines,
     details,
   } = params;
@@ -453,7 +455,7 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
   }
   for (const grantLine of smallAlsoGrants) {
     for (const n of smalls) {
-      const effPct = smallEffectByNodeId.get(n.id) ?? 0;
+      const effPct = (smallEffectByNodeId.get(n.id) ?? 0) + (n.ascendancyId ? 0 : globalSmallPassiveEffect);
       lines.push(effPct > 0 ? scaleStatLineNumericLocal(grantLine, 1 + effPct / 100) : grantLine);
     }
   }

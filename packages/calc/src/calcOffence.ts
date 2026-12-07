@@ -209,7 +209,11 @@ function computeGroupOffence(
       activeSkillData.noDirectHit = true;
       activeSkillData.dotIsArea = false;
     } else if (activeDef.id === 'poe2_bloodbarrierplayer') {
-      activeSkillData.PhysicalDot = _defence.life * 0.5;
+      const lifeDamagePct = skillDb.sum('BASE', 'BloodbarrierLifeDamagePct');
+      if (lifeDamagePct > 0) {
+        activeSkillData.PhysicalDot = Math.ceil(_defence.life * lifeDamagePct / 100);
+        activeSkillData.duration = skillDb.sum('BASE', 'BloodbarrierDuration');
+      }
       activeSkillData.noDirectHit = true;
       activeSkillData.dotIsArea = false;
     }
@@ -685,6 +689,14 @@ function computeGroupOffence(
        isMartialArtistSkill(activeDef, 'poe2_hollowresonance', 'HollowResonancePlayer'))) {
     skillDb.addMod({ name: 'Damage', type: 'MORE', value: 15, flags: ModFlag.Attack,
       keywordFlags: 0, source: 'Way of the Mountain' });
+  }
+  if (build.game === 'poe2' && activeSkillData?.warcryDamageAppliesToSkill) {
+    const damageMods = skillDb.entriesByPrefix('Damage').find(([name]) => name === 'Damage')?.[1] ?? [];
+    for (const mod of damageMods) {
+      if ((mod.type === 'INC' || mod.type === 'MORE') && (mod.keywordFlags & KeywordFlag.Warcry) !== 0) {
+        skillDb.addMod({ ...mod, keywordFlags: mod.keywordFlags & ~KeywordFlag.Warcry });
+      }
+    }
   }
   if (build.game === 'poe2') {
     if (activeDef.id === 'poe2_perfectstrike' && activeQuality > 0) {
@@ -1491,6 +1503,14 @@ function computeGroupOffence(
     for (const name of ['SummonedTotem', 'TotemsSummoned', 'ActiveTotem']) {
       skillDb.setMultiplier(name, summoned);
       groupEnemyDb.setMultiplier(name, summoned);
+    }
+  }
+
+  if (build.game === 'poe2' && (kwFlags & KeywordFlag.Totem) !== 0) {
+    const configured = build.config.rawInputs?.TotemsSummoned;
+    if (typeof configured === 'number' && Number.isFinite(configured)) {
+      const count = Math.max(0, Math.floor(configured));
+      for (const name of ['SummonedTotem', 'TotemsSummoned', 'ActiveTotem']) skillDb.setMultiplier(name, count);
     }
   }
 

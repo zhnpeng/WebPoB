@@ -815,6 +815,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('AvoidProjectilesChance', 'BASE', Number(m[1]), src)],
   },
   {
+    pattern: /^Cannot Block Spell(?:s| Damage)$/i,
+    build: (_, src) => [mkMod('CannotBlockSpells', 'FLAG', true, src)],
+  },
+  {
     pattern: /^Cannot Block$/i,
     build: (_, src) => [
       mkMod('CannotBlockAttacks', 'FLAG', true, src),
@@ -850,9 +854,9 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   { pattern: /^Remnants(?: you create)? have (\d+)% increased Effect$/i,
     build: (m, src) => [mkMod('RemnantEffect', 'INC', Number(m[1]), src)] },
   {
-    pattern: /^Damage with Hits is Lucky against Heavy Stunned Enemies$/i,
-    build: (_, src) => [{ ...mkMod('LuckyHitsChance', 'BASE', 100, src),
-      tags: [{ type: 'Condition', var: 'EnemyHeavyStunned' }] }],
+    pattern: /^Damage with Hits is Lucky against (Heavy Stunned Enemies|Enemies that are on Low Life)$/i,
+    build: (m, src) => [{ ...mkMod('LuckyHitsChance', 'BASE', 100, src),
+      tags: [{ type: 'Condition', var: /^Heavy/i.test(m[1]!) ? 'EnemyHeavyStunned' : 'EnemyLowLife' }] }],
   },
   {
     pattern: /^(\d+)% increased Attack Damage if you have Shapeshifted to an Animal form Recently$/i,
@@ -1032,6 +1036,14 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('CurseActivationDelay', 'MORE', 100, src)],
   },
 
+  // The granted Bloodbarrier skill takes both values from the equipped modifier.
+  {
+    pattern: /^Inflict Corrupted Blood for (\d+(?:\.\d+)?) seconds on Block, dealing (\d+(?:\.\d+)?)% of\s+your maximum Life as Physical damage per second$/i,
+    build: (m, src) => [
+      mkMod('BloodbarrierDuration', 'BASE', Number(m[1]), src),
+      mkMod('BloodbarrierLifeDamagePct', 'BASE', Number(m[2]), src),
+    ],
+  },
   // Ancestral Bond
   {
     pattern: /^Your Totem Limit is doubled$/i,
@@ -2519,12 +2531,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       // PoB 2 ModParser.lua:2705-2707 — MUST route Empowered & Ancestrally Boosted BEFORE compositionalModParser
       // so they scale exerted/boosted multipliers instead of leaking as unconditional Damage INC!
       if (subject === 'empowered attacks') {
-        return [
-          {
-            ...mkMod('EmpoweredIncrease', 'INC', val, src, ModFlag.Attack),
-            tags: [{ type: 'Condition', var: 'Empowered' }],
-          },
-        ];
+        return [{
+          ...mkMod('EmpoweredIncrease', 'INC', val, src, ModFlag.Attack),
+          tags: [{ type: 'Condition', var: 'Empowered' }],
+        }];
       }
       if (subject === 'ancestrally boosted attacks') {
         return [mkMod('AncestralBoostIncrease', 'INC', val, src, ModFlag.Attack)];

@@ -2297,7 +2297,7 @@ const POE2_SECONDARY_EFFECTS: Record<string, GemDefinition> = {
     castTime: 0,
     baseCritChance: 5,
     compiledMods: [],
-    skillData: {"showAverage": 1, "setOffHandPhysicalMin": 3, "setOffHandPhysicalMax": 5},
+    skillData: {"showAverage": 1, "warcryDamageAppliesToSkill": 1, "setOffHandPhysicalMin": 3, "setOffHandPhysicalMax": 5},
     levelScaling: {
       "1": {"attackDamageMultiplierPct": 50.0, "skillData": {"setOffHandPhysicalMin": 3.0, "setOffHandPhysicalMax": 5.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
       "2": {"attackDamageMultiplierPct": 55.0, "skillData": {"setOffHandPhysicalMin": 5.0, "setOffHandPhysicalMax": 8.0}, "compiledMods": [{"name": "PhysicalMin", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 5.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}, {"name": "PhysicalMax", "type": "BASE", "flags": 0, "keywordFlags": 0, "value": 7.0, "tags": [{"type": "PerStat", "stat": "ArmourOnWeapon 2", "div": 15}]}]},
@@ -2484,6 +2484,12 @@ export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDef
   if (def.id === 'poe2_artilleryballista') {
     return { ...def, id: 'poe2_artilleryballistaprojectileplayer',
       altIds: ['ArtilleryBallistaProjectilePlayer'], name: { en: 'Ballista Bolt', zh: '弩炮箭矢' },
+      skillTypes: (def.skillTypes ?? []).filter((type) =>
+        !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)) };
+  }
+  if (def.id === 'poe2_siegeballista') {
+    return { ...def, id: 'poe2_siegeballistaprojectileplayer',
+      altIds: ['SiegeBallistaProjectilePlayer'], name: { en: 'Artillery', zh: '炮击' },
       skillTypes: (def.skillTypes ?? []).filter((type) =>
         !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)) };
   }
