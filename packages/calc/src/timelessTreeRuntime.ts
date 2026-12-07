@@ -481,7 +481,7 @@ export function parseTimelessJewel(
     }
 
     let m = line.match(
-      /Bathed in the blood of (\d+) sacrificed in the name of (Doryani|Xibaqua|Ahuana|Mazcotl|Zerphi)/i,
+      /Bathed in the blood of (\d+) sacrificed in the name of (Doryani|Xibaqua|Ahuana|Mazcotl)/i,
     );
     if (m) {
       jewelType = 'Glorious Vanity';
@@ -491,7 +491,7 @@ export function parseTimelessJewel(
     }
 
     m = line.match(
-      /Commanded leadership over (\d+) warriors under (Kaom|Rakiata|Akoya|Kiloava)/i,
+      /Commanded leadership over (\d+) warriors under (Kaom|Rakiata|Akoya)/i,
     );
     if (m) {
       jewelType = 'Lethal Pride';
@@ -501,7 +501,7 @@ export function parseTimelessJewel(
     }
 
     m = line.match(
-      /Denoted service of (\d+) dekhara in the akhara of (Balbala|Asenath|Nasima|Deshret)/i,
+      /Denoted service of (\d+) dekhara in the akhara of (Balbala|Asenath|Nasima)/i,
     );
     if (m) {
       jewelType = 'Brutal Restraint';
@@ -521,7 +521,7 @@ export function parseTimelessJewel(
     }
 
     m = line.match(
-      /Commissioned (\d+) coins to commemorate (Cadiro|Victario|Caspiro|Chitus)/i,
+      /Commissioned (\d+) coins to commemorate (Cadiro|Victario|Caspiro)/i,
     );
     if (m) {
       jewelType = 'Elegant Hubris';

@@ -123,18 +123,20 @@ describe('Timeless finder search readiness', () => {
     }
   });
   it.each([
-    ['Militant Faith', 'militantFaith', 'Venarius', 'Carved to glorify 2000 new faithful converted by High Templar Venarius'],
-    ['Glorious Vanity', 'gloriousVanity', 'Zerphi', 'Bathed in the blood of 100 sacrificed in the name of Zerphi'],
-    ['Lethal Pride', 'lethalPride', 'Kiloava', 'Commanded leadership over 10000 warriors under Kiloava'],
-    ['Brutal Restraint', 'brutalRestraint', 'Deshret', 'Denoted service of 500 dekhara in the akhara of Deshret'],
-    ['Elegant Hubris', 'elegantHubris', 'Chitus', 'Commissioned 2000 coins to commemorate Chitus'],
-    ['Heroic Tragedy', 'heroicTragedy', 'Olroth', 'Remembrancing 100 songworthy deeds by the line of Olroth'],
-  ] as const)('detects equipped legacy %s (%s) without silently substituting a modern conqueror', (name, jewelKey, legacyConqueror, line) => {
+    ['Militant Faith', 'militantFaith', 'Venarius', 'Carved to glorify 2000 new faithful converted by High Templar Venarius', true],
+    ['Glorious Vanity', 'gloriousVanity', 'Zerphi', 'Bathed in the blood of 100 sacrificed in the name of Zerphi', false],
+    ['Lethal Pride', 'lethalPride', 'Kiloava', 'Commanded leadership over 10000 warriors under Kiloava', false],
+    ['Brutal Restraint', 'brutalRestraint', 'Deshret', 'Denoted service of 500 dekhara in the akhara of Deshret', false],
+    ['Elegant Hubris', 'elegantHubris', 'Chitus', 'Commissioned 2000 coins to commemorate Chitus', false],
+    ['Heroic Tragedy', 'heroicTragedy', 'Olroth', 'Remembrancing 100 songworthy deeds by the line of Olroth', true],
+  ] as const)('detects equipped legacy %s (%s) without silently substituting a modern conqueror or altering calc runtime', async (name, jewelKey, legacyConqueror, line, parsedByRuntime) => {
+    const { parseTimelessJewel } = await import('@webpob/calc');
     const build = createEmptyBuild('poe1');
     const socket = { nodeId: 1, label: '', allocated: true, allocatedNotableCount: 2, totalNotableCount: 14 };
     const jewels = listTimelessFinderJewels('en');
     build.items.legacy = { ...item, id: 'legacy', name, explicits: [line] };
     build.tree.socketedJewels = { 1: 'legacy' };
+    expect(Boolean(parseTimelessJewel(build.items.legacy))).toBe(parsedByRuntime);
     expect(detectEquippedTimelessJewel(build, [socket], undefined, jewels)).toEqual({
       socketNodeId: 1,
       jewelKey,
