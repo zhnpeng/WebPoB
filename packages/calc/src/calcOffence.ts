@@ -1995,7 +1995,7 @@ function computeGroupOffence(
   // stacking above, so cancel out the sequential-projectile damage multiplier on Part 1/2 explosions.
   if (eaBarrageProjToCancel > 1) dpsMult /= eaBarrageProjToCancel;
   hitRateForDps *= strikesPerUse;
-  const hitDps = effectiveCanHit
+  let hitDps = effectiveCanHit
     ? Math.round(avgHitWithCrit * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100
     : 0;
 
@@ -2226,13 +2226,16 @@ function computeGroupOffence(
   const burningGroundDps = capPoe1Dot(dotResult.burningGroundDps ?? 0);
 
   // Mirage Archer, Sacred Wisps & General's Cry CombinedDPS contribution (CalcMirages.lua / CalcOffence.lua)
-  const { mirageAndWispsHitDps, mirageAndWispsPoisonDps } = computeMirageContributions({
+  const { generalsCryHitDps, generalsCryImpaleDps, mirageAndWispsHitDps, mirageAndWispsPoisonDps } = computeMirageContributions({
     build, hitDps, impaleDps, poisonDps,
     skillDb, compatibleSupportNames, flags, kwFlags,
     activeSkillData, linkedGeneralsCryGem, avgHitWithCrit, activeNameLower,
     mainGroup, hitRateForDps, speedExact, dpsMult,
     hitChance,
   });
+
+  hitDps = generalsCryHitDps ?? hitDps;
+  impaleDps = generalsCryImpaleDps ?? impaleDps;
 
   // Culling Strike Multiplier (PoB1 CalcOffence.lua:3345-3352 & PoB2 CalcOffence.lua:4069-4079): requires a hitting skill
   const effHitRateForCull = Math.max(0, hitRateForDps * dpsMult * (hitChance / 100));

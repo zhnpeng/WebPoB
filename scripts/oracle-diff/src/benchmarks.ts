@@ -3,6 +3,7 @@ import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '../../../packa
 import { POE2_EXPANSION_BENCHMARKS } from './poe2ExpansionBenchmarks.js';
 import { WAVE2_EXPANSION_BENCHMARKS } from './wave2ExpansionBenchmarks.js';
 import { V032_ORACLE_BENCHMARKS } from './v032OracleBenchmarks.js';
+import { POE1_TAIL_BENCHMARKS } from './poe1TailBenchmarks.js';
 
 export interface OracleBenchmarkCase {
   id: string;
@@ -5294,6 +5295,7 @@ Implicits: 0
   ...POE2_EXPANSION_BENCHMARKS,
   ...WAVE2_EXPANSION_BENCHMARKS,
   ...V032_ORACLE_BENCHMARKS,
+  ...POE1_TAIL_BENCHMARKS,
   normalizedModifierGolden('poe1_trilingual_arc_armour_more_less', 'poe1', false, [{ slot: 'Body Armour', text: `Rarity: RARE
 Test Guard
 Plate Vest
