@@ -1194,8 +1194,12 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     for (const { supEntry, def, lower, supSock, effSupLevel, effSupQuality } of bestSupports) {
       supportEffectiveLevels.set(def.id, effSupLevel);
       if (build.game === 'poe1') {
+        // Eclipse has a negative mana multiplier that the compact gem data can omit.
+        const eclipseCostMultiplier = def.id === 'poe1_supporteclipse'
+          ? 1 - Math.min(19, effSupLevel + Math.min(effSupLevel, 4)) / 100
+          : 1;
         poe1SupportCostMultiplier *= Number(resolveGemLevelEntry(def, effSupLevel)?.skillData?.supportCostMultiplier ??
-          def.skillData?.supportCostMultiplier ?? 1);
+          def.skillData?.supportCostMultiplier ?? eclipseCostMultiplier);
       }
       compatibleSupportNames.add(lower);
       if (lower === 'spell totem' || lower === 'ballista totem') {
@@ -1203,8 +1207,8 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         if (build.game === 'poe1') effectiveSkillTypeSet.add('totem');
       }
 
-      // PoE 2 Support Gem Level & Quality grants (Cold/Lightning/Fire/Chaos/Physical Mastery +1, Uhtred's Omen +2, Dialla's Desire +1/+5%Q, etc.)
-      if (build.game === 'poe2') {
+      // Eclipse and PoE 2 mastery supports grant level and quality via the same compiled stats.
+      if (build.game === 'poe2' || def.id === 'poe1_supporteclipse') {
         const supLvCmods = resolveGemLevelEntry(def, effSupLevel)?.compiledMods ?? def.compiledMods ?? [];
         const activeTagsLowerForSup = new Set(chosen.def.tags.map((t) => t.toLowerCase()));
         for (const cm of supLvCmods) {

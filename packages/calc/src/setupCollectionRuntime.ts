@@ -8,6 +8,7 @@ import type {
 } from '@webpob/core';
 import type { ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
+  KeywordFlag,
   ModFlag,
   type Build,
   type EquipmentSlotId,
@@ -474,6 +475,10 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const parsedExpMods = parseModLines(filterAndStripHandSlot(effectiveExplicits), src, thisItemModOpts).filter(keepGlobalWeaponMod);
     if (build.game === 'poe1' && resolved.weaponStats) {
       for (const mod of [...parsedImpMods, ...parsedExpMods]) {
+        if (mod.name === 'Accuracy' && mod.flags === 0 &&
+          (mod.keywordFlags === 0 || mod.keywordFlags === KeywordFlag.Attack) && !mod.tags?.length) {
+          mod.tags = [{ type: 'Condition', var: isMainHandSlot ? 'OffHandAttack' : 'MainHandAttack', neg: true }];
+        }
         mod.tags = mod.tags?.map((tag) => tag.type === 'Multiplier' &&
           /^(?:Red|Green|Blue|White)Socket$/.test(tag.var)
           ? { ...tag, var: `${tag.var}In${slot}` } : tag);

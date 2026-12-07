@@ -2300,7 +2300,7 @@ const COMMON_POST_RULES: ParserRule[] = [
     },
   },
   {
-    pattern: /^(?:Skills|Attacks|Spells|Hits)(?: with this Weapon)? have (\d+)% chance to deal Triple Damage$/i,
+    pattern: /^(?:(?:Skills|Attacks|Spells|Hits)(?: with this Weapon)? have )?(\d+)% chance to deal Triple Damage$/i,
     build: (m, src) => [mkMod('TripleDamageChance', 'BASE', Number(m[1]), src)],
   },
   {

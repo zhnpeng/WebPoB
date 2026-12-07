@@ -1430,8 +1430,13 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         grp.gems.some((gm) => gm.enabled && getGemById('poe1', gm.gemId)?.name.en.trim().toLowerCase() === 'aspect of the spider'),
     );
     const rawSpiderWebs = Number(cfg.rawInputs?.aspectOfTheSpiderWebStacks ?? 0);
+    const enemyHasSpiderWebs = rawSpiderWebs > 0 ||
+      (hasAspectSpider && cfg.rawInputs?.aspectOfTheSpiderWebStacks === undefined);
+    if (enemyHasSpiderWebs) {
+      auraEnemyDb.setCondition('EnemySpiderWeb', true);
+    }
     if (
-      (hasAspectSpider || rawSpiderWebs > 0) &&
+      enemyHasSpiderWebs &&
       !auraEnemyDb.calcStat('DamageTaken').sources.some((s) => /spider/i.test(s.source))
     ) {
       const stacks = Math.min(4, Math.max(1, Number.isFinite(rawSpiderWebs) && rawSpiderWebs > 0 ? Math.floor(rawSpiderWebs) : 3));

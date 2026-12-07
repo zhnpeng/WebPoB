@@ -100,7 +100,8 @@ function computeGroupOffence(
   expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
   hollowBellInput?: HollowBellInput,
   includeBreakdowns = false,
-): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackCritRate?: number; bellTriggerRate?: number } {
+  evaluatingRelicTrigger = false,
+): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number } {
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
     Lightning: { min: 0, max: 0, average: 0 },
@@ -385,6 +386,26 @@ function computeGroupOffence(
           flags: 0, keywordFlags: 0, source: 'Chaotic Might' });
       }
     }
+    let relicTriggerHitRate: number | undefined;
+    if (build.game === 'poe1' && /^poe1_summonholyrelic/.test(activeDef.id) && !evaluatingRelicTrigger) {
+      let fastestAttack = 0;
+      const weaponSlotIsActive = (slot: string | undefined) =>
+        !slot || !/^Weapon [12](?: Swap)?$/.test(slot) || slot.endsWith('Swap') === (build.activeWeaponSet === 2);
+      for (const sourceGroup of build.skills) {
+        if (!sourceGroup.enabled || !weaponSlotIsActive(sourceGroup.slot) ||
+          (sourceGroup.weaponSets?.length && !sourceGroup.weaponSets.includes(build.activeWeaponSet)) ||
+          !sourceGroup.gems.some((gem) => gem.enabled &&
+            ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack))) continue;
+        const source = computeGroupOffence(
+          build, baseBuses, _defence, sourceGroup, uniqueGearResult, activePowerCharges,
+          squireBridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes, undefined, false, true,
+        );
+        if ((source.attackUseRate ?? 0) > fastestAttack) {
+          fastestAttack = source.attackUseRate!;
+          relicTriggerHitRate = source.attackHitRate;
+        }
+      }
+    }
     const minionRes = computeMinionGroupOffence({
       game: build.game,
       minionBase: resolvedMinionBase,
@@ -392,6 +413,7 @@ function computeGroupOffence(
       enemyDb: groupEnemyDb,
       playerDb: skillDb,
       effLevel: activeLevel,
+      ...(relicTriggerHitRate !== undefined ? { relicTriggerHitRate } : {}),
       gemInst: chosenActiveInst,
       minionUnholyMight: Boolean(build.config.rawInputs?.minionbuffUnholyMight),
       offeringSupportEffects: build.game === 'poe2'
@@ -1715,6 +1737,7 @@ function computeGroupOffence(
 
   // Step D: Accuracy / Hit Chance (exact PoE 1 & PoE 2 PoB formulas incl. Enemy Blind & AccuracyVsEnemy)
   let hitChance = 100;
+  let handHitChances: [number, number] | undefined;
   let accuracyRating: number | undefined;
   let effectiveEnemyEvasion: number | undefined;
   const cannotBeEvaded =
@@ -1775,6 +1798,25 @@ function computeGroupOffence(
         : (accuracy / (accuracy + Math.pow(enemyEva / 5, 0.9))) * 125;
     if (!cannotBeEvaded) {
       hitChance = Math.min(100, Math.max(5, Math.round(rawHitChance) * hitChanceMod));
+      if (build.game === 'poe1' && isDualWield && mainWeaponStats && offWeaponStats) {
+        const hitForHand = (main: boolean, weapon: typeof mainWeaponStats): number => {
+          const handFlags = (flags & ~weaponModFlags) | weaponTypeToModFlags(weapon!.weaponType, weapon!.twoHanded);
+          const condition = main ? 'MainHandAttack' : 'OffHandAttack';
+          const oldCondition = Boolean(skillDb.getEvalContext().conditions[condition]);
+          skillDb.setCondition(condition, true);
+          const handAccuracy = Math.max(1, skillDb.calcStat('Accuracy', handFlags, kwFlags).total *
+            skillDb.more('AccuracyVsEnemy', handFlags, kwFlags));
+          const handHitMod = Math.max(0, 1 + skillDb.sum('INC', 'HitChance', handFlags, kwFlags) / 100) *
+            skillDb.more('HitChance', handFlags, kwFlags);
+          skillDb.setCondition(condition, oldCondition);
+          if (main) accuracyRating = Math.floor(handAccuracy);
+          return Math.min(100, Math.max(5, Math.round(handAccuracy /
+            (handAccuracy + Math.pow(enemyEva / 5, 0.9)) * 125) * handHitMod));
+        };
+        const mainHit = hitForHand(true, mainWeaponStats);
+        handHitChances = forceMainHand ? undefined : [mainHit, hitForHand(false, offWeaponStats)];
+        hitChance = handHitChances ? (handHitChances[0] + handHitChances[1]) / 2 : mainHit;
+      }
     }
     if (canExceedHitChance) {
       const hasAscCriticalStrike = skillDb
@@ -1963,7 +2005,7 @@ function computeGroupOffence(
     groupEnemyDb, isAttack, mainWeaponStats, isShieldOffHandAttack,
     activeSkillData, offHandSetMin, isNonWeaponAttack, activeDef,
     isUnarmedConcoction, isDualWield, offWeaponStats, weaponStats,
-    isSpell, linkedSupportNames, ruleset, hitChance,
+    isSpell, linkedSupportNames, ruleset, hitChance, handHitChances,
     weaponModFlags, activeNameLower, resolvedPartStats, chosenActiveInst,
     activeQuality, specialSkillDmg, repeatCountVal, repeatQueryFlags,
     baseDoubleDamagePct, baseTripleDamagePct, emptyRanges, packets,
@@ -2498,6 +2540,8 @@ function computeGroupOffence(
     },
     ...(sustainedFocus ? { bellTriggerRate: speedExact } : {}),
     attackHitRate: isAttack ? hitRateForDps * hitChance / 100 : 0,
+    attackUseRate: isAttack && !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') &&
+      triggerRate === undefined ? hitRateForDps : 0,
     attackCritRate: isAttack ? hitRateForDps * hitChance / 100 * critChance / 100 : 0,
     offence: {
       mainSkillName: activeDef.name,
