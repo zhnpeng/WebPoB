@@ -72,6 +72,8 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const [tradeStatus, setTradeStatus] = useState<'any' | 'securable' | 'online'>('any');
   const [notice, setNotice] = useState('');
   const [searchGuidance, setSearchGuidance] = useState('');
+  const [minimumOverrideNotice, setMinimumOverrideNotice] = useState('');
+  const [legacyConqueror, setLegacyConqueror] = useState('');
   const generation = useRef(0);
   const searchController = useRef<AbortController | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -141,7 +143,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   useEffect(() => {
     if (ready && tree && !initialSocketRef.current) {
       initialSocketRef.current = true;
-      const equipped = detectEquippedTimelessJewel(build, allSockets, socketNodeId);
+      const equipped = detectEquippedTimelessJewel(build, allSockets, socketNodeId, jewels);
       const equippedSupported =
         equipped &&
         resolveTimelessJewelLutFiles({
@@ -154,7 +156,8 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
       if (equipped && equippedSupported) {
         const selected = chooseTimelessFinderSocket(allSockets, equipped.socketNodeId)!;
         setJewelKey(equipped.jewelKey);
-        setConqueror(equipped.conqueror ?? '');
+        setConqueror(equipped.conqueror);
+        setLegacyConqueror(equipped.legacyConqueror ?? '');
         setSocket(equipped.socketNodeId);
         lastSyncedSocketRef.current = equipped.socketNodeId;
         setScope(selected.scope);
@@ -177,7 +180,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
       setFilterMode(selected.scope);
       setCustomSelectedNodeIds(null);
     }
-  }, [sockets, socket, ready, tree, build, allSockets, socketNodeId]);
+  }, [sockets, socket, ready, tree, build, allSockets, socketNodeId, jewels]);
   const radiusNotables = useMemo(
     () => (tree && socket ? listTimelessRadiusNotables(tree, socket, allocatedSet, locale) : []),
     [tree, socket, allocatedSet, locale],
@@ -253,7 +256,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     generation.current++;
     searchController.current?.abort();
     searchController.current = null;
-    setBusy(false); setRows([]); setNotice(''); setError(false); setSearchGuidance('');
+    setBusy(false); setRows([]); setNotice(''); setError(false); setSearchGuidance(''); setMinimumOverrideNotice('');
   };
   async function search(nextDesired = desired) {
     if (!jewel?.supportsSeedSearch || !sockets.some(entry => entry.nodeId === socket)) return;
@@ -269,11 +272,17 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         modSearchInputRef.current?.focus();
       } else {
         setSearchGuidance(uiText(locale,
-          `所有已选词缀的权重均小于或等于 0，无法达到最低得分 ${minimum}。请设置正权重。`,
-          `All selected modifiers have non-positive weights, so the minimum score of ${minimum} cannot be reached. Set a positive weight.`,
-          `所有已選詞綴的權重均小於或等於 0，無法達到最低得分 ${minimum}。請設定正權重。`));
+          `尚未选择带正权重的目标词缀，无法达到最低得分 ${minimum}。请添加正权重词缀，或将最低得分设为 0。`,
+          `No positive-weight target modifiers are selected, so the minimum score of ${minimum} cannot be reached. Add a positive-weight modifier or set minimum score to 0.`,
+          `尚未選擇帶正權重的目標詞綴，無法達到最低得分 ${minimum}。請新增正權重詞綴，或將最低得分設為 0。`));
       }
       return;
+    }
+    if (guard.overriddenMinimum !== undefined) {
+      setMinimumOverrideNotice(uiText(locale,
+        `未选择目标词缀，按指定种子预览时已忽略最低得分（${guard.overriddenMinimum}），该种子当前得分记为 0。`,
+        `Minimum score (${guard.overriddenMinimum}) was skipped while previewing a specific seed without target affixes (score is 0).`,
+        `未選擇目標詞綴，依指定種子預覽時已略過最低得分（${guard.overriddenMinimum}），該種子目前得分記為 0。`));
     }
     setModDropdownOpen(false);
     const ticket = generation.current;
@@ -349,10 +358,10 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
           <label className="col-span-2 grid min-w-0 gap-1 text-xs sm:col-span-1">{t(locale, 'timeless.socket')}<select data-testid="timeless-socket-select" className={inputClass} value={socket} onChange={event => { invalidate(); setSocket(Number(event.target.value)); }}>
             {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}</select></label>
-          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.jewel')}<select data-testid="timeless-jewel-select" className={inputClass} value={jewelKey} onChange={event => { invalidate(); setJewelKey(event.target.value as TimelessFinderJewelId); setDesired([]); setExactSeed(''); setConqueror(''); setRequiredAscendancy(''); setFilter(''); setModDropdownOpen(false); }}>
+          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.jewel')}<select data-testid="timeless-jewel-select" className={inputClass} value={jewelKey} onChange={event => { invalidate(); setJewelKey(event.target.value as TimelessFinderJewelId); setDesired([]); setExactSeed(''); setConqueror(''); setLegacyConqueror(''); setRequiredAscendancy(''); setFilter(''); setModDropdownOpen(false); }}>
             <optgroup label={uiText(locale, '经典军团 / 卡尔古', 'Classic Legion / Kalguur', '經典軍團 / 卡爾古')}>{jewels.filter(entry => ['gloriousVanity', 'lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'].includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</optgroup>
             <optgroup label={uiText(locale, '深渊永恒珠宝', 'Abyssal Timeless Jewels', '深淵永恆珠寶')}>{jewels.filter(entry => !['gloriousVanity', 'lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'].includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</optgroup></select></label>
-          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.conqueror')}<select data-testid="timeless-conqueror-select" className={inputClass} value={conqueror === 'any' ? 'any' : selectedConqueror?.id ?? ''} onChange={event => { invalidate(); setConqueror(event.target.value); }}>
+          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.conqueror')}<select data-testid="timeless-conqueror-select" className={inputClass} value={conqueror === 'any' ? 'any' : selectedConqueror?.id ?? ''} onChange={event => { invalidate(); setConqueror(event.target.value); setLegacyConqueror(''); }}>
             {jewel.conquerors.length > 1 && <option value="any">{t(locale, 'timeless.anyConqueror')}</option>}
             {jewel.conquerors.map(entry => <option key={entry.id} value={entry.id}>{entry.name}{jewelKey !== 'reclaimedMalevolence' ? ` · ${entry.keystoneName}` : ''}</option>)}</select></label>
           <div className="col-span-2 grid min-w-0 grid-cols-3 gap-1.5 sm:col-span-3 sm:gap-2">
@@ -364,7 +373,16 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
               <option value="any">{uiText(locale, '全部', 'Any', '全部')}</option><option value="securable">{uiText(locale, '直购/在线', 'Instant/Online', '直購/線上')}</option><option value="online">{uiText(locale, '仅在线', 'Online Only', '僅線上')}</option></select></label>
           </div>
         </div>
-        {jewelKey !== 'reclaimedMalevolence' && selectedConqueror && <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs"><strong>{t(locale, 'timeless.keystone')}: {selectedConqueror.keystoneName}</strong>{selectedConqueror.stats.map((line, index) => <p key={index}>{line}</p>)}</div>}
+        {legacyConqueror && <p data-testid="timeless-legacy-conqueror-notice" role="status" className="min-w-0 break-words rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">{uiText(locale,
+          `检测到已镶嵌的传统征服者「${legacyConqueror}」不在当前版本可搜索列表中，已切换为「任意征服者」；请手动选择现役征服者后再装备或交易。`,
+          `Detected equipped legacy conqueror "${legacyConqueror}", which is not in the current finder list. Switched to "Any conqueror"; select a current conqueror before equipping or trading.`,
+          `偵測到已鑲嵌的傳統征服者「${legacyConqueror}」不在目前版本可搜尋列表中，已切換為「任意征服者」；請手動選擇現役征服者後再裝備或交易。`)}</p>}
+        {jewelKey !== 'reclaimedMalevolence' && selectedConqueror && (conqueror === 'any'
+          ? <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs text-zinc-300">{uiText(locale,
+              `当前已选「任意征服者」：交易与搜索将涵盖全部现役征服者；点击「装备此种子」/「复制物品文本」时默认使用 ${selectedConqueror.name}（${selectedConqueror.keystoneName}）。`,
+              `"Any conqueror" is selected: search and trade cover all current conquerors. Equip / Copy item defaults to ${selectedConqueror.name} (${selectedConqueror.keystoneName}).`,
+              `目前已選「任意征服者」：交易與搜尋將涵蓋全部現役征服者；點擊「裝備此種子」/「複製物品文字」時預設使用 ${selectedConqueror.name}（${selectedConqueror.keystoneName}）。`)}</div>
+          : <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs"><strong>{t(locale, 'timeless.keystone')}: {selectedConqueror.keystoneName}</strong>{selectedConqueror.stats.map((line, index) => <p key={index}>{line}</p>)}</div>)}
         {jewelKey === 'militantFaith' && <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">{([1, 2] as const).map(index => <label key={index} className="grid min-w-0 gap-1 text-xs">{t(locale, index === 1 ? 'timeless.devotionMod1' : 'timeless.devotionMod2')}<select data-testid={`timeless-devotion-${index}`} className={inputClass} value={index === 1 ? devotionVariant1 : devotionVariant2} onChange={event => { invalidate(); (index === 1 ? setDevotionVariant1 : setDevotionVariant2)(Number(event.target.value)); }}><option value={1}>{t(locale, 'timeless.anyDevotion')}</option>{devotionMods.filter(mod => mod.id !== 1).map(mod => <option key={mod.id} value={mod.id}>{mod.label}</option>)}</select></label>)}</div>}
         {jewelKey === 'reclaimedMalevolence' && <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.requiredAscendancy')}<select data-testid="timeless-zorath-ascendancy" className={inputClass} value={requiredAscendancy} onChange={event => { invalidate(); setRequiredAscendancy(event.target.value); }}><option value="">{t(locale, 'timeless.anyConqueror')}</option>{ascendancyNotables.map(mod => <option key={mod.id} value={mod.id}>{mod.name}</option>)}</select></label>}
         <p className="text-xs">{t(locale, 'timeless.seedRange')}: {jewel.minSeed}–{jewel.maxSeed}</p>
@@ -707,6 +725,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
             <button type="button" className={buttonClass} aria-label={uiText(locale, '移除', 'Remove', '移除')} onClick={() => { invalidate(); setDesired(current => current.filter(entry => entry.modId !== mod.modId)); }}>×</button></div>)}</div>}
           <div className="flex min-w-0 flex-wrap items-end gap-3"><label className="grid gap-1 text-xs">{t(locale, 'timeless.minTotalWeight')}<input data-testid="timeless-min-score-input" type="number" className={`${inputClass} w-24`} value={minimum} onChange={event => { invalidate(); const parsed = Number(event.target.value); setMinimum(Number.isFinite(parsed) ? parsed : 0); }} /></label><label className="grid gap-1 text-xs">{t(locale, 'timeless.exactSeed')}<input type="number" min={jewel.minSeed} max={jewel.maxSeed} step={jewel.seedStep} className={`${inputClass} w-28`} value={exactSeed} onChange={event => { invalidate(); setExactSeed(event.target.value); }} /></label><button type="button" data-testid="timeless-search-btn" className={buttonClass} disabled={busy || !socket} onClick={() => void search()}>{t(locale, busy ? 'timeless.searching' : 'timeless.search')}</button>{busy && <button type="button" data-testid="timeless-cancel" className={buttonClass} onClick={invalidate}>{t(locale, 'timeless.cancel')}</button>}</div>
           {searchGuidance && <p data-testid="timeless-search-guidance" role="status" className="min-w-0 break-words rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">{searchGuidance}</p>}
+          {minimumOverrideNotice && <p data-testid="timeless-minimum-override-notice" role="status" className="min-w-0 break-words rounded border border-sky-500/40 bg-sky-500/10 p-2 text-xs text-sky-200">{minimumOverrideNotice}</p>}
           <div aria-live="polite" className="min-w-0 space-y-3"><div className="flex min-w-0 flex-wrap items-center gap-2"><h3 className="text-sm font-bold">{t(locale, 'timeless.results')} ({rows.length})</h3>{rows.length > 0 && <><button type="button" data-testid="timeless-batch-trade-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), true)}>{t(locale, 'timeless.openBatchTrade')}</button><button type="button" data-testid="timeless-batch-copy-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), false)}>{t(locale, 'timeless.copyBatchQuery')}</button></>}</div>{!busy && !rows.length && !searchGuidance && <p className="text-xs text-zinc-400">{t(locale, 'timeless.noResults')}</p>}{rows.map(row => <article key={row.seed} data-testid="timeless-seed-row" className="min-w-0 space-y-2 rounded border border-[#343b54] p-3">
             <div className="flex min-w-0 flex-wrap gap-2 text-xs"><strong>#{row.seed}</strong><span>{t(locale, 'timeless.score')}: {row.totalScore}</span><span>{changesSmallPassives ? uiText(locale, '匹配节点', 'Matched nodes', '符合節點') : t(locale, 'timeless.matches')}: {row.allocatedMatchedNotables} / {row.totalMatchedNotables}</span>{row.impact && <><span className="text-emerald-300">{row.impact.dpsDeltaPct >= 0 ? '+' : ''}{row.impact.dpsDeltaPct.toFixed(1)}% DPS</span><span className="text-sky-300">{row.impact.ehpDeltaPct >= 0 ? '+' : ''}{row.impact.ehpDeltaPct.toFixed(1)}% EHP</span></>}</div>
             {actions(row.seed)}<details className="min-w-0 break-words text-xs"><summary className="cursor-pointer">{t(locale, 'timeless.notableChanges')}</summary>{row.notableChanges.map(change => <div key={change.nodeId} className="mt-2"><strong>{change.mode === 'add' ? '+' : '↻'} {change.nodeName} {(change.nodeKind === 'small' || (!change.nodeKind && tree?.nodes[change.nodeId]?.kind === 'small')) && <span className="min-w-0 break-words text-zinc-400">{uiText(locale, '[小点]', '[Small]', '[小點]')}</span>} {change.allocated ? `· ${t(locale, 'timeless.allocated')}` : ''}</strong>{change.stats.map((line, index) => <p key={index}>{line}</p>)}</div>)}{row.keystoneReplace && <p className="mt-2">{row.keystoneReplace.targetKeystoneName} → {row.keystoneReplace.newKeystoneName}: {row.keystoneReplace.stats.join(' · ')}</p>}</details>
