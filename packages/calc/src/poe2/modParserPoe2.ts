@@ -3030,12 +3030,11 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^([+-]?\d+)% to all Elemental Resistances per non-Idol Augment in your Equipment$/i,
-    build: (m, src) => [
-      {
-        ...mkMod('ElementalResist', 'BASE', Number(m[1]), src),
+    build: (m, src) => ['FireResist', 'ColdResist', 'LightningResist'].map(name =>
+      ({
+        ...mkMod(name, 'BASE', Number(m[1]), src),
         tags: [{ type: 'Multiplier', var: 'NonIdolAugmentsInEquipment' }],
-      },
-    ],
+      })),
   },
   {
     pattern: /^Minions deal (\d+)% increased Damage with Command Skills for each different type of Persistent Minion in your Presence$/i,

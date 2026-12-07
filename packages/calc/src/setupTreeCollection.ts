@@ -530,21 +530,19 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       /^(?:Storm and Plant|Plant and Storm) Spells(?:\s+you cast yourself)?:$/i.test(splitEffectiveStats[0]!)
         ? splitEffectiveStats.slice(1).map((sub) => `${splitEffectiveStats[0]} ${sub}`)
         : splitEffectiveStats;
-    // Supply game context only for the changed speed/burning rules, preserving
-    // legacy passive parsing for unrelated game-exclusive phrasing.
-    const gameAwareStats = effectiveStats.filter((line) =>
-      (build.game === 'poe2' && /Reservation|Spirit|dealt a (?:Melee Hit|Projectile Attack Hit) in the past eight seconds/i.test(normalizeStatLineToEn(line))) ||
-      /^\d+% (?:increased|more|less) (?:Attack and Cast Speed|Burning Damage|Effect of your Mark Skills)$/i.test(normalizeStatLineToEn(line)));
     const nodeSource = `Tree: ${tattooOverride?.name ?? poe2ClassOpt?.name ?? node.name.en}`;
-    let parsedNodeMods = [
-      ...parseModLines(effectiveStats.filter((line) => !gameAwareStats.includes(line)), nodeSource),
-      ...parseModLines(gameAwareStats, nodeSource, { game: build.game }),
-    ];
-    // Use structured passive data only when the explicit parser found no mods.
-    if (parsedNodeMods.length === 0 && !tattooOverride && !poe2ClassOpt && !chosenAttr) {
+    const parserOptions = { game: build.game };
+    const parsedNodeMods = parseModLines(effectiveStats, nodeSource, parserOptions);
+    if (!tattooOverride && !poe2ClassOpt && !chosenAttr &&
+        effectiveStats.some(line => parseModLines([line], nodeSource, parserOptions).length === 0)) {
       const structured = getStructuredPassiveMods(build.game, nodeId, nodeSource);
-      if (structured && structured.mods.length > 0) {
-        parsedNodeMods = structured.mods;
+      if (structured) {
+        // The structured payload lacks per-line provenance and conditions.
+        // Prefer any text-derived modifier with the same stat and scope.
+        const recovered = structured.mods.filter(mod => !parsedNodeMods.some(parsed =>
+          parsed.name === mod.name && parsed.type === mod.type &&
+          parsed.flags === mod.flags && parsed.keywordFlags === mod.keywordFlags));
+        parsedNodeMods.push(...recovered);
       }
     }
     if (
