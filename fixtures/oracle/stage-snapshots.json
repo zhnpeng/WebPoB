@@ -1,0 +1,240 @@
+{
+  "revisions": {
+    "poe1": "55021d35f0c4c60a34a5abc3408966fe219a4174",
+    "poe2": "97b8e1d340ec2a498ac15818885033a1c6370236"
+  },
+  "snapshots": [
+    {
+      "id": "poe1_tornadoshot_80pct_asm_boots_tailwind",
+      "stageBreakdown": {
+        "speed": {
+          "actionSpeed": 1.14,
+          "base": 1.76,
+          "inc": 125.0,
+          "more": 1.04,
+          "skillAsm": 0.8,
+          "total": 4.694976
+        },
+        "crit": {
+          "base": 6.5,
+          "effective": 2.73,
+          "inc": 0.0,
+          "multi": 150.0,
+          "sheet": 6.5
+        },
+        "hit": {
+          "accuracy": 482.0,
+          "hitChance": 42.0
+        },
+        "appliedSupports": [
+          "SupportAwakenedViciousProjectiles",
+          "SupportFasterAttacks",
+          "SupportMomentum"
+        ]
+      }
+    },
+    {
+      "id": "poe1_tornado_shot_gloves_secondary_proj",
+      "stageBreakdown": {
+        "speed": {
+          "actionSpeed": 1.0,
+          "base": 1.12,
+          "inc": 49.0,
+          "more": 1.16,
+          "skillAsm": 0.8,
+          "total": 1.9376
+        },
+        "crit": {
+          "base": 8.13,
+          "effective": 3.4146,
+          "inc": 0.0,
+          "multi": 388.0,
+          "sheet": 8.13
+        },
+        "hit": {
+          "accuracy": 472.0,
+          "hitChance": 42.0
+        },
+        "appliedSupports": [
+          "SupportFasterAttacks",
+          "SupportFasterProjectiles",
+          "SupportIncreasedCriticalDamage",
+          "SupportSlowerProjectiles"
+        ]
+      }
+    },
+    {
+      "id": "poe1_dual_wield_per_hand_crit",
+      "stageBreakdown": {
+        "speed": {
+          "actionSpeed": 1.0,
+          "inc": 0.0,
+          "more": 1.1,
+          "skillAsm": 3.0,
+          "total": 5.10967742
+        },
+        "crit": {
+          "effective": 2.5416,
+          "inc": 30.0,
+          "multi": 175.0,
+          "sheet": 10.59
+        },
+        "hit": {
+          "accuracy": 224.0,
+          "hitChance": 24.0
+        },
+        "appliedSupports": []
+      }
+    },
+    {
+      "id": "poe1_lightning_to_cold_to_fire_conversion_arc",
+      "stageBreakdown": {
+        "speed": {
+          "actionSpeed": 1.0,
+          "base": 1.67,
+          "inc": 0.0,
+          "more": 1.0,
+          "skillAsm": 1.0,
+          "total": 1.66666667
+        },
+        "crit": {
+          "effective": 6.0,
+          "inc": 0.0,
+          "multi": 150.0,
+          "sheet": 6.0
+        },
+        "hit": {
+          "accuracy": 206.0,
+          "hitChance": 100.0
+        },
+        "appliedSupports": []
+      }
+    },
+    {
+      "id": "poe1_naked_witch_fireball",
+      "stageBreakdown": {
+        "speed": {
+          "actionSpeed": 1.0,
+          "base": 1.33,
+          "inc": 0.0,
+          "more": 1.0,
+          "skillAsm": 1.0,
+          "total": 1.33333333
+        },
+        "crit": {
+          "effective": 5.0,
+          "inc": 0.0,
+          "multi": 150.0,
+          "sheet": 5.0
+        },
+        "hit": {
+          "accuracy": 206.0,
+          "hitChance": 100.0
+        },
+        "appliedSupports": []
+      }
+    },
+    {
+      "id": "poe2_crossbow_rapid_shot_mercenary",
+      "stageBreakdown": {
+        "speed": {
+          "actionSpeed": 1.0,
+          "inc": 15.0,
+          "more": 1.0,
+          "skillAsm": 5.5,
+          "total": 10.60746369
+        },
+        "crit": {
+          "base": 5.0,
+          "effective": 3.95,
+          "inc": 0.0,
+          "multi": 200.0,
+          "sheet": 5.0
+        },
+        "hit": {
+          "accuracy": 600.0,
+          "hitChance": 79.0
+        },
+        "appliedSupports": [
+          "SupportRapidAttacksPlayer"
+        ]
+      }
+    },
+    {
+      "id": "poe2_crossbow_shockburst_rounds_mercenary",
+      "stageBreakdown": {
+        "speed": {
+          "actionSpeed": 1.0,
+          "inc": 0.0,
+          "more": 1.0,
+          "skillAsm": 4.0,
+          "total": 4.37410072
+        },
+        "crit": {
+          "base": 5.0,
+          "effective": 3.95,
+          "inc": 0.0,
+          "multi": 200.0,
+          "sheet": 5.0
+        },
+        "hit": {
+          "accuracy": 600.0,
+          "hitChance": 79.0
+        },
+        "appliedSupports": [
+          "SupportElementalArmamentPlayer"
+        ]
+      }
+    },
+    {
+      "id": "poe2_asc_deadeye_gathering_winds_tailwind",
+      "stageBreakdown": {
+        "speed": {
+          "actionSpeed": 1.0,
+          "base": 0.99,
+          "inc": 4.0,
+          "more": 1.0,
+          "skillAsm": 0.9,
+          "total": 1.0296
+        },
+        "crit": {
+          "base": 5.0,
+          "effective": 4.0,
+          "inc": 0.0,
+          "multi": 200.0,
+          "sheet": 5.0
+        },
+        "hit": {
+          "accuracy": 624.0,
+          "hitChance": 80.0
+        },
+        "appliedSupports": []
+      }
+    },
+    {
+      "id": "poe2_kernel_f3b_skill_then_global_conversion",
+      "stageBreakdown": {
+        "speed": {
+          "actionSpeed": 1.0,
+          "base": 0.99,
+          "inc": 0.0,
+          "more": 1.0,
+          "skillAsm": 0.9,
+          "total": 0.99
+        },
+        "crit": {
+          "base": 5.0,
+          "effective": 4.0,
+          "inc": 0.0,
+          "multi": 200.0,
+          "sheet": 5.0
+        },
+        "hit": {
+          "accuracy": 624.0,
+          "hitChance": 80.0
+        },
+        "appliedSupports": []
+      }
+    }
+  ]
+}

@@ -12,31 +12,35 @@ import { registerOracleData, rootDir, snapshots } from './oracleTestFixtures.js'
 
 // Existing golden snapshots with known metric divergences. The IDs are metric-specific
 // so all other fixtures, including any new fixture, exercise the global gate.
-const combinedDPSOutliers = new Set([
-  'poe1_minion_srs_necromancer', // PoB 948.692193, WebPoB 975.68
-  'poe1_full_dps_multi_srs_20x', // PoB 948.692193, WebPoB 975.68
-  'poe1_ice_trap_shadow_cold', // PoB 4194.267, WebPoB 2516.44
-  'poe1_necromancer_mindless_aggression_srs_20', // PoB 786.729386, WebPoB 801.41
-  'poe1_trap_ice_trap_support', // PoB 1825.396875, WebPoB 1216.84
-  'poe1_mine_pyroclast_high_impact', // PoB 1562.578875, WebPoB 404.02
-  'poe1_minion_summon_raging_spirit', // PoB 421.044474, WebPoB 433.19
-  'poe1_v054_m3_exsanguinate_lvl30_life_cost', // PoB 31066.712722, WebPoB 22840.52
-  'poe1_v054_m3_exsanguinate_lvl1_life_cost', // PoB 87.009375, WebPoB 601.58
-  'poe1_v054_m4_mirage_poison_dot_cap_cull', // PoB 42803378.886558, WebPoB 39769098.28
-]);
-const igniteDPSOutliers = new Set([
-  'poe1_minion_srs_necromancer', // PoB 177.737368, WebPoB 205.01
-  'poe1_full_dps_multi_srs_20x', // PoB 177.737368, WebPoB 205.01
-  'poe1_necromancer_mindless_aggression_srs_20', // PoB 95.55, WebPoB 110.21
-  'poe1_minion_summon_raging_spirit', // PoB 78.882632, WebPoB 91.02
-]);
-const chaosResistOutliers = new Set([
-  'poe1_ci_es_witch', // PoB -60, WebPoB 100
-  'poe1_ci_discipline_high_es_gear', // PoB -60, WebPoB 100
-]);
-const blockChanceOutliers = new Set([
-  'poe2_asc_warbringer_turtle_charm_block', // PoB 39, WebPoB 45
-]);
+const combinedDPSCeilings: Readonly<Record<string, number>> = {
+  poe1_minion_srs_necromancer: 2.846,
+  poe1_full_dps_multi_srs_20x: 2.846,
+  poe1_ice_trap_shadow_cold: 40.004,
+  poe1_necromancer_mindless_aggression_srs_20: 1.868,
+  poe1_trap_ice_trap_support: 33.340,
+  poe1_mine_pyroclast_high_impact: 74.146,
+  poe1_minion_summon_raging_spirit: 2.886,
+  poe1_v054_m3_exsanguinate_lvl30_life_cost: 26.481,
+  poe1_v054_m3_exsanguinate_lvl1_life_cost: 591.398,
+  poe1_v054_m4_mirage_poison_dot_cap_cull: 7.090,
+};
+const igniteDPSCeilings: Readonly<Record<string, number>> = {
+  poe1_minion_srs_necromancer: 15.346,
+  poe1_full_dps_multi_srs_20x: 15.346,
+  poe1_necromancer_mindless_aggression_srs_20: 15.344,
+  poe1_minion_summon_raging_spirit: 15.388,
+};
+const chaosResistCeilings: Readonly<Record<string, number>> = {
+  poe1_ci_es_witch: 160.000,
+  poe1_ci_discipline_high_es_gear: 160.000,
+};
+const blockChanceCeilings: Readonly<Record<string, number>> = {
+  poe2_asc_warbringer_turtle_charm_block: 0.000,
+};
+
+type DefenceMetric = 'TotalEHP' | 'PhysicalMaximumHitTaken' | 'ElementalMaximumHitTaken';
+const defenceCeilings = JSON.parse(fs.readFileSync(path.join(rootDir, 'fixtures/oracle/defence-ceilings.json'), 'utf8')) as
+  Record<string, Partial<Record<DefenceMetric, number>>>;
 
 function expectWithinPct(actual: number, expected: number, maxRelPct: number, maxAbs = 1) {
   const absDiff = Math.abs(actual - expected);
@@ -49,7 +53,7 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
   beforeAll(registerOracleData);
 
   it('has official LuaJIT golden snapshots loaded with unique benchmark IDs', () => {
-    expect(snapshots.length).toBeGreaterThanOrEqual(389);
+    expect(snapshots.length).toBeGreaterThanOrEqual(432);
     expect(fs.statSync(path.join(rootDir, 'fixtures/oracle/timeless-r2-golden-shards.json')).size).toBeLessThan(40 * 1024);
     const uniqueIds = new Set(snapshots.map((s) => s.id));
     expect(uniqueIds.size).toBe(snapshots.length);
@@ -149,12 +153,8 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
         expectWithinPct(out.defence.spirit, o.Spirit!, 0.5, 1);
         expectWithinPct(out.defence.spiritUnreserved, o.SpiritUnreserved!, 0.5, 1);
       }
-      if (!chaosResistOutliers.has(snap.id)) {
-        expect(out.defence.chaosResist).toBe(Math.round(o.ChaosResist!));
-      }
-      if (!blockChanceOutliers.has(snap.id)) {
-        expect(out.defence.blockChance).toBe(Math.round(o.BlockChance!));
-      }
+      expect(Math.abs(out.defence.chaosResist - Math.round(o.ChaosResist!))).toBeLessThanOrEqual(chaosResistCeilings[snap.id] ?? 0);
+      expect(Math.abs(out.defence.blockChance - Math.round(o.BlockChance!))).toBeLessThanOrEqual(blockChanceCeilings[snap.id] ?? 0);
       if ((o.SpiritReserved ?? 0) > 0) {
         expect(out.defence.spiritReserved).toBe(Math.round(o.SpiritReserved!));
       }
@@ -174,6 +174,12 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       expect(out.defence.coldResist).toBe(Math.round(o.ColdResist!));
       expect(out.defence.lightningResist).toBe(Math.round(o.LightningResist!));
 
+      const limits = defenceCeilings[snap.id];
+      expectWithinPct(out.defence.effectiveHitPool, o.TotalEHP!, limits?.TotalEHP ?? 0.5);
+      expectWithinPct(out.defence.maxPhysHitTaken, o.PhysicalMaximumHitTaken!, limits?.PhysicalMaximumHitTaken ?? 0.5);
+      const weakestElement = Math.min(o.FireMaximumHitTaken!, o.ColdMaximumHitTaken!, o.LightningMaximumHitTaken!);
+      expectWithinPct(out.defence.maxEleHitTaken, weakestElement, limits?.ElementalMaximumHitTaken ?? 0.5);
+
       // Offence parity (<= 0.5% tolerance on Speed, Crit, HitChance, AverageDamage, HitDPS)
       const oracleCritMultiPct = (o.CritMultiplier ?? 0) > 10 ? o.CritMultiplier! : (o.CritMultiplier ?? 0) * 100;
       expectWithinPct(out.offence.speed, o.Speed!, 0.5, 0.02);
@@ -184,12 +190,8 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       const webAvgDamage = out.offence.averageHit * (out.offence.hitChance / 100);
       expectWithinPct(webAvgDamage, o.AverageDamage || o.AverageHit || 0, 0.5, 1);
       expectWithinPct(out.offence.hitDps, o.TotalDPS!, 0.5, 1);
-      if (!combinedDPSOutliers.has(snap.id)) {
-        expectWithinPct(out.offence.totalDps, o.CombinedDPS!, 0.5, 1);
-      }
-      if (!igniteDPSOutliers.has(snap.id)) {
-        expectWithinPct(out.offence.igniteDps, o.IgniteDPS!, 0.5, 1);
-      }
+      expectWithinPct(out.offence.totalDps, o.CombinedDPS!, combinedDPSCeilings[snap.id] ?? 0.5);
+      expectWithinPct(out.offence.igniteDps, o.IgniteDPS!, igniteDPSCeilings[snap.id] ?? 0.5);
       expectWithinPct(out.offence.bleedDps, o.BleedDPS!, 0.5, 1);
       expectWithinPct(out.offence.poisonDps, o.TotalPoisonDPS!, 0.5, 1);
       if (typeof o.LifeCost === 'number') {

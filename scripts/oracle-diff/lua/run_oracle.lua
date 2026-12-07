@@ -186,6 +186,66 @@ if row then
   end
 end
 
+-- Stage data is opt-in so the scalar snapshot contract stays compatible.
+if arg[2] == "--stages" and componentActor and componentActor.mainSkill then
+  local stageSkill = componentActor.mainSkill
+  local stageOutput = componentActor.output
+  local breakdown = componentActor.breakdown or {}
+  local skillData = stageSkill.skillData
+  local cfg = stageSkill.weapon1Cfg or stageSkill.skillCfg
+  local mods = stageSkill.skillModList
+  local asm = 1 + (skillData.attackSpeedMultiplier or 0) / 100
+  local function breakdownBase(lines)
+    for _, line in ipairs(lines or {}) do
+      local base = line:match("^([%d.]+) %^8%([Bb]ase")
+      if base then return tonumber(base) end
+      local first, second = line:match("^%(([%d.]+) %+ ([%d.]+)%) %^8%(base")
+      if first then return tonumber(first) + tonumber(second) end
+    end
+  end
+  local function numberFields(values)
+    local fields = {}
+    for key, value in pairs(values) do
+      if type(value) == "number" then
+        fields[#fields + 1] = string.format('"%s": %.8f', key, num(value))
+      end
+    end
+    table.sort(fields)
+    return "{" .. table.concat(fields, ", ") .. "}"
+  end
+  local speed = numberFields({
+    base = breakdownBase(breakdown.Speed or (breakdown.MainHand and breakdown.MainHand.Speed)),
+    inc = mods:Sum("INC", cfg, "Speed"),
+    more = mods:More(cfg, "Speed"),
+    actionSpeed = stageOutput.ActionSpeedMod or 1,
+    skillAsm = asm,
+    total = offOut.Speed,
+  })
+  local crit = numberFields({
+    -- The hand-specific base in a dual-wield breakdown is not a combined base.
+    base = not stageSkill.weapon2Cfg and
+      breakdownBase(breakdown.CritChance or (breakdown.MainHand and breakdown.MainHand.CritChance)) or nil,
+    inc = mods:Sum("INC", cfg, "CritChance"),
+    sheet = stageOutput.PreEffectiveCritChance,
+    effective = offOut.CritChance,
+    multi = offOut.CritMultiplier and offOut.CritMultiplier * 100,
+  })
+  local hit = numberFields({
+    accuracy = stageOutput.Accuracy or (stageOutput.MainHand and stageOutput.MainHand.Accuracy),
+    hitChance = offOut.HitChance,
+  })
+  local supports = {}
+  for _, applied in ipairs(stageSkill.effectList or {}) do
+    if applied.grantedEffect.support then
+      -- Granted-effect IDs use ASCII identifiers.
+      supports[#supports + 1] = string.format('"%s"', applied.grantedEffect.id)
+    end
+  end
+  table.sort(supports)
+  pairsOut[#pairsOut + 1] = string.format('"stageBreakdown": {"speed": %s, "crit": %s, "hit": %s, "appliedSupports": [%s]}',
+    speed, crit, hit, table.concat(supports, ", "))
+end
+
 -- Emit clean JSON bounded by markers so TS runner parses cleanly even if Lua logged warnings
 origPrint("__ORACLE_JSON_START__")
 origPrint("{" .. table.concat(pairsOut, ", ") .. "}")

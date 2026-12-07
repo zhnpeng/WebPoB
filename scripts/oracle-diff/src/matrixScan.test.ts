@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { xmlToBuild } from '../../../packages/codec/src/index.js';
-import { buildProbeXml, classify, evaluate, parseOptions, selectWeapon, type Effect } from './matrixScan.js';
+import { baselineProbe, buildProbeXml, classify, compareBaseline, evaluate, parseOptions, selectWeapon, type Effect } from './matrixScan.js';
 
 const sword = { name: 'Gladius', type: 'One Handed Sword', oneHand: true, damage: 80, level: 60 };
 const axe = { name: 'Tomahawk', type: 'One Handed Axe', oneHand: true, damage: 79, level: 60 };
@@ -152,5 +152,38 @@ describe('matrix CLI', () => {
     expect(() => parseOptions(['--limit', '0'])).toThrow('positive integer');
     expect(() => parseOptions(['--out', '--game'])).toThrow('requires a path');
     expect(() => parseOptions(['--typo'])).toThrow('Unknown option');
+  });
+});
+
+
+describe('matrix baseline ratchet', () => {
+  const probe = { id: 'probe', game: 'poe1', mode: 'skills', name: 'Fireball', pattern: 'Skills' } as const;
+  const score = (dps: number, speed = 1) => baselineProbe({
+    ...probe,
+    ...classify({ TotalDPS: 100, Speed: 1 }, { TotalDPS: dps, Speed: speed }, ['TotalDPS', 'Speed']),
+  });
+
+  it('accepts the pinned result, lower errors, and fixed gaps', () => {
+    const before = score(115);
+    expect(compareBaseline([before], [before])).toEqual([]);
+    expect(compareBaseline([before], [score(108)])).toEqual([]);
+    expect(compareBaseline([before], [score(100)])).toEqual([]);
+  });
+
+  it('rejects relative worsening, absolute worsening, and new gaps', () => {
+    expect(compareBaseline([score(115)], [score(115.25)])).toEqual(['probe TotalDPS: deviation increased']);
+    expect(compareBaseline([score(175)], [score(175.6)])).toEqual(['probe TotalDPS: deviation increased']);
+    expect(compareBaseline([score(115)], [score(115, 1.05)])).toEqual(['probe Speed: new SPEED_GAP']);
+    expect(compareBaseline([], [score(115)])).toEqual(['probe: new DPS_GAP']);
+  });
+
+  it('rejects new skips, errors and missing probes', () => {
+    const before = score(100);
+    const skip = baselineProbe({ ...probe, status: 'ORACLE_SKIPPED' });
+    const error = baselineProbe({ ...probe, status: 'ERROR' });
+    expect(compareBaseline([before], [skip])).toEqual(['probe: new ORACLE_SKIPPED']);
+    expect(compareBaseline([skip], [error])).toEqual(['probe: new ERROR']);
+    expect(compareBaseline([before], [])).toEqual(['probe: baseline probe disappeared']);
+    expect(compareBaseline([skip], [before])).toEqual([]);
   });
 });
