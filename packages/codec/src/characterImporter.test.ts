@@ -9,6 +9,92 @@ import {
 } from './index.js';
 
 describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
+  it.each(['wrapped items JSON', 'bare passives JSON'] as const)(
+    'imports and round-trips PoE 2 OAuth data from %s',
+    (source) => {
+      const character = {
+        name: 'ExampleHero',
+        class: 'Stormweaver',
+        level: 86,
+        league: 'Example League',
+        passives: {
+          hashes: [51000],
+          hashes_ex: ['51001'],
+          specialisations: { set1: [51002], set2: ['51003'] },
+        },
+        equipment: [
+          { id: 'wand', inventoryId: 'Weapon', baseType: 'Attuned Wand' },
+          { id: 'swap', inventoryId: 'Offhand2', baseType: 'Expert Plumed Focus' },
+          { id: 'life', inventoryId: 'Flask', x: 0, baseType: 'Ultimate Life Flask' },
+          { id: 'mana', inventoryId: 'Flask', x: 1, baseType: 'Ultimate Mana Flask' },
+          { id: 'charm-one', inventoryId: 'Charms', x: 0, baseType: 'Thawing Charm' },
+          { id: 'charm-two', inventoryId: 'Charm', x: 1, baseType: 'Grounding Charm' },
+          { id: 'charm-three', inventoryId: 'Flask', x: 4, baseType: 'Dousing Charm' },
+        ],
+        skills: [{
+          baseType: 'Uncut Skill Gem',
+          typeLine: 'Spark',
+          properties: [
+            { name: 'Level', values: [['18', 0]] },
+            { name: 'Quality', values: [['+15%', 0]] },
+          ],
+          socketedItems: [{ baseType: 'Considered Casting Support', support: true }],
+        }, { baseType: 'Comet' }],
+      };
+      const build = parseCharacterJsonToBuild(source === 'wrapped items JSON'
+        ? { itemsJson: JSON.stringify({ character }) }
+        : { passivesJson: JSON.stringify(character) });
+      expect(build).toMatchObject({
+        game: 'poe2',
+        name: 'ExampleHero',
+        classId: 'Sorceress',
+        ascendancyId: 'Stormweaver',
+        level: 86,
+        tree: {
+          allocatedNodeIds: expect.arrayContaining([51000, 51001, 51002, 51003]),
+          weaponSet1NodeIds: [51002],
+          weaponSet2NodeIds: [51003],
+        },
+        equipped: {
+          'Weapon 1': 'ggg_wand',
+          'Weapon 2 Swap': 'ggg_swap',
+          'Flask 1': 'ggg_life',
+          'Flask 2': 'ggg_mana',
+          'Charm 1': 'ggg_charm-one',
+          'Charm 2': 'ggg_charm-two',
+          'Charm 3': 'ggg_charm-three',
+        },
+      });
+      expect(build.items.ggg_wand?.baseName).toBe('Attuned Wand');
+      expect(build.skills).toHaveLength(2);
+      expect(build.skills[0]?.gems).toMatchObject([
+        { gemId: 'poe2_spark', level: 18, quality: 15 },
+        { gemId: 'poe2_sup_considered_casting' },
+      ]);
+      expect(build.mainSkillGroupId).toBe(build.skills[0]?.id);
+
+      const xml = buildToPobXml(build);
+      expect(xml).toContain('<WeaponSet1 nodes="51002"');
+      expect(xml).toContain('<WeaponSet2 nodes="51003"');
+      const { build: decoded } = importBuildFromCode(encodeBuildToPobCode(build));
+      expect(decoded).toMatchObject({
+        classId: 'Sorceress',
+        ascendancyId: 'Stormweaver',
+        level: 86,
+        tree: {
+          allocatedNodeIds: expect.arrayContaining([51000, 51001]),
+          weaponSet1NodeIds: [51002],
+          weaponSet2NodeIds: [51003],
+        },
+      });
+      expect(decoded.skills[0]?.gems).toMatchObject([
+        { gemId: 'poe2_spark', level: 18, quality: 15 },
+        { gemId: 'poe2_sup_considered_casting' },
+      ]);
+      expect(decoded.items[decoded.equipped['Charm 1']!]?.baseName).toBe('Thawing Charm');
+    },
+  );
+
   it('extractModStrings cleanly unwraps strings, objects, nested arrays, and drops non-string garbage', () => {
     const result = extractModStrings([
       '+85 to maximum Life',

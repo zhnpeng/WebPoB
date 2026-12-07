@@ -140,6 +140,47 @@ describe('Edge Function security boundaries', () => {
     expect(res.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
   });
 
+  it.each([
+    [429, '120', '120'],
+    [503, 'Thu, 01 Jan 2026 00:02:00 GMT', 'Thu, 01 Jan 2026 00:02:00 GMT'],
+    [429, '-1', null],
+    [429, '1'.repeat(65), null],
+  ])('sanitizes Retry-After on upstream %i responses', async (status, header, expected) => {
+    vi.stubGlobal('caches', {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', {
+      status,
+      headers: { 'Retry-After': header },
+    })));
+
+    const request = new Request('https://example.test/api/proxy');
+    const url = new URL(request.url);
+    url.searchParams.set('url', 'https://www.pathofexile.com/character-window/get-items');
+    const res = await proxyOnRequest({ request: new Request(url) });
+    expect(res.status).toBe(status);
+    expect(res.headers.get('Retry-After')).toBe(expected);
+    expect(res.headers.get('Access-Control-Expose-Headers')).toBe('X-WebPoB-Upstream-Challenge, Retry-After');
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it.each([
+    ['text/html; charset=utf-8', '<title>Login</title>'],
+    ['text/plain', '  <!DOCTYPE html><html>Login</html>'],
+    ['application/json', '<html>Login</html>'],
+  ])('skips edge caching of character-window HTML served as %s', async (contentType, body) => {
+    const put = vi.fn();
+    vi.stubGlobal('caches', { default: { match: vi.fn().mockResolvedValue(undefined), put } });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(body, { headers: { 'Content-Type': contentType } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const url = new URL('https://example.test/api/proxy');
+    url.searchParams.set('url', 'https://www.pathofexile.com/character-window/get-passive-skills');
+    const res = await proxyOnRequest({ request: new Request(url) });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(put).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ cf: { cacheTtl: 0 } }));
+  });
+
   it('sets nosniff and sandbox CSP headers on Timeless R2 gateway responses', async () => {
     vi.stubGlobal('caches', {});
     const res = await timelessLutOnRequest({

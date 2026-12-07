@@ -493,11 +493,69 @@ Twice Corrupted
 
       const ggg = buildCharacterWindowUrls({
         realm: 'pc',
-        accountName: 'Player#5678',
-        characterName: 'ArcWitch',
+        accountName: ' Example-1234 ',
+        characterName: ' ExampleHero ',
       });
-      expect(ggg.passivesUrl).toContain('https://www.pathofexile.com/character-window/get-passive-skills?');
-      expect(ggg.itemsUrl).toContain('https://www.pathofexile.com/character-window/get-items?');
+      expect(ggg.passivesUrl).toBe(
+        'https://www.pathofexile.com/character-window/get-passive-skills?accountName=Example%231234&character=ExampleHero&reqData=0&realm=pc',
+      );
+      expect(ggg.itemsUrl).toBe(
+        'https://www.pathofexile.com/character-window/get-items?accountName=Example%231234&character=ExampleHero&realm=pc',
+      );
+    });
+
+    const exampleCharacter = { accountName: 'ExampleAccount#1234', characterName: 'ExampleHero' };
+
+    it.each([
+      ['pc', 'POE2_OAUTH_REQUIRED'],
+      ['tencent', 'TENCENT_AUTH_REQUIRED'],
+    ] as const)('rejects PoE 2 online import for %s before fetching', async (realm, code) => {
+      const fetchMock = vi.spyOn(globalThis, 'fetch');
+      await expect(fetchCharacterProfileBuild({ ...exampleCharacter, realm, game: 'poe2' }))
+        .rejects.toMatchObject({ code, passivesStatus: 0, itemsStatus: 0, game: 'poe2' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([[429, 404], [404, 429], [429, 429]])(
+      'classifies %i/%i upstream statuses as rate limiting',
+      async (passivesStatus, itemsStatus) => {
+        const fetchMock = vi.spyOn(globalThis, 'fetch')
+          .mockResolvedValueOnce(new Response(null, { status: passivesStatus, headers: { 'Retry-After': '120' } }))
+          .mockResolvedValueOnce(new Response(null, { status: itemsStatus, headers: { 'Retry-After': '120' } }));
+        await expect(fetchCharacterProfileBuild({ ...exampleCharacter, realm: 'pc' }))
+          .rejects.toMatchObject({
+            code: 'RATE_LIMITED',
+            passivesStatus,
+            itemsStatus: passivesStatus === 429 ? 0 : itemsStatus,
+            retryAfterSeconds: 120,
+          });
+        expect(fetchMock).toHaveBeenCalledTimes(passivesStatus === 429 ? 1 : 2);
+      },
+    );
+
+    it('parses a Retry-After HTTP date when items are rate limited after successful passives', async () => {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 0, 1));
+      const retryAfter = new Date(Date.UTC(2026, 0, 1, 0, 2)).toUTCString();
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response('{"hashes":[]}'))
+        .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': retryAfter } }));
+      await expect(fetchCharacterProfileBuild({ ...exampleCharacter, realm: 'pc' }))
+        .rejects.toMatchObject({ code: 'RATE_LIMITED', passivesStatus: 200, retryAfterSeconds: 120 });
+    });
+
+    it.each([
+      [403, 'Forbidden', { 'X-WebPoB-Upstream-Challenge': 'cloudflare' }],
+      [200, '<html><title>Just a moment...</title></html>', {}],
+    ] as const)('stops on a Cloudflare challenge returned with status %i', async (status, body, headers) => {
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(body, { status, headers }));
+      await expect(fetchCharacterProfileBuild({ ...exampleCharacter, realm: 'pc' }))
+        .rejects.toMatchObject({
+          code: 'UPSTREAM_CHALLENGE',
+          upstreamChallenge: true,
+          passivesStatus: status,
+          itemsStatus: 0,
+        });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it('classifies Tencent CN HTTP 401/401 as TENCENT_AUTH_REQUIRED without blaming CORS proxy', async () => {

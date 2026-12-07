@@ -32,7 +32,7 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
-  'Access-Control-Expose-Headers': 'X-WebPoB-Upstream-Challenge',
+  'Access-Control-Expose-Headers': 'X-WebPoB-Upstream-Challenge, Retry-After',
 };
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -73,6 +73,25 @@ function isAllowedWeGamePost(url: URL): boolean {
 
 function isAllowedGetTarget(url: URL): boolean {
   return hasSafeHttpsAuthority(url) && ALLOWED_GET_HOSTS.has(url.hostname);
+}
+
+function isCharacterWindow(url: URL): boolean {
+  return url.pathname.startsWith('/character-window/');
+}
+
+function retryAfterHeaders(upstream: Response): Record<string, string> {
+  if (upstream.status !== 429 && upstream.status !== 503) return {};
+  const value = upstream.headers.get('Retry-After');
+  if (!value || value.length > 64) return {};
+  if (/^\d+$/.test(value)) return { 'Retry-After': value };
+  const formats = [
+    /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/,
+    /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT$/,
+    /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?: \d|\d{2}) \d{2}:\d{2}:\d{2} \d{4}$/,
+  ];
+  return formats.some((format) => format.test(value)) && Number.isFinite(Date.parse(value))
+    ? { 'Retry-After': value }
+    : {};
 }
 
 /**
@@ -177,6 +196,7 @@ async function fetchAllowlistedGetUpstream(
   deadlineMs = Date.now() + UPSTREAM_TIMEOUT_MS,
 ): Promise<{ ok: true; response: Response } | { ok: false; status: number; error: string }> {
   let currentUrl = initialUrl;
+  let bypassUpstreamCache = isCharacterWindow(initialUrl);
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
     let upstream: Response;
     try {
@@ -189,7 +209,7 @@ async function fetchAllowlistedGetUpstream(
             'User-Agent': 'WebPoB-Proxy/1.0 (+https://webpob.pages.dev)',
           },
           // Cloudflare-specific upstream caching hint (ignored outside Workers runtime)
-          ...({ cf: { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
+          ...({ cf: bypassUpstreamCache ? { cacheTtl: 0 } : { cacheTtl: 3600, cacheEverything: true } } as Record<string, unknown>),
         },
         deadlineMs,
       );
@@ -222,6 +242,7 @@ async function fetchAllowlistedGetUpstream(
       };
     }
     currentUrl = nextUrl;
+    bypassUpstreamCache ||= isCharacterWindow(currentUrl);
   }
 
   return { ok: false, status: 502, error: 'Too many upstream redirects' };
@@ -239,6 +260,7 @@ function withFreshCacheHitHeaders(cached: Response): Response {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     hitHeaders.set(k, v);
   }
+  hitHeaders.set('Access-Control-Expose-Headers', CORS_HEADERS['Access-Control-Expose-Headers']!);
   hitHeaders.set('X-WebPoB-Cache', 'HIT');
   return new Response(cached.body, { status: cached.status, headers: hitHeaders });
 }
@@ -334,6 +356,7 @@ export const onRequest = async (context: {
       status: upstream.status,
       headers: {
         ...BASE_RESPONSE_HEADERS,
+        ...retryAfterHeaders(upstream),
         'Content-Type': resolveSafeProxyContentType(
           upstream.headers.get('Content-Type'),
           'application/json; charset=utf-8',
@@ -446,7 +469,11 @@ export const onRequest = async (context: {
   }
 
   // Check Cloudflare Edge Cache first so popular share links return in <50ms without hitting upstream
-  const cacheKey = new Request(reqUrl.toString(), { method: 'GET' });
+  const cacheUrl = new URL(reqUrl);
+  const characterWindow = isCharacterWindow(targetUrl);
+  // Ignore cached character-window responses created before the HTML check.
+  if (characterWindow) cacheUrl.pathname += '/character-json';
+  const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey);
     if (cached) {
@@ -468,18 +495,20 @@ export const onRequest = async (context: {
       : jsonError(413, 'Upstream response too large');
   }
   const body = bounded.text;
-  const isCacheable = upstream.status === 200 && body.length > 0;
+  const contentType = upstream.headers.get('Content-Type');
   const upstreamChallenge = upstream.headers.get('cf-mitigated')?.trim()
     ? 'cloudflare'
     : undefined;
+  const characterHtml = characterWindow && (
+    /^text\/html\b/i.test(contentType ?? '') || /^\s*<(?:!doctype\s+html|html)\b/i.test(body)
+  );
+  const isCacheable = upstream.status === 200 && body.length > 0 && !characterHtml && !upstreamChallenge;
   const response = new Response(body, {
     status: upstream.status,
     headers: {
       ...BASE_RESPONSE_HEADERS,
-      'Content-Type': resolveSafeProxyContentType(
-        upstream.headers.get('Content-Type'),
-        'text/plain; charset=utf-8',
-      ),
+      ...retryAfterHeaders(upstream),
+      'Content-Type': resolveSafeProxyContentType(contentType),
       'Cache-Control': isCacheable
         ? 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400'
         : 'no-store',
