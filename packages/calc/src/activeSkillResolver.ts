@@ -700,10 +700,19 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     // Two-pass PoB RPN SkillType compatibility filtering across linked supports.
     // Merge PoE 2 Meta wrapper `addedSkillTypes` (e.g. Spell Totem -> Totem/UsedByTotem/SummonsTotem)
     // BEFORE compatibility filtering so totem/meta supports like Urgent Totems III are accepted.
+    const generalsCryExcludedTypes = new Set([
+      'summonstotem', 'trapped', 'remotemined', 'hasreservation', 'vaal',
+      'instant', 'spell', 'triggered', 'inbuilttrigger', 'ownercannotuse', 'cooldown',
+    ]);
+    const activeSkillTypesLower = (activeDef.skillTypes ?? []).map((type) => type.toLowerCase());
+    const activeHasCooldown =
+      activeSkillTypesLower.some((type) => generalsCryExcludedTypes.has(type)) ||
+      (typeof activeDef.skillData?.cooldown === 'number' && activeDef.skillData.cooldown > 0);
     const usedByGeneralsCry = build.game === 'poe1' && activeDef.tags.some((tag) => tag.toLowerCase() === 'attack') &&
       (activeDef.modFlags & ModFlag.Melee) !== 0 &&
+      !activeHasCooldown &&
       (activeDef.name.en === 'Blade Flurry' || (!activeDef.tags.some((tag) => tag.toLowerCase() === 'channelling') &&
-      !(activeDef.skillTypes ?? []).some((type) => type.toLowerCase() === 'channel'))) &&
+      !activeSkillTypesLower.includes('channel'))) &&
       mainGroup.gems.some((gem) => gem.enabled && getGemById('poe1', gem.gemId)?.name.en === "General's Cry");
     const activeDefForSupportCompat =
       poe2MetaResolution?.addedSkillTypes && poe2MetaResolution.addedSkillTypes.length > 0

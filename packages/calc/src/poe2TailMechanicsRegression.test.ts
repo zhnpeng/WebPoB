@@ -77,6 +77,30 @@ describe('PoE 2 tail mechanics regressions', () => {
     expect(calculateBuild(build).offence.hitDps).toBeCloseTo(2.2 * hitDps, 1);
   });
 
+  it('scales hit-applied poison with cast speed for channels that specify channelTimeOverride', () => {
+    registerGemsData('poe2', { game: 'poe2', count: 1, gems: [{
+      id: 'tail_channel_poison', en: 'Synthetic Chaos Channel', cat: 'active', color: 'blue',
+      tags: ['spell', 'chaos', 'channelling'], stypes: ['Spell', 'Chaos', 'Channel'],
+      ct: 0.25, cc: 0, bd: { Chaos: [100, 100] },
+      sdata: { channelRelease: true, channelTimeOverride: 0.25, minChannelTime: 0.6, showAverage: true },
+    }] });
+    const poisonBuild = createSamplePoe2Build();
+    poisonBuild.equipped = {};
+    poisonBuild.items = {};
+    poisonBuild.tree = { ...poisonBuild.tree, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: {} };
+    poisonBuild.skills = [{ id: 'main', label: 'Synthetic chaos channel', enabled: true,
+      gems: [{ instanceId: 'active', gemId: 'tail_channel_poison', enabled: true, level: 20, quality: 0 }] }];
+    poisonBuild.mainSkillGroupId = 'main';
+    poisonBuild.config = { ...poisonBuild.config, enemyChaosResist: 0, customMods: '5% chance to Poison on Hit' };
+    const poisonBase = calculateBuild(poisonBuild).offence;
+    poisonBuild.config = { ...poisonBuild.config, enemyChaosResist: 0, customMods: '5% chance to Poison on Hit\n50% increased Cast Speed' };
+    const poisonFaster = calculateBuild(poisonBuild).offence;
+    expect(poisonBase.speed).toBe(4);
+    expect(poisonFaster.speed).toBe(6);
+    expect(poisonBase.poisonDps).toBeGreaterThan(0);
+    expect(poisonFaster.poisonDps / poisonBase.poisonDps).toBeCloseTo(1.5, 2);
+  });
+
   it('keeps the Combust hit from Temper Weapon without an independent attack rate', () => {
     registerGemsData('poe2', { game: 'poe2', count: 2, gems: [
       { id: 'poe2_temperweapon', en: 'Temper Weapon', cat: 'active', color: 'white',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { xmlToBuild } from '../../../packages/codec/src/index.js';
-import { buildProbeXml, classify, parseOptions, selectWeapon, type Effect } from './matrixScan.js';
+import { buildProbeXml, classify, evaluate, parseOptions, selectWeapon, type Effect } from './matrixScan.js';
 
 const sword = { name: 'Gladius', type: 'One Handed Sword', oneHand: true, damage: 80, level: 60 };
 const axe = { name: 'Tomahawk', type: 'One Handed Axe', oneHand: true, damage: 79, level: 60 };
@@ -100,6 +100,48 @@ describe('matrix classification', () => {
       { oracle: 1.5, web: 1.5, comparison: 'support-factor', gap: null },
       { oracle: 50, web: 0, comparison: 'direct', gap: 'ZERO_VS_NONZERO' },
     ]);
+  });
+
+  it('rejects empty shared metric comparisons instead of reporting PASS', () => {
+    const result = classify({}, { Speed: 1 }, ['Speed', 'TotalDPS']);
+    expect(result.differences).toHaveLength(0);
+    expect(result.status).toBe('ERROR');
+    expect(result.reason).toMatch(/No shared metrics/i);
+  });
+
+  it('rejects mismatched WebPoB baseline skill before reporting support ratios', () => {
+    const baseXml = buildProbeXml('poe1', [{ gems: [{ effect, name: 'Fireball' }] }], { main: wand });
+    const supXml = buildProbeXml('poe1', [{ gems: [{ effect, name: 'Fireball' }] }], { main: wand });
+    const records = new Map([
+      ['sup-probe', { id: 'sup-probe', ok: true, skillId: 'Fireball', TotalDPS: 150, CombinedDPS: 150, Speed: 1.5 }],
+      ['base-probe', { id: 'base-probe', ok: true, skillId: 'Fireball', TotalDPS: 100, CombinedDPS: 100, Speed: 1.5 }],
+    ]);
+    const res = evaluate({
+      id: 'sup-probe',
+      game: 'poe1',
+      mode: 'supports',
+      name: 'Fireball + Support',
+      pattern: 'Supports',
+      xml: supXml,
+      expectedWebSkill: 'Default Attack',
+      baseline: { id: 'base-probe', xml: baseXml },
+    }, records);
+    // Probe checks supported skill first; when supported matches expectedWebSkill but baseline selects a different skill,
+    // evaluate must return ERROR rather than dividing unrelated skills.
+    expect(res.status).toBe('ERROR');
+    const badBaseXml = buildProbeXml('poe1', [{ gems: [] }], { main: wand });
+    const resBadBase = evaluate({
+      id: 'sup-probe',
+      game: 'poe1',
+      mode: 'supports',
+      name: 'Fireball + Support',
+      pattern: 'Supports',
+      xml: supXml,
+      expectedWebSkill: 'Fireball',
+      baseline: { id: 'base-probe', xml: badBaseXml },
+    }, records);
+    expect(resBadBase.status).toBe('ERROR');
+    expect(resBadBase.reason).toMatch(/WebPoB baseline selected/i);
   });
 });
 

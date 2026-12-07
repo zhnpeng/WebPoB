@@ -33,6 +33,33 @@ describe('PoE 1 General’s Cry main-skill DPS', () => {
     expect(result.manaCost).toBe(0);
   });
 
+  it('does not apply General’s Cry warrior DPS or zero cost to cooldown-gated melee skills', () => {
+    const sample = createSamplePoe1Build();
+    const axe: Item = {
+      id: 'axe', name: 'Synthetic Axe', baseName: 'Vaal Axe', rarity: 'RARE', slotType: 'Weapon 1',
+      quality: 0, implicits: [], explicits: [],
+      weaponStats: { weaponType: 'Axe', twoHanded: true, physicalMin: 100, physicalMax: 100, attacksPerSecond: 2, critChance: 0 },
+    };
+    const makeBuild = (withGeneralsCry: boolean): Build => ({
+      ...sample, classId: 'Marauder', ascendancyId: 'None', items: { axe }, equipped: { 'Weapon 1': 'axe' },
+      tree: { ...sample.tree, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [] },
+      skills: [{
+        id: 'main', label: 'Vigilant Strike', enabled: true, gems: [
+          { instanceId: 'vs', gemId: 'poe1_vigilantstrike', level: 20, quality: 0, enabled: true },
+          ...(withGeneralsCry ? [{ instanceId: 'cry', gemId: 'poe1_generalscry', level: 20, quality: 0, enabled: true }] : []),
+        ],
+      }],
+      mainSkillGroupId: 'main',
+      config: { ...sample.config, enemyArmour: 0, enemyShocked: false, rawInputs: {}, customMods: "Your Hits can't be Evaded" },
+    });
+    const standalone = calculateBuild(makeBuild(false)).offence;
+    const withCry = calculateBuild(makeBuild(true)).offence;
+    expect(withCry.manaCost).toBe(standalone.manaCost);
+    expect(withCry.manaCost).toBeGreaterThan(0);
+    expect(withCry.hitDps).toBeCloseTo(standalone.hitDps, 2);
+    expect(withCry.totalDps).toBeCloseTo(standalone.totalDps, 2);
+  });
+
   it.each([1, 2])('separates Winter Orb cast speed from part %i projectile cadence', (part) => {
     const sample = createSamplePoe1Build();
     const build: Build = {

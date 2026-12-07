@@ -148,4 +148,14 @@ describe('Breakdown provenance localization', () => {
       expect(localized).not.toMatch(engineLabel);
     }
   });
+
+  it('preserves imported item names ending in prototype keys or known qualifier words', () => {
+    for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      expect(localizeBreakdownSource('Item (Ring 1): Dread Band (constructor)', locale, 'poe1'))
+        .toContain('Dread Band (constructor)');
+      expect(localizeBreakdownSource('Item (Ring 1): Dread Band (Life)', locale, 'poe1'))
+        .toContain('Dread Band (Life)');
+      expect(() => localizeBreakdownSource('Unknown (toString)', locale, 'poe1')).not.toThrow();
+    }
+  });
 });

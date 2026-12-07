@@ -1964,7 +1964,7 @@ function computeGroupOffence(
   }
 
   // Dynamic PoB `preDamageFunc` multi-projectile & sequence `dpsMultiplier` rules
-  let { hitRateForDps, ailmentApplicationRate, dpsMult } = computeProxySequence({
+  let { hitRateForDps, dpsMult } = computeProxySequence({
     resolvedPartStats, skillDb, flags, kwFlags,
     activeNameLower, projCount, build, activeSkillData,
     groupEnemyDb, activeQuality, activeDef, effectiveSkillTypeSet,
@@ -2186,7 +2186,7 @@ function computeGroupOffence(
     hitDamageRangeByType: damageByType,
     flags,
     keywordFlags: kwFlags,
-    speed: ailmentApplicationRate ?? hitRateForDps,
+    speed: hitRateForDps,
     hitChancePct: hitChance,
     critChancePct: critChance,
     critMultiplierPct: critMultiplier,
