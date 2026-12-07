@@ -1349,7 +1349,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const blindEffectMod = 1 + auraEnemyDb.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) / 100;
   const blindOverride = auraEnemyDb.override('BlindEffect');
   const blindEffect = blindOverride === null ? blindEffectMod : Math.min(blindOverride / 100, blindEffectMod);
-  const blindAccuracy = cfg.enemyBlinded && !auraEnemyDb.flag('CannotBeBlinded') && !auraEnemyDb.flag('IgnoreBlindHitChance')
+  const blindAccuracy = (cfg.enemyBlinded || db.flag('NearbyEnemiesBlinded')) && !auraEnemyDb.flag('CannotBeBlinded') && !auraEnemyDb.flag('IgnoreBlindHitChance')
     ? 1 + Math.floor((auraEnemyDb.flag('BlindEffectReversed') ? 20 : -20) * blindEffect) / 100 : 1;
   let enemyAcc = Math.max(0, enemyAccuracyOverride ?? Math.round(baseEnemyAccuracy * (1 + auraEnemyDb.sum('INC', 'Accuracy') / 100) * auraEnemyDb.more('Accuracy') * blindAccuracy));
   if (build.game === 'poe2' && db.flag('EnemyAccuracyDistancePenalty')) {
@@ -1829,14 +1829,27 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const taken = (incoming: readonly number[], suppression: number) => {
     const shifted = types.map((_, j) => incoming.reduce((sum, hit, i) => sum + hit * conversion[i]![j]!, 0));
     return shifted.map((hit, i) => {
-      if (hit <= 0 || (i === 4 && chaosImmune && isPoe1)) return 0;
+      if (hit <= 0 || (i === 4 && chaosImmune)) return 0;
       const type = types[i]!;
       const elemental = i > 0 && i < 4;
-      const penetration = i === 0 ? 0 : inputNumber('enemy' + type + 'Pen', elemental ? enemyPen : 0);
-      const afterResist = hit * Math.max(0, 1 - (resistances[i]! - penetration) / 100);
-      const appliedArmour = i === 0 ? effectiveDefendArmour : elemental ? effectiveDefendArmour * armourAppliesToElePct / 100 : 0;
+      const ignoreRes = db.flag('SelfIgnore' + type + 'Resistance') || (i === 1 && db.flag('DoryanisPrototype'));
+      const penetration = i === 0 || ignoreRes ? 0 : inputNumber('enemy' + type + 'Pen', elemental ? enemyPen : 0);
+      const rawRes = ignoreRes ? 0 : resistances[i]!;
+      const effectiveResist = isPoe1
+        ? rawRes - penetration
+        : (rawRes > 0 ? Math.max(0, rawRes - penetration) : rawRes);
+      const afterResist = hit * Math.max(0, 1 - effectiveResist / 100);
+      const typeArmourPct = i === 0
+        ? 100
+        : (elemental ? armourAppliesToElePct : 0) +
+          db.sum('BASE', 'ArmourAppliesTo' + type + 'DamageTaken') +
+          (i === 1 && db.flag('DoryanisPrototype') ? 100 : 0);
+      const appliedArmour = effectiveDefendArmour * clamp(typeArmourPct, 0, 100) / 100;
       const armourReduction = appliedArmour > 0 ? appliedArmour / (appliedArmour + ruleset.armourFormulaFactor * afterResist) : 0;
-      const reduction = clamp(armourReduction + (i === 0 ? flatPdr / 100 : 0), 0, 0.9);
+      const baseTypeDr = i === 0
+        ? flatPdr
+        : (elemental ? db.sum('BASE', ['ElementalDamageReduction', type + 'DamageReduction', 'Base' + type + 'DamageReduction']) : db.sum('BASE', [type + 'DamageReduction', 'Base' + type + 'DamageReduction']));
+      const reduction = clamp(armourReduction + baseTypeDr / 100, 0, 0.9);
       const overwhelm = i === 0 ? inputNumber('enemyPhysicalOverwhelm', 0) / 100 : 0;
       const names = ['DamageTaken', type + 'DamageTaken', ...(elemental ? ['ElementalDamageTaken'] : [])];
       const multiplier = Math.max(0, 1 + db.sum('INC', names) / 100) * db.more(names) * fortifyTakenMult;
@@ -1868,7 +1881,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   // can exhaust life while some shield remains. PoE 2 chaos consumes double ES.
   const survives = (damage: readonly number[], hits: number) => {
     const perHit = damage.reduce((sum, value) => sum + value, 0);
-    const wardAbsorbed = Math.min(perHit * hits, wardPool * (persistentWard ? hits : Math.min(1, hits)));
+    const wardAbsorbed = hits > 0 ? Math.min(perHit * hits, persistentWard ? wardPool * hits : wardPool) : 0;
     const afterWard = Math.max(0, perHit * hits - wardAbsorbed);
     const afterGuard = afterWard - Math.min(guardPool, afterWard * guardRate);
     let remainingEs = esProtectingLife;
