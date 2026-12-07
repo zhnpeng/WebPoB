@@ -42,6 +42,7 @@ export interface OffenceCriticalHitInput {
   linkedSupportNames: Set<string>;
   ruleset: GameRuleset;
   hitChance: number;
+  handHitChances?: [number, number] | undefined;
   weaponModFlags: number;
   activeNameLower: string;
   resolvedPartStats: ResolvedSkillPartStats | undefined;
@@ -101,7 +102,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     groupEnemyDb, isAttack, mainWeaponStats, isShieldOffHandAttack,
     activeSkillData, offHandSetMin, isNonWeaponAttack, activeDef,
     isUnarmedConcoction, isDualWield, offWeaponStats, weaponStats,
-    isSpell, linkedSupportNames, ruleset, hitChance,
+    isSpell, linkedSupportNames, ruleset, hitChance, handHitChances,
     weaponModFlags, activeNameLower, resolvedPartStats, chosenActiveInst,
     activeQuality, specialSkillDmg, repeatCountVal, repeatQueryFlags,
     baseDoubleDamagePct, baseTripleDamagePct, emptyRanges, packets,
@@ -274,6 +275,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       neverCrit || noCritExtra ? 1 : 1 + (critChance / 100) * Math.max(0, poe2Crit.critMultiplierPct / 100 - 1);
   } else {
     let preLuckyCrit: number;
+    let handCritChances: [number, number] | undefined;
     if (neverCrit) {
       preLuckyCrit = 0;
     } else if (hasDiamondShrine) {
@@ -312,6 +314,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
           skillDb.more('CritChance', ohFlags, kwFlags),
       );
       preLuckyCrit = (mhCrit + ohCrit) / 2;
+      handCritChances = [mhCrit, ohCrit];
     } else {
       preLuckyCrit = Math.min(100, baseCrit * (1 + critInc / 100) * critMore);
     }
@@ -350,7 +353,10 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     }
     const postBifurcateCrit = isPoe1NonHitDot ? 0 : postUseCrit;
     preEffectiveCritChance = Math.round(postBifurcateCrit * 100) / 100;
-    critChance = Math.round(postBifurcateCrit * (isAttack ? hitChance / 100 : 1) * 100) / 100;
+    const confirmedCrit = handHitChances && handCritChances && postBifurcateCrit === preLuckyCrit
+      ? (handCritChances[0] * handHitChances[0] + handCritChances[1] * handHitChances[1]) / 200
+      : postBifurcateCrit * (isAttack ? hitChance / 100 : 1);
+    critChance = Math.round(confirmedCrit * 100) / 100;
     const overridePoe1Multi = skillDb.override('CritMultiplierOverride', flags, kwFlags);
     const enemyCritMultiInc = 1 + groupEnemyDb.sum('INC', 'SelfCritMultiplier', flags, kwFlags) / 100;
     const hasSkillQualityCritMulti = skillDb.flag('IceSpearSecondFormQualityApplied') || skillDb

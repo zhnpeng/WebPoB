@@ -244,6 +244,8 @@ export interface MinionOffenceInput {
   playerDb?: ModDB;
   /** Effective active gem level (scales Lv.20 base damage via `1.095^(effLevel - 20)` when `!== 20`). */
   effLevel?: number;
+  /** Successful hits per second from the selected player attack. */
+  relicTriggerHitRate?: number;
   /** Optional GemInstance (`count`, `level`, `spiritReservationOverride`). */
   gemInst?: Partial<Pick<GemInstance, 'gemId' | 'count' | 'level' | 'quality' | 'spiritReservationOverride' | 'skillMinion' | 'skillMinionSkill' | 'nameSpec'>>;
   mainWeaponStats?: WeaponBaseStats;
@@ -926,7 +928,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       POB_SERVER_TICK_SEC,
       Math.ceil(rawCd / POB_SERVER_TICK_SEC - 1e-9) * POB_SERVER_TICK_SEC,
     );
-    speedExact = 1 / quantizedCd;
+    speedExact = Math.min(1 / quantizedCd, input.relicTriggerHitRate ?? Infinity);
   } else {
     const profileAttackRate =
       isPoe1HeraldOfAgony && POE1_MINION_PROFILES.HeraldOfAgonySpiderPlated?.attackTime

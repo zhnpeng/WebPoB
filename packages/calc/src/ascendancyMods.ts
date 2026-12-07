@@ -735,7 +735,7 @@ function applyPoe1PreStatAscendancies(
       addMod(db, 'PhysDamageReduction', 'BASE', Math.floor(10 * effectMod), src);
     }
     if (
-      (config?.rawInputs?.conditionChampionIntimidate || config?.rawInputs?.conditionEnemyFullLife) &&
+      config?.rawInputs?.conditionChampionIntimidate !== false &&
       !config?.enemyIntimidated
     ) {
       addMod(db, 'EnemyDamageTaken', 'INC', 10, `${src} (Intimidate)`, ModFlag.Attack);
