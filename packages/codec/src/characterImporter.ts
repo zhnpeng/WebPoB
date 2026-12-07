@@ -287,13 +287,16 @@ function getApiErrorMessage(payload: unknown): string | undefined {
   return 'Upstream API returned an error payload.';
 }
 
-function isRecognizableRawItem(entry: unknown): entry is GggRawItem {
+function hasNonEmptyCleanString(value: unknown): boolean {
+  return typeof value === 'string' && cleanGggName(value).length > 0;
+}
+
+function hasItemIdentity(entry: unknown): entry is GggRawItem {
   if (!isRecord(entry)) return false;
   return (
-    (typeof entry.baseType === 'string' && entry.baseType.trim().length > 0) ||
-    (typeof entry.typeLine === 'string' && entry.typeLine.trim().length > 0) ||
-    (typeof entry.name === 'string' && entry.name.trim().length > 0) ||
-    (typeof entry.inventoryId === 'string' && entry.inventoryId.trim().length > 0)
+    hasNonEmptyCleanString(entry.baseType) ||
+    hasNonEmptyCleanString(entry.typeLine) ||
+    hasNonEmptyCleanString(entry.name)
   );
 }
 
@@ -314,8 +317,20 @@ function getOAuthCharacter(payload: unknown): GggOAuthCharacter | undefined {
 function parsePassiveHashes(list: unknown): number[] {
   if (!Array.isArray(list)) return [];
   return list
-    .map((hash) => typeof hash === 'string' && /^\d+$/.test(hash.trim()) ? Number(hash) : hash)
-    .filter((hash): hash is number => typeof hash === 'number' && Number.isFinite(hash));
+    .map((hash) => {
+      if (typeof hash === 'string') {
+        const trimmed = hash.trim();
+        return /^[1-9]\d*$/.test(trimmed) ? Number(trimmed) : NaN;
+      }
+      return hash;
+    })
+    .filter(
+      (hash): hash is number =>
+        typeof hash === 'number' &&
+        Number.isSafeInteger(hash) &&
+        hash > 0 &&
+        hash <= 0xffffffff,
+    );
 }
 
 const POE2_FLASK_SLOTS = ['Flask 1', 'Flask 2'] as const;
@@ -379,7 +394,7 @@ export function parseCharacterJsonToBuild(params: {
   const seenJewelKeys = new Set<string>();
   const seenJewelRefs = new Set<object>();
   const pushRawJewel = (raw: unknown) => {
-    if (!isRecognizableRawItem(raw) || seenJewelRefs.has(raw)) return;
+    if (!hasItemIdentity(raw) || seenJewelRefs.has(raw)) return;
     const key = typeof raw.id === 'string'
       ? raw.id.trim()
       : typeof raw.id === 'number' && Number.isFinite(raw.id)
@@ -525,7 +540,7 @@ export function parseCharacterJsonToBuild(params: {
 
   let idx = 0;
   for (const rawItem of Array.isArray(equipment) ? equipment : []) {
-    if (!rawItem || typeof rawItem !== 'object') continue;
+    if (!hasItemIdentity(rawItem)) continue;
     idx++;
     const slot = oauthCharacter ? resolveOAuthSlot(rawItem, equipped) : resolveSlot(rawItem);
     if (!slot) continue;
