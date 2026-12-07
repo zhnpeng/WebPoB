@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.6.7",
+      "tag": "v0.6.7",
+      "commit": "10e323a",
+      "deploymentId": "29820d32-896b-4fc8-a739-f4505e1b6ca3",
+      "previewUrl": "https://29820d32.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix PoE 2 international/CN official character import guidance and OAuth JSON import (including weapon sets, Ring 3, charms, passive jewels, and strict payload validation); fix PoE 1 character-window #tag/realm=pc URLs, 429/Cloudflare error prioritization, and proxy edge-cache JSON validation.",
+      "status": "active",
+      "deployedAt": "2026-12-07T16:35:36.717Z"
+    },
+    {
       "version": "0.6.6",
       "tag": "v0.6.6",
       "commit": "677dbae",
@@ -11,7 +22,7 @@
       "previewUrl": "https://cf8d5280.webpob.pages.dev",
       "branch": "main",
       "notes": "Overhaul PoE 1 & PoE 2 EHP/MaxHit mitigation, fix PoE 2 non-hit skill/crit defaults, shield attacks, support mana multipliers, Minion Pact, Spirit Walker Idolatry resists, PoE 1 armour move penalties, CwC/CoC/Energy Blade socket quality, harden Oracle/matrix regression gates (2,143 probes), and fix PoE 1 Timeless Jewel Finder timeouts and SW body-abort handling.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-07T14:58:10.326Z"
     },
     {
@@ -421,5 +432,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-07T14:58:10.326Z"
+  "updatedAt": "2026-12-07T16:35:36.717Z"
 }
