@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import { xmlToBuild } from '../../../packages/codec/src/index.js';
+import { buildProbeXml, classify, parseOptions, selectWeapon, type Effect } from './matrixScan.js';
+
+const sword = { name: 'Gladius', type: 'One Handed Sword', oneHand: true, damage: 80, level: 60 };
+const axe = { name: 'Tomahawk', type: 'One Handed Axe', oneHand: true, damage: 79, level: 60 };
+const bow = { name: 'Thicket Bow', type: 'Bow', oneHand: false, damage: 80, level: 60 };
+const shield = { name: 'Colossal Tower Shield', type: 'Shield', oneHand: false, damage: 0, level: 60 };
+const wand = { name: 'Prophecy Wand', type: 'Wand', oneHand: true, damage: 100, level: 68 };
+const weapons = [sword, axe, bow, shield, wand];
+const effect: Effect = {
+  skillId: 'Fireball', name: 'Fireball', support: false, weaponTypes: [],
+  gemId: 'Metadata/Items/Gems/SkillGemFireball', variantId: 'Fireball', level: 20,
+};
+
+describe('matrix weapon selection', () => {
+  it('prefers a wand for spells and honors upstream weapon restrictions for attacks', () => {
+    expect(selectWeapon(effect, ['spell', 'projectile'], weapons)).toEqual({ main: wand });
+    expect(selectWeapon({ ...effect, weaponTypes: ['Bow'] }, ['attack'], weapons)).toEqual({ main: bow });
+    expect(selectWeapon({ ...effect, weaponTypes: ['Crossbow'] }, ['attack'], weapons)).toBeUndefined();
+  });
+
+  it('supports shields, bare hands, and two distinct compatible weapons', () => {
+    expect(selectWeapon({ ...effect, weaponTypes: ['None'], shield: true }, ['attack'], weapons)).toEqual({ off: shield });
+    expect(selectWeapon({ ...effect, unarmed: true }, ['attack'], weapons)).toEqual({});
+    expect(selectWeapon({ ...effect, shield: true }, ['attack'], weapons)).toEqual({ main: sword, off: shield });
+    expect(selectWeapon({
+      ...effect, dualWield: true, differentWeapons: true, weaponTypes: [axe.type, sword.type, bow.type],
+    }, ['attack'], weapons)).toEqual({ main: sword, off: axe });
+  });
+
+  it('intersects the support and active skill weapon restrictions', () => {
+    const attack = { ...effect, weaponTypes: [axe.type, sword.type] };
+    const support = { ...effect, support: true, weaponTypes: [axe.type] };
+    expect(selectWeapon(attack, ['attack'], weapons, support)).toEqual({ main: axe });
+    expect(selectWeapon({ ...attack, weaponTypes: [sword.type] }, ['attack'], weapons, support)).toBeUndefined();
+  });
+});
+
+describe('matrix XML', () => {
+  it('keeps the correct roots, version, exact gem variant and equipment', () => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      const skill = { ...effect, skillId: game === 'poe2' ? 'FireballPlayer' : 'Fireball' };
+      const xml = buildProbeXml(game, [{ gems: [{ effect: skill, name: 'Fireball' }] }], { main: wand });
+      const decoded = xmlToBuild(xml);
+      expect(decoded.game).toBe(game);
+      expect(decoded.level).toBe(90);
+      expect(decoded.skills[0]?.gems[0]?.level).toBe(20);
+      expect(xml).toContain(`skillId="${skill.skillId}"`);
+      expect(xml).toContain('variantId="Fireball"');
+      expect(xml).toContain(`treeVersion="${game === 'poe2' ? '0_5' : '3_30'}"`);
+      expect(xml).toContain(wand.name);
+    }
+  });
+
+  it('escapes XML and keeps typed configuration, gear and group selection', () => {
+    const xml = buildProbeXml('poe1', [
+      { gems: [{ effect, name: 'Example "A" & <B>' }] },
+      { gems: [{ effect, name: 'Fireball' }], active: 2, includeInFullDPS: true },
+    ], {}, {
+      mainGroup: 2,
+      config: { example: true, count: 3, customMods: 'A & B\nC' },
+      items: [{ slot: 'Ring 1', text: 'Rarity: RARE\nA & B\nCoral Ring' }],
+    });
+    expect(xml).toContain('nameSpec="Example &quot;A&quot; &amp; &lt;B&gt;"');
+    expect(xml).toContain('name="example" boolean="true"');
+    expect(xml).toContain('name="count" number="3"');
+    expect(xml).toContain('name="customMods" string="A &amp; B\nC"');
+    expect(xml).toContain('Rarity: RARE\nA &amp; B\nCoral Ring');
+    expect(xml).toContain('mainSocketGroup="2"');
+    expect(xml).toContain('mainActiveSkillCalcs="2"');
+    expect(xml).toContain('includeInFullDPS="true"');
+  });
+});
+
+describe('matrix classification', () => {
+  it('honors absolute tolerances and uses a distinct label for 2–5 percent DPS drift', () => {
+    expect(classify({ Speed: 1, TotalDPS: 100 }, { Speed: 1.02, TotalDPS: 102 }, ['Speed', 'TotalDPS']).status).toBe('PASS');
+    expect(classify({ Speed: 0.1, TotalDPS: 1 }, { Speed: 0.11, TotalDPS: 1.5 }, ['Speed', 'TotalDPS']).status).toBe('PASS');
+    expect(classify({ TotalDPS: 100 }, { TotalDPS: 104 }, ['TotalDPS']).status).toBe('MINOR_GAP');
+    expect(classify({ TotalDPS: 100 }, { TotalDPS: 106 }, ['TotalDPS']).status).toBe('DPS_GAP');
+  });
+
+  it('flags positive/zero regardless of tolerance and preserves the other gap families', () => {
+    const result = classify(
+      { Speed: 1, TotalDPS: 0, CritChance: 5, ManaCost: 20, Spirit: 50 },
+      { Speed: 1.05, TotalDPS: 0.1, CritChance: 6, ManaCost: 22, Spirit: 50 },
+      ['Speed', 'TotalDPS', 'CritChance', 'ManaCost', 'Spirit', 'Life'],
+    );
+    expect(result.status).toBe('ZERO_VS_NONZERO');
+    expect(result.gaps).toEqual(['SPEED_GAP', 'ZERO_VS_NONZERO', 'DPS_GAP', 'CRIT_HIT_GAP', 'COST_RESOURCE_GAP']);
+    expect(result.differences.find(diff => diff.metric === 'TotalDPS')?.relative).toBeNull();
+    expect(result.differences.some(diff => diff.metric === 'Life')).toBe(false);
+  });
+
+  it('compares support ratios and falls back to direct comparison for a zero baseline', () => {
+    const result = classify({ TotalDPS: 150, IgniteDPS: 50 }, { TotalDPS: 300, IgniteDPS: 0 }, ['TotalDPS', 'IgniteDPS'],
+      { oracle: { TotalDPS: 100, IgniteDPS: 0 }, web: { TotalDPS: 200, IgniteDPS: 0 } });
+    expect(result.differences).toMatchObject([
+      { oracle: 1.5, web: 1.5, comparison: 'support-factor', gap: null },
+      { oracle: 50, web: 0, comparison: 'direct', gap: 'ZERO_VS_NONZERO' },
+    ]);
+  });
+});
+
+describe('matrix CLI', () => {
+  it('accepts pnpm argument forwarding and rejects malformed flags', () => {
+    expect(parseOptions(['--', '--game', 'poe2', '--mode', 'supports', '--limit', '2', '--concurrency', '1']))
+      .toEqual({ game: 'poe2', mode: 'supports', limit: 2, concurrency: 1 });
+    expect(() => parseOptions(['--limit', '0'])).toThrow('positive integer');
+    expect(() => parseOptions(['--out', '--game'])).toThrow('requires a path');
+    expect(() => parseOptions(['--typo'])).toThrow('Unknown option');
+  });
+});
