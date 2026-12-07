@@ -1046,11 +1046,21 @@ export function resolveItemEffectiveStats(
       ARMOUR_BASE_NAME_RE.test(item.baseName));
 
   if (!isWeapon && !isArmour) {
+    // PoB crafted jewellery stores the unscaled explicit values. The implicit
+    // magnitude modifier applies to all numeric explicit affixes on the item.
+    const magnitude = game === 'poe1' && /^\s*Crafted\s*:\s*true/im.test(item.rawText ?? '')
+      ? effectiveImplicits.reduce((total, line) => {
+          const match = normalizeStatLineToEn(line).match(/^(\d+)% (increased|reduced) Explicit Modifier magnitudes$/i);
+          return total + (match ? Number(match[1]) * (match[2]!.toLowerCase() === 'reduced' ? -1 : 1) : 0);
+        }, 0)
+      : 0;
+    const scaledExplicits = magnitude === 0 ? effectiveExplicits : effectiveExplicits.map(line =>
+      /^Grants (?:Level \d+ |[^\d]+$)/i.test(line) ? line : scaleRuneLineByEffect(line, Math.max(0, 1 + magnitude / 100)));
     return {
       armourStats: item.armourStats,
       weaponStats: item.weaponStats,
       globalImplicits: [...extraSceptreImplicits, ...stripLocalSpirit(effectiveImplicits)],
-      globalExplicits: stripLocalSpirit(effectiveExplicits),
+      globalExplicits: stripLocalSpirit(scaledExplicits),
     };
   }
 

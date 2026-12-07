@@ -57,3 +57,32 @@ describe('PoE 1 overlapping radius jewel effects', () => {
     expect(grants.every(source => source.value === 9)).toBe(true);
   });
 });
+
+describe('PoE 1 Stormblast Mine enemy aura', () => {
+  beforeAll(registerOracleData);
+
+  it('scales damage taken by deployed mines and caps the aura at 150%', () => {
+    const build = xmlToBuild(snapshots.find(snapshot => snapshot.id === 'poe1_p95_spell_stormblast_mine')!.xml);
+    const mine = build.skills[1]!.gems[0]!;
+    const hitAt = (count: number) => {
+      mine.mineCount = count;
+      return calculateBuild(build).offence.averageHit;
+    };
+    const baseline = hitAt(0);
+    expect(hitAt(18) / baseline).toBeCloseTo(1.72, 2);
+    expect(hitAt(50) / baseline).toBeCloseTo(2.5, 2);
+  });
+});
+
+describe('PoE 1 crafted jewellery magnitude', () => {
+  beforeAll(registerOracleData);
+  it('scales crafted explicit affixes while preserving baked item values', () => {
+    const build = xmlToBuild(snapshots.find(snapshot => snapshot.id === 'poe1_p95_spell_focused_amulet')!.xml);
+    const amulet = build.items[build.equipped.Amulet!]!;
+    const crafted = calculateBuild(build).offence;
+    amulet.rawText = amulet.rawText?.replace('Crafted: true', 'Crafted: false');
+    const baked = calculateBuild(build).offence;
+    expect(crafted.speed / baked.speed).toBeCloseTo(1.48 / 1.24, 2);
+    expect(crafted.averageHit / baked.averageHit).toBeCloseTo(1.6 / 1.3, 2);
+  });
+});

@@ -405,6 +405,8 @@ export interface GemInstance {
   enabled: boolean;
   /** Number of active instances for Full DPS (e.g. 20 SRS minions, 4 Spell Totems). Defaults to 1. */
   count?: number;
+  /** Number of deployed mines for this skill in PoB MAIN mode. */
+  mineCount?: number;
   /** Optional explicit Spirit reservation override (e.g. 0 for Sceptre-granted PoE 2 auras). */
   spiritReservationOverride?: number;
   /** Item-granted base reservation is free; linked ExtraSpirit still reserves Spirit. */

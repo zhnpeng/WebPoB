@@ -353,6 +353,8 @@ Implicits: 1
 
     const build = xmlToBuild(xml);
     // skillMineCount on main skill gem populates activeMineCount & multiplierActiveMines
+    expect(build.skills[0]!.gems[0]!.mineCount).toBe(10);
+    expect(xmlToBuild(buildToPobXml(build)).skills[0]!.gems[0]!.mineCount).toBe(10);
     expect(build.config.rawInputs?.activeMineCount).toBe(10);
     expect(build.config.rawInputs?.multiplierActiveMines).toBe(10);
     // PoE 1 MAIN mode ignores skillStageCountCalcs, but honors explicit skillStageCount
