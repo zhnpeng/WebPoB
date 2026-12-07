@@ -61,3 +61,33 @@ POE1_P95_SPELL_BENCHMARKS.push({
   <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Deal 1% more Damage with Hits and Ailments to Rare and Unique Enemies for every 2 seconds they've ever been in your Presence, up to a maximum of 50%"/><Input name="enemyMultiplierEnemyPresenceSeconds" number="20"/><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
 </PathOfBuilding>`,
 });
+
+POE1_P95_SPELL_BENCHMARKS.push({
+  id: 'poe1_p95_spell_radius_overlap',
+  title: 'PoE 1 Light of Meaning and Might of the Meek overlapping passive effects',
+  game: 'poe1',
+  xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Scion" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="0" ascendClassId="0" nodes="58833,48828,33508,36881,31683,15144,918,28221,48768"><Sockets><Socket nodeId="31683" itemId="1"/><Socket nodeId="48768" itemId="2"/></Sockets></Spec></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+The Light of Meaning
+Prismatic Jewel
+Radius: Large
+Implicits: 0
+Passive Skills in Radius also grant 6% increased Lightning Damage
+  </Item><Item id="2">
+Rarity: UNIQUE
+Might of the Meek
+Crimson Jewel
+Radius: Large
+Implicits: 0
+50% increased Effect of non-Keystone Passive Skills in Radius
+Notable Passive Skills in Radius grant nothing
+  </Item><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`,
+});

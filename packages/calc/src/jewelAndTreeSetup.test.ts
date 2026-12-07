@@ -500,10 +500,9 @@ describe('evaluateRadiusAndDistanceJewels', () => {
       1,
     );
 
-    // Light of Meaning: 3 allocated passive nodes in Large radius (1800px): 201, 202, 203
+    // Light of Meaning: two small passives gain 50% effect; the notable is suppressed.
     const lomLines = res.addedStatLines.find((s) => s.source.includes('The Light of Meaning'))!.lines;
-    expect(lomLines).toHaveLength(3);
-    expect(lomLines[0]).toBe('+4% to Chaos Resistance');
+    expect(lomLines).toEqual(['+6% to Chaos Resistance', '+6% to Chaos Resistance']);
 
     // Might of the Meek: suppresses notable 203, grants +50% (+5 Str) to smalls 201 and 202
     expect(res.suppressedNodeIds.has(203)).toBe(true);
