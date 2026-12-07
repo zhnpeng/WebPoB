@@ -1404,6 +1404,25 @@ async function verifyTimelessFinder(port, viewport, builds) {
     const socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
     const modalOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
     if (modalOverflow) issues.push('Timeless finder modal horizontal overflow');
+    const emptyHint = await cdp.evaluate(`(() => {
+      const hint = document.querySelector('[data-testid="timeless-desired-empty-hint"]');
+      return Boolean(hint?.getClientRects().length && document.querySelector('[data-testid="timeless-finder-modal"]').textContent.includes('已选 0 项'));
+    })()`);
+    if (!emptyHint) issues.push('Missing Timeless empty modifier hint or selected count');
+    const setMinimumScore = async minimum => {
+      await cdp.evaluate(`(() => {
+        const input = document.querySelector('[data-testid="timeless-min-score-input"]');
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, String(${minimum}));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+    };
+    await setMinimumScore(1);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-search-btn"]')`, 'Search without target affixes');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-search-guidance"]') && document.querySelector('[data-testid="timeless-mod-listbox"]'))`, 'Empty criteria guidance and open affix list');
+    if (await cdp.evaluate(`document.querySelectorAll('[data-testid="timeless-seed-row"]').length`)) issues.push('Empty Timeless criteria returned seed rows');
+    await setMinimumScore(0);
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     // Exercise Thread of Hope ring linkage + quick scope & per-node filter (Desktop + Mobile 0 overflow)
     const tohToggleReady = await cdp.evaluate(`(() => {
       const el = document.querySelector('[data-testid="timeless-toh-toggle"]');
@@ -1500,8 +1519,14 @@ async function verifyTimelessFinder(port, viewport, builds) {
     if (jewelCount !== 11) issues.push(`Expected all 11 Timeless jewels, got ${jewelCount}`);
     await selectJewel('gloriousVanity', '[data-testid="timeless-preset-chip"]');
     const r2Socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
+    await setMinimumScore(1);
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Timeless control');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-seed-row"]'))`, 'R2 Timeless seed search', 90_000);
+    const r2Scores = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="timeless-seed-row"]'), row => Number(row.textContent.match(/得分:\\s*(-?\\d+(?:\\.\\d+)?)/)?.[1] ?? -1))`);
+    if (!r2Scores.length || r2Scores.some(score => score < 1)) issues.push('Glorious Vanity results failed minimum score of 1');
+    if (r2Scores.some((score, index) => index > 0 && score > r2Scores[index - 1])) issues.push('Glorious Vanity scores are not descending');
+    if (await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`)) issues.push('Glorious Vanity results overflow horizontally');
+    if (!await cdp.evaluate(`document.querySelector('[data-testid="timeless-preset-chip"]').getAttribute('aria-pressed') === 'true'`)) issues.push('Glorious Vanity preset is missing selected state');
     await inspectFunctionalTab(cdp, `R2 results ${viewport.name}`, issues);
     if (!await cdp.evaluate(`Boolean(document.querySelector('[data-testid="timeless-batch-trade-btn"]') && document.querySelector('[data-testid="timeless-batch-copy-btn"]'))`)) issues.push('Missing batch official trade actions');
     const r2Seed = await cdp.evaluate(`document.querySelector('[data-testid="timeless-seed-row"] strong').textContent`);
@@ -1520,6 +1545,7 @@ async function verifyTimelessFinder(port, viewport, builds) {
     await settledCalcSnapshot(cdp);
     await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length)`, 'Timeless control');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, 'TW finder metadata', 60_000);
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="timeless-jewel-select"]').value === 'gloriousVanity' && Number(document.querySelector('[data-testid="timeless-socket-select"]').value) === ${r2Socket}`, 'Equipped Glorious Vanity auto-detection');
     const tw = await inspectFunctionalTab(cdp, `Timeless TW ${viewport.name}`, issues);
     if (!tw.text.includes('永恆')) issues.push('Timeless finder missing Traditional Chinese title');
     const twOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
