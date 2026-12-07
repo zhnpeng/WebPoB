@@ -409,18 +409,6 @@ export function parseCharacterJsonToBuild(params: {
     parsedHashesEx.length > 0 ||
     weaponSet1NodeIds.length > 0 ||
     weaponSet2NodeIds.length > 0;
-  const hasEquipmentData = Array.isArray(equipment) && equipment.some(isRecognizableRawItem);
-  const hasSkillsData = Array.isArray(oauthCharacter?.skills) && oauthCharacter.skills.some(isRecognizableRawItem);
-  if (
-    !charMetaName &&
-    !rawClass &&
-    !hasPassivesData &&
-    !hasEquipmentData &&
-    rawJewels.length === 0 &&
-    !hasSkillsData
-  ) {
-    throw new Error('Character JSON does not contain recognizable character, passive tree, item, jewel, or skill data.');
-  }
 
   const tree = getTreeForGame(game);
   const classes = getClassesForGame(game);
@@ -428,6 +416,7 @@ export function parseCharacterJsonToBuild(params: {
   // Match class or ascendancy name from GGG / Tencent CN character payload
   let classId = classes[0]!.id;
   let ascendancyId = '';
+  let matchedClass = false;
   if (rawClass) {
     const rawClassLower = rawClass.toLowerCase();
     const rawClassSimplified = toSimplifiedZh(rawClass);
@@ -441,6 +430,7 @@ export function parseCharacterJsonToBuild(params: {
     );
     if (exactClass) {
       classId = exactClass.id;
+      matchedClass = true;
     } else {
       for (const c of classes) {
         const asc = c.ascendancies.find(
@@ -454,6 +444,7 @@ export function parseCharacterJsonToBuild(params: {
         if (asc) {
           classId = c.id;
           ascendancyId = asc.id;
+          matchedClass = true;
           break;
         }
       }
@@ -593,6 +584,18 @@ export function parseCharacterJsonToBuild(params: {
     if (!rawSkill || typeof rawSkill !== 'object') continue;
     const supports = Array.isArray(rawSkill.socketedItems) ? rawSkill.socketedItems : [];
     addSkillGroup([rawSkill, ...supports], ++idx);
+  }
+
+  // Reject payloads that produced no matched class, passives, equipped gear, socketed jewels, or skills
+  // so empty/unrecognized JSON never replaces the user's active build with a blank default character.
+  if (
+    !matchedClass &&
+    !hasPassivesData &&
+    Object.keys(equipped).length === 0 &&
+    Object.keys(socketedJewels).length === 0 &&
+    skills.length === 0
+  ) {
+    throw new Error('Character JSON does not contain valid class, passive tree, equipment, jewel, or skill data.');
   }
 
   // Pick largest non-aura skill group as main skill

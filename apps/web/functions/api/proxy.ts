@@ -485,13 +485,24 @@ export const onRequest = async (context: {
   // Check Cloudflare Edge Cache first so popular share links return in <50ms without hitting upstream
   const cacheUrl = new URL(reqUrl);
   const characterWindow = isCharacterWindow(targetUrl);
-  // Ignore cached character-window responses created before strict JSON validation.
-  if (characterWindow) cacheUrl.pathname += '/character-json';
+  // Rotate namespace and validate cached hits so legacy HTML/challenge entries are never replayed.
+  if (characterWindow) cacheUrl.pathname += '/character-json-v2';
   const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey);
     if (cached) {
-      return withFreshCacheHitHeaders(cached);
+      if (!characterWindow) {
+        return withFreshCacheHitHeaders(cached);
+      }
+      const cachedText = await cached.clone().text();
+      if (
+        cached.status === 200 &&
+        !cached.headers.get('X-WebPoB-Upstream-Challenge') &&
+        isCacheableCharacterWindowBody(cachedText, cached.headers.get('Content-Type'))
+      ) {
+        return withFreshCacheHitHeaders(cached);
+      }
+      await cached.body?.cancel?.().catch(() => undefined);
     }
   }
 
