@@ -27,7 +27,7 @@ import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
-import { poe1MonsterSpellDamage } from './poe1/poe1MinionRuntime.js';
+import { poe1MonsterSpellDamage, reconcilePoe1StrongestScorch } from './poe1/poe1MinionRuntime.js';
 import { collectCleanItemLines, hasStatSource, mkMod, scaleNumericMods } from './reservationHelpers.js';
 import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
 
@@ -522,11 +522,15 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         playerDb.sum('INC', ['SkitterbotAilmentEffect', 'SkitterbotsAilmentEffect']) + cand.groupSkitterbotAilmentEffectInc;
       if (playerDb.flag('ScorchingSkitterbot')) {
         const scorchEff = Math.min(30, Math.floor(10 * Math.max(0, 1 + totalSkitterAilInc / 100)));
-        const configuredScorch = build.config.rawInputs?.conditionEnemyScorched
-          ? Number(build.config.rawInputs?.conditionScorchedEffect ?? 10) : 0;
-        if (scorchEff > configuredScorch) {
-          enemyDb.addMod({ name: 'ElementalResist', type: 'BASE', value: -(scorchEff - configuredScorch),
-            flags: 0, keywordFlags: 0, source: 'Scorching Skitterbot' });
+        if (scorchEff > 0) {
+          enemyDb.addMod({
+            name: 'ScorchOverride',
+            type: 'MAX',
+            value: scorchEff,
+            flags: 0,
+            keywordFlags: 0,
+            source: 'Scorching Skitterbot',
+          });
         }
         playerDb.setCondition('EnemyScorched', true);
         enemyDb.setCondition('Scorched', true);
@@ -2414,6 +2418,10 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     return build.game !== 'poe1' || !def?.skillTypes?.length ||
       def.skillTypes.some((type) => type.toLowerCase() === 'aura');
   }).map((aura) => (aura.canonicalAuraName ?? aura.gemName).replace(/^Vaal\s+/i, '').toLowerCase()));
+
+  if (build.game === 'poe1') {
+    reconcilePoe1StrongestScorch(build, playerDb, enemyDb);
+  }
 
   return {
     playerDb,
