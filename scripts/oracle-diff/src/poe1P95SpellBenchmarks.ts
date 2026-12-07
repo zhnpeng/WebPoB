@@ -131,3 +131,19 @@ Implicits: 1
   <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
 </PathOfBuilding>`,
 });
+
+POE1_P95_SPELL_BENCHMARKS.push({
+  id: 'poe1_p95_spell_curse_specific_less',
+  title: 'PoE 1 skill-specific less curse effect',
+  game: 'poe1',
+  xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill>
+    <Skill enabled="true" slot="Boots"><Gem gemId="Metadata/Items/Gems/SkillGemPunishment" skillId="Punishment" nameSpec="Punishment" level="20" quality="0" enabled="true"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionEnemyLowLife" boolean="true"/><Input name="customMods" string="Punishment has 50% less curse effect"/></ConfigSet></Config>
+</PathOfBuilding>`,
+});

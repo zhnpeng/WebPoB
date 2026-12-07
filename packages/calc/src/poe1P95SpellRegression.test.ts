@@ -86,3 +86,16 @@ describe('PoE 1 crafted jewellery magnitude', () => {
     expect(crafted.averageHit / baked.averageHit).toBeCloseTo(1.6 / 1.3, 2);
   });
 });
+
+describe('PoE 1 skill-specific curse effect', () => {
+  beforeAll(registerOracleData);
+  it('applies a named less curse effect only to the selected hex', () => {
+    const build = xmlToBuild(snapshots.find(snapshot => snapshot.id === 'poe1_p95_spell_curse_specific_less')!.xml);
+    const reduced = calculateBuild(build).offence.averageHit;
+    build.config.customMods = 'Despair has 50% less curse effect';
+    const full = calculateBuild(build).offence.averageHit;
+    build.config.customMods = 'Punishment has 100% less curse effect';
+    const baseline = calculateBuild(build).offence.averageHit;
+    expect((reduced - baseline) / (full - baseline)).toBeCloseTo(0.5, 1);
+  });
+});
