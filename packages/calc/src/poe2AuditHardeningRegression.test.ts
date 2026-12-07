@@ -53,6 +53,24 @@ describe('PoE 2 calculation audit regressions', () => {
     expect(calculateBuild(build).offence.hitDps).toBe(0);
   });
 
+  it('keeps Raise Shield offhand base crit and Essence Drain DoT part base crit intact', () => {
+    const raiseShield = auditBuild('shield_charge');
+    raiseShield.skills[0]!.gems[0]!.gemId = 'poe2_shieldblock';
+    raiseShield.items.mainWep = parseItemText(
+      'Rarity: RARE\nHigh Crit Mace\nExpert Brigand Mace\nImplicits: 0\n+3% to Critical Hit Chance', 'poe2',
+    )!;
+    raiseShield.equipped['Weapon 1'] = 'mainWep';
+    expect(calculateBuild(raiseShield).offence.critChance).toBe(5);
+
+    const ed = auditBuild('contagion');
+    ed.skills[0]!.gems[0]!.gemId = 'poe2_essencedrain';
+    ed.skills[0]!.gems[0]!.skillPart = 2;
+    const edOffence = calculateBuild(ed).offence;
+    expect(edOffence.hitDps).toBe(0);
+    expect(edOffence.critChance).toBe(7);
+    expect(edOffence.totalDps).toBeGreaterThan(0);
+  });
+
   it('weights Brutality III armour bypass in crit and non-crit hits', () => {
     const build = auditBuild('brutality');
     const averageHit = () => calculateBuild(build).offence.averageHit;

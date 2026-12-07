@@ -136,6 +136,15 @@ describe('Incoming hit mitigation and EHP', () => {
     const withWard = defence('poe1', [mod('Life', 1000), mod('Ward', 1000)], { rawInputs });
     expect(withWard.effectiveHitPool - noWard.effectiveHitPool).toBe(1000);
 
+    // Non-persistent Ward breaks on the first small hit (absorbs 100, not 1000 across 10 hits);
+    // persistent Ward (Condition:WardNotBreak) absorbs every repeated hit.
+    const smallHit = { enemyPhysicalDamage: 100, enemyFireDamage: 0, enemyColdDamage: 0, enemyLightningDamage: 0, enemyChaosDamage: 0, enemyCritChance: 0 };
+    const noWardSmall = defence('poe1', [mod('Life', 1000)], { rawInputs: smallHit });
+    const breakWardSmall = defence('poe1', [mod('Life', 1000), mod('Ward', 1000)], { rawInputs: smallHit });
+    const persistWardSmall = defence('poe1', [mod('Life', 1000), mod('Ward', 1000), mod('Condition:WardNotBreak', true)], { rawInputs: smallHit });
+    expect(breakWardSmall.effectiveHitPool - noWardSmall.effectiveHitPool).toBe(100);
+    expect(persistWardSmall.effectiveHitPool).toBeGreaterThan(breakWardSmall.effectiveHitPool * 1000);
+
     const build = createEmptyBuild('poe1');
     build.level = 90;
     build.tree.allocatedNodeIds = [];

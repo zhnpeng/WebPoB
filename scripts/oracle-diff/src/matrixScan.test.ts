@@ -109,6 +109,23 @@ describe('matrix classification', () => {
     expect(result.reason).toMatch(/No shared metrics/i);
   });
 
+  it('rejects NaN and Infinity metric values as ERROR instead of PASS', () => {
+    const nanRes = classify({ TotalDPS: 100 }, { TotalDPS: Number.NaN }, ['TotalDPS']);
+    expect(nanRes.status).toBe('ERROR');
+    expect(nanRes.reason).toMatch(/Non-finite metric value/i);
+
+    const infRes = classify({ TotalDPS: 100 }, { TotalDPS: Number.POSITIVE_INFINITY }, ['TotalDPS']);
+    expect(infRes.status).toBe('ERROR');
+    expect(infRes.reason).toMatch(/Non-finite metric value/i);
+
+    const nanBase = classify({ TotalDPS: 150 }, { TotalDPS: 150 }, ['TotalDPS'], {
+      oracle: { TotalDPS: 100 },
+      web: { TotalDPS: Number.NaN },
+    });
+    expect(nanBase.status).toBe('ERROR');
+    expect(nanBase.reason).toMatch(/Non-finite baseline metric value/i);
+  });
+
   it('rejects mismatched WebPoB baseline skill before reporting support ratios', () => {
     const baseXml = buildProbeXml('poe1', [{ gems: [{ effect, name: 'Fireball' }] }], { main: wand });
     const supXml = buildProbeXml('poe1', [{ gems: [{ effect, name: 'Fireball' }] }], { main: wand });
@@ -185,5 +202,26 @@ describe('matrix baseline ratchet', () => {
     expect(compareBaseline([skip], [error])).toEqual(['probe: new ERROR']);
     expect(compareBaseline([before], [])).toEqual(['probe: baseline probe disappeared']);
     expect(compareBaseline([skip], [before])).toEqual([]);
+  });
+
+  it('rejects non-finite metric values in baseline comparisons', () => {
+    const before = score(100);
+    const corruptedNext = {
+      ...before,
+      metrics: {
+        ...before.metrics,
+        TotalDPS: { absolute: Number.NaN, relative: Number.NaN, gap: null, comparison: 'direct' as const },
+      },
+    };
+    expect(compareBaseline([before], [corruptedNext])).toEqual(['probe TotalDPS: non-finite metric value']);
+
+    const corruptedExtra = {
+      ...before,
+      metrics: {
+        ...before.metrics,
+        CritChance: { absolute: Number.POSITIVE_INFINITY, relative: null, gap: null, comparison: 'direct' as const },
+      },
+    };
+    expect(compareBaseline([before], [corruptedExtra])).toEqual(['probe CritChance: non-finite metric value']);
   });
 });

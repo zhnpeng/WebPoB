@@ -503,9 +503,16 @@ export function classify(oracle: Metrics, web: Metrics, metrics: readonly Metric
     let expected = oracle[metric];
     let actual = web[metric];
     if (expected === undefined || actual === undefined) continue;
+    if (!Number.isFinite(expected) || !Number.isFinite(actual)) {
+      return { differences, gaps: [], status: 'ERROR', reason: `Non-finite metric value for ${metric}` };
+    }
     const [family, threshold, absolute] = METRICS[metric];
     const beforeOracle = baseline?.oracle[metric];
     const beforeWeb = baseline?.web[metric];
+    if ((beforeOracle !== undefined && !Number.isFinite(beforeOracle)) ||
+        (beforeWeb !== undefined && !Number.isFinite(beforeWeb))) {
+      return { differences, gaps: [], status: 'ERROR', reason: `Non-finite baseline metric value for ${metric}` };
+    }
     const marginal = beforeOracle !== undefined && beforeWeb !== undefined && beforeOracle > 0 && beforeWeb > 0;
     if (marginal) {
       expected /= beforeOracle;
@@ -513,6 +520,10 @@ export function classify(oracle: Metrics, web: Metrics, metrics: readonly Metric
     }
     const signedAbsolute = actual - expected;
     const relative = expected !== 0 ? signedAbsolute / Math.abs(expected) : null;
+    if (!Number.isFinite(expected) || !Number.isFinite(actual) || !Number.isFinite(signedAbsolute) ||
+        (relative !== null && !Number.isFinite(relative))) {
+      return { differences, gaps: [], status: 'ERROR', reason: `Non-finite computed metric value for ${metric}` };
+    }
     const zeroMismatch = expected === 0 && actual > 0 || actual === 0 && expected > 0;
     const differs = Math.abs(signedAbsolute) > (marginal ? 0.002 : absolute) && (relative === null || Math.abs(relative) > 0.02 + 1e-12);
     const gap = zeroMismatch ? 'ZERO_VS_NONZERO' : differs ?
@@ -628,18 +639,32 @@ export function compareBaseline(previous: BaselineProbe[], current: BaselineProb
         failures.push(`${probe.id} ${metric}: comparison changed or disappeared`);
         continue;
       }
+      if (!Number.isFinite(old.absolute) || (old.relative !== null && !Number.isFinite(old.relative)) ||
+          !Number.isFinite(next.absolute) || (next.relative !== null && !Number.isFinite(next.relative))) {
+        failures.push(`${probe.id} ${metric}: non-finite metric value`);
+        continue;
+      }
       if (!old.gap && next.gap || old.gap !== 'ZERO_VS_NONZERO' && next.gap === 'ZERO_VS_NONZERO') {
         failures.push(`${probe.id} ${metric}: new ${next.gap}`);
         continue;
       }
       if (old.gap && !next.gap) continue;
+      if ((old.relative === null) !== (next.relative === null)) {
+        failures.push(`${probe.id} ${metric}: relative comparison changed`);
+        continue;
+      }
       const relativeWorsened = old.relative !== null && next.relative !== null &&
         next.relative > old.relative * 1.01 + 1e-10;
       const pointsWorsened = next.absolute > old.absolute + (next.comparison === 'support-factor' ? 0.005 : 0.5) + 1e-10;
       if (relativeWorsened || pointsWorsened) failures.push(`${probe.id} ${metric}: deviation increased`);
     }
     for (const [metric, next] of Object.entries(probe.metrics)) {
-      if (next.gap && !(metric in before.metrics)) failures.push(`${probe.id} ${metric}: new ${next.gap}`);
+      if (metric in before.metrics) continue;
+      if (!Number.isFinite(next.absolute) || (next.relative !== null && !Number.isFinite(next.relative))) {
+        failures.push(`${probe.id} ${metric}: non-finite metric value`);
+      } else if (next.gap) {
+        failures.push(`${probe.id} ${metric}: new ${next.gap}`);
+      }
     }
   }
   for (const probe of previous) {

@@ -403,4 +403,123 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     expect(v8Map.has('https://cdn.example.test/data/poe1-gems.json?v=bbbb222222')).toBe(true);
     expect(v8Map.has('https://cdn.example.test/data/poe1-gems.json?v=aaaa111111')).toBe(false);
   });
+
+  it('aborts stalled response bodies inside SW dedupedFetch and evicts inflight entries for retry', async () => {
+    const vm = await import('node:vm');
+    const webDir = path.resolve(import.meta.dirname, '../..');
+    const sw = fs.readFileSync(path.join(webDir, 'public/sw.js'), 'utf8');
+
+    const stores = new Map<string, Map<string, Response>>();
+    const openCache = async (name: string) => {
+      if (!stores.has(name)) stores.set(name, new Map());
+      const map = stores.get(name)!;
+      return {
+        match: async (req: Request | string) => map.get(typeof req === 'string' ? req : req.url)?.clone(),
+        put: async (req: Request | string, res: Response) => {
+          map.set(typeof req === 'string' ? req : req.url, res.clone());
+        },
+        keys: async () => [...map.keys()].map((u) => new Request(u)),
+        delete: async (req: Request | string) => map.delete(typeof req === 'string' ? req : req.url),
+      };
+    };
+
+    const listeners: Record<string, Array<(ev: unknown) => void>> = {};
+    const recordedTimeouts: number[] = [];
+    let attempt = 0;
+    let streamCancelled = false;
+    let firstSignalAborted = false;
+
+    const mockFetch = async (_input: Request | string, init?: RequestInit) => {
+      attempt += 1;
+      if (attempt === 1) {
+        init?.signal?.addEventListener('abort', () => {
+          firstSignalAborted = true;
+        });
+        const stalledBody = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1, 2, 3]));
+            // Never close: simulate stalled TCP body after 200 OK headers
+          },
+          cancel() {
+            streamCancelled = true;
+          },
+        });
+        return new Response(stalledBody, {
+          status: 200,
+          headers: { 'content-type': 'application/octet-stream' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, attempt }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const fastSetTimeout = (fn: () => void, ms?: number) => {
+      recordedTimeouts.push(ms ?? 0);
+      return setTimeout(fn, ms && ms >= 1000 ? 25 : ms);
+    };
+
+    const sandbox = {
+      AbortController,
+      setTimeout: fastSetTimeout,
+      clearTimeout,
+      URL,
+      Request,
+      Response,
+      Headers,
+      Promise,
+      Map,
+      Set,
+      fetch: mockFetch,
+      caches: {
+        open: openCache,
+        keys: async () => [...stores.keys()],
+        delete: async (k: string) => stores.delete(k),
+        match: async () => undefined,
+      },
+      self: {
+        location: { origin: 'https://example.test', href: 'https://example.test/sw.js' },
+        skipWaiting: () => {},
+        clients: { claim: () => {} },
+        addEventListener: (type: string, fn: (ev: unknown) => void) => {
+          (listeners[type] ??= []).push(fn);
+        },
+      },
+    };
+    vm.runInNewContext(sw, sandbox);
+
+    const dispatchFetch = (url: string): Promise<Response> => {
+      let responded: Promise<Response> | null = null;
+      const req = new Request(url, { method: 'GET' });
+      for (const fn of listeners.fetch ?? []) {
+        fn({
+          request: req,
+          respondWith: (p: Promise<Response>) => {
+            responded = p;
+          },
+        });
+      }
+      if (!responded) throw new Error(`SW did not respond to ${url}`);
+      return responded;
+    };
+
+    const targetUrl = 'https://example.test/data/timeless/poe1-glorious.bin?v=deadbeef';
+    const [first, second] = await Promise.allSettled([
+      dispatchFetch(targetUrl),
+      dispatchFetch(targetUrl),
+    ]);
+    expect(recordedTimeouts.some((ms) => ms >= 20_000)).toBe(true);
+    expect(first.status).toBe('rejected');
+    expect(second.status).toBe('rejected');
+    expect((first as PromiseRejectedResult).reason?.name).toBe('AbortError');
+    expect(firstSignalAborted).toBe(true);
+    expect(streamCancelled).toBe(true);
+    expect(attempt).toBe(1);
+
+    // Next request must NOT inherit the timed-out promise — it retries and succeeds.
+    const retryRes = await dispatchFetch(targetUrl);
+    expect(attempt).toBe(2);
+    expect(await retryRes.json()).toEqual({ ok: true, attempt: 2 });
+  });
 });

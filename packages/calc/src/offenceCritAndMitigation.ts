@@ -159,7 +159,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       ? activeSkillData.CritChance
       : undefined;
   const rawWeaponBaseCrit =
-    offHandSetMin !== undefined || isNonWeaponAttack
+    offHandSetMin !== undefined || isShieldOffHandAttack || isNonWeaponAttack
       ? (sdataBaseCrit ?? activeDef.baseCritChance ?? 5)
       : isUnarmedConcoction
         ? (sdataBaseCrit ?? activeDef.baseCritChance ?? 0)

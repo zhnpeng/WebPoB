@@ -89,6 +89,27 @@ describe('Wave 9 Worker 2 — Energy Blade effective gem quality', () => {
     build.skills[0]!.enabled = false;
     expect(resolveActiveSkillsForUniqueMechanics(build, db, lookup)).toEqual([]);
   });
+
+  it('adds PoE 1 matching socket colour +10% quality bonus for Energy Blade', () => {
+    const build = createEmptyBuild('poe1');
+    const boots: Item = { id: 'boots', name: 'Synthetic Boots', baseName: 'Boots', rarity: 'RARE',
+      slotType: 'Boots', quality: 0, sockets: 'G-B', implicits: [], explicits: [] };
+    build.items = { boots };
+    build.equipped = { Boots: 'boots' };
+    build.skills = [{ id: 'blade', label: 'Blade', enabled: true, slot: 'Boots',
+      gems: [gem('enhance', 4), gem('blade', 20, 20)] }];
+    const db = new ModDB();
+    const matched = resolveActiveSkillsForUniqueMechanics(build, db, lookup);
+    expect(matched[0]?.quality).toBe(54);
+    const result = evaluatePostPoolBuildEnablingUniques({ db, equippedItems: [], activeSkills: matched,
+      str: 100, dex: 100, int: 100, life: 1000, mana: 100, energyShield: 10000, armour: 0, evasion: 0 });
+    expect(result.energyBlade?.gemQuality).toBe(54);
+    expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(27);
+
+    // Off-colour socket (Red for a Blue gem) does NOT grant +10% quality
+    boots.sockets = 'G-R';
+    expect(resolveActiveSkillsForUniqueMechanics(build, new ModDB(), lookup)[0]?.quality).toBe(44);
+  });
 });
 
 describe('Wave 9 Worker 2 — Ice Spear second-form quality', () => {
