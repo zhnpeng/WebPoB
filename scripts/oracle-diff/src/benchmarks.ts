@@ -1,6 +1,7 @@
 import type { GameId } from '@webpob/core';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '../../../packages/i18n/src/normalizer.js';
 import { POE2_EXPANSION_BENCHMARKS } from './poe2ExpansionBenchmarks.js';
+import { POE2_TAIL_BENCHMARKS } from './poe2TailBenchmarks.js';
 import { WAVE2_EXPANSION_BENCHMARKS } from './wave2ExpansionBenchmarks.js';
 import { V032_ORACLE_BENCHMARKS } from './v032OracleBenchmarks.js';
 import { POE1_TAIL_BENCHMARKS } from './poe1TailBenchmarks.js';
@@ -6425,3 +6426,5 @@ Hits can't be Evaded
 </PathOfBuilding>`,
   },
 );
+
+ORACLE_BENCHMARKS.push(...POE2_TAIL_BENCHMARKS);
