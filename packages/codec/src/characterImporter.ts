@@ -9,12 +9,14 @@ import type {
 } from '@webpob/core';
 import {
   createDefaultConfig,
+  findGemByName,
   getBaseItemStats,
   getClassesForGame,
   getGemsForGame,
   getTreeForGame,
 } from '@webpob/data';
 import { toSimplifiedZh } from '@webpob/i18n';
+import { parseMasteryEffectsAttr } from './pobXmlHelpers.js';
 
 export interface GggCharacterPayload {
   name?: string;
@@ -70,6 +72,21 @@ export interface GggPassiveSkillsResponse {
   jewel_data?: Record<string, unknown>;
 }
 
+interface GggOAuthPassives extends GggPassiveSkillsResponse {
+  specialisations?: { set1?: Array<number | string>; set2?: Array<number | string> };
+}
+
+interface GggOAuthCharacter extends GggCharacterPayload {
+  passives?: GggOAuthPassives;
+  equipment?: GggRawItem[];
+  jewels?: GggRawItem[];
+  skills?: GggRawItem[];
+}
+
+interface GggOAuthResponse {
+  character: GggOAuthCharacter;
+}
+
 export interface GggItemsResponse {
   character?: GggCharacterPayload;
   items?: GggRawItem[];
@@ -112,9 +129,11 @@ function extractNumericProp(
   const targets = (Array.isArray(propNames) ? propNames : [propNames]).map((name) =>
     name.toLowerCase(),
   );
-  const found = props.find(
-    (p) => typeof p?.name === 'string' && targets.includes(p.name.trim().toLowerCase()),
-  );
+  const found = props.find((p) => {
+    if (typeof p?.name !== 'string') return false;
+    const name = p.name.trim().replace(/^\[([^|\]]+)(?:\|[^\]]+)?\]$/, '$1');
+    return targets.includes(name.toLowerCase());
+  });
   const raw =
     Array.isArray(found?.values) && Array.isArray(found.values[0])
       ? found.values[0][0]
@@ -182,11 +201,15 @@ function resolveSlot(raw: GggRawItem): EquipmentSlotId | undefined {
   return INVENTORY_TO_SLOT[inv];
 }
 
-function convertRawItem(raw: GggRawItem, game: GameId, idx: number): { item: Item; slot?: EquipmentSlotId } {
+function convertRawItem(
+  raw: GggRawItem,
+  game: GameId,
+  idx: number,
+  slot?: EquipmentSlotId,
+): Item {
   const baseName = cleanGggName(raw.baseType) || cleanGggName(raw.typeLine) || 'Unknown Base';
   const name = cleanGggName(raw.name) || baseName;
   const quality = extractNumericProp(raw.properties, ['Quality', '品质', '品質'], 0);
-  const slot = resolveSlot(raw);
   const baseStats = getBaseItemStats(baseName, 0, game);
 
   const implicits = [
@@ -210,7 +233,7 @@ function convertRawItem(raw: GggRawItem, game: GameId, idx: number): { item: Ite
         ? String(raw.id)
         : '';
 
-  const item: Item = {
+  return {
     id: rawId ? `ggg_${rawId.slice(0, 12)}` : `ggg_item_${idx}_${Date.now()}`,
     name,
     baseName,
@@ -223,36 +246,68 @@ function convertRawItem(raw: GggRawItem, game: GameId, idx: number): { item: Ite
     explicits,
     localStatsPrecomputed: false,
   };
-  return { item, slot };
+}
+
+function readJson<T>(input: string | T | undefined): T | undefined {
+  return typeof input === 'string' ? (input.trim() ? JSON.parse(input) as T : undefined) : input;
+}
+
+function getOAuthCharacter(payload: unknown): GggOAuthCharacter | undefined {
+  if (!payload || typeof payload !== 'object') return;
+  const candidate = ('character' in payload ? payload.character : payload) as GggOAuthCharacter | undefined;
+  if (!candidate || typeof candidate !== 'object') return;
+  if (candidate.passives || Array.isArray(candidate.equipment) ||
+      Array.isArray(candidate.skills) || Array.isArray(candidate.jewels)) {
+    return candidate;
+  }
+}
+
+function parsePassiveHashes(list: unknown): number[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((hash) => typeof hash === 'string' && /^\d+$/.test(hash.trim()) ? Number(hash) : hash)
+    .filter((hash): hash is number => typeof hash === 'number' && Number.isFinite(hash));
+}
+
+const POE2_FLASK_SLOTS = ['Flask 1', 'Flask 2'] as const;
+const POE2_CHARM_SLOTS = ['Charm 1', 'Charm 2', 'Charm 3'] as const;
+
+function resolveOAuthSlot(
+  raw: GggRawItem,
+  equipped: Partial<Record<EquipmentSlotId, string>>,
+): EquipmentSlotId | undefined {
+  const { inventoryId, x } = raw;
+  if (inventoryId === 'Charm' || inventoryId === 'Charms') {
+    return typeof x === 'number' ? POE2_CHARM_SLOTS[x] : POE2_CHARM_SLOTS.find((slot) => !equipped[slot]);
+  }
+  if (inventoryId === 'Flask') {
+    // The official API can also place charms after the two flasks in this inventory.
+    if (typeof x !== 'number') return POE2_FLASK_SLOTS.find((slot) => !equipped[slot]);
+    return x < 2 ? POE2_FLASK_SLOTS[x] : POE2_CHARM_SLOTS[x - 2];
+  }
+  return resolveSlot(raw);
 }
 
 /**
- * Parses official GGG / Tencent CN `get-passive-skills` and/or `get-items` JSON payloads
+ * Parses GGG and Tencent character-window JSON or a PoE 2 OAuth character response
  * into a complete WebPoB `Build` without requiring any server roundtrip.
  */
 export function parseCharacterJsonToBuild(params: {
   game?: GameId;
   characterName?: string;
-  passivesJson?: string | GggPassiveSkillsResponse;
-  itemsJson?: string | GggItemsResponse;
+  passivesJson?: string | GggPassiveSkillsResponse | GggOAuthResponse | GggOAuthCharacter;
+  itemsJson?: string | GggItemsResponse | GggOAuthResponse | GggOAuthCharacter;
 }): Build {
-  const game: GameId = params.game ?? 'poe1';
-  const passives: GggPassiveSkillsResponse =
-    typeof params.passivesJson === 'string' && params.passivesJson.trim()
-      ? (JSON.parse(params.passivesJson) as GggPassiveSkillsResponse)
-      : typeof params.passivesJson === 'object' && params.passivesJson
-        ? params.passivesJson
-        : {};
-  const itemsPayload: GggItemsResponse =
-    typeof params.itemsJson === 'string' && params.itemsJson.trim()
-      ? (JSON.parse(params.itemsJson) as GggItemsResponse)
-      : typeof params.itemsJson === 'object' && params.itemsJson
-        ? params.itemsJson
-        : {};
+  const passivesPayload = readJson(params.passivesJson);
+  const itemsPayload = readJson(params.itemsJson);
+  const oauthCharacter = getOAuthCharacter(itemsPayload) ?? getOAuthCharacter(passivesPayload);
+  const game = params.game ?? (oauthCharacter ? 'poe2' : 'poe1');
+  const passives = oauthCharacter?.passives ?? (passivesPayload as GggPassiveSkillsResponse | undefined);
+  const legacyItems = itemsPayload as GggItemsResponse | undefined;
 
   const tree = getTreeForGame(game);
   const classes = getClassesForGame(game);
-  const charMeta = itemsPayload.character;
+  const charMeta = oauthCharacter ?? legacyItems?.character;
 
   // Match class or ascendancy name from GGG / Tencent CN character payload
   let classId = classes[0]!.id;
@@ -291,16 +346,21 @@ export function parseCharacterJsonToBuild(params: {
   }
 
   const startNodeId = tree.classStartNodeIds[classId] ?? Object.values(tree.classStartNodeIds)[0]!;
-  const hashSet = new Set<number>([startNodeId]);
-  const addPassiveHashes = (list: unknown) => {
-    if (!Array.isArray(list)) return;
-    for (const h of list) {
-      const n = typeof h === 'number' ? h : typeof h === 'string' && /^\d+$/.test(h.trim()) ? Number(h.trim()) : NaN;
-      if (Number.isFinite(n)) hashSet.add(n);
-    }
-  };
-  addPassiveHashes(passives.hashes);
-  addPassiveHashes(passives.hashes_ex);
+  const weaponSet1NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set1))];
+  const weaponSet2NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set2))];
+  const hashSet = new Set([
+    startNodeId,
+    ...parsePassiveHashes(passives?.hashes),
+    ...parsePassiveHashes(passives?.hashes_ex),
+    ...weaponSet1NodeIds,
+    ...weaponSet2NodeIds,
+  ]);
+  const rawMasteries = oauthCharacter?.passives?.mastery_effects;
+  const masteryEffects = rawMasteries && typeof rawMasteries === 'object'
+    ? parseMasteryEffectsAttr(Object.entries(rawMasteries)
+      .filter(([node, effect]) => /^\d+$/.test(node) && Number.isSafeInteger(effect))
+      .map(([node, effect]) => `{${node},${effect}}`).join(','), tree)
+    : {};
 
   // Convert equipped items & extract socketed gems into SkillGroups
   const items: Record<string, Item> = {};
@@ -313,6 +373,9 @@ export function parseCharacterJsonToBuild(params: {
     const clean = cleanGggName(gemName).replace(/\s+Support$/i, '').toLowerCase();
     if (!clean) return undefined;
     const cleanSimplified = toSimplifiedZh(clean);
+    if (oauthCharacter) {
+      return (findGemByName(game, clean) ?? findGemByName(game, cleanSimplified))?.id;
+    }
     const found = gemsCatalog.find(
       (g) =>
         g.name.en.replace(/\s+Support$/i, '').toLowerCase() === clean ||
@@ -323,47 +386,61 @@ export function parseCharacterJsonToBuild(params: {
     return found?.id;
   };
 
+  const addSkillGroup = (
+    rawGems: NonNullable<GggRawItem['socketedItems']>,
+    idx: number,
+    slot?: EquipmentSlotId,
+  ) => {
+    const gems: GemInstance[] = [];
+    let label = cleanGggName(rawGems[0]?.baseType) || cleanGggName(rawGems[0]?.typeLine) || 'Skills';
+    rawGems.forEach((rawGem, gemIndex) => {
+      if (!rawGem || typeof rawGem !== 'object') return;
+      const gemId = matchGemId(cleanGggName(rawGem.baseType)) ?? matchGemId(cleanGggName(rawGem.typeLine));
+      if (!gemId) return;
+      if (oauthCharacter) {
+        if (gemIndex > 0 && !gems.length) return;
+        if (gemIndex === 0) label = gemsCatalog.find((gem) => gem.id === gemId)?.name.en ?? label;
+      }
+      gems.push({
+        instanceId: `ggg_gem_${idx}_${gemIndex}`,
+        gemId,
+        level: extractNumericProp(rawGem.properties, ['Level', '等级', '等級'], 20),
+        quality: extractNumericProp(rawGem.properties, ['Quality', '品质', '品質'], 0),
+        enabled: true,
+      });
+    });
+    if (!gems.length) return;
+    skills.push({
+      id: `ggg_sg_${idx}`,
+      label: slot ? `${slot} (${label})` : label,
+      enabled: true,
+      slot,
+      gems,
+    });
+  };
+
   let idx = 0;
-  for (const rawItem of Array.isArray(itemsPayload.items) ? itemsPayload.items : []) {
+  const equipment = oauthCharacter?.equipment ?? legacyItems?.items;
+  for (const rawItem of Array.isArray(equipment) ? equipment : []) {
     if (!rawItem || typeof rawItem !== 'object') continue;
     idx++;
-    const { item, slot } = convertRawItem(rawItem, game, idx);
+    const slot = oauthCharacter ? resolveOAuthSlot(rawItem, equipped) : resolveSlot(rawItem);
     if (!slot) continue;
+    const item = convertRawItem(rawItem, game, idx, slot);
     items[item.id] = item;
     equipped[slot] = item.id;
-    if (slot.startsWith('Flask ')) {
+    if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) {
       activeFlaskSlots[slot] = true;
     }
 
-    if (Array.isArray(rawItem.socketedItems) && rawItem.socketedItems.length > 0) {
-      const groupGems: GemInstance[] = [];
-      rawItem.socketedItems.forEach((sg, gi) => {
-        if (!sg || typeof sg !== 'object') return;
-        const gName = cleanGggName(sg.baseType) || cleanGggName(sg.typeLine);
-        const gemId = matchGemId(gName);
-        if (!gemId) return;
-        groupGems.push({
-          instanceId: `ggg_gem_${idx}_${gi}`,
-          gemId,
-          level: extractNumericProp(sg.properties, ['Level', '等级', '等級'], 20),
-          quality: extractNumericProp(sg.properties, ['Quality', '品质', '品質'], 0),
-          enabled: true,
-        });
-      });
-      if (groupGems.length > 0) {
-        const firstGemLabel =
-          cleanGggName(rawItem.socketedItems[0]?.baseType) ||
-          cleanGggName(rawItem.socketedItems[0]?.typeLine) ||
-          'Skills';
-        skills.push({
-          id: `ggg_sg_${idx}`,
-          label: `${slot} (${firstGemLabel})`,
-          enabled: true,
-          slot,
-          gems: groupGems,
-        });
-      }
+    if (!oauthCharacter && Array.isArray(rawItem.socketedItems)) {
+      addSkillGroup(rawItem.socketedItems, idx, slot);
     }
+  }
+  for (const rawSkill of Array.isArray(oauthCharacter?.skills) ? oauthCharacter.skills : []) {
+    if (!rawSkill || typeof rawSkill !== 'object') continue;
+    const supports = Array.isArray(rawSkill.socketedItems) ? rawSkill.socketedItems : [];
+    addSkillGroup([rawSkill, ...supports], ++idx);
   }
 
   // Pick largest non-aura skill group as main skill
@@ -425,9 +502,9 @@ export function parseCharacterJsonToBuild(params: {
       title: `${buildName} Tree`,
       treeVersion: tree.version,
       allocatedNodeIds: [...hashSet],
-      weaponSet1NodeIds: [],
-      weaponSet2NodeIds: [],
-      masteryEffects: {},
+      weaponSet1NodeIds,
+      weaponSet2NodeIds,
+      masteryEffects,
     },
     skills,
     mainSkillGroupId,
@@ -442,6 +519,9 @@ export function parseCharacterJsonToBuild(params: {
 export type PoeRealm = 'pc' | 'tencent';
 
 export type CharacterImportErrorCode =
+  | 'POE2_OAUTH_REQUIRED'
+  | 'RATE_LIMITED'
+  | 'UPSTREAM_CHALLENGE'
   | 'TENCENT_AUTH_REQUIRED'
   | 'PROFILE_PRIVATE_OR_AUTH'
   | 'CHARACTER_NOT_FOUND'
@@ -452,6 +532,9 @@ export class CharacterImportError extends Error {
   readonly realm: PoeRealm;
   readonly passivesStatus: number;
   readonly itemsStatus: number;
+  readonly retryAfterSeconds?: number;
+  readonly upstreamChallenge?: boolean;
+  readonly game?: GameId;
 
   constructor(params: {
     code: CharacterImportErrorCode;
@@ -459,6 +542,9 @@ export class CharacterImportError extends Error {
     passivesStatus: number;
     itemsStatus: number;
     message: string;
+    retryAfterSeconds?: number;
+    upstreamChallenge?: boolean;
+    game?: GameId;
   }) {
     super(params.message);
     this.name = 'CharacterImportError';
@@ -466,6 +552,9 @@ export class CharacterImportError extends Error {
     this.realm = params.realm;
     this.passivesStatus = params.passivesStatus;
     this.itemsStatus = params.itemsStatus;
+    this.retryAfterSeconds = params.retryAfterSeconds;
+    this.upstreamChallenge = params.upstreamChallenge;
+    this.game = params.game;
   }
 }
 
@@ -481,69 +570,113 @@ export function buildCharacterWindowUrls(params: {
   characterName: string;
 }): { passivesUrl: string; itemsUrl: string } {
   const base = getCharacterWindowBaseUrl(params.realm);
-  const qs = `accountName=${encodeURIComponent(params.accountName.trim())}&character=${encodeURIComponent(params.characterName.trim())}`;
+  const account = params.accountName.trim();
+  const accountName = params.realm === 'pc' ? account.replace(/^(.+)-(\d+)$/, '$1#$2') : account;
+  const qs = `accountName=${encodeURIComponent(accountName)}&character=${encodeURIComponent(params.characterName.trim())}`;
+  const realmQuery = params.realm === 'pc' ? '&realm=pc' : '';
   return {
-    passivesUrl: `${base}/get-passive-skills?${qs}&reqData=0`,
-    itemsUrl: `${base}/get-items?${qs}`,
+    passivesUrl: `${base}/get-passive-skills?${qs}&reqData=0${realmQuery}`,
+    itemsUrl: `${base}/get-items?${qs}${realmQuery}`,
   };
+}
+
+interface CharacterEndpointResult<T> {
+  status: number;
+  json?: T;
+  html?: boolean;
+  challenge?: boolean;
+  retryAfterSeconds?: number;
 }
 
 function classifyCharacterImportFailure(
   realm: PoeRealm,
-  passivesStatus: number,
-  itemsStatus: number,
+  game: GameId,
+  passives: CharacterEndpointResult<unknown>,
+  items?: CharacterEndpointResult<unknown>,
 ): CharacterImportError {
-  const isAuthError =
-    passivesStatus === 401 ||
-    itemsStatus === 401 ||
-    passivesStatus === 403 ||
-    itemsStatus === 403;
-  if (isAuthError && realm === 'tencent') {
+  const passivesStatus = passives.status;
+  const itemsStatus = items?.status ?? 0;
+  const http = `HTTP ${passivesStatus}/${itemsStatus}`;
+  const context = { realm, game, passivesStatus, itemsStatus };
+
+  if (passivesStatus === 429 || itemsStatus === 429) {
     return new CharacterImportError({
-      code: 'TENCENT_AUTH_REQUIRED',
-      realm,
-      passivesStatus,
-      itemsStatus,
-      message: `HTTP ${passivesStatus}/${itemsStatus} — Tencent CN (poe.game.qq.com) requires QQ login even for public profiles. For PoE 2 CN, paste a WeGame Helper share link above; for PoE 1 CN, open the official JSON links while logged in and paste them in Zero-Proxy Mode.`,
+      ...context,
+      code: 'RATE_LIMITED',
+      retryAfterSeconds: passivesStatus === 429 ? passives.retryAfterSeconds : items?.retryAfterSeconds,
+      message: `${http} — Character import is rate limited. Wait before retrying or use Zero-Proxy JSON import.`,
     });
   }
-  if (isAuthError) {
+  if (passives.challenge || items?.challenge) {
     return new CharacterImportError({
-      code: 'PROFILE_PRIVATE_OR_AUTH',
-      realm,
-      passivesStatus,
-      itemsStatus,
-      message: `HTTP ${passivesStatus}/${itemsStatus} — Character profile appears private or requires login. Make your profile public on pathofexile.com, or paste JSON in Zero-Proxy Mode.`,
+      ...context,
+      code: 'UPSTREAM_CHALLENGE',
+      upstreamChallenge: true,
+      message: `${http} — The character profile endpoint requires Cloudflare verification. Open the official links in your browser and use Zero-Proxy JSON import.`,
+    });
+  }
+  const authRequired = [passives, items].some((result) =>
+    result?.status === 401 || result?.status === 403 || (result?.status === 200 && result.html),
+  );
+  if (authRequired) {
+    const tencent = realm === 'tencent';
+    return new CharacterImportError({
+      ...context,
+      code: tencent ? 'TENCENT_AUTH_REQUIRED' : 'PROFILE_PRIVATE_OR_AUTH',
+      message: tencent
+        ? `${http} — Tencent CN (poe.game.qq.com) requires QQ login even for public profiles. For PoE 2 CN, paste a WeGame Helper share link above. For PoE 1 CN, open the official JSON links while logged in and paste them in Zero-Proxy Mode.`
+        : `${http} — Character profile appears private or requires login. Make your profile public on pathofexile.com, or paste JSON in Zero-Proxy Mode.`,
     });
   }
   if (passivesStatus === 404 || itemsStatus === 404) {
     return new CharacterImportError({
+      ...context,
       code: 'CHARACTER_NOT_FOUND',
-      realm,
-      passivesStatus,
-      itemsStatus,
-      message: `HTTP ${passivesStatus}/${itemsStatus} — Account or character not found. Check exact account name (including #tag if applicable) and character name.`,
+      message: `${http} — Account or character not found. Check the exact account name (including #tag if applicable) and character name.`,
     });
   }
   return new CharacterImportError({
+    ...context,
     code: 'PROXY_OR_HTTP_ERROR',
-    realm,
-    passivesStatus,
-    itemsStatus,
-    message: `HTTP ${passivesStatus}/${itemsStatus} — Failed to fetch character data from upstream. Retry later or use Zero-Proxy JSON import.`,
+    retryAfterSeconds: passives.retryAfterSeconds ?? items?.retryAfterSeconds,
+    message: `${http} — Failed to fetch character data from upstream. Retry later or use Zero-Proxy JSON import.`,
   });
 }
 
-async function parseJsonResponseOrUndefined<T>(res: Response): Promise<T | undefined> {
-  if (!res.ok) return undefined;
-  const text = await res.text();
-  if (!text.trim().startsWith('{') && !text.trim().startsWith('[')) {
-    return undefined;
+function parseRetryAfter(value: string | null): number | undefined {
+  const retryAfter = value?.trim();
+  if (!retryAfter) return;
+  if (/^\d+$/.test(retryAfter)) {
+    const seconds = Number(retryAfter);
+    return Number.isSafeInteger(seconds) ? seconds : undefined;
   }
+  // Date.parse also accepts numbers and partial dates. HTTP dates end in GMT or a year.
+  if (!/^[A-Za-z]{3,9}[, ].*(?:GMT| \d{4})$/.test(retryAfter)) return;
+  const timestamp = Date.parse(retryAfter);
+  if (Number.isFinite(timestamp)) return Math.max(0, Math.ceil((timestamp - Date.now()) / 1000));
+}
+
+async function readCharacterEndpoint<T>(res: Response): Promise<CharacterEndpointResult<T>> {
+  const status = res.status;
+  const retryAfterSeconds = status === 429 || status === 503
+    ? parseRetryAfter(res.headers.get('Retry-After'))
+    : undefined;
+  if (status === 429) return { status, retryAfterSeconds };
+  if (res.headers.get('X-WebPoB-Upstream-Challenge') === 'cloudflare' ||
+      res.headers.get('cf-mitigated') === 'challenge') {
+    return { status, challenge: true };
+  }
+
+  const text = (await res.text()).trim();
+  const html = /^text\/html\b/i.test(res.headers.get('Content-Type') ?? '') ||
+    /^<(?:!doctype\s+html|html|head|title|body|script)\b/i.test(text);
+  const challenge = html && /Just a moment\.{3}|cf-mitigated|_cf_chl_opt|cf-challenge/i.test(text);
+  if (!res.ok || html || !/^[{\[]/.test(text)) return { status, html, challenge, retryAfterSeconds };
+
   try {
-    return JSON.parse(text) as T;
+    return { status, json: JSON.parse(text) as T };
   } catch {
-    return undefined;
+    return { status };
   }
 }
 
@@ -558,31 +691,40 @@ export async function fetchCharacterProfileBuild(params: {
   game?: GameId;
   corsProxyBase?: string;
 }): Promise<Build> {
-  const { passivesUrl, itemsUrl } = buildCharacterWindowUrls(params);
+  const { realm, game = 'poe1' } = params;
+  if (game === 'poe2') {
+    const tencent = realm === 'tencent';
+    throw new CharacterImportError({
+      code: tencent ? 'TENCENT_AUTH_REQUIRED' : 'POE2_OAUTH_REQUIRED',
+      realm,
+      game,
+      passivesStatus: 0,
+      itemsStatus: 0,
+      message: tencent
+        ? 'PoE 2 Tencent character import requires QQ login. Paste a WeGame PoE 2 Helper share link.'
+        : 'The character-window endpoints are for PoE 1. GGG exposes PoE 2 characters through OAuth 2.1 (api.pathofexile.com/character/poe2). Import a Desktop PoB 2 code, use poe.ninja Copy PoB code, or paste the OAuth JSON in Zero-Proxy Mode.',
+    });
+  }
 
+  const { passivesUrl, itemsUrl } = buildCharacterWindowUrls(params);
   const wrap = (url: string) =>
     params.corsProxyBase?.trim()
       ? `${params.corsProxyBase.replace(/\/+$/, '')}/?url=${encodeURIComponent(url)}`
       : url;
 
-  const [pRes, iRes] = await Promise.all([fetch(wrap(passivesUrl)), fetch(wrap(itemsUrl))]);
-  if (!pRes.ok && !iRes.ok) {
-    throw classifyCharacterImportFailure(params.realm, pRes.status, iRes.status);
+  const passives = await readCharacterEndpoint<GggPassiveSkillsResponse>(await fetch(wrap(passivesUrl)));
+  if (passives.status === 429 || passives.challenge) {
+    throw classifyCharacterImportFailure(realm, game, passives);
   }
-  const passivesJson = await parseJsonResponseOrUndefined<GggPassiveSkillsResponse>(pRes);
-  const itemsJson = await parseJsonResponseOrUndefined<GggItemsResponse>(iRes);
-  if (!passivesJson && !itemsJson) {
-    throw classifyCharacterImportFailure(
-      params.realm,
-      pRes.ok ? 401 : pRes.status,
-      iRes.ok ? 401 : iRes.status,
-    );
+  const items = await readCharacterEndpoint<GggItemsResponse>(await fetch(wrap(itemsUrl)));
+  if (items.status === 429 || items.challenge || (!passives.json && !items.json)) {
+    throw classifyCharacterImportFailure(realm, game, passives, items);
   }
 
   return parseCharacterJsonToBuild({
-    game: params.game ?? 'poe1',
+    game,
     characterName: params.characterName,
-    passivesJson,
-    itemsJson,
+    passivesJson: passives.json,
+    itemsJson: items.json,
   });
 }
