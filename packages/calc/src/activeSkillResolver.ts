@@ -418,6 +418,12 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
   for (const gemInst of mainGroup.gems) {
     if (!gemInst.enabled) continue;
     let def = getGemById(build.game, gemInst.gemId);
+    // The former Artillery effect's second stat set predates the current
+    // Ripwire metadata alias. PoB migrates those instances to Siege Ballista.
+    if (build.game === 'poe2' && def?.id === 'poe2_artilleryballista' &&
+        gemInst.skillIdAttr === 'ArtilleryBallistaPlayer' && gemInst.statSetIndex === 2) {
+      def = getGemById('poe2', 'poe2_siegeballista') ?? def;
+    }
     if (!def) continue;
     const minionSkillTypes = build.game === 'poe1' ? poe1SelectedMinionSkillTypes(gemInst) : undefined;
     if (minionSkillTypes) def = { ...def, minionSkillTypes };
@@ -464,8 +470,14 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         }
       }
       const secondary = getPoe2SecondaryGrantedEffect(def, (id) => getGemById(build.game, id));
-      if (secondary) activeCandidates.push({ inst: secondary.id === 'poe2_defaultunarmedattack'
-        ? { ...gemInst, level: 1, quality: 0, fromItem: true } : gemInst, def: secondary });
+      if (secondary) {
+        const secondaryInst = secondary.id === 'poe2_defaultunarmedattack'
+          ? { ...gemInst, level: 1, quality: 0, fromItem: true }
+          : secondary.id === 'poe2_siegeballistaprojectileplayer' && def.id !== gemInst.gemId
+            ? { ...gemInst, statSetIndex: 1 }
+            : gemInst;
+        activeCandidates.push({ inst: secondaryInst, def: secondary });
+      }
     } else if (def.category === 'support') {
       supportCandidates.push({ gem: def, instance: gemInst, enabled: true });
       const secondary = getPoe2SecondaryGrantedEffect(def, (id) => getGemById(build.game, id));
@@ -1574,8 +1586,11 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       chosen.inst.fromItem || isSupportGrantedActive
         ? { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 }
         : consumeMatchingSocketBonus(chosen.def, chosen.inst.instanceId);
+    const parentGem = build.game === 'poe2' ? getGemById(build.game, chosen.inst.gemId) : undefined;
     const defForBonus =
-      (chosen as { fromVaalGem?: boolean }).fromVaalGem &&
+      parentGem && parentGem.id !== chosen.def.id && parentGem.category === 'active'
+        ? parentGem
+        : (chosen as { fromVaalGem?: boolean }).fromVaalGem &&
       !chosen.def.tags.some((t) => t.toLowerCase() === 'vaal')
         ? { ...chosen.def, tags: [...chosen.def.tags, 'vaal'] }
         : chosen.def;

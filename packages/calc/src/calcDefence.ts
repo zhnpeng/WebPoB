@@ -1354,7 +1354,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     spellBlockMaxOverride != null
       ? Math.min(90, Math.max(0, Math.round(spellBlockMaxOverride)))
       : Math.min(90, Math.max(0, ruleset.maxBlockChance + Math.round(db.sum('BASE', 'SpellBlockChanceMax'))));
-  const shieldBlockOverride = usingShield ? db.override('ShieldBlockOverride') : null;
+  const shieldBlockOverride = usingShield
+    ? db.override(build.game === 'poe2' ? 'ShieldBlockChanceOverride' : 'ShieldBlockOverride')
+    : null;
   if (shieldBlockOverride != null && shieldBlockOverride > 0) {
     const curShieldBlock = db
       .calcStat('BlockChance')
@@ -1368,7 +1370,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         value: deltaBlock,
         flags: 0,
         keywordFlags: 0,
-        source: 'Determined Survivor (Shield Block Override)',
+        source: build.game === 'poe2' ? 'Shield Block Override' : 'Determined Survivor (Shield Block Override)',
       });
     }
   }

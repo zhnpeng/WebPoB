@@ -1,3 +1,4 @@
+import { computeSmallPassiveEffectMultiplier } from './ascendancyMods.js';
 import {
   ModFlag,
   type Build,
@@ -1714,6 +1715,11 @@ export function evaluateRadiusAndDistanceJewels(
   // exact same `ScaleAddList` multiplier as the passive node's native stats.
   const notableEffectByNodeId = new Map<number, number>();
   const smallEffectByNodeId = new Map<number, number>();
+  const globalSmallPassiveEffect = tree.game === 'poe2'
+    ? (computeSmallPassiveEffectMultiplier(
+        [...activeTreeNodes].map((id) => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)),
+      ) - 1) * 100
+    : 0;
   for (const { jewel, socketNode, allLines } of preparedJewels) {
     if (!socketNode) continue;
     let preNotEff = 0;
@@ -2137,6 +2143,7 @@ export function evaluateRadiusAndDistanceJewels(
         smallEffectPct,
         notableEffectByNodeId,
         smallEffectByNodeId,
+        globalSmallPassiveEffect,
         addedStatLines,
         details,
       });

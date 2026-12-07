@@ -921,6 +921,10 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       estAtkSpdMult *
       Math.max(0.05, 1 + skillDb.sum('INC', 'Speed', flags, kwFlags) / 100) *
       skillDb.more('Speed', flags, kwFlags);
+    const skillCooldown = Number(activeSkillData?.cooldown ?? activeDef.cooldown ?? 0);
+    const cooldownRecovery = Math.max(0.1, (1 + skillDb.sum('INC', 'CooldownRecovery', flags, kwFlags) / 100) *
+      skillDb.more('CooldownRecovery', flags, kwFlags));
+    const useRate = skillCooldown > 0 ? Math.min(estAtkSpd, cooldownRecovery / skillCooldown) : estAtkSpd;
     let infernalUptime = 0;
     if (infernalCryGem) {
       const icLv = Math.min(40, Math.max(1, infernalCryGem.level));
@@ -1000,8 +1004,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       const storedUses = Math.max(1, 1 + skillDb.sum('BASE', 'AdditionalCooldownUses'));
       infernalUptime = isWarcryMaxHit
         ? 1
-        : estAtkSpd > 0 && totalEmpowers > 0
-          ? Math.min(1, Math.min((totalEmpowers / estAtkSpd) / Math.max(0.1, effIcCd + effIcCast), 1) * storedUses)
+        : useRate > 0 && totalEmpowers > 0
+          ? Math.min(1, Math.min((totalEmpowers / useRate) / Math.max(0.1, effIcCd + effIcCast), 1) * storedUses)
           : 0;
       const scaledFireGain = infernalExtraFire * infernalUptime;
       if (scaledFireGain > 0) {
@@ -1026,7 +1030,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       !effectiveSkillTypeSet.has('vaal') &&
       !effectiveSkillTypeSet.has('otherthingusesskill');
     const fowUptime =
-      fowCd > 0 && estAtkSpd > 0 && isSlamBoostEligible ? Math.min(1, (1 / estAtkSpd) / fowCd) : 0;
+      fowCd > 0 && useRate > 0 && isSlamBoostEligible ? Math.min(1, (1 / useRate) / fowCd) : 0;
     const hasAncestralEmpowerment =
       isSlamBoostEligible && skillDb.flag('AncestralEmpowerment', flags, kwFlags);
     const maximumAncestralHit = (hasAncestralEmpowerment || (isSlamBoostEligible && fowCd > 0)) && Boolean(
@@ -1039,7 +1043,11 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         : fowUptime;
     const empoweredUptime = maxEmpFlag ? 1 : Math.max(infernalUptime, ancestralUptime);
     if (empoweredUptime > 0) {
+      const wasEmpowered = Boolean(skillDb.getEvalContext().conditions.Empowered);
+      skillDb.setCondition('Empowered', wasEmpowered || ancestralUptime > 0 ||
+        skillDb.flag('Condition:Empowered', flags, kwFlags));
       const empInc = skillDb.sum('INC', ['EmpoweredIncrease', 'ExertIncrease'], flags, kwFlags);
+      skillDb.setCondition('Empowered', wasEmpowered);
       if (empInc !== 0) {
         skillDb.addMod({
           name: 'Damage',
@@ -1063,14 +1071,14 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
           source: 'Uptime Scaled Ancestrally Boosted Attacks',
         });
       }
-      // PoE 2 Ancestral Boost (`CalcOffence.lua:3691-3712`): only apply MORE damage when AncestralBoostMoreDamage or
-      // Fist of War III (`Multiplier:AncestralBoostEffect`) grants it, and never inflate `showAverage` single-hit display (e.g. Sunder).
+      // PoB 2's normal weapon attack output uses the averaged increased-damage
+      // modifiers. Maximum hit mode can apply the direct Ancestral Boost.
       const ancBoostEffExtra = skillDb.sum('BASE', 'Multiplier:AncestralBoostEffect', flags, kwFlags);
       const ancExplicitMore = skillDb.sum('BASE', 'AncestralBoostMoreDamage', flags, kwFlags);
       const ancMoreBase =
         ancExplicitMore > 0
           ? ancExplicitMore
-          : (maximumAncestralHit || ancBoostEffExtra > 0) && !activeSkillData?.showAverage
+          : maximumAncestralHit && !activeSkillData?.showAverage
             ? 30 * (1 + ancBoostEffExtra)
             : 0;
       if (ancMoreBase > 0) {
