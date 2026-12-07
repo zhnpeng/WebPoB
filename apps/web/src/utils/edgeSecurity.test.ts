@@ -186,7 +186,8 @@ describe('Edge Function security boundaries', () => {
 
   it('caches valid character-window JSON responses at the edge', async () => {
     const put = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('caches', { default: { match: vi.fn().mockResolvedValue(undefined), put } });
+    const match = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('caches', { default: { match, put } });
     const fetchMock = vi.fn().mockResolvedValue(
       new Response('{"hashes":[54447]}', { headers: { 'Content-Type': 'application/json; charset=utf-8' } }),
     );
@@ -197,7 +198,45 @@ describe('Edge Function security boundaries', () => {
     const res = await proxyOnRequest({ request: new Request(url) });
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toContain('public');
+    expect(match).toHaveBeenCalledWith(expect.objectContaining({
+      url: expect.stringContaining('/api/proxy/character-json-v2'),
+    }));
     expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it('bypasses poisoned cached character-window challenge entries and refetches upstream', async () => {
+    const poisoned = new Response('<title>Just a moment...</title>', {
+      status: 200,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+    const match = vi.fn().mockResolvedValue(poisoned);
+    const put = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('caches', { default: { match, put } });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response('{"hashes":[54447]}', { headers: { 'Content-Type': 'application/json; charset=utf-8' } }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const url = new URL('https://example.test/api/proxy');
+    url.searchParams.set('url', 'https://www.pathofexile.com/character-window/get-passive-skills');
+    const res = await proxyOnRequest({ request: new Request(url) });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-WebPoB-Cache')).toBe('MISS');
+    expect(await res.text()).toBe('{"hashes":[54447]}');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledTimes(1);
+
+    // Valid JSON cache hit still serves HIT without consulting upstream
+    fetchMock.mockClear();
+    match.mockResolvedValueOnce(new Response('{"hashes":[54447]}', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    }));
+    const hitRes = await proxyOnRequest({ request: new Request(url) });
+    expect(hitRes.status).toBe(200);
+    expect(hitRes.headers.get('X-WebPoB-Cache')).toBe('HIT');
+    expect(await hitRes.text()).toBe('{"hashes":[54447]}');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('sets nosniff and sandbox CSP headers on Timeless R2 gateway responses', async () => {
