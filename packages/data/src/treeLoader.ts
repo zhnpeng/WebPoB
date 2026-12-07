@@ -1887,53 +1887,52 @@ export function getTimelessLutBuffer(file: string): Uint8Array | null {
   return buffer;
 }
 
+import { TimelessTimeoutError, withTimelessTimeout } from "./manifestResolver.js";
+
 /**
  * Lazily fetches and inflates a `deflate-raw` compressed Timeless Jewel LUT shard
  * (e.g. `timeless/poe1-lethal-pride.bin`) using Web `DecompressionStream('deflate-raw')`.
  */
 export async function loadTimelessLutBuffer(
   file: string,
-  basePath = '/data',
+  basePath = "/data",
+  timeoutMs = 20_000,
 ): Promise<Uint8Array | null> {
   const key = normalizeLutKey(file);
   const cached = getTimelessLutBuffer(key);
   if (cached) return cached;
-  if (key.startsWith('r2:') && !timelessR2Key.test(key)) return null;
+  if (key.startsWith("r2:") && !timelessR2Key.test(key)) return null;
   const pending = timelessLutInflight.get(key);
   if (pending) return pending;
-  if (typeof fetch !== 'function') return null;
-  const task = (async () => { try {
-    if (key.startsWith('r2:')) {
-      const origin = /^https?:\/\//.test(basePath) ? new URL(basePath).origin : '';
-      const url = `${origin}/api/timeless-lut/${key.slice(3)}`;
-      const res = await fetch(url);
-      if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type') ?? '')) return null;
-      if (typeof DecompressionStream !== 'function' || !res.body) return null;
-      const ds = new DecompressionStream('deflate-raw');
-      const inflatedStream = res.body.pipeThrough(ds);
-      const ab = await new Response(inflatedStream).arrayBuffer();
-      const bytes = new Uint8Array(ab);
-      registerTimelessLutBuffer(key, bytes);
-      return bytes;
+  if (typeof fetch !== "function") return null;
+  const task = withTimelessTimeout(async signal => {
+    let body: Response["body"];
+    let rawAb: ArrayBuffer | undefined;
+    if (key.startsWith("r2:")) {
+      const origin = /^https?:\/\//.test(basePath) ? new URL(basePath).origin : "";
+      const res = await fetch(`${origin}/api/timeless-lut/${key.slice(3)}`, { signal });
+      if (!res.ok || /^text\/html\b/i.test(res.headers.get("content-type") ?? "")) return null;
+      if (typeof DecompressionStream !== "function" || !res.body) return null;
+      body = res.body;
+    } else {
+      const manifest = await loadDataManifest(basePath);
+      signal.throwIfAborted();
+      rawAb = await fetchVersionedDataBytes(basePath, key, manifest, timeoutMs, signal);
+      body = new Response(rawAb).body;
     }
-    const manifest = await loadDataManifest(basePath);
-    const rawAb = await fetchVersionedDataBytes(basePath, key, manifest);
-    if (typeof DecompressionStream === 'function') {
-      const body = new Response(rawAb).body;
-      if (body) {
-        const ds = new DecompressionStream('deflate-raw');
-        const ab = await new Response(body.pipeThrough(ds)).arrayBuffer();
-        const bytes = new Uint8Array(ab);
-        registerTimelessLutBuffer(key, bytes);
-        return bytes;
-      }
+    signal.throwIfAborted();
+    if (body && typeof DecompressionStream === "function") {
+      rawAb = await new Response(body.pipeThrough(new DecompressionStream("deflate-raw"), { signal })).arrayBuffer();
     }
+    signal.throwIfAborted();
+    if (!rawAb) return null;
     const bytes = new Uint8Array(rawAb);
     registerTimelessLutBuffer(key, bytes);
     return bytes;
-  } catch {
+  }, timeoutMs).catch(error => {
+    if (error instanceof TimelessTimeoutError) throw error;
     return null;
-  } })();
+  });
   timelessLutInflight.set(key, task);
   try { return await task; } finally { timelessLutInflight.delete(key); }
 }

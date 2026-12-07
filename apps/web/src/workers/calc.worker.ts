@@ -182,6 +182,7 @@ export type CalcWorkerResponse =
       type: 'ERROR';
       requestId: number;
       message: string;
+      name?: string;
     };
 
 const gameCoreDataPromises = new Map<GameId, Promise<void>>();
@@ -522,6 +523,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       type: 'ERROR',
       requestId: msg.requestId,
       message: err instanceof Error ? err.message : String(err),
+      name: err instanceof Error ? err.name : undefined,
     };
     self.postMessage(res);
   }
