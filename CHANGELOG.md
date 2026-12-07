@@ -1,3 +1,7 @@
+## v0.6.2 - 2026-12-07
+
+- Full Offence & Damage Source Breakdowns in Calcs, Sheet vs Effective Crit & Accuracy clarity, Tornado Shot secondary projectiles, built-in multi-link item supports UI, Enemy Armour/Evasion preset sync, and linear-time XML feedback sanitizer
+
 ## v0.6.1 - 2026-12-06
 
 - Searchable workbench base & subtype picker, dynamic prefix/suffix slot expansion (up to 6/6) with base-cap awareness
