@@ -2374,6 +2374,19 @@ function computeGroupOffence(
     displaySpeed > 0 && speedScaleDenom > 0
       ? Math.round((displaySpeed / speedScaleDenom) * 100) / 100
       : 0;
+  const innateBaseDamageSource = isAttack
+    ? isShieldOffHandAttack
+      ? activeWeapons.off
+        ? `Item (${build.activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2'}): ${activeWeapons.off.name}`
+        : `Skill: ${activeDef.name.en}`
+      : isUnarmedConcoction
+        ? `Skill: ${activeDef.name.en}`
+        : isDualWield && activeWeapons.main && activeWeapons.off && !forceMainHand
+          ? `Dual Wield (${activeWeapons.main.name} + ${activeWeapons.off.name})`
+          : activeWeapons.main
+            ? `Item (${mainSlotLabel}): ${activeWeapons.main.name}`
+            : 'Unarmed Base Damage'
+    : `Skill: ${activeDef.name.en}`;
   const breakdownBundle = includeBreakdowns
     ? buildOffenceBreakdowns({
         build,
@@ -2399,6 +2412,9 @@ function computeGroupOffence(
           Lightning: { min: finalBaseMin.Lightning, max: finalBaseMax.Lightning },
           Chaos: { min: finalBaseMin.Chaos, max: finalBaseMax.Chaos },
         },
+        preFlatBaseDamageByType: computeOffenceBaseDamageResult.preFlatBaseDamageByType,
+        innateBaseDamageSource,
+        addedDamageEffectiveness: computeOffenceBaseDamageResult.effectiveness,
         critResult: critHitResult,
         appliedItemSupports,
       })

@@ -84,6 +84,8 @@ export interface OffenceBaseDamageResult {
   doubleHitsDualWield: boolean;
   finalBaseAvg: Record<DamageType, number>;
   effectiveness: number;
+  /** Pre-flat weapon/skill base damage (already scaled by attack damage multiplier / level factor) for breakdown attribution. */
+  preFlatBaseDamageByType: Record<DamageType, { min: number; max: number }>;
 }
 export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): OffenceBaseDamageResult {
   const {
@@ -736,6 +738,15 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     }
   }
 
+  // Snapshot pre-flat weapon/skill base damage before adding global/support flat damage mods
+  const preFlatBaseDamageByType: Record<DamageType, { min: number; max: number }> = {
+    Physical: { min: baseMin.Physical, max: baseMax.Physical },
+    Fire: { min: baseMin.Fire, max: baseMax.Fire },
+    Cold: { min: baseMin.Cold, max: baseMax.Cold },
+    Lightning: { min: baseMin.Lightning, max: baseMax.Lightning },
+    Chaos: { min: baseMin.Chaos, max: baseMax.Chaos },
+  };
+
   // Add flat damage modifiers scaled by effectiveness (doubled when dual-wielding simultaneous hit skills)
   const flatEffectiveness = doubleHitsDualWield ? effectiveness * 2 : effectiveness;
   const redirectAddedDamage: DamageType | undefined = build.game === 'poe1' && isAttack
@@ -1136,6 +1147,6 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     isShieldOffHandAttack, offHandSetMin, isUnarmedConcoction, linkedSupportNames,
     specialSkillDmg, packets, forceMainHand, offHandAttackTimeMs,
     finalBaseMin, finalBaseMax, doubleHitsDualWield, finalBaseAvg,
-    effectiveness,
+    effectiveness, preFlatBaseDamageByType,
   };
 }

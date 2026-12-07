@@ -14,7 +14,9 @@ import {
   spiritSkillStatus,
   type SpiritBuffKey,
 } from '../utils/combatControls';
-import { analyzeConfigRelevance } from '../utils/configRelevance';
+import { analyzeConfigRelevance, matchesConfigSearchQuery } from '../utils/configRelevance';
+import { getEffectivePoe1SpectreBuffStates, hasRaiseSpectreGem } from '../utils/skillsDpsAndSpectre';
+import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
 
 export function ConfigTab() {
   const { locale, build, calc, updateConfig, setBuildMeta, transformBuild } = useWebPobStore();
@@ -121,6 +123,46 @@ export function ConfigTab() {
   const showEnemySection = relevance.sections.enemy.visible;
   const showBuffsSection = relevance.sections.buffsAndAilments.visible;
   const showCustomSection = relevance.sections.custom.visible;
+
+  const poe1SpectrePresence = useMemo(() => hasRaiseSpectreGem(build), [build]);
+  const poe1SpectreStates = useMemo(() => getEffectivePoe1SpectreBuffStates(build), [build]);
+  const showPoe1SpectreBuffsSection = useMemo(() => {
+    if (build.game !== 'poe1') return false;
+    const isRelevant =
+      poe1SpectrePresence.hasAny ||
+      poe1SpectreStates.enabledIds.length > 0 ||
+      poe1SpectreStates.mutedIds.length > 0 ||
+      !poe1SpectreStates.masterEnabled;
+    if (searchQuery.trim()) {
+      return matchesConfigSearchQuery(
+        [
+          'Raise Spectre',
+          'Support Spectre Buffs',
+          'Perfect Naval Officer',
+          'Perfect Warlord',
+          'Precision',
+          'Vitality',
+          'Determination',
+          'Grace',
+          'Haste',
+          'Wrath',
+          'Zealotry',
+          'Discipline',
+          'Onslaught',
+          '灵体',
+          '召唤灵体',
+          '幽魂',
+          '完美海军军官',
+          '完美督军',
+          '光环',
+          '精准',
+          '活力',
+        ],
+        searchQuery,
+      );
+    }
+    return !relevantOnly || isRelevant;
+  }, [build.game, poe1SpectrePresence.hasAny, poe1SpectreStates, relevantOnly, searchQuery]);
 
   const countSummaryText = searchQuery.trim()
     ? uiText(
@@ -1115,6 +1157,15 @@ export function ConfigTab() {
             </div>
           )}
         </div>
+      )}
+
+      {/* PoE 1 Support Spectre Buffs & Independent Toggles */}
+      {showPoe1SpectreBuffsSection && (
+        <Poe1SpectreBuffsPanel
+          build={build}
+          locale={locale}
+          onTransformBuild={transformBuild}
+        />
       )}
 
       {/* Endgame Buffs, Debuffs, Ailments & Combat Conditions */}

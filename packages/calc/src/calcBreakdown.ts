@@ -78,8 +78,42 @@ export function assembleCalcOutput(
     ...row,
     category: row.category ?? 'offence',
   }));
+  const lifeRegenEval = db.calcStat('LifeRegen');
+  const lifeRegenPctEval = db.calcStat('LifeRegenPercent');
+  const lifeRegenSources = [
+    ...lifeRegenEval.sources.map((s) => ({
+      ...s,
+      value: typeof s.value === 'number' ? Math.round(s.value * 10) / 10 : s.value,
+    })),
+    ...lifeRegenPctEval.sources
+      .filter((s) => s.type === 'BASE' && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
+      .map((s) => ({
+        source: s.source,
+        type: 'BASE' as const,
+        value: `${Math.round(((life * (s.value as number)) / 100) * 10) / 10} (${s.value}% Life)`,
+      })),
+  ];
+  const lifeRegenBaseTotal =
+    Math.round((lifeRegenEval.base + (life * lifeRegenPctEval.base) / 100) * 10) / 10;
+
   const defenceRows: StatBreakdownRow[] = [
     { label: 'Maximum Life', labelZh: '最大生命', labelZhTw: '最大生命', category: 'defence', ...lifeEval, total: life },
+    ...(defence.lifeRegen > 0
+      ? [
+          {
+            label: 'Life Regeneration',
+            labelZh: '每秒生命回复',
+            labelZhTw: '每秒生命回復',
+            category: 'defence' as const,
+            unit: '/s' as const,
+            base: lifeRegenBaseTotal,
+            incPct: Math.round(lifeRegenEval.incPct * 10) / 10,
+            moreMultiplier: Math.round(lifeRegenEval.moreMultiplier * 100) / 100,
+            total: defence.lifeRegen,
+            sources: lifeRegenSources,
+          },
+        ]
+      : []),
     { label: 'Maximum Energy Shield', labelZh: '最大能量护盾', labelZhTw: '最大能量護盾', category: 'defence', ...esEval, total: energyShield },
     ...(ward > 0 ? [{ label: 'Ward', labelZh: '结界', labelZhTw: '結界', category: 'defence' as const, ...wardEval, total: ward }] : []),
     { label: 'Maximum Mana', labelZh: '最大魔力', labelZhTw: '最大魔力', category: 'defence', ...manaEval, total: mana },

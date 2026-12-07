@@ -5171,6 +5171,171 @@ Socketed Gems have 16% more Attack and Cast Speed
   });
 }
 
+async function verifyIssue10SpectreBuffsAndDamageSources(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const poe1Xml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="Issue10 Spectre Buffs + Damage Sources"/>
+  <Tree activeSpec="1">
+    <Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,36634">
+      <Sockets>
+        <Socket nodeId="36634" itemId="3"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Weapon 1" label="Lightning Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrow" nameSpec="Lightning Arrow" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemWeaponElementalDamage" skillId="SupportWeaponElementalDamage" nameSpec="Elemental Damage with Attacks" level="20" quality="20" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" slot="Boots" label="Spectres">
+        <Gem gemId="Metadata/Items/Gems/SkillGemRaiseSpectre" skillId="RaiseSpectre" nameSpec="Raise Spectre" level="20" quality="20" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" slot="Helmet" label="Hatred">
+        <Gem gemId="Metadata/Items/Gems/SkillGemHatred" skillId="Hatred" nameSpec="Hatred" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Item
+Spine Bow
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+Adds 20 to 40 Physical Damage
++230 to Accuracy Rating
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Item
+Slink Gloves
+Quality: 0
+Implicits: 1
+35% of Physical Damage Converted to Cold Damage
+Adds 10 to 20 Cold Damage to Attacks
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+Watcher's Eye
+Prismatic Jewel
+Implicits: 0
+15% increased Attack Speed while affected by Precision
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Gloves" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`;
+    const pobCode = deflateSync(Buffer.from(poe1Xml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+    const navButton = (label) =>
+      `Array.from(document.querySelectorAll('nav button')).find(b => b.textContent.includes(${JSON.stringify(label)}))`;
+
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${pobCode}` });
+    await waitForBrowser(cdp, `(() => {
+      const s = window.__WEBPOB_STATE__?.();
+      return document.documentElement?.lang === 'zh-CN' && s && !s.dataLoading && s.calcReady === true &&
+        s.build.game === 'poe1' && !s.build.id.startsWith('sample-');
+    })()`, 'Issue #10 PoE 1 Spectre build import (zh-CN)');
+    const readFullSnap = async () => {
+      const snap = await settledCalcSnapshot(cdp);
+      const extra = await cdp.evaluate(`(() => {
+        const s = window.__WEBPOB_STATE__?.();
+        return {
+          lifeRegen: s?.calc?.lifeRegen ?? 0,
+          accuracyRating: s?.calc?.accuracyRating ?? 0,
+          speed: s?.calc?.speed ?? 0,
+        };
+      })()`);
+      return { ...snap, ...extra };
+    };
+    const baseSnap = await readFullSnap();
+
+    // 1. SkillsTab: toggle BOTH Perfect Naval Officer + Perfect Warlord on a single Raise Spectre gem
+    await cdpClick(cdp, viewport, navButton('技能'), 'Skills tab (zh-CN)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="skills-spectre-buffs-panel"]'))`, 'Skills Spectre Buffs panel');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="skills-spectre-buffs-panel"] [data-spectre-key="admiralhigh_"]')`, 'Toggle Perfect Naval Officer ON');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="skills-spectre-buffs-panel"] [data-spectre-key="oakhigh"]')`, 'Toggle Perfect Warlord ON');
+    await waitForBrowser(cdp, `(document.querySelector('[data-testid="skills-spectre-buffs-panel"] [data-testid="spectre-buffs-active-count"]')?.textContent || '').includes('2 个已启用')`, '2 active spectres badge');
+    const bothSnap = await readFullSnap();
+    if (!((bothSnap.totalDps || 0) > (baseSnap.totalDps || 0) * 1.1)) {
+      issues.push(`Expected Perfect Naval Officer + Warlord to raise DPS >10%, got ${baseSnap.totalDps} -> ${bothSnap.totalDps}`);
+    }
+    if (!((bothSnap.accuracyRating || 0) - (baseSnap.accuracyRating || 0) >= 380)) {
+      issues.push(`Expected Perfect Naval Officer Precision to add +385 Accuracy, got ${baseSnap.accuracyRating} -> ${bothSnap.accuracyRating}`);
+    }
+    if (!((bothSnap.lifeRegen || 0) - (baseSnap.lifeRegen || 0) >= 50)) {
+      issues.push(`Expected Perfect Warlord Vitality to add ~56.2 LifeRegen/s, got ${baseSnap.lifeRegen} -> ${bothSnap.lifeRegen}`);
+    }
+    await inspectFunctionalTab(cdp, `Issue #10 Skills Spectre Toggles zh-CN (${viewport.name})`, issues);
+
+    // 2. ConfigTab: verify independent per-Spectre toggle OFF (turn off Naval Officer, keep Warlord)
+    await cdpClick(cdp, viewport, navButton('配置'), 'Config tab (zh-CN)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-spectre-buffs-panel"]'))`, 'Config Spectre Buffs panel');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-spectre-buffs-panel"] [data-spectre-key="admiralhigh_"]')`, 'Toggle Perfect Naval Officer OFF in Config');
+    await waitForBrowser(cdp, `(document.querySelector('[data-testid="config-spectre-buffs-panel"] [data-testid="spectre-buffs-active-count"]')?.textContent || '').includes('1 个已启用')`, '1 active spectre badge');
+    const warlordOnlySnap = await readFullSnap();
+    if (Math.abs((warlordOnlySnap.totalDps || 0) - (baseSnap.totalDps || 0)) > (baseSnap.totalDps || 1) * 0.02) {
+      issues.push(`Expected turning OFF Perfect Naval Officer to restore baseline DPS (${baseSnap.totalDps}), got ${warlordOnlySnap.totalDps}`);
+    }
+    if (!((warlordOnlySnap.lifeRegen || 0) - (baseSnap.lifeRegen || 0) >= 50)) {
+      issues.push(`Expected Perfect Warlord to remain active after toggling OFF Naval Officer, got regen ${warlordOnlySnap.lifeRegen}`);
+    }
+    // Turn Perfect Naval Officer back ON for Calcs verification
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-spectre-buffs-panel"] [data-spectre-key="admiralhigh_"]')`, 'Re-enable Perfect Naval Officer');
+    await waitForBrowser(cdp, `(document.querySelector('[data-testid="config-spectre-buffs-panel"] [data-testid="spectre-buffs-active-count"]')?.textContent || '').includes('2 个已启用')`, '2 active spectres restored');
+    await inspectFunctionalTab(cdp, `Issue #10 Config Spectre Toggles zh-CN (${viewport.name})`, issues);
+
+    // 3. CalcsTab: verify localized Base & Added Damage (Weapon base), Conversion & Gain as Extra, Accuracy (Spectre Precision), Life Regen (Spectre Vitality)
+    await cdpClick(cdp, viewport, navButton('计算明细'), 'Calcs tab (zh-CN)');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-source-inspector"]'))`, 'Calcs source inspector');
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('基础与附加点伤'))`, 'Select Base & Added Damage');
+    await sleep(120);
+    const baseDmgText = await cdp.evaluate(`document.querySelector('[data-testid="calcs-source-inspector"]')?.textContent || ''`);
+    if (!baseDmgText.includes('脊弓') || /\[(Physical|Fire|Cold|Lightning|Chaos)\]/i.test(baseDmgText)) {
+      issues.push(`Base & Added Damage sources missing localized weapon "脊弓" or leaked EN tag: ${baseDmgText.slice(0, 260)}`);
+    }
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('伤害转换与额外附加'))`, 'Select Conversion & Gain as Extra');
+    await sleep(120);
+    const convText = await cdp.evaluate(`document.querySelector('[data-testid="calcs-source-inspector"]')?.textContent || ''`);
+    if (!convText.includes('物理转冰霜') || !convText.includes('憎恨')) {
+      issues.push(`Conversion & Gain as Extra missing localized 物理转冰霜 / 憎恨: ${convText.slice(0, 260)}`);
+    }
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('命中值'))`, 'Select Accuracy Rating');
+    await sleep(120);
+    const accText = await cdp.evaluate(`document.querySelector('[data-testid="calcs-source-inspector"]')?.textContent || ''`);
+    if (!accText.includes('完美海军军官')) {
+      issues.push(`Accuracy sources missing localized 完美海军军官: ${accText.slice(0, 260)}`);
+    }
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-defence"]')).find(el => (el.textContent || '').includes('每秒生命回复'))`, 'Select Life Regeneration');
+    await sleep(120);
+    const regenText = await cdp.evaluate(`document.querySelector('[data-testid="calcs-source-inspector"]')?.textContent || ''`);
+    if (!regenText.includes('完美督军')) {
+      issues.push(`Life Regeneration sources missing localized 完美督军: ${regenText.slice(0, 260)}`);
+    }
+    await inspectFunctionalTab(cdp, `Issue #10 Calcs Damage Sources zh-CN (${viewport.name})`, issues);
+    if (!viewport.mobile) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await sleep(150);
+      await inspectFunctionalTab(cdp, 'Issue #10 Calcs Damage Sources zh-CN (1280x800)', issues);
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+      await sleep(150);
+    }
+
+    return {
+      baseDps: baseSnap.totalDps,
+      bothDps: bothSnap.totalDps,
+      regenGain: (bothSnap.lifeRegen || 0) - (baseSnap.lifeRegen || 0),
+    };
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '', gameFilter = 'all') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -5219,6 +5384,8 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
       (port, viewport) => verifyItemsGroupingAndStructuredWorkbench(port, viewport)],
     ['both', 'fn-issue9-offence-projectiles-gloves', 'Issue #9 Offence Breakdowns, Sheet vs Effective Crit, Projectiles + Secondary, 8L Gloves Pseudo-Links & Enemy Evasion Preset Sync (PoE 1 & PoE 2, zh-CN/zh-TW/en, 1440/1280/390)',
       (port, viewport) => verifyOffenceBreakdownProjectilesAndGloves(port, viewport)],
+    ['poe1', 'fn-issue10-spectre-buffs-and-damage-sources', 'Issue #10 PoE 1 Multi-Spectre Buff Toggles (Perfect Naval Officer + Warlord) & Localized Damage Source Listing (zh-CN, 1440/1280/390)',
+      (port, viewport) => verifyIssue10SpectreBuffsAndDamageSources(port, viewport)],
   ];
   const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;
   if (only && !matchedOnly) throw new Error('Unknown functional check: ' + only);
