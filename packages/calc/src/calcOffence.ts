@@ -179,8 +179,6 @@ function computeGroupOffence(
     ...(usePartOverride && resolvedPartStats ? resolvedPartStats.skillData : {}),
   };
   if (build.game === 'poe2' && effectiveSkillTypeSet.has('activeblock') && effectiveSkillTypeSet.has('requiresshield')) {
-    mergedActiveSkillData.setOffHandPhysicalMin = 0;
-    mergedActiveSkillData.setOffHandPhysicalMax = 0;
     mergedActiveSkillData.setOffHandAttackTime = Number(mergedActiveSkillData.attackTime ?? 550);
   }
   if (build.game === 'poe1' && usePartOverride && resolvedPartStats?.selectedPart &&
@@ -526,6 +524,13 @@ function computeGroupOffence(
   }
 
   const activeWeapons = getActiveWeapons(build);
+  if (build.game === 'poe2' && effectiveSkillTypeSet.has('requiresshield') &&
+      !skillDb.getEvalContext().conditions.UsingShield) {
+    const disabled = computeGroupOffence(build, baseBuses, _defence, undefined);
+    disabled.offence.skillType = 'Attack';
+    disabled.offence.mainSkillName = activeDef.name;
+    return disabled;
+  }
   const hollowPalmActive = build.game === 'poe2' && !activeWeapons.main && !activeWeapons.off &&
     (skillDb.flag('HollowPalmTechnique') || Boolean(skillDb.getEvalContext().conditions.HollowPalm));
   const mainSlotLabel =
@@ -1571,6 +1576,15 @@ function computeGroupOffence(
     finalBaseMin, finalBaseMax, doubleHitsDualWield, finalBaseAvg,
   } = computeOffenceBaseDamageResult;
   ({ effectiveness } = computeOffenceBaseDamageResult);
+  const isPoe2PureDotPart = build.game === 'poe2' &&
+    (effectiveSkillTypeSet.has('degenonlyspelldamage') ||
+      (activeNameLower === 'essence drain' && (resolvedPartStats?.partIndex ?? 1) === 2));
+  const hasPoe2HitSource = isAttack || Boolean(activeSkillData?.usesDefaultSkillFlags) || effectiveSkillTypeSet.has('damage') ||
+    effectiveSkillTypeSet.has('projectile') ||
+    Object.values(resolvedPartOrBaseDmg ?? {}).some((range) => range[1] > 0) ||
+    Object.values(specialSkillDmg.flatAddedDamage).some((range) => range.max > 0);
+  const effectiveCanHit = specialSkillDmg.canHit && !isPoe2PureDotPart && !activeSkillData?.noDirectHit &&
+    (build.game !== 'poe2' || hasPoe2HitSource);
 
   // Step C: Enemy mitigation & DamageTaken from groupEnemyDb (with Double & Triple Damage + High-Impact Mine aura)
   const ruleset = getRuleset(build.game);
@@ -2005,7 +2019,7 @@ function computeGroupOffence(
     groupEnemyDb, isAttack, mainWeaponStats, isShieldOffHandAttack,
     activeSkillData, offHandSetMin, isNonWeaponAttack, activeDef,
     isUnarmedConcoction, isDualWield, offWeaponStats, weaponStats,
-    isSpell, linkedSupportNames, ruleset, hitChance, handHitChances,
+    isSpell, effectiveCanHit, linkedSupportNames, ruleset, hitChance, handHitChances,
     weaponModFlags, activeNameLower, resolvedPartStats, chosenActiveInst,
     activeQuality, specialSkillDmg, repeatCountVal, repeatQueryFlags,
     baseDoubleDamagePct, baseTripleDamagePct, emptyRanges, packets,
@@ -2060,15 +2074,9 @@ function computeGroupOffence(
     noSpaceSkill, actionSpeedMult,
   });
 
-  const isPoe2PureDotPart =
-    build.game === 'poe2' &&
-    activeNameLower === 'essence drain' &&
-    (resolvedPartStats?.partIndex ?? 1) === 2;
   if (build.game === 'poe2' && typeof activeSkillData?.maxHitRatePerEnemy === 'number' && activeSkillData.maxHitRatePerEnemy > 0) {
     hitRateForDps = Math.min(hitRateForDps, 1 / activeSkillData.maxHitRatePerEnemy);
   }
-  const effectiveCanHit = specialSkillDmg.canHit && !isPoe2PureDotPart && !activeSkillData?.noDirectHit &&
-    !(build.game === 'poe2' && activeDef.castTime === 0 && !effectiveSkillTypeSet.has('attack') && !effectiveSkillTypeSet.has('spell'));
   const avgHitWithCrit = effectiveCanHit
     ? Math.round(totalAvgHit * effectiveCritMultiplier * doubleDamageMult * fowAvgMult * 100) / 100
     : 0;
@@ -2263,15 +2271,17 @@ function computeGroupOffence(
         flags: 0, keywordFlags: KeywordFlag.Poison, source: 'Poison double damage chance' });
     }
   }
+  // A non-hitting damage skill may still carry an intrinsic ailment, such as a poison cloud.
+  const hasAilmentDamageSource = build.game !== 'poe2' || effectiveCanHit || effectiveSkillTypeSet.has('damage');
   const dotResult = computeAuthenticAilmentAndSkillDots({
     game: build.game,
     skillDb,
     enemyDb: groupEnemyDb,
-    baseDamageByType: finalBaseAvg,
-    baseDamageRangeByType: baseRangeByType,
-    baseDamagePacketsByType: packets,
-    preMitigationHitByType,
-    hitDamageRangeByType: damageByType,
+    baseDamageByType: hasAilmentDamageSource ? finalBaseAvg : {},
+    baseDamageRangeByType: hasAilmentDamageSource ? baseRangeByType : undefined,
+    baseDamagePacketsByType: hasAilmentDamageSource ? packets : undefined,
+    preMitigationHitByType: hasAilmentDamageSource ? preMitigationHitByType : undefined,
+    hitDamageRangeByType: hasAilmentDamageSource ? damageByType : undefined,
     flags,
     keywordFlags: kwFlags,
     speed: hitRateForDps,

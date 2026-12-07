@@ -2350,7 +2350,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`${m[2]!.replace(/\s+/g, '')}Effect`, 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% increased Effect of your Mark Skills$/i,
+    pattern: /^(\d+)% increased (?:Effect of (?:your )?Marks|Mark Effect)$/i,
     build: (m, src) => [mkMod('MarkEffect', 'INC', Number(m[1]), src)],
   },
   {

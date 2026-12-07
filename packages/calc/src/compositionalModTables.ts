@@ -1498,7 +1498,7 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'EnemyRareOrUnique' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)while\s+your\s+Companion\s+is\s+in\s+your\s+Presence$/i,
+    regex: /(?:\s*,\s*|\s+)while\s+(?:your\s+Companion\s+is\s+in\s+your\s+Presence|in\s+the\s+Presence\s+of\s+your\s+Companion)$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'CompanionInPresence' }] }),
   },
   {

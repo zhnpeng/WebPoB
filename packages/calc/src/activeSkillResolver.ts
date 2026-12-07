@@ -1381,6 +1381,15 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         : supEntry.instance.fromItem
           ? `Support: ${def.name.en} (${mainGroup.slot ?? 'Item'} Lv.${effSupLevel})`
           : `Support: ${def.name.en}`;
+      if (build.game === 'poe2' && !supCmods?.some((mod) => mod.name === 'SupportManaMultiplier')) {
+        const manaMultiplier = levelEntry?.skillData?.manaMultiplier ?? def.skillData?.manaMultiplier;
+        if (typeof manaMultiplier === 'number' && manaMultiplier !== 0) {
+          skillDb.addMod({
+            name: 'SupportManaMultiplier', type: 'MORE', value: manaMultiplier,
+            flags: 0, keywordFlags: 0, source: supSrc,
+          });
+        }
+      }
 
       const isCocSupport =
         lower === 'cast on critical strike' || lower === 'awakened cast on critical strike';

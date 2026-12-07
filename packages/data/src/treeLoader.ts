@@ -1701,17 +1701,6 @@ function synthesizeGemDefinition(
     };
   }
 
-  // Active gem: prefer official Lua-exported Lv.20 numbers when present, fallback otherwise
-  const primaryDamageType = tagSet.has('fire')
-    ? 'Fire'
-    : tagSet.has('cold')
-      ? 'Cold'
-      : tagSet.has('lightning')
-        ? 'Lightning'
-        : tagSet.has('chaos')
-          ? 'Chaos'
-          : 'Physical';
-
   const officialStats = Array.isArray(entry.st) ? entry.st : [];
 
   const isFreeItemAura =
@@ -1768,11 +1757,11 @@ function synthesizeGemDefinition(
             };
           })()
         : {
-            ...(entry.bd ? { baseDamage: entry.bd } : game === 'poe1'
-              ? {} : { baseDamage: { [primaryDamageType]: [420, 760] as [number, number] } }),
+            ...(entry.bd ? { baseDamage: entry.bd } : {}),
             damageEffectivenessPct: entry.de ?? (secondaryHerald ? 100 : 120),
             castTime: entry.ct ?? 0.75,
-            baseCritChance: entry.cc ?? (secondaryHerald ? 0 : game === 'poe2' ? 9 : 6),
+            ...(entry.cc !== undefined ? { baseCritChance: entry.cc }
+              : game === 'poe1' ? { baseCritChance: secondaryHerald ? 0 : 6 } : {}),
             manaCost: entry.mc ?? 0,
             stats: officialStats,
           }),

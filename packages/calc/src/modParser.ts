@@ -2728,12 +2728,14 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
     const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, { allowBonded: opts.allowBonded });
     if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
   }
-  if (opts?.game === 'poe2' && /^\d+% increased Effect of your Mark Skills$/i.test(canonical)) return result([], 'unsupported');
   if (opts?.game === 'poe2' && /^Grants Level \d+ Summon Triggerbots$/i.test(canonical)) return result([], 'ignored');
+  // Keep passive text in parity with PoB 2, which ignores these legacy descriptions.
+  if (opts?.game !== 'poe1' && /^(?:Tree|Anoint): /.test(source) &&
+      (/^\d+% increased Effect of your Mark Skills$/i.test(canonical) ||
+        /while in the Presence of your Companion$/i.test(canonical))) return result([], 'unsupported');
   if (opts?.game === 'poe2' && /^Pain Attunement$/i.test(canonical)) {
     return result([mkMod('CritDamageBonusLowLifeMore', 'BASE', 30, source), mkMod('CritDamageBonusFullLifeMore', 'BASE', -30, source)], 'matched', 'handwritten-common');
   }
-  if (opts?.game !== 'poe1' && /while in the Presence of your Companion$/i.test(canonical)) return result([], 'unsupported');
   const bondedMatch = canonical.match(/^Bonded:\s*(.+)$/i);
   if (bondedMatch) {
     if (!opts?.allowBonded) return result([], 'ignored');
