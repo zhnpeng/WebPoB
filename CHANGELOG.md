@@ -1,3 +1,7 @@
+## v0.6.6 - 2026-12-07
+
+- Overhaul PoE 1 & PoE 2 EHP/MaxHit mitigation, fix PoE 2 non-hit skill/crit defaults, shield attacks, support mana multipliers, Minion Pact, Spirit Walker Idolatry resists, PoE 1 armour move penalties, CwC/CoC/Energy Blade socket quality, harden Oracle/matrix regression gates (2,143 probes), and fix PoE 1 Timeless Jewel Finder timeouts and SW body-abort handling.
+
 ## v0.6.5 - 2026-12-07
 
 - PoE 1 & PoE 2 calculation accuracy hardening driving CombinedDPS P95 to 4.8% and HitDPS P95 to 4.9% across 391 community builds (General's Cry, Winter Orb, Holy Relic, Champion, Stormblast Mine, PoE 2 Warrior/Warcry/Curse/Whirlwind/Blazing Critical/Gemling mechanics), breakdown math & trilingual localization invariant suites, and batched LuaJIT oracle matrix scanner
