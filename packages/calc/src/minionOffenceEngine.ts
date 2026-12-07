@@ -319,6 +319,7 @@ export interface MinionGroupOffenceResult {
   effLevel: number;
   levelDamageScale: number;
   activeCount: number;
+  cullMultiplier: number;
   perMinion: MinionPerEntityOffence;
   /** Count-multiplied total Minion group offence (stacking Hit/Impale/Poison + non-stacking Ignite/Bleed). */
   total: {
@@ -1047,6 +1048,14 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
         perMinionAilments.skillDot.totalDps,
     );
 
+  const cullPercent = game === 'poe1' && perMinionHitDps > 0
+    ? clamp(Math.max(
+      minionDb.max('CullPercent', flags, kwFlags) ?? 0,
+      minionDb.sum('BASE', 'CullPercent', flags, kwFlags),
+      minionDb.flag('CullingStrike', flags, kwFlags) ? 10 : 0,
+    ), 0, 90)
+    : 0;
+  const cullMultiplier = 100 / (100 - cullPercent);
   const totalHitDps = perMinionHitDps * activeCount;
   const totalImpaleDps = perMinionImpaleDps * activeCount;
   const totalGroupDps =
@@ -1059,6 +1068,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     effLevel,
     levelDamageScale,
     activeCount,
+    cullMultiplier,
     perMinion: {
       damageByType,
       averageHit: round2(avgHitWithCrit),
@@ -1073,7 +1083,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       bleedDps: perMinionAilments.bleed.totalDps,
       igniteDps: perMinionAilments.ignite.totalDps,
       skillDotDps: perMinionAilments.skillDot.totalDps,
-      totalDps: round2(game === 'poe1' && input.skillData?.minionShowAverage ? avgHitWithCrit : perMinionTotalDps),
+      totalDps: round2((game === 'poe1' && input.skillData?.minionShowAverage ? avgHitWithCrit : perMinionTotalDps) * cullMultiplier),
     },
     total: {
       hitDps: round2(totalHitDps),
@@ -1082,7 +1092,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       bleedDps: round2(totalBleedDps),
       igniteDps: round2(totalIgniteDps),
       skillDotDps: round2(totalSkillDotDps),
-      totalDps: round2(totalGroupDps),
+      totalDps: round2(totalGroupDps * cullMultiplier),
     },
     ailments: perMinionAilments,
   };

@@ -261,9 +261,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
   }
   const gemSocketColorByInstance = new Map<string, string>();
   if (build.game === 'poe1' && slotSocketColors.length > 0) {
-    const socketGroups = mainGroup.gems.some(gem => gem.fromItem)
-      ? build.skills.filter(group => group.enabled && group.slot === mainGroup.slot)
-      : [mainGroup];
+    const socketGroups = build.skills.filter(group => group.slot === mainGroup.slot);
     let sockCursor = 0;
     for (const group of socketGroups) {
       for (const gm of group.gems) {

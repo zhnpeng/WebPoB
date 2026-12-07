@@ -75,3 +75,42 @@ POE1_P95_MELEE_BENCHMARKS.push(
     ),
   },
 );
+
+POE1_P95_MELEE_BENCHMARKS.push(
+  {
+    id: 'poe1_p95_minion_guardian_party_culling',
+    title: 'PoE 1 minions receive Animate Guardian and party buffs and apply culling to combined DPS',
+    game: 'poe1',
+    xml: build(
+      group(gem('SummonHolyRelicAltX', 'Summon Holy Relic of Conviction', 'skillMinion="HolyLivingRelic" skillMinionSkill="1"')) +
+      group(gem('LancingSteelAltX', 'Lancing Steel of Spraying')) +
+      group(gem('AnimateGuardian', 'Animate Guardian', 'skillMinion="AnimatedArmour" skillMinionItemSet="2"'), 'slot="Helmet"'),
+      sword(1) + `<Item id="2">Rarity: UNIQUE
+Kingmaker
+Despot Axe
+Implicits: 0
+300% increased Physical Damage
+nearby Allies have Culling Strike
+nearby Allies have +50% to Critical Strike Multiplier</Item>`, mainHand,
+    ).replace('</Items>', '<ItemSet id="2"><Slot name="Weapon 1" itemId="2"/></ItemSet></Items>')
+      .replace('</PathOfBuilding>', `<Party destination="All"><ImportedBuffs name="Aura">otherEffects
+Kingmaker|100|50|Kingmaker|CritMultiplier|BASE|-|-|-
+Kingmaker|100|10|Kingmaker|CullPercent|MAX|-|-|-
+---
+</ImportedBuffs></Party></PathOfBuilding>`),
+  },
+  {
+    id: 'poe1_p95_matching_socket_quality_offset',
+    title: 'PoE 1 matching socket quality follows gem position across linked groups in one item',
+    game: 'poe1',
+    xml: build(
+      group(gem('Fireball', 'Fireball'), 'slot="Body Armour"') +
+      group(gem('Cyclone', 'Cyclone') + gem('SupportBrutality', 'Brutality'), 'slot="Body Armour"'),
+      sword(1) + `<Item id="2">Rarity: NORMAL
+Simple Robe
+Sockets: R R-B
+Implicits: 0
+</Item>`, mainHand + '<Slot name="Body Armour" itemId="2"/>',
+    ).replace('mainSocketGroup="1"', 'mainSocketGroup="2"'),
+  },
+);
