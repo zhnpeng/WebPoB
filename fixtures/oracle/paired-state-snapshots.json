@@ -1,0 +1,62 @@
+{
+  "revisions": {
+    "poe1": "55021d35f0c4c60a34a5abc3408966fe219a4174",
+    "poe2": "97b8e1d340ec2a498ac15818885033a1c6370236"
+  },
+  "snapshots": [
+    {
+      "id": "spectre",
+      "fixture": "poe1_spectre_naval_officer_warlord",
+      "find": "enabled=\"true\" skillMinion=\"Metadata/Monsters/LeagueAzmeri/SpecialCorpses/",
+      "replace": "enabled=\"false\" skillMinion=\"Metadata/Monsters/LeagueAzmeri/SpecialCorpses/",
+      "modifiedState": "before",
+      "before": 117.357387,
+      "after": 203.354802
+    },
+    {
+      "id": "animateGuardianItemSet",
+      "fixture": "poe1_animate_guardian_kingmaker_tyrant",
+      "find": " skillMinionItemSet=\"2\"",
+      "replace": "",
+      "modifiedState": "before",
+      "before": 126.506561,
+      "after": 226.229705
+    },
+    {
+      "id": "enemyEvasion",
+      "fixture": "poe1_tornado_shot_gloves_secondary_proj",
+      "find": "<ConfigSet id=\"1\"/>",
+      "replace": "<ConfigSet id=\"1\"><Input name=\"enemyEvasion\" number=\"40000\"/></ConfigSet>",
+      "modifiedState": "after",
+      "before": 551.93428,
+      "after": 198.606613
+    },
+    {
+      "id": "skillPart",
+      "fixture": "poe1_tornado_shot_gloves_secondary_proj",
+      "find": "skillPart=\"2\"",
+      "replace": "skillPart=\"1\"",
+      "modifiedState": "before",
+      "before": 137.98357,
+      "after": 551.93428
+    },
+    {
+      "id": "weaponSet",
+      "fixture": "poe2_weapon_set2_passives_swap",
+      "find": "useSecondWeaponSet=\"true\"",
+      "replace": "useSecondWeaponSet=\"false\"",
+      "modifiedState": "before",
+      "before": 124.833333,
+      "after": 149.8
+    },
+    {
+      "id": "frenzyCharges",
+      "fixture": "poe1_frenzy_charge_scaling_ranger_la",
+      "find": "useFrenzyCharges\" boolean=\"true\"",
+      "replace": "useFrenzyCharges\" boolean=\"false\"",
+      "modifiedState": "before",
+      "before": 72.533016,
+      "after": 156.519169
+    }
+  ]
+}

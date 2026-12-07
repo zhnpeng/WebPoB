@@ -31,6 +31,8 @@ interface Options {
   limit?: number;
   out?: string;
   mdOut?: string;
+  baseline?: string;
+  writeBaseline?: string;
 }
 
 export interface Effect {
@@ -310,10 +312,15 @@ function supportProbes(game: GameId, catalog: Catalog, gems: Map<string, MatrixG
     .flatMap(name => get(name) ?? []);
   const candidates = [...new Set([...canonical, ...values.filter(({ entry, effect }) =>
     entry.cat === 'active' && effect.gemId && (entry.bd || entry.am || entry.mb))])];
-  return SUPPORTS[game].map(name => {
-    const probe: Probe = { id: `support-${game}-${normalize(name)}`, name, game, mode: 'supports', pattern: 'Linked support effects' };
+  const fixed = SUPPORTS[game].map(name => ({
+    name, id: normalize(name), support: name === 'Spellslinger' ? get(name) : names.get(`support/${normalize(name)}`),
+  }));
+  const covered = new Set(fixed.map(({ support }) => support?.entry.id));
+  const discovered = values.filter(gem => gem.entry.cat === 'support' && !covered.has(gem.entry.id))
+    .map(support => ({ name: support.entry.en, id: `catalog-${support.entry.id}`, support }));
+  return [...fixed, ...discovered].map(({ name, id, support }) => {
+    const probe: Probe = { id: `support-${game}-${id}`, name, game, mode: 'supports', pattern: 'Linked support effects' };
     const slinger = name === 'Spellslinger' && game === 'poe1';
-    const support = slinger ? get(name) : names.get(`support/${normalize(name)}`);
     const trigger = slinger || (game === 'poe1' && name.startsWith('Cast '));
     if (!support || (support.entry.cat !== 'support' && !slinger)) {
       return { ...probe, skip: 'Support absent in the current catalog' };
@@ -577,6 +584,70 @@ interface Result {
   differences?: Difference[];
 }
 
+type BaselineProbe = Pick<Result, 'id' | 'game' | 'mode' | 'status'> & {
+  metrics: Partial<Record<Metric, Pick<Difference, 'relative' | 'gap' | 'comparison'> & { absolute: number }>>;
+};
+
+export function baselineProbe(row: Result): BaselineProbe {
+  return {
+    id: row.id, game: row.game, mode: row.mode, status: row.status,
+    metrics: Object.fromEntries((row.differences ?? []).map(diff => [diff.metric, {
+      absolute: Math.abs(diff.signedAbsolute),
+      relative: diff.relative === null ? null : Math.abs(diff.relative),
+      gap: diff.gap,
+      comparison: diff.comparison,
+    }])),
+  };
+}
+
+function unavailable(probe: BaselineProbe): boolean {
+  return probe.status === 'ORACLE_SKIPPED' || probe.status === 'ERROR';
+}
+
+export function compareBaseline(previous: BaselineProbe[], current: BaselineProbe[]): string[] {
+  const failures: string[] = [];
+  const pinned = new Map(previous.map(probe => [probe.id, probe]));
+  const seen = new Set<string>();
+  if (pinned.size !== previous.length) failures.push('Duplicate probe IDs in baseline');
+  for (const probe of current) {
+    if (seen.has(probe.id)) failures.push(`${probe.id}: duplicate result`);
+    seen.add(probe.id);
+    const before = pinned.get(probe.id);
+    if (unavailable(probe)) {
+      if (before?.status !== probe.status) failures.push(`${probe.id}: new ${probe.status}`);
+      continue;
+    }
+    if ((!before || unavailable(before)) && probe.status !== 'PASS') {
+      failures.push(`${probe.id}: new ${probe.status}`);
+      continue;
+    }
+    if (!before || unavailable(before)) continue;
+    for (const [metric, old] of Object.entries(before.metrics)) {
+      const next = probe.metrics[metric as Metric];
+      if (!next || next.comparison !== old.comparison) {
+        failures.push(`${probe.id} ${metric}: comparison changed or disappeared`);
+        continue;
+      }
+      if (!old.gap && next.gap || old.gap !== 'ZERO_VS_NONZERO' && next.gap === 'ZERO_VS_NONZERO') {
+        failures.push(`${probe.id} ${metric}: new ${next.gap}`);
+        continue;
+      }
+      if (old.gap && !next.gap) continue;
+      const relativeWorsened = old.relative !== null && next.relative !== null &&
+        next.relative > old.relative * 1.01 + 1e-10;
+      const pointsWorsened = next.absolute > old.absolute + (next.comparison === 'support-factor' ? 0.005 : 0.5) + 1e-10;
+      if (relativeWorsened || pointsWorsened) failures.push(`${probe.id} ${metric}: deviation increased`);
+    }
+    for (const [metric, next] of Object.entries(probe.metrics)) {
+      if (next.gap && !(metric in before.metrics)) failures.push(`${probe.id} ${metric}: new ${next.gap}`);
+    }
+  }
+  for (const probe of previous) {
+    if (!seen.has(probe.id)) failures.push(`${probe.id}: baseline probe disappeared`);
+  }
+  return failures;
+}
+
 export function evaluate(probe: Probe, records: Map<string, OracleRecord>): Result {
   const { id, game, mode, name, pattern, xml } = probe;
   const row = { id, game, mode, name, pattern };
@@ -679,10 +750,11 @@ async function runLua(upstream: Awaited<ReturnType<typeof upstreamPaths>>, arg: 
   return stdout.slice(begin + start.length, end).trim().split('\n').filter(Boolean);
 }
 
-async function runChunk(upstream: Awaited<ReturnType<typeof upstreamPaths>>, probes: Probe[], dir: string) {
-  const files = probes.flatMap(probe => [
-    { id: probe.id, xml: probe.xml! }, ...(probe.baseline ? [probe.baseline] : []),
-  ]);
+async function runChunk(
+  upstream: Awaited<ReturnType<typeof upstreamPaths>>,
+  files: Array<{ id: string; xml: string }>,
+  dir: string,
+) {
   await mkdir(dir, { recursive: true });
   const manifest = path.join(dir, 'manifest.tsv');
   const paths = await Promise.all(files.map(async ({ id, xml }, index) => {
@@ -728,12 +800,17 @@ export function parseOptions(args: string[]): Options {
       case '--concurrency': options.concurrency = positiveInt(value, flag); break;
       case '--out':
       case '--md-out':
+      case '--baseline':
+      case '--write-baseline':
         if (!value || value.startsWith('--')) throw new Error(`${flag} requires a path`);
-        options[flag === '--out' ? 'out' : 'mdOut'] = value;
+        const key = { '--out': 'out', '--md-out': 'mdOut', '--baseline': 'baseline', '--write-baseline': 'writeBaseline' } as const;
+        options[key[flag]] = value;
         break;
       default: throw new Error(`Unknown option ${flag}`);
     }
   }
+  if ((options.baseline || options.writeBaseline) && options.limit) throw new Error('Baseline runs require complete cohorts');
+  if (options.baseline && options.writeBaseline) throw new Error('Choose --baseline or --write-baseline');
   return options;
 }
 
@@ -812,7 +889,7 @@ function markdown(report: { runtimeSeconds: number; coverage: Array<ReturnType<t
 async function main() {
   const args = process.argv.slice(2);
   if (args.includes('--help') || args.includes('-h')) {
-    console.log('pnpm oracle:matrix [--game poe1|poe2|both] [--mode skills|supports|mechanics|all] [--limit N] [--concurrency N] [--out PATH] [--md-out PATH]');
+    console.log('pnpm oracle:matrix [--game poe1|poe2|both] [--mode skills|supports|mechanics|all] [--limit N] [--concurrency N] [--out PATH] [--md-out PATH] [--baseline PATH | --write-baseline PATH]');
     return;
   }
   const options = parseOptions(args);
@@ -848,7 +925,20 @@ async function main() {
       }
     }
     const tasks = plans.map(({ game, probes, upstream }) => {
-      const runnable = probes.filter(probe => probe.xml);
+      const runnable: Array<{ id: string; xml: string }> = [];
+      const sharedBaselines = new Map<string, NonNullable<Probe['baseline']>>();
+      for (const probe of probes) {
+        if (!probe.xml) continue;
+        runnable.push({ id: probe.id, xml: probe.xml });
+        if (!probe.baseline) continue;
+        const cached = sharedBaselines.get(probe.baseline.xml);
+        if (cached) {
+          probe.baseline = cached;
+        } else {
+          sharedBaselines.set(probe.baseline.xml, probe.baseline);
+          runnable.push(probe.baseline);
+        }
+      }
       const chunks = Math.min(options.concurrency, runnable.length);
       return Array.from({ length: chunks }, (_, index) => () => runChunk(upstream,
         runnable.filter((_, probeIndex) => probeIndex % chunks === index), path.join(scratch, game, `batch-${index}`)));
@@ -865,6 +955,16 @@ async function main() {
     }));
     for (const worker of workers) if (worker.status === 'rejected') throw worker.reason;
     const results = plans.flatMap(({ probes }) => probes.map(probe => evaluate(probe, records)));
+    const probes = results.map(baselineProbe);
+    if (options.baseline) {
+      const pinned = JSON.parse(readFileSync(options.baseline, 'utf-8')) as { version: number; probes: BaselineProbe[] };
+      if (pinned.version !== 1 || !Array.isArray(pinned.probes) || !pinned.probes.length) throw new Error('Invalid matrix baseline');
+      const failures = compareBaseline(pinned.probes.filter(probe => games.includes(probe.game) && modes.includes(probe.mode)), probes);
+      if (failures.length) {
+        console.error(`Matrix baseline failed with ${failures.length} regressions:\n${failures.join('\n')}`);
+        process.exitCode = 1;
+      } else console.log('Matrix baseline passed');
+    }
     const coverage = plans.flatMap(({ game }) => modes.map(mode => ({
       game, mode, ...summarize(results.filter(row => row.game === game && row.mode === mode)),
     })));
@@ -873,7 +973,11 @@ async function main() {
       revisions: Object.fromEntries(plans.map(({ game, upstream }) => [game, upstream.revision])),
       summary: summarize(results), coverage, rankedGaps: rankGaps(results), results,
     };
+    const baseline = {
+      version: 1, revisions: report.revisions, probes,
+    };
     for (const [filename, output] of [
+      [options.writeBaseline, () => `{\n  "version": 1,\n  "revisions": ${JSON.stringify(baseline.revisions)},\n  "probes": [\n    ${baseline.probes.map(probe => JSON.stringify(probe)).join(',\n    ')}\n  ]\n}\n`],
       [options.out, () => `${JSON.stringify(report, null, 2)}\n`],
       [options.mdOut, () => markdown(report)],
     ] as const) {
