@@ -1,3 +1,7 @@
+## v0.6.8 - 2026-12-07
+
+- Fix PoE 1 Timeless Jewel Finder Glorious Vanity modId=0 scoring collision, add notable-first presets and catalogue ordering, add clear selected-affix UX and empty-criteria/minimum-score search guidance, auto-detect equipped Timeless Jewels (including explicit legacy conqueror notices), and distinguish small vs notable node matches.
+
 ## v0.6.7 - 2026-12-07
 
 - Fix PoE 2 international/CN official character import guidance and OAuth JSON import (including weapon sets, Ring 3, charms, passive jewels, and strict payload validation); fix PoE 1 character-window #tag/realm=pc URLs, 429/Cloudflare error prioritization, and proxy edge-cache JSON validation.
