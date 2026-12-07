@@ -2395,7 +2395,9 @@ function computeGroupOffence(
         activeNameLower,
         speed: displaySpeed,
         baseSpeed: displaySpeed > 0 ? speedBreakdownMeta.effectiveBaseSpeed : 0,
-        speedBreakdownMeta: displaySpeed > 0 ? speedBreakdownMeta : undefined,
+        speedBreakdownMeta: isPoe1InstantBuffDisplayZeroSpeed
+          ? { ...speedBreakdownMeta, zeroSpeedReason: 'instant_buff' }
+          : speedBreakdownMeta,
         hitChance,
         ...(accuracyRating !== undefined ? { accuracyRating } : {}),
         ...(effectiveEnemyEvasion !== undefined ? { enemyEvasion: effectiveEnemyEvasion } : {}),
