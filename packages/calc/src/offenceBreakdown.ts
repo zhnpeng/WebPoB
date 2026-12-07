@@ -456,6 +456,20 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       noteZh = '0 /s：当前战弩弹药数为 0，无法射击';
       noteZhTw = '0 /s：目前戰弩彈藥數為 0，無法射擊';
       zeroSources.push({ source: overrideSrc, type: 'OVERRIDE', value: '0.00 /s' });
+    } else if (reason === 'zero_speed_modifier') {
+      overrideSrc = 'Speed Multiplier Reduced to 0%';
+      noteEn = '0 /s: Attack/Cast speed multiplier reduced to 0%';
+      noteZh = '0 /s：攻击/施法速度倍率被降低至 0%';
+      noteZhTw = '0 /s：攻擊/施放速度倍率被降低至 0%';
+      zeroSources.push({ source: overrideSrc, type: 'OVERRIDE', value: '0%' });
+      const zeroMoreSources = speedMeta.hollowFormMeta
+        ? speedMeta.hollowFormMeta.moreSources
+            .filter((s) => s.value <= -100)
+            .map((s) => ({ source: s.source, type: 'MORE' as ModType, value: round1(s.value) }))
+        : skillDb
+            .calcStat(speedMeta.speedStatNames, speedMeta.speedMoreQueryFlags, kwFlags)
+            .sources.filter((s) => s.type === 'MORE' && typeof s.value === 'number' && s.value <= -100);
+      zeroSources.push(...zeroMoreSources);
     } else if (reason === 'zero_action_speed') {
       overrideSrc = 'Action Speed Frozen';
       noteEn = '0 /s: Action Speed reduced to 0%';
@@ -480,21 +494,15 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       noteZhTw: noteZhTw,
       base: 0,
       incPct: 0,
-      moreMultiplier: reason === 'zero_action_speed' ? 0 : 1,
+      moreMultiplier: reason === 'zero_action_speed' || reason === 'zero_speed_modifier' ? 0 : 1,
       total: 0,
       sources: dedupeSources(zeroSources),
     });
   } else if (speedMeta?.triggerKind && speedMeta.triggerRate !== undefined) {
     const trigLabelEn = speedMeta.triggerLabel ?? 'Triggered Skill';
     const trigRateStr = round2(speed).toFixed(2);
-    const trigNameZhMap: Record<NonNullable<SpeedBreakdownMeta['triggerKind']>, [string, string]> = {
-      snipe: ['狙击引导', '狙擊引導'],
-      cws: ['晕眩时施放', '暈眩時施放'],
-      coc: ['暴击时施放', '暴擊時施放'],
-      hollow_focus: ['虚空钟灵', '空無專注'],
-      hollow_resonance: ['虚空和鸣', '空無共鳴'],
-    };
-    const [trigZh, trigZhTw] = trigNameZhMap[speedMeta.triggerKind];
+    const trigZh = speedMeta.triggerLabelZh ?? trigLabelEn;
+    const trigZhTw = speedMeta.triggerLabelZhTw ?? trigZh;
     rows.push({
       label: speedLabelEn,
       labelZh: speedLabelZh,

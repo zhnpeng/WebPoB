@@ -2396,7 +2396,15 @@ function computeGroupOffence(
         speed: displaySpeed,
         baseSpeed: displaySpeed > 0 ? speedBreakdownMeta.effectiveBaseSpeed : 0,
         speedBreakdownMeta: isPoe1InstantBuffDisplayZeroSpeed
-          ? { ...speedBreakdownMeta, zeroSpeedReason: 'instant_buff' }
+          ? {
+              ...speedBreakdownMeta,
+              triggerKind: undefined,
+              triggerLabel: undefined,
+              triggerLabelZh: undefined,
+              triggerLabelZhTw: undefined,
+              triggerRate: undefined,
+              zeroSpeedReason: 'instant_buff',
+            }
           : speedBreakdownMeta,
         hitChance,
         ...(accuracyRating !== undefined ? { accuracyRating } : {}),

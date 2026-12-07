@@ -11335,6 +11335,131 @@ Implicits: 2
         ]),
       );
       expect(hfRow.sources.some((s) => s.source === 'Weapon Base APS')).toBe(false);
+
+      // 7j. Cast while Channelling & Spellslinger use localized replacement trigger rates (no self-cast leakage)
+      const cwcRes = calculateBuild({
+        ...cwsBase,
+        tree: { ...cwsBase.tree, allocatedNodeIds: [] },
+        items: {},
+        equipped: {},
+        mainSkillGroupId: 'sg_cwc',
+        skills: [
+          {
+            id: 'sg_cwc',
+            label: 'CwC Arc',
+            enabled: true,
+            gems: [
+              { instanceId: 'arc_cwc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true },
+              { instanceId: 'cwc', gemId: 'poe1_supportcastwhilechannelling', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        config: { ...cwsBase.config, customMods: '80% increased Cast Speed' },
+      });
+      const cwcRow = cwcRes.breakdowns.find((r) => r.label === 'Cast Speed')!;
+      expect(cwcRow.incPct).toBe(0);
+      expect(cwcRow.moreMultiplier).toBe(1);
+      expect(cwcRow.note).toContain('Replacement Trigger Rate');
+      expect(cwcRow.noteZh).toContain('吟唱时施放');
+      expect(cwcRow.sources).toEqual([
+        expect.objectContaining({ source: 'Trigger Rate: Cast while Channelling', type: 'OVERRIDE' }),
+      ]);
+
+      const wandItem: Item = {
+        id: 'ss_wand',
+        name: 'Spark Wand',
+        baseName: 'Imbued Wand',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        weaponStats: { weaponType: 'Wand', twoHanded: false, physicalMin: 20, physicalMax: 40, attacksPerSecond: 1.6, critChance: 8 },
+        implicits: [],
+        explicits: [],
+      };
+      const ssRes = calculateBuild({
+        ...cwsBase,
+        tree: { ...cwsBase.tree, allocatedNodeIds: [] },
+        items: { ss_wand: wandItem },
+        equipped: { 'Weapon 1': 'ss_wand' },
+        mainSkillGroupId: 'sg_ss',
+        skills: [
+          {
+            id: 'sg_ss',
+            label: 'Spellslinger Arc',
+            enabled: true,
+            gems: [
+              { instanceId: 'arc_ss', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true },
+              { instanceId: 'ss', gemId: 'poe1_supportspellslinger', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        config: { ...cwsBase.config, customMods: '70% increased Cast Speed' },
+      });
+      const ssRow = ssRes.breakdowns.find((r) => r.label === 'Cast Speed')!;
+      expect(ssRow.incPct).toBe(0);
+      expect(ssRow.moreMultiplier).toBe(1);
+      expect(ssRow.noteZh).toContain('法术节魔');
+      expect(ssRow.sources).toEqual([
+        expect.objectContaining({ source: 'Trigger Rate: Spellslinger', type: 'OVERRIDE' }),
+      ]);
+
+      // 7k. Zero speed multiplier (`100% less Attack Speed`) produces explicit zero-speed explanation
+      const zeroMultBuild = makeTsSpeedBuild({ tailwind: false, boots: false });
+      zeroMultBuild.config.customMods = '100% less Attack Speed';
+      const zeroMultRes = calculateBuild(zeroMultBuild);
+      const zeroMultRow = zeroMultRes.breakdowns.find((r) => r.label === 'Attack Speed')!;
+      expect(zeroMultRow.total).toBe(0);
+      expect(zeroMultRow.moreMultiplier).toBe(0);
+      expect(zeroMultRow.noteZh).toContain('速度倍率被降低至 0%');
+      expect(zeroMultRow.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'Speed Multiplier Reduced to 0%', type: 'OVERRIDE', value: '0%' }),
+          expect.objectContaining({ type: 'MORE', value: -100 }),
+        ]),
+      );
+
+      // 7l. Zero replacement trigger rate is NOT masked by a stale preliminary zero_action_speed reason
+      const zeroCocSword: Item = {
+        id: 'coc_sw',
+        name: 'Foil',
+        baseName: 'Jewelled Foil',
+        rarity: 'RARE',
+        slotType: 'Weapon 1',
+        quality: 0,
+        weaponStats: { weaponType: 'Sword', twoHanded: false, physicalMin: 20, physicalMax: 40, attacksPerSecond: 1.6, critChance: 5.5 },
+        implicits: [],
+        explicits: [],
+      };
+      const zeroCocRes = calculateBuild({
+        ...cwsBase,
+        tree: { ...cwsBase.tree, allocatedNodeIds: [] },
+        items: { coc_sw: zeroCocSword },
+        equipped: { 'Weapon 1': 'coc_sw' },
+        mainSkillGroupId: 'sg_zcoc',
+        skills: [
+          {
+            id: 'sg_zcoc',
+            label: 'CoC Arc',
+            enabled: true,
+            mainActiveSkillIndex: 1,
+            gems: [
+              { instanceId: 'arc_zcoc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true },
+              { instanceId: 'cyc_zcoc', gemId: 'poe1_cyclone', level: 20, quality: 0, enabled: true },
+              { instanceId: 'coc_zcoc', gemId: 'poe1_supportcastoncriticalstrike', level: 20, quality: 0, enabled: true },
+            ],
+          },
+        ],
+        config: {
+          ...cwsBase.config,
+          customMods: '100% reduced Action Speed\nNever deal Critical Strikes',
+        },
+      });
+      const zeroCocRow = zeroCocRes.breakdowns.find((r) => r.label === 'Cast Speed')!;
+      expect(zeroCocRow.total).toBe(0);
+      expect(zeroCocRow.note).toContain('Replacement Trigger Rate: 0.00 /s');
+      expect(zeroCocRow.sources).toEqual([
+        expect.objectContaining({ source: 'Trigger Rate: Cast on Critical Strike', type: 'OVERRIDE', value: '0.00 /s' }),
+      ]);
     });
   });
 });
