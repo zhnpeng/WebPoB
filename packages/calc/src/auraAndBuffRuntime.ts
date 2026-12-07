@@ -125,6 +125,7 @@ export interface WatchersEyeEvaluatedLine {
 
 export interface AuraAndWatchersEyeContext {
   build: Build;
+  companionPresenceGroups?: Build['skills'];
   playerDb: ModDB;
   /** Optional separate Minion ModDB (a fresh ModDB is created if omitted). */
   minionDb?: ModDB;
@@ -581,6 +582,7 @@ export interface CandidateAura {
   slotName?: string;
   socketIndex: number;
   isAuraCurse: boolean;
+  ignoresCurseLimit?: boolean;
 }
 
 /**
@@ -1237,6 +1239,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     let blessingEffectPct = 0;
     let groupCurseEffectInc = 0;
     let groupCurseEffectMoreMult = 1;
+    let groupCursesIgnoreLimit = false;
     let groupHasBonechill = false;
     let groupBonechillColdTakenInc = 0;
     let groupSkitterbotAilmentEffectInc = 0;
@@ -1419,6 +1422,14 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
                   (groupSupportedGemLevelByTag.get(reqTag) ?? 0) + cm.value,
                 );
               }
+            }
+          }
+        }
+        if (supDef.compiledMods?.some((mod) => mod.name === 'CursesIgnoreCurseLimit' && mod.value === true)) {
+          groupCursesIgnoreLimit = true;
+          for (const mod of supDef.compiledMods) {
+            if (mod.name === 'CurseEffect' && mod.type === 'MORE' && typeof mod.value === 'number') {
+              groupCurseEffectMoreMult *= 1 + mod.value / 100;
             }
           }
         }
@@ -1966,6 +1977,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           slotName: group.slot,
           socketIndex: Math.min(gemIdx + 1, 8),
           isAuraCurse: groupHasBlasphemy || tags.has('aura'),
+          ignoresCurseLimit: groupCursesIgnoreLimit,
         };
 
         const prev = deduped.get(def.id);

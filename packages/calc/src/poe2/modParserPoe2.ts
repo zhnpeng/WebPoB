@@ -1036,6 +1036,13 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('CurseActivationDelay', 'MORE', 100, src)],
   },
 
+  {
+    pattern: /^Attacks with this Weapon have Added (Physical|Fire|Cold|Lightning|Chaos) Damage equal to (\d+(?:\.\d+)?)% to (\d+(?:\.\d+)?)% of maximum Mana$/i,
+    build: (m, src) => [
+      mkMod(`Weapon${m[1]![0]!.toUpperCase() + m[1]!.slice(1).toLowerCase()}MinFromMana`, 'BASE', Number(m[2]), src),
+      mkMod(`Weapon${m[1]![0]!.toUpperCase() + m[1]!.slice(1).toLowerCase()}MaxFromMana`, 'BASE', Number(m[3]), src),
+    ],
+  },
   // The granted Bloodbarrier skill takes both values from the equipped modifier.
   {
     pattern: /^Inflict Corrupted Blood for (\d+(?:\.\d+)?) seconds on Block, dealing (\d+(?:\.\d+)?)% of\s+your maximum Life as Physical damage per second$/i,

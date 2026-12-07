@@ -23,6 +23,62 @@ function buildFor(id: string) {
 }
 
 describe('PoE 2 Warrior damage mechanics', () => {
+  it('scales the equipped weapon’s added damage with maximum Mana', () => {
+    const build = buildFor('weapon_mana_damage');
+    const cold = calculateBuild(build).offence.damageByType.Cold.average;
+    build.config.customMods = '+200 to maximum Mana';
+    expect(calculateBuild(build).offence.damageByType.Cold.average).toBeGreaterThan(cold);
+  });
+
+  it('keeps an active curse aura ahead of a competing Hex', () => {
+    const build = buildFor('curse_aura_priority');
+    const auraDps = calculateBuild(build).offence.totalDps;
+    build.skills[1]!.enabled = false;
+    expect(calculateBuild(build).offence.totalDps).toBeGreaterThan(auraDps);
+  });
+
+  it('uses the available mark slot for the highest-priority Mark', () => {
+    const build = buildFor('mark_priority');
+    const marked = calculateBuild(build);
+    expect(marked.offence.offenceSummary?.dominantEnemyDamageTakenPct ?? 0).toBe(0);
+    build.skills[1]!.enabled = false;
+    expect(calculateBuild(build).offence.offenceSummary?.dominantEnemyDamageTakenPct).toBe(18);
+  });
+
+  it('applies a supported limit-exempt Hex alongside a regular Hex', () => {
+    const build = buildFor('additional_hex');
+    const both = calculateBuild(build).offence.totalDps;
+    build.skills.flatMap((group) => group.gems).find((gem) => gem.gemId === 'poe2_elementalweakness')!.enabled = false;
+    expect(calculateBuild(build).offence.totalDps).toBeLessThan(both);
+  });
+
+  it('uses the talisman weapon set to average a Ferocious Roar-triggered Infernal Cry', () => {
+    const build = buildFor('warcry_cooldown_recovery');
+    build.config.customMods = '';
+    build.skills[1]!.gems.unshift({
+      instanceId: 'roar', gemId: 'poe2_ferociousroar', enabled: true, level: 20, quality: 40,
+    });
+    build.items.talisman = {
+      id: 'talisman', name: 'Familial Talisman', baseName: 'Familial Talisman', rarity: 'NORMAL',
+      slotType: 'Weapon 1 Swap', quality: 0, implicits: [], explicits: [],
+    };
+    build.equipped['Weapon 1 Swap'] = 'talisman';
+    const withTalisman = calculateBuild(build).offence.damageByType.Fire.average;
+    delete build.equipped['Weapon 1 Swap'];
+    expect(calculateBuild(build).offence.damageByType.Fire.average).toBeLessThan(withTalisman);
+  });
+
+  it('rounds Predator’s Mark effect before multiplying by the companion limit', () => {
+    const build = buildFor('predators_mark_companion');
+    const companion = build.skills.find((group) => group.gems.some((gem) => gem.gemId === 'poe2_hyenacackle'))!;
+    companion.gems[0]!.fromItem = true;
+    expect(calculateBuild(build).offence.offenceSummary?.dominantEnemyDamageTakenPct).toBe(24);
+    build.config.customMods = '20% increased Effect of your Marks';
+    expect(calculateBuild(build).offence.offenceSummary?.dominantEnemyDamageTakenPct).toBe(32);
+    companion.enabled = false;
+    expect(calculateBuild(build).offence.offenceSummary?.dominantEnemyDamageTakenPct ?? 0).toBe(0);
+  });
+
   it('rolls Lucky damage only while its enemy condition is satisfied', () => {
     const build = buildFor('lucky_low_life');
     const lucky = calculateBuild(build).offence.averageHit;

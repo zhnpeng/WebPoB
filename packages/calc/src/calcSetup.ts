@@ -1075,6 +1075,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
   if (build.game === 'poe2') db.setCondition('GemlingQuality', db.flag('GemlingQuality'));
   const auraEval = evaluateAurasAndWatchersEye({
     build: { ...build, skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary') },
+    companionPresenceGroups: build.game === 'poe2' ? build.skills : undefined,
     playerDb: db,
     minionDb: auraMinionDb,
     enemyDb: auraEnemyDb,
