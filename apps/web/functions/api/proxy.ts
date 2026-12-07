@@ -265,6 +265,20 @@ function withFreshCacheHitHeaders(cached: Response): Response {
   return new Response(cached.body, { status: cached.status, headers: hitHeaders });
 }
 
+function isCacheableCharacterWindowBody(body: string, contentType: string | null): boolean {
+  if (/^text\/html\b/i.test(contentType ?? '')) return false;
+  const trimmed = body.trim();
+  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) return false;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (parsed === null || typeof parsed !== 'object') return false;
+    if (!Array.isArray(parsed) && Boolean((parsed as Record<string, unknown>).error)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const onRequest = async (context: {
   request: Request;
   waitUntil?: (promise: Promise<unknown>) => void;
@@ -471,7 +485,7 @@ export const onRequest = async (context: {
   // Check Cloudflare Edge Cache first so popular share links return in <50ms without hitting upstream
   const cacheUrl = new URL(reqUrl);
   const characterWindow = isCharacterWindow(targetUrl);
-  // Ignore cached character-window responses created before the HTML check.
+  // Ignore cached character-window responses created before strict JSON validation.
   if (characterWindow) cacheUrl.pathname += '/character-json';
   const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
   if (edgeCache) {
@@ -499,10 +513,8 @@ export const onRequest = async (context: {
   const upstreamChallenge = upstream.headers.get('cf-mitigated')?.trim()
     ? 'cloudflare'
     : undefined;
-  const characterHtml = characterWindow && (
-    /^text\/html\b/i.test(contentType ?? '') || /^\s*<(?:!doctype\s+html|html)\b/i.test(body)
-  );
-  const isCacheable = upstream.status === 200 && body.length > 0 && !characterHtml && !upstreamChallenge;
+  const characterValidJson = !characterWindow || isCacheableCharacterWindowBody(body, contentType);
+  const isCacheable = upstream.status === 200 && body.length > 0 && characterValidJson && !upstreamChallenge;
   const response = new Response(body, {
     status: upstream.status,
     headers: {

@@ -25,11 +25,23 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
         equipment: [
           { id: 'wand', inventoryId: 'Weapon', baseType: 'Attuned Wand' },
           { id: 'swap', inventoryId: 'Offhand2', baseType: 'Expert Plumed Focus' },
+          { id: 'ring-three', inventoryId: 'Ring3', baseType: 'Breach Ring', explicitMods: ['+35% to Chaos Resistance'] },
           { id: 'life', inventoryId: 'Flask', x: 0, baseType: 'Ultimate Life Flask' },
           { id: 'mana', inventoryId: 'Flask', x: 1, baseType: 'Ultimate Mana Flask' },
           { id: 'charm-one', inventoryId: 'Charms', x: 0, baseType: 'Thawing Charm' },
           { id: 'charm-two', inventoryId: 'Charm', x: 1, baseType: 'Grounding Charm' },
           { id: 'charm-three', inventoryId: 'Flask', x: 4, baseType: 'Dousing Charm' },
+        ],
+        jewels: [
+          {
+            id: 'jewel-zero',
+            name: 'Storm Shimmer',
+            baseType: 'Sapphire',
+            inventoryId: 'PassiveJewels',
+            frameType: 2,
+            x: 0,
+            explicitMods: ['12% increased Spell Damage', '+10% to Lightning Resistance'],
+          },
         ],
         skills: [{
           baseType: 'Uncut Skill Gem',
@@ -51,13 +63,15 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
         ascendancyId: 'Stormweaver',
         level: 86,
         tree: {
-          allocatedNodeIds: expect.arrayContaining([51000, 51001, 51002, 51003]),
+          allocatedNodeIds: expect.arrayContaining([51000, 51001, 51002, 51003, 26725]),
           weaponSet1NodeIds: [51002],
           weaponSet2NodeIds: [51003],
+          socketedJewels: { 26725: 'ggg_jewel-zero' },
         },
         equipped: {
           'Weapon 1': 'ggg_wand',
           'Weapon 2 Swap': 'ggg_swap',
+          'Ring 3': 'ggg_ring-three',
           'Flask 1': 'ggg_life',
           'Flask 2': 'ggg_mana',
           'Charm 1': 'ggg_charm-one',
@@ -66,6 +80,11 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
         },
       });
       expect(build.items.ggg_wand?.baseName).toBe('Attuned Wand');
+      expect(build.items['ggg_ring-three']?.baseName).toBe('Breach Ring');
+      expect(build.items['ggg_jewel-zero']?.explicits).toEqual([
+        '12% increased Spell Damage',
+        '+10% to Lightning Resistance',
+      ]);
       expect(build.skills).toHaveLength(2);
       expect(build.skills[0]?.gems).toMatchObject([
         { gemId: 'poe2_spark', level: 18, quality: 15 },
@@ -76,13 +95,15 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
       const xml = buildToPobXml(build);
       expect(xml).toContain('<WeaponSet1 nodes="51002"');
       expect(xml).toContain('<WeaponSet2 nodes="51003"');
+      expect(xml).toContain('<Slot name="Ring 3"');
+      expect(xml).toContain('<Socket nodeId="26725"');
       const { build: decoded } = importBuildFromCode(encodeBuildToPobCode(build));
       expect(decoded).toMatchObject({
         classId: 'Sorceress',
         ascendancyId: 'Stormweaver',
         level: 86,
         tree: {
-          allocatedNodeIds: expect.arrayContaining([51000, 51001]),
+          allocatedNodeIds: expect.arrayContaining([51000, 51001, 26725]),
           weaponSet1NodeIds: [51002],
           weaponSet2NodeIds: [51003],
         },
@@ -91,9 +112,31 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
         { gemId: 'poe2_spark', level: 18, quality: 15 },
         { gemId: 'poe2_sup_considered_casting' },
       ]);
+      expect(decoded.items[decoded.equipped['Ring 3']!]?.baseName).toBe('Breach Ring');
       expect(decoded.items[decoded.equipped['Charm 1']!]?.baseName).toBe('Thawing Charm');
+      const rtJewelId = decoded.tree.socketedJewels?.[26725];
+      expect(rtJewelId).toBeTruthy();
+      expect(decoded.items[rtJewelId!]?.baseName).toBe('Sapphire');
+      expect(decoded.items[rtJewelId!]?.explicits).toContain('12% increased Spell Damage');
     },
   );
+
+  it.each([
+    ['empty string', { game: 'poe2' as const, itemsJson: '   ' }],
+    ['empty object', { game: 'poe2' as const, itemsJson: '{}' }],
+    ['empty character wrapper', { game: 'poe2' as const, itemsJson: '{"character":{}}' }],
+    ['empty OAuth arrays', { game: 'poe2' as const, itemsJson: '{"character":{"passives":{},"equipment":[],"jewels":[],"skills":[]}}' }],
+    ['GGG API rate-limit error', { game: 'poe2' as const, itemsJson: '{"error":{"code":3,"message":"Rate limit exceeded"}}' }],
+    ['OAuth string error', { game: 'poe2' as const, itemsJson: '{"error":"invalid_token"}' }],
+    ['character nested error', { game: 'poe2' as const, itemsJson: '{"character":{"error":"Forbidden"}}' }],
+    ['unrelated JSON object', { game: 'poe2' as const, itemsJson: '{"name":"not-a-character","version":"1.0.0"}' }],
+    ['JSON array', { game: 'poe2' as const, itemsJson: '[]' }],
+    ['JSON primitive', { game: 'poe2' as const, itemsJson: '"hello"' }],
+    ['JSON null', { game: 'poe2' as const, itemsJson: 'null' }],
+    ['PoE 1 empty payloads with characterName', { game: 'poe1' as const, characterName: 'TypedName', passivesJson: '{}', itemsJson: '{}' }],
+  ])('rejects invalid character JSON payload (%s) before replacing an existing build', (_label, input) => {
+    expect(() => parseCharacterJsonToBuild(input)).toThrow();
+  });
 
   it('extractModStrings cleanly unwraps strings, objects, nested arrays, and drops non-string garbage', () => {
     const result = extractModStrings([

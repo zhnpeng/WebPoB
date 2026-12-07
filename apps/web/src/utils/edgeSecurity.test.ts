@@ -165,8 +165,11 @@ describe('Edge Function security boundaries', () => {
   it.each([
     ['text/html; charset=utf-8', '<title>Login</title>'],
     ['text/plain', '  <!DOCTYPE html><html>Login</html>'],
+    ['text/plain', '<title>Just a moment...</title>'],
     ['application/json', '<html>Login</html>'],
-  ])('skips edge caching of character-window HTML served as %s', async (contentType, body) => {
+    ['application/json', '{"error":{"code":3,"message":"Rate limit exceeded"}}'],
+    ['application/json', '{truncated'],
+  ])('skips edge caching of non-JSON or error character-window payloads served as %s (%s)', async (contentType, body) => {
     const put = vi.fn();
     vi.stubGlobal('caches', { default: { match: vi.fn().mockResolvedValue(undefined), put } });
     const fetchMock = vi.fn().mockResolvedValue(new Response(body, { headers: { 'Content-Type': contentType } }));
@@ -179,6 +182,22 @@ describe('Edge Function security boundaries', () => {
     expect(res.headers.get('Cache-Control')).toBe('no-store');
     expect(put).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ cf: { cacheTtl: 0 } }));
+  });
+
+  it('caches valid character-window JSON responses at the edge', async () => {
+    const put = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('caches', { default: { match: vi.fn().mockResolvedValue(undefined), put } });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response('{"hashes":[54447]}', { headers: { 'Content-Type': 'application/json; charset=utf-8' } }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const url = new URL('https://example.test/api/proxy');
+    url.searchParams.set('url', 'https://www.pathofexile.com/character-window/get-passive-skills');
+    const res = await proxyOnRequest({ request: new Request(url) });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toContain('public');
+    expect(put).toHaveBeenCalledTimes(1);
   });
 
   it('sets nosniff and sandbox CSP headers on Timeless R2 gateway responses', async () => {
