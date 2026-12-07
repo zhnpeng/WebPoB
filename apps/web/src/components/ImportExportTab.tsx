@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Check,
@@ -32,6 +32,7 @@ import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { importBuildInWorker } from '../workers/importPobWorkerClient';
 import { formatRemoteImportError } from '../utils/importErrors';
+import { formatCharacterImportError, getPoe2InternationalImportGuidance } from '../utils/characterImportErrorText';
 
 // ---------------------------------------------------------------------------
 // Curated Build Presets (validated against official PoE 1 3.30 / PoE 2 0.5 data)
@@ -1045,6 +1046,7 @@ export function ImportExportTab() {
   } = useWebPobStore();
 
   const [importInput, setImportInput] = useState('');
+  const importTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -1065,18 +1067,30 @@ export function ImportExportTab() {
   const [characterName, setCharacterName] = useState('');
   const [passivesJsonInput, setPassivesJsonInput] = useState('');
   const [itemsJsonInput, setItemsJsonInput] = useState('');
+  const [poe2JsonInput, setPoe2JsonInput] = useState('');
   const [jsonImportOpen, setJsonImportOpen] = useState(false);
   const [charMsg, setCharMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [charLoading, setCharLoading] = useState(false);
+  const isPoe2 = build.game === 'poe2';
+  const poe2Guidance = getPoe2InternationalImportGuidance(locale);
 
   const directJsonUrls = useMemo(() => {
-    if (!accountName.trim() || !characterName.trim()) return null;
+    if (isPoe2 || !accountName.trim() || !characterName.trim()) return null;
     return buildCharacterWindowUrls({
       realm,
       accountName,
       characterName,
     });
-  }, [realm, accountName, characterName]);
+  }, [isPoe2, realm, accountName, characterName]);
+
+  const focusImportTextarea = () => {
+    const textarea = importTextareaRef.current;
+    textarea?.focus({ preventScroll: true });
+    textarea?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      block: 'center',
+    });
+  };
 
   const shareCode = useMemo(() => encodeBuildToPobCode(build), [build]);
   const shareUrl = useMemo(() => {
@@ -1172,7 +1186,7 @@ export function ImportExportTab() {
         setMessage({
           ok: true,
           text:
-            uiText(locale, `已导入 WeGame 国服角色：${imported.name}（${imported.tree.allocatedNodeIds.length} 天赋点 / ${Object.keys(imported.equipped).length} 件装备 / ${imported.skills.length} 组技能）`, `Imported WeGame PoE 2 build: ${imported.name} (${imported.tree.allocatedNodeIds.length} passives / ${Object.keys(imported.equipped).length} items / ${imported.skills.length} skill groups)`),
+            uiText(locale, `已导入 WeGame 国服角色：${imported.name}（${imported.tree.allocatedNodeIds.length} 天赋点 / ${Object.keys(imported.equipped).length} 件装备 / ${imported.skills.length} 组技能）`, `Imported WeGame PoE 2 build: ${imported.name} (${imported.tree.allocatedNodeIds.length} passives / ${Object.keys(imported.equipped).length} items / ${imported.skills.length} skill groups)`, `已匯入 WeGame 國服角色：${imported.name}（${imported.tree.allocatedNodeIds.length} 點天賦 / ${Object.keys(imported.equipped).length} 件裝備 / ${imported.skills.length} 組技能）`),
         });
         setImportInput('');
         return;
@@ -1212,6 +1226,94 @@ export function ImportExportTab() {
       });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const installCharacterBuild = async (imported: ReturnType<typeof parseCharacterJsonToBuild>) => {
+    await replaceBuild(imported, { autoPickBestSkill: true });
+    const passives = imported.tree.allocatedNodeIds.length;
+    const items = Object.keys(imported.equipped).length;
+    setCharMsg({
+      ok: true,
+      text: uiText(
+        locale,
+        `已导入角色 ${imported.name}（${passives} 点天赋 / ${items} 件装备）`,
+        `Imported ${imported.name} (${passives} passives, ${items} items)`,
+        `已匯入角色 ${imported.name}（${passives} 點天賦 / ${items} 件裝備）`,
+      ),
+    });
+  };
+
+  const handleCharacterFetch = async () => {
+    setCharLoading(true);
+    setCharMsg(null);
+    try {
+      const effectiveProxy = corsProxyUrl.trim() || `${window.location.origin}/api/proxy`;
+      await Promise.all([
+        ensureOfficialDataLoaded(build.game),
+        ensureBuildCodecDataLoaded(build.game),
+        ensureSecondaryDataLoaded(build.game),
+      ]);
+      const imported = await fetchCharacterProfileBuild({
+        realm,
+        accountName,
+        characterName,
+        game: build.game,
+        corsProxyBase: effectiveProxy,
+      });
+      await installCharacterBuild(imported);
+    } catch (err) {
+      if (err instanceof CharacterImportError) {
+        const { text, openZeroProxy } = formatCharacterImportError(err, locale, build.game);
+        if (openZeroProxy) setJsonImportOpen(true);
+        setCharMsg({ ok: false, text });
+      } else {
+        setCharMsg({
+          ok: false,
+          text: uiText(locale, '角色拉取失败，请稍后重试。', 'Character fetch failed. Try again later.', '角色擷取失敗，請稍後重試。'),
+        });
+      }
+    } finally {
+      setCharLoading(false);
+    }
+  };
+
+  const handleCharacterJsonImport = async () => {
+    setCharMsg(null);
+    setCharLoading(true);
+    try {
+      await Promise.all([
+        ensureOfficialDataLoaded(build.game),
+        ensureBuildCodecDataLoaded(build.game),
+        ensureSecondaryDataLoaded(build.game),
+      ]);
+      const imported = parseCharacterJsonToBuild(isPoe2
+        ? { game: 'poe2', itemsJson: poe2JsonInput.trim() }
+        : {
+            game: 'poe1',
+            characterName: characterName.trim() || undefined,
+            passivesJson: passivesJsonInput.trim() || undefined,
+            itemsJson: itemsJsonInput.trim() || undefined,
+          });
+      await installCharacterBuild(imported);
+      if (isPoe2) {
+        setPoe2JsonInput('');
+      } else {
+        setPassivesJsonInput('');
+        setItemsJsonInput('');
+      }
+    } catch {
+      setCharMsg({
+        ok: false,
+        text: uiText(
+          locale,
+          '角色 JSON 导入失败。请确认已粘贴完整的角色 JSON。',
+          'Character JSON import failed. Check that you pasted the complete character JSON.',
+          '角色 JSON 匯入失敗。請確認已貼上完整的角色 JSON。',
+        ),
+      });
+    } finally {
+      setCharLoading(false);
     }
   };
 
@@ -1263,11 +1365,13 @@ export function ImportExportTab() {
             {t(locale, 'import.importBtn')}
           </h3>
           <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">
-            {uiText(locale, '支持 PoB 码 · pobb.in · poe.ninja · maxroll.gg · WeGame 降临助手国服分享链接', 'Supports PoB code · pobb.in · poe.ninja · maxroll.gg · WeGame PoE 2 CN share links')}
+            {uiText(locale, '支持 PoB 码 · pobb.in · poe.ninja · maxroll.gg · WeGame 降临助手国服分享链接', 'Supports PoB code · pobb.in · poe.ninja · maxroll.gg · WeGame PoE 2 CN share links', '支援 PoB 碼 · pobb.in · poe.ninja · maxroll.gg · WeGame 降臨助手國服分享連結')}
           </span>
         </div>
         <textarea
           rows={3}
+          ref={importTextareaRef}
+          data-testid="main-build-import-input"
           value={importInput}
           onChange={(e) => setImportInput(e.target.value)}
           placeholder={t(locale, 'import.pasteCodePlaceholder')}
@@ -1303,151 +1407,119 @@ export function ImportExportTab() {
       </div>
 
       {/* Character Profile Importer (GGG International & Tencent CN + Zero-Proxy JSON) */}
-      <div className="pob-panel rounded-lg p-4 space-y-3">
+      <div data-testid="character-import-panel" className="pob-panel rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <h3 className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
-            <Globe className="w-4 h-4" />
-            {uiText(locale, '官方角色导入 (GGG 国际服 / 腾讯国服 / 免代理 JSON 导入)', 'Import Character Profile (GGG International / Tencent CN / Direct JSON)')}
+            <Globe className="w-4 h-4 shrink-0" />
+            {uiText(locale, '官方角色导入', 'Import Character Profile', '官方角色匯入')}
           </h3>
-          <div className="flex items-center gap-1 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1 text-[11px]">
             <button
               type="button"
-              onClick={() => setRealm('pc')}
+              aria-pressed={realm === 'pc'}
+              onClick={() => { setRealm('pc'); setCharMsg(null); }}
               className={`px-2 py-0.5 rounded border cursor-pointer ${
                 realm === 'pc'
                   ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
                   : 'bg-[#121623] border-[#252c40] text-zinc-400'
               }`}
             >
-              {uiText(locale, '国际服 (pathofexile.com)', 'International (GGG)')}
+              {uiText(locale, '国际服 (GGG)', 'International (GGG)', '國際服 (GGG)')}
             </button>
             <button
               type="button"
-              onClick={() => setRealm('tencent')}
+              aria-pressed={realm === 'tencent'}
+              onClick={() => { setRealm('tencent'); setCharMsg(null); }}
               className={`px-2 py-0.5 rounded border cursor-pointer ${
                 realm === 'tencent'
                   ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
                   : 'bg-[#121623] border-[#252c40] text-zinc-400'
               }`}
             >
-              {uiText(locale, '国服 (poe.game.qq.com)', 'Tencent CN')}
+              {uiText(locale, '国服 (腾讯)', 'Tencent CN', '國服 (騰訊)')}
             </button>
           </div>
         </div>
 
-        {realm === 'tencent' && (
+        {isPoe2 && (
+          <div className={`space-y-2 rounded border px-3 py-2 text-xs leading-relaxed ${realm === 'pc'
+            ? 'bg-sky-500/10 border-sky-500/30 text-sky-100'
+            : 'bg-amber-500/10 border-amber-500/30 text-amber-100'}`}>
+            {realm === 'pc' ? (
+              <>
+                <p>{poe2Guidance.explanation}</p>
+                <ol className="list-decimal space-y-1 ps-5">
+                  {poe2Guidance.options.map((option) => <li key={option}>{option}</li>)}
+                </ol>
+              </>
+            ) : (
+              <p>{uiText(
+                locale,
+                '请将 WeGame 降临助手生成的 PoE 2 国服角色分享链接粘贴到上方输入框，即可导入角色。',
+                'Paste the PoE 2 Tencent CN character share link from WeGame PoE 2 Helper in the main import box above.',
+                '請將 WeGame 降臨助手產生的 PoE 2 國服角色分享連結貼到上方輸入框，即可匯入角色。',
+              )}</p>
+            )}
+            <button
+              type="button"
+              onClick={focusImportTextarea}
+              className="cursor-pointer rounded border border-current px-2.5 py-1 text-[11px] font-semibold hover:bg-white/10"
+            >
+              {uiText(locale, '前往上方粘贴 PoB 码 / 分享链接', 'Go to PoB code / share link import', '前往上方貼上 PoB 碼 / 分享連結')}
+            </button>
+          </div>
+        )}
+        {!isPoe2 && realm === 'tencent' && (
           <div className="rounded bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-100/90 leading-relaxed">
-            {build.game === 'poe2'
-              ? uiText(
-                  locale,
-                  '提示：PoE 2 国服（《流放之路：降临》）无需填账号名，也无需配置代理——请直接在最上方输入框粘贴 WeGame 降临助手的角色分享链接一键导入。',
-                  'Tip: For PoE 2 CN, no account name or proxy setup is needed — paste a WeGame PoE 2 Helper share link directly into the main import box above.',
-                )
-              : uiText(
-                  locale,
-                  '提示：腾讯国服官网（poe.game.qq.com）即使角色公开也要求登录 QQ 才能读取数据，网页直接拉取通常会返回 401（无需自己配代理）。建议直接使用下方「免代理直连」：先在浏览器登录国服官网，再点快捷链接复制粘贴两段数据即可导入，或粘贴桌面版 PoB 分享码。',
-                  'Tip: Tencent CN (poe.game.qq.com) requires QQ login even for public profiles, so direct online fetch returns HTTP 401 (no proxy setup needed). Log in to poe.game.qq.com in your browser and use Zero-Proxy Mode below, or paste a PoB code above.',
-                )}
+            {uiText(
+              locale,
+              '腾讯国服官网（poe.game.qq.com）即使角色档案公开，也需要登录 QQ 才能读取数据。请在浏览器登录官网后使用下方「免代理直连」，或在上方粘贴桌面版 PoB 分享码。',
+              'Tencent CN (poe.game.qq.com) requires QQ sign-in even for public profiles. Sign in on the official site and use Zero-Proxy Mode below, or paste a desktop PoB code above.',
+              '騰訊國服官網（poe.game.qq.com）即使角色檔案公開，也需要登入 QQ 才能讀取資料。請在瀏覽器登入官網後使用下方「免代理直連」，或在上方貼上桌面版 PoB 分享碼。',
+            )}
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <input
-            type="text"
-            value={accountName}
-            onChange={(e) => setAccountName(e.target.value)}
-            placeholder={uiText(locale, '账号名 (如 Player#1234)', 'Account Name (e.g. Player#1234)')}
-            className="pob-input rounded px-2.5 py-1.5 text-xs"
-          />
-          <input
-            type="text"
-            value={characterName}
-            onChange={(e) => setCharacterName(e.target.value)}
-            placeholder={uiText(locale, '角色名 (Character Name)', 'Character Name')}
-            className="pob-input rounded px-2.5 py-1.5 text-xs"
-          />
-          <button
-            type="button"
-            disabled={charLoading || !accountName.trim() || !characterName.trim()}
-            onClick={async () => {
-              setCharLoading(true);
-              setCharMsg(null);
-              try {
-                const effectiveProxy =
-                  corsProxyUrl.trim() ||
-                  (typeof window !== 'undefined' ? `${window.location.origin}/api/proxy` : '');
-                await Promise.all([
-                  ensureOfficialDataLoaded(build.game),
-                  ensureBuildCodecDataLoaded(build.game),
-                  ensureSecondaryDataLoaded(build.game),
-                ]);
-                const imported = await fetchCharacterProfileBuild({
-                  realm,
-                  accountName,
-                  characterName,
-                  game: build.game,
-                  corsProxyBase: effectiveProxy,
-                });
-                await replaceBuild(imported, { autoPickBestSkill: true });
-                setCharMsg({
-                  ok: true,
-                  text:
-                    uiText(locale, `已导入角色 ${imported.name} (${imported.tree.allocatedNodeIds.length} 天赋点 / ${Object.keys(imported.equipped).length} 件装备)`, `Imported ${imported.name} (${imported.tree.allocatedNodeIds.length} passives, ${Object.keys(imported.equipped).length} items)`),
-                });
-              } catch (err) {
-                let text = err instanceof Error ? err.message : String(err);
-                if (err instanceof CharacterImportError) {
-                  if (err.code === 'TENCENT_AUTH_REQUIRED') {
-                    setJsonImportOpen(true);
-                    text = uiText(
-                      locale,
-                      `国服官网返回 HTTP ${err.passivesStatus}/${err.itemsStatus}（未登录）：腾讯官网即使角色公开也要求登录 QQ，网页已内置代理、无需手动配置。PoE 2 国服请到最上方粘贴 WeGame 分享链接；PoE 1 国服请在浏览器登录 poe.game.qq.com 后，点击下方「免代理直连」里的快捷链接复制数据粘贴导入。`,
-                      err.message,
-                    );
-                  } else if (err.code === 'PROFILE_PRIVATE_OR_AUTH') {
-                    setJsonImportOpen(true);
-                    text = uiText(
-                      locale,
-                      `官网返回 HTTP ${err.passivesStatus}/${err.itemsStatus}：角色档案可能未设为公开，或需要登录权限。请确认官网隐私设置已公开角色，或使用下方「免代理直连」复制 JSON 导入。`,
-                      err.message,
-                    );
-                  } else if (err.code === 'CHARACTER_NOT_FOUND') {
-                    text = uiText(
-                      locale,
-                      `官网返回 HTTP ${err.passivesStatus}/${err.itemsStatus}：未找到该账号或角色，请检查账号名（含 #编号）与角色名是否完全一致。`,
-                      err.message,
-                    );
-                  } else {
-                    text = uiText(
-                      locale,
-                      `官网返回 HTTP ${err.passivesStatus}/${err.itemsStatus}：在线拉取失败，请稍后重试或改用下方「免代理直连」导入。`,
-                      err.message,
-                    );
-                  }
-                }
-                setCharMsg({
-                  ok: false,
-                  text,
-                });
-              } finally {
-                setCharLoading(false);
-              }
-            }}
-            className="px-3 py-1.5 rounded text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/50 cursor-pointer disabled:opacity-50"
-          >
-            {charLoading
-              ? '...'
-              : uiText(locale, '在线拉取角色', 'Fetch Character')}
-          </button>
-        </div>
+        {!isPoe2 && (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <input
+              type="text"
+              data-testid="character-import-account"
+              value={accountName}
+              onChange={(e) => setAccountName(e.target.value)}
+              placeholder={uiText(locale, '账号名 (如 Player#1234)', 'Account Name (e.g. Player#1234)', '帳號 (如 Player#1234)')}
+              className="pob-input min-w-0 rounded px-2.5 py-1.5 text-xs"
+            />
+            <input
+              type="text"
+              data-testid="character-import-name"
+              value={characterName}
+              onChange={(e) => setCharacterName(e.target.value)}
+              placeholder={uiText(locale, '角色名', 'Character Name', '角色名稱')}
+              className="pob-input min-w-0 rounded px-2.5 py-1.5 text-xs"
+            />
+            <button
+              type="button"
+              data-testid="character-import-fetch"
+              disabled={charLoading || !accountName.trim() || !characterName.trim()}
+              onClick={handleCharacterFetch}
+              className="px-3 py-1.5 rounded text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/50 cursor-pointer disabled:opacity-50"
+            >
+              {charLoading ? '...' : uiText(locale, '在线拉取角色', 'Fetch Character', '線上擷取角色')}
+            </button>
+          </div>
+        )}
 
         <details
           open={jsonImportOpen}
           onToggle={(e) => setJsonImportOpen(e.currentTarget.open)}
+          data-testid="character-import-json"
           className="rounded bg-[#0b0e15] border border-[#22283a] p-3 space-y-2"
         >
           <summary className="text-[11px] font-semibold text-zinc-300 cursor-pointer">
-            {uiText(locale, '免代理直连：粘贴官网 get-passive-skills / get-items JSON 导入', 'Zero-Proxy Mode: Paste get-passive-skills / get-items JSON directly')}
+            {isPoe2
+              ? uiText(locale, '免代理直连：导入 PoE 2 OAuth 角色 JSON', 'Zero-Proxy Mode: Import PoE 2 OAuth Character JSON', '免代理直連：匯入 PoE 2 OAuth 角色 JSON')
+              : uiText(locale, '免代理直连：粘贴官网 get-passive-skills / get-items JSON 导入', 'Zero-Proxy Mode: Paste get-passive-skills / get-items JSON directly', '免代理直連：貼上官網 get-passive-skills / get-items JSON 匯入')}
           </summary>
           {directJsonUrls && (
             <div className="pt-2 space-y-1.5">
@@ -1456,6 +1528,7 @@ export function ImportExportTab() {
                   locale,
                   '先在浏览器登录官网，点开下面两个链接，把网页里的文字全选复制并分别粘贴到下方两个框即可：',
                   'Log in to the official site in your browser, open both links below, then copy-paste each page JSON into the matching box:',
+                  '先在瀏覽器登入官網，開啟下方兩個連結，將各頁的 JSON 複製並貼到對應的輸入框：',
                 )}
               </p>
               <div className="flex flex-wrap gap-2">
@@ -1465,7 +1538,7 @@ export function ImportExportTab() {
                   rel="noopener noreferrer"
                   className="px-2.5 py-1 rounded text-[11px] font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-400/40"
                 >
-                  {uiText(locale, '1. 打开天赋数据 (get-passive-skills) ↗', '1. Open Passives JSON ↗')}
+                  {uiText(locale, '1. 打开天赋数据 (get-passive-skills) ↗', '1. Open Passives JSON ↗', '1. 開啟天賦資料 (get-passive-skills) ↗')}
                 </a>
                 <a
                   href={directJsonUrls.itemsUrl}
@@ -1473,66 +1546,55 @@ export function ImportExportTab() {
                   rel="noopener noreferrer"
                   className="px-2.5 py-1 rounded text-[11px] font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/40"
                 >
-                  {uiText(locale, '2. 打开装备数据 (get-items) ↗', '2. Open Items JSON ↗')}
+                  {uiText(locale, '2. 打开装备数据 (get-items) ↗', '2. Open Items JSON ↗', '2. 開啟裝備資料 (get-items) ↗')}
                 </a>
               </div>
             </div>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2">
-            <textarea
-              rows={3}
-              value={passivesJsonInput}
-              onChange={(e) => setPassivesJsonInput(e.target.value)}
-              placeholder='{"hashes":[54447,57264,...]} (get-passive-skills JSON)'
-              className="pob-input rounded p-2 text-[11px] font-mono"
-            />
-            <textarea
-              rows={3}
-              value={itemsJsonInput}
-              onChange={(e) => setItemsJsonInput(e.target.value)}
-              placeholder='{"character":{"name":"...","class":"Elementalist","level":95},"items":[...]} (get-items JSON)'
-              className="pob-input rounded p-2 text-[11px] font-mono"
-            />
-          </div>
+          {isPoe2 ? (
+            <label className="block space-y-1 pt-2 text-[11px] text-zinc-400">
+              <span>{uiText(
+                locale,
+                '粘贴桌面版 PoB 2 的 poe_api_response.json，或 api.pathofexile.com/character/poe2/<name> 的 OAuth 角色 JSON 响应。',
+                'Paste desktop PoB 2’s poe_api_response.json or the OAuth character JSON response from api.pathofexile.com/character/poe2/<name>.',
+                '貼上桌面版 PoB 2 的 poe_api_response.json，或 api.pathofexile.com/character/poe2/<name> 的 OAuth 角色 JSON 回應。',
+              )}</span>
+              <textarea
+                rows={4}
+                value={poe2JsonInput}
+                onChange={(e) => setPoe2JsonInput(e.target.value)}
+                placeholder="poe_api_response.json"
+                className="pob-input block w-full rounded p-2 font-mono"
+              />
+            </label>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2">
+              <textarea
+                rows={3}
+                value={passivesJsonInput}
+                onChange={(e) => setPassivesJsonInput(e.target.value)}
+                placeholder='{"hashes":[54447,57264,...]} (get-passive-skills JSON)'
+                className="pob-input min-w-0 rounded p-2 text-[11px] font-mono"
+              />
+              <textarea
+                rows={3}
+                value={itemsJsonInput}
+                onChange={(e) => setItemsJsonInput(e.target.value)}
+                placeholder='{"character":{"name":"...","class":"Elementalist","level":95},"items":[...]} (get-items JSON)'
+                className="pob-input min-w-0 rounded p-2 text-[11px] font-mono"
+              />
+            </div>
+          )}
           <div className="flex justify-end">
             <button
               type="button"
-              disabled={!passivesJsonInput.trim() && !itemsJsonInput.trim()}
-              onClick={async () => {
-                setCharMsg(null);
-                setCharLoading(true);
-                try {
-                  await Promise.all([
-                    ensureOfficialDataLoaded(build.game),
-                    ensureBuildCodecDataLoaded(build.game),
-                    ensureSecondaryDataLoaded(build.game),
-                  ]);
-                  const imported = parseCharacterJsonToBuild({
-                    game: build.game,
-                    characterName: characterName.trim() || undefined,
-                    passivesJson: passivesJsonInput.trim() || undefined,
-                    itemsJson: itemsJsonInput.trim() || undefined,
-                  });
-                  await replaceBuild(imported, { autoPickBestSkill: true });
-                  setPassivesJsonInput('');
-                  setItemsJsonInput('');
-                  setCharMsg({
-                    ok: true,
-                    text:
-                      uiText(locale, `JSON 导入成功：${imported.name} (${imported.tree.allocatedNodeIds.length} 天赋点 / ${Object.keys(imported.equipped).length} 装备)`, `Imported from JSON: ${imported.name} (${imported.tree.allocatedNodeIds.length} passives, ${Object.keys(imported.equipped).length} items)`),
-                  });
-                } catch (err) {
-                  setCharMsg({
-                    ok: false,
-                    text: `JSON Error: ${err instanceof Error ? err.message : String(err)}`,
-                  });
-                } finally {
-                  setCharLoading(false);
-                }
-              }}
+              disabled={charLoading || (isPoe2
+                ? !poe2JsonInput.trim()
+                : !passivesJsonInput.trim() && !itemsJsonInput.trim())}
+              onClick={handleCharacterJsonImport}
               className="px-3 py-1 rounded text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/50 cursor-pointer disabled:opacity-50"
             >
-              {uiText(locale, '解析 JSON 并导入角色', 'Parse & Import Character JSON')}
+              {uiText(locale, '解析 JSON 并导入角色', 'Parse & Import Character JSON', '解析 JSON 並匯入角色')}
             </button>
           </div>
         </details>

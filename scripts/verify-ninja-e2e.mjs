@@ -1639,7 +1639,7 @@ async function verifyDesktopClipboard(port, viewport) {
       if (!validXml) throw new Error(label + ' clipboard XML failed structural parsing');
       clipboard.push({ label, characters: text.length, xmlRoot: xml.match(/<PathOfBuilding2?\b/)?.[0] });
     }
-    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('main button')).find(b => b.textContent.includes('poe.game.qq.com'))`, 'Tencent realm');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="character-import-panel"] button[aria-pressed="false"]')`, 'Tencent realm');
     await fillControl(cdp, `Array.from(document.querySelectorAll('main input[type="text"]')).find(el => el.placeholder.includes('账号名'))`, 'ExampleAccount#1234');
     await fillControl(cdp, `Array.from(document.querySelectorAll('main input[type="text"]')).find(el => el.placeholder.includes('角色名'))`, 'ExampleHero');
     await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('main details summary')).find(el => el.textContent.includes('免代理直连'))`, 'CN direct JSON guidance');
@@ -5378,6 +5378,86 @@ Implicits: 0
   });
 }
 
+async function verifyIssue13CharacterImportGuidance(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const panel = '[data-testid="character-import-panel"]';
+    const json = '[data-testid="character-import-json"]';
+    const account = "document.querySelector('[data-testid=character-import-account]')";
+    const character = "document.querySelector('[data-testid=character-import-name]')";
+    const fetchButton = "document.querySelector('[data-testid=character-import-fetch]')";
+    const switchGame = async (label, game) => {
+      await setMobileMenu(cdp, viewport, true);
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('header button')).find(button =>
+        button.textContent.trim() === '${label}' && button.getClientRects().length)`, `Switch to ${label}`);
+      await setMobileMenu(cdp, viewport, false);
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.game === '${game}'`, `${label} mode`);
+    };
+    const selectImportTab = async (label) => {
+      await cdpClick(cdp, viewport, navButton(label), label);
+      await waitForBrowser(cdp, `Boolean(document.querySelector('${panel}'))`, 'character import panel');
+    };
+    const verifyPoe2Controls = async (context) => {
+      const hasPoe1Controls = await cdp.evaluate(`Boolean(${account} || ${character} || ${fetchButton} ||
+        document.querySelector('${panel} a[href*="/character-window/"]'))`);
+      if (hasPoe1Controls) issues.push(`${context}: found legacy PoE 1 fetch controls or links`);
+    };
+
+    const localeChecks = [
+      ['zh-CN', '导入 / 导出', '国际服', '降临助手', '在线拉取角色', '前往上方粘贴 PoB 码 / 分享链接'],
+      ['zh-TW', '匯入 / 匯出', '國際服', '降臨助手', '線上擷取角色', '前往上方貼上 PoB 碼 / 分享連結'],
+    ];
+    for (const [locale, importTab, international, wegame, fetchLabel, focusLabel] of localeChecks) {
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}` });
+      await waitForBrowser(cdp, `document.documentElement.lang === '${locale}' && Boolean(${navButton(importTab)})`, `${locale} app`);
+      await switchGame('PoE 2', 'poe2');
+      await selectImportTab(importTab);
+
+      const context = `Issue #13 ${locale} ${viewport.name}`;
+      const pc = await inspectFunctionalTab(cdp, `${context} PoE 2 International`, issues);
+      for (const phrase of [international, 'OAuth 2.1', '/character-window/*', 'pobb.in', 'Copy PoB code', 'poe_api_response.json']) {
+        if (!pc.text.includes(phrase)) issues.push(`${context}: missing International guidance for ${phrase}`);
+      }
+      await verifyPoe2Controls(context);
+      await cdpClick(cdp, viewport, `document.querySelector('${json} summary')`, 'Open PoE 2 JSON import');
+      const oauthJson = await cdp.evaluate(`(() => {
+        const details = document.querySelector('${json}');
+        return details.open &&
+          details.querySelectorAll('textarea').length === 1 &&
+          details.querySelector('label')?.innerText.includes('api.pathofexile.com/character/poe2/<name>');
+      })()`);
+      if (!oauthJson) issues.push(`${context}: missing single PoE 2 OAuth JSON field`);
+      await inspectFunctionalTab(cdp, `${context} PoE 2 OAuth JSON`, issues);
+
+      await cdpClick(cdp, viewport, `document.querySelector('${panel} button[aria-pressed="false"]')`, 'Switch to Tencent CN');
+      const cn = await inspectFunctionalTab(cdp, `${context} PoE 2 Tencent CN`, issues);
+      if (!cn.text.includes(`WeGame ${wegame}`)) issues.push(`${context}: missing Tencent WeGame guidance`);
+      await verifyPoe2Controls(context);
+      await cdpClick(cdp, viewport, mainButton(focusLabel), 'Focus the main build import box');
+      await waitForBrowser(cdp, `document.activeElement?.dataset.testid === 'main-build-import-input'`, 'focused main build import box');
+
+      await switchGame('PoE 1', 'poe1');
+      await selectImportTab(importTab);
+      await waitForBrowser(cdp, `Boolean(${account}?.getClientRects().length && ${character}?.getClientRects().length &&
+        ${fetchButton}?.getClientRects().length && ${fetchButton}.textContent.trim() === '${fetchLabel}')`, 'PoE 1 character fetch fields and button');
+      await fillControl(cdp, account, 'ExampleAccount#0000');
+      await fillControl(cdp, character, 'ExampleCharacter');
+      await waitForBrowser(cdp, `!${fetchButton}.disabled`, 'enabled PoE 1 character fetch');
+      if (!(await cdp.evaluate(`document.querySelector('${json}').open`))) {
+        await cdpClick(cdp, viewport, `document.querySelector('${json} summary')`, 'Open PoE 1 JSON import');
+      }
+      const hasLegacyJson = await cdp.evaluate(`(() => {
+        const details = document.querySelector('${json}');
+        return details.open && details.querySelectorAll('textarea').length === 2 &&
+          ['get-passive-skills', 'get-items'].every(endpoint =>
+            details.querySelector('a[href*="/character-window/' + endpoint + '"]'));
+      })()`);
+      if (!hasLegacyJson) issues.push(`${context}: missing PoE 1 JSON fields or official links`);
+      await inspectFunctionalTab(cdp, `${context} PoE 1 online and direct JSON import`, issues);
+    }
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '', gameFilter = 'all') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -5428,6 +5508,8 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
       (port, viewport) => verifyOffenceBreakdownProjectilesAndGloves(port, viewport)],
     ['poe1', 'fn-issue10-spectre-buffs-and-damage-sources', 'Issues #10/#11 PoE 1 Multi-Spectre & Animate Guardian Buff Toggles + Localized Damage Source Listing (zh-CN, 1440/1280/390)',
       (port, viewport) => verifyIssue10SpectreBuffsAndDamageSources(port, viewport)],
+    ['both', 'fn-issue13-poe2-char-import-guidance', 'Issue #13 PoE 2 OAuth and WeGame guidance, PoE 1 fetch and direct JSON (zh-CN/zh-TW)',
+      verifyIssue13CharacterImportGuidance],
   ];
   const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;
   if (only && !matchedOnly) throw new Error('Unknown functional check: ' + only);
