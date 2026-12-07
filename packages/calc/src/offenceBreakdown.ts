@@ -121,6 +121,20 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
   const dmgScaleSources = dedupeSources(
     dmgScaleEval.sources.filter((s) => s.type === 'INC' || s.type === 'MORE'),
   );
+  // ModDB rounds each stat bucket before multiplying it with the other buckets.
+  const rawDamageMore = dmgScaleSources.reduce(
+    (product, source) => source.type === 'MORE' && typeof source.value === 'number'
+      ? product * (1 + source.value / 100)
+      : product,
+    1,
+  );
+  if (rawDamageMore !== 0 && Math.abs(rawDamageMore - dmgScaleEval.moreMultiplier) > 1e-8) {
+    dmgScaleSources.push({
+      source: 'Damage Multiplier Rounding',
+      type: 'MORE',
+      value: round2((dmgScaleEval.moreMultiplier / rawDamageMore - 1) * 100),
+    });
+  }
   const dmgTotalMult = round2(
     Math.max(0, 1 + dmgScaleEval.incPct / 100) * dmgScaleEval.moreMultiplier,
   );
@@ -362,11 +376,11 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
 
     // Emit ONE true multiplicative MORE row for the grouped additive Action Speed total,
     // followed by individual additive contributors (`FLAG`) and any active clamp (`OVERRIDE`).
-    if (Math.abs(appliedMult - 1) >= 0.005 || appliedMult === 0) {
+    if (Math.abs(appliedMult - 1) >= 1e-8) {
       out.push({
         source: totalLabel,
         type: 'MORE',
-        value: round1((appliedMult - 1) * 100),
+        value: round2((appliedMult - 1) * 100),
       });
     }
     for (const s of actionSourcesInput) {
@@ -680,7 +694,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
         skillTimeMoreSources.push({
           source: `${s.source} (Skill Attack Time)`,
           type: 'MORE',
-          value: round1((1 / denom - 1) * 100),
+          value: round2((1 / denom - 1) * 100),
         });
       }
     }
@@ -725,7 +739,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       mineThrowMoreSources.push({
         source: `Mine Throw Count (${speedMeta.mineThrowCount} Mines)`,
         type: 'MORE',
-        value: round1((mineThrowMult - 1) * 100),
+        value: round2((mineThrowMult - 1) * 100),
       });
     }
 
@@ -738,6 +752,33 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       Math.max(0, 1 + (rawActSum + (isTotemActionSpeed ? 0 : Math.max(-75, rawTcSum))) / 100);
     const actionBucket = buildActionSpeedBucket(actList, tcList, appliedActionSpeedMult, isTotemActionSpeed);
 
+    const reportedSpeedInc = speedMeta ? speedMeta.speedInc : speedIncEval.incPct;
+    const reportedSpeedMore = speedMeta ? speedMeta.speedMore : speedMoreEval.moreMultiplier;
+    const incMult = Math.max(0.05, 1 + reportedSpeedInc / 100);
+    const unroundedMult = incMult * reportedSpeedMore;
+    const combinedMult = build.game === 'poe2' && speedMeta ? round2(unroundedMult) : unroundedMult;
+    let useRate = effectiveBaseAps * combinedMult;
+    const timingSources: Array<{ source: string; type: ModType; value: number }> = [];
+    if (speedMeta?.dualWieldPerHand && useRate > 0) {
+      const hand = speedMeta.dualWieldPerHand;
+      const attackTime = (aps: number, inc: number) =>
+        (1 / Math.max(0.05, aps * speedMeta.skillAttackSpeedMultiplier) + speedMeta.flatBaseSpeedTime) /
+        (Math.max(0.05, 1 + inc / 100) * reportedSpeedMore);
+      const alternatingRate = 2 / (attackTime(hand.mhAps, hand.mhInc) + attackTime(hand.ohAps, hand.ohInc));
+      timingSources.push({ source: 'Alternating Weapon Speed', type: 'MORE', value: round2((alternatingRate / useRate - 1) * 100) });
+      useRate = alternatingRate;
+    }
+    const extraTime = speedMeta?.extraTotalTimeSec ?? 0;
+    const useTimeFactor = 1 / (1 + useRate * extraTime);
+    if (extraTime > 0) {
+      timingSources.push({ source: 'Added Base Time', type: 'MORE', value: round2((useTimeFactor - 1) * 100) });
+    }
+    const roundingFactor = unroundedMult > 0 ? combinedMult / unroundedMult : 1;
+    if (Math.abs(roundingFactor - 1) >= 1e-8) {
+      timingSources.push({ source: 'Speed Multiplier Rounding', type: 'MORE', value: round2((roundingFactor - 1) * 100) });
+    }
+    const handFactor = effectiveBaseAps * combinedMult > 0 ? useRate / (effectiveBaseAps * combinedMult) : 1;
+    const rateBeforeCooldown = useRate * useTimeFactor * mineThrowMult * appliedActionSpeedMult;
     const extraStageSources: Array<{ source: string; type: ModType; value: number | string }> = [];
     if (speedMeta?.isCooldownCapped && speedMeta.cooldownCapRate !== undefined) {
       extraStageSources.push({
@@ -746,12 +787,19 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
         value: `${round2(speedMeta.cooldownCapRate).toFixed(2)} /s`,
       });
     }
+    let reloadFactor = 1;
     if (speedMeta?.isCrossbowReloadAdjusted && speedMeta.crossbowReloadSec !== undefined) {
-      const boltsStr = round1(speedMeta.crossbowEffBolts ?? 1);
+      const bolts = speedMeta.crossbowEffBolts ?? 1;
+      const preReloadRate = Math.min(rateBeforeCooldown, speedMeta.cooldownCapRate ?? Infinity);
+      const firingTime = bolts / preReloadRate;
+      reloadFactor = firingTime / Math.max(0.01, firingTime + speedMeta.crossbowReloadSec);
+      const boltsStr = round1(bolts);
       extraStageSources.push({
         source: 'Crossbow Reload Cycle',
-        type: 'FLAG',
-        value: `+${round2(speedMeta.crossbowReloadSec)}s / ${boltsStr}`,
+        type: speedMeta.isCooldownCapped ? 'FLAG' : 'MORE',
+        value: speedMeta.isCooldownCapped
+          ? `+${round2(speedMeta.crossbowReloadSec)}s / ${boltsStr}`
+          : round2((reloadFactor - 1) * 100),
       });
     }
 
@@ -764,11 +812,13 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       ...skillTimeMoreSources,
       ...mineThrowMoreSources,
       ...actionBucket.sources,
+      ...timingSources,
       ...extraStageSources,
     ]);
-    const reportedSpeedInc = speedMeta ? speedMeta.speedInc : speedIncEval.incPct;
-    const reportedSpeedMore = (speedMeta ? speedMeta.speedMore : speedMoreEval.moreMultiplier) * mineThrowMult;
-    const effSpeedMore = round2(reportedSpeedMore * appliedActionSpeedMult);
+    const effSpeedMore = round2(
+      reportedSpeedMore * roundingFactor * handFactor * useTimeFactor * mineThrowMult * appliedActionSpeedMult *
+      (speedMeta?.isCooldownCapped ? 1 : reloadFactor),
+    );
 
     const speedNoteEn: string[] = [];
     const speedNoteZh: string[] = [];
@@ -937,7 +987,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       : {}),
     base: round2(critResult.baseCritChance),
     incPct: round1(critResult.critIncPct),
-    moreMultiplier: round2(critResult.critMoreMult),
+    moreMultiplier: round2(critResult.critMoreMult * (isLinearHitCrit ? hitChance / 100 : 1)),
     total: round2(critResult.critChance),
     sources: dedupeSources(critSources),
   });

@@ -1,0 +1,151 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { calculateBuild } from '@webpob/calc';
+import { xmlToBuild } from '@webpob/codec';
+import type { Build, GameId } from '@webpob/core';
+import { createSamplePoe1Build, createSamplePoe2Build, getTreeForGame, registerUniques, type CompactUniquesPayload } from '@webpob/data';
+import { registerOracleData, rootDir, snapshots } from '../../../../packages/calc/src/oracleTestFixtures';
+import { buildPassiveNodeNameMap, localizeBreakdownSource } from './breakdownSourceLabel';
+
+const markup = /\[[^|\]]+\|[^\]]+\]/;
+const enginePrefix = /(?:^|[:：]\s*)(?:Item|Socketed|Unique|Flask|Jewel|Cluster(?: Notable| Small)?|PoE 2 Rune|Skill|Weapon Base|Unarmed|Config|Support|Channel Support|Tree|Ascendancy|Spectre|Companion|Guardian|Animate Guardian|Trigger Rate|Bandit|Pantheon|Class|Custom Mod(?:ifiers?)?|Campaign (?:Base Spirit|Quest Bonus))(?=\s*(?:[:(]|$)| Base)/i;
+const engineTag = /\[(?:Physical|Fire|Cold|Lightning|Chaos|Implicit|Base|LUT)\]|\((?:(?:Totem )?Action Speed|Enemy(?: Res| Debuff)?|Main Hand|Off Hand|Base Time|Quality|Enemy|Exposure|Life Recovery Rate|Average(?: Repeat)?|Low Life|Exerted|[^)]*\d+ Rage|[^)]*Devotion|[^)]*overridden damage bonus|[^)]*Stage \d+ Scaling|min Str\/Int[^)]*)\)/;
+const engineLabel = /^(?:Temporal Chains|Acceleration Shrine|Greater Shocking Shrine|Tailwind|Instant Skill|Cooldown Cap|Crossbow Reload Cycle|Action Speed Total|Added Base Time|Alternating Weapon Speed|Speed Multiplier Rounding|Triggered Skill|Dual Wielding|Life Recovery Rate Total|Transfiguration of Mind|Exerted Attacks|Consecrated Ground|Withered|Life After Conversion|Damage Multiplier Rounding|(?:Armour|Energy Shield|Evasion) After Equipment Modifiers)(?:$|\s*[([])/;
+const namedTreeMaps = new Map<string, ReturnType<typeof buildPassiveNodeNameMap>>();
+
+function auditBuild(build: Build, requiredSources: readonly RegExp[] = []) {
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  let nodeNameMap = namedTreeMaps.get(`${build.game}:${tree.version}`);
+  if (!nodeNameMap) {
+    nodeNameMap = buildPassiveNodeNameMap(tree);
+    namedTreeMaps.set(`${build.game}:${tree.version}`, nodeNameMap);
+  }
+  const sources = calculateBuild(build).breakdowns.flatMap((row) => row.sources.map((source) => source.source));
+  expect(sources.length).toBeGreaterThan(0);
+  for (const pattern of requiredSources) {
+    expect(sources.some((source) => pattern.test(source)), String(pattern)).toBe(true);
+  }
+  for (const source of new Set(sources)) {
+    const context = { build, tree, nodeNameMap };
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      const localized = localizeBreakdownSource(source, locale, build.game, context);
+      const description = `${locale} ${source} → ${localized}`;
+      expect(localized, description).not.toMatch(markup);
+      if (locale === 'en') {
+        expect(localized).toBe(source.replace(/\[[^|\]]+\|([^\]]+)\]/g, '$1'));
+      } else {
+        expect(localized, description).not.toMatch(enginePrefix);
+        expect(localized, description).not.toMatch(engineTag);
+        expect(localized, description).not.toMatch(engineLabel);
+      }
+    }
+  }
+}
+
+const targetedBuilds = [
+  ['poe1_spectre_naval_officer_warlord', /Spectre:/],
+  ['poe1_animate_guardian_kingmaker_tyrant', /Animate Guardian:/],
+  ['poe1_v054_ir_shrine_spellslinger_deathmarked', /Trigger Rate: Spellslinger/],
+  ['poe1_glacial_hammer_trauma_100pct_asm', /(?:Trauma|Action Speed)/],
+  ['poe1_tornadoshot_80pct_asm_boots_tailwind', /Tailwind \(Action Speed\)/],
+  ['poe2_crossbow_additional_bolt_instant_reload', /Crossbow Reload Cycle/],
+  ['poe2_cross_weapon_set_sigil_of_power', /Sigil of Power/],
+  ['poe2_kernel_f4_incoming_evade_deflection', /Campaign Base Spirit/],
+] as const;
+
+describe('Breakdown provenance localization', () => {
+  beforeAll(() => {
+    registerOracleData();
+    for (const game of ['poe1', 'poe2'] as const) {
+      registerUniques(JSON.parse(fs.readFileSync(
+        path.join(rootDir, `apps/web/public/data/${game}-uniques.json`), 'utf8',
+      )) as CompactUniquesPayload);
+    }
+  });
+
+  it('loads the complete Oracle corpus', () => {
+    expect(snapshots.length).toBeGreaterThanOrEqual(389);
+  });
+
+  it.each(snapshots)('$id', ({ xml }) => auditBuild(xmlToBuild(xml)));
+
+  it.each(targetedBuilds)('exercises %s provenance', (id, sourcePattern) => {
+    const snapshot = snapshots.find((entry) => entry.id === id);
+    expect(snapshot).toBeDefined();
+    const build = xmlToBuild(snapshot!.xml);
+    auditBuild(build, [sourcePattern]);
+  });
+
+  it.each([
+    ['self-curse and shrine', ['poe1_glacialhammer'], { playerCursedWithTemporalChains: 20, buffAccelerationShrine: true }, [
+      /Temporal Chains on Self/, /Acceleration Shrine/,
+    ]],
+    ['instant skill', ['poe1_bloodrage'], {}, [/Instant Skill/]],
+    ['channelled trigger', ['poe1_arc', 'poe1_supportcastwhilechannelling'], {}, [/Trigger Rate: Cast while Channelling/]],
+  ] as const)('exercises a synthetic PoE 1 %s build', (_name, gemIds, rawInputs, requiredSources) => {
+    const base = createSamplePoe1Build();
+    auditBuild({
+      ...base,
+      tree: { ...base.tree, allocatedNodeIds: [] },
+      items: {},
+      equipped: {},
+      mainSkillGroupId: 'main',
+      skills: [{
+        id: 'main', label: 'Main', enabled: true,
+        gems: gemIds.map((gemId) => ({ instanceId: gemId, gemId, level: 20, quality: 0, enabled: true })),
+      }],
+      config: { ...base.config, rawInputs },
+    }, requiredSources);
+  });
+
+  it('exercises a synthetic PoE 2 meta gem and its payload', () => {
+    const base = createSamplePoe2Build();
+    auditBuild({
+      ...base,
+      classId: 'Monk',
+      ascendancyId: 'Invoker',
+      tree: { ...base.tree, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [] },
+      items: {
+        staff: {
+          id: 'staff', name: 'Test Staff', baseName: 'Gothic Quarterstaff', rarity: 'RARE', slotType: 'Weapon 1',
+          quality: 0, implicits: [], explicits: [],
+          weaponStats: {
+            weaponType: 'Quarterstaff', twoHanded: true, physicalMin: 40, physicalMax: 80,
+            attacksPerSecond: 1.4, critChance: 10,
+          },
+        },
+      },
+      equipped: { 'Weapon 1': 'staff' },
+      config: {
+        ...base.config, usePowerCharges: true, powerCharges: 3,
+        rawInputs: { hollowFormChannelDps: true, usePowerCharges: true, powerCharges: 3 },
+      },
+      mainSkillGroupId: 'meta',
+      skills: [{
+        id: 'meta', label: 'Meta', enabled: true,
+        gems: ['poe2_hollowform', 'poe2_icestrike'].map((gemId) => ({
+          instanceId: gemId, gemId, level: 20, quality: 20, enabled: true,
+        })),
+      }],
+    }, [/Hollow Form Channel Base/, /Hollow Form Clones/]);
+  });
+
+  it.each<[GameId, string]>([
+    ['poe1', 'Trigger Rate: Cast while Channelling'],
+    ['poe1', 'Instant Skill'],
+    ['poe1', 'Temporal Chains on Self (Action Speed)'],
+    ['poe1', 'Acceleration Shrine (Action Speed)'],
+    ['poe2', 'Trigger Rate: [MetaTrigger|Meta Trigger]'],
+    ['poe2', 'Skill: [Deflection|Deflection]'],
+  ])('localizes %s %s', (game, source) => {
+    for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      const localized = localizeBreakdownSource(source, locale, game);
+      expect(localized).toMatch(/\p{Script=Han}/u);
+      expect(localized).not.toMatch(markup);
+      expect(localized).not.toMatch(enginePrefix);
+      expect(localized).not.toMatch(engineTag);
+      expect(localized).not.toMatch(engineLabel);
+    }
+  });
+});

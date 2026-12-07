@@ -22,6 +22,7 @@ import {
 import type { CalcSetupResult } from './calcSetup.js';
 import type { CalcDefenceResult } from './calcDefence.js';
 import { calculateBuild, prepareBuildOffenceRunner, arePreparedNodeModsSafe, canReusePassiveNodeStats } from './engine.js';
+import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { parseModLines } from './modParser.js';
 import { collectBuildModCoverage } from './calcCoverage.js';
 
@@ -88,7 +89,7 @@ export function assembleCalcOutput(
           .filter((s) => (s.type === 'INC' || s.type === 'MORE') && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
           .map((s) => ({
             source: `${s.source} (Life Recovery Rate)`,
-            type: s.type,
+            type: 'FLAG' as const,
             value: Math.round((s.value as number) * 10) / 10,
           }))
       : [];
@@ -105,14 +106,37 @@ export function assembleCalcOutput(
         value: `${Math.round(((life * (s.value as number)) / 100) * 10) / 10} (${s.value}% Life)`,
       })),
     ...lifeRecRateSources,
+    ...(Math.abs(lifeRecoveryRateMod - 1) > 1e-4
+      ? [{ source: 'Life Recovery Rate Total', type: 'MORE' as const, value: (lifeRecoveryRateMod - 1) * 100 }]
+      : []),
   ];
   const lifeRegenBaseTotal =
     Math.round((lifeRegenEval.base + (life * lifeRegenPctEval.base) / 100) * 10) / 10;
   const effLifeRegenMore =
     Math.round(lifeRegenEval.moreMultiplier * lifeRecoveryRateMod * 100) / 100;
 
+  const movementActionSpeed = calcActionSpeedMod(db, build.game);
+  const movementSpeed: typeof moveSpeedEval = {
+    ...moveSpeedEval,
+    moreMultiplier: moveSpeedEval.moreMultiplier * movementActionSpeed,
+    sources: [
+      ...moveSpeedEval.sources,
+      ...(movementActionSpeed !== 1
+        ? [{ source: 'Action Speed Total', type: 'MORE' as const, value: (movementActionSpeed - 1) * 100 }]
+        : []),
+    ],
+  };
+
+  // Conversions and per-slot defence modifiers take effect after global scaling.
+  function withPoolAdjustment(stat: typeof lifeEval, total: number, source: string): typeof lifeEval {
+    const difference = Math.round((total - stat.total) * 100) / 100;
+    if (Math.abs(difference) <= 0.5 || stat.sources.some((entry) => entry.type === 'OVERRIDE')) {
+      return stat;
+    }
+    return { ...stat, sources: [...stat.sources, { source, type: 'FLAG', value: `${difference > 0 ? '+' : ''}${difference}` }] };
+  }
   const defenceRows: StatBreakdownRow[] = [
-    { label: 'Maximum Life', labelZh: '最大生命', labelZhTw: '最大生命', category: 'defence', ...lifeEval, total: life },
+    { label: 'Maximum Life', labelZh: '最大生命', labelZhTw: '最大生命', category: 'defence', ...withPoolAdjustment(lifeEval, life, 'Life After Conversion'), total: life },
     ...(defence.lifeRegen > 0
       ? [
           {
@@ -136,14 +160,14 @@ export function assembleCalcOutput(
           },
         ]
       : []),
-    { label: 'Maximum Energy Shield', labelZh: '最大能量护盾', labelZhTw: '最大能量護盾', category: 'defence', ...esEval, total: energyShield },
+    { label: 'Maximum Energy Shield', labelZh: '最大能量护盾', labelZhTw: '最大能量護盾', category: 'defence', ...withPoolAdjustment(esEval, energyShield, 'Energy Shield After Equipment Modifiers and Conversion'), total: energyShield },
     ...(ward > 0 ? [{ label: 'Ward', labelZh: '结界', labelZhTw: '結界', category: 'defence' as const, ...wardEval, total: ward }] : []),
     { label: 'Maximum Mana', labelZh: '最大魔力', labelZhTw: '最大魔力', category: 'defence', ...manaEval, total: mana },
     ...(ruleset.supportsSpirit
       ? [{ label: 'Spirit', labelZh: '精魂', labelZhTw: '精魂', category: 'defence' as const, ...spiritEval, total: spirit }]
       : []),
-    { label: 'Armour', labelZh: '护甲', labelZhTw: '護甲', category: 'defence', ...armourEval, total: armour },
-    { label: 'Evasion Rating', labelZh: '闪避值', labelZhTw: '閃避值', category: 'defence', ...evasionEval, total: evasion },
+    { label: 'Armour', labelZh: '护甲', labelZhTw: '護甲', category: 'defence', ...withPoolAdjustment(armourEval, armour, 'Armour After Equipment Modifiers and Conversion'), total: armour },
+    { label: 'Evasion Rating', labelZh: '闪避值', labelZhTw: '閃避值', category: 'defence', ...withPoolAdjustment(evasionEval, evasion, 'Evasion After Equipment Modifiers'), total: evasion },
     { label: 'Strength', labelZh: '力量', labelZhTw: '力量', category: 'defence', ...strStat, total: str },
     { label: 'Dexterity', labelZh: '敏捷', labelZhTw: '敏捷', category: 'defence', ...dexStat, total: dex },
     { label: 'Intelligence', labelZh: '智慧', labelZhTw: '智慧', category: 'defence', ...intStat, total: int },
@@ -159,7 +183,7 @@ export function assembleCalcOutput(
           },
         ]
       : []),
-    { label: 'Movement Speed (%)', labelZh: '移动速度 (%)', labelZhTw: '移動速度 (%)', category: 'defence', unit: '%' as const, ...moveSpeedEval, total: defence.movementSpeedPct },
+    { label: 'Movement Speed (%)', labelZh: '移动速度 (%)', labelZhTw: '移動速度 (%)', category: 'defence', unit: '%' as const, ...movementSpeed, total: defence.movementSpeedPct },
     ...(momPct > 0
       ? [
           {
