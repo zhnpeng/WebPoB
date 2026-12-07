@@ -1,3 +1,7 @@
+## v0.6.7 - 2026-12-07
+
+- Fix PoE 2 international/CN official character import guidance and OAuth JSON import (including weapon sets, Ring 3, charms, passive jewels, and strict payload validation); fix PoE 1 character-window #tag/realm=pc URLs, 429/Cloudflare error prioritization, and proxy edge-cache JSON validation.
+
 ## v0.6.6 - 2026-12-07
 
 - Overhaul PoE 1 & PoE 2 EHP/MaxHit mitigation, fix PoE 2 non-hit skill/crit defaults, shield attacks, support mana multipliers, Minion Pact, Spirit Walker Idolatry resists, PoE 1 armour move penalties, CwC/CoC/Energy Blade socket quality, harden Oracle/matrix regression gates (2,143 probes), and fix PoE 1 Timeless Jewel Finder timeouts and SW body-abort handling.
