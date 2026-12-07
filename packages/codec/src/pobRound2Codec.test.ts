@@ -640,11 +640,16 @@ Bismuth Flask
       },
     };
     const toggledSpectreXml = buildToPobXml(toggledSpectreBuild);
-    expect(toggledSpectreXml).toContain('<Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_" />');
-    expect(toggledSpectreXml).toContain('<Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh" />');
+    // Explicit activeSpectreBuffs must NOT pollute <Build><Spectre> bank entries
+    expect(toggledSpectreXml).not.toContain('<Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/AdmiralHigh_" />');
+    expect(toggledSpectreXml).not.toContain('<Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/OakHigh" />');
+    expect(toggledSpectreXml).toContain('<Spectre id="Metadata/Monsters/LeagueAzmeri/SpecialCorpses/CasterDemonHigh" />');
     expect(toggledSpectreXml).toContain('name="activeSpectreBuffs"');
     expect(toggledSpectreXml).toContain('name="disabledSpectreBuffs"');
     const reDecodedToggled = xmlToBuild(toggledSpectreXml);
+    expect(reDecodedToggled.config.rawInputs?.spectreIds).toBe(
+      decodedSpectreBuild.config.rawInputs?.spectreIds,
+    );
     expect(reDecodedToggled.config.rawInputs?.activeSpectreBuffs).toBe(
       toggledSpectreBuild.config.rawInputs?.activeSpectreBuffs,
     );
@@ -714,5 +719,39 @@ Bismuth Flask
     expect(Object.keys(decodedMultiSpec.tree.nodeOverrides ?? {})).toEqual(['13387']);
     expect(decodedMultiSpec.treeSpecs?.[5]?.title).toBe('Uber Pcharge');
     expect(Object.keys(decodedMultiSpec.treeSpecs?.[5]?.nodeOverrides ?? {})).toEqual(['5296', '39841']);
+  });
+
+  it('Issue #11: round-trips activeAnimateGuardianItems & animateGuardianEnableBuffs cleanly in PoE 1 XML', () => {
+    const baseXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build className="Ranger" ascendClassName="Deadeye" level="95" mainSocketGroup="1" />
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" nodes="50459" /></Tree>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true" slot="Boots">
+        <Gem nameSpec="Animate Guardian" level="21" quality="20" enabled="true" />
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1" /></Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="activeAnimateGuardianItems" string="kingmaker,crown_of_the_tyrant_green,garb_of_the_ephemeral,legacy_of_fury" />
+      <Input name="animateGuardianEnableBuffs" boolean="false" />
+    </ConfigSet>
+  </Config>
+</PathOfBuilding>`;
+    const decoded = xmlToBuild(baseXml);
+    expect(decoded.config.rawInputs?.activeAnimateGuardianItems).toBe(
+      'kingmaker,crown_of_the_tyrant_green,garb_of_the_ephemeral,legacy_of_fury',
+    );
+    expect(decoded.config.rawInputs?.animateGuardianEnableBuffs).toBe(false);
+
+    const reencoded = buildToPobXml(decoded);
+    const roundTripped = xmlToBuild(reencoded);
+    expect(roundTripped.config.rawInputs?.activeAnimateGuardianItems).toBe(
+      'kingmaker,crown_of_the_tyrant_green,garb_of_the_ephemeral,legacy_of_fury',
+    );
+    expect(roundTripped.config.rawInputs?.animateGuardianEnableBuffs).toBe(false);
   });
 });

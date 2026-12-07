@@ -12,6 +12,7 @@ export * from './treeLoader.js';
 export * from './statMatcher.js';
 export * from './localeOverlay.js';
 export * from './spectreCatalog.js';
+export * from './animateGuardianCatalog.js';
 export * from './bloodlineAscendancies.js';
 export * from './poe2RunesZh.js';
 export * from './enemyPresets.js';

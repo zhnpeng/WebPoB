@@ -1,6 +1,10 @@
 /** Ordered aura, curse and Watcher's Eye application and reservation accounting. */
 import { KeywordFlag, ModFlag, type Mod } from '@webpob/core';
-import { findSpectreCompanionEntry, resolveGemFromPobRef } from '@webpob/data';
+import {
+  findSpectreCompanionEntry,
+  resolveGemFromPobRef,
+  resolvePoe1SpectreTailKey,
+} from '@webpob/data';
 import { injectCompiledGemMods } from './actorBusRuntime.js';
 import {
   collectModsFromDb,
@@ -1399,30 +1403,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             .map((s) => s.trim())
             .filter(Boolean)
         : [];
-    const resolveSpectreTailKey = (sid: string): string => {
-      const rawTail = sid.split('/').pop()?.toLowerCase() ?? '';
-      // Keep non-Perfect `Mid` Azmeri corpse keys distinct so they never over-grant Perfect-only buffs.
-      if (
-        rawTail === 'admiralmid__' ||
-        rawTail === 'admiralmid' ||
-        rawTail === 'kudukumid' ||
-        rawTail === 'casterdemonmid' ||
-        rawTail === 'turtlemid_' ||
-        rawTail === 'turtlemid' ||
-        rawTail === 'harvestbirdmid' ||
-        rawTail === 'animatedswordmid' ||
-        rawTail === 'oakmid' ||
-        rawTail === 'manaphantasmmid' ||
-        rawTail === 'geofrimid_' ||
-        rawTail === 'geofrilow' ||
-        rawTail === 'robotargusmid'
-      ) {
-        return rawTail;
-      }
-      const catalogMatch = findSpectreCompanionEntry('poe1', sid);
-      const canonicalId = catalogMatch?.id ?? sid;
-      return canonicalId.split('/').pop()?.toLowerCase() ?? rawTail;
-    };
+    const resolveSpectreTailKey = resolvePoe1SpectreTailKey;
     const poe1LinearInterp = (
       actorLevel: number,
       req1: number,
@@ -1567,21 +1548,30 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             { ...mkMod('Speed', 'INC', 30, 'Spectre: Hulking Miscreation'), tags: [{ type: 'Condition' as const, var: 'MinionConstruct' }] },
           ]);
         } else if (key === 'geofrihigh' || key === 'geofrimid_' || key === 'geofrilow') {
+          const blasLabel =
+            key === 'geofrihigh'
+              ? 'Perfect Blasphemer'
+              : key === 'geofrimid_'
+                ? 'Blasphemer'
+                : 'Imperfect Blasphemer';
           if (key !== 'geofrilow') {
             const damage = poe1MonsterSpellDamage(mLv, 1.5, 0.028000000864267);
-            applySpectreAura('Smite', 'Spectre: Smite (Blasphemer)', [
+            applySpectreAura('Smite', `Spectre: Smite (${blasLabel})`, [
               mkMod('LightningMin', 'BASE', Math.round(damage * 0.1), ''),
               mkMod('LightningMax', 'BASE', Math.round(damage * 1.9), ''),
             ]);
           }
+          // Upstream Data/Spectres.lua + Data/Skills/spectre.lua `TalismanT1Vulnerability`:
+          // 25% PhysicalDamageTaken INC & 25% BleedChance across Low/Mid/High Blasphemer when curses enabled.
           if (
             build.config.rawInputs?.raiseSpectreEnableCurses !== false &&
             specGem?.enableGlobal2 !== false &&
             !activeAurasAll.has('Vulnerability')
           ) {
-            enemyDb.addMod(mkMod('PhysicalDamageTaken', 'INC', 29, 'Spectre: Vulnerability (Perfect Blasphemer)'));
-            playerDb.addMod(mkMod('BleedChance', 'BASE', 29, 'Spectre: Vulnerability (Perfect Blasphemer)'));
-            minionDb.addMod(mkMod('BleedChance', 'BASE', 29, 'Spectre: Vulnerability (Perfect Blasphemer)'));
+            activeAurasAll.add('Vulnerability');
+            enemyDb.addMod(mkMod('PhysicalDamageTaken', 'INC', 25, `Spectre: Vulnerability (${blasLabel})`));
+            playerDb.addMod(mkMod('BleedChance', 'BASE', 25, `Spectre: Vulnerability (${blasLabel})`));
+            minionDb.addMod(mkMod('BleedChance', 'BASE', 25, `Spectre: Vulnerability (${blasLabel})`));
           }
         } else if (key === 'kudukuhigh' || key === 'kudukumid') {
           // Perfect Spirit of Fortune / Spirit of Fortune: AzmeriKudukuWrath (monster-level scaled)
@@ -1814,6 +1804,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         } else if (key === 'demonbosshigh') {
           // Perfect Blood Demon: AzmeriDemonPhysicalDamageAura (Pride, linear interp Lv 1..80: min 15..17, max 30..34)
           if (!activeAurasAll.has('Pride')) {
+            activeAurasAll.add('Pride');
             const prideEffCfg = String(build.config.rawInputs?.prideEffect ?? '').toLowerCase();
             const prideVal =
               prideEffCfg === 'initial' || prideEffCfg === 'min'

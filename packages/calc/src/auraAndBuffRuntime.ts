@@ -22,6 +22,7 @@ import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
+import { applyPoe1AnimateGuardianBuffs } from './poe1/animateGuardianRuntime.js';
 
 import { injectCompiledGemMods } from './actorBusRuntime.js';
 import {
@@ -1009,6 +1010,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     playerDb.setCondition('EnemyLowLife', true);
     enemyDb.setCondition('LowLife', true);
   }
+
+  // Apply PoE 1 Animate Guardian ally buffs & nearby-enemy debuffs BEFORE curse-effect aggregation
+  // so `Dying Breath` (+18% Curse Effect on Nearby Enemies) scales Hexes & Marks automatically.
+  applyPoe1AnimateGuardianBuffs({ build, playerDb, minionDb, enemyDb });
 
   const savedPlayerCtx = playerDb.getEvalContext();
   playerDb.setEvalContext({

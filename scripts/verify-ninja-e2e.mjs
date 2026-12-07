@@ -5189,8 +5189,9 @@ async function verifyIssue10SpectreBuffsAndDamageSources(port, viewport) {
         <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrow" nameSpec="Lightning Arrow" level="20" quality="20" enabled="true"/>
         <Gem gemId="Metadata/Items/Gems/SupportGemWeaponElementalDamage" skillId="SupportWeaponElementalDamage" nameSpec="Elemental Damage with Attacks" level="20" quality="20" enabled="true"/>
       </Skill>
-      <Skill enabled="true" mainActiveSkill="1" slot="Boots" label="Spectres">
+      <Skill enabled="true" mainActiveSkill="1" slot="Boots" label="Spectres + AG">
         <Gem gemId="Metadata/Items/Gems/SkillGemRaiseSpectre" skillId="RaiseSpectre" nameSpec="Raise Spectre" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemAnimateArmour" skillId="AnimateArmour" nameSpec="Animate Guardian" level="20" quality="20" enabled="true"/>
       </Skill>
       <Skill enabled="true" mainActiveSkill="1" slot="Helmet" label="Hatred">
         <Gem gemId="Metadata/Items/Gems/SkillGemHatred" skillId="Hatred" nameSpec="Hatred" level="20" quality="0" enabled="true"/>
@@ -5250,7 +5251,9 @@ Implicits: 0
         return {
           lifeRegen: s?.calc?.lifeRegen ?? 0,
           accuracyRating: s?.calc?.accuracyRating ?? 0,
+          critMultiplier: s?.calc?.critMultiplier ?? 0,
           speed: s?.calc?.speed ?? 0,
+          effectiveHitPool: s?.calc?.effectiveHitPool ?? 0,
         };
       })()`);
       return { ...snap, ...extra };
@@ -5273,16 +5276,33 @@ Implicits: 0
     if (!((bothSnap.lifeRegen || 0) - (baseSnap.lifeRegen || 0) >= 50)) {
       issues.push(`Expected Perfect Warlord Vitality to add ~56.2 LifeRegen/s, got ${baseSnap.lifeRegen} -> ${bothSnap.lifeRegen}`);
     }
-    await inspectFunctionalTab(cdp, `Issue #10 Skills Spectre Toggles zh-CN (${viewport.name})`, issues);
+    // 1b. Issue #11: Animate Guardian Gear & Buffs in SkillsTab (Kingmaker + Green Crown of the Tyrant + Legacy of Fury)
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="skills-ag-buffs-panel"]'))`, 'Skills Animate Guardian panel');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="skills-ag-buffs-panel"] [data-ag-preset-id="kingmaker"]')`, 'Toggle AG Kingmaker ON');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="skills-ag-buffs-panel"] [data-ag-preset-id="crown_of_the_tyrant_green"]')`, 'Toggle AG Crown of the Tyrant Green ON');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="skills-ag-buffs-panel"] [data-ag-preset-id="legacy_of_fury"]')`, 'Toggle AG Legacy of Fury ON');
+    await waitForBrowser(cdp, `(document.querySelector('[data-testid="skills-ag-buffs-panel"] [data-testid="ag-buffs-active-count"]')?.textContent || '').includes('3 件生效')`, '3 AG items active badge');
+    const withAgSnap = await readFullSnap();
+    if (!((withAgSnap.critMultiplier || 0) - (bothSnap.critMultiplier || 0) >= 50)) {
+      issues.push(`Expected AG Kingmaker to add +50% Crit Multi, got ${bothSnap.critMultiplier} -> ${withAgSnap.critMultiplier}`);
+    }
+    if (!((withAgSnap.totalDps || 0) > (bothSnap.totalDps || 0) * 1.35)) {
+      issues.push(`Expected AG Kingmaker + Crown of the Tyrant + Legacy of Fury to raise DPS >35%, got ${bothSnap.totalDps} -> ${withAgSnap.totalDps}`);
+    }
+    if (!((withAgSnap.effectiveHitPool || 0) > (bothSnap.effectiveHitPool || 0) * 1.08)) {
+      issues.push(`Expected AG Kingmaker +10 Fortification to raise EHP >8%, got ${bothSnap.effectiveHitPool} -> ${withAgSnap.effectiveHitPool}`);
+    }
+    await inspectFunctionalTab(cdp, `Issue #10/#11 Skills Spectre + AG Toggles zh-CN (${viewport.name})`, issues);
 
-    // 2. ConfigTab: verify independent per-Spectre toggle OFF (turn off Naval Officer, keep Warlord)
+    // 2. ConfigTab: verify independent per-Spectre toggle OFF (turn off Naval Officer, keep Warlord) + AG panel present
     await cdpClick(cdp, viewport, navButton('配置'), 'Config tab (zh-CN)');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-spectre-buffs-panel"]'))`, 'Config Spectre Buffs panel');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-ag-buffs-panel"]'))`, 'Config Animate Guardian panel');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-spectre-buffs-panel"] [data-spectre-key="admiralhigh_"]')`, 'Toggle Perfect Naval Officer OFF in Config');
     await waitForBrowser(cdp, `(document.querySelector('[data-testid="config-spectre-buffs-panel"] [data-testid="spectre-buffs-active-count"]')?.textContent || '').includes('1 个已启用')`, '1 active spectre badge');
     const warlordOnlySnap = await readFullSnap();
-    if (Math.abs((warlordOnlySnap.totalDps || 0) - (baseSnap.totalDps || 0)) > (baseSnap.totalDps || 1) * 0.02) {
-      issues.push(`Expected turning OFF Perfect Naval Officer to restore baseline DPS (${baseSnap.totalDps}), got ${warlordOnlySnap.totalDps}`);
+    if (!((warlordOnlySnap.totalDps || 0) < (withAgSnap.totalDps || 0) * 0.94)) {
+      issues.push(`Expected turning OFF Perfect Naval Officer to drop DPS from ${withAgSnap.totalDps}, got ${warlordOnlySnap.totalDps}`);
     }
     if (!((warlordOnlySnap.lifeRegen || 0) - (baseSnap.lifeRegen || 0) >= 50)) {
       issues.push(`Expected Perfect Warlord to remain active after toggling OFF Naval Officer, got regen ${warlordOnlySnap.lifeRegen}`);
@@ -5290,7 +5310,7 @@ Implicits: 0
     // Turn Perfect Naval Officer back ON for Calcs verification
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-spectre-buffs-panel"] [data-spectre-key="admiralhigh_"]')`, 'Re-enable Perfect Naval Officer');
     await waitForBrowser(cdp, `(document.querySelector('[data-testid="config-spectre-buffs-panel"] [data-testid="spectre-buffs-active-count"]')?.textContent || '').includes('2 个已启用')`, '2 active spectres restored');
-    await inspectFunctionalTab(cdp, `Issue #10 Config Spectre Toggles zh-CN (${viewport.name})`, issues);
+    await inspectFunctionalTab(cdp, `Issue #10/#11 Config Spectre + AG Toggles zh-CN (${viewport.name})`, issues);
 
     // 3. CalcsTab: verify localized Base & Added Damage (Weapon base), Conversion & Gain as Extra, Accuracy (Spectre Precision), Life Regen (Spectre Vitality)
     await cdpClick(cdp, viewport, navButton('计算明细'), 'Calcs tab (zh-CN)');
@@ -5312,6 +5332,12 @@ Implicits: 0
     const accText = await cdp.evaluate(`document.querySelector('[data-testid="calcs-source-inspector"]')?.textContent || ''`);
     if (!accText.includes('完美海军军官')) {
       issues.push(`Accuracy sources missing localized 完美海军军官: ${accText.slice(0, 260)}`);
+    }
+    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('暴击伤害加成'))`, 'Select Crit Multiplier');
+    await sleep(120);
+    const critMultiText = await cdp.evaluate(`document.querySelector('[data-testid="calcs-source-inspector"]')?.textContent || ''`);
+    if (!critMultiText.includes('幻化守卫: 王者之刃')) {
+      issues.push(`Crit Multiplier sources missing localized 幻化守卫: 王者之刃: ${critMultiText.slice(0, 260)}`);
     }
     await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-defence"]')).find(el => (el.textContent || '').includes('每秒生命回复'))`, 'Select Life Regeneration');
     await sleep(120);
@@ -5384,7 +5410,7 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
       (port, viewport) => verifyItemsGroupingAndStructuredWorkbench(port, viewport)],
     ['both', 'fn-issue9-offence-projectiles-gloves', 'Issue #9 Offence Breakdowns, Sheet vs Effective Crit, Projectiles + Secondary, 8L Gloves Pseudo-Links & Enemy Evasion Preset Sync (PoE 1 & PoE 2, zh-CN/zh-TW/en, 1440/1280/390)',
       (port, viewport) => verifyOffenceBreakdownProjectilesAndGloves(port, viewport)],
-    ['poe1', 'fn-issue10-spectre-buffs-and-damage-sources', 'Issue #10 PoE 1 Multi-Spectre Buff Toggles (Perfect Naval Officer + Warlord) & Localized Damage Source Listing (zh-CN, 1440/1280/390)',
+    ['poe1', 'fn-issue10-spectre-buffs-and-damage-sources', 'Issues #10/#11 PoE 1 Multi-Spectre & Animate Guardian Buff Toggles + Localized Damage Source Listing (zh-CN, 1440/1280/390)',
       (port, viewport) => verifyIssue10SpectreBuffsAndDamageSources(port, viewport)],
   ];
   const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;

@@ -714,7 +714,7 @@ export interface StatBreakdownRow {
   /** Optional grouping category for the Calcs Breakdown inspector (`offence` vs `defence`). */
   category?: 'offence' | 'defence';
   /** Optional display unit hint for total/base formatting in Calcs Breakdown UI. */
-  unit?: '%' | 'x' | '/s' | '';
+  unit?: '%' | 'x' | '/s' | 'count' | '';
   /** Optional concise contextual explanation (e.g. sheet vs effective crit, accuracy vs enemy evasion). */
   note?: string;
   noteZh?: string;

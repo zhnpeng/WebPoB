@@ -22,6 +22,7 @@ import {
   type DataManifest,
 } from '@webpob/data';
 import { Poe1SpectreBuffsPanel } from '../components/Poe1SpectreBuffsPanel';
+import { Poe1AnimateGuardianPanel } from '../components/Poe1AnimateGuardianPanel';
 import {
   buildPassiveNodeNameMap,
   classifyBreakdownSourceCategory,
@@ -31,10 +32,16 @@ import {
   localizeBreakdownValue,
 } from './breakdownSourceLabel';
 import {
+  getEffectivePoe1AnimateGuardianState,
   getEffectivePoe1SpectreBuffStates,
+  hasAnimateGuardianGem,
   hasRaiseSpectreGem,
+  searchPoe1AnimateGuardianPresets,
   searchPoe1SupportBuffSpectres,
+  setPoe1AnimateGuardianItemSet,
+  setPoe1AnimateGuardianMasterEnabled,
   setPoe1SpectreBuffsMasterEnabled,
+  togglePoe1AnimateGuardianPreset,
   togglePoe1SupportSpectreBuff,
 } from './skillsDpsAndSpectre';
 
@@ -173,6 +180,29 @@ describe('Issue #10: PoE 1 Support Spectre independent toggles & localized damag
     expect(searchPoe1SupportBuffSpectres('海军军官', 'zh-CN')[0]?.id).toBe(ADMIRAL_ID);
     expect(searchPoe1SupportBuffSpectres('督军', 'zh-CN')[0]?.id).toBe(WARLORD_ID);
     expect(searchPoe1SupportBuffSpectres('Naval Officer', 'en')[0]?.id).toBe(ADMIRAL_ID);
+
+    // Non-Perfect variant (`GeofriLow`) preserves exact variant ID when muted and unmuted
+    const geofriLowId = 'Metadata/Monsters/LeagueAzmeri/SpecialCorpses/GeofriLow';
+    const importedLow = makePoe1BuildWithRaiseSpectre(geofriLowId);
+    expect(getEffectivePoe1SpectreBuffStates(importedLow).enabledIds).toEqual([geofriLowId]);
+    const mutedLow = togglePoe1SupportSpectreBuff(importedLow, geofriLowId, false);
+    expect(getEffectivePoe1SpectreBuffStates(mutedLow).enabledIds).toEqual([]);
+    expect(getEffectivePoe1SpectreBuffStates(mutedLow).mutedIds).toEqual([geofriLowId]);
+    expect(mutedLow.config.rawInputs?.disabledSpectreBuffs).toContain('GeofriLow');
+
+    // Bank-order preservation: muting bank slot 0 must NOT delete it from `spectreIds` or implicitly activate slot 1
+    const bankedBuild: Build = {
+      ...b0,
+      config: {
+        ...b0.config,
+        rawInputs: { spectreIds: `${ADMIRAL_ID},${WARLORD_ID}` },
+      },
+    };
+    expect(getEffectivePoe1SpectreBuffStates(bankedBuild).enabledIds).toEqual([ADMIRAL_ID]);
+    const mutedBank0 = togglePoe1SupportSpectreBuff(bankedBuild, ADMIRAL_ID, false);
+    expect(mutedBank0.config.rawInputs?.spectreIds).toBe(`${ADMIRAL_ID},${WARLORD_ID}`);
+    expect(getEffectivePoe1SpectreBuffStates(mutedBank0).enabledIds).toEqual([]);
+    expect(getEffectivePoe1SpectreBuffStates(mutedBank0).mutedIds).toEqual([ADMIRAL_ID]);
   });
 
   it('SSR-renders Poe1SpectreBuffsPanel cleanly across zh-CN, zh-TW, and en without raw keys', () => {
@@ -251,6 +281,22 @@ describe('Issue #10: PoE 1 Support Spectre independent toggles & localized damag
     expect(
       localizeBreakdownSource('Feathered Fletching (Projectile Speed)', 'zh-CN', 'poe1', ctx),
     ).not.toContain('Feathered Fletching');
+    expect(
+      localizeBreakdownSource('Custom Mod (Life Recovery Rate)', 'zh-CN', 'poe1', ctx),
+    ).toBe('自定义词缀（生命回复速率）');
+    expect(localizeBreakdownSource('Animate Guardian: Kingmaker', 'zh-CN', 'poe1', ctx)).toBe(
+      '幻化守卫: 王者之刃',
+    );
+    expect(
+      localizeBreakdownSource('Animate Guardian: Legacy of Fury (Scorched)', 'zh-CN', 'poe1', ctx),
+    ).toBe('幻化守卫: 愤恨遗产（烧灼）');
+    expect(
+      localizeBreakdownSource('Animate Guardian: Eldritch Gloves (Cold Exposure)', 'zh-CN', 'poe1', ctx),
+    ).toBe('幻化守卫: 古灵手套（冰霜曝露）');
+    expect(
+      localizeBreakdownSource('Animate Guardian: Influence Helmet (-9% Cold Res)', 'zh-CN', 'poe1', ctx),
+    ).toBe('幻化守卫: 势力头盔（-9% 冰霜抗性）');
+    expect(classifyBreakdownSourceCategory('Animate Guardian: Kingmaker')).toBe('auras');
     expect(localizeBreakdownValue('3.1 (0.1% Life)', 'zh-CN')).toBe('3.1 (0.1% 生命)');
     expect(localizeBreakdownValue('3.1 (0.1% Life)', 'en')).toBe('3.1 (0.1% Life)');
 
@@ -267,5 +313,94 @@ describe('Issue #10: PoE 1 Support Spectre independent toggles & localized damag
 
     expect(extractBreakdownSortValue({ type: 'BASE', value: '38–56 (→46–67)' })).toBeCloseTo(56.5, 1);
     expect(extractBreakdownSortValue({ type: 'MORE', value: 39 })).toBe(39);
+  });
+
+  it('Issue #11: toggles PoE 1 Animate Guardian presets with slot-exclusive swap, Eldritch glove coexistence, ItemSet binding & trilingual SSR', () => {
+    const base = makePoe1BuildWithRaiseSpectre();
+    const withAg: Build = {
+      ...base,
+      itemSets: [
+        { id: '1', title: 'Player', equipped: base.equipped },
+        { id: '2', title: 'AG Gear', equipped: {} },
+      ],
+      activeItemSetIndex: 0,
+      skills: [
+        ...base.skills,
+        {
+          id: 'sg_ag',
+          label: 'Animate Guardian',
+          slot: 'Boots',
+          enabled: true,
+          gems: [{ instanceId: 'g_ag_1', gemId: 'poe1_animateguardian', level: 21, quality: 20, enabled: true }],
+        },
+      ],
+    };
+
+    expect(hasAnimateGuardianGem(withAg)).toEqual({ hasAny: true, hasEnabled: true });
+    expect(getEffectivePoe1AnimateGuardianState(withAg).activePresetIds).toEqual([]);
+
+    // Equip Kingmaker + Crown of the Tyrant Green + Intimidate Gloves + Cold Exposure Gloves (both glove groups coexist!)
+    let b = togglePoe1AnimateGuardianPreset(withAg, 'kingmaker', true);
+    b = togglePoe1AnimateGuardianPreset(b, 'crown_of_the_tyrant_green', true);
+    b = togglePoe1AnimateGuardianPreset(b, 'gloves_intimidate', true);
+    b = togglePoe1AnimateGuardianPreset(b, 'gloves_cold_exposure', true);
+    expect(getEffectivePoe1AnimateGuardianState(b).activePresetIds).toEqual([
+      'kingmaker',
+      'crown_of_the_tyrant_green',
+      'gloves_intimidate',
+      'gloves_cold_exposure',
+    ]);
+
+    // Switching Weapon to Dying Breath replaces Kingmaker cleanly while keeping other slots intact
+    const swapped = togglePoe1AnimateGuardianPreset(b, 'dying_breath', true);
+    expect(getEffectivePoe1AnimateGuardianState(swapped).activePresetIds).toEqual([
+      'crown_of_the_tyrant_green',
+      'gloves_intimidate',
+      'gloves_cold_exposure',
+      'dying_breath',
+    ]);
+
+    // Turning OFF Dying Breath removes only Dying Breath
+    const removed = togglePoe1AnimateGuardianPreset(swapped, 'dying_breath', false);
+    expect(getEffectivePoe1AnimateGuardianState(removed).activePresetIds).toEqual([
+      'crown_of_the_tyrant_green',
+      'gloves_intimidate',
+      'gloves_cold_exposure',
+    ]);
+
+    // Master toggle & ItemSet binding
+    const masterOff = setPoe1AnimateGuardianMasterEnabled(b, false);
+    expect(getEffectivePoe1AnimateGuardianState(masterOff).masterEnabled).toBe(false);
+    const bound = setPoe1AnimateGuardianItemSet(b, '2');
+    expect(getEffectivePoe1AnimateGuardianState(bound).boundItemSetId).toBe('2');
+
+    // Bilingual search (including alternate CN names like 垂死之息 / 狂怒遗产)
+    expect(searchPoe1AnimateGuardianPresets('王者之刃', 'all', 'zh-CN')[0]?.id).toBe('kingmaker');
+    expect(searchPoe1AnimateGuardianPresets('垂死之息', 'all', 'zh-CN')[0]?.id).toBe('dying_breath');
+    expect(searchPoe1AnimateGuardianPresets('狂怒遗产', 'all', 'zh-CN')[0]?.id).toBe('legacy_of_fury');
+    expect(searchPoe1AnimateGuardianPresets('Tyrant', 'helmet', 'en').length).toBe(4);
+
+    // Trilingual SSR rendering
+    const noop = () => {};
+    const htmlZh = renderToStaticMarkup(
+      createElement(Poe1AnimateGuardianPanel, { build: b, locale: 'zh-CN', onTransformBuild: noop }),
+    );
+    expect(htmlZh).toContain('幻化守卫（AG）装备与光环加成');
+    expect(htmlZh).toContain('王者之刃');
+    expect(htmlZh).toContain('暴君王冠（绿槽 · 冰霜点伤）');
+    expect(htmlZh).toContain('4 件生效');
+
+    const htmlTw = renderToStaticMarkup(
+      createElement(Poe1AnimateGuardianPanel, { build: b, locale: 'zh-TW', onTransformBuild: noop }),
+    );
+    expect(htmlTw).toContain('幻化守衛（AG）裝備與光環加成');
+    expect(htmlTw).toContain('暴君王冠（綠槽 · 冰冷點傷）');
+
+    const htmlEn = renderToStaticMarkup(
+      createElement(Poe1AnimateGuardianPanel, { build: b, locale: 'en', onTransformBuild: noop }),
+    );
+    expect(htmlEn).toContain('Animate Guardian Gear &amp; Buffs');
+    expect(htmlEn).toContain('Kingmaker');
+    expect(htmlEn).toContain('4 equipped');
   });
 });

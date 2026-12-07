@@ -442,7 +442,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
             (/exposure/i.test(s.source) || /item \(gloves\)/i.test(s.source)),
         )
         .reduce((acc, s) => acc + (s.value as number), 0);
-      const auraExpVal = auraEnemyDb
+      const auraExpSources = auraEnemyDb
         .calcStat(auraStatName)
         .sources.filter(
           (s) =>
@@ -450,14 +450,18 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
             typeof s.value === 'number' &&
             s.value < 0 &&
             /exposure/i.test(s.source),
-        )
-        .reduce((acc, s) => acc + (s.value as number), 0);
+        );
+      const auraExpSum = auraExpSources.reduce((acc, s) => acc + (s.value as number), 0);
+      const auraExpVal = auraExpSources.reduce(
+        (strongest, s) => Math.min(strongest, s.value as number),
+        0,
+      );
       const isWocEl = wocExposureEl === el;
       const isFrostBombCold = el === 'Cold' && hasEnabledFrostBomb;
       const hasAnyExposure = cfgEnabled || isWocEl || isFrostBombCold || existingExpVal < 0 || auraExpVal < 0;
       if (!hasAnyExposure) return;
-      // PoB 1 never stacks two Exposures of the same element; auraExpVal from clusterAndReservation
-      // already includes ExtraExposure & ExposureEffect, so compute dbTarget separately and take the strongest.
+      // PoB 1 never stacks two Exposures of the same element; auraExpVal from clusterAndReservation / AG
+      // already includes its own scaling, so compute dbTarget separately and take the strongest.
       const baseDbExpMag = Math.max(cfgEnabled ? 10 : 0, isWocEl ? 15 : 0, isFrostBombCold ? 15 : 0, Math.abs(existingExpVal));
       let effBaseExp = baseDbExpMag;
       if (effBaseExp > 0 && exposureMinFloor !== null && exposureMinFloor < 0) {
@@ -470,7 +474,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
           : 0;
       const targetExp = Math.min(dbTargetExp, auraExpVal,
         auraExpVal < 0 && exposureMinFloor !== null ? exposureMinFloor : 0);
-      const currentCombinedExp = existingExpVal + auraExpVal;
+      const currentCombinedExp = existingExpVal + auraExpSum;
       const delta = targetExp - currentCombinedExp;
       if (delta !== 0) {
         db.addMod({ name: statName, type: 'BASE', value: delta, flags: 0, keywordFlags: 0, source: isWocEl ? `Wave of Conviction (${el} Exposure)` : `${el} Exposure` });

@@ -1,8 +1,14 @@
 import type { Build, GameId, GemDefinition, GemInstance, Locale } from '@webpob/core';
 import {
+  canonicalizePoe1SpectreIdPreservingVariant,
+  findPoe1AnimateGuardianPreset,
   findSpectreCompanionEntry,
+  getPoe1AnimateGuardianPresets,
   getPoe1SupportBuffSpectres,
   getSpectreCompanionCatalog,
+  resolvePoe1SpectreTailKey,
+  type Poe1AnimateGuardianPreset,
+  type Poe1AnimateGuardianSlot,
   type SpectreCompanionEntry,
   type SpectreCompanionRole,
 } from '@webpob/data';
@@ -243,14 +249,13 @@ export function applySpectreOrCompanionSelection(
     delete nextRawInputs.spectreIds;
   }
   if (canonicalId && typeof nextRawInputs.disabledSpectreBuffs === 'string') {
-    const canonTail = canonicalId.split('/').pop()?.toLowerCase() ?? '';
+    const canonTail = resolvePoe1SpectreTailKey(canonicalId);
     const remainingDisabled = nextRawInputs.disabledSpectreBuffs
       .split(',')
       .map((s) => s.trim())
       .filter((s) => {
         if (!s) return false;
-        const t = (findSpectreCompanionEntry('poe1', s)?.id ?? s).split('/').pop()?.toLowerCase() ?? '';
-        return t !== canonTail;
+        return resolvePoe1SpectreTailKey(s) !== canonTail;
       });
     if (remainingDisabled.length > 0) {
       nextRawInputs.disabledSpectreBuffs = remainingDisabled.join(',');
@@ -278,11 +283,11 @@ function parseCsvSpectreIds(raw: unknown): string[] {
 }
 
 function canonicalizePoe1SpectreId(sid: string): string {
-  return findSpectreCompanionEntry('poe1', sid)?.id ?? sid.trim();
+  return canonicalizePoe1SpectreIdPreservingVariant(sid);
 }
 
 function poe1SpectreTailKey(sid: string): string {
-  return canonicalizePoe1SpectreId(sid).split('/').pop()?.toLowerCase() ?? '';
+  return resolvePoe1SpectreTailKey(sid);
 }
 
 export function hasRaiseSpectreGem(build: Build): { hasAny: boolean; hasEnabled: boolean } {
@@ -413,8 +418,9 @@ export function togglePoe1SupportSpectreBuff(
   const nextRawInputs = { ...(build.config.rawInputs ?? {}) };
   const currentActive = parseCsvSpectreIds(nextRawInputs.activeSpectreBuffs).map(canonicalizePoe1SpectreId);
   const currentDisabled = parseCsvSpectreIds(nextRawInputs.disabledSpectreBuffs).map(canonicalizePoe1SpectreId);
-  const currentBank = parseCsvSpectreIds(nextRawInputs.spectreIds);
-
+  const implicitKeys = new Set(
+    getEffectivePoe1SpectreBuffStates(build).implicitIds.map(poe1SpectreTailKey),
+  );
   const boundGemKeys = new Set<string>();
   for (const grp of build.skills) {
     for (const gm of grp.gems) {
@@ -447,18 +453,10 @@ export function togglePoe1SupportSpectreBuff(
       delete nextRawInputs.activeSpectreBuffs;
     }
 
-    // If this Spectre was only in `spectreIds` bank (not bound to a gem's `skillMinion`), remove it cleanly;
-    // if bound to a gem's `skillMinion`, record it in `disabledSpectreBuffs` so its buff turns OFF cleanly.
-    const nextBank = boundGemKeys.has(targetKey)
-      ? currentBank
-      : currentBank.filter((s) => poe1SpectreTailKey(s) !== targetKey);
-    if (nextBank.length > 0) {
-      nextRawInputs.spectreIds = nextBank.join(',');
-    } else {
-      delete nextRawInputs.spectreIds;
-    }
-
-    if (boundGemKeys.has(targetKey)) {
+    // Preserve `spectreIds` bank order untouched so muting one bank entry never shifts `bankCursor`
+    // and implicitly activates the next bank Spectre. Record any gem- or bank-implicit Spectre in
+    // `disabledSpectreBuffs` so its buff switches OFF cleanly and independently.
+    if (boundGemKeys.has(targetKey) || implicitKeys.has(targetKey)) {
       const nextDisabled = currentDisabled.some((s) => poe1SpectreTailKey(s) === targetKey)
         ? currentDisabled
         : [...currentDisabled, canonicalId];
@@ -490,6 +488,232 @@ export function setPoe1SpectreBuffsMasterEnabled(build: Build, enabled: boolean)
       rawInputs: nextRawInputs,
     },
   };
+}
+
+export function hasAnimateGuardianGem(build: Build): { hasAny: boolean; hasEnabled: boolean } {
+  if (build.game !== 'poe1') return { hasAny: false, hasEnabled: false };
+  let hasAny = false;
+  let hasEnabled = false;
+  for (const grp of build.skills) {
+    const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
+    const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
+    const slotActive =
+      !grp.slot ||
+      !(
+        (build.activeWeaponSet === 1 && isSwapSlot) ||
+        (build.activeWeaponSet === 2 && isMainWeaponSlot)
+      );
+    for (const gm of grp.gems) {
+      if (!/^poe1_animateguardian/i.test(gm.gemId)) continue;
+      hasAny = true;
+      if (grp.enabled && gm.enabled && slotActive) {
+        hasEnabled = true;
+      }
+    }
+  }
+  return { hasAny, hasEnabled };
+}
+
+export interface Poe1AnimateGuardianStateSummary {
+  masterEnabled: boolean;
+  /** Active quick-toggle AG preset IDs from `rawInputs.activeAnimateGuardianItems`. */
+  activePresetIds: string[];
+  /** Distinct bound PoB `<ItemSet>` ID (only when different from the player's active ItemSet). */
+  boundItemSetId?: string;
+  boundItemSetTitle?: string;
+  /** Item names found in the 6 AG slots of the bound ItemSet. */
+  boundItemNames: string[];
+  /** Candidate alternative ItemSets that can be bound to Animate Guardian (excluding player's active set). */
+  availableAltItemSets: Array<{ id: string; title: string; itemCount: number }>;
+}
+
+const AG_EQUIP_SLOTS = ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots'] as const;
+
+export function getEffectivePoe1AnimateGuardianState(build: Build): Poe1AnimateGuardianStateSummary {
+  if (build.game !== 'poe1') {
+    return { masterEnabled: true, activePresetIds: [], boundItemNames: [], availableAltItemSets: [] };
+  }
+  const masterEnabled = build.config.rawInputs?.animateGuardianEnableBuffs !== false;
+  const activePresetIds = parseCsvSpectreIds(build.config.rawInputs?.activeAnimateGuardianItems).filter(
+    (id) => Boolean(findPoe1AnimateGuardianPreset(id)),
+  );
+
+  const activePlayerSetId = build.itemSets?.[build.activeItemSetIndex ?? 0]?.id;
+  const availableAltItemSets = (build.itemSets ?? [])
+    .filter((s) => s.id !== activePlayerSetId)
+    .map((s) => ({
+      id: s.id,
+      title: s.title || `Item Set ${s.id}`,
+      itemCount: AG_EQUIP_SLOTS.filter((slot) => Boolean(s.equipped[slot] && build.items[s.equipped[slot]!])).length,
+    }));
+
+  let boundGemSetId: string | undefined;
+  for (const grp of build.skills) {
+    if (!grp.enabled) continue;
+    for (const gm of grp.gems) {
+      if (!gm.enabled || !/^poe1_animateguardian/i.test(gm.gemId)) continue;
+      if (gm.skillMinionItemSet?.trim()) {
+        boundGemSetId = gm.skillMinionItemSet.trim();
+        break;
+      }
+    }
+    if (boundGemSetId) break;
+  }
+
+  const boundSet =
+    boundGemSetId && boundGemSetId !== activePlayerSetId
+      ? build.itemSets?.find((s) => s.id === boundGemSetId)
+      : undefined;
+  const boundItemNames: string[] = [];
+  if (boundSet) {
+    for (const slot of AG_EQUIP_SLOTS) {
+      const itemId = boundSet.equipped[slot];
+      const item = itemId ? build.items[itemId] : undefined;
+      if (!item) continue;
+      boundItemNames.push((item.name && item.name !== 'New Item' ? item.name : item.baseName).trim());
+    }
+  }
+
+  return {
+    masterEnabled,
+    activePresetIds,
+    boundItemSetId: boundSet?.id,
+    boundItemSetTitle: boundSet ? boundSet.title || `Item Set ${boundSet.id}` : undefined,
+    boundItemNames,
+    availableAltItemSets,
+  };
+}
+
+/**
+ * Pure `Build -> Build` updater toggling a single PoE 1 Animate Guardian equipment preset ON or OFF.
+ * Automatically replaces any conflicting preset in the same `exclusiveGroup` (e.g. switching Kingmaker <-> Dying Breath)
+ * while allowing non-conflicting slots (and Eldritch Gloves Debuff + Exposure) to coexist cleanly.
+ */
+export function togglePoe1AnimateGuardianPreset(
+  build: Build,
+  presetId: string,
+  enabled: boolean,
+): Build {
+  if (build.game !== 'poe1') return build;
+  const target = findPoe1AnimateGuardianPreset(presetId);
+  if (!target) return build;
+
+  const nextRawInputs = { ...(build.config.rawInputs ?? {}) };
+  const currentIds = parseCsvSpectreIds(nextRawInputs.activeAnimateGuardianItems).filter((id) =>
+    Boolean(findPoe1AnimateGuardianPreset(id)),
+  );
+
+  let nextIds: string[];
+  if (enabled) {
+    nextIds = currentIds.filter((id) => {
+      const p = findPoe1AnimateGuardianPreset(id);
+      return p && p.id !== target.id && p.exclusiveGroup !== target.exclusiveGroup;
+    });
+    nextIds.push(target.id);
+    if (nextRawInputs.animateGuardianEnableBuffs === false) {
+      delete nextRawInputs.animateGuardianEnableBuffs;
+    }
+  } else {
+    nextIds = currentIds.filter((id) => id.toLowerCase() !== target.id.toLowerCase());
+  }
+
+  if (nextIds.length > 0) {
+    nextRawInputs.activeAnimateGuardianItems = nextIds.join(',');
+  } else {
+    delete nextRawInputs.activeAnimateGuardianItems;
+  }
+
+  return {
+    ...build,
+    config: {
+      ...build.config,
+      rawInputs: nextRawInputs,
+    },
+  };
+}
+
+export function setPoe1AnimateGuardianMasterEnabled(build: Build, enabled: boolean): Build {
+  if (build.game !== 'poe1') return build;
+  const nextRawInputs = { ...(build.config.rawInputs ?? {}) };
+  if (enabled) {
+    delete nextRawInputs.animateGuardianEnableBuffs;
+  } else {
+    nextRawInputs.animateGuardianEnableBuffs = false;
+  }
+  return {
+    ...build,
+    config: {
+      ...build.config,
+      rawInputs: nextRawInputs,
+    },
+  };
+}
+
+export function setPoe1AnimateGuardianItemSet(build: Build, itemSetId: string | null): Build {
+  if (build.game !== 'poe1') return build;
+  const cleanId = itemSetId?.trim() || undefined;
+  return {
+    ...build,
+    skills: build.skills.map((grp) => ({
+      ...grp,
+      gems: grp.gems.map((gm) => {
+        if (!/^poe1_animateguardian/i.test(gm.gemId)) return gm;
+        const nextGem: GemInstance = { ...gm };
+        if (cleanId) {
+          nextGem.skillMinionItemSet = cleanId;
+        } else {
+          delete nextGem.skillMinionItemSet;
+        }
+        return nextGem;
+      }),
+    })),
+  };
+}
+
+export function searchPoe1AnimateGuardianPresets(
+  query: string,
+  slotFilter: 'all' | Poe1AnimateGuardianSlot = 'all',
+  locale: Locale = 'zh-CN',
+): Poe1AnimateGuardianPreset[] {
+  const catalog = getPoe1AnimateGuardianPresets();
+  const raw = query.trim().toLowerCase();
+  const simplifiedQuery = raw ? toSimplifiedZh(raw) : '';
+  const tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
+  return catalog
+    .filter((entry) => {
+      if (slotFilter !== 'all' && entry.slot !== slotFilter) return false;
+      if (tokens.length === 0) return true;
+      const haystack = [
+        entry.id,
+        entry.canonicalItemName ?? '',
+        entry.name.en,
+        entry.name.zh,
+        entry.name.zhTw ?? '',
+        entry.summary.en,
+        entry.summary.zh,
+        entry.summary.zhTw ?? '',
+        ...entry.searchKeywords,
+      ]
+        .join(' ')
+        .toLowerCase();
+      const simplifiedHaystack = toSimplifiedZh(haystack);
+      return tokens.every((tok) => {
+        const sTok = toSimplifiedZh(tok);
+        return (
+          haystack.includes(tok) ||
+          simplifiedHaystack.includes(sTok) ||
+          (simplifiedQuery && simplifiedHaystack.includes(simplifiedQuery))
+        );
+      });
+    })
+    .sort((a, b) => {
+      if (!raw) return 0;
+      const aName = localizeText(a.name, locale).toLowerCase();
+      const bName = localizeText(b.name, locale).toLowerCase();
+      const aPrefix = aName.startsWith(raw) || a.name.en.toLowerCase().startsWith(raw) ? 0 : 1;
+      const bPrefix = bName.startsWith(raw) || b.name.en.toLowerCase().startsWith(raw) ? 0 : 1;
+      return aPrefix - bPrefix;
+    });
 }
 
 /** Searches PoE 1 buff-granting Support Spectres for the independent toggle picker. */

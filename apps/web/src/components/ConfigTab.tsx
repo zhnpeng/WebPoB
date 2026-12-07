@@ -15,8 +15,14 @@ import {
   type SpiritBuffKey,
 } from '../utils/combatControls';
 import { analyzeConfigRelevance, matchesConfigSearchQuery } from '../utils/configRelevance';
-import { getEffectivePoe1SpectreBuffStates, hasRaiseSpectreGem } from '../utils/skillsDpsAndSpectre';
+import {
+  getEffectivePoe1AnimateGuardianState,
+  getEffectivePoe1SpectreBuffStates,
+  hasAnimateGuardianGem,
+  hasRaiseSpectreGem,
+} from '../utils/skillsDpsAndSpectre';
 import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
+import { Poe1AnimateGuardianPanel } from './Poe1AnimateGuardianPanel';
 
 export function ConfigTab() {
   const { locale, build, calc, updateConfig, setBuildMeta, transformBuild } = useWebPobStore();
@@ -163,6 +169,57 @@ export function ConfigTab() {
     }
     return !relevantOnly || isRelevant;
   }, [build.game, poe1SpectrePresence.hasAny, poe1SpectreStates, relevantOnly, searchQuery]);
+
+  const poe1AgPresence = useMemo(() => hasAnimateGuardianGem(build), [build]);
+  const poe1AgState = useMemo(() => getEffectivePoe1AnimateGuardianState(build), [build]);
+  const showPoe1AnimateGuardianSection = useMemo(() => {
+    if (build.game !== 'poe1') return false;
+    const isRelevant =
+      poe1AgPresence.hasAny ||
+      poe1AgState.activePresetIds.length > 0 ||
+      Boolean(poe1AgState.boundItemSetId) ||
+      !poe1AgState.masterEnabled;
+    if (searchQuery.trim()) {
+      return matchesConfigSearchQuery(
+        [
+          'Animate Guardian',
+          'AG',
+          'Kingmaker',
+          'Crown of the Tyrant',
+          'Garb of the Ephemeral',
+          'Dying Breath',
+          'Leer Cast',
+          'Legacy of Fury',
+          'Sign of the Sin Eater',
+          'Asenath',
+          'Windscream',
+          'Fortification',
+          'Culling Strike',
+          'Scorch',
+          'Intimidate',
+          'Unnerve',
+          'Exposure',
+          '幻化守卫',
+          '幻化守衛',
+          '王者之刃',
+          '暴君王冠',
+          '无常法袍',
+          '无常法衣',
+          '幽魂之息',
+          '垂死之息',
+          '共鸣之面',
+          '邪眼之冠',
+          '愤恨遗产',
+          '狂怒遗产',
+          '威吓',
+          '惊恐',
+          '曝露',
+        ],
+        searchQuery,
+      );
+    }
+    return !relevantOnly || isRelevant;
+  }, [build.game, poe1AgPresence.hasAny, poe1AgState, relevantOnly, searchQuery]);
 
   const countSummaryText = searchQuery.trim()
     ? uiText(
@@ -1162,6 +1219,15 @@ export function ConfigTab() {
       {/* PoE 1 Support Spectre Buffs & Independent Toggles */}
       {showPoe1SpectreBuffsSection && (
         <Poe1SpectreBuffsPanel
+          build={build}
+          locale={locale}
+          onTransformBuild={transformBuild}
+        />
+      )}
+
+      {/* PoE 1 Animate Guardian Gear & Buffs */}
+      {showPoe1AnimateGuardianSection && (
+        <Poe1AnimateGuardianPanel
           build={build}
           locale={locale}
           onTransformBuild={transformBuild}

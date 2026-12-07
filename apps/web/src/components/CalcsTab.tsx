@@ -446,7 +446,11 @@ export function CalcsTab() {
     if (type === 'OVERRIDE') return 'bg-violet-500/20 text-violet-200 border border-violet-400/35';
     return 'bg-[#1b2133] text-zinc-300 border border-[#2a334c]';
   };
-  const formatBreakdownValue = (val: number, unit?: '' | '%' | 'x' | '/s') => {
+  const formatBreakdownValue = (val: number, unit?: '' | '%' | 'x' | '/s' | 'count') => {
+    if (unit === 'count') {
+      const n = Math.round(val);
+      return uiText(locale, `${n} 条`, `${n} mods`, `${n} 條`);
+    }
     if (unit === 'x') return `×${val.toFixed(2)}`;
     if (unit === '/s') return `${val.toFixed(2)} /s`;
     if (unit === '%') {
@@ -454,7 +458,8 @@ export function CalcsTab() {
     }
     return Math.round(val).toLocaleString();
   };
-  const formatBreakdownBase = (val: number, unit?: '' | '%' | 'x' | '/s') => {
+  const formatBreakdownBase = (val: number, unit?: '' | '%' | 'x' | '/s' | 'count') => {
+    if (unit === 'count') return '—';
     if (unit === 'x') return `×${val.toFixed(2)}`;
     if (unit === '/s') return val.toFixed(2);
     if (unit === '%') return Number.isInteger(val) ? `${val}%` : `${val.toFixed(2)}%`;
@@ -979,10 +984,14 @@ export function CalcsTab() {
                         {formatBreakdownBase(row.base, row.unit)}
                       </td>
                       <td className="py-2 text-right text-sky-300 whitespace-nowrap">
-                        {row.incPct >= 0 ? `+${Math.round(row.incPct)}%` : `${Math.round(row.incPct)}%`}
+                        {row.unit === 'count'
+                          ? '—'
+                          : row.incPct >= 0
+                            ? `+${Math.round(row.incPct)}%`
+                            : `${Math.round(row.incPct)}%`}
                       </td>
                       <td className="py-2 text-right text-amber-300 whitespace-nowrap">
-                        ×{row.moreMultiplier.toFixed(2)}
+                        {row.unit === 'count' ? '—' : `×${row.moreMultiplier.toFixed(2)}`}
                       </td>
                       <td className="py-2 text-right font-bold text-emerald-300 whitespace-nowrap">
                         {formatBreakdownValue(row.total, row.unit)}
@@ -1099,7 +1108,7 @@ export function CalcsTab() {
                     { id: 'gear' as const, label: uiText(locale, '装备', 'Gear', '裝備') },
                     { id: 'tree' as const, label: uiText(locale, '天赋与珠宝', 'Tree & Jewels', '天賦與珠寶') },
                     { id: 'skills' as const, label: uiText(locale, '技能与辅助', 'Skills & Supports', '技能與輔助') },
-                    { id: 'auras' as const, label: uiText(locale, '光环与灵体', 'Auras & Spectres', '光環與幽魂') },
+                    { id: 'auras' as const, label: uiText(locale, '光环与召唤', 'Auras & Minions', '光環與召喚') },
                     { id: 'config' as const, label: uiText(locale, '药剂与配置', 'Flasks & Config', '藥劑與配置') },
                   ]
                 ).map((cat) => {

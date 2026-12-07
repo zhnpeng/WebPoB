@@ -429,9 +429,9 @@ export const POE1_SPECTRE_CATALOG: readonly SpectreCompanionEntry[] = [
     role: 'aura',
     grantsPlayerBuff: true,
     summary: {
-      en: 'Smite Lightning Aura + Vulnerability Curse (+29% Phys Taken)',
-      zh: '惩击闪电光环 + 脆弱诅咒（敌人承受物理伤害 +29%）',
-      zhTw: '懲擊閃電光環 + 脆弱詛咒（敵人承受物理傷害 +29%）',
+      en: 'Smite Lightning Aura + Vulnerability Curse (+25% Phys Taken)',
+      zh: '惩击闪电光环 + 脆弱诅咒（敌人承受物理伤害 +25%）',
+      zhTw: '懲擊閃電光環 + 脆弱詛咒（敵人承受物理傷害 +25%）',
     },
     searchKeywords: ['smite', 'vulnerability', 'lightning', 'curse', 'aura', '惩击', '脆弱', '闪电'],
     damageMult: 2.25,
@@ -1100,6 +1100,54 @@ export function getPoe1SupportBuffSpectres(): readonly SpectreCompanionEntry[] {
     const rb = rank.get(b.id) ?? 999;
     return ra - rb;
   });
+}
+
+const DISTINCT_POE1_NON_PERFECT_TAILS = new Set<string>([
+  'admiralmid__',
+  'admiralmid',
+  'kudukumid',
+  'casterdemonmid',
+  'turtlemid_',
+  'turtlemid',
+  'harvestbirdmid',
+  'animatedswordmid',
+  'oakmid',
+  'manaphantasmmid',
+  'geofrimid_',
+  'geofrilow',
+  'robotargusmid',
+]);
+
+/**
+ * Resolves a canonical lowercase tail key for a PoE 1 Spectre ID while keeping distinct
+ * non-Perfect (`Mid` / `Low`) Azmeri corpse variants separate from their `High` Perfect forms.
+ * Shared across calc (`reservationRuntime.ts`) and UI (`skillsDpsAndSpectre.ts`) so toggles
+ * and runtime mute matching never diverge.
+ */
+export function resolvePoe1SpectreTailKey(sid: string): string {
+  const trimmed = sid.trim();
+  if (!trimmed) return '';
+  const rawTail = trimmed.split('/').pop()?.toLowerCase() ?? '';
+  if (DISTINCT_POE1_NON_PERFECT_TAILS.has(rawTail)) {
+    return rawTail;
+  }
+  const catalogMatch = findSpectreCompanionEntry('poe1', trimmed);
+  const canonicalId = catalogMatch?.id ?? trimmed;
+  return canonicalId.split('/').pop()?.toLowerCase() ?? rawTail;
+}
+
+/**
+ * Returns a canonical ID for a PoE 1 Spectre while preserving distinct non-Perfect (`Mid`/`Low`)
+ * corpse IDs verbatim instead of collapsing them onto a `High` Perfect catalog entry.
+ */
+export function canonicalizePoe1SpectreIdPreservingVariant(sid: string): string {
+  const trimmed = sid.trim();
+  if (!trimmed) return '';
+  const rawTail = trimmed.split('/').pop()?.toLowerCase() ?? '';
+  if (DISTINCT_POE1_NON_PERFECT_TAILS.has(rawTail)) {
+    return trimmed;
+  }
+  return findSpectreCompanionEntry('poe1', trimmed)?.id ?? trimmed;
 }
 
 export function findSpectreCompanionEntry(

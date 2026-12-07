@@ -46,6 +46,7 @@ export interface CalcDefenceResult {
   evasionEval: BreakdownCore;
   moveSpeedEval: BreakdownCore;
   momPct: number;
+  lifeRecoveryRateMod: number;
 }
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
@@ -249,19 +250,27 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     }
   }
 
-  // PoE 1 Champion Fortitude + Unstoppable Hero (3% MORE Armour & Evasion, 3% INC Attack Speed per Fortification > 20)
-  if (build.game === 'poe1' && (db.flag('AlwaysFortified') || cfg.fortified || db.flag('UnstoppableHero'))) {
+  // PoE 1 Champion Fortitude + Unstoppable Hero + MinimumFortification (e.g. Animate Guardian Kingmaker +10)
+  const minFortifyBase = Math.max(0, Math.round(db.sum('BASE', 'MinimumFortification')));
+  if (
+    build.game === 'poe1' &&
+    (db.flag('AlwaysFortified') || cfg.fortified || db.flag('UnstoppableHero') || minFortifyBase > 0)
+  ) {
     const maxFort = Math.max(
       0,
       20 + Math.round(db.sum('BASE', 'MaxFortification') + db.sum('BASE', 'MaximumFortification')),
     );
-    const effFort =
+    const cfgOrAlwaysFort =
       cfg.fortificationStacks !== undefined && cfg.fortificationStacks !== 20
         ? Math.min(maxFort, Math.max(0, Math.round(cfg.fortificationStacks)))
         : db.flag('AlwaysFortified') || cfg.fortified
           ? maxFort
           : 0;
+    const effFort = Math.min(maxFort, Math.max(cfgOrAlwaysFort, minFortifyBase));
     db.setMultiplier('Fortification', effFort);
+    if (effFort > 0) {
+      db.setCondition('HaveFortification', true);
+    }
     if (db.flag('UnstoppableHero') && effFort > 20) {
       const above20 = effFort - 20;
       db.addMod({
@@ -1468,7 +1477,20 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   const avgEleRes = (fireResist + coldResist + lightningResist) / 3;
   const eleAsChaosFrac = Math.min(1, Math.max(0, db.sum('BASE', 'EleTakenAsChaos') / 100));
-  const fortifyStacks = cfg.fortified ? Math.min(40, Math.max(0, Math.round(cfg.fortificationStacks ?? 20))) : 0;
+  const maxFortifyCap = Math.max(
+    0,
+    20 + Math.round(db.sum('BASE', 'MaxFortification') + db.sum('BASE', 'MaximumFortification')),
+  );
+  const minFortifyStacks = Math.min(
+    maxFortifyCap,
+    Math.max(0, Math.round(db.sum('BASE', 'MinimumFortification'))),
+  );
+  const cfgFortifyStacks = cfg.fortified
+    ? Math.min(40, Math.max(0, Math.round(cfg.fortificationStacks ?? 20)))
+    : 0;
+  const fortifyStacks = db.flag('NoFortificationMitigation')
+    ? 0
+    : Math.min(40, Math.max(cfgFortifyStacks, minFortifyStacks));
   const fortifyTakenMult = 1 - fortifyStacks / 100;
   const globalTakenMult = Math.max(
     0.1,
@@ -1687,7 +1709,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     energyShield,
     armour,
     evasion,
-    fortified: Boolean(cfg.fortified || db.flag('AlwaysFortified')),
+    fortified: Boolean(cfg.fortified || db.flag('AlwaysFortified') || minFortifyStacks > 0),
     playerLightningResist: lightningResist,
     activeSkills: activeSkillsListForUniques,
     isTwoHanded: usingTwoHanded,
@@ -1768,5 +1790,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     evasionEval,
     moveSpeedEval,
     momPct,
+    lifeRecoveryRateMod,
   };
 }

@@ -39,6 +39,10 @@ export interface BuildOffenceBreakdownsInput {
   innateBaseDamageSource?: string;
   /** Effective added damage effectiveness multiplier (e.g. `1.97` for 197% Tornado Shot). */
   addedDamageEffectiveness?: number;
+  /** Exact evaluated per-type flat damage multiplier from `computeOffenceBaseDamage` (including dual-wield hand scaling & double-hit). */
+  flatScaleByType?: Record<DamageType, number>;
+  /** Whether the skill hits simultaneously with both dual-wielded weapons (2× flat added scaling). */
+  doubleHitsDualWield?: boolean;
   critResult: OffenceCriticalHitResult;
   appliedItemSupports: ItemGrantedSupportSummary[];
 }
@@ -95,6 +99,8 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     preFlatBaseDamageByType,
     innateBaseDamageSource,
     addedDamageEffectiveness,
+    flatScaleByType,
+    doubleHitsDualWield,
     critResult,
     appliedItemSupports,
   } = input;
@@ -200,14 +206,19 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       cur.max += s.value;
       bySource.set(key, cur);
     }
+    const dtFlatScale =
+      flatScaleByType?.[dt] !== undefined && Number.isFinite(flatScaleByType[dt]) && flatScaleByType[dt] > 0
+        ? flatScaleByType[dt]
+        : effMult;
     for (const [src, pair] of bySource.entries()) {
       if (Math.abs(pair.min) < 1e-6 && Math.abs(pair.max) < 1e-6) continue;
-      const scaledMin = Math.round(pair.min * (pair.scaled ? effMult : 1));
-      const scaledMax = Math.round(pair.max * (pair.scaled ? effMult : 1));
+      const scale = pair.scaled ? dtFlatScale : 1;
+      const scaledMin = Math.round(pair.min * scale);
+      const scaledMax = Math.round(pair.max * scale);
       const rawMin = Math.round(pair.min);
       const rawMax = Math.round(pair.max);
       const showScaledSuffix =
-        pair.scaled && Math.abs(effMult - 1) >= 0.015 && (scaledMin !== rawMin || scaledMax !== rawMax);
+        pair.scaled && Math.abs(scale - 1) >= 0.015 && (scaledMin !== rawMin || scaledMax !== rawMax);
       flatSourceEntries.push({
         source: `${src} [${dt}]`,
         type: 'BASE',
@@ -220,7 +231,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
   const flatSources = flatSourceEntries.map(({ source, type, value }) => ({ source, type, value }));
   if (totalFlatAvg > 0 || flatSources.length > 0) {
     const effPct = Math.round(effMult * 100);
-    const hasEffNote = Math.abs(effPct - 100) >= 2;
+    const hasEffNote = Math.abs(effPct - 100) >= 2 || Boolean(doubleHitsDualWield);
     rows.push({
       label: 'Base & Added Damage',
       labelZh: '基础与附加点伤',
@@ -229,9 +240,9 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       unit: '',
       ...(hasEffNote
         ? {
-            note: `Added Damage Effectiveness ${effPct}% · Total post-conversion base average ${Math.round(totalFlatAvg).toLocaleString()}`,
-            noteZh: `伤害效用 ${effPct}% · 转换与额外附加后总基础均伤 ${Math.round(totalFlatAvg).toLocaleString()}`,
-            noteZhTw: `傷害效用 ${effPct}% · 轉換與額外附加後總基礎均傷 ${Math.round(totalFlatAvg).toLocaleString()}`,
+            note: `Added Damage Effectiveness ${effPct}%${doubleHitsDualWield ? ' (×2 Dual-Wield Simultaneous Hit)' : ''} · Post-conversion base average ${Math.round(totalFlatAvg).toLocaleString()}`,
+            noteZh: `伤害效用 ${effPct}%${doubleHitsDualWield ? '（双持同时命中 ×2）' : ''} · 转换与额外附加后总基础均伤 ${Math.round(totalFlatAvg).toLocaleString()}`,
+            noteZhTw: `傷害效用 ${effPct}%${doubleHitsDualWield ? '（雙持同時命中 ×2）' : ''} · 轉換與額外附加後總基礎均傷 ${Math.round(totalFlatAvg).toLocaleString()}`,
           }
         : {}),
       base: Math.round(totalFlatAvg),
@@ -246,67 +257,76 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
   const CONV_AND_GAIN_SPECS: ReadonlyArray<{
     stat: string;
     tag: string;
+    tagZh: string;
+    tagZhTw: string;
     kind: 'convert' | 'gain';
   }> = [
-    { stat: 'PhysicalDamageConvertToFire', tag: 'Phys → Fire', kind: 'convert' },
-    { stat: 'PhysicalDamageConvertToCold', tag: 'Phys → Cold', kind: 'convert' },
-    { stat: 'PhysicalDamageConvertToLightning', tag: 'Phys → Lightning', kind: 'convert' },
-    { stat: 'PhysicalDamageConvertToChaos', tag: 'Phys → Chaos', kind: 'convert' },
-    { stat: 'LightningDamageConvertToCold', tag: 'Lightning → Cold', kind: 'convert' },
-    { stat: 'LightningDamageConvertToFire', tag: 'Lightning → Fire', kind: 'convert' },
-    { stat: 'LightningDamageConvertToChaos', tag: 'Lightning → Chaos', kind: 'convert' },
-    { stat: 'ColdDamageConvertToFire', tag: 'Cold → Fire', kind: 'convert' },
-    { stat: 'ColdDamageConvertToChaos', tag: 'Cold → Chaos', kind: 'convert' },
-    { stat: 'FireDamageConvertToChaos', tag: 'Fire → Chaos', kind: 'convert' },
-    { stat: 'PhysicalDamageGainAsFire', tag: 'Phys Extra Fire', kind: 'gain' },
-    { stat: 'PhysicalDamageGainAsCold', tag: 'Phys Extra Cold', kind: 'gain' },
-    { stat: 'PhysicalDamageGainAsLightning', tag: 'Phys Extra Lightning', kind: 'gain' },
-    { stat: 'PhysicalDamageGainAsChaos', tag: 'Phys Extra Chaos', kind: 'gain' },
-    { stat: 'LightningDamageGainAsCold', tag: 'Lightning Extra Cold', kind: 'gain' },
-    { stat: 'LightningDamageGainAsFire', tag: 'Lightning Extra Fire', kind: 'gain' },
-    { stat: 'LightningDamageGainAsChaos', tag: 'Lightning Extra Chaos', kind: 'gain' },
-    { stat: 'ColdDamageGainAsFire', tag: 'Cold Extra Fire', kind: 'gain' },
-    { stat: 'ColdDamageGainAsChaos', tag: 'Cold Extra Chaos', kind: 'gain' },
-    { stat: 'FireDamageGainAsChaos', tag: 'Fire Extra Chaos', kind: 'gain' },
-    { stat: 'ElementalDamageGainAsChaos', tag: 'Ele Extra Chaos', kind: 'gain' },
-    { stat: 'NonChaosDamageGainAsChaos', tag: 'Non-Chaos Extra Chaos', kind: 'gain' },
-    { stat: 'DamageGainAsFire', tag: 'Extra Fire', kind: 'gain' },
-    { stat: 'DamageGainAsCold', tag: 'Extra Cold', kind: 'gain' },
-    { stat: 'DamageGainAsLightning', tag: 'Extra Lightning', kind: 'gain' },
-    { stat: 'DamageGainAsChaos', tag: 'Extra Chaos', kind: 'gain' },
+    { stat: 'PhysicalDamageConvertToFire', tag: 'Phys → Fire', tagZh: '物理转火焰', tagZhTw: '物理轉火焰', kind: 'convert' },
+    { stat: 'PhysicalDamageConvertToCold', tag: 'Phys → Cold', tagZh: '物理转冰霜', tagZhTw: '物理轉冰冷', kind: 'convert' },
+    { stat: 'PhysicalDamageConvertToLightning', tag: 'Phys → Lightning', tagZh: '物理转闪电', tagZhTw: '物理轉閃電', kind: 'convert' },
+    { stat: 'PhysicalDamageConvertToChaos', tag: 'Phys → Chaos', tagZh: '物理转混沌', tagZhTw: '物理轉混沌', kind: 'convert' },
+    { stat: 'LightningDamageConvertToCold', tag: 'Lightning → Cold', tagZh: '闪电转冰霜', tagZhTw: '閃電轉冰冷', kind: 'convert' },
+    { stat: 'LightningDamageConvertToFire', tag: 'Lightning → Fire', tagZh: '闪电转火焰', tagZhTw: '閃電轉火焰', kind: 'convert' },
+    { stat: 'LightningDamageConvertToChaos', tag: 'Lightning → Chaos', tagZh: '闪电转混沌', tagZhTw: '閃電轉混沌', kind: 'convert' },
+    { stat: 'ColdDamageConvertToFire', tag: 'Cold → Fire', tagZh: '冰霜转火焰', tagZhTw: '冰冷轉火焰', kind: 'convert' },
+    { stat: 'ColdDamageConvertToChaos', tag: 'Cold → Chaos', tagZh: '冰霜转混沌', tagZhTw: '冰冷轉混沌', kind: 'convert' },
+    { stat: 'FireDamageConvertToChaos', tag: 'Fire → Chaos', tagZh: '火焰转混沌', tagZhTw: '火焰轉混沌', kind: 'convert' },
+    { stat: 'PhysicalDamageGainAsFire', tag: 'Phys Extra Fire', tagZh: '物理额外火焰', tagZhTw: '物理額外火焰', kind: 'gain' },
+    { stat: 'PhysicalDamageGainAsCold', tag: 'Phys Extra Cold', tagZh: '物理额外冰霜', tagZhTw: '物理額外冰冷', kind: 'gain' },
+    { stat: 'PhysicalDamageGainAsLightning', tag: 'Phys Extra Lightning', tagZh: '物理额外闪电', tagZhTw: '物理額外閃電', kind: 'gain' },
+    { stat: 'PhysicalDamageGainAsChaos', tag: 'Phys Extra Chaos', tagZh: '物理额外混沌', tagZhTw: '物理額外混沌', kind: 'gain' },
+    { stat: 'LightningDamageGainAsCold', tag: 'Lightning Extra Cold', tagZh: '闪电额外冰霜', tagZhTw: '閃電額外冰冷', kind: 'gain' },
+    { stat: 'LightningDamageGainAsFire', tag: 'Lightning Extra Fire', tagZh: '闪电额外火焰', tagZhTw: '閃電額外火焰', kind: 'gain' },
+    { stat: 'LightningDamageGainAsChaos', tag: 'Lightning Extra Chaos', tagZh: '闪电额外混沌', tagZhTw: '閃電額外混沌', kind: 'gain' },
+    { stat: 'ColdDamageGainAsFire', tag: 'Cold Extra Fire', tagZh: '冰霜额外火焰', tagZhTw: '冰冷額外火焰', kind: 'gain' },
+    { stat: 'ColdDamageGainAsChaos', tag: 'Cold Extra Chaos', tagZh: '冰霜额外混沌', tagZhTw: '冰冷額外混沌', kind: 'gain' },
+    { stat: 'FireDamageGainAsChaos', tag: 'Fire Extra Chaos', tagZh: '火焰额外混沌', tagZhTw: '火焰額外混沌', kind: 'gain' },
+    { stat: 'ElementalDamageGainAsChaos', tag: 'Ele Extra Chaos', tagZh: '元素额外混沌', tagZhTw: '元素額外混沌', kind: 'gain' },
+    { stat: 'NonChaosDamageGainAsChaos', tag: 'Non-Chaos Extra Chaos', tagZh: '非混沌额外混沌', tagZhTw: '非混沌額外混沌', kind: 'gain' },
+    { stat: 'DamageGainAsFire', tag: 'Extra Fire', tagZh: '额外火焰', tagZhTw: '額外火焰', kind: 'gain' },
+    { stat: 'DamageGainAsCold', tag: 'Extra Cold', tagZh: '额外冰霜', tagZhTw: '額外冰冷', kind: 'gain' },
+    { stat: 'DamageGainAsLightning', tag: 'Extra Lightning', tagZh: '额外闪电', tagZhTw: '額外閃電', kind: 'gain' },
+    { stat: 'DamageGainAsChaos', tag: 'Extra Chaos', tagZh: '额外混沌', tagZhTw: '額外混沌', kind: 'gain' },
   ];
   const convGainSources: Array<{ source: string; type: ModType; value: number | string }> = [];
-  let totalGainExtraPct = 0;
-  let totalConvertPct = 0;
+  const perPairSummaryEn: string[] = [];
+  const perPairSummaryZh: string[] = [];
+  const perPairSummaryZhTw: string[] = [];
   for (const spec of CONV_AND_GAIN_SPECS) {
     const ev = skillDb.calcStat(spec.stat, flags, kwFlags);
+    let specTotal = 0;
     for (const s of ev.sources) {
       if (s.type !== 'BASE' || typeof s.value !== 'number' || Math.abs(s.value) < 1e-6) continue;
-      if (spec.kind === 'gain') totalGainExtraPct += s.value;
-      else totalConvertPct += s.value;
+      specTotal += s.value;
       convGainSources.push({
         source: `${s.source} [${spec.tag}]`,
         type: 'BASE',
         value: `${s.value >= 0 ? '+' : ''}${round1(s.value)}%`,
       });
     }
+    if (Math.abs(specTotal) >= 1e-6) {
+      const valStr = `${spec.kind === 'gain' && specTotal > 0 ? '+' : ''}${round1(specTotal)}%`;
+      perPairSummaryEn.push(`${spec.tag} ${valStr}`);
+      perPairSummaryZh.push(`${spec.tagZh} ${valStr}`);
+      perPairSummaryZhTw.push(`${spec.tagZhTw} ${valStr}`);
+    }
   }
   if (convGainSources.length > 0) {
-    const gainRounded = round1(totalGainExtraPct);
-    const convRounded = round1(totalConvertPct);
+    // Do NOT sum incomparable conversion / gain-as-extra percentages across different damage types;
+    // report exact per-pair totals in `note` and modifier count via `unit: 'count'`.
     rows.push({
       label: 'Conversion & Gain as Extra',
       labelZh: '伤害转换与额外附加',
       labelZhTw: '傷害轉換與額外附加',
       category: 'offence',
-      unit: '%',
-      note: `Gain as Extra +${gainRounded}%${convRounded > 0 ? ` · Conversion total ${convRounded}%` : ''}`,
-      noteZh: `额外附加总计 +${gainRounded}%${convRounded > 0 ? ` · 元素/混沌转换总计 ${convRounded}%` : ''}`,
-      noteZhTw: `額外附加總計 +${gainRounded}%${convRounded > 0 ? ` · 元素/混沌轉換總計 ${convRounded}%` : ''}`,
-      base: gainRounded,
+      unit: 'count',
+      note: perPairSummaryEn.join(' · '),
+      noteZh: perPairSummaryZh.join(' · '),
+      noteZhTw: perPairSummaryZhTw.join(' · '),
+      base: 0,
       incPct: 0,
       moreMultiplier: 1,
-      total: gainRounded,
+      total: convGainSources.length,
       sources: convGainSources,
     });
   }

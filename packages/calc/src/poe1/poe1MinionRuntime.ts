@@ -17,21 +17,23 @@ export function poe1NearbyScorch(build: Build, playerDb: ModDB, enemyDb: ModDB):
     mods.filter((mod) => mod.type === 'FLAG' && mod.value === true).map((mod) => mod.source)));
   let magnitude = sources.size * 10 * Math.max(0, 1 + playerDb.sum('INC', ['EnemyScorchEffect', 'ScorchEffect']) / 100);
   const sets = new Set<string>();
-  for (const group of build.skills) {
-    if (!group.enabled) continue;
-    for (const gem of group.gems) {
-      if (!gem.enabled || !gem.gemId.startsWith('poe1_animateguardian')) continue;
-      const set = build.itemSets?.find((itemSet) => itemSet.id === gem.skillMinionItemSet) ?? build.itemSets?.[0];
-      const key = set?.id ?? 'active';
-      if (sets.has(key)) continue;
-      sets.add(key);
-      const equipped = set?.equipped ?? build.equipped;
-      for (const slot of ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
-        const item = build.items[equipped[slot] ?? ''];
-        const lines = [...(item?.implicits ?? []), ...(item?.explicits ?? [])];
-        if (!lines.some((line) => /^Nearby Enemies are Scorched$/i.test(line))) continue;
-        const effect = lines.reduce((total, line) => total + Number(line.match(/^([\d.]+)% increased Effect of Scorch$/i)?.[1] ?? 0), 0);
-        magnitude += 10 * (1 + effect / 100);
+  if (build.config.rawInputs?.animateGuardianEnableBuffs !== false) {
+    for (const group of build.skills) {
+      if (!group.enabled) continue;
+      for (const gem of group.gems) {
+        if (!gem.enabled || !gem.gemId.startsWith('poe1_animateguardian')) continue;
+        const set = build.itemSets?.find((itemSet) => itemSet.id === gem.skillMinionItemSet) ?? build.itemSets?.[0];
+        const key = set?.id ?? 'active';
+        if (sets.has(key)) continue;
+        sets.add(key);
+        const equipped = set?.equipped ?? build.equipped;
+        for (const slot of ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
+          const item = build.items[equipped[slot] ?? ''];
+          const lines = [...(item?.implicits ?? []), ...(item?.explicits ?? [])];
+          if (!lines.some((line) => /^(?:Nearby Enemies|Enemies within [\d.]+ metres) are Scorched$/i.test(line.trim()))) continue;
+          const effect = lines.reduce((total, line) => total + Number(line.trim().match(/^([\d.]+)% increased Effect of Scorch$/i)?.[1] ?? 0), 0);
+          magnitude += 10 * (1 + effect / 100);
+        }
       }
     }
   }

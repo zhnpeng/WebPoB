@@ -6232,4 +6232,93 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe1_animate_guardian_kingmaker_tyrant',
+    title: 'PoE 1 — Animate Guardian (ItemSet 2: Kingmaker + Green Crown of the Tyrant + Garb of the Ephemeral + Legacy of Fury)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE1 Animate Guardian Kingmaker + Crown of the Tyrant"/>
+  <Tree activeSpec="1">
+    <Spec title="AG Buffs" treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Weapon 1" label="Lightning Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrow" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" slot="Boots" label="Animate Guardian">
+        <Gem gemId="Metadata/Items/Gems/SkillGemAnimateArmour" skillId="AnimateArmour" nameSpec="Animate Guardian" level="20" quality="0" enabled="true" skillMinion="AnimatedArmour" skillMinionItemSet="2"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Gale Spine
+Spine Bow
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+Adds 20 to 40 Physical Damage
++230 to Accuracy Rating
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Kingmaker
+Despot Axe
+Implicits: 0
+300% increased Physical Damage
+10% increased Attack Speed
+35% increased Critical Strike Chance
+Allies within 3 metres have 30% increased Item Rarity
+Allies within 3 metres have Culling Strike
+Insufficient Mana doesn't prevent your Melee Attacks
+Allies within 3 metres have +50% to Critical Strike Multiplier
+Allies within 3 metres have +10 Fortification
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+Crown of the Tyrant
+Magistrate Crown
+Sockets: G
+Implicits: 0
+Has 1 Socket
++100 to maximum Life
+Enemies within 6 metres have -10% to all Resistances
+You and Allies within 6 metres have 64 to 96 added Fire Damage per Red Socket
+You and Allies within 6 metres have 56 to 88 added Cold Damage per Green Socket
+You and Allies within 6 metres have 16 to 144 added Lightning Damage per Blue Socket
+You and Allies within 6 metres have 47 to 61 added Chaos Damage per White Socket
+    </Item>
+    <Item id="4">
+Rarity: UNIQUE
+Garb of the Ephemeral
+Savant's Robe
+Implicits: 0
+Allies within 5 metres cannot have their Action Speed modified to below Base Value
+Enemies within 6 metres cannot deal Critical Strikes
+    </Item>
+    <Item id="5">
+Rarity: UNIQUE
+Legacy of Fury
+Wyrmscale Boots
+Implicits: 0
+Enemies within 3 metres are Scorched
+40% increased Effect of Scorch
+    </Item>
+    <ItemSet id="1" title="Default">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+    <ItemSet id="2" title="Animate Guardian">
+      <Slot name="Weapon 1" itemId="2"/>
+      <Slot name="Helmet" itemId="3"/>
+      <Slot name="Body Armour" itemId="4"/>
+      <Slot name="Boots" itemId="5"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding>`,
+  },
 );
