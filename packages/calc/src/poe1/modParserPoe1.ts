@@ -3435,7 +3435,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
         ...mkMod('Onslaught', 'FLAG', true, src),
         tags: [
           { type: 'Condition' as const, var: 'BeenHitRecently' },
-          { type: 'MultiplierThreshold' as const, var: 'EnduranceCharge', threshold: 1 },
+          { type: 'MultiplierThreshold' as const, var: 'RemovableEnduranceCharge', threshold: 1 },
         ],
       },
     ],
