@@ -912,6 +912,7 @@ export function computeSkillSpecialDamage(
 
   // PoE 1 Winter Orb
   if (key === 'winter orb') {
+    if (opts.hasCompiledSkillMods) return res;
     // PoB1 act_int.lua: +20% increased fire rate per stage after first; 2x fire rate while channelling
     const stages = clamp(Math.floor(opts.stages ?? 10), 1, 12);
     res.hitRateIncPct = 20 * Math.max(0, stages - 1);

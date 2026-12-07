@@ -32,4 +32,19 @@ describe('PoE 1 General’s Cry main-skill DPS', () => {
     expect(result.totalDps).toBeCloseTo(result.hitDps, 1);
     expect(result.manaCost).toBe(0);
   });
+
+  it.each([1, 2])('separates Winter Orb cast speed from part %i projectile cadence', (part) => {
+    const sample = createSamplePoe1Build();
+    const build: Build = {
+      ...sample, classId: 'Witch', ascendancyId: 'None', items: {}, equipped: {},
+      tree: { ...sample.tree, allocatedNodeIds: [], weaponSet1NodeIds: [], weaponSet2NodeIds: [] },
+      skills: [{ id: 'main', label: 'Winter Orb', enabled: true, gems: [
+        { instanceId: 'orb', gemId: 'poe1_winterorb', level: 20, quality: 0, enabled: true, stageCount: 5, skillPart: part },
+      ] }], mainSkillGroupId: 'main',
+      config: { ...sample.config, rawInputs: {}, customMods: '20% more Cast Speed' },
+    };
+    const result = calculateBuild(build).offence;
+    expect(result.speed).toBeCloseTo(4.8, 2);
+    expect(result.hitDps / result.averageHit).toBeCloseTo(1.8 / 1.2 * (part === 1 ? 1.8 : 1), 2);
+  });
 });

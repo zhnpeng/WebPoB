@@ -344,9 +344,9 @@ export function computeProxySequence(input: ProxySequenceInput): ProxySequenceRe
     activeSkillData.repeatFrequency > 0
   ) {
     const woFreqInc = skillDb.sum('INC', ['HitRate', 'Speed'], flags, kwFlags);
-    const woFreqMore = skillDb.more('HitRate', flags, kwFlags) * skillDb.more('Speed', flags, kwFlags);
+    const woFreqMore = skillDb.more('HitRate', flags, kwFlags);
     hitRateForDps =
-      (1 / activeSkillData.repeatFrequency) * Math.max(0.05, 1 + woFreqInc / 100) * woFreqMore * actionSpeedMult;
+      (1 / activeSkillData.repeatFrequency) * Math.max(0.05, 1 + woFreqInc / 100) * woFreqMore;
   } else if (
     effectiveSkillTypeSet.has('brand') &&
     typeof activeSkillData?.repeatFrequency === 'number' &&
