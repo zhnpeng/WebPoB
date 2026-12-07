@@ -841,6 +841,15 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     weaponStats, usePartOverride, resolvedPartStats, groupMinionDb,
     postUniqueRes, activePowerCharges,
   } = input;
+  const linkedGeneralsCryGem =
+    build.game === 'poe1' && isAttack && (flags & ModFlag.Melee) !== 0 &&
+    (activeNameLower === 'blade flurry' || (!effectiveSkillTypeSet.has('channel') &&
+      !activeDef.tags.some((t) => t.toLowerCase() === 'channelling')))
+      ? mainGroup.gems.find((g) => g.enabled && getGemById('poe1', g.gemId)?.name.en === "General's Cry")
+      : undefined;
+  if (linkedGeneralsCryGem) {
+    skillDb.addMod({ name: 'HasNoCost', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: "General's Cry" });
+  }
   const { manaCost: estManaCost, lifeCost: estLifeCost } = computeSkillResourceCosts({
     activeLevelEntry, activeDef, activeLevel, build,
     compatibleSupportNames, poe1SupportCostMultiplier, skillDb, flags,
@@ -1142,18 +1151,6 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
   // PoE 1 General's Cry linked Mirage Warrior damage penalty (GeneralsCrySupport in act_str.lua).
   // Must be applied to `skillDb` BEFORE Hit & Bleed calculations so AverageDamage and Ailments match Mirage Warrior damage.
   // Blade Flurry is supported and channels for one second per Mirage Warrior.
-  const linkedGeneralsCryGem =
-    build.game === 'poe1' &&
-    isAttack &&
-    (flags & ModFlag.Melee) !== 0 &&
-    (activeNameLower === 'blade flurry' || (!effectiveSkillTypeSet.has('channel') &&
-    !activeDef.tags.some((t) => t.toLowerCase() === 'channelling')))
-      ? mainGroup.gems.find((g) => {
-          if (!g.enabled) return false;
-          const d = getGemById('poe1', g.gemId);
-          return Boolean(d && d.name.en.trim().toLowerCase() === "general's cry");
-        })
-      : undefined;
   if (linkedGeneralsCryGem) {
     skillDb.addMod({ name: 'ForceMainHand', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: "General's Cry" });
     const gcDef = getGemById('poe1', linkedGeneralsCryGem.gemId)!;

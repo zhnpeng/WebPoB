@@ -399,6 +399,8 @@ export interface MirageContributionsInput {
   hitChance: number;
 }
 export interface MirageContributionsResult {
+  generalsCryHitDps: number | undefined;
+  generalsCryImpaleDps: number | undefined;
   mirageAndWispsHitDps: number;
   mirageAndWispsPoisonDps: number;
   mirageAndWispsDps: number;
@@ -411,6 +413,8 @@ export function computeMirageContributions(input: MirageContributionsInput): Mir
     mainGroup, hitRateForDps, speedExact, dpsMult,
     hitChance,
   } = input;
+  let generalsCryHitDps: number | undefined;
+  let generalsCryImpaleDps: number | undefined;
   let mirageAndWispsHitDps = 0;
   let mirageAndWispsPoisonDps = 0;
   if (build.game === 'poe1') {
@@ -479,10 +483,14 @@ export function computeMirageContributions(input: MirageContributionsInput): Mir
       const gcHitDps = avgHitWithCrit * warriorRate * dpsMult * channelHits * (hitChance / 100);
       const gcImpaleDps =
         impaleDps > 0 && hitDps > 0 ? impaleDps * (gcHitDps / hitDps) : 0;
-      mirageAndWispsHitDps += (gcHitDps + gcImpaleDps) - (hitDps + impaleDps);
+      // CalcMirages applies the warrior quantity and cooldown directly to the main skill.
+      generalsCryHitDps = gcHitDps;
+      generalsCryImpaleDps = gcImpaleDps;
     }
   }
   return {
+    generalsCryHitDps,
+    generalsCryImpaleDps,
     mirageAndWispsHitDps,
     mirageAndWispsPoisonDps,
     mirageAndWispsDps: mirageAndWispsHitDps + mirageAndWispsPoisonDps,
