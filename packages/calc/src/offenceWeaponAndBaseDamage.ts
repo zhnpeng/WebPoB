@@ -18,7 +18,7 @@ import {
 } from '@webpob/core';
 import { getGemById, getPoe2RunesData, getTreeForGame } from '@webpob/data';
 import { computeSmallPassiveEffectMultiplier, scaleSmallPassiveMods } from './ascendancyMods.js';
-import { resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { getActiveWeapons, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { addDamagePacket, convertDamage, DMG_BIT } from './damageConversion.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
@@ -190,6 +190,18 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     // PoB 2 CalcOffence.lua:4131-4136: all PoE 2 attacks (including Concoctions) scale added flat damage by level-scaled `baseMultiplier` (`atkMult`)
     if (build.game === 'poe2') {
       effectiveness = atkMult;
+    }
+    if (build.game === 'poe2' && !isShieldOffHandAttack && !isUnarmedConcoction && activeWeapons.main) {
+      const hands = isDualWield && activeWeapons.off ? [activeWeapons.main, activeWeapons.off] : [activeWeapons.main];
+      for (const weapon of hands) {
+        const mods = parseModLines([...weapon.implicits, ...weapon.explicits], weapon.name, { game: 'poe2' });
+        for (const type of DAMAGE_TYPES) {
+          const min = mods.find((mod) => mod.name === `Weapon${type}MinFromMana`);
+          const max = mods.find((mod) => mod.name === `Weapon${type}MaxFromMana`);
+          baseMin[type] += Math.ceil(_defence.mana * Number(min?.value ?? 0) / 100) * atkMult / hands.length;
+          baseMax[type] += Math.ceil(_defence.mana * Number(max?.value ?? 0) / 100) * atkMult / hands.length;
+        }
+      }
     }
     if (isShieldOffHandAttack) {
       if (offHandSetMin !== undefined && offHandSetMax !== undefined) {
@@ -879,7 +891,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     !effectiveSkillTypeSet.has('otherthingusesskill') &&
     activeNameLower !== 'mace strike';
   if (isPoe2ExertableMelee) {
-    let infernalCryGem: { def: GemDefinition; level: number; quality: number; extraCdr: number; cdrMore: number } | undefined;
+    let infernalCryGem: { def: GemDefinition; level: number; quality: number; extraCdr: number; cdrMore: number; weaponSet?: 1 | 2 } | undefined;
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       const icInst = grp.gems.find((g) => {
@@ -891,6 +903,19 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         const icDef = getGemById('poe2', icInst.gemId)!;
         let extraCdr = 0;
         let cdrMore = 1;
+        const gemBonus = resolveGemBonuses(icDef, baseBuses.playerDb, []);
+        const roar = grp.gems.find((gem) => gem.enabled && gem.gemId === 'poe2_ferociousroar');
+        const roarWeaponSet = roar ? ([build.activeWeaponSet, build.activeWeaponSet === 1 ? 2 : 1] as const)
+          .find((set) => {
+            if (grp.weaponSets?.length && !grp.weaponSets.includes(set)) return false;
+            const item = getActiveWeapons({ ...build, activeWeaponSet: set }).main;
+            return /\btalisman\b/i.test(item?.baseName ?? '');
+          }) : undefined;
+        if (roar && roarWeaponSet) {
+          const roarDef = getGemById('poe2', roar.gemId)!;
+          const bonus = resolveGemBonuses(roarDef, baseBuses.playerDb, []);
+          extraCdr += Math.trunc(2 * (roar.quality + bonus.qualityBonus));
+        }
         for (const sg of grp.gems) {
           if (!sg.enabled) continue;
           const sd = getGemById('poe2', sg.gemId);
@@ -901,7 +926,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
             if (mod.type === 'MORE') cdrMore *= 1 + mod.value / 100;
           }
         }
-        infernalCryGem = { def: icDef, level: icInst.level, quality: icInst.quality ?? 0, extraCdr, cdrMore };
+        infernalCryGem = { def: icDef, level: icInst.level + gemBonus.levelBonus, quality: icInst.quality + gemBonus.qualityBonus, extraCdr, cdrMore, weaponSet: roarWeaponSet };
         break;
       }
     }
@@ -963,8 +988,10 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       // group enabled in both sets, or its explicitly selected set otherwise.
       const cryWeaponSets = build.skills.find((grp) => grp.enabled && grp.gems.some(
         (gem) => gem.enabled && gem.gemId === infernalCryGem!.def.id))?.weaponSets;
-      const cryWeaponSet = cryWeaponSets?.includes(build.activeWeaponSet) || !cryWeaponSets?.length
-        ? build.activeWeaponSet : cryWeaponSets[0]!;
+      const cryWeaponSet = infernalCryGem.weaponSet ?? (
+        cryWeaponSets?.includes(build.activeWeaponSet) || !cryWeaponSets?.length
+          ? build.activeWeaponSet : cryWeaponSets[0]!
+      );
       const passives = passiveDbForSet(cryWeaponSet);
       const warcrySpdInc = cryDb.sum('INC', speedStats, 0, warcryKeywords) -
         activePassives.sum('INC', speedStats, 0, warcryKeywords) + passives.sum('INC', speedStats, 0, warcryKeywords);
@@ -973,7 +1000,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       const hasWarcryNoCooldown = skillDb.flag('WarcryNoCooldown');
       const rawIcCd = baseCd / Math.max(0.1, (1 + cdrInc / 100) * infernalCryGem.cdrMore);
       const effIcCd = hasWarcryNoCooldown ? 0 : Math.ceil(rawIcCd / 0.033 - 1e-9) * 0.033;
-      const effIcCast = 0.8 / Math.max(0.1, 1 + warcrySpdInc / 100);
+      const effIcCast = (infernalCryGem.def.castTime ?? 0.8) / Math.max(0.1, 1 + warcrySpdInc / 100);
       // PoB2 CalcPerform.lua:2201-2211 & CalcOffence.lua:3487,3505:
       // baseEmpowers = floor(min(warcryPower, 50) / 10); Boss/Pinnacle grants 20 WarcryPower (2 empowers), Normal=0.
       // When baseEmpowers > 0, add ExtraEmpoweredAttacks (`Echoing Cry` / tree). WarcryMaxHit (`warcryMode=MAX`) forces 100%.

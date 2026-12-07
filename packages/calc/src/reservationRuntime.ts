@@ -23,7 +23,7 @@ import {
   type EvaluatedAuraEntry,
   type WatchersEyeEvaluatedLine,
 } from './auraAndBuffRuntime.js';
-import { calcActionSpeedMod } from './calcSharedHelpers.js';
+import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
@@ -100,8 +100,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
   let appliedMarkCount = 0;
   const appliedCurseNamesLower = new Set<string>();
 
-  // Upstream PoB 1 Data.lua:328-355 & CalcPerform.lua:601-631 exact curse priority (higher wins).
-  const POB1_CURSE_BASE_PRIORITY: Record<string, number> = {
+  // Upstream PoB Data.lua:328-355 & CalcPerform.lua:601-631 exact curse priority (higher wins).
+  const CURSE_BASE_PRIORITY: Record<string, number> = {
     'temporal chains': 1,
     enfeeble: 2,
     vulnerability: 3,
@@ -116,7 +116,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     "sniper's mark": 12,
     "poacher's mark": 13,
   };
-  const POB1_CURSE_SLOT_PRIORITY: Record<string, number> = {
+  const CURSE_SLOT_PRIORITY: Record<string, number> = {
     'Weapon 1': 1000,
     Amulet: 2000,
     Helmet: 3000,
@@ -130,27 +130,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
   };
   const determineCursePriority = (cand: CandidateAura): number => {
     const nm = cand.def.name.en.trim().toLowerCase();
-    if (build.game === 'poe1') {
-      const basePrio = POB1_CURSE_BASE_PRIORITY[nm] ?? 0;
-      const socketPrio = cand.socketIndex * 100;
-      const cleanSlot = (cand.slotName ?? '').replace(/ \(Swap\)$/i, '');
-      const slotPrio = POB1_CURSE_SLOT_PRIORITY[cleanSlot] ?? 0;
-      const sourcePrio = cand.isAuraCurse ? 20000 : 0;
-      return basePrio + socketPrio + slotPrio + sourcePrio;
-    }
-    if (cand.isMark) return 100;
-    if (
-      nm === 'elemental weakness' ||
-      nm === 'conductivity' ||
-      nm === 'flammability' ||
-      nm === 'frostbite' ||
-      nm === 'despair' ||
-      nm === 'vulnerability' ||
-      nm === 'punishment'
-    ) {
-      return 50;
-    }
-    return 10;
+    const basePrio = CURSE_BASE_PRIORITY[nm] ?? 0;
+    const socketPrio = (build.game === 'poe2' && nm === 'pounce' ? 1 : cand.socketIndex) * 100;
+    const cleanSlot = (cand.slotName ?? '').replace(/ \(Swap\)$/i, '');
+    const slotPrio = CURSE_SLOT_PRIORITY[cleanSlot] ?? 0;
+    const sourcePrio = cand.isAuraCurse ? 20000 : 0;
+    return basePrio + socketPrio + slotPrio + sourcePrio;
   };
   const rawNonCurseCandidates = allCandidates.filter((c) => !c.isCurseOrMark);
   // Deduplicate Sigil of Power candidates (e.g. Chiming Staff item-granted + gem slot in PoE 2):
@@ -220,14 +205,16 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       if (isMark) {
         if (appliedMarkCount >= 1 && !isPoe2SecondaryMarkBuff) return;
         if (!isPoe2SecondaryMarkBuff) appliedMarkCount++;
-      } else {
+      } else if (!cand.ignoresCurseLimit) {
         if (appliedHexCount >= curseLimit) return;
         appliedHexCount++;
       }
       appliedCurseNamesLower.add(lowerCurseMark);
       if (build.game === 'poe2' && lowerCurseMark === 'pounce') {
+        const pouncePriority = determineCursePriority(cand);
+        if (curseCandidates.some((other) => other.isMark && determineCursePriority(other) > pouncePriority)) return;
         const capVal = 45 + Math.floor(Math.max(0, effQuality) * 0.75);
-        const perVal = 3 + Math.max(0, effQuality) * 0.05;
+        const perVal = 3 + Math.trunc(Math.max(0, effQuality) * 0.05);
         // Upstream PoB 2 CalcPerform.lua:1352-1356 (`Multiplier:MinionPresenceCount`):
         // Sum active minion limits across enabled non-Pounce minion skills (`WolfLimit` on Pounce itself is 0).
         let rawMinions: number;
@@ -250,8 +237,6 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               if (gn === 'pounce' || gn === 'summon wolf') continue;
               if (gn.includes('living lightning')) {
                 limitByKind.set('living_lightning', Math.max(limitByKind.get('living_lightning') ?? 0, 8));
-              } else if (gn.includes('cackling companions')) {
-                limitByKind.set('hyena', Math.max(limitByKind.get('hyena') ?? 0, 8));
               } else if (gn.includes('wolf pack')) {
                 limitByKind.set('wolf_pack', Math.max(limitByKind.get('wolf_pack') ?? 0, 4));
               } else if (gn.includes('ancestral spirits')) {
@@ -286,13 +271,28 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               }
             }
           }
+          // A shared companion can supply presence across the selected weapon set.
+          for (const grp of ctx.companionPresenceGroups ?? build.skills) {
+            if (!grp.enabled || (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet))) continue;
+            for (const gm of grp.gems) {
+              if (!gm.enabled) continue;
+              const gd = lookupGem('poe2', gm.gemId);
+              if (!gd?.compiledMods?.some((mod) => mod.name === 'HyenaLimit')) continue;
+              const level = gm.level + (gm.fromItem ? 0 : resolveGemBonuses(gd, playerDb, []).levelBonus);
+              const mods = resolveGemLevelEntry(gd, level)?.compiledMods ?? gd.compiledMods;
+              const limit = mods.find((mod) => mod.name === 'HyenaLimit');
+              if (typeof limit?.value === 'number') {
+                limitByKind.set('hyena', Math.max(limitByKind.get('hyena') ?? 0, limit.value));
+              }
+            }
+          }
           rawMinions = 0;
           for (const v of limitByKind.values()) rawMinions += v;
         }
         const markEffInc =
           baseMarkEffectPct + cand.groupCurseEffectInc + playerDb.sum('INC', 'MarkEffect');
-        const rawPredTaken = Math.min(capVal, Math.floor(rawMinions * perVal + 1e-9));
-        const scaledPredTaken = Math.floor(rawPredTaken * Math.max(0, 1 + markEffInc / 100) + 1e-9);
+        const markEffect = Math.max(0, 1 + markEffInc / 100);
+        const scaledPredTaken = Math.min(Math.round(capVal * markEffect), rawMinions * Math.round(perVal * markEffect));
         if (scaledPredTaken > 0) {
           enemyDb.addMod({
             name: 'DamageTaken',

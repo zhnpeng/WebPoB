@@ -37,6 +37,38 @@ const club = ['Weapon 1', 'Rarity: NORMAL\nWooden Club'] as const;
 const buckler = ['Weapon 2', 'Rarity: NORMAL\nIron Buckler'] as const;
 
 export const POE2_P95_WARRIOR_BENCHMARKS = [
+  benchmark('weapon_mana_damage', 'A local weapon modifier adds cold damage from maximum Mana',
+    group(gem('Perfect Strike', 'SkillGemPerfectStrike', 'PerfectStrikePlayer')),
+    [['Weapon 1', `Rarity: RARE
+Test Mace
+Wooden Club
+Implicits: 0
+Attacks with this Weapon have Added Cold Damage equal to 10% to 20% of maximum Mana`]]),
+  benchmark('curse_aura_priority', 'The active curse aura wins the Hex slot',
+    group(gem('Perfect Strike', 'SkillGemPerfectStrike', 'PerfectStrikePlayer')) +
+    group(gem('Blasphemy', 'SkillGemBlasphemy', 'BlasphemyPlayer') + gem('Temporal Chains', 'SkillGemTemporalChains', 'TemporalChainsPlayer')) +
+    group(gem('Elemental Weakness', 'SkillGemElementalWeakness', 'ElementalWeaknessPlayer')),
+    [club], '<Input name="customMods" string="Adds 100 to 100 Cold Damage to Attacks"/>'),
+  benchmark('mark_priority', 'Sniper’s Mark takes priority over Predator’s Mark',
+    group(gem('Perfect Strike', 'SkillGemPerfectStrike', 'PerfectStrikePlayer')) +
+    group(gem("Sniper's Mark", 'SkillGemSnipersMark', 'SnipersMarkPlayer')) +
+    group(gem('Pounce', 'SkillGemWolfPounce', 'WolfPouncePlayer')),
+    [club], '<Input name="multiplierMinionsInPresence" number="6"/>'),
+  benchmark('additional_hex', 'Atziri’s Allure applies its Hex alongside the normal limit',
+    group(gem('Perfect Strike', 'SkillGemPerfectStrike', 'PerfectStrikePlayer')) +
+    group(gem('Elemental Weakness', 'SkillGemElementalWeakness', 'ElementalWeaknessPlayer')) +
+    group(gem('Flammability', 'SkillGemFlammability', 'FlammabilityPlayer') +
+      gem("Atziri's Allure", 'SupportGemAtzirisAllure', 'SupportAtzirisAllurePlayer', 1)),
+    [club], '<Input name="customMods" string="Adds 100 to 100 Fire Damage to Attacks"/>'),
+  benchmark('warcry_cooldown_recovery', 'Warcry cooldown recovery increases Infernal Cry uptime',
+    group(gem('Perfect Strike', 'SkillGemPerfectStrike', 'PerfectStrikePlayer')) +
+    group(gem('Infernal Cry', 'SkillGemInfernalCry', 'InfernalCryPlayer')),
+    [club], '<Input name="enemyIsBoss" string="Pinnacle"/><Input name="customMods" string="80% increased Warcry Cooldown Recovery Rate"/>'),
+  benchmark('predators_mark_companion', 'Predator’s Mark scales with the companion limit',
+    group(gem('Perfect Strike', 'SkillGemPerfectStrike', 'PerfectStrikePlayer')) +
+    group(gem('Pounce', 'SkillGemWolfPounce', 'WolfPouncePlayer', 12)) +
+    group(gem('Cackling Companions', 'SkillGemHyenaCackle', 'HyenaCacklePlayer', 16)),
+    [club]),
   benchmark('lucky_low_life', 'Lucky hits against enemies on Low Life',
     group(gem('Perfect Strike', 'SkillGemPerfectStrike', 'PerfectStrikePlayer')),
     [club], `<Input name="conditionEnemyLowLife" boolean="true"/>
