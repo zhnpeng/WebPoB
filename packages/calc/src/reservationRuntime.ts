@@ -887,7 +887,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
                 100,
           ) * auraDebuffDb.more(['AuraEffect', 'BuffEffect', 'DebuffEffect']);
         const enemyMult = isCurseOrMark
-          ? Math.max(0, 1 + totalCurseInc / 100) * baneHexMoreMult * poe2BossHexMult
+          ? Math.max(0, 1 + totalCurseInc / 100) * baneHexMoreMult * poe2BossHexMult * playerDb.more(`CurseEffect:${lowerAuraName}`)
           : lowerAuraName === 'aspect of the spider'
             ? spiderWebStacks
             : build.game === 'poe1' && isEnemyOnlyAura

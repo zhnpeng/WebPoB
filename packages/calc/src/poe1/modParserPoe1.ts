@@ -130,6 +130,10 @@ function dmgModName(raw?: string): string {
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
+    pattern: /^(.+?) has (\d+)% (less|more) curse effect$/i,
+    build: (m, src) => [mkMod(`CurseEffect:${m[1]!.trim().toLowerCase()}`, 'MORE', Number(m[2]) * (m[3]!.toLowerCase() === 'less' ? -1 : 1), src)],
+  },
+  {
     pattern: /^(\d+)% increased Effect of Non-Curse Auras from your Skills on Enemies$/i,
     build: (m, src) => [
       {
