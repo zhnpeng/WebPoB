@@ -40,21 +40,136 @@ function isVersionedDataUrl(url) {
   return Boolean(v && v.trim().length > 0);
 }
 
+const FETCH_TIMEOUT_MS = 20_000;
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+function createTimeoutAbortError() {
+  const err = new Error(`Service Worker fetch timed out after ${FETCH_TIMEOUT_MS}ms`);
+  err.name = 'AbortError';
+  return err;
+}
+
+async function readResponseBody(res, signal) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    return res.arrayBuffer();
+  }
+  const reader = res.body.getReader();
+  const onAbort = () => {
+    try {
+      void reader.cancel();
+    } catch {
+      // ignore cancel errors
+    }
+  };
+  if (signal) {
+    if (signal.aborted) {
+      onAbort();
+      throw createTimeoutAbortError();
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    }
+    if (signal && signal.aborted) {
+      throw createTimeoutAbortError();
+    }
+  } finally {
+    if (signal) signal.removeEventListener('abort', onAbort);
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore release errors
+    }
+  }
+  if (chunks.length === 1 && chunks[0].byteOffset === 0 && chunks[0].byteLength === chunks[0].buffer.byteLength) {
+    return chunks[0].buffer;
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged.buffer;
+}
+
+function bufferResponse(res, signal) {
+  if (!res || res.type === 'opaque') {
+    return Promise.resolve({ opaque: true, res });
+  }
+  if (NULL_BODY_STATUSES.has(res.status)) {
+    return Promise.resolve({
+      opaque: false,
+      body: null,
+      status: res.status,
+      statusText: res.statusText,
+      headers: new Headers(res.headers),
+    });
+  }
+  return readResponseBody(res, signal).then((body) => ({
+    opaque: false,
+    body,
+    status: res.status,
+    statusText: res.statusText,
+    headers: new Headers(res.headers),
+  }));
+}
+
+function materializeResponse(entry) {
+  if (entry.opaque) return entry.res.clone();
+  return new Response(entry.body, {
+    status: entry.status,
+    statusText: entry.statusText,
+    headers: new Headers(entry.headers),
+  });
+}
+
 function dedupedFetch(cacheKey, fetcher) {
   const existing = inflightRequests.get(cacheKey);
   if (existing) {
-    return existing.then((res) => res.clone());
+    return existing.then(materializeResponse);
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
-  const promise = Promise.resolve()
-    .then(() => fetcher(controller.signal))
-    .finally(() => {
-      clearTimeout(timer);
-      inflightRequests.delete(cacheKey);
-    });
+  let timer = null;
+  let aborted = false;
+  const promise = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      aborted = true;
+      controller.abort();
+      reject(createTimeoutAbortError());
+    }, FETCH_TIMEOUT_MS);
+
+    Promise.resolve()
+      .then(() => fetcher(controller.signal))
+      .then((res) => {
+        if (aborted) {
+          try {
+            if (res && res.body && typeof res.body.cancel === 'function') {
+              void res.body.cancel();
+            }
+          } catch {
+            // ignore cancel error
+          }
+          throw createTimeoutAbortError();
+        }
+        return bufferResponse(res, controller.signal);
+      })
+      .then(resolve, reject);
+  }).finally(() => {
+    clearTimeout(timer);
+    inflightRequests.delete(cacheKey);
+  });
   inflightRequests.set(cacheKey, promise);
-  return promise.then((res) => res.clone());
+  return promise.then(materializeResponse);
 }
 
 async function evictStaleDataVersions(cache, targetUrl) {

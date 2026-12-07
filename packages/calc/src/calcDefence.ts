@@ -1881,7 +1881,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   // can exhaust life while some shield remains. PoE 2 chaos consumes double ES.
   const survives = (damage: readonly number[], hits: number) => {
     const perHit = damage.reduce((sum, value) => sum + value, 0);
-    const wardAbsorbed = hits > 0 ? Math.min(perHit * hits, persistentWard ? wardPool * hits : wardPool) : 0;
+    const wardAbsorbed = hits > 0
+      ? Math.min(perHit * hits, persistentWard ? wardPool * Math.max(1, hits) : Math.min(perHit, wardPool))
+      : 0;
     const afterWard = Math.max(0, perHit * hits - wardAbsorbed);
     const afterGuard = afterWard - Math.min(guardPool, afterWard * guardRate);
     let remainingEs = esProtectingLife;

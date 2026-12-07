@@ -1129,6 +1129,79 @@ export interface EnergyBladeTransformResult {
 }
 
 /** Effective gem metadata for buffs consumed by post-pool unique mechanics. */
+function getPoe1SlotSocketBonuses(
+  build: Build,
+  slot: string | undefined,
+  item: Item | undefined,
+): (def: GemDefinition, gemInstanceId?: string) => { qualBonus: number; diallaLevelBonus: number; diallaQualBonus: number } {
+  const zero = { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 };
+  if (build.game !== 'poe1' || !slot || !item) return () => zero;
+  const lines = [...item.implicits, ...item.explicits];
+  const isDiallasMalefaction = lines.some((line) => /^Gems Socketed in Red Sockets have \+\d+ to Level$/i.test(line));
+  const slotSocketColors: string[] = [];
+  if (item.sockets) {
+    for (const ch of item.sockets.toUpperCase()) {
+      if (ch === 'R' || ch === 'G' || ch === 'B' || ch === 'W' || ch === 'A') {
+        slotSocketColors.push(ch);
+      }
+    }
+  } else {
+    let defaultCol: string | null = null;
+    if (item.armourStats) {
+      const a = item.armourStats.armour ?? 0;
+      const e = item.armourStats.evasion ?? 0;
+      const es = item.armourStats.energyShield ?? 0;
+      if (a >= e && a >= es && a > 0) defaultCol = 'R';
+      else if (e >= a && e >= es && e > 0) defaultCol = 'G';
+      else if (es > 0) defaultCol = 'B';
+    } else if (item.weaponStats) {
+      const wt = item.weaponStats.weaponType;
+      if (wt === 'Wand' || wt === 'Staff') defaultCol = 'B';
+      else if (wt === 'Bow' || wt === 'Claw' || wt === 'Dagger') defaultCol = 'G';
+      else defaultCol = 'R';
+    }
+    if (defaultCol) {
+      for (let i = 0; i < 6; i++) slotSocketColors.push(defaultCol);
+    }
+  }
+  if (slotSocketColors.length === 0) return () => zero;
+  const gemSocketColorByInstance = new Map<string, string>();
+  let sockCursor = 0;
+  for (const grp of build.skills) {
+    if (grp.slot !== slot) continue;
+    for (const gm of grp.gems) {
+      if (gm.fromItem) continue;
+      const col = slotSocketColors[sockCursor];
+      if (col) gemSocketColorByInstance.set(gm.instanceId, col);
+      sockCursor++;
+    }
+  }
+  let redLv = 2;
+  let greenQual = 30;
+  if (isDiallasMalefaction) {
+    for (const rawL of lines) {
+      const cl = rawL.replace(/^\{[^}]*\}/g, '').trim();
+      const mRed = cl.match(/^Gems Socketed in Red Sockets have \+(\d+) to Level$/i);
+      if (mRed) redLv = Number(mRed[1]);
+      const mGreen = cl.match(/^Gems Socketed in Green Sockets have \+(\d+)% Quality$/i);
+      if (mGreen) greenQual = Number(mGreen[1]);
+    }
+  }
+  return (def, gemInstanceId) => {
+    const colorKey = def.color === 'red' ? 'R' : def.color === 'green' ? 'G' : def.color === 'blue' ? 'B' : null;
+    const sockCol = gemInstanceId ? gemSocketColorByInstance.get(gemInstanceId) : undefined;
+    // Official PoB1 CalcSetup.lua:19-31: matching socket quality ONLY on explicit R/G/B match
+    const qualBonus = colorKey && sockCol === colorKey ? 10 : 0;
+    let diallaLevelBonus = 0;
+    let diallaQualBonus = 0;
+    if (isDiallasMalefaction) {
+      if (sockCol === 'R' || (!sockCol && colorKey === 'R')) diallaLevelBonus = redLv;
+      else if (sockCol === 'G' || (!sockCol && colorKey === 'G')) diallaQualBonus = greenQual;
+    }
+    return { qualBonus, diallaLevelBonus, diallaQualBonus };
+  };
+}
+
 export function resolveActiveSkillsForUniqueMechanics(
   build: Build,
   db: ModDB,
@@ -1143,10 +1216,13 @@ export function resolveActiveSkillsForUniqueMechanics(
   }).flatMap((group) => {
     const item = group.slot && build.equipped[group.slot] ? build.items[build.equipped[group.slot]!] : undefined;
     const socketed = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
+    const getSocketBonus = getPoe1SlotSocketBonuses(build, group.slot, item);
     return group.gems.filter((gem) => gem.enabled).flatMap((gem) => {
       const def = lookupGem(gem.gemId);
       if (!def || def.category !== 'active') return [];
       const bonus = resolveGemBonuses(def, db, socketed);
+      const activeSock = gem.fromItem ? { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 }
+        : getSocketBonus(def, gem.instanceId);
       let supportLevels = 0;
       let supportQuality = 0;
       for (const support of group.gems) {
@@ -1155,14 +1231,16 @@ export function resolveActiveSkillsForUniqueMechanics(
         if (!supportDef || supportDef.category !== 'support' ||
           !/^(?:awakened )?(?:enhance|empower)(?: support)?$/i.test(supportDef.name.en)) continue;
         const supportBonus = resolveGemBonuses(supportDef, db, socketed);
-        const supportLevel = Math.max(1, Math.min(40, support.level + supportBonus.levelBonus));
+        const supportSock = support.fromItem ? { qualBonus: 0, diallaLevelBonus: 0, diallaQualBonus: 0 }
+          : getSocketBonus(supportDef, support.instanceId);
+        const supportLevel = Math.max(1, Math.min(40, support.level + supportBonus.levelBonus + supportSock.diallaLevelBonus));
         const linkedBonus = resolveSupportGemLevelBonus(supportDef, def, supportLevel);
         supportLevels = Math.max(supportLevels, linkedBonus.levelBonus);
         supportQuality = Math.max(supportQuality, linkedBonus.qualityBonus);
       }
       return [{ name: def.name.en,
-        level: Math.max(1, Math.min(40, gem.level + bonus.levelBonus + supportLevels)),
-        quality: Math.max(0, gem.quality + bonus.qualityBonus + supportQuality), enabled: true }];
+        level: Math.max(1, Math.min(40, gem.level + bonus.levelBonus + activeSock.diallaLevelBonus + supportLevels)),
+        quality: Math.max(0, gem.quality + bonus.qualityBonus + activeSock.qualBonus + activeSock.diallaQualBonus + supportQuality), enabled: true }];
     });
   });
 }

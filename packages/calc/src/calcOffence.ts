@@ -1576,15 +1576,16 @@ function computeGroupOffence(
     finalBaseMin, finalBaseMax, doubleHitsDualWield, finalBaseAvg,
   } = computeOffenceBaseDamageResult;
   ({ effectiveness } = computeOffenceBaseDamageResult);
-  const isPoe2PureDotPart = build.game === 'poe2' &&
-    (effectiveSkillTypeSet.has('degenonlyspelldamage') ||
-      (activeNameLower === 'essence drain' && (resolvedPartStats?.partIndex ?? 1) === 2));
+  const isPoe2DegenOnly = build.game === 'poe2' && effectiveSkillTypeSet.has('degenonlyspelldamage');
+  const isPoe2PureDotPart = isPoe2DegenOnly ||
+    (build.game === 'poe2' && activeNameLower === 'essence drain' && (resolvedPartStats?.partIndex ?? 1) === 2);
   const hasPoe2HitSource = isAttack || Boolean(activeSkillData?.usesDefaultSkillFlags) || effectiveSkillTypeSet.has('damage') ||
     effectiveSkillTypeSet.has('projectile') ||
     Object.values(resolvedPartOrBaseDmg ?? {}).some((range) => range[1] > 0) ||
     Object.values(specialSkillDmg.flatAddedDamage).some((range) => range.max > 0);
-  const effectiveCanHit = specialSkillDmg.canHit && !isPoe2PureDotPart && !activeSkillData?.noDirectHit &&
+  const effectiveCanCrit = specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
     (build.game !== 'poe2' || hasPoe2HitSource);
+  const effectiveCanHit = effectiveCanCrit && !isPoe2PureDotPart;
 
   // Step C: Enemy mitigation & DamageTaken from groupEnemyDb (with Double & Triple Damage + High-Impact Mine aura)
   const ruleset = getRuleset(build.game);
@@ -2019,7 +2020,7 @@ function computeGroupOffence(
     groupEnemyDb, isAttack, mainWeaponStats, isShieldOffHandAttack,
     activeSkillData, offHandSetMin, isNonWeaponAttack, activeDef,
     isUnarmedConcoction, isDualWield, offWeaponStats, weaponStats,
-    isSpell, effectiveCanHit, linkedSupportNames, ruleset, hitChance, handHitChances,
+    isSpell, effectiveCanHit: effectiveCanCrit, linkedSupportNames, ruleset, hitChance, handHitChances,
     weaponModFlags, activeNameLower, resolvedPartStats, chosenActiveInst,
     activeQuality, specialSkillDmg, repeatCountVal, repeatQueryFlags,
     baseDoubleDamagePct, baseTripleDamagePct, emptyRanges, packets,
