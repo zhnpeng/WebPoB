@@ -1880,7 +1880,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
             (isAura || isCurseOrMark || (def.spiritReservation ?? 0) > 0 || (def.manaReservationPct ?? 0) > 0));
         if (!isGlobalBuff) continue;
 
-        const isEnemyOnlyAura = canonicalAuraName === 'Pride';
+        const isEnemyOnlyAura = canonicalAuraName === 'Pride' ||
+          (build.game === 'poe1' && lowerGemName === 'stormblast mine');
         const defForBonus =
           fromVaalGem && !tags.has('vaal')
             ? { ...def, tags: [...def.tags, 'vaal'] }

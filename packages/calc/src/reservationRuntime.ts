@@ -189,6 +189,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       isEnemyOnlyAura,
     } = cand;
     const lowerAuraName = def.name.en.trim().toLowerCase();
+    const isStormblastMine = build.game === 'poe1' && lowerAuraName === 'stormblast mine';
+    const mineCount = isStormblastMine ? Math.max(0, gemInst.mineCount ?? 0) : 1;
 
     // Sublime Vision: Aura Skills other than <X> are Disabled (applies strictly to gems with the `aura` tag,
     // never disabling Arctic Armour / Tempest Shield / Petrified Blood / Heralds / Aspects / Stances,
@@ -725,7 +727,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
 
     // Reservation calculation (Generosity & The Hand of Phrecia STILL reserve Mana/Life!)
     const basePct = def.manaReservationPct ?? 0;
-    const baseFlat = def.manaReservationFlat ?? 0;
+    const baseFlat = (def.manaReservationFlat ?? 0) * mineCount;
     const hasManaOrLifeRes = basePct > 0 || baseFlat > 0;
     const zeroedByBlessing = isAura && cand.groupHasBlessing;
 
@@ -901,9 +903,13 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               return { ...m, tags: nextTags.length > 0 ? nextTags : undefined };
             })
           : enemyCmods;
-        injectCompiledGemMods(playerDb, enemyDb, minionDb, resolvedEnemyCmods, sourceLabel, {
+        const stackedEnemyCmods = isStormblastMine
+          ? resolvedEnemyCmods.map(mod => typeof mod.value === 'number' && mod.name === 'DamageTaken'
+            ? { ...mod, value: Math.min(150, Math.trunc(mod.value * mineCount * enemyMult)) } : mod)
+          : resolvedEnemyCmods;
+        injectCompiledGemMods(playerDb, enemyDb, minionDb, stackedEnemyCmods, sourceLabel, {
           game: build.game,
-          effectMultiplier: enemyMult,
+          effectMultiplier: isStormblastMine ? 1 : enemyMult,
           scaleMore: !isCurseOrMark,
         });
       }

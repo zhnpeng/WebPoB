@@ -91,3 +91,43 @@ Notable Passive Skills in Radius grant nothing
   <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
 </PathOfBuilding>`,
 });
+
+POE1_P95_SPELL_BENCHMARKS.push({
+  id: 'poe1_p95_spell_stormblast_mine',
+  title: 'PoE 1 Stormblast Mine stacked enemy aura',
+  game: 'poe1',
+  xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill>
+    <Skill enabled="true" slot="Boots"><Gem gemId="Metadata/Items/Gems/SkillGemStormblastMine" skillId="StormblastMine" nameSpec="Stormblast Mine" level="20" quality="20" enabled="true" skillMineCount="18"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`,
+});
+
+POE1_P95_SPELL_BENCHMARKS.push({
+  id: 'poe1_p95_spell_focused_amulet',
+  title: 'PoE 1 crafted jewellery explicit magnitude',
+  game: 'poe1',
+  xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Synthetic Amulet
+Focused Amulet
+Crafted: true
+Implicits: 1
+100% increased Explicit Modifier magnitudes
+24% increased Cast Speed
+30% increased Spell Damage
+  </Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`,
+});

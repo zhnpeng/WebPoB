@@ -488,7 +488,7 @@ export function buildToPobXml(build: Build): string {
             ? ` corruptLevel="${gem.corruptLevel}"`
             : '';
         lines.push(
-          `        <Gem${gemIdAttr}${gemSkillIdAttr} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionItemSetAttr}${global1Attr}${global2Attr} />`,
+          `        <Gem${gemIdAttr}${gemSkillIdAttr} nameSpec="${escapeXml(nameSpec)}" level="${xmlBaseLevel}"${corruptLevelAttr} quality="${gem.quality}" enabled="${gem.enabled}"${gemCorruptedAttr}${countAttr}${gem.mineCount !== undefined ? ` skillMineCount="${gem.mineCount}"` : ''}${gemPartAttr}${gemStatSetAttr}${gemStageCountAttr}${gemSkillMinionAttr}${gemSkillMinionSkillAttr}${gemSkillMinionItemSetAttr}${global1Attr}${global2Attr} />`,
         );
       }
       lines.push(`      </Skill>`);
@@ -1274,8 +1274,8 @@ export function xmlToBuild(xml: string): Build {
           const gemStageCount =
             parsePositiveIntAttr(gAttrs.skillStageCount) ??
             (game === 'poe2' ? parsePositiveIntAttr(gAttrs.skillStageCountCalcs) : undefined);
+          const gemMineCount = parsePositiveIntAttr(gAttrs.skillMineCount) ?? (gAttrs.skillMineCount === '0' ? 0 : undefined);
           if (gAttrs.enabled !== 'false' && firstEnabledGemMineCount === undefined) {
-            const gemMineCount = parsePositiveIntAttr(gAttrs.skillMineCount);
             if (gemMineCount !== undefined) {
               firstEnabledGemMineCount = gemMineCount;
             }
@@ -1341,6 +1341,7 @@ export function xmlToBuild(xml: string): Build {
             ...(gemSkillPart !== undefined ? { skillPart: gemSkillPart } : {}),
             ...(gemStatSetIndex !== undefined ? { statSetIndex: gemStatSetIndex } : {}),
             ...(gemStageCount !== undefined ? { stageCount: gemStageCount } : {}),
+            ...(gemMineCount !== undefined ? { mineCount: gemMineCount } : {}),
             ...(gAttrs.fromItem === 'true' || Boolean(attrs.source && /^Item:/i.test(attrs.source))
               ? { fromItem: true }
               : {}),
