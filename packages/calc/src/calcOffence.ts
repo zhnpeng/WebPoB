@@ -1490,6 +1490,10 @@ function computeGroupOffence(
       activeLevelEntry?.damageEffectivenessPct ??
       activeDef.damageEffectivenessPct ??
       100) / 100;
+  if (build.game === 'poe2' && isSpell && !isAttack) {
+    // PoB2 applies the spell's base multiplier to added damage, defaulting to one.
+    effectiveness = Number(activeSkillData?.baseMultiplier ?? 1);
+  }
 
   if (build.game === 'poe1' && (kwFlags & KeywordFlag.Totem) !== 0) {
     skillDb.setCondition('SummonedTotemRecently', true);
