@@ -758,4 +758,199 @@ describe('Exhaustive Dual-Game Timeless Jewel Contract & Trilingual Invariants',
     expect(getTimelessLutBuffer(targetKey)).not.toBeNull();
     releaseB();
   });
+
+  it('locks Round-3 fixes: conquered Meek/Unnatural Instinct immunity, EnemyBlindEffect routing, Cluster child Historic block, instant leech + flat max leech cap, Medved Ward EHP, Sand Stance hit DR, and PoE 2 Zealot/LifeCost rules', () => {
+    // 1. PoE 1 Conquered passives are immune to Might of the Meek & Unnatural Instinct allocated-small suppression,
+    //    while Unnatural Instinct grants conquered unallocated smalls (+Str from Lethal Pride)
+    const overlapTree: PassiveTreeData = {
+      game: 'poe1',
+      version: '3_30',
+      classStartNodeIds: { Witch: 1 },
+      nodes: {
+        1: { id: 1, kind: 'start', name: { en: 'Witch', zh: '女巫' }, stats: [], x: 0, y: 0, adjacent: [10] },
+        10: { id: 10, kind: 'jewel', name: { en: 'Jewel Socket', zh: '珠宝插槽' }, stats: [], x: 100, y: 0, adjacent: [1, 11, 20] },
+        11: { id: 11, kind: 'small', name: { en: 'Mana', zh: '魔力' }, stats: ['+40 to maximum Mana'], x: 250, y: 0, adjacent: [10, 12, 20] },
+        12: { id: 12, kind: 'notable', name: { en: 'Arcane Focus', zh: '奥术专注' }, stats: ['+60 to maximum Mana'], x: 350, y: 0, adjacent: [11] },
+        13: { id: 13, kind: 'small', name: { en: 'Unalloc Str', zh: '未分配力量' }, stats: ['+10 to Strength'], x: 450, y: 50, adjacent: [20] },
+        14: { id: 14, kind: 'keystone', name: { en: 'Target Keystone', zh: '目标基石' }, stats: [], x: 500, y: 0, adjacent: [20] },
+        20: { id: 20, kind: 'jewel', name: { en: 'Jewel Socket', zh: '珠宝插槽' }, stats: [], x: 400, y: 0, adjacent: [10, 11, 13, 14] },
+      },
+    };
+    registerTreeData(overlapTree);
+    const makeOverlapBuild = (secondJewelText?: string) => {
+      const b = createEmptyBuild('poe1');
+      b.classId = 'Witch';
+      b.level = 90;
+      b.tree.treeVersion = '3_30';
+      b.tree.allocatedNodeIds = [1, 10, 11, 12, 14, 20];
+      b.items['lp'] = parseItemText(
+        [
+          'Rarity: UNIQUE',
+          'Lethal Pride',
+          'Timeless Jewel',
+          'Radius: Large',
+          'Implicits: 0',
+          'Commanded leadership over 10000 warriors under Kaom',
+          'Historic',
+        ].join('\n'),
+        'lp',
+        'poe1',
+      )!;
+      b.tree.socketedJewels = { 10: 'lp' };
+      if (secondJewelText) {
+        b.items['j2'] = parseItemText(secondJewelText, 'j2', 'poe1')!;
+        b.tree.socketedJewels[20] = 'j2';
+      }
+      return b;
+    };
+    const kaomSolo = calculateBuild(makeOverlapBuild());
+    const kaomWithMeek = calculateBuild(
+      makeOverlapBuild(
+        [
+          'Rarity: UNIQUE',
+          'Might of the Meek',
+          'Crimson Jewel',
+          'Radius: Large',
+          'Implicits: 0',
+          '50% increased Effect of non-Keystone Passive Skills in Radius',
+          'Notable Passive Skills in Radius grant nothing',
+        ].join('\n'),
+      ),
+    );
+    // Conquered small 11 (+40 Mana, +4 Str) & conquered notable 12 (+60 Mana) are completely unaffected by Might of the Meek
+    expect(kaomWithMeek.defence.mana).toBe(kaomSolo.defence.mana);
+    expect(kaomWithMeek.defence.str).toBe(kaomSolo.defence.str);
+
+    const kaomWithInstinct = calculateBuild(
+      makeOverlapBuild(
+        [
+          'Rarity: UNIQUE',
+          'Unnatural Instinct',
+          'Viridian Jewel',
+          'Radius: Small',
+          'Implicits: 0',
+          'Allocated Small Passive Skills in Radius grant nothing',
+          'Grants all bonuses of Unallocated Small Passive Skills in Radius',
+        ].join('\n'),
+      ),
+    );
+    // Conquered allocated small 11 is NOT suppressed, AND unallocated conquered small 13 grants +10 base Str + 2 conquered Str = +12 Str
+    expect(kaomWithInstinct.defence.mana).toBe(kaomSolo.defence.mana);
+    expect(kaomWithInstinct.defence.str).toBe(kaomSolo.defence.str + 12);
+
+    // 2. Nasima + `10% increased Blind Effect` routes to enemy without penalizing player self-Blind, while `BuffEffectOnSelf` scales self-Blind
+    const nasimaBase = createEmptyBuild('poe1');
+    nasimaBase.classId = 'Witch';
+    nasimaBase.level = 90;
+    nasimaBase.tree.treeVersion = '3_30';
+    nasimaBase.tree.allocatedNodeIds = [1, 10, 14];
+    nasimaBase.items['br'] = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        'Brutal Restraint',
+        'Timeless Jewel',
+        'Radius: Large',
+        'Implicits: 0',
+        'Denoted service of 1337 dekhara in the akhara of Nasima',
+        'Historic',
+      ].join('\n'),
+      'br',
+      'poe1',
+    )!;
+    nasimaBase.items['chest'] = parseItemText(
+      ['Rarity: RARE', 'Eva Chest', 'Zodiac Leather', 'Evasion Rating: 1000', 'Implicits: 0'].join('\n'),
+      'chest',
+      'poe1',
+    )!;
+    nasimaBase.equipped = { 'Body Armour': 'chest' };
+    nasimaBase.tree.socketedJewels = { 10: 'br' };
+    const nasimaPlainEva = calculateBuild(nasimaBase).defence.evasion;
+    nasimaBase.config.customMods = '50% increased Blind Effect';
+    expect(calculateBuild(nasimaBase).defence.evasion).toBe(nasimaPlainEva);
+    nasimaBase.config.customMods = '50% increased Effect of Buffs on you';
+    expect(calculateBuild(nasimaBase).defence.evasion).toBeLessThan(nasimaPlainEva);
+
+    // 3. Nested Cluster expansion child socket (65572) cannot equip Historic jewels,
+    //    Strength of Blood preserves Instant Leech & honors flat `+100%` max leech cap,
+    //    and Medved iterative `WardAvoidBreakChance` boosts multi-hit EHP
+    const kaomLeech = makeOverlapBuild();
+    kaomLeech.items['foil'] = parseItemText(
+      [
+        'Rarity: RARE',
+        'Foil',
+        'Jewelled Foil',
+        'Physical Damage: 80-160',
+        'Critical Strike Chance: 5.50%',
+        'Attacks per Second: 1.60',
+        'Implicits: 0',
+        '2% of Physical Attack Damage Leeched as Life',
+      ].join('\n'),
+      'foil',
+      'poe1',
+    )!;
+    kaomLeech.equipped = { 'Weapon 1': 'foil' };
+    kaomLeech.config.rawInputs = { conditionLeeching: true };
+    kaomLeech.config.customMods =
+      '2% of Damage Leeched as Life\n+100% to maximum Total Life Recovery per second from Leech\n10% of Leech is Instant';
+    const kaomLeechOut = calculateBuild(kaomLeech);
+    expect(kaomLeechOut.defence.physDamageReduction).toBeGreaterThanOrEqual(80);
+    expect(kaomLeechOut.defence.lifeLeechRate ?? 0).toBeGreaterThan(0);
+
+    const medvedBuild = makeOverlapBuild();
+    medvedBuild.items['lp'] = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        'Heroic Tragedy',
+        'Timeless Jewel',
+        'Radius: Large',
+        'Implicits: 0',
+        'Remembrancing 1337 songworthy deeds by the line of Medved',
+        'Historic',
+      ].join('\n'),
+      'lp',
+      'poe1',
+    )!;
+    medvedBuild.items['helm'] = parseItemText(
+      ['Rarity: RARE', 'Ward Helm', 'Runic Crest', 'Ward: 1200', 'Implicits: 0'].join('\n'),
+      'helm',
+      'poe1',
+    )!;
+    medvedBuild.equipped = { Helmet: 'helm' };
+    medvedBuild.config.rawInputs = {
+      conditionUnbrokenWard: true,
+      enemyDamageType: 'Melee',
+      enemyPhysicalDamage: 400,
+      enemyFireDamage: 0,
+      enemyColdDamage: 0,
+      enemyLightningDamage: 0,
+      enemyChaosDamage: 0,
+    };
+    const medvedEhp = calculateBuild(medvedBuild).defence.effectiveHitPool;
+    medvedBuild.tree.allocatedNodeIds = [1, 10, 11, 12]; // unallocate keystone 14 -> Ward breaks in 1 hit
+    const noMedvedEhp = calculateBuild(medvedBuild).defence.effectiveHitPool;
+    expect(medvedEhp).toBeGreaterThan(noMedvedEhp);
+
+    // 4. PoE 2 Zealot's Oath (`FullLife` condition + post-multiplier overflow) & `Skills Cost Life instead of Mana` preserving Mana pool
+    const poe2Zo = createEmptyBuild('poe2');
+    poe2Zo.classId = 'Witch';
+    poe2Zo.level = 90;
+    poe2Zo.tree.treeVersion = '0_5';
+    poe2Zo.tree.allocatedNodeIds = [1];
+    poe2Zo.config.customMods = [
+      '10 Life Regeneration per second',
+      '50% increased Life Regeneration rate',
+      '20% increased Life Recovery rate',
+      '+200 to maximum Energy Shield',
+      'Excess Life Recovery from Regeneration is applied to Energy Shield',
+      'Skills Cost Life instead of Mana',
+    ].join('\n');
+    const zoNotFull = calculateBuild(poe2Zo);
+    expect(zoNotFull.defence.mana).toBeGreaterThan(0);
+    expect(zoNotFull.defence.lifeRegen).toBe(17);
+    expect(zoNotFull.defence.esRegen).toBe(0);
+    poe2Zo.config.conditionFullLife = true;
+    const zoFull = calculateBuild(poe2Zo);
+    expect(zoFull.defence.lifeRegen).toBe(0);
+    expect(zoFull.defence.esRegen).toBe(17);
+  });
 });

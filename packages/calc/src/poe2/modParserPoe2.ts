@@ -734,11 +734,13 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^(\d+)% increased (Valour gained|Elusive Effect|Blind Effect|Light Radius|Mirage Archer Duration)$/i,
     build: (m, src) => [
       mkMod(
-        m[2]!
-          .trim()
-          .split(/\s+/)
-          .map((w) => capFirst(w))
-          .join(''),
+        /^blind effect$/i.test(m[2]!.trim())
+          ? 'EnemyBlindEffect'
+          : m[2]!
+              .trim()
+              .split(/\s+/)
+              .map((w) => capFirst(w))
+              .join(''),
         'INC',
         Number(m[1]),
         src,
@@ -917,7 +919,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   {
     pattern: /^Skill Mana Costs Converted to Life Costs$/i,
     build: (_, src) => [
-      mkMod('BloodMagic', 'FLAG', true, src),
+      mkMod('CostLifeInsteadOfMana', 'FLAG', true, src),
       mkMod('ManaCostConvertToLife', 'BASE', 100, src),
       mkMod('SkillManaCostConvertToLifeCost', 'BASE', 100, src),
     ],
@@ -987,10 +989,12 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('EsPerBodyEvasion', 'BASE', Number(m[1]) / Number(m[2]), src)],
   },
 
-  // Zealot's Oath
+  // Zealot's Oath (PoE 2 ModCache.lua:7441: applies on FullLife)
   {
     pattern: /^Excess Life Recovery from Regeneration is applied to Energy Shield$/i,
-    build: (_, src) => [mkMod('ZealotsOath', 'FLAG', true, src)],
+    build: (_, src) => [
+      { ...mkMod('ZealotsOath', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'FullLife' }] },
+    ],
   },
   {
     pattern: /^Energy Shield does not Recharge$/i,

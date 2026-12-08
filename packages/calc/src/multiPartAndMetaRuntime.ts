@@ -1975,7 +1975,6 @@ export function evaluatePersistentBuffAndStanceSkills(
             activeStance = 'Sand';
             playerDb.setCondition('SandStance', true);
             playerDb.setCondition('BloodStance', false);
-            enemyDb.setCondition('Blinded', true);
             addPlayerMod({
               name: 'DamageTaken',
               type: 'MORE',

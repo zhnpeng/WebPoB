@@ -70,7 +70,7 @@ describe('PoE 1 equipped Timeless runtime', () => {
     expect(result.addedStatLines).toEqual([]);
   });
 
-  it('excludes allocated suppressed passives while granting unallocated conquered passives', () => {
+  it('excludes unconquered allocated small passives under Unnatural Instinct while preserving conquered allocated & unallocated passives (ModParser.lua:6689)', () => {
     const allocated = new Set([6230, 31683, 7903]);
     const common = { lutLookup: lookup(), useOfficialSmallNodeRules: true };
     const suppressed = evaluateTimelessJewels([{ nodeId: 6230, jewel: pride }], tree, allocated,
@@ -80,13 +80,16 @@ describe('PoE 1 equipped Timeless runtime', () => {
       { ...common, grantedNodeIds: new Set([7903]) });
     expect(granted.addedStatLines.flatMap(e => e.lines)).toContain('+4 to Strength');
 
-    const equipped = runCalcSetup(buildFor([...allocated], { 6230: pride.id, 31683: instinct.id }));
+    // Node 28330 (+10 Str) is inside Unnatural Instinct (31683) and OUTSIDE Lethal Pride (6230) -> suppressed when allocated.
+    // Node 7903 is inside BOTH 6230 & 31683 -> conqueredBy makes it immune to Unnatural Instinct's allocated-small disable!
+    const equipped = runCalcSetup(buildFor([6230, 31683, 7903, 28330], { 6230: pride.id, 31683: instinct.id }));
     const unallocated = runCalcSetup(buildFor([6230, 31683], { 6230: pride.id, 31683: instinct.id }));
-    expect(equipped.allAllocatedNodeDefs.some(n => n.id === 7903)).toBe(false);
-    expect(unallocated.db.sum('BASE', 'Str') - equipped.db.sum('BASE', 'Str')).toBe(4);
+    expect(equipped.allAllocatedNodeDefs.some(n => n.id === 28330)).toBe(false);
+    expect(equipped.allAllocatedNodeDefs.some(n => n.id === 7903)).toBe(true);
+    expect(unallocated.db.sum('BASE', 'Str') - equipped.db.sum('BASE', 'Str')).toBe(10);
   });
 
-  it("grants a Glorious Vanity replacement without its original small passive stats", () => {
+  it("grants a Glorious Vanity replacement without its original small passive stats for both unallocated and allocated conquered smalls", () => {
     const meta = data.jewels.gloriousVanity;
     const local = Number(Object.entries(meta.localToGlobal).find(([, global]) => global === 0)![0]);
     const file = `r2:${meta.shardTemplate.replace("{socketId}", "6230")}`;
@@ -99,8 +102,10 @@ describe('PoE 1 equipped Timeless runtime', () => {
     expect(result.timelessEval.suppressedNodeIds.has(7903)).toBe(true);
     expect(result.timelessEval.addedStatLines.flatMap(e => e.lines)).toContain("9% increased Fire Damage");
     build.tree.allocatedNodeIds.push(7903);
-    const suppressed = runCalcSetup(build);
-    expect(suppressed.timelessEval.addedStatLines.flatMap(e => e.lines)).not.toContain("9% increased Fire Damage");
+    const allocatedConquered = runCalcSetup(build);
+    expect(allocatedConquered.timelessEval.suppressedNodeIds.has(7903)).toBe(true);
+    expect(allocatedConquered.allAllocatedNodeDefs.some(n => n.id === 7903)).toBe(false);
+    expect(allocatedConquered.timelessEval.addedStatLines.flatMap(e => e.lines)).toContain("9% increased Fire Damage");
   });
 
   it.each([

@@ -61,13 +61,34 @@ export function assembleCalcOutput(
     lifeRecoveryRateMod,
   } = def;
 
-  // Leech rates are capped by the standard PoE maximum recovery per second.
+  // Leech rates are capped by the standard PoE maximum recovery per second; instant leech bypasses non-instant suppression.
   const lifeLeechPct = db.sum('BASE', 'LifeLeech');
-  if (lifeLeechPct > 0 && offence.hitDps > 0 && !db.flag('UnaffectedByNonInstantLifeLeech')) {
+  if (lifeLeechPct > 0 && offence.hitDps > 0) {
     const rawLifeLeech = offence.hitDps * (lifeLeechPct / 100);
+    const instantPct = Math.min(
+      100,
+      Math.max(
+        0,
+        db.flag('InstantLifeLeech')
+          ? 100
+          : db.sum('BASE', ['InstantLifeLeech', 'LifeInstantLeechPct', 'InstantLeechPct']),
+      ),
+    );
+    const instantGainPerSec = rawLifeLeech * (instantPct / 100);
+    const nonInstantRaw = rawLifeLeech * (1 - instantPct / 100);
     const capLifeLeech =
-      life * 0.2 * (1 + db.sum('INC', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc']) / 100) * db.more('MaxLifeLeechRate');
-    defence.lifeLeechRate = Math.round(Math.min(rawLifeLeech, capLifeLeech));
+      life *
+      ((20 + db.sum('BASE', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc'])) / 100) *
+      (1 + db.sum('INC', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc']) / 100) *
+      db.more(['MaxLifeLeechRate', 'LifeMaxLeechRateInc']);
+    const nonInstantGainPerSec = db.flag('UnaffectedByNonInstantLifeLeech')
+      ? 0
+      : Math.min(nonInstantRaw, capLifeLeech);
+    const totalLifeLeech = nonInstantGainPerSec + instantGainPerSec;
+    if (totalLifeLeech > 0) {
+      defence.lifeLeechRate =
+        totalLifeLeech < 1 ? Math.round(totalLifeLeech * 100) / 100 : Math.round(totalLifeLeech);
+    }
   }
   const esLeechPct = db.sum('BASE', 'EsLeech');
   if (esLeechPct > 0 && offence.hitDps > 0) {
@@ -81,11 +102,15 @@ export function assembleCalcOutput(
     ...row,
     category: row.category ?? 'offence',
   }));
-  const lifeRegenEval = db.calcStat('LifeRegen');
+  const isPoe2AdditiveLifeRegen = build.game === 'poe2';
+  const lifeRegenBaseOnlyEval = db.calcStat('LifeRegen');
+  const lifeRegenEval = isPoe2AdditiveLifeRegen
+    ? db.calcStat(['LifeRegen', 'LifeRecoveryRate', 'RecoveryRate'])
+    : lifeRegenBaseOnlyEval;
   const lifeRegenPctEval = db.calcStat('LifeRegenPercent');
   const lifeRecRateEval = db.calcStat(['LifeRecoveryRate', 'RecoveryRate']);
   const lifeRecRateSources =
-    Math.abs(lifeRecoveryRateMod - 1) > 1e-4
+    !isPoe2AdditiveLifeRegen && Math.abs(lifeRecoveryRateMod - 1) > 1e-4
       ? lifeRecRateEval.sources
           .filter((s) => (s.type === 'INC' || s.type === 'MORE') && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
           .map((s) => ({
@@ -95,7 +120,13 @@ export function assembleCalcOutput(
           }))
       : [];
   const lifeRegenSources = [
-    ...lifeRegenEval.sources.map((s) => ({
+    ...(isPoe2AdditiveLifeRegen
+      ? [
+          ...lifeRegenBaseOnlyEval.sources.filter((s) => s.type === 'BASE'),
+          ...lifeRegenEval.sources.filter((s) => s.type !== 'BASE'),
+        ]
+      : lifeRegenEval.sources
+    ).map((s) => ({
       ...s,
       value: typeof s.value === 'number' ? Math.round(s.value * 10) / 10 : s.value,
     })),
@@ -107,14 +138,15 @@ export function assembleCalcOutput(
         value: `${Math.round(((life * (s.value as number)) / 100) * 10) / 10} (${s.value}% Life)`,
       })),
     ...lifeRecRateSources,
-    ...(Math.abs(lifeRecoveryRateMod - 1) > 1e-4
+    ...(!isPoe2AdditiveLifeRegen && Math.abs(lifeRecoveryRateMod - 1) > 1e-4
       ? [{ source: 'Life Recovery Rate Total', type: 'MORE' as const, value: (lifeRecoveryRateMod - 1) * 100 }]
       : []),
   ];
   const lifeRegenBaseTotal =
-    Math.round((lifeRegenEval.base + (life * lifeRegenPctEval.base) / 100) * 10) / 10;
-  const effLifeRegenMore =
-    Math.round(lifeRegenEval.moreMultiplier * lifeRecoveryRateMod * 100) / 100;
+    Math.round((lifeRegenBaseOnlyEval.base + (life * lifeRegenPctEval.base) / 100) * 10) / 10;
+  const effLifeRegenMore = isPoe2AdditiveLifeRegen
+    ? Math.round(lifeRegenEval.moreMultiplier * 100) / 100
+    : Math.round(lifeRegenEval.moreMultiplier * lifeRecoveryRateMod * 100) / 100;
 
   const movementActionSpeed = calcActionSpeedMod(db, build.game);
   const movementSpeed: typeof moveSpeedEval = {

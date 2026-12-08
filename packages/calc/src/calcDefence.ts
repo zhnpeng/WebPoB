@@ -1355,9 +1355,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
   const maxLifeLeechRatePct = Math.max(
     0,
-    (20 + db.sum('BASE', 'MaxLifeLeechRate')) *
+    (20 + db.sum('BASE', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc'])) *
       Math.max(0, 1 + db.sum('INC', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc']) / 100) *
-      db.more('MaxLifeLeechRate'),
+      db.more(['MaxLifeLeechRate', 'LifeMaxLeechRateInc']),
   );
   db.setStat('MaxLifeLeechRatePercent', maxLifeLeechRatePct);
 
@@ -1385,7 +1385,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   const enemyAccuracyOverride = auraEnemyDb.override('Accuracy');
   const baseEnemyAccuracy = getMonsterAccuracy(build.game, cfg.enemyLevel) + auraEnemyDb.sum('BASE', 'Accuracy');
-  const blindEffectMod = 1 + auraEnemyDb.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) / 100;
+  const blindEffectMod =
+    1 + (auraEnemyDb.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) + db.sum('INC', 'EnemyBlindEffect')) / 100;
   const blindOverride = auraEnemyDb.override('BlindEffect');
   const blindEffect = blindOverride === null ? blindEffectMod : Math.min(blindOverride / 100, blindEffectMod);
   const blindAccuracy = (cfg.enemyBlinded || db.flag('NearbyEnemiesBlinded')) && !auraEnemyDb.flag('CannotBeBlinded') && !auraEnemyDb.flag('IgnoreBlindHitChance')
@@ -1501,13 +1502,20 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   const baseManaRegenPct = build.game === 'poe2' ? 4 : 1.75;
   const rawManaRegen =
-    Math.round(
-      (db.sum('BASE', 'ManaRegen') + (mana * (baseManaRegenPct + db.sum('BASE', 'ManaRegenPercent'))) / 100) *
-        Math.max(0, 1 + db.sum('INC', 'ManaRegen') / 100) *
-        db.more('ManaRegen') *
-        manaRecoveryRateMod *
-        10,
-    ) / 10;
+    build.game === 'poe2'
+      ? Math.round(
+          (db.sum('BASE', 'ManaRegen') + (mana * (baseManaRegenPct + db.sum('BASE', 'ManaRegenPercent'))) / 100) *
+            Math.max(0, 1 + db.sum('INC', ['ManaRegen', 'ManaRecoveryRate', 'RecoveryRate']) / 100) *
+            db.more(['ManaRegen', 'ManaRecoveryRate', 'RecoveryRate']) *
+            10,
+        ) / 10
+      : Math.round(
+          (db.sum('BASE', 'ManaRegen') + (mana * (baseManaRegenPct + db.sum('BASE', 'ManaRegenPercent'))) / 100) *
+            Math.max(0, 1 + db.sum('INC', 'ManaRegen') / 100) *
+            db.more('ManaRegen') *
+            manaRecoveryRateMod *
+            10,
+        ) / 10;
   db.setStat('ManaRegen', db.flag('CannotGainMana') ? 0 : rawManaRegen);
   let manaRegen = 0;
   if (!db.flag('NoManaRegen') && !db.flag('UnaffectedByManaRegen') && !db.flag('CannotGainMana')) {
@@ -1517,10 +1525,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   let esRegenExtraFlat = 0;
   let esRegenExtraPct = 0;
   let esRecoveryFromLife = 0;
+  let poe2OverflowEsRecovery = 0;
   let lifeRegen = 0;
   if (db.flag('NoLifeRegen') || db.flag('CannotGainLife') || db.flag('CannotRecoverLifeOutsideLeech')) {
     lifeRegen = 0;
-  } else if (db.flag('ZealotsOath')) {
+  } else if (build.game === 'poe1' && db.flag('ZealotsOath')) {
     lifeRegen = 0;
     const lifeBase = db.sum('BASE', 'LifeRegen');
     if (lifeBase > 0) esRegenExtraFlat += lifeBase;
@@ -1534,8 +1543,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       esRegenExtraPct += Math.floor(db.sum('BASE', 'LifeRegenPercent') * conv * 100) / 100;
     }
     const lifeRegenBase = db.sum('BASE', 'LifeRegen') + (life * db.sum('BASE', 'LifeRegenPercent')) / 100;
-    const lifeRegenInc = db.sum('INC', 'LifeRegen');
-    const lifeRegenMore = db.more('LifeRegen');
+    const lifeRegenInc =
+      build.game === 'poe2'
+        ? db.sum('INC', ['LifeRegen', 'LifeRecoveryRate', 'RecoveryRate'])
+        : db.sum('INC', 'LifeRegen');
+    const lifeRegenMore =
+      build.game === 'poe2'
+        ? db.more(['LifeRegen', 'LifeRecoveryRate', 'RecoveryRate'])
+        : db.more('LifeRegen');
     const lifeRegenRaw = lifeRegenBase * Math.max(0, 1 + lifeRegenInc / 100) * lifeRegenMore;
     if (
       lifeRegenRaw !== 0 &&
@@ -1544,7 +1559,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ) {
       esRecoveryFromLife += lifeRegenRaw;
     }
-    lifeRegen = Math.round(lifeRegenRaw * lifeRecoveryRateMod * 10) / 10;
+    const computedLifeRegen =
+      build.game === 'poe2'
+        ? Math.round(lifeRegenRaw * 10) / 10
+        : Math.round(lifeRegenRaw * lifeRecoveryRateMod * 10) / 10;
+    // Upstream PoB 2 `ModCache.lua:7441` & `CalcDefence.lua:1753-1755`: Zealot's Oath applies on FullLife and moves computed LifeRegenRecovery into OverflowEnergyShieldRecovery.
+    if (
+      build.game === 'poe2' &&
+      db.flag('ZealotsOath') &&
+      Boolean(db.getEvalContext().conditions.FullLife) &&
+      computedLifeRegen > 0
+    ) {
+      poe2OverflowEsRecovery += computedLifeRegen;
+      lifeRegen = 0;
+    } else {
+      lifeRegen = computedLifeRegen;
+    }
   }
 
   let esRegen = 0;
@@ -1553,11 +1583,20 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       db.sum('BASE', 'EnergyShieldRegen') +
       esRegenExtraFlat +
       (energyShield * (db.sum('BASE', 'EnergyShieldRegenPercent') + esRegenExtraPct)) / 100;
-    const esRegenInc = db.sum('INC', 'EnergyShieldRegen');
-    const esRegenMore = db.more('EnergyShieldRegen');
+    const esRegenInc =
+      build.game === 'poe2'
+        ? db.sum('INC', ['EnergyShieldRegen', 'EnergyShieldRecoveryRate', 'RecoveryRate'])
+        : db.sum('INC', 'EnergyShieldRegen');
+    const esRegenMore =
+      build.game === 'poe2'
+        ? db.more(['EnergyShieldRegen', 'EnergyShieldRecoveryRate', 'RecoveryRate'])
+        : db.more('EnergyShieldRegen');
     const esRegenRaw = esRegenBase * Math.max(0, 1 + esRegenInc / 100) * esRegenMore;
     const esRecoveryExtra = db.sum('BASE', 'EnergyShieldRecovery') + esRecoveryFromLife;
-    esRegen = Math.round((esRegenRaw + esRecoveryExtra) * esRecoveryRateMod * 10) / 10;
+    esRegen =
+      build.game === 'poe2'
+        ? Math.round((Math.round(esRegenRaw * 10) / 10 + esRecoveryExtra * esRecoveryRateMod + poe2OverflowEsRecovery) * 10) / 10
+        : Math.round((esRegenRaw + esRecoveryExtra) * esRecoveryRateMod * 10) / 10;
   }
 
   // Effective Hit Pool & Max Hit Taken (including Ward, Eldritch Battery & Divine Flesh Ele-Taken-as-Chaos)
@@ -1903,7 +1942,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         : (elemental ? db.sum('BASE', ['ElementalDamageReduction', type + 'DamageReduction', 'Base' + type + 'DamageReduction']) : db.sum('BASE', [type + 'DamageReduction', 'Base' + type + 'DamageReduction']));
       const reduction = clamp(armourReduction + baseTypeDr / 100, 0, 0.9);
       const overwhelm = i === 0 ? inputNumber('enemyPhysicalOverwhelm', 0) / 100 : 0;
-      const names = ['DamageTaken', type + 'DamageTaken', ...(elemental ? ['ElementalDamageTaken'] : [])];
+      const names = [
+        'DamageTaken',
+        'DamageTakenWhenHit',
+        type + 'DamageTaken',
+        type + 'DamageTakenWhenHit',
+        ...(elemental ? ['ElementalDamageTaken', 'ElementalDamageTakenWhenHit'] : []),
+      ];
       const multiplier = Math.max(0, 1 + db.sum('INC', names) / 100) * db.more(names) * fortifyTakenMult;
       const guardMultiplier = i === 0 ? immortalCallPhysical : elemental ? immortalCallElemental : 1;
       return afterResist * (1 - Math.max(0, reduction - overwhelm)) * multiplier * suppression * guardMultiplier * windDancerTaken;
@@ -1938,15 +1983,30 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? (isPoe1 && !db.flag('ChaosDamageDoesNotBypassES') ? 1 - clamp(db.sum('BASE', 'ChaosDamageNotBypassEsPct'), 0, 100) / 100 : 0)
     : clamp(Math.max(db.flag('CorruptedSoul') ? 50 : 0, db.sum('BASE', ['NonChaosDamageBypassEs', 'NonChaosDamageBypassesES', type + 'EnergyShieldBypass'])), 0, 100) / 100);
   const wardPool = defence.ward ?? 0;
-  const persistentWard = db.flag('Condition:WardNotBreak') || db.sum('BASE', 'WardAvoidBreakChance') >= 100;
+  const wardAvoidBreakChance = db.flag('Condition:WardNotBreak')
+    ? 1
+    : clamp(db.sum('BASE', 'WardAvoidBreakChance') / 100, 0, 1);
+  const persistentWard = wardAvoidBreakChance >= 1;
 
   // Pool depletion follows the incoming damage split. Chaos bypass and Corrupted Soul
   // can exhaust life while some shield remains. PoE 2 chaos consumes double ES.
   const survives = (damage: readonly number[], hits: number) => {
     const perHit = damage.reduce((sum, value) => sum + value, 0);
-    const wardAbsorbed = hits > 0
-      ? Math.min(perHit * hits, persistentWard ? wardPool * Math.max(1, hits) : Math.min(perHit, wardPool))
-      : 0;
+    let wardAbsorbed = 0;
+    if (hits > 0 && wardPool > 0 && perHit > 0) {
+      const singleWard = Math.min(perHit, wardPool);
+      if (wardAvoidBreakChance >= 1) {
+        wardAbsorbed = singleWard * Math.max(1, hits);
+      } else if (wardAvoidBreakChance <= 0 || hits <= 1) {
+        wardAbsorbed = singleWard;
+      } else {
+        const wholeHits = Math.floor(hits);
+        const fracHit = hits - wholeHits;
+        const geomWhole = (1 - Math.pow(wardAvoidBreakChance, wholeHits)) / (1 - wardAvoidBreakChance);
+        wardAbsorbed = singleWard * (geomWhole + fracHit * Math.pow(wardAvoidBreakChance, wholeHits));
+      }
+      wardAbsorbed = Math.min(perHit * hits, wardAbsorbed);
+    }
     const afterWard = Math.max(0, perHit * hits - wardAbsorbed);
     const afterGuard = afterWard - Math.min(guardPool, afterWard * guardRate);
     let remainingEs = esProtectingLife;

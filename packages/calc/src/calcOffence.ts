@@ -1358,7 +1358,19 @@ function computeGroupOffence(
       const enemyEvasion = Math.max(1, (build.config.enemyEvasion + groupEnemyDb.sum('BASE', 'Evasion')) *
         Math.max(0.1, 1 + groupEnemyDb.sum('INC', 'Evasion') / 100) * groupEnemyDb.more('Evasion') *
         (build.config.enemyBlinded || skillDb.getEvalContext().conditions.EnemyBlinded || groupEnemyDb.getEvalContext().conditions.Blinded
-          ? Math.max(0.1, 1 - 0.2 * Math.max(0, 1 + skillDb.sum('INC', 'BlindEffect') / 100)) : 1));
+          ? Math.max(
+              0.1,
+              1 -
+                0.2 *
+                  Math.max(
+                    0,
+                    1 +
+                      (groupEnemyDb.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) +
+                        skillDb.sum('INC', ['BlindEffect', 'EnemyBlindEffect'])) /
+                        100,
+                  ),
+            )
+          : 1));
       const hitChance = skillDb.flag('HitsCantBeEvaded', flags, kwFlags) || skillDb.flag('CannotBeEvaded', flags, kwFlags) || activeSkillData?.cannotBeEvaded
         ? 1 : Math.min(100, Math.max(5, Math.round(125 * accuracy / (accuracy + Math.pow(enemyEvasion / 5, 0.9))) *
           Math.max(0, 1 + skillDb.sum('INC', 'HitChance', flags, kwFlags) / 100) * skillDb.more('HitChance', flags, kwFlags))) / 100;
@@ -1793,7 +1805,18 @@ function computeGroupOffence(
       (build.config.enemyBlinded ||
         groupEnemyDb.getEvalContext().conditions.Blinded ||
         skillDb.getEvalContext().conditions.EnemyBlinded)
-        ? Math.max(0.1, 1 - 0.2 * Math.max(0, 1 + skillDb.sum('INC', 'BlindEffect') / 100))
+        ? Math.max(
+            0.1,
+            1 -
+              0.2 *
+                Math.max(
+                  0,
+                  1 +
+                    (groupEnemyDb.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) +
+                      skillDb.sum('INC', ['BlindEffect', 'EnemyBlindEffect'])) /
+                      100,
+                ),
+          )
         : 1;
     const enemyEva = Math.max(
       1,

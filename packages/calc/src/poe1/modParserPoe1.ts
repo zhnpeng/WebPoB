@@ -1722,11 +1722,13 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^(\d+)% increased (Valour gained|Elusive Effect|Blind Effect|Light Radius|Mirage Archer Duration)$/i,
     build: (m, src) => [
       mkMod(
-        m[2]!
-          .trim()
-          .split(/\s+/)
-          .map((w) => capFirst(w))
-          .join(''),
+        /^blind effect$/i.test(m[2]!.trim())
+          ? 'EnemyBlindEffect'
+          : m[2]!
+              .trim()
+              .split(/\s+/)
+              .map((w) => capFirst(w))
+              .join(''),
         'INC',
         Number(m[1]),
         src,
