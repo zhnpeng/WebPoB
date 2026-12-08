@@ -394,6 +394,12 @@ function evalSingleConditionVar(varExpr: string, ctx?: ModEvalContext): boolean 
   if (varExpr === 'HaveEnergyShield') {
     return Boolean(ctx.conditions.FullEnergyShield);
   }
+  if (varExpr === 'HaveUnbrokenWard') {
+    return Boolean(ctx.conditions.UnbrokenWard);
+  }
+  if (varExpr === 'UnbrokenWard') {
+    return Boolean(ctx.conditions.HaveUnbrokenWard);
+  }
   if (varExpr === 'Crit') {
     return Boolean(ctx.conditions.CriticalStrike);
   }

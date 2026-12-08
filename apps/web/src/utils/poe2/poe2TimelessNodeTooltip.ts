@@ -1,12 +1,13 @@
-import type { Build, PassiveNode, PassiveTreeData } from '@webpob/core';
+import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import {
+  filterActiveHistoricJewels,
   getJewelRadiusPx,
   parseTimelessJewel,
   prunePoe2OrphanAllocations,
   resolveActiveSocketedJewels,
 } from '@webpob/calc';
 import { getTimelessJewelData } from '@webpob/data';
-import { localizeStatLine } from '@webpob/i18n';
+import { localizeStatLine, normalizeStatLineToEn } from '@webpob/i18n';
 import type { TimelessNodeAnnotation } from '../timelessNodeTooltipTypes';
 
 const POE2_TIMELESS_JEWEL_ZH: Readonly<Record<string, string>> = {
@@ -200,12 +201,72 @@ function resolvePoe2ActiveTreeNodes(build: Build, tree: PassiveTreeData): Set<nu
   return activeTreeNodes;
 }
 
+function sanitizeOverrideStatLines(lines: readonly string[]): string[] {
+  return lines
+    .map((line) => line.replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1').trim())
+    .filter((line) => line.length > 0 && !/\{\d+\}/.test(line));
+}
+
+function extractDesecratedConqueredGrants(jewel: Item): {
+  attrGrants: string[];
+  smallGrants: string[];
+  notableGrants: string[];
+  allGrants: string[];
+} {
+  const attrGrants: string[] = [];
+  const smallGrants: string[] = [];
+  const notableGrants: string[] = [];
+  const allGrants: string[] = [];
+
+  const sourceLines =
+    jewel.implicits.length + jewel.explicits.length > 0
+      ? [...jewel.implicits, ...jewel.explicits]
+      : (jewel.rawText ?? '').split(/\r?\n/);
+  const seen = new Set<string>();
+
+  for (const raw of sourceLines) {
+    const stripped = raw.replace(/\{[^}]+\}/g, '').trim();
+    if (!stripped) continue;
+    const normalized = normalizeStatLineToEn(stripped);
+    for (const line of normalized.split(/\r?\n/)) {
+      const clean = line.trim();
+      if (!clean || seen.has(clean.toLowerCase())) continue;
+      let m = clean.match(/^Conquered\s+Attribute\s+Passive Skills(?:\s+in Radius)?\s+also grant[: ]+(.+)$/i);
+      if (m) {
+        seen.add(clean.toLowerCase());
+        attrGrants.push(m[1]!.trim());
+        continue;
+      }
+      m = clean.match(/^Conquered\s+Small\s+Passive Skills(?:\s+in Radius)?\s+also grant[: ]+(.+)$/i);
+      if (m) {
+        seen.add(clean.toLowerCase());
+        smallGrants.push(m[1]!.trim());
+        continue;
+      }
+      m = clean.match(/^Conquered\s+Notable\s+Passive Skills(?:\s+in Radius)?\s+also grant[: ]+(.+)$/i);
+      if (m) {
+        seen.add(clean.toLowerCase());
+        notableGrants.push(m[1]!.trim());
+        continue;
+      }
+      m = clean.match(/^Conquered\s+Passive Skills(?:\s+in Radius)?\s+also grant[: ]+(.+)$/i);
+      if (m) {
+        seen.add(clean.toLowerCase());
+        allGrants.push(m[1]!.trim());
+      }
+    }
+  }
+
+  return { attrGrants, smallGrants, notableGrants, allGrants };
+}
+
 /**
  * Resolves per-node PoE 2 Timeless Jewel (`Heroic Tragedy` / `Undying Hate`) annotations
- * within any ACTIVE socketed jewel's radius (honoring allocated sockets and active weapon set):
- * - Replaced Conqueror Keystones
- * - Configured `nodeOverrides` inside the jewel's radius
+ * within the single ACTIVE Historic socketed jewel's radius (`Limited to: 1 Historic`):
+ * - Replaced Conqueror Keystones (conquest takes precedence over `nodeOverrides`, matching runtime)
  * - Deterministic `Undying Hate` small-node Tribute transformations (+5 replace / +3 attribute add)
+ * - Desecrated `Conquered (Attribute|Small|Notable) Passive Skills also grant ...` additions
+ * - Configured materialized `nodeOverrides` on unconquered passives inside radius
  */
 export function buildPoe2TimelessNodeAnnotations(
   build: Build,
@@ -215,7 +276,10 @@ export function buildPoe2TimelessNodeAnnotations(
   if (build.game !== 'poe2') return map;
 
   const activeTreeNodes = resolvePoe2ActiveTreeNodes(build, tree);
-  const activeJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
+  const activeJewels = filterActiveHistoricJewels(
+    resolveActiveSocketedJewels(build, tree, activeTreeNodes),
+    'poe2',
+  );
   if (activeJewels.length === 0) return map;
 
   const timelessData = getTimelessJewelData('poe2');
@@ -241,6 +305,14 @@ export function buildPoe2TimelessNodeAnnotations(
 
     const radiusPx = getJewelRadiusPx(parsed.radiusLabel, 'poe2', tree.version);
     const nodesInRadius = getAllPoe2NodesInRadius(socketNode, tree, radiusPx);
+    const desecrated =
+      parsed.jewelType === 'Undying Hate'
+        ? extractDesecratedConqueredGrants(jewel)
+        : { attrGrants: [], smallGrants: [], notableGrants: [], allGrants: [] };
+    const localizeGrantZh = (stat: string) =>
+      /^\+(\d+)\s+to\s+Tribute$/i.test(stat)
+        ? stat.replace(/^\+(\d+)\s+to\s+Tribute$/i, '+$1 贡品')
+        : localizeStatLine(stat, 'zh-CN');
 
     // Prefer loaded official PoE 2 timeless metadata when available, falling back to built-in table
     const ksKey = `${parsed.jewelType.toLowerCase()}:${parsed.conqueror.toLowerCase()}`;
@@ -259,27 +331,12 @@ export function buildPoe2TimelessNodeAnnotations(
           nameEn: dataKs.name,
           nameZh: POE2_KEYSTONE_ID_ZH[dataKs.keystoneId] ?? builtInKs?.nameZh ?? dataKs.name,
           stats: [...dataKs.stats],
-          statsZh: builtInKs ? [...builtInKs.statsZh] : [],
+          statsZh: builtInKs ? [...builtInKs.statsZh] : dataKs.stats.map((s) => localizeStatLine(s, 'zh-CN')),
         }
       : builtInKs;
 
     for (const node of nodesInRadius) {
-      // 1. Explicit node override configured inside radius takes precedence
-      const override = overrides[node.id];
-      if (override && override.stats.length > 0) {
-        const overrideNameEn = override.name || node.name.en;
-        map.set(node.id, {
-          ...baseMeta,
-          mode: 'replace',
-          isKeystone: node.kind === 'keystone',
-          newNameEn: overrideNameEn,
-          newNameZh: resolvePoe2OverrideNameZh(override.name, node, treeNameIndex),
-          stats: [...override.stats],
-        });
-        continue;
-      }
-
-      // 2. Conqueror Keystone replacement
+      // 1. Conqueror Keystone replacement (takes priority over nodeOverrides, matching runtime suppression)
       if (node.kind === 'keystone' && resolvedKs) {
         map.set(node.id, {
           ...baseMeta,
@@ -293,27 +350,83 @@ export function buildPoe2TimelessNodeAnnotations(
         continue;
       }
 
-      // 3. Undying Hate deterministic small-node Tribute transformations
+      // 2. Undying Hate deterministic small-node Tribute transformations (+ desecrated grants)
       if (parsed.jewelType === 'Undying Hate' && node.kind === 'small') {
         if (isPoe2AttributeTravelSmall(node)) {
-          map.set(node.id, {
-            ...baseMeta,
-            mode: 'add',
-            stats: ['+3 to Tribute'],
-            statsZh: ['+3 贡品'],
-          });
+          const override = overrides[node.id];
+          const cleanOverrideStats = override ? sanitizeOverrideStatLines(override.stats) : [];
+          const bonusEn = ['+3 to Tribute', ...desecrated.attrGrants, ...desecrated.smallGrants, ...desecrated.allGrants];
+          const bonusZh = bonusEn.map(localizeGrantZh);
+          if (cleanOverrideStats.length > 0) {
+            const overrideNameEn = override?.name || node.name.en;
+            map.set(node.id, {
+              ...baseMeta,
+              mode: 'replace',
+              isKeystone: false,
+              newNameEn: overrideNameEn,
+              newNameZh: resolvePoe2OverrideNameZh(override?.name, node, treeNameIndex),
+              stats: [...cleanOverrideStats, ...bonusEn],
+              statsZh: [...cleanOverrideStats.map((s) => localizeStatLine(s, 'zh-CN')), ...bonusZh],
+            });
+          } else {
+            map.set(node.id, {
+              ...baseMeta,
+              mode: 'add',
+              stats: bonusEn,
+              statsZh: bonusZh,
+            });
+          }
         } else {
+          // Non-attribute small passives are conquered & replaced (suppressing original node & any pre-conquest override)
+          const statsEn = ['+5 to Tribute', ...desecrated.smallGrants, ...desecrated.allGrants];
           map.set(node.id, {
             ...baseMeta,
             mode: 'replace',
             newNameEn: 'Tribute',
             newNameZh: '贡品',
-            stats: ['+5 to Tribute'],
-            statsZh: ['+5 贡品'],
+            stats: statsEn,
+            statsZh: statsEn.map(localizeGrantZh),
           });
         }
+        continue;
+      }
+
+      // 3. Unconquered nodes (Heroic Tragedy small/notable or Undying Hate notable): materialized nodeOverrides + desecrated grants
+      const extraNotableGrants =
+        parsed.jewelType === 'Undying Hate' && node.kind === 'notable'
+          ? [...desecrated.notableGrants, ...desecrated.allGrants]
+          : parsed.jewelType === 'Undying Hate'
+            ? [...desecrated.allGrants]
+            : [];
+      const override = overrides[node.id];
+      const cleanOverrideStats = override ? sanitizeOverrideStatLines(override.stats) : [];
+      if (cleanOverrideStats.length > 0) {
+        const overrideNameEn = override?.name || node.name.en;
+        const mergedStats = [...cleanOverrideStats, ...extraNotableGrants];
+        map.set(node.id, {
+          ...baseMeta,
+          mode: 'replace',
+          isKeystone: node.kind === 'keystone',
+          newNameEn: overrideNameEn,
+          newNameZh: resolvePoe2OverrideNameZh(override?.name, node, treeNameIndex),
+          stats: mergedStats,
+          statsZh: mergedStats.map(localizeGrantZh),
+        });
+        continue;
+      }
+
+      if (extraNotableGrants.length > 0) {
+        map.set(node.id, {
+          ...baseMeta,
+          mode: 'add',
+          stats: extraNotableGrants,
+          statsZh: extraNotableGrants.map(localizeGrantZh),
+        });
       }
     }
+
+    // Limited to: 1 Historic — stop after the first active Historic Timeless jewel
+    break;
   }
 
   return map;

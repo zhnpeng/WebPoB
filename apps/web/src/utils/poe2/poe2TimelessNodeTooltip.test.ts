@@ -253,4 +253,126 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
     expect(set2Anns.get(keystoneId)?.newNameZh).toBe('视野献祭');
     expect(set2Anns.get(smallId)?.statsZh).toContain('+5 贡品');
   });
+
+  it('enforces Limited to: 1 Historic so a second active Historic jewel never overwrites the first tooltip', () => {
+    const { socketId, keystoneId } = findPoe2SocketNearKeystoneAndSmalls(poe2Tree);
+    const otherSocket = Object.values(poe2Tree.nodes).find(
+      (n) =>
+        n.kind === 'jewel' &&
+        !n.ascendancyId &&
+        n.id !== socketId &&
+        Math.hypot(n.x - poe2Tree.nodes[keystoneId]!.x, n.y - poe2Tree.nodes[keystoneId]!.y) <= 1800,
+    );
+    const secondSocketId = otherSocket?.id ?? Object.values(poe2Tree.nodes).find((n) => n.kind === 'jewel' && !n.ascendancyId && n.id !== socketId)!.id;
+
+    const build = createEmptyBuild('poe2');
+    const ht: Item = {
+      id: 'ht-first',
+      name: 'Heroic Tragedy',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['Remembrancing 712 songworthy deeds by the line of Vorana'],
+    };
+    const uh: Item = {
+      id: 'uh-second',
+      name: 'Undying Hate',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['Glorifying the defilement of 712 souls in tribute to Amanamu'],
+    };
+    build.items[ht.id] = ht;
+    build.items[uh.id] = uh;
+    build.tree.allocatedNodeIds = [socketId, secondSocketId];
+    build.tree.socketedJewels = {
+      [socketId]: ht.id,
+      [secondSocketId]: uh.id,
+    };
+
+    const anns = buildPoe2TimelessNodeAnnotations(build, poe2Tree);
+    // Socket order resolves ascending by numeric nodeId (matching resolveActiveSocketedJewels in runtime)
+    const firstActiveId = Math.min(socketId, secondSocketId);
+    const expectedKeystoneEn =
+      firstActiveId === socketId ? 'Black Scythe Training' : 'Sacrifice of Flesh';
+    if (Math.hypot(poe2Tree.nodes[firstActiveId]!.x - poe2Tree.nodes[keystoneId]!.x, poe2Tree.nodes[firstActiveId]!.y - poe2Tree.nodes[keystoneId]!.y) <= 1800) {
+      expect(anns.get(keystoneId)?.newNameEn).toBe(expectedKeystoneEn);
+    }
+    for (const ann of anns.values()) {
+      expect(ann.jewelNodeId).toBe(firstActiveId);
+    }
+  });
+
+  it('appends desecrated Conquered ... also grant bonuses and prioritizes conquest over nodeOverrides while sanitizing {0} placeholders', () => {
+    const { socketId, keystoneId, smallId, attrSmallId, notableId } =
+      findPoe2SocketNearKeystoneAndSmalls(poe2Tree);
+    const build = createEmptyBuild('poe2');
+    const uh: Item = {
+      id: 'uh-desecrated',
+      name: 'Undying Hate',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        'Glorifying the defilement of 712 souls in tribute to Amanamu',
+        'Conquered Attribute Passive Skills also grant +5 to Tribute',
+        'Conquered Attribute Passive Skills also grant +8 to Strength',
+        'Conquered Small Passive Skills also grant 5% increased Spell damage',
+        'Conquered Notable Passive Skills also grant +10% to Chaos Resistance',
+      ],
+    };
+    build.items[uh.id] = uh;
+    build.tree.allocatedNodeIds = [socketId];
+    build.tree.socketedJewels = { [socketId]: uh.id };
+    build.tree.nodeOverrides = {
+      // Conquered keystone & non-attribute small must ignore pre-conquest overrides (matching runtime suppression)
+      [keystoneId]: { name: 'Stale Keystone Override', stats: ['+100 to maximum Life'] },
+      [smallId]: { name: 'Stale Small Override', stats: ['+100 to maximum Life'] },
+      // Unconquered notable sanitizes [Key|Display] markup and drops uninterpolated {0} template strings
+      [notableId]: {
+        name: 'Clean Notable',
+        stats: ['[Life|Maximum Life] +{0}', '+25 to [Life|Maximum Life]'],
+      },
+    };
+
+    const anns = buildPoe2TimelessNodeAnnotations(build, poe2Tree);
+
+    // 1. Keystone conquest beats nodeOverrides
+    expect(anns.get(keystoneId)?.newNameEn).toBe('Sacrifice of Flesh');
+    expect(anns.get(keystoneId)?.stats.join(' ')).not.toContain('100 to maximum Life');
+
+    // 2. Non-attribute small conquest beats nodeOverrides and includes desecrated small grant
+    const smallAnn = anns.get(smallId);
+    expect(smallAnn?.mode).toBe('replace');
+    expect(smallAnn?.newNameEn).toBe('Tribute');
+    expect(smallAnn?.stats).toEqual(['+5 to Tribute', '5% increased Spell damage']);
+    expect(smallAnn?.statsZh?.[0]).toBe('+5 贡品');
+    expect(smallAnn?.statsZh?.[1]).toMatch(/[\u3400-\u9fff]/);
+
+    // 3. Attribute small keeps base node (mode: 'add') and includes +3 Tribute + desecrated attribute/small grants
+    const attrAnn = anns.get(attrSmallId);
+    expect(attrAnn?.mode).toBe('add');
+    expect(attrAnn?.stats).toEqual([
+      '+3 to Tribute',
+      '+5 to Tribute',
+      '+8 to Strength',
+      '5% increased Spell damage',
+    ]);
+    expect(attrAnn?.statsZh).toEqual(
+      expect.arrayContaining(['+3 贡品', '+5 贡品', '+8 力量', '法术伤害提高 5%']),
+    );
+
+    // 4. Notable drops uninterpolated `{0}` line, strips `[Life|Maximum Life]` markup, and appends desecrated notable grant
+    const notableAnn = anns.get(notableId);
+    expect(notableAnn?.mode).toBe('replace');
+    expect(notableAnn?.stats).toEqual(['+25 to Maximum Life', '+10% to Chaos Resistance']);
+    expect(notableAnn?.stats.join(' ')).not.toContain('{0}');
+    expect(notableAnn?.stats.join(' ')).not.toContain('[Life|');
+  });
 });

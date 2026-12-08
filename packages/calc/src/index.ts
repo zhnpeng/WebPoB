@@ -36,7 +36,12 @@ export * from './offenceUpgrade.js';
 export * from './multiPartAndMetaRuntime.js';
 export * from './uniqueMechanicsRuntime.js';
 export * from './timelessAndTattooRuntime.js';
-export { parseTimelessJewel, evaluateTimelessJewels } from './timelessTreeRuntime.js';
+export {
+  parseTimelessJewel,
+  evaluateTimelessJewels,
+  filterActiveHistoricJewels,
+  getConquerorKeystoneSpec,
+} from './timelessTreeRuntime.js';
 export * from './poe1/timelessJewelFinder.js';
 export {
   resolveDefaultEnemyDefences,

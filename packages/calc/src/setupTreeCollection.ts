@@ -962,10 +962,16 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   }
   // Timeless Jewel synthetic grants & Conqueror Keystones + Tattoos & Runegrafts
   for (const entry of timelessEval.addedStatLines) {
-    db.addMods(parseModLines(entry.lines, entry.source));
+    db.addMods(parseModLines(entry.lines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
   }
   if (timelessEval.addedMods.length > 0) {
     db.addMods(timelessEval.addedMods);
+  }
+  if (timelessEval.totalDevotion > 0) {
+    db.setStat('Devotion', timelessEval.totalDevotion);
+  }
+  if (build.game === 'poe2') {
+    db.setStat('Tribute', Math.floor(db.calcStat('Tribute').total));
   }
   for (const entry of tattooEval.addedStatLines) {
     db.addMods(parseModLines(entry.lines, entry.source));

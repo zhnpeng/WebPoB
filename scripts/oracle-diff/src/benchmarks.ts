@@ -6612,4 +6612,121 @@ Implicits: 0
   <Notes/>
 </PathOfBuilding>`,
   },
+  {
+    id: "poe1_timeless_elegant_hubris_might_of_the_meek",
+    title: "PoE 1 — Elegant Hubris × Might of the Meek overlapping small passive suppression",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,37690,2151,58833,48828,33508,36881,31683"><Sockets><Socket nodeId="6230" itemId="1"/><Socket nodeId="31683" itemId="2"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Elegant Hubris
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Commissioned 12000 coins to commemorate Cadiro
+Passives in radius are Conquered by the Eternal Empire
+Historic
+</Item><Item id="2">
+Rarity: UNIQUE
+Might of the Meek
+Crimson Jewel
+Radius: Large
+Implicits: 0
+50% increased Effect of non-Keystone Passive Skills in Radius
+Notable Passive Skills in Radius grant nothing
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_heroic_tragedy_uhtred_celestial_mathematics",
+    title: "PoE 1 — Heroic Tragedy Uhtred Celestial Mathematics added cold damage from unbroken Ward",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175"><Sockets><Socket nodeId="6230" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Weapon 1"><Gem gemId="Metadata/Items/Gems/SkillGemFrenzy" skillId="Frenzy" nameSpec="Frenzy" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Heroic Tragedy
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Remembrancing 1337 songworthy deeds by the line of Uhtred
+Passives in radius are Conquered by the Kalguur
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Ward Probe
+Runic Crest
+Quality: 0
+Implicits: 0
++200 to Ward
+</Item><Item id="3">
+Rarity: RARE
+Attack Wand
+Imbued Wand
+Quality: 0
+Implicits: 0
+Your Hits can't be Evaded
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="2"/><Slot name="Weapon 1" itemId="3"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionUnbrokenWard" boolean="true"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe2_timeless_undying_hate_amanamu_sacrifice_of_flesh",
+    title: "PoE 2 — Undying Hate Amanamu Sacrifice of Flesh mitigation and Tribute conquest",
+    game: "poe2",
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="1" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,1433,31238,48552,7960,50104,46742"><Sockets><Socket nodeId="7960" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemBoneCage" skillId="BoneCagePlayer" nameSpec="Bone Cage" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Undying Hate
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Very Large
+Implicits: 0
+Glorifying the defilement of 712 souls in tribute to Amanamu
+Conquered Attribute Passive Skills also grant +5 to Tribute
+Passives in radius are Conquered by the Abyssals
+Historic
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
+  },
+  {
+    id: "poe2_timeless_heroic_tragedy_vorana_two_historic",
+    title: "PoE 2 — Heroic Tragedy Vorana Very Large radius and Limited to: 1 Historic enforcement",
+    game: "poe2",
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="1" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,1433,31238,48552,7960,50104,46742,44871,56216,9485,60685,1826,39037,57710,8616,46819,61419"><Sockets><Socket nodeId="7960" itemId="1"/><Socket nodeId="61419" itemId="2"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemBoneCage" skillId="BoneCagePlayer" nameSpec="Bone Cage" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Heroic Tragedy
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Very Large
+Implicits: 0
+Remembrancing 712 songworthy deeds by the line of Vorana
+Passives in radius are Conquered by the Kalguur
+Historic
+</Item><Item id="2">
+Rarity: UNIQUE
+Undying Hate
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Very Large
+Implicits: 0
+Glorifying the defilement of 712 souls in tribute to Amanamu
+Passives in radius are Conquered by the Abyssals
+Historic
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
+  },
 );

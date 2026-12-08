@@ -37,6 +37,38 @@ end
 
 dofile("HeadlessWrapper.lua")
 
+-- HeadlessWrapper stubs `Inflate` to return "", which breaks compressed Timeless Jewel `.zip` LUTs.
+-- Provide real zlib decompression via LuaJIT FFI (`libz`) so upstream Timeless LUTs evaluate faithfully.
+do
+  local okFfi, ffi = pcall(require, "ffi")
+  if okFfi then
+    pcall(ffi.cdef, [[
+      int uncompress(uint8_t *dest, unsigned long *destLen, const uint8_t *source, unsigned long sourceLen);
+    ]])
+    local okZ, zlib = pcall(ffi.load, "z")
+    if okZ then
+      function Inflate(compressed)
+        if type(compressed) ~= "string" or #compressed == 0 then return "" end
+        local srcLen = #compressed
+        local cap = math.max(srcLen * 8, 4 * 1024 * 1024)
+        for _ = 1, 7 do
+          local dest = ffi.new("uint8_t[?]", cap)
+          local destLen = ffi.new("unsigned long[1]", cap)
+          local rc = zlib.uncompress(dest, destLen, ffi.cast("const uint8_t *", compressed), srcLen)
+          if rc == 0 then
+            return ffi.string(dest, destLen[0])
+          elseif rc == -5 then
+            cap = cap * 2
+          else
+            break
+          end
+        end
+        return ""
+      end
+    end
+  end
+end
+
 local f, err = io.open(xmlPath, "r")
 if not f then
   io.stderr:write("Failed to open XML: " .. tostring(err) .. "\n")

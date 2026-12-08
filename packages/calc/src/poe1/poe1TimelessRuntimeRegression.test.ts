@@ -246,8 +246,17 @@ describe('PoE 1 equipped Timeless runtime', () => {
     const baseline = computeOffence(build, setup.db, defence).averageHit;
     expect(baseline).toBeGreaterThan(0);
     setup.db.addMods(conquer('Remembrancing 500 songworthy deeds by the line of Uhtred').addedMods);
+    // Upstream PoB 1 Data/ModCache.lua:22560 requires Condition:UnbrokenWard and NOT Condition:WardNotBreak
+    expect(computeOffence(build, setup.db, defence).averageHit).toBe(baseline);
+    setup.db.setCondition('UnbrokenWard', true);
     const ward = computeOffence(build, setup.db, defence).averageHit;
-    if (addsCold) expect(ward).toBeGreaterThan(baseline);
-    else expect(ward).toBe(baseline);
+    if (addsCold) {
+      expect(ward).toBeGreaterThan(baseline);
+      // Olroth's Resolve ("Ward does not Break") prevents breaking Ward so Celestial Mathematics adds 0 cold damage
+      setup.db.setCondition('WardNotBreak', true);
+      expect(computeOffence(build, setup.db, defence).averageHit).toBe(baseline);
+    } else {
+      expect(ward).toBe(baseline);
+    }
   });
 });

@@ -405,6 +405,22 @@ describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
       ['Bonded: 伙伴技能的保留效能提高 15%', 'Bonded: Companion Skills have 15% increased Reservation Efficiency'],
       ['Bonded: 召唤生物的效果区域提高 30%', 'Bonded: Minions have 30% increased Area of Effect'],
       ['获得额外异常状态阈值，相当于能量护盾上限的 10%', 'Gain Ailment Threshold equal to 10% of Maximum Energy Shield'],
+      // PoE 2 CN & TW Timeless Jewel (Heroic Tragedy / Undying Hate) standalone & merged lines
+      [
+        '赞颂以阿曼娜姆之名亵渎的 712 个灵魂 范围内的天赋被深渊抑制 渎灵会使物品不稳定。',
+        'Glorifying the defilement of 712 souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyss\nDesecration makes this item Unstable',
+      ],
+      ['緬懷712個沃拉娜血脈值得歌頌的事蹟', 'Remembrancing 712 songworthy deeds by the line of Vorana'],
+      ['緬懷712個梅德韋德血脈值得歌頌的事蹟', 'Remembrancing 712 songworthy deeds by the line of Medved'],
+      ['緬懷712個歐羅什血脈值得歌頌的事蹟', 'Remembrancing 712 songworthy deeds by the line of Olroth'],
+      ['以712個玷污的靈魂榮耀阿姆納姆之名', 'Glorifying the defilement of 712 souls in tribute to Amanamu'],
+      ['以712個玷污的靈魂榮耀庫勒馬克之名', 'Glorifying the defilement of 712 souls in tribute to Kulemak'],
+      ['以712個玷污的靈魂榮耀古加爾之名', 'Glorifying the defilement of 712 souls in tribute to Kurgal'],
+      ['以712個玷污的靈魂榮耀特克羅德之名', 'Glorifying the defilement of 712 souls in tribute to Tecrod'],
+      ['以712個玷污的靈魂榮耀烏拉曼之名', 'Glorifying the defilement of 712 souls in tribute to Ulaman'],
+      ['僅限：1 歷史', 'Limited to: 1 Historic'],
+      ['仅限：1 历史', 'Limited to: 1 Historic'],
+      ['被抑制的屬性天賦技能還會提供 +8 力量', 'Conquered Attribute Passive Skills also grant +8 to Strength'],
     ];
 
     for (const [zh, en] of cases) {
