@@ -2,12 +2,13 @@
  * Transparent Modifier Coverage & Unparsed-Mod Auditor.
  *
  * Scans active passive tree nodes, equipped items, socketed jewels, active flasks,
- * and custom config lines to report exact parser coverage (`parsedLines / totalLines`)
- * and honestly list modifiers that are not yet modeled by the calculation engine.
+ * and custom config lines to report legacy parser/route counts (`parsedLines / totalLines`)
+ * and lists scan evidence. Recognition is not proof of engine application or accuracy.
  */
 import type {
   Build,
   ModParseCoverage,
+  ModCoverageEvidence,
   UnparsedModCategory,
   UnparsedModEntry,
 } from '@webpob/core';
@@ -72,40 +73,69 @@ export function collectBuildModCoverage(
   const layerCounts: Partial<Record<ModParserLayer, number>> = {};
   const unparsedMods: UnparsedModEntry[] = [];
   const seenUnparsed = new Set<string>();
+  const evidence = new Map<string, ModCoverageEvidence>();
+  let sourceId = '';
+  const addEvidence = (entry: Omit<ModCoverageEvidence, 'occurrences'>) => {
+    const key = JSON.stringify([entry.sourceId, entry.original, entry.effective, entry.status, entry.textOrigin]);
+    const previous = evidence.get(key);
+    if (previous) previous.occurrences++;
+    else evidence.set(key, { ...entry, occurrences: 1 });
+  };
 
   const recordLine = (
     category: UnparsedModCategory,
     source: string,
     rawLine: string,
-    opts?: { allowBonded?: boolean; preParsed?: boolean },
+    opts?: { allowBonded?: boolean; preParsed?: boolean; route?: ModCoverageEvidence['status']; original?: string; reason?: string; evidenceOnly?: boolean; textOrigin?: ModCoverageEvidence['textOrigin'] },
   ) => {
     const canonicalEn = normalizeStatLineToEn(rawLine);
-    if (isSkippableMetadata(rawLine, canonicalEn)) return;
+    const parserSource = category === 'tree' && !source.startsWith('Timeless') ? `Tree: ${source}` : source;
+    const parsed = parseModLineWithProvenance(rawLine, parserSource, {
+      game: build.game,
+      allowBonded: opts?.allowBonded ?? allowBonded,
+    });
+    const entry = {
+      category, source, sourceId, original: opts?.original ?? rawLine,
+      textOrigin: opts?.textOrigin ?? 'input',
+      canonical: opts?.original !== undefined && opts.original !== rawLine ? normalizeStatLineToEn(opts.original) : parsed.normalizedLine,
+      ...(opts?.original !== undefined && opts.original !== rawLine ? { effective: rawLine } : {}),
+      parserStatus: parsed.status, ...(parsed.layer ? { layer: parsed.layer } : {}),
+    };
+    const emit = (status: ModCoverageEvidence['status'], reason: string) => addEvidence({ ...entry, status, reason });
+    if (opts?.evidenceOnly) {
+      emit(opts.route ?? 'context-limited', opts.reason ?? 'outside-scan');
+      return;
+    }
+    if (isSkippableMetadata(rawLine, canonicalEn)) {
+      emit('context-limited', 'metadata-or-dedicated-route');
+      return;
+    }
 
     // Inactive Bonded lines on non-Shaman PoE 2 characters are intentionally gated, not unparsed bugs.
     if (/^Bonded\s*:/i.test(canonicalEn) && !(opts?.allowBonded ?? allowBonded)) {
+      emit('inactive', 'bonded-locked');
       return;
     }
 
     totalLines++;
     if (opts?.preParsed || KNOWN_SPECIAL_ENGINE_LINE_RE.test(canonicalEn)) {
       parsedLines++;
+      emit(opts?.route ?? 'special-route', opts?.reason ?? 'dedicated-route-unverified');
       return;
     }
-
-    const parsed = parseModLineWithProvenance(rawLine, source, {
-      game: build.game,
-      allowBonded: opts?.allowBonded ?? allowBonded,
-    });
     if (parsed.status === 'ignored') {
       totalLines--;
+      emit('ignored', 'parser-ignored');
       return;
     }
     if (parsed.status === 'matched') {
       if (parsed.layer) layerCounts[parsed.layer] = (layerCounts[parsed.layer] ?? 0) + 1;
       parsedLines++;
+      const contextual = parsed.mods.some(m => m.condition || m.tags?.length || m.flags || m.keywordFlags || m.target);
+      emit(contextual ? 'context-limited' : 'recognized', contextual ? 'parser-context-unverified' : 'parser-recognized');
       return;
     }
+    emit('unknown', 'parser-unsupported-not-exclusion-proof');
 
     const display = rawLine
       .replace(/^\{[^}]+\}\s*/g, '')
@@ -126,8 +156,12 @@ export function collectBuildModCoverage(
     const node = tree.nodes[nodeId];
     if (!node || node.kind === 'start' || node.kind === 'jewel') continue;
     const tattooOverride = nodeOverrides[nodeId];
-    const source = tattooOverride?.name ?? node.name.en;
-    const rawStats = tattooOverride ? tattooOverride.stats : node.stats;
+    const classOption = build.game === 'poe2' && !tattooOverride
+      ? node.classOptions?.[build.ascendancyId ?? ''] ?? node.classOptions?.[build.classId]
+      : undefined;
+    const source = tattooOverride?.name ?? classOption?.name ?? node.name.en;
+    const rawStats = tattooOverride?.stats ?? classOption?.stats ?? node.stats;
+    sourceId = `tree:${nodeId}`;
     const lines = splitStatLines(rawStats);
     if (lines.length === 0) continue;
 
@@ -135,6 +169,7 @@ export function collectBuildModCoverage(
     const isKeystone = node.kind === 'keystone';
     const hasStructured =
       !tattooOverride &&
+      !classOption &&
       !attrOverrides[nodeId] &&
       Boolean(getStructuredPassiveMods(build.game, nodeId, source)?.mods.length);
 
@@ -144,16 +179,33 @@ export function collectBuildModCoverage(
         chosen && /^\+(\d+) to any Attribute$/i.test(line)
           ? `+${line.match(/\d+/)![0]} to ${chosen === 'str' ? 'Strength' : chosen === 'dex' ? 'Dexterity' : 'Intelligence'}`
           : line;
-      recordLine('tree', source, effectiveLine, { preParsed: isKeystone || hasStructured });
+      const suppressed = setup.timelessEval.suppressedNodeIds.has(nodeId);
+      const effectiveNode = setup.allAllocatedNodeDefs.some(n => n.id === nodeId);
+      recordLine('tree', source, effectiveLine, {
+        preParsed: isKeystone || hasStructured,
+        route: suppressed ? 'inactive' : !effectiveNode ? 'context-limited' : hasStructured ? 'structured' : 'special-route',
+        reason: suppressed ? 'timeless-suppressed-base' : !effectiveNode ? 'tree-route-unverified' : hasStructured ? 'structured-node-not-line-proof' : 'dedicated-route-unverified',
+        evidenceOnly: suppressed || !effectiveNode,
+        original: line,
+        textOrigin: tattooOverride || classOption ? 'effective' : 'input',
+      });
+    }
+    if (tattooOverride || classOption) for (const line of splitStatLines(node.stats)) {
+      recordLine('tree', node.name.en, line, { route: 'inactive', reason: 'overridden-base', evidenceOnly: true });
     }
   }
 
   // 2. Equipped Items & Active Flasks
   for (const { slot, item: rawItem } of equippedItems) {
+    sourceId = `item:${slot}:${rawItem.id}`;
     const isFlask = slot.startsWith('Flask ');
-    if (isFlask && !build.activeFlaskSlots?.[slot]) continue;
+    if (isFlask && !build.activeFlaskSlots?.[slot]) {
+      for (const line of splitStatLines([...rawItem.implicits, ...rawItem.explicits])) recordLine('flask', `${slot}: ${rawItem.name || rawItem.baseName}`, line, { route: 'inactive', reason: 'flask-off', evidenceOnly: true });
+      continue;
+    }
 
     const item = expandPoe2LocalRunes(slot, rawItem);
+    const inputLines = splitStatLines([...rawItem.implicits, ...rawItem.explicits]);
     const allRawLines = splitStatLines([...item.implicits, ...item.explicits]);
     const itemAllowBonded =
       allowBonded ||
@@ -166,27 +218,34 @@ export function collectBuildModCoverage(
     const globalSet = new Set(globalLines.map((l) => l.toLowerCase()));
     const filledSockets = countFilledSockets(item);
     const source = `${slot}: ${item.name || item.baseName}`;
+    for (const line of inputLines) {
+      if (!allRawLines.includes(line)) recordLine(isFlask ? 'flask' : 'item', source, line, { evidenceOnly: true, route: 'context-limited', reason: 'rune-refresh-original' });
+    }
 
     // Local lines consumed by resolveItemEffectiveStats count as parsed!
     // Skip Bonded lines whose prefix was stripped into globalLines by unlockSocketedIdolBondedLines.
     for (const line of allRawLines) {
       const lower = line.toLowerCase();
       if (globalSet.has(lower)) continue;
-      if (itemAllowBonded && /^Bonded\s*:/i.test(normalizeStatLineToEn(line))) continue;
-      recordLine(isFlask ? 'flask' : 'item', source, line, { preParsed: true, allowBonded: itemAllowBonded });
+      if (itemAllowBonded && /^Bonded\s*:/i.test(normalizeStatLineToEn(line))) {
+        recordLine(isFlask ? 'flask' : 'item', source, line, { evidenceOnly: true, route: 'context-limited', reason: 'local-resolution-not-line-proof', allowBonded: itemAllowBonded, textOrigin: inputLines.includes(line) ? 'input' : 'effective' });
+        continue;
+      }
+      recordLine(isFlask ? 'flask' : 'item', source, line, { preParsed: true, route: 'local', reason: 'local-resolution-not-line-proof', allowBonded: itemAllowBonded, textOrigin: inputLines.includes(line) ? 'input' : 'effective' });
     }
 
-    const expandedGlobals = expandPerPlayerLevelMods(
-      expandPerSocketFilledMods(globalLines, filledSockets),
-      build.level,
-    );
-    for (const line of expandedGlobals) {
-      recordLine(isFlask ? 'flask' : 'item', source, line, { allowBonded: itemAllowBonded });
+    for (const original of globalLines) {
+      const expandedGlobals = expandPerPlayerLevelMods(expandPerSocketFilledMods([original], filledSockets), build.level);
+      for (const line of expandedGlobals) recordLine(isFlask ? 'flask' : 'item', source, line, { allowBonded: itemAllowBonded, original, textOrigin: inputLines.includes(original) ? 'input' : 'effective' });
     }
   }
 
   // 3. Socketed Jewels
-  for (const jewel of allJewelItems) {
+  for (const [index, jewel] of allJewelItems.entries()) {
+    const sockets = Object.entries(build.tree.socketedJewels ?? {}).filter(([, id]) => id === jewel.id).map(([id]) => id).sort();
+    // The setup exposes item occurrences, not per-socket scaling provenance.
+    // Keep occurrences distinct even if an imported build reuses an item ID.
+    sourceId = `jewel:${sockets.join(',') || 'unresolved'}:${index}:${jewel.id}`;
     const source = jewel.name || jewel.baseName || 'Jewel';
     for (const line of splitStatLines([...jewel.implicits, ...jewel.explicits])) {
       recordLine('jewel', source, line);
@@ -195,10 +254,24 @@ export function collectBuildModCoverage(
 
   // 4. Custom Configuration Modifiers
   if (build.config.customMods?.trim()) {
+    sourceId = 'custom';
     for (const line of splitStatLines([build.config.customMods])) {
       if (line.startsWith('#') || line.startsWith('//')) continue;
       recordLine('custom', 'Custom Config', line);
     }
+  }
+
+  // Expose actual generated text separately from raw base-node/jewel descriptions.
+  // Direct Mod objects, scaling and other radius/tattoo routes are explicitly outside this scan.
+  for (const [index, generated] of setup.timelessEval.addedStatLines.entries()) {
+    sourceId = `timeless:${index}:${generated.source}`;
+    for (const line of splitStatLines(generated.lines)) recordLine('tree', generated.source, line, { evidenceOnly: true, route: 'context-limited', reason: 'timeless-generated-text', textOrigin: 'generated' });
+  }
+  for (const [slot, id] of Object.entries(build.equipped)) {
+    const item = id ? build.items[id] : undefined;
+    if (!item || equippedItems.some(e => e.slot === slot && e.item.id === id)) continue;
+    sourceId = `item:${slot}:${id}`;
+    for (const line of splitStatLines([...item.implicits, ...item.explicits])) recordLine('item', `${slot}: ${item.name || item.baseName}`, line, { evidenceOnly: true, route: 'context-limited', reason: 'outside-selected-equipment' });
   }
 
   const order: Record<UnparsedModCategory, number> = {
@@ -210,10 +283,19 @@ export function collectBuildModCoverage(
   };
   unparsedMods.sort((a, b) => order[a.category] - order[b.category] || a.source.localeCompare(b.source));
 
+  const allEvidence = [...evidence.values()];
+  const actionable = (e: ModCoverageEvidence) => e.status === 'unknown' || (e.status === 'context-limited' && e.parserStatus === 'unsupported');
+  const unknown = allEvidence.filter(actionable);
+  const known = allEvidence.filter(e => !actionable(e));
   return {
     totalLines,
     parsedLines,
     unparsedMods,
     layerCounts,
+    details: {
+      entries: [...unknown, ...known.slice(0, 400)],
+      omittedKnownEntries: Math.max(0, known.length - 400),
+      limitations: ['recognition-not-application', 'raw-effective-scope', 'structured-node-not-line-proof', 'timeless-tattoo-radius-partial', 'skills-config-actors-partial'],
+    },
   };
 }
