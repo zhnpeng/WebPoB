@@ -12,7 +12,6 @@ import type {
   RankedUniqueUpgrade,
 } from '@webpob/calc';
 import { isDataCdnDisabledBySearch, TimelessTimeoutError } from '@webpob/data';
-import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import type {
   CalcWorkerRequest,
   CalcWorkerResponse,
@@ -74,48 +73,88 @@ const pending = new Map<
   {
     resolve: (res: AnySuccessResponse) => void;
     reject: (err: Error) => void;
+    timeoutMs: number;
+    expiresAt: number;
   }
 >();
+
+// A shared worker can queue ordinary requests behind expensive rankings/batches.
+// Bound time without a response, using the largest outstanding operation's budget;
+// submissions alone never reset the clock. No retry or main-thread fallback occurs.
+const ORDINARY_TIMEOUT_MS = 120_000;
+const EXPENSIVE_TIMEOUT_MS = 600_000;
+// Responses from other requests cannot keep a stuck request alive indefinitely.
+// This generous absolute cap includes time queued behind expensive operations.
+const MAX_REQUEST_LIFETIME_MS = 1_800_000;
+let lastResponseAt = 0;
+let watchdog: ReturnType<typeof setTimeout> | undefined;
+
+function failWorker(worker: Worker, error: Error): void {
+  if (workerInstance !== worker) return;
+  workerInstance = null;
+  clearTimeout(watchdog);
+  watchdog = undefined;
+  worker.onmessage = worker.onerror = worker.onmessageerror = null;
+  worker.terminate();
+  const affected = [...pending.values()];
+  pending.clear();
+  warmedWorkerKeys.clear();
+  supportRankCache.clear();
+  for (const entry of affected) entry.reject(error);
+}
+
+function armWatchdog(worker: Worker): void {
+  clearTimeout(watchdog);
+  watchdog = undefined;
+  if (!pending.size) return;
+  const budget = Math.max(...Array.from(pending.values(), entry => entry.timeoutMs));
+  const deadline = Math.min(lastResponseAt + budget,
+    ...Array.from(pending.values(), entry => entry.expiresAt));
+  watchdog = setTimeout(() => failWorker(worker, new Error('Calculation worker response timed out')),
+    Math.max(0, deadline - Date.now()));
+}
 
 function getWorker(): Worker | null {
   if (typeof Worker === 'undefined') return null;
   if (!workerInstance) {
-    workerInstance = new Worker(new URL('./calc.worker.ts', import.meta.url), {
+    const worker = new Worker(new URL('./calc.worker.ts', import.meta.url), {
       type: 'module',
     });
-    if (isDataCdnDisabledBySearch()) {
-      workerInstance.postMessage({
+    // Cache only after configuration succeeds, so a failed boot cannot poison retries.
+    try {
+      if (isDataCdnDisabledBySearch()) worker.postMessage({
         type: 'CONFIG_DATA_CDN',
         requestId: 0,
         forceDisable: true,
       } satisfies CalcWorkerRequest);
+    } catch (error) {
+      worker.terminate();
+      throw error;
     }
-    workerInstance.onmessage = (ev: MessageEvent<CalcWorkerResponse>) => {
+    workerInstance = worker;
+    worker.onmessage = (ev: MessageEvent<CalcWorkerResponse>) => {
+      if (workerInstance !== worker) return;
       const msg = ev.data;
       const entry = pending.get(msg.requestId);
       if (!entry) return;
       pending.delete(msg.requestId);
+      lastResponseAt = Date.now();
+      armWatchdog(worker);
       if (msg.type === 'ERROR') {
         entry.reject(new Error(msg.message));
       } else {
         entry.resolve(msg);
       }
     };
-    workerInstance.onerror = (err) => {
-      for (const [, p] of pending) {
-        p.reject(new Error(err.message || 'Calc worker error'));
-      }
-      pending.clear();
-      workerInstance?.terminate();
-      workerInstance = null;
-    };
+    worker.onerror = err => failWorker(worker, new Error(err.message || 'Calc worker error'));
+    worker.onmessageerror = () => failWorker(worker, new Error('Calculation worker response could not be decoded'));
   }
   return workerInstance;
 }
 
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 
-function sendRequest<TRes extends AnySuccessResponse>(
+async function sendRequest<TRes extends AnySuccessResponse>(
   reqBody: DistributiveOmit<CalcWorkerRequest, 'requestId'>,
 ): Promise<TRes> {
   const worker = getWorker();
@@ -124,22 +163,32 @@ function sendRequest<TRes extends AnySuccessResponse>(
   }
   const requestId = ++seq;
   return new Promise<TRes>((resolve, reject) => {
+    if (!pending.size) lastResponseAt = Date.now();
     pending.set(requestId, {
       resolve: (res) => resolve(res as TRes),
       reject,
+      timeoutMs: ['CALC_BATCH', 'HEATMAP', 'RANK_SUPPORTS', 'RANK_UNIQUES', 'PICK_BEST_SKILL'].includes(reqBody.type)
+        ? EXPENSIVE_TIMEOUT_MS : ORDINARY_TIMEOUT_MS,
+      expiresAt: Date.now() + MAX_REQUEST_LIFETIME_MS,
     });
-    worker.postMessage({ ...reqBody, requestId } as CalcWorkerRequest);
+    armWatchdog(worker);
+    try {
+      worker.postMessage({ ...reqBody, requestId } as CalcWorkerRequest);
+    } catch (error) {
+      failWorker(worker, error instanceof Error ? error : new Error(String(error)));
+    }
   });
 }
 
-const warmedWorkerKeys = new Set<string>();
+const warmedWorkerKeys = new Map<string, Promise<unknown>>();
 
 /**
  * Spawns the calc Web Worker immediately at app boot so the browser downloads
  * and parses the worker bundle off the main thread in parallel with initial render.
  */
 export function bootCalcWorkerEarly(): void {
-  getWorker();
+  // Boot is speculative: request consumers handle/report failures when needed.
+  try { getWorker(); } catch { /* A later request can start a fresh worker. */ }
 }
 
 /**
@@ -150,14 +199,15 @@ export function warmCalcWorker(game: Build['game'], treeVersion?: string, locale
   if (typeof Worker === 'undefined') return;
   const key = `${game}:${treeVersion ?? ''}:${locale ?? ''}`;
   if (warmedWorkerKeys.has(key)) return;
-  warmedWorkerKeys.add(key);
-  void sendRequest<Extract<CalcWorkerResponse, { type: 'WARM_RESULT' }>>({
+  const task = sendRequest<Extract<CalcWorkerResponse, { type: 'WARM_RESULT' }>>({
     type: 'WARM',
     game,
     treeVersion,
     locale,
-  }).catch(() => {
-    warmedWorkerKeys.delete(key);
+  });
+  warmedWorkerKeys.set(key, task);
+  void task.catch(() => {
+    if (warmedWorkerKeys.get(key) === task) warmedWorkerKeys.delete(key);
   });
 }
 
@@ -174,7 +224,7 @@ export async function calculateBuildInWorker(
       const mod = await import('@webpob/calc');
       return mod.calculateBuild(build);
     }
-    return createEmptyCalcOutput(build);
+    throw new Error('Web Worker is unavailable in this environment');
   }
   const res = await sendRequest<Extract<CalcWorkerResponse, { type: 'CALC_BUILD_RESULT' }>>({
     type: 'CALC_BUILD',
@@ -196,9 +246,7 @@ export async function calculateBatchInWorker(
       for (const b of builds) out[b.key] = mod.calculateBuild(b.build);
       return out;
     }
-    const out: Record<string, CalcOutput> = {};
-    for (const b of builds) out[b.key] = createEmptyCalcOutput(b.build);
-    return out;
+    throw new Error('Web Worker is unavailable in this environment');
   }
   const res = await sendRequest<Extract<CalcWorkerResponse, { type: 'CALC_BATCH_RESULT' }>>({
     type: 'CALC_BATCH',
@@ -218,15 +266,7 @@ export async function computeNodePowerInWorker(
       const mod = await import('@webpob/calc');
       return mod.computeNodePower(build, nodeId);
     }
-    return {
-      nodeId,
-      isAllocated: false,
-      dpsDelta: 0,
-      dpsDeltaPct: 0,
-      lifeDelta: 0,
-      esDelta: 0,
-      ehpDelta: 0,
-    };
+    throw new Error('Web Worker is unavailable in this environment');
   }
   const res = await sendRequest<Extract<CalcWorkerResponse, { type: 'NODE_POWER_RESULT' }>>({
     type: 'NODE_POWER',
@@ -247,7 +287,7 @@ export async function computeHeatmapInWorker(
   locale?: Locale,
 ): Promise<{ items: NodePowerHeatItem[]; durationMs: number }> {
   if (typeof Worker === 'undefined') {
-    return { items: [], durationMs: 0 };
+    throw new Error('Web Worker is unavailable in this environment');
   }
   const res = await sendRequest<Extract<CalcWorkerResponse, { type: 'HEATMAP_RESULT' }>>({
     type: 'HEATMAP',
@@ -302,7 +342,7 @@ export async function rankSupportGemsInWorker(
       const mod = await import('@webpob/calc');
       return mod.rankSupportGemsForGroup(build, groupId, limit, options);
     }
-    return [];
+    throw new Error('Web Worker is unavailable in this environment');
   }
   const cacheKey = buildSupportRankCacheKey(build, groupId, limit, locale, options);
   const hit = supportRankCache.get(cacheKey);
@@ -318,7 +358,7 @@ export async function rankSupportGemsInWorker(
   })
     .then((res) => res.items)
     .catch((err) => {
-      supportRankCache.delete(cacheKey);
+      if (supportRankCache.get(cacheKey) === task) supportRankCache.delete(cacheKey);
       throw err;
     });
 
@@ -342,7 +382,7 @@ export async function rankUniqueUpgradesInWorker(
       const mod = await import('@webpob/calc');
       return mod.rankUniqueUpgradesForSlot(build, slot, sortBy, limit);
     }
-    return [];
+    throw new Error('Web Worker is unavailable in this environment');
   }
   const res = await sendRequest<Extract<CalcWorkerResponse, { type: 'RANK_UNIQUES_RESULT' }>>({
     type: 'RANK_UNIQUES',
@@ -368,7 +408,7 @@ export async function checkItemPasteInWorker(
       ).length;
       return { parsedGlobalCount, output: mod.calculateBuild(build) };
     }
-    return { parsedGlobalCount: globalLines.length, output: createEmptyCalcOutput(build) };
+    throw new Error('Web Worker is unavailable in this environment');
   }
   const res = await sendRequest<Extract<CalcWorkerResponse, { type: 'CHECK_ITEM_PASTE_RESULT' }>>({
     type: 'CHECK_ITEM_PASTE',
@@ -388,15 +428,7 @@ export async function pickBestSkillInWorker(
       const mod = await import('@webpob/calc');
       return mod.pickBestDpsSkillAndWeaponSet(build);
     }
-    const output = createEmptyCalcOutput(build);
-    return {
-      mainSkillGroupId: build.mainSkillGroupId,
-      activeWeaponSet: build.activeWeaponSet,
-      totalDps: output.offence.totalDps,
-      skillName: output.offence.mainSkillName,
-      changed: false,
-      output,
-    };
+    throw new Error('Web Worker is unavailable in this environment');
   }
   const res = await sendRequest<Extract<CalcWorkerResponse, { type: 'PICK_BEST_SKILL_RESULT' }>>({
     type: 'PICK_BEST_SKILL',

@@ -293,4 +293,162 @@ describe('URL imports and worker calculation settlement', () => {
     expect(store.getState().build.activeWeaponSet).toBe(2);
     expect(store.getState().calc).toBe(ws2Out);
   });
+
+  it.each(['poe1', 'poe2'] as const)('keeps every published build pending and fences edit/history/set/clear/locale races for %s', async game => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const base = createEmptyBuild(game);
+    const secondTree = { ...base.tree, treeVersion: 'synthetic-history', allocatedNodeIds: [2] };
+    store.setState({ build: { ...base, treeSpecs: [base.tree, secondTree], activeTreeSpecIndex: 0,
+      itemSets: [{ id: 'i1', title: 'One', equipped: {} }, { id: 'i2', title: 'Two', equipped: {} }],
+      skillSets: [{ id: 's1', title: 'One', skills: [], mainSkillGroupId: '' }, { id: 's2', title: 'Two', skills: [], mainSkillGroupId: '' }] },
+      calcReady: true });
+    const incoherent: boolean[] = [];
+    const stop = store.subscribe((state, previous) => {
+      if (state.build !== previous.build || state.locale !== previous.locale) incoherent.push(state.calcReady);
+    });
+    const actions = [() => store.getState().updateConfig({ powerCharges: 1 }),
+      () => store.getState().undo(), () => store.getState().redo(),
+      () => store.getState().switchTreeSpec(1), () => store.getState().switchItemSet(1),
+      () => store.getState().switchSkillSet(1), () => store.getState().setLocale('zh-CN'),
+      () => { void store.getState().replaceBuild({ ...createEmptyBuild(game), id: 'next-import' }); },
+      () => store.getState().createNewBuild(game),
+      () => store.getState().switchGame(game === 'poe1' ? 'poe2' : 'poe1')];
+    const requests: Array<ReturnType<typeof deferred<CalcOutput>>> = [];
+    for (const action of actions) {
+      const pending = deferred<CalcOutput>();
+      requests.push(pending);
+      mocks.calculate.mockReturnValueOnce(pending.promise);
+      action();
+      expect(store.getState().calcReady).toBe(false);
+    }
+    const latest = createEmptyCalcOutput(store.getState().build);
+    latest.defence.life = 1234;
+    requests.at(-1)!.resolve(latest);
+    await Promise.resolve();
+    for (const stale of requests.slice(0, -1).reverse()) {
+      stale.resolve(createEmptyCalcOutput(base));
+      await Promise.resolve();
+      expect(store.getState().calc).toBe(latest);
+    }
+    expect(store.getState().calcReady).toBe(true);
+    expect(incoherent.every(ready => !ready)).toBe(true);
+    stop();
+  });
+
+  it('invalidates an outstanding calculation when hydration begins and rejects stale-version hydration', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const base = { ...createEmptyBuild('poe1'), id: 'hydrated' };
+    store.setState({ build: base, calcReady: true });
+    const oldCalc = deferred<CalcOutput>(), freshCalc = deferred<CalcOutput>();
+    mocks.calculate.mockReturnValueOnce(oldCalc.promise).mockReturnValueOnce(freshCalc.promise);
+    store.getState().updateConfig({ powerCharges: 1 });
+    mocks.treeLoaded.mockReturnValue(false);
+    const tree = deferred<{ version: string; nodes: Record<number, object>; classStartNodeIds: Record<string, number> }>();
+    mocks.tree.mockReturnValue(tree.promise);
+    const hydration = store.getState().ensureOfficialDataLoaded('poe1', base.tree.treeVersion);
+    oldCalc.resolve(createEmptyCalcOutput(base));
+    await Promise.resolve();
+    expect(store.getState().calcReady).toBe(false);
+    store.getState().transformBuild(build => ({ ...build, tree: { ...build.tree, treeVersion: 'new-requested-version' } }));
+    tree.resolve({ version: base.tree.treeVersion, nodes: {}, classStartNodeIds: { Witch: 1 } });
+    await hydration;
+    expect(store.getState().build.tree.treeVersion).toBe('new-requested-version');
+    const output = createEmptyCalcOutput(store.getState().build);
+    freshCalc.resolve(output);
+    await Promise.resolve();
+    expect(store.getState().calc).toBe(output);
+    expect(store.getState().calcReady).toBe(true);
+  });
+
+  it('handles fire-and-forget calculation failure and later recovery without a stale rejection clearing ready output', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const stale = deferred<CalcOutput>();
+      mocks.calculate.mockReturnValueOnce(stale.promise).mockRejectedValueOnce(new Error('post failed'));
+      store.getState().updateConfig({ powerCharges: 1 });
+      store.getState().updateConfig({ powerCharges: 2 });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.getState().calcReady).toBe(false);
+      const output = createEmptyCalcOutput(store.getState().build);
+      mocks.calculate.mockResolvedValueOnce(output);
+      store.getState().updateConfig({ powerCharges: 3 });
+      await Promise.resolve();
+      stale.reject(new Error('late failed worker'));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.getState()).toMatchObject({ calcReady: true, calc: output });
+    } finally { warn.mockRestore(); }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('persists the latest build and locale synchronously across history, clear and reload for %s', async game => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); } });
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    mocks.calculate.mockResolvedValue(createEmptyCalcOutput(createEmptyBuild(game)));
+    await store.getState().replaceBuild({ ...createEmptyBuild(game), id: 'persistent-build' });
+    const saved = () => JSON.parse(values.get('webpob_state_v1')!);
+    const matchesCurrent = () => expect(saved()).toEqual({ build: store.getState().build, locale: store.getState().locale });
+    store.getState().updateConfig({ powerCharges: 17 });
+    store.getState().setLocale('zh-CN');
+    matchesCurrent();
+    store.getState().undo();
+    matchesCurrent();
+    expect(saved().build.config.powerCharges).not.toBe(17);
+    store.getState().redo();
+    matchesCurrent();
+    expect(saved().build.config.powerCharges).toBe(17);
+    store.getState().setLocale('zh-TW');
+    matchesCurrent();
+    // There is no pending persistence timer to flush on pagehide/unmount.
+    const latest = saved();
+    vi.resetModules();
+    const { useWebPobStore: reloaded } = await import('../store/useWebPobStore');
+    expect(reloaded.getState().build).toEqual(latest.build);
+    expect(reloaded.getState().locale).toBe('zh-TW');
+    reloaded.getState().createNewBuild(game);
+    expect(saved().build).toEqual(reloaded.getState().build);
+    expect(saved().locale).toBe('zh-TW');
+  });
+
+  it('settles manual auto-pick rejection without leaking an unhandled UI promise or changing the current calculation', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const build = { ...createEmptyBuild('poe2'), skills: [{ id: 'skill', label: 'Skill', enabled: true, gems: [] }] };
+    const output = createEmptyCalcOutput(build);
+    store.setState({ build, calc: output, calcReady: false });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mocks.pickBest.mockRejectedValueOnce(new Error('worker failed'));
+      await expect(store.getState().autoPickBestDpsSkill()).resolves.toBeNull();
+      expect(store.getState().calc).toBe(output);
+      expect(store.getState().calcReady).toBe(false);
+      mocks.calculate.mockResolvedValueOnce(output);
+      store.getState().updateConfig({ powerCharges: 1 });
+      await Promise.resolve();
+      expect(store.getState().calcReady).toBe(true);
+    } finally { warn.mockRestore(); }
+  });
+
+  it.each(['quota', 'unavailable'] as const)('keeps edits/history/locale usable with %s storage and saves latest state when storage recovers', async failure => {
+    let broken = true;
+    const values = new Map<string, string>();
+    const storage = { getItem: () => null, setItem: (key: string, value: string) => {
+      if (broken) throw new Error('Synthetic quota');
+      values.set(key, value);
+    } };
+    if (failure === 'quota') vi.stubGlobal('localStorage', storage);
+    else vi.stubGlobal('localStorage', undefined);
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    store.getState().updateConfig({ powerCharges: 4 });
+    store.getState().setLocale('zh-CN');
+    store.getState().undo();
+    store.getState().redo();
+    expect(store.getState().build.config.powerCharges).toBe(4);
+    broken = false;
+    vi.stubGlobal('localStorage', storage);
+    store.getState().setLocale('en');
+    expect(JSON.parse(values.get('webpob_state_v1')!)).toEqual({ build: store.getState().build, locale: 'en' });
+  });
 });
