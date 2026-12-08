@@ -303,6 +303,25 @@ async function timelessAsset(key: string, loader: () => Promise<unknown>): Promi
 }
 
 export async function ensureBuildTimelessAssets(build: Build, leases?: Array<() => void>): Promise<void> {
+  if (build.game === 'poe2') {
+    const hasActivePoe2Timeless = Object.values(build.tree.socketedJewels ?? {}).some(id => {
+      const item = build.items[id];
+      if (!item) return false;
+      return (
+        parseTimelessJewel(item, 'poe2') !== null ||
+        item.baseName === 'Timeless Jewel' ||
+        /^(?:Heroic Tragedy|Undying Hate|英雄的悲歌|英雄悲剧|英雄悲劇|不朽之恨|不朽恨意)$/i.test(item.name.trim())
+      );
+    });
+    if (!hasActivePoe2Timeless) return;
+    try {
+      await timelessAsset('poe2', () => loadOfficialTimelessJewels('poe2', '/data'));
+    } catch {
+      // PoE 2 calculation has built-in keystone & small-node Tribute fallbacks; do not abort worker calc on optional metadata failure.
+    }
+    return;
+  }
+
   const trees = [...(build.treeSpecs ?? []), build.tree];
   const names: Record<string, TimelessFinderJewelId> = {
     'Lethal Pride': 'lethalPride', 'Brutal Restraint': 'brutalRestraint', 'Militant Faith': 'militantFaith',
@@ -319,7 +338,6 @@ export async function ensureBuildTimelessAssets(build: Build, leases?: Array<() 
   }));
   if (!jewels.length) return;
   await timelessAsset(build.game, () => loadOfficialTimelessJewels(build.game, '/data'));
-  if (build.game !== 'poe1') return;
   const activeFiles = new Set<string>();
   for (const jewel of jewels) {
     await ensureWorkerData('poe1', jewel.tree.treeVersion);

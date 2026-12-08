@@ -37,7 +37,7 @@ interface TimelessConquerorSpec {
   powerOfPurpose?: { manaConvertedPct: number; armourMultiplier: number };
 }
 
-function getConquerorKeystoneSpec(
+export function getConquerorKeystoneSpec(
   jewelType: TimelessJewelType,
   conqueror: string,
   game: GameId,
@@ -1066,15 +1066,12 @@ export function evaluateTimelessJewels(
       // Official PoB 2 `Classes/PassiveSpec.lua:1779-1786` (`conqueredBy.conqueror.type == "abyss"`):
       // - Attribute travel small nodes keep their attribute and gain `+3 to Tribute`.
       // - Non-attribute small passives in radius are replaced (`abyss_small_tribute`: `+5 to Tribute`).
-      const { structuredLines, rawLines } = getTimelessItemLines(jewel);
-      const desecratedTribute = (structuredLines.length > 0 ? structuredLines : rawLines).reduce((total, line) => {
-        const match = line.match(/^Conquered Attribute Passive Skills also grant \+(\d+) to Tribute$/i);
-        return total + Number(match?.[1] ?? 0);
-      }, 0);
+      // Desecrated `Conquered (Attribute|Small|Notable) Passive Skills also grant ...` lines
+      // (including `+N to Tribute`) are evaluated once by `evaluateRadiusAndDistanceJewels`.
       let jewelTribute = 0;
       for (const s of smalls) {
         if (isAttributeTravelSmallNode(s)) {
-          jewelTribute += 3 + desecratedTribute;
+          jewelTribute += 3;
         } else {
           suppressedNodeIds.add(s.id);
           jewelTribute += 5;

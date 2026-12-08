@@ -73,10 +73,27 @@ describe('PoE 2 Timeless Jewel runtime', () => {
     expect(setup.db.getEvalContext().stats.LifeLossLostPerSecondPct).toBeCloseTo(7.5);
   });
 
-  it('adds desecrated Tribute to conquered small-passive Tribute', () => {
+  it('adds desecrated Tribute without double-counting and feeds per-Tribute scaling in runCalcSetup', () => {
+    registerTreeData({
+      ...tree,
+      nodes: {
+        ...tree.nodes,
+        5: node(5, 'small', 'Attribute', ['+5 to Strength']),
+        6: node(6, 'notable', 'Abyss Notable', ['10% increased Damage per 10 Tribute']),
+      },
+    });
     const desecrated = jewel(amanamu.name, ...amanamu.explicits, 'Conquered Attribute Passive Skills also grant +5 to Tribute');
-    const result = evaluateTimelessJewels([{ nodeId: 1, jewel: desecrated }], tree, new Set([1, 4]));
-    expect(result.addedMods).toContainEqual(expect.objectContaining({ name: 'Tribute', type: 'BASE', value: 8 }));
+    const build = createEmptyBuild('poe2');
+    build.tree = { ...build.tree, treeVersion: tree.version, allocatedNodeIds: [1, 4], socketedJewels: { 1: desecrated.id } };
+    build.items[desecrated.id] = desecrated;
+    const singleAttrSetup = runCalcSetup(build);
+    expect(singleAttrSetup.db.calcStat('Tribute').total).toBe(8);
+    expect(singleAttrSetup.db.getEvalContext().stats.Tribute).toBe(8);
+
+    build.tree = { ...build.tree, allocatedNodeIds: [1, 4, 5, 6] };
+    const twoAttrSetup = runCalcSetup(build);
+    expect(twoAttrSetup.db.calcStat('Tribute').total).toBe(16);
+    expect(twoAttrSetup.db.sum('INC', 'Damage')).toBe(10);
     expect(parseModLines(['+5 to Tribute'], 'Desecrated', { game: 'poe2' }))
       .toContainEqual(expect.objectContaining({ name: 'Tribute', type: 'BASE', value: 5 }));
   });

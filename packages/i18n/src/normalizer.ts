@@ -776,13 +776,45 @@ for (const [en, zh] of [['Life', '生命'], ['Mana', '魔力'], ['Energy Shield'
   ITEM_TEMPLATES.push([`#% of Attack Damage Leeched as ${en}`, `攻击伤害的 #% 偷取为${zh}`]);
   ITEM_TEMPLATES.push([`Leech #% of Physical Attack Damage as ${en}`, `将物理攻击伤害的 #% 偷取为${zh}`]);
 }
-for (const [en, zh] of [['Karui', '卡鲁'], ['Eternal Empire', '永恒帝国'], ['Maraketh', '马拉克斯'], ['Templars', '圣堂武僧'], ['Vaal', '瓦尔']]) {
+for (const [en, zh] of [
+  ['Karui', '卡鲁'],
+  ['Eternal Empire', '永恒帝国'],
+  ['Maraketh', '马拉克斯'],
+  ['Templars', '圣堂武僧'],
+  ['Vaal', '瓦尔'],
+  ['Kalguur', '卡古兰'],
+  ['Abyss', '深渊'],
+  ['Abyssals', '深渊'],
+]) {
   ITEM_TEMPLATES.push([`Passives in radius are Conquered by the ${en}`, `范围内的天赋被${zh}征服`]);
 }
-for (const [en, zh] of [['Kaom', '冈姆'], ['Rakiata', '拉基亚塔'], ['Akoya', '阿卡娅']]) {
+for (const [en, zh] of [['Doryani', '多里亚尼'], ['Xibaqua', '夏巴夸亚'], ['Ahuana', '阿华纳'], ['Zerphi', '泽佛伊']]) {
+  ITEM_TEMPLATES.push([`Bathed in the blood of # sacrificed in the name of ${en}`, `以${zh}的名义用 # 名祭品之血浸染`]);
+}
+for (const [en, zh] of [['Kaom', '冈姆'], ['Rakiata', '拉基亚塔'], ['Akoya', '阿卡娅'], ['Kiloava', '基洛瓦']]) {
   ITEM_TEMPLATES.push([`Commanded leadership over # warriors under ${en}`, `统率${zh}麾下 # 名战士`]);
 }
-ITEM_TEMPLATES.push(['Commissioned # coins to commemorate Caspiro', '铸造 # 枚金币以纪念卡斯皮罗'],
+for (const [en, zh] of [['Balbala', '贝尔巴拉'], ['Asenath', '安赛娜丝'], ['Nasima', '纳西玛'], ['Deshret', '德什雷特']]) {
+  ITEM_TEMPLATES.push([`Denoted service of # dekhara in the akhara of ${en}`, `在${zh}的阿卡拉中指派 # 名德卡拉的服务`]);
+}
+for (const [en, zh] of [['Dominus', '多米纳斯'], ['Maxarius', '玛萨留斯'], ['Avarius', '阿瓦留斯'], ['Venarius', '维纳留斯']]) {
+  ITEM_TEMPLATES.push([`Carved to glorify # new faithful converted by High Templar ${en}`, `赞美 # 名被神主${zh}转化的新信徒`]);
+}
+for (const [en, zh] of [['Cadiro', '卡迪罗'], ['Victario', '维多里奥'], ['Caspiro', '卡斯皮罗'], ['Chitus', '奇塔斯']]) {
+  ITEM_TEMPLATES.push([`Commissioned # coins to commemorate ${en}`, `用 # 枚金币纪念${zh}`]);
+}
+for (const [en, zh] of [['Vorana', '沃拉娜'], ['Medved', '梅德韦德'], ['Olroth', '欧罗什'], ['Uhtred', '乌特雷德']]) {
+  ITEM_TEMPLATES.push([`Remembrancing # songworthy deeds by the line of ${en}`, `纪念 # 件${zh}世系值得传唱的事迹`]);
+}
+for (const [en, zh] of [['Amanamu', '阿曼娜姆'], ['Kulemak', '库勒马克'], ['Kurgal', '古加尔'], ['Tecrod', '特克罗德'], ['Ulaman', '乌拉曼']]) {
+  ITEM_TEMPLATES.push([`Glorifying the defilement of # souls in tribute to ${en}`, `赞颂以${zh}之名亵渎的 # 个灵魂`]);
+}
+for (const [en, zh] of [['Tecrod', '特克罗德'], ['Ulaman', '乌拉曼'], ['Kurgal', '古加尔'], ['Amanamu', '阿曼娜姆']]) {
+  ITEM_TEMPLATES.push([`Subjugating # souls in the thrall of ${en}`, `征服 # 个受${zh}奴役的灵魂`]);
+}
+ITEM_TEMPLATES.push(
+  ['Binding # souls to phylacteries to sustain Zorath', '将 # 个灵魂绑定于护符匣以供养佐拉斯'],
+  ['Commissioned # coins to commemorate Caspiro', '铸造 # 枚金币以纪念卡斯皮罗'],
   ['Carved to glorify # new faithful converted by High Templar Dominus', '雕刻以赞颂神主转化的 # 名新信徒'],
   ['Denoted service of # dekhara in the akhara of Balbala', '巴尔巴拉的阿卡拉中记载 # 德卡拉的奉献'],
   ['All Mage\'s Legacies have #% increased effect per duplicate Mage\'s Legacy you have', '每个重复的法师传承使所有法师传承效果提高 #%'],
@@ -959,7 +991,11 @@ export function registerOfficialItemTemplates(
   if (officialTemplateCount === templates.length) return officialTemplateCount;
   officialEnglish.clear();
   officialChinese.clear();
-  for (const [en, cn, tw] of [...templates, ...CRAFT_ITEM_CLIENT_TEMPLATES]) {
+  for (const [en, rawCn, tw] of [...templates, ...CRAFT_ITEM_CLIENT_TEMPLATES]) {
+    const cn =
+      en === 'Remembrancing {0} songworthy deeds by the line of Uhtred' && rawCn.includes('欧罗什')
+        ? rawCn.replace('欧罗什', '乌特雷德')
+        : rawCn;
     const rule: OfficialItemRule = tw !== undefined ? { en, cn, tw } : { en, cn };
     const englishKey = clientTemplateKey(en);
     const enBucket = officialEnglish.get(englishKey);
@@ -1253,9 +1289,147 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^你近期因击中失去的每 (\d+)% 符文结界上限，使符文结界再生率总增 (\d+)%，最多总增 (\d+)%$/, toEn: (_, per, n, cap) => `${n}% more Runic Ward Regeneration rate per ${per}% of maximum Runic Ward lost to Hits Recently, up to ${cap}%` },
   { zhPattern: /^总共消耗 (\d+) 点魔力后，能量护盾充能开始，每 (\d+) 秒最多触发一次$/, toEn: (_, mana, t) => `Energy Shield Recharge starts after Spending a total of ${mana} Mana, no more than once every ${t} seconds` },
   { zhPattern: /^植物首次进入在场范围时，有 (\d+)% 的几率立即蔓生$/, toEn: (_, n) => `${n}% chance for Plants to Overgrow immediately when first entering your Presence` },
-  { zhPattern: /^赞颂以阿曼娜姆之名亵渎的 (\d+) 个灵魂 范围内的天赋被深渊抑制 渎灵会使物品不稳定。$/, toEn: (_, n) => `Honouring ${n} souls desecrated in the name of Amanamu\nPassives in radius are Conquered by the Abyss\nDesecration makes this item Unstable` },
-  { zhPattern: /^纪念 (\d+) 件(欧罗什|歐羅什|沃拉娜|梅德韦德|梅德韋德)世系值得传唱的事迹 范围内的天赋被卡古兰抑制$/, toEn: (_, n, name) => `Remembrancing ${n} songworthy deeds by the line of ${name === '欧罗什' || name === '歐羅什' ? 'Olroth' : name === '梅德韦德' || name === '梅德韋德' ? 'Medved' : 'Vorana'}\nPassives in radius are Conquered by the Kalguur` },
-  { zhPattern: /^纪念 (\d+) 件(欧罗什|歐羅什|沃拉娜|梅德韦德|梅德韋德)世系值得传唱的事迹$/, toEn: (_, n, name) => `Remembrancing ${n} songworthy deeds by the line of ${name === '欧罗什' || name === '歐羅什' ? 'Olroth' : name === '梅德韦德' || name === '梅德韋德' ? 'Medved' : 'Vorana'}` },
+  {
+    zhPattern: /^赞颂以(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|乌拉曼)之名亵渎的\s*(\d+)\s*个灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
+    toEn: (_, rawName, n, conq, unstable) => {
+      const map: Record<string, string> = {
+        阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
+        库勒马克: 'Kulemak',
+        古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
+        特克罗德: 'Tecrod', 特克罗: 'Tecrod',
+        乌拉曼: 'Ulaman',
+      };
+      const lines = [`Glorifying the defilement of ${n} souls in tribute to ${map[rawName] ?? 'Amanamu'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Abyss');
+      if (unstable) lines.push('Desecration makes this item Unstable');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^以\s*(\d+)\s*个玷污的灵魂荣耀(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|乌拉曼)之名(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
+    toEn: (_, n, rawName, conq, unstable) => {
+      const map: Record<string, string> = {
+        阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
+        库勒马克: 'Kulemak',
+        古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
+        特克罗德: 'Tecrod', 特克罗: 'Tecrod',
+        乌拉曼: 'Ulaman',
+      };
+      const lines = [`Glorifying the defilement of ${n} souls in tribute to ${map[rawName] ?? 'Amanamu'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Abyss');
+      if (unstable) lines.push('Desecration makes this item Unstable');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^(?:纪念|[缅緬]怀)\s*(\d+)\s*(?:件|个)(沃拉娜|梅德韦德|梅德维德|梅德伟德|欧罗什|奥尔罗斯|乌特雷德)(?:世系|血脉)值得(?:传唱|歌[颂頌])的事[迹蹟](\s+范围[内中]的天赋被卡古兰(?:抑制|征服))?[。.]?$/,
+    toEn: (_, n, rawName, conq) => {
+      const map: Record<string, string> = {
+        沃拉娜: 'Vorana',
+        梅德韦德: 'Medved', 梅德维德: 'Medved', 梅德伟德: 'Medved',
+        欧罗什: 'Olroth', 奥尔罗斯: 'Olroth',
+        乌特雷德: 'Uhtred',
+      };
+      const lines = [`Remembrancing ${n} songworthy deeds by the line of ${map[rawName] ?? 'Vorana'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Kalguur');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^以(多里亚尼|夏巴夸亚|希巴夸|阿华纳|泽佛伊)(?:的名义|之名)用?\s*(\d+)\s*(?:名|个)祭品之血(?:浸染|沐浴)(\s+范围[内中]的天赋被瓦尔(?:征服|抑制))?[。.]?$/,
+    toEn: (_, rawName, n, conq) => {
+      const map: Record<string, string> = {
+        多里亚尼: 'Doryani', 夏巴夸亚: 'Xibaqua', 希巴夸: 'Xibaqua', 阿华纳: 'Ahuana', 泽佛伊: 'Zerphi',
+      };
+      const lines = [`Bathed in the blood of ${n} sacrificed in the name of ${map[rawName] ?? 'Doryani'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Vaal');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^(?:统率|获得)(冈姆|拉凯尔塔|拉基亚塔|阿克雅|阿卡娅|基洛瓦)麾下\s*(\d+)\s*名(?:武士|战士)(?:的领导权)?(\s+范围[内中]的天赋被卡鲁(?:征服|抑制))?[。.]?$/,
+    toEn: (_, rawName, n, conq) => {
+      const map: Record<string, string> = {
+        冈姆: 'Kaom', 拉凯尔塔: 'Rakiata', 拉基亚塔: 'Rakiata', 阿克雅: 'Akoya', 阿卡娅: 'Akoya', 基洛瓦: 'Kiloava',
+      };
+      const lines = [`Commanded leadership over ${n} warriors under ${map[rawName] ?? 'Kaom'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Karui');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^在?(贝尔巴拉|巴尔巴拉|巴巴拉|安赛娜丝|阿森纳斯|纳西玛|德什雷特|黛丝瑞特)的阿卡拉中(?:指派|记载)\s*(\d+)\s*名?德卡拉的?(?:服务|奉献)(\s+范围[内中]的天赋被马拉克斯(?:征服|抑制))?[。.]?$/,
+    toEn: (_, rawName, n, conq) => {
+      const map: Record<string, string> = {
+        贝尔巴拉: 'Balbala', 巴尔巴拉: 'Balbala', 巴巴拉: 'Balbala',
+        安赛娜丝: 'Asenath', 阿森纳斯: 'Asenath',
+        纳西玛: 'Nasima',
+        德什雷特: 'Deshret', 黛丝瑞特: 'Deshret',
+      };
+      const lines = [`Denoted service of ${n} dekhara in the akhara of ${map[rawName] ?? 'Balbala'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Maraketh');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^(?:赞美|赞颂)\s*(\d+)\s*名被?(?:大圣堂武僧|神主)\s*(多米纳斯|玛萨留斯|马克萨留斯|阿瓦留斯|维纳留斯)?转化的新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
+    toEn: (_, n, rawName, conq) => {
+      const map: Record<string, string> = {
+        多米纳斯: 'Dominus', 玛萨留斯: 'Maxarius', 马克萨留斯: 'Maxarius', 阿瓦留斯: 'Avarius', 维纳留斯: 'Venarius',
+      };
+      const lines = [`Carved to glorify ${n} new faithful converted by High Templar ${rawName ? (map[rawName] ?? 'Dominus') : 'Dominus'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Templars');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^雕刻以赞颂(?:大圣堂武僧|神主)\s*(多米纳斯|玛萨留斯|马克萨留斯|阿瓦留斯|维纳留斯)?转化的\s*(\d+)\s*名新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
+    toEn: (_, rawName, n, conq) => {
+      const map: Record<string, string> = {
+        多米纳斯: 'Dominus', 玛萨留斯: 'Maxarius', 马克萨留斯: 'Maxarius', 阿瓦留斯: 'Avarius', 维纳留斯: 'Venarius',
+      };
+      const lines = [`Carved to glorify ${n} new faithful converted by High Templar ${rawName ? (map[rawName] ?? 'Dominus') : 'Dominus'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Templars');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^(?:用|铸造|委托铸造)\s*(\d+)\s*枚(?:金币|硬币)以?纪念(卡迪罗|维多里奥|维克塔里奥|卡斯皮罗|奇塔斯)(\s+范围[内中]的天赋被永恒帝国(?:征服|抑制))?[。.]?$/,
+    toEn: (_, n, rawName, conq) => {
+      const map: Record<string, string> = {
+        卡迪罗: 'Cadiro', 维多里奥: 'Victario', 维克塔里奥: 'Victario', 卡斯皮罗: 'Caspiro', 奇塔斯: 'Chitus',
+      };
+      const lines = [`Commissioned ${n} coins to commemorate ${map[rawName] ?? 'Caspiro'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Eternal Empire');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^征服\s*(\d+)\s*个受(特克罗德|特克罗|乌拉曼|古加尔|库尔加尔|库尔加|阿曼娜姆|阿曼纳姆|阿姆纳姆)奴役的灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
+    toEn: (_, n, rawName, conq) => {
+      const map: Record<string, string> = {
+        特克罗德: 'Tecrod', 特克罗: 'Tecrod',
+        乌拉曼: 'Ulaman',
+        古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
+        阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
+      };
+      const lines = [`Subjugating ${n} souls in the thrall of ${map[rawName] ?? 'Kurgal'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Abyss');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^将\s*(\d+)\s*个灵魂绑定于护符匣以供养佐拉斯(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
+    toEn: (_, n, conq) => {
+      const lines = [`Binding ${n} souls to phylacteries to sustain Zorath`];
+      if (conq) lines.push('Passives in radius are Conquered by the Abyss');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^仅限\s*[:：]\s*(\d+)\s*(?:历史|史实)$/,
+    toEn: (_, n) => `Limited to: ${n} Historic`,
+  },
   { zhPattern: /^每有(?:高[于於]|超[过過])\s*0%\s*的\s*(\d+(?:\.\d+)?)%\s*混沌抗性(?:上限)?[，,]?\s*[将將](?:最大生命|生命上限)的\s*(\d+(?:\.\d+)?)%\s*[转轉]化[为為](?:[双雙]|[两兩])倍的[护護]甲$/, toEn: (_, res, life) => `Convert ${life}% of maximum Life to twice as much Armour per ${res}% Chaos Resistance above 0%` },
   { zhPattern: /^具有能量[护護]盾[时時][，,]?\s*以[护護]甲的 (\d+)% 防[守御禦]$/, toEn: (_, n) => `Defend with ${n}% of Armour while you have Energy Shield` },
   { zhPattern: /^未[处處][于於]低能量[护護]盾[时時][，,]?\s*以[护護]甲的 (\d+)% 防[守御禦]$/, toEn: (_, n) => `Defend with ${n}% of Armour while not on Low Energy Shield` },
@@ -2822,6 +2996,81 @@ const EN_TO_ZH_RULES: EnToZhRule[] = [
   { enPattern: /^\+(\d+) to Armour$/i, toZh: (_, v) => `护甲 +${v}` },
   { enPattern: /^\+(\d+) to Evasion Rating$/i, toZh: (_, v) => `闪避值 +${v}` },
   {
+    enPattern: /^\+(\d+) to Tribute$/i,
+    toZh: (_, v) => `+${v} 贡品`,
+  },
+  {
+    enPattern: /^Gain no inherent bonus from (Strength|Dexterity|Intelligence)$/i,
+    toZh: (_, attr) => `不再从${lookupStatTerm(EN_ATTR_TO_ZH, attr)}获得固有加成`,
+  },
+  {
+    enPattern: /^(\d+)% increased (Energy Shield|maximum Energy Shield|Armour|Evasion Rating) per (\d+) (Strength|Dexterity|Intelligence)$/i,
+    toZh: (_, pct, def, per, attr) => {
+      const defZh =
+        def.toLowerCase() === 'armour'
+          ? '护甲'
+          : def.toLowerCase() === 'evasion rating'
+            ? '闪避值'
+            : def.toLowerCase().startsWith('maximum')
+              ? '最大能量护盾'
+              : '能量护盾';
+      return `每 ${per} 点${lookupStatTerm(EN_ATTR_TO_ZH, attr)}使${defZh}提高 ${pct}%`;
+    },
+  },
+  {
+    enPattern: /^When taking damage from Hits, (\d+)% of Life Loss is prevented, then (\d+)% of Life Loss prevented this way is Lost over (\d+) seconds$/i,
+    toZh: (_, prevented, lost, sec) =>
+      `承受击中伤害时，阻止 ${prevented}% 的生命损失，随后在 ${sec} 秒内失去等同于该被阻止生命损失 ${lost}% 的生命`,
+  },
+  {
+    enPattern: /^You deal (\d+)% more Damage per (\d+) total Power of your Undead Minions$/i,
+    toZh: (_, dmg, power) => `你的不死召唤生物每有 ${power} 点总强度，你造成的伤害总增 ${dmg}%`,
+  },
+  {
+    enPattern: /^Undead Minions have (\d+)% less maximum Life$/i,
+    toZh: (_, pct) => `不死召唤生物的最大生命总降 ${pct}%`,
+  },
+  {
+    enPattern: /^Mana Recovery from Regeneration Overflows maximum Mana$/i,
+    toZh: () => '魔力再生提供的魔力回复可溢出最大魔力',
+  },
+  {
+    enPattern: /^Regenerate (\d+) Life per second per (\d+) Life spent in the past (\d+) seconds$/i,
+    toZh: (_, regen, spent, sec) => `过去 ${sec} 秒内每消耗 ${spent} 点生命，每秒再生 ${regen} 点生命`,
+  },
+  {
+    enPattern: /^(\d+)% more Life Cost of Skills$/i,
+    toZh: (_, pct) => `技能的生命消耗总增 ${pct}%`,
+  },
+  {
+    enPattern: /^Projectiles do one of the following at random:$/i,
+    toZh: () => '投射物随机触发以下效果之一：',
+  },
+  {
+    enPattern: /^Projectiles do one of the following at random:\s*Fork an additional time,\s*Chain an additional time,\s*Chain from Terrain an additional time,\s*Cannot collide with targets$/i,
+    toZh: () => '投射物随机触发以下效果之一：额外分裂 1 次、额外连锁 1 次、从地形额外连锁 1 次、无法与目标碰撞',
+  },
+  {
+    enPattern: /^Fork an additional time$/i,
+    toZh: () => '额外分裂 1 次',
+  },
+  {
+    enPattern: /^Chain an additional time$/i,
+    toZh: () => '额外连锁 1 次',
+  },
+  {
+    enPattern: /^Chain from Terrain an additional time$/i,
+    toZh: () => '从地形额外连锁 1 次',
+  },
+  {
+    enPattern: /^Cannot collide with targets$/i,
+    toZh: () => '无法与目标碰撞',
+  },
+  {
+    enPattern: /^Limited to:\s*(\d+)\s*Historic$/i,
+    toZh: (_, n) => `仅限：${n} 历史`,
+  },
+  {
     enPattern: /^\+(\d+) to (Strength|Dexterity|Intelligence|all Attributes)$/i,
     toZh: (_, v, attr) => `${lookupStatTerm(EN_ATTR_TO_ZH, attr)} +${v}`,
   },
@@ -3336,6 +3585,9 @@ const POE2_CN_FIXED_STATS: Record<string, string> = {
   '渡鸦触碰': 'Raven-Touched',
   '壁垒': 'Bulwark',
   '史实': 'Historic',
+  '历史': 'Historic',
+  '渎灵会使物品不稳定': 'Desecration makes this item Unstable',
+  '渎灵会使物品不稳定。': 'Desecration makes this item Unstable',
   '可被元素地面效果加持的风系技能可被多种元素地面效果加持': 'Wind Skills which can be boosted by Elemental Ground Surfaces can be boosted by multiple Elemental Ground Surfaces',
   '可被元素地面效果加持的风系技能视作 被点燃地面，感电地面和冰缓地面加持': 'Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Ignited, Shocked, and Chilled Ground',
   '无法使用生命药剂 非传奇生命药剂的效果持续生效 生命药剂的回复效果无法瞬间完成 你的生命药剂回复效果仅对你自己生效': 'Cannot use Life Flasks\nNon-Unique Life Flasks apply their Effects constantly\nRecovery from Life Flasks cannot be Instant\nRecovery from your Life Flasks cannot be applied to anything other than you',
@@ -3549,6 +3801,16 @@ export function normalizeStatLineToEn(rawLine: string): string {
   if (mSmallGrant) {
     return wrapBonded(`Small Passive Skills in Radius also grant ${normalizeStatLineToEn(mSmallGrant[1]!)}`);
   }
+  const mConqueredGrant = normalized.match(/^被(?:抑制|征服)的(属性|小型?|核心|显赫)天赋(?:技能)?(?:还会|同时)提供\s*(.+)$/);
+  if (mConqueredGrant) {
+    const scope =
+      mConqueredGrant[1] === '属性'
+        ? 'Attribute'
+        : mConqueredGrant[1] === '核心' || mConqueredGrant[1] === '显赫'
+          ? 'Notable'
+          : 'Small';
+    return wrapBonded(`Conquered ${scope} Passive Skills also grant ${normalizeStatLineToEn(mConqueredGrant[2]!)}`);
+  }
   const mNotableEff = normalized.match(/^范围内的核心天赋效果(?:提高|增加)\s*(\d+)%$/);
   if (mNotableEff) {
     return wrapBonded(`Notable Passive Skills in Radius have ${mNotableEff[1]}% increased Effect`);
@@ -3694,6 +3956,21 @@ export function localizeStatLine(enLine: string, locale: Locale): string {
   }
   const wrapped = translateItemWrapper(body, false, locale);
   if (wrapped) return prefix + wrapped;
+  const conqueredGrantEn = body.match(
+    /^Conquered\s+(Attribute|Small|Notable)\s+Passive Skills(?:\s+in Radius)?\s+also grant\s+(.+)$/i,
+  );
+  if (conqueredGrantEn) {
+    const kind = conqueredGrantEn[1]!.toLowerCase();
+    const innerLocalized = localizeStatLine(conqueredGrantEn[2]!.trim(), locale);
+    const kindZh =
+      kind === 'attribute'
+        ? '属性'
+        : kind === 'notable'
+          ? '核心'
+          : '小型';
+    const zh = `被抑制的${kindZh}天赋技能还会提供 ${innerLocalized}`;
+    return `${prefix}${locale === 'zh-TW' ? formatTraditionalStat(zh) : zh}`;
+  }
   const forbiddenEn = body.match(
     /^Allocates\s+(.+?)\s+if you have the matching modifier on Forbidden\s+(Flame|Flesh)\.?$/i,
   );

@@ -776,12 +776,19 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     Lightning: flatEffectiveness,
     Chaos: flatEffectiveness,
   };
+  const evalConds = skillDb.getEvalContext().conditions;
+  const hasUnbrokenWard = Boolean(
+    evalConds.UnbrokenWard || evalConds.HaveUnbrokenWard || skillDb.flag('Condition:UnbrokenWard'),
+  );
+  const wardCannotBreak = Boolean(
+    evalConds.WardNotBreak || skillDb.flag('Condition:WardNotBreak'),
+  );
   const wardAsCold = build.game === 'poe1' && isAttack && (_defence.ward ?? 0) > 0 &&
-    skillDb.getEvalContext().conditions.HaveUnbrokenWard !== false &&
+    hasUnbrokenWard && !wardCannotBreak &&
     !activeDef.tags.some(tag => tag.toLowerCase() === 'channelling') &&
     !effectiveSkillTypeSet.has('channelling') && !effectiveSkillTypeSet.has('triggered') &&
     (kwFlags & (KeywordFlag.Totem | KeywordFlag.Trap | KeywordFlag.Mine | KeywordFlag.Minion)) === 0
-    ? Math.floor(_defence.ward! * skillDb.sum('BASE', 'UnbrokenWardAsColdPct', flags, kwFlags) / 100)
+    ? Math.ceil(_defence.ward! * skillDb.sum('BASE', 'UnbrokenWardAsColdPct', flags, kwFlags) / 100)
     : 0;
   for (const dt of DAMAGE_TYPES) {
     const innateFlat = dt === 'Cold' ? wardAsCold : 0;

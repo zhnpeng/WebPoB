@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Item } from '@webpob/core';
+import { parseTimelessJewel } from '@webpob/calc';
 import { getGemsForGame, getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
 import { localizeStatLine, localizeText, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
@@ -7,9 +8,9 @@ import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
 import { resolveJewelRadiusSpec } from '../../utils/jewelRadius';
 
 const names = [
-  ['Against the Darkness', '抗衡黑暗'], ['Controlled Metamorphosis', '可控变形'],
-  ['From Nothing', '无根之源'], ['Undying Hate', '不朽之恨'],
-  ['Heroic Tragedy', '英雄的悲歌'], ['Prism of Belief', '信念的棱镜'], ['Time-Lost', '时迭珠宝'],
+  ['Against the Darkness', '抗衡黑暗', '抗衡黑暗'], ['Controlled Metamorphosis', '可控变形', '可控變形'],
+  ['From Nothing', '无根之源', '無根之源'], ['Undying Hate', '不朽之恨', '不朽恨意'],
+  ['Heroic Tragedy', '英雄的悲歌', '英雄悲劇'], ['Prism of Belief', '信念的棱镜', '信念的稜鏡'], ['Time-Lost', '时迭珠宝', '時迭珠寶'],
 ] as const;
 const rings = ['Very Small', 'Small', 'Medium-Small', 'Medium', 'Medium-Large', 'Large', 'Very Large', 'Massive'];
 const ringZh = ['极小型', '小型', '中小型', '中型', '中大型', '大型', '极大型', '巨型'];
@@ -72,6 +73,14 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     return () => { document.removeEventListener('keydown', key); previous?.focus(); };
   }, [onClose]);
   const timeless = kind === 'Undying Hate' || kind === 'Heroic Tragedy';
+  const minSeed = kind === 'Heroic Tragedy' ? 100 : 79;
+  const maxSeed = kind === 'Heroic Tragedy' ? 8000 : 30977;
+  const clampSeed = (raw: number, nextKind = kind) => {
+    const lo = nextKind === 'Heroic Tragedy' ? 100 : 79;
+    const hi = nextKind === 'Heroic Tragedy' ? 8000 : 30977;
+    if (!Number.isFinite(raw)) return lo;
+    return Math.max(lo, Math.min(hi, Math.trunc(raw)));
+  };
   const choices = conquerors.filter(entry => entry.jewel === kind);
   const selected = choices.find(entry => entry.conqueror === conqueror) ?? choices[0];
   const gem = gems.find(entry => entry.id === gemId);
@@ -81,14 +90,16 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       kind === 'From Nothing'
         ? 'Small'
         : timeless
-          ? (kind === 'Undying Hate' ? 'Very Large' : 'Large')
+          ? 'Very Large'
           : kind === 'Against the Darkness'
             ? 'Large'
             : radius;
+    const safeSeed = clampSeed(seed, kind);
     if (timeless && selected) {
+      explicits.push('Limited to: 1 Historic');
       explicits.push(kind === 'Undying Hate'
-        ? `Glorifying the defilement of ${seed} souls in tribute to ${selected.conqueror}`
-        : `Remembrancing ${seed} songworthy deeds by the line of ${selected.conqueror}`);
+        ? `Glorifying the defilement of ${safeSeed} souls in tribute to ${selected.conqueror}`
+        : `Remembrancing ${safeSeed} songworthy deeds by the line of ${selected.conqueror}`);
       explicits.push(`Passives in radius are Conquered by the ${kind === 'Undying Hate' ? 'Abyssals' : 'Kalguur'}`);
     } else if (kind === 'Controlled Metamorphosis') {
       explicits.push(`Only affects Passives in ${ring} Ring`, 'Passives in Radius can be Allocated without being connected to your tree',
@@ -107,14 +118,15 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         ? 'Time-Lost Diamond'
         : 'Diamond';
     const header = kind === 'Controlled Metamorphosis' ? `${ring} Ring` : radiusLabel;
-    return { id: 'poe2-workshop-preview', name: kind, nameZh: names.find(entry => entry[0] === kind)?.[1], baseName,
+    return { id: 'poe2-workshop-preview', name: kind, nameZh: locale === 'zh-TW' ? names.find(entry => entry[0] === kind)?.[2] : names.find(entry => entry[0] === kind)?.[1], baseName,
       rarity: kind === 'Time-Lost' ? 'RARE' : 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits,
       rawText: [`Rarity: ${kind === 'Time-Lost' ? 'Rare' : 'Unique'}`, kind, baseName, '--------',
         ...(kind === 'Prism of Belief' ? [] : [`Radius: ${header}`]), '--------', ...explicits].join('\n') };
-  }, [kind, timeless, selected, seed, ring, resists, radius, tree, keystone, gem, level, bonus1, bonus2]);
+  }, [kind, timeless, selected, seed, ring, resists, radius, tree, keystone, gem, level, bonus1, bonus2, locale]);
   const geometry = useMemo(() => resolveJewelRadiusSpec(item, 'poe2', tree, tree.nodes[socket]), [item, tree, socket]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);
-  const valid = sockets.some(node => node.id === socket) && (!timeless || !!selected);
+  const seedValid = Number.isInteger(seed) && seed >= minSeed && seed <= maxSeed;
+  const valid = sockets.some(node => node.id === socket) && (!timeless || (!!selected && seedValid && parseTimelessJewel(item, 'poe2') !== null));
   useEffect(() => {
     let alive = true;
     setPreview(null); setError(false);
@@ -139,15 +151,15 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       <div className="mb-4 flex items-start justify-between gap-2"><h2 id="poe2-workshop-title" className="font-semibold text-purple-200">{text('PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop')}</h2>
         <button ref={close} type="button" onClick={onClose} aria-label={text('关闭', 'Close')} className="px-2">×</button></div>
       <div className="grid min-w-0 gap-3">
-        <label>{text('珠宝', 'Jewel')}<select data-testid="poe2-workshop-kind" className={control} value={kind} onChange={e => { setKind(e.target.value); setFilter(''); }}>
-          {names.map(([en, zh]) => <option key={en} value={en}>{text(zh, en)}</option>)}</select></label>
+        <label>{text('珠宝', 'Jewel')}<select data-testid="poe2-workshop-kind" className={control} value={kind} onChange={e => { const nextKind = e.target.value; setKind(nextKind); setFilter(''); if (nextKind === 'Heroic Tragedy' || nextKind === 'Undying Hate') setSeed(prev => clampSeed(prev, nextKind)); }}>
+          {names.map(([en, zhCn, zhTw]) => <option key={en} value={en}>{locale === 'zh-TW' ? zhTw : text(zhCn, en)}</option>)}</select></label>
         <label>{text('已分配的珠宝插槽', 'Allocated jewel socket')}<select data-testid="poe2-workshop-socket" className={control} value={socket} onChange={e => setSocket(Number(e.target.value))}>
           {!sockets.length && <option value={0}>{text('请先分配一个珠宝插槽', 'Allocate a jewel socket first')}</option>}
           {sockets.map(node => <option key={node.id} value={node.id}>{localizeText(node.name, locale)} #{node.id}</option>)}</select></label>
         {timeless && <>
           <label>{text('征服者 / 替换基石', 'Conqueror / replacement keystone')}<select className={control} value={selected?.conqueror ?? ''} onChange={e => setConqueror(e.target.value)}>
             {choices.map(entry => <option key={entry.conqueror} value={entry.conqueror}>{text(`${conquerorZh[entry.conqueror]} — ${keystoneZh[entry.keystoneId]}`, `${entry.conqueror} — ${entry.name}`)}</option>)}</select></label>
-          <label>{text('种子', 'Seed')}<input type="number" min={1} max={kind === 'Heroic Tragedy' ? 8000 : 40000} className={control} value={seed} onChange={e => setSeed(Math.max(1, Math.min(kind === 'Heroic Tragedy' ? 8000 : 40000, Number(e.target.value) || 1)))} /></label>
+          <label>{text('种子', 'Seed')}<input type="number" step={1} min={minSeed} max={maxSeed} className={control} value={seed} onChange={e => setSeed(clampSeed(Number(e.target.value), kind))} /></label>
           {selected && <div data-testid="poe2-workshop-keystone-preview" className="rounded bg-purple-950/30 p-2 text-sm">{selected.stats.map(line => <p key={line}>{localizeStatLine(line, locale)}</p>)}
             <p>{text('范围内已分配基石替换数量', 'Allocated keystones replaced in radius')}: {affected.filter(node => node.kind === 'keystone' && allocated.has(node.id)).length}</p>
             {affected.filter(node => node.kind === 'keystone').map(node => <p key={node.id}>{localizeText(node.name, locale)} → {text(keystoneZh[selected.keystoneId]!, selected.name)}</p>)}
