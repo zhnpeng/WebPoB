@@ -2480,15 +2480,22 @@ const POE2_SECONDARY_EFFECTS: Record<string, GemDefinition> = {
 
 export function getPoe2SecondaryGrantedEffect(def: GemDefinition, lookup: GemDefLookup): GemDefinition | undefined {
   if (def.game !== 'poe2') return undefined;
+  const zeroCostScaling = def.levelScaling
+    ? Object.fromEntries(
+        Object.entries(def.levelScaling).map(([lv, entry]) => [lv, { ...entry, manaCost: 0 }]),
+      )
+    : undefined;
   if (def.id === 'poe2_artilleryballista') {
     return { ...def, id: 'poe2_artilleryballistaprojectileplayer',
       altIds: ['ArtilleryBallistaProjectilePlayer'], name: { en: 'Ballista Bolt', zh: '弩炮箭矢' },
+      manaCost: 0, ...(zeroCostScaling ? { levelScaling: zeroCostScaling } : {}),
       skillTypes: (def.skillTypes ?? []).filter((type) =>
         !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)) };
   }
   if (def.id === 'poe2_siegeballista') {
     return { ...def, id: 'poe2_siegeballistaprojectileplayer',
       altIds: ['SiegeBallistaProjectilePlayer'], name: { en: 'Artillery', zh: '炮击' },
+      manaCost: 0, ...(zeroCostScaling ? { levelScaling: zeroCostScaling } : {}),
       skillTypes: (def.skillTypes ?? []).filter((type) =>
         !['SummonsAttackTotem', 'SummonsTotem', 'Limit', 'Mineable', 'Trappable'].includes(type)) };
   }

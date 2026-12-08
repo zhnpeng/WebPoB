@@ -718,127 +718,109 @@ export function computeSkillResourceCosts(input: {
       skillDb.sum('BASE', ['HybridManaAndLifeCost_Life', 'SkillManaCostConvertToLifeCost'], flags, kwFlags),
     ),
   );
-  const additionalLifeCostPct = Math.max(0, skillDb.sum('BASE', 'ManaCostAsLifeCost', flags, kwFlags));
-  const lifeCostConvPct = Math.min(
-    100,
-    Math.max(costLifeInstead ? 100 : 0, hybridLifeCostPct),
+  const additionalLifeCostPct =
+    Math.max(
+      0,
+      skillDb.sum('BASE', ['ManaCostAsLifeCost', 'BaseManaCostAsLifeCost', 'ManaCostGainAsLifeCost'], flags, kwFlags),
+    ) + (skillDb.flag('SkillsGainBaseLifeCostEqualToManaCost', flags, kwFlags) ? 100 : 0);
+
+  // Unified upstream PoB 1 & PoB 2 resource cost pipeline (`CalcOffence.lua:2215-2342`)
+  const baseManaTotal = levelScaledMana + skillDb.sum('BASE', 'ManaCostBase', flags, kwFlags);
+  const manaCostNoMult = skillDb.sum('BASE', 'ManaCostNoMult', flags, kwFlags);
+  const rawFinalBaseMana = Math.floor(baseManaTotal * supCostMult + 1e-9) + manaCostNoMult;
+  const manaInc = skillDb.sum('INC', ['ManaCost', 'Cost', 'SkillCost'], flags, kwFlags);
+  const manaMoreType = skillDb.more('ManaCost', flags, kwFlags);
+  const manaMoreCost = skillDb.more('Cost', flags, kwFlags);
+  const manaCostEff = Math.max(
+    0.01,
+    (1 + skillDb.sum('INC', ['ManaCostEfficiency', 'CostEfficiency'], flags, kwFlags) / 100) *
+      skillDb.more(['ManaCostEfficiency', 'CostEfficiency'], flags, kwFlags),
   );
-
-  if (build.game === 'poe1') {
-    const baseManaTotal = levelScaledMana + skillDb.sum('BASE', 'ManaCostBase', flags, kwFlags);
-    const manaCostNoMult = skillDb.sum('BASE', 'ManaCostNoMult', flags, kwFlags);
-    const rawFinalBaseMana = Math.floor(baseManaTotal * supCostMult + 1e-9) + manaCostNoMult;
-    const manaInc = skillDb.sum('INC', ['ManaCost', 'Cost', 'SkillCost'], flags, kwFlags);
-    const manaMoreType = skillDb.more('ManaCost', flags, kwFlags);
-    const manaMoreCost = skillDb.more('Cost', flags, kwFlags);
-    const manaCostEff = Math.max(
-      0.01,
-      (1 + skillDb.sum('INC', ['ManaCostEfficiency', 'CostEfficiency'], flags, kwFlags) / 100) *
-        skillDb.more(['ManaCostEfficiency', 'CostEfficiency'], flags, kwFlags),
-    );
-    const manaFlatTotal = skillDb.sum('BASE', ['ManaCost', 'Cost'], flags, kwFlags);
-    let estManaCost = 0;
-    if (!costLifeInstead && !costEsInstead && (rawFinalBaseMana > 0 || manaFlatTotal > 0)) {
-      let c = rawFinalBaseMana;
-      c =
-        manaInc < 0
-          ? Math.max(0, Math.ceil((1 + manaInc / 100) * c - 1e-9))
-          : Math.max(0, Math.floor((1 + manaInc / 100) * c + 1e-9));
-      c =
-        manaMoreType < 1
-          ? Math.max(0, Math.ceil(manaMoreType * c - 1e-9))
-          : Math.max(0, Math.floor(manaMoreType * c + 1e-9));
-      c =
-        manaMoreCost < 1
-          ? Math.max(0, Math.ceil(manaMoreCost * c - 1e-9))
-          : Math.max(0, Math.floor(manaMoreCost * c + 1e-9));
-      c = Math.max(0, Math.round(c / manaCostEff));
-      c = Math.max(0, c + manaFlatTotal);
-      if (hybridLifeCostPct > 0) {
-        c = Math.max(0, Math.floor((1 - hybridLifeCostPct / 100) * c + 1e-9));
-      }
-      estManaCost = Math.max(0, Math.round(c));
+  const manaFlatTotal = skillDb.sum('BASE', ['ManaCost', 'Cost'], flags, kwFlags);
+  let estManaCost = 0;
+  if (!costLifeInstead && !costEsInstead && (rawFinalBaseMana > 0 || manaFlatTotal > 0)) {
+    let c = rawFinalBaseMana;
+    c =
+      manaInc < 0
+        ? Math.max(0, Math.ceil((1 + manaInc / 100) * c - 1e-9))
+        : Math.max(0, Math.floor((1 + manaInc / 100) * c + 1e-9));
+    c =
+      manaMoreType < 1
+        ? Math.max(0, Math.ceil(manaMoreType * c - 1e-9))
+        : Math.max(0, Math.floor(manaMoreType * c + 1e-9));
+    c =
+      manaMoreCost < 1
+        ? Math.max(0, Math.ceil(manaMoreCost * c - 1e-9))
+        : Math.max(0, Math.floor(manaMoreCost * c + 1e-9));
+    c = Math.max(0, Math.round(c / manaCostEff));
+    c = Math.max(0, c + manaFlatTotal);
+    if (hybridLifeCostPct > 0) {
+      c = Math.max(0, Math.floor((1 - hybridLifeCostPct / 100) * c + 1e-9));
     }
-
-    const baseLifeOverride = skillDb.override('BaseLifeCostOverride', flags, kwFlags);
-    const baseLifeFromGem =
-      baseLifeOverride ??
-      resolvePoe1ActiveBaseLifeCost(activeDef.id, activeLevel) ??
-      (typeof activeLevelEntry?.skillData?.baseLifeCost === 'number'
-        ? activeLevelEntry.skillData.baseLifeCost
-        : (activeDef.skillData?.baseLifeCost ?? 0));
-    const baseLifeDirect = baseLifeFromGem + skillDb.sum('BASE', 'LifeCostBase', flags, kwFlags);
-    const lifeBaseConverted = costLifeInstead
-      ? rawFinalBaseMana
-      : !costEsInstead && (hybridLifeCostPct + additionalLifeCostPct) > 0
-        ? Math.round(rawFinalBaseMana * ((hybridLifeCostPct + additionalLifeCostPct) / 100))
-        : 0;
-    const rawFinalBaseLife = Math.floor(baseLifeDirect * supCostMult + 1e-9) + lifeBaseConverted;
-    const lifeInc = skillDb.sum('INC', ['LifeCost', 'Cost', 'SkillCost'], flags, kwFlags);
-    const lifeMoreType = skillDb.more('LifeCost', flags, kwFlags);
-    const lifeMoreCost = skillDb.more('Cost', flags, kwFlags);
-    const lifeCostEff = Math.max(
-      0.01,
-      (1 + skillDb.sum('INC', ['LifeCostEfficiency', 'CostEfficiency'], flags, kwFlags) / 100) *
-        skillDb.more(['LifeCostEfficiency', 'CostEfficiency'], flags, kwFlags),
-    );
-    const lifeFlatTotal =
-      skillDb.sum('BASE', ['LifeCost', 'Cost'], flags, kwFlags) +
-      (costLifeInstead ? Math.max(0, skillDb.sum('BASE', 'ManaCost', flags, kwFlags)) : 0) +
-      (!costLifeInstead && hybridLifeCostPct > 0
-        ? Math.round(Math.max(0, skillDb.sum('BASE', 'ManaCost', flags, kwFlags)) * (hybridLifeCostPct / 100))
-        : 0);
-    let estLifeCost = 0;
-    if (!costEsInstead && (rawFinalBaseLife > 0 || lifeFlatTotal > 0)) {
-      let lc = rawFinalBaseLife;
-      lc =
-        lifeInc < 0
-          ? Math.max(0, Math.ceil((1 + lifeInc / 100) * lc - 1e-9))
-          : Math.max(0, Math.floor((1 + lifeInc / 100) * lc + 1e-9));
-      lc =
-        lifeMoreType < 1
-          ? Math.max(0, Math.ceil(lifeMoreType * lc - 1e-9))
-          : Math.max(0, Math.floor(lifeMoreType * lc + 1e-9));
-      lc =
-        lifeMoreCost < 1
-          ? Math.max(0, Math.ceil(lifeMoreCost * lc - 1e-9))
-          : Math.max(0, Math.floor(lifeMoreCost * lc + 1e-9));
-      lc = Math.max(0, Math.round(lc / lifeCostEff));
-      estLifeCost = Math.max(0, Math.round(lc + lifeFlatTotal));
-    }
-    return { manaCost: estManaCost, lifeCost: estLifeCost };
+    estManaCost = Math.max(0, Math.round(c));
   }
 
-  const baseSkillLifeManaCost = levelScaledMana * Math.pow(1.12, compatibleSupportNames.size);
-  const lifeCostMore = skillDb.more('LifeCost', flags, kwFlags);
+  const baseLifeOverride = skillDb.override('BaseLifeCostOverride', flags, kwFlags);
+  const baseLifeFromGem =
+    baseLifeOverride ??
+    (build.game === 'poe1' ? resolvePoe1ActiveBaseLifeCost(activeDef.id, activeLevel) : undefined) ??
+    (typeof activeLevelEntry?.skillData?.baseLifeCost === 'number'
+      ? activeLevelEntry.skillData.baseLifeCost
+      : (activeDef.skillData?.baseLifeCost ?? 0));
   const nonChanLifeCostPct =
+    build.game === 'poe2' &&
     !isAttack &&
     !effectiveSkillTypeSet.has('channelling') &&
     !effectiveSkillTypeSet.has('channel')
       ? Math.max(0, skillDb.sum('BASE', 'NonChannellingSpellLifeCostPct', flags, kwFlags))
       : 0;
-  const extraNonChanLifeCost =
-    nonChanLifeCostPct > 0 ? Math.round((_defence.life * nonChanLifeCostPct) / 100) : 0;
-  const estLifeCost =
-    Math.round(((baseSkillLifeManaCost * lifeCostConvPct) / 100) * lifeCostMore) + extraNonChanLifeCost;
-  const poe2ManaBase = Math.floor(levelScaledMana * supCostMult +
-    skillDb.sum('BASE', 'ManaCostNoMult', flags, kwFlags) + 1e-9);
-  const manaIncPoe2 = skillDb.sum('INC', ['ManaCost', 'Cost'], flags, kwFlags);
-  const manaMorePoe2 = skillDb.more(['ManaCost', 'Cost'], flags, kwFlags);
-  const manaFlatPoe2 = skillDb.sum('BASE', ['ManaCost', 'Cost'], flags, kwFlags);
-  const rawManaPoe2 =
-    costLifeInstead || costEsInstead || poe2ManaBase <= 0
-      ? 0
-      : Math.max(
-          0,
-          Math.round(
-            Math.max(0, poe2ManaBase * (1 - lifeCostConvPct / 100)) *
-              Math.max(0, 1 + manaIncPoe2 / 100) *
-              manaMorePoe2 +
-              manaFlatPoe2,
-          ),
-        );
-  return { manaCost: rawManaPoe2, lifeCost: estLifeCost };
+  const extraNonChanLifeBase =
+    nonChanLifeCostPct > 0 ? Math.floor((_defence.life * nonChanLifeCostPct) / 100 + 1e-9) : 0;
+  const baseLifeDirect =
+    baseLifeFromGem + extraNonChanLifeBase + skillDb.sum('BASE', 'LifeCostBase', flags, kwFlags);
+  const lifeCostNoMult = skillDb.sum('BASE', 'LifeCostNoMult', flags, kwFlags);
+  const lifeBaseConverted = costLifeInstead
+    ? rawFinalBaseMana
+    : !costEsInstead && (hybridLifeCostPct > 0 || additionalLifeCostPct > 0)
+      ? Math.round(
+          Math.round(rawFinalBaseMana * (hybridLifeCostPct / 100)) +
+            Math.floor(baseManaTotal * supCostMult + 1e-9) * (additionalLifeCostPct / 100),
+        )
+      : 0;
+  const rawFinalBaseLife = Math.floor(baseLifeDirect * supCostMult + 1e-9) + lifeCostNoMult + lifeBaseConverted;
+  const lifeInc = skillDb.sum('INC', ['LifeCost', 'Cost', 'SkillCost'], flags, kwFlags);
+  const lifeMoreType = skillDb.more('LifeCost', flags, kwFlags);
+  const lifeMoreCost = skillDb.more('Cost', flags, kwFlags);
+  const lifeCostEff = Math.max(
+    0.01,
+    (1 + skillDb.sum('INC', ['LifeCostEfficiency', 'CostEfficiency'], flags, kwFlags) / 100) *
+      skillDb.more(['LifeCostEfficiency', 'CostEfficiency'], flags, kwFlags),
+  );
+  const lifeFlatTotal =
+    skillDb.sum('BASE', ['LifeCost', 'Cost'], flags, kwFlags) +
+    (costLifeInstead ? Math.max(0, skillDb.sum('BASE', 'ManaCost', flags, kwFlags)) : 0) +
+    (!costLifeInstead && hybridLifeCostPct > 0
+      ? Math.round(Math.max(0, skillDb.sum('BASE', 'ManaCost', flags, kwFlags)) * (hybridLifeCostPct / 100))
+      : 0);
+  let estLifeCost = 0;
+  if (!costEsInstead && (rawFinalBaseLife > 0 || lifeFlatTotal > 0)) {
+    let lc = rawFinalBaseLife;
+    lc =
+      lifeInc < 0
+        ? Math.max(0, Math.ceil((1 + lifeInc / 100) * lc - 1e-9))
+        : Math.max(0, Math.floor((1 + lifeInc / 100) * lc + 1e-9));
+    lc =
+      lifeMoreType < 1
+        ? Math.max(0, Math.ceil(lifeMoreType * lc - 1e-9))
+        : Math.max(0, Math.floor(lifeMoreType * lc + 1e-9));
+    lc =
+      lifeMoreCost < 1
+        ? Math.max(0, Math.ceil(lifeMoreCost * lc - 1e-9))
+        : Math.max(0, Math.floor(lifeMoreCost * lc + 1e-9));
+    lc = Math.max(0, Math.round(lc / lifeCostEff));
+    estLifeCost = Math.max(0, Math.round(lc + lifeFlatTotal));
+  }
+  return { manaCost: estManaCost, lifeCost: estLifeCost };
 }
 
 export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput): OffenceCostAndExertionResult {

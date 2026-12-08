@@ -1719,10 +1719,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod(`Max${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% increased (Valour gained|Elusive Effect|Blind Effect|Light Radius|Mirage Archer Duration)$/i,
+    pattern: /^(\d+)% increased (Valour gained|Elusive Effect|Blind Effect|Effect of Blind(?: from Melee Weapons)?|Light Radius|Mirage Archer Duration)$/i,
     build: (m, src) => [
       mkMod(
-        /^blind effect$/i.test(m[2]!.trim())
+        /^(?:blind effect|effect of blind(?: from melee weapons)?)$/i.test(m[2]!.trim())
           ? 'EnemyBlindEffect'
           : m[2]!
               .trim()

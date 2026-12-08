@@ -11,8 +11,9 @@ import {
 import { getAscendancyStartNodeId, getClassesForGame, getTimelessJewelData, getTimelessLutBuffer } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { POE1_EXPANSION_SOCKETS, isClusterJewelItem, decodeClusterNodeId, parseClusterJewelMeta, getClusterTemplateLayout, reachableClusterPositions, LARGE_SOCKET_NODE_INDEX_TO_MED_INDEX } from './poe1/clusterJewelGraph.js';
+import { createBinaryDatasetTimelessLutLookup } from './poe1/timelessLutCodec.js';
 import { parseModLines } from './modParser.js';
-import { isHistoricTimelessJewel } from './timelessTreeRuntime.js';
+import { filterActiveHistoricJewels, isHistoricTimelessJewel, parseTimelessJewel } from './timelessTreeRuntime.js';
 import {
   POE2_OFF_TREE_NOTABLES,
   evaluatePoe2FromNothingJewel,
@@ -961,6 +962,21 @@ export function resolveActiveSocketedJewels(
  *
  * Preserves leading `+`/`-` signs and surrounding text.
  */
+function resolveStatLineMinDecimals(line: string): number {
+  if (
+    /\+\d+(?:\.\d+)?%\s+to\s+Critical\s+(?:Hit|Strike)\s+Chance/i.test(line) ||
+    /%\s+of\s+(?:maximum\s+)?(?:Life|Mana|Energy\s+Shield)\s+Regenerated\s+per\s+second/i.test(line) ||
+    /Regenerate\s+\d+(?:\.\d+)?%\s+of\s+(?:maximum\s+)?(?:Life|Mana|Energy\s+Shield)\s+per\s+second/i.test(line) ||
+    /\d+(?:\.\d+)?%\s+of\s+.*Damage\s+Leeched\s+as\s+(?:Life|Mana|Energy\s+Shield)/i.test(line)
+  ) {
+    return 2;
+  }
+  if (/Regenerate\s+\d+(?:\.\d+)?\s+(?:Life|Mana|Energy\s+Shield)\s+per\s+second/i.test(line)) {
+    return 1;
+  }
+  return 0;
+}
+
 export function scaleStatLineNumeric(line: string, mult: number): string {
   if (mult === 1 || !Number.isFinite(mult)) return line;
   return line.replace(
@@ -986,26 +1002,27 @@ export function scaleStatLineNumeric(line: string, mult: number): string {
 
 /**
  * Computes the delta stat line representing the extra effect `(mult - 1)` with exact PoB truncation:
- * `Math.trunc(val * mult) - val` for integers (and decimal-truncated delta for floats).
+ * `Math.trunc(val * mult) - val` for integers (and decimal-truncated delta for floats / `HIGH_PRECISION_MODS`).
  * Returns `null` if every numeric value has zero delta.
  */
 function scaleStatLineDelta(line: string, mult: number): string | null {
   if (mult === 1 || !Number.isFinite(mult)) return null;
-  // PoB 2 ScaleAddList preserves 2-decimal precision for small flat base crit bonuses
-  // (e.g. Struck Through "Attacks have +1% to Critical Hit Chance" * 1.22 -> +0.22% delta).
-  const isBaseCritLine = /\+\d+(?:\.\d+)?%\s+to\s+Critical\s+(?:Hit|Strike)\s+Chance/i.test(line);
+  const minDecimals = resolveStatLineMinDecimals(line);
   let anyNonZero = false;
   const out = line.replace(
     /([+-]?)(\d+(?:\.\d+)?)/g,
-    (_full, sign: string, numStr: string) => {
+    (_full, sign: string, numStr: string, offset: number) => {
+      if (/(?:\bper|\bfor every|\bfor each)\s*$/i.test(line.slice(0, offset))) {
+        return `${sign}${numStr}`;
+      }
       const val = Number(numStr);
       const dotIdx = numStr.indexOf('.');
-      if (dotIdx === -1 && !isBaseCritLine) {
+      const decimals = Math.max(minDecimals, dotIdx === -1 ? 0 : numStr.length - dotIdx - 1);
+      if (decimals === 0) {
         const delta = Math.trunc(val * mult) - val;
         if (delta !== 0) anyNonZero = true;
         return `${sign}${delta}`;
       }
-      const decimals = dotIdx === -1 ? 2 : numStr.length - dotIdx - 1;
       const factor = Math.pow(10, decimals);
       const scaled = Math.trunc(val * mult * factor + 1e-9) / factor;
       const delta = Math.round((scaled - val) * factor) / factor;
@@ -1469,100 +1486,125 @@ function isPoe1AttributeSmallPassive(node: PassiveNode): boolean {
 }
 
 /**
- * Computes PoE 1 Timeless Jewel deterministic small-passive attribute changes (`PassiveSpec.lua:1410-1429`)
- * across BOTH allocated and unallocated passives in Large radius so overlapping radius jewels
- * (e.g. `Transcendent Flesh` + `Lethal Pride`, `Transcendent Spirit` + `Brutal Restraint`) observe
- * exact conquered small-node attributes.
+ * Computes PoE 1 Timeless Jewel post-conquest passive attribute changes (`PassiveSpec.lua:1388-1433`)
+ * across BOTH allocated and unallocated passives so overlapping `Self` / `SelfUnalloc` radius jewels
+ * (`Tempered` / `Transcendent` Flesh, Mind, Spirit, `Fluid Motion`, etc.) observe exact conquered
+ * node attributes — including `Glorious Vanity` and PoE 1 Abyssal replacement LUT passives.
  */
 function buildTimelessSmallAttrMap(
   jewels: ReadonlyArray<{ nodeId: number; jewel: Item }>,
   tree: PassiveTreeData,
+  activeTreeNodes: Set<number>,
   nodeOverrides?: Readonly<Record<number, { name?: string; stats?: string[] }>>,
+  options?: { classId?: string; ascendancyId?: string },
 ): Map<number, TimelessSmallAttrAdjustment> {
   const map = new Map<number, TimelessSmallAttrAdjustment>();
   if (tree.game !== 'poe1') return map;
 
-  const tlDataset = getTimelessJewelData('poe1') as
-    | {
-        reachableNodeIds?: number[];
-        jewels?: Record<
-          string,
-          {
-            name?: string;
-            file?: string;
-            numNodes?: number;
-            numSeeds?: number;
-            minSeed?: number;
-            maxSeed?: number;
-            seedStep?: number;
-            localToGlobal?: Record<string, number>;
-          }
-        >;
-        legionPassives?: Record<
-          string,
-          { sd?: string[]; stats?: string[]; kind?: string; mode?: 'add' | 'replace' }
-        >;
-      }
-    | null
-    | undefined;
-  let nodeIdToIdx: Map<number, number> | undefined;
-  let jewelsByName:
-    | Map<
-        string,
-        {
-          file: string;
-          numNodes: number;
-          numSeeds: number;
-          minSeed: number;
-          maxSeed: number;
-          seedStep: number;
-          localToGlobal?: Record<string, number>;
-        }
-      >
-    | undefined;
-  if (tlDataset?.reachableNodeIds && tlDataset.jewels && tlDataset.legionPassives) {
-    nodeIdToIdx = new Map<number, number>();
-    tlDataset.reachableNodeIds.forEach((nid, idx) => {
-      if (typeof nid === 'number') nodeIdToIdx!.set(nid, idx);
-    });
-    jewelsByName = new Map();
-    for (const desc of Object.values(tlDataset.jewels)) {
-      if (
-        desc?.name &&
-        desc.file &&
-        typeof desc.numNodes === 'number' &&
-        typeof desc.numSeeds === 'number' &&
-        typeof desc.minSeed === 'number' &&
-        typeof desc.maxSeed === 'number'
-      ) {
-        jewelsByName.set(desc.name.trim().toLowerCase(), {
-          file: desc.file,
-          numNodes: desc.numNodes,
-          numSeeds: desc.numSeeds,
-          minSeed: desc.minSeed,
-          maxSeed: desc.maxSeed,
-          seedStep: desc.seedStep && desc.seedStep > 0 ? desc.seedStep : 1,
-          localToGlobal: desc.localToGlobal,
-        });
-      }
+  const tlDataset = getTimelessJewelData('poe1');
+  const lutLookup = createBinaryDatasetTimelessLutLookup(tlDataset, getTimelessLutBuffer);
+  const addAttrModsFromStats = (stats: readonly string[], adj: TimelessSmallAttrAdjustment) => {
+    if (stats.length === 0) return;
+    const mods = parseModLines([...stats], 'Timeless LUT');
+    for (const mod of mods) {
+      if (mod.type !== 'BASE' || typeof mod.value !== 'number' || (mod.tags && mod.tags.length > 0)) continue;
+      if (mod.name === 'Str') adj.addStr = (adj.addStr ?? 0) + mod.value;
+      else if (mod.name === 'Dex') adj.addDex = (adj.addDex ?? 0) + mod.value;
+      else if (mod.name === 'Int') adj.addInt = (adj.addInt ?? 0) + mod.value;
     }
-  }
+  };
 
-  for (const { nodeId, jewel } of jewels) {
+  const activeJewels = filterActiveHistoricJewels(
+    jewels.filter(
+      ({ nodeId }) =>
+        Number.isFinite(nodeId) &&
+        nodeId > 0 &&
+        tree.nodes[nodeId]?.kind === 'jewel' &&
+        activeTreeNodes.has(nodeId) &&
+        !(nodeId >= 65536 || POE1_EXPANSION_SOCKETS[nodeId]?.parentSocketId !== undefined),
+    ),
+    'poe1',
+  );
+
+  for (const { nodeId, jewel } of activeJewels) {
     const socketNode = tree.nodes[nodeId];
     if (!socketNode) continue;
+    const parsed = parseTimelessJewel(jewel, 'poe1');
+    if (parsed) {
+      const isAbyssal = [
+        'Festering Vengeance',
+        'Extinguishing Grasp',
+        'Baleful Dominion',
+        'Destructive Aspiration',
+        'Reclaimed Malevolence',
+      ].includes(parsed.jewelType);
+      if (isAbyssal) {
+        const affectedIds =
+          lutLookup?.affectedNodes?.(
+            parsed.jewelType,
+            parsed.seed,
+            nodeId,
+            tree,
+            activeTreeNodes,
+            options?.classId,
+            options?.ascendancyId,
+            { requireAllocatedPath: true },
+          ) ?? [];
+        for (const nid of affectedIds) {
+          const n = tree.nodes[nid];
+          if (!n || (n.kind !== 'small' && n.kind !== 'notable')) continue;
+          const hit = lutLookup?.lookupNode?.(parsed.jewelType, parsed.seed, n.id, nodeId);
+          if (!hit) continue;
+          const adj: TimelessSmallAttrAdjustment = {};
+          if (hit.mode === 'replace') adj.replaceBaseAttrs = true;
+          addAttrModsFromStats(hit.stats, adj);
+          if (adj.replaceBaseAttrs || adj.addStr || adj.addDex || adj.addInt) {
+            map.set(n.id, adj);
+          }
+        }
+        continue;
+      }
+
+      const radiusPx = getJewelRadiusPx(parsed.radiusLabel, 'poe1', tree.version);
+      const nodesInRadius = getAllNodesInRadius(socketNode, tree, radiusPx);
+      for (const n of nodesInRadius) {
+        if (n.kind !== 'small' && n.kind !== 'notable') continue;
+        const adj: TimelessSmallAttrAdjustment = {};
+        if (n.kind === 'small') {
+          const isAttrOrTattoo = nodeOverrides?.[n.id] != null || isPoe1AttributeSmallPassive(n);
+          if (parsed.jewelType === 'Lethal Pride') {
+            adj.addStr = isAttrOrTattoo ? 2 : 4;
+          } else if (parsed.jewelType === 'Brutal Restraint') {
+            adj.addDex = isAttrOrTattoo ? 2 : 4;
+          } else if (parsed.jewelType === 'Militant Faith' && isAttrOrTattoo) {
+            adj.replaceBaseAttrs = true;
+          } else if (parsed.jewelType === 'Elegant Hubris' || parsed.jewelType === 'Glorious Vanity') {
+            adj.replaceBaseAttrs = true;
+          }
+        } else if (n.kind === 'notable') {
+          if (parsed.jewelType === 'Elegant Hubris' || parsed.jewelType === 'Glorious Vanity') {
+            adj.replaceBaseAttrs = true;
+          }
+        }
+        if (parsed.jewelType !== 'Elegant Hubris' || n.kind === 'notable') {
+          const hit = lutLookup?.lookupNode?.(parsed.jewelType, parsed.seed, n.id, nodeId);
+          if (hit) {
+            if (hit.mode === 'replace') adj.replaceBaseAttrs = true;
+            addAttrModsFromStats(hit.stats, adj);
+          }
+        }
+        if (adj.replaceBaseAttrs || adj.addStr || adj.addDex || adj.addInt) {
+          map.set(n.id, adj);
+        }
+      }
+      continue;
+    }
+
     const rawLines = joinWrappedJewelLines([...jewel.implicits, ...jewel.explicits]);
     const faction = detectPoe1TimelessSmallFaction(jewel, rawLines);
     if (!faction) continue;
 
     const seed = extractPoe1TimelessSeed(rawLines);
-    const desc = seed !== null && jewelsByName ? jewelsByName.get(FACTION_TO_TIMELESS_NAME[faction]) : undefined;
-    const lutBuf = desc ? getTimelessLutBuffer(desc.file) : null;
-    const seedIdx =
-      desc && seed !== null && seed >= desc.minSeed && seed <= desc.maxSeed && (seed - desc.minSeed) % desc.seedStep === 0
-        ? Math.floor((seed - desc.minSeed) / desc.seedStep)
-        : -1;
-
     const radiusPx = getJewelRadiusPx('Large', 'poe1', tree.version);
     const nodesInRadius = getAllNodesInRadius(socketNode, tree, radiusPx);
     for (const n of nodesInRadius) {
@@ -1579,44 +1621,14 @@ function buildTimelessSmallAttrMap(
         } else if (faction === 'eternal') {
           map.set(n.id, { replaceBaseAttrs: true });
         }
-      } else if (
-        n.kind === 'notable' &&
-        desc &&
-        lutBuf &&
-        nodeIdToIdx &&
-        tlDataset?.legionPassives &&
-        seedIdx >= 0 &&
-        seedIdx < desc.numSeeds
-      ) {
-        // Also evaluate Timeless LUT notable attribute bonuses/replacements (`PassiveSpec.lua:1410-1429`)
-        // so overlapping Transcendent / Tempered jewels observe conquered unallocated notable Str/Dex/Int
-        // (e.g. Lethal Pride +20 Strength on unallocated Notable inside Transcendent Flesh radius).
-        const nodeIdx = nodeIdToIdx.get(n.id);
-        if (nodeIdx === undefined || nodeIdx < 0 || nodeIdx >= desc.numNodes) continue;
-        const byteIndex = nodeIdx * desc.numSeeds + seedIdx;
-        if (byteIndex < 0 || byteIndex >= lutBuf.length) continue;
-        const localId = lutBuf[byteIndex]!;
-        const globalId = desc.localToGlobal?.[String(localId)] ?? localId;
-        const passive = tlDataset.legionPassives[String(globalId)];
-        if (!passive) continue;
+      } else if (n.kind === 'notable' && seed !== null) {
+        const hit = lutLookup?.lookupNode?.(FACTION_TO_TIMELESS_NAME[faction], seed, n.id, nodeId);
+        if (!hit) continue;
         const adj: TimelessSmallAttrAdjustment = {};
-        if (passive.kind === 'replace' || passive.mode === 'replace' || faction === 'eternal') {
+        if (hit.mode === 'replace' || faction === 'eternal') {
           adj.replaceBaseAttrs = true;
         }
-        const passiveStats = Array.isArray(passive.sd)
-          ? passive.sd
-          : Array.isArray(passive.stats)
-            ? passive.stats
-            : [];
-        if (passiveStats.length > 0) {
-          const mods = parseModLines(passiveStats, 'Timeless LUT');
-          for (const mod of mods) {
-            if (mod.type !== 'BASE' || typeof mod.value !== 'number') continue;
-            if (mod.name === 'Str') adj.addStr = (adj.addStr ?? 0) + mod.value;
-            else if (mod.name === 'Dex') adj.addDex = (adj.addDex ?? 0) + mod.value;
-            else if (mod.name === 'Int') adj.addInt = (adj.addInt ?? 0) + mod.value;
-          }
-        }
+        addAttrModsFromStats(hit.stats, adj);
         if (adj.replaceBaseAttrs || adj.addStr || adj.addDex || adj.addInt) {
           map.set(n.id, adj);
         }
@@ -1704,13 +1716,14 @@ export function evaluateRadiusAndDistanceJewels(
   extraAdjacency?: ReadonlyMap<number, readonly number[]>,
   nodeOverrides?: Readonly<Record<number, { name?: string; stats?: string[] }>>,
   conqueredNodeIds?: ReadonlySet<number>,
+  options?: { classId?: string; ascendancyId?: string },
 ): RadiusAndDistanceJewelResult {
   const addedStatLines: RadiusJewelStatLines[] = [];
   const addedMods: Mod[] = [];
   const suppressedNodeIds = new Set<number>();
   const details: RadiusAndDistanceJewelDetail[] = [];
   const allJewelItems = jewels.map((entry) => entry.jewel);
-  const timelessSmallAttrs = buildTimelessSmallAttrMap(jewels, tree, nodeOverrides);
+  const timelessSmallAttrs = buildTimelessSmallAttrMap(jewels, tree, activeTreeNodes, nodeOverrides, options);
 
   // Resolve effective (The Adorned / Prefix-Suffix / Socket-Effect scaled) lines once per jewel
   // so both the Notable/Small effect pre-pass and main evaluation see identical scaled values.
@@ -2046,7 +2059,7 @@ export function evaluateRadiusAndDistanceJewels(
         disablesAllocatedSmalls = true;
         continue;
       }
-      if (/^Grants all bonuses of Unallocated Small Passive Skills in Radius$/i.test(line)) {
+      if (/^Grants all (?:bonuses|Effects) of Unallocated Small Passive Skills in Radius$/i.test(line)) {
         grantsUnallocatedSmalls = true;
         continue;
       }
@@ -2557,16 +2570,7 @@ export function evaluateRadiusAndDistanceJewels(
           // PoB1 ModParser.lua:25: do not convert attribute stats from tattooed nodes
           const ov = nodeOverrides?.[n.id];
           if (ov && ov.stats && ov.stats.length > 0) continue;
-          const mods = parseModLines(n.stats, `Tree: ${n.name.en}`);
-          for (const mod of mods) {
-            if (
-              mod.name === from &&
-              mod.type === 'BASE' &&
-              typeof mod.value === 'number'
-            ) {
-              totalFrom += mod.value;
-            }
-          }
+          totalFrom += sumBaseAttributeOnNodes([n], from, undefined, timelessSmallAttrs);
         }
         if (totalFrom > 0) {
           const src = `Jewel Conversion (${nodeId}): ${jewel.name}`;

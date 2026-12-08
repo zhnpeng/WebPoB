@@ -72,6 +72,18 @@ import {
 } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
 
+export interface MainSkillLeechMeta {
+  rawLifeLeechPerSec: number;
+  rawEsLeechPerSec: number;
+  instantLifeLeechPct: number;
+}
+
+const mainSkillLeechMetaByOffence = new WeakMap<CalcOffenceOutput, MainSkillLeechMeta>();
+
+export function getMainSkillLeechMeta(offence: CalcOffenceOutput): MainSkillLeechMeta | undefined {
+  return mainSkillLeechMetaByOffence.get(offence);
+}
+
 export function computeOffence(
   build: Build,
   globalDb: ModDB,
@@ -1366,7 +1378,7 @@ function computeGroupOffence(
                     0,
                     1 +
                       (groupEnemyDb.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) +
-                        skillDb.sum('INC', ['BlindEffect', 'EnemyBlindEffect'])) /
+                        skillDb.sum('INC', ['BlindEffect', 'EnemyBlindEffect'], flags, kwFlags)) /
                         100,
                   ),
             )
@@ -1813,7 +1825,7 @@ function computeGroupOffence(
                   0,
                   1 +
                     (groupEnemyDb.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) +
-                      skillDb.sum('INC', ['BlindEffect', 'EnemyBlindEffect'])) /
+                      skillDb.sum('INC', ['BlindEffect', 'EnemyBlindEffect'], flags, kwFlags)) /
                       100,
                 ),
           )
@@ -2566,29 +2578,78 @@ function computeGroupOffence(
       })
     : undefined;
 
-  return {
-    activeCount,
-    fullDpsComponents: {
-      hitDps,
-      impaleDps,
-      poisonDps,
-      spellDotDps,
-      dotCanStack,
-      causticGroundDps,
-      burningGroundDps,
-      mirageAndWispsDps: mirageAndWispsHitDps,
-      mirageAndWispsPoisonDps,
-      igniteDps,
-      bleedDps,
-      cullMult,
-      reservationDpsMult,
-    },
-    ...(sustainedFocus ? { bellTriggerRate: speedExact } : {}),
-    attackHitRate: isAttack ? hitRateForDps * hitChance / 100 : 0,
-    attackUseRate: isAttack && !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') &&
-      triggerRate === undefined ? hitRateForDps : 0,
-    attackCritRate: isAttack ? hitRateForDps * hitChance / 100 * critChance / 100 : 0,
-    offence: {
+  const isProxySkillForLeech = isTrapSkill || isMineSkill || effectiveSkillTypeSet.has('totem');
+  let rawLifeLeechPerSec = 0;
+  let rawEsLeechPerSec = 0;
+  if (hitDps > 0) {
+    const totalAvgHitByType = DAMAGE_TYPES.reduce(
+      (sum, dt) => sum + (damageByType[dt].min + damageByType[dt].max) * 0.5,
+      0,
+    );
+    if (isProxySkillForLeech) {
+      if (!skillDb.flag('CannotLeechLife', flags, kwFlags) && !skillDb.flag('CannotGainLife', flags, kwFlags)) {
+        const toPlayerPct = skillDb.sum('BASE', 'DamageLifeLeechToPlayer', flags, kwFlags);
+        rawLifeLeechPerSec = hitDps * (toPlayerPct / 100);
+      }
+    } else {
+      const canLeechLife =
+        !skillDb.flag('CannotLeechLife', flags, kwFlags) && !skillDb.flag('CannotGainLife', flags, kwFlags);
+      const canLeechEs =
+        !skillDb.flag('CannotLeechEnergyShield', flags, kwFlags) &&
+        !skillDb.flag('CannotGainEnergyShield', flags, kwFlags);
+      const genericLifeLeechPct = canLeechLife
+        ? skillDb.sum('BASE', ['LifeLeech', 'DamageLifeLeech', 'DamageLeech'], flags, kwFlags)
+        : 0;
+      const genericEsLeechPct = canLeechEs
+        ? skillDb.sum('BASE', ['EsLeech', 'EnergyShieldLeech', 'DamageEnergyShieldLeech'], flags, kwFlags)
+        : 0;
+      for (const dt of DAMAGE_TYPES) {
+        const share =
+          totalAvgHitByType > 0
+            ? ((damageByType[dt].min + damageByType[dt].max) * 0.5) / totalAvgHitByType
+            : dt === 'Physical'
+              ? 1
+              : 0;
+        if (share <= 0) continue;
+        const isEle = dt === 'Fire' || dt === 'Cold' || dt === 'Lightning';
+        if (canLeechLife) {
+          const dtLifePct =
+            genericLifeLeechPct +
+            skillDb.sum(
+              'BASE',
+              isEle ? [`${dt}DamageLifeLeech`, 'ElementalDamageLifeLeech'] : `${dt}DamageLifeLeech`,
+              flags,
+              kwFlags,
+            );
+          if (dtLifePct > 0) rawLifeLeechPerSec += hitDps * share * (dtLifePct / 100);
+        }
+        if (canLeechEs) {
+          const dtEsPct =
+            genericEsLeechPct +
+            skillDb.sum(
+              'BASE',
+              isEle
+                ? [`${dt}DamageEnergyShieldLeech`, 'ElementalDamageEnergyShieldLeech']
+                : `${dt}DamageEnergyShieldLeech`,
+              flags,
+              kwFlags,
+            );
+          if (dtEsPct > 0) rawEsLeechPerSec += hitDps * share * (dtEsPct / 100);
+        }
+      }
+    }
+  }
+  const instantLifeLeechPct = Math.min(
+    100,
+    Math.max(
+      0,
+      skillDb.flag('InstantLifeLeech', flags, kwFlags)
+        ? 100
+        : skillDb.sum('BASE', ['InstantLifeLeech', 'LifeInstantLeechPct', 'InstantLeechPct'], flags, kwFlags),
+    ),
+  );
+
+  const offenceOutput: CalcOffenceOutput = {
       mainSkillName: activeDef.name,
       ...(chosenActiveInst?.instanceId ? { mainSkillGemInstanceId: chosenActiveInst.instanceId } : {}),
       mainSkillLevel: activeLevel,
@@ -2627,6 +2688,35 @@ function computeGroupOffence(
       manaCost,
       manaPerSecond,
       ...(resolvedLifeCost > 0 ? { lifeCost: resolvedLifeCost } : {}),
+    };
+  mainSkillLeechMetaByOffence.set(offenceOutput, {
+    rawLifeLeechPerSec,
+    rawEsLeechPerSec,
+    instantLifeLeechPct,
+  });
+
+  return {
+    activeCount,
+    fullDpsComponents: {
+      hitDps,
+      impaleDps,
+      poisonDps,
+      spellDotDps,
+      dotCanStack,
+      causticGroundDps,
+      burningGroundDps,
+      mirageAndWispsDps: mirageAndWispsHitDps,
+      mirageAndWispsPoisonDps,
+      igniteDps,
+      bleedDps,
+      cullMult,
+      reservationDpsMult,
     },
+    ...(sustainedFocus ? { bellTriggerRate: speedExact } : {}),
+    attackHitRate: isAttack ? hitRateForDps * hitChance / 100 : 0,
+    attackUseRate: isAttack && !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') &&
+      triggerRate === undefined ? hitRateForDps : 0,
+    attackCritRate: isAttack ? hitRateForDps * hitChance / 100 * critChance / 100 : 0,
+    offence: offenceOutput,
   };
 }

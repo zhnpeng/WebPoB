@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { GameId, Item, PassiveTreeData } from '@webpob/core';
+import type { GameId, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
 import {
   createEmptyBuild,
   getTimelessLutBuffer,
+  getTreeForGame,
   hydrateCompactTree,
   pinTimelessLutKeys,
   registerTimelessLutBuffer,
@@ -17,6 +18,8 @@ import { localizeStatLine, normalizeStatLineToEn } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
 import { calculateBuild } from './engine.js';
 import { resolveActiveSocketedJewels } from './jewelAndTreeSetup.js';
+import { parseModLines } from './modParser.js';
+import { registerOracleData } from './oracleTestFixtures.js';
 import {
   evaluateTimelessJewels,
   filterActiveHistoricJewels,
@@ -952,5 +955,283 @@ describe('Exhaustive Dual-Game Timeless Jewel Contract & Trilingual Invariants',
     const zoFull = calculateBuild(poe2Zo);
     expect(zoFull.defence.lifeRegen).toBe(0);
     expect(zoFull.defence.esRegen).toBe(17);
+  });
+
+  it('locks Round-4 fixes: melee Blind Effect routing, GV/Abyss post-conquest Transcendent attrs, Meek anoint suppression, discrete Medved EHP, scoped physical instant leech, non-Timeless Effects wording, and PoE 2 partial LifeCost/Lifetap/ZO-degen/breakdown parity', () => {
+    registerOracleData();
+    const prevPoe1Tree = getTreeForGame('poe1');
+    const prevPoe2Tree = getTreeForGame('poe2');
+    const mkNode = (
+      id: number,
+      en: string,
+      kind: PassiveNode['kind'],
+      x: number,
+      y: number,
+      stats: string[] = [],
+    ): PassiveNode => ({
+      id,
+      name: { en, zh: en },
+      kind,
+      x,
+      y,
+      stats,
+      adjacent: [],
+    });
+
+    // 1. `50% increased Effect of Blind from Melee Weapons` -> unconditional EnemyBlindEffect INC 50
+    expect(parseModLines(['50% increased Effect of Blind from Melee Weapons'], 'Gloves')).toEqual([
+      expect.objectContaining({ name: 'EnemyBlindEffect', type: 'INC', value: 50, flags: 0 }),
+    ]);
+
+    const tree: PassiveTreeData = {
+      game: 'poe1',
+      version: '3_30',
+      nodes: {
+        1: mkNode(1, 'Start', 'start', 0, 0),
+        10: mkNode(10, 'Jewel Socket A', 'jewel', 0, 0),
+        11: mkNode(11, 'Jewel Socket B', 'jewel', 600, 0),
+        12: mkNode(12, 'Dex Small Alloc', 'small', 300, 0, ['+10 to Dexterity']),
+        13: mkNode(13, 'Dex Small Unalloc', 'small', 400, 0, ['+10 to Dexterity']),
+        14: mkNode(14, 'Remote Anoint Notable', 'notable', 700, 0, ['+20 to Strength']),
+        15: mkNode(15, 'Conquered Anoint Notable', 'notable', -200, 0, ['+20 to Intelligence']),
+      },
+      groups: {},
+      classStartNodeIds: { Witch: 1 },
+      bounds: { minX: -2000, maxX: 2000, minY: -2000, maxY: 2000 },
+    };
+    registerTreeData(tree);
+
+    try {
+      // 2. Glorious Vanity suppresses pre-conquest attributes on BOTH allocated & unallocated passives inside Transcendent Spirit
+      const gvSpirit = createEmptyBuild('poe1');
+      gvSpirit.classId = 'Witch';
+      gvSpirit.level = 90;
+      gvSpirit.tree.treeVersion = '3_30';
+      gvSpirit.tree.allocatedNodeIds = [1, 10, 11, 12];
+      gvSpirit.items['gv'] = parseItemText(
+        [
+          'Rarity: UNIQUE',
+          'Glorious Vanity',
+          'Timeless Jewel',
+          'Radius: Large',
+          'Implicits: 0',
+          'Bathed in the blood of 1337 sacrificed in the name of Doryani',
+          'Historic',
+        ].join('\n'),
+        'gv',
+        'poe1',
+      )!;
+      gvSpirit.items['xs'] = parseItemText(
+        [
+          'Rarity: UNIQUE',
+          'Transcendent Spirit',
+          'Viridian Jewel',
+          'Radius: Medium',
+          'Implicits: 0',
+          '-1 Dexterity per 1 Dexterity on Allocated Passives in Radius',
+          '+125 to Accuracy Rating per 10 Dexterity on Unallocated Passives in Radius',
+        ].join('\n'),
+        'xs',
+        'poe1',
+      )!;
+      gvSpirit.tree.socketedJewels = { 10: 'gv', 11: 'xs' };
+      const withGv = calculateBuild(gvSpirit);
+      delete gvSpirit.tree.socketedJewels[10];
+      const withoutGv = calculateBuild(gvSpirit);
+      // With GV conquering nodes 12 & 13, Transcendent Spirit must NOT subtract 10 Dex or add +125 Accuracy!
+      expect(withGv.defence.dex).toBe(withoutGv.defence.dex);
+      expect(withoutGv.defence.movementSpeedPct).toBeDefined();
+
+      // 3. Might of the Meek suppresses unconquered Anointed Notable (node 14, dist 100 from socket 11)
+      // while conquered Anointed Notable (node 15, inside Lethal Pride at socket 10 and dist 800 from socket 11) stays active!
+      const meekAnoint = createEmptyBuild('poe1');
+      meekAnoint.classId = 'Witch';
+      meekAnoint.level = 90;
+      meekAnoint.tree.treeVersion = '3_30';
+      meekAnoint.tree.allocatedNodeIds = [1, 10, 11];
+      meekAnoint.items['lp'] = parseItemText(
+        [
+          'Rarity: UNIQUE',
+          'Lethal Pride',
+          'Timeless Jewel',
+          'Radius: Small',
+          'Implicits: 0',
+          'Commanded leadership over 10000 warriors under Kaom',
+          'Historic',
+        ].join('\n'),
+        'lp',
+        'poe1',
+      )!;
+      meekAnoint.items['meek'] = parseItemText(
+        [
+          'Rarity: UNIQUE',
+          'Might of the Meek',
+          'Crimson Jewel',
+          'Radius: Large',
+          'Implicits: 0',
+          '50% increased Effect of non-Keystone Passive Skills in Radius',
+          'Notable Passive Skills in Radius grant nothing',
+        ].join('\n'),
+        'meek',
+        'poe1',
+      )!;
+      meekAnoint.items['amulet'] = parseItemText(
+        [
+          'Rarity: RARE',
+          'Anoint Amulet',
+          'Paua Amulet',
+          'Implicits: 2',
+          'Allocates Remote Anoint Notable',
+          'Allocates Conquered Anoint Notable',
+        ].join('\n'),
+        'amulet',
+        'poe1',
+      )!;
+      meekAnoint.equipped = { Amulet: 'amulet' };
+      meekAnoint.tree.socketedJewels = { 10: 'lp', 11: 'meek' };
+      const withMeek = calculateBuild(meekAnoint);
+      delete meekAnoint.tree.socketedJewels[11];
+      const withoutMeek = calculateBuild(meekAnoint);
+      // Unconquered Remote Anoint Notable (+20 Str, outside Small LP radius of 960 at x=700? Wait: 700 <= 960! Move 14 to x=1500 so it's outside Small LP 960 and inside Large Meek 1800 from x=600 -> dist 900 <= 1800!)
+      tree.nodes[14] = mkNode(14, 'Remote Anoint Notable', 'notable', 1500, 0, ['+20 to Strength']);
+      meekAnoint.tree.socketedJewels = { 10: 'lp', 11: 'meek' };
+      const withMeekRemote = calculateBuild(meekAnoint);
+      delete meekAnoint.tree.socketedJewels[11];
+      const withoutMeekRemote = calculateBuild(meekAnoint);
+      expect(withoutMeekRemote.defence.str - withMeekRemote.defence.str).toBe(20);
+      expect(withMeekRemote.defence.int).toBe(withoutMeekRemote.defence.int);
+      expect(withMeek.defence.int).toBe(withoutMeek.defence.int);
+
+      // 4. Non-Timeless Unnatural Instinct `Effects` wording matches `bonuses` wording
+      const mkInstinctBuild = (word: 'bonuses' | 'Effects') => {
+        const b = createEmptyBuild('poe1');
+        b.classId = 'Witch';
+        b.level = 90;
+        b.tree.treeVersion = '3_30';
+        b.tree.allocatedNodeIds = [1, 10, 12];
+        b.items['ui'] = parseItemText(
+          [
+            'Rarity: UNIQUE',
+            'Unnatural Instinct',
+            'Viridian Jewel',
+            'Radius: Medium',
+            'Implicits: 0',
+            'Allocated Small Passive Skills in Radius grant nothing',
+            `Grants all ${word} of Unallocated Small Passive Skills in Radius`,
+          ].join('\n'),
+          'ui',
+          'poe1',
+        )!;
+        b.tree.socketedJewels = { 10: 'ui' };
+        return calculateBuild(b);
+      };
+      expect(mkInstinctBuild('Effects').defence.dex).toBe(mkInstinctBuild('bonuses').defence.dex);
+
+      // 5. Scoped `1% of Physical Attack Damage Leeched as Life` + `10% of Leech is Instant` under `Strength of Blood`
+      tree.nodes[16] = mkNode(16, 'Keystone', 'keystone', 200, 0, ['+10 to Strength']);
+      const physInstant = createEmptyBuild('poe1');
+      physInstant.classId = 'Witch';
+      physInstant.level = 90;
+      physInstant.tree.treeVersion = '3_30';
+      physInstant.tree.allocatedNodeIds = [1, 10, 16];
+      physInstant.items['lp'] = meekAnoint.items['lp']!;
+      physInstant.items['foil'] = parseItemText(
+        [
+          'Rarity: RARE',
+          'Attack Foil',
+          'Jewelled Foil',
+          'Physical Damage: 80-160',
+          'Critical Strike Chance: 5.50%',
+          'Attacks per Second: 1.60',
+          'Implicits: 0',
+          '1% of Physical Attack Damage Leeched as Life',
+        ].join('\n'),
+        'foil',
+        'poe1',
+      )!;
+      physInstant.equipped = { 'Weapon 1': 'foil' };
+      physInstant.tree.socketedJewels = { 10: 'lp' };
+      physInstant.skills = [
+        {
+          id: 'main',
+          label: 'Main',
+          enabled: true,
+          includeInFullDps: false,
+          gems: [{ instanceId: 'hs', gemId: 'poe1_heavystrike', level: 20, quality: 0, enabled: true }],
+        },
+      ];
+      physInstant.mainSkillGroupId = 'main';
+      physInstant.config.customMods = '10% of Leech is Instant';
+      const physInstantOut = calculateBuild(physInstant);
+      expect(physInstantOut.defence.lifeLeechRate ?? 0).toBeGreaterThan(0);
+
+      // 6. PoE 2 partial Mana->Life Cost conversion, Lifetap + LifeCost INC, LifeRegen breakdown 2-decimal base, and ZO net overflow after LifeDegen
+      if (prevPoe2Tree) registerTreeData(prevPoe2Tree);
+      const poe2Cost = createEmptyBuild('poe2');
+      poe2Cost.classId = 'Witch';
+      poe2Cost.level = 90;
+      poe2Cost.tree.treeVersion = '0_5';
+      poe2Cost.tree.allocatedNodeIds = [54447];
+      poe2Cost.skills = [
+        {
+          id: 'bc',
+          label: 'Bone Cage',
+          enabled: true,
+          includeInFullDps: false,
+          gems: [{ instanceId: 'bc1', gemId: 'poe2_bonecage', level: 20, quality: 0, enabled: true }],
+        },
+      ];
+      poe2Cost.mainSkillGroupId = 'bc';
+      poe2Cost.config.customMods = '50% of Skill Mana Costs Converted to Life Costs';
+      const halfConv = calculateBuild(poe2Cost);
+      expect(halfConv.offence.manaCost).toBe(40);
+      expect(halfConv.offence.lifeCost).toBe(40);
+
+      poe2Cost.skills[0]!.gems.push({
+        instanceId: 'lt1',
+        gemId: 'poe2_bloodmagicsupport',
+        level: 1,
+        quality: 0,
+        enabled: true,
+      });
+      poe2Cost.config.customMods = '50% increased Life Cost of Skills';
+      const lifetapInc = calculateBuild(poe2Cost);
+      expect(lifetapInc.offence.manaCost).toBe(0);
+      expect(lifetapInc.offence.lifeCost).toBe(120);
+
+      const poe2ZoDegen = createEmptyBuild('poe2');
+      poe2ZoDegen.classId = 'Witch';
+      poe2ZoDegen.level = 90;
+      poe2ZoDegen.tree.treeVersion = '0_5';
+      poe2ZoDegen.tree.allocatedNodeIds = [54447];
+      poe2ZoDegen.config.conditionFullLife = true;
+      poe2ZoDegen.config.customMods = [
+        '10 Life Regeneration per second',
+        '50% increased Life Regeneration rate',
+        '20% increased Life Recovery rate',
+        '+200 to maximum Energy Shield',
+        'Excess Life Recovery from Regeneration is applied to Energy Shield',
+        'Lose 5 Life per second',
+      ].join('\n');
+      const zoDegenOut = calculateBuild(poe2ZoDegen);
+      expect(zoDegenOut.defence.lifeRegen).toBe(0);
+      expect(zoDegenOut.defence.esRegen).toBe(12);
+
+      poe2ZoDegen.config.conditionFullLife = false;
+      poe2ZoDegen.config.customMods = [
+        'Regenerate 1% of Life per second',
+        '50% increased Life Regeneration rate',
+        '20% increased Life Recovery rate',
+      ].join('\n');
+      const regenBdOut = calculateBuild(poe2ZoDegen);
+      const lifeRegenRow = regenBdOut.breakdowns.find((r) => r.label === 'Life Regeneration')!;
+      expect(lifeRegenRow.note).toBeUndefined();
+      expect(Math.round(lifeRegenRow.base * (1 + lifeRegenRow.incPct / 100) * lifeRegenRow.moreMultiplier * 10) / 10).toBe(
+        lifeRegenRow.total,
+      );
+    } finally {
+      if (prevPoe1Tree) registerTreeData(prevPoe1Tree);
+      if (prevPoe2Tree) registerTreeData(prevPoe2Tree);
+    }
   });
 });

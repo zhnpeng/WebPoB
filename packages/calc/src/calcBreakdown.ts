@@ -3,14 +3,15 @@
  *   Finalizes offence-dependent leech recovery caps, builds transparent Calcs Breakdown rows,
  *   computes passive/ascendancy point totals, and simulates tree node power deltas.
  */
-import type {
-  Build,
-  Mod,
-  CalcOffenceOutput,
-  CalcOutput,
-  NodePowerDelta,
-  PassiveTreeData,
-  StatBreakdownRow,
+import {
+  ModFlag,
+  type Build,
+  type Mod,
+  type CalcOffenceOutput,
+  type CalcOutput,
+  type NodePowerDelta,
+  type PassiveTreeData,
+  type StatBreakdownRow,
 } from '@webpob/core';
 import {
   findShortestPathToNode,
@@ -23,6 +24,7 @@ import type { CalcSetupResult } from './calcSetup.js';
 import type { CalcDefenceResult } from './calcDefence.js';
 import { calculateBuild, prepareBuildOffenceRunner, arePreparedNodeModsSafe, canReusePassiveNodeStats } from './engine.js';
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
+import { getMainSkillLeechMeta } from './calcOffence.js';
 import { parseModLines } from './modParser.js';
 import { collectBuildModCoverage } from './calcCoverage.js';
 
@@ -62,18 +64,32 @@ export function assembleCalcOutput(
   } = def;
 
   // Leech rates are capped by the standard PoE maximum recovery per second; instant leech bypasses non-instant suppression.
-  const lifeLeechPct = db.sum('BASE', 'LifeLeech');
-  if (lifeLeechPct > 0 && offence.hitDps > 0) {
-    const rawLifeLeech = offence.hitDps * (lifeLeechPct / 100);
-    const instantPct = Math.min(
-      100,
-      Math.max(
-        0,
-        db.flag('InstantLifeLeech')
-          ? 100
-          : db.sum('BASE', ['InstantLifeLeech', 'LifeInstantLeechPct', 'InstantLeechPct']),
-      ),
-    );
+  const leechMeta = getMainSkillLeechMeta(offence);
+  const fallbackSkillFlags =
+    offence.skillType === 'Attack'
+      ? ModFlag.Attack | ModFlag.Hit
+      : offence.skillType === 'Spell'
+        ? ModFlag.Spell | ModFlag.Hit
+        : 0;
+  const rawLifeLeech =
+    leechMeta !== undefined
+      ? leechMeta.rawLifeLeechPerSec
+      : offence.hitDps > 0
+        ? offence.hitDps * (db.sum('BASE', 'LifeLeech', fallbackSkillFlags) / 100)
+        : 0;
+  if (rawLifeLeech > 0) {
+    const instantPct =
+      leechMeta !== undefined
+        ? leechMeta.instantLifeLeechPct
+        : Math.min(
+            100,
+            Math.max(
+              0,
+              db.flag('InstantLifeLeech', fallbackSkillFlags)
+                ? 100
+                : db.sum('BASE', ['InstantLifeLeech', 'LifeInstantLeechPct', 'InstantLeechPct'], fallbackSkillFlags),
+            ),
+          );
     const instantGainPerSec = rawLifeLeech * (instantPct / 100);
     const nonInstantRaw = rawLifeLeech * (1 - instantPct / 100);
     const capLifeLeech =
@@ -90,9 +106,13 @@ export function assembleCalcOutput(
         totalLifeLeech < 1 ? Math.round(totalLifeLeech * 100) / 100 : Math.round(totalLifeLeech);
     }
   }
-  const esLeechPct = db.sum('BASE', 'EsLeech');
-  if (esLeechPct > 0 && offence.hitDps > 0) {
-    const rawEsLeech = offence.hitDps * (esLeechPct / 100);
+  const rawEsLeech =
+    leechMeta !== undefined
+      ? leechMeta.rawEsLeechPerSec
+      : offence.hitDps > 0
+        ? offence.hitDps * (db.sum('BASE', 'EsLeech', fallbackSkillFlags) / 100)
+        : 0;
+  if (rawEsLeech > 0) {
     const capEsLeech = energyShield * 0.1 * (1 + db.sum('INC', 'EsMaxLeechRateInc') / 100);
     defence.esLeechRate = Math.round(Math.min(rawEsLeech, capEsLeech));
   }
@@ -143,7 +163,7 @@ export function assembleCalcOutput(
       : []),
   ];
   const lifeRegenBaseTotal =
-    Math.round((lifeRegenBaseOnlyEval.base + (life * lifeRegenPctEval.base) / 100) * 10) / 10;
+    Math.round((lifeRegenBaseOnlyEval.base + (life * lifeRegenPctEval.base) / 100) * 100) / 100;
   const effLifeRegenMore = isPoe2AdditiveLifeRegen
     ? Math.round(lifeRegenEval.moreMultiplier * 100) / 100
     : Math.round(lifeRegenEval.moreMultiplier * lifeRecoveryRateMod * 100) / 100;
@@ -178,7 +198,7 @@ export function assembleCalcOutput(
             labelZhTw: '每秒生命回復',
             category: 'defence' as const,
             unit: '/s' as const,
-            ...(Math.abs(lifeRecoveryRateMod - 1) > 1e-4
+            ...(!isPoe2AdditiveLifeRegen && Math.abs(lifeRecoveryRateMod - 1) > 1e-4
               ? {
                   note: `Includes Life Recovery Rate ×${lifeRecoveryRateMod.toFixed(2)}`,
                   noteZh: `已计入生命回复速率倍率 ×${lifeRecoveryRateMod.toFixed(2)}`,

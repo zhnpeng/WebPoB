@@ -731,10 +731,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     ],
   },
   {
-    pattern: /^(\d+)% increased (Valour gained|Elusive Effect|Blind Effect|Light Radius|Mirage Archer Duration)$/i,
+    pattern: /^(\d+)% increased (Valour gained|Elusive Effect|Blind Effect|Effect of Blind(?: from Melee Weapons)?|Light Radius|Mirage Archer Duration)$/i,
     build: (m, src) => [
       mkMod(
-        /^blind effect$/i.test(m[2]!.trim())
+        /^(?:blind effect|effect of blind(?: from melee weapons)?)$/i.test(m[2]!.trim())
           ? 'EnemyBlindEffect'
           : m[2]!
               .trim()
@@ -2715,8 +2715,15 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
 
   // Costs, Rage, Charges, Energy, Remnants, Projectiles, Warcries, Misc PoE 2 Mechanics
   {
-    pattern: /^(\d+)% of (?:Skill |Spell )?Mana Costs? Converted to Life Costs?$/i,
-    build: (m, src) => [mkMod('ManaCostConvertToLife', 'BASE', Number(m[1]), src)],
+    pattern: /^(\d+)% of (?:(Skill|Spell) )?Mana Costs? Converted to Life Costs?$/i,
+    build: (m, src) => {
+      const pct = Number(m[1]);
+      const kw = m[2]?.toLowerCase() === 'spell' ? KeywordFlag.Spell : 0;
+      return [
+        mkMod('ManaCostConvertToLife', 'BASE', pct, src, 0, kw),
+        mkMod('SkillManaCostConvertToLifeCost', 'BASE', pct, src, 0, kw),
+      ];
+    },
   },
   {
     pattern: /^(\d+)% increased Mana Cost Efficiency$/i,
