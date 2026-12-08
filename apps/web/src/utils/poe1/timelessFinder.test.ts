@@ -53,7 +53,7 @@ vi.mock('@webpob/data', async importOriginal => {
   worker.metadata.mockImplementation(async () => data);
   worker.lut.mockImplementation(async file => { const buffer = new Uint8Array([1]); worker.buffers.set(file, buffer); return buffer; });
   return { ...original, loadOfficialTimelessJewels: worker.metadata, loadTimelessLutBuffer: worker.lut,
-    getTimelessLutBuffer: (file: string) => worker.buffers.get(file) ?? null,
+    getTimelessLutBuffer: (file: string) => worker.buffers.get(file) ?? original.getTimelessLutBuffer(file),
     loadOfficialPoe2Runes: worker.runes,
     ...Object.fromEntries(['loadOfficialClasses', 'loadOfficialGems', 'loadOfficialBaseItems', 'loadOfficialUniques',
       'loadOfficialStatMatcher', 'loadOfficialPassiveMods', 'loadOfficialClusterNotables', 'loadOfficialTree'].map(key => [key, vi.fn(async () => ({}))])) };
@@ -307,19 +307,32 @@ describe('Timeless finder frontend integration', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it('hydrates both Zorath ascendancy and path region shards', async () => {
+  it('hydrates Zorath path region shards only when an allocated path connects the socket to class start', async () => {
     vi.stubGlobal('self', worker);
     try {
+      const { getTreeForGame } = await import('@webpob/data');
+      const { resolveTimelessZorathPath } = await import('@webpob/calc');
       const { ensureBuildTimelessAssets } = await import('../../workers/calc.worker');
+      const tree = getTreeForGame('poe1', '3_30');
       const build = createEmptyBuild('poe1');
+      build.classId = 'Witch';
       build.tree.treeVersion = '3_30';
       build.tree.allocatedNodeIds = [26725];
       build.items.seed = { ...item, name: 'Reclaimed Malevolence', explicits: ['Binding 1 souls to phylacteries to sustain Zorath'] };
       build.tree.socketedJewels = { 26725: 'seed' };
+      worker.lut.mockClear();
       await ensureBuildTimelessAssets(build);
-      const files = worker.lut.mock.calls.map(([file]) => file);
-      expect(files).toContain('r2:abyss-zorath/ascendancy.bin');
-      expect(files.some(file => file.startsWith('r2:abyss-zorath/region-'))).toBe(true);
+      const disconnectedFiles = worker.lut.mock.calls.map(([file]) => file);
+      expect(disconnectedFiles).toEqual(['r2:abyss-zorath/ascendancy.bin']);
+
+      const pathNodes = resolveTimelessZorathPath(tree, 26725, 'Witch', []);
+      build.tree.allocatedNodeIds = [tree.classStartNodeIds.Witch!, ...pathNodes, 26725];
+      worker.buffers.delete('r2:abyss-zorath/ascendancy.bin');
+      worker.lut.mockClear();
+      await ensureBuildTimelessAssets(build);
+      const connectedFiles = worker.lut.mock.calls.map(([file]) => file);
+      expect(connectedFiles).toContain('r2:abyss-zorath/ascendancy.bin');
+      expect(connectedFiles.some(file => file.startsWith('r2:abyss-zorath/region-'))).toBe(true);
     } finally { vi.unstubAllGlobals(); }
   });
 

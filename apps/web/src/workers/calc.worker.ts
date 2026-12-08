@@ -325,7 +325,8 @@ export async function ensureBuildTimelessAssets(build: Build, leases?: Array<() 
     await ensureWorkerData('poe1', jewel.tree.treeVersion);
     if (!jewel.key) continue;
     const files = resolveTimelessJewelLutFiles({ jewelKey: jewel.key, socketNodeId: jewel.nodeId,
-      tree: getTreeForGame('poe1', jewel.tree.treeVersion), classId: build.classId, allocatedNodeIds: jewel.tree.allocatedNodeIds });
+      tree: getTreeForGame('poe1', jewel.tree.treeVersion), classId: build.classId, allocatedNodeIds: jewel.tree.allocatedNodeIds,
+      requireAllocatedPath: true });
     if (jewel.tree === build.tree) files.forEach(file => activeFiles.add(file));
     else await Promise.all(files.filter(file => !file.startsWith('r2:')).map(file => timelessAsset(file, () => loadTimelessLutBuffer(file, '/data'))));
   }
@@ -367,7 +368,8 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       if (!jewel?.supportsSeedSearch) throw new Error('This jewel does not have a seed table');
       const treeData = getTreeForGame('poe1', msg.build.tree.treeVersion);
       const files = resolveTimelessJewelLutFiles({ ...msg.options, tree: treeData,
-        classId: msg.build.classId, allocatedNodeIds: msg.build.tree.allocatedNodeIds });
+        classId: msg.build.classId, allocatedNodeIds: msg.build.tree.allocatedNodeIds,
+        requireAllocatedPath: msg.options.scope === 'allocated' });
       leases.push(pinTimelessLutKeys(files));
       await Promise.all(files.map(file => timelessAsset(file, () => loadTimelessLutBuffer(file, '/data'))));
       const items: TimelessLiveMatch[] = searchTimelessJewelSeeds({ ...msg.options,

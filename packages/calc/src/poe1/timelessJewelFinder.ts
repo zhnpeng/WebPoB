@@ -153,11 +153,11 @@ export function getPopularTimelessModPresets(jewelKey: SearchableTimelessJewelKe
   return [...priority, ...notables.filter(m => !priority.includes(m)), ...mods.filter(m => m.tier === 'small')].slice(0, 6);
 }
 
-export function resolveTimelessJewelLutFiles(params: { jewelKey: TimelessFinderJewelId; socketNodeId: number; tree?: PassiveTreeData; classId?: string; allocatedNodeIds?: Iterable<number> }): string[] {
+export function resolveTimelessJewelLutFiles(params: { jewelKey: TimelessFinderJewelId; socketNodeId: number; tree?: PassiveTreeData; classId?: string; allocatedNodeIds?: Iterable<number>; requireAllocatedPath?: boolean }): string[] {
   const data = dataset(), desc = data.jewels[params.jewelKey];
   if (desc.file) return [desc.file];
   if (desc.ascendancyShard) {
-    const nodes = params.tree ? resolveTimelessZorathPath(params.tree, params.socketNodeId, params.classId, params.allocatedNodeIds) : [];
+    const nodes = params.tree ? resolveTimelessZorathPath(params.tree, params.socketNodeId, params.classId, params.allocatedNodeIds, { requireAllocatedPath: params.requireAllocatedPath }) : [];
     const regions = [...new Set(nodes.map(id => data.zorathNodeRegions[String(id)]).filter((r): r is number => r !== undefined && r >= 0))].sort();
     return [`r2:${desc.ascendancyShard}`, ...regions.map(r => `r2:${desc.regionShardTemplate!.replace('{region}', String(r))}`)];
   }
@@ -182,7 +182,8 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
   if (!['allocated', 'all_in_radius'].includes(scope)) throw new RangeError('Invalid search scope');
   const conqueror = localizedConqueror(conquerorFor(jewelKey, params.conqueror === 'any' ? undefined : params.conqueror), locale);
   const allocated = new Set(params.allocatedNodeIds), r2 = desc.storage === 'r2';
-  const files = resolveTimelessJewelLutFiles(params);
+  const requireAllocatedZorathPath = scope === 'allocated';
+  const files = resolveTimelessJewelLutFiles({ ...params, requireAllocatedPath: requireAllocatedZorathPath });
   if (!files.length) return [];
   const buffers = files.map(file => getTimelessLutBuffer(file));
   if (buffers.some(b => !b)) throw new Error('The Timeless Jewel seed table has not been loaded');
@@ -195,7 +196,9 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
   if (cached && cached.data === data && buffers.every((buffer, i) => buffer === cached.buffers[i]?.deref())) return structuredClone(cached.result);
   const shards = r2 ? buffers.map(b => indexTimelessShard(b!)) : [];
   const lut = buffers[0]!;
-  const path = jewelKey === 'reclaimedMalevolence' ? new Set(resolveTimelessZorathPath(tree, socketNodeId, params.classId, allocated)) : undefined;
+  const path = jewelKey === 'reclaimedMalevolence'
+    ? new Set(resolveTimelessZorathPath(tree, socketNodeId, params.classId, allocated, { requireAllocatedPath: requireAllocatedZorathPath }))
+    : undefined;
   const asc = shards.find(s => s.magic === 'ABZA');
   const possible = new Set(r2 ? shards.flatMap(s => s.nodes) : data.reachableNodeIds);
   const nodes = [...possible].map(id => tree.nodes[id]).filter((n): n is PassiveNode => Boolean(n && n.id < 65536 && !['start', 'jewel', 'mastery', 'keystone'].includes(n.kind)

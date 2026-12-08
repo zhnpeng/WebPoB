@@ -423,7 +423,13 @@ describe('R2 Timeless shards — synthetic clean-clone coverage and optional rea
     const exact = searchTimelessJewelSeeds({ ...search, exactSeed: match.seed });
     expect(exact).toEqual([match]);
     const item = parseItemText(buildTimelessJewelItemText({ jewelKey: key, seed: match.seed, conqueror: listTimelessFinderJewels('en').find(j => j.id === key)!.conquerors[0]!.id }), 'Any', 'poe1')!;
-    const ids = new Set([socket, ...match.notableChanges.map(c => c.nodeId)]);
+    const zorathPath = key === 'reclaimedMalevolence' ? resolveTimelessZorathPath(tree, socket, 'Witch', allocated) : [];
+    const witchStart = tree.classStartNodeIds.Witch;
+    const ids = new Set([
+      socket,
+      ...(key === 'reclaimedMalevolence' && witchStart !== undefined ? [witchStart, ...zorathPath] : []),
+      ...match.notableChanges.map(c => c.nodeId),
+    ]);
     const runtime = evaluateTimelessJewels([{ nodeId: socket, jewel: item }], tree, ids, { game: 'poe1', lutLookup: lookup(), useOfficialSmallNodeRules: true, classId: 'Witch', ascendancyId: asc });
     expect(runtime.addedStatLines.flatMap(x => x.lines).sort()).toEqual(match.notableChanges.flatMap(x => x.stats).sort());
     const build = createEmptyBuild('poe1'); build.level = 90; build.classId = 'Witch'; build.ascendancyId = asc ?? 'None';
