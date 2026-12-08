@@ -26,6 +26,7 @@ import {
   loadTimelessLutBuffer,
   loadOfficialPoe2Runes,
   getTimelessLutBuffer,
+  pinTimelessLutKeys,
 } from '@webpob/data';
 import {
   calculateBuild,
@@ -48,6 +49,7 @@ import {
   type TimelessSeedSearchParams,
   type TimelessSeedMatch,
 } from '@webpob/calc';
+import { equipTimelessFinderItem } from '../utils/poe1/timelessFinderGuards';
 import { parseItemText } from '@webpob/codec';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
 
@@ -300,8 +302,8 @@ async function timelessAsset(key: string, loader: () => Promise<unknown>): Promi
   await task;
 }
 
-export async function ensureBuildTimelessAssets(build: Build): Promise<void> {
-  const trees = [build.tree, ...(build.treeSpecs ?? [])];
+export async function ensureBuildTimelessAssets(build: Build, leases?: Array<() => void>): Promise<void> {
+  const trees = [...(build.treeSpecs ?? []), build.tree];
   const names: Record<string, TimelessFinderJewelId> = {
     'Lethal Pride': 'lethalPride', 'Brutal Restraint': 'brutalRestraint', 'Militant Faith': 'militantFaith',
     'Elegant Hubris': 'elegantHubris', 'Heroic Tragedy': 'heroicTragedy', 'Glorious Vanity': 'gloriousVanity',
@@ -318,12 +320,21 @@ export async function ensureBuildTimelessAssets(build: Build): Promise<void> {
   if (!jewels.length) return;
   await timelessAsset(build.game, () => loadOfficialTimelessJewels(build.game, '/data'));
   if (build.game !== 'poe1') return;
+  const activeFiles = new Set<string>();
   for (const jewel of jewels) {
     await ensureWorkerData('poe1', jewel.tree.treeVersion);
     if (!jewel.key) continue;
     const files = resolveTimelessJewelLutFiles({ jewelKey: jewel.key, socketNodeId: jewel.nodeId,
       tree: getTreeForGame('poe1', jewel.tree.treeVersion), classId: build.classId, allocatedNodeIds: jewel.tree.allocatedNodeIds });
-    await Promise.all(files.map(file => timelessAsset(file, () => loadTimelessLutBuffer(file, '/data'))));
+    if (jewel.tree === build.tree) files.forEach(file => activeFiles.add(file));
+    else await Promise.all(files.filter(file => !file.startsWith('r2:')).map(file => timelessAsset(file, () => loadTimelessLutBuffer(file, '/data'))));
+  }
+  const release = pinTimelessLutKeys([...activeFiles]);
+  try {
+    await Promise.all([...activeFiles].map(file => timelessAsset(file, () => loadTimelessLutBuffer(file, '/data'))));
+    if (leases) leases.push(release);
+  } finally {
+    if (!leases || !leases.includes(release)) release();
   }
 }
 
@@ -336,6 +347,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
     );
     return;
   }
+  const leases: Array<() => void> = [];
   try {
     if (msg.type === 'WARM') {
       await ensureWorkerCoreMetadata(msg.game, msg.locale);
@@ -346,7 +358,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       self.postMessage(res);
       return;
     }
-    if ('build' in msg) await ensureBuildTimelessAssets(msg.build);
+    if ('build' in msg) await ensureBuildTimelessAssets(msg.build, leases);
     if (msg.type === 'SEARCH_TIMELESS_JEWEL') {
       if (msg.build.game !== 'poe1') throw new Error('Timeless Jewel search requires PoE 1');
       await ensureWorkerData('poe1', msg.build.tree.treeVersion, msg.locale);
@@ -356,6 +368,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       const treeData = getTreeForGame('poe1', msg.build.tree.treeVersion);
       const files = resolveTimelessJewelLutFiles({ ...msg.options, tree: treeData,
         classId: msg.build.classId, allocatedNodeIds: msg.build.tree.allocatedNodeIds });
+      leases.push(pinTimelessLutKeys(files));
       await Promise.all(files.map(file => timelessAsset(file, () => loadTimelessLutBuffer(file, '/data'))));
       const items: TimelessLiveMatch[] = searchTimelessJewelSeeds({ ...msg.options,
         tree: treeData, classId: msg.build.classId, ascendancyId: msg.build.ascendancyId,
@@ -366,10 +379,8 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
           conqueror: msg.options.conqueror === 'any' ? jewel.conquerors[0]!.id : msg.options.conqueror ?? jewel.conquerors[0]!.id,
           devotionVariant1: msg.options.devotionVariant1, devotionVariant2: msg.options.devotionVariant2 }), `timeless-preview-${match.seed}`, 'poe1');
         if (!item) throw new Error('Unable to create Timeless Jewel preview');
-        const tree = { ...msg.build.tree, allocatedNodeIds: [...new Set([...msg.build.tree.allocatedNodeIds, msg.options.socketNodeId])],
-          socketedJewels: { ...msg.build.tree.socketedJewels, [msg.options.socketNodeId]: item.id } };
-        const preview = { ...msg.build, tree, items: { ...msg.build.items, [item.id]: item } };
-        await ensureBuildTimelessAssets(preview);
+        const preview = equipTimelessFinderItem(msg.build, msg.options.socketNodeId, item);
+        await ensureBuildTimelessAssets(preview, leases);
         const output = calculateBuild(preview);
         match.impact = {
           dpsDeltaPct: (output.offence.totalDps - baseline.offence.totalDps) / Math.max(1, baseline.offence.totalDps) * 100,
@@ -397,7 +408,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       const outputs: Record<string, CalcOutput> = {};
       for (const entry of msg.builds) {
         await ensureWorkerData(entry.build.game, entry.build.tree.treeVersion, msg.locale);
-        await ensureBuildTimelessAssets(entry.build);
+        await ensureBuildTimelessAssets(entry.build, leases);
         outputs[entry.key] = calculateBuild(entry.build);
       }
       const res: CalcWorkerResponse = {
@@ -526,5 +537,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       name: err instanceof Error ? err.name : undefined,
     };
     self.postMessage(res);
+  } finally {
+    leases.forEach(release => release());
   }
 };

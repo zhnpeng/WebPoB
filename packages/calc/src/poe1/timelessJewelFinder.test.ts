@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, PassiveTreeData } from '@webpob/core';
 import { createEmptyBuild, getTreeForGame, hydrateCompactTree, registerTreeData, registerTimelessJewelData,
   registerTimelessLutBuffer, registerGemsData, registerBaseItems, registerUniques, registerLocaleOverlay,
-  getTimelessLutBuffer, loadTimelessLutBuffer,
+  getTimelessLutBuffer, loadTimelessLutBuffer, pinTimelessLutKeys,
   type CompactTreePayload, type CompactGemsPayload, type CompactBaseItemsPayload, type CompactUniquesPayload, type LocaleOverlayPack } from '@webpob/data';
 import { buildToPobXml, xmlToBuild, parseItemText } from '@webpob/codec';
 import { UI_MESSAGES, localizeStatLine, normalizeStatLineToEn } from '@webpob/i18n';
@@ -602,6 +602,38 @@ describe('Timeless R2 gateway and complete trilingual catalogue', () => {
         expect(notable.stats.join(' ')).not.toMatch(leaks);
       }
     }
+  });
+
+  it.each([
+    ['lethalPride', -2, 10000, 4],
+    ['brutalRestraint', -3, 500, 4],
+    ['militantFaith', -4, 2000, 5],
+  ] as const)('scores small-only allocated nodes for %s', (jewelKey, pseudoId, exactSeed, expected) => {
+    const options = { ...params(jewelKey), socketNodeId: 26725, allocatedNodeIds: [26725, 864],
+      scope: 'allocated' as const, exactSeed, desiredMods: [{ modId: pseudoId, weight: 1, minCount: 2 }] };
+    const matches = searchTimelessJewelSeeds(options);
+    expect(matches[0]?.matchedCounts[pseudoId]).toBe(expected);
+    expect(searchTimelessJewelSeeds({ ...options, selectedNodeIds: [] })).toEqual([]);
+    expect(searchTimelessJewelSeeds({ ...options, desiredMods: [] })).toHaveLength(1);
+  });
+
+  it('lists every keystone in radius with allocated keystones first', () => {
+    const match = searchTimelessJewelSeeds({ ...params('lethalPride'), socketNodeId: 6230,
+      allocatedNodeIds: [6230, 50288, 45175], conqueror: 'any', desiredMods: [], exactSeed: 10000 })[0]!;
+    expect(match.keystoneReplaces?.map(change => change.targetKeystoneNodeId).slice(0, 2).sort()).toEqual([45175, 50288]);
+    expect(match.keystoneReplace).toEqual(match.keystoneReplaces?.[0]);
+  });
+
+  it('keeps pinned active and search shards resident through LRU pressure', () => {
+    const active = 'r2:gv/pinned-active.bin', search = 'r2:gv/pinned-search.bin';
+    const release = pinTimelessLutKeys([active, search]);
+    try {
+      registerTimelessLutBuffer(active, Uint8Array.of(1));
+      for (let i = 0; i < 17; i++) registerTimelessLutBuffer('r2:gv/pressure-' + i + '.bin', Uint8Array.of(i));
+      registerTimelessLutBuffer(search, Uint8Array.of(2));
+      expect(getTimelessLutBuffer(active)).toEqual(Uint8Array.of(1));
+      expect(getTimelessLutBuffer(search)).toEqual(Uint8Array.of(2));
+    } finally { release(); }
   });
 
   it('handles selectedNodeIds empty/dedup/order-independent filtering without polluting smallPoints pseudo-stats (Total Str/Dex/Devotion)', () => {

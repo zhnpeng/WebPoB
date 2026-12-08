@@ -247,6 +247,20 @@ describe('Timeless finder frontend integration', () => {
     vi.unstubAllGlobals();
   });
 
+  it('replaces Historic socket references while preserving ordinary jewels and inactive specs', () => {
+    const build = createEmptyBuild('poe1');
+    build.items.historic = { ...item, id: 'historic', explicits: ['Limited to: 1 Historic'] };
+    build.items.ordinary = { ...item, id: 'ordinary', baseName: 'Crimson Jewel', name: 'Thread of Hope' };
+    build.tree.socketedJewels = { 1: 'historic', 3: 'ordinary' };
+    build.treeSpecs = [{ ...build.tree }, { ...build.tree }];
+    build.activeTreeSpecIndex = 1;
+    const next = equipTimelessFinderItem(build, 2, item);
+    expect(next.tree.socketedJewels).toEqual({ 2: 'seed', 3: 'ordinary' });
+    expect(next.items.historic).toEqual(build.items.historic);
+    expect(next.treeSpecs?.[0]?.socketedJewels).toEqual(build.tree.socketedJewels);
+    expect(next.treeSpecs?.[1]).toEqual(next.tree);
+  });
+
   it('maintains unrelated socket contents when replacing a jewel', () => {
     const build: Build = createEmptyBuild('poe1');
     build.tree.socketedJewels = { 1: 'other', 2: 'old' };
@@ -273,6 +287,23 @@ describe('Timeless finder frontend integration', () => {
       worker.buffers.delete(file!);
       await ensureBuildTimelessAssets(build);
       expect(worker.lut).toHaveBeenCalledWith(file, '/data');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('defers R2 shards on inactive specs and loads the active socket', async () => {
+    vi.stubGlobal('self', worker);
+    try {
+      const { ensureBuildTimelessAssets } = await import('../../workers/calc.worker');
+      const build = createEmptyBuild('poe1');
+      build.tree.treeVersion = '3_30';
+      build.items.seed = { ...item, name: 'Glorious Vanity', explicits: ['Bathed in the blood of 100 sacrificed in the name of Doryani'] };
+      build.tree.socketedJewels = { 6230: 'seed' };
+      build.treeSpecs = Array.from({ length: 17 }, (_, i) => ({
+        ...build.tree, socketedJewels: { [26725 + i]: 'seed' },
+      }));
+      worker.lut.mockClear();
+      await ensureBuildTimelessAssets(build);
+      expect(worker.lut.mock.calls.map(([file]) => file)).toEqual(['r2:gv/socket-6230.bin']);
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -440,6 +471,9 @@ describe('Timeless finder frontend integration', () => {
       ringSize: 'Large',
       overlapsTimeless: true,
     });
+
+    expect(detectEquippedThreadOfHope({ ...buildWithToh, tree: { ...buildWithToh.tree,
+      allocatedNodeIds: [timelessSocketId] } }, tree, timelessSocketId)).toBeNull();
 
     // Quick scope filter modes produce exact expected subsets
     const radiusNotables = listTimelessRadiusNotables(tree, timelessSocketId, new Set([overlapIds[0]!]), 'zh-CN');
