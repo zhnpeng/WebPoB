@@ -431,7 +431,7 @@ describe('evaluateRadiusAndDistanceJewels', () => {
     // Time-Lost Very Large (1800px): Notable A (500px) & Notable B (1400px) in radius; Notable Out (2500px) out
     // PoB 2 CalcSetup.lua:404-407: +22% Notable effect also scales `Notable Passive Skills in Radius also grant`
     // (`trunc(10 * 1.22) = 12%`) as well as the notable's native stats (`+2 Str`, `+2 Int`).
-    const tlLines = res.addedStatLines.find((s) => s.source.includes('Brood Spark'))!.lines;
+    const tlLines = res.addedStatLines.filter((s) => s.source.includes('Brood Spark')).flatMap(s => s.lines);
     expect(tlLines.filter((l) => l === '12% increased Critical Damage Bonus')).toHaveLength(2);
     // +22% Notable effect: trunc(10 * 1.22) - 10 = +2 Str and +2 Int
     expect(tlLines).toContain('+2 to Strength');
@@ -506,7 +506,7 @@ describe('evaluateRadiusAndDistanceJewels', () => {
 
     // Might of the Meek: suppresses notable 203, grants +50% (+5 Str) to smalls 201 and 202
     expect(res.suppressedNodeIds.has(203)).toBe(true);
-    const motmLines = res.addedStatLines.find((s) => s.source.includes('Might of the Meek'))!.lines;
+    const motmLines = res.addedStatLines.filter((s) => s.source.includes('Might of the Meek')).flatMap(s => s.lines);
     expect(motmLines).toEqual(['+5 to Strength', '+5 to Strength']);
 
     // Fluid Motion: converts 10 + 10 + 20 = 40 Strength to 40 Dexterity
@@ -629,7 +629,7 @@ describe('evaluateRadiusAndDistanceJewels', () => {
       notablesInRadius: 1,
       smallsInRadius: 1, // Attribute travel node (11) excluded in PoE 2!
     });
-    const directLines = directRes.addedStatLines[0]!.lines;
+    const directLines = directRes.addedStatLines.flatMap(s => s.lines);
     // The Adorned +100% scales 10% -> 20% and 20% Notable Effect -> 40%; CalcSetup.lua:404-407 then scales
     // the Notable grant by 1.4x: trunc(20 * 1.4) = 28% increased Critical Damage Bonus!
     expect(directLines).toContain('28% increased Critical Damage Bonus');
@@ -652,7 +652,7 @@ describe('evaluateRadiusAndDistanceJewels', () => {
       active,
       0,
     );
-    expect(preScaledRes.addedStatLines[0]!.lines).toEqual(directLines);
+    expect(preScaledRes.addedStatLines.flatMap(s => s.lines)).toEqual(directLines);
   });
 
   it('evaluates PoE 1 Transcendent Flesh / Mind per-attribute Allocated and Unallocated radius modifiers', () => {
@@ -1041,6 +1041,50 @@ describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives',
     expect(uhLines).toEqual(['+8 to Strength', '+8 to Strength']);
   });
 
+  it('suppresses pre-conquest Time-Lost deltas while preserving radius grants', () => {
+    const tree: PassiveTreeData = {
+      game: 'poe2',
+      version: '0_5',
+      classStartNodeIds: { Witch: 1 },
+      nodes: {
+        1: mkNode(1, 'Start', 'start', 0, 0),
+        2: mkNode(2, 'Jewel Socket', 'jewel', 0, 0),
+        3: mkNode(3, 'Jewel Socket', 'jewel', 100, 0),
+        4: mkNode(4, 'Life', 'small', 200, 0, ['+40 to maximum Life']),
+      },
+    };
+    const previous = getTreeForGame('poe2', tree.version);
+    const hate = mkItem({
+      id: 'hate', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      explicits: ['Glorifying the defilement of 4575 souls in tribute to Amanamu', 'Passives in radius are Conquered by the Abyssals'],
+    });
+    const timeLost = mkItem({
+      id: 'time-lost', name: 'Time-Lost Sapphire', baseName: 'Time-Lost Sapphire',
+      explicits: ['50% increased Effect of Small Passive Skills in Radius'],
+    });
+    const build = mkBuild({
+      level: 13, classId: 'Witch', ascendancyId: '',
+      config: { ...mkBuild().config, customMods: '-16 to maximum Life' },
+      items: { [hate.id]: hate, [timeLost.id]: timeLost },
+      tree: { title: 'Test', treeVersion: tree.version, allocatedNodeIds: [1, 2, 3, 4],
+        masteryEffects: {}, weaponSet1NodeIds: [], weaponSet2NodeIds: [], socketedJewels: { 2: hate.id, 3: timeLost.id } },
+    });
+    registerTreeData(tree);
+    try {
+      delete build.tree.socketedJewels![3];
+      const baseline = calculateBuild(build).defence.life;
+      expect(baseline).toBe(200);
+      build.tree.socketedJewels![3] = timeLost.id;
+      expect(calculateBuild(build).defence.life).toBe(baseline);
+      timeLost.explicits.push('Small Passive Skills in Radius also grant +10 to maximum Life');
+      expect(calculateBuild(build).defence.life).toBeGreaterThan(baseline);
+      delete build.tree.socketedJewels![2];
+      expect(calculateBuild(build).defence.life).toBeGreaterThan(baseline + 40);
+    } finally {
+      registerTreeData(previous);
+    }
+  });
+
   it('scales PoE 2 Time-Lost Notable grants (including overlapping jewels) and base crit decimals (Struck Through +1% -> +0.22%)', () => {
     const tree: PassiveTreeData = {
       game: 'poe2',
@@ -1083,7 +1127,7 @@ describe('PoE 2 The Adorned Sinister Sockets & Undying Hate Conquered Passives',
       new Set([1, 32763, 61834, 39369]),
       1,
     );
-    const linesA = res.addedStatLines.find((s) => s.source.includes('Brood Spark'))?.lines ?? [];
+    const linesA = res.addedStatLines.filter((s) => s.source.includes('Brood Spark')).flatMap(s => s.lines);
     const linesB = res.addedStatLines.find((s) => s.source.includes('Rapture Shard'))?.lines ?? [];
     // 12 * 1.22 = 14.64 -> 14% on BOTH Brood Spark and overlapping Rapture Shard!
     expect(linesA).toContain('14% increased Critical Damage Bonus for Attack Damage');

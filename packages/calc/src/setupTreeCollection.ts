@@ -411,9 +411,11 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     suppressedNodeIds: build.game === 'poe1' ? radiusJewelEval.suppressedNodeIds : undefined,
     grantedNodeIds,
   });
+  const suppressedPassiveNodeIds = new Set([...radiusJewelEval.suppressedNodeIds, ...timelessEval.suppressedNodeIds]);
   const tattooEval = evaluateTattoosAndRunegrafts(build, tree, activeTreeNodes, {
     socketedJewels: activeSocketedJewels,
     skipNativelyParsedRunegraftStats: true,
+    suppressedNodeIds: suppressedPassiveNodeIds,
   });
 
   const allAllocatedNodeDefs = [
@@ -952,6 +954,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   }
   for (const entry of radiusJewelEval.addedStatLines) {
     if (instinctSources.has(entry.source)) continue;
+    if (entry.isPreConquestEffectDelta && entry.nodeId !== undefined && suppressedPassiveNodeIds.has(entry.nodeId)) continue;
     db.addMods(parseModLines(entry.lines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
   }
   if (radiusJewelEval.addedMods.length > 0) {

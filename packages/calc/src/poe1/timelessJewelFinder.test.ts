@@ -520,6 +520,27 @@ describe('R2 Timeless shards — synthetic clean-clone coverage and optional rea
     expect(resolveTimelessJewelLutFiles({ jewelKey: 'reclaimedMalevolence', socketNodeId: socket, tree, classId: 'Witch', allocatedNodeIds: allocated })[0]).toBe('r2:abyss-zorath/ascendancy.bin');
   });
 
+  it('counts allocated Devotion-contributing notables for a pseudo-stat search', () => {
+    const [result] = searchTimelessJewelSeeds({
+      ...params('militantFaith'),
+      socketNodeId: 6230,
+      allocatedNodeIds: [6230, 1006],
+      scope: 'allocated',
+      exactSeed: 2000,
+      desiredMods: [{ modId: -4, weight: 1 }],
+    });
+    expect(result).toMatchObject({
+      totalScore: 5,
+      matchedCounts: { [-4]: 5 },
+      totalMatchedNotables: 1,
+      allocatedMatchedNotables: 1,
+    });
+    expect(result?.notableChanges).toContainEqual(expect.objectContaining({
+      nodeId: 1006,
+      stats: ['+5 to Devotion'],
+    }));
+  });
+
   it('counts total Strength, Dexterity and Devotion points and builds Devotion variants with bounded batch Trade filters', () => {
     const small = Object.values(tree.nodes).find(n => n.kind === 'small' && !n.ascendancyId && (n.x - tree.nodes[socket]!.x) ** 2 + (n.y - tree.nodes[socket]!.y) ** 2 < 1800 ** 2)!;
     for (const [key, id] of [['lethalPride', -2], ['brutalRestraint', -3], ['militantFaith', -4]] as const) {

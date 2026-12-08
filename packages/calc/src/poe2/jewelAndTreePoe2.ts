@@ -1,7 +1,7 @@
 import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import { getAscendancyStartNodeId } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
-import type { JewelRadiusLabel, RadiusAndDistanceJewelDetail } from '../jewelAndTreeSetup.js';
+import type { JewelRadiusLabel, RadiusAndDistanceJewelDetail, RadiusJewelStatLines } from '../jewelAndTreeSetup.js';
 
 function stripPobTags(line: string): string {
   return normalizeStatLineToEn(
@@ -419,7 +419,7 @@ export interface Poe2TimeLostEvalParams {
   notableEffectByNodeId: ReadonlyMap<number, number>;
   smallEffectByNodeId: ReadonlyMap<number, number>;
   globalSmallPassiveEffect: number;
-  addedStatLines: Array<{ source: string; lines: string[] }>;
+  addedStatLines: RadiusJewelStatLines[];
   details: RadiusAndDistanceJewelDetail[];
 }
 
@@ -465,31 +465,18 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
     }
   }
 
-  if (notableEffectPct > 0) {
-    const mult = 1 + notableEffectPct / 100;
-    for (const n of notables) {
-      for (const st of n.stats) {
-        const delta = scaleStatLineDeltaLocal(st, mult);
-        if (delta) lines.push(delta);
+  const source = `Radius Jewel (${nodeId}): ${jewel.name}`;
+  if (lines.length > 0) addedStatLines.push({ source, lines });
+
+  for (const [nodes, effectPct] of [[notables, notableEffectPct], [smalls, smallEffectPct]] as const) {
+    if (effectPct <= 0) continue;
+    const mult = 1 + effectPct / 100;
+    for (const n of nodes) {
+      const deltas = n.stats.map(st => scaleStatLineDeltaLocal(st, mult)).filter((delta): delta is string => Boolean(delta));
+      if (deltas.length > 0) {
+        addedStatLines.push({ source, lines: deltas, nodeId: n.id, isPreConquestEffectDelta: true });
       }
     }
-  }
-
-  if (smallEffectPct > 0) {
-    const mult = 1 + smallEffectPct / 100;
-    for (const n of smalls) {
-      for (const st of n.stats) {
-        const delta = scaleStatLineDeltaLocal(st, mult);
-        if (delta) lines.push(delta);
-      }
-    }
-  }
-
-  if (lines.length > 0) {
-    addedStatLines.push({
-      source: `Radius Jewel (${nodeId}): ${jewel.name}`,
-      lines,
-    });
   }
 
   details.push({
