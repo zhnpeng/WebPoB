@@ -18,6 +18,15 @@ to a specific slice of its official `gem-icons_64_64_BC1.dds.zst` array. Those
 entries record the upstream commit, skill ID, artwork path, and slice. No
 passive-tree assets or generated artwork are used.
 
+Image and name anchors must belong to the same table row and have equivalent
+target URLs after resolving relative links. Both colored gem classes and the
+published `gemitem` class are supported; a table boundary cannot supply a label
+for an earlier row's image. Distinct artwork URLs for one name remain ambiguous.
+Existing PoB atlas mappings in the input data directory's `gem-icons/poe2.json`
+keep their artwork preference when the upstream revision matches. The exporter
+regenerates those images from the verified upstream definitions and atlas, which
+avoids downloading equivalent mirror artwork for already-covered IDs.
+
 Export with Node.js 24+ (for Zstandard decompression):
 
 ```sh
@@ -44,8 +53,8 @@ Coverage at this export:
 
 | Game | Active | Support |
 | --- | ---: | ---: |
-| PoE 1 | 550 / 826 | 261 / 305 |
-| PoE 2 | 401 / 407 | 519 / 579 |
+| PoE 1 | 559 / 826 | 274 / 305 |
+| PoE 2 | 403 / 407 | 551 / 579 |
 
 The loader also preserves historical curated IDs used in bundled samples.
 `bundledCompatibility` reports these additional IDs separately: PoE 1 active
