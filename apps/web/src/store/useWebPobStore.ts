@@ -224,10 +224,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
   const scheduleCalc = (targetBuild: Build): Promise<void> => {
     const ticket = ++calcSeq;
+    const locale = get().locale;
     set({ calcReady: false });
-    return calculateBuildInWorker(targetBuild, get().locale)
+    return calculateBuildInWorker(targetBuild, locale)
       .then((output) => {
-        if (ticket === calcSeq) {
+        if (ticket === calcSeq && get().build === targetBuild && get().locale === locale) {
           set({ calc: output, calcReady: true });
         }
       })
@@ -267,13 +268,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     }
     persistState(nextBuild, get().locale);
     if (opts?.clearHistory) {
-      set({ build: nextBuild, past: [], future: [], canUndo: false, canRedo: false,
+      set({ build: nextBuild, calcReady: false, past: [], future: [], canUndo: false, canRedo: false,
         ...(nextBuild.id !== prevBuild.id ? { calc: createEmptyCalcOutput(nextBuild), calcReady: false } : {}) });
     } else if (opts?.recordHistory !== false) {
       const nextPast = [...get().past, prevBuild].slice(-MAX_HISTORY);
-      set({ build: nextBuild, past: nextPast, future: [], canUndo: nextPast.length > 0, canRedo: false });
+      set({ build: nextBuild, calcReady: false, past: nextPast, future: [], canUndo: nextPast.length > 0, canRedo: false });
     } else {
-      set({ build: nextBuild });
+      set({ build: nextBuild, calcReady: false });
     }
     return scheduleCalc(nextBuild);
   };
@@ -321,6 +322,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       persistState(previous, get().locale);
       set({
         build: previous,
+        calcReady: false,
         past: nextPast,
         future: nextFuture,
         canUndo: nextPast.length > 0,
@@ -338,6 +340,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       persistState(next, get().locale);
       set({
         build: next,
+        calcReady: false,
         past: nextPast,
         future: nextFuture,
         canUndo: nextPast.length > 0,
@@ -412,7 +415,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const manifest = await loadDataManifest('/data');
       const manifestFile = manifest?.games?.[game]?.i18n?.[locale];
       const loaded = await loadLocaleOverlay(game, locale, '/data', manifestFile);
-      if (loaded && get().build.game === game) {
+      if (loaded && get().build.game === game && get().locale === locale) {
         const cur = get().build;
         set({ treeRevision: get().treeRevision + 1 });
         void scheduleCalc(cur);
@@ -433,7 +436,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         ]);
         return;
       }
-      set({ dataLoading: true });
+      const activeBuild = get().build;
+      const affectsActiveBuild = activeBuild.game === game &&
+        (!treeVersionArg || activeBuild.tree.treeVersion === treeVersionArg);
+      if (affectsActiveBuild) ++calcSeq;
+      set({ dataLoading: true, ...(affectsActiveBuild ? { calcReady: false } : {}) });
       try {
         const curInitial = get().build;
         const hasSocketedJewels = Object.keys(curInitial.tree.socketedJewels ?? {}).length > 0;
@@ -464,7 +471,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             : Promise.resolve(null),
         ]);
         const cur = get().build;
-        if (cur.game === game) {
+        if (cur.game === game && (!treeVersionArg || cur.tree.treeVersion === treeVersionArg)) {
           // If current build is a sample build created before official tree loaded, upgrade to official sample path
           const isStarterSample =
             (cur.id === 'sample-poe1-arc' || cur.id === 'sample-poe2-spark') &&
@@ -539,7 +546,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     setLocale: (locale) => {
       syncDocumentLang(locale);
       persistState(get().build, locale);
-      set({ locale });
+      set({ locale, calcReady: false });
+      void scheduleCalc(get().build);
       if (locale === 'zh-TW') {
         void get().ensureLocaleOverlayLoaded(get().build.game, locale);
       }
@@ -632,7 +640,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const snapshotBuild = get().build;
       if (snapshotBuild.skills.length === 0) return null;
       const startSeq = calcSeq;
-      const picked = await pickBestSkillInWorker(snapshotBuild, get().locale);
+      let picked: BestDpsSkillSelection;
+      try {
+        picked = await pickBestSkillInWorker(snapshotBuild, get().locale);
+      } catch (err) {
+        console.warn('[WebPoB] Auto-pick highest DPS skill failed:', err);
+        return null;
+      }
       const latest = get().build;
       if (latest !== snapshotBuild || calcSeq !== startSeq) return null;
       if (picked.changed && picked.totalDps > 0) {
