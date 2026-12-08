@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   build: undefined as unknown as Build,
   calc: { offence: { fullDps: 0 } } as unknown as CalcOutput,
   calcReady: false,
+  dataLoading: false,
   updateConfig: vi.fn(),
   transformBuild: vi.fn(),
   setBuildMeta: vi.fn(),
@@ -28,6 +29,8 @@ describe('combat and GitHub copy in all supported locales', () => {
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('shows the Spirit budget, overflow guidance and localized generic skill costs in %s', locale => {
     const original = getGemsForGame('poe2');
     const previousCalc = state.calc;
+    const previousReady = state.calcReady;
+    const previousLoading = state.dataLoading;
     setRegisteredGems('poe2', [...original, { ...original[0]!, id: 'poe2_ghostdance', category: 'active',
       name: { en: 'Ghost Dance', zh: '鬼魂之舞', zhTw: '鬼魂之舞' }, tags: ['Persistent'], spiritReservation: 30 }]);
     try {
@@ -54,13 +57,34 @@ describe('combat and GitHub copy in all supported locales', () => {
       expect(renderToStaticMarkup(createElement(SkillsTab))).toContain(locale === 'en' ? '93 Spirit' : '93 精魂');
       const sidebarCalc = calculateBuild(state.build);
       state.calc = { ...sidebarCalc, defence: { ...sidebarCalc.defence, spirit: 165, spiritReserved: 165, spiritUnreserved: -93 } };
+      state.calcReady = true;
+      state.dataLoading = false;
       const sidebar = renderToStaticMarkup(createElement(SidebarStats));
       expect(sidebar).toContain(locale === 'en' ? 'Reserved 258 (156%)' : '保留 258 (156%)');
       expect(sidebar).not.toContain('width:156%');
       expect(sidebar).toContain('width:100%');
       state.build.skills[0]!.gems[0]!.enabled = false;
       expect(renderToStaticMarkup(createElement(ConfigTab))).toContain(locale === 'en' ? 'Off (30 Spirit)' : locale === 'zh-CN' ? '未开启 (30 精魂)' : '未開啟 (30 精魂)');
-    } finally { setRegisteredGems('poe2', original); state.calc = previousCalc; }
+    } finally { setRegisteredGems('poe2', original); state.calc = previousCalc; state.calcReady = previousReady; state.dataLoading = previousLoading; }
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('withholds stale sidebar values while pending or loading and restores settled values in %s', locale => {
+    const previous = { ...state };
+    try {
+      state.locale = locale;
+      state.build = createSamplePoe2Build();
+      state.calc = calculateBuild(state.build);
+      state.calc.defence.life = 987654321;
+      for (const [calcReady, dataLoading] of [[false, false], [true, true], [false, true]]) {
+        state.calcReady = calcReady!; state.dataLoading = dataLoading!;
+        const pending = renderToStaticMarkup(createElement(SidebarStats));
+        expect(pending).toContain('role="status"');
+        expect(pending).not.toContain('987');
+        expect(pending).not.toContain('Copy Stats');
+      }
+      state.calcReady = true; state.dataLoading = false;
+      expect(renderToStaticMarkup(createElement(SidebarStats))).toContain('987,654,321');
+    } finally { Object.assign(state, previous); }
   });
 
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders real over-reserved Spirit diagnostics matching sidebar demanded Spirit in %s', locale => {

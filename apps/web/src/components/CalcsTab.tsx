@@ -20,7 +20,7 @@ import {
   type ModType,
   type UnparsedModCategory,
 } from '@webpob/core';
-import { getSampleBuild, getTreeForGame } from '@webpob/data';
+import { getTreeForGame } from '@webpob/data';
 import { DAMAGE_TYPE_LABELS, getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
@@ -32,8 +32,8 @@ import {
   localizeBreakdownValue,
   type BreakdownSourceCategory,
 } from '../utils/breakdownSourceLabel';
-import { listSavedBuilds, type SavedBuildRecord } from '../storage/buildLibrary';
-import { calculateBatchInWorker, calculateBuildInWorker } from '../workers/calcWorkerClient';
+import { useBuildInspector } from './BuildInspector';
+import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 
 const DMG_COLOR: Record<string, string> = {
   Physical: 'text-zinc-200',
@@ -68,7 +68,9 @@ const DAMAGE_COMPOSITION_ORDER: DamageType[] = [
 ];
 
 export function CalcsTab() {
-  const { locale, build, calc } = useWebPobStore();
+  const { locale, build, calc, calcReady, dataLoading, treeRevision, setActiveTab } = useWebPobStore();
+  const ready = calcReady && !dataLoading;
+  const inspect = useBuildInspector();
   const { offence, defence } = calc;
   const [breakdownFilter, setBreakdownFilter] = useState<'all' | 'offence' | 'defence'>('all');
   const [selectedLabel, setSelectedLabel] = useState<string>('');
@@ -76,57 +78,14 @@ export function CalcsTab() {
   const [sourceCategoryFilter, setSourceCategoryFilter] = useState<'all' | BreakdownSourceCategory>('all');
   const [sortSourcesByImpact, setSortSourcesByImpact] = useState(true);
   const breakdownSectionRef = useRef<HTMLDivElement | null>(null);
-  const [savedBuilds, setSavedBuilds] = useState<SavedBuildRecord[]>([]);
-  const [compareId, setCompareId] = useState<string>('sample_current_game');
   const [curveMode, setCurveMode] = useState<'gem' | 'char'>('gem');
   const [unparsedFilter, setUnparsedFilter] = useState<'all' | UnparsedModCategory>('all');
   const [unparsedExpanded, setUnparsedExpanded] = useState(true);
   const [copiedUnparsed, setCopiedUnparsed] = useState(false);
 
-  useEffect(() => {
-    void listSavedBuilds().then(setSavedBuilds);
-  }, [build.id]);
-
-  const compareTargets = useMemo(() => {
-    const sample = getSampleBuild(build.game);
-    const list: Array<{ id: string; label: string; build: Build }> = [
-      {
-        id: 'sample_current_game',
-        label:
-          uiText(locale, `官方默认示例 (${sample.name})`, `Default Sample (${sample.name})`),
-        build: sample,
-      },
-      ...savedBuilds.map((r) => ({
-        id: r.id,
-        label: `${r.name} (Lv.${r.level} ${r.classId})`,
-        build: r.build,
-      })),
-    ];
-    return list;
-  }, [build.game, savedBuilds, locale]);
-
-  const comparedTarget = compareTargets.find((c) => c.id === compareId) ?? compareTargets[0];
-  const [comparedCalc, setComparedCalc] = useState<CalcOutput | null>(null);
-  useEffect(() => {
-    if (!comparedTarget) {
-      setComparedCalc(null);
-      return;
-    }
-    let cancelled = false;
-    void calculateBuildInWorker(comparedTarget.build, locale)
-      .then((res) => {
-        if (!cancelled) setComparedCalc(res);
-      })
-      .catch(() => {
-        if (!cancelled) setComparedCalc(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [comparedTarget, locale]);
-
   // Live Quick Scenario What-If Analysis (Flasks, Charges, Pinnacle Boss, +2 Gem Level, Shock/Onslaught)
   const [scenarioOutputs, setScenarioOutputs] = useState<Record<string, CalcOutput>>({});
+  const [scenarioContext, setScenarioContext] = useState<{ build: Build; locale: string; revision: number } | null>(null);
   const scenarioDefs = useMemo(() => {
     const allFlaskSlots = (['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] as const).reduce(
       (acc, slot) => {
@@ -232,10 +191,11 @@ export function CalcsTab() {
 
   useEffect(() => {
     let cancelled = false;
-    const batch = scenarioDefs.map((sc) => ({ key: sc.id, build: sc.mutate(build) }));
+    if (!ready) return;
+    const batch = [{ key: '__baseline', build }, ...scenarioDefs.map((sc) => ({ key: sc.id, build: sc.mutate(build) }))];
     void calculateBatchInWorker(batch, locale)
       .then((res) => {
-        if (!cancelled) setScenarioOutputs(res);
+        if (!cancelled) { setScenarioOutputs(res); setScenarioContext({ build, locale, revision: treeRevision }); }
       })
       .catch(() => {
         if (!cancelled) setScenarioOutputs({});
@@ -243,13 +203,15 @@ export function CalcsTab() {
     return () => {
       cancelled = true;
     };
-  }, [build, scenarioDefs, locale]);
+  }, [build, scenarioDefs, locale, ready, treeRevision]);
 
   const scenarioRows = useMemo(() => {
-    const baseDps = calc.offence.fullDps ?? calc.offence.totalDps;
-    const baseEhp = calc.defence.effectiveHitPool;
+    if (!ready || scenarioContext?.build !== build || scenarioContext.locale !== locale || scenarioContext.revision !== treeRevision || !scenarioOutputs.__baseline) return [];
+    const baseline = scenarioOutputs.__baseline;
+    const baseDps = baseline.offence.fullDps ?? baseline.offence.totalDps;
+    const baseEhp = baseline.defence.effectiveHitPool;
     return scenarioDefs.map((sc) => {
-      const res = scenarioOutputs[sc.id] ?? calc;
+      const res = scenarioOutputs[sc.id]!;
       const nextDps = res.offence.fullDps ?? res.offence.totalDps;
       const nextEhp = res.defence.effectiveHitPool;
       const dpsDelta = nextDps - baseDps;
@@ -265,13 +227,15 @@ export function CalcsTab() {
         ehpPct,
       };
     });
-  }, [scenarioDefs, scenarioOutputs, calc, locale]);
+  }, [scenarioDefs, scenarioOutputs, build, locale, ready, scenarioContext, treeRevision]);
 
   // Live Character Level (60->100) & Main Gem Level (18->30) Progression Curve
   const [progressionOutputs, setProgressionOutputs] = useState<Record<string, CalcOutput>>({});
+  const [progressionContext, setProgressionContext] = useState<{ build: Build; locale: string; mode: string; revision: number } | null>(null);
   useEffect(() => {
     let cancelled = false;
-    const batch: Array<{ key: string; build: Build }> = [];
+    if (!ready) return;
+    const batch: Array<{ key: string; build: Build }> = [{ key: '__baseline', build }];
     if (curveMode === 'char') {
       for (const lv of [60, 70, 80, 90, 95, 100]) {
         batch.push({ key: `Lv.${lv}`, build: { ...build, level: lv } });
@@ -297,7 +261,7 @@ export function CalcsTab() {
     }
     void calculateBatchInWorker(batch, locale)
       .then((res) => {
-        if (!cancelled) setProgressionOutputs(res);
+        if (!cancelled) { setProgressionOutputs(res); setProgressionContext({ build, locale, mode: curveMode, revision: treeRevision }); }
       })
       .catch(() => {
         if (!cancelled) setProgressionOutputs({});
@@ -305,16 +269,18 @@ export function CalcsTab() {
     return () => {
       cancelled = true;
     };
-  }, [build, curveMode, locale]);
+  }, [build, curveMode, locale, ready, treeRevision]);
 
   const progressionRows = useMemo(() => {
-    const baseDps = calc.offence.fullDps ?? calc.offence.totalDps;
-    const baseEhp = calc.defence.effectiveHitPool;
+    if (!ready || progressionContext?.build !== build || progressionContext.locale !== locale || progressionContext.mode !== curveMode || progressionContext.revision !== treeRevision || !progressionOutputs.__baseline) return [];
+    const baseline = progressionOutputs.__baseline;
+    const baseDps = baseline.offence.fullDps ?? baseline.offence.totalDps;
+    const baseEhp = baseline.defence.effectiveHitPool;
     if (curveMode === 'char') {
       const levels = [60, 70, 80, 90, 95, 100];
       return levels.map((lv) => {
         const key = `Lv.${lv}`;
-        const res = progressionOutputs[key] ?? calc;
+        const res = progressionOutputs[key]!;
         const dps = res.offence.fullDps ?? res.offence.totalDps;
         const pct = baseDps > 0 ? ((dps - baseDps) / baseDps) * 100 : 0;
         const ehp = res.defence.effectiveHitPool;
@@ -335,7 +301,7 @@ export function CalcsTab() {
     const curGemLv = calc.offence.mainSkillBaseLevel ?? mainGroup?.gems[0]?.level ?? 20;
     return gemLevels.map((glv) => {
       const key = `Gem ${glv}`;
-      const res = progressionOutputs[key] ?? calc;
+      const res = progressionOutputs[key]!;
       const dps = res.offence.fullDps ?? res.offence.totalDps;
       const pct = baseDps > 0 ? ((dps - baseDps) / baseDps) * 100 : 0;
       const ehp = res.defence.effectiveHitPool;
@@ -350,7 +316,7 @@ export function CalcsTab() {
         ehpPct: baseEhp > 0 ? ((ehp - baseEhp) / baseEhp) * 100 : 0,
       };
     });
-  }, [build, calc, curveMode, progressionOutputs]);
+  }, [build, calc, curveMode, progressionOutputs, ready, locale, progressionContext, treeRevision]);
 
   const maxProgressionDps = Math.max(1, ...progressionRows.map((r) => r.dps));
   const maxProgressionEhp = Math.max(1, ...progressionRows.map((r) => r.ehp));
@@ -371,7 +337,7 @@ export function CalcsTab() {
   );
   const defenceBreakdownCount = calc.breakdowns.length - offenceBreakdownCount;
   const selectedRow =
-    filteredBreakdowns.find((r) => r.label === selectedLabel) ?? filteredBreakdowns[0];
+    selectedLabel ? filteredBreakdowns.find((r) => r.label === selectedLabel) : filteredBreakdowns[0];
 
   useEffect(() => {
     setSourceTypeFilter('all');
@@ -588,6 +554,8 @@ export function CalcsTab() {
       })),
     [defence, locale],
   );
+
+  if (!ready) return <div className="experience-page" role="status">{uiText(locale, '等待当前数据与计算完成…', 'Waiting for current data and calculation…', '等待目前資料與計算完成…')}</div>;
 
   return (
     <div className="h-full overflow-y-auto p-5 space-y-5">
@@ -1021,6 +989,7 @@ export function CalcsTab() {
                 </span>
               )}
             </h3>
+            {selectedRow && <button type="button" className="experience-button" data-testid="calcs-open-inspector" onClick={() => inspect(selectedRow.label)}>{uiText(locale, '打开来源检查器', 'Open source inspector', '開啟來源檢查器')}</button>}
             {selectedRow && selectedRow.sources.length > 1 && (
               <button
                 type="button"
@@ -1623,13 +1592,13 @@ export function CalcsTab() {
                 {cov.unparsedMods.length === 0
                   ? uiText(
                       locale,
-                      '当前构筑中已扫描的装备、天赋树、珠宝、激活药剂与自定义词缀均已纳入计算引擎。',
-                      'All scanned item, passive tree, jewel, active flask, and custom modifiers in this build are modeled by the engine.',
+                      '当前扫描未发现未知词缀；识别文本不代表所有机制均已完整计算，扫描范围也可能有限。',
+                      'No unknown modifiers were found in this scan. Text recognition does not establish complete mechanic support or complete scan scope.',
                     )
                   : uiText(
                       locale,
-                      `检测到 ${cov.unparsedMods.length} 条尚未被计算引擎建模的特殊/机制词缀；它们暂不计入面板 DPS/EHP，供核对参考。`,
-                      `${cov.unparsedMods.length} modifier line(s) are not yet modeled by the engine and are excluded from DPS/EHP estimates.`,
+                      `扫描发现 ${cov.unparsedMods.length} 条未识别词缀；请核对其来源和机制支持，避免将解析率视作准确率。`,
+                      `The scan found ${cov.unparsedMods.length} unrecognized line(s). Review their sources and mechanic support; parser recognition is not an accuracy score.`,
                     )}
               </p>
             </div>
@@ -1698,86 +1667,7 @@ export function CalcsTab() {
         );
       })()}
 
-      {/* Side-by-Side Build Compare (Current vs Saved Library / Baseline) */}
-      {comparedCalc && comparedTarget && (
-        <div className="pob-panel rounded-lg p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
-            <h3 className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
-              <GitCompare className="w-4 h-4 text-sky-400" />
-              {uiText(locale, 'BD 属性对比 (当前构筑 vs 对比目标)', 'Build Compare (Current vs Target)')}
-            </h3>
-            <select
-              value={comparedTarget.id}
-              onChange={(e) => setCompareId(e.target.value)}
-              className="pob-input rounded px-2.5 py-1 text-xs"
-            >
-              {compareTargets.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="border-b border-[#242a3c] text-zinc-400">
-                  <th className="py-1.5">{uiText(locale, '核心指标', 'Metric')}</th>
-                  <th className="py-1.5 text-right">{uiText(locale, '对比基准', 'Baseline')}</th>
-                  <th className="py-1.5 text-right">{uiText(locale, '当前 BD', 'Current')}</th>
-                  <th className="py-1.5 text-right">{uiText(locale, '差值 (Δ)', 'Delta (Δ)')}</th>
-                </tr>
-              </thead>
-              <tbody className="font-mono">
-                {(
-                  [
-                    [uiText(locale, '总 DPS', 'Total DPS'), comparedCalc.offence.totalDps, calc.offence.totalDps, false],
-                    [uiText(locale, '击中 DPS', 'Hit DPS'), comparedCalc.offence.hitDps, calc.offence.hitDps, false],
-                    [uiText(locale, '攻击/施法速度', 'Speed (/s)'), comparedCalc.offence.speed, calc.offence.speed, true],
-                    [uiText(locale, '暴击率 (%)', 'Crit Chance (%)'), comparedCalc.offence.critChance, calc.offence.critChance, true],
-                    [uiText(locale, '最大生命', 'Maximum Life'), comparedCalc.defence.life, calc.defence.life, false],
-                    [uiText(locale, '最大能量护盾', 'Energy Shield'), comparedCalc.defence.energyShield, calc.defence.energyShield, false],
-                    [uiText(locale, '有效生命池 (EHP)', 'Effective Hit Pool'), comparedCalc.defence.effectiveHitPool, calc.defence.effectiveHitPool, false],
-                    [uiText(locale, '护甲', 'Armour'), comparedCalc.defence.armour, calc.defence.armour, false],
-                    [uiText(locale, '闪避值', 'Evasion'), comparedCalc.defence.evasion, calc.defence.evasion, false],
-                    [uiText(locale, '物理最大承伤', 'Max Phys Hit'), comparedCalc.defence.maxPhysHitTaken, calc.defence.maxPhysHitTaken, false],
-                    [uiText(locale, '元素最大承伤', 'Max Ele Hit'), comparedCalc.defence.maxEleHitTaken, calc.defence.maxEleHitTaken, false],
-                  ] as Array<[string, number, number, boolean]>
-                ).map(([label, baseVal, curVal, isFloat]) => {
-                  const diff = curVal - baseVal;
-                  const pct = baseVal > 0 ? (diff / baseVal) * 100 : curVal > 0 ? 100 : 0;
-                  const fmt = (v: number) =>
-                    isFloat ? v.toFixed(2) : Math.round(v).toLocaleString();
-                  const color =
-                    Math.abs(diff) < 0.01
-                      ? 'text-zinc-500'
-                      : diff > 0
-                        ? 'text-emerald-400'
-                        : 'text-rose-400';
-                  return (
-                    <tr key={label} className="border-b border-[#1b2030]">
-                      <td className="py-1.5 font-sans text-zinc-200">{label}</td>
-                      <td className="py-1.5 text-right text-zinc-400">{fmt(baseVal)}</td>
-                      <td className="py-1.5 text-right font-semibold text-zinc-100">{fmt(curVal)}</td>
-                      <td className={`py-1.5 text-right font-semibold ${color}`}>
-                        {diff > 0 ? '+' : ''}
-                        {fmt(diff)}
-                        {Math.abs(diff) >= 0.01 && (
-                          <span className="text-[10px] opacity-80 ml-1">
-                            ({pct > 0 ? '+' : ''}
-                            {pct.toFixed(1)}%)
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      <button type="button" className="experience-button" onClick={() => setActiveTab('compare')}><GitCompare size={16} />{uiText(locale, '打开只读参考对比', 'Open reference comparison', '開啟唯讀參考對比')}</button>
     </div>
   );
 }
