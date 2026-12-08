@@ -50,6 +50,8 @@ import {
   evaluateRadiusAndDistanceJewels,
   prunePoe2OrphanAllocations,
   resolveActiveSocketedJewels,
+  getJewelRadiusPx,
+  resolveJewelRadiusLabel,
   scaleJewelModLines,
 } from './jewelAndTreeSetup.js';
 import { resolveItemEffectiveStats } from './localItem.js';
@@ -62,6 +64,10 @@ import {
   evaluateTimelessJewels,
   resolvePoe2ItemLocalRuneLines,
 } from './timelessAndTattooRuntime.js';
+
+import { filterActiveHistoricJewels, parseTimelessJewel } from './timelessTreeRuntime.js';
+import { stripPobTags } from './timelessRuntimeHelpers.js';
+export { filterActiveHistoricJewels };
 
 export interface SetupTreeCollectionInput {
   build: Build;
@@ -300,7 +306,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     prunePoe2OrphanAllocations(build, tree, activeTreeNodes);
   }
   const anointNodes = collectAllocatedAnointNodes(build, tree, activeTreeNodes);
-  const activeSocketedJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
+  const activeSocketedJewels = filterActiveHistoricJewels(resolveActiveSocketedJewels(build, tree, activeTreeNodes), build.game);
   const allJewelItems = activeSocketedJewels.map((j) => j.jewel);
   const clusterEval =
     build.game === 'poe1'
@@ -376,6 +382,25 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     timelessDataset,
     getTimelessLutBuffer,
   );
+  // Unnatural Instinct grants conquered passives through the same Timeless evaluation
+  // as allocated nodes. Replace its original synthetic grants with the surviving base stats.
+  const grantedNodeIds = new Set<number>();
+  const instinctSources = new Set<string>();
+  if (build.game === 'poe1' && activeSocketedJewels.some(({ jewel }) => parseTimelessJewel(jewel, build.game))) {
+    for (const { nodeId, jewel } of scaledRadiusJewels) {
+      const socket = tree.nodes[nodeId];
+      if (!socket || ![...jewel.implicits, ...jewel.explicits].some(line =>
+        /^Grants all bonuses of Unallocated Small Passive Skills in Radius$/i.test(stripPobTags(line)))) continue;
+      instinctSources.add(`Unnatural Instinct (${nodeId}): ${jewel.name}`);
+      const radius = getJewelRadiusPx(resolveJewelRadiusLabel(jewel, build.game), build.game, tree.version);
+      for (const node of Object.values(tree.nodes)) {
+        if (node.kind === 'small' && !node.ascendancyId && !activeTreeNodesForRadius.has(node.id) &&
+          (node.x - socket.x) ** 2 + (node.y - socket.y) ** 2 <= radius ** 2) {
+          grantedNodeIds.add(node.id);
+        }
+      }
+    }
+  }
   const timelessEval = evaluateTimelessJewels(activeSocketedJewels, tree,
     build.game === 'poe1' ? activeTreeNodesForRadius : activeTreeNodes, {
     game: build.game,
@@ -383,6 +408,8 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     useOfficialSmallNodeRules: Boolean(timelessDataset),
     classId: build.classId,
     ascendancyId: build.ascendancyId,
+    suppressedNodeIds: build.game === 'poe1' ? radiusJewelEval.suppressedNodeIds : undefined,
+    grantedNodeIds,
   });
   const tattooEval = evaluateTattoosAndRunegrafts(build, tree, activeTreeNodes, {
     socketedJewels: activeSocketedJewels,
@@ -917,11 +944,18 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   }
 
   // Radius & Distance Jewel synthetic grants (Time-Lost, Against the Darkness, Light of Meaning, Might of the Meek, Split Personality, Attr Conversion)
+  for (const id of grantedNodeIds) {
+    if (timelessEval.suppressedNodeIds.has(id)) continue;
+    const override = hydratedNodeOverrides[id]?.stats;
+    const lines = override?.length ? override : tree.nodes[id]!.stats;
+    db.addMods(parseModLines(lines, 'Unnatural Instinct'));
+  }
   for (const entry of radiusJewelEval.addedStatLines) {
+    if (instinctSources.has(entry.source)) continue;
     db.addMods(parseModLines(entry.lines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
   }
   if (radiusJewelEval.addedMods.length > 0) {
-    db.addMods(radiusJewelEval.addedMods);
+    db.addMods(radiusJewelEval.addedMods.filter(mod => !instinctSources.has(mod.source ?? '')));
   }
   // Timeless Jewel synthetic grants & Conqueror Keystones + Tattoos & Runegrafts
   for (const entry of timelessEval.addedStatLines) {

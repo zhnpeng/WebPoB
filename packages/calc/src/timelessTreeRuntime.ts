@@ -669,6 +669,23 @@ function evaluateDevotionLine(
  * `Brutal Restraint`, `Militant Faith`, `Elegant Hubris`, `Heroic Tragedy`, `Undying Hate`)
  * across both PoE 1 (`Large = 1800px`) and PoE 2 (`Very Large = 1800px`).
  */
+export function filterActiveHistoricJewels<T extends { nodeId: number; jewel: Item }>(
+  jewels: ReadonlyArray<T>,
+  game: GameId,
+): T[] {
+  let historicActive = false;
+  return jewels.filter(({ jewel }) => {
+    if (game !== 'poe1') return true;
+    const historic = parseTimelessJewel(jewel, game) !== null ||
+      /(?:^|\n)Limited to: 1 Historic(?:\r?\n|$)/i.test(jewel.rawText ?? '') ||
+      [...jewel.implicits, ...jewel.explicits].some(line => /^Limited to: 1 Historic$/i.test(line.trim()));
+    if (!historic) return true;
+    if (historicActive) return false;
+    historicActive = true;
+    return true;
+  });
+}
+
 export function evaluateTimelessJewels(
   jewels: ReadonlyArray<{ nodeId: number; jewel: Item }>,
   tree: PassiveTreeData,
@@ -694,8 +711,13 @@ export function evaluateTimelessJewels(
   let totalDevotion = 0;
 
   const appliedKeystoneNames = new Set<string>();
+  const effectiveNodes = new Set([...activeTreeNodes, ...(options?.grantedNodeIds ?? [])]);
+  for (const id of options?.suppressedNodeIds ?? []) effectiveNodes.delete(id);
 
-  for (const { nodeId, jewel } of jewels) {
+  const activeJewels = game === "poe1"
+    ? filterActiveHistoricJewels(jewels.filter(({ nodeId }) => tree.nodes[nodeId] && activeTreeNodes.has(nodeId)), game)
+    : jewels;
+  for (const { nodeId, jewel } of activeJewels) {
     const parsed = parseTimelessJewel(jewel, game);
     if (!parsed) continue;
 
@@ -704,11 +726,11 @@ export function evaluateTimelessJewels(
 
     const radiusPx = getJewelRadiusPx(parsed.radiusLabel, game, tree.version);
     const abyssal = game === 'poe1' && ['Festering Vengeance', 'Extinguishing Grasp', 'Baleful Dominion', 'Destructive Aspiration', 'Reclaimed Malevolence'].includes(parsed.jewelType);
-    const affected = abyssal ? lutLookup?.affectedNodes?.(parsed.jewelType, parsed.seed, nodeId, tree, activeTreeNodes, options?.classId, options?.ascendancyId) ?? [] : [];
-    const inRadius = abyssal ? affected.filter(id => activeTreeNodes.has(id)).map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)) : getAllocatedNodesInRadius(
+    const affected = abyssal ? lutLookup?.affectedNodes?.(parsed.jewelType, parsed.seed, nodeId, tree, activeTreeNodes, options?.classId, options?.ascendancyId, { requireAllocatedPath: true }) ?? [] : [];
+    const inRadius = abyssal ? affected.filter(id => effectiveNodes.has(id)).map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)) : getAllocatedNodesInRadius(
       socketNode,
       tree,
-      activeTreeNodes,
+      effectiveNodes,
       radiusPx,
       true,
     );

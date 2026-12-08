@@ -2,6 +2,7 @@ import type { Build, PassiveNode, PassiveTreeData } from '@webpob/core';
 import {
   createBinaryDatasetTimelessLutLookup,
   getJewelRadiusPx,
+  filterActiveHistoricJewels,
   parseTimelessJewel,
   resolveActiveSocketedJewels,
   resolveTimelessJewelLutFiles,
@@ -628,7 +629,7 @@ export function collectPoe1TimelessLutFilesForBuild(
 ): string[] {
   const files = new Set<string>();
   const activeTreeNodes = resolvePoe1ActiveTreeNodes(build);
-  const activeJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
+  const activeJewels = filterActiveHistoricJewels(resolveActiveSocketedJewels(build, tree, activeTreeNodes), build.game);
   for (const { nodeId: socketNodeId, jewel } of activeJewels) {
     if (!Number.isFinite(socketNodeId) || !tree.nodes[socketNodeId]) continue;
     const parsed = parseTimelessJewel(jewel, 'poe1');
@@ -663,7 +664,7 @@ export function buildPoe1TimelessNodeAnnotations(
   if (build.game !== 'poe1') return map;
 
   const activeTreeNodes = resolvePoe1ActiveTreeNodes(build);
-  const activeJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
+  const activeJewels = filterActiveHistoricJewels(resolveActiveSocketedJewels(build, tree, activeTreeNodes), build.game);
   if (activeJewels.length === 0) return map;
 
   const timelessData = getTimelessJewelData('poe1');
@@ -702,6 +703,7 @@ export function buildPoe1TimelessNodeAnnotations(
             allocatedSet,
             build.classId,
             build.ascendancyId,
+            { requireAllocatedPath: true },
           ) ?? []
         )
           .map((id) => tree.nodes[id])
