@@ -749,14 +749,21 @@ export function filterActiveHistoricJewels<T extends { nodeId: number; jewel: It
 ): T[] {
   let historicActive = false;
   return jewels.filter(({ jewel }) => {
-    const historic = parseEquippedTimelessJewel(jewel, game, true) !== null ||
-      /^(?:Timeless Jewel|永恒珠宝|永恆珠寶)$/i.test(jewel.baseName.trim()) ||
-      /^(?:致命的骄傲|致命骄傲|致命的驕傲|致命驕傲|永恒珠宝|永恆珠寶|英雄悲剧|英雄悲劇|不朽恨意)$/.test(jewel.name.trim()) ||
-      [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ""].some(text =>
-        text.split(/\r?\n/).some(line =>
-          /^(?:(?:Limited to\s*[:：]\s*1\s*)?Historic|(?:[仅僅]限\s*[:：]\s*1\s*)?(?:历史|歷史))$/i.test(stripPobTags(line)),
-        ),
-      );
+    const hasExplicitHistoricLine = [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ""].some(text =>
+      text.split(/\r?\n/).some(line =>
+        /^(?:(?:Limited to\s*[:：]\s*1\s*)?Historic|(?:[仅僅]限\s*[:：]\s*1\s*)?(?:历史|歷史|史实|史實))$/i.test(stripPobTags(line)),
+      ),
+    );
+    // Vaal-bricked Rare/Magic/Normal jewels on a `Timeless Jewel` base lose `Limited to: 1 Historic`
+    // and must NOT consume the build's 1-Historic slot unless they explicitly carry a Historic line.
+    const isUniqueOrRelic =
+      jewel.rarity !== 'RARE' && jewel.rarity !== 'MAGIC' && jewel.rarity !== 'NORMAL';
+    const historic =
+      parseEquippedTimelessJewel(jewel, game, true) !== null ||
+      hasExplicitHistoricLine ||
+      (isUniqueOrRelic &&
+        (/^(?:Timeless Jewel|永恒珠宝|永恆珠寶)$/i.test(jewel.baseName.trim()) ||
+          /^(?:致命的骄傲|致命骄傲|致命的驕傲|致命驕傲|永恒珠宝|永恆珠寶|英雄悲剧|英雄悲劇|英雄的悲歌|不朽恨意|不朽之恨)$/.test(jewel.name.trim())));
     if (!historic) return true;
     if (historicActive) return false;
     historicActive = true;

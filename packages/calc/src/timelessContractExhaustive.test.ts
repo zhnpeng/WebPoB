@@ -409,5 +409,36 @@ describe('Exhaustive Dual-Game Timeless Jewel Contract & Trilingual Invariants',
     const setup = runCalcSetup(build);
     expect(setup.db.flag('BlackScytheTraining')).toBe(true);
     expect(setup.db.flag('SacrificeOfFlesh')).toBe(false);
+
+    // Vaal-bricked Rarity: RARE Timeless Jewel loses Historic and must NEVER consume the 1-Historic slot!
+    const brickedRareTimeless: Item = {
+      id: 'bricked-rare-timeless',
+      name: 'Oblivion Bliss',
+      baseName: 'Timeless Jewel',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['6% increased maximum Energy Shield', '5% increased Attack Speed'],
+      corrupted: true,
+    };
+    const uniqueHubris: Item = {
+      id: 'unique-hubris',
+      name: 'Elegant Hubris',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['Commissioned 21480 coins to commemorate Caspiro', 'Historic'],
+    };
+    const afterBricked = filterActiveHistoricJewels(
+      [
+        { nodeId: 33989, jewel: brickedRareTimeless },
+        { nodeId: 36634, jewel: uniqueHubris },
+      ],
+      'poe1',
+    );
+    expect(afterBricked).toHaveLength(2);
   });
 });
