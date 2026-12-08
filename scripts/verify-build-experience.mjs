@@ -82,11 +82,38 @@ export async function verifyBuildExperience({
       `${label}: text leak`,
     );
   };
+  const paletteSelector =
+    'input[placeholder*="command"],input[placeholder*="命令"]';
+  const blockedPalette = async (dialogSelector) => {
+    for (const modifiers of [2, 4]) {
+      await key("k", modifiers);
+      await pause(60);
+      assert.equal(
+        await cdp.evaluate(
+          `Boolean(document.querySelector(${JSON.stringify(paletteSelector)}))`,
+        ),
+        false,
+        "modal must own Ctrl/Cmd+K",
+      );
+      assert.equal(
+        await cdp.evaluate(
+          `document.querySelector(${JSON.stringify(dialogSelector)}).contains(document.activeElement)`,
+        ),
+        true,
+      );
+    }
+  };
   await wait(
     "window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__().dataLoading",
     "current calculation",
   );
-  const before = await cdp.evaluate("window.__WEBPOB_STATE__().build");
+  let before = await cdp.evaluate("window.__WEBPOB_STATE__().build");
+  // Warm the real lazy palette before testing modal policy, so a cold chunk
+  // cannot hide a competing overlay until after a short assertion window.
+  await key('k', 2);
+  await wait(`Boolean(document.querySelector(${JSON.stringify(paletteSelector)}))`, 'warm ordinary palette');
+  await key('k', 2);
+  await wait(`!document.querySelector(${JSON.stringify(paletteSelector)})`, 'ordinary palette toggles closed');
   await click('[data-testid="nav-overview"]');
   await wait(
     'Boolean(document.querySelector("[data-testid=build-overview]"))',
@@ -120,6 +147,7 @@ export async function verifyBuildExperience({
     true,
   );
   await inspect("inspector");
+  await blockedPalette('[data-testid="build-inspector"]');
   await key("Escape");
   await wait(
     '!document.querySelector("[data-testid=build-inspector]")',
@@ -170,6 +198,7 @@ export async function verifyBuildExperience({
       ),
       1,
     );
+    await blockedPalette('[role="dialog"]');
     await click('[data-testid="mobile-stats-close"]');
     await wait(
       '!document.querySelector("[role=dialog]")',
@@ -184,6 +213,10 @@ export async function verifyBuildExperience({
     await wait(
       '!document.querySelector("[role=dialog]")',
       "stats drawer closed",
+    );
+    await wait(
+      'document.activeElement?.dataset.testid === "mobile-stats"',
+      "stats Escape returns focus",
     );
   }
   await key("4");
@@ -212,6 +245,95 @@ export async function verifyBuildExperience({
       "verified matched numeric comparison",
     );
     await inspect("matched numeric reference");
+    const referenceTitle = await cdp.evaluate(
+      'document.querySelector("[data-testid=reference-result] h2").textContent',
+    );
+    const historyBefore = await cdp.evaluate(
+      "window.__WEBPOB_STATE__().history.pastCount",
+    );
+    if (viewport.mobile) {
+      await click('[data-testid="mobile-more"]');
+      await click('.experience-more [data-experience-route="items"]');
+    } else {
+      await cdp.evaluate("document.activeElement?.blur()");
+      await key("3");
+    }
+    await wait('window.__WEBPOB_STATE__().activeTab === "items"', "edit route");
+    assert.equal(
+      await cdp.evaluate(
+        'document.querySelector("[data-testid=build-compare]") === null && document.querySelector("[data-testid=reference-input]") === null',
+      ),
+      true,
+    );
+    const cloneSetSelector = 'button[title="Clone current loadout as new Item Set"],button[title="复制当前配装为新方案"],button[title="複製當前配裝為新方案"]';
+    await wait(`Boolean(document.querySelector(${JSON.stringify(cloneSetSelector)}))`, "loaded item editor");
+    await click(cloneSetSelector);
+    await wait(
+      `window.__WEBPOB_STATE__().build.itemSetCount > ${before.itemSetCount}`,
+      "equipment set edit",
+    );
+    const editedSet = await cdp.evaluate('window.__WEBPOB_STATE__().build.activeItemSetIndex');
+    const editedLevel = before.level === 100 ? 99 : before.level + 1;
+    if (viewport.mobile)
+      await click("header button[aria-expanded]:has(svg.lucide-menu)");
+    await click('header input[type="number"]');
+    await key("a", process.platform === "darwin" ? 4 : 2);
+    await cdp.send("Input.insertText", { text: String(editedLevel) });
+    await key("Tab");
+    if (viewport.mobile)
+      await click("header button[aria-expanded]:has(svg.lucide-x)");
+    await wait(
+      `window.__WEBPOB_STATE__().build.level === ${editedLevel} && window.__WEBPOB_STATE__().calcReady && !window.__WEBPOB_STATE__().dataLoading`,
+      "retained active edit",
+    );
+    if (viewport.mobile) {
+      await click('[data-testid="mobile-more"]');
+      await click('[data-testid="mobile-more-compare"]');
+    } else await click('[data-testid="nav-compare"]');
+    await wait(
+      'window.__WEBPOB_STATE__().activeTab === "compare"',
+      "return to reference",
+    );
+    assert.equal(
+      await cdp.evaluate(
+        'document.querySelector("[data-testid=reference-result] h2").textContent',
+      ),
+      referenceTitle,
+    );
+    assert.equal(
+      await cdp.evaluate(
+        'Boolean(document.querySelector("[data-testid=reference-numbers]"))',
+      ),
+      false,
+    );
+    assert.ok(
+      (await cdp.evaluate("window.__WEBPOB_STATE__().history.pastCount")) >
+        historyBefore,
+    );
+    assert.equal(await cdp.evaluate('window.__WEBPOB_STATE__().build.activeItemSetIndex'), editedSet);
+    for (const [route, shortcut] of [["skills", "2"], ["tree", "1"], ["config", "5"]]) {
+      if (viewport.mobile) {
+        await click('[data-testid="mobile-more"]');
+        await click(`.experience-more [data-experience-route="${route}"]`);
+      } else {
+        await cdp.evaluate("document.activeElement?.blur()");
+        await key(shortcut);
+      }
+      await wait(`window.__WEBPOB_STATE__().activeTab === "${route}"`, `${route} navigation`);
+      if (viewport.mobile) {
+        await click('[data-testid="mobile-more"]');
+        await click('[data-testid="mobile-more-compare"]');
+      } else await click('[data-testid="nav-compare"]');
+      await wait('window.__WEBPOB_STATE__().activeTab === "compare"', `${route} return`);
+      assert.equal(await cdp.evaluate('document.querySelector("[data-testid=reference-result] h2").textContent'), referenceTitle);
+      assert.equal(await cdp.evaluate('Boolean(document.querySelector("[data-testid=reference-numbers]"))'), false);
+    }
+    await click('[data-testid="reference-again"]');
+    await wait(
+      'Boolean(document.querySelector("[data-testid=reference-numbers]"))',
+      "fresh comparison after navigation/edit",
+    );
+    before = await cdp.evaluate("window.__WEBPOB_STATE__().build");
     await click('[data-testid="reference-clear"]');
     await click('[data-testid="reference-input"]');
     await key("a", process.platform === "darwin" ? 4 : 2);
@@ -283,12 +405,46 @@ export async function verifyBuildExperience({
       true,
     );
     await inspect("More");
+    await blockedPalette(".experience-more");
     await key("Escape");
     assert.equal(
       await cdp.evaluate("document.activeElement?.dataset.testid"),
       "mobile-more",
     );
+    await click('[data-testid="mobile-more"]');
+    await click('[data-testid="mobile-more-commands"]');
+    await wait(
+      `document.activeElement === document.querySelector(${JSON.stringify(paletteSelector)})`,
+      "More transfers input ownership to palette",
+    );
+    await cdp.send("Input.insertText", { text: "overview" });
+    assert.equal(
+      await cdp.evaluate(
+        `document.querySelector(${JSON.stringify(paletteSelector)}).value`,
+      ),
+      "overview",
+    );
+    await key("Escape");
+    await wait(
+      `!document.querySelector(${JSON.stringify(paletteSelector)})`,
+      "palette closes alone",
+    );
+    await wait(
+      'document.activeElement?.dataset.testid === "mobile-more"',
+      "palette returns focus to More",
+    );
   }
+  await cdp.evaluate("document.activeElement?.blur()");
+  await key("k", 2);
+  await wait(
+    `Boolean(document.querySelector(${JSON.stringify(paletteSelector)}))`,
+    "ordinary palette shortcut",
+  );
+  await key("k", 2);
+  await wait(
+    `!document.querySelector(${JSON.stringify(paletteSelector)})`,
+    "ordinary palette toggles closed",
+  );
   // Original shortcuts keep their meaning after adding two workspaces.
   await cdp.evaluate("document.activeElement?.blur()");
   for (const [index, tab] of [

@@ -1,6 +1,12 @@
+import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Build, CalcOutput, PassiveTreeData } from "@webpob/core";
-import { getSampleBuild, POE1_TREE, type DataManifest } from "@webpob/data";
+import {
+  getSampleBuild,
+  POE1_TREE,
+  POE2_TREE,
+  type DataManifest,
+} from "@webpob/data";
 import {
   resolveWorkerContext,
   verifiedOutputContext,
@@ -13,6 +19,7 @@ const state = vi.hoisted(() => ({
   matcher: true,
   gemsFallback: false,
   coreLoads: 0,
+  runes: true,
 }));
 vi.mock("@webpob/data", async (original) => {
   const actual = await original<typeof import("@webpob/data")>();
@@ -31,6 +38,9 @@ vi.mock("@webpob/data", async (original) => {
     ),
     loadOfficialBaseItems: vi.fn(async () => 1),
     loadOfficialClusterNotables: vi.fn(async () => 1),
+    loadOfficialPoe2Runes: vi.fn(async () =>
+      state.runes ? JSON.parse(fs.readFileSync('apps/web/public/data/poe2-runes.json', 'utf8')) : null,
+    ),
     loadOfficialStatMatcher: vi.fn(async () =>
       state.matcher ? { rules: [{}] } : null,
     ),
@@ -104,6 +114,88 @@ function fixture() {
 }
 
 describe("resolved worker data context", () => {
+  it.each([
+    { rawText: "Rune: Greater Vision Rune" },
+    { rawText: 'Rune: Fox Idol' },
+    { rawText: 'Rune: Soul Core of Azcapa' },
+    { rawText: 'Rune: X' },
+    { rawText: " Rune ： Soul Core of Azcapa\r\nRune: Fox Idol" },
+    { rawText: "Rune: Synthetic Unknown Augment" },
+    { runes: ["Soul Core of Azcapa"] },
+    { filledSocketCount: 1 },
+    { rawText: "{enchant}{rune}+20 to maximum Life" },
+    { implicits: ["+20 to maximum Life (rune)"] },
+    { explicits: ["Bonded: +20 to maximum Life"] },
+    { implicits: ["（符文）+20 最大生命"] },
+    { explicits: ["羁绊：+20 最大生命"] },
+    { explicits: ["20% increased effect of Socketed Augment Items"] },
+    { explicits: ["Idols socketed in this item gain the benefits of their Bonded modifiers"] },
+    { explicits: ["+3 to Spirit per Idol socketed in your Equipment"] },
+  ])("requires unavailable rune data for runtime augment form %j", (input) => {
+    const { build, tree, core } = fixture();
+    build.game = "poe2";
+    build.tree.treeVersion = "0_5";
+    core.manifest!.games.poe2.runes = "runes.json";
+    core.manifest!.hashes!["runes.json"] = "synthetic";
+    core.manifest!.hashes!["tree2.json"] = "synthetic";
+    core.runes = false;
+    build.equipped = { Helmet: "test" };
+    build.items = {
+      test: {
+        id: "test",
+        name: "Test",
+        baseName: "Helmet",
+        slotType: "Helmet",
+        rarity: "RARE",
+        quality: 0,
+        implicits: [],
+        explicits: [],
+        ...input,
+      },
+    };
+    const context = resolveWorkerContext(build, {
+      core,
+      gems: true,
+      tree: { ...tree, game: "poe2", version: "0_5" },
+    });
+    expect(context.assets.find((a) => a.file === "runes.json")).toMatchObject({
+      required: true,
+      status: "unavailable",
+    });
+    expect(context.reasons).toContain("REQUIRED_DATA_UNAVAILABLE");
+    expect(verifiedOutputContext({ context } as CalcOutput, build)).toBe(false);
+  });
+  it.each([
+    { rawText: "Rune: None" },
+    { runes: ["None"], filledSocketCount: 0 },
+  ])("does not require rune data for empty control %j", (input) => {
+    const { build, tree, core } = fixture();
+    build.game = "poe2";
+    build.tree.treeVersion = "0_5";
+    core.runes = false;
+    core.manifest!.games.poe2.runes = "runes.json";
+    core.manifest!.hashes!["tree2.json"] = "synthetic";
+    build.equipped = { Helmet: "test" };
+    build.items = {
+      test: {
+        id: "test",
+        name: "Test",
+        baseName: "Helmet",
+        slotType: "Helmet",
+        rarity: "RARE",
+        quality: 0,
+        implicits: [],
+        explicits: [],
+        ...input,
+      },
+    };
+    const context = resolveWorkerContext(build, {
+      core,
+      gems: true,
+      tree: { ...tree, game: "poe2", version: "0_5" },
+    });
+    expect(context.status).toBe("ready");
+  });
   it("records exact resolution with stable asset revisions and explicit optional/inapplicable data", () => {
     const { build, tree, core } = fixture();
     const context = resolveWorkerContext(build, { core, tree, gems: true });
@@ -193,6 +285,50 @@ describe("actual calc worker message publication", () => {
     await import("./calc.worker");
     return { build, host };
   }
+  it("retries null rune metadata for a raw-only PoE 2 item and publishes partial then ready", async () => {
+    const { host, build } = await worker();
+    build.game = "poe2";
+    build.tree.treeVersion = "0_5";
+    state.tree = {
+      ...POE2_TREE,
+      game: "poe2",
+      version: "0_5",
+      isOfficialFull: true,
+    };
+    state.manifest!.games.poe2.runes = "runes.json";
+    Object.assign(state.manifest!.hashes!, {
+      "tree2.json": "synthetic",
+      "runes.json": "synthetic",
+    });
+    build.equipped = { Helmet: "raw-rune" };
+    build.items = {
+      "raw-rune": {
+        id: "raw-rune",
+        name: "Test",
+        baseName: "Helmet",
+        slotType: "Helmet",
+        rarity: "RARE",
+        quality: 0,
+        implicits: [],
+        explicits: [],
+        rawText: "Rune: Greater Vision Rune",
+      },
+    };
+    state.runes = false;
+    await host.onmessage!({
+      data: { type: "CALC_BUILD", requestId: 1, build },
+    });
+    expect(host.postMessage.mock.calls[0]![0].output.context.status).toBe(
+      "partial",
+    );
+    state.runes = true;
+    await host.onmessage!({
+      data: { type: "CALC_BUILD", requestId: 2, build },
+    });
+    expect(host.postMessage.mock.calls[1]![0].output.context.status).toBe(
+      "ready",
+    );
+  });
   it("attaches real observed context to CALC_BUILD and both CALC_BATCH entries", async () => {
     const { host, build } = await worker();
     await host.onmessage!({
