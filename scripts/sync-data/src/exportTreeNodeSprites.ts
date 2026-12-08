@@ -31,6 +31,10 @@ interface TreeNodeSpriteManifest {
   masteryIcons?: Record<string, { i: string; c: string; a: string }>;
   frames: Record<string, SpriteRect>;
   jewelArt?: Record<string, SpriteRect>;
+  /** Official anointing oil / distilled emotion bottle icons keyed by reagent base name. */
+  oilArt?: Record<string, SpriteRect>;
+  /** Natural pixel dimensions of the `oils` sprite sheet for crisp CSS background-size scaling. */
+  oilSheetSize?: { w: number; h: number };
 }
 
 interface RgbaImage {
@@ -478,6 +482,30 @@ function exportPoe1(): void {
   addFrame('ascLarge_canAllocate', 'ascFrames', ascCoords['AscendancyFrameLargeCanAllocate']);
   addFrame('ascLarge_allocated', 'ascFrames', ascCoords['AscendancyFrameLargeAllocated']);
 
+  // Official PoE 1 Blight Oil bottle icons from TreeData/*Oil.png (40x40 RGBA atlas).
+  const poe1OilDir = path.join(ORACLE_ROOT, '.cache/upstream-pob/src/TreeData');
+  const poe1OilSheetRel = 'sprites/poe1-oils.png';
+  const poe1OilNames = [
+    'ClearOil', 'SepiaOil', 'AmberOil', 'VerdantOil', 'TealOil', 'AzureOil', 'IndigoOil',
+    'VioletOil', 'CrimsonOil', 'BlackOil', 'OpalescentOil', 'SilverOil', 'GoldenOil', 'PrismaticOil',
+  ];
+  const poe1OilItems: PackItem[] = [];
+  for (const oilName of poe1OilNames) {
+    const filePath = path.join(poe1OilDir, `${oilName}.png`);
+    if (!fs.existsSync(filePath)) continue;
+    const img = decodeImageViaFfmpeg(filePath);
+    const resized = resizeBilinear(img.rgba, img.width, img.height, 40, 40);
+    poe1OilItems.push({ id: oilName, width: 40, height: 40, rgba: resized });
+  }
+  const poe1OilsPacked = shelfPack(poe1OilItems, 'oils', 640, 2);
+  const poe1OilsBytes = encodeRgba(
+    poe1OilsPacked.rgba,
+    poe1OilsPacked.width,
+    poe1OilsPacked.height,
+    path.join(OUT_DATA, poe1OilSheetRel),
+    'png',
+  );
+
   const manifest: TreeNodeSpriteManifest = {
     schemaVersion: 1,
     game: 'poe1',
@@ -488,12 +516,15 @@ function exportPoe1(): void {
       frames: frameSheetRel,
       ascFrames: 'poe1-ascendancy.webp',
       mastery: masterySheetRel,
+      oils: poe1OilSheetRel,
     },
     activeIcons,
     inactiveIcons,
     nodeIcons,
     masteryIcons,
     frames,
+    oilArt: poe1OilsPacked.rects,
+    oilSheetSize: { w: poe1OilsPacked.width, h: poe1OilsPacked.height },
   };
 
   const manifestPath = path.join(OUT_SPRITES, 'poe1-tree-sprites.json');
@@ -504,6 +535,7 @@ function exportPoe1(): void {
   console.log(`  skills inactive: ${(fs.statSync(path.join(OUT_DATA, inactiveSheetRel)).size / 1024).toFixed(1)} kB`);
   console.log(`  frames:          ${(fs.statSync(path.join(OUT_DATA, frameSheetRel)).size / 1024).toFixed(1)} kB (${Object.keys(frames).length} frames)`);
   console.log(`  mastery:         ${(masteryBytes / 1024).toFixed(1)} kB (${masteryPackItems.length} sprites, ${matchedMasteryNodes} mastery nodes)`);
+  console.log(`  oils:            ${(poe1OilsBytes / 1024).toFixed(1)} kB (${poe1OilItems.length} oil icons)`);
   console.log(`  manifest:        ${(fs.statSync(manifestPath).size / 1024).toFixed(1)} kB (${matchedSkillNodes} skill nodes mapped)`);
 }
 
@@ -522,6 +554,24 @@ function readBc1Sheet(filePath: string, entries: Record<string, number | number[
     const start = hdrLen + (sliceIdx - 1) * perSlice;
     const rgba = decodeBc1ToRgba(buf.subarray(start, start + mip0Bytes), width, height);
     out.set(key, { width, height, rgba });
+  }
+  return out;
+}
+
+function readRgbaDdsSheet(filePath: string, entries: Record<string, number | number[]>): Map<string, RgbaImage> {
+  const buf = zlib.zstdDecompressSync(fs.readFileSync(filePath));
+  const height = buf.readUInt32LE(12);
+  const width = buf.readUInt32LE(16);
+  const fourCC = buf.subarray(84, 88).toString('ascii');
+  const hdrLen = fourCC === 'DX10' ? 148 : 128;
+  const arraySize = fourCC === 'DX10' ? buf.readUInt32LE(140) : 1;
+  const perSlice = (buf.length - hdrLen) / arraySize;
+  const mip0Bytes = width * height * 4;
+  const out = new Map<string, RgbaImage>();
+  for (const [key, sliceIdx] of Object.entries(entries)) {
+    if (typeof sliceIdx !== 'number' || sliceIdx < 1 || sliceIdx > arraySize) continue;
+    const start = hdrLen + (sliceIdx - 1) * perSlice;
+    out.set(key, { width, height, rgba: new Uint8Array(buf.subarray(start, start + mip0Bytes)) });
   }
   return out;
 }
@@ -790,6 +840,27 @@ function exportPoe2(): void {
       jewelArt[jewelName] = framesPacked.rects[packId]!;
     }
 
+    // 3. Official PoE 2 Distilled / Liquid Emotion bottle icons from oils_108_108_RGBA.dds.zst (44x44 RGBA atlas).
+    const oilSheet = 'oils_108_108_RGBA.dds.zst';
+    const poe2OilSheetRel = 'sprites/poe2-oils.png';
+    const poe2OilItems: PackItem[] = [];
+    const oilFilePath = path.join(treeDir, oilSheet);
+    if (fs.existsSync(oilFilePath)) {
+      const oilImgs = readRgbaDdsSheet(oilFilePath, treeJson.ddsCoords[oilSheet] ?? {});
+      for (const [emotionName, img] of oilImgs.entries()) {
+        const resized = resizeBilinear(img.rgba, img.width, img.height, 44, 44);
+        poe2OilItems.push({ id: emotionName, width: 44, height: 44, rgba: resized });
+      }
+    }
+    const poe2OilsPacked = shelfPack(poe2OilItems, 'oils', 640, 2);
+    const poe2OilsBytes = encodeRgba(
+      poe2OilsPacked.rgba,
+      poe2OilsPacked.width,
+      poe2OilsPacked.height,
+      path.join(OUT_DATA, poe2OilSheetRel),
+      'png',
+    );
+
     const manifest: TreeNodeSpriteManifest = {
       schemaVersion: 1,
       game: 'poe2',
@@ -798,12 +869,15 @@ function exportPoe2(): void {
         active: activeSheetRel,
         inactive: inactiveSheetRel,
         frames: framesSheetRel,
+        oils: poe2OilSheetRel,
       },
       activeIcons: activePacked.rects,
       inactiveIcons: inactivePacked.rects,
       nodeIcons,
       frames,
       jewelArt,
+      oilArt: poe2OilsPacked.rects,
+      oilSheetSize: { w: poe2OilsPacked.width, h: poe2OilsPacked.height },
     };
 
     const manifestPath = path.join(OUT_SPRITES, 'poe2-tree-sprites.json');
@@ -813,6 +887,7 @@ function exportPoe2(): void {
     console.log(`  skills active:   ${(actBytes / 1024).toFixed(1)} kB (${activePacked.width}x${activePacked.height}, ${activePackItems.length} icons)`);
     console.log(`  skills inactive: ${(inactBytes / 1024).toFixed(1)} kB (${inactivePacked.width}x${inactivePacked.height}, ${inactivePackItems.length} icons)`);
     console.log(`  frames + jewels: ${(framesBytes / 1024).toFixed(1)} kB (${framesPacked.width}x${framesPacked.height}, ${framePackItems.length} unique sprites -> ${Object.keys(frames).length} frames + ${Object.keys(jewelArt).length} jewels)`);
+    console.log(`  oils:            ${(poe2OilsBytes / 1024).toFixed(1)} kB (${poe2OilItems.length} emotion bottle icons)`);
     console.log(`  manifest:        ${(fs.statSync(manifestPath).size / 1024).toFixed(1)} kB (${matchedNodes}/${totalWithIcon} nodes mapped)`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

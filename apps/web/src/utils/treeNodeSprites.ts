@@ -1,5 +1,10 @@
 import type { GameId, Item, PassiveNode } from '@webpob/core';
-import { fetchVersionedDataJson, loadDataManifest } from '@webpob/data';
+import {
+  fetchVersionedDataJson,
+  getDataManifest,
+  loadDataManifest,
+  resolveVersionedDataUrl,
+} from '@webpob/data';
 import { getCachedArtImage } from './ascendancyArt';
 
 export interface SpriteRect {
@@ -21,6 +26,8 @@ export interface TreeNodeSpriteManifest {
   masteryIcons?: Record<string, { i: string; c: string; a: string }>;
   frames: Record<string, SpriteRect>;
   jewelArt?: Record<string, SpriteRect>;
+  oilArt?: Record<string, SpriteRect>;
+  oilSheetSize?: { w: number; h: number };
 }
 
 export type NodeVisualState = 'allocated' | 'canAllocate' | 'unallocated';
@@ -262,6 +269,58 @@ export function resolveNodeSpriteDrawPlan(params: {
 
   if (!icon && !frame) return null;
   return { icon, frame, ...scales };
+}
+
+/**
+ * Resolves the oil / distilled emotion sprite key inside `manifest.oilArt` for a given anoint reagent ID
+ * (e.g. PoE 1 `GoldenOil` -> `GoldenOil`; PoE 2 `ConcentratedLiquidIsolation` -> `Isolation`).
+ */
+export function resolveAnointOilArtKey(
+  manifest: TreeNodeSpriteManifest | null,
+  reagentId: string,
+): string | null {
+  if (!manifest?.oilArt || !reagentId) return null;
+  if (manifest.oilArt[reagentId]) return reagentId;
+  // PoE 2 emotion reagents follow `[Diluted|Concentrated|Potent]Liquid<Emotion>`
+  const stripped = reagentId.replace(/^(?:Diluted|Concentrated|Potent)?Liquid/, '');
+  if (stripped !== reagentId && manifest.oilArt[stripped]) return stripped;
+  return null;
+}
+
+export interface OilSpriteCssStyle {
+  backgroundImage: string;
+  backgroundPosition: string;
+  backgroundSize: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * Computes crisp CSS sprite-sheet styles for rendering a PoE 1 oil vial or PoE 2 distilled emotion bottle
+ * at `displayPx x displayPx` using the versioned/CDN-resolved `oils` sprite sheet.
+ */
+export function resolveAnointOilCssStyle(
+  manifest: TreeNodeSpriteManifest | null,
+  reagentId: string,
+  displayPx = 18,
+): OilSpriteCssStyle | null {
+  if (!manifest?.oilSheetSize) return null;
+  const key = resolveAnointOilArtKey(manifest, reagentId);
+  if (!key) return null;
+  const rect = manifest.oilArt?.[key];
+  if (!rect) return null;
+  const sheetRel = manifest.sheets[rect.s];
+  if (!sheetRel) return null;
+  const url = resolveVersionedDataUrl('/data', sheetRel, getDataManifest());
+  const scaleX = displayPx / rect.w;
+  const scaleY = displayPx / rect.h;
+  return {
+    backgroundImage: `url("${url}")`,
+    backgroundPosition: `-${(rect.x * scaleX).toFixed(2)}px -${(rect.y * scaleY).toFixed(2)}px`,
+    backgroundSize: `${(manifest.oilSheetSize.w * scaleX).toFixed(2)}px ${(manifest.oilSheetSize.h * scaleY).toFixed(2)}px`,
+    width: displayPx,
+    height: displayPx,
+  };
 }
 
 /** Test-only helper to reset in-memory manifest cache. */

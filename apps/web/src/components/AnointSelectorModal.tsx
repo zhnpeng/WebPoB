@@ -2,13 +2,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { getTreeForGame } from '@webpob/data';
 import { localizeStatLine } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { anointCandidates, anointReagents, getCurrentAnointNotableName, loadAnointRecipes, matchesAnointSearch, notableLabel, rankAnointNotables, withAmuletAnoint, type AnointRecipes, type RankedAnoint } from '../utils/anointPlanner';
+import { anointCandidates, getCurrentAnointNotableName, loadAnointRecipes, matchesAnointSearch, notableLabel, rankAnointNotables, withAmuletAnoint, type AnointRecipes, type RankedAnoint } from '../utils/anointPlanner';
+import { getLoadedTreeNodeSprites, loadTreeNodeSprites, type TreeNodeSpriteManifest } from '../utils/treeNodeSprites';
+import { AnointRecipeChips } from './AnointRecipeChips';
 import { PlannerDialog, plannerText } from './PlannerDialog';
 
 export default function AnointSelectorModal({ onClose }: { onClose: () => void }) {
   const { build, locale, treeRevision, transformBuild } = useWebPobStore();
   const text = (en: string, cn: string, tw: string) => plannerText(locale, en, cn, tw);
   const [recipes, setRecipes] = useState<AnointRecipes>({});
+  const [sprites, setSprites] = useState<TreeNodeSpriteManifest | null>(() => getLoadedTreeNodeSprites(build.game));
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'default' | 'dps' | 'ehp'>('default');
   const [selected, setSelected] = useState<number | null>(null);
@@ -22,6 +25,8 @@ export default function AnointSelectorModal({ onClose }: { onClose: () => void }
   useEffect(() => {
     let active = true;
     loadAnointRecipes(build.game).then(data => { if (active) { setRecipes(data); setLoaded(true); } }).catch(() => { if (active) setError(true); });
+    setSprites(getLoadedTreeNodeSprites(build.game));
+    void loadTreeNodeSprites(build.game).then(data => { if (active && data) setSprites(data); });
     return () => { active = false; };
   }, [build.game]);
   useEffect(() => {
@@ -63,7 +68,7 @@ export default function AnointSelectorModal({ onClose }: { onClose: () => void }
       {loaded && rows.length === 0 && <p>{text('No matching unallocated notables', '没有匹配的未分配核心天赋', '沒有符合的未配置核心天賦')}</p>}
       {rows.map(node => <button type="button" data-testid="anoint-notable-row" aria-pressed={selected === node.id} key={node.id} onClick={() => setSelected(node.id)} className={`block w-full min-w-0 rounded border p-3 text-left ${selected === node.id ? 'border-amber-400 bg-amber-400/10' : 'border-zinc-700 hover:bg-white/5'}`}>
         <div className="flex flex-wrap justify-between gap-1 text-sm font-semibold"><span>{notableLabel(node, locale)}</span>{byId.has(node.id) && <span data-testid="anoint-ranking-badge" className="text-emerald-300">{sort === 'dps' ? `${byId.get(node.id)!.dpsPct >= 0 ? chrPlus : chrEmpty}${byId.get(node.id)!.dpsPct.toFixed(2)}% DPS` : `${byId.get(node.id)!.ehpPct >= 0 ? chrPlus : chrEmpty}${byId.get(node.id)!.ehpPct.toFixed(2)}% EHP`}</span>}</div>
-        <div className="my-2 flex flex-wrap gap-1">{recipes[node.id]!.map((id, index) => <span data-testid="anoint-reagent-chip" key={`${id}-${index}`} style={{ color: anointReagents[id]?.color, borderColor: anointReagents[id]?.color }} className="rounded border px-2 py-0.5 text-xs">{anointReagents[id]?.[locale]}</span>)}</div>
+        <div className="my-2"><AnointRecipeChips recipe={recipes[node.id]!} locale={locale} sprites={sprites} iconSize={18} /></div>
         {((locale === 'zh-TW' ? node.statsZhTw ?? node.statsZh : locale === 'zh-CN' ? node.statsZh : undefined) ?? node.stats).map((stat, index) => <p key={index} className="break-words text-xs text-zinc-400">{localizeStatLine(stat, locale)}</p>)}
       </button>)}
     </div>

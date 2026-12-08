@@ -60,6 +60,8 @@ import {
   resolvePoe2PortraitFile,
   type AscendancyArtManifest,
 } from '../utils/ascendancyArt';
+import { loadAnointRecipes, type AnointRecipes } from '../utils/anointPlanner';
+import { AnointRecipeChips } from './AnointRecipeChips';
 import {
   getLoadedTreeNodeSprites,
   loadTreeNodeSprites,
@@ -222,6 +224,7 @@ export function PassiveTreeCanvas() {
   const [nodeSprites, setNodeSprites] = useState<TreeNodeSpriteManifest | null>(() =>
     getLoadedTreeNodeSprites(build.game),
   );
+  const [anointRecipes, setAnointRecipes] = useState<AnointRecipes>({});
   const [artTick, setArtTick] = useState(0);
   const triggerArtRepaint = useCallback(() => {
     setArtTick((n) => n + 1);
@@ -266,6 +269,14 @@ export function PassiveTreeCanvas() {
     void loadTreeNodeSprites(build.game, triggerArtRepaint).then((m) => {
       if (alive && m) setNodeSprites(m);
     });
+    setAnointRecipes({});
+    void loadAnointRecipes(build.game)
+      .then((recipes) => {
+        if (alive && recipes) setAnointRecipes(recipes);
+      })
+      .catch(() => {
+        /* anoint recipes are optional tooltip metadata */
+      });
     return () => {
       alive = false;
     };
@@ -4862,6 +4873,26 @@ export function PassiveTreeCanvas() {
                 ))}
               </div>
             )}
+
+            {hoveredNode.kind === 'notable' && anointRecipes[String(hoveredNode.id)] && (
+              <div
+                data-testid="tree-node-anoint-recipe"
+                className="mt-2 pt-2 border-t border-[#262d40] space-y-1"
+              >
+                <div className="text-[10px] font-semibold text-amber-300/90">
+                  {build.game === 'poe2'
+                    ? uiText(locale, '涂油配方（精炼情绪）', 'Anoint Recipe (Distilled Emotions)', '塗油配方（精煉情緒）')
+                    : uiText(locale, '涂油配方（圣油）', 'Anoint Recipe (Oils)', '塗油配方（聖油）')}
+                </div>
+                <AnointRecipeChips
+                  recipe={anointRecipes[String(hoveredNode.id)]!}
+                  locale={locale}
+                  sprites={nodeSprites}
+                  iconSize={16}
+                  compact
+                />
+              </div>
+            )}
           </div>
 
           {hoveredPower && (
@@ -5044,6 +5075,25 @@ export function PassiveTreeCanvas() {
                     </div>
                   )}
                 </>
+              )}
+              {mobileInspectedNode.kind === 'notable' && anointRecipes[String(mobileInspectedNode.id)] && (
+                <div
+                  data-testid="mobile-node-anoint-recipe"
+                  className="mt-1.5 pt-1.5 border-t border-[#262d40] space-y-1"
+                >
+                  <div className="text-[10px] font-semibold text-amber-300/90">
+                    {build.game === 'poe2'
+                      ? uiText(locale, '涂油配方（精炼情绪）', 'Anoint Recipe (Distilled Emotions)', '塗油配方（精煉情緒）')
+                      : uiText(locale, '涂油配方（圣油）', 'Anoint Recipe (Oils)', '塗油配方（聖油）')}
+                  </div>
+                  <AnointRecipeChips
+                    recipe={anointRecipes[String(mobileInspectedNode.id)]!}
+                    locale={locale}
+                    sprites={nodeSprites}
+                    iconSize={16}
+                    compact
+                  />
+                </div>
               )}
             </div>
           </div>
