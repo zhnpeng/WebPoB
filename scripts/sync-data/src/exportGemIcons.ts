@@ -34,17 +34,73 @@ export interface IconCatalog {
 export const sha256 = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const decode = (s: string) => s.replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ');
 
+function attribute(tag: string, name: string): string | undefined {
+  const match = tag.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'<>]+))`, 'i'));
+  const value = match?.[1] ?? match?.[2] ?? match?.[3];
+  return value === undefined ? undefined : decode(value).trim();
+}
+
+/** Generated tables omit </tr>; a new row or table end still closes the row. */
+function* gemTableRows(html: string): Generator<string> {
+  const source = html.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  const tables: Array<{ rowStart?: number }> = [];
+  for (const match of source.matchAll(/<(\/?)(table|tr)\b[^>]*>/gi)) {
+    const closing = match[1] === '/', table = match[2]!.toLowerCase() === 'table';
+    const current = tables.at(-1);
+    if (table && !closing) {
+      // A nested table cannot supply anchors for its surrounding row.
+      if (current) current.rowStart = undefined;
+      tables.push({});
+    } else if (current) {
+      if (current.rowStart !== undefined) {
+        yield source.slice(current.rowStart, match.index);
+        current.rowStart = undefined;
+      }
+      if (table) tables.pop();
+      else if (!closing) current.rowStart = match.index! + match[0].length;
+    }
+  }
+}
+
 /** Only take explicit gem table links, never construct image URLs from names. */
 export function parseGemIconPage(html: string, page: string, category: Category): SourceIcon[] {
-  const allowedHost = new URL(page).hostname === 'poedb.tw' ? 'cdn.poedb.tw' : 'cdn.poe2db.tw';
+  const pageUrl = new URL(page);
+  const allowedHost = pageUrl.hostname === 'poedb.tw' ? 'cdn.poedb.tw'
+    : pageUrl.hostname === 'poe2db.tw' ? 'cdn.poe2db.tw' : undefined;
+  if (!allowedHost || pageUrl.protocol !== 'https:' || pageUrl.username || pageUrl.password || pageUrl.port) return [];
+  const target = (href: string | undefined): string | undefined => {
+    if (!href) return undefined;
+    try {
+      const url = new URL(href, pageUrl);
+      if (url.origin !== pageUrl.origin || url.username || url.password) return undefined;
+      url.hash = '';
+      return url.href;
+    } catch { return undefined; }
+  };
   const result: SourceIcon[] = [];
-  for (const row of html.split(/<tr\b/i).slice(1)) {
-    const image = row.match(/<img\b[^>]*\bsrc="([^"]+)"/i);
-    const name = row.match(/<a\b[^>]*class="gem_(?:red|green|blue|white)"[^>]*>([^<]+)<\/a>/i);
-    if (!image || !name) continue;
-    const url = new URL(decode(image[1]!));
-    if (url.protocol !== 'https:' || url.hostname !== allowedHost || !/^\/image\/Art\/(?:2DItems\/Gems|2DArt\/SkillIcons)\/.+\.webp$/i.test(url.pathname)) continue;
-    result.push({ name: decode(name[1]!).trim(), category, url: url.href, page });
+  for (const row of gemTableRows(html)) {
+    const images: Array<{ target: string; url: string }> = [];
+    const names: Array<{ target: string; name: string }> = [];
+    for (const anchor of row.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
+      if (!attribute(anchor[1]!, 'class')?.split(/\s+/).some((name) => /^(?:gem_(?:red|green|blue|white)|gemitem)$/i.test(name))) continue;
+      const href = target(attribute(anchor[1]!, 'href'));
+      if (!href) continue;
+      const content = anchor[2]!;
+      if (content.trim() && !/[<>]/.test(content)) names.push({ target: href, name: decode(content).trim() });
+      for (const image of content.matchAll(/<img\b([^>]*)>/gi)) {
+        const src = attribute(image[1]!, 'src');
+        if (!src) continue;
+        try {
+          const url = new URL(src, pageUrl);
+          if (url.protocol !== 'https:' || url.hostname !== allowedHost || url.username || url.password || url.port
+            || !/^\/image\/Art\/(?:2DItems\/Gems|2DArt\/SkillIcons)\/.+\.webp$/i.test(url.pathname)) continue;
+          images.push({ target: href, url: url.href });
+        } catch { /* Malformed links never become export candidates. */ }
+      }
+    }
+    for (const image of images) for (const name of names) {
+      if (image.target === name.target) result.push({ name: name.name, category, url: image.url, page });
+    }
   }
   return result;
 }
@@ -111,6 +167,26 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
     const primaryIds = new Set(primaryGems.map((gem) => gem.id));
     const coverageFor = (gem: Gem) => (primaryIds.has(gem.id) ? catalog.coverage : catalog.bundledCompatibility)[gem.cat];
     const mappings = matchGemIcons(gems, sources);
+    // Keep already-published atlas artwork instead of downloading equivalent
+    // mirror images. It is regenerated and verified below from the same PoB
+    // revision, not copied from the previous output or resolved by runtime name.
+    if (game === 'poe2' && options.upstreamPoe2) {
+      const available = await fs.stat(path.join(options.upstreamPoe2, 'src/Data/Skills')).then(() => true).catch(() => false);
+      if (available) {
+        const revision = execFileSync('git', ['-C', options.upstreamPoe2, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+        const atlasUrl = `https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/${revision}/src/Data/Skills/gem-icons_64_64_BC1.dds.zst`;
+        const previous = await fs.readFile(path.join(options.dataDir, 'gem-icons/poe2.json'), 'utf8')
+          .then((text) => JSON.parse(text) as IconCatalog).catch(() => null);
+        if (previous?.schemaVersion === 1 && previous.game === game) {
+          const atlasIds = new Set(gems.filter((gem) => {
+            const asset = previous.assets[previous.icons[gem.id]!];
+            return asset?.url === atlasUrl && asset.artPath && Number.isInteger(asset.slice);
+          }).map((gem) => gem.id));
+          for (const [id, canonical] of Object.entries(previous.compatibilityIds)) if (atlasIds.has(canonical)) atlasIds.add(id);
+          for (const id of atlasIds) mappings.delete(id);
+        }
+      }
+    }
     const urls = [...new Set([...mappings.values()].map((s) => s.url))].sort();
     const downloaded = new Map<string, { src: string; hash: string }>();
     let next = 0;

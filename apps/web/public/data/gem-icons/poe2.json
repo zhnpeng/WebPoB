@@ -57,13 +57,16 @@
     }
   ],
   "icons": {
+    "poe2_abidinghexsupport": "/data/gem-icons/art/18cf2536c31664ad09228986.webp",
     "poe2_acrimonysupport": "/data/gem-icons/art/b4780aa1094b8553ec295902.webp",
     "poe2_addedchaosdamagesupport": "/data/gem-icons/art/f3ff603a6c704de50fe8fe31.webp",
     "poe2_addedcolddamagesupport": "/data/gem-icons/art/2d5dec5abe1d4ea554c6fd09.webp",
     "poe2_addedfiredamagesupport": "/data/gem-icons/art/97a8ee2acabc0c04dc9c9a08.webp",
     "poe2_addedlightningdamagesupport": "/data/gem-icons/art/6d1144261a3eb87729c842a3.webp",
     "poe2_adhesivegrenadessupport": "/data/gem-icons/art/87aa390ca284e75c12b08c91.webp",
+    "poe2_adhesivegrenadessupporttwo": "/data/gem-icons/art/87aa390ca284e75c12b08c91.webp",
     "poe2_admixturesupport": "/data/gem-icons/art/b00980303e19848f29d7bf7a.webp",
+    "poe2_advancingstormsupport": "/data/gem-icons/art/0435525f032b6ca3f450a662.webp",
     "poe2_aftershockchancesupport": "/data/gem-icons/art/fef560049b8839332df59960.webp",
     "poe2_aftershockchancesupporttwo": "/data/gem-icons/art/fef560049b8839332df59960.webp",
     "poe2_ahnscitadelsupport": "/data/gem-icons/art/a803158e43d488e75dbce88d.webp",
@@ -75,6 +78,7 @@
     "poe2_amanamustithesupport": "/data/gem-icons/art/551eb1e884dfd7307a730eb4.webp",
     "poe2_ambrosiasupport": "/data/gem-icons/art/f6cffdce69f08d72b5cdc2e3.webp",
     "poe2_ambrosiasupporttwo": "/data/gem-icons/art/f6cffdce69f08d72b5cdc2e3.webp",
+    "poe2_ambushsupport": "/data/gem-icons/art/6b054a98a66cd94a80662b12.webp",
     "poe2_ammoconservationsupport": "/data/gem-icons/art/7b28479e807a3304c75705c3.webp",
     "poe2_ammoconservationsupportfour": "/data/gem-icons/art/77600c157c089e4dd1d0f128.webp",
     "poe2_ammoconservationsupportthree": "/data/gem-icons/art/7b28479e807a3304c75705c3.webp",
@@ -85,6 +89,7 @@
     "poe2_ancestralwarriortotem": "/data/gem-icons/art/86c381d34af1a2ffd0503108.webp",
     "poe2_arakaalislustsupport": "/data/gem-icons/art/f3f02e2521610fa8aa612b78.webp",
     "poe2_arbitersingitionsupport": "/data/gem-icons/art/8aff6e1315742cf6e4aca4b1.webp",
+    "poe2_arbitersreachsupport": "/data/gem-icons/art/4c22095282df46b30a52eb7b.webp",
     "poe2_arc": "/data/gem-icons/art/657fb96f655f83a1b07162a0.webp",
     "poe2_arcanesurgesupport": "/data/gem-icons/art/f8dea05f914681930dddb47b.webp",
     "poe2_archmage": "/data/gem-icons/art/ec7cc80772e2ff2f75a96191.webp",
@@ -145,6 +150,8 @@
     "poe2_brambleslamsupport": "/data/gem-icons/art/614828cc198acaa38bc24895.webp",
     "poe2_branchingfissuressupport": "/data/gem-icons/art/d4affa85acf37827e3aa57d8.webp",
     "poe2_branchingfissuressupporttwo": "/data/gem-icons/art/d4affa85acf37827e3aa57d8.webp",
+    "poe2_breachlordsamalgamsupport": "/data/gem-icons/art/2844515d1958374cae5f0186.webp",
+    "poe2_breachlordsriftsupport": "/data/gem-icons/art/4c29bc4acc6879ef31f40a75.webp",
     "poe2_brinksupport": "/data/gem-icons/art/622afc27db1fa38140096acb.webp",
     "poe2_brinksupporttwo": "/data/gem-icons/art/622afc27db1fa38140096acb.webp",
     "poe2_brittlearmoursupport": "/data/gem-icons/art/265bc76fe4425e085305bd9c.webp",
@@ -164,6 +171,7 @@
     "poe2_castonminiondeath": "/data/gem-icons/art/ab2cc1785818fdc6928f0609.webp",
     "poe2_catalysingelementssupport": "/data/gem-icons/art/49ea1ca3162f4222f65c810f.webp",
     "poe2_catharsissupport": "/data/gem-icons/art/0e895d655c68f59fe602a06f.webp",
+    "poe2_cathasbrilliancesupport": "/data/gem-icons/art/f96ad584c5119ce4bc532a30.webp",
     "poe2_chainsupport": "/data/gem-icons/art/032721af5a975fd49d7bdeab.webp",
     "poe2_chainsupportthree": "/data/gem-icons/art/032721af5a975fd49d7bdeab.webp",
     "poe2_chainsupporttwo": "/data/gem-icons/art/032721af5a975fd49d7bdeab.webp",
@@ -199,6 +207,7 @@
     "poe2_concentratedareasupport": "/data/gem-icons/art/b64d40a50eff37db27ca2a3e.webp",
     "poe2_concoctsupport": "/data/gem-icons/art/97d275b3edf4a1b5f52aa144.webp",
     "poe2_concoctsupporttwo": "/data/gem-icons/art/97d275b3edf4a1b5f52aa144.webp",
+    "poe2_concussiverunessupport": "/data/gem-icons/art/f0bfca78e698c0304bf69d00.webp",
     "poe2_concussivespellssupport": "/data/gem-icons/art/687a73a3aad9e0b91d995ed7.webp",
     "poe2_consideredcastingsupport": "/data/gem-icons/art/910c9dfb64811633daf5ca0d.webp",
     "poe2_contagion": "/data/gem-icons/art/b7c674e5dc944c0474e2c4e6.webp",
@@ -221,6 +230,7 @@
     "poe2_crescendosupport": "/data/gem-icons/art/dd1b80e0993b75bdeaaa0a65.webp",
     "poe2_crescendosupportthree": "/data/gem-icons/art/dd1b80e0993b75bdeaaa0a65.webp",
     "poe2_crescendosupporttwo": "/data/gem-icons/art/dd1b80e0993b75bdeaaa0a65.webp",
+    "poe2_crossbowrequiem": "/data/gem-icons/art/09b826742b385e71434df46d.webp",
     "poe2_crystallineshardssupport": "/data/gem-icons/art/2b0169d5b6b12be80bf1423f.webp",
     "poe2_cullingstrikesupport": "/data/gem-icons/art/050043969edd0304c17659d5.webp",
     "poe2_cullingstrikesupporttwo": "/data/gem-icons/art/050043969edd0304c17659d5.webp",
@@ -296,6 +306,7 @@
     "poe2_eonyrsthundersupport": "/data/gem-icons/art/f1e79ed1fa694f96d298385b.webp",
     "poe2_escalatingpoisonsupport": "/data/gem-icons/art/6c272fb3afe0f90007fab8e8.webp",
     "poe2_escapeshot": "/data/gem-icons/art/4f53a8d9fe9e021a0f93d0ba.webp",
+    "poe2_eshsprowesssupport": "/data/gem-icons/art/9cf27a08a73e297e2d6bbf58.webp",
     "poe2_eshsradiancesupport": "/data/gem-icons/art/eaf926b716a3df2c6085dbec.webp",
     "poe2_essencedrain": "/data/gem-icons/art/3a8b6fa375979705a2b5294f.webp",
     "poe2_essenceharvestsupport": "/data/gem-icons/art/03d3de8c4b38577cfa8b4b91.webp",
@@ -310,6 +321,7 @@
     "poe2_expansesupport": "/data/gem-icons/art/e5397fbf02a182b40e74d896.webp",
     "poe2_exploitweaknesssupport": "/data/gem-icons/art/67dc10a7e2403a44dbf8483d.webp",
     "poe2_explosivegrowthsupport": "/data/gem-icons/art/49ab6d4546073afa604a587d.webp",
+    "poe2_explosivegrowthsupporttwo": "/data/gem-icons/art/49ab6d4546073afa604a587d.webp",
     "poe2_explosivespear": "/data/gem-icons/art/9fad15409aed8bb212773c62.webp",
     "poe2_exposingcrysupport": "/data/gem-icons/art/da60b8ab1b20b4f4767ce1b6.webp",
     "poe2_exsanguinate": "/data/gem-icons/art/a042f6a88422edf79c54f1d2.webp",
@@ -332,6 +344,7 @@
     "poe2_firepenetrationsupport": "/data/gem-icons/art/0d216c0f74f03b9fa4659c83.webp",
     "poe2_firepenetrationsupporttwo": "/data/gem-icons/art/0d216c0f74f03b9fa4659c83.webp",
     "poe2_firestorm": "/data/gem-icons/art/f6c48f31b4119ba98542fb73.webp",
+    "poe2_fistofkalguursupport": "/data/gem-icons/art/a3a930bdc02404854509c530.webp",
     "poe2_fistofwarsupport": "/data/gem-icons/art/79f8ea750a675f2ece0e46d1.webp",
     "poe2_fistofwarsupportthree": "/data/gem-icons/art/79f8ea750a675f2ece0e46d1.webp",
     "poe2_fistofwarsupporttwo": "/data/gem-icons/art/79f8ea750a675f2ece0e46d1.webp",
@@ -377,6 +390,7 @@
     "poe2_hardytotemssupportthree": "/data/gem-icons/art/0a030e9f81cc00b9edd7f391.webp",
     "poe2_hardytotemssupporttwo": "/data/gem-icons/art/86c6a8baaa018da73e071e4f.webp",
     "poe2_hayoxisfulminationsupport": "/data/gem-icons/art/2e148b08533b0bf707977118.webp",
+    "poe2_healingrunessupport": "/data/gem-icons/art/f92f5d3060aea47ea6ce8fca.webp",
     "poe2_heartofice": "/data/gem-icons/art/12d7c23adba3801cee865fea.webp",
     "poe2_heavystunendurancesupportone": "/data/gem-icons/art/93060e4fca6eb6cb6b11e907.webp",
     "poe2_heavystunendurancesupporttwo": "/data/gem-icons/art/93060e4fca6eb6cb6b11e907.webp",
@@ -391,6 +405,7 @@
     "poe2_heraldofthunder": "/data/gem-icons/art/1139ada9a9c4f5b77adcd81e.webp",
     "poe2_herbalismsupport": "/data/gem-icons/art/59ed7e58d59507630bc59529.webp",
     "poe2_herbalismsupporttwo": "/data/gem-icons/art/59ed7e58d59507630bc59529.webp",
+    "poe2_herdeclarationsupport": "/data/gem-icons/art/9995eb8dfaf880b99a9abb28.webp",
     "poe2_hexblast": "/data/gem-icons/art/bbab67fb98a977d8f38ffbec.webp",
     "poe2_hexbloomsupport": "/data/gem-icons/art/32a40266b6f8a38679b19442.webp",
     "poe2_hitandrunsupport": "/data/gem-icons/art/2422f0837133b23bf70366c1.webp",
@@ -483,6 +498,7 @@
     "poe2_markofsiphoningsupporttwo": "/data/gem-icons/art/26b2615785c844169c7476c8.webp",
     "poe2_meatshieldsupport": "/data/gem-icons/art/7a1e0eb3b557dfebb9735a4d.webp",
     "poe2_meatshieldsupporttwo": "/data/gem-icons/art/7a1e0eb3b557dfebb9735a4d.webp",
+    "poe2_medvedsfellingsupport": "/data/gem-icons/art/a4c5e3bad1f6e96940876b41.webp",
     "poe2_meleephysicaldamagesupport": "/data/gem-icons/art/eb8a113a6a935fcc3a0e0d14.webp",
     "poe2_minioninstabilitysupport": "/data/gem-icons/art/105201e4ee84d8ba23791328.webp",
     "poe2_minionmasterysupport": "/data/gem-icons/art/f6eeda3cad668b1222f18a9a.webp",
@@ -505,6 +521,8 @@
     "poe2_nimblereloadsupport": "/data/gem-icons/art/396400bba977b714bb9a3a1d.webp",
     "poe2_novaprojectilessupport": "/data/gem-icons/art/24f4600cac9b7134cd0c24dc.webp",
     "poe2_novaprojectilestwosupport": "/data/gem-icons/art/24f4600cac9b7134cd0c24dc.webp",
+    "poe2_olrothsconvictionsupport": "/data/gem-icons/art/c0c86d12939bea1df5e49b24.webp",
+    "poe2_olrothshubrissupport": "/data/gem-icons/art/4145bafa860de4d60e9a8f84.webp",
     "poe2_openingmovesupport": "/data/gem-icons/art/51c6908df8e2790607cc9f03.webp",
     "poe2_orbofstorms": "/data/gem-icons/art/44e7e2571d42637c45fe0a26.webp",
     "poe2_overchargesupport": "/data/gem-icons/art/84a99a6b1151640a36fee07d.webp",
@@ -553,6 +571,7 @@
     "poe2_projectiledecelerationsupporttwo": "/data/gem-icons/art/4bcc3e8f4560ee422c6ad601.webp",
     "poe2_prolongeddurationsupport": "/data/gem-icons/art/1db3f1317846b55a88c1a29d.webp",
     "poe2_prolongeddurationsupporttwo": "/data/gem-icons/art/1db3f1317846b55a88c1a29d.webp",
+    "poe2_prototypeseventeensupport": "/data/gem-icons/art/799717e21442cfc5bdd5b897.webp",
     "poe2_punchthroughsupport": "/data/gem-icons/art/2d51fbe39a02e299e4e042ee.webp",
     "poe2_purityoffire": "/data/gem-icons/art/8a04b72c2c1a29d8f6b1efc2.webp",
     "poe2_purityofice": "/data/gem-icons/art/ea25e7a53aade175ea6a74a7.webp",
@@ -604,6 +623,9 @@
     "poe2_ritualisticcursesupport": "/data/gem-icons/art/1abaa6a7e636385b89b26565.webp",
     "poe2_rollingslam": "/data/gem-icons/art/67bf1fae981a6a3ccff1126a.webp",
     "poe2_romirasrequitalsupport": "/data/gem-icons/art/fd1192517cc0a76a0dc327e8.webp",
+    "poe2_runeforgedbladessupport": "/data/gem-icons/art/070f99de8a896c74869cc20e.webp",
+    "poe2_runicextractionsupport": "/data/gem-icons/art/617365cc7747dddf0ab7aa18.webp",
+    "poe2_runicinfusionsupport": "/data/gem-icons/art/f8cd2b267223edc1bf229579.webp",
     "poe2_rupturesupport": "/data/gem-icons/art/60d7a58525b912360f4e1031.webp",
     "poe2_rustedspikessupport": "/data/gem-icons/art/c8cd4d79cc7ec65c95ffe9d5.webp",
     "poe2_sacrifice": "/data/gem-icons/art/13c70ea59e99d45ce85d492a.webp",
@@ -612,11 +634,13 @@
     "poe2_sacrificialofferingsupport": "/data/gem-icons/art/04e18cdaf2f748f76594ebef.webp",
     "poe2_salvosupport": "/data/gem-icons/art/d72e952789e1df27809c65d9.webp",
     "poe2_scavengedplating": "/data/gem-icons/art/09586285d3e4340650d97def.webp",
+    "poe2_scouringflame": "/data/gem-icons/art/685dc490544bd88650eaf6bb.webp",
     "poe2_secondwindsupport": "/data/gem-icons/art/ed7103022b8317411b7e3eef.webp",
     "poe2_secondwindsupportthree": "/data/gem-icons/art/ed7103022b8317411b7e3eef.webp",
     "poe2_secondwindsupporttwo": "/data/gem-icons/art/ed7103022b8317411b7e3eef.webp",
     "poe2_seismiccry": "/data/gem-icons/art/48f47a8e96b76e8b304c00cb.webp",
     "poe2_selflessremnantssupport": "/data/gem-icons/art/14339810df7b63f4580bb56a.webp",
+    "poe2_seraphsheartsupport": "/data/gem-icons/art/1589260c196c3fc0bfb6d97d.webp",
     "poe2_shieldcharge": "/data/gem-icons/art/53215f52efb1995e29f20f2f.webp",
     "poe2_shieldwall": "/data/gem-icons/art/a947333d5b6134db1ae81ab2.webp",
     "poe2_shockchainarrow": "/data/gem-icons/art/c09a6dd66b47973b1fa8fc96.webp",
@@ -676,6 +700,8 @@
     "poe2_stunsupport": "/data/gem-icons/art/090631418fabb9697e264649.webp",
     "poe2_stunsupportthree": "/data/gem-icons/art/090631418fabb9697e264649.webp",
     "poe2_stunsupporttwo": "/data/gem-icons/art/090631418fabb9697e264649.webp",
+    "poe2_styrnsferocitysupport": "/data/gem-icons/art/56632908c9599b1a691f91ed.webp",
+    "poe2_styrnsmountainsupport": "/data/gem-icons/art/83e98160f44f45088f1e6a30.webp",
     "poe2_sunder": "/data/gem-icons/art/d7484986f4190fb3e6fcba5e.webp",
     "poe2_sup_considered_casting": "/data/gem-icons/art/910c9dfb64811633daf5ca0d.webp",
     "poe2_sup_supercritical": "/data/gem-icons/art/1ca192cfd22b7be417dc808b.webp",
@@ -688,6 +714,7 @@
     "poe2_syzygysupport": "/data/gem-icons/art/bafabc845b0ac44ccec39870.webp",
     "poe2_tacatisiresupport": "/data/gem-icons/art/3ae03ee6b633e69d54b8b22d.webp",
     "poe2_tamebeast": "/data/gem-icons/art/babd73455ff6cb53fa158abf.webp",
+    "poe2_tangmazusthuriblesupport": "/data/gem-icons/art/06d79d1fc9f5750a3b255eee.webp",
     "poe2_tasaliosrhythmsupport": "/data/gem-icons/art/ad27ba65a4a522c283cbe1f6.webp",
     "poe2_tearsupport": "/data/gem-icons/art/7390725c0f463cb4022efac9.webp",
     "poe2_tecrodsrevengesupport": "/data/gem-icons/art/3be5ec3928d81561736ce94c.webp",
@@ -706,11 +733,15 @@
     "poe2_toxicdomain": "/data/gem-icons/art/f2aa27d5a3c291b2e01b3e67.webp",
     "poe2_toxicgrowth": "/data/gem-icons/art/93d846ebc2e0b6c385765ca3.webp",
     "poe2_trailofcaltrops": "/data/gem-icons/art/52f3a221c8eb8feb03eaa57c.webp",
+    "poe2_trickstersshardsupport": "/data/gem-icons/art/f1775c3e2d73488f55f0f6dd.webp",
+    "poe2_tulsavalanchesupport": "/data/gem-icons/art/6af34024f58b66aa8b999940.webp",
     "poe2_tulsstillnesssupport": "/data/gem-icons/art/8e164310d4aebc56d437f869.webp",
     "poe2_twister": "/data/gem-icons/art/7165eabe5e426403befe14b5.webp",
     "poe2_uhtredaugurysupport": "/data/gem-icons/art/adee05e01f960505f21eb0b1.webp",
     "poe2_uhtredexodussupport": "/data/gem-icons/art/e2d8cced1cc33a6339b73509.webp",
     "poe2_uhtredomensupport": "/data/gem-icons/art/5534b3a293208cf70d1ec12a.webp",
+    "poe2_uhtredsconstellationsupport": "/data/gem-icons/art/fafe9fe8d95c2dce97a8daf2.webp",
+    "poe2_uhtredsritesupport": "/data/gem-icons/art/5ef60b7dff2e4be2efd2d539.webp",
     "poe2_unearth": "/data/gem-icons/art/50d4ab23604829d6a86bab20.webp",
     "poe2_unleashsupport": "/data/gem-icons/art/2c308bcb288551875a76ac30.webp",
     "poe2_upheavalsupport": "/data/gem-icons/art/4ba78961bbca6639fd442444.webp",
@@ -736,6 +767,8 @@
     "poe2_volcanicfissure": "/data/gem-icons/art/26e67112fa9774143c834117.webp",
     "poe2_voltaicmark": "/data/gem-icons/art/7a3aa2ae0a8265355a9b9922.webp",
     "poe2_voltsupport": "/data/gem-icons/art/466c5b4b2b7e910c25155cc6.webp",
+    "poe2_voranassiegesupport": "/data/gem-icons/art/87eb7e0669581d16b9bc4dc6.webp",
+    "poe2_vruunsaftermathsupport": "/data/gem-icons/art/c59d7531f2d0e869259c6d94.webp",
     "poe2_vruunsinevitabilitysupport": "/data/gem-icons/art/713a7810b533123337e27a7d.webp",
     "poe2_vulnerability": "/data/gem-icons/art/92c3c677036e1d1945968a38.webp",
     "poe2_wallfortress": "/data/gem-icons/art/850ac38f2f490aeb0587cab7.webp",
@@ -754,6 +787,7 @@
     "poe2_wither": "/data/gem-icons/art/81f7794ada38c5d664d9a6de.webp",
     "poe2_witheringpresence": "/data/gem-icons/art/6778c7af37f14ad37792c27f.webp",
     "poe2_witheringtouchsupport": "/data/gem-icons/art/98c6fb560786f6a313f22c13.webp",
+    "poe2_wolfpounce": "/data/gem-icons/art/51d4189afa632f3037a42ea6.webp",
     "poe2_xibaquasrendingsupport": "/data/gem-icons/art/9b67189a7f8d50e904531763.webp",
     "poe2_xophspyresupport": "/data/gem-icons/art/7db394674afe4963a5fe3706.webp",
     "poe2_zarokhsrefrainsupport": "/data/gem-icons/art/c017b3bc27a32f6897ed9b08.webp",
@@ -987,6 +1021,13 @@
     "poe2_herald_of_ice": "/data/gem-icons/art/d92bed6f55240f3390246a4d.png"
   },
   "assets": {
+    "/data/gem-icons/art/18cf2536c31664ad09228986.webp": {
+      "sha256": "18cf2536c31664ad0922898610d8792a5cd262ce3689b85c87766cff83f7c7c9",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/PowerChargetogiveCurseDurationSupport.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/b4780aa1094b8553ec295902.webp": {
       "sha256": "b4780aa1094b8553ec295902fdebbd5d93e11c18ea2b09372faeafd8631020e0",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/AcrimonySupport.webp",
@@ -1032,6 +1073,13 @@
     "/data/gem-icons/art/b00980303e19848f29d7bf7a.webp": {
       "sha256": "b00980303e19848f29d7bf7a425d1be5cc3dd386ecc83cc5bc8b5f63dd4ba7ec",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/MixedMaladiesSupport.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/0435525f032b6ca3f450a662.webp": {
+      "sha256": "0435525f032b6ca3f450a6620a2fed726495fd2455cf54b05d903c68f5916539",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/MovingStorms.webp",
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
       ]
@@ -1085,6 +1133,13 @@
         "https://poe2db.tw/us/Support_Gems"
       ]
     },
+    "/data/gem-icons/art/6b054a98a66cd94a80662b12.webp": {
+      "sha256": "6b054a98a66cd94a80662b123f1d8b3b61c654be233d481d6799a3da6f0f7c39",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/AmbushSupport.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/7b28479e807a3304c75705c3.webp": {
       "sha256": "7b28479e807a3304c75705c370459e9b99cc1dad9c08a6985a59a89fc00b3525",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/ChanceToNotConsumeAmmoSupport.webp",
@@ -1130,6 +1185,13 @@
     "/data/gem-icons/art/8aff6e1315742cf6e4aca4b1.webp": {
       "sha256": "8aff6e1315742cf6e4aca4b18c99858c8ef2dc74c12b33323907a4b0db0009eb",
       "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/LineageArbiter.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/4c22095282df46b30a52eb7b.webp": {
+      "sha256": "4c22095282df46b30a52eb7b4ff25966e54979a48b35b72a2c9010cda6d9a014",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/MothersWard.webp",
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
       ]
@@ -1442,6 +1504,20 @@
         "https://poe2db.tw/us/Support_Gems"
       ]
     },
+    "/data/gem-icons/art/2844515d1958374cae5f0186.webp": {
+      "sha256": "2844515d1958374cae5f0186c238ee3c9dd7adc0f87c55cf40bfc8ee42c9e20d",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/BreachlordsAmalgam.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/4c29bc4acc6879ef31f40a75.webp": {
+      "sha256": "4c29bc4acc6879ef31f40a75ed65d0e76b91f27677240f7c73af34a6864cd820",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/BreachlordsRemorse.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/622afc27db1fa38140096acb.webp": {
       "sha256": "622afc27db1fa38140096acbb8e88d6f69921fe09f550287b9795436abcc6628",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/BrinkSupport.webp",
@@ -1536,6 +1612,13 @@
     "/data/gem-icons/art/0e895d655c68f59fe602a06f.webp": {
       "sha256": "0e895d655c68f59fe602a06f56c1df5c7743e30bf2c25f086dbd4a2f64073482",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/CleanseSupport.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/f96ad584c5119ce4bc532a30.webp": {
+      "sha256": "f96ad584c5119ce4bc532a30488c8bf3cb9c180d304ba995ec0f920580072d17",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/CathasBrilliance.webp",
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
       ]
@@ -1722,6 +1805,13 @@
         "https://poe2db.tw/us/Support_Gems"
       ]
     },
+    "/data/gem-icons/art/f0bfca78e698c0304bf69d00.webp": {
+      "sha256": "f0bfca78e698c0304bf69d00e255a0ab3f9a95301f7ca640d1f27514252cf0ca",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/ExpeditionPummel.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/687a73a3aad9e0b91d995ed7.webp": {
       "sha256": "687a73a3aad9e0b91d995ed729ac3ab33c1b232684960444a69679d150db48f6",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/DazeonCrit.webp",
@@ -1846,6 +1936,13 @@
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/ExtendedCombo.webp",
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/09b826742b385e71434df46d.webp": {
+      "sha256": "09b826742b385e71434df46da8baf93098c7b6c794446254fb97e1adf079d01a",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/RequiemChargeSkillCrossbow.webp",
+      "pages": [
+        "https://poe2db.tw/us/Skill_Gems"
       ]
     },
     "/data/gem-icons/art/2b0169d5b6b12be80bf1423f.webp": {
@@ -2282,6 +2379,13 @@
         "https://poe2db.tw/us/Skill_Gems"
       ]
     },
+    "/data/gem-icons/art/9cf27a08a73e297e2d6bbf58.webp": {
+      "sha256": "9cf27a08a73e297e2d6bbf58d296276e5056fd41ae3c27f0fc0fb4c6a9c5eea0",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/EshsProwess.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/eaf926b716a3df2c6085dbec.webp": {
       "sha256": "eaf926b716a3df2c6085dbec8b18e94f38743d294aa18e29cabbcf683aeef20e",
       "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/LineageEsh.webp",
@@ -2490,6 +2594,13 @@
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/WitchFirestorm.webp",
       "pages": [
         "https://poe2db.tw/us/Skill_Gems"
+      ]
+    },
+    "/data/gem-icons/art/a3a930bdc02404854509c530.webp": {
+      "sha256": "a3a930bdc02404854509c53039c8b6ca5896464c40a9dd955bd7b3cd127ce8cb",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/ExpeditionFistofKalguur.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
       ]
     },
     "/data/gem-icons/art/79f8ea750a675f2ece0e46d1.webp": {
@@ -2758,6 +2869,13 @@
         "https://poe2db.tw/us/Support_Gems"
       ]
     },
+    "/data/gem-icons/art/f92f5d3060aea47ea6ce8fca.webp": {
+      "sha256": "f92f5d3060aea47ea6ce8fca37059d0f1b365950207923ff2e39b118d54893f2",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/ExpeditionHealingRunes.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/12d7c23adba3801cee865fea.webp": {
       "sha256": "12d7c23adba3801cee865fea232843dd2d54ae882e19c492e9602a17bf78ac53",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/ChillingAuraSkillStaff.webp",
@@ -2824,6 +2942,13 @@
     "/data/gem-icons/art/59ed7e58d59507630bc59529.webp": {
       "sha256": "59ed7e58d59507630bc5952966b02ba89a3dbc131eee9573ad68c2b93f04db2d",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/HerbalismSupport.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/9995eb8dfaf880b99a9abb28.webp": {
+      "sha256": "9995eb8dfaf880b99a9abb2861987d7a27611c15fddb4513c6a29f9025a47f9a",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/MothersDeclaration.webp",
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
       ]
@@ -3332,6 +3457,13 @@
         "https://poe2db.tw/us/Support_Gems"
       ]
     },
+    "/data/gem-icons/art/a4c5e3bad1f6e96940876b41.webp": {
+      "sha256": "a4c5e3bad1f6e96940876b419cfb29b11ba86d8bd8405f4d4322f41a99a2aab8",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/MedvedsFelling.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/eb8a113a6a935fcc3a0e0d14.webp": {
       "sha256": "eb8a113a6a935fcc3a0e0d144bf98b019582143b46a7e51aaefdac37a91989e1",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/MeleePhysicalDamageSupport.webp",
@@ -3447,6 +3579,20 @@
     "/data/gem-icons/art/24f4600cac9b7134cd0c24dc.webp": {
       "sha256": "24f4600cac9b7134cd0c24dcb3a431ee017581c450034bf10cbbe330848793c9",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/NovaProjectilesSupport.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/c0c86d12939bea1df5e49b24.webp": {
+      "sha256": "c0c86d12939bea1df5e49b2442ff9bebbd04076ff4ca05370cf2df2af1722c71",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/OlrothsConviction.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/4145bafa860de4d60e9a8f84.webp": {
+      "sha256": "4145bafa860de4d60e9a8f84cf064e90fc9f41a01d667d2d45f813d778519315",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/OlrothsHubris.webp",
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
       ]
@@ -3671,6 +3817,13 @@
     "/data/gem-icons/art/1db3f1317846b55a88c1a29d.webp": {
       "sha256": "1db3f1317846b55a88c1a29dec9d5d141b41e980a5f5367f212707a3e6312543",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/MoreDurationSupport.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/799717e21442cfc5bdd5b897.webp": {
+      "sha256": "799717e21442cfc5bdd5b8971858af769de869c5a6847a470c8cfad3651761d1",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/PrototypeSeventeen.webp",
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
       ]
@@ -3906,6 +4059,27 @@
         "https://poe2db.tw/us/Support_Gems"
       ]
     },
+    "/data/gem-icons/art/070f99de8a896c74869cc20e.webp": {
+      "sha256": "070f99de8a896c74869cc20e3dcc0f5ca69f660c4789ac0fd2d763dfdbb26c98",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/BlankWhiteSupport.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/617365cc7747dddf0ab7aa18.webp": {
+      "sha256": "617365cc7747dddf0ab7aa18d0f79e27949abbd78151d79dedbae0084cfaaae3",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/ExpeditionRunicExtraction.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/f8cd2b267223edc1bf229579.webp": {
+      "sha256": "f8cd2b267223edc1bf2295798562b93288bfe0ea92be285739c1d96e02239251",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/ExpeditionRunicInfusion.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/60d7a58525b912360f4e1031.webp": {
       "sha256": "60d7a58525b912360f4e1031d6d30e36cb1294d1480bd2ef2ae82168ce2f16b2",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/RuptureSupport.webp",
@@ -3955,6 +4129,13 @@
         "https://poe2db.tw/us/Skill_Gems"
       ]
     },
+    "/data/gem-icons/art/685dc490544bd88650eaf6bb.webp": {
+      "sha256": "685dc490544bd88650eaf6bbfb2b9b1c8af6f4e985ad220d5227d8c5fedebe8e",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/ExpeditionScouringFlame.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/ed7103022b8317411b7e3eef.webp": {
       "sha256": "ed7103022b8317411b7e3eefbc85887cfca53b33e64d2e232c873fada5ff01e5",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/SecondWindSupport.webp",
@@ -3972,6 +4153,13 @@
     "/data/gem-icons/art/14339810df7b63f4580bb56a.webp": {
       "sha256": "14339810df7b63f4580bb56acc70859fdab6c06c8e07554bd18a5e66de52ef64",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/FigureheadSupport.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/1589260c196c3fc0bfb6d97d.webp": {
+      "sha256": "1589260c196c3fc0bfb6d97db8a7303b3d9b1557f3f9d0fe6ff16e82016daeee",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/SeraphsHeart.webp",
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
       ]
@@ -4333,6 +4521,20 @@
         "https://poe2db.tw/us/Support_Gems"
       ]
     },
+    "/data/gem-icons/art/56632908c9599b1a691f91ed.webp": {
+      "sha256": "56632908c9599b1a691f91ed4d323a9e11a19945a53137380b34121dd2a280d8",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/KnightsFerocity.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/83e98160f44f45088f1e6a30.webp": {
+      "sha256": "83e98160f44f45088f1e6a302f9ca4824072a72744d8afa21e4d13abebcf5f44",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/KnightsLegacy.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/d7484986f4190fb3e6fcba5e.webp": {
       "sha256": "d7484986f4190fb3e6fcba5e0558ac892fe672b9a6f3e10f33ed5ef5e0daf040",
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/BruteSunder.webp",
@@ -4387,6 +4589,13 @@
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/HuntressTameBeast.webp",
       "pages": [
         "https://poe2db.tw/us/Skill_Gems"
+      ]
+    },
+    "/data/gem-icons/art/06d79d1fc9f5750a3b255eee.webp": {
+      "sha256": "06d79d1fc9f5750a3b255eee71d6b6fdf93feb17894b3b2cb3cbdd1db0a60a74",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/TangmazusThurible.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
       ]
     },
     "/data/gem-icons/art/ad27ba65a4a522c283cbe1f6.webp": {
@@ -4494,6 +4703,20 @@
         "https://poe2db.tw/us/Skill_Gems"
       ]
     },
+    "/data/gem-icons/art/f1775c3e2d73488f55f0f6dd.webp": {
+      "sha256": "f1775c3e2d73488f55f0f6ddb41c0a490343c367d233395234a972de244277d5",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/TrickstersShard.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/6af34024f58b66aa8b999940.webp": {
+      "sha256": "6af34024f58b66aa8b999940866521e95397e47cbdc6cffd7a4ef103d1a7058a",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/TulsProgeny.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/8e164310d4aebc56d437f869.webp": {
       "sha256": "8e164310d4aebc56d437f869fc835adfd3505417cd96aa3b17e5720f6374bf6b",
       "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/LineageTul.webp",
@@ -4525,6 +4748,20 @@
     "/data/gem-icons/art/5534b3a293208cf70d1ec12a.webp": {
       "sha256": "5534b3a293208cf70d1ec12afcb0ccf4a76978d96df6936ff82e82ab89d6ac9b",
       "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/LineageUhtredStandard.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/fafe9fe8d95c2dce97a8daf2.webp": {
+      "sha256": "fafe9fe8d95c2dce97a8daf207b09c1117ce671bb4981374b256feb0712fd839",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/UhtredsConstellation.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/5ef60b7dff2e4be2efd2d539.webp": {
+      "sha256": "5ef60b7dff2e4be2efd2d539fde9acec8cbcc17e9b4607c33e3d4a2522d424fb",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/UthredsChalice.webp",
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
       ]
@@ -4662,6 +4899,20 @@
         "https://poe2db.tw/us/Support_Gems"
       ]
     },
+    "/data/gem-icons/art/87eb7e0669581d16b9bc4dc6.webp": {
+      "sha256": "87eb7e0669581d16b9bc4dc6c14c8edca271f84992bad7e93e8295a317122f81",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/VoranasSiege.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/c59d7531f2d0e869259c6d94.webp": {
+      "sha256": "c59d7531f2d0e869259c6d94e5a7a29178f3e8247c9432dd4818bdd464778a19",
+      "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/VruunsAftermath.webp",
+      "pages": [
+        "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
     "/data/gem-icons/art/713a7810b533123337e27a7d.webp": {
       "sha256": "713a7810b533123337e27a7d0ee8d9ecf733b169f68352e2bb27d522fd76be7a",
       "url": "https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/NewSupport/Lineage/VruunsSpike.webp",
@@ -4765,6 +5016,13 @@
       "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/Support/WitheringTouchSupport.webp",
       "pages": [
         "https://poe2db.tw/us/Support_Gems"
+      ]
+    },
+    "/data/gem-icons/art/51d4189afa632f3037a42ea6.webp": {
+      "sha256": "51d4189afa632f3037a42ea69ad417f4a1b5b2b81a5efe75200068b99b95770e",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/DruidWolfLeapAttack.webp",
+      "pages": [
+        "https://poe2db.tw/us/Skill_Gems"
       ]
     },
     "/data/gem-icons/art/9b67189a7f8d50e904531763.webp": {
@@ -7199,60 +7457,33 @@
   },
   "coverage": {
     "active": {
-      "mapped": 401,
+      "mapped": 403,
       "total": 407,
       "unmapped": [
         "poe2_bloodbarrierplayer",
-        "poe2_crossbowrequiem",
         "poe2_playerdefault1hmace",
         "poe2_playerdefaultspear",
-        "poe2_thornsplayer",
-        "poe2_wolfpounce"
+        "poe2_thornsplayer"
       ]
     },
     "support": {
-      "mapped": 519,
+      "mapped": 551,
       "total": 579,
       "unmapped": [
-        "poe2_abidinghexsupport",
-        "poe2_adhesivegrenadessupporttwo",
-        "poe2_advancingstormsupport",
-        "poe2_ambushsupport",
         "poe2_ancestralaidsupport",
-        "poe2_arbitersreachsupport",
         "poe2_armslengthsupport",
-        "poe2_breachlordsamalgamsupport",
-        "poe2_breachlordsriftsupport",
-        "poe2_cathasbrilliancesupport",
         "poe2_charmbountysupport",
-        "poe2_concussiverunessupport",
         "poe2_dazesupport",
-        "poe2_eshsprowesssupport",
-        "poe2_explosivegrowthsupporttwo",
-        "poe2_fistofkalguursupport",
         "poe2_flamepillarsupport",
-        "poe2_healingrunessupport",
-        "poe2_herdeclarationsupport",
         "poe2_knockbackwavesupport",
         "poe2_lastinggroundsupport",
         "poe2_magneticremnantssupport",
-        "poe2_medvedsfellingsupport",
         "poe2_morrigansinsightsupport",
         "poe2_oisinsoathsupport",
-        "poe2_olrothsconvictionsupport",
-        "poe2_olrothshubrissupport",
-        "poe2_prototypeseventeensupport",
         "poe2_relentlessragesupport",
         "poe2_reverberatesupport",
-        "poe2_runeforgedbladessupport",
-        "poe2_runicextractionsupport",
-        "poe2_runicinfusionsupport",
         "poe2_ruthlesssupport",
-        "poe2_scouringflame",
-        "poe2_seraphsheartsupport",
         "poe2_spiritvesselsupport",
-        "poe2_styrnsferocitysupport",
-        "poe2_styrnsmountainsupport",
         "poe2_supporthollowformplayer",
         "poe2_supportmetacastcurseonblockplayer",
         "poe2_supportmetacastfirespellonhitplayer",
@@ -7264,16 +7495,9 @@
         "poe2_supportmetadeadeyemarksplayer",
         "poe2_supportmiragedeadeyeplayer",
         "poe2_supportspellslingerplayer",
-        "poe2_tangmazusthuriblesupport",
-        "poe2_trickstersshardsupport",
-        "poe2_tulsavalanchesupport",
-        "poe2_uhtredsconstellationsupport",
-        "poe2_uhtredsritesupport",
         "poe2_underminesupport",
         "poe2_unerringpowersupport",
-        "poe2_untouchablesupport",
-        "poe2_voranassiegesupport",
-        "poe2_vruunsaftermathsupport"
+        "poe2_untouchablesupport"
       ]
     }
   },

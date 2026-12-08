@@ -8,12 +8,61 @@ import { POE1_GEMS, POE2_GEMS } from '../../../packages/data/src/gems';
 
 describe('verified gem artwork export', () => {
   const page = 'https://poedb.tw/us/Support_Gems';
-  const row = (name: string, url: string) => `<tr><td><a class="gem_blue"><img src="${url}"></a><td><a class="gem_blue">${name}</a>`;
+  const cells = (name: string, url: string, imageTarget = '/us/Gem', nameTarget = imageTarget, className = 'gem_blue') =>
+    `<td><a class="${className}" href="${imageTarget}"><img src="${url}"></a><td><a class="${className}" href="${nameTarget}">${name}</a>`;
+  const row = (name: string, url: string) => `<table><tr>${cells(name, url)}</table>`;
   const art = 'https://cdn.poedb.tw/image/Art/2DItems/Gems/Support/AddedColdDamage.webp';
   it('takes explicit gem links, decodes names, and rejects non-gem or foreign artwork', () => {
     expect(parseGemIconPage(row('Added Cold Damage Support', art) + row('Fake', 'https://example.test/gem.webp') + row('Passive', 'https://cdn.poedb.tw/image/Art/2DArt/PassiveSkillIcons/Node.webp'), page, 'support'))
       .toEqual([{ name: 'Added Cold Damage Support', url: art, category: 'support', page }]);
     expect(parseGemIconPage(row('A &amp; B', art), page, 'support')[0]!.name).toBe('A & B');
+    expect(parseGemIconPage(row('Invalid', 'not an image URL'), page, 'support')).toEqual([]);
+    expect(parseGemIconPage(row('Foreign page', art), 'https://example.test/us/Support_Gems', 'support')).toEqual([]);
+  });
+  it('bounds anchors to their actual row and table, including implicit row endings and nested tables', () => {
+    const image = `<a class="gem_blue" href="/us/Gem"><img src="${art}"></a>`;
+    const name = '<a class="gem_blue" href="/us/Gem">Unrelated</a>';
+    const html = `<tr>${cells('Outside table', art)}</tr><table><tr>${image}</table><div>${name}</div><table><tr>${name}</table>`
+      + `<table><tr>${image}<tr>${name}</table>`
+      + `<table><tr>${image}<table><tr>${name}</table></table>`
+      + row('Valid', art);
+    expect(parseGemIconPage(html, page, 'support').map((entry) => entry.name)).toEqual(['Valid']);
+  });
+  it('accepts published gemitem rows for white gems', () => {
+    const activePage = 'https://poedb.tw/us/Skill_Gems';
+    const convocation = 'https://cdn.poedb.tw/image/Art/2DItems/Gems/ConvocationWhite.webp';
+    const portal = 'https://cdn.poedb.tw/image/Art/2DItems/Gems/Portal.webp';
+    const html = `<table><tr>${cells('Convocation', convocation, '/us/Convocation', '/us/Convocation', 'gemitem')}`
+      + `<tr>${cells('Portal', portal, '/us/Portal', '/us/Portal', 'gemitem extra-class')}</table>`;
+    expect(parseGemIconPage(html, activePage, 'active')).toEqual([
+      { name: 'Convocation', category: 'active', url: convocation, page: activePage },
+      { name: 'Portal', category: 'active', url: portal, page: activePage },
+    ]);
+  });
+  it('pairs equivalent relative and absolute hrefs after URL normalization, preserving query identity', () => {
+    const html = `<table><tr>${cells('Valid', art, './Gem#image', 'https://poedb.tw:443/us/./Gem#name')}`
+      + `<tr>${cells('Different variant', art, '/us/Gem?variant=1', '/us/Gem?variant=2')}</table>`;
+    expect(parseGemIconPage(html, page, 'support').map((entry) => entry.name)).toEqual(['Valid']);
+  });
+  it('rejects conflicting image/name targets and foreign targets even within the same row', () => {
+    const html = `<table><tr>${cells('Wrong name', art, '/us/Image_Gem', '/us/Other_Gem')}`
+      + `<tr>${cells('Foreign target', art, 'https://example.test/us/Gem')}`
+      + `<tr>${cells('No target', art, '')}</table>`;
+    expect(parseGemIconPage(html, page, 'support')).toEqual([]);
+  });
+  it('preserves ambiguity rejection for genuine same-name mappings with conflicting artwork', () => {
+    const html = row('Added Cold Damage Support', art) + row('Added Cold Damage Support', art.replace('AddedCold', 'Other'));
+    const sources = parseGemIconPage(html, page, 'support');
+    expect(sources).toHaveLength(2);
+    expect(matchGemIcons([{ id: 'poe1_supportaddedcold', en: 'Added Cold Damage', cat: 'support' }], sources).size).toBe(0);
+  });
+  it('exports the verified ordinary PoE 1 skills without unrelated cross-table artwork', () => {
+    const catalog = JSON.parse(fs.readFileSync('apps/web/public/data/gem-icons/poe1.json', 'utf8')) as IconCatalog;
+    for (const [id, artName] of [['poe1_leapslam', 'LeapSlam'], ['poe1_convocation', 'ConvocationWhite'], ['poe1_portal', 'Portal']]) {
+      const src = catalog.icons[id!]!;
+      expect(src).toBeDefined();
+      expect(catalog.assets[src]!.url).toBe(`https://cdn.poedb.tw/image/Art/2DItems/Gems/${artName}.webp`);
+    }
   });
   it('maps canonical IDs at generation time, normalizes support suffixes, and fails closed on collisions', () => {
     const source = { name: 'Added Cold Damage Support', url: art, category: 'support' as const, page };
