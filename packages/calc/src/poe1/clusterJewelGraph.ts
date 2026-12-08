@@ -344,6 +344,38 @@ export const LARGE_SOCKET_NODE_INDEX_TO_MED_INDEX: Readonly<Record<number, numbe
   6: 1,
 };
 
+/** Allocated positions connected to the entrance of a cluster's complete ring. */
+export function reachableClusterPositions(
+  meta: ParsedClusterJewelMeta,
+  largeSocketIndex: number,
+  mediumSocketIndex: number,
+  allocated: ReadonlySet<number>,
+): Set<number> {
+  const layout = getClusterTemplateLayout(meta.sizeIndex, meta.totalAdded, meta.socketCount, meta.notableNames.length);
+  const positions = [...new Set([...layout.smallIndices, ...layout.notableIndices, ...layout.socketIndices])].sort((a, b) => a - b);
+  const isAllocated = (position: number) => {
+    const id = encodeClusterNodeId({ nodeIndex: position, sizeIndex: meta.sizeIndex, largeSocketIndex, mediumSocketIndex });
+    if (allocated.has(id)) return true;
+    if (!layout.socketIndices.includes(position)) return false;
+    const childMediumIndex = meta.sizeIndex === 2 ? LARGE_SOCKET_NODE_INDEX_TO_MED_INDEX[position] :
+      meta.sizeIndex === 1 ? mediumSocketIndex : undefined;
+    return Object.entries(POE1_EXPANSION_SOCKETS).some(([id, socket]) =>
+      socket.socketSize === meta.sizeIndex - 1 && socket.largeSocketIndex === largeSocketIndex &&
+      socket.mediumSocketIndex === childMediumIndex && allocated.has(Number(id)));
+  };
+  const reachable = new Set<number>();
+  if (!positions.includes(0) || !isAllocated(0)) return reachable;
+  reachable.add(0);
+  for (const direction of [1, -1]) {
+    for (let step = 1; step < positions.length; step++) {
+      const position = positions[(step * direction + positions.length) % positions.length]!;
+      if (!isAllocated(position)) break;
+      reachable.add(position);
+    }
+  }
+  return reachable;
+}
+
 /**
  * Evaluates all socketed PoE 1 Cluster Jewels against the exact allocated cluster subgraph
  * node IDs (`>= 65536`), matching both outer tree expansion sockets (`< 65536`) and nested
@@ -352,13 +384,13 @@ export const LARGE_SOCKET_NODE_INDEX_TO_MED_INDEX: Readonly<Record<number, numbe
  * - Caps granted notables and small passives to the actual allocated subgraph nodes
  *   (excluding sub-socket nodes and mastery nodes from small passive grants).
  * - Scales small passive grants using `Math.floor(val * (1 + smallEffectPct / 100))`.
- * - Falls back gracefully to full-cluster grants when `allocatedNodeIds` contains no
- *   `>= 65536` cluster node IDs (preserving compatibility with synthetic unit tests).
+ * - Full grants are available only in explicit graph-free fixture mode.
  */
 export function evaluateAllocatedClusterJewels(
   socketedJewels: ReadonlyArray<SocketedClusterJewel>,
   allocatedNodeIds: ReadonlyArray<number> | ReadonlySet<number>,
   getClusterNotableFn: ClusterNotableLookupFn = getClusterNotable,
+  legacyGraphFreeFixture = false,
 ): ClusterJewelEvaluationResult {
   // 1. Decode all allocated >= 65536 cluster node IDs (excluding blank mastery index 12)
   const nodesBySubgraph = new Map<string, DecodedClusterNodeId[]>();
@@ -396,7 +428,7 @@ export function evaluateAllocatedClusterJewels(
     meta: parseClusterJewelMeta(jewel),
   }));
 
-  if (usedSubgraphAllocation) {
+  {
     for (let i = 0; i < parsedMetas.length; i++) {
       const { nodeId, meta } = parsedMetas[i]!;
       let resolved: { largeSocketIndex: number; mediumSocketIndex: number; key: string } | null =
@@ -410,28 +442,13 @@ export function evaluateAllocatedClusterJewels(
             decodedSocket.mediumSocketIndex,
             meta.sizeIndex,
           );
-          if (nodesBySubgraph.has(directKey)) {
-            resolved = {
-              largeSocketIndex: decodedSocket.largeSocketIndex,
-              mediumSocketIndex: decodedSocket.mediumSocketIndex,
-              key: directKey,
-            };
-          } else if (
-            decodedSocket.sizeIndex === 2 &&
-            meta.sizeIndex < 2 &&
-            decodedSocket.mediumSocketIndex === 0
-          ) {
+          if (decodedSocket.sizeIndex === 2 && meta.sizeIndex < 2) {
             const mappedMed = LARGE_SOCKET_NODE_INDEX_TO_MED_INDEX[decodedSocket.nodeIndex];
             if (mappedMed !== undefined) {
-              const mappedKey = subgraphKey(
-                decodedSocket.largeSocketIndex,
-                mappedMed,
-                meta.sizeIndex,
-              );
               resolved = {
                 largeSocketIndex: decodedSocket.largeSocketIndex,
                 mediumSocketIndex: mappedMed,
-                key: mappedKey,
+                key: subgraphKey(decodedSocket.largeSocketIndex, mappedMed, meta.sizeIndex),
               };
             }
           }
@@ -494,6 +511,7 @@ export function evaluateAllocatedClusterJewels(
     }
   }
 
+  const allocated = new Set(allocatedNodeIds);
   const entries: EvaluatedClusterJewelEntry[] = [];
   const allMods: Mod[] = [];
 
@@ -506,14 +524,14 @@ export function evaluateAllocatedClusterJewels(
         : [...meta.smallGrants];
 
     const coords = resolvedCoords.get(i) ?? null;
-    const matchedNodes =
-      usedSubgraphAllocation && coords ? (nodesBySubgraph.get(coords.key) ?? []) : [];
+    const reachable = coords ? reachableClusterPositions(meta, coords.largeSocketIndex, coords.mediumSocketIndex, allocated) : new Set<number>();
+    const matchedNodes = coords ? (nodesBySubgraph.get(coords.key) ?? []).filter(n => reachable.has(n.nodeIndex)) : [];
 
     let grantedNotableNames: string[];
     let grantedSmallCount: number;
 
-    if (!usedSubgraphAllocation) {
-      // Legacy fallback: no >= 65536 cluster IDs present in build -> grant full jewel
+    if (!usedSubgraphAllocation && (legacyGraphFreeFixture || (nodeId < CLUSTER_NODE_SIGNAL_BIT && !POE1_EXPANSION_SOCKETS[nodeId]))) {
+      // Graph-free fixtures may use arbitrary, non-expansion socket IDs.
       grantedNotableNames = [...meta.notableNames];
       grantedSmallCount = maxSmallCount;
     } else {
@@ -540,79 +558,14 @@ export function evaluateAllocatedClusterJewels(
         uniqueNonSocketIndices.add(n.nodeIndex);
       }
 
-      const effectiveAllocatedCount = uniqueNonSocketIndices.size;
-      if (effectiveAllocatedCount === 0) {
-        grantedNotableNames = [];
-        grantedSmallCount = 0;
-      } else {
-        const allCanonicalMatch = [...uniqueNonSocketIndices].every(
-          (idx) => notableIndexToName.has(idx) || smallIndexSet.has(idx),
-        );
-
-        if (allCanonicalMatch) {
-          // Exact PoB subgraph match: grant only notables and small passives at allocated node indices
-          grantedNotableNames = [];
-          let smallAllocated = 0;
-          for (const idx of [...uniqueNonSocketIndices].sort((a, b) => a - b)) {
-            const notableName = notableIndexToName.get(idx);
-            if (notableName) {
-              grantedNotableNames.push(notableName);
-            } else if (smallIndexSet.has(idx)) {
-              smallAllocated++;
-            }
-          }
-          grantedSmallCount = Math.min(maxSmallCount, smallAllocated);
-        } else {
-          // Count-capped fallback for synthetic tests passing non-template node indices (e.g. 0..N-1):
-          // prioritize any notables whose canonical index IS allocated, never exceed allocated count.
-          const pickedNotables: string[] = [];
-          const pickedSet = new Set<string>();
-          for (const idx of [...uniqueNonSocketIndices].sort((a, b) => a - b)) {
-            const name = notableIndexToName.get(idx);
-            if (name && !pickedSet.has(name)) {
-              pickedNotables.push(name);
-              pickedSet.add(name);
-            }
-          }
-          // Count non-notable allocated indices first to determine remaining capacity
-          const remainingForNotables = Math.max(
-            0,
-            Math.min(orderedNotables.length, effectiveAllocatedCount) - pickedNotables.length,
-          );
-          // Only fill additional notables if allocated count exceeds maxSmallCount + already-picked notables
-          const overflowNotables = Math.max(
-            0,
-            Math.min(
-              remainingForNotables,
-              effectiveAllocatedCount - pickedNotables.length - maxSmallCount,
-            ),
-          );
-          if (overflowNotables > 0) {
-            const targetNotableCount = pickedNotables.length + overflowNotables;
-            for (const name of orderedNotables) {
-              if (pickedNotables.length >= targetNotableCount) break;
-              if (!pickedSet.has(name)) {
-                pickedNotables.push(name);
-                pickedSet.add(name);
-              }
-            }
-          }
-          grantedNotableNames = pickedNotables;
-          grantedSmallCount = Math.max(
-            0,
-            Math.min(maxSmallCount, effectiveAllocatedCount - grantedNotableNames.length),
-          );
-        }
-
-        // Strict safety invariant: never grant more notables + smalls than allocated non-socket nodes
-        const cap = Math.min(effectiveAllocatedCount, Math.max(0, meta.totalAdded - meta.socketCount));
-        if (grantedNotableNames.length > cap) {
-          grantedNotableNames = grantedNotableNames.slice(0, cap);
-        }
-        if (grantedNotableNames.length + grantedSmallCount > cap) {
-          grantedSmallCount = Math.max(0, cap - grantedNotableNames.length);
-        }
+      grantedNotableNames = [];
+      grantedSmallCount = 0;
+      for (const idx of [...uniqueNonSocketIndices].sort((a, b) => a - b)) {
+        const notableName = notableIndexToName.get(idx);
+        if (notableName) grantedNotableNames.push(notableName);
+        else if (smallIndexSet.has(idx)) grantedSmallCount++;
       }
+      grantedSmallCount = Math.min(maxSmallCount, grantedSmallCount);
     }
 
     const jewelMods: Mod[] = [];

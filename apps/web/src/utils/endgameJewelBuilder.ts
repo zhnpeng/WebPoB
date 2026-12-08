@@ -669,7 +669,8 @@ export function detectActiveWatchersEyeAuras(build: Build): WatchersEyeAuraId[] 
   }
 
   // Item-granted `Grants Level X <Aura> Skill`
-  for (const itemId of Object.values(build.equipped)) {
+  for (const [slot, itemId] of Object.entries(build.equipped)) {
+    if (/^Weapon [12](?: Swap)?$/.test(slot) && slot.endsWith('Swap') !== (build.activeWeaponSet === 2)) continue;
     const item = itemId ? build.items[itemId] : undefined;
     if (!item) continue;
     for (const line of [...item.implicits, ...item.explicits]) {

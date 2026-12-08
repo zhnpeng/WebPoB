@@ -68,6 +68,22 @@ describe('endgameJewelBuilder — Watcher’s Eye & Forbidden Flesh / Flame', ()
     expect(coveredAuras.size).toBe(17);
   });
 
+  it('detects item and gem auras only on the active weapon set', () => {
+    const build = createEmptyBuild('poe1');
+    build.items = {
+      main: { id: 'main', name: 'Main', baseName: 'Wand', rarity: 'RARE', slotType: 'Weapon 1', quality: 0, implicits: [], explicits: ['Grants Level 20 Hatred Skill'] },
+      swap: { id: 'swap', name: 'Swap', baseName: 'Wand', rarity: 'RARE', slotType: 'Weapon 1', quality: 0, implicits: [], explicits: ['Grants Level 20 Determination Skill'] },
+    };
+    build.equipped = { 'Weapon 1': 'main', 'Weapon 1 Swap': 'swap' };
+    build.skills = [
+      { id: 'one', label: 'Main', enabled: true, slot: 'Weapon 1', gems: [{ instanceId: 'grace', gemId: 'poe1_grace', nameSpec: 'Grace', enabled: true, level: 20, quality: 0 }] },
+      { id: 'two', label: 'Swap', enabled: true, slot: 'Weapon 2 Swap', gems: [{ instanceId: 'wrath', gemId: 'poe1_wrath', nameSpec: 'Wrath', enabled: true, level: 20, quality: 0 }] },
+    ];
+    expect(detectActiveWatchersEyeAuras(build)).toEqual(['Hatred', 'Grace']);
+    build.activeWeaponSet = 2;
+    expect(detectActiveWatchersEyeAuras(build)).toEqual(['Wrath', 'Determination']);
+  });
+
   it('detects active auras (including Vaal base auras & item-granted auras, excluding Generosity) and filters mods', () => {
     loadPoe1OfficialTestData();
     const base = createEmptyBuild('poe1');
