@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.6.9",
+      "tag": "v0.6.9",
+      "commit": "fa83648",
+      "deploymentId": "c93724a4-7ba5-4bb5-b44a-5048f0223a45",
+      "previewUrl": "https://c93724a4.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix PoE 1 Timeless Jewel Finder Tencent CN trade status default (securable) and add end-to-end official Trade verification across browser CDP, live Tencent Trade metadata, and Vitest contract suites.",
+      "status": "active",
+      "deployedAt": "2026-12-08T02:23:06.141Z"
+    },
+    {
       "version": "0.6.8",
       "tag": "v0.6.8",
       "commit": "f252727",
@@ -11,7 +22,7 @@
       "previewUrl": "https://d7a8dcde.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix PoE 1 Timeless Jewel Finder Glorious Vanity modId=0 scoring collision, add notable-first presets and catalogue ordering, add clear selected-affix UX and empty-criteria/minimum-score search guidance, auto-detect equipped Timeless Jewels (including explicit legacy conqueror notices), and distinguish small vs notable node matches.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-07T23:38:45.247Z"
     },
     {
@@ -443,5 +454,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-07T23:38:45.247Z"
+  "updatedAt": "2026-12-08T02:23:06.141Z"
 }
