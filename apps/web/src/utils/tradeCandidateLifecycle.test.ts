@@ -1,0 +1,204 @@
+import { createEmptyCalcOutput } from './emptyCalcOutput';
+vi.mock('@webpob/calc/localItem', () => import('../../../../packages/calc/src/localItem'));
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import { createEmptyBuild } from '@webpob/data';
+import { type Build, type CalcOutput, type Locale } from '@webpob/core';
+import { GearSummaryDrawer } from '../components/GearSummaryDrawer';
+import { ItemCompareModal } from '../components/ItemCompareModal';
+import { calculateBatchInWorker } from '../workers/calcWorkerClient';
+
+// Execute the actual modal's hook/effect lifecycle without a browser dependency.
+// Effects run after render; callers can observe the intermediate render before cleanup.
+const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as any[], effects: [] as Array<() => void>, dirty: false }));
+vi.mock('react', async original => ({
+  ...await original<typeof import('react')>(),
+  useState: (initial: any) => {
+    const index = hooks.cursor++;
+    if (!(index in hooks.slots)) hooks.slots[index] = typeof initial === 'function' ? initial() : initial;
+    return [hooks.slots[index], (next: any) => {
+      const value = typeof next === 'function' ? next(hooks.slots[index]) : next;
+      if (!Object.is(value, hooks.slots[index])) { hooks.slots[index] = value; hooks.dirty = true; }
+    }];
+  },
+  useRef: (initial: unknown) => { const index = hooks.cursor++; if (!(index in hooks.slots)) hooks.slots[index] = { current: initial }; return hooks.slots[index]; },
+  useMemo: (factory: () => unknown, deps: unknown[]) => {
+    const index = hooks.cursor++;
+    const previous = hooks.slots[index];
+    if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) hooks.slots[index] = { deps, value: factory() };
+    return hooks.slots[index].value;
+  },
+  useEffect: (effect: () => void | (() => void), deps: unknown[]) => {
+    const index = hooks.cursor++;
+    const previous = hooks.slots[index];
+    if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) {
+      hooks.slots[index] = { deps, cleanup: previous?.cleanup };
+      hooks.effects.push(() => { previous?.cleanup?.(); hooks.slots[index].cleanup = effect(); });
+    }
+  },
+}));
+const dialogFocus = vi.hoisted(() => ({ current: null as any }));
+vi.mock('./tradeDialog', () => ({ useTradeDialogFocus: () => dialogFocus, handleTradeDialogKey: vi.fn() }));
+vi.mock('../workers/calcWorkerClient', () => ({ calculateBatchInWorker: vi.fn() }));
+const store = { build: createEmptyBuild('poe1'), locale: 'en' as Locale, calcReady: true, dataLoading: false, treeRevision: 0, calc: createEmptyCalcOutput(createEmptyBuild('poe1')), ensureSecondaryDataLoaded: vi.fn(), addItem: vi.fn(), socketJewel: vi.fn() };
+vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => store }));
+
+type Props = Parameters<typeof ItemCompareModal>[0];
+let props: Props;
+let rendered: ReactElement | null;
+let renderComponent: () => ReactElement | null;
+const requests: Array<{ builds: Array<{ key: string; build: Build }>; resolve: (outputs: Record<string, CalcOutput>) => void; reject: (error: Error) => void }> = [];
+
+function render(flushEffects = true) {
+  do {
+    hooks.dirty = false; hooks.cursor = 0;
+    rendered = renderComponent();
+    if (!flushEffects) break;
+    for (const effect of hooks.effects.splice(0)) effect();
+  } while (hooks.dirty);
+  return rendered;
+}
+function elements(node: any): any[] {
+  if (!node || typeof node !== 'object') return [];
+  if (Array.isArray(node)) return node.flatMap(elements);
+  return [node, ...elements(node.props?.children ?? null)];
+}
+function text(node: any): string {
+  if (Array.isArray(node)) return node.map(text).join(' ');
+  if (node && typeof node === 'object') return text(node.props?.children ?? null);
+  return typeof node === 'string' || typeof node === 'number' ? String(node) : '';
+}
+function edit(value: string) {
+  elements(rendered).find(el => el.type === 'textarea' && el.props.rows === 6)!.props.onChange({ target: { value } });
+}
+function complete(index: number, gain: number) {
+  const request = requests[index]!;
+  const baseline = createEmptyCalcOutput(request.builds[0]!.build), candidate = createEmptyCalcOutput(request.builds[1]!.build);
+  candidate.defence.life = baseline.defence.life + gain;
+  request.resolve({ baseline, candidate });
+}
+function readyDelta() { return elements(rendered).filter(el => typeof el.type === 'function' && el.type.name === 'DeltaBadge'); }
+
+beforeEach(() => {
+  for (const slot of hooks.slots) slot?.cleanup?.();
+  hooks.cursor = 0; hooks.slots = []; hooks.effects = []; hooks.dirty = false;
+  requests.length = 0;
+  dialogFocus.current = null;
+  store.addItem.mockClear(); store.socketJewel.mockClear();
+  store.build = createEmptyBuild('poe1'); store.locale = 'en'; store.calcReady = true; store.dataLoading = false; store.treeRevision = 0;
+  store.build.items.source = { id: 'source', name: 'Example', baseName: 'Hubris Circlet', rarity: 'RARE', slotType: 'Helmet', quality: 20, implicits: [], explicits: ['+10 to maximum Life'] };
+  store.build.equipped.Helmet = 'source';
+  renderComponent = () => ItemCompareModal(props);
+  props = { open: true, slot: 'Helmet', onClose: vi.fn() };
+  vi.mocked(calculateBatchInWorker).mockImplementation(builds => new Promise((resolve, reject) => { requests.push({ builds, resolve, reject }); }));
+});
+
+describe('actual candidate modal lifecycle with deferred worker batches', () => {
+  it('rejects A after B, immediately hides B on edit and clear, then recalculates against the same captured baseline', async () => {
+    render(); expect(requests).toHaveLength(1);
+    edit('+20 to maximum Life'); render(); expect(requests).toHaveLength(2);
+    complete(1, 20); await Promise.resolve(); render();
+    expect(readyDelta().find(el => el.props.label === 'Life')?.props.delta).toBe(20);
+    complete(0, 999); await Promise.resolve(); render();
+    expect(readyDelta().find(el => el.props.label === 'Life')?.props.delta).toBe(20);
+    edit(''); render(false); expect(readyDelta()).toHaveLength(0);
+    render(); expect(requests).toHaveLength(3);
+    expect(requests[2]!.builds[0]!.build.items.source!.explicits).toEqual(['+10 to maximum Life']);
+    const replacement = requests[2]!.builds[1]!.build;
+    expect(replacement.items[replacement.equipped.Helmet!]!.explicits).toEqual([]);
+  });
+
+  it.each(['readiness', 'data', 'build edit', 'undo', 'game', 'slot', 'locale', 'data revision', 'close'] as const)('invalidates results immediately on %s and rejects obsolete completion', async cause => {
+    render(); complete(0, 10); await Promise.resolve(); render(); expect(readyDelta().length).toBeGreaterThan(0);
+    edit('+25 to maximum Life'); render();
+    switch (cause) {
+      case 'readiness': store.calcReady = false; break;
+      case 'data': store.dataLoading = true; break;
+      case 'build edit': store.build = { ...store.build, level: store.build.level + 1 }; break;
+      case 'undo': store.build = structuredClone(requests[0]!.builds[0]!.build); break;
+      case 'game': store.build = createEmptyBuild('poe2'); break;
+      case 'slot': props.slot = 'Boots'; break;
+      case 'locale': store.locale = 'zh-TW'; break;
+      case 'data revision': store.treeRevision++; break;
+      case 'close': props.open = false; break;
+    }
+    render(false); expect(readyDelta()).toHaveLength(0);
+    render(); complete(1, 999); await Promise.resolve(); render();
+    expect(readyDelta()).toHaveLength(0);
+    if (cause === 'readiness' || cause === 'data') { expect(requests).toHaveLength(2); expect(text(rendered)).toMatch(/Waiting/); }
+  });
+
+  it('never subtracts editor calc while pending and preserves the worker error on screen', async () => {
+    store.calcReady = false; render(); expect(requests).toHaveLength(0); expect(text(rendered)).toMatch(/Waiting for current build/);
+    store.calcReady = true; render(); expect(requests).toHaveLength(1);
+    requests[0]!.reject(new Error('worker timeout')); await Promise.resolve(); await Promise.resolve(); render();
+    expect(text(rendered)).toMatch(/Comparison failed: worker timeout/);
+    expect(readyDelta()).toHaveLength(0);
+  });
+
+  it('pastes authoritative metadata, rejects an incompatible base and preserves default versus paste-first entry', () => {
+    props.pasteFirst = true; render();
+    const paste = elements(rendered).find(el => el.type === 'textarea' && el.props.rows === 4);
+    expect(paste).toBeDefined();
+    paste.props.onChange({ target: { value: 'Rarity: Rare\nExample Crown\nHubris Circlet\n--------\nEnergy Shield: 250\n--------\n+50 to maximum Life' } }); render();
+    const focusEditor = vi.fn();
+    dialogFocus.current = { querySelector: vi.fn(() => ({ focus: focusEditor })) };
+    elements(rendered).find(el => el.type === 'button' && text(el).includes('Parse & Replace')).props.onClick(); render();
+    expect(dialogFocus.current.querySelector).toHaveBeenCalledWith('[data-candidate-name]');
+    expect(focusEditor).toHaveBeenCalledOnce();
+    const latest = requests.at(-1)!.builds[1]!.build;
+    const pasted = latest.items[latest.equipped.Helmet!]!;
+    expect(pasted.localStatsPrecomputed).toBe(true); expect(pasted.armourStats?.energyShield).toBe(250);
+    const base = elements(rendered).find(el => el.type === 'input' && el.props.list === 'compare-base-types');
+    base.props.onChange({ target: { value: 'Sorcerer Boots' } }); render();
+    expect(elements(rendered).find(el => el.type === 'button' && text(el).includes('Save & Equip')).props.disabled).toBe(true);
+    expect(readyDelta()).toHaveLength(0);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders localized labels and passes %s to the worker', locale => {
+    store.locale = locale; render();
+    expect(vi.mocked(calculateBatchInWorker).mock.calls.at(-1)![1]).toBe(locale);
+    expect(text(rendered)).toContain(locale === 'en' ? 'Candidate Item' : '候选装备'.replace('选', locale === 'zh-TW' ? '選' : '选').replace('装', locale === 'zh-TW' ? '裝' : '装').replace('备', locale === 'zh-TW' ? '備' : '备'));
+    expect(elements(rendered).find(el => el.props.role === 'dialog').props['aria-modal']).toBe('true');
+  });
+
+  it.each(['poe1', 'poe2'] as const)('pastes and saves an actual %s jewel through the existing socket action', game => {
+    store.build = createEmptyBuild(game);
+    props = { open: true, jewelSocketNodeId: 2491, pasteFirst: true, onClose: vi.fn() };
+    render();
+    const baseName = game === 'poe1' ? 'Cobalt Jewel' : 'Sapphire';
+    elements(rendered).find(el => el.type === 'textarea' && el.props.rows === 4).props.onChange({ target: { value: `Rarity: Rare\nExample Stone\n${baseName}\n--------\n+20 to maximum Mana` } }); render();
+    elements(rendered).find(el => el.type === 'button' && text(el).includes('Parse & Replace')).props.onClick(); render();
+    const save = elements(rendered).find(el => el.type === 'button' && text(el).includes('Save & Socket'));
+    expect(save.props.disabled).toBe(false); save.props.onClick();
+    expect(store.socketJewel).toHaveBeenCalledWith(2491, expect.objectContaining({ baseName, slotType: 'Any', explicits: ['+20 to maximum Mana'] }));
+    expect(store.addItem).not.toHaveBeenCalled(); expect(props.onClose).toHaveBeenCalledOnce();
+  });
+
+  it('saves the pasted authoritative item contract instead of rebuilding it from the selected slot', () => {
+    props.pasteFirst = true; render();
+    elements(rendered).find(el => el.type === 'textarea' && el.props.rows === 4).props.onChange({ target: { value: 'Rarity: Rare\nExample Crown\nHubris Circlet\n--------\nQuality: +20%\nEnergy Shield: 250\nSockets: B-B-B\n--------\n+50 to maximum Life' } }); render();
+    elements(rendered).find(el => el.type === 'button' && text(el).includes('Parse & Replace')).props.onClick(); render();
+    elements(rendered).find(el => el.type === 'button' && text(el).includes('Save & Equip')).props.onClick();
+    expect(store.addItem).toHaveBeenCalledWith(expect.objectContaining({ localStatsPrecomputed: true, armourStats: { energyShield: 250 }, socketCount: 3, rawText: expect.stringContaining('Energy Shield: 250') }), 'Helmet');
+    expect(props.onClose).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe('actual drawer selection and criteria retention', () => {
+  it('keeps user slot/criteria and league when the parent selection, calculation or game changes', () => {
+    const drawerProps = { open: true, selectedSlot: 'Boots' as const, onClose: vi.fn(), onSelectSlot: vi.fn() };
+    renderComponent = () => GearSummaryDrawer(drawerProps);
+    render();
+    const select = (label: string, value: string) => { elements(rendered).find(el => el.type === 'select' && el.props['aria-label'] === label).props.onChange({ target: { value } }); render(); };
+    elements(rendered).find(el => el.type === 'input' && el.props.type === 'checkbox' && el.props['aria-label'] === 'Min Movement Speed').props.onChange({ target: { checked: true } }); render();
+    select('Upgrade slot', 'Ring 1'); select('League', 'standard');
+    expect(text(rendered)).toContain('Retained, unsupported');
+    Object.assign(drawerProps, { selectedSlot: 'Helmet' }); store.treeRevision++; render();
+    expect(elements(rendered).find(el => el.type === 'select' && el.props['aria-label'] === 'Upgrade slot').props.value).toBe('Ring 1');
+    store.build = createEmptyBuild('poe2'); render(); select('Upgrade slot', 'Boots');
+    expect(elements(rendered).find(el => el.type === 'input' && el.props.type === 'checkbox' && el.props['aria-label'] === 'Min Movement Speed').props.checked).toBe(true);
+    expect(elements(rendered).find(el => el.type === 'select' && el.props['aria-label'] === 'League').props.value).toBe('standard');
+  });
+});

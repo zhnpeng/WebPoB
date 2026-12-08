@@ -9,14 +9,15 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { getDisplayItemModEntries, stripItemModTags, type EquipmentSlotId, type Item, type ItemRarity } from '@webpob/core';
-import { listBaseItemsForGame } from '@webpob/data';
+import { getDisplayItemModEntries, stripItemModTags, type EquipmentSlotId, type Item, type ItemRarity, type Locale } from '@webpob/core';
+import { baseMatchesEquipmentSlot, listBaseItemsForGame } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { resolveLocalizedBaseName, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
-import { calculateBuildInWorker } from '../workers/calcWorkerClient';
+import { candidateDraft, candidateFitsSlot, materializeCandidate, startCandidateComparison, type CandidateDraft, type CandidateComparisonState, type CandidateComparisonContextGuard } from '../utils/tradeCandidate';
+import { handleTradeDialogKey, useTradeDialogFocus } from '../utils/tradeDialog';
 
 const RARITY_COLOR: Record<ItemRarity, string> = {
   NORMAL: 'text-zinc-200 border-zinc-600/50',
@@ -58,16 +59,6 @@ function getSlotCategory(slot: EquipmentSlotId): SlotCategory {
   if (slot.startsWith('Flask ')) return 'flask';
   if (slot.startsWith('Charm ')) return 'charm';
   return 'accessory';
-}
-
-interface Draft {
-  id: string;
-  name: string;
-  baseName: string;
-  rarity: ItemRarity;
-  quality: number;
-  implicits: string;
-  explicits: string;
 }
 
 function newId(): string {
@@ -154,10 +145,13 @@ function ResistanceBadge({
 function StatSummary({
   armourStats,
   weaponStats,
+  locale,
 }: {
+  locale: Locale;
   armourStats?: { armour?: number; evasion?: number; energyShield?: number; ward?: number; blockChance?: number };
   weaponStats?: { physicalMin: number; physicalMax: number; attacksPerSecond: number; critChance: number };
 }) {
+  const l = (zh: string, en: string) => uiText(locale, zh, en);
   if (!armourStats && !weaponStats) {
     return (
       <div className="text-[11px] text-zinc-500 italic">—</div>
@@ -165,20 +159,20 @@ function StatSummary({
   }
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-zinc-300">
-      {armourStats?.armour ? <span>Armour {fmt(armourStats.armour)}</span> : null}
-      {armourStats?.evasion ? <span>Evasion {fmt(armourStats.evasion)}</span> : null}
+      {armourStats?.armour ? <span>{l('护甲', 'Armour')} {fmt(armourStats.armour)}</span> : null}
+      {armourStats?.evasion ? <span>{l('闪避', 'Evasion')} {fmt(armourStats.evasion)}</span> : null}
       {armourStats?.energyShield ? (
         <span className="text-sky-300">ES {fmt(armourStats.energyShield)}</span>
       ) : null}
-      {armourStats?.ward ? <span className="text-indigo-300">Ward {fmt(armourStats.ward)}</span> : null}
-      {armourStats?.blockChance ? <span>Block {fmt(armourStats.blockChance)}%</span> : null}
+      {armourStats?.ward ? <span className="text-indigo-300">{l('结界', 'Ward')} {fmt(armourStats.ward)}</span> : null}
+      {armourStats?.blockChance ? <span>{l('格挡', 'Block')} {fmt(armourStats.blockChance)}%</span> : null}
       {weaponStats ? (
         <>
           <span>
-            Phys {fmt(weaponStats.physicalMin)}–{fmt(weaponStats.physicalMax)}
+            {l('物理', 'Phys')} {fmt(weaponStats.physicalMin)}–{fmt(weaponStats.physicalMax)}
           </span>
-          <span>APS {fmt(weaponStats.attacksPerSecond, 2)}</span>
-          <span>Crit {fmt(weaponStats.critChance, 2)}%</span>
+          <span>{l('每秒攻击', 'APS')} {fmt(weaponStats.attacksPerSecond, 2)}</span>
+          <span>{l('暴击', 'Crit')} {fmt(weaponStats.critChance, 2)}%</span>
         </>
       ) : null}
     </div>
@@ -191,6 +185,9 @@ export function ItemCompareModal({
   jewelSocketNodeId,
   jewelSocketLabel,
   initialItem,
+  pasteFirst = false,
+  upgradeContext,
+  comparisonContextGuard,
   onClose,
 }: {
   open: boolean;
@@ -198,14 +195,17 @@ export function ItemCompareModal({
   jewelSocketNodeId?: number;
   jewelSocketLabel?: string;
   initialItem?: Item | null;
+  pasteFirst?: boolean;
+  upgradeContext?: string;
+  comparisonContextGuard?: CandidateComparisonContextGuard;
   onClose: () => void;
 }) {
-  const { locale, build, calc, addItem, socketJewel } = useWebPobStore();
+  const { locale, build, calcReady, dataLoading, treeRevision, addItem, socketJewel } = useWebPobStore();
   const l = (zh: string, en: string) => uiText(locale, zh, en);
   const isJewelMode = jewelSocketNodeId !== undefined;
   const effectiveSlot: EquipmentSlotId = slot ?? 'Weapon 1';
 
-  const [draft, setDraft] = useState<Draft>(() => ({
+  const [draft, setDraft] = useState<CandidateDraft>(() => ({
     id: newId(),
     name: 'New Item',
     baseName: '',
@@ -218,7 +218,14 @@ export function ItemCompareModal({
   const [pasteText, setPasteText] = useState('');
   const [pasteError, setPasteError] = useState<string | null>(null);
 
-  const allBases = useMemo(() => listBaseItemsForGame(build.game), [build.game]);
+  const allBases = useMemo(() => listBaseItemsForGame(build.game), [build.game, treeRevision, dataLoading]);
+  const dialogRef = useTradeDialogFocus(open);
+  const draftContext = `${build.id}:${build.game}:${effectiveSlot}:${jewelSocketNodeId ?? ''}:${initialItem?.id ?? ''}`;
+  const [initializedContext, setInitializedContext] = useState('');
+
+  useEffect(() => {
+    if (open && pasteOpen && pasteFirst) dialogRef.current?.querySelector<HTMLTextAreaElement>('textarea[data-dialog-autofocus]')?.focus();
+  }, [open, pasteOpen, pasteFirst, dialogRef]);
 
   useEffect(() => {
     if (!open) return;
@@ -227,15 +234,7 @@ export function ItemCompareModal({
       : build.equipped[effectiveSlot];
     const source = initialItem ?? (equippedId ? build.items[equippedId] : undefined);
     if (source) {
-      setDraft({
-        id: newId(),
-        name: source.name,
-        baseName: source.baseName,
-        rarity: source.rarity,
-        quality: source.quality,
-        implicits: source.implicits.join('\n'),
-        explicits: source.explicits.join('\n'),
-      });
+      setDraft(candidateDraft(source, newId()));
     } else if (isJewelMode) {
       setDraft({
         id: newId(),
@@ -250,35 +249,27 @@ export function ItemCompareModal({
       const category = getSlotCategory(effectiveSlot);
       const base =
         category === 'weapon'
-          ? allBases.find((b) => b.entry.weapon)?.name
+          ? allBases.find((b) => baseMatchesEquipmentSlot(effectiveSlot, b.entry, build.game, b.name))?.name
           : category === 'armour'
-            ? allBases.find((b) => b.entry.armour)?.name
+            ? allBases.find((b) => baseMatchesEquipmentSlot(effectiveSlot, b.entry, build.game, b.name))?.name
             : undefined;
       setDraft({
         id: newId(),
         name: l('新装备草案', 'New Item Draft'),
-        baseName: FALLBACK_BASE[effectiveSlot] ?? base ?? '',
+        baseName: base ?? FALLBACK_BASE[effectiveSlot] ?? '',
         rarity: 'RARE',
         quality: 20,
         implicits: '',
         explicits: '',
       });
     }
-    setPasteOpen(false);
+    setInitializedContext(draftContext);
+    setPasteOpen(pasteFirst);
     setPasteText('');
     setPasteError(null);
     // Reset only when the modal is opened for a slot / jewel socket / item.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, effectiveSlot, isJewelMode, jewelSocketNodeId, initialItem?.id]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, draftContext, pasteFirst]);
 
   const equippedItem = useMemo(() => {
     const id = isJewelMode
@@ -297,97 +288,22 @@ export function ItemCompareModal({
     [allBases, draft.baseName],
   );
 
-  const candidate = useMemo<Item>(
-    () => ({
-      id: draft.id,
-      name: draft.name,
-      baseName: draft.baseName,
-      rarity: draft.rarity,
-      slotType: isJewelMode ? 'Any' : effectiveSlot,
-      quality: draft.quality,
-      weaponStats: baseEntry?.weapon,
-      armourStats: baseEntry?.armour,
-      implicits: splitLines(draft.implicits),
-      explicits: splitLines(draft.explicits),
-      localStatsPrecomputed: false,
-    }),
-    [draft, baseEntry, effectiveSlot, isJewelMode],
-  );
-
-  const candidateResolved = useMemo(
-    () => resolveItemEffectiveStats(candidate, build.game),
-    [candidate, build.game],
-  );
-
-  const [simulation, setSimulation] = useState<{
-    dpsDelta: number;
-    dpsPct: number;
-    lifeDelta: number;
-    esDelta: number;
-    ehpDelta: number;
-    ehpPct: number;
-    resistDelta: { fire: number; cold: number; lightning: number; chaos: number };
-    nextResist: { fire: number; cold: number; lightning: number; chaos: number };
-  } | null>(null);
+  const candidate = useMemo(() => materializeCandidate(draft, baseEntry, effectiveSlot, isJewelMode), [draft, baseEntry, effectiveSlot, isJewelMode]);
+  const compatible = candidateFitsSlot(candidate, baseEntry, effectiveSlot, build.game, isJewelMode, build);
+  const editedUnknownBase = Boolean(draft.source?.localStatsPrecomputed && !candidate.localStatsPrecomputed && !baseEntry && (draft.source.weaponStats || draft.source.armourStats));
+  const candidateValid = compatible && !editedUnknownBase && Number.isFinite(draft.quality) && Boolean(draft.baseName.trim());
+  const candidateResolved = useMemo(() => resolveItemEffectiveStats(candidate, build.game), [candidate, build.game]);
+  const ready = calcReady && !dataLoading && initializedContext === draftContext;
+  const comparisonContext = useMemo(() => ({}), [open, build, candidate, effectiveSlot, jewelSocketNodeId, locale, treeRevision, ready, candidateValid, comparisonContextGuard]);
+  const [comparison, setComparison] = useState<{ context: object; state: CandidateComparisonState } | null>(null);
+  const currentComparison = ready && candidateValid && comparison?.context === comparisonContext ? comparison.state : null;
+  const simulation = currentComparison?.status === 'ready' ? currentComparison.delta : null;
 
   useEffect(() => {
-    if (!open) {
-      setSimulation(null);
-      return;
-    }
-    let cancelled = false;
-    const simBuild = isJewelMode
-      ? {
-          ...build,
-          items: { ...build.items, [candidate.id]: candidate },
-          tree: {
-            ...build.tree,
-            socketedJewels: {
-              ...(build.tree.socketedJewels ?? {}),
-              [jewelSocketNodeId]: candidate.id,
-            },
-          },
-        }
-      : {
-          ...build,
-          items: { ...build.items, [candidate.id]: candidate },
-          equipped: { ...build.equipped, [effectiveSlot]: candidate.id },
-        };
-    void calculateBuildInWorker(simBuild, locale)
-      .then((next) => {
-        if (cancelled) return;
-        const baseDps = calc.offence.fullDps ?? calc.offence.totalDps;
-        const nextDps = next.offence.fullDps ?? next.offence.totalDps;
-        const baseEhp = Math.max(0, calc.defence.effectiveHitPool);
-        const nextEhp = next.defence.effectiveHitPool;
-        setSimulation({
-          dpsDelta: nextDps - baseDps,
-          dpsPct: baseDps > 0 ? ((nextDps - baseDps) / baseDps) * 100 : 0,
-          lifeDelta: next.defence.life - calc.defence.life,
-          esDelta: next.defence.energyShield - calc.defence.energyShield,
-          ehpDelta: nextEhp - baseEhp,
-          ehpPct: baseEhp > 0 ? ((nextEhp - baseEhp) / baseEhp) * 100 : 0,
-          resistDelta: {
-            fire: next.defence.fireResist - calc.defence.fireResist,
-            cold: next.defence.coldResist - calc.defence.coldResist,
-            lightning: next.defence.lightningResist - calc.defence.lightningResist,
-            chaos: next.defence.chaosResist - calc.defence.chaosResist,
-          },
-          nextResist: {
-            fire: next.defence.fireResist,
-            cold: next.defence.coldResist,
-            lightning: next.defence.lightningResist,
-            chaos: next.defence.chaosResist,
-          },
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setSimulation(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, build, candidate, effectiveSlot, isJewelMode, jewelSocketNodeId, calc, locale]);
+    if (!open || !ready || !candidateValid) return;
+    return startCandidateComparison(build, candidate, { slot: effectiveSlot, jewelSocketNodeId }, locale,
+      state => setComparison({ context: comparisonContext, state }), comparisonContextGuard);
+  }, [open, ready, candidateValid, comparisonContext, build, candidate, effectiveSlot, jewelSocketNodeId, locale, comparisonContextGuard]);
 
   if (!open) return null;
 
@@ -397,18 +313,12 @@ export function ItemCompareModal({
       setPasteError(l('无法解析装备文本，请检查格式。', 'Could not parse item text. Check the format.'));
       return;
     }
-    setDraft({
-      id: newId(),
-      name: parsed.name,
-      baseName: parsed.baseName,
-      rarity: parsed.rarity,
-      quality: parsed.quality,
-      implicits: parsed.implicits.join('\n'),
-      explicits: parsed.explicits.join('\n'),
-    });
+    setDraft(candidateDraft(parsed, newId()));
     setPasteError(null);
     setPasteText('');
     setPasteOpen(false);
+    // Parsing removes the focused button. Keep keyboard events inside this dialog.
+    dialogRef.current?.querySelector<HTMLInputElement>('[data-candidate-name]')?.focus();
   };
 
   const displayItem = (item: Item) => resolveLocalizedItemDisplay(item, locale, build.game);
@@ -426,6 +336,9 @@ export function ItemCompareModal({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog" aria-modal="true" aria-label={l('装备对比与快速编辑', 'Item Compare & Quick Edit')} tabIndex={-1}
+        onKeyDown={(event) => handleTradeDialogKey(event, onClose)}
         data-testid="item-compare-modal"
         className="bg-[#0f131e] border border-[#2a3147] rounded-lg w-full max-w-6xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden"
         onClick={(event) => event.stopPropagation()}
@@ -450,7 +363,7 @@ export function ItemCompareModal({
             type="button"
             onClick={onClose}
             className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-[#1c2233] cursor-pointer"
-            title={l('关闭', 'Close')}
+            title={l('关闭', 'Close')} aria-label={l('关闭', 'Close')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -471,6 +384,9 @@ export function ItemCompareModal({
                   pct={simulation.dpsPct}
                 />
                 <DeltaBadge label={l('生命', 'Life')} delta={simulation.lifeDelta} />
+                <DeltaBadge label={l('魔力', 'Mana')} delta={simulation.manaDelta} />
+                <DeltaBadge label={l('可用魔力', 'Unreserved Mana')} delta={simulation.manaUnreservedDelta} />
+                {build.game === 'poe2' && <><DeltaBadge label={l('精魂', 'Spirit')} delta={simulation.spiritDelta} /><DeltaBadge label={l('可用精魂', 'Unreserved Spirit')} delta={simulation.spiritUnreservedDelta} /></>}
                 <DeltaBadge label={l('能量护盾', 'Energy Shield')} delta={simulation.esDelta} />
                 <DeltaBadge
                   label={l('有效生命池', 'EHP')}
@@ -501,15 +417,16 @@ export function ItemCompareModal({
                 </div>
               </>
             ) : (
-              <span className="text-[11px] text-zinc-500">—</span>
+              <span role={currentComparison?.status === 'error' ? 'alert' : 'status'} className="text-[11px] text-amber-200 break-words">{!ready ? l('等待当前构筑与数据就绪…', 'Waiting for current build and data…') : !candidateValid ? l('请选择兼容且已知的基底；未知基底的本地属性编辑需要重新粘贴完整文本。', 'Choose a compatible known base; local edits on unknown bases require a fresh full paste.') : currentComparison?.status === 'error' ? `${l('模拟失败', 'Comparison failed')}: ${currentComparison.error}` : l('正在模拟…', 'Calculating comparison…')}</span>
             )}
           </div>
+          <p className="text-[11px] text-zinc-400 mt-2 break-words">{upgradeContext} {l('基于相同技能、武器组与战斗条件；显示收益和损失，不保证价格或最佳装备。', 'Uses the same skills, weapon sets and combat conditions; shows gains and losses, with no price or best-item guarantee.')}</p>
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Left: Currently Equipped */}
-          <div className="space-y-2">
+          <div className="space-y-2 min-w-0 break-words">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300">
               <Shield className="w-3.5 h-3.5 text-zinc-400" />
               {l('当前已装备', 'Currently Equipped')}
@@ -532,6 +449,7 @@ export function ItemCompareModal({
                 </div>
                 <div className="border-t border-[#232838] pt-2">
                   <StatSummary
+                    locale={locale}
                     armourStats={equippedResolved?.armourStats}
                     weaponStats={equippedResolved?.weaponStats}
                   />
@@ -570,7 +488,7 @@ export function ItemCompareModal({
           </div>
 
           {/* Right: Candidate Editor */}
-          <div className="space-y-3">
+          <div className="space-y-3 min-w-0 break-words">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400" />
@@ -595,6 +513,8 @@ export function ItemCompareModal({
             {pasteOpen && (
               <div className="space-y-2 rounded border border-[#2a3147] bg-[#0b0e16] p-2.5">
                 <textarea
+                  data-dialog-autofocus={pasteFirst ? true : undefined}
+                  aria-label={l('装备文本', 'Item text')}
                   rows={4}
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
@@ -624,6 +544,7 @@ export function ItemCompareModal({
                   {l('名称', 'Name')}
                 </span>
                 <input
+                  data-candidate-name
                   value={draft.name}
                   onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                   className="pob-input w-full rounded px-2 py-1.5 text-xs"
@@ -641,7 +562,7 @@ export function ItemCompareModal({
                   onChange={(e) =>
                     setDraft((d) => ({
                       ...d,
-                      quality: Math.max(0, Math.min(30, Number(e.target.value) || 0)),
+                      quality: Number.isFinite(e.target.valueAsNumber) ? Math.max(0, Math.min(30, e.target.valueAsNumber)) : d.quality,
                     }))
                   }
                   className="pob-input w-full rounded px-2 py-1.5 text-xs font-mono"
@@ -653,9 +574,12 @@ export function ItemCompareModal({
               <span className="text-[10px] uppercase tracking-wide text-zinc-400">
                 {l('基底', 'Base Type')}
               </span>
-              <div className="px-2 py-1.5 rounded bg-[#0b0e16] border border-[#232838] text-xs text-zinc-300 font-mono truncate">
-                {draft.baseName ? resolveLocalizedBaseName(draft.baseName, locale, build.game) : '—'}
-              </div>
+              <input value={draft.baseName} onChange={(event) => setDraft(d => ({ ...d, baseName: event.target.value }))}
+                list="compare-base-types" className="pob-input w-full rounded px-2 py-1.5 text-xs" />
+              <datalist id="compare-base-types">{allBases.map(base => <option key={base.name} value={base.name}>{resolveLocalizedBaseName(base.name, locale, build.game)}</option>)}</datalist>
+              <span className="block text-[11px] text-zinc-400">
+                {l('修改基底、品质或词缀后，本地属性按所选基底重新计算；重新粘贴可保留游戏内属性。', 'Base, quality or modifier edits recalculate local properties from the selected base; paste again to retain in-game properties.')}
+              </span>
             </label>
 
             <label className="block space-y-1">
@@ -687,6 +611,7 @@ export function ItemCompareModal({
                 {l('候选装备预览', 'Candidate Preview')}
               </div>
               <StatSummary
+                locale={locale}
                 armourStats={candidateResolved.armourStats}
                 weaponStats={candidateResolved.weaponStats}
               />
@@ -729,7 +654,9 @@ export function ItemCompareModal({
           </button>
           <button
             type="button"
+            disabled={!candidateValid || !ready}
             onClick={() => {
+              if (!candidateValid || !ready) return;
               const finalItem = { ...candidate, name: draft.name.trim() || candidate.name };
               if (isJewelMode) {
                 socketJewel(jewelSocketNodeId, finalItem);
@@ -738,7 +665,7 @@ export function ItemCompareModal({
               }
               onClose();
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 border border-amber-500/50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/25 hover:bg-amber-500/35 disabled:opacity-40 disabled:cursor-not-allowed text-amber-200 border border-amber-500/50 cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
             {isJewelMode ? l('保存并镶嵌', 'Save & Socket') : l('保存并装备', 'Save & Equip')}
