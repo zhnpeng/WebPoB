@@ -5,7 +5,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import { onRequest as proxyOnRequest } from './functions/api/proxy';
+import { localEdgeRoutesPlugin } from './tooling/localEdgeRoutes';
 
 function readGit(cmd: string, fallback: string): string {
   try {
@@ -134,93 +134,6 @@ const versionInfo = {
 };
 const versionJson = `${JSON.stringify(versionInfo, null, 2)}\n`;
 
-function attachLocalEdgeRoutes(middlewares: {
-  use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void;
-}) {
-  middlewares.use((req, res, next) => {
-    const rawUrl = req.url ?? '/';
-    const pathname = rawUrl.split('?')[0];
-    if (pathname === '/version.json') {
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.end(versionJson);
-      return;
-    }
-    if (pathname?.replace(/\/+$/, '') !== '/api/proxy') {
-      next();
-      return;
-    }
-    const MAX_DEV_PROXY_BODY_BYTES = 64 * 1024;
-    const chunks: Buffer[] = [];
-    let totalBytes = 0;
-    let exceeded = false;
-    req.on('data', (chunk: Buffer) => {
-      if (exceeded) return;
-      totalBytes += chunk.byteLength;
-      if (totalBytes > MAX_DEV_PROXY_BODY_BYTES) {
-        exceeded = true;
-        chunks.length = 0;
-        res.statusCode = 413;
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(JSON.stringify({ error: 'Request body too large' }));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (exceeded) return;
-      void (async () => {
-        try {
-          const host = req.headers.host ?? '127.0.0.1:4173';
-          const method = req.method ?? 'GET';
-          const bodyBuf = Buffer.concat(chunks);
-          const headers: Record<string, string> = {};
-          for (const [k, v] of Object.entries(req.headers)) {
-            if (typeof v === 'string') headers[k] = v;
-            else if (Array.isArray(v)) headers[k] = v.join(', ');
-          }
-          const webReq = new Request(`http://${host}${rawUrl}`, {
-            method,
-            headers,
-            body:
-              method === 'GET' || method === 'HEAD' || method === 'OPTIONS'
-                ? undefined
-                : bodyBuf,
-          });
-          const webRes = await proxyOnRequest({ request: webReq });
-          res.statusCode = webRes.status;
-          webRes.headers.forEach((value, key) => {
-            const lower = key.toLowerCase();
-            if (lower === 'content-encoding' || lower === 'content-length') return;
-            res.setHeader(key, value);
-          });
-          res.end(Buffer.from(await webRes.arrayBuffer()));
-        } catch (err) {
-          res.statusCode = 502;
-          res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
-        }
-      })();
-    });
-  });
-}
-
-function emitVersionJson(): Plugin {
-  return {
-    name: 'emit-version-json',
-    configureServer(server) {
-      attachLocalEdgeRoutes(server.middlewares);
-    },
-    configurePreviewServer(server) {
-      attachLocalEdgeRoutes(server.middlewares);
-    },
-    generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'version.json', source: versionJson });
-    },
-  };
-}
-
 const BROWSER_ITEM_TEMPLATES_STUB = path.resolve(
   __dirname,
   '../../packages/i18n/src/officialItemTemplatesSource.browser.ts',
@@ -285,7 +198,7 @@ export default defineConfig(({ mode }) => {
       browserItemTemplatesPlugin(),
       react(),
       tailwindcss(),
-      emitVersionJson(),
+      localEdgeRoutesPlugin(versionJson),
       dataCdnHtmlHintPlugin,
       timelessR2Development(),
     ],

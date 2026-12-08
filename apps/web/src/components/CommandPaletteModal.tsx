@@ -51,6 +51,8 @@ const GROUP_LABELS: Record<CommandGroup, { en: string; zh: string }> = {
 };
 
 const NAV_TABS: Array<{ id: ActiveTab; en: string; zh: string; key: string; keywords: string[] }> = [
+  { id: 'overview', en: 'Build Overview', zh: '构筑总览', key: '', keywords: ['overview', 'dashboard', '总览'] },
+  { id: 'compare', en: 'Reference Comparison', zh: '参考对比', key: '', keywords: ['compare', 'reference', '对比', '参考'] },
   { id: 'tree', en: 'Passive Tree', zh: '天赋树', key: '1', keywords: ['tree', 'passive', 'skill tree', '天赋', '树'] },
   { id: 'skills', en: 'Skills & Gems', zh: '技能与宝石', key: '2', keywords: ['skills', 'gems', '技能', '宝石'] },
   { id: 'items', en: 'Items & Flasks', zh: '装备与药剂', key: '3', keywords: ['items', 'gear', 'flasks', '装备', '药剂'] },
@@ -130,6 +132,8 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
     locale,
     build,
     calc,
+    calcReady,
+    dataLoading,
     canUndo,
     canRedo,
     undo,
@@ -305,6 +309,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
       },
       {
         id: 'share.png',
+        disabled: !calcReady || dataLoading,
         group: 'Export & Share',
         labelEn: 'Download PNG Build Card',
         labelZh: '下载 PNG 构筑卡片',
@@ -316,6 +321,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
       },
       {
         id: 'share.markdown',
+        disabled: !calcReady || dataLoading,
         group: 'Export & Share',
         labelEn: 'Copy Markdown Build Summary',
         labelZh: '复制 Markdown 构筑摘要',
@@ -330,6 +336,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
       },
       {
         id: 'share.oneline',
+        disabled: !calcReady || dataLoading,
         group: 'Export & Share',
         labelEn: 'Copy One-Line Stats Summary',
         labelZh: '复制一行战绩摘要',
@@ -374,6 +381,8 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
   }, [
     build,
     calc,
+    calcReady,
+    dataLoading,
     canUndo,
     canRedo,
     createNewBuild,

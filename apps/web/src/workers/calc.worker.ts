@@ -12,6 +12,9 @@ import {
   fetchVersionedDataJson,
   findShortestPathToNode,
   getTreeForGame,
+  hasRegisteredClasses,
+  POE1_GEMS,
+  POE2_GEMS,
   loadDataManifest,
   loadLocaleOverlay,
   loadOfficialBaseItems,
@@ -53,6 +56,7 @@ import {
 import { equipTimelessFinderItem } from '../utils/poe1/timelessFinderGuards';
 import { parseItemText } from '@webpob/codec';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
+import { resolveWorkerContext, type WorkerCoreEvidence, type WorkerDataEvidence } from './calcContext';
 
 if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
   configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
@@ -188,18 +192,18 @@ export type CalcWorkerResponse =
       name?: string;
     };
 
-const gameCoreDataPromises = new Map<GameId, Promise<void>>();
-const gameGemsPromises = new Map<GameId, Promise<void>>();
+const gameCoreDataPromises = new Map<GameId, Promise<WorkerCoreEvidence>>();
+const gameGemsPromises = new Map<GameId, Promise<boolean>>();
 const gameUniquesPromises = new Map<GameId, Promise<void>>();
 const treePromises = new Map<string, Promise<unknown>>();
 const overlayPromises = new Map<string, Promise<unknown>>();
 
-function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<unknown> {
+async function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<WorkerCoreEvidence> {
   let coreTask = gameCoreDataPromises.get(game);
   if (!coreTask) {
     coreTask = loadDataManifest('/data')
-      .then((manifest) =>
-        Promise.all([
+      .then(async (manifest) => {
+        const [templates, classes, bases, matcher, passives, clusters, runes] = await Promise.all([
           loadOfficialItemTemplates(
             '/data',
             manifest?.hashes?.['i18n-item-templates.json'],
@@ -216,9 +220,17 @@ function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<unknow
           loadOfficialPassiveMods(game, '/data'),
           game === 'poe1' ? loadOfficialClusterNotables('/data') : Promise.resolve(0),
           game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
-        ]),
-      )
-      .then(() => undefined)
+        ]);
+        const evidence: WorkerCoreEvidence = { manifest,
+          templates: templates > 0, classes: classes.length > 0 && hasRegisteredClasses(game), bases: bases > 0,
+          matcher: Boolean(matcher?.rules?.length), passives: Boolean(passives?.defs?.length && passives.nodes && Object.keys(passives.nodes).length),
+          clusters: clusters > 0, runes: Boolean(runes?.runes && Object.keys(runes.runes).length),
+        };
+        // A null-success loader must be retriable rather than cached as fully hydrated.
+        if (!evidence.classes || !evidence.bases || !evidence.matcher || !evidence.passives || !evidence.templates ||
+          (game === 'poe1' ? !evidence.clusters : !evidence.runes) || !manifest) gameCoreDataPromises.delete(game);
+        return evidence;
+      })
       .catch((err) => {
         gameCoreDataPromises.delete(game);
         throw err;
@@ -242,7 +254,8 @@ function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<unknow
     }
     tasks.push(overlayTask);
   }
-  return Promise.all(tasks);
+  await Promise.all(tasks);
+  return coreTask;
 }
 
 function ensureWorkerUniques(game: GameId): Promise<void> {
@@ -259,11 +272,15 @@ function ensureWorkerUniques(game: GameId): Promise<void> {
   return task;
 }
 
-async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Locale): Promise<void> {
+async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Locale): Promise<WorkerDataEvidence> {
   let gemsTask = gameGemsPromises.get(game);
   if (!gemsTask) {
     gemsTask = loadOfficialGems(game)
-      .then(() => undefined)
+      .then(gems => {
+        const ready = gems.length > 0 && gems !== (game === 'poe1' ? POE1_GEMS : POE2_GEMS);
+        if (!ready) gameGemsPromises.delete(game);
+        return ready;
+      })
       .catch((err) => {
         gameGemsPromises.delete(game);
         throw err;
@@ -281,7 +298,10 @@ async function ensureWorkerData(game: GameId, treeVersion?: string, locale?: Loc
     treePromises.set(treeKey, treeTask);
   }
 
-  await Promise.all([ensureWorkerCoreMetadata(game, locale), gemsTask, treeTask]);
+  const [core, gems] = await Promise.all([ensureWorkerCoreMetadata(game, locale), gemsTask, treeTask]);
+  const tree = getTreeForGame(game, treeVersion);
+  if (treeVersion && tree.version.replace(/[.-]/g, '_') !== treeVersion.replace(/[.-]/g, '_')) treePromises.delete(treeKey);
+  return { core, gems, tree };
 }
 
 const timelessTasks = new Map<string, Promise<void>>();
@@ -366,6 +386,27 @@ export async function ensureBuildTimelessAssets(build: Build, leases?: Array<() 
   }
 }
 
+function buildContext(build: Build, loaded: WorkerDataEvidence): NonNullable<CalcOutput['context']> {
+  const extras: NonNullable<CalcOutput['context']>['assets'] = [];
+  const socketed = Object.entries(build.tree.socketedJewels ?? {});
+  for (const [nodeId, id] of socketed) {
+    const item = build.items[id];
+    if (!item) continue;
+    const parsed = parseTimelessJewel(item, build.game);
+    if (!parsed && item.baseName !== 'Timeless Jewel') continue;
+    const file = loaded.core.manifest?.games[build.game]?.timelessJewels ?? `${build.game}-timeless-jewels.json`;
+    extras.push({ file, required: true, status: resolvedTimelessTasks.has(build.game) ? 'ready' : 'unavailable' });
+    if (build.game !== 'poe1' || !parsed) continue;
+    const key = listTimelessFinderJewels('en').find(jewel => jewel.name === parsed.jewelType)?.id;
+    if (!key) continue;
+    const files = resolveTimelessJewelLutFiles({ jewelKey: key, socketNodeId: Number(nodeId), tree: loaded.tree,
+      classId: build.classId, allocatedNodeIds: build.tree.allocatedNodeIds, requireAllocatedPath: true });
+    for (const asset of files) extras.push({ file: asset, required: true,
+      status: resolvedTimelessTasks.has(asset) && (!asset.startsWith('r2:') || Boolean(getTimelessLutBuffer(asset))) ? 'ready' : 'unavailable' });
+  }
+  return resolveWorkerContext(build, loaded, extras);
+}
+
 self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
   const msg = ev.data;
   if (msg.type === 'CONFIG_DATA_CDN') {
@@ -422,8 +463,9 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       return;
     }
     if (msg.type === 'CALC_BUILD') {
-      await ensureWorkerData(msg.build.game, msg.build.tree.treeVersion, msg.locale);
+      const loaded = await ensureWorkerData(msg.build.game, msg.build.tree.treeVersion, msg.locale);
       const output = calculateBuild(msg.build);
+      output.context = buildContext(msg.build, loaded);
       const res: CalcWorkerResponse = {
         type: 'CALC_BUILD_RESULT',
         requestId: msg.requestId,
@@ -436,9 +478,10 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
     if (msg.type === 'CALC_BATCH') {
       const outputs: Record<string, CalcOutput> = {};
       for (const entry of msg.builds) {
-        await ensureWorkerData(entry.build.game, entry.build.tree.treeVersion, msg.locale);
+        const loaded = await ensureWorkerData(entry.build.game, entry.build.tree.treeVersion, msg.locale);
         await ensureBuildTimelessAssets(entry.build, leases);
         outputs[entry.key] = calculateBuild(entry.build);
+        outputs[entry.key]!.context = buildContext(entry.build, loaded);
       }
       const res: CalcWorkerResponse = {
         type: 'CALC_BATCH_RESULT',

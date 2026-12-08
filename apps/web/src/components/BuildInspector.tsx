@@ -1,0 +1,280 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { X } from "lucide-react";
+import type { ModType } from "@webpob/core";
+import { getTreeForGame } from "@webpob/data";
+import { uiText } from "@webpob/i18n";
+import { useWebPobStore } from "../store/useWebPobStore";
+import {
+  formatMetric,
+  inspectorRow,
+  metricLabel,
+  type InspectorMetric,
+} from "../utils/buildExperience";
+import { containDialog } from "../utils/experienceDialog";
+import {
+  buildPassiveNodeNameMap,
+  classifyBreakdownSourceCategory,
+  extractBreakdownSortValue,
+  localizeBreakdownModType,
+  localizeBreakdownSource,
+  localizeBreakdownValue,
+} from "../utils/breakdownSourceLabel";
+
+const InspectorContext = createContext<
+  (metric: InspectorMetric | string) => void
+>(() => {});
+export const useBuildInspector = () => useContext(InspectorContext);
+
+export function BuildInspectorProvider({ children }: { children: ReactNode }) {
+  const [metric, setMetric] = useState<string | null>(null);
+  const close = useCallback(() => setMetric(null), []);
+  return (
+    <InspectorContext.Provider value={setMetric}>
+      {children}
+      {metric !== null && <BuildInspector metric={metric} onClose={close} />}
+    </InspectorContext.Provider>
+  );
+}
+
+function BuildInspector({
+  metric,
+  onClose,
+}: {
+  metric: string;
+  onClose: () => void;
+}) {
+  const { locale, build, calc, calcReady, dataLoading, treeRevision } =
+    useWebPobStore();
+  const ready = calcReady && !dataLoading;
+  const row = ready ? inspectorRow(calc, metric) : undefined;
+  const [filter, setFilter] = useState<ModType | "all">("all");
+  const [category, setCategory] = useState("all");
+  const [sort, setSort] = useState(true);
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(
+    () => (dialog.current ? containDialog(dialog.current, onClose) : undefined),
+    [onClose],
+  );
+  const context = useMemo(() => {
+    const tree = getTreeForGame(build.game, build.tree.treeVersion);
+    return { build, tree, nodeNameMap: buildPassiveNodeNameMap(tree) };
+  }, [build, treeRevision]);
+  const sources = (row?.sources ?? []).filter(
+    (source) =>
+      (filter === "all" || filter === source.type) &&
+      (category === "all" ||
+        classifyBreakdownSourceCategory(source.source) === category),
+  );
+  if (sort)
+    sources.sort(
+      (a, b) =>
+        Math.abs(extractBreakdownSortValue(b)) -
+        Math.abs(extractBreakdownSortValue(a)),
+    );
+  const title = row
+    ? uiText(locale, row.labelZh, row.label, row.labelZhTw)
+    : [
+          "dps",
+          "life",
+          "energyShield",
+          "mana",
+          "spirit",
+          "armour",
+          "evasion",
+          "ehp",
+          "crit",
+          "speed",
+        ].includes(metric)
+      ? metricLabel(metric as InspectorMetric, locale)
+      : metric;
+  const categories: Record<string, string> = {
+    tree: uiText(locale, "天赋与珠宝", "Tree and jewels", "天賦與珠寶"),
+    gear: uiText(locale, "装备与药剂", "Gear and flasks", "裝備與藥劑"),
+    skills: uiText(locale, "技能", "Skills"),
+    auras: uiText(locale, "光环", "Auras", "光環"),
+    config: uiText(locale, "配置", "Config"),
+  };
+  return (
+    <div
+      className="experience-overlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={dialog}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="build-inspector-title"
+        data-testid="build-inspector"
+        className="experience-drawer"
+      >
+        <header className="flex items-start justify-between gap-3 border-b border-[#2b3145] pb-3">
+          <div>
+            <p className="text-xs text-zinc-400">
+              {uiText(locale, "计算来源", "Calculation sources", "計算來源")}
+            </p>
+            <h2
+              id="build-inspector-title"
+              className="text-lg text-amber-200 font-semibold"
+            >
+              {title}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={uiText(
+              locale,
+              "关闭检查器",
+              "Close inspector",
+              "關閉檢查器",
+            )}
+            className="experience-button"
+          >
+            <X size={18} />
+          </button>
+        </header>
+        {!ready ? (
+          <p role="status">
+            {uiText(
+              locale,
+              "等待当前构筑计算完成…",
+              "Waiting for the current build calculation…",
+              "等待目前構築計算完成…",
+            )}
+          </p>
+        ) : !row ? (
+          <p data-testid="inspector-unavailable">
+            {uiText(
+              locale,
+              "此指标尚无独立来源明细。请在计算面板查看相关指标和计算限制。",
+              "This metric has no dedicated source breakdown. See related metrics and calculation limits in Calcs.",
+              "此指標尚無獨立來源明細。請在計算面板查看相關指標與計算限制。",
+            )}
+          </p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-2 text-sm font-mono">
+              <span>
+                {uiText(locale, "基础", "Base", "基礎")}:{" "}
+                {formatMetric(row.base)}
+              </span>
+              <span>
+                {uiText(locale, "增加", "Increased")}:{" "}
+                {formatMetric(row.incPct)}%
+              </span>
+              <span>
+                {uiText(locale, "更多倍率", "More multiplier")}:{" "}
+                {formatMetric(row.moreMultiplier)}×
+              </span>
+              <strong>
+                {uiText(locale, "结果", "Result", "結果")}:{" "}
+                {formatMetric(row.total)}
+                {row.unit}
+              </strong>
+            </div>
+            {(row.note || row.noteZh) && (
+              <p className="text-xs text-zinc-400">
+                {uiText(
+                  locale,
+                  row.noteZh ?? row.note ?? "",
+                  row.note ?? "",
+                  row.noteZhTw,
+                )}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2 text-xs">
+              <label>
+                {uiText(locale, "词缀类型", "Modifier type", "詞綴類型")}{" "}
+                <select
+                  className="pob-input"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value as ModType | "all")}
+                >
+                  <option value="all">{uiText(locale, "全部", "All")}</option>
+                  {Array.from(new Set(row.sources.map((s) => s.type))).map(
+                    (type) => (
+                      <option key={type} value={type}>
+                        {localizeBreakdownModType(type, locale)}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+              <label>
+                {uiText(locale, "来源", "Source", "來源")}{" "}
+                <select
+                  className="pob-input"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                >
+                  <option value="all">{uiText(locale, "全部", "All")}</option>
+                  {Array.from(
+                    new Set(
+                      row.sources.map((s) =>
+                        classifyBreakdownSourceCategory(s.source),
+                      ),
+                    ),
+                  ).map((value) => (
+                    <option key={value} value={value}>
+                      {categories[value] ?? uiText(locale, "其他", "Other")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="experience-button"
+                type="button"
+                aria-pressed={sort}
+                onClick={() => setSort(!sort)}
+              >
+                {uiText(locale, "按影响排序", "Sort by impact", "按影響排序")}
+              </button>
+            </div>
+            <p className="text-xs text-zinc-400">
+              {sources.length} / {row.sources.length} ·{" "}
+              {uiText(
+                locale,
+                "来源列表不是完整准确率证明。",
+                "Source lists do not establish complete calculation accuracy.",
+                "來源清單不代表完整計算準確率。",
+              )}
+            </p>
+            <ul className="space-y-2">
+              {sources.map((source, index) => (
+                <li
+                  key={index}
+                  className="pob-panel rounded p-3 text-xs space-y-1"
+                >
+                  <div className="break-words">
+                    {localizeBreakdownSource(
+                      source.source,
+                      locale,
+                      build.game,
+                      context,
+                    )}
+                  </div>
+                  <div className="text-amber-200 font-mono">
+                    {localizeBreakdownModType(source.type, locale)} ·{" "}
+                    {localizeBreakdownValue(source.value, locale)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

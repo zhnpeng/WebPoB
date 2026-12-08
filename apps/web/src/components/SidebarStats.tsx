@@ -5,6 +5,7 @@ import { getClassesForGame } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { getDemandedSpirit } from '../utils/combatControls';
+import { useBuildInspector } from './BuildInspector';
 
 function fmtNum(n: number): string {
   return Math.round(n).toLocaleString();
@@ -41,13 +42,15 @@ function StatRow({
 }
 
 export function SidebarStats() {
-  const { locale, build, calc, calcReady, setMainSkillGroup, setActiveTab, toggleFlaskActive } = useWebPobStore();
+  const { locale, build, calc, calcReady, dataLoading, setMainSkillGroup, setActiveTab, toggleFlaskActive } = useWebPobStore();
+  const ready = calcReady && !dataLoading;
+  const inspect = useBuildInspector();
   const { offence, defence } = calc;
   const [diagOpen, setDiagOpen] = useState(true);
   const [copiedStats, setCopiedStats] = useState(false);
   const diagnostics = useMemo(
-    () => (calcReady ? analyzeBuildDiagnostics(build, calc) : []),
-    [build, calc, calcReady],
+    () => (ready ? analyzeBuildDiagnostics(build, calc) : []),
+    [build, calc, ready],
   );
 
   const manaReserved = Math.max(0, defence.mana - defence.manaUnreserved);
@@ -90,8 +93,10 @@ export function SidebarStats() {
   const resColor = (val: number, max: number) =>
     val >= max ? 'text-emerald-400' : val >= 50 ? 'text-amber-300' : 'text-rose-400';
 
+  if (!ready) return <aside className="h-full w-64 lg:w-72 shrink-0 border-r border-[#232838] bg-[#10131b] p-4 text-xs text-zinc-400" role="status">{uiText(locale, '等待当前数据与计算完成…', 'Waiting for current data and calculation…', '等待目前資料與計算完成…')}</aside>;
+
   return (
-    <aside className="w-64 lg:w-72 shrink-0 border-r border-[#232838] bg-[#10131b] flex flex-col overflow-y-auto p-3 gap-3 select-none">
+    <aside className="h-full w-64 lg:w-72 shrink-0 border-r border-[#232838] bg-[#10131b] flex flex-col overflow-y-auto p-3 gap-3 select-none">
       {copiedStats && (
         <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1.5 rounded-full bg-emerald-950/95 border border-emerald-400/60 px-3 py-1.5 text-xs font-semibold text-emerald-200 shadow-xl pointer-events-none">
           <Check className="w-3.5 h-3.5" />
@@ -132,7 +137,7 @@ export function SidebarStats() {
           ))}
         </select>
         <div className="flex items-baseline justify-between border-t border-[#232838] pt-2">
-          <span className="text-xs text-zinc-400">{t(locale, 'sidebar.totalDps')}</span>
+          <button type="button" className="text-xs text-zinc-400 hover:text-amber-200" onClick={() => inspect('dps')}>{t(locale, 'sidebar.totalDps')}</button>
           <span className="text-lg font-mono font-bold text-amber-300 tabular-nums">
             {fmtNum(offence.totalDps)}
           </span>
@@ -195,6 +200,9 @@ export function SidebarStats() {
       </div>
 
       {/* Offence */}
+      <div className="flex flex-wrap gap-1">
+        {(['life', 'energyShield', 'mana', 'ehp'] as const).map(metric => <button type="button" key={metric} data-testid={`sidebar-inspect-${metric}`} className="experience-button" onClick={() => inspect(metric)}>{metric === 'life' ? t(locale, 'sidebar.life') : metric === 'energyShield' ? t(locale, 'sidebar.energyShield') : metric === 'mana' ? t(locale, 'sidebar.mana') : t(locale, 'sidebar.ehp')}</button>)}
+      </div>
       <div className="pob-panel rounded-md p-2.5">
         <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold border-b border-[#232838] pb-1 mb-1.5">
           {t(locale, 'sidebar.offence')}
