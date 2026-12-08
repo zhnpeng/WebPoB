@@ -1347,6 +1347,17 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const override = build.game === 'poe2' || attackShrines ? Number(cfg.rawInputs?.[`override${charge}Charges`]) : NaN;
     return Number.isFinite(override) ? Math.max(0, override) : value !== 3 ? value : undefined;
   };
+  const baseMaxRage = 30;
+  const lifeIncToRagePct = build.game === 'poe1' ? db.sum('BASE', 'LifeIncAppliesToMaximumRagePct') : 0;
+  if (lifeIncToRagePct > 0) {
+    const maximumRage = baseMaxRage + db.sum('BASE', 'MaximumRage');
+    const convertedInc = db.sum('INC', 'Life') * lifeIncToRagePct / 100;
+    const convertedRage = Math.floor(maximumRage * (1 + convertedInc / 100) + 1e-9) - maximumRage;
+    db.addMod({
+      name: 'MaximumRage', type: 'BASE', value: convertedRage, flags: 0, keywordFlags: 0,
+      source: 'Maximum Life increases and reductions applied to Maximum Rage',
+    });
+  }
   const chargesAndRage = resolveEffectiveChargesAndRage({
     baseMaxPower: 3,
     extraMaxPower: db.sum('BASE', 'MaxPowerCharges'),
@@ -1365,7 +1376,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     useEnduranceCharges: cfg.useEnduranceCharges,
     countAsMaxEndurance: uniqueGearResult.ralakeshCharges.endurance || db.flag('CountAsMaxEnduranceCharges'),
     explicitEnduranceCharges: attackChargeOverride('Endurance', cfg.enduranceCharges),
-    baseMaxRage: 30,
+    baseMaxRage,
     extraMaxRage: db.sum('BASE', 'MaximumRage'),
     useRage: Boolean(
       (cfg.rage && cfg.rage > 0) ||

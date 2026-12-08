@@ -494,7 +494,7 @@ describe('evaluateTimelessJewels', () => {
     expect(dbAva.sum('BASE', 'ManaConvertToArmourPct')).toBe(80);
   });
 
-  it('evaluates Heroic Tragedy across PoE 2 (1800px Very Large radius, Vorana Circular Teaching) and PoE 1 (Black Scythe Training)', () => {
+  it('evaluates Heroic Tragedy across PoE 2 (1800px Very Large radius, Vorana Black Scythe Training) and PoE 1 (Black Scythe Training)', () => {
     const poe2Tree: PassiveTreeData = {
       game: 'poe2',
       version: '0_5',
@@ -527,14 +527,14 @@ describe('evaluateTimelessJewels', () => {
     expect(resPoe2.suppressedNodeIds.has(11)).toBe(true);
     expect(resPoe2.suppressedNodeIds.has(12)).toBe(false);
     expect(resPoe2.noStrLifeBonus).toBe(true);
-    expect(resPoe2.replacedKeystones[0]?.keystoneName).toBe('Circular Teaching');
+    expect(resPoe2.replacedKeystones[0]?.keystoneName).toBe('Black Scythe Training');
 
     const db2 = new ModDB();
     applyResultToDb(db2, resPoe2);
     db2.setStat('Str', 200);
     expect(db2.sum('INC', 'EnergyShield')).toBe(100); // 200 / 2 = 100% inc ES
 
-    // Same jewel in PoE 1 gets Black Scythe Training instead of PoE 2 Circular Teaching
+    // PoE 1 Black Scythe Training retains its own defence mechanics
     const resPoe1 = evaluateTimelessJewels(
       [{ nodeId: 100, jewel: vorana }],
       poe1Tree,

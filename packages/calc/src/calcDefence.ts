@@ -167,6 +167,25 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     nightgripWardChaosPct,
   } = setup;
 
+  if (build.game === 'poe2') db.setStat('Tribute', Math.floor(db.calcStat('Tribute').total));
+
+  if (build.game === 'poe1') {
+    for (const [kind, gemId] of [
+      ['Zombie', 'poe1_raisezombie'],
+      ['Skeleton', 'poe1_summonskeletons'],
+      ['Spectre', 'poe1_raisespectre'],
+    ] as const) {
+      const condition = 'Have' + kind;
+      const configured = cfg.rawInputs?.['condition' + condition];
+      const active = typeof configured === 'boolean' ? configured : build.skills.some(group =>
+        group.enabled && (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
+        group.gems.some(gem => gem.enabled && gem.gemId === gemId),
+      );
+      db.setCondition(condition, active);
+      auraMinionDb.setCondition(condition, active);
+    }
+  }
+
   const { str, dex, int } = evaluateAttributesTwoPass(db);
   const strStat = { ...db.calcStat('Str'), total: str };
   const dexStat = { ...db.calcStat('Dex'), total: dex };
@@ -1362,13 +1381,17 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     cap: db.max('EvadeChanceMax') ?? 95,
     unlucky: db.flag(['EvadeChanceUnlucky', 'UnluckyEvade']),
   };
+  const windDancer = build.game === 'poe1' && db.flag('WindDancer');
+  const hitByAttackRecently = windDancer && (
+    cfg.rawInputs?.conditionBeenHitByAttackRecently === true || db.flag('Condition:BeenHitByAttackRecently')
+  );
   const evadeFor = (category: string) => {
     const ratingMod = build.game === 'poe2' ? (1 + db.sum('INC', category + 'Evasion') / 100) * db.more(category + 'Evasion') : 1;
     const chanceStats = ['EvadeChance', category + 'EvadeChance'];
     if (build.game === 'poe2' && category === 'SpellProjectile') chanceStats.push('ProjectileEvadeChance');
     return computeIncomingEvadeChance(build.game, Math.round(evasion * ratingMod), enemyAcc, {
       ...evadeOptions,
-      evadeMod: (1 + db.sum('INC', chanceStats) / 100) * db.more(chanceStats),
+      evadeMod: (1 + db.sum('INC', chanceStats) / 100) * db.more(chanceStats) * (hitByAttackRecently ? 1.1 : 1),
     });
   };
   const evadeChance = evadeFor('Melee');
@@ -1786,6 +1809,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const category = rawConfig.enemyDamageType ?? 'Average';
   const spellShare = category === 'Spell' || category === 'SpellProjectile' ? 1
     : category === 'Average' ? 0.5 : 0;
+  const windDancerTaken = windDancer ? 1 + (hitByAttackRecently ? 0.2 : -0.2) * (1 - spellShare) : 1;
   const suppressionEffect = clamp((isPoe1 ? 40 : 50) + db.sum('BASE', 'SpellSuppressionEffect'), 0, 100) / 100;
   const guaranteedSuppress = spellSuppressionChance === 100 ? 1 - spellShare * suppressionEffect : 1;
   const conversion = types.map((from, i) => {
@@ -1854,7 +1878,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const names = ['DamageTaken', type + 'DamageTaken', ...(elemental ? ['ElementalDamageTaken'] : [])];
       const multiplier = Math.max(0, 1 + db.sum('INC', names) / 100) * db.more(names) * fortifyTakenMult;
       const guardMultiplier = i === 0 ? immortalCallPhysical : elemental ? immortalCallElemental : 1;
-      return afterResist * (1 - Math.max(0, reduction - overwhelm)) * multiplier * suppression * guardMultiplier;
+      return afterResist * (1 - Math.max(0, reduction - overwhelm)) * multiplier * suppression * guardMultiplier * windDancerTaken;
     });
   };
 
@@ -1863,6 +1887,17 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const esProtectingMana = eldritchBattery ? defence.energyShield : 0;
   const lifePool = cfg.conditionLowLife ? Math.min(defence.lifeUnreserved, defence.life * 0.5) : defence.lifeUnreserved;
   const lifeLossMult = 1 - clamp(db.sum('BASE', ['LifeLossPrevented', 'LifeLossFromHitsPreventedPct', 'ProgenesisDamagePreventedPct']), 0, 100) / 100;
+  const delayedLifeLossPct = (1 - lifeLossMult) * db.sum('BASE', 'LifeLossLost');
+  if (delayedLifeLossPct > 0) {
+    // Percentage of hit damage that would have reached Life, paid per second for four seconds.
+    db.setStat('LifeLossLostPerSecondPct', delayedLifeLossPct / 4);
+  }
+  const recoupAmount = db.more('RecoupRecoveryAmount') * (1 + db.sum('INC', 'RecoupRecoveryAmount') / 100);
+  const lifeRecoup = db.sum('BASE', 'LifeRecoup');
+  const manaRecoup = db.sum('BASE', 'ManaRecoup') + (db.flag('AddLifeRecoupToManaRecoup') ? lifeRecoup : 0);
+  db.setStat('LifeRecoupRecoveryPct', lifeRecoup * recoupAmount);
+  db.setStat('ManaRecoupRecoveryPct', manaRecoup * recoupAmount);
+  db.setStat('EnergyShieldRecoupRecoveryPct', db.sum('BASE', 'EnergyShieldRecoup') * recoupAmount);
   const lowLifeLossMult = 1 - clamp(db.sum('BASE', 'LifeLossBelowHalfPrevented'), 0, 100) / 100;
   const halfLife = defence.life * 0.5;
   const recoverableLifeAsDamage = (amount: number) => (
@@ -1910,8 +1945,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     }
     return lower;
   };
+  const nonCritTaken = db.more('NonCriticalStrikeDamageTaken');
+  const critTaken = db.more('CriticalStrikeDamageTaken');
   const maxHits = types.map((_, i) => Math.round(solve(hit =>
-    survives(taken(types.map((_, j) => i === j ? hit : 0), guaranteedSuppress), 1))));
+    survives(taken(types.map((_, j) => i === j ? hit : 0), guaranteedSuppress)
+      .map(damage => damage * nonCritTaken), 1))));
   defence.maxPhysHitTaken = maxHits[0]!;
   defence.maxLightningHitTaken = maxHits[1]!;
   defence.maxColdHitTaken = maxHits[2]!;
@@ -1981,12 +2019,23 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const critReduction = clamp(db.sum('BASE', ['ReduceCritExtraDamage', 'CritExtraDamageReduction', 'CritDamageReduction']) -
     db.sum('INC', 'CritExtraDamageTaken'), 0, 100) / 100;
   const effectiveCritChance = !isPoe1 && db.flag('EnemyUnluckyCrit') ? enemyCritChance ** 2 : enemyCritChance;
-  const enemyCritEffect = 1 + effectiveCritChance * enemyCritDamage * (1 - critReduction) *
+  const enemyCriticalMultiplier = 1 + enemyCritDamage * (1 - critReduction) *
     (db.flag(['NoCritExtraDamage', 'CritImmune']) ? 0 : db.more('CritExtraDamageTaken'));
-  const unblockedDamage = taken(incoming.map((hit, i) => {
+  const unmitigatedDamage = incoming.map((hit, i) => {
     const names = ['Damage', types[i]! + 'Damage', ...(i > 0 && i < 4 ? ['ElementalDamage'] : [])];
-    return hit * enemyCritEffect * Math.max(0, 1 + auraEnemyDb.sum('INC', names) / 100) * auraEnemyDb.more(names);
-  }), 1);
+    return hit * Math.max(0, 1 + auraEnemyDb.sum('INC', names) / 100) * auraEnemyDb.more(names);
+  });
+  const enemyCritEffect = 1 + effectiveCritChance * (enemyCriticalMultiplier - 1);
+  let unblockedDamage: number[];
+  if (nonCritTaken === 1 && critTaken === 1) {
+    unblockedDamage = taken(unmitigatedDamage.map(hit => hit * enemyCritEffect), 1);
+  } else {
+    const criticalDamage = taken(unmitigatedDamage.map(hit => hit * enemyCriticalMultiplier), 1);
+    unblockedDamage = taken(unmitigatedDamage, 1).map((hit, i) =>
+      hit * (1 - effectiveCritChance) * nonCritTaken +
+      criticalDamage[i]! * effectiveCritChance * critTaken,
+    );
+  }
   const damage = unblockedDamage.map((hit, index) => hit * blockMultiplier * suppressionMultiplier * deflectionMultiplier *
     (1 - (hasTypeAvoidance ? Math.min(0.75, avoidByType[index]! + avoidProjectile * projectileShare) ** unlucky : 0)));
   const enemyTotal = incoming.reduce((sum, hit) => sum + hit, 0);
