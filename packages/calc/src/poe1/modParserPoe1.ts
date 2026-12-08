@@ -130,6 +130,51 @@ function dmgModName(raw?: string): string {
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
+    pattern: /^Increases and reductions to Maximum Life also apply to Maximum Rage at (\d+)% Value$/i,
+    build: (m, src) => [mkMod('LifeIncAppliesToMaximumRagePct', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Take (\d+)% (more|less) damage from (Non-Critical|Critical) Strikes$/i,
+    build: (m, src) => [
+      mkMod(m[3]!.toLowerCase() === 'critical' ? 'CriticalStrikeDamageTaken' : 'NonCriticalStrikeDamageTaken',
+        'MORE', Number(m[1]) * (m[2]!.toLowerCase() === 'less' ? -1 : 1), src),
+    ],
+  },
+  {
+    pattern: /^Life Recoup also recovers Mana$/i,
+    build: (_, src) => [mkMod('AddLifeRecoupToManaRecoup', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% less recovery from Recoup$/i,
+    build: (m, src) => [mkMod('RecoupRecoveryAmount', 'MORE', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^Minions take (\d+)% less Damage while you have a Zombie$/i,
+    build: (m, src) => [{
+      ...mkMod('MinionDamageTaken', 'MORE', -Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'HaveZombie' }],
+    }],
+  },
+  {
+    pattern: /^Minions deal (\d+)% more Damage while you have a Skeleton$/i,
+    build: (m, src) => [{
+      ...mkMod('MinionDamage', 'MORE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'HaveSkeleton' }],
+    }],
+  },
+  {
+    pattern: /^Minions gain (\d+)% of Non-Chaos Damage as extra Chaos Damage while you have a Spectre$/i,
+    build: (m, src) => [{
+      ...mkMod('MinionNonChaosDamageGainAsChaos', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'HaveSpectre' }],
+    }],
+  },
+  {
+    pattern: /^Maximum number of raised Spectres, Skeletons and Zombies is (\d+)$/i,
+    build: (m, src) => ['Spectre', 'Skeleton', 'Zombie']
+      .map(kind => mkMod('Active' + kind + 'Limit', 'OVERRIDE', Number(m[1]), src)),
+  },
+  {
     pattern: /^(.+?) has (\d+)% (less|more) curse effect$/i,
     build: (m, src) => [mkMod(`CurseEffect:${m[1]!.trim().toLowerCase()}`, 'MORE', Number(m[2]) * (m[3]!.toLowerCase() === 'less' ? -1 : 1), src)],
   },

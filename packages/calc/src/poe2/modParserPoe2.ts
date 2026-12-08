@@ -141,6 +141,21 @@ function dmgModName(raw?: string): string {
 }
 
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  {
+    pattern: /^\+(\d+) to Tribute$/i,
+    build: (m, src) => [mkMod('Tribute', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Tribute$/i,
+    build: (m, src) => [mkMod('Tribute', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(.+) per ([1-9]\d*) Tribute$/i,
+    build: (m, src) => parseModCompositional(m[1]!, src).map(mod => ({
+      ...mod,
+      tags: [...(mod.tags ?? []), { type: 'PerStat', stat: 'Tribute', div: Number(m[2]) }],
+    })),
+  },
   // Shared generic wording rules retained in PoE 2 table (precedence-preserving) for full PoE 1 / PoE 2 parser isolation
   {
     pattern: /^(\d+)% increased Damage if you(?:'ve| have) Consumed a Corpse Recently$/i,

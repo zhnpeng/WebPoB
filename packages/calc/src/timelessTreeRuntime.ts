@@ -1,5 +1,6 @@
 /** Timeless item parsing, conquests and build-time passive tree transformations. */
 import {
+  isVariantActiveForItem,
   KeywordFlag,
   ModFlag,
   type GameId,
@@ -52,7 +53,54 @@ function getConquerorKeystoneSpec(
         'Minions gain 10% of Non-Chaos Damage as extra Chaos Damage while you have a Spectre', 'Maximum number of raised Spectres, Skeletons and Zombies is 1'] },
     };
     const spec = specs[c];
-    if (spec) return { keystoneName: spec.name, descriptionLines: spec.lines, buildMods: source => parseModLines(spec.lines, source) };
+    if (spec) return { keystoneName: spec.name, descriptionLines: spec.lines, buildMods: source => parseModLines(spec.lines, source, { game }) };
+  }
+
+  if (game === "poe1") {
+    const legacySpecs: Partial<Record<TimelessJewelType, Record<string, {
+      name: string; lines: string[]; buildMods: TimelessConquerorSpec["buildMods"];
+    }>>> = {
+      "Militant Faith": { venarius: {
+        name: "The Agnostic",
+        lines: ["Removes all Energy Shield", "While not on Full Life, Sacrifice 20% of Mana per Second to Recover that much Life"],
+        buildMods: src => [
+          mkMod("TheAgnostic", "FLAG", true, src),
+          mkMod("EnergyShield", "OVERRIDE", 0, src),
+          mkMod("AgnosticManaSacrificePct", "BASE", 20, src),
+        ],
+      } },
+      "Lethal Pride": { kiloava: {
+        name: "Glancing Blows",
+        lines: ["Chance to Block Attack Damage is doubled", "Chance to Block Spell Damage is doubled", "You take 65% of Damage from Blocked Hits"],
+        buildMods: src => [mkMod("GlancingBlows", "FLAG", true, src)],
+      } },
+      "Elegant Hubris": { chitus: {
+        name: "Supreme Ego",
+        lines: ["Auras from your Skills can only affect you", "Aura Skills have 1% more Aura Effect per 2% of maximum Mana they Reserve", "40% more Mana Reservation of Aura Skills"],
+        buildMods: src => [mkMod("SupremeEgo", "FLAG", true, src)],
+      } },
+      "Brutal Restraint": { deshret: {
+        name: "Wind Dancer",
+        lines: [
+          "20% less Attack Damage taken if you haven't been Hit by an Attack Recently",
+          "10% more chance to Evade Attacks if you have been Hit by an Attack Recently",
+          "20% more Attack Damage taken if you have been Hit by an Attack Recently",
+        ],
+        buildMods: src => [mkMod("WindDancer", "FLAG", true, src)],
+      } },
+      "Glorious Vanity": { zerphi: {
+        name: "Eternal Youth",
+        lines: ["50% less Life Regeneration Rate", "50% less maximum Total Life Recovery per Second from Leech", "Energy Shield Recharge instead applies to Life"],
+        buildMods: src => [
+          mkMod("EternalYouth", "FLAG", true, src),
+          mkMod("LifeRegen", "MORE", -50, src),
+          mkMod("MaxLifeLeechRate", "MORE", -50, src),
+          mkMod("LifeRechargeInsteadOfES", "FLAG", true, src),
+        ],
+      } },
+    };
+    const legacy = legacySpecs[jewelType]?.[c];
+    if (legacy) return { keystoneName: legacy.name, descriptionLines: legacy.lines, buildMods: legacy.buildMods };
   }
 
   switch (jewelType) {
@@ -295,7 +343,7 @@ function getConquerorKeystoneSpec(
       if (c === 'vorana') {
         if (game === 'poe2') {
           return {
-            keystoneName: 'Circular Teaching',
+            keystoneName: 'Black Scythe Training',
             descriptionLines: [
               'Strength provides no inherent bonus to Maximum Life',
               '1% increased maximum Energy Shield per 2 Strength',
@@ -321,11 +369,16 @@ function getConquerorKeystoneSpec(
           buildMods: (src) => [mkMod('BlackScytheTraining', 'FLAG', true, src)],
         };
       }
-      if (c === 'uhtred') {
+      if (c === 'uhtred' && game === 'poe1') {
         return {
           keystoneName: 'Celestial Mathematics',
-          descriptionLines: ['Celestial Mathematics'],
-          buildMods: (src) => [mkMod('CelestialMathematics', 'FLAG', true, src)],
+          descriptionLines: [
+            "While you have Unbroken Ward, your next non-channelling Attack you Use yourself breaks your Ward to gain Added Cold Damage equal to 15% of Ward",
+          ],
+          buildMods: (src) => [
+            mkMod("CelestialMathematics", "FLAG", true, src),
+            mkMod("UnbrokenWardAsColdPct", "BASE", 15, src),
+          ],
         };
       }
       if (c === 'medved') {
@@ -347,11 +400,12 @@ function getConquerorKeystoneSpec(
           };
         }
         return {
-          keystoneName: 'Unbreaking',
+          keystoneName: 'The Unbreaking Circle',
           descriptionLines: ['40% less Ward', 'Ward has a 60% chance to not Break'],
           buildMods: (src) => [
             mkMod('Unbreaking', 'FLAG', true, src),
             mkMod('Ward', 'MORE', -40, src),
+            mkMod('WardAvoidBreakChance', 'BASE', 60, src),
           ],
         };
       }
@@ -389,7 +443,11 @@ function getConquerorKeystoneSpec(
           descriptionLines: [
             'When taking damage from Hits, 20% of Life Loss is prevented, then 150% of Life Loss prevented this way is Lost over 4 seconds',
           ],
-          buildMods: (src) => [mkMod('SacrificeOfFlesh', 'FLAG', true, src)],
+          buildMods: (src) => [
+            mkMod("SacrificeOfFlesh", "FLAG", true, src),
+            mkMod("LifeLossPrevented", "BASE", 20, src),
+            mkMod("LifeLossLost", "BASE", 150, src),
+          ],
         };
       }
       if (c === 'kulemak') {
@@ -453,37 +511,49 @@ export function canonicalCapitalize(s: string): string {
  */
 export function parseTimelessJewel(
   jewel: Item,
-  game: GameId = 'poe1',
+  game?: GameId,
 ): ParsedTimelessJewel | null {
-  const candidateLines: string[] = [];
-  for (const raw of [...jewel.implicits, ...jewel.explicits]) {
-    for (const part of raw.split(/\r?\n/)) {
-      const cleaned = stripPobTags(part);
-      if (cleaned) candidateLines.push(cleaned);
-    }
-  }
-  if (candidateLines.length === 0 && jewel.rawText) {
-    for (const part of jewel.rawText.split(/\r?\n/)) {
-      const cleaned = stripPobTags(part);
-      if (cleaned) candidateLines.push(cleaned);
-    }
-  }
+  // The Finder's game-agnostic call uses its separate legacy detection.
+  return parseEquippedTimelessJewel(jewel, game ?? 'poe1', game === 'poe1');
+}
+
+function getTimelessItemLines(
+  jewel: Item & { variantAlt?: number },
+) {
+  const variants = [
+    jewel.variant ?? jewel.selectedVariant,
+    jewel.variantAlt,
+    ...Array.from((jewel.rawText ?? "").matchAll(/^Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?\s*[:：]\s*(\d+)$/gim),
+      match => Number(match[1])),
+  ].filter((variant): variant is number => Number.isInteger(variant));
+  const cleanLines = (lines: string[]) => lines
+    .flatMap(line => line.split(/\r?\n/))
+    .filter(line => variants.length === 0 || variants.some(variant => isVariantActiveForItem(line, variant)))
+    .map(stripPobTags)
+    .filter(Boolean);
+  return {
+    structuredLines: cleanLines([...jewel.implicits, ...jewel.explicits]),
+    rawLines: cleanLines([jewel.rawText ?? '']),
+  };
+}
+
+function parseEquippedTimelessJewel(jewel: Item, game: GameId, includeLegacy: boolean): ParsedTimelessJewel | null {
+  const { structuredLines, rawLines } = getTimelessItemLines(jewel);
+  const candidateLines = [...rawLines, ...structuredLines];
 
   let jewelType: TimelessJewelType | null = null;
   let seed = 0;
   let conqueror = '';
-  const devotionLines: string[] = [];
+  const devotionLines = [...new Set(
+    (structuredLines.length > 0 ? structuredLines : rawLines).filter(line => /\bper\s+\d+\s+Devotion\b/i.test(line)),
+  )];
 
   for (const line of candidateLines) {
-    if (/\bper\s+\d+\s+Devotion\b/i.test(line)) {
-      devotionLines.push(line);
-      continue;
-    }
 
     let m = line.match(
-      /Bathed in the blood of (\d+) sacrificed in the name of (Doryani|Xibaqua|Ahuana|Mazcotl)/i,
+      /Bathed in the blood of (\d+) sacrificed in the name of (Doryani|Xibaqua|Ahuana|Mazcotl|Zerphi)\b/i,
     );
-    if (m) {
+    if (m && game === 'poe1' && (includeLegacy || m[2]!.toLowerCase() !== 'zerphi')) {
       jewelType = 'Glorious Vanity';
       seed = Number(m[1]);
       conqueror = canonicalCapitalize(m[2]!);
@@ -491,9 +561,9 @@ export function parseTimelessJewel(
     }
 
     m = line.match(
-      /Commanded leadership over (\d+) warriors under (Kaom|Rakiata|Akoya)/i,
+      /Commanded leadership over (\d+) warriors under (Kaom|Rakiata|Akoya|Kiloava)\b/i,
     );
-    if (m) {
+    if (m && game === 'poe1' && (includeLegacy || m[2]!.toLowerCase() !== 'kiloava')) {
       jewelType = 'Lethal Pride';
       seed = Number(m[1]);
       conqueror = canonicalCapitalize(m[2]!);
@@ -501,9 +571,9 @@ export function parseTimelessJewel(
     }
 
     m = line.match(
-      /Denoted service of (\d+) dekhara in the akhara of (Balbala|Asenath|Nasima)/i,
+      /Denoted service of (\d+) dekhara in the akhara of (Balbala|Asenath|Nasima|Deshret)\b/i,
     );
-    if (m) {
+    if (m && game === 'poe1' && (includeLegacy || m[2]!.toLowerCase() !== 'deshret')) {
       jewelType = 'Brutal Restraint';
       seed = Number(m[1]);
       conqueror = canonicalCapitalize(m[2]!);
@@ -513,7 +583,7 @@ export function parseTimelessJewel(
     m = line.match(
       /Carved to glorify (\d+) new faithful converted by High Templar (Dominus|Maxarius|Avarius|Venarius)/i,
     );
-    if (m) {
+    if (m && game === 'poe1') {
       jewelType = 'Militant Faith';
       seed = Number(m[1]);
       conqueror = canonicalCapitalize(m[2]!);
@@ -521,9 +591,9 @@ export function parseTimelessJewel(
     }
 
     m = line.match(
-      /Commissioned (\d+) coins to commemorate (Cadiro|Victario|Caspiro)/i,
+      /Commissioned (\d+) coins to commemorate (Cadiro|Victario|Caspiro|Chitus)\b/i,
     );
-    if (m) {
+    if (m && game === 'poe1' && (includeLegacy || m[2]!.toLowerCase() !== 'chitus')) {
       jewelType = 'Elegant Hubris';
       seed = Number(m[1]);
       conqueror = canonicalCapitalize(m[2]!);
@@ -531,7 +601,9 @@ export function parseTimelessJewel(
     }
 
     m = line.match(
-      /Remembrancing (\d+) songworthy deeds by the line of (Vorana|Uhtred|Medved|Olroth)/i,
+      game === "poe2"
+        ? /Remembrancing (\d+) songworthy deeds by the line of (Vorana|Medved|Olroth)\b/i
+        : /Remembrancing (\d+) songworthy deeds by the line of (Vorana|Uhtred|Medved|Olroth)\b/i,
     );
     if (m) {
       jewelType = 'Heroic Tragedy';
@@ -542,8 +614,10 @@ export function parseTimelessJewel(
 
     m = line.match(
       /Glorifying the defilement of (\d+) souls in tribute to (Amanamu|Kulemak|Kurgal|Tecrod|Ulaman)/i,
+    ) ?? line.match(
+      /Honouring (\d+) souls desecrated in the name of (Amanamu|Kulemak|Kurgal|Tecrod|Ulaman)\b/i,
     );
-    if (m) {
+    if (m && game === "poe2") {
       jewelType = 'Undying Hate';
       seed = Number(m[1]);
       conqueror = canonicalCapitalize(m[2]!);
@@ -558,7 +632,7 @@ export function parseTimelessJewel(
     if (m && game === 'poe1') { jewelType = 'Reclaimed Malevolence'; seed = Number(m[1]); conqueror = 'Zorath'; }
   }
 
-  if (!jewelType) return null;
+  if (!jewelType || !Number.isInteger(seed) || seed <= 0) return null;
 
   const spec = getConquerorKeystoneSpec(jewelType, conqueror, game);
   const defaultRadius: JewelRadiusLabel =
@@ -675,10 +749,14 @@ export function filterActiveHistoricJewels<T extends { nodeId: number; jewel: It
 ): T[] {
   let historicActive = false;
   return jewels.filter(({ jewel }) => {
-    if (game !== 'poe1') return true;
-    const historic = parseTimelessJewel(jewel, game) !== null ||
-      /(?:^|\n)Limited to: 1 Historic(?:\r?\n|$)/i.test(jewel.rawText ?? '') ||
-      [...jewel.implicits, ...jewel.explicits].some(line => /^Limited to: 1 Historic$/i.test(line.trim()));
+    const historic = parseEquippedTimelessJewel(jewel, game, true) !== null ||
+      /^(?:Timeless Jewel|永恒珠宝|永恆珠寶)$/i.test(jewel.baseName.trim()) ||
+      /^(?:致命的骄傲|致命骄傲|致命的驕傲|致命驕傲|永恒珠宝|永恆珠寶|英雄悲剧|英雄悲劇|不朽恨意)$/.test(jewel.name.trim()) ||
+      [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ""].some(text =>
+        text.split(/\r?\n/).some(line =>
+          /^(?:(?:Limited to\s*[:：]\s*1\s*)?Historic|(?:[仅僅]限\s*[:：]\s*1\s*)?(?:历史|歷史))$/i.test(stripPobTags(line)),
+        ),
+      );
     if (!historic) return true;
     if (historicActive) return false;
     historicActive = true;
@@ -714,11 +792,12 @@ export function evaluateTimelessJewels(
   const effectiveNodes = new Set([...activeTreeNodes, ...(options?.grantedNodeIds ?? [])]);
   for (const id of options?.suppressedNodeIds ?? []) effectiveNodes.delete(id);
 
-  const activeJewels = game === "poe1"
-    ? filterActiveHistoricJewels(jewels.filter(({ nodeId }) => tree.nodes[nodeId] && activeTreeNodes.has(nodeId)), game)
-    : jewels;
+  const activeJewels = filterActiveHistoricJewels(
+    jewels.filter(({ nodeId }) => tree.nodes[nodeId] && activeTreeNodes.has(nodeId)),
+    game,
+  );
   for (const { nodeId, jewel } of activeJewels) {
-    const parsed = parseTimelessJewel(jewel, game);
+    const parsed = parseEquippedTimelessJewel(jewel, game, true);
     if (!parsed) continue;
 
     const socketNode = tree.nodes[nodeId];
@@ -750,11 +829,11 @@ export function evaluateTimelessJewels(
       parsed.conqueror,
       game,
     );
-    for (const ksNode of keystones) {
-      suppressedNodeIds.add(ksNode.id);
-      keystonesReplaced++;
+    if (conquerorSpec?.keystoneName) {
+      for (const ksNode of keystones) {
+        suppressedNodeIds.add(ksNode.id);
+        keystonesReplaced++;
 
-      if (conquerorSpec) {
         replacedKeystones.push({
           jewelNodeId: nodeId,
           replacedNodeId: ksNode.id,
@@ -987,10 +1066,15 @@ export function evaluateTimelessJewels(
       // Official PoB 2 `Classes/PassiveSpec.lua:1779-1786` (`conqueredBy.conqueror.type == "abyss"`):
       // - Attribute travel small nodes keep their attribute and gain `+3 to Tribute`.
       // - Non-attribute small passives in radius are replaced (`abyss_small_tribute`: `+5 to Tribute`).
+      const { structuredLines, rawLines } = getTimelessItemLines(jewel);
+      const desecratedTribute = (structuredLines.length > 0 ? structuredLines : rawLines).reduce((total, line) => {
+        const match = line.match(/^Conquered Attribute Passive Skills also grant \+(\d+) to Tribute$/i);
+        return total + Number(match?.[1] ?? 0);
+      }, 0);
       let jewelTribute = 0;
       for (const s of smalls) {
         if (isAttributeTravelSmallNode(s)) {
-          jewelTribute += 3;
+          jewelTribute += 3 + desecratedTribute;
         } else {
           suppressedNodeIds.add(s.id);
           jewelTribute += 5;
