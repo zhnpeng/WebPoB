@@ -1,3 +1,7 @@
+## v0.6.11 - 2026-12-08
+
+- Dual-game Timeless/Legion jewel overhaul: enforce Limited to: 1 Historic across PoE 1 & PoE 2 (excluding Vaal-bricked Rare bases), add PoE 2 Sacrifice of Flesh & Tribute calculations, fix PoE 1 Abyssal/Uhtred/legacy conqueror keystones, block conquest x radius/tattoo leaks, align PoE 2 Workshop Very Large radius & CN/TW localization, and add exhaustive trilingual contract & upstream PoB Oracle coverage.
+
 ## v0.6.10 - 2026-12-08
 
 - Fix PoE 1 jewel search and calculation parity: enforce Cluster Jewel subgraph reachability and parent-socket validation, Forbidden Flame/Flesh class & hidden-exclusive matching, Limited to 1 Historic Timeless limit, strict equipped Zorath paths, Unnatural Instinct x Timeless suppression, Split Personality implicit scaling, small-node-only Timeless pseudo-stat search, multi-keystone previews, R2 LRU active shard pinning, and Watcher's Eye active weapon-set aura detection.
