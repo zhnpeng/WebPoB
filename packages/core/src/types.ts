@@ -921,6 +921,30 @@ export interface ModParseCoverage {
   totalLines: number;
   parsedLines: number;
   unparsedMods: UnparsedModEntry[];
+  /** Conservative scan evidence; recognition never proves application or accuracy. */
+  details?: {
+    entries: ModCoverageEvidence[];
+    /** Only non-unknown evidence may be omitted; unknown evidence is retained. */
+    omittedKnownEntries: number;
+    limitations: string[];
+  };
+}
+
+export interface ModCoverageEvidence {
+  category: UnparsedModCategory;
+  source: string;
+  /** Stable within the input: node ID, equipment slot/item ID, or socket/item ID. */
+  sourceId: string;
+  /** Exact text at the scan boundary, whose origin may already be effective/generated. */
+  original: string;
+  textOrigin?: 'input' | 'effective' | 'generated';
+  canonical: string;
+  effective?: string;
+  occurrences: number;
+  status: 'recognized' | 'local' | 'structured' | 'special-route' | 'inactive' | 'context-limited' | 'unknown' | 'ignored';
+  parserStatus?: 'matched' | 'ignored' | 'unsupported';
+  layer?: string;
+  reason: string;
 }
 
 export interface CalcOutput {

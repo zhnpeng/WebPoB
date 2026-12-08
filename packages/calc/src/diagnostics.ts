@@ -31,8 +31,8 @@ export function analyzeBuildDiagnostics(build: Build, calc: CalcOutput): BuildDi
       severity: 'critical',
       title: { en: 'Mana Over-Reserved', zh: '魔力保留已超限' },
       detail: {
-        en: `Mana reservation exceeds 100% (unreserved ${defence.manaUnreserved}). Link Enlighten Support or add Mana Reservation Efficiency.`,
-        zh: `当前魔力保留已超限（剩余 ${defence.manaUnreserved}），建议给光环连接「启蒙辅助」或补充魔力保留效率。`,
+        en: `Mana reservation exceeds 100% (unreserved ${defence.manaUnreserved}). Review enabled skills and their reservation costs${build.game === 'poe1' ? '; check compatible Enlighten Support or Mana Reservation Efficiency' : ''}.`,
+        zh: `当前魔力保留已超限（剩余 ${defence.manaUnreserved}），请检查已启用技能及其保留消耗${build.game === 'poe1' ? '，并确认启蒙辅助的适用性或补充魔力保留效率' : ''}。`,
       },
       actionTab: 'skills',
     });
@@ -128,8 +128,8 @@ export function analyzeBuildDiagnostics(build: Build, calc: CalcOutput): BuildDi
         zh: `攻击命中率偏低（${offence.hitChance.toFixed(0)}%）`,
       },
       detail: {
-        en: 'Missed attacks lose both direct DPS and crit confirmation. Add Precision aura, flat Accuracy, or Resolute Technique.',
-        zh: '未命中会直接损失输出并降低暴击二次检定收益，建议补充精准光环、命中词缀或点出必中。',
+        en: build.game === 'poe1' ? 'Review Accuracy and compatible Precision aura options. Resolute Technique prevents critical strikes; compare that tradeoff before allocating it.' : 'Review Accuracy on equipment and passives, skill range and enemy settings. Check the costs and restrictions of any accuracy solution.',
+        zh: build.game === 'poe1' ? '请检查命中词缀及精准光环的适用性。「坚毅之心」会禁止暴击，分配前请比较其取舍。' : '请检查装备与天赋的命中、技能距离及敌人设置，并确认命中方案的消耗与限制。',
       },
       actionTab: 'skills',
     });
@@ -159,7 +159,7 @@ export function analyzeBuildDiagnostics(build: Build, calc: CalcOutput): BuildDi
   }
 
   // 6. Allocated Empty Jewel Sockets on the Passive Tree
-  const tree = getTreeForGame(build.game);
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
   const allAllocated = new Set<number>([
     ...build.tree.allocatedNodeIds,
     ...(build.game === 'poe2'
@@ -184,8 +184,8 @@ export function analyzeBuildDiagnostics(build: Build, calc: CalcOutput): BuildDi
         zh: `天赋树有 ${emptyJewelSockets} 个已点亮的空珠宝槽`,
       },
       detail: {
-        en: 'Click allocated hexagonal Jewel Sockets on the Passive Tree to socket Jewels, Cluster Jewels, or Timeless Keystones.',
-        zh: '在天赋树中点击已点亮的六边形珠宝孔，即可镶嵌常规珠宝、星团珠宝或永恒珠宝。',
+        en: build.game === 'poe1' ? 'Open an allocated Jewel Socket to choose a compatible Jewel, Cluster Jewel, or Timeless Jewel. Check socket and radius restrictions.' : 'Open an allocated Jewel Socket to choose a compatible Jewel or use the Timeless Jewel workshop. Check socket and radius restrictions.',
+        zh: build.game === 'poe1' ? '点击已分配的珠宝槽，选择适用的普通珠宝、星团珠宝或永恒珠宝，并确认插槽与半径限制。' : '点击已分配的珠宝槽，选择适用的珠宝或使用永恒珠宝工坊，并确认插槽与半径限制。',
       },
       actionTab: 'tree',
     });
@@ -203,8 +203,8 @@ export function analyzeBuildDiagnostics(build: Build, calc: CalcOutput): BuildDi
         zh: `总生命+护盾池偏低（${totalPool.toLocaleString()}）`,
       },
       detail: {
-        en: `For Lv.${build.level}, aim for at least ${targetPool.toLocaleString()}+ combined Life/ES to avoid endgame one-shots.`,
-        zh: `${build.level} 级终局建议总生命+护盾达到 ${targetPool.toLocaleString()}+，可通过热力图查看高 EHP 天赋大点。`,
+        en: `For Lv.${build.level}, ${targetPool.toLocaleString()} combined Life/ES is a rough review threshold. Survival also depends on mitigation, recovery, enemy damage and encounter settings; this pool does not guarantee survival.`,
+        zh: `${build.level} 级的生命与护盾合计 ${targetPool.toLocaleString()} 仅为粗略检查参考。生存还取决于减伤、恢复、敌人伤害与场景设置，资源池并不保证生存。`,
       },
       actionTab: 'tree',
     });
