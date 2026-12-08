@@ -427,6 +427,7 @@ describe('clusterAndReservation — PoE 1 Cluster Jewel Subgraph Allocator', () 
     const allocatedNodeIds = [
       32763, // outer Large socket
       33753, // nested Medium socket
+      6910, // allocated other sub-socket connects position 5 to entrance
       encodeClusterNodeId({ nodeIndex: 0, sizeIndex: 2, largeSocketIndex: 4 }),
       encodeClusterNodeId({ nodeIndex: 2, sizeIndex: 2, largeSocketIndex: 4 }),
       encodeClusterNodeId({ nodeIndex: 5, sizeIndex: 2, largeSocketIndex: 4 }),
@@ -541,7 +542,7 @@ describe('clusterAndReservation — PoE 1 Cluster Jewel Subgraph Allocator', () 
     const res = evaluateAllocatedClusterJewels(
       [{ nodeId: 12613, jewel: smallJewel }],
       [12613], // No >= 65536 IDs (synthetic unit test mode)
-      () => ({ en: 'Fettle', st: ['+20 to maximum Life', '10% increased maximum Life'] }),
+      () => ({ en: 'Fettle', st: ['+20 to maximum Life', '10% increased maximum Life'] }), true,
     );
 
     expect(res.usedSubgraphAllocation).toBe(false);
@@ -1313,7 +1314,7 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     const res = evaluateAllocatedClusterJewels(
       [{ nodeId: 12613, jewel: clusterJewel }],
       [12613],
-      (name) => defs[name.toLowerCase()],
+      (name) => defs[name.toLowerCase()], true,
     );
     const db = new ModDB();
     db.addMods(res.mods);
@@ -2457,7 +2458,7 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
         { nodeId: 29712, jewel: jewel2 },
       ],
       [7960, 29712],
-      mockLookup,
+      mockLookup, true,
     );
     const db = new ModDB();
     db.addMods(res.mods);
@@ -3697,6 +3698,7 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
               st: ['Auras from your Skills have 10% increased Effect on you'],
             }
           : undefined,
+      true,
     );
     const db = new ModDB();
     db.addMods(evalRes.mods);

@@ -8,9 +8,9 @@ import {
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
-import { getAscendancyStartNodeId, getTimelessJewelData, getTimelessLutBuffer } from '@webpob/data';
+import { getAscendancyStartNodeId, getClassesForGame, getTimelessJewelData, getTimelessLutBuffer } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
-import { POE1_EXPANSION_SOCKETS, isClusterJewelItem } from './clusterAndReservation.js';
+import { POE1_EXPANSION_SOCKETS, isClusterJewelItem, decodeClusterNodeId, parseClusterJewelMeta, getClusterTemplateLayout, reachableClusterPositions, LARGE_SOCKET_NODE_INDEX_TO_MED_INDEX } from './poe1/clusterJewelGraph.js';
 import { parseModLines } from './modParser.js';
 import {
   POE2_OFF_TREE_NOTABLES,
@@ -671,6 +671,15 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
 
   const scanItemLines = (item: Item) => {
     const allLines = [...item.implicits, ...item.explicits];
+    const baseClass = getClassesForGame(build.game).find(c => c.id.toLowerCase() === build.classId?.toLowerCase());
+    const classNames = [build.classId, baseClass?.name.en, baseClass?.name.zh, baseClass?.name.zhTw]
+      .filter(Boolean).map(name => name!.toLowerCase());
+    if (classNames.includes('scion')) classNames.push('ascendant');
+    const matchingClass = !build.classId || build.classId.toLowerCase() === 'none' ||
+      [...allLines, ...(item.rawText?.split(/\r?\n/) ?? [])].every(raw => {
+        const required = stripPobTags(raw).trim().match(/^(?:Requires Class\s+|(?:需求职业|需要职业|需求職業|需要職業)[：:]\s*)(.+)$/i);
+        return !required || classNames.includes(required[1]!.trim().toLowerCase());
+      });
     for (const rawLine of allLines) {
       const line = stripPobTags(rawLine);
       if (!line) continue;
@@ -701,9 +710,11 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
           ? resolvedNode.name.en.trim().toLowerCase()
           : rawNotableName.toLowerCase();
         // If line says "...on Forbidden Flesh", this item is Forbidden Flame; and vice versa.
-        if (partner === 'flesh') {
+        if (!matchingClass || !resolvedNode?.ascendancyId) continue;
+        const identity = item.name.trim().toLowerCase();
+        if (partner === 'flesh' && /^(?:forbidden flame|禁断之火|禁斷之火)$/.test(identity)) {
           flameNotables.add(canonicalKey);
-        } else {
+        } else if (partner === 'flame' && /^(?:forbidden flesh|禁断之肉|禁斷之肉)$/.test(identity)) {
           fleshNotables.add(canonicalKey);
         }
         continue;
@@ -711,7 +722,7 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
 
       // Standard anoint / Megalomaniac line: "Allocates <NotableName>"
       const mAlloc = line.match(build.game === 'poe1' ? /^(?:Allocates|Adds)\s+(.+)$/i : /^Allocates\s+(.+)$/i);
-      if (mAlloc) {
+      if (mAlloc && !(build.game === 'poe1' && Object.keys(tree.nodes).length > 50 && isClusterJewelItem(item))) {
         const notableName = mAlloc[1]!.trim();
         if (notableName) {
           grantNotable(notableName, false);
@@ -845,6 +856,7 @@ export function resolveActiveSocketedJewels(
       }
     }
 
+    if (build.game === 'poe1' && nodeId >= 65536) continue;
     const isVoicesOrVirtual = !activeTreeNodes.has(nodeId);
     if (build.game === 'poe2') {
       let effect = 0;
@@ -855,6 +867,37 @@ export function resolveActiveSocketedJewels(
       setPoe2SocketJewelEffect(jewel, effect);
     }
     results.push({ nodeId, jewel, isVoicesOrVirtual });
+  }
+
+  if (build.game === 'poe1') {
+    // Grow the active jewel set from allocated roots through reachable expansion sockets.
+    const reachableSockets = new Set<number>();
+    const allocated = new Set([...activeTreeNodes, ...(build.tree.clusterNodeIds ?? [])]);
+    for (let index = 0; index < results.length; index++) {
+      const { nodeId, jewel } = results[index]!;
+      if (!isClusterJewelItem(jewel) || !allocated.has(nodeId)) continue;
+      const official = POE1_EXPANSION_SOCKETS[nodeId];
+      const decoded = decodeClusterNodeId(nodeId);
+      const largeIndex = official?.largeSocketIndex ?? decoded?.largeSocketIndex;
+      const mediumIndex = official?.mediumSocketIndex ?? (decoded?.sizeIndex === 2
+        ? LARGE_SOCKET_NODE_INDEX_TO_MED_INDEX[decoded.nodeIndex] : decoded?.mediumSocketIndex);
+      if (largeIndex === undefined || mediumIndex === undefined) continue;
+      const meta = parseClusterJewelMeta(jewel);
+      const positions = reachableClusterPositions(meta, largeIndex, mediumIndex, allocated);
+      for (const [rawId, itemId] of Object.entries(socketed)) {
+        const childId = Number(rawId);
+        if (reachableSockets.has(childId) || !allocated.has(childId)) continue;
+        const child = decodeClusterNodeId(childId);
+        if (!child || child.largeSocketIndex !== largeIndex || child.mediumSocketIndex !== mediumIndex ||
+          child.sizeIndex !== meta.sizeIndex || !positions.has(child.nodeIndex)) continue;
+        const layout = getClusterTemplateLayout(meta.sizeIndex, meta.totalAdded, meta.socketCount, meta.notableNames.length);
+        if (!layout.socketIndices.includes(child.nodeIndex)) continue;
+        const childJewel = build.items[itemId];
+        if (!childJewel) continue;
+        reachableSockets.add(childId);
+        results.push({ nodeId: childId, jewel: childJewel, isVoicesOrVirtual: false });
+      }
+    }
   }
 
   // Mark PoE 2 virtual / Sinister Jewel sockets (absent from the base passive tree, e.g. added by
@@ -1105,6 +1148,8 @@ export function scaleJewelModLines(
   socketEffectPct = 0,
 ): { implicits: string[]; explicits: string[]; scale: JewelEffectScale } {
   if (game === 'poe2') socketEffectPct = getPoe2SocketJewelEffect(jewel) ?? socketEffectPct;
+  // Split Personality's socket and distance bonuses are combined in the radius pass.
+  if (game === 'poe1' && /^split personality$/i.test(jewel.name)) socketEffectPct = 0;
   const baseScale = computeJewelEffectScale(jewel, allJewels, game);
   const scale: JewelEffectScale =
     socketEffectPct !== 0
@@ -1849,10 +1894,12 @@ export function evaluateRadiusAndDistanceJewels(
         nodeId,
         extraAdjacency,
       );
-      if (dist > 0) {
-        const mult = 1 + (splitPctPerNode / 100) * dist;
+      const socketEffectPct = (socketNode?.stats ?? []).reduce((sum, line) =>
+        sum + Number(line.match(/^(\d+)% increased Effect of (?:bonuses gained from |the )?Socketed Jewel$/i)?.[1] ?? 0), 0);
+      if (dist > 0 || socketEffectPct > 0) {
+        const mult = 1 + (splitPctPerNode * dist + socketEffectPct) / 100;
         const deltaLines: string[] = [];
-        for (const rawExp of jewel.explicits) {
+        for (const rawExp of [...jewel.implicits, ...jewel.explicits]) {
           const clean = stripPobTags(rawExp);
           if (
             !clean ||
