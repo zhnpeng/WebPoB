@@ -811,13 +811,16 @@ export function resolveActiveSocketedJewels(
       continue;
     }
 
-    // If this node exists directly on the passive tree, it must be allocated, and Historic/Timeless jewels require an actual jewel socket
+    // If this node exists directly on the passive tree, it must be allocated, and Historic/Timeless jewels require an actual outer jewel socket
+    const isNestedPoe1ExpansionSocket =
+      build.game === 'poe1' &&
+      (nodeId >= 65536 || POE1_EXPANSION_SOCKETS[nodeId]?.parentSocketId !== undefined);
     const treeNode = _tree.nodes[nodeId];
     if (treeNode) {
       if (!activeTreeNodes.has(nodeId)) {
         continue;
       }
-      if (treeNode.kind !== 'jewel' && isHistoricTimelessJewel(jewel, build.game)) {
+      if ((treeNode.kind !== 'jewel' || isNestedPoe1ExpansionSocket) && isHistoricTimelessJewel(jewel, build.game)) {
         continue;
       }
     } else if (isHistoricTimelessJewel(jewel, build.game)) {
@@ -913,7 +916,7 @@ export function resolveActiveSocketedJewels(
         const layout = getClusterTemplateLayout(meta.sizeIndex, meta.totalAdded, meta.socketCount, meta.notableNames.length);
         if (!layout.socketIndices.includes(child.nodeIndex)) continue;
         const childJewel = build.items[itemId];
-        if (!childJewel) continue;
+        if (!childJewel || isHistoricTimelessJewel(childJewel, 'poe1')) continue;
         reachableSockets.add(childId);
         results.push({ nodeId: childId, jewel: childJewel, isVoicesOrVirtual: false });
       }
@@ -1700,6 +1703,7 @@ export function evaluateRadiusAndDistanceJewels(
   classStartNodeId: number,
   extraAdjacency?: ReadonlyMap<number, readonly number[]>,
   nodeOverrides?: Readonly<Record<number, { name?: string; stats?: string[] }>>,
+  conqueredNodeIds?: ReadonlySet<number>,
 ): RadiusAndDistanceJewelResult {
   const addedStatLines: RadiusJewelStatLines[] = [];
   const addedMods: Mod[] = [];
@@ -1837,7 +1841,7 @@ export function evaluateRadiusAndDistanceJewels(
       for (const line of allLines) {
         if (/^Allocated Small Passive Skills in Radius grant nothing$/i.test(line)) {
           preDisablesSmalls = true;
-        } else if (/^Grants all bonuses of Unallocated Small Passive Skills in Radius$/i.test(line)) {
+        } else if (/^Grants all (?:bonuses|Effects) of Unallocated Small Passive Skills in Radius$/i.test(line)) {
           preGrantsUnalloc = true;
         }
       }
@@ -1846,7 +1850,7 @@ export function evaluateRadiusAndDistanceJewels(
       const rPx = getJewelRadiusPx(rLabel, tree.game, tree.version);
       if (preDisablesSmalls) {
         for (const n of getAllocatedNodesInRadius(socketNode, tree, activeTreeNodes, rPx)) {
-          if (n.kind === 'small' && !n.ascendancyId) {
+          if (n.kind === 'small' && !n.ascendancyId && !conqueredNodeIds?.has(n.id)) {
             unnaturalSuppressedIds.add(n.id);
           }
         }
@@ -1881,6 +1885,7 @@ export function evaluateRadiusAndDistanceJewels(
         ...unnaturalGrantedUnallocNodes.values()].filter(node =>
         (node.x - socketNode.x) ** 2 + (node.y - socketNode.y) ** 2 <= radius ** 2);
       for (const node of nodes) {
+        if (conqueredNodeIds?.has(node.id)) continue;
         if (node.kind === 'notable' && disables) poe1DisabledNotables.add(node.id);
         if (node.kind === 'small' || node.kind === 'notable') {
           poe1PassiveEffectByNode.set(node.id, (poe1PassiveEffectByNode.get(node.id) ?? 0) + effect);
@@ -2395,10 +2400,13 @@ export function evaluateRadiusAndDistanceJewels(
     // smalls granted by an overlapping Unnatural Instinct.
     if (allAlsoGrants.length > 0) {
       const effectiveNodes = nonJewelPassives.filter(n =>
-        n.kind !== 'keystone' && !unnaturalSuppressedIds.has(n.id) && !poe1DisabledNotables.has(n.id));
+        n.kind !== 'keystone' &&
+        !(tree.game === 'poe1' && conqueredNodeIds?.has(n.id)) &&
+        !unnaturalSuppressedIds.has(n.id) &&
+        !poe1DisabledNotables.has(n.id));
       const rSq = radiusPx * radiusPx;
       for (const n of unnaturalGrantedUnallocNodes.values()) {
-        if (n.id === socketNode.id) continue;
+        if (n.id === socketNode.id || (tree.game === 'poe1' && conqueredNodeIds?.has(n.id))) continue;
         const dx = n.x - socketNode.x;
         const dy = n.y - socketNode.y;
         if (dx * dx + dy * dy <= rSq) effectiveNodes.push(n);
@@ -2428,21 +2436,25 @@ export function evaluateRadiusAndDistanceJewels(
     if (nonKeystoneEffectPct > 0 || disablesNotables) {
       if (disablesNotables) {
         for (const n of notables) {
+          if (tree.game === 'poe1' && conqueredNodeIds?.has(n.id)) continue;
           suppressedNodeIds.add(n.id);
         }
       }
       if (nonKeystoneEffectPct > 0) {
         const mult = 1 + nonKeystoneEffectPct / 100;
-        // Non-keystone passives whose stats are not disabled (smalls; plus notables only if not disabled)
-        const affected = disablesNotables ? [...smalls] : [...smalls, ...notables];
+        // Non-keystone passives whose stats are not disabled or conquered (upstream PoB 1 `ModParser.lua:6689-6697`)
+        const affected = (disablesNotables ? [...smalls] : [...smalls, ...notables]).filter(
+          (n) => !(tree.game === 'poe1' && conqueredNodeIds?.has(n.id)),
+        );
         if (tree.game === 'poe1') {
           // Unnatural Instinct grants the modified passive's bonuses. Meek's
-          // effect therefore also scales unallocated smalls it grants.
+          // effect therefore also scales unconquered unallocated smalls it grants.
           for (let index = affected.length - 1; index >= 0; index--) {
             if (unnaturalSuppressedIds.has(affected[index]!.id)) affected.splice(index, 1);
           }
           const rSq = radiusPx * radiusPx;
           for (const node of unnaturalGrantedUnallocNodes.values()) {
+            if (conqueredNodeIds?.has(node.id)) continue;
             const dx = node.x - socketNode.x;
             const dy = node.y - socketNode.y;
             if (dx * dx + dy * dy <= rSq && !affected.some(existing => existing.id === node.id)) affected.push(node);
@@ -2484,6 +2496,7 @@ export function evaluateRadiusAndDistanceJewels(
       const effAllocated = getAllocatedNodesInRadius(socketNode, tree, activeTreeNodes, effPx);
       for (const n of effAllocated) {
         if (n.kind === 'small' && !n.ascendancyId) {
+          if (!eternalHubrisConquered && tree.game === 'poe1' && conqueredNodeIds?.has(n.id)) continue;
           suppressedNodeIds.add(n.id);
         }
       }

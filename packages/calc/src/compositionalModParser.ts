@@ -179,9 +179,12 @@ function matchPrePeelStructural(line: string, source: string): Mod[] | null {
     const pct = costLifeMatch[2] ? Number(costLifeMatch[2]) : 100;
     const scope = (costLifeMatch[1] ?? '').toLowerCase();
     const flags = scope === 'attack' ? ModFlag.Attack : scope === 'spell' ? ModFlag.Spell : 0;
-    const mods: Mod[] = [makeMod('ManaCostConvertToLife', 'BASE', pct, source, flags, 0, [])];
-    if (pct === 100 && flags === 0) {
-      mods.push(makeMod('BloodMagic', 'FLAG', true, source, 0, 0, []));
+    const mods: Mod[] = [
+      makeMod('ManaCostConvertToLife', 'BASE', pct, source, flags, 0, []),
+      makeMod('SkillManaCostConvertToLifeCost', 'BASE', pct, source, flags, 0, []),
+    ];
+    if (pct === 100) {
+      mods.push(makeMod('CostLifeInsteadOfMana', 'FLAG', true, source, flags, 0, []));
     }
     return mods;
   }
@@ -238,6 +241,9 @@ function matchPrePeelStructural(line: string, source: string): Mod[] | null {
   }
   if (/^Life Recovery from Regeneration is not applied$/i.test(line)) {
     return [makeMod('NoLifeRegen', 'FLAG', true, source, 0, 0, [])];
+  }
+  if (/^Excess Life Recovery from Regeneration is applied to Energy Shield$/i.test(line)) {
+    return [makeMod('ZealotsOath', 'FLAG', true, source, 0, 0, [{ type: 'Condition', var: 'FullLife' }])];
   }
   if (/^Energy Shield does not Recharge$/i.test(line)) {
     return [makeMod('NoEsRecharge', 'FLAG', true, source, 0, 0, [])];

@@ -12,6 +12,7 @@ import {
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { getJewelRadiusPx, scaleStatLineNumeric, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
 import { parseModLines } from './modParser.js';
+import { POE1_EXPANSION_SOCKETS } from './poe1/clusterJewelGraph.js';
 import {
   getAllocatedNodesInRadius,
   mkMod,
@@ -828,6 +829,7 @@ export function evaluateTimelessJewels(
   const addedStatLines: Array<{ source: string; lines: string[] }> = [];
   const addedMods: Mod[] = [];
   const suppressedNodeIds = new Set<number>();
+  const conqueredNodeIds = new Set<number>();
   const replacedKeystones: TimelessJewelKeystoneReplacement[] = [];
   const details: TimelessJewelDetail[] = [];
 
@@ -844,7 +846,14 @@ export function evaluateTimelessJewels(
   for (const id of options?.suppressedNodeIds ?? []) effectiveNodes.delete(id);
 
   const activeJewels = filterActiveHistoricJewels(
-    jewels.filter(({ nodeId }) => tree.nodes[nodeId]?.kind === 'jewel' && activeTreeNodes.has(nodeId)),
+    jewels.filter(
+      ({ nodeId }) =>
+        Number.isFinite(nodeId) &&
+        nodeId > 0 &&
+        tree.nodes[nodeId]?.kind === 'jewel' &&
+        activeTreeNodes.has(nodeId) &&
+        !(game === 'poe1' && (nodeId >= 65536 || POE1_EXPANSION_SOCKETS[nodeId]?.parentSocketId !== undefined)),
+    ),
     game,
   );
   for (const { nodeId, jewel } of activeJewels) {
@@ -857,6 +866,17 @@ export function evaluateTimelessJewels(
     const radiusPx = getJewelRadiusPx(parsed.radiusLabel, game, tree.version);
     const abyssal = game === 'poe1' && ['Festering Vengeance', 'Extinguishing Grasp', 'Baleful Dominion', 'Destructive Aspiration', 'Reclaimed Malevolence'].includes(parsed.jewelType);
     const affected = abyssal ? lutLookup?.affectedNodes?.(parsed.jewelType, parsed.seed, nodeId, tree, activeTreeNodes, options?.classId, options?.ascendancyId, { requireAllocatedPath: true }) ?? [] : [];
+    if (abyssal) {
+      for (const id of affected) conqueredNodeIds.add(id);
+    } else {
+      const rSq = radiusPx * radiusPx;
+      for (const n of Object.values(tree.nodes)) {
+        if (n.id === socketNode.id || n.kind === 'start' || n.kind === 'jewel' || n.ascendancyId) continue;
+        const dx = n.x - socketNode.x;
+        const dy = n.y - socketNode.y;
+        if (dx * dx + dy * dy <= rSq) conqueredNodeIds.add(n.id);
+      }
+    }
     const inRadius = abyssal ? affected.filter(id => effectiveNodes.has(id)).map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)) : getAllocatedNodesInRadius(
       socketNode,
       tree,
@@ -1172,6 +1192,7 @@ export function evaluateTimelessJewels(
     addedStatLines,
     addedMods,
     suppressedNodeIds,
+    conqueredNodeIds,
     supremeOstentation,
     lifeGainAsEsPct,
     noStrLifeBonus,

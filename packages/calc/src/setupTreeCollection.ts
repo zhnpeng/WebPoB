@@ -371,28 +371,22 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     build.game === 'poe1'
       ? hydratePoe1NodeOverrides(build.tree.nodeOverrides)
       : (build.tree.nodeOverrides ?? {});
-  const radiusJewelEval = evaluateRadiusAndDistanceJewels(
-    scaledRadiusJewels,
-    tree,
-    activeTreeNodesForRadius,
-    classStartIdForRadius,
-    clusterAdjacency.size > 0 ? clusterAdjacency : undefined,
-    hydratedNodeOverrides,
-  );
   const timelessDataset = getTimelessJewelData(build.game);
   const timelessLutLookup = createBinaryDatasetTimelessLutLookup(
     timelessDataset,
     getTimelessLutBuffer,
   );
   // Unnatural Instinct grants conquered passives through the same Timeless evaluation
-  // as allocated nodes. Replace its original synthetic grants with the surviving base stats.
+  // as allocated nodes. Evaluate Timeless conquest first (`PassiveSpec.lua`) so PoE 1 `Other`-type
+  // radius jewels (`Might of the Meek`, `Unnatural Instinct` allocated-small disable, `The Light of Meaning`)
+  // never modify conquered passives (`ModParser.lua:6689-6697`).
   const grantedNodeIds = new Set<number>();
   const instinctSources = new Set<string>();
   if (build.game === 'poe1' && activeSocketedJewels.some(({ jewel }) => parseTimelessJewel(jewel, build.game))) {
     for (const { nodeId, jewel } of scaledRadiusJewels) {
       const socket = tree.nodes[nodeId];
       if (!socket || ![...jewel.implicits, ...jewel.explicits].some(line =>
-        /^Grants all bonuses of Unallocated Small Passive Skills in Radius$/i.test(stripPobTags(line)))) continue;
+        /^Grants all (?:bonuses|Effects) of Unallocated Small Passive Skills in Radius$/i.test(stripPobTags(line)))) continue;
       instinctSources.add(`Unnatural Instinct (${nodeId}): ${jewel.name}`);
       const radius = getJewelRadiusPx(resolveJewelRadiusLabel(jewel, build.game), build.game, tree.version);
       for (const node of Object.values(tree.nodes)) {
@@ -410,9 +404,17 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     useOfficialSmallNodeRules: Boolean(timelessDataset),
     classId: build.classId,
     ascendancyId: build.ascendancyId,
-    suppressedNodeIds: build.game === 'poe1' ? radiusJewelEval.suppressedNodeIds : undefined,
     grantedNodeIds,
   });
+  const radiusJewelEval = evaluateRadiusAndDistanceJewels(
+    scaledRadiusJewels,
+    tree,
+    activeTreeNodesForRadius,
+    classStartIdForRadius,
+    clusterAdjacency.size > 0 ? clusterAdjacency : undefined,
+    hydratedNodeOverrides,
+    build.game === 'poe1' ? timelessEval.conqueredNodeIds : undefined,
+  );
   const suppressedPassiveNodeIds = new Set([...radiusJewelEval.suppressedNodeIds, ...timelessEval.suppressedNodeIds]);
   const tattooEval = evaluateTattoosAndRunegrafts(build, tree, activeTreeNodes, {
     socketedJewels: activeSocketedJewels,
@@ -956,7 +958,13 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   }
   for (const entry of radiusJewelEval.addedStatLines) {
     if (instinctSources.has(entry.source)) continue;
-    if (entry.isPreConquestEffectDelta && entry.nodeId !== undefined && suppressedPassiveNodeIds.has(entry.nodeId)) continue;
+    if (
+      entry.isPreConquestEffectDelta &&
+      entry.nodeId !== undefined &&
+      (suppressedPassiveNodeIds.has(entry.nodeId) || (build.game === 'poe1' && timelessEval.conqueredNodeIds.has(entry.nodeId)))
+    ) {
+      continue;
+    }
     db.addMods(parseModLines(entry.lines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
   }
   if (radiusJewelEval.addedMods.length > 0) {

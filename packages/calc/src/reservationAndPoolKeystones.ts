@@ -126,7 +126,7 @@ export function applyPoolZeroingAndKeystoneRules(
   const hasBloodMagicPoe2 =
     game === 'poe2' &&
     (hasNode('blood magic') ||
-      hasLine(/^(?:You have no Mana|Skill Mana Costs Converted to Life Costs|Blood Magic)$/i) ||
+      hasLine(/^(?:You have no Mana|Blood Magic)$/i) ||
       db.flag('BloodMagic'));
   const bloodMagic = hasBloodMagicPoe1 || hasBloodMagicPoe2;
 

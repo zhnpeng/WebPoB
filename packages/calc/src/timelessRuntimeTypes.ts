@@ -100,6 +100,8 @@ export interface TimelessJewelResult {
   addedMods: Mod[];
   /** Passive node IDs whose original stats must be suppressed (replaced Keystones, Elegant Hubris smalls, Militant Faith travel nodes, LUT replacements). */
   suppressedNodeIds: Set<number>;
+  /** All passive node IDs conquered by active Timeless Jewels (immune to PoE 1 `Other`-type radius jewels like Might of the Meek). */
+  conqueredNodeIds: Set<number>;
   /** True when Caspiro's Supreme Ostentation keystone is active (skip inherent Str/Dex/Int bonuses). */
   supremeOstentation: boolean;
   /** Extra % of Maximum Life gained as Extra Maximum Energy Shield from Corrupted Soul (15 when active). */

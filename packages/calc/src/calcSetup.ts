@@ -679,13 +679,16 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       if (!gd) continue;
       const gn = gd.name.en.trim().toLowerCase();
       if (gn === 'blood and sand' || gn === 'flesh and stone') {
-        const sp = gm.skillPart ?? grp.skillPart ?? 1;
-        if (sp === 2) {
-          db.setCondition('SandStance', true);
-          db.setCondition('BloodStance', false);
-        } else {
-          db.setCondition('BloodStance', true);
-          db.setCondition('SandStance', false);
+        const explicitSp = gm.skillPart ?? grp.skillPart;
+        if (explicitSp !== undefined || cfg.rawInputs?.bloodSandStance === undefined) {
+          const sp = explicitSp ?? 1;
+          if (sp === 2) {
+            db.setCondition('SandStance', true);
+            db.setCondition('BloodStance', false);
+          } else {
+            db.setCondition('BloodStance', true);
+            db.setCondition('SandStance', false);
+          }
         }
       } else if (gn === 'wind dancer' && build.game === 'poe2') {
         const rawWd = Number(

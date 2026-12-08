@@ -6912,4 +6912,177 @@ Historic
 </Item><ItemSet id="1"/></Items>
 <Config activeConfigSet="1"><ConfigSet id="1"><Input name="multiplierLifeSpentRecently" number="160"/></ConfigSet></Config></PathOfBuilding2>`,
   },
+  {
+    id: "poe1_timeless_kaom_might_of_the_meek_conquered_immunity",
+    title: "PoE 1 — Connected Lethal Pride Kaom + Might of the Meek (Conquered passives immune to Meek + flat MaxLifeLeechRate cap)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175,26740,55906,38048,55373,17674,13782,62662,48828,33508,36881,31683,7614,13191,1006"><Sockets><Socket nodeId="6230" itemId="1"/><Socket nodeId="31683" itemId="3"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Lethal Pride
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Commanded leadership over 10000 warriors under Kaom
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Defence Probe
+Astral Plate
+Quality: 0
+Implicits: 1
++12% to all Elemental Resistances
++3500 to Armour
++100% to maximum Total Life Recovery per second from Leech
+</Item><Item id="3">
+Rarity: UNIQUE
+Might of the Meek
+Crimson Jewel
+Implicits: 0
+Radius: Large
+50% increased Effect of non-Keystone Passive Skills in Radius
+Notable Passive Skills in Radius grant nothing
+</Item><ItemSet id="1"><Slot name="Body Armour" itemId="2"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionLeeching" boolean="true"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_kaom_unnatural_instinct_conquered_unalloc",
+    title: "PoE 1 — Connected Lethal Pride Kaom + Unnatural Instinct (Conquered allocated smalls preserved & unallocated conquered smalls granted)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175,26740,55906,38048,55373,17674,13782,62662,48828,33508,36881,31683,7614,13191,1006"><Sockets><Socket nodeId="6230" itemId="1"/><Socket nodeId="31683" itemId="3"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1"><Gem skillId="Cyclone" nameSpec="Cyclone" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Lethal Pride
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Commanded leadership over 10000 warriors under Kaom
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Test Sword
+Rusted Sword
+Quality: 0
+Implicits: 0
+Adds 30 to 130 Physical Damage
+</Item><Item id="3">
+Rarity: UNIQUE
+Unnatural Instinct
+Viridian Jewel
+Implicits: 0
+Radius: Small
+Allocated Small Passive Skills in Radius grant nothing
+Grants all bonuses of Unallocated Small Passive Skills in Radius
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="2"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionLeeching" boolean="true"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_nasima_blind_effect_gear_and_sand_stance",
+    title: "PoE 1 — Brutal Restraint Nasima + Blind Effect Gear + Flesh and Stone Sand Stance",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175"><Sockets><Socket nodeId="6230" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1"><Gem skillId="Cyclone" nameSpec="Cyclone" level="20" quality="0" enabled="true"/></Skill><Skill enabled="true" mainActiveSkill="1" slot="Gloves" skillPart="2"><Gem skillId="FleshAndStone" nameSpec="Flesh and Stone" level="20" quality="0" enabled="true" skillPart="2"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Brutal Restraint
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Denoted service of 1337 dekhara in the akhara of Nasima
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Test Sword
+Rusted Sword
+Quality: 0
+Implicits: 0
++100 to Accuracy Rating
+</Item><Item id="3">
+Rarity: RARE
+Eva Chest
+Zodiac Leather
+Quality: 0
+Implicits: 0
++600 to Evasion Rating
+</Item><Item id="4">
+Rarity: RARE
+Blind Gloves
+Assassin's Mitts
+Quality: 0
+Implicits: 1
+10% increased Blind Effect
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="2"/><Slot name="Body Armour" itemId="3"/><Slot name="Gloves" itemId="4"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="bloodSandStance" string="SAND"/><Input name="conditionEnemyBlinded" boolean="true"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_medved_unbreaking_circle_ward_ehp",
+    title: "PoE 1 — Heroic Tragedy Medved The Unbreaking Circle (Iterative 80% WardAvoidBreakChance EHP)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175"><Sockets><Socket nodeId="6230" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Heroic Tragedy
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Remembrancing 1337 songworthy deeds by the line of Medved
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Ward Helm
+Runic Crest
+Quality: 0
+Implicits: 0
++1200 to Ward
++80 to maximum Life
+</Item><Item id="3">
+Rarity: RARE
+Armour Chest
+Astral Plate
+Quality: 0
+Implicits: 1
++12% to all Elemental Resistances
++3500 to Armour
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="2"/><Slot name="Body Armour" itemId="3"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionUnbrokenWard" boolean="true"/><Input name="enemyDamageType" string="Melee"/><Input name="enemyPhysicalDamage" number="400"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/><Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe2_timeless_tecrod_skills_cost_life_and_recovery_rate",
+    title: "PoE 2 — Undying Hate Tecrod + Additive LifeRegen/LifeRecoveryRate + Skills Cost Life instead of Mana (Mana pool preserved)",
+    game: "poe2",
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="1" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,1433,31238,48552,7960,50104,46742"><Sockets><Socket nodeId="7960" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemBoneCage" skillId="BoneCagePlayer" nameSpec="Bone Cage" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Undying Hate
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Very Large
+Implicits: 0
+Glorifying the defilement of 712 souls in tribute to Tecrod
+Passives in radius are Conquered by the Abyssals
+Historic
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="multiplierLifeSpentRecently" number="160"/><Input name="customMods" string="+200 to maximum Mana
+50% increased Life Regeneration rate
+20% increased Life Recovery rate
+Skills Cost Life instead of Mana"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
 );
