@@ -572,6 +572,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     (build.game === 'poe1' && skillDb.flag('DamageIsLucky', flags | ModFlag.Hit, kwFlags)));
   const hasUnluckyHits = !isUnexcitingDmg && skillDb.flag('DamageIsUnlucky', flags | ModFlag.Hit, kwFlags);
   const hasLightningNoCritLucky = !isUnexcitingDmg && skillDb.flag('LightningNoCritLucky', flags | ModFlag.Hit, kwFlags);
+  const hasCritLucky = !isUnexcitingDmg && skillDb.flag(['CritLucky', 'CritDamageLucky'], flags | ModFlag.Hit, kwFlags);
   let totalAvgHit = 0;
   let dominantDamageType: DamageType | undefined;
   let dominantDamageAvg = -1;
@@ -666,12 +667,23 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
               skillDb.sum('BASE', ['LuckyHitsChance', `${dt}LuckyHitsChance`], flags, kwFlags) / 100,
             ),
           );
+    const critFracForRoll = neverCrit ? 0 : critChance / 100;
+    const noCritShareForRoll =
+      effectiveCritMultiplier > 0 ? (1 - critFracForRoll) / effectiveCritMultiplier : 1;
+    const rawNormalAvg = (rawMin + rawMax) / 2;
+    const rawLuckyAvg = (rawMin + 2 * rawMax) / 3;
     const rawAvg =
       typeLuckyChance > 0 && !hasUnluckyHits
-        ? typeLuckyChance * ((rawMin + 2 * rawMax) / 3) + (1 - typeLuckyChance) * ((rawMin + rawMax) / 2)
+        ? typeLuckyChance * rawLuckyAvg + (1 - typeLuckyChance) * rawNormalAvg
         : hasUnluckyHits && typeLuckyChance === 0
           ? rawMin + (rawMax - rawMin) / 3
-          : (rawMin + rawMax) / 2;
+          : hasCritLucky && dt === 'Lightning' && hasLightningNoCritLucky
+            ? rawLuckyAvg
+            : hasCritLucky
+              ? noCritShareForRoll * rawNormalAvg + (1 - noCritShareForRoll) * rawLuckyAvg
+              : dt === 'Lightning' && hasLightningNoCritLucky
+                ? noCritShareForRoll * rawLuckyAvg + (1 - noCritShareForRoll) * rawNormalAvg
+                : rawNormalAvg;
     preMitigationHitByType[dt] = rawAvg * effectiveCritMultiplier * doubleDamageMult;
 
     // Enemy mitigation (Resistances + Curses + Penetration; separate Non-Crit & Crit Enemy Armour PDR + Negative PDR)
@@ -947,6 +959,14 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       average = typeLuckyChance * ((min + 2 * max) / 3) + (1 - typeLuckyChance) * ((min + max) / 2);
     } else if (hasUnluckyHits && typeLuckyChance === 0) {
       average = min + (max - min) / 3;
+    } else if (hasCritLucky && dt === 'Lightning' && hasLightningNoCritLucky) {
+      average = (min + 2 * max) / 3;
+    } else if (hasCritLucky) {
+      const critFrac = neverCrit ? 0 : critChance / 100;
+      const noCritShare = effectiveCritMultiplier > 0 ? (1 - critFrac) / effectiveCritMultiplier : 1;
+      const luckyAvg = (min + 2 * max) / 3;
+      const normalAvg = (min + max) / 2;
+      average = noCritShare * normalAvg + (1 - noCritShare) * luckyAvg;
     } else if (dt === 'Lightning' && hasLightningNoCritLucky) {
       const critFrac = neverCrit || noCritExtra ? 0 : critChance / 100;
       const noCritShare = effectiveCritMultiplier > 0 ? (1 - critFrac) / effectiveCritMultiplier : 1;

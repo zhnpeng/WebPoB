@@ -1869,7 +1869,10 @@ function trimTimelessR2(): void {
 export function pinTimelessLutKeys(files: readonly string[]): () => void {
   const keys = [...new Set(files.map(normalizeLutKey).filter(key => key.startsWith('r2:')))];
   for (const key of keys) timelessR2Pins.set(key, (timelessR2Pins.get(key) ?? 0) + 1);
+  let released = false;
   return () => {
+    if (released) return;
+    released = true;
     for (const key of keys) {
       const count = timelessR2Pins.get(key) ?? 0;
       if (count <= 1) timelessR2Pins.delete(key);

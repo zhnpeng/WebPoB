@@ -4,9 +4,19 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { GameId, Item, PassiveTreeData } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
-import { createEmptyBuild, hydrateCompactTree, registerTreeData, type CompactTreePayload } from '@webpob/data';
+import {
+  createEmptyBuild,
+  getTimelessLutBuffer,
+  hydrateCompactTree,
+  pinTimelessLutKeys,
+  registerTimelessLutBuffer,
+  registerTreeData,
+  type CompactTreePayload,
+} from '@webpob/data';
 import { localizeStatLine, normalizeStatLineToEn } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
+import { calculateBuild } from './engine.js';
+import { resolveActiveSocketedJewels } from './jewelAndTreeSetup.js';
 import {
   evaluateTimelessJewels,
   filterActiveHistoricJewels,
@@ -440,5 +450,312 @@ describe('Exhaustive Dual-Game Timeless Jewel Contract & Trilingual Invariants',
       'poe1',
     );
     expect(afterBricked).toHaveLength(2);
+  });
+
+  it('verifies downstream calculation consumers for Asenath, Nasima, PoE 1 Vorana, Kaom, Maxarius, and PoE 2 Tecrod', () => {
+    const miniPoe1Tree: PassiveTreeData = {
+      game: 'poe1',
+      version: '3_30',
+      classStartNodeIds: { Witch: 1 },
+      nodes: {
+        1: { id: 1, kind: 'start', name: { en: 'Witch', zh: '女巫' }, stats: [], x: 0, y: 0, adjacent: [10, 20] },
+        10: { id: 10, kind: 'jewel', name: { en: 'Jewel Socket', zh: '珠宝插槽' }, stats: [], x: 100, y: 0, adjacent: [1, 11] },
+        11: { id: 11, kind: 'keystone', name: { en: 'Base Keystone', zh: '基础基石' }, stats: [], x: 200, y: 0, adjacent: [10] },
+        20: { id: 20, kind: 'small', name: { en: 'Small Passive', zh: '小天赋' }, stats: ['+10 to Dexterity'], x: 0, y: 100, adjacent: [1] },
+      },
+    };
+    registerTreeData(miniPoe1Tree);
+
+    const makeBasePoe1Build = (jewelLines: string[]) => {
+      const b = createEmptyBuild('poe1');
+      b.classId = 'Witch';
+      b.level = 90;
+      b.tree.treeVersion = '3_30';
+      b.tree.allocatedNodeIds = [1, 10, 11, 20];
+      b.items['tj'] = {
+        id: 'tj',
+        name: 'Timeless Probe',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: [...jewelLines, 'Historic'],
+      };
+      b.items['helm'] = parseItemText(
+        ['Rarity: RARE', 'Test Runic Crest', 'Runic Crest', 'Ward: 1200', 'Implicits: 0', '+100 to maximum Life', '+200 to Evasion Rating'].join('\n'),
+        'helm',
+        'poe1',
+      )!;
+      b.items['chest'] = parseItemText(
+        ['Rarity: RARE', 'Test Plate', 'Astral Plate', 'Armour: 4000', 'Energy Shield: 200', 'Implicits: 0', '+120% to all Elemental Resistances'].join('\n'),
+        'chest',
+        'poe1',
+      )!;
+      b.items['sword'] = parseItemText(
+        ['Rarity: RARE', 'Test Foil', 'Jewelled Foil', 'Physical Damage: 50-150', 'Critical Strike Chance: 6.50%', 'Attacks per Second: 1.60', 'Implicits: 0', '1% of Physical Attack Damage Leeched as Life'].join('\n'),
+        'sword',
+        'poe1',
+      )!;
+      b.equipped = { Helmet: 'helm', 'Body Armour': 'chest', 'Weapon 1': 'sword' };
+      b.tree.socketedJewels = { 10: 'tj' };
+      return b;
+    };
+
+    // 1. Asenath (`Dance with Death`): disables Helmet (`Ward = 0`, `-100 Life`) unless `ignoreItemDisablers` is enabled
+    const balbalaOut = calculateBuild(makeBasePoe1Build(['Denoted service of 1337 dekhara in the akhara of Balbala']));
+    const asenathBuild = makeBasePoe1Build(['Denoted service of 1337 dekhara in the akhara of Asenath']);
+    const asenathOut = calculateBuild(asenathBuild);
+    expect(balbalaOut.defence.ward).toBe(1200);
+    expect(asenathOut.defence.ward ?? 0).toBe(0);
+    expect(asenathOut.defence.life).toBe(balbalaOut.defence.life - 100);
+    asenathBuild.config.rawInputs = { ...asenathBuild.config.rawInputs, ignoreItemDisablers: true };
+    expect(calculateBuild(asenathBuild).defence.ward).toBe(1200);
+    // PoE 2 base passive keystone named "Dance with Death" (+25% more Skill Speed) must NEVER disable PoE 2 Helmets!
+    const poe2SpearTree: PassiveTreeData = {
+      game: 'poe2',
+      version: '0_5',
+      classStartNodeIds: { Huntress: 1 },
+      nodes: {
+        1: { id: 1, kind: 'start', name: { en: 'Huntress', zh: '女猎手' }, stats: [], x: 0, y: 0, adjacent: [2] },
+        2: {
+          id: 2,
+          kind: 'keystone',
+          name: { en: 'Dance with Death', zh: '与死共舞' },
+          stats: ['25% more Skill Speed while wielding a One-Handed Martial Weapon and your Off-Hand is empty'],
+          x: 100,
+          y: 0,
+          adjacent: [1],
+        },
+      },
+    };
+    registerTreeData(poe2SpearTree);
+    const poe2Dwd = createEmptyBuild('poe2');
+    poe2Dwd.classId = 'Huntress';
+    poe2Dwd.tree.treeVersion = '0_5';
+    poe2Dwd.tree.allocatedNodeIds = [1, 2];
+    poe2Dwd.items['h2'] = parseItemText(
+      ['Rarity: RARE', 'Tiara', 'Sorcerous Tiara', 'Implicits: 0', '+41% to Cold Resistance'].join('\n'),
+      'h2',
+      'poe2',
+    )!;
+    poe2Dwd.equipped = { Helmet: 'h2' };
+    expect(calculateBuild(poe2Dwd).defence.coldResist).toBe(-9);
+
+    // 2. Nasima (`Second Sight`): applies -20% MORE Evasion & Accuracy on player without blinding enemy, suppressed by CannotBeBlinded
+    const nasimaBuild = makeBasePoe1Build(['Denoted service of 1337 dekhara in the akhara of Nasima']);
+    const nasimaSetup = runCalcSetup(nasimaBuild);
+    expect(nasimaSetup.db.getEvalContext().conditions.Blinded).toBe(true);
+    expect(nasimaSetup.db.getEvalContext().conditions.EnemyBlinded).toBeFalsy();
+    const nasimaOut = calculateBuild(nasimaBuild);
+    expect(nasimaOut.defence.evasion).toBe(Math.round(balbalaOut.defence.evasion * 0.8));
+    nasimaBuild.config.rawInputs = { ...nasimaBuild.config.rawInputs, conditionCannotBeBlinded: true };
+    expect(calculateBuild(nasimaBuild).defence.evasion).toBe(balbalaOut.defence.evasion);
+
+    // 3. PoE 1 Vorana (`Black Scythe Training`): removes all ES and uses 200% of Ward instead of Armour & Evasion
+    const uhtredOut = calculateBuild(makeBasePoe1Build(['Remembrancing 1337 songworthy deeds by the line of Uhtred']));
+    const voranaOut = calculateBuild(makeBasePoe1Build(['Remembrancing 1337 songworthy deeds by the line of Vorana']));
+    expect(uhtredOut.defence.energyShield).toBeGreaterThan(0);
+    expect(voranaOut.defence.energyShield).toBe(0);
+    // 200% of 300 Ward (= 600) is lower than 1200 Armour, so physDamageReduction & maxPhysHitTaken reflect 600 Ward-based mitigation
+    expect(voranaOut.defence.physDamageReduction).toBeLessThan(uhtredOut.defence.physDamageReduction);
+    expect(voranaOut.defence.evadeChance).toBeGreaterThan(uhtredOut.defence.evadeChance);
+
+    // 4. Kaom (`Strength of Blood`): grants +12% additional PDR while Leeching (20% MaxLifeLeechRate -> floor(20/3)*2 = 12%) and zeros non-instant lifeLeechRate
+    const rakiataBuild = makeBasePoe1Build(['Commanded leadership over 10000 warriors under Rakiata']);
+    rakiataBuild.config.rawInputs = { conditionLeeching: true };
+    const kaomBuild = makeBasePoe1Build(['Commanded leadership over 10000 warriors under Kaom']);
+    kaomBuild.config.rawInputs = { conditionLeeching: true };
+    const rakiataOut = calculateBuild(rakiataBuild);
+    const kaomOut = calculateBuild(kaomBuild);
+    expect(kaomOut.defence.physDamageReduction).toBeGreaterThan(rakiataOut.defence.physDamageReduction + 10);
+    expect(kaomOut.defence.maxPhysHitTaken).toBeGreaterThan(rakiataOut.defence.maxPhysHitTaken);
+
+    // 5. Maxarius (`Transcendence`): disables Armour on Physical hits while applying Armour to Elemental hits and -15% max Ele Res
+    const dominusOut = calculateBuild(makeBasePoe1Build(['Carved to glorify 2000 new faithful converted by High Templar Dominus']));
+    const maxariusOut = calculateBuild(makeBasePoe1Build(['Carved to glorify 2000 new faithful converted by High Templar Maxarius']));
+    expect(maxariusOut.defence.physDamageReduction).toBe(0);
+    expect(maxariusOut.defence.maxPhysHitTaken).toBeLessThan(dominusOut.defence.maxPhysHitTaken);
+    expect(maxariusOut.defence.fireResist).toBe(60);
+
+    // 6. PoE 2 Tecrod (`Sacrifice of Blood`): `multiplierLifeSpentRecently = 160` -> `+10` LifeRegen
+    const miniPoe2Tree: PassiveTreeData = {
+      game: 'poe2',
+      version: '0_5',
+      classStartNodeIds: { Witch: 1 },
+      nodes: {
+        1: { id: 1, kind: 'start', name: { en: 'Witch', zh: '女巫' }, stats: [], x: 0, y: 0, adjacent: [10] },
+        10: { id: 10, kind: 'jewel', name: { en: 'Jewel Socket', zh: '珠宝插槽' }, stats: [], x: 100, y: 0, adjacent: [1, 11] },
+        11: { id: 11, kind: 'keystone', name: { en: 'Base Keystone', zh: '基础基石' }, stats: [], x: 200, y: 0, adjacent: [10] },
+      },
+    };
+    registerTreeData(miniPoe2Tree);
+    const tecrodPoe2 = createEmptyBuild('poe2');
+    tecrodPoe2.classId = 'Witch';
+    tecrodPoe2.level = 90;
+    tecrodPoe2.tree.treeVersion = '0_5';
+    tecrodPoe2.tree.allocatedNodeIds = [1, 10, 11];
+    tecrodPoe2.items['uh'] = {
+      id: 'uh',
+      name: 'Undying Hate',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['Glorifying the defilement of 712 souls in tribute to Tecrod', 'Historic'],
+    };
+    tecrodPoe2.tree.socketedJewels = { 10: 'uh' };
+    tecrodPoe2.config.rawInputs = { multiplierLifeSpentRecently: 160 };
+    expect(calculateBuild(tecrodPoe2).defence.lifeRegen).toBe(10);
+  });
+
+  it('normalizes multi-source CN/TW conqueror aliases & nested zh-CN/zh-TW desecrated Tribute mods, validates socket kinds/stale Historic IDs, heals legacy Heroic Tragedy Large radius, and enforces idempotent LRU release', () => {
+    // 1. External CN/TW conqueror aliases (both via parseItemText and direct unnormalized Item)
+    const externalLines: Array<[GameId, string, TimelessJewelType, string, number]> = [
+      ['poe1', '在卡鲁之王卡欧姆麾下领导过 10000 名勇士', 'Lethal Pride', 'Kaom', 10000],
+      ['poe1', '在卡魯之王卡歐姆麾下領導過 10000 名勇士', 'Lethal Pride', 'Kaom', 10000],
+      ['poe1', '沐浴在以多里亚尼之名献祭的 1337 人鲜血中', 'Glorious Vanity', 'Doryani', 1337],
+      ['poe1', '指派 1337 名德卡拉在安塞娜丝的阿卡拉中的服务', 'Brutal Restraint', 'Asenath', 1337],
+      ['poe2', '赞颂以阿曼娜姆之名亵渎的 712 个灵魂 范围内的天赋被深渊抑制 渎灵会使物品不稳定。', 'Undying Hate', 'Amanamu', 712],
+    ];
+    for (const [game, line, expectedType, expectedConqueror, expectedSeed] of externalLines) {
+      const viaCodec = parseItemText(`Rarity: UNIQUE\nTimeless Probe\nTimeless Jewel\nImplicits: 0\n${line}\nHistoric`, 'p', game)!;
+      expect(parseTimelessJewel(viaCodec, game), `codec ${line}`).toMatchObject({
+        jewelType: expectedType,
+        conqueror: expectedConqueror,
+        seed: expectedSeed,
+      });
+      const rawUnnormalized: Item = {
+        id: 'raw-cn',
+        name: '永恒珠宝',
+        baseName: '永恒珠宝',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: [line, '仅限：1 历史'],
+      };
+      expect(parseTimelessJewel(rawUnnormalized, game), `raw ${line}`).toMatchObject({
+        jewelType: expectedType,
+        conqueror: expectedConqueror,
+        seed: expectedSeed,
+      });
+      expect(
+        filterActiveHistoricJewels(
+          [
+            { nodeId: 1, jewel: rawUnnormalized },
+            { nodeId: 2, jewel: viaCodec },
+          ],
+          game,
+        ),
+      ).toHaveLength(1);
+    }
+
+    // 2. PoE 2 zh-CN & zh-TW & mixed desecrated `+5 点贡品` / `+5 點貢品` -> `8 -> 13` Tribute
+    const synthPoe2Tree: PassiveTreeData = {
+      game: 'poe2',
+      version: '0_5',
+      classStartNodeIds: { Witch: 1 },
+      nodes: {
+        1: { id: 1, kind: 'start', name: { en: 'Witch', zh: '女巫' }, stats: [], x: 0, y: 0, adjacent: [3] },
+        3: { id: 3, kind: 'jewel', name: { en: 'Jewel Socket', zh: '珠宝插槽' }, stats: [], x: 100, y: 0, adjacent: [1, 4, 5, 6] },
+        4: { id: 4, kind: 'small', name: { en: 'Attribute', zh: '属性' }, stats: ['+5 to Intelligence'], x: 150, y: 0, adjacent: [3] },
+        5: { id: 5, kind: 'small', name: { en: 'Small Life', zh: '小生命' }, stats: ['+10 to maximum Life'], x: 200, y: 0, adjacent: [3] },
+        6: { id: 6, kind: 'keystone', name: { en: 'Test Keystone', zh: '测试基石' }, stats: [], x: 1850, y: 0, adjacent: [3] },
+      },
+    };
+    registerTreeData(synthPoe2Tree);
+    for (const desecratedLine of [
+      'Conquered Attribute Passive Skills also grant +5 to Tribute',
+      '被抑制的属性天赋技能还会提供 +5 点贡品',
+      '被抑製的屬性天賦技能還會提供 +5 點貢品',
+      'Conquered Attribute Passive Skills also grant +5 点贡品',
+    ]) {
+      const b = createEmptyBuild('poe2');
+      b.classId = 'Witch';
+      b.tree.treeVersion = '0_5';
+      b.tree.allocatedNodeIds = [1, 3, 4, 5];
+      b.items['uh'] = parseItemText(
+        [
+          'Rarity: UNIQUE',
+          'Undying Hate',
+          'Timeless Jewel',
+          'Implicits: 0',
+          'Glorifying the defilement of 712 souls in tribute to Amanamu',
+          desecratedLine,
+          'Historic',
+        ].join('\n'),
+        'uh',
+        'poe2',
+      )!;
+      b.items['stale'] = parseItemText(
+        [
+          'Rarity: UNIQUE',
+          'Heroic Tragedy',
+          'Timeless Jewel',
+          'Implicits: 0',
+          'Remembrancing 712 songworthy deeds by the line of Vorana',
+          'Historic',
+        ].join('\n'),
+        'stale',
+        'poe2',
+      )!;
+      // Socket 0 (stale/non-existent) and node 4 (allocated small passive, NOT a jewel socket!) must NEVER block socket 3!
+      b.tree.socketedJewels = { 0: 'stale', 4: 'stale', 99999: 'stale', 3: 'uh' };
+      const activeSockets = resolveActiveSocketedJewels(b, synthPoe2Tree, new Set(b.tree.allocatedNodeIds));
+      expect(activeSockets.map((s) => s.nodeId)).toEqual([3]);
+      const setup = runCalcSetup(b);
+      expect(setup.db.getEvalContext().stats.Tribute, desecratedLine).toBe(13);
+      expect(setup.db.flag('SacrificeOfFlesh')).toBe(false);
+    }
+
+    // 3. Historical Workshop PoE 2 Heroic Tragedy with explicit `Radius: Large` heals to `Very Large` (1800px > 1750px > Large 1560px)
+    synthPoe2Tree.nodes[6]!.x = 100 + 1750;
+    const legacyLargeHeroic = parseItemText(
+      [
+        'Rarity: Unique',
+        'Heroic Tragedy',
+        'Timeless Jewel',
+        '--------',
+        'Radius: Large',
+        '--------',
+        'Limited to: 1 Historic',
+        'Remembrancing 712 songworthy deeds by the line of Vorana',
+        'Passives in radius are Conquered by the Kalguur',
+      ].join('\n'),
+      'legacy-ht',
+      'poe2',
+    )!;
+    expect(parseTimelessJewel(legacyLargeHeroic, 'poe2')?.radiusLabel).toBe('Very Large');
+    const healedRes = evaluateTimelessJewels(
+      [{ nodeId: 3, jewel: legacyLargeHeroic }],
+      synthPoe2Tree,
+      new Set([1, 3, 6]),
+      { game: 'poe2' },
+    );
+    expect(healedRes.replacedKeystones.map((k) => k.keystoneName)).toEqual(['Black Scythe Training']);
+    // Direct `evaluateTimelessJewels` call on a non-`jewel` node (e.g. small passive 4) must reject it as a radius center
+    const nonJewelSocketRes = evaluateTimelessJewels(
+      [{ nodeId: 4, jewel: legacyLargeHeroic }],
+      synthPoe2Tree,
+      new Set([1, 4, 6]),
+      { game: 'poe2' },
+    );
+    expect(nonJewelSocketRes.replacedKeystones).toHaveLength(0);
+    expect(nonJewelSocketRes.details).toHaveLength(0);
+
+    // 4. `pinTimelessLutKeys` release closure is idempotent under duplicate invocation
+    const targetKey = 'r2:gv/socket-idempotent-probe.bin';
+    const releaseA = pinTimelessLutKeys([targetKey]);
+    const releaseB = pinTimelessLutKeys([targetKey]);
+    registerTimelessLutBuffer(targetKey, new Uint8Array([42]));
+    releaseA();
+    releaseA(); // duplicate release on A must NOT decrement B's active lease
+    for (let i = 0; i < 25; i++) {
+      registerTimelessLutBuffer(`r2:gv/socket-evict-${i}.bin`, new Uint8Array([i]));
+    }
+    expect(getTimelessLutBuffer(targetKey)).not.toBeNull();
+    releaseB();
   });
 });

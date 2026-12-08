@@ -1353,11 +1353,31 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   if (autoHaveEsForArmourDefend) {
     db.setCondition('HaveEnergyShield', prevHaveEsCond);
   }
+  const maxLifeLeechRatePct = Math.max(
+    0,
+    (20 + db.sum('BASE', 'MaxLifeLeechRate')) *
+      Math.max(0, 1 + db.sum('INC', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc']) / 100) *
+      db.more('MaxLifeLeechRate'),
+  );
+  db.setStat('MaxLifeLeechRatePercent', maxLifeLeechRatePct);
+
+  const armourDoesNotApplyToPhys = db.flag([
+    'ArmourDoesNotApplyToPhys',
+    'ArmourDoesNotApplyToPhysicalDamageTaken',
+  ]);
+  const physWardBased =
+    build.game === 'poe1' && db.flag(['PhysicalReductionBasedOnWard', 'BlackScytheTraining']);
+  const physWardMult = (db.override('PhysicalReductionBasedOnWardPercent') ?? 200) / 100;
   const effectiveDefendArmour = armour * (armourDefendPct / 100);
+  const physMitArmour = physWardBased
+    ? ward * physWardMult
+    : armourDoesNotApplyToPhys
+      ? 0
+      : effectiveDefendArmour;
   const referencePhysHit = 1500;
   const armourMit =
-    effectiveDefendArmour > 0
-      ? (effectiveDefendArmour / (effectiveDefendArmour + ruleset.armourFormulaFactor * referencePhysHit)) * 100
+    physMitArmour > 0
+      ? (physMitArmour / (physMitArmour + ruleset.armourFormulaFactor * referencePhysHit)) * 100
       : 0;
   const flatPdr = db.sum('BASE', 'PhysDamageReduction');
   const physDamageReduction = Math.min(90, Math.round((armourMit + flatPdr) * 10) / 10);
@@ -1385,11 +1405,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const hitByAttackRecently = windDancer && (
     cfg.rawInputs?.conditionBeenHitByAttackRecently === true || db.flag('Condition:BeenHitByAttackRecently')
   );
+  const evadeWardBased =
+    build.game === 'poe1' && db.flag(['EvadeChanceBasedOnWard', 'BlackScytheTraining']);
+  const evadeWardMult = (db.override('EvadeChanceBasedOnWardPercent') ?? 200) / 100;
   const evadeFor = (category: string) => {
     const ratingMod = build.game === 'poe2' ? (1 + db.sum('INC', category + 'Evasion') / 100) * db.more(category + 'Evasion') : 1;
+    const effEvadeRating = evadeWardBased ? Math.round(ward * evadeWardMult) : Math.round(evasion * ratingMod);
     const chanceStats = ['EvadeChance', category + 'EvadeChance'];
     if (build.game === 'poe2' && category === 'SpellProjectile') chanceStats.push('ProjectileEvadeChance');
-    return computeIncomingEvadeChance(build.game, Math.round(evasion * ratingMod), enemyAcc, {
+    return computeIncomingEvadeChance(build.game, effEvadeRating, enemyAcc, {
       ...evadeOptions,
       evadeMod: (1 + db.sum('INC', chanceStats) / 100) * db.more(chanceStats) * (hitByAttackRecently ? 1.1 : 1),
     });
@@ -1475,17 +1499,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       db.more(['EnergyShieldRecoveryRate', 'RecoveryRate']),
   );
 
+  const baseManaRegenPct = build.game === 'poe2' ? 4 : 1.75;
+  const rawManaRegen =
+    Math.round(
+      (db.sum('BASE', 'ManaRegen') + (mana * (baseManaRegenPct + db.sum('BASE', 'ManaRegenPercent'))) / 100) *
+        Math.max(0, 1 + db.sum('INC', 'ManaRegen') / 100) *
+        db.more('ManaRegen') *
+        manaRecoveryRateMod *
+        10,
+    ) / 10;
+  db.setStat('ManaRegen', db.flag('CannotGainMana') ? 0 : rawManaRegen);
   let manaRegen = 0;
-  if (!db.flag('NoManaRegen') && !db.flag('CannotGainMana')) {
-    const baseManaRegenPct = build.game === 'poe2' ? 4 : 1.75;
-    const manaRegenBase =
-      db.sum('BASE', 'ManaRegen') + (mana * (baseManaRegenPct + db.sum('BASE', 'ManaRegenPercent'))) / 100;
-    const manaRegenInc = db.sum('INC', 'ManaRegen');
-    const manaRegenMore = db.more('ManaRegen');
-    manaRegen =
-      Math.round(
-        manaRegenBase * Math.max(0, 1 + manaRegenInc / 100) * manaRegenMore * manaRecoveryRateMod * 10,
-      ) / 10;
+  if (!db.flag('NoManaRegen') && !db.flag('UnaffectedByManaRegen') && !db.flag('CannotGainMana')) {
+    manaRegen = rawManaRegen;
   }
 
   let esRegenExtraFlat = 0;
@@ -1864,11 +1890,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         : (rawRes > 0 ? Math.max(0, rawRes - penetration) : rawRes);
       const afterResist = hit * Math.max(0, 1 - effectiveResist / 100);
       const typeArmourPct = i === 0
-        ? 100
+        ? (armourDoesNotApplyToPhys ? 0 : 100)
         : (elemental ? armourAppliesToElePct : 0) +
           db.sum('BASE', 'ArmourAppliesTo' + type + 'DamageTaken') +
           (i === 1 && db.flag('DoryanisPrototype') ? 100 : 0);
-      const appliedArmour = effectiveDefendArmour * clamp(typeArmourPct, 0, 100) / 100;
+      const appliedArmour = i === 0 && physWardBased
+        ? ward * physWardMult
+        : effectiveDefendArmour * clamp(typeArmourPct, 0, 100) / 100;
       const armourReduction = appliedArmour > 0 ? appliedArmour / (appliedArmour + ruleset.armourFormulaFactor * afterResist) : 0;
       const baseTypeDr = i === 0
         ? flatPdr

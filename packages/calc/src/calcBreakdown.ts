@@ -63,9 +63,10 @@ export function assembleCalcOutput(
 
   // Leech rates are capped by the standard PoE maximum recovery per second.
   const lifeLeechPct = db.sum('BASE', 'LifeLeech');
-  if (lifeLeechPct > 0 && offence.hitDps > 0) {
+  if (lifeLeechPct > 0 && offence.hitDps > 0 && !db.flag('UnaffectedByNonInstantLifeLeech')) {
     const rawLifeLeech = offence.hitDps * (lifeLeechPct / 100);
-    const capLifeLeech = life * 0.2 * (1 + db.sum('INC', 'LifeMaxLeechRateInc') / 100);
+    const capLifeLeech =
+      life * 0.2 * (1 + db.sum('INC', ['MaxLifeLeechRate', 'LifeMaxLeechRateInc']) / 100) * db.more('MaxLifeLeechRate');
     defence.lifeLeechRate = Math.round(Math.min(rawLifeLeech, capLifeLeech));
   }
   const esLeechPct = db.sum('BASE', 'EsLeech');

@@ -358,3 +358,35 @@ it("annotates only the first active Historic jewel in socket order", () => {
   build.tree.socketedJewels = { 6230: first.id };
   expect(both).toEqual(buildPoe1TimelessNodeAnnotations(build, poe1Tree));
 });
+
+it("maintains single-source parity with runtime getConquerorKeystoneSpec for all 5 legacy conquerors and Medved", () => {
+  const legacyCases: Array<[string, string, string, string]> = [
+    ["Glorious Vanity", "Bathed in the blood of 1337 sacrificed in the name of Zerphi", "Eternal Youth", "青春永驻"],
+    ["Lethal Pride", "Commanded leadership over 10000 warriors under Kiloava", "Glancing Blows", "偏斜"],
+    ["Brutal Restraint", "Denoted service of 1337 dekhara in the akhara of Deshret", "Wind Dancer", "风舞者"],
+    ["Militant Faith", "Carved to glorify 2000 new faithful converted by High Templar Venarius", "The Agnostic", "不可知论"],
+    ["Elegant Hubris", "Commissioned 2000 coins to commemorate Chitus", "Supreme Ego", "至高自我"],
+    ["Heroic Tragedy", "Remembrancing 1337 songworthy deeds by the line of Medved", "The Unbreaking Circle", "不破之环"],
+  ];
+  for (const [name, line, expectedEn, expectedZh] of legacyCases) {
+    const build = createEmptyBuild("poe1");
+    build.items.j = {
+      id: "j",
+      name,
+      baseName: "Timeless Jewel",
+      rarity: "UNIQUE",
+      slotType: "Any",
+      quality: 0,
+      implicits: [],
+      explicits: [line, "Historic"],
+    };
+    build.tree.allocatedNodeIds = [6230, 45175];
+    build.tree.socketedJewels = { 6230: "j" };
+    const anns = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
+    const ks = anns.get(45175);
+    expect(ks?.isKeystone, name).toBe(true);
+    expect(ks?.newNameEn, name).toBe(expectedEn);
+    expect(ks?.newNameZh, name).toBe(expectedZh);
+    expect(ks?.statsZh?.every((s) => /[\u3400-\u9fff]/.test(s)), `${name} statsZh`).toBe(true);
+  }
+});

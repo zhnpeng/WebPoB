@@ -39,6 +39,7 @@ import {
   canWieldWeaponInOneHand,
   getActiveWeapons,
   hasCantUseBodyArmour,
+  hasCantUseHelmet,
 } from './calcSharedHelpers.js';
 import {
   buildClusterSubgraphAdjacency,
@@ -75,6 +76,7 @@ export interface SetupTreeCollectionInput {
 export interface SetupTreeCollectionResult {
   allAllocatedNodeDefs: PassiveNode[];
   cantUseBodyArmour: boolean;
+  cantUseHelmet: boolean;
   offWeaponSlot: "Weapon 2" | "Weapon 2 Swap";
   mainWeaponResolved: WeaponBaseStats | undefined;
   mainFitsOneHand: boolean;
@@ -991,6 +993,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   }
   const canWield2HIn1H = canWieldTwoHandedMartialInOneHand(build, allAllocatedNodeDefs);
   const cantUseBodyArmour = hasCantUseBodyArmour(build);
+  const cantUseHelmet = hasCantUseHelmet(build, allAllocatedNodeDefs, db);
   const mainWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1';
   const offWeaponSlot = build.game === 'poe2' && build.activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2';
   const mainWeaponResolved = activeWeapons.main
@@ -1047,7 +1050,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     });
   }
   return {
-    allAllocatedNodeDefs, cantUseBodyArmour, offWeaponSlot, mainWeaponResolved,
+    allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet, offWeaponSlot, mainWeaponResolved,
     mainFitsOneHand, db, refreshPoe2ItemRunesFromDataset, expandPoe2LocalRunes,
     isInitialMainUnarmedConcoction, cfg, allJewelItems, poe2RunesDataset,
     initialMainGroup, activeTreeNodes, tree, classDef,

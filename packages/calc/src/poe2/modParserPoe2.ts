@@ -146,8 +146,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('Tribute', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% increased Tribute$/i,
-    build: (m, src) => [mkMod('Tribute', 'INC', Number(m[1]), src)],
+    pattern: /^(\d+)% (increased|reduced) Tribute$/i,
+    build: (m, src) => [
+      mkMod('Tribute', 'INC', (m[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(m[1]), src),
+    ],
   },
   {
     pattern: /^(.+) per ([1-9]\d*) Tribute$/i,
@@ -155,6 +157,15 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       ...mod,
       tags: [...(mod.tags ?? []), { type: 'PerStat', stat: 'Tribute', div: Number(m[2]) }],
     })),
+  },
+  {
+    pattern: /^Regenerate (\d+(?:\.\d+)?) Life per second per ([1-9]\d*) Life spent in the past 4 seconds$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('LifeRegen', 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: 'LifeSpentRecently', div: Number(m[2]) }],
+      },
+    ],
   },
   // Shared generic wording rules retained in PoE 2 table (precedence-preserving) for full PoE 1 / PoE 2 parser isolation
   {

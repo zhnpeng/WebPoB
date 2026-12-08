@@ -40,6 +40,7 @@ export {
   parseTimelessJewel,
   evaluateTimelessJewels,
   filterActiveHistoricJewels,
+  isHistoricTimelessJewel,
   getConquerorKeystoneSpec,
 } from './timelessTreeRuntime.js';
 export * from './poe1/timelessJewelFinder.js';

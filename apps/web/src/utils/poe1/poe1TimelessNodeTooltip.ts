@@ -1,6 +1,7 @@
 import type { Build, PassiveNode, PassiveTreeData } from '@webpob/core';
 import {
   createBinaryDatasetTimelessLutLookup,
+  getConquerorKeystoneSpec,
   getJewelRadiusPx,
   filterActiveHistoricJewels,
   parseTimelessJewel,
@@ -247,10 +248,78 @@ export const POE1_CONQUEROR_KEYSTONES: Readonly<Record<string, Poe1ConquerorKeys
     ],
   },
   'heroic tragedy:medved': {
-    nameEn: 'Unbreaking',
-    nameZh: '不破之志',
+    nameEn: 'The Unbreaking Circle',
+    nameZh: '不破之环',
     stats: ['40% less Ward', 'Ward has a 60% chance to not Break'],
     statsZh: ['结界总降 40%', '结界有 60% 几率不会破碎'],
+  },
+  'glorious vanity:zerphi': {
+    nameEn: 'Eternal Youth',
+    nameZh: '青春永驻',
+    stats: [
+      '50% less Life Regeneration Rate',
+      '50% less maximum Total Life Recovery per Second from Leech',
+      'Energy Shield Recharge instead applies to Life',
+    ],
+    statsZh: [
+      '生命再生率总降 50%',
+      '偷取提供的每秒最大总生命回复量总降 50%',
+      '能量护盾充能改为作用于生命',
+    ],
+  },
+  'lethal pride:kiloava': {
+    nameEn: 'Glancing Blows',
+    nameZh: '偏斜',
+    stats: [
+      'Chance to Block Attack Damage is doubled',
+      'Chance to Block Spell Damage is doubled',
+      'You take 65% of Damage from Blocked Hits',
+    ],
+    statsZh: [
+      '攻击伤害格挡几率翻倍',
+      '法术伤害格挡几率翻倍',
+      '被格挡的击中仍对你造成 65% 伤害',
+    ],
+  },
+  'brutal restraint:deshret': {
+    nameEn: 'Wind Dancer',
+    nameZh: '风舞者',
+    stats: [
+      "20% less Attack Damage taken if you haven't been Hit by an Attack Recently",
+      '10% more chance to Evade Attacks if you have been Hit by an Attack Recently',
+      '20% more Attack Damage taken if you have been Hit by an Attack Recently',
+    ],
+    statsZh: [
+      '近期内未受过攻击击中时，承受的攻击伤害总降 20%',
+      '近期内受过攻击击中时，闪避攻击几率总增 10%',
+      '近期内受过攻击击中时，承受的攻击伤害总增 20%',
+    ],
+  },
+  'militant faith:venarius': {
+    nameEn: 'The Agnostic',
+    nameZh: '不可知论',
+    stats: [
+      'Removes all Energy Shield',
+      'While not on Full Life, Sacrifice 20% of Mana per Second to Recover that much Life',
+    ],
+    statsZh: [
+      '移除所有能量护盾',
+      '未处于满血状态时，每秒献祭 20% 魔力以回复等量生命',
+    ],
+  },
+  'elegant hubris:chitus': {
+    nameEn: 'Supreme Ego',
+    nameZh: '至高自我',
+    stats: [
+      'Auras from your Skills can only affect you',
+      'Aura Skills have 1% more Aura Effect per 2% of maximum Mana they Reserve',
+      '40% more Mana Reservation of Aura Skills',
+    ],
+    statsZh: [
+      '你的技能产生的光环只能影响你自己',
+      '光环技能每保留 2% 最大魔力，光环效果总增 1%',
+      '光环技能的魔力保留总增 40%',
+    ],
   },
   'heroic tragedy:olroth': {
     nameEn: 'Knightly Vow',
@@ -712,7 +781,19 @@ export function buildPoe1TimelessNodeAnnotations(
       : getAllTreeNodesInRadius(socketNode, tree, radiusPx);
 
     const ksKey = `${parsed.jewelType.toLowerCase()}:${parsed.conqueror.toLowerCase()}`;
-    const conquerorKs = POE1_CONQUEROR_KEYSTONES[ksKey];
+    const localizedKs = POE1_CONQUEROR_KEYSTONES[ksKey];
+    const runtimeSpec = getConquerorKeystoneSpec(parsed.jewelType, parsed.conqueror, 'poe1');
+    const conquerorKs: Poe1ConquerorKeystoneInfo | undefined = runtimeSpec
+      ? {
+          nameEn: runtimeSpec.keystoneName,
+          nameZh: localizedKs?.nameZh ?? resolvePoe1TimelessPassiveNameZh(runtimeSpec.keystoneName, treeNameIndex) ?? runtimeSpec.keystoneName,
+          stats: [...runtimeSpec.descriptionLines],
+          statsZh:
+            localizedKs && localizedKs.stats.length === runtimeSpec.descriptionLines.length
+              ? [...localizedKs.statsZh]
+              : runtimeSpec.descriptionLines.map((line) => localizeStatLine(line, 'zh-CN')),
+        }
+      : localizedKs;
 
     for (const node of nodesInScope) {
       // 1. Keystones are always replaced by the Conqueror's Keystone

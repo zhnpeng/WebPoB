@@ -27,6 +27,7 @@ import {
   loadOfficialPoe2Runes,
   getTimelessLutBuffer,
   pinTimelessLutKeys,
+  TimelessTimeoutError,
 } from '@webpob/data';
 import {
   calculateBuild,
@@ -350,7 +351,15 @@ export async function ensureBuildTimelessAssets(build: Build, leases?: Array<() 
   }
   const release = pinTimelessLutKeys([...activeFiles]);
   try {
-    await Promise.all([...activeFiles].map(file => timelessAsset(file, () => loadTimelessLutBuffer(file, '/data'))));
+    await Promise.all(
+      [...activeFiles].map(file =>
+        timelessAsset(file, () => loadTimelessLutBuffer(file, '/data')).catch(err => {
+          // Degrade gracefully to keystone/stat fallback when optional R2 socket shards return 404/null in self-hosted or offline dev.
+          if (file.startsWith('r2:') && !(err instanceof TimelessTimeoutError)) return;
+          throw err;
+        }),
+      ),
+    );
     if (leases) leases.push(release);
   } finally {
     if (!leases || !leases.includes(release)) release();

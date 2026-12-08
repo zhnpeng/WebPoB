@@ -375,4 +375,72 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
     expect(notableAnn?.stats.join(' ')).not.toContain('{0}');
     expect(notableAnn?.stats.join(' ')).not.toContain('[Life|');
   });
+
+  it('ignores stale/non-socket Historic IDs, normalizes zh-CN & zh-TW desecrated Tribute grants, heals legacy Large Heroic Tragedy radius, and auto-unsockets conflicting Historic jewels in useWebPobStore.socketJewel', async () => {
+    const { resolveJewelRadiusSpec } = await import('../jewelRadius');
+    const { useWebPobStore } = await import('../../store/useWebPobStore');
+    const { socketId, keystoneId, attrSmallId } = findPoe2SocketNearKeystoneAndSmalls(poe2Tree);
+
+    const build = createEmptyBuild('poe2');
+    const staleVorana: Item = {
+      id: 'stale-vorana',
+      name: 'Heroic Tragedy',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['Remembrancing 712 songworthy deeds by the line of Vorana', 'Historic'],
+    };
+    const zhUndying: Item = {
+      id: 'zh-undying',
+      name: '不朽恨意',
+      baseName: '永恆珠寶',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [
+        '以712個玷污的靈魂榮耀阿姆納姆之名',
+        '被抑製的屬性天賦技能還會提供 +5 點貢品',
+        '僅限：1 歷史',
+      ],
+    };
+    build.items = { [staleVorana.id]: staleVorana, [zhUndying.id]: zhUndying };
+    build.tree.allocatedNodeIds = [socketId, attrSmallId];
+    // Stale socket 0 and non-socket allocated passive `attrSmallId` must NOT block `socketId`
+    build.tree.socketedJewels = { 0: staleVorana.id, [attrSmallId]: staleVorana.id, [socketId]: zhUndying.id };
+
+    const anns = buildPoe2TimelessNodeAnnotations(build, poe2Tree);
+    expect(anns.get(keystoneId)?.newNameEn).toBe('Sacrifice of Flesh');
+    expect(anns.get(attrSmallId)?.stats).toEqual(['+3 to Tribute', '+5 to Tribute']);
+    expect(anns.get(attrSmallId)?.statsZh).toEqual(['+3 贡品', '+5 贡品']);
+
+    // Legacy Workshop Heroic Tragedy with explicit `Radius: Large` resolves to Very Large (1800px) on canvas
+    const legacyHeroic: Item = {
+      id: 'legacy-ht',
+      name: 'Heroic Tragedy',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['Limited to: 1 Historic', 'Remembrancing 712 songworthy deeds by the line of Vorana'],
+      rawText: 'Rarity: Unique\nHeroic Tragedy\nTimeless Jewel\n--------\nRadius: Large\n--------\nRemembrancing 712 songworthy deeds by the line of Vorana',
+    };
+    const spec = resolveJewelRadiusSpec(legacyHeroic, 'poe2', poe2Tree, poe2Tree.nodes[7960]);
+    expect(spec?.outerRadius).toBe(1800);
+    expect(spec?.affectedNodeIds).toContain(46742);
+
+    // `useWebPobStore.socketJewel` enforces 1 Historic when equipping a new Historic jewel into a second socket
+    const storeBuild = createEmptyBuild('poe2');
+    storeBuild.tree.treeVersion = '0_5';
+    storeBuild.tree.allocatedNodeIds = [7960, 54127];
+    useWebPobStore.setState({ build: storeBuild });
+    useWebPobStore.getState().socketJewel(7960, staleVorana);
+    expect(useWebPobStore.getState().build.tree.socketedJewels?.[7960]).toBe(staleVorana.id);
+    useWebPobStore.getState().socketJewel(54127, zhUndying);
+    expect(useWebPobStore.getState().build.tree.socketedJewels?.[7960]).toBeUndefined();
+    expect(useWebPobStore.getState().build.tree.socketedJewels?.[54127]).toBe(zhUndying.id);
+  });
 });

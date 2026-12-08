@@ -952,12 +952,35 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     socketJewel: (nodeId, item) => {
+      const isHistoricJewelItem = (candidateItem: Item): boolean => {
+        const lines = [...candidateItem.implicits, ...candidateItem.explicits, ...(candidateItem.rawText ?? '').split(/\r?\n/)];
+        if (lines.some(raw => /^(?:(?:Limited to\s*[:：]\s*1\s*)?Historic|(?:[仅僅]限\s*[:：]\s*1\s*)?(?:历史|歷史|史实|史實))$/i.test(raw.replace(/\{[^}]+\}/g, '').trim()))) {
+          return true;
+        }
+        const isUniqueOrRelic =
+          candidateItem.rarity !== 'RARE' && candidateItem.rarity !== 'MAGIC' && candidateItem.rarity !== 'NORMAL';
+        if (!isUniqueOrRelic) return false;
+        return (
+          /^(?:Timeless Jewel|永恒珠宝|永恆珠寶)$/i.test(candidateItem.baseName.trim()) ||
+          /^(?:Glorious Vanity|Lethal Pride|Brutal Restraint|Militant Faith|Elegant Hubris|Heroic Tragedy|Undying Hate|Festering Vengeance|Extinguishing Grasp|Baleful Dominion|Destructive Aspiration|Reclaimed Malevolence|光彩夺目|致命的骄傲|致命骄傲|致命的驕傲|致命驕傲|残酷的纪律|殘酷的紀律|好战的信仰|好戰的信仰|优雅的狂妄|優雅的狂妄|英雄悲剧|英雄悲劇|英雄的悲歌|不朽恨意|不朽之恨)$/i.test(candidateItem.name.trim())
+        );
+      };
       const cur = get().build;
       const nextSockets = { ...(cur.tree.socketedJewels ?? {}) };
       const nextItems = { ...cur.items };
       if (!item) {
         delete nextSockets[nodeId];
       } else {
+        if (isHistoricJewelItem(item)) {
+          for (const [otherNodeIdStr, otherItemId] of Object.entries(nextSockets)) {
+            const otherNodeId = Number(otherNodeIdStr);
+            if (otherNodeId === nodeId) continue;
+            const otherItem = nextItems[otherItemId];
+            if (otherItem && isHistoricJewelItem(otherItem)) {
+              delete nextSockets[otherNodeId];
+            }
+          }
+        }
         nextItems[item.id] = item;
         nextSockets[nodeId] = item.id;
       }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Item } from '@webpob/core';
-import { parseTimelessJewel } from '@webpob/calc';
+import { isHistoricTimelessJewel, parseTimelessJewel } from '@webpob/calc';
 import { getGemsForGame, getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
 import { localizeStatLine, localizeText, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
@@ -127,13 +127,37 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);
   const seedValid = Number.isInteger(seed) && seed >= minSeed && seed <= maxSeed;
   const valid = sockets.some(node => node.id === socket) && (!timeless || (!!selected && seedValid && parseTimelessJewel(item, 'poe2') !== null));
+  const conflictingHistoricSockets = useMemo(() => {
+    if (!timeless) return [] as Array<{ nodeId: number; item: Item }>;
+    const entries: Array<{ nodeId: number; item: Item }> = [];
+    for (const [nodeIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
+      const nodeId = Number(nodeIdStr);
+      if (!Number.isFinite(nodeId) || nodeId <= 0 || nodeId === socket) continue;
+      if (!tree.nodes[nodeId] || tree.nodes[nodeId]!.kind !== 'jewel') continue;
+      const existing = build.items[itemId];
+      if (existing && isHistoricTimelessJewel(existing, 'poe2')) {
+        entries.push({ nodeId, item: existing });
+      }
+    }
+    return entries;
+  }, [timeless, build.tree.socketedJewels, build.items, socket, tree.nodes]);
+  const buildSocketMapWithHistoricReplacement = (baseSockets: Record<number, string> | undefined, newItemId: string) => {
+    const nextSockets: Record<number, string> = { ...(baseSockets ?? {}) };
+    if (timeless) {
+      for (const conflict of conflictingHistoricSockets) {
+        delete nextSockets[conflict.nodeId];
+      }
+    }
+    nextSockets[socket] = newItemId;
+    return nextSockets;
+  };
   useEffect(() => {
     let alive = true;
     setPreview(null); setError(false);
     if (!valid) return;
     const timer = window.setTimeout(() => {
       const next = { ...build, items: { ...build.items, [item.id]: item }, tree: {
-        ...build.tree, socketedJewels: { ...build.tree.socketedJewels, [socket]: item.id } } };
+        ...build.tree, socketedJewels: buildSocketMapWithHistoricReplacement(build.tree.socketedJewels, item.id) } };
       void calculateBatchInWorker([{ key: 'before', build }, { key: 'after', build: next }], locale).then(results => {
         if (!alive) return;
         const before = results.before!, after = results.after!;
@@ -142,7 +166,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       }).catch(() => { if (alive) setError(true); });
     }, 200);
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [build, item, socket, locale, valid]);
+  }, [build, item, socket, locale, valid, timeless, conflictingHistoricSockets]);
   const control = 'w-full min-w-0 max-w-full rounded border border-slate-600 bg-slate-950 p-2 text-sm';
   const matches = (value: string) => value.toLowerCase().includes(filter.trim().toLowerCase());
   return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-3" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
@@ -164,6 +188,12 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
             <p>{text('范围内已分配基石替换数量', 'Allocated keystones replaced in radius')}: {affected.filter(node => node.kind === 'keystone' && allocated.has(node.id)).length}</p>
             {affected.filter(node => node.kind === 'keystone').map(node => <p key={node.id}>{localizeText(node.name, locale)} → {text(keystoneZh[selected.keystoneId]!, selected.name)}</p>)}
             <p className="mt-2 text-slate-400">{text('预览包含基石替换和已加载数据支持的天赋效果；种子专属天赋词缀受现有数据覆盖限制。', 'Preview includes keystone replacements and passive effects supported by loaded data; seed-specific passive rolls depend on available data coverage.')}</p></div>}
+          {conflictingHistoricSockets.length > 0 && <p role="status" data-testid="poe2-workshop-historic-conflict" className="rounded border border-amber-500/40 bg-amber-950/30 p-2 text-xs text-amber-200">
+            {text(
+              `仅限 1 颗史实（Historic）珠宝：插槽 ${conflictingHistoricSockets.map(c => `#${c.nodeId}`).join('、')} 已装备史实珠宝，制作并镶嵌将自动替换原有史实珠宝。`,
+              `Limited to 1 Historic jewel: socket ${conflictingHistoricSockets.map(c => `#${c.nodeId}`).join(', ')} already holds a Historic jewel and will be unsocketed on equip.`,
+            )}
+          </p>}
           {metadataError && <p role="alert">{text('珠宝数据加载失败', 'Could not load jewel data')}</p>}
         </>}
         {kind === 'Controlled Metamorphosis' && <>
@@ -186,7 +216,11 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         <div data-testid="poe2-workshop-worker-preview" data-ready={preview !== null} role="status" className="text-sm text-emerald-300">
           {preview ? `DPS ${preview.dps >= 0 ? '+' : ''}${preview.dps.toFixed(2)}% · EHP ${preview.ehp >= 0 ? '+' : ''}${preview.ehp.toFixed(2)}%` : error ? text('计算失败，请重试', 'Calculation failed; try again') : text('正在计算影响…', 'Calculating impact…')}
         </div>
-        <button type="button" data-testid="poe2-workshop-equip" disabled={!valid || !preview} onClick={() => { socketJewel(socket, { ...item, id: `poe2-workshop-${crypto.randomUUID()}` }); onClose(); }}
+        <button type="button" data-testid="poe2-workshop-equip" disabled={!valid || !preview} onClick={() => {
+          for (const conflict of conflictingHistoricSockets) socketJewel(conflict.nodeId, null);
+          socketJewel(socket, { ...item, id: `poe2-workshop-${crypto.randomUUID()}` });
+          onClose();
+        }}
           className="w-full rounded border border-purple-400/50 bg-purple-500/20 p-3 font-semibold text-purple-100 disabled:opacity-40">{text('制作并镶嵌', 'Create & socket jewel')}</button>
         {onOpenPicker && <button type="button" disabled={!sockets.some(node => node.id === socket)} onClick={() => onOpenPicker(socket)} className="rounded border border-slate-600 p-2 text-sm disabled:opacity-40">{text('其他珠宝 / 管理插槽', 'Other jewels / manage socket')}</button>}
       </div>

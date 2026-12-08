@@ -73,7 +73,9 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
   /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
 const CANT_USE_BODY_ARMOUR_MOD_RE =
-  /Can't use (?:Body|Chest) armour|[无無]法使用胸甲/i;
+  /Can't use (?:Body|Chest) armour|[无無]法(?:使用|[装裝][备備])(?:胸甲|身体[护護]甲)/i;
+const CANT_USE_HELMET_MOD_RE =
+  /Can't use Helmets?|[无無]法(?:使用|[装裝][备備])(?:头盔|[头頭]部[护護]甲)/i;
 const BRINGER_OF_RAIN_NAME_RE = /^(?:the\s+)?bringer of rain$|^祭[礼禮]之雨$/i;
 
 export function isBringerOfRainItem(item: Item): boolean {
@@ -151,10 +153,34 @@ export function canWieldWeaponInOneHand(
  * Returns true when an equipped item disables Body Armour (e.g. The Bringer of Rain).
  */
 export function hasCantUseBodyArmour(build: Build): boolean {
+  if (build.config?.rawInputs?.ignoreItemDisablers === true) return false;
   for (const { slot, item } of getActiveEquippedItems(build)) {
     if (slot === 'Body Armour' || slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
     if (isBringerOfRainItem(item)) return true;
     if ([...item.implicits, ...item.explicits].some((line) => CANT_USE_BODY_ARMOUR_MOD_RE.test(line))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true when a keystone or equipped item disables the Helmet slot (e.g. Dance with Death / Asenath).
+ */
+export function hasCantUseHelmet(
+  build: Build,
+  allocatedNodes?: readonly PassiveNode[],
+  db?: ModDB,
+): boolean {
+  if (build.config?.rawInputs?.ignoreItemDisablers === true) return false;
+  // Semantic-flag & stat-line only: PoE 2 also has an unrelated base keystone named "Dance with Death" (+25% more Skill Speed) that does NOT disable Helmets.
+  if (db?.flag(['CantUseHelmet', 'DisableHelmet'])) return true;
+  if (allocatedNodes?.some((n) => n.stats.some((s) => CANT_USE_HELMET_MOD_RE.test(s)))) {
+    return true;
+  }
+  for (const { slot, item } of getActiveEquippedItems(build)) {
+    if (slot === 'Helmet' || slot.startsWith('Flask ') || slot.startsWith('Charm ')) continue;
+    if ([...item.implicits, ...item.explicits].some((line) => CANT_USE_HELMET_MOD_RE.test(line))) {
       return true;
     }
   }
