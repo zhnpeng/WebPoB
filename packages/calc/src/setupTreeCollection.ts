@@ -414,6 +414,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     clusterAdjacency.size > 0 ? clusterAdjacency : undefined,
     hydratedNodeOverrides,
     build.game === 'poe1' ? timelessEval.conqueredNodeIds : undefined,
+    { classId: build.classId, ascendancyId: build.ascendancyId },
   );
   const suppressedPassiveNodeIds = new Set([...radiusJewelEval.suppressedNodeIds, ...timelessEval.suppressedNodeIds]);
   const tattooEval = evaluateTattoosAndRunegrafts(build, tree, activeTreeNodes, {
@@ -430,7 +431,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       )
       .map((id) => tree.nodes[id])
       .filter((n): n is NonNullable<typeof n> => Boolean(n)),
-    ...anointNodes.filter((node) => build.game !== 'poe1' || !timelessEval.suppressedNodeIds.has(node.id)),
+    ...anointNodes.filter((node) => build.game !== 'poe1' || !suppressedPassiveNodeIds.has(node.id)),
   ];
   const smallPassiveMult = computeSmallPassiveEffectMultiplier(allAllocatedNodeDefs);
 
@@ -695,7 +696,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
 
   // Allocated Anoint / Megalomaniac / Forbidden Flame+Flesh Notables
   for (const anointNode of anointNodes) {
-    if (build.game === 'poe1' && timelessEval.suppressedNodeIds.has(anointNode.id)) continue;
+    if (build.game === 'poe1' && suppressedPassiveNodeIds.has(anointNode.id)) continue;
     const anointSource = `Anoint: ${anointNode.name.en}`;
     const splitAnointStats = anointNode.stats.flatMap((line) =>
       line

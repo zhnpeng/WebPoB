@@ -192,7 +192,7 @@ for _, key in ipairs(fields) do
 end
 
 -- Optional defence and attack probes are absent in older PoB versions.
-for _, key in ipairs({ "EvadeChance", "DeflectionRating", "DeflectChance", "Accuracy", "EnergyShieldRegen", "LifeCost" }) do
+for _, key in ipairs({ "EvadeChance", "DeflectionRating", "DeflectChance", "Accuracy", "EnergyShieldRegen", "LifeCost", "LifeRegenRecovery", "ManaRegenRecovery", "EnergyShieldRegenRecovery" }) do
   if out[key] ~= nil then
     pairsOut[#pairsOut + 1] = string.format('"%s": %.6f', key, num(out[key]))
   end

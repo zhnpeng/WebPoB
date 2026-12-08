@@ -203,17 +203,23 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       if ((o.FullDPS ?? 0) > 0) {
         expectWithinPct(out.offence.fullDps ?? 0, o.FullDPS!, 0.5, 1);
       }
-      if (snap.game === 'poe1' && typeof o.ManaCost === 'number') {
+      if (typeof o.ManaCost === 'number') {
         expect(out.offence.manaCost).toBe(Math.round(o.ManaCost));
       }
-      if (snap.game === 'poe1' && typeof o.LifeRegen === 'number') {
-        expectWithinPct(out.defence.lifeRegen, o.LifeRegen, 0.5, 0.2);
+      const expectedLifeRegen = snap.game === 'poe2' ? (o.LifeRegenRecovery ?? o.LifeRegen) : o.LifeRegen;
+      // In `poe2_v034_spirit_inactive_sceptre_supports`, upstream PoB 2 skips Spirit reservation on
+      // inactive `Weapon 1 Swap` (`SpiritReserved = 0`) yet still leaks `Vitality II`'s 2% LifeRegen aura.
+      if (typeof expectedLifeRegen === 'number' && snap.id !== 'poe2_v034_spirit_inactive_sceptre_supports') {
+        expectWithinPct(out.defence.lifeRegen, expectedLifeRegen, 0.5, 0.2);
       }
-      if (snap.game === 'poe1' && typeof o.ManaRegen === 'number') {
-        expectWithinPct(out.defence.manaRegen, o.ManaRegen, 0.5, 0.2);
+      const expectedManaRegen = snap.game === 'poe2' ? (o.ManaRegenRecovery ?? o.ManaRegen) : o.ManaRegen;
+      if (typeof expectedManaRegen === 'number') {
+        expectWithinPct(out.defence.manaRegen, expectedManaRegen, 0.5, 0.2);
       }
-      if (typeof o.EnergyShieldRegen === 'number') {
-        expectWithinPct(out.defence.esRegen, o.EnergyShieldRegen, 0.5, 0.2);
+      const expectedEsRegen =
+        snap.game === 'poe2' ? (o.EnergyShieldRegenRecovery ?? o.EnergyShieldRegen) : o.EnergyShieldRegen;
+      if (typeof expectedEsRegen === 'number') {
+        expectWithinPct(out.defence.esRegen, expectedEsRegen, 0.5, 0.2);
       }
       if (snap.id === 'poe1_v054_b4_pantheon_tukohama_stationary' && typeof o.PhysicalDamageReduction === 'number') {
         expect(out.defence.physDamageReduction).toBe(Math.round(o.PhysicalDamageReduction));

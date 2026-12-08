@@ -444,7 +444,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const asSpellMore =
       Math.max(db.max('ArcaneSurgeDamage') ?? 0, db.sum('BASE', 'ArcaneSurgeDamage')) * asEff;
     db.addMod({ name: 'Speed', type: 'INC', value: asCastSpd, flags: ModFlag.Spell, keywordFlags: 0, source: 'Arcane Surge' });
-    db.addMod({ name: 'ManaRegen', type: 'INC', value: asManaRegen, flags: 0, keywordFlags: 0, source: 'Arcane Surge' });
+    db.addMod({
+      name: build.game === 'poe2' && db.flag('ArcaneSurgeLifeRegen') ? 'LifeRegen' : 'ManaRegen',
+      type: build.game === 'poe2' ? 'MORE' : 'INC',
+      value: asManaRegen,
+      flags: 0,
+      keywordFlags: 0,
+      source: 'Arcane Surge',
+    });
     if (asSpellMore > 0) {
       db.addMod({ name: 'Damage', type: 'MORE', value: asSpellMore, flags: ModFlag.Spell, keywordFlags: 0, source: 'Arcane Surge' });
     }
@@ -1500,7 +1507,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       db.more(['EnergyShieldRecoveryRate', 'RecoveryRate']),
   );
 
-  const baseManaRegenPct = build.game === 'poe2' ? 4 : 1.75;
+  const baseManaRegenPct = db.flag('NoInherentManaRegen') ? 0 : build.game === 'poe2' ? 4 : 1.75;
   const rawManaRegen =
     build.game === 'poe2'
       ? Math.round(
@@ -1563,14 +1570,26 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       build.game === 'poe2'
         ? Math.round(lifeRegenRaw * 10) / 10
         : Math.round(lifeRegenRaw * lifeRecoveryRateMod * 10) / 10;
-    // Upstream PoB 2 `ModCache.lua:7441` & `CalcDefence.lua:1753-1755`: Zealot's Oath applies on FullLife and moves computed LifeRegenRecovery into OverflowEnergyShieldRecovery.
+    // Upstream PoB 2 `ModCache.lua:7441` & `CalcDefence.lua:1746-1755`:
+    // `LifeRegenRecovery = (UnaffectedByLifeRegen ? 0 : regenRate) - degenRate + recoveryRate + overflowRecovery`,
+    // and on FullLife `Zealot's Oath` moves `LifeRegenRecovery - recoveryRate` (net regen after degen) into `OverflowEnergyShieldRecovery`.
+    const poe2LifeDegenBase =
+      build.game === 'poe2'
+        ? db.sum('BASE', 'LifeDegen') + (life * db.sum('BASE', 'LifeDegenPercent')) / 100
+        : 0;
+    const poe2LifeDegenRate =
+      poe2LifeDegenBase > 0
+        ? poe2LifeDegenBase * Math.max(0, 1 + db.sum('INC', 'LifeDegen') / 100) * db.more('LifeDegen')
+        : 0;
+    const poe2NetLifeRegenForZo =
+      (db.flag('UnaffectedByLifeRegen') ? 0 : computedLifeRegen) - poe2LifeDegenRate;
     if (
       build.game === 'poe2' &&
       db.flag('ZealotsOath') &&
       Boolean(db.getEvalContext().conditions.FullLife) &&
-      computedLifeRegen > 0
+      poe2NetLifeRegenForZo > 0
     ) {
-      poe2OverflowEsRecovery += computedLifeRegen;
+      poe2OverflowEsRecovery += poe2NetLifeRegenForZo;
       lifeRegen = 0;
     } else {
       lifeRegen = computedLifeRegen;
@@ -1983,6 +2002,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? (isPoe1 && !db.flag('ChaosDamageDoesNotBypassES') ? 1 - clamp(db.sum('BASE', 'ChaosDamageNotBypassEsPct'), 0, 100) / 100 : 0)
     : clamp(Math.max(db.flag('CorruptedSoul') ? 50 : 0, db.sum('BASE', ['NonChaosDamageBypassEs', 'NonChaosDamageBypassesES', type + 'EnergyShieldBypass'])), 0, 100) / 100);
   const wardPool = defence.ward ?? 0;
+  const wardBypass = clamp(db.sum('BASE', 'WardBypass') / 100, 0, 1);
   const wardAvoidBreakChance = db.flag('Condition:WardNotBreak')
     ? 1
     : clamp(db.sum('BASE', 'WardAvoidBreakChance') / 100, 0, 1);
@@ -1994,7 +2014,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const perHit = damage.reduce((sum, value) => sum + value, 0);
     let wardAbsorbed = 0;
     if (hits > 0 && wardPool > 0 && perHit > 0) {
-      const singleWard = Math.min(perHit, wardPool);
+      const singleWard = Math.min(perHit * (1 - wardBypass), wardPool);
       if (wardAvoidBreakChance >= 1) {
         wardAbsorbed = singleWard * Math.max(1, hits);
       } else if (wardAvoidBreakChance <= 0 || hits <= 1) {
@@ -2138,6 +2158,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     db.sum('BASE', 'EnergyShieldOnSuppress') * suppressionChanceForHit : 0;
   const missingLifeGain = recoverOnHit ? db.sum('BASE', 'MissingLifeBeforeEnemyHit') / 100 : 0;
   const missingManaGain = recoverOnHit ? db.sum('BASE', 'MissingManaBeforeEnemyHit') / 100 : 0;
+  const hasHitRecovery = Boolean(lifeGain || manaGain || shieldGain || missingLifeGain || missingManaGain);
   const recoveryHits = () => {
     const damagePerHit = damage.reduce((sum, hit) => sum + hit, 0);
     const maxMana = defence.manaUnreserved;
@@ -2146,6 +2167,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     let remainingMana = maxMana;
     let remainingEs = maxEs;
     let remainingGuard = guardPool;
+    let wardActiveChance = 1;
     let hits = 0;
     while (damagePerHit * hits < 1e8 && hits < 10000) {
       const previousLife = remainingLife;
@@ -2154,7 +2176,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const previousGuard = remainingGuard;
       remainingLife = Math.min(lifePool, remainingLife + (lifePool - remainingLife) * missingLifeGain);
       remainingMana = Math.min(maxMana, remainingMana + (maxMana - remainingMana) * missingManaGain);
-      const afterWard = Math.max(0, damagePerHit - (persistentWard || hits === 0 ? wardPool : 0));
+      let wardAbsorbedOnHit = 0;
+      if (wardPool > 0 && damagePerHit > 0 && wardActiveChance > 0) {
+        const rawWard = Math.min(damagePerHit * (1 - wardBypass), wardPool);
+        wardAbsorbedOnHit = rawWard * wardActiveChance;
+        if (rawWard > 0 && !persistentWard) {
+          wardActiveChance *= wardAvoidBreakChance;
+        }
+      }
+      const afterWard = Math.max(0, damagePerHit - wardAbsorbedOnHit);
       const absorbGuard = Math.min(remainingGuard, afterWard * guardRate);
       remainingGuard -= absorbGuard;
       let lifeDamage = 0;
@@ -2184,14 +2214,17 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       remainingEs = Math.min(maxEs, remainingEs + shieldGain);
       hits++;
       if (remainingLife >= previousLife - 1e-9 && remainingMana >= previousMana - 1e-9 &&
-          remainingEs >= previousEs - 1e-9 && remainingGuard === previousGuard && (persistentWard || hits > 1 || wardPool === 0)) {
+          remainingEs >= previousEs - 1e-9 && remainingGuard === previousGuard &&
+          (persistentWard || wardActiveChance <= 1e-9 || wardPool === 0)) {
         return Infinity;
       }
     }
     return damagePerHit * hits >= 1e8 ? Infinity : hits;
   };
+  const useDiscreteHitLoop =
+    hasHitRecovery || (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1);
   const mitigatedHits = damage.every(hit => hit === 0) ? Infinity
-    : lifeGain || manaGain || shieldGain || missingLifeGain || missingManaGain ? recoveryHits() : solve(hits => survives(damage, hits));
+    : useDiscreteHitLoop ? recoveryHits() : solve(hits => survives(damage, hits));
   defence.effectiveHitPool = enemyTotal === 0 ? 0
     : Math.round(Math.min(1e12, enemyTotal * mitigatedHits / Math.max(1e-12, hitChance)));
 

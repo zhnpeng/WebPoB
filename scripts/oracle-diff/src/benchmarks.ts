@@ -7027,7 +7027,7 @@ Implicits: 1
   },
   {
     id: "poe1_timeless_medved_unbreaking_circle_ward_ehp",
-    title: "PoE 1 — Heroic Tragedy Medved The Unbreaking Circle (Iterative 80% WardAvoidBreakChance EHP)",
+    title: "PoE 1 — Heroic Tragedy Medved The Unbreaking Circle (Discrete 60% WardAvoidBreakChance EHP, 400 hit)",
     game: "poe1",
     xml: `<PathOfBuilding>
 <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
@@ -7084,5 +7084,385 @@ Historic
 50% increased Life Regeneration rate
 20% increased Life Recovery rate
 Skills Cost Life instead of Mana"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
+  {
+    id: "poe1_timeless_nasima_melee_weapon_blind_effect",
+    title: "PoE 1 — Brutal Restraint Nasima + Effect of Blind from Melee Weapons (EnemyBlindEffect routing)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175"><Sockets><Socket nodeId="6230" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="HeavyStrike" nameSpec="HeavyStrike" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Brutal Restraint
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Denoted service of 1337 dekhara in the akhara of Nasima
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Ward Probe
+Runic Crest
+Quality: 0
+Implicits: 0
++1200 to Ward
++80 to maximum Life
+</Item><Item id="3">
+Rarity: RARE
+Attack Sword
+Jewelled Foil
+Quality: 0
+Implicits: 0
+Adds 30 to 130 Physical Damage
++100 to Accuracy Rating
+1% of Physical Attack Damage Leeched as Life
+</Item><Item id="4">
+Rarity: RARE
+Defence Probe
+Astral Plate
+Quality: 0
+Implicits: 1
++12% to all Elemental Resistances
++3500 to Armour
++1000 to Evasion Rating
++180 to maximum Energy Shield
++125% to all Elemental Resistances
++30% to Chaos Resistance
+20 Life Regenerated per second
+50% increased Mana Regeneration Rate
+20% of Damage taken Recouped as Life
++100% to maximum Total Life Recovery per second from Leech
+</Item><Item id="5">
+Rarity: RARE
+Test Shield
+Archon Kite Shield
+Quality: 0
+Implicits: 0
++10% Chance to Block Spell Damage
+</Item><Item id="8">
+Rarity: RARE
+Blind Gloves
+Assassin's Mitts
+Implicits: 0
+50% increased Effect of Blind from Melee Weapons
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="2"/><Slot name="Weapon 1" itemId="3"/><Slot name="Body Armour" itemId="4"/><Slot name="Weapon 2" itemId="5"/><Slot name="Gloves" itemId="8"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionUnbrokenWard" boolean="true"/><Input name="conditionEnemyBlinded" boolean="true"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_doryani_transcendent_spirit_replaced_attrs",
+    title: "PoE 1 — Glorious Vanity Doryani + Transcendent Spirit (Post-conquest replaced attributes excluded from Self/SelfUnalloc)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175,26740,55906,38048,55373,17674,13782,62662,48828,33508,36881,31683,7614,13191,1006"><Sockets><Socket nodeId="6230" itemId="1"/><Socket nodeId="31683" itemId="7"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="HeavyStrike" nameSpec="HeavyStrike" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Glorious Vanity
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Bathed in the blood of 1337 sacrificed in the name of Doryani
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Ward Probe
+Runic Crest
+Quality: 0
+Implicits: 0
++1200 to Ward
++80 to maximum Life
+</Item><Item id="3">
+Rarity: RARE
+Attack Sword
+Jewelled Foil
+Quality: 0
+Implicits: 0
+Adds 30 to 130 Physical Damage
++100 to Accuracy Rating
+1% of Physical Attack Damage Leeched as Life
+</Item><Item id="4">
+Rarity: RARE
+Defence Probe
+Astral Plate
+Quality: 0
+Implicits: 1
++12% to all Elemental Resistances
++3500 to Armour
++1000 to Evasion Rating
++180 to maximum Energy Shield
++125% to all Elemental Resistances
++30% to Chaos Resistance
+20 Life Regenerated per second
+50% increased Mana Regeneration Rate
+20% of Damage taken Recouped as Life
+</Item><Item id="5">
+Rarity: RARE
+Test Shield
+Archon Kite Shield
+Quality: 0
+Implicits: 0
++10% Chance to Block Spell Damage
+</Item><Item id="7">
+Rarity: UNIQUE
+Transcendent Spirit
+Viridian Jewel
+Radius: Medium
+Implicits: 0
+-1 Dexterity per 1 Dexterity on Allocated Passives in Radius
++125 to Accuracy Rating per 10 Dexterity on Unallocated Passives in Radius
+3% increased Movement Speed per 10 Dexterity on Allocated Passives in Radius
+2% reduced Movement Speed per 10 Dexterity on Unallocated Passives in Radius
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="2"/><Slot name="Weapon 1" itemId="3"/><Slot name="Body Armour" itemId="4"/><Slot name="Weapon 2" itemId="5"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionUnbrokenWard" boolean="true"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_tecrod_tempered_flesh_abyss_replaced_attrs",
+    title: "PoE 1 — Festering Vengeance Tecrod + Tempered Flesh (Abyssal post-conquest replaced attributes)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175,26740,55906,38048,55373,17674,13782,62662,48828,33508,36881,31683,7614,13191,1006"><Sockets><Socket nodeId="6230" itemId="1"/><Socket nodeId="31683" itemId="7"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="HeavyStrike" nameSpec="HeavyStrike" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Festering Vengeance
+Murderous Eye Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Subjugating 102 souls in the thrall of Tecrod
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Ward Probe
+Runic Crest
+Quality: 0
+Implicits: 0
++1200 to Ward
++80 to maximum Life
+</Item><Item id="3">
+Rarity: RARE
+Attack Sword
+Jewelled Foil
+Quality: 0
+Implicits: 0
+Adds 30 to 130 Physical Damage
++100 to Accuracy Rating
+1% of Physical Attack Damage Leeched as Life
+</Item><Item id="4">
+Rarity: RARE
+Defence Probe
+Astral Plate
+Quality: 0
+Implicits: 1
++12% to all Elemental Resistances
++3500 to Armour
++1000 to Evasion Rating
++180 to maximum Energy Shield
++125% to all Elemental Resistances
++30% to Chaos Resistance
+20 Life Regenerated per second
+50% increased Mana Regeneration Rate
+20% of Damage taken Recouped as Life
+</Item><Item id="5">
+Rarity: RARE
+Test Shield
+Archon Kite Shield
+Quality: 0
+Implicits: 0
++10% Chance to Block Spell Damage
+</Item><Item id="7">
+Rarity: UNIQUE
+Tempered Flesh
+Crimson Jewel
+Radius: Medium
+Implicits: 0
+-1 Strength per 1 Strength on Allocated Passives in Radius
+2% increased Life Recovery Rate per 10 Strength on Allocated Passives in Radius
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="2"/><Slot name="Weapon 1" itemId="3"/><Slot name="Body Armour" itemId="4"/><Slot name="Weapon 2" itemId="5"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionUnbrokenWard" boolean="true"/><Input name="useRage" boolean="true"/><Input name="rage" number="30"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_kaom_remote_anoint_might_of_the_meek",
+    title: "PoE 1 — Remote Lethal Pride Kaom + Might of the Meek suppressing unconquered Anointed Notable",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,7938,14021,55332,42760,36678,20987,52502,7960,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175,26740,55906,38048,55373,17674,13782,62662,48828,33508,36881,31683,7614,13191,1006"><Sockets><Socket nodeId="7960" itemId="1"/><Socket nodeId="31683" itemId="7"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="HeavyStrike" nameSpec="HeavyStrike" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Lethal Pride
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Commanded leadership over 10000 warriors under Kaom
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Ward Probe
+Runic Crest
+Quality: 0
+Implicits: 0
++1200 to Ward
++80 to maximum Life
+</Item><Item id="3">
+Rarity: RARE
+Attack Sword
+Jewelled Foil
+Quality: 0
+Implicits: 0
+Adds 30 to 130 Physical Damage
++100 to Accuracy Rating
+1% of Physical Attack Damage Leeched as Life
+</Item><Item id="4">
+Rarity: RARE
+Defence Probe
+Astral Plate
+Quality: 0
+Implicits: 1
++12% to all Elemental Resistances
++3500 to Armour
++1000 to Evasion Rating
++180 to maximum Energy Shield
++125% to all Elemental Resistances
++30% to Chaos Resistance
+20 Life Regenerated per second
+50% increased Mana Regeneration Rate
+20% of Damage taken Recouped as Life
+</Item><Item id="5">
+Rarity: RARE
+Test Shield
+Archon Kite Shield
+Quality: 0
+Implicits: 0
++10% Chance to Block Spell Damage
+</Item><Item id="7">
+Rarity: UNIQUE
+Might of the Meek
+Crimson Jewel
+Radius: Large
+Implicits: 0
+50% increased Effect of non-Keystone Passive Skills in Radius
+Notable Passive Skills in Radius grant nothing
+</Item><Item id="10">
+Rarity: RARE
+Anoint Test
+Paua Amulet
+Implicits: 0
+Allocates Path of the Warrior
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="2"/><Slot name="Weapon 1" itemId="3"/><Slot name="Body Armour" itemId="4"/><Slot name="Weapon 2" itemId="5"/><Slot name="Amulet" itemId="10"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionUnbrokenWard" boolean="true"/><Input name="conditionLeeching" boolean="true"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_medved_medium_hit_1500_ward_ehp",
+    title: "PoE 1 — Heroic Tragedy Medved The Unbreaking Circle (Discrete 60% WardAvoidBreakChance EHP, 1500 medium hit)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175"><Sockets><Socket nodeId="6230" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem skillId="HeavyStrike" nameSpec="HeavyStrike" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Heroic Tragedy
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Remembrancing 1337 songworthy deeds by the line of Medved
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Ward Probe
+Runic Crest
+Quality: 0
+Implicits: 0
++1200 to Ward
++80 to maximum Life
+</Item><Item id="3">
+Rarity: RARE
+Attack Sword
+Jewelled Foil
+Quality: 0
+Implicits: 0
+Adds 30 to 130 Physical Damage
++100 to Accuracy Rating
+1% of Physical Attack Damage Leeched as Life
+</Item><Item id="4">
+Rarity: RARE
+Defence Probe
+Astral Plate
+Quality: 0
+Implicits: 1
++12% to all Elemental Resistances
++3500 to Armour
++1000 to Evasion Rating
++180 to maximum Energy Shield
++125% to all Elemental Resistances
++30% to Chaos Resistance
+20 Life Regenerated per second
+50% increased Mana Regeneration Rate
++100% to maximum Total Life Recovery per second from Leech
+</Item><Item id="5">
+Rarity: RARE
+Test Shield
+Archon Kite Shield
+Quality: 0
+Implicits: 0
++10% Chance to Block Spell Damage
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="2"/><Slot name="Weapon 1" itemId="3"/><Slot name="Body Armour" itemId="4"/><Slot name="Weapon 2" itemId="5"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionUnbrokenWard" boolean="true"/><Input name="enemyDamageType" string="Melee"/><Input name="enemyPhysicalDamage" number="1500"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/><Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe2_timeless_tecrod_partial_life_cost_conv",
+    title: "PoE 2 — Undying Hate Tecrod + 50% of Skill Mana Costs Converted to Life Costs (40 Mana / 48 Life Cost)",
+    game: "poe2",
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="1" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,1433,31238,48552,7960,50104,46742"><Sockets><Socket nodeId="7960" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemBoneCage" skillId="BoneCagePlayer" nameSpec="Bone Cage" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Undying Hate
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Very Large
+Implicits: 0
+Glorifying the defilement of 712 souls in tribute to Tecrod
+Passives in radius are Conquered by the Abyssals
+Historic
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="50% of Skill Mana Costs Converted to Life Costs"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
+  {
+    id: "poe2_timeless_tecrod_lifetap_inc_and_zo_degen",
+    title: "PoE 2 — Undying Hate Tecrod + Lifetap + LifeCost INC + Zealot's Oath net overflow after LifeDegen",
+    game: "poe2",
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="1" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,1433,31238,48552,7960,50104,46742"><Sockets><Socket nodeId="7960" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemBoneCage" skillId="BoneCagePlayer" nameSpec="Bone Cage" level="20" quality="0" enabled="true"/><Gem gemId="Metadata/Items/Gems/SupportGemLifetap" skillId="SupportLifetapPlayer" nameSpec="Lifetap" level="1" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Undying Hate
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Very Large
+Implicits: 0
+Glorifying the defilement of 712 souls in tribute to Tecrod
+Passives in radius are Conquered by the Abyssals
+Historic
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="multiplierLifeSpentRecently" number="160"/><Input name="conditionFullLife" boolean="true"/><Input name="customMods" string="50% increased Life Cost of Skills
+50% increased Life Regeneration rate
+20% increased Life Recovery rate
+Zealot's Oath
+Lose 5 Life per second"/></ConfigSet></Config></PathOfBuilding2>`,
   },
 );

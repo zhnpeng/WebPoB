@@ -2443,6 +2443,7 @@ export const MOD_NAME_TABLE: Record<string, ModNameTarget> = {
   'effect of consecrated ground you create': { names: ['ConsecratedGroundEffect'] },
   'exposure effect': { names: ['ExposureEffect'] },
   'blind effect': { names: ['EnemyBlindEffect'] },
+  'effect of blind': { names: ['EnemyBlindEffect'] },
   'effect of blind from melee weapons': { names: ['EnemyBlindEffect'] },
   effect: { names: ['LocalEffect'] },
   magnitude: { names: ['LocalMagnitude'] },

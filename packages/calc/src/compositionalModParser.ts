@@ -751,9 +751,14 @@ function matchPostPeelStructural(state: PeelState, source: string): Mod[] | null
   }
 
   // PoE 2 Mana Cost -> Life Cost / Deflection / Threshold conversions / Chaos ES bypass / Reflected
-  m = s.match(/^(\d+(?:\.\d+)?)% of (?:Skill |Spell )?Mana Costs? Converted to Life Costs?$/i);
+  m = s.match(/^(\d+(?:\.\d+)?)% of (?:(Skill|Spell) )?Mana Costs? Converted to Life Costs?$/i);
   if (m) {
-    return [emitScopedMod('ManaCostConvertToLife', 'BASE', Number(m[1]), source, state)];
+    const pct = Number(m[1]);
+    const extraKw = m[2]?.toLowerCase() === 'spell' ? KeywordFlag.Spell : 0;
+    return [
+      emitScopedMod('ManaCostConvertToLife', 'BASE', pct, source, state, 0, extraKw),
+      emitScopedMod('SkillManaCostConvertToLifeCost', 'BASE', pct, source, state, 0, extraKw),
+    ];
   }
   m = s.match(/^Gain (\d+(?:\.\d+)?)% of Mana Cost as Extra Life Cost$/i);
   if (m) {
