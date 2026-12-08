@@ -1,3 +1,7 @@
+## v0.6.10 - 2026-12-08
+
+- Fix PoE 1 jewel search and calculation parity: enforce Cluster Jewel subgraph reachability and parent-socket validation, Forbidden Flame/Flesh class & hidden-exclusive matching, Limited to 1 Historic Timeless limit, strict equipped Zorath paths, Unnatural Instinct x Timeless suppression, Split Personality implicit scaling, small-node-only Timeless pseudo-stat search, multi-keystone previews, R2 LRU active shard pinning, and Watcher's Eye active weapon-set aura detection.
+
 ## v0.6.9 - 2026-12-08
 
 - Fix PoE 1 Timeless Jewel Finder Tencent CN trade status default (securable) and add end-to-end official Trade verification across browser CDP, live Tencent Trade metadata, and Vitest contract suites.
