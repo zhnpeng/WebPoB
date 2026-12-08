@@ -116,7 +116,13 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
       if (kind === 'wegame') {
         if (!isWeGamePoe2ShareUrl(input)) throw new Error('Invalid WeGame reference URL');
         await hydrateWorkerCodecData('poe2', '', '/data');
-        const bases = await loadOfficialBaseItems('poe2', '/data');
+        const [bases, uniques] = await Promise.all([
+          loadOfficialBaseItems('poe2', '/data'),
+          loadOfficialUniques('poe2', '/data'),
+        ]);
+        // WeGame CN unique identity depends on the full catalog. Never freeze
+        // a fallback name that later calculation/recomparison cannot repair.
+        if (!(uniques > 0)) throw new Error('Required WeGame unique catalog unavailable');
         if (!hasOfficialTreeLoaded('poe2') || !hasRegisteredClasses('poe2') ||
           getGemsForGame('poe2') === POE2_GEMS || !getGemsForGame('poe2').length || !bases) {
           throw new Error('Required WeGame import catalogs unavailable');
