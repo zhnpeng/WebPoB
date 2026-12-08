@@ -175,7 +175,32 @@ describe('Timeless finder frontend integration', () => {
     expect(html).toContain(hint);
     expect(html).toContain('data-testid="timeless-desired-empty-hint"');
     expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain('data-testid="timeless-exact-seed-input"');
     expect(html).not.toMatch(/timeless\.|\[[^\]|]+\|[^\]]+\]|\{\d+\}|\bundefined\b|\bNaN\b/);
+  });
+
+  it('defaults zh-CN trade controls to Tencent CN securable-only and en/zh-TW to International any/securable/online', () => {
+    state.locale = 'zh-CN';
+    loadedRender.ready = true;
+    const cnHtml = renderToStaticMarkup(createElement(TimelessJewelFinderModal, { onClose: vi.fn() }));
+    const cnRealmSelect = cnHtml.match(/<select[^>]*data-testid="timeless-trade-realm-select"[\s\S]*?<\/select>/)?.[0] ?? '';
+    const cnStatusSelect = cnHtml.match(/<select[^>]*data-testid="timeless-trade-status-select"[\s\S]*?<\/select>/)?.[0] ?? '';
+    expect(cnRealmSelect).toContain('<option value="tencent" selected="">腾讯国服</option>');
+    expect(cnStatusSelect).toContain('<option value="securable" selected="">立即购买</option>');
+    expect(cnStatusSelect).not.toContain('value="any"');
+    expect(cnStatusSelect).not.toContain('value="online"');
+
+    for (const locale of ['en', 'zh-TW'] as const) {
+      state.locale = locale;
+      loadedRender.ready = true;
+      const intlHtml = renderToStaticMarkup(createElement(TimelessJewelFinderModal, { onClose: vi.fn() }));
+      const realmSelect = intlHtml.match(/<select[^>]*data-testid="timeless-trade-realm-select"[\s\S]*?<\/select>/)?.[0] ?? '';
+      const statusSelect = intlHtml.match(/<select[^>]*data-testid="timeless-trade-status-select"[\s\S]*?<\/select>/)?.[0] ?? '';
+      expect(realmSelect).toContain('value="intl" selected=""');
+      expect(statusSelect).toContain('value="any" selected=""');
+      expect(statusSelect).toContain('value="securable"');
+      expect(statusSelect).toContain('value="online"');
+    }
   });
 
   it('targets requested sockets and uses all-radius scope when an allocated branch has no allocated notables', () => {

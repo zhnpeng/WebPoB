@@ -1528,8 +1528,26 @@ async function verifyTimelessFinder(port, viewport, builds) {
     if (await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`)) issues.push('Glorious Vanity results overflow horizontally');
     if (!await cdp.evaluate(`document.querySelector('[data-testid="timeless-preset-chip"]').getAttribute('aria-pressed') === 'true'`)) issues.push('Glorious Vanity preset is missing selected state');
     await inspectFunctionalTab(cdp, `R2 results ${viewport.name}`, issues);
-    if (!await cdp.evaluate(`Boolean(document.querySelector('[data-testid="timeless-batch-trade-btn"]') && document.querySelector('[data-testid="timeless-batch-copy-btn"]'))`)) issues.push('Missing batch official trade actions');
+    if (!await cdp.evaluate(`Boolean(document.querySelector('[data-testid="timeless-batch-trade-btn"]') && document.querySelector('[data-testid="timeless-batch-copy-btn"]') && document.querySelector('[data-testid="timeless-open-trade-btn"]') && document.querySelector('[data-testid="timeless-copy-query-btn"]'))`)) issues.push('Missing single-seed or batch official trade actions');
     const r2Seed = await cdp.evaluate(`document.querySelector('[data-testid="timeless-seed-row"] strong').textContent`);
+    const r2SeedNum = Number((r2Seed || '').replace(/[^0-9]/g, ''));
+    await cdp.evaluate(`(() => { window.__R2_TRADE_OPENED__ = []; const orig = window.open; window.__ORIG_OPEN__ = orig; window.open = (url, target, features) => { window.__R2_TRADE_OPENED__.push({ url: String(url || ''), target: String(target || ''), features: String(features || '') }); return null; }; })()`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-batch-trade-btn"]')`, 'Open Glorious Vanity batch trade');
+    const r2Trade = await cdp.evaluate(`(() => { const item = (window.__R2_TRADE_OPENED__ || []).pop(); if (window.__ORIG_OPEN__) window.open = window.__ORIG_OPEN__; return item || null; })()`);
+    if (!r2Trade?.url) {
+      issues.push('Glorious Vanity batch trade click did not open official Trade URL');
+    } else {
+      const r2Url = new URL(r2Trade.url);
+      const r2Payload = JSON.parse(r2Url.searchParams.get('q') || '{}');
+      if (`${r2Url.origin}${r2Url.pathname}` !== 'https://poe.game.qq.com/trade/search') issues.push(`Glorious Vanity unexpected trade endpoint: ${r2Url.origin}${r2Url.pathname}`);
+      if (r2Trade.url.length > 4600) issues.push(`Glorious Vanity Tencent trade URL exceeded 4600 chars: ${r2Trade.url.length}`);
+      if (r2Payload?.query?.name !== '光彩夺目' || r2Payload?.query?.type !== '永恒珠宝') issues.push(`Glorious Vanity unexpected CN name/type: ${r2Payload?.query?.name}/${r2Payload?.query?.type}`);
+      if (r2Payload?.query?.status?.option !== 'securable') issues.push(`Glorious Vanity expected Tencent securable status, got ${r2Payload?.query?.status?.option}`);
+      const firstFilter = r2Payload?.query?.stats?.[0]?.filters?.[0];
+      if (!firstFilter || firstFilter.id !== 'explicit.pseudo_timeless_jewel_doryani' || firstFilter.value?.min !== r2SeedNum || firstFilter.value?.max !== r2SeedNum) {
+        issues.push(`Glorious Vanity trade filter mismatch: ${JSON.stringify(firstFilter)} vs seed #${r2SeedNum}`);
+      }
+    }
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-equip-btn"]')`, 'Timeless control');
     await waitForBrowser(cdp, `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
       return b.items[b.tree.socketedJewels?.[${r2Socket}]]?.name === 'Glorious Vanity'; })()`, 'R2 equipped seed', 60_000);
@@ -1551,6 +1569,386 @@ async function verifyTimelessFinder(port, viewport, builds) {
     const twOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
     if (twOverflow) issues.push('Traditional Chinese Timeless modal overflow');
     return { socket, seed, before, after, beforeStrength, afterStrength, beforeJewels, equipped, r2Socket, r2Seed, r2After, shardRequests };
+  });
+}
+
+async function verifyTimelessTradeE2E(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    await cdp.send('Browser.grantPermissions', {
+      origin: BASE_URL,
+      permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+    });
+    const poe1 =
+      builds.find(entry => entry.id === 'poe1-juggernaut-heavy-strike') ??
+      builds.find(entry => entry.game === 'poe1');
+    if (!poe1) throw new Error('Missing PoE 1 fixture for Timeless Trade E2E');
+
+    const installOpenSpy = async () => {
+      await cdp.evaluate(`(() => {
+        window.__OPENED_TRADES__ = [];
+        window.open = (url, target, features) => {
+          window.__OPENED_TRADES__.push({ url: String(url || ''), target: String(target || ''), features: String(features || '') });
+          return null;
+        };
+      })()`);
+    };
+
+    const popOpenedTrade = async (label) => {
+      const entry = await cdp.evaluate(`(() => (window.__OPENED_TRADES__ || []).pop() || null)()`);
+      if (!entry?.url) {
+        issues.push(`${label}: window.open was not called`);
+        return null;
+      }
+      if (entry.target !== '_blank' || !entry.features.includes('noopener') || !entry.features.includes('noreferrer')) {
+        issues.push(`${label}: unexpected window.open flags (${entry.target}, ${entry.features})`);
+      }
+      const parsedUrl = new URL(entry.url);
+      const qRaw = parsedUrl.searchParams.get('q');
+      let payload = null;
+      try {
+        payload = JSON.parse(qRaw || 'null');
+      } catch {
+        issues.push(`${label}: invalid JSON in trade ?q= parameter`);
+      }
+      return {
+        ...entry,
+        originPath: `${parsedUrl.origin}${parsedUrl.pathname}`,
+        qRaw,
+        payload,
+      };
+    };
+
+    const copyAndReadClipboard = async (selector, label) => {
+      const sentinel = `timeless-trade-sentinel-${Date.now()}-${Math.random()}`;
+      await cdp.evaluate(`navigator.clipboard.writeText(${JSON.stringify(sentinel)})`);
+      await cdpClick(cdp, viewport, selector, label);
+      const deadline = Date.now() + 8_000;
+      let text = sentinel;
+      while (Date.now() < deadline) {
+        text = await cdp.evaluate('navigator.clipboard.readText()');
+        if (text && text !== sentinel) break;
+        await sleep(60);
+      }
+      if (!text || text === sentinel) {
+        issues.push(`${label}: clipboard did not update`);
+        return '';
+      }
+      return text;
+    };
+
+    const setSelect = async (selector, value) => {
+      await cdp.evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) throw new Error('Missing select: ' + ${JSON.stringify(selector)});
+        Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await waitForBrowser(cdp, `document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(value)}`, `${selector}=${value}`);
+    };
+
+    const setInput = async (selector, value) => {
+      await cdp.evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) throw new Error('Missing input: ' + ${JSON.stringify(selector)});
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+    };
+
+    const assertNoOverflow = async (label) => {
+      const ov = await cdp.evaluate(`(() => {
+        const modal = document.querySelector('[data-testid="timeless-finder-modal"]');
+        return {
+          modal: modal ? modal.scrollWidth > modal.clientWidth : true,
+          page: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        };
+      })()`);
+      if (ov.modal || ov.page) issues.push(`${label}: horizontal overflow on ${viewport.name} (modal=${ov.modal}, page=${ov.page})`);
+    };
+
+    const readTopSeeds = async (limit = 10) =>
+      cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="timeless-seed-row"]')).slice(0, ${limit}).map(row => Number((row.querySelector('strong')?.textContent || '').replace(/[^0-9]/g, '')))`);
+
+    const openFinderInLocale = async (locale) => {
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${poe1.pobCode.trim()}` });
+      await waitForBrowser(
+        cdp,
+        `window.__WEBPOB_STATE__?.().build.game === 'poe1' && window.__WEBPOB_STATE__?.().calcReady === true && !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id) && !window.__WEBPOB_STATE__?.().dataLoading`,
+        `PoE 1 Timeless trade fixture (${locale})`,
+      );
+      await settledCalcSnapshot(cdp);
+      await installOpenSpy();
+      await cdpClick(
+        cdp,
+        viewport,
+        `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length)`,
+        `Open Timeless Finder (${locale})`,
+      );
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, `Timeless presets (${locale})`, 60_000);
+    };
+
+    const evidence = {};
+
+    // ------------------------------------------------------------------
+    // Scenario 1: zh-CN Lethal Pride — Tencent CN default (securable)
+    // Single-seed Open Trade + Copy Query + Copy Item + Batch Open/Copy
+    // ------------------------------------------------------------------
+    await openFinderInLocale('zh-CN');
+    const cnInit = await cdp.evaluate(`(() => {
+      const realm = document.querySelector('[data-testid="timeless-trade-realm-select"]')?.value;
+      const league = document.querySelector('[data-testid="timeless-trade-league-select"]')?.value;
+      const conqueror = document.querySelector('[data-testid="timeless-conqueror-select"]')?.value;
+      const statusSel = document.querySelector('[data-testid="timeless-trade-status-select"]');
+      return {
+        realm,
+        league,
+        conqueror,
+        status: statusSel?.value,
+        statusOptions: Array.from(statusSel?.options || [], o => o.value),
+      };
+    })()`);
+    if (cnInit.realm !== 'tencent' || cnInit.league !== 'current' || cnInit.status !== 'securable' || cnInit.statusOptions.join(',') !== 'securable' || !cnInit.conqueror || cnInit.conqueror === 'any') {
+      issues.push(`zh-CN initial trade defaults mismatch: ${JSON.stringify(cnInit)}`);
+    }
+    const lpConqueror = cnInit.conqueror || 'Kaom';
+    const lpConquerorStatId = `explicit.pseudo_timeless_jewel_${lpConqueror.toLowerCase()}`;
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-all_in_radius"]')`, 'Lethal Pride all_in_radius scope');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Lethal Pride preset search');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-seed-row"]').length >= 10`, 'Lethal Pride 10+ seed rows', 90_000);
+    await assertNoOverflow('zh-CN Lethal Pride results');
+    const lpSeeds = await readTopSeeds(10);
+
+    // Single-seed Open Trade
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-open-trade-btn"]')`, 'Lethal Pride single-seed open trade');
+    const lpSingle = await popOpenedTrade('Lethal Pride CN single');
+    if (lpSingle?.payload) {
+      if (lpSingle.originPath !== 'https://poe.game.qq.com/trade/search') issues.push(`Lethal Pride CN single wrong base: ${lpSingle.originPath}`);
+      if (lpSingle.url.length > 4600) issues.push(`Lethal Pride CN single exceeded 4600 chars: ${lpSingle.url.length}`);
+      if (lpSingle.payload.query?.name !== '致命的骄傲' || lpSingle.payload.query?.type !== '永恒珠宝') {
+        issues.push(`Lethal Pride CN name/type mismatch: ${lpSingle.payload.query?.name}/${lpSingle.payload.query?.type}`);
+      }
+      if (lpSingle.payload.query?.status?.option !== 'securable') {
+        issues.push(`Lethal Pride CN single status mismatch: ${lpSingle.payload.query?.status?.option}`);
+      }
+      if (lpSingle.payload.sort?.price !== 'asc') issues.push('Lethal Pride CN single missing sort.price=asc');
+      const f = lpSingle.payload.query?.stats?.[0]?.filters;
+      if (!Array.isArray(f) || f.length !== 1 || f[0].id !== lpConquerorStatId || f[0].value?.min !== lpSeeds[0] || f[0].value?.max !== lpSeeds[0]) {
+        issues.push(`Lethal Pride CN single filter mismatch: ${JSON.stringify(f)} vs ${lpConquerorStatId} #${lpSeeds[0]}`);
+      }
+    }
+
+    // Single-seed Copy Query must match opened ?q= JSON verbatim
+    const lpSingleCopied = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-copy-query-btn"]')`, 'Lethal Pride single copy query');
+    if (lpSingle?.qRaw && lpSingleCopied !== lpSingle.qRaw) {
+      issues.push('Lethal Pride CN single copied JSON does not match opened Trade URL ?q=');
+    }
+
+    // Single-seed Copy Item Text
+    const lpItemText = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-copy-item-btn"]')`, 'Lethal Pride copy item text');
+    if (!lpItemText.includes('Rarity: UNIQUE') || !lpItemText.includes('Lethal Pride') || !lpItemText.includes(`Commanded leadership over ${lpSeeds[0]} warriors under ${lpConqueror}`)) {
+      issues.push(`Lethal Pride copied item text mismatch for ${lpConqueror} seed #${lpSeeds[0]}`);
+    }
+
+    // Batch Open Trade + Batch Copy Query (Tencent CN Current League)
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-batch-trade-btn"]')`, 'Lethal Pride CN batch open trade');
+    const lpBatchCn = await popOpenedTrade('Lethal Pride CN batch');
+    const lpBatchCnCopied = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-batch-copy-btn"]')`, 'Lethal Pride CN batch copy query');
+    if (lpBatchCn?.payload) {
+      if (lpBatchCn.originPath !== 'https://poe.game.qq.com/trade/search') issues.push(`Lethal Pride CN batch wrong base: ${lpBatchCn.originPath}`);
+      if (lpBatchCn.url.length > 4600) issues.push(`Lethal Pride CN batch exceeded 4600 chars: ${lpBatchCn.url.length}`);
+      if (lpBatchCn.qRaw !== lpBatchCnCopied) issues.push('Lethal Pride CN batch copied JSON does not match opened URL ?q=');
+      const batchFilters = lpBatchCn.payload.query?.stats?.[0]?.filters || [];
+      const emittedSeeds = batchFilters.map(item => item.value?.min);
+      if (batchFilters.length < 1 || batchFilters.length > 10 || JSON.stringify(emittedSeeds) !== JSON.stringify(lpSeeds.slice(0, batchFilters.length))) {
+        issues.push(`Lethal Pride CN batch seeds mismatch: emitted=${JSON.stringify(emittedSeeds)} vs dom=${JSON.stringify(lpSeeds)}`);
+      }
+      evidence.lethalPrideCnBatch = { urlLen: lpBatchCn.url.length, includedSeeds: batchFilters.length };
+    }
+
+    // ------------------------------------------------------------------
+    // Scenario 2: Switch to International + Standard + Online Only + Any Conqueror
+    // ------------------------------------------------------------------
+    await setSelect('[data-testid="timeless-trade-realm-select"]', 'intl');
+    const intlSwitch = await cdp.evaluate(`(() => {
+      const s = document.querySelector('[data-testid="timeless-trade-status-select"]');
+      return { status: s?.value, options: Array.from(s?.options || [], o => o.value) };
+    })()`);
+    if (intlSwitch.status !== 'any' || intlSwitch.options.join(',') !== 'any,securable,online') {
+      issues.push(`Switching realm to intl did not reset status to any/securable/online: ${JSON.stringify(intlSwitch)}`);
+    }
+    await setSelect('[data-testid="timeless-trade-league-select"]', 'standard');
+    await setSelect('[data-testid="timeless-trade-status-select"]', 'online');
+    await setSelect('[data-testid="timeless-conqueror-select"]', 'any');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-search-btn"]')`, 'Lethal Pride any-conqueror search');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-seed-row"]').length >= 10`, 'Lethal Pride any-conqueror rows', 90_000);
+    const lpAnySeeds = await readTopSeeds(10);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-batch-trade-btn"]')`, 'Lethal Pride Intl Standard Online batch open');
+    const lpBatchIntl = await popOpenedTrade('Lethal Pride Intl batch');
+    const lpBatchIntlCopied = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-batch-copy-btn"]')`, 'Lethal Pride Intl batch copy');
+    if (lpBatchIntl?.payload) {
+      if (lpBatchIntl.originPath !== 'https://www.pathofexile.com/trade/search/Standard') {
+        issues.push(`Lethal Pride Intl Standard wrong base: ${lpBatchIntl.originPath}`);
+      }
+      if (lpBatchIntl.payload.query?.status?.option !== 'online') {
+        issues.push(`Lethal Pride Intl status expected online, got ${lpBatchIntl.payload.query?.status?.option}`);
+      }
+      if (lpBatchIntl.payload.query?.name !== 'Lethal Pride' || lpBatchIntl.payload.query?.type !== 'Timeless Jewel') {
+        issues.push(`Lethal Pride Intl name/type mismatch: ${lpBatchIntl.payload.query?.name}/${lpBatchIntl.payload.query?.type}`);
+      }
+      if (lpBatchIntl.qRaw !== lpBatchIntlCopied) issues.push('Lethal Pride Intl batch clipboard mismatch');
+      const intlFilters = lpBatchIntl.payload.query?.stats?.[0]?.filters || [];
+      const conquerorSet = [...new Set(intlFilters.map(f => f.id))].sort();
+      if (intlFilters.length !== lpAnySeeds.length * 3 || conquerorSet.join(',') !== 'explicit.pseudo_timeless_jewel_akoya,explicit.pseudo_timeless_jewel_kaom,explicit.pseudo_timeless_jewel_rakiata') {
+        issues.push(`Lethal Pride Intl any-conqueror filter mismatch: count=${intlFilters.length}, conquerors=${conquerorSet.join(',')}`);
+      }
+      evidence.lethalPrideIntlAnyBatch = { filters: intlFilters.length, status: lpBatchIntl.payload.query.status.option };
+    }
+
+    // ------------------------------------------------------------------
+    // Scenario 3: Militant Faith — Tencent CN + Standard (/永久) + Securable
+    // + Any Conqueror + 2 Distinct Devotion Variants + 4600-char Packing
+    // ------------------------------------------------------------------
+    await setSelect('[data-testid="timeless-jewel-select"]', 'militantFaith');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-devotion-1"]') && document.querySelector('[data-testid="timeless-devotion-2"]'))`, 'Militant Faith Devotion selects');
+    await setSelect('[data-testid="timeless-trade-realm-select"]', 'tencent');
+    const backCnStatus = await cdp.evaluate(`(() => {
+      const s = document.querySelector('[data-testid="timeless-trade-status-select"]');
+      return { status: s?.value, options: Array.from(s?.options || [], o => o.value) };
+    })()`);
+    if (backCnStatus.status !== 'securable' || backCnStatus.options.join(',') !== 'securable') {
+      issues.push(`Switching realm back to tencent did not lock status to securable: ${JSON.stringify(backCnStatus)}`);
+    }
+    await setSelect('[data-testid="timeless-conqueror-select"]', 'any');
+    await setSelect('[data-testid="timeless-devotion-1"]', '2');
+    await setSelect('[data-testid="timeless-devotion-2"]', '7');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-all_in_radius"]')`, 'Militant Faith all_in_radius scope');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, 'Militant Faith preset search');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-seed-row"]').length >= 10`, 'Militant Faith 10+ seed rows', 90_000);
+    await assertNoOverflow('zh-CN Militant Faith Devotion results');
+    const mfSeeds = await readTopSeeds(10);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-batch-trade-btn"]')`, 'Militant Faith CN Standard Devotion batch open');
+    const mfBatch = await popOpenedTrade('Militant Faith CN Standard Devotion batch');
+    const mfBatchCopied = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-batch-copy-btn"]')`, 'Militant Faith CN Standard Devotion batch copy');
+    if (mfBatch?.payload) {
+      if (mfBatch.originPath !== 'https://poe.game.qq.com/trade/search/%E6%B0%B8%E4%B9%85') {
+        issues.push(`Militant Faith CN Standard wrong base: ${mfBatch.originPath}`);
+      }
+      if (mfBatch.url.length > 4600) {
+        issues.push(`Militant Faith CN Standard batch exceeded 4600-char limit: ${mfBatch.url.length}`);
+      }
+      if (mfBatch.qRaw !== mfBatchCopied) issues.push('Militant Faith CN batch clipboard mismatch');
+      if (mfBatch.payload.query?.name !== '好战的信仰' || mfBatch.payload.query?.type !== '永恒珠宝' || mfBatch.payload.query?.status?.option !== 'securable') {
+        issues.push(`Militant Faith CN header mismatch: ${JSON.stringify(mfBatch.payload.query)}`);
+      }
+      const stats = mfBatch.payload.query?.stats || [];
+      const seedFilters = stats[0]?.filters || [];
+      const includedCount = seedFilters.length / 3;
+      const mfConquerors = [...new Set(seedFilters.map(f => f.id))].sort();
+      if (
+        stats.length !== 2 ||
+        seedFilters.length % 3 !== 0 ||
+        includedCount < 1 ||
+        includedCount >= 10 ||
+        mfConquerors.join(',') !== 'explicit.pseudo_timeless_jewel_avarius,explicit.pseudo_timeless_jewel_dominus,explicit.pseudo_timeless_jewel_maxarius'
+      ) {
+        issues.push(`Militant Faith CN batch conqueror/packing mismatch: len=${seedFilters.length}, conquerors=${mfConquerors.join(',')}`);
+      }
+      const packedSeeds = Array.from({ length: Math.floor(includedCount) }, (_, idx) => seedFilters[idx * 3]?.value?.min);
+      if (JSON.stringify(packedSeeds) !== JSON.stringify(mfSeeds.slice(0, packedSeeds.length))) {
+        issues.push(`Militant Faith CN packed seed rank mismatch: ${JSON.stringify(packedSeeds)} vs ${JSON.stringify(mfSeeds)}`);
+      }
+      const devGroup = stats[1];
+      if (
+        devGroup?.type !== 'and' ||
+        JSON.stringify(devGroup?.filters) !== JSON.stringify([
+          { id: 'explicit.stat_2566390555', disabled: false },
+          { id: 'explicit.stat_1910205563', disabled: false },
+        ])
+      ) {
+        issues.push(`Militant Faith CN Devotion AND filter mismatch: ${JSON.stringify(devGroup)}`);
+      }
+      evidence.militantFaithCnDevotionBatch = { urlLen: mfBatch.url.length, includedSeeds: includedCount, devotionCount: devGroup?.filters?.length ?? 0 };
+    }
+
+    // ------------------------------------------------------------------
+    // Scenario 4: English Locale (/?lang=en) — Default Intl + Brutal Restraint,
+    // Elegant Hubris (step 20), and Heroic Tragedy
+    // ------------------------------------------------------------------
+    await openFinderInLocale('en');
+    const enInit = await cdp.evaluate(`({
+      realm: document.querySelector('[data-testid="timeless-trade-realm-select"]')?.value,
+      league: document.querySelector('[data-testid="timeless-trade-league-select"]')?.value,
+      status: document.querySelector('[data-testid="timeless-trade-status-select"]')?.value,
+    })`);
+    if (enInit.realm !== 'intl' || enInit.league !== 'current' || enInit.status !== 'any') {
+      issues.push(`en initial trade defaults mismatch: ${JSON.stringify(enInit)}`);
+    }
+    const intlJewelChecks = [
+      { key: 'brutalRestraint', conqueror: 'Asenath', name: 'Brutal Restraint', statId: 'explicit.pseudo_timeless_jewel_asenath', min: 500, max: 8000, step: 1 },
+      { key: 'elegantHubris', conqueror: 'Caspiro', name: 'Elegant Hubris', statId: 'explicit.pseudo_timeless_jewel_caspiro', min: 2000, max: 160000, step: 20 },
+      { key: 'heroicTragedy', conqueror: 'Vorana', name: 'Heroic Tragedy', statId: 'explicit.pseudo_timeless_jewel_vorana', min: 100, max: 8000, step: 1 },
+    ];
+    for (const spec of intlJewelChecks) {
+      await setSelect('[data-testid="timeless-jewel-select"]', spec.key);
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, `${spec.key} presets`);
+      await setSelect('[data-testid="timeless-conqueror-select"]', spec.conqueror);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-scope-all_in_radius"]')`, `${spec.key} all_in_radius`);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-preset-chip"]')`, `${spec.key} preset search`);
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-seed-row"]').length >= 1`, `${spec.key} seed results`, 90_000);
+      await assertNoOverflow(`en ${spec.key} results`);
+      const [topSeed] = await readTopSeeds(1);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-open-trade-btn"]')`, `${spec.key} single-seed open trade`);
+      const opened = await popOpenedTrade(`en ${spec.key} single`);
+      if (opened?.payload) {
+        if (opened.originPath !== 'https://www.pathofexile.com/trade/search') issues.push(`en ${spec.key} wrong base: ${opened.originPath}`);
+        if (opened.payload.query?.name !== spec.name || opened.payload.query?.type !== 'Timeless Jewel' || opened.payload.query?.status?.option !== 'any') {
+          issues.push(`en ${spec.key} header mismatch: ${JSON.stringify(opened.payload.query)}`);
+        }
+        const f = opened.payload.query?.stats?.[0]?.filters?.[0];
+        if (!f || f.id !== spec.statId || f.value?.min !== topSeed || f.value?.max !== topSeed || topSeed < spec.min || topSeed > spec.max || (topSeed - spec.min) % spec.step !== 0) {
+          issues.push(`en ${spec.key} filter/seed invariant failed: ${JSON.stringify(f)} vs #${topSeed}`);
+        }
+        if (spec.key === 'brutalRestraint') {
+          const copied = await copyAndReadClipboard(`document.querySelector('[data-testid="timeless-copy-query-btn"]')`, 'Brutal Restraint copy query');
+          if (copied !== opened.qRaw) issues.push('en Brutal Restraint copied JSON mismatch');
+        }
+        evidence[spec.key] = { seed: topSeed, conqueror: spec.conqueror };
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Scenario 5: Traditional Chinese (/?lang=zh-TW) — Exact Seed Trade
+    // Default Intl -> Switch to Tencent CN (auto securable)
+    // ------------------------------------------------------------------
+    await openFinderInLocale('zh-TW');
+    await inspectFunctionalTab(cdp, `Timeless Trade TW ${viewport.name}`, issues);
+    await assertNoOverflow('zh-TW Timeless Trade initial');
+    await setSelect('[data-testid="timeless-jewel-select"]', 'militantFaith');
+    await setInput('[data-testid="timeless-exact-seed-input"]', '2000');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-search-btn"]')`, 'TW Militant Faith exact seed 2000');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="timeless-seed-row"]').length === 1`, 'TW exact seed row', 60_000);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-open-trade-btn"]')`, 'TW Militant Faith Intl open trade');
+    const twIntl = await popOpenedTrade('zh-TW Militant Faith Intl');
+    if (twIntl?.payload) {
+      if (twIntl.originPath !== 'https://www.pathofexile.com/trade/search' || twIntl.payload.query?.name !== 'Militant Faith' || twIntl.payload.query?.status?.option !== 'any') {
+        issues.push(`zh-TW Intl trade mismatch: ${twIntl.originPath} / ${JSON.stringify(twIntl.payload.query)}`);
+      }
+      const f = twIntl.payload.query?.stats?.[0]?.filters?.[0];
+      if (!f || f.value?.min !== 2000 || f.value?.max !== 2000) issues.push(`zh-TW Intl seed filter mismatch: ${JSON.stringify(f)}`);
+    }
+    await setSelect('[data-testid="timeless-trade-realm-select"]', 'tencent');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-open-trade-btn"]')`, 'TW Militant Faith Tencent CN open trade');
+    const twCn = await popOpenedTrade('zh-TW Militant Faith Tencent CN');
+    if (twCn?.payload) {
+      if (twCn.originPath !== 'https://poe.game.qq.com/trade/search' || twCn.payload.query?.name !== '好战的信仰' || twCn.payload.query?.type !== '永恒珠宝' || twCn.payload.query?.status?.option !== 'securable') {
+        issues.push(`zh-TW Tencent CN trade mismatch: ${twCn.originPath} / ${JSON.stringify(twCn.payload.query)}`);
+      }
+      const f = twCn.payload.query?.stats?.[0]?.filters?.[0];
+      if (!f || f.value?.min !== 2000 || f.value?.max !== 2000) issues.push(`zh-TW Tencent CN seed filter mismatch: ${JSON.stringify(f)}`);
+    }
+
+    return evidence;
   });
 }
 
@@ -5514,6 +5912,8 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
     ['poe2', 'fn-passive-tree-dealloc-undo', 'Foreign-start Gemling real canvas deallocation and Undo', verifyForeignTree],
     ['both', 'fn-poe1-timeless-jewel-finder', 'Timeless seed search and live LUT equip impact',
       (port, viewport) => verifyTimelessFinder(port, viewport, builds)],
+    ['poe1', 'fn-poe1-timeless-trade-e2e', 'PoE 1 Legion / Timeless Jewel official Trade E2E (Tencent CN & Intl, single & batch, Devotion, 4600-char packing, EN/ZH-CN/ZH-TW)',
+      (port, viewport) => verifyTimelessTradeE2E(port, viewport, builds)],
     ['both', 'fn-items-runes-abyss-workbench', 'PoE 2 Rune Editor + Abyssal Sub-Sockets + Prefix/Suffix Rare Workbench',
       verifyItemsRunesAbyssWorkbench],
     ['both', 'fn-skills-dps-sort-and-spectre', 'Dual-game support DPS sort/replace & trilingual Spectre/Companion selector',
