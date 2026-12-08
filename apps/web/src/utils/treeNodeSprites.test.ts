@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   getNodeSpriteScales,
+  resolveAnointOilArtKey,
+  resolveAnointOilCssStyle,
   resolveNodeFrameKey,
   resolveSocketedJewelArtKey,
   type TreeNodeSpriteManifest,
@@ -106,6 +108,44 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
         expect(scales.iconRadiusScale).toBeGreaterThan(0.7);
         expect(scales.frameDiameterScale).toBeGreaterThanOrEqual(1);
       }
+    }
+  });
+
+  it('ships official oil & distilled emotion bottle icons covering all PoE 2 and PoE 1 anoint reagents', () => {
+    const p1 = readManifest('poe1');
+    const p2 = readManifest('poe2');
+
+    expect(Object.keys(p1.oilArt ?? {}).length).toBe(14);
+    expect(p1.oilSheetSize?.w).toBeGreaterThan(100);
+    expect(resolveAnointOilArtKey(p1, 'GoldenOil')).toBe('GoldenOil');
+    expect(resolveAnointOilCssStyle(p1, 'GoldenOil', 16)?.backgroundImage).toContain('poe1-oils.png');
+
+    expect(Object.keys(p2.oilArt ?? {}).length).toBe(13);
+    expect(p2.oilSheetSize?.w).toBeGreaterThan(100);
+    expect(resolveAnointOilArtKey(p2, 'LiquidParanoia')).toBe('Paranoia');
+    expect(resolveAnointOilArtKey(p2, 'DilutedLiquidGreed')).toBe('Greed');
+    expect(resolveAnointOilArtKey(p2, 'ConcentratedLiquidIsolation')).toBe('Isolation');
+    expect(resolveAnointOilArtKey(p2, 'PotentLiquidFear')).toBe('Fear');
+    expect(resolveAnointOilCssStyle(p2, 'ConcentratedLiquidIsolation', 16)?.backgroundImage).toContain('poe2-oils.png');
+
+    // Every reagent used across all 875 real PoE 2 anoint recipes must resolve to a valid emotion bottle icon
+    const poe2Recipes = JSON.parse(
+      fs.readFileSync(path.join(PUBLIC_DATA, 'poe2-anoint-recipes.json'), 'utf8'),
+    ) as Record<string, [string, string, string]>;
+    const uniqueReagents = new Set(Object.values(poe2Recipes).flat());
+    expect(uniqueReagents.size).toBe(13);
+    for (const reagentId of uniqueReagents) {
+      expect(resolveAnointOilArtKey(p2, reagentId), `missing PoE 2 oil icon for ${reagentId}`).not.toBeNull();
+    }
+
+    // Every reagent used across all real PoE 1 anoint recipes must resolve to a valid Blight oil icon
+    const poe1Recipes = JSON.parse(
+      fs.readFileSync(path.join(PUBLIC_DATA, 'poe1-anoint-recipes.json'), 'utf8'),
+    ) as Record<string, [string, string, string]>;
+    const poe1Unique = new Set(Object.values(poe1Recipes).flat());
+    expect(poe1Unique.size).toBeGreaterThanOrEqual(12);
+    for (const reagentId of poe1Unique) {
+      expect(resolveAnointOilArtKey(p1, reagentId), `missing PoE 1 oil icon for ${reagentId}`).not.toBeNull();
     }
   });
 });
