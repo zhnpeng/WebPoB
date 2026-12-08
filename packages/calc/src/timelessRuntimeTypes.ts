@@ -35,7 +35,7 @@ export interface TimelessLutLookup {
     nodeId: number,
     socketNodeId?: number,
   ): TimelessLutNodeEntry | null;
-  affectedNodes?(jewelType: string, seed: number, socketNodeId: number, tree: PassiveTreeData, allocated: Set<number>, classId?: string, ascendancyId?: string): number[];
+  affectedNodes?(jewelType: string, seed: number, socketNodeId: number, tree: PassiveTreeData, allocated: Set<number>, classId?: string, ascendancyId?: string, options?: { requireAllocatedPath?: boolean }): number[];
 }
 
 export interface CompactTimelessJewelLutSection {
@@ -125,6 +125,8 @@ export interface EvaluateTimelessJewelsOptions {
   lutLookup?: TimelessLutLookup;
   /** Explicit game override (defaults to `tree.game`). */
   game?: GameId;
+  suppressedNodeIds?: ReadonlySet<number>;
+  grantedNodeIds?: ReadonlySet<number>;
   classId?: string;
   ascendancyId?: string;
   /** When true, uses exact PoB1/PoB2 `smallNodeEffects` (+2/+4 Str/Dex on smalls only, LUT-driven Militant Faith notable Devotion, PoE 1 Kalguur +1%/+2% Ward). */

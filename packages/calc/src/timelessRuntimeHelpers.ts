@@ -120,7 +120,7 @@ export function getAllocatedNodesInRadius(
 }
 
 /** Upstream path ignores jewel/keystone/class roots. An allocated connection wins over an unallocated shortcut. */
-export function resolveTimelessZorathPath(tree: PassiveTreeData, socketNodeId: number, classId?: string, allocatedNodeIds?: Iterable<number>): number[] {
+export function resolveTimelessZorathPath(tree: PassiveTreeData, socketNodeId: number, classId?: string, allocatedNodeIds?: Iterable<number>, options?: { requireAllocatedPath?: boolean }): number[] {
   const starts = Object.values(tree.nodes).filter(n => n.kind === 'start' && !n.ascendancyId && (!classId || n.classStartId?.toLowerCase() === classId.toLowerCase()));
   const roots = new Set(starts.map(n => n.id));
   const allocated = new Set(allocatedNodeIds ?? []);
@@ -141,5 +141,6 @@ export function resolveTimelessZorathPath(tree: PassiveTreeData, socketNodeId: n
     }
     return null;
   };
+  if (options?.requireAllocatedPath) return allocated.has(socketNodeId) ? (walk(true) ?? []) : [];
   return (allocated.has(socketNodeId) ? walk(true) : null) ?? walk(false) ?? [];
 }

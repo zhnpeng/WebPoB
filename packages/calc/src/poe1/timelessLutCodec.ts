@@ -343,12 +343,12 @@ export function createBinaryDatasetTimelessLutLookup(
   }
 
   return {
-    affectedNodes(jewelType, seed, socketNodeId, tree, allocated, classId, ascendancyId) {
+    affectedNodes(jewelType, seed, socketNodeId, tree, allocated, classId, ascendancyId, options) {
       const desc = jewelsByName.get(jewelType.toLowerCase());
       if (!desc || desc.storage !== 'r2') return [];
       const selected = new Set<number>();
       if (desc.ascendancyShard) {
-        for (const id of resolveTimelessZorathPath(tree, socketNodeId, classId, allocated)) selected.add(id);
+        for (const id of resolveTimelessZorathPath(tree, socketNodeId, classId, allocated, { requireAllocatedPath: options?.requireAllocatedPath ?? true })) selected.add(id);
         const bytes = getBuffer(`r2:${desc.ascendancyShard}`);
         if (bytes) for (const id of getTimelessAscendancyNodes(indexTimelessShard(bytes), (seed - desc.minSeed) / (desc.seedStep ?? 1), ascendancyId)) selected.add(id);
       } else if (desc.shardTemplate) {

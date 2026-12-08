@@ -340,3 +340,21 @@ describe('PoE 1 Timeless Jewel node tooltip annotations', () => {
     }
   });
 });
+
+it("annotates only the first active Historic jewel in socket order", () => {
+  const build = createEmptyBuild("poe1");
+  const first: Item = {
+    id: "first", name: "Lethal Pride", baseName: "Timeless Jewel",
+    rarity: "UNIQUE", slotType: "Any", quality: 0, implicits: [],
+    explicits: ["Commanded leadership over 10000 warriors under Kaom"],
+  };
+  const second: Item = { ...first, id: "second", explicits: ["Commanded leadership over 10001 warriors under Kaom"] };
+  build.items = { first, second };
+  build.tree.allocatedNodeIds = [6230, 31683];
+  build.tree.socketedJewels = { 6230: first.id, 31683: second.id };
+  const both = buildPoe1TimelessNodeAnnotations(build, poe1Tree);
+  expect(both.size).toBeGreaterThan(0);
+  expect(both.get(918)?.seed).toBe(10000);
+  build.tree.socketedJewels = { 6230: first.id };
+  expect(both).toEqual(buildPoe1TimelessNodeAnnotations(build, poe1Tree));
+});
