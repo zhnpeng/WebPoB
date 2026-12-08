@@ -18,6 +18,7 @@
     "sync:hashes": "node scripts/sync-manifest-hashes.mjs",
     "check:hashes": "node scripts/sync-manifest-hashes.mjs --check",
     "verify:trade-contract": "node scripts/verify-trade-contract.mjs",
+    "verify:timeless-trade:live": "tsx scripts/verify-timeless-trade-live.ts",
     "oracle:generate": "tsx scripts/oracle-diff/src/generate.ts",
     "oracle:diff": "tsx scripts/oracle-diff/src/diff.ts",
     "oracle:matrix": "tsx scripts/oracle-diff/src/matrixScan.ts",

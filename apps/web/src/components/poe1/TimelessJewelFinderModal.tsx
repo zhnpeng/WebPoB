@@ -9,6 +9,7 @@ import { buildTimelessJewelItemText, buildTimelessTradeQueryJson, getPopularTime
 import { parseItemText } from '@webpob/codec';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
+import { getDefaultTradeStatus } from '../../utils/itemDisplayName';
 import { filterTimelessTargetMods, getTimelessModSubtitle } from '../../utils/poe1/timelessModSearch';
 import { detectEquippedTimelessJewel, evaluateTimelessSearchGuard, hasSmallPassiveTimelessChanges, isTimelessSmallNodeMod } from '../../utils/poe1/timelessFinderGuards';
 import {
@@ -69,7 +70,9 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const [rows, setRows] = useState<TimelessLiveMatch[]>([]);
   const [realm, setRealm] = useState<'intl' | 'tencent'>(locale === 'zh-CN' ? 'tencent' : 'intl');
   const [tradeLeague, setTradeLeague] = useState<'current' | 'standard'>('current');
-  const [tradeStatus, setTradeStatus] = useState<'any' | 'securable' | 'online'>('any');
+  const [tradeStatus, setTradeStatus] = useState<'any' | 'securable' | 'online'>(
+    getDefaultTradeStatus(locale === 'zh-CN' ? 'tencent' : 'intl'),
+  );
   const [notice, setNotice] = useState('');
   const [searchGuidance, setSearchGuidance] = useState('');
   const [minimumOverrideNotice, setMinimumOverrideNotice] = useState('');
@@ -330,7 +333,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         seeds,
         realm,
         league: tradeLeague,
-        status: tradeStatus,
+        status: realm === 'tencent' ? 'securable' : tradeStatus,
         conqueror: conqueror === 'any' ? 'any' : selectedConqueror?.id,
         ...(jewelKey === 'militantFaith' ? { devotionVariantIds: [devotionVariant1, devotionVariant2].filter(id => id !== 1) } : {}),
       });
@@ -342,9 +345,9 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const buttonClass = 'min-w-0 max-w-full break-words rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-200 disabled:opacity-50';
   const actions = (seed: number) => <div className="flex min-w-0 flex-wrap gap-2">
     <button type="button" data-testid="timeless-equip-btn" className={buttonClass} disabled={!socket} onClick={() => void equip(seed)}>{t(locale, 'timeless.equip')}</button>
-    <button type="button" className={buttonClass} onClick={() => { try { void copy(buildTimelessJewelItemText(itemParams(seed))); } catch { setError(true); } }}>{t(locale, 'timeless.copyItem')}</button>
-    <button type="button" className={buttonClass} onClick={() => trade([seed], false)}>{t(locale, 'timeless.copyQuery')}</button>
-    <button type="button" className={buttonClass} onClick={() => trade([seed], true)}>{t(locale, 'timeless.openTrade')}</button>
+    <button type="button" data-testid="timeless-copy-item-btn" className={buttonClass} onClick={() => { try { void copy(buildTimelessJewelItemText(itemParams(seed))); } catch { setError(true); } }}>{t(locale, 'timeless.copyItem')}</button>
+    <button type="button" data-testid="timeless-copy-query-btn" className={buttonClass} onClick={() => trade([seed], false)}>{t(locale, 'timeless.copyQuery')}</button>
+    <button type="button" data-testid="timeless-open-trade-btn" className={buttonClass} onClick={() => trade([seed], true)}>{t(locale, 'timeless.openTrade')}</button>
   </div>;
   return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-2 sm:p-5" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="timeless-finder-title" data-testid="timeless-finder-modal"
@@ -365,12 +368,19 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
             {jewel.conquerors.length > 1 && <option value="any">{t(locale, 'timeless.anyConqueror')}</option>}
             {jewel.conquerors.map(entry => <option key={entry.id} value={entry.id}>{entry.name}{jewelKey !== 'reclaimedMalevolence' ? ` · ${entry.keystoneName}` : ''}</option>)}</select></label>
           <div className="col-span-2 grid min-w-0 grid-cols-3 gap-1.5 sm:col-span-3 sm:gap-2">
-            <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.tradeRealm')}<select data-testid="timeless-trade-realm-select" className={inputClass} value={realm} onChange={event => setRealm(event.target.value as 'intl' | 'tencent')}>
+            <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.tradeRealm')}<select data-testid="timeless-trade-realm-select" className={inputClass} value={realm} onChange={event => {
+              const nextRealm = event.target.value as 'intl' | 'tencent';
+              setRealm(nextRealm);
+              setTradeStatus(getDefaultTradeStatus(nextRealm));
+            }}>
               <option value="intl">{uiText(locale, '国际服', 'International', '國際服')}</option><option value="tencent">{uiText(locale, '腾讯国服', 'Tencent', '騰訊國服')}</option></select></label>
             <label className="grid min-w-0 gap-1 text-xs">{uiText(locale, '交易赛季', 'Trade league', '交易賽季')}<select data-testid="timeless-trade-league-select" className={inputClass} value={tradeLeague} onChange={event => setTradeLeague(event.target.value as 'current' | 'standard')}>
               <option value="current">{uiText(locale, '当前赛季', 'Current League', '當前賽季')}</option><option value="standard">{uiText(locale, '永久区', 'Standard', '永久區')}</option></select></label>
-            <label className="grid min-w-0 gap-1 text-xs">{uiText(locale, '挂单状态', 'Listing status', '掛單狀態')}<select data-testid="timeless-trade-status-select" className={inputClass} value={tradeStatus} onChange={event => setTradeStatus(event.target.value as 'any' | 'securable' | 'online')}>
-              <option value="any">{uiText(locale, '全部', 'Any', '全部')}</option><option value="securable">{uiText(locale, '直购/在线', 'Instant/Online', '直購/線上')}</option><option value="online">{uiText(locale, '仅在线', 'Online Only', '僅線上')}</option></select></label>
+            <label className="grid min-w-0 gap-1 text-xs">{uiText(locale, '挂单状态', 'Listing status', '掛單狀態')}<select data-testid="timeless-trade-status-select" className={inputClass} value={realm === 'tencent' ? 'securable' : tradeStatus} onChange={event => setTradeStatus(event.target.value as 'any' | 'securable' | 'online')}>
+              {realm === 'tencent'
+                ? <option value="securable">{uiText(locale, '立即购买', 'Instant Buyout', '立即購買')}</option>
+                : <><option value="any">{uiText(locale, '全部', 'Any', '全部')}</option><option value="securable">{uiText(locale, '直购/在线', 'Instant/Online', '直購/線上')}</option><option value="online">{uiText(locale, '仅在线', 'Online Only', '僅線上')}</option></>}
+            </select></label>
           </div>
         </div>
         {legacyConqueror && <p data-testid="timeless-legacy-conqueror-notice" role="status" className="min-w-0 break-words rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">{uiText(locale,
@@ -723,7 +733,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
           {desired.length > 0 && <div data-testid="timeless-desired-list" className="min-w-0 space-y-2 break-words rounded border border-zinc-700 p-2">{desired.map((mod, index) => <div key={mod.modId} className="flex min-w-0 flex-wrap items-center gap-2 text-xs"><span className="min-w-0 flex-1 basis-40 break-words">{mods.find(entry => entry.id === mod.modId)?.displayName}</span>
             {(['weight', 'minCount'] as const).map(key => <label key={key} className="grid gap-1">{t(locale, key === 'weight' ? 'timeless.weight' : 'timeless.minCount')}<input className={`${inputClass} w-20`} type="number" min={key === 'minCount' ? 0 : undefined} value={mod[key]} onChange={event => { invalidate(); const parsed = Number(event.target.value); const safeVal = Number.isFinite(parsed) ? parsed : 0; setDesired(current => current.map((entry, i) => i === index ? { ...entry, [key]: key === 'minCount' ? Math.max(0, Math.floor(safeVal)) : safeVal } : entry)); }} /></label>)}
             <button type="button" className={buttonClass} aria-label={uiText(locale, '移除', 'Remove', '移除')} onClick={() => { invalidate(); setDesired(current => current.filter(entry => entry.modId !== mod.modId)); }}>×</button></div>)}</div>}
-          <div className="flex min-w-0 flex-wrap items-end gap-3"><label className="grid gap-1 text-xs">{t(locale, 'timeless.minTotalWeight')}<input data-testid="timeless-min-score-input" type="number" className={`${inputClass} w-24`} value={minimum} onChange={event => { invalidate(); const parsed = Number(event.target.value); setMinimum(Number.isFinite(parsed) ? parsed : 0); }} /></label><label className="grid gap-1 text-xs">{t(locale, 'timeless.exactSeed')}<input type="number" min={jewel.minSeed} max={jewel.maxSeed} step={jewel.seedStep} className={`${inputClass} w-28`} value={exactSeed} onChange={event => { invalidate(); setExactSeed(event.target.value); }} /></label><button type="button" data-testid="timeless-search-btn" className={buttonClass} disabled={busy || !socket} onClick={() => void search()}>{t(locale, busy ? 'timeless.searching' : 'timeless.search')}</button>{busy && <button type="button" data-testid="timeless-cancel" className={buttonClass} onClick={invalidate}>{t(locale, 'timeless.cancel')}</button>}</div>
+          <div className="flex min-w-0 flex-wrap items-end gap-3"><label className="grid gap-1 text-xs">{t(locale, 'timeless.minTotalWeight')}<input data-testid="timeless-min-score-input" type="number" className={`${inputClass} w-24`} value={minimum} onChange={event => { invalidate(); const parsed = Number(event.target.value); setMinimum(Number.isFinite(parsed) ? parsed : 0); }} /></label><label className="grid gap-1 text-xs">{t(locale, 'timeless.exactSeed')}<input data-testid="timeless-exact-seed-input" type="number" min={jewel.minSeed} max={jewel.maxSeed} step={jewel.seedStep} className={`${inputClass} w-28`} value={exactSeed} onChange={event => { invalidate(); setExactSeed(event.target.value); }} /></label><button type="button" data-testid="timeless-search-btn" className={buttonClass} disabled={busy || !socket} onClick={() => void search()}>{t(locale, busy ? 'timeless.searching' : 'timeless.search')}</button>{busy && <button type="button" data-testid="timeless-cancel" className={buttonClass} onClick={invalidate}>{t(locale, 'timeless.cancel')}</button>}</div>
           {searchGuidance && <p data-testid="timeless-search-guidance" role="status" className="min-w-0 break-words rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">{searchGuidance}</p>}
           {minimumOverrideNotice && <p data-testid="timeless-minimum-override-notice" role="status" className="min-w-0 break-words rounded border border-sky-500/40 bg-sky-500/10 p-2 text-xs text-sky-200">{minimumOverrideNotice}</p>}
           <div aria-live="polite" className="min-w-0 space-y-3"><div className="flex min-w-0 flex-wrap items-center gap-2"><h3 className="text-sm font-bold">{t(locale, 'timeless.results')} ({rows.length})</h3>{rows.length > 0 && <><button type="button" data-testid="timeless-batch-trade-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), true)}>{t(locale, 'timeless.openBatchTrade')}</button><button type="button" data-testid="timeless-batch-copy-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), false)}>{t(locale, 'timeless.copyBatchQuery')}</button></>}</div>{!busy && !rows.length && !searchGuidance && <p className="text-xs text-zinc-400">{t(locale, 'timeless.noResults')}</p>}{rows.map(row => <article key={row.seed} data-testid="timeless-seed-row" className="min-w-0 space-y-2 rounded border border-[#343b54] p-3">

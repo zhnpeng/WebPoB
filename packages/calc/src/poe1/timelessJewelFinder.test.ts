@@ -728,3 +728,198 @@ describe('Timeless R2 gateway and complete trilingual catalogue', () => {
     expect(parsed.query.stats[1].filters).toHaveLength(2);
   });
 });
+
+describe('PoE 1 Legion / Timeless Trade end-to-end query contract', () => {
+  const EXPECTED_PAIR_MAP: Record<SearchableTimelessJewelKey, { en: [string, string]; cn: [string, string]; conquerors: string[] }> = {
+    lethalPride: { en: ['Lethal Pride', 'Timeless Jewel'], cn: ['致命的骄傲', '永恒珠宝'], conquerors: ['kaom', 'rakiata', 'akoya'] },
+    brutalRestraint: { en: ['Brutal Restraint', 'Timeless Jewel'], cn: ['残酷的约束', '永恒珠宝'], conquerors: ['balbala', 'asenath', 'nasima'] },
+    militantFaith: { en: ['Militant Faith', 'Timeless Jewel'], cn: ['好战的信仰', '永恒珠宝'], conquerors: ['dominus', 'maxarius', 'avarius'] },
+    elegantHubris: { en: ['Elegant Hubris', 'Timeless Jewel'], cn: ['优雅的狂妄', '永恒珠宝'], conquerors: ['cadiro', 'victario', 'caspiro'] },
+    heroicTragedy: { en: ['Heroic Tragedy', 'Timeless Jewel'], cn: ['英勇悲剧', '永恒珠宝'], conquerors: ['vorana', 'uhtred', 'medved'] },
+    gloriousVanity: { en: ['Glorious Vanity', 'Timeless Jewel'], cn: ['光彩夺目', '永恒珠宝'], conquerors: ['doryani', 'xibaqua', 'ahuana'] },
+    festeringVengeance: { en: ['Festering Vengeance', 'Murderous Eye Jewel'], cn: ['溃烂复仇', '凶残之凝珠宝'], conquerors: ['tecrod'] },
+    extinguishingGrasp: { en: ['Extinguishing Grasp', 'Searching Eye Jewel'], cn: ['熄灭之握', '锐利之凝珠宝'], conquerors: ['ulaman'] },
+    balefulDominion: { en: ['Baleful Dominion', 'Hypnotic Eye Jewel'], cn: ['噩兆统御', '安睡之凝珠宝'], conquerors: ['kurgal'] },
+    destructiveAspiration: { en: ['Destructive Aspiration', 'Ghastly Eye Jewel'], cn: ['毁灭渴望', '苍白之凝珠宝'], conquerors: ['amanamu'] },
+    reclaimedMalevolence: { en: ['Reclaimed Malevolence', 'Assembled Eye Jewel'], cn: ['再造恶意', '聚合之凝珠宝'], conquerors: ['zorath'] },
+  };
+
+  it.each(keys)('%s real LUT search -> single & batch Trade URL/JSON round-trip across Intl & Tencent CN', key => {
+    const matches = searchTimelessJewelSeeds(params(key));
+    expect(matches.length).toBe(10);
+    const topSeeds = matches.map(m => m.seed);
+    const expected = EXPECTED_PAIR_MAP[key];
+
+    for (const realm of ['tencent', 'intl'] as const) {
+      for (const league of ['current', 'standard'] as const) {
+        const expectedBase =
+          realm === 'tencent'
+            ? league === 'standard'
+              ? 'https://poe.game.qq.com/trade/search/%E6%B0%B8%E4%B9%85'
+              : 'https://poe.game.qq.com/trade/search'
+            : league === 'standard'
+              ? 'https://www.pathofexile.com/trade/search/Standard'
+              : 'https://www.pathofexile.com/trade/search';
+        const expectedPair = realm === 'tencent' ? expected.cn : expected.en;
+
+        // 1. Single-seed specific conqueror check across every active conqueror of the jewel
+        for (const conqueror of expected.conquerors) {
+          const single = buildTimelessTradeQueryJson({
+            jewelKey: key,
+            seeds: [topSeeds[0]!],
+            conqueror,
+            realm,
+            league,
+          });
+          expect(single.tradeBaseUrl).toBe(expectedBase);
+          expect(single.includedSeedCount).toBe(1);
+          const url = new URL(single.tradeUrl);
+          expect(`${url.origin}${url.pathname}`).toBe(expectedBase);
+          const decoded = JSON.parse(url.searchParams.get('q')!);
+          expect(decoded).toEqual(JSON.parse(single.queryJson));
+          expect(decoded.query.name).toBe(expectedPair[0]);
+          expect(decoded.query.type).toBe(expectedPair[1]);
+          expect(decoded.query.status.option).toBe(realm === 'tencent' ? 'securable' : 'any');
+          expect(decoded.sort).toEqual({ price: 'asc' });
+          expect(decoded.query.stats).toHaveLength(1);
+          expect(decoded.query.stats[0]).toEqual({
+            type: 'count',
+            value: { min: 1 },
+            filters: [
+              {
+                id: `explicit.pseudo_timeless_jewel_${conqueror}`,
+                value: { min: topSeeds[0], max: topSeeds[0] },
+                disabled: false,
+              },
+            ],
+          });
+        }
+
+        // 2. Batch top-10 with conqueror='any' (verifying rank order & Tencent URL length budget)
+        const batch = buildTimelessTradeQueryJson({
+          jewelKey: key,
+          seeds: topSeeds,
+          conqueror: 'any',
+          realm,
+          league,
+          ...(realm === 'intl' ? { status: 'online' as const } : {}),
+        });
+        if (realm === 'tencent') {
+          expect(batch.tradeUrl.length).toBeLessThanOrEqual(TENCENT_TRADE_URL_MAX_LEN);
+        }
+        const batchUrl = new URL(batch.tradeUrl);
+        const batchPayload = JSON.parse(batchUrl.searchParams.get('q')!);
+        expect(batchPayload).toEqual(JSON.parse(batch.queryJson));
+        expect(batchPayload.query.status.option).toBe(realm === 'tencent' ? 'securable' : 'online');
+        const filters = batchPayload.query.stats[0].filters as Array<{ id: string; value: { min: number; max: number }; disabled: boolean }>;
+        expect(filters).toHaveLength(batch.includedSeedCount * expected.conquerors.length);
+        const expectedSeeds = topSeeds.slice(0, batch.includedSeedCount);
+        const emittedSeeds: number[] = [];
+        for (let i = 0; i < filters.length; i += expected.conquerors.length) {
+          const group = filters.slice(i, i + expected.conquerors.length);
+          const seed = group[0]!.value.min;
+          emittedSeeds.push(seed);
+          expect(group.map(f => f.id)).toEqual(expected.conquerors.map(c => `explicit.pseudo_timeless_jewel_${c}`));
+          for (const f of group) {
+            expect(f.value).toEqual({ min: seed, max: seed });
+            expect(f.disabled).toBe(false);
+          }
+        }
+        expect(emittedSeeds).toEqual(expectedSeeds);
+      }
+    }
+  });
+
+  it('builds Militant Faith Trade queries for 0, 1, 2, duplicate, and all 16 Devotion variants', () => {
+    const seeds = searchTimelessJewelSeeds(params('militantFaith')).slice(0, 5).map(m => m.seed);
+    const allDevotion = listMilitantFaithDevotionMods('en');
+    expect(allDevotion).toHaveLength(16);
+    expect(new Set(allDevotion.map(d => d.tradeStatId)).size).toBe(16);
+
+    const noDev = JSON.parse(buildTimelessTradeQueryJson({ jewelKey: 'militantFaith', seeds, realm: 'tencent' }).queryJson);
+    expect(noDev.query.stats).toHaveLength(1);
+
+    const oneDev = JSON.parse(
+      buildTimelessTradeQueryJson({ jewelKey: 'militantFaith', seeds, realm: 'tencent', devotionVariantIds: [allDevotion[0]!.id] }).queryJson,
+    );
+    expect(oneDev.query.stats).toHaveLength(2);
+    expect(oneDev.query.stats[1]).toEqual({
+      type: 'and',
+      filters: [{ id: allDevotion[0]!.tradeStatId, disabled: false }],
+    });
+
+    // Duplicate selection (user picks same Devotion mod in both dropdowns) must deduplicate cleanly
+    const dedupDev = JSON.parse(
+      buildTimelessTradeQueryJson({
+        jewelKey: 'militantFaith',
+        seeds,
+        realm: 'intl',
+        devotionVariantIds: [allDevotion[2]!.id, allDevotion[2]!.id],
+      }).queryJson,
+    );
+    expect(dedupDev.query.stats[1].filters).toEqual([{ id: allDevotion[2]!.tradeStatId, disabled: false }]);
+
+    // Every Devotion variant emits a valid explicit.stat_* filter ID
+    for (const mod of allDevotion) {
+      const q = JSON.parse(
+        buildTimelessTradeQueryJson({
+          jewelKey: 'militantFaith',
+          seeds: [seeds[0]!],
+          conqueror: 'Dominus',
+          realm: 'tencent',
+          devotionVariantIds: [mod.id],
+        }).queryJson,
+      );
+      expect(q.query.stats[1].filters).toEqual([{ id: mod.tradeStatId, disabled: false }]);
+      expect(mod.tradeStatId).toMatch(/^explicit\.stat_\d+$/);
+    }
+
+    expect(() =>
+      buildTimelessTradeQueryJson({ jewelKey: 'militantFaith', seeds: [seeds[0]!], devotionVariantIds: [999] }),
+    ).toThrow(RangeError);
+  });
+
+  it.each(r2Keys)('%s emits exact official EN/CN (name, type) pairs and conqueror seed stat IDs', key => {
+    const desc = data.jewels[key];
+    const expected = EXPECTED_PAIR_MAP[key];
+    for (const realm of ['intl', 'tencent'] as const) {
+      const built = buildTimelessTradeQueryJson({
+        jewelKey: key,
+        seeds: [desc.minSeed, desc.maxSeed],
+        conqueror: 'any',
+        realm,
+        league: 'standard',
+      });
+      const url = new URL(built.tradeUrl);
+      const payload = JSON.parse(url.searchParams.get('q')!);
+      expect(payload).toEqual(JSON.parse(built.queryJson));
+      const [name, type] = realm === 'tencent' ? expected.cn : expected.en;
+      expect(payload.query.name).toBe(name);
+      expect(payload.query.type).toBe(type);
+      expect(payload.query.status.option).toBe(realm === 'tencent' ? 'securable' : 'any');
+      const ids = [...new Set((payload.query.stats[0].filters as Array<{ id: string }>).map(f => f.id))];
+      expect(ids).toEqual(expected.conquerors.map(c => `explicit.pseudo_timeless_jewel_${c}`));
+    }
+  });
+
+  it('caps Intl batch queries at 180 filters, packs Tencent CN <= 4600 chars, and rejects invalid seeds', () => {
+    const hundredSeeds = Array.from({ length: 100 }, (_, i) => 10000 + i);
+    const intl = buildTimelessTradeQueryJson({ jewelKey: 'lethalPride', seeds: hundredSeeds, conqueror: 'any', realm: 'intl' });
+    expect(intl.includedSeedCount).toBe(60);
+    expect(JSON.parse(intl.queryJson).query.stats[0].filters).toHaveLength(180);
+
+    const cn = buildTimelessTradeQueryJson({ jewelKey: 'lethalPride', seeds: hundredSeeds, conqueror: 'any', realm: 'tencent' });
+    expect(cn.tradeUrl.length).toBeLessThanOrEqual(TENCENT_TRADE_URL_MAX_LEN);
+    expect(cn.includedSeedCount).toBeGreaterThanOrEqual(1);
+    expect(cn.includedSeedCount).toBeLessThan(60);
+    const cnFilters = JSON.parse(cn.queryJson).query.stats[0].filters as Array<{ value: { min: number } }>;
+    expect(cnFilters).toHaveLength(cn.includedSeedCount * 3);
+    expect(cnFilters[0]!.value.min).toBe(10000);
+    expect(cnFilters[cnFilters.length - 1]!.value.min).toBe(10000 + cn.includedSeedCount - 1);
+
+    expect(() => buildTimelessTradeQueryJson({ jewelKey: 'lethalPride', seeds: [9999] })).toThrow(RangeError);
+    expect(() => buildTimelessTradeQueryJson({ jewelKey: 'elegantHubris', seeds: [2001] })).toThrow(RangeError);
+    expect(() => buildTimelessTradeQueryJson({ jewelKey: 'brutalRestraint', seeds: [8001] })).toThrow(RangeError);
+    expect(() => buildTimelessTradeQueryJson({ jewelKey: 'reclaimedMalevolence', seeds: [99] })).toThrow(RangeError);
+  });
+});
