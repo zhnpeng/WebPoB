@@ -676,7 +676,7 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
       .filter(Boolean).map(name => name!.toLowerCase());
     if (classNames.includes('scion')) classNames.push('ascendant');
     const matchingClass = !build.classId || build.classId.toLowerCase() === 'none' ||
-      [...allLines, ...(item.rawText?.split(/\r?\n/) ?? [])].every(raw => {
+      [...allLines, ...(item.rawText?.split(/\r?\n/).filter(raw => !/^\{variant:/i.test(raw.trim())) ?? [])].every(raw => {
         const required = stripPobTags(raw).trim().match(/^(?:Requires Class\s+|(?:需求职业|需要职业|需求職業|需要職業)[：:]\s*)(.+)$/i);
         return !required || classNames.includes(required[1]!.trim().toLowerCase());
       });
@@ -710,7 +710,10 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
           ? resolvedNode.name.en.trim().toLowerCase()
           : rawNotableName.toLowerCase();
         // If line says "...on Forbidden Flesh", this item is Forbidden Flame; and vice versa.
-        if (!matchingClass || !resolvedNode?.ascendancyId) continue;
+        const isForbiddenAscendancy = Boolean(
+          resolvedNode?.ascendancyId || POE1_OFF_TREE_NOTABLES[canonicalKey]?.isHiddenAscendancy,
+        );
+        if (!matchingClass || !isForbiddenAscendancy) continue;
         const identity = item.name.trim().toLowerCase();
         if (partner === 'flesh' && /^(?:forbidden flame|禁断之火|禁斷之火)$/.test(identity)) {
           flameNotables.add(canonicalKey);

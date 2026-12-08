@@ -75,6 +75,58 @@ describe('PoE 1 cluster and special jewel regressions', () => {
     expect(grants()).not.toContain('Shaper of Flames');
   });
 
+  it('grants Forbidden Flame/Flesh pairs with PoB variant rawText lines and hidden Forbidden-exclusive notables on real 3.30 tree', () => {
+    const build = createEmptyBuild('poe1');
+    build.classId = 'Ranger';
+    const variantRaw = [
+      'Rarity: UNIQUE',
+      'Forbidden Flame',
+      'Crimson Jewel',
+      'Limited to: 1',
+      '{variant:1}Requires Class Duelist',
+      '{variant:46}Requires Class Marauder',
+      '{variant:68}Requires Class Ranger',
+      '{variant:93}Requires Class Witch',
+      'Requires Class Ranger',
+      'Allocates Focal Point if you have the matching modifier on Forbidden Flesh',
+    ].join('\n');
+    build.items = {
+      flame: {
+        ...jewel('flame', 'Forbidden Flame', 'Crimson Jewel', [
+          'Requires Class Ranger',
+          'Allocates Focal Point if you have the matching modifier on Forbidden Flesh',
+        ]),
+        rawText: variantRaw,
+      },
+      flesh: {
+        ...jewel('flesh', 'Forbidden Flesh', 'Cobalt Jewel', [
+          'Requires Class Ranger',
+          'Allocates Focal Point if you have the matching modifier on Forbidden Flame',
+        ]),
+        rawText: variantRaw.replace('Forbidden Flame', 'Forbidden Flesh').replace('Forbidden Flesh', 'Forbidden Flame'),
+      },
+    };
+    build.tree.socketedJewels = { 26725: 'flame', 61834: 'flesh' };
+    const active = new Set([26725, 61834]);
+    expect(collectAllocatedAnointNodes(build, tree, active).map(n => n.name.en)).toContain('Focal Point');
+    build.classId = 'Marauder';
+    expect(collectAllocatedAnointNodes(build, tree, active).map(n => n.name.en)).not.toContain('Focal Point');
+
+    // Hidden Forbidden-exclusive notables (e.g. Fatal Flourish exists in 3.30 tree.nodes with ascendancyId=undefined)
+    build.classId = 'Duelist';
+    build.items.flame = jewel('flame', 'Forbidden Flame', 'Crimson Jewel', [
+      'Requires Class Duelist',
+      'Allocates Fatal Flourish if you have the matching modifier on Forbidden Flesh',
+    ]);
+    build.items.flesh = jewel('flesh', 'Forbidden Flesh', 'Cobalt Jewel', [
+      'Requires Class Duelist',
+      'Allocates Fatal Flourish if you have the matching modifier on Forbidden Flame',
+    ]);
+    expect(collectAllocatedAnointNodes(build, tree, active).map(n => n.name.en)).toContain('Fatal Flourish');
+    build.classId = 'Witch';
+    expect(collectAllocatedAnointNodes(build, tree, active).map(n => n.name.en)).not.toContain('Fatal Flourish');
+  });
+
   it('scales Split Personality corrupted implicits and socket effect exactly once', () => {
     const split = jewel('split', 'Split Personality', 'Crimson Jewel', [
       "This Jewel's Socket has 25% increased effect per Allocated Passive Skill between",
