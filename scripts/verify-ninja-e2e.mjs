@@ -1055,12 +1055,20 @@ async function verifyBuildInViewport(port, entry, viewport) {
 
 async function waitForBrowser(cdp, expression, description, timeoutMs = BUILD_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
+  let lastError = null;
   while (Date.now() < deadline) {
-    const result = await cdp.evaluate(expression);
-    if (result) return result;
+    try {
+      const result = await cdp.evaluate(expression);
+      if (result) return result;
+      lastError = null;
+    } catch (err) {
+      lastError = err;
+    }
     await sleep(150);
   }
-  throw new Error(`Timed out waiting for ${description}`);
+  throw new Error(
+    `Timed out waiting for ${description}${lastError ? ` (last error: ${lastError instanceof Error ? lastError.message : String(lastError)})` : ''}`,
+  );
 }
 
 // Real input must reach the same visible target that a user can reach. In particular,
@@ -5833,7 +5841,7 @@ async function verifyIssue13CharacterImportGuidance(port, viewport) {
     for (const [locale, importTab, international, wegame, fetchLabel, focusLabel] of localeChecks) {
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
       await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}` });
-      await waitForBrowser(cdp, `document.documentElement.lang === '${locale}' && Boolean(${navButton(importTab)})`, `${locale} app`);
+      await waitForBrowser(cdp, `document.documentElement?.lang === '${locale}' && Boolean(${navButton(importTab)})`, `${locale} app`);
       await switchGame('PoE 2', 'poe2');
       await selectImportTab(importTab);
 
