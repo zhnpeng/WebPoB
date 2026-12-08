@@ -94,6 +94,40 @@ beforeEach(() => {
 });
 
 describe('actual candidate modal lifecycle with deferred worker batches', () => {
+  for (const game of ['poe1', 'poe2'] as const) {
+    it.each([
+      { label: 'packed LF', implicit: ' +10 to maximum Mana\n+3 to Strength ', explicit: '100% increased Energy Shield\n+50 to maximum Life' },
+      { label: 'packed CRLF', implicit: ' +10 to maximum Mana\r\n+3 to Strength ', explicit: '100% increased Energy Shield\r\n+50 to maximum Life' },
+      { label: 'packed CR', implicit: ' +10 to maximum Mana\r+3 to Strength ', explicit: '100% increased Energy Shield\r+50 to maximum Life' },
+      { label: 'leading/trailing whitespace', implicit: ' \t+10 to maximum Mana\t ', explicit: ' \t100% increased Energy Shield  ' },
+    ])(`compares and saves an untouched ${game} unknown precomputed base with $label, then blocks a real edit`, async representation => {
+      store.build = createEmptyBuild(game);
+      const source = { id: 'source', name: 'Example Unknown Crown', baseName: 'Uncatalogued Circlet', rarity: 'RARE' as const,
+        slotType: 'Helmet' as const, quality: 20, implicits: [representation.implicit, ''], explicits: [representation.explicit, '  '],
+        localStatsPrecomputed: true, armourStats: { energyShield: 777 }, rawText: 'Energy Shield: 777' };
+      store.build.items.source = source; store.build.equipped.Helmet = source.id;
+      render();
+      expect(requests).toHaveLength(1);
+      const candidateBuild = requests[0]!.builds[1]!.build;
+      const candidate = candidateBuild.items[candidateBuild.equipped.Helmet!]!;
+      expect(candidate).toMatchObject({ armourStats: { energyShield: 777 }, localStatsPrecomputed: true, rawText: source.rawText,
+        implicits: source.implicits, explicits: source.explicits });
+      complete(0, 0); await Promise.resolve(); render();
+      expect(readyDelta().length).toBeGreaterThan(0);
+      const save = elements(rendered).find(el => el.type === 'button' && text(el).includes('Save & Equip'));
+      expect(save.props.disabled).toBe(false); save.props.onClick();
+      expect(store.addItem).toHaveBeenCalledWith(expect.objectContaining({ localStatsPrecomputed: true, rawText: source.rawText,
+        armourStats: { energyShield: 777 }, implicits: source.implicits, explicits: source.explicits }), 'Helmet');
+      edit(source.explicits.join('\n').replace(/\r\n?/g, '\n').replace('100%', '200%'));
+      render(false);
+      expect(readyDelta()).toHaveLength(0);
+      expect(elements(rendered).find(el => el.type === 'button' && text(el).includes('Save & Equip')).props.disabled).toBe(true);
+      render();
+      expect(requests).toHaveLength(1);
+      expect(text(rendered)).toContain('local edits on unknown bases require a fresh full paste');
+    });
+  }
+
   it('rejects A after B, immediately hides B on edit and clear, then recalculates against the same captured baseline', async () => {
     render(); expect(requests).toHaveLength(1);
     edit('+20 to maximum Life'); render(); expect(requests).toHaveLength(2);

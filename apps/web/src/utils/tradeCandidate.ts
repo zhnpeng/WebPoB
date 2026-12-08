@@ -23,18 +23,28 @@ export function candidateLines(text: string): string[] {
   return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 }
 
+// Textareas render CRLF and CR as LF; packing and whitespace in the source
+// arrays are still part of the item contract and must survive an untouched edit.
+function renderedModifierText(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
 /** Preserve clipboard headers and subsockets only while they describe this draft. */
 export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsEntry | undefined, slot: EquipmentSlotId, jewel: boolean): Item {
   const source = draft.source;
   const sameBase = source?.baseName === draft.baseName;
+  const sameImplicits = source !== undefined
+    && renderedModifierText(source.implicits.join('\n')) === renderedModifierText(draft.implicits);
+  const sameExplicits = source !== undefined
+    && renderedModifierText(source.explicits.join('\n')) === renderedModifierText(draft.explicits);
   const sameStats = sameBase && source.quality === draft.quality
-    && JSON.stringify(source.implicits) === JSON.stringify(candidateLines(draft.implicits))
-    && JSON.stringify(source.explicits) === JSON.stringify(candidateLines(draft.explicits));
+    && sameImplicits && sameExplicits;
   const item: Item = {
     ...(source ?? {}), id: draft.id, name: draft.name, baseName: draft.baseName,
     rarity: draft.rarity, quality: draft.quality,
     slotType: sameBase ? source.slotType : jewel || !base ? 'Any' : slot,
-    implicits: candidateLines(draft.implicits), explicits: candidateLines(draft.explicits),
+    implicits: sameImplicits ? [...source.implicits] : candidateLines(draft.implicits),
+    explicits: sameExplicits ? [...source.explicits] : candidateLines(draft.explicits),
     weaponStats: sameStats ? source.weaponStats : base?.weapon,
     armourStats: sameStats ? source.armourStats : base?.armour,
     localStatsPrecomputed: sameStats ? source.localStatsPrecomputed : false,

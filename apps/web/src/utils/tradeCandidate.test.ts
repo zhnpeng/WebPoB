@@ -14,7 +14,58 @@ function item(overrides: Partial<Item> = {}): Item {
     implicits: [], explicits: ['+100 to maximum Life'], ...overrides };
 }
 
+const modifierRepresentations = [
+  { label: 'packed LF', implicits: ['+10 to maximum Mana\n+3 to Strength'], explicits: ['100% increased Energy Shield\n+50 to maximum Life'] },
+  { label: 'packed CRLF', implicits: ['+10 to maximum Mana\r\n+3 to Strength'], explicits: ['100% increased Energy Shield\r\n+50 to maximum Life'] },
+  { label: 'packed CR', implicits: ['+10 to maximum Mana\r+3 to Strength'], explicits: ['100% increased Energy Shield\r+50 to maximum Life'] },
+  { label: 'leading/trailing whitespace and blank entries', implicits: [' \t+10 to maximum Mana  ', '', '\t+3 to Strength\t'], explicits: [' 100% increased Energy Shield\t ', '\t+50 to maximum Life  ', '  '] },
+];
+
 describe('candidate item metadata and compatible destinations', () => {
+  for (const knownBase of [true, false]) {
+    it.each(modifierRepresentations)(`preserves untouched ${knownBase ? 'known' : 'unknown precomputed'} base with $label`, representation => {
+      const source = item({ baseName: knownBase ? 'Hubris Circlet' : 'Uncatalogued Circlet',
+        implicits: representation.implicits, explicits: representation.explicits,
+        localStatsPrecomputed: true, armourStats: { energyShield: 777 }, rawText: 'Energy Shield: 777' });
+      const original = structuredClone(source);
+      const draft = candidateDraft(source, 'draft');
+      const base = knownBase ? { itemType: 'Helmet', armour: { energyShield: 90 } } : undefined;
+      // The untouched controlled state and a browser-normalized textarea value
+      // must both round-trip the original modifier arrays, not rebuild them.
+      for (const rendered of [draft, { ...draft, implicits: draft.implicits.replace(/\r\n?/g, '\n'), explicits: draft.explicits.replace(/\r\n?/g, '\n') }]) {
+        const unchanged = materializeCandidate(rendered, base, 'Helmet', false);
+        expect(unchanged).toMatchObject({ armourStats: { energyShield: 777 }, localStatsPrecomputed: true, rawText: 'Energy Shield: 777' });
+        expect(unchanged.implicits).toEqual(source.implicits);
+        expect(unchanged.explicits).toEqual(source.explicits);
+        expect(unchanged.implicits).not.toBe(draft.source!.implicits);
+        expect(unchanged.explicits).not.toBe(draft.source!.explicits);
+      }
+      const edited = materializeCandidate({ ...draft, explicits: draft.explicits.replace(/\r\n?/g, '\n').replace('100%', '200%') }, base, 'Helmet', false);
+      expect(edited.rawText).toBeUndefined();
+      expect(edited.localStatsPrecomputed).toBe(false);
+      expect(edited.armourStats).toEqual(base?.armour);
+      expect(edited.implicits).toEqual(source.implicits);
+      expect(edited.explicits).toEqual(['200% increased Energy Shield', '+50 to maximum Life']);
+      expect(source).toEqual(original);
+    });
+  }
+
+  it.each(['base', 'quality', 'implicit', 'explicit'] as const)('invalidates packed source headers after a real %s edit', change => {
+    const source = item({ implicits: ['+10 to maximum Mana\n+3 to Strength'], explicits: ['100% increased Energy Shield\n+50 to maximum Life'],
+      localStatsPrecomputed: true, armourStats: { energyShield: 777 }, rawText: 'Energy Shield: 777' });
+    const draft = candidateDraft(source, 'draft');
+    if (change === 'base') draft.baseName = 'Another Circlet';
+    if (change === 'quality') draft.quality = 30;
+    if (change === 'implicit') draft.implicits = draft.implicits.replace('+10', '+20');
+    if (change === 'explicit') draft.explicits = draft.explicits.replace('100%', '200%');
+    const edited = materializeCandidate(draft, { itemType: 'Helmet', armour: { energyShield: 90 } }, 'Helmet', false);
+    expect(edited.localStatsPrecomputed).toBe(false);
+    expect(edited.rawText).toBeUndefined();
+    expect(edited.armourStats).toEqual({ energyShield: 90 });
+    if (change !== 'implicit') expect(edited.implicits).toEqual(source.implicits);
+    if (change !== 'explicit') expect(edited.explicits).toEqual(source.explicits);
+  });
+
   it('retains authoritative clipboard properties until local edits, then recomputes from the current base', () => {
     const source = parseItemText('Rarity: Rare\nExample Crown\nHubris Circlet\n--------\nQuality: +20%\nEnergy Shield: 216\n--------\n100% increased Energy Shield', undefined, 'poe1')!;
     expect(source.localStatsPrecomputed).toBe(true);
