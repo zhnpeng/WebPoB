@@ -2,134 +2,101 @@
 
 # WebPoB（网页版 PoB）
 
-**永久免费开源、免安装、浏览器直开的《流放之路 1 & 2》纯前端 Path of Building 查看与构筑工具。**
+**开源、免安装、在浏览器中查看和编辑《流放之路 1 & 2》Path of Building 构筑。**
 
-**简体中文** · [English](./README.md)
-
-[![在线主站](https://img.shields.io/badge/在线主站-webpob.pages.dev-e5be6d?style=for-the-badge&logo=cloudflarepages&logoColor=111)](https://webpob.pages.dev/?lang=zh)
-[![PoE2 示例](https://img.shields.io/badge/PoE2_一键体验-Lv.99_神谕者彗星落-38bdf8?style=for-the-badge)](https://webpob.pages.dev/?lang=zh&import=https://pobb.in/Xii_bN-QbdZn)
-[![开源协议](https://img.shields.io/badge/License-MIT-4ade80?style=for-the-badge)](./LICENSE)
-[![基准测试](https://img.shields.io/badge/原版PoB差分基准-131_组全绿_(174_测试)-818cf8?style=for-the-badge)](#原版-path-of-building-自动化差分验证)
+**简体中文** · [English](./README.md) · [在线应用](https://webpob.pages.dev/?lang=zh-CN) · [MIT License](./LICENSE)
 
 </div>
 
 <p align="center">
-  <img src="./docs/images/webpob-poe2-diff-zh.jpg" alt="WebPoB PoE 2 全中文天赋树与多套方案差异高亮对比" width="100%" />
+  <img src="./docs/images/webpob-poe2-diff-zh.jpg" alt="WebPoB PoE 2 中文天赋树与多套方案对比" width="100%" />
 </p>
 
-## 在线体验与一键直开
+## 查看、导入与分享
 
-- **在线主站（自动识别浏览器中/英文）：** https://webpob.pages.dev/
-- **PoE 2 示例 BD 一键直开（Lv.99 神谕者暴击施放彗星落 · 内含 12 套过渡/终局天赋）：** https://webpob.pages.dev/?lang=zh&import=https://pobb.in/Xii_bN-QbdZn
-- **攻略作者 / 群友分享技巧：** 把任意 `pobb.in` 或 `poe.ninja` 链接拼在 `?import=` 后面发给好友，在手机、iPad、Mac 或电脑浏览器点开即可看全中文天赋树、装备与技能：
+WebPoB 在浏览器中计算并保存本地构筑库，可查看天赋、装备、技能、配置和计算来源。公开分享链接通过受限制的边缘代理导入，需要网络连接。
+
+支持 PoB 导出码、XML，以及 `pobb.in`、`poe.ninja`、Pastebin、WeGame PoE 2 降临助手公开流派分享链接。可以通过 URL 指定界面语言：
 
 ```text
-https://webpob.pages.dev/?import=https://pobb.in/你的BD短码
-https://webpob.pages.dev/?lang=zh&import=https://poe.ninja/poe2/pob/你的短码
-https://webpob.pages.dev/?lang=zh-CN&import=https://www.wegame.com.cn/helper/poe2/#/share/你的国服流派码
+https://webpob.pages.dev/?lang=zh-CN&import=https://pobb.in/YOUR_BUILD_ID
+https://webpob.pages.dev/?lang=en&import=https://poe.ninja/poe2/pob/YOUR_ID
+https://webpob.pages.dev/?lang=zh-CN&import=https://www.wegame.com.cn/helper/poe2/#/share/YOUR_SHARE_CODE
 ```
 
-> **关于 WeGame / 角色接口导入后「精魂显示为负数（保留超出上限）」的说明：**
-> 游戏内允许在 9 个技能槽位中插放多颗备用的持续精魂技能（仅右键开启其中部分光环），但国服 WeGame 流派助手及官方角色公开接口**仅返回已镶嵌的技能与辅助宝石，不返回每颗持续光环在游戏内的右键「开启 / 关闭」开关状态**。因此导入时默认会将已镶嵌的持续技能全部勾选（与桌面原版 PoB 导入行为一致）；若看到精魂可用值为负数，只需切到 **「技能」** 标签页取消勾选游戏内未实际开启的备用光环即可。
+PoE 1 支持国际服和腾讯国服公开角色接口导入。PoE 2 国际服角色接口使用 OAuth；界面提供导出/JSON 导入指引，不会将 PoE 1 旧角色接口当作 PoE 2 API。
 
----
+WeGame 和公开角色数据不提供每个持续技能在游戏中的开关状态，导入的已镶嵌持续技能默认启用。如果 PoE 2 可用精魂为负，请检查技能列表，关闭游戏中未开启的备用增益。
 
-## 核心特性
+## 已实现能力
 
-| 模块 | 亮点说明 |
-|---|---|
-| **PoE 1 & PoE 2 双端支持** | 同步支持 **流放之路 1（`3.30` · 2,750 天赋点）** 与 **流放之路 2（`0.5` · 4,524 天赋点 · 全 8/8 职业）**，精准隔离两代机制差异 |
-| **主流链接一键导入** | 直接粘贴 `pobb.in` 链接、`poe.ninja`（PoE1/PoE2）链接、PoB 导出码（`Base64URL+zlib`）、XML 文件或国际服/国服角色导入 |
-| **60fps 交互式天赋树** | 支持手机双指捏合缩放、最短路径点选、PoE 2 **武器组 I / II** 独立天赋涂色、升华子天赋树、星团珠宝画布子图与 Web Worker **节点收益热力图** |
-| **多套天赋差异对比（Tree Diff）** | 开荒到终局多套方案切换时，画布直接以 **翠绿（新增） / 玫红虚线（移除）** 高亮差异节点，抄作业一目了然 |
-| **原生中英文双语** | 根据浏览器语言自动切换中/英文（支持 `?lang=zh` / `?lang=en`），内置 PoeCharm 双语词库与**国服中文/国际服英文 `Ctrl+C` 装备解析器** |
-| **纯前端离线友好** | 零登录、无广告，支持 **PWA 离线缓存**、**IndexedDB 本地多 BD 库**（可 JSON 备份/恢复）、`#pob=` 分享码、高清 PNG/Markdown 构筑卡片导出、命令面板（`Ctrl/Cmd+K`）与 40 步撤销/重做 |
+| 模块 | 当前行为 |
+| --- | --- |
+| 双游戏与语言 | PoE 1、PoE 2 共享数据契约并隔离各自机制，支持英文和简体中文界面与数据本地化，提供可用的繁体中文覆盖层及 `?lang=` 参数。 |
+| 天赋树 | Canvas 平移缩放、触摸操作、路径点选、升华树、多套方案与差异对比、珠宝工具、PoE 1 星团子图、PoE 2 武器组天赋。 |
+| 版本化数据 | [manifest](./apps/web/public/data/manifest.json) 管理当前和历史天赋树，导入时请求构筑指定的版本；历史条目必须保留，保证旧分享可继续使用。 |
+| 构筑编辑 | 装备/技能套装、中英文装备粘贴、配置、装备对比、稀有词缀与加权交易搜索、分游戏珠宝工坊。交易工具支持国际服与腾讯国服，包括腾讯 PoE 2。 |
+| 计算 | 纯 TypeScript 攻防与来源分解，通过 Web Worker 异步计算构筑和候选项；可选词缀扫描覆盖信息描述识别情况，不证明每条效果都已参与数值计算。 |
+| 本地状态 | IndexedDB 构筑库、JSON 备份/恢复、URL 哈希分享、撤销/重做、Service Worker 缓存已获取的应用与数据。首次加载、未缓存的导入和资源仍需要网络。 |
 
-<p align="center">
-  <img src="./docs/images/webpob-poe2-en.jpg" alt="WebPoB English UI for Path of Exile 2" width="100%" />
-  <br />
-  <sub>内置原生中/英一键切换，方便同步查看国际服词缀与海外 BD。</sub>
-</p>
+[架构说明](./docs/ARCHITECTURE.md) 介绍传输适配、数据加载、Worker 边界与计算限制。新功能文档在完成集成和验证后更新；单独实现的面板或 API 不代表已经挂载到当前应用中。
 
----
+## 上游差分验证与计算边界
 
-## 原版 Path of Building 自动化差分验证
+引擎对照上游 [PathOfBuilding](https://github.com/PathOfBuildingCommunity/PathOfBuilding) 和 [PathOfBuilding-PoE2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) 的选定 LuaJIT 黄金快照进行检查。快照位于 [fixtures/oracle](./fixtures/oracle)，基准定义位于 [scripts/oracle-diff/src/benchmarks.ts](./scripts/oracle-diff/src/benchmarks.ts)，[oracle.test.ts](./packages/calc/src/oracle.test.ts) 定义实际检查的字段和容差。普通测试读取已保存快照，重新生成上游真值是独立维护步骤。
 
-WebPoB 的纯 TypeScript 计算引擎（`@webpob/calc`）通过本地 LuaJIT 直接驱动上游原版 [PathOfBuilding](https://github.com/PathOfBuildingCommunity/PathOfBuilding)（PoE 1 `3.30`）与 [PathOfBuilding-PoE2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)（PoE 2 `0.5`）的 `HeadlessWrapper.lua`，持续进行自动化差分回归测试：
+这些基准和确定性机制测试验证两个游戏的选定场景，不保证所有构筑、补丁、技能交互和输出字段完全一致。解析识别率不是准确率，未识别的文本也不证明没有专用机制路径处理它。特殊交互应与桌面 PoB 对照；报告差异时请提供最小导出。
 
-- **131 组官方黄金基准快照**（`fixtures/oracle/snapshots.json`）+ **174/174 Vitest 单元测试** 固化在 CI 中。
-- 全部基准 **Hit DPS 与 Full DPS 误差 `<= 0.5%`**，覆盖 **PoE 2 `0.5` 全 8/8 官方职业**、精魂保留、大法师、双武器组天赋、多辅助宝石联结，以及 PoE 1 `3.30` 核心终局机制（完整元素转化链、光环/诅咒效果、怒火与启蒙保留、众神殿、偷取速率、防卫技能、护体、结界、法术压制、双持与穿刺、CoC、陷阱/地雷、召唤物、多技能 Full DPS、星团/永恒珠宝及主流升华）。
-- **坦诚说明**：WebPoB 目前非常适合在手机/Mac/浏览器快速看 BD、对比多套过渡天赋和分享直开链接；桌面原版 PoB 中极冷门的特殊技能交互仍在持续补齐。如果遇到某个 BD 导入异常或数值偏差，欢迎直接提 Issue 附上 `pobb.in` 链接！
-
----
+维护中的 [Ninja E2E 脚本](./scripts/verify-ninja-e2e.mjs) 覆盖桌面与移动端真实构筑和功能流程，检查本地化、控制台/页面错误和横向溢出。当前测试规模以实际运行输出为准，不维护容易过时的手写总数。
 
 ## 仓库结构
 
-```text
-WebPoB/
-├── packages/
-│   ├── core/        # @webpob/core  - 共享领域模型（Build/Tree/Skill/Item/Mod/CalcOutput/GameRuleset）
-│   ├── i18n/        # @webpob/i18n  - 中英文界面文案、游戏术语双语词库、中文词缀归一化引擎
-│   ├── data/        # @webpob/data  - PoE 1 & PoE 2 规则集、职业升华、天赋树、技能/基底/暗金库与模板
-│   ├── codec/       # @webpob/codec - 官方 PoB 分享码编解码（Base64URL+zlib XML）与中/英文装备解析器
-│   └── calc/        # @webpob/calc  - 纯 TS 计算引擎（ModDB、双语 ModParser、攻防计算、节点收益）
-├── apps/
-│   ├── web/         # @webpob/web   - React + Vite + Tailwind 前端应用、60fps 天赋树、Pages /api/proxy
-│   └── cors-proxy/  # 可选独立 Cloudflare Worker CORS 代理（含边缘缓存）
-├── fixtures/
-│   └── oracle/      # 官方 LuaJIT PathOfBuilding 黄金基准快照（131 组 PoE 1 & PoE 2 差分测试）
-└── scripts/
-    ├── sync-data/   # 上游 PathOfBuilding 与 PoeCharm 汉化同步脚本 + LuaJIT 全量技能/基底导出器
-    └── oracle-diff/ # 对照原版 PathOfBuilding LuaJIT 的自动化差分验证框架
-```
+| 路径 | 职责 |
+| --- | --- |
+| `packages/core` | 共享构筑、装备、技能、天赋、词缀和计算类型。 |
+| `packages/data` | manifest 解析、版本化天赋注册与分阶段数据加载。 |
+| `packages/i18n` | 界面词典、语言覆盖层、词缀归一化与本地化。 |
+| `packages/codec` | PoB 码/XML、分享解析、装备文本与角色导入。 |
+| `packages/calc` | 模块化装配、解析、攻防和来源分解；`poe1/`、`poe2/` 隔离各自机制。 |
+| `apps/web` | React/Vite 应用、异步 Worker、静态资源与 Pages Functions。 |
+| `apps/cors-proxy` | 可选的独立导入代理 Worker；Web 应用仍有自己的生产 Pages Function 端点。 |
+| `scripts` | 数据同步、上游 Oracle、发布 CLI 与验证工具。 |
 
-## 本地开发与部署
+## 本地开发
+
+使用 Node.js 22+（浏览器 E2E 需要内置 WebSocket/fetch）以及 `package.json` 指定的 pnpm 版本。
 
 ```bash
-# 1. 安装依赖（Node.js 20+ & pnpm）
-pnpm install
-
-# 2. 启动本地开发服务器
+pnpm install --frozen-lockfile
 pnpm dev
-
-# 3. 运行单元测试、原版 PoB 差分测试与类型检查
-pnpm test
 pnpm typecheck
-
-# 4. 生产构建
+pnpm test
 pnpm build
-
-# 5. （可选）同步上游天赋/技能基底或运行 LuaJIT 差分报告
-pnpm sync:data
-pnpm sync:lua
-pnpm oracle:diff
+pnpm --filter @webpob/web preview --host 127.0.0.1 --port 4173
+# 在另一终端运行，保持 preview 开启：
+BASE_URL=http://127.0.0.1:4173 pnpm test:e2e:ninja
 ```
 
-### 部署到 Cloudflare Pages
+Vite 开发与 preview 均在 SPA 回退前注册 `/api/proxy`，把 Node 请求/响应转换后委托给生产 [Pages Function](./apps/web/functions/api/proxy.ts)。缺少目标或目标不被允许时返回 JSON 错误；本地适配层不维护第二套代理白名单。两种模式还提供版本元数据和可选本地 Timeless LUT 路由。
 
-项目为纯静态架构，内置 `apps/web/functions/api/proxy.ts` 边缘缓存代理，构建后在 `apps/web` 目录部署即可：
+可使用 `pnpm test:poe1`、`pnpm test:poe2` 和 `pnpm test:e2e:ninja -- --game poe1` / `--game poe2` 进行单游戏验证，集成验收必须运行完整未过滤套件。上游数据和 Oracle 维护命令包括 `pnpm sync:data`、`pnpm sync:lua`、`pnpm oracle:diff`；重新生成资源前请阅读相应工具。
+
+## 发布与自托管
+
+前端采用静态优先架构，受限制的导入及其他边缘服务使用 Cloudflare Pages Functions。仅部署静态文件的站点需要配置等效端点才能使用依赖网络的功能；应保留 Functions 目录、Service Worker 数据缓存策略和响应头。
+
+遵循 [AGENTS.md](./AGENTS.md) 与维护者发布流程：通过类型检查、测试、构建和适用 E2E，完成公开 Git 身份与隐私检查，先部署 Staging，取得 **READY TO RELEASE**（`overallReady: true`）并记录结果，让维护者验证 Staging，之后才能提议或执行生产发布。
+
+生产部署必须使用发布 CLI。它从 `apps/web` 执行部署，以包含 Pages Functions：
 
 ```bash
-pnpm build
-cd apps/web && npx wrangler pages deploy dist --project-name webpob
+pnpm release:deploy -- --bump patch --notes "Concise public release notes" --auto-rollback
 ```
 
----
+检查 smoke 结果和 [docs/DEPLOY_LOG.md](./docs/DEPLOY_LOG.md) 中的自动记录。使用 `pnpm release:status`、`pnpm release:smoke` 及文档规定的 `pnpm release:rollback` 流程验证与恢复。
 
-## 完整迭代记录
+## 贡献与协议
 
-<details>
-<summary><strong>点击展开 Phase 1–20 与性能优化完整里程碑</strong></summary>
+欢迎提交带最小 PoB 码或分享链接的问题、翻译改进和 PR，详见 [CONTRIBUTING.md](./CONTRIBUTING.md)。公开导出前请检查其中的个人账号与角色信息。
 
-- **性能优化与体验升级**：`/api/proxy` 接入 Cloudflare 边缘缓存、首屏两阶段按需加载（优先 `tree + gems`，按需加载 `bases/uniques/clusters`）、消除 `?import=` 双重数据拉取、PoE 2 升华美术 WebP/渐进式 JPEG 压缩、秒出深色加载骨架、Service Worker v3 立即注册、新增 `poe.ninja/poe1/pob/` 支持与自动识别浏览器语言（`?lang=en` / `?lang=zh`）。
-- **官方全量数据（Phase 1–12）**：PoE 1 `3.30`（2,750 节点）& PoE 2 `0.5`（4,524 节点）+ 1,794 颗 Lv.1–30 技能曲线 + 2,706 种装备基底 + 1,731 件中英文官方暗金 + 308 个星团珠宝核心天赋 + PoeCharm 双语词库。
-- **高级天赋树与交互（Phase 4–19）**：视口裁剪 60fps 画布、已点天赋汇总抽屉与悬停单点效率（`+X%/pt`）、基石/插槽快捷搜索抽屉与「框选已点」、多套天赋差异高亮叠加、一键导出高清树图 PNG、手机单指拖拽与双指捏合缩放、升华子天赋树、星团画布子图、PoE 2 武器组涂色、Web Worker 热力图与高收益大点排行。
-- **Web 原生构筑工具链（Phase 6–20）**：全局命令面板（`Ctrl/Cmd+K`）与快捷键表（`?`）、40 步全局撤销/重做、装备属性汇总抽屉 + 智能集市升级搜索构建器 + 左右对比弹窗 + 多套配装 + 暗金升级推荐 + 稀有制作台、技能组实时 DPS/Full DPS 占比条 + 20/20 预设 + 辅助宝石推荐、众神殿/防卫技能/终局配置、6 套经典开荒/终局模板 + XML 源码查看器、PoB 色标笔记编辑器、伤害构成条 + 防御全景面板 + 成长曲线 + What-If 模拟、构筑健康体检诊断、IndexedDB 本地多 BD 库与 JSON 备份。
-
-</details>
-
-## 反馈与开源协议
-
-本人非常喜欢《流放之路》极高的 BD 自由度，后续也会持续维护和开发更多流放之路相关的开源免费工具。欢迎提交 Issue（附带 `pobb.in` 链接或导出码最方便复现）、翻译修正或 Pull Request，详见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
-
-基于 [MIT License](./LICENSE) 开源。致敬 [PathOfBuildingCommunity/PathOfBuilding](https://github.com/PathOfBuildingCommunity/PathOfBuilding)、[PathOfBuilding-PoE2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) 及所有 PoE 开源与中文汉化社区贡献者。
+基于 [MIT](./LICENSE) 开源，感谢上游 Path of Building、游戏数据与本地化社区。
