@@ -1,5 +1,8 @@
 import type { Build, CalcOutput, Locale } from "@webpob/core";
-import { importBuildInWorker } from "../workers/importPobWorkerClient";
+import {
+  importBuildInWorker,
+  importWeGameBuildInWorker,
+} from "../workers/importPobWorkerClient";
 import { calculateBatchInWorker } from "../workers/calcWorkerClient";
 import {
   comparisonCompatibility,
@@ -14,22 +17,23 @@ export interface ReferenceServices {
     input: string,
     proxy: string,
     valid: () => boolean,
+    signal?: AbortSignal,
   ) => Promise<Build | string>;
   batch: typeof calculateBatchInWorker;
   available: () => boolean;
   /** Integration seam: only worker-owned resolution metadata can certify this. */
   verifiedContext?: (output: CalcOutput, build: Build) => boolean;
 }
-const services: ReferenceServices = {
+export const defaultReferenceServices: ReferenceServices = {
   import: importBuildInWorker,
   batch: calculateBatchInWorker,
   available: () => typeof Worker !== "undefined",
   verifiedContext: verifiedOutputContext,
-  remote: async (input, proxy, valid) => {
+  remote: async (input, proxy, valid, signal) => {
     const codec = await import("@webpob/codec");
     if (!valid()) throw new Error("REFERENCE_CANCELLED");
     if (codec.isWeGamePoe2ShareUrl(input))
-      return codec.fetchWeGamePoe2Build(input, proxy);
+      return (await importWeGameBuildInWorker(input, proxy, signal)).build;
     return codec.fetchRemoteBuildCode(input, proxy);
   },
 };
@@ -49,6 +53,7 @@ interface ReferenceEditorContext {
   calcReady: boolean;
   dataLoading: boolean;
   treeRevision: number;
+  activeTab?: string;
 }
 /** Observe store publication synchronously, before React's effect cleanup runs. */
 export function bindReferenceInvalidation(
@@ -66,7 +71,8 @@ export function bindReferenceInvalidation(
       next.locale !== previous.locale ||
       next.calcReady !== previous.calcReady ||
       next.dataLoading !== previous.dataLoading ||
-      next.treeRevision !== previous.treeRevision
+      next.treeRevision !== previous.treeRevision ||
+      next.activeTab !== previous.activeTab
     )
       invalidate();
   });
@@ -75,9 +81,13 @@ export function bindReferenceInvalidation(
 /** Each asynchronous boundary belongs to one captured editor revision. No store hydration. */
 export class ReferenceComparisonController {
   private generation = 0;
-  constructor(private readonly api: ReferenceServices = services) {}
+  private abort: AbortController | null = null;
+  constructor(
+    private readonly api: ReferenceServices = defaultReferenceServices,
+  ) {}
   invalidate(): void {
     this.generation++;
+    this.abort?.abort();
   }
   async resolve(
     input: string | Build,
@@ -85,6 +95,8 @@ export class ReferenceComparisonController {
     locale: Locale,
     proxy: string,
   ): Promise<ReferenceResult | null> {
+    this.abort?.abort();
+    this.abort = new AbortController();
     const generation = ++this.generation;
     const valid = () => generation === this.generation;
     const captured = frozenBuild(current);
@@ -95,7 +107,17 @@ export class ReferenceComparisonController {
         throw new Error("REFERENCE_WORKER_UNAVAILABLE");
       let document: string | Build = input.trim();
       if (/^https?:\/\//i.test(document)) {
-        document = await this.api.remote(document, proxy, valid);
+        try {
+          document = await this.api.remote(
+            document,
+            proxy,
+            valid,
+            this.abort.signal,
+          );
+        } catch (error) {
+          if (!valid()) return null;
+          throw error;
+        }
         if (!valid()) return null;
       }
       if (typeof document === "string") {

@@ -5,6 +5,7 @@ import type {
   CalcOutput,
   CalcResolvedContext,
   PassiveTreeData,
+  Item,
 } from "@webpob/core";
 import { normalizeTreeVersion, type DataManifest } from "@webpob/data";
 
@@ -22,6 +23,26 @@ export interface WorkerDataEvidence {
   core: WorkerCoreEvidence;
   gems: boolean;
   tree: PassiveTreeData;
+}
+
+/** Dependency observation only: mirrors raw Rune headers and augment provenance
+ * consumed by poe2RuneRuntime/localItem without parsing or applying any modifiers. */
+export function itemNeedsRuneData(item: Item): boolean {
+  if (
+    (item.filledSocketCount ?? 0) > 0 ||
+    item.runes?.some((name) => name.trim() && !/^none$/i.test(name.trim()))
+  )
+    return true;
+  if (/^\s*Rune\s*[:：]\s*(?!none\s*$)\S.*$/im.test(item.rawText ?? ""))
+    return true;
+  const provenance = [
+    ...item.implicits,
+    ...item.explicits,
+    item.rawText ?? "",
+  ].join("\n");
+  return /\{rune\}|\(rune\)|（符文）|^\s*(?:Bonded|羁绊|羈絆)\s*[:：]|(?:effect of Socketed (?:Augment Items|Runes|Soul Cores)|Idols socketed in this item|per Idol socketed)/im.test(
+    provenance,
+  );
 }
 
 /** Interpret actual worker loader observations, never editor/main-thread registration. */
@@ -77,10 +98,7 @@ export function resolveWorkerContext(
         /Cluster Jewel/i.test(build.items[id]?.baseName ?? ""),
       ));
   const runesNeeded =
-    build.game === "poe2" &&
-    activeItems.some((item) =>
-      Boolean(item.runes?.length || item.filledSocketCount),
-    );
+    build.game === "poe2" && activeItems.some(itemNeedsRuneData);
   asset(game?.clusters, core.clusters, clusterNeeded);
   asset(game?.runes, core.runes, runesNeeded);
   const chineseInput = /[\u3400-\u9fff]/.test(

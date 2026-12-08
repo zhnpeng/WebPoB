@@ -17,11 +17,11 @@ import {
 } from "../utils/buildExperience";
 import {
   ReferenceComparisonController,
-  bindReferenceInvalidation,
   type ReferenceResult,
 } from "../utils/referenceComparison";
+import { useCalculationEpoch } from "../utils/useCalculationEpoch";
 
-export function BuildCompare() {
+export function BuildCompare({ active = true }: { active?: boolean }) {
   const { build, locale, calcReady, dataLoading, treeRevision, corsProxyUrl } =
     useWebPobStore();
   const ready = calcReady && !dataLoading;
@@ -37,19 +37,34 @@ export function BuildCompare() {
   const mounted = useRef(true);
   // Results are only ever published for this exact immutable editor revision.
   const publication = useRef({ build, ready, locale, treeRevision });
-  const resultContext = useRef<{ locale: string; treeRevision: number } | null>(
-    null,
-  );
+  const resultContext = useRef<{
+    locale: string;
+    treeRevision: number;
+    epoch: number;
+  } | null>(null);
   publication.current = { build, ready, locale, treeRevision };
+  const invalidate = () => {
+    request.current++;
+    controller.current.invalidate();
+    resultContext.current = null;
+    setBusy(false);
+    setCaptured(null);
+    setResult((old) => (old ? { ...old, pair: null } : null));
+  };
+  const { epoch, current: currentEpoch } = useCalculationEpoch(invalidate);
   useEffect(() => {
     mounted.current = true;
-    const unsubscribe = bindReferenceInvalidation(
-      useWebPobStore.subscribe,
-      () => {
-        request.current++;
-        controller.current.invalidate();
-      },
-    );
+    return () => {
+      mounted.current = false;
+      request.current++;
+      controller.current.invalidate();
+    };
+  }, []);
+  useEffect(() => {
+    if (!active) {
+      invalidate();
+      return;
+    }
     let cancelled = false;
     void listSavedBuilds()
       .then((rows) => {
@@ -58,19 +73,8 @@ export function BuildCompare() {
       .catch(() => {});
     return () => {
       cancelled = true;
-      unsubscribe();
-      mounted.current = false;
-      request.current++;
-      controller.current.invalidate();
     };
-  }, []);
-  useEffect(() => {
-    request.current++;
-    controller.current.invalidate();
-    setBusy(false);
-    setCaptured(null);
-    setResult((old) => (old ? { ...old, pair: null } : null));
-  }, [build, ready, locale, treeRevision]);
+  }, [active]);
   const clear = () => {
     resultContext.current = null;
     request.current++;
@@ -81,14 +85,19 @@ export function BuildCompare() {
     setError(false);
   };
   const compare = async (source: string | Build) => {
-    clear();
+    if (!active) return;
+    invalidate();
+    setError(false);
     const id = ++request.current;
     const revision = publication.current;
+    const requestEpoch = currentEpoch.current;
     setBusy(true);
     const valid = () => {
       const current = useWebPobStore.getState();
       return (
         mounted.current &&
+        currentEpoch.current === requestEpoch &&
+        current.activeTab === "compare" &&
         id === request.current &&
         current.build === revision.build &&
         current.locale === revision.locale &&
@@ -108,7 +117,7 @@ export function BuildCompare() {
         corsProxyUrl || `${window.location.origin}/api/proxy`,
       );
       if (!valid() || !next) return;
-      resultContext.current = revision;
+      resultContext.current = { ...revision, epoch: requestEpoch };
       setCaptured(build);
       setResult(ready ? next : { ...next, pair: null });
     } catch {
@@ -119,6 +128,8 @@ export function BuildCompare() {
   };
   const pair =
     ready &&
+    active &&
+    resultContext.current?.epoch === epoch &&
     captured === build &&
     resultContext.current?.locale === locale &&
     resultContext.current.treeRevision === treeRevision
@@ -197,6 +208,9 @@ export function BuildCompare() {
     "evasion",
     ...(build.game === "poe2" ? ["spirit" as const] : []),
   ];
+  // Keep the session hooks alive without leaving inactive form controls in the
+  // document, where workspace-wide input and clipboard handlers could find them.
+  if (!active) return null;
   return (
     <div data-testid="build-compare" className="experience-page space-y-5">
       <header>
@@ -225,7 +239,7 @@ export function BuildCompare() {
             className="pob-input block w-full mt-1 p-2 rounded"
             value={selected}
             onChange={(e) => {
-              clear();
+              invalidate();
               setSelected(e.target.value);
             }}
           >
@@ -272,7 +286,7 @@ export function BuildCompare() {
             className="pob-input block w-full mt-1 rounded p-2 min-h-24"
             value={input}
             onChange={(e) => {
-              clear();
+              invalidate();
               setInput(e.target.value);
             }}
           />
@@ -350,6 +364,7 @@ export function BuildCompare() {
           )}
           <button
             type="button"
+            data-testid="reference-again"
             className="experience-button"
             disabled={busy}
             onClick={() => void compare(result.reference)}

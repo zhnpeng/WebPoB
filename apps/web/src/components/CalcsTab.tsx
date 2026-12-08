@@ -33,6 +33,7 @@ import {
   type BreakdownSourceCategory,
 } from '../utils/breakdownSourceLabel';
 import { useBuildInspector } from './BuildInspector';
+import { useCalculationEpoch } from '../utils/useCalculationEpoch';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 
 const DMG_COLOR: Record<string, string> = {
@@ -68,6 +69,7 @@ const DAMAGE_COMPOSITION_ORDER: DamageType[] = [
 ];
 
 export function CalcsTab() {
+  const { epoch, current: currentEpoch } = useCalculationEpoch();
   const { locale, build, calc, calcReady, dataLoading, treeRevision, setActiveTab } = useWebPobStore();
   const ready = calcReady && !dataLoading;
   const inspect = useBuildInspector();
@@ -85,7 +87,7 @@ export function CalcsTab() {
 
   // Live Quick Scenario What-If Analysis (Flasks, Charges, Pinnacle Boss, +2 Gem Level, Shock/Onslaught)
   const [scenarioOutputs, setScenarioOutputs] = useState<Record<string, CalcOutput>>({});
-  const [scenarioContext, setScenarioContext] = useState<{ build: Build; locale: string; revision: number } | null>(null);
+  const [scenarioContext, setScenarioContext] = useState<{ build: Build; locale: string; revision: number; epoch: number } | null>(null);
   const scenarioDefs = useMemo(() => {
     const allFlaskSlots = (['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] as const).reduce(
       (acc, slot) => {
@@ -191,22 +193,23 @@ export function CalcsTab() {
 
   useEffect(() => {
     let cancelled = false;
+    const requestEpoch = currentEpoch.current;
     if (!ready) return;
     const batch = [{ key: '__baseline', build }, ...scenarioDefs.map((sc) => ({ key: sc.id, build: sc.mutate(build) }))];
     void calculateBatchInWorker(batch, locale)
       .then((res) => {
-        if (!cancelled) { setScenarioOutputs(res); setScenarioContext({ build, locale, revision: treeRevision }); }
+        if (!cancelled && currentEpoch.current === requestEpoch) { setScenarioOutputs(res); setScenarioContext({ build, locale, revision: treeRevision, epoch: requestEpoch }); }
       })
       .catch(() => {
-        if (!cancelled) setScenarioOutputs({});
+        if (!cancelled && currentEpoch.current === requestEpoch) setScenarioOutputs({});
       });
     return () => {
       cancelled = true;
     };
-  }, [build, scenarioDefs, locale, ready, treeRevision]);
+  }, [build, scenarioDefs, locale, ready, treeRevision, epoch]);
 
   const scenarioRows = useMemo(() => {
-    if (!ready || scenarioContext?.build !== build || scenarioContext.locale !== locale || scenarioContext.revision !== treeRevision || !scenarioOutputs.__baseline) return [];
+    if (!ready || scenarioContext?.epoch !== epoch || scenarioContext?.build !== build || scenarioContext.locale !== locale || scenarioContext.revision !== treeRevision || !scenarioOutputs.__baseline) return [];
     const baseline = scenarioOutputs.__baseline;
     const baseDps = baseline.offence.fullDps ?? baseline.offence.totalDps;
     const baseEhp = baseline.defence.effectiveHitPool;
@@ -227,13 +230,14 @@ export function CalcsTab() {
         ehpPct,
       };
     });
-  }, [scenarioDefs, scenarioOutputs, build, locale, ready, scenarioContext, treeRevision]);
+  }, [scenarioDefs, scenarioOutputs, build, locale, ready, scenarioContext, treeRevision, epoch]);
 
   // Live Character Level (60->100) & Main Gem Level (18->30) Progression Curve
   const [progressionOutputs, setProgressionOutputs] = useState<Record<string, CalcOutput>>({});
-  const [progressionContext, setProgressionContext] = useState<{ build: Build; locale: string; mode: string; revision: number } | null>(null);
+  const [progressionContext, setProgressionContext] = useState<{ build: Build; locale: string; mode: string; revision: number; epoch: number } | null>(null);
   useEffect(() => {
     let cancelled = false;
+    const requestEpoch = currentEpoch.current;
     if (!ready) return;
     const batch: Array<{ key: string; build: Build }> = [{ key: '__baseline', build }];
     if (curveMode === 'char') {
@@ -261,18 +265,18 @@ export function CalcsTab() {
     }
     void calculateBatchInWorker(batch, locale)
       .then((res) => {
-        if (!cancelled) { setProgressionOutputs(res); setProgressionContext({ build, locale, mode: curveMode, revision: treeRevision }); }
+        if (!cancelled && currentEpoch.current === requestEpoch) { setProgressionOutputs(res); setProgressionContext({ build, locale, mode: curveMode, revision: treeRevision, epoch: requestEpoch }); }
       })
       .catch(() => {
-        if (!cancelled) setProgressionOutputs({});
+        if (!cancelled && currentEpoch.current === requestEpoch) setProgressionOutputs({});
       });
     return () => {
       cancelled = true;
     };
-  }, [build, curveMode, locale, ready, treeRevision]);
+  }, [build, curveMode, locale, ready, treeRevision, epoch]);
 
   const progressionRows = useMemo(() => {
-    if (!ready || progressionContext?.build !== build || progressionContext.locale !== locale || progressionContext.mode !== curveMode || progressionContext.revision !== treeRevision || !progressionOutputs.__baseline) return [];
+    if (!ready || progressionContext?.epoch !== epoch || progressionContext?.build !== build || progressionContext.locale !== locale || progressionContext.mode !== curveMode || progressionContext.revision !== treeRevision || !progressionOutputs.__baseline) return [];
     const baseline = progressionOutputs.__baseline;
     const baseDps = baseline.offence.fullDps ?? baseline.offence.totalDps;
     const baseEhp = baseline.defence.effectiveHitPool;
@@ -316,7 +320,7 @@ export function CalcsTab() {
         ehpPct: baseEhp > 0 ? ((ehp - baseEhp) / baseEhp) * 100 : 0,
       };
     });
-  }, [build, calc, curveMode, progressionOutputs, ready, locale, progressionContext, treeRevision]);
+  }, [build, calc, curveMode, progressionOutputs, ready, locale, progressionContext, treeRevision, epoch]);
 
   const maxProgressionDps = Math.max(1, ...progressionRows.map((r) => r.dps));
   const maxProgressionEhp = Math.max(1, ...progressionRows.map((r) => r.ehp));
@@ -1269,7 +1273,7 @@ export function CalcsTab() {
       </div>
 
       {/* Level & Main Gem Progression Scaling Curve */}
-      <div className="pob-panel rounded-lg p-4 space-y-3">
+      <div data-testid="calcs-progression" className="pob-panel rounded-lg p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
           <h3 className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
@@ -1390,7 +1394,7 @@ export function CalcsTab() {
       </div>
 
       {/* Quick Combat Scenario & What-If Simulator */}
-      <div className="pob-panel rounded-lg p-4 space-y-3">
+      <div data-testid="calcs-scenarios" className="pob-panel rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between border-b border-[#242a3c] pb-2">
           <h3 className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
             <Zap className="w-4 h-4 text-amber-400" />
