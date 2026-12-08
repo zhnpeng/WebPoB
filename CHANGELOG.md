@@ -1,3 +1,7 @@
+## v0.6.9 - 2026-12-08
+
+- Fix PoE 1 Timeless Jewel Finder Tencent CN trade status default (securable) and add end-to-end official Trade verification across browser CDP, live Tencent Trade metadata, and Vitest contract suites.
+
 ## v0.6.8 - 2026-12-07
 
 - Fix PoE 1 Timeless Jewel Finder Glorious Vanity modId=0 scoring collision, add notable-first presets and catalogue ordering, add clear selected-affix UX and empty-criteria/minimum-score search guidance, auto-detect equipped Timeless Jewels (including explicit legacy conqueror notices), and distinguish small vs notable node matches.
