@@ -52,6 +52,7 @@ export interface SetupEquipmentCollectionInput {
   build: Build;
   allAllocatedNodeDefs: PassiveNode[];
   cantUseBodyArmour: boolean;
+  cantUseHelmet?: boolean;
   offWeaponSlot: "Weapon 2" | "Weapon 2 Swap";
   mainWeaponResolved: WeaponBaseStats | undefined;
   mainFitsOneHand: boolean;
@@ -106,7 +107,7 @@ export interface SetupEquipmentCollectionResult {
 }
 export function collectSetupEquipment(input: SetupEquipmentCollectionInput): SetupEquipmentCollectionResult {
   const {
-    build, allAllocatedNodeDefs, cantUseBodyArmour, offWeaponSlot,
+    build, allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet = false, offWeaponSlot,
     mainWeaponResolved, mainFitsOneHand, db, refreshPoe2ItemRunesFromDataset,
     expandPoe2LocalRunes, isInitialMainUnarmedConcoction, cfg, allJewelItems,
     poe2RunesDataset, initialMainGroup, activeTreeNodes, tree,
@@ -185,6 +186,10 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   for (const { slot, item: rawItem } of equippedItems) {
     if (cantUseBodyArmour && slot === 'Body Armour') {
       // Disabled by items such as The Bringer of Rain ("Can't use Body Armour" / "Can't use Chest armour")
+      continue;
+    }
+    if (cantUseHelmet && slot === 'Helmet') {
+      // Disabled by keystones/items such as Dance with Death ("Can't use Helmets")
       continue;
     }
     // Two-handed main-hand weapons disable off-hand shields/foci/weapons (except Bow + Quiver or Giant's Blood 1H wield)
@@ -765,6 +770,9 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
   const activeExtraAbyssItems: Item[] = [];
   for (const { slot, item: extraItem, effectMult } of collectExtraSocketedEquipment(build)) {
     if (cantUseBodyArmour && /^Body Armour\s+(?:Abyssal|Jewel)\s+Socket/i.test(slot)) {
+      continue;
+    }
+    if (cantUseHelmet && /^Helmet\s+(?:Abyssal|Jewel)\s+Socket/i.test(slot)) {
       continue;
     }
     if (

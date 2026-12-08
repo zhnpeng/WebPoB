@@ -516,7 +516,13 @@ export function splitModDBIntoActorBuses(
   const buses = createActorModBuses();
   const evalCtx = sourceDb.getEvalContext();
   buses.playerDb.setEvalContext(evalCtx);
-  buses.enemyDb.setEvalContext(evalCtx);
+  buses.enemyDb.setEvalContext({
+    ...evalCtx,
+    conditions: {
+      ...evalCtx.conditions,
+      Blinded: Boolean(evalCtx.conditions.EnemyBlinded),
+    },
+  });
   buses.minionDb.setEvalContext(evalCtx);
 
   const spiritualAid = opts.spiritualAid ?? sourceDb.flag('SpiritualAid');

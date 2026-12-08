@@ -12,6 +12,7 @@ import { getAscendancyStartNodeId, getClassesForGame, getTimelessJewelData, getT
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { POE1_EXPANSION_SOCKETS, isClusterJewelItem, decodeClusterNodeId, parseClusterJewelMeta, getClusterTemplateLayout, reachableClusterPositions, LARGE_SOCKET_NODE_INDEX_TO_MED_INDEX } from './poe1/clusterJewelGraph.js';
 import { parseModLines } from './modParser.js';
+import { isHistoricTimelessJewel } from './timelessTreeRuntime.js';
 import {
   POE2_OFF_TREE_NOTABLES,
   evaluatePoe2FromNothingJewel,
@@ -797,7 +798,7 @@ export function resolveActiveSocketedJewels(
   const results: ActiveSocketedJewel[] = [];
   for (const [nodeIdStr, itemId] of Object.entries(socketed)) {
     const nodeId = Number(nodeIdStr);
-    if (!Number.isFinite(nodeId)) continue;
+    if (!Number.isFinite(nodeId) || nodeId <= 0) continue;
     const jewel = build.items[itemId];
     if (!jewel) continue;
 
@@ -810,8 +811,17 @@ export function resolveActiveSocketedJewels(
       continue;
     }
 
-    // If this socket exists directly on the passive tree, it MUST be allocated to be active
-    if (_tree.nodes[nodeId] && !activeTreeNodes.has(nodeId)) {
+    // If this node exists directly on the passive tree, it must be allocated, and Historic/Timeless jewels require an actual jewel socket
+    const treeNode = _tree.nodes[nodeId];
+    if (treeNode) {
+      if (!activeTreeNodes.has(nodeId)) {
+        continue;
+      }
+      if (treeNode.kind !== 'jewel' && isHistoricTimelessJewel(jewel, build.game)) {
+        continue;
+      }
+    } else if (isHistoricTimelessJewel(jewel, build.game)) {
+      // Historic/Timeless jewels require an allocated passive-tree jewel socket center and cannot live in virtual/Voices/Sinister/stale sockets.
       continue;
     }
 

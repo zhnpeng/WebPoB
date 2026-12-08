@@ -6729,4 +6729,187 @@ Historic
 </Item><ItemSet id="1"/></Items>
 <Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
   },
+  {
+    id: "poe1_timeless_brutal_restraint_asenath_dance_with_death",
+    title: "PoE 1 — Brutal Restraint Asenath Dance with Death (Helmet disabled + Lucky Crit Chance & Crit Damage)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175"><Sockets><Socket nodeId="6230" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Brutal Restraint
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Denoted service of 1337 dekhara in the akhara of Asenath
+Passives in radius are Conquered by the Maraketh
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Disabled Ward Helm
+Runic Crest
+Quality: 0
+Implicits: 0
++200 to Ward
++80 to maximum Life
++200 to Evasion Rating
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="2"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_brutal_restraint_nasima_second_sight",
+    title: "PoE 1 — Brutal Restraint Nasima Second Sight (Self-Blind -20% Accuracy/Evasion + 25% more Melee Crit)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175"><Sockets><Socket nodeId="6230" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1"><Gem skillId="Cyclone" nameSpec="Cyclone" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Brutal Restraint
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Denoted service of 1337 dekhara in the akhara of Nasima
+Passives in radius are Conquered by the Maraketh
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Test Sword
+Rusted Sword
+Quality: 0
+Implicits: 0
++80 to Dexterity
+</Item><Item id="3">
+Rarity: RARE
+Eva Chest
+Zodiac Leather
+Quality: 0
+Implicits: 0
++200 to Evasion Rating
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="2"/><Slot name="Body Armour" itemId="3"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_heroic_tragedy_vorana_black_scythe",
+    title: "PoE 1 — Heroic Tragedy Vorana Black Scythe Training (ES removed + 200% Ward replaces Armour & Evasion)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175"><Sockets><Socket nodeId="6230" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Heroic Tragedy
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Remembrancing 1337 songworthy deeds by the line of Vorana
+Passives in radius are Conquered by the Kalguur
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Ward Helm
+Runic Crest
+Quality: 0
+Implicits: 0
++1200 to Ward
+</Item><Item id="3">
+Rarity: RARE
+Armour Chest
+Astral Plate
+Quality: 0
+Implicits: 1
++12% to all Elemental Resistances
++4000 to Armour
++200 to Energy Shield
+</Item><ItemSet id="1"><Slot name="Helmet" itemId="2"/><Slot name="Body Armour" itemId="3"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_lethal_pride_kaom_strength_of_blood",
+    title: "PoE 1 — Lethal Pride Kaom Strength of Blood (+12% PDR from 20% Max Life Leech Rate while Leeching)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175"><Sockets><Socket nodeId="6230" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Lethal Pride
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Commanded leadership over 10000 warriors under Kaom
+Passives in radius are Conquered by the Karui
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Armour Chest
+Astral Plate
+Quality: 0
+Implicits: 1
++12% to all Elemental Resistances
++800 to Armour
++100 to maximum Life
+</Item><ItemSet id="1"><Slot name="Body Armour" itemId="2"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionLeeching" boolean="true"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe1_timeless_militant_faith_maxarius_transcendence",
+    title: "PoE 1 — Militant Faith Maxarius Transcendence (Armour disabled on Phys & applied to Ele + -15% Max Ele Res)",
+    game: "poe1",
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,47251,10490,33479,63976,6204,48423,6230,45175"><Sockets><Socket nodeId="6230" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Militant Faith
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Large
+Implicits: 0
+Carved to glorify 2000 new faithful converted by High Templar Maxarius
+Passives in radius are Conquered by the Templars
+Historic
+</Item><Item id="2">
+Rarity: RARE
+Armour Chest
+Astral Plate
+Quality: 0
+Implicits: 1
++12% to all Elemental Resistances
++1200 to Armour
++125% to all Elemental Resistances
+</Item><ItemSet id="1"><Slot name="Body Armour" itemId="2"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
+  {
+    id: "poe2_timeless_undying_hate_tecrod_sacrifice_of_blood",
+    title: "PoE 2 — Undying Hate Tecrod Sacrifice of Blood (LifeRegen from multiplierLifeSpentRecently & +20% Life Cost)",
+    game: "poe2",
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="1" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,1433,31238,48552,7960,50104,46742"><Sockets><Socket nodeId="7960" itemId="1"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemBoneCage" skillId="BoneCagePlayer" nameSpec="Bone Cage" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Undying Hate
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Very Large
+Implicits: 0
+Glorifying the defilement of 712 souls in tribute to Tecrod
+Passives in radius are Conquered by the Abyssals
+Historic
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="multiplierLifeSpentRecently" number="160"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
 );

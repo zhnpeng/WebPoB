@@ -4616,6 +4616,67 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       return [mkMod('AreaOfEffect', type, value, src, 0, KeywordFlag.Totem)];
     },
   },
+  {
+    pattern: /^Can't use Helmets?$/i,
+    build: (_, src) => [mkMod('CantUseHelmet', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Your Critical Strike Chance is Lucky$/i,
+    build: (_, src) => [mkMod('CritChanceLucky', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Your Damage with Critical Strikes is Lucky$/i,
+    build: (_, src) => [mkMod('CritLucky', 'FLAG', true, src), mkMod('CritDamageLucky', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^You are Blind$/i,
+    build: (_, src) => [
+      { ...mkMod('Condition:Blinded', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'CannotBeBlinded', neg: true }] },
+      { ...mkMod('Blind', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'CannotBeBlinded', neg: true }] },
+    ],
+  },
+  {
+    pattern: /^(\d+)% more Melee Critical Strike Chance while Blinded$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('CritChance', 'MORE', Number(m[1]), src, ModFlag.Melee),
+        tags: [
+          { type: 'Condition', var: 'Blinded' },
+          { type: 'Condition', var: 'CannotBeBlinded', neg: true },
+        ],
+      },
+    ],
+  },
+  {
+    pattern: /^Chance to Evade Hits is based off of (\d+)% of your Ward instead of your Evasion Rating$/i,
+    build: (m, src) => [
+      mkMod('EvadeChanceBasedOnWard', 'FLAG', true, src),
+      mkMod('EvadeChanceBasedOnWardPercent', 'OVERRIDE', Number(m[1]), src),
+    ],
+  },
+  {
+    pattern: /^Physical Damage Reduction from Hits is based off of (\d+)% of your Ward instead of your Armour$/i,
+    build: (m, src) => [
+      mkMod('PhysicalReductionBasedOnWard', 'FLAG', true, src),
+      mkMod('PhysicalReductionBasedOnWardPercent', 'OVERRIDE', Number(m[1]), src),
+    ],
+  },
+  {
+    pattern: /^Life Recovery from Non-Instant Leech is not applied$/i,
+    build: (_, src) => [mkMod('UnaffectedByNonInstantLifeLeech', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% additional Physical Damage Reduction for every (\d+)% Life Recovery per second from Leech$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('PhysDamageReduction', 'BASE', Number(m[1]), src),
+        tags: [
+          { type: 'PerStat', stat: 'MaxLifeLeechRatePercent', div: Number(m[2]) },
+          { type: 'Condition', var: 'Leeching' },
+        ],
+      },
+    ],
+  },
 ];
 
 /**

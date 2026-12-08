@@ -9,6 +9,7 @@ import {
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
+import { normalizeStatLineToEn } from '@webpob/i18n';
 import { getJewelRadiusPx, scaleStatLineNumeric, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
 import { parseModLines } from './modParser.js';
 import {
@@ -166,7 +167,14 @@ export function getConquerorKeystoneSpec(
             'Life Recovery from Non-Instant Leech is not applied',
             '2% additional Physical Damage Reduction for every 3% Life Recovery per second from Leech',
           ],
-          buildMods: (src) => [mkMod('StrengthOfBlood', 'FLAG', true, src)],
+          buildMods: (src) => [
+            mkMod('StrengthOfBlood', 'FLAG', true, src),
+            mkMod('UnaffectedByNonInstantLifeLeech', 'FLAG', true, src),
+            mkMod('PhysDamageReduction', 'BASE', 2, src, 0, 0, [
+              { type: 'PerStat', stat: 'MaxLifeLeechRatePercent', div: 3 },
+              { type: 'Condition', var: 'Leeching' },
+            ]),
+          ],
         };
       }
       if (c === 'rakiata') {
@@ -224,7 +232,9 @@ export function getConquerorKeystoneSpec(
           ],
           buildMods: (src) => [
             mkMod('DanceWithDeath', 'FLAG', true, src),
+            mkMod('CantUseHelmet', 'FLAG', true, src),
             mkMod('CritChanceLucky', 'FLAG', true, src),
+            mkMod('CritLucky', 'FLAG', true, src),
             mkMod('CritDamageLucky', 'FLAG', true, src),
           ],
         };
@@ -239,8 +249,16 @@ export function getConquerorKeystoneSpec(
           ],
           buildMods: (src) => [
             mkMod('SecondSight', 'FLAG', true, src),
-            mkMod('Blind', 'FLAG', true, src),
-            mkMod('CritChance', 'MORE', 25, src, ModFlag.Melee),
+            mkMod('Condition:Blinded', 'FLAG', true, src, 0, 0, [
+              { type: 'Condition', var: 'CannotBeBlinded', neg: true },
+            ]),
+            mkMod('Blind', 'FLAG', true, src, 0, 0, [
+              { type: 'Condition', var: 'CannotBeBlinded', neg: true },
+            ]),
+            mkMod('CritChance', 'MORE', 25, src, ModFlag.Melee, 0, [
+              { type: 'Condition', var: 'Blinded' },
+              { type: 'Condition', var: 'CannotBeBlinded', neg: true },
+            ]),
           ],
         };
       }
@@ -366,7 +384,13 @@ export function getConquerorKeystoneSpec(
             'Chance to Evade Hits is based off of 200% of your Ward instead of your Evasion Rating',
             'Physical Damage Reduction from Hits is based off of 200% of your Ward instead of your Armour',
           ],
-          buildMods: (src) => [mkMod('BlackScytheTraining', 'FLAG', true, src)],
+          buildMods: (src) => [
+            mkMod('BlackScytheTraining', 'FLAG', true, src),
+            mkMod('EvadeChanceBasedOnWard', 'FLAG', true, src),
+            mkMod('EvadeChanceBasedOnWardPercent', 'OVERRIDE', 200, src),
+            mkMod('PhysicalReductionBasedOnWard', 'FLAG', true, src),
+            mkMod('PhysicalReductionBasedOnWardPercent', 'OVERRIDE', 200, src),
+          ],
         };
       }
       if (c === 'uhtred' && game === 'poe1') {
@@ -482,6 +506,9 @@ export function getConquerorKeystoneSpec(
           ],
           buildMods: (src) => [
             mkMod('SacrificeOfBlood', 'FLAG', true, src),
+            mkMod('LifeRegen', 'BASE', 1, src, 0, 0, [
+              { type: 'Multiplier', var: 'LifeSpentRecently', div: 16 },
+            ]),
             mkMod('LifeCost', 'MORE', 20, src),
           ],
         };
@@ -530,6 +557,9 @@ function getTimelessItemLines(
     .flatMap(line => line.split(/\r?\n/))
     .filter(line => variants.length === 0 || variants.some(variant => isVariantActiveForItem(line, variant)))
     .map(stripPobTags)
+    .filter(Boolean)
+    .flatMap(line => (/[\u3400-\u9fff]/.test(line) ? normalizeStatLineToEn(line).split(/\r?\n/) : [line]))
+    .map(line => line.trim())
     .filter(Boolean);
   return {
     structuredLines: cleanLines([...jewel.implicits, ...jewel.explicits]),
@@ -635,11 +665,13 @@ function parseEquippedTimelessJewel(jewel: Item, game: GameId, includeLegacy: bo
   if (!jewelType || !Number.isInteger(seed) || seed <= 0) return null;
 
   const spec = getConquerorKeystoneSpec(jewelType, conqueror, game);
-  const defaultRadius: JewelRadiusLabel =
-    jewelType === 'Undying Hate' || (game === 'poe2' && jewelType === 'Heroic Tragedy')
-      ? 'Very Large'
-      : 'Large';
-  const radiusLabel = resolveRadiusLabelFromItem(jewel, defaultRadius);
+  const isPoe2FixedVeryLarge =
+    jewelType === 'Undying Hate' || (game === 'poe2' && jewelType === 'Heroic Tragedy');
+  // Upstream PoB 2 Data/Uniques/jewel.lua:96-108 fixes Heroic Tragedy & Undying Hate to Very Large (1800px);
+  // migrate historical Workshop items that stamped `Radius: Large`.
+  const radiusLabel: JewelRadiusLabel = isPoe2FixedVeryLarge
+    ? 'Very Large'
+    : resolveRadiusLabelFromItem(jewel, 'Large');
 
   return {
     jewelType,
@@ -743,28 +775,40 @@ function evaluateDevotionLine(
  * `Brutal Restraint`, `Militant Faith`, `Elegant Hubris`, `Heroic Tragedy`, `Undying Hate`)
  * across both PoE 1 (`Large = 1800px`) and PoE 2 (`Very Large = 1800px`).
  */
-export function filterActiveHistoricJewels<T extends { nodeId: number; jewel: Item }>(
+export function isHistoricTimelessJewel(jewel: Item, game: GameId): boolean {
+  const hasExplicitHistoricLine = [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ''].some(text =>
+    text.split(/\r?\n/).some(line => {
+      const stripped = stripPobTags(line);
+      if (!stripped) return false;
+      const normalized = /[\u3400-\u9fff]/.test(stripped) ? normalizeStatLineToEn(stripped) : stripped;
+      return [stripped, ...normalized.split(/\r?\n/)].some(candidate =>
+        /^(?:(?:Limited to\s*[:：]\s*1\s*)?Historic|(?:[仅僅]限\s*[:：]\s*1\s*)?(?:历史|歷史|史实|史實))$/i.test(candidate.trim()),
+      );
+    }),
+  );
+  // Vaal-bricked Rare/Magic/Normal jewels on a `Timeless Jewel` base lose `Limited to: 1 Historic`
+  // and must NOT consume the build's 1-Historic slot unless they explicitly carry a Historic line.
+  const isUniqueOrRelic =
+    jewel.rarity !== 'RARE' && jewel.rarity !== 'MAGIC' && jewel.rarity !== 'NORMAL';
+  return (
+    parseEquippedTimelessJewel(jewel, game, true) !== null ||
+    hasExplicitHistoricLine ||
+    (isUniqueOrRelic &&
+      (/^(?:Timeless Jewel|永恒珠宝|永恆珠寶)$/i.test(jewel.baseName.trim()) ||
+        /^(?:致命的骄傲|致命骄傲|致命的驕傲|致命驕傲|光彩夺目|残酷的纪律|殘酷的紀律|好战的信仰|好戰的信仰|优雅的狂妄|優雅的狂妄|永恒珠宝|永恆珠寶|英雄悲剧|英雄悲劇|英雄的悲歌|不朽恨意|不朽之恨)$/.test(jewel.name.trim())))
+  );
+}
+
+export function filterActiveHistoricJewels<T extends { nodeId: number; jewel: Item; isVoicesOrVirtual?: boolean }>(
   jewels: ReadonlyArray<T>,
   game: GameId,
 ): T[] {
   let historicActive = false;
-  return jewels.filter(({ jewel }) => {
-    const hasExplicitHistoricLine = [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ""].some(text =>
-      text.split(/\r?\n/).some(line =>
-        /^(?:(?:Limited to\s*[:：]\s*1\s*)?Historic|(?:[仅僅]限\s*[:：]\s*1\s*)?(?:历史|歷史|史实|史實))$/i.test(stripPobTags(line)),
-      ),
-    );
-    // Vaal-bricked Rare/Magic/Normal jewels on a `Timeless Jewel` base lose `Limited to: 1 Historic`
-    // and must NOT consume the build's 1-Historic slot unless they explicitly carry a Historic line.
-    const isUniqueOrRelic =
-      jewel.rarity !== 'RARE' && jewel.rarity !== 'MAGIC' && jewel.rarity !== 'NORMAL';
-    const historic =
-      parseEquippedTimelessJewel(jewel, game, true) !== null ||
-      hasExplicitHistoricLine ||
-      (isUniqueOrRelic &&
-        (/^(?:Timeless Jewel|永恒珠宝|永恆珠寶)$/i.test(jewel.baseName.trim()) ||
-          /^(?:致命的骄傲|致命骄傲|致命的驕傲|致命驕傲|永恒珠宝|永恆珠寶|英雄悲剧|英雄悲劇|英雄的悲歌|不朽恨意|不朽之恨)$/.test(jewel.name.trim())));
+  return jewels.filter((entry) => {
+    const historic = isHistoricTimelessJewel(entry.jewel, game);
     if (!historic) return true;
+    // Virtual / non-tree sockets cannot equip Unique/Historic Timeless Jewels and must never steal the 1-Historic slot.
+    if (entry.isVoicesOrVirtual) return false;
     if (historicActive) return false;
     historicActive = true;
     return true;
@@ -800,7 +844,7 @@ export function evaluateTimelessJewels(
   for (const id of options?.suppressedNodeIds ?? []) effectiveNodes.delete(id);
 
   const activeJewels = filterActiveHistoricJewels(
-    jewels.filter(({ nodeId }) => tree.nodes[nodeId] && activeTreeNodes.has(nodeId)),
+    jewels.filter(({ nodeId }) => tree.nodes[nodeId]?.kind === 'jewel' && activeTreeNodes.has(nodeId)),
     game,
   );
   for (const { nodeId, jewel } of activeJewels) {
@@ -808,7 +852,7 @@ export function evaluateTimelessJewels(
     if (!parsed) continue;
 
     const socketNode = tree.nodes[nodeId];
-    if (!socketNode) continue;
+    if (!socketNode || socketNode.kind !== 'jewel') continue;
 
     const radiusPx = getJewelRadiusPx(parsed.radiusLabel, game, tree.version);
     const abyssal = game === 'poe1' && ['Festering Vengeance', 'Extinguishing Grasp', 'Baleful Dominion', 'Destructive Aspiration', 'Reclaimed Malevolence'].includes(parsed.jewelType);

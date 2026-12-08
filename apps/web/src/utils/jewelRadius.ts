@@ -90,9 +90,13 @@ export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTr
     [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.toLowerCase() === remote[1]!.trim().toLowerCase())) : socket;
   if (!center) return null;
   let label = resolveJewelRadiusLabel(item, game);
-  // Upstream PoB 2 Data/Uniques/jewel.lua + WeGame jewel_data: PoE 2 Heroic Tragedy uses Very Large (1800px); PoE 1 uses Large (1800px).
-  if (item.name === 'Heroic Tragedy' && !/Radius\s*:/i.test(lines)) {
-    label = game === 'poe2' ? 'Very Large' : 'Large';
+  // Upstream PoB 2 Data/Uniques/jewel.lua:96-108 fixes PoE 2 Heroic Tragedy & Undying Hate to Very Large (1800px),
+  // healing historical Workshop items that stamped `Radius: Large`; PoE 1 Heroic Tragedy uses Large (1800px).
+  if (game === 'poe2' && (/^(?:Heroic Tragedy|Undying Hate|英雄悲剧|英雄悲劇|英雄的悲歌|不朽恨意|不朽之恨)$/i.test(item.name.trim()) ||
+      /(?:Remembrancing \d+ songworthy deeds|Glorifying the defilement of \d+ souls|Honouring \d+ souls desecrated)/i.test(lines))) {
+    label = 'Very Large';
+  } else if (item.name === 'Heroic Tragedy' && !/Radius\s*:/i.test(lines)) {
+    label = 'Large';
   }
   let outerRadius = getJewelRadiusPx(label, game, tree.version);
   let innerRadius = 0;

@@ -1290,14 +1290,14 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^总共消耗 (\d+) 点魔力后，能量护盾充能开始，每 (\d+) 秒最多触发一次$/, toEn: (_, mana, t) => `Energy Shield Recharge starts after Spending a total of ${mana} Mana, no more than once every ${t} seconds` },
   { zhPattern: /^植物首次进入在场范围时，有 (\d+)% 的几率立即蔓生$/, toEn: (_, n) => `${n}% chance for Plants to Overgrow immediately when first entering your Presence` },
   {
-    zhPattern: /^赞颂以(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|乌拉曼)之名亵渎的\s*(\d+)\s*个灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
+    zhPattern: /^赞颂以(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|库雷马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼)之名亵渎的\s*(\d+)\s*个灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
     toEn: (_, rawName, n, conq, unstable) => {
       const map: Record<string, string> = {
         阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
-        库勒马克: 'Kulemak',
+        库勒马克: 'Kulemak', 库雷马克: 'Kulemak',
         古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
-        特克罗德: 'Tecrod', 特克罗: 'Tecrod',
-        乌拉曼: 'Ulaman',
+        特克罗德: 'Tecrod', 特克罗: 'Tecrod', 泰克罗德: 'Tecrod',
+        乌拉曼: 'Ulaman', 尤拉曼: 'Ulaman',
       };
       const lines = [`Glorifying the defilement of ${n} souls in tribute to ${map[rawName] ?? 'Amanamu'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Abyss');
@@ -1306,14 +1306,14 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^以\s*(\d+)\s*个玷污的灵魂荣耀(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|乌拉曼)之名(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
+    zhPattern: /^以\s*(\d+)\s*个玷污的灵魂荣耀(阿曼娜姆|阿曼纳姆|阿姆纳姆|库勒马克|库雷马克|古加尔|库尔加尔|库尔加|特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼)之名(\s+(?:范围[内中]|受影响)的天赋被深渊(?:抑制|征服))?(\s+[渎瀆]灵会使物品不稳定[。.]?)?[。.]?$/,
     toEn: (_, n, rawName, conq, unstable) => {
       const map: Record<string, string> = {
         阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
-        库勒马克: 'Kulemak',
+        库勒马克: 'Kulemak', 库雷马克: 'Kulemak',
         古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
-        特克罗德: 'Tecrod', 特克罗: 'Tecrod',
-        乌拉曼: 'Ulaman',
+        特克罗德: 'Tecrod', 特克罗: 'Tecrod', 泰克罗德: 'Tecrod',
+        乌拉曼: 'Ulaman', 尤拉曼: 'Ulaman',
       };
       const lines = [`Glorifying the defilement of ${n} souls in tribute to ${map[rawName] ?? 'Amanamu'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Abyss');
@@ -1322,13 +1322,13 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^(?:纪念|[缅緬]怀)\s*(\d+)\s*(?:件|个)(沃拉娜|梅德韦德|梅德维德|梅德伟德|欧罗什|奥尔罗斯|乌特雷德)(?:世系|血脉)值得(?:传唱|歌[颂頌])的事[迹蹟](\s+范围[内中]的天赋被卡古兰(?:抑制|征服))?[。.]?$/,
+    zhPattern: /^(?:纪念|[缅緬]怀|追忆)\s*(\d+)\s*(?:件|个|项)(沃拉娜|弗拉娜|梅德韦德|梅德维德|梅德伟德|欧罗什|奥尔罗斯|奥罗斯|乌特雷德|尤特雷德)(?:世系|血脉|家族)值得(?:传唱|歌[颂頌]|铭记)的事[迹蹟](\s+范围[内中]的天赋被卡古兰(?:抑制|征服))?[。.]?$/,
     toEn: (_, n, rawName, conq) => {
       const map: Record<string, string> = {
-        沃拉娜: 'Vorana',
+        沃拉娜: 'Vorana', 弗拉娜: 'Vorana',
         梅德韦德: 'Medved', 梅德维德: 'Medved', 梅德伟德: 'Medved',
-        欧罗什: 'Olroth', 奥尔罗斯: 'Olroth',
-        乌特雷德: 'Uhtred',
+        欧罗什: 'Olroth', 奥尔罗斯: 'Olroth', 奥罗斯: 'Olroth',
+        乌特雷德: 'Uhtred', 尤特雷德: 'Uhtred',
       };
       const lines = [`Remembrancing ${n} songworthy deeds by the line of ${map[rawName] ?? 'Vorana'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Kalguur');
@@ -1336,10 +1336,13 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^以(多里亚尼|夏巴夸亚|希巴夸|阿华纳|泽佛伊)(?:的名义|之名)用?\s*(\d+)\s*(?:名|个)祭品之血(?:浸染|沐浴)(\s+范围[内中]的天赋被瓦尔(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^以(多里亚尼|多利亚尼|夏巴夸亚|希巴夸|芝巴夸|阿华纳|阿瓦纳|阿胡阿纳|泽佛伊|泽菲|泽尔菲)(?:的名义|之名)用?\s*(\d+)\s*(?:名|个)?(?:祭品|献祭者?)的?(?:之血|鲜血)(?:浸染|沐浴)(\s+范围[内中]的天赋被瓦尔(?:征服|抑制))?[。.]?$/,
     toEn: (_, rawName, n, conq) => {
       const map: Record<string, string> = {
-        多里亚尼: 'Doryani', 夏巴夸亚: 'Xibaqua', 希巴夸: 'Xibaqua', 阿华纳: 'Ahuana', 泽佛伊: 'Zerphi',
+        多里亚尼: 'Doryani', 多利亚尼: 'Doryani',
+        夏巴夸亚: 'Xibaqua', 希巴夸: 'Xibaqua', 芝巴夸: 'Xibaqua',
+        阿华纳: 'Ahuana', 阿瓦纳: 'Ahuana', 阿胡阿纳: 'Ahuana',
+        泽佛伊: 'Zerphi', 泽菲: 'Zerphi', 泽尔菲: 'Zerphi',
       };
       const lines = [`Bathed in the blood of ${n} sacrificed in the name of ${map[rawName] ?? 'Doryani'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Vaal');
@@ -1347,10 +1350,27 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^(?:统率|获得)(冈姆|拉凯尔塔|拉基亚塔|阿克雅|阿卡娅|基洛瓦)麾下\s*(\d+)\s*名(?:武士|战士)(?:的领导权)?(\s+范围[内中]的天赋被卡鲁(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^(?:沐浴[在处于]?|浸染[在处于]?)以?(多里亚尼|多利亚尼|夏巴夸亚|希巴夸|芝巴夸|阿华纳|阿瓦纳|阿胡阿纳|泽佛伊|泽菲|泽尔菲)(?:的名义|之名)(?:献祭|牺牲)的\s*(\d+)\s*(?:名|个)?(?:祭品|人)?的?(?:之血|鲜血)中?(\s+范围[内中]的天赋被瓦尔(?:征服|抑制))?[。.]?$/,
     toEn: (_, rawName, n, conq) => {
       const map: Record<string, string> = {
-        冈姆: 'Kaom', 拉凯尔塔: 'Rakiata', 拉基亚塔: 'Rakiata', 阿克雅: 'Akoya', 阿卡娅: 'Akoya', 基洛瓦: 'Kiloava',
+        多里亚尼: 'Doryani', 多利亚尼: 'Doryani',
+        夏巴夸亚: 'Xibaqua', 希巴夸: 'Xibaqua', 芝巴夸: 'Xibaqua',
+        阿华纳: 'Ahuana', 阿瓦纳: 'Ahuana', 阿胡阿纳: 'Ahuana',
+        泽佛伊: 'Zerphi', 泽菲: 'Zerphi', 泽尔菲: 'Zerphi',
+      };
+      const lines = [`Bathed in the blood of ${n} sacrificed in the name of ${map[rawName] ?? 'Doryani'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Vaal');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^(?:统率|获得|指挥)(?:卡鲁之王\s*)?(冈姆|卡奥姆|卡欧姆|考姆|拉凯尔塔|拉基亚塔|拉齐亚塔|阿克雅|阿卡娅|阿寇雅|基洛瓦|奇洛瓦)麾下\s*(\d+)\s*名(?:武士|战士|勇士)(?:的领导权)?(\s+范围[内中]的天赋被卡鲁(?:征服|抑制))?[。.]?$/,
+    toEn: (_, rawName, n, conq) => {
+      const map: Record<string, string> = {
+        冈姆: 'Kaom', 卡奥姆: 'Kaom', 卡欧姆: 'Kaom', 考姆: 'Kaom',
+        拉凯尔塔: 'Rakiata', 拉基亚塔: 'Rakiata', 拉齐亚塔: 'Rakiata',
+        阿克雅: 'Akoya', 阿卡娅: 'Akoya', 阿寇雅: 'Akoya',
+        基洛瓦: 'Kiloava', 奇洛瓦: 'Kiloava',
       };
       const lines = [`Commanded leadership over ${n} warriors under ${map[rawName] ?? 'Kaom'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Karui');
@@ -1358,13 +1378,27 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^在?(贝尔巴拉|巴尔巴拉|巴巴拉|安赛娜丝|阿森纳斯|纳西玛|德什雷特|黛丝瑞特)的阿卡拉中(?:指派|记载)\s*(\d+)\s*名?德卡拉的?(?:服务|奉献)(\s+范围[内中]的天赋被马拉克斯(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^在(?:卡鲁之王\s*)?(冈姆|卡奥姆|卡欧姆|考姆|拉凯尔塔|拉基亚塔|拉齐亚塔|阿克雅|阿卡娅|阿寇雅|基洛瓦|奇洛瓦)麾下(?:领导|统率|指挥)过?\s*(\d+)\s*名(?:勇士|武士|战士)(\s+范围[内中]的天赋被卡鲁(?:征服|抑制))?[。.]?$/,
+    toEn: (_, rawName, n, conq) => {
+      const map: Record<string, string> = {
+        冈姆: 'Kaom', 卡奥姆: 'Kaom', 卡欧姆: 'Kaom', 考姆: 'Kaom',
+        拉凯尔塔: 'Rakiata', 拉基亚塔: 'Rakiata', 拉齐亚塔: 'Rakiata',
+        阿克雅: 'Akoya', 阿卡娅: 'Akoya', 阿寇雅: 'Akoya',
+        基洛瓦: 'Kiloava', 奇洛瓦: 'Kiloava',
+      };
+      const lines = [`Commanded leadership over ${n} warriors under ${map[rawName] ?? 'Kaom'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Karui');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^在?(贝尔巴拉|巴尔巴拉|巴巴拉|安赛娜丝|安塞娜丝|阿森纳斯|亚森娜丝|纳西玛|娜西玛|德什雷特|黛丝瑞特|德虚瑞特)的阿卡拉中(?:指派|记载|铭记|效力)了?\s*(\d+)\s*名?德卡拉的?(?:服务|奉献|服役)?(\s+范围[内中]的天赋被马拉克斯(?:征服|抑制))?[。.]?$/,
     toEn: (_, rawName, n, conq) => {
       const map: Record<string, string> = {
         贝尔巴拉: 'Balbala', 巴尔巴拉: 'Balbala', 巴巴拉: 'Balbala',
-        安赛娜丝: 'Asenath', 阿森纳斯: 'Asenath',
-        纳西玛: 'Nasima',
-        德什雷特: 'Deshret', 黛丝瑞特: 'Deshret',
+        安赛娜丝: 'Asenath', 安塞娜丝: 'Asenath', 阿森纳斯: 'Asenath', 亚森娜丝: 'Asenath',
+        纳西玛: 'Nasima', 娜西玛: 'Nasima',
+        德什雷特: 'Deshret', 黛丝瑞特: 'Deshret', 德虚瑞特: 'Deshret',
       };
       const lines = [`Denoted service of ${n} dekhara in the akhara of ${map[rawName] ?? 'Balbala'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Maraketh');
@@ -1372,10 +1406,27 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^(?:赞美|赞颂)\s*(\d+)\s*名被?(?:大圣堂武僧|神主)\s*(多米纳斯|玛萨留斯|马克萨留斯|阿瓦留斯|维纳留斯)?转化的新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^(?:指派|记载|表扬)\s*(\d+)\s*名?德卡拉在(贝尔巴拉|巴尔巴拉|巴巴拉|安赛娜丝|安塞娜丝|阿森纳斯|亚森娜丝|纳西玛|娜西玛|德什雷特|黛丝瑞特|德虚瑞特)的阿卡拉中的?(?:服务|奉献|服役)(\s+范围[内中]的天赋被马拉克斯(?:征服|抑制))?[。.]?$/,
     toEn: (_, n, rawName, conq) => {
       const map: Record<string, string> = {
-        多米纳斯: 'Dominus', 玛萨留斯: 'Maxarius', 马克萨留斯: 'Maxarius', 阿瓦留斯: 'Avarius', 维纳留斯: 'Venarius',
+        贝尔巴拉: 'Balbala', 巴尔巴拉: 'Balbala', 巴巴拉: 'Balbala',
+        安赛娜丝: 'Asenath', 安塞娜丝: 'Asenath', 阿森纳斯: 'Asenath', 亚森娜丝: 'Asenath',
+        纳西玛: 'Nasima', 娜西玛: 'Nasima',
+        德什雷特: 'Deshret', 黛丝瑞特: 'Deshret', 德虚瑞特: 'Deshret',
+      };
+      const lines = [`Denoted service of ${n} dekhara in the akhara of ${map[rawName] ?? 'Balbala'}`];
+      if (conq) lines.push('Passives in radius are Conquered by the Maraketh');
+      return lines.join('\n');
+    },
+  },
+  {
+    zhPattern: /^(?:赞美|赞颂)\s*(\d+)\s*名被?(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯)?转化的新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
+    toEn: (_, n, rawName, conq) => {
+      const map: Record<string, string> = {
+        多米纳斯: 'Dominus', 多明纳斯: 'Dominus',
+        玛萨留斯: 'Maxarius', 马克萨留斯: 'Maxarius', 麦萨留斯: 'Maxarius',
+        阿瓦留斯: 'Avarius', 亚瓦留斯: 'Avarius',
+        维纳留斯: 'Venarius', 薇纳留斯: 'Venarius',
       };
       const lines = [`Carved to glorify ${n} new faithful converted by High Templar ${rawName ? (map[rawName] ?? 'Dominus') : 'Dominus'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Templars');
@@ -1383,10 +1434,13 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^雕刻以赞颂(?:大圣堂武僧|神主)\s*(多米纳斯|玛萨留斯|马克萨留斯|阿瓦留斯|维纳留斯)?转化的\s*(\d+)\s*名新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^雕刻以(?:赞颂|赞美|荣耀)(?:大圣堂武僧|大圣堂教宗|最高圣堂武僧|圣堂大主教|高阶圣堂|神主)\s*(多米纳斯|多明纳斯|玛萨留斯|马克萨留斯|麦萨留斯|阿瓦留斯|亚瓦留斯|维纳留斯|薇纳留斯)?转化的\s*(\d+)\s*名新信徒(\s+范围[内中]的天赋被(?:圣堂武僧|圣堂教团)(?:征服|抑制))?[。.]?$/,
     toEn: (_, rawName, n, conq) => {
       const map: Record<string, string> = {
-        多米纳斯: 'Dominus', 玛萨留斯: 'Maxarius', 马克萨留斯: 'Maxarius', 阿瓦留斯: 'Avarius', 维纳留斯: 'Venarius',
+        多米纳斯: 'Dominus', 多明纳斯: 'Dominus',
+        玛萨留斯: 'Maxarius', 马克萨留斯: 'Maxarius', 麦萨留斯: 'Maxarius',
+        阿瓦留斯: 'Avarius', 亚瓦留斯: 'Avarius',
+        维纳留斯: 'Venarius', 薇纳留斯: 'Venarius',
       };
       const lines = [`Carved to glorify ${n} new faithful converted by High Templar ${rawName ? (map[rawName] ?? 'Dominus') : 'Dominus'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Templars');
@@ -1394,10 +1448,13 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^(?:用|铸造|委托铸造)\s*(\d+)\s*枚(?:金币|硬币)以?纪念(卡迪罗|维多里奥|维克塔里奥|卡斯皮罗|奇塔斯)(\s+范围[内中]的天赋被永恒帝国(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^(?:用|铸造|委托铸造)了?\s*(\d+)\s*枚(?:金币|硬币)(?:以|来)?纪念(卡迪罗|卡帝罗|维多里奥|维克塔里奥|维塔里奥|卡斯皮罗|卡斯皮洛|奇塔斯|切特斯|契图斯)(\s+范围[内中]的天赋被永恒帝国(?:征服|抑制))?[。.]?$/,
     toEn: (_, n, rawName, conq) => {
       const map: Record<string, string> = {
-        卡迪罗: 'Cadiro', 维多里奥: 'Victario', 维克塔里奥: 'Victario', 卡斯皮罗: 'Caspiro', 奇塔斯: 'Chitus',
+        卡迪罗: 'Cadiro', 卡帝罗: 'Cadiro',
+        维多里奥: 'Victario', 维克塔里奥: 'Victario', 维塔里奥: 'Victario',
+        卡斯皮罗: 'Caspiro', 卡斯皮洛: 'Caspiro',
+        奇塔斯: 'Chitus', 切特斯: 'Chitus', 契图斯: 'Chitus',
       };
       const lines = [`Commissioned ${n} coins to commemorate ${map[rawName] ?? 'Caspiro'}`];
       if (conq) lines.push('Passives in radius are Conquered by the Eternal Empire');
@@ -1405,11 +1462,11 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^征服\s*(\d+)\s*个受(特克罗德|特克罗|乌拉曼|古加尔|库尔加尔|库尔加|阿曼娜姆|阿曼纳姆|阿姆纳姆)奴役的灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
+    zhPattern: /^征服\s*(\d+)\s*个受(特克罗德|特克罗|泰克罗德|乌拉曼|尤拉曼|古加尔|库尔加尔|库尔加|阿曼娜姆|阿曼纳姆|阿姆纳姆)奴役的灵魂(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
     toEn: (_, n, rawName, conq) => {
       const map: Record<string, string> = {
-        特克罗德: 'Tecrod', 特克罗: 'Tecrod',
-        乌拉曼: 'Ulaman',
+        特克罗德: 'Tecrod', 特克罗: 'Tecrod', 泰克罗德: 'Tecrod',
+        乌拉曼: 'Ulaman', 尤拉曼: 'Ulaman',
         古加尔: 'Kurgal', 库尔加尔: 'Kurgal', 库尔加: 'Kurgal',
         阿曼娜姆: 'Amanamu', 阿曼纳姆: 'Amanamu', 阿姆纳姆: 'Amanamu',
       };
@@ -1419,12 +1476,28 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^将\s*(\d+)\s*个灵魂绑定于护符匣以供养佐拉斯(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
-    toEn: (_, n, conq) => {
+    zhPattern: /^将\s*(\d+)\s*个灵魂绑定于护符匣以供养(佐拉斯|索拉斯)(\s+(?:范围[内中]|受影响)的天赋被深渊(?:征服|抑制))?[。.]?$/,
+    toEn: (_, n, _name, conq) => {
       const lines = [`Binding ${n} souls to phylacteries to sustain Zorath`];
       if (conq) lines.push('Passives in radius are Conquered by the Abyss');
       return lines.join('\n');
     },
+  },
+  {
+    zhPattern: /^\+(\d+)\s*点?(?:贡品|贡礼)$/,
+    toEn: (_, n) => `+${n} to Tribute`,
+  },
+  {
+    zhPattern: /^(?:贡品|贡礼)\s*\+(\d+)$/,
+    toEn: (_, n) => `+${n} to Tribute`,
+  },
+  {
+    zhPattern: /^(?:贡品|贡礼)(提高|增加|降低|减少)\s*(\d+)%$/,
+    toEn: (_, dir, n) => `${n}% ${dir === '降低' || dir === '减少' ? 'reduced' : 'increased'} Tribute`,
+  },
+  {
+    zhPattern: /^\+(\d+)\s*点?(?:虔诚|奉献)$/,
+    toEn: (_, n) => `+${n} to Devotion`,
   },
   {
     zhPattern: /^仅限\s*[:：]\s*(\d+)\s*(?:历史|史实)$/,
@@ -3793,6 +3866,13 @@ export function normalizeStatLineToEn(rawLine: string): string {
   if (mEnSmallGrant) {
     return wrapBonded(`Small Passive Skills in Radius also grant ${normalizeStatLineToEn(mEnSmallGrant[1]!)}`);
   }
+  const mEnConqueredGrant = normalized.match(/^Conquered\s+(?:(Attribute|Small|Notable)\s+)?Passive Skills(?:\s+in Radius)?\s+also grant[: ]+(.+)$/i);
+  if (mEnConqueredGrant) {
+    const scopePrefix = mEnConqueredGrant[1]
+      ? `${mEnConqueredGrant[1].charAt(0).toUpperCase() + mEnConqueredGrant[1].slice(1).toLowerCase()} `
+      : '';
+    return wrapBonded(`Conquered ${scopePrefix}Passive Skills also grant ${normalizeStatLineToEn(mEnConqueredGrant[2]!.trim())}`);
+  }
   const mNotableGrant = normalized.match(/^范围内的?(?:核心|显赫)天赋同时提供\s*(.+)$/);
   if (mNotableGrant) {
     return wrapBonded(`Notable Passive Skills in Radius also grant ${normalizeStatLineToEn(mNotableGrant[1]!)}`);
@@ -3801,15 +3881,24 @@ export function normalizeStatLineToEn(rawLine: string): string {
   if (mSmallGrant) {
     return wrapBonded(`Small Passive Skills in Radius also grant ${normalizeStatLineToEn(mSmallGrant[1]!)}`);
   }
-  const mConqueredGrant = normalized.match(/^被(?:抑制|征服)的(属性|小型?|核心|显赫)天赋(?:技能)?(?:还会|同时)提供\s*(.+)$/);
+  const mConqueredGrant = normalized.match(/^被(?:抑制|征服)的(?:(属性|小型?|核心|显赫))?天赋(?:技能)?(?:还会|同时)提供[:： ]*(.+)$/);
   if (mConqueredGrant) {
-    const scope =
-      mConqueredGrant[1] === '属性'
-        ? 'Attribute'
+    const scope = !mConqueredGrant[1]
+      ? ''
+      : mConqueredGrant[1] === '属性'
+        ? 'Attribute '
         : mConqueredGrant[1] === '核心' || mConqueredGrant[1] === '显赫'
-          ? 'Notable'
-          : 'Small';
-    return wrapBonded(`Conquered ${scope} Passive Skills also grant ${normalizeStatLineToEn(mConqueredGrant[2]!)}`);
+          ? 'Notable '
+          : 'Small ';
+    return wrapBonded(`Conquered ${scope}Passive Skills also grant ${normalizeStatLineToEn(mConqueredGrant[2]!.trim())}`);
+  }
+  const mPerTributeLead = normalized.match(/^每(?:有)?\s*(\d+)\s*点?(?:贡品|贡礼)[，,\s]*(?:使)?(.+)$/);
+  if (mPerTributeLead) {
+    return wrapBonded(`${normalizeStatLineToEn(mPerTributeLead[2]!.trim())} per ${mPerTributeLead[1]} Tribute`);
+  }
+  const mPerTributeTail = normalized.match(/^(.+?)[，,\s]+每(?:有)?\s*(\d+)\s*点?(?:贡品|贡礼)$/);
+  if (mPerTributeTail) {
+    return wrapBonded(`${normalizeStatLineToEn(mPerTributeTail[1]!.trim())} per ${mPerTributeTail[2]} Tribute`);
   }
   const mNotableEff = normalized.match(/^范围内的核心天赋效果(?:提高|增加)\s*(\d+)%$/);
   if (mNotableEff) {

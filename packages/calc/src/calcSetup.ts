@@ -95,7 +95,7 @@ export interface CalcSetupResult {
 
 export function runCalcSetup(build: Build): CalcSetupResult {
   let {
-    allAllocatedNodeDefs, cantUseBodyArmour, offWeaponSlot, mainWeaponResolved,
+    allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet, offWeaponSlot, mainWeaponResolved,
     mainFitsOneHand, db, refreshPoe2ItemRunesFromDataset, expandPoe2LocalRunes,
     isInitialMainUnarmedConcoction, cfg, allJewelItems, poe2RunesDataset,
     initialMainGroup, activeTreeNodes, tree, classDef,
@@ -115,7 +115,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     shieldLocalEs, slotAttrReqs, beltCharmSlots, corruptedEquippedCount,
     uniqueGearResult, preUniqueRes, nightgripWardChaosPct,
   } = collectSetupEquipment({
-    build, allAllocatedNodeDefs, cantUseBodyArmour, offWeaponSlot,
+    build, allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet, offWeaponSlot,
     mainWeaponResolved, mainFitsOneHand, db, refreshPoe2ItemRunesFromDataset,
     expandPoe2LocalRunes, isInitialMainUnarmedConcoction, cfg, allJewelItems,
     poe2RunesDataset, initialMainGroup, activeTreeNodes, tree,
@@ -1727,6 +1727,38 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       int: classDef.baseInt,
     });
     evaluateAttributesTwoPass(db);
+  }
+
+  // Upstream PoB 1 CalcSetup.lua:90 & CalcPerform.lua:873-883: self-Blind (`You are Blind` / `conditionBlinded`)
+  // sets `Condition:Blinded` and applies `-20% MORE` Accuracy & Evasion (scaled by `BlindEffect` / `BuffEffectOnSelf`).
+  if (cfg.rawInputs?.conditionLeeching === true || cfg.rawInputs?.conditionLeechingLife === true) {
+    db.setCondition('Leeching', true);
+    if (cfg.rawInputs?.conditionLeechingLife === true) {
+      db.setCondition('LeechingLife', true);
+    }
+  }
+  const cannotBeBlinded =
+    db.flag(['CannotBeBlinded', 'Condition:CannotBeBlinded', 'BlindImmune']) ||
+    cfg.rawInputs?.conditionCannotBeBlinded === true;
+  if (cannotBeBlinded) {
+    db.setCondition('CannotBeBlinded', true);
+  } else if (
+    cfg.rawInputs?.conditionBlinded === true ||
+    db.flag('Blind') ||
+    db.flag('Condition:Blinded') ||
+    Boolean(db.getEvalContext().conditions.Blinded)
+  ) {
+    db.setCondition('Blinded', true);
+    if (!db.flag('UnaffectedByBlind')) {
+      let blindEffect = 1 + db.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) / 100;
+      const blindOverride = db.override('BlindEffect');
+      if (blindOverride !== null) {
+        blindEffect = Math.min(blindOverride / 100, blindEffect);
+      }
+      const penalty = Math.floor(-20 * blindEffect);
+      db.addMod({ name: 'Accuracy', type: 'MORE', value: penalty, flags: 0, keywordFlags: 0, source: 'Blind' });
+      db.addMod({ name: 'Evasion', type: 'MORE', value: penalty, flags: 0, keywordFlags: 0, source: 'Blind' });
+    }
   }
 
   return {
