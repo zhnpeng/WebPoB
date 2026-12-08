@@ -60,6 +60,15 @@ import {
   resolvePoe2PortraitFile,
   type AscendancyArtManifest,
 } from '../utils/ascendancyArt';
+import { loadAnointRecipes, type AnointRecipes } from '../utils/anointPlanner';
+import { AnointRecipeChips } from './AnointRecipeChips';
+import {
+  getLoadedTreeNodeSprites,
+  loadTreeNodeSprites,
+  resolveNodeSpriteDrawPlan,
+  type NodeVisualState,
+  type TreeNodeSpriteManifest,
+} from '../utils/treeNodeSprites';
 
 import { ErrorBoundary } from './ErrorBoundary';
 import { collectCanonicalSpecNodeSet, computeTreeSpecNodeDiff, resolveTreeSpecCompareIndex } from '../utils/treeSpecCompare';
@@ -212,7 +221,14 @@ export function PassiveTreeCanvas() {
   const closeSpecManager = useCallback(() => setSpecManagerOpen(false), []);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [artManifest, setArtManifest] = useState<AscendancyArtManifest | null>(null);
+  const [nodeSprites, setNodeSprites] = useState<TreeNodeSpriteManifest | null>(() =>
+    getLoadedTreeNodeSprites(build.game),
+  );
+  const [anointRecipes, setAnointRecipes] = useState<AnointRecipes>({});
   const [artTick, setArtTick] = useState(0);
+  const triggerArtRepaint = useCallback(() => {
+    setArtTick((n) => n + 1);
+  }, []);
   const cameraAnimRef = useRef<number | null>(null);
   const initialTreeSpecIdx = Math.max(
     0,
@@ -245,6 +261,26 @@ export function PassiveTreeCanvas() {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const cached = getLoadedTreeNodeSprites(build.game);
+    setNodeSprites(cached);
+    void loadTreeNodeSprites(build.game, triggerArtRepaint).then((m) => {
+      if (alive && m) setNodeSprites(m);
+    });
+    setAnointRecipes({});
+    void loadAnointRecipes(build.game)
+      .then((recipes) => {
+        if (alive && recipes) setAnointRecipes(recipes);
+      })
+      .catch(() => {
+        /* anoint recipes are optional tooltip metadata */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [build.game, triggerArtRepaint]);
 
   const treeSpecs = useMemo(
     () => (build.treeSpecs && build.treeSpecs.length > 0 ? build.treeSpecs : [build.tree]),
@@ -748,6 +784,41 @@ export function PassiveTreeCanvas() {
     () => new Set(build.tree.weaponSet2NodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id))),
     [build.tree.weaponSet2NodeIds, tree],
   );
+
+  // Nodes directly adjacent to any allocated passive (receive GGG official bronze "canAllocate" frame).
+  const canAllocateSet = useMemo(() => {
+    const out = new Set<number>();
+    const allocatedAll = new Set<number>([...sharedSet, ...set1Set, ...set2Set]);
+    for (const id of allocatedAll) {
+      const node = tree.nodes[id];
+      if (!node) continue;
+      for (const adjId of node.adjacent) {
+        const canonical = resolveCanonicalPassiveNodeId(tree, adjId);
+        if (!allocatedAll.has(canonical)) out.add(canonical);
+      }
+    }
+    return out;
+  }, [sharedSet, set1Set, set2Set, tree]);
+
+  // PoE 1 Mastery nodes whose cluster has at least one allocated notable (receive lit "masteryConnected" icon).
+  const connectedMasterySet = useMemo(() => {
+    const out = new Set<number>();
+    if (build.game !== 'poe1') return out;
+    const allocatedGroups = new Set<number>();
+    for (const id of sharedSet) {
+      const node = tree.nodes[id];
+      if (node && node.kind === 'notable' && node.group !== undefined) {
+        allocatedGroups.add(node.group);
+      }
+    }
+    if (allocatedGroups.size === 0) return out;
+    for (const node of visibleNodes) {
+      if (node.kind === 'mastery' && node.group !== undefined && allocatedGroups.has(node.group)) {
+        out.add(node.id);
+      }
+    }
+    return out;
+  }, [build.game, sharedSet, tree, visibleNodes]);
 
   const cancelCameraAnimation = useCallback(() => {
     if (cameraAnimRef.current !== null) {
@@ -1842,41 +1913,6 @@ export function PassiveTreeCanvas() {
       const isSearchHit = matchedSearchIds.has(node.id);
       const isJumpHighlighted = highlightedNodeId === node.id;
       const timelessAnn = timelessAnnotations.get(node.id);
-      if (timelessAnn) {
-        const isReplace = timelessAnn.mode === 'replace';
-        const haloR = r + 10 * (isOfficialFull ? 2 : 1);
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, haloR, 0, Math.PI * 2);
-        ctx.fillStyle = isReplace ? 'rgba(192, 132, 252, 0.16)' : 'rgba(251, 191, 36, 0.14)';
-        ctx.fill();
-        ctx.strokeStyle = isReplace ? 'rgba(192, 132, 252, 0.82)' : 'rgba(251, 191, 36, 0.82)';
-        ctx.lineWidth = Math.max(3, 1.6 * invZoom);
-        ctx.stroke();
-
-        // Subtle corner diamond spark indicating Timeless Jewel transformation
-        const dx = node.x + r * 0.82;
-        const dy = node.y - r * 0.82;
-        const dSize = Math.max(5, r * 0.28);
-        ctx.beginPath();
-        ctx.moveTo(dx, dy - dSize);
-        ctx.lineTo(dx + dSize, dy);
-        ctx.lineTo(dx, dy + dSize);
-        ctx.lineTo(dx - dSize, dy);
-        ctx.closePath();
-        ctx.fillStyle = isReplace ? '#e9d5ff' : '#fde68a';
-        ctx.fill();
-        ctx.strokeStyle = isReplace ? '#7e22ce' : '#b45309';
-        ctx.lineWidth = Math.max(1.5, 0.9 * invZoom);
-        ctx.stroke();
-      }
-      if (build.tree.nodeOverrides?.[node.id]) {
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r + 12 * (isOfficialFull ? 2 : 1), 0, Math.PI * 2);
-        ctx.strokeStyle = /Runegraft/.test(build.tree.nodeOverrides[node.id]!.name ?? '') ? '#c084fc' : '#2dd4bf';
-        ctx.lineWidth = Math.max(4, 2 * invZoom);
-        ctx.stroke();
-      }
-
       // Persistent cyan highlight ring for Quick-Jump Drawer selections
       if (isJumpHighlighted) {
         ctx.beginPath();
@@ -1946,122 +1982,298 @@ export function PassiveTreeCanvas() {
         }
       }
 
-      // Node shape
-      ctx.beginPath();
-      if (node.kind === 'jewel') {
-        // Hexagonal jewel socket
-        for (let i = 0; i < 6; i++) {
-          const ang = (Math.PI / 3) * i - Math.PI / 6;
-          const px = node.x + r * Math.cos(ang);
-          const py = node.y + r * Math.sin(ang);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-      } else {
-        ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
-      }
+      // Official GGG Sprite & Metallic Frame Rendering (with seamless vector fallback when loading or ultra-zoomed-out)
+      const isAllocatedNode = isShared || isSet1 || isSet2 || isMasteryChosen;
+      const visualState: NodeVisualState = isAllocatedNode
+        ? 'allocated'
+        : canAllocateSet.has(node.id) || isPreview || isHovered
+          ? 'canAllocate'
+          : 'unallocated';
+      const socketedJewelItem =
+        node.kind === 'jewel' && build.tree.socketedJewels?.[node.id]
+          ? build.items[build.tree.socketedJewels[node.id]!] ?? null
+          : null;
+      const useOfficialSprites = isOfficialFull && r * camera.zoom >= 2.2;
+      const spritePlan = useOfficialSprites
+        ? resolveNodeSpriteDrawPlan({
+            manifest: nodeSprites,
+            treeVersion: tree.version,
+            replaced: timelessAnn?.mode === 'replace' || Boolean(build.tree.nodeOverrides?.[node.id]),
+            node,
+            state: visualState,
+            masteryConnected: connectedMasterySet.has(node.id),
+            socketedJewel: socketedJewelItem,
+            onSheetReady: triggerArtRepaint,
+          })
+        : null;
 
-      if (isShared || isMasteryChosen) {
-        if (node.ascendancyId) {
-          // Bright outer golden halo so allocated Ascendancy nodes stand out vividly over artwork
+      if (spritePlan) {
+        if (isShared && node.ascendancyId) {
+          // Subtle outer golden glow so allocated Ascendancy nodes stand out vividly over artwork
           ctx.save();
           ctx.beginPath();
-          ctx.arc(node.x, node.y, r + 14 * (isOfficialFull ? 1.8 : 0.6), 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+          ctx.arc(node.x, node.y, r * 1.48, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
           ctx.fill();
-          ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
-          ctx.lineWidth = Math.max(4, 1.8 * invZoom);
-          ctx.stroke();
           ctx.restore();
+        }
+
+        if (node.kind === 'mastery' && spritePlan.icon) {
+          const ic = spritePlan.icon;
+          const mSize = 2 * r * spritePlan.iconRadiusScale;
+          ctx.drawImage(ic.image, ic.sx, ic.sy, ic.sw, ic.sh, node.x - mSize / 2, node.y - mSize / 2, mSize, mSize);
+          if (isMasteryChosen || isHovered) {
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, mSize * 0.46, 0, Math.PI * 2);
+            ctx.strokeStyle = isMasteryChosen ? 'rgba(56, 189, 248, 0.85)' : 'rgba(243, 204, 130, 0.78)';
+            ctx.lineWidth = Math.max(5, 1.8 * invZoom);
+            ctx.stroke();
+          }
+        } else if (node.kind === 'jewel') {
+          if (spritePlan.frame) {
+            const fr = spritePlan.frame;
+            const fw = 2 * r * spritePlan.frameDiameterScale;
+            const fh = fw * (fr.sh / fr.sw);
+            ctx.drawImage(fr.image, fr.sx, fr.sy, fr.sw, fr.sh, node.x - fw / 2, node.y - fh / 2, fw, fh);
+          }
+          if (spritePlan.jewel) {
+            const jw = 2 * r * spritePlan.jewelDiameterScale;
+            const jh = jw * (spritePlan.jewel.sh / spritePlan.jewel.sw);
+            ctx.drawImage(
+              spritePlan.jewel.image,
+              spritePlan.jewel.sx,
+              spritePlan.jewel.sy,
+              spritePlan.jewel.sw,
+              spritePlan.jewel.sh,
+              node.x - jw / 2,
+              node.y - jh / 2,
+              jw,
+              jh,
+            );
+          } else if (socketedJewelItem) {
+            const isCluster = isClusterJewelItem(socketedJewelItem);
+            const d = r * 0.62;
+            ctx.beginPath();
+            ctx.moveTo(node.x, node.y - d);
+            ctx.lineTo(node.x + d, node.y);
+            ctx.lineTo(node.x, node.y + d);
+            ctx.lineTo(node.x - d, node.y);
+            ctx.closePath();
+            ctx.fillStyle = isCluster ? '#fbbf24' : '#34d399';
+            ctx.fill();
+            ctx.strokeStyle = isCluster ? '#fef08a' : '#a7f3d0';
+            ctx.lineWidth = Math.max(3, 1.2 * invZoom);
+            ctx.stroke();
+          }
+        } else {
+          // Small / Notable / Keystone / Ascendancy: dark circular backing -> clipped icon -> official metallic frame
+          const iconR = r * spritePlan.iconRadiusScale;
           ctx.beginPath();
+          ctx.arc(node.x, node.y, iconR, 0, Math.PI * 2);
+          ctx.fillStyle = '#0b0f19';
+          ctx.fill();
+
+          if (spritePlan.icon) {
+            const ic = spritePlan.icon;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, iconR, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.drawImage(ic.image, ic.sx, ic.sy, ic.sw, ic.sh, node.x - iconR, node.y - iconR, 2 * iconR, 2 * iconR);
+            const isInactiveWeaponSet =
+              (isSet1 && build.activeWeaponSet === 2) || (isSet2 && build.activeWeaponSet !== 2);
+            if (isInactiveWeaponSet) {
+              ctx.fillStyle = 'rgba(10, 14, 24, 0.48)';
+              ctx.fillRect(node.x - iconR, node.y - iconR, 2 * iconR, 2 * iconR);
+            }
+            ctx.restore();
+          }
+
+          if (spritePlan.frame) {
+            const fr = spritePlan.frame;
+            const fw = 2 * r * spritePlan.frameDiameterScale;
+            const fh = fw * (fr.sh / fr.sw);
+            ctx.drawImage(fr.image, fr.sx, fr.sy, fr.sw, fr.sh, node.x - fw / 2, node.y - fh / 2, fw, fh);
+          }
+        }
+
+        // Preserve unmistakable semantic rings for PoE 2 Weapon Set 1 / Set 2, hover, and path preview
+        if (isSet1 || isSet2) {
+          const active = isSet1 ? build.activeWeaponSet !== 2 : build.activeWeaponSet === 2;
+          const accentR = r * (spritePlan.frameDiameterScale * 0.52);
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, accentR, 0, Math.PI * 2);
+          ctx.strokeStyle = isSet1
+            ? active
+              ? '#22d3ee'
+              : 'rgba(34, 211, 238, 0.38)'
+            : active
+              ? '#e879f9'
+              : 'rgba(232, 121, 249, 0.38)';
+          ctx.lineWidth = Math.max(7, (active ? 2.2 : 1.3) * invZoom);
+          ctx.stroke();
+        } else if (isPreview || isHovered) {
+          const accentR = r * (spritePlan.frameDiameterScale * 0.52);
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, accentR, 0, Math.PI * 2);
+          ctx.strokeStyle = isPreview ? 'rgba(251, 191, 36, 0.92)' : 'rgba(243, 204, 130, 0.85)';
+          ctx.lineWidth = Math.max(6, (isPreview ? 2.1 : 1.7) * invZoom);
+          ctx.stroke();
+        }
+      } else {
+        // Fallback crisp vector node rendering (used before sprites finish loading, for class starts, or ultra-zoom-out)
+        ctx.beginPath();
+        if (node.kind === 'jewel') {
+          // Hexagonal jewel socket
+          for (let i = 0; i < 6; i++) {
+            const ang = (Math.PI / 3) * i - Math.PI / 6;
+            const px = node.x + r * Math.cos(ang);
+            const py = node.y + r * Math.sin(ang);
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+        } else {
           ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
         }
-        ctx.fillStyle =
-          node.kind === 'keystone'
-            ? '#7c2d12'
-            : node.kind === 'mastery'
-              ? '#1e3a5f'
-              : node.kind === 'notable'
-                ? '#5c4119'
-                : '#3e3018';
-        ctx.strokeStyle = isMasteryChosen ? '#38bdf8' : node.ascendancyId ? '#fcd34d' : '#f3cc82';
-        ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (node.ascendancyId ? 2.8 : 2.2) * invZoom);
-      } else if (isSet1) {
-        const active = build.activeWeaponSet !== 2;
-        ctx.fillStyle = active ? '#0e3a4c' : 'rgba(14, 58, 76, 0.4)';
-        ctx.strokeStyle = active ? '#22d3ee' : 'rgba(34, 211, 238, 0.35)';
-        ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (active ? 2.4 : 1.5) * invZoom);
-      } else if (isSet2) {
-        const active = build.activeWeaponSet === 2;
-        ctx.fillStyle = active ? '#4a124f' : 'rgba(74, 18, 79, 0.4)';
-        ctx.strokeStyle = active ? '#e879f9' : 'rgba(232, 121, 249, 0.35)';
-        ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (active ? 2.4 : 1.5) * invZoom);
-      } else if (isPreview) {
-        ctx.fillStyle = '#332812';
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = Math.max(isOfficialFull ? 9 : 2.5, 2 * invZoom);
-      } else {
-        ctx.fillStyle =
-          node.kind === 'keystone'
-            ? '#22182b'
-            : node.kind === 'mastery'
-              ? '#12192b'
-              : node.kind === 'jewel'
-                ? '#0f2220'
+
+        if (isShared || isMasteryChosen) {
+          if (node.ascendancyId) {
+            // Bright outer golden halo so allocated Ascendancy nodes stand out vividly over artwork
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, r + 14 * (isOfficialFull ? 1.8 : 0.6), 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+            ctx.lineWidth = Math.max(4, 1.8 * invZoom);
+            ctx.stroke();
+            ctx.restore();
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
+          }
+          ctx.fillStyle =
+            node.kind === 'keystone'
+              ? '#7c2d12'
+              : node.kind === 'mastery'
+                ? '#1e3a5f'
                 : node.kind === 'notable'
-                  ? '#1a2033'
-                  : '#111520';
-        ctx.strokeStyle = isHovered
-          ? '#f3cc82'
-          : node.kind === 'keystone'
-            ? '#a3773c'
-            : node.kind === 'notable'
-              ? '#5c6687'
-              : node.kind === 'jewel'
-                ? '#2f7a71'
-                : node.kind === 'mastery'
-                  ? '#385780'
-                  : '#323a52';
-        ctx.lineWidth = Math.max(isOfficialFull ? 6 : 1.8, (isHovered ? 2.5 : 1.4) * invZoom);
+                  ? '#5c4119'
+                  : '#3e3018';
+          ctx.strokeStyle = isMasteryChosen ? '#38bdf8' : node.ascendancyId ? '#fcd34d' : '#f3cc82';
+          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (node.ascendancyId ? 2.8 : 2.2) * invZoom);
+        } else if (isSet1) {
+          const active = build.activeWeaponSet !== 2;
+          ctx.fillStyle = active ? '#0e3a4c' : 'rgba(14, 58, 76, 0.4)';
+          ctx.strokeStyle = active ? '#22d3ee' : 'rgba(34, 211, 238, 0.35)';
+          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (active ? 2.4 : 1.5) * invZoom);
+        } else if (isSet2) {
+          const active = build.activeWeaponSet === 2;
+          ctx.fillStyle = active ? '#4a124f' : 'rgba(74, 18, 79, 0.4)';
+          ctx.strokeStyle = active ? '#e879f9' : 'rgba(232, 121, 249, 0.35)';
+          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (active ? 2.4 : 1.5) * invZoom);
+        } else if (isPreview) {
+          ctx.fillStyle = '#332812';
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = Math.max(isOfficialFull ? 9 : 2.5, 2 * invZoom);
+        } else {
+          ctx.fillStyle =
+            node.kind === 'keystone'
+              ? '#22182b'
+              : node.kind === 'mastery'
+                ? '#12192b'
+                : node.kind === 'jewel'
+                  ? '#0f2220'
+                  : node.kind === 'notable'
+                    ? '#1a2033'
+                    : '#111520';
+          ctx.strokeStyle = isHovered
+            ? '#f3cc82'
+            : node.kind === 'keystone'
+              ? '#a3773c'
+              : node.kind === 'notable'
+                ? '#5c6687'
+                : node.kind === 'jewel'
+                  ? '#2f7a71'
+                  : node.kind === 'mastery'
+                    ? '#385780'
+                    : '#323a52';
+          ctx.lineWidth = Math.max(isOfficialFull ? 6 : 1.8, (isHovered ? 2.5 : 1.4) * invZoom);
+        }
+
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner emblem for Keystone / Notable / Mastery / Start
+        if (node.kind === 'keystone') {
+          const d = r * 0.45;
+          ctx.beginPath();
+          ctx.moveTo(node.x, node.y - d);
+          ctx.lineTo(node.x + d, node.y);
+          ctx.lineTo(node.x, node.y + d);
+          ctx.lineTo(node.x - d, node.y);
+          ctx.closePath();
+          ctx.fillStyle = isShared ? '#fbbf24' : '#9c7134';
+          ctx.fill();
+        } else if (node.kind === 'mastery') {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r * 0.35, 0, Math.PI * 2);
+          ctx.fillStyle = isMasteryChosen ? '#38bdf8' : '#3a5d8a';
+          ctx.fill();
+        } else if (node.kind === 'jewel' && socketedJewelItem) {
+          const isCluster = isClusterJewelItem(socketedJewelItem);
+          const d = r * 0.56;
+          ctx.beginPath();
+          ctx.moveTo(node.x, node.y - d);
+          ctx.lineTo(node.x + d, node.y);
+          ctx.lineTo(node.x, node.y + d);
+          ctx.lineTo(node.x - d, node.y);
+          ctx.closePath();
+          ctx.fillStyle = isCluster ? '#fbbf24' : '#34d399';
+          ctx.fill();
+        } else if (node.kind === 'notable' || node.kind === 'start') {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r * 0.38, 0, Math.PI * 2);
+          ctx.fillStyle = isShared ? '#f3cc82' : isSet1 ? '#22d3ee' : isSet2 ? '#e879f9' : '#4a5575';
+          ctx.fill();
+        }
       }
 
-      ctx.fill();
-      ctx.stroke();
+      // Transformation markers stay above the official artwork and outside its frame.
+      const visualRadius = r * (spritePlan?.frame ? spritePlan.frameDiameterScale : 1);
+      if (timelessAnn) {
+        const isReplace = timelessAnn.mode === 'replace';
+        const haloR = visualRadius + 10 * (isOfficialFull ? 2 : 1);
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, haloR, 0, Math.PI * 2);
+        ctx.fillStyle = isReplace ? 'rgba(192, 132, 252, 0.16)' : 'rgba(251, 191, 36, 0.14)';
+        ctx.fill();
+        ctx.strokeStyle = isReplace ? 'rgba(192, 132, 252, 0.82)' : 'rgba(251, 191, 36, 0.82)';
+        ctx.lineWidth = Math.max(3, 1.6 * invZoom);
+        ctx.stroke();
 
-      // Inner emblem for Keystone / Notable / Mastery / Start
-      if (node.kind === 'keystone') {
-        const d = r * 0.45;
+        // Subtle corner diamond spark indicating Timeless Jewel transformation
+        const dx = node.x + visualRadius * 0.82;
+        const dy = node.y - visualRadius * 0.82;
+        const dSize = Math.max(5, r * 0.28);
         ctx.beginPath();
-        ctx.moveTo(node.x, node.y - d);
-        ctx.lineTo(node.x + d, node.y);
-        ctx.lineTo(node.x, node.y + d);
-        ctx.lineTo(node.x - d, node.y);
+        ctx.moveTo(dx, dy - dSize);
+        ctx.lineTo(dx + dSize, dy);
+        ctx.lineTo(dx, dy + dSize);
+        ctx.lineTo(dx - dSize, dy);
         ctx.closePath();
-        ctx.fillStyle = isShared ? '#fbbf24' : '#9c7134';
+        ctx.fillStyle = isReplace ? '#e9d5ff' : '#fde68a';
         ctx.fill();
-      } else if (node.kind === 'mastery') {
+        ctx.strokeStyle = isReplace ? '#7e22ce' : '#b45309';
+        ctx.lineWidth = Math.max(1.5, 0.9 * invZoom);
+        ctx.stroke();
+      }
+      if (build.tree.nodeOverrides?.[node.id]) {
         ctx.beginPath();
-        ctx.arc(node.x, node.y, r * 0.35, 0, Math.PI * 2);
-        ctx.fillStyle = isMasteryChosen ? '#38bdf8' : '#3a5d8a';
-        ctx.fill();
-      } else if (node.kind === 'jewel' && build.tree.socketedJewels?.[node.id]) {
-        const sockItem = build.items[build.tree.socketedJewels[node.id]!];
-        const isCluster = isClusterJewelItem(sockItem);
-        const d = r * 0.56;
-        ctx.beginPath();
-        ctx.moveTo(node.x, node.y - d);
-        ctx.lineTo(node.x + d, node.y);
-        ctx.lineTo(node.x, node.y + d);
-        ctx.lineTo(node.x - d, node.y);
-        ctx.closePath();
-        ctx.fillStyle = isCluster ? '#fbbf24' : '#34d399';
-        ctx.fill();
-      } else if (node.kind === 'notable' || node.kind === 'start') {
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r * 0.38, 0, Math.PI * 2);
-        ctx.fillStyle = isShared ? '#f3cc82' : isSet1 ? '#22d3ee' : isSet2 ? '#e879f9' : '#4a5575';
-        ctx.fill();
+        ctx.arc(node.x, node.y, visualRadius + 12 * (isOfficialFull ? 2 : 1), 0, Math.PI * 2);
+        ctx.strokeStyle = /Runegraft/.test(build.tree.nodeOverrides[node.id]!.name ?? '') ? '#c084fc' : '#2dd4bf';
+        ctx.lineWidth = Math.max(4, 2 * invZoom);
+        ctx.stroke();
       }
 
       // LOD Text Labels
@@ -2078,10 +2290,13 @@ export function PassiveTreeCanvas() {
         const fontPx = Math.round(
           (node.kind === 'keystone' || node.kind === 'start' ? 12.5 : 11) * invZoom,
         );
+        const labelRadius = spritePlan?.frame ? r * spritePlan.frameDiameterScale : r;
         pendingLabels.push({
-          text: localizeText(node.name, locale),
+          text: timelessAnn?.mode === 'replace'
+            ? formatTimelessNewName(timelessAnn) ?? localizeText(node.name, locale)
+            : localizeText(node.name, locale),
           x: node.x,
-          y: node.y + r + 4 * invZoom,
+          y: node.y + labelRadius + 4 * invZoom,
           font: `${node.kind === 'keystone' || node.kind === 'start' ? '700' : '600'} ${fontPx}px sans-serif`,
           fillStyle:
             isShared || isSet1 || isSet2 || isHovered || isSearchHit || isJumpHighlighted
@@ -2274,6 +2489,8 @@ export function PassiveTreeCanvas() {
     sharedSet,
     set1Set,
     set2Set,
+    canAllocateSet,
+    connectedMasterySet,
     previewPathSet,
     hoveredNodeId,
     matchedSearchIds,
@@ -2281,6 +2498,7 @@ export function PassiveTreeCanvas() {
     build.classId,
     build.ascendancyId,
     build.secondaryAscendancyId,
+    build.items,
     build.tree.nodeOverrides,
     build.activeWeaponSet,
     build.tree.masteryEffects,
@@ -2292,7 +2510,9 @@ export function PassiveTreeCanvas() {
     secondaryAscendancyCenter,
     bloodlineDef,
     artManifest,
+    nodeSprites,
     artTick,
+    triggerArtRepaint,
     clusterSubGraphs,
     hoveredClusterNode,
     heatmapEnabled,
@@ -4659,6 +4879,26 @@ export function PassiveTreeCanvas() {
                 ))}
               </div>
             )}
+
+            {hoveredNode.kind === 'notable' && anointRecipes[String(hoveredNode.id)] && (
+              <div
+                data-testid="tree-node-anoint-recipe"
+                className="mt-2 pt-2 border-t border-[#262d40] space-y-1"
+              >
+                <div className="text-[10px] font-semibold text-amber-300/90">
+                  {build.game === 'poe2'
+                    ? uiText(locale, '涂油配方（精炼情绪）', 'Anoint Recipe (Distilled Emotions)', '塗油配方（精煉情緒）')
+                    : uiText(locale, '涂油配方（圣油）', 'Anoint Recipe (Oils)', '塗油配方（聖油）')}
+                </div>
+                <AnointRecipeChips
+                  recipe={anointRecipes[String(hoveredNode.id)]!}
+                  locale={locale}
+                  sprites={nodeSprites}
+                  iconSize={16}
+                  compact
+                />
+              </div>
+            )}
           </div>
 
           {hoveredPower && (
@@ -4841,6 +5081,25 @@ export function PassiveTreeCanvas() {
                     </div>
                   )}
                 </>
+              )}
+              {mobileInspectedNode.kind === 'notable' && anointRecipes[String(mobileInspectedNode.id)] && (
+                <div
+                  data-testid="mobile-node-anoint-recipe"
+                  className="mt-1.5 pt-1.5 border-t border-[#262d40] space-y-1"
+                >
+                  <div className="text-[10px] font-semibold text-amber-300/90">
+                    {build.game === 'poe2'
+                      ? uiText(locale, '涂油配方（精炼情绪）', 'Anoint Recipe (Distilled Emotions)', '塗油配方（精煉情緒）')
+                      : uiText(locale, '涂油配方（圣油）', 'Anoint Recipe (Oils)', '塗油配方（聖油）')}
+                  </div>
+                  <AnointRecipeChips
+                    recipe={anointRecipes[String(mobileInspectedNode.id)]!}
+                    locale={locale}
+                    sprites={nodeSprites}
+                    iconSize={16}
+                    compact
+                  />
+                </div>
               )}
             </div>
           </div>
