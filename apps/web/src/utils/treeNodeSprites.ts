@@ -1,0 +1,271 @@
+import type { GameId, Item, PassiveNode } from '@webpob/core';
+import { fetchVersionedDataJson, loadDataManifest } from '@webpob/data';
+import { getCachedArtImage } from './ascendancyArt';
+
+export interface SpriteRect {
+  s: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface TreeNodeSpriteManifest {
+  schemaVersion: 1;
+  game: GameId;
+  treeVersion: string;
+  sheets: Record<string, string>;
+  activeIcons: Record<string, SpriteRect>;
+  inactiveIcons: Record<string, SpriteRect>;
+  nodeIcons: Record<string, string>;
+  masteryIcons?: Record<string, { i: string; c: string; a: string }>;
+  frames: Record<string, SpriteRect>;
+  jewelArt?: Record<string, SpriteRect>;
+}
+
+export type NodeVisualState = 'allocated' | 'canAllocate' | 'unallocated';
+
+export interface SpriteDrawSlice {
+  image: HTMLImageElement;
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+}
+
+export interface NodeSpriteDrawPlan {
+  icon?: SpriteDrawSlice;
+  frame?: SpriteDrawSlice;
+  jewel?: SpriteDrawSlice;
+  iconRadiusScale: number;
+  frameDiameterScale: number;
+  jewelDiameterScale: number;
+}
+
+const manifestCache = new Map<GameId, TreeNodeSpriteManifest | null>();
+const manifestPromises = new Map<GameId, Promise<TreeNodeSpriteManifest | null>>();
+
+/**
+ * Lazily loads the game-specific official passive tree node sprite manifest (`sprites/<game>-tree-sprites.json`)
+ * and begins warming its sheet images via `getCachedArtImage` (CDN + hash + same-origin fallback).
+ */
+export function loadTreeNodeSprites(
+  game: GameId,
+  onSheetReady?: () => void,
+): Promise<TreeNodeSpriteManifest | null> {
+  const existing = manifestCache.get(game);
+  if (existing !== undefined) {
+    if (existing && onSheetReady) {
+      warmManifestSheets(existing, onSheetReady);
+    }
+    return Promise.resolve(existing);
+  }
+  let task = manifestPromises.get(game);
+  if (!task) {
+    const file = `sprites/${game}-tree-sprites.json`;
+    task = loadDataManifest('/data')
+      .then((manifest) => fetchVersionedDataJson<TreeNodeSpriteManifest>('/data', file, manifest))
+      .then((data) => {
+        if (!data || data.schemaVersion !== 1 || !data.sheets || !data.frames) {
+          manifestCache.set(game, null);
+          return null;
+        }
+        manifestCache.set(game, data);
+        if (onSheetReady) warmManifestSheets(data, onSheetReady);
+        return data;
+      })
+      .catch(() => {
+        manifestCache.set(game, null);
+        return null;
+      });
+    manifestPromises.set(game, task);
+  }
+  return task;
+}
+
+export function getLoadedTreeNodeSprites(game: GameId): TreeNodeSpriteManifest | null {
+  return manifestCache.get(game) ?? null;
+}
+
+function warmManifestSheets(manifest: TreeNodeSpriteManifest, onLoad: () => void): void {
+  for (const relPath of Object.values(manifest.sheets)) {
+    if (!relPath) continue;
+    getCachedArtImage(`/data/${relPath}`, onLoad);
+  }
+}
+
+function resolveSlice(
+  manifest: TreeNodeSpriteManifest,
+  rect: SpriteRect | undefined,
+  onLoad?: () => void,
+): SpriteDrawSlice | undefined {
+  if (!rect) return undefined;
+  const relPath = manifest.sheets[rect.s];
+  if (!relPath) return undefined;
+  const img = getCachedArtImage(`/data/${relPath}`, onLoad);
+  if (!img) return undefined;
+  return { image: img, sx: rect.x, sy: rect.y, sw: rect.w, sh: rect.h };
+}
+
+/**
+ * Pure semantic frame key selector aligned with GGG official PoE 1 & PoE 2 passive tree overlays.
+ */
+export function resolveNodeFrameKey(
+  manifest: TreeNodeSpriteManifest,
+  node: Pick<PassiveNode, 'kind' | 'ascendancyId'>,
+  state: NodeVisualState,
+): string | null {
+  if (node.kind === 'start' || node.kind === 'mastery') return null;
+
+  if (node.ascendancyId) {
+    const tier = node.kind === 'notable' || node.kind === 'keystone' ? 'ascLarge' : 'ascSmall';
+    const perAsc = `${tier}:${node.ascendancyId}_${state}`;
+    if (manifest.frames[perAsc]) return perAsc;
+    const genericAsc = `${tier}_${state}`;
+    if (manifest.frames[genericAsc]) return genericAsc;
+  }
+
+  const baseTier =
+    node.kind === 'keystone'
+      ? 'keystone'
+      : node.kind === 'notable'
+        ? 'notable'
+        : node.kind === 'jewel'
+          ? 'jewel'
+          : 'normal';
+  const key = `${baseTier}_${state}`;
+  return manifest.frames[key] ? key : null;
+}
+
+/**
+ * Resolves the PoE 2 socketed jewel artwork key from an equipped jewel item's name / base name.
+ */
+export function resolveSocketedJewelArtKey(
+  manifest: TreeNodeSpriteManifest,
+  item?: Pick<Item, 'name' | 'baseName'> | null,
+): string | null {
+  if (!manifest.jewelArt || !item) return null;
+  const artMap = manifest.jewelArt;
+  const candidates = [item.name, item.baseName].filter((v): v is string => Boolean(v && v.trim()));
+  for (const raw of candidates) {
+    const trimmed = raw.trim();
+    if (artMap[trimmed]) return trimmed;
+    const lower = trimmed.toLowerCase();
+    for (const key of Object.keys(artMap)) {
+      if (key.toLowerCase() === lower) return key;
+    }
+  }
+  const combined = `${item.name ?? ''} ${item.baseName ?? ''}`.toLowerCase();
+  if (combined.includes('timeless')) {
+    return artMap['Timeless Jewel'] ? 'Timeless Jewel' : null;
+  }
+  for (const base of ['Time-Lost Diamond', 'Time-Lost Ruby', 'Time-Lost Emerald', 'Time-Lost Sapphire', 'Diamond', 'Ruby', 'Emerald', 'Sapphire']) {
+    if (combined.includes(base.toLowerCase()) && artMap[base]) return base;
+  }
+  return null;
+}
+
+/**
+ * Returns calibrated world-space scale multipliers so the circular clipped icon fills the exact
+ * inner aperture of the official metallic frame with zero gap and clean outer silhouette.
+ */
+export function getNodeSpriteScales(
+  game: GameId,
+  node: Pick<PassiveNode, 'kind' | 'ascendancyId'>,
+): { iconRadiusScale: number; frameDiameterScale: number; jewelDiameterScale: number } {
+  if (node.kind === 'mastery') {
+    return { iconRadiusScale: 1.18, frameDiameterScale: 1, jewelDiameterScale: 1 };
+  }
+  if (game === 'poe1') {
+    if (node.ascendancyId) {
+      return node.kind === 'notable' || node.kind === 'keystone'
+        ? { iconRadiusScale: 0.94, frameDiameterScale: 1.50, jewelDiameterScale: 1 }
+        : { iconRadiusScale: 0.94, frameDiameterScale: 1.46, jewelDiameterScale: 1 };
+    }
+    switch (node.kind) {
+      case 'keystone':
+        return { iconRadiusScale: 0.94, frameDiameterScale: 1.56, jewelDiameterScale: 1 };
+      case 'notable':
+        return { iconRadiusScale: 0.94, frameDiameterScale: 1.50, jewelDiameterScale: 1 };
+      case 'jewel':
+        return { iconRadiusScale: 0.90, frameDiameterScale: 1.38, jewelDiameterScale: 1 };
+      default:
+        return { iconRadiusScale: 0.94, frameDiameterScale: 1.44, jewelDiameterScale: 1 };
+    }
+  }
+  // PoE 2 calibrated to BC7 cropped frames (normal 102px, notable/jewel 151px, keystone 217px, asc 168/216px)
+  if (node.ascendancyId) {
+    return node.kind === 'notable' || node.kind === 'keystone'
+      ? { iconRadiusScale: 0.86, frameDiameterScale: 1.50, jewelDiameterScale: 1 }
+      : { iconRadiusScale: 0.86, frameDiameterScale: 1.44, jewelDiameterScale: 1 };
+  }
+  switch (node.kind) {
+    case 'keystone':
+      return { iconRadiusScale: 0.86, frameDiameterScale: 1.54, jewelDiameterScale: 1 };
+    case 'notable':
+      return { iconRadiusScale: 0.88, frameDiameterScale: 1.42, jewelDiameterScale: 1 };
+    case 'jewel':
+      return { iconRadiusScale: 0.86, frameDiameterScale: 1.34, jewelDiameterScale: 1.06 };
+    default:
+      return { iconRadiusScale: 0.88, frameDiameterScale: 1.36, jewelDiameterScale: 1 };
+  }
+}
+
+/**
+ * Resolves all ready-to-draw official sprite slices (icon + 3-state frame + optional socketed jewel)
+ * for a passive tree node. Returns `null` when sprites are not yet ready so the caller falls back cleanly.
+ */
+export function resolveNodeSpriteDrawPlan(params: {
+  manifest: TreeNodeSpriteManifest | null;
+  node: Pick<PassiveNode, 'id' | 'kind' | 'ascendancyId'>;
+  state: NodeVisualState;
+  masteryConnected?: boolean;
+  socketedJewel?: Pick<Item, 'name' | 'baseName'> | null;
+  onSheetReady?: () => void;
+}): NodeSpriteDrawPlan | null {
+  const { manifest, node, state, masteryConnected = false, socketedJewel, onSheetReady } = params;
+  if (!manifest || node.kind === 'start') return null;
+
+  const scales = getNodeSpriteScales(manifest.game, node);
+
+  if (node.kind === 'mastery') {
+    const masteryEntry = manifest.masteryIcons?.[String(node.id)];
+    if (!masteryEntry) return null;
+    const iconId =
+      state === 'allocated'
+        ? masteryEntry.a
+        : masteryConnected
+          ? masteryEntry.c
+          : masteryEntry.i;
+    const icon = resolveSlice(manifest, manifest.activeIcons[iconId], onSheetReady);
+    return icon ? { icon, ...scales } : null;
+  }
+
+  const frameKey = resolveNodeFrameKey(manifest, node, state);
+  const frame = frameKey ? resolveSlice(manifest, manifest.frames[frameKey], onSheetReady) : undefined;
+
+  if (node.kind === 'jewel') {
+    const jewelKey = resolveSocketedJewelArtKey(manifest, socketedJewel);
+    const jewel = jewelKey ? resolveSlice(manifest, manifest.jewelArt?.[jewelKey], onSheetReady) : undefined;
+    if (!frame && !jewel) return null;
+    return { frame, jewel, ...scales };
+  }
+
+  const iconId = manifest.nodeIcons[String(node.id)];
+  const iconRect =
+    iconId !== undefined
+      ? state === 'allocated'
+        ? manifest.activeIcons[iconId] ?? manifest.inactiveIcons[iconId]
+        : manifest.inactiveIcons[iconId] ?? manifest.activeIcons[iconId]
+      : undefined;
+  const icon = resolveSlice(manifest, iconRect, onSheetReady);
+
+  if (!icon && !frame) return null;
+  return { icon, frame, ...scales };
+}
+
+/** Test-only helper to reset in-memory manifest cache. */
+export function __resetTreeNodeSpritesCacheForTest(): void {
+  manifestCache.clear();
+  manifestPromises.clear();
+}
