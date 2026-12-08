@@ -229,6 +229,7 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
   if (params.requiredAscendancyNotableId !== undefined && (requiredAsc === undefined || !asc || !params.ascendancyId)) return [];
   const pseudoId: number | null = jewelKey === 'lethalPride' ? -2 : jewelKey === 'brutalRestraint' ? -3 : jewelKey === 'militantFaith' ? -4 : null;
   const countPoints = pseudoId !== null && weights.has(pseudoId);
+  const matchPoints = pseudoId !== null && (weights.get(pseudoId) ?? 0) > 0;
   let smallPoints = 0;
   if (countPoints || (pseudoId !== null && exact !== undefined)) for (const n of Object.values(tree.nodes)) {
     if (n.kind !== 'small' || n.ascendancyId || n.id >= 65536 || distance(n, socket) > data.radius ** 2) continue;
@@ -255,7 +256,7 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
     counts[id]!++;
     if (id === requiredAsc) ascMatched = true;
     if (countPoints) points += pointValues[id]!;
-    if ((weights.has(id) || !requested.length) && !nodeMatches.has(node)) { nodeMatches.add(node); matching++; if (allocated.has(node)) allocatedMatching++; }
+    if ((weights.has(id) || !requested.length || (matchPoints && pointValues[id]! > 0)) && !nodeMatches.has(node)) { nodeMatches.add(node); matching++; if (allocated.has(node)) allocatedMatching++; }
   };
 
   const visit = (seed: number) => {

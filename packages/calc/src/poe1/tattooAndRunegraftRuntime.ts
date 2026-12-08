@@ -55,6 +55,8 @@ export interface EvaluateTattoosAndRunegraftsOptions {
    * Defaults to `false`.
    */
   skipNativelyParsedRunegraftStats?: boolean;
+  /** Nodes whose original overrides are suppressed by Timeless conquest. */
+  suppressedNodeIds?: ReadonlySet<number>;
 }
 
 function isRunegraftOverride(override: { name?: string; stats: string[] }): boolean {
@@ -105,6 +107,7 @@ export function evaluateTattoosAndRunegrafts(
 
   // 1. Count all allocated Tattoos by Karui tribe and Runegrafts
   for (const nodeId of activeTreeNodes) {
+    if (options?.suppressedNodeIds?.has(nodeId)) continue;
     const override = nodeOverrides[nodeId];
     if (!override) continue;
     if (isRunegraftOverride(override)) {
@@ -156,6 +159,7 @@ export function evaluateTattoosAndRunegrafts(
     );
 
     for (const node of inRadius) {
+      if (options?.suppressedNodeIds?.has(node.id)) continue;
       const override = nodeOverrides[node.id];
       if (!override || !isTattooOverride(override)) continue;
       const prev = warriorsTaleBoostPctByNode.get(node.id);
@@ -191,6 +195,7 @@ export function evaluateTattoosAndRunegrafts(
   //    & Runegrafts (`Runegraft of the Fortress`, `Treachery`, `Gemcraft`, etc.)
   const byJourneyName: Record<string, number> = {};
   for (const nodeId of activeTreeNodes) {
+    if (options?.suppressedNodeIds?.has(nodeId)) continue;
     const ov = nodeOverrides[nodeId];
     if (!ov?.name) continue;
     const normName = ov.name.trim().toLowerCase();
@@ -200,6 +205,7 @@ export function evaluateTattoosAndRunegrafts(
   }
 
   for (const nodeId of activeTreeNodes) {
+    if (options?.suppressedNodeIds?.has(nodeId)) continue;
     const override = nodeOverrides[nodeId];
     if (!override) continue;
     const src = `Override (${nodeId}): ${override.name ?? `Node ${nodeId}`}`;
