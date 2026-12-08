@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Plus, Search, X } from 'lucide-react';
-import type { Build, Item } from '@webpob/core';
 import { getTreeForGame, loadOfficialTimelessJewels, loadTimelessLutBuffer, TimelessTimeoutError } from '@webpob/data';
 import { buildTimelessJewelItemText, buildTimelessTradeQueryJson, getPopularTimelessModPresets,
   listSearchableTimelessMods, listTimelessFinderJewels, listTimelessJewelSockets,
@@ -11,7 +10,7 @@ import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { getDefaultTradeStatus } from '../../utils/itemDisplayName';
 import { filterTimelessTargetMods, getTimelessModSubtitle } from '../../utils/poe1/timelessModSearch';
-import { detectEquippedTimelessJewel, evaluateTimelessSearchGuard, hasSmallPassiveTimelessChanges, isTimelessSmallNodeMod } from '../../utils/poe1/timelessFinderGuards';
+import { equipTimelessFinderItem, detectEquippedTimelessJewel, evaluateTimelessSearchGuard, hasSmallPassiveTimelessChanges, isTimelessSmallNodeMod } from '../../utils/poe1/timelessFinderGuards';
 import {
   computeThreadOfHopeOverlapNotables,
   detectEquippedThreadOfHope,
@@ -30,12 +29,7 @@ import {
 import { searchTimelessJewelsInWorker } from '../../workers/calcWorkerClient';
 import type { TimelessLiveMatch } from '../../workers/calc.worker';
 
-export function equipTimelessFinderItem(build: Build, socketNodeId: number, item: Item): Build {
-  const tree = { ...build.tree, allocatedNodeIds: [...new Set([...build.tree.allocatedNodeIds, socketNodeId])],
-    socketedJewels: { ...build.tree.socketedJewels, [socketNodeId]: item.id } };
-  return { ...build, tree, items: { ...build.items, [item.id]: item },
-    ...(build.treeSpecs?.length ? { treeSpecs: build.treeSpecs.map((spec, index) => index === (build.activeTreeSpecIndex ?? 0) ? tree : spec) } : {}) };
-}
+export { equipTimelessFinderItem } from '../../utils/poe1/timelessFinderGuards';
 
 export function chooseTimelessFinderSocket(sockets: readonly TimelessFinderSocket[], requested?: number) {
   const selected = sockets.find(entry => entry.nodeId === requested) ?? [...sockets].sort((a, b) =>
@@ -387,11 +381,12 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
           `检测到已镶嵌的传统征服者「${legacyConqueror}」不在当前版本可搜索列表中，已切换为「任意征服者」；请手动选择现役征服者后再装备或交易。`,
           `Detected equipped legacy conqueror "${legacyConqueror}", which is not in the current finder list. Switched to "Any conqueror"; select a current conqueror before equipping or trading.`,
           `偵測到已鑲嵌的傳統征服者「${legacyConqueror}」不在目前版本可搜尋列表中，已切換為「任意征服者」；請手動選擇現役征服者後再裝備或交易。`)}</p>}
+        {['lethalPride', 'brutalRestraint', 'militantFaith'].includes(jewelKey) && <p className="min-w-0 break-words text-xs text-zinc-400">{uiText(locale, '总力量、敏捷与奉献计入范围内已分配的小天赋及选中的显著天赋；仅全范围模式包含未分配的小天赋。', 'Attribute and Devotion totals include allocated small passives in radius and selected notables. Only all-radius mode includes unallocated small passives.', '總力量、敏捷與奉獻計入範圍內已配置的小天賦及選中的顯著天賦；僅全範圍模式包含未配置的小天賦。')}</p>}
         {jewelKey !== 'reclaimedMalevolence' && selectedConqueror && (conqueror === 'any'
           ? <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs text-zinc-300">{uiText(locale,
-              `当前已选「任意征服者」：交易与搜索将涵盖全部现役征服者；点击「装备此种子」/「复制物品文本」时默认使用 ${selectedConqueror.name}（${selectedConqueror.keystoneName}）。`,
-              `"Any conqueror" is selected: search and trade cover all current conquerors. Equip / Copy item defaults to ${selectedConqueror.name} (${selectedConqueror.keystoneName}).`,
-              `目前已選「任意征服者」：交易與搜尋將涵蓋全部現役征服者；點擊「裝備此種子」/「複製物品文字」時預設使用 ${selectedConqueror.name}（${selectedConqueror.keystoneName}）。`)}</div>
+              `当前已选「任意征服者」：交易与搜索将涵盖全部现役征服者；关键天赋、伤害及装备/复制预览使用 ${selectedConqueror.name}（${selectedConqueror.keystoneName}）。购买或装备前可锁定特定征服者。`,
+              `"Any conqueror" is selected: search and trade cover all current conquerors. Keystone and DPS/EHP previews, equip and copy use ${selectedConqueror.name} (${selectedConqueror.keystoneName}). Select a specific conqueror before buying or equipping.`,
+              `目前已選「任意征服者」：交易與搜尋將涵蓋全部現役征服者；關鍵天賦、傷害及裝備/複製預覽使用 ${selectedConqueror.name}（${selectedConqueror.keystoneName}）。購買或裝備前可鎖定特定征服者。`)}</div>
           : <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs"><strong>{t(locale, 'timeless.keystone')}: {selectedConqueror.keystoneName}</strong>{selectedConqueror.stats.map((line, index) => <p key={index}>{line}</p>)}</div>)}
         {jewelKey === 'militantFaith' && <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">{([1, 2] as const).map(index => <label key={index} className="grid min-w-0 gap-1 text-xs">{t(locale, index === 1 ? 'timeless.devotionMod1' : 'timeless.devotionMod2')}<select data-testid={`timeless-devotion-${index}`} className={inputClass} value={index === 1 ? devotionVariant1 : devotionVariant2} onChange={event => { invalidate(); (index === 1 ? setDevotionVariant1 : setDevotionVariant2)(Number(event.target.value)); }}><option value={1}>{t(locale, 'timeless.anyDevotion')}</option>{devotionMods.filter(mod => mod.id !== 1).map(mod => <option key={mod.id} value={mod.id}>{mod.label}</option>)}</select></label>)}</div>}
         {jewelKey === 'reclaimedMalevolence' && <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.requiredAscendancy')}<select data-testid="timeless-zorath-ascendancy" className={inputClass} value={requiredAscendancy} onChange={event => { invalidate(); setRequiredAscendancy(event.target.value); }}><option value="">{t(locale, 'timeless.anyConqueror')}</option>{ascendancyNotables.map(mod => <option key={mod.id} value={mod.id}>{mod.name}</option>)}</select></label>}
@@ -738,7 +733,8 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
           {minimumOverrideNotice && <p data-testid="timeless-minimum-override-notice" role="status" className="min-w-0 break-words rounded border border-sky-500/40 bg-sky-500/10 p-2 text-xs text-sky-200">{minimumOverrideNotice}</p>}
           <div aria-live="polite" className="min-w-0 space-y-3"><div className="flex min-w-0 flex-wrap items-center gap-2"><h3 className="text-sm font-bold">{t(locale, 'timeless.results')} ({rows.length})</h3>{rows.length > 0 && <><button type="button" data-testid="timeless-batch-trade-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), true)}>{t(locale, 'timeless.openBatchTrade')}</button><button type="button" data-testid="timeless-batch-copy-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), false)}>{t(locale, 'timeless.copyBatchQuery')}</button></>}</div>{!busy && !rows.length && !searchGuidance && <p className="text-xs text-zinc-400">{t(locale, 'timeless.noResults')}</p>}{rows.map(row => <article key={row.seed} data-testid="timeless-seed-row" className="min-w-0 space-y-2 rounded border border-[#343b54] p-3">
             <div className="flex min-w-0 flex-wrap gap-2 text-xs"><strong>#{row.seed}</strong><span>{t(locale, 'timeless.score')}: {row.totalScore}</span><span>{changesSmallPassives ? uiText(locale, '匹配节点', 'Matched nodes', '符合節點') : t(locale, 'timeless.matches')}: {row.allocatedMatchedNotables} / {row.totalMatchedNotables}</span>{row.impact && <><span className="text-emerald-300">{row.impact.dpsDeltaPct >= 0 ? '+' : ''}{row.impact.dpsDeltaPct.toFixed(1)}% DPS</span><span className="text-sky-300">{row.impact.ehpDeltaPct >= 0 ? '+' : ''}{row.impact.ehpDeltaPct.toFixed(1)}% EHP</span></>}</div>
-            {actions(row.seed)}<details className="min-w-0 break-words text-xs"><summary className="cursor-pointer">{t(locale, 'timeless.notableChanges')}</summary>{row.notableChanges.map(change => <div key={change.nodeId} className="mt-2"><strong>{change.mode === 'add' ? '+' : '↻'} {change.nodeName} {(change.nodeKind === 'small' || (!change.nodeKind && tree?.nodes[change.nodeId]?.kind === 'small')) && <span className="min-w-0 break-words text-zinc-400">{uiText(locale, '[小点]', '[Small]', '[小點]')}</span>} {change.allocated ? `· ${t(locale, 'timeless.allocated')}` : ''}</strong>{change.stats.map((line, index) => <p key={index}>{line}</p>)}</div>)}{row.keystoneReplace && <p className="mt-2">{row.keystoneReplace.targetKeystoneName} → {row.keystoneReplace.newKeystoneName}: {row.keystoneReplace.stats.join(' · ')}</p>}</details>
+            {conqueror === 'any' && selectedConqueror && <p className="min-w-0 break-words text-xs text-zinc-400">{uiText(locale, '预览及装备征服者', 'Preview and equip conqueror', '預覽及裝備征服者')}: {selectedConqueror.name}</p>}
+            {actions(row.seed)}<details className="min-w-0 break-words text-xs"><summary className="cursor-pointer">{t(locale, 'timeless.notableChanges')}</summary>{row.notableChanges.map(change => <div key={change.nodeId} className="mt-2"><strong>{change.mode === 'add' ? '+' : '↻'} {change.nodeName} {(change.nodeKind === 'small' || (!change.nodeKind && tree?.nodes[change.nodeId]?.kind === 'small')) && <span className="min-w-0 break-words text-zinc-400">{uiText(locale, '[小点]', '[Small]', '[小點]')}</span>} {change.allocated ? `· ${t(locale, 'timeless.allocated')}` : ''}</strong>{change.stats.map((line, index) => <p key={index}>{line}</p>)}</div>)}{(row.keystoneReplaces ?? (row.keystoneReplace ? [row.keystoneReplace] : [])).map(change => <p key={change.targetKeystoneNodeId} className="mt-2 break-words">{change.targetKeystoneName} → {change.newKeystoneName}: {change.stats.join(' · ')}</p>)}</details>
           </article>)}</div>
         </>}
       </div>}

@@ -40,6 +40,7 @@ export interface TimelessSeedMatch {
   seed: number; totalScore: number; matchedCounts: Record<number, number>;
   totalMatchedNotables: number; allocatedMatchedNotables: number;
   notableChanges: Array<{ nodeId: number; nodeName: string; nodeKind?: 'notable' | 'small'; allocated: boolean; mode: 'add' | 'replace'; replacementName?: string; stats: string[]; matchedModId?: number }>;
+  keystoneReplaces?: Array<{ targetKeystoneNodeId: number; targetKeystoneName: string; newKeystoneName: string; stats: string[] }>;
   keystoneReplace?: { targetKeystoneNodeId: number; targetKeystoneName: string; newKeystoneName: string; stats: string[] };
 }
 
@@ -220,13 +221,13 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
   if (!Number.isInteger(limit) || limit < 0 || !Number.isFinite(params.minTotalWeight ?? 0)) throw new RangeError('Invalid limit or minimum score');
   const exact = params.exactSeed === undefined ? undefined : (params.exactSeed - desc.minSeed) / desc.seedStep;
   if (exact !== undefined && (!Number.isInteger(exact) || exact < 0 || exact >= desc.numSeeds)) return [];
-  if (!limit || !nodes.length) return [];
+  if (!limit || selectedList?.length === 0) return [];
   const requiredAsc = params.requiredAscendancyNotableId === undefined ? undefined : data.abyssAscendancyNotables.find(n => n.id === params.requiredAscendancyNotableId || n.globalId === Number(params.requiredAscendancyNotableId))?.globalId;
   if (params.requiredAscendancyNotableId !== undefined && (requiredAsc === undefined || !asc || !params.ascendancyId)) return [];
   const pseudoId: number | null = jewelKey === 'lethalPride' ? -2 : jewelKey === 'brutalRestraint' ? -3 : jewelKey === 'militantFaith' ? -4 : null;
   const countPoints = pseudoId !== null && weights.has(pseudoId);
   let smallPoints = 0;
-  if (countPoints) for (const n of Object.values(tree.nodes)) {
+  if (countPoints || (pseudoId !== null && exact !== undefined)) for (const n of Object.values(tree.nodes)) {
     if (n.kind !== 'small' || n.ascendancyId || n.id >= 65536 || distance(n, socket) > data.radius ** 2) continue;
     // Small-passive pseudo-stat contributions (Total Strength / Dexterity / Devotion) follow `scope`:
     // only `all_in_radius` counts unallocated small passives; `allocated` (including Thread of Hope
@@ -236,6 +237,7 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
     const attribute = /^(?:Strength|Dexterity|Intelligence)$/.test(n.name.en);
     smallPoints += pseudoId === -4 ? attribute ? 10 : 5 : attribute ? 2 : 4;
   }
+  if (!nodes.length && !smallPoints) return [];
   const maxId = Math.max(...Object.values(desc.localToGlobal), ...data.abyssAscendancyNotables.map(n => n.globalId)) + 1;
   const counts = new Uint16Array(maxId), touched: number[] = [], nodeMatches = new Set<number>();
   const pointValues = new Uint16Array(maxId);
@@ -295,7 +297,9 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
     winners.splice(low, 0, row); if (winners.length > limit) winners.pop();
   }
   const lookup = createBinaryDatasetTimelessLutLookup(getTimelessJewelData('poe1'), getTimelessLutBuffer)!;
-  const keystone = jewelKey === 'reclaimedMalevolence' ? undefined : nearbyKeystones(tree, socket, allocated)[0];
+  const keystoneReplaces = (jewelKey === 'reclaimedMalevolence' ? [] : nearbyKeystones(tree, socket, allocated)).map(keystone => ({
+    targetKeystoneNodeId: keystone.id, targetKeystoneName: localizeText(keystone.name, locale), newKeystoneName: conqueror.keystoneName, stats: conqueror.stats,
+  }));
   const result = winners.map(row => {
     points = smallPoints; nodeMatches.clear(); visit(row.index);
     const matchedCounts: Record<number, number> = {};
@@ -314,7 +318,7 @@ export function searchTimelessJewelSeeds(params: TimelessSeedSearchParams): Time
         stats: hit.stats.map(line => localizeStatLine(line, locale)), ...(id !== undefined && weights.has(id) ? { matchedModId: id } : {}) }];
     });
     return { seed, totalScore: row.score, matchedCounts, totalMatchedNotables: row.matched, allocatedMatchedNotables: row.allocated, notableChanges,
-      ...(keystone ? { keystoneReplace: { targetKeystoneNodeId: keystone.id, targetKeystoneName: localizeText(keystone.name, locale), newKeystoneName: conqueror.keystoneName, stats: conqueror.stats } } : {}) };
+      ...(keystoneReplaces.length ? { keystoneReplace: keystoneReplaces[0], keystoneReplaces } : {}) };
   });
   const cache = searchCache.get(tree) ?? new Map();
   cache.delete(cacheKey); cache.set(cacheKey, { data, buffers: buffers.map(b => new WeakRef(b!)), result: structuredClone(result) });

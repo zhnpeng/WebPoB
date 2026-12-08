@@ -1,4 +1,4 @@
-import type { Build } from '@webpob/core';
+import type { Build, Item } from '@webpob/core';
 import {
   parseTimelessJewel,
   type TimelessFinderJewel,
@@ -139,4 +139,16 @@ export function isTimelessSmallNodeMod(mod: { id: number; rawId: string }): bool
 export function hasSmallPassiveTimelessChanges(jewelKey: TimelessFinderJewelId): boolean {
   return ['gloriousVanity', 'festeringVengeance', 'extinguishingGrasp', 'balefulDominion',
     'destructiveAspiration', 'reclaimedMalevolence'].includes(jewelKey);
+}
+
+export function equipTimelessFinderItem(build: Build, socketNodeId: number, item: Item): Build {
+  const socketedJewels = { ...build.tree.socketedJewels };
+  for (const [nodeId, itemId] of Object.entries(socketedJewels)) {
+    const other = build.items[itemId];
+    if (other && (parseTimelessJewel(other) || /Limited to:\s*1\s*Historic/i.test([other.rawText, ...other.implicits, ...other.explicits].join('\n')))) delete socketedJewels[Number(nodeId)];
+  }
+  const tree = { ...build.tree, allocatedNodeIds: [...new Set([...build.tree.allocatedNodeIds, socketNodeId])],
+    socketedJewels: { ...socketedJewels, [socketNodeId]: item.id } };
+  return { ...build, tree, items: { ...build.items, [item.id]: item },
+    ...(build.treeSpecs?.length ? { treeSpecs: build.treeSpecs.map((spec, index) => index === (build.activeTreeSpecIndex ?? 0) ? tree : spec) } : {}) };
 }

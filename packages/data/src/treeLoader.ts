@@ -1854,15 +1854,36 @@ const timelessR2Lru = new Map<string, true>();
 const timelessLutInflight = new Map<string, Promise<Uint8Array | null>>();
 const timelessR2Key = /^r2:(gv|abyss-(?:tecrod|ulaman|kurgal|amanamu|zorath))\/[a-z0-9-]+\.bin$/;
 
+const timelessR2Pins = new Map<string, number>();
+
+function trimTimelessR2(): void {
+  while (timelessR2Lru.size > Math.max(16, timelessR2Pins.size)) {
+    const oldest = [...timelessR2Lru.keys()].find(key => !timelessR2Pins.has(key));
+    if (!oldest) break;
+    timelessR2Lru.delete(oldest);
+    delete timelessLutBufferStore[oldest];
+  }
+}
+
+/** Keeps R2 shards resident until the caller releases its calculation lease. */
+export function pinTimelessLutKeys(files: readonly string[]): () => void {
+  const keys = [...new Set(files.map(normalizeLutKey).filter(key => key.startsWith('r2:')))];
+  for (const key of keys) timelessR2Pins.set(key, (timelessR2Pins.get(key) ?? 0) + 1);
+  return () => {
+    for (const key of keys) {
+      const count = timelessR2Pins.get(key) ?? 0;
+      if (count <= 1) timelessR2Pins.delete(key);
+      else timelessR2Pins.set(key, count - 1);
+    }
+    trimTimelessR2();
+  };
+}
+
 function touchTimelessR2(key: string): void {
   if (!key.startsWith('r2:')) return;
   timelessR2Lru.delete(key);
   timelessR2Lru.set(key, true);
-  while (timelessR2Lru.size > 16) {
-    const oldest = timelessR2Lru.keys().next().value!;
-    timelessR2Lru.delete(oldest);
-    delete timelessLutBufferStore[oldest];
-  }
+  trimTimelessR2();
 }
 let poe2RunesStore: Poe2RunesDataset | null = null;
 

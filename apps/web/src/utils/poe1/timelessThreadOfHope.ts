@@ -139,10 +139,11 @@ export function detectEquippedThreadOfHope(
   timelessSocketId: number,
 ): EquippedThreadOfHopeMatch | null {
   const socketed = build.tree.socketedJewels ?? {};
+  const allocatedSet = new Set(build.tree.allocatedNodeIds);
   const matches: EquippedThreadOfHopeMatch[] = [];
   for (const [nodeIdStr, itemId] of Object.entries(socketed)) {
     const socketNodeId = Number(nodeIdStr);
-    if (!Number.isFinite(socketNodeId) || socketNodeId === timelessSocketId) continue;
+    if (!Number.isFinite(socketNodeId) || socketNodeId === timelessSocketId || !allocatedSet.has(socketNodeId)) continue;
     const item = build.items[itemId];
     if (!item) continue;
     const ringSize = parsePoe1ThreadOfHopeRingSize(item);
