@@ -947,7 +947,26 @@ export interface ModCoverageEvidence {
   reason: string;
 }
 
+export type CalcContextReason = 'MANIFEST_UNAVAILABLE' | 'TREE_UNRESOLVED' | 'REQUIRED_DATA_UNAVAILABLE' | 'DATA_REVISION_UNKNOWN';
+export interface CalcContextAsset {
+  file: string;
+  required: boolean;
+  status: 'ready' | 'unavailable' | 'not-applicable';
+}
+/** Worker data resolution only; readiness does not certify numeric or mechanic accuracy. */
+export interface CalcResolvedContext {
+  requestedGame: GameId;
+  resolvedGame: GameId;
+  requestedTreeVersion: string;
+  resolvedTreeVersion: string;
+  dataRevision: string | null;
+  status: 'ready' | 'partial' | 'unavailable';
+  reasons: CalcContextReason[];
+  assets: CalcContextAsset[];
+}
+
 export interface CalcOutput {
+  context?: CalcResolvedContext;
   game: GameId;
   offence: CalcOffenceOutput;
   defence: CalcDefenceOutput;

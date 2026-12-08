@@ -1,6 +1,7 @@
 import type { Build, GameId } from '@webpob/core';
 
 const DEFAULT_IMPORT_TIMEOUT_MS = 15_000;
+interface ImportWorkerOptions { kind?: 'wegame'; proxy?: string; signal?: AbortSignal }
 
 /**
  * Decodes AND parses a PoB share code (or raw XML) into a `Build` inside a dedicated,
@@ -11,8 +12,10 @@ const DEFAULT_IMPORT_TIMEOUT_MS = 15_000;
 export async function importBuildInWorker(
   input: string,
   timeoutMs = DEFAULT_IMPORT_TIMEOUT_MS,
+  options?: ImportWorkerOptions,
 ): Promise<{ build: Build; game: GameId }> {
   if (typeof Worker === 'undefined') {
+    if (options?.kind === 'wegame') throw new Error('Isolated WeGame import requires a Web Worker');
     const codec = await import('@webpob/codec');
     const trimmed = input.trim();
     const xml = trimmed.startsWith('<') ? trimmed : codec.decodePobCodeToXml(trimmed);
@@ -21,6 +24,7 @@ export async function importBuildInWorker(
   }
 
   return new Promise<{ build: Build; game: GameId }>((resolve, reject) => {
+    options?.signal?.throwIfAborted();
     const worker = new Worker(new URL('./importPob.worker.ts', import.meta.url), {
       type: 'module',
     });
@@ -31,6 +35,7 @@ export async function importBuildInWorker(
       if (settled) return false;
       settled = true;
       clearTimeout(timer);
+      options?.signal?.removeEventListener('abort', abort);
       worker.terminate();
       return true;
     };
@@ -40,6 +45,8 @@ export async function importBuildInWorker(
         reject(new Error(`PoB import timed out after ${timeoutMs}ms (terminated worker).`));
       }
     }, timeoutMs);
+    const abort = () => { if (finish()) reject(options?.signal?.reason ?? new Error('Import cancelled')); };
+    options?.signal?.addEventListener('abort', abort, { once: true });
 
     worker.onmessage = (
       event: MessageEvent<
@@ -63,6 +70,11 @@ export async function importBuildInWorker(
       }
     };
 
-    worker.postMessage({ id: reqId, input });
+    try { worker.postMessage({ id: reqId, input, ...(options?.kind ? { kind: options.kind, proxy: options.proxy } : {}) }); }
+    catch (error) { if (finish()) reject(error); }
   });
+}
+
+export function importWeGameBuildInWorker(input: string, proxy: string, signal?: AbortSignal) {
+  return importBuildInWorker(input, DEFAULT_IMPORT_TIMEOUT_MS, { kind: 'wegame', proxy, signal });
 }

@@ -612,6 +612,7 @@ export function ItemsTab() {
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              data-testid="gear-summary-open"
               onClick={() => setGearSummaryOpen(true)}
               title={uiText(locale, '查看装备汇总与市集搜索', 'View gear stat totals & trade search')}
               className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-200 cursor-pointer whitespace-nowrap shrink-0"
@@ -802,6 +803,7 @@ export function ItemsTab() {
                     <div className="flex flex-wrap items-center gap-1 shrink-0 max-w-full">
                       <button
                         type="button"
+                        data-testid={`equipment-compare-${slot}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedSlot(slot);
@@ -1365,6 +1367,7 @@ export function ItemsTab() {
               </span>
               <button
                 type="button"
+                data-testid="equipment-compare-active"
                 onClick={() => setCompareSlot(selectedSlot)}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/40 cursor-pointer"
                 title={uiText(locale, '对比 / 编辑该槽位装备', 'Compare / Edit this slot')}

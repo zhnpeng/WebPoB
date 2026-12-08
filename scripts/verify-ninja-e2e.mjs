@@ -3768,7 +3768,7 @@ Attribute Requirements can be satisfied by 20% of Omniscience
         issues.push(`Horizontal overflow with Omniscience card open (${lang} ${viewport.name})`);
       }
       if (isMobile) {
-        await cdpClick(cdp, viewport, `document.querySelector('button[aria-label="Close stats drawer"]')`, `Close mobile stats drawer (${lang})`);
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-stats-close"]')`, `Close mobile stats drawer (${lang})`);
       }
     }
 

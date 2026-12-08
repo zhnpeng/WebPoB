@@ -3,6 +3,8 @@ import type { Build, GameId } from '@webpob/core';
 import {
   decodePobCodeToXml,
   importBuildFromCode,
+  fetchWeGamePoe2Build,
+  isWeGamePoe2ShareUrl,
   MAX_POB_XML_CHARS,
   MAX_XML_CONFIG_INPUTS,
   MAX_XML_ITEM_SETS,
@@ -15,6 +17,9 @@ import {
 import {
   configureDataCdnBase,
   hasOfficialTreeLoaded,
+  hasRegisteredClasses,
+  getGemsForGame,
+  POE2_GEMS,
   loadDataManifest,
   loadOfficialBaseItems,
   loadOfficialClasses,
@@ -32,6 +37,8 @@ if (import.meta.env.VITE_DATA_CDN_BASE) {
 interface ImportBuildRequest {
   id: number;
   input: string;
+  kind?: 'wegame';
+  proxy?: string;
 }
 
 interface ImportBuildSuccess {
@@ -104,8 +111,26 @@ export async function hydrateWorkerCodecData(
 
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
   self.onmessage = async (event: MessageEvent<ImportBuildRequest>) => {
-    const { id, input } = event.data;
+    const { id, input, kind, proxy } = event.data;
     try {
+      if (kind === 'wegame') {
+        if (!isWeGamePoe2ShareUrl(input)) throw new Error('Invalid WeGame reference URL');
+        await hydrateWorkerCodecData('poe2', '', '/data');
+        const [bases, uniques] = await Promise.all([
+          loadOfficialBaseItems('poe2', '/data'),
+          loadOfficialUniques('poe2', '/data'),
+        ]);
+        // WeGame CN unique identity depends on the full catalog. Never freeze
+        // a fallback name that later calculation/recomparison cannot repair.
+        if (!(uniques > 0)) throw new Error('Required WeGame unique catalog unavailable');
+        if (!hasOfficialTreeLoaded('poe2') || !hasRegisteredClasses('poe2') ||
+          getGemsForGame('poe2') === POE2_GEMS || !getGemsForGame('poe2').length || !bases) {
+          throw new Error('Required WeGame import catalogs unavailable');
+        }
+        const build = await fetchWeGamePoe2Build(input, proxy);
+        self.postMessage({ id, ok: true, build, game: 'poe2' } satisfies ImportBuildSuccess);
+        return;
+      }
       const trimmed = input.trim();
       const xml = trimmed.startsWith('<') ? trimmed : decodePobCodeToXml(trimmed);
       if (xml.length > MAX_POB_XML_CHARS) {

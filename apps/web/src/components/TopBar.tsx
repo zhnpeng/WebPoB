@@ -43,6 +43,8 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     experiments,
     build,
     calc,
+    calcReady,
+    dataLoading,
     treeRevision,
     canUndo,
     canRedo,
@@ -104,11 +106,14 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   };
 
   const handleCopyMarkdown = async () => {
+    if (!calcReady || dataLoading) return;
     try {
       const [{ encodeBuildToPobCode }, { buildSummaryToMarkdown }] = await Promise.all([
         import('@webpob/codec'),
         import('../utils/exportBuildCard'),
       ]);
+      const current = useWebPobStore.getState();
+      if (current.build !== build || current.calc !== calc || !current.calcReady || current.dataLoading) return;
       const code = encodeBuildToPobCode(build);
       const url = `${window.location.origin}${window.location.pathname}#pob=${code}`;
       const md = buildSummaryToMarkdown(build, calc, locale, url);
@@ -123,7 +128,10 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   };
 
   const handleDownloadPng = async () => {
+    if (!calcReady || dataLoading) return;
     const { downloadBuildSummaryPng } = await import('../utils/exportBuildCard');
+    const current = useWebPobStore.getState();
+    if (current.build !== build || current.calc !== calc || !current.calcReady || current.dataLoading) return;
     downloadBuildSummaryPng(build, calc, locale);
   };
 
@@ -461,6 +469,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               )}
               <button
                 type="button"
+                disabled={!calcReady || dataLoading}
                 onClick={() => {
                   void handleDownloadPng();
                   setMobileMenuOpen(false);
@@ -472,6 +481,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               </button>
               <button
                 type="button"
+                disabled={!calcReady || dataLoading}
                 onClick={() => void handleCopyMarkdown()}
                 className="flex items-center gap-2 rounded px-2.5 py-2 bg-[#161b29] hover:bg-[#1f263a] border border-[#2a3147] text-sky-200 cursor-pointer"
               >
@@ -798,6 +808,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             <div className="absolute right-0 top-9 z-50 w-52 rounded-md bg-[#121623] border border-[#2d3650] shadow-2xl p-1.5 space-y-1 text-xs">
               <button
                 type="button"
+                disabled={!calcReady || dataLoading}
                 onClick={() => {
                   void handleDownloadPng();
                   setCardMenuOpen(false);
@@ -809,6 +820,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               </button>
               <button
                 type="button"
+                disabled={!calcReady || dataLoading}
                 onClick={() => void handleCopyMarkdown()}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[#1d2438] text-sky-200 cursor-pointer text-left"
               >
