@@ -58,7 +58,7 @@ if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
   configureDataCdnBase(import.meta.env.VITE_DATA_CDN_BASE);
 }
 
-export type ActiveTab = 'tree' | 'skills' | 'items' | 'calcs' | 'config' | 'import' | 'notes';
+export type ActiveTab = 'overview' | 'compare' | 'tree' | 'skills' | 'items' | 'calcs' | 'config' | 'import' | 'notes';
 export type TreePaintMode = 'shared' | 'set1' | 'set2';
 
 interface WebPobState {

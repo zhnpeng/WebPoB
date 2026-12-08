@@ -6,6 +6,9 @@ import {
   GitBranch,
   Import,
   Loader2,
+  LayoutDashboard,
+  GitCompare,
+  MoreHorizontal,
   Shield,
   Sliders,
   Sparkles,
@@ -21,6 +24,11 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 import { formatRemoteImportError } from './utils/importErrors';
 import type { CommandPaletteMode } from './components/CommandPaletteModal';
+import { BuildInspectorProvider } from './components/BuildInspector';
+import { containDialog } from './utils/experienceDialog';
+
+const BuildOverview = lazyWithRetry(() => import('./components/BuildOverview').then(m => ({ default: m.BuildOverview })));
+const BuildCompare = lazyWithRetry(() => import('./components/BuildCompare').then(m => ({ default: m.BuildCompare })));
 
 const CommandPaletteModal = lazyWithRetry(() =>
   import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal })),
@@ -47,7 +55,7 @@ const NAV_TABS: Array<{ id: ActiveTab; labelKey: MessageKey; icon: typeof GitBra
 ];
 
 export function App() {
-  const { locale, activeTab, setActiveTab, build, calc, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, undo, redo } =
+  const { locale, activeTab, setActiveTab, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, undo, redo } =
     useWebPobStore();
   const [hashToast, setHashToast] = useState<string | null>(null);
   const [labsOpen, setLabsOpen] = useState(false);
@@ -55,6 +63,10 @@ export function App() {
   const closeLabs = useCallback(() => setLabsOpen(false), []);
   const [importErrorToast, setImportErrorToast] = useState<string | null>(null);
   const [mobileStatsOpen, setMobileStatsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const mobileDialog = useRef<HTMLDivElement>(null);
+  const closeMobile = useCallback(() => { setMobileStatsOpen(false); setMoreOpen(false); }, []);
+  useEffect(() => (mobileStatsOpen || moreOpen) && mobileDialog.current ? containDialog(mobileDialog.current, closeMobile) : undefined, [mobileStatsOpen, moreOpen, closeMobile]);
 
   // Expose read-only runtime state snapshot for browser E2E verification
   useEffect(() => {
@@ -149,7 +161,7 @@ export function App() {
         });
         return;
       }
-      if (commandPaletteOpen) return;
+      if (commandPaletteOpen || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if ((e.metaKey || e.ctrlKey) && !e.altKey) {
@@ -319,6 +331,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const ready = calcReady && !dataLoading;
   const mobileDps = Math.round(calc.offence.fullDps ?? calc.offence.totalDps);
   const compactMobileDps =
     mobileDps >= 1_000_000
@@ -328,7 +341,7 @@ export function App() {
         : String(mobileDps);
 
   return (
-    <div className="h-[100dvh] w-screen flex flex-col bg-[#0b0d12] text-zinc-100 overflow-hidden">
+    <BuildInspectorProvider><div className="h-[100dvh] w-full flex flex-col bg-[#0b0d12] text-zinc-100 overflow-hidden">
       <TopBar onOpenCommandPalette={() => openCommandPalette('command')} onOpenLabs={openLabs} />
 
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
@@ -339,13 +352,14 @@ export function App() {
 
         {/* Mobile slide-over stats drawer */}
         {mobileStatsOpen && (
-          <div className="fixed inset-0 z-50 md:hidden flex">
-            <div className="relative z-10 h-full max-w-[88vw] shadow-2xl">
+          <div className="fixed inset-0 z-50 md:hidden flex" onMouseDown={event => { if (event.target === event.currentTarget) closeMobile(); }}>
+            <div ref={mobileDialog} role="dialog" aria-modal="true" aria-label={uiText(locale, '构筑面板', 'Build stats', '構築面板')} tabIndex={-1} className="relative z-10 h-full max-w-[88vw] shadow-2xl">
               <button
                 type="button"
                 onClick={() => setMobileStatsOpen(false)}
+                data-testid="mobile-stats-close"
                 className="absolute top-2 right-2 z-20 p-1.5 rounded bg-[#181e2f] border border-[#2d354d] text-zinc-300 cursor-pointer"
-                aria-label="Close stats drawer"
+                aria-label={uiText(locale, '关闭面板', 'Close stats drawer', '關閉面板')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -364,18 +378,21 @@ export function App() {
             <button
               type="button"
               onClick={() => setMobileStatsOpen(true)}
+              data-testid="mobile-stats"
               className="md:hidden flex items-center gap-1 px-2 py-1 mr-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs font-semibold shrink-0 cursor-pointer whitespace-nowrap"
             >
               <Activity className="w-3.5 h-3.5 shrink-0" />
               <span>{uiText(locale, '面板', 'Stats')}</span>
-              <span className="font-mono text-[11px] text-amber-300/90">· {compactMobileDps}</span>
+              <span className="font-mono text-[11px] text-amber-300/90">· {ready ? compactMobileDps : '—'}</span>
             </button>
+            {([{ id: 'overview' as const, icon: LayoutDashboard, label: uiText(locale, '总览', 'Overview', '總覽') }, { id: 'compare' as const, icon: GitCompare, label: uiText(locale, '对比', 'Compare', '對比') }]).map(({ id, icon: Icon, label }) => <button type="button" key={id} data-testid={`nav-${id}`} aria-current={activeTab === id ? 'page' : undefined} onClick={() => setActiveTab(id)} className={`shrink-0 rounded px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 ${activeTab === id ? 'text-amber-200 bg-[#171c29] border-b-2 border-amber-400' : 'text-zinc-400'}`}><Icon size={14} />{label}</button>)}
             {NAV_TABS.map(({ id, labelKey, icon: Icon }) => {
               const active = activeTab === id;
               return (
                 <button
                   key={id}
                   type="button"
+                  aria-current={activeTab === id ? 'page' : undefined}
                   onClick={() => setActiveTab(id)}
                   className={`flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-t text-xs font-semibold transition border-b-2 cursor-pointer whitespace-nowrap shrink-0 ${
                     active
@@ -432,6 +449,8 @@ export function App() {
                     </div>
                   }
                 >
+                  {activeTab === 'overview' && <BuildOverview />}
+                  {activeTab === 'compare' && <BuildCompare />}
                   {activeTab === 'skills' && <SkillsTab />}
                   {activeTab === 'items' && <ItemsTab />}
                   {activeTab === 'calcs' && <CalcsTab />}
@@ -444,6 +463,11 @@ export function App() {
           </div>
         </main>
       </div>
+      <nav aria-label={uiText(locale, '移动主导航', 'Mobile primary navigation', '行動主導覽')} className="experience-bottom-nav md:hidden">
+        {([{ id: 'overview' as const, label: uiText(locale, '总览', 'Overview', '總覽'), icon: LayoutDashboard }, { id: 'tree' as const, label: t(locale, 'nav.tree'), icon: GitBranch }, { id: 'skills' as const, label: t(locale, 'nav.skills'), icon: Sparkles }, { id: 'items' as const, label: t(locale, 'nav.items'), icon: Shield }]).map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={activeTab === id ? 'page' : undefined} onClick={() => setActiveTab(id)}><Icon size={18} /><span>{label}</span></button>)}
+        <button type="button" data-testid="mobile-more" aria-expanded={moreOpen} aria-haspopup="dialog" onClick={() => setMoreOpen(true)}><MoreHorizontal size={18} /><span>{uiText(locale, '更多', 'More')}</span></button>
+      </nav>
+      {moreOpen && <div className="experience-overlay md:hidden" onMouseDown={event => { if (event.target === event.currentTarget) closeMobile(); }}><div ref={mobileDialog} role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" tabIndex={-1} className="experience-more"><header className="flex justify-between items-center"><h2 id="mobile-more-title">{uiText(locale, '更多工作区', 'More workspaces', '更多工作區')}</h2><button type="button" className="experience-button" aria-label={uiText(locale, '关闭更多', 'Close More', '關閉更多')} onClick={closeMobile}><X size={18} /></button></header><div className="grid grid-cols-2 gap-2 mt-4">{NAV_TABS.map(({ id, labelKey }) => <button type="button" className="experience-button" key={id} onClick={() => { closeMobile(); setActiveTab(id); }}>{t(locale, labelKey)}</button>)}<button type="button" className="experience-button" onClick={() => { closeMobile(); setActiveTab('compare'); }}>{uiText(locale, '参考对比', 'Reference comparison', '參考對比')}</button><button type="button" className="experience-button" onClick={() => { closeMobile(); setMobileStatsOpen(true); }}>{uiText(locale, '构筑面板', 'Build stats', '構築面板')}</button><button type="button" className="experience-button" onClick={() => { closeMobile(); openLabs(); }}>{uiText(locale, '实验室', 'Labs', '實驗室')}</button><button type="button" className="experience-button" onClick={() => { closeMobile(); openCommandPalette(); }}>{uiText(locale, '命令与帮助', 'Commands and help', '命令與說明')}</button></div></div></div>}
       {labsOpen && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[labsOpen]}>
         <Suspense fallback={null}><LabsModal onClose={closeLabs} /></Suspense>
       </ErrorBoundary>}
@@ -457,6 +481,6 @@ export function App() {
           />
         </Suspense>
       )}
-    </div>
+    </div></BuildInspectorProvider>
   );
 }
