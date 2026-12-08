@@ -1,0 +1,142 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createEmptyBuild } from '@webpob/data';
+import { parseItemText } from '@webpob/codec';
+import { resolveItemEffectiveStats } from '../../../../packages/calc/src/localItem';
+import type { Item } from '@webpob/core';
+import { buildWithCandidate, candidateDraft, candidateFitsSlot, materializeCandidate, startCandidateComparison } from './tradeCandidate';
+import { calculateBatchInWorker } from '../workers/calcWorkerClient';
+import { createEmptyCalcOutput } from './emptyCalcOutput';
+
+vi.mock('../workers/calcWorkerClient', () => ({ calculateBatchInWorker: vi.fn() }));
+
+function item(overrides: Partial<Item> = {}): Item {
+  return { id: 'source', name: 'Example', baseName: 'Hubris Circlet', rarity: 'RARE', slotType: 'Helmet', quality: 20,
+    implicits: [], explicits: ['+100 to maximum Life'], ...overrides };
+}
+
+describe('candidate item metadata and compatible destinations', () => {
+  it('retains authoritative clipboard properties until local edits, then recomputes from the current base', () => {
+    const source = parseItemText('Rarity: Rare\nExample Crown\nHubris Circlet\n--------\nQuality: +20%\nEnergy Shield: 216\n--------\n100% increased Energy Shield', undefined, 'poe1')!;
+    expect(source.localStatsPrecomputed).toBe(true);
+    const draft = candidateDraft(source, 'draft');
+    const base = { armour: { energyShield: 90 }, itemType: 'Helmet' };
+    const unchanged = materializeCandidate(draft, base, 'Helmet', false);
+    expect(unchanged.armourStats?.energyShield).toBe(216);
+    expect(unchanged.rawText).toBe(source.rawText);
+    expect(resolveItemEffectiveStats(unchanged, 'poe1').armourStats?.energyShield).toBe(216);
+    const edited = materializeCandidate({ ...draft, explicits: '200% increased Energy Shield' }, base, 'Helmet', false);
+    expect(edited.rawText).toBeUndefined();
+    expect(edited.localStatsPrecomputed).toBe(false);
+    expect(edited.armourStats?.energyShield).toBe(90);
+    expect(resolveItemEffectiveStats(edited, 'poe1').armourStats?.energyShield).toBe(324);
+  });
+
+  it('preserves subsockets, catalyst, variants and CN names on an untouched draft, and invalidates base-specific metadata on a base edit', () => {
+    const source = item({ nameZh: '示例', baseNameZh: '灵主之环', localStatsPrecomputed: true,
+      armourStats: { energyShield: 300 }, sockets: 'S S', socketCount: 2, filledSocketCount: 1,
+      runes: ['Iron Rune'], catalyst: 'Fertile', catalystQuality: 20, variant: 2, rawText: 'Energy Shield: 300' });
+    const draft = candidateDraft(source, 'draft');
+    const before = materializeCandidate(draft, undefined, 'Helmet', false);
+    expect(before).toMatchObject({ runes: ['Iron Rune'], socketCount: 2, variant: 2, catalystQuality: 20, nameZh: '示例' });
+    const after = materializeCandidate({ ...draft, baseName: 'Sorcerer Boots' }, { armour: { energyShield: 58 } }, 'Helmet', false);
+    expect(after.armourStats).toEqual({ energyShield: 58 });
+    for (const key of ['rawText', 'socketCount', 'runes', 'variant', 'catalyst', 'baseNameZh']) expect(after[key as keyof Item]).toBeUndefined();
+    expect(candidateFitsSlot(after, { itemType: 'Boots' }, 'Helmet', 'poe1', false)).toBe(false);
+    expect(source.armourStats?.energyShield).toBe(300);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('uses actual weapon/offhand and jewel contracts in %s', game => {
+    const bow = item({ baseName: 'Spine Bow', weaponStats: { physicalMin: 10, physicalMax: 20, attacksPerSecond: 1, critChance: 5, weaponType: 'Bow', twoHanded: true }, slotType: 'Weapon 1' });
+    expect(candidateFitsSlot(bow, { weapon: bow.weaponStats, itemType: 'Bow' }, 'Weapon 1 Swap', game, false)).toBe(true);
+    expect(candidateFitsSlot(bow, { weapon: bow.weaponStats, itemType: 'Bow' }, 'Weapon 2', game, false)).toBe(false);
+    for (const type of ['Shield', 'Quiver', ...(game === 'poe2' ? ['Focus', 'Buckler'] : [])]) {
+      const offhand = item({ baseName: `Example ${type}`, slotType: 'Weapon 2', armourStats: { energyShield: 20 } });
+      expect(candidateFitsSlot(offhand, { itemType: type }, 'Weapon 2 Swap', game, false)).toBe(true);
+      expect(candidateFitsSlot(offhand, { itemType: type }, 'Weapon 1', game, false)).toBe(false);
+      expect(candidateFitsSlot(offhand, { armour: { energyShield: 20 } }, 'Weapon 2', game, false)).toBe(true);
+      expect(candidateFitsSlot(offhand, { armour: { energyShield: 20 } }, 'Helmet', game, false)).toBe(false);
+    }
+    const jewel = item({ baseName: game === 'poe1' ? 'Timeless Jewel' : 'Time-Lost Sapphire', slotType: 'Any' });
+    expect(candidateFitsSlot(jewel, undefined, 'Helmet', game, true)).toBe(true);
+    expect(candidateFitsSlot(jewel, undefined, 'Helmet', game, false)).toBe(false);
+    expect(candidateFitsSlot(bow, undefined, 'Weapon 1', game, true)).toBe(false);
+    const ring = item({ baseName: 'Gold Ring', slotType: 'Ring 1' });
+    expect(candidateFitsSlot(ring, undefined, 'Ring 2', game, false)).toBe(true);
+    expect(candidateFitsSlot(ring, undefined, 'Belt', game, false)).toBe(false);
+  });
+
+  it('does not assign an arbitrary edited unknown base to the selected equipment slot', () => {
+    const changed = materializeCandidate({ ...candidateDraft(item(), 'draft'), baseName: 'Unknown' }, undefined, 'Helmet', false);
+    expect(candidateFitsSlot(changed, undefined, 'Helmet', 'poe1', false)).toBe(false);
+  });
+
+  it('retains the existing PoE 2 two-handed martial exception for offhand candidates', () => {
+    const build = createEmptyBuild('poe2');
+    const weapon = item({ baseName: 'Example Maul', slotType: 'Weapon 1', weaponStats: { physicalMin: 10, physicalMax: 20, attacksPerSecond: 1, critChance: 5, weaponType: 'Mace', twoHanded: true } });
+    const base = { weapon: weapon.weaponStats, itemType: 'Two Hand Mace' };
+    expect(candidateFitsSlot(weapon, base, 'Weapon 2', 'poe2', false, build)).toBe(false);
+    build.items.permission = item({ id: 'permission', explicits: ['You can wield Two-Handed Axes, Maces and Swords in one hand'] });
+    build.equipped.Helmet = 'permission';
+    expect(candidateFitsSlot(weapon, base, 'Weapon 2', 'poe2', false, build)).toBe(true);
+    expect(candidateFitsSlot({ ...weapon, weaponStats: { ...weapon.weaponStats!, weaponType: 'Bow' } }, { ...base, itemType: 'Bow' }, 'Weapon 2', 'poe2', false, build)).toBe(false);
+  });
+
+  it('captures an independent candidate without mutating the current build, including jewel sockets', () => {
+    const build = createEmptyBuild('poe2');
+    const jewel = item({ baseName: 'Sapphire', slotType: 'Any' });
+    const next = buildWithCandidate(build, jewel, { slot: 'Weapon 1', jewelSocketNodeId: 2491 });
+    expect(next.tree.socketedJewels?.[2491]).toBe(jewel.id);
+    expect(build.tree.socketedJewels?.[2491]).toBeUndefined();
+    next.items[jewel.id]!.explicits.push('+20 to Spirit');
+    expect(jewel.explicits).toHaveLength(1);
+  });
+});
+
+describe('comparison batch lifecycle', () => {
+  it('captures both sides before awaiting, reports losses and rejects a cancelled completion', async () => {
+    const build = createEmptyBuild('poe2');
+    let complete!: (value: Record<string, ReturnType<typeof createEmptyCalcOutput>>) => void;
+    vi.mocked(calculateBatchInWorker).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const publish = vi.fn();
+    const cancel = startCandidateComparison(build, item(), { slot: 'Helmet' }, 'zh-CN', publish);
+    const requests = vi.mocked(calculateBatchInWorker).mock.calls.at(-1)![0];
+    expect(requests.map(r => r.key)).toEqual(['baseline', 'candidate']);
+    expect(requests[0]!.build.equipped.Helmet).toBeUndefined();
+    expect(requests[1]!.build.equipped.Helmet).toBe('source');
+    build.config.enemyLevel = 1;
+    expect(requests[0]!.build.config.enemyLevel).not.toBe(1);
+    const baseline = createEmptyCalcOutput(build), candidate = createEmptyCalcOutput(build);
+    baseline.defence.mana = 500; baseline.defence.spirit = 100;
+    candidate.defence.mana = 300; candidate.defence.spirit = 130;
+    complete({ baseline, candidate });
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready', delta: expect.objectContaining({ manaDelta: -200, spiritDelta: 30 }) })));
+    cancel();
+    vi.mocked(calculateBatchInWorker).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const stale = vi.fn();
+    startCandidateComparison(build, item(), { slot: 'Helmet' }, 'en', stale)();
+    complete({ baseline, candidate });
+    await Promise.resolve();
+    expect(stale.mock.calls).toEqual([[{ status: 'pending' }]]);
+  });
+
+  it('keeps worker rejection and incomplete-result errors visible', async () => {
+    for (const result of [() => Promise.reject(new Error('worker timeout')), () => Promise.resolve({})]) {
+      vi.mocked(calculateBatchInWorker).mockImplementationOnce(result);
+      const publish = vi.fn();
+      startCandidateComparison(createEmptyBuild('poe1'), item(), { slot: 'Helmet' }, 'en', publish);
+      await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith({ status: 'error', error: expect.stringMatching(/timeout|Incomplete/) }));
+    }
+  });
+
+  it('fails closed when the supplied worker context guard rejects a paired result', async () => {
+    const build = createEmptyBuild('poe1');
+    const baseline = createEmptyCalcOutput(build), candidate = createEmptyCalcOutput(build);
+    vi.mocked(calculateBatchInWorker).mockResolvedValueOnce({ baseline, candidate });
+    const guard = vi.fn(() => 'Comparison context unavailable');
+    const publish = vi.fn();
+    startCandidateComparison(build, item(), { slot: 'Helmet' }, 'en', publish, guard);
+    await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith({ status: 'error', error: 'Comparison context unavailable' }));
+    expect(guard).toHaveBeenCalledWith(baseline, candidate);
+    expect(publish.mock.calls.some(([state]) => state.status === 'ready')).toBe(false);
+  });
+});

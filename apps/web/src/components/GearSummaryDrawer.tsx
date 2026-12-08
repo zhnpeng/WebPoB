@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -27,9 +27,13 @@ import { getRuleset, getTreeForGame } from '@webpob/data';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, normalizeStatLineToEn, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { buildTradeSearchUrlWithPayload, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
+import { resolveLocalizedItemDisplay, type TradeLeague, type TradeRealm } from '../utils/itemDisplayName';
 import { isClusterJewelItem } from '../utils/poe1/clusterSubgraphLayout';
 import { listBuildJewelSocketEntries } from '../utils/jewelSockets';
+import { candidateTradeUrl, isValidTradeMinimum } from '../utils/tradeCandidateSearch';
+import { inferItemTradeCategory } from '../utils/itemTradeAffixQuery';
+import { handleTradeDialogKey, useTradeDialogFocus } from '../utils/tradeDialog';
+import { ItemCompareModal } from './ItemCompareModal';
 import { getJewelTransparencyHint } from '../utils/jewelHints';
 
 const RARITY_TEXT: Record<ItemRarity, string> = {
@@ -321,11 +325,11 @@ const WEAPON_SLOTS: EquipmentSlotId[] = ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap'
 const ARMOUR_SLOTS: EquipmentSlotId[] = ['Helmet', 'Body Armour', 'Gloves', 'Boots'];
 const ACCESSORY_SLOTS: EquipmentSlotId[] = ['Amulet', 'Ring 1', 'Ring 2', 'Belt'];
 
-function applicableFilters(slot: EquipmentSlotId): TradeFilterId[] {
+function applicableFilters(slot: EquipmentSlotId, category?: string): TradeFilterId[] {
   const list: TradeFilterId[] = ['life'];
-  if (WEAPON_SLOTS.includes(slot)) {
+  if (WEAPON_SLOTS.includes(slot) && !category?.startsWith('armour.')) {
     list.push('dps', 'attackSpeed', 'gemLevels');
-  } else if (ARMOUR_SLOTS.includes(slot)) {
+  } else if (ARMOUR_SLOTS.includes(slot) || category?.startsWith('armour.')) {
     list.push('eleRes', 'energyShield', 'armour', 'chaosRes');
     if (slot === 'Boots') list.push('movementSpeed');
   } else if (ACCESSORY_SLOTS.includes(slot)) {
@@ -344,6 +348,8 @@ const TRADE_CATEGORY: Partial<Record<EquipmentSlotId, { poe1: string; poe2: stri
   Boots: { poe1: 'armour.boots', poe2: 'armour.boots' },
   'Weapon 1': { poe1: 'weapon', poe2: 'weapon' },
   'Weapon 2': { poe1: 'weapon', poe2: 'weapon' },
+  'Weapon 1 Swap': { poe1: 'weapon', poe2: 'weapon' },
+  'Weapon 2 Swap': { poe1: 'weapon', poe2: 'weapon' },
   Amulet: { poe1: 'accessory.amulet', poe2: 'accessory.amulet' },
   'Ring 1': { poe1: 'accessory.ring', poe2: 'accessory.ring' },
   'Ring 2': { poe1: 'accessory.ring', poe2: 'accessory.ring' },
@@ -379,18 +385,19 @@ interface TradeQueryPayload {
   sort: { price: 'asc' };
 }
 
-function buildTradeQuery(
+export function buildGearTradeQuery(
   game: 'poe1' | 'poe2',
   slot: EquipmentSlotId,
   filters: Record<TradeFilterId, TradeFilterState>,
   status: 'any' | 'securable' | 'online' = 'any',
+  categoryOverride?: string,
 ): TradeQueryPayload {
   const statFilters: Array<{ id: string; value: { min: number }; disabled: boolean }> = [];
   const extraFilters: Record<string, unknown> = {};
 
-  const applicable = applicableFilters(slot);
+  const applicable = applicableFilters(slot, categoryOverride);
   for (const [id, state] of Object.entries(filters) as Array<[TradeFilterId, TradeFilterState]>) {
-    if (!state.enabled || state.value <= 0) continue;
+    if (!state.enabled || !isValidTradeMinimum(state.value)) continue;
     if (!applicable.includes(id)) continue;
     if (id === 'armour' || id === 'dps' || id === 'attackSpeed') {
       const group = game === 'poe2' ? 'equipment_filters' : id === 'armour' ? 'armour_filters' : 'weapon_filters';
@@ -405,10 +412,10 @@ function buildTradeQuery(
     statFilters.push({ id: statId, value: { min: state.value }, disabled: false });
   }
 
-  const category = TRADE_CATEGORY[slot];
+  const category = categoryOverride ?? TRADE_CATEGORY[slot]?.[game];
   if (category) {
     const typeFilters = (extraFilters.type_filters ?? { filters: {} }) as { filters: Record<string, unknown> };
-    typeFilters.filters.category = { option: game === 'poe2' ? category.poe2 : category.poe1 };
+    typeFilters.filters.category = { option: category };
     extraFilters.type_filters = typeFilters;
   }
 
@@ -420,10 +427,6 @@ function buildTradeQuery(
     },
     sort: { price: 'asc' },
   };
-}
-
-function tradeUrl(game: 'poe1' | 'poe2', realm: 'intl' | 'cn', payload: TradeQueryPayload): string {
-  return buildTradeSearchUrlWithPayload(game, realm === 'cn' ? 'tencent' : 'intl', payload, 'current');
 }
 
 function StatCell({
@@ -488,8 +491,7 @@ export function GearSummaryDrawer({
   onSelectSlot: (slot: EquipmentSlotId) => void;
   onSelectJewelSocket?: (nodeId: number) => void;
 }) {
-  const { locale, build, treeRevision, ensureSecondaryDataLoaded } = useWebPobStore();
-  const cn = locale !== 'en';
+  const { locale, build, calc, calcReady, dataLoading, treeRevision, ensureSecondaryDataLoaded } = useWebPobStore();
   const l = (zh: string, en: string) => uiText(locale, zh, en);
 
   const [tradeSlot, setTradeSlot] = useState<EquipmentSlotId>(selectedSlot);
@@ -501,13 +503,22 @@ export function GearSummaryDrawer({
     }
     return init;
   });
+  const [league, setLeague] = useState<TradeLeague | 'custom'>('current');
+  const [customLeague, setCustomLeague] = useState('');
+  const [realm, setRealm] = useState<TradeRealm>(locale === 'zh-CN' ? 'tencent' : 'intl');
+  const [invalidFilters, setInvalidFilters] = useState<TradeFilterId[]>([]);
+  const [compareSlot, setCompareSlot] = useState<EquipmentSlotId | null>(null);
+  const wasOpen = useRef(false);
+  const dialogRef = useTradeDialogFocus(open);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      setTradeSlot(selectedSlot);
+      if (!wasOpen.current) setTradeSlot(selectedSlot);
+      if (!getRuleset(build.game).equipmentSlots.includes(tradeSlot)) setTradeSlot(selectedSlot);
       void ensureSecondaryDataLoaded(build.game);
-    }
+    } else setCompareSlot(null);
+    wasOpen.current = open;
   }, [open, selectedSlot, build.game, ensureSecondaryDataLoaded]);
 
   const totals = useMemo(() => computeGearTotals(build), [build]);
@@ -522,28 +533,35 @@ export function GearSummaryDrawer({
   const ruleset = getRuleset(build.game);
   const activeSlot = tradeSlot;
 
-  const applicable = applicableFilters(activeSlot);
+  const activeItem = build.items[build.equipped[activeSlot] ?? ''];
+  const category = activeItem ? inferItemTradeCategory(activeItem, build.game, activeSlot) : TRADE_CATEGORY[activeSlot]?.[build.game];
+  const applicable = applicableFilters(activeSlot, category);
+  const searchValid = Boolean(category) && !invalidFilters.some(id => filters[id].enabled && applicable.includes(id)) && (league !== 'custom' || Boolean(customLeague.trim()));
+  const unsupported = (Object.keys(filters) as TradeFilterId[]).filter(id => filters[id].enabled && !applicable.includes(id));
+  const ready = calcReady && !dataLoading;
+  const resistanceGap = ready && (calc.defence.fireResist < calc.defence.fireMaxResist
+    || calc.defence.coldResist < calc.defence.coldMaxResist || calc.defence.lightningResist < calc.defence.lightningMaxResist);
   const intlPayload = useMemo(
-    () => buildTradeQuery(build.game, activeSlot, filters, 'any'),
-    [build.game, activeSlot, filters],
+    () => buildGearTradeQuery(build.game, activeSlot, filters, 'any', category),
+    [build.game, activeSlot, filters, category],
   );
   const cnPayload = useMemo(
-    () => buildTradeQuery(build.game, activeSlot, filters, 'securable'),
-    [build.game, activeSlot, filters],
+    () => buildGearTradeQuery(build.game, activeSlot, filters, 'securable', category),
+    [build.game, activeSlot, filters, category],
   );
-  const payload = locale === 'zh-CN' ? cnPayload : intlPayload;
+  const payload = realm === 'tencent' ? cnPayload : intlPayload;
   const urls = useMemo(
     () => ({
-      intl: tradeUrl(build.game, 'intl', intlPayload),
-      cn: tradeUrl(build.game, 'cn', cnPayload),
+      intl: candidateTradeUrl(build.game, 'intl', intlPayload, league, customLeague),
+      cn: candidateTradeUrl(build.game, 'tencent', cnPayload, league, customLeague),
     }),
-    [build.game, intlPayload, cnPayload],
+    [build.game, intlPayload, cnPayload, league, customLeague],
   );
 
   const selectedFilters = useMemo(
     () =>
       (Object.entries(filters) as Array<[TradeFilterId, TradeFilterState]>).filter(
-        ([id, state]) => state.enabled && state.value > 0 && applicable.includes(id),
+        ([id, state]) => state.enabled && isValidTradeMinimum(state.value) && applicable.includes(id),
       ),
     [filters, applicable],
   );
@@ -567,9 +585,12 @@ export function GearSummaryDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/55" onClick={onClose}>
+    <>
+    <div inert={compareSlot !== null} className="fixed inset-0 z-50 flex justify-end bg-black/55" onClick={onClose}>
       <div
-        className="bg-[#0f131e] border-l border-[#2a3147] w-full max-w-xl h-full flex flex-col shadow-2xl"
+        ref={dialogRef} role="dialog" aria-modal="true" aria-label={l('装备汇总', 'Gear Totals')} tabIndex={-1}
+        onKeyDown={event => handleTradeDialogKey(event, onClose)}
+        className="min-w-0 bg-[#0f131e] border-l border-[#2a3147] w-full max-w-xl h-full flex flex-col shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -593,7 +614,7 @@ export function GearSummaryDrawer({
             type="button"
             onClick={onClose}
             className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-[#1c2233] cursor-pointer"
-            title={l('关闭', 'Close')}
+            title={l('关闭', 'Close')} aria-label={l('关闭', 'Close')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -612,7 +633,7 @@ export function GearSummaryDrawer({
                   <button
                     key={slot}
                     type="button"
-                    onClick={() => onSelectSlot(slot)}
+                    onClick={() => { onSelectSlot(slot); setTradeSlot(slot); }}
                     className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/40 cursor-pointer"
                   >
                     {getSlotLabel(locale, slot)}
@@ -677,7 +698,7 @@ export function GearSummaryDrawer({
               ) : (
                 totals.gemLevelLines.map((line, i) => (
                   <div key={`gl-${i}`} className="text-[11px] font-mono text-cyan-200">
-                    {line}
+                    {localizeStatLine(line, locale)}
                   </div>
                 ))
               )}
@@ -830,6 +851,7 @@ export function GearSummaryDrawer({
                 {l('市集升级搜索', 'Trade Upgrade Search')}
               </button>
               <select
+                aria-label={l('升级槽位', 'Upgrade slot')}
                 value={tradeSlot}
                 onChange={(e) => setTradeSlot(e.target.value as EquipmentSlotId)}
                 className="pob-input rounded px-2 py-0.5 text-[11px]"
@@ -844,6 +866,23 @@ export function GearSummaryDrawer({
 
             {tradeOpen && (
               <>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="min-w-0 text-[11px] text-zinc-300">{l('服务器', 'Realm')}
+                    <select aria-label={l('服务器', 'Realm')} value={realm} onChange={e => setRealm(e.target.value as TradeRealm)} className="pob-input w-full rounded p-1">
+                      <option value="intl">{l('国际服', 'International')}</option><option value="tencent">{l('腾讯国服', 'Tencent CN')}</option>
+                    </select>
+                  </label>
+                  <label className="min-w-0 text-[11px] text-zinc-300">{l('赛季', 'League')}
+                    <select aria-label={l('赛季', 'League')} value={league} onChange={e => setLeague(e.target.value as TradeLeague | 'custom')} className="pob-input w-full rounded p-1">
+                      <option value="current">{l('当前赛季', 'Current league')}</option><option value="standard">{l('永久区', 'Standard')}</option><option value="custom">{l('指定赛季', 'Custom league')}</option>
+                    </select>
+                  </label>
+                </div>
+                {league === 'custom' && <label className="block text-[11px] text-zinc-300">{l('赛季原名（无需编码）', 'Exact league name (unencoded)')}<input value={customLeague} onChange={e => setCustomLeague(e.target.value)} className="pob-input w-full p-1 rounded" /></label>}
+                <p className="text-[11px] text-zinc-400">{realm === 'tencent' ? l('腾讯国服使用立即购买筛选。', 'Tencent uses the securable status.') : l('国际服包含所有卖家状态。', 'International search includes any seller status.')}</p>
+                {resistanceGap && applicable.includes('eleRes') && <button type="button" onClick={() => updateFilter('eleRes', { enabled: true })} className="text-[11px] text-amber-200 underline">{l('当前元素抗性未满：添加抗性条件', 'Elemental resistance below cap: add resistance criterion')}</button>}
+                <button type="button" onClick={() => setCompareSlot(activeSlot)} className="w-full rounded p-2 text-xs text-amber-200 border border-amber-500/40 bg-amber-500/10">{l('粘贴候选装备并对比此槽位', 'Paste a candidate and compare this slot')}</button>
+                <p className="text-[11px] text-zinc-400">{l('搜索条件仅用于探索，不保证价格、可用性或最佳升级。', 'Search criteria help exploration; price, availability and best upgrades are not guaranteed.')}</p>
                 <div className="grid grid-cols-2 gap-1.5">
                   {applicable.map((id) => {
                     const state = filters[id];
@@ -858,21 +897,23 @@ export function GearSummaryDrawer({
                         }`}
                       >
                         <input
+                          aria-label={l(meta.zh, meta.en)}
                           type="checkbox"
                           checked={state.enabled}
                           onChange={(e) => updateFilter(id, { enabled: e.target.checked })}
                           className="accent-sky-400 w-3.5 h-3.5 cursor-pointer shrink-0"
                         />
                         <span className="flex-1 min-w-0 truncate text-zinc-300">
-                          {cn ? meta.zh : meta.en}
+                          {l(meta.zh, meta.en)}
                         </span>
                         <input
                           type="number"
                           min={0}
                           step={id === 'attackSpeed' ? 0.05 : 1}
+                          aria-label={`${l(meta.zh, meta.en)} ${l('最低值', 'minimum')}`} aria-invalid={invalidFilters.includes(id)}
                           value={state.value}
                           disabled={!state.enabled}
-                          onChange={(e) => updateFilter(id, { value: Math.max(0, Number(e.target.value) || 0) })}
+                          onChange={(e) => { const value = e.target.valueAsNumber; setInvalidFilters(current => isValidTradeMinimum(value) ? current.filter(key => key !== id) : [...new Set([...current, id])]); if (isValidTradeMinimum(value)) updateFilter(id, { value }); }}
                           className="pob-input rounded w-16 px-1 py-0.5 text-center font-mono text-[11px] disabled:opacity-40"
                         />
                         {meta.unit && <span className="text-[10px] text-zinc-500">{meta.unit}</span>}
@@ -881,6 +922,8 @@ export function GearSummaryDrawer({
                   })}
                 </div>
 
+                {unsupported.length > 0 && <p role="status" className="text-[11px] text-amber-200 break-words">{l('已保留但此槽位不支持，搜索不会使用：', 'Retained, unsupported for this slot and excluded from search: ')}{unsupported.map(id => l(TRADE_FILTER_LABELS[id].zh, TRADE_FILTER_LABELS[id].en)).join(', ')} <button type="button" onClick={() => setFilters(current => Object.fromEntries(Object.entries(current).map(([id, state]) => [id, unsupported.includes(id as TradeFilterId) ? { ...state, enabled: false } : state])) as Record<TradeFilterId, TradeFilterState>)} className="underline">{l('清除此条件', 'Clear these criteria')}</button></p>}
+                {!searchValid && <p role="alert" className="text-[11px] text-rose-300">{l('请填写有效赛季与有限正数；未支持的槽位无法生成搜索。', 'Enter a valid league and finite positive minimums; unsupported slots cannot generate a search.')}</p>}
                 {selectedFilters.length > 0 && (
                   <div className="flex flex-wrap gap-1">
                     {selectedFilters.map(([id, state]) => (
@@ -888,7 +931,7 @@ export function GearSummaryDrawer({
                         key={`chip-${id}`}
                         className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-500/15 text-sky-200 border border-sky-500/35"
                       >
-                        {cn ? TRADE_FILTER_LABELS[id].zh : TRADE_FILTER_LABELS[id].en}
+                        {l(TRADE_FILTER_LABELS[id].zh, TRADE_FILTER_LABELS[id].en)}
                         {' ≥ '}
                         {state.value}
                         {TRADE_FILTER_LABELS[id].unit}
@@ -910,26 +953,27 @@ export function GearSummaryDrawer({
                   ).map(([key, labelZh, labelEn, url]) => (
                     <div key={key} className="flex items-center gap-1">
                       <a
-                        href={url}
+                        href={searchValid ? url : undefined} aria-disabled={!searchValid}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-500/45"
                       >
                         <ExternalLink className="w-3 h-3" />
-                        {cn ? labelZh : labelEn}
+                        {l(labelZh, labelEn)}
                       </a>
                       <button
                         type="button"
+                        disabled={!searchValid}
                         onClick={() => void copyUrl(url, key)}
                         className="inline-flex items-center gap-1 px-1.5 py-1 rounded text-[10px] bg-[#161c2b] hover:bg-[#1e263a] text-zinc-300 border border-[#2a3147] cursor-pointer"
-                        title={cn ? '复制查询 URL' : 'Copy query URL'}
+                        title={l('复制查询 URL', 'Copy query URL')}
                       >
                         {copiedUrl === key ? (
                           <Check className="w-3 h-3 text-emerald-300" />
                         ) : (
                           <Copy className="w-3 h-3" />
                         )}
-                        {copiedUrl === key ? (cn ? '已复制' : 'Copied') : cn ? '复制' : 'Copy'}
+                        {copiedUrl === key ? l('已复制', 'Copied') : l('复制', 'Copy')}
                       </button>
                     </div>
                   ))}
@@ -949,5 +993,7 @@ export function GearSummaryDrawer({
         </div>
       </div>
     </div>
+    {compareSlot && <ItemCompareModal open={open} slot={compareSlot} pasteFirst upgradeContext={getSlotLabel(locale, compareSlot)} onClose={() => setCompareSlot(null)} />}
+    </>
   );
 }
