@@ -643,6 +643,7 @@ export function collectPoe1TimelessLutFilesForBuild(
         tree,
         classId: build.classId,
         allocatedNodeIds: build.tree.allocatedNodeIds,
+        requireAllocatedPath: true,
       });
       for (const f of resolved) files.add(f);
     } catch {
