@@ -51,6 +51,7 @@ import {
   type SpectreSelectorKind,
 } from '../utils/skillsDpsAndSpectre';
 import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
+import { GemIcon } from './GemIcon';
 import { Poe1AnimateGuardianPanel } from './Poe1AnimateGuardianPanel';
 import { calculateBatchInWorker, rankSupportGemsInWorker } from '../workers/calcWorkerClient';
 
@@ -723,6 +724,7 @@ function GemSearchPicker({
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <GemIcon game={gem.game} gemId={gem.id} color={gem.color} name={primaryName} decorative size={24} />
                       <span
                         className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold uppercase shrink-0 ${
                           GEM_COLOR_BADGE[gem.color] ?? GEM_COLOR_BADGE.white
@@ -1488,6 +1490,7 @@ export function SkillsTab() {
                             }
                             className="accent-amber-500 cursor-pointer shrink-0"
                           />
+                          <GemIcon game={build.game} gemId={def.id} color={def.color} name={localizeText(def.name, locale)} decorative />
                           <span
                             className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold uppercase shrink-0 ${
                               GEM_COLOR_BADGE[def.color] ?? GEM_COLOR_BADGE.white
@@ -1810,6 +1813,7 @@ export function SkillsTab() {
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
+                              <GemIcon game={build.game} gemId={sup.gemId} color={gemsCatalog.find((gem) => gem.id === sup.gemId)?.color} name={localizeText(sup.name, locale)} decorative size={24} />
                               <span className="px-1.5 py-0.5 rounded border border-indigo-400/40 bg-indigo-500/20 text-[10px] font-semibold text-indigo-200 shrink-0">
                                 {uiText(locale, '装备自带', 'ITEM', '裝備自帶')}
                               </span>
@@ -1852,6 +1856,7 @@ export function SkillsTab() {
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
+                              <GemIcon game={build.game} gemId={sup.gemId} color={gemsCatalog.find((gem) => gem.id === sup.gemId)?.color} name={localizeText(sup.name, locale)} decorative size={24} />
                               <span className="px-1.5 py-0.5 rounded border border-amber-400/40 bg-amber-500/20 text-[10px] font-semibold text-amber-200 shrink-0">
                                 {uiText(locale, '侍从副手', 'SQUIRE', '侍從副手')}
                               </span>
@@ -2043,6 +2048,7 @@ export function SkillsTab() {
                               }
                               className="flex items-center justify-between gap-2 rounded bg-[#111521] hover:bg-[#192033] border border-[#242c42] px-2.5 py-1.5 text-left text-xs cursor-pointer min-w-0 transition"
                             >
+                              <GemIcon game={build.game} gemId={rec.gem.id} color={rec.gem.color} name={localizeText(rec.gem.name, locale)} decorative />
                               <div className="min-w-0 flex-1 space-y-0.5">
                                 <div className="font-semibold text-zinc-100 truncate">
                                   {localizeText(rec.gem.name, locale)}
