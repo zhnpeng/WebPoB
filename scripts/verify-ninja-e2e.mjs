@@ -5890,6 +5890,196 @@ async function verifyIssue13CharacterImportGuidance(port, viewport) {
   });
 }
 
+async function verifyIssue15EquipmentPaperdollIcons(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const poe2Entry = builds.find((b) => b.id === 'poe2-stormweaver-spark');
+    const poe1Entry = builds.find((b) => b.id === 'poe1-hierophant-spark-nova');
+    if (!poe2Entry || !poe1Entry) {
+      throw new Error('Missing poe2-stormweaver-spark or poe1-hierophant-spark-nova fixture');
+    }
+
+    const scenarios = [
+      { game: 'poe2', entry: poe2Entry, locale: 'zh-TW', itemsTab: '裝備', pickSlot: 'Charm 1' },
+      { game: 'poe2', entry: poe2Entry, locale: 'zh-CN', itemsTab: '装备', pickSlot: 'Flask 1' },
+      { game: 'poe1', entry: poe1Entry, locale: 'en', itemsTab: 'Items', pickSlot: 'Belt' },
+    ];
+
+    for (const sc of scenarios) {
+      const ctx = `Issue #15 ${sc.game} ${sc.locale} ${viewport.name}`;
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', {
+        url: `${BASE_URL}/?lang=${sc.locale}#pob=${sc.entry.pobCode.trim()}`,
+      });
+      await waitForBrowser(
+        cdp,
+        `(() => {
+          const s = window.__WEBPOB_STATE__?.();
+          return document.documentElement?.lang === '${sc.locale}' &&
+            s && !s.dataLoading && s.calcReady === true &&
+            s.build?.game === '${sc.game}' &&
+            !['sample-poe1-arc', 'sample-poe2-spark'].includes(s.build?.id || '');
+        })()`,
+        `${ctx} build loaded`,
+      );
+
+      // 1. Check BuildOverview key equipment icons & zero overflow
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="nav-overview"]')`, `${ctx} Overview tab`);
+      await waitForBrowser(
+        cdp,
+        `document.querySelectorAll('main [data-testid="item-icon"][data-icon-state="artwork"]').length >= 4`,
+        `${ctx} BuildOverview artwork icons`,
+      );
+      await inspectFunctionalTab(cdp, `${ctx} BuildOverview`, issues);
+
+      // 2. Navigate to Items tab & verify poe.ninja-style EquipmentPaperdoll + Unique vs Base artwork
+      await cdpClick(cdp, viewport, navButton(sc.itemsTab), `${ctx} Items tab`);
+      await waitForBrowser(
+        cdp,
+        `(() => {
+          const pd = document.querySelector('[data-testid="equipment-paperdoll"]');
+          if (!pd) return false;
+          const artworks = pd.querySelectorAll('[data-testid="item-icon"][data-icon-state="artwork"]');
+          return artworks.length >= 6;
+        })()`,
+        `${ctx} EquipmentPaperdoll artwork loaded`,
+      );
+
+      const iconAudit = await cdp.evaluate(`(() => {
+        const pd = document.querySelector('[data-testid="equipment-paperdoll"]');
+        const allIcons = Array.from(document.querySelectorAll('main [data-testid="item-icon"]'));
+        const pdIcons = pd ? Array.from(pd.querySelectorAll('[data-testid="item-icon"]')) : [];
+        return {
+          totalIcons: allIcons.length,
+          brokenImgs: allIcons.filter((el) => el.querySelector('img')).length,
+          pdArtwork: pdIcons.filter((el) => el.dataset.iconState === 'artwork').length,
+          pdUniqueMatch: pdIcons.filter((el) => el.dataset.iconMatch === 'unique').length,
+          pdBaseMatch: pdIcons.filter((el) => el.dataset.iconMatch === 'base').length,
+          hasCharm1: Boolean(pd?.querySelector('[data-testid="paperdoll-slot-Charm 1"]')),
+          hasFlask5: Boolean(pd?.querySelector('[data-testid="paperdoll-slot-Flask 5"]')),
+        };
+      })()`);
+
+      if (iconAudit.brokenImgs !== 0) {
+        issues.push(`${ctx}: unexpected <img> inside ItemIcon (${iconAudit.brokenImgs})`);
+      }
+      if (iconAudit.pdUniqueMatch < 1) {
+        issues.push(`${ctx}: expected >=1 unique-specific artwork match in paperdoll, got ${iconAudit.pdUniqueMatch}`);
+      }
+      if (iconAudit.pdBaseMatch < 2) {
+        issues.push(`${ctx}: expected >=2 base-type artwork matches in paperdoll, got ${iconAudit.pdBaseMatch}`);
+      }
+      if (sc.game === 'poe2' && !iconAudit.hasCharm1) {
+        issues.push(`${ctx}: missing PoE 2 Charm 1 slot in paperdoll`);
+      }
+      if (sc.game === 'poe1' && !iconAudit.hasFlask5) {
+        issues.push(`${ctx}: missing PoE 1 Flask 5 slot in paperdoll`);
+      }
+
+      // 3. Click paperdoll cell -> verify slot selection syncs with ItemsTab
+      await cdpClick(
+        cdp,
+        viewport,
+        `document.querySelector('[data-testid="paperdoll-slot-${sc.pickSlot}"]')`,
+        `${ctx} select ${sc.pickSlot} on paperdoll`,
+      );
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="paperdoll-slot-${sc.pickSlot}"]')?.getAttribute('aria-pressed') === 'true' &&
+         document.querySelector('[data-testid="equipment-slot-${sc.pickSlot}"]')?.classList.contains('ring-1')`,
+        `${ctx} paperdoll selection synced to ${sc.pickSlot}`,
+      );
+
+      // 4. PoE 2 Weapon Set II toggle + collapse/expand toggle
+      if (sc.game === 'poe2' && sc.locale === 'zh-TW') {
+        await cdpClick(
+          cdp,
+          viewport,
+          `document.querySelector('[data-testid="paperdoll-weapon-set-2"]')`,
+          `${ctx} switch to Weapon Set II`,
+        );
+        await waitForBrowser(
+          cdp,
+          `Boolean(document.querySelector('[data-testid="paperdoll-slot-Weapon 1 Swap"]'))`,
+          `${ctx} Weapon 1 Swap shown on paperdoll`,
+        );
+        await cdpClick(
+          cdp,
+          viewport,
+          `document.querySelector('[data-testid="paperdoll-weapon-set-1"]')`,
+          `${ctx} switch back to Weapon Set I`,
+        );
+        await waitForBrowser(
+          cdp,
+          `Boolean(document.querySelector('[data-testid="paperdoll-slot-Weapon 1"]'))`,
+          `${ctx} Weapon 1 restored on paperdoll`,
+        );
+
+        // Collapse & re-expand paperdoll
+        await cdpClick(
+          cdp,
+          viewport,
+          `document.querySelector('[data-testid="paperdoll-collapse-toggle"]')`,
+          `${ctx} collapse paperdoll`,
+        );
+        await waitForBrowser(
+          cdp,
+          `!document.querySelector('[data-testid="paperdoll-slot-Weapon 1"]')`,
+          `${ctx} paperdoll collapsed`,
+        );
+        await cdpClick(
+          cdp,
+          viewport,
+          `document.querySelector('[data-testid="paperdoll-collapse-toggle"]')`,
+          `${ctx} expand paperdoll`,
+        );
+        await waitForBrowser(
+          cdp,
+          `Boolean(document.querySelector('[data-testid="paperdoll-slot-Weapon 1"]'))`,
+          `${ctx} paperdoll re-expanded`,
+        );
+
+        // Open GearSummaryDrawer & verify item icons + zero overflow
+        await cdpClick(
+          cdp,
+          viewport,
+          `document.querySelector('[data-testid="gear-summary-open"]')`,
+          `${ctx} open GearSummaryDrawer`,
+        );
+        await waitForBrowser(
+          cdp,
+          `document.querySelectorAll('[role="dialog"] [data-testid="item-icon"]').length >= 8`,
+          `${ctx} GearSummaryDrawer item icons rendered`,
+        );
+        await inspectFunctionalTab(cdp, `${ctx} GearSummaryDrawer`, issues);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+
+        // Open ItemCompareModal & verify Equipped + Candidate preview icons + zero overflow
+        await cdpClick(
+          cdp,
+          viewport,
+          `document.querySelector('[data-testid="equipment-compare-active"]')`,
+          `${ctx} open ItemCompareModal`,
+        );
+        await waitForBrowser(
+          cdp,
+          `document.querySelectorAll('[data-testid="item-compare-modal"] [data-testid="item-icon"]').length >= 2`,
+          `${ctx} ItemCompareModal item icons rendered`,
+        );
+        await inspectFunctionalTab(cdp, `${ctx} ItemCompareModal`, issues);
+        await cdpClick(
+          cdp,
+          viewport,
+          `document.querySelector('[data-testid="candidate-close"]')`,
+          `${ctx} close ItemCompareModal`,
+        );
+      }
+
+      await inspectFunctionalTab(cdp, `${ctx} ItemsTab`, issues);
+    }
+  });
+}
+
 async function verifyFunctionalRegressions(port, builds, only = '', gameFilter = 'all') {
   const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -5944,6 +6134,8 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
       (port, viewport) => verifyIssue10SpectreBuffsAndDamageSources(port, viewport)],
     ['both', 'fn-issue13-poe2-char-import-guidance', 'Issue #13 PoE 2 OAuth and WeGame guidance, PoE 1 fetch and direct JSON (zh-CN/zh-TW)',
       verifyIssue13CharacterImportGuidance],
+    ['both', 'fn-issue15-equipment-paperdoll-icons', 'Issue #15 poe.ninja-style Equipment Paperdoll & Item Artwork (PoE 2 & PoE 1, zh-TW/zh-CN/en, Unique vs Base vs Fallback, Desktop/Mobile 0 overflow)',
+      (port, viewport) => verifyIssue15EquipmentPaperdollIcons(port, viewport, builds)],
   ];
   const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;
   if (only && !matchedOnly) throw new Error('Unknown functional check: ' + only);
