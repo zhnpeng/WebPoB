@@ -33,7 +33,6 @@ import {
   type BreakdownSourceCategory,
 } from '../utils/breakdownSourceLabel';
 import { useBuildInspector } from './BuildInspector';
-import { CalculationCoveragePanel } from './CalculationCoveragePanel';
 import { useCalculationEpoch } from '../utils/useCalculationEpoch';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 
@@ -560,7 +559,7 @@ export function CalcsTab() {
     [defence, locale],
   );
 
-  if (!ready) return <div className="experience-page"><h2>{t(locale, 'calcs.title')}</h2><p>{t(locale, 'calcs.subtitle')}</p><CalculationCoveragePanel coverage={calc.coverage} ready={calcReady && !dataLoading} locale={locale} /><p role="status">{uiText(locale, '等待当前数据与计算完成…', 'Waiting for current data and calculation…', '等待目前資料與計算完成…')}</p></div>;
+  if (!ready) return <div className="experience-page" data-testid="calcs-pending-view" aria-busy="true"><h2>{t(locale, 'calcs.title')}</h2><p>{t(locale, 'calcs.subtitle')}</p><p role="status">{uiText(locale, '等待当前数据与计算完成…', 'Waiting for current data and calculation…', '等待目前資料與計算完成…')}</p></div>;
 
   return (
     <div className="h-full overflow-y-auto p-5 space-y-5">
@@ -569,10 +568,8 @@ export function CalcsTab() {
         <p className="text-xs text-zinc-400 mt-0.5">{t(locale, 'calcs.subtitle')}</p>
       </div>
 
-      <CalculationCoveragePanel coverage={calc.coverage} ready={calcReady && !dataLoading} locale={locale} />
-
       {/* Main Skill Damage Table */}
-      <div className="pob-panel rounded-lg p-4">
+      <div data-testid="calcs-main-skill-damage" className="pob-panel rounded-lg p-4">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-xs font-bold text-amber-200 uppercase tracking-wider">
             {t(locale, 'calcs.damageBreakdown')} — {localizeText(calc.offence.mainSkillName, locale)}
