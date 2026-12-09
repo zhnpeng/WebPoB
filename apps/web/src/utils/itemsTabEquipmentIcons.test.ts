@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build, CalcOutput, GameId, Item, Locale } from '@webpob/core';
 import { createEmptyBuild, registerPoe2RunesData, type CompactUniqueEntry } from '@webpob/data';
-import { localizeStatLine, uiText } from '@webpob/i18n';
+import { localizeStatLine, t, uiText } from '@webpob/i18n';
 import { readFileSync } from 'node:fs';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import { ItemsTab } from '../components/ItemsTab';
@@ -25,13 +25,12 @@ const state = vi.hoisted(() => ({
   unequipSlot: vi.fn(),
 }));
 
-const catalog = vi.hoisted(() => ({ uniques: [] as CompactUniqueEntry[], presets: [] as Item[] }));
+const catalog = vi.hoisted(() => ({ uniques: [] as CompactUniqueEntry[] }));
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => state }));
 vi.mock('@webpob/calc/localItem', () => import('../../../../packages/calc/src/localItem'));
 vi.mock('@webpob/data', async (importOriginal) => ({
   ...await importOriginal<typeof import('@webpob/data')>(),
   getUniquesForGame: () => catalog.uniques,
-  getPresetItemsForGame: () => catalog.presets,
 }));
 vi.mock('../workers/calcWorkerClient', async (importOriginal) => ({
   ...await importOriginal<typeof import('../workers/calcWorkerClient')>(),
@@ -144,7 +143,6 @@ function setup(game: GameId, locale: Locale = 'en') {
   state.build.tree.allocatedNodeIds = [987654];
   state.calc = createEmptyCalcOutput(state.build);
   catalog.uniques = [{ en: 'Synthetic Unique', zh: '测试传奇', zhTw: '測試傳奇', b: 'Leather Belt', s: 'Belt', i: [], e: [] }];
-  catalog.presets = [item({ id: 'synthetic-preset', name: 'Synthetic Preset' })];
   return { weapon, jewel, subSocket };
 }
 
@@ -158,6 +156,19 @@ beforeEach(() => {
 
 describe('ItemsTab equipment artwork integration', () => {
   for (const game of ['poe1', 'poe2'] as const) {
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)(`${game} removes starter presets but retains the official database and Ctrl+C parser in %s`, (locale) => {
+      setup(game, locale);
+      const html = renderTab().replaceAll('&amp;', '&');
+      for (const title of ['Unique & Rare Presets', '暗金 / 稀有装备预设库', '傳奇 / 稀有裝備預設庫']) {
+        expect(html).not.toContain(title);
+      }
+      expect(html).toContain(uiText(locale, '官方传奇暗金库', 'Official Unique Database'));
+      expect(html).toContain(t(locale, 'items.pasteTitle'));
+      expect(html).toContain('Ctrl+C');
+      expect(elements().some((element) => element.type === 'textarea')).toBe(true);
+      expect(html).toContain(t(locale, 'items.parseAndEquip'));
+    });
+
     it.each(['en', 'zh-CN', 'zh-TW'] as const)(`${game} shows localized quality-only jewelry and base stats in %s without changing affix selectors`, (locale) => {
       setup(game, locale);
       const quality = uiText(locale, '品质', 'Quality', '品質');
@@ -279,7 +290,6 @@ describe('ItemsTab equipment artwork integration', () => {
       const icons = elements().filter((element) => element.type === ItemIcon);
       expect(icons.every((icon) => icon.props.game === game && icon.props.decorative === true)).toBe(true);
       expect(icons.find((icon) => (icon.props.item as Item)?.name === 'Synthetic Unique')?.props).toMatchObject({ size: 'sm', slotHint: 'Belt' });
-      expect(icons.find((icon) => (icon.props.item as Item)?.id === 'synthetic-preset')?.props).toMatchObject({ size: 'sm', slotHint: 'Weapon 1' });
       expect(html).toContain(locale === 'en' ? 'Synthetic Unique' : locale === 'zh-CN' ? '测试传奇' : '測試傳奇');
       expect(paperdoll().jewelEntries).toEqual(expect.arrayContaining([expect.objectContaining({ nodeId: 987654, item: jewel })]));
       expect(byTestId('equipment-compare-Weapon 1')).toBeDefined();

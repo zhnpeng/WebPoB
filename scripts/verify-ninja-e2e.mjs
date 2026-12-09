@@ -1074,6 +1074,7 @@ async function waitForBrowser(cdp, expression, description, timeoutMs = BUILD_TI
 // Real input must reach the same visible target that a user can reach. In particular,
 // DOM click() bypasses disabled controls, hit testing, drawers and modal backdrops.
 async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, y: 0 }) {
+  const { x: offX = 0, y: offY = 0, modifiers = 0 } = offset ?? {};
   const point = await cdp.evaluate(`(async () => {
     const el = (${locatorJs});
     const description = ${JSON.stringify(description)};
@@ -1083,7 +1084,7 @@ async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, 
     await new Promise(requestAnimationFrame);
     const rect = el.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) throw new Error(description + ': target has no visible area');
-    const x = rect.left + rect.width / 2 + ${offset.x}, y = rect.top + rect.height / 2 + ${offset.y};
+    const x = rect.left + rect.width / 2 + ${offX}, y = rect.top + rect.height / 2 + ${offY};
     if (x < 0 || y < 0 || x > ${viewport.width} || y > ${viewport.height})
       throw new Error(description + ': target center outside viewport (' + x + ', ' + y + ')');
     const hit = document.elementFromPoint(x, y);
@@ -1093,10 +1094,20 @@ async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, 
   })()`);
   // Use Chrome's standard pointer tap in mobile metrics too: touchStart/End
   // synthesizes a second compatibility mouse click on this canvas, toggling twice.
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, modifiers });
   for (const type of ['mousePressed', 'mouseReleased'])
-    await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1, modifiers });
   await sleep(100);
+}
+
+async function cdpUnallocateCanvasNode(cdp, viewport, locatorJs, description, offset = { x: 0, y: 0 }) {
+  if (!viewport.mobile) {
+    await cdpClick(cdp, viewport, locatorJs, description, { ...offset, modifiers: 2 });
+    return;
+  }
+  await cdpClick(cdp, viewport, locatorJs, description + ' (inspect on mobile)', offset);
+  await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-node-unallocate-btn"]'))`, description + ' mobile unallocate control');
+  await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-node-unallocate-btn"]')`, description + ' (confirm mobile unallocate)');
 }
 
 const navButton = label => `Array.from(document.querySelectorAll('nav button')).find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
@@ -2180,12 +2191,17 @@ async function verifyForeignTree(port, viewport) {
     };
     const clickLeaf = async node => {
       await focusNode(node);
-      await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, 'Deallocate canvas leaf ' + node.en);
+      await cdpUnallocateCanvasNode(cdp, viewport, `document.querySelector('main canvas')`, 'Deallocate canvas leaf ' + node.en);
       await sleep(300);
     };
     await clickLeaf(fixture.ascendancyLeaf);
     const afterAsc = await preserve(beforeCount - 1, [fixture.ascendancyLeaf.id]);
     const beforeMainCalc = await settledCalcSnapshot(cdp);
+    if (!viewport.mobile) {
+      await focusNode(fixture.mainLeaf);
+      await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, 'Plain click preserves allocated notable', { modifiers: 0 });
+      await preserve(beforeCount - 1, [fixture.ascendancyLeaf.id]);
+    }
     await clickLeaf(fixture.mainLeaf);
     const afterMain = await preserve(beforeCount - 2, [fixture.ascendancyLeaf.id, fixture.mainLeaf.id]);
     const afterMainCalc = await settledCalcSnapshot(cdp);
@@ -2209,7 +2225,7 @@ async function verifyForeignTree(port, viewport) {
     // broken root detection. Cut a connected branch too, so removing ONLY foreign
     // roots cannot escape this regression check by treating the whole tree as isolated.
     await focusNode(fixture.mainLeaf);
-    await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, 'Cut foreign-root connected branch', {
+    await cdpUnallocateCanvasNode(cdp, viewport, `document.querySelector('main canvas')`, 'Cut foreign-root connected branch', {
       x: (fixture.pruneProbe.x - fixture.mainLeaf.x) * 0.22,
       y: (fixture.pruneProbe.y - fixture.mainLeaf.y) * 0.22,
     });
@@ -2221,6 +2237,41 @@ async function verifyForeignTree(port, viewport) {
     await assertUndo(true);
     await setMobileMenu(cdp, viewport, false);
     await preserve(beforeCount);
+    // The branch-cut probe is also a selectable attribute travel node. Opening
+    // its picker and changing the attribute must preserve the entire branch.
+    if (fixture.pruneProbe.id !== 4203 || !fixture.pruneProbe.st?.includes('+5 to any Attribute'))
+      throw new Error('Attribute picker fixture no longer targets travel node #4203');
+    await focusNode(fixture.mainLeaf);
+    const attributeOffset = {
+      x: (fixture.pruneProbe.x - fixture.mainLeaf.x) * 0.22,
+      y: (fixture.pruneProbe.y - fixture.mainLeaf.y) * 0.22,
+    };
+    await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, 'Inspect allocated attribute travel node', attributeOffset);
+    await preserve(beforeCount);
+    if (viewport.mobile) {
+      const dexChoice = `document.querySelector('[data-testid="mobile-node-detail-card"] [data-testid="mobile-attr-choice-dex"]')`;
+      await waitForBrowser(cdp, `Boolean(${dexChoice})`, 'mobile allocated attribute choices');
+      await cdpClick(cdp, viewport, dexChoice, 'Choose Dexterity on mobile');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-node-detail-card"] button[aria-label*="关闭"], [data-testid="mobile-node-detail-card"] button[aria-label*="Close"]')`, 'Close mobile attribute details');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="mobile-node-detail-card"]')`, 'mobile attribute details closed');
+    } else {
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-attribute-picker-modal"]'))`, 'allocated attribute picker modal');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-attr-option-dex"]')`, 'Choose Dexterity in attribute picker');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="poe2-attribute-picker-modal"]')`, 'attribute picker modal closed');
+    }
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__().calcReady === true && JSON.parse(localStorage.getItem('webpob_state_v1'))?.build.tree.attributeOverrides?.['4203'] === 'dex'`, 'persisted Dexterity override and recalculation');
+    await preserve(beforeCount);
+    if (!viewport.mobile) {
+      const point = await cdp.evaluate(`(() => {
+        const rect = document.querySelector('main canvas').getBoundingClientRect();
+        return { x: rect.left + rect.width / 2 + ${attributeOffset.x}, y: rect.top + rect.height / 2 + ${attributeOffset.y} };
+      })()`);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, modifiers: 0 });
+      await waitForBrowser(cdp, `(() => {
+        const tooltip = document.querySelector('[data-testid="tree-node-tooltip"]');
+        return Boolean(tooltip && tooltip.textContent.includes('+5 敏捷') && !tooltip.textContent.includes('+5 任意属性'));
+      })()`, 'attribute tooltip reflects Dexterity override');
+    }
     await inspectFunctionalTab(cdp, `foreign-start Undo ${viewport.name}`, issues);
     return { beforeCount, afterAsc: afterAsc.state.build.allocatedNodeCount, afterMain: afterMain.state.build.allocatedNodeCount,
       restoredCount: restored.state.build.allocatedNodeCount, ascendancyLeaf: fixture.ascendancyLeaf.id, mainLeaf: fixture.mainLeaf.id,
@@ -2279,7 +2330,7 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
     await cdpClick(cdp, viewport, visible('main button[title="Jump to next match"]'), 'Focus allocated First Principle notable');
     await sleep(650);
     await cdp.evaluate('document.activeElement?.blur()');
-    await cdpClick(cdp, viewport, 'document.querySelector("main canvas")', 'Deallocate one real notable');
+    await cdpUnallocateCanvasNode(cdp, viewport, 'document.querySelector("main canvas")', 'Deallocate one real notable');
     await waitForBrowser(cdp, `window.__WEBPOB_STATE__().build.allocatedNodeCount === ${before.count - 1}`, 'single-node deallocation');
     await ready();
     await click('tree-spec-compare-select');
