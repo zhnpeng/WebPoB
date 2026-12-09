@@ -180,7 +180,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     (build.game === 'poe2' && (cannotHitPoe2 || (!isAttack && !isSpell))) ||
     isPoe1NonHitDot
       ? 0
-      : resolvedSkillBaseCrit + enemyCritBonus + flatBaseCrit;
+      : resolvedSkillBaseCrit + (build.game === 'poe1' ? enemyCritBonus : 0) + flatBaseCrit;
   // PoE 2 Inexorable Critical I / II (`SecondsSinceInevitableCrit` default 10s + `InevitableCritCap` / `InevitableCritMultCap` clamping)
   if (build.game === 'poe2') {
     const inevCritCap = skillDb.sum('BASE', 'Multiplier:InevitableCritCap', flags, kwFlags);
@@ -241,6 +241,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       baseCritChance: hasDiamondShrine ? 100 : baseCrit,
       incCritChancePct: critInc,
       moreCritChanceMult: critMore,
+      enemyCritChance: enemyCritBonus,
       ...(critChanceOverride !== null ? { critChanceOverride } : {}),
       ...(critChanceCapOverride !== null ? { critChanceCap: critChanceCapOverride } : {}),
       ...(isAttack ? { accuracyHitChancePct: hitChance } : {}),
@@ -594,10 +595,10 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         groupEnemyDb.getEvalContext().conditions.ArmourBroken ||
         skillDb.getEvalContext().conditions.EnemyArmourBroken,
     );
-  // Upstream PoB 2 CalcPerform.lua:727-741: Fully Broken Armour base 20% scales with FullyBrokenArmourEffect
+  // PoE 2 1.0 Fully Broken Armour base 25% scales with FullyBrokenArmourEffect.
   // and applies to Physical (or all hits / specific elements via ArmourBreak*DamageTaken flags).
   const poe2ArmourBrokenEffect = poe2ArmourBroken
-    ? 20 * Math.max(0, 1 + skillDb.sum('INC', 'FullyBrokenArmourEffect', flags, kwFlags) / 100)
+    ? 25 * Math.max(0, 1 + skillDb.sum('INC', 'FullyBrokenArmourEffect', flags, kwFlags) / 100)
     : 0;
   const poe2ArmourBreakAllHits =
     poe2ArmourBroken && skillDb.flag('FullyBrokenArmourIncreasesAllDamageFromHits', flags, kwFlags);

@@ -44,6 +44,8 @@ export interface Poe2CritOptions {
   incCritChancePct?: number;
   /** Product of MORE Critical Hit Chance multipliers (default 1, e.g. Charge Regulation 1.26). */
   moreCritChanceMult?: number;
+  /** Enemy flat total critical hit chance %, added after INC/MORE scaling. */
+  enemyCritChance?: number;
   /** Flat added Critical Damage Bonus % on top of PoE 2's +100% base bonus. */
   flatBonusPct?: number;
   /** Sum of "% increased Critical (Spell |Attack )?Damage Bonus" (INC on the bonus). */
@@ -146,7 +148,7 @@ export function computePoe2CritMultiplier(opts: Poe2CritOptions): Poe2CritResult
   // 2. Scale crit chance by INC and MORE, apply CritChanceCap & AccuracyHitChance before Lucky/Bifurcate (PoB2 CalcOffence.lua:3886-3908)
   const incMult = Math.max(0, 1 + (opts.incCritChancePct ?? 0) / 100);
   const moreMult = Math.max(0, opts.moreCritChanceMult ?? 1);
-  const rawCritChance = Math.round(baseCritChance * incMult * moreMult * 100) / 100;
+  const rawCritChance = Math.round((baseCritChance * incMult * moreMult + (opts.enemyCritChance ?? 0)) * 100) / 100;
   const cappedCritChance =
     opts.critChanceOverride !== undefined
       ? clamp(opts.critChanceOverride, 0, 100)

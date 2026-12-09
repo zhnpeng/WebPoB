@@ -708,7 +708,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     0,
     (isPoe1RangedAnimateWeapon && minionBase.critChance === 5 ? 8 : minionBase.critChance) +
       minionDb.sum('BASE', ['BaseCritChance', 'CritChance'], flags, kwFlags) +
-      enemyCritBonus,
+      (game === 'poe1' ? enemyCritBonus : 0),
   );
   const critInc = minionDb.sum('INC', 'CritChance', flags, kwFlags) +
     (game === 'poe1' ? enemyDb.sum('INC', 'SelfCritChance', flags, kwFlags) : 0);
@@ -729,11 +729,15 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       minionDb.sum('BASE', ['CritMultiplier', 'CritDamageBonusFlat'], flags, kwFlags);
     const incCritBonus = minionDb.sum('INC', ['CritDamageBonusInc', 'CritMultiplier'], flags, kwFlags);
     const moreCritBonus = minionDb.more(['CritDamageBonusInc', 'CritMultiplier'], flags, kwFlags);
+    const critChanceCap = minionDb.override('CritChanceCap', flags, kwFlags);
 
     const poe2Crit = computePoe2CritMultiplier({
       baseCritChance: baseCrit,
       incCritChancePct: critInc,
       moreCritChanceMult: critMore,
+      enemyCritChance: enemyCritBonus,
+      ...(critOverride !== null ? { critChanceOverride: critOverride } : {}),
+      ...(critChanceCap !== null ? { critChanceCap } : {}),
       flatBonusPct: flatCritBonus,
       incBonusPct: incCritBonus,
       moreBonusMult: moreCritBonus,
@@ -742,11 +746,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       neverCrit,
       noCritMultiplier: noCritExtra,
     });
-    const effPoe2Crit = neverCrit
-      ? 0
-      : critOverride !== null
-        ? clamp(critOverride, 0, 100)
-        : poe2Crit.effectiveCritChance;
+    const effPoe2Crit = poe2Crit.effectiveCritChance;
     critChance = round2(effPoe2Crit * (isSpell ? 1 : hitChance / 100));
     critMultiplier = neverCrit ? 0 : Math.round(poe2Crit.critMultiplierPct);
     effectiveCritMultiplier =

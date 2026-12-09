@@ -117,8 +117,8 @@ describe('PoE 2 offence mechanism regressions', () => {
   it('scales Temporal Chains expiry using the same Blasphemy curse multiplier', () => {
     const build = withBlasphemy('wave8_temporal_chains');
     build.config.customMods += '\n100% chance to Poison on Hit\nAll Damage from Hits Contributes to Poison Magnitude\nTargets can be affected by +99 of your Poisons at the same time';
-    // floor(25 * .84366) = 21% slower expiry; 20 DPS per poison * 2/.79 seconds.
-    expect(calculateBuild(build).offence.poisonDps).toBeCloseTo(40 / 0.79, 2);
+    // floor(25 * .84366) = 21% slower expiry; 20 DPS per poison * 3/.79 seconds.
+    expect(calculateBuild(build).offence.poisonDps).toBeCloseTo(60 / 0.79, 2);
   });
 
   it('applies ordinary curse support effect once', () => {
@@ -152,7 +152,7 @@ describe('PoE 2 offence mechanism regressions', () => {
     const input = { game: 'poe2' as const, skillDb, enemyDb: new ModDB(),
       baseDamageByType: { Physical: 100 }, flags: ModFlag.Attack | ModFlag.Hit,
       speed: 1, skillHasDurationTag: true, skillData: { duration: 3 } };
-    expect(computeAuthenticAilmentAndSkillDots(input).poison.effectiveDurationSec).toBe(2);
+    expect(computeAuthenticAilmentAndSkillDots(input).poison.effectiveDurationSec).toBe(3);
     expect(computeAuthenticAilmentAndSkillDots({ ...input,
       skillData: { duration: 3, poisonDurationIsSkillDuration: true } }).poison.effectiveDurationSec).toBe(6);
   });

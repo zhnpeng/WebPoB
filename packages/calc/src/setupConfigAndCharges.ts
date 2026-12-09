@@ -331,7 +331,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const witherInc = stacks * perStack;
     if (witherInc > 0) {
       auraEnemyDb.addMod({
-        name: 'ChaosDamageTaken',
+        name: build.game === 'poe2' ? 'DamageTakenOverTime' : 'ChaosDamageTaken',
         type: 'INC',
         value: witherInc,
         flags: 0,
@@ -1079,8 +1079,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const questCharms = Number(cfg.rawInputs?.__questCharmSlots ?? 0);
     const totalCharmSlots = db.flag('CannotUseCharms')
       ? 0
-      : Math.min(3, Math.max(0, beltCharmSlots + questCharms + passiveCharmSlots));
-    const activeCharms = (['Charm 1', 'Charm 2', 'Charm 3'] as const).filter(
+      : Math.min(6, Math.max(0, beltCharmSlots + questCharms + passiveCharmSlots));
+    const activeCharms = (['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const).filter(
       (s) => Boolean(build.activeFlaskSlots?.[s] && build.equipped[s]),
     ).length;
     const emptyCharmCount = Math.max(0, totalCharmSlots - activeCharms);

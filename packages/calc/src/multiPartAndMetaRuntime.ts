@@ -1657,20 +1657,12 @@ export function evaluatePersistentBuffAndStanceSkills(
             const witherEffectInc =
               playerDb.sum('INC', 'WitherEffect') + enemyDb.sum('INC', 'WitherEffect');
             const perStackPct = Math.floor(5 * Math.max(0, 1 + witherEffectInc / 100) + 1e-9);
-            const chaosTakenInc = stacks * perStackPct;
+            const dotTakenInc = stacks * perStackPct;
             witheredStacksApplied = Math.max(witheredStacksApplied, stacks);
             addEnemyMod({
-              name: 'ChaosDamageTaken',
+              name: 'DamageTakenOverTime',
               type: 'INC',
-              value: chaosTakenInc,
-              flags: 0,
-              keywordFlags: 0,
-              source: `Withering Presence (${stacks} Withered)`,
-            });
-            addEnemyMod({
-              name: 'EnemyChaosDamageTaken',
-              type: 'INC',
-              value: chaosTakenInc,
+              value: dotTakenInc,
               flags: 0,
               keywordFlags: 0,
               source: `Withering Presence (${stacks} Withered)`,

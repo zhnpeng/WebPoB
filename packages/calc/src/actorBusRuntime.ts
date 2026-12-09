@@ -117,7 +117,7 @@ export function normalizeEnemyStat(mod: Mod, game: GameId = 'poe1'): Mod[] {
     const maxStacks = game === 'poe2' ? 10 : 15;
     const perStack = game === 'poe2' ? 5 : 6;
     const stacks = clamp(Math.round(mod.value), 0, maxStacks);
-    return [{ ...mod, name: 'ChaosDamageTaken', type: 'INC', value: stacks * perStack }];
+    return [{ ...mod, name: game === 'poe2' ? 'DamageTakenOverTime' : 'ChaosDamageTaken', type: 'INC', value: stacks * perStack }];
   }
   if (name === 'FireExposure' || name === 'ColdExposure' || name === 'LightningExposure') {
     // Both PoE 1 (`CalcPerform.lua:3750-3767`) and PoE 2 select the strongest
@@ -592,7 +592,7 @@ export function applyEnemyDebuffsToEnemyDb(enemyDb: ModDB, cfg: EnemyDebuffConfi
     const perStack = game === 'poe2' ? 5 : 6;
     const stacks = clamp(Math.round(cfg.witheredStacks ?? 0), 0, maxStacks);
     enemyDb.addMod({
-      name: 'ChaosDamageTaken',
+      name: game === 'poe2' ? 'DamageTakenOverTime' : 'ChaosDamageTaken',
       type: 'INC',
       value: stacks * perStack,
       flags: 0,

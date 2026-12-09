@@ -358,9 +358,10 @@ describe('multiPartAndMetaRuntime', () => {
     expect(playerDb.more('Evasion')).toBeCloseTo(1.3, 2);
     // Scavenged Plating skipped because weaponSets: [2] vs activeWeaponSet: 1
     expect(playerDb.more('Armour')).toBe(1);
-    // Withering Presence: 8 stacks * 5% = 40% increased Chaos Damage Taken on enemyDb
+    // Withering Presence: 8 stacks * 5% = 40% increased Damage over Time taken on enemyDb
     expect(evalRes.witheredStacksApplied).toBe(8);
-    expect(enemyDb.sum('INC', 'ChaosDamageTaken')).toBe(40);
+    expect(enemyDb.sum('INC', 'DamageTakenOverTime')).toBe(40);
+    expect(enemyDb.sum('INC', 'ChaosDamageTaken')).toBe(0);
     // Berserk (Lv20/Q0) emits official PoB 2 RageEffect INC (59%) cleanly without double-applying Damage MORE
     expect(playerDb.sum('INC', 'RageEffect')).toBe(59);
     expect(playerDb.getEvalContext().conditions.Berserk).toBe(true);
@@ -492,8 +493,9 @@ describe('multiPartAndMetaRuntime', () => {
     expect(playerDb.sum('BASE', 'FirePenetration')).toBe(0);
     expect(playerDb.sum('INC', 'Speed', ModFlag.Attack)).toBe(15);
 
-    // Withering Presence: 10 stacks * floor(5 * 1.6) = 80% Chaos Damage Taken
-    expect(enemyDb.sum('INC', 'ChaosDamageTaken')).toBe(80);
+    // Withering Presence: 10 stacks * floor(5 * 1.6) = 80% Damage over Time taken
+    expect(enemyDb.sum('INC', 'DamageTakenOverTime')).toBe(80);
+    expect(enemyDb.sum('INC', 'ChaosDamageTaken')).toBe(0);
 
     // Berserk Lv20/Q20: 59% + floor(20 * 0.5) = 69% RageEffect INC
     expect(playerDb.sum('INC', 'RageEffect')).toBe(69);

@@ -588,7 +588,7 @@ describe('skillActorRuntime — 4. Authentic Ailments, Spell DoTs & Trigger Rate
 
   it('computes PoE 2 Poison magnitude formula and Pathfinder multi-stack cap (default 1, +AdditionalPoisonStack, 2x Pathfinder)', () => {
     const enemyDb = new ModDB();
-    applyEnemyDebuffsToEnemyDb(enemyDb, { game: 'poe2', witheredStacks: 10 }); // PoE 2 Wither: 10 * 5% = +50% Chaos Taken
+    applyEnemyDebuffsToEnemyDb(enemyDb, { game: 'poe2', witheredStacks: 10 }); // PoE 2 Wither: 10 * 5% = +50% DoT taken
 
     // Default PoE 2 (cap = 1)
     const baseDb = new ModDB();
@@ -1215,13 +1215,13 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       baseDamageByType: {},
       preMitigationHitByType: { Physical: 1000, Lightning: 500 },
       flags: ModFlag.Attack | ModFlag.Hit,
-      speed: 1.5, // 1.5 * 3.28 = 4.92 < 6, overridden to 6 by config PoisonStacks
+      speed: 1.5, // 1.5 * 4.92 = 7.38, capped to 6 PoisonStacks
       critChancePct: 0,
       enemyConfig: { enemyChaosResist: 0 },
     });
 
-    // Duration = 2.0 * (1 + (40 + 60)/100) / 1.22 = 4.0 / 1.22 = 3.2787s
-    expect(res.poison.effectiveDurationSec).toBeCloseTo(3.28, 2);
+    // PoE 2 1.0 duration = 3.0 * (1 + (40 + 60)/100) / 1.22 = 6.0 / 1.22 = 4.9180s
+    expect(res.poison.effectiveDurationSec).toBeCloseTo(4.92, 2);
     expect(res.poison.maxStacks).toBe(6);
     expect(res.poison.effectiveStacks).toBe(6);
     // Single stack = 0.20 * (1000 + 500) * 2.0 (mag) * 1.22 (faster) = 732 -> 6 stacks = 4392
