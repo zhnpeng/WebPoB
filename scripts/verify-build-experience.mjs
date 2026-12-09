@@ -11,12 +11,37 @@ import { verifyIntegratedComparison } from './verify-integrated-comparison.mjs';
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const selector = (value) => `document.querySelector(${JSON.stringify(value)})`;
 
+// A restored build can finish calculating before a URL import replaces it.
+// Match the requested fixture and reject the prior tab's persisted build ID;
+// calculation readiness alone does not establish which build is being tested.
+export async function waitForExperienceBuild({ cdp, expectedBuild, previousBuildId }) {
+  const expression = `(() => {
+    const s = window.__WEBPOB_STATE__?.();
+    const expected = ${JSON.stringify(expectedBuild)};
+    if (!s?.calcReady || s.dataLoading || !s.build?.id ||
+        s.build.id.startsWith('sample-') || s.build.id === ${JSON.stringify(previousBuildId ?? null)} ||
+        s.locale !== expected.locale || s.build.game !== expected.game ||
+        s.build.classId !== expected.classId || s.build.ascendancyId !== expected.ascendancyId ||
+        s.build.level !== expected.level) return null;
+    return s.build;
+  })()`;
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const build = await cdp.evaluate(expression);
+    if (build) return build;
+    await pause(100);
+  }
+  throw new Error(`Timed out: imported scenario build ${expectedBuild.game} ${expectedBuild.locale}`);
+}
+
 /** Maintained scenario module; integration may register this with the existing CDP runner. */
 export async function verifyBuildExperience({
   cdp,
   viewport,
   referenceCode,
   numericCode,
+  expectedBuild,
+  previousBuildId,
 }) {
   const wait = async (expression, description, timeout = 30000) => {
     const until = Date.now() + timeout;
@@ -104,11 +129,7 @@ export async function verifyBuildExperience({
       );
     }
   };
-  await wait(
-    "window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__().dataLoading",
-    "current calculation",
-  );
-  let before = await cdp.evaluate("window.__WEBPOB_STATE__().build");
+  let before = await waitForExperienceBuild({ cdp, expectedBuild, previousBuildId });
   // Warm the real lazy palette before testing modal policy, so a cold chunk
   // cannot hide a competing overlay until after a short assertion window.
   await key('k', 2);
@@ -587,6 +608,7 @@ async function main() {
     { stdio: "ignore" },
   );
   const results = [];
+  let previousBuildId;
   try {
     const deadline = Date.now() + 15000;
     while (true) {
@@ -645,9 +667,15 @@ async function main() {
                 viewport,
                 referenceCode: cross.pobCode,
                 numericCode: fixture.pobCode,
+                expectedBuild: {
+                  game, locale, classId: fixture.className,
+                  ascendancyId: fixture.ascendancyName, level: fixture.level,
+                },
+                previousBuildId,
               })),
             });
             assert.deepEqual(cdp.errors, [], "page/console errors");
+            previousBuildId = await cdp.evaluate('window.__WEBPOB_STATE__().build.id');
             console.log(
               `PASS ${game} ${locale} ${mobile ? "mobile" : "desktop"}`,
             );
