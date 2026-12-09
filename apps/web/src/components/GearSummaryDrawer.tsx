@@ -34,6 +34,7 @@ import { candidateTradeUrl, isValidTradeMinimum } from '../utils/tradeCandidateS
 import { inferItemTradeCategory } from '../utils/itemTradeAffixQuery';
 import { handleTradeDialogKey, useTradeDialogFocus } from '../utils/tradeDialog';
 import { ItemCompareModal } from './ItemCompareModal';
+import { ItemIcon } from './ItemIcon';
 import { getJewelTransparencyHint } from '../utils/jewelHints';
 
 const RARITY_TEXT: Record<ItemRarity, string> = {
@@ -732,7 +733,8 @@ export function GearSummaryDrawer({
                           : 'bg-[#0c0e15] border-[#212738] hover:border-[#2f3850]'
                     }`}
                   >
-                    <span className="text-[10px] text-zinc-400 shrink-0 w-20 truncate">
+                    <ItemIcon game={build.game} item={item} slotHint={slot} size="xs" decorative />
+                    <span className="text-[10px] text-zinc-400 shrink-0 w-16 sm:w-20 truncate">
                       {getSlotLabel(locale, slot)}
                     </span>
                     <span className="flex-1 min-w-0 truncate">
@@ -753,7 +755,7 @@ export function GearSummaryDrawer({
                       )}
                     </span>
                     {item && (
-                      <span className="text-[10px] font-mono text-zinc-400 shrink-0 max-w-[9rem] truncate">
+                      <span className="text-[10px] font-mono text-zinc-400 min-w-0 max-w-[25%] sm:max-w-[9rem] truncate">
                         {quickStatPill(item, locale)}
                       </span>
                     )}
@@ -794,7 +796,8 @@ export function GearSummaryDrawer({
                         entry.depth === 1 ? 'pl-4' : entry.depth === 2 ? 'pl-6' : ''
                       }`}
                     >
-                      <span className="text-[10px] text-emerald-300/90 shrink-0 max-w-[9.5rem] truncate">
+                      <ItemIcon game={build.game} item={jItem} slotHint="Jewel" size="xs" decorative />
+                      <span className="text-[10px] text-emerald-300/90 min-w-0 max-w-[30%] sm:max-w-[9.5rem] truncate">
                         {entry.depth > 0 ? '↳ ' : ''}
                         {entry.label}
                       </span>
@@ -815,7 +818,7 @@ export function GearSummaryDrawer({
                       </span>
                       {jItem && (
                         <span
-                          className={`text-[10px] font-mono shrink-0 max-w-[8.5rem] truncate ${
+                          className={`text-[10px] font-mono min-w-0 max-w-[25%] sm:max-w-[8.5rem] truncate ${
                             hint?.tone === 'amber'
                               ? 'text-amber-300'
                               : hint?.tone === 'sky'
