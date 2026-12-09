@@ -2753,6 +2753,9 @@ export function PassiveTreeCanvas() {
           if (clickedCluster.allocated) unallocatePassiveNode(clickedCluster.id);
           return;
         }
+        if (isMobileViewport && !(clickedCluster.kind === 'jewel' && (clickedCluster.allocated || Boolean(clickedCluster.socketedItem)))) {
+          setMobileInspectedNodeId(clickedCluster.id);
+        }
         handleClusterNodeActivate(clickedCluster);
         return;
       }
@@ -2873,6 +2876,9 @@ export function PassiveTreeCanvas() {
       const sy = t0.clientY - rect.top;
       const tappedCluster = hitTestClusterNode(sx, sy);
       if (tappedCluster) {
+        if (!(tappedCluster.kind === 'jewel' && (tappedCluster.allocated || Boolean(tappedCluster.socketedItem)))) {
+          setMobileInspectedNodeId(tappedCluster.id);
+        }
         handleClusterNodeActivate(tappedCluster);
       } else {
         const tappedId = hitTestNode(sx, sy);
@@ -2931,13 +2937,21 @@ export function PassiveTreeCanvas() {
     const visible = visibleNodeMap.get(canonicalId);
     if (visible) return visible;
     const raw = tree.nodes[canonicalId];
-    return raw ? resolvePassiveNodeForClass(raw, build.game, build.classId, build.ascendancyId) : null;
+    if (raw) return resolvePassiveNodeForClass(raw, build.game, build.classId, build.ascendancyId);
+    const cluster = clusterNodeById.get(nodeId);
+    return cluster ? {
+      id: cluster.id, kind: cluster.kind,
+      name: { en: cluster.name, zh: cluster.nameZh ?? cluster.name, ...(cluster.nameZh ? { zhTw: toTraditionalZh(cluster.nameZh) } : {}) },
+      stats: cluster.stats, statsZh: cluster.statsZh,
+      statsZhTw: cluster.statsZh?.map(toTraditionalZh),
+      x: cluster.x, y: cluster.y, adjacent: [],
+    } : null;
   };
   const hoveredNode = resolveDisplayNodeById(hoveredNodeId);
   const mobileInspectedNode = resolveDisplayNodeById(mobileInspectedNodeId);
   const masteryModalNode = resolveDisplayNodeById(masteryModalNodeId);
   const attrModalNode = resolveDisplayNodeById(attrModalNodeId);
-  const isNodeAllocated = (node: PassiveNode) => sharedSet.has(node.id) || set1Set.has(node.id) || set2Set.has(node.id) || (node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]));
+  const isNodeAllocated = (node: PassiveNode) => sharedSet.has(node.id) || set1Set.has(node.id) || set2Set.has(node.id) || (build.tree.clusterNodeIds ?? []).includes(node.id) || Boolean(clusterNodeById.get(node.id)?.allocated) || (node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]));
   const effectiveAttributeChoice = (node: PassiveNode) => isPoe2SelectableAttributeNode(node, build.game) && timelessAnnotations.get(node.id)?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id]
     ? build.tree.attributeOverrides?.[node.id] : undefined;
 

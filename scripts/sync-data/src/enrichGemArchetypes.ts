@@ -272,10 +272,24 @@ export function stripGemDescriptionMarkup(raw: string): string {
   return raw
     .replace(/\[[^\[\]|]+\|([^\[\]]+)\]/g, '$1')
     .replace(/\[([^\[\]|]+)\]/g, '$1')
+    .replace(/\[?[A-Za-z][A-Za-z0-9_]*\|(?=[\u4e00-\u9fff])/g, '')
+    .replace(/([。！？])\s*\]+\.?/g, '$1')
+    .replace(/[\[\]]/g, '')
     .replace(/<[^>]+>\{([^{}]*)\}/g, '$1')
     .replace(/<[^>]+>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function sanitizeChineseGemDescription(raw: string, locale: 'zh-CN' | 'zh-TW'): string | undefined {
+  if (!hasCjk(raw)) return undefined;
+  const translated = raw
+    .replace(/的\s*\[?Minions\]?\s*技能/g, locale === 'zh-CN' ? '的召唤技能' : '的召喚技能')
+    .replace(/\[Minions\]/g, locale === 'zh-CN' ? '召唤生物' : '召喚物');
+  const text = stripGemDescriptionMarkup(translated);
+  // Unknown English keywords are omitted until a verified translation is available.
+  if (!hasCjk(text) || /[|\[\]<>]/.test(text) || /[A-Za-z]{2,}/.test(text)) return undefined;
+  return text;
 }
 
 export interface LuaSkillDescription {
@@ -333,6 +347,7 @@ function addUnambiguous(index: Map<string, string | null>, key: string, descript
 
 export function indexLocalizedGemDescriptions(
   english: DecodedRow[], localized: DecodedRow[], category: 'active' | 'support',
+  locale: 'zh-CN' | 'zh-TW' = 'zh-TW',
 ): LocalizedDescriptionIndex {
   const result: LocalizedDescriptionIndex = {
     byId: new Map(), byName: new Map(), byIdAndDescription: new Map(), byNameAndDescription: new Map(),
@@ -344,8 +359,8 @@ export function indexLocalizedGemDescriptions(
     if (!translated || (row.Id && translated.Id && row.Id !== translated.Id)) continue;
     const raw = translated[category === 'support' ? 'SupportText' : 'Description'];
     if (typeof raw !== 'string') continue;
-    const description = stripGemDescriptionMarkup(raw);
-    if (!hasCjk(description)) continue;
+    const description = sanitizeChineseGemDescription(raw, locale);
+    if (!description) continue;
     const rawEnglish = row[category === 'support' ? 'SupportText' : 'Description'];
     const englishDescription = typeof rawEnglish === 'string' ? stripGemDescriptionMarkup(rawEnglish) : '';
     for (const value of [row.Id, row.GrantedEffect, translated.Id, translated.GrantedEffect]) {
@@ -375,6 +390,7 @@ function loadLocalizedDescriptions(directory: string | undefined, locale: string
       english && fs.existsSync(english) ? JSON.parse(fs.readFileSync(english, 'utf8')) : [],
       localized && fs.existsSync(localized) ? JSON.parse(fs.readFileSync(localized, 'utf8')) : [],
       category,
+      locale === 'Simplified Chinese' ? 'zh-CN' : 'zh-TW',
     );
   };
   return { active: load('ActiveSkills', 'active'), support: load('GemEffects', 'support') };
@@ -495,12 +511,14 @@ export function enrichGemsFileFromUpstream(params: {
       }
       return undefined;
     };
-    const descZhTw = localizedDescription(tw[cat]);
-    const descZh = localizedDescription(cn[cat]) ?? (descZhTw
+    const descZhTw = sanitizeChineseGemDescription(localizedDescription(tw[cat]) ?? String(gem.descZhTw ?? ''), 'zh-TW');
+    const descZh = sanitizeChineseGemDescription(localizedDescription(cn[cat]) ?? (descZhTw
       ? simplifyGemDescription(descZhTw)
-      : undefined);
+      : String(gem.descZh ?? '')), 'zh-CN');
     if (descZhTw) gem.descZhTw = descZhTw;
+    else delete gem.descZhTw;
     if (descZh) gem.descZh = descZh;
+    else delete gem.descZh;
 
     let attr: [number, number, number] | undefined;
     let tier: number | undefined;
