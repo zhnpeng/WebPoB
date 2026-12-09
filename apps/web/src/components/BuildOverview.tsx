@@ -7,7 +7,7 @@ import {
   getTreeForGame,
 } from "@webpob/data";
 import { getSlotLabel, localizeText, uiText } from "@webpob/i18n";
-import type { EquipmentSlotId } from "@webpob/core";
+import type { EquipmentSlotId, ItemRarity } from "@webpob/core";
 import { useWebPobStore } from "../store/useWebPobStore";
 import {
   formatMetric,
@@ -18,6 +18,14 @@ import {
 import { resolveLocalizedItemDisplay } from "../utils/itemDisplayName";
 import { useBuildInspector } from "./BuildInspector";
 import { GemIcon } from './GemIcon';
+import { ItemIcon } from './ItemIcon';
+
+const RARITY_TEXT: Record<ItemRarity, string> = {
+  NORMAL: 'text-zinc-200',
+  MAGIC: 'text-blue-300',
+  RARE: 'text-yellow-200',
+  UNIQUE: 'text-orange-400',
+};
 
 export function BuildOverview() {
   const {
@@ -223,11 +231,11 @@ export function BuildOverview() {
             })}
           </ul>
         </section>
-        <section className="pob-panel rounded-lg p-4 space-y-3">
+        <section className="pob-panel rounded-lg p-4 space-y-3 min-w-0">
           <h2 className="text-sm font-semibold text-amber-200">
             {uiText(locale, "关键装备", "Key equipment", "關鍵裝備")}
           </h2>
-          <ul className="space-y-2">
+          <ul className="grid sm:grid-cols-2 gap-1.5">
             {Object.entries(build.equipped)
               .filter(([, id]) => id && build.items[id])
               .map(([slot, id]) => {
@@ -239,16 +247,21 @@ export function BuildOverview() {
                   build.game,
                 );
                 return (
-                  <li key={slot} className="text-xs">
+                  <li key={slot} className="text-xs min-w-0">
                     <button
                       type="button"
-                      className="text-left hover:text-amber-200 break-words"
+                      className="flex items-center gap-2 w-full min-w-0 rounded border border-[#252c40] bg-[#0b0e17] p-2 text-left hover:border-amber-400/60"
                       onClick={() => setActiveTab("items")}
                     >
-                      <span className="text-zinc-500">
-                        {getSlotLabel(locale, slot as EquipmentSlotId)} ·{" "}
+                      <ItemIcon game={build.game} item={item} slotHint={slot as EquipmentSlotId} size="sm" decorative />
+                      <span className="min-w-0">
+                        <span className="block text-zinc-500 truncate">
+                          {getSlotLabel(locale, slot as EquipmentSlotId)} ·{" "}
+                        </span>
+                        <span className={`block truncate ${RARITY_TEXT[item.rarity]}`}>
+                          {display.listTitle}
+                        </span>
                       </span>
-                      {display.listTitle}
                     </button>
                   </li>
                 );
