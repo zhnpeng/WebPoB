@@ -837,6 +837,9 @@ export const SLOT_LABELS: Record<EquipmentSlotId, { en: string; zh: string; zhTw
   'Charm 1': { en: 'Charm 1', zh: '护符 1', zhTw: '咒符 1' },
   'Charm 2': { en: 'Charm 2', zh: '护符 2', zhTw: '咒符 2' },
   'Charm 3': { en: 'Charm 3', zh: '护符 3', zhTw: '咒符 3' },
+  'Charm 4': { en: 'Charm 4', zh: '护符 4', zhTw: '咒符 4' },
+  'Charm 5': { en: 'Charm 5', zh: '护符 5', zhTw: '咒符 5' },
+  'Charm 6': { en: 'Charm 6', zh: '护符 6', zhTw: '咒符 6' },
 };
 
 export const DAMAGE_TYPE_LABELS: Record<string, { en: string; zh: string; zhTw: string }> = {

@@ -97,6 +97,9 @@ export const POE2_RULESET: GameRuleset = {
     'Charm 1',
     'Charm 2',
     'Charm 3',
+    'Charm 4',
+    'Charm 5',
+    'Charm 6',
   ],
 };
 
