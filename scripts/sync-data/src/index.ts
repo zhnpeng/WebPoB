@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseLuaTable } from './luaParser.js';
+import { classifyGemClasses } from './enrichGemArchetypes.js';
 import {
   buildNameDictionary,
   createStatTranslator,
@@ -564,14 +565,35 @@ async function syncGems(
       zhDict.get(en.replace(/\s+Support$/i, ''));
 
     const prev = existingByKey.get(normalizeLookupKey(en));
+    const attr: [number, number, number] | undefined =
+      reqStr > 0 || reqDex > 0 || reqInt > 0 ? [reqStr, reqDex, reqInt] : undefined;
+    const tier = game === 'poe2' && Number(entry.Tier ?? 0) > 0 ? Number(entry.Tier) : undefined;
+    const gtype =
+      game === 'poe2' && typeof entry.gemType === 'string' && entry.gemType.trim()
+        ? entry.gemType.trim()
+        : undefined;
+    const wreq =
+      game === 'poe2' && typeof entry.weaponRequirements === 'string' && entry.weaponRequirements.trim()
+        ? entry.weaponRequirements.trim()
+        : undefined;
+    const cat = isSupport ? 'support' : 'active';
+    const cls =
+      Array.isArray(prev?.cls) && (prev.cls as string[]).length > 0
+        ? (prev.cls as string[])
+        : classifyGemClasses({ game, en, cat, color, tags, attr, tier, gtype, wreq });
     const merged: Record<string, unknown> = {
       ...(prev ?? {}),
       id: `${game}_${String(entry.variantId ?? gameId).replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase()}`,
       en,
       ...(zh ? { zh } : {}),
-      cat: isSupport ? 'support' : 'active',
+      cat,
       color,
       tags,
+      ...(attr ? { attr } : {}),
+      ...(tier !== undefined ? { tier } : {}),
+      ...(gtype ? { gtype } : {}),
+      ...(wreq ? { wreq } : {}),
+      cls,
     };
     if (!zh && 'zh' in merged && typeof merged.zh === 'string' && !/[\u4e00-\u9fff]/.test(merged.zh)) {
       delete merged.zh;

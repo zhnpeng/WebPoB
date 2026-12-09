@@ -190,4 +190,39 @@ describe('gem export alignment (PoE 1 + PoE 2)', () => {
     expect(p1UniqueZh).toBeGreaterThanOrEqual(1280);
     expect(p2UniqueZh).toBeGreaterThanOrEqual(420);
   });
+
+  it('hydrates dual-game class archetypes, PoE 2 uncut tiers, and weapon requirements cleanly', () => {
+    const hydratedPoe1 = registerGemsData('poe1', poe1GemsPayload);
+    const hydratedPoe2 = registerGemsData('poe2', poe2GemsPayload);
+
+    const p1Arc = hydratedPoe1.find((g) => g.name.en === 'Arc' && g.category === 'active');
+    expect(p1Arc?.attrWeights).toEqual([0, 0, 100]);
+    expect(p1Arc?.gemClasses).toEqual(expect.arrayContaining(['Witch', 'Shadow', 'Templar', 'Scion']));
+    expect(p1Arc?.gemClasses).not.toContain('Marauder');
+
+    const p1Abberath = hydratedPoe1.find((g) => g.name.en === "Abberath's Fury");
+    expect(p1Abberath?.gemClasses).toEqual(['Scion']);
+
+    const p2Spark = hydratedPoe2.find((g) => g.name.en === 'Spark' && g.category === 'active');
+    expect(p2Spark?.uncutTier).toBe(1);
+    expect(p2Spark?.gemType).toBe('Spell');
+    expect(p2Spark?.gemClasses).toEqual(['Sorceress']);
+
+    const p2SkeletalSniper = hydratedPoe2.find((g) => g.name.en === 'Skeletal Sniper');
+    expect(p2SkeletalSniper?.uncutTier).toBe(1);
+    expect(p2SkeletalSniper?.gemType).toBe('Minion');
+    expect(p2SkeletalSniper?.gemClasses).toEqual(['Witch']);
+
+    const p2LightningArrow = hydratedPoe2.find((g) => g.name.en === 'Lightning Arrow');
+    expect(p2LightningArrow?.weaponRequirements).toBe('Bow');
+    expect(p2LightningArrow?.gemClasses).toEqual(['Ranger']);
+
+    const p2WhirlingSlash = hydratedPoe2.find((g) => g.name.en === 'Whirling Slash');
+    expect(p2WhirlingSlash?.weaponRequirements).toBe('Spear');
+    expect(p2WhirlingSlash?.gemClasses).toEqual(['Huntress']);
+
+    const p2BasicBolt = hydratedPoe2.find((g) => g.name.en === 'Basic Bolt');
+    expect(p2BasicBolt?.uncutTier).toBeUndefined();
+    expect(p2BasicBolt?.gemClasses).toBeUndefined();
+  });
 });

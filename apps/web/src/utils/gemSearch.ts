@@ -1,5 +1,8 @@
-import type { GemDefinition, Locale } from '@webpob/core';
+import type { GameId, GemDefinition, Locale } from '@webpob/core';
 import { localizeText, toSimplifiedZh } from '@webpob/i18n';
+import type { GemClassFilterId, GemClassFilterOption } from './gemClassContract';
+
+export type { GemClassFilterId, GemClassFilterOption } from './gemClassContract';
 
 export type GemCategoryFilter = 'all' | 'active' | 'support';
 
@@ -8,6 +11,31 @@ export interface GemSearchResult {
   totalMatched: number;
   totalActive: number;
   totalSupport: number;
+  /** Per-class matching counts (after text query + category filter), keyed by `'all'` and canonical class IDs. */
+  classCounts: Record<string, number>;
+  /** Total gems matching the query + category across `'all'` classes (useful when an active classFilter yields 0 results). */
+  totalAcrossClasses: number;
+}
+
+export function getGemClassFilterOptions(game: GameId, locale: Locale): GemClassFilterOption[] {
+  const allLabel = locale === 'en' ? 'All Classes' : locale === 'zh-TW' ? '全部流派' : '全部流派';
+  void game;
+  return [{ id: 'all', label: allLabel, shortLabel: allLabel, colors: ['white'] }];
+}
+
+export function gemMatchesClassFilter(
+  gem: GemDefinition,
+  classFilter: GemClassFilterId,
+  game?: GameId,
+): boolean {
+  void game;
+  if (!classFilter || classFilter === 'all') return true;
+  return Boolean(gem.gemClasses?.includes(classFilter));
+}
+
+export function resolveGemArchetypeBadge(gem: GemDefinition, locale: Locale): string | null {
+  void locale;
+  return gem.uncutTier ? `T${gem.uncutTier}` : null;
 }
 
 const ZH_TAG_ALIASES: Record<string, string[]> = {
@@ -113,25 +141,45 @@ export function searchGemsCatalog(
   query: string,
   options: {
     category?: GemCategoryFilter;
+    classFilter?: GemClassFilterId;
+    game?: GameId;
     locale?: Locale;
     limit?: number;
     preferActive?: boolean;
   } = {},
 ): GemSearchResult {
-  const { category = 'all', locale = 'zh-CN', limit = 80, preferActive = false } = options;
+  const {
+    category = 'all',
+    classFilter = 'all',
+    game,
+    locale = 'zh-CN',
+    limit = 80,
+    preferActive = false,
+  } = options;
   const rawQuery = query.trim().toLowerCase();
   const tokens = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : [];
 
   const matched: Array<{ gem: GemDefinition; score: number }> = [];
   let totalActive = 0;
   let totalSupport = 0;
+  let totalAcrossClasses = 0;
+  const classCounts: Record<string, number> = { all: 0 };
 
   for (const gem of gems) {
     const score = scoreGemMatch(gem, rawQuery, tokens, locale, preferActive);
     if (score === null) continue;
+    const catMatches = category === 'all' || gem.category === category;
+    if (catMatches) {
+      totalAcrossClasses++;
+      classCounts.all = (classCounts.all ?? 0) + 1;
+      for (const cls of gem.gemClasses ?? []) {
+        classCounts[cls] = (classCounts[cls] ?? 0) + 1;
+      }
+    }
+    if (!gemMatchesClassFilter(gem, classFilter, game)) continue;
     if (gem.category === 'active') totalActive++;
     else totalSupport++;
-    if (category === 'all' || gem.category === category) {
+    if (catMatches) {
       matched.push({ gem, score });
     }
   }
@@ -148,5 +196,7 @@ export function searchGemsCatalog(
     totalMatched: matched.length,
     totalActive,
     totalSupport,
+    classCounts,
+    totalAcrossClasses,
   };
 }
