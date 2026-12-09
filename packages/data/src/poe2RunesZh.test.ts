@@ -6,6 +6,32 @@ import { resolvePoe2RuneNameToEn } from './poe2RunesZh.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const runesJsonPath = path.resolve(__dirname, '../../../apps/web/public/data/poe2-runes.json');
+// Load the UI reference only at test runtime, keeping it outside the data package build.
+const editorPath = path.resolve(__dirname, '../../../apps/web/src/utils/poe2/poe2RuneEditor.ts');
+const { getLocalizedPoe2RuneName } = await import(editorPath);
+
+describe('full PoE 2 augment contract', () => {
+  const names = Object.keys(JSON.parse(fs.readFileSync(runesJsonPath, 'utf8')).runes);
+  it('covers all 305 canonical dataset entries', () => expect(names).toHaveLength(305));
+  it.each(names)('resolves CN, TW and English casing for %s', (name) => {
+    expect(resolvePoe2RuneNameToEn(getLocalizedPoe2RuneName(name, 'zh-CN'))).toBe(name);
+    expect(resolvePoe2RuneNameToEn(getLocalizedPoe2RuneName(name, 'zh-TW'))).toBe(name);
+    expect(resolvePoe2RuneNameToEn(name.toLowerCase())).toBe(name);
+    expect(resolvePoe2RuneNameToEn(name.toUpperCase())).toBe(name);
+  });
+  it.each([
+    ['完美钢铁符文', 'Perfect Iron Rune'], ['完美鋼鐵符文', 'Perfect Iron Rune'],
+    ...['进阶', '高阶', '高级', '强效'].map(t => [t + '钢铁符文', 'Greater Iron Rune']),
+    ...['次级', '低阶', '初阶', '弱效'].map(t => [t + '钢铁符文', 'Lesser Iron Rune']),
+    ...['塔卡提的灵魂核心', '塔卡提之灵魂之核', '塔卡提魂核'].map(t => [t, 'Soul Core of Tacati']),
+    ['希特克拉多的论纲', "Citaqualotl's Thesis"],
+    ['阿茲里之迅捷魂核', "Atziri's Soul Core of Alacrity"],
+    ['法瑞爾之追獵符文', "Farrul's Rune of the Chase"],
+    ['阿曼納姆之凝視', "Amanamu's Gaze"],
+  ])('resolves official alias %s', (input, expected) => {
+    expect(resolvePoe2RuneNameToEn(input!)).toBe(expected);
+  });
+});
 
 describe('resolvePoe2RuneNameToEn (F9 complete CN/TW/suffix coverage for all 35 PoE 2 Idols)', () => {
   const ALL_35_IDOL_CASES: ReadonlyArray<{ en: string; cn: string; tw: string; shenxiang: string }> = [

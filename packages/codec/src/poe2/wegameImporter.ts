@@ -23,6 +23,7 @@ import {
   resolvePoe2RuneNameToEn,
 } from '@webpob/data';
 import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
+import { parseCatalystQualityProperty } from '../itemParser.js';
 
 const normalizeStatLineToEn = (line: string): string => normalizeStatLineToPoe2En(line, { target: 'import' });
 
@@ -345,12 +346,15 @@ function parseWeGameItemProperties(
   baseName: string,
 ): {
   quality: number;
+  catalyst?: string;
+  catalystQuality?: number;
   armour?: ArmourBaseStats;
   weapon?: WeaponBaseStats;
   spirit?: number;
   isCharm: boolean;
 } {
   let quality = 0;
+  let catalystProps: ReturnType<typeof parseCatalystQualityProperty>;
   let armour = 0;
   let evasion = 0;
   let energyShield = 0;
@@ -366,10 +370,13 @@ function parseWeGameItemProperties(
   for (const prop of props ?? []) {
     const name = cleanWeGameMarkup(prop.name);
     const val0 = prop.values?.[0]?.[0];
+    const parsedCatalyst = parseCatalystQualityProperty(name, val0);
 
-    if (name === '咒符' || /^Charm$/i.test(name)) {
+    if (parsedCatalyst) {
+      catalystProps = parsedCatalyst;
+    } else if (name === '咒符' || /^Charm$/i.test(name)) {
       isCharm = true;
-    } else if (/品质|Quality/i.test(name)) {
+    } else if (/^(?:品质|品質|Quality)$/i.test(name)) {
       const q = parseFirstNumber(val0);
       if (q !== null) quality = Math.round(q);
     } else if (/^(?:护甲|护甲值|Armour)$/i.test(name) && val0) {
@@ -451,7 +458,7 @@ function parseWeGameItemProperties(
         }
       : undefined;
 
-  return { quality, armour: armourStats, weapon: weaponStats, spirit, isCharm };
+  return { quality, ...catalystProps, armour: armourStats, weapon: weaponStats, spirit, isCharm };
 }
 
 const WEGAME_INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
@@ -887,6 +894,8 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       rarity,
       slotType: slot,
       quality: parsedProps.quality,
+      ...(parsedProps.catalyst ? { catalyst: parsedProps.catalyst } : {}),
+      ...(parsedProps.catalystQuality ? { catalystQuality: parsedProps.catalystQuality } : {}),
       ...(socketCount !== undefined ? { socketCount, sockets: Array(socketCount).fill('S').join(' ') } : {}),
       ...(filledSocketCount !== undefined ? { filledSocketCount } : {}),
       ...(runes.length > 0 ? { runes } : {}),

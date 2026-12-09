@@ -344,3 +344,30 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
     }
   });
 });
+
+describe('GGG catalyst quality properties', () => {
+  it.each(['poe1', 'poe2'] as const)('separates EN/CN/TW catalyst and plain quality for %s', game => {
+    for (const header of ['Quality (Attack Modifiers)', '品质（攻击词缀）', '品質（攻擊詞綴）',
+      '<<set:MS>><<set:M>><<set:S>>[Quality|品质]（[Attack|攻击]词缀）']) {
+      const build = parseCharacterJsonToBuild({ game, itemsJson: JSON.stringify({
+        character: { name: 'ExampleHero', class: game === 'poe2' ? 'Monk' : 'Witch', level: 80 },
+        items: [
+          { id: 'catalyst', inventoryId: 'Ring', baseType: 'Gold Ring', frameType: 2,
+            properties: [{ name: header, values: [['+20%', 1]] }], explicitMods: ['+37% to Lightning Resistance'] },
+          ...['Quality', '品质', '品質', '[Quality|品质]'].map((name, i) => ({
+            id: 'plain' + i, inventoryId: ['Helm', 'BodyArmour', 'Gloves', 'Boots'][i], baseType: 'Simple Robe',
+            properties: [{ name, values: [['+20%', 1]] }],
+          })),
+        ],
+      }) });
+      const item = build.items[build.equipped['Ring 1']!]!;
+      expect(item).toMatchObject({ quality: 0, catalyst: 'Attack Modifiers', catalystQuality: 20, explicits: ['+37% to Lightning Resistance'] });
+      for (const slot of ['Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
+        const plain = build.items[build.equipped[slot]!]!;
+        expect(plain.quality).toBe(20);
+        expect(plain.catalyst).toBeUndefined();
+        expect(plain.catalystQuality).toBeUndefined();
+      }
+    }
+  });
+});

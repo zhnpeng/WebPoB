@@ -17,6 +17,7 @@ import {
 } from '@webpob/data';
 import { toSimplifiedZh } from '@webpob/i18n';
 import { parseMasteryEffectsAttr } from './pobXmlHelpers.js';
+import { parseCatalystQualityProperty } from './itemParser.js';
 
 export interface GggCharacterPayload {
   name?: string;
@@ -149,7 +150,8 @@ function extractNumericProp(
   );
   const found = props.find((p) => {
     if (typeof p?.name !== 'string') return false;
-    const name = p.name.trim().replace(/^\[([^|\]]+)(?:\|[^\]]+)?\]$/, '$1');
+    const name = p.name.replace(/<<[^>]+>>/g, '')
+      .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').trim();
     return targets.includes(name.toLowerCase());
   });
   const raw =
@@ -228,6 +230,9 @@ function convertRawItem(
   const baseName = cleanGggName(raw.baseType) || cleanGggName(raw.typeLine) || 'Unknown Base';
   const name = cleanGggName(raw.name) || baseName;
   const quality = extractNumericProp(raw.properties, ['Quality', '品质', '品質'], 0);
+  const catalystProps = raw.properties?.map(p =>
+    parseCatalystQualityProperty(p.name ?? '', p.values?.[0]?.[0]),
+  ).find(p => p !== undefined);
   const baseStats = getBaseItemStats(baseName, 0, game);
 
   const implicits = [
@@ -260,6 +265,7 @@ function convertRawItem(
     rarity: mapFrameTypeToRarity(raw.frameType),
     slotType: slot ?? 'Any',
     quality,
+    ...catalystProps,
     weaponStats: baseStats?.weapon,
     armourStats: baseStats?.armour,
     implicits,

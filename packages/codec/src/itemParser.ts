@@ -1,5 +1,5 @@
 import type { ArmourBaseStats, EquipmentSlotId, GameId, Item, ItemRarity, WeaponBaseStats } from '@webpob/core';
-import { getBaseItemStats, getLocaleOverlay, listBaseItemsForGame, resolveBaseItemName } from '@webpob/data';
+import { getBaseItemStats, getLocaleOverlay, listBaseItemsForGame, resolveBaseItemName, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import {
   extractModRanges,
@@ -15,6 +15,32 @@ export interface ParseItemOptions {
   variant?: number;
   /** Additional selected alt variant indices from `<Item variantAlt="N" ...>`. */
   variantAlts?: number[];
+}
+
+const CATALYST_KINDS_ZH: ReadonlyMap<string, string> = new Map(Object.entries({
+  闪电: 'Lightning', 火焰: 'Fire', 冰霜: 'Cold', 冰冷: 'Cold', 混沌: 'Chaos',
+  物理与混沌: 'Physical and Chaos', 物理和混沌: 'Physical and Chaos',
+  物理: 'Physical', 元素: 'Elemental', 攻击: 'Attack', 施法: 'Caster', 法术: 'Caster',
+  速度: 'Speed', 生命与魔力: 'Life and Mana', 生命和魔力: 'Life and Mana',
+  生命: 'Life', 魔力: 'Mana', 防御: 'Defence', 防禦: 'Defence', '护甲、闪避和能量护盾': 'Defence',
+  属性: 'Attribute', 抗性: 'Resistance', 暴击: 'Critical',
+  召唤生物: 'Minion', 召唤: 'Minion', 前缀: 'Prefix', 后缀: 'Suffix',
+}));
+
+/** Shared clipboard/API catalyst property decoder; ordinary quality is deliberately excluded. */
+export function parseCatalystQualityProperty(name: string, value: string | number | undefined): {
+  catalyst: string;
+  catalystQuality: number;
+} | undefined {
+  const clean = toSimplifiedZh(name.replace(/<<[^>]+>>/g, '')
+    .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')).trim();
+  const en = clean.match(/^Quality\s*[（(]\s*(.+?\s+Modifiers)\s*[)）]$/i);
+  const zh = clean.match(/^品质\s*[（(]\s*(.+?)词缀\s*[)）]$/);
+  const kind = zh ? CATALYST_KINDS_ZH.get(zh[1]!.trim().replace(/伤害$/, '')) : undefined;
+  const catalyst = en?.[1]?.trim() ?? (kind ? `${kind} Modifiers` : undefined);
+  const match = String(value ?? '').match(/[+-]?\d+(?:\.\d+)?/);
+  const quality = match ? Math.round(Number(match[0])) : 0;
+  return catalyst && quality > 0 ? { catalyst, catalystQuality: quality } : undefined;
 }
 
 /** Shared canonical base resolution for clipboard imports and Desktop PoB XML. */
@@ -360,7 +386,7 @@ export function parseItemText(
         .replace(/&quot;/gi, '"')
         .replace(/&amp;/gi, '&');
       if (runeName && !/^(?:none|无|無)$/i.test(runeName)) {
-        runes.push(runeName);
+        runes.push(game === 'poe2' ? resolvePoe2RuneNameToEn(runeName) : runeName);
       }
       continue;
     }
@@ -435,12 +461,13 @@ export function parseItemText(
       continue;
     }
 
-    const qualModMatch = line.match(/^Quality\s*\(([^)]*Modifiers)\)\s*[:：]\s*\+?(\d+)%?/i);
+    const qualModMatch = line.match(/^((?:Quality|品质)\s*[（(][^)）]+[)）])\s*[:：]\s*(.*)$/i);
     if (qualModMatch) {
-      const catKind = qualModMatch[1]!.trim();
-      const catVal = Number(qualModMatch[2]);
-      if (catKind && !catalyst) catalyst = catKind;
-      if (Number.isFinite(catVal) && catalystQuality === undefined) catalystQuality = catVal;
+      const parsed = parseCatalystQualityProperty(qualModMatch[1]!, qualModMatch[2]);
+      if (parsed) {
+        catalyst ??= parsed.catalyst;
+        catalystQuality ??= parsed.catalystQuality;
+      }
       continue;
     }
 
@@ -623,6 +650,16 @@ export function parseItemText(
   const isRuneLine = (rawLine: string): boolean => /\{rune\}|\(rune\)|（符文）/i.test(rawLine);
 
   const POE1_CATALYST_TAG_GROUPS: Readonly<Record<string, readonly string[]>> = {
+    'physical and chaos damage': ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
+    'elemental damage': ['jewellery_elemental', 'elemental_damage', 'elemental'],
+    'defences': ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
+    'resistances': ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
+    'attributes': ['jewellery_attribute', 'attribute'],
+    'lightning damage': ['lightning_damage', 'lightning'],
+    'fire damage': ['fire_damage', 'fire'],
+    'cold damage': ['cold_damage', 'cold'],
+    'chaos damage': ['chaos_damage', 'chaos'],
+    'physical damage': ['physical_damage', 'physical'],
     abrasive: ['attack'],
     attack: ['attack'],
     accelerating: ['speed'],
@@ -649,6 +686,16 @@ export function parseItemText(
     critical: ['critical'],
   };
   const POE2_CATALYST_TAG_GROUPS: Readonly<Record<string, readonly string[]>> = {
+    'physical and chaos damage': ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
+    'elemental damage': ['jewellery_elemental', 'elemental_damage', 'elemental'],
+    'defences': ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
+    'resistances': ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
+    'attributes': ['jewellery_attribute', 'attribute'],
+    'lightning damage': ['lightning_damage', 'lightning'],
+    'fire damage': ['fire_damage', 'fire'],
+    'cold damage': ['cold_damage', 'cold'],
+    'chaos damage': ['chaos_damage', 'chaos'],
+    'physical damage': ['physical_damage', 'physical'],
     flesh: ['life'],
     life: ['life'],
     neural: ['mana'],
@@ -1087,7 +1134,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   }
   if (safeRunes.length > 0) {
     for (const rune of safeRunes) {
-      lines.push(`Rune: ${rune}`);
+      lines.push(`Rune: ${game === 'poe2' ? resolvePoe2RuneNameToEn(rune) : rune}`);
     }
   }
   if (item.levelReq) {
