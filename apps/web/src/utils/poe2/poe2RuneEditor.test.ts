@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build, Item, Poe2RunesDataset } from '@webpob/core';
 import { getBaseItemStats, getSampleBuild, registerBaseItems, registerPoe2RunesData } from '@webpob/data';
-import { encodeBuildToPobCode, formatItemToPobText, importBuildFromCode } from '@webpob/codec';
+import { encodeBuildToPobCode, formatItemToPobText, importBuildFromCode, parseItemText } from '@webpob/codec';
 import { calculateBuild, resolveItemEffectiveStats } from '@webpob/calc';
 import {
   addPoe2RuneToItem,
@@ -341,6 +341,93 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
         calcBefore.defence.fireResist + calcBefore.defence.fireResistOvercap + 18,
       );
     }
+  });
+
+  it('handles Socketed Augment/Runes-and-Soul-Cores scaling, tagged+base duplicates, and rawText implicit-window CJK synchronization', () => {
+    // 1. Socketed Items / Socketed Runes and Soul Cores 50% effect scaling (2x Perfect Iron -> 60% combined implicit)
+    for (const effectMod of [
+      '50% increased Effect of Socketed Items',
+      '50% increased effect of Socketed Augment Items',
+      '50% increased effect of Socketed Runes and Soul Cores',
+      '镶嵌物品的效果提高 50%',
+    ]) {
+      const scaledItem: Item = {
+        ...body,
+        baseName: 'Grand Regalia',
+        sockets: 'S S',
+        runes: ['完美钢铁符文', '完美钢铁符文'],
+        implicits: ['60% increased Armour, Evasion and Energy Shield', '+100 to maximum Life'],
+        explicits: [effectMod],
+        rawText: [
+          'Rarity: UNIQUE',
+          'Morior Invictus',
+          'Grand Regalia',
+          'Sockets: S S',
+          'Rune: 完美钢铁符文',
+          'Rune: 完美钢铁符文',
+          'Implicits: 2',
+          '60% increased Armour, Evasion and Energy Shield',
+          '+100 to maximum Life',
+          effectMod,
+        ].join('\n'),
+      };
+      const cleared = applyPoe2RunesToItem(scaledItem, 'Body Armour', [], poe2RunesDataset);
+      expect(cleared.implicits).toEqual(['+100 to maximum Life']);
+      expect(cleared.rawText).not.toContain('60% increased Armour, Evasion and Energy Shield');
+      expect(cleared.rawText).toContain('Implicits: 1\n+100 to maximum Life');
+
+      const replaced = replacePoe2RuneOnItem(scaledItem, 'Body Armour', 0, 'Greater Desert Rune', poe2RunesDataset);
+      expect(replaced.implicits).toEqual(['+100 to maximum Life']);
+      expect(replaced.rawText).not.toContain('60% increased Armour, Evasion and Energy Shield');
+    }
+
+    // 2. Tagged `{rune}+45 to maximum Life` alongside an unrelated `+45 to maximum Life` base implicit
+    const parsedTaggedDup = parseItemText(
+      [
+        'Rarity: RARE',
+        'Life Crown',
+        'Iron Circlet',
+        'Sockets: S',
+        'Rune: Body Rune',
+        'Implicits: 2',
+        '{rune}+45 to maximum Life',
+        '+45 to maximum Life',
+        '+30% to Cold Resistance',
+      ].join('\n'),
+      undefined,
+      'poe2',
+    )!;
+    const clearedTaggedDup = applyPoe2RunesToItem(parsedTaggedDup, 'Helmet', [], poe2RunesDataset);
+    expect(clearedTaggedDup.implicits).toEqual(['+45 to maximum Life']);
+    const reparsedTaggedDup = parseItemText(clearedTaggedDup.rawText!, undefined, 'poe2')!;
+    expect(reparsedTaggedDup.implicits).toEqual(['+45 to maximum Life']);
+    expect(reparsedTaggedDup.explicits).toEqual(['+30% to Cold Resistance']);
+
+    // 3. Raw CJK implicit (`生命上限 +45`) + base `+100 to maximum Life` + explicit `+45 to maximum Life`
+    //    must strip `生命上限 +45` inside the `Implicits: 2` block without deleting the explicit `+45 to maximum Life`!
+    const parsedCjkRaw = parseItemText(
+      [
+        'Rarity: RARE',
+        'CJK Helm',
+        'Iron Circlet',
+        'Sockets: S',
+        '符文: 身躯符文',
+        'Implicits: 2',
+        '生命上限 +45',
+        '+100 to maximum Life',
+        '+45 to maximum Life',
+      ].join('\n'),
+      undefined,
+      'poe2',
+    )!;
+    const clearedCjkRaw = applyPoe2RunesToItem(parsedCjkRaw, 'Helmet', [], poe2RunesDataset);
+    expect(clearedCjkRaw.implicits).toEqual(['+100 to maximum Life']);
+    expect(clearedCjkRaw.explicits).toEqual(['+45 to maximum Life']);
+    expect(clearedCjkRaw.rawText).not.toContain('生命上限 +45');
+    expect(clearedCjkRaw.rawText).toContain('Implicits: 1\n+100 to maximum Life\n+45 to maximum Life');
+    const reparsedCjkRaw = parseItemText(clearedCjkRaw.rawText!, undefined, 'poe2')!;
+    expect(reparsedCjkRaw.implicits).toEqual(['+100 to maximum Life']);
+    expect(reparsedCjkRaw.explicits).toEqual(['+45 to maximum Life']);
   });
 
   it('resolves slot-appropriate effects (Wand vs Armour) and filters trilingually (EN / ZH-CN / ZH-TW)', () => {
