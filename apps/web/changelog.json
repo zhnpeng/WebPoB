@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.7.3",
+    "date": "2026-12-09",
+    "notes": {
+      "zh-CN": [
+        "技能页新增官方同款双栏「刻宝石台 · 技能图鉴」与顶部搜索联动：点击或输入技能页顶部搜索框（或点击「技能图鉴」按钮、已镶嵌宝石右侧详情图标）即可展开双栏技能图鉴——左栏按职业 / 武器流派与罗马数字阶位（PoE 2 I–XX 阶、PoE 1 需求等级阶位）分组展示官方大图标技能方格，右栏实时展示游戏同款技能详细说明卡片（支持等级与 0%/20% 品质预览、消耗/精魂保留、施放/攻速/冷却、倍率/暴击、需求、三语官方技能描述与蓝色词缀及品质加成，一键新建技能组或加入现有组）；已有主动技能的卡片底部搜索框现默认聚焦筛选并添加辅助宝石",
+        "PoE 2 可选属性过路点显示、官方红/绿/蓝图标与全局 Ctrl/⌘ + 点击退点保护：PoE 2「+5 任意属性」已分配节点现于画布渲染官方力量（红）/ 敏捷（绿）/ 智慧（蓝）图标并在悬停提示、移动端详情卡与已分配汇总中展示实际所选属性，普通点击弹出属性切换面板不再误删节点及后续分支；双游戏所有已点亮天赋点统一改为桌面端 Ctrl/⌘ + 点击退点、移动端在底部节点详情卡点「取消分配此节点」退点；同时移除装备页底部的冗余预设库"
+      ],
+      "zh-TW": [
+        "技能頁新增官方同款雙欄「刻寶石台 · 技能圖鑑」與頂部搜尋連動：點擊或輸入技能頁頂部搜尋框（或點擊「技能圖鑑」按鈕、已鑲嵌寶石右側詳情圖示）即可展開雙欄技能圖鑑——左欄依職業／武器流派與羅馬數字階位（PoE 2 I–XX 階、PoE 1 需求等級階位）分組展示官方大圖示技能方格，右欄即時展示遊戲同款技能詳細說明卡片（支援等級與 0%/20% 品質預覽、消耗／精魂保留、施放／攻速／冷卻、倍率／暴擊、需求、三語官方技能描述與藍色詞綴及品質加成，一鍵新建技能組或加入現有組）；已有主動技能的卡片底部搜尋框現預設聚焦篩選並新增輔助寶石",
+        "PoE 2 可選屬性過路點顯示、官方紅／綠／藍圖示與全域 Ctrl/⌘ + 點擊退點保護：PoE 2「+5 任意屬性」已配置節點現於畫布渲染官方力量（紅）／敏捷（綠）／智慧（藍）圖示並於懸停提示、行動端詳情卡與已配置彙總中展示實際所選屬性，普通點擊彈出屬性切換面板不再誤刪節點及後續分支；雙遊戲所有已點亮天賦點統一改為桌面端 Ctrl/⌘ + 點擊退點、行動端於底部節點詳情卡點「取消配置此節點」退點；同時移除裝備頁底部的冗餘預設庫"
+      ],
+      "en": [
+        "Official Two-Column Gem Engraving & Skill Catalog Panel: clicking or typing in the Skills tab top search bar (or clicking 'Skill Catalog' / any socketed gem's detail icon) now opens an in-game-style two-column Gem Engraving catalog—pairing a Roman-numeral / level-tiered official gem icon grid filtered by class & weapon school on the left with a full Skill Detail Card on the right (interactive level & 0%/20% quality preview, cost/Spirit reservation, cast/attack/cooldown timing, damage scaling/crit, requirements, trilingual official skill descriptions, blue stat & quality lines, and 1-click group creation/addition), while existing skill cards now default their bottom picker to Support Gems",
+        "PoE 2 Selectable Attribute Travel Nodes & Global Ctrl/⌘ + Click Unallocate Protection: allocated PoE 2 '+5 to any Attribute' nodes now render official red Strength / green Dexterity / blue Intelligence sprites and display their chosen attribute across tooltips, mobile cards, and summaries, with plain clicks opening an Attribute Switcher instead of deleting downstream branches; across both PoE 1 & PoE 2, plain clicks no longer accidentally unallocate allocated passives (use Ctrl/⌘ + Click on desktop or 'Unallocate Node' in the mobile detail card), and the legacy Starter Preset Library has been removed from the Items tab"
+      ]
+    }
+  },
+  {
     "version": "0.7.2",
     "date": "2026-12-09",
     "notes": {
