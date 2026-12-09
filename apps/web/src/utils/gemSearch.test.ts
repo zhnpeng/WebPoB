@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { GemDefinition } from '@webpob/core';
-import { getGemsForGame } from '@webpob/data';
-import { searchGemsCatalog } from './gemSearch';
+import type { GameId, GemDefinition, Locale } from '@webpob/core';
+import { getGemsForGame, registerGemsData, type CompactGemsPayload } from '@webpob/data';
+import { gemMatchesClassFilter, getGemClassFilterOptions, resolveGemArchetypeBadge, searchGemsCatalog } from './gemSearch';
 
 function makeGem(
   id: string,
@@ -101,5 +102,259 @@ describe('searchGemsCatalog', () => {
 
     const byTwTag = searchGemsCatalog(list, '閃電 法術', { locale: 'zh-TW' });
     expect(byTwTag.items.map((g) => g.id).sort()).toEqual(['lightning_warp', 'spark']);
+  });
+});
+
+const locales: Locale[] = ['zh-CN', 'en', 'zh-TW'];
+const games: GameId[] = ['poe1', 'poe2'];
+const classIds = {
+  poe1: ['Marauder', 'Duelist', 'Ranger', 'Shadow', 'Witch', 'Templar', 'Scion'],
+  poe2: ['Sorceress', 'Witch', 'Druid', 'Warrior', 'Monk', 'Ranger', 'Mercenary', 'Huntress'],
+};
+
+describe('class options and deterministic fallback', () => {
+  it.each(games)('provides ordered, localized %s options and attribute colors', (game) => {
+    for (const locale of locales) {
+      const options = getGemClassFilterOptions(game, locale);
+      expect(options.map(({ id }) => id)).toEqual(['all', ...classIds[game]]);
+      expect(options[0]).toEqual({ id: 'all', label: locale === 'en' ? 'All Classes' : '全部流派', shortLabel: locale === 'en' ? 'All' : '全部', colors: ['white'] });
+      for (const option of options.slice(1)) {
+        expect(option.label).toBe(`${option.shortLabel}${locale === 'en' ? ' · ' : '·'}${option.archetypeLabel}`);
+        expect(option.colors.length).toBeGreaterThan(0);
+        if (locale !== 'en') expect(option.label).not.toMatch(/[a-zA-Z\[\]|]/);
+      }
+    }
+    expect(getGemClassFilterOptions(game, 'zh-TW')[1]?.label).toBe(game === 'poe1' ? '野蠻人·力' : '魔巫·元素');
+  });
+
+  it('honors explicit classes, including empty arrays, before fallback', () => {
+    const gem = { ...makeGem('explicit', 'Explicit', '明确'), gemClasses: ['Monk'] };
+    expect(gemMatchesClassFilter(gem, 'monk')).toBe(true);
+    expect(gemMatchesClassFilter(gem, 'Sorceress')).toBe(false);
+    expect(gemMatchesClassFilter({ ...gem, gemClasses: [] }, 'Monk')).toBe(false);
+    expect(gemMatchesClassFilter(gem, '')).toBe(true);
+    expect(gemMatchesClassFilter(gem, 'all')).toBe(true);
+    expect(gemMatchesClassFilter(gem, 'unknown')).toBe(false);
+  });
+
+  it.each([
+    [[100, 0, 0], ['Marauder', 'Duelist', 'Templar', 'Scion']],
+    [[50, 50, 0], ['Duelist', 'Scion']],
+    [[0, 100, 0], ['Duelist', 'Ranger', 'Shadow', 'Scion']],
+    [[0, 50, 50], ['Shadow', 'Scion']],
+    [[0, 0, 100], ['Shadow', 'Witch', 'Templar', 'Scion']],
+    [[50, 0, 50], ['Templar', 'Scion']],
+    [[33, 33, 34], classIds.poe1],
+  ] as Array<[[number, number, number], string[]]>)('resolves PoE 1 attribute weights %j', (attrWeights, expected) => {
+    const gem = { ...makeGem('attributes', 'Attributes', '属性'), game: 'poe1' as const, attrWeights };
+    expect(classIds.poe1.filter((id) => gemMatchesClassFilter(gem, id))).toEqual(expected);
+  });
+
+  it.each([
+    [{ weaponRequirements: 'Quarterstaff' }, ['Monk']],
+    [{ weaponRequirements: 'Spear' }, ['Huntress']],
+    [{ weaponRequirements: 'Crossbow' }, ['Mercenary']],
+    [{ weaponRequirements: 'Bow' }, ['Ranger']],
+    [{ weaponRequirements: 'One Hand Mace, Two Hand Mace' }, ['Warrior']],
+    [{ weaponRequirements: 'Armoured Shield' }, ['Warrior']],
+    [{ weaponRequirements: 'Talisman' }, ['Druid']],
+    [{ gemType: 'Shapeshift' }, ['Druid']],
+    [{ gemType: 'Banner' }, ['Mercenary']],
+    [{ gemType: 'Warcry' }, ['Warrior']],
+    [{ tags: ['grenade'] }, ['Mercenary']],
+    [{ tags: ['ammunition'] }, ['Mercenary']],
+    [{ tags: ['cold'] }, ['Sorceress']],
+    [{ tags: ['minion'] }, ['Witch']],
+    [{ attrWeights: [50, 0, 50] }, ['Druid']],
+    [{ attrWeights: [75, 0, 25] }, ['Druid', 'Warrior']],
+    [{ attrWeights: [25, 0, 75] }, ['Sorceress', 'Witch']],
+    [{ attrWeights: [50, 50, 0] }, ['Mercenary']],
+    [{ attrWeights: [0, 50, 50] }, ['Monk']],
+    [{ attrWeights: [0, 100, 0] }, ['Ranger', 'Huntress']],
+    [{ attrWeights: [0, 0, 100], tags: ['physical'] }, ['Witch']],
+  ] as Array<[Partial<GemDefinition>, string[]]>)('resolves PoE 2 metadata %j', (metadata, expected) => {
+    const gem = { ...makeGem('metadata', 'Metadata', '属性'), ...metadata };
+    expect(classIds.poe2.filter((id) => gemMatchesClassFilter(gem, id))).toEqual(expected);
+  });
+
+  it('keeps unattributed white active skills out of class tabs and shares white supports', () => {
+    const white = { ...makeGem('proc', 'Item Proc', '物品技能'), color: 'white' as const };
+    expect(classIds.poe2.filter((id) => gemMatchesClassFilter(white, id))).toEqual([]);
+    expect(classIds.poe1.filter((id) => gemMatchesClassFilter({ ...white, game: 'poe1' }, id))).toEqual(['Scion']);
+    for (const game of games) {
+      const support = { ...white, game, category: 'support' as const };
+      expect(classIds[game].every((id) => gemMatchesClassFilter(support, id))).toBe(true);
+    }
+    expect(gemMatchesClassFilter({ ...white, weaponRequirements: 'Spear' }, 'Huntress')).toBe(true);
+  });
+
+  it.each(games)('searches the unhydrated curated %s catalog by class', (game) => {
+    const gems = getGemsForGame(game);
+    expect(gems.some((gem) => gem.gemClasses === undefined)).toBe(true);
+    const classFilter = game === 'poe1' ? 'Witch' : 'Sorceress';
+    const result = searchGemsCatalog(gems, classFilter, { game, classFilter });
+    expect(result.totalActive).toBeGreaterThan(0);
+    expect(result.items.every((gem) => gemMatchesClassFilter(gem, classFilter))).toBe(true);
+  });
+});
+
+describe('class and category counters', () => {
+  const gems: GemDefinition[] = [
+    { ...makeGem('cold', 'Cold', '冰霜', 'active', ['cold']), gemClasses: ['Sorceress'], uncutTier: 1 },
+    { ...makeGem('fire', 'Fire', '火焰', 'active', ['fire']), gemClasses: ['Witch'] },
+    { ...makeGem('shared', 'Shared', '共用', 'support', ['cold']), gemClasses: ['Sorceress', 'Witch', 'Witch'] },
+    { ...makeGem('other', 'Other', '其他', 'support', ['fire']), gemClasses: ['Warrior'] },
+  ];
+
+  it('counts before the class filter but keeps category-tab totals after the class filter', () => {
+    const result = searchGemsCatalog(gems, '', { game: 'poe2', classFilter: 'witch', category: 'active', limit: 0 });
+    expect(result.items).toEqual([]);
+    expect(result.totalMatched).toBe(1);
+    expect(result.totalAcrossClasses).toBe(2);
+    expect(result.totalActive).toBe(1);
+    expect(result.totalSupport).toBe(1);
+    expect(result.classCounts).toEqual({ all: 2, Sorceress: 1, Witch: 1, Druid: 0, Warrior: 0, Monk: 0, Ranger: 0, Mercenary: 0, Huntress: 0 });
+    const support = searchGemsCatalog(gems, '冰霜', { game: 'poe2', classFilter: 'Witch', category: 'support' });
+    expect(support.totalAcrossClasses).toBe(1);
+    expect(support.totalActive).toBe(0);
+    expect(support.totalSupport).toBe(1);
+    expect(support.classCounts.Witch).toBe(1);
+    expect(support.classCounts.Sorceress).toBe(1);
+    expect(support.items.map(({ id }) => id)).toEqual(['shared']);
+  });
+
+  it.each(games)('initializes all %s counters for empty results', (game) => {
+    const result = searchGemsCatalog([], '', { game });
+    expect(result.classCounts).toEqual(Object.fromEntries(['all', ...classIds[game]].map((id) => [id, 0])));
+    expect(result.totalAcrossClasses).toBe(0);
+    expect(searchGemsCatalog(gems, 'no-such-gem', { game }).classCounts).toEqual(result.classCounts);
+  });
+
+  it('prioritizes cuttable gems only in PoE 2 class browsing and preserves exact-name ranking', () => {
+    const list = [
+      { ...makeGem('item', 'A Item', '物品'), gemClasses: ['Sorceress'] },
+      { ...makeGem('cut', 'Z Cuttable', '宝石'), gemClasses: ['Sorceress'], uncutTier: 1 },
+    ];
+    expect(searchGemsCatalog(list, '', { classFilter: 'Sorceress', locale: 'en' }).items[0]?.id).toBe('cut');
+    expect(searchGemsCatalog(list, '', { locale: 'en' }).items[0]?.id).toBe('item');
+    expect(searchGemsCatalog(list, 'A Item', { classFilter: 'Sorceress', locale: 'en' }).items[0]?.id).toBe('item');
+  });
+});
+
+describe('localized archetype badges', () => {
+  it.each([
+    [{ weaponRequirements: 'Quarterstaff' }, ['细杖', 'Quarterstaff', '細杖']],
+    [{ weaponRequirements: 'Spear' }, ['长矛', 'Spear', '長矛']],
+    [{ weaponRequirements: 'Crossbow' }, ['十字弓', 'Crossbow', '十字弓']],
+    [{ weaponRequirements: 'Bow' }, ['弓箭', 'Bow', '弓箭']],
+    [{ weaponRequirements: 'One Hand Mace, Two Hand Mace' }, ['重锤', 'Mace', '重錘']],
+    [{ weaponRequirements: 'Armoured Shield' }, ['盾牌', 'Shield', '盾牌']],
+    [{ weaponRequirements: 'Talisman' }, ['原始', 'Primal', '原始']],
+    [{ gemType: 'Shapeshift' }, ['原始', 'Primal', '原始']],
+    [{ gemClasses: ['Druid'] }, ['原始', 'Primal', '原始']],
+    [{ gemClasses: ['Witch'] }, ['秘术', 'Occult', '秘術']],
+    [{ gemClasses: ['Sorceress'] }, ['元素', 'Elemental', '元素']],
+  ] as Array<[Partial<GemDefinition>, string[]]>)('localizes %j with and without a cutting tier', (metadata, labels) => {
+    for (const [index, locale] of locales.entries()) {
+      const gem = { ...makeGem('badge', 'Badge', '徽章'), ...metadata };
+      expect(resolveGemArchetypeBadge(gem, locale)).toBe(labels[index]);
+      expect(resolveGemArchetypeBadge({ ...gem, uncutTier: 3 }, locale)).toBe(`T3 · ${labels[index]}`);
+      expect(resolveGemArchetypeBadge({ ...gem, game: 'poe1', uncutTier: 3 }, locale)).toBeNull();
+      expect(resolveGemArchetypeBadge({ ...gem, category: 'support', uncutTier: 3 }, locale)).toBe('T3');
+      expect(resolveGemArchetypeBadge({ ...gem, category: 'support' }, locale)).toBeNull();
+    }
+  });
+
+  it('omits unclear schools and never renders raw markup as a badge', () => {
+    const gem = { ...makeGem('shared', 'Shared', '共用'), gemClasses: ['Sorceress', 'Witch'], weaponRequirements: '[Unknown|Weapon]' };
+    for (const locale of locales) {
+      expect(resolveGemArchetypeBadge(gem, locale)).toBeNull();
+      expect(resolveGemArchetypeBadge({ ...gem, uncutTier: 8 }, locale)).toBe('T8');
+      expect(resolveGemArchetypeBadge({ ...gem, uncutTier: 0 }, locale)).toBeNull();
+    }
+  });
+});
+
+describe('hydrated official gem catalogs', () => {
+  // Hydrate locally inside these tests so earlier tests continue exercising curated data.
+  function catalog(game: GameId): GemDefinition[] {
+    const payload = JSON.parse(readFileSync(new URL(`../../public/data/${game}-gems.json`, import.meta.url), 'utf8')) as CompactGemsPayload;
+    return registerGemsData(game, payload);
+  }
+
+  it.each(games)('populates every %s class with both active and support gems', (game) => {
+    const gems = catalog(game);
+    for (const { id } of getGemClassFilterOptions(game, 'en')) {
+      const result = searchGemsCatalog(gems, '', { game, classFilter: id });
+      expect(result.totalActive, `${game} ${id} active`).toBeGreaterThan(0);
+      expect(result.totalSupport, `${game} ${id} support`).toBeGreaterThan(0);
+    }
+  });
+
+  it.each([
+    ['poe1', "Abberath's Fury", 'Marauder'],
+    ['poe2', 'Basic Bolt', 'Sorceress'],
+    ['poe2', 'Animus Splinters', 'Sorceress'],
+  ] as const)('keeps %s %s searchable only in its intended classes', (game, name, classFilter) => {
+    const gems = catalog(game);
+    const gem = gems.find((candidate) => candidate.name.en === name);
+    expect(gem).toBeDefined();
+    expect(gemMatchesClassFilter(gem!, classFilter)).toBe(false);
+    expect(searchGemsCatalog(gems, name, { game, classFilter }).items).not.toContainEqual(gem);
+    expect(searchGemsCatalog(gems, name, { game }).items).toContainEqual(gem);
+  });
+
+  it.each([
+    ['poe2', 'Sorceress', ['sorceress', 'stormweaver', 'chronomancer', 'elemental', '魔巫', '风暴编织者', '時空術士']],
+    ['poe2', 'Witch', ['witch', 'infernalist', 'bloodmage', 'lich', 'occult', '女巫', '狱术师', '血法師', '秘術']],
+    ['poe2', 'Druid', ['druid', 'shaman', 'primal', 'shapeshift', 'talisman', '德鲁伊', '薩滿', '護符']],
+    ['poe2', 'Warrior', ['warrior', 'titan', 'warbringer', 'mace', '战士', '古铁匠', '重錘', '盾牌']],
+    ['poe2', 'Monk', ['monk', 'invoker', 'chayula', 'quarterstaff', 'unarmed', '武僧', '祈求者', '細杖', '節杖']],
+    ['poe2', 'Ranger', ['ranger', 'deadeye', 'pathfinder', 'bow', '游侠', '銳眼', '弓箭']],
+    ['poe2', 'Mercenary', ['mercenary', 'witchhunter', 'gemling', 'tactician', 'crossbow', 'grenade', 'ammunition', 'banner', '佣兵', '獵巫人', '十字弓', '榴彈', '彈藥', '戰旗']],
+    ['poe2', 'Huntress', ['huntress', 'amazon', 'ritualist', 'spear', '女猎手', '亞馬遜', '長矛', '槍矛']],
+    ['poe1', 'Marauder', ['marauder', 'berserker', 'chieftain', 'juggernaut', '野蛮人', '酋長', '勇士']],
+    ['poe1', 'Duelist', ['duelist', 'slayer', 'gladiator', 'champion', '决斗者', '處刑者', '衛士']],
+    ['poe1', 'Ranger', ['ranger', 'deadeye', 'raider', 'warden', 'pathfinder', '游侠', '俠客', '守林人']],
+    ['poe1', 'Shadow', ['shadow', 'assassin', 'trickster', 'saboteur', '暗影', '欺詐師', '破壞者']],
+    ['poe1', 'Witch', ['witch', 'necromancer', 'elementalist', 'occultist', '女巫', '死靈師', '秘術家']],
+    ['poe1', 'Templar', ['templar', 'inquisitor', 'hierophant', 'guardian', '圣堂', '聖堂武僧', '守護者']],
+    ['poe1', 'Scion', ['scion', 'ascendant', '贵族', '昇華使徒']],
+  ] as Array<[GameId, string, string[]]>)('supports trilingual %s %s class and ascendancy aliases', (game, classFilter, aliases) => {
+    const gems = catalog(game);
+    const expected = searchGemsCatalog(gems, '', { game, classFilter }).totalMatched;
+    for (const locale of locales) {
+      for (const query of aliases) {
+        // Text search can additionally find a literal name or weapon match outside the class.
+        expect(searchGemsCatalog(gems, query, { game, locale, classFilter }).totalMatched, query).toBe(expected);
+      }
+    }
+  });
+
+  it.each([
+    ['poe2', '魔巫 冰霜', 'Sorceress'], ['poe2', 'sorceress lightning', 'Sorceress'],
+    ['poe2', '女巫 火焰', 'Witch'], ['poe2', '武僧 闪电', 'Monk'],
+    ['poe2', '佣兵 榴弹', 'Mercenary'], ['poe2', '女獵手 投射物', 'Huntress'],
+    ['poe2', '德鲁伊 变形', 'Druid'], ['poe2', 'warrior slam', 'Warrior'],
+    ['poe1', '野蛮人 战吼', 'Marauder'], ['poe1', '聖堂 圖騰', 'Templar'],
+    ['poe1', '暗影 陷阱', 'Shadow'],
+  ] as Array<[GameId, string, string]>)('combines %s class and mechanic tokens: %s', (game, query, classFilter) => {
+    const gems = catalog(game);
+    for (const locale of locales) {
+      const result = searchGemsCatalog(gems, query, { game, locale, category: 'active' });
+      expect(result.totalMatched, query).toBeGreaterThan(0);
+      expect(result.items.every((gem) => gemMatchesClassFilter(gem, classFilter))).toBe(true);
+    }
+  });
+
+  it('routes shared class names and ascendancy aliases by each gem game in mixed catalogs', () => {
+    const gems = [
+      { ...makeGem('p1', 'First', '一'), game: 'poe1' as const, gemClasses: ['Witch'] },
+      { ...makeGem('p2', 'Second', '二'), gemClasses: ['Witch'] },
+    ];
+    expect(searchGemsCatalog(gems, '女巫').totalMatched).toBe(2);
+    expect(searchGemsCatalog(gems, 'necromancer').items.map(({ id }) => id)).toEqual(['p1']);
+    expect(searchGemsCatalog(gems, 'infernalist').items.map(({ id }) => id)).toEqual(['p2']);
+    expect(searchGemsCatalog(gems, 'infernalist', { game: 'poe1' }).totalMatched).toBe(0);
   });
 });
