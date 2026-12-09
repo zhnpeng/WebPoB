@@ -581,7 +581,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       skillDb.override('PoisonDurationBase', ailmentUtilityFlags, poisonKw) ??
         skillData?.poisonDuration ??
         (skillData?.poisonDurationIsSkillDuration ? rawSkillDuration : undefined) ??
-        2.0,
+        (game === 'poe2' ? 3.0 : 2.0),
     );
     // PoB 2 only shares skill duration with poison when the skill explicitly
     // uses its duration for poison (e.g. Poison Burst). A Duration tag alone

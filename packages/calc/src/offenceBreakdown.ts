@@ -959,6 +959,13 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
   const isLinearHitCrit =
     hasHitCritGap &&
     Math.abs(critResult.preEffectiveCritChance * (hitChance / 100) - critResult.critChance) < 0.25;
+  const enemyCritChance = build.game === 'poe2' ? enemyCritEval.base : 0;
+  const enemyCritNote = enemyCritChance
+    ? ` + ${round2(enemyCritChance)}% enemy Critical Hit Chance after increased/more scaling (before cap)` : '';
+  const enemyCritNoteZh = enemyCritChance
+    ? ` + ${round2(enemyCritChance)}% 敌人承受暴击几率（在提高/总增缩放后、上限前相加）` : '';
+  const enemyCritNoteZhTw = enemyCritChance
+    ? ` + ${round2(enemyCritChance)}% 敵人承受暴擊機率（在增加/更多縮放後、上限前相加）` : '';
   if (hasHitCritGap && isLinearHitCrit) {
     critSources.push({
       source: `Hit Confirmation (${hitChance}% Hit Chance)`,
@@ -972,17 +979,18 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     labelZhTw: '暴擊機率',
     category: 'offence',
     unit: '%',
+    ...(enemyCritChance ? { note: enemyCritNote.trim(), noteZh: enemyCritNoteZh.trim(), noteZhTw: enemyCritNoteZhTw.trim() } : {}),
     ...(hasHitCritGap
       ? isLinearHitCrit
         ? {
-            note: `Sheet Crit ${critResult.preEffectiveCritChance.toFixed(1)}% × Hit Chance ${hitChance}% = Effective ${critResult.critChance.toFixed(1)}%`,
-            noteZh: `面板暴击 ${critResult.preEffectiveCritChance.toFixed(1)}% × 命中率 ${hitChance}% = 有效暴击 ${critResult.critChance.toFixed(1)}%`,
-            noteZhTw: `面板暴擊 ${critResult.preEffectiveCritChance.toFixed(1)}% × 命中率 ${hitChance}% = 有效暴擊 ${critResult.critChance.toFixed(1)}%`,
+            note: `Sheet Crit ${critResult.preEffectiveCritChance.toFixed(1)}% × Hit Chance ${hitChance}% = Effective ${critResult.critChance.toFixed(1)}%${enemyCritNote}`,
+            noteZh: `面板暴击 ${critResult.preEffectiveCritChance.toFixed(1)}% × 命中率 ${hitChance}% = 有效暴击 ${critResult.critChance.toFixed(1)}%${enemyCritNoteZh}`,
+            noteZhTw: `面板暴擊 ${critResult.preEffectiveCritChance.toFixed(1)}% × 命中率 ${hitChance}% = 有效暴擊 ${critResult.critChance.toFixed(1)}%${enemyCritNoteZhTw}`,
           }
         : {
-            note: `100%-Hit Crit ${critResult.preEffectiveCritChance.toFixed(1)}% → Effective ${critResult.critChance.toFixed(1)}% (Hit Chance ${hitChance}%, with Lucky/Bifurcated reroll)`,
-            noteZh: `满命中暴击 ${critResult.preEffectiveCritChance.toFixed(1)}% → 有效暴击 ${critResult.critChance.toFixed(1)}%（命中率 ${hitChance}%，含幸运/分岔重掷）`,
-            noteZhTw: `滿命中暴擊 ${critResult.preEffectiveCritChance.toFixed(1)}% → 有效暴擊 ${critResult.critChance.toFixed(1)}%（命中率 ${hitChance}%，含幸運/分岔重擲）`,
+            note: `100%-Hit Crit ${critResult.preEffectiveCritChance.toFixed(1)}% → Effective ${critResult.critChance.toFixed(1)}% (Hit Chance ${hitChance}%, with Lucky/Bifurcated reroll)${enemyCritNote}`,
+            noteZh: `满命中暴击 ${critResult.preEffectiveCritChance.toFixed(1)}% → 有效暴击 ${critResult.critChance.toFixed(1)}%（命中率 ${hitChance}%，含幸运/分岔重掷）${enemyCritNoteZh}`,
+            noteZhTw: `滿命中暴擊 ${critResult.preEffectiveCritChance.toFixed(1)}% → 有效暴擊 ${critResult.critChance.toFixed(1)}%（命中率 ${hitChance}%，含幸運/分岔重擲）${enemyCritNoteZhTw}`,
           }
       : {}),
     base: round2(critResult.baseCritChance),

@@ -351,8 +351,8 @@ export function runCalcSetup(build: Build): CalcSetupResult {
             const cwStacks =
               typeof cfg.rawInputs.enemyCriticalWeaknessStacks === 'number'
                 ? cfg.rawInputs.enemyCriticalWeaknessStacks
-                : 20;
-            const cwCrit = Math.max(0, Math.min(20, cwStacks)) / 2;
+                : 10;
+            const cwCrit = Math.max(0, Math.min(10, cwStacks));
             if (cwCrit > 0) {
               auraEnemyDb.addMod({
                 name: 'SelfCritChance',
