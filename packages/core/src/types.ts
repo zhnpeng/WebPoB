@@ -398,6 +398,12 @@ export interface GemDefinition {
   >;
   /** Whether stats apply globally (auras/buffs) vs only to the skill group. */
   isAuraOrBuff?: boolean;
+  /**
+   * PoE 2 1.0 dynamic damage-tag inheritance: when true on a support gem,
+   * its damage/hit modifiers dynamically inherit the supported active skill's
+   * `Attack` or `Spell` ModFlag instead of being restricted to a fixed tag.
+   */
+  inheritMainSkillDamageTag?: boolean;
   /** Optional Lv.20 Minion combat profile for Minion-summoning active skills (SRS / Skeletons / Zombies). */
   minionBase?: {
     physicalMin: number;
@@ -580,6 +586,18 @@ export interface BuildConfig {
   enemyBlinded?: boolean;
   /** Enemy is Taunted (activates Worthy Foe / Taunt modifiers). */
   enemyTaunted?: boolean;
+  /** Combat stance (`Blood` / `Sand` in PoE 1 & PoE 2 1.0; `Ready` in PoE 2 1.0 Duelist). */
+  stance?: 'None' | 'Ready' | 'Blood' | 'Sand';
+  /** Player is Surrounded by enemies (PoE 2 1.0 Knight `Leave the Crusade`, Surrounded clusters). */
+  conditionSurrounded?: boolean;
+  /** PoE 2 1.0 Shadow / Assassin Stealth state. */
+  conditionInStealth?: boolean;
+  /** PoE 2 1.0 Duelist Knight / Banner Valour resource stacks. */
+  valour?: number;
+  /** PoE 2 1.0 Glory resource stacks. */
+  glory?: number;
+  /** PoE 2 1.0 Shadow / `Embrace the Darkness` Darkness resource pool. */
+  darkness?: number;
   /** Active guard skill (PoE 1 guard gem). */
   activeGuardSkill?: 'None' | 'MoltenShell' | 'Steelskin' | 'ArcaneCloak';
   /** PoE 1 Pantheon major god. */
@@ -889,6 +907,8 @@ export interface CalcDefenceOutput {
   spiritReserved: number;
   spiritUnreserved: number;
   spiritReservations?: SpiritReservationEntry[];
+  /** PoE 2 1.0 `Embrace the Darkness` Darkness pool absorbed before Life/ES. */
+  darkness?: number;
   armour: number;
   /** Effective armour defence percentage when modified (e.g. Decree of Loyalty 212% while you have ES). */
   armourDefendPct?: number;
