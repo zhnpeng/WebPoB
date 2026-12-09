@@ -1,6 +1,6 @@
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
 import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
-import { localizeStatLine, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, normalizeStatLineToPoe2En, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 
 export type Poe2RuneCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
 export type Poe2RuneKind = 'Rune' | 'SoulCore' | 'Idol' | 'AbyssalEye' | 'CongealedMist';
@@ -840,13 +840,75 @@ export function filterPoe2RunesForItem(
   });
 }
 
-function normalizeStatTemplate(raw: string): string {
-  return stripTags(raw)
+function extractCanonicalStatSignature(raw: string): { template: string; nums: number[] } {
+  const canonical = normalizeStatLineToPoe2En(stripTags(raw), { item: true }).trim();
+  const nums: number[] = [];
+  const template = canonical
     .toLowerCase()
-    .replace(/^(?:bonded|羁绊|羈絆)\s*[:：]\s*/i, '')
-    .replace(/[+-]?\d+(?:\.\d+)?/g, '#')
+    .replace(/[+-]?\d+(?:\.\d+)?/g, (m) => {
+      nums.push(Number(m));
+      return '#';
+    })
     .replace(/\s+/g, ' ')
     .trim();
+  return { template, nums };
+}
+
+function vectorsMatch(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((v, idx) => Math.abs(v - b[idx]!) < 1e-6);
+}
+
+function findRuneSubsetSumIndices(
+  pool: ReadonlyArray<ReadonlyArray<readonly number[]>>,
+  target: readonly number[],
+): number[] | null {
+  const n = Math.min(pool.length, 8);
+  const acc = new Array<number>(target.length).fill(0);
+  const chosen: number[] = [];
+
+  const dfs = (startIdx: number): boolean => {
+    if (chosen.length >= 2 && vectorsMatch(acc, target)) {
+      return true;
+    }
+    for (let i = startIdx; i < n; i++) {
+      const variants = pool[i]!;
+      chosen.push(i);
+      for (const vec of variants) {
+        if (vec.length !== target.length) continue;
+        for (let k = 0; k < target.length; k++) acc[k]! += vec[k]!;
+        if (dfs(i + 1)) return true;
+        for (let k = 0; k < target.length; k++) acc[k]! -= vec[k]!;
+      }
+      chosen.pop();
+    }
+    return false;
+  };
+
+  return dfs(0) ? chosen : null;
+}
+
+function consumeMatchingRuneInstances(
+  pool: number[][][] | undefined,
+  target: readonly number[],
+): boolean {
+  if (!pool || pool.length === 0) return false;
+  if (target.length === 0) {
+    pool.shift();
+    return true;
+  }
+  const singleIdx = pool.findIndex((variants) => variants.some((vec) => vectorsMatch(vec, target)));
+  if (singleIdx >= 0) {
+    pool.splice(singleIdx, 1);
+    return true;
+  }
+  const subsetIndices = findRuneSubsetSumIndices(pool, target);
+  if (subsetIndices) {
+    for (let i = subsetIndices.length - 1; i >= 0; i--) {
+      pool.splice(subsetIndices[i]!, 1);
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -866,7 +928,8 @@ export function applyPoe2RunesToItem(
 
   const prevRunes = getItemPoe2Runes(item);
 
-  // 1. Collect stale baked rune implicit lines (tagged `{rune}` in rawText or matching previous runes' stat templates)
+  // 1. Collect stale baked rune implicit lines (tagged `{rune}` in rawText, `Bonded:` lines,
+  // or untagged direct rune lines matching exact per-rune or aggregated numeric values).
   const staleRawCounts = new Map<string, number>();
   if (item.rawText) {
     for (const line of item.rawText.split(/\r?\n/)) {
@@ -876,19 +939,60 @@ export function applyPoe2RunesToItem(
     }
   }
 
-  const prevRuneTemplates = new Map<string, number>();
+  let socketedItemEffectInc = 0;
+  let socketedRuneEffectInc = 0;
+  let socketedSoulCoreEffectInc = 0;
+  for (const rawMod of [...item.implicits, ...item.explicits]) {
+    const enMod = normalizeStatLineToPoe2En(stripTags(rawMod), { item: true });
+    const mItems = enMod.match(/^(\d+)% increased Effect of Socketed Items$/i);
+    if (mItems) socketedItemEffectInc += Number(mItems[1]);
+    const mRunes = enMod.match(/^(\d+)% increased Effect of Socketed Runes$/i);
+    if (mRunes) socketedRuneEffectInc += Number(mRunes[1]);
+    const mCores = enMod.match(/^(\d+)% increased Effect of Socketed Soul Cores$/i);
+    if (mCores) socketedSoulCoreEffectInc += Number(mCores[1]);
+  }
+
+  const prevDirectPool = new Map<string, number[][][]>();
   for (const prevName of prevRunes) {
     const resolved = resolvePoe2RuneEffectForItem(prevName, slot, item, dataset);
     if (!resolved) continue;
-    for (const l of [...resolved.lines, ...resolved.bonded]) {
-      const tpl = normalizeStatTemplate(l);
-      if (tpl) prevRuneTemplates.set(tpl, (prevRuneTemplates.get(tpl) ?? 0) + 1);
+    const effectMult =
+      1 +
+      (socketedItemEffectInc +
+        (resolved.kind === 'SoulCore'
+          ? socketedSoulCoreEffectInc
+          : resolved.kind === 'Rune'
+            ? socketedRuneEffectInc
+            : 0)) /
+        100;
+    // Only direct `resolved.lines` can appear untagged in `item.implicits`; bonded lines
+    // always carry the `Bonded:` / `羁绊:` prefix and must never match unrelated base implicits.
+    for (const l of resolved.lines) {
+      const { template, nums } = extractCanonicalStatSignature(l);
+      if (!template) continue;
+      const variants: number[][] = [nums];
+      if (effectMult !== 1 && nums.length > 0) {
+        variants.push(nums.map((v) => Math.trunc(v * effectMult)));
+      }
+      const list = prevDirectPool.get(template) ?? [];
+      list.push(variants);
+      prevDirectPool.set(template, list);
     }
   }
 
   const cleanedImplicits: string[] = [];
+  const removedUntaggedImplicits = new Map<string, number>();
+  const recordRemovedUntagged = (rawImp: string): void => {
+    const key = stripTags(rawImp).toLowerCase();
+    if (key) removedUntaggedImplicits.set(key, (removedUntaggedImplicits.get(key) ?? 0) + 1);
+  };
+
   for (const imp of item.implicits) {
-    if (/\{rune\}|\(rune\)|（符文）|^\s*(?:Bonded|羁绊|羈絆)\s*[:：]/i.test(imp)) {
+    if (/\{rune\}|\(rune\)|（符文）/i.test(imp)) {
+      continue;
+    }
+    if (/^\s*(?:Bonded|羁绊|羈絆)\s*[:：]/i.test(imp)) {
+      recordRemovedUntagged(imp);
       continue;
     }
     const cleanLower = stripTags(imp).toLowerCase();
@@ -897,10 +1001,9 @@ export function applyPoe2RunesToItem(
       staleRawCounts.set(cleanLower, rawRem - 1);
       continue;
     }
-    const tpl = normalizeStatTemplate(imp);
-    const tplRem = prevRuneTemplates.get(tpl) ?? 0;
-    if (tplRem > 0 && item.implicits.length >= prevRunes.length) {
-      prevRuneTemplates.set(tpl, tplRem - 1);
+    const { template, nums } = extractCanonicalStatSignature(imp);
+    if (consumeMatchingRuneInstances(prevDirectPool.get(template), nums)) {
+      recordRemovedUntagged(imp);
       continue;
     }
     cleanedImplicits.push(imp);
@@ -919,14 +1022,31 @@ export function applyPoe2RunesToItem(
   // 3. Clean & synchronize `rawText` so `hasBakedRuneImplicits` returns false and PoB headers stay accurate
   let nextRawText = item.rawText;
   if (nextRawText) {
-    const filteredLines = nextRawText
-      .split(/\r?\n/)
-      .filter(
-        (l) =>
-          !/\{rune\}|\(rune\)|（符文）/i.test(l) &&
-          !/^\s*(?:Rune|符文)\s*[:：]/i.test(l) &&
-          !/^\s*Sockets\s*[:：]/i.test(l),
-      );
+    let seenImplicitsMarker = false;
+    const filteredLines: string[] = [];
+    for (const l of nextRawText.split(/\r?\n/)) {
+      if (
+        /\{rune\}|\(rune\)|（符文）/i.test(l) ||
+        /^\s*(?:Rune|符文)\s*[:：]/i.test(l) ||
+        /^\s*Sockets\s*[:：]/i.test(l)
+      ) {
+        continue;
+      }
+      if (/^\s*Implicits\s*[:：]/i.test(l)) {
+        seenImplicitsMarker = true;
+        filteredLines.push(`Implicits: ${cleanedImplicits.length}`);
+        continue;
+      }
+      if (seenImplicitsMarker) {
+        const key = stripTags(l).toLowerCase();
+        const rem = removedUntaggedImplicits.get(key) ?? 0;
+        if (rem > 0) {
+          removedUntaggedImplicits.set(key, rem - 1);
+          continue;
+        }
+      }
+      filteredLines.push(l);
+    }
     const headerInsertLines: string[] = [];
     if (nextSockets) headerInsertLines.push(`Sockets: ${nextSockets}`);
     for (const r of nextRunes) headerInsertLines.push(`Rune: ${r}`);

@@ -21,12 +21,14 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const POE2_RUNES_PATH = path.resolve(__dirname, '../../../public/data/poe2-runes.json');
+const POE2_BASES_PATH = path.resolve(__dirname, '../../../public/data/poe2-bases.json');
 
 let poe2RunesDataset: Poe2RunesDataset;
 
 beforeAll(() => {
   poe2RunesDataset = JSON.parse(fs.readFileSync(POE2_RUNES_PATH, 'utf8')) as Poe2RunesDataset;
   registerPoe2RunesData(poe2RunesDataset);
+  registerBaseItems(JSON.parse(fs.readFileSync(POE2_BASES_PATH, 'utf8')));
 });
 
 describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
@@ -213,6 +215,132 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
     expect(updated.runes).toEqual(['Body Rune']);
     expect(updated.rawText).not.toContain('{rune}');
     expect(updated.rawText).toContain('Rune: Body Rune');
+  });
+
+  it.each([
+    ['zh-CN', '完美钢铁符文'],
+    ['zh-TW', '完美鋼鐵符文'],
+    ['en', 'Perfect Iron Rune'],
+  ] as const)('preserves unrelated Life/Mana implicits and strips combined multi-rune implicits (%s: %s)', (_locale, runeLabel) => {
+    // 1. Bonded +20 Life / +20 Mana on Perfect Iron Rune must never match unrelated +100 Life / +80 Mana implicits
+    for (const implicits of [
+      ['20% increased Armour, Evasion and Energy Shield', '20% increased Armour, Evasion and Energy Shield', '+100 to maximum Life', '+80 to maximum Mana'],
+      ['+100 to maximum Life', '20% increased Armour, Evasion and Energy Shield', '+80 to maximum Mana', '20% increased Armour, Evasion and Energy Shield'],
+    ]) {
+      const itemWithSeparateRunes: Item = {
+        ...body,
+        baseName: 'Slipstrike Vest',
+        quality: 20,
+        sockets: 'S S',
+        runes: [runeLabel, runeLabel],
+        implicits,
+        explicits: ['+45 to maximum Life'],
+      };
+      const cleared = applyPoe2RunesToItem(itemWithSeparateRunes, 'Body Armour', [], poe2RunesDataset);
+      expect(cleared.implicits).toEqual(['+100 to maximum Life', '+80 to maximum Mana']);
+      expect(cleared.runes).toBeUndefined();
+    }
+
+    // 2. Direct Body Rune (+45 Life) preserves unrelated +100 Life and consumes only one +45 Life when duplicated
+    const withBodyRune: Item = {
+      ...body,
+      sockets: 'S',
+      runes: ['身躯符文'],
+      implicits: ['+100 to maximum Life', '+45 to maximum Life', '+45 to maximum Life'],
+      explicits: [],
+    };
+    const clearedBodyRune = applyPoe2RunesToItem(withBodyRune, 'Body Armour', [], poe2RunesDataset);
+    expect(clearedBodyRune.implicits).toEqual(['+100 to maximum Life', '+45 to maximum Life']);
+
+    // 3. Combined 2-rune implicit (40% EN or CJK) + Bonded lines + unrelated +100 Life implicit:
+    //    both full removal and single-rune replacement strip the combined 40% bonus cleanly across export/import
+    for (const combinedLine of [
+      '40% increased Armour, Evasion and Energy Shield',
+      '护甲，闪避与能量护盾提高 40%',
+    ]) {
+      const aggregatedBody: Item = {
+        ...body,
+        id: 'agg_slipstrike',
+        name: 'Corpse Guardian',
+        baseName: 'Slipstrike Vest',
+        quality: 20,
+        sockets: 'S S',
+        runes: [runeLabel, runeLabel],
+        armourStats: { evasion: 867 },
+        localStatsPrecomputed: true,
+        implicits: [
+          combinedLine,
+          'Bonded: +40 to maximum Life',
+          '羁绊：+40 魔力上限',
+          '+100 to maximum Life',
+        ],
+        explicits: ['+37% to Lightning Resistance'],
+        rawText: [
+          'Rarity: RARE',
+          'Corpse Guardian',
+          'Slipstrike Vest',
+          'Quality: 20',
+          'Evasion: 867',
+          'Sockets: S S',
+          `Rune: ${runeLabel}`,
+          `Rune: ${runeLabel}`,
+          'Implicits: 4',
+          combinedLine,
+          'Bonded: +40 to maximum Life',
+          '羁绊：+40 魔力上限',
+          '+100 to maximum Life',
+          '+37% to Lightning Resistance',
+        ].join('\n'),
+      };
+
+      const removedBoth = applyPoe2RunesToItem(aggregatedBody, 'Body Armour', [], poe2RunesDataset);
+      expect(removedBoth.implicits).toEqual(['+100 to maximum Life']);
+      const exportedCleared = formatItemToPobText(removedBoth, 'poe2');
+      expect(exportedCleared).not.toContain('40% increased Armour, Evasion and Energy Shield');
+      expect(exportedCleared).toContain('+100 to maximum Life');
+
+      const replacedFirst = replacePoe2RuneOnItem(
+        aggregatedBody,
+        'Body Armour',
+        0,
+        'Greater Desert Rune',
+        poe2RunesDataset,
+      );
+      expect(replacedFirst.runes).toEqual(['Greater Desert Rune', 'Perfect Iron Rune']);
+      expect(replacedFirst.implicits).toEqual(['+100 to maximum Life']);
+      const exportedReplaced = formatItemToPobText(replacedFirst, 'poe2');
+      expect(exportedReplaced).not.toContain('40% increased Armour, Evasion and Energy Shield');
+      expect(exportedReplaced).toContain('Rune: Greater Desert Rune');
+      expect(exportedReplaced).toContain('Rune: Perfect Iron Rune');
+      expect(exportedReplaced).toContain('Implicits: 1\n+100 to maximum Life');
+
+      // Full PoB code round-trip + calculateBuild preserves exact 1x Perfect Iron Rune + 1x Greater Desert Rune stats
+      const sample = getSampleBuild('poe2');
+      const liveStats = resolveItemEffectiveStats(replacedFirst, 'poe2');
+      const buildBeforeEdit: Build = {
+        ...sample,
+        items: { ...sample.items, [aggregatedBody.id]: aggregatedBody },
+        equipped: { ...sample.equipped, 'Body Armour': aggregatedBody.id },
+      };
+      const buildLiveReplaced: Build = {
+        ...sample,
+        items: { ...sample.items, [replacedFirst.id]: replacedFirst },
+        equipped: { ...sample.equipped, 'Body Armour': replacedFirst.id },
+      };
+      const roundTripped = importBuildFromCode(encodeBuildToPobCode(buildLiveReplaced)).build;
+      const reimportedBody = roundTripped.items[roundTripped.equipped['Body Armour']!]!;
+      expect(resolveItemEffectiveStats(reimportedBody, 'poe2').armourStats?.evasion).toBe(
+        liveStats.armourStats?.evasion,
+      );
+      const calcBefore = calculateBuild(buildBeforeEdit, { poe2RunesDataset });
+      const calcLive = calculateBuild(buildLiveReplaced, { poe2RunesDataset });
+      const calcRoundTripped = calculateBuild(roundTripped, { poe2RunesDataset });
+      expect(calcRoundTripped.defence.evasion).toBe(calcLive.defence.evasion);
+      expect(calcLive.defence.evasion).toBeLessThan(calcBefore.defence.evasion);
+      expect(calcRoundTripped.defence.fireResist + calcRoundTripped.defence.fireResistOvercap).toBe(
+        calcBefore.defence.fireResist + calcBefore.defence.fireResistOvercap + 18,
+      );
+    }
   });
 
   it('resolves slot-appropriate effects (Wand vs Armour) and filters trilingually (EN / ZH-CN / ZH-TW)', () => {
