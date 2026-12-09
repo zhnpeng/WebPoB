@@ -253,13 +253,18 @@ describe('localized official skill detail', () => {
       ['造成伤害。].', '造成伤害。'],
       ['造成伤害！ ]].', '造成伤害！'],
       ['造成[BloodLoss|失血。].', '造成失血。'],
+      ['<italic>{造成流血伤害。}', '造成流血伤害。'],
       ['造成伤害 and more damage', null],
       ['造成伤害|额外', null],
+      ['造成[失血', null],
+      ['造成伤害]', null],
+      ['造成伤害<', null],
+      ['造成伤害>', null],
     ] as const) {
       const fixture = gem('malformed', { description: { en: 'English fallback', zh: raw, zhTw: raw } });
       const detail = buildGemDetailViewModel(fixture, 20, 0, locale);
       expect(detail.description).toBe(expected);
-      expect(detail.description ?? '').not.toMatch(/[A-Za-z]{2,}|\||\]|\[/);
+      expect(detail.description ?? '').not.toMatch(/[A-Za-z]{2,}|[|\[\]<>]/);
     }
     const fallback = gem('safe-fallback', { description: { en: 'Deals damage', zh: '伤害 with English', zhTw: '造成傷害' } });
     expect(buildGemDetailViewModel(fallback, 20, 0, locale).description).toBe(locale === 'zh-CN' ? '造成伤害' : '造成傷害');

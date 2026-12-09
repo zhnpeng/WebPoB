@@ -6,13 +6,15 @@ import { gemMatchesClassFilter, getGemClassFilterOptions, searchGemsCatalog } fr
 import { getLocalizedGemStatLines, localizeGemTag } from './skillsDpsAndSpectre';
 
 export const cleanGemText = (text?: string): string => (text ?? '')
+  .replace(/<[^>]+>\{([^{}]*)\}/g, '$1')
+  .replace(/<[^>]+>/g, '')
   .replace(/([。！？])\s*\]+\.?/g, '$1')
   .replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1')
   .replace(/\[[A-Za-z][A-Za-z0-9_ ]*\|/g, '')
   .replace(/\b[A-Za-z][A-Za-z0-9_]*\|(?=[\u4e00-\u9fff])/g, '')
   .trim();
-const hasCjk = (text: string) => /[\u4e00-\u9fff]/.test(text);
-const safeLocalized = (text: string, locale: Locale) => locale === 'en' || (hasCjk(text) && !/\||[A-Za-z]{2,}/.test(text));
+const hasCjk = (text: string) => /[\u4e00-\u9fff]/u.test(text);
+const safeLocalized = (text: string, locale: Locale) => locale === 'en' || (hasCjk(text) && !/[|\[\]<>]|[A-Za-z]{2,}/.test(text));
 export const gemDisplayName = (gem: GemDefinition, locale: Locale) => cleanGemText(localizeText(gem.name, locale));
 
 export function matchesEngravingSubCategory(gem: GemDefinition, sub: GemEngravingSubCategory): boolean {
