@@ -1,3 +1,7 @@
+## v0.7.1 - 2026-12-09
+
+- Add poe.ninja-style equipment paperdoll and dual-game item artwork (distinguishing unique-specific art from base art across Items, Overview, Gear Totals, and Compare) plus in-game class and weapon-archetype skill gem filtering and search across EN, ZH-CN, and ZH-TW.
+
 ## v0.7.0 - 2026-12-09
 
 - Add build overview, verified build comparisons and candidate previews, official passive tree data and skill icons, improved desktop and mobile navigation, and fixes for Ward effective hit pool and cross-game regression checks.
