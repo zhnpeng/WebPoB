@@ -52,7 +52,10 @@ export type EquipmentSlotId =
   | 'Flask 5'
   | 'Charm 1'
   | 'Charm 2'
-  | 'Charm 3';
+  | 'Charm 3'
+  | 'Charm 4'
+  | 'Charm 5'
+  | 'Charm 6';
 
 export type ModType = 'BASE' | 'INC' | 'MORE' | 'OVERRIDE' | 'FLAG' | 'LIST' | 'MAX';
 
