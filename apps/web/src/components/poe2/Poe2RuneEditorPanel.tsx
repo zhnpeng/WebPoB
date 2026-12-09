@@ -169,14 +169,27 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
                       </span>
                     )}
                   </div>
-                  {eff && eff.lines.length > 0 ? (
-                    <div className="text-[11px] text-sky-200/90 space-y-0.5">
-                      {eff.lines.map((l, li) => (
-                        <div key={li} className="break-words">
-                          {localizeStatLine(l, locale)}
+                  {eff && (eff.lines.length > 0 || eff.bonded.length > 0) ? (
+                    <>
+                      {eff.lines.length > 0 && (
+                        <div className="text-[11px] text-sky-200/90 space-y-0.5">
+                          {eff.lines.map((l, li) => (
+                            <div key={li} className="break-words">
+                              {localizeStatLine(l, locale)}
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                    </div>
+                      )}
+                      {eff.bonded.length > 0 && (
+                        <div className="text-[11px] text-cyan-300/85 space-y-0.5">
+                          {eff.bonded.map((b, bi) => (
+                            <div key={bi} className="break-words">
+                              {uiText(locale, '羁绊', 'Bonded', '羈絆')}: {localizeStatLine(b, locale)}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
                   ) : (
                     <div className="text-[10px] text-zinc-500 italic">
                       {uiText(locale, '该槽位无直接词缀效果', 'No direct stat effect for this slot')}
@@ -293,6 +306,11 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
                 {cand.lines.length > 0 && (
                   <div className="text-[11px] text-indigo-200/90 mt-0.5 break-words">
                     {cand.lines.map((l) => localizeStatLine(l, locale)).join(' · ')}
+                  </div>
+                )}
+                {cand.bonded.length > 0 && (
+                  <div className="text-[10px] text-cyan-300/80 mt-0.5 break-words">
+                    {uiText(locale, '羁绊', 'Bonded', '羈絆')}: {cand.bonded.map((b) => localizeStatLine(b, locale)).join(' · ')}
                   </div>
                 )}
               </button>

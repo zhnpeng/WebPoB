@@ -11,7 +11,7 @@ import {
   type CraftModPoolId,
   type CraftModTier,
 } from '@webpob/data';
-import { localizeStatLine, normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, normalizeStatLineToEn, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 
 export type CraftCategory = 'weapon' | 'armour' | 'accessory';
 export type AffixKind = 'prefix' | 'suffix';
@@ -145,6 +145,55 @@ export function isCatalystSlot(slot: EquipmentSlotId | string): boolean {
 export function getCatalystLabel(cat: CatalystDef, locale: Locale): string {
   if (locale === 'en') return cat.labelEn;
   return locale === 'zh-TW' ? toTraditionalZh(cat.labelZh) : cat.labelZh;
+}
+
+// Display aliases are independent of the smaller, craftable workbench catalyst pool.
+const CATALYST_MODIFIER_LABELS = [
+  ['Attack', '攻击', '攻擊', ['Abrasive', 'Reaver']],
+  ['Defence', '防御', '防禦', ['Defences', 'Tempering', 'Carapace']],
+  ['Life and Mana', '生命与魔力', '生命與魔力', ['Fertile']],
+  ['Life', '生命', '生命', ['Flesh']],
+  ['Mana', '魔力', '魔力', ['Neural']],
+  ['Resistance', '抗性', '抗性', ['Resistances', 'Prismatic']],
+  ['Elemental', '元素', '元素', ['Elemental Damage', 'Turbulent']],
+  ['Fire', '火焰', '火焰', ['Fire Damage', 'Xoph', "Xoph's"]],
+  ['Cold', '冰霜', '冰霜', ['Cold Damage', 'Tul', "Tul's"]],
+  ['Lightning', '闪电', '閃電', ['Lightning Damage', 'Esh', "Esh's"]],
+  ['Chaos', '混沌', '混沌', ['Chaos Damage', 'Chayula', "Chayula's"]],
+  ['Physical and Chaos', '物理与混沌', '物理與混沌', ['Physical and Chaos Damage', 'Noxious']],
+  ['Physical', '物理', '物理', ['Physical Damage', 'Uul-Netol', "Uul-Netol's"]],
+  ['Attribute', '属性', '屬性', ['Attributes', 'Intrinsic', 'Adaptive']],
+  ['Caster', '施法', '施法', ['Imbued', 'Sibilant']],
+  ['Speed', '速度', '速度', ['Accelerating', 'Skittering']],
+  ['Critical', '暴击', '暴擊', ['Unstable']],
+  ['Minion', '召唤生物', '召喚生物', ['Necrotic']],
+  ['Prefix', '前缀', '前綴', ['Sinistral']],
+  ['Suffix', '后缀', '後綴', ['Dextral']],
+] as const;
+
+function getCatalystModifierLabel(catalyst: string, locale: Locale): string {
+  const normalize = (value: string) => toSimplifiedZh(value.trim())
+    .replace(/\s+(?:Modifiers|Catalyst)$/i, '').replace(/词缀$/, '').toLowerCase();
+  const chineseName = WORKBENCH_CATALYSTS.find((entry) =>
+    normalize(entry.labelZh.replace(/（.*$/, '')) === normalize(catalyst));
+  const target = normalize(chineseName?.id || catalyst);
+  const match = CATALYST_MODIFIER_LABELS.find(([en, cn, tw, aliases]) =>
+    [en, cn, tw, ...aliases].some((alias) => normalize(alias) === target));
+  if (match) return locale === 'en' ? `${match[0]} Modifiers` : `${locale === 'zh-TW' ? match[2] : match[1]}${locale === 'zh-TW' ? '詞綴' : '词缀'}`;
+  if (locale !== 'en') return locale === 'zh-TW' ? '催化劑' : '催化剂';
+  return catalyst.trim() || 'Catalyst';
+}
+
+export function formatItemCatalystQualityLine(catalyst: string, catalystQuality: number, locale: Locale): string {
+  const label = getCatalystModifierLabel(catalyst, locale);
+  return locale === 'en'
+    ? `Quality (${label}): +${catalystQuality}%`
+    : `${locale === 'zh-TW' ? '品質' : '品质'}（${label}）: +${catalystQuality}%`;
+}
+
+export function formatCatalystBadgeText(catalyst: string, catalystQuality: number, locale: Locale): string {
+  const cat = WORKBENCH_CATALYSTS.find((entry) => entry.id && entry.id.toLowerCase() === catalyst.trim().toLowerCase());
+  return `${cat ? getCatalystLabel(cat, locale) : getCatalystModifierLabel(catalyst, locale)} +${catalystQuality}%`;
 }
 
 export function clampRollPct(roll: number): number {

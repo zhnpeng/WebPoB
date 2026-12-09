@@ -9,6 +9,8 @@ import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import { localizeStatLine, registerOfficialItemTemplates } from '@webpob/i18n';
 import type { BaseItemStatsEntry, CraftModFamily, CraftModPoolId } from '@webpob/data';
 import {
+  formatItemCatalystQualityLine,
+  formatCatalystBadgeText,
   appendWorkbenchSlot,
   buildCraftedRareItem,
   createActiveAffixFromFamily,
@@ -86,6 +88,52 @@ const item: Item = {
   explicits: ['+105 to maximum Life', 'Special modifier with no craft family'],
 };
 afterEach(() => vi.restoreAllMocks());
+
+describe('catalyst tooltip and badge localization', () => {
+  const cases = [
+    ['Attack', '攻击', '攻擊', ['Abrasive', 'Reaver', 'Attack', 'Attack Modifiers', '攻击', '攻擊詞綴', '研磨催化剂', '研磨催化劑']],
+    ['Defence', '防御', '防禦', ['Tempering', 'Carapace', 'Defence', 'Defences', 'Defence Modifiers']],
+    ['Life and Mana', '生命与魔力', '生命與魔力', ['Fertile', 'Life and Mana', 'Life and Mana Modifiers']],
+    ['Life', '生命', '生命', ['Flesh', 'Life', 'Life Modifiers']],
+    ['Mana', '魔力', '魔力', ['Neural', 'Mana', 'Mana Modifiers']],
+    ['Resistance', '抗性', '抗性', ['Prismatic', 'Resistance', 'Resistances', 'Resistance Modifiers']],
+    ['Elemental', '元素', '元素', ['Turbulent', 'Elemental', 'Elemental Damage', 'Elemental Modifiers', 'Elemental Damage Modifiers']],
+    ['Fire', '火焰', '火焰', ['Xoph', "Xoph's", 'Fire', 'Fire Damage', 'Fire Modifiers']],
+    ['Cold', '冰霜', '冰霜', ['Tul', "Tul's", 'Cold', 'Cold Damage', 'Cold Modifiers']],
+    ['Lightning', '闪电', '閃電', ['Esh', "Esh's", 'Lightning', 'Lightning Damage', 'Lightning Modifiers', '闪电词缀', '閃電詞綴']],
+    ['Chaos', '混沌', '混沌', ['Chayula', "Chayula's", 'Chaos', 'Chaos Damage', 'Chaos Modifiers']],
+    ['Physical and Chaos', '物理与混沌', '物理與混沌', ['Noxious', 'Physical and Chaos', 'Physical and Chaos Damage', 'Physical and Chaos Modifiers', 'Physical and Chaos Damage Modifiers']],
+    ['Physical', '物理', '物理', ['Uul-Netol', "Uul-Netol's", 'Physical', 'Physical Damage', 'Physical Modifiers']],
+    ['Attribute', '属性', '屬性', ['Intrinsic', 'Adaptive', 'Attribute', 'Attributes', 'Attribute Modifiers']],
+    ['Caster', '施法', '施法', ['Imbued', 'Sibilant', 'Caster', 'Caster Modifiers']],
+    ['Speed', '速度', '速度', ['Accelerating', 'Skittering', 'Speed', 'Speed Modifiers']],
+    ['Critical', '暴击', '暴擊', ['Unstable', 'Critical', 'Critical Modifiers']],
+    ['Minion', '召唤生物', '召喚生物', ['Necrotic', 'Minion', 'Minion Modifiers']],
+    ['Prefix', '前缀', '前綴', ['Sinistral', 'Prefix', 'Prefix Modifiers']],
+    ['Suffix', '后缀', '後綴', ['Dextral', 'Suffix', 'Suffix Modifiers']],
+  ] as const;
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('formats both games and canonical modifier aliases in %s', (locale) => {
+    for (const [en, cn, tw, aliases] of cases) {
+      const label = locale === 'en' ? `${en} Modifiers` : locale === 'zh-CN' ? `${cn}词缀` : `${tw}詞綴`;
+      const expected = locale === 'en' ? `Quality (${label}): +20%` : `${locale === 'zh-CN' ? '品质' : '品質'}（${label}）: +20%`;
+      for (const alias of aliases) {
+        expect(formatItemCatalystQualityLine(alias, 20, locale), alias).toBe(expected);
+        const badge = formatCatalystBadgeText(alias, 20, locale);
+        expect(badge).toContain('+20%');
+        if (locale !== 'en') expect(badge).not.toMatch(/[a-z]/);
+      }
+      expect(formatCatalystBadgeText(`${en} Modifiers`, 20, locale)).toBe(`${label} +20%`);
+    }
+  });
+  it('preserves workbench labels and hides unknown English in CJK', () => {
+    expect(formatCatalystBadgeText('Abrasive', 20, 'en')).toBe('Abrasive (Attack) +20%');
+    expect(formatCatalystBadgeText('Abrasive', 20, 'zh-CN')).toBe('研磨催化剂（攻击） +20%');
+    for (const [locale, quality, catalyst] of [['zh-CN', '品质', '催化剂'], ['zh-TW', '品質', '催化劑']] as const) {
+      expect(formatItemCatalystQualityLine('Future English Catalyst', 20, locale)).toBe(`${quality}（${catalyst}）: +20%`);
+      expect(formatCatalystBadgeText('Future English Catalyst', 20, locale)).toBe(`${catalyst} +20%`);
+    }
+  });
+});
 
 function loadOfficialWorkbenchFixtures(game: GameId) {
   const read = (file: string) =>

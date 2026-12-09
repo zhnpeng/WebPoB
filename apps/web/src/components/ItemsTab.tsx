@@ -39,7 +39,7 @@ import {
   parseClusterJewelVisualMeta,
 } from '../utils/poe1/clusterSubgraphLayout';
 import { isJewelItem, listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
-import { getCatalystLabel, WORKBENCH_CATALYSTS } from '../utils/rareWorkbench';
+import { formatCatalystBadgeText, formatItemCatalystQualityLine } from '../utils/rareWorkbench';
 import {
   calculateBuildInWorker,
   checkItemPasteInWorker,
@@ -1434,12 +1434,7 @@ export function ItemsTab() {
               <div className="flex flex-wrap items-center gap-2">
                 {equippedItem.catalyst && equippedItem.catalystQuality ? (
                   <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-fuchsia-500/15 border border-fuchsia-400/40 text-fuchsia-200">
-                    {(() => {
-                      const catDef = WORKBENCH_CATALYSTS.find(
-                        (c) => c.id.toLowerCase() === equippedItem.catalyst!.toLowerCase(),
-                      );
-                      return `${catDef ? getCatalystLabel(catDef, locale) : equippedItem.catalyst} +${equippedItem.catalystQuality}%`;
-                    })()}
+                    {formatCatalystBadgeText(equippedItem.catalyst, equippedItem.catalystQuality, locale)}
                   </span>
                 ) : null}
                 <div className="inline-flex items-center rounded border border-[#2a3147] bg-[#0e121d] p-0.5 text-[10px]">
@@ -1499,9 +1494,11 @@ export function ItemsTab() {
                     ? uiText(locale, '带词缀查市集', 'Trade w/ Affixes', '帶詞綴查市集')
                     : uiText(locale, '市集搜索', 'Trade')}
                 </a>
-                <span className="text-[11px] font-mono text-zinc-400">
-                  Q{equippedItem.quality}%
-                </span>
+                {equippedItem.quality > 0 && (
+                  <span data-testid="equipped-item-quality-badge" className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-500/15 border border-sky-400/35 text-sky-200">
+                    {uiText(locale, '品质', 'Quality', '品質')} +{equippedItem.quality}%
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -1527,20 +1524,31 @@ export function ItemsTab() {
                   );
                 })()}
               </div>
-              {(resolvedEquipped?.armourStats || resolvedEquipped?.weaponStats) && (
-                <div className="text-xs text-zinc-300 border-t border-[#232838] pt-2 flex flex-wrap gap-3 font-mono">
-                  {resolvedEquipped.armourStats?.armour && <span>Armour: {resolvedEquipped.armourStats.armour}</span>}
-                  {resolvedEquipped.armourStats?.evasion && <span>Evasion: {resolvedEquipped.armourStats.evasion}</span>}
-                  {resolvedEquipped.armourStats?.energyShield && <span className="text-sky-300">ES: {resolvedEquipped.armourStats.energyShield}</span>}
-                  {resolvedEquipped.armourStats?.ward && <span className="text-indigo-300">Ward: {resolvedEquipped.armourStats.ward}</span>}
-                  {resolvedEquipped.armourStats?.blockChance && <span>Block: {resolvedEquipped.armourStats.blockChance}%</span>}
-                  {resolvedEquipped.weaponStats && (
-                    <>
-                      <span>Phys: {resolvedEquipped.weaponStats.physicalMin}-{resolvedEquipped.weaponStats.physicalMax}</span>
-                      <span>APS: {resolvedEquipped.weaponStats.attacksPerSecond}</span>
-                      <span>Crit: {resolvedEquipped.weaponStats.critChance}%</span>
-                    </>
-                  )}
+              {(equippedItem.quality > 0 || Boolean(equippedItem.catalyst && equippedItem.catalystQuality && equippedItem.catalystQuality > 0) || Boolean(resolvedEquipped?.armourStats && Object.values(resolvedEquipped.armourStats).some(Boolean)) || Boolean(resolvedEquipped?.weaponStats)) && (
+                <div data-testid="equipped-item-stats-strip" className="text-xs text-zinc-300 border-t border-[#232838] pt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono">
+                  {equippedItem.quality > 0 && <span className="text-sky-300">{uiText(locale, '品质', 'Quality', '品質')}: +{equippedItem.quality}%</span>}
+                  {equippedItem.catalyst && equippedItem.catalystQuality && equippedItem.catalystQuality > 0 ? <span className="text-sky-300">{formatItemCatalystQualityLine(equippedItem.catalyst, equippedItem.catalystQuality, locale)}</span> : null}
+                  {Boolean(resolvedEquipped?.armourStats?.armour) && <span>{uiText(locale, '护甲', 'Armour', '護甲')}: {resolvedEquipped!.armourStats!.armour}</span>}
+                  {Boolean(resolvedEquipped?.armourStats?.evasion) && <span>{uiText(locale, '闪避', 'Evasion', '閃避')}: {resolvedEquipped!.armourStats!.evasion}</span>}
+                  {Boolean(resolvedEquipped?.armourStats?.energyShield) && <span className="text-sky-300">{uiText(locale, '能量护盾', 'Energy Shield', '能量護盾')}: {resolvedEquipped!.armourStats!.energyShield}</span>}
+                  {Boolean(resolvedEquipped?.armourStats?.ward) && <span className="text-indigo-300">{uiText(locale, '结界', 'Ward', '結界')}: {resolvedEquipped!.armourStats!.ward}</span>}
+                  {Boolean(resolvedEquipped?.armourStats?.blockChance) && <span>{uiText(locale, '格挡', 'Block', '格擋')}: {resolvedEquipped!.armourStats!.blockChance}%</span>}
+                  {resolvedEquipped?.weaponStats && (() => {
+                    const weapon = resolvedEquipped.weaponStats;
+                    const eleRanges = (['Fire', 'Cold', 'Lightning'] as const)
+                      .map((type) => weapon.elementalDamage?.[type])
+                      .filter((range): range is [number, number] => Boolean(range && (range[0] > 0 || range[1] > 0)))
+                      .map(([min, max]) => `${min}–${max}`);
+                    const chaos = weapon.elementalDamage?.Chaos;
+                    const hasChaos = Boolean(chaos && (chaos[0] > 0 || chaos[1] > 0));
+                    return <>
+                      {(weapon.physicalMax > 0 || (eleRanges.length === 0 && !hasChaos)) && <span>{uiText(locale, '物理伤害', 'Physical Damage', '物理傷害')}: {weapon.physicalMin}–{weapon.physicalMax}</span>}
+                      {eleRanges.length > 0 && <span className="text-amber-300">{uiText(locale, '元素伤害', 'Elemental Damage', '元素傷害')}: {eleRanges.join(', ')}</span>}
+                      {hasChaos && chaos && <span className="text-fuchsia-300">{uiText(locale, '混沌伤害', 'Chaos Damage', '混沌傷害')}: {chaos[0]}–{chaos[1]}</span>}
+                      <span>{uiText(locale, '暴击率', 'Critical Hit', '暴擊率')}: {weapon.critChance}%</span>
+                      <span>{uiText(locale, '攻速', 'APS', '攻速')}: {weapon.attacksPerSecond}</span>
+                    </>;
+                  })()}
                 </div>
               )}
               {equippedItem.implicits.length > 0 && (

@@ -25,6 +25,26 @@ const makeItem = (baseName: string, overrides: Partial<Item> = {}): Item => ({
   id: baseName, name: baseName, baseName, rarity: 'RARE', slotType: 'Any', quality: 0, implicits: [], explicits: [], ...overrides,
 });
 
+describe('paperdoll quality stats', () => {
+  for (const game of ['poe1', 'poe2'] as const) {
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)(`${game} prepends quality and catalyst quality in %s`, (locale) => {
+      const ring = makeItem('Synthetic Ring', { quality: 20, catalyst: "Esh's", catalystQuality: 20 });
+      const stats = buildPaperdollHoverPreviewModel(ring, game, locale).stats;
+      expect(stats.slice(0, 2)).toEqual(locale === 'en' ? ['Quality: +20%', 'Quality (Lightning Modifiers): +20%'] : locale === 'zh-CN'
+        ? ['品质: +20%', '品质（闪电词缀）: +20%'] : ['品質: +20%', '品質（閃電詞綴）: +20%']);
+      if (locale !== 'en') {
+        for (const catalyst of ["Esh's", 'Unknown future catalyst']) {
+          for (const line of buildPaperdollHoverPreviewModel({ ...ring, catalyst }, game, locale).stats) {
+            expect(line).toMatch(/[\u3400-\u9fff]/);
+            expect(line).not.toMatch(/[a-z]/);
+          }
+        }
+      }
+      expect(buildPaperdollHoverPreviewModel({ ...ring, quality: 0, catalystQuality: 0 }, game, locale).stats).toEqual([]);
+    });
+  }
+});
+
 function scenario(game: GameId, locale: Locale): EquipmentPaperdollProps {
   const build = createEmptyBuild(game);
   build.tree.treeVersion = game === 'poe1' ? '3_30' : '0_5';

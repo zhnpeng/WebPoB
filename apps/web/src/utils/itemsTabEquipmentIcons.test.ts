@@ -2,14 +2,16 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build, CalcOutput, GameId, Item, Locale } from '@webpob/core';
-import { createEmptyBuild, type CompactUniqueEntry } from '@webpob/data';
-import { uiText } from '@webpob/i18n';
+import { createEmptyBuild, registerPoe2RunesData, type CompactUniqueEntry } from '@webpob/data';
+import { localizeStatLine, uiText } from '@webpob/i18n';
+import { readFileSync } from 'node:fs';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import { ItemsTab } from '../components/ItemsTab';
 import { EquipmentPaperdoll } from '../components/EquipmentPaperdoll';
 import { ItemIcon } from '../components/ItemIcon';
 import { ItemSubSocketInspector } from '../components/ItemSubSocketInspector';
 import { ItemCompareModal } from '../components/ItemCompareModal';
+import { Poe2RuneEditorPanel } from '../components/poe2/Poe2RuneEditorPanel';
 import type { EquipmentPaperdollProps } from './itemIconContract';
 import { rankUniqueUpgradesInWorker } from '../workers/calcWorkerClient';
 
@@ -155,6 +157,105 @@ beforeEach(() => {
 });
 
 describe('ItemsTab equipment artwork integration', () => {
+  for (const game of ['poe1', 'poe2'] as const) {
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)(`${game} shows localized quality-only jewelry and base stats in %s without changing affix selectors`, (locale) => {
+      setup(game, locale);
+      const quality = uiText(locale, '品质', 'Quality', '品質');
+      const catalyst = locale === 'en' ? 'Quality (Lightning Modifiers): +20%' : locale === 'zh-CN' ? '品质（闪电词缀）: +20%' : '品質（閃電詞綴）: +20%';
+      for (const slot of ['Ring 1', 'Amulet'] as const) {
+        const jewelry = item({ id: slot, baseName: 'Synthetic Jewelry', slotType: slot, quality: 20, catalyst: "Esh's", catalystQuality: 20 });
+        state.build.items[slot] = jewelry;
+        state.build.equipped[slot] = slot;
+        renderTab();
+        paperdoll().onSelectSlot(slot);
+        const html = renderTab();
+        const strip = renderToStaticMarkup(byTestId('equipped-item-stats-strip'));
+        expect(strip).toContain(`${quality}: +20%`);
+        expect(strip).toContain(catalyst);
+        expect(strip).not.toContain('space-y-0.5');
+        expect(renderToStaticMarkup(byTestId('equipped-item-quality-badge'))).toContain(`${quality} +20%`);
+        expect(html).not.toContain('Q0%');
+        state.build.items[slot] = { ...jewelry, quality: 0 };
+        renderTab();
+        expect(elements().some((e) => e.props['data-testid'] === 'equipped-item-quality-badge')).toBe(false);
+        expect(renderToStaticMarkup(byTestId('equipped-item-stats-strip'))).toContain(catalyst);
+        state.build.items[slot] = { ...jewelry, quality: 0, catalystQuality: 0 };
+        renderTab();
+        expect(elements().some((e) => e.props['data-testid'] === 'equipped-item-stats-strip')).toBe(false);
+      }
+      state.build.items.armour = item({ id: 'armour', slotType: 'Body Armour', baseName: 'Synthetic Armour', quality: 20, localStatsPrecomputed: true, armourStats: { armour: 100, evasion: 200, energyShield: 300, ward: 40, blockChance: 25 } });
+      state.build.equipped['Body Armour'] = 'armour';
+      paperdoll().onSelectSlot('Body Armour');
+      renderTab();
+      const strip = renderToStaticMarkup(byTestId('equipped-item-stats-strip'));
+      for (const [cn, en, tw, value] of [['护甲', 'Armour', '護甲', '100'], ['闪避', 'Evasion', '閃避', '200'], ['能量护盾', 'Energy Shield', '能量護盾', '300'], ['结界', 'Ward', '結界', '40'], ['格挡', 'Block', '格擋', '25%']]) {
+        expect(strip).toContain(`${uiText(locale, cn!, en!, tw!)}: ${value}`);
+      }
+      const affixContainers = elements().filter((e) => e.type === 'div' && /border-t.*space-y-0.5.*text-(sky-300|indigo-200)/.test(String(e.props.className)));
+      expect(affixContainers).toHaveLength(1); // The existing empty explicit-affix block only.
+    });
+
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)(`${game} separates elemental and chaos weapon ranges in %s`, (locale) => {
+      const { weapon } = setup(game, locale);
+      state.build.items[weapon.id] = { ...weapon, localStatsPrecomputed: true, weaponStats: { physicalMin: 0, physicalMax: 0, attacksPerSecond: 1.5, critChance: 5, weaponType: 'Sword', twoHanded: false, elementalDamage: { Fire: [10, 20], Cold: [30, 40], Lightning: [1, 50], Chaos: [60, 70] } } };
+      renderTab();
+      const strip = renderToStaticMarkup(byTestId('equipped-item-stats-strip'));
+      expect(strip).toContain(`${uiText(locale, '元素伤害', 'Elemental Damage', '元素傷害')}: 10–20, 30–40, 1–50`);
+      expect(strip).toContain(`${uiText(locale, '混沌伤害', 'Chaos Damage', '混沌傷害')}: 60–70`);
+      expect(strip).not.toContain(`${uiText(locale, '物理伤害', 'Physical Damage', '物理傷害')}:`);
+      expect(strip).toContain(`${uiText(locale, '暴击率', 'Critical Hit', '暴擊率')}: 5%`);
+      expect(strip).toContain(`${uiText(locale, '攻速', 'APS', '攻速')}: 1.5`);
+    });
+  }
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders CJK Perfect Iron socket and bonded-only effects in %s', (locale) => {
+    setup('poe2', locale);
+    registerPoe2RunesData(JSON.parse(readFileSync(new URL('../../public/data/poe2-runes.json', import.meta.url), 'utf8')));
+    const body = item({ slotType: 'Body Armour', baseName: 'Synthetic Armour', runes: ['完美钢铁符文', '完美鋼鐵符文'], sockets: 'S S' });
+    const html = renderToStaticMarkup(createElement(Poe2RuneEditorPanel, { slot: 'Body Armour', item: body }));
+    expect(html).toContain(locale === 'en' ? 'Perfect Iron Rune' : locale === 'zh-CN' ? '完美钢铁符文' : '完美鋼鐵符文');
+    expect(html).toContain(localizeStatLine('20% increased Armour, Evasion and Energy Shield', locale));
+    for (const line of ['+20 to maximum Life', '+20 to maximum Mana']) {
+      expect(html).toContain(`${uiText(locale, '羁绊', 'Bonded', '羈絆')}: ${localizeStatLine(line, locale)}`);
+    }
+    expect(html).not.toContain(uiText(locale, '该槽位无直接词缀效果', 'No direct stat effect for this slot'));
+    const wand = item({ baseName: 'Wand', runes: ['Adept Rune'], sockets: 'S' });
+    const bondedOnly = renderToStaticMarkup(createElement(Poe2RuneEditorPanel, { slot: 'Weapon 1', item: wand }));
+    expect(bondedOnly).toContain(`${uiText(locale, '羁绊', 'Bonded', '羈絆')}:`);
+    expect(bondedOnly).not.toContain(uiText(locale, '该槽位无直接词缀效果', 'No direct stat effect for this slot'));
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('shows bonded modifiers in rune picker candidates in %s', (locale) => {
+    setup('poe2', locale);
+    registerPoe2RunesData(JSON.parse(readFileSync(new URL('../../public/data/poe2-runes.json', import.meta.url), 'utf8')));
+    const wand = item({ baseName: 'Wand', sockets: 'S' });
+    function RuneProbe() {
+      hooks.cursor = 0;
+      hooks.active = true;
+      try {
+        renderedTree = Poe2RuneEditorPanel({ slot: 'Weapon 1', item: wand });
+        return renderedTree;
+      } finally {
+        hooks.active = false;
+      }
+    }
+    const renderPanel = () => {
+      const html = renderToStaticMarkup(createElement(RuneProbe));
+      hooks.effects.splice(0).forEach((effect) => effect());
+      return html;
+    };
+    renderPanel();
+    click(byTestId('poe2-rune-add-btn'));
+    renderPanel();
+    const candidate = renderToStaticMarkup(byTestId('poe2-rune-option-Adept Rune'));
+    expect(candidate).toContain(`${uiText(locale, '羁绊', 'Bonded', '羈絆')}:`);
+    (byTestId('poe2-rune-search').props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'Perfect Iron' } });
+    renderPanel();
+    const perfect = renderToStaticMarkup(byTestId('poe2-rune-option-Perfect Iron Rune'));
+    expect(perfect).toContain(localizeStatLine('35% increased Spell Damage', locale));
+    expect(perfect).toContain(`${uiText(locale, '羁绊', 'Bonded', '羈絆')}:`);
+  });
+
   for (const game of ['poe1', 'poe2'] as const) {
     it.each(['en', 'zh-CN', 'zh-TW'] as const)(`${game} renders paperdoll and all item surfaces in %s`, (locale) => {
       const { weapon, jewel, subSocket } = setup(game, locale);
