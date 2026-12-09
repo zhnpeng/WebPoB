@@ -298,19 +298,21 @@ describe("actual BuildCompare controlled-hook lifecycle", () => {
   });
 });
 
-for (const game of ['poe1', 'poe2'] as const) it.each(['en', 'zh-CN', 'zh-TW'] as const)(`mounts ${game} supplied audit metadata with pending guards in %s`, locale => {
+for (const game of ['poe1', 'poe2'] as const) it.each(['en', 'zh-CN', 'zh-TW'] as const)(`omits top CalculationCoveragePanel on ${game} CalcsTab while keeping pending readiness guard in %s`, locale => {
   const { calc, store } = setup();
   hooks.slots.forEach(slot => slot.cleanup?.()); hooks.slots = []; hooks.effects = [];
   calc.coverage = { totalLines: 1, parsedLines: 0, unparsedMods: [], details: { entries: [], omittedKnownEntries: 0, limitations: ['recognition-not-application'] } };
   store.setState({ build: structuredClone(getSampleBuild(game)), locale, calc, calcReady: false } as never);
   hooks.cursor = 0;
-  const pending = find(CalcsTab(), e => e.type === CalculationCoveragePanel)!;
-  expect(pending.props.ready).toBe(false); expect(pending.props.coverage).toBe(calc.coverage); expect(pending.props.locale).toBe(locale);
+  const pendingView = CalcsTab();
+  expect(find(pendingView, e => e.type === CalculationCoveragePanel)).toBeUndefined();
+  expect(pendingView.props['data-testid']).toBe('calcs-pending-view');
+  expect(pendingView.props['aria-busy']).toBe('true');
   store.setState({ calcReady: true }); hooks.cursor = 0;
   const ready = CalcsTab();
-  const children = (ready.props.children as Element[]);
-  expect(children[1]!.type).toBe(CalculationCoveragePanel);
-  expect(children[1]!.props.ready).toBe(true);
+  expect(find(ready, e => e.type === CalculationCoveragePanel)).toBeUndefined();
+  expect(byId(ready, 'calcs-main-skill-damage')).toBeDefined();
+  expect(byId(ready, 'calcs-mod-coverage')).toBeDefined();
 });
 
 it("invalidates Calcs scenario/progression publications for pre-render readiness round trips", async () => {

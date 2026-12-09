@@ -125,19 +125,18 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
     await wait('Boolean(document.querySelector("[data-gem-slot] [data-icon-state=fallback]"))', 'overview image failure fallback');
     await inspect();
     await route('4', 'calcs');
-    await wait('Boolean(document.querySelector("[data-testid=calculation-coverage-panel]"))', 'mounted audit');
-    assert.equal(await cdp.evaluate('document.querySelectorAll("[data-testid=calculation-coverage-panel]").length'), 1);
-    assert.ok(await cdp.evaluate('document.querySelectorAll("[data-testid=calculation-coverage-panel] [data-coverage-status]").length') <= 20);
+    await wait('Boolean(document.querySelector("[data-testid=calcs-main-skill-damage]"))', 'mounted calcs main skill damage');
+    assert.equal(await cdp.evaluate('document.querySelectorAll("[data-testid=calculation-coverage-panel]").length'), 0);
     await inspect();
     await capture('audit');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 860, deviceScaleFactor: 1, mobile: false });
     await cdp.evaluate('window.__candidateProbe.mode="pending"');
     const oldLevel = await cdp.evaluate('Number(document.querySelector("header input[type=number]").value)');
     await input('header input[type=number]', String(oldLevel === 100 ? 99 : oldLevel + 1));
-    await wait('document.querySelector("[data-testid=calculation-coverage-panel]")?.getAttribute("aria-busy") === "true"', 'mounted audit pending');
-    assert.equal(await cdp.evaluate('document.querySelectorAll("[data-testid=calculation-coverage-panel] [data-coverage-status]").length'), 0);
+    await wait('document.querySelector("[data-testid=calcs-pending-view]")?.getAttribute("aria-busy") === "true"', 'mounted calcs pending');
+    assert.equal(await cdp.evaluate('document.querySelectorAll("[data-testid=calcs-main-skill-damage]").length'), 0);
     await cdp.evaluate('window.__candidateProbe.mode="valid"');
-    await wait('window.__WEBPOB_STATE__().calcReady && !document.querySelector("[data-testid=calculation-coverage-panel][aria-busy=true]")', 'audit fresh result');
+    await wait('window.__WEBPOB_STATE__().calcReady && Boolean(document.querySelector("[data-testid=calcs-main-skill-damage]"))', 'calcs fresh result');
     await cdp.send('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1 });
     await route('3', 'items');
     const entries = [
