@@ -46,6 +46,8 @@ import {
   rankUniqueUpgradesInWorker,
 } from '../workers/calcWorkerClient';
 import { ItemCompareModal } from './ItemCompareModal';
+import { ItemIcon } from './ItemIcon';
+import { EquipmentPaperdoll } from './EquipmentPaperdoll';
 import { GearSummaryDrawer } from './GearSummaryDrawer';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { Poe2RuneEditorPanel } from './poe2/Poe2RuneEditorPanel';
@@ -139,6 +141,7 @@ export function ItemsTab() {
     unequipSlot,
     socketJewel,
     toggleFlaskActive,
+    setBuildMeta,
     switchItemSet,
     addItemSet,
     deleteItemSet,
@@ -198,6 +201,9 @@ export function ItemsTab() {
       ...optionalSlots.filter((slot) => Boolean(build.equipped[slot])),
     ])];
   }, [ruleset.equipmentSlots, build.equipped]);
+  useEffect(() => {
+    setSelectedSlot((slot) => equipmentSlots.includes(slot) ? slot : 'Weapon 1');
+  }, [equipmentSlots]);
   const slotGroups = useMemo(() => groupEquipmentSlots(equipmentSlots), [equipmentSlots]);
   const presets = getPresetItemsForGame(build.game);
 
@@ -713,6 +719,36 @@ export function ItemsTab() {
             </button>
           </div>
         )}
+        <EquipmentPaperdoll
+          build={build}
+          locale={locale}
+          tree={tree}
+          equipmentSlots={equipmentSlots}
+          selectedSlot={selectedSlot}
+          selectedJewelSocketId={selectedJewelSocketId}
+          selectedSubSocketKey={selectedSubSocketKey}
+          disabledSlots={cantUseBodyArmour ? {
+            'Body Armour': uiText(locale, '祭礼之雨已禁用', 'Disabled by Bringer of Rain', '祭禮之雨已禁用'),
+          } : undefined}
+          jewelEntries={jewelSocketEntries.map((entry) => ({
+            nodeId: entry.nodeId,
+            label: entry.label,
+            allocated: entry.allocated,
+            depth: entry.depth,
+            item: entry.item,
+          }))}
+          onSelectSlot={(slot) => {
+            setSelectedSlot(slot);
+            setSelectedSubSocketKey(null);
+            setSelectedJewelSocketId(null);
+          }}
+          onSelectJewelSocket={(nodeId) => {
+            setSelectedJewelSocketId(nodeId);
+            setSelectedSubSocketKey(null);
+          }}
+          onToggleFlaskActive={toggleFlaskActive}
+          onSwitchWeaponSet={(activeWeaponSet) => setBuildMeta({ activeWeaponSet })}
+        />
         {slotGroups.map((group) => {
           const GroupIcon = SLOT_GROUP_ICONS[group.id];
           const collapsed = Boolean(collapsedGroups[group.id]);
@@ -757,6 +793,7 @@ export function ItemsTab() {
                     isSelected ? 'ring-1 ring-amber-500/70 bg-[#191e2c]' : 'hover:bg-[#171b27]'
                   }`}
                 >
+                  <ItemIcon game={build.game} item={item} slotHint={slot} size="sm" decorative />
                   <div className="min-w-0 flex-1 basis-28">
                     <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
                       <span>{getSlotLabel(locale, slot)}</span>
@@ -873,7 +910,8 @@ export function ItemsTab() {
                               : 'bg-[#0e131e] border-[#222b3e] hover:border-emerald-500/40'
                           }`}
                         >
-                          <div className="min-w-0">
+                          <ItemIcon game={build.game} item={ss.equippedItem} slotHint="Jewel" size="xs" decorative />
+                          <div className="min-w-0 flex-1">
                             <div className="text-[10px] text-emerald-300/90 flex items-center gap-1 flex-wrap">
                               <Diamond className="w-2.5 h-2.5 shrink-0" />
                               <span className="truncate">{getSlotLabel(locale, ss.slotKey)}</span>
@@ -987,7 +1025,8 @@ export function ItemsTab() {
                           : 'hover:bg-[#161b27]'
                       }`}
                     >
-                      <div className="min-w-0">
+                      <ItemIcon game={build.game} item={jItem} slotHint="Jewel" size="xs" decorative />
+                      <div className="min-w-0 flex-1">
                         <div className="text-[10px] text-emerald-300/90 flex items-center gap-1 flex-wrap">
                           <Diamond
                             className={`w-2.5 h-2.5 shrink-0 ${
@@ -1259,7 +1298,8 @@ export function ItemsTab() {
                 <div
                   className={`rounded border p-3 bg-[#0b0d14] space-y-2 ${RARITY_COLOR[activeJewelEntry.item.rarity]}`}
                 >
-                  <div>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ItemIcon game={build.game} item={activeJewelEntry.item} slotHint="Jewel" variant="slot" width={44} height={44} decorative />
                     {(() => {
                       const jInfo = displayInfo(activeJewelEntry.item);
                       const detailSub =
@@ -1270,10 +1310,10 @@ export function ItemsTab() {
                           ? `${jInfo.listSecondary} (${activeJewelEntry.item.baseName})`
                           : jInfo.subtitle;
                       return (
-                        <>
+                        <div className="min-w-0 break-words">
                           <div className="text-sm font-bold">{jInfo.listTitle}</div>
                           <div className="text-xs text-zinc-400">{detailSub}</div>
-                        </>
+                        </div>
                       );
                     })()}
                   </div>
@@ -1468,7 +1508,8 @@ export function ItemsTab() {
 
           {equippedItem ? (
             <div className={`rounded border p-3 bg-[#0b0d14] space-y-2 ${RARITY_COLOR[equippedItem.rarity]}`}>
-              <div>
+              <div className="flex items-center gap-3 min-w-0">
+                <ItemIcon game={build.game} item={equippedItem} slotHint={selectedSlot} variant="slot" width={48} height={64} decorative />
                 {(() => {
                   const eqInfo = displayInfo(equippedItem);
                   const detailSub =
@@ -1479,10 +1520,10 @@ export function ItemsTab() {
                       ? `${eqInfo.listSecondary} (${equippedItem.baseName})`
                       : eqInfo.subtitle;
                   return (
-                    <>
+                    <div className="min-w-0 break-words">
                       <div className="text-sm font-bold">{eqInfo.listTitle}</div>
                       <div className="text-xs text-zinc-400">{detailSub}</div>
-                    </>
+                    </div>
                   );
                 })()}
               </div>
@@ -1654,7 +1695,8 @@ export function ItemsTab() {
                     className="rounded border border-emerald-500/30 bg-[#0c0e15] p-2.5 flex flex-col justify-between gap-2"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                      <ItemIcon game={build.game} item={{ name: rec.unique.en, baseName: rec.unique.b, rarity: 'UNIQUE' }} slotHint={selectedSlot} size="sm" decorative />
+                      <div className="min-w-0 flex-1">
                         <div className="text-xs font-bold text-orange-300 truncate">
                           {displayUniqueEntryName(rec.unique)}
                         </div>
@@ -1758,7 +1800,8 @@ export function ItemsTab() {
                 className="rounded bg-[#0c0e15] border border-orange-500/25 hover:border-orange-400/50 p-2.5 flex flex-col justify-between gap-1.5 text-xs transition"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <ItemIcon game={build.game} item={{ name: u.en, baseName: u.b, rarity: 'UNIQUE' }} slotHint={u.s === 'Jewel' ? 'Jewel' : u.s as EquipmentSlotId} size="sm" decorative />
+                  <div className="min-w-0 flex-1">
                     <div className="font-semibold text-orange-300 truncate">
                       {displayUniqueEntryName(u)}
                     </div>
@@ -1886,7 +1929,8 @@ export function ItemsTab() {
                 key={item.id}
                 className="rounded bg-[#0c0e15] border border-[#22283a] p-2.5 flex items-center justify-between gap-2 text-xs"
               >
-                <div className="min-w-0">
+                <ItemIcon game={build.game} item={item} slotHint={item.slotType !== 'Any' ? item.slotType : undefined} size="sm" decorative />
+                <div className="min-w-0 flex-1">
                   <div className={`font-semibold truncate ${RARITY_COLOR[item.rarity].split(' ')[0]}`}>
                     {displayName(item)}
                   </div>
