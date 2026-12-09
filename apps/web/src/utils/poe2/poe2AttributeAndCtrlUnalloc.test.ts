@@ -1,0 +1,348 @@
+import fs from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Build, GameId, PassiveNode, PassiveTreeData } from '@webpob/core';
+import { createEmptyBuild, getTreeForGame, hydrateCompactTree, registerTreeData, type CompactTreePayload } from '@webpob/data';
+import { calculateBuild } from '@webpob/calc';
+import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
+import { createEmptyCalcOutput } from '../emptyCalcOutput';
+import type { TimelessNodeAnnotation } from '../timelessNodeTooltip';
+
+// Exercise the real canvas handlers and store together without mounting browser effects.
+const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as any[] }));
+const annotations = vi.hoisted(() => ({ value: null as Map<number, TimelessNodeAnnotation> | null }));
+vi.mock('../timelessNodeTooltip', async original => {
+  const actual = await original<typeof import('../timelessNodeTooltip')>();
+  return { ...actual, buildTimelessNodeAnnotations: (...args: Parameters<typeof actual.buildTimelessNodeAnnotations>) => annotations.value ?? actual.buildTimelessNodeAnnotations(...args) };
+});
+vi.mock('react', async original => ({
+  ...await original<typeof import('react')>(),
+  useState: (initial: any) => {
+    const index = hooks.cursor++;
+    if (!(index in hooks.slots)) hooks.slots[index] = typeof initial === 'function' ? initial() : initial;
+    return [hooks.slots[index], (value: any) => { hooks.slots[index] = typeof value === 'function' ? value(hooks.slots[index]) : value; }];
+  },
+  useRef: (initial: unknown) => {
+    const index = hooks.cursor++;
+    if (!(index in hooks.slots)) hooks.slots[index] = { current: initial };
+    return hooks.slots[index];
+  },
+  useMemo: (factory: () => unknown) => factory(),
+  useCallback: (callback: unknown) => callback,
+  useEffect: () => {},
+  useLayoutEffect: () => {},
+}));
+vi.mock('../../store/useWebPobStore', async original => {
+  const actual = await original<typeof import('../../store/useWebPobStore')>();
+  return { ...actual, useWebPobStore: Object.assign(() => actual.useWebPobStore.getState(), actual.useWebPobStore) };
+});
+
+vi.mock('../../workers/calcWorkerClient', () => ({
+  calculateBuildInWorker: vi.fn(async (build: Build) => createEmptyCalcOutput(build)),
+}));
+import { useWebPobStore as store } from '../../store/useWebPobStore';
+import { PassiveTreeCanvas, formatPoe2ChosenAttributeDisplay, isPoe2SelectableAttributeNode } from '../../components/PassiveTreeCanvas';
+
+const attributeNode: PassiveNode = {
+  id: 2, kind: 'small', name: { en: 'Attribute', zh: '属性', zhTw: '屬性' },
+  x: 500, y: 0, adjacent: [1, 3], stats: ['+10 to any Attribute', '+20 to maximum Life'],
+  statsZh: ['+10 任意属性', '+20 最大生命'], statsZhTw: ['+10 任意屬性', '+20 最大生命'],
+};
+
+function seed(game: GameId = 'poe2'): Build {
+  const build = createEmptyBuild(game);
+  build.tree = { ...build.tree, treeVersion: 'attribute-regression', allocatedNodeIds: [1, 2, 3], weaponSet1NodeIds: [], weaponSet2NodeIds: [], masteryEffects: {}, attributeOverrides: { 2: 'str', 3: 'dex' } };
+  const tree: PassiveTreeData = { game, version: build.tree.treeVersion, classStartNodeIds: { [build.classId]: 1 }, nodes: {
+    1: { ...attributeNode, id: 1, kind: 'start', adjacent: [2, 4], stats: [] },
+    2: { ...attributeNode, stats: ['+10 to any Attribute'] },
+    3: { ...attributeNode, id: 3, adjacent: [2], stats: ['+5 to any Attribute'] },
+    4: { ...attributeNode, id: 4, adjacent: [1], stats: [] },
+    20: { ...attributeNode, id: 20, shadowOfNodeId: 2 },
+    30: { ...attributeNode, id: 30, kind: 'start', name: { en: 'Stormweaver', zh: '风暴编织者' }, ascendancyId: 'Stormweaver', adjacent: [31], stats: [] },
+    31: { ...attributeNode, id: 31, ascendancyId: 'Stormweaver', adjacent: [30], stats: [] },
+  } };
+  registerTreeData(tree);
+  store.setState({ build, past: [], future: [], canUndo: false, canRedo: false, treePaintMode: 'shared', ensureOfficialDataLoaded: vi.fn(async () => {}) });
+  return build;
+}
+
+beforeEach(() => { annotations.value = null; seed(); });
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('selectable attribute display', () => {
+  it('recognizes only PoE 2 small selectable travel nodes', () => {
+    expect(isPoe2SelectableAttributeNode(attributeNode, 'poe2')).toBe(true);
+    expect(isPoe2SelectableAttributeNode({ ...attributeNode, stats: [' +5 TO ANY ATTRIBUTE '] }, 'poe2')).toBe(true);
+    expect(isPoe2SelectableAttributeNode(attributeNode, 'poe1')).toBe(false);
+    expect(isPoe2SelectableAttributeNode({ ...attributeNode, kind: 'notable' }, 'poe2')).toBe(false);
+    expect(isPoe2SelectableAttributeNode({ ...attributeNode, stats: ['+8 to Strength'] }, 'poe2')).toBe(false);
+    expect(isPoe2SelectableAttributeNode(null, 'poe2')).toBe(false);
+    expect(isPoe2SelectableAttributeNode(undefined, 'poe2')).toBe(false);
+  });
+
+  for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+    it.each(['str', 'dex', 'int'] as const)(`localizes %s in ${locale} without losing amounts or unrelated stats`, choice => {
+      const label = locale === 'en' ? { str: 'Strength', dex: 'Dexterity', int: 'Intelligence' }[choice] : { str: '力量', dex: '敏捷', int: '智慧' }[choice];
+      const display = formatPoe2ChosenAttributeDisplay(attributeNode, choice, locale);
+      expect(display.title).toBe(label);
+      expect(display.secondaryTitle).toBe(locale === 'en' ? 'Original: Attribute' : locale === 'zh-CN' ? '原天赋：属性' : '原天賦：屬性');
+      expect(display.stats).toEqual([locale === 'en' ? `+10 to ${label}` : `+10 ${label}`, locale === 'en' ? '+20 to maximum Life' : '+20 最大生命']);
+      expect(formatPoe2ChosenAttributeDisplay({ ...attributeNode, stats: ['+5 to any Attribute'], statsZh: undefined, statsZhTw: undefined }, choice, locale).stats).toEqual([locale === 'en' ? `+5 to ${label}` : `+5 ${label}`]);
+    });
+  }
+
+  it('retains the original display when there is no selected attribute', () => {
+    expect(formatPoe2ChosenAttributeDisplay(attributeNode, undefined, 'en')).toEqual({ title: 'Attribute', secondaryTitle: null, stats: attributeNode.stats });
+  });
+});
+
+describe('attribute store edits, calculation, and export', () => {
+  it('canonicalizes edits, skips identical choices, synchronizes active specs, and supports undo/redo', () => {
+    const original = store.getState().build;
+    store.setState({ build: { ...original, treeSpecs: [original.tree], activeTreeSpecIndex: 0 } });
+    store.getState().setAttributeOverride(20, 'int');
+    expect(store.getState().build.tree.attributeOverrides).toEqual({ 2: 'int', 3: 'dex' });
+    expect(store.getState().build.treeSpecs?.[0]?.attributeOverrides).toEqual({ 2: 'int', 3: 'dex' });
+    const after = store.getState().build;
+    store.getState().setAttributeOverride(2, 'int');
+    expect(store.getState().build).toBe(after);
+    expect(store.getState().past).toHaveLength(1);
+    store.getState().undo();
+    expect(store.getState().build.tree.attributeOverrides?.[2]).toBe('str');
+    store.getState().redo();
+    expect(store.getState().build.tree.attributeOverrides?.[2]).toBe('int');
+    store.getState().setAttributeOverride(20, null);
+    expect(store.getState().build.tree.attributeOverrides).toEqual({ 3: 'dex' });
+    const cleared = store.getState().build;
+    store.getState().setAttributeOverride(2, null);
+    expect(store.getState().build).toBe(cleared);
+  });
+
+  it.each(['str', 'dex', 'int'] as const)('applies %s to live calculations and preserves it in a PoB round-trip', choice => {
+    const build = store.getState().build;
+    build.tree.allocatedNodeIds = [1, 2];
+    build.tree.attributeOverrides = {};
+    const baselineBuild = { ...build, tree: { ...build.tree, allocatedNodeIds: [1] } };
+    const baseline = calculateBuild(baselineBuild);
+    store.getState().setAttributeOverride(2, choice);
+    const chosen = store.getState().build;
+    const result = calculateBuild(chosen);
+    expect(result.defence[choice] - baseline.defence[choice]).toBe(10);
+    for (const other of ['str', 'dex', 'int'] as const) if (other !== choice) expect(result.defence[other]).toBe(baseline.defence[other]);
+    const imported = importBuildFromCode(encodeBuildToPobCode(chosen)).build;
+    expect(imported.tree.attributeOverrides).toEqual({ 2: choice });
+    expect(calculateBuild(imported).defence[choice]).toBe(result.defence[choice]);
+  });
+});
+
+describe('unallocate-only action', () => {
+  it.each(['shared', 'set1', 'set2'] as const)('removes %s nodes regardless of paint mode and prunes dependent overrides with Undo', mode => {
+    const build = store.getState().build;
+    const key = mode === 'shared' ? 'allocatedNodeIds' : mode === 'set1' ? 'weaponSet1NodeIds' : 'weaponSet2NodeIds';
+    build.tree.allocatedNodeIds = mode === 'shared' ? [1, 2, 3] : [1];
+    if (mode !== 'shared') build.tree[key] = [2, 3];
+    store.setState({ treePaintMode: mode === 'set1' ? 'set2' : 'set1' });
+    store.getState().unallocatePassiveNode(20);
+    expect(store.getState().build.tree.allocatedNodeIds).toEqual([1]);
+    expect(store.getState().build.tree.weaponSet1NodeIds).toEqual([]);
+    expect(store.getState().build.tree.weaponSet2NodeIds).toEqual([]);
+    expect(store.getState().build.tree.attributeOverrides).toEqual({});
+    expect(build.tree.attributeOverrides).toEqual({ 2: 'str', 3: 'dex' });
+    store.getState().undo();
+    expect(store.getState().build).toBe(build);
+    expect(store.getState().build.tree[key]).toContain(3);
+    expect(store.getState().build.tree.attributeOverrides?.[2]).toBe('str');
+  });
+
+  it('prunes both weapon branches after removing their shared connection and retains unrelated choices', () => {
+    const build = store.getState().build;
+    build.tree.allocatedNodeIds = [1, 2, 4];
+    build.tree.weaponSet1NodeIds = [3];
+    build.tree.weaponSet2NodeIds = [3];
+    build.tree.attributeOverrides = { 2: 'str', 3: 'dex', 4: 'int' };
+    store.getState().unallocatePassiveNode(2);
+    expect(store.getState().build.tree.attributeOverrides).toEqual({ 4: 'int' });
+    expect(store.getState().build.tree.weaponSet1NodeIds).toEqual([]);
+    expect(store.getState().build.tree.weaponSet2NodeIds).toEqual([]);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('never allocates an unallocated node or removes class/ascendancy roots in %s', game => {
+    const build = seed(game);
+    build.ascendancyId = 'Stormweaver';
+    build.tree.allocatedNodeIds.push(30, 31);
+    for (const id of [1, 30, 4, 999999]) store.getState().unallocatePassiveNode(id);
+    expect(store.getState().build).toBe(build);
+    expect(store.getState().past).toEqual([]);
+  });
+
+  it.each(['shared', 'set1', 'set2'] as const)('cleans orphan overrides on legacy %s toggle deallocation too', mode => {
+    const build = store.getState().build;
+    if (mode !== 'shared') {
+      build.tree.allocatedNodeIds = [1];
+      build.tree[mode === 'set1' ? 'weaponSet1NodeIds' : 'weaponSet2NodeIds'] = [2, 3];
+    }
+    store.setState({ treePaintMode: mode });
+    store.getState().togglePassiveNode(2);
+    expect(store.getState().build.tree.attributeOverrides).toEqual({});
+  });
+
+  it('clears masteries and attribute choices on reset, with reversible history', () => {
+    const build = store.getState().build;
+    build.tree.masteryEffects = { 42: '+10 to maximum Life' };
+    store.getState().resetPassiveTree();
+    expect(store.getState().build.tree).toMatchObject({ allocatedNodeIds: [1], masteryEffects: {}, attributeOverrides: {} });
+    store.getState().undo();
+    expect(store.getState().build).toBe(build);
+  });
+
+  it('unallocates real cluster nodes and proxy sockets without toggling them back on', () => {
+    const payload = JSON.parse(fs.readFileSync(new URL('../../../public/data/poe1-tree-3_30.json', import.meta.url), 'utf8')) as CompactTreePayload;
+    registerTreeData(hydrateCompactTree(payload));
+    const build = createEmptyBuild('poe1');
+    build.tree.treeVersion = '3_30';
+    build.tree.allocatedNodeIds = [54447, 32763];
+    store.setState({ build, past: [] });
+    store.getState().socketJewel(32763, { id: 'synthetic-cluster', name: 'Synthetic Cluster', baseName: 'Large Cluster Jewel', rarity: 'RARE', slotType: 'Any', quality: 0,
+      implicits: ['Adds 8 Passive Skills', '2 Added Passive Skills are Jewel Sockets', 'Added Small Passive Skills grant: 12% increased Fire Damage'], explicits: ['1 Added Passive Skill is Cremator'] });
+    const socketed = store.getState().build;
+    const clusterId = socketed.tree.clusterNodeIds!.find(id => id >= 65536)!;
+    expect(clusterId).toBeDefined();
+    for (const id of [clusterId, 6910]) {
+      store.setState({ build: socketed, past: [] });
+      store.getState().unallocatePassiveNode(id);
+      expect(store.getState().build.tree.clusterNodeIds).not.toContain(id);
+      expect(store.getState().build.tree.allocatedNodeIds).not.toContain(id);
+      const removed = store.getState().build;
+      store.getState().unallocatePassiveNode(id);
+      expect(store.getState().build).toBe(removed);
+      store.getState().undo();
+      expect(store.getState().build).toBe(socketed);
+    }
+    expect(getTreeForGame('poe1', '3_30').nodes[32763]?.kind).toBe('jewel');
+  });
+});
+
+describe('canvas allocation gestures and picker controls', () => {
+  let rendered: any;
+  const surface = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 600 }), clientWidth: 1000, clientHeight: 600 };
+  const elements = (node: any): any[] => !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(elements) : [node, ...elements(node.props?.children)];
+  const byId = (id: string) => elements(rendered).find(node => node.props?.['data-testid'] === id);
+  const canvas = () => elements(rendered).find(node => node.type === 'canvas');
+  function render() {
+    hooks.cursor = 0;
+    rendered = PassiveTreeCanvas();
+    rendered.props.ref.current = surface;
+    canvas().props.ref.current = surface;
+  }
+  function mouse(id: number, down: Record<string, unknown> = {}, up = down) {
+    const node = getTreeForGame(store.getState().build.game, store.getState().build.tree.treeVersion).nodes[id]!;
+    const event = { currentTarget: surface, clientX: 500 + node.x * 0.08, clientY: 300 + node.y * 0.08, button: 0, ctrlKey: false, metaKey: false };
+    canvas().props.onMouseDown({ ...event, ...down });
+    canvas().props.onMouseUp({ ...event, ...up });
+    render();
+  }
+  beforeEach(() => {
+    hooks.cursor = 0; hooks.slots = [];
+    vi.stubGlobal('window', { innerWidth: 1440 });
+    const tree = getTreeForGame('poe2', store.getState().build.tree.treeVersion);
+    for (const node of Object.values(tree.nodes)) node.x = (node.id - 1) * 500;
+    tree.nodes[20]!.isClassOptionShadow = true;
+    store.setState({ locale: 'en', calc: createEmptyCalcOutput(store.getState().build) });
+    render();
+  });
+
+  it('opens the attribute picker without removing allocations and commits the selected choice', () => {
+    const before = store.getState().build;
+    mouse(2);
+    expect(store.getState().build).toBe(before);
+    expect(byId('poe2-attribute-picker-modal')).toBeDefined();
+    byId('poe2-attr-option-int').props.onClick();
+    render();
+    expect(store.getState().build.tree.attributeOverrides?.[2]).toBe('int');
+    expect(byId('poe2-attribute-picker-modal')).toBeUndefined();
+    mouse(2);
+    byId('poe2-attr-unallocate-btn').props.onClick();
+    render();
+    expect(store.getState().build.tree.allocatedNodeIds).toEqual([1]);
+  });
+
+  it.each([{ ctrlKey: true }, { metaKey: true }, { ctrlKey: true, button: 2 }])('unallocates with modifier %j and never allocates an empty target', modifier => {
+    mouse(2, modifier);
+    expect(store.getState().build.tree.allocatedNodeIds).toEqual([1]);
+    const before = store.getState().build;
+    mouse(2, modifier);
+    expect(store.getState().build).toBe(before);
+    expect(byId('poe2-attribute-picker-modal')).toBeUndefined();
+  });
+
+  it('remembers modifiers from mouse-down and suppresses the macOS context menu', () => {
+    mouse(2, { ctrlKey: true }, {});
+    expect(store.getState().build.tree.allocatedNodeIds).toEqual([1]);
+    const preventDefault = vi.fn();
+    canvas().props.onContextMenu({ ctrlKey: true, preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+  });
+
+  it('ignores plain right-click and protects ordinary allocated nodes in every paint mode', () => {
+    mouse(4, { button: 2 });
+    expect(store.getState().build.tree.allocatedNodeIds).not.toContain(4);
+    mouse(4);
+    expect(store.getState().build.tree.allocatedNodeIds).toContain(4);
+    for (const mode of ['shared', 'set1', 'set2'] as const) {
+      store.setState({ treePaintMode: mode }); render();
+      const before = store.getState().build;
+      mouse(4);
+      expect(store.getState().build).toBe(before);
+    }
+  });
+
+  it('keeps allocated nodes on mobile taps, exposes inline choices, and closes details on explicit removal', () => {
+    vi.stubGlobal('window', { innerWidth: 390 });
+    const event = { currentTarget: surface, touches: [{ clientX: 540, clientY: 300 }], changedTouches: [{ clientX: 540, clientY: 300 }] };
+    const before = store.getState().build;
+    canvas().props.onTouchStart(event);
+    canvas().props.onTouchEnd({ ...event, touches: [] });
+    render();
+    expect(store.getState().build).toBe(before);
+    expect(byId('mobile-node-detail-card')).toBeDefined();
+    expect(byId('poe2-attribute-picker-modal')).toBeUndefined();
+    byId('mobile-attr-choice-dex').props.onClick();
+    render();
+    expect(store.getState().build.tree.attributeOverrides?.[2]).toBe('dex');
+    byId('mobile-node-unallocate-btn').props.onClick();
+    render();
+    expect(store.getState().build.tree.allocatedNodeIds).toEqual([1]);
+    expect(byId('mobile-node-detail-card')).toBeUndefined();
+  });
+
+  it('clears chosen masteries with Ctrl-click without allocating or toggling the node', () => {
+    const tree = getTreeForGame('poe2', store.getState().build.tree.treeVersion);
+    tree.nodes[4]!.kind = 'mastery';
+    tree.nodes[4]!.masteryEffects = [{ id: 1, stats: ['+20 to maximum Life'] }];
+    store.getState().setMasteryEffect(4, '+20 to maximum Life');
+    render();
+    mouse(4, { ctrlKey: true });
+    expect(store.getState().build.tree.masteryEffects).toEqual({});
+    const after = store.getState().build;
+    mouse(4, { metaKey: true });
+    expect(store.getState().build).toBe(after);
+  });
+
+  it.each(['add', 'replace'] as const)('respects Timeless %s precedence on desktop tooltips and mobile choices', mode => {
+    annotations.value = new Map([[2, { jewelNodeId: 4, jewelType: "Synthetic Timeless", mode, jewelName: 'Synthetic Timeless', jewelNameZh: '测试珠宝', newNameEn: 'Tribute', newNameZh: '贡品', stats: ['+3 to Tribute'], statsZh: ['+3 贡品'] }]]);
+    store.setState({ locale: 'zh-CN' });
+    render();
+    canvas().props.onMouseMove({ currentTarget: surface, clientX: 540, clientY: 300 });
+    render();
+    const content = (node: any): string => Array.isArray(node) ? node.map(content).join(' ') : node && typeof node === 'object' ? content(node.props?.children) : String(node ?? '');
+    const tooltip = content(byId('tree-node-tooltip'));
+    expect(tooltip).toContain('+3 贡品');
+    if (mode === 'add') {
+      expect(tooltip).toContain('+10 力量');
+      expect(tooltip).toContain('永恒珠宝附加效果');
+    } else expect(tooltip).not.toContain('+10 力量');
+    vi.stubGlobal('window', { innerWidth: 390 });
+    mouse(2);
+    expect(Boolean(byId('mobile-attr-choice-str'))).toBe(mode === 'add');
+    expect(content(byId('mobile-node-detail-card'))).toContain('+3 贡品');
+  });
+});

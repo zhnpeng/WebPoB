@@ -99,6 +99,8 @@ interface WebPobState {
   // Character & Tree
   setBuildMeta: (patch: Partial<Pick<Build, 'name' | 'level' | 'classId' | 'ascendancyId' | 'secondaryAscendancyId' | 'activeWeaponSet' | 'bandit' | 'notes'>>) => void;
   togglePassiveNode: (nodeId: number) => void;
+  unallocatePassiveNode: (nodeId: number) => void;
+  setAttributeOverride: (nodeId: number, attr: 'str' | 'dex' | 'int' | null) => void;
   setMasteryEffect: (nodeId: number, effectText: string | null) => void;
   setPassiveNodeOverride: (nodeId: number, override: PassiveNodeOverride | null) => void;
   socketJewel: (nodeId: number, item: Item | null) => void;
@@ -721,6 +723,55 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       commitBuild(next);
     },
 
+    setAttributeOverride: (nodeId, attr) => {
+      const cur = get().build;
+      const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
+      const cid = resolveCanonicalPassiveNodeId(tree, nodeId);
+      if ((cur.tree.attributeOverrides?.[cid] ?? null) === attr) return;
+      const next = { ...cur.tree.attributeOverrides };
+      if (attr === null) delete next[cid];
+      else next[cid] = attr;
+      void commitBuild({ ...cur, tree: { ...cur.tree, attributeOverrides: next } });
+    },
+
+    unallocatePassiveNode: (rawNodeId) => {
+      const cur = get().build;
+      const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
+      if (cur.game === 'poe1' && (rawNodeId >= CLUSTER_NODE_SIGNAL_BIT || POE1_NESTED_PROXY_SOCKET_IDS.has(rawNodeId))) {
+        if (!(cur.tree.clusterNodeIds ?? []).includes(rawNodeId) && !cur.tree.allocatedNodeIds.includes(rawNodeId)) return;
+        const next = toggleClusterSubgraphNode(cur, tree, rawNodeId);
+        if (next !== cur) void commitBuild(next);
+        return;
+      }
+      const canonicalize = (ids: number[]) => [...new Set(ids.map(id => resolveCanonicalPassiveNodeId(tree, id)))];
+      const canonicalCur: Build = { ...cur, tree: { ...cur.tree,
+        allocatedNodeIds: canonicalize(cur.tree.allocatedNodeIds),
+        weaponSet1NodeIds: canonicalize(cur.tree.weaponSet1NodeIds),
+        weaponSet2NodeIds: canonicalize(cur.tree.weaponSet2NodeIds),
+      } };
+      const cid = resolveCanonicalPassiveNodeId(tree, rawNodeId);
+      const startId = tree.classStartNodeIds[cur.classId] ?? canonicalCur.tree.allocatedNodeIds[0] ?? 0;
+      const ascStartId = getAscendancyStartNodeId(tree, cur.ascendancyId);
+      const secondaryAscStartId = cur.game === 'poe1' ? getAscendancyStartNodeId(tree, cur.secondaryAscendancyId) : undefined;
+      const rootIds = [startId, ascStartId, secondaryAscStartId].filter((id): id is number => id !== undefined);
+      if (rootIds.includes(cid)) return;
+      const mode = canonicalCur.tree.allocatedNodeIds.includes(cid) ? 'shared'
+        : canonicalCur.tree.weaponSet1NodeIds.includes(cid) ? 'set1'
+          : canonicalCur.tree.weaponSet2NodeIds.includes(cid) ? 'set2' : null;
+      if (!mode) return;
+      const next = removePassiveNodeWithWeaponSets(tree, canonicalCur.tree, rootIds, cid, mode);
+      const candidate: Build = { ...canonicalCur, tree: { ...canonicalCur.tree, ...next } };
+      const pruned = pruneInvalidJumpNodes(canonicalCur, candidate, tree, rootIds);
+      const withJumpPruned: Build = { ...candidate, tree: { ...candidate.tree, ...pruned } };
+      const finalTree = cur.game === 'poe1' ? pruneDisconnectedClusterSubgraphNodes(withJumpPruned, tree) : withJumpPruned.tree;
+      const allocated = new Set([...finalTree.allocatedNodeIds, ...finalTree.weaponSet1NodeIds, ...finalTree.weaponSet2NodeIds]);
+      const attributeOverrides = { ...finalTree.attributeOverrides };
+      for (const id of Object.keys(attributeOverrides)) {
+        if (!allocated.has(Number(id))) delete attributeOverrides[Number(id)];
+      }
+      void commitBuild({ ...withJumpPruned, tree: { ...finalTree, attributeOverrides } });
+    },
+
     togglePassiveNode: (rawNodeId) => {
       const cur = get().build;
       const mode = get().treePaintMode;
@@ -791,34 +842,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         const targetSet = mode === 'set1' ? set1Set : set2Set;
         const otherSet = mode === 'set1' ? set2Set : set1Set;
         if (targetSet.has(nodeId)) {
-          const next = removePassiveNodeWithWeaponSets(
-            tree,
-            {
-              allocatedNodeIds: baseAlloc,
-              weaponSet1NodeIds: canonicalWs1,
-              weaponSet2NodeIds: canonicalWs2,
-            },
-            rootIds,
-            nodeId,
-            mode,
-          );
-          const candidate: Build = {
-            ...canonicalCur,
-            tree: {
-              ...canonicalCur.tree,
-              allocatedNodeIds: next.allocatedNodeIds,
-              weaponSet1NodeIds: next.weaponSet1NodeIds,
-              weaponSet2NodeIds: next.weaponSet2NodeIds,
-            },
-          };
-          const pruned = pruneInvalidJumpNodes(canonicalCur, candidate, tree, rootIds);
-          commitBuild({
-            ...candidate,
-            tree: {
-              ...candidate.tree,
-              ...pruned,
-            },
-          });
+          get().unallocatePassiveNode(nodeId);
           return;
         } else if (!sharedSet.has(nodeId)) {
           const combined = new Set([...sharedSet, ...targetSet]);
@@ -853,42 +877,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
       // Standard shared allocation / deallocation with multi-root incremental disconnect pruning
       if (sharedSet.has(nodeId)) {
-        const next = removePassiveNodeWithWeaponSets(
-          tree,
-          {
-            allocatedNodeIds: baseAlloc,
-            weaponSet1NodeIds: canonicalWs1,
-            weaponSet2NodeIds: canonicalWs2,
-          },
-          rootIds,
-          nodeId,
-          'shared',
-        );
-        const candidate: Build = {
-          ...canonicalCur,
-          tree: {
-            ...canonicalCur.tree,
-            allocatedNodeIds: next.allocatedNodeIds,
-            weaponSet1NodeIds: next.weaponSet1NodeIds,
-            weaponSet2NodeIds: next.weaponSet2NodeIds,
-          },
-        };
-        const pruned = pruneInvalidJumpNodes(canonicalCur, candidate, tree, rootIds);
-        const withJumpPruned: Build = {
-          ...candidate,
-          tree: {
-            ...candidate.tree,
-            ...pruned,
-          },
-        };
-        const finalTree =
-          cur.game === 'poe1'
-            ? pruneDisconnectedClusterSubgraphNodes(withJumpPruned, tree)
-            : withJumpPruned.tree;
-        commitBuild({
-          ...withJumpPruned,
-          tree: finalTree,
-        });
+        get().unallocatePassiveNode(nodeId);
       } else {
         const effectiveAllocSet =
           cur.game === 'poe2'
@@ -959,6 +948,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           clusterNodeIds: [],
           weaponSet1NodeIds: [],
           weaponSet2NodeIds: [],
+          attributeOverrides: {},
+          masteryEffects: {},
         },
       });
     },
