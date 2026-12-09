@@ -1,0 +1,350 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import type { CompiledGemMod, GemDefinition, Locale } from '@webpob/core';
+import { ModFlag } from '@webpob/core';
+import { createEmptyBuild } from '@webpob/data';
+import { GemEngravingPanel } from '../components/GemEngravingPanel';
+import { GEM_ENGRAVING_NEW_GROUP_ID, GEM_ENGRAVING_TEST_IDS as ids, type GemEngravingPanelProps } from './gemEngravingContract';
+import { buildGemDetailViewModel, groupGemsByOfficialTier, localizeWeaponRequirement, matchesEngravingSubCategory, resolveEngravingCatalogView, toRomanNumeral } from './gemEngravingModel';
+
+// Follow the existing SkillsTab lifecycle harness: execute component handlers and
+// dependency-aware effects in Node without replacing the real search/model code.
+const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as any[], effects: [] as Array<() => void>, dirty: false }));
+vi.mock('react', async original => ({
+  ...await original<typeof import('react')>(),
+  useState: (initial: any) => {
+    const index = hooks.cursor++;
+    if (!(index in hooks.slots)) hooks.slots[index] = typeof initial === 'function' ? initial() : initial;
+    return [hooks.slots[index], (next: any) => {
+      const value = typeof next === 'function' ? next(hooks.slots[index]) : next;
+      if (!Object.is(value, hooks.slots[index])) { hooks.slots[index] = value; hooks.dirty = true; }
+    }];
+  },
+  useRef: (initial: unknown) => {
+    const index = hooks.cursor++;
+    if (!(index in hooks.slots)) hooks.slots[index] = { current: initial };
+    return hooks.slots[index];
+  },
+  useMemo: (factory: () => unknown, deps: unknown[]) => {
+    const index = hooks.cursor++, previous = hooks.slots[index];
+    if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) hooks.slots[index] = { deps, value: factory() };
+    return hooks.slots[index].value;
+  },
+  useEffect: (effect: () => void, deps: unknown[]) => {
+    const index = hooks.cursor++, previous = hooks.slots[index];
+    if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) {
+      hooks.slots[index] = { deps }; hooks.effects.push(effect);
+    }
+  },
+}));
+
+const gem = (id: string, extra: Partial<GemDefinition> = {}): GemDefinition => ({
+  id, game: 'poe2', name: { en: id, zh: `测试${id.replace(/[a-z]/gi, '')}`, zhTw: `測試${id.replace(/[a-z]/gi, '')}` },
+  category: 'active', color: 'blue', tags: ['spell'], stats: [], modFlags: 0, keywordFlags: 0, uncutTier: 1, gemClasses: ['Sorceress'], ...extra,
+});
+const mod = (name: string, value: number, type: CompiledGemMod['type'] = 'INC'): CompiledGemMod => ({ name, value, type, flags: 0, keywordFlags: 0 });
+const ice = gem('Ice Nova', { name: { en: 'Ice Nova', zh: '冰霜新星', zhTw: '冰霜新星' }, uncutTier: 3, baseDamage: { Cold: [10, 20] } });
+const bow = gem('Arrow', { name: { en: 'Arrow', zh: '箭矢', zhTw: '箭矢' }, gemClasses: ['Ranger'], color: 'green', weaponRequirements: 'Bow' });
+const support = gem('Added Cold Support', { name: { en: 'Added Cold Support', zh: '附加冰霜辅助', zhTw: '附加冰冷輔助' }, category: 'support', gemClasses: ['Ranger'] });
+const buff = gem('Spirit Buff', { spiritReservation: 30, isAuraOrBuff: true });
+const catalog = [ice, bow, support, buff];
+const search = (extra: Partial<Parameters<typeof resolveEngravingCatalogView>[0]> = {}) => resolveEngravingCatalogView({ gems: catalog, game: 'poe2', locale: 'en', query: '', buildClassId: 'Sorceress', pinnedClassFilter: null, pinnedSubCategory: null, ...extra });
+
+describe('official gem tier model', () => {
+  it.each([[1, 'I'], [2, 'II'], [3, 'III'], [4, 'IV'], [5, 'V'], [7, 'VII'], [9, 'IX'], [11, 'XI'], [13, 'XIII'], [20, 'XX']] as const)('formats tier %i as %s', (n, expected) => expect(toRomanNumeral(n)).toBe(expected));
+  it('rejects invalid Roman tiers without looping', () => {
+    for (const n of [0, -1, 1.5, Infinity, NaN, 4000]) expect(toRomanNumeral(n)).toBe('');
+  });
+  it('groups PoE 2 in official tier order with granted skills last', () => {
+    const result = groupGemsByOfficialTier([gem('grant', { uncutTier: undefined }), ...[9, 1, 5, 3].map(tier => gem(String(tier), { uncutTier: tier }))], 'poe2', 'en');
+    expect(result.map(group => group.label)).toEqual(['I', 'III', 'V', 'IX', 'SP']);
+    expect(result.at(-1)).toMatchObject({ key: 'granted', title: 'Ascendancy / Item Granted Skills' });
+    expect(groupGemsByOfficialTier([gem('grant', { uncutTier: 0 })], 'poe2', 'zh-CN')[0]?.label).toBe('赋予');
+  });
+  it('snaps PoE 1 quest tiers and retains metadata-free fallback buckets', () => {
+    const result = groupGemsByOfficialTier([1, 13, 30, 70].map(level => gem(String(level), { game: 'poe1', reqLevels: [level, 90] })), 'poe1', 'en');
+    expect(result.map(group => group.label)).toEqual(['Lv.1', 'Lv.12', 'Lv.28', 'Lv.38']);
+    expect(groupGemsByOfficialTier([gem('a'), gem('s', { category: 'support' }), gem('w', { color: 'white' })], 'poe1', 'en').map(group => group.key)).toEqual(['ACT', 'SUP', 'SP']);
+    expect(groupGemsByOfficialTier([gem('low', { reqLevels: [0, 0] }), gem('awakened', { reqLevels: [80, 80] })], 'poe1', 'en').map(group => group.label)).toEqual(['Lv.1', 'Lv.72']);
+    expect(groupGemsByOfficialTier([gem('attributed', { color: 'white', attrWeights: [100, 0, 0] })], 'poe1', 'en')[0]?.key).toBe('ACT');
+  });
+  it('sorts localized names naturally only without a query, never mutating inputs', () => {
+    const gems = [gem('Gem 10'), gem('Gem 2'), gem('Gem 1')];
+    expect(groupGemsByOfficialTier(gems, 'poe2', 'en')[0]?.gems.map(g => g.id)).toEqual(['Gem 1', 'Gem 2', 'Gem 10']);
+    expect(groupGemsByOfficialTier(gems, 'poe2', 'en', 'Gem')[0]?.gems).toEqual(gems);
+    expect(gems[0]?.id).toBe('Gem 10');
+  });
+  it('includes buffs in active and isolates reservation/buff skills in spirit', () => {
+    expect(matchesEngravingSubCategory(buff, 'active')).toBe(true);
+    expect(matchesEngravingSubCategory(buff, 'spirit')).toBe(true);
+    expect(matchesEngravingSubCategory(ice, 'spirit')).toBe(false);
+    expect(matchesEngravingSubCategory(support, 'spirit')).toBe(false);
+    for (const extra of [{ manaReservationPct: 50 }, { manaReservationFlat: 20 }, { isAuraOrBuff: true }]) expect(matchesEngravingSubCategory(gem('buff', extra), 'spirit')).toBe(true);
+    expect(matchesEngravingSubCategory(support, 'all')).toBe(true);
+  });
+});
+
+describe('zero-dead-end search', () => {
+  it('defaults empty search to the current valid class and active skills', () => {
+    expect(search()).toMatchObject({ effectiveClassFilter: 'Sorceress', effectiveSubCategory: 'active' });
+    expect(search().items).toEqual(expect.arrayContaining([ice, buff]));
+    expect(search({ buildClassId: 'invalid' }).effectiveClassFilter).toBe('all');
+    expect(search({ pinnedClassFilter: 'Ranger', pinnedSubCategory: 'support' }).items).toEqual([support]);
+  });
+  it('widens an unpinned class for a cross-class skill', () => {
+    expect(search({ query: 'Arrow' })).toMatchObject({ effectiveClassFilter: 'all', effectiveSubCategory: 'active', items: [bow] });
+  });
+  it('widens both unpinned filters for a support gem in another class', () => {
+    expect(search({ query: 'Added Cold' })).toMatchObject({ effectiveClassFilter: 'all', effectiveSubCategory: 'all', items: [support] });
+    expect(search({ query: 'Added Cold', buildClassId: 'Ranger' }).effectiveSubCategory).toBe('all');
+  });
+  it('does not override explicit pins and exposes recovery counts', () => {
+    expect(search({ query: 'Arrow', pinnedClassFilter: 'Sorceress' })).toMatchObject({ items: [], effectiveClassFilter: 'Sorceress', matchesInAllClasses: 1 });
+    expect(search({ query: 'Added Cold', pinnedSubCategory: 'active' })).toMatchObject({ items: [], effectiveSubCategory: 'active', matchesInAllCategories: 1 });
+    expect(search({ query: 'Added Cold', pinnedClassFilter: 'Sorceress', pinnedSubCategory: 'active' })).toMatchObject({ items: [], matchesInAllClasses: 1, matchesInAllCategories: 1 });
+  });
+  it('retains relevant class/category defaults when they already have matches', () => {
+    expect(search({ query: 'Ice' })).toMatchObject({ effectiveClassFilter: 'Sorceress', effectiveSubCategory: 'active', items: [ice] });
+    expect(search({ query: 'nothing' })).toMatchObject({ items: [], matchesInAllClasses: 0, matchesInAllCategories: 0 });
+  });
+  it('counts all class matches without truncation and excludes the other game', () => {
+    const gems = Array.from({ length: 120 }, (_, i) => gem(`Skill ${i}`));
+    const result = search({ gems: [...gems, gem('other', { game: 'poe1' })] });
+    expect(result.items).toHaveLength(120);
+    expect(result.classCounts.Sorceress).toBe(120);
+  });
+});
+
+describe('localized official skill detail', () => {
+  const rich = gem('Rich', {
+    description: { en: 'Deals [ColdDamage|Cold Damage] with [Ice].', zh: '造成[ColdDamage|冰霜伤害]并产生[冰晶]。', zhTw: '造成[ColdDamage|冰冷傷害]並產生[冰晶]。' },
+    reqLevels: [1, 70], attrWeights: [0, 50, 50], weaponRequirements: 'Spear, Quarterstaff', castTime: 0.7, attackSpeedMultiplier: 0.85, cooldown: 8, baseCritChance: 7,
+    manaCost: 20, attackDamageMultiplierPct: 100, damageEffectivenessPct: 100, baseDamage: { Cold: [10, 20] },
+    levelScaling: { 10: { manaCost: 13, attackDamageMultiplierPct: 185, damageEffectivenessPct: 150, baseDamage: { Cold: [131, 196] }, skillData: { cooldown: 6 }, compiledMods: [mod('Damage', 25)] } },
+    qualityStats: [{ template: '{v}% increased Damage', perQuality: 0.5 }],
+  });
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('uses level-scaled metadata and strips inline markup in %s', locale => {
+    const detail = buildGemDetailViewModel(rich, 10, 20, locale);
+    expect(detail.costLine).toContain('13');
+    expect(detail.timingLines.join(' ')).toContain('0.70');
+    expect(detail.timingLines.join(' ')).toContain('85%');
+    expect(detail.timingLines.join(' ')).toContain('6.00');
+    expect(detail.scalingLines.join(' ')).toContain('185%');
+    expect(detail.scalingLines.join(' ')).toContain('150%');
+    expect(detail.scalingLines.join(' ')).toContain('7.00%');
+    expect(detail.requirementLine).toContain('34');
+    expect(detail.statLines.join(' ')).toContain('131');
+    expect(detail.statLines.join(' ')).toContain('196');
+    expect(detail.qualityLines.join(' ')).toContain('10');
+    expect(JSON.stringify(detail)).not.toMatch(/\[[^\]]*\|/);
+    if (locale !== 'en') {
+      expect(detail.description).toMatch(/[\u4e00-\u9fff]/);
+      expect(detail.requirementLine).not.toMatch(/Spear|Quarterstaff/);
+      expect(detail.statLines.join(' ')).not.toMatch(/[a-z]/i);
+      expect(detail.qualityLines.join(' ')).not.toMatch(/[a-z]/i);
+    }
+  });
+  it('uses instant casts, flat reservations, support multipliers, and endpoint level requirements', () => {
+    expect(buildGemDetailViewModel(gem('instant', { castTime: 0 }), 1, 0, 'en').timingLines).toEqual(['Cast Time: Instant']);
+    expect(buildGemDetailViewModel(gem('mana', { manaReservationPct: 50 }), 1, 0, 'en').costLine).toBe('50% Mana');
+    expect(buildGemDetailViewModel(gem('flat', { manaReservationFlat: 12 }), 1, 0, 'zh-CN').costLine).toBe('12 魔力');
+    expect(buildGemDetailViewModel(buff, 1, 0, 'en').costLine).toBe('30 Spirit');
+    expect(buildGemDetailViewModel({ ...support, skillData: { supportCostMultiplier: 120 } }, 1, 0, 'en').costLine).toContain('120%');
+    expect(buildGemDetailViewModel({ ...support, skillData: { supportCostMultiplier: 1.2 } }, 1, 0, 'en').costLine).toContain('120%');
+    expect(buildGemDetailViewModel(rich, 1, 0, 'en').requirementLine).toContain('Level 1');
+    expect(buildGemDetailViewModel(rich, 30, 0, 'en').requirementLine).toContain('Level 70');
+    expect(buildGemDetailViewModel(gem('unknown'), 20, 0, 'en').requirementLine).toBeNull();
+  });
+  it('prefers localized descriptions, converts traditional fallback, and hides English-only descriptions', () => {
+    const fallback = gem('fallback', { description: { en: '[Key|Damage]', zh: 'English only', zhTw: '[Key|造成傷害]' } });
+    expect(buildGemDetailViewModel(fallback, 1, 0, 'zh-CN').description).toBe('造成伤害');
+    expect(buildGemDetailViewModel(fallback, 1, 0, 'zh-TW').description).toBe('造成傷害');
+    expect(buildGemDetailViewModel({ ...fallback, description: { en: 'English only', zh: 'English only' } }, 1, 0, 'zh-CN').description).toBeNull();
+  });
+  it.each(['zh-CN', 'zh-TW'] as const)('never exposes raw weapon strings in %s', locale => {
+    for (const weapon of ['Spear', 'Bow', 'Quarterstaff', 'Crossbow', 'Talisman', 'One Hand Mace, Two Hand Mace', 'Mace', 'Shield', 'Buckler', 'Sceptre', 'Wand', 'Staff', 'Sword', 'Axe', 'Dagger', 'Claw', 'Flail', 'Unarmed', 'Martial Weapon', 'Any non-Talisman Martial Weapon', 'Unknown Weapon']) {
+      expect(localizeWeaponRequirement(weapon, locale)).toMatch(/[\u4e00-\u9fff]/);
+      expect(localizeWeaponRequirement(weapon, locale)).not.toMatch(/[a-z]/i);
+    }
+  });
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('synthesizes structured mechanics with correct signs and scope in %s', locale => {
+    const names = ['Damage', 'PhysicalDamage', 'FireDamage', 'ColdDamage', 'LightningDamage', 'ChaosDamage', 'Speed', 'CastSpeed', 'AreaOfEffect', 'AreaOfEffectRadius', 'Duration', 'ProjectileCount', 'ChainCountMax', 'PierceCount', 'CritChance', 'CritMultiplier', 'EnemyFreezeBuildup', 'EnemyShockMagnitude', 'EnemyIgniteChance', 'BleedChance', 'PoisonChance', 'MoreDamage'];
+    const detail = buildGemDetailViewModel(gem('structured', { compiledMods: [...names.map(name => mod(name, 20)), mod('Damage', -15, 'MORE'), mod('ProjectileCount', 2, 'BASE'), { ...mod('Damage', 7), target: 'minion', tags: [{ type: 'Condition', var: 'FullLife' }] }], minionBase: { physicalMin: 10, physicalMax: 20, attacksPerSecond: 1.5, critChance: 5, critMultiplier: 150, baseLimit: 3 } }), 1, 0, locale);
+    expect(detail.statLines.length).toBeGreaterThanOrEqual(names.length + 5);
+    expect(detail.statLines.join(' ')).toContain('15%');
+    expect(detail.statLines.join(' ')).toContain('+2');
+    if (locale !== 'en') expect(detail.statLines.join(' ')).not.toMatch(/[a-z]/i);
+    else expect(detail.statLines.join(' ')).toContain('15% less Damage');
+  });
+  it('honors statsZh and exact-level stats without appending stale level-20 values', () => {
+    const localized = gem('local', { stats: ['Unknown English mechanic'], statsZh: ['造成[Key|冰霜伤害]'], statsZhTw: ['造成[Key|冰冷傷害]'] });
+    expect(buildGemDetailViewModel(localized, 20, 0, 'zh-CN').statLines).toEqual(['造成冰霜伤害']);
+    expect(buildGemDetailViewModel(localized, 20, 0, 'zh-TW').statLines).toEqual(['造成冰冷傷害']);
+    const exact = { ...localized, levelScaling: { 1: { stats: ['5% increased Damage'] } } };
+    expect(buildGemDetailViewModel(exact, 1, 0, 'en').statLines).toEqual(['5% increased Damage']);
+    expect(buildGemDetailViewModel(exact, 1, 0, 'zh-CN').statLines.join(' ')).toContain('5');
+  });
+  it('uses level compiled mods and refuses untranslated stat/quality lines', () => {
+    const compact = gem('compact', { stats: ['Unrecognized English mechanic'], compiledMods: [mod('Damage', 99)], levelScaling: { 1: { compiledMods: [mod('Damage', 12)] } }, qualityStats: [{ template: 'Unrecognized {v} English mechanic', perQuality: 0.5 }] });
+    const detail = buildGemDetailViewModel(compact, 1, 20, 'zh-CN');
+    expect(detail.statLines.join(' ')).toContain('12');
+    expect(detail.statLines.join(' ')).not.toContain('99');
+    expect(detail.statLines.join(' ')).not.toMatch(/[a-z]/i);
+    expect(detail.qualityLines).toEqual([]);
+  });
+  it('formats fractional quality below one and omits bonuses at zero quality', () => {
+    const quality = gem('quality', { qualityStats: [{ template: '{v}% increased Damage', perQuality: 0.02 }] });
+    expect(buildGemDetailViewModel(quality, 1, 20, 'en').qualityLines).toEqual(['0.4% increased Damage']);
+    expect(buildGemDetailViewModel(quality, 1, 0, 'en').qualityLines).toEqual([]);
+  });
+  it('preserves attack-only versus cast-only speed modifier scope', () => {
+    const scoped = gem('scoped', { compiledMods: [
+      { ...mod('Speed', 10), flags: ModFlag.Attack },
+      { ...mod('Speed', 15), flags: ModFlag.Cast },
+    ] });
+    expect(buildGemDetailViewModel(scoped, 20, 0, 'en').statLines).toEqual(['10% increased Attack Speed', '15% increased Cast Speed']);
+  });
+});
+
+let props: GemEngravingPanelProps;
+let rendered: ReactElement;
+function render(flushEffects = true) {
+  let iterations = 0;
+  do {
+    if (++iterations > 15) throw new Error('Component failed to settle');
+    hooks.cursor = 0; hooks.dirty = false;
+    rendered = GemEngravingPanel(props);
+    if (!flushEffects) break;
+    for (const effect of hooks.effects.splice(0)) effect();
+  } while (hooks.dirty);
+}
+function elements(node: any): any[] {
+  if (!node || typeof node !== 'object') return [];
+  if (Array.isArray(node)) return node.flatMap(elements);
+  return [node, ...elements(node.props?.children)];
+}
+function text(node: any): string {
+  if (Array.isArray(node)) return node.map(text).join(' ');
+  if (node && typeof node === 'object') return text(node.props?.children);
+  return typeof node === 'string' || typeof node === 'number' ? String(node) : '';
+}
+const byId = (id: string) => elements(rendered).find(node => node.props?.['data-testid'] === id);
+const tiles = () => elements(rendered).filter(node => node.props?.['data-testid'] === ids.gemTile);
+function click(id: string) { byId(id).props.onClick(); render(); }
+function chooseGem(id: string) { tiles().find(node => node.props['data-gem-id'] === id).props.onClick(); render(); }
+
+beforeEach(() => {
+  hooks.cursor = 0; hooks.slots = []; hooks.effects = []; hooks.dirty = false;
+  vi.clearAllMocks();
+  const build = createEmptyBuild('poe2');
+  build.classId = 'Sorceress';
+  build.skills = [{ id: 'main', label: 'Main skill', enabled: true, gems: [] }, { id: 'second', label: 'Second skill', enabled: true, gems: [] }];
+  build.mainSkillGroupId = 'main';
+  props = { build, gemsCatalog: catalog, locale: 'en', query: '', onQueryChange: vi.fn(next => { props = { ...props, query: next }; }), onEquipGem: vi.fn(), onClose: vi.fn() };
+});
+
+describe('GemEngravingPanel interactions', () => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as Locale[])('renders responsive tier grid, current class, category and card in %s', locale => {
+    props.locale = locale; render();
+    expect(byId(ids.panel).props.className).toContain('max-w-full');
+    expect(byId(ids.classBar).props.className).toContain('flex-wrap');
+    expect(byId(ids.tierGrid).props.className).toContain('lg:col-span-7');
+    expect(byId(ids.detailCard).props.className).toContain('lg:col-span-5');
+    expect(byId(`${ids.classPillPrefix}Sorceress`).props['data-current-class']).toBe('true');
+    expect(byId(`${ids.classPillPrefix}Sorceress`).props['aria-pressed']).toBe(true);
+    expect(byId(`${ids.categoryPillPrefix}active`).props['aria-pressed']).toBe(true);
+    expect(tiles()).toHaveLength(2);
+  });
+  it('updates detail on tile click and equips an active gem with edited level/quality', () => {
+    render(); chooseGem(ice.id);
+    expect(byId(ids.detailCard).props['data-gem-id']).toBe(ice.id);
+    byId(ids.detailLevelInput).props.onChange({ target: { value: '10' } }); render();
+    click(ids.detailQualityToggle);
+    expect(byId(ids.targetGroupSelect).props.value).toBe(GEM_ENGRAVING_NEW_GROUP_ID);
+    click(ids.equipBtn);
+    expect(props.onEquipGem).toHaveBeenLastCalledWith({ gem: ice, level: 10, quality: 20, targetGroupId: '__new__' });
+    click(ids.detailQualityToggle);
+    expect(byId(ids.detailQualityToggle).props['aria-pressed']).toBe(false);
+  });
+  it('defaults supports to the main group and submits explicit group selection', () => {
+    props.query = 'Added Cold'; render();
+    expect(byId(ids.detailCard).props['data-gem-id']).toBe(support.id);
+    expect(byId(ids.targetGroupSelect).props.value).toBe('main');
+    byId(ids.targetGroupSelect).props.onChange({ target: { value: 'second' } }); render(); click(ids.equipBtn);
+    expect(props.onEquipGem).toHaveBeenLastCalledWith({ gem: support, level: 20, quality: 0, targetGroupId: 'second' });
+  });
+  it('recovers pinned class/category dead ends with one click', () => {
+    render(); click(`${ids.classPillPrefix}Sorceress`); click(`${ids.categoryPillPrefix}active`);
+    props.query = 'Added Cold'; render();
+    expect(tiles()).toHaveLength(0);
+    expect(byId(ids.resetClassBtn)).toBeDefined();
+    expect(byId(ids.resetCategoryBtn)).toBeDefined();
+    click(ids.resetCategoryBtn);
+    expect(tiles()).toHaveLength(1);
+    expect(byId(ids.detailCard).props['data-gem-id']).toBe(support.id);
+  });
+  it('honors inspect nonce, clears hiding search, and retains requested preview/group', () => {
+    props.query = 'Ice'; render();
+    props.inspectTarget = { gemId: support.id, nonce: 1, level: 12, quality: 20, targetGroupId: 'second' }; render();
+    expect(props.onQueryChange).toHaveBeenCalledWith('');
+    expect(byId(ids.detailCard).props['data-gem-id']).toBe(support.id);
+    expect(byId(ids.detailLevelInput).props.value).toBe(12);
+    expect(byId(ids.targetGroupSelect).props.value).toBe('second');
+    click(ids.equipBtn);
+    expect(props.onEquipGem).toHaveBeenLastCalledWith({ gem: support, level: 12, quality: 20, targetGroupId: 'second' });
+    props.inspectTarget = { gemId: ice.id, nonce: 2, level: 5 }; render();
+    expect(byId(ids.detailCard).props['data-gem-id']).toBe(ice.id);
+    expect(byId(ids.detailLevelInput).props.value).toBe(5);
+  });
+  it('waits for inspection hydration and does not reset edits on catalog rerenders', () => {
+    props.gemsCatalog = []; props.inspectTarget = { gemId: ice.id, nonce: 1, level: 5 }; render();
+    expect(byId(ids.equipBtn)).toBeUndefined();
+    props.gemsCatalog = catalog; render();
+    expect(byId(ids.detailLevelInput).props.value).toBe(5);
+    byId(ids.detailLevelInput).props.onChange({ target: { value: '8' } }); render();
+    props.gemsCatalog = [...catalog]; render();
+    expect(byId(ids.detailLevelInput).props.value).toBe(8);
+  });
+  it('scrolls the selected inspection tile into view after the request settles', () => {
+    render();
+    props.inspectTarget = { gemId: ice.id, nonce: 1 }; render(false);
+    for (const effect of hooks.effects.splice(0)) effect();
+    render(false);
+    const selected = tiles().find(node => node.props['data-gem-id'] === ice.id);
+    const scrollIntoView = vi.fn();
+    selected.props.ref.current = { scrollIntoView };
+    for (const effect of hooks.effects.splice(0)) effect();
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+  });
+  it('resets pins and selection synchronously when changing game, even with shared class IDs', () => {
+    render(); click(`${ids.classPillPrefix}Ranger`); chooseGem(bow.id);
+    const poe1 = gem('PoE 1 skill', { game: 'poe1', gemClasses: ['Witch'], reqLevels: [12, 70] });
+    props = { ...props, build: { ...props.build, game: 'poe1', classId: 'Witch' }, gemsCatalog: [...catalog, poe1] };
+    render(false);
+    expect(byId(`${ids.classPillPrefix}Witch`).props['aria-pressed']).toBe(true);
+    expect(byId(ids.detailCard).props['data-gem-id']).toBe(poe1.id);
+    render(); click(ids.equipBtn);
+    expect(props.onEquipGem).toHaveBeenLastCalledWith(expect.objectContaining({ gem: poe1 }));
+  });
+  it('clamps numeric previews, recovers deleted targets, and closes', () => {
+    props.query = 'Added Cold'; render();
+    for (const [input, expected] of [['99', 30], ['-1', 1], ['', 1], ['2.9', 2]] as const) {
+      byId(ids.detailLevelInput).props.onChange({ target: { value: input } }); render();
+      expect(byId(ids.detailLevelInput).props.value).toBe(expected);
+    }
+    props.build = { ...props.build, skills: props.build.skills.filter(group => group.id === 'second') }; render();
+    expect(byId(ids.targetGroupSelect).props.value).toBe('second');
+    props.build = { ...props.build, skills: [] }; render();
+    expect(byId(ids.targetGroupSelect).props.value).toBe('__new__');
+    click(ids.closeBtn); expect(props.onClose).toHaveBeenCalledOnce();
+  });
+  it('renders localized description, stats and named quality controls', () => {
+    props.locale = 'zh-CN';
+    props.gemsCatalog = [gem('described', { description: { en: 'A skill', zh: '[Key|造成伤害]' }, compiledMods: [mod('Damage', 25)] })];
+    render();
+    expect(text(byId(ids.detailDescription))).toBe('造成伤害');
+    expect(text(byId(ids.detailStats))).toContain('25%');
+    expect(text(byId(ids.detailStats))).not.toMatch(/[a-z]/i);
+    expect(text(byId(ids.detailQualityToggle))).toContain('品质');
+  });
+});
