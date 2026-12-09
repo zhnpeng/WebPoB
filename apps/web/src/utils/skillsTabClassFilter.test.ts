@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
-import type { GemDefinition, Locale } from '@webpob/core';
+import type { Build, GemDefinition, Locale } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
 import { uiText } from '@webpob/i18n';
 import { GemSearchPicker, SkillsTab } from '../components/SkillsTab';
+import { GemEngravingPanel } from '../components/GemEngravingPanel';
+import { GEM_ENGRAVING_NEW_GROUP_ID, GEM_ENGRAVING_TEST_IDS, type GemEngravingPanelProps } from './gemEngravingContract';
 import { searchGemsCatalog } from './gemSearch';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
@@ -40,8 +42,16 @@ vi.mock('react', async original => ({
     }
   },
 }));
-vi.mock('../workers/calcWorkerClient', () => ({ calculateBatchInWorker: vi.fn(), rankSupportGemsInWorker: vi.fn() }));
-const store = { build: createEmptyBuild('poe2'), locale: 'en' as Locale, calc: createEmptyCalcOutput(createEmptyBuild('poe2')), treeRevision: 0 };
+vi.mock('../workers/calcWorkerClient', () => ({ calculateBatchInWorker: vi.fn(async () => ({})), rankSupportGemsInWorker: vi.fn(async () => []) }));
+vi.mock('@webpob/data', async original => ({
+  ...await original<typeof import('@webpob/data')>(),
+  getGemsForGame: () => props.gemsCatalog,
+}));
+const store = {
+  build: createEmptyBuild('poe2'), locale: 'en' as Locale,
+  calc: createEmptyCalcOutput(createEmptyBuild('poe2')), treeRevision: 0,
+  transformBuild: vi.fn((transform: (build: Build) => Build) => { store.build = transform(store.build); }),
+};
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => store }));
 
 // Contract fixtures isolate UI behavior from the parallel search-engine track.
@@ -86,6 +96,20 @@ function text(node: any): string {
 const byId = (id: string) => elements(rendered).find(node => node.props['data-testid'] === id);
 function click(id: string) { byId(id).props.onClick(); render(); }
 function open() { render(); byId('gem-picker-input').props.onFocus(); render(); }
+function renderSkillsTab() {
+  do {
+    hooks.cursor = 0; hooks.dirty = false;
+    rendered = SkillsTab();
+    for (const effect of hooks.effects.splice(0)) effect();
+  } while (hooks.dirty);
+}
+const engravingPanel = () => elements(rendered).find(node => node.type === GemEngravingPanel);
+const engravingProps = (): GemEngravingPanelProps => engravingPanel().props;
+function openEngraving() {
+  renderSkillsTab();
+  byId(GEM_ENGRAVING_TEST_IDS.topSearchInput).props.onFocus();
+  renderSkillsTab();
+}
 
 beforeEach(() => {
   for (const slot of hooks.slots) slot?.cleanup?.();
@@ -95,8 +119,11 @@ beforeEach(() => {
   const build = createEmptyBuild('poe2');
   build.classId = 'Sorceress';
   const gem = { id: 'synthetic', game: 'poe2', name: { en: 'Test skill', zh: '测试技能', zhTw: '測試技能' },
-    category: 'active', color: 'blue', tags: [], uncutTier: 3 } as unknown as GemDefinition;
+    category: 'active', color: 'blue', tags: [], stats: [], uncutTier: 3 } as unknown as GemDefinition;
   props = { build, groupId: '1', gemsCatalog: [gem], locale: 'en', globalQuery: '', hasActiveGem: false, socketedSupports: [], onAddOrReplaceGem: vi.fn() };
+  store.build = { ...build, skills: [], mainSkillGroupId: '' };
+  store.locale = 'en';
+  store.calc = createEmptyCalcOutput(store.build);
 });
 
 describe('SkillsTab class filter UI', () => {
@@ -152,7 +179,7 @@ describe('SkillsTab class filter UI', () => {
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders localized %s placeholders, badges and empty recovery', locale => {
     props.locale = locale; open();
     expect(byId('gem-picker-input').props.placeholder).toBe(uiText(locale,
-      '+ 搜索主动 / 辅助技能（名称 / 职业 / 标签）...', '+ Search active / support gems (name / class / tag)...', '+ 搜尋主動 / 輔助技能（名稱 / 職業 / 標籤）...'));
+      '+ 选择主动技能（名称 / 职业 / 标签）...', '+ Select active skill gem (name / class / tag)...', '+ 選擇主動技能（名稱 / 職業 / 標籤）...'));
     expect(byId('gem-picker-class-Sorceress').props.title).toContain(uiText(locale, '当前构筑职业', 'Current build class', '目前構築職業'));
     expect(text(byId('gem-picker-archetype-badge'))).toBe(`T3 · ${uiText(locale, '长矛', 'Spear', '長矛')}`);
     expect(byId('gem-picker-archetype-badge').props.className).toContain('max-w-full');
@@ -175,10 +202,122 @@ describe('SkillsTab class filter UI', () => {
     expect(byId('gem-picker-archetype-badge')).toBeUndefined();
   });
 
-  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders the global filter placeholder in %s', locale => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('defaults to supports with an active gem and renders the %s support placeholder', locale => {
+    props = { ...props, locale, hasActiveGem: true };
+    open();
+    expect(searchGemsCatalog).toHaveBeenLastCalledWith(props.gemsCatalog, '', expect.objectContaining({ category: 'support' }));
+    expect(byId('gem-picker-input').props.placeholder).toBe(uiText(locale,
+      '+ 搜索并添加辅助宝石（名称 / 流派 / 标签）...', '+ Search & add support gems (name / class / tag)...', '+ 搜尋並新增輔助寶石（名稱 / 流派 / 標籤）...'));
+  });
+
+  it('switches categories when active gems are added or removed while retaining manual tabs otherwise', () => {
+    open();
+    props.hasActiveGem = true; render();
+    expect(searchGemsCatalog).toHaveBeenLastCalledWith(props.gemsCatalog, '', expect.objectContaining({ category: 'support' }));
+    const allTab = byId('gem-picker-category-all');
+    expect(allTab).toBeDefined();
+    allTab.props.onClick(); render();
+    props.globalQuery = 'test'; render();
+    expect(searchGemsCatalog).toHaveBeenLastCalledWith(props.gemsCatalog, 'test', expect.objectContaining({ category: 'all' }));
+    props.hasActiveGem = false; render();
+    expect(searchGemsCatalog).toHaveBeenLastCalledWith(props.gemsCatalog, 'test', expect.objectContaining({ category: 'active' }));
+  });
+
+  it('switches to supports immediately after picking an active gem', () => {
+    open(); click('gem-picker-option');
+    expect(props.onAddOrReplaceGem).toHaveBeenCalledWith(props.gemsCatalog[0], undefined);
+    expect(searchGemsCatalog).toHaveBeenLastCalledWith(props.gemsCatalog, '', expect.objectContaining({ category: 'support' }));
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders the catalog search placeholder in %s', locale => {
     store.locale = locale;
-    rendered = SkillsTab();
-    expect(elements(rendered).some(node => node.props.placeholder === uiText(locale,
-      '全局预过滤宝石（名称 / 职业 / 标签）...', 'Global gem filter (name / class / tag)...', '全域預過濾寶石（名稱 / 職業 / 標籤）...'))).toBe(true);
+    renderSkillsTab();
+    expect(byId(GEM_ENGRAVING_TEST_IDS.topSearchInput).props.placeholder).toBe(uiText(locale,
+      '搜索或按职业浏览技能宝石（名称 / 职业 / 标签）...', 'Search or browse skill gems by class (name / class / tag)...', '搜尋或按職業瀏覽技能寶石（名稱 / 職業 / 標籤）...'));
+    expect(text(byId(GEM_ENGRAVING_TEST_IDS.toggleBtn))).toContain(uiText(locale, '技能图鉴', 'Skill Catalog', '技能圖鑑'));
+  });
+
+  it('opens on focus or typing, synchronizes the controlled query, and closes on Escape or panel close', () => {
+    renderSkillsTab();
+    expect(engravingPanel()).toBeUndefined();
+    openEngraving();
+    expect(engravingPanel()).toBeDefined();
+    expect(byId(GEM_ENGRAVING_TEST_IDS.toggleBtn).props['aria-expanded']).toBe(true);
+    engravingProps().onClose(); renderSkillsTab();
+    expect(engravingPanel()).toBeUndefined();
+    byId(GEM_ENGRAVING_TEST_IDS.topSearchInput).props.onChange({ target: { value: 'Arc' } }); renderSkillsTab();
+    expect(engravingProps().query).toBe('Arc');
+    engravingProps().onQueryChange('Spark'); renderSkillsTab();
+    expect(byId(GEM_ENGRAVING_TEST_IDS.topSearchInput).props.value).toBe('Spark');
+    const blur = vi.fn();
+    byId(GEM_ENGRAVING_TEST_IDS.topSearchInput).props.onKeyDown({ key: 'Escape', currentTarget: { blur } }); renderSkillsTab();
+    expect(blur).toHaveBeenCalledOnce();
+    expect(engravingPanel()).toBeUndefined();
+  });
+
+  it('toggles the panel from the catalog button', () => {
+    renderSkillsTab();
+    byId(GEM_ENGRAVING_TEST_IDS.toggleBtn).props.onClick(); renderSkillsTab();
+    expect(engravingPanel()).toBeDefined();
+    byId(GEM_ENGRAVING_TEST_IDS.toggleBtn).props.onClick(); renderSkillsTab();
+    expect(engravingPanel()).toBeUndefined();
+    expect(byId(GEM_ENGRAVING_TEST_IDS.toggleBtn).props['aria-expanded']).toBe(false);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('inspects a socketed %s gem with its level, quality and group', game => {
+    props.gemsCatalog[0] = { ...props.gemsCatalog[0]!, game };
+    store.build = { ...store.build, game, skills: [{ id: 'existing', label: 'Main', enabled: true,
+      gems: [{ instanceId: 'socketed', gemId: 'synthetic', level: 17, quality: 12, enabled: true }] }] };
+    renderSkillsTab();
+    const button = byId(GEM_ENGRAVING_TEST_IDS.inspectSocketedBtn);
+    expect(button.props['data-gem-id']).toBe('synthetic');
+    button.props.onClick(); renderSkillsTab();
+    expect(engravingProps().inspectTarget).toEqual({ gemId: 'synthetic', level: 17, quality: 12, targetGroupId: 'existing', nonce: expect.any(Number) });
+  });
+
+  it.each(['poe1', 'poe2'] as const)('equips a new %s group, appends to an existing group, and preserves the main skill', game => {
+    store.build = { ...store.build, game };
+    store.locale = 'zh-CN';
+    openEngraving();
+    const gem = { ...props.gemsCatalog[0]!, game };
+    engravingProps().onEquipGem({ gem, level: 18, quality: 20, targetGroupId: GEM_ENGRAVING_NEW_GROUP_ID }); renderSkillsTab();
+    const group = store.build.skills[0]!;
+    expect(group).toMatchObject({ label: '测试技能', enabled: true, includeInFullDps: false,
+      gems: [{ gemId: gem.id, level: 18, quality: 20, enabled: true }] });
+    expect(store.build.mainSkillGroupId).toBe(group.id);
+    engravingProps().onEquipGem({ gem, level: 7, quality: 5, targetGroupId: group.id }); renderSkillsTab();
+    expect(store.build.skills).toHaveLength(1);
+    expect(store.build.skills[0]!.gems[1]).toMatchObject({ gemId: gem.id, level: 7, quality: 5, enabled: true });
+    expect(store.build.skills[0]!.gems[1]!.instanceId).not.toBe(group.gems[0]!.instanceId);
+    expect(group.gems).toHaveLength(1);
+    engravingProps().onEquipGem({ gem, level: 1, quality: 0, targetGroupId: GEM_ENGRAVING_NEW_GROUP_ID }); renderSkillsTab();
+    expect(store.build.skills).toHaveLength(2);
+    expect(store.build.mainSkillGroupId).toBe(group.id);
+  });
+
+  it('uses the latest build when the target group disappeared before equip', () => {
+    store.build.skills = [{ id: 'removed', label: 'Old', enabled: true, gems: [] }];
+    openEngraving();
+    const equip = engravingProps().onEquipGem;
+    store.build = { ...store.build, skills: [], mainSkillGroupId: 'removed' };
+    equip({ gem: props.gemsCatalog[0]!, level: 1, quality: 0, targetGroupId: 'removed' });
+    expect(store.build.skills).toHaveLength(1);
+    expect(store.build.mainSkillGroupId).toBe(store.build.skills[0]!.id);
+    expect(store.build.mainSkillGroupId).not.toBe('removed');
+  });
+
+  it.each([
+    { label: 'Empty group', empty: true, category: 'active', expected: '测试技能' },
+    { label: '', empty: false, category: 'active', expected: '测试技能' },
+    { label: 'Custom label', empty: false, category: 'active', expected: 'Custom label' },
+    { label: 'Support group', empty: true, category: 'support', expected: 'Support group' },
+  ] as const)('sets an appropriate existing group label: $label / $category', ({ label, empty, category, expected }) => {
+    store.locale = 'zh-CN';
+    store.build.skills = [{ id: 'existing', label, enabled: true, gems: empty ? [] : [
+      { instanceId: 'old', gemId: 'synthetic', enabled: true, level: 1, quality: 0 },
+    ] }];
+    openEngraving();
+    engravingProps().onEquipGem({ gem: { ...props.gemsCatalog[0]!, category }, level: 1, quality: 0, targetGroupId: 'existing' });
+    expect(store.build.skills[0]!.label).toBe(expected);
   });
 });

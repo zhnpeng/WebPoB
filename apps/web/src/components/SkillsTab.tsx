@@ -3,6 +3,7 @@ import { resolveSkillGemQualityBadge } from '../utils/skillGemQuality';
 import {
   ArrowLeftRight,
   ArrowUpDown,
+  BookOpen,
   ChevronDown,
   Copy,
   Gauge,
@@ -21,6 +22,7 @@ import type {
   GemDefinition,
   GemInstance,
   Locale,
+  SkillGroup,
   WeaponSetId,
 } from '@webpob/core';
 import { getGemsForGame, getRuleset, type SpectreCompanionRole } from '@webpob/data';
@@ -58,6 +60,13 @@ import {
 } from '../utils/skillsDpsAndSpectre';
 import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
 import { GemIcon } from './GemIcon';
+import { GemEngravingPanel } from './GemEngravingPanel';
+import {
+  GEM_ENGRAVING_NEW_GROUP_ID,
+  GEM_ENGRAVING_TEST_IDS,
+  type GemEngravingEquipPayload,
+  type GemEngravingInspectTarget,
+} from '../utils/gemEngravingContract';
 import { Poe1AnimateGuardianPanel } from './Poe1AnimateGuardianPanel';
 import { calculateBatchInWorker, rankSupportGemsInWorker } from '../workers/calcWorkerClient';
 
@@ -403,7 +412,14 @@ export function GemSearchPicker({
 }: GemSearchPickerProps) {
   const [open, setOpen] = useState(false);
   const [localQuery, setLocalQuery] = useState('');
-  const [category, setCategory] = useState<GemCategoryFilter>(hasActiveGem ? 'all' : 'active');
+  const [category, setCategory] = useState<GemCategoryFilter>(hasActiveGem ? 'support' : 'active');
+  const prevHasActiveGem = useRef(hasActiveGem);
+  useEffect(() => {
+    if (prevHasActiveGem.current !== hasActiveGem) {
+      setCategory(hasActiveGem ? 'support' : 'active');
+      prevHasActiveGem.current = hasActiveGem;
+    }
+  }, [hasActiveGem]);
   const [classFilter, setClassFilter] = useState<GemClassFilterId>('all');
   const [sortByDps, setSortByDps] = useState(false);
   const [replaceInstanceId, setReplaceInstanceId] = useState('');
@@ -495,7 +511,7 @@ export function GemSearchPicker({
     onAddOrReplaceGem(gem, replaceTarget);
     setLocalQuery('');
     if (gem.category === 'active' && category === 'active') {
-      setCategory('all');
+      setCategory('support');
     }
     setOpen(false);
   };
@@ -534,11 +550,16 @@ export function GemSearchPicker({
               if (picked) handlePick(picked.gem);
             }
           }}
-          placeholder={uiText(
+          placeholder={hasActiveGem ? uiText(
             locale,
-            '+ 搜索主动 / 辅助技能（名称 / 职业 / 标签）...',
-            '+ Search active / support gems (name / class / tag)...',
-            '+ 搜尋主動 / 輔助技能（名稱 / 職業 / 標籤）...',
+            '+ 搜索并添加辅助宝石（名称 / 流派 / 标签）...',
+            '+ Search & add support gems (name / class / tag)...',
+            '+ 搜尋並新增輔助寶石（名稱 / 流派 / 標籤）...',
+          ) : uiText(
+            locale,
+            '+ 选择主动技能（名称 / 职业 / 标签）...',
+            '+ Select active skill gem (name / class / tag)...',
+            '+ 選擇主動技能（名稱 / 職業 / 標籤）...',
           )}
           className="pob-input w-full min-w-0 rounded pl-8 pr-12 py-1.5 text-xs"
         />
@@ -634,6 +655,8 @@ export function GemSearchPicker({
                   <button
                     key={tab.id}
                     type="button"
+                    data-testid={`gem-picker-category-${tab.id}`}
+                    aria-pressed={category === tab.id}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setCategory(tab.id)}
                     className={`px-2 py-0.5 rounded text-[11px] font-medium transition cursor-pointer ${
@@ -906,6 +929,8 @@ export function SkillsTab() {
   );
 
   const [gemSearch, setGemSearch] = useState('');
+  const [engravingOpen, setEngravingOpen] = useState(false);
+  const [inspectTarget, setInspectTarget] = useState<GemEngravingInspectTarget | null>(null);
   const [optimizerGroupId, setOptimizerGroupId] = useState<string | null>(null);
   const [optimizerReplaceId, setOptimizerReplaceId] = useState<string>('');
   const [optimizerLoading, setOptimizerLoading] = useState(false);
@@ -936,6 +961,41 @@ export function SkillsTab() {
   };
 
   const gemsCatalog = getGemsForGame(build.game);
+
+  const handleEquipFromEngraving = ({ gem, level, quality, targetGroupId }: GemEngravingEquipPayload) => {
+    transformBuild((cur) => {
+      const instance: GemInstance = {
+        instanceId: `g_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        gemId: gem.id,
+        level,
+        quality,
+        enabled: true,
+      };
+      const label = localizeText(gem.name, locale);
+      if (targetGroupId === GEM_ENGRAVING_NEW_GROUP_ID || !cur.skills.some((group) => group.id === targetGroupId)) {
+        const group: SkillGroup = {
+          id: `sg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          label,
+          enabled: true,
+          includeInFullDps: false,
+          gems: [instance],
+        };
+        return {
+          ...cur,
+          skills: [...cur.skills, group],
+          mainSkillGroupId: !cur.mainSkillGroupId || cur.skills.length === 0 ? group.id : cur.mainSkillGroupId,
+        };
+      }
+      return {
+        ...cur,
+        skills: cur.skills.map((group) => group.id === targetGroupId ? {
+          ...group,
+          label: gem.category === 'active' && (group.gems.length === 0 || !group.label) ? label : group.label,
+          gems: [...group.gems, instance],
+        } : group),
+      };
+    });
+  };
 
   const activeOptimizerReplaceId = useMemo(() => {
     if (!optimizerGroupId || !optimizerReplaceId) return '';
@@ -1121,10 +1181,21 @@ export function SkillsTab() {
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
+              data-testid={GEM_ENGRAVING_TEST_IDS.topSearchInput}
               value={gemSearch}
-              onChange={(e) => setGemSearch(e.target.value)}
-              placeholder={uiText(locale, '全局预过滤宝石（名称 / 职业 / 标签）...', 'Global gem filter (name / class / tag)...', '全域預過濾寶石（名稱 / 職業 / 標籤）...')}
-              className="pob-input rounded pl-8 pr-7 py-1 text-xs w-full sm:w-56"
+              onFocus={() => setEngravingOpen(true)}
+              onChange={(e) => {
+                setGemSearch(e.target.value);
+                if (!engravingOpen) setEngravingOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setEngravingOpen(false);
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder={uiText(locale, '搜索或按职业浏览技能宝石（名称 / 职业 / 标签）...', 'Search or browse skill gems by class (name / class / tag)...', '搜尋或按職業瀏覽技能寶石（名稱 / 職業 / 標籤）...')}
+              className="pob-input rounded pl-8 pr-7 py-1 text-xs w-full sm:w-64 md:w-72"
             />
             {gemSearch && (
               <button
@@ -1137,6 +1208,16 @@ export function SkillsTab() {
               </button>
             )}
           </div>
+          <button
+            type="button"
+            data-testid={GEM_ENGRAVING_TEST_IDS.toggleBtn}
+            aria-expanded={engravingOpen}
+            onClick={() => setEngravingOpen((value) => !value)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            {uiText(locale, '技能图鉴', 'Skill Catalog', '技能圖鑑')}
+          </button>
           <button
             type="button"
             data-testid="auto-pick-best-dps-btn"
@@ -1167,6 +1248,19 @@ export function SkillsTab() {
           </button>
         </div>
       </div>
+
+      {engravingOpen && (
+        <GemEngravingPanel
+          build={build}
+          gemsCatalog={gemsCatalog}
+          locale={locale}
+          query={gemSearch}
+          onQueryChange={setGemSearch}
+          inspectTarget={inspectTarget}
+          onEquipGem={handleEquipFromEngraving}
+          onClose={() => setEngravingOpen(false)}
+        />
+      )}
 
       {autoPickNote && (
         <div
@@ -1801,6 +1895,25 @@ export function SkillsTab() {
                               <ArrowLeftRight className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          <button
+                            type="button"
+                            data-testid={GEM_ENGRAVING_TEST_IDS.inspectSocketedBtn}
+                            data-gem-id={def.id}
+                            title={uiText(locale, '查看技能详细说明', 'View skill details', '查看技能詳細說明')}
+                            onClick={() => {
+                              setInspectTarget({
+                                gemId: def.id,
+                                level: gemInst.level,
+                                quality: gemInst.quality,
+                                targetGroupId: group.id,
+                                nonce: Date.now(),
+                              });
+                              setEngravingOpen(true);
+                            }}
+                            className="p-1 rounded text-zinc-400 hover:text-amber-200 cursor-pointer"
+                          >
+                            <BookOpen className="w-3.5 h-3.5" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => removeGemFromGroup(group.id, gemInst.instanceId)}

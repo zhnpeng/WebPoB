@@ -3329,6 +3329,47 @@ async function verifySkillsDpsSortAndSpectre(port, viewport) {
 
         const initialCalc = await settledCalcSnapshot(cdp);
 
+        // Top search must open the official catalog in every game, locale and viewport.
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="skills-top-gem-search-input"]')`, `${fx.game} ${locale} open skill catalog`);
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="gem-engraving-panel"]') && document.querySelector('[data-testid="engraving-detail-card"]'))`, `${fx.game} ${locale} engraving catalog and initial detail`);
+        const engravingAudit = await cdp.evaluate(`(() => {
+          const panel = document.querySelector('[data-testid="gem-engraving-panel"]');
+          const rows = Array.from(panel.querySelectorAll('[data-testid="engraving-tier-row"]'));
+          return {
+            overflow: panel.scrollWidth > panel.clientWidth + 1,
+            rowCount: rows.length,
+            tileCount: panel.querySelectorAll('[data-testid="engraving-gem-tile"]').length,
+            tierBadges: rows.flatMap(row => Array.from(row.querySelectorAll('*')).map(el => el.textContent.trim()))
+              .filter(text => /^(?:I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|XVI|XVII|XVIII|XIX|XX)$/.test(text)),
+          };
+        })()`);
+        if (engravingAudit.overflow || engravingAudit.rowCount < 1 || engravingAudit.tileCount < 3) {
+          issues.push(`${fx.game} ${locale} ${viewport.name}: unexpected engraving catalog layout ${JSON.stringify(engravingAudit)}`);
+        }
+        if (fx.game === 'poe2' && engravingAudit.tierBadges.length === 0) {
+          issues.push(`${fx.game} ${locale} ${viewport.name}: engraving catalog missing Roman numeral tier badges`);
+        }
+        const secondEngravingGemId = await cdp.evaluate(`document.querySelectorAll('[data-testid="engraving-gem-tile"]')[1]?.getAttribute('data-gem-id')`);
+        if (!secondEngravingGemId) throw new Error(`${fx.game} ${locale}: second engraving tile has no gem identity`);
+        await cdpClick(cdp, viewport, `document.querySelectorAll('[data-testid="engraving-gem-tile"]')[1]`, `${fx.game} ${locale} inspect second catalog gem`);
+        await waitForBrowser(cdp, `document.querySelector('[data-testid="engraving-detail-card"]')?.getAttribute('data-gem-id') === ${JSON.stringify(secondEngravingGemId)} && Boolean(document.querySelector('[data-testid="engraving-detail-stats"]'))`, `${fx.game} ${locale} selected catalog gem details`);
+        const engravingDetail = await cdp.evaluate(`(() => {
+          const detail = document.querySelector('[data-testid="engraving-detail-card"]');
+          return {
+            text: detail.textContent,
+            description: detail.querySelector('[data-testid="engraving-detail-description"]')?.textContent ?? null,
+          };
+        })()`);
+        if (/\[[^\]]+\|[^\]]+\]/.test(engravingDetail.text)) {
+          issues.push(`${fx.game} ${locale}: raw bracket markup in engraving detail`);
+        }
+        if (locale !== 'en' && engravingDetail.description !== null && !HAS_CJK_RE.test(engravingDetail.description)) {
+          issues.push(`${fx.game} ${locale}: engraving description missing localized CJK text`);
+        }
+        await inspectFunctionalTab(cdp, `${fx.game} ${locale} engraving ${viewport.name}`, issues);
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="close-gem-engraving-btn"]')`, `${fx.game} ${locale} close skill catalog`);
+        await waitForBrowser(cdp, `!document.querySelector('[data-testid="gem-engraving-panel"]')`, `${fx.game} ${locale} engraving catalog closed`);
+
         // 1. Open Group 1 gem picker & toggle "Sort by DPS / 按 DPS 排序" ON via real cdpClick
         const group1Card = `document.querySelectorAll('[data-testid="skill-group-card"]')[0]`;
         await cdpClick(
@@ -3342,6 +3383,9 @@ async function verifySkillsDpsSortAndSpectre(port, viewport) {
           `Boolean((${group1Card}).querySelector('[data-testid="gem-picker-dropdown"]'))`,
           `${fx.game} ${locale} gem picker dropdown`,
         );
+        if (!await cdp.evaluate(`(${group1Card}).querySelector('[data-testid="gem-picker-category-support"]')?.getAttribute('aria-pressed') === 'true'`)) {
+          issues.push(`${fx.game} ${locale}: skill card with an active gem did not default to supports`);
+        }
 
         const expectedCurrentClass = fx.game === 'poe2' ? 'Sorceress' : 'Witch';
         const initialClassBarAudit = await cdp.evaluate(`(() => {
