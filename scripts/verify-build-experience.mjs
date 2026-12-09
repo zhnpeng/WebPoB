@@ -90,7 +90,7 @@ export async function verifyBuildExperience({
       clickCount: 1,
       ...point,
     });
-    await pause(40);
+    await pause(80);
   };
   const key = async (key, modifiers = 0) => {
     const code =
