@@ -99,6 +99,30 @@ export interface SetupTreeCollectionResult {
   nodeOverrides: Record<number, { name?: string; stats: string[]; }>;
   timelessEval: TimelessJewelResult;
 }
+/** Shared existing allocation view for engine setup and worker dependency observation. */
+export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set<number> {
+  const activeTreeNodes = new Set<number>(
+    build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
+  );
+  for (const cid of build.tree.clusterNodeIds ?? []) {
+    activeTreeNodes.add(resolveCanonicalPassiveNodeId(tree, cid));
+  }
+  if (getRuleset(build.game).supportsWeaponSetPassives) {
+    const setNodes =
+      build.activeWeaponSet === 2
+        ? build.tree.weaponSet2NodeIds
+        : build.tree.weaponSet1NodeIds;
+    for (const id of setNodes) {
+      activeTreeNodes.add(resolveCanonicalPassiveNodeId(tree, id));
+    }
+  }
+
+  if (build.game === 'poe2' && Object.keys(tree.nodes).length > 50) {
+    prunePoe2OrphanAllocations(build, tree, activeTreeNodes);
+  }
+  return activeTreeNodes;
+}
+
 export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeCollectionResult {
   const { build } = input;
   const initialMainGroup =
@@ -288,25 +312,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   }
 
   // 2. Passive Skill Tree (Shared + PoE 1 cluster subgraph IDs + PoE 2 active weapon set nodes + Anoints + Jewels + Radius/Tattoos)
-  const activeTreeNodes = new Set<number>(
-    build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
-  );
-  for (const cid of build.tree.clusterNodeIds ?? []) {
-    activeTreeNodes.add(resolveCanonicalPassiveNodeId(tree, cid));
-  }
-  if (ruleset.supportsWeaponSetPassives) {
-    const setNodes =
-      build.activeWeaponSet === 2
-        ? build.tree.weaponSet2NodeIds
-        : build.tree.weaponSet1NodeIds;
-    for (const id of setNodes) {
-      activeTreeNodes.add(resolveCanonicalPassiveNodeId(tree, id));
-    }
-  }
-
-  if (build.game === 'poe2' && Object.keys(tree.nodes).length > 50) {
-    prunePoe2OrphanAllocations(build, tree, activeTreeNodes);
-  }
+  const activeTreeNodes = resolveActiveTreeNodes(build, tree);
   const anointNodes = collectAllocatedAnointNodes(build, tree, activeTreeNodes);
   const activeSocketedJewels = filterActiveHistoricJewels(resolveActiveSocketedJewels(build, tree, activeTreeNodes), build.game);
   const allJewelItems = activeSocketedJewels.map((j) => j.jewel);

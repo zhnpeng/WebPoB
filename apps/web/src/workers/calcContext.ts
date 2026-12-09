@@ -8,6 +8,7 @@ import type {
   Item,
 } from "@webpob/core";
 import { normalizeTreeVersion, type DataManifest } from "@webpob/data";
+import { isClusterJewelItem } from '../utils/poe1/clusterSubgraphLayout';
 
 export interface WorkerCoreEvidence {
   manifest: DataManifest | null;
@@ -23,6 +24,41 @@ export interface WorkerDataEvidence {
   core: WorkerCoreEvidence;
   gems: boolean;
   tree: PassiveTreeData;
+}
+
+const manifestRevisions = new WeakMap<DataManifest, { schema: number; entries: [string, string][]; revision: string }>();
+function manifestRevision(manifest: DataManifest): string | null {
+  const hashes = manifest.hashes ?? {};
+  const cached = manifestRevisions.get(manifest);
+  // Loaders normally reuse an immutable object; check values as well as identity
+  // so a replacement or an in-place hash/schema change cannot reuse old evidence.
+  if (cached && cached.schema === manifest.schemaVersion && Object.keys(hashes).length === cached.entries.length
+    && cached.entries.every(([file, hash]) => hashes[file] === hash)) return cached.revision;
+  const entries = Object.entries(hashes).sort(([a], [b]) => a.localeCompare(b));
+  if (!entries.length || entries.some(([, hash]) => !hash)) return null;
+  const revision = JSON.stringify(['manifest-v1', manifest.schemaVersion, entries]);
+  manifestRevisions.set(manifest, { schema: manifest.schemaVersion, entries, revision });
+  return revision;
+}
+const verifiedRevisions = new Map<string, Map<string, string>>();
+function revisionHashes(revision: string): Map<string, string> | null {
+  const cached = verifiedRevisions.get(revision);
+  if (cached) return cached;
+  try {
+    const tuple = JSON.parse(revision);
+    if (!Array.isArray(tuple) || tuple.length !== 3) return null;
+    const [kind, schema, entries] = tuple;
+    if (kind !== 'manifest-v1' || !Number.isInteger(schema) || schema < 1 || !Array.isArray(entries) || !entries.length) return null;
+    const hashes = new Map<string, string>();
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string' || !entry[0]
+        || typeof entry[1] !== 'string' || !entry[1] || hashes.has(entry[0])) return null;
+      hashes.set(entry[0], entry[1]);
+    }
+    if (verifiedRevisions.size >= 8) verifiedRevisions.delete(verifiedRevisions.keys().next().value!);
+    verifiedRevisions.set(revision, hashes);
+    return hashes;
+  } catch { return null; }
 }
 
 /** Dependency observation only: mirrors raw Rune headers and augment provenance
@@ -94,9 +130,10 @@ export function resolveWorkerContext(
   const clusterNeeded =
     build.game === "poe1" &&
     (Boolean(build.tree.clusterNodeIds?.length) ||
-      Object.values(build.tree.socketedJewels ?? {}).some((id) =>
-        /Cluster Jewel/i.test(build.items[id]?.baseName ?? ""),
-      ));
+      Object.values(build.tree.socketedJewels ?? {}).some((id) => {
+        const item = build.items[id];
+        return isClusterJewelItem(item) || /^Megalomaniac$/i.test(item?.name ?? '');
+      }));
   const runesNeeded =
     build.game === "poe2" && activeItems.some(itemNeedsRuneData);
   asset(game?.clusters, core.clusters, clusterNeeded);
@@ -107,7 +144,9 @@ export function resolveWorkerContext(
       ...Object.values(build.items).flatMap((item) => [
         ...item.implicits,
         ...item.explicits,
+        item.rawText ?? '',
       ]),
+      ...Object.values(build.tree.masteryEffects ?? {}),
       ...Object.values(build.tree.nodeOverrides ?? {}).flatMap(
         (override) => override.stats,
       ),
@@ -115,23 +154,19 @@ export function resolveWorkerContext(
   );
   asset("i18n-item-templates.json", core.templates, chineseInput);
   assets.push(...extraAssets);
+  for (const entry of assets) entry.hash = manifest?.hashes?.[entry.file];
   const required = assets.filter((entry) => entry.required);
   const reasons: CalcContextReason[] = [];
   if (!manifest) reasons.push("MANIFEST_UNAVAILABLE");
   if (!exactTree) reasons.push("TREE_UNRESOLVED");
   if (required.some((entry) => entry.status !== "ready"))
     reasons.push("REQUIRED_DATA_UNAVAILABLE");
-  // Retain complete hash tuples: no collision-prone homemade revision digest.
-  const revisionEntries = [
-    ...new Map(
-      assets
-        .filter(
-          (entry) => entry.required || (entry.file && entry.status === "ready"),
-        )
-        .map((entry) => [entry.file, manifest?.hashes?.[entry.file] ?? ""]),
-    ).entries(),
-  ].sort(([a], [b]) => a.localeCompare(b));
-  const revisionKnown = revisionEntries.every(([, hash]) => Boolean(hash));
+  // The generation identifies the complete observed manifest, independently of
+  // which optional dependencies this request needs. Every applicable asset must
+  // still have an observed hash in that same generation (R2 remains unknown).
+  const revision = manifest ? manifestRevision(manifest) : null;
+  const revisionKnown = Boolean(revision)
+    && assets.filter(entry => entry.required || (entry.file && entry.status === 'ready')).every(entry => Boolean(entry.hash));
   if (!revisionKnown) reasons.push("DATA_REVISION_UNKNOWN");
   return {
     requestedGame: build.game,
@@ -140,7 +175,7 @@ export function resolveWorkerContext(
     resolvedTreeVersion: tree.version,
     dataRevision:
       revisionKnown && manifest
-        ? JSON.stringify([manifest.schemaVersion, revisionEntries])
+        ? revision
         : null,
     status:
       !manifest || !tree.isOfficialFull
@@ -158,6 +193,15 @@ export function verifiedOutputContext(
   build: Build,
 ): boolean {
   const context = output.context;
+  if (!context || typeof context.dataRevision !== 'string' || !context.dataRevision
+    || !Array.isArray(context.reasons) || !Array.isArray(context.assets)
+    || context.assets.some(asset => !asset || typeof asset.file !== 'string' || typeof asset.required !== 'boolean'
+      || !['ready', 'unavailable', 'not-applicable'].includes(asset.status))) return false;
+  // Older request-subset tuples cannot prove generation compatibility. Keep the
+  // optional transport type backward compatible, while withholding their numbers.
+  const hashes = revisionHashes(context.dataRevision);
+  if (!hashes || context.assets.some(asset => (asset.required || (asset.file && asset.status === 'ready'))
+    && (!asset.hash || hashes.get(asset.file) !== asset.hash))) return false;
   return Boolean(
     context &&
       context.status === "ready" &&

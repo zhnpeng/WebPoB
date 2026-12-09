@@ -1,11 +1,12 @@
-import type { Build, CalcOutput, EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
-import { baseMatchesEquipmentSlot, type BaseItemStatsEntry } from '@webpob/data';
+import type { Build, CalcOutput, EquipmentSlotId, GameId, Item, Locale, PassiveTreeData } from '@webpob/core';
+import { baseMatchesEquipmentSlot, getTreeForGame, type BaseItemStatsEntry } from '@webpob/data';
 import { isJewelItem } from './jewelSockets';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand } from './itemSlotRules';
 import { verifiedOutputContext } from '../workers/calcContext';
 import { normalizeTreeVersion } from '@webpob/data';
 import { uiText } from '@webpob/i18n';
+import { addItemToBuild, normalizeActiveBuildSets, socketJewelInBuild } from './itemBuildTransition';
 
 export interface CandidateDraft {
   id: string;
@@ -35,6 +36,7 @@ function renderedModifierText(text: string): string {
 /** Preserve clipboard headers and subsockets only while they describe this draft. */
 export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsEntry | undefined, slot: EquipmentSlotId, jewel: boolean): Item {
   const source = draft.source;
+  const name = draft.name.trim() || source?.name.trim() || draft.baseName.trim();
   const sameBase = source?.baseName === draft.baseName;
   const sameImplicits = source !== undefined
     && renderedModifierText(source.implicits.join('\n')) === renderedModifierText(draft.implicits);
@@ -43,7 +45,7 @@ export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsE
   const sameStats = sameBase && source.quality === draft.quality
     && sameImplicits && sameExplicits;
   const item: Item = {
-    ...(source ?? {}), id: draft.id, name: draft.name, baseName: draft.baseName,
+    ...(source ?? {}), id: draft.id, name, baseName: draft.baseName,
     rarity: draft.rarity, quality: draft.quality,
     slotType: sameBase ? source.slotType : jewel || !base ? 'Any' : slot,
     implicits: sameImplicits ? [...source.implicits] : candidateLines(draft.implicits),
@@ -53,7 +55,7 @@ export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsE
     localStatsPrecomputed: sameStats ? source.localStatsPrecomputed : false,
     rawText: sameStats ? source.rawText : undefined,
   };
-  if (source && source.name !== draft.name) { delete item.nameZh; delete item.nameZhTw; }
+  if (source && source.name.trim() !== name) { delete item.nameZh; delete item.nameZhTw; }
   if (!sameBase) {
     for (const key of ['baseNameZh', 'baseNameZhTw', 'sockets', 'socketCount', 'filledSocketCount', 'runes', 'catalyst', 'catalystQuality', 'levelReq', 'variant', 'selectedVariant'] as const) delete item[key];
   }
@@ -82,13 +84,14 @@ export function candidateFitsSlot(item: Item, base: BaseItemStatsEntry | undefin
 }
 
 export interface CandidateTarget { slot: EquipmentSlotId; jewelSocketNodeId?: number }
-export function buildWithCandidate(build: Build, item: Item, target: CandidateTarget): Build {
+export function buildWithCandidate(build: Build, item: Item, target: CandidateTarget, requestedTree?: PassiveTreeData): Build {
   const next = structuredClone(build);
-  next.items[item.id] = structuredClone(item);
-  if (target.jewelSocketNodeId !== undefined) {
-    next.tree.socketedJewels = { ...next.tree.socketedJewels, [target.jewelSocketNodeId]: item.id };
-  } else next.equipped[target.slot] = item.id;
-  return next;
+  const candidate = structuredClone(item);
+  const transitioned = target.jewelSocketNodeId !== undefined
+    ? socketJewelInBuild(next, target.jewelSocketNodeId, candidate,
+      requestedTree ?? getTreeForGame(build.game, build.tree.treeVersion))
+    : addItemToBuild(next, candidate, target.slot);
+  return normalizeActiveBuildSets(transitioned);
 }
 
 export function comparisonDelta(before: CalcOutput, after: CalcOutput) {
@@ -148,7 +151,9 @@ export function candidateComparisonError(before: CalcOutput, baseline: Build, af
 export function startCandidateComparison(build: Build, item: Item, target: CandidateTarget, locale: Locale, publish: (state: CandidateComparisonState) => void, contextGuard?: CandidateComparisonContextGuard): () => void {
   let active = true;
   const baseline = structuredClone(build);
-  const candidate = buildWithCandidate(baseline, item, target);
+  const requestedTree = target.jewelSocketNodeId !== undefined
+    ? getTreeForGame(baseline.game, baseline.tree.treeVersion) : undefined;
+  const candidate = buildWithCandidate(baseline, item, target, requestedTree);
   publish({ status: 'pending' });
   if (typeof Worker === 'undefined' && import.meta.env.MODE !== 'test') {
     publish({ status: 'error', error: uiText(locale, '计算工作线程不可用，暂不显示数值差异。', 'Calculation worker unavailable; numeric differences are unavailable.') });

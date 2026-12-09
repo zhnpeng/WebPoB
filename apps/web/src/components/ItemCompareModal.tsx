@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { getDisplayItemModEntries, stripItemModTags, type EquipmentSlotId, type Item, type ItemRarity, type Locale } from '@webpob/core';
-import { baseMatchesEquipmentSlot, listBaseItemsForGame } from '@webpob/data';
+import { baseMatchesEquipmentSlot, getLocalizedBaseName, listBaseItemsForGame, resolveBaseItemName } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
@@ -285,12 +285,18 @@ export function ItemCompareModal({
     [equippedItem, build.game],
   );
 
+  const canonicalBase = useMemo(
+    () => resolveBaseItemName(draft.baseName.trim(), build.game)
+      ?? allBases.find(base => getLocalizedBaseName(base.name, locale, build.game) === draft.baseName.trim())?.name
+      ?? draft.baseName.trim(),
+    [draft.baseName, build.game, locale, allBases],
+  );
   const baseEntry = useMemo(
-    () => allBases.find((b) => b.name === draft.baseName)?.entry,
-    [allBases, draft.baseName],
+    () => allBases.find((b) => b.name === canonicalBase)?.entry,
+    [allBases, canonicalBase],
   );
 
-  const candidate = useMemo(() => materializeCandidate(draft, baseEntry, effectiveSlot, isJewelMode), [draft, baseEntry, effectiveSlot, isJewelMode]);
+  const candidate = useMemo(() => materializeCandidate({ ...draft, baseName: canonicalBase }, baseEntry, effectiveSlot, isJewelMode), [draft, canonicalBase, baseEntry, effectiveSlot, isJewelMode]);
   const compatible = candidateFitsSlot(candidate, baseEntry, effectiveSlot, build.game, isJewelMode, build);
   const editedUnknownBase = Boolean(draft.source?.localStatsPrecomputed && !candidate.localStatsPrecomputed && !baseEntry && (draft.source.weaponStats || draft.source.armourStats));
   const candidateValid = compatible && !editedUnknownBase && Number.isFinite(draft.quality) && Boolean(draft.baseName.trim());
@@ -536,6 +542,7 @@ export function ItemCompareModal({
                   <span className="text-[11px] text-rose-400">{pasteError ?? ''}</span>
                   <button
                     type="button"
+                    data-testid="candidate-parse"
                     onClick={handlePasteImport}
                     disabled={!pasteText.trim()}
                     className="px-2.5 py-1 rounded text-[11px] font-semibold bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 disabled:cursor-not-allowed text-sky-200 border border-sky-500/40 cursor-pointer"
@@ -667,11 +674,10 @@ export function ItemCompareModal({
             data-testid="candidate-save"
             onClick={() => {
               if (!candidateValid || !editable) return;
-              const finalItem = { ...candidate, name: draft.name.trim() || candidate.name };
               if (isJewelMode) {
-                socketJewel(jewelSocketNodeId, finalItem);
+                socketJewel(jewelSocketNodeId, candidate);
               } else {
-                addItem(finalItem, effectiveSlot);
+                addItem(candidate, effectiveSlot);
               }
               onClose();
             }}

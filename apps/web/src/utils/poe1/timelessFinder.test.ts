@@ -230,15 +230,21 @@ describe('Timeless finder frontend integration', () => {
     expect(build).toEqual(before);
   });
 
-  it('loads no Timeless metadata or LUT for ordinary builds, but loads referenced jewels including alternate specs', async () => {
+  it('loads no Timeless metadata or LUT for ordinary/inactive specs, then loads the allocated active jewel', async () => {
     vi.stubGlobal('self', worker);
     const { ensureBuildTimelessAssets } = await import('../../workers/calc.worker');
     const build = createEmptyBuild('poe1');
-    build.items.seed = item;
+    build.tree.treeVersion = '3_30';
+    build.items.seed = { ...item, explicits: ['Commanded leadership over 10000 warriors under Kaom'] };
     await ensureBuildTimelessAssets(build);
     expect(worker.metadata).not.toHaveBeenCalled();
     expect(worker.lut).not.toHaveBeenCalled();
     build.treeSpecs = [{ ...build.tree, socketedJewels: { 26725: item.id } }];
+    await ensureBuildTimelessAssets(build);
+    expect(worker.metadata).not.toHaveBeenCalled();
+    expect(worker.lut).not.toHaveBeenCalled();
+    build.tree.allocatedNodeIds = [...build.tree.allocatedNodeIds, 26725];
+    build.tree.socketedJewels = { 26725: item.id };
     await ensureBuildTimelessAssets(build);
     expect(worker.metadata).toHaveBeenCalledWith('poe1', '/data');
     expect(worker.lut).toHaveBeenCalledWith('timeless/poe1-lethal-pride.bin', '/data');
@@ -279,6 +285,7 @@ describe('Timeless finder frontend integration', () => {
       build.tree.treeVersion = '3_30';
       build.items.seed = { ...item, name: name!, explicits: [mod!] };
       build.tree.socketedJewels = { 26725: 'seed' };
+      build.tree.allocatedNodeIds = [...build.tree.allocatedNodeIds, 26725];
       await ensureBuildTimelessAssets(build);
       expect(worker.lut).toHaveBeenCalledWith(file, '/data');
       worker.lut.mockClear();
@@ -298,6 +305,7 @@ describe('Timeless finder frontend integration', () => {
       build.tree.treeVersion = '3_30';
       build.items.seed = { ...item, name: 'Glorious Vanity', explicits: ['Bathed in the blood of 100 sacrificed in the name of Doryani'] };
       build.tree.socketedJewels = { 6230: 'seed' };
+      build.tree.allocatedNodeIds = [...build.tree.allocatedNodeIds, 6230];
       build.treeSpecs = Array.from({ length: 17 }, (_, i) => ({
         ...build.tree, socketedJewels: { [26725 + i]: 'seed' },
       }));

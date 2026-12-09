@@ -24,6 +24,16 @@ const modifierRepresentations = [
 ];
 
 describe('candidate item metadata and compatible destinations', () => {
+  it('materializes one meaningful canonical name for preview/save and retains same-name translations', () => {
+    const source = item({ name: 'The Anvil', nameZh: '信念之砧', nameZhTw: '信念之砧' });
+    const draft = candidateDraft(source, 'draft');
+    for (const name of ['  The Anvil  ', '   ']) {
+      expect(materializeCandidate({ ...draft, name }, undefined, 'Helmet', false)).toMatchObject({ name: 'The Anvil', nameZh: source.nameZh, nameZhTw: source.nameZhTw });
+    }
+    const renamed = materializeCandidate({ ...draft, name: '  Different Name  ' }, undefined, 'Helmet', false);
+    expect(renamed.name).toBe('Different Name'); expect(renamed.nameZh).toBeUndefined();
+    expect(materializeCandidate({ ...draft, source: undefined, name: '   ', baseName: 'Example Base' }, undefined, 'Helmet', false).name).toBe('Example Base');
+  });
   for (const knownBase of [true, false]) {
     it.each(modifierRepresentations)(`preserves untouched ${knownBase ? 'known' : 'unknown precomputed'} base with $label`, representation => {
       const source = item({ baseName: knownBase ? 'Hubris Circlet' : 'Uncatalogued Circlet',

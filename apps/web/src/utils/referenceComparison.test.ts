@@ -40,10 +40,10 @@ function setup(build = fixture()) {
     resolvedGame: build.game,
     requestedTreeVersion: build.tree.treeVersion,
     resolvedTreeVersion: build.tree.treeVersion,
-    dataRevision: "synthetic-revision",
+    dataRevision: JSON.stringify(['manifest-v1', 1, [['synthetic-tree.json', 'synthetic-hash']]]),
     status: "ready",
     reasons: [],
-    assets: [{ file: "synthetic-tree.json", required: true, status: "ready" }],
+    assets: [{ file: "synthetic-tree.json", hash: 'synthetic-hash', required: true, status: "ready" }],
   };
   output.breakdowns = [
     {

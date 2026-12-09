@@ -39,6 +39,7 @@ import {
 } from '@webpob/data';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
 import type { BestDpsSkillSelection } from '@webpob/calc';
+import { addItemToBuild, normalizeActiveBuildSets, socketJewelInBuild } from '../utils/itemBuildTransition';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker, pickBestSkillInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
 import { withPassiveNodeOverride, type PassiveNodeOverride } from '../utils/poe1/tattooEditor';
@@ -46,8 +47,6 @@ import { canAllocateDisconnectedNode, pruneInvalidJumpNodes } from '../utils/pas
 import {
   CLUSTER_NODE_SIGNAL_BIT,
   POE1_NESTED_PROXY_SOCKET_IDS,
-  autoAllocateSocketedClusterSubgraph,
-  isClusterJewelItem,
   pruneDisconnectedClusterSubgraphNodes,
   toggleClusterSubgraphNode,
 } from '../utils/poe1/clusterSubgraphLayout';
@@ -242,30 +241,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     opts?: { recordHistory?: boolean; clearHistory?: boolean },
   ): Promise<void> => {
     const prevBuild = get().build;
-    let nextBuild = rawNext;
-    if (nextBuild.treeSpecs && nextBuild.treeSpecs.length > 0) {
-      const idx = Math.max(0, Math.min(nextBuild.treeSpecs.length - 1, nextBuild.activeTreeSpecIndex ?? 0));
-      const syncedSpecs = nextBuild.treeSpecs.map((s, i) => (i === idx ? nextBuild.tree : s));
-      nextBuild = { ...nextBuild, treeSpecs: syncedSpecs, activeTreeSpecIndex: idx };
-    }
-    if (nextBuild.itemSets && nextBuild.itemSets.length > 0) {
-      const idx = Math.max(0, Math.min(nextBuild.itemSets.length - 1, nextBuild.activeItemSetIndex ?? 0));
-      const syncedSets = nextBuild.itemSets.map((s, i) =>
-        i === idx
-          ? { ...s, equipped: nextBuild.equipped, activeFlaskSlots: nextBuild.activeFlaskSlots }
-          : s,
-      );
-      nextBuild = { ...nextBuild, itemSets: syncedSets, activeItemSetIndex: idx };
-    }
-    if (nextBuild.skillSets && nextBuild.skillSets.length > 0) {
-      const idx = Math.max(0, Math.min(nextBuild.skillSets.length - 1, nextBuild.activeSkillSetIndex ?? 0));
-      const syncedSkillSets = nextBuild.skillSets.map((s, i) =>
-        i === idx
-          ? { ...s, skills: nextBuild.skills, mainSkillGroupId: nextBuild.mainSkillGroupId }
-          : s,
-      );
-      nextBuild = { ...nextBuild, skillSets: syncedSkillSets, activeSkillSetIndex: idx };
-    }
+    const nextBuild = normalizeActiveBuildSets(rawNext);
     persistState(nextBuild, get().locale);
     if (opts?.clearHistory) {
       set({ build: nextBuild, calcReady: false, past: [], future: [], canUndo: false, canRedo: false,
@@ -966,75 +942,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     socketJewel: (nodeId, item) => {
-      const isHistoricJewelItem = (candidateItem: Item): boolean => {
-        const lines = [...candidateItem.implicits, ...candidateItem.explicits, ...(candidateItem.rawText ?? '').split(/\r?\n/)];
-        if (lines.some(raw => /^(?:(?:Limited to\s*[:：]\s*1\s*)?Historic|(?:[仅僅]限\s*[:：]\s*1\s*)?(?:历史|歷史|史实|史實))$/i.test(raw.replace(/\{[^}]+\}/g, '').trim()))) {
-          return true;
-        }
-        const isUniqueOrRelic =
-          candidateItem.rarity !== 'RARE' && candidateItem.rarity !== 'MAGIC' && candidateItem.rarity !== 'NORMAL';
-        if (!isUniqueOrRelic) return false;
-        return (
-          /^(?:Timeless Jewel|永恒珠宝|永恆珠寶)$/i.test(candidateItem.baseName.trim()) ||
-          /^(?:Glorious Vanity|Lethal Pride|Brutal Restraint|Militant Faith|Elegant Hubris|Heroic Tragedy|Undying Hate|Festering Vengeance|Extinguishing Grasp|Baleful Dominion|Destructive Aspiration|Reclaimed Malevolence|光彩夺目|致命的骄傲|致命骄傲|致命的驕傲|致命驕傲|残酷的纪律|殘酷的紀律|好战的信仰|好戰的信仰|优雅的狂妄|優雅的狂妄|英雄悲剧|英雄悲劇|英雄的悲歌|不朽恨意|不朽之恨)$/i.test(candidateItem.name.trim())
-        );
-      };
       const cur = get().build;
-      const nextSockets = { ...(cur.tree.socketedJewels ?? {}) };
-      const nextItems = { ...cur.items };
-      if (!item) {
-        delete nextSockets[nodeId];
-      } else {
-        if (isHistoricJewelItem(item)) {
-          for (const [otherNodeIdStr, otherItemId] of Object.entries(nextSockets)) {
-            const otherNodeId = Number(otherNodeIdStr);
-            if (otherNodeId === nodeId) continue;
-            const otherItem = nextItems[otherItemId];
-            if (otherItem && isHistoricJewelItem(otherItem)) {
-              delete nextSockets[otherNodeId];
-            }
-          }
-        }
-        nextItems[item.id] = item;
-        nextSockets[nodeId] = item.id;
-      }
-      const candidate: Build = {
-        ...cur,
-        items: nextItems,
-        tree: {
-          ...cur.tree,
-          socketedJewels: nextSockets,
-        },
-      };
       const tree = getTreeForGame(cur.game, cur.tree.treeVersion);
-      const startId = tree.classStartNodeIds[cur.classId] ?? cur.tree.allocatedNodeIds[0] ?? 0;
-      const ascStartId = getAscendancyStartNodeId(tree, cur.ascendancyId);
-      const secondaryAscStartId =
-        cur.game === 'poe1' ? getAscendancyStartNodeId(tree, cur.secondaryAscendancyId) : undefined;
-      const rootIds = [startId, ascStartId, secondaryAscStartId].filter(
-        (id): id is number => id !== undefined,
-      );
-      const pruned = pruneInvalidJumpNodes(cur, candidate, tree, rootIds);
-      let nextBuild: Build = {
-        ...candidate,
-        tree: {
-          ...candidate.tree,
-          ...pruned,
-        },
-      };
-      if (cur.game === 'poe1') {
-        nextBuild = {
-          ...nextBuild,
-          tree: pruneDisconnectedClusterSubgraphNodes(nextBuild, tree),
-        };
-        const socketIsAllocated =
-          nextBuild.tree.allocatedNodeIds.includes(nodeId) ||
-          (nextBuild.tree.clusterNodeIds ?? []).includes(nodeId);
-        if (item && isClusterJewelItem(item) && socketIsAllocated) {
-          nextBuild = autoAllocateSocketedClusterSubgraph(nextBuild, tree, nodeId);
-        }
-      }
-      commitBuild(nextBuild);
+      commitBuild(socketJewelInBuild(cur, nodeId, item, tree));
     },
 
     resetPassiveTree: () => {
@@ -1251,15 +1161,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     addItem: (item, autoEquipSlot) => {
-      const cur = get().build;
-      const nextItems = { ...cur.items, [item.id]: item };
-      const targetSlot = autoEquipSlot as EquipmentSlotId | undefined;
-      const nextEquipped = targetSlot ? { ...cur.equipped, [targetSlot]: item.id } : cur.equipped;
-      const nextFlasks =
-        targetSlot && targetSlot.startsWith('Flask ')
-          ? { ...(cur.activeFlaskSlots ?? {}), [targetSlot]: true }
-          : cur.activeFlaskSlots;
-      commitBuild({ ...cur, items: nextItems, equipped: nextEquipped, activeFlaskSlots: nextFlasks });
+      commitBuild(addItemToBuild(get().build, item, autoEquipSlot));
     },
 
     updateItem: (item) => {

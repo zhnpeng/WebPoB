@@ -165,8 +165,8 @@ function setup() {
     resolvedTreeVersion: "lifecycle",
     status: "ready",
     reasons: [],
-    dataRevision: "synthetic",
-    assets: [{ file: "tree", required: true, status: "ready" }],
+    dataRevision: JSON.stringify(['manifest-v1', 1, [['tree', 'synthetic-hash']]]),
+    assets: [{ file: "tree", hash: 'synthetic-hash', required: true, status: "ready" }],
   };
   const store = createStore(() => ({
     build,

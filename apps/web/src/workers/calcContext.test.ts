@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
   gemsFallback: false,
   coreLoads: 0,
   runes: true,
+  clusters: true,
+  templates: true,
 }));
 vi.mock("@webpob/data", async (original) => {
   const actual = await original<typeof import("@webpob/data")>();
@@ -38,7 +40,7 @@ vi.mock("@webpob/data", async (original) => {
       state.gemsFallback ? actual.POE1_GEMS : [...actual.POE1_GEMS],
     ),
     loadOfficialBaseItems: vi.fn(async () => 1),
-    loadOfficialClusterNotables: vi.fn(async () => 1),
+    loadOfficialClusterNotables: vi.fn(async () => state.clusters ? 1 : 0),
     loadOfficialPoe2Runes: vi.fn(async () =>
       state.runes ? JSON.parse(fs.readFileSync('apps/web/public/data/poe2-runes.json', 'utf8')) : null,
     ),
@@ -54,7 +56,7 @@ vi.mock("@webpob/data", async (original) => {
 });
 vi.mock("@webpob/i18n", async (original) => ({
   ...(await original<typeof import("@webpob/i18n")>()),
-  loadOfficialItemTemplates: vi.fn(async () => 1),
+  loadOfficialItemTemplates: vi.fn(async () => state.templates ? 1 : 0),
 }));
 vi.mock("@webpob/calc", async (original) => {
   const { createEmptyCalcOutput } = await import("../utils/emptyCalcOutput");
@@ -115,6 +117,63 @@ function fixture() {
 }
 
 describe("resolved worker data context", () => {
+  it('detects in-place manifest changes and rejects legacy, malformed, duplicate or conflicting evidence', () => {
+    const { build, tree, core } = fixture();
+    const initial = resolveWorkerContext(build, { core, tree, gems: true });
+    const output = { context: initial } as CalcOutput;
+    expect(verifiedOutputContext(output, build)).toBe(true);
+    core.manifest!.hashes!['gems.json'] = 'genuinely-changed-hash';
+    const changed = resolveWorkerContext(build, { core, tree, gems: true });
+    expect(changed.dataRevision).not.toBe(initial.dataRevision);
+    core.manifest = structuredClone(core.manifest!);
+    expect(resolveWorkerContext(build, { core, tree, gems: true }).dataRevision).toBe(changed.dataRevision);
+    core.manifest.hashes!['new-asset.json'] = 'new-hash';
+    const added = resolveWorkerContext(build, { core, tree, gems: true });
+    expect(added.dataRevision).not.toBe(changed.dataRevision);
+    delete core.manifest.hashes!['new-asset.json'];
+    expect(resolveWorkerContext(build, { core, tree, gems: true }).dataRevision).toBe(changed.dataRevision);
+    core.manifest.schemaVersion++;
+    expect(resolveWorkerContext(build, { core, tree, gems: true }).dataRevision).not.toBe(changed.dataRevision);
+    for (const revision of ['legacy-subset', '{}', 'null', JSON.stringify(['manifest-v1', 1, [['x', 'a'], ['x', 'b']]])]) {
+      expect(verifiedOutputContext({ context: { ...initial, dataRevision: revision } } as CalcOutput, build)).toBe(false);
+    }
+    const conflict = structuredClone(changed); conflict.assets[0]!.hash = 'wrong-observed-hash';
+    expect(verifiedOutputContext({ context: conflict } as CalcOutput, build)).toBe(false);
+    const missing = structuredClone(changed); delete missing.assets[0]!.hash;
+    expect(verifiedOutputContext({ context: missing } as CalcOutput, build)).toBe(false);
+  });
+  it.each(['poe1', 'poe2'] as const)('%s shares a manifest revision across independently verified static dependency subsets', game => {
+    const { core } = fixture();
+    core.runes = true;
+    core.manifest = JSON.parse(fs.readFileSync('apps/web/public/data/manifest.json', 'utf8'));
+    const build = structuredClone(getSampleBuild(game));
+    build.tree.treeVersion = game === 'poe1' ? '3_30' : '0_5';
+    build.tree.socketedJewels = {};
+    const tree = { ...(game === 'poe1' ? POE1_TREE : POE2_TREE), game, version: build.tree.treeVersion, isOfficialFull: true };
+    const loaded = { core, gems: true, tree };
+    const file = core.manifest!.games[game].timelessJewels!;
+    const ordinary = resolveWorkerContext(build, loaded);
+    const timeless = resolveWorkerContext(build, loaded, [{ file, required: true, status: 'ready' }]);
+    expect(ordinary.status, JSON.stringify(ordinary.reasons)).toBe('ready'); expect(timeless.status, JSON.stringify(timeless.reasons)).toBe('ready');
+    expect(ordinary.dataRevision).toBe(timeless.dataRevision);
+    const output = { game, context: timeless } as CalcOutput;
+    expect(verifiedOutputContext(output, build)).toBe(true);
+    timeless.assets.find(asset => asset.file === file)!.hash = 'conflicting-observation';
+    expect(verifiedOutputContext(output, build)).toBe(false);
+  });
+  it.each(['大型星团珠宝', '大型星團珠寶', 'Voices', 'Megalomaniac'])('requires missing cluster metadata for %s', name => {
+    const { build, tree, core } = fixture(); core.clusters = false;
+    build.items.cluster = { id: 'cluster', name, baseName: name, rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits: [] };
+    build.tree.socketedJewels = { 2: 'cluster' };
+    expect(resolveWorkerContext(build, { core, gems: true, tree }).reasons).toContain('REQUIRED_DATA_UNAVAILABLE');
+  });
+  it.each(['rawText', 'mastery'] as const)('requires templates for Chinese %s input', field => {
+    const { build, tree, core } = fixture(); core.templates = false;
+    build.items = {}; build.config.customMods = ''; build.tree.nodeOverrides = {};
+    if (field === 'rawText') build.items.raw = { id: 'raw', name: 'Example', baseName: 'Unknown', rarity: 'RARE', slotType: 'Any', quality: 0, implicits: [], explicits: [], rawText: '+20 最大生命' };
+    else build.tree.masteryEffects = { 1: '+20 最大生命' };
+    expect(resolveWorkerContext(build, { core, gems: true, tree }).reasons).toContain('REQUIRED_DATA_UNAVAILABLE');
+  });
   it.each([
     { rawText: "Rune: Greater Vision Rune" },
     { rawText: 'Rune: Fox Idol' },
@@ -272,6 +331,9 @@ describe("actual calc worker message publication", () => {
       matcher: true,
       gemsFallback: false,
       coreLoads: 0,
+      clusters: true,
+      templates: true,
+      runes: true,
     });
   });
   async function worker() {
@@ -286,6 +348,23 @@ describe("actual calc worker message publication", () => {
     await import("./calc.worker");
     return { build, host };
   }
+  it.each(['大型星团珠宝', '大型星團珠寶', 'Voices', 'Megalomaniac', 'rawText', 'mastery'])('observes a failed conditional loader for %s and recovers on retry', async form => {
+    const { host, build } = await worker();
+    build.items = {}; build.tree.socketedJewels = {}; build.config.customMods = ''; build.tree.nodeOverrides = {}; build.tree.masteryEffects = {};
+    const templates = form === 'rawText' || form === 'mastery';
+    state.templates = !templates; state.clusters = templates;
+    if (form === 'rawText') build.items.raw = { id: 'raw', name: 'Example', baseName: 'Unknown', slotType: 'Any', rarity: 'RARE', quality: 0, implicits: [], explicits: [], rawText: '+20 最大生命' };
+    else if (form === 'mastery') build.tree.masteryEffects = { 1: '+20 最大生命' };
+    else {
+      build.items.cluster = { id: 'cluster', name: form, baseName: form, slotType: 'Any', rarity: 'UNIQUE', quality: 0, implicits: [], explicits: [] };
+      build.tree.socketedJewels = { 2: 'cluster' };
+    }
+    await host.onmessage!({ data: { type: 'CALC_BUILD', requestId: 1, build } });
+    expect(host.postMessage.mock.calls.at(-1)![0].output.context.reasons).toContain('REQUIRED_DATA_UNAVAILABLE');
+    state.templates = true; state.clusters = true;
+    await host.onmessage!({ data: { type: 'CALC_BUILD', requestId: 2, build } });
+    expect(host.postMessage.mock.calls.at(-1)![0].output.context.status).toBe('ready');
+  });
   it("retries null rune metadata for a raw-only PoE 2 item and publishes partial then ready", async () => {
     const { host, build } = await worker();
     build.game = "poe2";

@@ -36,6 +36,7 @@ export * from './offenceUpgrade.js';
 export * from './multiPartAndMetaRuntime.js';
 export * from './uniqueMechanicsRuntime.js';
 export * from './timelessAndTattooRuntime.js';
+export { resolveActiveSocketedJewels } from './jewelAndTreeSetup.js';
 export {
   parseTimelessJewel,
   evaluateTimelessJewels,
