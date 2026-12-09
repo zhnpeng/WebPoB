@@ -1,26 +1,157 @@
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { getDisplayItemModEntries, type EquipmentSlotId, type Item, type Locale } from '@webpob/core';
+import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
 import type { EquipmentPaperdollProps } from '../utils/itemIconContract';
+import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
+import { ItemIcon } from './ItemIcon';
 
-export function EquipmentPaperdoll({
-  equipmentSlots,
-  selectedSlot,
-  onSelectSlot,
-}: EquipmentPaperdollProps) {
-  return (
-    <div data-testid="equipment-paperdoll" className="pob-panel rounded-lg p-2.5">
-      <div className="flex flex-wrap gap-1">
-        {equipmentSlots.map((slot) => (
-          <button
-            key={slot}
-            type="button"
-            data-testid={`paperdoll-slot-${slot}`}
-            aria-pressed={selectedSlot === slot}
-            onClick={() => onSelectSlot(slot)}
-            className="rounded border border-[#252c40] px-1.5 py-1 text-[10px]"
-          >
-            {slot}
-          </button>
-        ))}
-      </div>
+const standardSlots = new Set<EquipmentSlotId>(['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Belt']);
+const rarityColors = { UNIQUE: 'text-orange-400', RARE: 'text-yellow-300', MAGIC: 'text-blue-300', NORMAL: 'text-zinc-200' };
+
+/** Never expose untranslated keys or PoE's link markup in compact localized UI. */
+function localizedText(value: string, locale: Locale, fallback = ''): string {
+  const clean = value.replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2').replace(/\[([^\]]+)\]/g, '$1');
+  return locale === 'en' || !/[A-Za-z]{2,}/.test(clean) ? clean : fallback;
+}
+
+type HoverItem = { item: Item; left: number; top: number };
+
+function HoverPreview({ hover, game, locale }: { hover: HoverItem; game: EquipmentPaperdollProps['build']['game']; locale: Locale }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ left: 8, top: 8, width: 260, maxHeight: 400 });
+  useLayoutEffect(() => {
+    const place = () => {
+      const width = Math.max(0, Math.min(260, window.innerWidth - 16));
+      const maxHeight = Math.max(0, window.innerHeight - 16);
+      const height = Math.min(ref.current?.getBoundingClientRect().height ?? 400, maxHeight);
+      setPosition({ width, maxHeight,
+        left: Math.max(8, Math.min(hover.left, window.innerWidth - width - 8)),
+        top: Math.max(8, Math.min(hover.top, window.innerHeight - height - 8)),
+      });
+    };
+    place();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
+    if (ref.current) observer?.observe(ref.current);
+    window.addEventListener('resize', place);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', place); };
+  }, [hover]);
+  const { item } = hover;
+  const display = resolveLocalizedItemDisplay(item, locale, game);
+  const title = localizedText(display.listTitle, locale, uiText(locale, '装备', 'Equipment', '裝備'));
+  const base = localizedText(display.displayBase, locale);
+  const armour = item.armourStats;
+  const weapon = item.weaponStats;
+  const stats = [
+    armour?.armour ? `${uiText(locale, '护甲', 'Armour', '護甲')}: ${armour.armour}` : '',
+    armour?.evasion ? `${uiText(locale, '闪避', 'Evasion', '閃避')}: ${armour.evasion}` : '',
+    armour?.energyShield ? `${uiText(locale, '能量护盾', 'Energy Shield', '能量護盾')}: ${armour.energyShield}` : '',
+    armour?.blockChance ? `${uiText(locale, '格挡', 'Block', '格擋')}: ${armour.blockChance}%` : '',
+    weapon ? `${uiText(locale, '物理伤害', 'Physical Damage', '物理傷害')}: ${weapon.physicalMin}–${weapon.physicalMax}` : '',
+    weapon ? `${uiText(locale, '每秒攻击次数', 'Attacks per Second', '每秒攻擊次數')}: ${weapon.attacksPerSecond}` : '',
+    weapon ? `${uiText(locale, '暴击率', 'Critical Strike Chance', '暴擊率')}: ${weapon.critChance}%` : '',
+  ].filter(Boolean);
+  const entries = getDisplayItemModEntries([...item.implicits, ...item.explicits], item.variant ?? item.selectedVariant)
+    .map(entry => localizedText(localizeStatLine(entry.text, locale), locale)).filter(Boolean).slice(0, 6);
+  return createPortal(<div ref={ref} data-testid="paperdoll-hover-preview" role="tooltip"
+    className="pointer-events-none fixed z-50 max-w-[260px] overflow-hidden break-words rounded-md border border-[#3b4154] bg-[#0b0e18] p-3 text-xs shadow-2xl"
+    style={position}>
+    <div className={`font-semibold ${rarityColors[item.rarity]}`}>{title}</div>
+    {base && base !== title && <div className="mt-0.5 text-zinc-400">{base}</div>}
+    {stats.length > 0 && <div className="mt-2 space-y-0.5 border-t border-[#252c40] pt-2 text-zinc-300">{stats.map(line => <div key={line}>{line}</div>)}</div>}
+    {entries.length > 0 && <div className="mt-2 space-y-1 border-t border-[#252c40] pt-2 text-blue-300">{entries.map((line, index) => <div key={index}>{line}</div>)}</div>}
+  </div>, document.body);
+}
+
+export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot, selectedJewelSocketId, disabledSlots, jewelEntries,
+  onSelectSlot, onSelectJewelSocket, onToggleFlaskActive, onSwitchWeaponSet }: EquipmentPaperdollProps) {
+  const [expanded, setExpanded] = useState(true);
+  const [hover, setHover] = useState<HoverItem | null>(null);
+  useEffect(() => { setHover(null); }, [build, locale, expanded]);
+  const hasSwap = equipmentSlots.some(slot => slot.endsWith(' Swap'));
+  const useSwap = hasSwap && build.activeWeaponSet === 2;
+  const mainWeaponSlot = useSwap ? 'Weapon 1 Swap' : 'Weapon 1';
+  const offWeaponSlot = useSwap ? 'Weapon 2 Swap' : 'Weapon 2';
+  const itemAt = (slot: EquipmentSlotId) => build.items[build.equipped[slot] ?? ''];
+  const mainWeapon = itemAt(mainWeaponSlot);
+  const supplies = equipmentSlots.filter(slot => /^(Flask|Charm) /.test(slot));
+  const extras = equipmentSlots.filter(slot => !standardSlots.has(slot) && !supplies.includes(slot));
+  const visibleSlots = equipmentSlots.filter(slot => !slot.startsWith('Weapon ') || slot === mainWeaponSlot || slot === offWeaponSlot);
+  const count = visibleSlots.filter(slot => itemAt(slot)).length;
+  const enter = (event: MouseEvent<HTMLElement>, item?: Item) => {
+    if (!item) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    setHover({ item, left: rect.right + 8, top: rect.top });
+  };
+  const slotCell = (slot: EquipmentSlotId, width: number, height: number, extraClass = '') => {
+    if (!equipmentSlots.includes(slot)) return null;
+    const item = itemAt(slot);
+    const ghost = slot === offWeaponSlot && !item && mainWeapon?.weaponStats?.twoHanded ? mainWeapon : undefined;
+    const selected = selectedJewelSocketId === null && selectedSlot === slot;
+    const disabled = Boolean(disabledSlots?.[slot]);
+    const supply = supplies.includes(slot);
+    const active = Boolean(build.activeFlaskSlots?.[slot]);
+    const slotLabel = getSlotLabel(locale, slot);
+    const display = item ? resolveLocalizedItemDisplay(item, locale, build.game) : null;
+    const title = display ? localizedText(display.listTitle, locale, slotLabel) : uiText(locale, '空槽位', 'Empty slot', '空槽位');
+    const disabledLabel = uiText(locale, '已禁用', 'Disabled', '已停用');
+    return <div key={slot} className={`relative min-w-0 ${extraClass}`}>
+      <button type="button" data-testid={`paperdoll-slot-${slot}`} aria-pressed={selected}
+        aria-label={`${slotLabel}: ${title}${disabled ? ` · ${disabledLabel}` : ''}`}
+        title={disabled ? `${slotLabel} · ${disabledLabel}` : `${slotLabel}: ${title}`}
+        onClick={() => onSelectSlot(slot)} onMouseEnter={event => enter(event, item)} onMouseLeave={() => setHover(null)} onBlur={() => setHover(null)}
+        className={`relative flex h-full w-full min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded border px-0.5 py-1 transition-colors hover:bg-[#171d2b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${selected ? 'ring-2 ring-amber-400/90 bg-[#171d2b]' : 'bg-[#0b0f19]'} ${disabled ? 'border-rose-500/70' : 'border-[#252c40]'}`}>
+        <ItemIcon game={build.game} item={item ?? ghost} slotHint={slot} variant="slot" width={width} height={height} decorative className={ghost ? 'opacity-30 grayscale' : ''} />
+        <span className="block w-full truncate text-center text-[9px] leading-3 text-zinc-400">{slotLabel}</span>
+        {supply && <span data-active={active} title={active ? uiText(locale, '已启用', 'Active', '已啟用') : uiText(locale, '未启用', 'Inactive', '未啟用')} className={`absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full ${active ? 'bg-emerald-400' : 'bg-zinc-600'}`} />}
+        {disabled && <span className="absolute left-0.5 top-0.5 rounded bg-rose-950 px-1 text-[8px] text-rose-300">{disabledLabel}</span>}
+        {item?.corrupted && <span title={uiText(locale, '已腐化', 'Corrupted', '已汙染')} className="absolute bottom-4 left-1 h-1.5 w-1.5 rounded-full bg-red-500" />}
+        {build.game === 'poe2' && Boolean(item?.runes?.length) && <span title={uiText(locale, '符文', 'Runes', '符文')} className="absolute bottom-4 right-1 rounded bg-cyan-950 px-0.5 text-[9px] text-cyan-300">×{item!.runes!.length}</span>}
+      </button>
+      {slot.startsWith('Flask ') && onToggleFlaskActive && item && <button type="button" data-testid={`paperdoll-flask-toggle-${slot}`}
+        aria-pressed={active} aria-label={`${slotLabel}: ${active ? uiText(locale, '停用药剂', 'Deactivate flask', '停用藥劑') : uiText(locale, '启用药剂', 'Activate flask', '啟用藥劑')}`}
+        onClick={event => { event.stopPropagation(); onToggleFlaskActive(slot); }}
+        className={`absolute right-0 top-0 flex h-5 w-5 items-center justify-center rounded-bl border border-[#364058] text-[10px] ${active ? 'bg-emerald-950 text-emerald-300' : 'bg-[#111724] text-zinc-400'}`}>
+        <span aria-hidden="true">{active ? '●' : '○'}</span>
+      </button>}
+    </div>;
+  };
+
+  return <section data-testid="equipment-paperdoll" className="pob-panel w-full min-w-0 max-w-full rounded-lg p-2.5">
+    <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5">
+      <h3 className="min-w-0 flex-1 text-xs font-semibold text-zinc-200">{uiText(locale, '装备', 'Equipment', '裝備')} <span className="font-normal text-zinc-500">{count}/{visibleSlots.length}</span></h3>
+      {hasSwap && <div className="flex shrink-0 gap-0.5" aria-label={uiText(locale, '武器组', 'Weapon set', '武器組')}>
+        {([1, 2] as const).map(set => <button key={set} type="button" data-testid={`paperdoll-weapon-set-${set}`} aria-pressed={build.activeWeaponSet === set}
+          aria-label={`${uiText(locale, '武器组', 'Weapon set', '武器組')} ${set === 1 ? 'I' : 'II'}`} onClick={() => { setHover(null); onSwitchWeaponSet?.(set); }} disabled={!onSwitchWeaponSet}
+          className={`h-6 min-w-6 rounded border px-1 text-[10px] ${build.activeWeaponSet === set ? 'border-amber-500/60 bg-amber-950/40 text-amber-300' : 'border-[#252c40] text-zinc-500'}`}>{set === 1 ? 'I' : 'II'}</button>)}
+      </div>}
+      <button type="button" data-testid="paperdoll-collapse-toggle" aria-expanded={expanded} aria-label={expanded ? uiText(locale, '收起装备', 'Collapse equipment', '收起裝備') : uiText(locale, '展开装备', 'Expand equipment', '展開裝備')}
+        onClick={() => { setHover(null); setExpanded(value => !value); }} className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-[#1a2132]">
+        <svg aria-hidden="true" viewBox="0 0 16 16" className={`h-3 w-3 ${expanded ? '' : '-rotate-90'}`}><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
+      </button>
     </div>
-  );
+    {expanded && <div className="space-y-1.5">
+      <div className="grid w-full grid-cols-3 gap-1.5">
+        {slotCell(mainWeaponSlot, 68, 116, 'row-span-2')}
+        {slotCell('Helmet', 58, 54)}
+        {slotCell(offWeaponSlot, 68, 116, 'row-span-2')}
+        {slotCell('Body Armour', 58, 70)}
+      </div>
+      <div className="grid w-full grid-cols-3 gap-1.5">{slotCell('Ring 1', 44, 44)}{slotCell('Amulet', 44, 44)}{slotCell('Ring 2', 44, 44)}</div>
+      {extras.length > 0 && <div className="grid w-full grid-cols-3 gap-1.5">{extras.map(slot => slotCell(slot, 40, 40))}</div>}
+      <div className="grid w-full grid-cols-3 items-end gap-1.5">{slotCell('Gloves', 52, 54)}{slotCell('Belt', 58, 38)}{slotCell('Boots', 52, 54)}</div>
+      {supplies.length > 0 && <div className="grid w-full grid-cols-5 gap-1 border-t border-[#1e2538] pt-1.5">{supplies.map(slot => slotCell(slot, 38, 52))}</div>}
+      {Boolean(jewelEntries?.length) && <div className="flex flex-wrap items-center gap-1 border-t border-[#1e2538] pt-1.5" aria-label={uiText(locale, '珠宝', 'Jewels', '珠寶')}>
+        {jewelEntries!.map(entry => {
+          const label = localizedText(entry.label, locale, uiText(locale, '珠宝插槽', 'Jewel socket', '珠寶插槽'));
+          return <button key={entry.nodeId} type="button" data-testid={`paperdoll-jewel-${entry.nodeId}`} aria-label={label} title={label} aria-pressed={selectedJewelSocketId === entry.nodeId}
+            onClick={() => onSelectJewelSocket?.(entry.nodeId)} onMouseEnter={event => enter(event, entry.item)} onMouseLeave={() => setHover(null)}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded ${selectedJewelSocketId === entry.nodeId ? 'ring-2 ring-emerald-400/85' : ''} ${entry.allocated ? '' : 'opacity-40'}`}>
+            <ItemIcon game={build.game} item={entry.item} slotHint="Jewel" size="sm" decorative />
+          </button>;
+        })}
+      </div>}
+    </div>}
+    {hover && expanded && typeof document !== 'undefined' && <HoverPreview hover={hover} game={build.game} locale={locale} />}
+  </section>;
 }
