@@ -4,8 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import { createEmptyBuild, registerBaseItems, registerUniques, type CompactBaseItemsPayload, type CompactUniquesPayload } from '@webpob/data';
+import { importBuildFromCode } from '@webpob/codec';
+import { registerOfficialItemTemplates } from '@webpob/i18n';
 import { ItemIcon } from '../components/ItemIcon';
-import { EquipmentPaperdoll } from '../components/EquipmentPaperdoll';
+import { buildPaperdollHoverPreviewModel, EquipmentPaperdoll } from '../components/EquipmentPaperdoll';
 import { markItemIconSheetErrorForTests, resetItemIconCatalogCacheForTests, resolveItemIcon, setItemIconCatalogForTests, type EquipmentPaperdollProps, type ItemIconCatalog } from './itemIcons';
 
 const readData = <T,>(file: string): T => JSON.parse(readFileSync(new URL(`../../public/data/${file}`, import.meta.url), 'utf8'));
@@ -15,6 +17,7 @@ beforeAll(() => {
     registerBaseItems(readData<CompactBaseItemsPayload>(`${game}-bases.json`));
     registerUniques(readData<CompactUniquesPayload>(`${game}-uniques.json`));
   }
+  registerOfficialItemTemplates(readData('i18n-item-templates.json'));
 });
 afterEach(resetItemIconCatalogCacheForTests);
 
@@ -103,6 +106,94 @@ describe('paperdoll first-render regression across both games and all locales', 
     const html = renderToStaticMarkup(createElement(EquipmentPaperdoll, props));
     expect(buttonMarkup(html, 'paperdoll-jewel-65552')).toContain('ring-emerald-400/85');
     expect(buttonMarkup(html, 'paperdoll-slot-Belt')).not.toContain('ring-amber-400/90');
+  });
+
+  it('clears parent equipment slot selection when inspecting an item sub-socket', () => {
+    setItemIconCatalogForTests('poe1', catalogs.poe1);
+    const props = scenario('poe1', 'en');
+    props.selectedSubSocketKey = 'Belt Abyssal Socket 1';
+    const html = renderToStaticMarkup(createElement(EquipmentPaperdoll, props));
+    expect(buttonMarkup(html, 'paperdoll-slot-Belt')).toContain('aria-pressed="false"');
+    expect(buttonMarkup(html, 'paperdoll-slot-Belt')).not.toContain('ring-amber-400/90');
+  });
+
+  it('computes effective local weapon/armour stats in hover preview for both PoE 2 (Soul Nock) and PoE 1', () => {
+    const ninjaPoe2 = JSON.parse(
+      readFileSync(new URL('../../../../fixtures/ninja/poe2-builds.json', import.meta.url), 'utf8'),
+    ) as { builds: Array<{ id: string; pobCode: string }> };
+    const deadeye = ninjaPoe2.builds.find(b => b.id === 'poe2-deadeye-ice-shot')!;
+    const { build: poe2Build } = importBuildFromCode(deadeye.pobCode);
+    const soulNock = Object.values(poe2Build.items).find(it => it.name === 'Soul Nock')!;
+    expect(soulNock).toBeDefined();
+
+    const enPreview = buildPaperdollHoverPreviewModel(soulNock, 'poe2', 'en');
+    expect(enPreview.stats).toContain('Physical Damage: 452–715');
+    expect(enPreview.stats).toContain('Critical Strike Chance: 10%');
+
+    const cnPreview = buildPaperdollHoverPreviewModel(soulNock, 'poe2', 'zh-CN');
+    expect(cnPreview.stats).toContain('物理伤害: 452–715');
+    expect(cnPreview.stats).toContain('暴击率: 10%');
+
+    // PoE 1 weapon with base stats + local modifiers + quality
+    const poe1Weapon = makeItem('Vaal Axe', {
+      quality: 20,
+      weaponStats: {
+        physicalMin: 100,
+        physicalMax: 200,
+        attacksPerSecond: 1.2,
+        critChance: 5,
+        weaponType: 'Axe',
+        twoHanded: true,
+      },
+      explicits: ['100% increased Physical Damage', 'Adds 20 to 40 Physical Damage', '20% increased Attack Speed'],
+      localStatsPrecomputed: false,
+    });
+    const poe1Preview = buildPaperdollHoverPreviewModel(poe1Weapon, 'poe1', 'en');
+    expect(poe1Preview.stats).toContain('Physical Damage: 298–514');
+    expect(poe1Preview.stats).toContain('Attacks per Second: 1.38');
+  });
+
+  it('localizes Morior Invictus, Grim Cry, and Wrath Stride without English leaks in zh-CN/zh-TW while preserving CJK uppercase abbreviations', () => {
+    const ninjaPoe2 = JSON.parse(
+      readFileSync(new URL('../../../../fixtures/ninja/poe2-builds.json', import.meta.url), 'utf8'),
+    ) as { builds: Array<{ id: string; pobCode: string }> };
+    const targets: Item[] = [];
+    for (const id of ['poe2-bloodmage-crit-detonate-dead', 'poe2-titan-earthshatter', 'poe2-oracle-spell-totem']) {
+      const entry = ninjaPoe2.builds.find(b => b.id === id)!;
+      const { build } = importBuildFromCode(entry.pobCode);
+      for (const item of Object.values(build.items)) {
+        if (['Morior Invictus', 'Grim Cry', 'Wrath Stride'].includes(item.name)) {
+          targets.push(item);
+        }
+      }
+    }
+    expect(targets.length).toBeGreaterThanOrEqual(4);
+
+    for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      for (const item of targets) {
+        const model = buildPaperdollHoverPreviewModel(item, 'poe2', locale);
+        expect(model.entries.length).toBeGreaterThan(0);
+        for (const line of [...model.stats, ...model.entries]) {
+          expect(line, `${item.name} (${locale}): ${line}`).toMatch(/[\u3400-\u9fff]/);
+          expect(line, `${item.name} (${locale}): ${line}`).not.toMatch(/[a-z]/);
+        }
+      }
+
+      // Preserve CJK stat lines containing uppercase abbreviations (ES, DPS) while omitting truly unknown English lines cleanly
+      const mixedItem = makeItem('Vaal Regalia', {
+        explicits: [
+          '护甲与 ES 提高 40%',
+          '总 DPS 提高 15%',
+          'Experimental future untranslated modifier line',
+        ],
+      });
+      const mixedModel = buildPaperdollHoverPreviewModel(mixedItem, 'poe1', locale);
+      expect(mixedModel.entries.some(line => line.includes('ES'))).toBe(true);
+      expect(mixedModel.entries.some(line => line.includes('DPS'))).toBe(true);
+      expect(mixedModel.entries.some(line => /Experimental/i.test(line))).toBe(false);
+      expect(mixedModel.omittedCount).toBe(1);
+      expect(mixedModel.omittedNotice).toMatch(/[\u3400-\u9fff]/);
+    }
   });
 
   it('does not mirror a two-handed weapon over an equipped off-hand', () => {

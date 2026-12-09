@@ -112,6 +112,7 @@ export interface EquipmentPaperdollProps {
   equipmentSlots: EquipmentSlotId[];
   selectedSlot: EquipmentSlotId;
   selectedJewelSocketId: number | null;
+  selectedSubSocketKey?: string | null;
   disabledSlots?: Partial<Record<EquipmentSlotId, string>>;
   jewelEntries?: PaperdollJewelEntry[];
   onSelectSlot: (slot: EquipmentSlotId) => void;
