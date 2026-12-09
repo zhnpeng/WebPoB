@@ -1689,7 +1689,7 @@ function synthesizeGemDefinition(
     ...(entry.tier !== undefined && entry.tier > 0 ? { uncutTier: entry.tier } : {}),
     ...(entry.gtype ? { gemType: entry.gtype } : {}),
     ...(entry.wreq ? { weaponRequirements: entry.wreq } : {}),
-    ...(entry.cls && entry.cls.length > 0 ? { gemClasses: [...entry.cls] } : {}),
+    ...(entry.cls !== undefined ? { gemClasses: [...entry.cls] } : {}),
   };
 
   if (entry.cat === 'support') {

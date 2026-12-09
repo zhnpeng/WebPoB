@@ -221,8 +221,15 @@ describe('gem export alignment (PoE 1 + PoE 2)', () => {
     expect(p2WhirlingSlash?.weaponRequirements).toBe('Spear');
     expect(p2WhirlingSlash?.gemClasses).toEqual(['Huntress']);
 
-    const p2BasicBolt = hydratedPoe2.find((g) => g.name.en === 'Basic Bolt');
-    expect(p2BasicBolt?.uncutTier).toBeUndefined();
-    expect(p2BasicBolt?.gemClasses).toBeUndefined();
+    expect(hydratedPoe2.find((g) => g.name.en === 'Demon Form')?.gemClasses).toEqual(['Witch']);
+    expect(hydratedPoe2.find((g) => g.name.en === 'Summon Infernal Hound')?.gemClasses).toEqual(['Witch']);
+    expect(hydratedPoe2.find((g) => g.name.en === 'Unbound Avatar')?.gemClasses).toEqual(['Monk']);
+    expect(hydratedPoe2.find((g) => g.name.en === 'Blink')?.gemClasses).toEqual(['Sorceress']);
+
+    for (const unclassifiedName of ['Basic Bolt', 'Crushing Fear', 'Hollow Resonance', 'Temper Weapon', 'Voltaic Barrier']) {
+      const proc = hydratedPoe2.find((g) => g.name.en === unclassifiedName);
+      expect(proc?.uncutTier, unclassifiedName).toBeUndefined();
+      expect(proc?.gemClasses, unclassifiedName).toEqual([]);
+    }
   });
 });
