@@ -149,6 +149,7 @@ export class ReferenceComparisonController {
     const usable = (out: CalcOutput | undefined, build: Build) =>
       out?.game === captured.game &&
       out.breakdowns.length > 0 &&
+      verifiedOutputContext(out, build) &&
       this.api.verifiedContext?.(out, build) === true &&
       [
         out.offence.totalDps,

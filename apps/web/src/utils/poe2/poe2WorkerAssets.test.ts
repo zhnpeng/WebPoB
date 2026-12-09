@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyBuild } from '@webpob/data';
+import fs from 'node:fs';
 
 const worker = vi.hoisted(() => ({
   postMessage: vi.fn(),
@@ -61,7 +62,11 @@ describe('PoE 2 worker asset hydration', () => {
     vi.stubGlobal('self', worker);
     try {
       const { ensureBuildTimelessAssets } = await import('../../workers/calc.worker');
+      const { hydrateCompactTree, registerTreeData, findShortestPathToNode } = await import('@webpob/data');
+      const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(new URL('../../../public/data/poe2-tree-0_5.json', import.meta.url), 'utf8')));
+      registerTreeData(tree);
       const build = createEmptyBuild('poe2');
+      build.tree.treeVersion = '0_5';
       build.items['uh-712'] = {
         id: 'uh-712',
         name: 'Undying Hate',
@@ -91,6 +96,8 @@ describe('PoE 2 worker asset hydration', () => {
       // 2. Active tree sockets Undying Hate, but loadOfficialTimelessJewels returns null (404) -> must NOT throw, and retry must not stay poisoned
       worker.timelessJewels.mockResolvedValueOnce(null as unknown as Record<string, never>);
       build.tree.socketedJewels = { 7960: 'uh-712' };
+      const start = tree.classStartNodeIds[build.classId]!;
+      build.tree.allocatedNodeIds = [start, ...findShortestPathToNode(tree, new Set([start]), 7960), 7960];
       await expect(ensureBuildTimelessAssets(build)).resolves.toBeUndefined();
       expect(worker.timelessJewels).toHaveBeenCalledTimes(1);
 

@@ -75,13 +75,24 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
   // public fixtures, actual calculations, assets and mandatory Ninja run are untouched.
   const installed = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{
     const Native=window.Worker, descriptor=Object.getOwnPropertyDescriptor(Native.prototype,'onmessage');
-    window.__candidateProbe={mode:'valid',deliveries:0,delayed:0};
+    window.__candidateProbe={mode:'valid',deliveries:0,delayed:0,buildRequests:{},savedResults:[]};
     window.Worker=class extends Native {
+      postMessage(message,...rest){
+        if(message.type==='CALC_BATCH'&&message.builds?.some(entry=>entry.key==='candidate'))window.__candidateProbe.batch=structuredClone(message.builds);
+        if(message.type==='CALC_BUILD')window.__candidateProbe.buildRequests[message.requestId]=structuredClone(message.build);
+        return super.postMessage(message,...rest);
+      }
       set onmessage(handler){descriptor.set.call(this,handler ? event=>{
         const probe=window.__candidateProbe, data=event.data;
+        if(data?.type==='CALC_BUILD_RESULT'){
+          const build=probe.buildRequests[data.requestId];
+          if(build)probe.savedResults.push({build,output:structuredClone(data.output)});
+          delete probe.buildRequests[data.requestId];
+        }
         if(data?.type==='CALC_BUILD_RESULT'&&probe.mode==='pending'){setTimeout(()=>handler(event),800);return;}
         if(data?.type!=='CALC_BATCH_RESULT'||!data.outputs?.baseline||!data.outputs?.candidate||!document.querySelector('[data-testid=item-compare-modal]'))return handler(event);
         probe.deliveries++;
+        if(probe.mode==='valid')probe.candidateOutput=structuredClone(data.outputs.candidate);
         const copy=structuredClone(data), output=copy.outputs.candidate, mode=probe.mode;
         if(mode==='missing')delete output.context;
         if(mode==='partial')output.context.status='partial';
@@ -131,16 +142,52 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
     await route('3', 'items');
     const entries = [
       ['equipment', '[data-testid="equipment-compare-Helmet"]'],
+      ['flask', '[data-testid="equipment-compare-Flask 1"]'],
       ['jewel', '[data-testid^="jewel-socket-compare-btn-"]'],
       ['drawer', '[data-testid=drawer-candidate-open]'],
     ];
     const checked = [];
+    const staticTimeless = async () => {
+      const game = await cdp.evaluate('window.__WEBPOB_STATE__().build.game');
+      const name = game === 'poe1' ? 'Lethal Pride' : 'Heroic Tragedy';
+      const line = game === 'poe1' ? 'Commanded leadership over 10000 warriors under Kaom' : 'Remembrancing 421 songworthy deeds by the line of Vorana';
+      if (!await cdp.evaluate('Boolean(document.querySelector("[data-testid=item-compare-modal] textarea[rows=\\"4\\"]"))')) await click('[data-testid=candidate-paste-toggle]');
+      await input('[data-testid=item-compare-modal] textarea[rows="4"]', `Rarity: Unique\n${name}\nTimeless Jewel\n--------\n${line}\nHistoric`);
+      await click('[data-testid=candidate-parse]');
+      await wait('document.querySelector("[data-testid=item-compare-modal]")?.dataset.comparisonState === "ready"', 'static Timeless subset numeric pair');
+      assert.equal(await cdp.evaluate('(()=>{const b=window.__candidateProbe.batch.find(entry=>entry.key==="candidate").build;return Object.values(b.tree.socketedJewels).some(id=>b.items[id].name==='+JSON.stringify(name)+')})()'), true);
+    };
     for (const [entry, opener] of entries) {
+      if (entry === 'flask') {
+        // The row's second button is its existing active/off toggle. Exercise the
+        // actual inactive-flask save behavior without changing store state directly.
+        const toggle = '[data-testid="equipment-slot-Flask 1"] button:nth-child(2)';
+        const active = await cdp.evaluate(`document.querySelector(${JSON.stringify(toggle)}).className.includes('bg-emerald')`);
+        if (active) await click(toggle);
+        await wait('window.__WEBPOB_STATE__().calcReady', 'inactive flask calculation');
+      }
       if (entry === 'drawer') await click('[data-testid=gear-summary-open]');
       await click(opener);
       await wait('document.querySelector("[data-testid=item-compare-modal]")?.dataset.comparisonState === "ready"', `${entry} actual verified pair`);
+      if (entry === 'jewel') await staticTimeless();
       assert.ok(await cdp.evaluate('document.querySelectorAll("[data-testid=candidate-delta]").length') > 0);
       assert.equal(await cdp.evaluate('document.querySelector("[data-testid=candidate-save]").disabled'), false);
+      if (entry === 'equipment') {
+        const initial = await cdp.evaluate('window.__candidateProbe.batch.find(entry=>entry.key==="candidate").build');
+        const original = initial.items[initial.equipped.Helmet];
+        const locale = await cdp.evaluate('window.__WEBPOB_STATE__().locale');
+        if (locale !== 'en') {
+          const alias = await cdp.evaluate(`(async()=>{const game=${JSON.stringify(initial.game)},base=${JSON.stringify(original.baseName)};const data=await(await fetch('/data/'+game+${JSON.stringify(locale === 'zh-TW' ? '-i18n-zh-TW.json' : '-bases.json')})).json();return ${locale === 'zh-TW' ? 'data.bases[base]' : 'data.bases[base]?.zh'}})()`);
+          assert.ok(alias, 'fixture helmet has an official localized base');
+          await input('[list=compare-base-types]', ` ${alias} `);
+          await wait('document.querySelector("[data-testid=item-compare-modal]")?.dataset.comparisonState === "ready"', 'localized same-base numeric pair');
+          const localized = await cdp.evaluate('window.__candidateProbe.batch.find(entry=>entry.key==="candidate").build');
+          assert.deepEqual(localized.items[localized.equipped.Helmet], original, 'localized alias changed source metadata');
+        }
+        await input('[data-candidate-name]', `  ${original.name}  `);
+        await wait('document.querySelector("[data-testid=item-compare-modal]")?.dataset.comparisonState === "ready"', 'trimmed-name numeric pair');
+        assert.equal(await cdp.evaluate('(()=>{const b=window.__candidateProbe.batch.find(entry=>entry.key==="candidate").build;return b.items[b.equipped.Helmet].name})()'), original.name.trim());
+      }
       await capture(`${entry}-verified`);
       const quality = '[data-testid=item-compare-modal] [data-candidate-quality]';
       let edit = 0;
@@ -170,10 +217,28 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
       await wait('!document.querySelector("[data-testid=item-compare-modal]")', 'candidate Escape');
       await click(opener);
       await wait('document.querySelector("[data-testid=item-compare-modal]")?.dataset.comparisonState === "ready"', `${entry} reopen`);
+      if (entry === 'jewel') await staticTimeless();
       await key('Tab');
       assert.equal(await cdp.evaluate('document.querySelector("[data-testid=item-compare-modal]").contains(document.activeElement)'), true, 'candidate keyboard containment');
+      const expectedBuild = await cdp.evaluate('window.__candidateProbe.batch.find(entry=>entry.key==="candidate").build');
+      const expectedOutput = await cdp.evaluate('window.__candidateProbe.candidateOutput');
+      if (entry === 'flask') {
+        assert.equal(await cdp.evaluate('Boolean(window.__candidateProbe.batch.find(entry=>entry.key==="baseline").build.activeFlaskSlots?.["Flask 1"])'), false);
+        assert.equal(expectedBuild.activeFlaskSlots['Flask 1'], true);
+      }
       await click('[data-testid=candidate-save]');
       await wait('!document.querySelector("[data-testid=item-compare-modal]") && window.__WEBPOB_STATE__().calcReady', `${entry} save/socket`);
+      // Items also calculates an independent inactive-set baseline. Correlate the
+      // actual saved request by its unique equipped/socketed candidate identity.
+      const expectedItem = await cdp.evaluate('(()=>{const pair=window.__candidateProbe.batch,before=pair.find(entry=>entry.key==="baseline").build,after=pair.find(entry=>entry.key==="candidate").build;return Object.keys(after.items).find(id=>!before.items[id])})()');
+      assert.ok(expectedItem, 'saved candidate identity');
+      const savedExpression = `window.__candidateProbe.savedResults.find(result=>Object.values(result.build.equipped).includes(${JSON.stringify(expectedItem)})||Object.values(result.build.tree.socketedJewels??{}).includes(${JSON.stringify(expectedItem)}))`;
+      await wait(`Boolean(${savedExpression})`, `${entry} saved request identity`);
+      const saved = await cdp.evaluate(savedExpression);
+      assert.deepEqual(saved.build, expectedBuild, `${entry} preview differs from actual saved worker input`);
+      const savedOutput = saved.output;
+      assert.deepEqual(savedOutput.offence, expectedOutput.offence, `${entry} saved offence differs from preview`);
+      assert.deepEqual(savedOutput.defence, expectedOutput.defence, `${entry} saved defence differs from preview`);
       if (entry === 'drawer') {
         assert.equal(await cdp.evaluate('document.querySelector("[data-testid=gear-summary-drawer]").contains(document.activeElement)'), true, 'nested focus return');
         await key('Escape');
@@ -181,7 +246,7 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
       }
       checked.push(entry);
     }
-    return { auditMounted: true, overviewIcons: true, actualWorkerPairs: checked, contextFaultsPerEntry: 13, lateCompletionRejected: true, stateRenderStable: true };
+    return { auditMounted: true, overviewIcons: true, actualWorkerPairs: checked, contextFaultsPerEntry: 13, lateCompletionRejected: true, stateRenderStable: true, previewSaveBuildAndMetricsEqual: true, inactiveFlaskActivated: true, staticTimelessComparedAndSaved: true };
   } finally {
     await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: installed.identifier });
   }

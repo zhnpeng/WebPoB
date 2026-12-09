@@ -950,6 +950,8 @@ export interface ModCoverageEvidence {
 export type CalcContextReason = 'MANIFEST_UNAVAILABLE' | 'TREE_UNRESOLVED' | 'REQUIRED_DATA_UNAVAILABLE' | 'DATA_REVISION_UNKNOWN';
 export interface CalcContextAsset {
   file: string;
+  /** Observed manifest hash; absent for unavailable or unversioned data. */
+  hash?: string;
   required: boolean;
   status: 'ready' | 'unavailable' | 'not-applicable';
 }

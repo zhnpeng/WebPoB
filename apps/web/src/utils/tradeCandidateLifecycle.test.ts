@@ -9,6 +9,8 @@ import { type Build, type CalcOutput, type Locale } from '@webpob/core';
 import { GearSummaryDrawer } from '../components/GearSummaryDrawer';
 import { ItemCompareModal } from '../components/ItemCompareModal';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
+import fs from 'node:fs';
+import { registerBaseItems, registerLocaleOverlay, getLocalizedBaseName, type CompactBaseItemsPayload, type LocaleOverlayPack } from '@webpob/data';
 
 // Execute the actual modal's hook/effect lifecycle without a browser dependency.
 // Effects run after render; callers can observe the intermediate render before cleanup.
@@ -106,6 +108,47 @@ beforeEach(() => {
 });
 
 describe('actual candidate modal lifecycle with deferred worker batches', () => {
+  for (const game of ['poe1', 'poe2'] as const) for (const locale of ['zh-CN', 'zh-TW'] as const) {
+    it.each(['empty', 'same base', 'different base'] as const)(`${game} ${locale} canonicalizes a direct localized base in an %s editor`, mode => {
+      registerBaseItems(JSON.parse(fs.readFileSync(`apps/web/public/data/${game}-bases.json`, 'utf8')) as CompactBaseItemsPayload);
+      registerLocaleOverlay(game, 'zh-TW', JSON.parse(fs.readFileSync(`apps/web/public/data/${game}-i18n-zh-TW.json`, 'utf8')) as LocaleOverlayPack);
+      const canonical = game === 'poe1' ? 'Hubris Circlet' : 'Ancestral Tiara';
+      const other = game === 'poe1' ? 'Iron Hat' : 'Twig Circlet';
+      const target = mode === 'different base' ? other : canonical;
+      const alias = getLocalizedBaseName(target, locale, game);
+      expect(alias).toBeTruthy();
+      expect(alias).not.toBe(target);
+      store.locale = locale; store.build = createEmptyBuild(game);
+      const source = { id: 'source', name: 'Example', nameZh: '示例', baseName: canonical, rarity: 'RARE' as const, slotType: 'Helmet' as const,
+        quality: 20, implicits: [' +10 to maximum Mana\r\n+3 to Strength '], explicits: [' +20 to maximum Life '], localStatsPrecomputed: true, armourStats: { energyShield: 777 }, rawText: 'Energy Shield: 777' };
+      if (mode !== 'empty') { store.build.items.source = source; store.build.equipped.Helmet = source.id; }
+      render();
+      const baseInput = elements(rendered).find(el => el.type === 'input' && el.props.list === 'compare-base-types');
+      baseInput.props.onChange({ target: { value: ` ${alias} ` } }); render();
+      const request = requests.at(-1)!;
+      const preview = request.builds[1]!.build.items[request.builds[1]!.build.equipped.Helmet!]!;
+      expect(preview.baseName).toBe(target);
+      expect(preview.slotType).toBe('Helmet');
+      if (mode === 'same base') expect(preview).toMatchObject({ localStatsPrecomputed: true, armourStats: source.armourStats, rawText: source.rawText,
+        implicits: source.implicits, explicits: source.explicits });
+      else { expect(preview.localStatsPrecomputed).toBe(false); expect(preview.rawText).toBeUndefined(); expect(preview.armourStats).toBeDefined(); }
+      const save = elements(rendered).find(el => el.props['data-testid'] === 'candidate-save');
+      expect(save.props.disabled).toBe(false); save.props.onClick();
+      expect(store.addItem).toHaveBeenCalledWith(preview, 'Helmet');
+      baseInput.props.onChange({ target: { value: 'Synthetic unknown base' } }); render();
+      expect(readyDelta()).toHaveLength(0);
+      expect(elements(rendered).find(el => el.props['data-testid'] === 'candidate-save').props.disabled).toBe(true);
+    });
+  }
+  it.each(['  Example  ', '   ', '\tExample\n'])(`sends the exact materialized name to preview and save for %j`, name => {
+    render();
+    elements(rendered).find(el => el.props['data-candidate-name']).props.onChange({ target: { value: name } }); render();
+    const candidateBuild = requests.at(-1)!.builds[1]!.build;
+    const preview = candidateBuild.items[candidateBuild.equipped.Helmet!]!;
+    expect(preview.name).toBe('Example');
+    elements(rendered).find(el => el.props['data-testid'] === 'candidate-save').props.onClick();
+    expect(store.addItem).toHaveBeenCalledWith(preview, 'Helmet');
+  });
   for (const game of ['poe1', 'poe2'] as const) {
   for (const entry of ['equipment', 'jewel', 'drawer'] as const) {
     it.each(['missing', 'partial', 'unavailable', 'fallback', 'wrong game', 'output game', 'failed warning', 'wrong tree', 'unknown revision', 'different revision', 'missing asset', 'unversioned R2', 'nonfinite', 'overflow'] as const)(`${game} ${entry} rejects %s context without a caller guard and keeps compatible saving`, async failure => {
