@@ -5,9 +5,14 @@ import type { GemEngravingSubCategory } from './gemEngravingContract';
 import { gemMatchesClassFilter, getGemClassFilterOptions, searchGemsCatalog } from './gemSearch';
 import { getLocalizedGemStatLines, localizeGemTag } from './skillsDpsAndSpectre';
 
-export const cleanGemText = (text?: string): string => (text ?? '').replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1').trim();
+export const cleanGemText = (text?: string): string => (text ?? '')
+  .replace(/([。！？])\s*\]+\.?/g, '$1')
+  .replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1')
+  .replace(/\[[A-Za-z][A-Za-z0-9_ ]*\|/g, '')
+  .replace(/\b[A-Za-z][A-Za-z0-9_]*\|(?=[\u4e00-\u9fff])/g, '')
+  .trim();
 const hasCjk = (text: string) => /[\u4e00-\u9fff]/.test(text);
-const safeLocalized = (text: string, locale: Locale) => locale === 'en' || (hasCjk(text) && !/[a-z]{2,}/i.test(text));
+const safeLocalized = (text: string, locale: Locale) => locale === 'en' || (hasCjk(text) && !/\||[A-Za-z]{2,}/.test(text));
 export const gemDisplayName = (gem: GemDefinition, locale: Locale) => cleanGemText(localizeText(gem.name, locale));
 
 export function matchesEngravingSubCategory(gem: GemDefinition, sub: GemEngravingSubCategory): boolean {
@@ -119,6 +124,33 @@ const MOD_LABELS: Record<string, Labels> = {
   CritChance: ['暴击率', 'Critical Hit Chance', '暴擊率'], CritMultiplier: ['暴击伤害加成', 'Critical Damage Bonus', '暴擊傷害加成'],
   EnemyFreezeBuildup: ['冰冻积累', 'Freeze Buildup', '冰凍累積'], EnemyShockMagnitude: ['感电效果', 'Shock Magnitude', '感電效果'],
   EnemyIgniteChance: ['点燃几率', 'Chance to Ignite', '點燃機率'], BleedChance: ['流血几率', 'Chance to Bleed', '流血機率'], PoisonChance: ['中毒几率', 'Chance to Poison', '中毒機率'],
+  ProjectileSpeed: ['投射物速度', 'Projectile Speed', '投射物速度'], SkillProjectileCount: ['投射物数量', 'Projectile Count', '投射物數量'],
+  CooldownRecovery: ['冷却回复速度', 'Cooldown Recovery Rate', '冷卻恢復速度'], MovementSpeed: ['移动速度', 'Movement Speed', '移動速度'],
+  ElementalDamage: ['元素伤害', 'Elemental Damage', '元素傷害'], BuffEffect: ['增益效果', 'Buff Effect', '增益效果'],
+  DebuffEffect: ['减益效果', 'Debuff Effect', '減益效果'], AuraEffect: ['光环效果', 'Aura Effect', '光環效果'], CurseEffect: ['诅咒效果', 'Curse Effect', '詛咒效果'],
+  ImpaleEffect: ['穿刺效果', 'Impale Effect', '穿刺效果'], DoubleDamageChance: ['双倍伤害几率', 'Chance to Deal Double Damage', '雙倍傷害機率'],
+  TwoAdditionalProjectilesChance: ['额外发射两枚投射物的几率', 'Chance to Fire Two Additional Projectiles', '額外發射兩枚投射物的機率'],
+  EnemyShockChance: ['感电几率', 'Chance to Shock', '感電機率'], EnemyFreezeChance: ['冰冻几率', 'Chance to Freeze', '冰凍機率'],
+  EnemyChillEffect: ['冰缓效果', 'Chill Effect', '冰緩效果'], EnemyChillMagnitude: ['冰缓幅度', 'Chill Magnitude', '冰緩幅度'],
+  AilmentMagnitude: ['异常状态幅度', 'Ailment Magnitude', '異常狀態幅度'], EnemyAilmentDuration: ['异常状态持续时间', 'Ailment Duration', '異常狀態持續時間'],
+  EnemyStunDuration: ['晕眩持续时间', 'Stun Duration', '暈眩持續時間'], EnemyFreezeDuration: ['冰冻持续时间', 'Freeze Duration', '冰凍持續時間'],
+  EnemyShockDuration: ['感电持续时间', 'Shock Duration', '感電持續時間'], EnemyPoisonDuration: ['中毒持续时间', 'Poison Duration', '中毒持續時間'],
+  EnemyChillDuration: ['冰缓持续时间', 'Chill Duration', '冰緩持續時間'], EnemyBrittleDuration: ['脆弱持续时间', 'Brittle Duration', '脆弱持續時間'],
+  SplitCount: ['分裂数量', 'Split Count', '分裂數量'], CrossbowBoltCount: ['弩箭数量', 'Crossbow Bolt Count', '弩箭數量'],
+  MaximumWaves: ['最大波数', 'Maximum Waves', '最大波數'], ActiveAnimatedWeaponLimit: ['幻化武器上限', 'Animated Weapon Limit', '幻化武器上限'],
+  ActiveSkeletonLimit: ['骷髅上限', 'Skeleton Limit', '骷髏上限'], ActiveZombieLimit: ['魔卫上限', 'Zombie Limit', '殭屍上限'],
+  TotemLife: ['图腾生命', 'Totem Life', '圖騰生命'], TotemDuration: ['图腾持续时间', 'Totem Duration', '圖騰持續時間'],
+  TotemPlacementSpeed: ['图腾放置速度', 'Totem Placement Speed', '圖騰放置速度'], TrapTriggerAreaOfEffect: ['陷阱触发范围', 'Trap Trigger Area of Effect', '陷阱觸發範圍'],
+  MineLayingSpeed: ['地雷投掷速度', 'Mine Throwing Speed', '地雷投擲速度'], BrandActivationFrequency: ['烙印激活频率', 'Brand Activation Frequency', '烙印啟動頻率'],
+  WarcrySpeed: ['战吼速度', 'Warcry Speed', '戰吼速度'], MeleeWeaponRange: ['近战武器范围', 'Melee Weapon Range', '近戰武器範圍'],
+  ReservationEfficiency: ['保留效能', 'Reservation Efficiency', '保留效能'], FlaskChargesGenerated: ['药剂充能获取', 'Flask Charges Generated', '藥劑充能獲取'],
+  Life: ['生命', 'Life', '生命'], EnergyShield: ['能量护盾', 'Energy Shield', '能量護盾'], DamageTaken: ['受到的伤害', 'Damage Taken', '受到的傷害'],
+  ElementalResist: ['元素抗性', 'Elemental Resistance', '元素抗性'], AdditionalChargeChance: ['获得额外充能的几率', 'Chance to Gain an Additional Charge', '獲得額外充能的機率'],
+  EnemyPinBuildup: ['定身积累', 'Pin Buildup', '定身累積'], EnemyHeavyStunBuildup: ['重度晕眩积累', 'Heavy Stun Buildup', '重度暈眩累積'],
+  RageEffect: ['怒火效果', 'Rage Effect', '怒火效果'], RemnantEffect: ['残留物效果', 'Remnant Effect', '殘留物效果'],
+  AftershockChance: ['余震几率', 'Aftershock Chance', '餘震機率'],
+  PhysicalDamageGainAsCold: ['获得额外冰霜伤害（基于物理伤害）', 'Physical Damage Gained as Extra Cold Damage', '獲得額外冰冷傷害（基於物理傷害）'],
+  ElementalPenetration: ['元素抗性穿透', 'Elemental Penetration', '元素抗性穿透'], ShockMax: ['感电效果上限', 'Maximum Shock Effect', '感電效果上限'],
 };
 const labelFor = (labels: Labels, locale: Locale) => uiText(locale, ...labels);
 const numberText = (value: number) => Number(value.toFixed(2)).toString();
@@ -147,7 +179,8 @@ function synthesizedModLine(mod: CompiledGemMod, locale: Locale): string | null 
       `${value}% ${mod.value < 0 ? more ? 'less' : 'reduced' : more ? 'more' : 'increased'} ${label}`,
       `${label}${more ? '總' : ''}${mod.value < 0 ? '降低' : '提高'} ${value}%`);
   } else {
-    const suffix = /Chance|CritMultiplier|ShockMagnitude/.test(mod.name) ? '%' : mod.name === 'Duration' ? uiText(locale, ' 秒', 's', ' 秒') : '';
+    const suffix = /Chance|CritMultiplier|Magnitude|Resist|Penetration|DamageGainAs|ShockMax/.test(mod.name) ? '%'
+      : /^(?:Totem)?Duration$/.test(mod.name) ? uiText(locale, ' 秒', 's', ' 秒') : '';
     line = `${label}: ${mod.value > 0 ? '+' : ''}${numberText(mod.value)}${suffix}`;
   }
   return conditional ? `${line} ${uiText(locale, '（依技能条件或缩放生效）', '(subject to skill conditions or scaling)', '（依技能條件或縮放生效）')}` : line;
@@ -199,7 +232,7 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
   else {
     const preferred = cleanGemText(locale === 'zh-TW' ? gem.description?.zhTw : gem.description?.zh);
     const fallback = cleanGemText(locale === 'zh-TW' ? gem.description?.zh : gem.description?.zhTw);
-    description = hasCjk(preferred) ? preferred : hasCjk(fallback) ? locale === 'zh-CN' ? toSimplifiedZh(fallback) : fallback : null;
+    description = safeLocalized(preferred, locale) ? preferred : safeLocalized(fallback, locale) ? locale === 'zh-CN' ? toSimplifiedZh(fallback) : fallback : null;
   }
   const damage = lvStats?.baseDamage ?? gem.baseDamage;
   const statLines: string[] = [];
@@ -234,6 +267,17 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
     const formatted = value !== 0 && Math.abs(value) < 1 ? value.toFixed(1) : String(Math.trunc(value));
     return cleanGemText(localizeStatLine(q.template.replace(/\{0\}|\{v\}|\{value\}|%[dgfs]|#/g, formatted), locale));
   }).filter(line => line && safeLocalized(line, locale)) : [];
+  if (previewQuality > 0 && !qualityLines.length) {
+    for (const mod of gem.qualityCompiledMods ?? []) {
+      if (typeof mod.value !== 'number' || !Number.isFinite(mod.value)) continue;
+      // Compiled quality values are per 1% quality. Round before formatting to
+      // avoid exposing floating-point artifacts in the preview.
+      const value = Number(Number((mod.value * previewQuality).toPrecision(6)).toFixed(4));
+      if (value === 0) continue;
+      const line = synthesizedModLine({ ...mod, value }, locale);
+      if (line) qualityLines.push(line);
+    }
+  }
   return { name: gemDisplayName(gem, locale), tags: [...new Set(gem.tags.map(tag => cleanGemText(localizeGemTag(tag, locale))))], costLine, timingLines, scalingLines,
-    requirementLine: requirements.join(' · ') || null, description, statLines: [...new Set(statLines)], qualityLines };
+    requirementLine: requirements.join(' · ') || null, description, statLines: [...new Set(statLines)], qualityLines: [...new Set(qualityLines)] };
 }

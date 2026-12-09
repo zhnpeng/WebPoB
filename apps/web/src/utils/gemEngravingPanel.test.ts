@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import type { ReactElement } from 'react';
 import type { CompiledGemMod, GemDefinition, Locale } from '@webpob/core';
 import { ModFlag } from '@webpob/core';
-import { createEmptyBuild } from '@webpob/data';
+import { createEmptyBuild, registerGemsData, type CompactGemsPayload } from '@webpob/data';
 import { GemEngravingPanel } from '../components/GemEngravingPanel';
 import { GEM_ENGRAVING_NEW_GROUP_ID, GEM_ENGRAVING_TEST_IDS as ids, type GemEngravingPanelProps } from './gemEngravingContract';
 import { buildGemDetailViewModel, groupGemsByOfficialTier, localizeWeaponRequirement, matchesEngravingSubCategory, resolveEngravingCatalogView, toRomanNumeral } from './gemEngravingModel';
@@ -204,6 +205,65 @@ describe('localized official skill detail', () => {
     ] });
     expect(buildGemDetailViewModel(scoped, 20, 0, 'en').statLines).toEqual(['10% increased Attack Speed', '15% increased Cast Speed']);
   });
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('previews compiled-only quality from both real catalogs in %s', locale => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      const payload = JSON.parse(readFileSync(new URL(`../../public/data/${game}-gems.json`, import.meta.url), 'utf8')) as CompactGemsPayload;
+      const hydrated = registerGemsData(game, payload);
+      const names = game === 'poe1' ? ['Spark', 'Arc', 'Cyclone'] : ['Spark', 'Arc', 'Fireball', 'Ice Nova', 'Lightning Arrow'];
+      for (const name of names) {
+        const entry = hydrated.find(candidate => candidate.name.en === name && candidate.category === 'active')!;
+        expect(entry, `${game} ${name}`).toBeDefined();
+        expect(entry.qualityStats?.length ?? 0).toBe(0);
+        expect(entry.qualityCompiledMods?.length).toBeGreaterThan(0);
+        expect(buildGemDetailViewModel(entry, 20, 0, locale).qualityLines).toEqual([]);
+        const lines = buildGemDetailViewModel(entry, 20, 20, locale).qualityLines;
+        expect(lines.length, `${game} ${name}`).toBeGreaterThan(0);
+        expect(lines.join(' ')).not.toMatch(/\||\[|\]/);
+        if (locale !== 'en') expect(lines.join(' ')).not.toMatch(/[A-Za-z]{2,}/);
+        if (name === 'Spark') expect(lines.join(' ')).toContain(game === 'poe1' ? '+2' : '30%');
+        if (name === 'Arc') expect(lines.join(' ')).toContain(game === 'poe1' ? '+1' : '+2');
+      }
+    }
+  });
+  it('scales, rounds and deduplicates compiled quality while preferring usable quality text', () => {
+    const quality = gem('compiled-quality', { qualityCompiledMods: [
+      mod('ProjectileSpeed', 0.999999999), mod('SkillProjectileCount', 0.1, 'BASE'),
+      mod('FlaskChargesGenerated', 0.0017, 'BASE'), mod('ProjectileSpeed', 0.999999999),
+      mod('Damage', 0), mod('Damage', NaN), mod('Damage', Infinity),
+      { ...mod('Damage', 1), value: true, type: 'FLAG' },
+    ] });
+    expect(buildGemDetailViewModel(quality, 20, 20, 'en').qualityLines).toEqual([
+      '20% increased Projectile Speed', 'Projectile Count: +2', 'Flask Charges Generated: +0.03',
+    ]);
+    expect(buildGemDetailViewModel(quality, 20, 0, 'en').qualityLines).toEqual([]);
+    const withText = { ...quality, qualityStats: [
+      { template: '{v}% increased Damage', perQuality: 0.5 },
+      { template: '{v}% increased Damage', perQuality: 0.5 },
+    ] };
+    expect(buildGemDetailViewModel(withText, 20, 20, 'en').qualityLines).toEqual(['10% increased Damage']);
+    const untranslated = { ...quality, qualityStats: [{ template: 'Unknown mechanic {v}', perQuality: 1 }] };
+    const fallback = buildGemDetailViewModel(untranslated, 20, 20, 'zh-CN').qualityLines;
+    expect(fallback).toHaveLength(3);
+    expect(fallback.join(' ')).not.toMatch(/[A-Za-z]|\|/);
+  });
+  it.each(['zh-CN', 'zh-TW'] as const)('sanitizes malformed description markup and rejects mixed English in %s', locale => {
+    for (const [raw, expected] of [
+      ['造成[BloodLoss|失血', '造成失血'],
+      ['Projectiles|投射物', '投射物'],
+      ['造成伤害。].', '造成伤害。'],
+      ['造成伤害！ ]].', '造成伤害！'],
+      ['造成[BloodLoss|失血。].', '造成失血。'],
+      ['造成伤害 and more damage', null],
+      ['造成伤害|额外', null],
+    ] as const) {
+      const fixture = gem('malformed', { description: { en: 'English fallback', zh: raw, zhTw: raw } });
+      const detail = buildGemDetailViewModel(fixture, 20, 0, locale);
+      expect(detail.description).toBe(expected);
+      expect(detail.description ?? '').not.toMatch(/[A-Za-z]{2,}|\||\]|\[/);
+    }
+    const fallback = gem('safe-fallback', { description: { en: 'Deals damage', zh: '伤害 with English', zhTw: '造成傷害' } });
+    expect(buildGemDetailViewModel(fallback, 20, 0, locale).description).toBe(locale === 'zh-CN' ? '造成伤害' : '造成傷害');
+  });
 });
 
 let props: GemEngravingPanelProps;
@@ -304,6 +364,19 @@ describe('GemEngravingPanel interactions', () => {
     byId(ids.detailLevelInput).props.onChange({ target: { value: '8' } }); render();
     props.gemsCatalog = [...catalog]; render();
     expect(byId(ids.detailLevelInput).props.value).toBe(8);
+  });
+  it('does not replay a consumed inspection when a query or catalog changes while mounted', () => {
+    props.query = 'Arrow';
+    props.inspectTarget = { gemId: ice.id, nonce: 1 };
+    render();
+    expect(props.onQueryChange).toHaveBeenCalledTimes(1);
+    props.query = 'Arrow'; props.gemsCatalog = [...catalog]; render();
+    expect(props.query).toBe('Arrow');
+    expect(props.onQueryChange).toHaveBeenCalledTimes(1);
+    expect(byId(ids.detailCard).props['data-gem-id']).toBe(bow.id);
+    props.inspectTarget = { gemId: ice.id, nonce: 2 }; render();
+    expect(props.onQueryChange).toHaveBeenCalledTimes(2);
+    expect(byId(ids.detailCard).props['data-gem-id']).toBe(ice.id);
   });
   it('scrolls the selected inspection tile into view after the request settles', () => {
     render();

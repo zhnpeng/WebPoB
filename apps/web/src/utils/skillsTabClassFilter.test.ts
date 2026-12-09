@@ -16,10 +16,11 @@ vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
   useState: (initial: any) => {
     const index = hooks.cursor++;
-    if (!(index in hooks.slots)) hooks.slots[index] = typeof initial === 'function' ? initial() : initial;
-    return [hooks.slots[index], (next: any) => {
-      const value = typeof next === 'function' ? next(hooks.slots[index]) : next;
-      if (!Object.is(value, hooks.slots[index])) { hooks.slots[index] = value; hooks.dirty = true; }
+    const slots = hooks.slots;
+    if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+    return [slots[index], (next: any) => {
+      const value = typeof next === 'function' ? next(slots[index]) : next;
+      if (!Object.is(value, slots[index])) { slots[index] = value; hooks.dirty = true; }
     }];
   },
   useRef: (initial: unknown) => {
@@ -35,10 +36,11 @@ vi.mock('react', async original => ({
   },
   useEffect: (effect: () => void | (() => void), deps: unknown[]) => {
     const index = hooks.cursor++;
-    const previous = hooks.slots[index];
+    const slots = hooks.slots;
+    const previous = slots[index];
     if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) {
-      hooks.slots[index] = { deps, cleanup: previous?.cleanup };
-      hooks.effects.push(() => { previous?.cleanup?.(); hooks.slots[index].cleanup = effect(); });
+      slots[index] = { deps, cleanup: previous?.cleanup };
+      hooks.effects.push(() => { previous?.cleanup?.(); slots[index].cleanup = effect(); });
     }
   },
 }));
@@ -111,8 +113,37 @@ function openEngraving() {
   renderSkillsTab();
 }
 
+// Mount the real child with its own hook lifetime. Closing discards its refs and
+// state, while child callbacks still update the surviving SkillsTab instance.
+let panelSlots: any[] | null = null;
+let renderedPanel: ReactElement | undefined;
+function renderSkillsIntegration() {
+  let iterations = 0;
+  do {
+    if (++iterations > 20) throw new Error('SkillsTab integration failed to settle');
+    renderSkillsTab();
+    if (!engravingPanel()) {
+      for (const slot of panelSlots ?? []) slot?.cleanup?.();
+      panelSlots = null; renderedPanel = undefined;
+      return;
+    }
+    const parentSlots = hooks.slots;
+    hooks.slots = panelSlots ??= [];
+    hooks.cursor = 0;
+    try {
+      renderedPanel = GemEngravingPanel(engravingProps());
+      for (const effect of hooks.effects.splice(0)) effect();
+    } finally {
+      hooks.slots = parentSlots;
+    }
+  } while (hooks.dirty);
+}
+const panelById = (id: string) => elements(renderedPanel).find(node => node.props?.['data-testid'] === id);
+
 beforeEach(() => {
   for (const slot of hooks.slots) slot?.cleanup?.();
+  for (const slot of panelSlots ?? []) slot?.cleanup?.();
+  panelSlots = null; renderedPanel = undefined;
   hooks.cursor = 0; hooks.slots = []; hooks.effects = []; hooks.dirty = false;
   vi.clearAllMocks();
   vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -273,6 +304,51 @@ describe('SkillsTab class filter UI', () => {
     expect(button.props['data-gem-id']).toBe('synthetic');
     button.props.onClick(); renderSkillsTab();
     expect(engravingProps().inspectTarget).toEqual({ gemId: 'synthetic', level: 17, quality: 12, targetGroupId: 'existing', nonce: expect.any(Number) });
+  });
+
+  it.each(['poe1', 'poe2'] as const)('preserves a new top search after inspect, close and real panel remount in %s', async game => {
+    const actualSearch = await vi.importActual<typeof import('./gemSearch')>('./gemSearch');
+    const searchMock = vi.mocked(searchGemsCatalog);
+    const previousSearch = searchMock.getMockImplementation()!;
+    searchMock.mockImplementation(actualSearch.searchGemsCatalog);
+    try {
+      const oldGem = { ...props.gemsCatalog[0]!, game };
+      const arc = { ...oldGem, id: 'arc', name: { en: 'Arc', zh: '电弧', zhTw: '電弧' } };
+      props.gemsCatalog = [oldGem, arc];
+      store.build = { ...store.build, game, classId: game === 'poe1' ? 'Marauder' : 'Sorceress',
+        skills: [{ id: 'existing', label: 'Main', enabled: true,
+          gems: [{ instanceId: 'socketed', gemId: oldGem.id, level: 17, quality: 12, enabled: true }] }] };
+
+      // Each route must expire the request before a fresh browse/search session.
+      for (const closeVia of ['panel', 'toggle', 'escape', 'typing'] as const) {
+        renderSkillsIntegration();
+        byId(GEM_ENGRAVING_TEST_IDS.inspectSocketedBtn).props.onClick(); renderSkillsIntegration();
+        expect(panelById(GEM_ENGRAVING_TEST_IDS.detailCard).props['data-gem-id']).toBe(oldGem.id);
+        expect(panelById(GEM_ENGRAVING_TEST_IDS.detailLevelInput).props.value).toBe(17);
+        expect(engravingProps().inspectTarget?.gemId).toBe(oldGem.id);
+        const previousPanelSlots = panelSlots;
+        if (closeVia === 'panel') panelById(GEM_ENGRAVING_TEST_IDS.closeBtn).props.onClick();
+        if (closeVia === 'toggle') byId(GEM_ENGRAVING_TEST_IDS.toggleBtn).props.onClick();
+        if (closeVia === 'escape') byId(GEM_ENGRAVING_TEST_IDS.topSearchInput).props.onKeyDown({ key: 'Escape', currentTarget: { blur: vi.fn() } });
+        if (closeVia !== 'typing') {
+          renderSkillsIntegration();
+          expect(engravingPanel()).toBeUndefined();
+          expect(panelSlots).toBeNull();
+        }
+        byId(GEM_ENGRAVING_TEST_IDS.topSearchInput).props.onChange({ target: { value: 'Arc' } });
+        renderSkillsIntegration();
+        expect(engravingProps().inspectTarget).toBeNull();
+        expect(engravingProps().query).toBe('Arc');
+        expect(byId(GEM_ENGRAVING_TEST_IDS.topSearchInput).props.value).toBe('Arc');
+        expect(panelById(GEM_ENGRAVING_TEST_IDS.detailCard).props['data-gem-id']).toBe(arc.id);
+        if (closeVia !== 'typing') expect(panelSlots).not.toBe(previousPanelSlots);
+        renderSkillsIntegration();
+        expect(engravingProps().query).toBe('Arc');
+        panelById(GEM_ENGRAVING_TEST_IDS.closeBtn).props.onClick(); renderSkillsIntegration();
+      }
+    } finally {
+      searchMock.mockImplementation(previousSearch);
+    }
   });
 
   it.each(['poe1', 'poe2'] as const)('equips a new %s group, appends to an existing group, and preserves the main skill', game => {
