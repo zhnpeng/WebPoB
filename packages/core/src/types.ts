@@ -319,6 +319,16 @@ export interface GemDefinition {
   game: GameId;
   color: 'red' | 'green' | 'blue' | 'white';
   tags: string[];
+  /** Attribute requirement weights (`[str, dex, int]`, e.g. `[0, 0, 100]` or `[60, 40, 0]`) from official PoB `Gems.lua`. */
+  attrWeights?: [number, number, number];
+  /** PoE 2 Uncut Gem cutting tier (`1..20`; omitted for item/ascendancy-granted skills). */
+  uncutTier?: number;
+  /** Official PoE 2 `gemType` (`'Spell' | 'Attack' | 'Minion' | 'Buff' | 'Mark' | 'Warcry' | 'Totem' | 'Shapeshift' | 'Banner' | 'Channelling' | 'Meta' | 'Support'`). */
+  gemType?: string;
+  /** Official PoE 2 `weaponRequirements` string (e.g. `'Bow'`, `'Spear'`, `'Quarterstaff'`, `'Crossbow'`, `'Talisman'`, `'One Hand Mace, Two Hand Mace'`). */
+  weaponRequirements?: string;
+  /** Canonical in-game class / archetype tab IDs this gem belongs to (e.g. `['Sorceress']`, `['Ranger', 'Huntress']`). */
+  gemClasses?: string[];
   /** Official PoB `SkillType` list granted by this skill. */
   skillTypes?: string[];
   /** Official PoB `minionSkillTypes` list for minion-summoning skills. */
