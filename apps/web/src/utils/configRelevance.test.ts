@@ -10,7 +10,7 @@ import {
 } from '@webpob/data';
 import { calculateBuild } from '@webpob/calc';
 import { ConfigTab } from '../components/ConfigTab';
-import { analyzeConfigRelevance, matchesConfigSearchQuery } from './configRelevance';
+import { analyzeConfigRelevance, clampPoe2CriticalWeaknessStacks, matchesConfigSearchQuery } from './configRelevance';
 import { getJewelTransparencyHint } from './jewelHints';
 import { getGemDefaultMaxStages } from './combatControls';
 
@@ -26,6 +26,81 @@ const mockStore = vi.hoisted(() => ({
 vi.mock('../store/useWebPobStore', () => ({
   useWebPobStore: () => mockStore,
 }));
+
+describe('PoE 2 1.0 debuff controls', () => {
+  it.each([
+    [undefined, 10], [20, 10], [100, 10], [-2, 0], [0, 0], [6, 6], [6.9, 6],
+    ['25', 10], ['-1', 0], ['4', 4], ['', 0], ['invalid', 0], [NaN, 0],
+  ])('clamps Critical Weakness input %s to %s whole stacks', (input, expected) => {
+    expect(clampPoe2CriticalWeaknessStacks(input)).toBe(expected);
+  });
+
+  it.each([
+    ['en', 'Withered Stacks (0–10, +5% DoT Taken)', 'Critical Weakness Stacks', '+1% Total Crit Chance per stack, max 10 stacks: +10%'],
+    ['zh-CN', '凋零层数（0–10，每层承受持续伤害 +5%）', '暴击弱点层数', '每层总暴击率 +1%，最多 10 层：+10%'],
+    ['zh-TW', '凋零層數（0–10，每層承受持續傷害 +5%）', '暴擊弱點層數', '每層總暴擊率 +1%，最多 10 層：+10%'],
+  ] as const)('renders localized labels, tooltips and 10-stack defaults in %s', (locale, withered, stacks, critEffect) => {
+    const build = createEmptyBuild('poe2');
+    build.config.witheredStacks = 1;
+    build.config.rawInputs = { conditionEnemyCriticalWeakness: true };
+    mockStore.locale = locale;
+    mockStore.build = build;
+    mockStore.calc = calculateBuild(build);
+    const html = renderToStaticMarkup(createElement(ConfigTab));
+    expect(html).toContain(withered);
+    expect(html).toContain(critEffect);
+    expect(html).toContain(`aria-label="${stacks}" min="0" max="10" step="1" placeholder="10"`);
+    expect(html).toMatch(new RegExp(`aria-label="${stacks}"[^>]*value="10"`));
+    expect(html).toContain(`title="${locale === 'en' ? 'Enemy Critical Weakness' : locale === 'zh-CN' ? '敌人处于暴击弱点状态' : '敵人處於暴擊弱點狀態'}`);
+    const controls = analyzeConfigRelevance(build, null).byId;
+    const field = locale === 'en' ? 'labelEn' : locale === 'zh-CN' ? 'labelZhCn' : 'labelZhTw';
+    expect(controls.witheredStacks?.[field]).toBe(withered);
+    expect(controls.enemyCriticalWeakness?.[field]).toContain(critEffect);
+    if (locale !== 'en') {
+      expect(controls.witheredStacks?.[field]).not.toMatch(/[A-Za-z]|\[[^\]]+\|/);
+      expect(controls.enemyCriticalWeakness?.[field]).not.toMatch(/[A-Za-z]|\[[^\]]+\|/);
+    }
+  });
+
+  it('keeps imported Critical Weakness overrides visible and bounds the rendered value', () => {
+    const build = createEmptyBuild('poe2');
+    build.config.rawInputs = { enemyCriticalWeaknessStacks: 20 };
+    expect(analyzeConfigRelevance(build, null).byId.enemyCriticalWeakness).toMatchObject({
+      isCustomized: true, visible: true,
+    });
+    mockStore.locale = 'en';
+    mockStore.build = build;
+    mockStore.calc = calculateBuild(build);
+    expect(renderToStaticMarkup(createElement(ConfigTab))).toMatch(/aria-label="Critical Weakness Stacks"[^>]*value="10"/);
+  });
+
+  it.each(['Ignite', 'Bleeding'])('shows PoE 2 Withered for non-chaos %s damage without changing PoE 1 relevance', (ailment) => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      const build = createEmptyBuild(game);
+      build.config.witheredStacks = 0;
+      build.config.customMods = `20% increased Damage with ${ailment}`;
+      expect(analyzeConfigRelevance(build, null).byId.witheredStacks?.visible).toBe(game === 'poe2');
+    }
+  });
+
+  it.each([
+    ['en', 'Withered Stacks (0–15)'],
+    ['zh-CN', '凋零层数 (0–15, 每层+6%混沌承伤)'],
+    ['zh-TW', '凋零層數 (0–15, 每層+6%混沌承傷)'],
+  ] as const)('preserves PoE 1 Withered labels and ranges in %s', (locale, label) => {
+    const build = createEmptyBuild('poe1');
+    build.config.witheredStacks = 15;
+    mockStore.locale = locale;
+    mockStore.build = build;
+    mockStore.calc = calculateBuild(build);
+    const html = renderToStaticMarkup(createElement(ConfigTab));
+    expect(html).toContain(label);
+    expect(html).toMatch(/min="0" max="15"[^>]*value="15"/);
+    expect(html).not.toContain('Critical Weakness');
+    expect(analyzeConfigRelevance(build, null).byId.witheredStacks?.labelEn).toBe('Withered Stacks (0–15, +6% Chaos Dmg Taken)');
+    expect(analyzeConfigRelevance(build, null).byId.enemyCriticalWeakness).toBeUndefined();
+  });
+});
 
 describe('configRelevance smart filter & trilingual search', () => {
   it('filters PoE 1 controls to relevant mechanics while hiding unrelated melee/ailment toggles', () => {

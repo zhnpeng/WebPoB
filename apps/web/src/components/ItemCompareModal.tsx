@@ -49,6 +49,9 @@ const FALLBACK_BASE: Partial<Record<EquipmentSlotId, string>> = {
   'Charm 1': 'Sapphire Charm',
   'Charm 2': 'Sapphire Charm',
   'Charm 3': 'Sapphire Charm',
+  'Charm 4': 'Sapphire Charm',
+  'Charm 5': 'Sapphire Charm',
+  'Charm 6': 'Sapphire Charm',
 };
 
 type SlotCategory = 'weapon' | 'armour' | 'accessory' | 'flask' | 'charm';

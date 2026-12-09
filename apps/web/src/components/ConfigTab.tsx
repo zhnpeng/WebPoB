@@ -14,7 +14,7 @@ import {
   spiritSkillStatus,
   type SpiritBuffKey,
 } from '../utils/combatControls';
-import { analyzeConfigRelevance, matchesConfigSearchQuery } from '../utils/configRelevance';
+import { analyzeConfigRelevance, clampPoe2CriticalWeaknessStacks, matchesConfigSearchQuery } from '../utils/configRelevance';
 import {
   getEffectivePoe1AnimateGuardianState,
   getEffectivePoe1SpectreBuffStates,
@@ -40,6 +40,10 @@ export function ConfigTab() {
   );
 
   const isVisible = (id: string) => Boolean(relevance.byId[id]?.visible);
+  const criticalWeakness = relevance.byId.enemyCriticalWeakness;
+  const criticalWeaknessLabel = criticalWeakness
+    ? uiText(locale, criticalWeakness.labelZhCn, criticalWeakness.labelEn, criticalWeakness.labelZhTw)
+    : '';
   const setRawBool = (key: string, value: boolean) => {
     transformBuild((cur) => applyRawConfigInput(cur, key, value));
   };
@@ -1402,14 +1406,15 @@ export function ConfigTab() {
             )}
 
             {isVisible('witheredStacks') && (
-              <label className="flex min-w-0 items-center justify-between gap-2">
+              <label className="flex min-w-0 items-center justify-between gap-2"
+                title={build.game === 'poe2' ? uiText(locale, '每层凋零使敌人承受的持续伤害提高 5%，最多 10 层。', 'Each Withered stack increases Damage over Time Taken by 5%, up to 10 stacks.', '每層凋零使敵人承受的持續傷害提高 5%，最多 10 層。') : undefined}>
                 <span className="min-w-0 break-words text-purple-200">
                   {build.game === 'poe2'
                     ? uiText(
                         locale,
-                        '凋零层数 (0–10, 每层+5%混沌承伤)',
-                        'Withered Stacks (0–10)',
-                        '凋零層數 (0–10, 每層+5%混沌承傷)',
+                        '凋零层数（0–10，每层承受持续伤害 +5%）',
+                        'Withered Stacks (0–10, +5% DoT Taken)',
+                        '凋零層數（0–10，每層承受持續傷害 +5%）',
                       )
                     : uiText(
                         locale,
@@ -1850,22 +1855,28 @@ export function ConfigTab() {
             )}
 
             {build.game === 'poe2' && isVisible('enemyCriticalWeakness') && (
-              <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+              <div className="flex min-w-0 items-center justify-between gap-2" title={criticalWeaknessLabel}>
+                <label className="flex min-w-0 items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(raw.conditionEnemyCriticalWeakness)}
+                    onChange={(e) => setRawBool('conditionEnemyCriticalWeakness', e.target.checked)}
+                    className="accent-purple-400 shrink-0"
+                  />
+                  <span className="min-w-0 break-words text-purple-200">{criticalWeaknessLabel}</span>
+                </label>
                 <input
-                  type="checkbox"
-                  checked={Boolean(raw.conditionEnemyCriticalWeakness)}
-                  onChange={(e) => setRawBool('conditionEnemyCriticalWeakness', e.target.checked)}
-                  className="accent-purple-400 shrink-0"
+                  type="number"
+                  aria-label={uiText(locale, '暴击弱点层数', 'Critical Weakness Stacks', '暴擊弱點層數')}
+                  min={0}
+                  max={10}
+                  step={1}
+                  placeholder="10"
+                  value={clampPoe2CriticalWeaknessStacks(raw.enemyCriticalWeaknessStacks)}
+                  onChange={(e) => setRawNum('enemyCriticalWeaknessStacks', clampPoe2CriticalWeaknessStacks(e.target.value))}
+                  className="pob-input rounded w-16 shrink-0 px-2 py-1 text-center font-mono"
                 />
-                <span className="min-w-0 break-words text-purple-200">
-                  {uiText(
-                    locale,
-                    '敌人处于暴击弱点状态 (Critical Weakness)',
-                    'Enemy Critical Weakness',
-                    '敵人處於暴擊弱點狀態 (Critical Weakness)',
-                  )}
-                </span>
-              </label>
+              </div>
             )}
 
             {isVisible('onConsecratedGround') && (
