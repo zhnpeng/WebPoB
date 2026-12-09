@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.7.1",
+    "date": "2026-12-09",
+    "notes": {
+      "zh-CN": [
+        "装备界面新增忍者网（poe.ninja）同款角色装备纸娃娃与双游戏装备贴图：在装备页左栏顶部展示直观角色配装网格（主手/副手及双手武器虚影、武器组 I/II 一键切换、头/胸/手/腰/鞋、戒指/项链、药剂与 PoE 2 护符条、天赋珠宝条、腐化与符文角标及悬停本地有效属性预览），同时在槽位列表、详情卡片、暗金库、总览关键装备、装备汇总抽屉与装备对比弹窗全面补齐高清贴图，精准区分传奇暗金专属美术与稀有/魔法底材贴图",
+        "技能界面新增游戏同款职业 / 武器流派筛选与搜索：支持按 PoE 1 与 PoE 2 官方游戏内职业 / 武器流派页签（含当前角色职业高亮标记、各职业技能计数与学派徽标）一键筛选主动与辅助技能，并支持简中、繁中、英文职业与升华别名检索及跨职业一键恢复"
+      ],
+      "zh-TW": [
+        "裝備介面新增忍者網（poe.ninja）同款角色裝備紙娃娃與雙遊戲裝備貼圖：於裝備頁左欄頂部展示直觀角色配裝網格（主手／副手及雙手武器虛影、武器組 I／II 一鍵切換、頭／胸／手／腰／鞋、戒指／項鍊、藥劑與 PoE 2 護符列、天賦珠寶列、汙染與符文角標及懸停本地有效屬性預覽），同時於槽位列表、詳情卡片、傳奇庫、總覽關鍵裝備、裝備彙總抽屜與裝備對比彈窗全面補齊高畫質貼圖，精準區分傳奇專屬美術與稀有／魔法基底貼圖",
+        "技能介面新增遊戲同款職業／武器流派篩選與搜尋：支援依 PoE 1 與 PoE 2 官方遊戲內職業／武器流派頁籤（含目前角色職業高亮標記、各職業技能計數與學派徽章）一鍵篩選主動與輔助技能，並支援繁中、簡中、英文職業與昇華別名檢索及跨職業一鍵恢復"
+      ],
+      "en": [
+        "poe.ninja-style Equipment Paperdoll & Dual-Game Item Artwork: added an interactive character equipment paperdoll in the Items tab (main/off-hand with 2H off-hand mirror & Weapon Set I/II toggle, armour, jewellery, flasks & PoE 2 charms strip, passive jewels strip, corruption/rune badges, and effective local-stat hover previews) plus item artwork thumbnails across slot lists, item inspector, Unique database, Build Overview, Gear Totals drawer, and Item Compare modal—distinguishing unique-specific artwork from normal/magic/rare base artwork across PoE 1 & PoE 2",
+        "In-Game Class & Weapon-Archetype Skill Gem Filtering & Search: filter active and support gems by official PoE 1 & PoE 2 class/weapon-archetype tabs with current-class badges, per-class gem counts, school badges, trilingual class/ascendancy query aliases, and 1-click cross-class recovery"
+      ]
+    }
+  },
+  {
     "version": "0.6.4",
     "date": "2026-12-07",
     "notes": {
