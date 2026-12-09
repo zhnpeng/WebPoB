@@ -1,3 +1,7 @@
+## v0.7.2 - 2026-12-09
+
+- Display localized equipment quality, catalyst quality, and base stat labels in item cards and paperdoll previews; support CN/TW/EN catalyst quality imports, full 305-entry PoE 2 augment CJK resolution with Bonded modifier display, and clean up the Calcs tab top header.
+
 ## v0.7.1 - 2026-12-09
 
 - Add poe.ninja-style equipment paperdoll and dual-game item artwork (distinguishing unique-specific art from base art across Items, Overview, Gear Totals, and Compare) plus in-game class and weapon-archetype skill gem filtering and search across EN, ZH-CN, and ZH-TW.
