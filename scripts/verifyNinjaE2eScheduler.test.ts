@@ -3,6 +3,7 @@ import {
   buildE2eRows,
   buildViewportSchedule,
   createAsyncMutex,
+  createBrowserClientTracker,
   parseE2eCliOptions,
   runPoolWithConcurrency,
   runScheduledPool,
@@ -311,5 +312,106 @@ describe('OS clipboard mutex', () => {
     })();
     await expect(failed).rejects.toThrow('copy failed');
     await expect(next).resolves.toBe('next clipboard read');
+  });
+});
+
+describe('browser client tracker cancellation & teardown safety', () => {
+  it('aborts a stalled /json/version fetch immediately, kills all Chrome workers, and removes every profile dir', async () => {
+    let observedAbort = false;
+    const fetchImpl = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        observedAbort = true;
+        reject(new Error('fetch aborted'));
+      }, { once: true });
+    }));
+    const rmSyncImpl = vi.fn();
+    const tracker = createBrowserClientTracker({ fetchImpl: fetchImpl as any, rmSyncImpl, exitWaitMs: 50, externalClients: new Set() });
+
+    const pendingClient = tracker.getBrowserClient(9222);
+    const killA = vi.fn(() => { procA.exitCode = null; procA.signalCode = 'SIGKILL'; queueMicrotask(() => exitCbA?.()); return true; });
+    const killB = vi.fn(() => true); // Even if exit event never arrives, bounded exitWaitMs prevents hanging
+    let exitCbA: (() => void) | undefined;
+    const procA: any = {
+      exitCode: null,
+      signalCode: null,
+      stderr: { removeAllListeners: vi.fn(), destroy: vi.fn() },
+      once: vi.fn((event: string, cb: () => void) => { if (event === 'exit') exitCbA = cb; }),
+      kill: killA,
+      unref: vi.fn(),
+    };
+    const procB: any = {
+      exitCode: null,
+      signalCode: null,
+      stderr: { removeAllListeners: vi.fn(), destroy: vi.fn() },
+      once: vi.fn(),
+      kill: killB,
+      unref: vi.fn(),
+    };
+
+    await tracker.cleanup([
+      { port: 9222, proc: procA, userDataDir: '/tmp/fake-e2e-profile-a' },
+      { port: 9223, proc: procB, userDataDir: '/tmp/fake-e2e-profile-b' },
+    ]);
+
+    expect(observedAbort).toBe(true);
+    await expect(pendingClient).rejects.toThrow('fetch aborted');
+    expect(killA).toHaveBeenCalledWith('SIGKILL');
+    expect(killB).toHaveBeenCalledWith('SIGKILL');
+    expect(procA.stderr.destroy).toHaveBeenCalledOnce();
+    expect(procB.stderr.destroy).toHaveBeenCalledOnce();
+    expect(rmSyncImpl).toHaveBeenCalledWith('/tmp/fake-e2e-profile-a', expect.objectContaining({ recursive: true, force: true }));
+    expect(rmSyncImpl).toHaveBeenCalledWith('/tmp/fake-e2e-profile-b', expect.objectContaining({ recursive: true, force: true }));
+  });
+
+  it('aborts and closes a stalled WebSocket handshake without blocking worker teardown or profile deletion', async () => {
+    let closedDuringConnect = false;
+    class StalledClient {
+      wsUrl: string;
+      constructor(wsUrl: string) {
+        this.wsUrl = wsUrl;
+      }
+      connect(signal?: AbortSignal) {
+        return new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('ws handshake aborted')), { once: true });
+        });
+      }
+      close() {
+        closedDuringConnect = true;
+      }
+    }
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9333/devtools/browser/test' }),
+    }));
+    const rmSyncImpl = vi.fn();
+    const tracker = createBrowserClientTracker({
+      fetchImpl: fetchImpl as any,
+      ClientClass: StalledClient as any,
+      rmSyncImpl,
+      exitWaitMs: 20,
+      externalClients: new Set(),
+    });
+
+    const pendingHandshake = tracker.getBrowserClient(9333);
+    // Let fetch resolve so client.connect() is actively stalled in handshake
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const kill = vi.fn(() => true);
+    const proc: any = {
+      exitCode: null,
+      signalCode: null,
+      stderr: { removeAllListeners: vi.fn(), destroy: vi.fn() },
+      once: vi.fn((event: string, cb: () => void) => { if (event === 'exit') queueMicrotask(cb); }),
+      kill,
+      unref: vi.fn(),
+    };
+
+    await tracker.cleanup([{ port: 9333, proc, userDataDir: '/tmp/fake-e2e-profile-ws' }]);
+
+    expect(closedDuringConnect).toBe(true);
+    await expect(pendingHandshake).rejects.toThrow('ws handshake aborted');
+    expect(kill).toHaveBeenCalledWith('SIGKILL');
+    expect(rmSyncImpl).toHaveBeenCalledWith('/tmp/fake-e2e-profile-ws', expect.objectContaining({ recursive: true, force: true }));
   });
 });
