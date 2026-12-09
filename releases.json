@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.7.1",
+      "tag": "v0.7.1",
+      "commit": "c2a5417",
+      "deploymentId": "fd28642b-efd1-4835-b63b-3f805bcfbe1d",
+      "previewUrl": "https://fd28642b.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add poe.ninja-style equipment paperdoll and dual-game item artwork (distinguishing unique-specific art from base art across Items, Overview, Gear Totals, and Compare) plus in-game class and weapon-archetype skill gem filtering and search across EN, ZH-CN, and ZH-TW.",
+      "status": "active",
+      "deployedAt": "2026-12-09T08:23:29.484Z"
+    },
+    {
       "version": "0.7.0",
       "tag": "v0.7.0",
       "commit": "fd9e9bb",
@@ -11,7 +22,7 @@
       "previewUrl": "https://96178489.webpob.pages.dev",
       "branch": "main",
       "notes": "Add build overview, verified build comparisons and candidate previews, official passive tree data and skill icons, improved desktop and mobile navigation, and fixes for Ward effective hit pool and cross-game regression checks.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-09T01:35:53.441Z"
     },
     {
@@ -487,5 +498,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-09T01:35:53.441Z"
+  "updatedAt": "2026-12-09T08:23:29.484Z"
 }
