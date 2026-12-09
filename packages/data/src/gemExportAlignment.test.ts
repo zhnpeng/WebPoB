@@ -30,6 +30,61 @@ function findGem(payload: CompactGemsPayload, name: string) {
 }
 
 describe('gem export alignment (PoE 1 + PoE 2)', () => {
+  it.each([
+    ['poe1', poe1GemsPayload, 1131, { active: [826, 825, 823, 826], support: [283, 283, 283, 305] }],
+    ['poe2', poe2GemsPayload, 986, { active: [404, 405, 405, 405], support: [566, 566, 566, 579] }],
+  ] as const)('hydrates official trilingual descriptions and required levels at high coverage for %s', (game, payload, total, minimums) => {
+    expect(payload.gems).toHaveLength(total);
+    const hydrated = registerGemsData(game, payload);
+    const key = (category: string, name: string): string => `${category}:${name.toLowerCase().trim().replace(/\s+support$/i, '')}`;
+    const byKey = new Map(hydrated.map((gem) => [key(gem.category, gem.name.en), gem]));
+    for (const category of ['active', 'support'] as const) {
+      const gems = payload.gems.filter((gem) => gem.cat === category);
+      for (const [index, key] of (['desc', 'descZh', 'descZhTw', 'reqLv'] as const).entries()) {
+        expect(gems.filter((gem) => Boolean(gem[key])).length, `${game}:${category}:${key}`)
+          .toBeGreaterThanOrEqual(minimums[category][index]!);
+      }
+    }
+    for (const compact of payload.gems) {
+      // Curated gems retain their public ID while incorporating official fields.
+      const gem = byKey.get(key(compact.cat, compact.en));
+      expect(gem, compact.id).toBeDefined();
+      if (compact.desc || compact.descZh || compact.descZhTw) {
+        expect(gem?.description).toEqual({
+          en: compact.desc ?? '', zh: compact.descZh ?? '',
+          ...(compact.descZhTw ? { zhTw: compact.descZhTw } : {}),
+        });
+      }
+      for (const text of Object.values(gem?.description ?? {})) {
+        expect(text, compact.id).not.toMatch(/\[[^\[\]]+\]|<[^>]+>|\r|\n| {2}/);
+      }
+      for (const locale of ['zh', 'zhTw'] as const) {
+        const text = gem?.description?.[locale];
+        if (text) expect(text, `${compact.id}:${locale}`).toMatch(/[\u4e00-\u9fff]/);
+      }
+      if (compact.reqLv) {
+        expect(gem?.reqLevels).toEqual(compact.reqLv);
+        expect(compact.reqLv.every((level) => Number.isFinite(level) && level >= 0)).toBe(true);
+      }
+    }
+  });
+
+  it('keeps representative active and support descriptions separate and preserves level-zero requirements', () => {
+    const arc = findGem(poe1GemsPayload, 'Arc');
+    expect(arc?.desc).toMatch(/arc of lightning/);
+    expect(arc?.descZh).toMatch(/电弧/);
+    expect(arc?.descZhTw).toMatch(/電弧/);
+    expect(arc?.reqLv).toEqual([12, 70]);
+    expect(findGem(poe1GemsPayload, 'Added Fire Damage')?.descZhTw).toMatch(/輔助.*擊中/);
+    const spark = findGem(poe2GemsPayload, 'Spark');
+    expect(spark?.desc).toMatch(/sparking Projectiles/);
+    expect(spark?.reqLv).toEqual([0, 90]);
+    const echo = findGem(poe2GemsPayload, 'Spell Echo');
+    expect(echo?.descZh).toMatch(/辅助.*法术/);
+    expect(echo?.descZhTw).toMatch(/輔助.*法術/);
+    expect(echo?.reqLv).toEqual([0, 0]);
+  });
+
   it('contains zero +- double-sign stat lines across poe1-gems.json and poe2-gems.json', () => {
     for (const [label, payload] of [
       ['poe1', poe1GemsPayload],
