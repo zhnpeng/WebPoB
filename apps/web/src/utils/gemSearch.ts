@@ -301,6 +301,27 @@ function scoreGemMatch(
   return tokenScore;
 }
 
+const COMPOUND_QUERY_PHRASES: ReadonlyArray< readonly [RegExp, string] > = [
+  [/\bwitch\s+hunter\b/gi, 'witchhunter'],
+  [/\bblood\s+mage\b/gi, 'bloodmage'],
+  [/\bstorm\s+weaver\b/gi, 'stormweaver'],
+  [/\bgemling\s+legionnaire\b/gi, 'gemling'],
+  [/\bacolyte\s+of\s+chayula\b/gi, 'chayula'],
+  [/\bsmith\s+of\s+kitava\b/gi, 'smithofkitava'],
+  [/\bquarter\s+staff\b/gi, 'quarterstaff'],
+  [/奇塔弗[铁鐵]匠|奇塔弗之匠/g, '古铁匠'],
+  [/夏[乌烏]拉僧[侣侶]|夏[乌烏]拉之手/g, '夏乌拉'],
+  [/古[灵靈][军軍][团團]/g, '古灵使徒'],
+];
+
+function normalizeCompoundSearchPhrases(query: string): string {
+  let out = query;
+  for (const [pattern, replacement] of COMPOUND_QUERY_PHRASES) {
+    out = out.replace(pattern, replacement);
+  }
+  return out;
+}
+
 export function searchGemsCatalog(
   gems: GemDefinition[],
   query: string,
@@ -322,7 +343,8 @@ export function searchGemsCatalog(
     preferActive = false,
   } = options;
   const rawQuery = query.trim().toLowerCase();
-  const tokens = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : [];
+  const normalizedForTokens = normalizeCompoundSearchPhrases(rawQuery);
+  const tokens = normalizedForTokens ? normalizedForTokens.split(/\s+/).filter(Boolean) : [];
 
   const matched: Array<{ gem: GemDefinition; score: number }> = [];
   let totalActive = 0;
