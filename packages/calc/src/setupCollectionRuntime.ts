@@ -850,43 +850,29 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
 
   // PoE 2 Morior Invictus / per-Socket / per-Empty-Socket & Ingenuity / Ritualist Mystic Attunement Ring+Amulet scaling
   evaluatePerSocketItemModifiers(nonFlaskEquippedForUniques, db, itemModOpts);
-  // PoE 2 Estra's Path ("+X% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier")
-  for (const { slot, item } of nonFlaskEquippedForUniques) {
-    for (const rawLine of [...item.implicits, ...item.explicits]) {
-      const mEstra = rawLine
-        .trim()
-        .match(
-          /^\+(\d+)% to (Fire|Cold|Lightning|Chaos) and (Fire|Cold|Lightning|Chaos) Resistances per Equipped Item with a (Fire|Cold|Lightning|Chaos) Resistance Modifier$/i,
-        );
-      if (!mEstra) continue;
-      const perItemVal = Number(mEstra[1]);
-      const target1 = mEstra[2]!.charAt(0).toUpperCase() + mEstra[2]!.slice(1).toLowerCase();
-      const target2 = mEstra[3]!.charAt(0).toUpperCase() + mEstra[3]!.slice(1).toLowerCase();
-      const condEl = mEstra[4]!.charAt(0).toUpperCase() + mEstra[4]!.slice(1).toLowerCase();
-      const isCondEle = condEl !== 'Chaos';
-      const condRe = new RegExp(
-        isCondEle
-          ? `(?:\\b${condEl}(?:\\s+and\\s+\\w+|\\s+or\\s+\\w+)?\\s+Resistances?\\b|\\ball\\s+Elemental\\s+Resistances\\b)`
-          : `\\bChaos\\s+Resistances?\\b`,
-        'i',
-      );
-      let matchingCount = 0;
-      for (const eq of nonFlaskEquippedForUniques) {
-        const lines = [...eq.item.implicits, ...eq.item.explicits];
-        const hasCond = lines.some(
-          (l) =>
-            condRe.test(l) &&
-            !/per Equipped Item|maximum|Minions? have|Enemies|Companion|Allies/i.test(l),
-        );
-        if (hasCond) matchingCount++;
-      }
-      if (matchingCount > 0) {
-        const totalBonus = perItemVal * matchingCount;
-        const src = `${slot}: ${item.name} (${matchingCount}x ${condEl} Res items)`;
-        db.addMod({ name: `${target1}Resist`, type: 'BASE', value: totalBonus, flags: 0, keywordFlags: 0, source: src });
-        db.addMod({ name: `${target2}Resist`, type: 'BASE', value: totalBonus, flags: 0, keywordFlags: 0, source: src });
+  // PoE 2 #2640: populate EquippedItemWith<Type>Resist counters consumed by modParserPoe2.ts
+  // (replaces the earlier Estra's Path raw-line workaround so single/dual/all-elemental rules never double-count).
+  if (build.game === 'poe2') {
+    const excludeResistModRe = /per Equipped Item|maximum|Minions? have|Enemies|Companion|Allies|penetrates?/i;
+    const resistCountRes: Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', RegExp> = {
+      Fire: /(?:\bFire\b[^.]*\bResistances?\b|\ball\s+Elemental\s+Resistances?\b)/i,
+      Cold: /(?:\bCold\b[^.]*\bResistances?\b|\ball\s+Elemental\s+Resistances?\b)/i,
+      Lightning: /(?:\bLightning\b[^.]*\bResistances?\b|\ball\s+Elemental\s+Resistances?\b)/i,
+      Chaos: /\bChaos\b[^.]*\bResistances?\b/i,
+    };
+    const counts = { Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
+    for (const eq of nonFlaskEquippedForUniques) {
+      const lines = [...eq.item.implicits, ...eq.item.explicits];
+      for (const el of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+        if (lines.some((l) => resistCountRes[el].test(l) && !excludeResistModRe.test(l))) {
+          counts[el]++;
+        }
       }
     }
+    db.setMultiplier('EquippedItemWithFireResist', counts.Fire);
+    db.setMultiplier('EquippedItemWithColdResist', counts.Cold);
+    db.setMultiplier('EquippedItemWithLightningResist', counts.Lightning);
+    db.setMultiplier('EquippedItemWithChaosResist', counts.Chaos);
   }
   const hasMysticAttunement =
     build.game === 'poe2' &&
