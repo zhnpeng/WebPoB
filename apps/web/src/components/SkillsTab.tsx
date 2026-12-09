@@ -28,7 +28,13 @@ import { resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '
 import { getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
-import { searchGemsCatalog, type GemCategoryFilter } from '../utils/gemSearch';
+import {
+  getGemClassFilterOptions,
+  resolveGemArchetypeBadge,
+  searchGemsCatalog,
+  type GemCategoryFilter,
+  type GemClassFilterId,
+} from '../utils/gemSearch';
 import {
   applyGemSkillPart,
   buildSpiritSkillRows,
@@ -60,6 +66,13 @@ const GEM_COLOR_BADGE: Record<string, string> = {
   green: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
   blue: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
   white: 'bg-zinc-200/20 text-zinc-100 border-zinc-400/40',
+};
+
+const CLASS_COLOR_DOT = {
+  red: 'bg-rose-400',
+  green: 'bg-emerald-400',
+  blue: 'bg-sky-400',
+  white: 'bg-zinc-300',
 };
 
 const FULL_DPS_SHARE_COLORS = [
@@ -378,7 +391,7 @@ interface GemSearchPickerProps {
   onAddOrReplaceGem: (gem: GemDefinition, replaceInstanceId?: string) => void;
 }
 
-function GemSearchPicker({
+export function GemSearchPicker({
   build,
   groupId,
   gemsCatalog,
@@ -391,6 +404,7 @@ function GemSearchPicker({
   const [open, setOpen] = useState(false);
   const [localQuery, setLocalQuery] = useState('');
   const [category, setCategory] = useState<GemCategoryFilter>(hasActiveGem ? 'all' : 'active');
+  const [classFilter, setClassFilter] = useState<GemClassFilterId>('all');
   const [sortByDps, setSortByDps] = useState(false);
   const [replaceInstanceId, setReplaceInstanceId] = useState('');
   const [rankedForPicker, setRankedForPicker] = useState<RankedSupportRecommendation[]>([]);
@@ -398,8 +412,16 @@ function GemSearchPicker({
   const [highlightIdx, setHighlightIdx] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const classFilterGame = useRef(build.game);
 
   const effectiveQuery = localQuery.trim() ? localQuery : globalQuery;
+  const classOptions = useMemo(() => getGemClassFilterOptions(build.game, locale), [build.game, locale]);
+  const effectiveClassFilter = classFilterGame.current === build.game && classOptions.some((option) => option.id === classFilter) ? classFilter : 'all';
+
+  useEffect(() => {
+    classFilterGame.current = build.game;
+    setClassFilter('all');
+  }, [build.game]);
 
   // Keep replaceInstanceId valid if the socketed support was removed
   const validReplaceId = socketedSupports.some((s) => s.instance.instanceId === replaceInstanceId)
@@ -438,11 +460,13 @@ function GemSearchPicker({
     () =>
       searchGemsCatalog(gemsCatalog, effectiveQuery, {
         category,
+        classFilter: effectiveClassFilter,
+        game: build.game,
         locale,
         limit: sortByDps ? 1000 : 80,
         preferActive: !hasActiveGem && !sortByDps,
       }),
-    [gemsCatalog, effectiveQuery, category, locale, hasActiveGem, sortByDps],
+    [gemsCatalog, effectiveQuery, category, effectiveClassFilter, build.game, locale, hasActiveGem, sortByDps],
   );
 
   const displayItems = useMemo(
@@ -452,7 +476,7 @@ function GemSearchPicker({
 
   useEffect(() => {
     setHighlightIdx(0);
-  }, [effectiveQuery, category, open, sortByDps, validReplaceId]);
+  }, [effectiveQuery, category, effectiveClassFilter, open, sortByDps, validReplaceId]);
 
   useEffect(() => {
     if (!open) return;
@@ -512,9 +536,9 @@ function GemSearchPicker({
           }}
           placeholder={uiText(
             locale,
-            '+ 搜索主动 / 辅助技能（名称 / 标签）...',
-            '+ Search active / support gems (name / tag)...',
-            '+ 搜尋主動 / 輔助技能（名稱 / 標籤）...',
+            '+ 搜索主动 / 辅助技能（名称 / 职业 / 标签）...',
+            '+ Search active / support gems (name / class / tag)...',
+            '+ 搜尋主動 / 輔助技能（名稱 / 職業 / 標籤）...',
           )}
           className="pob-input w-full min-w-0 rounded pl-8 pr-12 py-1.5 text-xs"
         />
@@ -554,6 +578,38 @@ function GemSearchPicker({
         >
           {/* Category Filter + Sort by DPS Header */}
           <div className="px-2 py-1.5 border-b border-[#1f2638] bg-[#101423] space-y-1.5">
+            <div data-testid="gem-picker-class-bar" className="flex flex-wrap items-center gap-1 min-w-0 max-w-full">
+              {classOptions.map((opt) => {
+                const isCurrentClass = opt.id !== 'all' && opt.id === build.classId;
+                const currentClassTitle = uiText(locale, '当前构筑职业', 'Current build class', '目前構築職業');
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`gem-picker-class-${opt.id}`}
+                    data-current-class={isCurrentClass ? 'true' : undefined}
+                    aria-pressed={effectiveClassFilter === opt.id}
+                    title={isCurrentClass ? `${opt.label} · ${currentClassTitle}` : opt.label}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setClassFilter(effectiveClassFilter === opt.id && opt.id !== 'all' ? 'all' : opt.id)}
+                    className={`inline-flex items-center gap-1 min-w-0 max-w-full px-2 py-0.5 rounded-full border text-[11px] transition cursor-pointer ${
+                      effectiveClassFilter === opt.id
+                        ? 'bg-sky-500/20 text-sky-100 border-sky-400/50'
+                        : isCurrentClass
+                          ? 'text-zinc-300 border-amber-500/35 hover:bg-[#192033]'
+                          : 'text-zinc-400 border-[#28324e] hover:text-zinc-200 hover:bg-[#192033]'
+                    }`}
+                  >
+                    {opt.id !== 'all' && opt.colors.map((color) => (
+                      <span key={color} aria-hidden="true" className={`w-1.5 h-1.5 rounded-full shrink-0 ${CLASS_COLOR_DOT[color]}`} />
+                    ))}
+                    {isCurrentClass && <span title={currentClassTitle} aria-label={currentClassTitle} className="text-amber-300/80 shrink-0">★</span>}
+                    <span className="truncate min-w-0">{opt.label}</span>
+                    <span className="text-[10px] font-mono opacity-75 shrink-0">{result.classCounts[opt.id] ?? 0}</span>
+                  </button>
+                );
+              })}
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <div className="flex flex-wrap items-center gap-1">
                 {(
@@ -682,11 +738,27 @@ function GemSearchPicker({
                 <div>
                   {uiText(
                     locale,
-                    '未找到匹配的技能宝石，可尝试名称或标签关键词',
-                    'No matching gems found. Try skill name or tag keywords.',
-                    '未找到匹配的技能寶石，可嘗試名稱或標籤關鍵字',
+                    '未找到匹配的技能宝石，可尝试技能名称、职业流派或标签关键词',
+                    'No matching gems found. Try skill name, class/archetype, or tag keywords.',
+                    '未找到匹配的技能寶石，可嘗試技能名稱、職業流派或標籤關鍵字',
                   )}
                 </div>
+                {effectiveClassFilter !== 'all' && result.totalAcrossClasses > 0 && (
+                  <button
+                    type="button"
+                    data-testid="gem-picker-reset-class-btn"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setClassFilter('all')}
+                    className="block max-w-full mx-auto text-sky-300 hover:underline text-[11px] cursor-pointer"
+                  >
+                    {uiText(
+                      locale,
+                      `在「全部流派」中查看 ${result.totalAcrossClasses} 个结果`,
+                      `Show ${result.totalAcrossClasses} matches in All Classes`,
+                      `在「全部流派」中查看 ${result.totalAcrossClasses} 個結果`,
+                    )}
+                  </button>
+                )}
                 {category !== 'all' && result.totalActive + result.totalSupport > 0 && (
                   <button
                     type="button"
@@ -707,6 +779,7 @@ function GemSearchPicker({
               displayItems.map(({ gem, recommendation }, idx) => {
                 const isHighlighted = idx === highlightIdx;
                 const primaryName = localizeText(gem.name, locale);
+                const archetypeBadge = resolveGemArchetypeBadge(gem, locale);
                 const tags = displayGemTags(gem.tags);
                 const isReplacing = Boolean(
                   gem.category === 'support' && sortByDps && validReplaceId,
@@ -734,7 +807,12 @@ function GemSearchPicker({
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="font-medium truncate">{primaryName}</div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-500">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full text-[10px] text-zinc-500">
+                          {archetypeBadge && (
+                            <span data-testid="gem-picker-archetype-badge" className="px-1.5 py-0.5 rounded bg-[#151b2c] border border-[#28324e] text-[9px] font-mono text-sky-200/90 shrink-0 max-w-full truncate">
+                              {archetypeBadge}
+                            </span>
+                          )}
                           {tags.length > 0 && (
                             <span className="truncate">
                               {tags.map((tag) => localizeGemTag(tag, locale)).join(' · ')}
@@ -1045,7 +1123,7 @@ export function SkillsTab() {
               type="text"
               value={gemSearch}
               onChange={(e) => setGemSearch(e.target.value)}
-              placeholder={uiText(locale, '全局预过滤宝石（名称 / 标签）...', 'Global gem filter (name / tag)...', '全域預過濾寶石（名稱 / 標籤）...')}
+              placeholder={uiText(locale, '全局预过滤宝石（名称 / 职业 / 标签）...', 'Global gem filter (name / class / tag)...', '全域預過濾寶石（名稱 / 職業 / 標籤）...')}
               className="pob-input rounded pl-8 pr-7 py-1 text-xs w-full sm:w-56"
             />
             {gemSearch && (
