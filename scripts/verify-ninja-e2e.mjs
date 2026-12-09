@@ -6,6 +6,9 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import poe1Fixtures from '../fixtures/ninja/poe1-builds.json' with { type: 'json' };
+import poe2Fixtures from '../fixtures/ninja/poe2-builds.json' with { type: 'json' };
+import cnFixtures from '../fixtures/ninja/cn-share-links.json' with { type: 'json' };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,6 +22,96 @@ const VIEWPORTS = [
   { name: 'desktop', label: 'Desktop (1440x860)', width: 1440, height: 860, mobile: false },
   { name: 'mobile', label: 'Mobile (390x844)', width: 390, height: 844, mobile: true },
 ];
+
+// The clipboard belongs to the host OS, even across separate Chrome processes.
+export function createAsyncMutex() {
+  let tail = Promise.resolve();
+  return {
+    async acquire() {
+      const previous = tail;
+      let release;
+      tail = new Promise(resolve => { release = resolve; });
+      await previous;
+      return release;
+    },
+  };
+}
+
+const clipboardMutex = createAsyncMutex();
+
+async function withClipboardLock(cdp, fn) {
+  const release = await clipboardMutex.acquire();
+  try {
+    await cdp.send('Page.bringToFront').catch(() => {});
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+const TASK_WEIGHTS = {
+  'fn-trilingual-ui-and-calc-parity': 95,
+  'fn-skills-dps-sort-and-spectre': 85,
+  'fn-trade-weighted-sum': 50,
+  'fn-config-filter-and-endgame-jewels': 35,
+  'fn-poe1-timeless-trade-e2e': 25,
+  'fn-poe1-timeless-jewel-finder': 22,
+  'fn-issue9-offence-projectiles-gloves': 19,
+  'fn-passive-tree-dealloc-undo': 18,
+  'fn-rare-trade-and-timeless-tooltip': 18,
+  'fn-anoint-and-tattoo': 17,
+};
+
+export function buildViewportSchedule(rows) {
+  return rows.flatMap((row, rowIndex) =>
+    VIEWPORTS.filter(viewport => !row.desktopOnly || !viewport.mobile).map(viewport => ({
+      row, rowIndex, viewport,
+      weight: TASK_WEIGHTS[row.id] ?? (row.id.startsWith('fn-') ? 14 : 6),
+    })),
+  ).sort((a, b) => b.weight - a.weight || a.rowIndex - b.rowIndex || Number(a.viewport.mobile) - Number(b.viewport.mobile));
+}
+
+export async function runPoolWithConcurrency(tasks, concurrency, runTask) {
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('Concurrency must be a positive integer');
+  const results = new Array(tasks.length);
+  let nextIndex = 0;
+  // Await every worker even if a callback rejects, so cleanup cannot race a task.
+  const workers = await Promise.allSettled(Array.from({ length: Math.min(concurrency, tasks.length) }, async (_, workerIndex) => {
+    while (nextIndex < tasks.length) {
+      const index = nextIndex++;
+      results[index] = await runTask(tasks[index], workerIndex);
+    }
+  }));
+  const failure = workers.find(worker => worker.status === 'rejected');
+  if (failure) throw failure.reason;
+  return results;
+}
+
+export async function runScheduledPool(rows, concurrency, runTask, onDone = () => {}) {
+  const tasks = buildViewportSchedule(rows);
+  const results = rows.map(({ game, id, title, className, ascendancyName, desktopOnly }) => ({
+    game, id, title, className, ascendancyName, durationMs: 0,
+    ...(desktopOnly ? { mobile: { passed: true, skipped: true, desktopOnly: true, issues: [], pageErrors: [], consoleErrors: [] } } : {}),
+  }));
+  let completed = 0;
+  await runPoolWithConcurrency(tasks, concurrency, async (task, workerIndex) => {
+    const started = Date.now();
+    let result;
+    try {
+      result = await runTask(task, workerIndex);
+    } catch (error) {
+      result = { passed: false, issues: [error instanceof Error ? error.message : String(error)], pageErrors: [], consoleErrors: [] };
+    }
+    const durationMs = Date.now() - started;
+    results[task.rowIndex][task.viewport.name] = result;
+    results[task.rowIndex].durationMs += durationMs;
+    onDone(task, result, durationMs, ++completed, tasks.length);
+  });
+  return results;
+}
+
+const pollingDelay = poll => poll < 5 ? 20 : poll < 15 ? 45 : 90;
 
 const REQUIRED_ZH_TABS = ['天赋树', '技能', '装备'];
 const REQUIRED_ZH_TW_TABS = ['天賦樹', '技能', '裝備'];
@@ -316,22 +409,55 @@ function loadFixtures() {
 }
 
 class CdpClient {
-  constructor(wsUrl) {
+  constructor(wsUrl, browserContextId) {
     this.wsUrl = wsUrl;
+    this.browserContextId = browserContextId;
     this.ws = null;
     this.nextId = 1;
     this.pending = new Map();
     this.listeners = new Map();
   }
 
-  async connect() {
+  async connect(signal) {
+    activeCdpClients.add(this);
+    const connectSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+      : AbortSignal.timeout(10_000);
+    if (connectSignal.aborted) {
+      this.close();
+      throw connectSignal.reason instanceof Error
+        ? connectSignal.reason
+        : new Error('CDP WebSocket connect aborted');
+    }
     await new Promise((resolve, reject) => {
       const ws = new WebSocket(this.wsUrl);
       this.ws = ws;
-      ws.addEventListener('open', () => resolve(), { once: true });
-      ws.addEventListener('error', (err) => reject(new Error(`CDP WebSocket error: ${err.message || err}`)), {
-        once: true,
-      });
+      const onAbort = () => {
+        this.close();
+        reject(
+          connectSignal.reason instanceof Error
+            ? connectSignal.reason
+            : new Error('CDP WebSocket connect aborted'),
+        );
+      };
+      connectSignal.addEventListener('abort', onAbort, { once: true });
+      const cleanupAbort = () => connectSignal.removeEventListener('abort', onAbort);
+      ws.addEventListener(
+        'open',
+        () => {
+          cleanupAbort();
+          resolve();
+        },
+        { once: true },
+      );
+      ws.addEventListener(
+        'error',
+        (err) => {
+          cleanupAbort();
+          reject(new Error(`CDP WebSocket error: ${err.message || err}`));
+        },
+        { once: true },
+      );
       ws.addEventListener('message', (event) => {
         const msg = JSON.parse(String(event.data));
         if (msg.id && this.pending.has(msg.id)) {
@@ -354,6 +480,8 @@ class CdpClient {
         }
       });
       ws.addEventListener('close', () => {
+        cleanupAbort();
+        activeCdpClients.delete(this);
         for (const { reject: rej } of this.pending.values()) {
           rej(new Error('CDP WebSocket closed'));
         }
@@ -371,6 +499,9 @@ class CdpClient {
   }
 
   send(method, params = {}) {
+    if (method === 'Browser.grantPermissions' && this.browserContextId && !params.browserContextId) {
+      params = { ...params, browserContextId: this.browserContextId };
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error(`Cannot send ${method}: CDP socket is not open`));
     }
@@ -398,13 +529,147 @@ class CdpClient {
   }
 
   close() {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.close();
+    activeCdpClients.delete(this);
+    if (this.ws && this.ws.readyState < WebSocket.CLOSING) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore close races during teardown
+      }
     }
+    for (const { reject: rej } of this.pending.values()) {
+      rej(new Error('CDP WebSocket closed'));
+    }
+    this.pending.clear();
   }
 }
 
-async function launchHeadlessChrome(port, userDataDir) {
+const activeCdpClients = new Set();
+
+export function createBrowserClientTracker({
+  fetchImpl = fetch,
+  ClientClass = CdpClient,
+  rmSyncImpl = fs.rmSync,
+  exitWaitMs = 1500,
+  externalClients = activeCdpClients,
+} = {}) {
+  let abortController = new AbortController();
+  const browserClients = new Map();
+  const targetContexts = new Map();
+  const trackedClients = new Set();
+
+  const getBrowserClient = (port) => {
+    if (!browserClients.has(port)) {
+      const signal = abortController.signal;
+      const initPromise = (async () => {
+        const res = await fetchImpl(`http://127.0.0.1:${port}/json/version`, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+        });
+        if (!res.ok) throw new Error(`Failed to discover browser CDP endpoint: HTTP ${res.status}`);
+        const { webSocketDebuggerUrl } = await res.json();
+        const client = new ClientClass(webSocketDebuggerUrl);
+        trackedClients.add(client);
+        try {
+          await client.connect(signal);
+          return client;
+        } catch (error) {
+          trackedClients.delete(client);
+          client.close();
+          throw error;
+        }
+      })();
+      initPromise.catch(() => {
+        if (browserClients.get(port) === initPromise) {
+          browserClients.delete(port);
+        }
+      });
+      browserClients.set(port, initPromise);
+    }
+    return browserClients.get(port);
+  };
+
+  const cleanup = async (workers = []) => {
+    abortController.abort(new Error('E2E runner shutting down'));
+    for (const pending of browserClients.values()) {
+      pending.catch(() => {});
+    }
+    browserClients.clear();
+    targetContexts.clear();
+    for (const client of [...trackedClients]) {
+      trackedClients.delete(client);
+      try {
+        client.close();
+      } catch {
+        // ignore
+      }
+    }
+    if (externalClients) {
+      for (const client of [...externalClients]) {
+        externalClients.delete(client);
+        try {
+          client.close();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    await Promise.all(
+      workers.map(async (worker) => {
+        const proc = worker.proc;
+        if (proc) {
+          proc.stderr?.removeAllListeners?.();
+          proc.stderr?.destroy?.();
+          if (proc.exitCode === null && proc.signalCode === null) {
+            await new Promise((resolve) => {
+              const timer = setTimeout(resolve, exitWaitMs);
+              timer.unref?.();
+              const done = () => {
+                clearTimeout(timer);
+                resolve();
+              };
+              proc.once('exit', done);
+              proc.once('error', done);
+              try {
+                if (!proc.kill('SIGKILL')) done();
+              } catch {
+                done();
+              }
+            });
+          }
+          proc.unref?.();
+        }
+        if (worker.userDataDir) {
+          try {
+            rmSyncImpl(worker.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          } catch {
+            // ignore
+          }
+        }
+      }),
+    );
+  };
+
+  const reset = () => {
+    abortController = new AbortController();
+    browserClients.clear();
+    targetContexts.clear();
+    trackedClients.clear();
+  };
+
+  return {
+    get signal() {
+      return abortController.signal;
+    },
+    browserClients,
+    targetContexts,
+    trackedClients,
+    getBrowserClient,
+    cleanup,
+    reset,
+  };
+}
+
+async function launchHeadlessChrome(port, userDataDir, registerProcess) {
   const chromeBin = findChromeBinary();
   const args = [
     '--headless=new',
@@ -416,6 +681,9 @@ async function launchHeadlessChrome(port, userDataDir) {
     '--disable-gpu',
     '--disable-dev-shm-usage',
     '--disable-background-networking',
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
     '--disable-sync',
     '--metrics-recording-only',
     '--mute-audio',
@@ -427,6 +695,9 @@ async function launchHeadlessChrome(port, userDataDir) {
   const proc = spawn(chromeBin, args, {
     stdio: ['ignore', 'ignore', 'pipe'],
   });
+  registerProcess(proc);
+  let spawnError;
+  proc.once('error', error => { spawnError = error; });
 
   let stderrBuf = '';
   proc.stderr.on('data', (chunk) => {
@@ -437,6 +708,7 @@ async function launchHeadlessChrome(port, userDataDir) {
   const versionUrl = `http://127.0.0.1:${port}/json/version`;
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
+    if (spawnError) throw spawnError;
     if (proc.exitCode !== null) {
       throw new Error(`Chrome exited prematurely (code ${proc.exitCode}): ${stderrBuf.trim()}`);
     }
@@ -454,19 +726,37 @@ async function launchHeadlessChrome(port, userDataDir) {
   throw new Error(`Timed out waiting for Chrome DevTools on port ${port}: ${stderrBuf.trim()}`);
 }
 
-async function createPageTarget(port) {
-  const res = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' });
-  if (!res.ok) {
-    throw new Error(`Failed to open CDP page target: HTTP ${res.status}`);
-  }
-  return res.json();
+const defaultBrowserTracker = createBrowserClientTracker();
+const targetContexts = defaultBrowserTracker.targetContexts;
+
+async function getBrowserClient(port) {
+  return defaultBrowserTracker.getBrowserClient(port);
 }
 
-async function closePageTarget(port, targetId) {
+async function createPageTarget(port) {
+  const browser = await getBrowserClient(port);
+  const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
   try {
-    await fetch(`http://127.0.0.1:${port}/json/close/${targetId}`, { method: 'PUT' });
+    const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
+    targetContexts.set(targetId, browserContextId);
+    return { id: targetId, browserContextId, webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/${targetId}` };
+  } catch (error) {
+    await browser.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+    throw error;
+  }
+}
+
+async function closePageTarget(port, targetOrId) {
+  const targetId = typeof targetOrId === 'string' ? targetOrId : targetOrId.id;
+  const browserContextId = targetContexts.get(targetId) ?? targetOrId.browserContextId;
+  try {
+    const browser = await getBrowserClient(port);
+    await browser.send('Target.closeTarget', { targetId }).catch(() => {});
+    if (browserContextId) await browser.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
   } catch {
-    // ignore cleanup failure
+    // Chrome shutdown also disposes all its contexts.
+  } finally {
+    targetContexts.delete(targetId);
   }
 }
 
@@ -509,7 +799,7 @@ function inspectTextForLeaks(text, contextLabel) {
 
 async function verifyBuildInViewport(port, entry, viewport) {
   const target = await createPageTarget(port);
-  const cdp = new CdpClient(target.webSocketDebuggerUrl);
+  const cdp = new CdpClient(target.webSocketDebuggerUrl, target.browserContextId);
   const pageErrors = [];
   const consoleErrors = [];
   const issues = [];
@@ -526,6 +816,8 @@ async function verifyBuildInViewport(port, entry, viewport) {
       deviceScaleFactor: viewport.mobile ? 2 : 1,
       mobile: viewport.mobile,
     });
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+    await cdp.send('Page.bringToFront').catch(() => {});
 
     cdp.on('Runtime.exceptionThrown', (params) => {
       const details = params.exceptionDetails || {};
@@ -569,6 +861,7 @@ async function verifyBuildInViewport(port, entry, viewport) {
     const timeoutMs = entry.importUrl ? Math.max(BUILD_TIMEOUT_MS, 30_000) : BUILD_TIMEOUT_MS;
     const deadline = startedAt + timeoutMs;
     let loadedSnapshot = null;
+    let poll = 0;
 
     while (Date.now() < deadline) {
       const snapshot = await cdp.evaluate(`(() => {
@@ -658,7 +951,7 @@ async function verifyBuildInViewport(port, entry, viewport) {
           break;
         }
       }
-      await sleep(150);
+      await sleep(pollingDelay(poll++));
     }
 
     if (!loadedSnapshot) {
@@ -1049,13 +1342,14 @@ async function verifyBuildInViewport(port, entry, viewport) {
     return { passed: false, issues, pageErrors, consoleErrors };
   } finally {
     cdp.close();
-    await closePageTarget(port, target.id);
+    await closePageTarget(port, target);
   }
 }
 
 async function waitForBrowser(cdp, expression, description, timeoutMs = BUILD_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
   let lastError = null;
+  let poll = 0;
   while (Date.now() < deadline) {
     try {
       const result = await cdp.evaluate(expression);
@@ -1064,7 +1358,7 @@ async function waitForBrowser(cdp, expression, description, timeoutMs = BUILD_TI
     } catch (err) {
       lastError = err;
     }
-    await sleep(150);
+    await sleep(pollingDelay(poll++));
   }
   throw new Error(
     `Timed out waiting for ${description}${lastError ? ` (last error: ${lastError instanceof Error ? lastError.message : String(lastError)})` : ''}`,
@@ -1097,7 +1391,7 @@ async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, 
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, modifiers });
   for (const type of ['mousePressed', 'mouseReleased'])
     await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1, modifiers });
-  await sleep(100);
+  await sleep(45);
 }
 
 async function cdpUnallocateCanvasNode(cdp, viewport, locatorJs, description, offset = { x: 0, y: 0 }) {
@@ -1122,7 +1416,7 @@ async function fillControl(cdp, locator, value) {
     Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, ${JSON.stringify(value)});
     el.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  await sleep(150);
+  await sleep(60);
 }
 
 async function unequipChest(cdp, viewport) {
@@ -1134,7 +1428,7 @@ async function unequipChest(cdp, viewport) {
 
 async function functionalViewport(port, viewport, verify) {
   const target = await createPageTarget(port);
-  const cdp = new CdpClient(target.webSocketDebuggerUrl);
+  const cdp = new CdpClient(target.webSocketDebuggerUrl, target.browserContextId);
   const issues = [];
   const pageErrors = [];
   const consoleErrors = [];
@@ -1147,6 +1441,8 @@ async function functionalViewport(port, viewport, verify) {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.mobile ? 2 : 1, mobile: viewport.mobile,
     });
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+    await cdp.send('Page.bringToFront').catch(() => {});
     cdp.on('Runtime.exceptionThrown', p => pageErrors.push(String(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || 'exception')));
     cdp.on('Runtime.consoleAPICalled', p => {
       if (p.type === 'error') consoleErrors.push((p.args || []).map(a => a.description ?? a.value ?? a.type).join(' '));
@@ -1161,7 +1457,7 @@ async function functionalViewport(port, viewport, verify) {
     issues.push(error instanceof Error ? error.message : String(error));
   } finally {
     cdp.close();
-    await closePageTarget(port, target.id);
+    await closePageTarget(port, target);
   }
   for (const error of pageErrors) issues.push(`pageerror: ${error}`);
   for (const error of consoleErrors) issues.push(`console.error: ${error}`);
@@ -1637,7 +1933,7 @@ async function verifyTimelessTradeE2E(port, viewport, builds) {
       };
     };
 
-    const copyAndReadClipboard = async (selector, label) => {
+    const copyAndReadClipboard = async (selector, label) => withClipboardLock(cdp, async () => {
       const sentinel = `timeless-trade-sentinel-${Date.now()}-${Math.random()}`;
       await cdp.evaluate(`navigator.clipboard.writeText(${JSON.stringify(sentinel)})`);
       await cdpClick(cdp, viewport, selector, label);
@@ -1653,7 +1949,7 @@ async function verifyTimelessTradeE2E(port, viewport, builds) {
         return '';
       }
       return text;
-    };
+    });
 
     const setSelect = async (selector, value) => {
       await cdp.evaluate(`(() => {
@@ -2063,12 +2359,14 @@ async function verifyDesktopClipboard(port, viewport) {
     await waitForBrowser(cdp, `Boolean(document.querySelector('main textarea'))`, 'export panel');
     const clipboard = [];
     for (const label of ['复制分享码', '复制直达链接']) {
-      await cdp.evaluate(`navigator.clipboard.writeText('webpob-e2e-clipboard-sentinel')`);
-      // Retain the actual clicked button so the feedback assertion cannot match its sibling.
-      await cdp.evaluate(`void (window.__clipboardButton = (${mainButton(label)}))`);
-      await cdpClick(cdp, viewport, `window.__clipboardButton`, label);
-      await waitForBrowser(cdp, `window.__clipboardButton.textContent.includes('已复制') || window.__clipboardButton.textContent.includes('Copied')`, label + ' copied feedback');
-      const text = await cdp.evaluate(`navigator.clipboard.readText()`);
+      const text = await withClipboardLock(cdp, async () => {
+        await cdp.evaluate(`navigator.clipboard.writeText('webpob-e2e-clipboard-sentinel')`);
+        // Retain the actual clicked button so the feedback assertion cannot match its sibling.
+        await cdp.evaluate(`void (window.__clipboardButton = (${mainButton(label)}))`);
+        await cdpClick(cdp, viewport, `window.__clipboardButton`, label);
+        await waitForBrowser(cdp, `window.__clipboardButton.textContent.includes('已复制') || window.__clipboardButton.textContent.includes('Copied')`, label + ' copied feedback');
+        return await cdp.evaluate(`navigator.clipboard.readText()`);
+      });
       if (!text?.trim()) throw new Error(label + ' wrote an empty clipboard');
       const code = label === '复制直达链接' ? new URL(text).hash.replace(/^#pob=/, '') : text;
       if (label === '复制直达链接' && !text.includes('#pob=')) throw new Error('Clipboard URL missing #pob=');
@@ -2284,6 +2582,7 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const requested = [];
     await cdp.send('Network.enable');
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     cdp.on('Network.requestWillBeSent', event => requested.push(event.request.url));
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
     const ready = () => waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'experiment app calculation');
@@ -2398,10 +2697,12 @@ async function verifyTradeWeightedSum(port, viewport, builds) {
           await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="trade-weighted-results"]')) && document.querySelector('[data-testid="trade-weighted-mode-${mode}"]').getAttribute('aria-pressed') === 'true'`, `${mode} marginal weights`, 60_000);
           await inspectFunctionalTab(cdp, `${game} ${locale} weighted ${mode} ${viewport.name}`, issues);
         }
-        await cdp.evaluate(`navigator.clipboard.writeText('weighted-query-sentinel')`);
-        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="trade-weighted-copy-btn"]')`, 'Copy weighted query');
-        await waitForBrowser(cdp, `/Copied|已复制|已複製/.test(document.querySelector('[data-testid="trade-weighted-copy-btn"]').textContent)`, 'Weighted copy feedback');
-        const query = JSON.parse(await cdp.evaluate('navigator.clipboard.readText()'));
+        const query = await withClipboardLock(cdp, async () => {
+          await cdp.evaluate(`navigator.clipboard.writeText('weighted-query-sentinel')`);
+          await cdpClick(cdp, viewport, `document.querySelector('[data-testid="trade-weighted-copy-btn"]')`, 'Copy weighted query');
+          await waitForBrowser(cdp, `/Copied|已复制|已複製/.test(document.querySelector('[data-testid="trade-weighted-copy-btn"]').textContent)`, 'Weighted copy feedback');
+          return JSON.parse(await cdp.evaluate('navigator.clipboard.readText()'));
+        });
         if (query.query.stats[0].type !== 'weight' || !query.query.stats[0].filters.length || query.sort['statgroup.0'] !== 'desc') issues.push(`${game} invalid weighted query`);
         const overflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="trade-weighted-sum-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
         if (overflow) issues.push(`${game} weighted modal overflow`);
@@ -3160,10 +3461,12 @@ async function verifyConfigFilterAndEndgameJewels(port, viewport, builds) {
     }
 
     // Real clipboard Copy Trade URL check (no hardcoded /Standard, Tencent CN names)
-    await cdp.evaluate(`navigator.clipboard.writeText('watchers-trade-sentinel')`);
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="watchers-copy-trade-btn"]')`, 'Copy Watcher Trade URL');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="endgame-jewel-notice"]'))`, 'Watcher Trade copy notice');
-    const weTradeUrl = await cdp.evaluate(`navigator.clipboard.readText()`);
+    const weTradeUrl = await withClipboardLock(cdp, async () => {
+      await cdp.evaluate(`navigator.clipboard.writeText('watchers-trade-sentinel')`);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="watchers-copy-trade-btn"]')`, 'Copy Watcher Trade URL');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="endgame-jewel-notice"]'))`, 'Watcher Trade copy notice');
+      return await cdp.evaluate(`navigator.clipboard.readText()`);
+    });
     if (!weTradeUrl.startsWith('https://poe.game.qq.com/trade/search?q=') || weTradeUrl.includes('/Standard')) {
       issues.push(`Invalid Watcher Trade URL: ${weTradeUrl}`);
     } else {
@@ -3210,10 +3513,12 @@ async function verifyConfigFilterAndEndgameJewels(port, viewport, builds) {
     }
 
     // Copy Forbidden Flame Trade URL check
-    await cdp.evaluate(`navigator.clipboard.writeText('forbidden-trade-sentinel')`);
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="forbidden-copy-flame-trade-btn"]')`, 'Copy Forbidden Flame Trade URL');
-    await waitForBrowser(cdp, `/禁断之火|Forbidden Flame/.test(document.querySelector('[data-testid="endgame-jewel-notice"]')?.textContent || '')`, 'Forbidden Flame Trade copy notice');
-    const ffTradeUrl = await cdp.evaluate(`navigator.clipboard.readText()`);
+    const ffTradeUrl = await withClipboardLock(cdp, async () => {
+      await cdp.evaluate(`navigator.clipboard.writeText('forbidden-trade-sentinel')`);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="forbidden-copy-flame-trade-btn"]')`, 'Copy Forbidden Flame Trade URL');
+      await waitForBrowser(cdp, `/禁断之火|Forbidden Flame/.test(document.querySelector('[data-testid="endgame-jewel-notice"]')?.textContent || '')`, 'Forbidden Flame Trade copy notice');
+      return await cdp.evaluate(`navigator.clipboard.readText()`);
+    });
     if (!ffTradeUrl.startsWith('https://poe.game.qq.com/trade/search?q=') || ffTradeUrl.includes('/Standard')) {
       issues.push(`Invalid Forbidden Flame Trade URL: ${ffTradeUrl}`);
     } else {
@@ -6234,8 +6539,8 @@ async function verifyIssue15EquipmentPaperdollIcons(port, viewport, builds) {
   });
 }
 
-async function verifyFunctionalRegressions(port, builds, only = '', gameFilter = 'all') {
-  const parityBuilds = ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
+function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
+  const parityBuilds = () => ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
     if (!entry) throw new Error(`Missing rich trilingual parity fixture: ${id}`);
     return entry;
@@ -6259,7 +6564,7 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
     ['poe1', 'fn-item-paste-stat-effect-zh', 'CN item paste changes live calculation', verifySimplifiedItemPaste],
     ['poe1', 'fn-item-paste-stat-effect-zh-tw', 'TW item paste changes live calculation', verifyTraditionalItemPaste],
     ['both', 'fn-trilingual-ui-and-calc-parity', 'Both games, three locales, seven tabs, 95% rendered affix localization',
-      (port, viewport) => verifyTrilingualParity(port, viewport, parityBuilds)],
+      (port, viewport) => verifyTrilingualParity(port, viewport, parityBuilds())],
     ['poe1', 'fn-edge-win-canvas-clipboard', 'HiDPI 1.25x Desktop Canvas Wheel Zoom + Real Clipboard + CN Guidance', verifyDesktopClipboard, true],
     ['poe2', 'fn-passive-tree-dealloc-undo', 'Foreign-start Gemling real canvas deallocation and Undo', verifyForeignTree],
     ['both', 'fn-poe1-timeless-jewel-finder', 'Timeless seed search and live LUT equip impact',
@@ -6291,24 +6596,11 @@ async function verifyFunctionalRegressions(port, builds, only = '', gameFilter =
     ['both', 'fn-issue15-equipment-paperdoll-icons', 'Issue #15 poe.ninja-style Equipment Paperdoll & Item Artwork (PoE 2 & PoE 1, zh-TW/zh-CN/en, Unique vs Base vs Fallback, Desktop/Mobile 0 overflow)',
       (port, viewport) => verifyIssue15EquipmentPaperdollIcons(port, viewport, builds)],
   ];
-  const matchedOnly = only ? definitions.find(([, id]) => id === only) : undefined;
-  if (only && !matchedOnly) throw new Error('Unknown functional check: ' + only);
-  if (only && matchedOnly && gameFilter !== 'all' && matchedOnly[0] !== 'both' && matchedOnly[0] !== gameFilter) {
-    throw new Error(`Conflicting flags: --only ${only} targets "${matchedOnly[0]}", which does not match --game ${gameFilter}`);
-  }
-  const checks = [];
-  for (const [game, id, title, verify, desktopOnly] of definitions) {
-    if (only && id !== only) continue;
-    if (!only && gameFilter !== 'all' && game !== 'both' && game !== gameFilter) continue;
-    console.log('Checking ' + id + '...');
-    const started = Date.now();
-    checks.push({ game, id, title, className: game === 'poe2' && id === 'fn-passive-tree-dealloc-undo' ? 'Mercenary' : 'Functional',
-      ascendancyName: id === 'fn-passive-tree-dealloc-undo' ? 'Gemling Legionnaire' : 'IndependentInput',
-      desktop: await verify(port, VIEWPORTS[0]),
-      mobile: desktopOnly ? { passed: true, skipped: true, desktopOnly: true, issues: [], pageErrors: [], consoleErrors: [] }
-        : await verify(port, VIEWPORTS[1]), durationMs: Date.now() - started });
-  }
-  return checks;
+  return definitions.map(([game, id, title, verify, desktopOnly]) => ({
+    game, id, title, verify, desktopOnly,
+    className: game === 'poe2' && id === 'fn-passive-tree-dealloc-undo' ? 'Mercenary' : 'Functional',
+    ascendancyName: id === 'fn-passive-tree-dealloc-undo' ? 'Gemling Legionnaire' : 'IndependentInput',
+  }));
 }
 
 function padRight(str, width) {
@@ -6386,15 +6678,82 @@ function parseGameFilterArg(argv) {
   return resolved;
 }
 
+export function parseE2eCliOptions(argv, env = process.env, cpuCount = os.availableParallelism?.() ?? os.cpus().length) {
+  const gameFilter = parseGameFilterArg(argv);
+  let only = [];
+  let buildsOnly = false;
+  let fnOnly = false;
+  let concurrencyValue = env.E2E_CONCURRENCY;
+  let jsonOutPath = env.JSON_OUT || '';
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const name = arg.split('=')[0];
+    if (name === '--builds-only') buildsOnly = true;
+    else if (name === '--fn-only') fnOnly = true;
+    else if (['--only', '--concurrency', '--json-out'].includes(name)) {
+      let value;
+      if (arg.includes('=')) value = arg.slice(name.length + 1);
+      else {
+        value = argv[i + 1];
+        if (value && !value.startsWith('--')) i++;
+        else value = '';
+      }
+      if (!value) throw new Error(name === '--only' ? '--only requires a functional check ID' : `Missing value for ${name}`);
+      if (name === '--only') {
+        only = [...new Set(value.split(',').map(id => id.trim()))];
+        if (only.includes('')) throw new Error('--only requires non-empty check IDs');
+      } else if (name === '--concurrency') concurrencyValue = value;
+      else jsonOutPath = value;
+    }
+  }
+  if (buildsOnly && fnOnly) throw new Error('--builds-only and --fn-only are mutually exclusive');
+  const concurrency = concurrencyValue === undefined
+    ? Math.min(5, Math.max(1, Math.floor(cpuCount / 2))) : Number(concurrencyValue);
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
+    throw new Error('Invalid concurrency. Expected a positive integer for --concurrency or E2E_CONCURRENCY.');
+  }
+  const catalog = [
+    ...poe1Fixtures.builds.map(entry => ({ id: entry.id, game: 'poe1' })),
+    ...poe2Fixtures.builds.map(entry => ({ id: entry.id, game: 'poe2' })),
+    ...(env.SKIP_LIVE_CN_E2E === '1' ? [] : cnFixtures.builds),
+    ...getFunctionalDefinitions(),
+  ];
+  for (const id of only) {
+    const match = catalog.find(entry => entry.id === id);
+    if (!match) throw new Error((id.startsWith('fn-') ? 'Unknown functional check: ' : 'Unknown build or functional check: ') + id);
+    if (gameFilter !== 'all' && match.game !== 'both' && match.game !== gameFilter) {
+      throw new Error(`Conflicting flags: --only ${id} targets "${match.game}", which does not match --game ${gameFilter}`);
+    }
+    if ((buildsOnly && id.startsWith('fn-')) || (fnOnly && !id.startsWith('fn-'))) {
+      throw new Error(`Conflicting flags: --only ${id} does not match ${buildsOnly ? '--builds-only' : '--fn-only'}`);
+    }
+  }
+  return { gameFilter, only, buildsOnly, fnOnly, concurrency, jsonOutPath };
+}
+
+export function buildE2eRows(builds, options) {
+  return [
+    ...(options.fnOnly ? [] : builds.map(entry => ({
+      ...entry, verify: (port, viewport) => verifyBuildInViewport(port, entry, viewport),
+    }))),
+    ...(options.buildsOnly ? [] : getFunctionalDefinitions(builds, options.gameFilter)),
+  ].filter(row => (options.gameFilter === 'all' || row.game === 'both' || row.game === options.gameFilter)
+    && (!options.only.length || options.only.includes(row.id)));
+}
+
 async function main() {
   if (typeof WebSocket !== 'function' || typeof fetch !== 'function') {
     throw new Error('Node 22+ with built-in WebSocket and fetch is required.');
   }
 
-  const gameFilter = parseGameFilterArg(process.argv.slice(2));
+  const options = parseE2eCliOptions(process.argv.slice(2));
+  const { gameFilter, jsonOutPath } = options;
 
   const allBuilds = loadFixtures();
   const builds = gameFilter === 'all' ? allBuilds : allBuilds.filter((b) => b.game === gameFilter);
+  const rows = buildE2eRows(allBuilds, options);
+  const scheduledTasks = buildViewportSchedule(rows);
+  const workerCount = Math.min(options.concurrency, Math.max(1, scheduledTasks.length));
   console.log(`Loaded ${builds.length}/${allBuilds.length} poe.ninja builds from ${FIXTURES_DIR} (game=${gameFilter})`);
   console.log(`Target WebPoB server: ${BASE_URL}`);
 
@@ -6410,70 +6769,46 @@ async function main() {
     );
   }
 
-  const port = await getFreePort();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-ninja-e2e-'));
-  const chromeProc = await launchHeadlessChrome(port, userDataDir);
-
+  defaultBrowserTracker.reset();
+  const workers = [];
+  let stopping = false;
+  let cleanupPromise;
   const cleanup = () => {
-    try {
-      if (chromeProc && chromeProc.exitCode === null) {
-        chromeProc.kill('SIGKILL');
-      }
-    } catch {
-      // ignore
-    }
-    try {
-      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    } catch {
-      // ignore
-    }
+    stopping = true;
+    cleanupPromise ??= defaultBrowserTracker.cleanup(workers);
+    return cleanupPromise;
   };
-
-  process.on('SIGINT', () => {
-    cleanup();
-    process.exit(130);
-  });
-  process.on('SIGTERM', () => {
-    cleanup();
-    process.exit(143);
-  });
+  const onSigint = () => { void cleanup().finally(() => process.exit(130)); };
+  const onSigterm = () => { void cleanup().finally(() => process.exit(143)); };
+  process.once('SIGINT', onSigint);
+  process.once('SIGTERM', onSigterm);
 
   try {
-    const jsonOutArgIdx = process.argv.indexOf('--json-out');
-    const jsonOutPath =
-      jsonOutArgIdx >= 0 && process.argv[jsonOutArgIdx + 1]
-        ? process.argv[jsonOutArgIdx + 1]
-        : process.env.JSON_OUT || '';
+    const startup = Array.from({ length: workerCount }, async () => {
+      let port;
+      do { port = await getFreePort(); } while (workers.some(worker => worker.port === port));
+      if (stopping) throw new Error('Chrome startup interrupted');
+      const worker = { port };
+      workers.push(worker);
+      worker.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-ninja-e2e-'));
+      await launchHeadlessChrome(port, worker.userDataDir, proc => { worker.proc = proc; });
+      return worker;
+    });
+    let readyWorkers;
+    try {
+      readyWorkers = await Promise.all(startup);
+    } catch (error) {
+      // Let every startup settle before finally cleans up partially started workers.
+      await Promise.allSettled(startup);
+      throw error;
+    }
+    console.log(`Running ${rows.length} checks / ${scheduledTasks.length} viewport tasks with ${workerCount} Chrome workers (LPT order)`);
     const startedAt = Date.now();
-    const results = [];
-    const onlyIndex = process.argv.indexOf('--only');
-    const only = onlyIndex >= 0 ? process.argv[onlyIndex + 1] : '';
-    if (onlyIndex >= 0 && !only) throw new Error('--only requires a functional check ID');
-    for (let i = 0; !only && i < builds.length; i++) {
-      const entry = builds[i];
-      const buildStart = Date.now();
-      console.log(
-        `[${i + 1}/${builds.length}] Testing [${entry.game}] ${entry.id} (${entry.className}/${entry.ascendancyName || 'None'})...`,
-      );
-      const desktop = await verifyBuildInViewport(port, entry, VIEWPORTS[0]);
-      const mobile = await verifyBuildInViewport(port, entry, VIEWPORTS[1]);
-      results.push({
-        game: entry.game,
-        id: entry.id,
-        title: entry.title,
-        className: entry.className,
-        ascendancyName: entry.ascendancyName,
-        durationMs: Date.now() - buildStart,
-        desktop,
-        mobile,
+    const results = await runScheduledPool(rows, workerCount,
+      (task, workerIndex) => task.row.verify(readyWorkers[workerIndex].port, task.viewport),
+      (task, result, durationMs, done, total) => {
+        console.log(`[done ${done}/${total}] [${task.row.game}] ${task.row.id} (${task.viewport.name}) ${result.passed ? 'PASS' : 'FAIL'} in ${(durationMs / 1000).toFixed(1)}s`);
       });
-    }
-
-    console.log('\nRunning interactive functional E2E checks (poe.ninja character URL guard + CN Ctrl+C item paste stat delta)...');
-    const functionalResults = await verifyFunctionalRegressions(port, allBuilds, only, gameFilter);
-    for (const fr of functionalResults) {
-      results.push(fr);
-    }
 
     printSummaryTable(results);
     const passedCount = results.filter((r) => r.desktop.passed && r.mobile.passed).length;
@@ -6518,11 +6853,22 @@ async function main() {
     }
     process.exitCode = anyFailed ? 1 : 0;
   } finally {
-    cleanup();
+    try {
+      await cleanup();
+    } finally {
+      process.removeListener('SIGINT', onSigint);
+      process.removeListener('SIGTERM', onSigterm);
+    }
   }
 }
 
-main().catch((err) => {
-  console.error(`\n[verify-ninja-e2e] ERROR: ${err instanceof Error ? err.message : err}`);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main()
+    .then(() => {
+      process.exit(process.exitCode || 0);
+    })
+    .catch((err) => {
+      console.error(`\n[verify-ninja-e2e] ERROR: ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    });
+}

@@ -1,5 +1,16 @@
 import { defineConfig } from 'vitest/config';
 import path from 'node:path';
+import os from 'node:os';
+
+export function resolveVitestMaxForks(
+  cpuCount = os.availableParallelism?.() ?? os.cpus().length,
+  envValue = process.env.VITEST_MAX_FORKS,
+): number {
+  const override = Number(envValue);
+  return Number.isInteger(override) && override >= 1
+    ? override
+    : Math.min(6, Math.max(2, cpuCount - 2));
+}
 
 export default defineConfig({
   resolve: {
@@ -19,7 +30,7 @@ export default defineConfig({
     pool: 'forks',
     poolOptions: {
       forks: {
-        maxForks: 2,
+        maxForks: resolveVitestMaxForks(),
       },
     },
   },
