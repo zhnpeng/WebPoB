@@ -167,6 +167,20 @@ describe('PoE 2 1.0 equipment resistance multipliers (#2640)', () => {
     expect(parse('+8% to all Elemental Resistances per Equipped Item with a Cold Resistance Modifier').map(mod => mod.name))
       .toEqual(['FireResist', 'ColdResist', 'LightningResist']);
   });
+
+  it('populates EquippedItemWith<Type>Resist in setup and evaluates end-to-end without double counting', () => {
+    const build = buildFor('v1_spell');
+    build.items = {
+      r1: { id: 'r1', name: 'Ring One', baseName: 'Topaz Ring', rarity: 'RARE', slotType: 'Ring 1', quality: 0, implicits: [], explicits: ['+30% to Lightning Resistance'] },
+      r2: { id: 'r2', name: 'Ring Two', baseName: 'Topaz Ring', rarity: 'RARE', slotType: 'Ring 2', quality: 0, implicits: [], explicits: ['+30% to Lightning Resistance'] },
+      b1: { id: 'b1', name: 'Estra Boots', baseName: 'Wrapped Sandals', rarity: 'UNIQUE', slotType: 'Boots', quality: 0, implicits: [], explicits: ['+7% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier'] },
+    };
+    build.equipped = { 'Ring 1': 'r1', 'Ring 2': 'r2', Boots: 'b1' };
+    const withoutBoots = calculateBuild({ ...build, equipped: { 'Ring 1': 'r1', 'Ring 2': 'r2' } });
+    const withBoots = calculateBuild(build);
+    expect(withBoots.defence.fireResist - withoutBoots.defence.fireResist).toBe(14);
+    expect(withBoots.defence.coldResist - withoutBoots.defence.coldResist).toBe(14);
+  });
 });
 
 describe('PoE 2 1.0 shield wording', () => {

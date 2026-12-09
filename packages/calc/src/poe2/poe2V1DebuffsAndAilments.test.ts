@@ -191,10 +191,20 @@ describe('PoE 2 1.0 Withered', () => {
     expect(result.enemyModsAdded).toHaveLength(expected ? 1 : 0);
   });
 
-  it('does not double configured Withered when Presence has its default count', () => {
-    const build = buildFor('poe2', 'v1_presence');
-    build.config.witheredStacks = 10;
-    expect(runCalcSetup(build).auraEnemyDb.sum('INC', 'DamageTakenOverTime')).toBe(50);
+  it('does not double configured Withered when Presence has its default count or explicit multi-stack count', () => {
+    const defaultCount = buildFor('poe2', 'v1_presence');
+    defaultCount.config.witheredStacks = 10;
+    expect(runCalcSetup(defaultCount).auraEnemyDb.sum('INC', 'DamageTakenOverTime')).toBe(50);
+
+    const explicitMax = buildFor('poe2', 'v1_presence');
+    explicitMax.skills[0]!.gems[0]!.count = 10;
+    explicitMax.config.witheredStacks = 10;
+    expect(runCalcSetup(explicitMax).auraEnemyDb.sum('INC', 'DamageTakenOverTime')).toBe(50);
+
+    const explicitPartial = buildFor('poe2', 'v1_presence');
+    explicitPartial.skills[0]!.gems[0]!.count = 4;
+    explicitPartial.config.witheredStacks = 10;
+    expect(runCalcSetup(explicitPartial).auraEnemyDb.sum('INC', 'DamageTakenOverTime')).toBe(50);
   });
 
   it('preserves PoE 1 6% chaos damage taken per stack, capped at 15', () => {

@@ -326,9 +326,14 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   if (cfg.witheredStacks && cfg.witheredStacks > 0) {
     const maxWither = build.game === 'poe2' ? 10 : 15;
     const stacks = Math.min(maxWither, Math.max(0, Math.round(cfg.witheredStacks)));
+    const alreadyApplied =
+      build.game === 'poe2'
+        ? Math.max(0, Number(auraEnemyDb.getEvalContext().multipliers.WitheredStack ?? 0))
+        : 0;
+    const effectiveAddStacks = Math.max(0, stacks - alreadyApplied);
     const basePerStack = build.game === 'poe2' ? 5 : 6;
     const perStack = Math.floor(basePerStack * Math.max(0, 1 + db.sum('INC', 'WitherEffect') / 100) + 1e-9);
-    const witherInc = stacks * perStack;
+    const witherInc = effectiveAddStacks * perStack;
     if (witherInc > 0) {
       auraEnemyDb.addMod({
         name: build.game === 'poe2' ? 'DamageTakenOverTime' : 'ChaosDamageTaken',
@@ -338,6 +343,9 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
         keywordFlags: 0,
         source: `Withered (${stacks})`,
       });
+    }
+    if (build.game === 'poe2' && stacks > alreadyApplied) {
+      auraEnemyDb.setMultiplier('WitheredStack', stacks);
     }
   }
   // Upstream PoB 2 CalcPerform.lua:718-721: Incision stacks grant +10% * (1 + IncisionEffect/100) SelfBleedChance per stack (up to 10)
