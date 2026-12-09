@@ -116,6 +116,11 @@ export interface CompactGemEntry {
   altIds?: string[];
   en: string;
   zh?: string;
+  zhTw?: string;
+  desc?: string;
+  descZh?: string;
+  descZhTw?: string;
+  reqLv?: [number, number];
   cat: 'active' | 'support';
   color: 'red' | 'green' | 'blue' | 'white';
   tags: string[];
@@ -1690,13 +1695,31 @@ function synthesizeGemDefinition(
     ...(entry.gtype ? { gemType: entry.gtype } : {}),
     ...(entry.wreq ? { weaponRequirements: entry.wreq } : {}),
     ...(entry.cls !== undefined ? { gemClasses: [...entry.cls] } : {}),
+    ...(entry.desc || entry.descZh || entry.descZhTw
+      ? {
+          description: {
+            en: entry.desc ?? '',
+            zh: entry.descZh ?? '',
+            ...(entry.descZhTw ? { zhTw: entry.descZhTw } : {}),
+          },
+        }
+      : {}),
+    ...(Array.isArray(entry.reqLv) && entry.reqLv.length === 2
+      ? { reqLevels: [entry.reqLv[0], entry.reqLv[1]] as [number, number] }
+      : {}),
+  };
+
+  const localizedName = {
+    en: cleanDynamicEntityName(entry.en),
+    zh: cleanDynamicEntityName(entry.zh ?? entry.en),
+    ...(entry.zhTw ? { zhTw: cleanDynamicEntityName(entry.zhTw) } : {}),
   };
 
   if (entry.cat === 'support') {
     const officialStats = Array.isArray(entry.st) ? entry.st : [];
     return {
       id: entry.id,
-      name: { en: cleanDynamicEntityName(entry.en), zh: cleanDynamicEntityName(entry.zh ?? entry.en) },
+      name: localizedName,
       category: 'support',
       game,
       color: entry.color,
@@ -1719,7 +1742,7 @@ function synthesizeGemDefinition(
 
   return {
     id: entry.id,
-    name: { en: cleanDynamicEntityName(entry.en), zh: cleanDynamicEntityName(entry.zh ?? entry.en) },
+    name: localizedName,
     category: 'active',
     game,
     color: entry.color,
