@@ -3292,6 +3292,65 @@ async function verifySkillsDpsSortAndSpectre(port, viewport) {
           `${fx.game} ${locale} gem picker dropdown`,
         );
 
+        const expectedCurrentClass = fx.game === 'poe2' ? 'Sorceress' : 'Witch';
+        const initialClassBarAudit = await cdp.evaluate(`(() => {
+          const card = ${group1Card};
+          const bar = card.querySelector('[data-testid="gem-picker-class-bar"]');
+          const allBtn = card.querySelector('[data-testid="gem-picker-class-all"]');
+          const curBtn = card.querySelector('[data-testid="gem-picker-class-${expectedCurrentClass}"]');
+          return bar ? {
+            overflow: bar.scrollWidth > bar.clientWidth + 1,
+            allPressed: allBtn?.getAttribute('aria-pressed'),
+            curCurrent: curBtn?.getAttribute('data-current-class'),
+            pillCount: bar.querySelectorAll('button[data-testid^="gem-picker-class-"]').length,
+          } : null;
+        })()`);
+        const expectedPillCount = fx.game === 'poe2' ? 9 : 8;
+        if (
+          !initialClassBarAudit ||
+          initialClassBarAudit.overflow ||
+          initialClassBarAudit.allPressed !== 'true' ||
+          initialClassBarAudit.curCurrent !== 'true' ||
+          initialClassBarAudit.pillCount !== expectedPillCount
+        ) {
+          issues.push(`${fx.game} ${locale} ${viewport.name}: unexpected class filter bar ${JSON.stringify(initialClassBarAudit)}`);
+        }
+
+        await cdpClick(
+          cdp,
+          viewport,
+          `(${group1Card}).querySelector('[data-testid="gem-picker-class-${expectedCurrentClass}"]')`,
+          `${fx.game} ${locale} filter by current class ${expectedCurrentClass}`,
+        );
+        await waitForBrowser(
+          cdp,
+          `(${group1Card}).querySelector('[data-testid="gem-picker-class-${expectedCurrentClass}"]')?.getAttribute('aria-pressed') === 'true'`,
+          `${fx.game} ${locale} class filter pressed`,
+        );
+        const classFilteredAudit = await cdp.evaluate(`(() => {
+          const card = ${group1Card};
+          const opts = Array.from(card.querySelectorAll('[data-testid="gem-picker-option"]'));
+          const badges = Array.from(card.querySelectorAll('[data-testid="gem-picker-archetype-badge"]')).map(el => el.textContent.trim());
+          return { optionCount: opts.length, badges };
+        })()`);
+        if (classFilteredAudit.optionCount < 3) {
+          issues.push(`${fx.game} ${locale}: expected >= 3 gems under ${expectedCurrentClass}, got ${classFilteredAudit.optionCount}`);
+        }
+        if (fx.game === 'poe2' && (!classFilteredAudit.badges.some((b) => /^T\d+/.test(b)) || classFilteredAudit.badges.some((b) => /\[[^\]]+\|[^\]]+\]/.test(b)))) {
+          issues.push(`${fx.game} ${locale}: unexpected PoE 2 archetype badges ${JSON.stringify(classFilteredAudit.badges.slice(0, 5))}`);
+        }
+        await cdpClick(
+          cdp,
+          viewport,
+          `(${group1Card}).querySelector('[data-testid="gem-picker-class-${expectedCurrentClass}"]')`,
+          `${fx.game} ${locale} toggle class filter back to All`,
+        );
+        await waitForBrowser(
+          cdp,
+          `(${group1Card}).querySelector('[data-testid="gem-picker-class-all"]')?.getAttribute('aria-pressed') === 'true'`,
+          `${fx.game} ${locale} class filter reset to All`,
+        );
+
         const sortBtnState = await cdp.evaluate(`(() => {
           const btn = (${group1Card}).querySelector('[data-testid="gem-picker-sort-dps-toggle"]');
           return btn ? { pressed: btn.getAttribute('aria-pressed'), text: btn.textContent.trim() } : null;
