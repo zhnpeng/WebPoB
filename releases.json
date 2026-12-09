@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.7.3",
+      "tag": "v0.7.3",
+      "commit": "ee53197",
+      "deploymentId": "9a286d54-5e90-45b2-8914-0cb42dd0f966",
+      "previewUrl": "https://9a286d54.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add official two-column Gem Engraving & Skill Catalog panel with trilingual skill descriptions, top search bar activation, and support-default skill card pickers; add PoE 2 selectable attribute travel node display, official red/green/blue sprites, and picker modal; enforce global Ctrl/Cmd+Click passive unallocate protection across PoE 1 & PoE 2; and remove the legacy Items tab starter preset library.",
+      "status": "active",
+      "deployedAt": "2026-12-09T15:38:27.516Z"
+    },
+    {
       "version": "0.7.2",
       "tag": "v0.7.2",
       "commit": "ed1e6fc",
@@ -11,7 +22,7 @@
       "previewUrl": "https://f9066f31.webpob.pages.dev",
       "branch": "main",
       "notes": "Display localized equipment quality, catalyst quality, and base stat labels in item cards and paperdoll previews; support CN/TW/EN catalyst quality imports, full 305-entry PoE 2 augment CJK resolution with Bonded modifier display, and clean up the Calcs tab top header.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-09T12:51:42.328Z"
     },
     {
@@ -509,5 +520,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-09T12:51:42.328Z"
+  "updatedAt": "2026-12-09T15:38:27.516Z"
 }
