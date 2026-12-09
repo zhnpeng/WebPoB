@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.7.2",
+      "tag": "v0.7.2",
+      "commit": "ed1e6fc",
+      "deploymentId": "f9066f31-bcfc-4241-a3fd-852d3b5a7f35",
+      "previewUrl": "https://f9066f31.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Display localized equipment quality, catalyst quality, and base stat labels in item cards and paperdoll previews; support CN/TW/EN catalyst quality imports, full 305-entry PoE 2 augment CJK resolution with Bonded modifier display, and clean up the Calcs tab top header.",
+      "status": "active",
+      "deployedAt": "2026-12-09T12:51:42.328Z"
+    },
+    {
       "version": "0.7.1",
       "tag": "v0.7.1",
       "commit": "c2a5417",
@@ -11,7 +22,7 @@
       "previewUrl": "https://fd28642b.webpob.pages.dev",
       "branch": "main",
       "notes": "Add poe.ninja-style equipment paperdoll and dual-game item artwork (distinguishing unique-specific art from base art across Items, Overview, Gear Totals, and Compare) plus in-game class and weapon-archetype skill gem filtering and search across EN, ZH-CN, and ZH-TW.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-09T08:23:29.484Z"
     },
     {
@@ -498,5 +509,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-09T08:23:29.484Z"
+  "updatedAt": "2026-12-09T12:51:42.328Z"
 }
