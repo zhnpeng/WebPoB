@@ -840,6 +840,10 @@ export function filterPoe2RunesForItem(
   });
 }
 
+function canonicalImplicitLookupKey(raw: string): string {
+  return normalizeStatLineToPoe2En(stripTags(raw), { item: true }).trim().toLowerCase();
+}
+
 function extractCanonicalStatSignature(raw: string): { template: string; nums: number[] } {
   const canonical = normalizeStatLineToPoe2En(stripTags(raw), { item: true }).trim();
   const nums: number[] = [];
@@ -934,7 +938,7 @@ export function applyPoe2RunesToItem(
   if (item.rawText) {
     for (const line of item.rawText.split(/\r?\n/)) {
       if (!/\{rune\}|\(rune\)|（符文）/i.test(line)) continue;
-      const cleaned = stripTags(line).toLowerCase();
+      const cleaned = canonicalImplicitLookupKey(line);
       if (cleaned) staleRawCounts.set(cleaned, (staleRawCounts.get(cleaned) ?? 0) + 1);
     }
   }
@@ -943,13 +947,37 @@ export function applyPoe2RunesToItem(
   let socketedRuneEffectInc = 0;
   let socketedSoulCoreEffectInc = 0;
   for (const rawMod of [...item.implicits, ...item.explicits]) {
-    const enMod = normalizeStatLineToPoe2En(stripTags(rawMod), { item: true });
-    const mItems = enMod.match(/^(\d+)% increased Effect of Socketed Items$/i);
-    if (mItems) socketedItemEffectInc += Number(mItems[1]);
-    const mRunes = enMod.match(/^(\d+)% increased Effect of Socketed Runes$/i);
-    if (mRunes) socketedRuneEffectInc += Number(mRunes[1]);
-    const mCores = enMod.match(/^(\d+)% increased Effect of Socketed Soul Cores$/i);
-    if (mCores) socketedSoulCoreEffectInc += Number(mCores[1]);
+    const cleanMod = stripTags(rawMod);
+    const enMod = normalizeStatLineToPoe2En(cleanMod, { item: true });
+    const simpMod = toSimplifiedZh(cleanMod);
+    const mItems =
+      enMod.match(/^(\d+)% increased effect of Socketed (?:Augment )?Items$/i) ??
+      simpMod.match(/^镶嵌的?(?:增幅|强化)?物品的?效果(?:提高|增加)\s*(\d+)%$/);
+    if (mItems) {
+      socketedItemEffectInc += Number(mItems[1]);
+      continue;
+    }
+    const mBoth =
+      enMod.match(/^(\d+)% increased effect of Socketed Runes and Soul Cores$/i) ??
+      simpMod.match(/^镶嵌的?符文[与和](?:灵魂核心|灵魂之核|魂核)的?效果(?:提高|增加)\s*(\d+)%$/);
+    if (mBoth) {
+      socketedRuneEffectInc += Number(mBoth[1]);
+      socketedSoulCoreEffectInc += Number(mBoth[1]);
+      continue;
+    }
+    const mRunes =
+      enMod.match(/^(\d+)% increased effect of Socketed Runes$/i) ??
+      simpMod.match(/^镶嵌的?符文的?效果(?:提高|增加)\s*(\d+)%$/);
+    if (mRunes) {
+      socketedRuneEffectInc += Number(mRunes[1]);
+      continue;
+    }
+    const mCores =
+      enMod.match(/^(\d+)% increased effect of Socketed Soul Cores$/i) ??
+      simpMod.match(/^镶嵌的?(?:灵魂核心|灵魂之核|魂核)的?效果(?:提高|增加)\s*(\d+)%$/);
+    if (mCores) {
+      socketedSoulCoreEffectInc += Number(mCores[1]);
+    }
   }
 
   const prevDirectPool = new Map<string, number[][][]>();
@@ -972,7 +1000,7 @@ export function applyPoe2RunesToItem(
       if (!template) continue;
       const variants: number[][] = [nums];
       if (effectMult !== 1 && nums.length > 0) {
-        variants.push(nums.map((v) => Math.trunc(v * effectMult)));
+        variants.push(nums.map((v) => Math.trunc(v * effectMult + Math.sign(v) * 1e-9)));
       }
       const list = prevDirectPool.get(template) ?? [];
       list.push(variants);
@@ -983,25 +1011,29 @@ export function applyPoe2RunesToItem(
   const cleanedImplicits: string[] = [];
   const removedUntaggedImplicits = new Map<string, number>();
   const recordRemovedUntagged = (rawImp: string): void => {
-    const key = stripTags(rawImp).toLowerCase();
+    const key = canonicalImplicitLookupKey(rawImp);
     if (key) removedUntaggedImplicits.set(key, (removedUntaggedImplicits.get(key) ?? 0) + 1);
   };
 
   for (const imp of item.implicits) {
-    if (/\{rune\}|\(rune\)|（符文）/i.test(imp)) {
-      continue;
-    }
     if (/^\s*(?:Bonded|羁绊|羈絆)\s*[:：]/i.test(imp)) {
-      recordRemovedUntagged(imp);
-      continue;
-    }
-    const cleanLower = stripTags(imp).toLowerCase();
-    const rawRem = staleRawCounts.get(cleanLower) ?? 0;
-    if (rawRem > 0) {
-      staleRawCounts.set(cleanLower, rawRem - 1);
+      if (!/\{rune\}|\(rune\)|（符文）/i.test(imp)) {
+        recordRemovedUntagged(imp);
+      }
       continue;
     }
     const { template, nums } = extractCanonicalStatSignature(imp);
+    if (/\{rune\}|\(rune\)|（符文）/i.test(imp)) {
+      consumeMatchingRuneInstances(prevDirectPool.get(template), nums);
+      continue;
+    }
+    const cleanKey = canonicalImplicitLookupKey(imp);
+    const rawRem = staleRawCounts.get(cleanKey) ?? 0;
+    if (rawRem > 0) {
+      staleRawCounts.set(cleanKey, rawRem - 1);
+      consumeMatchingRuneInstances(prevDirectPool.get(template), nums);
+      continue;
+    }
     if (consumeMatchingRuneInstances(prevDirectPool.get(template), nums)) {
       recordRemovedUntagged(imp);
       continue;
@@ -1022,27 +1054,59 @@ export function applyPoe2RunesToItem(
   // 3. Clean & synchronize `rawText` so `hasBakedRuneImplicits` returns false and PoB headers stay accurate
   let nextRawText = item.rawText;
   if (nextRawText) {
-    let seenImplicitsMarker = false;
+    const rawLines = nextRawText.split(/\r?\n/);
+    const hasImplicitsMarker = rawLines.some((l) => /^\s*Implicits\s*[:：]/i.test(l));
+    const totalSections = rawLines.reduce((cnt, l) => (l.trim() === '--------' ? cnt + 1 : cnt), 1);
+    let currentSection = 0;
+    let inImplicitWindow = false;
+    let remainingRawImplicitLines = 0;
     const filteredLines: string[] = [];
-    for (const l of nextRawText.split(/\r?\n/)) {
-      if (
-        /\{rune\}|\(rune\)|（符文）/i.test(l) ||
-        /^\s*(?:Rune|符文)\s*[:：]/i.test(l) ||
-        /^\s*Sockets\s*[:：]/i.test(l)
-      ) {
+
+    for (const l of rawLines) {
+      if (l.trim() === '--------') {
+        currentSection += 1;
+        filteredLines.push(l);
         continue;
       }
-      if (/^\s*Implicits\s*[:：]/i.test(l)) {
-        seenImplicitsMarker = true;
+      if (/^\s*(?:Rune|符文)\s*[:：]/i.test(l) || /^\s*Sockets\s*[:：]/i.test(l)) {
+        continue;
+      }
+      const mImp = l.match(/^\s*Implicits\s*[:：]\s*(\d+)\s*$/i);
+      if (mImp) {
+        inImplicitWindow = true;
+        remainingRawImplicitLines = Number(mImp[1]);
         filteredLines.push(`Implicits: ${cleanedImplicits.length}`);
         continue;
       }
-      if (seenImplicitsMarker) {
-        const key = stripTags(l).toLowerCase();
-        const rem = removedUntaggedImplicits.get(key) ?? 0;
-        if (rem > 0) {
-          removedUntaggedImplicits.set(key, rem - 1);
+      if (hasImplicitsMarker) {
+        if (inImplicitWindow && remainingRawImplicitLines > 0) {
+          if (l.trim().length > 0) {
+            remainingRawImplicitLines -= 1;
+          }
+          if (/\{rune\}|\(rune\)|（符文）/i.test(l)) {
+            continue;
+          }
+          const key = canonicalImplicitLookupKey(l);
+          const rem = removedUntaggedImplicits.get(key) ?? 0;
+          if (rem > 0) {
+            removedUntaggedImplicits.set(key, rem - 1);
+            continue;
+          }
+        } else if (/\{rune\}|\(rune\)|（符文）/i.test(l)) {
           continue;
+        }
+      } else {
+        if (/\{rune\}|\(rune\)|（符文）/i.test(l)) {
+          continue;
+        }
+        // In Ctrl+C text without `Implicits: N`, never touch the final explicit section
+        if (currentSection < totalSections - 1 || /\(implicit\)|（(?:基底|固有)）|^\s*(?:Bonded|羁绊|羈絆)\s*[:：]/i.test(l)) {
+          const key = canonicalImplicitLookupKey(l);
+          const rem = removedUntaggedImplicits.get(key) ?? 0;
+          if (rem > 0) {
+            removedUntaggedImplicits.set(key, rem - 1);
+            continue;
+          }
         }
       }
       filteredLines.push(l);
