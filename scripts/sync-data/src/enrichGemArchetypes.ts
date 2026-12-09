@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseLuaTable } from './luaParser.js';
+import { toSimplifiedZh } from '../../../packages/i18n/src/traditional.js';
 
 export type GameId = 'poe1' | 'poe2';
 
@@ -252,6 +253,133 @@ function normalizeGemKey(name: string): string {
   return name.toLowerCase().trim().replace(/\s+support$/i, '');
 }
 
+const cleanId = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+const hasCjk = (value: string): boolean => /[\u4e00-\u9fff]/.test(value);
+
+// Description prose contains characters beyond the shared stat/UI converter.
+const descriptionTwToCn = new Map(
+  '佈布 償偿 匯汇 嚇吓 幟帜 復复 擲掷 檻槛 沒没 滾滚 滿满 牆墙 瘓痪 盪荡 砲炮 荊荆 軸轴 迴回 週周 遠远 錐锥 錮锢 難难 靜静 類类 髏髅'
+    .split(' ').map((pair) => [pair[0]!, pair[1]!] as const),
+);
+
+export function simplifyGemDescription(description: string): string {
+  return [...toSimplifiedZh(description)]
+    .map((char) => descriptionTwToCn.get(char) ?? char).join('')
+    .replace(/冰冷/g, '冰霜').replace(/机率/g, '几率').replace(/串连/g, '连接');
+}
+
+export function stripGemDescriptionMarkup(raw: string): string {
+  return raw
+    .replace(/\[[^\[\]|]+\|([^\[\]]+)\]/g, '$1')
+    .replace(/\[([^\[\]|]+)\]/g, '$1')
+    .replace(/<[^>]+>\{([^{}]*)\}/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export interface LuaSkillDescription {
+  name?: string;
+  cat: 'active' | 'support';
+  desc?: string;
+  reqLv?: [number, number];
+}
+
+export function extractSkillDescriptionsFromLua(txt: string): Map<string, LuaSkillDescription> {
+  const skills = new Map<string, LuaSkillDescription>();
+  for (const match of txt.matchAll(/^skills\["([^"]+)"\]\s*=\s*\{([\s\S]*?)^\}/gm)) {
+    const body = match[2]!;
+    const readString = (field: string): string | undefined => {
+      const value = new RegExp(`^\\t${field}\\s*=\\s*"((?:\\\\.|[^"\\\\])*)"`, 'm').exec(body)?.[1];
+      return value?.replace(/\\(["\\nr])/g, (_, ch: string) => ch === 'n' || ch === 'r' ? '\n' : ch);
+    };
+    const description = readString('description');
+    const skill: LuaSkillDescription = {
+      name: readString('name'),
+      cat: /^\tsupport\s*=\s*true\b/m.test(body) ? 'support' : 'active',
+      ...(description ? { desc: stripGemDescriptionMarkup(description) } : {}),
+    };
+    const levelsBody = /^\tlevels\s*=\s*\{([\s\S]*?)^\t\}/m.exec(body)?.[1] ?? '';
+    const levels = new Map<number, number>();
+    for (const level of levelsBody.matchAll(/^\t\t\[(\d+)\]\s*=\s*\{([^\n}]*)\}/gm)) {
+      const requirement = /\blevelRequirement\s*=\s*(\d+(?:\.\d+)?)/.exec(level[2]!)?.[1];
+      if (Number(level[1]) > 0 && requirement !== undefined && Number.isFinite(Number(requirement))) {
+        levels.set(Number(level[1]), Number(requirement));
+      }
+    }
+    const keys = [...levels.keys()].sort((a, b) => a - b);
+    const first = levels.get(1) ?? levels.get(keys[0]!);
+    const last = levels.get(20) ?? levels.get(keys.filter((key) => key <= 20).at(-1)!);
+    if (first !== undefined) skill.reqLv = [first, last ?? first];
+    skills.set(match[1]!, skill);
+  }
+  return skills;
+}
+
+type DecodedRow = Record<string, unknown>;
+export interface LocalizedDescriptionIndex {
+  byId: Map<string, string | null>;
+  byName: Map<string, string | null>;
+  byIdAndDescription: Map<string, string | null>;
+  byNameAndDescription: Map<string, string | null>;
+}
+
+// Ambiguous names/IDs must never transfer one skill's description to another.
+function addUnambiguous(index: Map<string, string | null>, key: string, description: string): void {
+  if (!key) return;
+  if (!index.has(key)) index.set(key, description);
+  else if (index.get(key) !== description) index.set(key, null);
+}
+
+export function indexLocalizedGemDescriptions(
+  english: DecodedRow[], localized: DecodedRow[], category: 'active' | 'support',
+): LocalizedDescriptionIndex {
+  const result: LocalizedDescriptionIndex = {
+    byId: new Map(), byName: new Map(), byIdAndDescription: new Map(), byNameAndDescription: new Map(),
+  };
+  const byId = new Map(localized.filter((row) => typeof row.Id === 'string').map((row) => [row.Id, row]));
+  const byIndex = new Map(localized.filter((row) => typeof row._index === 'number').map((row) => [row._index, row]));
+  for (const row of english) {
+    const translated = byId.get(row.Id) ?? byIndex.get(row._index);
+    if (!translated || (row.Id && translated.Id && row.Id !== translated.Id)) continue;
+    const raw = translated[category === 'support' ? 'SupportText' : 'Description'];
+    if (typeof raw !== 'string') continue;
+    const description = stripGemDescriptionMarkup(raw);
+    if (!hasCjk(description)) continue;
+    const rawEnglish = row[category === 'support' ? 'SupportText' : 'Description'];
+    const englishDescription = typeof rawEnglish === 'string' ? stripGemDescriptionMarkup(rawEnglish) : '';
+    for (const value of [row.Id, row.GrantedEffect, translated.Id, translated.GrantedEffect]) {
+      if (typeof value === 'string') {
+        addUnambiguous(result.byId, cleanId(value), description);
+        if (englishDescription) addUnambiguous(result.byIdAndDescription, `${cleanId(value)}:${englishDescription}`, description);
+      }
+    }
+    for (const field of category === 'support' ? ['SupportName', 'Name'] : ['DisplayedName']) {
+      for (const source of [row, translated]) {
+        if (typeof source[field] === 'string') {
+          const name = normalizeGemKey(source[field]);
+          addUnambiguous(result.byName, name, description);
+          if (name && englishDescription) addUnambiguous(result.byNameAndDescription, `${name}:${englishDescription}`, description);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+function loadLocalizedDescriptions(directory: string | undefined, locale: string): Record<'active' | 'support', LocalizedDescriptionIndex> {
+  const load = (table: string, category: 'active' | 'support'): LocalizedDescriptionIndex => {
+    const english = directory && path.join(directory, `${table}.json`);
+    const localized = directory && path.join(directory, `${table}.${locale}.json`);
+    return indexLocalizedGemDescriptions(
+      english && fs.existsSync(english) ? JSON.parse(fs.readFileSync(english, 'utf8')) : [],
+      localized && fs.existsSync(localized) ? JSON.parse(fs.readFileSync(localized, 'utf8')) : [],
+      category,
+    );
+  };
+  return { active: load('ActiveSkills', 'active'), support: load('GemEffects', 'support') };
+}
+
 export function extractSkillIconsFromLua(txt: string): Map<string, string> {
   const icons = new Map<string, string>();
   const blockRe = /^skills\["([^"]+)"\]\s*=\s*\{([\s\S]*?)^\}/gm;
@@ -284,14 +412,30 @@ export function enrichGemsFileFromUpstream(params: {
   game: GameId;
   gemsJsonPath: string;
   upstreamPobDir: string;
+  decodedCnDir?: string;
+  decodedTwDir?: string;
 }): { total: number; matchedLua: number; fallbackClassified: number } {
   const { game, gemsJsonPath, upstreamPobDir } = params;
   const gemsLuaPath = path.join(upstreamPobDir, 'src/Data/Gems.lua');
   const rawTable = parseLuaTable(fs.readFileSync(gemsLuaPath, 'utf8')) as Record<string, RawLuaGem>;
   const icons = game === 'poe2' ? loadPoe2SkillIcons(upstreamPobDir) : new Map<string, string>();
+  const skillById = new Map<string, LuaSkillDescription>();
+  const skillByName = new Map<string, LuaSkillDescription | null>();
+  const skillsDir = path.join(upstreamPobDir, 'src/Data/Skills');
+  for (const file of fs.readdirSync(skillsDir).filter((file) => file.endsWith('.lua')).sort()) {
+    for (const [id, skill] of extractSkillDescriptionsFromLua(fs.readFileSync(path.join(skillsDir, file), 'utf8'))) {
+      skillById.set(cleanId(id), skill);
+      if (skill.name) {
+        const key = `${skill.cat}:${normalizeGemKey(skill.name)}`;
+        if (!skillByName.has(key)) skillByName.set(key, skill);
+        else if (JSON.stringify(skillByName.get(key)) !== JSON.stringify(skill)) skillByName.set(key, null);
+      }
+    }
+  }
+  const cn = loadLocalizedDescriptions(params.decodedCnDir, 'Simplified Chinese');
+  const tw = loadLocalizedDescriptions(params.decodedTwDir, 'Traditional Chinese');
 
   const byKey = new Map<string, RawLuaGem>();
-  const byNameAnyCat = new Map<string, RawLuaGem>();
   const byVariant = new Map<string, RawLuaGem>();
   for (const [luaId, entry] of Object.entries(rawTable)) {
     if (!entry || typeof entry !== 'object') continue;
@@ -301,7 +445,6 @@ export function enrichGemsFileFromUpstream(params: {
       const norm = normalizeGemKey(en);
       const catKey = `${isSup ? 'support' : 'active'}:${norm}`;
       if (!byKey.has(catKey)) byKey.set(catKey, entry);
-      if (!byNameAnyCat.has(norm)) byNameAnyCat.set(norm, entry);
     }
     for (const alt of [luaId, entry.variantId, entry.grantedEffectId]) {
       if (alt) {
@@ -330,19 +473,34 @@ export function enrichGemsFileFromUpstream(params: {
     const altIds = Array.isArray(gem.altIds) ? (gem.altIds as string[]) : [];
     const normName = normalizeGemKey(en);
 
-    let lua =
-      byKey.get(`${cat}:${normName}`) ??
-      byVariant.get(strippedId) ??
-      (cat === 'active' ? byNameAnyCat.get(normName) : undefined);
-    if (!lua) {
-      for (const alt of altIds) {
-        const hit = byVariant.get(alt.toLowerCase().replace(/[^a-z0-9]/g, ''));
-        if (hit) {
-          lua = hit;
-          break;
-        }
+    const lua = altIds.map((alt) => byVariant.get(cleanId(alt))).find(Boolean) ??
+      byVariant.get(strippedId) ?? byKey.get(`${cat}:${normName}`);
+    const skillIds = [lua?.grantedEffectId, ...altIds, strippedId]
+      .filter((id): id is string => Boolean(id)).map(cleanId);
+    const skill = skillIds.map((id) => skillById.get(id)).find(Boolean) ?? skillByName.get(`${cat}:${normName}`);
+    if (skill?.desc) gem.desc = skill.desc;
+    if (skill?.reqLv) gem.reqLv = skill.reqLv;
+    const localizedDescription = (index: LocalizedDescriptionIndex): string | undefined => {
+      for (const id of skillIds) {
+        // Official tables can retain retired variants with the same GrantedEffect.
+        // The upstream English description disambiguates these without guessing.
+        const description = (skill?.desc && index.byIdAndDescription.get(`${id}:${skill.desc}`)) ?? index.byId.get(id);
+        if (description) return description;
       }
-    }
+      for (const name of [en, skill?.name, gem.zh, gem.zhTw]) {
+        if (typeof name !== 'string') continue;
+        const key = normalizeGemKey(name);
+        const description = (skill?.desc && index.byNameAndDescription.get(`${key}:${skill.desc}`)) ?? index.byName.get(key);
+        if (description) return description;
+      }
+      return undefined;
+    };
+    const descZhTw = localizedDescription(tw[cat]);
+    const descZh = localizedDescription(cn[cat]) ?? (descZhTw
+      ? simplifyGemDescription(descZhTw)
+      : undefined);
+    if (descZhTw) gem.descZhTw = descZhTw;
+    if (descZh) gem.descZh = descZh;
 
     let attr: [number, number, number] | undefined;
     let tier: number | undefined;
@@ -383,15 +541,12 @@ export function enrichGemsFileFromUpstream(params: {
       iconFile,
     });
 
-    if (attr) gem.attr = attr;
-    else delete gem.attr;
-    if (tier !== undefined && tier > 0) gem.tier = tier;
-    else delete gem.tier;
-    if (gtype) gem.gtype = gtype;
-    else delete gem.gtype;
-    if (wreq) gem.wreq = wreq;
-    else delete gem.wreq;
-    gem.cls = cls;
+    // Enrichment is additive: retain previously curated/exported archetype fields.
+    if (attr) gem.attr ??= attr;
+    if (tier !== undefined && tier > 0) gem.tier ??= tier;
+    if (gtype) gem.gtype ??= gtype;
+    if (wreq) gem.wreq ??= wreq;
+    gem.cls ??= cls;
   }
 
   fs.writeFileSync(gemsJsonPath, JSON.stringify(payload), 'utf8');
@@ -407,14 +562,18 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const r1 = enrichGemsFileFromUpstream({
     game: 'poe1',
     gemsJsonPath: path.join(dataDir, 'poe1-gems.json'),
-    upstreamPobDir: path.join(cacheDir, 'upstream-pob'),
+    upstreamPobDir: process.env.WEBPOB_POE1_UPSTREAM_DIR ?? path.join(cacheDir, 'upstream-pob'),
+    decodedCnDir: process.env.WEBPOB_POE1_DECODED_CN_DIR,
+    decodedTwDir: process.env.WEBPOB_POE1_DECODED_TW_DIR,
   });
   console.log('PoE 1 gems enriched:', r1);
 
   const r2 = enrichGemsFileFromUpstream({
     game: 'poe2',
     gemsJsonPath: path.join(dataDir, 'poe2-gems.json'),
-    upstreamPobDir: path.join(cacheDir, 'upstream-pob2'),
+    upstreamPobDir: process.env.WEBPOB_POE2_UPSTREAM_DIR ?? path.join(cacheDir, 'upstream-pob2'),
+    decodedCnDir: process.env.WEBPOB_POE2_DECODED_CN_DIR,
+    decodedTwDir: process.env.WEBPOB_POE2_DECODED_TW_DIR,
   });
   console.log('PoE 2 gems enriched:', r2);
 }
