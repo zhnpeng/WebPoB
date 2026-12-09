@@ -11,6 +11,21 @@ import { verifyIntegratedComparison } from './verify-integrated-comparison.mjs';
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const selector = (value) => `document.querySelector(${JSON.stringify(value)})`;
 
+export function resolveExperienceConcurrency(
+  argv = process.argv.slice(2),
+  env = process.env,
+  cpuCount = os.availableParallelism?.() ?? os.cpus().length,
+  totalTasks = 12,
+) {
+  const flag = argv.findIndex((arg) => arg === '--concurrency' || arg.startsWith('--concurrency='));
+  const raw = flag < 0 ? env.E2E_CONCURRENCY
+    : argv[flag] === '--concurrency' ? argv[flag + 1] : argv[flag].slice('--concurrency='.length);
+  const value = Number(raw);
+  const fallback = Math.min(4, Math.max(1, Math.floor(cpuCount / 2)));
+  const requested = Number.isInteger(value) && value >= 1 ? value : fallback;
+  return Math.min(Math.max(1, totalTasks), Math.max(1, requested));
+}
+
 // A restored build can finish calculating before a URL import replaces it.
 // Match the requested fixture and reject the prior tab's persisted build ID;
 // calculation readiness alone does not establish which build is being tested.
@@ -26,10 +41,12 @@ export async function waitForExperienceBuild({ cdp, expectedBuild, previousBuild
     return s.build;
   })()`;
   const deadline = Date.now() + 30000;
+  let interval = 20;
   while (Date.now() < deadline) {
     const build = await cdp.evaluate(expression);
     if (build) return build;
-    await pause(100);
+    await pause(Math.min(interval, Math.max(0, deadline - Date.now())));
+    interval = Math.min(80, interval * 2);
   }
   throw new Error(`Timed out: imported scenario build ${expectedBuild.game} ${expectedBuild.locale}`);
 }
@@ -45,9 +62,11 @@ export async function verifyBuildExperience({
 }) {
   const wait = async (expression, description, timeout = 30000) => {
     const until = Date.now() + timeout;
+    let interval = 20;
     while (Date.now() < until) {
       if (await cdp.evaluate(expression)) return;
-      await pause(100);
+      await pause(Math.min(interval, Math.max(0, until - Date.now())));
+      interval = Math.min(80, interval * 2);
     }
     throw new Error(`Timed out: ${description}`);
   };
@@ -71,7 +90,7 @@ export async function verifyBuildExperience({
       clickCount: 1,
       ...point,
     });
-    await pause(80);
+    await pause(40);
   };
   const key = async (key, modifiers = 0) => {
     const code =
@@ -504,6 +523,7 @@ class Cdp {
   errors = [];
   async connect(url) {
     this.socket = new WebSocket(url);
+    this.socket.addEventListener("close", () => this.close());
     this.socket.addEventListener("message", (event) => {
       const message = JSON.parse(event.data);
       if (message.id) {
@@ -538,10 +558,15 @@ class Cdp {
     await new Promise((resolve, reject) => {
       this.socket.addEventListener("open", resolve, { once: true });
       this.socket.addEventListener("error", reject, { once: true });
+      this.socket.addEventListener("close", () => reject(Error("CDP closed during connect")), { once: true });
     });
   }
   send(method, params = {}) {
     return new Promise((resolve, reject) => {
+      if (this.socket?.readyState !== WebSocket.OPEN) {
+        reject(Error(`CDP is not connected: ${method}`));
+        return;
+      }
       const id = ++this.seq;
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -565,7 +590,7 @@ class Cdp {
     return result.result?.value;
   }
   close() {
-    this.socket?.close();
+    if (this.socket && this.socket.readyState < WebSocket.CLOSING) this.socket.close();
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);
       entry.reject(Error("CDP closed"));
@@ -573,17 +598,142 @@ class Cdp {
     this.pending.clear();
   }
 }
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const port = server.address().port;
+      server.close((error) => error ? reject(error) : resolve(port));
+    });
+  });
+}
+
+async function runExperienceWorker({ binary, base, fixtures, nextScenario, results, signal }) {
+  const port = await freePort();
+  signal.throwIfAborted();
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "webpob-experience-"));
+  const connections = new Set();
+  let chrome;
+  let exited;
+  let startupError;
+  const abort = () => {
+    for (const cdp of connections) cdp.close();
+    chrome?.kill("SIGKILL");
+  };
+  signal.addEventListener("abort", abort, { once: true });
+  const request = async (route) => {
+    const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
+    });
+    if (!response.ok) throw Error(`Chrome endpoint ${route}: HTTP ${response.status}`);
+    return response.json();
+  };
+  try {
+    chrome = spawn(binary, [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
+      "--disable-dev-shm-usage",
+      "--mute-audio",
+      `--user-data-dir=${profile}`,
+      `--remote-debugging-port=${port}`,
+      "about:blank",
+    ], { stdio: "ignore" });
+    chrome.once("error", (error) => { startupError = error; });
+    // Register before startup polling: failed launches and early exits must not
+    // leave cleanup waiting for an exit event that has already happened.
+    exited = new Promise((resolve) => chrome.once("close", resolve));
+    const deadline = Date.now() + 15000;
+    let version;
+    while (!version) {
+      signal.throwIfAborted();
+      if (startupError) throw startupError;
+      if (chrome.exitCode !== null || chrome.signalCode !== null) throw Error("Chrome exited during startup");
+      try { version = await request("/json/version"); } catch (error) {
+        signal.throwIfAborted();
+        if (Date.now() >= deadline) throw Error("Chrome startup failed", { cause: error });
+        await pause(100);
+      }
+    }
+    const browser = new Cdp();
+    connections.add(browser);
+    await browser.connect(version.webSocketDebuggerUrl);
+    for (let scenario; (scenario = nextScenario());) {
+      signal.throwIfAborted();
+      const { index, game, locale, mobile } = scenario;
+      const fixture = fixtures[game];
+      const cross = fixtures[game === "poe1" ? "poe2" : "poe1"];
+      // A fresh context isolates localStorage, IndexedDB and service workers,
+      // even when the same Chrome worker handles consecutive fixture imports.
+      const { browserContextId } = await browser.send("Target.createBrowserContext");
+      const cdp = new Cdp();
+      connections.add(cdp);
+      try {
+        const { targetId } = await browser.send("Target.createTarget", {
+          url: "about:blank", browserContextId,
+        });
+        const target = (await request("/json/list")).find((entry) => entry.id === targetId);
+        assert.ok(target?.webSocketDebuggerUrl, "Scenario target debugger URL");
+        await cdp.connect(target.webSocketDebuggerUrl);
+        await cdp.send("Page.enable");
+        await cdp.send("Runtime.enable");
+        await cdp.send("Log.enable");
+        const viewport = {
+          width: mobile ? 390 : 1440,
+          height: mobile ? 844 : 860,
+          mobile,
+        };
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          ...viewport, deviceScaleFactor: 1,
+        });
+        await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+        await cdp.send("Page.bringToFront").catch(() => {});
+        await cdp.send("Page.navigate", {
+          url: `${base}/?lang=${locale}#pob=${fixture.pobCode}`,
+        });
+        const result = await verifyBuildExperience({
+          cdp, viewport,
+          referenceCode: cross.pobCode,
+          numericCode: fixture.pobCode,
+          expectedBuild: {
+            game, locale, classId: fixture.className,
+            ascendancyId: fixture.ascendancyName, level: fixture.level,
+          },
+        });
+        assert.deepEqual(cdp.errors, [], "page/console errors");
+        results[index] = { locale, ...result };
+        console.log(`PASS ${game} ${locale} ${mobile ? "mobile" : "desktop"}`);
+      } catch (error) {
+        if (!signal.aborted) {
+          console.error(await cdp.evaluate(
+            '({active:window.__WEBPOB_STATE__?.().activeTab, alert:document.querySelector("[data-testid=build-compare] [role=alert]")?.textContent, result:document.querySelector("[data-testid=reference-result]")?.textContent, inputLength:document.querySelector("[data-testid=reference-input]")?.value.length})',
+          ).catch(() => null));
+        }
+        throw error;
+      } finally {
+        cdp.close();
+        connections.delete(cdp);
+        // The original assertion error must survive a concurrent browser exit.
+        await browser.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+      }
+    }
+  } finally {
+    signal.removeEventListener("abort", abort);
+    abort();
+    if (exited) await exited;
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const base = process.env.BASE_URL || "http://127.0.0.1:4173";
-  const port = await new Promise((resolve) => {
-    const server = net.createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const value = server.address().port;
-      server.close(() => resolve(value));
-    });
-  });
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "webpob-experience-"));
   const binary =
     process.env.CHROME_BIN ||
     [
@@ -593,123 +743,56 @@ async function main() {
       "/usr/bin/chromium",
     ].find((file) => fs.existsSync(file));
   assert.ok(binary, "Set CHROME_BIN to an installed Chromium browser");
-  const chrome = spawn(
-    binary,
-    [
-      "--headless=new",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--no-first-run",
-      "--no-default-browser-check",
-      `--user-data-dir=${profile}`,
-      `--remote-debugging-port=${port}`,
-      "about:blank",
-    ],
-    { stdio: "ignore" },
-  );
-  const results = [];
-  let previousBuildId;
+  const fixtures = Object.fromEntries(["poe1", "poe2"].map((game) => [
+    game,
+    JSON.parse(fs.readFileSync(path.join(root, `fixtures/ninja/${game}-builds.json`), "utf8")).builds[0],
+  ]));
+  const scenarios = [];
+  for (const game of ["poe1", "poe2"])
+    for (const locale of ["en", "zh-CN", "zh-TW"])
+      for (const mobile of [false, true])
+        scenarios.push({ index: scenarios.length, game, locale, mobile });
+  const workerCount = resolveExperienceConcurrency(process.argv.slice(2), process.env, undefined, scenarios.length);
+  const results = new Array(scenarios.length);
+  const controller = new AbortController();
+  const onSignal = (signal) => {
+    process.exitCode = signal === "SIGINT" ? 130 : 143;
+    controller.abort(Error(`Experience runner interrupted by ${signal}`));
+  };
+  const onSigint = () => onSignal("SIGINT");
+  const onSigterm = () => onSignal("SIGTERM");
+  process.once("SIGINT", onSigint);
+  process.once("SIGTERM", onSigterm);
+  let cursor = 0;
+  const workers = Array.from({ length: workerCount }, () => runExperienceWorker({
+    binary, base, fixtures, results, signal: controller.signal,
+    nextScenario: () => controller.signal.aborted ? undefined : scenarios[cursor++],
+  }).catch((error) => {
+    // Abort immediately; sibling workers close pending CDP calls and stop
+    // taking work, then all workers finish their own resource cleanup.
+    controller.abort(error);
+    throw error;
+  }));
   try {
-    const deadline = Date.now() + 15000;
-    while (true) {
-      try {
-        const r = await fetch(`http://127.0.0.1:${port}/json/version`);
-        if (r.ok) break;
-      } catch {}
-      if (Date.now() > deadline) throw Error("Chrome startup failed");
-      await pause(100);
-    }
-    for (const game of ["poe1", "poe2"])
-      for (const locale of ["en", "zh-CN", "zh-TW"])
-        for (const mobile of [false, true]) {
-          const fixture = JSON.parse(
-            fs.readFileSync(
-              path.join(root, `fixtures/ninja/${game}-builds.json`),
-              "utf8",
-            ),
-          ).builds[0];
-          const cross = JSON.parse(
-            fs.readFileSync(
-              path.join(
-                root,
-                `fixtures/ninja/${game === "poe1" ? "poe2" : "poe1"}-builds.json`,
-              ),
-              "utf8",
-            ),
-          ).builds[0];
-          const target = await (
-            await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, {
-              method: "PUT",
-            })
-          ).json();
-          const cdp = new Cdp();
-          try {
-            await cdp.connect(target.webSocketDebuggerUrl);
-            await cdp.send("Page.enable");
-            await cdp.send("Runtime.enable");
-            await cdp.send("Log.enable");
-            const viewport = {
-              width: mobile ? 390 : 1440,
-              height: mobile ? 844 : 860,
-              mobile,
-            };
-            await cdp.send("Emulation.setDeviceMetricsOverride", {
-              ...viewport,
-              deviceScaleFactor: 1,
-            });
-            await cdp.send("Page.navigate", {
-              url: `${base}/?lang=${locale}#pob=${fixture.pobCode}`,
-            });
-            results.push({
-              locale,
-              ...(await verifyBuildExperience({
-                cdp,
-                viewport,
-                referenceCode: cross.pobCode,
-                numericCode: fixture.pobCode,
-                expectedBuild: {
-                  game, locale, classId: fixture.className,
-                  ascendancyId: fixture.ascendancyName, level: fixture.level,
-                },
-                previousBuildId,
-              })),
-            });
-            assert.deepEqual(cdp.errors, [], "page/console errors");
-            previousBuildId = await cdp.evaluate('window.__WEBPOB_STATE__().build.id');
-            console.log(
-              `PASS ${game} ${locale} ${mobile ? "mobile" : "desktop"}`,
-            );
-          } catch (error) {
-            console.error(
-              await cdp
-                .evaluate(
-                  '({active:window.__WEBPOB_STATE__?.().activeTab, alert:document.querySelector("[data-testid=build-compare] [role=alert]")?.textContent, result:document.querySelector("[data-testid=reference-result]")?.textContent, inputLength:document.querySelector("[data-testid=reference-input]")?.value.length})',
-                )
-                .catch(() => null),
-            );
-            throw error;
-          } finally {
-            cdp.close();
-            await fetch(`http://127.0.0.1:${port}/json/close/${target.id}`);
-          }
-        }
-    const output = process.env.JSON_OUT;
-    if (output)
-      fs.writeFileSync(
-        output,
-        JSON.stringify({ passed: true, results }, null, 2),
-      );
+    await Promise.all(workers);
+    controller.signal.throwIfAborted();
+    if (process.env.JSON_OUT) fs.writeFileSync(
+      process.env.JSON_OUT,
+      JSON.stringify({ passed: true, results }, null, 2),
+    );
   } finally {
-    chrome.kill("SIGKILL");
-    await new Promise((resolve) => chrome.once("exit", resolve));
-    fs.rmSync(profile, { recursive: true, force: true });
+    controller.abort(Error("Experience runner finished"));
+    await Promise.allSettled(workers);
+    process.removeListener("SIGINT", onSigint);
+    process.removeListener("SIGTERM", onSigterm);
   }
 }
+
 if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 )
   main().catch((error) => {
     console.error(error);
-    process.exitCode = 1;
+    process.exitCode ||= 1;
   });
