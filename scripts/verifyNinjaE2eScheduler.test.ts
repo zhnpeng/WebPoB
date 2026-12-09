@@ -1,0 +1,315 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildE2eRows,
+  buildViewportSchedule,
+  createAsyncMutex,
+  parseE2eCliOptions,
+  runPoolWithConcurrency,
+  runScheduledPool,
+} from './verify-ninja-e2e.mjs';
+import poe1Fixtures from '../fixtures/ninja/poe1-builds.json';
+import poe2Fixtures from '../fixtures/ninja/poe2-builds.json';
+import cnFixtures from '../fixtures/ninja/cn-share-links.json';
+
+const parse = (args: string[], env: Record<string, string> = {}, cpus = 10) => parseE2eCliOptions(args, env, cpus);
+const buildId = 'poe2-stormweaver-spark';
+const fnId = 'fn-passive-tree-dealloc-undo';
+const row = (id: string, desktopOnly = false) => ({
+  id, desktopOnly, game: 'poe2', title: id, className: 'Test', ascendancyName: 'Test',
+});
+const passed = () => ({ passed: true, issues: [], pageErrors: [], consoleErrors: [] });
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+};
+
+afterEach(() => vi.useRealTimers());
+
+describe('parseE2eCliOptions (importing the runner never starts Chrome)', () => {
+  it('defaults to all checks and half the CPUs, capped at five workers', () => {
+    expect(parse([])).toEqual({ gameFilter: 'all', only: [], buildsOnly: false, fnOnly: false, concurrency: 5, jsonOutPath: '' });
+    for (const [cpus, expected] of [[1, 1], [2, 1], [3, 1], [4, 2], [9, 4], [10, 5], [32, 5]]) {
+      expect(parse([], {}, cpus).concurrency).toBe(expected);
+    }
+  });
+
+  it.each(['all', 'poe1', 'poe2'])('accepts both --game syntaxes for %s', game => {
+    expect(parse(['--game', game]).gameFilter).toBe(game);
+    expect(parse([`--game=${game}`]).gameFilter).toBe(game);
+  });
+
+  it('preserves exact existing game validation and last-value behavior', () => {
+    expect(parse(['--game', 'poe1', '--game=poe2']).gameFilter).toBe('poe2');
+    expect(() => parse(['--game'])).toThrow('Missing value for --game. Expected all|poe1|poe2.');
+    expect(() => parse(['--game', '--only', fnId])).toThrow('Missing value for --game. Expected all|poe1|poe2.');
+    expect(() => parse(['--game='])).toThrow('Invalid --game "". Expected all|poe1|poe2.');
+    expect(() => parse(['--game', 'POE2'])).toThrow('Invalid --game "POE2". Expected all|poe1|poe2.');
+  });
+
+  it('accepts build IDs, functional IDs, mixed comma lists, whitespace and duplicates', () => {
+    expect(parse(['--only', buildId]).only).toEqual([buildId]);
+    expect(parse([`--only=${fnId}`]).only).toEqual([fnId]);
+    expect(parse(['--only', `${fnId}, ${buildId},${fnId}`]).only).toEqual([fnId, buildId]);
+    expect(parse(['--game=poe1', '--only=fn-trilingual-ui-and-calc-parity']).only).toHaveLength(1);
+  });
+
+  it.each([{ args: [] }, { args: ['--builds-only'] }, { args: ['--fn-only'] }])('allows valid convenience filter $args', ({ args }) => {
+    expect(parse(args).buildsOnly).toBe(args.includes('--builds-only'));
+    expect(parse(args).fnOnly).toBe(args.includes('--fn-only'));
+  });
+
+  it('rejects mutually exclusive and conflicting only filters', () => {
+    expect(() => parse(['--builds-only', '--fn-only'])).toThrow('mutually exclusive');
+    expect(() => parse(['--builds-only', '--only', fnId])).toThrow('Conflicting flags');
+    expect(() => parse(['--fn-only', '--only', buildId])).toThrow('Conflicting flags');
+    expect(parse(['--builds-only', '--only', buildId]).only).toEqual([buildId]);
+    expect(parse(['--fn-only', '--only', fnId]).only).toEqual([fnId]);
+  });
+
+  it('rejects unknown, missing, empty and game-conflicting IDs before browser startup', () => {
+    expect(() => parse(['--only'])).toThrow('--only requires a functional check ID');
+    expect(() => parse(['--only', '--game=poe2'])).toThrow('--only requires a functional check ID');
+    expect(() => parse(['--only='])).toThrow('--only requires a functional check ID');
+    expect(() => parse([`--only=${fnId},`])).toThrow('non-empty check IDs');
+    expect(() => parse(['--only=fn-does-not-exist'])).toThrow('Unknown functional check: fn-does-not-exist');
+    expect(() => parse([`--only=${fnId},poe2-does-not-exist`])).toThrow('Unknown build or functional check: poe2-does-not-exist');
+    for (const id of [fnId, buildId]) {
+      expect(() => parse(['--game=poe1', `--only=${id}`])).toThrow(`Conflicting flags: --only ${id} targets "poe2", which does not match --game poe1`);
+    }
+    expect(() => parse(['--game=poe2', '--only=fn-passive-tree-dealloc-undo,poe1-hierophant-spark-nova'])).toThrow('does not match --game poe2');
+  });
+
+  it('uses CLI concurrency over env, and explicit env over CPU defaults', () => {
+    expect(parse(['--concurrency', '3']).concurrency).toBe(3);
+    expect(parse(['--concurrency=8'], { E2E_CONCURRENCY: '2' }).concurrency).toBe(8);
+    expect(parse([], { E2E_CONCURRENCY: '7' }).concurrency).toBe(7);
+    expect(parse(['--concurrency=1'], { E2E_CONCURRENCY: 'invalid' }).concurrency).toBe(1);
+  });
+
+  it.each(['0', '-1', '1.5', 'abc', 'NaN', 'Infinity', '9007199254740992', ' '])('rejects invalid explicit concurrency %j', value => {
+    expect(() => parse([`--concurrency=${value}`])).toThrow('positive integer');
+    expect(() => parse([], { E2E_CONCURRENCY: value })).toThrow('positive integer');
+  });
+
+  it('rejects missing or empty concurrency instead of silently falling back', () => {
+    expect(() => parse(['--concurrency'])).toThrow('Missing value for --concurrency');
+    expect(() => parse(['--concurrency', '--fn-only'])).toThrow('Missing value for --concurrency');
+    expect(() => parse(['--concurrency='])).toThrow('Missing value for --concurrency');
+    expect(() => parse([], { E2E_CONCURRENCY: '' })).toThrow('positive integer');
+  });
+
+  it('supports JSON_OUT fallback and explicit JSON output overrides', () => {
+    expect(parse([], { JSON_OUT: 'reports/env.json' }).jsonOutPath).toBe('reports/env.json');
+    expect(parse(['--json-out', 'reports/cli.json'], { JSON_OUT: 'env.json' }).jsonOutPath).toBe('reports/cli.json');
+    expect(parse(['--json-out=reports/cli.json']).jsonOutPath).toBe('reports/cli.json');
+    expect(() => parse(['--json-out'])).toThrow('Missing value for --json-out');
+  });
+});
+
+describe('viewport LPT scheduling and deterministic report assembly', () => {
+  const builds = [
+    ...poe1Fixtures.builds.map(entry => ({ ...entry, game: 'poe1' })),
+    ...poe2Fixtures.builds.map(entry => ({ ...entry, game: 'poe2' })),
+    ...cnFixtures.builds,
+  ];
+
+  it('retains all 18 builds and 27 functional checks: 89 viewport tasks in the original report order', () => {
+    const rows = buildE2eRows(builds, parse([]));
+    expect(rows).toHaveLength(45);
+    expect(rows.slice(0, 18).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
+    expect(rows[18].id).toBe('fn-poe1-nested-cluster-walkthrough');
+    expect(rows[44].id).toBe('fn-issue15-equipment-paperdoll-icons');
+    const schedule = buildViewportSchedule(rows);
+    expect(schedule).toHaveLength(89);
+    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(89);
+    expect(rows.filter(entry => entry.desktopOnly).map(entry => entry.id)).toEqual(['fn-edge-win-canvas-clipboard']);
+    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(44);
+  });
+
+  it('filters both row kinds without changing report order or the fixture inputs', () => {
+    expect(buildE2eRows(builds, parse(['--builds-only'])).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
+    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(27);
+    expect(buildE2eRows(builds, parse([`--only=${fnId},${buildId}`])).map(entry => entry.id)).toEqual([buildId, fnId]);
+    for (const game of ['poe1', 'poe2']) {
+      const rows = buildE2eRows(builds, parse([`--game=${game}`]));
+      expect(rows.every(entry => entry.game === game || entry.game === 'both')).toBe(true);
+      expect(rows.some(entry => entry.id === 'fn-trilingual-ui-and-calc-parity')).toBe(true);
+    }
+    expect(builds).toHaveLength(18);
+    expect(builds.every(entry => !('verify' in entry))).toBe(true);
+  });
+
+  it('recognizes live CN build IDs and rejects them when live checks are explicitly disabled', () => {
+    const id = cnFixtures.builds[0].id;
+    expect(parse([`--only=${id}`]).only).toEqual([id]);
+    expect(() => parse([`--only=${id}`], { SKIP_LIVE_CN_E2E: '1' })).toThrow('Unknown build or functional check');
+  });
+
+  it('starts the longest checks first and breaks equal weights by original row then viewport', () => {
+    const rows = [row(buildId), row('fn-normal'), row('fn-skills-dps-sort-and-spectre'), row('fn-trilingual-ui-and-calc-parity'), row('fn-normal-2')];
+    const tasks = buildViewportSchedule(rows);
+    expect(tasks.map(task => [task.rowIndex, task.viewport.name, task.weight])).toEqual([
+      [3, 'desktop', 95], [3, 'mobile', 95], [2, 'desktop', 85], [2, 'mobile', 85],
+      [1, 'desktop', 14], [1, 'mobile', 14], [4, 'desktop', 14], [4, 'mobile', 14],
+      [0, 'desktop', 6], [0, 'mobile', 6],
+    ]);
+    expect(rows.map(entry => entry.id)).toEqual([buildId, 'fn-normal', 'fn-skills-dps-sort-and-spectre', 'fn-trilingual-ui-and-calc-parity', 'fn-normal-2']);
+  });
+
+  it('keeps all measured priority weights, including stable ties', () => {
+    const ids = ['fn-trade-weighted-sum', 'fn-config-filter-and-endgame-jewels', 'fn-poe1-timeless-trade-e2e', 'fn-poe1-timeless-jewel-finder', 'fn-issue9-offence-projectiles-gloves', fnId, 'fn-rare-trade-and-timeless-tooltip', 'fn-anoint-and-tattoo'];
+    const tasks = buildViewportSchedule(ids.map(id => row(id, true)));
+    expect(tasks.map(task => task.row.id)).toEqual(ids);
+    expect(tasks.map(task => task.weight)).toEqual([50, 35, 25, 22, 19, 18, 18, 17]);
+  });
+
+  it('emits only desktop for desktopOnly and retains the exact skipped mobile report', async () => {
+    const rows = [row('fn-edge-win-canvas-clipboard', true)];
+    expect(buildViewportSchedule(rows).map(task => task.viewport.name)).toEqual(['desktop']);
+    const runTask = vi.fn(async () => passed());
+    const results = await runScheduledPool(rows, 5, runTask);
+    expect(runTask).toHaveBeenCalledTimes(1);
+    expect(results[0]).toEqual({
+      game: 'poe2', id: rows[0].id, title: rows[0].title, className: 'Test', ascendancyName: 'Test',
+      durationMs: expect.any(Number), desktop: passed(),
+      mobile: { passed: true, skipped: true, desktopOnly: true, issues: [], pageErrors: [], consoleErrors: [] },
+    });
+  });
+
+  it('restores original row order with correct viewport results and durations after out-of-order completion', async () => {
+    vi.useFakeTimers();
+    const rows = [row(buildId), row('fn-trilingual-ui-and-calc-parity')];
+    const completed: string[] = [];
+    const pending = runScheduledPool(rows, 4, async task => {
+      const delay = task.rowIndex === 0 ? (task.viewport.mobile ? 10 : 20) : (task.viewport.mobile ? 30 : 40);
+      await new Promise(resolve => setTimeout(resolve, delay));
+      return { ...passed(), evidence: `${task.row.id}:${task.viewport.name}` };
+    }, (task, _result, _duration, done, total) => {
+      completed.push(`${task.rowIndex}:${task.viewport.name}:${done}/${total}`);
+    });
+    await vi.runAllTimersAsync();
+    const results = await pending;
+    expect(completed).toEqual(['0:mobile:1/4', '0:desktop:2/4', '1:mobile:3/4', '1:desktop:4/4']);
+    expect(results.map(result => result.id)).toEqual(rows.map(entry => entry.id));
+    expect(results.map(result => result.durationMs)).toEqual([30, 70]);
+    for (const result of results) {
+      expect(result.desktop.evidence).toBe(`${result.id}:desktop`);
+      expect(result.mobile.evidence).toBe(`${result.id}:mobile`);
+      expect(Object.keys(result).sort()).toEqual(['game', 'id', 'title', 'className', 'ascendancyName', 'durationMs', 'desktop', 'mobile'].sort());
+    }
+  });
+
+  it('records a task startup failure without losing other tasks or report rows', async () => {
+    const results = await runScheduledPool([row(buildId)], 2, async task => {
+      if (task.viewport.mobile) throw new Error('context creation failed');
+      return passed();
+    });
+    expect(results[0].desktop).toEqual(passed());
+    expect(results[0].mobile).toEqual({ ...passed(), passed: false, issues: ['context creation failed'] });
+  });
+
+  it('supports empty schedules', async () => {
+    expect(buildViewportSchedule([])).toEqual([]);
+    const runTask = vi.fn();
+    expect(await runScheduledPool([], 5, runTask)).toEqual([]);
+    expect(runTask).not.toHaveBeenCalled();
+  });
+});
+
+describe('bounded worker pool', () => {
+  it('bounds parallelism, processes every task once and returns input order', async () => {
+    vi.useFakeTimers();
+    let active = 0;
+    let peak = 0;
+    const completed: number[] = [];
+    const busyWorkers = new Set<number>();
+    const pending = runPoolWithConcurrency([0, 1, 2, 3, 4, 5], 3, async (task, workerIndex) => {
+      expect(busyWorkers.has(workerIndex)).toBe(false);
+      busyWorkers.add(workerIndex);
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setTimeout(resolve, task === 0 ? 50 : 5));
+      completed.push(task);
+      active--;
+      busyWorkers.delete(workerIndex);
+      return task * 2;
+    });
+    await vi.runAllTimersAsync();
+    expect(await pending).toEqual([0, 2, 4, 6, 8, 10]);
+    expect(peak).toBe(3);
+    expect(active).toBe(0);
+    expect(completed).not.toEqual([0, 1, 2, 3, 4, 5]);
+    expect([...completed].sort()).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it('awaits still-active workers before propagating a callback rejection', async () => {
+    const gate = deferred();
+    const finished = vi.fn();
+    const pending = runPoolWithConcurrency([0, 1], 2, async task => {
+      if (task === 0) throw new Error('failed');
+      await gate.promise;
+    }).catch(error => { finished(); throw error; });
+    const assertion = expect(pending).rejects.toThrow('failed');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(finished).not.toHaveBeenCalled();
+    gate.resolve();
+    await assertion;
+    expect(finished).toHaveBeenCalledOnce();
+  });
+
+  it.each([0, -1, 1.5, Infinity])('rejects invalid concurrency %s', async concurrency => {
+    await expect(runPoolWithConcurrency([], concurrency, vi.fn())).rejects.toThrow('positive integer');
+  });
+
+  it('runs serially at one and limits workers to available tasks', async () => {
+    const calls: number[] = [];
+    await runPoolWithConcurrency([0, 1, 2], 1, async (task, worker) => { expect(worker).toBe(0); calls.push(task); });
+    expect(calls).toEqual([0, 1, 2]);
+    expect(await runPoolWithConcurrency([0], 5, async (_task, worker) => worker)).toEqual([0]);
+  });
+});
+
+describe('OS clipboard mutex', () => {
+  it('serializes concurrent callers in strict FIFO order with no overlap', async () => {
+    const mutex = createAsyncMutex();
+    const firstRelease = await mutex.acquire();
+    const entered: number[] = [];
+    let active = 0;
+    let peak = 0;
+    const pending = Array.from({ length: 20 }, async (_, index) => {
+      const release = await mutex.acquire();
+      try {
+        entered.push(index);
+        peak = Math.max(peak, ++active);
+        await Promise.resolve();
+        await Promise.resolve();
+        active--;
+      } finally {
+        release();
+      }
+    });
+    await Promise.resolve();
+    expect(entered).toEqual([]);
+    firstRelease();
+    firstRelease(); // Releasing twice cannot unlock a later caller's critical section.
+    await Promise.all(pending);
+    expect(entered).toEqual(Array.from({ length: 20 }, (_, i) => i));
+    expect(peak).toBe(1);
+    expect(active).toBe(0);
+  });
+
+  it('can release in finally after a failure without poisoning queued callers', async () => {
+    const mutex = createAsyncMutex();
+    const failed = (async () => {
+      const release = await mutex.acquire();
+      try { throw new Error('copy failed'); } finally { release(); }
+    })();
+    const next = (async () => {
+      const release = await mutex.acquire();
+      try { return 'next clipboard read'; } finally { release(); }
+    })();
+    await expect(failed).rejects.toThrow('copy failed');
+    await expect(next).resolves.toBe('next clipboard read');
+  });
+});
