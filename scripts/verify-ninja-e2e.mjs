@@ -2582,6 +2582,7 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const requested = [];
     await cdp.send('Network.enable');
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     cdp.on('Network.requestWillBeSent', event => requested.push(event.request.url));
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
     const ready = () => waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'experiment app calculation');
