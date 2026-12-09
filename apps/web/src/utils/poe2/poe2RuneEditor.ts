@@ -840,12 +840,21 @@ export function filterPoe2RunesForItem(
   });
 }
 
+function stripTagsAndLineMarkers(raw: string): string {
+  return stripTags(raw)
+    .replace(
+      /(?:\s*(?:\((?:rune|implicit|enchant|crafted|fractured|desecrated)\)|（(?:符文|基底|固有|附魔|工艺|工藝|分裂|亵渎|褻瀆)）))+$/gi,
+      '',
+    )
+    .trim();
+}
+
 function canonicalImplicitLookupKey(raw: string): string {
-  return normalizeStatLineToPoe2En(stripTags(raw), { item: true }).trim().toLowerCase();
+  return normalizeStatLineToPoe2En(stripTagsAndLineMarkers(raw), { item: true }).trim().toLowerCase();
 }
 
 function extractCanonicalStatSignature(raw: string): { template: string; nums: number[] } {
-  const canonical = normalizeStatLineToPoe2En(stripTags(raw), { item: true }).trim();
+  const canonical = normalizeStatLineToPoe2En(stripTagsAndLineMarkers(raw), { item: true }).trim();
   const nums: number[] = [];
   const template = canonical
     .toLowerCase()
@@ -1017,17 +1026,25 @@ export function applyPoe2RunesToItem(
 
   for (const imp of item.implicits) {
     if (/^\s*(?:Bonded|羁绊|羈絆)\s*[:：]/i.test(imp)) {
-      if (!/\{rune\}|\(rune\)|（符文）/i.test(imp)) {
+      if (/\{rune\}|\(rune\)|（符文）/i.test(imp)) {
+        const bKey = canonicalImplicitLookupKey(imp);
+        const bRem = staleRawCounts.get(bKey) ?? 0;
+        if (bRem > 0) staleRawCounts.set(bKey, bRem - 1);
+      } else {
         recordRemovedUntagged(imp);
       }
       continue;
     }
     const { template, nums } = extractCanonicalStatSignature(imp);
+    const cleanKey = canonicalImplicitLookupKey(imp);
     if (/\{rune\}|\(rune\)|（符文）/i.test(imp)) {
+      const rawRem = staleRawCounts.get(cleanKey) ?? 0;
+      if (rawRem > 0) {
+        staleRawCounts.set(cleanKey, rawRem - 1);
+      }
       consumeMatchingRuneInstances(prevDirectPool.get(template), nums);
       continue;
     }
-    const cleanKey = canonicalImplicitLookupKey(imp);
     const rawRem = staleRawCounts.get(cleanKey) ?? 0;
     if (rawRem > 0) {
       staleRawCounts.set(cleanKey, rawRem - 1);

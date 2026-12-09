@@ -428,6 +428,59 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
     const reparsedCjkRaw = parseItemText(clearedCjkRaw.rawText!, undefined, 'poe2')!;
     expect(reparsedCjkRaw.implicits).toEqual(['+100 to maximum Life']);
     expect(reparsedCjkRaw.explicits).toEqual(['+45 to maximum Life']);
+
+    // 4. Direct model implicits carrying `{rune}` + matching rawText must decrement staleRawCounts
+    //    so a sibling base `+45 to maximum Life` implicit is preserved in both implicits and rawText
+    const modelTaggedDup: Item = {
+      ...body,
+      baseName: 'Iron Circlet',
+      sockets: 'S',
+      runes: ['Body Rune'],
+      implicits: ['{rune}+45 to maximum Life', '+45 to maximum Life'],
+      explicits: ['+30% to Cold Resistance'],
+      rawText: [
+        'Rarity: RARE',
+        'Model Tagged Crown',
+        'Iron Circlet',
+        'Sockets: S',
+        'Rune: Body Rune',
+        'Implicits: 2',
+        '{rune}+45 to maximum Life',
+        '+45 to maximum Life',
+        '+30% to Cold Resistance',
+      ].join('\n'),
+    };
+    const clearedModelTaggedDup = applyPoe2RunesToItem(modelTaggedDup, 'Helmet', [], poe2RunesDataset);
+    expect(clearedModelTaggedDup.implicits).toEqual(['+45 to maximum Life']);
+    expect(clearedModelTaggedDup.rawText).toContain('Implicits: 1\n+45 to maximum Life\n+30% to Cold Resistance');
+    const reparsedModelTaggedDup = parseItemText(clearedModelTaggedDup.rawText!, undefined, 'poe2')!;
+    expect(reparsedModelTaggedDup.implicits).toEqual(['+45 to maximum Life']);
+    expect(reparsedModelTaggedDup.explicits).toEqual(['+30% to Cold Resistance']);
+
+    // 5. Parenthesized CJK/EN rune suffixes (`生命上限 +45（符文）` / `+45 to maximum Life (rune)`)
+    //    must normalize cleanly and consume the Body Rune budget without deleting unrelated `+45` base implicits
+    for (const suffixedRuneLine of ['生命上限 +45（符文）', '+45 to maximum Life (rune)']) {
+      const parsedSuffixed = parseItemText(
+        [
+          'Rarity: RARE',
+          'Suffix Crown',
+          'Iron Circlet',
+          'Sockets: S',
+          'Rune: Body Rune',
+          'Implicits: 2',
+          suffixedRuneLine,
+          '+45 to maximum Life',
+          '+25% to Fire Resistance',
+        ].join('\n'),
+        undefined,
+        'poe2',
+      )!;
+      const clearedSuffixed = applyPoe2RunesToItem(parsedSuffixed, 'Helmet', [], poe2RunesDataset);
+      expect(clearedSuffixed.implicits).toEqual(['+45 to maximum Life']);
+      const reparsedSuffixed = parseItemText(clearedSuffixed.rawText!, undefined, 'poe2')!;
+      expect(reparsedSuffixed.implicits).toEqual(['+45 to maximum Life']);
+      expect(reparsedSuffixed.explicits).toEqual(['+25% to Fire Resistance']);
+    }
   });
 
   it('resolves slot-appropriate effects (Wand vs Armour) and filters trilingually (EN / ZH-CN / ZH-TW)', () => {
