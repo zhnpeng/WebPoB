@@ -376,7 +376,7 @@ function parseWeGameItemProperties(
       catalystProps = parsedCatalyst;
     } else if (name === '咒符' || /^Charm$/i.test(name)) {
       isCharm = true;
-    } else if (/^(?:品质|品質|Quality)$/i.test(name)) {
+    } else if (/品质|Quality/i.test(name)) {
       const q = parseFirstNumber(val0);
       if (q !== null) quality = Math.round(q);
     } else if (/^(?:护甲|护甲值|Armour)$/i.test(name) && val0) {

@@ -35,7 +35,7 @@ export function parseCatalystQualityProperty(name: string, value: string | numbe
   const clean = toSimplifiedZh(name.replace(/<<[^>]+>>/g, '')
     .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')).trim();
   const en = clean.match(/^Quality\s*[（(]\s*(.+?\s+Modifiers)\s*[)）]$/i);
-  const zh = clean.match(/^品质\s*[（(]\s*(.+?)词缀\s*[)）]$/);
+  const zh = clean.match(/^品质\s*[（(]\s*(.+?)(?:词缀|属性)?\s*[)）]$/);
   const kind = zh ? CATALYST_KINDS_ZH.get(zh[1]!.trim().replace(/伤害$/, '')) : undefined;
   const catalyst = en?.[1]?.trim() ?? (kind ? `${kind} Modifiers` : undefined);
   const match = String(value ?? '').match(/[+-]?\d+(?:\.\d+)?/);
@@ -467,6 +467,9 @@ export function parseItemText(
       if (parsed) {
         catalyst ??= parsed.catalyst;
         catalystQuality ??= parsed.catalystQuality;
+      } else {
+        const fallbackQ = qualModMatch[2]?.match(/\+?(\d+)/);
+        if (fallbackQ && !quality) quality = Number(fallbackQ[1]);
       }
       continue;
     }
