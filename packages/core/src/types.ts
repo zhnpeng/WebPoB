@@ -315,6 +315,10 @@ export interface GemDefinition {
   /** Alternative PoB identifiers (`grantedEffect.id` / `gemData.id` / `variantId`, e.g., `HeavyStrikeTrarthus`, `BlightAltY`). */
   altIds?: string[];
   name: LocalizedText;
+  /** Official game skill / support gem flavor & mechanics description (markup stripped). */
+  description?: LocalizedText;
+  /** Official required character level `[atLevel1, atLevel20]` synced from PoB skill tables. */
+  reqLevels?: [number, number];
   category: SkillCategory;
   game: GameId;
   color: 'red' | 'green' | 'blue' | 'white';
