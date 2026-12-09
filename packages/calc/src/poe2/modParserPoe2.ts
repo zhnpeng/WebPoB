@@ -67,6 +67,7 @@ function elementToKeyword(el?: string): number {
 }
 
 function normalizeSlotName(slot: string): string {
+  if (/^(?:(?:Tower|Crest|Round) )?Shields?$/i.test(slot)) return 'Shield';
   return slot.replace(/\s+/g, '');
 }
 
@@ -141,6 +142,65 @@ function dmgModName(raw?: string): string {
 }
 
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+  // PoB 2 #2639: both ends of the added attack damage range scale with final Life.
+  {
+    pattern: /^Attacks have added (Physical|Fire|Cold|Lightning|Chaos) damage equal to (\d+)% of maximum Life$/i,
+    build: (m, src) => ['Min', 'Max'].map(end => ({
+      ...mkMod(`${capFirst(m[1]!)}${end}`, 'BASE', 1, src, ModFlag.Attack),
+      tags: [{ type: 'PercentStat', stat: 'Life', percent: Number(m[2]) }],
+    })),
+  },
+  // PoB 2 #2640: counters count equipped items, including all-elemental resistance modifiers.
+  // Preserve WebPoB's EquippedItemWith<Type>Resist contract; setup must populate these counters.
+  {
+    pattern: /^([+-]?\d+)% to (all Elemental|Fire|Cold|Lightning|Chaos)(?: and (Fire|Cold|Lightning|Chaos))? Resistances? per Equipped Item with a (Fire|Cold|Lightning|Chaos) Resistance Modifier$/i,
+    build: (m, src) => {
+      const names = m[2]!.toLowerCase() === 'all elemental'
+        ? ['Fire', 'Cold', 'Lightning'] : [capFirst(m[2]!), ...(m[3] ? [capFirst(m[3])] : [])];
+      return names.map(name => ({
+        ...mkMod(`${name}Resist`, 'BASE', Number(m[1]), src),
+        tags: [{ type: 'Multiplier', var: `EquippedItemWith${capFirst(m[4]!)}Resist` }],
+      }));
+    },
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Magnitude of Elemental Ailments you inflict(?: with (Spells))?$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      // Use the existing keyword conjunction tag instead of an untyped MatchAll bit.
+      const ignite: Mod = mkMod('AilmentMagnitude', type, value, src, 0, KeywordFlag.Ignite);
+      if (m[3]) ignite.tags = [{ type: 'KeywordFlagAnd', keywordFlags: KeywordFlag.Ignite | KeywordFlag.Spell }];
+      return [ignite, ...['EnemyShockMagnitude', 'EnemyChillMagnitude'].map(name =>
+        mkMod(name, type, value, src, 0, m[3] ? KeywordFlag.Spell : 0))];
+    },
+  },
+  {
+    pattern: /^Minions have (\d+)% (increased|reduced) Magnitude of Damaging Ailments(?: you inflict)?$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('MinionAilmentMagnitude', type, value, src, 0, KeywordFlag.Poison | KeywordFlag.Bleed | KeywordFlag.Ignite)];
+    },
+  },
+  {
+    pattern: /^Removes? all Spirit\.?$/i,
+    build: (_, src) => [mkMod('Spirit', 'OVERRIDE', 0, src), mkMod('ZeroSpirit', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Base Maximum Darkness is (\d+)\.?$/i,
+    build: (m, src) => [mkMod('PlayerHasDarkness', 'FLAG', true, src), mkMod('Darkness', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^\+(\d+) to Maximum Darkness per [Ll]evel\.?$/i,
+    build: (m, src) => [{ ...mkMod('Darkness', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'Level' }] }],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) (?:Block [Cc]hance|Chance to Block) with (?:(?:Tower|Crest|Round) )?Shields?$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [{ ...mkMod('BlockChance', type, value, src), tags: [{ type: 'Condition', var: 'UsingShield' }] }];
+    },
+  },
   {
     pattern: /^\+(\d+) to Tribute$/i,
     build: (m, src) => [mkMod('Tribute', 'BASE', Number(m[1]), src)],
@@ -336,7 +396,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       weaponFlags(m[3]!) | (/^Bows?$/i.test(m[3]!) ? ModFlag.Hit | (!m[2] ? ModFlag.Ailment : 0) : 0))],
   },
   {
-    pattern: /^Attack Skills deal (\d+)% increased Damage(?: with Hits and Ailments)? while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
+    pattern: /^Attack Skills deal (\d+)% increased Damage(?: with Hits and Ailments)? while (Dual Wielding|holding a (?:(?:Tower|Crest|Round) )?Shield|wielding a Staff)$/i,
     build: (m, src) => {
       const cond = m[2]!.toLowerCase();
       const varName = cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff';
@@ -344,7 +404,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% increased Attack Speed while (Dual Wielding|holding a Shield|wielding a Staff|Leeching)$/i,
+    pattern: /^(\d+)% increased Attack Speed while (Dual Wielding|holding a (?:(?:Tower|Crest|Round) )?Shield|wielding a Staff|Leeching)$/i,
     build: (m, src) => {
       const cond = m[2]!.toLowerCase();
       const varName = cond.includes('dual')
@@ -358,7 +418,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% increased Attack and Cast Speed (?:while (Channelling|Dual Wielding|holding a Shield|Leeching)|with (Chaos|Fire|Cold|Lightning|Physical|Elemental) Skills)$/i,
+    pattern: /^(\d+)% increased Attack and Cast Speed (?:while (Channelling|Dual Wielding|holding a (?:(?:Tower|Crest|Round) )?Shield|Leeching)|with (Chaos|Fire|Cold|Lightning|Physical|Elemental) Skills)$/i,
     build: (m, src) => {
       const cond = m[2]?.toLowerCase();
       const kw = m[3] ? elementKeywordFlag(m[3]) : 0;
@@ -383,7 +443,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% increased (?:Attack |Global )?Physical(?: Attack)? Damage(?: while (holding a Shield|Dual Wielding|wielding a Staff))?$/i,
+    pattern: /^(\d+)% increased (?:Attack |Global )?Physical(?: Attack)? Damage(?: while (holding a (?:(?:Tower|Crest|Round) )?Shield|Dual Wielding|wielding a Staff))?$/i,
     build: (m, src) => {
       const isAtk = /attack|shield|wielding/i.test(m[0]);
       const cond = m[2]?.toLowerCase();
@@ -407,7 +467,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('LifeRegen', 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% increased Damage while (wielding a (?:Wand|Staff|Bow|Sword|Axe|Claw|Dagger|Mace)|holding a Shield|Dual Wielding|Leeching)$/i,
+    pattern: /^(\d+)% increased Damage while (wielding a (?:Wand|Staff|Bow|Sword|Axe|Claw|Dagger|Mace)|holding a (?:(?:Tower|Crest|Round) )?Shield|Dual Wielding|Leeching)$/i,
     build: (m, src) => {
       const cond = m[2]!.toLowerCase();
       let varName = 'Leeching';
@@ -422,7 +482,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('Accuracy', 'INC', Number(m[1]), src, weaponFlags(m[2]!))],
   },
   {
-    pattern: /^(\d+)% increased Accuracy Rating while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
+    pattern: /^(\d+)% increased Accuracy Rating while (Dual Wielding|holding a (?:(?:Tower|Crest|Round) )?Shield|wielding a Staff)$/i,
     build: (m, src) => [mkMod('Accuracy', 'INC', Number(m[1]), src, ModFlag.Attack)],
   },
   {
@@ -479,9 +539,9 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('MinionDuration', 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% increased (Energy Shield|Armour|Evasion(?: Rating)?|Defences|Armour and Evasion|Armour and Energy Shield|Evasion and Energy Shield) from Equipped (Shield|Body Armour|Helmet|Boots|Gloves)$/i,
+    pattern: /^(\d+)% increased (Energy Shield|Armour|Evasion(?: Rating)?|Defences|Armour and Evasion|Armour and Energy Shield|Evasion and Energy Shield) from Equipped ((?:(?:Tower|Crest|Round) )?Shields?|Body Armour|Helmet|Boots|Gloves)$/i,
     build: (m, src) => {
-      const slot = m[3]!.replace(/\s+/g, '');
+      const slot = normalizeSlotName(m[3]!);
       const stat = m[2]!.replace(/\s+/g, '');
       return [mkMod(`${slot}${stat}Inc`, 'INC', Number(m[1]), src)];
     },
@@ -557,7 +617,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`${resourceModName(m[2]!)}OnKillPercent`, 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% increased Movement Speed while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
+    pattern: /^(\d+)% increased Movement Speed while (Dual Wielding|holding a (?:(?:Tower|Crest|Round) )?Shield|wielding a Staff)$/i,
     build: (m, src) => [mkMod('MovementSpeed', 'INC', Number(m[1]), src)],
   },
   {
@@ -1726,7 +1786,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
 
   // Equipment-slot Defence Scaling
   {
-    pattern: /^(\d+)% increased (Armour|Evasion Rating|Energy Shield) from Equipped (Body Armour|Shield|Helmet|Focus|Boots|Gloves)$/i,
+    pattern: /^(\d+)% increased (Armour|Evasion Rating|Energy Shield) from Equipped (Body Armour|(?:(?:Tower|Crest|Round) )?Shields?|Helmet|Focus|Boots|Gloves)$/i,
     build: (m, src) => {
       const stat =
         m[2]!.toLowerCase() === 'armour'
@@ -1738,7 +1798,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% increased Armour, Evasion(?: Rating)? and Energy Shield from Equipped (Body Armour|Shield|Helmet|Focus|Boots|Gloves)$/i,
+    pattern: /^(\d+)% increased Armour, Evasion(?: Rating)? and Energy Shield from Equipped (Body Armour|(?:(?:Tower|Crest|Round) )?Shields?|Helmet|Focus|Boots|Gloves)$/i,
     build: (m, src) => {
       const slot = normalizeSlotName(m[2]!);
       const v = Number(m[1]);
@@ -2490,6 +2550,12 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   // Conditional Damage (check canonical parseConditionalSuffix first so Elemental Ailment / Exposure / Herald of Blood
   // stay distinct, then fall back to compositionalModParser; return [] for unmatched more/less so later rules run!)
   {
+    pattern: /^(.+) while (?:holding|wielding) a (?:(?:Tower|Crest|Round) )?Shield$/i,
+    build: (m, src) => parseModCompositional(m[1]!, src).map(mod => ({
+      ...mod, tags: [...(mod.tags ?? []), { type: 'Condition', var: 'UsingShield' }],
+    })),
+  },
+  {
     pattern: /^(\d+)% (increased|reduced|more|less) (Attack |Spell |Melee |Projectile |Area |Elemental |Fire |Cold |Lightning |Physical |Chaos )?Damage (?:with Hits )?(?:while|when|against|if) .+$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
@@ -3121,7 +3187,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   // Greatest Defence (Tree:27687): "4% increased Attack Damage per 75 Item Armour and Evasion Rating on Equipped Shield"
   {
-    pattern: /^(\d+)% increased Attack Damage per (\d+) (?:Item )?Armour (?:and|or) Evasion(?: Rating)? on (?:Equipped )?Shield$/i,
+    pattern: /^(\d+)% increased Attack Damage per (\d+) (?:Item )?Armour (?:and|or) Evasion(?: Rating)? on (?:Equipped )?(?:(?:Tower|Crest|Round) )?Shields?$/i,
     build: (m, src) => [
       {
         name: 'Damage',
@@ -3908,7 +3974,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('BlockChanceMax', 'OVERRIDE', Number(m[1]), src)],
   },
   {
-    pattern: /^Gain (\d+)% Base Chance to Block from Equipped Shield instead of the Shield's value$/i,
+    pattern: /^Gain (\d+)% Base Chance to Block from Equipped (?:(?:Tower|Crest|Round) )?Shield instead of the (?:(?:Tower|Crest|Round) )?Shield's value$/i,
     build: (m, src) => [mkMod('ShieldBlockChanceOverride', 'OVERRIDE', Number(m[1]), src)],
   },
   // PoE 2 ES bypass & Mana regeneration overrides (e.g. Heavy Buffer, Eternal Youth / Lich / Blood Magic)
@@ -4603,21 +4669,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     pattern: /^Grants (\d+) additional Skill Slots?$/i,
     build: (m, src) => [mkMod('AdditionalSkillSlots', 'BASE', Number(m[1]), src)],
   },
-  // Wave 7H: Estra's Path ("+X% to Fire and Cold Resistances per Equipped Item with a Lightning Resistance Modifier")
-  {
-    pattern: /^\+(\d+)% to (Fire|Cold|Lightning) and (Fire|Cold|Lightning) Resistances per Equipped Item with a (Fire|Cold|Lightning) Resistance Modifier$/i,
-    build: (m, src) => {
-      const r1 = m[2]!.charAt(0).toUpperCase() + m[2]!.slice(1).toLowerCase();
-      const r2 = m[3]!.charAt(0).toUpperCase() + m[3]!.slice(1).toLowerCase();
-      const cond = m[4]!.charAt(0).toUpperCase() + m[4]!.slice(1).toLowerCase();
-      const tags: ModTag[] = [{ type: 'Multiplier', var: `EquippedItemWith${cond}Resist` }];
-      return [
-        { ...mkMod(`${r1}Resist`, 'BASE', Number(m[1]), src), tags },
-        { ...mkMod(`${r2}Resist`, 'BASE', Number(m[1]), src), tags },
-      ];
-    },
-  },
-
   // =========================================================================
   // 5. PoE 2 Skill-Specific & Tag Gem Level Scaling (+X to Level of all <SkillName|Nova|...> Skills)
   // =========================================================================
