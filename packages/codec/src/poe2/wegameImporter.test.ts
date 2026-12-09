@@ -13,6 +13,7 @@ import {
   type WeGamePoe2Bundle,
 } from './wegameImporter.js';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
+import { formatItemToPobText, parseItemText } from '../itemParser.js';
 
 beforeAll(() => {
   const treePath = path.resolve(process.cwd(), 'apps/web/public/data/poe2-tree-0_5.json');
@@ -62,6 +63,37 @@ describe('wegameImporter URL & markup helpers', () => {
 });
 
 describe('parseWeGamePoe2Build', () => {
+  it('canonicalizes perfect iron runes and separates catalyst quality from ordinary quality', () => {
+    const build = parseWeGamePoe2Build({
+      roleInfo: { role: { name: 'ExampleHero', level: 80, class_name: 'Monk' } },
+      equipments: { equipments: [
+        { id: 'body', inventoryId: 'BodyArmour', baseType: 'Simple Robe', frameType: 2,
+          properties: [{ name: '品质', values: [['+20%', 1]] }],
+          sockets: [{ group: 0 }, { group: 1 }],
+          socketedItems: [{ baseType: '完美钢铁符文' }, { baseType: '完美钢铁符文' }],
+        },
+        ...['Ring', 'Amulet'].map(inventoryId => ({ id: inventoryId, inventoryId,
+          baseType: inventoryId === 'Ring' ? 'Gold Ring' : 'Gold Amulet', frameType: 2,
+          properties: [{ name: '[Quality|品质]（[Lightning|闪电]词缀）', values: [['+20%', 1] as [string, number]] }],
+          explicitMods: ['+37% 闪电抗性'],
+        })),
+      ] },
+    });
+    expect(build.items[build.equipped['Body Armour']!]!).toMatchObject({
+      quality: 20, runes: ['Perfect Iron Rune', 'Perfect Iron Rune'],
+    });
+    for (const slot of ['Ring 1', 'Amulet'] as const) {
+      const item = build.items[build.equipped[slot]!]!;
+      const expected = { quality: 0, catalyst: 'Lightning Modifiers', catalystQuality: 20,
+        explicits: ['+37% to Lightning Resistance'] };
+      expect(item).toMatchObject(expected);
+      const text = formatItemToPobText(item, 'poe2');
+      const reparsed = parseItemText(text, undefined, 'poe2')!;
+      expect(reparsed).toMatchObject(expected);
+      expect(formatItemToPobText(reparsed, 'poe2')).toBe(text);
+    }
+  });
+
   it('converts a synthetic WeGame PoE 2 bundle into a complete WebPoB Build', () => {
     const bundle: WeGamePoe2Bundle = {
       shareCode: 'SyntheticShareCode0000000001',

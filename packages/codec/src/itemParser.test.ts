@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Item } from '@webpob/core';
 import { getCleanItemModLines, getDisplayItemModEntries, stripItemModTags } from '@webpob/core';
-import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
-import { formatItemToPobText, parseItemText } from './itemParser.js';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toTraditionalZh } from '@webpob/i18n';
+import { formatItemToPobText, parseCatalystQualityProperty, parseItemText } from './itemParser.js';
 import { decodePobCodeToXml, encodeBuildToPobCode, importBuildFromCode } from './pobCode.js';
 import { getSampleBuild } from '@webpob/data';
 
@@ -176,6 +176,92 @@ describe('formatItemToPobText defensive resilience against non-string runtime mo
       if (game === 'poe2') {
         expect(reimported.config.rawInputs?.conditionSelfChill).toBe(true);
       }
+    }
+  });
+});
+
+describe('localized catalyst quality and rune clipboard regression', () => {
+  it.each([
+    ['闪电|闪电伤害', 'Lightning'], ['火焰|火焰伤害', 'Fire'],
+    ['冰霜|冰冷|冰霜伤害|冰冷伤害', 'Cold'], ['混沌|混沌伤害', 'Chaos'],
+    ['物理与混沌|物理和混沌|物理与混沌伤害|物理和混沌伤害', 'Physical and Chaos'],
+    ['物理|物理伤害', 'Physical'], ['元素|元素伤害', 'Elemental'], ['攻击', 'Attack'],
+    ['施法|法术', 'Caster'], ['速度', 'Speed'], ['生命与魔力|生命和魔力', 'Life and Mana'],
+    ['生命', 'Life'], ['魔力', 'Mana'], ['防御|防禦|护甲、闪避和能量护盾', 'Defence'],
+    ['属性', 'Attribute'], ['抗性', 'Resistance'], ['暴击', 'Critical'],
+    ['召唤生物|召唤', 'Minion'], ['前缀', 'Prefix'], ['后缀', 'Suffix'],
+  ])('decodes all CN/TW category aliases for %s', (aliases, kind) => {
+    for (const alias of aliases.split('|')) {
+      for (const header of [`品质（${alias}词缀）`, `品质(${alias}词缀)`]) {
+        const expected = { catalyst: `${kind} Modifiers`, catalystQuality: 20 };
+        expect(parseCatalystQualityProperty(header, '+20%')).toEqual(expected);
+        expect(parseCatalystQualityProperty(toTraditionalZh(header), '+20%')).toEqual(expected);
+        expect(parseCatalystQualityProperty(`Quality (${kind} Modifiers)`, '+20%')).toEqual(expected);
+      }
+    }
+  });
+
+  it('rejects ordinary quality, unknown CN categories and nonpositive catalyst values', () => {
+    for (const header of ['Quality', '品质', '品質', '品质（constructor词缀）']) {
+      expect(parseCatalystQualityProperty(header, '+20%')).toBeUndefined();
+    }
+    for (const value of ['0%', '-20%', 'unknown', undefined]) {
+      expect(parseCatalystQualityProperty('Quality (Attack Modifiers)', value)).toBeUndefined();
+    }
+    expect(parseCatalystQualityProperty('Quality (Attack Modifiers)', '+19.7%')).toEqual({
+      catalyst: 'Attack Modifiers', catalystQuality: 20,
+    });
+  });
+
+  it.each(['poe1', 'poe2'] as const)('keeps CN/TW catalyst properties separate and baked mods stable in %s', game => {
+    for (const [header, catalyst, mod] of [
+      ['品质（闪电词缀）: +20% (augmented)', 'Lightning Modifiers', '+37% to Lightning Resistance'],
+      ['品質（屬性詞綴）: +20%', 'Attribute Modifiers', '+24 to Strength'],
+      ['品质(物理与混沌伤害词缀)：+20%', 'Physical and Chaos Modifiers', '24% increased Physical Damage'],
+    ]) {
+      const first = parseItemText(['Rarity: RARE', 'Example Band', 'Gold Ring', header,
+        ...(game === 'poe2' ? ['符文: 完美钢铁符文'] : []), 'Implicits: 0', mod].join('\n'), undefined, game)!;
+      expect(first).toMatchObject({ quality: 0, catalyst, catalystQuality: 20, implicits: [], explicits: [mod] });
+      if (game === 'poe2') expect(first.runes).toEqual(['Perfect Iron Rune']);
+      const text = formatItemToPobText(first, game);
+      if (game === 'poe2') expect(text).toContain('Rune: Perfect Iron Rune');
+      const second = parseItemText(text, undefined, game)!;
+      expect(second).toMatchObject({ quality: 0, catalyst, catalystQuality: 20, implicits: [], explicits: [mod] });
+      expect(formatItemToPobText(second, game)).toBe(text);
+    }
+  });
+
+  it('canonicalizes existing CN rune names on PoB2 export', () => {
+    const item = parseItemText('Rarity: NORMAL\nGold Ring\n符文: 完美钢铁符文', undefined, 'poe2')!;
+    item.runes = ['完美钢铁符文'];
+    expect(formatItemToPobText(item, 'poe2')).toContain('Rune: Perfect Iron Rune');
+  });
+
+  it.each(['poe1', 'poe2'] as const)('accepts actual CN and TW Ctrl+C sections in %s', game => {
+    const cn = ['物品类别: 戒指', '稀有度: 稀有', '示例之环', 'Gold Ring', '--------',
+      '品质（闪电词缀）: +20% (augmented)', '--------', '+37% 闪电抗性'].join('\n');
+    for (const text of [cn, toTraditionalZh(cn)]) {
+      const parsed = parseItemText(text, undefined, game)!;
+      expect(parsed).toMatchObject({ quality: 0, catalyst: 'Lightning Modifiers', catalystQuality: 20 });
+      expect([...parsed.implicits, ...parsed.explicits]).toEqual(['+37% to Lightning Resistance']);
+      const formatted = formatItemToPobText(parsed, game);
+      expect(formatItemToPobText(parseItemText(formatted, undefined, game)!, game)).toBe(formatted);
+    }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('scales only tagged damage/plural category aliases in %s', game => {
+    for (const [kind, tag, mod, scaled] of [
+      ['Physical and Chaos Damage', 'physical', '20% increased Physical Damage', '24% increased Physical Damage'],
+      ['Elemental Damage', 'elemental_damage', '20% increased Elemental Damage', '24% increased Elemental Damage'],
+      ['Defences', 'defences', '20% increased Armour', '24% increased Armour'],
+      ['Resistances', 'resistance', '+20% to Fire Resistance', '+24% to Fire Resistance'],
+      ['Attributes', 'attribute', '+20 to Strength', '+24 to Strength'],
+      ...['Lightning', 'Fire', 'Cold', 'Chaos', 'Physical'].map(k => [k + ' Damage', k.toLowerCase(), '20% increased ' + k + ' Damage', '24% increased ' + k + ' Damage']),
+    ]) {
+      const item = parseItemText(['Rarity: RARE', 'Example Band', 'Gold Ring', `Quality (${kind} Modifiers): +20%`,
+        'Implicits: 0', `{tags:${tag}}${mod}`, mod].join('\n'), undefined, game)!;
+      expect(item.explicits).toEqual([scaled, mod]);
+      expect(parseItemText(formatItemToPobText(item, game), undefined, game)!.explicits).toEqual([scaled, mod]);
     }
   });
 });
