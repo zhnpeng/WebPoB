@@ -17,10 +17,140 @@ export interface GemSearchResult {
   totalAcrossClasses: number;
 }
 
+type LocalizedLabel = readonly [string, string, string];
+interface ClassDefinition {
+  id: string;
+  name: LocalizedLabel;
+  archetype: LocalizedLabel;
+  colors: GemClassFilterOption['colors'];
+  aliases: string;
+}
+
+const CLASS_DEFINITIONS: Record<GameId, ClassDefinition[]> = {
+  poe2: [
+    { id: 'Sorceress', name: ['魔巫', 'Sorceress', '魔巫'], archetype: ['元素', 'Elemental', '元素'], colors: ['blue'], aliases: '风暴编织者 風暴編織者 时空术士 時空術士 stormweaver chronomancer' },
+    { id: 'Witch', name: ['女巫', 'Witch', '女巫'], archetype: ['秘术', 'Occult', '秘術'], colors: ['blue'], aliases: '狱术师 獄術師 血法师 血法師 巫妖 infernalist bloodmage lich' },
+    { id: 'Druid', name: ['德鲁伊', 'Druid', '德魯伊'], archetype: ['原始', 'Primal', '原始'], colors: ['red', 'blue'], aliases: '萨满 薩滿 变形 變形 护符 護符 shaman shapeshift talisman' },
+    { id: 'Warrior', name: ['战士', 'Warrior', '戰士'], archetype: ['重锤', 'Mace', '重錘'], colors: ['red'], aliases: '泰坦 战争使者 戰爭使者 古铁匠 古鐵匠 单手锤 單手錘 双手锤 雙手錘 盾牌 titan warbringer smithofkitava shield' },
+    { id: 'Monk', name: ['武僧', 'Monk', '武僧'], archetype: ['细杖', 'Quarterstaff', '細杖'], colors: ['green', 'blue'], aliases: '祈求者 夏乌拉 夏烏拉 节杖 節杖 掌法 空手 invoker chayula unarmed' },
+    { id: 'Ranger', name: ['游侠', 'Ranger', '遊俠'], archetype: ['弓箭', 'Bow', '弓箭'], colors: ['green'], aliases: '锐眼 銳眼 追猎者 追獵者 deadeye pathfinder' },
+    { id: 'Mercenary', name: ['佣兵', 'Mercenary', '傭兵'], archetype: ['十字弓', 'Crossbow', '十字弓'], colors: ['red', 'green'], aliases: '猎巫人 獵巫人 古灵使徒 古靈使徒 战术家 戰術家 弩 榴弹 榴彈 弹药 彈藥 战旗 戰旗 witchhunter gemling tactician grenade ammunition banner' },
+    { id: 'Huntress', name: ['女猎手', 'Huntress', '女獵手'], archetype: ['长矛', 'Spear', '長矛'], colors: ['green'], aliases: '亚马逊 亞馬遜 仪祭师 儀祭師 枪矛 槍矛 amazon ritualist' },
+  ],
+  poe1: [
+    { id: 'Marauder', name: ['野蛮人', 'Marauder', '野蠻人'], archetype: ['力', 'Str', '力'], colors: ['red'], aliases: '暴徒 酋长 酋長 勇士 berserker chieftain juggernaut' },
+    { id: 'Duelist', name: ['决斗者', 'Duelist', '決鬥者'], archetype: ['力敏', 'Str/Dex', '力敏'], colors: ['red', 'green'], aliases: '处刑者 處刑者 卫士 衛士 冠军 冠軍 slayer gladiator champion' },
+    { id: 'Ranger', name: ['游侠', 'Ranger', '遊俠'], archetype: ['敏', 'Dex', '敏'], colors: ['green'], aliases: '锐眼 銳眼 侠客 俠客 追猎者 追獵者 守林人 deadeye raider warden pathfinder' },
+    { id: 'Shadow', name: ['暗影', 'Shadow', '暗影'], archetype: ['敏智', 'Dex/Int', '敏智'], colors: ['green', 'blue'], aliases: '暗影刺客 刺客 欺诈师 欺詐師 破坏者 破壞者 assassin trickster saboteur' },
+    { id: 'Witch', name: ['女巫', 'Witch', '女巫'], archetype: ['智', 'Int', '智'], colors: ['blue'], aliases: '死灵师 死靈師 元素使 秘术家 秘術家 necromancer elementalist occultist' },
+    { id: 'Templar', name: ['圣堂', 'Templar', '聖堂'], archetype: ['力智', 'Str/Int', '力智'], colors: ['red', 'blue'], aliases: '圣堂武僧 聖堂武僧 判官 圣宗 聖宗 守护者 守護者 inquisitor hierophant guardian' },
+    { id: 'Scion', name: ['贵族', 'Scion', '貴族'], archetype: ['全系', 'All', '全系'], colors: ['white'], aliases: '升华使徒 昇華使徒 升華使徒 ascendant' },
+  ],
+};
+
+function localized(label: LocalizedLabel, locale: Locale): string {
+  return label[locale === 'en' ? 1 : locale === 'zh-TW' ? 2 : 0];
+}
+
+const CLASS_ALIASES = Object.fromEntries(
+  Object.entries(CLASS_DEFINITIONS).map(([game, definitions]) => [game, new Map(
+    definitions.flatMap((definition) => [definition.id, ...definition.name,
+      ...(game === 'poe2' ? definition.archetype : []), ...definition.aliases.split(' ')]
+      .map((alias) => [toSimplifiedZh(alias.toLowerCase()), definition.id] as const)),
+  )]),
+) as Record<GameId, Map<string, string>>;
+
 export function getGemClassFilterOptions(game: GameId, locale: Locale): GemClassFilterOption[] {
-  const allLabel = locale === 'en' ? 'All Classes' : locale === 'zh-TW' ? '全部流派' : '全部流派';
-  void game;
-  return [{ id: 'all', label: allLabel, shortLabel: allLabel, colors: ['white'] }];
+  return [
+    { id: 'all', label: localized(['全部流派', 'All Classes', '全部流派'], locale), shortLabel: localized(['全部', 'All', '全部'], locale), colors: ['white'] },
+    ...CLASS_DEFINITIONS[game].map(({ id, name, archetype, colors }) => {
+      const shortLabel = localized(name, locale);
+      const archetypeLabel = localized(archetype, locale);
+      return { id, shortLabel, archetypeLabel, colors, label: `${shortLabel}${locale === 'en' ? ' · ' : '·'}${archetypeLabel}` };
+    }),
+  ];
+}
+
+/** Mirrors sync-data/enrichGemArchetypes for curated gems without hydrated class metadata. */
+function resolveEffectiveGemClasses(gem: GemDefinition, game: GameId = gem.game): string[] {
+  if (gem.gemClasses !== undefined) return gem.gemClasses;
+  let [str, dex, int] = gem.attrWeights ?? [0, 0, 0];
+  const tags = new Set(gem.tags.map((tag) => tag.toLowerCase()));
+  const ordered = (ids: string[]) => CLASS_DEFINITIONS[game].map(({ id }) => id).filter((id) => ids.includes(id));
+  const all = () => CLASS_DEFINITIONS[game].map(({ id }) => id);
+  if (game === 'poe1') {
+    if (str === 0 && dex === 0 && int === 0) {
+      if (tags.has('strength') || gem.color === 'red') str = 100;
+      if (tags.has('dexterity') || gem.color === 'green') dex = 100;
+      if (tags.has('intelligence') || gem.color === 'blue') int = 100;
+    }
+    if (str === 0 && dex === 0 && int === 0) return gem.category === 'support' ? all() : ['Scion'];
+    if (str > 0 && dex > 0 && int > 0) return all();
+    const classes = ['Scion'];
+    if (str >= 60) classes.push('Marauder');
+    if ((str > 0 && dex > 0) || str >= 75 || dex >= 75) classes.push('Duelist');
+    if (dex >= 60) classes.push('Ranger');
+    if ((dex > 0 && int > 0) || dex >= 75 || int >= 75) classes.push('Shadow');
+    if (int >= 60) classes.push('Witch');
+    if ((str > 0 && int > 0) || str >= 75 || int >= 75) classes.push('Templar');
+    return ordered(classes);
+  }
+
+  // Missing classes are intentional for these official Tier-0 item/monster procs.
+  if (gem.category === 'active' && gem.color === 'white' && !gem.uncutTier && !gem.attrWeights && !gem.weaponRequirements) return [];
+  const hasAttr = str > 0 || dex > 0 || int > 0;
+  const cuttable = (gem.uncutTier ?? 0) > 0;
+  const weapon = (gem.weaponRequirements ?? '').toLowerCase();
+  const type = (gem.gemType ?? '').toLowerCase();
+  const name = gem.name.en.trim();
+  const id = gem.id.toLowerCase();
+  if (id.includes('concoction') || /\bConcoction$/i.test(name)) return ['Ranger'];
+  if (/^Archon of Chayula$|^Into the Breach$/i.test(name) || id.includes('chayula')) return ['Monk'];
+  if (/^Ancestral Spirits$/i.test(name)) return ['Warrior'];
+  if (/^Apocalypse$/i.test(name)) return ['Druid'];
+
+  const weapons: string[] = [];
+  if (weapon.includes('talisman') || type === 'shapeshift' || tags.has('talisman') || tags.has('shapeshift')) weapons.push('Druid');
+  if (weapon.includes('mace') || weapon.includes('shield')) weapons.push('Warrior');
+  if (weapon.includes('quarterstaff') || (weapon === 'unarmed' && (cuttable || hasAttr)) || tags.has('quarterstaff')) weapons.push('Monk');
+  if (/\bbow\b/.test(weapon) || tags.has('bow')) weapons.push('Ranger');
+  if (weapon.includes('crossbow') || type === 'banner' || tags.has('crossbow') || tags.has('ammunition') || tags.has('grenade')) weapons.push('Mercenary');
+  if (weapon.includes('spear') || tags.has('spear')) weapons.push('Huntress');
+  if (weapons.length > 0) return ordered(weapons);
+
+  if (gem.category === 'support') {
+    const classes: string[] = [];
+    if (str > 0 || tags.has('strength') || (!hasAttr && gem.color === 'red')) classes.push('Warrior', 'Mercenary', 'Druid');
+    if (dex > 0 || tags.has('dexterity') || (!hasAttr && gem.color === 'green')) classes.push('Ranger', 'Huntress', 'Mercenary', 'Monk');
+    if (int > 0 || tags.has('intelligence') || (!hasAttr && gem.color === 'blue')) classes.push('Sorceress', 'Witch', 'Monk', 'Druid');
+    return classes.length ? ordered(classes) : all();
+  }
+  if (!cuttable && !hasAttr && gem.color === 'white') return [];
+  if (/^Firestorm$/i.test(name)) return ['Sorceress'];
+  if ((str > 0 && dex === 0 && int === 0) || type === 'warcry') return ['Warrior'];
+  if (str > 0 && dex > 0 && int === 0) return ['Mercenary'];
+  if (str === 0 && dex > 0 && int > 0) return ['Monk'];
+  if (str > 0 && dex === 0 && int > 0) {
+    if (str > int) return ['Warrior', 'Druid'];
+    return int > str ? ['Sorceress', 'Witch'] : ['Druid'];
+  }
+  if (str === 0 && dex > 0 && int === 0) {
+    if (/^Bloodhound's Mark$/i.test(name) || (tags.has('companion') && !/^Rhoa Mount$/i.test(name))) return ['Huntress'];
+    if (/^(?:Sniper's Mark|Voltaic Mark|Rhoa Mount|Alchemist's Boon)$/i.test(name)) return ['Ranger'];
+    return ['Ranger', 'Huntress'];
+  }
+  const elemental = tags.has('fire') || tags.has('cold') || tags.has('lightning');
+  if (str === 0 && dex === 0 && int > 0) {
+    if (type === 'minion' || tags.has('minion') || tags.has('chaos') || (tags.has('physical') && !elemental) || /^(?:Temporal Chains|Enfeeble|Blasphemy|Vulnerability)$/i.test(name)) return ['Witch'];
+    return elemental ? ['Sorceress'] : ['Sorceress', 'Witch'];
+  }
+  if (gem.color === 'red') return ['Warrior'];
+  if (gem.color === 'green') return tags.has('spear') || tags.has('melee') ? ['Huntress'] : ['Ranger', 'Huntress'];
+  if (gem.color === 'blue') {
+    if (tags.has('minion') || tags.has('chaos')) return ['Witch'];
+    return elemental ? ['Sorceress'] : ['Sorceress', 'Witch'];
+  }
+  return [];
 }
 
 export function gemMatchesClassFilter(
@@ -28,14 +158,30 @@ export function gemMatchesClassFilter(
   classFilter: GemClassFilterId,
   game?: GameId,
 ): boolean {
-  void game;
-  if (!classFilter || classFilter === 'all') return true;
-  return Boolean(gem.gemClasses?.includes(classFilter));
+  if (!classFilter || classFilter.toLowerCase() === 'all') return true;
+  return resolveEffectiveGemClasses(gem, game).some((id) => id.toLowerCase() === classFilter.toLowerCase());
 }
 
 export function resolveGemArchetypeBadge(gem: GemDefinition, locale: Locale): string | null {
-  void locale;
-  return gem.uncutTier ? `T${gem.uncutTier}` : null;
+  if (gem.game !== 'poe2') return null;
+  const tier = (gem.uncutTier ?? 0) > 0 ? `T${gem.uncutTier}` : null;
+  if (gem.category === 'support') return tier;
+  const classes = resolveEffectiveGemClasses(gem);
+  const weapon = (gem.weaponRequirements ?? '').toLowerCase();
+  const tags = new Set(gem.tags.map((tag) => tag.toLowerCase()));
+  const schools: Array<[boolean, LocalizedLabel]> = [
+    [weapon.includes('quarterstaff') || tags.has('quarterstaff'), ['细杖', 'Quarterstaff', '細杖']],
+    [weapon.includes('spear') || tags.has('spear'), ['长矛', 'Spear', '長矛']],
+    [weapon.includes('crossbow') || tags.has('crossbow'), ['十字弓', 'Crossbow', '十字弓']],
+    [/\bbow\b/.test(weapon) || tags.has('bow'), ['弓箭', 'Bow', '弓箭']],
+    [weapon.includes('mace'), ['重锤', 'Mace', '重錘']],
+    [weapon.includes('shield'), ['盾牌', 'Shield', '盾牌']],
+    [weapon.includes('talisman') || tags.has('talisman') || tags.has('shapeshift') || gem.gemType?.toLowerCase() === 'shapeshift' || (classes.length === 1 && classes[0] === 'Druid'), ['原始', 'Primal', '原始']],
+    [classes.length === 1 && classes[0] === 'Witch', ['秘术', 'Occult', '秘術']],
+    [classes.length === 1 && classes[0] === 'Sorceress', ['元素', 'Elemental', '元素']],
+  ];
+  const school = schools.find(([matches]) => matches)?.[1];
+  return [tier, school ? localized(school, locale) : null].filter(Boolean).join(' · ') || null;
 }
 
 const ZH_TAG_ALIASES: Record<string, string[]> = {
@@ -54,6 +200,22 @@ const ZH_TAG_ALIASES: Record<string, string[]> = {
   '诅咒': ['curse', 'hex', 'mark'],
   '近战': ['melee'],
   '弓': ['bow'],
+  '弓箭': ['bow'],
+  '十字弓': ['crossbow'],
+  '弩': ['crossbow'],
+  '榴弹': ['grenade'],
+  '弹药': ['ammunition'],
+  '细杖': ['quarterstaff'],
+  '节杖': ['quarterstaff'],
+  '长矛': ['spear'],
+  '枪矛': ['spear'],
+  '重锤': ['mace'],
+  '锤': ['mace'],
+  '护符': ['talisman'],
+  '变形': ['shapeshift'],
+  '战旗': ['banner'],
+  '印记': ['mark'],
+  '盾牌': ['shield'],
   '法杖': ['wand'],
   '范围': ['aoe', 'area'],
   '持续': ['duration', 'dot'],
@@ -92,6 +254,8 @@ function scoreGemMatch(
   tokens: string[],
   locale: Locale,
   preferActive: boolean,
+  game: GameId,
+  classes: string[],
 ): number | null {
   const en = gem.name.en.toLowerCase();
   const zh = gem.name.zh.toLowerCase();
@@ -99,7 +263,7 @@ function scoreGemMatch(
   const primary = localizeText(gem.name, locale).toLowerCase();
   const extraSynonyms = (GEM_SEARCH_SYNONYMS[gem.id] ?? []).map((s) => s.toLowerCase());
   const secondaries = [en, zh, zhTw, ...extraSynonyms].filter((s) => s && s !== primary);
-  const tagsLower = gem.tags.map((tag) => tag.toLowerCase());
+  const tagsLower = [...gem.tags, gem.weaponRequirements ?? '', gem.gemType ?? ''].map((tag) => tag.toLowerCase());
 
   if (tokens.length === 0) {
     // Unfiltered default order: optionally prioritize active skills first, then alphabetical/primary
@@ -111,7 +275,8 @@ function scoreGemMatch(
   let tokenScore = 0;
   for (const tok of tokens) {
     const candidates = expandToken(tok);
-    let bestTok = Infinity;
+    const classId = CLASS_ALIASES[game].get(toSimplifiedZh(tok));
+    let bestTok = classId && classes.some((id) => id.toLowerCase() === classId.toLowerCase()) ? 30 : Infinity;
     for (const c of candidates) {
       if (primary === c) bestTok = Math.min(bestTok, 0);
       else if (secondaries.some((s) => s === c)) bestTok = Math.min(bestTok, 2);
@@ -163,17 +328,23 @@ export function searchGemsCatalog(
   let totalActive = 0;
   let totalSupport = 0;
   let totalAcrossClasses = 0;
-  const classCounts: Record<string, number> = { all: 0 };
+  const activeGame = game ?? gems[0]?.game ?? 'poe1';
+  const classCounts: Record<string, number> = Object.fromEntries(
+    getGemClassFilterOptions(activeGame, locale).map(({ id }) => [id, 0]),
+  );
 
   for (const gem of gems) {
-    const score = scoreGemMatch(gem, rawQuery, tokens, locale, preferActive);
+    const gemGame = game ?? gem.game;
+    const classes = resolveEffectiveGemClasses(gem, gemGame);
+    let score = scoreGemMatch(gem, rawQuery, tokens, locale, preferActive, gemGame, classes);
     if (score === null) continue;
+    if (tokens.length === 0 && classFilter && classFilter.toLowerCase() !== 'all' && gemGame === 'poe2' && (gem.uncutTier ?? 0) > 0) score -= 1;
     const catMatches = category === 'all' || gem.category === category;
     if (catMatches) {
       totalAcrossClasses++;
       classCounts.all = (classCounts.all ?? 0) + 1;
-      for (const cls of gem.gemClasses ?? []) {
-        classCounts[cls] = (classCounts[cls] ?? 0) + 1;
+      for (const { id } of CLASS_DEFINITIONS[activeGame]) {
+        if (classes.some((cls) => cls.toLowerCase() === id.toLowerCase())) classCounts[id] = (classCounts[id] ?? 0) + 1;
       }
     }
     if (!gemMatchesClassFilter(gem, classFilter, game)) continue;
