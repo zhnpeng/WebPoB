@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.7.0",
+      "tag": "v0.7.0",
+      "commit": "fd9e9bb",
+      "deploymentId": "96178489-c0f3-4faf-9b0c-a4d348da5956",
+      "previewUrl": "https://96178489.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add build overview, verified build comparisons and candidate previews, official passive tree data and skill icons, improved desktop and mobile navigation, and fixes for Ward effective hit pool and cross-game regression checks.",
+      "status": "active",
+      "deployedAt": "2026-12-09T01:35:53.441Z"
+    },
+    {
       "version": "0.6.11",
       "tag": "v0.6.11",
       "commit": "b80846f",
@@ -11,7 +22,7 @@
       "previewUrl": "https://b4ffa4e1.webpob.pages.dev",
       "branch": "main",
       "notes": "Dual-game Timeless/Legion jewel overhaul: enforce Limited to: 1 Historic across PoE 1 & PoE 2 (excluding Vaal-bricked Rare bases), add PoE 2 Sacrifice of Flesh & Tribute calculations, fix PoE 1 Abyssal/Uhtred/legacy conqueror keystones, block conquest x radius/tattoo leaks, align PoE 2 Workshop Very Large radius & CN/TW localization, and add exhaustive trilingual contract & upstream PoB Oracle coverage.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-08T07:41:46.954Z"
     },
     {
@@ -476,5 +487,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-08T07:41:46.954Z"
+  "updatedAt": "2026-12-09T01:35:53.441Z"
 }
