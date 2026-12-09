@@ -5,6 +5,7 @@ import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
 import type { EquipmentPaperdollProps } from '../utils/itemIconContract';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
+import { formatItemCatalystQualityLine } from '../utils/rareWorkbench';
 import { ItemIcon } from './ItemIcon';
 
 const standardSlots = new Set<EquipmentSlotId>(['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Belt']);
@@ -55,6 +56,9 @@ export function buildPaperdollHoverPreviewModel(
   const chaosPair = weapon?.elementalDamage?.Chaos;
   const hasChaos = Boolean(chaosPair && (chaosPair[0] > 0 || chaosPair[1] > 0));
   const stats = [
+    item.quality > 0 ? `${uiText(locale, '品质', 'Quality', '品質')}: +${item.quality}%` : '',
+    item.catalyst && item.catalystQuality && item.catalystQuality > 0
+      ? formatItemCatalystQualityLine(item.catalyst, item.catalystQuality, locale) : '',
     armour?.armour ? `${uiText(locale, '护甲', 'Armour', '護甲')}: ${armour.armour}` : '',
     armour?.evasion ? `${uiText(locale, '闪避', 'Evasion', '閃避')}: ${armour.evasion}` : '',
     armour?.energyShield ? `${uiText(locale, '能量护盾', 'Energy Shield', '能量護盾')}: ${armour.energyShield}` : '',

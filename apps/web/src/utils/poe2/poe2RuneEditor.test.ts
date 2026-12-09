@@ -16,6 +16,7 @@ import {
   removePoe2RuneFromItem,
   replacePoe2RuneOnItem,
   resolvePoe2RuneEffectForItem,
+  resolveCanonicalPoe2RuneName,
 } from './poe2RuneEditor';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,85 @@ beforeAll(() => {
 });
 
 describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
+  const body: Item = { id: 'synthetic-body', name: 'Synthetic Body', baseName: 'Synthetic Armour', rarity: 'RARE', slotType: 'Body Armour', quality: 0, implicits: [], explicits: [] };
+
+  it.each([
+    ['完美钢铁符文', 'Perfect Iron Rune'], ['完美鋼鐵符文', 'Perfect Iron Rune'],
+    ['进阶钢铁符文', 'Greater Iron Rune'], ['高階鋼鐵符文', 'Greater Iron Rune'],
+    ['次级钢铁符文', 'Lesser Iron Rune'], ['塔卡提的灵魂核心', 'Soul Core of Tacati'],
+    ['塔卡提之灵魂之核', 'Soul Core of Tacati'], ['塔卡提魂核', 'Soul Core of Tacati'],
+    ['塔卡提的魂核', 'Soul Core of Tacati'],
+    ['高级寒冰符文', 'Greater Glacial Rune'], ['强效暴风符文', 'Greater Storm Rune'],
+    ['初阶肉体符文', 'Lesser Body Rune'], ['弱效心灵符文', 'Lesser Mind Rune'],
+    ['无瑕灵感符文', 'Perfect Inspiration Rune'], ['极致巨石符文', 'Perfect Stone Rune'],
+    ['视觉符文', 'Vision Rune'], ['远见符文', 'Vision Rune'], ['回火符文', 'Tempered Rune'],
+    ['淬炼符文', 'Tempered Rune'], ['娴熟符文', 'Adept Rune'], ['坚毅符文', 'Resolve Rune'],
+    ['决心符文', 'Resolve Rune'], ['强壮符文', 'Robust Rune'], ['护盾符文', 'Ward Rune'],
+  ])('resolves imported name %s as %s', (name, canonical) => {
+    expect(resolveCanonicalPoe2RuneName(name, poe2RunesDataset)).toBe(canonical);
+    expect(getLocalizedPoe2RuneName(name, 'en')).toBe(canonical);
+    expect(resolvePoe2RuneEffectForItem(name, 'Body Armour', body, poe2RunesDataset))
+      .toEqual(resolvePoe2RuneEffectForItem(canonical, 'Body Armour', body, poe2RunesDataset));
+  });
+
+  it('resolves Perfect Iron effects offline and canonicalizes item and raw headers', () => {
+    // An empty explicit catalog selects the built-in fallback even when the global dataset is loaded.
+    const emptyDataset = { ...poe2RunesDataset, runes: {} };
+    expect(resolvePoe2RuneEffectForItem('完美钢铁符文', 'Body Armour', body, emptyDataset)).toMatchObject({
+      name: 'Perfect Iron Rune', lines: ['20% increased Armour, Evasion and Energy Shield'],
+      bonded: ['+20 to maximum Life', '+20 to maximum Mana'],
+    });
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      expect(getLocalizedPoe2RuneName('完美钢铁符文', locale)).toBe(locale === 'en' ? 'Perfect Iron Rune' : locale === 'zh-CN' ? '完美钢铁符文' : '完美鋼鐵符文');
+    }
+    const updated = applyPoe2RunesToItem({ ...body, rawText: 'Rarity: RARE\nSynthetic Body\nSynthetic Armour\nImplicits: 0' }, 'Body Armour', [' 完美鋼鐵符文 ', '进阶钢铁符文'], poe2RunesDataset);
+    expect(updated.runes).toEqual(['Perfect Iron Rune', 'Greater Iron Rune']);
+    expect(updated.rawText).toContain('Rune: Perfect Iron Rune\nRune: Greater Iron Rune');
+    expect(getLocalizedPoe2RuneName('Ancient Rune of Leadership', 'zh-TW')).toContain('遠古');
+    expect(resolveCanonicalPoe2RuneName(' Future Rune ', poe2RunesDataset)).toBe('Future Rune');
+    expect(resolvePoe2RuneEffectForItem('__proto__', 'Body Armour', body, poe2RunesDataset)).toBeNull();
+  });
+
+  it('uses the Perfect Iron fallback with no loaded dataset', () => {
+    registerPoe2RunesData(null);
+    try {
+      for (const name of ['Perfect Iron Rune', '完美钢铁符文', '完美鋼鐵符文']) {
+        expect(resolvePoe2RuneEffectForItem(name, 'Body Armour', body, null)).toMatchObject({
+          name: 'Perfect Iron Rune', lines: ['20% increased Armour, Evasion and Energy Shield'],
+          bonded: ['+20 to maximum Life', '+20 to maximum Mana'],
+        });
+      }
+    } finally {
+      registerPoe2RunesData(poe2RunesDataset);
+    }
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('round-trips every one of the 305 catalog names and effects in %s', (locale) => {
+    const names = Object.keys(poe2RunesDataset.runes!);
+    expect(names).toHaveLength(305);
+    const slots = ['Body Armour', 'Helmet', 'Gloves', 'Boots', 'Weapon 1', 'Weapon 2'];
+    const bases = ['Synthetic Armour', 'Wand', 'Staff', 'Sceptre', 'Shield', 'Buckler', 'Focus', 'Bow', 'Crossbow', 'Quarterstaff', 'Spear', 'Talisman', 'Flail', 'One Hand Mace', 'Two Hand Mace'];
+    for (const name of names) {
+      const localized = getLocalizedPoe2RuneName(name, locale);
+      expect(resolveCanonicalPoe2RuneName(localized, poe2RunesDataset), localized).toBe(name);
+      let checked = false;
+      for (const slot of slots) {
+        for (const baseName of bases) {
+          const target: Item = { ...body, baseName, ...(baseName === 'Two Hand Mace' ? {
+            weaponStats: { physicalMin: 10, physicalMax: 20, attacksPerSecond: 1, critChance: 5, weaponType: 'Mace', twoHanded: true },
+          } : {}) };
+          const expected = resolvePoe2RuneEffectForItem(name, slot, target, poe2RunesDataset);
+          if (!expected) continue;
+          expect(resolvePoe2RuneEffectForItem(localized, slot, target, poe2RunesDataset), localized).toEqual(expected);
+          checked = true;
+          break;
+        }
+        if (checked) break;
+      }
+      expect(checked, `${name} has a resolvable slot`).toBe(true);
+    }
+  });
+
   it('supports adding, replacing, and removing runes with live @webpob/calc stat updates and PoB code round-trip', () => {
     const rawSample = getSampleBuild('poe2');
     const bodyId = rawSample.equipped['Body Armour']!;

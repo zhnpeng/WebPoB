@@ -1,6 +1,6 @@
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
-import { getBaseItemStats, getPoe2RunesData } from '@webpob/data';
-import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
+import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { localizeStatLine, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 
 export type Poe2RuneCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
 export type Poe2RuneKind = 'Rune' | 'SoulCore' | 'Idol' | 'AbyssalEye' | 'CongealedMist';
@@ -88,6 +88,12 @@ const FALLBACK_POE2_RUNES: Readonly<Record<string, Record<string, DatasetRuneSub
     wand: { type: 'Rune', lines: ['30% increased Spell Damage'], levelReq: 30 },
     staff: { type: 'Rune', lines: ['30% increased Spell Damage'], levelReq: 30 },
     weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['18% increased Physical Damage'], levelReq: 30 },
+  },
+  'Perfect Iron Rune': {
+    armour: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['20% increased Armour, Evasion and Energy Shield'], bonded: ['+20 to maximum Life', '+20 to maximum Mana'], levelReq: 50 },
+    wand: { type: 'Rune', lines: ['35% increased Spell Damage'], bonded: ['Break Armour on Critical Hit with Spells equal to 12% of Physical Damage dealt'], levelReq: 50 },
+    staff: { type: 'Rune', lines: ['35% increased Spell Damage'], bonded: ['Break Armour on Critical Hit with Spells equal to 12% of Physical Damage dealt'], levelReq: 50 },
+    weapon: { type: 'Rune', localMod: true, isLocalBaked: true, lines: ['20% increased Physical Damage'], bonded: ['20% increased effect of Fully Broken Armour'], levelReq: 50 },
   },
   'Body Rune': {
     armour: { type: 'Rune', lines: ['+45 to maximum Life'], levelReq: 15 },
@@ -466,11 +472,12 @@ function toZhCnRuneName(canonical: string): string {
   return canonical;
 }
 
-export function getLocalizedPoe2RuneName(canonicalName: string, locale: Locale): string {
+export function getLocalizedPoe2RuneName(runeName: string, locale: Locale): string {
+  const canonicalName = resolveCanonicalPoe2RuneName(runeName);
   if (locale === 'en') return canonicalName;
   const zhCn = toZhCnRuneName(canonicalName);
   if (locale === 'zh-TW') {
-    return toTraditionalZh(zhCn);
+    return toTraditionalZh(zhCn).replace(/远/g, '遠');
   }
   return zhCn;
 }
@@ -696,6 +703,33 @@ function normalizeRuneKind(rawType?: string, name?: string): Poe2RuneKind {
   return 'Rune';
 }
 
+function normalizeCjkRuneName(name: string): string {
+  return toSimplifiedZh(name).replace(/遠/g, '远')
+    .replace(/^(?:进阶|高级|强效)/, '高阶')
+    .replace(/^(?:初阶|次级|弱效)/, '低阶')
+    .replace(/^(?:无瑕|极致)/, '完美')
+    .replace(/(?:之|的)?(?:灵魂之核|魂核)$/, '的灵魂核心')
+    .replace(/之灵魂核心$/, '的灵魂核心')
+    .replace(/寒冰符文/g, '冰川符文').replace(/暴风符文/g, '风暴符文')
+    .replace(/(?:躯体|肉体)符文/g, '身躯符文').replace(/心灵符文/g, '心智符文')
+    .replace(/灵感符文/g, '启迪符文').replace(/巨石符文/g, '岩石符文')
+    .replace(/(?:视觉|远见)符文/g, '视野符文').replace(/(?:淬炼|回火)符文/g, '淬火符文')
+    .replace(/娴熟符文/g, '灵巧符文').replace(/(?:坚毅|决心)符文/g, '意志符文')
+    .replace(/强壮符文/g, '强健符文').replace(/护盾符文/g, '结界符文');
+}
+
+export function resolveCanonicalPoe2RuneName(runeName: string, dataset?: Poe2RunesDataset | null): string {
+  const trimmed = runeName.trim();
+  const catalog = getRuneCatalogMap(dataset);
+  const names = Object.keys(catalog);
+  const findEnglish = (name: string) => Object.hasOwn(catalog, name)
+    ? name : names.find((key) => key.toLowerCase() === name.toLowerCase());
+  const direct = findEnglish(trimmed) ?? findEnglish(resolvePoe2RuneNameToEn(trimmed));
+  if (direct) return direct;
+  const normalized = normalizeCjkRuneName(trimmed);
+  return names.find((key) => normalizeCjkRuneName(toZhCnRuneName(key)) === normalized) ?? trimmed;
+}
+
 export function resolvePoe2RuneEffectForItem(
   runeName: string,
   slot: EquipmentSlotId | string,
@@ -703,18 +737,8 @@ export function resolvePoe2RuneEffectForItem(
   dataset?: Poe2RunesDataset | null,
 ): Poe2RuneCandidate | null {
   const catalog = getRuneCatalogMap(dataset);
-  const targetLower = runeName.trim().toLowerCase();
-  let canonicalName = runeName.trim();
-  let slotEntries: Record<string, DatasetRuneSubEntry> | undefined = catalog[canonicalName];
-  if (!slotEntries) {
-    for (const [k, v] of Object.entries(catalog)) {
-      if (k.trim().toLowerCase() === targetLower) {
-        canonicalName = k;
-        slotEntries = v;
-        break;
-      }
-    }
-  }
+  const canonicalName = resolveCanonicalPoe2RuneName(runeName, dataset);
+  const slotEntries = Object.hasOwn(catalog, canonicalName) ? catalog[canonicalName] : undefined;
   if (!slotEntries) return null;
 
   const candidateKeys = resolvePoe2RuneCandidateKeys(slot, item);
@@ -728,7 +752,7 @@ export function resolvePoe2RuneEffectForItem(
     return {
       name: canonicalName,
       nameZh: zhCn,
-      nameZhTw: toTraditionalZh(zhCn),
+      nameZhTw: toTraditionalZh(zhCn).replace(/远/g, '遠'),
       kind: normalizeRuneKind(sub.type, canonicalName),
       slotKey: key,
       lines,
@@ -769,7 +793,7 @@ export function listPoe2RunesForItem(
     results.push({
       name: canonicalName,
       nameZh: zhCn,
-      nameZhTw: toTraditionalZh(zhCn),
+      nameZhTw: toTraditionalZh(zhCn).replace(/远/g, '遠'),
       kind: normalizeRuneKind(matchedSub.type, canonicalName),
       slotKey: matchedKey,
       lines: Array.isArray(matchedSub.lines) ? matchedSub.lines.filter(Boolean) : [],
@@ -837,7 +861,7 @@ export function applyPoe2RunesToItem(
   dataset?: Poe2RunesDataset | null,
 ): Item {
   const nextRunes = nextRunesRaw
-    .map((r) => r.trim())
+    .map((r) => resolveCanonicalPoe2RuneName(r, dataset))
     .filter((r) => Boolean(r) && !/^none$/i.test(r));
 
   const prevRunes = getItemPoe2Runes(item);
