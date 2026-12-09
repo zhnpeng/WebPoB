@@ -31,6 +31,41 @@ export interface TreeNodeSpriteManifest {
 }
 
 export type NodeVisualState = 'allocated' | 'canAllocate' | 'unallocated';
+export type AttributeChoice = 'str' | 'dex' | 'int';
+
+type AttributeNodes = Record<number, Pick<PassiveNode, 'id' | 'kind' | 'stats'>>;
+const emptyAttributeIcons: Partial<Record<AttributeChoice, string>> = {};
+const attributeIconCache = new WeakMap<TreeNodeSpriteManifest, {
+  nodes?: AttributeNodes;
+  icons: Partial<Record<AttributeChoice, string>>;
+}>();
+
+export function resolvePoe2AttributeChoiceIconIds(
+  manifest: TreeNodeSpriteManifest | null,
+  nodes?: AttributeNodes,
+): Partial<Record<AttributeChoice, string>> {
+  if (!manifest || manifest.game !== 'poe2') return emptyAttributeIcons;
+  const cached = attributeIconCache.get(manifest);
+  if (cached && (!nodes || cached.nodes === nodes)) return cached.icons;
+  const icons: Partial<Record<AttributeChoice, string>> = {};
+  const choices = { Strength: 'str', Dexterity: 'dex', Intelligence: 'int' } as const;
+  if (nodes) {
+    for (const node of Object.values(nodes)) {
+      if (node.kind !== 'small' || node.stats.length !== 1) continue;
+      const stat = node.stats[0]!.trim();
+      const icon = manifest.nodeIcons[String(node.id)];
+      if (!icon || !manifest.activeIcons[icon]) continue;
+      for (const [name, choice] of Object.entries(choices)) {
+        if (new RegExp(`^\\+\\d+\\s+to\\s+${name}$`, 'i').test(stat)) icons[choice] ??= icon;
+      }
+    }
+  }
+  for (const [choice, icon] of Object.entries({ str: '557', dex: '555', int: '556' }) as [AttributeChoice, string][]) {
+    if (!icons[choice] && manifest.activeIcons[icon]) icons[choice] = icon;
+  }
+  attributeIconCache.set(manifest, { nodes, icons });
+  return icons;
+}
 
 export interface SpriteDrawSlice {
   image: HTMLImageElement;
@@ -229,6 +264,8 @@ export function resolveNodeSpriteDrawPlan(params: {
   state: NodeVisualState;
   /** Replaced passives have effective art unavailable in the base-tree catalog. */
   replaced?: boolean;
+  attributeChoice?: AttributeChoice;
+  treeNodes?: AttributeNodes;
   masteryConnected?: boolean;
   socketedJewel?: Pick<Item, 'name' | 'baseName'> | null;
   onSheetReady?: () => void;
@@ -262,7 +299,9 @@ export function resolveNodeSpriteDrawPlan(params: {
     return { frame, jewel, ...scales };
   }
 
-  const iconId = manifest.nodeIcons[String(node.id)];
+  const iconId = (manifest.game === 'poe2' && params.attributeChoice
+    ? resolvePoe2AttributeChoiceIconIds(manifest, params.treeNodes)[params.attributeChoice]
+    : undefined) ?? manifest.nodeIcons[String(node.id)];
   const iconRect =
     iconId !== undefined
       ? state === 'allocated'
