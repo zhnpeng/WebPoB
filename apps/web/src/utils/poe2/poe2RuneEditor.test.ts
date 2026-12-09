@@ -332,9 +332,9 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
       expect(resolveItemEffectiveStats(reimportedBody, 'poe2').armourStats?.evasion).toBe(
         liveStats.armourStats?.evasion,
       );
-      const calcBefore = calculateBuild(buildBeforeEdit, { poe2RunesDataset });
-      const calcLive = calculateBuild(buildLiveReplaced, { poe2RunesDataset });
-      const calcRoundTripped = calculateBuild(roundTripped, { poe2RunesDataset });
+      const calcBefore = calculateBuild(buildBeforeEdit);
+      const calcLive = calculateBuild(buildLiveReplaced);
+      const calcRoundTripped = calculateBuild(roundTripped);
       expect(calcRoundTripped.defence.evasion).toBe(calcLive.defence.evasion);
       expect(calcLive.defence.evasion).toBeLessThan(calcBefore.defence.evasion);
       expect(calcRoundTripped.defence.fireResist + calcRoundTripped.defence.fireResistOvercap).toBe(
