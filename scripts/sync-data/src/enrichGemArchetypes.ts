@@ -76,6 +76,10 @@ export function classifyPoe1GemClasses(input: GemArchetypeInput): string[] {
   return POE1_CLASS_IDS.filter((id) => out.has(id));
 }
 
+export function hasAffirmativeTalismanRequirement(weaponReq: string): boolean {
+  return /(?:^|[\s,])talisman\b/i.test(weaponReq);
+}
+
 export function classifyPoe2GemClasses(input: GemArchetypeInput): string[] {
   const [str, dex, int] = input.attr ?? [0, 0, 0];
   const hasAttr = str > 0 || dex > 0 || int > 0;
@@ -98,7 +102,7 @@ export function classifyPoe2GemClasses(input: GemArchetypeInput): string[] {
   // Weapon / explicit family match (applies to cuttable gems, attributed gems, or non-white gems)
   if (isCuttable || hasAttr || input.cat === 'support' || input.color !== 'white') {
     const weaponMatched = new Set<string>();
-    if (wreq.includes('talisman') || gtype === 'shapeshift' || tagSet.has('talisman') || tagSet.has('shapeshift')) {
+    if (hasAffirmativeTalismanRequirement(wreq) || gtype === 'shapeshift' || tagSet.has('talisman') || tagSet.has('shapeshift')) {
       weaponMatched.add('Druid');
     }
     if (wreq.includes('mace') || wreq.includes('shield')) {
@@ -248,6 +252,20 @@ function normalizeGemKey(name: string): string {
   return name.toLowerCase().trim().replace(/\s+support$/i, '');
 }
 
+export function extractSkillIconsFromLua(txt: string): Map<string, string> {
+  const icons = new Map<string, string>();
+  const blockRe = /^skills\["([^"]+)"\]\s*=\s*\{([\s\S]*?)^\}/gm;
+  let m: RegExpExecArray | null;
+  while ((m = blockRe.exec(txt)) !== null) {
+    const skillId = m[1]!;
+    const body = m[2] ?? '';
+    const iconMatch = /^\ticon\s*=\s*"([^"]*)"/m.exec(body);
+    const iconBase = (iconMatch?.[1] ?? '').split('/').pop() ?? '';
+    if (iconBase) icons.set(skillId, iconBase);
+  }
+  return icons;
+}
+
 function loadPoe2SkillIcons(pob2Dir: string): Map<string, string> {
   const icons = new Map<string, string>();
   const skillsDir = path.join(pob2Dir, 'src/Data/Skills');
@@ -255,12 +273,8 @@ function loadPoe2SkillIcons(pob2Dir: string): Map<string, string> {
   for (const file of ['act_int.lua', 'act_dex.lua', 'act_str.lua', 'minion.lua', 'other.lua']) {
     const full = path.join(skillsDir, file);
     if (!fs.existsSync(full)) continue;
-    const txt = fs.readFileSync(full, 'utf8');
-    const re = /skills\["([^"]+)"\]\s*=\s*\{[\s\S]*?\n\ticon\s*=\s*"([^"]*)"/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(txt)) !== null) {
-      const iconBase = (m[2] ?? '').split('/').pop() ?? '';
-      if (iconBase) icons.set(m[1]!, iconBase);
+    for (const [skillId, iconBase] of extractSkillIconsFromLua(fs.readFileSync(full, 'utf8'))) {
+      icons.set(skillId, iconBase);
     }
   }
   return icons;
@@ -377,8 +391,7 @@ export function enrichGemsFileFromUpstream(params: {
     else delete gem.gtype;
     if (wreq) gem.wreq = wreq;
     else delete gem.wreq;
-    if (cls.length > 0) gem.cls = cls;
-    else delete gem.cls;
+    gem.cls = cls;
   }
 
   fs.writeFileSync(gemsJsonPath, JSON.stringify(payload), 'utf8');

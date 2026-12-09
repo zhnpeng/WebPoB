@@ -177,15 +177,21 @@ describe('class options and deterministic fallback', () => {
     expect(classIds.poe2.filter((id) => gemMatchesClassFilter(gem, id))).toEqual(expected);
   });
 
-  it('keeps unattributed white active skills out of class tabs and shares white supports', () => {
+  it('keeps unattributed white active skills out of class tabs, rejects negated non-Talisman, and shares white supports', () => {
     const white = { ...makeGem('proc', 'Item Proc', '物品技能'), color: 'white' as const };
     expect(classIds.poe2.filter((id) => gemMatchesClassFilter(white, id))).toEqual([]);
+    expect(classIds.poe2.filter((id) => gemMatchesClassFilter({ ...white, weaponRequirements: 'Quarterstaff' }, id))).toEqual([]);
+    expect(classIds.poe2.filter((id) => gemMatchesClassFilter({ ...white, weaponRequirements: 'Any non-Talisman Melee Martial Weapon' }, id))).toEqual([]);
+    expect(resolveGemArchetypeBadge({ ...white, weaponRequirements: 'Quarterstaff' }, 'en')).toBeNull();
+    expect(resolveGemArchetypeBadge({ ...white, weaponRequirements: 'Any non-Talisman Martial Weapon' }, 'en')).toBeNull();
+    expect(gemMatchesClassFilter({ ...white, uncutTier: 1, weaponRequirements: 'Spear' }, 'Huntress')).toBe(true);
+    expect(gemMatchesClassFilter({ ...white, uncutTier: 1, attrWeights: [100, 0, 0], weaponRequirements: 'Any non-Talisman Martial Weapon' }, 'Druid')).toBe(false);
+    expect(gemMatchesClassFilter({ ...white, uncutTier: 1, attrWeights: [100, 0, 0], weaponRequirements: 'Any non-Talisman Martial Weapon' }, 'Warrior')).toBe(true);
     expect(classIds.poe1.filter((id) => gemMatchesClassFilter({ ...white, game: 'poe1' }, id))).toEqual(['Scion']);
     for (const game of games) {
       const support = { ...white, game, category: 'support' as const };
       expect(classIds[game].every((id) => gemMatchesClassFilter(support, id))).toBe(true);
     }
-    expect(gemMatchesClassFilter({ ...white, weaponRequirements: 'Spear' }, 'Huntress')).toBe(true);
   });
 
   it.each(games)('searches the unhydrated curated %s catalog by class', (game) => {
@@ -288,6 +294,31 @@ describe('hydrated official gem catalogs', () => {
       const result = searchGemsCatalog(gems, '', { game, classFilter: id });
       expect(result.totalActive, `${game} ${id} active`).toBeGreaterThan(0);
       expect(result.totalSupport, `${game} ${id} support`).toBeGreaterThan(0);
+    }
+  });
+
+  it('aligns block-scoped PoE 2 SkillIcons ascendancies and Tier-0 non-Talisman weapon exclusions across hydration and fallback', () => {
+    const hydratedPoe2 = catalog('poe2');
+    for (const [name, expected] of [
+      ['Demon Form', ['Witch']],
+      ['Summon Infernal Hound', ['Witch']],
+      ['Unbound Avatar', ['Monk']],
+      ['Blink', ['Sorceress']],
+      ['Crushing Fear', []],
+      ['Hollow Resonance', []],
+      ['Temper Weapon', []],
+      ['Voltaic Barrier', []],
+    ] as const) {
+      const gem = hydratedPoe2.find((entry) => entry.name.en === name)!;
+      expect(gem, name).toBeDefined();
+      expect(classIds.poe2.filter((id) => gemMatchesClassFilter(gem, id)), name).toEqual(expected);
+      for (const cls of expected) {
+        expect(searchGemsCatalog(hydratedPoe2, name, { game: 'poe2', classFilter: cls, locale: 'en' }).items.some((g) => g.name.en === name), `${name} in ${cls}`).toBe(true);
+      }
+      if (expected.length === 0) {
+        expect(resolveGemArchetypeBadge(gem, 'en'), `${name} badge`).toBeNull();
+        expect(classIds.poe2.filter((id) => gemMatchesClassFilter({ ...gem, gemClasses: undefined }, id)), `${name} fallback`).toEqual([]);
+      }
     }
   });
 

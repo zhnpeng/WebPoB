@@ -71,6 +71,10 @@ export function getGemClassFilterOptions(game: GameId, locale: Locale): GemClass
   ];
 }
 
+function hasAffirmativeTalismanRequirement(weaponReq: string): boolean {
+  return /(?:^|[\s,])talisman\b/i.test(weaponReq);
+}
+
 /** Mirrors sync-data/enrichGemArchetypes for curated gems without hydrated class metadata. */
 function resolveEffectiveGemClasses(gem: GemDefinition, game: GameId = gem.game): string[] {
   if (gem.gemClasses !== undefined) return gem.gemClasses;
@@ -96,8 +100,6 @@ function resolveEffectiveGemClasses(gem: GemDefinition, game: GameId = gem.game)
     return ordered(classes);
   }
 
-  // Missing classes are intentional for these official Tier-0 item/monster procs.
-  if (gem.category === 'active' && gem.color === 'white' && !gem.uncutTier && !gem.attrWeights && !gem.weaponRequirements) return [];
   const hasAttr = str > 0 || dex > 0 || int > 0;
   const cuttable = (gem.uncutTier ?? 0) > 0;
   const weapon = (gem.weaponRequirements ?? '').toLowerCase();
@@ -109,14 +111,16 @@ function resolveEffectiveGemClasses(gem: GemDefinition, game: GameId = gem.game)
   if (/^Ancestral Spirits$/i.test(name)) return ['Warrior'];
   if (/^Apocalypse$/i.test(name)) return ['Druid'];
 
-  const weapons: string[] = [];
-  if (weapon.includes('talisman') || type === 'shapeshift' || tags.has('talisman') || tags.has('shapeshift')) weapons.push('Druid');
-  if (weapon.includes('mace') || weapon.includes('shield')) weapons.push('Warrior');
-  if (weapon.includes('quarterstaff') || (weapon === 'unarmed' && (cuttable || hasAttr)) || tags.has('quarterstaff')) weapons.push('Monk');
-  if (/\bbow\b/.test(weapon) || tags.has('bow')) weapons.push('Ranger');
-  if (weapon.includes('crossbow') || type === 'banner' || tags.has('crossbow') || tags.has('ammunition') || tags.has('grenade')) weapons.push('Mercenary');
-  if (weapon.includes('spear') || tags.has('spear')) weapons.push('Huntress');
-  if (weapons.length > 0) return ordered(weapons);
+  if (cuttable || hasAttr || gem.category === 'support' || gem.color !== 'white') {
+    const weapons: string[] = [];
+    if (hasAffirmativeTalismanRequirement(weapon) || type === 'shapeshift' || tags.has('talisman') || tags.has('shapeshift')) weapons.push('Druid');
+    if (weapon.includes('mace') || weapon.includes('shield')) weapons.push('Warrior');
+    if (weapon.includes('quarterstaff') || (weapon === 'unarmed' && (cuttable || hasAttr)) || tags.has('quarterstaff')) weapons.push('Monk');
+    if (/\bbow\b/.test(weapon) || tags.has('bow')) weapons.push('Ranger');
+    if (weapon.includes('crossbow') || type === 'banner' || tags.has('crossbow') || tags.has('ammunition') || tags.has('grenade')) weapons.push('Mercenary');
+    if (weapon.includes('spear') || tags.has('spear')) weapons.push('Huntress');
+    if (weapons.length > 0) return ordered(weapons);
+  }
 
   if (gem.category === 'support') {
     const classes: string[] = [];
@@ -167,6 +171,7 @@ export function resolveGemArchetypeBadge(gem: GemDefinition, locale: Locale): st
   const tier = (gem.uncutTier ?? 0) > 0 ? `T${gem.uncutTier}` : null;
   if (gem.category === 'support') return tier;
   const classes = resolveEffectiveGemClasses(gem);
+  if (!tier && classes.length === 0) return null;
   const weapon = (gem.weaponRequirements ?? '').toLowerCase();
   const tags = new Set(gem.tags.map((tag) => tag.toLowerCase()));
   const schools: Array<[boolean, LocalizedLabel]> = [
@@ -176,7 +181,7 @@ export function resolveGemArchetypeBadge(gem: GemDefinition, locale: Locale): st
     [/\bbow\b/.test(weapon) || tags.has('bow'), ['弓箭', 'Bow', '弓箭']],
     [weapon.includes('mace'), ['重锤', 'Mace', '重錘']],
     [weapon.includes('shield'), ['盾牌', 'Shield', '盾牌']],
-    [weapon.includes('talisman') || tags.has('talisman') || tags.has('shapeshift') || gem.gemType?.toLowerCase() === 'shapeshift' || (classes.length === 1 && classes[0] === 'Druid'), ['原始', 'Primal', '原始']],
+    [hasAffirmativeTalismanRequirement(weapon) || tags.has('talisman') || tags.has('shapeshift') || gem.gemType?.toLowerCase() === 'shapeshift' || (classes.length === 1 && classes[0] === 'Druid'), ['原始', 'Primal', '原始']],
     [classes.length === 1 && classes[0] === 'Witch', ['秘术', 'Occult', '秘術']],
     [classes.length === 1 && classes[0] === 'Sorceress', ['元素', 'Elemental', '元素']],
   ];
