@@ -60,11 +60,31 @@ describe('gem export alignment (PoE 1 + PoE 2)', () => {
       }
       for (const locale of ['zh', 'zhTw'] as const) {
         const text = gem?.description?.[locale];
-        if (text) expect(text, `${compact.id}:${locale}`).toMatch(/[\u4e00-\u9fff]/);
+        if (text) {
+          expect(text, `${compact.id}:${locale}`).toMatch(/[\u4e00-\u9fff]/);
+          expect(text, `${compact.id}:${locale}`).not.toMatch(/[|\[\]<>]/);
+          expect(text, `${compact.id}:${locale}`).not.toMatch(/[A-Za-z]{2,}/);
+        }
       }
       if (compact.reqLv) {
         expect(gem?.reqLevels).toEqual(compact.reqLv);
         expect(compact.reqLv.every((level) => Number.isFinite(level) && level >= 0)).toBe(true);
+      }
+    }
+  });
+
+  it('repairs all four malformed official PoE 2 descriptions without dropping translations', () => {
+    for (const [name, cn, tw] of [
+      ['Crazed Minions', '的召唤技能', '的召喚技能'],
+      ['Frost Darts', '投射物', '投射物'],
+      ['Herald of Blood', '失血', '失血'],
+      ['Reinforced Totems II', '。', '。'],
+    ]) {
+      const gem = findGem(poe2GemsPayload, name!);
+      expect(gem?.descZh, name).toContain(cn);
+      expect(gem?.descZhTw, name).toContain(tw);
+      for (const text of [gem?.descZh, gem?.descZhTw]) {
+        expect(text, name).not.toMatch(/[|\[\]<>]|[A-Za-z]{2,}|。\./);
       }
     }
   });

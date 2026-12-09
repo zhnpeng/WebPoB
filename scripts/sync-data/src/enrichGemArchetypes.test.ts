@@ -10,10 +10,25 @@ import {
   hasAffirmativeTalismanRequirement,
   indexLocalizedGemDescriptions,
   simplifyGemDescription,
+  sanitizeChineseGemDescription,
   stripGemDescriptionMarkup,
 } from './enrichGemArchetypes.js';
 
 describe('enrichGemArchetypes upstream extraction & classification guards', () => {
+  it.each(['zh-CN', 'zh-TW'] as const)('repairs malformed official description markup in %s', locale => {
+    expect(sanitizeChineseGemDescription('[BloodLoss|失血影響。', locale)).toBe('失血影響。');
+    expect(sanitizeChineseGemDescription('Projectiles|投射物擊中敵人。', locale)).toBe('投射物擊中敵人。');
+    expect(sanitizeChineseGemDescription('召唤物的[Minions]技能', locale)).toBe(locale === 'zh-CN' ? '召唤物的召唤技能' : '召唤物的召喚技能');
+    expect(sanitizeChineseGemDescription('强化[Minions]。].', locale)).toBe(locale === 'zh-CN' ? '强化召唤生物。' : '强化召喚物。');
+    expect(sanitizeChineseGemDescription('[Fire|火焰]傷害！] [失血', locale)).toBe('火焰傷害！ 失血');
+  });
+
+  it.each(['zh-CN', 'zh-TW'] as const)('rejects untranslated and residual malformed descriptions in %s', locale => {
+    for (const raw of ['Untranslated description', '造成 Fire 傷害', '召喚[UnknownKeyword]技能', '失血|傷害', '傷害<broken', '傷害>']) {
+      expect(sanitizeChineseGemDescription(raw, locale), raw).toBeUndefined();
+    }
+  });
+
   it('strips link and rich-text markup and normalizes multiline descriptions', () => {
     expect(stripGemDescriptionMarkup(' [Gain|獲得] [Fire|火焰]\r\n <italic>{[狂怒]}  <b>[Rage]</b> '))
       .toBe('獲得 火焰 狂怒 Rage');
