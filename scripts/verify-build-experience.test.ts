@@ -65,13 +65,21 @@ describe('experience scenario URL import readiness', () => {
 
   it('fails at the original deadline when the requested import never replaces the restored build', async () => {
     vi.useFakeTimers();
-    const evaluate = vi.fn(async (expression: string) => runInNewContext(expression, {
-      window: { __WEBPOB_STATE__: () => imported },
-    }));
+    const started = Date.now();
+    const polledAt: number[] = [];
+    const evaluate = vi.fn(async (expression: string) => {
+      polledAt.push(Date.now() - started);
+      return runInNewContext(expression, {
+        window: { __WEBPOB_STATE__: () => imported },
+      });
+    });
     const pending = waitForExperienceBuild({ cdp: { evaluate }, expectedBuild, previousBuildId: imported.build.id });
     const rejected = expect(pending).rejects.toThrow('Timed out: imported scenario build poe2 en');
     await vi.runAllTimersAsync();
     await rejected;
-    expect(evaluate).toHaveBeenCalledTimes(300);
+    expect(polledAt.slice(0, 5)).toEqual([0, 20, 60, 140, 220]);
+    expect(polledAt.slice(3).every((time, index) => time - polledAt[index + 2] === 80)).toBe(true);
+    expect(polledAt.at(-1)).toBeLessThan(30000);
+    expect(Date.now() - started).toBe(30000);
   });
 });
