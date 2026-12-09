@@ -31,6 +31,9 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
           { id: 'charm-one', inventoryId: 'Charms', x: 0, baseType: 'Thawing Charm' },
           { id: 'charm-two', inventoryId: 'Charm', x: 1, baseType: 'Grounding Charm' },
           { id: 'charm-three', inventoryId: 'Flask', x: 4, baseType: 'Dousing Charm' },
+          { id: 'charm-four', inventoryId: 'Charms', x: 3, baseType: 'Stone Charm' },
+          { id: 'charm-five', inventoryId: 'Charm', x: 4, baseType: 'Silver Charm' },
+          { id: 'charm-six', inventoryId: 'Charms', x: 5, baseType: 'Golden Charm' },
         ],
         jewels: [
           {
@@ -77,6 +80,9 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
           'Charm 1': 'ggg_charm-one',
           'Charm 2': 'ggg_charm-two',
           'Charm 3': 'ggg_charm-three',
+          'Charm 4': 'ggg_charm-four',
+          'Charm 5': 'ggg_charm-five',
+          'Charm 6': 'ggg_charm-six',
         },
       });
       expect(build.items.ggg_wand?.baseName).toBe('Attuned Wand');
@@ -114,10 +120,38 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
       ]);
       expect(decoded.items[decoded.equipped['Ring 3']!]?.baseName).toBe('Breach Ring');
       expect(decoded.items[decoded.equipped['Charm 1']!]?.baseName).toBe('Thawing Charm');
+      for (const slot of ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const) {
+        expect(build.activeFlaskSlots?.[slot]).toBe(true);
+        expect(decoded.activeFlaskSlots?.[slot]).toBe(true);
+        expect(decoded.items[decoded.equipped[slot]!]!.baseName)
+          .toBe(build.items[build.equipped[slot]!]!.baseName);
+      }
       const rtJewelId = decoded.tree.socketedJewels?.[26725];
       expect(rtJewelId).toBeTruthy();
       expect(decoded.items[rtJewelId!]?.baseName).toBe('Sapphire');
       expect(decoded.items[rtJewelId!]?.explicits).toContain('12% increased Spell Damage');
+    },
+  );
+
+  it.each(['Charms', 'Charm', 'Flask', 'unpositioned charms'] as const)(
+    'maps all six PoE 2 charms from %s without accepting a seventh slot',
+    (inventory) => {
+      const build = parseCharacterJsonToBuild({
+        itemsJson: { character: {
+          name: 'SixCharmHero', class: 'Stormweaver', level: 80,
+          equipment: Array.from({ length: 7 }, (_, index) => ({
+            id: `charm-${index + 1}`,
+            inventoryId: inventory === 'unpositioned charms' ? 'Charms' : inventory,
+            ...(inventory === 'unpositioned charms' ? {} : { x: index + (inventory === 'Flask' ? 2 : 0) }),
+            baseType: 'Thawing Charm',
+          })),
+        } },
+      });
+      expect(Object.keys(build.equipped)).toHaveLength(6);
+      for (const [index, slot] of (['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const).entries()) {
+        expect(build.equipped[slot]).toBe(`ggg_charm-${index + 1}`);
+        expect(build.activeFlaskSlots?.[slot]).toBe(true);
+      }
     },
   );
 

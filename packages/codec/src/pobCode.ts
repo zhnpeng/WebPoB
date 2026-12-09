@@ -535,7 +535,8 @@ export function buildToPobXml(build: Build): string {
       const numId = idToNum.get(itemId);
       if (numId) {
         const isActiveFlask =
-          slot.startsWith('Flask ') && setSpec.activeFlaskSlots?.[slot as EquipmentSlotId];
+          (slot.startsWith('Flask ') || slot.startsWith('Charm ')) &&
+          setSpec.activeFlaskSlots?.[slot as EquipmentSlotId];
         lines.push(
           `      <Slot name="${escapeXml(slot)}" itemId="${numId}"${isActiveFlask ? ' active="true"' : ''} />`,
         );
@@ -2330,11 +2331,26 @@ export function parsePoeNinjaCharacterUrl(inputUrl: string): PoeNinjaCharacterUr
 }
 
 /**
- * Resolves `pobb.in`, `poe.ninja` (PoE 1 & PoE 2), `maxroll.gg` (PoE 1 & PoE 2), and `pastebin.com`
+ * Resolves `pob.codes`, `pobb.in`, `poe.ninja` (PoE 1 & PoE 2), `maxroll.gg` (PoE 1 & PoE 2), and `pastebin.com`
  * share URLs to their raw PoB code endpoints.
  */
 export function resolveShareUrl(inputUrl: string): string | null {
   const trimmed = inputUrl.trim();
+  try {
+    const url = new URL(trimmed);
+    if (['pob.codes', 'www.pob.codes', 'api.pob.codes'].includes(url.hostname)) {
+      if (url.protocol !== 'https:' || url.port || url.username || url.password) return null;
+      // Upstream PoB2 #2641 downloads /b/<id> shares from the separate API host.
+      const match = url.pathname.match(url.hostname === 'api.pob.codes'
+        ? /^\/([A-Za-z0-9_-]+)\/raw\/?$/
+        : url.pathname.startsWith('/b/')
+          ? /^\/b\/([A-Za-z0-9_-]+)(?:\/raw)?\/?$/
+          : /^\/([A-Za-z0-9_-]+)(?:\/raw)?\/?$/);
+      return match ? `https://api.pob.codes/${match[1]}/raw` : null;
+    }
+  } catch {
+    return null;
+  }
   const pobbin = trimmed.match(/^https?:\/\/(?:www\.)?pobb\.in\/([A-Za-z0-9_-]+)/i);
   if (pobbin) {
     return `https://pobb.in/${pobbin[1]}/raw`;
@@ -2407,7 +2423,7 @@ function looksLikeCloudflareChallengeHtml(text: string): boolean {
 }
 
 /**
- * Fetches a PoB code from a `pobb.in`, `poe.ninja`, `maxroll.gg`, or `pastebin.com` URL, optionally routing through
+ * Fetches a PoB code from a `pob.codes`, `pobb.in`, `poe.ninja`, `maxroll.gg`, or `pastebin.com` URL, optionally routing through
  * a lightweight CORS proxy (e.g. `https://proxy.example.workers.dev/?url=...`).
  */
 export async function fetchRemoteBuildCode(url: string, corsProxyBase?: string): Promise<string> {
@@ -2486,7 +2502,7 @@ export async function fetchRemoteBuildCode(url: string, corsProxyBase?: string):
       }
       throw new RemoteBuildFetchError(
         'UPSTREAM_HTML',
-        `The URL returned an HTML webpage instead of a raw PoB share code (${rawEndpoint}). Please paste a raw PoB code or a supported share link (pobb.in / poe.ninja/pob / maxroll.gg / WeGame).`,
+        `The URL returned an HTML webpage instead of a raw PoB share code (${rawEndpoint}). Please paste a raw PoB code or a supported share link (pob.codes / pobb.in / poe.ninja/pob / maxroll.gg / WeGame).`,
         { status: response.status, endpoint: rawEndpoint, sourceUrl: url },
       );
     }

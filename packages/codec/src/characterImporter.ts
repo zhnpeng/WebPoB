@@ -340,7 +340,7 @@ function parsePassiveHashes(list: unknown): number[] {
 }
 
 const POE2_FLASK_SLOTS = ['Flask 1', 'Flask 2'] as const;
-const POE2_CHARM_SLOTS = ['Charm 1', 'Charm 2', 'Charm 3'] as const;
+const POE2_CHARM_SLOTS = ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const;
 
 function resolveOAuthSlot(
   raw: GggRawItem,

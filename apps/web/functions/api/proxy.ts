@@ -1,4 +1,7 @@
 const ALLOWED_GET_HOSTS = new Set([
+  'pob.codes',
+  'www.pob.codes',
+  'api.pob.codes',
   'pobb.in',
   'www.pobb.in',
   'pastebin.com',
