@@ -5460,6 +5460,10 @@ const PHYSICAL_EHP_PROBE = '<Input name="enemyIsBoss" string="None"/><Input name
   '<Input name="enemyFireDamage" number="0"/><Input name="enemyChaosDamage" number="0"/>' +
   '<Input name="enemyCritChance" number="0"/><Input name="enemyDamageType" string="Spell"/>';
 ORACLE_BENCHMARKS.push(
+  kernelMechanismGolden('poe1_ehp_consumed_ward_block_recovery', 'poe1',
+    'PoE 1 — Consumed Ward with finite life recovery on block', 'Witch', 3, '54447', 'Fireball', 'Fireball',
+    '+2000 to maximum Life\n+1200 to Ward\n+40% Chance to Block Spell Damage\nRecover 30 Life when you Block',
+    [], 'None', PHYSICAL_EHP_PROBE),
   kernelMechanismGolden('poe1_ehp_lucky_block_recovery', 'poe1',
     'PoE 1 — Lucky block with finite life recovery', 'Witch', 3, '54447', 'Fireball', 'Fireball',
     '+2000 to maximum Life\n+40% Chance to Block Spell Damage\nChance to Block is Lucky\nRecover 30 Life when you Block',
