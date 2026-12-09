@@ -1,0 +1,184 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import type { GemDefinition, Locale } from '@webpob/core';
+import { createEmptyBuild } from '@webpob/data';
+import { uiText } from '@webpob/i18n';
+import { GemSearchPicker, SkillsTab } from '../components/SkillsTab';
+import { searchGemsCatalog } from './gemSearch';
+import { createEmptyCalcOutput } from './emptyCalcOutput';
+
+// Exercise real component handlers and post-render effects in Node, including
+// the render before a game-change effect can clear the previous selection.
+const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as any[], effects: [] as Array<() => void>, dirty: false }));
+vi.mock('react', async original => ({
+  ...await original<typeof import('react')>(),
+  useState: (initial: any) => {
+    const index = hooks.cursor++;
+    if (!(index in hooks.slots)) hooks.slots[index] = typeof initial === 'function' ? initial() : initial;
+    return [hooks.slots[index], (next: any) => {
+      const value = typeof next === 'function' ? next(hooks.slots[index]) : next;
+      if (!Object.is(value, hooks.slots[index])) { hooks.slots[index] = value; hooks.dirty = true; }
+    }];
+  },
+  useRef: (initial: unknown) => {
+    const index = hooks.cursor++;
+    if (!(index in hooks.slots)) hooks.slots[index] = { current: initial };
+    return hooks.slots[index];
+  },
+  useMemo: (factory: () => unknown, deps: unknown[]) => {
+    const index = hooks.cursor++;
+    const previous = hooks.slots[index];
+    if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) hooks.slots[index] = { deps, value: factory() };
+    return hooks.slots[index].value;
+  },
+  useEffect: (effect: () => void | (() => void), deps: unknown[]) => {
+    const index = hooks.cursor++;
+    const previous = hooks.slots[index];
+    if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) {
+      hooks.slots[index] = { deps, cleanup: previous?.cleanup };
+      hooks.effects.push(() => { previous?.cleanup?.(); hooks.slots[index].cleanup = effect(); });
+    }
+  },
+}));
+vi.mock('../workers/calcWorkerClient', () => ({ calculateBatchInWorker: vi.fn(), rankSupportGemsInWorker: vi.fn() }));
+const store = { build: createEmptyBuild('poe2'), locale: 'en' as Locale, calc: createEmptyCalcOutput(createEmptyBuild('poe2')), treeRevision: 0 };
+vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => store }));
+
+// Contract fixtures isolate UI behavior from the parallel search-engine track.
+vi.mock('./gemSearch', async original => ({
+  ...await original<typeof import('./gemSearch')>(),
+  getGemClassFilterOptions: (game: string, locale: Locale) => [
+    { id: 'all', label: uiText(locale, '全部流派', 'All Classes', '全部流派'), colors: [] },
+    { id: game === 'poe2' ? 'Sorceress' : 'Marauder', label: uiText(locale, '元素流派', 'Elemental', '元素流派'), colors: ['blue'] },
+    { id: 'Ranger', label: uiText(locale, '游侠', 'Ranger', '遊俠'), colors: ['green'] },
+  ],
+  resolveGemArchetypeBadge: (gem: GemDefinition, locale: Locale) => gem.game === 'poe2' && gem.uncutTier
+    ? `T${gem.uncutTier} · ${uiText(locale, '长矛', 'Spear', '長矛')}` : null,
+  searchGemsCatalog: vi.fn((gems: GemDefinition[], query: string, options: { classFilter: string; category: string }) => {
+    const matching = query === 'missing' ? [] : gems.filter(gem => options.category === 'all' || gem.category === options.category);
+    const items = options.classFilter === 'Ranger' ? [] : matching;
+    return { items, totalMatched: items.length, totalActive: items.length, totalSupport: 0,
+      classCounts: { all: matching.length, Sorceress: matching.length, Marauder: matching.length, Ranger: 0 }, totalAcrossClasses: matching.length };
+  }),
+}));
+
+type Props = Parameters<typeof GemSearchPicker>[0];
+let props: Props;
+let rendered: ReactElement;
+function render(flushEffects = true) {
+  do {
+    hooks.cursor = 0; hooks.dirty = false;
+    rendered = GemSearchPicker(props);
+    if (!flushEffects) break;
+    for (const effect of hooks.effects.splice(0)) effect();
+  } while (hooks.dirty);
+}
+function elements(node: any): any[] {
+  if (!node || typeof node !== 'object') return [];
+  if (Array.isArray(node)) return node.flatMap(elements);
+  return [node, ...elements(node.props?.children)];
+}
+function text(node: any): string {
+  if (Array.isArray(node)) return node.map(text).join(' ');
+  if (node && typeof node === 'object') return text(node.props?.children);
+  return typeof node === 'string' || typeof node === 'number' ? String(node) : '';
+}
+const byId = (id: string) => elements(rendered).find(node => node.props['data-testid'] === id);
+function click(id: string) { byId(id).props.onClick(); render(); }
+function open() { render(); byId('gem-picker-input').props.onFocus(); render(); }
+
+beforeEach(() => {
+  for (const slot of hooks.slots) slot?.cleanup?.();
+  hooks.cursor = 0; hooks.slots = []; hooks.effects = []; hooks.dirty = false;
+  vi.clearAllMocks();
+  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  const build = createEmptyBuild('poe2');
+  build.classId = 'Sorceress';
+  const gem = { id: 'synthetic', game: 'poe2', name: { en: 'Test skill', zh: '测试技能', zhTw: '測試技能' },
+    category: 'active', color: 'blue', tags: [], uncutTier: 3 } as unknown as GemDefinition;
+  props = { build, groupId: '1', gemsCatalog: [gem], locale: 'en', globalQuery: '', hasActiveGem: false, socketedSupports: [], onAddOrReplaceGem: vi.fn() };
+});
+
+describe('SkillsTab class filter UI', () => {
+  it('defaults to all, renders counts/current class and toggles a selected pill off without blurring', () => {
+    open();
+    expect(byId('gem-picker-class-bar').props.className).toContain('flex-wrap');
+    expect(byId('gem-picker-class-bar').props.className).toContain('max-w-full');
+    expect(byId('gem-picker-class-all').props['aria-pressed']).toBe(true);
+    const current = byId('gem-picker-class-Sorceress');
+    expect(current.props['data-current-class']).toBe('true');
+    expect(current.props.title).toContain('Current build class');
+    expect(text(current)).toContain('★');
+    expect(text(current)).toContain('1');
+    expect(byId('gem-picker-class-Ranger').props['data-current-class']).toBeUndefined();
+    const preventDefault = vi.fn(); current.props.onMouseDown({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    click('gem-picker-class-Sorceress');
+    expect(byId('gem-picker-class-Sorceress').props['aria-pressed']).toBe(true);
+    expect(searchGemsCatalog).toHaveBeenLastCalledWith(props.gemsCatalog, '', expect.objectContaining({ classFilter: 'Sorceress', game: 'poe2', category: 'active' }));
+    click('gem-picker-class-Sorceress');
+    expect(byId('gem-picker-class-all').props['aria-pressed']).toBe(true);
+  });
+
+  it('falls back synchronously on cross-game options and clears selection after the game change', () => {
+    open(); click('gem-picker-class-Sorceress');
+    props = { ...props, build: { ...props.build, game: 'poe1', classId: 'Marauder' } };
+    render(false);
+    expect(byId('gem-picker-class-all').props['aria-pressed']).toBe(true);
+    expect(byId('gem-picker-class-Marauder').props['data-current-class']).toBe('true');
+    expect(searchGemsCatalog).toHaveBeenLastCalledWith(props.gemsCatalog, '', expect.objectContaining({ classFilter: 'all', game: 'poe1' }));
+    render();
+    props = { ...props, build: { ...props.build, game: 'poe2' } }; render(false);
+    expect(byId('gem-picker-class-all').props['aria-pressed']).toBe(true);
+  });
+
+  it('resets a shared class ID when the game changes', () => {
+    open(); click('gem-picker-class-Ranger');
+    props = { ...props, build: { ...props.build, game: 'poe1' } }; render(false);
+    expect(byId('gem-picker-class-all').props['aria-pressed']).toBe(true);
+    render();
+    expect(byId('gem-picker-class-all').props['aria-pressed']).toBe(true);
+  });
+
+  it('resets keyboard highlighting after class changes', () => {
+    props.gemsCatalog.push({ ...props.gemsCatalog[0]!, id: 'second' });
+    open();
+    byId('gem-picker-input').props.onKeyDown({ key: 'ArrowDown', preventDefault: vi.fn() }); render();
+    click('gem-picker-class-Sorceress');
+    byId('gem-picker-input').props.onKeyDown({ key: 'Enter', preventDefault: vi.fn() });
+    expect(props.onAddOrReplaceGem).toHaveBeenCalledWith(props.gemsCatalog[0], undefined);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders localized %s placeholders, badges and empty recovery', locale => {
+    props.locale = locale; open();
+    expect(byId('gem-picker-input').props.placeholder).toBe(uiText(locale,
+      '+ 搜索主动 / 辅助技能（名称 / 职业 / 标签）...', '+ Search active / support gems (name / class / tag)...', '+ 搜尋主動 / 輔助技能（名稱 / 職業 / 標籤）...'));
+    expect(byId('gem-picker-class-Sorceress').props.title).toContain(uiText(locale, '当前构筑职业', 'Current build class', '目前構築職業'));
+    expect(text(byId('gem-picker-archetype-badge'))).toBe(`T3 · ${uiText(locale, '长矛', 'Spear', '長矛')}`);
+    expect(byId('gem-picker-archetype-badge').props.className).toContain('max-w-full');
+    click('gem-picker-class-Ranger');
+    expect(text(rendered)).toContain(uiText(locale,
+      '未找到匹配的技能宝石，可尝试技能名称、职业流派或标签关键词', 'No matching gems found. Try skill name, class/archetype, or tag keywords.', '未找到匹配的技能寶石，可嘗試技能名稱、職業流派或標籤關鍵字'));
+    expect(text(byId('gem-picker-reset-class-btn'))).toBe(uiText(locale, '在「全部流派」中查看 1 个结果', 'Show 1 matches in All Classes', '在「全部流派」中查看 1 個結果'));
+    expect(text(rendered)).not.toMatch(/\[[^\]]+\|[^\]]+\]|skills\.[a-zA-Z]+/);
+    click('gem-picker-reset-class-btn');
+    expect(byId('gem-picker-option')).toBeDefined();
+    expect(byId('gem-picker-reset-class-btn')).toBeUndefined();
+    click('gem-picker-class-Ranger');
+    props.globalQuery = 'missing'; render();
+    expect(byId('gem-picker-reset-class-btn')).toBeUndefined();
+  });
+
+  it('omits the badge when the resolver returns null', () => {
+    props.gemsCatalog = [{ ...props.gemsCatalog[0]!, game: 'poe1', uncutTier: undefined }];
+    open(); expect(byId('gem-picker-option')).toBeDefined();
+    expect(byId('gem-picker-archetype-badge')).toBeUndefined();
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders the global filter placeholder in %s', locale => {
+    store.locale = locale;
+    rendered = SkillsTab();
+    expect(elements(rendered).some(node => node.props.placeholder === uiText(locale,
+      '全局预过滤宝石（名称 / 职业 / 标签）...', 'Global gem filter (name / class / tag)...', '全域預過濾寶石（名稱 / 職業 / 標籤）...'))).toBe(true);
+  });
+});
