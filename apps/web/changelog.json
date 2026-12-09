@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.7.2",
+    "date": "2026-12-09",
+    "notes": {
+      "zh-CN": [
+        "装备详情卡片与纸娃娃悬停框品质及本地化面板完善：在装备框内与纸娃娃悬停框显式展示装备品质与饰品催化剂品质（如「品质: +20%」「品质（闪电词缀）: +20%」），并将装备基础护甲/闪避/护盾/结界/格挡与武器伤害/攻速/暴击率标签全面支持简中/繁中/英文，支持国服 WeGame、GGG 角色导入与中英文剪贴板饰品催化剂品质提取",
+        "PoE 2 全部 305 个符文 / 灵魂核心 / 雕像中英文双向解析与计算明细首屏优化：支持识别「完美钢铁符文」等全部 305 项镶嵌物中文别名并展示对应部位效果与「羁绊:」词缀（替换/移除时安全清理合并基底词缀并保留无关固有词缀），同时移除计算明细页顶部的冗余调试日志，首屏直接展示主技能伤害拆解"
+      ],
+      "zh-TW": [
+        "裝備詳情卡片與紙娃娃懸停框品質及本地化面板完善：於裝備框內與紙娃娃懸停框顯式展示裝備品質與飾品催化劑品質（如「品質: +20%」「品質（閃電詞綴）: +20%」），並將裝備基礎護甲／閃避／能量護盾／結界／格擋與武器傷害／攻速／暴擊率標籤全面支援繁中／簡中／英文，支援 WeGame、GGG 角色匯入與中英文剪貼簿飾品催化劑品質提取",
+        "PoE 2 全部 305 個符文／靈魂核心／雕像中英文雙向解析與計算明細首屏最佳化：支援識別「完美鋼鐵符文」等全部 305 項鑲嵌物中文別名並展示對應部位效果與「羈絆:」詞綴（替換／移除時安全清理合併基底詞綴並保留無關固有詞綴），同時移除計算明細頁頂部的冗餘除錯日誌，首屏直接展示主技能傷害拆解"
+      ],
+      "en": [
+        "Equipment Quality, Catalyst Quality & Localized Base Stats: added explicit Quality and Jewellery Catalyst Quality rows (e.g. 'Quality: +20%', 'Quality (Lightning Modifiers): +20%') inside the selected item card and paperdoll hover preview across EN/ZH-CN/ZH-TW, localized all armour/weapon base stat labels, and added CN/TW/EN catalyst quality extraction across WeGame, GGG character import, and clipboard paste",
+        "PoE 2 Full 305-Entry CJK Augment Resolution & Calcs Header Cleanup: added bidirectional CN/TW/EN resolution for all 305 PoE 2 Runes, Soul Cores, Theses, Abyssal Eyes, and Idols (including Perfect/Greater/Lesser tiers and Bonded modifier lines with safe implicit cleanup on edit), and removed the redundant top debug coverage log from the Calcs tab"
+      ]
+    }
+  },
+  {
     "version": "0.7.1",
     "date": "2026-12-09",
     "notes": {
