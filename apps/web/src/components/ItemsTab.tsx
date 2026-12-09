@@ -4,7 +4,6 @@ import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink,
 import { getDisplayItemModEntries, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
   getBaseItemStats,
-  getPresetItemsForGame,
   getRuleset,
   getTreeForGame,
   getUniquesForGame,
@@ -205,7 +204,6 @@ export function ItemsTab() {
     setSelectedSlot((slot) => equipmentSlots.includes(slot) ? slot : 'Weapon 1');
   }, [equipmentSlots]);
   const slotGroups = useMemo(() => groupEquipmentSlots(equipmentSlots), [equipmentSlots]);
-  const presets = getPresetItemsForGame(build.game);
 
   const officialUniques = useMemo(() => {
     void treeRevision;
@@ -1928,39 +1926,6 @@ export function ItemsTab() {
           </div>
         </div>
 
-        {/* Starter Preset Library */}
-        <div className="pob-panel rounded-lg p-4 space-y-2.5 min-w-0">
-          <h3 className="text-xs font-bold text-amber-200">{t(locale, 'items.presetLibrary')}</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {presets.map((item) => (
-              <div
-                key={item.id}
-                className="rounded bg-[#0c0e15] border border-[#22283a] p-2.5 flex items-center justify-between gap-2 text-xs"
-              >
-                <ItemIcon game={build.game} item={item} slotHint={item.slotType !== 'Any' ? item.slotType : undefined} size="sm" decorative />
-                <div className="min-w-0 flex-1">
-                  <div className={`font-semibold truncate ${RARITY_COLOR[item.rarity].split(' ')[0]}`}>
-                    {displayName(item)}
-                  </div>
-                  <div className="text-[11px] text-zinc-400 truncate">
-                    {displayBase(item)} · {item.slotType !== 'Any' ? getSlotLabel(locale, item.slotType) : ''}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const slot = resolveTargetEquipSlot(item.slotType, item.weaponStats, selectedSlot);
-                    addItem(item, slot);
-                    equipItem(slot, item.id);
-                  }}
-                  className="px-2 py-1 rounded text-[11px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35 shrink-0 cursor-pointer"
-                >
-                  {t(locale, 'items.equip')}
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
 
       {compareSlot && (
