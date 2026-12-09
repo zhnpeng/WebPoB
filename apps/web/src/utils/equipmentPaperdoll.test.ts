@@ -50,7 +50,7 @@ function scenario(game: GameId, locale: Locale): EquipmentPaperdollProps {
   build.tree.treeVersion = game === 'poe1' ? '3_30' : '0_5';
   build.activeWeaponSet = game === 'poe2' ? 2 : 1;
   const equipmentSlots: EquipmentSlotId[] = ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Ring 1', 'Amulet', 'Ring 2', 'Belt', 'Flask 1', 'Flask 2',
-    ...(game === 'poe1' ? ['Flask 3', 'Flask 4', 'Flask 5', 'Ring 3', 'Graft 1', 'Graft 2'] as const : ['Charm 1', 'Charm 2', 'Charm 3'] as const)];
+    ...(game === 'poe1' ? ['Flask 3', 'Flask 4', 'Flask 5', 'Ring 3', 'Graft 1', 'Graft 2'] as const : ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const)];
   const equip = (slot: EquipmentSlotId, item: Item) => { build.items[item.id] = item; build.equipped[slot] = item.id; };
   const weapon = makeItem(game === 'poe1' ? 'Vaal Axe' : 'Crude Bow', {
     nameZh: '测试武器', nameZhTw: '測試武器', baseNameZh: '测试武器', baseNameZhTw: '測試武器',
@@ -63,7 +63,9 @@ function scenario(game: GameId, locale: Locale): EquipmentPaperdollProps {
   for (const slot of equipmentSlots.filter(slot => slot.startsWith('Flask '))) {
     equip(slot, makeItem(game === 'poe1' ? 'Quicksilver Flask' : 'Ultimate Life Flask', { id: slot, rarity: 'MAGIC', nameZh: '药剂', nameZhTw: '藥劑' }));
   }
-  if (game === 'poe2') equip('Charm 1', makeItem('Grounding Charm', { rarity: 'MAGIC', nameZh: '接地咒符', nameZhTw: '接地咒符' }));
+  if (game === 'poe2') for (const slot of equipmentSlots.filter(slot => slot.startsWith('Charm '))) {
+    equip(slot, makeItem('Grounding Charm', { id: slot, rarity: 'MAGIC', nameZh: '接地咒符', nameZhTw: '接地咒符' }));
+  }
   build.activeFlaskSlots = { 'Flask 1': true, 'Flask 2': false };
   const jewel = makeItem(game === 'poe1' ? 'Large Cluster Jewel' : 'Ruby', { nameZh: '珠宝', nameZhTw: '珠寶' });
   return {
@@ -109,7 +111,14 @@ describe('paperdoll first-render regression across both games and all locales', 
       expect(html).not.toContain(`data-testid="paperdoll-slot-${inactiveMain}"`);
       for (const slot of props.equipmentSlots.filter(slot => !slot.startsWith('Weapon '))) expect(html).toContain(`data-testid="paperdoll-slot-${slot}"`);
       if (game === 'poe1') expect(buttonMarkup(html, 'paperdoll-slot-Body Armour')).toContain('border-rose-500/70');
-      else expect(buttonMarkup(html, 'paperdoll-slot-Weapon 1 Swap')).toContain('×2');
+      else {
+        expect(buttonMarkup(html, 'paperdoll-slot-Weapon 1 Swap')).toContain('×2');
+        const charmSlots = props.equipmentSlots.filter(slot => slot.startsWith('Charm '));
+        expect(charmSlots).toHaveLength(6);
+        for (const slot of charmSlots) {
+          expect(buttonMarkup(html, `paperdoll-slot-${slot}`)).toContain('data-icon-state="artwork"');
+        }
+      }
       if (locale !== 'en') {
         const visible = html.replace(/<[^>]*>/g, '');
         expect(visible).not.toMatch(/[A-HJ-Z][a-z]+|\[[^\]]+\|/);

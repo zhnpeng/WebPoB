@@ -102,6 +102,12 @@ export function matchesConfigSearchQuery(texts: readonly string[], query: string
   );
 }
 
+/** PoE 2 1.0 Critical Weakness uses whole stacks, up to +10% total critical chance. */
+export function clampPoe2CriticalWeaknessStacks(value: unknown): number {
+  if (typeof value !== 'number' && typeof value !== 'string') return 10;
+  return Math.max(0, Math.min(10, Math.trunc(Number(value) || 0)));
+}
+
 interface BuildMechanicsSignals {
   game: GameId;
   corpus: string;
@@ -860,12 +866,14 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'witheredStacks',
     section: 'buffsAndAilments',
-    labelEn: build.game === 'poe2' ? 'Withered Stacks (0–10, +5% Chaos Dmg Taken)' : 'Withered Stacks (0–15, +6% Chaos Dmg Taken)',
-    labelZhCn: build.game === 'poe2' ? '凋零层数 (0–10, 每层+5%混沌承伤)' : '凋零层数 (0–15, 每层+6%混沌承伤)',
-    labelZhTw: build.game === 'poe2' ? '凋零層數 (0–10, 每層+5%承受混沌傷害)' : '凋零層數 (0–15, 每層+6%承受混沌傷害)',
+    labelEn: build.game === 'poe2' ? 'Withered Stacks (0–10, +5% DoT Taken)' : 'Withered Stacks (0–15, +6% Chaos Dmg Taken)',
+    labelZhCn: build.game === 'poe2' ? '凋零层数（0–10，每层承受持续伤害 +5%）' : '凋零层数 (0–15, 每层+6%混沌承伤)',
+    labelZhTw: build.game === 'poe2' ? '凋零層數（0–10，每層承受持續傷害 +5%）' : '凋零層數 (0–15, 每層+6%承受混沌傷害)',
     keywords: ['wither', 'withered', 'chaos', 'poison', 'occultist', 'pathfinder', '凋零', '枯萎'],
     mechanicallyRelevant:
-      sig.dealsDamage.Chaos || sig.hasPoison || /\bwither|occultist|pathfinder|凋零|枯萎/.test(sig.corpus),
+      sig.dealsDamage.Chaos || sig.hasPoison ||
+      (build.game === 'poe2' && (sig.hasIgnite || sig.hasBleed)) ||
+      /\bwither|occultist|pathfinder|凋零|枯萎/.test(sig.corpus),
     isCustomized: (cfg.witheredStacks ?? 0) > 0,
   });
 
@@ -1139,12 +1147,12 @@ export function analyzeConfigRelevance(
     id: 'enemyCriticalWeakness',
     section: 'buffsAndAilments',
     game: 'poe2',
-    labelEn: 'Enemy Critical Weakness (+Base Crit)',
-    labelZhCn: '敌人处于暴击弱点状态 (Critical Weakness)',
-    labelZhTw: '敵人處於暴擊弱點狀態 (Critical Weakness)',
+    labelEn: 'Enemy Critical Weakness (+1% Total Crit Chance per stack, max 10 stacks: +10%)',
+    labelZhCn: '敌人处于暴击弱点状态（每层总暴击率 +1%，最多 10 层：+10%）',
+    labelZhTw: '敵人處於暴擊弱點狀態（每層總暴擊率 +1%，最多 10 層：+10%）',
     keywords: ['critical weakness', 'eye of winter', 'malice', '暴击弱点', '暴擊弱點'],
     mechanicallyRelevant: /critical weakness|malice|eye of winter|暴击弱点|暴擊弱點/.test(sig.corpus),
-    isCustomized: Boolean(raw.conditionEnemyCriticalWeakness),
+    isCustomized: Boolean(raw.conditionEnemyCriticalWeakness) || raw.enemyCriticalWeaknessStacks !== undefined,
   });
 
   pushControl({

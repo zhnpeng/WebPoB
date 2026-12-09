@@ -29,7 +29,7 @@ describe('groupEquipmentSlots', () => {
       { id: 'armour', slots: ['Helmet', 'Body Armour', 'Gloves', 'Boots'] },
       { id: 'accessories', slots: ['Amulet', 'Ring 1', 'Ring 2', 'Belt'] },
       { id: 'flasks', slots: ['Flask 1', 'Flask 2'] },
-      { id: 'charms', slots: ['Charm 1', 'Charm 2', 'Charm 3'] },
+      { id: 'charms', slots: ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] },
     ]);
     expect(groups.flatMap((group) => group.slots)).toEqual(slots);
   });
@@ -82,7 +82,7 @@ describe('isCraftableEquipmentSlot', () => {
   ];
   const other: EquipmentSlotId[] = [
     'Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5',
-    'Charm 1', 'Charm 2', 'Charm 3', 'Graft 1', 'Graft 2',
+    'Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6', 'Graft 1', 'Graft 2',
   ];
 
   it.each(craftable)('enables the rare workbench for %s', (slot) => {
