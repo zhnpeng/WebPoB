@@ -1,0 +1,239 @@
+import type { CompiledGemMod, GameId, GemDefinition, Locale } from '@webpob/core';
+import { KeywordFlag, ModFlag } from '@webpob/core';
+import { localizeStatLine, localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
+import type { GemEngravingSubCategory } from './gemEngravingContract';
+import { gemMatchesClassFilter, getGemClassFilterOptions, searchGemsCatalog } from './gemSearch';
+import { getLocalizedGemStatLines, localizeGemTag } from './skillsDpsAndSpectre';
+
+export const cleanGemText = (text?: string): string => (text ?? '').replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1').trim();
+const hasCjk = (text: string) => /[\u4e00-\u9fff]/.test(text);
+const safeLocalized = (text: string, locale: Locale) => locale === 'en' || (hasCjk(text) && !/[a-z]{2,}/i.test(text));
+export const gemDisplayName = (gem: GemDefinition, locale: Locale) => cleanGemText(localizeText(gem.name, locale));
+
+export function matchesEngravingSubCategory(gem: GemDefinition, sub: GemEngravingSubCategory): boolean {
+  if (sub === 'all') return true;
+  if (sub === 'spirit') return gem.category === 'active' && Boolean(gem.isAuraOrBuff || (gem.spiritReservation ?? 0) > 0 || (gem.manaReservationPct ?? 0) > 0 || (gem.manaReservationFlat ?? 0) > 0);
+  return gem.category === sub;
+}
+
+export function toRomanNumeral(n: number): string {
+  if (!Number.isInteger(n) || n < 1 || n > 3999) return '';
+  let result = '';
+  for (const [value, symbol] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as const) {
+    while (n >= value) { result += symbol; n -= value; }
+  }
+  return result;
+}
+
+export interface GemTierGroup { key: string; label: string; title: string; gems: GemDefinition[] }
+const POE1_TIERS = [1, 4, 8, 10, 12, 16, 18, 24, 28, 31, 34, 38, 72];
+
+/** A nonempty query preserves the search engine's relevance order within each tier. */
+export function groupGemsByOfficialTier(gems: readonly GemDefinition[], game: GameId, locale: Locale, query = ''): GemTierGroup[] {
+  const groups = new Map<string, GemTierGroup & { order: number }>();
+  for (const gem of gems) {
+    let key: string, label: string, title: string, order: number;
+    if (game === 'poe2' && (gem.uncutTier ?? 0) > 0) {
+      order = gem.uncutTier!; key = String(order); label = toRomanNumeral(order);
+      title = uiText(locale, `未切割宝石阶级 ${label}`, `Uncut Gem Tier ${label}`, `未切割寶石階級 ${label}`);
+    } else if (game === 'poe1' && gem.reqLevels && Number.isFinite(gem.reqLevels[0])) {
+      order = POE1_TIERS.filter(tier => tier <= gem.reqLevels![0]).at(-1) ?? 1;
+      key = String(order); label = `Lv.${order}`;
+      title = uiText(locale, `需求等级 ${order}`, `Required Level ${order}`, `需求等級 ${order}`);
+    } else {
+      key = game === 'poe2' ? 'granted' : gem.color === 'white' && !gem.attrWeights?.some(weight => weight > 0) ? 'SP' : gem.category === 'support' ? 'SUP' : 'ACT';
+      order = key === 'ACT' ? 1000 : key === 'SUP' ? 1001 : 1002;
+      label = game === 'poe2' ? uiText(locale, '赋予', 'SP', '賦予') : key === 'SP' ? uiText(locale, '特殊', 'SP', '特殊') : key;
+      title = game === 'poe2' ? uiText(locale, '升华 / 装备赋予技能', 'Ascendancy / Item Granted Skills', '昇華 / 裝備賦予技能') : uiText(locale, '未提供解锁等级', 'Unlock level unavailable', '未提供解鎖等級');
+    }
+    if (!groups.has(key)) groups.set(key, { key, label, title, order, gems: [] });
+    groups.get(key)!.gems.push(gem);
+  }
+  return [...groups.values()].sort((a, b) => a.order - b.order).map(({ order: _order, ...group }) => ({
+    ...group, gems: query.trim() ? group.gems : group.gems.sort((a, b) => gemDisplayName(a, locale).localeCompare(gemDisplayName(b, locale), locale, { numeric: true })),
+  }));
+}
+
+export interface EngravingCatalogOptions {
+  gems: readonly GemDefinition[];
+  game: GameId;
+  locale: Locale;
+  query: string;
+  buildClassId?: string;
+  pinnedClassFilter: string | null;
+  pinnedSubCategory: GemEngravingSubCategory | null;
+}
+
+export function resolveEngravingCatalogView({ gems, game, locale, query, buildClassId, pinnedClassFilter, pinnedSubCategory }: EngravingCatalogOptions) {
+  const classOptions = getGemClassFilterOptions(game, locale);
+  const validClass = (id?: string | null) => classOptions.find(option => option.id === id)?.id;
+  let effectiveClassFilter = validClass(pinnedClassFilter) ?? validClass(buildClassId) ?? 'all';
+  let effectiveSubCategory = pinnedSubCategory ?? 'active';
+  const searched = searchGemsCatalog(gems.filter(gem => gem.game === game), query, { game, locale, category: 'all', classFilter: 'all', limit: Infinity }).items;
+  const select = (cls: string, sub: GemEngravingSubCategory) => searched.filter(gem => gemMatchesClassFilter(gem, cls, game) && matchesEngravingSubCategory(gem, sub));
+  // Widen against the complete search domain: a support gem from another class
+  // must recover both defaults, rather than each filter blocking the other.
+  if (query.trim()) {
+    if (pinnedClassFilter === null && !select(effectiveClassFilter, 'all').length && searched.length) effectiveClassFilter = 'all';
+    if (pinnedSubCategory === null && !select(effectiveClassFilter, effectiveSubCategory).length && select(effectiveClassFilter, 'all').length) effectiveSubCategory = 'all';
+    if (pinnedClassFilter === null && !select(effectiveClassFilter, effectiveSubCategory).length && select('all', effectiveSubCategory).length) effectiveClassFilter = 'all';
+  }
+  const items = select(effectiveClassFilter, effectiveSubCategory);
+  const classCounts = Object.fromEntries(classOptions.map(option => [option.id, select(option.id, effectiveSubCategory).length]));
+  return {
+    items, totalMatched: items.length, classOptions, classCounts, effectiveClassFilter, effectiveSubCategory,
+    // Counts broaden both axes when two explicit pins conceal every match.
+    matchesInAllClasses: items.length ? 0 : select('all', effectiveSubCategory).length || (pinnedClassFilter !== null ? searched.length : 0),
+    matchesInAllCategories: items.length ? 0 : select(effectiveClassFilter, 'all').length || (pinnedSubCategory !== null ? searched.length : 0),
+    groups: groupGemsByOfficialTier(items, game, locale, query),
+  };
+}
+
+const WEAPONS: Record<string, readonly [string, string]> = {
+  Spear: ['长矛', '長矛'], Bow: ['弓', '弓'], Quarterstaff: ['细杖', '細杖'], Crossbow: ['十字弓', '十字弓'], Talisman: ['战符', '戰符'],
+  'One Hand Mace': ['单手锤', '單手錘'], 'Two Hand Mace': ['双手锤', '雙手錘'], Mace: ['锤', '錘'], Shield: ['盾牌', '盾牌'], Buckler: ['轻盾', '輕盾'],
+  Sceptre: ['权杖', '權杖'], Wand: ['法杖', '法杖'], Staff: ['长杖', '長杖'], Sword: ['剑', '劍'], Axe: ['斧', '斧'], Dagger: ['匕首', '匕首'], Claw: ['爪', '爪'],
+  Flail: ['链锤', '鏈錘'], Unarmed: ['空手', '空手'], 'Martial Weapon': ['武术武器', '武術武器'],
+  'Any non-Talisman Martial Weapon': ['任意非战符武术武器', '任意非戰符武術武器'],
+  'One Hand Sword': ['单手剑', '單手劍'], 'Two Hand Sword': ['双手剑', '雙手劍'], 'One Hand Axe': ['单手斧', '單手斧'], 'Two Hand Axe': ['双手斧', '雙手斧'],
+  'Thrusting One Hand Sword': ['刺剑', '刺劍'], 'Warstaff': ['战杖', '戰杖'], 'Fishing Rod': ['鱼竿', '魚竿'],
+};
+
+export function localizeWeaponRequirement(wreq: string, locale: Locale): string {
+  let result = cleanGemText(wreq);
+  if (locale === 'en') return result;
+  for (const [weapon, pair] of Object.entries(WEAPONS).sort((a, b) => b[0].length - a[0].length)) {
+    result = result.replace(new RegExp(`\\b${weapon}\\b`, 'gi'), pair[locale === 'zh-TW' ? 1 : 0]);
+  }
+  result = result.replace(/\band\b/gi, '、').replace(/\bor\b/gi, uiText(locale, '或', 'or', '或')).replace(/,/g, '、');
+  return /[a-z]/i.test(result) ? uiText(locale, '特定武器', 'Specific weapon', '特定武器') : result;
+}
+
+type Labels = readonly [string, string, string];
+const MOD_LABELS: Record<string, Labels> = {
+  Damage: ['伤害', 'Damage', '傷害'], MoreDamage: ['伤害', 'Damage', '傷害'], PhysicalDamage: ['物理伤害', 'Physical Damage', '物理傷害'],
+  FireDamage: ['火焰伤害', 'Fire Damage', '火焰傷害'], ColdDamage: ['冰霜伤害', 'Cold Damage', '冰冷傷害'], LightningDamage: ['闪电伤害', 'Lightning Damage', '閃電傷害'], ChaosDamage: ['混沌伤害', 'Chaos Damage', '混沌傷害'],
+  Speed: ['攻击和施法速度', 'Attack and Cast Speed', '攻擊和施放速度'], CastSpeed: ['施法速度', 'Cast Speed', '施放速度'], AttackSpeed: ['攻击速度', 'Attack Speed', '攻擊速度'],
+  AreaOfEffect: ['效果范围', 'Area of Effect', '效果範圍'], AreaOfEffectRadius: ['范围半径', 'Area Radius', '範圍半徑'], Duration: ['持续时间', 'Duration', '持續時間'],
+  ProjectileCount: ['投射物数量', 'Projectile Count', '投射物數量'], ChainCountMax: ['连锁次数', 'Chain Count', '連鎖次數'], PierceCount: ['穿透次数', 'Pierce Count', '穿透次數'],
+  CritChance: ['暴击率', 'Critical Hit Chance', '暴擊率'], CritMultiplier: ['暴击伤害加成', 'Critical Damage Bonus', '暴擊傷害加成'],
+  EnemyFreezeBuildup: ['冰冻积累', 'Freeze Buildup', '冰凍累積'], EnemyShockMagnitude: ['感电效果', 'Shock Magnitude', '感電效果'],
+  EnemyIgniteChance: ['点燃几率', 'Chance to Ignite', '點燃機率'], BleedChance: ['流血几率', 'Chance to Bleed', '流血機率'], PoisonChance: ['中毒几率', 'Chance to Poison', '中毒機率'],
+};
+const labelFor = (labels: Labels, locale: Locale) => uiText(locale, ...labels);
+const numberText = (value: number) => Number(value.toFixed(2)).toString();
+
+function synthesizedModLine(mod: CompiledGemMod, locale: Locale): string | null {
+  const attackOnly = Boolean(mod.flags & ModFlag.Attack || mod.keywordFlags & KeywordFlag.Attack);
+  const castOnly = Boolean(mod.flags & (ModFlag.Cast | ModFlag.Spell) || mod.keywordFlags & KeywordFlag.Spell);
+  const labels = MOD_LABELS[mod.name === 'Speed' && attackOnly !== castOnly ? attackOnly ? 'AttackSpeed' : 'CastSpeed' : mod.name];
+  if (!labels || typeof mod.value !== 'number' || !Number.isFinite(mod.value) || !['INC', 'MORE', 'BASE'].includes(mod.type)) return null;
+  // Unknown predicates/transforms cannot truthfully be displayed as unconditional
+  // modifiers. Keep a qualified summary for them instead of inventing a condition.
+  const conditional = Boolean(mod.tags?.length);
+  const scopes: string[] = [];
+  if (mod.target === 'minion' || mod.keywordFlags & KeywordFlag.Minion) scopes.push(uiText(locale, '召唤物', 'Minion', '召喚物'));
+  if (mod.target === 'enemy') scopes.push(uiText(locale, '敌人', 'Enemy', '敵人'));
+  if (attackOnly && mod.name !== 'Speed') scopes.push(uiText(locale, '攻击', 'Attack', '攻擊'));
+  if (castOnly && mod.name !== 'Speed') scopes.push(uiText(locale, '法术', 'Spell', '法術'));
+  if (mod.flags & ModFlag.Dot) scopes.push(uiText(locale, '持续伤害', 'Damage over Time', '持續傷害'));
+  const label = [...scopes, labelFor(labels, locale)].join(' · ');
+  const value = numberText(Math.abs(mod.value));
+  let line: string;
+  if (mod.type === 'INC' || mod.type === 'MORE' || mod.name === 'MoreDamage') {
+    const more = mod.type === 'MORE' || mod.name === 'MoreDamage';
+    line = uiText(locale,
+      `${label}${more ? '总' : ''}${mod.value < 0 ? '降低' : '提高'} ${value}%`,
+      `${value}% ${mod.value < 0 ? more ? 'less' : 'reduced' : more ? 'more' : 'increased'} ${label}`,
+      `${label}${more ? '總' : ''}${mod.value < 0 ? '降低' : '提高'} ${value}%`);
+  } else {
+    const suffix = /Chance|CritMultiplier|ShockMagnitude/.test(mod.name) ? '%' : mod.name === 'Duration' ? uiText(locale, ' 秒', 's', ' 秒') : '';
+    line = `${label}: ${mod.value > 0 ? '+' : ''}${numberText(mod.value)}${suffix}`;
+  }
+  return conditional ? `${line} ${uiText(locale, '（依技能条件或缩放生效）', '(subject to skill conditions or scaling)', '（依技能條件或縮放生效）')}` : line;
+}
+
+export interface GemDetailViewModel {
+  name: string; tags: string[]; description: string | null;
+  costLine: string | null; timingLines: string[]; scalingLines: string[]; requirementLine: string | null;
+  statLines: string[]; qualityLines: string[];
+}
+
+export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number, previewQuality: number, locale: Locale): GemDetailViewModel {
+  const level = Math.max(1, Math.min(30, Math.trunc(previewLevel) || 1));
+  const lvStats = gem.levelScaling?.[level];
+  const data = { ...gem.skillData, ...lvStats?.skillData };
+  const time = (value: number) => value === 0 ? uiText(locale, '瞬发', 'Instant', '瞬發') : uiText(locale, `${value.toFixed(2)} 秒`, `${value.toFixed(2)}s`, `${value.toFixed(2)} 秒`);
+  const basePct = (value: number) => uiText(locale, `基础的 ${numberText(value)}%`, `${numberText(value)}% of base`, `基礎的 ${numberText(value)}%`);
+  const mana = uiText(locale, '魔力', 'Mana', '魔力');
+  // Curated definitions store a ratio (1.2); imported definitions can use a
+  // percentage (120). Both represent a 120% support cost multiplier.
+  const supportCost = data.supportCostMultiplier;
+  const supportCostPct = supportCost === undefined ? undefined : supportCost < 10 ? supportCost * 100 : supportCost;
+  const costLine = (gem.spiritReservation ?? 0) > 0 ? `${gem.spiritReservation} ${uiText(locale, '精魂', 'Spirit', '精魂')}`
+    : (gem.manaReservationPct ?? 0) > 0 ? `${gem.manaReservationPct}% ${mana}`
+    : (gem.manaReservationFlat ?? 0) > 0 ? `${gem.manaReservationFlat} ${mana}`
+    : gem.category === 'support' && supportCostPct !== undefined ? `${numberText(supportCostPct)}% ${uiText(locale, '消耗及保留倍率', 'Cost & Reservation Multiplier', '消耗及保留倍率')}`
+    : (lvStats?.manaCost ?? gem.manaCost) !== undefined ? `${lvStats?.manaCost ?? gem.manaCost} ${mana}` : null;
+  const timingLines: string[] = [], scalingLines: string[] = [];
+  if (gem.castTime !== undefined) timingLines.push(`${uiText(locale, '施放时间', 'Cast Time', '施放時間')}: ${time(gem.castTime)}`);
+  if (gem.attackSpeedMultiplier !== undefined) timingLines.push(`${uiText(locale, '攻击速度', 'Attack Speed', '攻擊速度')}: ${basePct(gem.attackSpeedMultiplier < 10 ? gem.attackSpeedMultiplier * 100 : gem.attackSpeedMultiplier)}`);
+  const cooldown = data.cooldown ?? gem.cooldown;
+  if (cooldown !== undefined) timingLines.push(`${uiText(locale, '冷却时间', 'Cooldown Time', '冷卻時間')}: ${time(cooldown)}`);
+  const attack = lvStats?.attackDamageMultiplierPct ?? gem.attackDamageMultiplierPct;
+  const effectiveness = lvStats?.damageEffectivenessPct ?? gem.damageEffectivenessPct;
+  if (attack !== undefined) scalingLines.push(`${uiText(locale, '攻击伤害', 'Attack Damage', '攻擊傷害')}: ${basePct(attack)}`);
+  if (effectiveness !== undefined) scalingLines.push(`${uiText(locale, '伤害效用', 'Damage Effectiveness', '傷害效用')}: ${numberText(effectiveness)}%`);
+  if (gem.baseCritChance !== undefined) scalingLines.push(`${uiText(locale, '暴击率', 'Critical Hit Chance', '暴擊率')}: ${gem.baseCritChance.toFixed(2)}%`);
+  const requirements: string[] = [];
+  if (gem.reqLevels) {
+    const [first, last] = gem.reqLevels;
+    const required = Math.round(first + (last - first) * (Math.min(level, 20) - 1) / 19);
+    if (required > 0) requirements.push(uiText(locale, `需求等级 ${required}`, `Requires Level ${required}`, `需求等級 ${required}`));
+  }
+  const attrs: Labels[] = [['力量', 'Strength', '力量'], ['敏捷', 'Dexterity', '敏捷'], ['智慧', 'Intelligence', '智慧']];
+  gem.attrWeights?.forEach((weight, i) => { if (weight > 0) requirements.push(labelFor(attrs[i]!, locale)); });
+  if (gem.weaponRequirements) requirements.push(localizeWeaponRequirement(gem.weaponRequirements, locale));
+  let description: string | null = null;
+  if (locale === 'en') description = cleanGemText(gem.description?.en) || null;
+  else {
+    const preferred = cleanGemText(locale === 'zh-TW' ? gem.description?.zhTw : gem.description?.zh);
+    const fallback = cleanGemText(locale === 'zh-TW' ? gem.description?.zh : gem.description?.zhTw);
+    description = hasCjk(preferred) ? preferred : hasCjk(fallback) ? locale === 'zh-CN' ? toSimplifiedZh(fallback) : fallback : null;
+  }
+  const damage = lvStats?.baseDamage ?? gem.baseDamage;
+  const statLines: string[] = [];
+  for (const [type, range] of Object.entries(damage ?? {})) {
+    if (!range) continue;
+    const labels = MOD_LABELS[`${type[0]!.toUpperCase()}${type.slice(1)}Damage`];
+    if (!labels) continue;
+    const [min, max] = range.map(numberText);
+    statLines.push(uiText(locale, `造成 ${min} 至 ${max} 点${labels[0]}`, `Deals ${min} to ${max} ${labels[1]}`, `造成 ${min} 至 ${max} 點${labels[2]}`));
+  }
+  // Prefer exact-level lines. Never append the level-20 values to another preview.
+  const localizedStats = lvStats?.stats?.length
+    ? lvStats.stats.map(line => cleanGemText(localizeStatLine(line, locale)))
+    : getLocalizedGemStatLines(gem, locale).map(cleanGemText);
+  const safeStats = localizedStats.filter(line => line && safeLocalized(line, locale));
+  statLines.push(...safeStats);
+  if (!safeStats.length) {
+    for (const mod of lvStats?.compiledMods ?? gem.compiledMods ?? []) {
+      const line = synthesizedModLine(mod, locale);
+      if (line) statLines.push(line);
+    }
+    if (gem.minionBase) {
+      const minion = gem.minionBase;
+      statLines.push(uiText(locale, `召唤物基础物理伤害：${minion.physicalMin} 至 ${minion.physicalMax}（宝石等级 20）`, `Minion base Physical Damage: ${minion.physicalMin} to ${minion.physicalMax} (gem level 20)`, `召喚物基礎物理傷害：${minion.physicalMin} 至 ${minion.physicalMax}（寶石等級 20）`));
+      statLines.push(uiText(locale, `召唤物每秒攻击 ${minion.attacksPerSecond} 次`, `Minion attacks per second: ${minion.attacksPerSecond}`, `召喚物每秒攻擊 ${minion.attacksPerSecond} 次`));
+      if (minion.baseLimit !== undefined) statLines.push(uiText(locale, `召唤物基础上限：${minion.baseLimit}`, `Base Minion Limit: ${minion.baseLimit}`, `召喚物基礎上限：${minion.baseLimit}`));
+    }
+  }
+  if (!statLines.length) statLines.push(...scalingLines);
+  const qualityLines = previewQuality > 0 ? (gem.qualityStats ?? []).map(q => {
+    const value = previewQuality * q.perQuality;
+    const formatted = value !== 0 && Math.abs(value) < 1 ? value.toFixed(1) : String(Math.trunc(value));
+    return cleanGemText(localizeStatLine(q.template.replace(/\{0\}|\{v\}|\{value\}|%[dgfs]|#/g, formatted), locale));
+  }).filter(line => line && safeLocalized(line, locale)) : [];
+  return { name: gemDisplayName(gem, locale), tags: [...new Set(gem.tags.map(tag => cleanGemText(localizeGemTag(tag, locale))))], costLine, timingLines, scalingLines,
+    requirementLine: requirements.join(' · ') || null, description, statLines: [...new Set(statLines)], qualityLines };
+}
