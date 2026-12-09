@@ -2174,6 +2174,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const previousMana = remainingMana;
       const previousEs = remainingEs;
       const previousGuard = remainingGuard;
+      const previousWardActiveChance = wardActiveChance;
       remainingLife = Math.min(lifePool, remainingLife + (lifePool - remainingLife) * missingLifeGain);
       remainingMana = Math.min(maxMana, remainingMana + (maxMana - remainingMana) * missingManaGain);
       let wardAbsorbedOnHit = 0;
@@ -2213,9 +2214,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       remainingMana = Math.min(maxMana, remainingMana + manaGain);
       remainingEs = Math.min(maxEs, remainingEs + shieldGain);
       hits++;
+      // A hit that consumes the last Ward can leave every recoverable pool full.
+      // Convergence requires Ward to have been exhausted before that hit as well.
       if (remainingLife >= previousLife - 1e-9 && remainingMana >= previousMana - 1e-9 &&
           remainingEs >= previousEs - 1e-9 && remainingGuard === previousGuard &&
-          (persistentWard || wardActiveChance <= 1e-9 || wardPool === 0)) {
+          (persistentWard || previousWardActiveChance <= 1e-9 || wardPool === 0)) {
         return Infinity;
       }
     }

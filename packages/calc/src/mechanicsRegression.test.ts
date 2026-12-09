@@ -55,6 +55,24 @@ import { parseModLines } from './modParser.js';
 import { scaleModNumericValue } from './equipmentAndFlasks.js';
 
 describe('Effective hit pool', () => {
+  it.each(['poe1', 'poe2'] as const)('%s does not treat a consumed Ward pool as infinite recovery', game => {
+    const build = createEmptyBuild(game);
+    build.config.rawInputs = {
+      enemyDamageType: 'Spell', enemyPhysicalDamage: 1000, enemyFireDamage: 0,
+      enemyColdDamage: 0, enemyLightningDamage: 0, enemyChaosDamage: 0, enemyCritChance: 0,
+    };
+    const setup = runCalcSetup(build);
+    setup.db.addMods(parseModLines([
+      '+2000 to maximum Life', '+1200 to Ward', '+40% Chance to Block Spell Damage',
+    ], 'Synthetic', { game }));
+    setup.db.addMod({ name: 'LifeOnBlock', type: 'BASE', value: 30, flags: 0, keywordFlags: 0, source: 'Synthetic' });
+    const out = runCalcDefence(build, setup).defence;
+    expect(out.ward).toBe(1200);
+    // Ward absorbs the first hit; later hits lose more life than blocking restores.
+    expect(out.effectiveHitPool).toBeGreaterThan(out.lifeUnreserved);
+    expect(out.effectiveHitPool).toBeLessThan(100000);
+  });
+
   it.each(['poe1', 'poe2'] as const)('uses %s spell evasion rules for repeated spell hits', game => {
     const build = createEmptyBuild(game);
     build.config.rawInputs = {
