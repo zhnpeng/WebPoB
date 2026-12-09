@@ -726,8 +726,17 @@ async function runExperienceWorker({ binary, base, fixtures, nextScenario, resul
   } finally {
     signal.removeEventListener("abort", abort);
     abort();
-    if (exited) await exited;
-    fs.rmSync(profile, { recursive: true, force: true });
+    if (exited) {
+      await Promise.race([
+        exited,
+        new Promise((resolve) => {
+          const timer = setTimeout(resolve, 1500);
+          timer.unref?.();
+        }),
+      ]);
+    }
+    chrome?.unref?.();
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
 
@@ -792,7 +801,11 @@ if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 )
-  main().catch((error) => {
-    console.error(error);
-    process.exitCode ||= 1;
-  });
+  main()
+    .then(() => {
+      process.exit(process.exitCode || 0);
+    })
+    .catch((error) => {
+      console.error(error);
+      process.exit(1);
+    });

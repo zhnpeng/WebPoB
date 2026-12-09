@@ -418,14 +418,46 @@ class CdpClient {
     this.listeners = new Map();
   }
 
-  async connect() {
+  async connect(signal) {
+    activeCdpClients.add(this);
+    const connectSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+      : AbortSignal.timeout(10_000);
+    if (connectSignal.aborted) {
+      this.close();
+      throw connectSignal.reason instanceof Error
+        ? connectSignal.reason
+        : new Error('CDP WebSocket connect aborted');
+    }
     await new Promise((resolve, reject) => {
       const ws = new WebSocket(this.wsUrl);
       this.ws = ws;
-      ws.addEventListener('open', () => resolve(), { once: true });
-      ws.addEventListener('error', (err) => reject(new Error(`CDP WebSocket error: ${err.message || err}`)), {
-        once: true,
-      });
+      const onAbort = () => {
+        this.close();
+        reject(
+          connectSignal.reason instanceof Error
+            ? connectSignal.reason
+            : new Error('CDP WebSocket connect aborted'),
+        );
+      };
+      connectSignal.addEventListener('abort', onAbort, { once: true });
+      const cleanupAbort = () => connectSignal.removeEventListener('abort', onAbort);
+      ws.addEventListener(
+        'open',
+        () => {
+          cleanupAbort();
+          resolve();
+        },
+        { once: true },
+      );
+      ws.addEventListener(
+        'error',
+        (err) => {
+          cleanupAbort();
+          reject(new Error(`CDP WebSocket error: ${err.message || err}`));
+        },
+        { once: true },
+      );
       ws.addEventListener('message', (event) => {
         const msg = JSON.parse(String(event.data));
         if (msg.id && this.pending.has(msg.id)) {
@@ -448,6 +480,8 @@ class CdpClient {
         }
       });
       ws.addEventListener('close', () => {
+        cleanupAbort();
+        activeCdpClients.delete(this);
         for (const { reject: rej } of this.pending.values()) {
           rej(new Error('CDP WebSocket closed'));
         }
@@ -495,10 +529,144 @@ class CdpClient {
   }
 
   close() {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.close();
+    activeCdpClients.delete(this);
+    if (this.ws && this.ws.readyState < WebSocket.CLOSING) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore close races during teardown
+      }
     }
+    for (const { reject: rej } of this.pending.values()) {
+      rej(new Error('CDP WebSocket closed'));
+    }
+    this.pending.clear();
   }
+}
+
+const activeCdpClients = new Set();
+
+export function createBrowserClientTracker({
+  fetchImpl = fetch,
+  ClientClass = CdpClient,
+  rmSyncImpl = fs.rmSync,
+  exitWaitMs = 1500,
+  externalClients = activeCdpClients,
+} = {}) {
+  let abortController = new AbortController();
+  const browserClients = new Map();
+  const targetContexts = new Map();
+  const trackedClients = new Set();
+
+  const getBrowserClient = (port) => {
+    if (!browserClients.has(port)) {
+      const signal = abortController.signal;
+      const initPromise = (async () => {
+        const res = await fetchImpl(`http://127.0.0.1:${port}/json/version`, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+        });
+        if (!res.ok) throw new Error(`Failed to discover browser CDP endpoint: HTTP ${res.status}`);
+        const { webSocketDebuggerUrl } = await res.json();
+        const client = new ClientClass(webSocketDebuggerUrl);
+        trackedClients.add(client);
+        try {
+          await client.connect(signal);
+          return client;
+        } catch (error) {
+          trackedClients.delete(client);
+          client.close();
+          throw error;
+        }
+      })();
+      initPromise.catch(() => {
+        if (browserClients.get(port) === initPromise) {
+          browserClients.delete(port);
+        }
+      });
+      browserClients.set(port, initPromise);
+    }
+    return browserClients.get(port);
+  };
+
+  const cleanup = async (workers = []) => {
+    abortController.abort(new Error('E2E runner shutting down'));
+    for (const pending of browserClients.values()) {
+      pending.catch(() => {});
+    }
+    browserClients.clear();
+    targetContexts.clear();
+    for (const client of [...trackedClients]) {
+      trackedClients.delete(client);
+      try {
+        client.close();
+      } catch {
+        // ignore
+      }
+    }
+    if (externalClients) {
+      for (const client of [...externalClients]) {
+        externalClients.delete(client);
+        try {
+          client.close();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    await Promise.all(
+      workers.map(async (worker) => {
+        const proc = worker.proc;
+        if (proc) {
+          proc.stderr?.removeAllListeners?.();
+          proc.stderr?.destroy?.();
+          if (proc.exitCode === null && proc.signalCode === null) {
+            await new Promise((resolve) => {
+              const timer = setTimeout(resolve, exitWaitMs);
+              timer.unref?.();
+              const done = () => {
+                clearTimeout(timer);
+                resolve();
+              };
+              proc.once('exit', done);
+              proc.once('error', done);
+              try {
+                if (!proc.kill('SIGKILL')) done();
+              } catch {
+                done();
+              }
+            });
+          }
+          proc.unref?.();
+        }
+        if (worker.userDataDir) {
+          try {
+            rmSyncImpl(worker.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+          } catch {
+            // ignore
+          }
+        }
+      }),
+    );
+  };
+
+  const reset = () => {
+    abortController = new AbortController();
+    browserClients.clear();
+    targetContexts.clear();
+    trackedClients.clear();
+  };
+
+  return {
+    get signal() {
+      return abortController.signal;
+    },
+    browserClients,
+    targetContexts,
+    trackedClients,
+    getBrowserClient,
+    cleanup,
+    reset,
+  };
 }
 
 async function launchHeadlessChrome(port, userDataDir, registerProcess) {
@@ -558,26 +726,11 @@ async function launchHeadlessChrome(port, userDataDir, registerProcess) {
   throw new Error(`Timed out waiting for Chrome DevTools on port ${port}: ${stderrBuf.trim()}`);
 }
 
-const browserClients = new Map();
-const targetContexts = new Map();
+const defaultBrowserTracker = createBrowserClientTracker();
+const targetContexts = defaultBrowserTracker.targetContexts;
 
 async function getBrowserClient(port) {
-  if (!browserClients.has(port)) {
-    browserClients.set(port, (async () => {
-      const res = await fetch(`http://127.0.0.1:${port}/json/version`);
-      if (!res.ok) throw new Error(`Failed to discover browser CDP endpoint: HTTP ${res.status}`);
-      const { webSocketDebuggerUrl } = await res.json();
-      const client = new CdpClient(webSocketDebuggerUrl);
-      try {
-        await client.connect();
-        return client;
-      } catch (error) {
-        client.close();
-        throw error;
-      }
-    })());
-  }
-  return browserClients.get(port);
+  return defaultBrowserTracker.getBrowserClient(port);
 }
 
 async function createPageTarget(port) {
@@ -6615,28 +6768,13 @@ async function main() {
     );
   }
 
+  defaultBrowserTracker.reset();
   const workers = [];
   let stopping = false;
   let cleanupPromise;
   const cleanup = () => {
     stopping = true;
-    cleanupPromise ??= (async () => {
-      await Promise.allSettled([...browserClients.values()].map(async pending => (await pending).close()));
-      browserClients.clear();
-      targetContexts.clear();
-      await Promise.all(workers.map(async worker => {
-        if (worker.proc && worker.proc.exitCode === null && worker.proc.signalCode === null) {
-          await new Promise(resolve => {
-            worker.proc.once('exit', resolve);
-            worker.proc.once('error', resolve);
-            if (!worker.proc.kill('SIGKILL')) resolve();
-          });
-        }
-        if (worker.userDataDir) {
-          fs.rmSync(worker.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-        }
-      }));
-    })();
+    cleanupPromise ??= defaultBrowserTracker.cleanup(workers);
     return cleanupPromise;
   };
   const onSigint = () => { void cleanup().finally(() => process.exit(130)); };
@@ -6724,8 +6862,12 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
-  main().catch((err) => {
-    console.error(`\n[verify-ninja-e2e] ERROR: ${err instanceof Error ? err.message : err}`);
-    process.exitCode = 1;
-  });
+  main()
+    .then(() => {
+      process.exit(process.exitCode || 0);
+    })
+    .catch((err) => {
+      console.error(`\n[verify-ninja-e2e] ERROR: ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    });
 }
