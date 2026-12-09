@@ -181,9 +181,9 @@ export function resolveGemArchetypeBadge(gem: GemDefinition, locale: Locale): st
     [/\bbow\b/.test(weapon) || tags.has('bow'), ['弓箭', 'Bow', '弓箭']],
     [weapon.includes('mace'), ['重锤', 'Mace', '重錘']],
     [weapon.includes('shield'), ['盾牌', 'Shield', '盾牌']],
-    [hasAffirmativeTalismanRequirement(weapon) || tags.has('talisman') || tags.has('shapeshift') || gem.gemType?.toLowerCase() === 'shapeshift' || (classes.length === 1 && classes[0] === 'Druid'), ['原始', 'Primal', '原始']],
     [classes.length === 1 && classes[0] === 'Witch', ['秘术', 'Occult', '秘術']],
     [classes.length === 1 && classes[0] === 'Sorceress', ['元素', 'Elemental', '元素']],
+    [hasAffirmativeTalismanRequirement(weapon) || tags.has('talisman') || ((tags.has('shapeshift') || gem.gemType?.toLowerCase() === 'shapeshift') && (classes.length === 0 || classes.includes('Druid'))) || (classes.length === 1 && classes[0] === 'Druid'), ['原始', 'Primal', '原始']],
   ];
   const school = schools.find(([matches]) => matches)?.[1];
   return [tier, school ? localized(school, locale) : null].filter(Boolean).join(' · ') || null;

@@ -320,6 +320,8 @@ describe('hydrated official gem catalogs', () => {
         expect(classIds.poe2.filter((id) => gemMatchesClassFilter({ ...gem, gemClasses: undefined }, id)), `${name} fallback`).toEqual([]);
       }
     }
+    const demonForm = hydratedPoe2.find((entry) => entry.name.en === 'Demon Form')!;
+    expect(locales.map((loc) => resolveGemArchetypeBadge(demonForm, loc))).toEqual(['秘术', 'Occult', '秘術']);
   });
 
   it.each([
