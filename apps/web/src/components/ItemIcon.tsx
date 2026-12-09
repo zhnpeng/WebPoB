@@ -62,7 +62,7 @@ export function ItemIcon({
     () => getItemIconSheetStatus(sheetUrl),
   );
   useEffect(() => { if (sheetUrl) void preloadItemIconSheet(sheetUrl); }, [sheetUrl]);
-  const isEmpty = !item;
+  const isEmpty = !item || (!item.name?.trim() && !item.baseName?.trim() && !item.nameZh?.trim() && !item.baseNameZh?.trim() && !item.nameZhTw?.trim() && !item.baseNameZhTw?.trim());
   const showArtwork = !isEmpty && Boolean(resolved) && sheetStatus !== 'error';
   const pad = variant === 'slot' ? 3 : 2;
   const scale = resolved ? Math.max(0, Math.min((boxW - pad * 2) / resolved.width, (boxH - pad * 2) / resolved.height, 1.3)) : 1;

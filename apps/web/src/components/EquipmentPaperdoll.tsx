@@ -9,10 +9,15 @@ import { ItemIcon } from './ItemIcon';
 const standardSlots = new Set<EquipmentSlotId>(['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Belt']);
 const rarityColors = { UNIQUE: 'text-orange-400', RARE: 'text-yellow-300', MAGIC: 'text-blue-300', NORMAL: 'text-zinc-200' };
 
-/** Never expose untranslated keys or PoE's link markup in compact localized UI. */
+/** Strip PoE 2 `[Key|Display]` link markup and avoid leaking untranslated pure-ASCII labels in CJK locales. */
+function stripLinkMarkup(value: string): string {
+  return value.replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2').replace(/\[([^\]]+)\]/g, '$1').trim();
+}
+
 function localizedText(value: string, locale: Locale, fallback = ''): string {
-  const clean = value.replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2').replace(/\[([^\]]+)\]/g, '$1');
-  return locale === 'en' || !/[A-Za-z]{2,}/.test(clean) ? clean : fallback;
+  const clean = stripLinkMarkup(value);
+  if (!clean) return fallback;
+  return locale === 'en' || /[\u3400-\u9fff]/.test(clean) ? clean : fallback;
 }
 
 type HoverItem = { item: Item; left: number; top: number };
@@ -52,7 +57,7 @@ function HoverPreview({ hover, game, locale }: { hover: HoverItem; game: Equipme
     weapon ? `${uiText(locale, '暴击率', 'Critical Strike Chance', '暴擊率')}: ${weapon.critChance}%` : '',
   ].filter(Boolean);
   const entries = getDisplayItemModEntries([...item.implicits, ...item.explicits], item.variant ?? item.selectedVariant)
-    .map(entry => localizedText(localizeStatLine(entry.text, locale), locale)).filter(Boolean).slice(0, 6);
+    .map(entry => stripLinkMarkup(localizeStatLine(entry.text, locale))).filter(Boolean).slice(0, 6);
   return createPortal(<div ref={ref} data-testid="paperdoll-hover-preview" role="tooltip"
     className="pointer-events-none fixed z-50 max-w-[260px] overflow-hidden break-words rounded-md border border-[#3b4154] bg-[#0b0e18] p-3 text-xs shadow-2xl"
     style={position}>
@@ -117,7 +122,7 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
     </div>;
   };
 
-  return <section data-testid="equipment-paperdoll" className="pob-panel w-full min-w-0 max-w-full rounded-lg p-2.5">
+  return <section data-testid="equipment-paperdoll" className="w-full min-w-0 max-w-full rounded-lg border border-[#2a3147] bg-[#101521] p-2.5">
     <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5">
       <h3 className="min-w-0 flex-1 text-xs font-semibold text-zinc-200">{uiText(locale, '装备', 'Equipment', '裝備')} <span className="font-normal text-zinc-500">{count}/{visibleSlots.length}</span></h3>
       {hasSwap && <div className="flex shrink-0 gap-0.5" aria-label={uiText(locale, '武器组', 'Weapon set', '武器組')}>
