@@ -36,6 +36,8 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
     setStored({ game: build.game, classFilter: 'all', subCategory: gem.category,
       selection: { id: gem.id, level: Math.max(1, Math.min(30, Math.trunc(inspectTarget.level ?? 20) || 1)), quality: Math.max(0, Math.min(100, inspectTarget.quality ?? 0)),
         targetGroupId: inspectTarget.targetGroupId && validTarget(inspectTarget.targetGroupId) ? inspectTarget.targetGroupId : defaultTarget(gem) } });
+    // Only a newly consumed inspection may clear the search. SkillsTab expires
+    // requests on close or user input, so remounting preserves a fresh query.
     if (query.trim()) onQueryChange('');
   }, [build.game, inspectTarget?.nonce, inspectTarget?.gemId, gemsCatalog]);
   const selectedGem = view.items.find(gem => gem.id === state.selection?.id) ?? view.groups[0]?.gems[0];

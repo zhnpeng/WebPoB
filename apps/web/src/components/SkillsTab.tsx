@@ -1185,12 +1185,14 @@ export function SkillsTab() {
               value={gemSearch}
               onFocus={() => setEngravingOpen(true)}
               onChange={(e) => {
+                setInspectTarget(null);
                 setGemSearch(e.target.value);
                 if (!engravingOpen) setEngravingOpen(true);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   setEngravingOpen(false);
+                  setInspectTarget(null);
                   e.currentTarget.blur();
                 }
               }}
@@ -1212,7 +1214,7 @@ export function SkillsTab() {
             type="button"
             data-testid={GEM_ENGRAVING_TEST_IDS.toggleBtn}
             aria-expanded={engravingOpen}
-            onClick={() => setEngravingOpen((value) => !value)}
+            onClick={() => { setInspectTarget(null); setEngravingOpen((value) => !value); }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 cursor-pointer"
           >
             <BookOpen className="w-3.5 h-3.5" />
@@ -1258,7 +1260,7 @@ export function SkillsTab() {
           onQueryChange={setGemSearch}
           inspectTarget={inspectTarget}
           onEquipGem={handleEquipFromEngraving}
-          onClose={() => setEngravingOpen(false)}
+          onClose={() => { setEngravingOpen(false); setInspectTarget(null); }}
         />
       )}
 
