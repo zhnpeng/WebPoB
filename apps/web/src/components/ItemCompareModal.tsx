@@ -19,6 +19,7 @@ import { resolveLocalizedBaseName, resolveLocalizedItemDisplay } from '../utils/
 import { candidateDraft, candidateFitsSlot, materializeCandidate, startCandidateComparison, type CandidateDraft, type CandidateComparisonState, type CandidateComparisonContextGuard } from '../utils/tradeCandidate';
 import { handleTradeDialogKey, useTradeDialogFocus } from '../utils/tradeDialog';
 import { useCalculationEpoch } from '../utils/useCalculationEpoch';
+import { ItemIcon } from './ItemIcon';
 
 const RARITY_COLOR: Record<ItemRarity, string> = {
   NORMAL: 'text-zinc-200 border-zinc-600/50',
@@ -448,16 +449,19 @@ export function ItemCompareModal({
               <div
                 className={`rounded border p-3 bg-[#0b0d14] space-y-2 ${RARITY_COLOR[equippedItem.rarity]}`}
               >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold truncate">{displayItem(equippedItem).displayName}</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded border border-current/40 uppercase">
-                      {rarityLabel[equippedItem.rarity]}
-                    </span>
-                  </div>
-                  <div className="text-xs text-zinc-400">{displayItem(equippedItem).subtitle}</div>
-                  <div className="text-[11px] font-mono text-zinc-400">
-                    {l('品质', 'Quality')} {equippedItem.quality}%
+                <div className="flex items-start gap-3 min-w-0">
+                  <ItemIcon game={build.game} item={equippedItem} slotHint={isJewelMode ? 'Jewel' : effectiveSlot} variant="slot" width={44} height={isJewelMode ? 44 : 56} decorative />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="text-sm font-bold truncate">{displayItem(equippedItem).displayName}</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded border border-current/40 uppercase">
+                        {rarityLabel[equippedItem.rarity]}
+                      </span>
+                    </div>
+                    <div className="text-xs text-zinc-400">{displayItem(equippedItem).subtitle}</div>
+                    <div className="text-[11px] font-mono text-zinc-400">
+                      {l('品质', 'Quality')} {equippedItem.quality}%
+                    </div>
                   </div>
                 </div>
                 <div className="border-t border-[#232838] pt-2">
@@ -489,7 +493,7 @@ export function ItemCompareModal({
               </div>
             ) : (
               <div className="rounded border border-dashed border-[#2a3147] bg-[#0b0d14] p-6 text-center">
-                <Shield className="w-8 h-8 mx-auto text-zinc-600 mb-2" />
+                <ItemIcon game={build.game} item={null} slotHint={isJewelMode ? 'Jewel' : effectiveSlot} variant="slot" width={44} height={isJewelMode ? 44 : 56} decorative className="mx-auto mb-2" />
                 <div className="text-sm font-semibold text-zinc-400">
                   {l('空槽位', 'Empty Slot')}
                 </div>
@@ -623,14 +627,19 @@ export function ItemCompareModal({
             </label>
 
             <div className="rounded border border-[#232838] bg-[#0b0d14] p-2.5 space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wide text-zinc-400">
-                {l('候选装备预览', 'Candidate Preview')}
+              <div className="flex items-start gap-2.5 min-w-0">
+                <ItemIcon game={build.game} item={candidate} slotHint={isJewelMode ? 'Jewel' : effectiveSlot} variant="slot" width={40} height={isJewelMode ? 40 : 52} decorative />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="text-[10px] uppercase tracking-wide text-zinc-400">
+                    {uiText(locale, '候选装备预览', 'Candidate Preview', '候選裝備預覽')}
+                  </div>
+                  <StatSummary
+                    locale={locale}
+                    armourStats={candidateResolved.armourStats}
+                    weaponStats={candidateResolved.weaponStats}
+                  />
+                </div>
               </div>
-              <StatSummary
-                locale={locale}
-                armourStats={candidateResolved.armourStats}
-                weaponStats={candidateResolved.weaponStats}
-              />
               {splitLines(draft.implicits).length > 0 && (
                 <div className="border-t border-[#232838] pt-1.5 space-y-0.5 text-[11px] text-sky-300">
                   {splitLines(draft.implicits)
