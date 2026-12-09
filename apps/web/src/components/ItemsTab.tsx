@@ -726,6 +726,7 @@ export function ItemsTab() {
           equipmentSlots={equipmentSlots}
           selectedSlot={selectedSlot}
           selectedJewelSocketId={selectedJewelSocketId}
+          selectedSubSocketKey={selectedSubSocketKey}
           disabledSlots={cantUseBodyArmour ? {
             'Body Armour': uiText(locale, '祭礼之雨已禁用', 'Disabled by Bringer of Rain', '祭禮之雨已禁用'),
           } : undefined}

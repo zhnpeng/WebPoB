@@ -3563,6 +3563,18 @@ const EN_TO_ZH_RULES: EnToZhRule[] = [
       return `对稀有或传奇敌人的${scopeZh}伤害提高 ${v}%`;
     },
   },
+  {
+    enPattern: /^Corrupting will always result in change$/i,
+    toZh: () => '腐化必定会产生变化',
+  },
+  {
+    enPattern: /^\+(\d+) to Level of all Nova Skill(?:s| Gems)$/i,
+    toZh: (_, v) => `所有新星技能宝石等级 +${v}`,
+  },
+  {
+    enPattern: /^Increases and Reductions to Movement Speed also apply to Energy Shield Recharge Rate$/i,
+    toZh: () => '移动速度的提高和降低也会作用于能量护盾充能速率',
+  },
 ];
 
 /**

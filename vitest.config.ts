@@ -8,6 +8,7 @@ export default defineConfig({
       '@webpob/i18n': path.resolve(__dirname, 'packages/i18n/src/index.ts'),
       '@webpob/data': path.resolve(__dirname, 'packages/data/src/index.ts'),
       '@webpob/codec': path.resolve(__dirname, 'packages/codec/src/index.ts'),
+      '@webpob/calc/localItem': path.resolve(__dirname, 'packages/calc/src/localItem.ts'),
       '@webpob/calc': path.resolve(__dirname, 'packages/calc/src/index.ts'),
     },
   },

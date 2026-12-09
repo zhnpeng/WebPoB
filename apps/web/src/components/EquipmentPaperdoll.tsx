@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { getDisplayItemModEntries, type EquipmentSlotId, type Item, type Locale } from '@webpob/core';
+import { getDisplayItemModEntries, type EquipmentSlotId, type GameId, type Item, type Locale } from '@webpob/core';
+import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
 import type { EquipmentPaperdollProps } from '../utils/itemIconContract';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
@@ -14,10 +15,83 @@ function stripLinkMarkup(value: string): string {
   return value.replace(/\[([^\]|]+)\|([^\]]+)\]/g, '$2').replace(/\[([^\]]+)\]/g, '$1').trim();
 }
 
+function isLocalizedPreviewLine(clean: string, locale: Locale): boolean {
+  if (!clean) return false;
+  if (locale === 'en') return true;
+  // Require CJK and reject untranslated lowercase English words while preserving uppercase abbreviations (ES, DPS, T1, I/II).
+  return /[\u3400-\u9fff]/.test(clean) && !/[a-z]/.test(clean);
+}
+
 function localizedText(value: string, locale: Locale, fallback = ''): string {
   const clean = stripLinkMarkup(value);
-  if (!clean) return fallback;
-  return locale === 'en' || /[\u3400-\u9fff]/.test(clean) ? clean : fallback;
+  return isLocalizedPreviewLine(clean, locale) ? clean : fallback;
+}
+
+export interface PaperdollHoverPreviewModel {
+  title: string;
+  base: string;
+  stats: string[];
+  entries: string[];
+  omittedCount: number;
+  omittedNotice: string;
+}
+
+export function buildPaperdollHoverPreviewModel(
+  item: Item,
+  game: GameId,
+  locale: Locale,
+): PaperdollHoverPreviewModel {
+  const display = resolveLocalizedItemDisplay(item, locale, game);
+  const title = localizedText(display.listTitle, locale, uiText(locale, '装备', 'Equipment', '裝備'));
+  const base = localizedText(display.displayBase, locale);
+  const effective = resolveItemEffectiveStats(item, game);
+  const armour = effective.armourStats;
+  const weapon = effective.weaponStats;
+  const elePairs = weapon?.elementalDamage
+    ? (['Fire', 'Cold', 'Lightning', 'Chaos'] as const)
+        .map(t => weapon.elementalDamage?.[t])
+        .filter((r): r is [number, number] => Boolean(r && (r[0] > 0 || r[1] > 0)))
+    : [];
+  const stats = [
+    armour?.armour ? `${uiText(locale, '护甲', 'Armour', '護甲')}: ${armour.armour}` : '',
+    armour?.evasion ? `${uiText(locale, '闪避', 'Evasion', '閃避')}: ${armour.evasion}` : '',
+    armour?.energyShield ? `${uiText(locale, '能量护盾', 'Energy Shield', '能量護盾')}: ${armour.energyShield}` : '',
+    armour?.ward ? `${uiText(locale, '结界', 'Ward', '結界')}: ${armour.ward}` : '',
+    armour?.blockChance ? `${uiText(locale, '格挡', 'Block', '格擋')}: ${armour.blockChance}%` : '',
+    weapon && (weapon.physicalMin > 0 || weapon.physicalMax > 0)
+      ? `${uiText(locale, '物理伤害', 'Physical Damage', '物理傷害')}: ${weapon.physicalMin}–${weapon.physicalMax}`
+      : '',
+    elePairs.length > 0
+      ? `${uiText(locale, '元素/附加伤害', 'Elemental Damage', '元素/附加傷害')}: ${elePairs.map(([mn, mx]) => `${mn}–${mx}`).join(', ')}`
+      : '',
+    weapon ? `${uiText(locale, '每秒攻击次数', 'Attacks per Second', '每秒攻擊次數')}: ${weapon.attacksPerSecond}` : '',
+    weapon ? `${uiText(locale, '暴击率', 'Critical Strike Chance', '暴擊率')}: ${weapon.critChance}%` : '',
+  ].filter(Boolean);
+
+  const rawModEntries = getDisplayItemModEntries([...item.implicits, ...item.explicits], item.variant ?? item.selectedVariant);
+  const localizedMods: string[] = [];
+  let unlocalizedCount = 0;
+  for (const entry of rawModEntries) {
+    const clean = stripLinkMarkup(localizeStatLine(entry.text, locale));
+    if (!clean) continue;
+    if (isLocalizedPreviewLine(clean, locale)) {
+      localizedMods.push(clean);
+    } else {
+      unlocalizedCount++;
+    }
+  }
+  const entries = localizedMods.slice(0, 6);
+  const omittedCount = Math.max(0, localizedMods.length - entries.length) + unlocalizedCount;
+  const omittedNotice =
+    omittedCount > 0
+      ? uiText(
+          locale,
+          `另有 ${omittedCount} 条词缀（点击槽位查看完整详情）`,
+          `+${omittedCount} more modifier(s) (click slot to inspect)`,
+          `另有 ${omittedCount} 條詞綴（點擊槽位查看完整詳情）`,
+        )
+      : '';
+  return { title, base, stats, entries, omittedCount, omittedNotice };
 }
 
 type HoverItem = { item: Item; left: number; top: number };
@@ -42,33 +116,21 @@ function HoverPreview({ hover, game, locale }: { hover: HoverItem; game: Equipme
     return () => { observer?.disconnect(); window.removeEventListener('resize', place); };
   }, [hover]);
   const { item } = hover;
-  const display = resolveLocalizedItemDisplay(item, locale, game);
-  const title = localizedText(display.listTitle, locale, uiText(locale, '装备', 'Equipment', '裝備'));
-  const base = localizedText(display.displayBase, locale);
-  const armour = item.armourStats;
-  const weapon = item.weaponStats;
-  const stats = [
-    armour?.armour ? `${uiText(locale, '护甲', 'Armour', '護甲')}: ${armour.armour}` : '',
-    armour?.evasion ? `${uiText(locale, '闪避', 'Evasion', '閃避')}: ${armour.evasion}` : '',
-    armour?.energyShield ? `${uiText(locale, '能量护盾', 'Energy Shield', '能量護盾')}: ${armour.energyShield}` : '',
-    armour?.blockChance ? `${uiText(locale, '格挡', 'Block', '格擋')}: ${armour.blockChance}%` : '',
-    weapon ? `${uiText(locale, '物理伤害', 'Physical Damage', '物理傷害')}: ${weapon.physicalMin}–${weapon.physicalMax}` : '',
-    weapon ? `${uiText(locale, '每秒攻击次数', 'Attacks per Second', '每秒攻擊次數')}: ${weapon.attacksPerSecond}` : '',
-    weapon ? `${uiText(locale, '暴击率', 'Critical Strike Chance', '暴擊率')}: ${weapon.critChance}%` : '',
-  ].filter(Boolean);
-  const entries = getDisplayItemModEntries([...item.implicits, ...item.explicits], item.variant ?? item.selectedVariant)
-    .map(entry => stripLinkMarkup(localizeStatLine(entry.text, locale))).filter(Boolean).slice(0, 6);
+  const model = buildPaperdollHoverPreviewModel(item, game, locale);
   return createPortal(<div ref={ref} data-testid="paperdoll-hover-preview" role="tooltip"
     className="pointer-events-none fixed z-50 max-w-[260px] overflow-hidden break-words rounded-md border border-[#3b4154] bg-[#0b0e18] p-3 text-xs shadow-2xl"
     style={position}>
-    <div className={`font-semibold ${rarityColors[item.rarity]}`}>{title}</div>
-    {base && base !== title && <div className="mt-0.5 text-zinc-400">{base}</div>}
-    {stats.length > 0 && <div className="mt-2 space-y-0.5 border-t border-[#252c40] pt-2 text-zinc-300">{stats.map(line => <div key={line}>{line}</div>)}</div>}
-    {entries.length > 0 && <div className="mt-2 space-y-1 border-t border-[#252c40] pt-2 text-blue-300">{entries.map((line, index) => <div key={index}>{line}</div>)}</div>}
+    <div className={`font-semibold ${rarityColors[item.rarity]}`}>{model.title}</div>
+    {model.base && model.base !== model.title && <div className="mt-0.5 text-zinc-400">{model.base}</div>}
+    {model.stats.length > 0 && <div className="mt-2 space-y-0.5 border-t border-[#252c40] pt-2 text-zinc-300">{model.stats.map(line => <div key={line}>{line}</div>)}</div>}
+    {(model.entries.length > 0 || model.omittedNotice) && <div className="mt-2 space-y-1 border-t border-[#252c40] pt-2 text-blue-300">
+      {model.entries.map((line, index) => <div key={index}>{line}</div>)}
+      {model.omittedNotice && <div className="text-[11px] text-zinc-400">{model.omittedNotice}</div>}
+    </div>}
   </div>, document.body);
 }
 
-export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot, selectedJewelSocketId, disabledSlots, jewelEntries,
+export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot, selectedJewelSocketId, selectedSubSocketKey, disabledSlots, jewelEntries,
   onSelectSlot, onSelectJewelSocket, onToggleFlaskActive, onSwitchWeaponSet }: EquipmentPaperdollProps) {
   const [expanded, setExpanded] = useState(true);
   const [hover, setHover] = useState<HoverItem | null>(null);
@@ -79,6 +141,10 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
   const offWeaponSlot = useSwap ? 'Weapon 2 Swap' : 'Weapon 2';
   const itemAt = (slot: EquipmentSlotId) => build.items[build.equipped[slot] ?? ''];
   const mainWeapon = itemAt(mainWeaponSlot);
+  const mainWeaponTwoHanded = Boolean(
+    mainWeapon?.weaponStats?.twoHanded ??
+      (mainWeapon ? resolveItemEffectiveStats(mainWeapon, build.game).weaponStats?.twoHanded : false),
+  );
   const supplies = equipmentSlots.filter(slot => /^(Flask|Charm) /.test(slot));
   const extras = equipmentSlots.filter(slot => !standardSlots.has(slot) && !supplies.includes(slot));
   const visibleSlots = equipmentSlots.filter(slot => !slot.startsWith('Weapon ') || slot === mainWeaponSlot || slot === offWeaponSlot);
@@ -91,8 +157,8 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
   const slotCell = (slot: EquipmentSlotId, width: number, height: number, extraClass = '') => {
     if (!equipmentSlots.includes(slot)) return null;
     const item = itemAt(slot);
-    const ghost = slot === offWeaponSlot && !item && mainWeapon?.weaponStats?.twoHanded ? mainWeapon : undefined;
-    const selected = selectedJewelSocketId === null && selectedSlot === slot;
+    const ghost = slot === offWeaponSlot && !item && mainWeaponTwoHanded ? mainWeapon : undefined;
+    const selected = selectedJewelSocketId === null && !selectedSubSocketKey && selectedSlot === slot;
     const disabled = Boolean(disabledSlots?.[slot]);
     const supply = supplies.includes(slot);
     const active = Boolean(build.activeFlaskSlots?.[slot]);
