@@ -151,6 +151,24 @@ describe('paperdoll first-render regression across both games and all locales', 
     const poe1Preview = buildPaperdollHoverPreviewModel(poe1Weapon, 'poe1', 'en');
     expect(poe1Preview.stats).toContain('Physical Damage: 298–514');
     expect(poe1Preview.stats).toContain('Attacks per Second: 1.38');
+
+    // Chaos-only added weapon damage displays as Chaos Damage rather than Elemental Damage
+    const chaosWeapon = makeItem('Imbued Wand', {
+      weaponStats: {
+        physicalMin: 29,
+        physicalMax: 53,
+        attacksPerSecond: 1.5,
+        critChance: 8,
+        weaponType: 'Wand',
+        twoHanded: false,
+      },
+      explicits: ['Adds 78 to 127 Chaos Damage'],
+      localStatsPrecomputed: false,
+    });
+    expect(buildPaperdollHoverPreviewModel(chaosWeapon, 'poe1', 'en').stats).toContain('Chaos Damage: 78–127');
+    expect(buildPaperdollHoverPreviewModel(chaosWeapon, 'poe1', 'en').stats.some(s => s.startsWith('Elemental Damage:'))).toBe(false);
+    expect(buildPaperdollHoverPreviewModel(chaosWeapon, 'poe1', 'zh-CN').stats).toContain('混沌伤害: 78–127');
+    expect(buildPaperdollHoverPreviewModel(chaosWeapon, 'poe1', 'zh-TW').stats).toContain('混沌傷害: 78–127');
   });
 
   it('localizes Morior Invictus, Grim Cry, and Wrath Stride without English leaks in zh-CN/zh-TW while preserving CJK uppercase abbreviations', () => {

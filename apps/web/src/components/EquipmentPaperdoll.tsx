@@ -48,10 +48,12 @@ export function buildPaperdollHoverPreviewModel(
   const armour = effective.armourStats;
   const weapon = effective.weaponStats;
   const elePairs = weapon?.elementalDamage
-    ? (['Fire', 'Cold', 'Lightning', 'Chaos'] as const)
+    ? (['Fire', 'Cold', 'Lightning'] as const)
         .map(t => weapon.elementalDamage?.[t])
         .filter((r): r is [number, number] => Boolean(r && (r[0] > 0 || r[1] > 0)))
     : [];
+  const chaosPair = weapon?.elementalDamage?.Chaos;
+  const hasChaos = Boolean(chaosPair && (chaosPair[0] > 0 || chaosPair[1] > 0));
   const stats = [
     armour?.armour ? `${uiText(locale, '护甲', 'Armour', '護甲')}: ${armour.armour}` : '',
     armour?.evasion ? `${uiText(locale, '闪避', 'Evasion', '閃避')}: ${armour.evasion}` : '',
@@ -62,7 +64,10 @@ export function buildPaperdollHoverPreviewModel(
       ? `${uiText(locale, '物理伤害', 'Physical Damage', '物理傷害')}: ${weapon.physicalMin}–${weapon.physicalMax}`
       : '',
     elePairs.length > 0
-      ? `${uiText(locale, '元素/附加伤害', 'Elemental Damage', '元素/附加傷害')}: ${elePairs.map(([mn, mx]) => `${mn}–${mx}`).join(', ')}`
+      ? `${uiText(locale, '元素伤害', 'Elemental Damage', '元素傷害')}: ${elePairs.map(([mn, mx]) => `${mn}–${mx}`).join(', ')}`
+      : '',
+    hasChaos && chaosPair
+      ? `${uiText(locale, '混沌伤害', 'Chaos Damage', '混沌傷害')}: ${chaosPair[0]}–${chaosPair[1]}`
       : '',
     weapon ? `${uiText(locale, '每秒攻击次数', 'Attacks per Second', '每秒攻擊次數')}: ${weapon.attacksPerSecond}` : '',
     weapon ? `${uiText(locale, '暴击率', 'Critical Strike Chance', '暴擊率')}: ${weapon.critChance}%` : '',
