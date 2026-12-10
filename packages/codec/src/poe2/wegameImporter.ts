@@ -106,7 +106,7 @@ export interface WeGameRawJewelSlot {
     is_corrupted?: boolean | number | string;
     isCorrupted?: boolean | number | string;
     implicitMods?: Array<string | WeGameModEntry>;
-    corruptedMods?: string[];
+    corruptedMods?: Array<string | WeGameModEntry>;
     mod_descriptions?: Array<{ type?: number; values?: string[] }>;
   };
 }
@@ -997,12 +997,27 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     for (const md of j.mod_descriptions ?? []) {
       jMods.push(...extractModLines(md.values, notableEnByNorm, notableEnByZh));
     }
+    const rawCorruptedMods = extractModLines(j.corruptedMods, notableEnByNorm, notableEnByZh);
+    const rawImplicitMods = extractModLines(j.implicitMods, notableEnByNorm, notableEnByZh);
+    const jImplicits: string[] = [];
+    const seenImp = new Set<string>();
+    const pushJewelImplicit = (line: string) => {
+      const trimmed = line.trim();
+      const key = trimmed.toLowerCase();
+      if (!key || seenImp.has(key) || /^(?:已腐化|corrupted)$/i.test(trimmed)) return;
+      seenImp.add(key);
+      jImplicits.push(line);
+    };
+    for (const line of rawCorruptedMods) pushJewelImplicit(line);
+    for (const line of rawImplicitMods) pushJewelImplicit(line);
+    const jExplicits = jMods.filter((line) => !seenImp.has(line.trim().toLowerCase()));
+    const allJewelMods = [...jImplicits, ...jExplicits];
     const corrupted = isCorruptedFlag(j.corrupted) || isCorruptedFlag(j.is_corrupted)
       || isCorruptedFlag(j.isCorrupted) || (j.corruptedMods?.length ?? 0) > 0
       || j.implicitMods?.some(mod => typeof mod !== 'string' &&
         ['corrupted', 'is_corrupted'].some(key => isCorruptedFlag(mod.flags?.[key] as boolean | number | string | undefined)))
       || (jRarity === 'UNIQUE' && INHERENTLY_CORRUPTED_JEWELS.has(jName))
-      || [rawJName, rawJBase, ...jMods, ...extractModLines(j.implicitMods, notableEnByNorm, notableEnByZh)]
+      || [rawJName, rawJBase, ...jMods, ...rawImplicitMods, ...rawCorruptedMods]
         .some(line => /^(?:已腐化|corrupted)$|[（(](?:已腐化|corrupted)[）)]/i.test(line.trim()));
     const id = j.id ? `wg_jewel_${j.id.slice(0, 12)}` : `wg_jewel_${idx + 1}`;
     items[id] = {
@@ -1015,18 +1030,18 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       ...(corrupted ? { corrupted: true } : {}),
       slotType: 'Any',
       quality: 0,
-      implicits: [],
-      explicits: jMods,
+      implicits: jImplicits,
+      explicits: jExplicits,
       localStatsPrecomputed: false,
     };
     const mSockIdx = slotEntry.socket_id?.match(/PassiveJewel_(\d+)/i);
     const socketIdx = mSockIdx ? Number(mSockIdx[1]) : undefined;
-    parsedJewels.push({ id, socketIdx, mods: jMods });
-    const hasEmptyMegalomaniac = jName === 'Megalomaniac' && jMods.length === 0;
+    parsedJewels.push({ id, socketIdx, mods: allJewelMods });
+    const hasEmptyMegalomaniac = jName === 'Megalomaniac' && allJewelMods.length === 0;
     jewelSummaries.push(
       `- ${slotEntry.socket_name || slotEntry.socket_id || `Jewel ${idx + 1}`}: ${rawJName} (${rawJBase})${
-        jMods.length
-          ? ` — ${jMods.join(' / ')}`
+        allJewelMods.length
+          ? ` — ${allJewelMods.join(' / ')}`
           : hasEmptyMegalomaniac
             ? ' — (WeGame API omitted anointed notables; edit in Items tab to add)'
             : ''

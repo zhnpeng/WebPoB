@@ -97,8 +97,8 @@ function isPoe2ZarokhGiftActiveInBuild(
   if (activeNodeSet.has(11184)) return true;
   const inactiveSlots =
     build.activeWeaponSet === 2
-      ? new Set(['Weapon 1', 'Weapon 1 Swap'])
-      : new Set(['Weapon 2', 'Weapon 2 Swap']);
+      ? new Set(['Weapon 1', 'Weapon 2'])
+      : new Set(['Weapon 1 Swap', 'Weapon 2 Swap']);
   for (const [slot, itemId] of Object.entries(build.equipped ?? {})) {
     if (!itemId || inactiveSlots.has(slot)) continue;
     if (itemGrantsPoe2ZarokhGift(build.items[itemId])) return true;

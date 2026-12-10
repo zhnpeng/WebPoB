@@ -790,6 +790,29 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
  *
  * Still excludes sockets that belong exclusively to the INACTIVE PoE 2 Weapon Set.
  */
+const SOCKET_JEWEL_EFFECT_RE =
+  /^(\d+)% increased Effect of (?:bonuses gained from |the )?Socketed (?:Abyss )?Jewels?$/i;
+
+/**
+ * Sums passive socket node modifiers that scale the socketed jewel's bonuses
+ * (e.g. PoE 2 Lich `#17788 Crystalline Phylactery`: `"100% increased Effect of bonuses gained from Socketed Jewel"`).
+ */
+export function getSocketJewelEffectPct(socketNode: PassiveNode | undefined): number {
+  let effect = 0;
+  for (const line of socketNode?.stats ?? []) {
+    const match = line.match(SOCKET_JEWEL_EFFECT_RE);
+    if (match) effect += Number(match[1]);
+  }
+  return effect;
+}
+
+function isPoe2NoRadiusSocket(nodeId: number, jewel: Item, game: GameId): boolean {
+  return (
+    game === 'poe2' &&
+    (isPoe2SinisterSocketJewel(jewel) || nodeId === 11184 || nodeId === 17788 || nodeId === 3367)
+  );
+}
+
 const ZAROKH_GIFT_ANOINT_LINE_RE =
   /^(?:Allocates|配置|涂油\s*[:：]|塗油\s*[:：]|已涂油|已塗油)\s*(?:Zarokh['’]?s\s+Gift|扎洛卡之[赠贈])|(?:Zarokh['’]?s\s+Gift|扎洛卡之[赠贈])\s*[:：]\s*(?:涂油|塗油)$/i;
 
@@ -947,11 +970,7 @@ export function resolveActiveSocketedJewels(
     if (build.game === 'poe1' && nodeId >= 65536) continue;
     const isVoicesOrVirtual = !activeTreeNodes.has(nodeId);
     if (build.game === 'poe2') {
-      let effect = 0;
-      for (const line of _tree.nodes[nodeId]?.stats ?? []) {
-        const match = line.match(/^(\d+)% increased Effect of (?:the Socketed Jewels?|Socketed (?:Abyss )?Jewels?)$/i);
-        if (match) effect += Number(match[1]);
-      }
+      const effect = getSocketJewelEffectPct(_tree.nodes[nodeId]);
       const phylactery = nodeId === 17788 || Boolean((_tree.nodes[nodeId] as PassiveNode & { containJewelSocket?: boolean } | undefined)?.containJewelSocket) || (_tree.nodes[nodeId]?.stats ?? []).some(line => /bonuses gained from Socketed Jewel/i.test(line));
       if (phylactery && (jewel.rarity === 'UNIQUE' || String(jewel.rarity) === 'RELIC' || /time-lost|timeless|失落的|时迭|時迭|永恒|永恆/i.test(jewel.baseName))) continue;
       if (phylactery) markPoe2SinisterSocketJewel(jewel);
@@ -1842,7 +1861,13 @@ export function evaluateRadiusAndDistanceJewels(
   const details: RadiusAndDistanceJewelDetail[] = [];
   const radiusJewels = tree.game === 'poe2' ? filterPoe2LimitedJewels(jewels) : jewels;
   const allJewelItems = radiusJewels.map((entry) => entry.jewel);
-  const timelessSmallAttrs = buildTimelessSmallAttrMap(radiusJewels, tree, activeTreeNodes, nodeOverrides, options);
+  const timelessSmallAttrs = buildTimelessSmallAttrMap(
+    radiusJewels.filter(({ nodeId, jewel }) => !isPoe2NoRadiusSocket(nodeId, jewel, tree.game)),
+    tree,
+    activeTreeNodes,
+    nodeOverrides,
+    options,
+  );
   const allocatedNodeDefs = [...activeTreeNodes].map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node));
   const radiusScale = (jewel: Item) => tree.game === 'poe2' ? getPoe2TimeLostRadiusScale(jewel, allocatedNodeDefs) : 1;
 
@@ -1858,15 +1883,7 @@ export function evaluateRadiusAndDistanceJewels(
       !preScaledJewelLineArrays.has(jewel.implicits) &&
       !preScaledJewelLineArrays.has(jewel.explicits)
     ) {
-      let socketEffectPct = 0;
-      if (socketNode) {
-        for (const st of socketNode.stats ?? []) {
-          const mSockEff = st.match(
-            /^(\d+)% increased Effect of (?:the )?Socketed Jewel$/i,
-          );
-          if (mSockEff) socketEffectPct += Number(mSockEff[1]);
-        }
-      }
+      const socketEffectPct = getSocketJewelEffectPct(socketNode);
       const scaled = scaleJewelModLines(jewel, allJewelItems, tree.game, socketEffectPct);
       effectiveImplicits = scaled.implicits;
       effectiveExplicits = scaled.explicits;
@@ -1922,8 +1939,8 @@ export function evaluateRadiusAndDistanceJewels(
         [...activeTreeNodes].map((id) => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)),
       ) - 1) * 100
     : 0;
-  for (const { jewel, socketNode, allLines } of preparedJewels) {
-    if (!socketNode) continue;
+  for (const { nodeId, jewel, socketNode, allLines } of preparedJewels) {
+    if (!socketNode || isPoe2NoRadiusSocket(nodeId, jewel, tree.game)) continue;
     let preNotEff = 0;
     let preSmEff = 0;
     for (const line of allLines) {
@@ -2054,8 +2071,7 @@ export function evaluateRadiusAndDistanceJewels(
         nodeId,
         extraAdjacency,
       );
-      const socketEffectPct = (socketNode?.stats ?? []).reduce((sum, line) =>
-        sum + Number(line.match(/^(\d+)% increased Effect of (?:bonuses gained from |the )?Socketed Jewel$/i)?.[1] ?? 0), 0);
+      const socketEffectPct = getSocketJewelEffectPct(socketNode);
       if (dist > 0 || socketEffectPct > 0) {
         const mult = 1 + (splitPctPerNode * dist + socketEffectPct) / 100;
         const deltaLines: string[] = [];
@@ -2092,10 +2108,7 @@ export function evaluateRadiusAndDistanceJewels(
     // All remaining jewel types require a socket node with coordinates in `tree.nodes`.
     // In PoE 1 (`Classes/PassiveTree.lua`), Cluster Jewel expansion sub-sockets (`Medium Jewel Socket`
     // and `Small Jewel Socket`) have no passive tree radius (`nodesInRadius == nil`).
-    if (!socketNode) continue;
-    if (tree.game === 'poe2' && (isPoe2SinisterSocketJewel(jewel) || nodeId === 11184 || nodeId === 17788)) {
-      continue;
-    }
+    if (!socketNode || isPoe2NoRadiusSocket(nodeId, jewel, tree.game)) continue;
     if (tree.game === 'poe1') {
       const sockName = socketNode.name?.en?.trim().toLowerCase();
       if (sockName === 'medium jewel socket' || sockName === 'small jewel socket') {

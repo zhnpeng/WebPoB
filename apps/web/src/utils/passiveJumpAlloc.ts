@@ -1,5 +1,6 @@
 import type { Build, Item, PassiveTreeData } from '@webpob/core';
 import { getJewelRadiusPx, resolveActiveAlternateClassStartIds } from '@webpob/calc';
+import { areNodeUnlockConstraintsMet } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { resolveJewelRadiusSpec, type JewelRadiusSpec } from './jewelRadius';
 
@@ -167,9 +168,9 @@ function isJumpAuthorizedNode(
   }
 
   // 2. PoE 2 Oracle ascendancy: Entwined Realities (Medium Radius of any allocated Keystone)
-  if (target.kind !== 'keystone' && hasEntwinedRealitiesAllocated(build, tree, effective)) {
+  if (target.kind !== 'keystone' && hasEntwinedRealitiesAllocated(build, tree, socketPool)) {
     const mediumRadius = getJewelRadiusPx('Medium', 'poe2', tree.version);
-    for (const id of effective) {
+    for (const id of socketPool) {
       const ks = tree.nodes[id];
       if (!ks || ks.kind !== 'keystone' || ks.ascendancyId) continue;
       if (Math.hypot(target.x - ks.x, target.y - ks.y) <= mediumRadius) {
@@ -179,7 +180,7 @@ function isJumpAuthorizedNode(
   }
 
   // 3. PoE 2 Oracle ascendancy: The Unseen Path (isolated/unseen main-tree nodes with no graph path)
-  if (options?.graphUnreachable && target.kind !== 'keystone' && hasTheUnseenPathAllocated(build, tree, effective)) {
+  if (options?.graphUnreachable && target.kind !== 'keystone' && hasTheUnseenPathAllocated(build, tree, socketPool)) {
     return true;
   }
 
@@ -202,11 +203,16 @@ function bfsReachable(
   tree: PassiveTreeData,
   allocatedSet: ReadonlySet<number>,
   seeds: Iterable<number>,
+  constraintCheck?: (nodeId: number) => boolean,
 ): Set<number> {
   const visited = new Set<number>();
   const queue: number[] = [];
   for (const s of seeds) {
-    if ((allocatedSet.has(s) || tree.nodes[s]?.kind === 'start') && !visited.has(s)) {
+    if (
+      (allocatedSet.has(s) || tree.nodes[s]?.kind === 'start') &&
+      !visited.has(s) &&
+      (!constraintCheck || constraintCheck(s))
+    ) {
       visited.add(s);
       queue.push(s);
     }
@@ -216,7 +222,7 @@ function bfsReachable(
     const node = tree.nodes[cur];
     if (!node) continue;
     for (const adj of node.adjacent) {
-      if (allocatedSet.has(adj) && !visited.has(adj)) {
+      if (allocatedSet.has(adj) && !visited.has(adj) && (!constraintCheck || constraintCheck(adj))) {
         visited.add(adj);
         queue.push(adj);
       }
@@ -275,15 +281,24 @@ function computeForwardModeSupported(
     ...rootIds.filter((r) => traversable.has(r)),
     ...[...traversable].filter((id) => Boolean(tree.nodes[id]?.ascendancyId)),
   ];
-  const supported = bfsReachable(tree, traversable, activeSeedRoots);
+  const supported = new Set<number>();
+  const isConstraintMet = (id: number): boolean =>
+    areNodeUnlockConstraintsMet(tree.nodes[id], supported, build.ascendancyId);
+  for (const id of bfsReachable(tree, traversable, activeSeedRoots, isConstraintMet)) {
+    supported.add(id);
+  }
   if (supported.size === 0) return supported;
 
   for (;;) {
     const sizeBefore = supported.size;
+    // Re-expand graph reachability once newly-supported prerequisites unlock constrained notables.
+    for (const id of bfsReachable(tree, traversable, [...activeSeedRoots, ...supported], isConstraintMet)) {
+      supported.add(id);
+    }
     // Only sockets/passives reachable from already-validated roots can grant alternate starts.
     const altStarts = resolveActiveAlternateClassStartIds(canonicalBuild, tree, { mode });
     if (altStarts.size > 0) {
-      for (const id of bfsReachable(tree, traversable, altStarts)) {
+      for (const id of bfsReachable(tree, traversable, altStarts, isConstraintMet)) {
         supported.add(id);
       }
     }
@@ -291,7 +306,7 @@ function computeForwardModeSupported(
     // disconnected From Nothing / Thread of Hope cycles from self-sustaining).
     const jumpSeeds = new Set<number>();
     for (const id of traversable) {
-      if (id >= 65536 || supported.has(id)) continue;
+      if (id >= 65536 || supported.has(id) || !isConstraintMet(id)) continue;
       if (
         isJumpAuthorizedNode(canonicalBuild, tree, id, traversable, {
           graphUnreachable: true,
@@ -302,7 +317,7 @@ function computeForwardModeSupported(
       }
     }
     if (jumpSeeds.size > 0) {
-      for (const id of bfsReachable(tree, traversable, jumpSeeds)) {
+      for (const id of bfsReachable(tree, traversable, jumpSeeds, isConstraintMet)) {
         supported.add(id);
       }
     }

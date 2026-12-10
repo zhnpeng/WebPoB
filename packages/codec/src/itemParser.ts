@@ -122,11 +122,61 @@ const VISCERA_SUBTITLES: Readonly<Record<string, EquipmentSlotId>> = {
 };
 const WICKERMAN_ATTACHMENT = /^(?:Take this to the Wickerman in a town or hideout to attach it\.|将此物带到城镇或藏身处的柳条人处安装。|將此物帶到城鎮或藏身處的柳條人處安裝。)$/i;
 
+const VISCERA_BASE_SLOT_OVERRIDES: Readonly<Record<string, EquipmentSlotId>> = {
+  'coagulated essence': 'Leg',
+  'elemental essence': 'Body',
+  'voltaic apparatus': 'Head',
+  'defaced bust': 'Head',
+  'broken bust': 'Head',
+  'terrifying maw': 'Head',
+  'spectral hood': 'Head',
+  'necromancer\'s mask': 'Head',
+  'arachnid fangs': 'Head',
+  'gelid fangs': 'Head',
+  'chimeral eye': 'Head',
+  'engorged eye': 'Head',
+  'bat\'s wings': 'Body',
+  'diseased wing': 'Body',
+  'nightmarish wings of catarina': 'Body',
+  'nightmarish wings of lycia': 'Body',
+  'golemic stone': 'Body',
+  'maven\'s orrery': 'Body',
+  'hallowed descry': 'Body',
+  'searing exarch\'s descry': 'Body',
+  'flaming furnace': 'Body',
+  'ursine flesh': 'Body',
+  'vulture\'s gut': 'Body',
+  'sun-bleached breastplate': 'Body',
+  'skeleton wheel': 'Leg',
+  'carved haunches': 'Leg',
+  'lithic haunches': 'Leg',
+  'golden ankh': 'Arm',
+  'flaming ribbon': 'Arm',
+  'flesh-fused lantern': 'Arm',
+  'devourer\'s antenna': 'Arm',
+  'heretical tome': 'Arm',
+  'incarnation of neglect\'s cube': 'Arm',
+  'nightmarish book of depravity': 'Arm',
+  'venarius\' scripture': 'Arm',
+  'overseer\'s whip': 'Arm',
+  'resplendent sceptre': 'Arm',
+  'scarecrow\'s pitchfork': 'Arm',
+  'ancestor\'s club': 'Arm',
+  'osseous talon': 'Arm',
+  'osseous scythe': 'Arm',
+  'desert sword': 'Arm',
+  'lunar bow': 'Arm',
+  'scout\'s bow': 'Arm',
+};
+
 function inferVisceraSlot(baseName: string): EquipmentSlotId {
-  if (/Visage|Head|Horn|Tricorne|Crown|Skull|Eyes/i.test(baseName)) return 'Head';
-  if (/Torso|Essence|Carapace|Heart|Husk|Pelt/i.test(baseName)) return 'Body';
-  if (/Arm|Claw|Hand|Shield|Fist|Blade|Wing/i.test(baseName)) return 'Arm';
-  if (/Leg|Tentacle|Hoof|Foot|Tail|Roots/i.test(baseName)) return 'Leg';
+  const normalized = baseName.trim().toLowerCase().replace(/^(?:greater|lesser)\s+/i, '');
+  const exact = VISCERA_BASE_SLOT_OVERRIDES[normalized];
+  if (exact) return exact;
+  if (/\b(?:Visage|Head|Horn|Tricorne|Crown|Skull|Eyes?|Brain|Cranial|Fangs?|Bust|Hood|Helm|Mask|Maw|Apparatus)\b|头部|頭部|头|頭|颅|顱|脑|腦|面具|兜帽|王冠|头冠|頭冠|眼|牙/i.test(baseName)) return 'Head';
+  if (/\b(?:Torso|Essence|Carapace|Heart|Husk|Pelt|Wings?|Lungs?|Ribcage|Banner|Core|Stomach|Egg\s+Sac|Furnace|Descry|Orrery|Stinger|Breastplate|Flesh|Gut|Stone)\b|躯干|軀幹|胸|心|肺|胃|腹|翼|翅|壳|殼|肋|核|旗/i.test(baseName)) return 'Body';
+  if (/\b(?:Arm|Claws?|Hand|Shield|Fist|Blade|Club|Appendage|Sword|Antenna|Ribbon|Lantern|Ankh|Tome|Cube|Bow|Book|Scythe|Talon|Whip|Sceptre|Pitchfork|Scripture)\b|上肢|臂|爪|手|拳|刃|剑|劍|盾|棍|鞭|弓|杖|镰|鐮|书|書|典/i.test(baseName)) return 'Arm';
+  if (/\b(?:Leg|Tentacle|Hoof|Foot|Tail|Roots|Haunches|Wheel)\b|下肢|腿|足|脚|腳|蹄|尾|触手|觸手|根|轮|輪/i.test(baseName)) return 'Leg';
   return 'Body';
 }
 
