@@ -2,14 +2,23 @@ import { defineConfig } from 'vitest/config';
 import path from 'node:path';
 import os from 'node:os';
 
+const BYTES_PER_FORK_BUDGET = 5 * 1024 ** 3;
+
 export function resolveVitestMaxForks(
   cpuCount = os.availableParallelism?.() ?? os.cpus().length,
   envValue = process.env.VITEST_MAX_FORKS,
+  totalMemBytes = os.totalmem(),
 ): number {
   const override = Number(envValue);
-  return Number.isInteger(override) && override >= 1
-    ? override
-    : Math.min(6, Math.max(2, cpuCount - 2));
+  if (Number.isInteger(override) && override >= 1) {
+    return override;
+  }
+  const cpuBudget = Math.min(6, Math.max(2, cpuCount - 2));
+  const memBudget =
+    Number.isFinite(totalMemBytes) && totalMemBytes > 0
+      ? Math.max(2, Math.floor(totalMemBytes / BYTES_PER_FORK_BUDGET))
+      : 6;
+  return Math.min(cpuBudget, memBudget);
 }
 
 export default defineConfig({

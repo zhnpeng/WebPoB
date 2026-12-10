@@ -51,6 +51,7 @@ import {
   parseTimelessJewel,
   filterActiveHistoricJewels,
   resolveActiveTreeNodes,
+  resolveActiveAlternateClassStartIds,
   resolveActiveSocketedJewels,
   resolveTimelessJewelLutFiles,
   type TimelessFinderJewelId,
@@ -409,7 +410,7 @@ async function ensureAdvisorTimelessAssets(build: Build, loaded: WorkerDataEvide
   for (const [socket, id] of Object.entries(build.tree.socketedJewels ?? {})) {
     const nodeId = Number(socket), jewel = build.items[id];
     if (!jewel || loaded.tree.nodes[nodeId]?.kind !== 'jewel' || !parseTimelessJewel(jewel, build.game)) continue;
-    const path = active.has(nodeId) ? [] : findShortestPathToNode(loaded.tree, active, nodeId);
+    const path = active.has(nodeId) ? [] : findShortestPathToNode(loaded.tree, new Set([...active, ...resolveActiveAlternateClassStartIds(build, loaded.tree)]), nodeId);
     if (!active.has(nodeId) && !path.length) continue;
     await ensureBuildTimelessAssets({ ...build, tree: { ...build.tree,
       allocatedNodeIds: [...new Set([...build.tree.allocatedNodeIds, ...path])],
@@ -538,7 +539,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
         if (delta.isAllocated) continue;
         const ehpDeltaPct = Math.round((delta.ehpDelta / baseEhp) * 1000) / 10;
         if (delta.dpsDeltaPct > 0.3 || ehpDeltaPct > 0.3) {
-          const pathLen = Math.max(1, findShortestPathToNode(tree, allAllocated, nodeId).length);
+          const pathLen = Math.max(1, findShortestPathToNode(tree, new Set([...allAllocated, ...resolveActiveAlternateClassStartIds(msg.build, tree)]), nodeId).length);
           items.push({
             nodeId,
             dpsDeltaPct: delta.dpsDeltaPct,

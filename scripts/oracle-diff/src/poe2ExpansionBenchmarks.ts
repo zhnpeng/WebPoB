@@ -7,7 +7,7 @@ import type { OracleBenchmarkCase } from './benchmarks.js';
  * Covers:
  *   A. PoE 2 Keystones & Pool Conversions (CI, EB, MoM, AoF, IR, Giant's Blood, RT, Blood Magic, Blackflame Covenant)
  *   B. PoE 2 Special Uniques & Slot Multipliers (Ingenuity, Kalandra's Touch, Astramentis, Ghostwrithe, Atziri's Disdain, Widowhail, Morior Invictus, Veil of the Night, Prism of Belief, MaxRes Override, Mageblood Legacy)
- *   C. PoE 2 Jewels, Radius & Amulet Anoints (Allocates Notable, Megalomaniac, From Nothing, Time-Lost Sapphire, Against the Darkness, Controlled Metamorphosis)
+ *   C. PoE 2 Jewels, Radius & Amulet Anoints (Split Personality, Allocates Notable, Megalomaniac, From Nothing, Time-Lost Sapphire, Against the Darkness, Controlled Metamorphosis)
  *   D. PoE 2 Sceptre Spirit, Focus Off-Hand, Runes, Bonded Idols & Multi-Spirit Reservation
  *   E. PoE 2 Ascendancies Across Classes (Stormweaver, Invoker, Infernalist, Gemling Legionnaire, Ritualist Ring 3, Deadeye, Blood Mage, Acolyte of Chayula)
  *   F. PoE 1 Endgame Uniques & Mechanics (Mageblood, Ashes of the Stars, Melding of the Flesh, Crystallised Omniscience, Doryani's Prototype, Aegis Aurora)
@@ -875,8 +875,63 @@ Implicits: 0
   },
 
   // =========================================================================
-  // Family C — PoE 2 Jewels, Radius Allocation & Amulet Anoints (6)
+  // Family C — PoE 2 Jewels, Radius Allocation & Amulet Anoints (7)
   // =========================================================================
+  {
+    id: 'poe2_jewel_split_personality_warrior_start',
+    title: 'PoE 2 — Issue #16: Monk Split Personality unlocks Warrior Armour and Melee passives without allocating the start',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Monk" ascendClassName="None" mainSocketGroup="1" buildName="Oracle: PoE2 Split Personality Warrior"/>
+  <Tree activeSpec="1">
+    <Spec title="Split Personality" treeVersion="0_5" classId="8" classInternalId="10" ascendClassId="0" nodes="44683,10364,42857,7576,33866,49220,14725,34233,32545,61196,56045,11604,17088,61834,38646,3936,13397,1207,38323">
+      <Sockets><Socket nodeId="61834" itemId="1"/></Sockets>
+      <Overrides><AttributeOverride strNodes="17088,56045,61196" dexNodes="" intNodes=""/></Overrides>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Ice Strike">
+        <Gem gemId="Metadata/Items/Gems/SkillGemIceStrike" skillId="IceStrikePlayer" nameSpec="Ice Strike" variantId="IceStrike" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Split Personality
+Ruby
+Limited to: 1
+Implicits: 0
+Can Allocate Passive Skills from the Warrior's starting point
+Corrupted
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Frost Staff
+Gothic Quarterstaff
+Quality: 20
+Implicits: 0
+100% increased Physical Damage
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Iron Guard
+Steel Plate
+Quality: 0
+Implicits: 0
++100 to Armour
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="2"/>
+      <Slot name="Body Armour" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
   {
     id: 'poe2_amulet_anoint_pure_energy',
     title: 'PoE 2 — Amulet Anoint: {enchant}Allocates Pure Energy (+30% Max ES, +10 Int)',

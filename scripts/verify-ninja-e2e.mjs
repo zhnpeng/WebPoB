@@ -2720,6 +2720,27 @@ async function verifyPoe2JewelWorkshop(port, viewport, builds) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const entry = builds.find(build => build.id === 'poe2-stormweaver-spark');
     if (!entry) throw new Error('Missing PoE 2 workshop fixture');
+    // Use the LuaJIT-verified Issue #16 Monk path, starting with an empty socket
+    // and no Warrior allocations, so the UI must grant the alternate start itself.
+    const splitGolden = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'fixtures/oracle/snapshots.json'), 'utf8'))
+      .snapshots.find(snapshot => snapshot.id === 'poe2_jewel_split_personality_warrior_start');
+    if (!splitGolden) throw new Error('Missing Issue #16 Split Personality golden fixture');
+    const splitXml = splitGolden.xml.replace(',38646,3936,13397,1207,38323"', '"')
+      .replace('<Sockets><Socket nodeId="61834" itemId="1"/></Sockets>', '<Sockets/>');
+    const splitCode = deflateSync(Buffer.from(splitXml)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const splitEvidence = [];
+    const variants = [
+      ['Warrior', '战士', '戰士'], ['Ranger', '游侠', '遊俠'], ['Sorceress', '魔巫', '女術者'],
+      ['Mercenary', '佣兵', '傭兵'], ['Templar', '圣堂武僧', '聖堂僧侶'], ['Shadow', '暗影', '暗影刺客'],
+    ];
+    const select = async (testId, value) => {
+      await cdp.evaluate(`(() => {
+        const el = document.querySelector('[data-testid="${testId}"]');
+        if (!el) throw new Error('Missing selector: ${testId}');
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+    };
     for (const locale of ['en', 'zh-CN', 'zh-TW']) {
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
       await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
@@ -2750,8 +2771,72 @@ async function verifyPoe2JewelWorkshop(port, viewport, builds) {
       const rendered = await cdp.evaluate(`(() => { const canvas = document.querySelector('main canvas'); const itemId = window.__WEBPOB_STATE__().build.socketedJewels[${details.socket}]; const saved = JSON.parse(localStorage.getItem('webpob_state_v1')); return canvas?.width > 0 && canvas?.height > 0 && saved.build.items[itemId]?.name === 'Against the Darkness'; })()`);
       if (!rendered) issues.push(`${locale} jewel equip or canvas render missing`);
       await inspectFunctionalTab(cdp, `Equipped workshop ${locale} ${viewport.name}`, issues);
+
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${splitCode}` });
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.classId === 'Monk' && window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__?.().dataLoading && window.__WEBPOB_STATE__?.().build.allocatedNodeIds.includes(61834)`, 'Issue #16 Monk empty socket');
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-poe2-jewel-workshop-btn"]')).find(button => button.getClientRects().length)`, 'Open Split Personality workshop');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-workshop-kind"]'))`, 'Split Personality workshop dialog');
+      const kindLabel = await cdp.evaluate(`Array.from(document.querySelector('[data-testid="poe2-workshop-kind"]').options).find(option => option.value === 'Split Personality')?.textContent`);
+      if (kindLabel !== (locale === 'en' ? 'Split Personality' : '人格分裂')) throw new Error(`${locale} missing localized Split Personality choice: ${kindLabel}`);
+      await select('poe2-workshop-kind', 'Split Personality');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-workshop-split-class"]'))`, 'All Split Personality class variants');
+      const classOptions = await cdp.evaluate(`Array.from(document.querySelector('[data-testid="poe2-workshop-split-class"]').options).map(option => ({ value: option.value, text: option.textContent.trim() }))`);
+      const expectedOptions = variants.map(v => ({ value: v[0], text: v[locale === 'en' ? 0 : locale === 'zh-TW' ? 2 : 1] }));
+      if (JSON.stringify(classOptions) !== JSON.stringify(expectedOptions)) throw new Error(`${locale} Split Personality class options: ${JSON.stringify(classOptions)}`);
+      for (const [className, classZh] of variants) {
+        await select('poe2-workshop-split-class', className);
+        await waitForBrowser(cdp, `document.querySelector('[data-testid="poe2-workshop-split-class"]').value === ${JSON.stringify(className)}`, `${className} Split Personality selection`);
+        const preview = await cdp.evaluate(`document.querySelector('[data-testid="poe2-workshop-split-preview"]').textContent`);
+        if (locale === 'en' ? !preview.includes(`the ${className}'s starting point`) : /Can Allocate|\[\w+\|/.test(preview) || !/[\u3400-\u9fff]/.test(preview)) {
+          throw new Error(`${locale} ${className} unlocalized Split Personality preview: ${preview}`);
+        }
+        if (locale === 'zh-CN' && preview !== `可以从${classZh}的起点配置天赋技能`) throw new Error(`${className} preview grants the wrong localized class: ${preview}`);
+        await inspectFunctionalTab(cdp, `Split Personality ${className} ${locale} ${viewport.name}`, issues);
+        const overflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="poe2-jewel-workshop-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
+        if (overflow) issues.push(`${locale} ${className} Split Personality modal overflow`);
+      }
+      await select('poe2-workshop-split-class', 'Warrior');
+      await waitForBrowser(cdp, `document.querySelector('[data-testid="poe2-workshop-worker-preview"]')?.dataset.ready === 'true' && !document.querySelector('[data-testid="poe2-workshop-equip"]').disabled`, 'Split Personality Warrior preview', 60_000);
+      if (await cdp.evaluate(`Number(document.querySelector('[data-testid="poe2-workshop-socket"]').value)`) !== 61834) throw new Error('Split Personality fixture selected an unexpected socket');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-workshop-equip"]')`, 'Socket Warrior Split Personality');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && window.__WEBPOB_STATE__?.().calcReady && (() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; return b.items[b.tree.socketedJewels[61834]]?.name === 'Split Personality'; })()`, 'Warrior Split Personality socketed');
+      const before = await cdp.evaluate(`window.__WEBPOB_STATE__().build.allocatedNodeIds`);
+      if (before.includes(3936) || before.includes(47175)) throw new Error('Issue #16 fixture already contains Warrior start allocations');
+      const treeLabel = locale === 'en' ? 'Tree' : locale === 'zh-TW' ? '天賦樹' : '天赋树';
+      await cdpClick(cdp, viewport, navButton(treeLabel), 'Tree for Warrior neighbor allocation');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('main canvas'))`, 'Split Personality passive canvas');
+      await fillControl(cdp, visible('main input[type="text"]'), '#3936');
+      await waitForBrowser(cdp, `Boolean(${visible('main button[title="Jump to next match"]')})`, 'Warrior neighbor #3936 search');
+      await cdpClick(cdp, viewport, visible('main button[title="Jump to next match"]'), 'Center Warrior Melee Damage #3936');
+      await sleep(650);
+      await cdp.evaluate('document.activeElement?.blur()');
+      // Canvas activation invokes togglePassiveNode(3936) through the production
+      // desktop click/mobile tap path, including shortest-path point accounting.
+      await cdpClick(cdp, viewport, `document.querySelector('main canvas')`, 'Allocate exactly one Warrior neighbor passive');
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__().calcReady && window.__WEBPOB_STATE__().build.allocatedNodeIds.includes(3936)`, 'Warrior neighbor allocated');
+      const allocated = await cdp.evaluate(`window.__WEBPOB_STATE__().build.allocatedNodeIds`);
+      if (allocated.length !== before.length + 1 || allocated.includes(47175) || before.some(id => !allocated.includes(id))) {
+        throw new Error(`Alternate start consumed extra points: before=${JSON.stringify(before)}, after=${JSON.stringify(allocated)}`);
+      }
+      if (viewport.mobile) {
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-node-detail-card"] button[aria-label*="关闭"], [data-testid="mobile-node-detail-card"] button[aria-label*="Close"], [data-testid="mobile-node-detail-card"] button[aria-label*="關閉"]')`, 'Close Warrior node details');
+      }
+      await inspectFunctionalTab(cdp, `Allocated Warrior neighbor ${locale} ${viewport.name}`, issues);
+      await cdpClick(cdp, viewport, navButton(locale === 'en' ? 'Items' : locale === 'zh-TW' ? '裝備' : '装备'), 'Items to unsocket Split Personality');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="jewel-socket-row-61834"] > div.min-w-0'))`, 'Split Personality socket row');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-row-61834"] > div.min-w-0')`, 'Inspect Split Personality socket');
+      await cdpClick(cdp, viewport, mainButton(locale === 'en' ? 'Unsocket' : locale === 'zh-TW' ? '取下珠寶' : '取下珠宝'), 'Unsocket Split Personality and prune orphan');
+      await waitForBrowser(cdp, `window.__WEBPOB_STATE__().calcReady && !window.__WEBPOB_STATE__().build.socketedJewels[61834] && !window.__WEBPOB_STATE__().build.allocatedNodeIds.includes(3936)`, 'Removing Split Personality cascade-prunes #3936');
+      const unsocketed = await cdp.evaluate(`window.__WEBPOB_STATE__().build.allocatedNodeIds`);
+      if (unsocketed.length !== before.length || before.some(id => !unsocketed.includes(id)) || unsocketed.includes(47175)) {
+        throw new Error(`Split Personality unsocket changed unexpected points: ${JSON.stringify(unsocketed)}`);
+      }
+      await inspectFunctionalTab(cdp, `Unsocketed Split Personality ${locale} ${viewport.name}`, issues);
+      splitEvidence.push({ locale, variants: classOptions, socket: 61834, allocatedNeighbor: 3936,
+        beforeCount: before.length, afterCount: allocated.length, unsocketedCount: unsocketed.length });
     }
-    return { locales: ['en', 'zh-CN', 'zh-TW'], jewel: 'Against the Darkness' };
+    return { locales: ['en', 'zh-CN', 'zh-TW'], jewel: 'Against the Darkness', splitPersonality: splitEvidence };
   });
 }
 
@@ -6556,7 +6641,7 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
       (port, viewport) => verifyExperimentalTreeCompare(port, viewport, builds)],
     ['both', 'fn-trade-weighted-sum', 'Both games, three locales, Worker weights and real clipboard',
       (port, viewport) => verifyTradeWeightedSum(port, viewport, builds)],
-    ['poe2', 'fn-jewel-radius-poe2-workshop', 'PoE 2 jewel radius workshop and real socket equip in three locales',
+    ['poe2', 'fn-jewel-radius-poe2-workshop', 'PoE 2 jewel workshop, Split Personality alternate starts and cascade pruning in three locales',
       (port, viewport) => verifyPoe2JewelWorkshop(port, viewport, builds)],
     ['both', 'fn-anoint-and-tattoo', 'Dual-game anoint recipes, worker ranking, tattoo and Undo',
       (port, viewport) => verifyAnointAndTattoo(port, viewport, builds)],

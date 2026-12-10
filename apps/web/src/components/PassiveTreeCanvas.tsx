@@ -50,7 +50,15 @@ import {
   resolveCanonicalPassiveNodeId,
   resolvePassiveNodeForClass,
 } from '@webpob/data';
-import { parseTimelessJewel, resolveActiveSocketedJewels } from '@webpob/calc';
+import {
+  parseTimelessJewel,
+  resolveActiveSocketedJewels,
+  resolveActiveAlternateClassStarts,
+  resolveActiveAlternateClassStartIds,
+  POE2_SPLIT_PERSONALITY_VARIANTS,
+  createPoe2SplitPersonalityItem,
+  isPoe2SplitPersonalityJewel,
+} from '@webpob/calc';
 import { isChineseLocale, localizeStatLine, localizeText, t, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { computeHeatmapInWorker, computeNodePowerInWorker } from '../workers/calcWorkerClient';
@@ -838,20 +846,23 @@ export function PassiveTreeCanvas() {
     [build.tree.weaponSet2NodeIds, tree],
   );
 
-  // Nodes directly adjacent to any allocated passive (receive GGG official bronze "canAllocate" frame).
+  const activeAlternateGrants = useMemo(() => resolveActiveAlternateClassStarts(build, tree), [build, tree]);
+  const activeAlternateStartSet = useMemo(() => new Set(activeAlternateGrants.map(g => g.startNodeId)), [activeAlternateGrants]);
+
+  // Nodes directly adjacent to any allocated passive or unlocked starting point.
   const canAllocateSet = useMemo(() => {
     const out = new Set<number>();
     const allocatedAll = new Set<number>([...sharedSet, ...set1Set, ...set2Set]);
-    for (const id of allocatedAll) {
+    for (const id of new Set([...allocatedAll, ...activeAlternateStartSet])) {
       const node = tree.nodes[id];
       if (!node) continue;
       for (const adjId of node.adjacent) {
         const canonical = resolveCanonicalPassiveNodeId(tree, adjId);
-        if (!allocatedAll.has(canonical)) out.add(canonical);
+        if (!allocatedAll.has(canonical) && tree.nodes[canonical]?.kind !== 'start') out.add(canonical);
       }
     }
     return out;
-  }, [sharedSet, set1Set, set2Set, tree]);
+  }, [sharedSet, set1Set, set2Set, tree, activeAlternateStartSet]);
 
   // PoE 1 Mastery nodes whose cluster has at least one allocated notable (receive lit "masteryConnected" icon).
   const connectedMasterySet = useMemo(() => {
@@ -1188,6 +1199,11 @@ export function PassiveTreeCanvas() {
   const matchedSearchList = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
+    const exactIdMatch = q.match(/^#(\d+)$/);
+    if (exactIdMatch) {
+      const targetId = Number(exactIdMatch[1]);
+      return visibleNodes.filter((node) => node.id === targetId);
+    }
     const qSimp = toSimplifiedZh(q);
     const matches: PassiveNode[] = [];
     for (const node of visibleNodes) {
@@ -1453,13 +1469,16 @@ export function PassiveTreeCanvas() {
   const previewPathSet = useMemo(() => {
     if (hoveredNodeId === null) return new Set<number>();
     const hovered = tree.nodes[hoveredNodeId];
-    if (!hovered || hovered.kind === 'mastery') return new Set<number>();
+    if (!hovered || hovered.kind === 'mastery' || hovered.kind === 'start') return new Set<number>();
     const baseAllocated =
       build.game === 'poe2' && treePaintMode === 'set1'
         ? new Set([...sharedSet, ...set1Set])
         : build.game === 'poe2' && treePaintMode === 'set2'
           ? new Set([...sharedSet, ...set2Set])
           : new Set(sharedSet);
+    for (const id of resolveActiveAlternateClassStartIds(build, tree, {
+      mode: build.game === 'poe2' ? (treePaintMode === 'set1' ? 1 : treePaintMode === 'set2' ? 2 : 0) : 'all',
+    })) baseAllocated.add(id);
     if (hovered.ascendancyId) {
       const targetStart = isBloodlineAscendancyId(hovered.ascendancyId)
         ? secondaryAscStartNodeId
@@ -1829,21 +1848,23 @@ export function PassiveTreeCanvas() {
 
       const aId = edge.a.id;
       const bId = edge.b.id;
-      const bothShared = sharedSet.has(aId) && sharedSet.has(bId);
+      if (edge.a.kind === 'start' && edge.b.kind === 'start') continue;
+      const sharedAnchor = (id: number) => sharedSet.has(id) || activeAlternateStartSet.has(id);
+      const bothShared = sharedAnchor(aId) && sharedAnchor(bId);
       const isSet1Edge =
         build.game === 'poe2' &&
         (set1Set.has(aId) || set1Set.has(bId)) &&
-        (sharedSet.has(aId) || set1Set.has(aId)) &&
-        (sharedSet.has(bId) || set1Set.has(bId));
+        (sharedAnchor(aId) || set1Set.has(aId)) &&
+        (sharedAnchor(bId) || set1Set.has(bId));
       const isSet2Edge =
         build.game === 'poe2' &&
         (set2Set.has(aId) || set2Set.has(bId)) &&
-        (sharedSet.has(aId) || set2Set.has(aId)) &&
-        (sharedSet.has(bId) || set2Set.has(bId));
+        (sharedAnchor(aId) || set2Set.has(aId)) &&
+        (sharedAnchor(bId) || set2Set.has(bId));
       const isPreviewEdge =
         (previewPathSet.has(aId) || previewPathSet.has(bId)) &&
-        (previewPathSet.has(aId) || sharedSet.has(aId) || set1Set.has(aId) || set2Set.has(aId)) &&
-        (previewPathSet.has(bId) || sharedSet.has(bId) || set1Set.has(bId) || set2Set.has(bId));
+        (previewPathSet.has(aId) || sharedAnchor(aId) || set1Set.has(aId) || set2Set.has(aId)) &&
+        (previewPathSet.has(bId) || sharedAnchor(bId) || set1Set.has(bId) || set2Set.has(bId));
 
       if (bothShared) {
         const isAscEdge = Boolean(edge.a.ascendancyId && edge.b.ascendancyId);
@@ -1974,6 +1995,15 @@ export function PassiveTreeCanvas() {
       const isSearchHit = matchedSearchIds.has(node.id);
       const isJumpHighlighted = highlightedNodeId === node.id;
       const timelessAnn = timelessAnnotations.get(node.id);
+      if (node.kind === 'start' && activeAlternateStartSet.has(node.id)) {
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, r + 18 * (isOfficialFull ? 2 : 0.85), 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+        ctx.fill();
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = Math.max(5, 2.8 * invZoom);
+        ctx.stroke();
+      }
       // Persistent cyan highlight ring for Quick-Jump Drawer selections
       if (isJumpHighlighted) {
         ctx.beginPath();
@@ -2571,6 +2601,7 @@ export function PassiveTreeCanvas() {
     set1Set,
     set2Set,
     canAllocateSet,
+    activeAlternateStartSet,
     connectedMasterySet,
     previewPathSet,
     hoveredNodeId,
@@ -4310,6 +4341,14 @@ export function PassiveTreeCanvas() {
                         • {localizeStatLine(l, locale)}
                       </div>
                     ))}
+                  {isPoe2SplitPersonalityJewel(socketedItem, build.game) && <div className="flex flex-wrap gap-1">
+                    {POE2_SPLIT_PERSONALITY_VARIANTS.map(v => <button key={v.id} type="button"
+                      data-testid={`socketed-split-personality-variant-${v.id.toLowerCase()}`}
+                      className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-200"
+                      onClick={() => socketJewel(jewelModalNodeId, createPoe2SplitPersonalityItem(v.id))}>
+                      {uiText(locale, v.zh, v.en, v.zhTw)}
+                    </button>)}
+                  </div>}
                 </div>
                 );
               })()}
@@ -4673,6 +4712,7 @@ export function PassiveTreeCanvas() {
                 <div className="space-y-1.5">
                   <input
                     type="text"
+                    data-testid="socket-unique-search"
                     value={jewelSearch}
                     onChange={(e) => setJewelSearch(e.target.value)}
                     placeholder={uiText(locale, '搜索官方传奇珠宝 (如 守望之眼 / Watcher)...', 'Search official Unique Jewels...')}
@@ -4684,10 +4724,12 @@ export function PassiveTreeCanvas() {
                         if (u.s !== 'Jewel') return false;
                         const q = jewelSearch.trim().toLowerCase();
                         if (!q) return true;
-                        return `${u.en} ${u.zh ?? ''} ${u.zhTw ?? ''} ${u.e.join(' ')}`.toLowerCase().includes(q);
+                        const variants = u.variants ?? (build.game === 'poe2' && u.en === 'Split Personality' ? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] })) : []);
+                        return `${u.en} ${u.zh ?? ''} ${u.zhTw ?? ''} ${u.e.join(' ')} ${variants.map(v => `${v.en} ${v.zh ?? ''} ${v.zhTw ?? ''} ${v.e.join(' ')}`).join(' ')}`.toLowerCase().includes(q);
                       })
                       .slice(0, 25)
                       .map((u) => (
+                        <div key={u.en}>
                         <button
                           key={u.en}
                           type="button"
@@ -4714,6 +4756,20 @@ export function PassiveTreeCanvas() {
                             </div>
                           )}
                         </button>
+                        {((u.variants?.length ?? 0) > 1 || (build.game === 'poe2' && u.en === 'Split Personality')) && <div className="flex flex-wrap gap-1 py-1">
+                          {(u.variants ?? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] }))).map(v => <button key={v.id} type="button"
+                            data-testid={`socket-unique-variant-${u.en.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${v.id.toLowerCase()}`}
+                            className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-200"
+                            onClick={() => {
+                              const fallback = POE2_SPLIT_PERSONALITY_VARIANTS.find(variant => variant.id === v.id);
+                              socketJewel(jewelModalNodeId, !u.variants?.length && fallback
+                                ? createPoe2SplitPersonalityItem(fallback.id) : instantiateUniqueItem(build.game, u, 0, v.id));
+                              setJewelModalNodeId(null);
+                            }}>
+                            {uiText(locale, v.zh ?? v.en, v.en, v.zhTw ?? toTraditionalZh(v.zh ?? v.en))}
+                          </button>)}
+                        </div>}
+                        </div>
                       ))}
                   </div>
                 </div>
@@ -5033,6 +5089,12 @@ export function PassiveTreeCanvas() {
               </div>
             )}
 
+            {hoveredNode.kind === 'start' && activeAlternateStartSet.has(hoveredNode.id) && <p
+              data-testid="alternate-class-start-unlocked" className="rounded border border-amber-500/50 bg-amber-950/30 p-2 text-xs text-amber-200">
+              {uiText(locale, '已解锁异职业起点（可直接从此处点亮天赋）',
+                'Alternate Class Start Unlocked (allocate passives directly from here)',
+                '已解鎖異職業起點（可直接從此處點亮天賦）')}
+            </p>}
             {hoveredNode.kind === 'notable' && anointRecipes[String(hoveredNode.id)] && (
               <div
                 data-testid="tree-node-anoint-recipe"

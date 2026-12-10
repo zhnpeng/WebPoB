@@ -39,7 +39,11 @@ import {
   resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
-import { reconcileGrantedSkillGroups, type BestDpsSkillSelection } from '@webpob/calc';
+import {
+  reconcileGrantedSkillGroups,
+  resolveActiveAlternateClassStartIds,
+  type BestDpsSkillSelection,
+} from '@webpob/calc';
 import { addItemToBuild, normalizeActiveBuildSets, socketJewelInBuild } from '../utils/itemBuildTransition';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker, pickBestSkillInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
@@ -769,7 +773,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         : canonicalCur.tree.weaponSet1NodeIds.includes(cid) ? 'set1'
           : canonicalCur.tree.weaponSet2NodeIds.includes(cid) ? 'set2' : null;
       if (!mode) return;
-      const next = removePassiveNodeWithWeaponSets(tree, canonicalCur.tree, rootIds, cid, mode);
+      const removalRoots = [...new Set([...rootIds, ...resolveActiveAlternateClassStartIds(canonicalCur, tree)])];
+      const next = removePassiveNodeWithWeaponSets(tree, canonicalCur.tree, removalRoots, cid, mode);
       const candidate: Build = { ...canonicalCur, tree: { ...canonicalCur.tree, ...next } };
       const pruned = pruneInvalidJumpNodes(canonicalCur, candidate, tree, rootIds);
       const withJumpPruned: Build = { ...candidate, tree: { ...candidate.tree, ...pruned } };
@@ -833,6 +838,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
       // Auto-seed primary or secondary (Bloodline) ascendancy start node when allocating in that panel
       const clickedNode = tree.nodes[nodeId];
+      if (clickedNode?.kind === 'start') return;
       const isCurrentlyAllocated = canonicalShared.includes(nodeId);
       const clickedIsBloodline = isBloodlineAscendancyId(clickedNode?.ascendancyId);
       const targetAscStartId = clickedIsBloodline ? secondaryAscStartId : ascStartId;
@@ -861,7 +867,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           if (canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc)) {
             path = [nodeId];
           } else {
-            path = findShortestPathToNode(tree, combined, nodeId);
+            const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: mode === 'set1' ? 1 : 2 });
+            path = findShortestPathToNode(tree, new Set([...combined, ...altStarts]), nodeId);
             if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, fullAlloc, { graphUnreachable: true })) {
               path = [nodeId];
             }
@@ -897,7 +904,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         if (canAllocateDisconnectedNode(canonicalCur, tree, nodeId, effectiveAllocSet)) {
           path = [nodeId];
         } else {
-          path = findShortestPathToNode(tree, effectiveAllocSet, nodeId);
+          const altStarts = resolveActiveAlternateClassStartIds(canonicalCur, tree, { mode: cur.game === 'poe2' ? 0 : 'all' });
+          path = findShortestPathToNode(tree, new Set([...effectiveAllocSet, ...altStarts]), nodeId);
           if (path.length === 0 && canAllocateDisconnectedNode(canonicalCur, tree, nodeId, effectiveAllocSet, { graphUnreachable: true })) {
             path = [nodeId];
           }
