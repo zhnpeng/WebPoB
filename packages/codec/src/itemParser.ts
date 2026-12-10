@@ -631,13 +631,11 @@ export function parseItemText(
 
   // Resolve active unique variants (PoB `<Item variant="...">` / `Selected Variant: N` / `Variant:` list)
   const resolvedPrimaryVariant =
-    selectedVariantFromText ??
     options?.variant ??
+    selectedVariantFromText ??
     (variantListCount > 0 ? variantListCount : undefined);
   const resolvedAltVariants =
-    selectedAltVariantsFromText.length > 0
-      ? selectedAltVariantsFromText
-      : (options?.variantAlts ?? []);
+    options?.variantAlts ?? selectedAltVariantsFromText;
   const selectedVariantList: number[] = [];
   if (resolvedPrimaryVariant !== undefined && Number.isFinite(resolvedPrimaryVariant)) {
     selectedVariantList.push(resolvedPrimaryVariant);
@@ -1171,7 +1169,10 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   // Emit PoB2 jewel Radius header so From Nothing, Controlled Metamorphosis, Against the Darkness,
   // Heroic Tragedy, and Time-Lost Jewels retain full radius & connectivity in Desktop PoB2 / LuaJIT.
   const allItemLines = [...rawImplicits, ...rawExplicits, ...canonicalImplicits, ...canonicalExplicits];
-  if (/^From Nothing$/i.test(safeName)) {
+  const explicitRadius = allItemLines.find(line => /^Radius\s*:/i.test(line)) ?? item.rawText?.split(/\r?\n/).find(line => /^Radius\s*:/i.test(line));
+  if (explicitRadius) {
+    lines.push(explicitRadius);
+  } else if (/^(?:From Nothing|无根之源|無根之源)$/i.test(safeName)) {
     lines.push('Radius: Small');
   } else if (/^Controlled Metamorphosis$/i.test(safeName) || allItemLines.some((l) => /Only affects Passives in .* Ring/i.test(l))) {
     lines.push('Radius: Variable');
@@ -1181,11 +1182,11 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     lines.push(game === 'poe2' ? 'Radius: Very Large' : 'Radius: Large');
   } else if (/^(?:Lethal Pride|Brutal Restraint|Glorious Vanity|Militant Faith|Elegant Hubris)$/i.test(safeName)) {
     lines.push('Radius: Large');
-  } else if (/^Against the Darkness$/i.test(safeName)) {
-    lines.push('Radius: Large');
+  } else if (/^(?:Against the Darkness|抗衡黑暗)$/i.test(safeName)) {
+    lines.push('Radius: Small');
   } else if (/^Time-Lost /i.test(safeBaseName) || allItemLines.some((l) => /Passive Skills in Radius/i.test(l))) {
     const mUp = allItemLines.map((l) => l.match(/^Upgrades radius to (Medium|Large|Very Large)$/i)).find(Boolean);
-    lines.push(`Radius: ${mUp ? mUp[1] : 'Medium'}`);
+    lines.push(`Radius: ${mUp ? mUp[1] : 'Small'}`);
   }
   // Only emit precomputed armour/weapon header lines when `localStatsPrecomputed !== false`.
   // Crafted items and items whose local runes were edited mark `localStatsPrecomputed = false`

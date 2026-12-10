@@ -4,7 +4,7 @@ import { normalizeStatLineToEn } from '@webpob/i18n';
 import { resolveJewelRadiusSpec, type JewelRadiusSpec } from './jewelRadius';
 
 const JUMP_JEWEL_NAME_RE =
-  /^(From Nothing|Controlled Metamorphosis|Thread of Hope|Intuitive Leap|Impossible Escape)$/i;
+  /^(From Nothing|无根之源|無根之源|Controlled Metamorphosis|可控变形|可控變形|Thread of Hope|Intuitive Leap|Impossible Escape)$/i;
 const JUMP_JEWEL_MOD_RE = /can be Allocated without being connected/i;
 const REMOTE_KEYSTONE_MOD_RE =
   /(?:Passive Skills|Passives) in Radius of (.+?) can be Allocated without/i;
@@ -16,7 +16,7 @@ function isJumpCapableJewel(item: Item): { capable: boolean; allowKeystones: boo
     .map((line) => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '')))
     .join('\n');
   const isRemoteKeystone =
-    REMOTE_KEYSTONE_MOD_RE.test(lines) || /^(From Nothing|Impossible Escape)$/i.test(item.name);
+    REMOTE_KEYSTONE_MOD_RE.test(lines) || /^(From Nothing|无根之源|無根之源|Impossible Escape)$/i.test(item.name);
   const capable = JUMP_JEWEL_NAME_RE.test(item.name) || JUMP_JEWEL_MOD_RE.test(lines);
   // Thread of Hope and Controlled Metamorphosis allow passives inside their ring; remote keystone jewels
   // (From Nothing / Impossible Escape) and Non-Keystone rules do not grant the center Keystone itself.
@@ -24,7 +24,7 @@ function isJumpCapableJewel(item: Item): { capable: boolean; allowKeystones: boo
     capable &&
     !isRemoteKeystone &&
     !/Non-Keystone/i.test(lines) &&
-    /^(Thread of Hope|Controlled Metamorphosis)$/i.test(item.name);
+    /^(Thread of Hope|Controlled Metamorphosis|可控变形|可控變形)$/i.test(item.name);
   return { capable, allowKeystones, isRemoteKeystone };
 }
 
@@ -145,7 +145,8 @@ function isJumpAuthorizedNode(
   const socketPool = options?.socketReachable ?? effective;
 
   // 1. Socketed jump-capable jewels (PoE 1 & PoE 2)
-  for (const [socketIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
+  const activeLimited = new Set<string>();
+  for (const [socketIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {}).sort((a, b) => Number(a[0]) - Number(b[0]))) {
     const socketNodeId = Number(socketIdStr);
     if (!socketPool.has(socketNodeId)) continue;
     const socketNode = tree.nodes[socketNodeId];
@@ -153,7 +154,13 @@ function isJumpAuthorizedNode(
     if (!socketNode || !item) continue;
     const jump = isJumpCapableJewel(item);
     if (!jump.capable) continue;
-    if (target.kind === 'keystone' && !jump.allowKeystones) continue;
+    if (build.game === 'poe2') {
+      const key = /^(?:From Nothing|无根之源|無根之源)$/i.test(item.name) ? 'From Nothing' : /^(?:Controlled Metamorphosis|可控变形|可控變形)$/i.test(item.name) ? 'Controlled Metamorphosis' : '';
+      if (key && activeLimited.has(key)) continue;
+      if (key) activeLimited.add(key);
+    }
+    const remoteAllowsKeystones = build.game === 'poe2' && /^(?:From Nothing|无根之源|無根之源)$/i.test(item.name);
+    if (target.kind === 'keystone' && !jump.allowKeystones && !remoteAllowsKeystones) continue;
     const spec = resolveJewelRadiusSpec(item, build.game, tree, socketNode);
     if (!spec) continue;
     if (spec.affectedNodeIds.includes(nodeId)) return true;
