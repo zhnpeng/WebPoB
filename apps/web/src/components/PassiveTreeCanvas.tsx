@@ -1513,10 +1513,13 @@ export function PassiveTreeCanvas() {
   }, [hoveredNodeId, build, treePaintMode, sharedSet, set1Set, set2Set, ascStartNodeId, secondaryAscStartNodeId, tree]);
 
   const jewelRings = useMemo(() => {
+    const activeSet = build.game === 'poe2'
+      ? new Set([...sharedSet, ...(build.activeWeaponSet === 2 ? set2Set : set1Set)])
+      : sharedSet;
     const entries = Object.entries(build.tree.socketedJewels ?? {}).flatMap(([id, itemId]) => {
       const nodeId = Number(id), socket = tree.nodes[nodeId], item = build.items[itemId];
-      if (!socket || !item || !(sharedSet.has(nodeId) || (build.activeWeaponSet === 2 ? set2Set : set1Set).has(nodeId))) return [];
-      const spec = resolveJewelRadiusSpec(item, build.game, tree, socket);
+      if (!socket || !item || !activeSet.has(nodeId)) return [];
+      const spec = resolveJewelRadiusSpec(item, build.game, tree, socket, activeSet);
       return spec ? [{ ...spec, nodeId, socket }] : [];
     });
     if (build.game === 'poe2') {
@@ -1528,7 +1531,7 @@ export function PassiveTreeCanvas() {
     }
     if (pickerPreview && jewelModalNodeId !== null) {
       const socket = tree.nodes[jewelModalNodeId];
-      const spec = resolveJewelRadiusSpec(pickerPreview, build.game, tree, socket);
+      const spec = resolveJewelRadiusSpec(pickerPreview, build.game, tree, socket, activeSet);
       if (socket && spec) entries.push({ ...spec, nodeId: jewelModalNodeId, socket });
     }
     return entries;
