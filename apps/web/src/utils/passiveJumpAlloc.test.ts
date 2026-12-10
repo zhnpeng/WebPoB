@@ -300,5 +300,30 @@ describe('passiveJumpAlloc', () => {
     const modePruned = pruneInvalidJumpNodes(validModeBuild, invalidSharedSocketBuild, tree, [1]);
     expect(modePruned.allocatedNodeIds).toEqual([1]);
     expect(modePruned.weaponSet1NodeIds).toEqual([2]);
+
+    // Stage-B full-respec via From Nothing -> small 104 -> Split Personality socket 103:
+    // unsocketing From Nothing at 102 collapses and prunes [101, 102, 103, 104] down to [1].
+    const fullRespecTree: PassiveTreeData = {
+      ...tree,
+      nodes: {
+        ...tree.nodes,
+        103: { id: 103, name: { en: 'Split Socket', zh: '人格插槽' }, kind: 'jewel', x: 4800, y: 0, stats: [], adjacent: [104] },
+        104: { id: 104, name: { en: 'Jump Small', zh: '跳跃小点' }, kind: 'small', x: 3150, y: 0, stats: [], adjacent: [103] },
+      },
+    };
+    const fullRespecViaJump: Build = {
+      ...base,
+      classId: 'Druid',
+      items: { [split.id]: split, [fromNothing.id]: fromNothing },
+      tree: {
+        ...base.tree,
+        allocatedNodeIds: [1, 101, 102, 103, 104],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+        socketedJewels: { 102: fromNothing.id, 103: split.id },
+      },
+    };
+    const afterUnsocketJump = socketJewelInBuild(fullRespecViaJump, 102, null, fullRespecTree);
+    expect(afterUnsocketJump.tree.allocatedNodeIds).toEqual([1]);
   });
 });
