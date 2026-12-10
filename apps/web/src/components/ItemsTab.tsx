@@ -72,6 +72,7 @@ const RareItemTradeModal = lazyWithRetry(() =>
   import('./RareItemTradeModal').then(m => ({ default: m.RareItemTradeModal })),
 );
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
+const Poe2JewelWorkshopModal = lazyWithRetry(() => import('./poe2/Poe2JewelWorkshopModal').then(m => ({ default: m.Poe2JewelWorkshopModal })));
 const EndgameJewelBuilderModal = lazyWithRetry(() =>
   import('./EndgameJewelBuilderModal').then(m => ({ default: m.EndgameJewelBuilderModal })),
 );
@@ -162,6 +163,8 @@ export function ItemsTab() {
   const [tradeWeightedOpen, setTradeWeightedOpen] = useState(false);
   const closeTradeWeighted = useCallback(() => setTradeWeightedOpen(false), []);
   const [selectedSubSocketKey, setSelectedSubSocketKey] = useState<string | null>(null);
+  const [poe2WorkshopOpen, setPoe2WorkshopOpen] = useState(false);
+  const closePoe2Workshop = useCallback(() => setPoe2WorkshopOpen(false), []);
   const [endgameJewelOpen, setEndgameJewelOpen] = useState(false);
   const closeEndgameJewel = useCallback(() => setEndgameJewelOpen(false), []);
   const [compareSlot, setCompareSlot] = useState<EquipmentSlotId | null>(null);
@@ -256,6 +259,7 @@ export function ItemsTab() {
       const isCluster = isClusterJewelItem(jewel);
       const reqSizeIdx = isCluster ? parseClusterJewelVisualMeta(jewel).sizeIndex : -1;
       const canFit = (entry: BuildJewelSocketEntry): boolean => {
+        if ('sinisterOnlyNonUnique' in entry && entry.sinisterOnlyNonUnique && jewel.rarity === 'UNIQUE') return false;
         if (reqSizeIdx < 0) return true;
         if (build.game !== 'poe1') return false;
         const maxIdx =
@@ -438,6 +442,7 @@ export function ItemsTab() {
       });
   };
 
+  const sinisterSelected = build.game === 'poe2' && !!activeJewelEntry && 'sinisterOnlyNonUnique' in activeJewelEntry && Boolean(activeJewelEntry.sinisterOnlyNonUnique);
   const handleEquipUnique = (entry: CompactUniqueEntry, explicitSlot?: EquipmentSlotId, variantId?: string) => {
     const item = build.game === 'poe2' && entry.en === 'Split Personality' && !entry.variants?.length
       ? createPoe2SplitPersonalityItem((variantId ?? 'Warrior') as Poe2SplitPersonalityClassId)
@@ -1180,6 +1185,7 @@ export function ItemsTab() {
               />
             </Suspense>
           )}
+          {poe2WorkshopOpen && build.game === 'poe2' && <Suspense fallback={null}><Poe2JewelWorkshopModal socketNodeId={selectedJewelSocketId ?? undefined} onClose={closePoe2Workshop} /></Suspense>}
           {endgameJewelOpen && build.game === 'poe1' && (
             <Suspense fallback={null}>
               <EndgameJewelBuilderModal
@@ -1197,6 +1203,7 @@ export function ItemsTab() {
             >
               {locale === 'zh-TW' ? '智慧淘裝 (加權)' : uiText(locale, '智能淘装 (加权)', 'Trade (Weighted)')}
             </button>
+            {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setPoe2WorkshopOpen(true)} className="rounded border border-purple-500/50 px-3 py-2 text-xs text-purple-200">{uiText(locale, '特殊珠宝工坊', 'Jewel Workshop', '特殊珠寶工坊')}</button>}
             {build.game === 'poe1' && (
               <button
                 type="button"
@@ -1214,6 +1221,7 @@ export function ItemsTab() {
               </button>
             )}
           </div>
+          {activeJewelEntry && 'sinisterOnlyNonUnique' in activeJewelEntry && Boolean(activeJewelEntry.sinisterOnlyNonUnique) && <p role="status" className="text-xs text-amber-200">{uiText(locale, '恶劣插槽：仅限非传奇珠宝', 'Sinister socket: non-Unique jewels only', '惡劣插槽：僅限非傳奇珠寶')}</p>}
           {activeJewelEntry ? (
             <>
               <div className="flex flex-wrap items-center justify-between border-b border-[#252b3d] pb-2 mb-3 gap-2">
@@ -1860,6 +1868,8 @@ export function ItemsTab() {
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
+                      disabled={u.s === 'Jewel' && sinisterSelected}
+                      title={u.s === 'Jewel' && sinisterSelected ? uiText(locale, '仅限非传奇珠宝', 'Non-Unique jewels only', '僅限非傳奇珠寶') : undefined}
                       onClick={() => handleEquipUnique(u)}
                       className="px-2 py-0.5 rounded text-[11px] bg-orange-500/20 hover:bg-orange-500/30 text-orange-200 border border-orange-500/40 shrink-0 cursor-pointer"
                     >
@@ -1889,6 +1899,7 @@ export function ItemsTab() {
                   {(u.variants ?? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] }))).map(v => <button key={v.id} type="button"
                     data-testid={`items-unique-variant-${v.id.toLowerCase()}`}
                     className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-200"
+                    disabled={sinisterSelected}
                     onClick={() => handleEquipUnique(u, undefined, v.id)}>
                     {uiText(locale, v.zh ?? v.en, v.en, v.zhTw ?? toTraditionalZh(v.zh ?? v.en))}
                   </button>)}
