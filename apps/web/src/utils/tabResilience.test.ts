@@ -216,10 +216,12 @@ describe('Tab black-screen resilience: lazyWithRetry, vite:preloadError, ErrorBo
     expect(getSlotLabel('zh-TW', 'Gloves Jewel Socket 2')).toBe('手套 珠寶插槽 2');
     expect(getSlotLabel('zh-CN', 'Jewel 1')).toBe('珠宝插槽 1');
 
-    expect(getSlotLabel('zh-CN', 'Head')).toBe('头盔');
-    expect(getSlotLabel('zh-TW', 'Body')).toBe('胸甲');
-    expect(getSlotLabel('zh-CN', 'Arm')).toBe('手套');
-    expect(getSlotLabel('zh-CN', 'Leg')).toBe('鞋子');
+    expect(getSlotLabel('zh-CN', 'Head')).toBe('柳条人 · 头部');
+    expect(getSlotLabel('zh-TW', 'Body')).toBe('柳條人 · 軀幹');
+    expect(getSlotLabel('zh-CN', 'Arm')).toBe('柳条人 · 上肢');
+    expect(getSlotLabel('zh-CN', 'Leg')).toBe('柳条人 · 下肢');
+    expect(getSlotLabel('zh-CN', 'Hands')).toBe('手套');
+    expect(getSlotLabel('zh-CN', 'Feet')).toBe('鞋子');
 
     // Unknown and malformed inputs must NEVER throw
     expect(getSlotLabel('zh-CN', 'Future Mystery Slot 9')).toBe('Future Mystery Slot 9');
