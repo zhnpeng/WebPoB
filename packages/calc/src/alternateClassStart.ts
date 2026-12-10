@@ -1,5 +1,5 @@
 import type { Build, GameId, Item, PassiveTreeData } from '@webpob/core';
-import { getAscendancyStartNodeId } from '@webpob/data';
+import { areNodeUnlockConstraintsMet, getAscendancyStartNodeId } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { filterPoe2LimitedJewels, getPoe2JewelRadiusBounds, getPoe2JewelRadiusPx } from './poe2/jewelAndTreePoe2.js';
 import { getJewelRadiusPx, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
@@ -222,6 +222,12 @@ export function resolveActiveTreeReachability(
     }
   }
 
+  const shared = new Set(build.tree.allocatedNodeIds);
+  const isUnlocked = (id: number) => areNodeUnlockConstraintsMet(tree.nodes[id], shared, build.ascendancyId);
+  if (build.game === 'poe2') {
+    for (const id of traversable) if (!isUnlocked(id)) traversable.delete(id);
+  }
+
   const primaryClassStart = resolveClassStartNodeIdByAlias(tree, build.classId);
   const hasPrimaryRoot = primaryClassStart !== undefined && traversable.has(primaryClassStart);
   const ascendancies = new Set([
@@ -302,7 +308,7 @@ export function resolveActiveTreeReachability(
     let selectedSplitSocket = typeof allowedSplitSocket === 'number' ? allowedSplitSocket : undefined;
 
     const add = (id: number) => {
-      if (tree.nodes[id] && !reachable.has(id)) {
+      if (tree.nodes[id] && !reachable.has(id) && isUnlocked(id)) {
         reachable.add(id);
         queue.push(id);
       }

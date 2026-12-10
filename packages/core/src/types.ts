@@ -199,6 +199,8 @@ export interface PassiveNodeClassOption {
 }
 
 export interface PassiveNode {
+  /** PoE 2 ascendancy/node unlock prerequisite (e.g. Oracle The Unseen Path). */
+  unlockConstraint?: { ascendancy?: string; nodes: number[] };
   id: number;
   name: LocalizedText;
   kind: PassiveNodeKind;

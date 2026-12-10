@@ -11,6 +11,7 @@ import type {
   WeaponSetId,
 } from '@webpob/core';
 import {
+  areNodeUnlockConstraintsMet,
   configureDataCdnBase,
   createEmptyBuild,
   fetchVersionedDataJson,
@@ -38,7 +39,7 @@ import {
   resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
-import { resolveActiveAlternateClassStartIds, type BestDpsSkillSelection } from '@webpob/calc';
+import { resolveActiveTreeReachability, resolveActiveAlternateClassStartIds, type BestDpsSkillSelection } from '@webpob/calc';
 import { addItemToBuild, normalizeActiveBuildSets, socketJewelInBuild } from '../utils/itemBuildTransition';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker, pickBestSkillInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
@@ -720,6 +721,21 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           },
         };
       }
+      if (cur.game === 'poe2' && (next.classId !== cur.classId || next.ascendancyId !== cur.ascendancyId)) {
+        const shared = new Set(next.tree.allocatedNodeIds);
+        const unlocked = (id: number) => areNodeUnlockConstraintsMet(tree.nodes[id], shared, next.ascendancyId);
+        const modes = [0, 1, 2] as const;
+        const before = modes.map(mode => resolveActiveTreeReachability(cur, tree, { mode }).reachable);
+        const after = modes.map(mode => resolveActiveTreeReachability(next, tree, { mode }).reachable);
+        const keep = (id: number, mode: number) => unlocked(id) && !(before[mode]!.has(id) && !after[mode]!.has(id));
+        next = { ...next, tree: { ...next.tree,
+          allocatedNodeIds: next.tree.allocatedNodeIds.filter(id => keep(id, 0)),
+          weaponSet1NodeIds: next.tree.weaponSet1NodeIds.filter(id => keep(id, 1)),
+          weaponSet2NodeIds: next.tree.weaponSet2NodeIds.filter(id => keep(id, 2)),
+        } };
+        const allocated = new Set([...next.tree.allocatedNodeIds, ...next.tree.weaponSet1NodeIds, ...next.tree.weaponSet2NodeIds]);
+        next.tree.attributeOverrides = Object.fromEntries(Object.entries(next.tree.attributeOverrides ?? {}).filter(([id]) => allocated.has(Number(id))));
+      }
       commitBuild(next);
     },
 
@@ -837,6 +853,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           : canonicalShared;
 
       const sharedSet = new Set(baseAlloc);
+      if (!areNodeUnlockConstraintsMet(clickedNode, sharedSet, cur.ascendancyId) &&
+          !canonicalShared.includes(nodeId) && !canonicalWs1.includes(nodeId) && !canonicalWs2.includes(nodeId)) return;
       const set1Set = new Set(canonicalWs1);
       const set2Set = new Set(canonicalWs2);
 
