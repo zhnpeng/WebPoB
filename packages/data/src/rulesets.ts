@@ -1,4 +1,82 @@
 import type { GameId, GameRuleset } from '@webpob/core';
+import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
+
+export interface JewelRadiusConstants {
+  Small: number;
+  Medium: number;
+  Large: number;
+  VeryLarge: number;
+  Massive: number;
+}
+
+/**
+ * Extended combat & balance constants that can be updated via `poe2-constants.json`
+ * (or `poe1-constants.json`) on Day 0 of a major expansion without modifying calc code.
+ */
+export interface GameRuntimeConstants {
+  /** Maximum effective critical strike chance percentage (default 100). */
+  maxCritChance: number;
+  /** Base Energy Shield recharge rate (% of max ES per second; PoE 1 = 33.3, PoE 2 = 12.5). */
+  esRechargeRatePct: number;
+  /** Base Energy Shield recharge delay in seconds (PoE 1 = 2, PoE 2 = 4). */
+  esRechargeDelaySec: number;
+  /** Optional passive tree jewel radius table in tree coordinate pixels. */
+  jewelRadiusPx?: Partial<JewelRadiusConstants>;
+}
+
+/**
+ * Declarative Day-0 override payload emitted from GGG `GameConstants.datc64` / `Character.ot`.
+ */
+export interface GameConstantsOverride extends Partial<GameRuntimeConstants> {
+  version?: string;
+  ruleset?: Partial<
+    Pick<
+      GameRuleset,
+      | 'maxLevel'
+      | 'baseLife'
+      | 'lifePerLevel'
+      | 'campaignLifeFlat'
+      | 'campaignLifeIncPct'
+      | 'baseMana'
+      | 'manaPerLevel'
+      | 'campaignManaIncPct'
+      | 'baseSpirit'
+      | 'baseEvasion'
+      | 'accuracyPerLevel'
+      | 'maxBlockChance'
+      | 'lifePerStrength'
+      | 'meleePhysPctPerStrength'
+      | 'accuracyPerDexterity'
+      | 'evasionPctPerDexterity'
+      | 'manaPerIntelligence'
+      | 'esPctPerIntelligence'
+      | 'defaultMaxResist'
+      | 'endgameResistPenalty'
+      | 'endgameChaosResistPenalty'
+      | 'defaultEnemyEleResist'
+      | 'armourFormulaFactor'
+      | 'baseCritMultiplier'
+    >
+  >;
+}
+
+const DEFAULT_RUNTIME_CONSTANTS: Record<GameId, GameRuntimeConstants> = {
+  poe1: {
+    maxCritChance: 100,
+    esRechargeRatePct: 33.3,
+    esRechargeDelaySec: 2,
+  },
+  poe2: {
+    maxCritChance: 100,
+    esRechargeRatePct: 12.5,
+    esRechargeDelaySec: 4,
+  },
+};
+
+const constantsOverrides: Partial<Record<GameId, GameConstantsOverride>> = {};
+const rulesetCache: Partial<Record<GameId, GameRuleset>> = {};
+const constantsLoads: Partial<Record<GameId, Promise<GameConstantsOverride | null>>> = {};
+const constantsLoaded: Partial<Record<GameId, boolean>> = {};
 
 export const POE1_RULESET: GameRuleset = {
   game: 'poe1',
@@ -103,6 +181,117 @@ export const POE2_RULESET: GameRuleset = {
   ],
 };
 
+export function registerGameConstants(game: GameId, override: GameConstantsOverride | null): void {
+  if (!override) {
+    delete constantsOverrides[game];
+  } else {
+    constantsOverrides[game] = {
+      ...override,
+      ...(override.ruleset ? { ruleset: { ...override.ruleset } } : {}),
+      ...(override.jewelRadiusPx ? { jewelRadiusPx: { ...override.jewelRadiusPx } } : {}),
+    };
+  }
+  delete rulesetCache[game];
+  delete constantsLoads[game];
+  constantsLoaded[game] = true;
+}
+
+export function resetGameConstants(game?: GameId): void {
+  for (const id of game ? [game] : (['poe1', 'poe2'] as const)) {
+    delete constantsOverrides[id];
+    delete rulesetCache[id];
+    delete constantsLoaded[id];
+    delete constantsLoads[id];
+  }
+}
+
+export function getGameRuntimeConstants(game: GameId): GameRuntimeConstants {
+  const base = DEFAULT_RUNTIME_CONSTANTS[game];
+  const ov = constantsOverrides[game];
+  if (!ov) return { ...base };
+  return {
+    maxCritChance: ov.maxCritChance ?? base.maxCritChance,
+    esRechargeRatePct: ov.esRechargeRatePct ?? base.esRechargeRatePct,
+    esRechargeDelaySec: ov.esRechargeDelaySec ?? base.esRechargeDelaySec,
+    ...(ov.jewelRadiusPx ? { jewelRadiusPx: { ...ov.jewelRadiusPx } } : {}),
+  };
+}
+
+/**
+ * Optionally fetches and registers externalized `GameConstants` (`manifest.games[game].constants`).
+ * Gracefully no-ops and returns `null` when not declared in `manifest.json` or offline.
+ */
+export async function loadOfficialGameConstants(
+  game: GameId,
+  basePath = '/data',
+): Promise<GameConstantsOverride | null> {
+  if (constantsLoaded[game]) return constantsOverrides[game] ?? null;
+  if (constantsLoads[game]) return constantsLoads[game]!;
+  if (typeof fetch !== 'function') return null;
+  let task!: Promise<GameConstantsOverride | null>;
+  task = (async () => {
+    try {
+      const manifest = await loadDataManifest(basePath);
+      if (!manifest) return null;
+      const file = manifest.games?.[game]?.constants;
+      if (!file) return null;
+      const payload = await fetchVersionedDataJson<unknown>(basePath, file, manifest);
+      if (!isGameConstantsOverride(payload, game)) return null;
+      // A reset or explicit registration while fetching takes precedence.
+      if (constantsLoads[game] !== task) return null;
+      registerGameConstants(game, payload);
+      return payload;
+    } catch {
+      // Constants are optional: preserve built-in defaults and allow a later retry.
+      return null;
+    } finally {
+      if (constantsLoads[game] === task) delete constantsLoads[game];
+    }
+  })();
+  constantsLoads[game] = task;
+  return task;
+}
+
+function isGameConstantsOverride(value: unknown, game: GameId): value is GameConstantsOverride {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const payload = value as Record<string, unknown>;
+  if (payload.game !== undefined && payload.game !== game) return false;
+  if (payload.version !== undefined && typeof payload.version !== 'string') return false;
+  const isFiniteNumber = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
+  for (const key of ['maxCritChance', 'esRechargeRatePct', 'esRechargeDelaySec']) {
+    if (payload[key] !== undefined && !isFiniteNumber(payload[key])) return false;
+  }
+  if (payload.jewelRadiusPx !== undefined) {
+    if (!payload.jewelRadiusPx || typeof payload.jewelRadiusPx !== 'object' || Array.isArray(payload.jewelRadiusPx)) return false;
+    for (const [key, radius] of Object.entries(payload.jewelRadiusPx)) {
+      if (!['Small', 'Medium', 'Large', 'VeryLarge', 'Massive'].includes(key) || !isFiniteNumber(radius) || Number(radius) <= 0) return false;
+    }
+  }
+  if (payload.ruleset !== undefined) {
+    if (!payload.ruleset || typeof payload.ruleset !== 'object' || Array.isArray(payload.ruleset)) return false;
+    const keys: Array<keyof NonNullable<GameConstantsOverride['ruleset']>> = [
+      'maxLevel', 'baseLife', 'lifePerLevel', 'campaignLifeFlat', 'campaignLifeIncPct',
+      'baseMana', 'manaPerLevel', 'campaignManaIncPct', 'baseSpirit', 'baseEvasion',
+      'accuracyPerLevel', 'maxBlockChance', 'lifePerStrength', 'meleePhysPctPerStrength',
+      'accuracyPerDexterity', 'evasionPctPerDexterity', 'manaPerIntelligence',
+      'esPctPerIntelligence', 'defaultMaxResist', 'endgameResistPenalty',
+      'endgameChaosResistPenalty', 'defaultEnemyEleResist', 'armourFormulaFactor',
+      'baseCritMultiplier',
+    ];
+    for (const [key, n] of Object.entries(payload.ruleset)) {
+      if (!keys.some((allowed) => allowed === key) || !isFiniteNumber(n)) return false;
+    }
+  }
+  return true;
+}
+
 export function getRuleset(game: GameId): GameRuleset {
-  return game === 'poe2' ? POE2_RULESET : POE1_RULESET;
+  const base = game === 'poe2' ? POE2_RULESET : POE1_RULESET;
+  const ov = constantsOverrides[game]?.ruleset;
+  if (!ov) return base;
+  const cached = rulesetCache[game];
+  if (cached) return cached;
+  const merged: GameRuleset = { ...base, ...ov };
+  rulesetCache[game] = merged;
+  return merged;
 }

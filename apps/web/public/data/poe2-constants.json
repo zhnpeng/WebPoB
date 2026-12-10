@@ -1,0 +1,26 @@
+{
+  "game": "poe2",
+  "version": "0.5.5.10",
+  "source": "ggg-cdn:0.5.5.10",
+  "maxCritChance": 100,
+  "esRechargeRatePct": 12.5,
+  "esRechargeDelaySec": 4,
+  "jewelRadiusPx": {
+    "Small": 1200,
+    "Medium": 1380,
+    "Large": 1560,
+    "VeryLarge": 1800,
+    "Massive": 1800
+  },
+  "ruleset": {
+    "baseLife": 16,
+    "baseMana": 30,
+    "lifePerLevel": 12,
+    "manaPerLevel": 4,
+    "baseEvasion": 7,
+    "accuracyPerLevel": 6,
+    "maxBlockChance": 50,
+    "defaultMaxResist": 75,
+    "baseCritMultiplier": 200
+  }
+}

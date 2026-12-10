@@ -20,6 +20,8 @@ export interface DataManifestGame {
   statMatcher?: string;
   passiveMods?: string;
   craftMods?: string;
+  /** Optional externalized balance and runtime constants. */
+  constants?: string;
   /** Optional on-demand locale overlay files (e.g. `{ "zh-TW": "poe1-i18n-zh-TW.json" }`). */
   i18n?: Partial<Record<Locale, string>>;
 }
