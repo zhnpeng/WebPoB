@@ -107,6 +107,19 @@ import {
   shouldAutoPanToAscendancy,
 } from '../utils/treeCameraFocus';
 
+/** Shared canvas/search/hit-test visibility gate, including the Oracle hover preview. */
+export function isPassiveNodeUnlockedForDisplay(
+  node: Pick<PassiveNode, 'unlockConstraint'>,
+  allocatedSet: ReadonlySet<number>,
+  ascendancyTreeKey: string,
+  previewUnlockNodeId: number | null,
+): boolean {
+  const constraint = node.unlockConstraint;
+  if (!constraint) return true;
+  if (constraint.ascendancy && normalizeAscendancyTreeKey(constraint.ascendancy) !== ascendancyTreeKey) return false;
+  return constraint.nodes.every(id => allocatedSet.has(id) || id === previewUnlockNodeId);
+}
+
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
 const TattooNodeModal = lazyWithRetry(() => import('./poe1/TattooNodeModal'));
 
@@ -504,6 +517,8 @@ export function PassiveTreeCanvas() {
   // Hide PoE 1 nested cluster proxy placeholders (`Medium Jewel Socket` / unallocated `Charm Socket`) and
   // PoE 2 same-coordinate class-option shadow nodes (`isClassOptionShadow`); project PoE 2 switchable nodes
   // onto the active `ascendancyId` / `classId` so canvas labels, search, hit-test, and tooltips never overlap.
+  const previewUnlockNodeId = build.game === 'poe2' && ascTreeKey === 'oracle' &&
+    (hoveredNodeId === 5571 || mobileInspectedNodeId === 5571) ? 5571 : null;
   const visibleNodes = useMemo(() => {
     const out: PassiveNode[] = [];
     const shiftAsc = ascOffset.dx !== 0 || ascOffset.dy !== 0;
@@ -511,6 +526,7 @@ export function PassiveTreeCanvas() {
       build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
     );
     for (const n of Object.values(tree.nodes)) {
+      if (!isPassiveNodeUnlockedForDisplay(n, allocatedSet, ascTreeKey, previewUnlockNodeId)) continue;
       if (n.isClassOptionShadow) {
         continue;
       }
@@ -536,6 +552,7 @@ export function PassiveTreeCanvas() {
     build.classId,
     build.ascendancyId,
     build.tree.allocatedNodeIds,
+    previewUnlockNodeId,
     isOfficialFull,
     ascTreeKey,
     secondaryAscTreeKey,
@@ -1503,10 +1520,13 @@ export function PassiveTreeCanvas() {
   }, [hoveredNodeId, build, treePaintMode, sharedSet, set1Set, set2Set, ascStartNodeId, secondaryAscStartNodeId, tree]);
 
   const jewelRings = useMemo(() => {
+    const activeSet = build.game === 'poe2'
+      ? new Set([...sharedSet, ...(build.activeWeaponSet === 2 ? set2Set : set1Set)])
+      : sharedSet;
     const entries = Object.entries(build.tree.socketedJewels ?? {}).flatMap(([id, itemId]) => {
       const nodeId = Number(id), socket = tree.nodes[nodeId], item = build.items[itemId];
-      if (!socket || !item || !(sharedSet.has(nodeId) || (build.activeWeaponSet === 2 ? set2Set : set1Set).has(nodeId))) return [];
-      const spec = resolveJewelRadiusSpec(item, build.game, tree, socket);
+      if (!socket || !item || !activeSet.has(nodeId)) return [];
+      const spec = resolveJewelRadiusSpec(item, build.game, tree, socket, activeSet);
       return spec ? [{ ...spec, nodeId, socket }] : [];
     });
     if (build.game === 'poe2') {
@@ -1518,7 +1538,7 @@ export function PassiveTreeCanvas() {
     }
     if (pickerPreview && jewelModalNodeId !== null) {
       const socket = tree.nodes[jewelModalNodeId];
-      const spec = resolveJewelRadiusSpec(pickerPreview, build.game, tree, socket);
+      const spec = resolveJewelRadiusSpec(pickerPreview, build.game, tree, socket, activeSet);
       if (socket && spec) entries.push({ ...spec, nodeId: jewelModalNodeId, socket });
     }
     return entries;

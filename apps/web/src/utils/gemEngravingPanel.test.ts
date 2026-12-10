@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { ReactElement } from 'react';
-import type { CompiledGemMod, GemDefinition, Locale } from '@webpob/core';
+import type { Build, CompiledGemMod, GemDefinition, Locale } from '@webpob/core';
 import { ModFlag } from '@webpob/core';
 import { createEmptyBuild, registerGemsData, type CompactGemsPayload } from '@webpob/data';
 import { GemEngravingPanel } from '../components/GemEngravingPanel';
+import { SkillsTab } from '../components/SkillsTab';
+import { createEmptyCalcOutput } from './emptyCalcOutput';
 import { GEM_ENGRAVING_NEW_GROUP_ID, GEM_ENGRAVING_TEST_IDS as ids, type GemEngravingPanelProps } from './gemEngravingContract';
-import { buildGemDetailViewModel, groupGemsByOfficialTier, localizeWeaponRequirement, matchesEngravingSubCategory, resolveEngravingCatalogView, toRomanNumeral } from './gemEngravingModel';
+import { buildGemDetailViewModel, groupGemsByOfficialTier, localizeWeaponRequirement, matchesEngravingSubCategory, resolveEngravingCatalogView, resolveGemPresetTarget, toRomanNumeral } from './gemEngravingModel';
 
 // Follow the existing SkillsTab lifecycle harness: execute component handlers and
 // dependency-aware effects in Node without replacing the real search/model code.
@@ -38,6 +40,21 @@ vi.mock('react', async original => ({
     }
   },
 }));
+vi.mock('../workers/calcWorkerClient', () => ({ calculateBatchInWorker: vi.fn(async () => ({})), rankSupportGemsInWorker: vi.fn(async () => []) }));
+vi.mock('@webpob/data', async original => ({
+  ...await original<typeof import('@webpob/data')>(),
+  getGemsForGame: () => props.gemsCatalog,
+}));
+vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => store }));
+const store = {
+  build: createEmptyBuild('poe2'), locale: 'en' as Locale,
+  calc: createEmptyCalcOutput(createEmptyBuild('poe2')), treeRevision: 0,
+  transformBuild: vi.fn((transform: (build: Build) => Build) => { store.build = transform(store.build); }),
+  updateGem: vi.fn((groupId: string, instanceId: string, patch: Partial<Build['skills'][number]['gems'][number]>) => {
+    store.build = { ...store.build, skills: store.build.skills.map(group => group.id === groupId
+      ? { ...group, gems: group.gems.map(entry => entry.instanceId === instanceId ? { ...entry, ...patch } : entry) } : group) };
+  }),
+};
 
 const gem = (id: string, extra: Partial<GemDefinition> = {}): GemDefinition => ({
   id, game: 'poe2', name: { en: id, zh: `测试${id.replace(/[a-z]/gi, '')}`, zhTw: `測試${id.replace(/[a-z]/gi, '')}` },
@@ -227,8 +244,8 @@ describe('localized official skill detail', () => {
   });
   it('scales, rounds and deduplicates compiled quality while preferring usable quality text', () => {
     const quality = gem('compiled-quality', { qualityCompiledMods: [
-      mod('ProjectileSpeed', 0.999999999), mod('SkillProjectileCount', 0.1, 'BASE'),
-      mod('FlaskChargesGenerated', 0.0017, 'BASE'), mod('ProjectileSpeed', 0.999999999),
+      mod('ProjectileSpeed', 0.99999999999), mod('SkillProjectileCount', 0.1, 'BASE'),
+      mod('FlaskChargesGenerated', 0.0017, 'BASE'), mod('ProjectileSpeed', 0.99999999999),
       mod('Damage', 0), mod('Damage', NaN), mod('Damage', Infinity),
       { ...mod('Damage', 1), value: true, type: 'FLAG' },
     ] });
@@ -301,6 +318,7 @@ function chooseGem(id: string) { tiles().find(node => node.props['data-gem-id'] 
 beforeEach(() => {
   hooks.cursor = 0; hooks.slots = []; hooks.effects = []; hooks.dirty = false;
   vi.clearAllMocks();
+  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
   const build = createEmptyBuild('poe2');
   build.classId = 'Sorceress';
   build.skills = [{ id: 'main', label: 'Main skill', enabled: true, gems: [] }, { id: 'second', label: 'Second skill', enabled: true, gems: [] }];
@@ -309,6 +327,93 @@ beforeEach(() => {
 });
 
 describe('GemEngravingPanel interactions', () => {
+  describe.each(['poe1', 'poe2'] as const)('%s Vaal and arbitrary previews', game => {
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)('edits, toggles, inspects and equips integer level/quality in %s', locale => {
+      const entry = gem('quality-preview', { game });
+      props = { ...props, locale, build: { ...props.build, game, classId: game === 'poe1' ? 'Witch' : 'Sorceress' }, gemsCatalog: [entry],
+        inspectTarget: { gemId: entry.id, nonce: 1, level: 40, quality: 23 } };
+      render();
+      expect(byId(ids.detailLevelInput).props).toMatchObject({ min: 1, max: 40, step: 1, value: 40 });
+      expect(byId(ids.detailQualityInput).props).toMatchObject({ min: 0, max: 100, step: 1, value: 23 });
+      expect(byId(ids.detailQuality23Btn).props['aria-pressed']).toBe(true);
+      expect(byId(ids.detailQualityToggle).props['aria-pressed']).toBe(false);
+      click(ids.detailQuality23Btn);
+      expect(byId(ids.detailQualityInput).props.value).toBe(20);
+      expect(byId(ids.detailQualityToggle).props['aria-pressed']).toBe(true);
+      click(ids.detailQualityToggle);
+      expect(byId(ids.detailQualityInput).props.value).toBe(0);
+      click(ids.detailQualityToggle);
+      click(ids.detailQuality23Btn);
+      expect(byId(ids.detailQualityInput).props.value).toBe(23);
+      click(ids.detailLevel21Btn);
+      expect(byId(ids.detailLevel21Btn).props['aria-pressed']).toBe(true);
+      expect(byId(ids.detailLevelInput).props.value).toBe(21);
+      click(ids.detailLevel21Btn);
+      expect(byId(ids.detailLevelInput).props.value).toBe(20);
+      for (const [input, quality] of [['14', 14], ['23', 23], ['34', 34], ['34.9', 34], ['101', 100], ['-1', 0], ['', 0]] as const) {
+        byId(ids.detailQualityInput).props.onChange({ target: { value: input } }); render();
+        expect(byId(ids.detailQualityInput).props.value).toBe(quality);
+        click(ids.equipBtn);
+        expect(props.onEquipGem).toHaveBeenLastCalledWith(expect.objectContaining({ gem: entry, quality }));
+      }
+      for (let level = 21; level <= 40; level++) {
+        byId(ids.detailLevelInput).props.onChange({ target: { value: String(level) } }); render(); click(ids.equipBtn);
+        expect(props.onEquipGem).toHaveBeenLastCalledWith(expect.objectContaining({ level }));
+      }
+      props.inspectTarget = { gemId: entry.id, nonce: 2, level: 99, quality: 101 }; render();
+      expect(byId(ids.detailLevelInput).props.value).toBe(40);
+      expect(byId(ids.detailQualityInput).props.value).toBe(100);
+    });
+
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)('matches compiled quality breakpoints and level 40 scaling in %s', locale => {
+      const entry = gem('conflux', { game, qualityCompiledMods: [mod('FireDamage', 0.5, 'MORE')],
+        levelScaling: { 21: { manaCost: 21 }, 40: { manaCost: 40 } } });
+      for (const [quality, expected] of [[20, 10], [23, 11], [24, 12]] as const) {
+        const lines = buildGemDetailViewModel(entry, 40, quality, locale).qualityLines;
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain(`${expected}%`);
+        expect(lines[0]).not.toContain('.5');
+        const negative = { ...entry, qualityCompiledMods: [mod('FireDamage', -0.5, 'MORE')] };
+        expect(buildGemDetailViewModel(negative, 40, quality, locale).qualityLines[0]).toContain(`${expected}%`);
+      }
+      expect(buildGemDetailViewModel(entry, 40, 1, locale).qualityLines).toEqual([]);
+      expect(buildGemDetailViewModel(entry, 21, 0, locale).costLine).toContain('21');
+      expect(buildGemDetailViewModel(entry, 40, 0, locale).costLine).toContain('40');
+      expect(buildGemDetailViewModel(entry, 99, 0, locale).costLine).toContain('40');
+    });
+
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)('applies the 21/23 preset and row bounds in %s', locale => {
+      const active = gem('preset-active', { game });
+      const regular = gem('preset-support', { game, category: 'support', levelScaling: { 1: {} } });
+      const awakened = gem('preset-awakened', { game, category: 'support', tags: ['awakened'] });
+      props.gemsCatalog = [active, regular, awakened];
+      store.locale = locale;
+      store.build = { ...createEmptyBuild(game), skills: [{ id: 'preset', label: 'Preset', enabled: true,
+        gems: [active, regular, awakened].map(entry => ({ instanceId: entry.id, gemId: entry.id, level: 1, quality: 0, enabled: true })) }] };
+      store.calc = createEmptyCalcOutput(store.build);
+      const renderTab = () => {
+        do {
+          hooks.cursor = 0; hooks.dirty = false; rendered = SkillsTab();
+          for (const effect of hooks.effects.splice(0)) effect();
+        } while (hooks.dirty);
+      };
+      renderTab();
+      const preset = byId('gem-preset-21-23');
+      expect(text(preset)).toContain('21/23');
+      expect(preset.props.title).toContain('23');
+      preset.props.onClick(); renderTab();
+      expect(store.build.skills[0]!.gems.map(({ level, quality }) => [level, quality])).toEqual([
+        [21, 23], [game === 'poe2' ? 1 : 20, 23], [game === 'poe2' ? 1 : 5, 23],
+      ]);
+      const levelInput = elements(rendered).find(node => node.type === 'input' && node.props.max === 40);
+      const qualityInput = elements(rendered).find(node => node.type === 'input' && node.props.max === 100);
+      expect(levelInput.props.min).toBe(1);
+      expect(qualityInput.props.min).toBe(0);
+      levelInput.props.onChange({ target: { value: '40.9' } });
+      qualityInput.props.onChange({ target: { value: '100.9' } });
+      expect(store.build.skills[0]!.gems[0]).toMatchObject({ level: 40, quality: 100 });
+    });
+  });
   it.each(['en', 'zh-CN', 'zh-TW'] as Locale[])('renders responsive tier grid, current class, category and card in %s', locale => {
     props.locale = locale; render();
     expect(byId(ids.panel).props.className).toContain('max-w-full');
@@ -406,7 +511,7 @@ describe('GemEngravingPanel interactions', () => {
   });
   it('clamps numeric previews, recovers deleted targets, and closes', () => {
     props.query = 'Added Cold'; render();
-    for (const [input, expected] of [['99', 30], ['-1', 1], ['', 1], ['2.9', 2]] as const) {
+    for (const [input, expected] of [['99', 40], ['-1', 1], ['', 1], ['2.9', 2]] as const) {
       byId(ids.detailLevelInput).props.onChange({ target: { value: input } }); render();
       expect(byId(ids.detailLevelInput).props.value).toBe(expected);
     }
@@ -424,5 +529,48 @@ describe('GemEngravingPanel interactions', () => {
     expect(text(byId(ids.detailStats))).toContain('25%');
     expect(text(byId(ids.detailStats))).not.toMatch(/[a-z]/i);
     expect(text(byId(ids.detailQualityToggle))).toContain('品质');
+  });
+
+  it('respects exceptional, awakened exceptional, low-max-level, and PoE 2 support caps in skill-group presets', () => {
+    const rawPoe1 = JSON.parse(
+      readFileSync(new URL('../../public/data/poe1-gems.json', import.meta.url), 'utf8'),
+    ) as CompactGemsPayload;
+    const byEn = (name: string): GemDefinition => {
+      const entry = rawPoe1.gems.find((g) => g.en === name);
+      expect(entry, `missing PoE 1 gem ${name}`).toBeDefined();
+      return gem(entry!.en, {
+        id: entry!.id,
+        game: 'poe1',
+        name: { en: entry!.en, zh: entry!.zh ?? entry!.en },
+        category: entry!.cat,
+        color: entry!.color,
+        tags: entry!.tags,
+      });
+    };
+
+    for (const name of ['Empower', 'Enhance', 'Enlighten', 'Greater Spell Echo']) {
+      const def = byEn(name);
+      expect(resolveGemPresetTarget(def, 'poe1', '20/20')).toEqual({ level: 3, quality: 20 });
+      expect(resolveGemPresetTarget(def, 'poe1', '21/20')).toEqual({ level: 3, quality: 20 });
+      expect(resolveGemPresetTarget(def, 'poe1', '21/23')).toEqual({ level: 3, quality: 23 });
+    }
+    for (const name of ['Awakened Empower', 'Awakened Enhance', 'Awakened Enlighten']) {
+      const def = byEn(name);
+      expect(resolveGemPresetTarget(def, 'poe1', '20/20')).toEqual({ level: 4, quality: 20 });
+      expect(resolveGemPresetTarget(def, 'poe1', '21/20')).toEqual({ level: 4, quality: 20 });
+      expect(resolveGemPresetTarget(def, 'poe1', '21/23')).toEqual({ level: 4, quality: 23 });
+    }
+    expect(resolveGemPresetTarget(byEn('Awakened Spell Echo'), 'poe1', '21/23')).toEqual({ level: 5, quality: 23 });
+    expect(resolveGemPresetTarget(byEn('Disempower'), 'poe1', '21/23')).toEqual({ level: 1, quality: 23 });
+    expect(resolveGemPresetTarget(byEn('Blood and Sand'), 'poe1', '20/20')).toEqual({ level: 6, quality: 20 });
+    expect(resolveGemPresetTarget(byEn('Blood and Sand'), 'poe1', '21/23')).toEqual({ level: 7, quality: 23 });
+    expect(resolveGemPresetTarget(byEn('Portal'), 'poe1', '21/23')).toEqual({ level: 1, quality: 23 });
+    expect(resolveGemPresetTarget(byEn('Arc'), 'poe1', '21/23')).toEqual({ level: 21, quality: 23 });
+    expect(resolveGemPresetTarget(byEn('Spell Echo'), 'poe1', '21/23')).toEqual({ level: 20, quality: 23 });
+    expect(resolveGemPresetTarget(gem('PoE 2 Support', { game: 'poe2', category: 'support' }), 'poe2', '21/23')).toEqual({
+      level: 1,
+      quality: 23,
+    });
+    expect(resolveGemPresetTarget(byEn('Empower'), 'poe1', 'q0')).toEqual({ quality: 0 });
   });
 });

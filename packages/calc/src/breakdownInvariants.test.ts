@@ -12,7 +12,7 @@ const allowedTypes = ['BASE', 'INC', 'MORE', 'OVERRIDE', 'FLAG'];
 // scaled base. Their source buckets are still checked where they represent INC/MORE.
 const stagedTotals = new Set([
   'Critical Strike Chance', 'Critical Strike Multiplier', 'Conversion & Gain as Extra',
-  'Enemy Damage Taken', 'Double Damage Chance', 'Omniscience',
+  'Enemy Damage Taken', 'Double Damage Chance', 'Omniscience', 'ES Leech Rate',
 ]);
 
 function checkBuild(build: Build) {
@@ -63,7 +63,7 @@ function checkBuild(build: Build) {
     }
     if (!isSpeed && !hasOverride && !stagedTotals.has(row.label)) {
       const adjustments = row.sources.filter((source) => source.type === 'FLAG' &&
-        /^(?:Life After Conversion|(?:Evasion|Armour|Energy Shield) After Equipment Modifiers)/.test(source.source));
+        /^(?:Life After Conversion|(?:Evasion|Armour|Energy Shield) After Equipment Modifiers|Energy Shield Regeneration Overflow and Recovery)/.test(source.source));
       expect(adjustments.length).toBeLessThanOrEqual(1);
       const adjustment = adjustments.length ? Number(adjustments[0]!.value) : 0;
       const calculated = row.base * Math.max(0, 1 + row.incPct / 100) * row.moreMultiplier + adjustment;

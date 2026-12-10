@@ -829,6 +829,10 @@ export const SLOT_LABELS: Record<EquipmentSlotId, { en: string; zh: string; zhTw
   Belt: { en: 'Belt', zh: '腰带', zhTw: '腰帶' },
   'Graft 1': { en: 'Graft 1', zh: '嫁接肢体 1', zhTw: '嫁接肢體 1' },
   'Graft 2': { en: 'Graft 2', zh: '嫁接肢体 2', zhTw: '嫁接肢體 2' },
+  Head: { en: 'Wickerman: Head', zh: '柳条人 · 头部', zhTw: '柳條人 · 頭部' },
+  Body: { en: 'Wickerman: Body', zh: '柳条人 · 躯干', zhTw: '柳條人 · 軀幹' },
+  Arm: { en: 'Wickerman: Arm', zh: '柳条人 · 上肢', zhTw: '柳條人 · 上肢' },
+  Leg: { en: 'Wickerman: Leg', zh: '柳条人 · 下肢', zhTw: '柳條人 · 下肢' },
   'Flask 1': { en: 'Flask 1', zh: '药剂 1', zhTw: '藥劑 1' },
   'Flask 2': { en: 'Flask 2', zh: '药剂 2', zhTw: '藥劑 2' },
   'Flask 3': { en: 'Flask 3', zh: '药剂 3', zhTw: '藥劑 3' },
@@ -856,11 +860,10 @@ export function t(locale: Locale, key: MessageKey): string {
 }
 
 const SLOT_LABEL_ALIASES: Record<string, EquipmentSlotId> = {
-  head: 'Helmet',
-  body: 'Body Armour',
-  arm: 'Gloves',
+  torso: 'Body',
+  'upper limb': 'Arm',
+  'lower limb': 'Leg',
   hands: 'Gloves',
-  leg: 'Boots',
   feet: 'Boots',
   'main hand': 'Weapon 1',
   offhand: 'Weapon 2',

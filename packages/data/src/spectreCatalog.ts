@@ -53,6 +53,23 @@ export interface SpectreCompanionEntry {
 
 export const POE1_SPECTRE_CATALOG: readonly SpectreCompanionEntry[] = [
   {
+    id: 'Metadata/Monsters/WickerMan/WickerMan',
+    aliases: ['Wicker Man', 'Wickerman'],
+    game: 'poe1',
+    name: { en: 'Wicker Man', zh: '柳条人', zhTw: '柳條人' },
+    role: 'damage',
+    summary: { en: 'Melee Attack + Righteous Fire', zh: '近战攻击 + 正义之火', zhTw: '近戰攻擊 + 正義之火' },
+    searchKeywords: ['wicker man', 'wickerman', 'fire', '柳条人', '柳條人', '正义之火', '正義之火'],
+    damageMult: 1.5,
+    attackTime: 1.755,
+    lifeMult: 2.25,
+    critChance: 5,
+    minionSkillTypes: ['Attack', 'Damage', 'Melee', 'Physical'],
+    modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit,
+    keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Physical | KeywordFlag.Hit,
+    skillList: ['Melee', 'WickerManRighteousFire', 'WickerManMoltenStrike', 'MonsterRighteousFireWhileSpectred'],
+  },
+  {
     id: 'Metadata/Monsters/LeagueCrucible/Cold/Pyromaniac',
     aliases: ['Pyromaniac', 'Forged Frostbearer'],
     game: 'poe1',

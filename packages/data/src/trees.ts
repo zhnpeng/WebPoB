@@ -410,6 +410,21 @@ export function getTreeForGame(game: GameId, treeVersion?: string): PassiveTreeD
   return game === 'poe2' ? POE2_TREE : POE1_TREE;
 }
 
+/** Whether a passive is unlocked by the active shared prerequisites and ascendancy. */
+export function areNodeUnlockConstraintsMet(
+  node: Pick<PassiveNode, 'unlockConstraint'> | undefined | null,
+  allocatedSet: ReadonlySet<number>,
+  activeAscendancyId?: string,
+): boolean {
+  const constraint = node?.unlockConstraint;
+  if (!constraint) return true;
+  if (
+    activeAscendancyId !== undefined && constraint.ascendancy &&
+    normalizeAscendancyTreeKey(activeAscendancyId) !== normalizeAscendancyTreeKey(constraint.ascendancy)
+  ) return false;
+  return constraint.nodes.every(id => allocatedSet.has(id));
+}
+
 /**
  * Finds the shortest path from any currently allocated node to `targetNodeId` using BFS.
  * Returns the ordered array of newly-allocated node IDs (excluding already-allocated start).
@@ -419,7 +434,8 @@ export function findShortestPathToNode(
   allocatedSet: Set<number>,
   targetNodeId: number,
 ): number[] {
-  if (allocatedSet.has(targetNodeId) || !tree.nodes[targetNodeId]) {
+  if (allocatedSet.has(targetNodeId) || !tree.nodes[targetNodeId] ||
+      !areNodeUnlockConstraintsMet(tree.nodes[targetNodeId], allocatedSet)) {
     return [];
   }
 
@@ -427,7 +443,7 @@ export function findShortestPathToNode(
   const parent = new Map<number, number | null>();
 
   for (const id of allocatedSet) {
-    if (tree.nodes[id]) {
+    if (tree.nodes[id] && areNodeUnlockConstraintsMet(tree.nodes[id], allocatedSet)) {
       queue.push(id);
       parent.set(id, null);
     }
@@ -436,9 +452,10 @@ export function findShortestPathToNode(
   while (queue.length > 0) {
     const current = queue.shift()!;
     const node = tree.nodes[current];
-    if (!node) continue;
+    if (!node || !areNodeUnlockConstraintsMet(node, allocatedSet)) continue;
 
     for (const neighbor of node.adjacent) {
+      if (!areNodeUnlockConstraintsMet(tree.nodes[neighbor], allocatedSet)) continue;
       if (parent.has(neighbor)) continue;
       if (!allocatedSet.has(neighbor) && tree.nodes[neighbor]?.kind === 'start') continue;
       parent.set(neighbor, current);
@@ -554,18 +571,29 @@ function computeReachableNodes(
   const reachable = new Set<number>();
   const queue: number[] = [];
   for (const r of roots) {
-    if (!tree.nodes[r]) continue;
+    if (!tree.nodes[r] || !areNodeUnlockConstraintsMet(tree.nodes[r], activeSet)) continue;
     reachable.add(r);
     queue.push(r);
+  }
+
+  // The Unseen Path also permits isolated hidden allocations; they anchor their own branches
+  // only while the shared prerequisite is active. Losing it must prune those branches too.
+  for (const id of activeSet) {
+    const node = tree.nodes[id];
+    if (normalizeAscendancyTreeKey(node?.unlockConstraint?.ascendancy) === 'oracle' &&
+        areNodeUnlockConstraintsMet(node, activeSet) && !reachable.has(id)) {
+      reachable.add(id);
+      queue.push(id);
+    }
   }
 
   let head = 0;
   while (head < queue.length) {
     const cur = queue[head++]!;
     const node = tree.nodes[cur];
-    if (!node) continue;
+    if (!node || !areNodeUnlockConstraintsMet(node, activeSet)) continue;
     for (const next of node.adjacent) {
-      if (activeSet.has(next) && !reachable.has(next)) {
+      if (activeSet.has(next) && !reachable.has(next) && areNodeUnlockConstraintsMet(tree.nodes[next], activeSet)) {
         reachable.add(next);
         queue.push(next);
       }
@@ -575,10 +603,49 @@ function computeReachableNodes(
   return reachable;
 }
 
+function computeSurvivingAfterRemoval(
+  tree: PassiveTreeData,
+  beforeSet: ReadonlySet<number>,
+  roots: readonly number[],
+  removedIds: ReadonlySet<number>,
+): Set<number> {
+  const reachableBefore = computeReachableNodes(tree, beforeSet, roots);
+  const currentSet = new Set<number>(beforeSet);
+  for (const id of removedIds) currentSet.delete(id);
+
+  // Iterate to a fixed point so indirectly disconnected prerequisites (e.g. refunding 60239
+  // disconnects 49356, which locks 42078 even if 42078 still touches 59657) are pruned from
+  // `currentSet` and cascade-prune every dependent constrained node and its hanging branch.
+  for (;;) {
+    const reachableAfter = computeReachableNodes(tree, currentSet, roots);
+    let changed = false;
+    for (const id of [...currentSet]) {
+      if (reachableBefore.has(id) && !reachableAfter.has(id)) {
+        currentSet.delete(id);
+        changed = true;
+        continue;
+      }
+      const node = tree.nodes[id];
+      if (
+        node?.unlockConstraint &&
+        areNodeUnlockConstraintsMet(node, beforeSet) &&
+        !areNodeUnlockConstraintsMet(node, currentSet)
+      ) {
+        currentSet.delete(id);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
+  return currentSet;
+}
+
 /**
  * Given a set of allocated nodes and one or more root start nodes (e.g. [classStart, ascStart]),
  * removes `targetNodeId` and incrementally prunes ONLY nodes that were connected to a valid root
- * BEFORE removal and lose root connectivity AFTER removal.
+ * BEFORE removal and lose root connectivity AFTER removal (including fixed-point unlockConstraint
+ * cascades when an indirect prerequisite is removed).
  *
  * Pre-existing isolated components (anointed notables, From Nothing / Thread of Hope /
  * Controlled Metamorphosis / Intuitive Leap / Oracle Unseen Path nodes) and unrelated trees
@@ -607,14 +674,8 @@ export function removeNodeAndPruneDisconnected(
     return allocatedIds;
   }
 
-  const reachableBefore = computeReachableNodes(tree, fullBefore, roots);
-  const fullAfter = new Set<number>(fullBefore);
-  fullAfter.delete(targetNodeId);
-  const reachableAfter = computeReachableNodes(tree, fullAfter, roots);
-
-  return allocatedIds.filter(
-    (id) => id !== targetNodeId && !(reachableBefore.has(id) && !reachableAfter.has(id)),
-  );
+  const surviving = computeSurvivingAfterRemoval(tree, fullBefore, roots, new Set([targetNodeId]));
+  return allocatedIds.filter((id) => surviving.has(id));
 }
 
 export interface WeaponSetTreeRemovalInput {
@@ -630,9 +691,9 @@ export interface WeaponSetTreeRemovalResult {
 }
 
 /**
- * Removes `targetNodeId` in either `shared`, `set1`, or `set2` mode using incremental
- * `reachableBefore` vs `reachableAfter` pruning over the full effective connectivity graph
- * (including foreign class starts and PoE 2 weapon-set bridge nodes).
+ * Removes `targetNodeId` in either `shared`, `set1`, or `set2` mode using fixed-point
+ * `reachableBefore` vs `reachableAfter` and unlock-constraint pruning over the full effective
+ * connectivity graph (including foreign class starts and PoE 2 weapon-set bridge nodes).
  */
 export function removePassiveNodeWithWeaponSets(
   tree: PassiveTreeData,
@@ -651,13 +712,8 @@ export function removePassiveNodeWithWeaponSets(
     if (roots.includes(targetNodeId) || tree.nodes[targetNodeId]?.kind === 'start') {
       return state;
     }
-    const reachableBefore = computeReachableNodes(tree, setBefore, roots);
-    const setAfter = new Set<number>(setBefore);
-    setAfter.delete(targetNodeId);
-    const reachableAfter = computeReachableNodes(tree, setAfter, roots);
-    const nextTargetList = targetList.filter(
-      (id) => id !== targetNodeId && !(reachableBefore.has(id) && !reachableAfter.has(id)),
-    );
+    const surviving = computeSurvivingAfterRemoval(tree, setBefore, roots, new Set([targetNodeId]));
+    const nextTargetList = targetList.filter((id) => surviving.has(id));
     return mode === 'set1'
       ? { ...state, weaponSet1NodeIds: nextTargetList }
       : { ...state, weaponSet2NodeIds: nextTargetList };
@@ -676,30 +732,22 @@ export function removePassiveNodeWithWeaponSets(
     return state;
   }
 
-  const reachableBefore = computeReachableNodes(tree, fullBefore, roots);
-  const fullAfter = new Set<number>(fullBefore);
-  fullAfter.delete(targetNodeId);
-  const reachableAfter = computeReachableNodes(tree, fullAfter, roots);
-
-  const isPruned = (id: number) =>
-    id === targetNodeId || (reachableBefore.has(id) && !reachableAfter.has(id));
-
-  const nextAllocated = state.allocatedNodeIds.filter((id) => !isPruned(id));
+  const survivingFull = computeSurvivingAfterRemoval(tree, fullBefore, roots, new Set([targetNodeId]));
+  const nextAllocated = state.allocatedNodeIds.filter((id) => survivingFull.has(id));
   const nextAllocatedSet = new Set(nextAllocated);
+  const removedShared = new Set<number>(
+    state.allocatedNodeIds.filter((id) => !nextAllocatedSet.has(id)),
+  );
+  removedShared.add(targetNodeId);
 
-  // Also prune weapon-set branches that lost their anchor to the main tree via the removed shared trunk
+  // Also prune weapon-set branches that lost their anchor or unlock prerequisites via the removed shared trunk
   const pruneWeaponSet = (wsIds: number[]): number[] => {
     if (wsIds.length === 0) return wsIds;
     const wsBefore = new Set<number>([...state.allocatedNodeIds, ...wsIds]);
     const wsRoots = collectEffectiveTreeRoots(tree, wsBefore, rootNodeIds);
-    const wsReachBefore = computeReachableNodes(tree, wsBefore, wsRoots);
-    const wsAfter = new Set<number>([...nextAllocated, ...wsIds.filter((id) => !isPruned(id))]);
-    const wsReachAfter = computeReachableNodes(tree, wsAfter, wsRoots);
+    const survivingWs = computeSurvivingAfterRemoval(tree, wsBefore, wsRoots, removedShared);
     return wsIds.filter(
-      (id) =>
-        !nextAllocatedSet.has(id) &&
-        !isPruned(id) &&
-        !(wsReachBefore.has(id) && !wsReachAfter.has(id)),
+      (id) => !nextAllocatedSet.has(id) && survivingFull.has(id) && survivingWs.has(id),
     );
   };
 

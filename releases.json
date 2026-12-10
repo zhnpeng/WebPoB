@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.7.5",
+      "tag": "v0.7.5",
+      "commit": "f2e67b8",
+      "deploymentId": "ce9ab60b-db74-4c5d-9de7-b229ec474b46",
+      "previewUrl": "https://ce9ab60b.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add dual-game ES regen/recharge stats and Calcs breakdowns, PoE 1 3.30 Wickerman Viscera slots & spectre, flexible gem level/quality & Vaal 21/23 presets, full PoE 2 special jewel mechanics/workshop, and PoE 2 hidden passives & floating distilled notables.",
+      "status": "active",
+      "deployedAt": "2026-12-10T16:41:57.931Z"
+    },
+    {
       "version": "0.7.4",
       "tag": "v0.7.4",
       "commit": "3a13a38",
@@ -11,7 +22,7 @@
       "previewUrl": "https://80570e47.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix PoE 2 Split Personality 6-variant alternate class starting point allocation, canvas preview, trilingual localization, and cascade pruning (Issue #16); cap Vitest default forks by physical RAM",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-10T12:37:07.141Z"
     },
     {
@@ -531,5 +542,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-10T12:37:07.141Z"
+  "updatedAt": "2026-12-10T16:41:57.931Z"
 }

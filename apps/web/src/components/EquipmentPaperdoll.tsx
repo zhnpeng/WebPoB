@@ -9,6 +9,10 @@ import { formatItemCatalystQualityLine } from '../utils/rareWorkbench';
 import { ItemIcon } from './ItemIcon';
 
 const standardSlots = new Set<EquipmentSlotId>(['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Belt']);
+export const POE1_WICKERMAN_SLOTS: readonly EquipmentSlotId[] = ['Head', 'Body', 'Arm', 'Leg'];
+export function isPoe1WickermanActive(build: EquipmentPaperdollProps['build']): boolean {
+  return build.game === 'poe1' && (/3_30/.test(build.tree.treeVersion || '3_30') || POE1_WICKERMAN_SLOTS.some(slot => Boolean(build.equipped[slot])));
+}
 const rarityColors = { UNIQUE: 'text-orange-400', RARE: 'text-yellow-300', MAGIC: 'text-blue-300', NORMAL: 'text-zinc-200' };
 
 /** Strip PoE 2 `[Key|Display]` link markup and avoid leaking untranslated pure-ASCII labels in CJK locales. */
@@ -155,8 +159,10 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
       (mainWeapon ? resolveItemEffectiveStats(mainWeapon, build.game).weaponStats?.twoHanded : false),
   );
   const supplies = equipmentSlots.filter(slot => /^(Flask|Charm) /.test(slot));
-  const extras = equipmentSlots.filter(slot => !standardSlots.has(slot) && !supplies.includes(slot));
-  const visibleSlots = equipmentSlots.filter(slot => !slot.startsWith('Weapon ') || slot === mainWeaponSlot || slot === offWeaponSlot);
+  const wickermanActive = isPoe1WickermanActive(build);
+  const extras = equipmentSlots.filter(slot => !standardSlots.has(slot) && !supplies.includes(slot) && !POE1_WICKERMAN_SLOTS.includes(slot));
+  const availableSlots = [...new Set([...equipmentSlots.filter(slot => !POE1_WICKERMAN_SLOTS.includes(slot)), ...(wickermanActive ? POE1_WICKERMAN_SLOTS : [])])];
+  const visibleSlots = availableSlots.filter(slot => !slot.startsWith('Weapon ') || slot === mainWeaponSlot || slot === offWeaponSlot);
   const count = visibleSlots.filter(slot => itemAt(slot)).length;
   const enter = (event: MouseEvent<HTMLElement>, item?: Item) => {
     if (!item) return;
@@ -164,7 +170,7 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
     setHover({ item, left: rect.right + 8, top: rect.top });
   };
   const slotCell = (slot: EquipmentSlotId, width: number, height: number, extraClass = '') => {
-    if (!equipmentSlots.includes(slot)) return null;
+    if (!availableSlots.includes(slot)) return null;
     const item = itemAt(slot);
     const ghost = slot === offWeaponSlot && !item && mainWeaponTwoHanded ? mainWeapon : undefined;
     const selected = selectedJewelSocketId === null && !selectedSubSocketKey && selectedSlot === slot;
@@ -172,6 +178,7 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
     const supply = supplies.includes(slot);
     const active = Boolean(build.activeFlaskSlots?.[slot]);
     const slotLabel = getSlotLabel(locale, slot);
+    const compactLabel = POE1_WICKERMAN_SLOTS.includes(slot) ? slotLabel.replace(/^.*?(?: · |: )/, '') : slotLabel;
     const display = item ? resolveLocalizedItemDisplay(item, locale, build.game) : null;
     const title = display ? localizedText(display.listTitle, locale, slotLabel) : uiText(locale, '空槽位', 'Empty slot', '空槽位');
     const disabledLabel = uiText(locale, '已禁用', 'Disabled', '已停用');
@@ -182,7 +189,7 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
         onClick={() => onSelectSlot(slot)} onMouseEnter={event => enter(event, item)} onMouseLeave={() => setHover(null)} onBlur={() => setHover(null)}
         className={`relative flex h-full w-full min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded border px-0.5 py-1 transition-colors hover:bg-[#171d2b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${selected ? 'ring-2 ring-amber-400/90 bg-[#171d2b]' : 'bg-[#0b0f19]'} ${disabled ? 'border-rose-500/70' : 'border-[#252c40]'}`}>
         <ItemIcon game={build.game} item={item ?? ghost} slotHint={slot} variant="slot" width={width} height={height} decorative className={ghost ? 'opacity-30 grayscale' : ''} />
-        <span className="block w-full truncate text-center text-[9px] leading-3 text-zinc-400">{slotLabel}</span>
+        <span className="block w-full truncate text-center text-[9px] leading-3 text-zinc-400">{compactLabel}</span>
         {supply && <span data-active={active} title={active ? uiText(locale, '已启用', 'Active', '已啟用') : uiText(locale, '未启用', 'Inactive', '未啟用')} className={`absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full ${active ? 'bg-emerald-400' : 'bg-zinc-600'}`} />}
         {disabled && <span className="absolute left-0.5 top-0.5 rounded bg-rose-950 px-1 text-[8px] text-rose-300">{disabledLabel}</span>}
         {item?.corrupted && <span title={uiText(locale, '已腐化', 'Corrupted', '已汙染')} className="absolute bottom-4 left-1 h-1.5 w-1.5 rounded-full bg-red-500" />}
@@ -219,6 +226,10 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
       </div>
       <div className="grid w-full grid-cols-3 gap-1.5">{slotCell('Ring 1', 44, 44)}{slotCell('Amulet', 44, 44)}{slotCell('Ring 2', 44, 44)}</div>
       {extras.length > 0 && <div className="grid w-full grid-cols-3 gap-1.5">{extras.map(slot => slotCell(slot, 40, 40))}</div>}
+      {wickermanActive && <section data-testid="poe1-wickerman-paperdoll" className="min-w-0 rounded border border-[#252c40] p-1.5">
+        <h4 className="mb-1 text-[10px] text-zinc-300">{uiText(locale, '柳条人', 'Wickerman', '柳條人')} <span className="text-zinc-500">{POE1_WICKERMAN_SLOTS.filter(slot => itemAt(slot)).length}/4</span></h4>
+        <div className="grid w-full min-w-0 grid-cols-4 gap-1">{POE1_WICKERMAN_SLOTS.map(slot => slotCell(slot, 32, 36))}</div>
+      </section>}
       <div className="grid w-full grid-cols-3 items-end gap-1.5">{slotCell('Gloves', 52, 54)}{slotCell('Belt', 58, 38)}{slotCell('Boots', 52, 54)}</div>
       {supplies.length > 0 && <div className="grid w-full grid-cols-5 gap-1 border-t border-[#1e2538] pt-1.5">{supplies.map(slot => slotCell(slot, 38, 52))}</div>}
       {Boolean(jewelEntries?.length) && <div className="flex flex-wrap items-center gap-1 border-t border-[#1e2538] pt-1.5" aria-label={uiText(locale, '珠宝', 'Jewels', '珠寶')}>

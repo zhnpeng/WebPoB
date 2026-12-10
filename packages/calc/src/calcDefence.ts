@@ -69,12 +69,14 @@ export function computeRecharge(
     !db.flag(['CannotRecoverLifeOutsideLeech', 'CannotGainLife']);
   const appliesToEs = !db.flag(['NoEnergyShieldRecharge', 'NoEsRecharge', 'CannotGainEnergyShield']) &&
     !replacesEsRecharge;
-  const rate = getGameRuntimeConstants(game).esRechargeRatePct / 100 *
-    Math.max(0, 1 + db.sum('INC', ['EnergyShieldRecharge', 'EnergyShieldRechargeRate']) / 100) *
-    db.more(['EnergyShieldRecharge', 'EnergyShieldRechargeRate']);
+  const baseRate = db.override('EnergyShieldRecharge') ?? (getGameRuntimeConstants(game).esRechargeRatePct / 100);
+  const incMult = Math.max(0, 1 + db.sum('INC', ['EnergyShieldRecharge', 'EnergyShieldRechargeRate']) / 100);
+  const moreMult = db.more(['EnergyShieldRecharge', 'EnergyShieldRechargeRate']);
+  const calcPoolRecharge = (pool: number, recoveryRateMod: number) =>
+    Math.round(pool * baseRate * incMult * moreMult * recoveryRateMod * 10) / 10;
   return {
-    lifeRecharge: appliesToLife ? Math.round(life * rate * lifeRecoveryRateMod * 10) / 10 : 0,
-    esRecharge: appliesToEs ? Math.round(energyShield * rate * esRecoveryRateMod * 10) / 10 : 0,
+    lifeRecharge: appliesToLife ? calcPoolRecharge(life, lifeRecoveryRateMod) : 0,
+    esRecharge: appliesToEs ? calcPoolRecharge(energyShield, esRecoveryRateMod) : 0,
     energyShieldRechargeAppliesToLife: appliesToLife,
     energyShieldRechargeAppliesToEnergyShield: appliesToEs,
   };
@@ -1652,7 +1654,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
 
   let esRegen = 0;
-  if (!db.flag('NoEnergyShieldRegen') && !db.flag('CannotGainEnergyShield')) {
+  if (!db.flag(['NoEnergyShieldRegen', 'NoEsRegen', 'CannotGainEnergyShield'])) {
     const esRegenBase =
       db.sum('BASE', 'EnergyShieldRegen') +
       esRegenExtraFlat +
@@ -1672,6 +1674,20 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         ? Math.round((Math.round(esRegenRaw * 10) / 10 + esRecoveryExtra * esRecoveryRateMod + poe2OverflowEsRecovery) * 10) / 10
         : Math.round((esRegenRaw + esRecoveryExtra) * esRecoveryRateMod * 10) / 10;
   }
+
+  // Upstream recharge uses server ticks: 2000 (PoE 1) / 750 (PoE 2) per 60 ticks.
+  const rechargeAppliesToLife = db.flag(['EnergyShieldRechargeAppliesToLife', 'EternalYouth']) && !db.flag('CannotRecoverLifeOutsideLeech');
+  const rechargeAppliesToEs = !db.flag(['NoEnergyShieldRecharge', 'NoEsRecharge', 'CannotGainEnergyShield']) && !rechargeAppliesToLife;
+  const baseRechargeRate = db.override('EnergyShieldRecharge') ?? (build.game === 'poe2' ? 750 : 2000) / 60 / 100;
+  const rechargeInc = db.sum('INC', ['EnergyShieldRecharge', 'EnergyShieldRechargeRate']);
+  const rechargeMore = db.more(['EnergyShieldRecharge', 'EnergyShieldRechargeRate']);
+  const rawRecharge = (pool: number) => pool * baseRechargeRate * Math.max(0, 1 + rechargeInc / 100) * rechargeMore;
+  const roundRecharge = (value: number) => build.game === 'poe2' ? Math.round(value * 10) / 10 : Math.round(value);
+  const lifeRecharge = rechargeAppliesToLife ? roundRecharge(rawRecharge(life) * lifeRecoveryRateMod) : 0;
+  const esRecharge = rechargeAppliesToEs ? roundRecharge(rawRecharge(energyShield) * esRecoveryRateMod) : 0;
+  const delayBase = db.override('EnergyShieldRechargeBase') ?? (build.game === 'poe2' ? getGameRuntimeConstants('poe2').esRechargeDelaySec + db.sum('BASE', 'EnergyShieldRechargeFaster') : 2);
+  const fasterInc = db.sum('INC', ['EnergyShieldRechargeFaster', 'EnergyShieldRechargeDelay']);
+  const esRechargeDelay = Math.round(delayBase / Math.max(0.01, 1 + fasterInc / 100) * 100) / 100;
 
   // Effective Hit Pool & Max Hit Taken (including Ward, Eldritch Battery & Divine Flesh Ele-Taken-as-Chaos)
   const momPct = Math.min(100, db.sum('BASE', 'DamageTakenFromManaBeforeLife'));
@@ -1714,7 +1730,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     lifeRegen,
     energyShield,
     esRegen,
-    ...recharge,
+    ...(recharge
+      ? {
+          ...recharge,
+          ...((recharge.energyShieldRechargeAppliesToLife || recharge.energyShieldRechargeAppliesToEnergyShield) &&
+            (recharge.esRecharge > 0 || recharge.lifeRecharge > 0 || energyShield > 0)
+            ? { esRechargeDelay }
+            : {}),
+        }
+      : {
+          esRecharge,
+          ...((rechargeAppliesToLife || rechargeAppliesToEs) && (esRecharge > 0 || lifeRecharge > 0 || energyShield > 0) ? { esRechargeDelay } : {}),
+          ...(lifeRecharge > 0 ? { lifeRecharge } : {}),
+        }),
     ...(ward > 0 ? { ward } : {}),
     mana,
     manaUnreserved,

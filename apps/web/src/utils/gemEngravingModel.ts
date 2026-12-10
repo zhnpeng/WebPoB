@@ -195,7 +195,7 @@ export interface GemDetailViewModel {
 }
 
 export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number, previewQuality: number, locale: Locale): GemDetailViewModel {
-  const level = Math.max(1, Math.min(30, Math.trunc(previewLevel) || 1));
+  const level = Math.max(1, Math.min(40, Math.trunc(previewLevel) || 1));
   const lvStats = gem.levelScaling?.[level];
   const data = { ...gem.skillData, ...lvStats?.skillData };
   const time = (value: number) => value === 0 ? uiText(locale, '瞬发', 'Instant', '瞬發') : uiText(locale, `${value.toFixed(2)} 秒`, `${value.toFixed(2)}s`, `${value.toFixed(2)} 秒`);
@@ -272,9 +272,12 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
   if (previewQuality > 0 && !qualityLines.length) {
     for (const mod of gem.qualityCompiledMods ?? []) {
       if (typeof mod.value !== 'number' || !Number.isFinite(mod.value)) continue;
-      // Compiled quality values are per 1% quality. Round before formatting to
-      // avoid exposing floating-point artifacts in the preview.
-      const value = Number(Number((mod.value * previewQuality).toPrecision(6)).toFixed(4));
+      // Match calc's integer quality breakpoints, retaining fractional BASE
+      // stats below one (for example flat regeneration).
+      const rawScaled = mod.value * previewQuality;
+      const value = mod.type === 'BASE' && Math.abs(rawScaled) < 1
+        ? Number(rawScaled.toFixed(2))
+        : Math.trunc(rawScaled + Math.sign(rawScaled) * 1e-9);
       if (value === 0) continue;
       const line = synthesizedModLine({ ...mod, value }, locale);
       if (line) qualityLines.push(line);
@@ -282,4 +285,52 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
   }
   return { name: gemDisplayName(gem, locale), tags: [...new Set(gem.tags.map(tag => cleanGemText(localizeGemTag(tag, locale))))], costLine, timingLines, scalingLines,
     requirementLine: requirements.join(' · ') || null, description, statLines: [...new Set(statLines)], qualityLines: [...new Set(qualityLines)] };
+}
+
+export type SkillGroupGemPreset = '20/20' | '21/20' | '21/23' | 'q0';
+
+/**
+ * Resolves the natural (non-corrupted) maximum level of a gem for quick skill-group presets.
+ * Honors PoE 1 exceptional supports (`Empower`/`Enhance`/`Enlighten` & 3.30 exceptional supports = 3,
+ * `Awakened Empower/Enhance/Enlighten` = 4, other Awakened supports = 5, `low_max_level` = 1,
+ * `Brand Recall`/`Blood and Sand` = 6) and PoE 2 support level 1.
+ */
+export function resolveGemNaturalMaxLevel(def: GemDefinition | undefined, game: GameId): number {
+  if (game === 'poe2') {
+    return def?.category === 'support' ? 1 : 20;
+  }
+  const tags = new Set((def?.tags ?? []).map((tag) => tag.toLowerCase()));
+  const enName = def?.name.en?.trim() ?? '';
+  if (def?.category === 'support') {
+    const isAwakened = tags.has('awakened') || /^Awakened\s+/i.test(enName);
+    const isExceptional =
+      tags.has('exceptional') || /^(?:Awakened\s+)?(?:Empower|Enhance|Enlighten)$/i.test(enName);
+    if (isAwakened && isExceptional) return 4;
+    if (isAwakened) return 5;
+    if (isExceptional) return 3;
+    if (tags.has('low_max_level')) return 1;
+    return 20;
+  }
+  if (/^(?:Brand Recall|Blood and Sand)$/i.test(enName)) return 6;
+  if (tags.has('low_max_level') || /^(?:Portal|Vaal Breach|Detonate Mines|Convocation|Quickstep)$/i.test(enName)) {
+    return 1;
+  }
+  return 20;
+}
+
+export function resolveGemPresetTarget(
+  def: GemDefinition | undefined,
+  game: GameId,
+  preset: SkillGroupGemPreset,
+): { level?: number; quality: number } {
+  if (preset === 'q0') return { quality: 0 };
+  const isActive = def?.category === 'active';
+  const naturalMax = resolveGemNaturalMaxLevel(def, game);
+  if (preset === '20/20') {
+    return { level: naturalMax, quality: 20 };
+  }
+  return {
+    level: isActive && naturalMax > 1 ? naturalMax + 1 : naturalMax,
+    quality: preset === '21/23' ? 23 : 20,
+  };
 }

@@ -114,6 +114,7 @@ export function extractBreakdownSortValue(src: { type: ModType; value: number | 
 }
 
 const KNOWN_SLOTS: readonly EquipmentSlotId[] = [
+  'Head', 'Body', 'Arm', 'Leg',
   'Weapon 1',
   'Weapon 2',
   'Weapon 1 Swap',
@@ -176,6 +177,12 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'added base time': ['额外基础时间', 'Added Base Time', '額外基礎時間'],
   'speed multiplier rounding': ['速度倍率舍入', 'Speed Multiplier Rounding', '速度倍率四捨五入'],
   'life recovery rate total': ['生命回复速率总计', 'Life Recovery Rate Total', '生命回復速率總計'],
+  'es recovery rate total': ['能量护盾回复速率总计', 'ES Recovery Rate Total', '能量護盾回復速率總計'],
+  'energy shield regeneration disabled': ['能量护盾再生已禁用', 'Energy Shield Regeneration Disabled', '能量護盾再生已停用'],
+  'energy shield regeneration overflow and recovery': ['能量护盾额外回复与溢出转化', 'Energy Shield Regeneration Overflow and Recovery', '能量護盾額外回復與溢出轉化'],
+  'energy shield recharge disabled': ['能量护盾充能已禁用', 'Energy Shield Recharge Disabled', '能量護盾充能已停用'],
+  'eternal youth (redirected to life)': ['青春永驻（充能作用于生命）', 'Eternal Youth (Redirected to Life)', '青春永駐（充能套用至生命）'],
+  'faster start divisor': ['充能提前修正除数', 'Faster Start Divisor', '充能提前修正除數'],
   'custom modifiers': ['自定义词缀', 'Custom Modifiers', '自訂詞綴'],
   'campaign base spirit': ['剧情基础精魂', 'Campaign Base Spirit', '劇情基礎精魂'],
   'campaign quest bonus': ['剧情任务奖励', 'Campaign Quest Bonus', '劇情任務獎勵'],
@@ -651,6 +658,22 @@ function peelTrailingProvenanceSuffixes(
         uiText(locale, '（生命回复速率）', ' (Life Recovery Rate)', '（生命回復速率）'),
       );
       core = core.slice(0, mLifeRec.index).trimEnd();
+      continue;
+    }
+    const mEsRec = core.match(/\s*\(ES Recovery Rate\)$/i);
+    if (mEsRec) {
+      localizedSuffixes.unshift(
+        uiText(locale, '（能量护盾回复速率）', ' (ES Recovery Rate)', '（能量護盾回復速率）'),
+      );
+      core = core.slice(0, mEsRec.index).trimEnd();
+      continue;
+    }
+    const mZo = core.match(/\s*\(Zealot's Oath\)$/i);
+    if (mZo) {
+      localizedSuffixes.unshift(
+        uiText(locale, '（狂热誓言）', " (Zealot's Oath)", '（狂熱誓言）'),
+      );
+      core = core.slice(0, mZo.index).trimEnd();
       continue;
     }
     const mScorched = core.match(/\s*\(Scorched\)$/i);

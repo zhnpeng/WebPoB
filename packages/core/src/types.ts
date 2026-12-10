@@ -45,6 +45,10 @@ export type EquipmentSlotId =
   | 'Belt'
   | 'Graft 1'
   | 'Graft 2'
+  | 'Head'
+  | 'Body'
+  | 'Arm'
+  | 'Leg'
   | 'Flask 1'
   | 'Flask 2'
   | 'Flask 3'
@@ -198,6 +202,8 @@ export interface PassiveNodeClassOption {
 }
 
 export interface PassiveNode {
+  /** PoE 2 ascendancy/node unlock prerequisite (e.g. Oracle The Unseen Path). */
+  unlockConstraint?: { ascendancy?: string; nodes: number[] };
   id: number;
   name: LocalizedText;
   kind: PassiveNodeKind;
@@ -899,6 +905,12 @@ export interface CalcDefenceOutput {
   lifeRegen: number;
   energyShield: number;
   esRegen: number;
+  /** Energy Shield recharge recovery per second (0 when ES is 0, recharge disabled, or Eternal Youth redirects to Life). */
+  esRecharge?: number;
+  /** Seconds before Energy Shield recharge begins after taking damage (base 2.0s in PoE 1, 4.0s in PoE 2). */
+  esRechargeDelay?: number;
+  /** Life recharge recovery per second when Eternal Youth / EnergyShieldRechargeAppliesToLife is active. */
+  lifeRecharge?: number;
   ward?: number;
   mana: number;
   manaUnreserved: number;

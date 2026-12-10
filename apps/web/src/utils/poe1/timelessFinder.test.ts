@@ -174,6 +174,7 @@ describe('Timeless finder frontend integration', () => {
     expect(html).toContain(toggle);
     expect(html).toContain(hint);
     expect(html).toContain('data-testid="timeless-desired-empty-hint"');
+    expect(html).toContain('data-initial-synced="false"');
     expect(html).toContain('aria-pressed="false"');
     expect(html).toContain('data-testid="timeless-exact-seed-input"');
     expect(html).not.toMatch(/timeless\.|\[[^\]|]+\|[^\]]+\]|\{\d+\}|\bundefined\b|\bNaN\b/);

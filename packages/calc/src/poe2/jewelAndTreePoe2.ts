@@ -2,6 +2,7 @@ import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import { getAscendancyStartNodeId } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { resolveActiveTreeReachability } from '../alternateClassStart.js';
+import { scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import type { JewelRadiusLabel, RadiusAndDistanceJewelDetail, RadiusJewelStatLines } from '../jewelAndTreeSetup.js';
 
 function stripPobTags(line: string): string {
@@ -33,8 +34,8 @@ export function getPoe2JewelRadiusPx(label: JewelRadiusLabel): number {
   }
 }
 
-function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
-  const allLines = [...jewel.implicits, ...jewel.explicits].map(stripPobTags);
+export function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
+  const allLines = [...jewel.implicits, ...jewel.explicits, ...(jewel.rawText?.split(/\r?\n/) ?? [])].map(stripPobTags);
 
   for (const line of allLines) {
     const m = line.match(
@@ -43,6 +44,8 @@ function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
     if (m) {
       return normalizeRadiusLabelPoe2(m[1]!);
     }
+    const header = line.match(/^(?:Radius|影响范围|影響範圍|范围|範圍)\s*[:：]\s*(Small|Medium|Large|Very Large|Massive|极大|極大|小|中|大)$/i);
+    if (header) return ({ 小: "Small", 中: "Medium", 大: "Large", 极大: "Very Large", 極大: "Very Large" } as Record<string, JewelRadiusLabel>)[header[1]!] ?? normalizeRadiusLabelPoe2(header[1]!);
     const mZh = line.match(/^将范围升级为(小型|中型|大型|极大型|巨型)$/);
     if (mZh) {
       const zhMap: Record<string, JewelRadiusLabel> = {
@@ -82,55 +85,28 @@ function resolvePoe2JewelRadiusLabel(jewel: Item): JewelRadiusLabel {
     return 'Very Large';
   }
   if (lowerName === 'against the darkness' || lowerName === '抗击黑暗' || lowerName === '抗衡黑暗') {
-    return 'Large';
+    return 'Small';
   }
-  if (lowerBase.includes('time-lost') || lowerBase.includes('失落的')) {
-    return 'Medium';
+  if (/time-lost|失落的|时迭|時迭/i.test(lowerBase)) {
+    return 'Small';
   }
   return 'Medium';
 }
 
-function scaleStatLineNumericLocal(line: string, mult: number): string {
-  if (mult === 1 || !Number.isFinite(mult)) return line;
-  return line.replace(
-    /([+-]?)(\d+(?:\.\d+)?)/g,
-    (_full, sign: string, numStr: string, offset: number) => {
-      if (/(?:\bper|\bfor every|\bfor each)\s*$/i.test(line.slice(0, offset))) {
-        return `${sign}${numStr}`;
-      }
-      const val = Number(numStr);
-      const dotIdx = numStr.indexOf('.');
-      if (dotIdx === -1) {
-        const scaled = Math.trunc(val * mult);
-        return `${sign}${scaled}`;
-      }
-      const decimals = numStr.length - dotIdx - 1;
-      const factor = Math.pow(10, decimals);
-      const scaled = Math.trunc(val * mult * factor) / factor;
-      return `${sign}${scaled}`;
-    },
-  );
-}
-
-function scaleStatLineDeltaLocal(line: string, mult: number): string | null {
-  if (mult === 1 || !Number.isFinite(mult)) return null;
-  const isBaseCritLine = /\+\d+(?:\.\d+)?%\s+to\s+Critical\s+(?:Hit|Strike)\s+Chance/i.test(line);
+function scaleStatLineDeltaLocal(line: string, totalMult: number, baseMult = 1): string | null {
+  const combined = scaleStatLineNumeric(line, totalMult);
+  const baseNumbers = [...scaleStatLineNumeric(line, baseMult).matchAll(/([+-]?)(\d+(?:\.\d+)?)/g)];
+  let index = 0;
   let anyNonZero = false;
-  const out = line.replace(
+  const out = combined.replace(
     /([+-]?)(\d+(?:\.\d+)?)/g,
-    (_full, sign: string, numStr: string) => {
-      const val = Number(numStr);
-      const dotIdx = numStr.indexOf('.');
-      if (dotIdx === -1 && !isBaseCritLine) {
-        const delta = Math.trunc(val * mult) - val;
-        if (delta !== 0) anyNonZero = true;
-        return `${sign}${delta}`;
+    (full, sign: string, numStr: string, offset: number) => {
+      const base = Number(baseNumbers[index++]![2]);
+      if (/(?:\bper|\bfor every|\bfor each|\bin the past|\bat least)\s*$/i.test(combined.slice(0, offset))) {
+        return full;
       }
-      const decimals = dotIdx === -1 ? 2 : numStr.length - dotIdx - 1;
-      const factor = Math.pow(10, decimals);
-      const scaled = Math.trunc(val * mult * factor + 1e-9) / factor;
-      const delta = Math.round((scaled - val) * factor) / factor;
-      if (delta !== 0) anyNonZero = true;
+      const delta = Math.round((Number(numStr) - base) * 100) / 100;
+      anyNonZero ||= delta !== 0;
       return `${sign}${delta}`;
     },
   );
@@ -161,7 +137,10 @@ function getAllocatedNodesInRadiusLocal(
 
 /** PoB 2 ring radii are annuli, rather than the ordinary jewel discs. */
 export function getPoe2JewelRadiusBounds(jewel: Item): { inner: number; outer: number } {
-  const ring = [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ''].join('\n').match(/(?:Radius\s*:\s*|Only affects Passives in )(Very Small|Small|Medium-Small|Medium|Medium-Large|Large|Very Large|Massive) Ring\b/i);
+  const ringText = [...jewel.implicits, ...jewel.explicits, ...(jewel.rawText?.split(/\r?\n/) ?? [])].map(stripPobTags).join('\n');
+  const localized = ringText.match(/(?:范围|範圍|影响范围|影響範圍)\s*[:：]\s*(极小型|極小型|极小|中小型|中小|中大型|中大|极大型|極大型|非常大型|特大圈|小型|小圈|中型|中圈|大型|大圈|巨型|巨大)/);
+  const ringNames: Record<string, string> = { 极小型: "Very Small", 極小型: "Very Small", 极小: "Very Small", 小型: "Small", 小圈: "Small", 中小型: "Medium-Small", 中小: "Medium-Small", 中型: "Medium", 中圈: "Medium", 中大型: "Medium-Large", 中大: "Medium-Large", 大型: "Large", 大圈: "Large", 极大型: "Very Large", 極大型: "Very Large", 非常大型: "Very Large", 特大圈: "Very Large", 巨型: "Massive", 巨大: "Massive" };
+  const ring = localized ? [localized[0], ringNames[localized[1]!]!] : ringText.match(/(?:Radius\s*:\s*|(?:Only )?affects Passives in )(Very Small|Small|Medium-Small|Medium|Medium-Large|Large|Very Large|Massive) Ring\b/i);
   if (ring) {
     const bounds: Record<string, [number, number]> = {
       'very small': [650, 950], small: [800, 1100], medium: [1100, 1400],
@@ -286,13 +265,12 @@ export const POE2_OFF_TREE_NOTABLES: Readonly<
  * does NOT scale Corrupted Jewels socketed into Sinister Jewel sockets.
  */
 const poe2SinisterSocketJewels = new WeakSet<Item>();
-// CalcSetup scales socketed jewels from parsed SocketedJewelEffect modifiers,
-// not from every description mentioning jewel effect. In particular, the
-// "bonuses gained from" wording has no such modifier in PoB 2's ModParser.
+// Resolved socket effect is shared by raw modifier and radius evaluation.
 const poe2SocketJewelEffects = new WeakMap<Item, number>();
 
-export function markPoe2SinisterSocketJewel(jewel: Item): void {
-  poe2SinisterSocketJewels.add(jewel);
+export function markPoe2SinisterSocketJewel(jewel: Item, active = true): void {
+  if (active) poe2SinisterSocketJewels.add(jewel);
+  else poe2SinisterSocketJewels.delete(jewel);
 }
 
 export function isPoe2SinisterSocketJewel(jewel: Item): boolean {
@@ -379,7 +357,7 @@ export function isPoe2AttributeTravelSmall(node: PassiveNode): boolean {
   if (node.kind !== 'small' || node.ascendancyId) return false;
   if (node.stats.length === 1) {
     const st = node.stats[0]!.trim();
-    if (/^\+\d+\s+to\s+(?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(st)) {
+    if (/^\+5\s+to\s+(?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(st)) {
       return true;
     }
   }
@@ -405,6 +383,7 @@ export interface Poe2TimeLostEvalParams {
   globalSmallPassiveEffect: number;
   addedStatLines: RadiusJewelStatLines[];
   details: RadiusAndDistanceJewelDetail[];
+  appliedNativeEffects?: Set<number>;
 }
 
 export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void {
@@ -434,13 +413,13 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
   for (const grantLine of notableAlsoGrants) {
     for (const n of notables) {
       const effPct = notableEffectByNodeId.get(n.id) ?? 0;
-      lines.push(effPct > 0 ? scaleStatLineNumericLocal(grantLine, 1 + effPct / 100) : grantLine);
+      lines.push(effPct > 0 ? scaleStatLineNumeric(grantLine, 1 + effPct / 100) : grantLine);
     }
   }
   for (const grantLine of smallAlsoGrants) {
     for (const n of smalls) {
       const effPct = (smallEffectByNodeId.get(n.id) ?? 0) + (n.ascendancyId ? 0 : globalSmallPassiveEffect);
-      lines.push(effPct > 0 ? scaleStatLineNumericLocal(grantLine, 1 + effPct / 100) : grantLine);
+      lines.push(effPct > 0 ? scaleStatLineNumeric(grantLine, 1 + effPct / 100) : grantLine);
     }
   }
   for (const grantLine of attrAlsoGrants) {
@@ -454,9 +433,15 @@ export function evaluatePoe2TimeLostJewel(params: Poe2TimeLostEvalParams): void 
 
   for (const [nodes, effectPct] of [[notables, notableEffectPct], [smalls, smallEffectPct]] as const) {
     if (effectPct <= 0) continue;
-    const mult = 1 + effectPct / 100;
     for (const n of nodes) {
-      const deltas = n.stats.map(st => scaleStatLineDeltaLocal(st, mult)).filter((delta): delta is string => Boolean(delta));
+      if (params.appliedNativeEffects?.has(n.id)) continue;
+      params.appliedNativeEffects?.add(n.id);
+      const global = n.kind === 'small' ? globalSmallPassiveEffect : 0;
+      const totalEffect = (n.kind === 'small' ? smallEffectByNodeId : notableEffectByNodeId).get(n.id) ?? effectPct;
+      // The tree already includes global small effect; add the delta of the combined, once-truncated value.
+      const deltas = n.stats.map(st => scaleStatLineDeltaLocal(
+        st, 1 + (global + totalEffect) / 100, 1 + global / 100,
+      )).filter((delta): delta is string => Boolean(delta));
       if (deltas.length > 0) {
         addedStatLines.push({ source, lines: deltas, nodeId: n.id, isPreConquestEffectDelta: true });
       }
@@ -500,7 +485,7 @@ export function evaluatePoe2FromNothingJewel(params: Poe2FromNothingEvalParams):
 
   const ksKey = fromNothingKeystone.toLowerCase();
   const ksNode = Object.values(tree.nodes).find(
-    (n) => n.kind === 'keystone' && n.name.en.trim().toLowerCase() === ksKey,
+    (n) => n.kind === 'keystone' && [n.name.en, n.name.zh, n.name.zhTw].some(name => name?.trim().toLowerCase() === ksKey),
   );
   const ksAllocated = ksNode
     ? getAllocatedNodesInRadiusLocal(ksNode, tree, activeTreeNodes, radiusPx)
@@ -515,4 +500,31 @@ export function evaluatePoe2FromNothingJewel(params: Poe2FromNothingEvalParams):
     notablesInRadius: ksAllocated.filter((n) => n.kind === 'notable').length,
     smallsInRadius: ksAllocated.filter((n) => n.kind === 'small').length,
   });
+}
+
+/** Apply limits before any socket effects, anoints, radius grants or jump allocation. */
+export function filterPoe2LimitedJewels<T extends { nodeId: number; jewel: Item }>(entries: readonly T[]): T[] {
+  const groups = [
+    /^(?:The Adorned|浮华|浮華)$/i, /^(?:Controlled Metamorphosis|可控变形|可控變形)$/i,
+    /^(?:Split Personality|人格分裂)$/i, /^(?:Voices|天神之音)$/i, /^(?:Against the Darkness|抗衡黑暗|抗击黑暗)$/i,
+    /^(?:From Nothing|无根之源|無根之源|从无到有|无中生有)$/i, /^(?:Prism of Belief|信念的棱镜|信念的稜鏡)$/i,
+    /^(?:Megalomaniac|妄想症)$/i, /^(?:Flesh Crucible|血肉熔炉|血肉熔爐)$/i, /^(?:Heart of the Well|深井之心)$/i,
+    /^(?:Grand Spectrum|聚光之石)$/i,
+  ];
+  const counts = new Map<string, number>();
+  return [...entries].sort((a, b) => a.nodeId - b.nodeId).filter(({ jewel }) => {
+    const group = groups.findIndex(pattern => pattern.test(jewel.name.trim()));
+    const explicit = [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ""].join("\n").match(/(?:Limited to|仅限|僅限)\s*[:：]\s*(\d+)(?![^\n]*Historic)/i);
+    const limit = group === 10 ? 3 : group >= 0 ? 1 : explicit ? Number(explicit[1]) : Infinity;
+    if (!Number.isFinite(limit)) return true;
+    const key = group >= 0 ? `group:${group}` : jewel.name.trim().toLowerCase();
+    const count = counts.get(key) ?? 0;
+    counts.set(key, count + 1);
+    return count < limit;
+  });
+}
+
+export function getPoe2TimeLostRadiusScale(jewel: Item, nodes: readonly PassiveNode[]): number {
+  if (jewel.rarity === "UNIQUE" || String(jewel.rarity) === "RELIC" || !/time-lost|失落的|时迭|時迭/i.test(jewel.baseName)) return 1;
+  return 1 + nodes.flatMap(node => node.stats).reduce((sum, line) => sum + Number(stripPobTags(line).match(/^Non-Unique Time-Lost Jewels have (\d+)% increased radius$/i)?.[1] ?? 0), 0) / 100;
 }

@@ -2,6 +2,7 @@ import type { Build, EquipmentSlotId, Item, PassiveTreeData } from '@webpob/core
 import { getAscendancyStartNodeId } from '@webpob/data';
 import { pruneInvalidJumpNodes } from './passiveJumpAlloc';
 import { isHistoricTimelessJewel, isPoe2SplitPersonalityJewel } from '@webpob/calc';
+import { canSocketPoe2JewelInNode } from './poe2/poe2JewelSockets';
 import { autoAllocateSocketedClusterSubgraph, isClusterJewelItem, pruneDisconnectedClusterSubgraphNodes } from './poe1/clusterSubgraphLayout';
 
 /** Existing store commit normalization, shared with captured candidate previews. */
@@ -45,8 +46,22 @@ export function addItemToBuild(cur: Build, item: Item, autoEquipSlot?: Equipment
   return { ...cur, items: nextItems, equipped: nextEquipped, activeFlaskSlots: nextFlasks };
 }
 
+const POE2_LIMITED_JEWEL_NAMES = [
+  ['The Adorned', '浮华', '浮華'], ['Controlled Metamorphosis', '可控变形', '可控變形'],
+  ['Split Personality', '人格分裂'], ['Voices', '天神之音'], ['Against the Darkness', '抗衡黑暗'],
+  ['From Nothing', '无根之源', '無根之源'], ['Prism of Belief', '信念的棱镜', '信念的稜鏡'],
+  ['Megalomaniac', '妄想症'], ['Flesh Crucible', '血肉熔炉', '血肉熔爐'],
+  ['Heart of the Well', '深井之心'], ['Grand Spectrum', '聚光之石'],
+];
+export function poe2LimitedJewelKey(item: Item): string | undefined {
+  if (item.rarity !== 'UNIQUE') return undefined;
+  return POE2_LIMITED_JEWEL_NAMES.find(names => names.some(name =>
+    name.toLowerCase() === item.name.trim().toLowerCase() || name === item.nameZh))?.[0];
+}
+
 /** Existing socket policy using the caller-resolved requested tree, without mutation. */
 export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null, tree: PassiveTreeData): Build {
+  if (cur.game === 'poe2' && item && !canSocketPoe2JewelInNode(nodeId, item, tree)) return cur;
   const nextSockets = { ...(cur.tree.socketedJewels ?? {}) };
   const nextItems = { ...cur.items };
   if (!item) {
@@ -70,8 +85,29 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
         }
       }
     }
+    if (cur.game === 'poe2') {
+      const key = poe2LimitedJewelKey(item);
+      if (key) {
+        const limit = key === 'Grand Spectrum' ? 3 : 1;
+        const conflicts = Object.entries(nextSockets).filter(([id, itemId]) =>
+          Number(id) !== nodeId && nextItems[itemId] && poe2LimitedJewelKey(nextItems[itemId]) === key)
+          .sort((a, b) => Number(b[0]) - Number(a[0]));
+        for (const [id] of conflicts.slice(0, Math.max(0, conflicts.length - limit + 1))) delete nextSockets[Number(id)];
+      }
+    }
     nextItems[item.id] = item;
     nextSockets[nodeId] = item.id;
+  }
+  if (cur.game === 'poe2') {
+    let count = 0;
+    for (const [id, itemId] of Object.entries(nextSockets).sort((a, b) => Number(a[0]) - Number(b[0]))) {
+      const jewel = nextItems[itemId];
+      if (!jewel || poe2LimitedJewelKey(jewel) !== 'Voices' ||
+          ![...cur.tree.allocatedNodeIds, ...cur.tree.weaponSet1NodeIds, ...cur.tree.weaponSet2NodeIds].includes(Number(id))) continue;
+      count = Number([...jewel.explicits, jewel.rawText ?? ''].join('\n').match(/Allocates ([234]) Sinister Jewel sockets/i)?.[1] ?? 0);
+      break;
+    }
+    for (const id of [62152, 26178, 23960, 39087].slice(count)) delete nextSockets[id];
   }
   const candidate: Build = {
     ...cur,

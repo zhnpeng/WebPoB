@@ -365,6 +365,15 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
       if (typeof expectedEsRegen === 'number') {
         expectWithinPct(out.defence.esRegen, expectedEsRegen, 0.5, 0.2);
       }
+      if (typeof o.EnergyShieldRecharge === 'number') {
+        expectWithinPct(out.defence.esRecharge ?? 0, o.EnergyShieldRecharge, 0.5, 0.5);
+      }
+      if (typeof o.EnergyShieldRechargeDelay === 'number' && ((o.EnergyShieldRecharge ?? 0) > 0 || (o.LifeRecharge ?? 0) > 0)) {
+        expect(Math.abs((out.defence.esRechargeDelay ?? 0) - o.EnergyShieldRechargeDelay)).toBeLessThanOrEqual(0.05);
+      }
+      if (typeof o.LifeRecharge === 'number') {
+        expectWithinPct(out.defence.lifeRecharge ?? 0, o.LifeRecharge, 0.5, 0.5);
+      }
       if (snap.id === 'poe1_v054_b4_pantheon_tukohama_stationary' && typeof o.PhysicalDamageReduction === 'number') {
         expect(out.defence.physDamageReduction).toBe(Math.round(o.PhysicalDamageReduction));
       }

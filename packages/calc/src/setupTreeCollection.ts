@@ -21,6 +21,7 @@ import {
   type PassiveTreeData,
 } from '@webpob/core';
 import {
+  areNodeUnlockConstraintsMet,
   getClassDef,
   getClusterNotable,
   getGemById,
@@ -32,7 +33,7 @@ import {
   resolveCanonicalPassiveNodeId,
   resolvePoe2RuneNameToEn,
 } from '@webpob/data';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { computeSmallPassiveEffectMultiplier, scaleSmallPassiveMods } from './ascendancyMods.js';
 import {
   canWieldTwoHandedMartialInOneHand,
@@ -49,6 +50,7 @@ import {
 import {
   collectAllocatedAnointNodes,
   evaluateRadiusAndDistanceJewels,
+  getSocketJewelEffectPct,
   prunePoe2OrphanAllocations,
   resolveActiveSocketedJewels,
   getJewelRadiusPx,
@@ -119,6 +121,12 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
 
   if (build.game === 'poe2' && Object.keys(tree.nodes).length > 50) {
     prunePoe2OrphanAllocations(build, tree, activeTreeNodes);
+  }
+  if (build.game === 'poe2') {
+    const shared = new Set(build.tree.allocatedNodeIds.map(id => resolveCanonicalPassiveNodeId(tree, id)));
+    for (const id of activeTreeNodes) {
+      if (!areNodeUnlockConstraintsMet(tree.nodes[id], shared, build.ascendancyId)) activeTreeNodes.delete(id);
+    }
   }
   return activeTreeNodes;
 }
@@ -342,16 +350,8 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     if (build.game === 'poe1' && /split personality/i.test(jewel.name)) {
       return { nodeId, jewel };
     }
-    let socketEffectPct = 0;
     const sockNode = tree.nodes[nodeId];
-    if (sockNode) {
-      for (const st of sockNode.stats ?? []) {
-        const mSockEff = st.match(
-          /^(\d+)% increased Effect of (?:bonuses gained from |the )?Socketed Jewel$/i,
-        );
-        if (mSockEff) socketEffectPct += Number(mSockEff[1]);
-      }
-    }
+    const socketEffectPct = getSocketJewelEffectPct(sockNode);
     const scaled = scaleJewelModLines(jewel, allJewelItems, build.game, socketEffectPct);
     if (
       scaled.scale.globalScale === 1 &&
@@ -719,13 +719,13 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         ),
     );
     let parsedAnointMods = [
-      ...parseModLines(splitAnointStats.filter((line) => !gameAwareAnointStats.includes(line)), anointSource),
+      ...parseModLines(splitAnointStats.filter((line) => !gameAwareAnointStats.includes(line)), anointSource, { game: build.game }),
       ...parseModLines(gameAwareAnointStats, anointSource, { game: build.game }),
     ];
-    if (parsedAnointMods.length === 0) {
+    if (splitAnointStats.some(line => parseModLines([line], anointSource, { game: build.game }).length === 0)) {
       const structured = getStructuredPassiveMods(build.game, anointNode.id, anointSource);
       if (structured && structured.mods.length > 0) {
-        parsedAnointMods = structured.mods;
+        parsedAnointMods.push(...structured.mods.filter(mod => !parsedAnointMods.some(parsed => parsed.name === mod.name && parsed.type === mod.type && parsed.flags === mod.flags && parsed.keywordFlags === mod.keywordFlags)));
       }
     }
     db.addMods(parsedAnointMods);
@@ -909,21 +909,18 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   );
   for (const { nodeId, jewel } of activeSocketedJewels) {
     const src = `Jewel (${nodeId}): ${jewel.name}`;
-    let socketEffectPct = 0;
     const sockNode = tree.nodes[nodeId];
-    if (sockNode) {
-      for (const st of sockNode.stats ?? []) {
-        const mSockEff = st.match(
-          /^(\d+)% increased Effect of (?:bonuses gained from |the )?Socketed Jewel$/i,
-        );
-        if (mSockEff) socketEffectPct += Number(mSockEff[1]);
-      }
-    }
+    const socketEffectPct = getSocketJewelEffectPct(sockNode);
     const scaled = scaleJewelModLines(jewel, allJewelItems, build.game, socketEffectPct);
     const isGrandSpectrumLine = (l: string): boolean =>
       build.game === 'poe2' && /\bper\s+(?:socketed\s+)?Grand\s+Spectrum$/i.test(l.replace(/\{[^}]*\}/g, '').trim());
-    const jewelImpsForParse = scaled.implicits.filter((l) => !isGrandSpectrumLine(l));
-    const jewelExpsForParse = scaled.explicits.filter((l) => !isGrandSpectrumLine(l));
+    const bareKeystone = (line: string): boolean => build.game === 'poe2' && Object.values(tree.nodes).some(node => node.kind === 'keystone' && !node.ascendancyId && [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.trim().toLowerCase() === line.replace(/\{[^}]*\}/g, '').trim().toLowerCase()));
+    const normalizeJewelLines = (lines: readonly string[]): string[] =>
+      build.game === 'poe2'
+        ? lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
+        : [...lines];
+    const jewelImpsForParse = normalizeJewelLines(scaled.implicits.filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l)));
+    const jewelExpsForParse = normalizeJewelLines(scaled.explicits.filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l)));
     const parsedJewelImps = parseModLines(jewelImpsForParse, `${src} [Implicit]`, { game: build.game });
     const parsedJewelExps = !evaluatedClusterSocketIds.has(nodeId) ? parseModLines(jewelExpsForParse, src, { game: build.game }) : [];
     db.addMods(parsedJewelImps);
@@ -972,14 +969,20 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     ) {
       continue;
     }
-    db.addMods(parseModLines(entry.lines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
+    const radiusLines = build.game === 'poe2'
+      ? entry.lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
+      : entry.lines;
+    db.addMods(parseModLines(radiusLines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
   }
   if (radiusJewelEval.addedMods.length > 0) {
     db.addMods(radiusJewelEval.addedMods.filter(mod => !instinctSources.has(mod.source ?? '')));
   }
   // Timeless Jewel synthetic grants & Conqueror Keystones + Tattoos & Runegrafts
   for (const entry of timelessEval.addedStatLines) {
-    db.addMods(parseModLines(entry.lines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
+    const radiusLines = build.game === 'poe2'
+      ? entry.lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
+      : entry.lines;
+    db.addMods(parseModLines(radiusLines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
   }
   if (timelessEval.addedMods.length > 0) {
     db.addMods(timelessEval.addedMods);

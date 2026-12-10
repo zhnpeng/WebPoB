@@ -86,6 +86,10 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   浸润咒符: 'Dousing Charm',
   抗毒咒符: 'Antidote Charm',
   黄金咒符: 'Golden Charm',
+  翡翠: 'Emerald',
+  失落的翡翠: 'Time-Lost Emerald',
+  永恒珠宝: 'Timeless Jewel',
+  永恆珠寶: 'Timeless Jewel',
   红玉: 'Ruby',
   翠绿: 'Emerald',
   蓝玉: 'Sapphire',
@@ -305,7 +309,7 @@ const POE2_NON_EQUIPMENT_BASES = [
     .flatMap(tier => [`${tier} Life Flask`, `${tier} Mana Flask`]),
   ...['Thawing', 'Staunching', 'Antidote', 'Dousing', 'Grounding', 'Stone', 'Silver', 'Ruby', 'Sapphire', 'Topaz', 'Amethyst', 'Golden', 'Cleansing']
     .map(type => `${type} Charm`),
-  'Ruby', 'Emerald', 'Sapphire', 'Diamond', 'Time-Lost Ruby', 'Time-Lost Emerald', 'Time-Lost Sapphire',
+  'Ruby', 'Emerald', 'Sapphire', 'Diamond', 'Time-Lost Ruby', 'Time-Lost Emerald', 'Time-Lost Sapphire', 'Time-Lost Diamond', 'Timeless Jewel',
 ] as const;
 
 /** Resolve an exact base or the base embedded in a Magic item's display name. */

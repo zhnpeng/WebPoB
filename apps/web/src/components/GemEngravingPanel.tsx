@@ -34,7 +34,7 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
     if (!gem) return; // A hydrated catalog can satisfy this request on a later render.
     inspected.current = stamp;
     setStored({ game: build.game, classFilter: 'all', subCategory: gem.category,
-      selection: { id: gem.id, level: Math.max(1, Math.min(30, Math.trunc(inspectTarget.level ?? 20) || 1)), quality: Math.max(0, Math.min(100, inspectTarget.quality ?? 0)),
+      selection: { id: gem.id, level: Math.max(1, Math.min(40, Math.trunc(inspectTarget.level ?? 20) || 1)), quality: Math.max(0, Math.min(100, Math.trunc(inspectTarget.quality ?? 0) || 0)),
         targetGroupId: inspectTarget.targetGroupId && validTarget(inspectTarget.targetGroupId) ? inspectTarget.targetGroupId : defaultTarget(gem) } });
     // Only a newly consumed inspection may clear the search. SkillsTab expires
     // requests on close or user input, so remounting preserves a fresh query.
@@ -123,11 +123,16 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
                   <p className="text-[11px] text-zinc-400 mt-1 break-words">{detail.tags.join(' · ')}</p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-3 rounded border border-[#293044] bg-[#111725] px-2.5 py-2 text-xs text-zinc-300">
-                <label className="flex items-center gap-2">{uiText(locale, '预览等级', 'Preview Level', '預覽等級')}
-                  <input data-testid={ids.detailLevelInput} type="number" min={1} max={30} step={1} value={selection.level} className="w-14 min-w-0 rounded border border-zinc-600 bg-[#090c14] px-1 py-1 text-center text-amber-100" onChange={event => updateSelection({ level: Math.max(1, Math.min(30, Math.trunc(Number(event.target.value)) || 1)) })} />
+              <div className="flex flex-wrap min-w-0 items-center gap-2 rounded border border-[#293044] bg-[#111725] px-2.5 py-2 text-xs text-zinc-300">
+                <label className="flex min-w-0 items-center gap-2">{uiText(locale, '预览等级', 'Preview Level', '預覽等級')}
+                  <input data-testid={ids.detailLevelInput} type="number" min={1} max={40} step={1} value={selection.level} className="w-14 min-w-0 rounded border border-zinc-600 bg-[#090c14] px-1 py-1 text-center text-amber-100" onChange={event => updateSelection({ level: Math.max(1, Math.min(40, Math.trunc(Number(event.target.value)) || 1)) })} />
                 </label>
-                <button type="button" data-testid={ids.detailQualityToggle} aria-pressed={selection.quality > 0} className={`${buttonStyle} ${selection.quality > 0 ? activeStyle : inactiveStyle}`} onClick={() => updateSelection({ quality: selection.quality > 0 ? 0 : 20 })}>{uiText(locale, '品质', 'Quality', '品質')} {selection.quality}%</button>
+                <button type="button" data-testid={ids.detailLevel21Btn} aria-pressed={selection.level === 21} className={`${buttonStyle} ${selection.level === 21 ? activeStyle : inactiveStyle}`} onClick={() => updateSelection({ level: selection.level === 21 ? 20 : 21 })}>{uiText(locale, '瓦尔 21级', 'Vaal 21', '瓦爾 21級')}</button>
+                <label className="flex min-w-0 items-center gap-1">{uiText(locale, '品质', 'Quality', '品質')}
+                  <input data-testid={ids.detailQualityInput} type="number" min={0} max={100} step={1} value={selection.quality} className="w-14 min-w-0 rounded border border-zinc-600 bg-[#090c14] px-1 py-1 text-center text-amber-100" onChange={event => updateSelection({ quality: Math.max(0, Math.min(100, Math.trunc(Number(event.target.value)) || 0)) })} />%
+                </label>
+                <button type="button" data-testid={ids.detailQualityToggle} aria-pressed={selection.quality === 20} className={`${buttonStyle} ${selection.quality === 20 ? activeStyle : inactiveStyle}`} onClick={() => updateSelection({ quality: selection.quality === 20 ? 0 : 20 })}>{uiText(locale, '品质 20%', 'Q20%', '品質 20%')}</button>
+                <button type="button" data-testid={ids.detailQuality23Btn} aria-pressed={selection.quality === 23} className={`${buttonStyle} ${selection.quality === 23 ? activeStyle : inactiveStyle}`} onClick={() => updateSelection({ quality: selection.quality === 23 ? 20 : 23 })}>{uiText(locale, '瓦尔 23%', 'Vaal 23%', '瓦爾 23%')}</button>
               </div>
               <dl className="text-[11px] space-y-2 min-w-0">
                 {[
