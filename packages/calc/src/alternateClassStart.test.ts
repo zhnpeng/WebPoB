@@ -173,6 +173,10 @@ describe('AlternateClassStart forward reachability', () => {
 
   it.each([0, 1, 2] as const)('isolates a mode-%s jewel and paths from the other modes', mode => {
     const { build, tree } = fixture();
+    // Connect 102 directly to Ranger start 100 so pruning shared 101 tests mode isolation rather than parent severance.
+    tree.nodes[100]!.adjacent = [101, 102];
+    tree.nodes[101]!.adjacent = [100];
+    tree.nodes[102]!.adjacent = [100];
     if (mode !== 0) {
       build.tree.allocatedNodeIds = [1, 101];
       build.tree[mode === 1 ? 'weaponSet1NodeIds' : 'weaponSet2NodeIds'] = [2, 3, 102];
@@ -359,5 +363,19 @@ describe('alternate-root node power simulation', () => {
     expect(resolveActiveAlternateClassStarts(build, tree)).toEqual([
       { startNodeId: 100, className: 'Ranger', sourceKind: 'item', sourceNodeId: 0, itemId: 'amulet' },
     ]);
+  });
+
+  it('rejects invalid shared grant sockets before evaluating weapon-set modes (Review P2 #1)', () => {
+    const { build, tree } = fixture();
+    // Make node 3 a jewel socket reachable from start 1 ONLY through set1 node 2:
+    // shared=[1, 3], set1=[2, 101], Ranger Split Personality at socket 3.
+    tree.nodes[2]!.kind = 'small';
+    tree.nodes[3]!.kind = 'jewel';
+    build.tree.allocatedNodeIds = [1, 3];
+    build.tree.weaponSet1NodeIds = [2, 101];
+    build.tree.socketedJewels = { 3: 'split' };
+    // Socket 3 is an invalid shared orphan (cannot rely on set1 node 2), so neither
+    // socket 3 nor set1 node 101 off Ranger start 100 may survive converged pruning.
+    expect([...pruned(build, tree)].sort((a, b) => a - b)).toEqual([1, 2]);
   });
 });

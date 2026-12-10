@@ -135,18 +135,19 @@ function isJumpAuthorizedNode(
   tree: PassiveTreeData,
   nodeId: number,
   effective: ReadonlySet<number>,
-  options?: { graphUnreachable?: boolean },
+  options?: { graphUnreachable?: boolean; socketReachable?: ReadonlySet<number> },
 ): boolean {
   const target = tree.nodes[nodeId];
   if (!target || target.ascendancyId) return false;
   if (target.kind !== 'small' && target.kind !== 'notable' && target.kind !== 'keystone') {
     return false;
   }
+  const socketPool = options?.socketReachable ?? effective;
 
   // 1. Socketed jump-capable jewels (PoE 1 & PoE 2)
   for (const [socketIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
     const socketNodeId = Number(socketIdStr);
-    if (!effective.has(socketNodeId)) continue;
+    if (!socketPool.has(socketNodeId)) continue;
     const socketNode = tree.nodes[socketNodeId];
     const item = build.items[itemId];
     if (!socketNode || !item) continue;
@@ -217,34 +218,112 @@ function bfsReachable(
   return visited;
 }
 
-function computeSupportedNodes(
-  build: Build,
-  tree: PassiveTreeData,
-  rootIds: number[],
-): { allocatedSet: Set<number>; graphReachable: Set<number>; supported: Set<number> } {
-  const allocatedSet = new Set<number>(
-    [...getEffectiveAllocatedSet(build)].map((id) => tree.nodes[id]?.shadowOfNodeId ?? id),
-  );
-  const roots = [...new Set([...rootIds, ...resolveActiveAlternateClassStartIds(build, tree)])];
-  const graphReachable = bfsReachable(tree, allocatedSet, roots);
-
-  const jumpSeeds = new Set<number>();
-  for (const id of allocatedSet) {
-    if (id >= 65536) continue; // never classify cluster nodes here
-    if (graphReachable.has(id)) continue;
-    if (isJumpAuthorizedNode(build, tree, id, allocatedSet, { graphUnreachable: true })) {
-      jumpSeeds.add(id);
-    }
+function canonicalizeNodeSet(tree: PassiveTreeData, ids: Iterable<number>): Set<number> {
+  const out = new Set<number>();
+  for (const id of ids) {
+    out.add(tree.nodes[id]?.shadowOfNodeId ?? id);
   }
-  const jumpReachable = bfsReachable(tree, allocatedSet, jumpSeeds);
-  const supported = new Set<number>(graphReachable);
-  for (const id of jumpReachable) supported.add(id);
-  return { allocatedSet, graphReachable, supported };
+  return out;
 }
 
 /**
- * Incrementally prunes disconnected jump-allocated nodes (and any branches hanging exclusively off them)
- * when a jump jewel is unsocketed/replaced or when a jewel socket / Oracle ascendancy / Keystone is unallocated.
+ * Computes forward-reachable supported nodes for a single pathing mode without allowing
+ * disconnected jump jewels or disconnected alternate-start sockets to self-bootstrap.
+ */
+function computeForwardModeSupported(
+  build: Build,
+  tree: PassiveTreeData,
+  rootIds: number[],
+  mode: 0 | 1 | 2 | 'all',
+  validSharedOverride?: ReadonlySet<number>,
+): Set<number> {
+  const shared = canonicalizeNodeSet(tree, build.tree.allocatedNodeIds);
+  const ws1 = build.game === 'poe2' ? canonicalizeNodeSet(tree, build.tree.weaponSet1NodeIds) : new Set<number>();
+  const ws2 = build.game === 'poe2' ? canonicalizeNodeSet(tree, build.tree.weaponSet2NodeIds) : new Set<number>();
+
+  const traversable = new Set<number>();
+  if (build.game !== 'poe2' || mode === 'all') {
+    for (const id of shared) traversable.add(id);
+    for (const id of ws1) traversable.add(id);
+    for (const id of ws2) traversable.add(id);
+  } else if (mode === 0) {
+    for (const id of shared) traversable.add(id);
+  } else {
+    const baseShared = validSharedOverride ?? shared;
+    for (const id of baseShared) traversable.add(id);
+    for (const id of mode === 1 ? ws1 : ws2) traversable.add(id);
+  }
+
+  const canonicalBuild: Build = {
+    ...build,
+    tree: {
+      ...build.tree,
+      allocatedNodeIds: [...(validSharedOverride && mode !== 0 ? validSharedOverride : shared)],
+      weaponSet1NodeIds: mode === 0 ? [] : [...ws1],
+      weaponSet2NodeIds: mode === 0 ? [] : [...ws2],
+    },
+  };
+
+  const activeSeedRoots = [
+    ...rootIds.filter((r) => traversable.has(r)),
+    ...[...traversable].filter((id) => Boolean(tree.nodes[id]?.ascendancyId)),
+  ];
+  const supported = bfsReachable(tree, traversable, activeSeedRoots);
+  if (supported.size === 0) return supported;
+
+  for (;;) {
+    const sizeBefore = supported.size;
+    // Only sockets/passives reachable from already-validated roots can grant alternate starts.
+    const altStarts = resolveActiveAlternateClassStartIds(canonicalBuild, tree, { mode });
+    if (altStarts.size > 0) {
+      for (const id of bfsReachable(tree, traversable, altStarts)) {
+        supported.add(id);
+      }
+    }
+    // Only jewel sockets already in `supported` may authorize jump seeds (preventing
+    // disconnected From Nothing / Thread of Hope cycles from self-sustaining).
+    const jumpSeeds = new Set<number>();
+    for (const id of traversable) {
+      if (id >= 65536 || supported.has(id)) continue;
+      if (
+        isJumpAuthorizedNode(canonicalBuild, tree, id, traversable, {
+          graphUnreachable: true,
+          socketReachable: supported,
+        })
+      ) {
+        jumpSeeds.add(id);
+      }
+    }
+    if (jumpSeeds.size > 0) {
+      for (const id of bfsReachable(tree, traversable, jumpSeeds)) {
+        supported.add(id);
+      }
+    }
+    if (supported.size === sizeBefore) break;
+  }
+
+  return supported;
+}
+
+function computeSupportedByMode(
+  build: Build,
+  tree: PassiveTreeData,
+  rootIds: number[],
+): { shared: Set<number>; set1: Set<number>; set2: Set<number> } {
+  if (build.game !== 'poe2') {
+    const shared = computeForwardModeSupported(build, tree, rootIds, 'all');
+    return { shared, set1: shared, set2: shared };
+  }
+  const shared = computeForwardModeSupported(build, tree, rootIds, 0);
+  const set1 = computeForwardModeSupported(build, tree, rootIds, 1, shared);
+  const set2 = computeForwardModeSupported(build, tree, rootIds, 2, shared);
+  return { shared, set1, set2 };
+}
+
+/**
+ * Incrementally prunes disconnected jump-allocated or alternate-start nodes (and any branches
+ * hanging exclusively off them) when a jump/alternate-start jewel is unsocketed/replaced or
+ * when a jewel socket / Oracle ascendancy / Keystone is unallocated.
  *
  * Unrelated pre-existing orphans (such as anointed notables or cluster jewel nodes >= 65536) were never in
  * `prevSupported`, so they are strictly preserved.
@@ -259,13 +338,20 @@ export function pruneInvalidJumpNodes(
   weaponSet1NodeIds: number[];
   weaponSet2NodeIds: number[];
 } {
-  const prev = computeSupportedNodes(prevBuild, tree, rootIds);
+  const prev = computeSupportedByMode(prevBuild, tree, rootIds);
   let curAllocated = nextBuild.tree.allocatedNodeIds;
   let curSet1 = nextBuild.tree.weaponSet1NodeIds;
   let curSet2 = nextBuild.tree.weaponSet2NodeIds;
+  const canonicalId = (rawId: number) => tree.nodes[rawId]?.shadowOfNodeId ?? rawId;
+  const shouldPrune = (rawId: number, prevMode: ReadonlySet<number>, nextMode: ReadonlySet<number>): boolean => {
+    const id = canonicalId(rawId);
+    if (id >= 65536) return false;
+    const node = tree.nodes[id];
+    if (!node || node.kind === 'start' || node.ascendancyId) return false;
+    return prevMode.has(id) && !nextMode.has(id);
+  };
 
-  // Iterate until fixpoint (e.g. pruning a jump-allocated Keystone could revoke Entwined Realities around it).
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < 6; pass++) {
     const candidateBuild: Build = {
       ...nextBuild,
       tree: {
@@ -275,20 +361,20 @@ export function pruneInvalidJumpNodes(
         weaponSet2NodeIds: curSet2,
       },
     };
-    const next = computeSupportedNodes(candidateBuild, tree, rootIds);
-    const toPrune = new Set<number>();
-    for (const id of next.allocatedSet) {
-      if (id >= 65536) continue;
-      const node = tree.nodes[id];
-      if (!node || node.kind === 'start' || node.ascendancyId) continue;
-      if (prev.supported.has(id) && !next.supported.has(id)) {
-        toPrune.add(id);
-      }
+    const next = computeSupportedByMode(candidateBuild, tree, rootIds);
+    const nextAllocated = curAllocated.filter((id) => !shouldPrune(id, prev.shared, next.shared));
+    const nextSet1 = curSet1.filter((id) => !shouldPrune(id, prev.set1, next.set1));
+    const nextSet2 = curSet2.filter((id) => !shouldPrune(id, prev.set2, next.set2));
+    if (
+      nextAllocated.length === curAllocated.length &&
+      nextSet1.length === curSet1.length &&
+      nextSet2.length === curSet2.length
+    ) {
+      break;
     }
-    if (toPrune.size === 0) break;
-    curAllocated = curAllocated.filter((id) => !toPrune.has(id));
-    curSet1 = curSet1.filter((id) => !toPrune.has(id));
-    curSet2 = curSet2.filter((id) => !toPrune.has(id));
+    curAllocated = nextAllocated;
+    curSet1 = nextSet1;
+    curSet2 = nextSet2;
   }
 
   return {
