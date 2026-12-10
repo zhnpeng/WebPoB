@@ -245,7 +245,7 @@ function matchPrePeelStructural(line: string, source: string): Mod[] | null {
   if (/^Excess Life Recovery from Regeneration is applied to Energy Shield$/i.test(line)) {
     return [makeMod('ZealotsOath', 'FLAG', true, source, 0, 0, [{ type: 'Condition', var: 'FullLife' }])];
   }
-  if (/^Energy Shield does not Recharge$/i.test(line)) {
+  if (/^(?:Energy Shield does not Recharge|Cannot Recharge Energy Shield)$/i.test(line)) {
     return [makeMod('NoEsRecharge', 'FLAG', true, source, 0, 0, [])];
   }
   if (/^No Physical Damage$/i.test(line)) {

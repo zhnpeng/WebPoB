@@ -1204,6 +1204,21 @@ export function CalcsTab() {
           </div>
         </div>
 
+        {(defence.energyShield > 0 || defence.esRegen !== 0 || (defence.esRecharge ?? 0) > 0) && (
+          <div data-testid="calcs-es-recovery-summary" className="grid grid-cols-1 sm:grid-cols-3 gap-2 min-w-0 border-t border-[#242a3c] pt-3">
+            {[
+              { label: uiText(locale, '护盾每秒再生', 'ES Regen', '護盾每秒再生'), metric: 'ES Regen', value: defence.esRegen },
+              { label: uiText(locale, '护盾充能速率', 'ES Recharge', '護盾充能速率'), metric: 'ES Recharge Rate', value: defence.esRecharge ?? 0, delay: defence.esRechargeDelay },
+              { label: uiText(locale, '护盾偷取速率', 'ES Leech Rate', '護盾偷取速率'), metric: 'ES Leech Rate', value: defence.esLeechRate ?? 0 },
+            ].map(({ label, metric, value, delay }) => (
+              <button key={metric} type="button" className="min-w-0 rounded border border-sky-400/20 bg-sky-400/5 px-2 py-1.5 text-left text-xs text-sky-300" onClick={() => { jumpToBreakdownRow(l => l === metric); inspect(metric); }}>
+                <span className="block truncate text-zinc-400">{label}</span>
+                <span className="font-mono break-words">{value > 0 ? '+' : ''}{value.toLocaleString()} /s{delay !== undefined ? ` (${delay}s)` : ''}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Mitigation & Avoidance Meters */}
         <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-[#242a3c] pt-3">
           {mitigationMeters.map((meter) => (

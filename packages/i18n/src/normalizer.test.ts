@@ -9,6 +9,149 @@ import {
 } from './normalizer.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 
+describe('PoE 2 special jewels trilingual modifier regressions', () => {
+  function roundTrip(en: string) {
+    expect(localizeStatLine(en, 'en')).toBe(en);
+    for (const locale of ['zh-CN', 'zh-TW'] as const) {
+      const localized = localizeStatLine(en, locale);
+      expect(localized, `${en}/${locale}`).toMatch(/[\u3400-\u9fff]/);
+      expect(localized, `${en}/${locale}`).not.toMatch(/[a-z]/i);
+      expect(normalizeStatLineToEn(localized, 'poe2'), `${en}/${localized}`).toBe(en);
+    }
+  }
+
+  it('preserves The Adorned canonical sentence and both split lines', () => {
+    const en = '100% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels';
+    for (const zh of [
+      '含有被腐化的魔法珠宝的珠宝插槽天赋效果提高 100%',
+      '含有腐化魔法珠宝的 珠宝插槽天赋效果提高 100%',
+      '含有已污染魔法珠宝的珠宝插槽天赋效果增加100%',
+      '鑲嵌已汙染魔法珠寶的珠寶插槽天賦效果增加 100%',
+    ]) expect(normalizeStatLineToEn(zh)).toBe(en);
+    roundTrip(en);
+    roundTrip('100% increased Effect of Jewel Socket Passive Skills');
+    roundTrip('containing Corrupted Magic Jewels');
+  });
+
+  it.each([
+    ['Very Small', '极小型环', '極小型環', '极小环', '极小型范围'],
+    ['Small', '小型环', '小型環', '小环', '小圈'],
+    ['Medium-Small', '中小型环', '中小型環', '中小环'],
+    ['Medium', '中型环', '中型環', '中环', '中圈'],
+    ['Medium-Large', '中大型环', '中大型環', '中大环'],
+    ['Large', '大型环', '大型環', '大环', '大圈'],
+    ['Very Large', '极大型环', '極大型環', '非常大型环', '特大圈'],
+    ['Massive', '巨型环', '巨型環', '巨大环'],
+  ])('supports Controlled Metamorphosis %s and all client aliases', (size, cn, tw, ...aliases) => {
+    const en = `Only affects Passives in ${size} Ring`;
+    expect(localizeStatLine(en, 'zh-CN')).toBe(`仅影响${cn}内的天赋`);
+    expect(localizeStatLine(en, 'zh-TW')).toBe(`僅影響${tw}內的天賦`);
+    roundTrip(en);
+    for (const name of [cn!, ...aliases]) {
+      for (const line of [`只影响${name}内的天赋`, `仅影响${name}内的天赋`, `仅影响范围：${name}`]) {
+        expect(normalizeStatLineToEn(line)).toBe(en);
+      }
+    }
+  });
+
+  it('normalizes every Grand Spectrum counter and keeps idiomatic stat order', () => {
+    for (const counter of ['块', '颗', '个', '顆', '塊']) {
+      for (const socketed of ['', '镶嵌的', '已镶嵌的']) {
+        for (const [stat, en] of [
+          ['最大生命提高', '2% increased Maximum Life per socketed Grand Spectrum'],
+          ['生命上限提高', '2% increased Maximum Life per socketed Grand Spectrum'],
+          ['精魂提高', '2% increased Spirit per socketed Grand Spectrum'],
+          ['所有元素抗性 +', '+2% to all Elemental Resistances per socketed Grand Spectrum'],
+          ['全部元素抗性 +', '+2% to all Elemental Resistances per socketed Grand Spectrum'],
+        ]) expect(normalizeStatLineToEn(`每${counter}${socketed}聚光之石使${stat}2%`)).toBe(en);
+      }
+    }
+    for (const en of ['2% increased Maximum Life per socketed Grand Spectrum', '2% increased Spirit per socketed Grand Spectrum', '+2% to all Elemental Resistances per socketed Grand Spectrum']) roundTrip(en);
+    expect(localizeStatLine('2% increased Maximum Life per socketed Grand Spectrum', 'zh-TW')).toBe('每顆鑲嵌的聚光之石使最大生命增加 2%');
+  });
+
+  it('supports Voices, timeless conquests and Tribute conditions', () => {
+    for (const evil of ['恶劣', '邪恶', '惡劣']) {
+      for (const particle of ['', '之']) expect(normalizeStatLineToEn(`配置 3 个${evil}${particle}珠宝插槽`)).toBe('Allocates 3 Sinister Jewel sockets');
+    }
+    roundTrip('Allocates 3 Sinister Jewel sockets');
+    for (const name of ['卡古兰', '卡古尔', '卡古爾']) expect(normalizeStatLineToEn(`范围内的天赋被${name}征服`)).toBe('Passives in radius are Conquered by the Kalguur');
+    roundTrip('Passives in radius are Conquered by the Kalguur');
+    for (const attr of ['Strength', 'Dexterity', 'Intelligence']) roundTrip(`Gain no inherent bonus from ${attr}`);
+    roundTrip('while you have at least 20 Tribute');
+    roundTrip('10% increased Armour while you have at least 20 Tribute');
+  });
+
+  it('recursively normalizes Against the Darkness and Time-Lost per-node grants', () => {
+    for (const kind of ['核心', '显赫', '显著', '顯著', '小', '小型']) {
+      for (const grant of ['还会赋予', '还会使', '同时提供', '还提供', '也會賦予', '也會使', '同時提供']) {
+        const en = `${kind.startsWith('小') ? 'Small' : 'Notable'} Passive Skills in Radius also grant +10 to maximum Life`;
+        expect(normalizeStatLineToEn(`范围内的${kind}天赋${grant} 最大生命 +10`, 'poe2')).toBe(en);
+      }
+    }
+    for (const kind of ['Notable', 'Small']) {
+      roundTrip(`${kind} Passive Skills in Radius also grant +10 to maximum Life`);
+      roundTrip(`40% increased Effect of ${kind} Passive Skills in Radius`);
+    }
+    expect(normalizeStatLineToEn('范围内的核心天赋效果提高 40%', 'poe1')).toBe('40% increased Effect of Notable Passive Skills in Radius');
+    roundTrip('Non-Unique Time-Lost Jewels have 40% increased radius');
+  });
+
+  it('covers every From Nothing and Flesh Crucible keystone using the 0_5 tree', () => {
+    const tree = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-tree-0_5.json'), 'utf8'));
+    const tw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-i18n-zh-TW.json'), 'utf8'));
+    const keystones = tree.nodes.filter((node: { k: string }) => node.k === 'K');
+    expect(keystones).toHaveLength(33);
+    for (const node of keystones) {
+      expect(normalizeStatLineToEn(node.zh, 'poe2')).toBe(node.en);
+      expect(normalizeStatLineToEn(tw.nodes[String(node.id)], 'poe2')).toBe(node.en);
+      expect(localizeStatLine(node.en, 'zh-TW')).toBe(tw.nodes[String(node.id)]);
+      roundTrip(node.en);
+      roundTrip(`Passives in radius of ${node.en} can be Allocated without being connected to your tree`);
+      expect(normalizeStatLineToEn(`在${node.zh}范围内的天赋可以在未连接天赋树的情况下配置`, 'poe2')).toBe(`Passives in radius of ${node.en} can be Allocated without being connected to your tree`);
+    }
+    expect(normalizeStatLineToEn('混沌接种', 'poe2')).toBe('Chaos Inoculation');
+    expect(normalizeStatLineToEn('混沌接種', 'poe2')).toBe('Chaos Inoculation');
+    expect(normalizeStatLineToEn('巨人之血提高 10%', 'poe2')).not.toBe("Giant's Blood");
+    // PoE 1 uses the same Chinese label for a different mechanic.
+    expect(normalizeStatLineToEn('心灵升华', 'poe1')).toBe('Transfiguration of Mind');
+    roundTrip('15% less Spirit');
+    roundTrip('15% more Spirit');
+  });
+
+  it('covers every active Prism of Belief skill, excluding support gems', () => {
+    const data = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'apps/web/public/data/poe2-gems.json'), 'utf8'));
+    const active = data.gems.filter((gem: { cat: string }) => gem.cat === 'active');
+    expect(active.length).toBeGreaterThan(400);
+    for (const gem of active) {
+      const en = `+3 to Level of all ${gem.en} Skills`;
+      const cn = gem.zh ?? ({ Bloodbarrier: '鲜血屏障', Thorns: '荆棘' } as Record<string, string>)[gem.en];
+      expect(normalizeStatLineToEn(`所有【${cn}】技能的等级 +3`, 'poe2')).toBe(en);
+      roundTrip(en);
+    }
+  });
+
+  it('supports Megalomaniac anoint prefixes', () => {
+    for (const prefix of ['配置', '分配', '已配置', '涂油：', '塗油:']) {
+      expect(normalizeStatLineToEn(`${prefix} 典范`)).toBe('Allocates 典范');
+    }
+    for (const locale of ['zh-CN', 'zh-TW'] as const) expect(localizeStatLine('Allocates Mind Over Matter', locale)).not.toMatch(/[a-z]/i);
+  });
+
+  it.each([
+    'Gain additional Ailment Threshold equal to 10% of maximum Energy Shield',
+    'Minions gain 10% of their maximum Life as Extra maximum Energy Shield',
+    '10% chance to Aggravate Bleeding on targets you Hit with Attacks',
+    'Recover 10% of maximum Life on Killing a Poisoned Enemy',
+    '10% chance for Trigger skills to refund half of Energy Spent',
+    'Recover 10% of maximum Mana when a Charm is used',
+    '10% chance when a Charm is used to use another Charm without consuming Charges',
+    'Charms applied to you have 10% increased Effect',
+    '+10% to Thorns Critical Hit Chance',
+    'Gain Physical Thorns damage equal to 10% of Item Armour on Equipped Body Armour',
+  ])('round-trips Heart of the Well: %s', roundTrip);
+});
+
 describe('alternate class start trilingual parity', () => {
   const classes = [
     ['Warrior', '战士', '戰士'], ['Ranger', '游侠', '遊俠'],
@@ -453,7 +596,7 @@ describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
       ['你造成的非伤害性异常状态强度提高 30%', '30% increased Magnitude of Non-Damaging Ailments you inflict'],
       ['Bonded: 伙伴技能的保留效能提高 15%', 'Bonded: Companion Skills have 15% increased Reservation Efficiency'],
       ['Bonded: 召唤生物的效果区域提高 30%', 'Bonded: Minions have 30% increased Area of Effect'],
-      ['获得额外异常状态阈值，相当于能量护盾上限的 10%', 'Gain Ailment Threshold equal to 10% of Maximum Energy Shield'],
+      ['获得额外异常状态阈值，相当于能量护盾上限的 10%', 'Gain additional Ailment Threshold equal to 10% of maximum Energy Shield'],
       // PoE 2 CN & TW Timeless Jewel (Heroic Tragedy / Undying Hate) standalone & merged lines
       [
         '赞颂以阿曼娜姆之名亵渎的 712 个灵魂 范围内的天赋被深渊抑制 渎灵会使物品不稳定。',

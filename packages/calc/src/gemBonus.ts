@@ -1,3 +1,4 @@
+import { getGemsForGame } from '@webpob/data';
 import { KeywordFlag, ModFlag, type GemDefinition } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import type { ModDB } from './modDb.js';
@@ -210,6 +211,15 @@ export function gemMatchesFilterKey(
   opts?: { isCorrupted?: boolean },
 ): boolean {
   if (filterKey === 'all') return true;
+  const normalizeName = (value: string) => value.replace(/^name:/, '').replace(/\+/g, ' ').replace(/[’`]/g, "'").trim().toLowerCase();
+  const exactTarget = normalizeName(filterKey);
+  if ([def.name.en, def.name.zh, def.name.zhTw].some(name => name && normalizeName(name) === exactTarget)) return true;
+  if (def.game === 'poe2') {
+    if (/^(?:tamed companion|tame beast)$/.test(exactTarget) && /^(?:tame beast|tamed companion|companion:)/i.test(def.name.en)) return true;
+    if (/^(?:summon spectre|bind spectre)$/.test(exactTarget) && /^(?:bind spectre|summon spectre|spectre:)/i.test(def.name.en)) return true;
+    const namedSkills = new Set(['blink', 'elemental storm', 'quarterstaff strike', 'lightning spear', 'spell totem', 'tamed companion', 'summon spectre']);
+    if (namedSkills.has(exactTarget) || getGemsForGame('poe2').some(gem => gem.category === 'active' && [gem.name.en, gem.name.zh, gem.name.zhTw].some(name => name && normalizeName(name) === exactTarget))) return false;
+  }
   const tokens = filterKey.split('+');
   if (tokens.every((tok) => KNOWN_GEM_FILTER_TOKENS.has(tok))) {
     for (const tok of tokens) {
@@ -233,7 +243,7 @@ export function gemMatchesFilterKey(
   const gemNoVaal = gemLower
     .replace(/^vaal\s+impurity\s+of\s+/i, 'purity of ')
     .replace(/^vaal\s+/i, '');
-  const gemBaseTransfigured = gemNoVaal.replace(/\s+of\s+.+$/i, '');
+  const gemBaseTransfigured = def.game !== 'poe2' ? gemNoVaal.replace(/\s+of\s+.+$/i, '') : gemNoVaal;
   return gemLower === target || gemNoVaal === target || gemBaseTransfigured === target;
 }
 

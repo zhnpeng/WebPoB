@@ -133,7 +133,7 @@ function isPoe2AttributeTravelSmall(node: PassiveNode): boolean {
   if (node.name.en.trim().toLowerCase() === 'attribute') return true;
   if (node.stats.length !== 1) return false;
   const cleaned = node.stats[0]!.replace(/\{[^}]*\}/g, '').trim();
-  return /^\+(?:5|10) to (?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(cleaned);
+  return /^\+(?:5|8|10|12) to (?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(cleaned);
 }
 
 function getAllPoe2NodesInRadius(

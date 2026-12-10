@@ -271,7 +271,8 @@ describe('PoE 1 non-regression', () => {
     const { result } = defenceFor(['EternalYouth'], 'poe1');
     expect(result.defence.lifeRegen).toBe(20);
     expect(result.defence.esRegen).toBe(10);
-    expect(result.defence.lifeRecharge).toBeUndefined();
+    expect(result.defence.lifeRecharge).toBe(333);
+    expect(result.defence.esRecharge).toBe(0);
   });
 
   it('uses the PoE 1 recharge constant and retains Life-only Eternal Youth semantics', () => {

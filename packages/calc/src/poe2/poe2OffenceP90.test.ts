@@ -466,12 +466,15 @@ describe('PoE 2 player offence parity mechanisms', () => {
       rarity: 'RARE', slotType: 'Any', quality: 0, implicits: [], explicits: ['10% increased Cast Speed'] };
     const tree: PassiveTreeData = { game: 'poe2', version: 'synthetic', classStartNodeIds: {}, nodes: {
       1: { id: 1, kind: 'notable', name: { en: 'Socket', zh: '插槽' }, x: 0, y: 0, adjacent: [],
-        stats: ['100% increased Effect of bonuses gained from Socketed Jewel'] },
+        stats: ['100% increased Effect of Socketed Runes'] },
     } };
     build.items.jewel = jewel;
     build.tree.socketedJewels = { 1: 'jewel' };
     resolveActiveSocketedJewels(build, tree, new Set([1]));
     expect(scaleJewelModLines(jewel, [jewel], 'poe2', 100).explicits).toEqual(['10% increased Cast Speed']);
+    tree.nodes[1]!.stats = ['100% increased Effect of bonuses gained from Socketed Jewel'];
+    resolveActiveSocketedJewels(build, tree, new Set([1]));
+    expect(scaleJewelModLines(jewel, [jewel], 'poe2', 100).explicits).toEqual(['20% increased Cast Speed']);
     tree.nodes[1]!.stats = ['100% increased Effect of the Socketed Jewel'];
     resolveActiveSocketedJewels(build, tree, new Set([1]));
     expect(scaleJewelModLines(jewel, [jewel], 'poe2', 100).explicits).toEqual(['20% increased Cast Speed']);

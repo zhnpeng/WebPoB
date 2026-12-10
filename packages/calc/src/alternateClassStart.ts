@@ -1,7 +1,7 @@
 import type { Build, GameId, Item, PassiveTreeData } from '@webpob/core';
-import { getAscendancyStartNodeId } from '@webpob/data';
+import { areNodeUnlockConstraintsMet, getAscendancyStartNodeId } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
-import { getPoe2JewelRadiusBounds, getPoe2JewelRadiusPx } from './poe2/jewelAndTreePoe2.js';
+import { filterPoe2LimitedJewels, getPoe2JewelRadiusBounds, getPoe2JewelRadiusPx } from './poe2/jewelAndTreePoe2.js';
 import { getJewelRadiusPx, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
 
 export const POE2_SPLIT_PERSONALITY_VARIANTS = [
@@ -222,6 +222,12 @@ export function resolveActiveTreeReachability(
     }
   }
 
+  const shared = new Set(build.tree.allocatedNodeIds);
+  const isUnlocked = (id: number) => areNodeUnlockConstraintsMet(tree.nodes[id], shared, build.ascendancyId);
+  if (build.game === 'poe2') {
+    for (const id of traversable) if (!isUnlocked(id)) traversable.delete(id);
+  }
+
   const primaryClassStart = resolveClassStartNodeIdByAlias(tree, build.classId);
   const hasPrimaryRoot = primaryClassStart !== undefined && traversable.has(primaryClassStart);
   const ascendancies = new Set([
@@ -242,6 +248,13 @@ export function resolveActiveTreeReachability(
     .map(([socket, itemId]) => ({ socketNodeId: Number(socket), itemId }))
     .filter((entry) => Number.isFinite(entry.socketNodeId))
     .sort((a, b) => a.socketNodeId - b.socketNodeId);
+
+  const allocatedSocketItems = sortedSockets
+    .filter(entry => traversable.has(entry.socketNodeId) && build.items[entry.itemId])
+    .map(entry => ({ nodeId: entry.socketNodeId, jewel: build.items[entry.itemId]! }));
+  const limitAllowed = new Set((build.game === 'poe2'
+    ? filterPoe2LimitedJewels(allocatedSocketItems)
+    : allocatedSocketItems).map(entry => entry.nodeId));
 
   const linesFor = (item: Item) => {
     const parsed = [...item.implicits, ...item.explicits];
@@ -295,7 +308,7 @@ export function resolveActiveTreeReachability(
     let selectedSplitSocket = typeof allowedSplitSocket === 'number' ? allowedSplitSocket : undefined;
 
     const add = (id: number) => {
-      if (tree.nodes[id] && !reachable.has(id)) {
+      if (tree.nodes[id] && !reachable.has(id) && isUnlocked(id)) {
         reachable.add(id);
         queue.push(id);
       }
@@ -336,6 +349,7 @@ export function resolveActiveTreeReachability(
         // jewel sockets (`Socket`), starts, masteries, and ascendancy nodes from jump radii.
         if (
           !node ||
+          id === centerId ||
           node.ascendancyId ||
           (node.kind !== 'small' && node.kind !== 'notable' && node.kind !== 'keystone')
         ) {
@@ -378,7 +392,7 @@ export function resolveActiveTreeReachability(
 
       const sizeBefore = reachable.size;
       for (const { socketNodeId, itemId } of sortedSockets) {
-        if (!traversable.has(socketNodeId) || !reachable.has(socketNodeId)) continue;
+        if (!traversable.has(socketNodeId) || !reachable.has(socketNodeId) || !limitAllowed.has(socketNodeId)) continue;
         const item = build.items[itemId];
         if (!item) continue;
         const split = isPoe2SplitPersonalityJewel(item, build.game);
@@ -404,15 +418,15 @@ export function resolveActiveTreeReachability(
           const remote = /^(?:Passive Skills|Passives) in Radius of (.+?) can be Allocated without/i.exec(line);
           if (remote) {
             const center = Object.values(tree.nodes).find(
-              (node) => node.kind === 'keystone' && node.name.en.toLowerCase() === remote[1]!.toLowerCase(),
+              (node) => node.kind === 'keystone' && [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.toLowerCase() === remote[1]!.toLowerCase()),
             );
-            if (center) radius(center.id, bounds.inner, bounds.outer, false);
+            if (center) radius(center.id, bounds.inner, bounds.outer, build.game === 'poe2');
           } else if (/^(?:Non-Keystone )?(?:Passive Skills|Passives) in Radius can be Allocated without/i.test(line)) {
             radius(
               socketNodeId,
               bounds.inner,
               bounds.outer,
-              /^(?:Thread of Hope|Controlled Metamorphosis)$/i.test(item.name) && !/Non-Keystone/i.test(line),
+              /^(?:Thread of Hope|Controlled Metamorphosis|可控变形|可控變形)$/i.test(item.name) && !/Non-Keystone/i.test(line),
             );
           }
           const allocates = /^Allocates (.+)$/i.exec(line);
@@ -463,7 +477,7 @@ export function resolveActiveTreeReachability(
       // reachable PoE 2 Split Personality jewel (`Limited to: 1`) if not yet selected.
       if (build.game === 'poe2' && allowedSplitSocket === 'auto' && selectedSplitSocket === undefined) {
         for (const { socketNodeId, itemId } of sortedSockets) {
-          if (!traversable.has(socketNodeId) || !reachable.has(socketNodeId)) continue;
+          if (!traversable.has(socketNodeId) || !reachable.has(socketNodeId) || !limitAllowed.has(socketNodeId)) continue;
           const item = build.items[itemId];
           if (!item || !isPoe2SplitPersonalityJewel(item, build.game)) continue;
           selectedSplitSocket = socketNodeId;

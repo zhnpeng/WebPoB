@@ -44,7 +44,7 @@ import {
   isClusterJewelItem,
   parseClusterJewelVisualMeta,
 } from '../utils/poe1/clusterSubgraphLayout';
-import { isJewelItem, listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
+import { canSocketPoe2JewelInNode, isJewelItem, listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
 import { formatCatalystBadgeText, formatItemCatalystQualityLine } from '../utils/rareWorkbench';
 import {
   calculateBuildInWorker,
@@ -53,7 +53,7 @@ import {
 } from '../workers/calcWorkerClient';
 import { ItemCompareModal } from './ItemCompareModal';
 import { ItemIcon } from './ItemIcon';
-import { EquipmentPaperdoll } from './EquipmentPaperdoll';
+import { EquipmentPaperdoll, POE1_WICKERMAN_SLOTS, isPoe1WickermanActive } from './EquipmentPaperdoll';
 import { GearSummaryDrawer } from './GearSummaryDrawer';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { Poe2RuneEditorPanel } from './poe2/Poe2RuneEditorPanel';
@@ -73,6 +73,7 @@ const RareItemTradeModal = lazyWithRetry(() =>
   import('./RareItemTradeModal').then(m => ({ default: m.RareItemTradeModal })),
 );
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
+const Poe2JewelWorkshopModal = lazyWithRetry(() => import('./poe2/Poe2JewelWorkshopModal').then(m => ({ default: m.Poe2JewelWorkshopModal })));
 const EndgameJewelBuilderModal = lazyWithRetry(() =>
   import('./EndgameJewelBuilderModal').then(m => ({ default: m.EndgameJewelBuilderModal })),
 );
@@ -155,13 +156,16 @@ export function ItemsTab() {
   const [pasteText, setPasteText] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<EquipmentSlotId>('Weapon 1');
-  const [collapsedGroups, setCollapsedGroups] = useState<Partial<Record<EquipmentSlotGroupId, boolean>>>({});
+  const [equipmentView, setEquipmentView] = useState<'visual' | 'list'>('visual');
+  const [collapsedGroups, setCollapsedGroups] = useState<Partial<Record<EquipmentSlotGroupId | 'wickerman', boolean>>>({});
   const [loadWorkbenchRequest, setLoadWorkbenchRequest] = useState<LoadEquippedRequest | null>(null);
   const loadWorkbenchRequestId = useRef(0);
   const [selectedJewelSocketId, setSelectedJewelSocketId] = useState<number | null>(null);
   const [tradeWeightedOpen, setTradeWeightedOpen] = useState(false);
   const closeTradeWeighted = useCallback(() => setTradeWeightedOpen(false), []);
   const [selectedSubSocketKey, setSelectedSubSocketKey] = useState<string | null>(null);
+  const [poe2WorkshopOpen, setPoe2WorkshopOpen] = useState(false);
+  const closePoe2Workshop = useCallback(() => setPoe2WorkshopOpen(false), []);
   const [endgameJewelOpen, setEndgameJewelOpen] = useState(false);
   const closeEndgameJewel = useCallback(() => setEndgameJewelOpen(false), []);
   const [compareSlot, setCompareSlot] = useState<EquipmentSlotId | null>(null);
@@ -204,13 +208,17 @@ export function ItemsTab() {
     const optionalSlots: EquipmentSlotId[] = ['Ring 3', 'Graft 1', 'Graft 2'];
     return [...new Set([
       ...ruleset.equipmentSlots,
+      ...(isPoe1WickermanActive(build) ? POE1_WICKERMAN_SLOTS : []),
       ...optionalSlots.filter((slot) => Boolean(build.equipped[slot])),
     ])];
-  }, [ruleset.equipmentSlots, build.equipped]);
+  }, [ruleset.equipmentSlots, build.equipped, build.game, build.tree.treeVersion]);
   useEffect(() => {
     setSelectedSlot((slot) => equipmentSlots.includes(slot) ? slot : 'Weapon 1');
   }, [equipmentSlots]);
-  const slotGroups = useMemo(() => groupEquipmentSlots(equipmentSlots), [equipmentSlots]);
+  const slotGroups = useMemo(() => [
+    ...groupEquipmentSlots(equipmentSlots.filter(slot => !POE1_WICKERMAN_SLOTS.includes(slot))),
+    ...(isPoe1WickermanActive(build) ? [{ id: 'wickerman' as const, slots: [...POE1_WICKERMAN_SLOTS] }] : []),
+  ], [equipmentSlots, build]);
 
   const officialUniques = useMemo(() => {
     void treeRevision;
@@ -252,6 +260,8 @@ export function ItemsTab() {
       const isCluster = isClusterJewelItem(jewel);
       const reqSizeIdx = isCluster ? parseClusterJewelVisualMeta(jewel).sizeIndex : -1;
       const canFit = (entry: BuildJewelSocketEntry): boolean => {
+        if (build.game === 'poe2' && !canSocketPoe2JewelInNode(entry.nodeId, jewel, tree)) return false;
+        if ('sinisterOnlyNonUnique' in entry && entry.sinisterOnlyNonUnique && jewel.rarity === 'UNIQUE') return false;
         if (reqSizeIdx < 0) return true;
         if (build.game !== 'poe1') return false;
         const maxIdx =
@@ -269,7 +279,7 @@ export function ItemsTab() {
       }
       return jewelSocketEntries.find((e) => e.allocated && !e.item && canFit(e));
     },
-    [activeJewelEntry, jewelSocketEntries, build.game],
+    [activeJewelEntry, jewelSocketEntries, build.game, tree],
   );
 
   const resolveTargetEquipSlot = (
@@ -277,6 +287,9 @@ export function ItemsTab() {
     weaponStats: Item['weaponStats'],
     preferredSlot: EquipmentSlotId,
   ): EquipmentSlotId => {
+    if (build.game === 'poe1' && itemSlotType !== 'Any' && POE1_WICKERMAN_SLOTS.includes(itemSlotType)) {
+      return itemSlotType;
+    }
     if (itemSlotType === 'Any') return preferredSlot;
     if (itemSlotType === 'Weapon 1') {
       if (
@@ -440,6 +453,11 @@ export function ItemsTab() {
       });
   };
 
+  const sinisterSelected =
+    build.game === 'poe2' &&
+    !!activeJewelEntry &&
+    (('sinisterOnlyNonUnique' in activeJewelEntry && Boolean(activeJewelEntry.sinisterOnlyNonUnique)) ||
+      ('basicJewelOnly' in activeJewelEntry && Boolean(activeJewelEntry.basicJewelOnly)));
   const handleEquipUnique = (entry: CompactUniqueEntry, explicitSlot?: EquipmentSlotId, variantId?: string) => {
     const item = build.game === 'poe2' && entry.en === 'Split Personality' && !entry.variants?.length
       ? createPoe2SplitPersonalityItem((variantId ?? 'Warrior') as Poe2SplitPersonalityClassId)
@@ -737,7 +755,13 @@ export function ItemsTab() {
             </button>
           </div>
         )}
-        <EquipmentPaperdoll
+        <div className="flex min-w-0 gap-1" aria-label={uiText(locale, '装备视图', 'Equipment view', '裝備檢視')}>
+          {(['visual', 'list'] as const).map(view => <button key={view} type="button" data-testid={`items-view-${view}`} aria-pressed={equipmentView === view}
+            onClick={() => setEquipmentView(view)} className={`min-w-0 flex-1 rounded border px-2 py-1 text-xs ${equipmentView === view ? 'border-amber-500/50 text-amber-200' : 'border-[#2a3147] text-zinc-400'}`}>
+            {view === 'visual' ? uiText(locale, '图示', 'Visual', '圖示') : uiText(locale, '列表', 'List', '列表')}
+          </button>)}
+        </div>
+        {equipmentView === 'visual' && <EquipmentPaperdoll
           build={build}
           locale={locale}
           tree={tree}
@@ -766,15 +790,15 @@ export function ItemsTab() {
           }}
           onToggleFlaskActive={toggleFlaskActive}
           onSwitchWeaponSet={(activeWeaponSet) => setBuildMeta({ activeWeaponSet })}
-        />
+        />}
         {slotGroups.map((group) => {
-          const GroupIcon = SLOT_GROUP_ICONS[group.id];
+          const GroupIcon = group.id === 'wickerman' ? Sprout : SLOT_GROUP_ICONS[group.id];
           const collapsed = Boolean(collapsedGroups[group.id]);
           const occupiedCount = group.slots.filter((slot) => Boolean(build.equipped[slot])).length;
           return (
             <section
               key={group.id}
-              data-testid={`slot-group-${group.id}`}
+              data-testid={group.id === 'wickerman' ? 'items-list-wickerman-group' : `slot-group-${group.id}`}
               className="rounded-lg border border-[#2a3147] bg-[#101521] p-2 space-y-1.5 min-w-0"
             >
               <button
@@ -785,7 +809,7 @@ export function ItemsTab() {
                 className="flex w-full items-center gap-1.5 rounded px-1 py-1 text-xs font-bold text-amber-200 hover:bg-[#1a2030] cursor-pointer"
               >
                 <GroupIcon className="w-3.5 h-3.5 shrink-0" />
-                <span className="min-w-0 flex-1 text-left">{getEquipmentSlotGroupLabel(group.id, locale)}</span>
+                <span className="min-w-0 flex-1 text-left">{group.id === 'wickerman' ? uiText(locale, '柳条人', 'Wickerman', '柳條人') : getEquipmentSlotGroupLabel(group.id, locale)}</span>
                 <span className="font-mono text-[10px] font-normal px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/25 text-amber-200">
                   {occupiedCount}/{group.slots.length}
                 </span>
@@ -1177,6 +1201,7 @@ export function ItemsTab() {
               />
             </Suspense>
           )}
+          {poe2WorkshopOpen && build.game === 'poe2' && <Suspense fallback={null}><Poe2JewelWorkshopModal socketNodeId={selectedJewelSocketId ?? undefined} onClose={closePoe2Workshop} /></Suspense>}
           {endgameJewelOpen && build.game === 'poe1' && (
             <Suspense fallback={null}>
               <EndgameJewelBuilderModal
@@ -1194,6 +1219,7 @@ export function ItemsTab() {
             >
               {locale === 'zh-TW' ? '智慧淘裝 (加權)' : uiText(locale, '智能淘装 (加权)', 'Trade (Weighted)')}
             </button>
+            {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setPoe2WorkshopOpen(true)} className="rounded border border-purple-500/50 px-3 py-2 text-xs text-purple-200">{uiText(locale, '特殊珠宝工坊', 'Jewel Workshop', '特殊珠寶工坊')}</button>}
             {build.game === 'poe1' && (
               <button
                 type="button"
@@ -1211,6 +1237,11 @@ export function ItemsTab() {
               </button>
             )}
           </div>
+          {activeJewelEntry && 'basicJewelOnly' in activeJewelEntry && Boolean(activeJewelEntry.basicJewelOnly) ? (
+            <p role="status" className="text-xs text-amber-200">{uiText(locale, '命匣插槽：仅限基础非传奇珠宝', 'Phylactery socket: basic non-Unique jewels only', '命匣插槽：僅限基礎非傳奇珠寶')}</p>
+          ) : (
+            activeJewelEntry && 'sinisterOnlyNonUnique' in activeJewelEntry && Boolean(activeJewelEntry.sinisterOnlyNonUnique) && <p role="status" className="text-xs text-amber-200">{uiText(locale, '恶劣插槽：仅限非传奇珠宝', 'Sinister socket: non-Unique jewels only', '惡劣插槽：僅限非傳奇珠寶')}</p>
+          )}
           {activeJewelEntry ? (
             <>
               <div className="flex flex-wrap items-center justify-between border-b border-[#252b3d] pb-2 mb-3 gap-2">
@@ -1603,7 +1634,9 @@ export function ItemsTab() {
               </div>
             </div>
           ) : (
-            <div className="text-xs text-zinc-500 py-4 text-center">{t(locale, 'items.empty')}</div>
+            <div className="text-xs text-zinc-500 py-4 text-center">{isPoe1WickermanActive(build) && POE1_WICKERMAN_SLOTS.includes(selectedSlot)
+              ? uiText(locale, '打开「粘贴物品」即可导入游戏内 Ctrl+C 复制的柳条人脏器（头部 / 躯干 / 上肢 / 下肢）', 'Open Paste Item to import a Wickerman Viscera organ copied in-game with Ctrl+C (Head / Body / Arm / Leg).', '開啟「貼上物品」即可匯入遊戲內 Ctrl+C 複製的柳條人臟器（頭部 / 軀幹 / 上肢 / 下肢）')
+              : t(locale, 'items.empty')}</div>
           )}
 
           {/* PoE 2 Runes & Soul Cores Socket Editor */}
@@ -1856,6 +1889,8 @@ export function ItemsTab() {
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
+                      disabled={u.s === 'Jewel' && sinisterSelected}
+                      title={u.s === 'Jewel' && sinisterSelected ? uiText(locale, '仅限非传奇珠宝', 'Non-Unique jewels only', '僅限非傳奇珠寶') : undefined}
                       onClick={() => handleEquipUnique(u)}
                       className="px-2 py-0.5 rounded text-[11px] bg-orange-500/20 hover:bg-orange-500/30 text-orange-200 border border-orange-500/40 shrink-0 cursor-pointer"
                     >
@@ -1885,6 +1920,7 @@ export function ItemsTab() {
                   {(u.variants ?? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] }))).map(v => <button key={v.id} type="button"
                     data-testid={`items-unique-variant-${v.id.toLowerCase()}`}
                     className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-200"
+                    disabled={sinisterSelected}
                     onClick={() => handleEquipUnique(u, undefined, v.id)}>
                     {uiText(locale, v.zh ?? v.en, v.en, v.zhTw ?? toTraditionalZh(v.zh ?? v.en))}
                   </button>)}

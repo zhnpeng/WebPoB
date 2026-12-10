@@ -79,17 +79,25 @@ export interface JewelRadiusSpec {
 
 /** World-space geometry; pass the socket for ordinary jewels, while remote jewels resolve their own center. */
 export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTreeData,
-  socket?: Pick<PassiveNode, 'x' | 'y'>): JewelRadiusSpec | null {
+  socket?: Pick<PassiveNode, 'x' | 'y'> & { id?: number }, allocatedNodeIds?: ReadonlySet<number>): JewelRadiusSpec | null {
+  if (game === 'poe2' && socket?.id !== undefined && (socket.id === 11184 || socket.id === 17788 || socket.id === 3367)) {
+    return null;
+  }
   const lines = [...getCleanItemModLines(item), stripItemModTags(item.rawText ?? '')]
     .filter(Boolean)
     .map(line => normalizeStatLineToEn(line)).join('\n');
-  const timeless = /^(Lethal Pride|Brutal Restraint|Militant Faith|Elegant Hubris|Glorious Vanity|Heroic Tragedy|Undying Hate)$/i.test(item.name);
-  if (!timeless && !/radius|\bRing\b/i.test(lines) && !/Time-Lost|Against the Darkness|Intuitive Leap|Lioneye's Fall|Energy From Within|Unnatural Instinct/i.test(`${item.name} ${item.baseName}`)) return null;
+  const identity = [item.name, item.nameZh, item.baseName].filter(Boolean).join(' ');
+  const fallbackSmall = game === 'poe2' && /From Nothing|无根之源|無根之源|Against the Darkness|抗衡黑暗|Time-Lost|失落的|时迭|時迭/i.test(identity);
+  const cjkRadius = lines.match(/(?:影响范围|影響範圍|范围|範圍)\s*[:：]\s*(极大|極大|非常大|小|中|大)/);
+  const timeless = /^(英雄悲剧|英雄悲劇|英雄的悲歌|不朽恨意|不朽之恨|Lethal Pride|Brutal Restraint|Militant Faith|Elegant Hubris|Glorious Vanity|Heroic Tragedy|Undying Hate)$/i.test(item.name);
+  if (!fallbackSmall && !cjkRadius && !timeless && !/radius|\bRing\b/i.test(lines) && !/Time-Lost|Against the Darkness|Intuitive Leap|Lioneye's Fall|Energy From Within|Unnatural Instinct/i.test(`${item.name} ${item.baseName}`)) return null;
   const remote = lines.match(/(?:Passive Skills|Passives) in Radius of (.+?) can be Allocated without/i);
   const center = remote ? Object.values(tree.nodes).find(node => node.kind === 'keystone' &&
     [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.toLowerCase() === remote[1]!.trim().toLowerCase())) : socket;
   if (!center) return null;
-  let label = resolveJewelRadiusLabel(item, game);
+  let label = cjkRadius ? ({'小': 'Small', '中': 'Medium', '大': 'Large', '极大': 'Very Large', '極大': 'Very Large', '非常大': 'Very Large'} as Record<string, ReturnType<typeof resolveJewelRadiusLabel>>)[cjkRadius[1]!]! : fallbackSmall && !/Radius\s*:|Upgrades Radius to/i.test(lines) ? 'Small' : resolveJewelRadiusLabel(item, game);
+  const explicitLabel = lines.match(/(?:^|\n)Radius\s*:\s*(Small|Medium|Large|Very Large|Massive)(?:\n|$)/i);
+  if (explicitLabel && !/Upgrades Radius to/i.test(lines)) label = ['Small', 'Medium', 'Large', 'Very Large', 'Massive'].find(value => value.toLowerCase() === explicitLabel[1]!.toLowerCase()) as ReturnType<typeof resolveJewelRadiusLabel>;
   // Upstream PoB 2 Data/Uniques/jewel.lua:96-108 fixes PoE 2 Heroic Tragedy & Undying Hate to Very Large (1800px),
   // healing historical Workshop items that stamped `Radius: Large`; PoE 1 Heroic Tragedy uses Large (1800px).
   if (game === 'poe2' && (/^(?:Heroic Tragedy|Undying Hate|英雄悲剧|英雄悲劇|英雄的悲歌|不朽恨意|不朽之恨)$/i.test(item.name.trim()) ||
@@ -112,7 +120,10 @@ export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTr
       outerRadius = bounds.outer;
     }
   }
+  // Baryanic Leylines applies only to non-unique Time-Lost jewels.
+  if (game === 'poe2' && item.rarity !== 'UNIQUE' && /Time-Lost|失落的|时迭|時迭/i.test(identity) && allocatedNodeIds?.has(36891)) outerRadius *= 1.4;
   const affectedNodeIds = Object.values(tree.nodes).filter(node => {
+    if (remote && 'id' in center && node.id === center.id) return false;
     if (node.isClassOptionShadow || node.ascendancyId || !['small', 'notable', 'keystone'].includes(node.kind)) return false;
     const distance = Math.hypot(node.x - center.x, node.y - center.y);
     return distance >= innerRadius && distance <= outerRadius;

@@ -116,6 +116,70 @@ const RARITY_MAP: Record<string, ItemRarity> = {
   古物: 'UNIQUE',
 };
 
+const VISCERA_SUBTITLES: Readonly<Record<string, EquipmentSlotId>> = {
+  head: 'Head', '头部': 'Head', '頭部': 'Head', torso: 'Body', '躯干': 'Body', '軀幹': 'Body',
+  'upper limb': 'Arm', '上肢': 'Arm', 'lower limb': 'Leg', '下肢': 'Leg',
+};
+const WICKERMAN_ATTACHMENT = /^(?:Take this to the Wickerman in a town or hideout to attach it\.|将此物带到城镇或藏身处的柳条人处安装。|將此物帶到城鎮或藏身處的柳條人處安裝。)$/i;
+
+const VISCERA_BASE_SLOT_OVERRIDES: Readonly<Record<string, EquipmentSlotId>> = {
+  'coagulated essence': 'Leg',
+  'elemental essence': 'Body',
+  'voltaic apparatus': 'Head',
+  'defaced bust': 'Head',
+  'broken bust': 'Head',
+  'terrifying maw': 'Head',
+  'spectral hood': 'Head',
+  'necromancer\'s mask': 'Head',
+  'arachnid fangs': 'Head',
+  'gelid fangs': 'Head',
+  'chimeral eye': 'Head',
+  'engorged eye': 'Head',
+  'bat\'s wings': 'Body',
+  'diseased wing': 'Body',
+  'nightmarish wings of catarina': 'Body',
+  'nightmarish wings of lycia': 'Body',
+  'golemic stone': 'Body',
+  'maven\'s orrery': 'Body',
+  'hallowed descry': 'Body',
+  'searing exarch\'s descry': 'Body',
+  'flaming furnace': 'Body',
+  'ursine flesh': 'Body',
+  'vulture\'s gut': 'Body',
+  'sun-bleached breastplate': 'Body',
+  'skeleton wheel': 'Leg',
+  'carved haunches': 'Leg',
+  'lithic haunches': 'Leg',
+  'golden ankh': 'Arm',
+  'flaming ribbon': 'Arm',
+  'flesh-fused lantern': 'Arm',
+  'devourer\'s antenna': 'Arm',
+  'heretical tome': 'Arm',
+  'incarnation of neglect\'s cube': 'Arm',
+  'nightmarish book of depravity': 'Arm',
+  'venarius\' scripture': 'Arm',
+  'overseer\'s whip': 'Arm',
+  'resplendent sceptre': 'Arm',
+  'scarecrow\'s pitchfork': 'Arm',
+  'ancestor\'s club': 'Arm',
+  'osseous talon': 'Arm',
+  'osseous scythe': 'Arm',
+  'desert sword': 'Arm',
+  'lunar bow': 'Arm',
+  'scout\'s bow': 'Arm',
+};
+
+function inferVisceraSlot(baseName: string): EquipmentSlotId {
+  const normalized = baseName.trim().toLowerCase().replace(/^(?:greater|lesser)\s+/i, '');
+  const exact = VISCERA_BASE_SLOT_OVERRIDES[normalized];
+  if (exact) return exact;
+  if (/\b(?:Visage|Head|Horn|Tricorne|Crown|Skull|Eyes?|Brain|Cranial|Fangs?|Bust|Hood|Helm|Mask|Maw|Apparatus)\b|头部|頭部|头|頭|颅|顱|脑|腦|面具|兜帽|王冠|头冠|頭冠|眼|牙/i.test(baseName)) return 'Head';
+  if (/\b(?:Torso|Essence|Carapace|Heart|Husk|Pelt|Wings?|Lungs?|Ribcage|Banner|Core|Stomach|Egg\s+Sac|Furnace|Descry|Orrery|Stinger|Breastplate|Flesh|Gut|Stone)\b|躯干|軀幹|胸|心|肺|胃|腹|翼|翅|壳|殼|肋|核|旗/i.test(baseName)) return 'Body';
+  if (/\b(?:Arm|Claws?|Hand|Shield|Fist|Blade|Club|Appendage|Sword|Antenna|Ribbon|Lantern|Ankh|Tome|Cube|Bow|Book|Scythe|Talon|Whip|Sceptre|Pitchfork|Scripture)\b|上肢|臂|爪|手|拳|刃|剑|劍|盾|棍|鞭|弓|杖|镰|鐮|书|書|典/i.test(baseName)) return 'Arm';
+  if (/\b(?:Leg|Tentacle|Hoof|Foot|Tail|Roots|Haunches|Wheel)\b|下肢|腿|足|脚|腳|蹄|尾|触手|觸手|根|轮|輪/i.test(baseName)) return 'Leg';
+  return 'Body';
+}
+
 const SLOT_KEYWORDS: Array<{ pattern: RegExp; slot: EquipmentSlotId | 'Any'; weaponType?: WeaponBaseStats['weaponType']; twoHanded?: boolean }> = [
   { pattern: /\bjewel\b|珠宝/i, slot: 'Any' },
   { pattern: /\bgraft\b|uulgraft|eshgraft|xophgraft|tulgraft|chayulagraft/i, slot: 'Graft 1' },
@@ -320,6 +384,14 @@ export function parseItemText(
     bodyStartIdxInFlatLines = idx;
   }
 
+  const isViscera = game === 'poe1' && (/^(?:Viscera|脏器|臟器)$/i.test(itemClassHint) || lines.some(line => WICKERMAN_ATTACHMENT.test(line)));
+  const visceraSubtitle = isViscera ? lines.find(line => VISCERA_SUBTITLES[line.toLowerCase()]) : undefined;
+  if (isViscera) {
+    for (let i = nameCandidates.length - 1; i >= 0; i--) {
+      if (VISCERA_SUBTITLES[nameCandidates[i]!.toLowerCase()] || WICKERMAN_ATTACHMENT.test(nameCandidates[i]!)) nameCandidates.splice(i, 1);
+    }
+  }
+
   let name = nameCandidates[0] ?? 'Custom Item';
   let baseName = nameCandidates.length >= 2 ? nameCandidates[1]! : name;
   if (rarity === 'NORMAL' || rarity === 'MAGIC') {
@@ -356,6 +428,7 @@ export function parseItemText(
       continue;
     }
 
+    if (isViscera && (VISCERA_SUBTITLES[rawLine.toLowerCase()] || WICKERMAN_ATTACHMENT.test(rawLine))) continue;
     const line = toSimplifiedZh(rawLine);
 
     // Metadata properties
@@ -608,13 +681,11 @@ export function parseItemText(
 
   // Resolve active unique variants (PoB `<Item variant="...">` / `Selected Variant: N` / `Variant:` list)
   const resolvedPrimaryVariant =
-    selectedVariantFromText ??
     options?.variant ??
+    selectedVariantFromText ??
     (variantListCount > 0 ? variantListCount : undefined);
   const resolvedAltVariants =
-    selectedAltVariantsFromText.length > 0
-      ? selectedAltVariantsFromText
-      : (options?.variantAlts ?? []);
+    options?.variantAlts ?? selectedAltVariantsFromText;
   const selectedVariantList: number[] = [];
   if (resolvedPrimaryVariant !== undefined && Number.isFinite(resolvedPrimaryVariant)) {
     selectedVariantList.push(resolvedPrimaryVariant);
@@ -954,7 +1025,9 @@ export function parseItemText(
   // Prioritize official Item Class + Base Name before item display Name so rare random titles
   // containing words like "Shield" or "Focus" never misclassify Helmets/Body Armours/Gloves/Boots.
   const primarySlotHint = `${itemClassHint} ${baseName}`.trim();
-  let inferred = inferSlotAndWeapon(primarySlotHint, game);
+  let inferred = isViscera
+    ? { slotType: visceraSubtitle ? VISCERA_SUBTITLES[visceraSubtitle.toLowerCase()]! : inferVisceraSlot(baseName) }
+    : inferSlotAndWeapon(primarySlotHint, game);
   if (inferred.slotType === 'Any' && name && name !== baseName) {
     inferred = inferSlotAndWeapon(name, game);
   }
@@ -1146,7 +1219,10 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   // Emit PoB2 jewel Radius header so From Nothing, Controlled Metamorphosis, Against the Darkness,
   // Heroic Tragedy, and Time-Lost Jewels retain full radius & connectivity in Desktop PoB2 / LuaJIT.
   const allItemLines = [...rawImplicits, ...rawExplicits, ...canonicalImplicits, ...canonicalExplicits];
-  if (/^From Nothing$/i.test(safeName)) {
+  const explicitRadius = allItemLines.find(line => /^Radius\s*:/i.test(line)) ?? item.rawText?.split(/\r?\n/).find(line => /^Radius\s*:/i.test(line));
+  if (explicitRadius) {
+    lines.push(explicitRadius);
+  } else if (/^(?:From Nothing|无根之源|無根之源)$/i.test(safeName)) {
     lines.push('Radius: Small');
   } else if (/^Controlled Metamorphosis$/i.test(safeName) || allItemLines.some((l) => /Only affects Passives in .* Ring/i.test(l))) {
     lines.push('Radius: Variable');
@@ -1156,11 +1232,11 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     lines.push(game === 'poe2' ? 'Radius: Very Large' : 'Radius: Large');
   } else if (/^(?:Lethal Pride|Brutal Restraint|Glorious Vanity|Militant Faith|Elegant Hubris)$/i.test(safeName)) {
     lines.push('Radius: Large');
-  } else if (/^Against the Darkness$/i.test(safeName)) {
-    lines.push('Radius: Large');
+  } else if (/^(?:Against the Darkness|抗衡黑暗)$/i.test(safeName)) {
+    lines.push('Radius: Small');
   } else if (/^Time-Lost /i.test(safeBaseName) || allItemLines.some((l) => /Passive Skills in Radius/i.test(l))) {
     const mUp = allItemLines.map((l) => l.match(/^Upgrades radius to (Medium|Large|Very Large)$/i)).find(Boolean);
-    lines.push(`Radius: ${mUp ? mUp[1] : 'Medium'}`);
+    lines.push(`Radius: ${mUp ? mUp[1] : 'Small'}`);
   }
   // Only emit precomputed armour/weapon header lines when `localStatsPrecomputed !== false`.
   // Crafted items and items whose local runes were edited mark `localStatsPrecomputed = false`

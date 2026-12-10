@@ -1,5 +1,5 @@
 import { KeywordFlag, ModFlag, type GameId, type Mod, type ModType } from '@webpob/core';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { normalizeGemFilterTokens } from './gemBonus.js';
 import { parseModCompositional } from './compositionalModParser.js';
 import { matchCompiledStatLine } from './statMatcher.js';
@@ -2716,7 +2716,10 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
   if (typeof rawLine !== 'string') {
     return { mods: [], status: 'ignored', normalizedLine: '' };
   }
-  let canonical = normalizeStatLineToEn(rawLine);
+  let canonical =
+    opts?.game === 'poe2' && /[\u4e00-\u9fff]/.test(rawLine)
+      ? normalizeStatLineToPoe2En(rawLine, { target: 'import' })
+      : normalizeStatLineToEn(rawLine, opts?.game);
   // Legacy clipboard phrasings are normalized here because these effects now have semantic owners.
   if (/^(?:获得|獲得)等同[于於]力量\s*2\s*倍的命中[值率]$/u.test(canonical)) canonical = 'Gain Accuracy Rating equal to twice your Strength';
   if (/^(?:镜像|鏡像)?(?:反映|反射|映照|映射)(?:你的)?(?:另一枚|对侧|對側)戒指$/u.test(canonical)) canonical = 'Reflects your other Ring';

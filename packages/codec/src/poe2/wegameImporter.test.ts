@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { hydrateCompactTree, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
 import {
   cleanWeGameMarkup,
   extractWeGamePoe2ShareCode,
@@ -26,6 +26,68 @@ beforeAll(() => {
   if (fs.existsSync(gemsPath)) {
     registerGemsData('poe2', JSON.parse(fs.readFileSync(gemsPath, 'utf8')));
   }
+});
+
+describe('special jewel WeGame import parity', () => {
+  const names = [
+    ['浮华', 'The Adorned'], ['可控变形', 'Controlled Metamorphosis'],
+    ['聚光之石', 'Grand Spectrum'], ['人格分裂', 'Split Personality'],
+    ['天神之音', 'Voices'], ['英雄的悲歌', 'Heroic Tragedy'],
+    ['不朽之恨', 'Undying Hate'], ['不朽恨意', 'Undying Hate'],
+    ['无根之源', 'From Nothing'], ['抗衡黑暗', 'Against the Darkness'],
+    ['抗击黑暗', 'Against the Darkness'], ['信念的棱镜', 'Prism of Belief'],
+    ['妄想症', 'Megalomaniac'], ['血肉熔炉', 'Flesh Crucible'],
+    ['深井之心', 'Heart of the Well'],
+  ];
+
+  it.each(names)('imports %s as %s and preserves inherent corruption', (zh, en) => {
+    const inherent = ['Split Personality', 'Voices', 'From Nothing', 'Prism of Belief', 'Megalomaniac', 'Flesh Crucible', 'Against the Darkness'];
+    for (const name of [zh!, toTraditionalZh(zh!), en!]) {
+      const build = parseWeGamePoe2Build({
+        jewels: { jewel_data: [{ jewel: { display_name: name, name: '红玉', rarity: 3 } }] },
+      });
+      const item = Object.values(build.items)[0]!;
+      expect(item.name).toBe(en);
+      if (name !== en) expect(item.nameZh).toBe(name);
+      expect(Boolean(item.corrupted)).toBe(inherent.includes(en!));
+    }
+  });
+
+  it.each([
+    { corrupted: true }, { corrupted: 1 }, { corrupted: 'true' }, { corrupted: '已腐化' },
+    { is_corrupted: true }, { is_corrupted: '1' }, { isCorrupted: true },
+    { mod_descriptions: [{ values: ['已腐化'] }] },
+    { mod_descriptions: [{ values: ['Corrupted'] }] },
+    { implicitMods: ['已腐化'] }, { corruptedMods: ['+1% to all Elemental Resistances'] },
+    { implicitMods: [{ description: '+1% to all Elemental Resistances', flags: { corrupted: true } }] },
+  ])('propagates explicit and implicit corruption markers %j', marker => {
+    const build = parseWeGamePoe2Build({ jewels: { jewel_data: [{ jewel: {
+      name: '红玉', display_name: 'Example Jewel', rarity: 1, ...marker,
+    } }] } });
+    expect(Object.values(build.items)[0]!.corrupted).toBe(true);
+  });
+
+  it.each([undefined, false, 0, 'false', '0'])('does not mark ordinary magic jewels corrupted for %j', corrupted => {
+    const build = parseWeGamePoe2Build({ jewels: { jewel_data: [{ jewel: {
+      name: '红玉', display_name: 'Example Jewel', rarity: 1, corrupted,
+    } }] } });
+    expect(Object.values(build.items)[0]!.corrupted).not.toBe(true);
+  });
+
+  it('normalizes imported special-jewel modifiers with their mechanical scopes intact', () => {
+    const build = parseWeGamePoe2Build({ jewels: { jewel_data: [
+      { jewel: { display_name: '浮华', name: '红玉', rarity: 3, mod_descriptions: [{ values: ['含有被腐化的魔法珠宝的珠宝插槽天赋效果提高 100%'] }] } },
+      { jewel: { display_name: '可控变形', name: '红玉', rarity: 3, mod_descriptions: [{ values: ['僅影響極小型環內的天賦'] }] } },
+      { jewel: { display_name: '聚光之石', name: '红玉', rarity: 3, mod_descriptions: [{ values: ['每顆鑲嵌的聚光之石使最大生命增加 2%'] }] } },
+    ] } });
+    expect(Object.values(build.items).map(item => item.explicits[0])).toEqual([
+      '100% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels',
+      'Only affects Passives in Very Small Ring',
+      '2% increased Maximum Life per socketed Grand Spectrum',
+    ]);
+    // Describing Corrupted Magic Jewels does not make The Adorned itself corrupted.
+    expect(Object.values(build.items)[0]!.corrupted).not.toBe(true);
+  });
 });
 
 describe('wegameImporter URL & markup helpers', () => {
@@ -952,5 +1014,32 @@ describe('fetchWeGamePoe2Build retry & bounded concurrency (WG_COMM_ERR_SEND)', 
       }),
     ).rejects.toThrow(/WG_COMM_ERR_SEND.*已自动重试 3 次/);
     expect(attempts).toBe(3);
+  });
+
+  it('preserves jewel corruptedMods and implicitMods without duplicating mirrored mod_descriptions', () => {
+    const build = parseWeGamePoe2Build({
+      jewels: {
+        jewel_data: [
+          {
+            jewel: {
+              id: 'jewelcorrupt01',
+              name: 'Ruby',
+              display_name: 'Example Jewel',
+              rarity: 1,
+              corruptedMods: ['+1% to all Elemental Resistances'],
+              implicitMods: ['+10 to maximum Life', 'Corrupted'],
+              mod_descriptions: [
+                { type: 0, values: ['+1% to all Elemental Resistances', '12% increased Fire Damage', 'Corrupted', '已腐化'] },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    const jewel = Object.values(build.items).find((item) => item.name === 'Example Jewel');
+    expect(jewel).toBeDefined();
+    expect(jewel?.corrupted).toBe(true);
+    expect(jewel?.implicits).toEqual(['+1% to all Elemental Resistances', '+10 to maximum Life']);
+    expect(jewel?.explicits).toEqual(['12% increased Fire Damage']);
   });
 });
