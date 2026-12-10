@@ -87,11 +87,20 @@ describe('AlternateClassStart forward reachability', () => {
     expect(pruned(build, tree)).toEqual(new Set([1]));
   });
 
-  it('cannot bootstrap an alternate start from its own disconnected socket', () => {
+  it('supports PoE 2 full-respec where Split Personality socket connects directly to its granted alternate start, while rejecting severed/floating sockets', () => {
     const { build, tree } = fixture();
+    // In-game PoE 2 & PoB2 full-respec pattern (Gemling/Tactician refunding primary start 1
+    // after connecting socket 102 [Split Ranger -> 100] through 101 to Ranger start 100):
+    build.tree.allocatedNodeIds = [1, 101, 102];
     build.tree.socketedJewels = { 102: 'split' };
+    expect(ids(build, tree)).toEqual([100]);
+    expect(pruned(build, tree)).toEqual(new Set([1, 101, 102]));
+
+    // Severing 101 leaves socket 102 floating (reaches neither 1 nor 100), so convergence
+    // prunes 102 and revokes 100 (cannot bootstrap an unlinked floating socket!):
+    build.tree.allocatedNodeIds = [1, 102];
     expect(ids(build, tree)).toEqual([]);
-    expect(pruned(build, tree)).toEqual(new Set([1, 2, 3]));
+    expect(pruned(build, tree)).toEqual(new Set([1]));
   });
 
   it('cannot bootstrap mutually dependent disconnected jewels or passives', () => {
@@ -100,6 +109,19 @@ describe('AlternateClassStart forward reachability', () => {
     build.tree.socketedJewels = { 102: 'other' };
     tree.nodes[201]!.stats = ["Can Allocate Passive Skills from the Ranger's starting point"];
     build.tree.allocatedNodeIds.push(201);
+    expect(ids(build, tree)).toEqual([]);
+    expect(pruned(build, tree)).toEqual(new Set([1, 2, 3]));
+  });
+
+  it('cannot bootstrap two disconnected Limited-to-1 Split Personality jewels pointing at each other', () => {
+    const { build, tree } = fixture();
+    tree.nodes[202] = node(202, [201], { kind: 'jewel' });
+    tree.nodes[201]!.adjacent.push(202);
+    build.items.other = createPoe2SplitPersonalityItem('Sorceress', 'other');
+    // 102 (on Ranger 100-101-102) grants Sorceress 200; 202 (on Sorceress 200-201-202) grants Ranger 100.
+    // Because Split Personality is Limited to: 1, neither reaches its own granted start!
+    build.tree.allocatedNodeIds = [1, 2, 3, 101, 102, 201, 202];
+    build.tree.socketedJewels = { 102: 'other', 202: 'split' };
     expect(ids(build, tree)).toEqual([]);
     expect(pruned(build, tree)).toEqual(new Set([1, 2, 3]));
   });
@@ -237,8 +259,11 @@ describe('jump-authorized sources cannot bootstrap', () => {
     ['From Nothing', remoteLine], ['Impossible Escape', remoteLine],
     ['Controlled Metamorphosis', localLine], ['Thread of Hope', localLine], ['Intuitive Leap', localLine],
     ['Synthetic Allocation', 'Allocates Node 102'],
-  ])('reaches a Split Personality socket through %s', (name, line) => {
+  ])('reaches an isolated Split Personality socket through %s and prunes it when the jump source is removed', (name, line) => {
     const { build, tree } = fixture();
+    // Disconnect socket 102 from 101 so 102 is ONLY reachable via the jump jewel at socket 2
+    tree.nodes[101]!.adjacent = [100];
+    tree.nodes[102]!.adjacent = [];
     const jump: Item = { ...build.items.split!, id: 'jump', name, rawText: '', explicits: [line] };
     build.items.jump = jump;
     build.tree.socketedJewels = { 2: 'jump', 102: 'split' };
@@ -247,7 +272,7 @@ describe('jump-authorized sources cannot bootstrap', () => {
       name: { en: 'Synthetic Keystone', zh: '合成钥石' } });
     expect(ids(build, tree)).toEqual([100]);
     expect(pruned(build, tree).has(101)).toBe(true);
-    // Removing the independent jump source must invalidate the foreign cycle.
+    // Removing the jump source at socket 2 leaves 102 unable to reach 1 or 100, pruning both 101 and 102.
     build.tree.allocatedNodeIds = [1, 101, 102];
     expect(ids(build, tree)).toEqual([]);
     expect(pruned(build, tree)).toEqual(new Set([1]));
@@ -255,6 +280,8 @@ describe('jump-authorized sources cannot bootstrap', () => {
 
   it('respects annulus bounds rather than treating a ring as a disc', () => {
     const { build, tree } = fixture();
+    tree.nodes[101]!.adjacent = [100];
+    tree.nodes[102]!.adjacent = [];
     build.items.jump = { ...build.items.split!, id: 'jump', name: 'Controlled Metamorphosis', rawText: '',
       explicits: [localLine, 'Only affects Passives in Small Ring'] };
     build.tree.socketedJewels = { 2: 'jump', 102: 'split' };
@@ -266,6 +293,8 @@ describe('jump-authorized sources cannot bootstrap', () => {
 
   it('requires both the Entwined Realities source and its keystone to be reachable', () => {
     const { build, tree } = fixture();
+    tree.nodes[101]!.adjacent = [100];
+    tree.nodes[102]!.adjacent = [];
     tree.nodes[3]!.stats = ['Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated without being connected to your tree'];
     tree.nodes[400] = node(400, [3], { kind: 'keystone', x: tree.nodes[102]!.x + 100 });
     tree.nodes[3]!.adjacent.push(400);

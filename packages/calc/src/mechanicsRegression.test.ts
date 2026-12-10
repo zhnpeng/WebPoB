@@ -177,16 +177,26 @@ describe('Issue #16: PoE 2 Split Personality (AlternateClassStart) & Pathfinder 
     },
   );
 
-  it('does not let a disconnected socket bootstrap its own alternate root', () => {
+  it('supports PoE 2 full-respec out of primary start when Split Personality connects to its granted start, while pruning floating/severed sockets', () => {
     const build = reproduction();
-    // This socket is reachable from the very Warrior start it would grant,
-    // but has no path from the Monk. A grant must never validate its own source.
-    build.tree.allocatedNodeIds = [44683, ...findShortestPathToNode(tree, new Set([47175]), 26725)];
+    // Real PoE 2 in-game & PoB2 full-respec pattern (Gemling/Tactician/Monk refunding primary
+    // start passives after connecting socket 26725 [Split Warrior -> 47175] back to 47175):
+    const warriorToSocket = findShortestPathToNode(tree, new Set([47175]), 26725);
+    build.tree.allocatedNodeIds = [44683, ...warriorToSocket];
     expect(build.tree.allocatedNodeIds).toContain(3936);
     expect(build.tree.allocatedNodeIds).not.toContain(47175);
     build.tree.socketedJewels = { 26725: 'issue16-split' };
+    expect(resolveActiveAlternateClassStarts(build, tree)).toEqual([
+      expect.objectContaining({ startNodeId: 47175, className: 'Warrior', sourceKind: 'jewel', sourceNodeId: 26725 }),
+    ]);
+    expect(resolveActiveTreeNodes(build, tree).has(3936)).toBe(true);
+
+    // Severing BOTH Warrior start neighbors (`3936` and `38646`) leaves socket 26725 floating —
+    // Stage B rejects 26725 so floating sockets cannot self-bootstrap:
+    const warriorExitSet = new Set(tree.nodes[47175]!.adjacent);
+    build.tree.allocatedNodeIds = [44683, ...warriorToSocket.filter((id) => !warriorExitSet.has(id))];
+    expect(resolveActiveTreeNodes(build, tree).has(26725)).toBe(false);
     expect(resolveActiveAlternateClassStarts(build, tree)).toEqual([]);
-    expect(resolveActiveTreeNodes(build, tree).has(3936)).toBe(false);
   });
 
   it('enforces Limited to: 1 deterministically across two reachable sockets', () => {
