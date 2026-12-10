@@ -108,6 +108,28 @@ describe('PoE 2 1.0 Arcane Archery equipment collection', () => {
     expect(context.conditions.UsingWand).toBe(false);
   });
 
+  it('truncates scaled odd integer Wand bonuses (gem levels, Life) and merges duplicate lines before truncating', () => {
+    const build = fixture(1, true);
+    build.items.wand = {
+      ...build.items.wand!,
+      implicits: ['15% increased Spell Damage'],
+      explicits: [
+        '+3 to Level of all Spell Skills',
+        '+41 to maximum Life',
+        '15% increased Spell Damage',
+      ],
+    };
+    build.config.customMods = [
+      'You can equip a Wand while wielding a Bow',
+      '50% reduced bonuses gained from equipped Wand',
+    ].join('\n');
+    const setup = runCalcSetup(build);
+    expect(setup.db.sum('BASE', 'GemLevel:spell')).toBe(1);
+    expect(setup.db.sum('BASE', 'Life') - collect({ ...build, equipped: { 'Weapon 1': 'bow' } }, true, -50).db.sum('BASE', 'Life')).toBe(20);
+    // Two identical +15% Spell Damage mods merge to 30% before scaling by 0.5 -> 15% (not 7 + 7 = 14%).
+    expect(setup.db.sum('INC', 'Damage', 2)).toBe(15);
+  });
+
   it('leaves PoE 1 equipment behavior and Wand bonuses unchanged', () => {
     const build = fixture();
     build.game = 'poe1';
