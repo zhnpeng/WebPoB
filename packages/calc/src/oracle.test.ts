@@ -1,14 +1,115 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getGemById } from '@webpob/data';
-import { ModFlag } from '@webpob/core';
+import { ModFlag, type CalcOutput, type GameId } from '@webpob/core';
 import { xmlToBuild } from '@webpob/codec';
 import { calculateBuild, runCalcDefence, runCalcSetup } from './index.js';
 import { buildPoe2ConversionMatrix } from './damageConversion.js';
 import { ModDB } from './modDb.js';
 import { injectCompiledGemMods } from './actorBusRuntime.js';
-import { registerOracleData, rootDir, snapshots } from './oracleTestFixtures.js';
+import { registerOracleData, rootDir, snapshots as historicalSnapshots } from './oracleTestFixtures.js';
+
+type HistoricalOracleSnapshot = (typeof historicalSnapshots)[number];
+interface OracleSnapshot extends HistoricalOracleSnapshot {
+  oracleVersion?: string;
+}
+const snapshots: readonly OracleSnapshot[] = historicalSnapshots;
+const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'apps/web/public/data/manifest.json'), 'utf8')) as {
+  games: Record<GameId, { latestTreeVersion: string }>;
+};
+
+function parseMajorTreeVersion(version?: string): number | undefined {
+  const match = version?.trim().match(/^v?(\d+)(?:[._]\d+)*(?:[-+][\w.-]+)?$/);
+  if (!match) return undefined;
+  const major = Number(match[1]);
+  return Number.isSafeInteger(major) ? major : undefined;
+}
+
+export function isPoe2PreOracleTransition(opts: {
+  game: GameId;
+  manifestLatestTreeVersion: string;
+  snapshotTreeVersion?: string;
+  snapshotOracleVersion?: string;
+}): boolean {
+  if (opts.game !== 'poe2') return false;
+  const latestMajor = parseMajorTreeVersion(opts.manifestLatestTreeVersion);
+  const treeMajor = parseMajorTreeVersion(opts.snapshotTreeVersion);
+  const oracleMajor = parseMajorTreeVersion(opts.snapshotOracleVersion);
+  // Unknown versions retain strict parity; only positively identified legacy trees transition.
+  return latestMajor !== undefined && latestMajor >= 1 && treeMajor === 0 &&
+    (opts.snapshotOracleVersion === undefined || oracleMajor === 0);
+}
+
+function integrityMetrics(out: CalcOutput): Record<string, number> {
+  const d = out.defence;
+  const o = out.offence;
+  return { life: d.life, energyShield: d.energyShield, mana: d.mana, armour: d.armour,
+    evasion: d.evasion, effectiveHitPool: d.effectiveHitPool, maxPhysHitTaken: d.maxPhysHitTaken,
+    maxEleHitTaken: d.maxEleHitTaken, hitDps: o.hitDps, totalDps: o.totalDps,
+    speed: o.speed, critChance: o.critChance };
+}
+
+function assertTransitionIntegrity(out: CalcOutput, oracle: OracleSnapshot['oracle']): void {
+  for (const [metric, value] of Object.entries(integrityMetrics(out))) {
+    expect(Number.isFinite(value), `transition integrity: ${metric}`).toBe(true);
+  }
+  expect(out.defence.life).toBeGreaterThan(0);
+  expect(out.defence.effectiveHitPool).toBeGreaterThan(0);
+  if ((oracle.CombinedDPS ?? 0) > 0) expect(out.offence.totalDps).toBeGreaterThan(0);
+}
+
+function transitionDriftPct(out: CalcOutput, oracle: OracleSnapshot['oracle']): number {
+  const expected: Record<string, number | undefined> = {
+    life: oracle.Life, energyShield: oracle.EnergyShield, mana: oracle.Mana,
+    armour: oracle.Armour, evasion: oracle.Evasion, effectiveHitPool: oracle.TotalEHP,
+    maxPhysHitTaken: oracle.PhysicalMaximumHitTaken,
+    maxEleHitTaken: Math.min(oracle.FireMaximumHitTaken!, oracle.ColdMaximumHitTaken!, oracle.LightningMaximumHitTaken!),
+    hitDps: oracle.TotalDPS, totalDps: oracle.CombinedDPS, speed: oracle.Speed, critChance: oracle.CritChance,
+  };
+  return Math.max(0, ...Object.entries(integrityMetrics(out)).map(([metric, actual]) => {
+    const value = expected[metric];
+    return Number.isFinite(value) ? Math.abs(actual - value!) / Math.max(1, Math.abs(value!)) * 100 : 0;
+  }));
+}
+
+describe('Oracle 1.0 transition gate policy', () => {
+  it.each([
+    ['poe1', '0_5', '0_5', undefined, false],
+    ['poe1', '1_0', '0_5', undefined, false],
+    ['poe1', '2_0', '3_30', '0.5', false],
+    ['poe2', '0_5', '0_5', undefined, false],
+    ['poe2', '0_5', '0_1', '0.5.0', false],
+    ['poe2', '0_5', '1_0', '1.0.0', false],
+    ['poe2', '1_0', '0_5', undefined, true],
+    ['poe2', '1_0', '0_1', '0.5.0', true],
+    ['poe2', '2_0', '0_5', 'v0.5.0', true],
+    ['poe2', '1_0', '0_5', '1.0.0', false],
+    ['poe2', '1_0', '0_5', '2_0', false],
+    ['poe2', '1_0', '1_0', undefined, false],
+    ['poe2', '1_0', '1_0', '0.5.0', false],
+    ['poe2', '1_0', '2_0', undefined, false],
+    ['poe2', 'invalid', '0_5', undefined, false],
+    ['poe2', '1_0', undefined, undefined, false],
+    ['poe2', '1_0', 'invalid', undefined, false],
+    ['poe2', '1_0', '0_5', 'invalid', false],
+  ] as const)('%s latest=%s tree=%s oracle=%s transitions=%s',
+    (game, manifestLatestTreeVersion, snapshotTreeVersion, snapshotOracleVersion, expected) => {
+      expect(isPoe2PreOracleTransition({ game, manifestLatestTreeVersion, snapshotTreeVersion,
+        snapshotOracleVersion })).toBe(expected);
+    });
+
+  it('keeps every current snapshot strict until the manifest reaches 1.0', () => {
+    if (parseMajorTreeVersion(manifest.games.poe2.latestTreeVersion) !== 0) return;
+    expect(snapshots.filter(s => s.game === 'poe1').length).toBeGreaterThanOrEqual(288);
+    expect(snapshots.filter(s => s.game === 'poe2').length).toBeGreaterThanOrEqual(182);
+    for (const snap of snapshots) {
+      expect(isPoe2PreOracleTransition({ game: snap.game,
+        manifestLatestTreeVersion: manifest.games[snap.game].latestTreeVersion,
+        snapshotOracleVersion: snap.oracleVersion })).toBe(false);
+    }
+  });
+});
 
 // Existing golden snapshots with known metric divergences. The IDs are metric-specific
 // so all other fixtures, including any new fixture, exercise the global gate.
@@ -49,8 +150,41 @@ function expectWithinPct(actual: number, expected: number, maxRelPct: number, ma
   expect(relPct).toBeLessThanOrEqual(maxRelPct);
 }
 
-describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.30 & PoE 2 0.5)', () => {
+describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
   beforeAll(registerOracleData);
+  let transitioned = 0;
+  let diverged = 0;
+  let maxDriftPct = 0;
+  afterAll(() => {
+    if (transitioned > 0) {
+      console.info(`[Oracle transition] PoE 2 legacy: ${transitioned} integrity checks; ${diverged} drift >0.5%; max drift ${maxDriftPct.toFixed(2)}%`);
+    }
+  });
+
+  it('executes legacy XML through transition integrity and measures drift without relaxing strict fixtures', () => {
+    const snap = snapshots.find(s => s.game === 'poe2')!;
+    const build = xmlToBuild(snap.xml);
+    expect(isPoe2PreOracleTransition({ game: snap.game, manifestLatestTreeVersion: '1_0',
+      snapshotTreeVersion: build.tree.treeVersion, snapshotOracleVersion: snap.oracleVersion })).toBe(true);
+    const out = calculateBuild(build);
+    assertTransitionIntegrity(out, snap.oracle);
+    expect(Number.isFinite(transitionDriftPct(out, snap.oracle))).toBe(true);
+    expect(transitionDriftPct(out, { ...snap.oracle, Life: out.defence.life * 2 })).toBeGreaterThan(0.5);
+    for (const value of [NaN, Infinity, -Infinity]) {
+      for (const key of ['life', 'energyShield', 'mana', 'armour', 'evasion',
+        'effectiveHitPool', 'maxPhysHitTaken', 'maxEleHitTaken'] as const) {
+        expect(() => assertTransitionIntegrity({ ...out, defence: { ...out.defence, [key]: value } }, snap.oracle)).toThrow();
+      }
+      for (const key of ['hitDps', 'totalDps', 'speed', 'critChance'] as const) {
+        expect(() => assertTransitionIntegrity({ ...out, offence: { ...out.offence, [key]: value } }, snap.oracle)).toThrow();
+      }
+    }
+    for (const key of ['life', 'effectiveHitPool'] as const) {
+      expect(() => assertTransitionIntegrity({ ...out, defence: { ...out.defence, [key]: 0 } }, snap.oracle)).toThrow();
+    }
+    expect(() => assertTransitionIntegrity({ ...out, offence: { ...out.offence, totalDps: 0 } },
+      { ...snap.oracle, CombinedDPS: 1 })).toThrow();
+  });
 
   it('has official LuaJIT golden snapshots loaded with unique benchmark IDs', () => {
     expect(snapshots.length).toBeGreaterThanOrEqual(432);
@@ -64,6 +198,16 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite (PoE 1 3.
       const build = xmlToBuild(snap.xml);
       const out = calculateBuild(build);
       const o = snap.oracle;
+      if (isPoe2PreOracleTransition({ game: snap.game,
+        manifestLatestTreeVersion: manifest.games[snap.game].latestTreeVersion,
+        snapshotTreeVersion: build.tree.treeVersion, snapshotOracleVersion: snap.oracleVersion })) {
+        assertTransitionIntegrity(out, o);
+        const drift = transitionDriftPct(out, o);
+        transitioned++;
+        if (drift > 0.5) diverged++;
+        maxDriftPct = Math.max(maxDriftPct, drift);
+        return;
+      }
       // These live PoB ModDB probes make Devotion and the selected Zorath ascendancy
       // observable even when their effect is not represented by the active skill's DPS.
       if (o.TimelessDevotion !== undefined || o.TimelessProjectileSpeedMore !== undefined) {
