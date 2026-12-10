@@ -41,6 +41,76 @@ import {
   type ActorModBuses,
 } from './skillActorRuntime.js';
 
+const DYNAMIC_INHERIT_SKILL_TYPE_RE = /^(?:DynamicDamageTag|InheritDamageTag)$/i;
+const DYNAMIC_INHERIT_STAT_RE =
+  /^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|CritDamageBonus.*|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)|DamageGainAs.*|.*Penetration|.*DotMultiplier|DotMultiplier|Bleed.*|Ignite.*|Poison.*)$/i;
+
+/**
+ * PoE 2 1.0 dynamic support damage-tag inheritance:
+ * Damage-dealing support gems marked with `inheritMainSkillDamageTag` (or carrying
+ * `DynamicDamageTag`/`InheritDamageTag` metadata or dual `Attack | Spell` ModFlags)
+ * dynamically specialize their modifier `flags` to match the linked active skill's
+ * `Attack` vs `Spell` damage type.
+ */
+export function resolveDynamicSupportModFlags<
+  T extends {
+    name: string;
+    flags?: number;
+    tags?: readonly import('@webpob/core').ModTag[];
+  },
+>(
+  mod: T,
+  activeIsAttack: boolean,
+  activeIsSpell: boolean,
+  supportDef?: Pick<GemDefinition, 'inheritMainSkillDamageTag' | 'tags' | 'skillTypes'>,
+): T {
+  const rawFlags = mod.flags ?? 0;
+  const hasDualBranch =
+    (rawFlags & (ModFlag.Attack | ModFlag.Spell)) === (ModFlag.Attack | ModFlag.Spell);
+  const hasInheritTag = Boolean(
+    mod.tags?.some(
+      (t) => t.type === 'SkillType' && DYNAMIC_INHERIT_SKILL_TYPE_RE.test(t.skillType),
+    ),
+  );
+  const supportInherits = Boolean(
+    supportDef?.inheritMainSkillDamageTag ||
+      supportDef?.tags?.some((t) => DYNAMIC_INHERIT_SKILL_TYPE_RE.test(t)) ||
+      supportDef?.skillTypes?.some((t) => DYNAMIC_INHERIT_SKILL_TYPE_RE.test(t)),
+  );
+
+  if (!hasDualBranch && !hasInheritTag && !supportInherits) {
+    return mod;
+  }
+
+  let nextFlags = rawFlags;
+  const shouldSpecialize =
+    hasDualBranch ||
+    hasInheritTag ||
+    (supportInherits && DYNAMIC_INHERIT_STAT_RE.test(mod.name));
+  if (shouldSpecialize) {
+    if (activeIsAttack && !activeIsSpell) {
+      nextFlags = (nextFlags & ~ModFlag.Spell) | ModFlag.Attack;
+    } else if (activeIsSpell && !activeIsAttack) {
+      nextFlags = (nextFlags & ~ModFlag.Attack) | ModFlag.Spell;
+    }
+  }
+
+  const nextTags = hasInheritTag
+    ? mod.tags?.filter(
+        (t) => !(t.type === 'SkillType' && DYNAMIC_INHERIT_SKILL_TYPE_RE.test(t.skillType)),
+      )
+    : mod.tags;
+
+  if (nextFlags === rawFlags && nextTags === mod.tags) {
+    return mod;
+  }
+  return {
+    ...mod,
+    flags: nextFlags,
+    ...(nextTags !== undefined ? { tags: nextTags } : {}),
+  };
+}
+
 export interface ActiveSkillResolutionInput {
   baseBuses: ActorModBuses;
   build: Build;
@@ -1190,6 +1260,9 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     }
 
     for (const { supEntry, def, lower, supSock, effSupLevel, effSupQuality } of bestSupports) {
+      const activeIsAttackForSup = (chosen.def.modFlags & ModFlag.Attack) !== 0;
+      const activeIsSpellForSup = (chosen.def.modFlags & ModFlag.Spell) !== 0 ||
+        (!activeIsAttackForSup && chosen.def.tags.some(t => t.toLowerCase() === 'spell'));
       supportEffectiveLevels.set(def.id, effSupLevel);
       if (build.game === 'poe1') {
         // Eclipse has a negative mana multiplier that the compact gem data can omit.
@@ -1517,7 +1590,11 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
                     other.value === cm.value && other.tags?.some((tag) =>
                       tag.type === 'SkillType' && tag.skillType === 'RequiresShield')))
               : baseAdjustedSupCmods;
-        injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, adjustedSupCmods, supSrc, {
+        const dynamicAdjustedSupCmods = build.game === 'poe2'
+          ? adjustedSupCmods.map(cm => resolveDynamicSupportModFlags(cm,
+              activeIsAttackForSup, activeIsSpellForSup, def))
+          : adjustedSupCmods;
+        injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, dynamicAdjustedSupCmods, supSrc, {
           game: build.game,
         });
         // Route skill-targeted support combat mods into groupMinionDb for minion active skills
@@ -1581,7 +1658,9 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       } else {
         routeModsToActorBuses(
           { playerDb: skillDb, enemyDb: groupEnemyDb, minionDb: groupMinionDb },
-          parseModLines(effectiveStats, supSrc),
+          parseModLines(effectiveStats, supSrc, build.game === 'poe2' ? { game: 'poe2' } : undefined).map(mod =>
+            build.game === 'poe2' ? resolveDynamicSupportModFlags(mod,
+              activeIsAttackForSup, activeIsSpellForSup, def) : mod),
           { game: build.game },
         );
       }

@@ -1,5 +1,5 @@
 import { collectSetupEquipment } from './setupCollectionRuntime.js';
-import { primeSetupConfig } from './setupConfigAndCharges.js';
+import { primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
 import { collectSetupTree } from './setupTreeCollection.js';
 /**
  * Stage 1 — CalcSetup:
@@ -1089,6 +1089,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     db.setMultiplier('EnduranceChargesMax', preMaxEndurance);
   }
   if (build.game === 'poe2') db.setCondition('GemlingQuality', db.flag('GemlingQuality'));
+  primeCombatStancesAndResources(cfg, db, auraEnemyDb);
   const auraEval = evaluateAurasAndWatchersEye({
     build: { ...build, skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary') },
     companionPresenceGroups: build.game === 'poe2' ? build.skills : undefined,

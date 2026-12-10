@@ -230,6 +230,34 @@ export const STAGE1_PREFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'Sprinting' }] }),
   },
   {
+    regex: /^While in (Blood|Sand|Ready) Stance,\s*/i,
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `${capFirst(m[1]!)}Stance` }] }),
+  },
+  {
+    regex: /^While not Surrounded,\s*/i,
+    apply: () => ({ tags: [{ type: 'Condition', var: 'Surrounded', neg: true }] }),
+  },
+  {
+    regex: /^While Surrounded,\s*/i,
+    apply: () => ({ tags: [{ type: 'Condition', var: 'Surrounded' }] }),
+  },
+  {
+    regex: /^While in Stealth,\s*/i,
+    apply: () => ({ tags: [{ type: 'Condition', var: 'InStealth' }] }),
+  },
+  {
+    regex: /^While not at Maximum Rage,\s*/i,
+    apply: () => ({ tags: [{ type: 'Condition', var: 'HaveMaximumRage', neg: true }] }),
+  },
+  {
+    regex: /^While at Maximum Rage,\s*/i,
+    apply: () => ({ tags: [{ type: 'Condition', var: 'HaveMaximumRage' }] }),
+  },
+  {
+    regex: /^While you have (Valour|Glory|Darkness),\s*/i,
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `Has${capFirst(m[1]!)}` }] }),
+  },
+  {
     regex: /^While (Leeching|Channelling|Stationary|Moving|Focused|Focussed|Shapeshifted|Fortified|Phasing|Elusive),\s*/i,
     apply: (m) => {
       const k = m[1]!.toLowerCase();
@@ -826,6 +854,12 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
       tags: [{ type: 'PerStat', stat: 'Rage', div: Number(m[1]) }],
     }),
   },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:for every|for each|per)\s+(\d+)\s+(Valour|Glory|Darkness)$/i,
+    apply: (m) => ({
+      tags: [{ type: 'PerStat', stat: capFirst(m[2]!), div: Number(m[1]) }],
+    }),
+  },
 
   // --- Multipliers ---
   {
@@ -853,6 +887,10 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
   {
     regex: /(?:\s*,\s*|\s+)per\s+Rage(?:\s+while you are not losing Rage)?$/i,
     apply: () => ({ tags: [{ type: 'Multiplier', var: 'Rage' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)per\s+(Valour|Glory|Darkness)$/i,
+    apply: (m) => ({ tags: [{ type: 'Multiplier', var: capFirst(m[1]!) }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)(?:for each|per)\s+(?:Equipped\s+)?Corrupted\s+Item(?:\s+Equipped)?$/i,
@@ -1293,6 +1331,10 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: (m) => ({ tags: [{ type: 'Condition', var: `AtMax${capFirst(m[1]!)}Charges` }] }),
   },
   {
+    regex: /(?:\s*,\s*|\s+)while\s+not\s+at\s+Maximum\s+Rage$/i,
+    apply: () => ({ tags: [{ type: 'Condition', var: 'HaveMaximumRage', neg: true }] }),
+  },
+  {
     regex: /(?:\s*,\s*|\s+)while\s+at\s+Maximum\s+Rage$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'HaveMaximumRage' }] }),
   },
@@ -1301,7 +1343,7 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'HaveMaximumFortification' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)while\s+in\s+(Blood|Sand)\s+Stance$/i,
+    regex: /(?:\s*,\s*|\s+)while\s+in\s+(Blood|Sand|Ready)\s+Stance$/i,
     apply: (m) => ({ tags: [{ type: 'Condition', var: `${capFirst(m[1]!)}Stance` }] }),
   },
   {
@@ -1502,8 +1544,20 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'CompanionInPresence' }] }),
   },
   {
+    regex: /(?:\s*,\s*|\s+)while\s+not\s+Surrounded$/i,
+    apply: () => ({ tags: [{ type: 'Condition', var: 'Surrounded', neg: true }] }),
+  },
+  {
     regex: /(?:\s*,\s*|\s+)while\s+Surrounded$/i,
     apply: () => ({ tags: [{ type: 'Condition', var: 'Surrounded' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)(?:while\s+in\s+Stealth|from\s+Stealth)$/i,
+    apply: () => ({ tags: [{ type: 'Condition', var: 'InStealth' }] }),
+  },
+  {
+    regex: /(?:\s*,\s*|\s+)while\s+you\s+have\s+(Valour|Glory|Darkness)$/i,
+    apply: (m) => ({ tags: [{ type: 'Condition', var: `Has${capFirst(m[1]!)}` }] }),
   },
   {
     regex: /(?:\s*,\s*|\s+)if\s+you\s+haven't\s+been\s+(Stunned|Frozen|Chilled|Ignited|Shocked|Bleeding|Poisoned)\s+Recently$/i,
