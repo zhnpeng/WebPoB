@@ -72,6 +72,47 @@ export function isPoE2JewelItem(item: Item | undefined | null): boolean {
   );
 }
 
+const POE2_ZAROKH_GIFT_LINE_RE =
+  /^(?:Allocates|配置|涂油\s*[:：]|塗油\s*[:：]|已涂油|已塗油)\s*(?:Zarokh['’]?s\s+Gift|扎洛卡之[赠贈])|(?:Zarokh['’]?s\s+Gift|扎洛卡之[赠贈])\s*[:：]\s*(?:涂油|塗油)$/i;
+
+function itemGrantsPoe2ZarokhGift(item: Item | undefined): boolean {
+  if (!item) return false;
+  const lines = [
+    ...item.implicits,
+    ...item.explicits,
+    ...(item.rawText ? item.rawText.split(/\r?\n/) : []),
+  ];
+  for (const raw of lines) {
+    const plain = raw.replace(/\{[^}]+\}/g, '').trim();
+    if (plain && POE2_ZAROKH_GIFT_LINE_RE.test(plain)) return true;
+  }
+  return false;
+}
+
+function isPoe2ZarokhGiftActiveInBuild(
+  build: Build,
+  tree: PassiveTreeData,
+  activeNodeSet: ReadonlySet<number>,
+): boolean {
+  if (activeNodeSet.has(11184)) return true;
+  const inactiveSlots =
+    build.activeWeaponSet === 2
+      ? new Set(['Weapon 1', 'Weapon 1 Swap'])
+      : new Set(['Weapon 2', 'Weapon 2 Swap']);
+  for (const [slot, itemId] of Object.entries(build.equipped ?? {})) {
+    if (!itemId || inactiveSlots.has(slot)) continue;
+    if (itemGrantsPoe2ZarokhGift(build.items[itemId])) return true;
+  }
+  const socketed = build.tree.socketedJewels ?? {};
+  for (const id of [...activeNodeSet].sort((a, b) => a - b)) {
+    if (id === 11184 || id === 3367 || id === 17788) continue;
+    if (tree.nodes[id]?.kind !== 'jewel') continue;
+    const jewel = build.items[socketed[id] ?? ''];
+    if (itemGrantsPoe2ZarokhGift(jewel)) return true;
+  }
+  return false;
+}
+
 /**
  * Returns the ordered list of allocated or occupied PoE 2 passive tree jewel sockets
  * (respecting active Weapon Set 1/2 passive allocations, EN / `zh-CN` / `zh-TW`).
@@ -88,10 +129,14 @@ export function listPoe2JewelSocketEntries(
       ? build.tree.weaponSet2NodeIds
       : build.tree.weaponSet1NodeIds),
   ]);
+  const zarokhActive = isPoe2ZarokhGiftActiveInBuild(build, tree, activeNodeSet);
 
   const poe2SocketIds = new Set<number>();
   for (const id of activeNodeSet) {
     if (tree.nodes[id]?.kind === 'jewel' || id === 17788 || id === 11184) poe2SocketIds.add(id);
+  }
+  if (zarokhActive) {
+    poe2SocketIds.add(11184);
   }
   for (const idStr of Object.keys(socketed)) {
     const id = Number(idStr);
@@ -141,7 +186,14 @@ export function listPoe2JewelSocketEntries(
       ...(isSinister ? { sinisterOnlyNonUnique: true } : {}),
       ...(sinisterIndex >= 0 ? { parentSocketId: voicesParent } : {}),
       ...(isBasicOnly ? { basicJewelOnly: true } : {}),
-      allocated: sinisterIndex >= 0 ? sinisterActive : activeNodeSet.has(id),
+      allocated:
+        sinisterIndex >= 0
+          ? sinisterActive
+          : id === 11184
+            ? zarokhActive
+            : id === 3367
+              ? zarokhActive && !socketed[11184]
+              : activeNodeSet.has(id),
       maxClusterSize: null,
       item,
     });

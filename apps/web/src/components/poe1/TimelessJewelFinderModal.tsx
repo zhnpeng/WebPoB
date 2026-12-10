@@ -71,6 +71,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const [searchGuidance, setSearchGuidance] = useState('');
   const [minimumOverrideNotice, setMinimumOverrideNotice] = useState('');
   const [legacyConqueror, setLegacyConqueror] = useState('');
+  const [initialSynced, setInitialSynced] = useState(false);
   const generation = useRef(0);
   const searchController = useRef<AbortController | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -159,10 +160,14 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         lastSyncedSocketRef.current = equipped.socketNodeId;
         setScope(selected.scope);
         setFilterMode(selected.scope);
+        setInitialSynced(true);
         return;
       }
     }
-    if (!sockets.length) return;
+    if (!sockets.length) {
+      if (ready && tree) setInitialSynced(true);
+      return;
+    }
     const selected = chooseTimelessFinderSocket(sockets, socket)!;
     const socketChanged =
       lastSyncedSocketRef.current === null ||
@@ -176,6 +181,9 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
       setScope(selected.scope);
       setFilterMode(selected.scope);
       setCustomSelectedNodeIds(null);
+    }
+    if (ready && tree) {
+      setInitialSynced(true);
     }
   }, [sockets, socket, ready, tree, build, allSockets, socketNodeId, jewels]);
   const radiusNotables = useMemo(
@@ -345,6 +353,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   </div>;
   return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-2 sm:p-5" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="timeless-finder-title" data-testid="timeless-finder-modal"
+      data-initial-synced={initialSynced ? 'true' : 'false'}
       className="max-h-[95dvh] w-full min-w-0 max-w-4xl overflow-y-auto rounded-xl border border-[#343b54] bg-[#0e121c] p-3 text-zinc-200 shadow-2xl sm:p-5">
       <div className="mb-4 flex min-w-0 items-start justify-between gap-2"><h2 id="timeless-finder-title" className="min-w-0 break-words font-bold text-amber-200">{t(locale, 'timeless.title')}</h2>
         <button ref={closeRef} type="button" onClick={onClose} aria-label={uiText(locale, '关闭', 'Close', '關閉')} className={buttonClass}>×</button></div>

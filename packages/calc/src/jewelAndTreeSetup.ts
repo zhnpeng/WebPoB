@@ -681,7 +681,7 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
   const flameNotables = new Set<string>();
   const fleshNotables = new Set<string>();
 
-  const scanItemLines = (item: Item) => {
+  const scanItemLines = (item: Item, isSocketedJewel: boolean) => {
     const allLines = [...item.implicits, ...item.explicits];
     const baseClass = getClassesForGame(build.game).find(c => c.id.toLowerCase() === build.classId?.toLowerCase());
     const classNames = [build.classId, baseClass?.name.en, baseClass?.name.zh, baseClass?.name.zhTw]
@@ -735,7 +735,10 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
         continue;
       }
 
-      if (tree.game === 'poe2') {
+      if (
+        tree.game === 'poe2' &&
+        (isSocketedJewel || parseModLines([line], 'KeystoneProbe', { game: 'poe2' }).length === 0)
+      ) {
         const keystone = Object.values(tree.nodes).find(node => node.kind === 'keystone' && !node.ascendancyId && [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.trim().toLowerCase() === line.toLowerCase()));
         if (keystone && !activeTreeNodes.has(keystone.id) && !grantedNodeIds.has(keystone.id)) {
           grantedNodeIds.add(keystone.id);
@@ -756,13 +759,13 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
 
   // Scan all active equipped items
   for (const item of getActiveEquippedItemsForAnoints(build)) {
-    scanItemLines(item);
+    scanItemLines(item, false);
   }
 
   // Scan all active socketed jewels (including Voices / virtual sockets)
   const activeJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
   for (const { jewel } of activeJewels) {
-    scanItemLines(jewel);
+    scanItemLines(jewel, true);
   }
 
   // Grant any matched Forbidden Flame + Forbidden Flesh ascendancy notables once
@@ -787,6 +790,52 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
  *
  * Still excludes sockets that belong exclusively to the INACTIVE PoE 2 Weapon Set.
  */
+const ZAROKH_GIFT_ANOINT_LINE_RE =
+  /^(?:Allocates|配置|涂油\s*[:：]|塗油\s*[:：]|已涂油|已塗油)\s*(?:Zarokh['’]?s\s+Gift|扎洛卡之[赠贈])|(?:Zarokh['’]?s\s+Gift|扎洛卡之[赠贈])\s*[:：]\s*(?:涂油|塗油)$/i;
+
+function itemAllocatesPoe2ZarokhGift(item: Item | undefined): boolean {
+  if (!item) return false;
+  const rawLines = [
+    ...item.implicits,
+    ...item.explicits,
+    ...(item.rawText ? item.rawText.split(/\r?\n/) : []),
+  ];
+  for (const raw of rawLines) {
+    const plain = raw.replace(/\{[^}]+\}/g, '').trim();
+    if (!plain) continue;
+    if (ZAROKH_GIFT_ANOINT_LINE_RE.test(plain)) return true;
+    if (ZAROKH_GIFT_ANOINT_LINE_RE.test(stripPobTags(raw, 'poe2'))) return true;
+  }
+  return false;
+}
+
+function isPoe2ZarokhGiftAllocated(
+  build: Build,
+  tree: PassiveTreeData,
+  activeTreeNodes: ReadonlySet<number>,
+): boolean {
+  if (build.game !== 'poe2') return false;
+  if (activeTreeNodes.has(11184)) return true;
+  for (const item of getActiveEquippedItemsForAnoints(build)) {
+    if (itemAllocatesPoe2ZarokhGift(item)) return true;
+  }
+  const socketed = build.tree.socketedJewels;
+  if (!socketed) return false;
+  const activeRegularJewels: Array<{ nodeId: number; jewel: Item }> = [];
+  for (const [nodeIdStr, itemId] of Object.entries(socketed)) {
+    const nodeId = Number(nodeIdStr);
+    if (!Number.isFinite(nodeId) || nodeId <= 0 || nodeId === 11184 || nodeId === 3367 || nodeId === 17788) continue;
+    if (tree.nodes[nodeId] && !activeTreeNodes.has(nodeId)) continue;
+    if (!tree.nodes[nodeId]) continue;
+    const jewel = build.items[itemId];
+    if (jewel) activeRegularJewels.push({ nodeId, jewel });
+  }
+  for (const { jewel } of filterPoe2LimitedJewels(activeRegularJewels)) {
+    if (itemAllocatesPoe2ZarokhGift(jewel)) return true;
+  }
+  return false;
+}
+
 export function resolveActiveSocketedJewels(
   build: Build,
   _tree: PassiveTreeData,
@@ -794,6 +843,9 @@ export function resolveActiveSocketedJewels(
 ): ActiveSocketedJewel[] {
   const socketed = build.tree.socketedJewels;
   if (!socketed) return [];
+
+  const zarokhAllocated =
+    build.game === 'poe2' && isPoe2ZarokhGiftAllocated(build, _tree, activeTreeNodes);
 
   const inactiveWeaponSetNodes = new Set<number>();
   if (build.game === 'poe2') {
@@ -830,7 +882,7 @@ export function resolveActiveSocketedJewels(
       (nodeId >= 65536 || POE1_EXPANSION_SOCKETS[nodeId]?.parentSocketId !== undefined);
     const treeNode = _tree.nodes[nodeId];
     if (treeNode) {
-      if (!activeTreeNodes.has(nodeId)) {
+      if (!activeTreeNodes.has(nodeId) && !(build.game === 'poe2' && nodeId === 11184 && zarokhAllocated)) {
         continue;
       }
       if ((treeNode.kind !== 'jewel' || isNestedPoe1ExpansionSocket) && isHistoricTimelessJewel(jewel, build.game)) {
@@ -987,7 +1039,7 @@ export function resolveActiveSocketedJewels(
     const allowedVoicesIds = new Set<number>(voicesOrder.slice(0, voicesCount));
     const occupiedAllowedVoices = limited.filter((e) => allowedVoicesIds.has(e.nodeId)).length;
     let fallbackVirtualVoicesBudget = Math.max(0, voicesCount - occupiedAllowedVoices);
-    let zarokhBudget = activeTreeNodes.has(11184) ? 1 : 0;
+    let zarokhBudget = zarokhAllocated ? 1 : 0;
     const hasExplicitZarokh11184 = zarokhBudget > 0 && limited.some((e) => e.nodeId === 11184);
     return limited.filter(entry => {
       if (!isSinister(entry.nodeId)) return true;
@@ -2041,6 +2093,9 @@ export function evaluateRadiusAndDistanceJewels(
     // In PoE 1 (`Classes/PassiveTree.lua`), Cluster Jewel expansion sub-sockets (`Medium Jewel Socket`
     // and `Small Jewel Socket`) have no passive tree radius (`nodesInRadius == nil`).
     if (!socketNode) continue;
+    if (tree.game === 'poe2' && (isPoe2SinisterSocketJewel(jewel) || nodeId === 11184 || nodeId === 17788)) {
+      continue;
+    }
     if (tree.game === 'poe1') {
       const sockName = socketNode.name?.en?.trim().toLowerCase();
       if (sockName === 'medium jewel socket' || sockName === 'small jewel socket') {
