@@ -3,6 +3,15 @@ import { getBaseItemStats } from './baseItems.js';
 import { applyLocaleOverlayToUniques } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
+export interface CompactUniqueVariant {
+  id: string;
+  en: string;
+  zh?: string;
+  zhTw?: string;
+  i?: string[];
+  e: string[];
+}
+
 export interface CompactUniqueEntry {
   en: string;
   zh?: string;
@@ -13,6 +22,9 @@ export interface CompactUniqueEntry {
   s: string;
   i?: string[];
   e: string[];
+  limit?: number;
+  corrupted?: boolean;
+  variants?: CompactUniqueVariant[];
 }
 
 export interface CompactUniquesPayload {
@@ -188,14 +200,36 @@ export function instantiateUniqueItem(
   game: GameId,
   entry: CompactUniqueEntry,
   quality = 20,
+  variantId?: string,
 ): Item {
   const slotType = (entry.s === 'Jewel' ? 'Any' : entry.s) as EquipmentSlotId | 'Any';
-  const implicits = entry.i ?? [];
-  const explicits = entry.e ?? [];
+  const matchedVariant =
+    variantId && entry.variants
+      ? entry.variants.find((v) => v.id.toLowerCase() === variantId.toLowerCase())
+      : undefined;
+  const implicits = matchedVariant?.i ?? entry.i ?? [];
+  const explicits = matchedVariant?.e ?? entry.e ?? [];
   const base = getBaseItemStats(entry.b, 0, game);
+  const rawMetaLines: string[] = [];
+  if (typeof entry.limit === 'number' && entry.limit > 0) {
+    rawMetaLines.push(`Limited to: ${entry.limit}`);
+  }
+  const rawText =
+    rawMetaLines.length > 0 || entry.corrupted
+      ? [
+          'Rarity: UNIQUE',
+          entry.en,
+          entry.b,
+          ...rawMetaLines,
+          `Implicits: ${implicits.length}`,
+          ...implicits,
+          ...explicits,
+          ...(entry.corrupted ? ['Corrupted'] : []),
+        ].join('\n')
+      : undefined;
 
   return {
-    id: `uniq_${game}_${entry.en.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now()}`,
+    id: `uniq_${game}_${entry.en.toLowerCase().replace(/[^a-z0-9]+/g, '_')}${matchedVariant ? `_${matchedVariant.id.toLowerCase()}` : ''}_${Date.now()}`,
     name: entry.en,
     nameZh: entry.zh,
     nameZhTw: entry.zhTw,
@@ -209,6 +243,8 @@ export function instantiateUniqueItem(
     weaponStats: base?.weapon ? { ...base.weapon } : undefined,
     implicits,
     explicits,
+    ...(entry.corrupted ? { corrupted: true } : {}),
+    ...(rawText ? { rawText } : {}),
     localStatsPrecomputed: false,
   };
 }
