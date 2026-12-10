@@ -168,9 +168,9 @@ function isJumpAuthorizedNode(
   }
 
   // 2. PoE 2 Oracle ascendancy: Entwined Realities (Medium Radius of any allocated Keystone)
-  if (target.kind !== 'keystone' && hasEntwinedRealitiesAllocated(build, tree, socketPool)) {
+  if (target.kind !== 'keystone' && hasEntwinedRealitiesAllocated(build, tree, effective)) {
     const mediumRadius = getJewelRadiusPx('Medium', 'poe2', tree.version);
-    for (const id of socketPool) {
+    for (const id of effective) {
       const ks = tree.nodes[id];
       if (!ks || ks.kind !== 'keystone' || ks.ascendancyId) continue;
       if (Math.hypot(target.x - ks.x, target.y - ks.y) <= mediumRadius) {
@@ -180,7 +180,7 @@ function isJumpAuthorizedNode(
   }
 
   // 3. PoE 2 Oracle ascendancy: The Unseen Path (isolated/unseen main-tree nodes with no graph path)
-  if (options?.graphUnreachable && target.kind !== 'keystone' && hasTheUnseenPathAllocated(build, tree, socketPool)) {
+  if (options?.graphUnreachable && target.kind !== 'keystone' && hasTheUnseenPathAllocated(build, tree, effective)) {
     return true;
   }
 
