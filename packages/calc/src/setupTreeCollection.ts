@@ -50,6 +50,7 @@ import {
 import {
   collectAllocatedAnointNodes,
   evaluateRadiusAndDistanceJewels,
+  getSocketJewelEffectPct,
   prunePoe2OrphanAllocations,
   resolveActiveSocketedJewels,
   getJewelRadiusPx,
@@ -349,16 +350,8 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     if (build.game === 'poe1' && /split personality/i.test(jewel.name)) {
       return { nodeId, jewel };
     }
-    let socketEffectPct = 0;
     const sockNode = tree.nodes[nodeId];
-    if (sockNode) {
-      for (const st of sockNode.stats ?? []) {
-        const mSockEff = st.match(
-          /^(\d+)% increased Effect of (?:the )?Socketed Jewel$/i,
-        );
-        if (mSockEff) socketEffectPct += Number(mSockEff[1]);
-      }
-    }
+    const socketEffectPct = getSocketJewelEffectPct(sockNode);
     const scaled = scaleJewelModLines(jewel, allJewelItems, build.game, socketEffectPct);
     if (
       scaled.scale.globalScale === 1 &&
@@ -916,16 +909,8 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   );
   for (const { nodeId, jewel } of activeSocketedJewels) {
     const src = `Jewel (${nodeId}): ${jewel.name}`;
-    let socketEffectPct = 0;
     const sockNode = tree.nodes[nodeId];
-    if (sockNode) {
-      for (const st of sockNode.stats ?? []) {
-        const mSockEff = st.match(
-          /^(\d+)% increased Effect of (?:the )?Socketed Jewel$/i,
-        );
-        if (mSockEff) socketEffectPct += Number(mSockEff[1]);
-      }
-    }
+    const socketEffectPct = getSocketJewelEffectPct(sockNode);
     const scaled = scaleJewelModLines(jewel, allJewelItems, build.game, socketEffectPct);
     const isGrandSpectrumLine = (l: string): boolean =>
       build.game === 'poe2' && /\bper\s+(?:socketed\s+)?Grand\s+Spectrum$/i.test(l.replace(/\{[^}]*\}/g, '').trim());

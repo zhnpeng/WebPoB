@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { resolveGemPresetTarget, type SkillGroupGemPreset } from '../utils/gemEngravingModel';
 import { resolveSkillGemQualityBadge } from '../utils/skillGemQuality';
 import {
   ArrowLeftRight,
@@ -1085,31 +1086,12 @@ export function SkillsTab() {
     return { fullDps, rows };
   }, [calc]);
 
-  const applyGemPreset = (groupId: string, preset: GemPreset) => {
+  const applyGemPreset = (groupId: string, preset: SkillGroupGemPreset) => {
     const target = build.skills.find((g) => g.id === groupId);
     if (!target) return;
     for (const gemInst of target.gems) {
       const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
-      const isActive = def?.category === 'active';
-      const isAwakened = Boolean(
-        def?.category === 'support' &&
-          build.game === 'poe1' &&
-          (def.tags.some((tag) => tag.toLowerCase() === 'awakened') || /^Awakened\s+/i.test(def.name.en)),
-      );
-      const maxNormalSupLv = build.game === 'poe2' ? 1 : isAwakened ? 5 : 20;
-      if (preset === '20/20') {
-        updateGem(groupId, gemInst.instanceId, {
-          level: isActive ? 20 : maxNormalSupLv,
-          quality: 20,
-        });
-      } else if (preset === '21/20' || preset === '21/23') {
-        updateGem(groupId, gemInst.instanceId, {
-          level: isActive ? 21 : maxNormalSupLv,
-          quality: preset === '21/23' ? 23 : 20,
-        });
-      } else {
-        updateGem(groupId, gemInst.instanceId, { quality: 0 });
-      }
+      updateGem(groupId, gemInst.instanceId, resolveGemPresetTarget(def, build.game, preset));
     }
   };
 

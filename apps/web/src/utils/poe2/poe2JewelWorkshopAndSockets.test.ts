@@ -306,5 +306,37 @@ describe('PoE 2 workshop interactions', () => {
       expect(zarokhEntry?.allocated).toBe(true);
       expect(zarokhEntry?.sinisterOnlyNonUnique).toBe(true);
     }
+
+    // Weapon-set gating: Set 1 uses Weapon 1 + Weapon 2 (never Swap); Set 2 uses Weapon 1 Swap + Weapon 2 Swap.
+    const weaponItem = {
+      id: 'wep',
+      name: 'Anointed Sceptre',
+      baseName: 'Shrine Sceptre',
+      rarity: 'RARE' as const,
+      slotType: 'Weapon 1' as const,
+      quality: 0,
+      implicits: ["{enchant}Allocates Zarokh's Gift"],
+      explicits: [],
+    };
+    const cases: Array<['Weapon 1' | 'Weapon 2' | 'Weapon 1 Swap' | 'Weapon 2 Swap', 1 | 2, boolean]> = [
+      ['Weapon 1', 1, true],
+      ['Weapon 2', 1, true],
+      ['Weapon 1 Swap', 1, false],
+      ['Weapon 2 Swap', 1, false],
+      ['Weapon 1', 2, false],
+      ['Weapon 2', 2, false],
+      ['Weapon 1 Swap', 2, true],
+      ['Weapon 2 Swap', 2, true],
+    ];
+    for (const [slot, activeWeaponSet, expectedActive] of cases) {
+      const wsBuild = {
+        ...build,
+        activeWeaponSet,
+        items: { ...build.items, wep: { ...weaponItem, slotType: slot } },
+        equipped: { [slot]: 'wep' },
+      };
+      const entry = listPoe2JewelSocketEntries(wsBuild, treeWithZarokh, 'en').find((e) => e.nodeId === 11184);
+      expect(Boolean(entry?.allocated)).toBe(expectedActive);
+    }
   });
 });

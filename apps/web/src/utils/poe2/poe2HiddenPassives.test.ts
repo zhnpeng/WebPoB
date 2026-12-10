@@ -9,7 +9,7 @@ import {
 } from '@webpob/data';
 import { resolveActiveTreeReachability } from '../../../../../packages/calc/src/alternateClassStart';
 import { collectSetupTree, resolveActiveTreeNodes } from '../../../../../packages/calc/src/setupTreeCollection';
-import { canAllocateDisconnectedNode } from '../passiveJumpAlloc';
+import { canAllocateDisconnectedNode, pruneInvalidJumpNodes } from '../passiveJumpAlloc';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { isPassiveNodeUnlockedForDisplay } from '../../components/PassiveTreeCanvas';
 
@@ -248,5 +248,77 @@ describe('Floating notables UI and calc integration', () => {
     const dependencies = preview.slice(preview.lastIndexOf('}, ['));
     expect(dependencies).toContain('previewUnlockNodeId,');
     expect(dependencies).not.toMatch(/\b(?:hoveredNodeId|mobileInspectedNodeId),/);
+  });
+
+  it('cascade-prunes constrained notables (e.g. #42078 The Hollowkeeper) when an indirect prerequisite is refunded in shared or weapon-set modes', () => {
+    const tree = hydrateCompactTree(payload);
+    registerTreeData(tree);
+    const sharedPath = [
+      50459, 56651, 38143, 43746, 16460, 24825, 29479, 50469, 32701, 26598, 14658,
+      12253, 32183, 49996, 33463, 58593, 26556, 59657, 18314, 60239, 49356, 42078,
+    ];
+
+    // 1. Direct shared refund of 60239 disconnects prerequisite 49356 -> must cascade-prune 42078 too
+    const removedShared = removePassiveNodeWithWeaponSets(
+      tree,
+      { allocatedNodeIds: sharedPath, weaponSet1NodeIds: [], weaponSet2NodeIds: [] },
+      50459,
+      60239,
+      'shared',
+    );
+    expect(removedShared.allocatedNodeIds).toContain(59657);
+    expect(removedShared.allocatedNodeIds).not.toContain(60239);
+    expect(removedShared.allocatedNodeIds).not.toContain(49356);
+    expect(removedShared.allocatedNodeIds).not.toContain(42078);
+
+    // 2. Jump pruner must also refuse to retain 42078 via 59657 once prerequisite 49356 is gone
+    const prevBuild = {
+      ...createEmptyBuild('poe2'),
+      classId: 'Ranger',
+      ascendancyId: '',
+      tree: {
+        ...createEmptyBuild('poe2').tree,
+        treeVersion: '0_5',
+        allocatedNodeIds: sharedPath,
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+      },
+    };
+    const staleNextBuild = {
+      ...prevBuild,
+      tree: {
+        ...prevBuild.tree,
+        allocatedNodeIds: sharedPath.filter((id) => id !== 60239 && id !== 49356),
+      },
+    };
+    const prunedJump = pruneInvalidJumpNodes(prevBuild, staleNextBuild, tree, [50459]);
+    expect(prunedJump.allocatedNodeIds).toContain(59657);
+    expect(prunedJump.allocatedNodeIds).not.toContain(42078);
+
+    // 3. Weapon-set variant A: refunding 60239 in set1 cascades 49356 -> 42078 in set1
+    const baseShared = sharedPath.filter((id) => id !== 60239 && id !== 49356 && id !== 42078);
+    const removedWs1 = removePassiveNodeWithWeaponSets(
+      tree,
+      { allocatedNodeIds: baseShared, weaponSet1NodeIds: [60239, 49356, 42078], weaponSet2NodeIds: [] },
+      50459,
+      60239,
+      'set1',
+    );
+    expect(removedWs1.weaponSet1NodeIds).toEqual([]);
+
+    // 4. Weapon-set variant B: refunding shared 60239 cascades into set1 prerequisite 49356 and set1 notable 42078
+    const removedSharedIntoWs1 = removePassiveNodeWithWeaponSets(
+      tree,
+      {
+        allocatedNodeIds: [...baseShared, 60239],
+        weaponSet1NodeIds: [49356, 42078],
+        weaponSet2NodeIds: [],
+      },
+      50459,
+      60239,
+      'shared',
+    );
+    expect(removedSharedIntoWs1.allocatedNodeIds).not.toContain(60239);
+    expect(removedSharedIntoWs1.weaponSet1NodeIds).toEqual([]);
   });
 });

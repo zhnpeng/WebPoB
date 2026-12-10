@@ -296,4 +296,25 @@ describe('localized catalyst quality and rune clipboard regression', () => {
       expect(parseItemText(formatItemToPobText(item, game), undefined, game)!.explicits).toEqual([scaled, mod]);
     }
   });
+
+  it('infers PoE 1 Viscera organ slots accurately including Brain/Cranial, Wings, and Coagulated Essence without subtitle', () => {
+    const cases: Array<[string, 'Head' | 'Body' | 'Arm' | 'Leg']> = [
+      ['Greater Brain', 'Head'],
+      ['Cranial Husk', 'Head'],
+      ['Voltaic Apparatus', 'Head'],
+      ['Greater Bat\'s Wings', 'Body'],
+      ['Elemental Essence', 'Body'],
+      ['Solar Shield', 'Arm'],
+      ['Greater Coagulated Essence', 'Leg'],
+      ['强效大脑', 'Head'],
+    ];
+    for (const [base, expectedSlot] of cases) {
+      const parsed = parseItemText(
+        ['Item Class: Viscera', 'Rarity: Normal', base, '--------', '+30 to maximum Life'].join('\n'),
+        undefined,
+        'poe1',
+      )!;
+      expect(parsed.slotType, base).toBe(expectedSlot);
+    }
+  });
 });

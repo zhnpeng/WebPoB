@@ -8,7 +8,7 @@ import { GemEngravingPanel } from '../components/GemEngravingPanel';
 import { SkillsTab } from '../components/SkillsTab';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import { GEM_ENGRAVING_NEW_GROUP_ID, GEM_ENGRAVING_TEST_IDS as ids, type GemEngravingPanelProps } from './gemEngravingContract';
-import { buildGemDetailViewModel, groupGemsByOfficialTier, localizeWeaponRequirement, matchesEngravingSubCategory, resolveEngravingCatalogView, toRomanNumeral } from './gemEngravingModel';
+import { buildGemDetailViewModel, groupGemsByOfficialTier, localizeWeaponRequirement, matchesEngravingSubCategory, resolveEngravingCatalogView, resolveGemPresetTarget, toRomanNumeral } from './gemEngravingModel';
 
 // Follow the existing SkillsTab lifecycle harness: execute component handlers and
 // dependency-aware effects in Node without replacing the real search/model code.
@@ -529,5 +529,48 @@ describe('GemEngravingPanel interactions', () => {
     expect(text(byId(ids.detailStats))).toContain('25%');
     expect(text(byId(ids.detailStats))).not.toMatch(/[a-z]/i);
     expect(text(byId(ids.detailQualityToggle))).toContain('品质');
+  });
+
+  it('respects exceptional, awakened exceptional, low-max-level, and PoE 2 support caps in skill-group presets', () => {
+    const rawPoe1 = JSON.parse(
+      readFileSync(new URL('../../public/data/poe1-gems.json', import.meta.url), 'utf8'),
+    ) as CompactGemsPayload;
+    const byEn = (name: string): GemDefinition => {
+      const entry = rawPoe1.gems.find((g) => g.en === name);
+      expect(entry, `missing PoE 1 gem ${name}`).toBeDefined();
+      return gem(entry!.en, {
+        id: entry!.id,
+        game: 'poe1',
+        name: { en: entry!.en, zh: entry!.zh ?? entry!.en },
+        category: entry!.cat,
+        color: entry!.color,
+        tags: entry!.tags,
+      });
+    };
+
+    for (const name of ['Empower', 'Enhance', 'Enlighten', 'Greater Spell Echo']) {
+      const def = byEn(name);
+      expect(resolveGemPresetTarget(def, 'poe1', '20/20')).toEqual({ level: 3, quality: 20 });
+      expect(resolveGemPresetTarget(def, 'poe1', '21/20')).toEqual({ level: 3, quality: 20 });
+      expect(resolveGemPresetTarget(def, 'poe1', '21/23')).toEqual({ level: 3, quality: 23 });
+    }
+    for (const name of ['Awakened Empower', 'Awakened Enhance', 'Awakened Enlighten']) {
+      const def = byEn(name);
+      expect(resolveGemPresetTarget(def, 'poe1', '20/20')).toEqual({ level: 4, quality: 20 });
+      expect(resolveGemPresetTarget(def, 'poe1', '21/20')).toEqual({ level: 4, quality: 20 });
+      expect(resolveGemPresetTarget(def, 'poe1', '21/23')).toEqual({ level: 4, quality: 23 });
+    }
+    expect(resolveGemPresetTarget(byEn('Awakened Spell Echo'), 'poe1', '21/23')).toEqual({ level: 5, quality: 23 });
+    expect(resolveGemPresetTarget(byEn('Disempower'), 'poe1', '21/23')).toEqual({ level: 1, quality: 23 });
+    expect(resolveGemPresetTarget(byEn('Blood and Sand'), 'poe1', '20/20')).toEqual({ level: 6, quality: 20 });
+    expect(resolveGemPresetTarget(byEn('Blood and Sand'), 'poe1', '21/23')).toEqual({ level: 7, quality: 23 });
+    expect(resolveGemPresetTarget(byEn('Portal'), 'poe1', '21/23')).toEqual({ level: 1, quality: 23 });
+    expect(resolveGemPresetTarget(byEn('Arc'), 'poe1', '21/23')).toEqual({ level: 21, quality: 23 });
+    expect(resolveGemPresetTarget(byEn('Spell Echo'), 'poe1', '21/23')).toEqual({ level: 20, quality: 23 });
+    expect(resolveGemPresetTarget(gem('PoE 2 Support', { game: 'poe2', category: 'support' }), 'poe2', '21/23')).toEqual({
+      level: 1,
+      quality: 23,
+    });
+    expect(resolveGemPresetTarget(byEn('Empower'), 'poe1', 'q0')).toEqual({ quality: 0 });
   });
 });

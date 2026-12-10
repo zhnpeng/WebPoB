@@ -114,16 +114,32 @@ describe('The Adorned and socket effect scaling', () => {
   it('does not scale upgraded passive effect percentages', () => {
     expect(scaleStatLineNumeric('Upgraded Small Passive Skills in Radius: 25% increased Effect', 2)).toBe('Upgraded Small Passive Skills in Radius: 25% increased Effect');
   });
-  it.each(['UNIQUE', 'RARE', 'MAGIC'] as const)('restricts Crystalline Phylactery (%s) and doubles supported socket-effect basic jewels', rarity => {
+  it.each(['UNIQUE', 'RARE', 'MAGIC'] as const)('restricts Crystalline Phylactery (%s) and doubles supported socket-effect basic jewels with real wording', rarity => {
     const f = fixture([jewel('Synthetic', ['+10 to maximum Life'], { rarity }), adorned]);
     const socket = f.tree.nodes[100]!;
-    delete f.tree.nodes[100]; f.tree.nodes[17788] = { ...socket, id: 17788, stats: ['100% increased Effect of the Socketed Jewel'] };
+    delete f.tree.nodes[100];
+    f.tree.nodes[17788] = {
+      ...socket,
+      id: 17788,
+      stats: [
+        'Can Socket a non-Unique Basic Jewel into the Phylactery',
+        '100% increased Effect of bonuses gained from Socketed Jewel',
+      ],
+    };
     f.build.tree.socketedJewels![17788] = 'jewel-0'; delete f.build.tree.socketedJewels![100];
     f.active.delete(100); f.active.add(17788);
     f.build.tree.allocatedNodeIds = [...f.active];
     const entry = f.sockets().find(e => e.nodeId === 17788);
     if (rarity === 'UNIQUE') expect(entry).toBeUndefined();
-    else expect(scaleJewelModLines(entry!.jewel, f.sockets().map(e => e.jewel), 'poe2').explicits).toEqual(['+20 to maximum Life']);
+    else {
+      expect(scaleJewelModLines(entry!.jewel, f.sockets().map(e => e.jewel), 'poe2').explicits).toEqual(['+20 to maximum Life']);
+      registerTreeData(f.tree);
+      const baseSetup = collectSetupTree({
+        build: { ...f.build, tree: { ...f.build.tree, socketedJewels: {} } },
+      });
+      const setup = collectSetupTree({ build: f.build });
+      expect(setup.db.sum('BASE', 'Life') - baseSetup.db.sum('BASE', 'Life')).toBe(20);
+    }
   });
   it('rejects non-unique Time-Lost in Crystalline Phylactery', () => {
     const f = fixture([jewel('Synthetic', [], { rarity: 'RARE', baseName: 'Time-Lost Ruby' })]);
@@ -487,5 +503,52 @@ describe("PoE 2 Zarokh's Gift (#11184) anoint & Megalomaniac socket activation",
       items: { fc },
     });
     expect(jewelRes.offence.critMultiplier).toBe(360);
+  });
+
+  it("prevents a Time-Lost rare in no-radius Zarokh's Gift (#11184) from contaminating notableEffectByNodeId for overlapping radius jewels", () => {
+    const f = fixture([], [
+      node(1, 0, { kind: 'start', classStartId: 'Witch', adjacent: [10, 100] }),
+      node(10, 200, { kind: 'notable', stats: ['+10 to Strength'], adjacent: [1] }),
+      node(100, 100, { kind: 'jewel', adjacent: [1] }),
+      node(11184, 1500, {
+        kind: 'notable',
+        name: { en: "Zarokh's Gift", zh: '扎洛卡之赠' },
+        stats: ['Sinister Jewel Socket'],
+        adjacent: [],
+      }),
+    ]);
+    f.tree.classStartNodeIds = { Witch: 1 };
+    const regularRadiusJewel = jewel('Regular Radius', ['Notable Passive Skills in Radius also grant 10% increased Spell Damage'], {
+      id: 'reg',
+      rarity: 'RARE',
+      baseName: 'Time-Lost Sapphire',
+      rawText: 'Radius: Small',
+    });
+    const zarokhTimeLost = jewel('Zarokh Boost', ['50% increased Effect of Notable Passive Skills in Radius'], {
+      id: 'zboost',
+      rarity: 'RARE',
+      baseName: 'Time-Lost Ruby',
+      rawText: 'Radius: Large',
+    });
+    const amulet: Item = {
+      id: 'amulet',
+      name: 'Solar Amulet',
+      baseName: 'Solar Amulet',
+      rarity: 'RARE',
+      slotType: 'Amulet',
+      quality: 0,
+      implicits: ["{enchant}Allocates Zarokh's Gift"],
+      explicits: [],
+    };
+    f.build.items = { reg: regularRadiusJewel, zboost: zarokhTimeLost, amulet };
+    f.build.equipped = { Amulet: 'amulet' };
+    f.build.tree.allocatedNodeIds = [1, 10, 100];
+    f.build.tree.socketedJewels = { 100: 'reg', 11184: 'zboost' };
+    registerTreeData(f.tree);
+
+    const setup = collectSetupTree({ build: f.build });
+    // Regular radius jewel grants 10% Spell Damage on notable #10; #11184's 50% notable-effect pre-pass
+    // MUST be suppressed so the bonus remains 10% (not 15%).
+    expect(setup.db.sum('INC', 'Damage', ModFlag.Spell)).toBe(10);
   });
 });

@@ -1015,4 +1015,31 @@ describe('fetchWeGamePoe2Build retry & bounded concurrency (WG_COMM_ERR_SEND)', 
     ).rejects.toThrow(/WG_COMM_ERR_SEND.*已自动重试 3 次/);
     expect(attempts).toBe(3);
   });
+
+  it('preserves jewel corruptedMods and implicitMods without duplicating mirrored mod_descriptions', () => {
+    const build = parseWeGamePoe2Build({
+      jewels: {
+        jewel_data: [
+          {
+            jewel: {
+              id: 'jewelcorrupt01',
+              name: 'Ruby',
+              display_name: 'Example Jewel',
+              rarity: 1,
+              corruptedMods: ['+1% to all Elemental Resistances'],
+              implicitMods: ['+10 to maximum Life', 'Corrupted'],
+              mod_descriptions: [
+                { type: 0, values: ['+1% to all Elemental Resistances', '12% increased Fire Damage'] },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    const jewel = Object.values(build.items).find((item) => item.name === 'Example Jewel');
+    expect(jewel).toBeDefined();
+    expect(jewel?.corrupted).toBe(true);
+    expect(jewel?.implicits).toEqual(['+1% to all Elemental Resistances', '+10 to maximum Life']);
+    expect(jewel?.explicits).toEqual(['12% increased Fire Damage']);
+  });
 });
