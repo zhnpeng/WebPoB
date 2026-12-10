@@ -21,6 +21,7 @@ import {
   type PassiveTreeData,
 } from '@webpob/core';
 import {
+  areNodeUnlockConstraintsMet,
   getClassDef,
   getClusterNotable,
   getGemById,
@@ -119,6 +120,12 @@ export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set
 
   if (build.game === 'poe2' && Object.keys(tree.nodes).length > 50) {
     prunePoe2OrphanAllocations(build, tree, activeTreeNodes);
+  }
+  if (build.game === 'poe2') {
+    const shared = new Set(build.tree.allocatedNodeIds.map(id => resolveCanonicalPassiveNodeId(tree, id)));
+    for (const id of activeTreeNodes) {
+      if (!areNodeUnlockConstraintsMet(tree.nodes[id], shared, build.ascendancyId)) activeTreeNodes.delete(id);
+    }
   }
   return activeTreeNodes;
 }

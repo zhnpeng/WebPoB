@@ -410,6 +410,21 @@ export function getTreeForGame(game: GameId, treeVersion?: string): PassiveTreeD
   return game === 'poe2' ? POE2_TREE : POE1_TREE;
 }
 
+/** Whether a passive is unlocked by the active shared prerequisites and ascendancy. */
+export function areNodeUnlockConstraintsMet(
+  node: Pick<PassiveNode, 'unlockConstraint'> | undefined | null,
+  allocatedSet: ReadonlySet<number>,
+  activeAscendancyId?: string,
+): boolean {
+  const constraint = node?.unlockConstraint;
+  if (!constraint) return true;
+  if (
+    activeAscendancyId !== undefined && constraint.ascendancy &&
+    normalizeAscendancyTreeKey(activeAscendancyId) !== normalizeAscendancyTreeKey(constraint.ascendancy)
+  ) return false;
+  return constraint.nodes.every(id => allocatedSet.has(id));
+}
+
 /**
  * Finds the shortest path from any currently allocated node to `targetNodeId` using BFS.
  * Returns the ordered array of newly-allocated node IDs (excluding already-allocated start).
@@ -419,7 +434,8 @@ export function findShortestPathToNode(
   allocatedSet: Set<number>,
   targetNodeId: number,
 ): number[] {
-  if (allocatedSet.has(targetNodeId) || !tree.nodes[targetNodeId]) {
+  if (allocatedSet.has(targetNodeId) || !tree.nodes[targetNodeId] ||
+      !areNodeUnlockConstraintsMet(tree.nodes[targetNodeId], allocatedSet)) {
     return [];
   }
 
@@ -427,7 +443,7 @@ export function findShortestPathToNode(
   const parent = new Map<number, number | null>();
 
   for (const id of allocatedSet) {
-    if (tree.nodes[id]) {
+    if (tree.nodes[id] && areNodeUnlockConstraintsMet(tree.nodes[id], allocatedSet)) {
       queue.push(id);
       parent.set(id, null);
     }
@@ -436,9 +452,10 @@ export function findShortestPathToNode(
   while (queue.length > 0) {
     const current = queue.shift()!;
     const node = tree.nodes[current];
-    if (!node) continue;
+    if (!node || !areNodeUnlockConstraintsMet(node, allocatedSet)) continue;
 
     for (const neighbor of node.adjacent) {
+      if (!areNodeUnlockConstraintsMet(tree.nodes[neighbor], allocatedSet)) continue;
       if (parent.has(neighbor)) continue;
       if (!allocatedSet.has(neighbor) && tree.nodes[neighbor]?.kind === 'start') continue;
       parent.set(neighbor, current);
@@ -554,18 +571,29 @@ function computeReachableNodes(
   const reachable = new Set<number>();
   const queue: number[] = [];
   for (const r of roots) {
-    if (!tree.nodes[r]) continue;
+    if (!tree.nodes[r] || !areNodeUnlockConstraintsMet(tree.nodes[r], activeSet)) continue;
     reachable.add(r);
     queue.push(r);
+  }
+
+  // The Unseen Path also permits isolated hidden allocations; they anchor their own branches
+  // only while the shared prerequisite is active. Losing it must prune those branches too.
+  for (const id of activeSet) {
+    const node = tree.nodes[id];
+    if (normalizeAscendancyTreeKey(node?.unlockConstraint?.ascendancy) === 'oracle' &&
+        areNodeUnlockConstraintsMet(node, activeSet) && !reachable.has(id)) {
+      reachable.add(id);
+      queue.push(id);
+    }
   }
 
   let head = 0;
   while (head < queue.length) {
     const cur = queue[head++]!;
     const node = tree.nodes[cur];
-    if (!node) continue;
+    if (!node || !areNodeUnlockConstraintsMet(node, activeSet)) continue;
     for (const next of node.adjacent) {
-      if (activeSet.has(next) && !reachable.has(next)) {
+      if (activeSet.has(next) && !reachable.has(next) && areNodeUnlockConstraintsMet(tree.nodes[next], activeSet)) {
         reachable.add(next);
         queue.push(next);
       }

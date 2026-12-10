@@ -29,6 +29,8 @@ import {
 } from './localeOverlay.js';
 
 export interface CompactTreeNode {
+  /** Compact PoE 2 node unlock constraint. */
+  uc?: { asc?: string; n: number[] };
   id: number;
   en: string;
   zh?: string;
@@ -427,27 +429,338 @@ export const POE1_FORBIDDEN_ASCENDANCY_NOTABLES: ReadonlyArray<Poe1HiddenForbidd
  * Official PoE 2 distilled anoint-only notables from upstream PoB2 `TreeData/0_5/tree.lua`
  * omitted by compact `poe2-tree-0_5.json`.
  */
-const POE2_DISTILLED_ANOINT_NOTABLES: ReadonlyArray<{
-  id: number;
-  en: string;
-  stats: readonly string[];
+export const POE2_DISTILLED_ANOINT_NOTABLES: ReadonlyArray<{
+  id: number; en: string; zh: string; zhTw: string;
+  x: number; y: number; group: number;
+  stats: string[]; statsZh: string[]; statsZhTw: string[];
 }> = [
-  { id: 3663, en: "Kaom's Blessing", stats: ['The next Fire Spell you cast yourself after using a Warcry is Ancestrally Boosted'] },
-  { id: 10169, en: 'Unfettered', stats: ['50% increased Armour while Bleeding', '10% increased Movement Speed while Sprinting'] },
-  { id: 13844, en: 'Growing Peril', stats: ['1% increased Chaos Damage over Time per Volatility'] },
-  { id: 17696, en: 'Augmented Flesh', stats: ['Grants 2 additional Skill Slots'] },
-  { id: 20495, en: 'Dark Entropy', stats: ['Withered also causes enemies to deal 1% reduced Damage'] },
-  { id: 20686, en: 'Paragon', stats: ['+5% to Quality of all Skills', '+5 to all Attributes'] },
-  { id: 21251, en: 'Replenishing Horde', stats: ['25% Chance to revive a random Permanent Minion whenever you use a Command Skill'] },
-  { id: 22726, en: "Storm's Rebuke", stats: ['Fully Broken Armour you inflict also increases Cold and Lightning Damage Taken from Hits'] },
-  { id: 26214, en: 'Dominion', stats: ['50% reduced effect of Archon Buffs on you', 'Archon Buffs have no recovery period after you lose one'] },
-  { id: 27704, en: 'Grace of the Ancestors', stats: ['10% increased Attack Speed', 'Every Rage also grants 1% increased Evasion Rating'] },
-  { id: 27779, en: 'Lord of the Squall', stats: ['Grant Elemental Archon to your Minions for 5 seconds when they Revive'] },
-  { id: 35046, en: 'Mystic Avalanche', stats: ['Final Echo of Cascadable Spells also Cascades to either side of the targeted Area along a random axis'] },
-  { id: 37846, en: 'Bastion of Light', stats: ['Blind Enemies 3 metres in front of you every 0.25 seconds while your Shield is raised'] },
-  { id: 37967, en: "Desert's Scorn", stats: ['Enemies standing on Chilled Ground take 25% increased Fire Damage', 'Enemies standing on Ignited Ground take 25% increased Cold Damage'] },
-  { id: 39568, en: 'Magnum Opus', stats: ['Charms applied to you have 100% increased Effect per empty Charm slot'] },
-  { id: 56666, en: 'Thaumaturgic Generator', stats: ['Grants Thaumaturgical Dynamism'] },
+  {
+    "id": 3663,
+    "en": "Kaom's Blessing",
+    "zh": "冈姆祝福",
+    "zhTw": "岡姆祝福",
+    "x": -6371,
+    "y": -1832,
+    "group": 330,
+    "stats": [
+      "The next Fire Spell you cast yourself after using a Warcry is Ancestrally Boosted"
+    ],
+    "statsZh": [
+      "使用战吼后，你自行施放的下一个火焰法术获得先祖强化"
+    ],
+    "statsZhTw": [
+      "使用戰吼後，你自行施放的下一個火焰法術獲得先祖強化"
+    ]
+  },
+  {
+    "id": 10169,
+    "en": "Unfettered",
+    "zh": "无拘无束",
+    "zhTw": "無拘無束",
+    "x": -5238,
+    "y": 5103,
+    "group": 434,
+    "stats": [
+      "50% increased Armour while Bleeding",
+      "10% increased Movement Speed while Sprinting"
+    ],
+    "statsZh": [
+      "流血时护甲提高 50%",
+      "奔跑时移动速度提高 10%"
+    ],
+    "statsZhTw": [
+      "流血時護甲提高 50%",
+      "奔跑時移動速度提高 10%"
+    ]
+  },
+  {
+    "id": 11184,
+    "en": "Zarokh's Gift",
+    "zh": "扎洛卡之赠",
+    "zhTw": "扎洛卡之贈",
+    "x": -2697,
+    "y": -12039,
+    "group": 637,
+    "stats": [
+      "Sinister Jewel Socket"
+    ],
+    "statsZh": [
+      "恶劣珠宝插槽"
+    ],
+    "statsZhTw": [
+      "惡劣珠寶插槽"
+    ]
+  },
+  {
+    "id": 13844,
+    "en": "Growing Peril",
+    "zh": "危在旦夕",
+    "zhTw": "危在旦夕",
+    "x": 2768,
+    "y": 0,
+    "group": 1024,
+    "stats": [
+      "1% increased Chaos Damage over Time per Volatility"
+    ],
+    "statsZh": [
+      "每点易变使混沌持续伤害提高 1%"
+    ],
+    "statsZhTw": [
+      "每點易變使混沌持續傷害提高 1%"
+    ]
+  },
+  {
+    "id": 17696,
+    "en": "Augmented Flesh",
+    "zh": "增幅血肉",
+    "zhTw": "增幅血肉",
+    "x": -1350,
+    "y": 5917,
+    "group": 741,
+    "stats": [
+      "Grants 2 additional Skill Slots"
+    ],
+    "statsZh": [
+      "获得 2 个额外技能栏位"
+    ],
+    "statsZhTw": [
+      "獲得 2 個額外技能欄位"
+    ]
+  },
+  {
+    "id": 20495,
+    "en": "Dark Entropy",
+    "zh": "黑暗熵增",
+    "zhTw": "黑暗熵增",
+    "x": -1179,
+    "y": -2058,
+    "group": 750,
+    "stats": [
+      "Withered also causes enemies to deal 1% reduced Damage"
+    ],
+    "statsZh": [
+      "凋零还使敌人造成的伤害降低 1%"
+    ],
+    "statsZhTw": [
+      "凋零還使敵人造成的傷害降低 1%"
+    ]
+  },
+  {
+    "id": 20686,
+    "en": "Paragon",
+    "zh": "典范",
+    "zhTw": "典範",
+    "x": 1349,
+    "y": 2325,
+    "group": 914,
+    "stats": [
+      "+5% to Quality of all Skills",
+      "+5 to all Attributes"
+    ],
+    "statsZh": [
+      "所有技能的品质 +5%",
+      "所有属性 +5"
+    ],
+    "statsZhTw": [
+      "所有技能的品質 +5%",
+      "所有屬性 +5"
+    ]
+  },
+  {
+    "id": 21251,
+    "en": "Replenishing Horde",
+    "zh": "兽群衍生",
+    "zhTw": "獸群衍生",
+    "x": -4261,
+    "y": -5204,
+    "group": 506,
+    "stats": [
+      "25% Chance to revive a random Permanent Minion whenever you use a Command Skill",
+      "25% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill"
+    ],
+    "statsZh": [
+      "每次使用命令技能时，有 25% 的几率复活一个随机永久召唤生物",
+      "每次使用命令技能时，有 25% 的超额几率获得一层傀儡大师"
+    ],
+    "statsZhTw": [
+      "每次使用命令技能時，有 25% 的機率復活一個隨機永久召喚生物",
+      "每次使用命令技能時，有 25% 的超額機率獲得一層傀儡大師"
+    ]
+  },
+  {
+    "id": 22726,
+    "en": "Storm's Rebuke",
+    "zh": "风暴斥责",
+    "zhTw": "風暴斥責",
+    "x": 9458,
+    "y": -3946,
+    "group": 1462,
+    "stats": [
+      "Fully Broken Armour you inflict also increases Cold and Lightning Damage Taken from Hits"
+    ],
+    "statsZh": [
+      "你施加的完全破甲还会提高击中造成的冰霜和闪电承受伤害"
+    ],
+    "statsZhTw": [
+      "你施加的完全破甲還會提高擊中造成的冰冷和閃電承受傷害"
+    ]
+  },
+  {
+    "id": 26214,
+    "en": "Dominion",
+    "zh": "主宰",
+    "zhTw": "主宰",
+    "x": 3129,
+    "y": -6970,
+    "group": 1060,
+    "stats": [
+      "50% reduced effect of Archon Buffs on you",
+      "Archon Buffs have no recovery period after you lose one"
+    ],
+    "statsZh": [
+      "你身上的执政官增益效果降低 50%",
+      "失去执政官增益效果后不再有恢复间隔"
+    ],
+    "statsZhTw": [
+      "你身上的執政官增益效果降低 50%",
+      "失去執政官增益效果後不再有恢復間隔"
+    ]
+  },
+  {
+    "id": 27704,
+    "en": "Grace of the Ancestors",
+    "zh": "先祖之恩",
+    "zhTw": "先祖之恩",
+    "x": 9054,
+    "y": 1471,
+    "group": 1446,
+    "stats": [
+      "10% increased Attack Speed",
+      "Every Rage also grants 1% increased Evasion Rating"
+    ],
+    "statsZh": [
+      "攻击速度加快 10%",
+      "每点怒火还使闪避值提高 1%"
+    ],
+    "statsZhTw": [
+      "攻擊速度加快 10%",
+      "每點怒火還使閃避值提高 1%"
+    ]
+  },
+  {
+    "id": 27779,
+    "en": "Lord of the Squall",
+    "zh": "狂风领主",
+    "zhTw": "狂風領主",
+    "x": 239,
+    "y": -10148,
+    "group": 841,
+    "stats": [
+      "Grant Elemental Archon to your Minions for 5 seconds when they Revive"
+    ],
+    "statsZh": [
+      "召唤生物复活时，给予其元素执政官，持续 5 秒"
+    ],
+    "statsZhTw": [
+      "召喚生物復活時，給予其元素執政官，持續 5 秒"
+    ]
+  },
+  {
+    "id": 35046,
+    "en": "Mystic Avalanche",
+    "zh": "神秘雪崩",
+    "zhTw": "神秘雪崩",
+    "x": 1168,
+    "y": -2023,
+    "group": 900,
+    "stats": [
+      "Final Echo of Cascadable Spells also Cascades to either side of the targeted Area along a random axis"
+    ],
+    "statsZh": [
+      "可连锁轰击法术的最后一次回响还会沿随机轴向目标区域两侧连锁轰击"
+    ],
+    "statsZhTw": [
+      "可連鎖轟擊法術的最後一次迴響還會沿隨機軸向目標區域兩側連鎖轟擊"
+    ]
+  },
+  {
+    "id": 37846,
+    "en": "Bastion of Light",
+    "zh": "光明堡垒",
+    "zhTw": "光明堡壘",
+    "x": -9079,
+    "y": 2755,
+    "group": 181,
+    "stats": [
+      "Blind Enemies 3 metres in front of you every 0.25 seconds while your Shield is raised",
+      "Raise Shield inflicts Parried for 2 seconds on Hit"
+    ],
+    "statsZh": [
+      "举盾时，每 0.25 秒致盲前方 3 米内的敌人",
+      "举盾击中时施加招架，持续 2 秒"
+    ],
+    "statsZhTw": [
+      "舉盾時，每 0.25 秒致盲前方 3 公尺內的敵人",
+      "舉盾擊中時施加招架，持續 2 秒"
+    ]
+  },
+  {
+    "id": 37967,
+    "en": "Desert's Scorn",
+    "zh": "沙漠之蔑",
+    "zhTw": "沙漠之蔑",
+    "x": -2596,
+    "y": 24,
+    "group": 647,
+    "stats": [
+      "Enemies standing on Chilled Ground take 25% increased Fire Damage",
+      "Enemies standing on Ignited Ground take 25% increased Cold Damage"
+    ],
+    "statsZh": [
+      "冰缓地面上的敌人承受的火焰伤害提高 25%",
+      "燃烧地面上的敌人承受的冰霜伤害提高 25%"
+    ],
+    "statsZhTw": [
+      "冰緩地面上的敵人承受的火焰傷害提高 25%",
+      "燃燒地面上的敵人承受的冰冷傷害提高 25%"
+    ]
+  },
+  {
+    "id": 39568,
+    "en": "Magnum Opus",
+    "zh": "杰作",
+    "zhTw": "傑作",
+    "x": 6360,
+    "y": 6827,
+    "group": 1284,
+    "stats": [
+      "Charms applied to you have 100% increased Effect per empty Charm slot"
+    ],
+    "statsZh": [
+      "每个空护符栏位使你身上的护符效果提高 100%"
+    ],
+    "statsZhTw": [
+      "每個空護符欄位使你身上的護符效果提高 100%"
+    ]
+  },
+  {
+    "id": 56666,
+    "en": "Thaumaturgic Generator",
+    "zh": "奇术发生器",
+    "zhTw": "奇術發生器",
+    "x": -1406,
+    "y": 2428,
+    "group": 734,
+    "stats": [
+      "Grants Thaumaturgical Dynamism"
+    ],
+    "statsZh": [
+      "获得奇术活力"
+    ],
+    "statsZhTw": [
+      "獲得奇術活力"
+    ]
+  }
 ];
 
 const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
@@ -515,6 +828,7 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
       adjacent: cn.adj,
       classStartId: cn.cs,
       ascendancyId: cn.asc,
+      ...(cn.uc ? { unlockConstraint: { ...(cn.uc.asc ? { ascendancy: cn.uc.asc } : {}), nodes: [...cn.uc.n] } } : {}),
       masteryEffects: cn.me?.map((m) => ({
         id: m.id,
         stats: m.st,
@@ -623,14 +937,13 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
       if (!nodes[dn.id]) {
         nodes[dn.id] = {
           id: dn.id,
-          name: { en: dn.en, zh: dn.en },
-          kind: 'notable',
-          x: -99999,
-          y: -99999,
-          stats: [...dn.stats],
+          name: { en: dn.en, zh: dn.zh, zhTw: dn.zhTw },
+          kind: 'notable', x: dn.x, y: dn.y, group: dn.group, orbit: 0,
+          stats: [...dn.stats], statsZh: [...dn.statsZh], statsZhTw: [...dn.statsZhTw],
           adjacent: [],
         };
       }
+      groups[dn.group] ??= { x: dn.x, y: dn.y };
     }
   }
 
@@ -644,6 +957,22 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
     classStartNodeIds: payload.classStartNodeIds,
   };
   applyLocaleOverlayToTree(tree);
+  // Enrich after the overlay so historical/cached payloads also have all three locales.
+  if (payload.game === 'poe2') {
+    for (const dn of POE2_DISTILLED_ANOINT_NOTABLES) {
+      const node = nodes[dn.id]!;
+      if (!node.name.zh || node.name.zh === node.name.en) node.name.zh = dn.zh;
+      node.name.zhTw ??= dn.zhTw;
+      node.statsZh ??= [...dn.statsZh];
+      node.statsZhTw ??= [...dn.statsZhTw];
+    }
+    tree.bounds = {
+      minX: Math.min(payload.bounds.minX, ...POE2_DISTILLED_ANOINT_NOTABLES.map(n => n.x)),
+      maxX: Math.max(payload.bounds.maxX, ...POE2_DISTILLED_ANOINT_NOTABLES.map(n => n.x)),
+      minY: Math.min(payload.bounds.minY, ...POE2_DISTILLED_ANOINT_NOTABLES.map(n => n.y)),
+      maxY: Math.max(payload.bounds.maxY, ...POE2_DISTILLED_ANOINT_NOTABLES.map(n => n.y)),
+    };
+  }
   return tree;
 }
 

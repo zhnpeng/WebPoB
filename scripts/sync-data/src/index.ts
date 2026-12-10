@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { POE2_DISTILLED_ANOINT_NOTABLES } from '../../../packages/data/src/treeLoader.js';
 import { parseLuaTable } from './luaParser.js';
 import { classifyGemClasses } from './enrichGemArchetypes.js';
 import {
@@ -71,6 +72,7 @@ async function fetchText(url: string, cacheFile?: string): Promise<string> {
 }
 
 interface CompactTreeNode {
+  uc?: { asc?: string; n: number[] };
   id: number;
   en: string;
   zh?: string;
@@ -378,6 +380,7 @@ async function syncPoe2Tree(dnDict: NameDict, statTranslator: StatTranslator): P
   const groups: Record<number, { x: number; y: number }> = {};
   const nodeMap = new Map<number, CompactTreeNode>();
   const classStartNodeIds: Record<string, number> = {};
+  const recipeNodeIds = new Set<number>();
 
   for (const [key, node] of Object.entries(rawNodes)) {
     if (key === 'root' || !node || typeof node !== 'object') continue;
@@ -424,18 +427,29 @@ async function syncPoe2Tree(dnDict: NameDict, statTranslator: StatTranslator): P
       k = 'n';
     }
 
+    const hasRecipe = Array.isArray(node.recipe) && node.recipe.length > 0;
+    if (hasRecipe) {
+      recipeNodeIds.add(id);
+      if (k === 's' || k === 'J') k = 'n';
+    }
+    const constraint = node.unlockConstraint as { ascendancy?: string; nodes?: number[] } | undefined;
+
     const rawEn = String(node.name ?? `Node ${id}`).trim();
     const startOverride = k === 'S' ? POE2_START_LABELS[rawEn.toUpperCase()] : undefined;
     const en = startOverride ? startOverride.en : rawEn;
-    const zh = startOverride ? startOverride.zh : dnDict.get(rawEn);
+    const distilled = POE2_DISTILLED_ANOINT_NOTABLES.find(n => n.id === id);
+    const zh = startOverride ? startOverride.zh : (dnDict.get(rawEn) ?? distilled?.zh);
     const stats = Array.isArray(node.stats)
       ? (node.stats as string[]).filter((s) => typeof s === 'string')
       : undefined;
-    const statsZh = statTranslator.translateStatList(stats);
+    const statsZh = distilled && stats?.every((line, i) => line === distilled.stats[i]) && stats.length === distilled.stats.length
+      ? [...distilled.statsZh]
+      : statTranslator.translateStatList(stats);
     const asc = typeof node.ascendancyName === 'string' ? node.ascendancyName : undefined;
 
     nodeMap.set(id, {
       id,
+      ...(constraint ? { uc: { ...(constraint.ascendancy ? { asc: constraint.ascendancy } : {}), n: [...(constraint.nodes ?? [])] } } : {}),
       en,
       ...(zh ? { zh } : {}),
       k,
@@ -473,7 +487,7 @@ async function syncPoe2Tree(dnDict: NameDict, statTranslator: StatTranslator): P
     }
   }
 
-  const nodes = [...nodeMap.values()].filter((n) => n.adj.length > 0 || n.k === 'S');
+  const nodes = [...nodeMap.values()].filter((n) => n.adj.length > 0 || n.k === 'S' || recipeNodeIds.has(n.id));
 
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const n of nodes) {
