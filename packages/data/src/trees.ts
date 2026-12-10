@@ -440,6 +440,7 @@ export function findShortestPathToNode(
 
     for (const neighbor of node.adjacent) {
       if (parent.has(neighbor)) continue;
+      if (!allocatedSet.has(neighbor) && tree.nodes[neighbor]?.kind === 'start') continue;
       parent.set(neighbor, current);
       if (neighbor === targetNodeId) {
         const path: number[] = [];

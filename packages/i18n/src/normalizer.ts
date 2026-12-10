@@ -3809,6 +3809,18 @@ export function normalizeStatLineToEn(rawLine: string): string {
   // Normalize Traditional Chinese (International TW) modifiers to Simplified Chinese
   // so both CN and TW client lines reuse the full rule table seamlessly.
   const normalized = toSimplifiedZh(cleaned);
+  const classStart = normalized.match(/^可以从(.+?)的起点(?:配置|设定|分配)天赋(?:技能)?$/);
+  if (classStart) {
+    const classes: Record<string, string> = {
+      战士: 'Warrior', 游侠: 'Ranger', 魔巫: 'Sorceress', 女术者: 'Sorceress',
+      佣兵: 'Mercenary', 圣堂武僧: 'Templar', 圣堂僧侣: 'Templar',
+      暗影: 'Shadow', 暗影刺客: 'Shadow', 女巫: 'Witch', 野蛮人: 'Marauder',
+      决斗者: 'Duelist', 女猎手: 'Huntress', 女猎人: 'Huntress', 武僧: 'Monk', 德鲁伊: 'Druid', 贵族: 'Scion',
+    };
+    const className = classes[classStart[1]!];
+    if (className) return wrapBonded(`Can Allocate Passive Skills from the ${className}'s starting point`);
+  }
+
   const criticalIncrease = normalized.match(/^暴击(?:率|几率)(?:提高|增加)\s*([\d.]+)%$/);
   if (criticalIncrease) return wrapBonded(`${criticalIncrease[1]}% increased Critical Strike Chance`);
   const socketedGlobalDefences = normalized.match(/^每个镶嵌的插槽使?全局护甲值?[，,、]\s*闪避值?[和与]\s*能量护盾(?:提高|增加)\s*(\d+)%$/);
@@ -3939,26 +3951,6 @@ export function normalizeStatLineToEn(rawLine: string): string {
   if (/^未连结至天赋树的技能[，,]?\s*仍然可以在范围内配置$/.test(normalized)) {
     return wrapBonded('Passives in Radius can be Allocated without being connected to your tree');
   }
-  const mSplitStart = normalized.match(
-    /^可以从(暗影|武僧|魔巫|女巫|游侠|女猎手|战士|野蛮人|佣兵|决斗者|圣堂武僧|德鲁伊)的起点配置天赋技能$/,
-  );
-  if (mSplitStart) {
-    const cMap: Record<string, string> = {
-      暗影: 'Shadow',
-      武僧: 'Shadow',
-      魔巫: 'Sorceress',
-      女巫: 'Sorceress',
-      游侠: 'Ranger',
-      女猎手: 'Ranger',
-      战士: 'Warrior',
-      野蛮人: 'Warrior',
-      佣兵: 'Mercenary',
-      决斗者: 'Mercenary',
-      圣堂武僧: 'Templar',
-      德鲁伊: 'Templar',
-    };
-    return wrapBonded(`Can Allocate Passive Skills from the ${cMap[mSplitStart[1]!] ?? mSplitStart[1]}'s starting point`);
-  }
   const mSinister = normalized.match(/^配置\s*(\d+)\s*个恶劣之珠宝插槽$/);
   if (mSinister) {
     return wrapBonded(`Allocates ${mSinister[1]} Sinister Jewel sockets`);
@@ -4033,6 +4025,28 @@ export function localizeStatLine(enLine: string, locale: Locale): string {
   const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);
   const body = bondedMatch ? bondedMatch[1]!.trim() : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
+  const classStart = body.match(/^Can Allocate (Passive Skills|Passives) from (?:the )?(.+?)(?:'s)? starting point$/i);
+  if (classStart) {
+    const isPassiveSkills = classStart[1]!.toLowerCase() === 'passive skills';
+    const clsKey = classStart[2]!.toLowerCase();
+    const classes: Record<string, readonly [string, string]> = {
+      warrior: ['战士', '戰士'], ranger: ['游侠', '遊俠'],
+      sorceress: ['魔巫', '女術者'], mercenary: ['佣兵', '傭兵'],
+      templar: ['圣堂武僧', '聖堂僧侶'], shadow: ['暗影', '暗影刺客'],
+      witch: ['女巫', '女巫'], marauder: ['野蛮人', '野蠻人'], duelist: ['决斗者', '決鬥者'],
+      huntress: ['女猎手', '女獵手'], monk: ['武僧', '武僧'], druid: ['德鲁伊', '德魯伊'],
+      scion: ['贵族', '貴族'],
+    };
+    const names = classes[clsKey];
+    if (names) {
+      if (locale === 'zh-TW') {
+        const suffix = isPassiveSkills && clsKey !== 'sorceress' ? '技能' : '';
+        return `${prefix}可以從${names[1]}的起點配置天賦${suffix}`;
+      }
+      const cnClass = !isPassiveSkills && clsKey === 'shadow' ? '暗影刺客' : names[0];
+      return `${prefix}可以从${cnClass}的起点配置天赋${isPassiveSkills ? '技能' : ''}`;
+    }
+  }
   for (const rule of officialEnglish.get(clientTemplateKey(body)) ?? []) {
     const compiledEn = getRuleEnglish(rule);
     const match = body.match(compiledEn.pattern);

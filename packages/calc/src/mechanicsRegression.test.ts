@@ -37,6 +37,11 @@ import {
   parseModLine,
   resolvePoe2ItemLocalRuneLines,
   resolveSkillGroupPseudoLinks,
+  POE2_SPLIT_PERSONALITY_VARIANTS,
+  createPoe2SplitPersonalityItem,
+  isPoe2SplitPersonalityJewel,
+  resolveActiveAlternateClassStarts,
+  resolveActiveAlternateClassStartIds,
 } from './index.js';
 import { computeNodePowerBatch } from './calcBreakdown.js';
 import { ModFlag, type Build, type Item, type GemDefinition, type CompiledGemMod } from '@webpob/core';
@@ -53,6 +58,158 @@ import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { countPoe2EquipmentAugments, resolveItemEffectiveStats } from './localItem.js';
 import { parseModLines } from './modParser.js';
 import { scaleModNumericValue } from './equipmentAndFlasks.js';
+import { resolveActiveTreeNodes } from './setupTreeCollection.js';
+import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
+
+describe('Issue #16: PoE 2 Split Personality (AlternateClassStart) & Pathfinder class-start mechanics', () => {
+  const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+  const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-tree-0_5.json'), 'utf8')) as CompactTreePayload);
+  const monkPath = [44683, 10364, 42857, 7576, 33866, 49220, 14725, 34233, 32545, 61196, 56045, 11604, 17088, 61834];
+  const starts = { Warrior: 47175, Ranger: 50459, Sorceress: 54447, Mercenary: 50986, Templar: 61525, Shadow: 44683 };
+
+  beforeAll(() => {
+    registerTreeData(tree);
+    registerGemsData('poe2', JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8')) as CompactGemsPayload);
+    registerBaseItems(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-bases.json'), 'utf8')) as CompactBaseItemsPayload);
+  });
+
+  function reproduction(): Build {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Monk'; build.ascendancyId = 'Invoker'; build.level = 90;
+    build.tree = { ...build.tree, treeVersion: tree.version, allocatedNodeIds: [...monkPath], weaponSet1NodeIds: [], weaponSet2NodeIds: [],
+      socketedJewels: {}, attributeOverrides: { 17088: 'str', 56045: 'str', 61196: 'str', 13397: 'int' } };
+    const jewel = createPoe2SplitPersonalityItem('Warrior', 'issue16-split');
+    const weapon = parseItemText('Rarity: RARE\nFrost Staff\nGothic Quarterstaff\nQuality: 20\nImplicits: 0\n100% increased Physical Damage', 'poe2')!;
+    build.items = { [jewel.id]: jewel, [weapon.id]: weapon };
+    build.equipped = { 'Weapon 1': weapon.id, 'Weapon 1 Swap': weapon.id };
+    build.tree.socketedJewels = { 61834: jewel.id };
+    const gem = getGemsForGame('poe2').find(g => g.name.en === 'Ice Strike')!;
+    build.skills = [{ id: 'issue16-ice-strike', label: 'Ice Strike', enabled: true,
+      gems: [{ instanceId: 'issue16-gem', gemId: gem.id, level: 20, quality: 0, enabled: true }] }];
+    build.mainSkillGroupId = build.skills[0]!.id;
+    return build;
+  }
+
+  it('keeps the player Monk/Invoker Warrior branch active and applies exact Armour and Melee Damage without spending a start point', () => {
+    const base = reproduction(), build = structuredClone(base);
+    build.tree.allocatedNodeIds.push(38646, 3936, 13397);
+    const active = resolveActiveTreeNodes(build, tree);
+    for (const id of [38646, 3936, 13397]) expect(active.has(id)).toBe(true);
+    expect(build.tree.allocatedNodeIds).not.toContain(47175);
+    expect(tree.nodes[38646]!.stats).toEqual(['+20 to Armour']);
+    expect(tree.nodes[3936]!.stats).toEqual(['10% increased Melee Damage']);
+    const control = withCustomMods(base, '+20 to Armour\n10% increased Melee Damage\n+5 to Intelligence');
+    const out = calculateBuild(build), expected = calculateBuild(control);
+    expect(out.defence.armour - calculateBuild(base).defence.armour).toBe(20);
+    expect(out.offence.totalDps).toBeGreaterThan(calculateBuild(base).offence.totalDps);
+    expect(out.offence).toEqual(expected.offence);
+    expect(out.defence).toEqual(expected.defence);
+  });
+
+  it('unsocketing prunes the entire alternate branch even when the jewel remains in inventory', () => {
+    const base = reproduction(), build = structuredClone(base);
+    build.tree.allocatedNodeIds.push(38646, 3936, 13397);
+    build.tree.socketedJewels = {};
+    const active = new Set(build.tree.allocatedNodeIds);
+    prunePoe2OrphanAllocations(build, tree, active);
+    for (const id of [38646, 3936, 13397]) expect(active.has(id)).toBe(false);
+    expect(resolveActiveAlternateClassStarts(build, tree)).toEqual([]);
+    const baseline = structuredClone(base); baseline.tree.socketedJewels = {};
+    expect(calculateBuild(build)).toEqual(calculateBuild(baseline));
+  });
+
+  for (const variant of POE2_SPLIT_PERSONALITY_VARIANTS) {
+    it.each(['en', 'zh-CN', 'zh-TW'] as const)(`${variant.id} resolves its exact start and adjacent passives in %s`, locale => {
+      const build = reproduction();
+      // Shadow is the Monk's own start, so use a Sorceress with a real path to its socket.
+      if (variant.id === 'Shadow') {
+        build.classId = 'Sorceress'; build.ascendancyId = 'None';
+        build.tree.allocatedNodeIds = findShortestPathToNode(tree, new Set([54447]), 61834);
+        build.tree.allocatedNodeIds.push(54447);
+      }
+      const jewel = createPoe2SplitPersonalityItem(variant.id, 'issue16-variant');
+      const line = locale === 'en' ? variant.explicit : localizeStatLine(variant.explicit, locale);
+      if (locale !== 'en') expect(line).not.toMatch(/Can Allocate/);
+      if (locale === 'zh-CN') expect(line).toBe(`可以从${variant.zh}的起点配置天赋技能`);
+      jewel.explicits = [line]; jewel.rawText = undefined;
+      build.items = { [jewel.id]: jewel }; build.tree.socketedJewels = { 61834: jewel.id };
+      const root = starts[variant.id];
+      const neighbor = tree.nodes[root]!.adjacent.find(id => tree.nodes[id]?.kind === 'small')!;
+      build.tree.allocatedNodeIds.push(neighbor);
+      expect(resolveActiveAlternateClassStartIds(build, tree)).toEqual(new Set([root]));
+      expect(resolveActiveAlternateClassStarts(build, tree)).toEqual([
+        expect.objectContaining({ startNodeId: root, sourceKind: 'jewel', sourceNodeId: 61834, itemId: jewel.id }),
+      ]);
+      expect(resolveActiveTreeNodes(build, tree).has(neighbor)).toBe(true);
+      expect(build.tree.allocatedNodeIds).not.toContain(root);
+      expect(isPoe2SplitPersonalityJewel(jewel, 'poe2')).toBe(true);
+      expect(isPoe2SplitPersonalityJewel(jewel, 'poe1')).toBe(false);
+    });
+  }
+
+  it.each([1, 2] as const)('respects Weapon Set %s passives directly off the unlocked Warrior start', set => {
+    const build = reproduction();
+    build.tree[set === 1 ? 'weaponSet1NodeIds' : 'weaponSet2NodeIds'] = [38646, 3936];
+    build.activeWeaponSet = set;
+    const on = calculateBuild(build);
+    expect(resolveActiveTreeNodes(build, tree).has(3936)).toBe(true);
+    build.activeWeaponSet = set === 1 ? 2 : 1;
+    const off = calculateBuild(build);
+    expect(resolveActiveTreeNodes(build, tree).has(3936)).toBe(false);
+    expect(on.defence.armour - off.defence.armour).toBe(20);
+    expect(on.offence.totalDps).toBeGreaterThan(off.offence.totalDps);
+  });
+
+  it.each([[12795, 'Warrior', 54447], [57253, 'Sorceress', 47175]] as const)(
+    'Pathfinder node #%s combines its start with a %s Split Personality', (ascNode, jewelClass, ascStart) => {
+      const build = reproduction(); build.classId = 'Ranger'; build.ascendancyId = 'Pathfinder';
+      const ascRoot = getAscendancyStartNodeId(tree, 'Pathfinder')!;
+      build.tree.allocatedNodeIds = [...new Set([50459, ...findShortestPathToNode(tree, new Set([50459]), 61834),
+        ascRoot, ...findShortestPathToNode(tree, new Set([ascRoot]), ascNode)])];
+      const jewel = createPoe2SplitPersonalityItem(jewelClass, 'issue16-pathfinder');
+      build.items = { [jewel.id]: jewel }; build.tree.socketedJewels = { 61834: jewel.id };
+      const roots = [ascStart, starts[jewelClass]];
+      const neighbors = roots.map(root => tree.nodes[root]!.adjacent[0]!);
+      build.tree.allocatedNodeIds.push(...neighbors);
+      expect(resolveActiveAlternateClassStartIds(build, tree)).toEqual(new Set(roots));
+      for (const id of neighbors) expect(resolveActiveTreeNodes(build, tree).has(id)).toBe(true);
+      expect(resolveActiveAlternateClassStarts(build, tree).map(g => g.sourceKind).sort()).toEqual(['jewel', 'passive']);
+    },
+  );
+
+  it('supports PoE 2 full-respec out of primary start when Split Personality connects to its granted start, while pruning floating/severed sockets', () => {
+    const build = reproduction();
+    // Real PoE 2 in-game & PoB2 full-respec pattern (Gemling/Tactician/Monk refunding primary
+    // start passives after connecting socket 26725 [Split Warrior -> 47175] back to 47175):
+    const warriorToSocket = findShortestPathToNode(tree, new Set([47175]), 26725);
+    build.tree.allocatedNodeIds = [44683, ...warriorToSocket];
+    expect(build.tree.allocatedNodeIds).toContain(3936);
+    expect(build.tree.allocatedNodeIds).not.toContain(47175);
+    build.tree.socketedJewels = { 26725: 'issue16-split' };
+    expect(resolveActiveAlternateClassStarts(build, tree)).toEqual([
+      expect.objectContaining({ startNodeId: 47175, className: 'Warrior', sourceKind: 'jewel', sourceNodeId: 26725 }),
+    ]);
+    expect(resolveActiveTreeNodes(build, tree).has(3936)).toBe(true);
+
+    // Severing BOTH Warrior start neighbors (`3936` and `38646`) leaves socket 26725 floating —
+    // Stage B rejects 26725 so floating sockets cannot self-bootstrap:
+    const warriorExitSet = new Set(tree.nodes[47175]!.adjacent);
+    build.tree.allocatedNodeIds = [44683, ...warriorToSocket.filter((id) => !warriorExitSet.has(id))];
+    expect(resolveActiveTreeNodes(build, tree).has(26725)).toBe(false);
+    expect(resolveActiveAlternateClassStarts(build, tree)).toEqual([]);
+  });
+
+  it('enforces Limited to: 1 deterministically across two reachable sockets', () => {
+    const build = reproduction();
+    const second = Object.values(tree.nodes).find(node => node.kind === 'jewel' && node.id !== 61834)!;
+    build.tree.allocatedNodeIds = [...new Set([...monkPath, ...findShortestPathToNode(tree, new Set(monkPath), second.id)])];
+    const other = createPoe2SplitPersonalityItem('Sorceress', 'issue16-second');
+    build.items[other.id] = other; build.tree.socketedJewels![second.id] = other.id;
+    const grants = resolveActiveAlternateClassStarts(build, tree).filter(g => g.sourceKind === 'jewel');
+    expect(grants).toHaveLength(1);
+    expect(grants[0]!.sourceNodeId).toBe(Math.min(second.id, 61834));
+  });
+});
 
 describe('Effective hit pool', () => {
   it.each(['poe1', 'poe2'] as const)('%s does not treat a consumed Ward pool as infinite recovery', game => {

@@ -1733,7 +1733,7 @@ export function evaluateRadiusAndDistanceJewels(
     let effectiveImplicits = jewel.implicits;
     let effectiveExplicits = jewel.explicits;
     if (
-      lowerName !== 'split personality' &&
+      (tree.game !== 'poe1' || lowerName !== 'split personality') &&
       !preScaledJewelLineArrays.has(jewel.implicits) &&
       !preScaledJewelLineArrays.has(jewel.explicits)
     ) {
@@ -1920,7 +1920,7 @@ export function evaluateRadiusAndDistanceJewels(
         break;
       }
     }
-    if (splitPctPerNode === 0 && lowerName === 'split personality') {
+    if (tree.game === 'poe1' && splitPctPerNode === 0 && lowerName === 'split personality') {
       splitPctPerNode = 25;
     }
 

@@ -1,3 +1,7 @@
+## v0.7.4 - 2026-12-10
+
+- Fix PoE 2 Split Personality 6-variant alternate class starting point allocation, canvas preview, trilingual localization, and cascade pruning (Issue #16); cap Vitest default forks by physical RAM
+
 ## v0.7.3 - 2026-12-09
 
 - Add official two-column Gem Engraving & Skill Catalog panel with trilingual skill descriptions, top search bar activation, and support-default skill card pickers; add PoE 2 selectable attribute travel node display, official red/green/blue sprites, and picker modal; enforce global Ctrl/Cmd+Click passive unallocate protection across PoE 1 & PoE 2; and remove the legacy Items tab starter preset library.
