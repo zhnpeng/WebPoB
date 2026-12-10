@@ -1232,6 +1232,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       ? Math.max(0, Math.floor(wardEval.total))
       : Math.round(wardEval.total + poe2WardTotalExtra);
   const spirit = ruleset.supportsSpirit && !db.flag('ZeroSpirit') ? Math.round(spiritEval.total) : 0;
+  const hasDarkness = build.game === 'poe2' && db.flag('PlayerHasDarkness');
+  const darknessBase = build.game === 'poe2' ? db.sum('BASE', 'Darkness') : 0;
+  const darkness = hasDarkness || darknessBase > 0
+    ? Math.floor(Math.max(0, darknessBase * Math.max(0, 1 + db.sum('INC', 'Darkness') / 100) * db.more('Darkness')))
+    : 0;
 
   const evasionAsExtraArmourPct = Math.max(0, db.sum('BASE', 'EvasionAsExtraArmour'));
   const effEvasionBaseForExtra =
@@ -1271,7 +1276,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const spiritReservation = build.game === 'poe2' ? evaluateSpiritReservations(build, db, spirit) : undefined;
   const rawSpiritReserved = spiritReservation?.total ?? legacySpiritReserved;
   const totalSpiritReserved = build.game === 'poe2' ? Math.min(spirit, rawSpiritReserved) : rawSpiritReserved;
-  const spiritUnreserved = spirit - rawSpiritReserved;
+  const spiritUnreserved = build.game === 'poe2' && (db.flag('ZeroSpirit') || db.override('Spirit') === 0)
+    ? 0 : spirit - rawSpiritReserved;
 
   // Guard skills (Molten Shell / Steelskin / Arcane Cloak) add a temporary hit-absorption pool.
   let guardPool = 0;
@@ -1657,6 +1663,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     manaUnreserved,
     manaRegen,
     spirit,
+    ...(darkness > 0 || hasDarkness ? { darkness } : {}),
     spiritReserved: totalSpiritReserved,
     ...(spiritReservation ? { spiritReservations: spiritReservation.entries } : {}),
     spiritUnreserved,
@@ -2029,10 +2036,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     }
     const afterWard = Math.max(0, perHit * hits - wardAbsorbed);
     const afterGuard = afterWard - Math.min(guardPool, afterWard * guardRate);
+    // Darkness reserves post-mitigation damage before Life or ES can be consumed.
+    const afterDarkness = Math.max(0, afterGuard - darkness);
     let remainingEs = esProtectingLife;
     let lifeAndManaDamage = 0;
     for (let i = types.length - 1; i >= 0; i--) {
-      const amount = perHit > 0 ? damage[i]! / perHit * afterGuard : 0;
+      const amount = perHit > 0 ? damage[i]! / perHit * afterDarkness : 0;
       const esMultiplier = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
       const absorbed = Math.min(remainingEs / esMultiplier, amount * (1 - esBypass[i]!));
       remainingEs -= absorbed * esMultiplier;
@@ -2167,6 +2176,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     let remainingMana = maxMana;
     let remainingEs = maxEs;
     let remainingGuard = guardPool;
+    let remainingDarkness = darkness;
     let wardActiveChance = 1;
     let hits = 0;
     while (damagePerHit * hits < 1e8 && hits < 10000) {
@@ -2174,6 +2184,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const previousMana = remainingMana;
       const previousEs = remainingEs;
       const previousGuard = remainingGuard;
+      const previousDarkness = remainingDarkness;
       const previousWardActiveChance = wardActiveChance;
       remainingLife = Math.min(lifePool, remainingLife + (lifePool - remainingLife) * missingLifeGain);
       remainingMana = Math.min(maxMana, remainingMana + (maxMana - remainingMana) * missingManaGain);
@@ -2188,9 +2199,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const afterWard = Math.max(0, damagePerHit - wardAbsorbedOnHit);
       const absorbGuard = Math.min(remainingGuard, afterWard * guardRate);
       remainingGuard -= absorbGuard;
+      const absorbDarkness = Math.min(remainingDarkness, afterWard - absorbGuard);
+      remainingDarkness -= absorbDarkness;
       let lifeDamage = 0;
       for (let i = types.length - 1; i >= 0; i--) {
-        const hit = damage[i]! / damagePerHit * (afterWard - absorbGuard);
+        const hit = damage[i]! / damagePerHit * (afterWard - absorbGuard - absorbDarkness);
         const esMultiplier = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
         const absorbEs = eldritchBattery ? 0 : Math.min(remainingEs / esMultiplier, hit * (1 - esBypass[i]!));
         remainingEs -= absorbEs * esMultiplier;
@@ -2214,10 +2227,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       remainingMana = Math.min(maxMana, remainingMana + manaGain);
       remainingEs = Math.min(maxEs, remainingEs + shieldGain);
       hits++;
-      // A hit that consumes the last Ward can leave every recoverable pool full.
-      // Convergence requires Ward to have been exhausted before that hit as well.
+      // Temporary hit buffers can leave every recoverable pool full while depleting.
+      // Convergence also requires those buffers to have stopped changing.
       if (remainingLife >= previousLife - 1e-9 && remainingMana >= previousMana - 1e-9 &&
-          remainingEs >= previousEs - 1e-9 && remainingGuard === previousGuard &&
+          remainingEs >= previousEs - 1e-9 && remainingGuard === previousGuard && remainingDarkness === previousDarkness &&
           (persistentWard || previousWardActiveChance <= 1e-9 || wardPool === 0)) {
         return Infinity;
       }

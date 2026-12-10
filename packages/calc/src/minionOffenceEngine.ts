@@ -743,11 +743,12 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       moreBonusMult: moreCritBonus,
       enemyExtraCritFlatPct: enemyCritMulti,
       luckyCrit: minionDb.flag('CritChanceIsLucky', flags, kwFlags),
+      accuracyHitChancePct: isSpell ? undefined : hitChance,
       neverCrit,
       noCritMultiplier: noCritExtra,
     });
     const effPoe2Crit = poe2Crit.effectiveCritChance;
-    critChance = round2(effPoe2Crit * (isSpell ? 1 : hitChance / 100));
+    critChance = round2(effPoe2Crit);
     critMultiplier = neverCrit ? 0 : Math.round(poe2Crit.critMultiplierPct);
     effectiveCritMultiplier =
       neverCrit || noCritExtra ? 1 : 1 + (critChance / 100) * Math.max(0, poe2Crit.critMultiplierPct / 100 - 1);
