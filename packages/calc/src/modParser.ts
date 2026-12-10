@@ -1457,7 +1457,6 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   {
     pattern: /^(\d+)% increased Critical Strike Chance for Spells$/i,
-    poe1Only: true,
     build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src, ModFlag.Spell)],
   },
   {
@@ -1466,7 +1465,6 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   {
     pattern: /^(\d+)% increased Spell Critical Strike Chance$/i,
-    poe1Only: true,
     build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src, ModFlag.Spell)],
   },
   {
@@ -1475,7 +1473,6 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   {
     pattern: /^(\d+)% increased (?:Global )?Critical Strike Chance$/i,
-    poe1Only: true,
     build: (m, src) => [mkMod('CritChance', 'INC', Number(m[1]), src)],
   },
   {

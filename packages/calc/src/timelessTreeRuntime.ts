@@ -9,8 +9,10 @@ import {
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
+import { filterPoe2LimitedJewels, getPoe2TimeLostRadiusScale } from './poe2/jewelAndTreePoe2.js';
+import { computeSmallPassiveEffectMultiplier } from './ascendancyMods.js';
 import { normalizeStatLineToEn } from '@webpob/i18n';
-import { getJewelRadiusPx, scaleStatLineNumeric, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
+import { getJewelRadiusPx, resolveJewelRadiusLabel, scaleStatLineNumeric, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
 import { parseModLines } from './modParser.js';
 import { POE1_EXPANSION_SOCKETS } from './poe1/clusterJewelGraph.js';
 import {
@@ -369,7 +371,6 @@ export function getConquerorKeystoneSpec(
             ],
             noStrLifeBonus: true,
             buildMods: (src) => [
-              mkMod('CircularTeaching', 'FLAG', true, src),
               mkMod('BlackScytheTraining', 'FLAG', true, src),
               mkMod('NoStrLifeBonus', 'FLAG', true, src),
               mkMod('EnergyShield', 'INC', 1, src, 0, 0, [
@@ -482,7 +483,7 @@ export function getConquerorKeystoneSpec(
             'You deal 1% more Damage per 2 total Power of your Undead Minions',
             'Undead Minions have 25% less maximum Life',
           ],
-          buildMods: (src) => [mkMod('SacrificeOfLoyalty', 'FLAG', true, src)],
+          buildMods: (src) => [mkMod('SacrificeOfLoyalty', 'FLAG', true, src), mkMod('MinionLife', 'MORE', -25, src)],
         };
       }
       if (c === 'kurgal') {
@@ -684,12 +685,12 @@ function parseEquippedTimelessJewel(jewel: Item, game: GameId, includeLegacy: bo
   };
 }
 
-function isAttributeTravelSmallNode(node: PassiveNode): boolean {
+function isAttributeTravelSmallNode(node: PassiveNode, game: GameId = 'poe1'): boolean {
   if (node.kind !== 'small' || node.ascendancyId) return false;
-  if (node.name.en.trim().toLowerCase() === 'attribute') return true;
+  if (node.name.en.trim().toLowerCase() === 'attribute' || (game === 'poe2' && /^(?:strength|dexterity|intelligence)$/i.test(node.name.en.trim()))) return true;
   if (node.stats.length !== 1) return false;
   const line = stripPobTags(node.stats[0]!);
-  return /^\+(?:5|10) to (?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(line);
+  return (game === 'poe2' ? /^\+\d+\s+to\s+(?:Strength|Dexterity|Intelligence|all Attributes|any Attribute)$/i : /^\+(?:5|10) to (?:Strength|Dexterity|Intelligence|any Attribute)$/i).test(line);
 }
 
 /**
@@ -805,7 +806,8 @@ export function filterActiveHistoricJewels<T extends { nodeId: number; jewel: It
   game: GameId,
 ): T[] {
   let historicActive = false;
-  return jewels.filter((entry) => {
+  const ordered = game === 'poe2' ? [...jewels].sort((a, b) => a.nodeId - b.nodeId) : jewels;
+  return ordered.filter((entry) => {
     const historic = isHistoricTimelessJewel(entry.jewel, game);
     if (!historic) return true;
     // Virtual / non-tree sockets cannot equip Unique/Historic Timeless Jewels and must never steal the 1-Historic slot.
@@ -1140,12 +1142,22 @@ export function evaluateTimelessJewels(
       // Desecrated `Conquered (Attribute|Small|Notable) Passive Skills also grant ...` lines
       // (including `+N to Tribute`) are evaluated once by `evaluateRadiusAndDistanceJewels`.
       let jewelTribute = 0;
+      const effectNodes = [...effectiveNodes].map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node));
+      const globalEffect = (computeSmallPassiveEffectMultiplier(effectNodes) - 1) * 100;
       for (const s of smalls) {
-        if (isAttributeTravelSmallNode(s)) {
+        if (isAttributeTravelSmallNode(s, game)) {
           jewelTribute += 3;
         } else {
           suppressedNodeIds.add(s.id);
-          jewelTribute += 5;
+          const localEffect = filterPoe2LimitedJewels(jewels).reduce((sum, entry) => {
+            const socket = tree.nodes[entry.nodeId];
+            if (!socket || Math.hypot(s.x - socket.x, s.y - socket.y) > getJewelRadiusPx(resolveJewelRadiusLabel(entry.jewel, game), game, tree.version) * getPoe2TimeLostRadiusScale(entry.jewel, effectNodes)) return sum;
+            return sum + [...entry.jewel.implicits, ...entry.jewel.explicits].reduce((pct, raw) => {
+              const line = stripPobTags(raw);
+              return pct + Number((line.match(/^(\d+)% increased Effect of Small Passive Skills in Radius$/i) ?? line.match(/^(?:Upgraded )?Small Passive Skills in Radius(?: have|:) (\d+)% increased Effect$/i))?.[1] ?? 0);
+            }, 0);
+          }, 0);
+          jewelTribute += Math.trunc(5 * (1 + (globalEffect + localEffect) / 100));
         }
       }
       if (jewelTribute > 0) {
