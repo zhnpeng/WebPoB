@@ -1,6 +1,5 @@
 import type { Build, Item, PassiveTreeData } from '@webpob/core';
-import { getJewelRadiusPx } from '@webpob/calc';
-import { collectEffectiveTreeRoots } from '@webpob/data';
+import { getJewelRadiusPx, resolveActiveAlternateClassStartIds } from '@webpob/calc';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { resolveJewelRadiusSpec, type JewelRadiusSpec } from './jewelRadius';
 
@@ -199,7 +198,7 @@ function bfsReachable(
   const visited = new Set<number>();
   const queue: number[] = [];
   for (const s of seeds) {
-    if (allocatedSet.has(s) && !visited.has(s)) {
+    if ((allocatedSet.has(s) || tree.nodes[s]?.kind === 'start') && !visited.has(s)) {
       visited.add(s);
       queue.push(s);
     }
@@ -226,7 +225,7 @@ function computeSupportedNodes(
   const allocatedSet = new Set<number>(
     [...getEffectiveAllocatedSet(build)].map((id) => tree.nodes[id]?.shadowOfNodeId ?? id),
   );
-  const roots = collectEffectiveTreeRoots(tree, allocatedSet, rootIds);
+  const roots = [...new Set([...rootIds, ...resolveActiveAlternateClassStartIds(build, tree)])];
   const graphReachable = bfsReachable(tree, allocatedSet, roots);
 
   const jumpSeeds = new Set<number>();

@@ -339,7 +339,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   const classStartIdForRadius =
     tree.classStartNodeIds[build.classId] ?? build.tree.allocatedNodeIds[0] ?? 0;
   const scaledRadiusJewels = activeSocketedJewels.map(({ nodeId, jewel }) => {
-    if (/split personality/i.test(jewel.name)) {
+    if (build.game === 'poe1' && /split personality/i.test(jewel.name)) {
       return { nodeId, jewel };
     }
     let socketEffectPct = 0;

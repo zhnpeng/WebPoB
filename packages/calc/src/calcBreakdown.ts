@@ -26,6 +26,8 @@ import { calculateBuild, prepareBuildOffenceRunner, arePreparedNodeModsSafe, can
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { getMainSkillLeechMeta } from './calcOffence.js';
 import { parseModLines } from './modParser.js';
+import { resolveActiveAlternateClassStartIds } from './alternateClassStart.js';
+import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
 import { collectBuildModCoverage } from './calcCoverage.js';
 
 export function assembleCalcOutput(
@@ -262,9 +264,10 @@ export function assembleCalcOutput(
   const ascStartNodeId = getAscendancyStartNodeId(tree, build.ascendancyId);
   const secondaryAscStartNodeId =
     build.game === 'poe1' ? getAscendancyStartNodeId(tree, build.secondaryAscendancyId) : undefined;
+  const isFullPoe2Tree = build.game === 'poe2' && Object.keys(tree.nodes).length > 50;
   const canonicalAllocated = [
     ...new Set(build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id))),
-  ];
+  ].filter((id) => !isFullPoe2Tree || setup.activeTreeNodes.has(id));
   const allocatedPoints = canonicalAllocated.filter((id) => {
     if (id === startNodeId) return false;
     const node = tree.nodes[id];
@@ -276,6 +279,28 @@ export function assembleCalcOutput(
     const node = tree.nodes[id];
     return Boolean(node?.ascendancyId);
   }).length;
+  let weaponSet1Points = build.tree.weaponSet1NodeIds.length;
+  let weaponSet2Points = build.tree.weaponSet2NodeIds.length;
+  if (isFullPoe2Tree && (weaponSet1Points > 0 || weaponSet2Points > 0)) {
+    const ws1Canon = [...new Set(build.tree.weaponSet1NodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)))];
+    const ws2Canon = [...new Set(build.tree.weaponSet2NodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)))];
+    const activeUnion = new Set<number>([...canonicalAllocated, ...ws1Canon, ...ws2Canon]);
+    prunePoe2OrphanAllocations(
+      {
+        ...build,
+        tree: {
+          ...build.tree,
+          allocatedNodeIds: canonicalAllocated,
+          weaponSet1NodeIds: ws1Canon,
+          weaponSet2NodeIds: ws2Canon,
+        },
+      },
+      tree,
+      activeUnion,
+    );
+    weaponSet1Points = ws1Canon.filter((id) => activeUnion.has(id)).length;
+    weaponSet2Points = ws2Canon.filter((id) => activeUnion.has(id)).length;
+  }
 
   const coverage = cachedCoverage ?? collectBuildModCoverage(build, setup);
 
@@ -286,8 +311,8 @@ export function assembleCalcOutput(
     breakdowns,
     allocatedPoints,
     ascendancyPoints,
-    weaponSet1Points: build.tree.weaponSet1NodeIds.length,
-    weaponSet2Points: build.tree.weaponSet2NodeIds.length,
+    weaponSet1Points,
+    weaponSet2Points,
     warnings,
     coverage,
   };
@@ -403,7 +428,8 @@ export function computeNodePowerWithRunner(
       },
     };
   } else {
-    const path = findShortestPathToNode(tree, allAllocated, targetNodeId);
+    const activeAlternateStarts = resolveActiveAlternateClassStartIds(build, tree);
+    const path = findShortestPathToNode(tree, new Set([...allAllocated, ...activeAlternateStarts]), targetNodeId);
     if (path.length === 0) {
       return { nodeId: rawNodeId, isAllocated: false, dpsDelta: 0, dpsDeltaPct: 0, lifeDelta: 0, esDelta: 0, ehpDelta: 0 };
     }
@@ -416,7 +442,7 @@ export function computeNodePowerWithRunner(
           : canonicalWs1
         : [];
     const attachesToShared = path.some((id) =>
-      (tree.nodes[id]?.adjacent ?? []).some((neighbor) => sharedSet.has(neighbor)),
+      (tree.nodes[id]?.adjacent ?? []).some((neighbor) => sharedSet.has(neighbor) || activeAlternateStarts.has(neighbor)),
     );
     const allocateIntoActiveWeaponSet =
       build.game === 'poe2' && activeWsNodes.length > 0 && !attachesToShared;

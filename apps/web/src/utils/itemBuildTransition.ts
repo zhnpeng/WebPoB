@@ -1,7 +1,7 @@
 import type { Build, EquipmentSlotId, Item, PassiveTreeData } from '@webpob/core';
 import { getAscendancyStartNodeId } from '@webpob/data';
 import { pruneInvalidJumpNodes } from './passiveJumpAlloc';
-import { isHistoricTimelessJewel } from '@webpob/calc';
+import { isHistoricTimelessJewel, isPoe2SplitPersonalityJewel } from '@webpob/calc';
 import { autoAllocateSocketedClusterSubgraph, isClusterJewelItem, pruneDisconnectedClusterSubgraphNodes } from './poe1/clusterSubgraphLayout';
 
 /** Existing store commit normalization, shared with captured candidate previews. */
@@ -59,6 +59,14 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
         const otherItem = nextItems[otherItemId];
         if (otherItem && isHistoricTimelessJewel(otherItem, cur.game)) {
           delete nextSockets[otherNodeId];
+        }
+      }
+    }
+    if (isPoe2SplitPersonalityJewel(item, cur.game)) {
+      for (const [otherNodeId, otherItemId] of Object.entries(nextSockets)) {
+        const otherItem = nextItems[otherItemId];
+        if (Number(otherNodeId) !== nodeId && otherItem && isPoe2SplitPersonalityJewel(otherItem, cur.game)) {
+          delete nextSockets[Number(otherNodeId)];
         }
       }
     }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Build, Item, PassiveTreeData } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
+import { createPoe2SplitPersonalityItem } from '@webpob/calc';
 import {
   canAllocateDisconnectedNode,
   hasEntwinedRealitiesAllocated,
@@ -61,6 +62,64 @@ function makeJewel(overrides: Partial<Item>): Item {
 }
 
 describe('passiveJumpAlloc', () => {
+  function splitFixture() {
+    const tree = makeTree('poe2');
+    tree.classStartNodeIds = { Monk: 1, Warrior: 40, Sorceress: 50 };
+    tree.nodes[2]!.adjacent = [1, 3];
+    tree.nodes[3] = { ...tree.nodes[2]!, id: 3, adjacent: [2] };
+    for (const [id, kind, adjacent] of [
+      [40, 'start', [41]], [41, 'small', [40, 42, 43]], [42, 'small', [41]],
+      [43, 'small', [41]], [50, 'start', [51]], [51, 'small', [50]],
+    ] as const) tree.nodes[id] = { ...tree.nodes[1]!, id, kind, adjacent: [...adjacent] };
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Monk';
+    const item = createPoe2SplitPersonalityItem('Warrior', 'split');
+    build.items[item.id] = item;
+    build.tree = { ...build.tree, allocatedNodeIds: [1, 2, 3, 41, 12], weaponSet1NodeIds: [42], weaponSet2NodeIds: [43], socketedJewels: { 3: item.id } };
+    return { tree, build };
+  }
+
+  it('revokes unallocated alternate roots on unsocket and preserves unrelated orphans/anoints', () => {
+    const { tree, build } = splitFixture();
+    const next = { ...build, tree: { ...build.tree, socketedJewels: {} } };
+    expect(pruneInvalidJumpNodes(build, next, tree, [1])).toEqual({ allocatedNodeIds: [1, 2, 3, 12], weaponSet1NodeIds: [], weaponSet2NodeIds: [] });
+    // While the grant remains active, its unallocated virtual root supports all three branches.
+    expect(pruneInvalidJumpNodes(build, build, tree, [1]).allocatedNodeIds).toEqual(build.tree.allocatedNodeIds);
+  });
+
+  it('prunes the old class branch when the jewel changes variant', () => {
+    const { tree, build } = splitFixture();
+    const next = { ...build, items: { ...build.items, split: createPoe2SplitPersonalityItem('Sorceress', 'split') } };
+    expect(pruneInvalidJumpNodes(build, next, tree, [1])).toEqual({ allocatedNodeIds: [1, 2, 3, 12], weaponSet1NodeIds: [], weaponSet2NodeIds: [] });
+  });
+
+  it('cutting the primary trunk revokes socket support and cannot bootstrap the foreign branch', () => {
+    const { tree, build } = splitFixture();
+    const next = { ...build, tree: { ...build.tree, allocatedNodeIds: build.tree.allocatedNodeIds.filter(id => id !== 2) } };
+    expect(pruneInvalidJumpNodes(build, next, tree, [1])).toEqual({ allocatedNodeIds: [1, 12], weaponSet1NodeIds: [], weaponSet2NodeIds: [] });
+  });
+
+  it('preserves historical foreign branches that never had an active start grant', () => {
+    const { tree, build } = splitFixture();
+    build.tree.socketedJewels = {};
+    const next = { ...build, tree: { ...build.tree, allocatedNodeIds: build.tree.allocatedNodeIds.filter(id => id !== 2) } };
+    const pruned = pruneInvalidJumpNodes(build, next, tree, [1]);
+    expect(pruned.allocatedNodeIds).toEqual([1, 41, 12]);
+    expect(pruned.weaponSet1NodeIds).toEqual([42]);
+    expect(pruned.weaponSet2NodeIds).toEqual([43]);
+  });
+
+  it('cascade-prunes a downstream jump ring after revoking its foreign-start socket', () => {
+    const { tree, build } = splitFixture();
+    tree.nodes[41]!.adjacent.push(44);
+    tree.nodes[44] = { ...tree.nodes[2]!, id: 44, adjacent: [41], x: 3000 };
+    build.tree.allocatedNodeIds.push(44, 11);
+    build.items.jump = makeJewel({ id: 'jump', explicits: ['Passives in Radius of Chaos Inoculation can be Allocated without being connected to your tree'] });
+    build.tree.socketedJewels![44] = 'jump';
+    const next = { ...build, tree: { ...build.tree, socketedJewels: { 44: 'jump' } } };
+    expect(pruneInvalidJumpNodes(build, next, tree, [1])).toEqual({ allocatedNodeIds: [1, 2, 3, 12], weaponSet1NodeIds: [], weaponSet2NodeIds: [] });
+  });
+
   it('allows 1-point jump allocation inside From Nothing keystone radius without allocating the keystone itself', () => {
     const tree = makeTree('poe2');
     const build: Build = createEmptyBuild('poe2');

@@ -9,6 +9,55 @@ import {
 } from './normalizer.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 
+describe('alternate class start trilingual parity', () => {
+  const classes = [
+    ['Warrior', '战士', '戰士'], ['Ranger', '游侠', '遊俠'],
+    ['Sorceress', '魔巫', '女術者'], ['Mercenary', '佣兵', '傭兵'],
+    ['Templar', '圣堂武僧', '聖堂僧侶'], ['Shadow', '暗影', '暗影刺客'],
+    ['Witch', '女巫', '女巫'], ['Marauder', '野蛮人', '野蠻人'],
+    ['Duelist', '决斗者', '決鬥者'], ['Huntress', '女猎手', '女獵手'],
+    ['Monk', '武僧', '武僧'], ['Druid', '德鲁伊', '德魯伊'], ['Scion', '贵族', '貴族'],
+  ] as const;
+
+  it.each(classes)('localizes both English wordings for %s without English leaks', (name, cn, tw) => {
+    const canonical = `Can Allocate Passive Skills from the ${name}'s starting point`;
+    for (const wording of ['Passive Skills', 'Passives']) {
+      const en = `Can Allocate ${wording} from the ${name}'s starting point`;
+      expect(localizeStatLine(en, 'en')).toBe(en);
+      const isPassiveSkills = wording === 'Passive Skills';
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const localized = localizeStatLine(en, locale);
+        expect(localized).toBe(locale === 'zh-CN'
+          ? `可以从${!isPassiveSkills && name === 'Shadow' ? '暗影刺客' : cn}的起点配置天赋${isPassiveSkills ? '技能' : ''}`
+          : `可以從${tw}的起點配置天賦${isPassiveSkills && name !== 'Sorceress' ? '技能' : ''}`);
+        expect(localized).not.toMatch(/[A-Za-z\[\]|]/);
+        // Chinese has one canonical description for both accepted English aliases.
+        expect(normalizeStatLineToEn(localized)).toBe(canonical);
+        for (const target of ['import', 'export'] as const) {
+          expect(normalizeStatLineToPoe2En(localized, { target })).toBe(canonical);
+        }
+      }
+    }
+  });
+
+  it.each([
+    ['Sorceress', '魔巫'], ['Sorceress', '女术者'], ['Sorceress', '女術者'],
+    ['Templar', '圣堂武僧'], ['Templar', '圣堂僧侣'], ['Templar', '聖堂僧侶'],
+    ['Shadow', '暗影'], ['Shadow', '暗影刺客'], ['Huntress', '女猎手'], ['Huntress', '女獵手'],
+    ['Monk', '武僧'], ['Druid', '德鲁伊'], ['Druid', '德魯伊'],
+    ['Witch', '女巫'], ['Marauder', '野蛮人'], ['Marauder', '野蠻人'],
+    ['Duelist', '决斗者'], ['Duelist', '決鬥者'],
+  ])('normalizes %s alias %s across client endings', (name, alias) => {
+    for (const ending of ['配置天赋技能', '配置天赋', '设定天赋技能', '分配天赋技能']) {
+      for (const line of [`可以从${alias}的起点${ending}`, toTraditionalZh(`可以从${alias}的起点${ending}`)]) {
+        const en = `Can Allocate Passive Skills from the ${name}'s starting point`;
+        expect(normalizeStatLineToEn(line)).toBe(en);
+        expect(normalizeStatLineToPoe2En(line)).toBe(en);
+      }
+    }
+  });
+});
+
 describe('normalizer bilingual parity (PoE 1 & PoE 2)', () => {
   it('uses official resistance wording while accepting legacy clipboard descriptions', () => {
     for (const [en, cn, tw, legacy] of [

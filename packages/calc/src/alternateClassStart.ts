@@ -1,6 +1,8 @@
 import type { Build, GameId, Item, PassiveTreeData } from '@webpob/core';
 import { getAscendancyStartNodeId } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
+import { getPoe2JewelRadiusBounds, getPoe2JewelRadiusPx } from './poe2/jewelAndTreePoe2.js';
+import { getJewelRadiusPx, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
 
 export const POE2_SPLIT_PERSONALITY_VARIANTS = [
   {
@@ -54,11 +56,11 @@ export interface ActiveAlternateClassStartGrant {
   startNodeId: number;
   /** Canonical class key matched on `tree.classStartNodeIds` (e.g. 'Warrior', 'Sorceress', 'Shadow'). */
   className: string;
-  /** Grant origin: 'passive' (e.g. Path of the Warrior / Scion Path of the *) or 'jewel' (PoE 2 Split Personality). */
-  sourceKind: 'passive' | 'jewel';
-  /** Source passive node ID or jewel socket node ID. */
+  /** Grant origin: 'passive' (tree/ascendancy), 'jewel' (socketed jewel), or 'item' (actively equipped gear). */
+  sourceKind: 'passive' | 'jewel' | 'item';
+  /** Source passive node ID or jewel socket node ID (0 for equipped gear). */
   sourceNodeId: number;
-  /** Jewel item ID when `sourceKind === 'jewel'`. */
+  /** Item ID when `sourceKind === 'jewel'` or `'item'`. */
   itemId?: string;
 }
 
@@ -181,136 +183,225 @@ export function createPoe2SplitPersonalityItem(
   };
 }
 
+/**
+ * Forward closure from real, allocated roots. A disconnected grant never enters
+ * the queue, so neither alternate starts nor radius jewels can sustain a cycle.
+ * Shared and weapon-set modes use exactly the same rules as orphan pruning.
+ */
+export function resolveActiveTreeReachability(
+  build: Build,
+  tree: PassiveTreeData,
+  options?: AlternateClassStartResolveOptions,
+): { reachable: Set<number>; grants: ActiveAlternateClassStartGrant[] } {
+  const mode = options?.mode ?? 'all';
+  const ws1 = new Set(build.tree.weaponSet1NodeIds);
+  const ws2 = new Set(build.tree.weaponSet2NodeIds);
+  const nodeMode = (id: number) => ws2.has(id) ? 2 : ws1.has(id) ? 1 : 0;
+  const traversable = new Set(build.tree.allocatedNodeIds);
+  if (build.game === 'poe2') {
+    for (const id of [...ws1, ...ws2]) {
+      if (mode === 'all' || nodeMode(id) === mode) traversable.add(id);
+    }
+    // Weapon-set annotations take precedence over a duplicate shared entry.
+    if (mode !== 'all') for (const id of traversable) {
+      if (nodeMode(id) !== 0 && nodeMode(id) !== mode) traversable.delete(id);
+    }
+  }
+  const reachable = new Set<number>();
+  const queue: number[] = [];
+  const add = (id: number) => {
+    if (tree.nodes[id] && !reachable.has(id)) {
+      reachable.add(id);
+      queue.push(id);
+    }
+  };
+  const primaryClassStart = resolveClassStartNodeIdByAlias(tree, build.classId);
+  if (primaryClassStart !== undefined && traversable.has(primaryClassStart)) add(primaryClassStart);
+  const ascendancies = new Set([
+    build.ascendancyId,
+    ...(build.game === 'poe1' ? [build.secondaryAscendancyId] : []),
+    ...[...traversable].map(id => tree.nodes[id]?.ascendancyId),
+  ]);
+  for (const asc of ascendancies) {
+    const root = getAscendancyStartNodeId(tree, asc);
+    if (root !== undefined && traversable.has(root)) add(root);
+  }
+  const grants: ActiveAlternateClassStartGrant[] = [];
+  if (!queue.length) return { reachable, grants };
+  const sortedSockets = Object.entries(build.tree.socketedJewels ?? {})
+    .map(([socket, itemId]) => ({ socketNodeId: Number(socket), itemId }))
+    .filter(entry => Number.isFinite(entry.socketNodeId))
+    .sort((a, b) => a.socketNodeId - b.socketNodeId);
+  const granted = new Set<string>();
+  let selectedSplitSocket: number | undefined;
+  let entwined = false;
+  let unseen = false;
+  const linesFor = (item: Item) => {
+    // Parsed modifiers already apply the selected PoB variant. Re-reading all
+    // variant-tagged raw modifiers would grant all six classes at once.
+    const parsed = [...item.implicits, ...item.explicits];
+    const raw = item.rawText?.split(/\r?\n/) ?? [];
+    const selectedVariant = item.variant ?? item.selectedVariant;
+    const lines = parsed.length ? parsed : raw.filter(line => {
+      const variants = /\{variant:([\d,\s]+)\}/i.exec(line);
+      return !variants || (selectedVariant !== undefined &&
+        variants[1]!.split(',').some(value => Number(value.trim()) === selectedVariant));
+    });
+    return lines.map(line => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '').trim()));
+  };
+  const addGrant = (line: string, sourceKind: 'passive' | 'jewel' | 'item', sourceNodeId: number, itemId?: string) => {
+    const className = parseAlternateClassStartLine(line);
+    if (!className) return;
+    const startNodeId = resolveClassStartNodeIdByAlias(tree, className);
+    if (startNodeId === undefined || startNodeId === primaryClassStart) return;
+    const key = `${sourceKind}:${itemId ?? sourceNodeId}:${startNodeId}`;
+    if (granted.has(key)) return;
+    granted.add(key);
+    grants.push({ startNodeId, className, sourceKind, sourceNodeId, ...(itemId ? { itemId } : {}) });
+    add(startNodeId); // Virtual root: never write it into saved allocations.
+  };
+  for (const [slot, itemId] of Object.entries(build.equipped ?? {})) {
+    if (!itemId) continue;
+    if (build.game === 'poe2') {
+      if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) continue;
+      if (build.activeWeaponSet !== 2 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) continue;
+    }
+    const eqItem = build.items[itemId];
+    if (!eqItem) continue;
+    for (const line of linesFor(eqItem)) {
+      addGrant(line, 'item', 0, itemId);
+      const allocates = /^Allocates (.+)$/i.exec(line);
+      if (allocates) for (const allocated of traversable) {
+        if (tree.nodes[allocated]?.name.en.toLowerCase() === allocates[1]!.toLowerCase()) add(allocated);
+      }
+      if (build.game === 'poe2') {
+        entwined ||= /Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated/i.test(line);
+        unseen ||= /Walk the Paths Not Taken/i.test(line);
+      }
+    }
+  }
+  const radius = (centerId: number, inner: number, outer: number, allowKeystones: boolean) => {
+    const center = tree.nodes[centerId];
+    if (!center) return;
+    for (const id of traversable) {
+      const node = tree.nodes[id];
+      if (!node || node.ascendancyId || node.kind === 'start' || node.kind === 'mastery') continue;
+      if (!allowKeystones && node.kind === 'keystone') continue;
+      const distance = Math.hypot(node.x - center.x, node.y - center.y);
+      if (distance >= inner && distance <= outer) add(id);
+    }
+  };
+  let graphConnected: Set<number> | undefined;
+  let processed = 0;
+  // Every successful iteration adds a real node or a virtual start; no arbitrary
+  // pass limit truncates chained grants.
+  for (;;) {
+    while (processed < queue.length) {
+      const id = queue[processed++]!;
+      for (const adj of tree.nodes[id]?.adjacent ?? []) if (traversable.has(adj)) add(adj);
+      if (!traversable.has(id)) continue;
+      for (const raw of tree.nodes[id]?.stats ?? []) {
+        const line = normalizeStatLineToEn(raw);
+        addGrant(line, 'passive', id);
+        const allocates = /^Allocates (.+)$/i.exec(line);
+        if (allocates) for (const allocated of traversable) {
+          if (tree.nodes[allocated]?.name.en.toLowerCase() === allocates[1]!.toLowerCase()) add(allocated);
+        }
+        if (build.game === 'poe2') {
+          entwined ||= /Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated/i.test(line);
+          unseen ||= /Walk the Paths Not Taken/i.test(line);
+        }
+      }
+    }
+    const sizeBefore = reachable.size;
+    // First close all non-limited jump and passive grants. A low-ID socket may
+    // be reached by a higher-ID radius jewel later in this scan.
+    for (const { socketNodeId, itemId } of sortedSockets) {
+      if (!traversable.has(socketNodeId) || !reachable.has(socketNodeId)) continue;
+      const item = build.items[itemId];
+      if (!item) continue;
+      const lines = linesFor(item);
+      const split = isPoe2SplitPersonalityJewel(item, build.game);
+      if (split && selectedSplitSocket === undefined) continue;
+      const selected = !split || selectedSplitSocket === socketNodeId;
+      // PoE 1 Split Personality never grants an alternate start.
+      if (build.game === 'poe2' && selected) {
+        for (const line of lines) addGrant(line, 'jewel', socketNodeId, itemId);
+      }
+      if (!selected) continue;
+      const bounds = build.game === 'poe2' ? getPoe2JewelRadiusBounds(item) : {
+        inner: 0,
+        outer: getJewelRadiusPx(
+          (/Radius:\s*(Very Large|Massive|Small|Medium|Large)/i.exec([...lines, item.rawText ?? ''].join('\n'))?.[1] ?? 'Small') as JewelRadiusLabel,
+          'poe1', tree.version,
+        ),
+      };
+      for (const line of lines) {
+        if (build.game === 'poe2') entwined ||= /Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated/i.test(line);
+        const remote = /^(?:Passive Skills|Passives) in Radius of (.+?) can be Allocated without/i.exec(line);
+        if (remote) {
+          const center = Object.values(tree.nodes).find(node =>
+            node.kind === 'keystone' && node.name.en.toLowerCase() === remote[1]!.toLowerCase());
+          if (center) radius(center.id, bounds.inner, bounds.outer, false);
+        } else if (/^(?:Non-Keystone )?(?:Passive Skills|Passives) in Radius can be Allocated without/i.test(line)) {
+          radius(socketNodeId, bounds.inner, bounds.outer,
+            /^(?:Thread of Hope|Controlled Metamorphosis)$/i.test(item.name) && !/Non-Keystone/i.test(line));
+        }
+        const allocates = /^Allocates (.+)$/i.exec(line);
+        if (allocates) for (const id of traversable) {
+          if (tree.nodes[id]?.name.en.toLowerCase() === allocates[1]!.toLowerCase()) add(id);
+        }
+      }
+    }
+    if (entwined) for (const id of [...reachable]) {
+      if (traversable.has(id) && tree.nodes[id]?.kind === 'keystone') {
+        radius(id, 0, getPoe2JewelRadiusPx('Medium'), false);
+      }
+    }
+    if (unseen) {
+      if (!graphConnected) {
+        // Unseen Path affects passives with no path in the underlying main tree.
+        graphConnected = new Set<number>();
+        const graphQueue = Object.values(tree.classStartNodeIds);
+        for (let i = 0; i < graphQueue.length; i++) {
+          const id = graphQueue[i]!;
+          if (graphConnected.has(id)) continue;
+          graphConnected.add(id);
+          for (const adj of tree.nodes[id]?.adjacent ?? []) if (!graphConnected.has(adj)) graphQueue.push(adj);
+        }
+      }
+      for (const id of traversable) {
+        const node = tree.nodes[id];
+        if (node && !node.ascendancyId && !graphConnected.has(id) &&
+            node.kind !== 'start' && node.kind !== 'keystone' && node.kind !== 'mastery') add(id);
+      }
+    }
+    if (processed !== queue.length || reachable.size !== sizeBefore) continue;
+    if (selectedSplitSocket === undefined) {
+      const first = sortedSockets.find(({ socketNodeId, itemId }) =>
+        traversable.has(socketNodeId) && reachable.has(socketNodeId) &&
+        build.items[itemId] && isPoe2SplitPersonalityJewel(build.items[itemId]!, build.game));
+      if (first) {
+        selectedSplitSocket = first.socketNodeId;
+        for (const line of linesFor(build.items[first.itemId]!)) {
+          addGrant(line, 'jewel', first.socketNodeId, first.itemId);
+        }
+        // Keep this first independently reachable jewel selected: a socket
+        // unlocked by its own alternate root cannot displace its grant source.
+        if (processed !== queue.length) continue;
+      }
+    }
+    break;
+  }
+  return { reachable, grants };
+}
+
 export function resolveActiveAlternateClassStarts(
   build: Build,
   tree: PassiveTreeData,
   options?: AlternateClassStartResolveOptions,
 ): ActiveAlternateClassStartGrant[] {
-  const mode = options?.mode ?? 'all';
-  const traversable = new Set<number>(build.tree.allocatedNodeIds);
-  if (build.game === 'poe2') {
-    if (mode === 1 || mode === 'all') {
-      for (const id of build.tree.weaponSet1NodeIds) traversable.add(id);
-    }
-    if (mode === 2 || mode === 'all') {
-      for (const id of build.tree.weaponSet2NodeIds) traversable.add(id);
-    }
-  }
-
-  const primaryClassStart = resolveClassStartNodeIdByAlias(tree, build.classId);
-  const seedRoots = new Set<number>();
-  if (primaryClassStart !== undefined && traversable.has(primaryClassStart)) {
-    seedRoots.add(primaryClassStart);
-  }
-  const ascRoot = getAscendancyStartNodeId(tree, build.ascendancyId);
-  if (ascRoot !== undefined && traversable.has(ascRoot)) {
-    seedRoots.add(ascRoot);
-  }
-  if (build.game === 'poe1' && build.secondaryAscendancyId) {
-    const secRoot = getAscendancyStartNodeId(tree, build.secondaryAscendancyId);
-    if (secRoot !== undefined && traversable.has(secRoot)) {
-      seedRoots.add(secRoot);
-    }
-  }
-
-  if (seedRoots.size === 0) return [];
-
-  const sortedSockets = Object.entries(build.tree.socketedJewels ?? {})
-    .map(([s, itemId]) => ({ socketNodeId: Number(s), itemId }))
-    .filter((entry) => Number.isFinite(entry.socketNodeId))
-    .sort((a, b) => a.socketNodeId - b.socketNodeId);
-
-  const activeRoots = new Set<number>(seedRoots);
-  let grants: ActiveAlternateClassStartGrant[] = [];
-
-  for (let pass = 0; pass < 4; pass++) {
-    const reachable = new Set<number>();
-    const queue = [...activeRoots];
-    for (let i = 0; i < queue.length; i++) {
-      const id = queue[i]!;
-      if (reachable.has(id)) continue;
-      reachable.add(id);
-      for (const adj of tree.nodes[id]?.adjacent ?? []) {
-        if (traversable.has(adj) && !reachable.has(adj)) {
-          queue.push(adj);
-        }
-      }
-    }
-
-    const nextGrants: ActiveAlternateClassStartGrant[] = [];
-    const seenGrantKeys = new Set<string>();
-
-    for (const id of reachable) {
-      if (!traversable.has(id)) continue;
-      const node = tree.nodes[id];
-      if (!node) continue;
-      for (const stat of node.stats) {
-        const className = parseAlternateClassStartLine(stat);
-        if (!className) continue;
-        const startNodeId = resolveClassStartNodeIdByAlias(tree, className);
-        if (startNodeId === undefined || startNodeId === primaryClassStart) continue;
-        const key = `passive:${id}:${startNodeId}`;
-        if (!seenGrantKeys.has(key)) {
-          seenGrantKeys.add(key);
-          nextGrants.push({
-            startNodeId,
-            className,
-            sourceKind: 'passive',
-            sourceNodeId: id,
-          });
-        }
-      }
-    }
-
-    let splitPersonalityUsed = 0;
-    for (const { socketNodeId, itemId } of sortedSockets) {
-      if (!traversable.has(socketNodeId) || !reachable.has(socketNodeId)) continue;
-      const item = build.items[itemId];
-      if (!item) continue;
-      const isSplit = isPoe2SplitPersonalityJewel(item, build.game);
-      if (isSplit && splitPersonalityUsed >= 1) continue;
-      const lines = [
-        ...item.implicits,
-        ...item.explicits,
-        ...(item.rawText ? item.rawText.split(/\r?\n/) : []),
-      ];
-      let grantedThisJewel = false;
-      for (const line of lines) {
-        const className = parseAlternateClassStartLine(line);
-        if (!className) continue;
-        const startNodeId = resolveClassStartNodeIdByAlias(tree, className);
-        if (startNodeId === undefined) continue;
-        grantedThisJewel = true;
-        if (startNodeId === primaryClassStart) continue;
-        const key = `jewel:${socketNodeId}:${startNodeId}`;
-        if (!seenGrantKeys.has(key)) {
-          seenGrantKeys.add(key);
-          nextGrants.push({
-            startNodeId,
-            className,
-            sourceKind: 'jewel',
-            sourceNodeId: socketNodeId,
-            itemId,
-          });
-        }
-      }
-      if (isSplit && grantedThisJewel) {
-        splitPersonalityUsed += 1;
-      }
-    }
-
-    grants = nextGrants;
-    let added = false;
-    for (const g of nextGrants) {
-      if (!activeRoots.has(g.startNodeId)) {
-        activeRoots.add(g.startNodeId);
-        added = true;
-      }
-    }
-    if (!added) break;
-  }
-
-  return grants;
+  return resolveActiveTreeReachability(build, tree, options).grants;
 }
 
 export function resolveActiveAlternateClassStartIds(

@@ -1,6 +1,7 @@
 import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import { getAscendancyStartNodeId } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
+import { resolveActiveTreeReachability } from '../alternateClassStart.js';
 import type { JewelRadiusLabel, RadiusAndDistanceJewelDetail, RadiusJewelStatLines } from '../jewelAndTreeSetup.js';
 
 function stripPobTags(line: string): string {
@@ -314,82 +315,17 @@ export function prunePoe2OrphanAllocations(build: Build, tree: PassiveTreeData, 
   if (build.game !== 'poe2') return;
   const sets = [new Set(build.tree.weaponSet1NodeIds), new Set(build.tree.weaponSet2NodeIds)];
   const all = new Set([...build.tree.allocatedNodeIds, ...sets[0]!, ...sets[1]!]);
-  const allocationLines = [
-    ...Object.values(build.items).flatMap((item) => [...item.implicits, ...item.explicits]),
-    ...[...all].flatMap((id) => tree.nodes[id]?.stats ?? []),
-  ].map(normalizeStatLineToEn);
-  const rootIds = new Set<number>();
   const classRoot = tree.classStartNodeIds[build.classId];
-  // An allocation without its class start is a partial modifier selection,
-  // not a complete saved tree whose connectivity can be validated.
+  // Partial modifier-only fixtures deliberately have no allocated class root.
   if (classRoot === undefined || !all.has(classRoot)) return;
-  rootIds.add(classRoot);
-  const addRadiusRoots = (center: PassiveNode, inner: number, outer: number, nonKeystone = false) => {
-    for (const id of all) {
-      const node = tree.nodes[id];
-      if (!node || (nonKeystone && node.kind === 'keystone')) continue;
-      const distance = Math.hypot(node.x - center.x, node.y - center.y);
-      if (distance >= inner && distance <= outer) rootIds.add(id);
-    }
-  };
-  for (const [socket, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
-    if (!all.has(Number(socket))) continue;
-    const jewel = build.items[itemId];
-    if (!jewel) continue;
-    const bounds = getPoe2JewelRadiusBounds(jewel);
-    for (const line of [...jewel.implicits, ...jewel.explicits].map(normalizeStatLineToEn)) {
-      const fromNothing = line.match(/^Passives in Radius of (.+?) can be Allocated without/i);
-      if (fromNothing) {
-        const center = Object.values(tree.nodes).find((node) => node.kind === 'keystone' &&
-          node.name.en.toLowerCase() === fromNothing[1]!.toLowerCase());
-        if (center) addRadiusRoots(center, bounds.inner, bounds.outer);
-      } else if (/^(?:Passive Skills|Passives) in Radius can be Allocated without/i.test(line)) {
-        const center = tree.nodes[Number(socket)];
-        if (center) addRadiusRoots(center, bounds.inner, bounds.outer);
-      }
-      const allocates = line.match(/^Allocates (.+)$/i);
-      if (allocates) for (const id of all) {
-        if (tree.nodes[id]?.name.en.toLowerCase() === allocates[1]!.toLowerCase()) rootIds.add(id);
-      }
-    }
-  }
-  if (allocationLines.some((line) => /Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated/i.test(line))) {
-    for (const id of all) {
-      const node = tree.nodes[id];
-      if (node?.kind === 'keystone') addRadiusRoots(node, 0, getPoe2JewelRadiusPx('Medium'), true);
-    }
-  }
   const unrootedAscendancies = new Set<string>();
   for (const asc of new Set([build.ascendancyId,
     ...[...all].map((id) => tree.nodes[id]?.ascendancyId).filter(Boolean)])) {
     const root = getAscendancyStartNodeId(tree, asc);
-    if (root !== undefined && all.has(root)) rootIds.add(root);
-    else if (asc) unrootedAscendancies.add(asc);
+    if (asc && (root === undefined || !all.has(root))) unrootedAscendancies.add(asc);
   }
-  for (const line of allocationLines) {
-    const match = line.match(/^Can Allocate (?:Passive Skills|Passives) from (?:the )?(.+?)(?:'s)? starting point$/i);
-    if (!match) continue;
-    const root = Object.entries(tree.classStartNodeIds).find(([name]) =>
-      name.toLowerCase() === match[1]!.toLowerCase())?.[1];
-    if (root !== undefined) rootIds.add(root);
-  }
-  const roots = [...rootIds].map((id) => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node));
-  if (roots.length === 0) return;
-  const reachable = [0, 1, 2].map((mode) => {
-    const seen = new Set<number>();
-    const queue = roots.map((node) => node.id);
-    for (let index = 0; index < queue.length; index++) {
-      const id = queue[index]!;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      for (const adjacent of tree.nodes[id]?.adjacent ?? []) {
-        if (!all.has(adjacent) || seen.has(adjacent)) continue;
-        const nodeMode = sets[1]!.has(adjacent) ? 2 : sets[0]!.has(adjacent) ? 1 : 0;
-        if (nodeMode === 0 || nodeMode === mode) queue.push(adjacent);
-      }
-    }
-    return seen;
-  });
+  const reachable = ([0, 1, 2] as const).map(mode =>
+    resolveActiveTreeReachability(build, tree, { mode }).reachable);
   for (const id of active) {
     if (!tree.nodes[id] || !all.has(id)) continue;
     const ascendancy = tree.nodes[id]!.ascendancyId;
