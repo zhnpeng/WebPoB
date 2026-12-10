@@ -7,6 +7,54 @@ import {
 
 export type { OfficialItemTemplateTuple };
 
+// Specific jewel sentences run before the broad client templates in both directions.
+// A numeric placeholder keeps the canonical English and both localized word orders together.
+const POE2_JEWEL_SENTENCES: ReadonlyArray<readonly [string, string, string]> = [
+  ['#% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels', '含有腐化魔法珠宝的珠宝插槽天赋效果提高 #%', '鑲嵌已汙染魔法珠寶的珠寶插槽天賦效果增加 #%'],
+  ['#% increased Effect of Jewel Socket Passive Skills', '珠宝插槽天赋效果提高 #%', '珠寶插槽天賦效果增加 #%'],
+  ['containing Corrupted Magic Jewels', '含有腐化魔法珠宝', '鑲嵌已汙染魔法珠寶'],
+  ['#% increased Maximum Life per socketed Grand Spectrum', '每颗镶嵌的聚光之石使最大生命提高 #%', '每顆鑲嵌的聚光之石使最大生命增加 #%'],
+  ['#% increased Spirit per socketed Grand Spectrum', '每颗镶嵌的聚光之石使精魂提高 #%', '每顆鑲嵌的聚光之石使精魂增加 #%'],
+  ['+#% to all Elemental Resistances per socketed Grand Spectrum', '每颗镶嵌的聚光之石使所有元素抗性 +#%', '每顆鑲嵌的聚光之石使所有元素抗性 +#%'],
+  ['Allocates # Sinister Jewel sockets', '配置 # 个恶劣珠宝插槽', '配置 # 個惡劣珠寶插槽'],
+  ['Passives in radius are Conquered by the Kalguur', '范围内的天赋被卡古尔征服', '範圍內的天賦被卡古爾征服'],
+  ['Non-Unique Time-Lost Jewels have #% increased radius', '非传奇失落珠宝范围提高 #%', '非傳奇失落珠寶範圍增加 #%'],
+  ['#% less Spirit', '精魂总降低 #%', '精魂減少 #%'],
+  ['#% more Spirit', '精魂总提高 #%', '精魂更多 #%'],
+  ['Gain additional Ailment Threshold equal to #% of maximum Energy Shield', '获得额外异常状态阈值，相当于能量护盾上限的 #%', '獲得等同於最大能量護盾#%的額外異常狀態門檻'],
+  ['Minions gain #% of their maximum Life as Extra maximum Energy Shield', '召唤生物获得相当于生命上限 #% 的能量护盾上限', '召喚物獲得等同於其最大生命#%的額外最大能量護盾'],
+  ['#% chance to Aggravate Bleeding on targets you Hit with Attacks', '攻击击中有 #% 的几率使目标身上的流血效果变为恶性', '你的攻擊擊中時，有#%機率加劇目標身上的流血'],
+  ['Recover #% of maximum Life on Killing a Poisoned Enemy', '生命在击败中毒的敌人时恢复 #%', '擊殺一個中毒的敵人時，恢復#%最大生命'],
+  ['#% chance for Trigger skills to refund half of Energy Spent', '触发技能有 #% 的几率返还消耗能量的一半', '有#%機率使觸發技能返還消耗的一半能量'],
+  ['Recover #% of maximum Mana when a Charm is used', '使用咒符时回复 #% 魔力', '使用護符時恢復#%魔力'],
+  ['#% chance when a Charm is used to use another Charm without consuming Charges', '使用咒符时有 #% 的几率使用另一个咒符且不消耗充能', '使用一個護符時，有#%機率使用另一個護符且不消耗充能'],
+  ['Charms applied to you have #% increased Effect', '对你生效的咒符效果提高 #%', '增加#%對你生效的護符效果'],
+  ['+#% to Thorns Critical Hit Chance', '荆棘暴击几率 +#%', '+#%荊棘的暴擊率'],
+  ['Gain Physical Thorns damage equal to #% of Item Armour on Equipped Body Armour', '获得物理荆棘伤害，相当于已装备胸甲上物品护甲的 #%', '獲得等同於已裝備身體護甲的物品護甲值#%的物理荊棘傷害'],
+];
+
+const jewelSentencePatterns = new Map<string, RegExp>();
+function matchJewelSentence(line: string, template: string): RegExpMatchArray | null {
+  let pattern = jewelSentencePatterns.get(template);
+  if (!pattern) {
+    const escaped = template.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/#/g, '([\\d.]+)');
+    pattern = new RegExp(`^${escaped}$`, 'i');
+    jewelSentencePatterns.set(template, pattern);
+  }
+  return line.match(pattern);
+}
+
+const POE2_JEWEL_RINGS: ReadonlyArray<readonly [string, string, string, readonly string[]]> = [
+  ['Very Small', '极小型环', '極小型環', ['极小环', '极小型范围']],
+  ['Small', '小型环', '小型環', ['小环', '小圈']],
+  ['Medium-Small', '中小型环', '中小型環', ['中小环']],
+  ['Medium', '中型环', '中型環', ['中环', '中圈']],
+  ['Medium-Large', '中大型环', '中大型環', ['中大环']],
+  ['Large', '大型环', '大型環', ['大环', '大圈']],
+  ['Very Large', '极大型环', '極大型環', ['非常大型环', '特大圈']],
+  ['Massive', '巨型环', '巨型環', ['巨大环']],
+];
+
 interface StatRewriteRule {
   zhPattern: RegExp;
   toEn: (...args: string[]) => string;
@@ -3051,7 +3099,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   },
   {
     zhPattern: /^获得额外异常状态阈值[，,]?\s*相当于(?:最大能量护盾|能量护盾上限)的\s*(\d+)%$/,
-    toEn: (_, v) => `Gain Ailment Threshold equal to ${v}% of Maximum Energy Shield`,
+    toEn: (_, v) => `Gain additional Ailment Threshold equal to ${v}% of maximum Energy Shield`,
   },
 ];
 
@@ -3695,7 +3743,7 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
   if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
   if (/^\s*(?:#|\/\/)/.test(rawLine) || !rawLine.trim()) return rawLine;
   const tags = rawLine.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
-  return normalizeStatLineToEn(rawLine.slice(tags.length)).split(/\r?\n/).map(line => {
+  return normalizeStatLineToEn(rawLine.slice(tags.length), 'poe2').split(/\r?\n/).map(line => {
     const critical = line
     .replace(/Critical Strike Chance/gi, 'Critical Hit Chance')
     .replace(/([+-]?\d+(?:\.\d+)?)% to (?:Global )?Critical Strike Multiplier/gi, (_, value: string) =>
@@ -3752,7 +3800,568 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
   }).join('\n');
 }
 
-export function normalizeStatLineToEn(rawLine: string): string {
+// PoE 2 0_5 non-ascendancy keystones from the compact tree and official TW overlay.
+const POE2_JEWEL_KEYSTONES: ReadonlyArray<readonly [string, string, string]> = [
+  ["Zealot's Oath", "狂热者誓言", "狂熱者的誓言"],
+  ["Crimson Assault", "猩红强袭", "緋紅突擊"],
+  ["Ritual Cadence", "仪式节律", "祭祀終章"],
+  ["Dance with Death", "与亡共舞", "和死共舞"],
+  ["Unwavering Stance", "烈士意志", "烈士意志"],
+  ["Avatar of Fire", "火之化身", "火之化身"],
+  ["Glancing Blows", "斗转星移", "側身之擊"],
+  ["Oasis", "荒漠绿洲", "幻景綠洲"],
+  ["Resonance", "共鸣", "共鳴"],
+  ["Iron Reflexes", "霸体", "霸體"],
+  ["Giant's Blood", "巨人之血", "巨人之血"],
+  ["Vaal Pact", "瓦尔契约", "瓦爾冥約"],
+  ["Eternal Youth", "青春永驻", "青春永駐"],
+  ["Conduit", "能量连接", "能量連結"],
+  ["Heartstopper", "凝心者", "心靈永止"],
+  ["Primal Hunger", "原始饥渴", "原初飢餓"],
+  ["Necromantic Talisman", "通灵魔符", "靈能魔符"],
+  ["Trusted Kinship", "情比金坚", "可信之情"],
+  ["Blackflame Covenant", "黑焰血誓", "黯炎盟約"],
+  ["Resolute Technique", "坚毅之心", "堅毅之心"],
+  ["Ancestral Bond", "先祖魂约", "先祖魂約"],
+  ["Mind Over Matter", "心灵升华", "心靈昇華"],
+  ["Elemental Equilibrium", "元素之相", "元素之相"],
+  ["Whispers of Doom", "灭世之语", "滅世之語"],
+  ["Wildsurge Incantation", "野性涌动咒言", "荒野湧浪咒"],
+  ["Scarred Faith", "创痛信仰", "創傷信仰"],
+  ["Blood Magic", "祭血术", "祭血術"],
+  ["Pain Attunement", "苦痛灵曲", "苦痛靈曲"],
+  ["Chaos Inoculation", "异灵之体", "異靈之體"],
+  ["Bulwark", "壁垒", "守護"],
+  ["Eldritch Battery", "异能魔力", "異能魔力"],
+  ["Lord of the Wilds", "荒野之主", "荒野領主"],
+  ["Hollow Palm Technique", "空明之掌", "空掌之術"],
+];
+
+// Active gems from poe2-gems.json; Bloodbarrier and Thorns lack Chinese names
+// in that contract and use descriptive Chinese fallbacks.
+const POE2_JEWEL_SKILLS: ReadonlyArray<readonly [string, string, string]> = [
+  ["Abyssal Apparition", "深渊幻象", "深淵幻象"],
+  ["Acidic Concoction", "酸性灵药", "酸性靈藥"],
+  ["Alchemist's Boon", "炼金师的恩典", "煉金師恩惠"],
+  ["Align Fate", "命运同调", "命運同調"],
+  ["Ancestral Cry", "先祖战吼", "先祖戰吼"],
+  ["Ancestral Spirits", "先祖之灵", "先祖之魂"],
+  ["Ancestral Warrior Totem", "先祖战士图腾", "先祖戰士圖騰"],
+  ["Animus Exchange", "命源交换", "意志轉換"],
+  ["Animus Splinters", "命源碎片", "意志斷片"],
+  ["Apocalypse", "天灾", "壞滅災變"],
+  ["Arc", "电弧", "電弧"],
+  ["Archmage", "大法师", "大法師"],
+  ["Archon of Chayula", "夏乌拉执政官", "夏烏拉統治者"],
+  ["Arctic Armour", "极地装甲", "極地裝甲"],
+  ["Arctic Howl", "极地战嚎", "極地狂嚎"],
+  ["Armour Breaker", "摧甲重击", "護甲碎擊"],
+  ["Armour Piercing Rounds", "贯甲弹药", "穿甲彈藥"],
+  ["Artillery Ballista", "火力弩炮", "火砲砲塔"],
+  ["Attrition", "持久鏖战", "損耗"],
+  ["Azmerian Swarms", "阿兹莫里虫群", "阿茲莫里群落"],
+  ["Azmerian Wolf", "阿兹莫里巨狼", "阿茲莫里巨狼"],
+  ["Ball Lightning", "天雷之珠", "天雷之珠"],
+  ["Barkskin", "树肤术", "木質外膚"],
+  ["Barrage", "弹幕", "彈幕"],
+  ["Barrier Invocation", "屏障咒言", "屏障祈願"],
+  ["Basic Bolt", "基础弩箭", "基础弩箭"],
+  ["Berserk", "盛怒", "狂戰"],
+  ["Bitter Dead", "苦涩死亡", "苦澀衰亡"],
+  ["Black Powder Blitz", "黑火药闪击", "火藥疾行"],
+  ["Blasphemy", "诅咒光环", "瀆神"],
+  ["Bleeding Concoction", "创伤灵药", "流血混合物"],
+  ["Blink", "闪现", "閃現"],
+  ["Blood Boil", "血沸", "鮮血沸騰"],
+  ["Blood Hunt", "猎血寻腥", "鮮血狩獵"],
+  ["Bloodbarrier", "鲜血屏障", "鮮血屏障"],
+  ["Bloodhound's Mark", "血犬印记", "鮮血獵犬印記"],
+  ["Bone Blast", "针刺爆发", "骨之爆破"],
+  ["Bone Cage", "画地为牢", "骨牢"],
+  ["Bone Offering", "装甲奉献", "骸骨奉獻"],
+  ["Boneshatter", "七伤破", "碎骨"],
+  ["Bonestorm", "尖刺风暴", "骸骨風暴"],
+  ["Bow Shot", "弓射击", "弓箭射擊"],
+  ["Briarpatch", "荆刺之缚", "荊棘叢"],
+  ["Bursting Fen Toad", "爆裂沼蟾", "爆發沼地蟾蜍"],
+  ["Cackling Companions", "鬣狗同伴", "奸笑鬣狗群"],
+  ["Called Shots", "言出箭随", "預告射擊"],
+  ["Cast on Block", "格挡时施放", "格擋時施放"],
+  ["Cast on Charm Use", "使用咒符时施放", "使用護符時施放"],
+  ["Cast on Critical", "暴击时施放", "暴擊時施放"],
+  ["Cast on Dodge", "躲闪时施放", "閃避時施放"],
+  ["Cast on Elemental Ailment", "元素异常状态时施放", "元素異常狀態時施放"],
+  ["Cast on Melee Kill", "近战击败时施放", "近戰擊殺時施放"],
+  ["Cast on Melee Stun", "近战击晕时施放", "近戰擊暈時施放"],
+  ["Cast on Minion Death", "召唤生物死亡时施放", "召喚物死亡時施放"],
+  ["Chaos Bolt", "混沌箭", "混沌弩箭"],
+  ["Chaotic Surge", "混沌涌动", "混沌波動"],
+  ["Charge Regulation", "能量球调节", "充能調節"],
+  ["Charged Staff", "充能杖", "充能長杖"],
+  ["Chayula's Will", "夏乌拉的意志", "夏乌拉的意志"],
+  ["Cluster Grenade", "集束榴弹", "集束擲彈"],
+  ["Coiling Bolts", "盘绕魔弹", "寂纏彈"],
+  ["Combat Frenzy", "战斗狂怒", "戰鬥狂怒"],
+  ["Combust", "燃尽", "燃尽"],
+  ["Comet", "彗星落", "彗星"],
+  ["Conductive Runes", "导电符文", "傳導符文"],
+  ["Consecrate", "奉献", "奉獻"],
+  ["Contagion", "瘟疫", "瘟疫"],
+  ["Convalescence", "康复", "恢復期"],
+  ["Crackling Palm", "霹雳掌", "閃光掌"],
+  ["Crash Lightning", "崩雷闪击", "崩雷闪击"],
+  ["Cross Slash", "双爪劈击", "縱橫劈斬"],
+  ["Crossbow Shot", "战弩射击", "十字弓射擊"],
+  ["Crushing Fear", "恐惧终结", "死懼碎擊"],
+  ["Cull The Weak", "终结弱者", "撲殺弱者"],
+  ["Curse on Block", "格挡时施放诅咒", "格擋時詛咒"],
+  ["Dark Effigy", "黑暗塑像", "黑暗雕像"],
+  ["Decompose", "降解", "分解"],
+  ["Defiance Banner", "抗争战旗", "反抗之旗"],
+  ["Demon Form", "走火入魔", "惡魔變身"],
+  ["Despair", "绝望", "絕望"],
+  ["Detonate Dead", "爆灵术", "屍體爆破"],
+  ["Detonate Living", "活体引爆", "活體引爆"],
+  ["Detonate Minion", "引爆召唤生物", "引爆召喚物"],
+  ["Detonating Arrow", "爆破箭", "爆破箭矢"],
+  ["Devour", "吞噬", "吞噬"],
+  ["Discipline", "纪律", "紀律"],
+  ["Disengage", "退避三舍", "脫離戰鬥"],
+  ["Dread Banner", "恐怖战旗", "恐懼之旗"],
+  ["Earthquake", "震地", "震地"],
+  ["Earthshatter", "尖刺战吼", "碎地重擊"],
+  ["Electrocuting Arrow", "电殛箭", "電極箭矢"],
+  ["Elemental Conflux", "元素汇流", "元素匯流"],
+  ["Elemental Expression", "元素表现", "元素表現"],
+  ["Elemental Invocation", "元素祈求", "元素祈願"],
+  ["Elemental Storm", "元素风暴", "元素風暴"],
+  ["Elemental Sundering", "元素碎裂", "元素崩裂"],
+  ["Elemental Surge", "元素涌动", "元素波動"],
+  ["Elemental Weakness", "元素要害", "元素要害"],
+  ["Ember Fusillade", "灰烬连射", "餘燼齊射"],
+  ["Embrace The Fall", "天陨之拥", "天陨之拥"],
+  ["Emergency Reload", "紧急装填", "緊急裝填"],
+  ["Encase in Jade", "青玉囚笼", "包覆於翠玉中"],
+  ["Enervating Nova", "衰颓新星", "超能新星"],
+  ["Enfeeble", "衰弱", "衰弱"],
+  ["Entangle", "纠缠", "纏繞"],
+  ["Escape Shot", "逃脱射击", "逃脫之矢"],
+  ["Essence Drain", "精华吸取", "靈魂吸取"],
+  ["Eternal March", "永恒行军", "永恆行軍"],
+  ["Eternal Rage", "永恒狂怒", "無盡怒火"],
+  ["Explosive Concoction", "爆破灵药", "爆裂物"],
+  ["Explosive Grenade", "高爆榴弹", "爆炸擲彈"],
+  ["Explosive Shot", "爆炸射击", "爆炸箭矢"],
+  ["Explosive Spear", "爆破战矛", "爆炸長矛"],
+  ["Explosive Transmutation", "烈性转化", "爆炸轉化"],
+  ["Exsanguinate", "赤炼魔光", "抽血"],
+  ["Eye of Winter", "凛冬之眼", "凜冬之眼"],
+  ["Falling Thunder", "霹雳闪", "崩雷鳴"],
+  ["Fangs of Frost", "刺骨寒冰", "刺骨寒冰"],
+  ["Feast of Flesh", "血肉盛宴", "血肉盛宴"],
+  ["Feral Invocation", "野性召唤", "野性祈求"],
+  ["Ferocious Roar", "凶蛮咆哮", "兇猛怒吼"],
+  ["Fire Spell on Hit", "击中时火焰法术", "擊中時火焰法術"],
+  ["Fireball", "火球", "火球"],
+  ["Firebolt", "火焰弹", "火彈"],
+  ["Firestorm", "烈炎风暴", "烈炎風暴"],
+  ["Flame Breath", "龙炎吐息", "火焰吐息"],
+  ["Flame Wall", "烈焰之墙", "烈焰之牆"],
+  ["Flameblast", "烈焰爆破", "烈焰爆破"],
+  ["Flash Grenade", "闪光榴弹", "閃光擲彈"],
+  ["Flicker Strike", "闪现打击", "閃現打擊"],
+  ["Forge Hammer", "锻造之锤", "鍛造之錘"],
+  ["Fortifying Cry", "坚韧战吼", "堅韌之吼"],
+  ["Fragmentation Rounds", "碎裂弹药", "分裂彈藥"],
+  ["Fragments Of The Past", "往昔碎片", "往昔碎片"],
+  ["Freezing Mark", "冰冻印记", "冰凍印記"],
+  ["Freezing Salvo", "冻结齐射", "凍結齊射"],
+  ["Freezing Shards", "急冻碎片", "冰凍裂片"],
+  ["Frost Bomb", "寒霜爆", "寒霜爆"],
+  ["Frost Darts", "冰霜飞镖", "寒霜之鏢"],
+  ["Frost Wall", "冰墙", "冰牆"],
+  ["Frostbolt", "寒冰弹", "寒冰彈"],
+  ["Frostflame Nova", "霜焰新星", "霜火新星"],
+  ["Frozen Locus", "冰凌座", "寒冰軌跡"],
+  ["Fulminating Concoction", "雷鸣灵药", "烈性混合物"],
+  ["Fulmination", "轰鸣烈焰", "劇烈爆發"],
+  ["Furious Slam", "狂怒猛击", "狂暴重擊"],
+  ["Fury of the Mountain", "山岳之怒", "山嶺之怒"],
+  ["Future-Past", "未来的过去", "未來昔日"],
+  ["Galvanic Field", "电流场", "電光領域"],
+  ["Galvanic Shards", "电光散射", "電能碎片"],
+  ["Gas Arrow", "瓦斯之箭", "毒氣箭矢"],
+  ["Gas Grenade", "瓦斯榴弹", "毒氣擲彈"],
+  ["Gathering Storm", "聚风雨", "風暴凝聚"],
+  ["Gelid Palm", "寒冰掌", "冰冽掌"],
+  ["Gemini Surge", "双灵涌动", "雙靈波動"],
+  ["Ghost Dance", "幽灵舞步", "鬼魂之舞"],
+  ["Glacial Bolt", "冰川弩箭", "冰川弩箭"],
+  ["Glacial Cascade", "冰川之刺", "冰川之刺"],
+  ["Glacial Lance", "冰川长枪", "冰川之槍"],
+  ["Grenade", "榴弹", "爆彈投擲"],
+  ["Grim Feast", "饕餮飨宴", "冷酷之宴"],
+  ["Grim Pillars", "阴森之柱", "恐怖之柱"],
+  ["Grisly Pyre", "恐怖燃炎", "恐怖燃炎"],
+  ["Hailstorm", "冰雹风暴", "冰雹风暴"],
+  ["Hailstorm Rounds", "冰雹弹药", "冰雹彈藥"],
+  ["Hammer of the Gods", "诸天之锤", "眾神之錘"],
+  ["Hand of Chayula", "夏乌拉之手", "夏烏拉之手"],
+  ["Harbinger of Madness", "疯魔先驱", "神諭之狂"],
+  ["Heart of Ice", "冰雪之心", "冰雪之心"],
+  ["Herald of Ash", "灰烬之捷", "灰燼之捷"],
+  ["Herald of Blood", "赤血之捷", "鮮血之捷"],
+  ["Herald of Ice", "寒冰之捷", "冰霜之捷"],
+  ["Herald of Plague", "荒芜之捷", "瘟疫之捷"],
+  ["Herald of the Royal Queen", "皇后之捷", "女皇之捷"],
+  ["Herald of Thunder", "闪电之捷", "閃電之捷"],
+  ["Hexblast", "魔蛊爆炸", "咒術枯萎"],
+  ["High Velocity Rounds", "高速弹药", "高速彈藥"],
+  ["His Foul Emergence", "邪恶涌现", "他的惡臭降臨"],
+  ["His Scattering Calamity", "撒播血祸", "他的散布災禍"],
+  ["His Vile Intrusion", "恶念侵染", "他的惡毒入侵"],
+  ["His Winnowing Flame", "涤荡烈焰", "他的飛舞烈焰"],
+  ["Hollow Focus", "虚空钟灵", "空無專注"],
+  ["Hollow Form", "虚空魅影", "空無型態"],
+  ["Hollow Resonance", "虚空和鸣", "空無共鳴"],
+  ["Hollow Shell", "虚空之壳", "空無披甲"],
+  ["Ice Fragments", "冰霜碎片", "寒冰碎片"],
+  ["Ice Nova", "冰霜新星", "冰霜新星"],
+  ["Ice Shards", "冰屑", "寒冰碎片"],
+  ["Ice Shot", "冰霜射击", "冰霜射擊"],
+  ["Ice Strike", "幽寒打", "霜星連擊"],
+  ["Ice-Tipped Arrows", "冰尖箭矢", "冰鏃箭矢"],
+  ["Icestorm", "冰风暴", "冰風暴"],
+  ["Impurity", "不净", "不淨"],
+  ["Incendiary Shot", "燃烧射击", "烈焰射擊"],
+  ["Incinerate", "烧毁", "燒毀"],
+  ["Inevitable Agony", "命定苦痛", "命定苦痛"],
+  ["Infernal Cry", "炽焰战吼", "煉獄戰吼"],
+  ["Into the Breach", "投身裂隙", "遁入裂痕"],
+  ["Iron Ward", "钢铁看守", "鋼鐵守護"],
+  ["Kelari, the Tainted Sands", "凯拉里，污秽沙暴", "黯染飛砂．克拉里"],
+  ["Kelari's Malediction", "凯拉里之诅咒", "克拉里的惡言"],
+  ["Killing Palm", "终结掌", "摧命之掌"],
+  ["Leap Slam", "跃击", "躍擊"],
+  ["Leylines", "地脉", "地脈"],
+  ["Life Remnants", "生命残片", "生命痕跡"],
+  ["Lightning Arrow", "闪电箭矢", "閃電箭矢"],
+  ["Lightning Bolt", "闪电", "雷彈"],
+  ["Lightning Conduit", "闪电通道", "導雷"],
+  ["Lightning Rod", "引雷针", "雷霆之杖"],
+  ["Lightning Spear", "闪电战矛", "閃電長矛"],
+  ["Lightning Warp", "闪电传送", "閃電傳送"],
+  ["Lingering Illusion", "徘徊幻影", "殘留幻象"],
+  ["Living Bomb", "活动炸弹", "活體炸彈"],
+  ["Lunar Assault", "月痕突袭", "月光突襲"],
+  ["Lunar Blessing", "月神赐福", "月光賜福"],
+  ["Mace Strike", "锤打击", "錘之打擊"],
+  ["Magma Barrier", "岩浆屏障", "熔岩屏障"],
+  ["Magnetic Salvo", "磁性齐射", "電磁齊射"],
+  ["Malice", "怨毒", "絕滅恨惡"],
+  ["Mana Drain", "魔力吸取", "魔力吸取"],
+  ["Mana Remnants", "魔力残片", "魔力痕跡"],
+  ["Mana Tempest", "魔力风暴", "魔力暴風"],
+  ["Manifest Weapon", "显化武器", "幻化武器"],
+  ["Mantra of Destruction", "毁灭之兆", "毀滅神咒"],
+  ["Maul", "重殴", "爪擊"],
+  ["Meditate", "凝神思", "冥想"],
+  ["Meteor", "陨石", "陨石"],
+  ["Midnight Zenith", "午夜天顶", "午夜天頂"],
+  ["Mirage Archer", "幻影射手", "幻影射手"],
+  ["Mirage Deadeye", "蜃影神射", "幻影銳眼"],
+  ["Mirror of Refraction", "折射之镜", "鏡面折射"],
+  ["Mist Raven", "雾鸦", "迷霧渡鴉"],
+  ["Molten Blast", "熔岩爆裂", "熔火爆破"],
+  ["Molten Crash", "熔岩冲击", "熔岩破滅"],
+  ["Molten Shower", "熔岩骤雨", "熔火噴濺"],
+  ["Moment of Vulnerability", "脆弱瞬间", "可趁之刻"],
+  ["Mortar Cannon", "迫击大炮", "迫擊砲"],
+  ["Navira, the Last Mirage", "纳薇拉，终末幻影", "最終幻象．納維拉"],
+  ["Oil Barrage", "黏油炮弹", "黏油轟擊"],
+  ["Oil Grenade", "黏油榴弹", "燃油擲彈"],
+  ["Orb of Storms", "风暴漩涡", "風暴漩渦"],
+  ["Overwhelming Presence", "压迫气场", "壓倒性的存在"],
+  ["Pain Offering", "苦痛奉献", "劇痛獻祭"],
+  ["Parry", "招架", "招架"],
+  ["Perfect Strike", "完美一击", "完美打擊"],
+  ["Permafrost Bolts", "永冻弩箭", "永凍弩箭"],
+  ["Phantasmal Arrow", "幻灵箭", "幻影箭矢"],
+  ["Pinnacle of Power", "力量巅峰", "力量巔峰"],
+  ["Plague Bearer", "瘟疫使者", "病疫之難"],
+  ["Plasma Blast", "离子轰击", "電漿強擊矢"],
+  ["Poisonburst Arrow", "毒爆箭", "毒爆箭矢"],
+  ["Pounce", "巨狼猛扑", "猛撲"],
+  ["Power Siphon", "力量抽取", "力量抽取"],
+  ["Powered by Verisium", "维金供能", "維里西姆強化"],
+  ["Primal Bounty", "枭羽馈赠", "原始賞金"],
+  ["Primal Strikes", "原始打击", "原始打擊"],
+  ["Profane Ritual", "不敬之礼", "瀆神祭祀"],
+  ["Purity of Fire", "火焰净化", "火焰淨化"],
+  ["Purity of Ice", "冰霜净化", "冰霜淨化"],
+  ["Purity of Lightning", "闪电净化", "閃電淨化"],
+  ["Quarterstaff Strike", "节杖打击", "細杖打擊"],
+  ["Raging Spirits", "愤怒狂灵", "憤怒狂靈"],
+  ["Rain of Arrows", "箭雨", "箭雨"],
+  ["Rain of Blades", "刀刃之雨", "刀刃之雨"],
+  ["Raise Shield", "架盾", "展開護盾"],
+  ["Raise Zombie", "魔卫复苏", "殭屍復甦"],
+  ["Rake", "斜掠", "陰爪"],
+  ["Rampage", "横冲直撞", "暴怒"],
+  ["Rapid Assault", "极速进攻", "極速進攻"],
+  ["Rapid Shot", "快速射击", "疾射"],
+  ["Ravenous Swarm", "饕餮虫群", "貪婪蟲群"],
+  ["Reap", "赤炼收割", "收割"],
+  ["Reaper's Invocation", "收割祈求", "收割者的祈願"],
+  ["Refutation", "反制", "駁斥"],
+  ["Remnants of Kalguur", "卡古兰残片", "卡爾葛之痕"],
+  ["Rend", "龙爪撕裂", "撕扯"],
+  ["Repulsion", "斥退", "排斥"],
+  ["Requiem", "镇魂曲", "安魂曲"],
+  ["Resonating Shield", "共振护盾", "共鳴之盾"],
+  ["Rhoa Mount", "恐喙鸟坐骑", "恐喙鳥坐騎"],
+  ["Righteous Descent", "正义天降", "神翼懲降"],
+  ["Rite of Restoration", "恢复圣仪", "新生之儀"],
+  ["Ritual Sacrifice", "秘法奉献", "儀式獻祭"],
+  ["Rolling Magma", "熔岩奔涌", "熔岩翻騰"],
+  ["Rolling Slam", "轰动猛击", "翻騰重擊"],
+  ["Runic Reprieve", "符文援护", "符文喘息"],
+  ["Runic Tempering", "符文淬炼", "符文冶鍊"],
+  ["Ruzhan, the Blazing Sword", "鲁詹，炽焰之剑", "赤炎利劍．魯兹安"],
+  ["Sacrifice", "替代牺牲", "獻祭"],
+  ["Sanguine Revelry", "嗜血狂宴", "腥紅狂歡"],
+  ["Savage Fury", "凶蛮怒火", "殘猛狂怒"],
+  ["Scavenged Plating", "装甲回收", "拾荒者護板"],
+  ["Seismic Cry", "震地战吼", "裂地戰吼"],
+  ["Shard Scavenger", "碎片回收", "碎片清除者"],
+  ["Shattering Concoction", "碎冰灵药", "粉碎混合物"],
+  ["Shattering Palm", "冰裂掌", "粉碎之掌"],
+  ["Shattering Spite", "碎裂恶意", "憎惡碎綻"],
+  ["Shield Charge", "重盾冲锋", "重盾衝鋒"],
+  ["Shield Wall", "盾墙", "盾牆"],
+  ["Shockburst Rounds", "震爆弹药", "震爆彈藥"],
+  ["Shockchain Arrow", "连环震击箭", "電鍊箭矢"],
+  ["Shockwave Totem", "震波图腾", "震波圖騰"],
+  ["Shred", "狼爪撕裂", "裂碎"],
+  ["Siege Ballista", "攻城炮台", "攻城炮台"],
+  ["Siege Cascade", "摧城倾泻", "圍城爆發"],
+  ["Sigil of Power", "威能法印", "咒符之力"],
+  ["Siphon Elements", "汲取元素", "虹吸元素"],
+  ["Siphoning Strike", "汲能击", "虹吸打擊"],
+  ["Skeletal Arsonist", "魔侍焚焰使", "骷髏縱火者"],
+  ["Skeletal Brute", "魔侍蛮兵", "骷髏巨獸"],
+  ["Skeletal Cleric", "魔侍祭司", "骷髏牧師"],
+  ["Skeletal Frost Mage", "魔侍冰霜法师", "骷髏霜寒法師"],
+  ["Skeletal Reaver", "魔侍掠夺者", "骷髏掠奪者"],
+  ["Skeletal Sniper", "魔侍神射手", "骷髏狙擊手"],
+  ["Skeletal Storm Mage", "魔侍风暴法师", "骷髏風暴法師"],
+  ["Skeletal Warrior", "魔侍武士", "骷髏戰士"],
+  ["Skyfall", "天降杀机", "天墜"],
+  ["Smash to Smithereens", "碎甲崩灭", "轟碎重擊"],
+  ["Snap", "激变", "迸裂"],
+  ["Snipe", "狙击", "狙擊"],
+  ["Sniper's Mark", "狙击印记", "狙擊者印記"],
+  ["Soaring Midnight", "午夜翱翔", "午夜飛掠"],
+  ["Solar Orb", "日曜球", "日耀球"],
+  ["Sorcery Ward", "元素结界", "巫術護盾"],
+  ["Soul Offering", "灵之奉献", "靈魂獻祭"],
+  ["Soulrend", "裂魂术", "靈體撕裂"],
+  ["Spark", "电球", "電球"],
+  ["Spear of Solaris", "日耀之矛", "日耀長矛"],
+  ["Spear Stab", "战矛突刺", "長矛刺擊"],
+  ["Spear Throw", "战矛飞掷", "長矛投擲"],
+  ["Spearfield", "枪林矛阵", "長矛之錐"],
+  ["Spell Totem", "法术图腾", "法術圖騰"],
+  ["Spellslinger", "法术节魔", "拋法者"],
+  ["Spiral Volley", "螺旋齐射", "螺旋之弦"],
+  ["Spiraling Conspiracy", "鸦群密谋", "邪鴉旋纏"],
+  ["Spirit Vessel", "灵魂容器", "靈魂容器"],
+  ["Staggering Palm", "惊风掌", "撼敵之掌"],
+  ["Stampede", "奔踏", "踐踏"],
+  ["Starborn Onslaught", "星辰冲击", "星裔猛襲"],
+  ["Starfall", "星陨", "星陨"],
+  ["Storm Lance", "岚舞长枪", "風暴之槍"],
+  ["Storm Wave", "移风岚", "風暴浪湧"],
+  ["Stormblast Bolts", "轰雷弩箭", "雷暴彈藥"],
+  ["Stormcaller Arrow", "唤雷箭", "風暴呼喚箭矢"],
+  ["Summon Infernal Hound", "召唤炽焰猎犬", "召喚獄炎獵犬"],
+  ["Summon Spectre", "灵体", "幽魂"],
+  ["Sunder", "大地震击", "大地震擊"],
+  ["Supercharged Slam", "蓄威神锤", "超載重擊"],
+  ["Supporting Fire", "支援火力", "支援火力"],
+  ["Tame Beast", "驯服野兽", "馴獸"],
+  ["Tamed Companion", "伙伴", "盟友"],
+  ["Temper Weapon", "淬炼武器", "鍛鍊武器"],
+  ["Tempest Bell", "风雷钟", "風暴之鐘"],
+  ["Tempest Flurry", "风暴乱舞", "暴風亂舞"],
+  ["Temporal Chains", "时空锁链", "時空鎖鏈"],
+  ["Temporal Rift", "时空裂隙", "時空裂隙"],
+  ["The Stars Answer", "群星召唤", "群星回應"],
+  ["Thorns", "荆棘", "荊棘"],
+  ["Thrashing Vines", "鞭笞藤蔓", "藤蔓痛打"],
+  ["Thundergod's Wrath", "雷霆神祇之怒", "雷神之怒"],
+  ["Thunderous Leap", "雷鸣飞跃", "雷霆跳躍"],
+  ["Thunderstorm", "雷霆风暴", "閃電風暴"],
+  ["Time Freeze", "时间冻结", "時間凍結"],
+  ["Time of Need", "紧急时刻", "緊急時刻"],
+  ["Time Snap", "时间捕捉", "時間短縮"],
+  ["Tornado", "龙卷旋风", "龍捲風"],
+  ["Tornado Shot", "龙卷射击", "龍捲射擊"],
+  ["Toxic Domain", "毒性领域", "毒素領域"],
+  ["Toxic Growth", "剧毒增生", "毒素植栽"],
+  ["Trail of Caltrops", "铁蒺藜之路", "蒺藜之徑"],
+  ["Trinity", "三位一体", "三相"],
+  ["Triskelion Cascade", "三耀辉轮", "三曲爆發"],
+  ["Twister", "旋龙", "旋風"],
+  ["Unbound Avatar", "不羁化身", "無縛化身"],
+  ["Unearth", "开掘", "屍術矢"],
+  ["Unleash", "释出", "釋放"],
+  ["Valako's Charge", "瓦拉克怒冲", "瓦拉庫的衝鋒"],
+  ["Vaulting Impact", "跳跃撞击", "跳躍衝擊"],
+  ["Verisium Manifestations", "维金化形", "維里西姆顯化"],
+  ["Vine Arrow", "藤缠箭", "藤蔓箭矢"],
+  ["Virtuous Barrier", "美德壁垒", "高尚禦盾"],
+  ["Vivid Stampede", "雄鹿践踏", "靈現奔竄"],
+  ["Void Illusion", "虚空幻影", "虛空幻影"],
+  ["Volatile Dead", "灵体火球", "致命之息"],
+  ["Volcanic Fissure", "火山裂缝", "炎火脈動"],
+  ["Volcano", "火山", "火山"],
+  ["Voltaic Barrier", "电能屏障", "伏打電盾"],
+  ["Voltaic Grenade", "电涌榴弹", "電流擲彈"],
+  ["Voltaic Mark", "流电印记", "電流印記"],
+  ["Vulnerability", "脆弱", "脆弱"],
+  ["Walking Calamity", "灾厄行者", "行走災厄"],
+  ["War Banner", "战旗", "戰爭之旗"],
+  ["Wardbound Minions", "结界仆从", "戰縛召喚物"],
+  ["Wave of Frost", "寒霜浪涌", "寒冰波"],
+  ["Whirling Assault", "旋风击", "迴旋擊"],
+  ["Whirling Slash", "回旋挥斩", "迴旋斬"],
+  ["Whirlwind Lance", "旋风投枪", "旋風之槍"],
+  ["Wild Protector", "野性守护", "荒野守護"],
+  ["Wildwood's Gifts", "荒林之赐", "荒林禮贈"],
+  ["Wind Blast", "迅风爆", "破風爆裂"],
+  ["Wind Dancer", "风舞者", "風魔舞者"],
+  ["Wind Serpent's Fury", "腾蛇之怒", "勁風蝮蛇之怒"],
+  ["Wing Blast", "烈风吹袭", "翅翼猛襲"],
+  ["Wither", "死亡凋零", "死亡凋零"],
+  ["Withering Presence", "凋零姿态", "凋零光環"],
+  ["Wolf Pack", "狼群", "召喚惡狼"],
+  ["Punch", "空手打击", "空手打击"],
+];
+
+const POE2_JEWEL_NAMES = [...POE2_JEWEL_KEYSTONES, ...POE2_JEWEL_SKILLS];
+const POE2_JEWEL_ZH_SENTENCES = POE2_JEWEL_SENTENCES.map(([en, ...localized]) => ({
+  en,
+  templates: localized.map(value => toSimplifiedZh(value).replace(/汙/g, '污')),
+}));
+const POE2_JEWEL_NAME_TO_EN = new Map<string, string>();
+for (const [en, ...names] of POE2_JEWEL_NAMES) {
+  for (const name of names) POE2_JEWEL_NAME_TO_EN.set(toSimplifiedZh(name), en);
+}
+POE2_JEWEL_NAME_TO_EN.set('混沌接种', 'Chaos Inoculation');
+POE2_JEWEL_NAME_TO_EN.set('混沌接種', 'Chaos Inoculation');
+
+function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | undefined {
+  const zh = toSimplifiedZh(line).replace(/汙/g, '污');
+  for (const { en, templates } of POE2_JEWEL_ZH_SENTENCES) {
+    for (const template of templates) {
+      const match = matchJewelSentence(zh, template);
+      if (match) return en.replace('#', match[1] ?? '');
+    }
+  }
+  const adorned = zh.replace(/\s/g, '').match(/^(?:含有|镶嵌)(?:被腐化的?|腐化的?|已(?:污染|腐化))魔法珠宝的珠宝插槽天赋效果(?:提高|增加)(\d+)%$/);
+  if (adorned) return `${adorned[1]}% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels`;
+  const ring = zh.match(/^(?:只|仅)影响(?:范围[：:]\s*(.+)|(.+?)(?:形范围)?内的天赋)$/);
+  if (ring) {
+    const size = (ring[1] ?? ring[2])!.trim();
+    const entry = POE2_JEWEL_RINGS.find(([, cn, , aliases]) => [cn, ...aliases].includes(size));
+    if (entry) return `Only affects Passives in ${entry[0]} Ring`;
+  }
+  const spectrum = zh.match(/^每(?:块|颗|个)(?:(?:已)?镶嵌的?)?聚光之石使?(最大生命|生命上限|精魂|所有元素抗性|全部元素抗性)\s*(?:(?:提高|增加)\s*)?\+?(\d+)%$/);
+  if (spectrum) {
+    const subject = spectrum[1];
+    return /元素抗性/.test(subject!)
+      ? `+${spectrum[2]}% to all Elemental Resistances per socketed Grand Spectrum`
+      : `${spectrum[2]}% increased ${subject === '精魂' ? 'Spirit' : 'Maximum Life'} per socketed Grand Spectrum`;
+  }
+  const sinister = zh.match(/^配置\s*(\d+)\s*个(?:恶劣|邪恶)之?珠宝插槽$/);
+  if (sinister) return `Allocates ${sinister[1]} Sinister Jewel sockets`;
+  if (/^范围内的天赋被卡古(?:兰|尔)征服$/.test(zh)) return 'Passives in radius are Conquered by the Kalguur';
+  const grant = zh.match(/^范围内的?(核心|显赫|显著|显着|小型?)天赋(?:技能)?(?:还会赋予|还会使|同时提供|还提供|也会赋予|也会使|还会提供)[：:]?\s*(.+)$/);
+  if (grant) return `${grant[1]!.startsWith('小') ? 'Small' : 'Notable'} Passive Skills in Radius also grant ${normalizeStatLineToEn(grant[2]!, 'poe2')}`;
+  const effect = zh.match(/^范围内的?(核心|显赫|显著|显着|小型?)天赋效果(?:提高|增加)\s*(\d+)%$/);
+  if (effect && game === 'poe2') return `${effect[2]}% increased Effect of ${effect[1]!.startsWith('小') ? 'Small' : 'Notable'} Passive Skills in Radius`;
+  const fromNothing = zh.match(/^(?:在)?(.+?)范围内的天赋(?:无需|无须|可以在未)(?:连接|连结)(?:至)?天赋树(?:即可|的情况下|便进行)配置$/);
+  if (fromNothing) {
+    const name = POE2_JEWEL_NAME_TO_EN.get(fromNothing[1]!);
+    if (name) return `Passives in radius of ${name} can be Allocated without being connected to your tree`;
+  }
+  const keystone = POE2_JEWEL_KEYSTONES.find(([, ...names]) => names.some(name => toSimplifiedZh(name) === zh));
+  if (keystone && game !== 'poe1' && (game === 'poe2' || zh !== '心灵升华')) return keystone[0];
+  if (zh === '混沌接种' || zh === '混沌接種') return 'Chaos Inoculation';
+  const skillLevel = zh.match(/^所有【?([^】]+?)】?技能的?等级\s*\+(\d+)$/);
+  if (skillLevel) {
+    const name = POE2_JEWEL_NAME_TO_EN.get(skillLevel[1]!);
+    if (name) return `+${skillLevel[2]} to Level of all ${name} Skills`;
+  }
+  const anoint = zh.match(/^(?:配置|分配|已配置|涂油[:：])\s*(.+)$/);
+  if (anoint) {
+    const entity = ITEM_ENTITY_NAMES.find(([, cn, tw]) => [cn, tw].some(name => name && toSimplifiedZh(name) === anoint[1]));
+    return `Allocates ${POE2_JEWEL_NAME_TO_EN.get(anoint[1]!) ?? entity?.[0] ?? anoint[1]}`;
+  }
+  const tribute = zh.match(/^(.*?)当你(?:拥有|有)至少\s*(\d+)\s*点?(?:贡品|贡礼)时$/);
+  if (tribute) return `${tribute[1] ? `${normalizeStatLineToEn(tribute[1]!.trim(), game)} ` : ''}while you have at least ${tribute[2]} Tribute`;
+  const inherent = zh.match(/^不再从(力量|敏捷|智慧)获得固有加成$/);
+  if (inherent) return `Gain no inherent bonus from ${{ 力量: 'Strength', 敏捷: 'Dexterity', 智慧: 'Intelligence' }[inherent[1]!]}`;
+  const spirit = zh.match(/^精魂(?:总降低|总降|减少)\s*(\d+)%$/);
+  if (spirit) return `${spirit[1]}% less Spirit`;
+  return undefined;
+}
+
+function localizePoe2Jewel(line: string, locale: Locale): string | undefined {
+  const tw = locale === 'zh-TW';
+  for (const [en, cn, traditional] of POE2_JEWEL_SENTENCES) {
+    const match = matchJewelSentence(line, en);
+    if (match) return (tw ? traditional : cn).replace('#', match[1] ?? '');
+  }
+  const ring = line.match(/^Only affects Passives in (.+) Ring$/i);
+  if (ring) {
+    const entry = POE2_JEWEL_RINGS.find(([en]) => en.toLowerCase() === ring[1]!.toLowerCase());
+    if (entry) return tw ? `僅影響${entry[2]}內的天賦` : `仅影响${entry[1]}内的天赋`;
+  }
+  const fromNothing = line.match(/^Passives in radius of (.+) can be Allocated without being connected to your tree$/i);
+  const skillLevel = line.match(/^\+(\d+) to Level of all (.+) Skills$/i);
+  const anoint = line.match(/^Allocates (.+)$/i);
+  const name = fromNothing?.[1] ?? skillLevel?.[2] ?? anoint?.[1] ?? line;
+  const entry = POE2_JEWEL_NAMES.find(([en]) => en.toLowerCase() === name.toLowerCase());
+  if (entry) {
+    // The official TW data calls both Ice Fragments and Ice Shards 寒冰碎片.
+    // Use the converted CN name for Ice Fragments to keep modifier round trips unambiguous.
+    const localized = tw
+      ? entry[0] === 'Ice Fragments' ? '冰霜碎片' : toTraditionalZh(entry[2] ?? entry[1])
+      : entry[1];
+    if (fromNothing) return tw ? `${localized}範圍內的天賦無須連結天賦樹便進行配置` : `${localized}范围内的天赋无需连接天赋树即可配置`;
+    if (skillLevel) return tw ? `所有【${localized}】技能等級 +${skillLevel[1]}` : `所有【${localized}】技能等级 +${skillLevel[1]}`;
+    if (anoint) return `配置 ${localized}`;
+    // Only bare keystones have modifier semantics; active skill names are localized above.
+    if (POE2_JEWEL_KEYSTONES.some(([en]) => en === entry[0])) return localized;
+  }
+  const grant = line.match(/^(Notable|Small) Passive Skills in Radius also grant (.+)$/i);
+  if (grant) {
+    const kind = grant[1]!.toLowerCase() === 'small' ? '小型' : (tw ? '顯著' : '核心');
+    return tw ? `範圍內的${kind}天賦也會賦予 ${localizeStatLine(grant[2]!, locale)}` : `范围内的${kind}天赋还会赋予 ${localizeStatLine(grant[2]!, locale)}`;
+  }
+  const effect = line.match(/^(\d+)% increased Effect of (Notable|Small) Passive Skills in Radius$/i);
+  if (effect) {
+    const kind = effect[2]!.toLowerCase() === 'small' ? '小型' : (tw ? '顯著' : '核心');
+    return tw ? `範圍內的${kind}天賦效果增加 ${effect[1]}%` : `范围内的${kind}天赋效果提高 ${effect[1]}%`;
+  }
+  const tribute = line.match(/^(.*?)while you have at least (\d+) Tribute$/i);
+  if (tribute) return `${tribute[1] ? `${localizeStatLine(tribute[1]!.trim(), locale)} ` : ''}${tw ? `當你擁有至少 ${tribute[2]} 貢品時` : `当你拥有至少 ${tribute[2]} 贡品时`}`;
+  return undefined;
+}
+
+export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): string {
   if (typeof rawLine !== 'string') return '';
   if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
   if (typeof rawLine !== 'string') return '';
@@ -3805,6 +4414,9 @@ export function normalizeStatLineToEn(rawLine: string): string {
   if (/^[\x00-\x7F]+$/.test(cleaned)) {
     return wrapBonded(cleaned);
   }
+
+  const jewel = normalizePoe2Jewel(cleaned, game);
+  if (jewel) return wrapBonded(jewel);
 
   // Normalize Traditional Chinese (International TW) modifiers to Simplified Chinese
   // so both CN and TW client lines reuse the full rule table seamlessly.
@@ -4025,6 +4637,8 @@ export function localizeStatLine(enLine: string, locale: Locale): string {
   const bondedMatch = trimmed.match(/^Bonded:\s*(.+)$/i);
   const body = bondedMatch ? bondedMatch[1]!.trim() : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
+  const jewel = localizePoe2Jewel(body, locale);
+  if (jewel) return prefix + jewel;
   const classStart = body.match(/^Can Allocate (Passive Skills|Passives) from (?:the )?(.+?)(?:'s)? starting point$/i);
   if (classStart) {
     const isPassiveSkills = classStart[1]!.toLowerCase() === 'passive skills';

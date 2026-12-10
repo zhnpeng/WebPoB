@@ -102,6 +102,11 @@ export interface WeGameRawJewelSlot {
     name?: string;
     rarity?: number;
     level?: number;
+    corrupted?: boolean | number | string;
+    is_corrupted?: boolean | number | string;
+    isCorrupted?: boolean | number | string;
+    implicitMods?: Array<string | WeGameModEntry>;
+    corruptedMods?: string[];
     mod_descriptions?: Array<{ type?: number; values?: string[] }>;
   };
 }
@@ -943,6 +948,13 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     20: 21984,
   };
   const JEWEL_UNIQUE_ZH_TO_EN: Record<string, string> = {
+    浮华: 'The Adorned',
+    聚光之石: 'Grand Spectrum',
+    不朽之恨: 'Undying Hate',
+    不朽恨意: 'Undying Hate',
+    抗击黑暗: 'Against the Darkness',
+    血肉熔炉: 'Flesh Crucible',
+    深井之心: 'Heart of the Well',
     抗衡黑暗: 'Against the Darkness',
     妄想症: 'Megalomaniac',
     可控变形: 'Controlled Metamorphosis',
@@ -953,6 +965,12 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     英雄的悲歌: 'Heroic Tragedy',
     天神之音: 'Voices',
   };
+  const INHERENTLY_CORRUPTED_JEWELS = new Set([
+    'Split Personality', 'Voices', 'From Nothing', 'Prism of Belief',
+    'Megalomaniac', 'Flesh Crucible', 'Against the Darkness',
+  ]);
+  const isCorruptedFlag = (value: boolean | number | string | undefined) =>
+    value === true || value === 1 || (typeof value === 'string' && /^(?:true|1|corrupted|已腐化)$/i.test(value.trim()));
   const JEWEL_BASE_ZH_TO_EN: Record<string, string> = {
     失落的宝钻: 'Time-Lost Diamond',
     失落的翡翠: 'Time-Lost Emerald',
@@ -973,12 +991,19 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     const rawJName = cleanWeGameMarkup(j.display_name || j.name) || `Jewel ${idx + 1}`;
     const rawJBase = cleanWeGameMarkup(j.name) || 'Jewel';
     const jRarity = mapRarity(j.rarity);
-    const jName = (jRarity === 'UNIQUE' ? JEWEL_UNIQUE_ZH_TO_EN[rawJName] : undefined) ?? rawJName;
+    const jName = (jRarity === 'UNIQUE' ? JEWEL_UNIQUE_ZH_TO_EN[toSimplifiedZh(rawJName)] : undefined) ?? rawJName;
     const jBase = JEWEL_BASE_ZH_TO_EN[rawJBase] ?? rawJBase;
     const jMods: string[] = [];
     for (const md of j.mod_descriptions ?? []) {
       jMods.push(...extractModLines(md.values, notableEnByNorm, notableEnByZh));
     }
+    const corrupted = isCorruptedFlag(j.corrupted) || isCorruptedFlag(j.is_corrupted)
+      || isCorruptedFlag(j.isCorrupted) || (j.corruptedMods?.length ?? 0) > 0
+      || j.implicitMods?.some(mod => typeof mod !== 'string' &&
+        ['corrupted', 'is_corrupted'].some(key => isCorruptedFlag(mod.flags?.[key] as boolean | number | string | undefined)))
+      || (jRarity === 'UNIQUE' && INHERENTLY_CORRUPTED_JEWELS.has(jName))
+      || [rawJName, rawJBase, ...jMods, ...extractModLines(j.implicitMods, notableEnByNorm, notableEnByZh)]
+        .some(line => /^(?:已腐化|corrupted)$|[（(](?:已腐化|corrupted)[）)]/i.test(line.trim()));
     const id = j.id ? `wg_jewel_${j.id.slice(0, 12)}` : `wg_jewel_${idx + 1}`;
     items[id] = {
       id,
@@ -987,6 +1012,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       baseName: jBase,
       ...(rawJBase !== jBase ? { baseNameZh: rawJBase } : {}),
       rarity: jRarity,
+      ...(corrupted ? { corrupted: true } : {}),
       slotType: 'Any',
       quality: 0,
       implicits: [],
