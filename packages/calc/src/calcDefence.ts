@@ -1619,7 +1619,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
 
   // Upstream recharge uses server ticks: 2000 (PoE 1) / 750 (PoE 2) per 60 ticks.
-  const rechargeAppliesToLife = db.flag('EnergyShieldRechargeAppliesToLife') && !db.flag('CannotRecoverLifeOutsideLeech');
+  const rechargeAppliesToLife = db.flag(['EnergyShieldRechargeAppliesToLife', 'EternalYouth']) && !db.flag('CannotRecoverLifeOutsideLeech');
   const rechargeAppliesToEs = !db.flag(['NoEnergyShieldRecharge', 'NoEsRecharge', 'CannotGainEnergyShield']) && !rechargeAppliesToLife;
   const baseRechargeRate = db.override('EnergyShieldRecharge') ?? (build.game === 'poe2' ? 750 : 2000) / 60 / 100;
   const rechargeInc = db.sum('INC', ['EnergyShieldRecharge', 'EnergyShieldRechargeRate']);

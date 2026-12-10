@@ -7469,4 +7469,157 @@ Historic
 Zealot's Oath
 Lose 5 Life per second"/></ConfigSet></Config></PathOfBuilding2>`,
   },
+  {
+    id: 'poe1_es_recharge_delay_and_zealots_oath',
+    title: 'PoE 1 — ES Recharge Rate, Faster Start Delay (2.0s -> 1.0s), and Zealot\'s Oath ES Regen',
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Astral Shroud
+Vaal Regalia
+Quality: 20
+Implicits: 0
++200 to maximum Energy Shield
+50% increased Energy Shield Recharge Rate
+100% faster start of Energy Shield Recharge
+2% of Life Regenerated per second
+</Item><ItemSet id="1"><Slot name="Body Armour" itemId="1"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Zealot's Oath"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_ghost_reaver_disables_es_recharge',
+    title: 'PoE 1 — Ghost Reaver (#24426 Cannot Recharge Energy Shield) Sets EnergyShieldRecharge = 0',
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57226,21678,32210,8948,27659,37671,27415,32710,49605,60440,36858,53456,24426"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour"><Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Astral Shroud
+Vaal Regalia
+Quality: 20
+Implicits: 0
++200 to maximum Energy Shield
+50% increased Energy Shield Recharge Rate
+</Item><ItemSet id="1"><Slot name="Body Armour" itemId="1"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding>`,
+  },
+  {
+    id: 'poe2_es_recharge_and_eternal_youth_life_recharge',
+    title: 'PoE 2 — Eternal Youth Redirects 12.5%/s Recharge to Life with Faster Start Delay (4.0s -> 2.0s)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Mind Amulet
+Solar Amulet
+Implicits: 1
++15 to Spirit
++180 to maximum Energy Shield
++120 to maximum Life
+60% increased Energy Shield Recharge Rate
+100% faster start of Energy Shield Recharge
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Eternal Youth"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_adorned_additive_socket_scaling_and_grand_spectrum_cap',
+    title: 'PoE 2 — The Adorned (100% Corrupted Magic Scaling) + 4x Sapphire Grand Spectrum Capped at Limited to: 3 (+54% Ele Res)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,44871,56216,9485,60685,1826,39037,57710,8616,46819,61419,42736,4203,30555,53960,8975,61196,56045,11604,17088,61834,49046,8569,46034,41029,25557,4059,10382,21984,4739,22419,18407,47555,53697,3041,59795,10156,6744,49357,32194,28002,49938,26196,19240,46358,30979,44733,1433,31238,48552,7960,24647,43691,21746,32701,26598,14658,12253,41017,14262,32763"><Sockets><Socket nodeId="61419" itemId="1"/><Socket nodeId="61834" itemId="2"/><Socket nodeId="21984" itemId="3"/><Socket nodeId="26196" itemId="4"/><Socket nodeId="7960" itemId="5"/><Socket nodeId="32763" itemId="6"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+The Adorned
+Diamond
+Limited to: 1
+Implicits: 0
+100% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels
+</Item><Item id="2">
+Rarity: MAGIC
+Corrupted Sapphire of the Clouds
+Sapphire
+Implicits: 0
+15% increased Spell Damage
+10% increased Maximum Energy Shield
+Corrupted
+</Item><Item id="3">
+Rarity: UNIQUE
+Grand Spectrum
+Sapphire
+Limited to: 3
+Implicits: 0
++6% to all Elemental Resistances per socketed Grand Spectrum
+</Item><Item id="4">
+Rarity: UNIQUE
+Grand Spectrum
+Sapphire
+Limited to: 3
+Implicits: 0
++6% to all Elemental Resistances per socketed Grand Spectrum
+</Item><Item id="5">
+Rarity: UNIQUE
+Grand Spectrum
+Sapphire
+Limited to: 3
+Implicits: 0
++6% to all Elemental Resistances per socketed Grand Spectrum
+</Item><Item id="6">
+Rarity: UNIQUE
+Grand Spectrum
+Sapphire
+Limited to: 3
+Implicits: 0
++6% to all Elemental Resistances per socketed Grand Spectrum
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_prism_of_belief_spark_and_heart_of_the_well_crit',
+    title: 'PoE 2 — Prism of Belief (+3 Spark Level) + Heart of the Well (12% Extra Lightning, 25% Spell Crit)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,44871,56216,9485,60685,1826,39037,57710,8616,46819,61419,42736,4203,30555,53960,8975,61196,56045,11604,17088,61834"><Sockets><Socket nodeId="61419" itemId="1"/><Socket nodeId="61834" itemId="2"/></Sockets></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Prism of Belief
+Diamond
+Limited to: 1
+Implicits: 0
++3 to Level of all Spark Skills
+Corrupted
+</Item><Item id="2">
+Rarity: UNIQUE
+Heart of the Well
+Diamond
+Limited to: 1
+Implicits: 0
+Gain 12% of Damage as Extra Lightning Damage
+25% increased Critical Hit Chance for Spells
+</Item><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_oracle_unseen_path_hidden_passive',
+    title: 'PoE 2 — Druid Oracle The Unseen Path (#5571) Unlocks Hidden Passive #11861 (+10 Str, 10% Spell Damage)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Druid" ascendClassName="Oracle" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="11" classInternalId="11" ascendClassId="1" nodes="61525,13855,64370,53396,10156,59795,11861,42761,11335,5571"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemVolcano" skillId="VolcanoPlayer" nameSpec="Volcano" variantId="Volcano" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
+  },
 );

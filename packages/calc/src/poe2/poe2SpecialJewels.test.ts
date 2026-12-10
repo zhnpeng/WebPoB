@@ -230,8 +230,15 @@ describe('Megalomaniac, Flesh Crucible, Voices and Historic jewels', () => {
 });
 
 describe('Heart of the Well and localized PoE 2 critical chance', () => {
-  it.each(['12% increased Critical Hit Chance', '12% increased Critical Strike Chance', '暴击率提高 12%'])('parses %s', line => expect(parseModLines([line], 'Heart', { game: 'poe2' })).toContainEqual(expect.objectContaining({ name: 'CritChance', value: 12 })));
-  it.each(['12% increased Critical Strike Chance for Spells', '法术暴击率提高 12%'])('preserves spell scope for %s', line => expect(parseModLines([line], 'Heart', { game: 'poe2' })).toContainEqual(expect.objectContaining({ name: 'CritChance', value: 12, flags: ModFlag.Spell })));
+  it.each(['12% increased Critical Hit Chance', '暴击率提高 12%', '暴擊率增加 12%'])('parses %s', line => expect(parseModLines([line], 'Heart', { game: 'poe2' })).toContainEqual(expect.objectContaining({ name: 'CritChance', value: 12 })));
+  it.each(['12% increased Critical Hit Chance for Spells', '法术暴击率提高 12%', '法術暴擊率增加 12%'])('preserves spell scope for %s', line => expect(parseModLines([line], 'Heart', { game: 'poe2' })).toContainEqual(expect.objectContaining({ name: 'CritChance', value: 12, flags: ModFlag.Spell })));
+  it('normalizes clipboard-parsed Critical Strike Chance on socketed PoE 2 jewels while gating raw parseModLine', () => {
+    expect(parseModLines(['12% increased Critical Strike Chance'], 'Heart', { game: 'poe2' })).toEqual([]);
+    const f = fixture([jewel('Heart of the Well', ['12% increased Critical Strike Chance', '15% increased Critical Strike Chance for Spells'])]);
+    const setup = f.setup();
+    expect(setup.db.sum('INC', 'CritChance')).toBe(12);
+    expect(setup.db.sum('INC', 'CritChance', ModFlag.Spell)).toBe(27);
+  });
   it('preserves reduced Critical Strike Chance', () => expect(parseModLines(['12% reduced Critical Strike Chance'], 'Heart', { game: 'poe2' })).toContainEqual(expect.objectContaining({ name: 'CritChance', value: -12 })));
   it.each(['Gain no inherent bonus from Strength', 'Gain no inherent bonus from Dexterity', 'Gain no inherent bonus from Intelligence', 'Minions gain 15% of their maximum Life as Extra maximum Energy Shield', '+2% to Thorns Critical Hit Chance', '10% chance to Aggravate Bleeding on targets you Hit with Attacks', '10% of Physical Damage prevented Recouped as Life'])('parses %s', line => expect(parseModLines([line], 'Heart', { game: 'poe2' })).not.toHaveLength(0));
   it('retains Tribute thresholds as conditions', () => expect(parseModLines(['20% increased Damage while you have at least 10 Tribute'], 'Synthetic', { game: 'poe2' })[0]?.tags).toContainEqual({ type: 'StatThreshold', stat: 'Tribute', threshold: 10 }));

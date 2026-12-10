@@ -260,6 +260,12 @@ describe('Dual-game Energy Shield recovery', () => {
       const restricted = recovery([['EnergyShieldRechargeAppliesToLife', 'FLAG', true], ['CannotRecoverLifeOutsideLeech', 'FLAG', true]]);
       expect(restricted.lifeRecharge).toBeUndefined();
       expect(restricted.esRecharge).toBeGreaterThan(0);
+
+      const parsedEternalYouthBuild = createEmptyBuild(game);
+      parsedEternalYouthBuild.config.customMods = '+400 to maximum Energy Shield\nEnergy Shield Recharge instead applies to Life';
+      const parsedOut = calculateBuild(parsedEternalYouthBuild).defence;
+      expect(parsedOut.esRecharge).toBe(0);
+      expect(parsedOut.lifeRecharge).toBe(round(parsedOut.life * rate));
     });
     it(`${game} clamps reduced recharge and faster start divisors`, () => {
       const out = recovery([['EnergyShieldRechargeRate', 'INC', -150], ['EnergyShieldRechargeFaster', 'INC', -100]]);

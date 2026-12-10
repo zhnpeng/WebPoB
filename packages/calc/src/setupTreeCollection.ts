@@ -33,7 +33,7 @@ import {
   resolveCanonicalPassiveNodeId,
   resolvePoe2RuneNameToEn,
 } from '@webpob/data';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { computeSmallPassiveEffectMultiplier, scaleSmallPassiveMods } from './ascendancyMods.js';
 import {
   canWieldTwoHandedMartialInOneHand,
@@ -930,8 +930,12 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const isGrandSpectrumLine = (l: string): boolean =>
       build.game === 'poe2' && /\bper\s+(?:socketed\s+)?Grand\s+Spectrum$/i.test(l.replace(/\{[^}]*\}/g, '').trim());
     const bareKeystone = (line: string): boolean => build.game === 'poe2' && Object.values(tree.nodes).some(node => node.kind === 'keystone' && !node.ascendancyId && [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.trim().toLowerCase() === line.replace(/\{[^}]*\}/g, '').trim().toLowerCase()));
-    const jewelImpsForParse = scaled.implicits.filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l));
-    const jewelExpsForParse = scaled.explicits.filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l));
+    const normalizeJewelLines = (lines: readonly string[]): string[] =>
+      build.game === 'poe2'
+        ? lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
+        : [...lines];
+    const jewelImpsForParse = normalizeJewelLines(scaled.implicits.filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l)));
+    const jewelExpsForParse = normalizeJewelLines(scaled.explicits.filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l)));
     const parsedJewelImps = parseModLines(jewelImpsForParse, `${src} [Implicit]`, { game: build.game });
     const parsedJewelExps = !evaluatedClusterSocketIds.has(nodeId) ? parseModLines(jewelExpsForParse, src, { game: build.game }) : [];
     db.addMods(parsedJewelImps);
@@ -980,14 +984,20 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     ) {
       continue;
     }
-    db.addMods(parseModLines(entry.lines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
+    const radiusLines = build.game === 'poe2'
+      ? entry.lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
+      : entry.lines;
+    db.addMods(parseModLines(radiusLines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
   }
   if (radiusJewelEval.addedMods.length > 0) {
     db.addMods(radiusJewelEval.addedMods.filter(mod => !instinctSources.has(mod.source ?? '')));
   }
   // Timeless Jewel synthetic grants & Conqueror Keystones + Tattoos & Runegrafts
   for (const entry of timelessEval.addedStatLines) {
-    db.addMods(parseModLines(entry.lines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
+    const radiusLines = build.game === 'poe2'
+      ? entry.lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
+      : entry.lines;
+    db.addMods(parseModLines(radiusLines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
   }
   if (timelessEval.addedMods.length > 0) {
     db.addMods(timelessEval.addedMods);

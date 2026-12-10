@@ -43,6 +43,9 @@ export interface OracleNumericOutput {
   EnergyShield: number;
   EnergyShieldRegen?: number;
   EnergyShieldRegenRecovery?: number;
+  EnergyShieldRecharge?: number;
+  EnergyShieldRechargeDelay?: number;
+  LifeRecharge?: number;
   Ward?: number;
   Mana: number;
   ManaUnreserved: number;
