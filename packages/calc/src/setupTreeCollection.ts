@@ -719,13 +719,13 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         ),
     );
     let parsedAnointMods = [
-      ...parseModLines(splitAnointStats.filter((line) => !gameAwareAnointStats.includes(line)), anointSource),
+      ...parseModLines(splitAnointStats.filter((line) => !gameAwareAnointStats.includes(line)), anointSource, { game: build.game }),
       ...parseModLines(gameAwareAnointStats, anointSource, { game: build.game }),
     ];
-    if (parsedAnointMods.length === 0) {
+    if (splitAnointStats.some(line => parseModLines([line], anointSource, { game: build.game }).length === 0)) {
       const structured = getStructuredPassiveMods(build.game, anointNode.id, anointSource);
       if (structured && structured.mods.length > 0) {
-        parsedAnointMods = structured.mods;
+        parsedAnointMods.push(...structured.mods.filter(mod => !parsedAnointMods.some(parsed => parsed.name === mod.name && parsed.type === mod.type && parsed.flags === mod.flags && parsed.keywordFlags === mod.keywordFlags)));
       }
     }
     db.addMods(parsedAnointMods);
@@ -922,8 +922,9 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const scaled = scaleJewelModLines(jewel, allJewelItems, build.game, socketEffectPct);
     const isGrandSpectrumLine = (l: string): boolean =>
       build.game === 'poe2' && /\bper\s+(?:socketed\s+)?Grand\s+Spectrum$/i.test(l.replace(/\{[^}]*\}/g, '').trim());
-    const jewelImpsForParse = scaled.implicits.filter((l) => !isGrandSpectrumLine(l));
-    const jewelExpsForParse = scaled.explicits.filter((l) => !isGrandSpectrumLine(l));
+    const bareKeystone = (line: string): boolean => build.game === 'poe2' && Object.values(tree.nodes).some(node => node.kind === 'keystone' && !node.ascendancyId && [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.trim().toLowerCase() === line.replace(/\{[^}]*\}/g, '').trim().toLowerCase()));
+    const jewelImpsForParse = scaled.implicits.filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l));
+    const jewelExpsForParse = scaled.explicits.filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l));
     const parsedJewelImps = parseModLines(jewelImpsForParse, `${src} [Implicit]`, { game: build.game });
     const parsedJewelExps = !evaluatedClusterSocketIds.has(nodeId) ? parseModLines(jewelExpsForParse, src, { game: build.game }) : [];
     db.addMods(parsedJewelImps);

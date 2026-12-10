@@ -142,6 +142,62 @@ function dmgModName(raw?: string): string {
 
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   {
+    pattern: /^Recover (\d+)% of maximum Life on Killing a Poisoned Enemy$/i,
+    build: (m, src) => [{
+      ...mkMod('LifeOnKillPercent', 'BASE', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'EnemyPoisoned' }],
+    }],
+  },
+  {
+    pattern: /^(\d+)% chance for Trigger skills to refund half of Energy Spent$/i,
+    build: (m, src) => [mkMod('EnergyRefundChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% increased Ice Crystal Life$/i,
+    build: (m, src) => [mkMod('IceCrystalLife', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Recover (\d+)% of maximum Mana when a Charm is used$/i,
+    build: (m, src) => [mkMod('ManaRecoveryOnCharmUse', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance when a Charm is used to use another Charm without consuming Charges$/i,
+    build: (m, src) => [mkMod('CharmFreeUseChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Gain Physical Thorns damage equal to (\d+)% of Item Armour on Equipped Body Armour$/i,
+    build: (m, src) => [mkMod('ThornsPhysicalFromBodyArmour', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Gain no inherent bonus from (Strength|Dexterity|Intelligence)$/i,
+    build: (m, src) => [mkMod(({ strength: 'NoStrLifeBonus', dexterity: 'NoDexAccuracyBonus', intelligence: 'NoIntManaBonus' } as Record<string, string>)[m[1]!.toLowerCase()]!, 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(.+) (?:while|if) you have at least (\d+) Tribute$/i,
+    build: (m, src) => parseModCompositional(m[1]!, src).map(mod => ({ ...mod, tags: [...(mod.tags ?? []), { type: 'StatThreshold' as const, stat: 'Tribute', threshold: Number(m[2]) }] })),
+  },
+  {
+    pattern: /^(\d+)% reduced (?:Global )?Critical (?:Hit|Strike) Chance( for Spells)?$/i,
+    build: (m, src) => [mkMod('CritChance', 'INC', -Number(m[1]), src, m[2] ? ModFlag.Spell : 0)],
+  },
+  {
+    pattern: /^Minions gain (\d+)% of their maximum Life as Extra maximum Energy Shield$/i,
+    build: (m, src) => [mkMod('MinionEnergyShieldFromLife', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^\+(\d+(?:\.\d+)?)% to Thorns Critical Hit Chance$/i,
+    build: (m, src) => [mkMod('ThornsBaseCritChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% chance to Aggravate Bleeding on targets you Hit with Attacks$/i,
+    build: (m, src) => [mkMod('AggravateBleedChance', 'BASE', Number(m[1]), src, ModFlag.Attack)],
+  },
+  {
+    pattern: /^(\d+)% of Physical Damage prevented Recouped as Life$/i,
+    build: (m, src) => [mkMod('PhysicalDamagePreventedLifeRecoup', 'BASE', Number(m[1]), src)],
+  },
+
+  {
     pattern: /^\+(\d+) to Tribute$/i,
     build: (m, src) => [mkMod('Tribute', 'BASE', Number(m[1]), src)],
   },
@@ -4627,7 +4683,7 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`GemLevel:${m[2]!.toLowerCase()}`, 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^\+(\d+) to Level of all ([A-Za-z][A-Za-z' -]*?) (?:Skill Gems?|Skills?)$/i,
+    pattern: /^\+(\d+) to Level of all ([A-Za-z][A-Za-z', -]*?) (?:Skill Gems?|Skills?)$/i,
     build: (m, src) => {
       const rawKey = m[2]!.trim().toLowerCase().replace(/\s+/g, '+');
       return [mkMod(`GemLevel:${rawKey}`, 'BASE', Number(m[1]), src)];

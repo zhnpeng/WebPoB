@@ -1,3 +1,4 @@
+import { filterPoe2LimitedJewels, getPoe2TimeLostRadiusScale, resolvePoe2JewelRadiusLabel } from './poe2/jewelAndTreePoe2.js';
 import { computeSmallPassiveEffectMultiplier } from './ascendancyMods.js';
 import {
   ModFlag,
@@ -223,6 +224,7 @@ export function getJewelRadiusPx(
 }
 
 export function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusLabel {
+  if (game === 'poe2') return resolvePoe2JewelRadiusLabel(jewel);
   const allLines = [...jewel.implicits, ...jewel.explicits].map(stripPobTags);
 
   // 1. Explicit upgrade mod on PoE 2 Time-Lost jewels: "Upgrades Radius to Very Large" / ZH "将范围升级为极大型"
@@ -269,7 +271,7 @@ export function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusL
     return 'Large';
   }
   if (lowerBase.includes('time-lost') || lowerBase.includes('失落的')) {
-    return game === 'poe2' ? 'Medium' : 'Large';
+    return 'Large';
   }
   if (
     lowerName === 'the light of meaning' ||
@@ -732,6 +734,14 @@ const POE1_OFF_TREE_NOTABLES: Readonly<
         continue;
       }
 
+      if (tree.game === 'poe2') {
+        const keystone = Object.values(tree.nodes).find(node => node.kind === 'keystone' && !node.ascendancyId && [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.trim().toLowerCase() === line.toLowerCase()));
+        if (keystone && !activeTreeNodes.has(keystone.id) && !grantedNodeIds.has(keystone.id)) {
+          grantedNodeIds.add(keystone.id);
+          result.push(keystone);
+        }
+      }
+
       // Standard anoint / Megalomaniac line: "Allocates <NotableName>"
       const mAlloc = line.match(build.game === 'poe1' ? /^(?:Allocates|Adds)\s+(.+)$/i : /^Allocates\s+(.+)$/i);
       if (mAlloc && !(build.game === 'poe1' && Object.keys(tree.nodes).length > 50 && isClusterJewelItem(item))) {
@@ -802,6 +812,7 @@ export function resolveActiveSocketedJewels(
     if (!Number.isFinite(nodeId) || nodeId <= 0) continue;
     const jewel = build.items[itemId];
     if (!jewel) continue;
+    if (build.game === 'poe2') markPoe2SinisterSocketJewel(jewel, false);
 
     // Exclude sockets explicitly belonging only to the inactive PoE 2 weapon set
     if (
@@ -885,9 +896,12 @@ export function resolveActiveSocketedJewels(
     if (build.game === 'poe2') {
       let effect = 0;
       for (const line of _tree.nodes[nodeId]?.stats ?? []) {
-        const match = line.match(/^(\d+)% increased Effect of (?:the Socketed Jewel|Socketed (?:Abyss )?Jewels)$/i);
+        const match = line.match(/^(\d+)% increased Effect of (?:bonuses gained from Socketed Jewels?|the Socketed Jewels?|Socketed (?:Abyss )?Jewels?)$/i);
         if (match) effect += Number(match[1]);
       }
+      const phylactery = nodeId === 17788 || Boolean((_tree.nodes[nodeId] as PassiveNode & { containJewelSocket?: boolean } | undefined)?.containJewelSocket) || (_tree.nodes[nodeId]?.stats ?? []).some(line => /bonuses gained from Socketed Jewel/i.test(line));
+      if (phylactery && (jewel.rarity === 'UNIQUE' || String(jewel.rarity) === 'RELIC' || /time-lost|timeless|失落的|时迭|時迭|永恒|永恆/i.test(jewel.baseName))) continue;
+      if (phylactery) markPoe2SinisterSocketJewel(jewel);
       setPoe2SocketJewelEffect(jewel, effect);
     }
     results.push({ nodeId, jewel, isVoicesOrVirtual });
@@ -948,6 +962,21 @@ export function resolveActiveSocketedJewels(
     }
   }
 
+  if (build.game === 'poe2') {
+    const sinisterIds = new Set([62152, 26178, 23960, 39087, 3367, 11184]);
+    const voicesPresent = Object.values(build.items).some(item => /^(?:Voices|天神之音)$/i.test(item.name));
+    const isSinister = (nodeId: number) => sinisterIds.has(nodeId) || (!_tree.nodes[nodeId] && voicesPresent);
+    // Invalid placements cannot consume another jewel's Limited slot.
+    const limited = filterPoe2LimitedJewels(results.filter(entry =>
+      !isSinister(entry.nodeId) || (entry.jewel.rarity !== 'UNIQUE' && String(entry.jewel.rarity) !== 'RELIC')));
+    const count = limited.reduce((sum, entry) => sum + [...entry.jewel.implicits, ...entry.jewel.explicits].reduce((n, line) => n + Number(stripPobTags(line).match(/^Allocates (\d+) Sinister Jewel sockets?$/i)?.[1] ?? 0), 0), 0);
+    let remaining = count + (activeTreeNodes.has(11184) ? 1 : 0);
+    return limited.filter(entry => {
+      if (!isSinister(entry.nodeId)) return true;
+      markPoe2SinisterSocketJewel(entry.jewel);
+      return entry.jewel.rarity !== 'UNIQUE' && String(entry.jewel.rarity) !== 'RELIC' && remaining-- > 0;
+    });
+  }
   return results;
 }
 
@@ -979,22 +1008,24 @@ function resolveStatLineMinDecimals(line: string): number {
 
 export function scaleStatLineNumeric(line: string, mult: number): string {
   if (mult === 1 || !Number.isFinite(mult)) return line;
+  if (/Effect of (?:Small|Notable) Passive Skills in Radius|(?:Small|Notable) Passive Skills in Radius(?: have|:) .*increased Effect/i.test(line)) return line;
   return line.replace(
     /([+-]?)(\d+(?:\.\d+)?)/g,
     (_full, sign: string, numStr: string, offset: number) => {
       // Per-stat divisors are modifier tags in PoB, not scalable values.
-      if (/(?:\bper|\bfor every|\bfor each)\s*$/i.test(line.slice(0, offset))) {
+      if (/(?:\bper|\bfor every|\bfor each|\bin the past|\bat least)\s*$/i.test(line.slice(0, offset))) {
         return `${sign}${numStr}`;
       }
       const val = Number(numStr);
       const dotIdx = numStr.indexOf('.');
-      if (dotIdx === -1) {
-        const scaled = Math.trunc(val * mult);
+      const minDecimals = resolveStatLineMinDecimals(line);
+      if (dotIdx === -1 && minDecimals === 0) {
+        const scaled = Math.trunc(Math.round(val * mult * 100) / 100);
         return `${sign}${scaled}`;
       }
-      const decimals = numStr.length - dotIdx - 1;
+      const decimals = Math.max(resolveStatLineMinDecimals(line), dotIdx === -1 ? 0 : numStr.length - dotIdx - 1);
       const factor = Math.pow(10, decimals);
-      const scaled = Math.trunc(val * mult * factor) / factor;
+      const scaled = Math.trunc(val * mult * factor + 1e-9) / factor;
       return `${sign}${scaled}`;
     },
   );
@@ -1002,24 +1033,23 @@ export function scaleStatLineNumeric(line: string, mult: number): string {
 
 /**
  * Computes the delta stat line representing the extra effect `(mult - 1)` with exact PoB truncation:
- * `Math.trunc(val * mult) - val` for integers (and decimal-truncated delta for floats / `HIGH_PRECISION_MODS`).
+ * `Math.trunc(Math.round(val * mult * 100) / 100) - val` for integers (and decimal-truncated delta for floats / `HIGH_PRECISION_MODS`).
  * Returns `null` if every numeric value has zero delta.
  */
 function scaleStatLineDelta(line: string, mult: number): string | null {
   if (mult === 1 || !Number.isFinite(mult)) return null;
-  const minDecimals = resolveStatLineMinDecimals(line);
   let anyNonZero = false;
   const out = line.replace(
     /([+-]?)(\d+(?:\.\d+)?)/g,
     (_full, sign: string, numStr: string, offset: number) => {
-      if (/(?:\bper|\bfor every|\bfor each)\s*$/i.test(line.slice(0, offset))) {
+      if (/(?:\bper|\bfor every|\bfor each|\bin the past|\bat least)\s*$/i.test(line.slice(0, offset))) {
         return `${sign}${numStr}`;
       }
       const val = Number(numStr);
       const dotIdx = numStr.indexOf('.');
-      const decimals = Math.max(minDecimals, dotIdx === -1 ? 0 : numStr.length - dotIdx - 1);
+      const decimals = Math.max(resolveStatLineMinDecimals(line), dotIdx === -1 ? 0 : numStr.length - dotIdx - 1);
       if (decimals === 0) {
-        const delta = Math.trunc(val * mult) - val;
+        const delta = Math.trunc(Math.round(val * mult * 100) / 100) - val;
         if (delta !== 0) anyNonZero = true;
         return `${sign}${delta}`;
       }
@@ -1038,13 +1068,13 @@ function joinWrappedJewelLines(rawLines: readonly string[]): string[] {
   for (const raw of rawLines) {
     const clean = stripPobTags(raw);
     if (!clean) continue;
-    if (out.length > 0 && /^[a-z]/.test(clean)) {
+    if (out.length > 0 && (/^[a-z]/.test(clean) || /(?:containing|Effect of)\s*$/i.test(out[out.length - 1]!))) {
       out[out.length - 1] = `${out[out.length - 1]} ${clean}`;
     } else {
       out.push(clean);
     }
   }
-  return out;
+  return out.map(stripPobTags);
 }
 
 /**
@@ -1099,10 +1129,12 @@ export function computeJewelEffectScale(
 
   for (const other of allJewels) {
     const lines = joinWrappedJewelLines([...other.implicits, ...other.explicits]);
+    // A localized description may wrap before a capitalized word or in the middle
+    // of a CJK phrase; normalize the complete phrase as well as individual lines.
+    lines.push(stripPobTags([...other.implicits, ...other.explicits].join(' ').replace(/\s+/g, ' ')));
     for (const line of lines) {
-      const m = line.match(
-        /^(\d+)% increased Effect of (?:Jewel Socket Passive Skills containing|Socketed) Corrupted (Magic|Rare|Magic or Rare) Jewels$/i,
-      );
+      const reverse = line.match(/^Jewel Socket Passive Skills containing Corrupted (Magic|Rare|Magic or Rare) Jewels have (\d+)% increased Effect$/i);
+      const m = line.match(/^(\d+)% increased Effect of (?:Jewel Socket Passive Skills containing|Socketed) Corrupted (Magic|Rare|Magic or Rare) Jewels$/i) ?? (reverse ? [reverse[0], reverse[2]!, reverse[1]!] : null);
       if (!m) continue;
       const pct = Number(m[1]);
       const target = m[2]!.toLowerCase();
@@ -1195,13 +1227,14 @@ export function scaleJewelModLines(
     socketEffectPct !== 0
       ? {
           ...baseScale,
-          globalScale: Math.max(0, baseScale.globalScale * (1 + socketEffectPct / 100)),
+          globalScale: Math.max(0, game === 'poe2' ? baseScale.globalScale + socketEffectPct / 100 : baseScale.globalScale * (1 + socketEffectPct / 100)),
         }
       : baseScale;
   const { prefixScale, suffixScale, globalScale } = scale;
 
+  const unscaledRadiusGrant = (line: string) => game === 'poe2' && jewel.rarity === 'UNIQUE' && /^(?:Notable|Small|Attribute) Passive Skills in Radius also grant/i.test(stripPobTags(line));
   const implicits = jewel.implicits.map((line) => {
-    if (globalScale === 1 || isPrefixSuffixEffectMetaLine(line)) return line;
+    if (globalScale === 1 || isPrefixSuffixEffectMetaLine(line) || unscaledRadiusGrant(line)) return line;
     return scaleStatLineNumeric(line, globalScale);
   });
 
@@ -1229,7 +1262,7 @@ export function scaleJewelModLines(
   const prefixSet = new Set<number>(nonMetaIndices.slice(0, prefixCount));
 
   const explicits = jewel.explicits.map((line, idx) => {
-    if (isPrefixSuffixEffectMetaLine(line)) return line;
+    if (isPrefixSuffixEffectMetaLine(line) || unscaledRadiusGrant(line)) return line;
     const affixMult = prefixSet.has(idx) ? prefixScale : suffixScale;
     const totalMult = globalScale * affixMult;
     return totalMult === 1 ? line : scaleStatLineNumeric(line, totalMult);
@@ -1722,12 +1755,15 @@ export function evaluateRadiusAndDistanceJewels(
   const addedMods: Mod[] = [];
   const suppressedNodeIds = new Set<number>();
   const details: RadiusAndDistanceJewelDetail[] = [];
-  const allJewelItems = jewels.map((entry) => entry.jewel);
-  const timelessSmallAttrs = buildTimelessSmallAttrMap(jewels, tree, activeTreeNodes, nodeOverrides, options);
+  const radiusJewels = tree.game === 'poe2' ? filterPoe2LimitedJewels(jewels) : jewels;
+  const allJewelItems = radiusJewels.map((entry) => entry.jewel);
+  const timelessSmallAttrs = buildTimelessSmallAttrMap(radiusJewels, tree, activeTreeNodes, nodeOverrides, options);
+  const allocatedNodeDefs = [...activeTreeNodes].map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node));
+  const radiusScale = (jewel: Item) => tree.game === 'poe2' ? getPoe2TimeLostRadiusScale(jewel, allocatedNodeDefs) : 1;
 
   // Resolve effective (The Adorned / Prefix-Suffix / Socket-Effect scaled) lines once per jewel
   // so both the Notable/Small effect pre-pass and main evaluation see identical scaled values.
-  const preparedJewels = jewels.map(({ nodeId, jewel }) => {
+  const preparedJewels = radiusJewels.map(({ nodeId, jewel }) => {
     const socketNode = tree.nodes[nodeId];
     const lowerName = jewel.name.toLowerCase();
     let effectiveImplicits = jewel.implicits;
@@ -1789,14 +1825,13 @@ export function evaluateRadiusAndDistanceJewels(
     }
   }
 
-  // PoB 2 ModParser jewel functions recognize "increased Effect of ...",
-  // but not the historical "... have increased Effect" wording.
   // Pre-pass (PoB 2 CalcSetup.lua:397-407): collect per-node Notable/Small passive effect bonuses
   // across all radius jewels so `Notable/Small Passive Skills in Radius also grant ...` lines
   // (including from the same or overlapping Time-Lost / Against the Darkness jewels) receive the
   // exact same `ScaleAddList` multiplier as the passive node's native stats.
   const notableEffectByNodeId = new Map<number, number>();
   const smallEffectByNodeId = new Map<number, number>();
+  const appliedNativeEffects = new Set<number>();
   const globalSmallPassiveEffect = tree.game === 'poe2'
     ? (computeSmallPassiveEffectMultiplier(
         [...activeTreeNodes].map((id) => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)),
@@ -1809,21 +1844,21 @@ export function evaluateRadiusAndDistanceJewels(
     for (const line of allLines) {
       let m =
         line.match(/^(\d+)% increased Effect of Notable Passive Skills in Radius$/i) ??
-        (tree.game !== 'poe2' ? line.match(/^Notable Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
+        line.match(/^(?:Upgraded )?Notable Passive Skills in Radius(?: have|:) (\d+)% increased Effect$/i);
       if (m) {
         preNotEff += Number(m[1]);
         continue;
       }
       m =
         line.match(/^(\d+)% increased Effect of Small Passive Skills in Radius$/i) ??
-        (tree.game !== 'poe2' ? line.match(/^Small Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
+        line.match(/^(?:Upgraded )?Small Passive Skills in Radius(?: have|:) (\d+)% increased Effect$/i);
       if (m) {
         preSmEff += Number(m[1]);
       }
     }
     if (preNotEff <= 0 && preSmEff <= 0) continue;
     const rLabel = resolveJewelRadiusLabel(jewel, tree.game);
-    const rPx = getJewelRadiusPx(rLabel, tree.game, tree.version);
+    const rPx = getJewelRadiusPx(rLabel, tree.game, tree.version) * radiusScale(jewel);
     const rNodes = getAllocatedNodesInRadius(socketNode, tree, activeTreeNodes, rPx);
     if (preNotEff > 0) {
       for (const n of rNodes) {
@@ -2032,14 +2067,14 @@ export function evaluateRadiusAndDistanceJewels(
       }
       m =
         line.match(/^(\d+)% increased Effect of Notable Passive Skills in Radius$/i) ??
-        (tree.game !== 'poe2' ? line.match(/^Notable Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
+        line.match(/^(?:Upgraded )?Notable Passive Skills in Radius(?: have|:) (\d+)% increased Effect$/i);
       if (m) {
         notableEffectPct += Number(m[1]);
         continue;
       }
       m =
         line.match(/^(\d+)% increased Effect of Small Passive Skills in Radius$/i) ??
-        (tree.game !== 'poe2' ? line.match(/^Small Passive Skills in Radius have (\d+)% increased Effect$/i) : null);
+        line.match(/^(?:Upgraded )?Small Passive Skills in Radius(?: have|:) (\d+)% increased Effect$/i);
       if (m) {
         smallEffectPct += Number(m[1]);
         continue;
@@ -2182,7 +2217,7 @@ export function evaluateRadiusAndDistanceJewels(
     if (!hasRadiusEffect) continue;
 
     const radiusLabel = resolveJewelRadiusLabel(jewel, tree.game);
-    const radiusPx = getJewelRadiusPx(radiusLabel, tree.game, tree.version);
+    const radiusPx = getJewelRadiusPx(radiusLabel, tree.game, tree.version) * radiusScale(jewel);
     const inRadius = getAllocatedNodesInRadius(
       socketNode,
       tree,
@@ -2229,6 +2264,7 @@ export function evaluateRadiusAndDistanceJewels(
         notableEffectByNodeId,
         smallEffectByNodeId,
         globalSmallPassiveEffect,
+        appliedNativeEffects,
         addedStatLines,
         details,
       });
