@@ -149,10 +149,15 @@ describe('AlternateClassStart forward reachability', () => {
 
   it('orders reachable limited jewels after closing higher-ID jump sources', () => {
     const { build, tree } = fixture();
-    tree.nodes[500] = node(500, [1], { kind: 'jewel', x: tree.nodes[102]!.x + 100 });
+    // Jump radii allocate normal passives (e.g. small 103), which can then path to socket 102.
+    tree.nodes[101]!.adjacent = [100];
+    tree.nodes[103] = node(103, [102], { kind: 'small', x: 3000 });
+    tree.nodes[102]!.adjacent = [103];
+    tree.nodes[102]!.x = 6000;
+    tree.nodes[500] = node(500, [1], { kind: 'jewel', x: tree.nodes[103]!.x + 100 });
     tree.nodes[600] = node(600, [1], { kind: 'jewel' });
     tree.nodes[1]!.adjacent.push(500, 600);
-    build.tree.allocatedNodeIds.push(500, 600);
+    build.tree.allocatedNodeIds.push(103, 500, 600);
     build.items.jump = { ...build.items.split!, name: 'Intuitive Leap', rawText: '',
       explicits: ['Passives in Radius can be Allocated without being connected to your tree'] };
     build.items.other = createPoe2SplitPersonalityItem('Sorceress', 'other');
@@ -258,22 +263,69 @@ describe('jump-authorized sources cannot bootstrap', () => {
   it.each([
     ['From Nothing', remoteLine], ['Impossible Escape', remoteLine],
     ['Controlled Metamorphosis', localLine], ['Thread of Hope', localLine], ['Intuitive Leap', localLine],
-    ['Synthetic Allocation', 'Allocates Node 102'],
-  ])('reaches an isolated Split Personality socket through %s and prunes it when the jump source is removed', (name, line) => {
+    ['Synthetic Allocation', 'Allocates Node 103'],
+  ])('reaches an isolated Split Personality socket via jump-to-small-passive-to-socket (%s) and prunes when jump source is removed', (name, line) => {
     const { build, tree } = fixture();
-    // Disconnect socket 102 from 101 so 102 is ONLY reachable via the jump jewel at socket 2
+    // Disconnect socket 102 from 101, and link small passive 103 -> socket 102 (`PassiveSpec.lua:1543`
+    // forbids jumping directly onto a jewel socket without an in-radius normal passive).
     tree.nodes[101]!.adjacent = [100];
-    tree.nodes[102]!.adjacent = [];
+    tree.nodes[103] = node(103, [102], { kind: 'small', x: tree.nodes[2]!.x + 100 });
+    tree.nodes[102]!.adjacent = [103];
+    tree.nodes[102]!.x = tree.nodes[2]!.x + 5000;
+    build.tree.allocatedNodeIds.push(103);
     const jump: Item = { ...build.items.split!, id: 'jump', name, rawText: '', explicits: [line] };
     build.items.jump = jump;
     build.tree.socketedJewels = { 2: 'jump', 102: 'split' };
-    tree.nodes[102]!.x = tree.nodes[2]!.x + 100;
     tree.nodes[400] = node(400, [], { kind: 'keystone', x: tree.nodes[2]!.x,
       name: { en: 'Synthetic Keystone', zh: '合成钥石' } });
     expect(ids(build, tree)).toEqual([100]);
     expect(pruned(build, tree).has(101)).toBe(true);
-    // Removing the jump source at socket 2 leaves 102 unable to reach 1 or 100, pruning both 101 and 102.
-    build.tree.allocatedNodeIds = [1, 101, 102];
+    // Direct jump onto floating socket 102 without small passive 103 MUST fail:
+    build.tree.allocatedNodeIds = [1, 2, 3, 101, 102];
+    tree.nodes[102]!.x = tree.nodes[2]!.x + 100;
+    expect(ids(build, tree)).toEqual([]);
+    expect(pruned(build, tree)).toEqual(new Set([1, 2, 3]));
+    // Restoring 103 while removing jump source 2 leaves 102 unable to reach 1 or 100, pruning 101/102/103:
+    build.tree.allocatedNodeIds = [1, 101, 102, 103];
+    expect(ids(build, tree)).toEqual([]);
+    expect(pruned(build, tree)).toEqual(new Set([1]));
+  });
+
+  it('rejects Stage-B floating Split Personality socket inside From Nothing radius, while preserving legitimate full-respec via jump-to-small-passive-to-socket', () => {
+    const { build, tree } = fixture();
+    // Primary start 1 isolated; foreign Ranger start 100 -> small 101 -> From Nothing socket 102.
+    // Floating Split Personality (Ranger) socket 103 sits directly inside From Nothing's remote radius
+    // with NO adjacent small passive (`adjacent: []`). Upstream PassiveSpec.lua:1543 & UI passiveJumpAlloc.ts
+    // forbid jump radii from directly allocating jewel sockets, so Stage B MUST reject 103!
+    tree.nodes[400] = node(400, [], {
+      kind: 'keystone',
+      x: 5000,
+      name: { en: 'Synthetic Keystone', zh: '合成钥石' },
+    });
+    tree.nodes[103] = node(103, [], { kind: 'jewel', x: 5100 });
+    build.items.jump = {
+      ...build.items.split!,
+      id: 'jump',
+      name: 'From Nothing',
+      rawText: '',
+      explicits: [remoteLine],
+    };
+    build.tree.socketedJewels = { 102: 'jump', 103: 'split' };
+    build.tree.allocatedNodeIds = [1, 101, 102, 103];
+    expect(ids(build, tree)).toEqual([]);
+    expect(pruned(build, tree)).toEqual(new Set([1]));
+
+    // Now add a legitimate small passive 104 inside From Nothing's remote radius linked to socket 103 (`104 - 103`):
+    // Stage B legitimately reaches `100 -> 101 -> 102 [From Nothing] ~~> small 104 -> socket 103 [Split Ranger]`:
+    tree.nodes[104] = node(104, [103], { kind: 'small', x: 5100 });
+    tree.nodes[103]!.x = 8000;
+    tree.nodes[103]!.adjacent = [104];
+    build.tree.allocatedNodeIds = [1, 101, 102, 103, 104];
+    expect(ids(build, tree)).toEqual([100]);
+    expect(pruned(build, tree)).toEqual(new Set([1, 101, 102, 103, 104]));
+
+    // Cutting From Nothing socket 102 collapses the jump bridge and prunes the entire foreign island:
+    build.tree.allocatedNodeIds = [1, 101, 103, 104];
     expect(ids(build, tree)).toEqual([]);
     expect(pruned(build, tree)).toEqual(new Set([1]));
   });
@@ -281,24 +333,28 @@ describe('jump-authorized sources cannot bootstrap', () => {
   it('respects annulus bounds rather than treating a ring as a disc', () => {
     const { build, tree } = fixture();
     tree.nodes[101]!.adjacent = [100];
-    tree.nodes[102]!.adjacent = [];
+    tree.nodes[103] = node(103, [102], { kind: 'small', x: tree.nodes[2]!.x + 1100 });
+    tree.nodes[102]!.adjacent = [103];
+    tree.nodes[102]!.x = tree.nodes[2]!.x + 5000;
+    build.tree.allocatedNodeIds.push(103);
     build.items.jump = { ...build.items.split!, id: 'jump', name: 'Controlled Metamorphosis', rawText: '',
       explicits: [localLine, 'Only affects Passives in Small Ring'] };
     build.tree.socketedJewels = { 2: 'jump', 102: 'split' };
-    tree.nodes[102]!.x = tree.nodes[2]!.x + 1100;
     expect(ids(build, tree)).toEqual([100]);
-    tree.nodes[102]!.x = tree.nodes[2]!.x + 900;
+    tree.nodes[103]!.x = tree.nodes[2]!.x + 900;
     expect(ids(build, tree)).toEqual([]);
   });
 
   it('requires both the Entwined Realities source and its keystone to be reachable', () => {
     const { build, tree } = fixture();
     tree.nodes[101]!.adjacent = [100];
-    tree.nodes[102]!.adjacent = [];
+    tree.nodes[103] = node(103, [102], { kind: 'small', x: 5000 });
+    tree.nodes[102]!.adjacent = [103];
+    tree.nodes[102]!.x = 9000;
     tree.nodes[3]!.stats = ['Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated without being connected to your tree'];
-    tree.nodes[400] = node(400, [3], { kind: 'keystone', x: tree.nodes[102]!.x + 100 });
+    tree.nodes[400] = node(400, [3], { kind: 'keystone', x: tree.nodes[103]!.x + 100 });
     tree.nodes[3]!.adjacent.push(400);
-    build.tree.allocatedNodeIds.push(400);
+    build.tree.allocatedNodeIds.push(103, 400);
     build.tree.socketedJewels = { 102: 'split' };
     expect(ids(build, tree)).toEqual([100]);
     tree.nodes[3]!.adjacent = [2];
@@ -310,13 +366,21 @@ describe('jump-authorized sources cannot bootstrap', () => {
     expect(pruned(build, tree).has(102)).toBe(false);
   });
 
-  it('allows Unseen Path isolated sockets only from a reachable granting passive', () => {
+  it('allows Unseen Path isolated passives to reach an adjacent socket only from a reachable granting passive', () => {
     const { build, tree } = fixture();
     tree.nodes[3]!.stats = ['Walk the Paths Not Taken'];
-    tree.nodes[102]!.adjacent = [];
     tree.nodes[101]!.adjacent = [100];
+    tree.nodes[103] = node(103, [102], { kind: 'small' });
+    tree.nodes[102]!.adjacent = [103];
+    build.tree.allocatedNodeIds.push(103);
     build.tree.socketedJewels = { 102: 'split' };
     expect(ids(build, tree)).toEqual([100]);
+    // Directly isolated floating socket without an isolated small/notable passive cannot be Unseen-Path-allocated:
+    build.tree.allocatedNodeIds = [1, 2, 3, 101, 102];
+    tree.nodes[102]!.adjacent = [];
+    expect(ids(build, tree)).toEqual([]);
+    build.tree.allocatedNodeIds = [1, 2, 3, 101, 102, 103];
+    tree.nodes[102]!.adjacent = [103];
     tree.nodes[3]!.adjacent = [];
     tree.nodes[2]!.adjacent = [1];
     expect(ids(build, tree)).toEqual([]);

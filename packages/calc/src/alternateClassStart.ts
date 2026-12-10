@@ -260,6 +260,14 @@ export function resolveActiveTreeReachability(
     return lines.map((line) => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '').trim()));
   };
 
+  const isAllocatableByName = (id: number, targetNameLower: string): boolean => {
+    const node = tree.nodes[id];
+    if (!node || node.kind === 'start' || node.kind === 'jewel' || node.kind === 'mastery') {
+      return false;
+    }
+    return node.name.en.toLowerCase() === targetNameLower;
+  };
+
   let graphConnected: Set<number> | undefined;
 
   const runClosure = (
@@ -324,7 +332,15 @@ export function resolveActiveTreeReachability(
       if (!center) return;
       for (const id of traversable) {
         const node = tree.nodes[id];
-        if (!node || node.ascendancyId || node.kind === 'start' || node.kind === 'mastery') continue;
+        // Upstream PassiveSpec.lua:1543 & UI passiveJumpAlloc.ts:142 explicitly exclude
+        // jewel sockets (`Socket`), starts, masteries, and ascendancy nodes from jump radii.
+        if (
+          !node ||
+          node.ascendancyId ||
+          (node.kind !== 'small' && node.kind !== 'notable' && node.kind !== 'keystone')
+        ) {
+          continue;
+        }
         if (!allowKeystones && node.kind === 'keystone') continue;
         const distance = Math.hypot(node.x - center.x, node.y - center.y);
         if (distance >= inner && distance <= outer) add(id);
@@ -346,8 +362,9 @@ export function resolveActiveTreeReachability(
           }
           const allocates = /^Allocates (.+)$/i.exec(line);
           if (allocates) {
+            const targetLower = allocates[1]!.toLowerCase();
             for (const allocated of traversable) {
-              if (tree.nodes[allocated]?.name.en.toLowerCase() === allocates[1]!.toLowerCase()) {
+              if (isAllocatableByName(allocated, targetLower)) {
                 add(allocated);
               }
             }
@@ -400,8 +417,9 @@ export function resolveActiveTreeReachability(
           }
           const allocates = /^Allocates (.+)$/i.exec(line);
           if (allocates) {
+            const targetLower = allocates[1]!.toLowerCase();
             for (const id of traversable) {
-              if (tree.nodes[id]?.name.en.toLowerCase() === allocates[1]!.toLowerCase()) add(id);
+              if (isAllocatableByName(id, targetLower)) add(id);
             }
           }
         }
@@ -432,9 +450,7 @@ export function resolveActiveTreeReachability(
             node &&
             !node.ascendancyId &&
             !graphConnected.has(id) &&
-            node.kind !== 'start' &&
-            node.kind !== 'keystone' &&
-            node.kind !== 'mastery'
+            (node.kind === 'small' || node.kind === 'notable')
           ) {
             add(id);
           }
@@ -497,8 +513,9 @@ export function resolveActiveTreeReachability(
       }
       const allocates = /^Allocates (.+)$/i.exec(line);
       if (allocates) {
+        const targetLower = allocates[1]!.toLowerCase();
         for (const allocated of traversable) {
-          if (tree.nodes[allocated]?.name.en.toLowerCase() === allocates[1]!.toLowerCase() && tree.nodes[allocated]) {
+          if (isAllocatableByName(allocated, targetLower)) {
             baseSeeds.add(allocated);
           }
         }
