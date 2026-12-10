@@ -1029,7 +1029,7 @@ describe('fetchWeGamePoe2Build retry & bounded concurrency (WG_COMM_ERR_SEND)', 
               corruptedMods: ['+1% to all Elemental Resistances'],
               implicitMods: ['+10 to maximum Life', 'Corrupted'],
               mod_descriptions: [
-                { type: 0, values: ['+1% to all Elemental Resistances', '12% increased Fire Damage'] },
+                { type: 0, values: ['+1% to all Elemental Resistances', '12% increased Fire Damage', 'Corrupted', '已腐化'] },
               ],
             },
           },

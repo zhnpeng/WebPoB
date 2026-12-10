@@ -1001,16 +1001,19 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     const rawImplicitMods = extractModLines(j.implicitMods, notableEnByNorm, notableEnByZh);
     const jImplicits: string[] = [];
     const seenImp = new Set<string>();
+    const isBareCorruptionMarker = (line: string) => /^(?:已腐化|corrupted)$/i.test(line.trim());
     const pushJewelImplicit = (line: string) => {
       const trimmed = line.trim();
       const key = trimmed.toLowerCase();
-      if (!key || seenImp.has(key) || /^(?:已腐化|corrupted)$/i.test(trimmed)) return;
+      if (!key || seenImp.has(key) || isBareCorruptionMarker(trimmed)) return;
       seenImp.add(key);
       jImplicits.push(line);
     };
     for (const line of rawCorruptedMods) pushJewelImplicit(line);
     for (const line of rawImplicitMods) pushJewelImplicit(line);
-    const jExplicits = jMods.filter((line) => !seenImp.has(line.trim().toLowerCase()));
+    const jExplicits = jMods.filter(
+      (line) => !seenImp.has(line.trim().toLowerCase()) && !isBareCorruptionMarker(line),
+    );
     const allJewelMods = [...jImplicits, ...jExplicits];
     const corrupted = isCorruptedFlag(j.corrupted) || isCorruptedFlag(j.is_corrupted)
       || isCorruptedFlag(j.isCorrupted) || (j.corruptedMods?.length ?? 0) > 0
