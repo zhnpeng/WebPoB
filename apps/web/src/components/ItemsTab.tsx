@@ -25,6 +25,7 @@ import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
   hasCantUseBodyArmour,
+  validatePoe2OffHandSlot,
 } from '../utils/itemSlotRules';
 import { detectParentItemSubSockets, type ItemSubSocketInfo } from '../utils/itemSubSockets';
 import {
@@ -299,6 +300,14 @@ export function ItemsTab() {
     return itemSlotType;
   };
 
+  const rejectInvalidOffHand = (item: Item, slot: EquipmentSlotId): boolean => {
+    if (slot !== 'Weapon 2' && slot !== 'Weapon 2 Swap') return false;
+    const result = validatePoe2OffHandSlot(build, item, slot, locale);
+    if (result.valid) return false;
+    setStatusMsg({ ok: false, text: result.reason! });
+    return true;
+  };
+
   const filteredUniques = useMemo(() => {
     const q = uniqueSearch.trim().toLowerCase();
     const list: CompactUniqueEntry[] = [];
@@ -347,6 +356,7 @@ export function ItemsTab() {
       targetSlot = autoEquip
         ? resolveTargetEquipSlot(parsed.slotType, parsed.weaponStats, selectedSlot)
         : undefined;
+      if (targetSlot && rejectInvalidOffHand(parsed, targetSlot)) return;
       addItem(parsed, targetSlot);
       if (targetSlot) {
         setSelectedSlot(targetSlot);
@@ -456,6 +466,7 @@ export function ItemsTab() {
     }
     const targetSlot =
       explicitSlot ?? resolveTargetEquipSlot(item.slotType, item.weaponStats, selectedSlot);
+    if (rejectInvalidOffHand(item, targetSlot)) return;
     addItem(item, targetSlot);
     equipItem(targetSlot, item.id);
     if (targetSlot.startsWith('Flask ') && !build.activeFlaskSlots?.[targetSlot]) {
@@ -1718,6 +1729,7 @@ export function ItemsTab() {
                         type="button"
                         onClick={() => {
                           const fresh = instantiateUniqueItem(build.game, rec.unique);
+                          if (rejectInvalidOffHand(fresh, selectedSlot)) return;
                           addItem(fresh, selectedSlot);
                           equipItem(selectedSlot, fresh.id);
                           if (selectedSlot.startsWith('Flask ') && !build.activeFlaskSlots?.[selectedSlot]) {
