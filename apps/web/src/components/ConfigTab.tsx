@@ -31,6 +31,12 @@ export function ConfigTab() {
 
   const cfg = build.config;
   const raw = cfg.rawInputs ?? {};
+  const showPoe2V1Controls = build.game === 'poe2' && (
+    Number.parseInt(build.tree.treeVersion, 10) >= 1 ||
+    cfg.stance !== undefined || cfg.conditionSurrounded !== undefined ||
+    cfg.conditionInStealth !== undefined || cfg.valour !== undefined ||
+    cfg.glory !== undefined || cfg.darkness !== undefined
+  );
   const martialArtist = martialArtistControls(build);
   const spirit = spiritAndChargeControls(build);
   const spiritRows = useMemo(() => buildSpiritSkillRows(build, calc), [build, calc]);
@@ -638,6 +644,57 @@ export function ConfigTab() {
               '保持未勾選時，對齊桌面 PoB 2 的單段基準。啟用後可模擬空無型態的幻影並行施放與空無專注 / 空無共鳴持續觸發；配合技能段數設定計算迴旋擊的完整多段連擊。',
             )}
           </p>
+        </section>
+      )}
+
+      {showPoe2V1Controls && (
+        <section className="pob-panel min-w-0 rounded-lg p-4 space-y-3 text-xs" data-testid="config-poe2-stances-resources">
+          <h3 className="font-bold text-amber-300 border-b border-[#242a3c] pb-1.5 break-words">
+            {uiText(locale, '姿态与战斗资源', 'Stance & Combat Resources', '姿態與戰鬥資源')}
+          </h3>
+          <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-3">
+            <label className="flex min-w-0 items-center justify-between gap-2">
+              <span className="min-w-0 break-words">{uiText(locale, '战斗姿态', 'Combat Stance', '戰鬥姿態')}</span>
+              <select
+                data-testid="config-stance"
+                value={cfg.stance ?? 'None'}
+                onChange={e => updateConfig({ stance: e.target.value as NonNullable<BuildConfig['stance']> })}
+                className="pob-input min-w-0 max-w-[60%] rounded px-2 py-1 text-xs"
+              >
+                <option value="None">{uiText(locale, '无', 'None', '無')}</option>
+                <option value="Ready">{uiText(locale, '备战', 'Ready', '備戰')}</option>
+                <option value="Blood">{uiText(locale, '鲜血', 'Blood', '鮮血')}</option>
+                <option value="Sand">{uiText(locale, '沙砾', 'Sand', '沙礫')}</option>
+              </select>
+            </label>
+            {([
+              ['conditionSurrounded', '被包围', 'Surrounded', '被包圍'],
+              ['conditionInStealth', '处于潜行', 'In Stealth', '處於潛行'],
+            ] as const).map(([key, zh, en, zhTw]) => (
+              <label key={key} className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input type="checkbox" data-testid={`config-${key}`} checked={Boolean(cfg[key])}
+                  onChange={e => updateConfig({ [key]: e.target.checked })}
+                  className="accent-amber-400 shrink-0" />
+                <span className="min-w-0 break-words">{uiText(locale, zh, en, zhTw)}</span>
+              </label>
+            ))}
+            {([
+              ['valour', '勇武层数', 'Valour', '勇武層數'],
+              ['glory', '荣耀层数', 'Glory', '榮耀層數'],
+              ['darkness', '黑暗值', 'Darkness', '黑暗值'],
+            ] as const).map(([key, zh, en, zhTw]) => (
+              <label key={key} className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, zh, en, zhTw)}</span>
+                <input type="number" min={0} step={1} data-testid={`config-${key}`}
+                  value={cfg[key] ?? 0}
+                  onChange={e => {
+                    const value = Number(e.target.value);
+                    updateConfig({ [key]: Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0 });
+                  }}
+                  className="pob-input w-20 min-w-0 shrink-0 rounded px-2 py-1 text-center font-mono" />
+              </label>
+            ))}
+          </div>
         </section>
       )}
 

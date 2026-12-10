@@ -20,6 +20,32 @@ import { isPoe2MetaGemDefinition, resolveEffectiveBuffGemLevel } from './multiPa
 import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
 import { hasConfiguredPoe2Companion } from './skillActorRuntime.js';
 
+/** Prime explicit combat state before aura and buff evaluation; typed controls override imported inputs. */
+export function primeCombatStancesAndResources(cfg: BuildConfig, db: ModDB, enemyDb: ModDB): void {
+  const stance = String(cfg.stance ?? cfg.rawInputs?.bloodSandStance ?? cfg.rawInputs?.stance ?? '').trim().toLowerCase();
+  if (['none', 'ready', 'blood', 'sand'].includes(stance)) {
+    for (const name of ['Ready', 'Blood', 'Sand']) {
+      db.setCondition(`${name}Stance`, stance === name.toLowerCase());
+      enemyDb.setCondition(`${name}Stance`, stance === name.toLowerCase());
+    }
+  }
+  if (cfg.conditionSurrounded !== undefined) db.setCondition('Surrounded', cfg.conditionSurrounded);
+  const stealth = cfg.conditionInStealth ?? cfg.rawInputs?.conditionInStealth;
+  if (typeof stealth === 'boolean') {
+    db.setCondition('InStealth', stealth);
+    db.setCondition('Stealth', stealth);
+  }
+  for (const [field, name] of [['valour', 'Valour'], ['glory', 'Glory'], ['darkness', 'Darkness']] as const) {
+    const raw = cfg[field] ?? cfg.rawInputs?.[`multiplier${name}`];
+    if (typeof raw !== 'number') continue;
+    const value = Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
+    db.setMultiplier(name, value);
+    db.setMultiplier(`${name}Stacks`, value);
+    db.setStat(name, value);
+    db.setCondition(`Has${name}`, value > 0);
+  }
+}
+
 export interface SetupConfigPrimingInput {
   build: Build;
   cfg: BuildConfig;
@@ -538,7 +564,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   const cfgEnemyCount = Number(cfg.rawInputs?.enemyCount ?? cfg.rawInputs?.multiplierNearbyEnemyCount ?? 1);
   if (
     surroundedEnemiesReq <= (Number.isFinite(cfgEnemyCount) && cfgEnemyCount > 0 ? cfgEnemyCount : 1) ||
-    cfg.rawInputs?.conditionSurrounded === true
+    (cfg.conditionSurrounded ?? cfg.rawInputs?.conditionSurrounded) === true
   ) {
     db.setCondition('Surrounded', true);
   }
@@ -1633,9 +1659,9 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       }
     }
   }
-  if (chargesAndRage.maxRage > 0 && chargesAndRage.rage >= chargesAndRage.maxRage) {
-    db.setCondition('HaveMaximumRage', true);
-  }
+  db.setMultiplier('RageMax', chargesAndRage.maxRage);
+  db.setCondition('HaveMaximumRage',
+    chargesAndRage.maxRage > 0 && chargesAndRage.rage >= chargesAndRage.maxRage);
   if (effRageEffect > 0 && !db.flag('NoRageEffect')) {
     const grantsSpell =
       db.flag('Condition:RageSpellDamage') || db.flag('RageSpellDamage');

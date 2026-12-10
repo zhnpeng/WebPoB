@@ -1,4 +1,5 @@
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
+export { resolveDynamicSupportModFlags } from './activeSkillResolver.js';
 import { resolveActiveSkill } from './activeSkillResolver.js';
 import { aggregateFullDps } from './fullDpsAggregator.js';
 import type { FullDpsGroupComponents } from './offenceRuntimeTypes.js';
@@ -82,6 +83,14 @@ const mainSkillLeechMetaByOffence = new WeakMap<CalcOffenceOutput, MainSkillLeec
 
 export function getMainSkillLeechMeta(offence: CalcOffenceOutput): MainSkillLeechMeta | undefined {
   return mainSkillLeechMetaByOffence.get(offence);
+}
+
+/** PoE 2 1.0 stores up to 20 Impales; PoE 1 retains its five-hit baseline. */
+export function resolveImpaleMaxStacks(
+  game: Build['game'], extraStacks: number, additionalDurationMultiplier = 1, configuredStacks = 0,
+): number {
+  const maximum = ((game === 'poe2' ? 20 : 5) + extraStacks) * additionalDurationMultiplier;
+  return configuredStacks > 0 ? Math.min(maximum, configuredStacks) : maximum;
 }
 
 export function computeOffence(
@@ -2176,11 +2185,9 @@ function computeGroupOffence(
     const impaleStoredDamage = 0.1 * Math.max(0, 1 + impaleEffectInc / 100) * impaleEffectMore;
     const impaleAddDurMult =
       1 + Math.max(0, skillDb.sum('BASE', build.game === 'poe1' ? ['ImpaleAdditionalDurationChance', 'ImpaleAdditionalHitChance'] : 'ImpaleAdditionalDurationChance', flags, kwFlags)) / 100;
-    const rawMaxImpaleHits =
-      (5 + skillDb.sum('BASE', 'ImpaleStacksMax', flags, kwFlags)) * impaleAddDurMult;
     const configImpaleStacks = groupEnemyDb.sum('BASE', 'Multiplier:ImpaleStacks');
-    const maxImpaleHits =
-      configImpaleStacks > 0 ? Math.min(rawMaxImpaleHits, configImpaleStacks) : rawMaxImpaleHits;
+    const maxImpaleHits = resolveImpaleMaxStacks(build.game,
+      skillDb.sum('BASE', 'ImpaleStacksMax', flags, kwFlags), impaleAddDurMult, configImpaleStacks);
     const impaleHitDamageMod = impaleStoredDamage * maxImpaleHits;
     const storedHitAvg = preMitigationHitByType.Physical * fowAvgMult *
       (spellCritImpales && effectiveCritMultiplier > 0

@@ -669,6 +669,24 @@ export function buildToPobXml(build: Build): string {
   if (cfg.enemyUnnerved) setBool('conditionEnemyUnnerved', true);
   if (cfg.enemyBlinded) setBool('conditionEnemyBlinded', true);
   if (cfg.enemyTaunted) setBool('conditionEnemyTaunted', true);
+  // Claim only explicitly configured controls so legacy raw inputs still round-trip.
+  if (cfg.stance !== undefined) {
+    CANONICAL_CONFIG_KEYS.add('bloodSandStance');
+    CANONICAL_CONFIG_KEYS.add('stance');
+    setStr('bloodSandStance', cfg.stance.toUpperCase());
+  }
+  for (const key of ['conditionSurrounded', 'conditionInStealth'] as const) {
+    if (cfg[key] !== undefined) {
+      CANONICAL_CONFIG_KEYS.add(key);
+      setBool(key, cfg[key]);
+    }
+  }
+  for (const [field, key] of [['valour', 'multiplierValour'], ['glory', 'multiplierGlory'], ['darkness', 'multiplierDarkness']] as const) {
+    if (cfg[field] !== undefined) {
+      CANONICAL_CONFIG_KEYS.add(key);
+      setNum(key, cfg[field]);
+    }
+  }
   if (cfg.witheredStacks) setNum('multiplierWitheredStackCount', cfg.witheredStacks);
   if (cfg.enemyFireExposure) setBool('conditionEnemyFireExposure', true);
   if (cfg.enemyColdExposure) setBool('conditionEnemyColdExposure', true);
@@ -1910,6 +1928,18 @@ export function xmlToBuild(xml: string): Build {
     if (key === 'conditionEnemyUnnerved' && attrs.boolean) config.enemyUnnerved = attrs.boolean === 'true';
     if (key === 'conditionEnemyBlinded' && attrs.boolean) config.enemyBlinded = attrs.boolean === 'true';
     if (key === 'conditionEnemyTaunted' && attrs.boolean) config.enemyTaunted = attrs.boolean === 'true';
+    if ((key === 'bloodSandStance' || key === 'stance') && attrs.string) {
+      const stance = attrs.string.trim().toLowerCase();
+      if (stance === 'blood') config.stance = 'Blood';
+      else if (stance === 'sand') config.stance = 'Sand';
+      else if (stance === 'ready') config.stance = 'Ready';
+      else if (stance === 'none') config.stance = 'None';
+    }
+    if (key === 'conditionSurrounded' && attrs.boolean) config.conditionSurrounded = attrs.boolean === 'true';
+    if (key === 'conditionInStealth' && attrs.boolean) config.conditionInStealth = attrs.boolean === 'true';
+    if (key === 'multiplierValour' && attrs.number) config.valour = Number(attrs.number);
+    if (key === 'multiplierGlory' && attrs.number) config.glory = Number(attrs.number);
+    if (key === 'multiplierDarkness' && attrs.number) config.darkness = Number(attrs.number);
     if (key === 'multiplierWitheredStackCount' && attrs.number) config.witheredStacks = Number(attrs.number);
     if (key === 'conditionEnemyFireExposure' && attrs.boolean) config.enemyFireExposure = attrs.boolean === 'true';
     if (key === 'conditionEnemyColdExposure' && attrs.boolean) config.enemyColdExposure = attrs.boolean === 'true';
