@@ -7,7 +7,8 @@ import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
  *   Resistances & Caps, Max Hit, EHP, and post-pool build-enabling unique effects.
  */
 import { ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow } from '@webpob/core';
-import { getGemById } from '@webpob/data';
+import { getGameRuntimeConstants, getGemById } from '@webpob/data';
+import type { ModDB } from './modDb.js';
 import { applyPostLifeAscendancyMechanics } from './ascendancyMods.js';
 import {
   applyPoolConversionsAndKeystones,
@@ -22,7 +23,7 @@ import { calcActionSpeedMod, injectAttributeScaling, resolveGemLevelEntry } from
 type BreakdownCore = Omit<StatBreakdownRow, 'label' | 'labelZh'>;
 
 export interface CalcDefenceResult {
-  defence: CalcDefenceOutput;
+  defence: CalcDefenceOutput & Partial<RechargeOutput>;
   postUniqueRes: PostPoolUniqueResult;
   str: number;
   dex: number;
@@ -50,6 +51,52 @@ export interface CalcDefenceResult {
 }
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+export interface RechargeOutput {
+  lifeRecharge: number;
+  esRecharge: number;
+  energyShieldRechargeAppliesToLife: boolean;
+  energyShieldRechargeAppliesToEnergyShield: boolean;
+}
+
+/** Recharge is conditional recovery, separate from continuous Life/ES regeneration. */
+export function computeRecharge(
+  game: Build['game'], db: ModDB, life: number, energyShield: number,
+  lifeRecoveryRateMod = 1, esRecoveryRateMod = 1,
+): RechargeOutput {
+  const replacesEsRecharge = db.flag('EternalYouth');
+  const appliesToLife = (db.flag('EnergyShieldRechargeAppliesToLife') || replacesEsRecharge) &&
+    !db.flag(['CannotRecoverLifeOutsideLeech', 'CannotGainLife']);
+  const appliesToEs = !db.flag(['NoEnergyShieldRecharge', 'NoEsRecharge', 'CannotGainEnergyShield']) &&
+    !replacesEsRecharge;
+  const rate = getGameRuntimeConstants(game).esRechargeRatePct / 100 *
+    Math.max(0, 1 + db.sum('INC', ['EnergyShieldRecharge', 'EnergyShieldRechargeRate']) / 100) *
+    db.more(['EnergyShieldRecharge', 'EnergyShieldRechargeRate']);
+  return {
+    lifeRecharge: appliesToLife ? Math.round(life * rate * lifeRecoveryRateMod * 10) / 10 : 0,
+    esRecharge: appliesToEs ? Math.round(energyShield * rate * esRecoveryRateMod * 10) / 10 : 0,
+    energyShieldRechargeAppliesToLife: appliesToLife,
+    energyShieldRechargeAppliesToEnergyShield: appliesToEs,
+  };
+}
+
+/** Scale only the negative self-Chill slow; reversed Chill remains a positive buff. */
+export function applyPoe2SelfChillSlowPotency(db: ModDB): void {
+  const chill = db.calcStat('ActionSpeed').sources
+    .filter(mod => mod.type === 'INC' && mod.source === 'Chill' && Number(mod.value) < 0)
+    .reduce((sum, mod) => sum + Number(mod.value), 0);
+  const potency = Math.max(0, 1 + db.sum('INC', ['SlowEffectOnSelf', 'SlowPotencyOnSelf']) / 100) *
+    db.more(['SlowEffectOnSelf', 'SlowPotencyOnSelf']);
+  const source = 'Chill Slowing Potency';
+  const previous = db.calcStat('ActionSpeed').sources
+    .filter(mod => mod.type === 'INC' && mod.source === source)
+    .reduce((sum, mod) => sum + Number(mod.value), 0);
+  const correction = chill * (potency - 1) - previous;
+  if (correction !== 0) {
+    db.addMod({ name: 'ActionSpeed', type: 'INC', value: correction,
+      flags: 0, keywordFlags: 0, source });
+  }
+}
 
 // Upstream Data/Misc.lua monsterAccuracyTable, levels 1–100 (PoB 1 5606cc6 / PoB 2 601768b).
 const POE1_MONSTER_ACCURACY = [
@@ -166,6 +213,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     effEnemyDist,
     nightgripWardChaosPct,
   } = setup;
+
+  if (build.game === 'poe2') applyPoe2SelfChillSlowPotency(db);
 
   if (build.game === 'poe2') db.setStat('Tribute', Math.floor(db.calcStat('Tribute').total));
 
@@ -1642,7 +1691,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? 0
     : Math.min(40, Math.max(cfgFortifyStacks, minFortifyStacks));
   const fortifyTakenMult = 1 - fortifyStacks / 100;
-  const defence: CalcDefenceOutput = {
+  const recharge = build.game === 'poe2'
+    ? computeRecharge(build.game, db, life, energyShield, lifeRecoveryRateMod, esRecoveryRateMod)
+    : undefined;
+  if (recharge) {
+    db.setStat('LifeRecharge', recharge.lifeRecharge);
+    db.setStat('EnergyShieldRecharge', recharge.esRecharge);
+  }
+  const defence: CalcDefenceResult['defence'] = {
     str,
     dex,
     int,
@@ -1658,6 +1714,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     lifeRegen,
     energyShield,
     esRegen,
+    ...recharge,
     ...(ward > 0 ? { ward } : {}),
     mana,
     manaUnreserved,

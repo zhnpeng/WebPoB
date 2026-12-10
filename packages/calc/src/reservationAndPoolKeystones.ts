@@ -114,6 +114,21 @@ export function applyPoolZeroingAndKeystoneRules(
   const hasLine = (re: RegExp): boolean => allLines.some((l) => re.test(l));
 
   const appliedRules: string[] = [];
+
+  // PoB 2 #2681: Life recharge and disabling ES recharge are independent effects.
+  // Keep the legacy EternalYouth parser flag as an alias for the replacement variant.
+  if (game === 'poe2') {
+    const replacesEsRecharge = db.flag('EternalYouth') || hasNode('eternal youth') ||
+      hasLine(/^(?:Life Recharges instead of Energy Shield|Energy Shield Recharge instead applies to Life)$/i);
+    if (replacesEsRecharge || hasLine(/^Life Recharges$/i)) {
+      if (!db.flag('EnergyShieldRechargeAppliesToLife')) {
+        db.addMod(mkMod('EnergyShieldRechargeAppliesToLife', 'FLAG', true, 'Life Recharge'));
+      }
+    }
+    if (replacesEsRecharge && !db.flag('NoEnergyShieldRecharge')) {
+      db.addMod(mkMod('NoEnergyShieldRecharge', 'FLAG', true, 'Keystone: Eternal Youth'));
+    }
+  }
   let manaZeroed = db.override('Mana') === 0;
   let energyShieldZeroed = db.override('EnergyShield') === 0;
 

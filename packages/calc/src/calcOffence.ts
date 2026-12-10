@@ -81,6 +81,63 @@ export interface MainSkillLeechMeta {
 
 const mainSkillLeechMetaByOffence = new WeakMap<CalcOffenceOutput, MainSkillLeechMeta>();
 
+export interface EnemyChillOutput {
+  enemyChillEffect: number;
+  enemyActionSpeedMod: number;
+}
+
+/** PoB 2 #2621: apply Chill once, then scale its slow independently of its magnitude. */
+export function applyEnemyChill(
+  build: Build, playerDb: ModDB, enemyDb: ModDB, flags = 0, kwFlags = 0,
+): EnemyChillOutput | undefined {
+  if (build.game !== 'poe2') return undefined;
+  const chilled = build.config.enemyChilled || build.config.rawInputs?.conditionEnemyChilled === true ||
+    playerDb.getEvalContext().conditions.EnemyChilled || enemyDb.getEvalContext().conditions.Chilled ||
+    enemyDb.flag('Chill');
+  enemyDb.setCondition('Chilled', Boolean(chilled));
+  playerDb.setCondition('EnemyChilled', Boolean(chilled));
+  const magnitudeStats = ['EnemyChillMagnitude', 'ChillMagnitude', 'AilmentMagnitude'];
+  const configured = Number(build.config.rawInputs?.conditionEnemyChilledEffect ?? 0);
+  const magnitude = Math.max(0, 1 + playerDb.sum('INC', magnitudeStats, flags, kwFlags) / 100) *
+    playerDb.more(magnitudeStats, flags, kwFlags);
+  const maxChill = playerDb.override('ChillMax', flags, kwFlags) ?? 50;
+  const perStack = chilled ? Math.min(maxChill, Math.max(0,
+    Math.floor((configured > 0 ? configured : 30 * magnitude) + 1e-9))) : 0;
+  const stackLimit = playerDb.override('ChillStacksMax', flags, kwFlags) ??
+    playerDb.sum('BASE', 'ChillStacksMax', flags, kwFlags);
+  const stacks = playerDb.flag('ChillCanStack', flags, kwFlags)
+    ? Math.max(0, Math.min(stackLimit, enemyDb.getEvalContext().multipliers.ChillStacks ??
+      enemyDb.sum('BASE', 'Multiplier:ChillStacks')))
+    : 1;
+  const chillEffect = perStack * stacks;
+
+  // Configured bosses are Unique enemies: 50% less slowing potency, not less Chill.
+  if (build.config.enemyIsBoss && build.config.enemyIsBoss !== 'None' &&
+      !enemyDb.calcStat('SlowEffectOnSelf').sources.some(mod => mod.source === 'Unique')) {
+    enemyDb.addMod({ name: 'SlowEffectOnSelf', type: 'MORE', value: -50,
+      flags: 0, keywordFlags: 0, source: 'Unique' });
+  }
+  const potency = Math.max(0, 1 + enemyDb.sum('INC', ['SlowEffectOnSelf', 'SlowPotencyOnSelf']) / 100) *
+    enemyDb.more(['SlowEffectOnSelf', 'SlowPotencyOnSelf']);
+  const slowMagnitude = Math.max(0, 1 + playerDb.sum('INC', 'SlowMagnitude', flags, kwFlags) / 100) *
+    playerDb.more('SlowMagnitude', flags, kwFlags);
+  const previous = enemyDb.calcStat('ActionSpeed').sources
+    .filter(mod => mod.type === 'INC' && (mod.source === 'Chill' || mod.source === 'Chill Stacks'))
+    .reduce((sum, mod) => sum + Number(mod.value), 0);
+  const adjustment = -chillEffect * potency * slowMagnitude - previous;
+  if (adjustment !== 0) enemyDb.addMod({ name: 'ActionSpeed', type: 'INC', value: adjustment,
+    flags: 0, keywordFlags: 0, source: 'Chill' });
+  playerDb.setMultiplier('EnemyChillEffect', chillEffect);
+  enemyDb.setStat('CurrentChill', chillEffect);
+  const actionSpeed = calcActionSpeedMod(enemyDb, build.game);
+  enemyDb.setStat('ActionSpeedMod', actionSpeed);
+  if (actionSpeed < 1) {
+    enemyDb.setCondition('Slowed', true);
+    playerDb.setCondition('EnemySlowed', true);
+  }
+  return { enemyChillEffect: chillEffect, enemyActionSpeedMod: actionSpeed };
+}
+
 export function getMainSkillLeechMeta(offence: CalcOffenceOutput): MainSkillLeechMeta | undefined {
   return mainSkillLeechMetaByOffence.get(offence);
 }
@@ -104,7 +161,7 @@ export function computeOffence(
   preUniqueRes?: PreStatUniqueResult,
   postUniqueRes?: PostPoolUniqueResult,
   expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
-): CalcOffenceOutput {
+): CalcOffenceOutput & Partial<EnemyChillOutput> {
   return aggregateFullDps(computeGroupOffence, build, globalDb, defence, uniqueGearResult, activePowerCharges, auraMinionDb, auraEnemyDb, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
 }
 
@@ -837,7 +894,9 @@ function computeGroupOffence(
       ? Math.max(0, effEnduranceCharges - skillDb.sum('BASE', 'MinEnduranceCharges'))
       : effEnduranceCharges);
   }
+  const enemyChill = applyEnemyChill(build, skillDb, groupEnemyDb, flags, kwFlags);
   if (
+    build.game === 'poe1' &&
     (build.config.enemyChilled || skillDb.getEvalContext().conditions.EnemyChilled) &&
     skillDb.getEvalContext().multipliers.EnemyChillEffect === undefined
   ) {
@@ -2657,6 +2716,7 @@ function computeGroupOffence(
   );
 
   const offenceOutput: CalcOffenceOutput = {
+      ...enemyChill,
       mainSkillName: activeDef.name,
       ...(chosenActiveInst?.instanceId ? { mainSkillGemInstanceId: chosenActiveInst.instanceId } : {}),
       mainSkillLevel: activeLevel,
