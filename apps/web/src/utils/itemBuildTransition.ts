@@ -2,6 +2,7 @@ import type { Build, EquipmentSlotId, Item, PassiveTreeData } from '@webpob/core
 import { getAscendancyStartNodeId } from '@webpob/data';
 import { pruneInvalidJumpNodes } from './passiveJumpAlloc';
 import { isHistoricTimelessJewel, isPoe2SplitPersonalityJewel } from '@webpob/calc';
+import { canSocketPoe2JewelInNode } from './poe2/poe2JewelSockets';
 import { autoAllocateSocketedClusterSubgraph, isClusterJewelItem, pruneDisconnectedClusterSubgraphNodes } from './poe1/clusterSubgraphLayout';
 
 /** Existing store commit normalization, shared with captured candidate previews. */
@@ -60,7 +61,7 @@ export function poe2LimitedJewelKey(item: Item): string | undefined {
 
 /** Existing socket policy using the caller-resolved requested tree, without mutation. */
 export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null, tree: PassiveTreeData): Build {
-  if (cur.game === 'poe2' && [62152, 26178, 23960, 39087].includes(nodeId) && item?.rarity === 'UNIQUE') return cur;
+  if (cur.game === 'poe2' && item && !canSocketPoe2JewelInNode(nodeId, item, tree)) return cur;
   const nextSockets = { ...(cur.tree.socketedJewels ?? {}) };
   const nextItems = { ...cur.items };
   if (!item) {

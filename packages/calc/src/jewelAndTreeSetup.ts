@@ -964,18 +964,50 @@ export function resolveActiveSocketedJewels(
   }
 
   if (build.game === 'poe2') {
-    const sinisterIds = new Set([62152, 26178, 23960, 39087, 3367, 11184]);
+    const voicesOrder = [62152, 26178, 23960, 39087] as const;
+    const zarokhIds = new Set([11184, 3367]);
+    const sinisterIds = new Set<number>([...voicesOrder, ...zarokhIds]);
     const voicesPresent = Object.values(build.items).some(item => /^(?:Voices|天神之音)$/i.test(item.name));
     const isSinister = (nodeId: number) => sinisterIds.has(nodeId) || (!_tree.nodes[nodeId] && voicesPresent);
     // Invalid placements cannot consume another jewel's Limited slot.
     const limited = filterPoe2LimitedJewels(results.filter(entry =>
       !isSinister(entry.nodeId) || (entry.jewel.rarity !== 'UNIQUE' && String(entry.jewel.rarity) !== 'RELIC')));
-    const count = limited.reduce((sum, entry) => sum + [...entry.jewel.implicits, ...entry.jewel.explicits].reduce((n, line) => n + Number(stripPobTags(line).match(/^Allocates (\d+) Sinister Jewel sockets?$/i)?.[1] ?? 0), 0), 0);
-    let remaining = count + (activeTreeNodes.has(11184) ? 1 : 0);
+    const voicesCount = Math.min(
+      voicesOrder.length,
+      limited.reduce(
+        (sum, entry) =>
+          sum +
+          [...entry.jewel.implicits, ...entry.jewel.explicits].reduce(
+            (n, line) => n + Number(stripPobTags(line, 'poe2').match(/^Allocates (\d+) Sinister Jewel sockets?$/i)?.[1] ?? 0),
+            0,
+          ),
+        0,
+      ),
+    );
+    const allowedVoicesIds = new Set<number>(voicesOrder.slice(0, voicesCount));
+    const occupiedAllowedVoices = limited.filter((e) => allowedVoicesIds.has(e.nodeId)).length;
+    let fallbackVirtualVoicesBudget = Math.max(0, voicesCount - occupiedAllowedVoices);
+    let zarokhBudget = activeTreeNodes.has(11184) ? 1 : 0;
+    const hasExplicitZarokh11184 = zarokhBudget > 0 && limited.some((e) => e.nodeId === 11184);
     return limited.filter(entry => {
       if (!isSinister(entry.nodeId)) return true;
+      if (entry.jewel.rarity === 'UNIQUE' || String(entry.jewel.rarity) === 'RELIC') return false;
+      if (zarokhIds.has(entry.nodeId)) {
+        if (hasExplicitZarokh11184 && entry.nodeId !== 11184) return false;
+        if (zarokhBudget <= 0) return false;
+        zarokhBudget--;
+        markPoe2SinisterSocketJewel(entry.jewel);
+        return true;
+      }
+      if ((voicesOrder as readonly number[]).includes(entry.nodeId)) {
+        if (!allowedVoicesIds.has(entry.nodeId)) return false;
+        markPoe2SinisterSocketJewel(entry.jewel);
+        return true;
+      }
+      if (fallbackVirtualVoicesBudget <= 0) return false;
+      fallbackVirtualVoicesBudget--;
       markPoe2SinisterSocketJewel(entry.jewel);
-      return entry.jewel.rarity !== 'UNIQUE' && String(entry.jewel.rarity) !== 'RELIC' && remaining-- > 0;
+      return true;
     });
   }
   return results;

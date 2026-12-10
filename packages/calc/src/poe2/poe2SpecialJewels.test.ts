@@ -191,11 +191,31 @@ describe('Megalomaniac, Flesh Crucible, Voices and Historic jewels', () => {
     expect(f.setup().allAllocatedNodeDefs.filter(n => n.id === 1)).toHaveLength(1);
     if (en === 'Avatar of Fire') expect(f.setup().db.sum('BASE', 'PhysicalDamageConvertToFire')).toBe(75);
   });
-  it.each([2, 3, 4])('activates only %s Voices sinister sockets and rejects uniques', count => {
+  it.each([2, 3, 4])('activates exact ordered [62152, 26178, 23960, 39087].slice(0, %s) Voices sinister sockets and rejects uniques', count => {
+    const order = [62152, 26178, 23960, 39087] as const;
     const f = fixture([jewel('Voices', [`Allocates ${count} Sinister Jewel sockets`])]);
-    for (const [index, id] of [62152, 26178, 23960, 39087, 3367].entries()) { const key = `sinister-${index}`; f.build.items[key] = jewel('Basic', [], { rarity: index === 0 ? 'UNIQUE' : 'RARE' }); f.build.tree.socketedJewels![id] = key; }
-    expect(f.sockets().filter(e => e.nodeId !== 100)).toHaveLength(count);
-    expect(f.sockets().some(e => e.nodeId === 62152)).toBe(false);
+    for (const [index, id] of [...order, 3367].entries()) {
+      const key = `sinister-${index}`;
+      f.build.items[key] = jewel('Basic', [], { rarity: 'RARE' });
+      f.build.tree.socketedJewels![id] = key;
+    }
+    expect(f.sockets().filter(e => e.nodeId !== 100).map(e => e.nodeId).sort((a, b) => order.indexOf(a as typeof order[number]) - order.indexOf(b as typeof order[number]))).toEqual(order.slice(0, count));
+    // Placing a UNIQUE in #62152 rejects #62152 without activating out-of-range sockets or Zarokh #3367
+    f.build.items['sinister-0'] = jewel('InvalidUnique', [], { rarity: 'UNIQUE' });
+    const afterUnique = f.sockets().filter(e => e.nodeId !== 100).map(e => e.nodeId);
+    expect(afterUnique).not.toContain(62152);
+    expect(afterUnique).not.toContain(3367);
+    expect(afterUnique).toHaveLength(count - 1);
+  });
+  it('keeps Zarokh\'s Gift (#11184) independent from stale extra Voices sockets', () => {
+    const f = fixture([jewel('Voices', ['Allocates 2 Sinister Jewel sockets'])], [node(11184, 0, { kind: 'notable', name: { en: "Zarokh's Gift", zh: '扎洛卡之赠' } })]);
+    for (const id of [62152, 26178, 23960, 39087, 11184]) {
+      const key = `s-${id}`;
+      f.build.items[key] = jewel('Basic', [], { rarity: 'RARE' });
+      f.build.tree.socketedJewels![id] = key;
+    }
+    const activeIds = f.sockets().filter(e => e.nodeId !== 100).map(e => e.nodeId).sort((a, b) => a - b);
+    expect(activeIds).toEqual([11184, 26178, 62152]);
   });
   it('disables known Sinister sockets without Voices', () => {
     const f = fixture([]); f.build.items.basic = jewel('Basic', [], { rarity: 'RARE' }); f.build.tree.socketedJewels![62152] = 'basic';

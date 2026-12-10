@@ -302,7 +302,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const tree = getTreeForGame('poe2', build.tree.treeVersion);
   const allocated = useMemo(() => new Set([...build.tree.allocatedNodeIds, ...(build.activeWeaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds)]), [build.tree, build.activeWeaponSet]);
   const sockets = useMemo(() => Object.values(tree.nodes).filter(node => node.kind === 'jewel' && allocated.has(node.id)), [tree, allocated]);
-  const [socket, setSocket] = useState(socketNodeId ?? sockets[0]?.id ?? 0);
+  const [socket, setSocket] = useState(() => (socketNodeId !== undefined && sockets.some(node => node.id === socketNodeId) ? socketNodeId : sockets[0]?.id ?? 0));
   const currentJewel = build.items[build.tree.socketedJewels?.[socket] ?? ''];
   const [kind, setKind] = useState<string>(() => currentJewel && isPoe2SplitPersonalityJewel(currentJewel, 'poe2') ? 'Split Personality' : 'Against the Darkness');
   const [splitClass, setSplitClass] = useState<Poe2SplitPersonalityClassId>(() => currentJewel ? detectPoe2SplitPersonalityClassId(currentJewel) ?? 'Warrior' : 'Warrior');

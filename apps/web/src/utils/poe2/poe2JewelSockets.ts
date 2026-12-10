@@ -1,6 +1,9 @@
 import type { Build, ClusterJewelSize, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { localizeText, uiText } from '@webpob/i18n';
 
+export const POE2_VOICES_SINISTER_SOCKET_IDS = [62152, 26178, 23960, 39087] as const;
+export const POE2_ALL_SINISTER_SOCKET_IDS = [62152, 26178, 23960, 39087, 3367, 11184] as const;
+
 export interface Poe2JewelSocketEntry {
   nodeId: number;
   depth: 0 | 1 | 2;
@@ -11,6 +14,47 @@ export interface Poe2JewelSocketEntry {
   maxClusterSize: ClusterJewelSize | null;
   item?: Item;
   sinisterOnlyNonUnique?: boolean;
+  basicJewelOnly?: boolean;
+}
+
+export function isPoe2SinisterJewelSocketId(nodeId: number): boolean {
+  return (POE2_ALL_SINISTER_SOCKET_IDS as readonly number[]).includes(nodeId);
+}
+
+export function isPoe2BasicOnlyJewelSocket(nodeId: number, tree?: PassiveTreeData): boolean {
+  if (nodeId === 17788) return true;
+  const node = tree?.nodes[nodeId];
+  return Boolean(
+    node &&
+      ((node as PassiveNodeLike).containJewelSocket ||
+        (node.stats ?? []).some((line) => /bonuses gained from Socketed Jewel|Effect of the Socketed Jewel/i.test(line))),
+  );
+}
+
+interface PassiveNodeLike {
+  containJewelSocket?: boolean;
+}
+
+/**
+ * Validates whether `item` is eligible to be socketed into `nodeId` on the PoE 2 passive tree:
+ * - Sinister sockets (`Voices` `62152..39087` and `Zarokh's Gift` `11184`/`3367`): non-Unique / non-Relic only.
+ * - Lich `Crystalline Phylactery` (`17788`): basic non-Unique, non-Time-Lost, non-Timeless jewels only.
+ */
+export function canSocketPoe2JewelInNode(
+  nodeId: number,
+  item: Item | undefined | null,
+  tree?: PassiveTreeData,
+): boolean {
+  if (!item) return true;
+  const isUniqueOrRelic = item.rarity === 'UNIQUE' || String(item.rarity) === 'RELIC';
+  if (isPoe2SinisterJewelSocketId(nodeId)) {
+    return !isUniqueOrRelic;
+  }
+  if (isPoe2BasicOnlyJewelSocket(nodeId, tree)) {
+    if (isUniqueOrRelic) return false;
+    if (/time-lost|timeless|失落的|时迭|時迭|永恒|永恆/i.test(item.baseName)) return false;
+  }
+  return true;
 }
 
 /**
@@ -85,6 +129,8 @@ export function listPoe2JewelSocketEntries(
     const node = tree.nodes[id];
     const sinisterIndex = sinisterIds.indexOf(id);
     const sinisterActive = sinisterIndex >= 0 && sinisterIndex < sinisterCount;
+    const isSinister = isPoe2SinisterJewelSocketId(id);
+    const isBasicOnly = isPoe2BasicOnlyJewelSocket(id, tree);
     const baseLabel = node
       ? localizeText(node.name, locale)
       : uiText(locale, '珠宝插槽', 'Jewel Socket', '珠寶插槽');
@@ -92,8 +138,10 @@ export function listPoe2JewelSocketEntries(
       nodeId: id,
       depth: 0,
       label: sinisterIndex >= 0 ? uiText(locale, `恶劣珠宝插槽 #${sinisterIndex + 1}`, `Sinister Jewel Socket #${sinisterIndex + 1}`, `惡劣珠寶插槽 #${sinisterIndex + 1}`) : `${baseLabel} #${id}`,
-      ...(sinisterIndex >= 0 ? { sinisterOnlyNonUnique: true, parentSocketId: voicesParent } : {}),
-      allocated: sinisterActive || activeNodeSet.has(id),
+      ...(isSinister ? { sinisterOnlyNonUnique: true } : {}),
+      ...(sinisterIndex >= 0 ? { parentSocketId: voicesParent } : {}),
+      ...(isBasicOnly ? { basicJewelOnly: true } : {}),
+      allocated: sinisterIndex >= 0 ? sinisterActive : activeNodeSet.has(id),
       maxClusterSize: null,
       item,
     });

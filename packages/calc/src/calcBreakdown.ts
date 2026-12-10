@@ -216,17 +216,35 @@ export function assembleCalcOutput(
       ? [{ source: rechargeAppliesToLife ? 'Eternal Youth (Redirected to Life)' : 'Energy Shield Recharge Disabled', type: 'MORE' as const, value: -100 }]
       : []),
   ];
+  const esRegenDisabled = db.flag(['NoEnergyShieldRegen', 'NoEsRegen', 'CannotGainEnergyShield']);
+  const lifeRegenBlocked = db.flag('NoLifeRegen') || db.flag('CannotGainLife') || db.flag('CannotRecoverLifeOutsideLeech');
+  const zoPoe1 = build.game === 'poe1' && !lifeRegenBlocked && db.flag('ZealotsOath');
+  const lifeToEsConv = !lifeRegenBlocked && !zoPoe1
+    ? Math.min(100, Math.max(0, db.sum('BASE', 'LifeRegenAppliesToEnergyShield'))) / 100
+    : 0;
   const esRegenFlatEval = db.calcStat('EnergyShieldRegen');
   const esRegenPctEval = db.calcStat('EnergyShieldRegenPercent');
-  const esRecoveryFlatEval = db.calcStat('EnergyShieldRecovery');
-  const hasZo = db.flag('ZealotsOath') || db.flag('LifeRegenAppliesToEnergyShield') || db.sum('BASE', 'LifeRegenAppliesToEnergyShield') > 0;
-  const regenNames = ['EnergyShieldRegen', ...(build.game === 'poe2' ? ['EnergyShieldRecoveryRate', 'RecoveryRate'] : [])];
-  if (hasZo) regenNames.push('LifeRegen');
+  const regenNames = build.game === 'poe2'
+    ? ['EnergyShieldRegen', 'EnergyShieldRecoveryRate', 'RecoveryRate']
+    : ['EnergyShieldRegen'];
   const esRegenEval = db.calcStat(regenNames);
+  const zoExtraFlat = zoPoe1
+    ? Math.max(0, lifeRegenBaseOnlyEval.base)
+    : lifeToEsConv > 0
+      ? Math.floor(lifeRegenBaseOnlyEval.base * lifeToEsConv * 100) / 100
+      : 0;
+  const zoExtraPct = zoPoe1
+    ? Math.max(0, lifeRegenPctEval.base)
+    : lifeToEsConv > 0
+      ? Math.floor(lifeRegenPctEval.base * lifeToEsConv * 100) / 100
+      : 0;
   const esRegenBaseTotal = Math.round(
-    (esRegenFlatEval.base + (energyShield * esRegenPctEval.base) / 100 + esRecoveryFlatEval.base + (hasZo ? lifeRegenBaseTotal : 0)) * 100,
+    (esRegenFlatEval.base + zoExtraFlat + (energyShield * (esRegenPctEval.base + zoExtraPct)) / 100) * 100,
   ) / 100;
-  const esRegenSources = [
+  const esRegenMore = esRegenDisabled
+    ? 0
+    : esRegenEval.moreMultiplier * (build.game !== 'poe2' ? esRecoveryRateMod : 1);
+  const esRegenRawSources = [
     ...esRegenEval.sources,
     ...esRegenPctEval.sources
       .filter((s) => s.type === 'BASE' && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
@@ -235,21 +253,46 @@ export function assembleCalcOutput(
         type: 'BASE' as const,
         value: `${Math.round(((energyShield * (s.value as number)) / 100) * 10) / 10} (${s.value}% ES)`,
       })),
-    ...esRecoveryFlatEval.sources.filter((s) => s.type === 'BASE'),
-    ...(hasZo
-      ? lifeRegenPctEval.sources
-          .filter((s) => s.type === 'BASE' && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
-          .map((s) => ({
-            source: `${s.source} (Zealot's Oath)`,
-            type: 'BASE' as const,
-            value: `${Math.round(((energyShield * (s.value as number)) / 100) * 10) / 10} (${s.value}% ES)`,
-          }))
+    ...(zoPoe1 || lifeToEsConv > 0
+      ? [
+          ...lifeRegenBaseOnlyEval.sources
+            .filter((s) => s.type === 'BASE' && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
+            .map((s) => ({
+              source: `${s.source} (Zealot's Oath)`,
+              type: 'BASE' as const,
+              value: zoPoe1 ? (s.value as number) : Math.floor((s.value as number) * lifeToEsConv * 100) / 100,
+            })),
+          ...lifeRegenPctEval.sources
+            .filter((s) => s.type === 'BASE' && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
+            .map((s) => {
+              const effPct = zoPoe1 ? (s.value as number) : Math.floor((s.value as number) * lifeToEsConv * 100) / 100;
+              return {
+                source: `${s.source} (Zealot's Oath)`,
+                type: 'BASE' as const,
+                value: `${Math.round(((energyShield * effPct) / 100) * 10) / 10} (${effPct}% ES)`,
+              };
+            }),
+        ]
       : []),
-    ...(build.game !== 'poe2' ? esRecRateSources : []),
-    ...(build.game !== 'poe2' && Math.abs(esRecoveryRateMod - 1) > 1e-4
+    ...(!esRegenDisabled && build.game !== 'poe2' ? esRecRateSources : []),
+    ...(!esRegenDisabled && build.game !== 'poe2' && Math.abs(esRecoveryRateMod - 1) > 1e-4
       ? [{ source: 'ES Recovery Rate Total', type: 'MORE' as const, value: (esRecoveryRateMod - 1) * 100 }]
       : []),
+    ...(esRegenDisabled && energyShield > 0
+      ? [{ source: 'Energy Shield Regeneration Disabled', type: 'MORE' as const, value: -100 }]
+      : []),
   ];
+  const esRegenAdjusted = withPoolAdjustment(
+    {
+      base: esRegenBaseTotal,
+      incPct: esRegenEval.incPct,
+      moreMultiplier: esRegenMore,
+      total: esRegenBaseTotal * Math.max(0, 1 + esRegenEval.incPct / 100) * esRegenMore,
+      sources: esRegenRawSources,
+    },
+    defence.esRegen,
+    'Energy Shield Regeneration Overflow and Recovery',
+  );
   const rechargeDelayBase = db.override('EnergyShieldRechargeBase') ?? (build.game === 'poe2' ? 4 + db.sum('BASE', 'EnergyShieldRechargeFaster') : 2);
   const rechargeDelayEval = db.calcStat(['EnergyShieldRechargeFaster', 'EnergyShieldRechargeDelay']);
   const delayDivisor = Math.max(0.01, 1 + rechargeDelayEval.incPct / 100);
@@ -268,9 +311,7 @@ export function assembleCalcOutput(
   ];
   const esRecoveryRows: StatBreakdownRow[] = energyShield > 0 || defence.esRegen !== 0 || (defence.esRecharge ?? 0) > 0 ? [
     { label: 'ES Regen', labelZh: '能量护盾再生', labelZhTw: '能量護盾再生', category: 'defence', unit: '/s',
-      base: esRegenBaseTotal, incPct: esRegenEval.incPct,
-      moreMultiplier: esRegenEval.moreMultiplier * (build.game !== 'poe2' ? esRecoveryRateMod : 1),
-      total: defence.esRegen, sources: esRegenSources },
+      ...esRegenAdjusted, total: defence.esRegen },
     { label: 'ES Recharge Rate', labelZh: '能量护盾充能速率', labelZhTw: '能量護盾充能速率', category: 'defence', unit: '/s',
       base: Math.round(energyShield * rechargeBaseRate * 100) / 100, incPct: rechargeEval.incPct, moreMultiplier: esRechargeMore,
       total: defence.esRecharge ?? 0, sources: esRechargeSources,

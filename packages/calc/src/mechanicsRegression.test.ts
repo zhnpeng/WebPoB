@@ -289,6 +289,22 @@ describe('Dual-game Energy Shield recovery', () => {
     expect(out.esRecharge).toBe(0);
     expect(out.esRechargeDelay).toBeUndefined();
   });
+
+  it("PoE 1 Zealot's Oath ES Regen breakdown evaluates converted % regen against Maximum ES instead of Maximum Life", () => {
+    const build = createEmptyBuild('poe1');
+    build.items = {};
+    build.equipped = {};
+    build.skills = [];
+    build.tree.allocatedNodeIds = [];
+    build.config.customMods = "Zealot's Oath\nRegenerate 1% of Life per second\n+100 to maximum Energy Shield\n+1000 to maximum Life";
+    const out = calculateBuild(build);
+    expect(out.defence.life).toBeGreaterThan(1000);
+    expect(out.defence.energyShield).toBeLessThan(200);
+    const esRegenRow = out.breakdowns.find((r) => r.label === 'ES Regen');
+    expect(esRegenRow).toBeDefined();
+    expect(esRegenRow!.base).toBeCloseTo(out.defence.energyShield * 0.01, 2);
+    expect(Math.abs(esRegenRow!.base - out.defence.esRegen)).toBeLessThanOrEqual(0.1);
+  });
 });
 
 describe('Effective hit pool', () => {
