@@ -217,25 +217,37 @@ export function getGameRuntimeConstants(game: GameId): GameRuntimeConstants {
   };
 }
 
+const GAME_CONSTANTS_LOAD_TIMEOUT_MS = 3000;
+
 /**
  * Optionally fetches and registers externalized `GameConstants` (`manifest.games[game].constants`).
- * Gracefully no-ops and returns `null` when not declared in `manifest.json` or offline.
+ * Gracefully no-ops and returns `null` when not declared in `manifest.json`, offline, or timed out.
  */
 export async function loadOfficialGameConstants(
   game: GameId,
   basePath = '/data',
+  timeoutMs = GAME_CONSTANTS_LOAD_TIMEOUT_MS,
 ): Promise<GameConstantsOverride | null> {
   if (constantsLoaded[game]) return constantsOverrides[game] ?? null;
   if (constantsLoads[game]) return constantsLoads[game]!;
   if (typeof fetch !== 'function') return null;
   let task!: Promise<GameConstantsOverride | null>;
   task = (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const manifest = await loadDataManifest(basePath);
-      if (!manifest) return null;
-      const file = manifest.games?.[game]?.constants;
-      if (!file) return null;
-      const payload = await fetchVersionedDataJson<unknown>(basePath, file, manifest);
+      const fetchTask = (async () => {
+        const manifest = await loadDataManifest(basePath);
+        if (!manifest) return null;
+        const file = manifest.games?.[game]?.constants;
+        if (!file) return null;
+        return await fetchVersionedDataJson<unknown>(basePath, file, manifest);
+      })();
+      const payload = await Promise.race<unknown>([
+        fetchTask,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), Math.max(1, timeoutMs));
+        }),
+      ]);
       if (!isGameConstantsOverride(payload, game)) return null;
       // A reset or explicit registration while fetching takes precedence.
       if (constantsLoads[game] !== task) return null;
@@ -245,6 +257,7 @@ export async function loadOfficialGameConstants(
       // Constants are optional: preserve built-in defaults and allow a later retry.
       return null;
     } finally {
+      if (timer !== undefined) clearTimeout(timer);
       if (constantsLoads[game] === task) delete constantsLoads[game];
     }
   })();

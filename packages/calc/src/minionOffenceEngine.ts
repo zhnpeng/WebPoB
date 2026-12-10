@@ -11,7 +11,7 @@ import {
   KeywordFlag,
   ModFlag,
 } from '@webpob/core';
-import { findSpectreCompanionEntry, getRuleset, POE1_MINION_PROFILES } from '@webpob/data';
+import { findSpectreCompanionEntry, getGameRuntimeConstants, getRuleset, POE1_MINION_PROFILES } from '@webpob/data';
 import {
   type MinionBaseProfile,
   type SkillDataMap,
@@ -729,7 +729,10 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       minionDb.sum('BASE', ['CritMultiplier', 'CritDamageBonusFlat'], flags, kwFlags);
     const incCritBonus = minionDb.sum('INC', ['CritDamageBonusInc', 'CritMultiplier'], flags, kwFlags);
     const moreCritBonus = minionDb.more(['CritDamageBonusInc', 'CritMultiplier'], flags, kwFlags);
-    const critChanceCap = minionDb.override('CritChanceCap', flags, kwFlags);
+    const runtimeMaxCritChance = getGameRuntimeConstants(game).maxCritChance;
+    const critChanceCap =
+      minionDb.override('CritChanceCap', flags, kwFlags) ??
+      (runtimeMaxCritChance < 100 ? runtimeMaxCritChance : null);
 
     const poe2Crit = computePoe2CritMultiplier({
       baseCritChance: baseCrit,

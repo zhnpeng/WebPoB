@@ -215,3 +215,55 @@ export function discoverGrantedSkills(build: Build): GrantedSkillCandidate[] {
 
   return candidates;
 }
+
+/**
+ * Reconciles linker-created granted skill groups (`sg_grant_*`) against currently
+ * active item/passive grants:
+ * - Removes a linked granted group if its granting item/node is no longer equipped/allocated.
+ * - Refreshes the granted primary gem's level when the granting source's level changes.
+ * Non-linker skill groups (manual or imported from PoB) are left untouched.
+ */
+export function reconcileGrantedSkillGroups(build: Build): Build {
+  if (!build.skills.some((group) => group.id.startsWith('sg_grant_') && Boolean(group.source))) {
+    return build;
+  }
+  const activeByKey = new Map<string, GrantedSkillCandidate>();
+  for (const grant of discoverGrantedSkills(build)) {
+    if (!grant.gem) continue;
+    activeByKey.set(`${grant.sourceTag}::${grant.gem.id}`, grant);
+  }
+  let changed = false;
+  const nextSkills = build.skills.flatMap((group) => {
+    if (!group.id.startsWith('sg_grant_') || !group.source) return [group];
+    const primary = group.gems.find((gem) => gem.fromItem) ?? group.gems[0];
+    if (!primary) {
+      changed = true;
+      return [];
+    }
+    const active = activeByKey.get(`${group.source}::${primary.gemId}`);
+    if (!active) {
+      changed = true;
+      return [];
+    }
+    const clampedLevel = Math.min(40, Math.max(1, Number.isFinite(active.level) ? active.level : 20));
+    if (primary.level === clampedLevel) return [group];
+    changed = true;
+    return [
+      {
+        ...group,
+        gems: group.gems.map((gem) =>
+          gem.instanceId === primary.instanceId ? { ...gem, level: clampedLevel } : gem,
+        ),
+      },
+    ];
+  });
+  if (!changed) return build;
+  const nextMain = nextSkills.some((g) => g.id === build.mainSkillGroupId)
+    ? build.mainSkillGroupId
+    : (nextSkills[0]?.id ?? '');
+  return {
+    ...build,
+    skills: nextSkills,
+    mainSkillGroupId: nextMain,
+  };
+}

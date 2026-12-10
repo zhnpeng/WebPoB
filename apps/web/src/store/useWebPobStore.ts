@@ -39,7 +39,7 @@ import {
   resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
 import { loadOfficialItemTemplates, type OfficialItemTemplateTuple } from '@webpob/i18n';
-import type { BestDpsSkillSelection } from '@webpob/calc';
+import { reconcileGrantedSkillGroups, type BestDpsSkillSelection } from '@webpob/calc';
 import { addItemToBuild, normalizeActiveBuildSets, socketJewelInBuild } from '../utils/itemBuildTransition';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { calculateBuildInWorker, pickBestSkillInWorker, warmCalcWorker } from '../workers/calcWorkerClient';
@@ -252,7 +252,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     opts?: { recordHistory?: boolean; clearHistory?: boolean },
   ): Promise<void> => {
     const prevBuild = get().build;
-    const nextBuild = normalizeActiveBuildSets(rawNext);
+    const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(rawNext));
     persistState(nextBuild, get().locale);
     if (opts?.clearHistory) {
       set({ build: nextBuild, calcReady: false, past: [], future: [], canUndo: false, canRedo: false,
@@ -1000,7 +1000,27 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const cur = get().build;
       const gem = getGemsForGame(cur.game).find((entry) => entry.id === gemId);
       if (!gem || gem.category === 'support') return;
-      if (cur.skills.some((group) => group.source === source && group.gems.some((entry) => entry.gemId === gemId))) return;
+      const clampedLevel = Math.min(40, Math.max(1, Number.isFinite(level) ? level : 20));
+      const existing = cur.skills.find((group) => group.source === source && group.gems.some((entry) => entry.gemId === gemId));
+      if (existing) {
+        const primary = existing.gems.find((entry) => entry.gemId === gemId);
+        if (primary && primary.level !== clampedLevel) {
+          commitBuild({
+            ...cur,
+            skills: cur.skills.map((group) =>
+              group.id === existing.id
+                ? {
+                    ...group,
+                    gems: group.gems.map((entry) =>
+                      entry.instanceId === primary.instanceId ? { ...entry, level: clampedLevel } : entry,
+                    ),
+                  }
+                : group,
+            ),
+          });
+        }
+        return;
+      }
       const now = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const newId = `sg_grant_${now}`;
       commitBuild({
@@ -1021,7 +1041,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
               {
                 instanceId: `g_grant_${now}`,
                 gemId,
-                level: Math.min(40, Math.max(1, Number.isFinite(level) ? level : 20)),
+                level: clampedLevel,
                 quality: 0,
                 enabled: true,
                 fromItem: true,
