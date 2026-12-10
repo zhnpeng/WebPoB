@@ -182,17 +182,60 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     },
   },
   {
-    pattern: /^Removes? all Spirit\.?$/i,
+    pattern: /^(?:Removes? all Spirit|You have no Spirit)\.?$/i,
     build: (_, src) => [mkMod('Spirit', 'OVERRIDE', 0, src), mkMod('ZeroSpirit', 'FLAG', true, src)],
   },
   {
-    pattern: /^Base Maximum Darkness is (\d+)\.?$/i,
+    pattern: /^Base Maximum (?:Darkness|Nightguard) is (\d+)\.?$/i,
     build: (m, src) => [mkMod('PlayerHasDarkness', 'FLAG', true, src), mkMod('Darkness', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^\+(\d+) to Maximum Darkness per [Ll]evel\.?$/i,
+    pattern: /^\+(\d+) to Maximum (?:Darkness|Nightguard) per level\.?$/i,
     build: (m, src) => [{ ...mkMod('Darkness', 'BASE', Number(m[1]), src),
       tags: [{ type: 'Multiplier', var: 'Level' }] }],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced|more|less) Maximum (?:Darkness|Nightguard)\.?$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('Darkness', type, value, src)];
+    },
+  },
+  // PoB 2 #2680: Arcane Archery equipment permission and Wand bonus scaling.
+  {
+    pattern: /^You can equip a Wand while wielding a Bow$/i,
+    build: (_, src) => [mkMod('ArcaneArchery', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) bonuses gained from equipped Wand$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('EffectOfBonusesFromWand', type, value, src)];
+    },
+  },
+  // PoB 2 #2678: Unique modifiers retain their flask and gem conditions.
+  {
+    pattern: /^No inherent loss of Rage during Effect$/i,
+    build: (_, src) => [{ ...mkMod('InherentRageLossIsPrevented', 'FLAG', true, src),
+      tags: [{ type: 'Condition', var: 'UsingFlask' }] }],
+  },
+  {
+    pattern: /^Skills from Corrupted Gems have (\d+)% increased Cost Efficiency during any Flask effect$/i,
+    build: (m, src) => [{ ...mkMod('CostEfficiency', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Condition', var: 'GemCorrupted' }, { type: 'Condition', var: 'UsingFlask' }] }],
+  },
+  {
+    pattern: /^Infinite Parry Range$/i,
+    // A finite sentinel keeps range scaling and zero-base multiplication finite.
+    build: (_, src) => ['ParryRangeNonProj', 'ParryRangeProj'].map(name => mkMod(name, 'INC', 1e6, src)),
+  },
+  // PoB 2 #2621: incoming debuff slow magnitude uses the upstream stat name.
+  {
+    pattern: /^(\d+)% (increased|reduced|more|less) Slowing Potency of Debuffs on you$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('SlowEffectOnSelf', type, value, src)];
+    },
   },
   {
     pattern: /^(\d+)% (increased|reduced) (?:Block [Cc]hance|Chance to Block) with (?:(?:Tower|Crest|Round) )?Shields?$/i,
@@ -1095,13 +1138,16 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^(?:Life Recharges instead of Energy Shield|Energy Shield Recharge instead applies to Life)$/i,
-    build: (_, src) => [mkMod('EternalYouth', 'FLAG', true, src)],
+    build: (_, src) => [
+      mkMod('EnergyShieldRechargeAppliesToLife', 'FLAG', true, src),
+      mkMod('NoEnergyShieldRecharge', 'FLAG', true, src),
+      // Preserve the existing Eternal Youth semantic alias for downstream consumers.
+      mkMod('EternalYouth', 'FLAG', true, src),
+    ],
   },
-
-  // Kaom's Heart (PoE 2): You have no Spirit
   {
-    pattern: /^You have no Spirit$/i,
-    build: (_, src) => [mkMod('ZeroSpirit', 'FLAG', true, src)],
+    pattern: /^Life Recharges$/i,
+    build: (_, src) => [mkMod('EnergyShieldRechargeAppliesToLife', 'FLAG', true, src)],
   },
 
   // Witchhunter Obsessive Rituals: 50% less Armour and Evasion Rating
