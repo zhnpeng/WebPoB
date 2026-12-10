@@ -1,5 +1,6 @@
-import { getCleanItemModLines, type Build, type EquipmentSlotId, type Item, type PassiveNode } from '@webpob/core';
+import { getCleanItemModLines, type Build, type EquipmentSlotId, type Item, type Locale, type PassiveNode } from '@webpob/core';
 import { getRuleset, getTreeForGame } from '@webpob/data';
+import { uiText } from '@webpob/i18n';
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
   /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
@@ -115,4 +116,52 @@ export function hasCantUseBodyArmour(build: Build): boolean {
     }
   }
   return false;
+}
+
+/** Validate the paired main hand, including inactive swap slots, without loading calc. */
+export function validatePoe2OffHandSlot(
+  build: Build,
+  item: Item,
+  slot: 'Weapon 2' | 'Weapon 2 Swap',
+  locale: Locale = 'en',
+  allocatedNodes?: PassiveNode[],
+): { valid: boolean; reason?: string } {
+  if (build.game !== 'poe2') return { valid: true };
+  const tree = allocatedNodes ? undefined : getTreeForGame(build.game, build.tree.treeVersion);
+  const weaponSetNodes = slot === 'Weapon 2 Swap' ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds;
+  const nodes = allocatedNodes ?? [...new Set([...build.tree.allocatedNodeIds, ...weaponSetNodes])]
+    .flatMap(id => tree?.nodes[id] ? [tree.nodes[id]!] : []);
+  const hasPermission = (name: string, modifier: RegExp): boolean => nodes.some(node =>
+    node.name.en.trim().toLowerCase() === name || node.stats.some(line => modifier.test(line)));
+  const mainSlot = slot === 'Weapon 2 Swap' ? 'Weapon 1 Swap' : 'Weapon 1';
+  const main = build.items[build.equipped[mainSlot] ?? ''];
+  const mainType = main?.weaponStats?.weaponType;
+  const mainIsBow = mainType === 'Bow' || (!mainType && /\bbow\b/i.test(main?.baseName ?? ''));
+  const offIsWand = item.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(item.baseName);
+  const offIsQuiver = /\bquiver\b/i.test(item.baseName);
+  if (mainIsBow) {
+    if (offIsQuiver) return { valid: true };
+    if (offIsWand) {
+      if (hasPermission('arcane archery', /You can equip a Wand while wielding a Bow/i)) return { valid: true };
+      return { valid: false, reason: uiText(locale,
+        '同时装备弓和魔杖需要「奥术箭术」基石。',
+        'Equipping a Wand alongside a Bow requires Arcane Archery.',
+        '同時裝備弓和魔杖需要「奧術箭術」核心天賦。') };
+    }
+    return { valid: false, reason: uiText(locale,
+      '弓的副手只能装备箭袋，或在拥有「奥术箭术」时装备魔杖。',
+      'A Bow allows a Quiver, or a Wand with Arcane Archery, in the off hand.',
+      '弓的副手只能裝備箭袋，或在擁有「奧術箭術」時裝備魔杖。') };
+  }
+  if (mainType === 'Staff' && /\bfocus\b/i.test(item.baseName) &&
+    hasPermission('instruments of power', /You can equip a Focus while wielding a Staff/i)) return { valid: true };
+  if (mainType === 'Talisman' && /\bsceptre\b/i.test(item.baseName) && item.rarity !== 'UNIQUE' &&
+    hasPermission('lord of the wilds', /You can equip a non-Unique Sceptre while wielding a Talisman/i)) return { valid: true };
+  const canWield2H = canWieldTwoHandedMartialInOneHand(build, nodes);
+  const valid = !offIsQuiver &&
+    (!main?.weaponStats || canWieldWeaponInOneHand(main.weaponStats, canWield2H)) &&
+    (!item.weaponStats || canWieldWeaponInOneHand(item.weaponStats, canWield2H));
+  return valid ? { valid: true } : { valid: false, reason: uiText(locale,
+    '此副手装备与主手武器不兼容。', 'This off-hand item is incompatible with the main-hand weapon.',
+    '此副手裝備與主手武器不相容。') };
 }

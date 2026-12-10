@@ -114,6 +114,14 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     classDef,
   } = input;
   const equippedItems = getActiveEquippedItems(build);
+  // Equipment is collected before every passive special case has been applied.
+  // Accept the semantic flag and the allocated modifier text during that early pass.
+  const arcaneArcheryActive = build.game === 'poe2' && (
+    db.flag('ArcaneArchery') || allAllocatedNodeDefs.some(node =>
+      (node.stats ?? []).some(line => /^You can equip a Wand while wielding a Bow$/i.test(
+        normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim(),
+      )))
+  );
   if (build.game === 'poe2') {
     const augments = countPoe2EquipmentAugments(equippedItems.map(({ item }) => item));
     db.setMultiplier('IdolsInEquipment', augments.idols);
@@ -192,14 +200,16 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       // Disabled by keystones/items such as Dance with Death ("Can't use Helmets")
       continue;
     }
-    // Two-handed main-hand weapons disable off-hand shields/foci/weapons (except Bow + Quiver or Giant's Blood 1H wield)
+    // Two-handed main-hand weapons disable incompatible off-hand equipment.
     if (slot === offWeaponSlot && mainWeaponResolved && !mainFitsOneHand) {
       const offIsQuiver = /quiver/i.test(rawItem.baseName);
       const lordAllowsSceptre = build.game === 'poe2' && mainWeaponResolved.weaponType === 'Talisman' &&
         db.flag('LordOfTheWilds') && /Sceptre/i.test(rawItem.baseName) && rawItem.rarity !== 'UNIQUE';
       const instrumentsAllowsFocus = build.game === 'poe2' && mainWeaponResolved.weaponType === 'Staff' &&
         /Focus/i.test(rawItem.baseName) && allAllocatedNodeDefs.some(node => node.name.en === 'Instruments of Power');
-      if (!(mainWeaponResolved.weaponType === 'Bow' && offIsQuiver) && !lordAllowsSceptre && !instrumentsAllowsFocus) {
+      const arcaneArcheryAllowsWand = arcaneArcheryActive && mainWeaponResolved.weaponType === 'Bow' &&
+        (rawItem.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(rawItem.baseName));
+      if (!(mainWeaponResolved.weaponType === 'Bow' && offIsQuiver) && !lordAllowsSceptre && !instrumentsAllowsFocus && !arcaneArcheryAllowsWand) {
         continue;
       }
     }
@@ -639,6 +649,15 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       );
     const globalImpMods = stampSlotSocketedIn(parsedImpMods);
     const globalExpMods = stampSlotSocketedIn(parsedExpMods);
+    if (build.game === 'poe2' && resolved.weaponStats?.weaponType === 'Wand') {
+      const wandEffect = db.sum('INC', 'EffectOfBonusesFromWand');
+      if (wandEffect !== 0) {
+        const scale = Math.max(0, 1 + wandEffect / 100);
+        for (const mod of [...globalImpMods, ...globalExpMods]) {
+          if (typeof mod.value === 'number') mod.value *= scale;
+        }
+      }
+    }
     db.addMods(globalImpMods);
     db.addMods(globalExpMods);
     if (build.game === 'poe1') {

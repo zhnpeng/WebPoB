@@ -2,7 +2,7 @@ import type { Build, CalcOutput, EquipmentSlotId, GameId, Item, Locale, PassiveT
 import { baseMatchesEquipmentSlot, getTreeForGame, type BaseItemStatsEntry } from '@webpob/data';
 import { isJewelItem } from './jewelSockets';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
-import { canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand } from './itemSlotRules';
+import { canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand, validatePoe2OffHandSlot } from './itemSlotRules';
 import { verifiedOutputContext } from '../workers/calcContext';
 import { normalizeTreeVersion } from '@webpob/data';
 import { uiText } from '@webpob/i18n';
@@ -65,6 +65,8 @@ export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsE
 export function candidateFitsSlot(item: Item, base: BaseItemStatsEntry | undefined, slot: EquipmentSlotId, game: GameId, jewel: boolean, build?: Build): boolean {
   if (jewel) return isJewelItem(item, game);
   if (isJewelItem(item, game)) return false;
+  if (build && (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') &&
+    !validatePoe2OffHandSlot(build, item, slot).valid) return false;
   const offhand = /(?:Shield|Buckler|Focus|Quiver)$|盾$|法器$|箭袋$/i.test(item.baseName);
   // Legacy/offline base entries contain properties without official type tags.
   if (offhand && !base?.itemType && !base?.craftTags?.length) return slot.startsWith('Weapon 2');

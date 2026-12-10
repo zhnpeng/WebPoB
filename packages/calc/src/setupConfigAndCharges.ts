@@ -648,7 +648,11 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setCondition('UsingTwoHandedWeapon', usingTwoHanded);
   db.setCondition('UsingOneHandedWeapon', usingOneHanded);
   db.setCondition('UsingBow', wtMain === 'Bow');
-  db.setCondition('UsingWand', wtMain === 'Wand');
+  const usingArcaneArcheryWand = build.game === 'poe2' && wtMain === 'Bow' &&
+    nonFlaskEquippedForUniques.some(({ slot, item }) =>
+      (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') &&
+      (item.weaponStats?.weaponType === 'Wand' || /\bwand\b/i.test(item.baseName)));
+  db.setCondition('UsingWand', wtMain === 'Wand' || usingArcaneArcheryWand);
   db.setCondition('UsingClaw', wtMain === 'Claw');
   db.setCondition('UsingDagger', wtMain === 'Dagger');
   db.setCondition('UsingSword', wtMain === 'Sword');
