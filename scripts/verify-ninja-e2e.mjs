@@ -1714,7 +1714,12 @@ async function verifyTimelessFinder(port, viewport, builds) {
     const beforeStrength = await cdp.evaluate(`Number(Array.from(document.querySelectorAll('aside .text-rose-400')).find(el => el.textContent.trim() === '力量')?.parentElement.querySelector('.font-bold')?.textContent)`);
     const beforeJewels = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_state_v1')).build.tree.socketedJewels || {}`);
     await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length)`, 'Timeless control');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, 'Timeless presets', 60_000);
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]')) && document.querySelector('[data-testid="timeless-finder-modal"]')?.getAttribute('data-initial-synced') === 'true'`,
+      'Timeless presets',
+      60_000,
+    );
     await inspectFunctionalTab(cdp, `Timeless CN ${viewport.name}`, issues);
     const socket = await cdp.evaluate(`Number(document.querySelector('[data-testid="timeless-socket-select"]').value)`);
     const modalOverflow = await cdp.evaluate(`(() => { const el = document.querySelector('[data-testid="timeless-finder-modal"]'); return el.scrollWidth > el.clientWidth; })()`);
@@ -1877,7 +1882,12 @@ async function verifyTimelessFinder(port, viewport, builds) {
     await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && typeof window.__WEBPOB_STATE__ === 'function' && !window.__WEBPOB_STATE__().dataLoading`, 'TW equipped build');
     await settledCalcSnapshot(cdp);
     await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length)`, 'Timeless control');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, 'TW finder metadata', 60_000);
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]')) && document.querySelector('[data-testid="timeless-finder-modal"]')?.getAttribute('data-initial-synced') === 'true'`,
+      'TW finder metadata',
+      60_000,
+    );
     await waitForBrowser(cdp, `document.querySelector('[data-testid="timeless-jewel-select"]').value === 'gloriousVanity' && Number(document.querySelector('[data-testid="timeless-socket-select"]').value) === ${r2Socket}`, 'Equipped Glorious Vanity auto-detection');
     const tw = await inspectFunctionalTab(cdp, `Timeless TW ${viewport.name}`, issues);
     if (!tw.text.includes('永恆')) issues.push('Timeless finder missing Traditional Chinese title');
@@ -2000,7 +2010,12 @@ async function verifyTimelessTradeE2E(port, viewport, builds) {
         `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length)`,
         `Open Timeless Finder (${locale})`,
       );
-      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]'))`, `Timeless presets (${locale})`, 60_000);
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]')) && document.querySelector('[data-testid="timeless-finder-modal"]')?.getAttribute('data-initial-synced') === 'true'`,
+        `Timeless presets & initial socket sync (${locale})`,
+        60_000,
+      );
     };
 
     const evidence = {};

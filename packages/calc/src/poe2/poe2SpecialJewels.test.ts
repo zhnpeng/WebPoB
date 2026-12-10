@@ -6,6 +6,7 @@ import { getPoe2JewelRadiusBounds, isPoe2AttributeTravelSmall } from './jewelAnd
 import { gemMatchesFilterKey } from '../gemBonus.js';
 import { parseModLines } from '../modParser.js';
 import { collectSetupTree } from '../setupTreeCollection.js';
+import { calculateBuild } from '../engine.js';
 import { evaluateTimelessJewels, getConquerorKeystoneSpec } from '../timelessTreeRuntime.js';
 import { resolveActiveTreeReachability } from '../alternateClassStart.js';
 
@@ -342,5 +343,149 @@ describe('Heart of the Well generated modifier catalog', () => {
     "Gain additional Ailment Threshold equal to 10% of maximum Energy Shield"
 ]) ('supports %s', line => {
     expect(parseModLines([line], 'Heart', { game: 'poe2' })).not.toHaveLength(0);
+  });
+});
+
+describe("PoE 2 Zarokh's Gift (#11184) anoint & Megalomaniac socket activation", () => {
+  it("activates socket #11184 when Zarokh's Gift is anointed on an equipped item without tree allocation, excludes The Adorned, and disables radius mods (noRadius=true)", () => {
+    const adorned = jewel(
+      'The Adorned',
+      ['100% increased Effect of Jewel Socket Passive Skills containing Corrupted Rare Jewels'],
+      { baseName: 'Diamond', corrupted: true },
+    );
+    const f = fixture(
+      [adorned],
+      [
+        node(1, 0, { kind: 'start', classStartId: 'Witch' }),
+        node(10, 20, { kind: 'notable', name: { en: 'Nearby Notable', zh: '附近大点' }, stats: ['10% increased Spell Damage'] }),
+      ],
+    );
+    f.tree.classStartNodeIds = { Witch: 1 };
+    f.tree.nodes[1]!.adjacent = [10, 100];
+    f.tree.nodes[10]!.adjacent = [1];
+    f.tree.nodes[100]!.adjacent = [1];
+    f.tree.nodes[11184] = node(11184, 15, {
+      kind: 'notable',
+      name: { en: "Zarokh's Gift", zh: '扎洛卡之赠' },
+      stats: ['Sinister Jewel Socket'],
+    });
+    const zarokhRare: Item = {
+      id: 'zarokh-rare',
+      name: 'Luminous Prism',
+      baseName: 'Time-Lost Sapphire',
+      rarity: 'RARE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: ['{enchant}+6% to Lightning Resistance'],
+      explicits: [
+        '30% increased Critical Damage Bonus',
+        '{crafted}50% increased Effect of Suffixes',
+        'Notable Passive Skills in Radius also grant 50% increased Spell Damage',
+      ],
+      corrupted: true,
+    };
+    f.build.items['zarokh-rare'] = zarokhRare;
+    f.build.tree.socketedJewels![11184] = 'zarokh-rare';
+
+    registerTreeData(f.tree);
+    const baseRes = calculateBuild(f.build);
+    expect(resolveActiveSocketedJewels(f.build, f.tree, f.active).map((e) => e.nodeId)).toEqual([100]);
+
+    for (const anointLine of [
+      "{enchant}Allocates Zarokh's Gift",
+      'Allocates Zarokhs Gift',
+      '涂油: 扎洛卡之赠',
+      '配置 扎洛卡之贈',
+    ]) {
+      const buildWithAnoint: Build = {
+        ...f.build,
+        items: {
+          ...f.build.items,
+          amulet: {
+            id: 'amulet',
+            name: 'Gale Rosary',
+            baseName: 'Absent Amulet',
+            rarity: 'RARE',
+            slotType: 'Amulet',
+            quality: 0,
+            implicits: [anointLine],
+            explicits: [],
+          },
+        },
+        equipped: { Amulet: 'amulet' },
+      };
+      const activeIds = resolveActiveSocketedJewels(buildWithAnoint, f.tree, f.active).map((e) => e.nodeId);
+      expect(activeIds).toEqual(expect.arrayContaining([100, 11184]));
+      const withRes = calculateBuild(buildWithAnoint);
+      expect(withRes.defence.lightningResist - baseRes.defence.lightningResist).toBe(6);
+      expect(collectSetupTree({ build: buildWithAnoint }).db.sum('INC', 'Damage', ModFlag.Spell)).toBe(10);
+    }
+
+    // Megalomaniac socketed in an allocated regular socket also unlocks #11184
+    f.tree.nodes[101] = node(101, 50, { kind: 'jewel', adjacent: [1] });
+    f.tree.nodes[1]!.adjacent.push(101);
+    const megalo = jewel('Megalomaniac', [], {
+      id: 'megalo',
+      baseName: 'Diamond',
+      implicits: ["{enchant}Allocates Zarokh's Gift"],
+      corrupted: true,
+    });
+    const buildWithMegalo: Build = {
+      ...f.build,
+      tree: {
+        ...f.build.tree,
+        allocatedNodeIds: [...f.build.tree.allocatedNodeIds, 101],
+        socketedJewels: { ...f.build.tree.socketedJewels, 101: 'megalo' },
+      },
+      items: { ...f.build.items, megalo },
+    };
+    expect(resolveActiveSocketedJewels(buildWithMegalo, f.tree, new Set([1, 10, 100, 101])).map((e) => e.nodeId)).toEqual(
+      expect.arrayContaining([100, 101, 11184]),
+    );
+  });
+
+  it('does not double-apply bare Pain Attunement on equipped gear while still granting bare keystones on Flesh Crucible', () => {
+    const f = fixture([], [node(1, 0, { kind: 'start', classStartId: 'Witch' })]);
+    f.tree.classStartNodeIds = { Witch: 1 };
+    f.tree.nodes[55048] = node(55048, 400, {
+      kind: 'keystone',
+      name: { en: 'Pain Attunement', zh: '苦痛灵曲' },
+      stats: ['30% less Critical Damage Bonus when on Full Life', '30% more Critical Damage Bonus when on Low Life'],
+    });
+    const baseBuild: Build = {
+      ...createSamplePoe2Build(),
+      ascendancyId: '',
+      items: {},
+      equipped: {},
+      config: { ...createSamplePoe2Build().config, conditionLowLife: true },
+      tree: { ...f.build.tree, allocatedNodeIds: [1], socketedJewels: {} },
+    };
+    registerTreeData(f.tree);
+    expect(calculateBuild(baseBuild).offence.critMultiplier).toBe(300);
+
+    const helmWithPa: Item = {
+      id: 'helm',
+      name: 'Kamasan Tiara',
+      baseName: 'Kamasan Tiara',
+      rarity: 'RARE',
+      slotType: 'Helmet',
+      quality: 0,
+      implicits: ['Pain Attunement'],
+      explicits: [],
+    };
+    const equippedRes = calculateBuild({ ...baseBuild, items: { helm: helmWithPa }, equipped: { Helmet: 'helm' } });
+    // Base +100% bonus * 2.00 (Supercritical) * 1.30 (single Pain Attunement) = +260% -> 360% total (NOT 420%!)
+    expect(equippedRes.offence.critMultiplier).toBe(360);
+
+    f.tree.nodes[100] = node(100, 50, { kind: 'jewel', adjacent: [1] });
+    f.tree.nodes[1]!.adjacent = [100];
+    registerTreeData(f.tree);
+    const fc = jewel('Flesh Crucible', ['Pain Attunement'], { id: 'fc', baseName: 'Diamond', corrupted: true });
+    const jewelRes = calculateBuild({
+      ...baseBuild,
+      tree: { ...baseBuild.tree, allocatedNodeIds: [1, 100], socketedJewels: { 100: 'fc' } },
+      items: { fc },
+    });
+    expect(jewelRes.offence.critMultiplier).toBe(360);
   });
 });

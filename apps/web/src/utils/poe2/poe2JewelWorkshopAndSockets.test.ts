@@ -259,4 +259,52 @@ describe('PoE 2 workshop interactions', () => {
     expect(seed?.props.min).toBe(100); expect(seed?.props.max).toBe(8000);
     expect(byId(modal, 'poe2-workshop-kind').props.children.find((el: Element) => el.props.value === 'Undying Hate').props.children).toBe('不朽恨意');
   });
+  it("exposes Zarokh's Gift (#11184) as an allocated Sinister socket when anointed on an equipped Amulet across locales", () => {
+    const { tree, build } = fixture();
+    const treeWithZarokh = {
+      ...tree,
+      nodes: {
+        ...tree.nodes,
+        11184: {
+          id: 11184,
+          name: { en: "Zarokh's Gift", zh: '扎洛卡之赠', zhTw: '扎洛卡之贈' },
+          kind: 'notable' as const,
+          x: 0,
+          y: 0,
+          group: 1,
+          orbit: 0,
+          stats: ['Sinister Jewel Socket'],
+          adjacent: [],
+        },
+      },
+    };
+    for (const [locale, line] of [
+      ['en', "{enchant}Allocates Zarokh's Gift"],
+      ['zh-CN', '涂油: 扎洛卡之赠'],
+      ['zh-TW', '配置 扎洛卡之贈'],
+    ] as const) {
+      const anointedBuild = {
+        ...build,
+        items: {
+          ...build.items,
+          amulet: {
+            id: 'amulet',
+            name: 'Solar Amulet',
+            baseName: 'Solar Amulet',
+            rarity: 'RARE' as const,
+            slotType: 'Amulet' as const,
+            quality: 0,
+            implicits: [line],
+            explicits: [],
+          },
+        },
+        equipped: { ...build.equipped, Amulet: 'amulet' },
+      };
+      const entries = listPoe2JewelSocketEntries(anointedBuild, treeWithZarokh, locale);
+      const zarokhEntry = entries.find((entry) => entry.nodeId === 11184);
+      expect(zarokhEntry).toBeDefined();
+      expect(zarokhEntry?.allocated).toBe(true);
+      expect(zarokhEntry?.sinisterOnlyNonUnique).toBe(true);
+    }
+  });
 });

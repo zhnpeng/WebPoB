@@ -79,7 +79,10 @@ export interface JewelRadiusSpec {
 
 /** World-space geometry; pass the socket for ordinary jewels, while remote jewels resolve their own center. */
 export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTreeData,
-  socket?: Pick<PassiveNode, 'x' | 'y'>, allocatedNodeIds?: ReadonlySet<number>): JewelRadiusSpec | null {
+  socket?: Pick<PassiveNode, 'x' | 'y'> & { id?: number }, allocatedNodeIds?: ReadonlySet<number>): JewelRadiusSpec | null {
+  if (game === 'poe2' && socket?.id !== undefined && (socket.id === 11184 || socket.id === 17788 || socket.id === 3367)) {
+    return null;
+  }
   const lines = [...getCleanItemModLines(item), stripItemModTags(item.rawText ?? '')]
     .filter(Boolean)
     .map(line => normalizeStatLineToEn(line)).join('\n');
