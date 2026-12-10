@@ -338,17 +338,26 @@ export function SidebarStats() {
           {t(locale, 'sidebar.defence')}
         </div>
         <StatRow label={t(locale, 'sidebar.life')} value={fmtNum(defence.life)} valueClass="text-rose-400" sub={defence.lifeRegen > 0 ? `+${defence.lifeRegen}/s` : undefined} />
+        {(defence.lifeRecharge ?? 0) > 0 && (
+          <StatRow testId="sidebar-life-recharge-row" label={uiText(locale, '生命充能速率', 'Life Recharge', '生命充能速率')} value={`+${fmtNum(defence.lifeRecharge!)} /s`} sub={defence.esRechargeDelay !== undefined ? `(${defence.esRechargeDelay}s)` : undefined} valueClass="text-rose-300" />
+        )}
         {(defence.lifeLeechRate ?? 0) > 0 && (
           <StatRow
-            label={uiText(locale, '生命偷取速率', 'Life Leech Rate')}
+            label={uiText(locale, '生命偷取速率', 'Life Leech Rate', '生命偷取速率')}
             value={`+${fmtNum(defence.lifeLeechRate!)} /s`}
             valueClass="text-rose-300"
           />
         )}
-        <StatRow label={t(locale, 'sidebar.energyShield')} value={fmtNum(defence.energyShield)} valueClass="text-sky-400" />
+        <StatRow label={t(locale, 'sidebar.energyShield')} value={fmtNum(defence.energyShield)} valueClass="text-sky-400" sub={defence.esRegen !== 0 ? `${defence.esRegen > 0 ? '+' : ''}${defence.esRegen}/s` : undefined} />
+        {defence.esRegen !== 0 && (
+          <StatRow testId="sidebar-es-regen-row" label={uiText(locale, '护盾每秒再生', 'ES Regen', '護盾每秒再生')} value={`${defence.esRegen > 0 ? '+' : ''}${fmtNum(defence.esRegen)} /s`} valueClass={defence.esRegen > 0 ? 'text-sky-300' : 'text-rose-400'} />
+        )}
+        {defence.energyShield > 0 && (defence.esRecharge ?? 0) > 0 && (
+          <StatRow testId="sidebar-es-recharge-row" label={uiText(locale, '护盾充能速率', 'ES Recharge', '護盾充能速率')} value={`+${fmtNum(defence.esRecharge!)} /s`} sub={defence.esRechargeDelay !== undefined ? `(${defence.esRechargeDelay}s)` : undefined} valueClass="text-sky-300" title={uiText(locale, `停止受到伤害 ${defence.esRechargeDelay ?? 0} 秒后开始充能，每秒恢复 ${defence.esRecharge} 能量护盾。`, `Recharge starts after ${defence.esRechargeDelay ?? 0} seconds without taking damage and recovers ${defence.esRecharge} Energy Shield per second.`, `停止受到傷害 ${defence.esRechargeDelay ?? 0} 秒後開始充能，每秒恢復 ${defence.esRecharge} 能量護盾。`)} />
+        )}
         {(defence.esLeechRate ?? 0) > 0 && (
           <StatRow
-            label={uiText(locale, '护盾偷取速率', 'ES Leech Rate')}
+            label={uiText(locale, '护盾偷取速率', 'ES Leech Rate', '護盾偷取速率')}
             value={`+${fmtNum(defence.esLeechRate!)} /s`}
             valueClass="text-sky-300"
           />

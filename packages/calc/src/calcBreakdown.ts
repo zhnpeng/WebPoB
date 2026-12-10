@@ -190,7 +190,31 @@ export function assembleCalcOutput(
     }
     return { ...stat, sources: [...stat.sources, { source, type: 'FLAG', value: `${difference > 0 ? '+' : ''}${difference}` }] };
   }
+  const rechargeBaseRate = db.override('EnergyShieldRecharge') ?? (build.game === 'poe2' ? 0.125 : 1 / 3);
+  const rechargeEval = db.calcStat(['EnergyShieldRecharge', 'EnergyShieldRechargeRate']);
+  const esRecoveryEval = db.calcStat(['EnergyShieldRecoveryRate', 'RecoveryRate']);
+  const regenNames = ['EnergyShieldRegen', 'EnergyShieldRegenPercent', 'EnergyShieldRecovery', 'EnergyShieldRecoveryRate', 'RecoveryRate'];
+  if (db.flag('ZealotsOath') || db.flag('LifeRegenAppliesToEnergyShield') || db.sum('BASE', 'LifeRegenAppliesToEnergyShield') > 0) regenNames.push('LifeRegen', 'LifeRegenPercent');
+  const esRegenEval = db.calcStat(regenNames);
+  const rechargeDelayBase = db.override('EnergyShieldRechargeBase') ?? (build.game === 'poe2' ? 4 + db.sum('BASE', 'EnergyShieldRechargeFaster') : 2);
+  const rechargeDelayEval = db.calcStat(['EnergyShieldRechargeFaster', 'EnergyShieldRechargeDelay']);
+  const esRecoveryRows: StatBreakdownRow[] = energyShield > 0 || defence.esRegen !== 0 || (defence.esRecharge ?? 0) > 0 ? [
+    { label: 'ES Regen', labelZh: '能量护盾再生', labelZhTw: '能量護盾再生', category: 'defence', unit: '/s', ...esRegenEval, total: defence.esRegen },
+    { label: 'ES Recharge Rate', labelZh: '能量护盾充能速率', labelZhTw: '能量護盾充能速率', category: 'defence', unit: '/s',
+      base: energyShield * rechargeBaseRate, incPct: rechargeEval.incPct, moreMultiplier: rechargeEval.moreMultiplier * Math.max(0, 1 + esRecoveryEval.incPct / 100) * esRecoveryEval.moreMultiplier,
+      total: defence.esRecharge ?? 0, sources: [...rechargeEval.sources, ...esRecoveryEval.sources],
+      note: `Base: ${(rechargeBaseRate * 100).toFixed(1)}% of Maximum ES per second.`,
+      noteZh: `基础：每秒恢复最大能量护盾的 ${(rechargeBaseRate * 100).toFixed(1)}%。`,
+      noteZhTw: `基礎：每秒恢復最大能量護盾的 ${(rechargeBaseRate * 100).toFixed(1)}%。` },
+    { label: 'ES Recharge Delay', labelZh: '能量护盾充能延迟', labelZhTw: '能量護盾充能延遲', category: 'defence',
+      base: rechargeDelayBase, incPct: rechargeDelayEval.incPct, moreMultiplier: 1, total: defence.esRechargeDelay ?? 0, sources: rechargeDelayEval.sources,
+      note: `Base delay: ${rechargeDelayBase.toFixed(1)}s; divided by faster start modifier.`,
+      noteZh: `基础延迟：${rechargeDelayBase.toFixed(1)} 秒；除以充能提前修正。`,
+      noteZhTw: `基礎延遲：${rechargeDelayBase.toFixed(1)} 秒；除以充能提前修正。` },
+    ...((defence.esLeechRate ?? 0) > 0 ? [{ label: 'ES Leech Rate', labelZh: '能量护盾偷取速率', labelZhTw: '能量護盾偷取速率', category: 'defence' as const, unit: '/s' as const, ...db.calcStat('EsLeech'), total: defence.esLeechRate! }] : []),
+  ] : [];
   const defenceRows: StatBreakdownRow[] = [
+    ...esRecoveryRows,
     { label: 'Maximum Life', labelZh: '最大生命', labelZhTw: '最大生命', category: 'defence', ...withPoolAdjustment(lifeEval, life, 'Life After Conversion'), total: life },
     ...(defence.lifeRegen > 0
       ? [

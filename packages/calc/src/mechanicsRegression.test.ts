@@ -211,6 +211,80 @@ describe('Issue #16: PoE 2 Split Personality (AlternateClassStart) & Pathfinder 
   });
 });
 
+describe('Dual-game Energy Shield recovery', () => {
+  for (const game of ['poe1', 'poe2'] as const) {
+    const round = (n: number) => game === 'poe2' ? Math.round(n * 10) / 10 : Math.round(n);
+    const rate = game === 'poe2' ? 0.125 : 1 / 3;
+    const delay = game === 'poe2' ? 4 : 2;
+    function recovery(mods: Array<[string, 'BASE' | 'INC' | 'MORE' | 'FLAG' | 'OVERRIDE', number | boolean]> = []) {
+      const build = createEmptyBuild(game);
+      const setup = runCalcSetup(build);
+      for (const [name, type, value] of [['EnergyShield', 'BASE', 1000], ['EnergyShieldRegen', 'BASE', 40], ...mods] as typeof mods) {
+        setup.db.addMod({ name, type, value, flags: 0, keywordFlags: 0, source: 'Synthetic recovery' });
+      }
+      return runCalcDefence(build, setup).defence;
+    }
+    it(`${game} uses upstream tick recharge rate and base delay`, () => {
+      const out = recovery();
+      expect(out.esRecharge).toBe(round(out.energyShield * rate));
+      expect(out.esRechargeDelay).toBe(delay);
+      expect(out.esRegen).toBe(40);
+    });
+    it(`${game} combines recharge aliases, recovery rate and faster start`, () => {
+      const out = recovery([['EnergyShieldRecharge', 'INC', 20], ['EnergyShieldRechargeRate', 'INC', 30], ['EnergyShieldRechargeRate', 'MORE', 20], ['EnergyShieldRecoveryRate', 'INC', 25], ['EnergyShieldRechargeFaster', 'INC', 50], ['EnergyShieldRechargeDelay', 'INC', 50], ['EnergyShieldRechargeFaster', 'BASE', -1]]);
+      expect(out.esRecharge).toBe(round(out.energyShield * rate * 1.5 * 1.2 * 1.25));
+      expect(out.esRechargeDelay).toBe((game === 'poe2' ? 3 : 2) / 2);
+    });
+    it(`${game} honors recharge rate and delay overrides`, () => {
+      const out = recovery([['EnergyShieldRecharge', 'OVERRIDE', 0.2], ['EnergyShieldRechargeBase', 'OVERRIDE', 1.5]]);
+      expect(out.esRecharge).toBe(round(out.energyShield * 0.2));
+      expect(out.esRechargeDelay).toBe(1.5);
+    });
+    for (const flag of ['NoEsRecharge', 'NoEnergyShieldRecharge', 'CannotGainEnergyShield']) {
+      it(`${game} suppresses recharge with ${flag}`, () => {
+        const out = recovery([[flag, 'FLAG', true]]);
+        expect(out.esRecharge).toBe(0);
+        expect(out.esRechargeDelay).toBeUndefined();
+      });
+    }
+    it(`${game} suppresses NoEsRegen without suppressing recharge`, () => {
+      const out = recovery([['NoEsRegen', 'FLAG', true]]);
+      expect(out.esRegen).toBe(0);
+      expect(out.esRecharge).toBeGreaterThan(0);
+    });
+    it(`${game} moves Eternal Youth recharge to Life and honors recovery restrictions`, () => {
+      const out = recovery([['EnergyShieldRechargeAppliesToLife', 'FLAG', true], ['LifeRecoveryRate', 'INC', 25]]);
+      expect(out.esRecharge).toBe(0);
+      expect(out.lifeRecharge).toBe(round(out.life * rate * 1.25));
+      expect(out.esRechargeDelay).toBe(delay);
+      const restricted = recovery([['EnergyShieldRechargeAppliesToLife', 'FLAG', true], ['CannotRecoverLifeOutsideLeech', 'FLAG', true]]);
+      expect(restricted.lifeRecharge).toBeUndefined();
+      expect(restricted.esRecharge).toBeGreaterThan(0);
+    });
+    it(`${game} clamps reduced recharge and faster start divisors`, () => {
+      const out = recovery([['EnergyShieldRechargeRate', 'INC', -150], ['EnergyShieldRechargeFaster', 'INC', -100]]);
+      expect(out.esRecharge).toBe(0);
+      expect(out.esRechargeDelay).toBe(delay * 100);
+    });
+  }
+  it('PoE 1 Ghost Reaver disables recharge through its semantic flag', () => {
+    const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+    const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-tree-3_30.json'), 'utf8')) as CompactTreePayload);
+    registerTreeData(tree);
+    const build = createEmptyBuild('poe1');
+    build.tree.treeVersion = tree.version;
+    build.tree.allocatedNodeIds = [24426];
+    build.config.customMods = '+1000 to maximum Energy Shield';
+    expect(parseModLines(['Cannot Recharge Energy Shield'], 'Synthetic Ghost Reaver', { game: 'poe1' })).toEqual([
+      expect.objectContaining({ name: 'NoEsRecharge', type: 'FLAG', value: true }),
+    ]);
+    const out = calculateBuild(build).defence;
+    expect(out.energyShield).toBeGreaterThan(0);
+    expect(out.esRecharge).toBe(0);
+    expect(out.esRechargeDelay).toBeUndefined();
+  });
+});
+
 describe('Effective hit pool', () => {
   it.each(['poe1', 'poe2'] as const)('%s does not treat a consumed Ward pool as infinite recovery', game => {
     const build = createEmptyBuild(game);
