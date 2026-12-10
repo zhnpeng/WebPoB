@@ -35,6 +35,7 @@ import {
   evaluatePoe2MagebloodLegacies,
   evaluateSpecialUniqueGearMechanics,
   scaleModLineByMultiplier,
+  scaleModNumericValue,
   type SpecialUniqueGearResult,
 } from './equipmentAndFlasks.js';
 import { countPoe2EquipmentAugments, resolveItemEffectiveStats } from './localItem.js';
@@ -114,13 +115,23 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     classDef,
   } = input;
   const equippedItems = getActiveEquippedItems(build);
-  // Equipment is collected before every passive special case has been applied.
-  // Accept the semantic flag and the allocated modifier text during that early pass.
+  const earlyCustomModLines = build.game === 'poe2' && cfg.customMods
+    ? cfg.customMods.split(/\r?\n/).map(line => normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim()).filter(Boolean)
+    : [];
+  const customWandEffect = earlyCustomModLines.reduce((sum, line) => {
+    const m = line.match(/^(\d+)% (increased|reduced) bonuses gained from equipped Wand$/i);
+    if (!m) return sum;
+    return sum + (m[2]!.toLowerCase() === 'reduced' ? -Number(m[1]) : Number(m[1]));
+  }, 0);
+  // Equipment is collected before every passive special case and customMods have been applied.
+  // Accept the semantic flag, allocated modifier text, and customMods during that early pass.
   const arcaneArcheryActive = build.game === 'poe2' && (
-    db.flag('ArcaneArchery') || allAllocatedNodeDefs.some(node =>
+    db.flag('ArcaneArchery') ||
+    allAllocatedNodeDefs.some(node =>
       (node.stats ?? []).some(line => /^You can equip a Wand while wielding a Bow$/i.test(
         normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim(),
-      )))
+      ))) ||
+    earlyCustomModLines.some(line => /^You can equip a Wand while wielding a Bow$/i.test(line))
   );
   if (build.game === 'poe2') {
     const augments = countPoe2EquipmentAugments(equippedItems.map(({ item }) => item));
@@ -650,16 +661,44 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const globalImpMods = stampSlotSocketedIn(parsedImpMods);
     const globalExpMods = stampSlotSocketedIn(parsedExpMods);
     if (build.game === 'poe2' && resolved.weaponStats?.weaponType === 'Wand') {
-      const wandEffect = db.sum('INC', 'EffectOfBonusesFromWand');
+      const wandEffect = db.sum('INC', 'EffectOfBonusesFromWand') + customWandEffect;
       if (wandEffect !== 0) {
         const scale = Math.max(0, 1 + wandEffect / 100);
+        // Upstream PoB2 CalcSetup.lua + ModStore:ScaleAddMod: merge equivalent numeric
+        // modifiers on the Wand first, then scale with stat-specific precision/truncation
+        // so integer stats (e.g. +3 Gem Levels, +41 Life) never become fractional (1.5 / 20.5).
+        const mergedNumeric = new Map<string, Mod>();
+        const passthroughMods: Mod[] = [];
         for (const mod of [...globalImpMods, ...globalExpMods]) {
-          if (typeof mod.value === 'number') mod.value *= scale;
+          if (
+            typeof mod.value === 'number' &&
+            Number.isFinite(mod.value) &&
+            (mod.type === 'BASE' || mod.type === 'INC' || mod.type === 'MORE')
+          ) {
+            const key = `${mod.name}|${mod.type}|${mod.flags}|${mod.keywordFlags}|${mod.target ?? ''}|${mod.omniDiv ?? ''}|${JSON.stringify(mod.tags ?? [])}`;
+            const existing = mergedNumeric.get(key);
+            if (existing && typeof existing.value === 'number') {
+              existing.value += mod.value;
+            } else {
+              mergedNumeric.set(key, { ...mod });
+            }
+          } else {
+            passthroughMods.push(mod);
+          }
         }
+        for (const mod of mergedNumeric.values()) {
+          const scaled = scaleModNumericValue(mod.name, mod.type, mod.value as number, scale);
+          if (scaled !== 0) db.addMod({ ...mod, value: scaled });
+        }
+        db.addMods(passthroughMods);
+      } else {
+        db.addMods(globalImpMods);
+        db.addMods(globalExpMods);
       }
+    } else {
+      db.addMods(globalImpMods);
+      db.addMods(globalExpMods);
     }
-    db.addMods(globalImpMods);
-    db.addMods(globalExpMods);
     if (build.game === 'poe1') {
       const itemQual = Math.max(0, item.quality ?? 0);
       const parsedPoe1ItemMods = [...parsedImpMods, ...parsedExpMods];
