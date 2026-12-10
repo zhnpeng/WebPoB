@@ -354,7 +354,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     if (sockNode) {
       for (const st of sockNode.stats ?? []) {
         const mSockEff = st.match(
-          /^(\d+)% increased Effect of (?:bonuses gained from |the )?Socketed Jewel$/i,
+          /^(\d+)% increased Effect of (?:the )?Socketed Jewel$/i,
         );
         if (mSockEff) socketEffectPct += Number(mSockEff[1]);
       }
@@ -921,7 +921,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     if (sockNode) {
       for (const st of sockNode.stats ?? []) {
         const mSockEff = st.match(
-          /^(\d+)% increased Effect of (?:bonuses gained from |the )?Socketed Jewel$/i,
+          /^(\d+)% increased Effect of (?:the )?Socketed Jewel$/i,
         );
         if (mSockEff) socketEffectPct += Number(mSockEff[1]);
       }

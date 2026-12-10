@@ -17,7 +17,7 @@ const POE2_JEWEL_SENTENCES: ReadonlyArray<readonly [string, string, string]> = [
   ['#% increased Spirit per socketed Grand Spectrum', '每颗镶嵌的聚光之石使精魂提高 #%', '每顆鑲嵌的聚光之石使精魂增加 #%'],
   ['+#% to all Elemental Resistances per socketed Grand Spectrum', '每颗镶嵌的聚光之石使所有元素抗性 +#%', '每顆鑲嵌的聚光之石使所有元素抗性 +#%'],
   ['Allocates # Sinister Jewel sockets', '配置 # 个恶劣珠宝插槽', '配置 # 個惡劣珠寶插槽'],
-  ['Passives in radius are Conquered by the Kalguur', '范围内的天赋被卡古尔征服', '範圍內的天賦被卡古爾征服'],
+  ['Passives in radius are Conquered by the Kalguur', '范围内的天赋被卡古兰征服', '範圍內的天賦被卡古爾征服'],
   ['Non-Unique Time-Lost Jewels have #% increased radius', '非传奇失落珠宝范围提高 #%', '非傳奇失落珠寶範圍增加 #%'],
   ['#% less Spirit', '精魂总降低 #%', '精魂減少 #%'],
   ['#% more Spirit', '精魂总提高 #%', '精魂更多 #%'],
@@ -1370,7 +1370,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^(?:纪念|[缅緬]怀|追忆)\s*(\d+)\s*(?:件|个|项)(沃拉娜|弗拉娜|梅德韦德|梅德维德|梅德伟德|欧罗什|奥尔罗斯|奥罗斯|乌特雷德|尤特雷德)(?:世系|血脉|家族)值得(?:传唱|歌[颂頌]|铭记)的事[迹蹟](\s+范围[内中]的天赋被卡古兰(?:抑制|征服))?[。.]?$/,
+    zhPattern: /^(?:纪念|[缅緬]怀|追忆)\s*(\d+)\s*(?:件|个|项)(沃拉娜|弗拉娜|梅德韦德|梅德维德|梅德伟德|欧罗什|奥尔罗斯|奥罗斯|乌特雷德|尤特雷德)(?:世系|血脉|家族)值得(?:传唱|歌[颂頌]|铭记)的事[迹蹟](\s+范围[内中]的天赋被卡古(?:兰|尔|爾)(?:抑制|征服))?[。.]?$/,
     toEn: (_, n, rawName, conq) => {
       const map: Record<string, string> = {
         沃拉娜: 'Vorana', 弗拉娜: 'Vorana',

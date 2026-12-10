@@ -193,21 +193,92 @@ export function assembleCalcOutput(
   const rechargeBaseRate = db.override('EnergyShieldRecharge') ?? (build.game === 'poe2' ? 0.125 : 1 / 3);
   const rechargeEval = db.calcStat(['EnergyShieldRecharge', 'EnergyShieldRechargeRate']);
   const esRecoveryEval = db.calcStat(['EnergyShieldRecoveryRate', 'RecoveryRate']);
-  const regenNames = ['EnergyShieldRegen', 'EnergyShieldRegenPercent', 'EnergyShieldRecovery', 'EnergyShieldRecoveryRate', 'RecoveryRate'];
-  if (db.flag('ZealotsOath') || db.flag('LifeRegenAppliesToEnergyShield') || db.sum('BASE', 'LifeRegenAppliesToEnergyShield') > 0) regenNames.push('LifeRegen', 'LifeRegenPercent');
+  const esRecoveryRateMod = Math.max(0, 1 + esRecoveryEval.incPct / 100) * esRecoveryEval.moreMultiplier;
+  const esRecRateSources = Math.abs(esRecoveryRateMod - 1) > 1e-4
+    ? esRecoveryEval.sources
+        .filter((s) => (s.type === 'INC' || s.type === 'MORE') && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
+        .map((s) => ({
+          source: `${s.source} (ES Recovery Rate)`,
+          type: 'FLAG' as const,
+          value: Math.round((s.value as number) * 10) / 10,
+        }))
+    : [];
+  const rechargeAppliesToLife = db.flag(['EnergyShieldRechargeAppliesToLife', 'EternalYouth']) && !db.flag('CannotRecoverLifeOutsideLeech');
+  const rechargeDisabled = db.flag(['NoEnergyShieldRecharge', 'NoEsRecharge', 'CannotGainEnergyShield']) || rechargeAppliesToLife;
+  const esRechargeMore = rechargeDisabled ? 0 : rechargeEval.moreMultiplier * esRecoveryRateMod;
+  const esRechargeSources = [
+    ...rechargeEval.sources,
+    ...esRecRateSources,
+    ...(!rechargeDisabled && Math.abs(esRecoveryRateMod - 1) > 1e-4
+      ? [{ source: 'ES Recovery Rate Total', type: 'MORE' as const, value: (esRecoveryRateMod - 1) * 100 }]
+      : []),
+    ...(rechargeDisabled && energyShield > 0
+      ? [{ source: rechargeAppliesToLife ? 'Eternal Youth (Redirected to Life)' : 'Energy Shield Recharge Disabled', type: 'MORE' as const, value: -100 }]
+      : []),
+  ];
+  const esRegenFlatEval = db.calcStat('EnergyShieldRegen');
+  const esRegenPctEval = db.calcStat('EnergyShieldRegenPercent');
+  const esRecoveryFlatEval = db.calcStat('EnergyShieldRecovery');
+  const hasZo = db.flag('ZealotsOath') || db.flag('LifeRegenAppliesToEnergyShield') || db.sum('BASE', 'LifeRegenAppliesToEnergyShield') > 0;
+  const regenNames = ['EnergyShieldRegen', ...(build.game === 'poe2' ? ['EnergyShieldRecoveryRate', 'RecoveryRate'] : [])];
+  if (hasZo) regenNames.push('LifeRegen');
   const esRegenEval = db.calcStat(regenNames);
+  const esRegenBaseTotal = Math.round(
+    (esRegenFlatEval.base + (energyShield * esRegenPctEval.base) / 100 + esRecoveryFlatEval.base + (hasZo ? lifeRegenBaseTotal : 0)) * 100,
+  ) / 100;
+  const esRegenSources = [
+    ...esRegenEval.sources,
+    ...esRegenPctEval.sources
+      .filter((s) => s.type === 'BASE' && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
+      .map((s) => ({
+        source: s.source,
+        type: 'BASE' as const,
+        value: `${Math.round(((energyShield * (s.value as number)) / 100) * 10) / 10} (${s.value}% ES)`,
+      })),
+    ...esRecoveryFlatEval.sources.filter((s) => s.type === 'BASE'),
+    ...(hasZo
+      ? lifeRegenPctEval.sources
+          .filter((s) => s.type === 'BASE' && typeof s.value === 'number' && Math.abs(s.value) > 1e-6)
+          .map((s) => ({
+            source: `${s.source} (Zealot's Oath)`,
+            type: 'BASE' as const,
+            value: `${Math.round(((energyShield * (s.value as number)) / 100) * 10) / 10} (${s.value}% ES)`,
+          }))
+      : []),
+    ...(build.game !== 'poe2' ? esRecRateSources : []),
+    ...(build.game !== 'poe2' && Math.abs(esRecoveryRateMod - 1) > 1e-4
+      ? [{ source: 'ES Recovery Rate Total', type: 'MORE' as const, value: (esRecoveryRateMod - 1) * 100 }]
+      : []),
+  ];
   const rechargeDelayBase = db.override('EnergyShieldRechargeBase') ?? (build.game === 'poe2' ? 4 + db.sum('BASE', 'EnergyShieldRechargeFaster') : 2);
   const rechargeDelayEval = db.calcStat(['EnergyShieldRechargeFaster', 'EnergyShieldRechargeDelay']);
+  const delayDivisor = Math.max(0.01, 1 + rechargeDelayEval.incPct / 100);
+  const delayMore = (defence.esRechargeDelay ?? 0) === 0 ? 0 : 1 / delayDivisor;
+  const rechargeDelaySources = [
+    ...rechargeDelayEval.sources.map((s) =>
+      s.type === 'INC' || s.type === 'MORE'
+        ? { source: s.source, type: 'FLAG' as const, value: `${Number(s.value) >= 0 ? '+' : ''}${s.value}% faster start` }
+        : s,
+    ),
+    ...((defence.esRechargeDelay ?? 0) === 0
+      ? [{ source: 'Energy Shield Recharge Disabled', type: 'MORE' as const, value: -100 }]
+      : Math.abs(delayMore - 1) > 1e-6
+        ? [{ source: 'Faster Start Divisor', type: 'MORE' as const, value: (delayMore - 1) * 100 }]
+        : []),
+  ];
   const esRecoveryRows: StatBreakdownRow[] = energyShield > 0 || defence.esRegen !== 0 || (defence.esRecharge ?? 0) > 0 ? [
-    { label: 'ES Regen', labelZh: '能量护盾再生', labelZhTw: '能量護盾再生', category: 'defence', unit: '/s', ...esRegenEval, total: defence.esRegen },
+    { label: 'ES Regen', labelZh: '能量护盾再生', labelZhTw: '能量護盾再生', category: 'defence', unit: '/s',
+      base: esRegenBaseTotal, incPct: esRegenEval.incPct,
+      moreMultiplier: esRegenEval.moreMultiplier * (build.game !== 'poe2' ? esRecoveryRateMod : 1),
+      total: defence.esRegen, sources: esRegenSources },
     { label: 'ES Recharge Rate', labelZh: '能量护盾充能速率', labelZhTw: '能量護盾充能速率', category: 'defence', unit: '/s',
-      base: energyShield * rechargeBaseRate, incPct: rechargeEval.incPct, moreMultiplier: rechargeEval.moreMultiplier * Math.max(0, 1 + esRecoveryEval.incPct / 100) * esRecoveryEval.moreMultiplier,
-      total: defence.esRecharge ?? 0, sources: [...rechargeEval.sources, ...esRecoveryEval.sources],
+      base: Math.round(energyShield * rechargeBaseRate * 100) / 100, incPct: rechargeEval.incPct, moreMultiplier: esRechargeMore,
+      total: defence.esRecharge ?? 0, sources: esRechargeSources,
       note: `Base: ${(rechargeBaseRate * 100).toFixed(1)}% of Maximum ES per second.`,
       noteZh: `基础：每秒恢复最大能量护盾的 ${(rechargeBaseRate * 100).toFixed(1)}%。`,
       noteZhTw: `基礎：每秒恢復最大能量護盾的 ${(rechargeBaseRate * 100).toFixed(1)}%。` },
     { label: 'ES Recharge Delay', labelZh: '能量护盾充能延迟', labelZhTw: '能量護盾充能延遲', category: 'defence',
-      base: rechargeDelayBase, incPct: rechargeDelayEval.incPct, moreMultiplier: 1, total: defence.esRechargeDelay ?? 0, sources: rechargeDelayEval.sources,
+      base: rechargeDelayBase, incPct: 0, moreMultiplier: delayMore, total: defence.esRechargeDelay ?? 0, sources: rechargeDelaySources,
       note: `Base delay: ${rechargeDelayBase.toFixed(1)}s; divided by faster start modifier.`,
       noteZh: `基础延迟：${rechargeDelayBase.toFixed(1)} 秒；除以充能提前修正。`,
       noteZhTw: `基礎延遲：${rechargeDelayBase.toFixed(1)} 秒；除以充能提前修正。` },

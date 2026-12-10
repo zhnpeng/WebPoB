@@ -297,8 +297,8 @@ describe('equipment slot selection', () => {
       'Amulet', 'Ring 1', 'Belt', 'Flask 1', 'Flask 2', 'Charm 1', 'Graft 1',
     ];
     for (const [name, base] of Object.entries(contracts[game].bases.bases)) {
-      // Transcendent Limbs use PoB2 Arm and Leg slots, absent from EquipmentSlotId.
-      if (!base.t || base.t === 'Transcendent Limb') continue;
+      // Transcendent Limbs and passive tree Jewels do not map to EquipmentSlotId.
+      if (!base.t || base.t === 'Transcendent Limb' || base.t === 'Jewel') continue;
       const entry = getBaseItemStats(name, 0, game)!;
       expect(slots.some(slot => baseMatchesEquipmentSlot(slot, entry, game, name)), name).toBe(true);
     }
