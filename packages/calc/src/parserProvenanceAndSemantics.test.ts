@@ -170,6 +170,8 @@ describe('Parser provenance and semantic modifier ownership', () => {
       expect(res.status, line).toBe('matched');
       expect(res.layer, line).toBe('handwritten-poe2');
       expect(res.mods, line).toEqual([
+        expect.objectContaining({ name: 'EnergyShieldRechargeAppliesToLife', type: 'FLAG', value: true }),
+        expect.objectContaining({ name: 'NoEnergyShieldRecharge', type: 'FLAG', value: true }),
         expect.objectContaining({ name: 'EternalYouth', type: 'FLAG', value: true }),
       ]);
     }
