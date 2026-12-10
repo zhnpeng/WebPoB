@@ -252,7 +252,10 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
       : build.game === 'poe1' && isDualWield && offWeaponStats && skillDb.flag('UseOffhandAttackSpeed', flags, kwFlags)
         ? offWeaponStats.attacksPerSecond
       : isDualWield && mainWeaponStats && offWeaponStats
-        ? 2 / (1 / Math.max(0.1, mainWeaponStats.attacksPerSecond) + 1 / Math.max(0.1, offWeaponStats.attacksPerSecond))
+        // PoE 2 1.0 averages weapon APS for simultaneous hits; alternating uses attack times.
+        ? build.game === 'poe2' && activeSkillData?.doubleHitsWhenDualWielding
+          ? (mainWeaponStats.attacksPerSecond + offWeaponStats.attacksPerSecond) / 2
+          : 2 / (1 / Math.max(0.1, mainWeaponStats.attacksPerSecond) + 1 / Math.max(0.1, offWeaponStats.attacksPerSecond))
         : (weaponStats?.attacksPerSecond ?? (build.game === 'poe2' ? 1.65 : 1.2));
   const rawFixedAttackTime = activeSkillData?.attackTime ?? activeDef.skillData?.attackTime;
   const skillFixedAttackTimeMs =

@@ -949,6 +949,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       (isShieldOffHandAttack && typeof activeSkillData?.attackTime === 'number' ? activeSkillData.attackTime : undefined);
     const estWepAps = fixedAttackTime && fixedAttackTime > 0
       ? 1000 / fixedAttackTime
+      : build.game === 'poe2' && isDualWield && mainWeaponStats && offWeaponStats && activeSkillData?.doubleHitsWhenDualWielding
+      ? (mainWeaponStats.attacksPerSecond + offWeaponStats.attacksPerSecond) / 2
       : weaponStats?.attacksPerSecond ?? 1.2;
     const estAtkSpdMult =
       (usePartOverride ? resolvedPartStats?.attackSpeedMultiplier : undefined) ??
