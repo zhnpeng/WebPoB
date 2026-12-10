@@ -8,6 +8,7 @@ import {
   pruneInvalidJumpNodes,
   resolveEntwinedRealitiesRings,
 } from './passiveJumpAlloc';
+import { socketJewelInBuild } from './itemBuildTransition';
 
 function makeTree(game: 'poe1' | 'poe2'): PassiveTreeData {
   return {
@@ -233,5 +234,71 @@ describe('passiveJumpAlloc', () => {
     };
     const prunedOracle = pruneInvalidJumpNodes(prevOracle, nextNoOracle, tree, [1]);
     expect(prunedOracle.allocatedNodeIds).toEqual([1, 10, 12]);
+  });
+
+  it('prunes a Split-rooted branch containing From Nothing when Split Personality is unsocketed and rejects invalid shared sockets for set1 (Review P2 #1 & #2)', () => {
+    const tree: PassiveTreeData = {
+      game: 'poe2',
+      version: '0_5',
+      bounds: { minX: -5000, maxX: 5000, minY: -5000, maxY: 5000 },
+      classStartNodeIds: { Druid: 1, Ranger: 100 },
+      nodes: {
+        1: { id: 1, name: { en: 'Druid', zh: '德鲁伊' }, kind: 'start', x: 0, y: 0, stats: [], adjacent: [2] },
+        2: { id: 2, name: { en: 'Primary Socket', zh: '主插槽' }, kind: 'jewel', x: 200, y: 0, stats: [], adjacent: [1, 3] },
+        3: { id: 3, name: { en: 'Downstream Socket', zh: '下游插槽' }, kind: 'jewel', x: 400, y: 0, stats: [], adjacent: [2] },
+        10: { id: 10, name: { en: 'Chaos Inoculation', zh: '异灵之体' }, kind: 'keystone', x: 3000, y: 0, stats: [], adjacent: [] },
+        100: { id: 100, name: { en: 'Ranger', zh: '游侠' }, kind: 'start', x: 2800, y: 0, stats: [], adjacent: [101] },
+        101: { id: 101, name: { en: 'Ranger Small', zh: '游侠小点' }, kind: 'small', x: 3100, y: 0, stats: [], adjacent: [100, 102] },
+        102: { id: 102, name: { en: 'Foreign Socket', zh: '异起点插槽' }, kind: 'jewel', x: 3800, y: 0, stats: [], adjacent: [101] },
+      },
+    };
+    const split = createPoe2SplitPersonalityItem('Ranger', 'split-ranger');
+    const fromNothing = makeJewel({
+      id: 'fn-ci',
+      name: 'From Nothing',
+      rawText: 'Radius: Small',
+      explicits: ['Passives in Radius of Chaos Inoculation can be Allocated without being connected to your tree'],
+    });
+    const base = createEmptyBuild('poe2');
+    const withBoth: Build = {
+      ...base,
+      classId: 'Druid',
+      items: { [split.id]: split, [fromNothing.id]: fromNothing },
+      tree: {
+        ...base.tree,
+        allocatedNodeIds: [1, 2, 101, 102],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+        socketedJewels: { 2: split.id, 102: fromNothing.id },
+      },
+    };
+    // Unsocketing Split Personality at 2 must prune [101, 102]: From Nothing at 102 cannot self-sustain via 101!
+    const afterUnsocket = socketJewelInBuild(withBoth, 2, null, tree);
+    expect(afterUnsocket.tree.allocatedNodeIds).toEqual([1, 2]);
+
+    // Mode isolation: if shared socket 3 is bridged by set1 node 2, cutting shared status of 2 prunes both 3 and set1 101.
+    const validModeBuild: Build = {
+      ...base,
+      classId: 'Druid',
+      items: { [split.id]: split },
+      tree: {
+        ...base.tree,
+        allocatedNodeIds: [1, 2, 3],
+        weaponSet1NodeIds: [101],
+        weaponSet2NodeIds: [],
+        socketedJewels: { 3: split.id },
+      },
+    };
+    const invalidSharedSocketBuild: Build = {
+      ...validModeBuild,
+      tree: {
+        ...validModeBuild.tree,
+        allocatedNodeIds: [1, 3],
+        weaponSet1NodeIds: [2, 101],
+      },
+    };
+    const modePruned = pruneInvalidJumpNodes(validModeBuild, invalidSharedSocketBuild, tree, [1]);
+    expect(modePruned.allocatedNodeIds).toEqual([1]);
+    expect(modePruned.weaponSet1NodeIds).toEqual([2]);
   });
 });

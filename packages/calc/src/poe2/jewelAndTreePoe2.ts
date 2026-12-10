@@ -313,25 +313,65 @@ export function getPoe2SocketJewelEffect(jewel: Item): number | undefined {
  */
 export function prunePoe2OrphanAllocations(build: Build, tree: PassiveTreeData, active: Set<number>): void {
   if (build.game !== 'poe2') return;
-  const sets = [new Set(build.tree.weaponSet1NodeIds), new Set(build.tree.weaponSet2NodeIds)];
-  const all = new Set([...build.tree.allocatedNodeIds, ...sets[0]!, ...sets[1]!]);
+  let curShared = [...build.tree.allocatedNodeIds];
+  let curWs1 = [...build.tree.weaponSet1NodeIds];
+  let curWs2 = [...build.tree.weaponSet2NodeIds];
+  const initialAll = new Set([...curShared, ...curWs1, ...curWs2]);
   const classRoot = tree.classStartNodeIds[build.classId];
   // Partial modifier-only fixtures deliberately have no allocated class root.
-  if (classRoot === undefined || !all.has(classRoot)) return;
+  if (classRoot === undefined || !initialAll.has(classRoot)) return;
   const unrootedAscendancies = new Set<string>();
   for (const asc of new Set([build.ascendancyId,
-    ...[...all].map((id) => tree.nodes[id]?.ascendancyId).filter(Boolean)])) {
+    ...[...initialAll].map((id) => tree.nodes[id]?.ascendancyId).filter(Boolean)])) {
     const root = getAscendancyStartNodeId(tree, asc);
-    if (asc && (root === undefined || !all.has(root))) unrootedAscendancies.add(asc);
+    if (asc && (root === undefined || !initialAll.has(root))) unrootedAscendancies.add(asc);
   }
-  const reachable = ([0, 1, 2] as const).map(mode =>
-    resolveActiveTreeReachability(build, tree, { mode }).reachable);
-  for (const id of active) {
-    if (!tree.nodes[id] || !all.has(id)) continue;
-    const ascendancy = tree.nodes[id]!.ascendancyId;
-    if (ascendancy && unrootedAscendancies.has(ascendancy)) continue;
-    const mode = sets[1]!.has(id) ? 2 : sets[0]!.has(id) ? 1 : 0;
-    if (!reachable[mode]!.has(id)) active.delete(id);
+  const isPreservedUnrootedAsc = (id: number) => {
+    const asc = tree.nodes[id]?.ascendancyId;
+    return Boolean(asc && unrootedAscendancies.has(asc));
+  };
+
+  // Iterate mode pruning to convergence so rejecting an invalid shared grant
+  // source (e.g. a shared jewel socket bridged only by a weapon set) revokes
+  // any weapon-set branch that depended on its grant.
+  for (;;) {
+    const sets = [new Set(curWs1), new Set(curWs2)];
+    const all = new Set([...curShared, ...sets[0]!, ...sets[1]!]);
+    const iterBuild: Build = {
+      ...build,
+      tree: {
+        ...build.tree,
+        allocatedNodeIds: curShared,
+        weaponSet1NodeIds: curWs1,
+        weaponSet2NodeIds: curWs2,
+      },
+    };
+    const reachable = ([0, 1, 2] as const).map((mode) =>
+      resolveActiveTreeReachability(iterBuild, tree, { mode }).reachable,
+    );
+    const keep = (id: number) => {
+      if (!tree.nodes[id] || !all.has(id) || isPreservedUnrootedAsc(id)) return true;
+      const mode = sets[1]!.has(id) ? 2 : sets[0]!.has(id) ? 1 : 0;
+      return reachable[mode]!.has(id);
+    };
+    const nextShared = curShared.filter(keep);
+    const nextWs1 = curWs1.filter(keep);
+    const nextWs2 = curWs2.filter(keep);
+    if (
+      nextShared.length === curShared.length &&
+      nextWs1.length === curWs1.length &&
+      nextWs2.length === curWs2.length
+    ) {
+      const surviving = new Set([...curShared, ...curWs1, ...curWs2]);
+      for (const id of [...active]) {
+        if (!tree.nodes[id] || !initialAll.has(id) || isPreservedUnrootedAsc(id)) continue;
+        if (!surviving.has(id)) active.delete(id);
+      }
+      break;
+    }
+    curShared = nextShared;
+    curWs1 = nextWs1;
+    curWs2 = nextWs2;
   }
 }
 
