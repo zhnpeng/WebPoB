@@ -25,8 +25,8 @@ import type {
   SkillGroup,
   WeaponSetId,
 } from '@webpob/core';
-import { getGemsForGame, getRuleset, type SpectreCompanionRole } from '@webpob/data';
-import { resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '@webpob/calc';
+import { getGemsForGame, getRuleset, getTreeForGame, type SpectreCompanionRole } from '@webpob/data';
+import { discoverGrantedSkills, resolveSkillGroupPseudoLinks, type RankedSupportRecommendation } from '@webpob/calc';
 import { getSlotLabel, localizeStatLine, localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
@@ -905,6 +905,7 @@ export function SkillsTab() {
     treeRevision,
     setMainSkillGroup,
     addSkillGroup,
+    addGrantedSkillGroup,
     removeSkillGroup,
     toggleSkillGroup,
     updateSkillGroup,
@@ -961,6 +962,7 @@ export function SkillsTab() {
   };
 
   const gemsCatalog = getGemsForGame(build.game);
+  const grantedSkills = useMemo(() => discoverGrantedSkills(build), [build, treeRevision]);
 
   const handleEquipFromEngraving = ({ gem, level, quality, targetGroupId }: GemEngravingEquipPayload) => {
     transformBuild((cur) => {
@@ -1278,6 +1280,106 @@ export function SkillsTab() {
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {grantedSkills.length > 0 && (
+        <div
+          data-testid="granted-skills-panel"
+          className="rounded-lg border border-amber-500/30 bg-[#121015] px-3 py-2.5 space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
+              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              {uiText(
+                locale,
+                '装备 / 升华自带技能 (支持挂载辅助宝石)',
+                'Granted Skills from Gear & Ascendancy',
+                '裝備 / 昇華自帶技能（可連結輔助寶石）',
+              )}
+              <span className="text-[10px] font-mono font-normal text-amber-300/70">
+                {grantedSkills.length}
+              </span>
+            </div>
+          </div>
+          <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 gap-2">
+            {grantedSkills.map((cand) => {
+              const displaySkill = cand.gem
+                ? localizeText(cand.gem.name, locale)
+                : cand.skillNameRaw;
+              const badgeLabel =
+                cand.sourceKind === 'item'
+                  ? uiText(locale, '装备', 'Gear', '裝備')
+                  : cand.sourceKind === 'ascendancy'
+                    ? uiText(locale, '升华', 'Asc', '昇華')
+                    : uiText(locale, '天赋', 'Tree', '天賦');
+              const badgeColor =
+                cand.sourceKind === 'item'
+                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                  : cand.sourceKind === 'ascendancy'
+                    ? 'bg-violet-500/15 border-violet-500/35 text-violet-300'
+                    : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300';
+              const itemId = cand.slot ? build.equipped[cand.slot] : undefined;
+              const item = itemId ? build.items[itemId] : undefined;
+              const node = cand.sourceNodeId !== undefined
+                ? getTreeForGame(build.game, build.tree.treeVersion).nodes[cand.sourceNodeId]
+                : undefined;
+              const sourceLabel = item && cand.slot
+                ? `${getSlotLabel(locale, cand.slot)}: ${resolveLocalizedItemDisplay(item, locale, build.game).displayName}`
+                : node ? localizeText(node.name, locale) : badgeLabel;
+              return (
+                <div
+                  key={cand.key}
+                  className="min-w-0 rounded border border-[#262b3d] bg-[#0c0e15] px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className={`px-1.5 py-0.5 rounded border text-[10px] font-medium shrink-0 ${badgeColor}`}>
+                        {badgeLabel}
+                      </span>
+                      <span className="font-semibold text-zinc-100 truncate">
+                        {displaySkill}
+                      </span>
+                      <span className="text-[10px] font-mono text-amber-300">
+                        Lv.{cand.level}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-zinc-400 truncate mt-0.5">
+                      {sourceLabel}
+                    </div>
+                  </div>
+                  {cand.alreadyLinkedGroupId ? (
+                    <span className="shrink-0 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-medium">
+                      {uiText(locale, '已挂载', 'Linked', '已連結')}
+                    </span>
+                  ) : cand.gem ? (
+                    <button
+                      data-testid="granted-skill-link-btn"
+                      type="button"
+                      onClick={() =>
+                        addGrantedSkillGroup({
+                          label: `${displaySkill} (${cand.sourceKind === 'item' ? (cand.slot ? getSlotLabel(locale, cand.slot) : badgeLabel) : badgeLabel})`,
+                          gemId: cand.gem!.id,
+                          level: cand.level,
+                          source: cand.sourceTag,
+                          slot: cand.slot,
+                          weaponSets: cand.weaponSets,
+                        })
+                      }
+                      className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-medium cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      {uiText(locale, '创建技能组', 'Link Supports', '連結輔助')}
+                    </button>
+                  ) : (
+                    <span className="shrink-0 px-2 py-0.5 rounded bg-zinc-700/30 border border-zinc-600/40 text-zinc-400 text-[10px]">
+                      {uiText(locale, '待词库入库', 'Not in catalog', '待技能資料更新')}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

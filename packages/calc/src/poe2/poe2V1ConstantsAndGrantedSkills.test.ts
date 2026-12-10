@@ -1,0 +1,259 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Build, EquipmentSlotId, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
+import {
+  createEmptyBuild,
+  getGameRuntimeConstants,
+  getRuleset,
+  loadOfficialGameConstants,
+  POE1_RULESET,
+  POE2_RULESET,
+  registerDataManifest,
+  registerGameConstants,
+  registerTreeData,
+  resetDataCdnState,
+  resetGameConstants,
+  type DataManifest,
+  type GameConstantsOverride,
+} from '@webpob/data';
+import { discoverGrantedSkills } from '../grantedSkills.js';
+
+const dataRoot = new URL('../../../../apps/web/public/data/', import.meta.url);
+const manifest = JSON.parse(readFileSync(new URL('manifest.json', dataRoot), 'utf8')) as DataManifest;
+const constantsBytes = readFileSync(new URL('poe2-constants.json', dataRoot));
+const officialConstants = JSON.parse(constantsBytes.toString('utf8')) as GameConstantsOverride & {
+  game: string;
+  source: string;
+};
+
+afterEach(() => {
+  resetGameConstants();
+  registerDataManifest(null);
+  resetDataCdnState();
+  vi.unstubAllGlobals();
+});
+
+describe('externalized GameConstants registry', () => {
+  it('ships the historical constants schema with a matching manifest content hash and zero ruleset drift', () => {
+    expect(manifest.games.poe2.constants).toBe('poe2-constants.json');
+    expect(manifest.hashes?.['poe2-constants.json']).toBe(createHash('sha256').update(constantsBytes).digest('hex').slice(0, 10));
+    expect(officialConstants).toEqual({
+      game: 'poe2', version: '0.5.5.10', source: 'ggg-cdn:0.5.5.10',
+      maxCritChance: 100, esRechargeRatePct: 12.5, esRechargeDelaySec: 4,
+      jewelRadiusPx: { Small: 1200, Medium: 1380, Large: 1560, VeryLarge: 1800, Massive: 1800 },
+      ruleset: {
+        baseLife: 16, baseMana: 30, lifePerLevel: 12, manaPerLevel: 4, baseEvasion: 7,
+        accuracyPerLevel: 6, maxBlockChance: 50, defaultMaxResist: 75, baseCritMultiplier: 200,
+      },
+    });
+    expect(POE2_RULESET).toMatchObject(officialConstants.ruleset!);
+    registerGameConstants('poe2', officialConstants);
+    expect(getRuleset('poe2')).toEqual(POE2_RULESET);
+    expect(getRuleset('poe2').equipmentSlots.filter(slot => slot.startsWith('Charm '))).toEqual([
+      'Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6',
+    ]);
+  });
+
+  it('overrides ruleset and runtime constants independently for each game and restores defaults', () => {
+    const poe1Before = getRuleset('poe1');
+    registerGameConstants('poe2', {
+      version: '1.0-test', ruleset: { baseLife: 66, maxBlockChance: 60 },
+      maxCritChance: 95, esRechargeRatePct: 15, esRechargeDelaySec: 3.5,
+      jewelRadiusPx: { Large: 1700 },
+    });
+    expect(getRuleset('poe2')).toMatchObject({ baseLife: 66, maxBlockChance: 60, manaPerLevel: 4 });
+    expect(getGameRuntimeConstants('poe2')).toEqual({
+      maxCritChance: 95, esRechargeRatePct: 15, esRechargeDelaySec: 3.5, jewelRadiusPx: { Large: 1700 },
+    });
+    expect(getRuleset('poe1')).toBe(poe1Before);
+    expect(getGameRuntimeConstants('poe1')).toEqual({ maxCritChance: 100, esRechargeRatePct: 33.3, esRechargeDelaySec: 2 });
+    registerGameConstants('poe1', { ruleset: { baseLife: 99 }, maxCritChance: 90 });
+    resetGameConstants('poe2');
+    expect(getRuleset('poe2')).toBe(POE2_RULESET);
+    expect(getGameRuntimeConstants('poe2')).toEqual({ maxCritChance: 100, esRechargeRatePct: 12.5, esRechargeDelaySec: 4 });
+    expect(getRuleset('poe1').baseLife).toBe(99);
+    resetGameConstants();
+    expect(getRuleset('poe1')).toBe(POE1_RULESET);
+    expect(getGameRuntimeConstants('poe1').maxCritChance).toBe(100);
+  });
+
+  it('invalidates merged ruleset caches, copies registrations and allows explicitly clearing an override', () => {
+    const override: GameConstantsOverride = { ruleset: { baseLife: 80 }, jewelRadiusPx: { Large: 1600 } };
+    registerGameConstants('poe2', override);
+    const first = getRuleset('poe2');
+    expect(getRuleset('poe2')).toBe(first);
+    override.ruleset!.baseLife = 900;
+    override.jewelRadiusPx!.Large = 900;
+    expect(getRuleset('poe2').baseLife).toBe(80);
+    const runtime = getGameRuntimeConstants('poe2');
+    runtime.jewelRadiusPx!.Large = 500;
+    expect(getGameRuntimeConstants('poe2').jewelRadiusPx?.Large).toBe(1600);
+    registerGameConstants('poe2', { ruleset: { baseLife: 81 } });
+    expect(getRuleset('poe2')).not.toBe(first);
+    expect(getRuleset('poe2').baseLife).toBe(81);
+    registerGameConstants('poe2', null);
+    expect(getRuleset('poe2')).toBe(POE2_RULESET);
+  });
+
+  it('loads a hashed manifest asset once across simultaneous calls', async () => {
+    registerDataManifest(manifest);
+    const fetcher = vi.fn(async () => new Response(JSON.stringify(officialConstants)));
+    vi.stubGlobal('fetch', fetcher);
+    const loaded = await Promise.all([loadOfficialGameConstants('poe2'), loadOfficialGameConstants('poe2')]);
+    expect(loaded).toEqual([officialConstants, officialConstants]);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(`/data/poe2-constants.json?v=${manifest.hashes!['poe2-constants.json']}`);
+    await loadOfficialGameConstants('poe2');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(getGameRuntimeConstants('poe2').jewelRadiusPx?.Large).toBe(1560);
+  });
+
+  it('keeps built-in defaults when constants are absent or fetch is unavailable', async () => {
+    registerDataManifest(manifest);
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    expect(await loadOfficialGameConstants('poe1')).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.stubGlobal('fetch', undefined);
+    expect(await loadOfficialGameConstants('poe2')).toBeNull();
+    expect(getRuleset('poe2')).toBe(POE2_RULESET);
+  });
+
+  it('retries an offline request without making constants mandatory', async () => {
+    registerDataManifest(manifest);
+    const fetcher = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce(new Response(JSON.stringify(officialConstants)));
+    vi.stubGlobal('fetch', fetcher);
+    expect(await loadOfficialGameConstants('poe2')).toBeNull();
+    expect(getGameRuntimeConstants('poe2').jewelRadiusPx).toBeUndefined();
+    expect(await loadOfficialGameConstants('poe2')).toEqual(officialConstants);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [], null, { game: 'poe1' }, { maxCritChance: '95' }, { ruleset: { baseLife: null } },
+    { ruleset: { equipmentSlots: [] } }, { jewelRadiusPx: { Large: -100 } },
+  ].map(payload => ({ payload })))('ignores malformed or cross-game payload $payload', async ({ payload }) => {
+    registerDataManifest(manifest);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(payload))));
+    expect(await loadOfficialGameConstants('poe2')).toBeNull();
+    expect(getRuleset('poe2')).toBe(POE2_RULESET);
+  });
+
+  it.each(['reset', 'register'] as const)('does not let an in-flight load undo an explicit %s', async operation => {
+    registerDataManifest(manifest);
+    let deliver!: (response: Response) => void;
+    const started = vi.fn(() => new Promise<Response>(resolve => { deliver = resolve; }));
+    vi.stubGlobal('fetch', started);
+    const pending = loadOfficialGameConstants('poe2');
+    await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+    if (operation === 'reset') resetGameConstants('poe2');
+    else registerGameConstants('poe2', { ruleset: { baseLife: 90 } });
+    deliver(new Response(JSON.stringify(officialConstants)));
+    expect(await pending).toBeNull();
+    expect(getRuleset('poe2').baseLife).toBe(operation === 'reset' ? 16 : 90);
+  });
+});
+
+function grantItem(id: string, slot: EquipmentSlotId, lines: string[]): Item {
+  return { id, name: `Synthetic ${id}`, baseName: 'Test Base', rarity: 'UNIQUE', slotType: slot,
+    quality: 0, implicits: lines, explicits: [] };
+}
+
+function grantBuild(game: Build['game'] = 'poe2'): Build {
+  const build = createEmptyBuild(game);
+  build.tree.allocatedNodeIds = [];
+  build.skills = [];
+  return build;
+}
+
+describe('support-linkable granted skills', () => {
+  it.each(['poe1', 'poe2'] as const)('%s discovers equipped unique grants, markup, triggers and uncatalogued skills', game => {
+    const build = grantBuild(game);
+    const skill = game === 'poe1' ? 'Arc' : 'Spark';
+    const item = grantItem('grant', 'Amulet', [
+      `{crafted}Grants Skill: Level 18 [${skill}|${skill}]`,
+      `Grants Level 18 ${skill} Skill`,
+      'Triggers Level 20 Geyser on Flask Use',
+      'Triggers Level 20 Socketed Spells on Hit',
+    ]);
+    build.items[item.id] = item;
+    build.equipped.Amulet = item.id;
+    const found = discoverGrantedSkills(build);
+    expect(found.map(entry => entry.skillNameRaw)).toEqual([skill, 'Geyser']);
+    expect(found[0]).toMatchObject({ sourceKind: 'item', slot: 'Amulet', level: 18 });
+    expect(found[0]!.gem?.name.en).toBe(skill);
+    expect(found[1]).toMatchObject({ level: 20, sourceTag: 'Item:Amulet:Synthetic grant' });
+    expect(build.skills).toEqual([]);
+  });
+
+  it('respects equipped state, weapon swaps and all six active Charm toggles', () => {
+    const build = grantBuild();
+    for (const slot of ['Weapon 1', 'Weapon 1 Swap', 'Charm 1', 'Charm 6'] as const) {
+      const item = grantItem(slot, slot, ['Grants Skill: Level 12 Spark']);
+      build.items[item.id] = item;
+      build.equipped[slot] = item.id;
+    }
+    build.items.unused = grantItem('unused', 'Helmet', ['Grants Skill: Unequipped Skill']);
+    build.activeFlaskSlots = { 'Charm 1': false, 'Charm 6': true };
+    expect(discoverGrantedSkills(build).map(entry => entry.slot)).toEqual(['Weapon 1', 'Charm 6']);
+    expect(discoverGrantedSkills(build).map(entry => entry.weaponSets)).toEqual([[1], [1, 2]]);
+    build.activeWeaponSet = 2;
+    expect(discoverGrantedSkills(build).map(entry => entry.slot)).toEqual(['Weapon 1 Swap', 'Charm 6']);
+    expect(discoverGrantedSkills(build)[0]!.weaponSets).toEqual([2]);
+  });
+
+  it('discovers allocated ascendancy and passive nodes from the requested tree and active weapon set only', () => {
+    const node = (id: number, stats: string[], ascendancyId?: string): PassiveNode => ({
+      id, stats, ascendancyId, name: { en: `Node ${id}`, zh: `节点 ${id}`, zhTw: `節點 ${id}` },
+      kind: 'notable', x: 0, y: 0, adjacent: [],
+    });
+    const tree: PassiveTreeData = { game: 'poe2', version: 'constants-grants-test', classStartNodeIds: {}, nodes: {
+      1: node(1, ['Grants Skill: Spark'], 'Stormweaver'),
+      2: node(2, ['Grants Skill: Level 8 Geyser']),
+      3: node(3, ['Grants Skill: Level 10 Inactive Skill']),
+      4: node(4, ['Grants Skill: Unallocated Skill']),
+    } };
+    registerTreeData(tree);
+    const build = grantBuild();
+    build.tree.treeVersion = tree.version;
+    build.tree.allocatedNodeIds = [1];
+    build.tree.weaponSet1NodeIds = [1, 2];
+    build.tree.weaponSet2NodeIds = [3];
+    const found = discoverGrantedSkills(build);
+    expect(found).toHaveLength(2);
+    expect(found[0]).toMatchObject({ sourceKind: 'ascendancy', sourceNodeId: 1, level: 20, sourceTag: 'Ascendancy:Node 1', weaponSets: [1, 2] });
+    expect(found[1]).toMatchObject({ sourceKind: 'passive', sourceNodeId: 2, level: 8, weaponSets: [1] });
+    build.activeWeaponSet = 2;
+    expect(discoverGrantedSkills(build).map(entry => entry.skillNameRaw)).toEqual(['Spark', 'Inactive Skill']);
+  });
+
+  it('matches linked groups by skill and source rather than hiding every skill from the same item', () => {
+    const build = grantBuild();
+    const item = grantItem('dual', 'Amulet', ['Grants Skill: Level 18 Spark', 'Grants Skill: Level 20 Geyser']);
+    build.items[item.id] = item;
+    build.equipped.Amulet = item.id;
+    const spark = discoverGrantedSkills(build)[0]!;
+    build.skills.push({ id: 'linked-spark', label: 'Spark', enabled: true, source: spark.sourceTag,
+      gems: [{ instanceId: 'spark', gemId: spark.gem!.id, level: 18, quality: 0, enabled: true, fromItem: true }] });
+    const linked = discoverGrantedSkills(build);
+    expect(linked[0]!.alreadyLinkedGroupId).toBe('linked-spark');
+    expect(linked[1]!.alreadyLinkedGroupId).toBeUndefined();
+  });
+
+  it('does not deduplicate identical skills granted by different equipment slots', () => {
+    const build = grantBuild();
+    for (const slot of ['Ring 1', 'Ring 2'] as const) {
+      const item = grantItem(slot, slot, ['Grants Skill: Level 12 Spark']);
+      build.items[item.id] = item;
+      build.equipped[slot] = item.id;
+    }
+    const first = discoverGrantedSkills(build)[0]!;
+    build.skills.push({ id: 'ring-one', label: 'Spark', enabled: true, source: first.sourceTag, slot: 'Ring 1',
+      gems: [{ instanceId: 'spark', gemId: first.gem!.id, level: 12, quality: 0, enabled: true, fromItem: true }] });
+    expect(discoverGrantedSkills(build).map(entry => entry.alreadyLinkedGroupId)).toEqual(['ring-one', undefined]);
+    delete build.skills[0]!.source;
+    expect(discoverGrantedSkills(build).map(entry => entry.alreadyLinkedGroupId)).toEqual(['ring-one', undefined]);
+    build.skills[0]!.source = 'Item:1:Synthetic Ring 1';
+    expect(discoverGrantedSkills(build).map(entry => entry.alreadyLinkedGroupId)).toEqual(['ring-one', undefined]);
+  });
+});

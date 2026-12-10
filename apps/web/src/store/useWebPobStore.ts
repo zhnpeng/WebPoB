@@ -29,6 +29,7 @@ import {
   loadOfficialClusterNotables,
   loadOfficialCraftMods,
   loadOfficialGems,
+  loadOfficialGameConstants,
   loadOfficialPassiveMods,
   loadOfficialPoe2Runes,
   loadOfficialStatMatcher,
@@ -114,6 +115,14 @@ interface WebPobState {
   // Skills
   setMainSkillGroup: (groupId: string) => void;
   addSkillGroup: () => void;
+  addGrantedSkillGroup: (opts: {
+    label: string;
+    gemId: string;
+    level: number;
+    source: string;
+    slot?: EquipmentSlotId;
+    weaponSets?: WeaponSetId[];
+  }) => void;
   removeSkillGroup: (groupId: string) => void;
   toggleSkillGroup: (groupId: string) => void;
   updateSkillGroup: (groupId: string, patch: { label?: string; slot?: EquipmentSlotId; weaponSets?: WeaponSetId[]; mainActiveSkillIndex?: number; includeInFullDps?: boolean }) => void;
@@ -369,6 +378,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         loadOfficialUniques(game, '/data'),
         loadOfficialStatMatcher(game, '/data'),
         loadOfficialPassiveMods(game, '/data'),
+        loadOfficialGameConstants(game, '/data'),
         game === 'poe1' ? loadOfficialClusterNotables('/data') : Promise.resolve(0),
         game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
       ])
@@ -979,6 +989,42 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                 level: 20,
                 quality: 0,
                 enabled: true,
+              },
+            ],
+          },
+        ],
+      });
+    },
+
+    addGrantedSkillGroup: ({ label, gemId, level, source, slot, weaponSets }) => {
+      const cur = get().build;
+      const gem = getGemsForGame(cur.game).find((entry) => entry.id === gemId);
+      if (!gem || gem.category === 'support') return;
+      if (cur.skills.some((group) => group.source === source && group.gems.some((entry) => entry.gemId === gemId))) return;
+      const now = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const newId = `sg_grant_${now}`;
+      commitBuild({
+        ...cur,
+        mainSkillGroupId: cur.mainSkillGroupId || newId,
+        skills: [
+          ...cur.skills,
+          {
+            id: newId,
+            label,
+            enabled: true,
+            source,
+            ...(slot ? { slot } : {}),
+            weaponSets: cur.game === 'poe2'
+              ? weaponSets ?? (slot?.includes('Swap') ? [2] : slot?.startsWith('Weapon ') ? [1] : [1, 2])
+              : undefined,
+            gems: [
+              {
+                instanceId: `g_grant_${now}`,
+                gemId,
+                level: Math.min(40, Math.max(1, Number.isFinite(level) ? level : 20)),
+                quality: 0,
+                enabled: true,
+                fromItem: true,
               },
             ],
           },

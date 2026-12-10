@@ -1,0 +1,217 @@
+/**
+ * Discovers active/triggered skills granted by equipped items, ascendancies,
+ * and passive tree nodes (`Grants Skill: Level X <Skill>` / `Triggers Level X <Skill>`),
+ * enabling players to create support-linkable skill groups in 1 click (PoE 1 & PoE 2 1.0).
+ */
+import type { Build, EquipmentSlotId, GemDefinition, WeaponSetId } from '@webpob/core';
+import { getGemsForGame, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
+import { normalizeStatLineToEn } from '@webpob/i18n';
+
+export type GrantedSkillSourceKind = 'item' | 'ascendancy' | 'passive';
+
+export interface GrantedSkillCandidate {
+  /** Stable deduplication key (`sourceTag|skillNameLower`). */
+  key: string;
+  sourceKind: GrantedSkillSourceKind;
+  /** Human-readable source name (e.g. `Weapon 1: Keelhaul` or `Ascendancy: Esteemed Mentor`). */
+  sourceLabel: string;
+  /** PoB-compatible `<Skill source="...">` tag (e.g. `Item:Weapon 1:Keelhaul` or `Tree:Esteemed Mentor`). */
+  sourceTag: string;
+  /** Item slot when granted by an equipped item. */
+  slot?: EquipmentSlotId;
+  /** Passive node supplying the skill, for localized source display. */
+  sourceNodeId?: number;
+  /** Weapon sets where this grant is available (PoE 2 only). */
+  weaponSets?: WeaponSetId[];
+  /** Canonical extracted skill name (EN). */
+  skillNameRaw: string;
+  /** Granted skill level (defaults to 20 when omitted on the mod line). */
+  level: number;
+  /** Resolved gem definition from the game's gem catalog, if already present. */
+  gem?: GemDefinition;
+  /** Existing SkillGroup ID if this granted skill is already mounted in `build.skills`. */
+  alreadyLinkedGroupId?: string;
+}
+
+const GRANTS_LEVEL_SKILL_RE = /^Grants\s+Skill:\s*Level\s+(\d+)\s+(.+)$/i;
+const GRANTS_LEVEL_SKILL_SUFFIX_RE = /^Grants\s+Level\s+(\d+)\s+(.+?)\s+Skill$/i;
+const GRANTS_SKILL_NO_LEVEL_RE = /^Grants\s+Skill:\s*(.+)$/i;
+const TRIGGERS_LEVEL_SKILL_RE =
+  /^Triggers?\s+Level\s+(\d+)\s+([A-Za-z][A-Za-z0-9' -]{1,48}?)(?:\s+(?:on|when|while|if|every|at)\b|$)/i;
+
+function cleanLine(raw: string): string {
+  return normalizeStatLineToEn(
+    raw
+      .replace(/^\{[^}]+\}\s*/g, '')
+      .replace(/\{[^}]+\}/g, '')
+      .replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1')
+      .trim(),
+  );
+}
+
+function parseGrantedSkillLine(rawLine: string): { skillName: string; level: number } | null {
+  const line = cleanLine(rawLine);
+  if (!line) return null;
+
+  let m = line.match(GRANTS_LEVEL_SKILL_RE) ?? line.match(GRANTS_LEVEL_SKILL_SUFFIX_RE);
+  if (m) {
+    return { level: Math.min(40, Math.max(1, Number(m[1]) || 20)), skillName: m[2]!.trim() };
+  }
+  m = line.match(GRANTS_SKILL_NO_LEVEL_RE);
+  if (m) {
+    const rest = m[1]!.trim();
+    const lvPrefix = rest.match(/^Level\s+(\d+)\s+(.+)$/i);
+    if (lvPrefix) {
+      return { level: Math.min(40, Math.max(1, Number(lvPrefix[1]) || 20)), skillName: lvPrefix[2]!.trim() };
+    }
+    return { level: 20, skillName: rest };
+  }
+  m = line.match(TRIGGERS_LEVEL_SKILL_RE);
+  if (m) {
+    const name = m[2]!.trim().replace(/[.,;:]+$/, '');
+    if (name && !/^(?:socketed|a|an|the|supported|linked)\b/i.test(name)) {
+      return { level: Math.min(40, Math.max(1, Number(m[1]) || 20)), skillName: name };
+    }
+  }
+  return null;
+}
+
+function resolveGrantedGem(game: Build['game'], skillName: string): GemDefinition | undefined {
+  const direct = resolveGemFromPobRef(game, { nameSpec: skillName });
+  if (direct && direct.category !== 'support') return direct;
+  const lower = skillName.trim().toLowerCase();
+  return getGemsForGame(game).find(
+    (g) =>
+      g.category !== 'support' && (g.name.en.trim().toLowerCase() === lower ||
+      g.id.toLowerCase() === `${game}_${lower.replace(/[^a-z0-9]+/g, '')}`),
+  );
+}
+
+function isActiveSlotForWeaponSet(slot: EquipmentSlotId, activeWeaponSet: 1 | 2): boolean {
+  if (activeWeaponSet === 2) {
+    return slot !== 'Weapon 1' && slot !== 'Weapon 2';
+  }
+  return slot !== 'Weapon 1 Swap' && slot !== 'Weapon 2 Swap';
+}
+
+/**
+ * Scans equipped items and allocated passive/ascendancy nodes for built-in granted skills.
+ */
+export function discoverGrantedSkills(build: Build): GrantedSkillCandidate[] {
+  const candidates: GrantedSkillCandidate[] = [];
+  const seenKeys = new Set<string>();
+
+  const findExistingGroupId = (
+    sourceTag: string,
+    skillName: string,
+    gem: GemDefinition | undefined,
+    slot?: EquipmentSlotId,
+  ): string | undefined => {
+    for (const grp of build.skills) {
+      const sameSource = grp.source?.toLowerCase() === sourceTag.toLowerCase();
+      const sameSlot = slot !== undefined && grp.slot === slot;
+      // One source can grant multiple skills; linking one must not hide the others.
+      if (grp.gems.some((gi) => {
+        const sameSkill = gem ? gi.gemId === gem.id : gi.nameSpec?.toLowerCase() === skillName.toLowerCase();
+        return sameSkill && (sameSource || (sameSlot && gi.fromItem && (!grp.source || /^Item:/i.test(grp.source))));
+      })) return grp.id;
+    }
+    return undefined;
+  };
+
+  const pushCandidate = (
+    sourceKind: GrantedSkillSourceKind,
+    sourceLabel: string,
+    sourceTag: string,
+    skillNameRaw: string,
+    level: number,
+    slot?: EquipmentSlotId,
+    sourceNodeId?: number,
+  ) => {
+    const key = `${sourceTag.toLowerCase()}|${skillNameRaw.toLowerCase()}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    const gem = resolveGrantedGem(build.game, skillNameRaw);
+    const alreadyLinkedGroupId = findExistingGroupId(sourceTag, skillNameRaw, gem, slot);
+    let weaponSets: WeaponSetId[] | undefined;
+    if (build.game === 'poe2') {
+      if (slot?.startsWith('Weapon ')) weaponSets = slot.includes('Swap') ? [2] : [1];
+      else if (sourceNodeId === undefined || build.tree.allocatedNodeIds.includes(sourceNodeId)) weaponSets = [1, 2];
+      else {
+        weaponSets = [];
+        if (build.tree.weaponSet1NodeIds?.includes(sourceNodeId)) weaponSets.push(1);
+        if (build.tree.weaponSet2NodeIds?.includes(sourceNodeId)) weaponSets.push(2);
+      }
+    }
+    candidates.push({
+      key,
+      sourceKind,
+      sourceLabel,
+      sourceTag,
+      ...(slot ? { slot } : {}),
+      ...(sourceNodeId !== undefined ? { sourceNodeId } : {}),
+      ...(weaponSets ? { weaponSets } : {}),
+      skillNameRaw,
+      level,
+      ...(gem ? { gem } : {}),
+      ...(alreadyLinkedGroupId ? { alreadyLinkedGroupId } : {}),
+    });
+  };
+
+  // 1. Equipped items (respecting active Weapon Set & active Flask/Charm toggles)
+  for (const [rawSlot, itemId] of Object.entries(build.equipped)) {
+    if (!itemId) continue;
+    const slot = rawSlot as EquipmentSlotId;
+    if (!isActiveSlotForWeaponSet(slot, build.activeWeaponSet)) continue;
+    if ((slot.startsWith('Flask ') || slot.startsWith('Charm ')) && !build.activeFlaskSlots?.[slot]) {
+      continue;
+    }
+    const item = build.items[itemId];
+    if (!item) continue;
+
+    const itemName = item.name || item.baseName;
+    const lines = [...item.implicits, ...item.explicits].flatMap((l) => l.split(/\r?\n/));
+    for (const rawLine of lines) {
+      const parsed = parseGrantedSkillLine(rawLine);
+      if (!parsed) continue;
+      pushCandidate(
+        'item',
+        `${slot}: ${itemName}`,
+        `Item:${slot}:${itemName}`,
+        parsed.skillName,
+        parsed.level,
+        slot,
+      );
+    }
+  }
+
+  // 2. Allocated passive & ascendancy nodes
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  const wsNodes =
+    build.activeWeaponSet === 2
+      ? build.tree.weaponSet2NodeIds ?? []
+      : build.tree.weaponSet1NodeIds ?? [];
+  const activeNodeIds = new Set<number>([...build.tree.allocatedNodeIds, ...wsNodes]);
+
+  for (const nodeId of activeNodeIds) {
+    const node = tree.nodes[nodeId];
+    if (!node || !node.stats?.length) continue;
+    const isAsc = Boolean(node.ascendancyId);
+    const nodeName = node.name.en;
+    for (const rawLine of node.stats.flatMap((s) => s.split(/\r?\n/))) {
+      const parsed = parseGrantedSkillLine(rawLine);
+      if (!parsed) continue;
+      pushCandidate(
+        isAsc ? 'ascendancy' : 'passive',
+        isAsc ? `${node.ascendancyId}: ${nodeName}` : nodeName,
+        `${isAsc ? 'Ascendancy' : 'Tree'}:${nodeName}`,
+        parsed.skillName,
+        parsed.level,
+        undefined,
+        nodeId,
+      );
+    }
+  }
+
+  return candidates;
+}

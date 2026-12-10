@@ -50,3 +50,4 @@ export {
   resolveDefaultEnemyLevel,
   type EnemyDefensePreset,
 } from '@webpob/data';
+export * from './grantedSkills.js';

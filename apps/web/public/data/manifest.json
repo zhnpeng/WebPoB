@@ -50,7 +50,8 @@
       "i18n": {
         "zh-TW": "poe2-i18n-zh-TW.json"
       },
-      "craftMods": "poe2-craft-mods.json"
+      "craftMods": "poe2-craft-mods.json",
+      "constants": "poe2-constants.json"
     }
   },
   "hashes": {
@@ -1513,6 +1514,7 @@
     "poe2-asc/witchhunter.jpg": "da3fc95940",
     "poe2-bases.json": "e6e0824afb",
     "poe2-classes.json": "1d2ae6ee91",
+    "poe2-constants.json": "74b2561585",
     "poe2-craft-mods.json": "6e5afaa811",
     "poe2-gems.json": "f8606fc5d7",
     "poe2-i18n-zh-TW.json": "03b8d3b836",

@@ -16,6 +16,7 @@ import {
   type SkillPartDefinition,
   type TimelessJewelDataset,
 } from '@webpob/core';
+import { loadOfficialGameConstants } from './rulesets.js';
 import { getGemsForGame, POE1_GEMS, POE2_GEMS, setRegisteredGems } from './gems.js';
 import { getClassesForGame, registerClassesData } from './classes.js';
 import { getTreeForGame, hasOfficialTreeLoaded, registerTreeData, setLatestTreeVersion } from './trees.js';
@@ -661,6 +662,8 @@ export async function loadOfficialTree(
   basePath = '/data',
   treeVersion?: string,
 ): Promise<PassiveTreeData> {
+  // Optional constants hydrate independently; a missing asset never blocks the tree.
+  void loadOfficialGameConstants(game, basePath);
   const requested = normalizeVersionKey(treeVersion);
 
   if (requested && hasOfficialTreeLoaded(game, requested)) {
