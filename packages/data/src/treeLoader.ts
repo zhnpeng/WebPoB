@@ -138,6 +138,7 @@ export interface CompactGemEntry {
   ct?: number;
   cd?: number;
   dm?: number;
+  inheritMainSkillDamageTag?: boolean;
   cc?: number;
   asm?: number;
   mrp?: number;
@@ -1698,6 +1699,7 @@ function synthesizeGemDefinition(
     ...(entry.gtype ? { gemType: entry.gtype } : {}),
     ...(entry.wreq ? { weaponRequirements: entry.wreq } : {}),
     ...(entry.cls !== undefined ? { gemClasses: [...entry.cls] } : {}),
+    ...(entry.inheritMainSkillDamageTag ? { inheritMainSkillDamageTag: true } : {}),
     ...(entry.desc || entry.descZh || entry.descZhTw
       ? {
           description: {

@@ -224,7 +224,7 @@ async function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<
           loadOfficialPassiveMods(game, '/data'),
           game === 'poe1' ? loadOfficialClusterNotables('/data') : Promise.resolve(0),
           game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
-          loadOfficialGameConstants(game, '/data'),
+          loadOfficialGameConstants(game, '/data').catch(() => null),
         ]);
         const evidence: WorkerCoreEvidence = { manifest,
           templates: templates > 0, classes: classes.length > 0 && hasRegisteredClasses(game), bases: bases > 0,

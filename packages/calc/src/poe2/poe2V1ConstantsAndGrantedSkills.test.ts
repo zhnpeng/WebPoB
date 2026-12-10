@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Build, EquipmentSlotId, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import {
   createEmptyBuild,
+  getGemById,
   getGameRuntimeConstants,
   getRuleset,
   loadOfficialGameConstants,
@@ -11,13 +12,15 @@ import {
   POE2_RULESET,
   registerDataManifest,
   registerGameConstants,
+  registerGemsData,
   registerTreeData,
   resetDataCdnState,
   resetGameConstants,
   type DataManifest,
   type GameConstantsOverride,
 } from '@webpob/data';
-import { discoverGrantedSkills } from '../grantedSkills.js';
+import { calculateBuild } from '../engine.js';
+import { discoverGrantedSkills, reconcileGrantedSkillGroups } from '../grantedSkills.js';
 
 const dataRoot = new URL('../../../../apps/web/public/data/', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('manifest.json', dataRoot), 'utf8')) as DataManifest;
@@ -255,5 +258,109 @@ describe('support-linkable granted skills', () => {
     expect(discoverGrantedSkills(build).map(entry => entry.alreadyLinkedGroupId)).toEqual(['ring-one', undefined]);
     build.skills[0]!.source = 'Item:1:Synthetic Ring 1';
     expect(discoverGrantedSkills(build).map(entry => entry.alreadyLinkedGroupId)).toEqual(['ring-one', undefined]);
+  });
+
+  it('reconciles linked granted groups when unequipping items or changing granted levels while preserving manual groups', () => {
+    const build = grantBuild();
+    const item = grantItem('belt1', 'Belt', ['Grants Skill: Level 12 Spark']);
+    build.items[item.id] = item;
+    build.equipped.Belt = item.id;
+    const grant = discoverGrantedSkills(build)[0]!;
+    build.skills = [
+      {
+        id: 'manual_group',
+        label: 'Manual Spark',
+        enabled: true,
+        gems: [{ instanceId: 'm1', gemId: grant.gem!.id, level: 20, quality: 0, enabled: true }],
+      },
+      {
+        id: 'sg_grant_test1',
+        label: 'Spark',
+        enabled: true,
+        source: grant.sourceTag,
+        slot: 'Belt',
+        gems: [{ instanceId: 'g1', gemId: grant.gem!.id, level: 12, quality: 0, enabled: true, fromItem: true }],
+      },
+    ];
+    build.mainSkillGroupId = 'sg_grant_test1';
+
+    // Upgrade item granted level 12 -> 18: linked group level refreshes automatically.
+    const upgraded = reconcileGrantedSkillGroups({
+      ...build,
+      items: { ...build.items, [item.id]: { ...item, implicits: ['Grants Skill: Level 18 Spark'], explicits: [] } },
+    });
+    expect(upgraded.skills.find((g) => g.id === 'sg_grant_test1')?.gems[0]?.level).toBe(18);
+    expect(upgraded.skills.find((g) => g.id === 'manual_group')).toBeDefined();
+
+    // Unequip granting item: stale linker group is removed and mainSkillGroupId falls back to manual_group.
+    const unequipped = reconcileGrantedSkillGroups({ ...upgraded, equipped: {} });
+    expect(unequipped.skills.map((g) => g.id)).toEqual(['manual_group']);
+    expect(unequipped.mainSkillGroupId).toBe('manual_group');
+  });
+});
+
+describe('PoE 2 1.0 P1 hardening: compact gem hydration, runtime crit cap, and constants timeout', () => {
+  it('hydrates inheritMainSkillDamageTag from CompactGemsPayload via registerGemsData', () => {
+    registerGemsData('poe2', {
+      game: 'poe2',
+      count: 1,
+      gems: [
+        {
+          id: 'poe2_sup_dynamic_hydration_test',
+          en: 'Dynamic Hydration Support',
+          cat: 'support',
+          color: 'red',
+          tags: ['support'],
+          inheritMainSkillDamageTag: true,
+          st: ['20% more Damage'],
+        },
+      ],
+    });
+    expect(getGemById('poe2', 'poe2_sup_dynamic_hydration_test')?.inheritMainSkillDamageTag).toBe(true);
+  });
+
+  it('applies registered maxCritChance runtime constant in calculateBuild', () => {
+    registerGemsData('poe2', {
+      game: 'poe2',
+      count: 1,
+      gems: [
+        {
+          id: 'poe2_runtime_crit_cap_spell',
+          en: 'Runtime Crit Cap Spell',
+          cat: 'active',
+          color: 'blue',
+          tags: ['spell'],
+          stypes: ['Spell', 'Damage', 'Hit'],
+          ct: 1,
+          cc: 25,
+          bd: { Fire: [100, 100] },
+        },
+      ],
+    });
+    const build = grantBuild();
+    build.skills = [
+      {
+        id: 'main',
+        label: 'Crit Cap Spell',
+        enabled: true,
+        gems: [{ instanceId: 'g1', gemId: 'poe2_runtime_crit_cap_spell', level: 1, quality: 0, enabled: true }],
+      },
+    ];
+    build.mainSkillGroupId = 'main';
+    build.config.customMods = '100% increased Critical Hit Chance';
+    expect(calculateBuild(build).offence.critChance).toBeCloseTo(50, 2);
+
+    registerGameConstants('poe2', { maxCritChance: 10 });
+    expect(calculateBuild(build).offence.critChance).toBeCloseTo(10, 2);
+
+    resetGameConstants('poe2');
+    expect(calculateBuild(build).offence.critChance).toBeCloseTo(50, 2);
+  });
+
+  it('bounds loadOfficialGameConstants when an optional constants fetch stalls', async () => {
+    registerDataManifest(manifest);
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    const result = await loadOfficialGameConstants('poe2', '/data', 25);
+    expect(result).toBeNull();
   });
 });

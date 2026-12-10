@@ -1,5 +1,6 @@
 /** Critical strike rules and typed hit mitigation across PoE 1 and PoE 2. */
 import type { GameRuleset, WeaponBaseStats } from '@webpob/core';
+import { getGameRuntimeConstants } from '@webpob/data';
 import type { DamagePackets } from './damageConversion.js';
 import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
@@ -205,9 +206,10 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     (build.game === 'poe1' ? groupEnemyDb.more('SelfCritChance', flags, kwFlags) : 1);
   const hasGarukhansResolve = linkedSupportNames.has("garukhan's resolve");
   const hasBifurcatedCrit = hasGarukhansResolve || skillDb.flag('BifurcateCrit', flags, kwFlags);
+  const runtimeMaxCritChance = getGameRuntimeConstants(build.game).maxCritChance;
   const critChanceCapOverride =
     skillDb.override('CritChanceCap', flags, kwFlags) ??
-    (hasGarukhansResolve ? 50 : null);
+    (hasGarukhansResolve ? 50 : runtimeMaxCritChance < 100 ? runtimeMaxCritChance : null);
   const effLowLife = Boolean(skillDb.getEvalContext().conditions.LowLife);
   const effFullLife = Boolean(skillDb.getEvalContext().conditions.FullLife);
 
