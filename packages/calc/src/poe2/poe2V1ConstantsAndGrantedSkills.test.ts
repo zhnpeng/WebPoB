@@ -297,6 +297,59 @@ describe('support-linkable granted skills', () => {
     expect(unequipped.skills.map((g) => g.id)).toEqual(['manual_group']);
     expect(unequipped.mainSkillGroupId).toBe('manual_group');
   });
+
+  it('retains linked granted groups and their supports across weapon-set swaps and toggled flasks/charms', () => {
+    const tree: PassiveTreeData = {
+      game: 'poe2',
+      version: 'reconcile-swap-test',
+      classStartNodeIds: {},
+      nodes: {
+        11: {
+          id: 11,
+          stats: ['Grants Skill: Level 14 Spark'],
+          name: { en: 'Node 11', zh: '节点 11', zhTw: '節點 11' },
+          kind: 'notable',
+          x: 0,
+          y: 0,
+          adjacent: [],
+        },
+      },
+    };
+    registerTreeData(tree);
+    const build = grantBuild();
+    build.tree.treeVersion = tree.version;
+    build.tree.weaponSet1NodeIds = [11];
+    const sceptre = grantItem('w1', 'Weapon 1', ['Grants Skill: Level 15 Spark']);
+    const charm = grantItem('ch1', 'Charm 1', ['Grants Skill: Level 10 Spark']);
+    build.items = { [sceptre.id]: sceptre, [charm.id]: charm };
+    build.equipped = { 'Weapon 1': sceptre.id, 'Charm 1': charm.id };
+    build.activeFlaskSlots = { 'Charm 1': true };
+    const grants = discoverGrantedSkills(build);
+    expect(grants).toHaveLength(3);
+    build.skills = grants.map((grant, idx) => ({
+      id: `sg_grant_keep_${idx}`,
+      label: grant.skillNameRaw,
+      enabled: true,
+      source: grant.sourceTag,
+      ...(grant.slot ? { slot: grant.slot } : {}),
+      ...(grant.weaponSets ? { weaponSets: grant.weaponSets } : {}),
+      gems: [
+        { instanceId: `g_${idx}`, gemId: grant.gem!.id, level: grant.level, quality: 0, enabled: true, fromItem: true },
+        { instanceId: `sup_${idx}`, gemId: 'poe2_sup_controlled_destruction', level: 20, quality: 0, enabled: true },
+      ],
+    }));
+    build.mainSkillGroupId = 'sg_grant_keep_0';
+
+    // Swap to Weapon Set 2 and toggle Charm 1 inactive: all 3 granted groups & supports MUST stay intact!
+    const swapped = reconcileGrantedSkillGroups({
+      ...build,
+      activeWeaponSet: 2,
+      activeFlaskSlots: { 'Charm 1': false },
+    });
+    expect(swapped.skills).toHaveLength(3);
+    expect(swapped.skills.every((g) => g.gems.length === 2)).toBe(true);
+    expect(swapped.mainSkillGroupId).toBe('sg_grant_keep_0');
+  });
 });
 
 describe('PoE 2 1.0 P1 hardening: compact gem hydration, runtime crit cap, and constants timeout', () => {
