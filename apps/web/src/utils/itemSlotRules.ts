@@ -1,6 +1,6 @@
 import { getCleanItemModLines, type Build, type EquipmentSlotId, type Item, type Locale, type PassiveNode } from '@webpob/core';
 import { getRuleset, getTreeForGame } from '@webpob/data';
-import { uiText } from '@webpob/i18n';
+import { normalizeStatLineToPoe2En, uiText } from '@webpob/i18n';
 
 const TWO_HANDED_IN_ONE_HAND_MOD_RE =
   /You can wield Two-Handed Axes, Maces and Swords in one hand|可以[单單]手[装裝][备備][双雙]手斧、[双雙]手[锤錘]和[双雙]手[剑劍]/i;
@@ -131,8 +131,13 @@ export function validatePoe2OffHandSlot(
   const weaponSetNodes = slot === 'Weapon 2 Swap' ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds;
   const nodes = allocatedNodes ?? [...new Set([...build.tree.allocatedNodeIds, ...weaponSetNodes])]
     .flatMap(id => tree?.nodes[id] ? [tree.nodes[id]!] : []);
-  const hasPermission = (name: string, modifier: RegExp): boolean => nodes.some(node =>
-    node.name.en.trim().toLowerCase() === name || node.stats.some(line => modifier.test(line)));
+  const customModLines = (build.config.customMods ?? '')
+    .split(/\r?\n/)
+    .map(line => normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim())
+    .filter(Boolean);
+  const hasPermission = (name: string, modifier: RegExp): boolean =>
+    nodes.some(node => node.name.en.trim().toLowerCase() === name || node.stats.some(line => modifier.test(line))) ||
+    customModLines.some(line => modifier.test(line));
   const mainSlot = slot === 'Weapon 2 Swap' ? 'Weapon 1 Swap' : 'Weapon 1';
   const main = build.items[build.equipped[mainSlot] ?? ''];
   const mainType = main?.weaponStats?.weaponType;

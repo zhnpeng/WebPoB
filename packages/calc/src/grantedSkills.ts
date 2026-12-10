@@ -97,7 +97,11 @@ function isActiveSlotForWeaponSet(slot: EquipmentSlotId, activeWeaponSet: 1 | 2)
 /**
  * Scans equipped items and allocated passive/ascendancy nodes for built-in granted skills.
  */
-export function discoverGrantedSkills(build: Build): GrantedSkillCandidate[] {
+export function discoverGrantedSkills(
+  build: Build,
+  opts?: { includeInactive?: boolean },
+): GrantedSkillCandidate[] {
+  const includeInactive = Boolean(opts?.includeInactive);
   const candidates: GrantedSkillCandidate[] = [];
   const seenKeys = new Set<string>();
 
@@ -158,12 +162,12 @@ export function discoverGrantedSkills(build: Build): GrantedSkillCandidate[] {
     });
   };
 
-  // 1. Equipped items (respecting active Weapon Set & active Flask/Charm toggles)
+  // 1. Equipped items (respecting active Weapon Set & active Flask/Charm toggles unless includeInactive)
   for (const [rawSlot, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
     const slot = rawSlot as EquipmentSlotId;
-    if (!isActiveSlotForWeaponSet(slot, build.activeWeaponSet)) continue;
-    if ((slot.startsWith('Flask ') || slot.startsWith('Charm ')) && !build.activeFlaskSlots?.[slot]) {
+    if (!includeInactive && !isActiveSlotForWeaponSet(slot, build.activeWeaponSet)) continue;
+    if (!includeInactive && (slot.startsWith('Flask ') || slot.startsWith('Charm ')) && !build.activeFlaskSlots?.[slot]) {
       continue;
     }
     const item = build.items[itemId];
@@ -187,8 +191,9 @@ export function discoverGrantedSkills(build: Build): GrantedSkillCandidate[] {
 
   // 2. Allocated passive & ascendancy nodes
   const tree = getTreeForGame(build.game, build.tree.treeVersion);
-  const wsNodes =
-    build.activeWeaponSet === 2
+  const wsNodes = includeInactive
+    ? [...(build.tree.weaponSet1NodeIds ?? []), ...(build.tree.weaponSet2NodeIds ?? [])]
+    : build.activeWeaponSet === 2
       ? build.tree.weaponSet2NodeIds ?? []
       : build.tree.weaponSet1NodeIds ?? [];
   const activeNodeIds = new Set<number>([...build.tree.allocatedNodeIds, ...wsNodes]);
@@ -228,7 +233,7 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
     return build;
   }
   const activeByKey = new Map<string, GrantedSkillCandidate>();
-  for (const grant of discoverGrantedSkills(build)) {
+  for (const grant of discoverGrantedSkills(build, { includeInactive: true })) {
     if (!grant.gem) continue;
     activeByKey.set(`${grant.sourceTag}::${grant.gem.id}`, grant);
   }

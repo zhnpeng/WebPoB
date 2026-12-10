@@ -84,6 +84,8 @@ describe('PoE 2 Arcane Archery off-hand validation', () => {
     });
     const unnamed = { ...archery, name: { en: 'Synthetic permission', zh: '测试' } };
     expect(validatePoe2OffHandSlot(build, wand, slot, 'en', [unnamed]).valid).toBe(true);
+    const withCustomMod = { ...build, config: { ...build.config, customMods: 'You can equip a Wand while wielding a Bow' } };
+    expect(validatePoe2OffHandSlot(withCustomMod, wand, slot, 'en', [])).toEqual({ valid: true });
   });
 
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('explains the missing keystone in %s', locale => {
