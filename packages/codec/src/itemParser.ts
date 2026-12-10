@@ -116,6 +116,20 @@ const RARITY_MAP: Record<string, ItemRarity> = {
   古物: 'UNIQUE',
 };
 
+const VISCERA_SUBTITLES: Readonly<Record<string, EquipmentSlotId>> = {
+  head: 'Head', '头部': 'Head', '頭部': 'Head', torso: 'Body', '躯干': 'Body', '軀幹': 'Body',
+  'upper limb': 'Arm', '上肢': 'Arm', 'lower limb': 'Leg', '下肢': 'Leg',
+};
+const WICKERMAN_ATTACHMENT = /^(?:Take this to the Wickerman in a town or hideout to attach it\.|将此物带到城镇或藏身处的柳条人处安装。|將此物帶到城鎮或藏身處的柳條人處安裝。)$/i;
+
+function inferVisceraSlot(baseName: string): EquipmentSlotId {
+  if (/Visage|Head|Horn|Tricorne|Crown|Skull|Eyes/i.test(baseName)) return 'Head';
+  if (/Torso|Essence|Carapace|Heart|Husk|Pelt/i.test(baseName)) return 'Body';
+  if (/Arm|Claw|Hand|Shield|Fist|Blade|Wing/i.test(baseName)) return 'Arm';
+  if (/Leg|Tentacle|Hoof|Foot|Tail|Roots/i.test(baseName)) return 'Leg';
+  return 'Body';
+}
+
 const SLOT_KEYWORDS: Array<{ pattern: RegExp; slot: EquipmentSlotId | 'Any'; weaponType?: WeaponBaseStats['weaponType']; twoHanded?: boolean }> = [
   { pattern: /\bjewel\b|珠宝/i, slot: 'Any' },
   { pattern: /\bgraft\b|uulgraft|eshgraft|xophgraft|tulgraft|chayulagraft/i, slot: 'Graft 1' },
@@ -320,6 +334,14 @@ export function parseItemText(
     bodyStartIdxInFlatLines = idx;
   }
 
+  const isViscera = game === 'poe1' && (/^(?:Viscera|脏器|臟器)$/i.test(itemClassHint) || lines.some(line => WICKERMAN_ATTACHMENT.test(line)));
+  const visceraSubtitle = isViscera ? lines.find(line => VISCERA_SUBTITLES[line.toLowerCase()]) : undefined;
+  if (isViscera) {
+    for (let i = nameCandidates.length - 1; i >= 0; i--) {
+      if (VISCERA_SUBTITLES[nameCandidates[i]!.toLowerCase()] || WICKERMAN_ATTACHMENT.test(nameCandidates[i]!)) nameCandidates.splice(i, 1);
+    }
+  }
+
   let name = nameCandidates[0] ?? 'Custom Item';
   let baseName = nameCandidates.length >= 2 ? nameCandidates[1]! : name;
   if (rarity === 'NORMAL' || rarity === 'MAGIC') {
@@ -356,6 +378,7 @@ export function parseItemText(
       continue;
     }
 
+    if (isViscera && (VISCERA_SUBTITLES[rawLine.toLowerCase()] || WICKERMAN_ATTACHMENT.test(rawLine))) continue;
     const line = toSimplifiedZh(rawLine);
 
     // Metadata properties
@@ -954,7 +977,9 @@ export function parseItemText(
   // Prioritize official Item Class + Base Name before item display Name so rare random titles
   // containing words like "Shield" or "Focus" never misclassify Helmets/Body Armours/Gloves/Boots.
   const primarySlotHint = `${itemClassHint} ${baseName}`.trim();
-  let inferred = inferSlotAndWeapon(primarySlotHint, game);
+  let inferred = isViscera
+    ? { slotType: visceraSubtitle ? VISCERA_SUBTITLES[visceraSubtitle.toLowerCase()]! : inferVisceraSlot(baseName) }
+    : inferSlotAndWeapon(primarySlotHint, game);
   if (inferred.slotType === 'Any' && name && name !== baseName) {
     inferred = inferSlotAndWeapon(name, game);
   }

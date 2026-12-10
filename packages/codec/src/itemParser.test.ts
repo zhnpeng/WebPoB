@@ -6,6 +6,38 @@ import { formatItemToPobText, parseCatalystQualityProperty, parseItemText } from
 import { decodePobCodeToXml, encodeBuildToPobCode, importBuildFromCode } from './pobCode.js';
 import { getSampleBuild } from '@webpob/data';
 
+describe('PoE 1 Wickerman Viscera clipboard', () => {
+  const locales = [
+    { header: 'Item Class: Viscera', rarity: 'Rarity: Rare', subtitles: ['Head', 'Torso', 'Upper Limb', 'Lower Limb'], attachment: 'Take this to the Wickerman in a town or hideout to attach it.' },
+    { header: '物品类别: 脏器', rarity: '稀有度: 稀有', subtitles: ['头部', '躯干', '上肢', '下肢'], attachment: '将此物带到城镇或藏身处的柳条人处安装。' },
+    { header: '物品種類: 臟器', rarity: '稀有度: 稀有', subtitles: ['頭部', '軀幹', '上肢', '下肢'], attachment: '將此物帶到城鎮或藏身處的柳條人處安裝。' },
+  ];
+  for (const locale of locales) {
+    for (const [index, slot] of (['Head', 'Body', 'Arm', 'Leg'] as const).entries()) {
+      it(`${locale.header}: strips ${locale.subtitles[index]} and attachment metadata`, () => {
+        const text = [locale.header, locale.rarity, 'Synthetic Organ', 'Unknown Viscera Base', '--------', locale.subtitles[index]!, '--------', '+30 to maximum Life', '--------', locale.attachment].join('\n');
+        const item = parseItemText(text, 'organ', 'poe1')!;
+        expect(item.slotType).toBe(slot);
+        expect([...item.implicits, ...item.explicits]).toEqual(['+30 to maximum Life']);
+        expect(item.baseName).toBe('Unknown Viscera Base');
+      });
+    }
+  }
+  it.each([
+    ['Greater Flayed Visage', 'Head'], ['Greater Gemling Torso', 'Body'], ['Solar Shield', 'Arm'],
+    ["Greater Skeletal Warrior's Leg", 'Leg'], ['Unknown Organ', 'Body'],
+  ])('infers %s without an organ subtitle', (base, slot) => {
+    const item = parseItemText(`Item Class: Viscera\nRarity: Normal\n${base}\n--------\n+30 to maximum Life`, 'organ', 'poe1')!;
+    expect(item.slotType).toBe(slot);
+  });
+  it('recognizes attachment-only clipboard and strips subtitles in the name header', () => {
+    const item = parseItemText('Rarity: Normal\nSolar Shield\nUpper Limb\n--------\n+30 to maximum Life\n--------\nTake this to the Wickerman in a town or hideout to attach it.', 'organ', 'poe1')!;
+    expect(item.slotType).toBe('Arm');
+    expect(item.baseName).toBe('Solar Shield');
+    expect([...item.implicits, ...item.explicits]).toEqual(['+30 to maximum Life']);
+  });
+});
+
 describe('formatItemToPobText defensive resilience against non-string runtime mods', () => {
   it('never throws TypeError: raw.match is not a function when item mods contain objects/numbers/nulls (PoE 1)', () => {
     const pollutedItem = {
