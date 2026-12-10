@@ -95,7 +95,7 @@ const FULL_DPS_SHARE_COLORS = [
   '#facc15',
 ] as const;
 
-type GemPreset = '20/20' | '21/20' | 'q0';
+type GemPreset = '20/20' | '21/20' | '21/23' | 'q0';
 
 function formatDps(value: number): string {
   return Math.round(value).toLocaleString('en-US');
@@ -1102,10 +1102,10 @@ export function SkillsTab() {
           level: isActive ? 20 : maxNormalSupLv,
           quality: 20,
         });
-      } else if (preset === '21/20') {
+      } else if (preset === '21/20' || preset === '21/23') {
         updateGem(groupId, gemInst.instanceId, {
           level: isActive ? 21 : maxNormalSupLv,
-          quality: 20,
+          quality: preset === '21/23' ? 23 : 20,
         });
       } else {
         updateGem(groupId, gemInst.instanceId, { quality: 0 });
@@ -1605,6 +1605,15 @@ export function SkillsTab() {
                       tipZhTw: '主動技能 21/20，輔助滿等 20 品質',
                     },
                     {
+                      id: '21/23' as GemPreset,
+                      zh: '21/23 瓦尔',
+                      en: '21/23 Vaal',
+                      zhTw: '21/23 瓦爾',
+                      tipZh: '主动技能 21级 / 23品质（瓦尔满级满品），辅助满级 23品质',
+                      tipEn: 'Active gems 21/23 (Vaal max), supports max/23',
+                      tipZhTw: '主動技能 21級 / 23品質（瓦爾滿等滿品），輔助滿等 23品質',
+                    },
+                    {
                       id: 'q0' as GemPreset,
                       zh: '0品质',
                       en: 'Q0',
@@ -1617,12 +1626,13 @@ export function SkillsTab() {
                 ).map((preset) => (
                   <button
                     key={preset.id}
+                    data-testid={preset.id === '21/23' ? 'gem-preset-21-23' : undefined}
                     type="button"
                     disabled={group.gems.length === 0}
                     onClick={() => applyGemPreset(group.id, preset.id)}
                     title={uiText(locale, preset.tipZh, preset.tipEn, preset.tipZhTw)}
                     className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                      preset.id === '21/20'
+                      preset.id === '21/20' || preset.id === '21/23'
                         ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/40'
                         : preset.id === 'q0'
                           ? 'bg-[#161c2b] hover:bg-[#1e263a] text-zinc-300 border-[#2a3147]'
@@ -1824,11 +1834,11 @@ export function SkillsTab() {
                           <input
                             type="number"
                             min={1}
-                            max={30}
+                            max={40}
                             value={gemInst.level}
                             onChange={(e) =>
                               updateGem(group.id, gemInst.instanceId, {
-                                level: Math.max(1, Math.min(30, Number(e.target.value) || 1)),
+                                level: Math.max(1, Math.min(40, Math.trunc(Number(e.target.value)) || 1)),
                               })
                             }
                             className="pob-input rounded w-12 px-1.5 py-0.5 text-center font-mono text-xs"
@@ -1839,11 +1849,11 @@ export function SkillsTab() {
                           <input
                             type="number"
                             min={0}
-                            max={30}
+                            max={100}
                             value={gemInst.quality}
                             onChange={(e) =>
                               updateGem(group.id, gemInst.instanceId, {
-                                quality: Math.max(0, Math.min(30, Number(e.target.value) || 0)),
+                                quality: Math.max(0, Math.min(100, Math.trunc(Number(e.target.value)) || 0)),
                               })
                             }
                             className="pob-input rounded w-12 px-1.5 py-0.5 text-center font-mono text-xs"
