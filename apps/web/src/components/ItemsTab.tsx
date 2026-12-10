@@ -13,6 +13,12 @@ import {
 } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
 import type { RankedUniqueUpgrade } from '@webpob/calc';
+import {
+  POE2_SPLIT_PERSONALITY_VARIANTS,
+  createPoe2SplitPersonalityItem,
+  isPoe2SplitPersonalityJewel,
+  type Poe2SplitPersonalityClassId,
+} from '@webpob/calc';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -311,7 +317,8 @@ export function ItemsTab() {
         if (!allowWeaponInOffhand) continue;
       }
       if (q) {
-        const hay = `${u.en} ${u.zh ?? ''} ${u.zhTw ?? ''} ${u.b} ${u.bz ?? ''} ${u.bzTw ?? ''} ${u.e.join(' ')}`.toLowerCase();
+        const variants = u.variants ?? (build.game === 'poe2' && u.en === 'Split Personality' ? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] })) : []);
+        const hay = `${u.en} ${u.zh ?? ''} ${u.zhTw ?? ''} ${u.b} ${u.bz ?? ''} ${u.bzTw ?? ''} ${u.e.join(' ')} ${variants.map(v => `${v.en} ${v.zh ?? ''} ${v.zhTw ?? ''} ${v.e.join(' ')}`).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       list.push(u);
@@ -423,8 +430,10 @@ export function ItemsTab() {
       });
   };
 
-  const handleEquipUnique = (entry: CompactUniqueEntry, explicitSlot?: EquipmentSlotId) => {
-    const item = instantiateUniqueItem(build.game, entry, 20);
+  const handleEquipUnique = (entry: CompactUniqueEntry, explicitSlot?: EquipmentSlotId, variantId?: string) => {
+    const item = build.game === 'poe2' && entry.en === 'Split Personality' && !entry.variants?.length
+      ? createPoe2SplitPersonalityItem((variantId ?? 'Warrior') as Poe2SplitPersonalityClassId)
+      : instantiateUniqueItem(build.game, entry, 20, variantId);
     if (entry.s === 'Jewel') {
       const targetJewelSocket = findCompatibleTargetJewelSocket(item);
       if (targetJewelSocket) {
@@ -1315,6 +1324,14 @@ export function ItemsTab() {
                       );
                     })()}
                   </div>
+                  {isPoe2SplitPersonalityJewel(activeJewelEntry.item, build.game) && <div className="flex flex-wrap gap-1">
+                    {POE2_SPLIT_PERSONALITY_VARIANTS.map(v => <button key={v.id} type="button"
+                      data-testid={`items-jewel-split-variant-${v.id.toLowerCase()}`}
+                      className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-200"
+                      onClick={() => socketJewel(activeJewelEntry.nodeId, createPoe2SplitPersonalityItem(v.id))}>
+                      {uiText(locale, v.zh, v.en, v.zhTw)}
+                    </button>)}
+                  </div>}
                   {activeJewelEntry.item.implicits.length > 0 && (
                     <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
                       {getDisplayItemModEntries(activeJewelEntry.item.implicits, activeJewelEntry.item.variant).map(
@@ -1775,6 +1792,7 @@ export function ItemsTab() {
                 <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
+                  data-testid="items-unique-search"
                   value={uniqueSearch}
                   onChange={(e) => setUniqueSearch(e.target.value)}
                   placeholder={uiText(locale, '搜暗金名/词缀 (如 猎首 / 薛朗)...', 'Search unique or mod...')}
@@ -1851,6 +1869,14 @@ export function ItemsTab() {
                       )}
                   </div>
                 </div>
+                {((u.variants?.length ?? 0) > 1 || (build.game === 'poe2' && u.en === 'Split Personality')) && <div className="flex flex-wrap gap-1">
+                  {(u.variants ?? POE2_SPLIT_PERSONALITY_VARIANTS.map(v => ({ ...v, e: [v.explicit] }))).map(v => <button key={v.id} type="button"
+                    data-testid={`items-unique-variant-${v.id.toLowerCase()}`}
+                    className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-200"
+                    onClick={() => handleEquipUnique(u, undefined, v.id)}>
+                    {uiText(locale, v.zh ?? v.en, v.en, v.zhTw ?? toTraditionalZh(v.zh ?? v.en))}
+                  </button>)}
+                </div>}
                 {u.e.length > 0 && (
                   <div className="text-[10px] text-indigo-200/80 line-clamp-2 leading-tight">
                     {u.e.slice(0, 2).map((line) => localizeStatLine(line, locale)).join(' · ')}

@@ -1,16 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Item } from '@webpob/core';
-import { isHistoricTimelessJewel, parseTimelessJewel } from '@webpob/calc';
+import {
+  isHistoricTimelessJewel,
+  parseTimelessJewel,
+  POE2_SPLIT_PERSONALITY_VARIANTS,
+  createPoe2SplitPersonalityItem,
+  detectPoe2SplitPersonalityClassId,
+  isPoe2SplitPersonalityJewel,
+  type Poe2SplitPersonalityClassId,
+} from '@webpob/calc';
 import { getGemsForGame, getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
 import { localizeStatLine, localizeText, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
 import { resolveJewelRadiusSpec } from '../../utils/jewelRadius';
+import { socketJewelInBuild } from '../../utils/itemBuildTransition';
 
 const names = [
   ['Against the Darkness', '抗衡黑暗', '抗衡黑暗'], ['Controlled Metamorphosis', '可控变形', '可控變形'],
   ['From Nothing', '无根之源', '無根之源'], ['Undying Hate', '不朽之恨', '不朽恨意'],
   ['Heroic Tragedy', '英雄的悲歌', '英雄悲劇'], ['Prism of Belief', '信念的棱镜', '信念的稜鏡'], ['Time-Lost', '时迭珠宝', '時迭珠寶'],
+  ['Split Personality', '人格分裂', '人格分裂'],
 ] as const;
 const rings = ['Very Small', 'Small', 'Medium-Small', 'Medium', 'Medium-Large', 'Large', 'Very Large', 'Massive'];
 const ringZh = ['极小型', '小型', '中小型', '中型', '中大型', '大型', '极大型', '巨型'];
@@ -28,7 +38,9 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const allocated = useMemo(() => new Set([...build.tree.allocatedNodeIds, ...(build.activeWeaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds)]), [build.tree, build.activeWeaponSet]);
   const sockets = useMemo(() => Object.values(tree.nodes).filter(node => node.kind === 'jewel' && allocated.has(node.id)), [tree, allocated]);
   const [socket, setSocket] = useState(socketNodeId ?? sockets[0]?.id ?? 0);
-  const [kind, setKind] = useState<string>('Against the Darkness');
+  const currentJewel = build.items[build.tree.socketedJewels?.[socket] ?? ''];
+  const [kind, setKind] = useState<string>(() => currentJewel && isPoe2SplitPersonalityJewel(currentJewel, 'poe2') ? 'Split Personality' : 'Against the Darkness');
+  const [splitClass, setSplitClass] = useState<Poe2SplitPersonalityClassId>(() => currentJewel ? detectPoe2SplitPersonalityClassId(currentJewel) ?? 'Warrior' : 'Warrior');
   const [radius, setRadius] = useState('Medium');
   const [ring, setRing] = useState('Large');
   const [seed, setSeed] = useState(100);
@@ -85,6 +97,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const selected = choices.find(entry => entry.conqueror === conqueror) ?? choices[0];
   const gem = gems.find(entry => entry.id === gemId);
   const item = useMemo<Item>(() => {
+    if (kind === 'Split Personality') return createPoe2SplitPersonalityItem(splitClass, 'poe2-workshop-preview');
     const explicits: string[] = [];
     const radiusLabel =
       kind === 'From Nothing'
@@ -122,42 +135,31 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       rarity: kind === 'Time-Lost' ? 'RARE' : 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits,
       rawText: [`Rarity: ${kind === 'Time-Lost' ? 'Rare' : 'Unique'}`, kind, baseName, '--------',
         ...(kind === 'Prism of Belief' ? [] : [`Radius: ${header}`]), '--------', ...explicits].join('\n') };
-  }, [kind, timeless, selected, seed, ring, resists, radius, tree, keystone, gem, level, bonus1, bonus2, locale]);
+  }, [kind, splitClass, timeless, selected, seed, ring, resists, radius, tree, keystone, gem, level, bonus1, bonus2, locale]);
   const geometry = useMemo(() => resolveJewelRadiusSpec(item, 'poe2', tree, tree.nodes[socket]), [item, tree, socket]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);
   const seedValid = Number.isInteger(seed) && seed >= minSeed && seed <= maxSeed;
   const valid = sockets.some(node => node.id === socket) && (!timeless || (!!selected && seedValid && parseTimelessJewel(item, 'poe2') !== null));
   const conflictingHistoricSockets = useMemo(() => {
-    if (!timeless) return [] as Array<{ nodeId: number; item: Item }>;
+    if (!timeless && kind !== 'Split Personality') return [] as Array<{ nodeId: number; item: Item }>;
     const entries: Array<{ nodeId: number; item: Item }> = [];
     for (const [nodeIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
       const nodeId = Number(nodeIdStr);
       if (!Number.isFinite(nodeId) || nodeId <= 0 || nodeId === socket) continue;
       if (!tree.nodes[nodeId] || tree.nodes[nodeId]!.kind !== 'jewel') continue;
       const existing = build.items[itemId];
-      if (existing && isHistoricTimelessJewel(existing, 'poe2')) {
+      if (existing && (timeless ? isHistoricTimelessJewel(existing, 'poe2') : isPoe2SplitPersonalityJewel(existing, 'poe2'))) {
         entries.push({ nodeId, item: existing });
       }
     }
     return entries;
-  }, [timeless, build.tree.socketedJewels, build.items, socket, tree.nodes]);
-  const buildSocketMapWithHistoricReplacement = (baseSockets: Record<number, string> | undefined, newItemId: string) => {
-    const nextSockets: Record<number, string> = { ...(baseSockets ?? {}) };
-    if (timeless) {
-      for (const conflict of conflictingHistoricSockets) {
-        delete nextSockets[conflict.nodeId];
-      }
-    }
-    nextSockets[socket] = newItemId;
-    return nextSockets;
-  };
+  }, [timeless, kind, build.tree.socketedJewels, build.items, socket, tree.nodes]);
   useEffect(() => {
     let alive = true;
     setPreview(null); setError(false);
     if (!valid) return;
     const timer = window.setTimeout(() => {
-      const next = { ...build, items: { ...build.items, [item.id]: item }, tree: {
-        ...build.tree, socketedJewels: buildSocketMapWithHistoricReplacement(build.tree.socketedJewels, item.id) } };
+      const next = socketJewelInBuild(build, socket, item, tree);
       void calculateBatchInWorker([{ key: 'before', build }, { key: 'after', build: next }], locale).then(results => {
         if (!alive) return;
         const before = results.before!, after = results.after!;
@@ -166,7 +168,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       }).catch(() => { if (alive) setError(true); });
     }, 200);
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [build, item, socket, locale, valid, timeless, conflictingHistoricSockets]);
+  }, [build, item, socket, locale, valid, tree]);
   const control = 'w-full min-w-0 max-w-full rounded border border-slate-600 bg-slate-950 p-2 text-sm';
   const matches = (value: string) => value.toLowerCase().includes(filter.trim().toLowerCase());
   return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-3" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
@@ -180,6 +182,22 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         <label>{text('已分配的珠宝插槽', 'Allocated jewel socket')}<select data-testid="poe2-workshop-socket" className={control} value={socket} onChange={e => setSocket(Number(e.target.value))}>
           {!sockets.length && <option value={0}>{text('请先分配一个珠宝插槽', 'Allocate a jewel socket first')}</option>}
           {sockets.map(node => <option key={node.id} value={node.id}>{localizeText(node.name, locale)} #{node.id}</option>)}</select></label>
+        {kind === 'Split Personality' && <>
+          <label>{text('职业起点', 'Class starting point')}<select data-testid="poe2-workshop-split-class" className={control}
+            value={splitClass} onChange={e => setSplitClass(e.target.value as Poe2SplitPersonalityClassId)}>
+            {POE2_SPLIT_PERSONALITY_VARIANTS.map(v => <option key={v.id} value={v.id}>{uiText(locale, v.zh, v.en, v.zhTw)}</option>)}
+          </select></label>
+          <p data-testid="poe2-workshop-split-preview" className="rounded bg-amber-950/30 p-2 text-sm">{item.explicits.map(line => {
+            const localized = localizeStatLine(line, locale);
+            const v = POE2_SPLIT_PERSONALITY_VARIANTS.find(entry => entry.id === splitClass)!;
+            return localized !== line || locale === 'en' ? localized : uiText(locale,
+              `可以从${v.zh}的起点配置天赋`, line, `可以從${v.zhTw}的起點配置天賦`);
+          }).join(' · ')}</p>
+          {conflictingHistoricSockets.length > 0 && <p role="status" data-testid="poe2-workshop-split-conflict" className="rounded border border-amber-500/40 p-2 text-xs text-amber-200">
+            {text(`仅限 1 颗人格分裂珠宝：镶嵌将自动取下插槽 ${conflictingHistoricSockets.map(c => `#${c.nodeId}`).join('、')} 中的珠宝，并移除失去起点支持的天赋。`,
+              `Limited to: 1 Split Personality: socketing replaces the jewel in ${conflictingHistoricSockets.map(c => `#${c.nodeId}`).join(', ')} and removes passives that lose their starting point.`)}
+          </p>}
+        </>}
         {timeless && <>
           <label>{text('征服者 / 替换基石', 'Conqueror / replacement keystone')}<select className={control} value={selected?.conqueror ?? ''} onChange={e => setConqueror(e.target.value)}>
             {choices.map(entry => <option key={entry.conqueror} value={entry.conqueror}>{text(`${conquerorZh[entry.conqueror]} — ${keystoneZh[entry.keystoneId]}`, `${entry.conqueror} — ${entry.name}`)}</option>)}</select></label>
@@ -209,15 +227,14 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         </>}
         {kind === 'Time-Lost' && <label>{text('范围', 'Radius')}<select className={control} value={radius} onChange={e => setRadius(e.target.value)}>{['Small', 'Medium', 'Large', 'Very Large', 'Massive'].map((value, index) => <option key={value} value={value}>{text(['小型','中型','大型','极大型','巨型'][index]!, value)}</option>)}</select></label>}
         {(kind === 'Against the Darkness' || kind === 'Time-Lost') && [bonus1, bonus2].map((value, index) => <label key={index}>{text(index ? '小天赋额外加成' : '核心天赋额外加成', index ? 'Small passive bonus' : 'Notable bonus')}<select className={control} value={value} onChange={e => (index ? setBonus2 : setBonus1)(e.target.value)}>{bonuses.map(line => <option key={line} value={line}>{localizeStatLine(line, locale)}</option>)}</select></label>)}
-        <div data-testid="poe2-workshop-affected" className="rounded border border-purple-500/25 p-2 text-sm" data-count={affected.length}>
+        {kind !== 'Split Personality' && <div data-testid="poe2-workshop-affected" className="rounded border border-purple-500/25 p-2 text-sm" data-count={affected.length}>
           {text('范围内天赋', 'Passives in radius')}: {affected.length} · {text('核心天赋', 'Notables')}: {affected.filter(node => node.kind === 'notable').length}<br />
           {text('已分配核心 / 小天赋', 'Allocated notables / small passives')}: {affected.filter(node => node.kind === 'notable' && allocated.has(node.id)).length} / {affected.filter(node => node.kind === 'small' && allocated.has(node.id)).length}
-        </div>
+        </div>}
         <div data-testid="poe2-workshop-worker-preview" data-ready={preview !== null} role="status" className="text-sm text-emerald-300">
           {preview ? `DPS ${preview.dps >= 0 ? '+' : ''}${preview.dps.toFixed(2)}% · EHP ${preview.ehp >= 0 ? '+' : ''}${preview.ehp.toFixed(2)}%` : error ? text('计算失败，请重试', 'Calculation failed; try again') : text('正在计算影响…', 'Calculating impact…')}
         </div>
         <button type="button" data-testid="poe2-workshop-equip" disabled={!valid || !preview} onClick={() => {
-          for (const conflict of conflictingHistoricSockets) socketJewel(conflict.nodeId, null);
           socketJewel(socket, { ...item, id: `poe2-workshop-${crypto.randomUUID()}` });
           onClose();
         }}
