@@ -32,6 +32,7 @@ import {
   type Locale,
 } from '@webpob/core';
 import { resolveJewelRadiusSpec } from '../utils/jewelRadius';
+import { buildSameNameNodeIndex, getSameNameSiblingIds, resolveClickTreePaintMode } from '../utils/poe2/poe2TreeInteractions';
 import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
   findShortestPathToNode,
@@ -370,6 +371,12 @@ export function PassiveTreeCanvas() {
     void treeRevision;
     return getTreeForGame(build.game, build.tree.treeVersion);
   }, [build.game, build.tree.treeVersion, treeRevision]);
+
+  const sameNameNodeIndex = useMemo(() => buildSameNameNodeIndex(tree), [tree]);
+  const sameNameHighlightSet = useMemo(
+    () => getSameNameSiblingIds(tree, sameNameNodeIndex, hoveredNodeId ?? mobileInspectedNodeId),
+    [tree, sameNameNodeIndex, hoveredNodeId, mobileInspectedNodeId],
+  );
 
   const timelessAnnotations = useMemo(() => {
     void timelessDataTick;
@@ -2338,6 +2345,18 @@ export function PassiveTreeCanvas() {
         ctx.stroke();
       }
 
+      // A thin outer ring keeps same-name siblings distinct from search and allocation.
+      if (sameNameHighlightSet.has(node.id)) {
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, visualRadius + 4 * invZoom, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(8, 12, 24, 0.95)';
+        ctx.lineWidth = 3.5 * invZoom;
+        ctx.stroke();
+        ctx.strokeStyle = '#a5b4fc';
+        ctx.lineWidth = 1.7 * invZoom;
+        ctx.stroke();
+      }
+
       // LOD Text Labels
       const shouldLabel =
         isHovered ||
@@ -2555,6 +2574,7 @@ export function PassiveTreeCanvas() {
     connectedMasterySet,
     previewPathSet,
     hoveredNodeId,
+    sameNameHighlightSet,
     matchedSearchIds,
     build.game,
     build.classId,
@@ -2742,6 +2762,7 @@ export function PassiveTreeCanvas() {
     setIsDragging(false);
     if (!wasDrag) {
       const isCtrlUnalloc = Boolean(e.ctrlKey || e.metaKey || dragRef.current.ctrlOrMeta);
+      const isWeaponSetShortcut = build.game === 'poe2' && isCtrlUnalloc && e.shiftKey;
       if (e.button !== 0 && !(e.button === 2 && isCtrlUnalloc)) return;
       const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
       const rect = e.currentTarget.getBoundingClientRect();
@@ -2764,6 +2785,28 @@ export function PassiveTreeCanvas() {
         const clickedNode = tree.nodes[clickedId];
         const isAllocated = sharedSet.has(clickedId) || set1Set.has(clickedId) || set2Set.has(clickedId);
         const isSelectableAttr = isPoe2SelectableAttributeNode(clickedNode, build.game) && timelessAnnotations.get(clickedId)?.mode !== 'replace' && !build.tree.nodeOverrides?.[clickedId];
+        if (isWeaponSetShortcut) {
+          const previousMode = useWebPobStore.getState().treePaintMode;
+          const clickMode = resolveClickTreePaintMode({
+            game: build.game,
+            currentPaintMode: previousMode === 'set1' ? 'ws1' : previousMode === 'set2' ? 'ws2' : 'shared',
+            activeWeaponSet: build.activeWeaponSet === 2 ? 2 : 1,
+            ctrlOrMetaKey: isCtrlUnalloc,
+            shiftKey: e.shiftKey,
+          });
+          const targetMode = clickMode === 'ws1' ? 'set1' : clickMode === 'ws2' ? 'set2' : 'shared';
+          // The store keeps ascendancy nodes shared and applies existing path/jump rules.
+          try {
+            setTreePaintMode(targetMode);
+            togglePassiveNode(clickedId);
+          } finally {
+            setTreePaintMode(previousMode);
+          }
+          if (isMobileViewport) setMobileInspectedNodeId(clickedId);
+          const afterTree = useWebPobStore.getState().build.tree;
+          if (isSelectableAttr && !isMobileViewport && (afterTree.allocatedNodeIds.includes(clickedId) || afterTree.weaponSet1NodeIds.includes(clickedId) || afterTree.weaponSet2NodeIds.includes(clickedId))) setAttrModalNodeId(clickedId);
+          return;
+        }
         if (isCtrlUnalloc) {
           if (clickedNode?.kind === 'mastery') {
             if (build.tree.masteryEffects[clickedId]) setMasteryEffect(clickedId, null);
@@ -3169,7 +3212,7 @@ export function PassiveTreeCanvas() {
           <div className="pointer-events-auto rounded-lg bg-[#0e121c]/95 border border-[#2a3147] p-2.5 shadow-2xl space-y-2 text-xs">
             {build.game === 'poe2' && (
               <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#20263a]">
-                <span className="text-[11px] text-zinc-400 shrink-0">{t(locale, 'tree.paintMode')}</span>
+                <span title={uiText(locale, 'Ctrl/Cmd + Shift + 点击：使用当前武器组分配或取消天赋', 'Ctrl/Cmd + Shift + Click: toggle a passive in the active weapon set', 'Ctrl/Cmd + Shift + 點擊：使用目前武器組分配或取消天賦')} className="text-[11px] text-zinc-400 shrink-0">{t(locale, 'tree.paintMode')}</span>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -3434,7 +3477,7 @@ export function PassiveTreeCanvas() {
         {/* PoE 2 Weapon Set Passive Paint Mode */}
         {build.game === 'poe2' && (
           <div className="pointer-events-auto flex items-center gap-1 rounded-md bg-[#11141e]/95 border border-[#2a3147] p-1 shadow-lg text-xs">
-            <span className="text-[11px] text-zinc-400 px-1.5">{t(locale, 'tree.paintMode')}:</span>
+            <span title={uiText(locale, 'Ctrl/Cmd + Shift + 点击：使用当前武器组分配或取消天赋', 'Ctrl/Cmd + Shift + Click: toggle a passive in the active weapon set', 'Ctrl/Cmd + Shift + 點擊：使用目前武器組分配或取消天賦')} className="text-[11px] text-zinc-400 px-1.5">{t(locale, 'tree.paintMode')}:</span>
             <button
               type="button"
               onClick={() => setTreePaintMode('shared')}
