@@ -195,7 +195,7 @@ export interface GemDetailViewModel {
 }
 
 export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number, previewQuality: number, locale: Locale): GemDetailViewModel {
-  const level = Math.max(1, Math.min(30, Math.trunc(previewLevel) || 1));
+  const level = Math.max(1, Math.min(40, Math.trunc(previewLevel) || 1));
   const lvStats = gem.levelScaling?.[level];
   const data = { ...gem.skillData, ...lvStats?.skillData };
   const time = (value: number) => value === 0 ? uiText(locale, '瞬发', 'Instant', '瞬發') : uiText(locale, `${value.toFixed(2)} 秒`, `${value.toFixed(2)}s`, `${value.toFixed(2)} 秒`);
@@ -272,9 +272,12 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
   if (previewQuality > 0 && !qualityLines.length) {
     for (const mod of gem.qualityCompiledMods ?? []) {
       if (typeof mod.value !== 'number' || !Number.isFinite(mod.value)) continue;
-      // Compiled quality values are per 1% quality. Round before formatting to
-      // avoid exposing floating-point artifacts in the preview.
-      const value = Number(Number((mod.value * previewQuality).toPrecision(6)).toFixed(4));
+      // Match calc's integer quality breakpoints, retaining fractional BASE
+      // stats below one (for example flat regeneration).
+      const rawScaled = mod.value * previewQuality;
+      const value = mod.type === 'BASE' && Math.abs(rawScaled) < 1
+        ? Number(rawScaled.toFixed(2))
+        : Math.trunc(rawScaled + Math.sign(rawScaled) * 1e-9);
       if (value === 0) continue;
       const line = synthesizedModLine({ ...mod, value }, locale);
       if (line) qualityLines.push(line);
