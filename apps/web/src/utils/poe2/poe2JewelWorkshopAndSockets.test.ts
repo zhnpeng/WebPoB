@@ -110,16 +110,24 @@ describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
     build.tree.allocatedNodeIds.push(17788, 11184);
     for (const [locale, label] of [['en', 'Sinister Jewel Socket #1'], ['zh-CN', '恶劣珠宝插槽 #1'], ['zh-TW', '惡劣珠寶插槽 #1']] as const) {
       const entries = listPoe2JewelSocketEntries(build, tree, locale);
-      const sinister = entries.filter(e => e.sinisterOnlyNonUnique);
-      expect(sinister).toHaveLength(count); expect(sinister[0]?.label).toBe(label);
-      expect(sinister.every(e => e.allocated && e.parentSocketId === 2)).toBe(true);
-      expect(entries.find(e => e.nodeId === 17788)?.allocated).toBe(true);
-      expect(entries.find(e => e.nodeId === 11184)?.allocated).toBe(true);
+      const voicesSinister = entries.filter(e => e.parentSocketId === 2);
+      expect(voicesSinister).toHaveLength(count); expect(voicesSinister[0]?.label).toBe(label);
+      expect(voicesSinister.every(e => e.allocated && e.sinisterOnlyNonUnique)).toBe(true);
+      const phylactery = entries.find(e => e.nodeId === 17788);
+      const zarokh = entries.find(e => e.nodeId === 11184);
+      expect(phylactery?.allocated).toBe(true); expect(phylactery?.basicJewelOnly).toBe(true);
+      expect(zarokh?.allocated).toBe(true); expect(zarokh?.sinisterOnlyNonUnique).toBe(true);
     }
     const rare = jewel('Rare jewel', [], 'Ruby', 'RARE');
     const next = socketJewelInBuild(build, 62152, rare, tree);
     expect(next.tree.socketedJewels?.[62152]).toBe(rare.id);
     expect(socketJewelInBuild(next, 62152, jewel('The Adorned'), tree)).toBe(next);
+    expect(socketJewelInBuild(next, 11184, jewel('The Adorned'), tree)).toBe(next);
+    expect(socketJewelInBuild(next, 17788, jewel('The Adorned'), tree)).toBe(next);
+    expect(socketJewelInBuild(next, 17788, jewel('Time-Lost Rare', [], 'Time-Lost Ruby', 'RARE'), tree)).toBe(next);
+    expect(socketJewelInBuild(next, 17788, jewel('Heroic Tragedy', [], 'Timeless Jewel'), tree)).toBe(next);
+    expect(socketJewelInBuild(next, 17788, rare, tree).tree.socketedJewels?.[17788]).toBe(rare.id);
+    expect(socketJewelInBuild(next, 11184, rare, tree).tree.socketedJewels?.[11184]).toBe(rare.id);
     expect(socketJewelInBuild(next, 2, null, tree).tree.socketedJewels?.[62152]).toBeUndefined();
   });
 

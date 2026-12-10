@@ -217,18 +217,29 @@ describe('PoE 1 Wickerman organs', () => {
     expect(POE1_WICKERMAN_SLOTS.map(slot => inferItemSilhouetteCategory(null, slot))).toEqual(['helmet', 'body', 'gloves', 'boots']);
   });
 
-  it.each(['Head', 'Body', 'Arm', 'Leg', 'Weapon 1'] as const)('routes pasted Viscera from selected %s to the organ slot', selected => {
-    setup('poe1');
-    state.build.tree.treeVersion = '3_30';
-    renderTab();
-    paperdoll().onSelectSlot(selected);
-    renderTab();
-    const textarea = elements().find(element => element.type === 'textarea')!;
-    (textarea.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'Item Class: Viscera\nRarity: Normal\nSolar Shield\n--------\nUpper Limb\n--------\n+30 to maximum Life' } });
-    renderTab();
-    const parse = elements().find(element => element.type === 'button' && element.props.children === t('en', 'items.parseAndEquip'))!;
-    click(parse);
-    expect(state.addItem).toHaveBeenCalledWith(expect.objectContaining({ slotType: 'Arm', explicits: ['+30 to maximum Life'] }), selected === 'Weapon 1' ? 'Arm' : selected);
+  it.each([
+    ['Item Class: Viscera\nRarity: Normal\nSolar Shield\n--------\nUpper Limb\n--------\n+30 to maximum Life', 'Arm'],
+    ['物品类别: 脏器\n稀 有 度: 普通\n巨型宝石灵躯干\n--------\n下肢\n--------\n+30 最大生命', 'Leg'],
+    ['物品類別: 臟器\n稀有度: 普通\n巨型剝皮面容\n--------\n頭部\n--------\n+30 最大生命', 'Head'],
+    ['物品類別: 臟器\n稀有度: 普通\n巨型寶石靈軀幹\n--------\n軀幹\n--------\n+30 最大生命', 'Body'],
+  ] as const)('always routes pasted Viscera to its parsed organ slot (%s -> %s) regardless of selected slot', (rawClipboard, expectedOrganSlot) => {
+    for (const selected of ['Head', 'Body', 'Arm', 'Leg', 'Weapon 1'] as const) {
+      setup('poe1');
+      state.build.tree.treeVersion = '3_30';
+      state.addItem.mockClear();
+      renderTab();
+      paperdoll().onSelectSlot(selected);
+      renderTab();
+      const textarea = elements().find(element => element.type === 'textarea')!;
+      (textarea.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: rawClipboard } });
+      renderTab();
+      const parse = elements().find(element => element.type === 'button' && element.props.children === t('en', 'items.parseAndEquip'))!;
+      click(parse);
+      expect(state.addItem).toHaveBeenCalledWith(
+        expect.objectContaining({ slotType: expectedOrganSlot }),
+        expectedOrganSlot,
+      );
+    }
   });
 
   it('finds the upstream Wicker Man spectre in all three languages', () => {

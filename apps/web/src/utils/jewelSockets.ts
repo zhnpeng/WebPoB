@@ -4,8 +4,9 @@ import {
   listPoE1JewelSocketEntries,
   type BuildJewelSocketEntry,
 } from './poe1/clusterSubgraphLayout';
-import { isPoE2JewelItem, listPoe2JewelSocketEntries } from './poe2/poe2JewelSockets';
+import { canSocketPoe2JewelInNode, isPoE2JewelItem, listPoe2JewelSocketEntries } from './poe2/poe2JewelSockets';
 
+export { canSocketPoe2JewelInNode };
 export type { BuildJewelSocketEntry };
 
 /**

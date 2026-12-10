@@ -43,7 +43,7 @@ import {
   isClusterJewelItem,
   parseClusterJewelVisualMeta,
 } from '../utils/poe1/clusterSubgraphLayout';
-import { isJewelItem, listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
+import { canSocketPoe2JewelInNode, isJewelItem, listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
 import { formatCatalystBadgeText, formatItemCatalystQualityLine } from '../utils/rareWorkbench';
 import {
   calculateBuildInWorker,
@@ -259,6 +259,7 @@ export function ItemsTab() {
       const isCluster = isClusterJewelItem(jewel);
       const reqSizeIdx = isCluster ? parseClusterJewelVisualMeta(jewel).sizeIndex : -1;
       const canFit = (entry: BuildJewelSocketEntry): boolean => {
+        if (build.game === 'poe2' && !canSocketPoe2JewelInNode(entry.nodeId, jewel, tree)) return false;
         if ('sinisterOnlyNonUnique' in entry && entry.sinisterOnlyNonUnique && jewel.rarity === 'UNIQUE') return false;
         if (reqSizeIdx < 0) return true;
         if (build.game !== 'poe1') return false;
@@ -277,7 +278,7 @@ export function ItemsTab() {
       }
       return jewelSocketEntries.find((e) => e.allocated && !e.item && canFit(e));
     },
-    [activeJewelEntry, jewelSocketEntries, build.game],
+    [activeJewelEntry, jewelSocketEntries, build.game, tree],
   );
 
   const resolveTargetEquipSlot = (
@@ -286,7 +287,7 @@ export function ItemsTab() {
     preferredSlot: EquipmentSlotId,
   ): EquipmentSlotId => {
     if (build.game === 'poe1' && itemSlotType !== 'Any' && POE1_WICKERMAN_SLOTS.includes(itemSlotType)) {
-      return POE1_WICKERMAN_SLOTS.includes(preferredSlot) ? preferredSlot : itemSlotType;
+      return itemSlotType;
     }
     if (itemSlotType === 'Any') return preferredSlot;
     if (itemSlotType === 'Weapon 1') {
@@ -442,7 +443,11 @@ export function ItemsTab() {
       });
   };
 
-  const sinisterSelected = build.game === 'poe2' && !!activeJewelEntry && 'sinisterOnlyNonUnique' in activeJewelEntry && Boolean(activeJewelEntry.sinisterOnlyNonUnique);
+  const sinisterSelected =
+    build.game === 'poe2' &&
+    !!activeJewelEntry &&
+    (('sinisterOnlyNonUnique' in activeJewelEntry && Boolean(activeJewelEntry.sinisterOnlyNonUnique)) ||
+      ('basicJewelOnly' in activeJewelEntry && Boolean(activeJewelEntry.basicJewelOnly)));
   const handleEquipUnique = (entry: CompactUniqueEntry, explicitSlot?: EquipmentSlotId, variantId?: string) => {
     const item = build.game === 'poe2' && entry.en === 'Split Personality' && !entry.variants?.length
       ? createPoe2SplitPersonalityItem((variantId ?? 'Warrior') as Poe2SplitPersonalityClassId)
@@ -1221,7 +1226,11 @@ export function ItemsTab() {
               </button>
             )}
           </div>
-          {activeJewelEntry && 'sinisterOnlyNonUnique' in activeJewelEntry && Boolean(activeJewelEntry.sinisterOnlyNonUnique) && <p role="status" className="text-xs text-amber-200">{uiText(locale, '恶劣插槽：仅限非传奇珠宝', 'Sinister socket: non-Unique jewels only', '惡劣插槽：僅限非傳奇珠寶')}</p>}
+          {activeJewelEntry && 'basicJewelOnly' in activeJewelEntry && Boolean(activeJewelEntry.basicJewelOnly) ? (
+            <p role="status" className="text-xs text-amber-200">{uiText(locale, '命匣插槽：仅限基础非传奇珠宝', 'Phylactery socket: basic non-Unique jewels only', '命匣插槽：僅限基礎非傳奇珠寶')}</p>
+          ) : (
+            activeJewelEntry && 'sinisterOnlyNonUnique' in activeJewelEntry && Boolean(activeJewelEntry.sinisterOnlyNonUnique) && <p role="status" className="text-xs text-amber-200">{uiText(locale, '恶劣插槽：仅限非传奇珠宝', 'Sinister socket: non-Unique jewels only', '惡劣插槽：僅限非傳奇珠寶')}</p>
+          )}
           {activeJewelEntry ? (
             <>
               <div className="flex flex-wrap items-center justify-between border-b border-[#252b3d] pb-2 mb-3 gap-2">
