@@ -186,7 +186,7 @@ describe('collectAllocatedAnointNodes', () => {
         weaponSet1NodeIds: [],
         weaponSet2NodeIds: [],
         masteryEffects: {},
-        socketedJewels: { 62152: 'mega-1' }, // Even in a Voices virtual socket!
+        socketedJewels: { 21984: 'mega-1' },
       },
     });
 
@@ -265,7 +265,13 @@ describe('resolveActiveSocketedJewels', () => {
   };
 
   it('preserves Voices Sinister sockets and historical sockets while excluding inactive Weapon Set sockets', () => {
-    const normalJewel = mkItem({ id: 'j1', name: 'Maelstrom Hope', baseName: 'Time-Lost Sapphire' });
+    const normalJewel = mkItem({
+      id: 'j1',
+      name: 'Voices',
+      baseName: 'Sapphire',
+      rarity: 'UNIQUE',
+      explicits: ['Allocates 3 Sinister Jewel sockets'],
+    });
     const voicesJewel = mkItem({ id: 'j2', name: 'Hypnotic Splinter', baseName: 'Sapphire' });
     const ws2Jewel = mkItem({ id: 'j3', name: 'Swap Jewel', baseName: 'Emerald' });
 
@@ -306,7 +312,7 @@ describe('computeJewelEffectScale & scaleStatLineNumeric', () => {
       'Adds 15 to 38 Fire Damage',
     );
     expect(scaleStatLineNumeric('+1.5% to Critical Hit Chance', 1.5)).toBe(
-      '+2.2% to Critical Hit Chance',
+      '+2.25% to Critical Hit Chance',
     );
   });
 
@@ -438,10 +444,9 @@ describe('evaluateRadiusAndDistanceJewels', () => {
     expect(tlLines).toContain('+2 to Intelligence');
     expect(tlLines).not.toContain('+2 to Dexterity');
 
-    // Against the Darkness Large (1560px): Notable A (500px) & Notable B (1400px) in radius
+    // Against the Darkness Small (1200px in PoE 2 0.5): Notable A (500px) in radius; Notable B (1400px) out
     const atdLines = res.addedStatLines.find((s) => s.source.includes('Against the Darkness'))!.lines;
     expect(atdLines).toEqual([
-      'Gain 4% of Damage as Extra Cold Damage',
       'Gain 4% of Damage as Extra Cold Damage',
     ]);
   });
@@ -630,13 +635,13 @@ describe('evaluateRadiusAndDistanceJewels', () => {
       smallsInRadius: 1, // Attribute travel node (11) excluded in PoE 2!
     });
     const directLines = directRes.addedStatLines.flatMap(s => s.lines);
-    // The Adorned +100% scales 10% -> 20% and 20% Notable Effect -> 40%; CalcSetup.lua:404-407 then scales
-    // the Notable grant by 1.4x: trunc(20 * 1.4) = 28% increased Critical Damage Bonus!
-    expect(directLines).toContain('28% increased Critical Damage Bonus');
+    // The Adorned +100% scales 10% -> 20%, while Time-Lost 20% Notable Effect is unscalable in PoB 2;
+    // CalcSetup.lua:404-407 then scales the Notable grant by 1.2x: trunc(20 * 1.2) = 24% increased Critical Damage Bonus!
+    expect(directLines).toContain('24% increased Critical Damage Bonus');
     expect(directLines).toContain('+4% to Fire Resistance');
-    // Notable Heartbreaking (25% Crit Damage Bonus, +10 Str) scaled by +40% (1.4x) -> delta +10% Crit, +4 Str
-    expect(directLines).toContain('10% increased Critical Damage Bonus');
-    expect(directLines).toContain('+4 to Strength');
+    // Notable Heartbreaking (25% Crit Damage Bonus, +10 Str) scaled by unscaled +20% (1.2x) -> delta +5% Crit, +2 Str
+    expect(directLines).toContain('5% increased Critical Damage Bonus');
+    expect(directLines).toContain('+2 to Strength');
 
     // Pre-scaled call (like engine.ts): MUST produce identical lines with ZERO double-scaling!
     const preScaled = scaleJewelModLines(timeLost, [timeLost, adorned], 'poe2');

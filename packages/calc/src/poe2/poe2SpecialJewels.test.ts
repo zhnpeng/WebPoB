@@ -74,7 +74,7 @@ describe('PoE 2 special jewel limits and radius contracts', () => {
     expect(fixture([item], nodes).radius().details[0]?.radiusPx).toBe(1680);
     expect(fixture([{ ...item, rarity: 'UNIQUE' }], nodes).radius().details[0]?.radiusPx).toBe(1200);
   });
-  it.each(['25% increased Effect of Small Passive Skills in Radius', 'Small Passive Skills in Radius have 25% increased Effect', 'Upgraded Small Passive Skills in Radius: 25% increased Effect'])('combines Hulking Form once with %s', effect => {
+  it.each(['25% increased Effect of Small Passive Skills in Radius', '范围内小型天赋效果提高 25%', 'Upgraded Small Passive Skills in Radius: 25% increased Effect'])('combines Hulking Form once with %s', effect => {
     const f = fixture([jewel('Time-Lost', [effect], { baseName: 'Time-Lost Ruby', rarity: 'RARE' })], [
       node(1, 100, { stats: ['+3 to maximum Life'] }), node(2, 10000, { kind: 'notable', stats: ['50% increased Effect of Small Passive Skills'] }),
     ]);
@@ -113,10 +113,10 @@ describe('The Adorned and socket effect scaling', () => {
   it('does not scale upgraded passive effect percentages', () => {
     expect(scaleStatLineNumeric('Upgraded Small Passive Skills in Radius: 25% increased Effect', 2)).toBe('Upgraded Small Passive Skills in Radius: 25% increased Effect');
   });
-  it.each(['UNIQUE', 'RARE', 'MAGIC'] as const)('restricts Crystalline Phylactery (%s) and doubles basic jewels', rarity => {
+  it.each(['UNIQUE', 'RARE', 'MAGIC'] as const)('restricts Crystalline Phylactery (%s) and doubles supported socket-effect basic jewels', rarity => {
     const f = fixture([jewel('Synthetic', ['+10 to maximum Life'], { rarity }), adorned]);
     const socket = f.tree.nodes[100]!;
-    delete f.tree.nodes[100]; f.tree.nodes[17788] = { ...socket, id: 17788, stats: ['100% increased Effect of bonuses gained from Socketed Jewel'] };
+    delete f.tree.nodes[100]; f.tree.nodes[17788] = { ...socket, id: 17788, stats: ['100% increased Effect of the Socketed Jewel'] };
     f.build.tree.socketedJewels![17788] = 'jewel-0'; delete f.build.tree.socketedJewels![100];
     f.active.delete(100); f.active.add(17788);
     f.build.tree.allocatedNodeIds = [...f.active];

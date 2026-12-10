@@ -12,7 +12,7 @@ const allowedTypes = ['BASE', 'INC', 'MORE', 'OVERRIDE', 'FLAG'];
 // scaled base. Their source buckets are still checked where they represent INC/MORE.
 const stagedTotals = new Set([
   'Critical Strike Chance', 'Critical Strike Multiplier', 'Conversion & Gain as Extra',
-  'Enemy Damage Taken', 'Double Damage Chance', 'Omniscience',
+  'Enemy Damage Taken', 'Double Damage Chance', 'Omniscience', 'ES Regen', 'ES Leech Rate',
 ]);
 
 function checkBuild(build: Build) {
