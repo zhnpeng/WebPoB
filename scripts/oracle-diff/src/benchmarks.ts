@@ -7648,6 +7648,7 @@ Block Chance: 26%
 Armour: 15
 Implicits: 0
 </Item><ItemSet id="1"><Slot name="Weapon 2" itemId="1"/></ItemSet></Items>
-<Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyDamageType" string="Spell"/><Input name="customMods" string="100% increased Block chance&#10;+10% to maximum Block Chance"/></ConfigSet></Config></PathOfBuilding2>`,
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyDamageType" string="Spell"/><Input name="customMods" string="100% increased Block chance
++10% to maximum Block Chance"/></ConfigSet></Config></PathOfBuilding2>`,
   },
 );
