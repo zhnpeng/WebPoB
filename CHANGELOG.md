@@ -1,3 +1,7 @@
+## v0.8.2 - 2026-12-11
+
+- Fix desktop click-to-unallocate and mobile detail-card unallocate UX for passive tree (Issue #18); expand PoE 2 1.0 passive, ascendancy, and keystone calculation coverage with upstream LuaJIT golden parity
+
 ## v0.8.1 - 2026-12-11
 
 - Add always-visible TopBar version and release notes indicator with unread badge and manual update check, and backfill v0.7.4-v0.8.1 trilingual changelogs
