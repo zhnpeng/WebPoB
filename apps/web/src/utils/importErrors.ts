@@ -27,9 +27,9 @@ export function formatRemoteImportError(err: unknown, locale: Locale): string {
   if (code === 'UPSTREAM_HTML') {
     return uiText(
       locale,
-      '该链接返回的是网页 HTML 而非原始 PoB 分享码。请直接粘贴 PoB 分享码，或使用支持的分享链接（pobb.in / maxroll.gg / WeGame）。',
-      'The URL returned an HTML webpage instead of a raw PoB share code. Please paste a raw PoB code or a supported share link (pobb.in / maxroll.gg / WeGame).',
-      '該連結回傳的是網頁 HTML 而非原始 PoB 分享碼。請直接貼上 PoB 分享碼，或使用支援的分享連結（pobb.in / maxroll.gg / WeGame）。',
+      '该链接返回的是网页 HTML 而非原始 PoB 分享码。请直接粘贴 PoB 分享码，或使用支持的分享链接（pobb.in / poe2db.tw / maxroll.gg / WeGame）。',
+      'The URL returned an HTML webpage instead of a raw PoB share code. Please paste a raw PoB code or a supported share link (pobb.in / poe2db.tw / maxroll.gg / WeGame).',
+      '該連結回傳的是網頁 HTML 而非原始 PoB 分享碼。請直接貼上 PoB 分享碼，或使用支援的分享連結（pobb.in / poe2db.tw / maxroll.gg / WeGame）。',
     );
   }
   return err instanceof Error ? err.message : String(err);

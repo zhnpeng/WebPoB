@@ -2360,8 +2360,11 @@ export function parsePoeNinjaCharacterUrl(inputUrl: string): PoeNinjaCharacterUr
   };
 }
 
+const POE2DB_SHARE_HOSTS = new Set(['poe2db.tw', 'www.poe2db.tw']);
+const POE2DB_RESERVED_IDS = new Set(['raw', 'api', 'gen', 'paste']);
+
 /**
- * Resolves `pob.codes`, `pobb.in`, `poe.ninja` (PoE 1 & PoE 2), `maxroll.gg` (PoE 1 & PoE 2), and `pastebin.com`
+ * Resolves `pob.codes`, `pobb.in`, `poe2db.tw`, `poe.ninja` (PoE 1 & PoE 2), `maxroll.gg` (PoE 1 & PoE 2), and `pastebin.com`
  * share URLs to their raw PoB code endpoints.
  */
 export function resolveShareUrl(inputUrl: string): string | null {
@@ -2377,6 +2380,13 @@ export function resolveShareUrl(inputUrl: string): string | null {
           ? /^\/b\/([A-Za-z0-9_-]+)(?:\/raw)?\/?$/
           : /^\/([A-Za-z0-9_-]+)(?:\/raw)?\/?$/);
       return match ? `https://api.pob.codes/${match[1]}/raw` : null;
+    }
+    if (POE2DB_SHARE_HOSTS.has(url.hostname)) {
+      if (url.protocol !== 'https:' || url.port || url.username || url.password) return null;
+      const match = url.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?pob\/([A-Za-z0-9_-]+)(?:\/raw)?\/?$/i);
+      const id = match?.[1];
+      if (!id || POE2DB_RESERVED_IDS.has(id.toLowerCase())) return null;
+      return `https://poe2db.tw/pob/${id}/raw`;
     }
   } catch {
     return null;
@@ -2453,7 +2463,7 @@ function looksLikeCloudflareChallengeHtml(text: string): boolean {
 }
 
 /**
- * Fetches a PoB code from a `pob.codes`, `pobb.in`, `poe.ninja`, `maxroll.gg`, or `pastebin.com` URL, optionally routing through
+ * Fetches a PoB code from a `pob.codes`, `pobb.in`, `poe2db.tw`, `poe.ninja`, `maxroll.gg`, or `pastebin.com` URL, optionally routing through
  * a lightweight CORS proxy (e.g. `https://proxy.example.workers.dev/?url=...`).
  */
 export async function fetchRemoteBuildCode(url: string, corsProxyBase?: string): Promise<string> {
@@ -2532,7 +2542,7 @@ export async function fetchRemoteBuildCode(url: string, corsProxyBase?: string):
       }
       throw new RemoteBuildFetchError(
         'UPSTREAM_HTML',
-        `The URL returned an HTML webpage instead of a raw PoB share code (${rawEndpoint}). Please paste a raw PoB code or a supported share link (pob.codes / pobb.in / poe.ninja/pob / maxroll.gg / WeGame).`,
+        `The URL returned an HTML webpage instead of a raw PoB share code (${rawEndpoint}). Please paste a raw PoB code or a supported share link (pob.codes / pobb.in / poe2db.tw / poe.ninja/pob / maxroll.gg / WeGame).`,
         { status: response.status, endpoint: rawEndpoint, sourceUrl: url },
       );
     }

@@ -4,6 +4,8 @@ const ALLOWED_GET_HOSTS = new Set([
   'api.pob.codes',
   'pobb.in',
   'www.pobb.in',
+  'poe2db.tw',
+  'www.poe2db.tw',
   'pastebin.com',
   'www.pastebin.com',
   'poe.ninja',

@@ -14,6 +14,7 @@ describe('Edge Function security boundaries', () => {
     expect(resolveSafeProxyContentType('application/xhtml+xml')).toBe('text/plain; charset=utf-8');
     expect(resolveSafeProxyContentType('application/json; charset=utf-8')).toBe('application/json; charset=utf-8');
     expect(resolveSafeProxyContentType('text/plain')).toBe('text/plain; charset=utf-8');
+    expect(resolveSafeProxyContentType('Content-type: text/plain')).toBe('text/plain; charset=utf-8');
   });
 
   it('rejects non-HTTPS schemes, custom ports, URL credentials, and unallowlisted hosts', async () => {
@@ -260,5 +261,95 @@ describe('Edge Function security boundaries', () => {
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(res.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
     expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+  });
+
+  it.each([
+    'https://poe2db.tw/pob/JsTnqkI30P/raw',
+    'https://www.poe2db.tw/pob/JsTnqkI30P/raw',
+  ])('allows poe2db.tw host %s in both Pages proxy and CORS worker and normalizes non-standard Content-Type', async (target) => {
+    vi.stubGlobal('caches', {});
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response('eNrtSyntheticPoe2dbCode', {
+          status: 200,
+          headers: { 'Content-Type': 'Content-type: text/plain' },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const req = new Request(`https://example.test/api/proxy?url=${encodeURIComponent(target)}`);
+    const pagesRes = await proxyOnRequest({ request: req });
+    expect(pagesRes.status).toBe(200);
+    expect(await pagesRes.text()).toBe('eNrtSyntheticPoe2dbCode');
+    expect(pagesRes.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+    expect(pagesRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(pagesRes.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
+
+    const workerRes = await corsWorker.fetch(req);
+    expect(workerRes.status).toBe(200);
+    expect(await workerRes.text()).toBe('eNrtSyntheticPoe2dbCode');
+    expect(workerRes.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+    expect(workerRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(workerRes.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, target, expect.objectContaining({ redirect: 'manual' }));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, target, expect.objectContaining({ redirect: 'manual' }));
+  });
+
+  it('blocks spoofed or unsafe poe2db.tw authorities in both Pages proxy and CORS worker without fetching', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('caches', {});
+
+    const forbidden = [
+      'https://poe2db.tw.evil.com/pob/JsTnqkI30P/raw',
+      'https://notpoe2db.tw/pob/JsTnqkI30P/raw',
+      'http://poe2db.tw/pob/JsTnqkI30P/raw',
+      'https://poe2db.tw:8443/pob/JsTnqkI30P/raw',
+      'https://user:secret@poe2db.tw/pob/JsTnqkI30P/raw',
+      'https://poe2db.tw@evil.example.test/pob/JsTnqkI30P/raw',
+    ];
+
+    for (const target of forbidden) {
+      const req = new Request(`https://example.test/api/proxy?url=${encodeURIComponent(target)}`);
+      expect((await proxyOnRequest({ request: req })).status, `pages:${target}`).toBe(403);
+      expect((await corsWorker.fetch(req)).status, `worker:${target}`).toBe(403);
+    }
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('allows poe2db.tw HTTPS redirect between allowlisted hosts and blocks redirect to unlisted host', async () => {
+    vi.stubGlobal('caches', {});
+    const canonical = 'https://poe2db.tw/pob/JsTnqkI30P/raw';
+    const wwwUrl = 'https://www.poe2db.tw/pob/JsTnqkI30P/raw';
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: canonical } }))
+      .mockResolvedValueOnce(new Response('eNrtRedirectedCode', { headers: { 'Content-Type': 'Content-type: text/plain' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: canonical } }))
+      .mockResolvedValueOnce(new Response('eNrtRedirectedCode', { headers: { 'Content-Type': 'Content-type: text/plain' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const req = new Request(`https://example.test/api/proxy?url=${encodeURIComponent(wwwUrl)}`);
+    const pagesRes = await proxyOnRequest({ request: req });
+    expect(pagesRes.status).toBe(200);
+    expect(await pagesRes.text()).toBe('eNrtRedirectedCode');
+    expect(pagesRes.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+
+    const workerRes = await corsWorker.fetch(req);
+    expect(workerRes.status).toBe(200);
+    expect(await workerRes.text()).toBe('eNrtRedirectedCode');
+    expect(workerRes.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+
+    fetchMock.mockReset();
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: 'https://unlisted.example.test/private' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: 'https://unlisted.example.test/private' } }));
+    const blockedReq = new Request(`https://example.test/api/proxy?url=${encodeURIComponent(canonical)}`);
+    expect((await proxyOnRequest({ request: blockedReq })).status).toBe(403);
+    expect((await corsWorker.fetch(blockedReq)).status).toBe(403);
   });
 });
