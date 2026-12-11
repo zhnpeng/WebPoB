@@ -300,6 +300,22 @@ describe('canvas allocation gestures and picker controls', () => {
       expect(afterUnalloc.weaponSet1NodeIds).not.toContain(4);
       expect(afterUnalloc.weaponSet2NodeIds).not.toContain(4);
     }
+    // Cross-paint-mode desktop plain left-click must also unallocate regular nodes rather than preserving or promoting them.
+    store.setState({ treePaintMode: 'shared' }); render();
+    mouse(4);
+    expect(store.getState().build.tree.allocatedNodeIds).toContain(4);
+    store.setState({ treePaintMode: 'set1' }); render();
+    mouse(4);
+    expect(store.getState().build.tree.allocatedNodeIds).not.toContain(4);
+    expect(store.getState().build.tree.weaponSet1NodeIds).not.toContain(4);
+
+    store.setState({ treePaintMode: 'set1' }); render();
+    mouse(4);
+    expect(store.getState().build.tree.weaponSet1NodeIds).toContain(4);
+    store.setState({ treePaintMode: 'shared' }); render();
+    mouse(4);
+    expect(store.getState().build.tree.allocatedNodeIds).not.toContain(4);
+    expect(store.getState().build.tree.weaponSet1NodeIds).not.toContain(4);
   });
 
   it('keeps allocated nodes on mobile taps, exposes inline choices, and closes details on explicit removal', () => {

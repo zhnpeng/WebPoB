@@ -7622,4 +7622,32 @@ Gain 12% of Damage as Extra Lightning Damage
 <Items activeItemSet="1"><ItemSet id="1"/></Items>
 <Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>`,
   },
+  {
+    id: 'poe1_inverted_enemy_res_cap_100',
+    title: 'PoE 1 — Inverted Negative Enemy Resistance Caps at 100% (Upstream bfee69d)',
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+<Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" slot="Body Armour" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyFireResist" number="-120"/><Input name="customMods" string="Hits have 50% chance to treat Enemy Monster Elemental Resistance values as inverted"/></ConfigSet></Config></PathOfBuilding>`,
+  },
+  {
+    id: 'poe2_passive_block_spell_hits_2609',
+    title: 'PoE 2 — Passive Block Applies to Blockable Spell Hits and Respects Cap (#2609)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="0" nodes="54447"/></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true"><Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" variantId="Spark" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">
+Rarity: NORMAL
+Splintered Tower Shield
+Block Chance: 26%
+Armour: 15
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 2" itemId="1"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyDamageType" string="Spell"/><Input name="customMods" string="100% increased Block chance&#10;+10% to maximum Block Chance"/></ConfigSet></Config></PathOfBuilding2>`,
+  },
 );
