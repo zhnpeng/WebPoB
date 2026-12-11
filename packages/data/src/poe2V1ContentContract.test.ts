@@ -67,11 +67,18 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
     expect(forge.levelScaling?.[12]?.attackDamageMultiplierPct).toBe(100);
     expect(forge.levelScaling?.[13]?.attackDamageMultiplierPct).toBe(106);
 
-    // Every new 1.0 attack gem with levelScaling must keep explicit am across every level in its curve
+    for (const lv1Name of ['Sword Slash', 'Dagger Stab', 'Chargedflame', 'Perfect Squall', "Viper's Bite"]) {
+      const gem = byEn.get(lv1Name)!;
+      expect(gem.levelScaling?.[1]?.attackDamageMultiplierPct, `${lv1Name} lv=1`).toBe(100);
+      expect(gem.levelScaling?.[2]?.attackDamageMultiplierPct, `${lv1Name} lv=2`).toBe(110);
+    }
+
+    // Every new 1.0 attack gem with levelScaling must start at level 1 and keep explicit am across 1..maxLv
     for (const compact of gemsPayload.gems.slice(986)) {
       if (compact.am == null || !compact.ls) continue;
       const levels = Object.keys(compact.ls).map(Number).sort((a, b) => a - b);
-      for (let lv = levels[0]!; lv <= levels[levels.length - 1]!; lv++) {
+      expect(levels[0], `${compact.id} must include level 1`).toBe(1);
+      for (let lv = 1; lv <= levels[levels.length - 1]!; lv++) {
         if (lv === 20) continue;
         expect(compact.ls[lv]?.am, `${compact.id} lv=${lv} missing explicit am`).toBeTypeOf('number');
       }
