@@ -963,12 +963,12 @@ describe('ascendancyMods', () => {
       expect(dbPf.sum('BASE', 'PoisonDoubleDamageChance')).toBe(20);
     });
 
-    it('exports complete metadata registry covering all 62 PoE 1 & PoE 2 ascendancy notables', () => {
+    it('exports complete metadata registry covering all 74 PoE 1 & PoE 2 ascendancy notables', () => {
       const poe1Count = SUPPORTED_ASCENDANCY_NOTABLES.filter((n) => n.game === 'poe1').length;
       const poe2Count = SUPPORTED_ASCENDANCY_NOTABLES.filter((n) => n.game === 'poe2').length;
       expect(poe1Count).toBe(36);
-      expect(poe2Count).toBe(27);
-      expect(SUPPORTED_ASCENDANCY_NOTABLES.length).toBe(63);
+      expect(poe2Count).toBe(38);
+      expect(SUPPORTED_ASCENDANCY_NOTABLES.length).toBe(74);
     });
 
     it('deduplicates Juggernaut Undeniable IAS, Inquisitor Augury of Penitence, and Assassin Deadly Infusion when node stats are parsed', () => {
