@@ -39,12 +39,13 @@ const tree: PassiveTreeData = {
     12: node(12, [], [11], 'jewel'),
     21: node(21, ['+22 to Strength'], [1, 22]),
     22: node(22, [], [21], 'jewel'),
-    31: node(31, ['+33 to Strength', '100% increased Damage'], [1, 32, 33, 34, 41]),
+    31: node(31, ['+33 to Strength', '100% increased Damage'], [1, 32, 33, 34, 41, 42]),
     32: node(32, [], [31], 'jewel'),
     33: node(33, ['100% increased Damage', '+50 to maximum Life'], [31]),
     34: node(34, ['You can wield Two-Handed Axes, Maces and Swords in one hand'], [31], 'keystone'),
     40: node(40, ['Grants Skill: Fireball'], [1]),
     41: node(41, ['Grants Skill: Fireball'], [31]),
+    42: node(42, ['100% increased Warcry Cooldown Recovery Rate'], [31]),
     90: node(90, ['+999 to Strength'], []),
   },
 };
@@ -341,13 +342,30 @@ describe('PoE 2 Weapon Set III mechanisms', () => {
     }
     expect(resolveEffectiveWeaponSetForSkill(b.skills[1], 1, 'poe2')).toBe(3);
     b.mainSkillGroupId = 'first';
-    expect(calculateBuild(withSet(b, 1)).offence.fullDps).toBeLessThan(own.offence.fullDps!);
-    // Without AdditionalWeaponSet while Set I is active, best-DPS picker stays within Sets I/II;
-    // with AdditionalWeaponSet unlocked, it promotes the stronger Set III group and set.
-    expect(pickBestDpsSkillAndWeaponSet(withSet(b, 1)).activeWeaponSet).toBe(1);
+    const firstOnlyOut = calculateBuild(withSet(b, 1));
+    expect(firstOnlyOut.offence.fullDps).toBeLessThan(own.offence.fullDps!);
+    // Without AdditionalWeaponSet while Set I is active, best-DPS picker MUST NOT pick locked Set III
+    // group ('third') or its DPS even under a Set I label (C1); with AdditionalWeaponSet unlocked, it promotes 'third' on Set 3.
+    const lockedPick = pickBestDpsSkillAndWeaponSet(withSet(b, 1));
+    expect(lockedPick.mainSkillGroupId).toBe('first');
+    expect(lockedPick.activeWeaponSet).toBe(1);
+    expect(lockedPick.totalDps).toBe(firstOnlyOut.offence.totalDps);
+    // Also reject a locked Set III item-slot group with weaponSets omitted.
+    const itemSlotLocked = withSet(b, 1);
+    itemSlotLocked.skills = [
+      group('first', 'synthetic_ws_attack', [1]),
+      { ...group('slot_third', 'synthetic_ws_attack'), weaponSets: undefined, slot: 'Weapon 1 Set 3' },
+    ];
+    const slotLockedPick = pickBestDpsSkillAndWeaponSet(itemSlotLocked);
+    expect(slotLockedPick.mainSkillGroupId).toBe('first');
+    expect(slotLockedPick.activeWeaponSet).toBe(1);
+    expect(slotLockedPick.totalDps).toBe(firstOnlyOut.offence.totalDps);
     const unlocked = withSet(b, 1);
     unlocked.config = { ...unlocked.config, customMods: `${unlocked.config.customMods}\nGain an additional Weapon Set` };
     expect(pickBestDpsSkillAndWeaponSet(unlocked)).toMatchObject({ mainSkillGroupId: 'third', activeWeaponSet: 3 });
+    expect(pickBestDpsSkillAndWeaponSet(unlocked).totalDps).toBe(own.offence.totalDps);
+    // Explicitly active Set III remains eligible even without AdditionalWeaponSet.
+    expect(pickBestDpsSkillAndWeaponSet(b)).toMatchObject({ mainSkillGroupId: 'third', activeWeaponSet: 3 });
     // Item source slots also isolate groups whose saved set checkboxes are absent.
     const firstOnly = calculateBuild(withSet(b, 1)).offence.fullDps;
     b.skills[1]!.weaponSets = undefined;
@@ -403,29 +421,117 @@ describe('PoE 2 Weapon Set III mechanisms', () => {
     expect(pickBestDpsSkillAndWeaponSet(b).activeWeaponSet).not.toBe(3);
   });
 
-  it('respects two-set skill masks ([1,2], [1,3], [2,3]) without calculating on an excluded weapon set', () => {
+  it('respects all three two-set skill masks ([1,2], [1,3], [2,3]) in resolver and live offence', () => {
     expect(resolveEffectiveWeaponSetForSkill(group('s', 'poe2_spark', [1, 2]), 3, 'poe2')).toBe(1);
     expect(resolveEffectiveWeaponSetForSkill(group('s', 'poe2_spark', [1, 3]), 2, 'poe2')).toBe(1);
     expect(resolveEffectiveWeaponSetForSkill(group('s', 'poe2_spark', [2, 3]), 1, 'poe2')).toBe(2);
     expect(resolveEffectiveWeaponSetForSkill(group('s', 'poe2_spark', [2, 3]), 3, 'poe2')).toBe(3);
 
-    const b = buildFor(3);
-    b.config.customMods = 'Gain an additional Weapon Set';
-    const set1Wand = weapon('w1', 10);
-    set1Wand.weaponStats!.weaponType = 'Wand';
-    set1Wand.baseName = 'Withered Wand';
-    const set3Wand = weapon('w3', 10);
-    set3Wand.weaponStats!.weaponType = 'Wand';
-    set3Wand.baseName = 'Withered Wand';
-    set3Wand.explicits = ['100% increased Spell Damage'];
-    equip(b, 1, set1Wand);
-    equip(b, 3, set3Wand);
-    b.skills = [group('spark', 'poe2_spark', [1, 2])];
-    const maskedOut = calculateBuild(b);
-    const set1Baseline = calculateBuild(withSet(b, 1));
-    expect(maskedOut.offence.totalDps).toBe(set1Baseline.offence.totalDps);
-    const set3Allowed = calculateBuild({ ...b, skills: [group('spark', 'poe2_spark', [1, 2, 3])] });
-    expect(set3Allowed.offence.totalDps).toBeGreaterThan(maskedOut.offence.totalDps);
+    const makeWand = (id: string, incSpellPct: number): Item => {
+      const w = weapon(id, 10);
+      w.weaponStats!.weaponType = 'Wand';
+      w.baseName = 'Withered Wand';
+      w.explicits = incSpellPct > 0 ? [`${incSpellPct}% increased Spell Damage`] : [];
+      return w;
+    };
+
+    const cases: Array<{ mask: WeaponSetId[]; activeSet: WeaponSetId; expectedFallback: WeaponSetId }> = [
+      { mask: [1, 2], activeSet: 3, expectedFallback: 1 },
+      { mask: [1, 3], activeSet: 2, expectedFallback: 1 },
+      { mask: [2, 3], activeSet: 1, expectedFallback: 2 },
+    ];
+    for (const { mask, activeSet, expectedFallback } of cases) {
+      const b = buildFor(activeSet);
+      b.config.customMods = 'Gain an additional Weapon Set';
+      for (const setId of ALL_WEAPON_SETS) {
+        // Put the big Spell Damage bonus ONLY on the excluded activeSet to prove it never leaks.
+        equip(b, setId, makeWand(`w_${setId}`, setId === activeSet ? 150 : setId * 10));
+      }
+      b.skills = [group('spark', 'poe2_spark', mask)];
+      const maskedOut = calculateBuild(b);
+      const fallbackBaseline = calculateBuild({ ...withSet(b, expectedFallback), skills: [group('spark', 'poe2_spark', [expectedFallback])] });
+      const activeControl = calculateBuild({ ...b, skills: [group('spark', 'poe2_spark', [1, 2, 3])] });
+      expect(maskedOut.offence.totalDps).toBe(fallbackBaseline.offence.totalDps);
+      expect(activeControl.offence.totalDps).toBeGreaterThan(maskedOut.offence.totalDps);
+    }
+  });
+
+  it('gates Ferocious Roar automatic Set III Talisman & warcry passive selection behind AdditionalWeaponSet (C2)', () => {
+    const b = buildFor(1);
+    const mace = weapon('m1', 100);
+    mace.weaponStats!.weaponType = 'Mace';
+    mace.weaponStats!.attacksPerSecond = 2.0;
+    mace.baseName = 'Wooden Club';
+    const talisman = weapon('t3', 50);
+    talisman.weaponStats!.weaponType = 'Talisman';
+    talisman.baseName = 'Ashbark Talisman';
+    equip(b, 1, mace);
+    equip(b, 3, talisman);
+    b.tree.weaponSet3NodeIds = [31, 42];
+    b.config.enemyIsBoss = 'Pinnacle';
+    b.skills = [
+      group('main', 'poe2_boneshatter', [1]),
+      {
+        id: 'cry',
+        label: 'Infernal Cry',
+        enabled: true,
+        gems: [
+          { instanceId: 'ic', gemId: 'poe2_infernallcry', level: 20, quality: 0, enabled: true },
+          { instanceId: 'roar', gemId: 'poe2_ferociousroar', level: 20, quality: 20, enabled: true },
+        ],
+      },
+    ];
+    b.mainSkillGroupId = 'main';
+    // Strip stored Set III Talisman + Set III warcry node to establish pure Set I control.
+    const stripped = buildFor(1);
+    equip(stripped, 1, mace);
+    stripped.config.enemyIsBoss = 'Pinnacle';
+    stripped.skills = b.skills;
+    stripped.mainSkillGroupId = 'main';
+
+    // Without AdditionalWeaponSet, stored Set III Talisman & warcry passive must NOT be selected by Ferocious Roar.
+    const lockedOut = calculateBuild(b);
+    const strippedOut = calculateBuild(stripped);
+    expect(lockedOut.offence.totalDps).toBe(strippedOut.offence.totalDps);
+
+    // Once Gain an additional Weapon Set is granted, Ferocious Roar admits the Set III Talisman
+    // (+40% CDR from Q20 Roar quality) AND Set III exclusive Warcry CDR passive (node 42).
+    const unlockedNoWarcryPassive = {
+      ...b,
+      tree: { ...b.tree, weaponSet3NodeIds: [31] },
+      config: { ...b.config, customMods: `${b.config.customMods}\nGain an additional Weapon Set` },
+    };
+    const unlockedWithWarcryPassive = {
+      ...b,
+      config: { ...b.config, customMods: `${b.config.customMods}\nGain an additional Weapon Set` },
+    };
+    const unlockedNoNodeOut = calculateBuild(unlockedNoWarcryPassive);
+    const unlockedFullOut = calculateBuild(unlockedWithWarcryPassive);
+    expect(unlockedNoNodeOut.offence.totalDps).toBeGreaterThan(lockedOut.offence.totalDps);
+    expect(unlockedFullOut.offence.totalDps).toBeGreaterThan(unlockedNoNodeOut.offence.totalDps);
+
+    // Locked [3] or [3, 2] Infernal Cry masks (without Ferocious Roar) must also isolate Set III warcry passives.
+    const lockedMask32 = {
+      ...b,
+      skills: [
+        group('main', 'poe2_boneshatter', [1]),
+        {
+          id: 'cry_locked_3',
+          label: 'Locked Set III Cry',
+          enabled: true,
+          weaponSets: [3] as (1 | 2 | 3)[],
+          gems: [{ instanceId: 'ic0', gemId: 'poe2_infernallcry', level: 20, quality: 0, enabled: true }],
+        },
+        {
+          id: 'cry_32',
+          label: 'Cry 3/2',
+          enabled: true,
+          weaponSets: [3, 2] as (1 | 2 | 3)[],
+          gems: [{ instanceId: 'ic2', gemId: 'poe2_infernallcry', level: 20, quality: 0, enabled: true }],
+        },
+      ],
+    };
+    expect(calculateBuild(lockedMask32).offence.totalDps).toBe(strippedOut.offence.totalDps);
   });
 
   it('reserves Spirit only in Set III and resolves its item-granted off-hand requirements', () => {

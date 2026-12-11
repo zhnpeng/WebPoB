@@ -1,4 +1,4 @@
-import type { Build, CalcOutput, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
+import { getWeaponSetForSlot, type Build, type CalcOutput, type GameId, type GemDefinition, type LocalizedText, type SkillGroup, type WeaponSetId } from '@webpob/core';
 import { getGemById } from '@webpob/data';
 import { calculateBuild } from './engine.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
@@ -73,16 +73,28 @@ function hasSecondWeaponSet(build: Build): boolean {
   );
 }
 
-function allowedWeaponSetsForGroup(group: SkillGroup, availableSets: WeaponSetId[]): WeaponSetId[] {
-  if (group.weaponSets && group.weaponSets.length > 0) {
-    const filtered = availableSets.filter((ws) => group.weaponSets!.includes(ws));
-    if (filtered.length > 0) return filtered;
+function allowedWeaponSetsForGroup(
+  group: SkillGroup,
+  availableSets: WeaponSetId[],
+  unlockedSets: readonly WeaponSetId[],
+  game: GameId,
+): WeaponSetId[] {
+  if (game === 'poe2') {
+    const slotSet = getWeaponSetForSlot(group.slot);
+    if (slotSet !== null) {
+      return unlockedSets.includes(slotSet) ? [slotSet] : [];
+    }
+    if (group.weaponSets && group.weaponSets.length > 0) {
+      const fromAvailable = availableSets.filter((ws) => group.weaponSets!.includes(ws));
+      if (fromAvailable.length > 0) return fromAvailable;
+      return unlockedSets.filter((ws) => group.weaponSets!.includes(ws));
+    }
   }
   return availableSets;
 }
 
 /**
- * Evaluates real damage-dealing active skill groups across available Weapon Sets (WS1 / WS2)
+ * Evaluates real damage-dealing active skill groups across available Weapon Sets (WS1 / WS2 / unlocked WS3)
  * using the live calculation engine, filtering out utility/aura/curse/mark/buff skills,
  * and returns the highest-DPS `(mainSkillGroupId, activeWeaponSet)` combination.
  */
@@ -91,6 +103,9 @@ export function pickBestDpsSkillAndWeaponSet(build: Build): BestDpsSkillSelectio
   const availableSets: WeaponSetId[] = hasSecondWeaponSet(build) ? [1, 2] : [1];
   const thirdSetUnlocked =
     build.game === 'poe2' && (build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build));
+  const unlockedSets: WeaponSetId[] = build.game === 'poe2'
+    ? (thirdSetUnlocked ? [1, 2, 3] : [1, 2])
+    : availableSets;
   if (
     thirdSetUnlocked &&
     (build.activeWeaponSet === 3 ||
@@ -129,7 +144,7 @@ export function pickBestDpsSkillAndWeaponSet(build: Build): BestDpsSkillSelectio
     } | null = null;
 
     for (const { group } of candidates) {
-      const setsToTest = allowedWeaponSetsForGroup(group, availableSets);
+      const setsToTest = allowedWeaponSetsForGroup(group, availableSets, unlockedSets, build.game);
       const enabledGems = group.gems.filter((g) => g.enabled).length;
       for (const ws of setsToTest) {
         const isBaseline =

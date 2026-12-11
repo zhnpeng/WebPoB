@@ -6,7 +6,7 @@ import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
 import {
   type EquipmentSlotId,
-  hasThirdWeaponSetState,
+  getWeaponSetForSlot,
   getWeaponSetNodeIds,
   isSlotActiveForWeaponSet,
   ALL_WEAPON_SETS,
@@ -26,6 +26,7 @@ import { computeSmallPassiveEffectMultiplier, scaleSmallPassiveMods } from './as
 import { getActiveWeapons, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { addDamagePacket, convertDamage, DMG_BIT } from './damageConversion.js';
 import { resolveGemBonuses } from './gemBonus.js';
+import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import {
@@ -931,9 +932,20 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     !effectiveSkillTypeSet.has('otherthingusesskill') &&
     activeNameLower !== 'mace strike';
   if (isPoe2ExertableMelee) {
-    let infernalCryGem: { def: GemDefinition; level: number; quality: number; extraCdr: number; cdrMore: number; weaponSet?: WeaponSetId } | undefined;
+    let infernalCryGem: { def: GemDefinition; level: number; quality: number; extraCdr: number; cdrMore: number; weaponSet: WeaponSetId } | undefined;
+    const thirdSetAllowed = build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build);
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
+      const grpSlotSet = getWeaponSetForSlot(grp.slot);
+      const validCrySets: WeaponSetId[] | null =
+        grpSlotSet !== null
+          ? (grpSlotSet !== 3 || thirdSetAllowed ? [grpSlotSet] : [])
+          : grp.weaponSets && grp.weaponSets.length > 0
+            ? grp.weaponSets.filter((s) => s !== 3 || thirdSetAllowed)
+            : null;
+      if (validCrySets && validCrySets.length === 0) {
+        continue;
+      }
       const icInst = grp.gems.find((g) => {
         if (!g.enabled) return false;
         const d = getGemById('poe2', g.gemId);
@@ -945,9 +957,9 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         let cdrMore = 1;
         const gemBonus = resolveGemBonuses(icDef, baseBuses.playerDb, []);
         const roar = grp.gems.find((gem) => gem.enabled && gem.gemId === 'poe2_ferociousroar');
-        const roarWeaponSet = roar ? [build.activeWeaponSet, ...ALL_WEAPON_SETS.filter(set => set !== build.activeWeaponSet && (set !== 3 || hasThirdWeaponSetState(build)))]
+        const roarWeaponSet = roar ? [build.activeWeaponSet, ...ALL_WEAPON_SETS.filter(set => set !== build.activeWeaponSet && (set !== 3 || thirdSetAllowed))]
           .find((set) => {
-            if (grp.weaponSets?.length && !grp.weaponSets.includes(set)) return false;
+            if (validCrySets && !validCrySets.includes(set)) return false;
             const item = getActiveWeapons({ ...build, activeWeaponSet: set }).main;
             return /\btalisman\b/i.test(item?.baseName ?? '');
           }) : undefined;
@@ -966,7 +978,12 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
             if (mod.type === 'MORE') cdrMore *= 1 + mod.value / 100;
           }
         }
-        infernalCryGem = { def: icDef, level: icInst.level + gemBonus.levelBonus, quality: icInst.quality + gemBonus.qualityBonus, extraCdr, cdrMore, weaponSet: roarWeaponSet };
+        const resolvedCryWeaponSet: WeaponSetId =
+          roarWeaponSet ??
+          (validCrySets
+            ? (validCrySets.includes(build.activeWeaponSet) ? build.activeWeaponSet : validCrySets[0]!)
+            : build.activeWeaponSet);
+        infernalCryGem = { def: icDef, level: icInst.level + gemBonus.levelBonus, quality: icInst.quality + gemBonus.qualityBonus, extraCdr, cdrMore, weaponSet: resolvedCryWeaponSet };
         break;
       }
     }
@@ -1026,14 +1043,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         return passiveDb;
       };
       const activePassives = passiveDbForSet(build.activeWeaponSet);
-      // SkillsTab:GetSocketGroupWeaponSet uses the active weapon set for a
-      // group enabled in both sets, or its explicitly selected set otherwise.
-      const cryWeaponSets = build.skills.find((grp) => grp.enabled && grp.gems.some(
-        (gem) => gem.enabled && gem.gemId === infernalCryGem!.def.id))?.weaponSets;
-      const cryWeaponSet = infernalCryGem.weaponSet ?? (
-        cryWeaponSets?.includes(build.activeWeaponSet) || !cryWeaponSets?.length
-          ? build.activeWeaponSet : cryWeaponSets[0]!
-      );
+      // SkillsTab:GetSocketGroupWeaponSet uses the matched group's resolved weapon set.
+      const cryWeaponSet = infernalCryGem.weaponSet;
       const passives = passiveDbForSet(cryWeaponSet);
       const warcrySpdInc = cryDb.sum('INC', speedStats, 0, warcryKeywords) -
         activePassives.sum('INC', speedStats, 0, warcryKeywords) + passives.sum('INC', speedStats, 0, warcryKeywords);
