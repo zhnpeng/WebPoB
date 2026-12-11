@@ -415,6 +415,8 @@ export interface GemDefinition {
   >;
   /** Whether stats apply globally (auras/buffs) vs only to the skill group. */
   isAuraOrBuff?: boolean;
+  /** True for internal engine/meta support records kept for codec/calc lookup but hidden from public gem pickers. */
+  internalOnly?: boolean;
   /**
    * PoE 2 1.0 dynamic damage-tag inheritance: when true on a support gem,
    * its damage/hit modifiers dynamically inherit the supported active skill's
