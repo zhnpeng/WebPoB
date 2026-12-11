@@ -34,6 +34,7 @@ export function registerOracleData() {
   const dataDir = path.join(rootDir, 'apps/web/public/data');
   const poe1Tree = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-tree-3_30.json'), 'utf-8')) as CompactTreePayload;
   const poe2Tree = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-tree-0_5.json'), 'utf-8')) as CompactTreePayload;
+  const poe2TreeV1 = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-tree-1_0.json'), 'utf-8')) as CompactTreePayload;
   const poe1Gems = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf-8')) as CompactGemsPayload;
   const poe2Gems = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf-8')) as CompactGemsPayload;
   const poe1Bases = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-bases.json'), 'utf-8')) as CompactBaseItemsPayload;
@@ -42,6 +43,7 @@ export function registerOracleData() {
   const poe2Runes = JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-runes.json'), 'utf-8')) as unknown;
   registerTreeData(hydrateCompactTree(poe1Tree));
   registerTreeData(hydrateCompactTree(poe2Tree));
+  registerTreeData(hydrateCompactTree(poe2TreeV1));
   registerGemsData('poe1', poe1Gems);
   registerGemsData('poe2', poe2Gems);
   registerBaseItems(poe1Bases);

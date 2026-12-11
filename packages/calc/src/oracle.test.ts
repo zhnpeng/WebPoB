@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { getGemById } from '@webpob/data';
+import { getGemById, getTreeForGame } from '@webpob/data';
 import { ModFlag, type CalcOutput, type GameId } from '@webpob/core';
 import { xmlToBuild } from '@webpob/codec';
 import { calculateBuild, runCalcDefence, runCalcSetup } from './index.js';
@@ -196,6 +196,9 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
   for (const snap of snapshots) {
     it(`matches official PoB oracle [${snap.id}] (${snap.title})`, () => {
       const build = xmlToBuild(snap.xml);
+      if (snap.game === 'poe2' && build.tree.treeVersion === '1_0') {
+        expect(getTreeForGame('poe2', build.tree.treeVersion).version).toBe('1_0');
+      }
       const out = calculateBuild(build);
       const o = snap.oracle;
       if (isPoe2PreOracleTransition({ game: snap.game,
