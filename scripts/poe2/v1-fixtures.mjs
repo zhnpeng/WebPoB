@@ -46,16 +46,13 @@ Passives in radius of Conduit can be Allocated without being connected to your t
 </Item><Slot name="Ring 1" itemId="1"/></Items>`);
 }
 
-/** Self-contained Manifold Master fixture: each set has a distinct sword. */
+/** Self-contained Manifold Master fixture: each set has a distinct sword in authentic PoB2 XML format. */
 export function weaponSet3FixtureXml() {
-  const sword = (id, name, damage, strength) => `<Item id="${id}">Rarity: Rare
+  const sword = (id, name, minAdd, maxAdd, strength) => `<Item id="${id}">Rarity: RARE
 ${name}
 Kopis
---------
-Physical Damage: ${damage}
-Critical Hit Chance: 8.00%
-Attacks per Second: 1.40
---------
+Implicits: 0
+Adds ${minAdd} to ${maxAdd} Physical Damage
 +${strength} to Strength
 </Item>`;
   return `<PathOfBuilding2>
@@ -64,17 +61,20 @@ Attacks per Second: 1.40
       <WeaponSet1 nodes=""/><WeaponSet2 nodes=""/><WeaponSet3 nodes="59915"/>
     </Spec></Tree>
     <Skills>
-      <Skill enabled="true" mainActiveSkill="1" label="Set III Sword" set1="false" set2="false" set3="true">
+      <Skill enabled="true" mainActiveSkill="1" label="Main Sword" set1="true" set2="true" set3="true">
         <Gem nameSpec="Sword Slash" level="1" quality="0" enabled="true"/>
       </Skill>
-      <Skill enabled="true" mainActiveSkill="1" label="Set I Sword" set1="true" set2="false" set3="false">
+      <Skill enabled="true" mainActiveSkill="1" label="Set III Exclusive" set1="false" set2="false" set3="true">
+        <Gem nameSpec="Sword Slash" level="1" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" label="Set I Exclusive" set1="true" set2="false" set3="false">
         <Gem nameSpec="Sword Slash" level="1" quality="0" enabled="true"/>
       </Skill>
     </Skills>
     <Items activeItemSet="1" weaponSet="3">
-      ${sword(1, 'First Control', '10-20', 10)}
-      ${sword(2, 'Second Control', '30-50', 30)}
-      ${sword(3, 'Third Control', '100-150', 80)}
+      ${sword(1, 'First Control', 10, 20, 10)}
+      ${sword(2, 'Second Control', 35, 55, 30)}
+      ${sword(3, 'Third Control', 90, 140, 80)}
       <ItemSet id="1" weaponSet="3">
         <Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 1 Swap" itemId="2"/><Slot name="Weapon 1 Set 3" itemId="3"/>
       </ItemSet>
