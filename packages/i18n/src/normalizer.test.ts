@@ -793,4 +793,35 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
       expect(normalizeStatLineToEn(localized, 'poe2')).toBe(changed);
     }
   });
+
+  it('honors official per-game Traditional Chinese wording when game is specified without breaking 2-arg callers', () => {
+    const poe1Cases: ReadonlyArray<readonly [string, string]> = [
+      ['230% increased Armour', '增加 230% 護甲'],
+      ['15% increased Mana Regeneration Rate', '增加 15% 魔力恢復率'],
+      ['10% increased Cast Speed', '增加 10% 施放速度'],
+      ['30% increased Totem Placement speed', '增加 30% 圖騰放置速度'],
+    ];
+    for (const [en, expectedTw] of poe1Cases) {
+      const localized = localizeStatLine(en, 'zh-TW', 'poe1');
+      expect(localized).toBe(expectedTw);
+      expect(normalizeStatLineToEn(localized)).toBe(en);
+    }
+
+    const poe2Cases: ReadonlyArray<readonly [string, string]> = [
+      ['+151 to Armour', '+151 護甲值'],
+      ['+72 to Evasion Rating', '+72 閃避值'],
+      ['+16% to all Elemental Resistances', '+16% 全元素抗性'],
+      ['-15% to all Elemental Resistances', '-15% 全元素抗性'],
+      ['Minions deal 21% increased Damage', '增加 21% 召喚物造成的傷害'],
+      ['+13 to Strength and Dexterity', '+13 點力量與敏捷'],
+    ];
+    for (const [en, expectedTw] of poe2Cases) {
+      const localized = localizeStatLine(en, 'zh-TW', 'poe2');
+      expect(localized).toBe(expectedTw);
+      expect(normalizeStatLineToPoe2En(localized, { item: true, target: 'import' })).toBe(en);
+    }
+
+    // Preserve legacy 2-argument caller behavior
+    expect(localizeStatLine('+10% to all Elemental Resistances', 'zh-TW').replace(/\s/g, '')).toBe('+10%全部元素抗性');
+  });
 });
