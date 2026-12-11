@@ -477,14 +477,21 @@ export function parseCharacterJsonToBuild(params: {
   }
 
   const startNodeId = tree.classStartNodeIds[classId] ?? Object.values(tree.classStartNodeIds)[0]!;
-  const hashSet = new Set([
-    startNodeId,
-    ...parsedHashes,
-    ...parsedHashesEx,
+  const wsExclusive = new Set([
     ...weaponSet1NodeIds,
     ...weaponSet2NodeIds,
     ...weaponSet3NodeIds,
   ]);
+  const hashSet = new Set([
+    startNodeId,
+    ...parsedHashes,
+    ...parsedHashesEx,
+  ]);
+  for (const wsId of wsExclusive) {
+    if (wsId !== startNodeId) {
+      hashSet.delete(wsId);
+    }
+  }
   const rawMasteries = oauthCharacter?.passives?.mastery_effects;
   const masteryEffects = rawMasteries && typeof rawMasteries === 'object'
     ? parseMasteryEffectsAttr(Object.entries(rawMasteries)

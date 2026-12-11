@@ -508,15 +508,16 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                   <span className="text-zinc-400">{t(locale, 'topbar.weaponSet')}</span>
                   <div className="flex items-center gap-1 bg-[#0a0c12] p-0.5 rounded border border-[#252b3d]">
                     {(hasThirdWeaponSetState(build) ? [1, 2, 3] as const : [1, 2] as const).map(ws => (
-                    <button key={ws} type="button" data-testid={`mobile-weapon-set-${ws}`}
+                      <button key={ws} type="button" data-testid={`mobile-weapon-set-${ws}`}
                       aria-pressed={build.activeWeaponSet === ws}
+                      aria-label={`${t(locale, 'topbar.weaponSet')} ${getWeaponSetRomanLabel(ws)}`}
                       onClick={() => setBuildMeta({ activeWeaponSet: ws })}
                       className={`px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${build.activeWeaponSet === ws
                         ? ws === 1 ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
                           : ws === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
                             : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
                         : 'text-zinc-400 hover:text-emerald-200'}`}>
-                      Set {getWeaponSetRomanLabel(ws)}
+                      {uiText(locale, '武器组', 'Set', '武器組')} {getWeaponSetRomanLabel(ws)}
                     </button>
                   ))}
                   </div>
@@ -795,13 +796,15 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             {(hasThirdWeaponSetState(build) ? [1, 2, 3] as const : [1, 2] as const).map(ws => (
               <button key={ws} type="button" data-testid={`topbar-weapon-set-${ws}`}
                 aria-pressed={build.activeWeaponSet === ws}
+                aria-label={`${t(locale, 'topbar.weaponSet')} ${getWeaponSetRomanLabel(ws)}`}
+                title={`${t(locale, 'topbar.weaponSet')} ${getWeaponSetRomanLabel(ws)}`}
                 onClick={() => setBuildMeta({ activeWeaponSet: ws })}
                 className={`px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${build.activeWeaponSet === ws
                   ? ws === 1 ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
                     : ws === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
                       : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
                   : 'text-zinc-400 hover:text-emerald-200'}`}>
-                Set {getWeaponSetRomanLabel(ws)}
+                {getWeaponSetRomanLabel(ws)}
               </button>
             ))}
           </div>

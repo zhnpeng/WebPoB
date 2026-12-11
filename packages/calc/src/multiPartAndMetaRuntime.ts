@@ -2081,8 +2081,9 @@ export function evaluatePersistentBuffAndStanceSkills(
 // ============================================================================
 
 /**
- * Resolves the effective PoE 2 weapon set from an item slot or an exclusive set
- * binding, otherwise returning `defaultWeaponSet`.
+ * Resolves the effective PoE 2 weapon set from an item slot or an explicit
+ * weapon-set mask (mirroring upstream PoB2 `GetSocketGroupWeaponSet`):
+ * keeps `defaultWeaponSet` only when allowed, otherwise falls back to the first allowed set.
  */
 export function resolveEffectiveWeaponSetForSkill(
   mainGroup: SkillGroup | undefined,
@@ -2097,11 +2098,16 @@ export function resolveEffectiveWeaponSetForSkill(
   if (!mainGroup.weaponSets || mainGroup.weaponSets.length === 0) {
     return defaultWeaponSet;
   }
-  const uniqueSets = Array.from(new Set(mainGroup.weaponSets));
-  if (uniqueSets.length === 1) {
-    return uniqueSets[0]!;
+  const uniqueSets = Array.from(new Set(mainGroup.weaponSets)).filter(
+    (s): s is WeaponSetId => s === 1 || s === 2 || s === 3,
+  );
+  if (uniqueSets.length === 0) {
+    return defaultWeaponSet;
   }
-  return defaultWeaponSet;
+  if (uniqueSets.includes(defaultWeaponSet)) {
+    return defaultWeaponSet;
+  }
+  return uniqueSets[0]!;
 }
 
 export interface SquireSupportBridgeResult {

@@ -93,8 +93,42 @@ describe('native Set III store transitions', () => {
     expect(store.getState().build.tree.weaponSet3NodeIds).toEqual([]);
   });
 
-  it('falls back to shared painting when the only Set III unlock disappears', () => {
+  it('falls back to shared painting on unlock removal, undo/redo, and guarded setTreePaintMode', () => {
     store.getState().unallocatePassiveNode(50042);
+    expect(store.getState().treePaintMode).toBe('shared');
+    // Setting set3 while no third-set state exists must be rejected back to shared.
+    store.getState().setTreePaintMode('set3');
+    expect(store.getState().treePaintMode).toBe('shared');
+
+    // Undo/Redo history transition: add custom-mod unlock, select set3, then undo back to 2-set state.
+    const twoSet = fixture(false);
+    store.setState({ build: twoSet, past: [], future: [], treePaintMode: 'shared' });
+    store.getState().updateConfig({ customMods: 'Gain an additional Weapon Set' });
+    store.getState().setTreePaintMode('set3');
+    expect(store.getState().treePaintMode).toBe('set3');
+    store.getState().undo();
+    expect(store.getState().treePaintMode).toBe('shared');
+    // Clicking node 3 after undo must allocate shared, NOT create Set III allocations.
+    store.getState().togglePassiveNode(3);
+    expect(store.getState().build.tree.weaponSet3NodeIds).toEqual([]);
+    expect(store.getState().build.tree.allocatedNodeIds).toContain(3);
+
+    // Redo back to an unlock-free build must also drop set3 paint mode.
+    const withUnlock = fixture(true);
+    const withoutUnlock = fixture(false);
+    store.setState({ build: withUnlock, past: [], future: [withoutUnlock], treePaintMode: 'set3' });
+    store.getState().redo();
+    expect(store.getState().treePaintMode).toBe('shared');
+
+    // Shortcut sequence (Ctrl+Shift+Click on sole unlock node 50042): switching temporarily to set1,
+    // toggling 50042 off, then attempting to restore previousMode='set3' must fall back to 'shared'.
+    const soleUnlock = fixture(true);
+    store.setState({ build: soleUnlock, past: [], future: [], treePaintMode: 'set3' });
+    const previousMode = store.getState().treePaintMode;
+    store.getState().setTreePaintMode('set1');
+    store.getState().togglePassiveNode(50042);
+    store.getState().setTreePaintMode(previousMode);
+    expect(store.getState().build.tree.allocatedNodeIds).not.toContain(50042);
     expect(store.getState().treePaintMode).toBe('shared');
   });
 
@@ -185,10 +219,16 @@ describe('Set III SSR controls and labels', () => {
       expect(skills.includes('data-testid="skill-weapon-set-3-skill"')).toBe(third);
       expect(doll.includes('data-testid="paperdoll-weapon-set-3"')).toBe(third);
       expect(stats.includes('III:1/')).toBe(third);
-      expect(top).toContain('Set I');
-      expect(top).toContain('Set II');
+      // Desktop topbar buttons use locale-neutral Roman numerals (never hardcoded English 'Set ' in zh-CN/zh-TW).
+      expect(top).toContain('data-testid="topbar-weapon-set-1"');
+      expect(top).toContain('data-testid="topbar-weapon-set-2"');
+      if (locale !== 'en') {
+        expect(top).not.toContain('>Set I<');
+        expect(top).not.toContain('>Set II<');
+        expect(top).not.toContain('>Set III<');
+      }
       if (third) {
-        expect(top).toContain('Set III');
+        expect(top).toContain('>III<');
         expect(doll).toContain('data-testid="paperdoll-slot-Weapon 1 Set 3"');
         expect(doll).toContain('data-testid="paperdoll-slot-Weapon 2 Set 3"');
         expect(doll).toContain(locale === 'en' ? 'Weapon Set 3 (Main)' : locale === 'zh-CN' ? '武器组 3 主手' : '武器組 3 主手');

@@ -68,7 +68,7 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
         ascendancyId: 'Stormweaver',
         level: 86,
         tree: {
-          allocatedNodeIds: expect.arrayContaining([51000, 51001, 51002, 51003, 26725]),
+          allocatedNodeIds: expect.arrayContaining([51000, 51001, 26725]),
           weaponSet1NodeIds: [51002],
           weaponSet2NodeIds: [51003],
           weaponSet3NodeIds: [51004],
@@ -90,6 +90,9 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
           'Charm 6': 'ggg_charm-six',
         },
       });
+      expect(build.tree.allocatedNodeIds).not.toContain(51002);
+      expect(build.tree.allocatedNodeIds).not.toContain(51003);
+      expect(build.tree.allocatedNodeIds).not.toContain(51004);
       expect(build.items.ggg_wand?.baseName).toBe('Attuned Wand');
       expect(build.items['ggg_ring-three']?.baseName).toBe('Breach Ring');
       expect(build.items['ggg_jewel-zero']?.explicits).toEqual([
