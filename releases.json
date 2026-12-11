@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.8.1",
+      "tag": "v0.8.1",
+      "commit": "2bf606f",
+      "deploymentId": "a9b5195d-cb57-40a9-8c6a-73bd5655ffbb",
+      "previewUrl": "https://a9b5195d.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add always-visible TopBar version and release notes indicator with unread badge and manual update check, and backfill v0.7.4-v0.8.1 trilingual changelogs",
+      "status": "active",
+      "deployedAt": "2026-12-11T03:47:21.171Z"
+    },
+    {
       "version": "0.8.0",
       "tag": "v0.8.0",
       "commit": "459c787",
@@ -11,7 +22,7 @@
       "previewUrl": "https://bb594ffe.webpob.pages.dev",
       "branch": "main",
       "notes": "Launch PoE 2 1.0 official passive skill tree (4,982 nodes, 61 jewel sockets, 38 keystones, Duelist/Shadow 4 new ascendancies with official portraits and 1.0 node sprites), add desktop/mobile passive tree version switcher (v1.0/v0.5) with full 0_5 build backward compatibility, expand PoE 2 to 6 charm slots, add pob.codes sharing and PoE 2 1.0 combat/keystone mechanics (Embrace the Night, Arcane Archery, Critical Weakness, Withered, Fully Broken Armour, Poison 3s, independent Life/ES recharge, dynamic supports, and stances).",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-11T02:07:05.793Z"
     },
     {
@@ -564,5 +575,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-11T02:07:05.793Z"
+  "updatedAt": "2026-12-11T03:47:21.171Z"
 }
