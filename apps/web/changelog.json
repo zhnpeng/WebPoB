@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.2",
+    "date": "2026-12-11",
+    "notes": {
+      "zh-CN": [
+        "【PoE 2 1.0 原版技能与装备图标全量补齐】新增 +354 颗 1.0 新主动/精魂/辅助宝石原版图标（全部 862 颗可雕刻技能宝石 100% 实图上屏，告别单字色块），同步补齐剑、匕首与全部 22 种陷阱底材原版装备图标并完整保留既有历史底材与暗金图标",
+        "【1.0 天赋/技能/符文深度三语修复】补齐全部 89 个职业差异天赋节点（决斗者/暗影/女巫/德鲁伊/女猎手）的官中/繁中名称与词缀并剔除全局护甲/闪避的「该装备的」误标；格式化 38 条 `@` 技能数值行、补全连锁反应/回旋之刃漏译词缀、升级 40 颗中性辅助至 10 职业、隐藏 12 条内部辅助标识、补齐 4 个技能标签并隔离 9 条 1.0 涂油配方不污染 0.5 历史树",
+        "【繁中动态切换与检索修复】修复简→繁动态切换后天赋树/暗金/技能/涂油/珠宝孔检索缓存不刷新问题，补全全部 76 枚传承符文官中/繁中名称与暗金搜词，支持命令面板繁体检索（如「天賦樹」），并修复繁体底材与同名暗金（禁忌凝视/沙瀑面纱、死亡之聲+華麗護手）反查与集市链接精确映射"
+      ],
+      "zh-TW": [
+        "【PoE 2 1.0 原版技能與裝備圖示全量補齊】新增 +354 顆 1.0 新主動／精魂／輔助寶石原版圖示（全部 862 顆可雕刻技能寶石 100% 實圖顯示，告別單字色塊），同步補齊劍、匕首與全部 22 種陷阱基底原版裝備圖示並完整保留既有基底與傳奇圖示",
+        "【1.0 天賦／技能／符文深度三語修復】補齊全部 89 個職業差異天賦節點（決鬥者／暗影刺客／女巫／德魯伊／女獵手）的簡／繁名稱與詞綴；格式化 38 條 `@` 技能數值行、補全連鎖反應／迴旋之刃漏譯詞綴、修正 2 個輔助羅馬階數與永久咒術能量球敘述、升級 40 顆中性輔助至 10 職業、隱藏 12 條內部輔助識別碼、補齊 4 個技能標籤並隔離 9 條 1.0 塗油配方不污染 0.5 歷史樹",
+        "【繁中動態切換與檢索修復】修復簡→繁動態切換後天賦樹／傳奇／技能／塗油／珠寶孔檢索快取未刷新問題，補全全部 76 枚傳承符文簡／繁名稱與傳奇搜詞，支援指令面板繁體檢索（如「天賦樹」），並修復繁體基底與同名傳奇（禁忌凝視／沙瀑面紗、死亡之聲＋華麗護手）反查與市集連結精確對應"
+      ],
+      "en": [
+        "PoE 2 1.0 Gem & Base Icon Overhaul: added +354 official 1.0 Active/Spirit/Support gem icons (100% coverage across all 862 cuttable gems, eliminating letter placeholders) plus Sword, Dagger, and all 22 Trap base item icons while preserving all existing historical base and unique artwork",
+        "PoE 2 1.0 Localization & Data Polish: added official CN/TW names and stats for all 89 class-dependent passive variants (Duelist/Shadow/Witch/Druid/Huntress), formatted all 38 raw `@` gem stat lines, restored missing CN/TW stats on Chain Reaction / Whirling Blades, upgraded 40 neutral supports to all 10 classes, hid 12 internal engine support records from public pickers, localized 4 missing gem tags, fixed Abiding Hex charge wording & 2 TW support tiers, and isolated 9 new 1.0 anoint recipes from historical 0.5 trees",
+        "Dynamic Locale Switching, Search & Reverse Lookup: invalidated memoized tree/unique/gem/anoint/jewel-socket views on async zh-TW overlay completion, localized and indexed all 76 Legacy runes (0 Latin leaks even pre-overlay), enabled Traditional Chinese Command Palette search, and fixed TW/CN base/unique reverse lookup & Trade URL disambiguation"
+      ]
+    }
+  },
+  {
     "version": "0.9.1",
     "date": "2026-12-11",
     "notes": {
