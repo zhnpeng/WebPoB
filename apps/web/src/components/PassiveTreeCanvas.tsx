@@ -2761,7 +2761,8 @@ export function PassiveTreeCanvas() {
       openJewelSocketModal(cn.id);
       return;
     }
-    if (!cn.allocated || !isMobileViewport) togglePassiveNode(cn.id);
+    if (!cn.allocated) togglePassiveNode(cn.id);
+    else if (!isMobileViewport) unallocatePassiveNode(cn.id);
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -2914,8 +2915,10 @@ export function PassiveTreeCanvas() {
           if (!isAllocated) togglePassiveNode(clickedId);
           const afterTree = useWebPobStore.getState().build.tree;
           if (!isMobileViewport && (afterTree.allocatedNodeIds.includes(clickedId) || afterTree.weaponSet1NodeIds.includes(clickedId) || afterTree.weaponSet2NodeIds.includes(clickedId))) setAttrModalNodeId(clickedId);
-        } else if (!isAllocated || !isMobileViewport) {
+        } else if (!isAllocated) {
           togglePassiveNode(clickedId);
+        } else if (!isMobileViewport) {
+          unallocatePassiveNode(clickedId);
         }
       }
     }
