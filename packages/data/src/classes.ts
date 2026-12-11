@@ -183,6 +183,28 @@ export const POE2_CLASSES: CharacterClassDef[] = [
       { id: 'Shaman', name: { en: 'Shaman', zh: '萨满' }, summary: { en: 'Totems, storm fury & shapeshift', zh: '图腾、风暴之怒与变形' } },
     ],
   },
+  {
+    id: 'Duelist',
+    name: { en: 'Duelist', zh: '决斗者' },
+    baseStr: 11,
+    baseDex: 11,
+    baseInt: 7,
+    ascendancies: [
+      { id: 'Master at Arms', name: { en: 'Master at Arms', zh: '武器大师' }, summary: { en: 'Cross-weapon mastery & weapon-swap stances', zh: '跨武器专精与武器切换姿态' } },
+      { id: 'Knight', name: { en: 'Knight', zh: '骑士' }, summary: { en: 'Squire companion, banners, valour & glory', zh: '侍从同伴、军旗、勇武与荣耀' } },
+    ],
+  },
+  {
+    id: 'Shadow',
+    name: { en: 'Shadow', zh: '暗影刺客' },
+    baseStr: 7,
+    baseDex: 11,
+    baseInt: 11,
+    ascendancies: [
+      { id: 'Assassin', name: { en: 'Assassin', zh: '刺客' }, summary: { en: 'Stealth burst, critical strikes & poison', zh: '潜行爆发、暴击与中毒' } },
+      { id: 'Infiltrator', name: { en: 'Infiltrator', zh: '潜入者' }, summary: { en: 'Chain-detonating traps & tactical positioning', zh: '连锁引爆陷阱与战术机动' } },
+    ],
+  },
 ];
 
 /**

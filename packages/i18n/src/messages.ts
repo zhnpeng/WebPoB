@@ -2,6 +2,8 @@ import type { EquipmentSlotId, Locale } from '@webpob/core';
 
 export const UI_MESSAGES = {
   en: {
+    treeVersion: 'Tree version',
+    switchTreeVersion: 'Switch tree version',
     'timeless.jewel.festeringVengeance': "Festering Vengeance",
     'timeless.jewel.extinguishingGrasp': "Extinguishing Grasp",
     'timeless.jewel.balefulDominion': "Baleful Dominion",
@@ -272,6 +274,8 @@ export const UI_MESSAGES = {
     'notes.placeholder': 'Write leveling notes, gear progression, regex filters, or bossing tips...',
   },
   'zh-CN': {
+    treeVersion: '天赋树版本',
+    switchTreeVersion: '切换天赋树版本',
     'timeless.jewel.festeringVengeance': "溃烂复仇",
     'timeless.jewel.extinguishingGrasp': "熄灭之握",
     'timeless.jewel.balefulDominion': "噩兆统御",
@@ -541,6 +545,8 @@ export const UI_MESSAGES = {
     'notes.placeholder': '记录开荒思路、装备迭代路线、正则过滤词条或打宝/攻坚要点...',
   },
   'zh-TW': {
+    treeVersion: '天賦樹版本',
+    switchTreeVersion: '切換天賦樹版本',
     'timeless.jewel.festeringVengeance': "潰爛複仇",
     'timeless.jewel.extinguishingGrasp': "熄滅之握",
     'timeless.jewel.balefulDominion': "噩兆統御",

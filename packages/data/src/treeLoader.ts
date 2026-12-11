@@ -181,7 +181,7 @@ const getClassesFallback = (game: GameId): CharacterClassDef[] => getClassesForG
 
 export const OFFICIAL_TREE_FILES: Record<GameId, string> = {
   poe1: 'poe1-tree-3_30.json',
-  poe2: 'poe2-tree-0_5.json',
+  poe2: 'poe2-tree-1_0.json',
 };
 
 export const OFFICIAL_CLASSES_FILES: Record<GameId, string> = {
@@ -214,6 +214,20 @@ export {
 
 const normalizeVersionKey = (version?: string): string =>
   String(version ?? '').trim().toLowerCase().replace(/^v/, '').replace(/[.-]/g, '_');
+
+/** Lists manifest tree versions in descending numeric semantic-version order. */
+export function getAvailableTreeVersions(game: GameId, manifest?: DataManifest | null): string[] {
+  const trees = (manifest ?? getDataManifest())?.games?.[game]?.trees;
+  return Object.keys(trees ?? {}).sort((a, b) => {
+    const left = normalizeVersionKey(a).split('_').map(Number);
+    const right = normalizeVersionKey(b).split('_').map(Number);
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      const difference = (right[i] ?? 0) - (left[i] ?? 0);
+      if (difference) return difference;
+    }
+    return b.localeCompare(a);
+  });
+}
 
 export const OFFICIAL_GEMS_FILES: Record<GameId, string> = {
   poe1: 'poe1-gems.json',
