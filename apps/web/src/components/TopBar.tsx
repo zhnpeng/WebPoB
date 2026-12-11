@@ -1,12 +1,13 @@
 import { Suspense, useMemo, useState } from 'react';
 import { Check, ChevronDown, Download, FileText, FolderOpen, Globe, Image as ImageIcon, Link2, Menu, MessageSquarePlus, PlusCircle, Redo2, RotateCcw, Search, Sparkles, Swords, Undo2, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
-import { getAvailableBloodlinesForTree, getClassesForGame, getTreeForGame, type BloodlineAscendancyDef } from '@webpob/data';
+import { getAvailableBloodlinesForTree, getClassesForGame, getTreeForGame } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { useAppUpdateChecker } from '../utils/updateChecker';
 import { GitHubStarButton } from './GitHubStarButton';
+import { TopBarSelect, type TopBarSelectOption } from './TopBarSelect';
 
 const BuildLibraryModal = lazyWithRetry(() =>
   import('./BuildLibraryModal').then((m) => ({ default: m.BuildLibraryModal })),
@@ -88,8 +89,45 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     () => availableBloodlines.filter((b) => b.group === 'wildwood'),
     [availableBloodlines],
   );
-  const bloodlineLabel = (b: BloodlineAscendancyDef) =>
-    locale === 'zh-TW' ? b.nameZhTw : localizeText(b.name, locale);
+  const classOptions = useMemo<TopBarSelectOption[]>(
+    () =>
+      classes.map((c) => ({
+        value: c.id,
+        label: localizeText(c.name, locale),
+        sublabel: c.ascendancies.map((a) => localizeText(a.name, locale)).join(' · '),
+      })),
+    [classes, locale],
+  );
+  const ascendancyOptions = useMemo<TopBarSelectOption[]>(
+    () => [
+      { value: '', label: t(locale, 'topbar.none') },
+      ...currentClass.ascendancies.map((a) => ({
+        value: a.id,
+        label: localizeText(a.name, locale),
+      })),
+    ],
+    [currentClass, locale],
+  );
+  const bloodlineOptions = useMemo<TopBarSelectOption[]>(() => {
+    const items: TopBarSelectOption[] = [{ value: '', label: t(locale, 'topbar.none') }];
+    const bloodlineGroup = uiText(locale, '血脉升华', 'Bloodlines', '血脈昇華');
+    const wildwoodGroup = uiText(locale, '荒林次升华', 'Wildwood', '荒林次昇華');
+    for (const b of activeBloodlines) {
+      items.push({
+        value: b.id,
+        label: locale === 'zh-TW' ? b.nameZhTw : localizeText(b.name, locale),
+        group: bloodlineGroup,
+      });
+    }
+    for (const b of wildwoodBloodlines) {
+      items.push({
+        value: b.id,
+        label: locale === 'zh-TW' ? b.nameZhTw : localizeText(b.name, locale),
+        group: wildwoodGroup,
+      });
+    }
+    return items;
+  }, [activeBloodlines, wildwoodBloodlines, locale]);
 
   const handleCopyShareUrl = async () => {
     try {
@@ -337,31 +375,28 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 aria-label="Build Name"
               />
               <div className="grid grid-cols-12 gap-1.5">
-                <select
+                <TopBarSelect
+                  testId="mobile-class-select"
+                  ariaLabel={t(locale, 'topbar.class')}
                   value={build.classId}
-                  onChange={(e) => setBuildMeta({ classId: e.target.value })}
-                  className="col-span-5 pob-input rounded px-2 py-1.5 text-xs"
-                  aria-label={t(locale, 'topbar.class')}
-                >
-                  {classes.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {localizeText(c.name, locale)}
-                    </option>
-                  ))}
-                </select>
-                <select
+                  options={classOptions}
+                  onChange={(classId) => setBuildMeta({ classId })}
+                  fullWidth
+                  containerClassName="col-span-5 min-w-0"
+                  buttonClassName="px-2 py-1.5 text-xs"
+                  menuMinWidth={240}
+                />
+                <TopBarSelect
+                  testId="mobile-ascendancy-select"
+                  ariaLabel={t(locale, 'topbar.ascendancy')}
                   value={build.ascendancyId}
-                  onChange={(e) => setBuildMeta({ ascendancyId: e.target.value })}
-                  className="col-span-5 pob-input rounded px-2 py-1.5 text-xs"
-                  aria-label={t(locale, 'topbar.ascendancy')}
-                >
-                  <option value="">{t(locale, 'topbar.none')}</option>
-                  {currentClass.ascendancies.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {localizeText(a.name, locale)}
-                    </option>
-                  ))}
-                </select>
+                  options={ascendancyOptions}
+                  onChange={(ascendancyId) => setBuildMeta({ ascendancyId })}
+                  fullWidth
+                  containerClassName="col-span-5 min-w-0"
+                  buttonClassName="px-2 py-1.5 text-xs"
+                  menuMinWidth={176}
+                />
                 <input
                   type="number"
                   min={1}
@@ -376,38 +411,22 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               </div>
 
               {build.game === 'poe1' && availableBloodlines.length > 0 && (
-                <div className="flex items-center gap-2 pt-0.5 text-xs">
-                  <span className="text-rose-300/90 shrink-0">{t(locale, 'topbar.bloodline')}</span>
-                  <select
-                    data-testid="mobile-bloodline-ascendancy-select"
-                    value={build.secondaryAscendancyId ?? ''}
-                    onChange={(e) => setBuildMeta({ secondaryAscendancyId: e.target.value })}
-                    className={`flex-1 min-w-0 pob-input rounded px-2 py-1.5 text-xs ${
-                      build.secondaryAscendancyId ? 'border-rose-500/50 text-rose-200' : ''
-                    }`}
-                    aria-label={t(locale, 'topbar.bloodline')}
-                  >
-                    <option value="">{t(locale, 'topbar.none')}</option>
-                    {activeBloodlines.length > 0 && (
-                      <optgroup label={uiText(locale, '血脉升华', 'Bloodlines', '血脈昇華')}>
-                        {activeBloodlines.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {bloodlineLabel(b)}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {wildwoodBloodlines.length > 0 && (
-                      <optgroup label={uiText(locale, '荒林次升华', 'Wildwood', '荒林次昇華')}>
-                        {wildwoodBloodlines.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {bloodlineLabel(b)}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                </div>
+                <TopBarSelect
+                  testId="mobile-bloodline-ascendancy-select"
+                  ariaLabel={t(locale, 'topbar.bloodline')}
+                  prefixLabel={t(locale, 'topbar.bloodline')}
+                  prefixClassName="text-rose-300/90 hover:text-rose-200"
+                  value={build.secondaryAscendancyId ?? ''}
+                  options={bloodlineOptions}
+                  onChange={(secondaryAscendancyId) => setBuildMeta({ secondaryAscendancyId })}
+                  fullWidth
+                  accent="rose"
+                  containerClassName="flex items-center gap-2 pt-0.5 text-xs w-full"
+                  buttonClassName={`px-2 py-1.5 text-xs ${
+                    build.secondaryAscendancyId ? 'border-rose-500/50 text-rose-200' : ''
+                  }`}
+                  menuMinWidth={224}
+                />
               )}
 
               {build.game === 'poe2' && (
@@ -619,74 +638,43 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           aria-label="Build Name"
         />
 
-        <div className="flex items-center gap-1 text-xs shrink-0 whitespace-nowrap">
-          <span className="text-zinc-400 shrink-0">{t(locale, 'topbar.class')}</span>
-          <select
-            data-testid="topbar-class-select"
-            value={build.classId}
-            onChange={(e) => setBuildMeta({ classId: e.target.value })}
-            className="pob-input rounded px-1.5 2xl:px-2 py-1 text-xs shrink-0"
-            aria-label={t(locale, 'topbar.class')}
-          >
-            {classes.map((c) => (
-              <option key={c.id} value={c.id}>
-                {localizeText(c.name, locale)}
-              </option>
-            ))}
-          </select>
-        </div>
+        <TopBarSelect
+          testId="topbar-class-select"
+          ariaLabel={t(locale, 'topbar.class')}
+          prefixLabel={t(locale, 'topbar.class')}
+          value={build.classId}
+          options={classOptions}
+          onChange={(classId) => setBuildMeta({ classId })}
+          buttonClassName="px-1.5 2xl:px-2 py-1 text-xs shrink-0"
+          menuMinWidth={248}
+        />
 
-        <div className="flex items-center gap-1 text-xs shrink-0 whitespace-nowrap">
-          <span className="text-zinc-400 shrink-0">{t(locale, 'topbar.ascendancy')}</span>
-          <select
-            data-testid="topbar-ascendancy-select"
-            value={build.ascendancyId}
-            onChange={(e) => setBuildMeta({ ascendancyId: e.target.value })}
-            className="pob-input rounded px-1.5 2xl:px-2 py-1 text-xs shrink-0"
-            aria-label={t(locale, 'topbar.ascendancy')}
-          >
-            <option value="">{t(locale, 'topbar.none')}</option>
-            {currentClass.ascendancies.map((a) => (
-              <option key={a.id} value={a.id}>
-                {localizeText(a.name, locale)}
-              </option>
-            ))}
-          </select>
-        </div>
+        <TopBarSelect
+          testId="topbar-ascendancy-select"
+          ariaLabel={t(locale, 'topbar.ascendancy')}
+          prefixLabel={t(locale, 'topbar.ascendancy')}
+          value={build.ascendancyId}
+          options={ascendancyOptions}
+          onChange={(ascendancyId) => setBuildMeta({ ascendancyId })}
+          buttonClassName="px-1.5 2xl:px-2 py-1 text-xs shrink-0"
+          menuMinWidth={176}
+        />
 
         {build.game === 'poe1' && availableBloodlines.length > 0 && (
-          <div className="flex items-center gap-1 text-xs shrink-0 whitespace-nowrap">
-            <span className="text-rose-300/90 shrink-0">{t(locale, 'topbar.bloodline')}</span>
-            <select
-              data-testid="bloodline-ascendancy-select"
-              value={build.secondaryAscendancyId ?? ''}
-              onChange={(e) => setBuildMeta({ secondaryAscendancyId: e.target.value })}
-              className={`pob-input rounded px-1.5 2xl:px-2 py-1 text-xs shrink-0 max-w-[108px] 2xl:max-w-[132px] ${
-                build.secondaryAscendancyId ? 'border-rose-500/50 text-rose-200' : ''
-              }`}
-              aria-label={t(locale, 'topbar.bloodline')}
-            >
-              <option value="">{t(locale, 'topbar.none')}</option>
-              {activeBloodlines.length > 0 && (
-                <optgroup label={uiText(locale, '血脉升华', 'Bloodlines', '血脈昇華')}>
-                  {activeBloodlines.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {bloodlineLabel(b)}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {wildwoodBloodlines.length > 0 && (
-                <optgroup label={uiText(locale, '荒林次升华', 'Wildwood', '荒林次昇華')}>
-                  {wildwoodBloodlines.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {bloodlineLabel(b)}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-          </div>
+          <TopBarSelect
+            testId="bloodline-ascendancy-select"
+            ariaLabel={t(locale, 'topbar.bloodline')}
+            prefixLabel={t(locale, 'topbar.bloodline')}
+            prefixClassName="text-rose-300/90 hover:text-rose-200"
+            value={build.secondaryAscendancyId ?? ''}
+            options={bloodlineOptions}
+            onChange={(secondaryAscendancyId) => setBuildMeta({ secondaryAscendancyId })}
+            accent="rose"
+            buttonClassName={`px-1.5 2xl:px-2 py-1 text-xs shrink-0 max-w-[108px] 2xl:max-w-[132px] ${
+              build.secondaryAscendancyId ? 'border-rose-500/50 text-rose-200' : ''
+            }`}
+            menuMinWidth={224}
+          />
         )}
 
         <div className="flex items-center gap-1 text-xs shrink-0 whitespace-nowrap">
