@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build, GameId, PassiveNode, PassiveTreeData } from '@webpob/core';
 import { createEmptyBuild, registerTreeData } from '@webpob/data';
 import { createEmptyCalcOutput } from '../emptyCalcOutput';
+import { computeMainTreeCenterCamera, computeAllocatedCamera } from '../treeCameraFocus';
+import { collectCanonicalSpecNodeSet, computeTreeSpecNodeDiff } from '../treeSpecCompare';
 import { buildSameNameNodeIndex, getSameNameSiblingIds, resolveClickTreePaintMode } from './poe2TreeInteractions';
 
 // Exercise the actual canvas event handlers with the real store, without browser effects.
@@ -95,7 +97,7 @@ describe('same-name passive node highlighting', () => {
 });
 
 describe('PoE 2 click paint mode shortcut', () => {
-  const paintModes = ['shared', 'ws1', 'ws2'] as const;
+  const paintModes = ['shared', 'ws1', 'ws2', 'ws3'] as const;
   const modifiers = [
     { label: 'Ctrl+Shift', ctrlKey: true, metaKey: false, shiftKey: true },
     { label: 'Cmd+Shift', ctrlKey: false, metaKey: true, shiftKey: true },
@@ -105,12 +107,12 @@ describe('PoE 2 click paint mode shortcut', () => {
     { label: 'plain click', ctrlKey: false, metaKey: false, shiftKey: false },
   ];
   for (const game of ['poe1', 'poe2'] as const) {
-    for (const activeWeaponSet of [1, 2] as const) {
+    for (const activeWeaponSet of [1, 2, 3] as const) {
       for (const currentPaintMode of paintModes) {
         it.each(modifiers)(`${game}, active set ${activeWeaponSet}, ${currentPaintMode}: $label`, modifiers => {
           const ctrlOrMetaKey = modifiers.ctrlKey || modifiers.metaKey;
           const expected = game === 'poe2' && ctrlOrMetaKey && modifiers.shiftKey
-            ? activeWeaponSet === 2 ? 'ws2' : 'ws1'
+            ? activeWeaponSet === 3 ? 'ws3' : activeWeaponSet === 2 ? 'ws2' : 'ws1'
             : currentPaintMode;
           expect(resolveClickTreePaintMode({ game, currentPaintMode, activeWeaponSet, ctrlOrMetaKey, shiftKey: modifiers.shiftKey })).toBe(expected);
         });
@@ -177,6 +179,19 @@ describe('canvas weapon-set shortcut integration', () => {
     }
   }
 
+  it.each(['ctrlKey', 'metaKey'] as const)('passes active Set III through the canvas %s+Shift shortcut and restores paint mode', key => {
+    const modes: string[] = [];
+    store.setState({ build: { ...store.getState().build, activeWeaponSet: 3 }, treePaintMode: 'set2',
+      togglePassiveNode: vi.fn(() => { modes.push(store.getState().treePaintMode); }) });
+    click(2, { [key]: true, shiftKey: true });
+    expect(modes).toEqual(['set3']);
+    expect(store.getState().treePaintMode).toBe('set2');
+    store.setState({ treePaintMode: 'set3' });
+    click(2);
+    expect(modes).toEqual(['set3', 'set3']);
+    expect(store.getState().treePaintMode).toBe('set3');
+  });
+
   it.each(['poe1', 'poe2'] as const)('preserves plain clicks and Ctrl unallocation in %s', game => {
     seed(game);
     click(2);
@@ -199,5 +214,35 @@ describe('canvas weapon-set shortcut integration', () => {
     store.setState({ treePaintMode: 'set2', togglePassiveNode: () => { throw new Error('Synthetic allocation failure'); } });
     expect(() => click(2, { ctrlKey: true, shiftKey: true })).toThrow('Synthetic allocation failure');
     expect(store.getState().treePaintMode).toBe('set2');
+  });
+});
+
+describe('Set III camera and spec comparisons', () => {
+  it('frames Set III-only allocations while preserving PoE 1 camera behavior', () => {
+    const tree = makeTree();
+    tree.nodes[2] = makeNode(2, 'Set III', { x: 1200, y: 600 });
+    const params = { tree, game: 'poe2' as const, classId: 'Duelist', allocatedNodeIds: [], weaponSet3NodeIds: [2], isOfficialFull: false };
+    expect(computeMainTreeCenterCamera(params)).toEqual({ x: -744, y: -372, zoom: 0.62 });
+    const frame = computeAllocatedCamera({ ...params, visibleNodeMap: new Map([[2, tree.nodes[2]!]]),
+      bloodlineAllocatedCount: 0, viewportWidth: 1000, viewportHeight: 600 });
+    expect(frame).not.toBeNull();
+    expect(frame!.x).toBe(-1200 * frame!.zoom);
+    expect(frame!.y).toBe(-600 * frame!.zoom);
+    expect(computeAllocatedCamera({ ...params, game: 'poe1', visibleNodeMap: new Map(),
+      bloodlineAllocatedCount: 0, viewportWidth: 1000, viewportHeight: 600 })).toBeNull();
+  });
+  it('counts Set III canonical additions, removals and reassignment independently', () => {
+    const tree = makeTree();
+    tree.nodes[30] = makeNode(30, 'Shadow', { shadowOfNodeId: 2 });
+    const base = createEmptyBuild('poe2').tree;
+    const before = { ...base, allocatedNodeIds: [1], weaponSet1NodeIds: [], weaponSet2NodeIds: [3], weaponSet3NodeIds: [30] };
+    const after = { ...before, weaponSet2NodeIds: [], weaponSet3NodeIds: [2, 3, 4] };
+    expect([...collectCanonicalSpecNodeSet(before, tree)].sort()).toEqual([1, 2, 3]);
+    const diff = computeTreeSpecNodeDiff(after, before, tree);
+    expect([...diff.added]).toEqual([4]);
+    expect(diff.removed.size).toBe(0);
+    expect(diff.ws2ChangedCount).toBe(1);
+    expect(diff.ws3ChangedCount).toBe(2);
+    expect(computeTreeSpecNodeDiff(base, before, tree).ws3ChangedCount).toBe(1);
   });
 });

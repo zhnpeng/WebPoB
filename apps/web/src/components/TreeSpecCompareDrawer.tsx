@@ -68,6 +68,7 @@ export function TreeSpecCompareDrawer({
     respecPoints: number;
     ws1ChangedCount: number;
     ws2ChangedCount: number;
+    ws3ChangedCount: number;
   };
   open: boolean;
   onCollapse: () => void;
@@ -123,6 +124,9 @@ export function TreeSpecCompareDrawer({
           <div className="text-zinc-400 mb-2">
             {text('武器组 1 / 2 变更', 'Weapon Sets 1 / 2 Changes')}: {diff.ws1ChangedCount} /{' '}
             {diff.ws2ChangedCount}
+            {(diff.ws3ChangedCount > 0 || (build.tree.weaponSet3NodeIds?.length ?? 0) > 0 || (baseline.weaponSet3NodeIds?.length ?? 0) > 0) && (
+              <span className="text-emerald-300"> · {locale === 'zh-TW' ? '武器組 III 變更' : text('武器组 III 变更', 'Weapon Set III Changes')}: {diff.ws3ChangedCount}</span>
+            )}
           </div>
         )}
         <div className="flex flex-wrap gap-3 text-emerald-300">

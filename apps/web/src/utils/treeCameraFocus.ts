@@ -14,6 +14,7 @@ export interface MainTreeCenterParams {
   allocatedNodeIds: readonly number[];
   weaponSet1NodeIds?: readonly number[];
   weaponSet2NodeIds?: readonly number[];
+  weaponSet3NodeIds?: readonly number[];
   isOfficialFull: boolean;
 }
 
@@ -24,6 +25,7 @@ export interface AllocatedFrameParams {
   allocatedNodeIds: readonly number[];
   weaponSet1NodeIds?: readonly number[];
   weaponSet2NodeIds?: readonly number[];
+  weaponSet3NodeIds?: readonly number[];
   extraAllocatedCoords?: ReadonlyArray<{ x: number; y: number }>;
   secondaryAscStartNodeId?: number;
   bloodlineAllocatedCount: number;
@@ -66,6 +68,7 @@ export function computeMainTreeCenterCamera(params: MainTreeCenterParams): Camer
     allocatedNodeIds,
     weaponSet1NodeIds = [],
     weaponSet2NodeIds = [],
+    weaponSet3NodeIds = [],
     isOfficialFull,
   } = params;
 
@@ -74,6 +77,7 @@ export function computeMainTreeCenterCamera(params: MainTreeCenterParams): Camer
   if (game === 'poe2') {
     for (const id of weaponSet1NodeIds) combinedIds.add(id);
     for (const id of weaponSet2NodeIds) combinedIds.add(id);
+    for (const id of weaponSet3NodeIds) combinedIds.add(id);
   }
 
   let sumX = 0;
@@ -120,6 +124,7 @@ export function computeAllocatedCamera(params: AllocatedFrameParams): CameraStat
     allocatedNodeIds,
     weaponSet1NodeIds = [],
     weaponSet2NodeIds = [],
+    weaponSet3NodeIds = [],
     extraAllocatedCoords = [],
     secondaryAscStartNodeId,
     bloodlineAllocatedCount,
@@ -132,7 +137,7 @@ export function computeAllocatedCamera(params: AllocatedFrameParams): CameraStat
 
   const allocatedIds = new Set<number>([
     ...allocatedNodeIds,
-    ...(game === 'poe2' ? [...weaponSet1NodeIds, ...weaponSet2NodeIds] : []),
+    ...(game === 'poe2' ? [...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds] : []),
   ]);
 
   const resolvedNodes: PassiveNode[] = [];

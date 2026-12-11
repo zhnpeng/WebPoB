@@ -26,7 +26,7 @@ const canonicalizeIds = (ids: readonly number[], tree?: PassiveTreeData) =>
 
 export function collectCanonicalSpecNodeSet(spec: TreeSpec, tree?: PassiveTreeData): Set<number> {
   return canonicalizeIds(
-    [...spec.allocatedNodeIds, ...spec.weaponSet1NodeIds, ...spec.weaponSet2NodeIds],
+    [...spec.allocatedNodeIds, ...spec.weaponSet1NodeIds, ...spec.weaponSet2NodeIds, ...(spec.weaponSet3NodeIds ?? [])],
     tree,
   );
 }
@@ -57,6 +57,7 @@ export function computeTreeSpecNodeDiff(
     respecPoints,
     ws1ChangedCount: symmetricCount(currentTree.weaponSet1NodeIds, compareSpec.weaponSet1NodeIds, tree),
     ws2ChangedCount: symmetricCount(currentTree.weaponSet2NodeIds, compareSpec.weaponSet2NodeIds, tree),
+    ws3ChangedCount: symmetricCount(currentTree.weaponSet3NodeIds ?? [], compareSpec.weaponSet3NodeIds ?? [], tree),
   };
 }
 

@@ -22,8 +22,9 @@ function romanWeaponSet(set: WeaponSetId): 'I' | 'II' | 'III' {
 }
 
 export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary, locale: Locale): string {
-  const maxWeaponSetUsed = Math.max(summary.weaponSet1Used, summary.weaponSet2Used);
+  const maxWeaponSetUsed = Math.max(summary.weaponSet1Used, summary.weaponSet2Used, summary.weaponSet3Used);
   const lines: string[] = [];
+  const showSet3 = summary.hasThirdWeaponSet || summary.weaponSet3Used > 0;
 
   if (locale === 'zh-CN') {
     lines.push(
@@ -37,13 +38,13 @@ export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary,
     const extraWsPart =
       summary.extraWeaponSetPoints > 0 ? `（含升华额外 +${summary.extraWeaponSetPoints}）` : '';
     lines.push(
-      `武器组：武器组 I ${summary.weaponSet1Used}/${summary.weaponSetBudget}｜武器组 II ${summary.weaponSet2Used}/${summary.weaponSetBudget}${extraWsPart}`,
+      `武器组：武器组 I ${summary.weaponSet1Used}/${summary.weaponSetBudget}｜武器组 II ${summary.weaponSet2Used}/${summary.weaponSetBudget}${showSet3 ? `｜武器组 III ${summary.weaponSet3Used}/${summary.weaponSetBudget}` : ''}${extraWsPart}`,
     );
     lines.push(`升华天赋：${summary.ascendancyUsed}/${summary.ascendancyBudget}`);
 
-    if (summary.spareWeaponSet && summary.spareWeaponSet.count > 0) {
+    for (const spare of summary.spareWeaponSets.filter(entry => entry.count > 0)) {
       lines.push(
-        `武器组 ${romanWeaponSet(summary.spareWeaponSet.set)} 尚有 ${summary.spareWeaponSet.count} 点可免费分配`,
+        `武器组 ${romanWeaponSet(spare.set)} 尚有 ${spare.count} 点可免费分配`,
       );
     }
     if (summary.isNormalOverCap) {
@@ -59,6 +60,11 @@ export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary,
     if (summary.isWeaponSet2OverCap) {
       lines.push(
         `警告：武器组 II 超出上限 ${summary.weaponSet2Used - summary.weaponSetBudget} 点（${summary.weaponSet2Used}/${summary.weaponSetBudget}）`,
+      );
+    }
+    if (showSet3 && summary.isWeaponSet3OverCap) {
+      lines.push(
+        `警告：武器组 III 超出上限 ${summary.weaponSet3Used - summary.weaponSetBudget} 点（${summary.weaponSet3Used}/${summary.weaponSetBudget}）`,
       );
     }
     if (summary.isAscendancyOverCap) {
@@ -78,13 +84,13 @@ export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary,
     const extraWsPart =
       summary.extraWeaponSetPoints > 0 ? `（含昇華額外 +${summary.extraWeaponSetPoints}）` : '';
     lines.push(
-      `武器組：武器組 I ${summary.weaponSet1Used}/${summary.weaponSetBudget}｜武器組 II ${summary.weaponSet2Used}/${summary.weaponSetBudget}${extraWsPart}`,
+      `武器組：武器組 I ${summary.weaponSet1Used}/${summary.weaponSetBudget}｜武器組 II ${summary.weaponSet2Used}/${summary.weaponSetBudget}${showSet3 ? `｜武器組 III ${summary.weaponSet3Used}/${summary.weaponSetBudget}` : ''}${extraWsPart}`,
     );
     lines.push(`昇華天賦：${summary.ascendancyUsed}/${summary.ascendancyBudget}`);
 
-    if (summary.spareWeaponSet && summary.spareWeaponSet.count > 0) {
+    for (const spare of summary.spareWeaponSets.filter(entry => entry.count > 0)) {
       lines.push(
-        `武器組 ${romanWeaponSet(summary.spareWeaponSet.set)} 尚有 ${summary.spareWeaponSet.count} 點可免費配置`,
+        `武器組 ${romanWeaponSet(spare.set)} 尚有 ${spare.count} 點可免費配置`,
       );
     }
     if (summary.isNormalOverCap) {
@@ -102,6 +108,11 @@ export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary,
         `警告：武器組 II 超出上限 ${summary.weaponSet2Used - summary.weaponSetBudget} 點（${summary.weaponSet2Used}/${summary.weaponSetBudget}）`,
       );
     }
+    if (showSet3 && summary.isWeaponSet3OverCap) {
+      lines.push(
+        `警告：武器組 III 超出上限 ${summary.weaponSet3Used - summary.weaponSetBudget} 點（${summary.weaponSet3Used}/${summary.weaponSetBudget}）`,
+      );
+    }
     if (summary.isAscendancyOverCap) {
       lines.push(
         `警告：昇華天賦超出上限 ${summary.ascendancyUsed - summary.ascendancyBudget} 點（${summary.ascendancyUsed}/${summary.ascendancyBudget}）`,
@@ -109,7 +120,7 @@ export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary,
     }
   } else {
     lines.push(
-      `Normal Passives: ${summary.normalUsed}/${summary.totalBudget} (Shared ${summary.sharedUsed} + max(Set I, Set II) ${maxWeaponSetUsed})`,
+      `Normal Passives: ${summary.normalUsed}/${summary.totalBudget} (Shared ${summary.sharedUsed} + max(Set I, Set II${showSet3 ? ', Set III' : ''}) ${maxWeaponSetUsed})`,
     );
     const extraPassivePart =
       summary.extraPassivePoints > 0 ? ` + Ascendancy ${summary.extraPassivePoints}` : '';
@@ -119,13 +130,13 @@ export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary,
     const extraWsPart =
       summary.extraWeaponSetPoints > 0 ? ` (+${summary.extraWeaponSetPoints} Ascendancy)` : '';
     lines.push(
-      `Weapon Sets: Set I ${summary.weaponSet1Used}/${summary.weaponSetBudget} | Set II ${summary.weaponSet2Used}/${summary.weaponSetBudget}${extraWsPart}`,
+      `Weapon Sets: Set I ${summary.weaponSet1Used}/${summary.weaponSetBudget} | Set II ${summary.weaponSet2Used}/${summary.weaponSetBudget}${showSet3 ? ` | Weapon Set III ${summary.weaponSet3Used}/${summary.weaponSetBudget}` : ''}${extraWsPart}`,
     );
     lines.push(`Ascendancy: ${summary.ascendancyUsed}/${summary.ascendancyBudget}`);
 
-    if (summary.spareWeaponSet && summary.spareWeaponSet.count > 0) {
+    for (const spare of summary.spareWeaponSets.filter(entry => entry.count > 0)) {
       lines.push(
-        `Weapon Set ${romanWeaponSet(summary.spareWeaponSet.set)} has ${summary.spareWeaponSet.count} free spare point${summary.spareWeaponSet.count === 1 ? '' : 's'} available`,
+        `Weapon Set ${romanWeaponSet(spare.set)} has ${spare.count} free spare point${spare.count === 1 ? '' : 's'} available`,
       );
     }
     if (summary.isNormalOverCap) {
@@ -141,6 +152,11 @@ export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary,
     if (summary.isWeaponSet2OverCap) {
       lines.push(
         `Warning: Over Weapon Set II cap by ${summary.weaponSet2Used - summary.weaponSetBudget} (${summary.weaponSet2Used}/${summary.weaponSetBudget})`,
+      );
+    }
+    if (showSet3 && summary.isWeaponSet3OverCap) {
+      lines.push(
+        `Warning: Over Weapon Set III cap by ${summary.weaponSet3Used - summary.weaponSetBudget} (${summary.weaponSet3Used}/${summary.weaponSetBudget})`,
       );
     }
     if (summary.isAscendancyOverCap) {
@@ -166,10 +182,12 @@ function pillToneClass(
   if (active) {
     if (mode === 'shared') return 'bg-amber-500/25 text-amber-200 border-amber-500/40';
     if (mode === 'set1') return 'bg-cyan-500/25 text-cyan-200 border-cyan-400/40';
+    if (mode === 'set3') return 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40';
     return 'bg-fuchsia-500/25 text-fuchsia-200 border-fuchsia-400/40';
   }
   const idleBase = drawerIdleBg ? 'bg-[#141824] text-zinc-300 border-transparent' : 'text-zinc-300 border-transparent';
   if (mode === 'set1') return `${idleBase} hover:bg-[#1a2033] hover:text-cyan-200`;
+  if (mode === 'set3') return `${idleBase} hover:bg-[#1a2033] hover:text-emerald-200`;
   if (mode === 'set2') return `${idleBase} hover:bg-[#1a2033] hover:text-fuchsia-200`;
   return `${idleBase} hover:bg-[#1a2033] hover:text-amber-100`;
 }
@@ -187,6 +205,8 @@ export function Poe2PassivePointsBar({
   const sharedLabel = t(locale, 'tree.pointsSharedShort');
   const set1Label = t(locale, 'tree.pointsSet1Short');
   const set2Label = t(locale, 'tree.pointsSet2Short');
+  const set3Label = t(locale, 'tree.pointsSet3Short');
+  const set3Prefix = variant === 'desktop' ? 'poe2' : variant === 'mobile-strip' ? 'poe2-mobile-strip' : 'poe2-mobile-drawer';
   const ascLabel = t(locale, 'tree.pointsAscShort');
 
   const prefix =
@@ -204,7 +224,7 @@ export function Poe2PassivePointsBar({
         : 'mobile-drawer-poe2-passive-points-bar';
 
   const hasPointsOverCap =
-    summary.isNormalOverCap || summary.isWeaponSet1OverCap || summary.isWeaponSet2OverCap;
+    summary.isNormalOverCap || summary.isWeaponSet1OverCap || summary.isWeaponSet2OverCap || summary.isWeaponSet3OverCap;
   const hasStripOverCap = hasPointsOverCap || summary.isAscendancyOverCap;
 
   const isMobileStrip = variant === 'mobile-strip';
@@ -216,13 +236,13 @@ export function Poe2PassivePointsBar({
       }`
     : isMobileDrawer
       ? 'flex flex-wrap items-center gap-1'
-      : `pointer-events-auto inline-flex items-center gap-0.5 rounded-md bg-[#11141e]/95 border p-0.5 shadow-lg text-[11px] leading-none whitespace-nowrap ${
+      : `pointer-events-auto inline-flex max-w-full items-center gap-0.5 rounded-md bg-[#11141e]/95 border p-0.5 shadow-lg text-[11px] leading-none whitespace-nowrap ${
           hasPointsOverCap ? 'border-rose-500/50' : 'border-[#2a3147]'
         }`;
 
   const buttonBaseClass = isMobileStrip
     ? 'inline-flex items-center gap-1 px-1.5 py-1 rounded border text-[10px] font-medium tabular-nums whitespace-nowrap shrink-0 cursor-pointer transition'
-    : 'inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium tabular-nums whitespace-nowrap shrink-0 cursor-pointer transition';
+    : 'inline-flex items-center gap-1 px-1.5 py-1 rounded border text-[11px] font-medium tabular-nums whitespace-nowrap shrink-0 cursor-pointer transition';
 
   const shouldRenderAscBadge = isMobileStrip && (showAscendancyBadge || summary.ascendancyUsed > 0);
   const ascBadgeClass = `inline-flex items-center gap-0.5 px-1.5 py-1 rounded border text-[10px] font-medium tabular-nums whitespace-nowrap shrink-0 ${
@@ -280,6 +300,22 @@ export function Poe2PassivePointsBar({
           {summary.weaponSet2Used}/{summary.weaponSetBudget}
         </span>
       </button>
+
+      {(summary.hasThirdWeaponSet || summary.weaponSet3Used > 0 || paintMode === 'set3') && (
+        <button
+          type="button"
+          data-testid={`${set3Prefix}-points-set3`}
+          aria-pressed={paintMode === 'set3'}
+          title={tooltip}
+          onClick={() => onSelectPaintMode('set3')}
+          className={`${buttonBaseClass} ${pillToneClass('set3', paintMode === 'set3', summary.isWeaponSet3OverCap, isMobileDrawer)}`}
+        >
+          <span>{set3Label}</span>
+          <span className="font-mono tabular-nums">
+            {summary.weaponSet3Used}/{summary.weaponSetBudget}
+          </span>
+        </button>
+      )}
 
       {shouldRenderAscBadge &&
         (onFocusAscendancy ? (

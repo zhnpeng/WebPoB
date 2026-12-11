@@ -300,6 +300,35 @@ describe('allocation order store lifecycle', () => {
 });
 
 describe('allocation order canvas drawing', () => {
+  it('draws Set III with continuous primary numbering and emerald badge colors', () => {
+    const build = seed('poe2', [1, 2]);
+    store.setState({ showAllocationOrder: true, build: { ...build, activeWeaponSet: 3,
+      tree: { ...build.tree, weaponSet1NodeIds: [3], weaponSet2NodeIds: [6], weaponSet3NodeIds: [7],
+        allocationOrder: [2, 3, 6, 7] } } });
+    expect([...badges().values()].map(badge => [badge.step, badge.kind])).toEqual([
+      [1, 'shared'], [2, 'set1'], [3, 'set2'], [4, 'set3'],
+    ]);
+    const drawn: Array<{ label: string; color: unknown }> = [];
+    const strokes: unknown[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, { get: (state, key: string) => {
+      if (key === 'fillText') return (label: string) => { drawn.push({ label, color: state.fillStyle }); };
+      if (key === 'stroke') return () => { strokes.push(state.strokeStyle); };
+      if (key === 'measureText') return (label: string) => ({ width: label.length * 100 });
+      if (key.startsWith('create')) return () => ({ addColorStop: () => {} });
+      return state[key] ?? (() => {});
+    } });
+    const view = render();
+    find(view, el => el.type === 'canvas')!.props.ref.current = {
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 3000, height: 3000 }), getContext: () => ctx,
+    };
+    view.props.ref.current = { clientWidth: 3000, clientHeight: 3000 };
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    hooks.effects.find(effect => effect.run.toString().includes('pendingOrderBadges'))!.run();
+    expect(drawn.find(entry => entry.label === '4')?.color).toBe('#d1fae5');
+    expect(strokes).toContain('#34d399');
+    const map = exposeMetrics().getAllocationOrderMap();
+    expect(map[7]).toMatchObject({ step: 4, kind: 'set3', label: '4' });
+  });
   it('draws every step near the tree and declutters overview while retaining milestones and important nodes', () => {
     seed('poe1', [1, 2, 3, 4, 5, 6, 7, 10, 11, 20, 21]);
     for (let id = 100; id <= 105; id++) {

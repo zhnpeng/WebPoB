@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import {
   buildAllocationOrderBadgeMap,
+  getWeaponSetNodeIds,
   type AllocationOrderBadge,
   getCleanItemModLines,
   stripItemModTags,
@@ -489,10 +490,7 @@ export function PassiveTreeCanvas() {
     const activeNodes = new Set<number>(build.tree.allocatedNodeIds);
     for (const cid of build.tree.clusterNodeIds ?? []) activeNodes.add(cid);
     if (build.game === 'poe2') {
-      const setIds =
-        build.activeWeaponSet === 2
-          ? build.tree.weaponSet2NodeIds
-          : build.tree.weaponSet1NodeIds;
+      const setIds = getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
       for (const id of setIds ?? []) activeNodes.add(id);
     }
     const activeJewels = resolveActiveSocketedJewels(build, tree, activeNodes);
@@ -524,6 +522,7 @@ export function PassiveTreeCanvas() {
     build.tree.clusterNodeIds,
     build.tree.weaponSet1NodeIds,
     build.tree.weaponSet2NodeIds,
+    build.tree.weaponSet3NodeIds,
     build.classId,
     tree,
   ]);
@@ -765,7 +764,7 @@ export function PassiveTreeCanvas() {
         : badge.kind === 'bloodline'
           ? uiText(locale, `血脉顺序 ${badge.label}`, `Bloodline ${badge.label}`, `血脈順序 ${badge.label}`)
           : uiText(locale, `加点顺序 #${badge.label}`, `Order #${badge.label}`, `點法順序 #${badge.label}`)}
-      {(badge.kind === 'set1' || badge.kind === 'set2') && <span className="opacity-70">{badge.kind === 'set1' ? 'I' : 'II'}</span>}
+      {(badge.kind === 'set1' || badge.kind === 'set2' || badge.kind === 'set3') && <span className="opacity-70">{badge.kind === 'set1' ? 'I' : badge.kind === 'set2' ? 'II' : 'III'}</span>}
     </span>;
   };
 
@@ -1005,6 +1004,10 @@ export function PassiveTreeCanvas() {
     () => new Set(build.tree.weaponSet2NodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id))),
     [build.tree.weaponSet2NodeIds, tree],
   );
+  const set3Set = useMemo(
+    () => new Set((build.tree.weaponSet3NodeIds ?? []).map((id) => resolveCanonicalPassiveNodeId(tree, id))),
+    [build.tree.weaponSet3NodeIds, tree],
+  );
 
   const activeAlternateGrants = useMemo(() => resolveActiveAlternateClassStarts(build, tree), [build, tree]);
   const activeAlternateStartSet = useMemo(() => new Set(activeAlternateGrants.map(g => g.startNodeId)), [activeAlternateGrants]);
@@ -1012,7 +1015,7 @@ export function PassiveTreeCanvas() {
   // Nodes directly adjacent to any allocated passive or unlocked starting point.
   const canAllocateSet = useMemo(() => {
     const out = new Set<number>();
-    const allocatedAll = new Set<number>([...sharedSet, ...set1Set, ...set2Set]);
+    const allocatedAll = new Set<number>([...sharedSet, ...set1Set, ...set2Set, ...set3Set]);
     for (const id of new Set([...allocatedAll, ...activeAlternateStartSet])) {
       const node = tree.nodes[id];
       if (!node) continue;
@@ -1022,7 +1025,7 @@ export function PassiveTreeCanvas() {
       }
     }
     return out;
-  }, [sharedSet, set1Set, set2Set, tree, activeAlternateStartSet]);
+  }, [sharedSet, set1Set, set2Set, set3Set, tree, activeAlternateStartSet]);
 
   // PoE 1 Mastery nodes whose cluster has at least one allocated notable (receive lit "masteryConnected" icon).
   const connectedMasterySet = useMemo(() => {
@@ -1061,6 +1064,7 @@ export function PassiveTreeCanvas() {
         allocatedNodeIds: build.tree.allocatedNodeIds,
         weaponSet1NodeIds: build.tree.weaponSet1NodeIds,
         weaponSet2NodeIds: build.tree.weaponSet2NodeIds,
+        weaponSet3NodeIds: build.tree.weaponSet3NodeIds,
         isOfficialFull,
       }),
     );
@@ -1071,6 +1075,7 @@ export function PassiveTreeCanvas() {
     build.tree.allocatedNodeIds,
     build.tree.weaponSet1NodeIds,
     build.tree.weaponSet2NodeIds,
+    build.tree.weaponSet3NodeIds,
     build.game,
     isOfficialFull,
   ]);
@@ -1163,6 +1168,7 @@ export function PassiveTreeCanvas() {
       allocatedNodeIds: build.tree.allocatedNodeIds,
       weaponSet1NodeIds: build.tree.weaponSet1NodeIds,
       weaponSet2NodeIds: build.tree.weaponSet2NodeIds,
+      weaponSet3NodeIds: build.tree.weaponSet3NodeIds,
       extraAllocatedCoords,
       secondaryAscStartNodeId,
       bloodlineAllocatedCount,
@@ -1211,7 +1217,7 @@ export function PassiveTreeCanvas() {
   const hasAllocatedNodes =
     build.tree.allocatedNodeIds.length > 1 ||
     (build.game === 'poe2' &&
-      (build.tree.weaponSet1NodeIds.length > 0 || build.tree.weaponSet2NodeIds.length > 0));
+      (build.tree.weaponSet1NodeIds.length > 0 || build.tree.weaponSet2NodeIds.length > 0 || (build.tree.weaponSet3NodeIds?.length ?? 0) > 0));
 
   const buildFocusContextKey = `${build.id}:${build.game}:${activeTreeSpecIdx}`;
 
@@ -1240,6 +1246,7 @@ export function PassiveTreeCanvas() {
         allocatedNodeIds: build.tree.allocatedNodeIds,
         weaponSet1NodeIds: build.tree.weaponSet1NodeIds,
         weaponSet2NodeIds: build.tree.weaponSet2NodeIds,
+        weaponSet3NodeIds: build.tree.weaponSet3NodeIds,
         extraAllocatedCoords,
         secondaryAscStartNodeId,
         bloodlineAllocatedCount,
@@ -1410,8 +1417,9 @@ export function PassiveTreeCanvas() {
         ...sharedSet,
         ...set1Set,
         ...set2Set,
+        ...set3Set,
       ]),
-    [sharedSet, set1Set, set2Set],
+    [sharedSet, set1Set, set2Set, set3Set],
   );
 
   const jumpDrawerNodes = useMemo(() => {
@@ -1633,9 +1641,11 @@ export function PassiveTreeCanvas() {
         ? new Set([...sharedSet, ...set1Set])
         : build.game === 'poe2' && treePaintMode === 'set2'
           ? new Set([...sharedSet, ...set2Set])
-          : new Set(sharedSet);
+          : build.game === 'poe2' && treePaintMode === 'set3'
+            ? new Set([...sharedSet, ...set3Set])
+            : new Set(sharedSet);
     for (const id of resolveActiveAlternateClassStartIds(build, tree, {
-      mode: build.game === 'poe2' ? (treePaintMode === 'set1' ? 1 : treePaintMode === 'set2' ? 2 : 0) : 'all',
+      mode: build.game === 'poe2' ? (treePaintMode === 'set1' ? 1 : treePaintMode === 'set2' ? 2 : treePaintMode === 'set3' ? 3 : 0) : 'all',
     })) baseAllocated.add(id);
     if (hovered.ascendancyId) {
       const targetStart = isBloodlineAscendancyId(hovered.ascendancyId)
@@ -1648,7 +1658,7 @@ export function PassiveTreeCanvas() {
     if (baseAllocated.has(hoveredNodeId)) return new Set<number>();
     const effectiveAll =
       build.game === 'poe2'
-        ? new Set([...sharedSet, ...set1Set, ...set2Set])
+        ? new Set([...sharedSet, ...set1Set, ...set2Set, ...set3Set])
         : baseAllocated;
     if (canAllocateDisconnectedNode(build, tree, hoveredNodeId, effectiveAll)) {
       return new Set([hoveredNodeId]);
@@ -1658,11 +1668,11 @@ export function PassiveTreeCanvas() {
       return new Set([hoveredNodeId]);
     }
     return new Set(path);
-  }, [hoveredNodeId, build, treePaintMode, sharedSet, set1Set, set2Set, ascStartNodeId, secondaryAscStartNodeId, tree]);
+  }, [hoveredNodeId, build, treePaintMode, sharedSet, set1Set, set2Set, set3Set, ascStartNodeId, secondaryAscStartNodeId, tree]);
 
   const jewelRings = useMemo(() => {
     const activeSet = build.game === 'poe2'
-      ? new Set([...sharedSet, ...(build.activeWeaponSet === 2 ? set2Set : set1Set)])
+      ? new Set([...sharedSet, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet).map(id => resolveCanonicalPassiveNodeId(tree, id))])
       : sharedSet;
     const entries = Object.entries(build.tree.socketedJewels ?? {}).flatMap(([id, itemId]) => {
       const nodeId = Number(id), socket = tree.nodes[nodeId], item = build.items[itemId];
@@ -1671,7 +1681,7 @@ export function PassiveTreeCanvas() {
       return spec ? [{ ...spec, nodeId, socket }] : [];
     });
     if (build.game === 'poe2') {
-      const effectiveAll = new Set([...sharedSet, ...set1Set, ...set2Set]);
+      const effectiveAll = new Set([...sharedSet, ...set1Set, ...set2Set, ...set3Set]);
       for (const ring of resolveEntwinedRealitiesRings(build, tree, effectiveAll)) {
         const ks = tree.nodes[ring.nodeId];
         if (ks) entries.push({ ...ring, socket: ks });
@@ -1683,7 +1693,7 @@ export function PassiveTreeCanvas() {
       if (socket && spec) entries.push({ ...spec, nodeId: jewelModalNodeId, socket });
     }
     return entries;
-  }, [build, tree, sharedSet, set1Set, set2Set, pickerPreview, jewelModalNodeId]);
+  }, [build, tree, sharedSet, set1Set, set2Set, set3Set, pickerPreview, jewelModalNodeId]);
 
   // Live Node Power Delta calculation on hover (computed in background Web Worker to keep Canvas 60fps)
   const [hoveredPower, setHoveredPower] = useState<NodePowerDelta | null>(null);
@@ -2025,10 +2035,15 @@ export function PassiveTreeCanvas() {
         (set2Set.has(aId) || set2Set.has(bId)) &&
         (sharedAnchor(aId) || set2Set.has(aId)) &&
         (sharedAnchor(bId) || set2Set.has(bId));
+      const isSet3Edge =
+        build.game === 'poe2' &&
+        (set3Set.has(aId) || set3Set.has(bId)) &&
+        (sharedAnchor(aId) || set3Set.has(aId)) &&
+        (sharedAnchor(bId) || set3Set.has(bId));
       const isPreviewEdge =
         (previewPathSet.has(aId) || previewPathSet.has(bId)) &&
-        (previewPathSet.has(aId) || sharedAnchor(aId) || set1Set.has(aId) || set2Set.has(aId)) &&
-        (previewPathSet.has(bId) || sharedAnchor(bId) || set1Set.has(bId) || set2Set.has(bId));
+        (previewPathSet.has(aId) || sharedAnchor(aId) || set1Set.has(aId) || set2Set.has(aId) || set3Set.has(aId)) &&
+        (previewPathSet.has(bId) || sharedAnchor(bId) || set1Set.has(bId) || set2Set.has(bId) || set3Set.has(bId));
 
       if (bothShared) {
         const isAscEdge = Boolean(edge.a.ascendancyId && edge.b.ascendancyId);
@@ -2036,7 +2051,7 @@ export function PassiveTreeCanvas() {
         continue;
       }
       if (isSet1Edge) {
-        const active = build.activeWeaponSet !== 2;
+        const active = build.activeWeaponSet === 1;
         activeEdges.push({
           edge,
           color: active ? '#22d3ee' : 'rgba(34, 211, 238, 0.32)',
@@ -2049,6 +2064,15 @@ export function PassiveTreeCanvas() {
         activeEdges.push({
           edge,
           color: active ? '#e879f9' : 'rgba(232, 121, 249, 0.32)',
+          dashed: !active,
+        });
+        continue;
+      }
+      if (isSet3Edge) {
+        const active = build.activeWeaponSet === 3;
+        activeEdges.push({
+          edge,
+          color: active ? '#34d399' : 'rgba(52, 211, 153, 0.32)',
           dashed: !active,
         });
         continue;
@@ -2130,7 +2154,7 @@ export function PassiveTreeCanvas() {
     // 2. Draw visible nodes with LOD
     const pendingOrderBadges: Array<{ x: number; y: number; badge: AllocationOrderBadge; r: number }> = [];
     const maxPrimaryStep = Math.max(0, ...[...allocationOrderBadges.values()]
-      .filter(badge => badge.kind === 'shared' || badge.kind === 'set1' || badge.kind === 'set2')
+      .filter(badge => badge.kind === 'shared' || badge.kind === 'set1' || badge.kind === 'set2' || badge.kind === 'set3')
       .map(badge => badge.step));
     const collectOrderBadge = (id: number, x: number, y: number, r: number, kind: string, highlighted: boolean) => {
       if (!showAllocationOrder || allocationOrderBadges.size === 0) return;
@@ -2167,6 +2191,7 @@ export function PassiveTreeCanvas() {
       const isShared = sharedSet.has(node.id);
       const isSet1 = build.game === 'poe2' && set1Set.has(node.id);
       const isSet2 = build.game === 'poe2' && set2Set.has(node.id);
+      const isSet3 = build.game === 'poe2' && set3Set.has(node.id);
       const isMasteryChosen = node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]);
       const isPreview = previewPathSet.has(node.id);
       const isHovered = hoveredNodeId === node.id;
@@ -2252,7 +2277,7 @@ export function PassiveTreeCanvas() {
       }
 
       // Official GGG Sprite & Metallic Frame Rendering (with seamless vector fallback when loading or ultra-zoomed-out)
-      const isAllocatedNode = isShared || isSet1 || isSet2 || isMasteryChosen;
+      const isAllocatedNode = isShared || isSet1 || isSet2 || isSet3 || isMasteryChosen;
       const visualState: NodeVisualState = isAllocatedNode
         ? 'allocated'
         : canAllocateSet.has(node.id) || isPreview || isHovered
@@ -2354,7 +2379,7 @@ export function PassiveTreeCanvas() {
             ctx.clip();
             ctx.drawImage(ic.image, ic.sx, ic.sy, ic.sw, ic.sh, node.x - iconR, node.y - iconR, 2 * iconR, 2 * iconR);
             const isInactiveWeaponSet =
-              (isSet1 && build.activeWeaponSet === 2) || (isSet2 && build.activeWeaponSet !== 2);
+              (isSet1 && build.activeWeaponSet !== 1) || (isSet2 && build.activeWeaponSet !== 2) || (isSet3 && build.activeWeaponSet !== 3);
             if (isInactiveWeaponSet) {
               ctx.fillStyle = 'rgba(10, 14, 24, 0.48)';
               ctx.fillRect(node.x - iconR, node.y - iconR, 2 * iconR, 2 * iconR);
@@ -2370,9 +2395,9 @@ export function PassiveTreeCanvas() {
           }
         }
 
-        // Preserve unmistakable semantic rings for PoE 2 Weapon Set 1 / Set 2, hover, and path preview
-        if (isSet1 || isSet2) {
-          const active = isSet1 ? build.activeWeaponSet !== 2 : build.activeWeaponSet === 2;
+        // Preserve semantic rings for all PoE 2 weapon sets, hover, and path preview.
+        if (isSet1 || isSet2 || isSet3) {
+          const active = isSet1 ? build.activeWeaponSet === 1 : isSet2 ? build.activeWeaponSet === 2 : build.activeWeaponSet === 3;
           const accentR = r * (spritePlan.frameDiameterScale * 0.52);
           ctx.beginPath();
           ctx.arc(node.x, node.y, accentR, 0, Math.PI * 2);
@@ -2380,9 +2405,9 @@ export function PassiveTreeCanvas() {
             ? active
               ? '#22d3ee'
               : 'rgba(34, 211, 238, 0.38)'
-            : active
-              ? '#e879f9'
-              : 'rgba(232, 121, 249, 0.38)';
+            : isSet2
+              ? active ? '#e879f9' : 'rgba(232, 121, 249, 0.38)'
+              : active ? '#34d399' : 'rgba(52, 211, 153, 0.38)';
           ctx.lineWidth = Math.max(7, (active ? 2.2 : 1.3) * invZoom);
           ctx.stroke();
         } else if (isPreview || isHovered) {
@@ -2436,7 +2461,7 @@ export function PassiveTreeCanvas() {
           ctx.strokeStyle = isMasteryChosen ? '#38bdf8' : node.ascendancyId ? '#fcd34d' : '#f3cc82';
           ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (node.ascendancyId ? 2.8 : 2.2) * invZoom);
         } else if (isSet1) {
-          const active = build.activeWeaponSet !== 2;
+          const active = build.activeWeaponSet === 1;
           ctx.fillStyle = active ? '#0e3a4c' : 'rgba(14, 58, 76, 0.4)';
           ctx.strokeStyle = active ? '#22d3ee' : 'rgba(34, 211, 238, 0.35)';
           ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (active ? 2.4 : 1.5) * invZoom);
@@ -2444,6 +2469,11 @@ export function PassiveTreeCanvas() {
           const active = build.activeWeaponSet === 2;
           ctx.fillStyle = active ? '#4a124f' : 'rgba(74, 18, 79, 0.4)';
           ctx.strokeStyle = active ? '#e879f9' : 'rgba(232, 121, 249, 0.35)';
+          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (active ? 2.4 : 1.5) * invZoom);
+        } else if (isSet3) {
+          const active = build.activeWeaponSet === 3;
+          ctx.fillStyle = active ? '#064e3b' : 'rgba(6, 78, 59, 0.4)';
+          ctx.strokeStyle = active ? '#34d399' : 'rgba(52, 211, 153, 0.35)';
           ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (active ? 2.4 : 1.5) * invZoom);
         } else if (isPreview) {
           ctx.fillStyle = '#332812';
@@ -2511,7 +2541,7 @@ export function PassiveTreeCanvas() {
         } else if (node.kind === 'notable' || node.kind === 'start') {
           ctx.beginPath();
           ctx.arc(node.x, node.y, r * 0.38, 0, Math.PI * 2);
-          ctx.fillStyle = isShared ? '#f3cc82' : isSet1 ? '#22d3ee' : isSet2 ? '#e879f9' : '#4a5575';
+          ctx.fillStyle = isShared ? '#f3cc82' : isSet1 ? '#22d3ee' : isSet2 ? '#e879f9' : isSet3 ? '#34d399' : '#4a5575';
           ctx.fill();
         }
       }
@@ -2590,7 +2620,7 @@ export function PassiveTreeCanvas() {
           y: node.y + labelRadius + 4 * invZoom,
           font: `${node.kind === 'keystone' || node.kind === 'start' ? '700' : '600'} ${fontPx}px sans-serif`,
           fillStyle:
-            isShared || isSet1 || isSet2 || isHovered || isSearchHit || isJumpHighlighted
+            isShared || isSet1 || isSet2 || isSet3 || isHovered || isSearchHit || isJumpHighlighted
               ? '#fef3c7'
               : '#9ca7c2',
         });
@@ -2808,6 +2838,7 @@ export function PassiveTreeCanvas() {
     sharedSet,
     set1Set,
     set2Set,
+    set3Set,
     canAllocateSet,
     activeAlternateStartSet,
     connectedMasterySet,
@@ -3047,18 +3078,18 @@ export function PassiveTreeCanvas() {
           if (!build.tree.allocatedNodeIds.includes(warbandParent.id)) togglePassiveNode(warbandParent.id);
           return;
         }
-        const isAllocated = sharedSet.has(clickedId) || set1Set.has(clickedId) || set2Set.has(clickedId);
+        const isAllocated = sharedSet.has(clickedId) || set1Set.has(clickedId) || set2Set.has(clickedId) || set3Set.has(clickedId);
         const isSelectableAttr = isPoe2SelectableAttributeNode(clickedNode, build.game) && timelessAnnotations.get(clickedId)?.mode !== 'replace' && !build.tree.nodeOverrides?.[clickedId];
         if (isWeaponSetShortcut) {
           const previousMode = useWebPobStore.getState().treePaintMode;
           const clickMode = resolveClickTreePaintMode({
             game: build.game,
-            currentPaintMode: previousMode === 'set1' ? 'ws1' : previousMode === 'set2' ? 'ws2' : 'shared',
-            activeWeaponSet: build.activeWeaponSet === 2 ? 2 : 1,
+            currentPaintMode: previousMode === 'set1' ? 'ws1' : previousMode === 'set2' ? 'ws2' : previousMode === 'set3' ? 'ws3' : 'shared',
+            activeWeaponSet: build.activeWeaponSet,
             ctrlOrMetaKey: isCtrlUnalloc,
             shiftKey: e.shiftKey,
           });
-          const targetMode = clickMode === 'ws1' ? 'set1' : clickMode === 'ws2' ? 'set2' : 'shared';
+          const targetMode = clickMode === 'ws1' ? 'set1' : clickMode === 'ws2' ? 'set2' : clickMode === 'ws3' ? 'set3' : 'shared';
           // The store keeps ascendancy nodes shared and applies existing path/jump rules.
           try {
             setTreePaintMode(targetMode);
@@ -3068,7 +3099,7 @@ export function PassiveTreeCanvas() {
           }
           if (isMobileViewport) setMobileInspectedNodeId(clickedId);
           const afterTree = useWebPobStore.getState().build.tree;
-          if (isSelectableAttr && !isMobileViewport && (afterTree.allocatedNodeIds.includes(clickedId) || afterTree.weaponSet1NodeIds.includes(clickedId) || afterTree.weaponSet2NodeIds.includes(clickedId))) setAttrModalNodeId(clickedId);
+          if (isSelectableAttr && !isMobileViewport && (afterTree.allocatedNodeIds.includes(clickedId) || afterTree.weaponSet1NodeIds.includes(clickedId) || afterTree.weaponSet2NodeIds.includes(clickedId) || (afterTree.weaponSet3NodeIds ?? []).includes(clickedId))) setAttrModalNodeId(clickedId);
           return;
         }
         if (isCtrlUnalloc) {
@@ -3085,7 +3116,7 @@ export function PassiveTreeCanvas() {
         } else if (isSelectableAttr) {
           if (!isAllocated) togglePassiveNode(clickedId);
           const afterTree = useWebPobStore.getState().build.tree;
-          if (!isMobileViewport && (afterTree.allocatedNodeIds.includes(clickedId) || afterTree.weaponSet1NodeIds.includes(clickedId) || afterTree.weaponSet2NodeIds.includes(clickedId))) setAttrModalNodeId(clickedId);
+          if (!isMobileViewport && (afterTree.allocatedNodeIds.includes(clickedId) || afterTree.weaponSet1NodeIds.includes(clickedId) || afterTree.weaponSet2NodeIds.includes(clickedId) || (afterTree.weaponSet3NodeIds ?? []).includes(clickedId))) setAttrModalNodeId(clickedId);
         } else if (!isAllocated) {
           togglePassiveNode(clickedId);
         } else if (!isMobileViewport) {
@@ -3199,7 +3230,7 @@ export function PassiveTreeCanvas() {
             return;
           }
           setMobileInspectedNodeId(tappedId);
-          const isAllocated = sharedSet.has(tappedId) || set1Set.has(tappedId) || set2Set.has(tappedId);
+          const isAllocated = sharedSet.has(tappedId) || set1Set.has(tappedId) || set2Set.has(tappedId) || set3Set.has(tappedId);
           if (tappedNode?.kind === 'mastery' && tappedNode.masteryEffects?.length) {
             setMasteryModalNodeId(tappedId);
           } else if (tappedNode?.kind === 'jewel' && isAllocated) {
@@ -3265,7 +3296,7 @@ export function PassiveTreeCanvas() {
   const mobileInspectedNode = resolveDisplayNodeById(mobileInspectedNodeId);
   const masteryModalNode = resolveDisplayNodeById(masteryModalNodeId);
   const attrModalNode = resolveDisplayNodeById(attrModalNodeId);
-  const isNodeAllocated = (node: PassiveNode) => sharedSet.has(node.id) || set1Set.has(node.id) || set2Set.has(node.id) || (build.tree.clusterNodeIds ?? []).includes(node.id) || Boolean(clusterNodeById.get(node.id)?.allocated) || (node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]));
+  const isNodeAllocated = (node: PassiveNode) => sharedSet.has(node.id) || set1Set.has(node.id) || set2Set.has(node.id) || set3Set.has(node.id) || (build.tree.clusterNodeIds ?? []).includes(node.id) || Boolean(clusterNodeById.get(node.id)?.allocated) || (node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]));
   const effectiveAttributeChoice = (node: PassiveNode) => isPoe2SelectableAttributeNode(node, build.game) && timelessAnnotations.get(node.id)?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id]
     ? build.tree.attributeOverrides?.[node.id] : undefined;
 
@@ -3817,7 +3848,11 @@ export function PassiveTreeCanvas() {
                   : searchQuery.trim()
                     ? 'pr-10'
                     : 'pr-3'
-              } py-1.5 text-xs w-52 lg:w-56 xl:w-64 shadow-lg`}
+              } py-1.5 text-xs w-52 lg:w-56 ${
+                poe2Points && (poe2Points.hasThirdWeaponSet || poe2Points.weaponSet3Used > 0 || treePaintMode === 'set3')
+                  ? 'xl:w-48 2xl:w-64'
+                  : 'xl:w-64'
+              } shadow-lg`}
             />
             {searchQuery.trim() && (
               <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">

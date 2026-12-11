@@ -1,6 +1,6 @@
-import type { GameId, PassiveTreeData } from '@webpob/core';
+import type { GameId, PassiveTreeData, WeaponSetId } from '@webpob/core';
 
-type ClickTreePaintMode = 'shared' | 'ws1' | 'ws2';
+type ClickTreePaintMode = 'shared' | 'ws1' | 'ws2' | 'ws3';
 
 /** Index visible, allocatable nodes by their canonical English name. */
 export function buildSameNameNodeIndex(tree: PassiveTreeData): Map<string, number[]> {
@@ -36,12 +36,12 @@ export function getSameNameSiblingIds(
 export function resolveClickTreePaintMode(opts: {
   game: GameId;
   currentPaintMode: ClickTreePaintMode;
-  activeWeaponSet: 1 | 2;
+  activeWeaponSet: WeaponSetId;
   ctrlOrMetaKey: boolean;
   shiftKey: boolean;
 }): ClickTreePaintMode {
   if (opts.game === 'poe2' && opts.ctrlOrMetaKey && opts.shiftKey) {
-    return opts.activeWeaponSet === 2 ? 'ws2' : 'ws1';
+    return opts.activeWeaponSet === 3 ? 'ws3' : opts.activeWeaponSet === 2 ? 'ws2' : 'ws1';
   }
   return opts.currentPaintMode;
 }

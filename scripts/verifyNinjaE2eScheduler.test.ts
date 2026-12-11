@@ -115,9 +115,9 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     ...cnFixtures.builds,
   ];
 
-  it('retains all 61 prior rows and appends allocation order at index 61: 123 viewport tasks', () => {
+  it('retains rows 0..61 and appends Weapon Set III at index 62: 125 viewport tasks', () => {
     const rows = buildE2eRows(builds, parse([]));
-    expect(rows).toHaveLength(62);
+    expect(rows).toHaveLength(63);
     expect(rows.slice(0, 18).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
     expect(rows.slice(18, 45).map(entry => entry.id)).toEqual([
       'fn-poe1-nested-cluster-walkthrough',
@@ -158,16 +158,19 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     expect(rows[60].game).toBe('both');
     expect(rows[61].id).toBe('fn-passive-allocation-order');
     expect(rows[61].game).toBe('both');
+    expect(rows[62].id).toBe('fn-poe2-weapon-set-3');
+    expect(rows[62].game).toBe('poe2');
+    expect(rows.filter(entry => entry.id.startsWith('fn-'))).toHaveLength(45);
     const schedule = buildViewportSchedule(rows);
-    expect(schedule).toHaveLength(123);
-    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(123);
+    expect(schedule).toHaveLength(125);
+    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(125);
     expect(rows.filter(entry => entry.desktopOnly).map(entry => entry.id)).toEqual(['fn-edge-win-canvas-clipboard']);
-    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(61);
+    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(62);
   });
 
   it('filters both row kinds without changing report order or the fixture inputs', () => {
     expect(buildE2eRows(builds, parse(['--builds-only'])).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
-    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(44);
+    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(45);
     expect(buildE2eRows(builds, parse([`--only=${fnId},${buildId}`])).map(entry => entry.id)).toEqual([buildId, fnId]);
     for (const game of ['poe1', 'poe2']) {
       const rows = buildE2eRows(builds, parse([`--game=${game}`]));
@@ -188,6 +191,13 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     const rows = buildE2eRows(builds, parse([`--game=${game}`, '--only=fn-passive-allocation-order']));
     expect(rows.map(entry => entry.id)).toEqual(['fn-passive-allocation-order']);
     expect(buildViewportSchedule(rows).map(task => task.viewport.name)).toEqual(['desktop', 'mobile']);
+  });
+
+  it('schedules Weapon Set III for PoE 2 on both viewports only', () => {
+    const rows = buildE2eRows(builds, parse(['--game=poe2', '--only=fn-poe2-weapon-set-3']));
+    expect(rows.map(entry => entry.id)).toEqual(['fn-poe2-weapon-set-3']);
+    expect(buildViewportSchedule(rows).map(task => task.viewport.name)).toEqual(['desktop', 'mobile']);
+    expect(() => parse(['--game=poe1', '--only=fn-poe2-weapon-set-3'])).toThrow('does not match --game poe1');
   });
 
   it('recognizes live CN build IDs and rejects them when live checks are explicitly disabled', () => {
