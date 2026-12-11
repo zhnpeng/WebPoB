@@ -5831,10 +5831,16 @@ async function verifyUpdateNotification(port, viewport) {
     const seenAfterClose = await cdp.evaluate(`({
       seen: localStorage.getItem('webpob_last_seen_version_v1') || '',
       desktopUnseen: document.querySelector('[data-testid="topbar-version-btn"]')?.getAttribute('data-unseen') || null,
-      mobileUnseenBtn: Boolean(document.querySelector('[data-testid="mobile-version-btn"]')),
+      mobileUnseen: document.querySelector('[data-testid="mobile-version-btn"]')?.getAttribute('data-unseen') || null,
+      pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     })`);
-    if (!seenAfterClose.seen || (!viewport.mobile && seenAfterClose.desktopUnseen !== 'false') || (viewport.mobile && seenAfterClose.mobileUnseenBtn)) {
-      issues.push(`Expected last-seen version to clear unread badge after viewing: ${JSON.stringify(seenAfterClose)}`);
+    if (
+      !seenAfterClose.seen ||
+      seenAfterClose.pageOverflow ||
+      (!viewport.mobile && seenAfterClose.desktopUnseen !== 'false') ||
+      (viewport.mobile && seenAfterClose.mobileUnseen !== 'false')
+    ) {
+      issues.push(`Expected persistent header version button with data-unseen="false" after viewing: ${JSON.stringify(seenAfterClose)}`);
     }
 
     const mockVersionPayload = {

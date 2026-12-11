@@ -8,7 +8,9 @@ import { UpdateNotesModal } from '../components/UpdateNotesModal';
 import {
   LAST_SEEN_VERSION_STORAGE_KEY,
   compareSemver,
+  createManualCheckFeedbackGuard,
   detectAppUpdate,
+  executeUpdateCheck,
   fetchLatestVersionPayload,
   getLocalizedReleaseNotes,
   hasUnseenCurrentVersion,
@@ -16,8 +18,10 @@ import {
   normalizeRemoteVersionPayload,
   readLastSeenVersion,
   resolveModalChangelogEntries,
+  type AvailableUpdate,
   type ChangelogEntry,
   type RemoteVersionPayload,
+  type UpdateCheckFeedback,
 } from './updateChecker';
 
 describe('updateChecker', () => {
@@ -257,6 +261,104 @@ describe('updateChecker', () => {
     expect(updateHtml).toContain('data-testid="update-refresh-btn"');
     expect(updateHtml).toContain('data-testid="update-later-btn"');
     expect(updateHtml).toContain('v0.8.0');
+  });
+
+  it('invalidates in-flight manual check feedback when modal closes before /version.json resolves', async () => {
+    const createDeferred = () => {
+      let resolve!: (value: RemoteVersionPayload | null) => void;
+      const promise = new Promise<RemoteVersionPayload | null>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+
+    // Case 1: Delayed up-to-date response resolves AFTER modal closes (invalidate) -> feedback stays idle
+    const guard = createManualCheckFeedbackGuard();
+    const deferredUpToDate = createDeferred();
+    let feedback: UpdateCheckFeedback = 'idle';
+    let checking = false;
+    let detectedUpdate: AvailableUpdate | null = null;
+
+    const req1 = executeUpdateCheck({
+      current: { version: '0.8.0', gitSha: '459c787' },
+      manual: true,
+      fetchVersion: () => deferredUpToDate.promise,
+      feedbackGuard: guard,
+      isMounted: () => true,
+      onUpdate: (u) => {
+        detectedUpdate = u;
+      },
+      onFeedback: (f) => {
+        feedback = f;
+      },
+      onCheckingChange: (c) => {
+        checking = c;
+      },
+    });
+    expect(checking).toBe(true);
+    expect(feedback).toBe('idle');
+
+    // Simulate modal close while request is still in-flight
+    guard.invalidate();
+    checking = false;
+    feedback = 'idle';
+
+    deferredUpToDate.resolve({ version: '0.8.0', gitSha: '459c787', changelog: [] });
+    await req1;
+    expect(feedback).toBe('idle');
+    expect(checking).toBe(false);
+    expect(detectedUpdate).toBeNull();
+
+    // Case 2: Delayed network error resolves AFTER modal closes -> stale error does NOT leak into next open
+    const deferredError = createDeferred();
+    const req2 = executeUpdateCheck({
+      current: { version: '0.8.0', gitSha: '459c787' },
+      manual: true,
+      fetchVersion: () => deferredError.promise,
+      feedbackGuard: guard,
+      isMounted: () => true,
+      onUpdate: (u) => {
+        detectedUpdate = u;
+      },
+      onFeedback: (f) => {
+        feedback = f;
+      },
+      onCheckingChange: (c) => {
+        checking = c;
+      },
+    });
+    expect(checking).toBe(true);
+    guard.invalidate();
+    checking = false;
+    feedback = 'idle';
+
+    deferredError.resolve(null);
+    await req2;
+    expect(feedback).toBe('idle');
+    expect(checking).toBe(false);
+
+    // Case 3: Normal in-session check (not closed) applies 'up-to-date' and clears checking cleanly
+    const deferredNormal = createDeferred();
+    const req3 = executeUpdateCheck({
+      current: { version: '0.8.0', gitSha: '459c787' },
+      manual: true,
+      fetchVersion: () => deferredNormal.promise,
+      feedbackGuard: guard,
+      isMounted: () => true,
+      onUpdate: (u) => {
+        detectedUpdate = u;
+      },
+      onFeedback: (f) => {
+        feedback = f;
+      },
+      onCheckingChange: (c) => {
+        checking = c;
+      },
+    });
+    deferredNormal.resolve({ version: '0.8.0', gitSha: '459c787', changelog: [] });
+    await req3;
+    expect(feedback).toBe('up-to-date');
+    expect(checking).toBe(false);
   });
 
   it('fetches /version.json with cache: no-store and returns null gracefully on non-JSON or network errors', async () => {

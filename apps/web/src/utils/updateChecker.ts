@@ -262,6 +262,80 @@ export interface UseAppUpdateCheckerOptions {
 
 export type UpdateCheckFeedback = 'idle' | 'up-to-date' | 'error';
 
+export interface ManualCheckFeedbackGuard {
+  beginRequest: () => number;
+  invalidate: () => void;
+  shouldApply: (token: number) => boolean;
+}
+
+export function createManualCheckFeedbackGuard(): ManualCheckFeedbackGuard {
+  let generation = 0;
+  return {
+    beginRequest: () => {
+      generation += 1;
+      return generation;
+    },
+    invalidate: () => {
+      generation += 1;
+    },
+    shouldApply: (token: number) => token === generation,
+  };
+}
+
+export interface ExecuteUpdateCheckParams {
+  current: { version: string; gitSha: string };
+  manual: boolean;
+  fetchVersion: () => Promise<RemoteVersionPayload | null>;
+  feedbackGuard: ManualCheckFeedbackGuard;
+  isMounted: () => boolean;
+  onUpdate: (detected: AvailableUpdate) => void;
+  onFeedback: (feedback: UpdateCheckFeedback) => void;
+  onCheckingChange: (checking: boolean) => void;
+}
+
+export async function executeUpdateCheck({
+  current,
+  manual,
+  fetchVersion,
+  feedbackGuard,
+  isMounted,
+  onUpdate,
+  onFeedback,
+  onCheckingChange,
+}: ExecuteUpdateCheckParams): Promise<AvailableUpdate | null> {
+  const feedbackToken = manual ? feedbackGuard.beginRequest() : -1;
+  if (manual && isMounted()) {
+    onCheckingChange(true);
+    onFeedback('idle');
+  }
+  try {
+    const remote = await fetchVersion();
+    if (!isMounted()) return null;
+    if (!remote) {
+      if (manual && feedbackGuard.shouldApply(feedbackToken)) {
+        onFeedback('error');
+      }
+      return null;
+    }
+    const detected = detectAppUpdate(current, remote);
+    if (detected) {
+      onUpdate(detected);
+      if (manual && feedbackGuard.shouldApply(feedbackToken)) {
+        onFeedback('idle');
+      }
+      return detected;
+    }
+    if (manual && feedbackGuard.shouldApply(feedbackToken)) {
+      onFeedback('up-to-date');
+    }
+    return null;
+  } finally {
+    if (manual && isMounted() && feedbackGuard.shouldApply(feedbackToken)) {
+      onCheckingChange(false);
+    }
+  }
+}
+
 export interface AppUpdateStatus {
   availableUpdate: AvailableUpdate | null;
   checking: boolean;
@@ -287,6 +361,7 @@ export function useAppUpdateStatus({
   const [checkFeedback, setCheckFeedback] = useState<UpdateCheckFeedback>('idle');
   const lastCheckAtRef = useRef(0);
   const inflightFetchRef = useRef<Promise<RemoteVersionPayload | null> | null>(null);
+  const feedbackGuardRef = useRef<ManualCheckFeedbackGuard>(createManualCheckFeedbackGuard());
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -303,29 +378,25 @@ export function useAppUpdateStatus({
       if (!force && !manual && (inflightFetchRef.current || now - lastCheckAtRef.current < minCheckGapMs)) {
         return null;
       }
-      if (manual && mountedRef.current) {
-        setChecking(true);
-        setCheckFeedback('idle');
-      }
-      let fetchPromise = inflightFetchRef.current;
-      if (!fetchPromise) {
-        lastCheckAtRef.current = now;
-        fetchPromise = fetchLatestVersionPayload().finally(() => {
-          if (inflightFetchRef.current === fetchPromise) {
-            inflightFetchRef.current = null;
-          }
-        });
-        inflightFetchRef.current = fetchPromise;
-      }
-      try {
-        const remote = await fetchPromise;
-        if (!mountedRef.current) return null;
-        if (!remote) {
-          if (manual) setCheckFeedback('error');
-          return null;
+      const getFetchPromise = () => {
+        if (!inflightFetchRef.current) {
+          lastCheckAtRef.current = now;
+          const next = fetchLatestVersionPayload().finally(() => {
+            if (inflightFetchRef.current === next) {
+              inflightFetchRef.current = null;
+            }
+          });
+          inflightFetchRef.current = next;
         }
-        const detected = detectAppUpdate({ version: currentVersion, gitSha: currentGitSha }, remote);
-        if (detected) {
+        return inflightFetchRef.current;
+      };
+      return executeUpdateCheck({
+        current: { version: currentVersion, gitSha: currentGitSha },
+        manual,
+        fetchVersion: getFetchPromise,
+        feedbackGuard: feedbackGuardRef.current,
+        isMounted: () => mountedRef.current,
+        onUpdate: (detected) => {
           setAvailableUpdate((prev) => {
             if (
               prev &&
@@ -337,16 +408,10 @@ export function useAppUpdateStatus({
             }
             return detected;
           });
-          if (manual) setCheckFeedback('idle');
-          return detected;
-        }
-        if (manual) setCheckFeedback('up-to-date');
-        return null;
-      } finally {
-        if (manual && mountedRef.current) {
-          setChecking(false);
-        }
-      }
+        },
+        onFeedback: setCheckFeedback,
+        onCheckingChange: setChecking,
+      });
     },
     [currentGitSha, currentVersion, enabled, minCheckGapMs],
   );
@@ -386,7 +451,11 @@ export function useAppUpdateStatus({
   }, [enabled, initialDelayMs, performCheck, pollIntervalMs]);
 
   const checkNow = useCallback(() => performCheck(true, true), [performCheck]);
-  const clearCheckFeedback = useCallback(() => setCheckFeedback('idle'), []);
+  const clearCheckFeedback = useCallback(() => {
+    feedbackGuardRef.current.invalidate();
+    setChecking(false);
+    setCheckFeedback('idle');
+  }, []);
 
   return { availableUpdate, checking, checkFeedback, checkNow, clearCheckFeedback };
 }
