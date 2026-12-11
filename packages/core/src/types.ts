@@ -667,6 +667,10 @@ export interface TreeSpec {
   nodeOverrides?: Record<number, { name?: string; stats: string[] }>;
   /** PoE 1: Optional per-spec Bloodline / Secondary Ascendancy key (e.g. `bloodline_aul`). */
   secondaryAscendancyId?: string;
+  /** Optional ordered primary passive allocation sequence (shared + PoE 2 WS1/WS2 + PoE 1 cluster nodes, excluding start/ascendancy nodes). */
+  allocationOrder?: number[];
+  /** Optional ordered Ascendancy passive allocation sequence (primary A1..A4 & PoE 1 Bloodline B1..B4, excluding ascendancy start nodes). */
+  ascendancyAllocationOrder?: number[];
 }
 
 export interface ItemSetSpec {
