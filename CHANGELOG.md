@@ -1,3 +1,7 @@
+## v0.9.0 - 2026-12-11
+
+- PoE 2 1.0.0.1 Day-0 Full Content Drop: +379 new playable Active & Support gems (1,365 total) with complete Lv.1-40 curves & trilingual descriptions, +124 new 1.0 weapon/armour bases (1,856 total: 1H/2H Swords, Daggers, 22 Shadow Trap Tools, Staves, Armours) with Trap slot/workbench support, +17 new 1.0 Runes & Legacy augments (322 total) with Sword/Dagger/Trap socket support, refreshed zh-TW overlay & 1,494 manifest hashes
+
 ## v0.8.4 - 2026-12-11
 
 - Issue #20: fix PoE 2 Spell tag visibility on 89 active spells (Essence Drain, Contagion), add trilingual Full Mana (>90%) Config toggle & 1-click Zenith support hint, align FullMana calc init, and add 2 upstream PoB2 1.0 LuaJIT golden snapshots
