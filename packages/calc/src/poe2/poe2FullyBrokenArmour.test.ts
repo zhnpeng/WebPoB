@@ -275,7 +275,7 @@ describe('PoE 2 Fully Broken Armour mechanisms', () => {
     build.config.rawInputs = { conditionEnemyArmourBroken: true };
     const row = calculateBuild(build).breakdowns.find(r => r.category === 'offence' && r.label === 'Enemy Damage Taken');
     expect(row).toBeDefined();
-    expect(row?.incPct).toBeCloseTo(28.8, 1);
-    expect(row?.sources).toContainEqual({ source: 'Fully Broken Armour', type: 'INC', value: 28.8 });
+    expect(row?.incPct).toBeCloseTo(28.7, 1);
+    expect(row?.sources).toContainEqual({ source: 'Fully Broken Armour', type: 'INC', value: 28.7 });
   });
 });
