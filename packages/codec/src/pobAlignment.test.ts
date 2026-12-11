@@ -551,13 +551,29 @@ Implicits: 0
       expect(poe2Xml).toContain('targetVersion="0_1"');
     });
 
-    it('parses PoB2 <Skill set1/set2> attributes into weaponSets alongside weaponSets="1,2" and round-trips', () => {
+    it('parses PoB2 <Skill set1/set2/set3> attributes into weaponSets alongside weaponSets="1,2" and round-trips', () => {
       expect(parseSkillWeaponSets({ set1: 'true', set2: 'false' }, 'poe2')).toEqual([1]);
       expect(parseSkillWeaponSets({ set1: 'false', set2: 'true' }, 'poe2')).toEqual([2]);
-      expect(parseSkillWeaponSets({ set1: 'true', set2: 'true' }, 'poe2')).toEqual([1, 2]);
+      expect(parseSkillWeaponSets({ set1: 'true', set2: 'true' }, 'poe2')).toEqual([1, 2, 3]);
       expect(parseSkillWeaponSets({ set1: 'false', set2: 'false' }, 'poe2')).toEqual([]);
       expect(parseSkillWeaponSets({ weaponSets: '2' }, 'poe2')).toEqual([2]);
-      expect(parseSkillWeaponSets({}, 'poe2')).toEqual([1, 2]);
+      expect(parseSkillWeaponSets({}, 'poe2')).toEqual([1, 2, 3]);
+      expect(parseSkillWeaponSets({}, 'poe1')).toBeUndefined();
+      expect(parseSkillWeaponSets({ set1: 'true' }, 'poe2')).toEqual([1]);
+      expect(parseSkillWeaponSets({ set2: 'true' }, 'poe2')).toEqual([2]);
+      expect(parseSkillWeaponSets({ set3: 'true', weaponSets: '1,2' }, 'poe2')).toEqual([3]);
+      expect(parseSkillWeaponSets({ set3: 'false' }, 'poe2')).toEqual([]);
+      expect(parseSkillWeaponSets({ set1: 'true', set2: 'true', set3: 'false' }, 'poe2')).toEqual([1, 2]);
+      expect(parseSkillWeaponSets({ weaponSets: '3,2,3,4,0,1' }, 'poe2')).toEqual([3, 2, 1]);
+      expect(parseSkillWeaponSets({ weaponSets: '4,invalid' }, 'poe2')).toEqual([]);
+      for (const attrs of ['', 'set1="true" set2="true"', 'set1="true" set2="true" set3="false"', 'set3="true"', 'set3="false"']) {
+        const input = xmlToBuild(`<PathOfBuilding2><Build className="Warrior" /><Skills>
+          <Skill ${attrs}><Gem nameSpec="Spark" /></Skill>
+        </Skills></PathOfBuilding2>`);
+        const exported = buildToPobXml(input);
+        expect(exported).toContain(`set3="${input.skills[0]!.weaponSets!.includes(3)}"`);
+        expect(xmlToBuild(exported).skills[0]!.weaponSets).toEqual(input.skills[0]!.weaponSets);
+      }
 
       const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>

@@ -76,7 +76,7 @@ export interface GggPassiveSkillsResponse {
 }
 
 interface GggOAuthPassives extends GggPassiveSkillsResponse {
-  specialisations?: { set1?: Array<number | string>; set2?: Array<number | string> };
+  specialisations?: { set1?: Array<number | string>; set2?: Array<number | string>; set3?: Array<number | string> };
 }
 
 interface GggOAuthCharacter extends GggCharacterPayload {
@@ -100,6 +100,8 @@ const INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   Offhand: 'Weapon 2',
   Weapon2: 'Weapon 1 Swap',
   Offhand2: 'Weapon 2 Swap',
+  Weapon3: 'Weapon 1 Set 3',
+  Offhand3: 'Weapon 2 Set 3',
   Helm: 'Helmet',
   BodyArmour: 'Body Armour',
   Gloves: 'Gloves',
@@ -394,6 +396,7 @@ export function parseCharacterJsonToBuild(params: {
   const parsedHashesEx = parsePassiveHashes(passives?.hashes_ex);
   const weaponSet1NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set1))];
   const weaponSet2NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set2))];
+  const weaponSet3NodeIds = [...new Set(parsePassiveHashes(oauthCharacter?.passives?.specialisations?.set3))];
   const equipment = oauthCharacter?.equipment ?? legacyItems?.items;
 
   const rawJewels: GggRawItem[] = [];
@@ -429,7 +432,8 @@ export function parseCharacterJsonToBuild(params: {
     parsedHashes.length > 0 ||
     parsedHashesEx.length > 0 ||
     weaponSet1NodeIds.length > 0 ||
-    weaponSet2NodeIds.length > 0;
+    weaponSet2NodeIds.length > 0 ||
+    weaponSet3NodeIds.length > 0;
 
   const tree = getTreeForGame(game);
   const classes = getClassesForGame(game);
@@ -479,6 +483,7 @@ export function parseCharacterJsonToBuild(params: {
     ...parsedHashesEx,
     ...weaponSet1NodeIds,
     ...weaponSet2NodeIds,
+    ...weaponSet3NodeIds,
   ]);
   const rawMasteries = oauthCharacter?.passives?.mastery_effects;
   const masteryEffects = rawMasteries && typeof rawMasteries === 'object'
@@ -679,6 +684,7 @@ export function parseCharacterJsonToBuild(params: {
       allocatedNodeIds: [...hashSet],
       weaponSet1NodeIds,
       weaponSet2NodeIds,
+      weaponSet3NodeIds,
       masteryEffects,
       ...(Object.keys(socketedJewels).length > 0 ? { socketedJewels } : {}),
     },

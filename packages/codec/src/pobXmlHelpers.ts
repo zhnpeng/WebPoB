@@ -559,8 +559,7 @@ export function extractCustomModifierBlocks(configXml: string): string[] {
 }
 
 /**
- * Parses `<Skill>` weapon-set flags supporting BOTH official PoB2 `set1="true" set2="false"`
- * attributes AND WebPoB `weaponSets="1,2"`.
+ * Parses official PoB2 `set1`/`set2`/`set3` flags and WebPoB `weaponSets="1,2,3"`.
  */
 export function parseSkillWeaponSets(
   attrs: Record<string, string>,
@@ -568,11 +567,14 @@ export function parseSkillWeaponSets(
 ): WeaponSetId[] | undefined {
   const hasSet1Attr = attrs.set1 !== undefined;
   const hasSet2Attr = attrs.set2 !== undefined;
+  const hasSet3Attr = attrs.set3 !== undefined;
 
-  if (hasSet1Attr || hasSet2Attr) {
+  if (hasSet1Attr || hasSet2Attr || hasSet3Attr) {
     const sets: WeaponSetId[] = [];
     if (attrs.set1 === 'true') sets.push(1);
     if (attrs.set2 === 'true') sets.push(2);
+    // Pre-v0.25 unrestricted skills also apply to the newly introduced third set.
+    if (hasSet3Attr ? attrs.set3 === 'true' : attrs.set1 === 'true' && attrs.set2 === 'true') sets.push(3);
     return sets;
   }
 
@@ -580,11 +582,9 @@ export function parseSkillWeaponSets(
     const parsed = attrs.weaponSets
       .split(',')
       .map((v) => Number(v.trim()))
-      .filter((v): v is WeaponSetId => v === 1 || v === 2);
-    if (parsed.length > 0) {
-      return [...new Set(parsed)];
-    }
+      .filter((v): v is WeaponSetId => v === 1 || v === 2 || v === 3);
+    return [...new Set(parsed)];
   }
 
-  return game === 'poe2' ? [1, 2] : undefined;
+  return game === 'poe2' ? [1, 2, 3] : undefined;
 }
