@@ -3920,7 +3920,7 @@ export function PassiveTreeCanvas() {
         </>}
       </div>
       {specManagerOpen && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[specManagerOpen]}><Suspense fallback={null}><TreeSpecManagerModal onClose={closeSpecManager} onCompare={selectCompare} beforeStructureChange={() => selectCompare(null)} /></Suspense></ErrorBoundary>}
-      {effectiveCompareSpec && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[effectiveCompareIdx]}><Suspense fallback={null}><TreeSpecCompareDrawer build={build} baseline={effectiveCompareSpec} calc={calc} locale={locale} treeRevision={treeRevision} diff={specDiff} open={compareDrawerOpen && !jumpDrawerOpen && !allocatedDrawerOpen && !heatmapEnabled} onCollapse={() => setCompareDrawerOpen(false)} onClose={() => selectCompare(null)} onSwitch={() => { switchTreeSpec(effectiveCompareIdx!); selectCompare(activeTreeSpecIdx); }} /></Suspense></ErrorBoundary>}
+      {effectiveCompareSpec && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[effectiveCompareIdx]}><Suspense fallback={null}><TreeSpecCompareDrawer build={build} baseline={effectiveCompareSpec} calc={calc} locale={locale} treeRevision={treeRevision} diff={specDiff} open={compareDrawerOpen && !jumpDrawerOpen && !allocatedDrawerOpen && !heatmapEnabled} hasCompactWarband={Boolean(warbandControls)} onCollapse={() => setCompareDrawerOpen(false)} onClose={() => selectCompare(null)} onSwitch={() => { switchTreeSpec(effectiveCompareIdx!); selectCompare(activeTreeSpecIdx); }} /></Suspense></ErrorBoundary>}
 
       </> : <>
       {/* Bottom-Right Multi-Spec Tree Switcher & Visual Diff Bar */}
@@ -4000,7 +4000,7 @@ export function PassiveTreeCanvas() {
 
       {/* Floating Top Power Nodes Efficiency Drawer (when Heatmap is active) */}
       {heatmapEnabled && !jumpDrawerOpen && !allocatedDrawerOpen && (
-        <div className={`absolute ${getDesktopTreeTopDrawerClass()} z-20 w-[calc(100%-1rem)] sm:w-72 max-h-[calc(100%-5.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-orange-500/40 shadow-2xl overflow-hidden pointer-events-auto md:max-h-[calc(100%-7.5rem)]`}>
+        <div data-testid="tree-power-drawer" className={`absolute ${getDesktopTreeTopDrawerClass({ hasCompactWarband: Boolean(warbandControls) })} z-20 w-[calc(100%-1rem)] sm:w-72 max-h-[calc(100%-8.5rem)] xl:max-h-[calc(100%-7.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-orange-500/40 shadow-2xl overflow-hidden pointer-events-auto`}>
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-orange-300">
               <Flame className="w-3.5 h-3.5" />
@@ -4119,7 +4119,7 @@ export function PassiveTreeCanvas() {
 
       {/* Floating Keystone / Jewel Socket / Allocated Notable Quick-Jump Drawer */}
       {jumpDrawerOpen && (
-        <div className={`absolute ${getDesktopTreeTopDrawerClass()} z-20 w-[calc(100%-1rem)] sm:w-80 max-h-[calc(100%-5.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-cyan-500/40 shadow-2xl overflow-hidden pointer-events-auto md:max-h-[calc(100%-7.5rem)]`}>
+        <div data-testid="tree-jump-drawer" className={`absolute ${getDesktopTreeTopDrawerClass({ hasCompactWarband: Boolean(warbandControls) })} z-20 w-[calc(100%-1rem)] sm:w-80 max-h-[calc(100%-8.5rem)] xl:max-h-[calc(100%-7.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-cyan-500/40 shadow-2xl overflow-hidden pointer-events-auto`}>
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
               <Gem className="w-3.5 h-3.5" />
@@ -4248,7 +4248,7 @@ export function PassiveTreeCanvas() {
 
       {/* Floating Allocated Passives Summary Drawer */}
       {allocatedDrawerOpen && (
-        <div className={`absolute ${getDesktopTreeTopDrawerClass()} z-20 w-[calc(100%-1rem)] sm:w-80 max-h-[calc(100%-5.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-emerald-500/40 shadow-2xl overflow-hidden pointer-events-auto md:max-h-[calc(100%-7.5rem)]`}>
+        <div data-testid="tree-allocated-drawer" className={`absolute ${getDesktopTreeTopDrawerClass({ hasCompactWarband: Boolean(warbandControls) })} z-20 w-[calc(100%-1rem)] sm:w-80 max-h-[calc(100%-8.5rem)] xl:max-h-[calc(100%-7.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-emerald-500/40 shadow-2xl overflow-hidden pointer-events-auto`}>
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
               <ListTree className="w-3.5 h-3.5" />

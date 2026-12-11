@@ -4639,6 +4639,45 @@ async function verifyIssue21TreeCanvasLayout(port, viewport) {
         await waitForBrowser(cdp, `innerWidth === ${narrowW}`, `narrow desktop ${narrowW}px`);
         evidence[`narrow_${narrowW}`] = await checkPairwiseNonOverlap(`PoE 2 zh-CN ${narrowW}x860`, 'mobile-tree-top-overlay');
       }
+      // At 768x860 with expanded sidebar and populated PoE 2 points strip, open the Keystones drawer
+      // via compact Tools and verify it clears BOTH the two-row compact overlay AND camera controls.
+      await click('mobile-tree-tools-btn', 'Open compact Tools at 768x860');
+      const openKeystonesAt768 = `Array.from(document.querySelectorAll('[data-testid="mobile-tree-top-overlay"] button')).find(b => b.getClientRects().length && /基石|Keystones/.test(b.textContent || ''))`;
+      await waitForBrowser(cdp, `Boolean(${openKeystonesAt768})`, 'Compact Keystones drawer button at 768px');
+      await cdpClick(cdp, viewport, openKeystonesAt768, 'Open Keystones drawer at 768x860');
+      await waitForBrowser(cdp, `Boolean(${control('tree-jump-drawer')})`, 'Keystones drawer open at 768x860');
+      await waitForBrowser(
+        cdp,
+        `(() => {
+          const cam = document.querySelector('[data-testid="tree-camera-controls"]');
+          if (!cam) return false;
+          const running = typeof cam.getAnimations === 'function' ? cam.getAnimations().filter(a => a.playState === 'running') : [];
+          return running.length === 0;
+        })()`,
+        'Camera controls right transition settled at 768x860',
+      );
+      const narrowDrawerAudit = await cdp.evaluate(`(() => {
+        const overlay = document.querySelector('[data-testid="mobile-tree-top-overlay"]')?.getBoundingClientRect();
+        const drawer = document.querySelector('[data-testid="tree-jump-drawer"]')?.getBoundingClientRect();
+        const camera = document.querySelector('[data-testid="tree-camera-controls"]')?.getBoundingClientRect();
+        const spec = document.querySelector('[data-testid="tree-spec-bar"]')?.getBoundingClientRect();
+        const canvas = document.querySelector('main canvas')?.getBoundingClientRect();
+        return {
+          clearOfOverlay: Boolean(overlay && drawer) && drawer.top >= overlay.bottom - 1,
+          clearOfCamera: Boolean(camera && drawer) && (camera.right <= drawer.left + 1 || camera.top >= drawer.bottom - 1),
+          aboveSpecBar: Boolean(spec && drawer) && drawer.bottom <= spec.top + 1,
+          overlayBottom: overlay?.bottom, drawerTop: drawer?.top, drawerBottom: drawer?.bottom,
+          cameraLeft: camera?.left, cameraRight: camera?.right,
+          drawerLeft: drawer?.left, drawerRight: drawer?.right, drawerWidth: drawer?.width,
+          canvasRight: canvas?.right, innerWidth, specTop: spec?.top,
+        };
+      })()`);
+      if (!narrowDrawerAudit.clearOfOverlay || !narrowDrawerAudit.clearOfCamera || !narrowDrawerAudit.aboveSpecBar) {
+        issues.push(`768x860 open drawer overlaps compact overlay, camera, or spec bar: ${JSON.stringify(narrowDrawerAudit)}`);
+      }
+      evidence.narrow768OpenDrawer = narrowDrawerAudit;
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-jump-drawer"] button')`, 'Close Keystones drawer at 768x860');
+      await waitForBrowser(cdp, `!(${control('tree-jump-drawer')})`, 'Keystones drawer closed at 768x860');
 
       // Breakpoint-crossing Focus Mode touch exit: enter Focus at desktop, resize below md (390x844),
       // exit via visible touch button, and confirm header/nav restore cleanly.
