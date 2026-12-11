@@ -869,12 +869,22 @@ async function verifyBuildInViewport(port, entry, viewport) {
         const hasTabs = ${JSON.stringify(requiredTabs)}.every((t) => bodyText.includes(t));
         const hasToast = bodyText.includes(${JSON.stringify(toastPrefix)});
         const header = document.querySelector('header');
-        const selects = header ? Array.from(header.querySelectorAll('select')) : [];
+        const selects = header
+          ? Array.from(
+              header.querySelectorAll(
+                'select, [role="combobox"][data-testid="topbar-class-select"], [role="combobox"][data-testid="topbar-ascendancy-select"]',
+              ),
+            )
+          : [];
         const visibleSelects = selects.filter((el) => {
           const style = window.getComputedStyle(el);
           return style.display !== 'none' && el.offsetParent !== null;
         });
-        const selectedOptionTexts = visibleSelects.map((sel) => sel.options[sel.selectedIndex]?.text?.trim() || '');
+        const selectedOptionTexts = visibleSelects.map((sel) =>
+          sel.tagName === 'SELECT'
+            ? (sel.options[sel.selectedIndex]?.text?.trim() || '')
+            : (sel.textContent?.trim() || ''),
+        );
         const mobileHeaderBtn = header ? header.querySelector('.md\\\\:hidden button') : null;
         const mobileHeaderText = mobileHeaderBtn ? (mobileHeaderBtn.textContent || '').trim() : '';
         const levelInput = header ? header.querySelector('input[type="number"]') : null;
@@ -917,12 +927,22 @@ async function verifyBuildInViewport(port, entry, viewport) {
           loadedSnapshot = await cdp.evaluate(`(() => {
             const bodyText = document.body ? document.body.innerText || '' : '';
             const header = document.querySelector('header');
-            const selects = header ? Array.from(header.querySelectorAll('select')) : [];
+            const selects = header
+              ? Array.from(
+                  header.querySelectorAll(
+                    'select, [role="combobox"][data-testid="topbar-class-select"], [role="combobox"][data-testid="topbar-ascendancy-select"]',
+                  ),
+                )
+              : [];
             const visibleSelects = selects.filter((el) => {
               const style = window.getComputedStyle(el);
               return style.display !== 'none' && el.offsetParent !== null;
             });
-            const selectedOptionTexts = visibleSelects.map((sel) => sel.options[sel.selectedIndex]?.text?.trim() || '');
+            const selectedOptionTexts = visibleSelects.map((sel) =>
+              sel.tagName === 'SELECT'
+                ? (sel.options[sel.selectedIndex]?.text?.trim() || '')
+                : (sel.textContent?.trim() || ''),
+            );
             const mobileHeaderBtn = header ? header.querySelector('.md\\\\:hidden button') : null;
             const mobileHeaderText = mobileHeaderBtn ? (mobileHeaderBtn.textContent || '').trim() : '';
             const desktopStarBtn = header ? header.querySelector('[data-testid="github-star-button"]') : null;
@@ -1175,7 +1195,7 @@ async function verifyBuildInViewport(port, entry, viewport) {
     } else {
       const selected = loadedSnapshot.selectedOptionTexts;
       if (selected.length < 2) {
-        issues.push(`Expected class & ascendancy <select> controls, found ${selected.length}`);
+        issues.push(`Expected class & ascendancy selector controls, found ${selected.length}`);
       } else {
         const [classText, ascText] = selected;
         if (!HAS_CJK_RE.test(classText || '')) {
