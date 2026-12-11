@@ -528,8 +528,13 @@ export function buildToPobXml(build: Build): string {
     Math.min(itemSetsToWrite.length - 1, build.activeItemSetIndex ?? 0),
   );
   const activeItemSetId = itemSetsToWrite[activeItemSetIdx]?.id || String(activeItemSetIdx + 1);
+  const activeItemSetSpec = itemSetsToWrite[activeItemSetIdx];
+  const activeWsRaw = activeItemSetSpec?.rawWeaponSet ?? (build.activeWeaponSet === 2 ? 2 : 1);
+  const itemsWsAttr = build.game === 'poe2'
+    ? ` weaponSet="${activeWsRaw}" useSecondWeaponSet="${activeWsRaw === 2 ? 'true' : 'false'}"`
+    : '';
 
-  lines.push(`  <Items activeItemSet="${escapeXml(activeItemSetId)}">`);
+  lines.push(`  <Items activeItemSet="${escapeXml(activeItemSetId)}"${itemsWsAttr}>`);
   itemEntries.forEach((item, index) => {
     const numId = index + 1;
     const itemVariant = item.variant ?? item.selectedVariant;
@@ -541,10 +546,14 @@ export function buildToPobXml(build: Build): string {
   itemSetsToWrite.forEach((setSpec, idx) => {
     const setId = setSpec.id || String(idx + 1);
     const titleAttr = setSpec.title ? ` title="${escapeXml(setSpec.title)}"` : '';
-    const itemSetWsAttr =
-      idx === activeItemSetIdx && build.game === 'poe2' && build.activeWeaponSet === 2
-        ? ' useSecondWeaponSet="true"'
-        : '';
+    const setWsRaw = idx === activeItemSetIdx
+      ? (setSpec.rawWeaponSet && setSpec.rawWeaponSet > 2 && build.activeWeaponSet === 1
+          ? setSpec.rawWeaponSet
+          : build.activeWeaponSet)
+      : (setSpec.rawWeaponSet ?? setSpec.weaponSet ?? 1);
+    const itemSetWsAttr = build.game === 'poe2'
+      ? ` weaponSet="${setWsRaw}"${setWsRaw === 2 ? ' useSecondWeaponSet="true"' : ''}`
+      : '';
     lines.push(`    <ItemSet id="${escapeXml(setId)}"${titleAttr}${itemSetWsAttr}>`);
     for (const [slot, itemId] of Object.entries(setSpec.equipped)) {
       if (!itemId) continue;
@@ -1062,12 +1071,22 @@ export function xmlToBuild(xml: string): Build {
   }
 
   // Parse <Items activeItemSet="..."> & all <ItemSet> blocks (scoped to <Items>...</Items>)
+  const parseXmlWeaponSet = (
+    attrs: Record<string, string>,
+  ): { raw: number; active: WeaponSetId } | undefined => {
+    const raw = Number(attrs.weaponSet);
+    if (Number.isInteger(raw) && raw >= 1) {
+      return { raw, active: raw === 2 ? 2 : 1 };
+    }
+    if (attrs.useSecondWeaponSet === 'true') return { raw: 2, active: 2 };
+    if (attrs.useSecondWeaponSet === 'false') return { raw: 1, active: 1 };
+    return undefined;
+  };
   const itemsSectionMatch = xml.match(/<Items\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Items>)/i);
   const itemsHeaderAttrs = itemsSectionMatch ? parseAttributes(itemsSectionMatch[1]!) : {};
   const itemsSectionXml = itemsSectionMatch?.[2] ?? xml;
   const requestedItemSetId = itemsHeaderAttrs.activeItemSet || '1';
   const itemSets: ItemSetSpec[] = [];
-  const itemSetWsFlags: boolean[] = [];
   const parseSlotsFromBlock = (
     blockXml: string,
   ): {
@@ -1100,25 +1119,27 @@ export function xmlToBuild(xml: string): Build {
     const isAttrs = parseAttributes(isMatch[1]!);
     const isInner = isMatch[2] ?? '';
     const { eq, fl } = parseSlotsFromBlock(isInner);
+    const ws = parseXmlWeaponSet(isAttrs) ?? parseXmlWeaponSet(itemsHeaderAttrs);
     itemSets.push({
       id: isAttrs.id || String(itemSets.length + 1),
       title: isAttrs.title || (itemSets.length === 0 ? 'Default' : `Set ${itemSets.length + 1}`),
       equipped: eq,
+      ...(ws ? { weaponSet: ws.active, ...(ws.raw > 2 ? { rawWeaponSet: ws.raw } : {}) } : {}),
       ...(Object.keys(fl).length > 0 ? { activeFlaskSlots: fl } : {}),
     });
-    itemSetWsFlags.push(isAttrs.useSecondWeaponSet === 'true');
   }
   if (itemSets.length === 0) {
     // Legacy PoB XML without <ItemSet> wrappers: parse direct <Slot> children of <Items>
     const { eq, fl } = parseSlotsFromBlock(itemsSectionXml);
-    if (Object.keys(eq).length > 0) {
+    const ws = parseXmlWeaponSet(itemsHeaderAttrs);
+    if (Object.keys(eq).length > 0 || (game === 'poe2' && ws)) {
       itemSets.push({
         id: '1',
         title: 'Default',
         equipped: eq,
+        ...(ws ? { weaponSet: ws.active, ...(ws.raw > 2 ? { rawWeaponSet: ws.raw } : {}) } : {}),
         ...(Object.keys(fl).length > 0 ? { activeFlaskSlots: fl } : {}),
       });
-      itemSetWsFlags.push(itemsHeaderAttrs.useSecondWeaponSet === 'true');
     }
   }
   let activeItemSetIndex = itemSets.findIndex((s) => s.id === requestedItemSetId);
@@ -1133,11 +1154,11 @@ export function xmlToBuild(xml: string): Build {
     ? { ...activeItemSet.activeFlaskSlots }
     : {};
   const activeWeaponSet: WeaponSetId =
-    buildAttrs.activeWeaponSet === '2' ||
-    itemSetWsFlags[activeItemSetIndex] ||
-    itemsHeaderAttrs.useSecondWeaponSet === 'true'
+    buildAttrs.activeWeaponSet === '2'
       ? 2
-      : 1;
+      : buildAttrs.activeWeaponSet === '1'
+        ? 1
+        : activeItemSet?.weaponSet ?? parseXmlWeaponSet(itemsHeaderAttrs)?.active ?? 1;
 
   // Parse <Tree activeSpec="..."> & ALL <Spec> elements (scoped to <Tree>...</Tree>)
   const defaultTree = getTreeForGame(game);
@@ -2357,7 +2378,12 @@ export function xmlToBuild(xml: string): Build {
     items,
     equipped,
     ...(Object.keys(activeFlaskSlots).length > 0 ? { activeFlaskSlots } : {}),
-    ...(itemSets.length > 1 ? { itemSets, activeItemSetIndex } : {}),
+    ...(itemSets.length > 1 || (
+      game === 'poe2' &&
+      (activeItemSet?.weaponSet !== undefined || activeItemSet?.rawWeaponSet !== undefined)
+    )
+      ? { itemSets, activeItemSetIndex }
+      : {}),
     config,
     notes,
   };
