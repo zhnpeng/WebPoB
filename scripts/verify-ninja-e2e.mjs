@@ -869,12 +869,22 @@ async function verifyBuildInViewport(port, entry, viewport) {
         const hasTabs = ${JSON.stringify(requiredTabs)}.every((t) => bodyText.includes(t));
         const hasToast = bodyText.includes(${JSON.stringify(toastPrefix)});
         const header = document.querySelector('header');
-        const selects = header ? Array.from(header.querySelectorAll('select')) : [];
+        const selects = header
+          ? Array.from(
+              header.querySelectorAll(
+                'select, [role="combobox"][data-testid="topbar-class-select"], [role="combobox"][data-testid="topbar-ascendancy-select"]',
+              ),
+            )
+          : [];
         const visibleSelects = selects.filter((el) => {
           const style = window.getComputedStyle(el);
           return style.display !== 'none' && el.offsetParent !== null;
         });
-        const selectedOptionTexts = visibleSelects.map((sel) => sel.options[sel.selectedIndex]?.text?.trim() || '');
+        const selectedOptionTexts = visibleSelects.map((sel) =>
+          sel.tagName === 'SELECT'
+            ? (sel.options[sel.selectedIndex]?.text?.trim() || '')
+            : (sel.textContent?.trim() || ''),
+        );
         const mobileHeaderBtn = header ? header.querySelector('.md\\\\:hidden button') : null;
         const mobileHeaderText = mobileHeaderBtn ? (mobileHeaderBtn.textContent || '').trim() : '';
         const levelInput = header ? header.querySelector('input[type="number"]') : null;
@@ -917,12 +927,22 @@ async function verifyBuildInViewport(port, entry, viewport) {
           loadedSnapshot = await cdp.evaluate(`(() => {
             const bodyText = document.body ? document.body.innerText || '' : '';
             const header = document.querySelector('header');
-            const selects = header ? Array.from(header.querySelectorAll('select')) : [];
+            const selects = header
+              ? Array.from(
+                  header.querySelectorAll(
+                    'select, [role="combobox"][data-testid="topbar-class-select"], [role="combobox"][data-testid="topbar-ascendancy-select"]',
+                  ),
+                )
+              : [];
             const visibleSelects = selects.filter((el) => {
               const style = window.getComputedStyle(el);
               return style.display !== 'none' && el.offsetParent !== null;
             });
-            const selectedOptionTexts = visibleSelects.map((sel) => sel.options[sel.selectedIndex]?.text?.trim() || '');
+            const selectedOptionTexts = visibleSelects.map((sel) =>
+              sel.tagName === 'SELECT'
+                ? (sel.options[sel.selectedIndex]?.text?.trim() || '')
+                : (sel.textContent?.trim() || ''),
+            );
             const mobileHeaderBtn = header ? header.querySelector('.md\\\\:hidden button') : null;
             const mobileHeaderText = mobileHeaderBtn ? (mobileHeaderBtn.textContent || '').trim() : '';
             const desktopStarBtn = header ? header.querySelector('[data-testid="github-star-button"]') : null;
@@ -1175,7 +1195,7 @@ async function verifyBuildInViewport(port, entry, viewport) {
     } else {
       const selected = loadedSnapshot.selectedOptionTexts;
       if (selected.length < 2) {
-        issues.push(`Expected class & ascendancy <select> controls, found ${selected.length}`);
+        issues.push(`Expected class & ascendancy selector controls, found ${selected.length}`);
       } else {
         const [classText, ascText] = selected;
         if (!HAS_CJK_RE.test(classText || '')) {
@@ -4073,25 +4093,61 @@ async function verifyPoe1BloodlineAscendancy(port, viewport) {
     }
 
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="${selectTestId}"]'))`, `Bloodline selector ${selectTestId}`);
-    const optionCount = await cdp.evaluate(
-      `document.querySelectorAll('[data-testid="${selectTestId}"] option').length`,
+
+    // Open custom popover and verify >= 14 Bloodline options + zero horizontal overflow
+    await cdpClick(
+      cdp,
+      viewport,
+      `document.querySelector('[data-testid="${selectTestId}"]')`,
+      `Open Bloodline menu ${selectTestId}`,
     );
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="${selectTestId}-menu"]'))`,
+      `Bloodline menu ${selectTestId}-menu visible`,
+    );
+    const menuAudit = await cdp.evaluate(`(() => {
+      const menu = document.querySelector('[data-testid="${selectTestId}-menu"]');
+      const opts = menu ? menu.querySelectorAll('[role="option"]').length : 0;
+      const mr = menu ? menu.getBoundingClientRect() : null;
+      const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth || document.body.scrollWidth > window.innerWidth;
+      const outOfViewport = mr ? (mr.left < -1 || mr.right > window.innerWidth + 1) : true;
+      return { opts, overflow, outOfViewport };
+    })()`);
+    const optionCount = menuAudit.opts;
     if (optionCount < 14) {
-      issues.push(`Expected >= 14 Bloodline options in ${selectTestId}, got ${optionCount}`);
+      issues.push(`Expected >= 14 Bloodline options in ${selectTestId}-menu, got ${optionCount}`);
+    }
+    if (menuAudit.overflow || menuAudit.outOfViewport) {
+      issues.push(`Bloodline menu overflowed viewport (${selectTestId}): ${JSON.stringify(menuAudit)}`);
     }
 
-    // Select Aul Bloodline (奥尔血脉) and verify zero overlapping Bloodline node coordinates
-    for (const bloodlineId of ['bloodline_warlock', 'bloodline_abyssal', 'bloodline_aul']) {
-      await cdp.evaluate(`(() => {
-        const sel = document.querySelector('[data-testid="${selectTestId}"]');
-        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-        setter.call(sel, '${bloodlineId}');
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-      })()`);
-
+    // Select Warlock, Abyssal, then Aul Bloodline (奥尔血脉) via real popover clicks and verify zero overlapping node coordinates
+    const bloodlineTargets = ['bloodline_warlock', 'bloodline_abyssal', 'bloodline_aul'];
+    for (let i = 0; i < bloodlineTargets.length; i += 1) {
+      const bloodlineId = bloodlineTargets[i];
+      if (i > 0) {
+        await cdpClick(
+          cdp,
+          viewport,
+          `document.querySelector('[data-testid="${selectTestId}"]')`,
+          `Re-open Bloodline menu for ${bloodlineId}`,
+        );
+        await waitForBrowser(
+          cdp,
+          `Boolean(document.querySelector('[data-testid="${selectTestId}-menu"]'))`,
+          `Bloodline menu reopened for ${bloodlineId}`,
+        );
+      }
+      await cdpClick(
+        cdp,
+        viewport,
+        `document.querySelector('[data-testid="${selectTestId}-option-${bloodlineId}"]')`,
+        `Select Bloodline option ${bloodlineId}`,
+      );
       await waitForBrowser(
         cdp,
-        `window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyId === '${bloodlineId}' && Boolean(window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyCenter)`,
+        `!document.querySelector('[data-testid="${selectTestId}-menu"]') && window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyId === '${bloodlineId}' && Boolean(window.__WEBPOB_TREE_METRICS__?.secondaryAscendancyCenter)`,
         `Bloodline ${bloodlineId} rendered`,
       );
       const dupCount = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.duplicateVisibleCoordCount ?? -1`);
@@ -4378,16 +4434,149 @@ async function verifyTopbarAndSearchPolish(port, viewport) {
           }
 
           const classTargets = game === 'poe1' ? ['Ranger', 'Templar'] : ['Sorceress', 'Druid'];
+          const dimViewport = { ...viewport, width: dim.width, height: dim.height };
+          if (!viewport.mobile && locale === 'zh-CN' && dim.width === 1440 && game === 'poe1') {
+            // 1) Verify clicking the clickable prefix label ("职业") opens the popover and Escape dismisses it with focus kept on trigger
+            await cdpClick(
+              cdp,
+              dimViewport,
+              `(() => { const btn = document.querySelector('[data-testid="topbar-class-select"]'); return btn?.id ? Array.from(document.querySelectorAll('label')).find(l => l.htmlFor === btn.id) : null; })()`,
+              'Click class prefix label to open popover',
+            );
+            await waitForBrowser(
+              cdp,
+              `Boolean(document.querySelector('[data-testid="topbar-class-select-menu"]'))`,
+              'Topbar class menu opened via prefix label',
+            );
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await waitForBrowser(
+              cdp,
+              `!document.querySelector('[data-testid="topbar-class-select-menu"]') && document.activeElement?.getAttribute('data-testid') === 'topbar-class-select'`,
+              'Topbar class menu closed via Escape with focus restored',
+            );
+
+            // 2) Verify Command Palette focus isolation: open Class -> ArrowDown -> Ctrl+K -> type Space in palette input must NOT commit class or steal focus
+            const beforeClass = await cdp.evaluate(`document.querySelector('[data-testid="topbar-class-select"]')?.getAttribute('data-value') || ''`);
+            await cdpClick(
+              cdp,
+              dimViewport,
+              `document.querySelector('[data-testid="topbar-class-select"]')`,
+              'Open class popover before Ctrl+K focus check',
+            );
+            await waitForBrowser(
+              cdp,
+              `Boolean(document.querySelector('[data-testid="topbar-class-select-menu"]'))`,
+              'Class menu open before ArrowDown + Ctrl+K',
+            );
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'k', code: 'KeyK', modifiers: 2, windowsVirtualKeyCode: 75 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'k', code: 'KeyK', modifiers: 2, windowsVirtualKeyCode: 75 });
+            await waitForBrowser(
+              cdp,
+              `!document.querySelector('[data-testid="topbar-class-select-menu"]') && document.activeElement?.tagName === 'INPUT' && (document.activeElement.getAttribute('placeholder') || '').includes('输入命令')`,
+              'Ctrl+K dismissed class popover and focused command palette input',
+            );
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', unmodifiedText: ' ', windowsVirtualKeyCode: 32 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+            await sleep(50);
+            const paletteCheck = await cdp.evaluate(`(() => {
+              const cls = document.querySelector('[data-testid="topbar-class-select"]')?.getAttribute('data-value') || '';
+              const activeTag = document.activeElement?.tagName || '';
+              const activeVal = activeTag === 'INPUT' ? document.activeElement.value : '';
+              return { cls, activeTag, activeVal };
+            })()`);
+            if (paletteCheck.cls !== beforeClass || paletteCheck.activeTag !== 'INPUT' || !paletteCheck.activeVal.includes(' ')) {
+              issues.push(`Command Palette focus isolation failed: before=${beforeClass}, got=${JSON.stringify(paletteCheck)}`);
+            }
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await waitForBrowser(
+              cdp,
+              `!Array.from(document.querySelectorAll('input')).some(i => (i.getAttribute('placeholder') || '').includes('输入命令'))`,
+              'Closed Command Palette after focus check',
+            );
+
+            // 3) Verify mixed pointer -> keyboard flow: click an option, confirm focus stays on combobox (not body), then ArrowDown reopens menu
+            const pickTarget = beforeClass === 'Ranger' ? 'Templar' : 'Ranger';
+            await cdpClick(
+              cdp,
+              dimViewport,
+              `document.querySelector('[data-testid="topbar-class-select"]')`,
+              'Open class popover for mixed pointer-keyboard check',
+            );
+            await waitForBrowser(
+              cdp,
+              `Boolean(document.querySelector('[data-testid="topbar-class-select-menu"]'))`,
+              'Class menu open for pointer pick',
+            );
+            const optionTabIndex = await cdp.evaluate(`document.querySelector('[data-testid="topbar-class-select-option-${pickTarget}"]')?.getAttribute('tabindex')`);
+            if (optionTabIndex !== '-1') {
+              issues.push(`Expected option tabindex="-1", got ${JSON.stringify(optionTabIndex)}`);
+            }
+            await cdpClick(
+              cdp,
+              dimViewport,
+              `document.querySelector('[data-testid="topbar-class-select-option-${pickTarget}"]')`,
+              `Pointer-pick class ${pickTarget}`,
+            );
+            await waitForBrowser(
+              cdp,
+              `!document.querySelector('[data-testid="topbar-class-select-menu"]') && document.querySelector('[data-testid="topbar-class-select"]')?.getAttribute('data-value') === '${pickTarget}' && document.activeElement?.getAttribute('data-testid') === 'topbar-class-select'`,
+              'Pointer commit preserved combobox trigger focus',
+            );
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+            await waitForBrowser(
+              cdp,
+              `Boolean(document.querySelector('[data-testid="topbar-class-select-menu"]'))`,
+              'ArrowDown immediately reopened combobox after pointer selection',
+            );
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await waitForBrowser(
+              cdp,
+              `!document.querySelector('[data-testid="topbar-class-select-menu"]')`,
+              'Dismissed reopened class menu via Escape',
+            );
+          }
           for (const targetClass of (viewport.mobile ? [classTargets[0]] : classTargets)) {
             if (!viewport.mobile) {
-              await cdp.evaluate(`(() => {
-                const sel = document.querySelector('[data-testid="topbar-class-select"]');
-                if (!sel || sel.value === '${targetClass}') return;
-                const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-                setter.call(sel, '${targetClass}');
-                sel.dispatchEvent(new Event('change', { bubbles: true }));
+              await cdpClick(
+                cdp,
+                dimViewport,
+                `document.querySelector('[data-testid="topbar-class-select"]')`,
+                `Open topbar class popover (${game} ${locale} ${dim.width}px)`,
+              );
+              await waitForBrowser(
+                cdp,
+                `Boolean(document.querySelector('[data-testid="topbar-class-select-menu"]'))`,
+                `Topbar class menu open (${game} ${locale} ${dim.width}px)`,
+              );
+              const popoverAudit = await cdp.evaluate(`(() => {
+                const menu = document.querySelector('[data-testid="topbar-class-select-menu"]');
+                const opts = menu ? menu.querySelectorAll('[role="option"]').length : 0;
+                const mr = menu ? menu.getBoundingClientRect() : null;
+                const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth || document.body.scrollWidth > window.innerWidth;
+                const outOfViewport = mr ? (mr.left < -1 || mr.right > window.innerWidth + 1 || mr.bottom > window.innerHeight + 1) : true;
+                return { opts, overflow, outOfViewport };
               })()`);
-              await sleep(120);
+              if (popoverAudit.opts < 6 || popoverAudit.overflow || popoverAudit.outOfViewport) {
+                issues.push(`TopBar class popover invalid at ${dim.width}x${dim.height} (${game} ${locale} ${targetClass}): ${JSON.stringify(popoverAudit)}`);
+              }
+              await cdpClick(
+                cdp,
+                dimViewport,
+                `document.querySelector('[data-testid="topbar-class-select-option-${targetClass}"]')`,
+                `Select class ${targetClass} (${game} ${locale} ${dim.width}px)`,
+              );
+              await waitForBrowser(
+                cdp,
+                `!document.querySelector('[data-testid="topbar-class-select-menu"]') && document.querySelector('[data-testid="topbar-class-select"]')?.getAttribute('data-value') === '${targetClass}'`,
+                `Class switched to ${targetClass} (${game} ${locale} ${dim.width}px)`,
+              );
+              await sleep(60);
             }
 
             const audit = await cdp.evaluate(`(() => {
@@ -4421,7 +4610,7 @@ async function verifyTopbarAndSearchPolish(port, viewport) {
                   const hr = header.getBoundingClientRect();
                   const mr = meta.getBoundingClientRect();
                   const sr = sel.getBoundingClientRect();
-                  const selectedText = sel.options[sel.selectedIndex]?.text?.trim() || '';
+                  const selectedText = sel.textContent?.trim() || '';
                   const textW = measure(selectedText, sel);
                   const outsideMeta = sr.right > mr.right + 1 || sr.left < mr.left - 1;
                   const outsideHeader = sr.right > hr.right + 1;
