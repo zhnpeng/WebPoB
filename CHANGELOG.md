@@ -1,3 +1,7 @@
+## v0.9.2 - 2026-12-11
+
+- PoE 2 1.0 full gem & item icon overhaul (+354 1.0 gem icons, 862/862 cuttable gems, Sword/Dagger/Trap atlases + preserved historical artwork) and Round 1 trilingual/search/reverse-lookup fixes
+
 ## v0.9.1 - 2026-12-11
 
 - PoE 2 1.0.0.1 polish & trilingual fixes: Duelist/Shadow gem class filters, authentic metadata/stats & per-second ManaPerMinute costs for new gems, Trap Rare Workbench tab, 20 new rune CN/TW translations + calc/WeGame/Trap runtime fixes, 104 new 1.0 anoint recipes, and 1,285 PoE 1 + 1,824 PoE 2 official Traditional Chinese unique names
