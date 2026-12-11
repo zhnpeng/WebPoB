@@ -33,7 +33,9 @@ import {
 } from '@webpob/core';
 import { resolveJewelRadiusSpec } from '../utils/jewelRadius';
 import { buildSameNameNodeIndex, getSameNameSiblingIds, resolveClickTreePaintMode } from '../utils/poe2/poe2TreeInteractions';
+import { computePoe2PassivePoints } from '../utils/poe2/poe2PassivePoints';
 import { isWarbandPreviewNode, selectWarbandChoice } from '../utils/poe2/warbandChoices';
+import { Poe2PassivePointsBar } from './poe2/Poe2PassivePointsBar';
 import { WarbandChoiceSelector } from './poe2/WarbandChoiceSelector';
 import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
@@ -405,6 +407,10 @@ export function PassiveTreeCanvas() {
     void treeRevision;
     return getTreeForGame(build.game, build.tree.treeVersion);
   }, [build.game, build.tree.treeVersion, treeRevision]);
+  const poe2Points = useMemo(
+    () => (build.game === 'poe2' ? computePoe2PassivePoints(build, tree) : null),
+    [build, tree],
+  );
   const treeVersions = [...new Set([tree.version, ...Object.keys(getDataManifest()?.games?.[build.game]?.trees ?? {})])]
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
   const versionSelect = (mobile = false) => (
@@ -3329,46 +3335,30 @@ export function PassiveTreeCanvas() {
           </button>
         </div>
 
+        {build.game === 'poe2' && poe2Points && (
+          <Poe2PassivePointsBar
+            variant="mobile-strip"
+            locale={locale}
+            summary={poe2Points}
+            paintMode={treePaintMode}
+            onSelectPaintMode={setTreePaintMode}
+            showAscendancyBadge={Boolean(ascendancyCenter)}
+            onFocusAscendancy={ascendancyCenter ? focusAscendancy : undefined}
+          />
+        )}
+
         {mobileToolsOpen && (
           <div className="pointer-events-auto rounded-lg bg-[#0e121c]/95 border border-[#2a3147] p-2.5 shadow-2xl space-y-2 text-xs">
-            {build.game === 'poe2' && (
-              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#20263a]">
-                <span title={uiText(locale, 'Ctrl/Cmd + Shift + 点击：使用当前武器组分配或取消天赋', 'Ctrl/Cmd + Shift + Click: toggle a passive in the active weapon set', 'Ctrl/Cmd + Shift + 點擊：使用目前武器組分配或取消天賦')} className="text-[11px] text-zinc-400 shrink-0">{t(locale, 'tree.paintMode')}</span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setTreePaintMode('shared')}
-                    className={`px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
-                      treePaintMode === 'shared'
-                        ? 'bg-amber-500/25 text-amber-200 border border-amber-500/40'
-                        : 'text-zinc-400 bg-[#141824] border border-transparent'
-                    }`}
-                  >
-                    {t(locale, 'tree.paintShared')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTreePaintMode('set1')}
-                    className={`px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
-                      treePaintMode === 'set1'
-                        ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
-                        : 'text-zinc-400 bg-[#141824] border border-transparent'
-                    }`}
-                  >
-                    Set I
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTreePaintMode('set2')}
-                    className={`px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
-                      treePaintMode === 'set2'
-                        ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
-                        : 'text-zinc-400 bg-[#141824] border border-transparent'
-                    }`}
-                  >
-                    Set II
-                  </button>
-                </div>
+            {build.game === 'poe2' && poe2Points && (
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-[#20263a]">
+                <span title={t(locale, 'tree.pointsShortcutHint')} className="text-[11px] text-zinc-400 shrink-0">{t(locale, 'tree.paintMode')}</span>
+                <Poe2PassivePointsBar
+                  variant="mobile-drawer"
+                  locale={locale}
+                  summary={poe2Points}
+                  paintMode={treePaintMode}
+                  onSelectPaintMode={setTreePaintMode}
+                />
               </div>
             )}
 
@@ -3380,10 +3370,23 @@ export function PassiveTreeCanvas() {
                     focusAscendancy();
                     setMobileToolsOpen(false);
                   }}
-                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 cursor-pointer whitespace-nowrap"
+                  className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded border cursor-pointer whitespace-nowrap ${
+                    poe2Points?.isAscendancyOverCap
+                      ? 'bg-rose-500/25 border-rose-500/60 text-rose-200'
+                      : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                  }`}
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>{uiText(locale, `升华 ${calc.ascendancyPoints ?? 0}/8`, `Asc ${calc.ascendancyPoints ?? 0}/8`)}</span>
+                  <span>
+                    {poe2Points
+                      ? uiText(
+                          locale,
+                          `升华 ${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget}`,
+                          `Asc ${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget}`,
+                          `昇華 ${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget}`,
+                        )
+                      : uiText(locale, `升华 ${calc.ascendancyPoints ?? 0}/8`, `Asc ${calc.ascendancyPoints ?? 0}/8`)}
+                  </span>
                 </button>
               )}
               {secondaryAscendancyCenter && bloodlineDef && (
@@ -3598,44 +3601,15 @@ export function PassiveTreeCanvas() {
           </span>
         </div>
 
-        {/* PoE 2 Weapon Set Passive Paint Mode */}
-        {build.game === 'poe2' && (
-          <div className="pointer-events-auto flex items-center gap-1 rounded-md bg-[#11141e]/95 border border-[#2a3147] p-1 shadow-lg text-xs">
-            <span title={uiText(locale, 'Ctrl/Cmd + Shift + 点击：使用当前武器组分配或取消天赋', 'Ctrl/Cmd + Shift + Click: toggle a passive in the active weapon set', 'Ctrl/Cmd + Shift + 點擊：使用目前武器組分配或取消天賦')} className="text-[11px] text-zinc-400 px-1.5">{t(locale, 'tree.paintMode')}:</span>
-            <button
-              type="button"
-              onClick={() => setTreePaintMode('shared')}
-              className={`px-2 py-0.5 rounded cursor-pointer ${
-                treePaintMode === 'shared'
-                  ? 'bg-amber-500/25 text-amber-200 border border-amber-500/40'
-                  : 'text-zinc-400'
-              }`}
-            >
-              {t(locale, 'tree.paintShared')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTreePaintMode('set1')}
-              className={`px-2 py-0.5 rounded cursor-pointer ${
-                treePaintMode === 'set1'
-                  ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
-                  : 'text-zinc-400'
-              }`}
-            >
-              {t(locale, 'tree.paintSet1')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTreePaintMode('set2')}
-              className={`px-2 py-0.5 rounded cursor-pointer ${
-                treePaintMode === 'set2'
-                  ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
-                  : 'text-zinc-400'
-              }`}
-            >
-              {t(locale, 'tree.paintSet2')}
-            </button>
-          </div>
+        {/* PoE 2 Passive Points & Weapon Set Paint Mode */}
+        {build.game === 'poe2' && poe2Points && (
+          <Poe2PassivePointsBar
+            variant="desktop"
+            locale={locale}
+            summary={poe2Points}
+            paintMode={treePaintMode}
+            onSelectPaintMode={setTreePaintMode}
+          />
         )}
 
         {/* Zoom & Framing Controls */}
@@ -3676,10 +3650,21 @@ export function PassiveTreeCanvas() {
               type="button"
               onClick={focusAscendancy}
               title={build.ascendancyId}
-              className="flex items-center gap-1 px-2 py-1.5 rounded bg-amber-500/15 border border-amber-500/40 text-xs text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap shrink-0"
+              className={`flex items-center gap-1 px-2 py-1.5 rounded border text-xs cursor-pointer whitespace-nowrap shrink-0 ${
+                poe2Points?.isAscendancyOverCap
+                  ? 'bg-rose-500/25 border-rose-500/60 text-rose-200 hover:bg-rose-500/35'
+                  : 'bg-amber-500/15 border-amber-500/40 text-amber-200 hover:bg-amber-500/25'
+              }`}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              {uiText(locale, `升华 (${calc.ascendancyPoints ?? 0}/8)`, `Asc (${calc.ascendancyPoints ?? 0}/8)`)}
+              {poe2Points
+                ? uiText(
+                    locale,
+                    `升华 (${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget})`,
+                    `Asc (${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget})`,
+                    `昇華 (${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget})`,
+                  )
+                : uiText(locale, `升华 (${calc.ascendancyPoints ?? 0}/8)`, `Asc (${calc.ascendancyPoints ?? 0}/8)`)}
             </button>
           )}
           {secondaryAscendancyCenter && bloodlineDef && (

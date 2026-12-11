@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronRight, Copy, Sparkles } from 'lucide-react';
 import { analyzeBuildDiagnostics } from '@webpob/calc/diagnostics';
-import { getClassesForGame } from '@webpob/data';
+import { getClassesForGame, getTreeForGame } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { getDemandedSpirit } from '../utils/combatControls';
+import { computePoe2PassivePoints } from '../utils/poe2/poe2PassivePoints';
+import { formatPoe2PassivePointsTooltip } from './poe2/Poe2PassivePointsBar';
 import { useBuildInspector } from './BuildInspector';
 
 function fmtNum(n: number): string {
@@ -42,7 +44,7 @@ function StatRow({
 }
 
 export function SidebarStats() {
-  const { locale, build, calc, calcReady, dataLoading, setMainSkillGroup, setActiveTab, toggleFlaskActive } = useWebPobStore();
+  const { locale, build, calc, calcReady, dataLoading, treeRevision, setMainSkillGroup, setActiveTab, toggleFlaskActive } = useWebPobStore();
   const ready = calcReady && !dataLoading;
   const inspect = useBuildInspector();
   const { offence, defence } = calc;
@@ -52,6 +54,11 @@ export function SidebarStats() {
     () => (ready ? analyzeBuildDiagnostics(build, calc) : []),
     [build, calc, ready],
   );
+  const poe2Points = useMemo(() => {
+    void treeRevision;
+    if (build.game !== 'poe2') return null;
+    return computePoe2PassivePoints(build, getTreeForGame('poe2', build.tree.treeVersion));
+  }, [build, treeRevision]);
 
   const manaReserved = Math.max(0, defence.mana - defence.manaUnreserved);
   const manaReservedPct =
@@ -526,21 +533,50 @@ export function SidebarStats() {
       </div>
 
       {/* Passive Points Summary */}
-      <div className="pob-panel rounded-md p-2.5 text-xs flex items-center justify-between">
-        <span className="text-zinc-400">{t(locale, 'sidebar.points')}</span>
-        <span className="font-mono font-semibold text-amber-200">
-          {calc.allocatedPoints}
-          {(calc.ascendancyPoints ?? 0) > 0 && (
-            <span className="text-[10px] text-amber-300/90 ml-1">
-              +{calc.ascendancyPoints}/8
+      <div className="pob-panel rounded-md p-2.5 text-xs flex items-center justify-between gap-2">
+        <span className="text-zinc-400 shrink-0">{t(locale, 'sidebar.points')}</span>
+        {build.game === 'poe2' && poe2Points ? (
+          <span
+            data-testid="sidebar-poe2-points"
+            title={formatPoe2PassivePointsTooltip(poe2Points, locale)}
+            className="font-mono font-semibold tabular-nums text-right leading-tight flex flex-wrap items-center justify-end gap-x-1 gap-y-0.5"
+          >
+            <span className={poe2Points.isNormalOverCap ? 'text-rose-300' : 'text-amber-200'}>
+              {poe2Points.normalUsed}/{poe2Points.totalBudget}
             </span>
-          )}
-          {build.game === 'poe2' && (
-            <span className="text-[10px] text-zinc-400 ml-1">
-              (I:{calc.weaponSet1Points} / II:{calc.weaponSet2Points})
+            <span className="text-[10px] font-normal text-zinc-400">
+              (
+              <span className={poe2Points.isWeaponSet1OverCap ? 'text-rose-300 font-semibold' : 'text-cyan-300/90'}>
+                I:{poe2Points.weaponSet1Used}/{poe2Points.weaponSetBudget}
+              </span>
+              <span className="text-zinc-500"> / </span>
+              <span className={poe2Points.isWeaponSet2OverCap ? 'text-rose-300 font-semibold' : 'text-fuchsia-300/90'}>
+                II:{poe2Points.weaponSet2Used}/{poe2Points.weaponSetBudget}
+              </span>
+              )
             </span>
-          )}
-        </span>
+            <span
+              className={`text-[10px] ${
+                poe2Points.isAscendancyOverCap
+                  ? 'text-rose-300 font-semibold'
+                  : poe2Points.ascendancyUsed > 0
+                    ? 'text-amber-300/90'
+                    : 'text-zinc-500'
+              }`}
+            >
+              +{poe2Points.ascendancyUsed}/{poe2Points.ascendancyBudget}
+            </span>
+          </span>
+        ) : (
+          <span className="font-mono font-semibold text-amber-200">
+            {calc.allocatedPoints}
+            {(calc.ascendancyPoints ?? 0) > 0 && (
+              <span className="text-[10px] text-amber-300/90 ml-1">
+                +{calc.ascendancyPoints}/8
+              </span>
+            )}
+          </span>
+        )}
       </div>
 
       {/* Smart Build Health Diagnostics */}

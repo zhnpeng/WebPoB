@@ -1,0 +1,440 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import type { Build } from '@webpob/core';
+import {
+  createEmptyBuild,
+  getAscendancyStartNodeId,
+  hydrateCompactTree,
+  type CompactTreePayload,
+} from '@webpob/data';
+import {
+  POE2_CAMPAIGN_QUEST_MILESTONES,
+  POE2_MAX_ASCENDANCY_POINTS,
+  POE2_MAX_QUEST_POINTS,
+  computePoe2PassivePoints,
+  estimatePoe2RequiredLevel,
+  getPoe2QuestPointsForLevel,
+} from './poe2PassivePoints';
+
+const tree = hydrateCompactTree(
+  JSON.parse(
+    readFileSync(new URL('../../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8'),
+  ) as CompactTreePayload,
+);
+
+const allNormalNodeIds = Object.values(tree.nodes)
+  .filter(
+    (node) =>
+      !node.ascendancyId &&
+      node.kind !== 'start' &&
+      !node.isClassOptionShadow &&
+      !node.stats.some((s) => /Passive Skill Point|Weapon Set Skill Point/i.test(s)),
+  )
+  .map((node) => node.id)
+  .sort((a, b) => a - b);
+
+const pathfinderStartId = getAscendancyStartNodeId(tree, 'Pathfinder')!;
+const pathfinderNonBonusAscIds = Object.values(tree.nodes)
+  .filter(
+    (node) =>
+      node.ascendancyId === 'Pathfinder' &&
+      node.id !== pathfinderStartId &&
+      !node.isClassOptionShadow &&
+      !node.stats.some((s) => /Grants \d+ Passive Skill Points?/i.test(s)),
+  )
+  .map((node) => node.id)
+  .sort((a, b) => a - b);
+
+function makePoe2Build(opts: {
+  level?: number;
+  classId?: string;
+  ascendancyId?: string;
+  allocatedNodeIds?: number[];
+  weaponSet1NodeIds?: number[];
+  weaponSet2NodeIds?: number[];
+}): Build {
+  const base = createEmptyBuild('poe2');
+  return {
+    ...base,
+    level: opts.level ?? 90,
+    classId: opts.classId ?? 'Ranger',
+    ascendancyId: opts.ascendancyId ?? 'Pathfinder',
+    tree: {
+      ...base.tree,
+      treeVersion: tree.version,
+      allocatedNodeIds: opts.allocatedNodeIds ?? [],
+      weaponSet1NodeIds: opts.weaponSet1NodeIds ?? [],
+      weaponSet2NodeIds: opts.weaponSet2NodeIds ?? [],
+    },
+  };
+}
+
+describe('poe2PassivePoints', () => {
+  it('computes campaign quest point milestones and level clamping accurately', () => {
+    expect(POE2_MAX_QUEST_POINTS).toBe(24);
+    expect(POE2_MAX_ASCENDANCY_POINTS).toBe(8);
+    expect(POE2_CAMPAIGN_QUEST_MILESTONES).toHaveLength(10);
+
+    const expectedByLevel: Array<[number, number]> = [
+      [-5, 0],
+      [0, 0],
+      [1, 0],
+      [9, 0],
+      [10, 2],
+      [11, 2],
+      [12, 4],
+      [24, 4],
+      [25, 6],
+      [28, 8],
+      [34, 10],
+      [44, 12],
+      [51, 16],
+      [61, 18],
+      [62, 22],
+      [64, 24],
+      [90, 24],
+      [100, 24],
+      [120, 24],
+      [Number.NaN, 0],
+    ];
+    for (const [level, expectedQuest] of expectedByLevel) {
+      expect(getPoe2QuestPointsForLevel(level)).toBe(expectedQuest);
+    }
+
+    expect(estimatePoe2RequiredLevel(-3)).toBe(1);
+    expect(estimatePoe2RequiredLevel(0)).toBe(1);
+    expect(estimatePoe2RequiredLevel(1)).toBe(2);
+    expect(estimatePoe2RequiredLevel(8)).toBe(9);
+    // Lv.10 grants 9 level points + 2 quest points = 11 total points
+    expect(estimatePoe2RequiredLevel(9)).toBe(10);
+    expect(estimatePoe2RequiredLevel(11)).toBe(10);
+    expect(estimatePoe2RequiredLevel(12)).toBe(11);
+    // Lv.64 grants 63 level points + 24 quest points = 87 total points
+    expect(estimatePoe2RequiredLevel(87)).toBe(64);
+    expect(estimatePoe2RequiredLevel(88)).toBe(65);
+    // Endgame boundary around Lv.90 (113) vs Lv.91 (114)
+    expect(estimatePoe2RequiredLevel(113)).toBe(90);
+    expect(estimatePoe2RequiredLevel(114)).toBe(91);
+    expect(estimatePoe2RequiredLevel(114, 1)).toBe(90);
+    expect(estimatePoe2RequiredLevel(123)).toBe(100);
+    expect(estimatePoe2RequiredLevel(130)).toBe(100);
+  });
+
+  it('reproduces diagnostic Issue #23 (Lv.90 Ranger/Pathfinder 106 shared + 8 asc + 8 ws2 -> 114/113 over-cap, cleared at Lv.91)', () => {
+    const rangerStartId = tree.classStartNodeIds.Ranger!;
+    const shared106 = allNormalNodeIds.slice(0, 106);
+    const ws2Eight = allNormalNodeIds.slice(106, 114);
+    const ascEight = pathfinderNonBonusAscIds.slice(0, 8);
+
+    expect(rangerStartId).toBe(50459);
+    expect(pathfinderStartId).toBe(1583);
+    expect(ascEight).toHaveLength(8);
+
+    const buildLv90 = makePoe2Build({
+      level: 90,
+      classId: 'Ranger',
+      ascendancyId: 'Pathfinder',
+      allocatedNodeIds: [rangerStartId, pathfinderStartId, ...shared106, ...ascEight],
+      weaponSet1NodeIds: [],
+      weaponSet2NodeIds: ws2Eight,
+    });
+
+    const summaryLv90 = computePoe2PassivePoints(buildLv90, tree);
+    expect(summaryLv90).toEqual({
+      level: 90,
+      levelPoints: 89,
+      questPoints: 24,
+      extraPassivePoints: 0,
+      extraWeaponSetPoints: 0,
+      sharedUsed: 106,
+      normalUsed: 114,
+      totalBudget: 113,
+      maxEndgameTotal: 123,
+      weaponSet1Used: 0,
+      weaponSet2Used: 8,
+      weaponSetBudget: 24,
+      ascendancyUsed: 8,
+      ascendancyBudget: 8,
+      requiredLevel: 91,
+      spareWeaponSet: { set: 1, count: 8 },
+      isNormalOverCap: true,
+      isWeaponSet1OverCap: false,
+      isWeaponSet2OverCap: false,
+      isAscendancyOverCap: false,
+      isAnyOverCap: true,
+    });
+
+    const summaryLv91 = computePoe2PassivePoints({ ...buildLv90, level: 91 }, tree);
+    expect(summaryLv91.level).toBe(91);
+    expect(summaryLv91.levelPoints).toBe(90);
+    expect(summaryLv91.normalUsed).toBe(114);
+    expect(summaryLv91.totalBudget).toBe(114);
+    expect(summaryLv91.requiredLevel).toBe(91);
+    expect(summaryLv91.isNormalOverCap).toBe(false);
+    expect(summaryLv91.isAnyOverCap).toBe(false);
+    expect(summaryLv91.spareWeaponSet).toEqual({ set: 1, count: 8 });
+  });
+
+  it('counts balanced and asymmetric dual weapon sets using shared + max(ws1, ws2)', () => {
+    const shared100 = allNormalNodeIds.slice(0, 100);
+    const ws1Twelve = allNormalNodeIds.slice(100, 112);
+    const ws2Twelve = allNormalNodeIds.slice(112, 124);
+
+    const balanced = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        allocatedNodeIds: [tree.classStartNodeIds.Ranger!, ...shared100],
+        weaponSet1NodeIds: ws1Twelve,
+        weaponSet2NodeIds: ws2Twelve,
+      }),
+      tree,
+    );
+
+    expect(balanced.sharedUsed).toBe(100);
+    expect(balanced.weaponSet1Used).toBe(12);
+    expect(balanced.weaponSet2Used).toBe(12);
+    expect(balanced.normalUsed).toBe(112);
+    expect(balanced.isNormalOverCap).toBe(false);
+    expect(balanced.isAnyOverCap).toBe(false);
+    expect(balanced.spareWeaponSet).toBeNull();
+
+    const asymmetricSet2Spare = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 95,
+        allocatedNodeIds: [tree.classStartNodeIds.Ranger!, ...shared100],
+        weaponSet1NodeIds: allNormalNodeIds.slice(100, 115),
+        weaponSet2NodeIds: allNormalNodeIds.slice(115, 125),
+      }),
+      tree,
+    );
+
+    expect(asymmetricSet2Spare.weaponSet1Used).toBe(15);
+    expect(asymmetricSet2Spare.weaponSet2Used).toBe(10);
+    expect(asymmetricSet2Spare.normalUsed).toBe(115);
+    expect(asymmetricSet2Spare.spareWeaponSet).toEqual({ set: 2, count: 5 });
+  });
+
+  it('flags weapon set over-cap (suppressing spare hint) and ascendancy over-cap', () => {
+    const ws1Over = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        allocatedNodeIds: [tree.classStartNodeIds.Ranger!, ...allNormalNodeIds.slice(0, 50)],
+        weaponSet1NodeIds: allNormalNodeIds.slice(50, 75),
+        weaponSet2NodeIds: allNormalNodeIds.slice(75, 85),
+      }),
+      tree,
+    );
+
+    expect(ws1Over.weaponSet1Used).toBe(25);
+    expect(ws1Over.weaponSet2Used).toBe(10);
+    expect(ws1Over.weaponSetBudget).toBe(24);
+    expect(ws1Over.isWeaponSet1OverCap).toBe(true);
+    expect(ws1Over.isWeaponSet2OverCap).toBe(false);
+    expect(ws1Over.isNormalOverCap).toBe(false);
+    expect(ws1Over.isAnyOverCap).toBe(true);
+    expect(ws1Over.spareWeaponSet).toBeNull();
+
+    const ws2Over = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        allocatedNodeIds: [tree.classStartNodeIds.Ranger!, ...allNormalNodeIds.slice(0, 50)],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: allNormalNodeIds.slice(50, 75),
+      }),
+      tree,
+    );
+
+    expect(ws2Over.weaponSet2Used).toBe(25);
+    expect(ws2Over.isWeaponSet2OverCap).toBe(true);
+    expect(ws2Over.isAnyOverCap).toBe(true);
+    expect(ws2Over.spareWeaponSet).toBeNull();
+
+    const ascNine = pathfinderNonBonusAscIds.slice(0, 9);
+    expect(ascNine).toHaveLength(9);
+
+    const ascOver = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        allocatedNodeIds: [tree.classStartNodeIds.Ranger!, pathfinderStartId, ...ascNine],
+      }),
+      tree,
+    );
+
+    expect(ascOver.ascendancyUsed).toBe(9);
+    expect(ascOver.ascendancyBudget).toBe(8);
+    expect(ascOver.isAscendancyOverCap).toBe(true);
+    expect(ascOver.isAnyOverCap).toBe(true);
+  });
+
+  it('applies real PoE 2 1.0 ascendancy bonus passive and weapon-set conversion nodes', () => {
+    const shared114 = allNormalNodeIds.slice(0, 114);
+
+    // Pathfinder Passive Points (12183, 36676): each Grants 1 Passive Skill Point
+    const pfOneBonus = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'Pathfinder',
+        allocatedNodeIds: [tree.classStartNodeIds.Ranger!, pathfinderStartId, ...shared114, 12183],
+      }),
+      tree,
+    );
+    expect(pfOneBonus.extraPassivePoints).toBe(1);
+    expect(pfOneBonus.totalBudget).toBe(114);
+    expect(pfOneBonus.maxEndgameTotal).toBe(124);
+    expect(pfOneBonus.requiredLevel).toBe(90);
+    expect(pfOneBonus.isNormalOverCap).toBe(false);
+
+    const pfTwoBonus = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Ranger',
+        ascendancyId: 'Pathfinder',
+        allocatedNodeIds: [tree.classStartNodeIds.Ranger!, pathfinderStartId, ...shared114, 12183, 36676],
+      }),
+      tree,
+    );
+    expect(pfTwoBonus.extraPassivePoints).toBe(2);
+    expect(pfTwoBonus.totalBudget).toBe(115);
+    expect(pfTwoBonus.maxEndgameTotal).toBe(125);
+    expect(pfTwoBonus.requiredLevel).toBe(89);
+
+    // Oracle Passive Points (11335, 47190): each Grants 1 Passive Skill Point
+    const oracleStartId = getAscendancyStartNodeId(tree, 'Oracle')!;
+    const oracleBonus = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Druid',
+        ascendancyId: 'Oracle',
+        allocatedNodeIds: [tree.classStartNodeIds.Druid!, oracleStartId, 11335, 47190],
+      }),
+      tree,
+    );
+    expect(oracleBonus.extraPassivePoints).toBe(2);
+    expect(oracleBonus.totalBudget).toBe(115);
+    expect(oracleBonus.maxEndgameTotal).toBe(125);
+    expect(oracleBonus.ascendancyUsed).toBe(2);
+
+    // Master at Arms: Passive Points (34463 -> +1 passive) + Manifold Master (50042 -> +6 weapon set)
+    const maaStartId = getAscendancyStartNodeId(tree, 'Master at Arms')!;
+    const maaBonus = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Duelist',
+        ascendancyId: 'Master at Arms',
+        allocatedNodeIds: [tree.classStartNodeIds.Duelist!, maaStartId, 34463, 50042],
+        weaponSet1NodeIds: allNormalNodeIds.slice(0, 28),
+      }),
+      tree,
+    );
+    expect(maaBonus.extraPassivePoints).toBe(1);
+    expect(maaBonus.extraWeaponSetPoints).toBe(6);
+    expect(maaBonus.totalBudget).toBe(114);
+    expect(maaBonus.maxEndgameTotal).toBe(124);
+    expect(maaBonus.weaponSetBudget).toBe(30);
+    expect(maaBonus.isWeaponSet1OverCap).toBe(false);
+    expect(maaBonus.spareWeaponSet).toEqual({ set: 2, count: 28 });
+
+    // Witchhunter: Weapon Master (8272 -> +100 weapon set)
+    const whStartId = getAscendancyStartNodeId(tree, 'Witchhunter')!;
+    const whBonus = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 90,
+        classId: 'Mercenary',
+        ascendancyId: 'Witchhunter',
+        allocatedNodeIds: [tree.classStartNodeIds.Mercenary!, whStartId, 8272],
+        weaponSet1NodeIds: allNormalNodeIds.slice(0, 40),
+      }),
+      tree,
+    );
+    expect(whBonus.extraWeaponSetPoints).toBe(100);
+    expect(whBonus.weaponSetBudget).toBe(124);
+    expect(whBonus.isWeaponSet1OverCap).toBe(false);
+    expect(whBonus.isAnyOverCap).toBe(false);
+  });
+
+  it('tracks dynamic allocation/refund and enforces duplicate, start, shadow, and overlap exclusions', () => {
+    const rangerStartId = tree.classStartNodeIds.Ranger!;
+    const witchStartId = tree.classStartNodeIds.Witch!;
+    const shadowNode = Object.values(tree.nodes).find(
+      (n) => n.isClassOptionShadow && n.shadowOfNodeId !== undefined && !tree.nodes[n.shadowOfNodeId!]?.ascendancyId,
+    );
+
+    const nA = allNormalNodeIds[0]!;
+    const nB = allNormalNodeIds[1]!;
+    const nC = allNormalNodeIds[2]!;
+    const nD = allNormalNodeIds[3]!;
+    const asc0 = pathfinderNonBonusAscIds[0]!;
+
+    // Include duplicates, class start, foreign class start, asc start, missing ID, asc in ws1, shared overlap in ws1/ws2, and shadow+primary pair
+    const noisyAllocated = [
+      rangerStartId,
+      witchStartId,
+      pathfinderStartId,
+      99999999,
+      nA,
+      nA,
+      nB,
+      asc0,
+      asc0,
+      ...(shadowNode ? [shadowNode.id, shadowNode.shadowOfNodeId!] : []),
+    ];
+
+    const initial = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 5,
+        allocatedNodeIds: noisyAllocated,
+        weaponSet1NodeIds: [rangerStartId, pathfinderStartId, asc0, nA, nC, nC, 99999999],
+        weaponSet2NodeIds: [nB, nD, nD],
+      }),
+      tree,
+    );
+
+    const expectedSharedCount = 2 + (shadowNode ? 1 : 0);
+    expect(initial.sharedUsed).toBe(expectedSharedCount);
+    expect(initial.weaponSet1Used).toBe(1);
+    expect(initial.weaponSet2Used).toBe(1);
+    expect(initial.normalUsed).toBe(expectedSharedCount + 1);
+    expect(initial.ascendancyUsed).toBe(1);
+    expect(initial.spareWeaponSet).toBeNull();
+
+    // At Lv.5 (before Act 1 quest points), weaponSetBudget is 0 so any weapon-set node is over-cap and suppresses spare hints
+    expect(initial.weaponSetBudget).toBe(0);
+    expect(initial.isWeaponSet1OverCap).toBe(true);
+    expect(initial.isWeaponSet2OverCap).toBe(true);
+
+    // At Lv.10 (questPoints = 2, weaponSetBudget = 2), allocating one more ws2 node shifts normalUsed +1 and reports 1 spare point on Set I
+    const afterAlloc = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 10,
+        allocatedNodeIds: [rangerStartId, nA, nB],
+        weaponSet1NodeIds: [nC],
+        weaponSet2NodeIds: [nD, allNormalNodeIds[4]!],
+      }),
+      tree,
+    );
+    expect(afterAlloc.sharedUsed).toBe(2);
+    expect(afterAlloc.weaponSet1Used).toBe(1);
+    expect(afterAlloc.weaponSet2Used).toBe(2);
+    expect(afterAlloc.normalUsed).toBe(4);
+    expect(afterAlloc.totalBudget).toBe(11);
+    expect(afterAlloc.weaponSetBudget).toBe(2);
+    expect(afterAlloc.isNormalOverCap).toBe(false);
+    expect(afterAlloc.isAnyOverCap).toBe(false);
+    expect(afterAlloc.spareWeaponSet).toEqual({ set: 1, count: 1 });
+
+    // Refunding nB reduces sharedUsed and normalUsed by 1
+    const afterRefund = computePoe2PassivePoints(
+      makePoe2Build({
+        level: 10,
+        allocatedNodeIds: [rangerStartId, nA],
+        weaponSet1NodeIds: [nC],
+        weaponSet2NodeIds: [nD, allNormalNodeIds[4]!],
+      }),
+      tree,
+    );
+    expect(afterRefund.sharedUsed).toBe(1);
+    expect(afterRefund.normalUsed).toBe(3);
+    expect(afterRefund.requiredLevel).toBe(4);
+  });
+});
