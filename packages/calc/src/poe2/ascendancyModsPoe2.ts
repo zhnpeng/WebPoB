@@ -15,6 +15,19 @@ import type {
 } from '../ascendancyMods.js';
 
 export const POE2_SUPPORTED_ASCENDANCY_NOTABLES: readonly AscendancyNotableDescriptor[] = [
+  // 1.0: these effects are emitted by the normal passive-line parser, including
+  // Cadigan's local body-armour PerStat tags. Do not inject them again by name.
+  { game: 'poe2', ascendancy: 'Assassin', name: "Reaper's Touch", phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Assassin', name: 'Lethal Venom', phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Assassin', name: 'Dark Fortune', phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Infiltrator', name: 'Expert Planning', phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Infiltrator', name: 'Leave No Trace', phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Infiltrator', name: 'Stolen Sight', phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Infiltrator', name: 'Perfect Crime', phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Infiltrator', name: "Target: Cadigan's Forge", phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Knight', name: 'Lead the Crusade', phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Knight', name: 'Honourbound', phase: 'pre' },
+  { game: 'poe2', ascendancy: 'Knight', name: 'Righteous Bastion', phase: 'pre' },
   // PoE 2 Ascendancies (24 notables across 10 ascendancies)
   { game: 'poe2', ascendancy: 'Titan', name: 'Hulking Form', phase: 'small-passive' },
   { game: 'poe2', ascendancy: 'Invoker', name: 'Lead me through Grace...', phase: 'pre' },
