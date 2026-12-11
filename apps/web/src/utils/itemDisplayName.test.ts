@@ -340,5 +340,37 @@ describe('Unified trilingual item & base localization and official Trade URL bui
       expect(slotUrl.startsWith('https://poe.game.qq.com/trade/search?q=')).toBe(true);
       expect(slotUrl).not.toContain('/Standard');
     });
+
+    it('disambiguates TW localized unique+base Trade URLs (死亡之聲 + 華麗護手) and same-base CN uniques (Forbidden Gaze vs Sandstorm Visage)', () => {
+      const twDeathArticulated = makeItem({
+        name: '死亡之聲',
+        baseName: '華麗護手',
+        rarity: 'UNIQUE',
+        slotType: 'Gloves',
+      });
+      const twParsed = parseTradeQuery(buildItemTradeSearchUrl(twDeathArticulated, 'poe2', { realm: 'intl' }));
+      expect(twParsed.payload.query.name).toBe('Death Articulated');
+      expect(twParsed.payload.query.type).toBe('Ornate Gauntlets');
+
+      const forbiddenGaze = makeItem({
+        name: '禁忌凝视',
+        baseName: 'Chain Tiara',
+        rarity: 'UNIQUE',
+        slotType: 'Helmet',
+      });
+      const fgParsed = parseTradeQuery(buildItemTradeSearchUrl(forbiddenGaze, 'poe2', { realm: 'intl' }));
+      expect(fgParsed.payload.query.name).toBe('Forbidden Gaze');
+      expect(fgParsed.payload.query.type).toBe('Chain Tiara');
+
+      const sandstormVisage = makeItem({
+        name: '沙瀑面纱',
+        baseName: 'Chain Tiara',
+        rarity: 'UNIQUE',
+        slotType: 'Helmet',
+      });
+      const svParsed = parseTradeQuery(buildItemTradeSearchUrl(sandstormVisage, 'poe2', { realm: 'intl' }));
+      expect(svParsed.payload.query.name).toBe('Sandstorm Visage');
+      expect(svParsed.payload.query.type).toBe('Chain Tiara');
+    });
   });
 });
