@@ -7911,3 +7911,93 @@ ORACLE_BENCHMARKS.push({
 "/></ConfigSet></Config>
 </PathOfBuilding2>`,
 });
+
+// PoB2 v0.25.0 (#2684): Master at Arms Weapon Set III active equipment, passive & skill + Set I isolation.
+ORACLE_BENCHMARKS.push(
+  {
+    id: 'poe2_v025_weapon_set_3_active_club_and_passive',
+    title: 'PoE 2 1.0 — Master at Arms Weapon Set III Active Weapon, Exclusive Passive & Skill (PoB2 v0.25.0)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="Master at Arms" bandit="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="1" ascendancyInternalId="Duelist1" nodes="50986,62386,34463,50042,59915"><WeaponSet3 nodes="59915"/></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true" mainActiveSkill="1" set1="false" set2="false" set3="true"><Gem gemId="Metadata/Items/Gems/SkillGemBoneshatter" skillId="BoneshatterPlayer" nameSpec="Boneshatter" level="20" quality="0" enabled="true"/></Skill>
+<Skill enabled="true" mainActiveSkill="1" set1="true" set2="false" set3="false"><Gem gemId="Metadata/Items/Gems/SkillGemBoneshatter" skillId="BoneshatterPlayer" nameSpec="Boneshatter" level="20" quality="0" enabled="true"/></Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1" weaponSet="3">
+<Item id="1">
+Rarity: RARE
+Set One Club
+Wooden Club
+Implicits: 0
+Adds 10 to 20 Physical Damage
+</Item>
+<Item id="2">
+Rarity: RARE
+Set Two Club
+Wooden Club
+Implicits: 0
+Adds 30 to 40 Physical Damage
+</Item>
+<Item id="3">
+Rarity: RARE
+Set Three Club
+Wooden Club
+Implicits: 0
+Adds 80 to 120 Physical Damage
++50 to Strength
+</Item>
+<ItemSet id="1" weaponSet="3">
+<Slot name="Weapon 1" itemId="1"/>
+<Slot name="Weapon 1 Swap" itemId="2"/>
+<Slot name="Weapon 1 Set 3" itemId="3"/>
+</ItemSet>
+</Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Your Hits can't be Evaded"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v025_weapon_set_3_isolated_when_set_1_active',
+    title: 'PoE 2 1.0 — Master at Arms Weapon Set III Equipment & Passive Isolated on Set I (PoB2 v0.25.0)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+<Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="Master at Arms" bandit="None" mainSocketGroup="2"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="1" ascendancyInternalId="Duelist1" nodes="50986,62386,34463,50042,59915"><WeaponSet3 nodes="59915"/></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true" mainActiveSkill="1" set1="false" set2="false" set3="true"><Gem gemId="Metadata/Items/Gems/SkillGemBoneshatter" skillId="BoneshatterPlayer" nameSpec="Boneshatter" level="20" quality="0" enabled="true"/></Skill>
+<Skill enabled="true" mainActiveSkill="1" set1="true" set2="false" set3="false"><Gem gemId="Metadata/Items/Gems/SkillGemBoneshatter" skillId="BoneshatterPlayer" nameSpec="Boneshatter" level="20" quality="0" enabled="true"/></Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1" weaponSet="1">
+<Item id="1">
+Rarity: RARE
+Set One Club
+Wooden Club
+Implicits: 0
+Adds 10 to 20 Physical Damage
+</Item>
+<Item id="2">
+Rarity: RARE
+Set Two Club
+Wooden Club
+Implicits: 0
+Adds 30 to 40 Physical Damage
+</Item>
+<Item id="3">
+Rarity: RARE
+Set Three Club
+Wooden Club
+Implicits: 0
+Adds 80 to 120 Physical Damage
++50 to Strength
+</Item>
+<ItemSet id="1" weaponSet="1">
+<Slot name="Weapon 1" itemId="1"/>
+<Slot name="Weapon 1 Swap" itemId="2"/>
+<Slot name="Weapon 1 Set 3" itemId="3"/>
+</ItemSet>
+</Items>
+<Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="Your Hits can't be Evaded"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+);

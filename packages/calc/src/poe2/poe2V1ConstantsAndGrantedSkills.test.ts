@@ -199,7 +199,7 @@ describe('support-linkable granted skills', () => {
     build.items.unused = grantItem('unused', 'Helmet', ['Grants Skill: Unequipped Skill']);
     build.activeFlaskSlots = { 'Charm 1': false, 'Charm 6': true };
     expect(discoverGrantedSkills(build).map(entry => entry.slot)).toEqual(['Weapon 1', 'Charm 6']);
-    expect(discoverGrantedSkills(build).map(entry => entry.weaponSets)).toEqual([[1], [1, 2]]);
+    expect(discoverGrantedSkills(build).map(entry => entry.weaponSets)).toEqual([[1], [1, 2, 3]]);
     build.activeWeaponSet = 2;
     expect(discoverGrantedSkills(build).map(entry => entry.slot)).toEqual(['Weapon 1 Swap', 'Charm 6']);
     expect(discoverGrantedSkills(build)[0]!.weaponSets).toEqual([2]);
@@ -224,7 +224,7 @@ describe('support-linkable granted skills', () => {
     build.tree.weaponSet2NodeIds = [3];
     const found = discoverGrantedSkills(build);
     expect(found).toHaveLength(2);
-    expect(found[0]).toMatchObject({ sourceKind: 'ascendancy', sourceNodeId: 1, level: 20, sourceTag: 'Ascendancy:Node 1', weaponSets: [1, 2] });
+    expect(found[0]).toMatchObject({ sourceKind: 'ascendancy', sourceNodeId: 1, level: 20, sourceTag: 'Ascendancy:Node 1', weaponSets: [1, 2, 3] });
     expect(found[1]).toMatchObject({ sourceKind: 'passive', sourceNodeId: 2, level: 8, weaponSets: [1] });
     build.activeWeaponSet = 2;
     expect(discoverGrantedSkills(build).map(entry => entry.skillNameRaw)).toEqual(['Spark', 'Inactive Skill']);

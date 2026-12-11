@@ -45,8 +45,8 @@ describe('PoE 2 ItemSet weaponSet store synchronization', () => {
       classStartNodeIds: { Duelist: 50459 },
     });
     const imported = xmlToBuild(MULTI_SET_XML);
-    // Native Set III contract; codec import integration is covered by the codec track.
-    imported.itemSets![2] = { ...imported.itemSets![2]!, weaponSet: 3, rawWeaponSet: undefined };
+    expect(imported.itemSets?.[2]).toMatchObject({ weaponSet: 3 });
+    expect(imported.itemSets?.[2]?.rawWeaponSet).toBeUndefined();
     useWebPobStore.setState({
       build: imported,
       calc: createEmptyCalcOutput(imported),
@@ -72,7 +72,7 @@ describe('PoE 2 ItemSet weaponSet store synchronization', () => {
     expect(cur.activeWeaponSet).toBe(3);
     expect(cur.itemSets?.[2]?.weaponSet).toBe(3);
     expect(cur.itemSets?.[2]?.rawWeaponSet).toBeUndefined();
-    expect(buildToPobXml(cur)).toContain('<ItemSet id="3" title="Third" weaponSet="3">');
+    expect(buildToPobXml(cur)).toContain('<ItemSet id="3" title="Third" weaponSet="3" useSecondWeaponSet="false">');
 
     // Explicitly selecting Weapon Set II clears rawWeaponSet so re-export writes weaponSet="2"
     useWebPobStore.getState().setBuildMeta({ activeWeaponSet: 2 });
