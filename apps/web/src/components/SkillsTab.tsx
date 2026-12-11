@@ -124,8 +124,48 @@ const GEM_TAG_NOISE = new Set([
   'support',
 ]);
 
-function displayGemTags(tags: string[]): string[] {
-  return tags.filter((tag) => !GEM_TAG_NOISE.has(tag.toLowerCase())).slice(0, 3);
+const GEM_TAG_PRIMARY = new Set([
+  'spell', 'attack', 'minion', 'companion', 'totem', 'curse', 'mark', 'aura',
+  'herald', 'warcry', 'buff', 'guard', 'channelling', 'channeling', 'trap',
+  'mine', 'brand', 'banner', 'trigger', 'meta', 'shapeshift', 'shapeshifting', 'metamorphosis',
+]);
+const GEM_TAG_DAMAGE_AND_DELIVERY = new Set([
+  'chaos', 'fire', 'cold', 'lightning', 'physical', 'elemental', 'projectile',
+  'area', 'aoe', 'melee', 'bow', 'crossbow', 'strike', 'slam', 'nova', 'chaining',
+  'duration', 'dot', 'hazard', 'movement', 'travel', 'blink', 'link', 'stance', 'vaalskill',
+]);
+const GEM_TAG_METADATA = new Set([
+  'repeatable', 'sustained', 'payoff', 'persistent', 'orb', 'command', 'multistrike',
+]);
+
+export function displayGemTags(tags: string[]): string[] {
+  const seen = new Set<string>();
+  const tier = (tag: string) => {
+    const key = tag.toLowerCase();
+    if (GEM_TAG_PRIMARY.has(key)) return 0;
+    if (GEM_TAG_DAMAGE_AND_DELIVERY.has(key)) return 1;
+    return GEM_TAG_METADATA.has(key) ? 3 : 2;
+  };
+  return tags.filter((tag) => {
+    const key = tag.toLowerCase();
+    if (GEM_TAG_NOISE.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).sort((a, b) => tier(a) - tier(b)).slice(0, 5);
+}
+
+export function gemRequiresFullManaCondition(def: GemDefinition, level?: number): boolean {
+  const modGroups = [
+    def.compiledMods,
+    level != null ? def.levelScaling?.[level]?.compiledMods : undefined,
+    ...(def.parts ?? []).flatMap((part) => [
+      part.compiledMods,
+      level != null ? part.levels?.[level]?.compiledMods : undefined,
+    ]),
+  ];
+  return modGroups.some((mods) => mods?.some((mod) => mod.tags?.some(
+    (tag) => tag.type === 'Condition' && tag.var === 'FullMana' && !tag.neg,
+  )));
 }
 
 function CostDeltaPills({
@@ -839,7 +879,7 @@ export function GemSearchPicker({
                           )}
                           {tags.length > 0 && (
                             <span className="truncate">
-                              {tags.map((tag) => localizeGemTag(tag, locale)).join(' · ')}
+                              {tags.map((tag) => localizeGemTag(tag.charAt(0).toUpperCase() + tag.slice(1), locale)).join(' · ')}
                             </span>
                           )}
                           {sortByDps && recommendation && (
@@ -912,6 +952,7 @@ export function SkillsTab() {
     updateSkillGroup,
     removeGemFromGroup,
     updateGem,
+    updateConfig,
     transformBuild,
     switchSkillSet,
     addSkillSet,
@@ -1768,7 +1809,7 @@ export function SkillsTab() {
                           >
                             {gemRoleBadgeText(def, locale)}
                           </span>
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 max-w-full flex-1">
                             <div className="font-semibold text-zinc-100 truncate">
                               {localizeText(def.name, locale)}
                               {(() => {
@@ -1809,15 +1850,39 @@ export function SkillsTab() {
                               </div>
                             )}
                             {displayGemTags(def.tags).length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                              <div className="flex flex-wrap min-w-0 max-w-full items-center gap-1 mt-0.5">
                                 {displayGemTags(def.tags).map((tag) => (
                                   <span
                                     key={tag}
                                     className="px-1 py-0 rounded text-[9px] font-mono uppercase tracking-wide bg-[#161c2b]/80 text-zinc-400 border border-[#262d42]"
                                   >
-                                    {localizeGemTag(tag, locale)}
+                                    {localizeGemTag(tag.charAt(0).toUpperCase() + tag.slice(1), locale)}
                                   </span>
                                 ))}
+                              </div>
+                            )}
+                            {def.category === 'support' && gemInst.enabled && group.enabled &&
+                              gemRequiresFullManaCondition(def, gemInst.level) && (
+                              <div className="flex flex-wrap min-w-0 max-w-full mt-1">
+                                {Boolean(build.config.rawInputs?.conditionFullMana) ? (
+                                  <span
+                                    data-testid="full-mana-active-badge"
+                                    className="min-w-0 max-w-full break-words text-[10px] text-sky-300/80"
+                                  >
+                                    {uiText(locale, '满魔力已生效', 'Full Mana Active', '滿魔力已生效')}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    data-testid="enable-full-mana-hint"
+                                    onClick={() => updateConfig({
+                                      rawInputs: { ...(build.config.rawInputs ?? {}), conditionFullMana: true },
+                                    })}
+                                    className="min-w-0 max-w-full whitespace-normal break-words rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-left text-[10px] text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+                                  >
+                                    {uiText(locale, '需满魔力 (>90%) · 点击开启', 'Requires Full Mana (>90%) · Enable', '需滿魔力 (>90%)・點擊開啟')}
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
