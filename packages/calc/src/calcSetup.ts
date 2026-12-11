@@ -19,6 +19,7 @@ import {
   type Item,
   type PassiveNode,
   type PassiveTreeData,
+  type WeaponSetId,
 } from '@webpob/core';
 import { getGemById } from '@webpob/data';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
@@ -1262,7 +1263,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     // PoE 2 Sigil of Power effective level scaling (includes +Spell / +All Skill levels from its source
     // weapon set, including cross-weapon-set Chiming Staff in Weapon Set 2 while casting from Weapon Set 1).
     let bestSigilEffLevel = 0;
-    const swapSigilBonusCache = new Map<1 | 2, ModDB>();
+    const swapSigilBonusCache = new Map<WeaponSetId, ModDB>();
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       const sourceWeaponSet = resolvePoe2SkillGroupSourceWeaponSet(grp, build.activeWeaponSet);

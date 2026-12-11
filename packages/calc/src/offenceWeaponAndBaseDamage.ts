@@ -1,5 +1,5 @@
 /** Weapon/spell base damage, conversion and isolated gain-as-extra packets. */
-import type { CompiledGemMod, SkillGroup, WeaponBaseStats } from '@webpob/core';
+import type { CompiledGemMod, SkillGroup, WeaponBaseStats, WeaponSetId } from '@webpob/core';
 import type { DamagePackets } from './damageConversion.js';
 import type { SocketedGemBonusRule } from './gemBonus.js';
 import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
@@ -929,7 +929,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     !effectiveSkillTypeSet.has('otherthingusesskill') &&
     activeNameLower !== 'mace strike';
   if (isPoe2ExertableMelee) {
-    let infernalCryGem: { def: GemDefinition; level: number; quality: number; extraCdr: number; cdrMore: number; weaponSet?: 1 | 2 } | undefined;
+    let infernalCryGem: { def: GemDefinition; level: number; quality: number; extraCdr: number; cdrMore: number; weaponSet?: WeaponSetId } | undefined;
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       const icInst = grp.gems.find((g) => {

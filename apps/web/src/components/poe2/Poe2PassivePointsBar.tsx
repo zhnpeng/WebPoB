@@ -1,8 +1,8 @@
-import type { Locale } from '@webpob/core';
+import { getWeaponSetRomanLabel, type Locale, type TreePaintMode, type WeaponSetId } from '@webpob/core';
 import { t } from '@webpob/i18n';
 import type { Poe2PassivePointSummary } from '../../utils/poe2/poe2PassivePoints';
 
-export type Poe2TreePaintMode = 'shared' | 'set1' | 'set2';
+export type Poe2TreePaintMode = TreePaintMode;
 export type Poe2PassivePointsBarVariant = 'desktop' | 'mobile-strip' | 'mobile-drawer';
 
 export interface Poe2PassivePointsBarProps {
@@ -17,8 +17,8 @@ export interface Poe2PassivePointsBarProps {
 
 const OVER_CAP_PILL_CLASS = 'bg-rose-500/25 text-rose-200 border-rose-500/60';
 
-function romanWeaponSet(set: 1 | 2): 'I' | 'II' {
-  return set === 1 ? 'I' : 'II';
+function romanWeaponSet(set: WeaponSetId): 'I' | 'II' | 'III' {
+  return getWeaponSetRomanLabel(set);
 }
 
 export function formatPoe2PassivePointsTooltip(summary: Poe2PassivePointSummary, locale: Locale): string {

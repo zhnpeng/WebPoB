@@ -19,6 +19,7 @@ import type {
   Item,
   Locale,
   SkillSetSpec,
+  TreePaintMode,
   WeaponSetId,
 } from '@webpob/core';
 import {
@@ -79,7 +80,7 @@ if (import.meta.env.VITE_DATA_CDN_BASE && import.meta.env.MODE !== 'test') {
 }
 
 export type ActiveTab = 'overview' | 'compare' | 'tree' | 'skills' | 'items' | 'calcs' | 'config' | 'import' | 'notes';
-export type TreePaintMode = 'shared' | 'set1' | 'set2';
+export type { TreePaintMode };
 
 interface WebPobState {
   experiments: Experiments;

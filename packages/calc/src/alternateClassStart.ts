@@ -72,7 +72,7 @@ export interface AlternateClassStartResolveOptions {
    * - `2`: shared + Weapon Set 2 (`allocatedNodeIds` + `weaponSet2NodeIds`)
    * - `'all'` (default): union of shared + Weapon Set 1 + Weapon Set 2
    */
-  mode?: 0 | 1 | 2 | 'all';
+  mode?: 0 | 1 | 2 | 3 | 'all';
 }
 
 const CLASS_ALIAS_GROUPS: ReadonlyArray<readonly string[]> = [

@@ -4,6 +4,7 @@ const ALLOCATION_ORDER_COLORS = {
   shared: { border: '#f59e0b', text: '#fef3c7' },
   set1: { border: '#22d3ee', text: '#cffafe' },
   set2: { border: '#e879f9', text: '#fae8ff' },
+  set3: { border: '#34d399', text: '#d1fae5' },
   asc: { border: '#fbbf24', text: '#fde68a' },
   bloodline: { border: '#fb7185', text: '#ffe4e6' },
 };

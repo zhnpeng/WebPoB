@@ -8,7 +8,7 @@
  *   4. `calcBreakdown.ts`   — Post-offence leech caps, transparent Calcs Breakdown rows & tree node power deltas
  *   5. `calcSharedHelpers.ts` — Shared equipment, weapon-set, attribute/charge scaling & gem curve helpers
  */
-import { ModFlag, type Build, type CalcOutput, type NodePowerDelta, type Mod, type GemDefinition, type PassiveNode } from '@webpob/core';
+import { ModFlag, type Build, type CalcOutput, type NodePowerDelta, type Mod, type GemDefinition, type PassiveNode, type WeaponSetId } from '@webpob/core';
 import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
 import { assembleCalcOutput, computeNodePowerWithRunner } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
@@ -85,7 +85,7 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
     const isGrenadeMain = Boolean(mainActiveDef && isPoe2GrenadeSkill(mainActiveDef));
     const effectiveSkillWeapons = isAttackMain && mainActiveDef && mainActiveDef.id !== 'poe2_defaultunarmedattack'
       ? getPoe2SkillWeaponTypes(mainActiveDef, chosenActiveInst?.skillIdAttr) : undefined;
-    const grenadeSetFlags = new Map<1 | 2, boolean>();
+    const grenadeSetFlags = new Map<WeaponSetId, boolean>();
     const reqCrossbow = Boolean(
       isAttackMain &&
         mainActiveDef &&
@@ -114,7 +114,7 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
         (mainActiveDef.skillTypes ?? []).some((t) => t.toLowerCase() === 'requiresbothhands'),
     );
     const reqBow = Boolean(isAttackMain && mainActiveDef && (mainActiveDef.modFlags & ModFlag.Bow) !== 0);
-    const isSetWeaponCompatible = (setId: 1 | 2): boolean => {
+    const isSetWeaponCompatible = (setId: WeaponSetId): boolean => {
       if (isGrenadeMain && !grenadeSetFlags.has(setId)) {
         // A weapon-set passive or equipped weapon can grant this flag only in one set.
         const candidate = { ...inputBuild, activeWeaponSet: setId };

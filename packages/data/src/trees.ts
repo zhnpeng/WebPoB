@@ -715,16 +715,18 @@ export interface WeaponSetTreeRemovalInput {
   allocatedNodeIds: number[];
   weaponSet1NodeIds: number[];
   weaponSet2NodeIds: number[];
+  weaponSet3NodeIds?: number[];
 }
 
 export interface WeaponSetTreeRemovalResult {
   allocatedNodeIds: number[];
   weaponSet1NodeIds: number[];
   weaponSet2NodeIds: number[];
+  weaponSet3NodeIds: number[];
 }
 
 /**
- * Removes `targetNodeId` in either `shared`, `set1`, or `set2` mode using fixed-point
+ * Removes `targetNodeId` in either `shared`, `set1`, `set2`, or `set3` mode using fixed-point
  * `reachableBefore` vs `reachableAfter` and unlock-constraint pruning over the full effective
  * connectivity graph (including foreign class starts and PoE 2 weapon-set bridge nodes).
  */
@@ -733,36 +735,50 @@ export function removePassiveNodeWithWeaponSets(
   state: WeaponSetTreeRemovalInput,
   rootNodeIds: number | number[],
   targetNodeId: number,
-  mode: 'shared' | 'set1' | 'set2' = 'shared',
+  mode: 'shared' | 'set1' | 'set2' | 'set3' = 'shared',
 ): WeaponSetTreeRemovalResult {
-  if (mode === 'set1' || mode === 'set2') {
-    const targetList = mode === 'set1' ? state.weaponSet1NodeIds : state.weaponSet2NodeIds;
+  const ws3Ids = state.weaponSet3NodeIds ?? [];
+  const normalizedState: WeaponSetTreeRemovalResult = {
+    allocatedNodeIds: state.allocatedNodeIds,
+    weaponSet1NodeIds: state.weaponSet1NodeIds,
+    weaponSet2NodeIds: state.weaponSet2NodeIds,
+    weaponSet3NodeIds: ws3Ids,
+  };
+
+  if (mode === 'set1' || mode === 'set2' || mode === 'set3') {
+    const targetList =
+      mode === 'set1'
+        ? state.weaponSet1NodeIds
+        : mode === 'set2'
+          ? state.weaponSet2NodeIds
+          : ws3Ids;
     if (!targetList.includes(targetNodeId)) {
-      return state;
+      return normalizedState;
     }
     const setBefore = new Set<number>([...state.allocatedNodeIds, ...targetList]);
     const roots = collectEffectiveTreeRoots(tree, setBefore, rootNodeIds);
     if (roots.includes(targetNodeId) || tree.nodes[targetNodeId]?.kind === 'start') {
-      return state;
+      return normalizedState;
     }
     const surviving = computeSurvivingAfterRemoval(tree, setBefore, roots, new Set([targetNodeId]));
     const nextTargetList = targetList.filter((id) => surviving.has(id));
-    return mode === 'set1'
-      ? { ...state, weaponSet1NodeIds: nextTargetList }
-      : { ...state, weaponSet2NodeIds: nextTargetList };
+    if (mode === 'set1') return { ...normalizedState, weaponSet1NodeIds: nextTargetList };
+    if (mode === 'set2') return { ...normalizedState, weaponSet2NodeIds: nextTargetList };
+    return { ...normalizedState, weaponSet3NodeIds: nextTargetList };
   }
 
   const fullBefore = new Set<number>([
     ...state.allocatedNodeIds,
     ...state.weaponSet1NodeIds,
     ...state.weaponSet2NodeIds,
+    ...ws3Ids,
   ]);
   const roots = collectEffectiveTreeRoots(tree, fullBefore, rootNodeIds);
   if (roots.includes(targetNodeId) || tree.nodes[targetNodeId]?.kind === 'start') {
-    return state;
+    return normalizedState;
   }
   if (!fullBefore.has(targetNodeId)) {
-    return state;
+    return normalizedState;
   }
 
   const survivingFull = computeSurvivingAfterRemoval(tree, fullBefore, roots, new Set([targetNodeId]));
@@ -788,5 +804,6 @@ export function removePassiveNodeWithWeaponSets(
     allocatedNodeIds: nextAllocated,
     weaponSet1NodeIds: pruneWeaponSet(state.weaponSet1NodeIds),
     weaponSet2NodeIds: pruneWeaponSet(state.weaponSet2NodeIds),
+    weaponSet3NodeIds: pruneWeaponSet(ws3Ids),
   };
 }

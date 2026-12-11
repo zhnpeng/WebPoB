@@ -1,12 +1,12 @@
 /** Linked-support compatibility and buff-effect scaling for PoE 2 Offerings. */
-import { type GemDefinition, type SkillGroup } from '@webpob/core';
+import { type GemDefinition, type SkillGroup, type WeaponSetId } from '@webpob/core';
 import { ModDB } from '../modDb.js';
 import { resolveCompatibleSupports } from '../supportCompatibility.js';
 
 /** Linked BuffEffect supports scale Offering buffs separately from their damage. */
 export function resolvePoe2OfferingSupportEffects(
   groups: readonly SkillGroup[],
-  weaponSet: 1 | 2,
+  weaponSet: WeaponSetId,
   getGem: (id: string) => GemDefinition | undefined,
 ): Record<string, number> {
   const effects: Record<string, number> = {};

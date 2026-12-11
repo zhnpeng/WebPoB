@@ -127,6 +127,24 @@ describe('Passive tree incremental disconnect pruning & foreign-start/weapon-set
     expect(afterSet1Remove.weaponSet1NodeIds).toEqual([]);
     expect(afterSet1Remove.weaponSet2NodeIds).toEqual([351, 352]);
     expect(afterSet1Remove.allocatedNodeIds).toEqual(state.allocatedNodeIds);
+
+    // Weapon Set 3 removal & shared trunk cascade isolation
+    const stateWithSet3 = {
+      allocatedNodeIds: [200, 201],
+      weaponSet1NodeIds: [301],
+      weaponSet2NodeIds: [351],
+      weaponSet3NodeIds: [202, 203],
+    };
+    const afterSet3Remove = removePassiveNodeWithWeaponSets(tree, stateWithSet3, [100, 400], 202, 'set3');
+    expect(afterSet3Remove.weaponSet3NodeIds).toEqual([]);
+    expect(afterSet3Remove.weaponSet1NodeIds).toEqual([301]);
+    expect(afterSet3Remove.weaponSet2NodeIds).toEqual([351]);
+    expect(afterSet3Remove.allocatedNodeIds).toEqual([200, 201]);
+
+    const afterSharedTrunkWithSet3 = removePassiveNodeWithWeaponSets(tree, stateWithSet3, [100, 400], 201, 'shared');
+    expect(afterSharedTrunkWithSet3.weaponSet3NodeIds).toEqual([]);
+    expect(afterSharedTrunkWithSet3.weaponSet1NodeIds).toEqual([]);
+    expect(afterSharedTrunkWithSet3.weaponSet2NodeIds).toEqual([]);
   });
 
   it('handles foreign-start unallocation cleanly on the official PoE 2 0_5 tree', () => {

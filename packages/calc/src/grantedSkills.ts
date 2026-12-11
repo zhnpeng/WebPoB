@@ -90,11 +90,14 @@ function resolveGrantedGem(game: Build['game'], skillName: string): GemDefinitio
   );
 }
 
-function isActiveSlotForWeaponSet(slot: EquipmentSlotId, activeWeaponSet: 1 | 2): boolean {
-  if (activeWeaponSet === 2) {
-    return slot !== 'Weapon 1' && slot !== 'Weapon 2';
+function isActiveSlotForWeaponSet(slot: EquipmentSlotId, activeWeaponSet: WeaponSetId): boolean {
+  if (activeWeaponSet === 3) {
+    return slot !== 'Weapon 1' && slot !== 'Weapon 2' && slot !== 'Weapon 1 Swap' && slot !== 'Weapon 2 Swap';
   }
-  return slot !== 'Weapon 1 Swap' && slot !== 'Weapon 2 Swap';
+  if (activeWeaponSet === 2) {
+    return slot !== 'Weapon 1' && slot !== 'Weapon 2' && slot !== 'Weapon 1 Set 3' && slot !== 'Weapon 2 Set 3';
+  }
+  return slot !== 'Weapon 1 Swap' && slot !== 'Weapon 2 Swap' && slot !== 'Weapon 1 Set 3' && slot !== 'Weapon 2 Set 3';
 }
 
 const GRANTED_SKILL_LOCALIZED_RE =

@@ -104,6 +104,27 @@ describe('passive allocation order: append and minimal deletion repair', () => {
 });
 
 describe('passive allocation order: weapon sets and ascendancies', () => {
+  it('numbers shared, WS1, WS2, and WS3 nodes with one continuous primary sequence and isolates WS3 prerequisites', () => {
+    const tree = graph([[1, 2], [2, 3], [2, 4], [2, 5], [2, 8], [3, 6], [4, 7], [8, 9], [3, 9]]);
+    const value = spec([1, 2, 5], {
+      weaponSet1NodeIds: [3, 6],
+      weaponSet2NodeIds: [4, 7],
+      weaponSet3NodeIds: [8, 9],
+      allocationOrder: [2, 3, 9, 4, 8, 5, 7, 6],
+    });
+    // Node 9 (WS3) cannot unlock via node 3 (WS1); it must wait until node 8 (WS3) unlocks it.
+    expect([...buildAllocationOrderBadgeMap(tree, value, [1], [])]).toEqual([
+      [2, { step: 1, label: '1', kind: 'shared' }],
+      [3, { step: 2, label: '2', kind: 'set1' }],
+      [4, { step: 3, label: '3', kind: 'set2' }],
+      [8, { step: 4, label: '4', kind: 'set3' }],
+      [9, { step: 5, label: '5', kind: 'set3' }],
+      [5, { step: 6, label: '6', kind: 'shared' }],
+      [7, { step: 7, label: '7', kind: 'set2' }],
+      [6, { step: 8, label: '8', kind: 'set1' }],
+    ]);
+  });
+
   it('numbers shared, WS1, and WS2 nodes with one continuous primary sequence', () => {
     const tree = graph([[1, 2], [2, 3], [2, 4], [2, 5], [3, 6], [4, 7]]);
     const value = spec([1, 2, 5], { weaponSet1NodeIds: [3, 6], weaponSet2NodeIds: [4, 7],
