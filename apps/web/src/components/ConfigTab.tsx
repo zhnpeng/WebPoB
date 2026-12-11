@@ -24,6 +24,31 @@ import {
 import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
 import { Poe1AnimateGuardianPanel } from './Poe1AnimateGuardianPanel';
 
+const poe2StanceLabel = ['stance', '战斗姿态', 'Combat Stance', '戰鬥姿態'] as const;
+const poe2StateControls = [
+  ['conditionSurrounded', '被包围', 'Surrounded', '被包圍'],
+  ['conditionInStealth', '处于潜行', 'In Stealth', '處於潛行'],
+] as const;
+const poe2ResourceControls = [
+  ['valour', '勇武层数', 'Valour', '勇武層數'],
+  ['glory', '荣耀层数', 'Glory', '榮耀層數'],
+  ['darkness', '黑暗值', 'Darkness', '黑暗值'],
+] as const;
+const poe2RawStateControls = [
+  ['conditionOpeningBlow', '先手一击', 'Opening Blow', '先手一擊'],
+  ['conditionReadied', '已处于备战状态', 'Readied', '已處於備戰狀態'],
+  ['conditionStealthBrokenRecently', '近期解除潜行', 'Stealth Broken Recently', '近期解除潛行'],
+  ['conditionUsedSkillFromReadyStanceRecently', '近期从备战姿态使用技能', 'Used Skill from Ready Stance Recently', '近期從備戰姿態使用技能'],
+  ['conditionUsingLifeFlask', '生命药剂生效 / 近期使用', 'Life Flask Active / Used Recently', '生命藥劑生效／近期使用'],
+  ['conditionUsingManaFlask', '魔力药剂生效 / 近期使用', 'Mana Flask Active / Used Recently', '魔力藥劑生效／近期使用'],
+] as const;
+const poe2BuriedBladesLabel = ['multiplierBuriedBladesInPresence', '存在范围内埋藏之刃数量', 'Buried Blades in Presence', '存在範圍內埋藏之刃數量'] as const;
+
+function nonNegativeInteger(input: unknown): number {
+  const value = Number(input);
+  return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
+}
+
 export function ConfigTab() {
   const { locale, build, calc, updateConfig, setBuildMeta, transformBuild } = useWebPobStore();
   const [relevantOnly, setRelevantOnly] = useState(true);
@@ -31,12 +56,21 @@ export function ConfigTab() {
 
   const cfg = build.config;
   const raw = cfg.rawInputs ?? {};
-  const showPoe2V1Controls = build.game === 'poe2' && (
+  const hasPoe2V1Resources = build.game === 'poe2' && (
     Number.parseInt(build.tree.treeVersion, 10) >= 1 ||
     cfg.stance !== undefined || cfg.conditionSurrounded !== undefined ||
     cfg.conditionInStealth !== undefined || cfg.valour !== undefined ||
     cfg.glory !== undefined || cfg.darkness !== undefined
   );
+  const poe2Controls = build.game === 'poe2' ? [
+    ...(hasPoe2V1Resources ? [poe2StanceLabel, ...poe2StateControls, ...poe2ResourceControls] : []),
+    ...poe2RawStateControls,
+    poe2BuriedBladesLabel,
+  ] : [];
+  const visiblePoe2Controls = new Set(poe2Controls
+    .filter(labels => matchesConfigSearchQuery(labels, searchQuery))
+    .map(([key]) => key));
+  const showPoe2V1Controls = visiblePoe2Controls.size > 0;
   const martialArtist = martialArtistControls(build);
   const spirit = spiritAndChargeControls(build);
   const spiritRows = useMemo(() => buildSpiritSkillRows(build, calc), [build, calc]);
@@ -231,25 +265,28 @@ export function ConfigTab() {
     return !relevantOnly || isRelevant;
   }, [build.game, poe1AgPresence.hasAny, poe1AgState, relevantOnly, searchQuery]);
 
+  const visibleCount = relevance.visibleCount + visiblePoe2Controls.size;
+  const relevantCount = relevance.relevantCount + poe2Controls.length;
+  const totalCount = relevance.totalCount + poe2Controls.length;
   const countSummaryText = searchQuery.trim()
     ? uiText(
         locale,
-        `显示 ${relevance.visibleCount} / ${relevance.totalCount} 项配置`,
-        `Showing ${relevance.visibleCount} / ${relevance.totalCount} controls`,
-        `顯示 ${relevance.visibleCount} / ${relevance.totalCount} 項設定`,
+        `显示 ${visibleCount} / ${totalCount} 项配置`,
+        `Showing ${visibleCount} / ${totalCount} controls`,
+        `顯示 ${visibleCount} / ${totalCount} 項設定`,
       )
     : relevantOnly
       ? uiText(
           locale,
-          `显示 ${relevance.relevantCount} / ${relevance.totalCount} 项相关配置`,
-          `Showing ${relevance.relevantCount} / ${relevance.totalCount} relevant`,
-          `顯示 ${relevance.relevantCount} / ${relevance.totalCount} 項相關設定`,
+          `显示 ${relevantCount} / ${totalCount} 项相关配置`,
+          `Showing ${relevantCount} / ${totalCount} relevant`,
+          `顯示 ${relevantCount} / ${totalCount} 項相關設定`,
         )
       : uiText(
           locale,
-          `显示全部 ${relevance.totalCount} 项配置`,
-          `Showing all ${relevance.totalCount} controls`,
-          `顯示全部 ${relevance.totalCount} 項設定`,
+          `显示全部 ${totalCount} 项配置`,
+          `Showing all ${totalCount} controls`,
+          `顯示全部 ${totalCount} 項設定`,
         );
 
   return (
@@ -299,9 +336,9 @@ export function ConfigTab() {
 
             <span
               data-testid="config-relevant-count"
-              data-visible-count={relevance.visibleCount}
-              data-relevant-count={relevance.relevantCount}
-              data-total-count={relevance.totalCount}
+              data-visible-count={visibleCount}
+              data-relevant-count={relevantCount}
+              data-total-count={totalCount}
               className="rounded border border-amber-500/25 bg-amber-950/20 px-2 py-0.5 text-[11px] font-mono text-amber-200/90"
             >
               {countSummaryText}
@@ -342,7 +379,7 @@ export function ConfigTab() {
         </div>
       </div>
 
-      {relevance.visibleCount === 0 && (
+      {visibleCount === 0 && (
         <div
           data-testid="config-empty-state"
           className="pob-panel rounded-lg p-6 text-center text-xs text-zinc-400 space-y-2"
@@ -653,24 +690,23 @@ export function ConfigTab() {
             {uiText(locale, '姿态与战斗资源', 'Stance & Combat Resources', '姿態與戰鬥資源')}
           </h3>
           <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-3">
-            <label className="flex min-w-0 items-center justify-between gap-2">
-              <span className="min-w-0 break-words">{uiText(locale, '战斗姿态', 'Combat Stance', '戰鬥姿態')}</span>
-              <select
-                data-testid="config-stance"
-                value={cfg.stance ?? 'None'}
-                onChange={e => updateConfig({ stance: e.target.value as NonNullable<BuildConfig['stance']> })}
-                className="pob-input min-w-0 max-w-[60%] rounded px-2 py-1 text-xs"
-              >
-                <option value="None">{uiText(locale, '无', 'None', '無')}</option>
-                <option value="Ready">{uiText(locale, '备战', 'Ready', '備戰')}</option>
-                <option value="Blood">{uiText(locale, '鲜血', 'Blood', '鮮血')}</option>
-                <option value="Sand">{uiText(locale, '沙砾', 'Sand', '沙礫')}</option>
-              </select>
-            </label>
-            {([
-              ['conditionSurrounded', '被包围', 'Surrounded', '被包圍'],
-              ['conditionInStealth', '处于潜行', 'In Stealth', '處於潛行'],
-            ] as const).map(([key, zh, en, zhTw]) => (
+            {visiblePoe2Controls.has('stance') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, poe2StanceLabel[1], poe2StanceLabel[2], poe2StanceLabel[3])}</span>
+                <select
+                  data-testid="config-stance"
+                  value={cfg.stance ?? 'None'}
+                  onChange={e => updateConfig({ stance: e.target.value as NonNullable<BuildConfig['stance']> })}
+                  className="pob-input min-w-0 max-w-[60%] rounded px-2 py-1 text-xs"
+                >
+                  <option value="None">{uiText(locale, '无', 'None', '無')}</option>
+                  <option value="Ready">{uiText(locale, '备战', 'Ready', '備戰')}</option>
+                  <option value="Blood">{uiText(locale, '鲜血', 'Blood', '鮮血')}</option>
+                  <option value="Sand">{uiText(locale, '沙砾', 'Sand', '沙礫')}</option>
+                </select>
+              </label>
+            )}
+            {poe2StateControls.filter(([key]) => visiblePoe2Controls.has(key)).map(([key, zh, en, zhTw]) => (
               <label key={key} className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input type="checkbox" data-testid={`config-${key}`} checked={Boolean(cfg[key])}
                   onChange={e => updateConfig({ [key]: e.target.checked })}
@@ -678,11 +714,24 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">{uiText(locale, zh, en, zhTw)}</span>
               </label>
             ))}
-            {([
-              ['valour', '勇武层数', 'Valour', '勇武層數'],
-              ['glory', '荣耀层数', 'Glory', '榮耀層數'],
-              ['darkness', '黑暗值', 'Darkness', '黑暗值'],
-            ] as const).map(([key, zh, en, zhTw]) => (
+            {poe2RawStateControls.filter(([key]) => visiblePoe2Controls.has(key)).map(([key, zh, en, zhTw]) => (
+              <label key={key} className="flex min-w-0 items-center gap-2 cursor-pointer">
+                <input type="checkbox" data-testid={`config-${key}`} checked={Boolean(raw[key])}
+                  onChange={e => updateConfig({ rawInputs: { ...(cfg.rawInputs ?? {}), [key]: e.target.checked } })}
+                  className="accent-amber-400 shrink-0" />
+                <span className="min-w-0 break-words">{uiText(locale, zh, en, zhTw)}</span>
+              </label>
+            ))}
+            {visiblePoe2Controls.has('multiplierBuriedBladesInPresence') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, poe2BuriedBladesLabel[1], poe2BuriedBladesLabel[2], poe2BuriedBladesLabel[3])}</span>
+                <input type="number" min={0} step={1} data-testid="config-multiplierBuriedBladesInPresence"
+                  value={nonNegativeInteger(raw.multiplierBuriedBladesInPresence ?? 0)}
+                  onChange={e => updateConfig({ rawInputs: { ...(cfg.rawInputs ?? {}), multiplierBuriedBladesInPresence: nonNegativeInteger(e.target.value) } })}
+                  className="pob-input w-20 min-w-0 shrink-0 rounded px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+            {poe2ResourceControls.filter(([key]) => visiblePoe2Controls.has(key)).map(([key, zh, en, zhTw]) => (
               <label key={key} className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, zh, en, zhTw)}</span>
                 <input type="number" min={0} step={1} data-testid={`config-${key}`}
