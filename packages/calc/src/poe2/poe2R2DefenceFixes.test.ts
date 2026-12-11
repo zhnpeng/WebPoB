@@ -229,6 +229,131 @@ describe('PoE 2 R2 Defence: Nightguard all-or-nothing (C-02) & Darkness separati
     expect(nightguardPlusDarkness.darkness).toBe(1000);
   });
 
+  const barePools = [
+    mkMod('Life', 'OVERRIDE', 1000),
+    mkMod('EnergyShield', 'OVERRIDE', 0),
+    mkMod('Armour', 'OVERRIDE', 0),
+    mkMod('Evasion', 'OVERRIDE', 0),
+  ];
+  const ehp = (hit: number, pool: number, mods: Mod[] = [], rawInputs: BuildConfig['rawInputs'] = {}) =>
+    evalDefence(makePoe2Build({ level: 1, rawInputs: { enemyPhysicalDamage: hit, ...rawInputs } }),
+      [...barePools, ...mods, ...(pool > 0 ? nightguardMods(pool) : [])]).defence.effectiveHitPool;
+
+  it('R2-Rev3-01: 50% full spell block cannot turn an oversized 1100 hit into a reservable 550 hit', () => {
+    const block = [mkMod('BlockChance', 'BASE', 50)];
+    expect(ehp(1100, 0, block)).toBe(2000);
+    expect(ehp(1100, 1000, block)).toBe(ehp(1100, 0, block));
+    expect(ehp(1000, 1000, block)).toBe(4000);
+  });
+
+  it('R2-Rev3-01: whole reservable hits scale by damaging-event probability without stranding reservation', () => {
+    const block = [mkMod('BlockChance', 'BASE', 50)];
+    expect([0, 500, 1000, 1500].map(pool => ehp(500, pool, block))).toEqual([2000, 3000, 4000, 5000]);
+    expect(ehp(100, 250)).toBe(1200);
+    expect(ehp(500, 1000, [mkMod('AvoidPhysicalDamageChance', 'BASE', 50)])).toBe(4000);
+    expect(ehp(1100, 1000, [mkMod('AvoidPhysicalDamageChance', 'BASE', 50)])).toBe(2000);
+  });
+
+  it('R2-Rev3-01: reserves non-crits independently of oversized crits and respects crit-specific damage taken', () => {
+    const crit = { enemyCritChance: 50, enemyCritDamage: 100 };
+    expect(ehp(800, 1000, [], crit)).toBeGreaterThan(ehp(800, 0, [], crit));
+    expect(ehp(800, 1000, [], crit)).toBeLessThan(ehp(800, 2400, [], crit));
+    expect(ehp(1100, 1000, [], crit)).toBe(ehp(1100, 0, [], crit));
+    const reducedNonCrit = [mkMod('NonCriticalStrikeDamageTaken', 'MORE', -50)];
+    expect(ehp(1100, 1000, reducedNonCrit, crit)).toBeGreaterThan(ehp(1100, 0, reducedNonCrit, crit));
+    // Even with no extra enemy crit multiplier, crit/non-crit taken modifiers
+    // can leave two distinct outcomes on opposite sides of the threshold.
+    const critTaken = [mkMod('CriticalStrikeDamageTaken', 'MORE', 100)];
+    expect(ehp(800, 1000, critTaken, { ...crit, enemyCritDamage: 0 }))
+      .toBeGreaterThan(ehp(800, 0, critTaken, { ...crit, enemyCritDamage: 0 }));
+    expect(ehp(800, 1000, [], { ...crit, enemyCritChance: 100 }))
+      .toBe(ehp(800, 0, [], { ...crit, enemyCritChance: 100 }));
+  });
+
+  it.each([
+    ['partial block', [mkMod('BlockChance', 'BASE', 50), mkMod('DamageTakenFromBlockedHits', 'BASE', 60)], 1800, 1500],
+    ['deflection', [mkMod('DeflectionRating', 'BASE', 1000)], 1800, 1500],
+  ] as const)('R2-Rev3-01: %s checks each actual post-mitigation outcome', (_, mods, oversized, reservable) => {
+    expect(ehp(oversized, 1000, [...mods])).toBe(ehp(oversized, 0, [...mods]));
+    expect(ehp(reservable, 1000, [...mods])).toBeGreaterThan(ehp(reservable, 0, [...mods]));
+  });
+
+  it('R2-Rev3-01: suppression branches use their whole hit size when enabled by the ruleset', () => {
+    // Current PoE 2 disables suppression. Enable it only in this synthetic
+    // setup to cover the shared outcome branch without changing game rules.
+    const suppressedEhp = (hit: number, pool: number) => {
+      const build = makePoe2Build({ level: 1, rawInputs: { enemyPhysicalDamage: hit } });
+      const setup = runCalcSetup(build);
+      setup.ruleset = { ...setup.ruleset, supportsSpellSuppression: true };
+      setup.db.addMods([...barePools, mkMod('SpellSuppressionChance', 'BASE', 50),
+        ...(pool > 0 ? nightguardMods(pool) : [])]);
+      return runCalcDefence(build, setup).defence.effectiveHitPool;
+    };
+    expect(suppressedEhp(2100, 1000)).toBe(suppressedEhp(2100, 0));
+    expect(suppressedEhp(1600, 1000)).toBeGreaterThan(suppressedEhp(1600, 0));
+  });
+
+  it('R2-Rev3-01: a probabilistic reservable non-crit consumes one whole 800 reservation', () => {
+    const build = makePoe2Build({ level: 1,
+      rawInputs: { enemyPhysicalDamage: 800, enemyCritChance: 50, enemyCritDamage: 100 } });
+    const result = evalDefence(build, [...barePools.filter(mod => mod.name !== 'Life'),
+      mkMod('Life', 'OVERRIDE', 100000), ...nightguardMods(1000)]).defence;
+    // Across many hits the one reservable 800 hit is encountered with probability
+    // approaching 1. Subtracting 0.5 * 800 from one averaged NG balance would
+    // strand 600 NG and produce 66933 instead of 67200.
+    expect(result.effectiveHitPool).toBe(67200);
+  });
+
+  it('R2-Rev3-01: zero-damage block outcomes retain recovery without spending Nightguard', () => {
+    const block = [mkMod('BlockChance', 'BASE', 50)];
+    const recovery = [...block, mkMod('LifeOnBlock', 'BASE', 100)];
+    expect(ehp(1100, 1000, recovery)).toBe(ehp(1100, 0, recovery));
+    expect(ehp(500, 1000, recovery)).toBeGreaterThan(ehp(500, 1000, block));
+    expect(ehp(500, 1000, recovery)).toBe(ehp(500, 1000, recovery));
+    expect(Number.isFinite(ehp(500, 1000, recovery))).toBe(true);
+    expect(Number.isFinite(ehp(500, 1000, [mkMod('BlockChance', 'BASE', 37),
+      mkMod('MissingLifeBeforeEnemyHit', 'BASE', 150)]))).toBe(true);
+  });
+
+  it('R2-Rev3-01: mixed type avoidance preserves the non-avoided components of a hit', () => {
+    const rawInputs = { enemyPhysicalDamage: 600, enemyFireDamage: 600 };
+    const mods = [mkMod('FireResist', 'OVERRIDE', 0), mkMod('AvoidPhysicalDamageChance', 'BASE', 50)];
+    expect(ehp(600, 1000, mods, rawInputs)).toBeGreaterThan(ehp(600, 0, mods, rawInputs));
+    expect(ehp(600, 500, mods, rawInputs)).toBe(ehp(600, 0, mods, rawInputs));
+  });
+
+  it('R2-Rev3-01: whole-hit reservation retains Mana payment and Chaos double-ES ordering with block', () => {
+    const block = [mkMod('BlockChance', 'BASE', 50)];
+    expect(ehp(500, 250, [...block, mkMod('Mana', 'OVERRIDE', 1000),
+      mkMod('DamageTakenFromManaBeforeLife', 'BASE', 50)])).toBe(4500);
+    const build = makePoe2Build({ level: 1, rawInputs: { enemyPhysicalDamage: 0, enemyChaosDamage: 100 } });
+    const mods = [...barePools.filter(mod => mod.name !== 'EnergyShield'),
+      mkMod('EnergyShield', 'OVERRIDE', 1000), mkMod('ChaosResist', 'OVERRIDE', 0), ...block];
+    expect(evalDefence(build, [...mods, ...nightguardMods(100)]).defence.effectiveHitPool)
+      .toBe(evalDefence(build, mods).defence.effectiveHitPool);
+  });
+
+  it('R2-Rev3-01: combined probabilistic branches remain deterministic and finite with a large pool', () => {
+    const mods = [mkMod('BlockChance', 'BASE', 50), mkMod('DamageTakenFromBlockedHits', 'BASE', 65),
+      mkMod('DeflectionRating', 'BASE', 1000), mkMod('AvoidPhysicalDamageChance', 'BASE', 37),
+      mkMod('AvoidFireDamageChance', 'BASE', 29), mkMod('FireResist', 'OVERRIDE', 0)];
+    const input = { enemyFireDamage: 1.23, enemyCritChance: 43, enemyCritDamage: 91 };
+    const result = ehp(1.01, 10000, mods, input);
+    expect(Number.isFinite(result)).toBe(true);
+    expect(result).toBeGreaterThan(ehp(1.01, 0, mods, input));
+    expect(result).toBe(ehp(1.01, 10000, mods, input));
+  });
+
+  it('R2-Rev3-01: Nightguard flags cannot change PoE 1 block, recovery, max hit, or EHP', () => {
+    const build = makePoe2Build({ level: 1, rawInputs: { enemyPhysicalDamage: 1100 } });
+    build.game = 'poe1';
+    const mods = [...barePools, mkMod('SpellBlockChance', 'BASE', 50)];
+    for (const recovery of [[], [mkMod('LifeOnBlock', 'BASE', 100)]]) {
+      expect(evalDefence(build, [...mods, ...recovery, ...nightguardMods(1000)]).defence)
+        .toEqual(evalDefence(build, [...mods, ...recovery]).defence);
+    }
+  });
+
   it('F02 / C-06: preserves legacy DarknessAbsorbsDamage absorption when explicitly flagged', () => {
     const build = makePoe2Build({ level: 1 });
     const legacy = evalDefence(build, [
