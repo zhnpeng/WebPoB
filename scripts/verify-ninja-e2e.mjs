@@ -1429,6 +1429,35 @@ const navButton = label => `Array.from(document.querySelectorAll('nav button')).
 const mainButton = label => `Array.from(document.querySelectorAll('main button')).find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
 const visible = selector => `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')`;
 
+async function openTreeToolButton(cdp, viewport, testId, label) {
+  const findVisible = visible(`[data-testid="${testId}"]`);
+  const alreadyVisible = await cdp.evaluate(`Boolean(${findVisible})`);
+  if (!alreadyVisible) {
+    const triggerSel = viewport.mobile
+      ? '[data-testid="mobile-tree-tools-btn"], button:has(svg.lucide-sliders-horizontal)'
+      : '[data-testid="tree-tools-menu-btn"]';
+    const hasTrigger = await cdp.evaluate(`Boolean(${visible(triggerSel)})`);
+    if (hasTrigger) {
+      await cdpClick(cdp, viewport, visible(triggerSel), `${label} tools menu`);
+      await waitForBrowser(cdp, `Boolean(${findVisible})`, `${label} button visible`);
+    }
+  }
+  await cdpClick(cdp, viewport, findVisible, label);
+}
+
+// Negative domain checks must inspect the opened menu, not an unmounted subtree.
+async function setTreeToolsOpen(cdp, viewport, open) {
+  const trigger = visible(viewport.mobile
+    ? '[data-testid="mobile-tree-tools-btn"], button:has(svg.lucide-sliders-horizontal)'
+    : '[data-testid="tree-tools-menu-btn"]');
+  const expanded = await cdp.evaluate(`(${trigger})?.getAttribute('aria-expanded')`);
+  if (expanded !== 'true' && expanded !== 'false') throw new Error('Missing tree tools menu trigger or aria-expanded');
+  if ((expanded === 'true') !== open) {
+    await cdpClick(cdp, viewport, trigger, open ? 'Open tree tools menu' : 'Close tree tools menu');
+  }
+  await waitForBrowser(cdp, `(${trigger})?.getAttribute('aria-expanded') === '${open}'`, 'Tree tools menu state');
+}
+
 async function fillControl(cdp, locator, value) {
   await cdp.evaluate(`(() => {
     const el = (${locator});
@@ -1727,14 +1756,17 @@ async function verifyTimelessFinder(port, viewport, builds) {
         !['sample-poe1-arc', 'sample-poe2-spark'].includes(window.__WEBPOB_STATE__?.().build.id) &&
         window.__WEBPOB_STATE__?.().build.level === ${entry.level} && !window.__WEBPOB_STATE__?.().dataLoading`, `${entry.game} finder fixture`);
       await settledCalcSnapshot(cdp);
-      if (entry.game === 'poe2' && await cdp.evaluate(`document.querySelectorAll('[data-testid="open-timeless-finder-btn"]').length`)) {
-        issues.push('PoE 2 unexpectedly renders Timeless Jewel finder');
+      if (entry.game === 'poe2') {
+        await setTreeToolsOpen(cdp, viewport, true);
+        await waitForBrowser(cdp, `Boolean(${visible('[data-testid="open-poe2-jewel-workshop-btn"]')})`, 'PoE 2 tools mounted for Timeless exclusion');
+        if (await cdp.evaluate(`document.querySelectorAll('[data-testid="open-timeless-finder-btn"]').length`)) issues.push('PoE 2 unexpectedly renders Timeless Jewel finder');
+        await setTreeToolsOpen(cdp, viewport, false);
       }
     }
     const before = await settledCalcSnapshot(cdp);
     const beforeStrength = await cdp.evaluate(`Number(Array.from(document.querySelectorAll('aside .text-rose-400')).find(el => el.textContent.trim() === '力量')?.parentElement.querySelector('.font-bold')?.textContent)`);
     const beforeJewels = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_state_v1')).build.tree.socketedJewels || {}`);
-    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length)`, 'Timeless control');
+    await openTreeToolButton(cdp, viewport, 'open-timeless-finder-btn', 'Timeless control');
     await waitForBrowser(
       cdp,
       `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]')) && document.querySelector('[data-testid="timeless-finder-modal"]')?.getAttribute('data-initial-synced') === 'true'`,
@@ -1902,7 +1934,7 @@ async function verifyTimelessFinder(port, viewport, builds) {
     await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
     await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && typeof window.__WEBPOB_STATE__ === 'function' && !window.__WEBPOB_STATE__().dataLoading`, 'TW equipped build');
     await settledCalcSnapshot(cdp);
-    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length)`, 'Timeless control');
+    await openTreeToolButton(cdp, viewport, 'open-timeless-finder-btn', 'Timeless control');
     await waitForBrowser(
       cdp,
       `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]')) && document.querySelector('[data-testid="timeless-finder-modal"]')?.getAttribute('data-initial-synced') === 'true'`,
@@ -2025,12 +2057,7 @@ async function verifyTimelessTradeE2E(port, viewport, builds) {
       );
       await settledCalcSnapshot(cdp);
       await installOpenSpy();
-      await cdpClick(
-        cdp,
-        viewport,
-        `Array.from(document.querySelectorAll('[data-testid="open-timeless-finder-btn"]')).find(button => button.getClientRects().length)`,
-        `Open Timeless Finder (${locale})`,
-      );
+      await openTreeToolButton(cdp, viewport, 'open-timeless-finder-btn', `Open Timeless Finder (${locale})`);
       await waitForBrowser(
         cdp,
         `Boolean(document.querySelector('[data-testid="timeless-preset-chip"]')) && document.querySelector('[data-testid="timeless-finder-modal"]')?.getAttribute('data-initial-synced') === 'true'`,
@@ -2777,7 +2804,7 @@ async function verifyPoe2JewelWorkshop(port, viewport, builds) {
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
       await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${entry.pobCode.trim()}` });
       await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.id !== 'sample-poe2-spark' && window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__?.().dataLoading`, 'PoE 2 workshop build');
-      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-poe2-jewel-workshop-btn"]')).find(button => button.getClientRects().length)`, 'Open PoE 2 workshop');
+      await openTreeToolButton(cdp, viewport, 'open-poe2-jewel-workshop-btn', 'Open PoE 2 workshop');
       await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-jewel-workshop-modal"]'))`, 'Workshop dialog');
       // A real pointer click focuses the native selector; keyboard selection exercises React's real change path.
       await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-workshop-kind"]')`, 'Select workshop jewel');
@@ -2807,7 +2834,7 @@ async function verifyPoe2JewelWorkshop(port, viewport, builds) {
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
       await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${splitCode}` });
       await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.classId === 'Monk' && window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__?.().dataLoading && window.__WEBPOB_STATE__?.().build.allocatedNodeIds.includes(61834)`, 'Issue #16 Monk empty socket');
-      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="open-poe2-jewel-workshop-btn"]')).find(button => button.getClientRects().length)`, 'Open Split Personality workshop');
+      await openTreeToolButton(cdp, viewport, 'open-poe2-jewel-workshop-btn', 'Open Split Personality workshop');
       await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-workshop-kind"]'))`, 'Split Personality workshop dialog');
       const kindLabel = await cdp.evaluate(`Array.from(document.querySelector('[data-testid="poe2-workshop-kind"]').options).find(option => option.value === 'Split Personality')?.textContent`);
       if (kindLabel !== (locale === 'en' ? 'Split Personality' : '人格分裂')) throw new Error(`${locale} missing localized Split Personality choice: ${kindLabel}`);
@@ -2902,7 +2929,7 @@ async function verifyAnointAndTattoo(port, viewport, builds) {
         node.stats.some(stat => /increased maximum Life/.test(stat))) ||
         Object.values(tree.nodes).find(node => node.kind === 'notable' && recipes[node.id] && !original.tree.allocatedNodeIds.includes(node.id));
       if (!candidate) throw new Error('No unallocated anoint candidate');
-      await cdpClick(cdp, viewport, visible('tree-open-anoint-btn'), 'Open anoint planner');
+      await openTreeToolButton(cdp, viewport, 'tree-open-anoint-btn', 'Open anoint planner');
       await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="anoint-notable-row"]'))`, 'Anoint recipes');
       await input('anoint-search-input', candidate.name.en);
       await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="anoint-notable-row"]').length === 1`, 'Filtered notable');
@@ -2923,7 +2950,7 @@ async function verifyAnointAndTattoo(port, viewport, builds) {
       const record = { game: entry.game, notable: candidate.name.en, chips, before, after };
       if (entry.game === 'poe1') {
         const initialOverrides = changed.tree.nodeOverrides || {};
-        await cdpClick(cdp, viewport, visible('open-tattoo-modal-btn'), 'Open tattoo editor');
+        await openTreeToolButton(cdp, viewport, 'open-tattoo-modal-btn', 'Open tattoo editor');
         await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tattoo-option"]'))`, 'Eligible tattoo node');
         const nodeId = await cdp.evaluate(`Number(document.querySelector('[data-testid="tattoo-node-select"]').value)`);
         if (!changed.tree.allocatedNodeIds.includes(nodeId) || tree.nodes[nodeId]?.kind !== 'small') issues.push('Tattoo target is not an allocated small passive');
@@ -2943,7 +2970,13 @@ async function verifyAnointAndTattoo(port, viewport, builds) {
         if (JSON.stringify(await settledCalcSnapshot(cdp)) !== JSON.stringify(tattooBefore)) issues.push('Undo did not restore live tattoo stats');
         record.tattoo = { nodeId, before: tattooBefore, after: tattooAfter, undoRestored: true };
         await cdpClick(cdp, viewport, visible('planner-close-btn'), 'Close tattoo editor');
-      } else if (await cdp.evaluate(`document.querySelectorAll('[data-testid="open-tattoo-modal-btn"]').length`)) issues.push('PoE 2 renders PoE 1 tattoo editor');
+      } else {
+        await setTreeToolsOpen(cdp, viewport, true);
+        await waitForBrowser(cdp, `Boolean(${visible('tree-open-anoint-btn')})`, 'PoE 2 tools contents mounted');
+        if (await cdp.evaluate(`document.querySelectorAll('[data-testid="open-tattoo-modal-btn"]').length`)) issues.push('PoE 2 renders PoE 1 tattoo editor');
+        await setTreeToolsOpen(cdp, viewport, false);
+        await waitForBrowser(cdp, `!(${visible('tree-open-anoint-btn')})`, 'PoE 2 tools menu closed');
+      }
       evidence.push(record);
     }
     return evidence;
@@ -4082,7 +4115,7 @@ async function verifyPoe1BloodlineAscendancy(port, viewport) {
 
     const isMobile = viewport.mobile;
     const selectTestId = isMobile ? 'mobile-bloodline-ascendancy-select' : 'bloodline-ascendancy-select';
-    const mobileMenuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => b.getAttribute('aria-label') !== 'Toggle language')`;
+    const mobileMenuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => b.getClientRects().length && /菜单|菜單|選單|menu/i.test(b.getAttribute('aria-label') || ''))`;
 
     if (isMobile) {
       await waitForBrowser(cdp, `Boolean(${mobileMenuBtn})`, 'Mobile top menu button');
@@ -4161,7 +4194,7 @@ async function verifyPoe1BloodlineAscendancy(port, viewport) {
 
     if (isMobile) {
       await cdpClick(cdp, viewport, mobileMenuBtn, 'Close mobile top menu');
-      const toolsBtn = `Array.from(document.querySelectorAll('button')).find(b => /工具|Tools/.test(b.textContent || ''))`;
+      const toolsBtn = visible('[data-testid="mobile-tree-tools-btn"], button:has(svg.lucide-sliders-horizontal)');
       await waitForBrowser(cdp, `Boolean(${toolsBtn})`, 'Mobile tree tools button');
       await cdpClick(cdp, viewport, toolsBtn, 'Open mobile tree tools');
       await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-focus-bloodline-btn"]'))`, 'Mobile Bloodline focus button');
@@ -4257,7 +4290,7 @@ Attribute Requirements can be satisfied by 20% of Omniscience
       if (lang === 'zh-CN') {
         // Clicking the Bloodline button must explicitly switch camera to Aul Bloodline
         if (isMobile) {
-          const toolsBtn = `Array.from(document.querySelectorAll('button')).find(b => /工具|Tools/.test(b.textContent || ''))`;
+          const toolsBtn = visible('[data-testid="mobile-tree-tools-btn"], button:has(svg.lucide-sliders-horizontal)');
           await cdpClick(cdp, viewport, toolsBtn, 'Open mobile tools to click Bloodline');
           await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="mobile-focus-bloodline-btn"]'))`, 'Mobile Bloodline focus button (omni build)');
           await cdpClick(cdp, viewport, `document.querySelector('[data-testid="mobile-focus-bloodline-btn"]')`, 'Click mobile Bloodline focus button (omni build)');
@@ -4388,6 +4421,200 @@ Attribute Requirements can be satisfied by 20% of Omniscience
   });
 }
 
+async function verifyIssue21TreeCanvasLayout(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const evidence = {};
+    const control = id => visible(`[data-testid="${id}"]`);
+    const click = (id, label = id) => cdpClick(cdp, viewport, control(id), label);
+    const press = async (key, code, windowsVirtualKeyCode) => {
+      for (const type of ['keyDown', 'keyUp']) {
+        await cdp.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode });
+      }
+    };
+    const ready = async (game, locale) => {
+      await waitForBrowser(cdp, `document.documentElement.lang === ${JSON.stringify(locale)} &&
+        window.__WEBPOB_STATE__?.().build.game === ${JSON.stringify(game)} &&
+        window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__?.().dataLoading &&
+        document.querySelector('main canvas')?.getBoundingClientRect().width > 0`, `${game} ${locale} layout ready`);
+      await cdp.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    };
+    const switchGame = async (game, locale) => {
+      if (await cdp.evaluate('window.__WEBPOB_STATE__?.().build.game') !== game) {
+        await setMobileMenu(cdp, viewport, true);
+        await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('header button')).find(b =>
+          b.getClientRects().length && b.textContent.trim() === '${game === 'poe2' ? 'PoE 2' : 'PoE 1'}')`, `Switch to ${game}`);
+        await setMobileMenu(cdp, viewport, false);
+      }
+      await ready(game, locale);
+    };
+    const measure = () => cdp.evaluate(`(() => {
+      const rect = selector => {
+        const el = Array.from(document.querySelectorAll(selector)).find(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom };
+      };
+      return {
+        header: rect('header'), nav: rect('nav'), aside: rect('aside'), canvas: rect('main canvas'),
+        bar: rect('[data-testid="tree-top-bar"]'), camera: rect('[data-testid="tree-camera-controls"]'),
+        spec: rect('[data-testid="tree-spec-bar"]'), overlay: rect('[data-testid="mobile-tree-top-overlay"]'),
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth || document.body.scrollWidth > innerWidth,
+        width: innerWidth, height: innerHeight,
+      };
+    })()`);
+    const checkDesktop = async label => {
+      const m = await measure();
+      if (!m.header || m.header.height <= 0 || m.header.height > 50 || !m.nav || m.nav.height <= 0 || m.nav.height > 38) {
+        issues.push(`${label}: oversized/missing outer chrome: ${JSON.stringify({ header: m.header, nav: m.nav })}`);
+      }
+      if (!m.bar || m.bar.height <= 0 || m.bar.height > 46) issues.push(`${label}: tree top bar must be one row (<=46px): ${JSON.stringify(m.bar)}`);
+      if (m.overflow) issues.push(`${label}: horizontal overflow`);
+      if (!m.camera || !m.spec || !m.canvas || m.camera.width <= 0 || m.camera.height <= m.camera.width ||
+          m.camera.right > m.canvas.right + 1 || m.canvas.right - m.camera.right > 32 ||
+          m.camera.bottom > m.spec.y || m.spec.y - m.camera.bottom > 40 || m.camera.y < m.canvas.y) {
+        issues.push(`${label}: camera cluster must be vertical at bottom-right above the spec bar: ${JSON.stringify({ camera: m.camera, spec: m.spec, canvas: m.canvas })}`);
+      }
+      await inspectFunctionalTab(cdp, label, issues);
+      return m;
+    };
+    const checkTools = async (game, locale) => {
+      await setTreeToolsOpen(cdp, viewport, true);
+      const required = game === 'poe2'
+        ? ['open-poe2-jewel-workshop-btn', 'tree-open-anoint-btn']
+        : ['open-timeless-finder-btn', 'open-tattoo-modal-btn', 'tree-open-anoint-btn'];
+      for (const id of required) await waitForBrowser(cdp, `Boolean(${control(id)})`, `${game} tools ${id}`);
+      if (!viewport.mobile) {
+        await waitForBrowser(cdp, `Boolean(${control('tree-tools-popover')})`, 'Desktop tree tools popover');
+        for (const id of required) {
+          if (!await cdp.evaluate(`(${control('tree-tools-popover')})?.contains(${control(id)})`)) issues.push(`${game}: ${id} is outside the tools popover`);
+        }
+      }
+      if (game === 'poe2' && await cdp.evaluate(`document.querySelectorAll('[data-testid="open-tattoo-modal-btn"]').length !== 0`)) {
+        issues.push('PoE 2 tools expose the PoE 1 tattoo editor');
+      }
+      await inspectFunctionalTab(cdp, `${game} ${locale} open tools`, issues);
+      if (viewport.mobile) await setTreeToolsOpen(cdp, viewport, false);
+      else {
+        await press('Escape', 'Escape', 27);
+        await waitForBrowser(cdp, `!(${control('tree-tools-popover')}) && (${control('tree-tools-menu-btn')})?.getAttribute('aria-expanded') === 'false'`, 'Escape closes tools popover');
+      }
+      await waitForBrowser(cdp, `!(${control(required[0])})`, 'Secondary tools hidden after closing menu');
+      return required;
+    };
+
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await waitForBrowser(cdp, 'window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__?.().dataLoading', 'Initial layout sample ready');
+    await switchGame('poe2', 'zh-CN');
+
+    if (viewport.mobile) {
+      const m = await measure();
+      evidence.mobile = m;
+      if (!m.overlay || m.overlay.height <= 0 || m.overlay.height > 115) issues.push(`Mobile tree top overlay must stay <=115px: ${JSON.stringify(m.overlay)}`);
+      if (m.overflow) issues.push('Mobile tree has horizontal overflow');
+      if (!await cdp.evaluate(`Boolean(document.querySelector('[data-testid="mobile-tree-tools-btn"] svg.lucide-sliders-horizontal'))`)) issues.push('Mobile tools trigger is missing its sliders icon');
+      for (const id of ['open-poe2-jewel-workshop-btn', 'tree-open-anoint-btn']) {
+        if (await cdp.evaluate(`Boolean(${control(id)})`)) issues.push(`Closed mobile overlay exposes secondary tool ${id}`);
+      }
+      await inspectFunctionalTab(cdp, 'PoE 2 zh-CN compact mobile tree', issues);
+      evidence.mobileTools = await checkTools('poe2', 'zh-CN');
+      return evidence;
+    }
+
+    evidence.desktop = await checkDesktop('PoE 2 zh-CN 1440x860');
+    evidence.poe2Tools = await checkTools('poe2', 'zh-CN');
+    const expandedWidth = evidence.desktop.canvas.width;
+    if (!evidence.desktop.aside?.height || !await cdp.evaluate(`(${control('desktop-stats-toggle')})?.getAttribute('aria-expanded') === 'true'`)) {
+      throw new Error('Desktop stats sidebar must initially be expanded');
+    }
+    await click('desktop-stats-toggle', 'Collapse desktop stats');
+    await waitForBrowser(cdp, `(${control('desktop-stats-toggle')})?.getAttribute('aria-expanded') === 'false' &&
+      !(${visible('aside')}) && Boolean(${control('desktop-stats-collapsed-dps')}) &&
+      document.querySelector('main canvas').getBoundingClientRect().width >= ${expandedWidth + 220}`, 'Collapsed stats reclaim at least 220px of canvas');
+    const collapsedDps = await cdp.evaluate(`(${control('desktop-stats-collapsed-dps')}).textContent.trim()`);
+    if (!collapsedDps || !/\d/.test(collapsedDps)) issues.push(`Collapsed stats show no numeric DPS: ${JSON.stringify(collapsedDps)}`);
+    const persistedCollapsed = await cdp.evaluate(`localStorage.getItem('webpob:desktop-stats-collapsed')`);
+    if (persistedCollapsed === null) issues.push('Desktop stats collapse preference was not persisted');
+    evidence.collapsed = { ...(await measure()), dps: collapsedDps, persistedCollapsed };
+    // CDP Page.reload is the runner's equivalent of page.reload().
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await ready('poe2', 'zh-CN');
+    await waitForBrowser(cdp, `(${control('desktop-stats-toggle')})?.getAttribute('aria-expanded') === 'false' &&
+      !(${visible('aside')}) && Boolean(${control('desktop-stats-collapsed-dps')}) &&
+      document.querySelector('main canvas').getBoundingClientRect().width >= ${expandedWidth + 220}`, 'Collapsed stats survive reload');
+    await click('desktop-stats-toggle', 'Expand desktop stats again');
+    await waitForBrowser(cdp, `(${control('desktop-stats-toggle')})?.getAttribute('aria-expanded') === 'true' &&
+      Boolean(${visible('aside')}) && !(${control('desktop-stats-collapsed-dps')}) &&
+      Math.abs(document.querySelector('main canvas').getBoundingClientRect().width - ${expandedWidth}) <= 2`, 'Expanded sidebar restores original canvas width');
+
+    const checkFocus = async label => {
+      await waitForBrowser(cdp, `Boolean(${control('tree-exit-focus-btn')}) &&
+        ['header', 'nav', 'aside'].every(selector => Array.from(document.querySelectorAll(selector)).every(el => el.getBoundingClientRect().height === 0)) &&
+        document.querySelector('main canvas').getBoundingClientRect().width >= innerWidth * 0.95 &&
+        document.querySelector('main canvas').getBoundingClientRect().height >= innerHeight * 0.95`, label);
+      const m = await measure();
+      if (m.overflow || m.canvas.x < 0 || m.canvas.y < 0 || m.canvas.right > m.width + 1 || m.canvas.bottom > m.height + 1) issues.push(`${label}: focus canvas overflows the viewport`);
+      return m;
+    };
+    const checkExitedFocus = async () => {
+      await waitForBrowser(cdp, `!(${control('tree-exit-focus-btn')}) && Boolean(${visible('header')}) &&
+        Boolean(${visible('nav')}) && Boolean(${visible('aside')})`, 'Focus exit restores outer chrome and sidebar');
+    };
+    await click('tree-focus-mode-btn', 'Enter Focus Canvas Mode');
+    evidence.focus = await checkFocus('Focus button hides chrome and fills at least 95% of both viewport dimensions');
+    await press('Escape', 'Escape', 27);
+    await checkExitedFocus();
+    await cdp.evaluate('document.activeElement?.blur()');
+    await press('f', 'KeyF', 70);
+    await checkFocus('F enters Focus Canvas Mode');
+    await click('tree-exit-focus-btn', 'Exit Focus Canvas Mode using button');
+    await checkExitedFocus();
+    await cdp.evaluate('document.activeElement?.blur()');
+    await press('f', 'KeyF', 70);
+    await checkFocus('F re-enters Focus Canvas Mode');
+    await press('f', 'KeyF', 70);
+    await checkExitedFocus();
+    // Typing in search must never invoke the global focus shortcut.
+    await click('tree-search-input', 'Focus tree search before typing F');
+    await press('f', 'KeyF', 70);
+    if (await cdp.evaluate(`Boolean(${control('tree-exit-focus-btn')})`)) issues.push('F in tree search incorrectly entered Focus Canvas Mode');
+    await fillControl(cdp, control('tree-search-input'), '');
+    await cdp.evaluate('document.activeElement?.blur()');
+
+    try {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+      await waitForBrowser(cdp, 'innerWidth === 1280 && innerHeight === 720', 'Windows laptop viewport');
+      await ready('poe2', 'zh-CN');
+      evidence.laptop = await checkDesktop('PoE 2 zh-CN 1280x720');
+      const search = await cdp.evaluate(`(() => {
+        const el = ${control('tree-search-input')};
+        if (!el || !el.placeholder) return null;
+        const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = cs.font || (cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily);
+        return { placeholder: el.placeholder, textWidth: ctx.measureText(el.placeholder).width,
+          available: el.clientWidth - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0'),
+          left: r.left, right: r.right, viewportWidth: innerWidth };
+      })()`);
+      if (!search || search.available <= 0 || search.textWidth > search.available + 2 || search.left < 0 || search.right > search.viewportWidth) issues.push(`1280x720 tree search placeholder clipped/missing: ${JSON.stringify(search)}`);
+      evidence.laptopSearch = search;
+    } finally {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+      await waitForBrowser(cdp, `innerWidth === ${viewport.width} && innerHeight === ${viewport.height}`, 'Restored desktop viewport');
+    }
+    for (const locale of ['en', 'zh-TW']) {
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}` });
+      await ready('poe2', locale);
+      evidence[locale] = await checkDesktop(`PoE 2 ${locale} 1440x860`);
+      await checkTools('poe2', locale);
+    }
+    await switchGame('poe1', 'zh-TW');
+    evidence.poe1 = await checkDesktop('PoE 1 zh-TW 1440x860');
+    evidence.poe1Tools = await checkTools('poe1', 'zh-TW');
+    return evidence;
+  });
+}
+
 async function verifyTopbarAndSearchPolish(port, viewport) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
@@ -4414,7 +4641,7 @@ async function verifyTopbarAndSearchPolish(port, viewport) {
           const currentGame = await cdp.evaluate(`window.__WEBPOB_STATE__?.().build?.game`);
           if (currentGame !== game) {
             if (viewport.mobile) {
-              const mobileMenuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => b.getAttribute('aria-label') !== 'Toggle language')`;
+              const mobileMenuBtn = `Array.from(document.querySelectorAll('header button[aria-expanded]')).find(b => b.getClientRects().length && /菜单|菜單|選單|menu/i.test(b.getAttribute('aria-label') || ''))`;
               await cdpClick(cdp, viewport, mobileMenuBtn, 'Open mobile menu to switch game');
               const gameBtn = `Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === '${game === 'poe2' ? 'PoE 2' : 'PoE 1'}')`;
               await cdpClick(cdp, viewport, gameBtn, `Switch to ${game}`);
@@ -5101,14 +5328,16 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
         }
 
         // P1 #4 Mobile Tattoo / Node Override parity via real tap
+        await cdpClick(cdp, viewport, visible('[data-testid="mobile-node-detail-card"] button[aria-label*="关闭"], [data-testid="mobile-node-detail-card"] button[aria-label*="Close"], [data-testid="mobile-node-detail-card"] button[aria-label*="關閉"]'), 'Close node details before tattoo tools');
+        await setTreeToolsOpen(cdp, viewport, true);
+        await waitForBrowser(cdp, `Boolean(${visible('[data-testid="tree-open-anoint-btn"]')})`, 'Mobile tree tools contents mounted');
         const tattooBtnExists = await cdp.evaluate(`Boolean(Array.from(document.querySelectorAll('[data-testid="open-tattoo-modal-btn"]')).find(b => b.getClientRects().length))`);
+        if (!tattooBtnExists) {
+          issues.push('PoE 1 mobile tools menu is missing the tattoo editor');
+          await setTreeToolsOpen(cdp, viewport, false);
+        }
         if (tattooBtnExists) {
-          await cdpClick(
-            cdp,
-            viewport,
-            `Array.from(document.querySelectorAll('[data-testid="open-tattoo-modal-btn"]')).find(b => b.getClientRects().length)`,
-            'Open Tattoo modal on mobile',
-          );
+          await openTreeToolButton(cdp, viewport, 'open-tattoo-modal-btn', 'Open Tattoo modal on mobile');
           await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tattoo-option"]'))`, 'Mobile tattoo options loaded');
           const tattooNodeId = await cdp.evaluate(`Number(document.querySelector('[data-testid="tattoo-node-select"]').value)`);
           await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="tattoo-option"]')).find(b => b.getClientRects().length)`, 'Select tattoo');
@@ -6961,6 +7190,7 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
       (port, viewport) => verifyIssue15EquipmentPaperdollIcons(port, viewport, builds)],
     ...poe2V1Definitions({ functionalViewport, cdpClick, waitForBrowser, inspectFunctionalTab,
       navButton, visible, setMobileMenu, withClipboardLock, baseUrl: BASE_URL }),
+    ['both', 'fn-issue21-tree-canvas-layout', 'Issue #21 Option A Passive Tree Canvas Space, Single-Row Bar, Tools Popover, Camera Controls, Sidebar Collapse & Focus Mode (Desktop 1440x860 / 1280x720 & Mobile 390x844)', verifyIssue21TreeCanvasLayout],
   ];
   return definitions.map(([game, id, title, verify, desktopOnly]) => ({
     game, id, title, verify, desktopOnly,

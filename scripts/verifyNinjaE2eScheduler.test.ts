@@ -115,24 +115,26 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     ...cnFixtures.builds,
   ];
 
-  it('retains the original 45 rows and appends 15 PoE 2 1.0 checks: 119 viewport tasks', () => {
+  it('retains the original 45 rows, then 15 PoE 2 1.0 checks, then Issue #21: 121 viewport tasks', () => {
     const rows = buildE2eRows(builds, parse([]));
-    expect(rows).toHaveLength(60);
+    expect(rows).toHaveLength(61);
     expect(rows.slice(0, 18).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
     expect(rows[18].id).toBe('fn-poe1-nested-cluster-walkthrough');
     expect(rows[44].id).toBe('fn-issue15-equipment-paperdoll-icons');
-    expect(rows.slice(45)).toHaveLength(15);
-    expect(rows.slice(45).every(entry => entry.game === 'poe2' && entry.id.startsWith('fn-poe2-1_0-'))).toBe(true);
+    expect(rows.slice(45, 60)).toHaveLength(15);
+    expect(rows.slice(45, 60).every(entry => entry.game === 'poe2' && entry.id.startsWith('fn-poe2-1_0-'))).toBe(true);
+    expect(rows[60].id).toBe('fn-issue21-tree-canvas-layout');
+    expect(rows[60].game).toBe('both');
     const schedule = buildViewportSchedule(rows);
-    expect(schedule).toHaveLength(119);
-    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(119);
+    expect(schedule).toHaveLength(121);
+    expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(121);
     expect(rows.filter(entry => entry.desktopOnly).map(entry => entry.id)).toEqual(['fn-edge-win-canvas-clipboard']);
-    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(59);
+    expect(schedule.filter(task => task.viewport.mobile)).toHaveLength(60);
   });
 
   it('filters both row kinds without changing report order or the fixture inputs', () => {
     expect(buildE2eRows(builds, parse(['--builds-only'])).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
-    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(42);
+    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(43);
     expect(buildE2eRows(builds, parse([`--only=${fnId},${buildId}`])).map(entry => entry.id)).toEqual([buildId, fnId]);
     for (const game of ['poe1', 'poe2']) {
       const rows = buildE2eRows(builds, parse([`--game=${game}`]));
@@ -141,6 +143,12 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     }
     expect(builds).toHaveLength(18);
     expect(builds.every(entry => !('verify' in entry))).toBe(true);
+  });
+
+  it.each(['poe1', 'poe2'])('selects the Issue #21 layout check for %s on both viewports', game => {
+    const rows = buildE2eRows(builds, parse([`--game=${game}`, '--only=fn-issue21-tree-canvas-layout']));
+    expect(rows.map(entry => entry.id)).toEqual(['fn-issue21-tree-canvas-layout']);
+    expect(buildViewportSchedule(rows).map(task => task.viewport.name)).toEqual(['desktop', 'mobile']);
   });
 
   it('recognizes live CN build IDs and rejects them when live checks are explicitly disabled', () => {
