@@ -799,6 +799,68 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       },
     );
 
+    it('scales only local weapon elemental damage end-to-end (ignores external flat and converted damage)', () => {
+      const warbandFireLine = nodeStats(15234).find(line => /thrown weapon's Fire damage/i.test(line))!;
+      expect(warbandFireLine).toBeTruthy();
+
+      const makeSwordBuild = (opts: { localFire?: [number, number]; localPhys?: [number, number]; customMods?: string }) => {
+        const sword: Item = {
+          id: 'r2-warband-sword',
+          name: 'Warband Test Sword',
+          baseName: 'Kopis',
+          rarity: 'NORMAL',
+          slotType: 'Weapon 1',
+          quality: 0,
+          implicits: [],
+          explicits: [],
+          localStatsPrecomputed: true,
+          weaponStats: {
+            weaponType: 'Sword',
+            twoHanded: false,
+            physicalMin: opts.localPhys?.[0] ?? 1,
+            physicalMax: opts.localPhys?.[1] ?? 1,
+            ...(opts.localFire ? { elementalDamage: { Fire: opts.localFire } } : {}),
+            attacksPerSecond: 1.5,
+            critChance: 5,
+          },
+        };
+        return makePoe2Build({
+          gemId: 'poe2_swordslash',
+          customMods: opts.customMods ?? '',
+          items: { [sword.id]: sword },
+          equipped: { 'Weapon 1': sword.id },
+        });
+      };
+
+      // 1. Zero local Fire + global flat Fire added to attacks -> Warband adds 0
+      const extBase = calculateBuild(makeSwordBuild({ customMods: 'Adds 100 to 100 Fire Damage to Attacks' })).offence;
+      const extWithWarband = calculateBuild(
+        makeSwordBuild({ customMods: `Adds 100 to 100 Fire Damage to Attacks\n${warbandFireLine}` }),
+      ).offence;
+      expect(extWithWarband.totalDps).toBeCloseTo(extBase.totalDps, 4);
+      expect(extWithWarband.damageByType.Fire.average).toBeCloseTo(extBase.damageByType.Fire.average, 4);
+
+      // 2. Pure local Phys converted 100% to Fire -> Warband adds 0 (converted damage is not weapon Fire)
+      const convBase = calculateBuild(
+        makeSwordBuild({ localPhys: [100, 100], customMods: '100% of Physical Damage Converted to Fire Damage' }),
+      ).offence;
+      const convWithWarband = calculateBuild(
+        makeSwordBuild({
+          localPhys: [100, 100],
+          customMods: `100% of Physical Damage Converted to Fire Damage\n${warbandFireLine}`,
+        }),
+      ).offence;
+      expect(convWithWarband.totalDps).toBeCloseTo(convBase.totalDps, 4);
+
+      // 3. Weapon with local Fire damage -> Warband adds exact +30% Fire from weapon local Fire
+      const localBase = calculateBuild(makeSwordBuild({ localPhys: [0, 0], localFire: [100, 100] })).offence;
+      const localWithWarband = calculateBuild(
+        makeSwordBuild({ localPhys: [0, 0], localFire: [100, 100], customMods: warbandFireLine }),
+      ).offence;
+      expect(localWithWarband.damageByType.Fire.average / localBase.damageByType.Fire.average).toBeCloseTo(1.3, 3);
+      expect(localWithWarband.totalDps / localBase.totalDps).toBeCloseTo(1.3, 3);
+    });
+
     it('parses Warband utility numeric lines (2349, 9029, 54987, 40578) and Scarred Faith (49547)', () => {
       const deadlyCurrent = parseModLines(nodeStats(2349), 'Tree: Deadly Current', { game: 'poe2' });
       expect(deadlyCurrent).toContainEqual(
