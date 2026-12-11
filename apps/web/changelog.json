@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.9.3",
+    "date": "2026-12-11",
+    "notes": {
+      "zh-CN": [
+        "【PoE 2 战斗环境补齐「护甲完全破损」与破甲计算】战斗环境配置新增「敌人护甲完全破损（护甲归零，物理击中承伤 +25%）」开关与可选部分破甲值，三语搜索与 PoB XML 双向导入导出完全兼容；严格对齐上游 PoB 2 1.0 破甲/部分破甲区分、破甲至 0 以下（负护甲公式与配置护甲下限）、敌人护甲加成先减后乘顺序、攻击伤害明细归因及 4 条上游 LuaJIT 1.0 黄金快照",
+        "【PoE 2 天赋树显示已用/总天赋点与武器组点数】桌面端原位升级加点栏、移动端顶部紧凑单行条与侧栏，实时展示通用、武器组 I/II 与升华已用/总点数（含等级、剧情任务与升华转武器组点规则、所需等级及超点红标告警），PoE 1 零影响",
+        "【天赋树搜索 164× 提速与安全正则检索】预计算并缓存全语言天赋树搜索索引（覆盖纹身/属性/战团/专精动态覆盖与繁中回退词库），彻底解决打字卡顿；新增安全正则检索（支持 `|`、`.*`、`^`/`$`、`/pattern/i`、简繁互通、ReDoS 防护、非法语法平滑回退与 `.*`/`Aa` 内联提示）",
+        "【1.0 陷阱制作词缀与繁中官方术语门禁】补齐全部 22 种 PoE 2 1.0 陷阱底材的基础/深渊/精华/瓦尔制作词缀与权重，并新增按游戏区分的台服官中词缀映射（`eval:i18n` 全量 392 构筑通过）"
+      ],
+      "zh-TW": [
+        "【PoE 2 戰鬥環境補齊「護甲完全破損」與破甲計算】戰鬥環境設定新增「敵人護甲完全破損（護甲歸零，物理擊中承受傷害 +25%）」開關與可選部分破甲數值，三語搜尋與 PoB XML 雙向匯入匯出完全相容；嚴格對齊上游 PoB 2 1.0 完整／部分破甲區分、破甲至 0 以下（負護甲公式與設定護甲下限）、敵人護甲加成先減後乘順序、傷害明細歸因及 4 筆上游 LuaJIT 1.0 黃金快照",
+        "【PoE 2 天賦樹顯示已用／總天賦點與武器組點數】桌面端原位升級加點列、行動端頂部單行緊湊列與側欄，即時顯示共用、武器組 I/II 與昇華已用／總點數（含等級、劇情任務與昇華轉換武器組點數規則、需求等級與超點紅標警示），PoE 1 零影響",
+        "【天賦樹搜尋 164× 提速與安全正規表示式檢索】預先計算並快取全語言天賦樹搜尋索引（涵蓋紋身／屬性／戰團／專精動態覆寫與繁中回退詞庫），徹底消除打字卡頓；新增安全正規表示式檢索（支援 `|`、`.*`、`^`/`$`、`/pattern/i`、簡繁互通、ReDoS 防護、非法語法平滑回退與 `.*`/`Aa` 內嵌提示）",
+        "【1.0 陷阱製作詞綴與繁中官方術語門禁】補齊全部 22 種 PoE 2 1.0 陷阱基底的基礎／深淵／精髓／瓦爾製作詞綴與權重，並新增按遊戲區分的台服官方詞綴映射（`eval:i18n` 全量 392 構筑通過）"
+      ],
+      "en": [
+        "PoE 2 Fully Broken Armour Config & Calculation Parity: added the trilingual Enemy Armour is Fully Broken toggle and optional partial Armour Break amount in Configuration with full PoB XML round-trip, exact upstream PoB 2 1.0 full vs partial break semantics, Break Armour below 0 (negative armour PDR & Config base floor), enemy armour modifier ordering, offence breakdown attribution, and 4 upstream be5bcfb 1.0 LuaJIT golden snapshots",
+        "PoE 2 Used/Total Passive & Weapon Set Points Display: upgraded the desktop paint bar, compact mobile points bar, and sidebar stats to display used/total Shared, Weapon Set I/II, and Ascendancy points with level/quest/ascendancy rules, required level, and over-allocation alerts without touching PoE 1",
+        "Passive Tree Search 164× Speedup & Safe Regex Search: precomputed and cached multilingual search indexes (including Tattoo/Attribute/Warband/Mastery overrides and cross-locale TW fallback terms) to eliminate typing lag, and added ReDoS-safe regex search (`|`, `.*`, `^`/`$`, `/pattern/i`, CN/TW equivalence, graceful fallback, and inline `.*`/`Aa` indicator)",
+        "PoE 2 1.0 Trap Crafting Affixes & Official zh-TW Terminology: populated Base, Abyss, Essence, and Corrupted crafting affixes/weights for all 22 Trap bases and added game-scoped official zh-TW stat terminology rules (full 392-build i18n gate passing)"
+      ]
+    }
+  },
+  {
     "version": "0.9.2",
     "date": "2026-12-11",
     "notes": {
