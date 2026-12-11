@@ -108,7 +108,7 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   卡马萨冠冕: 'Kamasan Tiara',
   先祖冠冕: 'Ancestral Tiara',
   法术冠冕: 'Sorcerous Tiara',
-  细枝头冠: 'Wicker Tiara',
+  细枝头冠: 'Twig Circlet',
   帝国巨盔: 'Imperial Greathelm',
   精锐巨盔: 'Elite Greathelm',
   毒蝰帽: 'Viper Cap',
@@ -335,10 +335,16 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
     const list = index.get(key) ?? [];
     if (!list.includes(en)) index.set(key, [...list, en].sort());
   };
-  for (const [zh, en] of Object.entries(aliases)) add(cn, toSimplifiedZh(zh), en);
+  for (const [zh, en] of Object.entries(aliases)) {
+    add(cn, zh, en);
+    add(cn, toSimplifiedZh(zh), en);
+  }
   for (const en of known) {
     const zh = baseNameEnToZh[game].get(en.toLowerCase());
-    if (zh) add(cn, toSimplifiedZh(zh), en);
+    if (zh) {
+      add(cn, zh, en);
+      add(cn, toSimplifiedZh(zh), en);
+    }
     const traditional = baseNameEnToZhTw[game].get(en.toLowerCase());
     if (traditional) add(tw, traditional, en);
   }
@@ -370,7 +376,13 @@ export function resolveBaseItemName(baseName: string, game: GameId, itemClassHin
     if (!names?.length) return undefined;
     const hint = itemClassHint && normalizeClass(itemClassHint);
     const matched = hint && names.find(en => normalizeClass(dynamicBases[game][en]?.itemType ?? '') === hint);
-    return matched || (Object.hasOwn(aliases, alias) && names.includes(aliases[alias]!) ? aliases[alias] : names[0]);
+    if (matched) return matched;
+    const exactCatalogMatch = names.find(en => {
+      const zh = baseNameEnToZh[game].get(en.toLowerCase());
+      return zh === alias || (zh ? toSimplifiedZh(zh) === alias : false);
+    });
+    if (exactCatalogMatch) return exactCatalogMatch;
+    return Object.hasOwn(aliases, alias) && names.includes(aliases[alias]!) ? aliases[alias] : names[0];
   };
   const simplified = toSimplifiedZh(name);
   const charmName = simplified.replace(/护符/g, '咒符');
@@ -389,7 +401,7 @@ export function resolveBaseItemName(baseName: string, game: GameId, itemClassHin
     if (known.has(enhanced)) return enhanced;
   }
   for (const [alias, canonical] of candidates) {
-    const source = name.includes(alias) ? name : charmName;
+    const source = name.includes(alias) ? name : simplified.includes(alias) ? simplified : charmName;
     const index = source.indexOf(alias);
     if (index < 0) continue;
     if (/^[\x00-\x7f]+$/.test(alias) &&
