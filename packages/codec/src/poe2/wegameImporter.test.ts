@@ -1083,3 +1083,52 @@ describe('fetchWeGamePoe2Build retry & bounded concurrency (WG_COMM_ERR_SEND)', 
     expect(jewel?.explicits).toEqual(['12% increased Fire Damage']);
   });
 });
+
+describe('Weapon Set III character import', () => {
+  it.each([
+    { spirit1: 0, spirit2: 0, spirit3: 115, reservation: 150, active: 3 },
+    { spirit1: 0, spirit2: 130, spirit3: 115, reservation: 150, active: 2 },
+    { spirit1: 0, spirit2: 0, spirit3: 115, reservation: 50, active: 1 },
+  ])('keeps Set III Spirit isolated and selects set $active', ({ spirit1, spirit2, spirit3, reservation, active }) => {
+    const build = parseWeGamePoe2Build({
+      talentTree: { talent_tree: { specialisations: { set3: [4367, 26294] } } },
+      equipments: { equipments: [
+        { id: 'ws1', inventoryId: 'Offhand', baseType: 'Sceptre', properties: [{ name: 'Spirit', values: [[String(spirit1), 0]] }] },
+        { id: 'ws2', inventoryId: 'Offhand2', baseType: 'Sceptre', properties: [{ name: 'Spirit', values: [[String(spirit2), 0]] }] },
+        { id: 'ws3', inventoryId: 'Offhand3', baseType: 'Sceptre', properties: [{ name: 'Spirit', values: [[String(spirit3), 0]] }] },
+        { id: 'third-weapon', inventoryId: 'Weapon3', baseType: 'Attuned Wand' },
+      ] },
+      skills: { skills: [{ inventoryId: 'SkillSlots', baseType: 'Archmage',
+        properties: [{ name: '保留', values: [[`${reservation} [Spirit|精魂]`, 0]] }] }] },
+    });
+    expect(build.activeWeaponSet).toBe(active);
+    expect(build.tree.weaponSet3NodeIds).toEqual([4367, 26294]);
+    expect(build.equipped['Weapon 1 Set 3']).toBeDefined();
+    expect(build.equipped['Weapon 2 Set 3']).toBeDefined();
+    expect(build.equipped['Weapon 1']).toBeUndefined();
+    expect(build.skills[0]?.weaponSets).toEqual([1, 2, 3]);
+    const restored = xmlToBuild(buildToPobXml(build));
+    expect(restored.activeWeaponSet).toBe(active);
+    expect(restored.tree.weaponSet3NodeIds).toEqual([4367, 26294]);
+    expect(restored.items[restored.equipped['Weapon 1 Set 3']!]!.baseName).toBe('Attuned Wand');
+  });
+
+  it.each([[3], [1, 3], [2, 3], [1, 2, 3]])('restricts item-granted skills to their owning sets %j', (...sets) => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: sets.map(set => ({
+        id: `staff-${set}`, inventoryId: set === 1 ? 'Weapon' : `Weapon${set}`, baseType: '鸣谐长杖',
+        grantedSkills: [{ name: '获得技能', values: [['等级 18 威能法印', 25]] }],
+      })) },
+      skills: { skills: [
+        { inventoryId: null, baseType: '威能法印' },
+        { inventoryId: 'SkillSlots', baseType: 'Spark' },
+      ] },
+    });
+    expect(build.skills.find(group => group.gems[0]?.gemId === 'poe2_sigilofpower')?.weaponSets).toEqual(sets);
+    expect(build.skills.find(group => group.gems[0]?.gemId === 'poe2_spark')?.weaponSets).toEqual([1, 2, 3]);
+  });
+
+  it('defaults fallback skills to all three sets', () => {
+    expect(parseWeGamePoe2Build({}).skills[0]?.weaponSets).toEqual([1, 2, 3]);
+  });
+});

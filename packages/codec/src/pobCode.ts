@@ -6,6 +6,7 @@ import {
   ModFlag,
   POE1_NESTED_EXPANSION_SOCKET_IDS,
   sanitizeOrderIdsForSpec,
+  getWeaponSetNodeIds,
   type Build,
   type EquipmentSlotId,
   type GameId,
@@ -168,10 +169,10 @@ const POE2_DEFAULT_SKILL_IDS: Record<string, string> = {
 function exportPoe2NodeOverrideMods(build: Build): string[] {
   const spec = build.tree;
   const tree = getTreeForGame('poe2', spec.treeVersion);
-  const exclusive = new Set([...spec.weaponSet1NodeIds, ...spec.weaponSet2NodeIds]);
+  const exclusive = new Set([...spec.weaponSet1NodeIds, ...spec.weaponSet2NodeIds, ...(spec.weaponSet3NodeIds ?? [])]);
   const allocated = new Set([
     ...spec.allocatedNodeIds.filter(id => !exclusive.has(id)),
-    ...(build.activeWeaponSet === 2 ? spec.weaponSet2NodeIds : spec.weaponSet1NodeIds),
+    ...getWeaponSetNodeIds(spec, build.activeWeaponSet),
   ]);
   const result: string[] = [];
   for (const [id, override] of Object.entries(spec.nodeOverrides ?? {})) {
@@ -327,6 +328,7 @@ export function buildToPobXml(build: Build): string {
     if (build.game === 'poe2') {
       for (const id of spec.weaponSet1NodeIds) allNodesSet.add(id);
       for (const id of spec.weaponSet2NodeIds) allNodesSet.add(id);
+      for (const id of spec.weaponSet3NodeIds ?? []) allNodesSet.add(id);
     }
     const nodesStr = [...allNodesSet].join(',');
     const allocOrder = sanitizeOrderIdsForSpec(spec.allocationOrder, allNodesSet);
@@ -336,8 +338,9 @@ export function buildToPobXml(build: Build): string {
       (ascOrder?.length ? ` webpobAscendancyOrder="${ascOrder.join(',')}"` : '');
     const ws1Str = spec.weaponSet1NodeIds.join(',');
     const ws2Str = spec.weaponSet2NodeIds.join(',');
+    const ws3Str = (spec.weaponSet3NodeIds ?? []).join(',');
     const wsAttrs =
-      build.game === 'poe2' ? ` weaponSet1Nodes="${ws1Str}" weaponSet2Nodes="${ws2Str}"` : '';
+      build.game === 'poe2' ? ` weaponSet1Nodes="${ws1Str}" weaponSet2Nodes="${ws2Str}"${ws3Str ? ` weaponSet3Nodes="${ws3Str}"` : ''}` : '';
     const specTree = getTreeForGame(build.game, spec.treeVersion);
     const isFullSpecTree = Object.keys(specTree.nodes).length >= 500;
     const isColdPoe2VariantEntry = (id: string, value: string): boolean => {
@@ -368,7 +371,7 @@ export function buildToPobXml(build: Build): string {
       .map(([nodeId, itemId]) => ({ nodeId, numId: idToNum.get(itemId) }))
       .filter((s): s is { nodeId: string; numId: number } => Boolean(s.numId));
     const hasWsChildren =
-      build.game === 'poe2' && (spec.weaponSet1NodeIds.length > 0 || spec.weaponSet2NodeIds.length > 0);
+      build.game === 'poe2' && (spec.weaponSet1NodeIds.length > 0 || spec.weaponSet2NodeIds.length > 0 || (spec.weaponSet3NodeIds?.length ?? 0) > 0);
     const attrOverrideEntries = Object.entries(spec.attributeOverrides ?? {});
     const strOverrides = attrOverrideEntries.filter(([, v]) => v === 'str').map(([k]) => k);
     const dexOverrides = attrOverrideEntries.filter(([, v]) => v === 'dex').map(([k]) => k);
@@ -395,6 +398,9 @@ export function buildToPobXml(build: Build): string {
       }
       if (build.game === 'poe2' && spec.weaponSet2NodeIds.length > 0) {
         lines.push(`      <WeaponSet2 nodes="${ws2Str}" />`);
+      }
+      if (build.game === 'poe2' && (spec.weaponSet3NodeIds?.length ?? 0) > 0) {
+        lines.push(`      <WeaponSet3 nodes="${ws3Str}" />`);
       }
       if (jewelSockets.length > 0) {
         lines.push(`      <Sockets>`);
@@ -449,13 +455,14 @@ export function buildToPobXml(build: Build): string {
     lines.push(`    <SkillSet id="${escapeXml(setId)}"${titleAttr}>`);
     for (const group of setSpec.skills) {
       const slotAttr = group.slot ? ` slot="${escapeXml(group.slot)}"` : '';
+      const sets = group.weaponSets ?? (build.game === 'poe2' ? [1, 2, 3] : undefined);
       const wsAttr =
-        group.weaponSets && group.weaponSets.length > 0
-          ? ` weaponSets="${group.weaponSets.join(',')}"`
+        sets !== undefined
+          ? ` weaponSets="${sets.join(',')}"`
           : '';
       const poe2SetAttrs =
-        build.game === 'poe2' && group.weaponSets !== undefined
-          ? ` set1="${group.weaponSets.includes(1)}" set2="${group.weaponSets.includes(2)}"`
+        build.game === 'poe2' && sets !== undefined
+          ? ` set1="${sets.includes(1)}" set2="${sets.includes(2)}" set3="${sets.includes(3)}"`
           : '';
       const mainActive = group.mainActiveSkillIndex ?? 1;
       const fullDpsAttr = group.includeInFullDps ? ' includeInFullDPS="true"' : '';
@@ -550,7 +557,7 @@ export function buildToPobXml(build: Build): string {
   );
   const activeItemSetId = itemSetsToWrite[activeItemSetIdx]?.id || String(activeItemSetIdx + 1);
   const activeItemSetSpec = itemSetsToWrite[activeItemSetIdx];
-  const activeWsRaw = activeItemSetSpec?.rawWeaponSet ?? (build.activeWeaponSet === 2 ? 2 : 1);
+  const activeWsRaw = activeItemSetSpec?.rawWeaponSet ?? build.activeWeaponSet;
   const itemsWsAttr = build.game === 'poe2'
     ? ` weaponSet="${activeWsRaw}" useSecondWeaponSet="${activeWsRaw === 2 ? 'true' : 'false'}"`
     : '';
@@ -568,12 +575,12 @@ export function buildToPobXml(build: Build): string {
     const setId = setSpec.id || String(idx + 1);
     const titleAttr = setSpec.title ? ` title="${escapeXml(setSpec.title)}"` : '';
     const setWsRaw = idx === activeItemSetIdx
-      ? (setSpec.rawWeaponSet && setSpec.rawWeaponSet > 2 && build.activeWeaponSet === 1
+      ? (setSpec.rawWeaponSet && setSpec.rawWeaponSet > 3 && build.activeWeaponSet === 1
           ? setSpec.rawWeaponSet
           : build.activeWeaponSet)
       : (setSpec.rawWeaponSet ?? setSpec.weaponSet ?? 1);
     const itemSetWsAttr = build.game === 'poe2'
-      ? ` weaponSet="${setWsRaw}"${setWsRaw === 2 ? ' useSecondWeaponSet="true"' : ''}`
+      ? ` weaponSet="${setWsRaw}" useSecondWeaponSet="${setWsRaw === 2 ? 'true' : 'false'}"`
       : '';
     lines.push(`    <ItemSet id="${escapeXml(setId)}"${titleAttr}${itemSetWsAttr}>`);
     for (const [slot, itemId] of Object.entries(setSpec.equipped)) {
@@ -1032,7 +1039,8 @@ export function xmlToBuild(xml: string): Build {
     /className="(?:Sorceress|Monk|Warrior|Mercenary|Huntress|Druid)"/i.test(trimmedXml) ||
     /ascendClassName="(?:Master at Arms|Knight|Infiltrator)"/i.test(trimmedXml) ||
     /treeVersion="1_0"/i.test(trimmedXml) ||
-    /weaponSet1Nodes="/i.test(trimmedXml);
+    /weaponSet[123]Nodes="/i.test(trimmedXml) ||
+    /<WeaponSet3\b/i.test(trimmedXml);
   const game: GameId = isPoe2 ? 'poe2' : 'poe1';
 
   const buildTag = trimmedXml.match(/<Build\b([^>]*)\/?>/i);
@@ -1097,7 +1105,7 @@ export function xmlToBuild(xml: string): Build {
   ): { raw: number; active: WeaponSetId } | undefined => {
     const raw = Number(attrs.weaponSet);
     if (Number.isInteger(raw) && raw >= 1) {
-      return { raw, active: raw === 2 ? 2 : 1 };
+      return { raw, active: raw === 3 ? 3 : raw === 2 ? 2 : 1 };
     }
     if (attrs.useSecondWeaponSet === 'true') return { raw: 2, active: 2 };
     if (attrs.useSecondWeaponSet === 'false') return { raw: 1, active: 1 };
@@ -1145,7 +1153,7 @@ export function xmlToBuild(xml: string): Build {
       id: isAttrs.id || String(itemSets.length + 1),
       title: isAttrs.title || (itemSets.length === 0 ? 'Default' : `Set ${itemSets.length + 1}`),
       equipped: eq,
-      ...(ws ? { weaponSet: ws.active, ...(ws.raw > 2 ? { rawWeaponSet: ws.raw } : {}) } : {}),
+      ...(ws ? { weaponSet: ws.active, ...(ws.raw > 3 ? { rawWeaponSet: ws.raw } : {}) } : {}),
       ...(Object.keys(fl).length > 0 ? { activeFlaskSlots: fl } : {}),
     });
   }
@@ -1158,7 +1166,7 @@ export function xmlToBuild(xml: string): Build {
         id: '1',
         title: 'Default',
         equipped: eq,
-        ...(ws ? { weaponSet: ws.active, ...(ws.raw > 2 ? { rawWeaponSet: ws.raw } : {}) } : {}),
+        ...(ws ? { weaponSet: ws.active, ...(ws.raw > 3 ? { rawWeaponSet: ws.raw } : {}) } : {}),
         ...(Object.keys(fl).length > 0 ? { activeFlaskSlots: fl } : {}),
       });
     }
@@ -1175,11 +1183,13 @@ export function xmlToBuild(xml: string): Build {
     ? { ...activeItemSet.activeFlaskSlots }
     : {};
   const activeWeaponSet: WeaponSetId =
-    buildAttrs.activeWeaponSet === '2'
-      ? 2
-      : buildAttrs.activeWeaponSet === '1'
-        ? 1
-        : activeItemSet?.weaponSet ?? parseXmlWeaponSet(itemsHeaderAttrs)?.active ?? 1;
+    buildAttrs.activeWeaponSet === '3'
+      ? 3
+      : buildAttrs.activeWeaponSet === '2'
+        ? 2
+        : buildAttrs.activeWeaponSet === '1'
+          ? 1
+          : activeItemSet?.weaponSet ?? parseXmlWeaponSet(itemsHeaderAttrs)?.active ?? 1;
 
   // Parse <Tree activeSpec="..."> & ALL <Spec> elements (scoped to <Tree>...</Tree>)
   const defaultTree = getTreeForGame(game);
@@ -1213,9 +1223,11 @@ export function xmlToBuild(xml: string): Build {
       isFullSpecTree ? Boolean(specTree.nodes[id]) : id > 0 && id < 65536;
     const ws1ChildMatch = specInner.match(/<WeaponSet1\b[^>]*\bnodes="([^"]*)"/i);
     const ws2ChildMatch = specInner.match(/<WeaponSet2\b[^>]*\bnodes="([^"]*)"/i);
+    const ws3ChildMatch = specInner.match(/<WeaponSet3\b[^>]*\bnodes="([^"]*)"/i);
     const weaponSet1NodeIds = parseNodeList(ws1ChildMatch?.[1] ?? specAttrs.weaponSet1Nodes).filter(keepSpecNode);
     const weaponSet2NodeIds = parseNodeList(ws2ChildMatch?.[1] ?? specAttrs.weaponSet2Nodes).filter(keepSpecNode);
-    const wsExclusiveSet = new Set<number>([...weaponSet1NodeIds, ...weaponSet2NodeIds]);
+    const weaponSet3NodeIds = parseNodeList(ws3ChildMatch?.[1] ?? specAttrs.weaponSet3Nodes).filter(keepSpecNode);
+    const wsExclusiveSet = new Set<number>([...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds]);
     const rawSpecNodes = parseNodeList(specAttrs.nodes);
     let allocatedNodeIds = rawSpecNodes.filter(
       (id) => keepSpecNode(id) && !wsExclusiveSet.has(id),
@@ -1241,7 +1253,7 @@ export function xmlToBuild(xml: string): Build {
     }
     // Preserve imported order before official tree hydration; membership in this spec is sufficient.
     const specAllocatedSet = new Set([
-      ...allocatedNodeIds, ...clusterNodeIds, ...weaponSet1NodeIds, ...weaponSet2NodeIds,
+      ...allocatedNodeIds, ...clusterNodeIds, ...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds,
     ]);
     const allocationOrder = sanitizeOrderIdsForSpec(
       parseAllocationOrderIds(specAttrs.webpobAllocationOrder), specAllocatedSet,
@@ -1312,6 +1324,7 @@ export function xmlToBuild(xml: string): Build {
       ...(clusterNodeIds.length > 0 ? { clusterNodeIds } : {}),
       weaponSet1NodeIds,
       weaponSet2NodeIds,
+      ...(game === 'poe2' || weaponSet3NodeIds.length > 0 ? { weaponSet3NodeIds } : {}),
       masteryEffects,
       ...(specSecondaryAscendancyId ? { secondaryAscendancyId: specSecondaryAscendancyId } : {}),
       ...(Object.keys(specJewels).length > 0 ? { socketedJewels: specJewels } : {}),
@@ -1656,7 +1669,7 @@ export function xmlToBuild(xml: string): Build {
       label: 'Main Skill',
       enabled: true,
       slot: game === 'poe1' ? 'Body Armour' : undefined,
-      weaponSets: game === 'poe2' ? [1, 2] : undefined,
+      weaponSets: game === 'poe2' ? [1, 2, 3] : undefined,
       gems: [{ instanceId: `${prefix}_g_1`, gemId: fallbackGem.id, level: 20, quality: 20, enabled: true }],
     };
   };

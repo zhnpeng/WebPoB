@@ -469,3 +469,55 @@ describe('passive allocation order XML and #pob= share-code round-trips', () => 
     }
   });
 });
+
+describe('native Weapon Set III codec regressions', () => {
+  it('exports additive Set III node overrides only while Set III is active', () => {
+    const build = createSamplePoe2Build();
+    const tree = getTreeForGame('poe2', build.tree.treeVersion);
+    const node = Object.values(tree.nodes).find(candidate => candidate.stats.length > 0)!;
+    expect(node).toBeDefined();
+    build.treeSpecs = undefined;
+    build.tree.allocatedNodeIds = [node.id];
+    build.tree.weaponSet1NodeIds = [];
+    build.tree.weaponSet2NodeIds = [];
+    build.tree.weaponSet3NodeIds = [node.id];
+    build.tree.nodeOverrides = { [node.id]: { stats: [...node.stats, '+17 to maximum Life'] } };
+    for (const active of [1, 2, 3] as const) {
+      build.activeWeaponSet = active;
+      expect(buildToPobXml(build).includes(`# [WebPoB:NodeOverride:${node.id}:1]`)).toBe(active === 3);
+    }
+  });
+
+  it.each(['weaponSet2Nodes="51002"', 'weaponSet3Nodes="51003"', 'child'])('detects PoE 2 from %s alone', marker => {
+    const spec = marker === 'child' ? '<Spec nodes="51003"><WeaponSet3 nodes="51003" /></Spec>'
+      : `<Spec nodes="51002,51003" ${marker} />`;
+    const build = xmlToBuild(`<PathOfBuilding><Build className="Witch" /><Tree>${spec}</Tree></PathOfBuilding>`);
+    expect(build.game).toBe('poe2');
+    if (marker !== 'weaponSet2Nodes="51002"') {
+      expect(build.tree.weaponSet3NodeIds).toEqual([51003]);
+      expect(build.tree.allocatedNodeIds).not.toContain(51003);
+    }
+  });
+
+  it('preserves Set III allocation order through XML and compressed share codes', () => {
+    const build = allocationOrderBuild('poe2');
+    build.tree.weaponSet3NodeIds = build.tree.weaponSet2NodeIds;
+    build.tree.weaponSet2NodeIds = [];
+    build.activeWeaponSet = 3;
+    for (const decoded of roundTrips(build)) {
+      expect(decoded.activeWeaponSet).toBe(3);
+      expect(decoded.tree.weaponSet3NodeIds).toEqual(build.tree.weaponSet3NodeIds);
+      expectOrders(decoded.tree, build.tree);
+    }
+  });
+
+  it('exports unspecified PoE 2 skill sets as explicitly unrestricted across all three sets', () => {
+    const build = createSamplePoe2Build();
+    build.skillSets = undefined;
+    for (const group of build.skills) group.weaponSets = undefined;
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('weaponSets="1,2,3"');
+    expect(xml).toContain('set1="true" set2="true" set3="true"');
+    expect(xmlToBuild(xml).skills.every(group => group.weaponSets?.join(',') === '1,2,3')).toBe(true);
+  });
+});

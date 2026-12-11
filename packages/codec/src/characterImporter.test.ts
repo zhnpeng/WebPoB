@@ -20,9 +20,11 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
         passives: {
           hashes: [51000],
           hashes_ex: ['51001'],
-          specialisations: { set1: [51002], set2: ['51003'] },
+          specialisations: { set1: [51002], set2: ['51003'], set3: [51004, '51004'] },
         },
         equipment: [
+          { id: 'third-wand', inventoryId: 'Weapon3', baseType: 'Attuned Wand' },
+          { id: 'third-focus', inventoryId: 'Offhand3', baseType: 'Expert Plumed Focus' },
           { id: 'wand', inventoryId: 'Weapon', baseType: 'Attuned Wand' },
           { id: 'swap', inventoryId: 'Offhand2', baseType: 'Expert Plumed Focus' },
           { id: 'ring-three', inventoryId: 'Ring3', baseType: 'Breach Ring', explicitMods: ['+35% to Chaos Resistance'] },
@@ -69,10 +71,13 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
           allocatedNodeIds: expect.arrayContaining([51000, 51001, 51002, 51003, 26725]),
           weaponSet1NodeIds: [51002],
           weaponSet2NodeIds: [51003],
+          weaponSet3NodeIds: [51004],
           socketedJewels: { 26725: 'ggg_jewel-zero' },
         },
         equipped: {
           'Weapon 1': 'ggg_wand',
+          'Weapon 1 Set 3': 'ggg_third-wand',
+          'Weapon 2 Set 3': 'ggg_third-focus',
           'Weapon 2 Swap': 'ggg_swap',
           'Ring 3': 'ggg_ring-three',
           'Flask 1': 'ggg_life',
@@ -101,6 +106,7 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
       const xml = buildToPobXml(build);
       expect(xml).toContain('<WeaponSet1 nodes="51002"');
       expect(xml).toContain('<WeaponSet2 nodes="51003"');
+      expect(xml).toContain('<WeaponSet3 nodes="51004"');
       expect(xml).toContain('<Slot name="Ring 3"');
       expect(xml).toContain('<Socket nodeId="26725"');
       const { build: decoded } = importBuildFromCode(encodeBuildToPobCode(build));
@@ -112,8 +118,13 @@ describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
           allocatedNodeIds: expect.arrayContaining([51000, 51001, 26725]),
           weaponSet1NodeIds: [51002],
           weaponSet2NodeIds: [51003],
+          weaponSet3NodeIds: [51004],
         },
       });
+      expect(decoded.tree.allocatedNodeIds).not.toContain(51004);
+      for (const slot of ['Weapon 1 Set 3', 'Weapon 2 Set 3'] as const) {
+        expect(decoded.items[decoded.equipped[slot]!]!.baseName).toBe(build.items[build.equipped[slot]!]!.baseName);
+      }
       expect(decoded.skills[0]?.gems).toMatchObject([
         { gemId: 'poe2_spark', level: 18, quality: 15 },
         { gemId: 'poe2_sup_considered_casting' },

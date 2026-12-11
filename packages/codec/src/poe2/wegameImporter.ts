@@ -8,7 +8,9 @@ import type {
   ItemRarity,
   SkillGroup,
   WeaponBaseStats,
+  WeaponSetId,
 } from '@webpob/core';
+import { getWeaponSetForSlot } from '@webpob/core';
 import {
   createDefaultConfig,
   getAscendancyStartNodeId,
@@ -132,6 +134,7 @@ export interface WeGamePoe2Bundle {
       specialisations?: {
         set1?: number[];
         set2?: number[];
+        set3?: number[];
       };
       skill_overrides?: Record<string, WeGameSkillOverride>;
       quest_stats?: string[];
@@ -473,6 +476,8 @@ const WEGAME_INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   Offhand: 'Weapon 2',
   Weapon2: 'Weapon 1 Swap',
   Offhand2: 'Weapon 2 Swap',
+  Weapon3: 'Weapon 1 Set 3',
+  Offhand3: 'Weapon 2 Set 3',
   Helm: 'Helmet',
   BodyArmour: 'Body Armour',
   Gloves: 'Gloves',
@@ -606,6 +611,10 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     (h): h is number => typeof h === 'number' && Number.isFinite(h),
   );
   const weaponSet2NodeIds = (rawTree?.specialisations?.set2 ?? []).filter(
+    (h): h is number => typeof h === 'number' && Number.isFinite(h),
+  );
+
+  const weaponSet3NodeIds = (rawTree?.specialisations?.set3 ?? []).filter(
     (h): h is number => typeof h === 'number' && Number.isFinite(h),
   );
 
@@ -771,9 +780,11 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
 
   let ws1SpiritBonus = 0;
   let ws2SpiritBonus = 0;
+  let ws3SpiritBonus = 0;
   let sharedSpiritBonus = 0;
   const ws1GrantedGemIds = new Set<string>();
   const ws2GrantedGemIds = new Set<string>();
+  const ws3GrantedGemIds = new Set<string>();
 
   let itemIdx = 0;
   for (const rawEq of bundle.equipments?.equipments ?? []) {
@@ -873,17 +884,19 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       const m = line.match(/^(?:\+(\d+)\s*点?(?:最大)?(?:精魂|to Spirit)|(?:最大)?精魂\s*\+?(\d+))$/i);
       if (m) itemFlatSpirit += Number(m[1] || m[2] || 0);
     }
-    if (slot === 'Weapon 1' || slot === 'Weapon 2') ws1SpiritBonus += itemFlatSpirit;
-    else if (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap') ws2SpiritBonus += itemFlatSpirit;
+    const weaponSet = getWeaponSetForSlot(slot);
+    if (weaponSet === 1) ws1SpiritBonus += itemFlatSpirit;
+    else if (weaponSet === 2) ws2SpiritBonus += itemFlatSpirit;
+    else if (weaponSet === 3) ws3SpiritBonus += itemFlatSpirit;
     else sharedSpiritBonus += itemFlatSpirit;
 
     // Record weapon-set-specific granted skills (e.g. Weapon2 Staff granting Sigil of Power -> WS2 only)
     if (
-      (slot === 'Weapon 1' || slot === 'Weapon 2' || slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap') &&
+      weaponSet !== null &&
       Array.isArray(rawEq.grantedSkills)
     ) {
       const targetGrantedSet =
-        slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap' ? ws2GrantedGemIds : ws1GrantedGemIds;
+        weaponSet === 3 ? ws3GrantedGemIds : weaponSet === 2 ? ws2GrantedGemIds : ws1GrantedGemIds;
       for (const gs of rawEq.grantedSkills) {
         for (const [rawVal] of gs.values ?? []) {
           const cleaned = cleanWeGameMarkup(rawVal)
@@ -1152,12 +1165,17 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       });
     });
 
-    let skillWeaponSets: Array<1 | 2> = [1, 2];
+    let skillWeaponSets: WeaponSetId[] = [1, 2, 3];
     if (!rawSk.inventoryId) {
       const onWs1 = ws1GrantedGemIds.has(activeDef.id);
       const onWs2 = ws2GrantedGemIds.has(activeDef.id);
-      if (onWs1 && !onWs2) skillWeaponSets = [1];
-      else if (onWs2 && !onWs1) skillWeaponSets = [2];
+      const onWs3 = ws3GrantedGemIds.has(activeDef.id);
+      if (onWs1 || onWs2 || onWs3) {
+        skillWeaponSets = [];
+        if (onWs1) skillWeaponSets.push(1);
+        if (onWs2) skillWeaponSets.push(2);
+        if (onWs3) skillWeaponSets.push(3);
+      }
     }
 
     skills.push({
@@ -1226,7 +1244,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       id: 'wg_sg_default',
       label: fallbackGem.name.zh || fallbackGem.name.en,
       enabled: true,
-      weaponSets: [1, 2],
+      weaponSets: [1, 2, 3],
       gems: [{ instanceId: 'wg_g_0', gemId: fallbackGem.id, level: 20, quality: 0, enabled: true }],
     });
     mainSkillGroupId = 'wg_sg_default';
@@ -1302,10 +1320,13 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
     ...(allCustomMods.length > 0 ? { customMods: allCustomMods.join('\n') } : {}),
   };
 
-  // Auto-select Weapon Set 2 if Weapon Set 2 holds a Spirit Sceptre needed to cover Spirit reservations
+  // Select the set with the most Spirit when Set 1 cannot cover reservations.
   const ws1SpiritTotal = 100 + sharedSpiritBonus + ws1SpiritBonus;
-  const activeWeaponSet: 1 | 2 =
-    ws2SpiritBonus > ws1SpiritBonus && totalReservedSpirit > ws1SpiritTotal ? 2 : 1;
+  let activeWeaponSet: WeaponSetId = 1;
+  if (totalReservedSpirit > ws1SpiritTotal) {
+    if (ws2SpiritBonus > ws1SpiritBonus) activeWeaponSet = 2;
+    if (ws3SpiritBonus > Math.max(ws1SpiritBonus, ws2SpiritBonus)) activeWeaponSet = 3;
+  }
 
   return {
     id: `wegame_${Date.now()}`,
@@ -1322,6 +1343,7 @@ export function parseWeGamePoe2Build(bundle: WeGamePoe2Bundle): Build {
       allocatedNodeIds: [...hashSet],
       weaponSet1NodeIds,
       weaponSet2NodeIds,
+      weaponSet3NodeIds,
       masteryEffects: {},
       ...(Object.keys(attributeOverrides).length > 0 ? { attributeOverrides } : {}),
       ...(Object.keys(nodeOverrides).length > 0 ? { nodeOverrides } : {}),

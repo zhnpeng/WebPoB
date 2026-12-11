@@ -27,7 +27,7 @@ describe('PoE 2 numeric weapon-set XML compatibility', () => {
     expect(restored.itemSets?.[0]?.weaponSet).toBe(2);
   });
 
-  it('preserves Set III metadata and both Set III equipment slots across a round-trip', () => {
+  it('imports native Set III equipment, nodes and skills across switches and round-trips', () => {
     const build = xmlToBuild(poe2Xml(`<Items weaponSet="3">
       <Item id="1">Rarity: NORMAL
 Crude Club</Item>
@@ -37,18 +37,37 @@ Splintered Tower Shield</Item>
         <Slot name="Weapon 1 Set 3" itemId="1" />
         <Slot name="Weapon 2 Set 3" itemId="2" />
       </ItemSet>
-    </Items>`));
-    expect(build.activeWeaponSet).toBe(1);
-    expect(build.itemSets?.[0]).toMatchObject({ weaponSet: 1, rawWeaponSet: 3 });
+    </Items>
+    <Tree><Spec nodes="51000,51003" webpobAllocationOrder="51003,51000">
+      <WeaponSet3 nodes="51003" />
+    </Spec></Tree>
+    <Skills><Skill set1="false" set2="false" set3="true"><Gem nameSpec="Spark" /></Skill></Skills>`));
+    expect(build.activeWeaponSet).toBe(3);
+    expect(build.itemSets?.[0]?.weaponSet).toBe(3);
+    expect(build.itemSets?.[0]?.rawWeaponSet).toBeUndefined();
     expect(build.equipped).toMatchObject({ 'Weapon 1 Set 3': 'imp_item_1', 'Weapon 2 Set 3': 'imp_item_2' });
-    const xml = buildToPobXml(build);
-    for (const tag of itemTags(xml)) expect(tag).toContain('weaponSet="3"');
-    expect(xml).toContain('useSecondWeaponSet="false"');
-    const restored = xmlToBuild(xml);
-    expect(restored.activeWeaponSet).toBe(1);
-    expect(restored.itemSets?.[0]).toMatchObject({ weaponSet: 1, rawWeaponSet: 3 });
-    expect(restored.equipped).toEqual(build.equipped);
-    expect(restored.itemSets?.[0]?.equipped).toEqual(build.itemSets?.[0]?.equipped);
+    for (const active of [3, 1, 3, 2, 3] as const) {
+      build.activeWeaponSet = active;
+      const xml = buildToPobXml(build);
+      for (const tag of itemTags(xml)) {
+        expect(tag).toContain(`weaponSet="${active}"`);
+        expect(tag).toContain(`useSecondWeaponSet="${active === 2}"`);
+      }
+      expect(xml).toContain('<WeaponSet3 nodes="51003" />');
+      expect(xml).toContain('weaponSet3Nodes="51003"');
+      expect(xml).toContain('webpobAllocationOrder="51003,51000"');
+      expect(xml).not.toContain('<WeaponSet1');
+      expect(xml).not.toContain('<WeaponSet2');
+      const restored = xmlToBuild(xml);
+      expect(restored.activeWeaponSet).toBe(active);
+      expect(restored.itemSets?.[0]?.weaponSet).toBe(active);
+      expect(restored.itemSets?.[0]?.rawWeaponSet).toBeUndefined();
+      expect(restored.equipped).toEqual(build.equipped);
+      expect(restored.tree.weaponSet3NodeIds).toEqual([51003]);
+      expect(restored.tree.allocatedNodeIds).not.toContain(51003);
+      expect(restored.tree.allocationOrder).toEqual([51003, 51000]);
+      expect(restored.skills[0]?.weaponSets).toEqual([3]);
+    }
   });
 
   it.each(['true', 'false'])('imports legacy useSecondWeaponSet="%s" and exports both formats', legacy => {
@@ -75,7 +94,7 @@ Splintered Tower Shield</Item>
     const expected = [
       { id: '1', weaponSet: 1 },
       { id: '2', weaponSet: 2 },
-      { id: '3', weaponSet: 1, rawWeaponSet: 3 },
+      { id: '3', weaponSet: 3 },
     ];
     expect(build.itemSets).toMatchObject(expected);
     const restored = xmlToBuild(buildToPobXml(build));
@@ -85,10 +104,10 @@ Splintered Tower Shield</Item>
 
     // The store synchronizes the supported active weapon set when selecting a loadout.
     restored.activeItemSetIndex = 2;
-    restored.activeWeaponSet = 1;
+    restored.activeWeaponSet = 3;
     const switched = xmlToBuild(buildToPobXml(restored));
     expect(switched.activeItemSetIndex).toBe(2);
-    expect(switched.activeWeaponSet).toBe(1);
+    expect(switched.activeWeaponSet).toBe(3);
     expect(switched.itemSets).toMatchObject(expected);
   });
 
@@ -103,10 +122,9 @@ Splintered Tower Shield</Item>
     expect(restored.itemSets?.[0]?.weaponSet).toBe(1);
   });
 
-  it.each([1, 2])('exports switching away from Set III to Set %i after clearing pass-through metadata', active => {
+  it.each([1, 2])('exports switching away from Set III to Set %i without pass-through metadata', active => {
     const build = xmlToBuild(poe2Xml('<Items weaponSet="3"><ItemSet id="1" weaponSet="3" /></Items>'));
     build.activeWeaponSet = active as 1 | 2;
-    delete build.itemSets![0]!.rawWeaponSet;
     const xml = buildToPobXml(build);
     for (const tag of itemTags(xml)) expect(tag).toContain(`weaponSet="${active}"`);
     const restored = xmlToBuild(xml);
@@ -114,12 +132,12 @@ Splintered Tower Shield</Item>
     expect(restored.itemSets?.[0]?.rawWeaponSet).toBeUndefined();
   });
 
-  it.each([1, 2, 3])('inherits numeric Set %i from Items, including legacy XML without ItemSet wrappers', raw => {
+  it.each([1, 2, 3, 4])('inherits numeric Set %i from Items, including legacy XML without ItemSet wrappers', raw => {
     for (const children of ['', '<ItemSet id="1" />']) {
       const build = xmlToBuild(poe2Xml(`<Items weaponSet="${raw}">${children}</Items>`));
-      expect(build.activeWeaponSet).toBe(raw === 2 ? 2 : 1);
-      expect(build.itemSets?.[0]?.weaponSet).toBe(raw === 2 ? 2 : 1);
-      expect(build.itemSets?.[0]?.rawWeaponSet).toBe(raw > 2 ? raw : undefined);
+      expect(build.activeWeaponSet).toBe(raw <= 3 ? raw : 1);
+      expect(build.itemSets?.[0]?.weaponSet).toBe(raw <= 3 ? raw : 1);
+      expect(build.itemSets?.[0]?.rawWeaponSet).toBe(raw > 3 ? raw : undefined);
       expect(xmlToBuild(buildToPobXml(build)).itemSets).toEqual(build.itemSets);
     }
   });
@@ -127,7 +145,7 @@ Splintered Tower Shield</Item>
   it.each([
     ['weaponSet="1" useSecondWeaponSet="true"', 1],
     ['weaponSet="2" useSecondWeaponSet="false"', 2],
-    ['weaponSet="3" useSecondWeaponSet="true"', 1],
+    ['weaponSet="3" useSecondWeaponSet="true"', 3],
     ['weaponSet="0" useSecondWeaponSet="true"', 2],
     ['weaponSet="-1" useSecondWeaponSet="true"', 2],
     ['weaponSet="1.5" useSecondWeaponSet="true"', 2],
@@ -140,7 +158,7 @@ Splintered Tower Shield</Item>
     expect(build.itemSets?.[0]?.weaponSet).toBe(expected);
   });
 
-  it.each([1, 2])('gives explicit Build activeWeaponSet="%i" priority over ItemSet and Items', active => {
+  it.each([1, 2, 3])('gives explicit Build activeWeaponSet="%i" priority over ItemSet and Items', active => {
     const other = active === 2 ? 1 : 2;
     const build = xmlToBuild(poe2Xml(`<Items weaponSet="${other}"><ItemSet id="1" weaponSet="${other}" /></Items>`, `activeWeaponSet="${active}"`));
     expect(build.activeWeaponSet).toBe(active);
