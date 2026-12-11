@@ -350,22 +350,29 @@ describe('PoE 2 Weapon Set III mechanisms', () => {
     expect(lockedPick.mainSkillGroupId).toBe('first');
     expect(lockedPick.activeWeaponSet).toBe(1);
     expect(lockedPick.totalDps).toBe(firstOnlyOut.offence.totalDps);
+    expect(lockedPick.output.offence.fullDps).toBe(firstOnlyOut.offence.fullDps);
     // Also reject a locked Set III item-slot group with weaponSets omitted.
     const itemSlotLocked = withSet(b, 1);
     itemSlotLocked.skills = [
-      group('first', 'synthetic_ws_attack', [1]),
-      { ...group('slot_third', 'synthetic_ws_attack'), weaponSets: undefined, slot: 'Weapon 1 Set 3' },
+      { ...group('first', 'synthetic_ws_attack', [1]), includeInFullDps: true },
+      { ...group('slot_third', 'synthetic_ws_attack'), weaponSets: undefined, slot: 'Weapon 1 Set 3', includeInFullDps: true },
     ];
     const slotLockedPick = pickBestDpsSkillAndWeaponSet(itemSlotLocked);
     expect(slotLockedPick.mainSkillGroupId).toBe('first');
     expect(slotLockedPick.activeWeaponSet).toBe(1);
     expect(slotLockedPick.totalDps).toBe(firstOnlyOut.offence.totalDps);
+    expect(slotLockedPick.output.offence.fullDps).toBe(firstOnlyOut.offence.fullDps);
     const unlocked = withSet(b, 1);
     unlocked.config = { ...unlocked.config, customMods: `${unlocked.config.customMods}\nGain an additional Weapon Set` };
-    expect(pickBestDpsSkillAndWeaponSet(unlocked)).toMatchObject({ mainSkillGroupId: 'third', activeWeaponSet: 3 });
-    expect(pickBestDpsSkillAndWeaponSet(unlocked).totalDps).toBe(own.offence.totalDps);
+    const unlockedPick = pickBestDpsSkillAndWeaponSet(unlocked);
+    expect(unlockedPick).toMatchObject({ mainSkillGroupId: 'third', activeWeaponSet: 3 });
+    expect(unlockedPick.totalDps).toBe(own.offence.totalDps);
+    expect(unlockedPick.output.offence.fullDps).toBe(own.offence.fullDps);
     // Explicitly active Set III remains eligible even without AdditionalWeaponSet.
-    expect(pickBestDpsSkillAndWeaponSet(b)).toMatchObject({ mainSkillGroupId: 'third', activeWeaponSet: 3 });
+    const activeThirdPick = pickBestDpsSkillAndWeaponSet(b);
+    expect(activeThirdPick).toMatchObject({ mainSkillGroupId: 'third', activeWeaponSet: 3 });
+    expect(activeThirdPick.totalDps).toBe(own.offence.totalDps);
+    expect(activeThirdPick.output.offence.fullDps).toBe(own.offence.fullDps);
     // Item source slots also isolate groups whose saved set checkboxes are absent.
     const firstOnly = calculateBuild(withSet(b, 1)).offence.fullDps;
     b.skills[1]!.weaponSets = undefined;

@@ -6126,6 +6126,61 @@ Implicits: 2
       expect(picked.totalDps).toBeGreaterThan(0);
     });
 
+    it('pickBestDpsSkillAndWeaponSet preserves explicit PoE 1 weaponSets mask filtering', () => {
+      const base = createSamplePoe1Build();
+      const swapWand: Item = {
+        id: 'poe1_swap_wand',
+        name: 'Swap Wand',
+        baseName: 'Prophecy Wand',
+        rarity: 'RARE',
+        slotType: 'Weapon 1 Swap',
+        quality: 0,
+        implicits: [],
+        explicits: [],
+      };
+      const build: Build = {
+        ...base,
+        activeWeaponSet: 2,
+        mainSkillGroupId: 'sg_poe1_ws1_only',
+        items: {
+          ...base.items,
+          [swapWand.id]: swapWand,
+        },
+        equipped: {
+          ...base.equipped,
+          'Weapon 1 Swap': swapWand.id,
+        },
+        skills: [
+          {
+            id: 'sg_poe1_ws1_only',
+            label: 'Arc WS1 Only',
+            enabled: true,
+            weaponSets: [1],
+            gems: [{ instanceId: 'g_arc', gemId: 'poe1_arc', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+      };
+
+      const set1Out = calculateBuild({ ...build, activeWeaponSet: 1 });
+      expect(set1Out.offence.totalDps).toBeGreaterThan(0);
+
+      // Explicit PoE 1 weaponSets=[1] filters availableSets [1, 2] down to [1] even when activeWeaponSet is 2.
+      const picked = pickBestDpsSkillAndWeaponSet(build);
+      expect(picked.mainSkillGroupId).toBe('sg_poe1_ws1_only');
+      expect(picked.activeWeaponSet).toBe(1);
+      expect(picked.changed).toBe(true);
+      expect(picked.totalDps).toBe(set1Out.offence.totalDps);
+
+      // Control without weaponSets retains the active Set 2 tie-breaker when both sets are available.
+      const unmasked: Build = {
+        ...build,
+        skills: [{ ...build.skills[0]!, weaponSets: undefined }],
+      };
+      const unmaskedPick = pickBestDpsSkillAndWeaponSet(unmasked);
+      expect(unmaskedPick.activeWeaponSet).toBe(2);
+      expect(unmaskedPick.changed).toBe(false);
+    });
+
     it('preserves Decree of Loyalty Life->Armour conversion when combined with Iron Reflexes', () => {
       const base = createSamplePoe2Build();
       const decreeChest: Item = {

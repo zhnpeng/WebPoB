@@ -89,6 +89,11 @@ function allowedWeaponSetsForGroup(
       if (fromAvailable.length > 0) return fromAvailable;
       return unlockedSets.filter((ws) => group.weaponSets!.includes(ws));
     }
+    return availableSets;
+  }
+  if (group.weaponSets && group.weaponSets.length > 0) {
+    const filtered = availableSets.filter((ws) => group.weaponSets!.includes(ws));
+    if (filtered.length > 0) return filtered;
   }
   return availableSets;
 }
