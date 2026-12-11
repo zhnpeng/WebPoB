@@ -65,7 +65,7 @@ import { computePoe1HitEnemyResistance } from './offenceCritAndMitigation.js';
 describe('Upstream keystone and mitigation parity', () => {
   const mod = (name: string, value: number | boolean, type: CompiledGemMod['type'] = 'BASE'): CompiledGemMod =>
     ({ name, value, type, flags: 0, keywordFlags: 0 });
-  function offence(mods: CompiledGemMod[], stacks = 0, allocated = false, customMods = '') {
+  function offence(mods: CompiledGemMod[], stacks = 0, allocatedNodeIds: number[] = [], customMods = '') {
     const original = getGemsForGame('poe2');
     const gem: GemDefinition = { id: 'parity_probe', game: 'poe2', name: { en: 'Parity Probe', zh: '测试' },
       category: 'active', color: 'white', tags: ['Spell', 'Hit', 'Duration'], modFlags: ModFlag.Spell,
@@ -73,14 +73,9 @@ describe('Upstream keystone and mitigation parity', () => {
       castTime: 1, baseCritChance: 0, skillData: { FireDot: 100 }, compiledMods: [
         mod('PoisonChance', 100), mod('BleedChance', 100), mod('IgniteChance', 100), ...mods] };
     setRegisteredGems('poe2', [...original, gem]);
-    const tree = getTreeForGame('poe2');
-    const node = Object.values(tree.nodes).find(n => n.kind === 'keystone')!;
-    const originalName = node.name;
     try {
       const build = createEmptyBuild('poe2');
-      build.tree.allocatedNodeIds = allocated ? [node.id] : [];
-      // Name-only fallback must work before the new static tree/parser is integrated.
-      if (allocated) node.name = { en: 'Withering Disintegration', zh: '测试' };
+      build.tree.allocatedNodeIds = allocatedNodeIds;
       build.skills = [{ id: 'main', label: '', enabled: true,
         gems: [{ instanceId: 'main', gemId: gem.id, level: 1, quality: 0, enabled: true }] }];
       build.mainSkillGroupId = 'main';
@@ -88,7 +83,7 @@ describe('Upstream keystone and mitigation parity', () => {
         enemyFireResist: 0, enemyColdResist: 0, enemyLightningResist: 0, enemyChaosResist: 0,
         enemyShocked: false, witheredStacks: stacks, customMods };
       return calculateBuild(build).offence;
-    } finally { node.name = originalName; setRegisteredGems('poe2', original); }
+    } finally { setRegisteredGems('poe2', original); }
   }
   it('leaves chaos hits unchanged by Withered without the keystone, while poison works', () => {
     const base = offence([]), withered = offence([], 10);
@@ -99,18 +94,67 @@ describe('Upstream keystone and mitigation parity', () => {
     expect(base.bleedDps).toBeGreaterThan(0);
     expect(base.totalDps).toBeGreaterThan(base.hitDps + base.poisonDps + base.igniteDps + base.bleedDps);
   });
-  it.each([false, true])('Withering Disintegration boosts chaos hits and suppresses every DoT (name fallback=%s)', allocated => {
-    const mods = allocated ? [] : [mod('WitheredAppliesToChaosHits', true, 'FLAG'), mod('DealNoDoT', true, 'FLAG')];
-    const base = offence(mods, 0, allocated), withered = offence(mods, 10, allocated);
+  it.each(['flags', 'parsedText'] as const)('Withering Disintegration boosts chaos hits and suppresses every DoT (%s)', mode => {
+    const mods = mode === 'flags' ? [mod('WitheredAppliesToChaosHits', true, 'FLAG'), mod('DealNoDoT', true, 'FLAG')] : [];
+    const customMods = mode === 'parsedText'
+      ? 'Withered you inflict also increases Chaos Hit Damage Taken\nYou deal no Damage over Time'
+      : '';
+    const base = offence(mods, 0, [], customMods), withered = offence(mods, 10, [], customMods);
     expect(withered.damageByType.Chaos.average / base.damageByType.Chaos.average).toBeCloseTo(1.5);
     for (const result of [base, withered]) {
       expect(result.igniteDps).toBe(0); expect(result.bleedDps).toBe(0); expect(result.poisonDps).toBe(0);
       expect(result.totalDps).toBeCloseTo(result.hitDps, 2);
     }
   });
+  it('activates Withering Disintegration only when connected on the 1.0 tree, never from a disconnected orphan node', () => {
+    const rawTree = JSON.parse(
+      fs.readFileSync(new URL('../../../apps/web/public/data/poe2-tree-1_0.json', import.meta.url), 'utf8'),
+    ) as CompactTreePayload;
+    registerTreeData(hydrateCompactTree(rawTree));
+    const tree = getTreeForGame('poe2', '1_0');
+    const keystone = Object.values(tree.nodes).find(n => n.name.en === 'Withering Disintegration');
+    expect(keystone).toBeDefined();
+    const startId = tree.classStartNodeIds['Ranger'] ?? tree.classStartNodeIds['Witch'] ?? Object.values(tree.classStartNodeIds)[0]!;
+    const runOnV1 = (allocatedNodeIds: number[], stacks: number) => {
+      const original = getGemsForGame('poe2');
+      const gem: GemDefinition = { id: 'parity_probe_v1', game: 'poe2', name: { en: 'Parity Probe', zh: '测试' },
+        category: 'active', color: 'white', tags: ['Spell', 'Hit', 'Duration'], modFlags: ModFlag.Spell,
+        keywordFlags: 0, stats: [], qualityStats: [], baseDamage: { Physical: [100, 100], Fire: [100, 100], Chaos: [100, 100] },
+        castTime: 1, baseCritChance: 0, skillData: { FireDot: 100 }, compiledMods: [
+          mod('PoisonChance', 100), mod('BleedChance', 100), mod('IgniteChance', 100)] };
+      setRegisteredGems('poe2', [...original, gem]);
+      try {
+        const build = createEmptyBuild('poe2');
+        build.classId = 'Ranger';
+        build.tree.treeVersion = '1_0';
+        build.tree.allocatedNodeIds = allocatedNodeIds;
+        build.skills = [{ id: 'main', label: '', enabled: true,
+          gems: [{ instanceId: 'main', gemId: gem.id, level: 1, quality: 0, enabled: true }] }];
+        build.mainSkillGroupId = 'main';
+        build.config = { ...build.config, enemyIsBoss: 'None', enemyArmour: 0, enemyEvasion: 0,
+          enemyFireResist: 0, enemyColdResist: 0, enemyLightningResist: 0, enemyChaosResist: 0,
+          enemyShocked: false, witheredStacks: stacks };
+        return calculateBuild(build).offence;
+      } finally { setRegisteredGems('poe2', original); }
+    };
+    const base = runOnV1([startId], 0);
+    const disconnected = runOnV1([startId, keystone!.id], 10);
+    expect(disconnected.damageByType.Chaos.average).toBe(base.damageByType.Chaos.average);
+    expect(disconnected.poisonDps).toBeGreaterThan(0);
+
+    const pathToKeystone = findShortestPathToNode(tree, new Set([startId]), keystone!.id);
+    expect(pathToKeystone.length).toBeGreaterThan(1);
+    const connectedIds = [startId, ...pathToKeystone];
+    const connectedBase = runOnV1(connectedIds, 0);
+    const connectedWithered = runOnV1(connectedIds, 10);
+    expect(connectedWithered.damageByType.Chaos.average / connectedBase.damageByType.Chaos.average).toBeCloseTo(1.5);
+    expect(connectedWithered.poisonDps).toBe(0);
+    expect(connectedWithered.igniteDps).toBe(0);
+    expect(connectedWithered.bleedDps).toBe(0);
+  });
   it('uses the effective magnitude of configured Withered', () => {
     const mods = [mod('WitheredAppliesToChaosHits', true, 'FLAG')];
-    expect(offence(mods, 10, false, '60% increased Effect of Withered').damageByType.Chaos.average /
+    expect(offence(mods, 10, [], '60% increased Effect of Withered').damageByType.Chaos.average /
       offence(mods).damageByType.Chaos.average).toBeCloseTo(1.8);
   });
   function defence(game: 'poe1' | 'poe2', mods: CompiledGemMod[]) {

@@ -36,7 +36,7 @@ describe('PoE 2 1.0 semantic contracts', () => {
     ['Modifiers which add a percentage of maximum Energy Shield to your Stun or Ailment Threshold add a percentage of maximum Mana to your Stun or Ailment Threshold instead', 'EsThresholdUsesManaInstead'],
     ['Your Companions use your Life Flasks when reaching Low Life', 'CompanionsUseLifeFlasksOnLowLife'],
   ])('%s emits %s', (line, name) => {
-    expect(parse(line)).toContainEqual(expect.objectContaining({ name, type: 'FLAG', value: 1 }));
+    expect(parse(line)).toContainEqual(expect.objectContaining({ name, type: 'FLAG', value: true }));
   });
   it('parses the combined keystone lines without losing their restrictions', () => {
     expect(parse('Withered you inflict also increases Chaos Hit Damage Taken\nYou deal no Damage over Time').map(m => m.name)).toEqual(['WitheredAppliesToChaosHits', 'DealNoDoT']);
@@ -100,6 +100,29 @@ describe('PoE 2 1.0 semantic contracts', () => {
   it('scales piercing from PiercedCount, without granting unconditional damage', () => {
     const mods = parse('Projectiles deal 10% increased Damage for each time they have pierced');
     expect(mods[0]?.tags).toContainEqual({ type: 'PerStat', stat: 'PiercedCount', div: 1 });
+  });
+  it('evaluates projectile critical damage bonus distance thresholds via EnemyDistanceLe / EnemyDistanceGt', () => {
+    const within = parse('Projectiles have 50% increased Critical Damage Bonus against Enemies within 2m');
+    const beyond = parse('Projectiles have 25% increased Critical Damage Bonus against Enemies further than 6m');
+    expect(within[0]?.tags).toContainEqual({ type: 'Condition', var: 'EnemyDistanceLe:20' });
+    expect(beyond[0]?.tags).toContainEqual({ type: 'Condition', var: 'EnemyDistanceGt:60' });
+
+    const sample = createSamplePoe2Build();
+    const runAtDistance = (customMods: string, enemyDistance: number) =>
+      calculateBuild({
+        ...sample,
+        config: { ...sample.config, customMods, rawInputs: { ...sample.config.rawInputs, enemyDistance } },
+      }).offence.critMultiplier;
+
+    const baseNear = runAtDistance('', 10);
+    const baseFar = runAtDistance('', 70);
+    const withinLine = 'Projectiles have 50% increased Critical Damage Bonus against Enemies within 2m';
+    const beyondLine = 'Projectiles have 25% increased Critical Damage Bonus against Enemies further than 6m';
+
+    expect(runAtDistance(withinLine, 10)).toBeGreaterThan(baseNear);
+    expect(runAtDistance(withinLine, 70)).toBe(baseFar);
+    expect(runAtDistance(beyondLine, 70)).toBeGreaterThan(baseFar);
+    expect(runAtDistance(beyondLine, 10)).toBe(baseNear);
   });
   it('does not activate conditional or skill-specific effects globally', () => {
     const db = new ModDB();
