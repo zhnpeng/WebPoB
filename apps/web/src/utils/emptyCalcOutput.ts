@@ -80,6 +80,7 @@ export function createEmptyCalcOutput(build: Build): CalcOutput {
     allocatedPoints,
     weaponSet1Points: build.tree.weaponSet1NodeIds.length,
     weaponSet2Points: build.tree.weaponSet2NodeIds.length,
+    weaponSet3Points: build.tree.weaponSet3NodeIds?.length ?? 0,
     warnings: [],
   };
 }

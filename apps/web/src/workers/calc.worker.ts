@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { getWeaponSetNodeIds } from '@webpob/core';
 import type {
   Build,
   CalcOutput,
@@ -527,9 +528,7 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
       const allAllocated = new Set<number>([
         ...msg.build.tree.allocatedNodeIds,
         ...(msg.build.game === 'poe2'
-          ? msg.build.activeWeaponSet === 2
-            ? msg.build.tree.weaponSet2NodeIds
-            : msg.build.tree.weaponSet1NodeIds
+          ? getWeaponSetNodeIds(msg.build.tree, msg.build.activeWeaponSet)
           : []),
       ]);
       const items: NodePowerHeatItem[] = [];
@@ -606,7 +605,9 @@ self.onmessage = async (ev: MessageEvent<CalcWorkerRequest>) => {
 
     if (msg.type === 'PICK_BEST_SKILL') {
       if (msg.build.game === 'poe2') {
-        await ensureBuildTimelessAssets({ ...msg.build, activeWeaponSet: msg.build.activeWeaponSet === 2 ? 1 : 2 }, leases, loadedBuild);
+        for (const activeWeaponSet of [1, 2, 3] as const) {
+          if (activeWeaponSet !== msg.build.activeWeaponSet) await ensureBuildTimelessAssets({ ...msg.build, activeWeaponSet }, leases, loadedBuild);
+        }
       }
       const selection = pickBestDpsSkillAndWeaponSet(msg.build);
       const res: CalcWorkerResponse = {

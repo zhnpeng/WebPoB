@@ -45,6 +45,8 @@ describe('PoE 2 ItemSet weaponSet store synchronization', () => {
       classStartNodeIds: { Duelist: 50459 },
     });
     const imported = xmlToBuild(MULTI_SET_XML);
+    // Native Set III contract; codec import integration is covered by the codec track.
+    imported.itemSets![2] = { ...imported.itemSets![2]!, weaponSet: 3, rawWeaponSet: undefined };
     useWebPobStore.setState({
       build: imported,
       calc: createEmptyCalcOutput(imported),
@@ -55,7 +57,7 @@ describe('PoE 2 ItemSet weaponSet store synchronization', () => {
     });
   });
 
-  it('switches activeWeaponSet with ItemSet selection and preserves Set III metadata until explicitly overridden', () => {
+  it('switches activeWeaponSet with ItemSet selection and supports native Set III until explicitly overridden', () => {
     const store = useWebPobStore.getState();
     expect(store.build.activeWeaponSet).toBe(2);
     expect(store.build.activeItemSetIndex).toBe(1);
@@ -64,11 +66,12 @@ describe('PoE 2 ItemSet weaponSet store synchronization', () => {
     store.switchItemSet(0);
     expect(useWebPobStore.getState().build.activeWeaponSet).toBe(1);
 
-    // Switch to ItemSet 3 (rawWeaponSet=3) -> runtime stays safe at 1, rawWeaponSet=3 preserved in export
+    // Native Set III is selected directly and exports without passthrough metadata.
     store.switchItemSet(2);
     let cur = useWebPobStore.getState().build;
-    expect(cur.activeWeaponSet).toBe(1);
-    expect(cur.itemSets?.[2]?.rawWeaponSet).toBe(3);
+    expect(cur.activeWeaponSet).toBe(3);
+    expect(cur.itemSets?.[2]?.weaponSet).toBe(3);
+    expect(cur.itemSets?.[2]?.rawWeaponSet).toBeUndefined();
     expect(buildToPobXml(cur)).toContain('<ItemSet id="3" title="Third" weaponSet="3">');
 
     // Explicitly selecting Weapon Set II clears rawWeaponSet so re-export writes weaponSet="2"
@@ -81,6 +84,27 @@ describe('PoE 2 ItemSet weaponSet store synchronization', () => {
     expect(reimported.activeWeaponSet).toBe(2);
     expect(reimported.itemSets?.[2]?.weaponSet).toBe(2);
     expect(reimported.itemSets?.[2]?.rawWeaponSet).toBeUndefined();
+  });
+
+
+  it('preserves unknown Set IV on switch and clone, then clears it on explicit native selection', () => {
+    const initial = useWebPobStore.getState().build;
+    initial.itemSets!.push({ id: '4', title: 'Future', equipped: {}, weaponSet: 1, rawWeaponSet: 4 });
+    useWebPobStore.getState().switchItemSet(3);
+    useWebPobStore.getState().addItemSet('Future clone');
+    let current = useWebPobStore.getState().build;
+    expect(current.activeWeaponSet).toBe(1);
+    expect(current.itemSets?.[3]?.rawWeaponSet).toBe(4);
+    expect(current.itemSets?.[4]?.rawWeaponSet).toBe(4);
+    expect(buildToPobXml(current)).toContain('title="Future clone" weaponSet="4"');
+    useWebPobStore.getState().setBuildMeta({ activeWeaponSet: 3 });
+    current = useWebPobStore.getState().build;
+    expect(current.activeWeaponSet).toBe(3);
+    expect(current.itemSets?.[4]).toMatchObject({ weaponSet: 3 });
+    expect(current.itemSets?.[4]?.rawWeaponSet).toBeUndefined();
+    useWebPobStore.getState().switchItemSet(0);
+    useWebPobStore.getState().switchItemSet(4);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(3);
   });
 
   it('persists best-DPS weaponSet selection into the active ItemSet across switch, clone, and delete', async () => {
@@ -104,18 +128,18 @@ describe('PoE 2 ItemSet weaponSet store synchronization', () => {
 
     // Switching away to ItemSet 3 and returning to ItemSet 1 preserves Set II.
     useWebPobStore.getState().switchItemSet(2);
-    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(1);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(3);
     useWebPobStore.getState().switchItemSet(0);
     expect(useWebPobStore.getState().build.activeWeaponSet).toBe(2);
 
-    // Cloning ItemSet 1 carries Set II; deleting the clone moves to index 2 (Third, Set I), and returning to index 0 still preserves Set II.
+    // Cloning ItemSet 1 carries Set II; deleting the clone moves to index 2 (Third, Set III), and returning to index 0 still preserves Set II.
     useWebPobStore.getState().addItemSet('Clone', true);
     expect(useWebPobStore.getState().build.activeWeaponSet).toBe(2);
     expect(useWebPobStore.getState().build.itemSets?.[0]?.weaponSet).toBe(2);
     expect(useWebPobStore.getState().build.itemSets?.[3]?.weaponSet).toBe(2);
     useWebPobStore.getState().deleteItemSet(3);
     expect(useWebPobStore.getState().build.activeItemSetIndex).toBe(2);
-    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(1);
+    expect(useWebPobStore.getState().build.activeWeaponSet).toBe(3);
     useWebPobStore.getState().switchItemSet(0);
     expect(useWebPobStore.getState().build.activeWeaponSet).toBe(2);
   });

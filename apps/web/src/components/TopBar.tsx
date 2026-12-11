@@ -1,3 +1,4 @@
+import { getWeaponSetRomanLabel, hasThirdWeaponSetState } from '@webpob/core';
 import { Suspense, useMemo, useState } from 'react';
 import { Check, ChevronDown, Download, FileText, FolderOpen, Globe, Image as ImageIcon, Link2, Menu, MessageSquarePlus, PlusCircle, Redo2, RotateCcw, Search, Sparkles, Swords, Undo2, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
@@ -506,28 +507,18 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 <div className="flex items-center justify-between pt-0.5 text-xs">
                   <span className="text-zinc-400">{t(locale, 'topbar.weaponSet')}</span>
                   <div className="flex items-center gap-1 bg-[#0a0c12] p-0.5 rounded border border-[#252b3d]">
-                    <button
-                      type="button"
-                      onClick={() => setBuildMeta({ activeWeaponSet: 1 })}
-                      className={`px-3 py-0.5 text-xs rounded font-semibold cursor-pointer ${
-                        build.activeWeaponSet === 1
-                          ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
-                          : 'text-zinc-400'
-                      }`}
-                    >
-                      Set I
+                    {(hasThirdWeaponSetState(build) ? [1, 2, 3] as const : [1, 2] as const).map(ws => (
+                    <button key={ws} type="button" data-testid={`mobile-weapon-set-${ws}`}
+                      aria-pressed={build.activeWeaponSet === ws}
+                      onClick={() => setBuildMeta({ activeWeaponSet: ws })}
+                      className={`px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${build.activeWeaponSet === ws
+                        ? ws === 1 ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
+                          : ws === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
+                            : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                        : 'text-zinc-400 hover:text-emerald-200'}`}>
+                      Set {getWeaponSetRomanLabel(ws)}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setBuildMeta({ activeWeaponSet: 2 })}
-                      className={`px-3 py-0.5 text-xs rounded font-semibold cursor-pointer ${
-                        build.activeWeaponSet === 2
-                          ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
-                          : 'text-zinc-400'
-                      }`}
-                    >
-                      Set II
-                    </button>
+                  ))}
                   </div>
                 </div>
               )}
@@ -801,28 +792,18 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         {build.game === 'poe2' && (
           <div className="flex items-center gap-1 bg-[#0a0c12] p-0.5 rounded border border-[#252b3d] shrink-0 whitespace-nowrap">
             <span className="text-[11px] text-zinc-400 px-1">{t(locale, 'topbar.weaponSet')}</span>
-            <button
-              type="button"
-              onClick={() => setBuildMeta({ activeWeaponSet: 1 })}
-              className={`px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${
-                build.activeWeaponSet === 1
-                  ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              I
-            </button>
-            <button
-              type="button"
-              onClick={() => setBuildMeta({ activeWeaponSet: 2 })}
-              className={`px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${
-                build.activeWeaponSet === 2
-                  ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              II
-            </button>
+            {(hasThirdWeaponSetState(build) ? [1, 2, 3] as const : [1, 2] as const).map(ws => (
+              <button key={ws} type="button" data-testid={`topbar-weapon-set-${ws}`}
+                aria-pressed={build.activeWeaponSet === ws}
+                onClick={() => setBuildMeta({ activeWeaponSet: ws })}
+                className={`px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${build.activeWeaponSet === ws
+                  ? ws === 1 ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
+                    : ws === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
+                      : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                  : 'text-zinc-400 hover:text-emerald-200'}`}>
+                Set {getWeaponSetRomanLabel(ws)}
+              </button>
+            ))}
           </div>
         )}
       </div>

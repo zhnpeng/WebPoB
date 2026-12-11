@@ -1,3 +1,4 @@
+import { isSlotActiveForWeaponSet, POE2_WEAPON_SET_3_SLOTS } from '@webpob/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -232,14 +233,8 @@ function accumulateModLine(totals: GearTotals, rawLine: string) {
 function getActiveEquippedEntries(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
   const ruleset = getRuleset(build.game);
   const out: Array<{ slot: EquipmentSlotId; item: Item }> = [];
-  for (const slot of ruleset.equipmentSlots) {
-    if (build.game === 'poe2') {
-      if (build.activeWeaponSet === 1 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) continue;
-      if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) {
-        const hasSwap = Boolean(build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap']);
-        if (hasSwap) continue;
-      }
-    }
+  for (const slot of new Set([...ruleset.equipmentSlots, ...(build.game === 'poe2' ? POE2_WEAPON_SET_3_SLOTS : [])])) {
+    if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet)) continue;
     if (slot.startsWith('Flask ') && !build.activeFlaskSlots?.[slot]) continue;
     if (slot.startsWith('Charm ') && !build.activeFlaskSlots?.[slot]) continue;
     const itemId = build.equipped[slot];
@@ -253,8 +248,8 @@ function computeGearTotals(build: Build): GearTotals {
   const totals: GearTotals = { ...EMPTY_TOTALS, gemLevelLines: [] };
   const entries = getActiveEquippedEntries(build);
   totals.itemCount = entries.length;
-  totals.activeSlots = getRuleset(build.game).equipmentSlots.filter(
-    (slot) => !(build.game === 'poe2' && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')),
+  totals.activeSlots = [...new Set([...getRuleset(build.game).equipmentSlots, ...(build.game === 'poe2' ? POE2_WEAPON_SET_3_SLOTS : [])])].filter(
+    (slot) => build.game !== 'poe2' || isSlotActiveForWeaponSet(slot, build.activeWeaponSet),
   ).length;
 
   for (const { item } of entries) {
@@ -322,7 +317,7 @@ const TRADE_FILTER_LABELS: Record<TradeFilterId, { en: string; zh: string; unit:
   attackSpeed: { en: 'Min Attack Speed', zh: '最低攻击速度', unit: '' },
 };
 
-const WEAPON_SLOTS: EquipmentSlotId[] = ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap'];
+const WEAPON_SLOTS: EquipmentSlotId[] = ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3'];
 const ARMOUR_SLOTS: EquipmentSlotId[] = ['Helmet', 'Body Armour', 'Gloves', 'Boots'];
 const ACCESSORY_SLOTS: EquipmentSlotId[] = ['Amulet', 'Ring 1', 'Ring 2', 'Belt'];
 
@@ -351,6 +346,8 @@ const TRADE_CATEGORY: Partial<Record<EquipmentSlotId, { poe1: string; poe2: stri
   'Weapon 2': { poe1: 'weapon', poe2: 'weapon' },
   'Weapon 1 Swap': { poe1: 'weapon', poe2: 'weapon' },
   'Weapon 2 Swap': { poe1: 'weapon', poe2: 'weapon' },
+  'Weapon 1 Set 3': { poe1: 'weapon', poe2: 'weapon' },
+  'Weapon 2 Set 3': { poe1: 'weapon', poe2: 'weapon' },
   Amulet: { poe1: 'accessory.amulet', poe2: 'accessory.amulet' },
   'Ring 1': { poe1: 'accessory.ring', poe2: 'accessory.ring' },
   'Ring 2': { poe1: 'accessory.ring', poe2: 'accessory.ring' },

@@ -1,3 +1,4 @@
+import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, GameId } from '@webpob/core';
 import { lookupUniqueNameEnFromZh, resolveBaseItemName } from '@webpob/data';
 import { toTraditionalZh } from '@webpob/i18n';
@@ -124,8 +125,8 @@ export function inferItemSilhouetteCategory(
   if (typeof slot === 'string' && slot.startsWith('Ring')) return 'ring';
   if (typeof slot === 'string' && slot.startsWith('Flask')) return 'flask';
   if (typeof slot === 'string' && slot.startsWith('Charm')) return 'charm';
-  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') return 'offhand';
-  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap') return 'weapon';
+  if (isOffHandWeaponSlot(slot)) return 'offhand';
+  if (isMainHandWeaponSlot(slot)) return 'weapon';
   const base = item?.baseName?.toLowerCase() ?? '';
   const categories: [ItemSilhouetteCategory, RegExp][] = [
     ['rune', /\brune\b|soul core|idol|符文|核心/], ['jewel', /jewel|^(?:time-lost )?(?:ruby|sapphire|emerald|diamond)$|珠[宝寶]/],

@@ -1,3 +1,4 @@
+import { getWeaponSetNodeIds } from '@webpob/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Item } from '@webpob/core';
 import {
@@ -300,7 +301,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const { build, locale, socketJewel } = useWebPobStore();
   const text = (zh: string, en: string, zhTw = toTraditionalZh(zh)) => uiText(locale, zh, en, zhTw);
   const tree = getTreeForGame('poe2', build.tree.treeVersion);
-  const allocated = useMemo(() => new Set([...build.tree.allocatedNodeIds, ...(build.activeWeaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds)]), [build.tree, build.activeWeaponSet]);
+  const allocated = useMemo(() => new Set([...build.tree.allocatedNodeIds, ...(getWeaponSetNodeIds(build.tree, build.activeWeaponSet))]), [build.tree, build.activeWeaponSet]);
   const sockets = useMemo(() => Object.values(tree.nodes).filter(node => node.kind === 'jewel' && allocated.has(node.id)), [tree, allocated]);
   const [socket, setSocket] = useState(() => (socketNodeId !== undefined && sockets.some(node => node.id === socketNodeId) ? socketNodeId : sockets[0]?.id ?? 0));
   const currentJewel = build.items[build.tree.socketedJewels?.[socket] ?? ''];

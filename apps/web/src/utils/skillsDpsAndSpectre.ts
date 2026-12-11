@@ -1,3 +1,4 @@
+import { isSlotActiveForWeaponSet } from '@webpob/core';
 import type { Build, GameId, GemDefinition, GemInstance, Locale } from '@webpob/core';
 import {
   animateGuardianPresetsConflict,
@@ -298,14 +299,8 @@ export function hasRaiseSpectreGem(build: Build): { hasAny: boolean; hasEnabled:
   let hasAny = false;
   let hasEnabled = false;
   for (const grp of build.skills) {
-    const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
-    const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
     const slotActive =
-      !grp.slot ||
-      !(
-        (build.activeWeaponSet === 1 && isSwapSlot) ||
-        (build.activeWeaponSet === 2 && isMainWeaponSlot)
-      );
+      isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game);
     for (const gm of grp.gems) {
       if (!/^poe1_raisespectre/i.test(gm.gemId)) continue;
       hasAny = true;
@@ -350,11 +345,8 @@ export function getEffectivePoe1SpectreBuffStates(build: Build): Poe1SpectreBuff
   let bankCursor = 0;
   for (const grp of build.skills) {
     if (!grp.enabled) continue;
-    const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
-    const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
     if (
-      (build.activeWeaponSet === 1 && isSwapSlot) ||
-      (build.activeWeaponSet === 2 && isMainWeaponSlot)
+      !isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)
     ) {
       continue;
     }
@@ -498,14 +490,8 @@ export function hasAnimateGuardianGem(build: Build): { hasAny: boolean; hasEnabl
   let hasAny = false;
   let hasEnabled = false;
   for (const grp of build.skills) {
-    const isSwapSlot = grp.slot === 'Weapon 1 Swap' || grp.slot === 'Weapon 2 Swap';
-    const isMainWeaponSlot = grp.slot === 'Weapon 1' || grp.slot === 'Weapon 2';
     const slotActive =
-      !grp.slot ||
-      !(
-        (build.activeWeaponSet === 1 && isSwapSlot) ||
-        (build.activeWeaponSet === 2 && isMainWeaponSlot)
-      );
+      isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game);
     for (const gm of grp.gems) {
       if (!/^poe1_animateguardian/i.test(gm.gemId)) continue;
       hasAny = true;

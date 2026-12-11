@@ -1,3 +1,4 @@
+import { getAllWeaponSetNodeIds } from '@webpob/core';
 import type { Build, GameId, Item, Locale, PassiveNode, PassiveTreeData } from '@webpob/core';
 import { fetchVersionedDataJson, loadDataManifest } from '@webpob/data';
 import { localizeStatLine, localizeText } from '@webpob/i18n';
@@ -106,7 +107,7 @@ export function isAnointRecipeAllowedForTree(nodeId: number, tree: PassiveTreeDa
 }
 
 export function anointCandidates(build: Build, tree: PassiveTreeData, recipes: AnointRecipes): PassiveNode[] {
-  const allocated = new Set([...build.tree.allocatedNodeIds, ...build.tree.weaponSet1NodeIds, ...build.tree.weaponSet2NodeIds]);
+  const allocated = new Set([...build.tree.allocatedNodeIds, ...getAllWeaponSetNodeIds(build.tree)]);
   return Object.values(tree.nodes).filter(node => !node.isClassOptionShadow && node.kind === 'notable' && recipes[node.id] && isAnointRecipeAllowedForTree(node.id, tree) && !allocated.has(node.id));
 }
 

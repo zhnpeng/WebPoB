@@ -1,3 +1,4 @@
+import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -749,9 +750,8 @@ function classifyItemScope(
   }
 
   const isWeaponSlot =
-    slot === 'Weapon 1' ||
-    slot === 'Weapon 1 Swap' ||
-    ((slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && !isShieldOrFocus && !baseStats?.armour);
+    isMainHandWeaponSlot(slot) ||
+    ((isOffHandWeaponSlot(slot)) && !isShieldOrFocus && !baseStats?.armour);
 
   const isWeapon =
     Boolean(item.weaponStats) ||
@@ -768,7 +768,7 @@ function classifyItemScope(
     slot === 'Body Armour' ||
     slot === 'Gloves' ||
     slot === 'Boots' ||
-    ((slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && (isShieldOrFocus || Boolean(baseStats?.armour)));
+    ((isOffHandWeaponSlot(slot)) && (isShieldOrFocus || Boolean(baseStats?.armour)));
 
   const isArmour =
     Boolean(item.armourStats) ||

@@ -1,3 +1,4 @@
+import { getWeaponSlotsForSet, isMainHandWeaponSlot, isSlotActiveForWeaponSet, POE2_WEAPON_SET_3_SLOTS, hasThirdWeaponSetState, isOffHandWeaponSlot } from '@webpob/core';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { plannerText } from './PlannerDialog';
 import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
@@ -208,11 +209,12 @@ export function ItemsTab() {
     // These imported slots are optional and are absent from the default rulesets.
     const optionalSlots: EquipmentSlotId[] = ['Ring 3', 'Graft 1', 'Graft 2'];
     return [...new Set([
-      ...ruleset.equipmentSlots,
+      ...ruleset.equipmentSlots.filter(slot => !POE2_WEAPON_SET_3_SLOTS.includes(slot) || hasThirdWeaponSetState(build)),
+      ...(hasThirdWeaponSetState(build) ? POE2_WEAPON_SET_3_SLOTS : []),
       ...(isPoe1WickermanActive(build) ? POE1_WICKERMAN_SLOTS : []),
       ...optionalSlots.filter((slot) => Boolean(build.equipped[slot])),
     ])];
-  }, [ruleset.equipmentSlots, build.equipped, build.game, build.tree.treeVersion]);
+  }, [ruleset.equipmentSlots, build]);
   useEffect(() => {
     setSelectedSlot((slot) => equipmentSlots.includes(slot) ? slot : 'Weapon 1');
   }, [equipmentSlots]);
@@ -294,18 +296,18 @@ export function ItemsTab() {
     if (itemSlotType === 'Any') return preferredSlot;
     if (itemSlotType === 'Weapon 1') {
       if (
-        (preferredSlot === 'Weapon 2' || preferredSlot === 'Weapon 2 Swap') &&
+        (isOffHandWeaponSlot(preferredSlot)) &&
         canWieldWeaponInOneHand(weaponStats, canWield2HIn1H)
       ) {
         return preferredSlot;
       }
-      if (preferredSlot === 'Weapon 1 Swap') return 'Weapon 1 Swap';
-      if (build.game === 'poe2' && build.activeWeaponSet === 2) return 'Weapon 1 Swap';
+      if (isMainHandWeaponSlot(preferredSlot) && preferredSlot !== 'Weapon 1') return preferredSlot;
+      if (build.game === 'poe2') return getWeaponSlotsForSet(build.activeWeaponSet).main;
       return 'Weapon 1';
     }
     if (itemSlotType === 'Weapon 2') {
-      if (preferredSlot === 'Weapon 2 Swap') return 'Weapon 2 Swap';
-      if (build.game === 'poe2' && build.activeWeaponSet === 2) return 'Weapon 2 Swap';
+      if (isOffHandWeaponSlot(preferredSlot) && preferredSlot !== 'Weapon 2') return preferredSlot;
+      if (build.game === 'poe2') return getWeaponSlotsForSet(build.activeWeaponSet).off;
       return 'Weapon 2';
     }
     if (itemSlotType === 'Ring 1' && (preferredSlot === 'Ring 1' || preferredSlot === 'Ring 2' || preferredSlot === 'Ring 3')) {
@@ -321,7 +323,7 @@ export function ItemsTab() {
   };
 
   const rejectInvalidOffHand = (item: Item, slot: EquipmentSlotId): boolean => {
-    if (slot !== 'Weapon 2' && slot !== 'Weapon 2 Swap') return false;
+    if (!isOffHandWeaponSlot(slot)) return false;
     const result = validatePoe2OffHandSlot(build, item, slot, locale);
     if (result.valid) return false;
     setStatusMsg({ ok: false, text: result.reason! });
@@ -620,7 +622,7 @@ export function ItemsTab() {
   }, [itemSets, activeItemSetIdx, build, calc, locale]);
 
   const trackedSlots = equipmentSlots.filter(
-    (slot) => !(build.game === 'poe2' && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')),
+    (slot) => build.game !== 'poe2' || isSlotActiveForWeaponSet(slot, build.activeWeaponSet),
   );
   const equippedCount = trackedSlots.filter((slot) => {
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) {
@@ -841,7 +843,7 @@ export function ItemsTab() {
                     <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
                       <span>{getSlotLabel(locale, slot)}</span>
                       {slot === 'Amulet' && <button type="button" data-testid="open-anoint-modal-btn" onClick={event => { event.stopPropagation(); setAnointOpen(true); }} className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-xs text-amber-200">{plannerText(locale, 'Anoint', '涂油选择', '塗油選擇')}</button>}
-                      {canWield2HIn1H && (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') && (
+                      {canWield2HIn1H && (isOffHandWeaponSlot(slot)) && (
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 border border-amber-500/40 text-amber-200">
                           {uiText(locale, '支持双持双手锤/斧/剑', '2H Martial OK')}
                         </span>
@@ -1906,7 +1908,7 @@ export function ItemsTab() {
                           onClick={() =>
                             handleEquipUnique(
                               u,
-                              build.game === 'poe2' && build.activeWeaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2',
+                              getWeaponSlotsForSet(build.game === 'poe2' ? build.activeWeaponSet : 1).off,
                             )
                           }
                           className="px-1.5 py-0.5 rounded text-[11px] bg-amber-500/15 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 shrink-0 cursor-pointer"

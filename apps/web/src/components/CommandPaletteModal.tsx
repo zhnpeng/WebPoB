@@ -1,3 +1,4 @@
+import { hasThirdWeaponSetState } from '@webpob/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
@@ -273,6 +274,15 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
         },
       );
     }
+
+    if (hasThirdWeaponSetState(build)) list.push({
+      id: 'build.weapon3', group: 'Build Actions',
+      labelEn: 'Switch Weapon Set III',
+      labelZh: uiText(locale, '切换武器组 III', 'Switch Weapon Set III', '切換武器組 III'),
+      keywords: ['weapon', 'set', 'weapon set 3', '武器组', '武器組'], shortcut: 'III',
+      disabled: build.activeWeaponSet === 3,
+      run: () => setBuildMeta({ activeWeaponSet: 3 }),
+    });
 
     list.push(
       {

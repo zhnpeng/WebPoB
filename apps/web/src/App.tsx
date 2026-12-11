@@ -1,3 +1,4 @@
+import { hasThirdWeaponSetState } from '@webpob/core';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { hasOfficialTreeLoaded } from '@webpob/data';
 import {
@@ -102,6 +103,8 @@ export function App() {
           ascendancyId: s.build.ascendancyId,
           level: s.build.level,
           activeWeaponSet: s.build.activeWeaponSet,
+          weaponSet3NodeCount: s.build.tree.weaponSet3NodeIds?.length ?? 0,
+          hasThirdWeaponSet: hasThirdWeaponSetState(s.build),
           activeItemSetIndex: s.build.activeItemSetIndex ?? 0,
           itemSetCount: s.build.itemSets?.length || 1,
           allocatedNodeCount: s.build.tree.allocatedNodeIds.length,

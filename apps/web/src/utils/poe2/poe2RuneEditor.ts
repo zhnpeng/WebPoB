@@ -1,3 +1,4 @@
+import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
 import { getBaseItemStats, getLocaleOverlay, getLocalizedBaseName, getLocalizedUniqueName, lookupPoe2LegacyRuneName, lookupUniqueNameZh, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { localizeStatLine, normalizeStatLineToPoe2En, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
@@ -33,6 +34,8 @@ const SOCKETABLE_BASE_SLOTS = new Set<string>([
   'Weapon 2',
   'Weapon 1 Swap',
   'Weapon 2 Swap',
+  'Weapon 1 Set 3',
+  'Weapon 2 Set 3',
   'Helmet',
   'Body Armour',
   'Gloves',
@@ -632,7 +635,7 @@ export function classifyPoe2ItemRuneCategory(
     return 'armour';
   }
   const base = item.baseName.trim();
-  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+  if (isOffHandWeaponSlot(slot)) {
     if (item.armourStats || /\b(?:shield|buckler|focus|quiver)\b/i.test(base)) {
       return 'armour';
     }
@@ -653,7 +656,7 @@ export function classifyPoe2ItemRuneCategory(
   ) {
     return 'weapon';
   }
-  return slot === 'Weapon 1' || slot === 'Weapon 1 Swap' ? 'weapon' : 'armour';
+  return isMainHandWeaponSlot(slot) ? 'weapon' : 'armour';
 }
 
 export function resolvePoe2RuneCandidateKeys(
@@ -690,7 +693,7 @@ export function resolvePoe2RuneCandidateKeys(
   } else if (slot === 'Body Armour') keys.push('body armour');
   else if (slot === 'Gloves') keys.push('gloves');
   else if (slot === 'Boots') keys.push('boots');
-  else if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+  else if (isOffHandWeaponSlot(slot)) {
     if (/\bfocus\b/.test(baseLower)) keys.push('focus');
     else if (/\bbuckler\b/.test(baseLower)) keys.push('buckler', 'shield');
     else if (armour || /\bshield\b/.test(baseLower)) keys.push('shield');

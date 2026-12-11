@@ -1,3 +1,4 @@
+import { getWeaponSetRomanLabel, getWeaponSetForSlot, isSlotActiveForWeaponSet } from '@webpob/core';
 import type { Build, CalcOutput, GemDefinition, GemInstance, Locale, SkillGroup, SkillPartDefinition, SpiritReservationEntry, WeaponSetId } from '@webpob/core';
 import { getGemsForGame } from '@webpob/data';
 import { canSupportActiveSkill } from '@webpob/calc';
@@ -49,10 +50,9 @@ export function buildSpiritSkillRows(build: Build, calc?: CalcOutput | null): Sp
     if (!specialKey && !spiritSkill && !exact) return [];
     const count = def?.minionBase ? Math.max(1, Math.floor(gem.count ?? 1)) : 1;
     const estimatedSpirit = Math.max(0, (baseFlat + supportSpirit) * count);
-    const swapSlot = group.slot === 'Weapon 1 Swap' || group.slot === 'Weapon 2 Swap';
-    const mainSlot = group.slot === 'Weapon 1' || group.slot === 'Weapon 2';
-    const activeInWeaponSet = !((swapSlot && build.activeWeaponSet === 1) || (mainSlot && build.activeWeaponSet === 2) ||
-      (group.weaponSets && !group.weaponSets.includes(build.activeWeaponSet)));
+    const slotSet = getWeaponSetForSlot(group.slot);
+    const activeInWeaponSet = isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game) &&
+      (!group.weaponSets || group.weaponSets.includes(build.activeWeaponSet));
     const enabled = group.enabled && gem.enabled;
     const active = specialKey === 'fallingthunder' ? resolveEffectiveSkillPart(gem, group) === 2 : enabled &&
       (specialKey !== 'chargedstaff' || (build.config.usePowerCharges && build.config.powerCharges > 0)) &&
@@ -60,7 +60,7 @@ export function buildSpiritSkillRows(build: Build, calc?: CalcOutput | null): Sp
     return [{ groupId: group.id, instanceId: gem.instanceId, gemId: gem.gemId,
       skillName: def?.name ?? exact?.skillName ?? { en: gem.nameSpec || gem.gemId, zh: gem.nameSpec || gem.gemId },
       enabled, active, baseFlat, count, supportSpirit, estimatedSpirit, specialKey, isSpiritSkill: Boolean(spiritSkill || exact),
-      weaponSet: swapSlot ? 2 : mainSlot ? 1 : group.weaponSets?.[0] ?? build.activeWeaponSet,
+      weaponSet: slotSet ?? group.weaponSets?.[0] ?? build.activeWeaponSet,
       activeInWeaponSet: exact?.activeInWeaponSet ?? activeInWeaponSet,
       inactiveReason: exact ? exact.inactiveReason : activeInWeaponSet ? undefined : 'inactive_weapon_set',
       reserved: enabled ? exact?.reserved ?? (activeInWeaponSet ? estimatedSpirit : 0) : 0,
@@ -71,7 +71,7 @@ export function buildSpiritSkillRows(build: Build, calc?: CalcOutput | null): Sp
 
 export function spiritSkillStatus(row: SpiritSkillRow, locale: Locale): string {
   const spirit = uiText(locale, '精魂', 'Spirit', '精魂');
-  if (row.inactiveReason === 'inactive_weapon_set') return `0 ${spirit} · ${uiText(locale, '武器组', 'Set', '武器組')} ${row.weaponSet === 2 ? 'II' : 'I'}`;
+  if (row.inactiveReason === 'inactive_weapon_set') return `0 ${spirit} · ${uiText(locale, '武器组', 'Set', '武器組')} ${getWeaponSetRomanLabel(row.weaponSet)}`;
   if (row.inactiveReason === 'weapon_requirement') return `0 ${spirit} · ${uiText(locale, '武器不满足', 'Weapon Req', '武器不滿足')}`;
   if (!row.active) return uiText(locale, `未开启 (${row.estimatedSpirit} ${spirit})`, `Off (${row.estimatedSpirit} ${spirit})`, `未開啟 (${row.estimatedSpirit} ${spirit})`);
   return `${row.reserved} ${spirit}`;
@@ -226,7 +226,7 @@ export function martialArtistControls(build: Build) {
   const isMartialArtist = build.ascendancyId === 'Martial Artist';
   const mountainMod = /Allocates Way of the Mountain|分配\s*高山之道|配置\s*高山之道|100% Surpassing chance per enemy Power to gain Mountain's Teachings|获得一层山之教诲/i;
   const mountainReady = [build.tree.allocatedNodeIds, build.tree.weaponSet1NodeIds,
-    build.tree.weaponSet2NodeIds].some(nodes => nodes.includes(51546)) ||
+    build.tree.weaponSet2NodeIds, build.tree.weaponSet3NodeIds ?? []].some(nodes => nodes.includes(51546)) ||
     mountainMod.test(cfg.customMods) || Object.values(build.equipped).some(id => {
       const item = id ? build.items[id] : undefined;
       return item ? [...item.implicits, ...item.explicits].some(mod => mountainMod.test(mod)) : false;

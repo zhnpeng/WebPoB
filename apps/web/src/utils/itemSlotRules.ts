@@ -1,4 +1,4 @@
-import { getCleanItemModLines, type Build, type EquipmentSlotId, type Item, type Locale, type PassiveNode } from '@webpob/core';
+import { isOffHandWeaponSlot, getWeaponSetNodeIds, getWeaponSetForSlot, getWeaponSlotsForSet, isSlotActiveForWeaponSet, POE2_WEAPON_SET_3_SLOTS, getCleanItemModLines, type Build, type EquipmentSlotId, type Item, type Locale, type PassiveNode } from '@webpob/core';
 import { getRuleset, getTreeForGame } from '@webpob/data';
 import { normalizeStatLineToPoe2En, uiText } from '@webpob/i18n';
 
@@ -20,16 +20,8 @@ function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlotId; it
   const result: Array<{ slot: EquipmentSlotId; item: Item }> = [];
   const ruleset = getRuleset(build.game);
 
-  for (const slot of ruleset.equipmentSlots) {
-    if (build.game === 'poe2') {
-      if (build.activeWeaponSet === 1 && (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap')) {
-        continue;
-      }
-      if (build.activeWeaponSet === 2 && (slot === 'Weapon 1' || slot === 'Weapon 2')) {
-        const hasSwap = Boolean(build.equipped['Weapon 1 Swap'] || build.equipped['Weapon 2 Swap']);
-        if (hasSwap) continue;
-      }
-    }
+  for (const slot of new Set([...ruleset.equipmentSlots, ...(build.game === 'poe2' ? POE2_WEAPON_SET_3_SLOTS : [])])) {
+    if (build.game === 'poe2' && !isSlotActiveForWeaponSet(slot, build.activeWeaponSet)) continue;
 
     const itemId = build.equipped[slot];
     if (!itemId) continue;
@@ -63,7 +55,7 @@ export function canWieldTwoHandedMartialInOneHand(
       const out: PassiveNode[] = [];
       const seen = new Set<number>();
       const activeSetNodes =
-        build.activeWeaponSet === 2 ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds;
+        getWeaponSetNodeIds(build.tree, build.activeWeaponSet);
       for (const id of [...build.tree.allocatedNodeIds, ...activeSetNodes]) {
         if (seen.has(id)) continue;
         seen.add(id);
@@ -122,13 +114,13 @@ export function hasCantUseBodyArmour(build: Build): boolean {
 export function validatePoe2OffHandSlot(
   build: Build,
   item: Item,
-  slot: 'Weapon 2' | 'Weapon 2 Swap',
+  slot: EquipmentSlotId,
   locale: Locale = 'en',
   allocatedNodes?: PassiveNode[],
 ): { valid: boolean; reason?: string } {
-  if (build.game !== 'poe2') return { valid: true };
+  if (build.game !== 'poe2' || !isOffHandWeaponSlot(slot)) return { valid: true };
   const tree = allocatedNodes ? undefined : getTreeForGame(build.game, build.tree.treeVersion);
-  const weaponSetNodes = slot === 'Weapon 2 Swap' ? build.tree.weaponSet2NodeIds : build.tree.weaponSet1NodeIds;
+  const weaponSetNodes = getWeaponSetNodeIds(build.tree, getWeaponSetForSlot(slot) ?? 1);
   const nodes = allocatedNodes ?? [...new Set([...build.tree.allocatedNodeIds, ...weaponSetNodes])]
     .flatMap(id => tree?.nodes[id] ? [tree.nodes[id]!] : []);
   const customModLines = (build.config.customMods ?? '')
@@ -138,7 +130,7 @@ export function validatePoe2OffHandSlot(
   const hasPermission = (name: string, modifier: RegExp): boolean =>
     nodes.some(node => node.name.en.trim().toLowerCase() === name || node.stats.some(line => modifier.test(line))) ||
     customModLines.some(line => modifier.test(line));
-  const mainSlot = slot === 'Weapon 2 Swap' ? 'Weapon 1 Swap' : 'Weapon 1';
+  const mainSlot = getWeaponSlotsForSet(getWeaponSetForSlot(slot) ?? 1).main;
   const main = build.items[build.equipped[mainSlot] ?? ''];
   const mainType = main?.weaponStats?.weaponType;
   const mainIsBow = mainType === 'Bow' || (!mainType && /\bbow\b/i.test(main?.baseName ?? ''));
@@ -162,7 +154,7 @@ export function validatePoe2OffHandSlot(
     hasPermission('instruments of power', /You can equip a Focus while wielding a Staff/i)) return { valid: true };
   if (mainType === 'Talisman' && /\bsceptre\b/i.test(item.baseName) && item.rarity !== 'UNIQUE' &&
     hasPermission('lord of the wilds', /You can equip a non-Unique Sceptre while wielding a Talisman/i)) return { valid: true };
-  const canWield2H = canWieldTwoHandedMartialInOneHand(build, nodes);
+  const canWield2H = canWieldTwoHandedMartialInOneHand({ ...build, activeWeaponSet: getWeaponSetForSlot(slot) ?? 1 }, nodes);
   const valid = !offIsQuiver &&
     (!main?.weaponStats || canWieldWeaponInOneHand(main.weaponStats, canWield2H)) &&
     (!item.weaponStats || canWieldWeaponInOneHand(item.weaponStats, canWield2H));

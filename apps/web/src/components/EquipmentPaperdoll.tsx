@@ -1,3 +1,4 @@
+import { POE2_WEAPON_SET_3_SLOTS, getWeaponSlotsForSet, getWeaponSetRomanLabel, hasThirdWeaponSetState } from '@webpob/core';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { getDisplayItemModEntries, type EquipmentSlotId, type GameId, type Item, type Locale } from '@webpob/core';
@@ -8,7 +9,7 @@ import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { formatItemCatalystQualityLine } from '../utils/rareWorkbench';
 import { ItemIcon } from './ItemIcon';
 
-const standardSlots = new Set<EquipmentSlotId>(['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Belt']);
+const standardSlots = new Set<EquipmentSlotId>(['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Belt']);
 export const POE1_WICKERMAN_SLOTS: readonly EquipmentSlotId[] = ['Head', 'Body', 'Arm', 'Leg'];
 export function isPoe1WickermanActive(build: EquipmentPaperdollProps['build']): boolean {
   return build.game === 'poe1' && (/3_30/.test(build.tree.treeVersion || '3_30') || POE1_WICKERMAN_SLOTS.some(slot => Boolean(build.equipped[slot])));
@@ -148,10 +149,8 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
   const [expanded, setExpanded] = useState(true);
   const [hover, setHover] = useState<HoverItem | null>(null);
   useEffect(() => { setHover(null); }, [build, locale, expanded]);
-  const hasSwap = equipmentSlots.some(slot => slot.endsWith(' Swap'));
-  const useSwap = hasSwap && build.activeWeaponSet === 2;
-  const mainWeaponSlot = useSwap ? 'Weapon 1 Swap' : 'Weapon 1';
-  const offWeaponSlot = useSwap ? 'Weapon 2 Swap' : 'Weapon 2';
+  const hasSwap = hasThirdWeaponSetState(build) || equipmentSlots.some(slot => slot.endsWith(' Swap'));
+  const { main: mainWeaponSlot, off: offWeaponSlot } = getWeaponSlotsForSet(build.game === 'poe2' || hasSwap ? build.activeWeaponSet : 1);
   const itemAt = (slot: EquipmentSlotId) => build.items[build.equipped[slot] ?? ''];
   const mainWeapon = itemAt(mainWeaponSlot);
   const mainWeaponTwoHanded = Boolean(
@@ -161,7 +160,7 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
   const supplies = equipmentSlots.filter(slot => /^(Flask|Charm) /.test(slot));
   const wickermanActive = isPoe1WickermanActive(build);
   const extras = equipmentSlots.filter(slot => !standardSlots.has(slot) && !supplies.includes(slot) && !POE1_WICKERMAN_SLOTS.includes(slot));
-  const availableSlots = [...new Set([...equipmentSlots.filter(slot => !POE1_WICKERMAN_SLOTS.includes(slot)), ...(wickermanActive ? POE1_WICKERMAN_SLOTS : [])])];
+  const availableSlots = [...new Set([...equipmentSlots.filter(slot => !POE1_WICKERMAN_SLOTS.includes(slot)), ...(hasThirdWeaponSetState(build) ? POE2_WEAPON_SET_3_SLOTS : []), ...(wickermanActive ? POE1_WICKERMAN_SLOTS : [])])];
   const visibleSlots = availableSlots.filter(slot => !slot.startsWith('Weapon ') || slot === mainWeaponSlot || slot === offWeaponSlot);
   const count = visibleSlots.filter(slot => itemAt(slot)).length;
   const enter = (event: MouseEvent<HTMLElement>, item?: Item) => {
@@ -208,9 +207,9 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
     <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5">
       <h3 className="min-w-0 flex-1 text-xs font-semibold text-zinc-200">{uiText(locale, '装备', 'Equipment', '裝備')} <span className="font-normal text-zinc-500">{count}/{visibleSlots.length}</span></h3>
       {hasSwap && <div className="flex shrink-0 gap-0.5" aria-label={uiText(locale, '武器组', 'Weapon set', '武器組')}>
-        {([1, 2] as const).map(set => <button key={set} type="button" data-testid={`paperdoll-weapon-set-${set}`} aria-pressed={build.activeWeaponSet === set}
-          aria-label={`${uiText(locale, '武器组', 'Weapon set', '武器組')} ${set === 1 ? 'I' : 'II'}`} onClick={() => { setHover(null); onSwitchWeaponSet?.(set); }} disabled={!onSwitchWeaponSet}
-          className={`h-6 min-w-6 rounded border px-1 text-[10px] ${build.activeWeaponSet === set ? 'border-amber-500/60 bg-amber-950/40 text-amber-300' : 'border-[#252c40] text-zinc-500'}`}>{set === 1 ? 'I' : 'II'}</button>)}
+        {(hasThirdWeaponSetState(build) ? [1, 2, 3] as const : [1, 2] as const).map(set => <button key={set} type="button" data-testid={`paperdoll-weapon-set-${set}`} aria-pressed={build.activeWeaponSet === set}
+          aria-label={`${uiText(locale, '武器组', 'Weapon set', '武器組')} ${getWeaponSetRomanLabel(set)}`} onClick={() => { setHover(null); onSwitchWeaponSet?.(set); }} disabled={!onSwitchWeaponSet}
+          className={`h-6 min-w-6 rounded border px-1 text-[10px] ${build.activeWeaponSet === set ? set === 3 ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40' : set === 2 ? 'bg-fuchsia-500/25 text-fuchsia-200 border-fuchsia-400/40' : 'bg-cyan-500/25 text-cyan-200 border-cyan-400/40' : 'border-[#252c40] text-zinc-500'}`}>{getWeaponSetRomanLabel(set)}</button>)}
       </div>}
       <button type="button" data-testid="paperdoll-collapse-toggle" aria-expanded={expanded} aria-label={expanded ? uiText(locale, '收起装备', 'Collapse equipment', '收起裝備') : uiText(locale, '展开装备', 'Expand equipment', '展開裝備')}
         onClick={() => { setHover(null); setExpanded(value => !value); }} className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-[#1a2132]">

@@ -1,3 +1,4 @@
+import { getWeaponSetNodeIds, isSlotActiveForWeaponSet } from '@webpob/core';
 import type { Build, ClusterJewelSize, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { localizeText, uiText } from '@webpob/i18n';
 
@@ -95,12 +96,8 @@ function isPoe2ZarokhGiftActiveInBuild(
   activeNodeSet: ReadonlySet<number>,
 ): boolean {
   if (activeNodeSet.has(11184)) return true;
-  const inactiveSlots =
-    build.activeWeaponSet === 2
-      ? new Set(['Weapon 1', 'Weapon 2'])
-      : new Set(['Weapon 1 Swap', 'Weapon 2 Swap']);
   for (const [slot, itemId] of Object.entries(build.equipped ?? {})) {
-    if (!itemId || inactiveSlots.has(slot)) continue;
+    if (!itemId || !isSlotActiveForWeaponSet(slot, build.activeWeaponSet)) continue;
     if (itemGrantsPoe2ZarokhGift(build.items[itemId])) return true;
   }
   const socketed = build.tree.socketedJewels ?? {};
@@ -115,7 +112,7 @@ function isPoe2ZarokhGiftActiveInBuild(
 
 /**
  * Returns the ordered list of allocated or occupied PoE 2 passive tree jewel sockets
- * (respecting active Weapon Set 1/2 passive allocations, EN / `zh-CN` / `zh-TW`).
+ * (respecting active Weapon Set I/II/III passive allocations, EN / `zh-CN` / `zh-TW`).
  */
 export function listPoe2JewelSocketEntries(
   build: Build,
@@ -125,9 +122,7 @@ export function listPoe2JewelSocketEntries(
   const socketed = build.tree.socketedJewels ?? {};
   const activeNodeSet = new Set<number>([
     ...build.tree.allocatedNodeIds,
-    ...(build.activeWeaponSet === 2
-      ? build.tree.weaponSet2NodeIds
-      : build.tree.weaponSet1NodeIds),
+    ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet),
   ]);
   const zarokhActive = isPoe2ZarokhGiftActiveInBuild(build, tree, activeNodeSet);
 

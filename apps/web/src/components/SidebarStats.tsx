@@ -553,6 +553,12 @@ export function SidebarStats() {
               <span className={poe2Points.isWeaponSet2OverCap ? 'text-rose-300 font-semibold' : 'text-fuchsia-300/90'}>
                 II:{poe2Points.weaponSet2Used}/{poe2Points.weaponSetBudget}
               </span>
+              {(poe2Points.hasThirdWeaponSet || poe2Points.weaponSet3Used > 0) && <>
+                <span className="text-zinc-500"> / </span>
+                <span className={poe2Points.isWeaponSet3OverCap ? 'text-rose-300 font-semibold' : 'text-emerald-300/90'}>
+                  III:{poe2Points.weaponSet3Used}/{poe2Points.weaponSetBudget}
+                </span>
+              </>}
               )
             </span>
             <span

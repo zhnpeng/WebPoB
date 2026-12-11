@@ -303,3 +303,19 @@ describe('ItemIcon synchronous hydration and graceful failures', () => {
     expect(html).toContain('opacity-85');
   });
 });
+
+describe('native Set III paperdoll isolation', () => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders empty Set III without borrowing Set II artwork in %s', locale => {
+    const props = scenario('poe2', locale);
+    props.build.activeWeaponSet = 3;
+    const html = renderToStaticMarkup(createElement(EquipmentPaperdoll, props));
+    expect(buttonMarkup(html, 'paperdoll-weapon-set-3')).toContain('aria-pressed="true"');
+    expect(buttonMarkup(html, 'paperdoll-slot-Weapon 1 Set 3')).toContain('data-icon-state="empty"');
+    expect(buttonMarkup(html, 'paperdoll-slot-Weapon 2 Set 3')).toContain('data-icon-state="empty"');
+    expect(html).not.toContain('data-testid="paperdoll-slot-Weapon 1 Swap"');
+    expect(html).not.toContain('data-testid="paperdoll-slot-Weapon 1"');
+    props.build.equipped['Weapon 1 Set 3'] = props.build.equipped['Weapon 1 Swap'];
+    const equipped = renderToStaticMarkup(createElement(EquipmentPaperdoll, props));
+    expect(buttonMarkup(equipped, 'paperdoll-slot-Weapon 2 Set 3')).toContain('opacity-30 grayscale');
+  });
+});
