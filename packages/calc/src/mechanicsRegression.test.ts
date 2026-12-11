@@ -11748,5 +11748,63 @@ Implicits: 2
         expect.objectContaining({ source: 'Trigger Rate: Cast on Critical Strike', type: 'OVERRIDE', value: '0.00 /s' }),
       ]);
     });
+
+    it('PoE 2 1.0 Arcane Archery supports multiline text and multiplicative 50% less Wand bonus scaling with truncation', () => {
+      const parsed = parseModLines(
+        ['You can equip a Wand while wielding a Bow\n50% less bonuses gained from Equipped Wand'],
+        'Synthetic Arcane Archery',
+        { game: 'poe2' },
+      );
+      expect(parsed).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: 'ArcaneArchery', type: 'FLAG', value: true }),
+          expect.objectContaining({ name: 'EffectOfBonusesFromWand', type: 'MORE', value: -50 }),
+        ]),
+      );
+
+      const base = createEmptyBuild('poe2');
+      base.level = 80;
+      base.tree.allocatedNodeIds = [];
+      base.items = {
+        bow: {
+          id: 'bow',
+          name: 'Test Bow',
+          baseName: 'Crude Bow',
+          rarity: 'NORMAL',
+          slotType: 'Weapon 1',
+          quality: 0,
+          implicits: [],
+          explicits: [],
+          weaponStats: { weaponType: 'Bow', twoHanded: true, physicalMin: 10, physicalMax: 20, attacksPerSecond: 1, critChance: 5 },
+        },
+        wand: {
+          id: 'wand',
+          name: 'Test Wand',
+          baseName: 'Withered Wand',
+          rarity: 'RARE',
+          slotType: 'Weapon 2',
+          quality: 0,
+          implicits: [],
+          explicits: ['+41 to maximum Life', '+3 to Level of all Spell Skills'],
+          weaponStats: { weaponType: 'Wand', twoHanded: false, physicalMin: 1, physicalMax: 2, attacksPerSecond: 1, critChance: 5 },
+        },
+      };
+      base.equipped = { 'Weapon 1': 'bow', 'Weapon 2': 'wand' };
+      const withoutKeystone = runCalcSetup(base);
+      const withKeystone = runCalcSetup({
+        ...base,
+        config: {
+          ...base.config,
+          customMods: 'You can equip a Wand while wielding a Bow\n50% less bonuses gained from Equipped Wand',
+        },
+      });
+      // Without Arcane Archery, off-hand Wand is ignored while wielding a Bow.
+      expect(withoutKeystone.db.getEvalContext().conditions.UsingWand).toBeFalsy();
+      expect(withKeystone.db.getEvalContext().conditions.UsingBow).toBe(true);
+      expect(withKeystone.db.getEvalContext().conditions.UsingWand).toBe(true);
+      // 50% less with upstream ScaleAddMod truncation: +41 Life -> +20, +3 Spell Skill Levels -> +1.
+      expect(withKeystone.db.sum('BASE', 'Life') - withoutKeystone.db.sum('BASE', 'Life')).toBe(20);
+      expect(withKeystone.db.sum('BASE', 'GemLevel:spell')).toBe(1);
+    });
   });
 });
