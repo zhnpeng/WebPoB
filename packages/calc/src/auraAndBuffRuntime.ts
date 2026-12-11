@@ -11,6 +11,7 @@ import {
   type Item,
   type Mod,
   type SkillGroup,
+  type WeaponSetId,
 } from '@webpob/core';
 import { getGemById, getPoe2RunesData, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
 import {
@@ -609,8 +610,9 @@ export function resolveConfiguredSigilOfPowerStages(
  */
 export function resolvePoe2SkillGroupSourceWeaponSet(
   group: SkillGroup,
-  activeWeaponSet: 1 | 2,
-): 1 | 2 {
+  activeWeaponSet: WeaponSetId,
+): WeaponSetId {
+  if (group.slot === 'Weapon 1 Set 3' || group.slot === 'Weapon 2 Set 3') return 3;
   if (group.slot === 'Weapon 1 Swap' || group.slot === 'Weapon 2 Swap') return 2;
   if (group.slot === 'Weapon 1' || group.slot === 'Weapon 2') return 1;
   if (
@@ -643,7 +645,7 @@ function isGemLevelOrQualityMod(mod: Mod): boolean {
 export function buildInactiveWeaponSetGemBonusDb(
   build: Build,
   playerDb: ModDB,
-  sourceWeaponSet: 1 | 2,
+  sourceWeaponSet: WeaponSetId,
 ): ModDB {
   if (sourceWeaponSet === build.activeWeaponSet) {
     return playerDb;
@@ -1159,8 +1161,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   }
   const configuredSigilStages = resolveConfiguredSigilOfPowerStages(build.config.rawInputs);
   const explicitSigilZeroBuild = configuredSigilStages === 0;
-  const inactiveWeaponSetGemBonusCache = new Map<1 | 2, ModDB>();
-  const getInactiveWeaponSetGemBonusDb = (sourceWeaponSet: 1 | 2): ModDB => {
+  const inactiveWeaponSetGemBonusCache = new Map<WeaponSetId, ModDB>();
+  const getInactiveWeaponSetGemBonusDb = (sourceWeaponSet: WeaponSetId): ModDB => {
     if (sourceWeaponSet === build.activeWeaponSet) return playerDb;
     let cached = inactiveWeaponSetGemBonusCache.get(sourceWeaponSet);
     if (!cached) {

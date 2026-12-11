@@ -1,4 +1,10 @@
-import type { Build, PassiveTreeData } from '@webpob/core';
+import {
+  ADDITIONAL_WEAPON_SET_MOD_RE,
+  hasThirdWeaponSetState,
+  type Build,
+  type PassiveTreeData,
+  type WeaponSetId,
+} from '@webpob/core';
 import {
   getAscendancyStartNodeId,
   getSelectedPassiveVariantEffect,
@@ -40,14 +46,18 @@ export interface Poe2PassivePointSummary {
   maxEndgameTotal: number;
   weaponSet1Used: number;
   weaponSet2Used: number;
+  weaponSet3Used: number;
+  hasThirdWeaponSet: boolean;
   weaponSetBudget: number;
   ascendancyUsed: number;
   ascendancyBudget: number;
   requiredLevel: number;
-  spareWeaponSet: { set: 1 | 2; count: number } | null;
+  spareWeaponSet: { set: WeaponSetId; count: number } | null;
+  spareWeaponSets: Array<{ set: WeaponSetId; count: number }>;
   isNormalOverCap: boolean;
   isWeaponSet1OverCap: boolean;
   isWeaponSet2OverCap: boolean;
+  isWeaponSet3OverCap: boolean;
   isAscendancyOverCap: boolean;
   isAnyOverCap: boolean;
 }
@@ -152,8 +162,28 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
     allActiveNodeIds.add(id);
   }
 
+  const weaponSet3Set = new Set<number>();
+  for (const rawId of build.tree.weaponSet3NodeIds ?? []) {
+    const id = resolveCanonicalPassiveNodeId(tree, rawId);
+    const node = tree.nodes[id];
+    if (
+      !node ||
+      id === startNodeId ||
+      id === ascStartNodeId ||
+      node.kind === 'start' ||
+      node.isClassOptionShadow ||
+      node.ascendancyId ||
+      sharedNormalSet.has(id)
+    ) {
+      continue;
+    }
+    weaponSet3Set.add(id);
+    allActiveNodeIds.add(id);
+  }
+
   let extraPassivePoints = 0;
   let extraWeaponSetPoints = 0;
+  let hasAdditionalWeaponSetMod = false;
 
   for (const id of allActiveNodeIds) {
     const rawNode = tree.nodes[id];
@@ -164,6 +194,10 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
       for (const line of rawLine.split(/\r?\n/)) {
         const trimmed = line.trim();
         if (!trimmed) continue;
+        if (ADDITIONAL_WEAPON_SET_MOD_RE.test(trimmed)) {
+          hasAdditionalWeaponSetMod = true;
+          continue;
+        }
         const extraPassiveMatch = trimmed.match(EXTRA_PASSIVE_POINTS_RE);
         if (extraPassiveMatch) {
           extraPassivePoints += Number(extraPassiveMatch[1]);
@@ -180,7 +214,9 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
   const sharedUsed = sharedNormalSet.size;
   const weaponSet1Used = weaponSet1Set.size;
   const weaponSet2Used = weaponSet2Set.size;
-  const normalUsed = sharedUsed + Math.max(weaponSet1Used, weaponSet2Used);
+  const weaponSet3Used = weaponSet3Set.size;
+  const hasThirdWeaponSet = hasThirdWeaponSetState(build, hasAdditionalWeaponSetMod);
+  const normalUsed = sharedUsed + Math.max(weaponSet1Used, weaponSet2Used, weaponSet3Used);
   const ascendancyUsed = ascendancySet.size;
 
   const totalBudget = levelPoints + questPoints + extraPassivePoints;
@@ -192,17 +228,37 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
   const isNormalOverCap = normalUsed > totalBudget;
   const isWeaponSet1OverCap = weaponSet1Used > weaponSetBudget;
   const isWeaponSet2OverCap = weaponSet2Used > weaponSetBudget;
+  const isWeaponSet3OverCap = weaponSet3Used > weaponSetBudget;
   const isAscendancyOverCap = ascendancyUsed > ascendancyBudget;
   const isAnyOverCap =
-    isNormalOverCap || isWeaponSet1OverCap || isWeaponSet2OverCap || isAscendancyOverCap;
+    isNormalOverCap ||
+    isWeaponSet1OverCap ||
+    isWeaponSet2OverCap ||
+    isWeaponSet3OverCap ||
+    isAscendancyOverCap;
 
-  const spareWeaponSet: { set: 1 | 2; count: number } | null =
-    !isWeaponSet1OverCap && !isWeaponSet2OverCap && weaponSet1Used !== weaponSet2Used
-      ? {
-          set: weaponSet1Used < weaponSet2Used ? 1 : 2,
-          count: Math.abs(weaponSet2Used - weaponSet1Used),
-        }
-      : null;
+  const activeSetCount = hasThirdWeaponSet || weaponSet3Used > 0 ? 3 : 2;
+  const usedBySet: Record<WeaponSetId, number> = {
+    1: weaponSet1Used,
+    2: weaponSet2Used,
+    3: weaponSet3Used,
+  };
+  const anyWsOverCap =
+    isWeaponSet1OverCap || isWeaponSet2OverCap || (activeSetCount === 3 && isWeaponSet3OverCap);
+  const maxActiveWsUsed =
+    activeSetCount === 3
+      ? Math.max(weaponSet1Used, weaponSet2Used, weaponSet3Used)
+      : Math.max(weaponSet1Used, weaponSet2Used);
+  const spareWeaponSets: Array<{ set: WeaponSetId; count: number }> = [];
+  if (!anyWsOverCap && maxActiveWsUsed > 0) {
+    for (const setId of activeSetCount === 3 ? ([1, 2, 3] as const) : ([1, 2] as const)) {
+      const diff = maxActiveWsUsed - usedBySet[setId];
+      if (diff > 0) {
+        spareWeaponSets.push({ set: setId, count: diff });
+      }
+    }
+  }
+  const spareWeaponSet = spareWeaponSets[0] ?? null;
 
   return {
     level,
@@ -216,14 +272,18 @@ export function computePoe2PassivePoints(build: Build, tree: PassiveTreeData): P
     maxEndgameTotal,
     weaponSet1Used,
     weaponSet2Used,
+    weaponSet3Used,
+    hasThirdWeaponSet,
     weaponSetBudget,
     ascendancyUsed,
     ascendancyBudget,
     requiredLevel,
     spareWeaponSet,
+    spareWeaponSets,
     isNormalOverCap,
     isWeaponSet1OverCap,
     isWeaponSet2OverCap,
+    isWeaponSet3OverCap,
     isAscendancyOverCap,
     isAnyOverCap,
   };

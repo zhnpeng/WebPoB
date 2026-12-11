@@ -7,6 +7,7 @@ import {
   type GemInstance,
   type SkillGroup,
   type WeaponBaseStats,
+  type WeaponSetId,
   DAMAGE_TYPES,
   KeywordFlag,
   ModFlag,
@@ -287,7 +288,7 @@ export interface MinionPerEntityOffence {
 
 /** Mirrors the upstream active-skill list: an unconfigured Spectre creates no actor. */
 export function hasConfiguredPoe2Companion(
-  groups: readonly SkillGroup[], activeWeaponSet: 1 | 2, lookup: (id: string) => GemDefinition | undefined,
+  groups: readonly SkillGroup[], activeWeaponSet: WeaponSetId, lookup: (id: string) => GemDefinition | undefined,
 ): boolean {
   return groups.some((group) => group.enabled &&
     (!group.weaponSets?.length || group.weaponSets.includes(activeWeaponSet)) && group.gems.some((gem) => {
@@ -301,7 +302,7 @@ export function hasConfiguredPoe2Companion(
 }
 
 export function resolvePoe2PersistentMinionTypes(
-  groups: SkillGroup[], activeWeaponSet: 1 | 2, lookup: (id: string) => GemDefinition | undefined,
+  groups: SkillGroup[], activeWeaponSet: WeaponSetId, lookup: (id: string) => GemDefinition | undefined,
 ): number {
   return new Set(groups.filter(group => group.enabled &&
     (!group.weaponSets?.length || group.weaponSets.includes(activeWeaponSet)))

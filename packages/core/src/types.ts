@@ -23,7 +23,7 @@ export type AttributeType = 'Str' | 'Dex' | 'Int';
 
 export type ItemRarity = 'NORMAL' | 'MAGIC' | 'RARE' | 'UNIQUE';
 
-export type WeaponSetId = 1 | 2;
+export type WeaponSetId = 1 | 2 | 3;
 
 /**
  * Equipment slot identifiers covering both PoE 1 and PoE 2.
@@ -34,6 +34,8 @@ export type EquipmentSlotId =
   | 'Weapon 2'
   | 'Weapon 1 Swap'
   | 'Weapon 2 Swap'
+  | 'Weapon 1 Set 3'
+  | 'Weapon 2 Set 3'
   | 'Helmet'
   | 'Body Armour'
   | 'Gloves'
@@ -655,6 +657,8 @@ export interface TreeSpec {
   weaponSet1NodeIds: number[];
   /** PoE 2: Weapon Set 2 exclusive passive node IDs. */
   weaponSet2NodeIds: number[];
+  /** PoE 2: Weapon Set 3 exclusive passive node IDs (e.g. Master at Arms Manifold Master). */
+  weaponSet3NodeIds?: number[];
   /** Selected mastery effects: nodeId -> effectId/stat line. */
   masteryEffects: Record<number, string>;
   /** Passive tree jewel sockets: jewelNodeId -> itemId in `build.items`. */
@@ -667,7 +671,7 @@ export interface TreeSpec {
   nodeOverrides?: Record<number, { name?: string; stats: string[] }>;
   /** PoE 1: Optional per-spec Bloodline / Secondary Ascendancy key (e.g. `bloodline_aul`). */
   secondaryAscendancyId?: string;
-  /** Optional ordered primary passive allocation sequence (shared + PoE 2 WS1/WS2 + PoE 1 cluster nodes, excluding start/ascendancy nodes). */
+  /** Optional ordered primary passive allocation sequence (shared + PoE 2 WS1/WS2/WS3 + PoE 1 cluster nodes, excluding start/ascendancy nodes). */
   allocationOrder?: number[];
   /** Optional ordered Ascendancy passive allocation sequence (primary A1..A4 & PoE 1 Bloodline B1..B4, excluding ascendancy start nodes). */
   ascendancyAllocationOrder?: number[];
@@ -678,7 +682,7 @@ export interface ItemSetSpec {
   title: string;
   /** Active weapon set supported by the runtime for this loadout. */
   weaponSet?: WeaponSetId;
-  /** Imported weapon set beyond runtime support; clear when switching to Set 1 or 2. */
+  /** Imported weapon set beyond runtime support (`> 3`); clear when switching to Set 1, 2, or 3. */
   rawWeaponSet?: number;
   equipped: Partial<Record<EquipmentSlotId, string>>;
   activeFlaskSlots?: Partial<Record<EquipmentSlotId, boolean>>;
@@ -1055,6 +1059,7 @@ export interface CalcOutput {
   ascendancyPoints?: number;
   weaponSet1Points: number;
   weaponSet2Points: number;
+  weaponSet3Points?: number;
   warnings: Array<{ code: string; message: LocalizedText }>;
   coverage?: ModParseCoverage;
 }

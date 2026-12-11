@@ -1,13 +1,13 @@
 import type { PassiveTreeData, TreeSpec } from './types.js';
 
-export type AllocationOrderBadgeKind = 'shared' | 'set1' | 'set2' | 'asc' | 'bloodline';
+export type AllocationOrderBadgeKind = 'shared' | 'set1' | 'set2' | 'set3' | 'asc' | 'bloodline';
 
 export interface AllocationOrderBadge {
   /** 1-based step number within its sequence (primary: 1..N; primary Ascendancy: 1..N; Bloodline: 1..N). */
   step: number;
   /** Display label rendered on canvas & tooltip (e.g. "12", "A2", "B1"). */
   label: string;
-  /** Visual category used to color-code Shared vs WS1 vs WS2 vs Ascendancy vs Bloodline badges. */
+  /** Visual category used to color-code Shared vs WS1 vs WS2 vs WS3 vs Ascendancy vs Bloodline badges. */
   kind: AllocationOrderBadgeKind;
 }
 
@@ -18,6 +18,7 @@ export interface ReconcileSpecAllocationOrderInput {
     | 'allocatedNodeIds'
     | 'weaponSet1NodeIds'
     | 'weaponSet2NodeIds'
+    | 'weaponSet3NodeIds'
     | 'clusterNodeIds'
     | 'allocationOrder'
     | 'ascendancyAllocationOrder'
@@ -35,7 +36,7 @@ export interface ReconcileSpecAllocationOrderResult {
   ascendancyAllocationOrder: number[];
 }
 
-type PrimaryNodeLane = 'shared' | 'set1' | 'set2' | 'cluster';
+type PrimaryNodeLane = 'shared' | 'set1' | 'set2' | 'set3' | 'cluster';
 
 function isBloodlineAscId(ascendancyId: string | undefined): boolean {
   return Boolean(ascendancyId && /^bloodline_/i.test(ascendancyId));
@@ -261,6 +262,7 @@ export function reconcileSpecAllocationOrder(
   for (const id of spec.allocatedNodeIds) registerPrimary(id, 'shared');
   for (const id of spec.weaponSet1NodeIds) registerPrimary(id, 'set1');
   for (const id of spec.weaponSet2NodeIds) registerPrimary(id, 'set2');
+  for (const id of spec.weaponSet3NodeIds ?? []) registerPrimary(id, 'set3');
   for (const id of spec.clusterNodeIds ?? []) registerPrimary(id, 'cluster');
 
   const canonicalPrevPrimary = spec.allocationOrder?.map((id) => canonicalNodeId(tree, id));
@@ -280,6 +282,7 @@ export function reconcileSpecAllocationOrder(
     if (toLane === 'shared') return fromLane === 'shared';
     if (toLane === 'set1') return fromLane === 'shared' || fromLane === 'set1';
     if (toLane === 'set2') return fromLane === 'shared' || fromLane === 'set2';
+    if (toLane === 'set3') return fromLane === 'shared' || fromLane === 'set3';
     return true;
   };
 
@@ -371,6 +374,7 @@ export function buildAllocationOrderBadgeMap(
     | 'allocatedNodeIds'
     | 'weaponSet1NodeIds'
     | 'weaponSet2NodeIds'
+    | 'weaponSet3NodeIds'
     | 'clusterNodeIds'
     | 'allocationOrder'
     | 'ascendancyAllocationOrder'
@@ -388,6 +392,7 @@ export function buildAllocationOrderBadgeMap(
   const sharedSet = new Set(spec.allocatedNodeIds.map((id) => canonicalNodeId(tree, id)));
   const ws1Set = new Set(spec.weaponSet1NodeIds.map((id) => canonicalNodeId(tree, id)));
   const ws2Set = new Set(spec.weaponSet2NodeIds.map((id) => canonicalNodeId(tree, id)));
+  const ws3Set = new Set((spec.weaponSet3NodeIds ?? []).map((id) => canonicalNodeId(tree, id)));
 
   const badges = new Map<number, AllocationOrderBadge>();
   allocationOrder.forEach((nodeId, index) => {
@@ -398,7 +403,9 @@ export function buildAllocationOrderBadgeMap(
         ? 'set1'
         : ws2Set.has(nodeId)
           ? 'set2'
-          : 'shared';
+          : ws3Set.has(nodeId)
+            ? 'set3'
+            : 'shared';
     badges.set(nodeId, { step, label: String(step), kind });
   });
 

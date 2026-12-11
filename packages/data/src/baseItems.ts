@@ -621,8 +621,8 @@ export function getFallbackCraftTagsForSlot(slot: EquipmentSlotId, game: GameId)
   if (slot === 'Belt') return ['belt'];
   const oneHand = ['wand', 'sceptre', 'dagger', 'rune_dagger', 'claw', 'sword', 'axe', 'mace', 'one_hand_sword', 'one_hand_axe', 'one_hand_mace', 'one_hand_weapon', 'weapon'];
   if (game === 'poe2') oneHand.push('flail', 'spear');
-  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') return [...oneHand, 'shield', 'quiver', ...(game === 'poe2' ? ['focus', 'buckler'] : [])];
-  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap') return [...oneHand, 'staff', 'warstaff', 'bow', 'two_hand_weapon', 'two_hand_sword', 'two_hand_axe', 'two_hand_mace', ...(game === 'poe2' ? ['crossbow', 'talisman'] : [])];
+  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap' || slot === 'Weapon 2 Set 3') return [...oneHand, 'shield', 'quiver', ...(game === 'poe2' ? ['focus', 'buckler'] : [])];
+  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap' || slot === 'Weapon 1 Set 3') return [...oneHand, 'staff', 'warstaff', 'bow', 'two_hand_weapon', 'two_hand_sword', 'two_hand_axe', 'two_hand_mace', ...(game === 'poe2' ? ['crossbow', 'talisman'] : [])];
   return [];
 }
 
@@ -638,8 +638,8 @@ export function baseMatchesEquipmentSlot(
   const offhand = ['Shield', 'Buckler', 'Focus', 'Quiver'].includes(type ?? '') || tags.some(t => ['shield', 'buckler', 'focus', 'quiver'].includes(t));
   const weaponType = /^(?:Wand|Staff|Quarterstaff|Warstaff|Bow|Crossbow|Spear|Sceptre|Talisman|Flail|Trap|(?:One|Two) Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword|Dagger|Rune Dagger|Claw)$/.test(type ?? '');
   const weapon = !offhand && (weaponType || Boolean(entry.weapon) || tags.some(t => ['weapon', 'wand', 'staff', 'sceptre', 'warstaff'].includes(t)));
-  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap') return weapon;
-  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap') {
+  if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap' || slot === 'Weapon 1 Set 3') return weapon;
+  if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap' || slot === 'Weapon 2 Set 3') {
     if (offhand) return true;
     if (type) return /^(?:Wand|Sceptre|Dagger|Rune Dagger|Claw|Flail|Spear|Trap|One Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword)$/.test(type);
     return weapon && (entry.weapon ? !entry.weapon.twoHanded : tags.includes('one_hand_weapon') || tags.includes('wand') || tags.includes('sceptre'));

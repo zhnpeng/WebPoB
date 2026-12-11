@@ -1,4 +1,4 @@
-import type { Build, CalcOutput, GemDefinition, GemInstance, Locale, SkillGroup, SkillPartDefinition, SpiritReservationEntry } from '@webpob/core';
+import type { Build, CalcOutput, GemDefinition, GemInstance, Locale, SkillGroup, SkillPartDefinition, SpiritReservationEntry, WeaponSetId } from '@webpob/core';
 import { getGemsForGame } from '@webpob/data';
 import { canSupportActiveSkill } from '@webpob/calc';
 import { uiText } from '@webpob/i18n';
@@ -16,7 +16,7 @@ export interface SpiritSkillRow extends SpiritReservationEntry {
   active: boolean;
   estimatedSpirit: number;
   supportSpirit: number;
-  weaponSet: 1 | 2;
+  weaponSet: WeaponSetId;
   specialKey?: SpiritBuffKey;
   isSpiritSkill: boolean;
 }

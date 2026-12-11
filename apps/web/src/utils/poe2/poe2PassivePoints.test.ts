@@ -201,14 +201,18 @@ describe('poe2PassivePoints', () => {
       maxEndgameTotal: 123,
       weaponSet1Used: 0,
       weaponSet2Used: 8,
+      weaponSet3Used: 0,
+      hasThirdWeaponSet: false,
       weaponSetBudget: 24,
       ascendancyUsed: 8,
       ascendancyBudget: 8,
       requiredLevel: 91,
       spareWeaponSet: { set: 1, count: 8 },
+      spareWeaponSets: [{ set: 1, count: 8 }],
       isNormalOverCap: true,
       isWeaponSet1OverCap: false,
       isWeaponSet2OverCap: false,
+      isWeaponSet3OverCap: false,
       isAscendancyOverCap: false,
       isAnyOverCap: true,
     });
@@ -380,11 +384,46 @@ describe('poe2PassivePoints', () => {
     expect(maaBonus.extraWeaponSetPoints).toBe(6);
     expect(maaBonus.totalBudget).toBe(114);
     expect(maaBonus.maxEndgameTotal).toBe(124);
+    expect(maaBonus.hasThirdWeaponSet).toBe(true);
+    expect(maaBonus.weaponSet3Used).toBe(0);
     expect(maaBonus.weaponSetBudget).toBe(30);
     expect(maaBonus.isWeaponSet1OverCap).toBe(false);
+    expect(maaBonus.isWeaponSet3OverCap).toBe(false);
     expect(maaBonus.spareWeaponSet).toEqual({ set: 2, count: 28 });
+    expect(maaBonus.spareWeaponSets).toEqual([
+      { set: 2, count: 28 },
+      { set: 3, count: 28 },
+    ]);
 
-    // Witchhunter: Weapon Master (8272 -> +100 weapon set)
+    // Weapon Set 3 nodes contribute shared + max(ws1, ws2, ws3) and report spare Set 3 points when trailing
+    const maaThreeSets = computePoe2PassivePoints(
+      {
+        ...makePoe2Build({
+          level: 90,
+          classId: 'Duelist',
+          ascendancyId: 'Master at Arms',
+          allocatedNodeIds: [tree.classStartNodeIds.Duelist!, maaStartId, 50042, ...allNormalNodeIds.slice(0, 10)],
+          weaponSet1NodeIds: allNormalNodeIds.slice(10, 13),
+          weaponSet2NodeIds: allNormalNodeIds.slice(13, 16),
+        }),
+        tree: {
+          title: 'Default',
+          treeVersion: '1_0',
+          allocatedNodeIds: [tree.classStartNodeIds.Duelist!, maaStartId, 50042, ...allNormalNodeIds.slice(0, 10)],
+          weaponSet1NodeIds: allNormalNodeIds.slice(10, 13),
+          weaponSet2NodeIds: allNormalNodeIds.slice(13, 16),
+          weaponSet3NodeIds: allNormalNodeIds.slice(16, 17),
+          masteryEffects: {},
+        },
+      },
+      tree,
+    );
+    expect(maaThreeSets.normalUsed).toBe(13);
+    expect(maaThreeSets.weaponSet3Used).toBe(1);
+    expect(maaThreeSets.spareWeaponSet).toEqual({ set: 3, count: 2 });
+    expect(maaThreeSets.spareWeaponSets).toEqual([{ set: 3, count: 2 }]);
+
+    // Witchhunter: Weapon Master (8272 -> +100 weapon set) does not grant Set III
     const whStartId = getAscendancyStartNodeId(tree, 'Witchhunter')!;
     const whBonus = computePoe2PassivePoints(
       makePoe2Build({
@@ -396,6 +435,7 @@ describe('poe2PassivePoints', () => {
       }),
       tree,
     );
+    expect(whBonus.hasThirdWeaponSet).toBe(false);
     expect(whBonus.extraWeaponSetPoints).toBe(100);
     expect(whBonus.weaponSetBudget).toBe(124);
     expect(whBonus.isWeaponSet1OverCap).toBe(false);
