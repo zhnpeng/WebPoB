@@ -1207,9 +1207,11 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     takenNames.push(`${domType}DamageTaken`);
   }
   const takenEval = groupEnemyDb.calcStat(takenNames, flags, kwFlags);
-  const takenSources = dedupeSources(
-    takenEval.sources.filter((s) => s.type === 'INC' || s.type === 'MORE'),
-  );
+  const fbaTakenInc = domType ? (critResult.fullyBrokenArmourDamageTakenByType?.[domType] ?? 0) : 0;
+  const takenSources = dedupeSources([
+    ...takenEval.sources.filter((s) => s.type === 'INC' || s.type === 'MORE'),
+    ...(fbaTakenInc > 0 ? [{ source: 'Fully Broken Armour', type: 'INC' as ModType, value: round1(fbaTakenInc) }] : []),
+  ]);
   if (takenSources.length > 0 || domTakenInc !== 0 || domTakenMore !== 1) {
     const totalTakenPct = round1(((1 + domTakenInc / 100) * domTakenMore - 1) * 100);
     rows.push({

@@ -268,4 +268,14 @@ describe('PoE 2 Fully Broken Armour mechanisms', () => {
     expect(parsed).toEqual([expect.objectContaining({ name })]);
     expect(parseModLine(line!, 'Synthetic', { game: 'poe1' })).toEqual([]);
   });
+
+  it('attributes Fully Broken Armour INC to the Enemy Damage Taken breakdown row', () => {
+    const build = buildFor();
+    build.config.customMods = '15% increased effect of Fully Broken Armour';
+    build.config.rawInputs = { conditionEnemyArmourBroken: true };
+    const row = calculateBuild(build).breakdowns.find(r => r.category === 'offence' && r.label === 'Enemy Damage Taken');
+    expect(row).toBeDefined();
+    expect(row?.incPct).toBeCloseTo(28.8, 1);
+    expect(row?.sources).toContainEqual({ source: 'Fully Broken Armour', type: 'INC', value: 28.8 });
+  });
 });
