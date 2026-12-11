@@ -1390,3 +1390,23 @@ describe('loading real craft registry items', () => {
     ]);
   });
 });
+
+describe('PoE 2 Trap workbench filters', () => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('lists all 22 Trap bases in either weapon slot in %s', locale => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const all = data.listBaseItemsForGame('poe2');
+    for (const slot of ['Weapon 1', 'Weapon 2'] as const) {
+      const eligible = filterBasesForWorkbenchSlot(all, slot, 'poe2', '', locale, name => name);
+      const options = listBaseSubtypeOptions(eligible, slot, locale);
+      expect(options.find(option => option.key === 'trap')).toEqual({
+        key: 'trap', label: locale === 'en' ? 'Trap' : '陷阱', count: 22,
+      });
+      const traps = filterBasesForWorkbenchSlot(all, slot, 'poe2', '', locale, name => name, 'trap');
+      expect(traps).toHaveLength(22);
+      for (const base of traps) expect(base.entry.itemType).toBe('Trap');
+      for (const query of ['trap', 'tool', '陷阱工具']) {
+        expect(filterBasesForWorkbenchSlot(all, slot, 'poe2', query, locale, name => name, 'trap')).toHaveLength(22);
+      }
+    }
+  });
+});

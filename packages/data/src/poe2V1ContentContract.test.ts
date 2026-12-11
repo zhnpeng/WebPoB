@@ -7,8 +7,11 @@ import {
   baseMatchesEquipmentSlot,
   registerBaseItems,
   getBaseItemStats,
+  resolveBaseItemName,
   type CompactBaseItemsPayload,
 } from './baseItems.js';
+import type { CompactUniquesPayload } from './uniques.js';
+import { registerLocaleOverlay, applyLocaleOverlayToUniques, type LocaleOverlayPack } from './localeOverlay.js';
 import { registerGemsData, type CompactGemsPayload } from './treeLoader.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -26,7 +29,23 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes playable PoE 2 1.0 active & support gems with clean trilingual names and zero DNT/WIP leaks', () => {
     const hydrated = registerGemsData('poe2', gemsPayload);
-    expect(hydrated.length).toBe(1365);
+    expect(hydrated.length).toBe(1364);
+
+    expect(hydrated.some(gem => gem.id === 'poe2_removedskill')).toBe(false);
+    const added = gemsPayload.gems.slice(986);
+    expect(added).toHaveLength(378);
+    expect(new Set(added.map(gem => gem.color))).toEqual(new Set(['red', 'green', 'blue', 'white']));
+    for (const gem of added) {
+      expect(Array.isArray(gem.cls), gem.id).toBe(true);
+      expect(gem.reqLv, gem.id).toHaveLength(2);
+      expect(gem.reqLv!.every(level => Number.isFinite(level) && level >= 0), gem.id).toBe(true);
+      for (const field of ['st', 'stZh', 'stZhTw'] as const) {
+        for (const line of gem[field] ?? []) {
+          expect(line, gem.id + ':' + field).not.toMatch(/[\[\]{}|<>]/);
+          if (field !== 'st') expect(line, gem.id + ':' + field).toMatch(/[\u3400-\u9fff]/);
+        }
+      }
+    }
 
     const byEn = new Map(hydrated.map((g) => [g.name.en, g]));
     for (const expectedName of [
@@ -82,6 +101,42 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
         if (lv === 20) continue;
         expect(compact.ls[lv]?.am, `${compact.id} lv=${lv} missing explicit am`).toBeTypeOf('number');
       }
+    }
+  });
+
+
+  it.each(['poe1', 'poe2'] as const)('keeps %s official TW dictionaries CJK-only with complete unique coverage', game => {
+    const overlay = readJson<LocaleOverlayPack>(game + '-i18n-zh-TW.json');
+    for (const section of ['classes', 'ascendancies', 'nodes', 'gems', 'bases', 'uniques', 'clusters'] as const) {
+      for (const [key, value] of Object.entries(overlay[section] ?? {})) {
+        expect(value, section + ':' + key).toMatch(/[\u3400-\u9fff]/);
+      }
+    }
+    const catalog = readJson<CompactUniquesPayload>(game + '-uniques.json');
+    const coverage = catalog.uniques.filter(unique => /[\u3400-\u9fff]/.test(overlay.uniques[unique.en] ?? ''));
+    expect(coverage.length).toBeGreaterThanOrEqual(game === 'poe1' ? 1280 : 425);
+    if (game === 'poe2') expect(Object.keys(overlay.uniques).length).toBeGreaterThanOrEqual(1800);
+  });
+
+  it('rejects English TW unique and base overlays without replacing existing translations', () => {
+    const official = readJson<LocaleOverlayPack>('poe2-i18n-zh-TW.json');
+    registerLocaleOverlay('poe2', 'zh-TW', { ...official, uniques: { 'Synthetic Unique': ' synthetic unique ' }, bases: { 'Synthetic Base': 'Synthetic Base' } });
+    try {
+      const unique = { en: 'Synthetic Unique', b: 'Synthetic Base', s: 'Amulet', e: [], zhTw: '繁體傳奇', bzTw: '繁體基底' };
+      applyLocaleOverlayToUniques('poe2', [unique]);
+      expect(unique.zhTw).toBe('繁體傳奇');
+      expect(unique.bzTw).toBe('繁體基底');
+    } finally {
+      registerLocaleOverlay('poe2', 'zh-TW', official);
+    }
+  });
+
+  it('round-trips Cursed Blade and Hexed Blade without ambiguous Chinese aliases', () => {
+    registerBaseItems(basesPayload);
+    for (const [en, zh] of [['Cursed Blade', '诅咒巨刃'], ['Hexed Blade', '诅咒之刃']]) {
+      expect(basesPayload.bases[en!]!.zh).toBe(zh);
+      expect(resolveBaseItemName(zh!, 'poe2')).toBe(en);
+      expect(getBaseItemStats(resolveBaseItemName(zh!, 'poe2')!, 0, 'poe2')).toEqual(getBaseItemStats(en!, 0, 'poe2'));
     }
   });
 

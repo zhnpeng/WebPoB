@@ -206,3 +206,25 @@ describe('enrichGemArchetypes upstream extraction & classification guards', () =
     ).toEqual(['Monk']);
   });
 });
+
+describe('PoE 2 1.0 Duelist and Shadow enrichment', () => {
+  it.each([
+    ['Sword', [], ['Duelist']], ['', ['sword'], ['Duelist']],
+    ['Dagger', [], ['Shadow']], ['Trap', [], ['Shadow']], ['', ['trap'], ['Shadow']],
+  ] as Array<[string, string[], string[]]>)('routes weapon %s tags %j', (wreq, tags, expected) => {
+    expect(classifyPoe2GemClasses({ game: 'poe2', en: 'Synthetic Skill', cat: 'active', color: 'green', wreq, tags })).toEqual(expected);
+  });
+
+  it.each([
+    [[50, 50, 0], ['Duelist', 'Mercenary']], [[0, 50, 50], ['Monk', 'Shadow']],
+  ] as Array<[[number, number, number], string[]]>)('routes mixed attributes %j', (attr, expected) => {
+    expect(classifyPoe2GemClasses({ game: 'poe2', en: 'Synthetic Skill', cat: 'active', color: 'green', attr, tags: [] })).toEqual(expected);
+  });
+
+  it.each([
+    ['red', ['Duelist']], ['green', ['Duelist', 'Shadow']], ['blue', ['Shadow']],
+  ] as const)('assigns %s supports to new classes', (color, expected) => {
+    const classes = classifyPoe2GemClasses({ game: 'poe2', en: 'Synthetic Support', cat: 'support', color, tags: [] });
+    for (const id of expected) expect(classes).toContain(id);
+  });
+});

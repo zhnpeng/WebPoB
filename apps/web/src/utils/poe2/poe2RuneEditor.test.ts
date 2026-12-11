@@ -3,11 +3,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build, Item, Poe2RunesDataset } from '@webpob/core';
-import { getBaseItemStats, getSampleBuild, registerBaseItems, registerPoe2RunesData } from '@webpob/data';
+import { getBaseItemStats, getSampleBuild, registerLocaleOverlay, getLocaleOverlay, type LocaleOverlayPack, type CompactBaseItemsPayload, registerBaseItems, registerPoe2RunesData } from '@webpob/data';
 import { encodeBuildToPobCode, formatItemToPobText, importBuildFromCode, parseItemText } from '@webpob/codec';
 import { calculateBuild, resolveItemEffectiveStats } from '@webpob/calc';
 import {
   addPoe2RuneToItem,
+  classifyPoe2ItemRuneCategory,
+  resolvePoe2RuneCandidateKeys,
+  getPoe2RuneSocketCapacity,
   applyPoe2RunesToItem,
   filterPoe2RunesForItem,
   getItemPoe2Runes,
@@ -555,5 +558,185 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
       'poe2',
     );
     expect(afterRuneStats.weaponStats!.physicalMax).toBeCloseTo(beforeRuneStats.weaponStats!.physicalMax, 2);
+  });
+});
+
+describe('PoE 2 1.0 catalog-first rune routing', () => {
+  const payload = JSON.parse(fs.readFileSync(POE2_BASES_PATH, 'utf8')) as CompactBaseItemsPayload;
+  const weaponTypes = ['One Hand Sword', 'Two Hand Sword', 'Dagger', 'Trap'];
+  const weapons = Object.entries(payload.bases).filter(([, base]) => weaponTypes.includes(base.t ?? ''));
+  const makeWeapon = (baseName: string): Item => ({
+    id: 'catalog-weapon', name: 'Synthetic Weapon', baseName, rarity: 'RARE',
+    slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],
+  });
+
+  it('covers all 75 new weapons with the exact type distribution', () => {
+    // Lock the new 1.0 names explicitly; older weapon bases remain covered below.
+    const addedNames = [
+      "Sanctuary Sword",
+      "Slaughter Blade",
+      "Kopis",
+      "Gothic Sword",
+      "Mortuary Sword",
+      "Sabre",
+      "Molten Shortsword",
+      "Machete",
+      "Kalguuran Shortsword",
+      "Imperial Sword",
+      "Vampiric Sword",
+      "Temporal Blade",
+      "Bastard Sword",
+      "Vampiric Longsword",
+      "Rippled Longsword",
+      "Ritual Sword",
+      "Arced Blade",
+      "Flourished Longsword",
+      "Saw Blade",
+      "Arming Longsword",
+      "Chieftain Sword",
+      "Claymore",
+      "Twilight Longsword",
+      "Montante",
+      "Dread Longsword",
+      "Greatsword",
+      "Khanda",
+      "Flamberge",
+      "Hungering Longsword",
+      "Lithe Blade",
+      "Balanced Longsword",
+      "Ancestral Sword",
+      "Ornate Longsword",
+      "Holy Longsword",
+      "Tyrant Blade",
+      "Covetous Blade",
+      "Cursed Blade",
+      "Primordial Blade",
+      "Phantom Kris",
+      "Charged Dirk",
+      "Hexed Blade",
+      "Honed Dagger",
+      "Crescent Dagger",
+      "Ornate Knife",
+      "Midnight Dirk",
+      "Ritual Dagger",
+      "Plate Piercer",
+      "Spectral Kris",
+      "Storm Dagger",
+      "Winged Dagger",
+      "Basket Trap",
+      "Clay Trap",
+      "Clamping Trap",
+      "Urn Trap",
+      "Brazier Trap",
+      "Bladed Trap",
+      "Spike Trap",
+      "Conduit Trap",
+      "Snare Trap",
+      "Lead Trap",
+      "Medallion Trap",
+      "Clockwork Trap",
+      "Refined Trap",
+      "Jaw Trap",
+      "Amphora Trap",
+      "Arsonist's Trap",
+      "Lethal Trap",
+      "Voltaic Trap",
+      "Hook Trap",
+      "Heavy Trap",
+      "Mechanised Trap",
+      "Masterwork Trap",
+      "Runeforged Bastard Sword",
+      "Runemastered Vampiric Longsword",
+      "Runeforged Arced Blade"
+];
+    expect(addedNames).toHaveLength(75);
+    const added = addedNames.map(name => {
+      expect(payload.bases[name], name).toBeDefined();
+      return payload.bases[name]!;
+    });
+    expect(weaponTypes.map(type => added.filter(base => base.t === type).length)).toEqual([12, 29, 12, 22]);
+  });
+
+  it.each(weapons)('routes %s with and without hydrated weapon stats in either weapon slot', (name, base) => {
+    const official = getBaseItemStats(name, 0, 'poe2')!;
+    for (const withStats of [false, true]) {
+      const item = { ...makeWeapon(name), ...(withStats ? { weaponStats: official.weapon } : {}) };
+      for (const slot of ['Weapon 1', 'Weapon 2'] as const) {
+        expect(classifyPoe2ItemRuneCategory(slot, item)).toBe('weapon');
+        const keys = resolvePoe2RuneCandidateKeys(slot, item);
+        expect(keys[0]).toBe(base.t!.toLowerCase());
+        expect(keys).toContain('weapon');
+        expect(keys).not.toContain('armour');
+        if (base.t!.includes('Sword')) expect(keys).toContain('sword');
+        expect(getPoe2RuneSocketCapacity(slot, item)).toEqual(base.t === 'Two Hand Sword'
+          ? { currentSockets: 2, maxSockets: 3 } : { currentSockets: 1, maxSockets: 2 });
+      }
+    }
+  });
+
+  it('offers Shiversting on an unhydrated Claymore and keeps Phantom Kris offhand martial', () => {
+    const claymore = makeWeapon('Claymore');
+    expect(resolvePoe2RuneEffectForItem('Legacy of Shiversting', 'Weapon 1', claymore, poe2RunesDataset)?.slotKey).toBe('two hand sword');
+    expect(getPoe2RuneSocketCapacity('Weapon 1', claymore)).toEqual({ currentSockets: 2, maxSockets: 3 });
+    expect(classifyPoe2ItemRuneCategory('Weapon 2', makeWeapon('Phantom Kris'))).toBe('weapon');
+    expect(resolvePoe2RuneCandidateKeys('Weapon 2', makeWeapon('Phantom Kris'))[0]).toBe('dagger');
+  });
+
+  it('honors catalog armour and caster metadata before misleading item names', () => {
+    registerBaseItems({ game: 'poe2', count: 2, bases: {
+      'Synthetic Sword Focus': { t: 'Focus', a: [0, 0, 25, 0] },
+      'Synthetic Dagger Wand': { t: 'Wand', w: [1, 2, 1, 5, 'Wand', 0] },
+    } } as CompactBaseItemsPayload);
+    try {
+      expect(classifyPoe2ItemRuneCategory('Weapon 2', makeWeapon('Synthetic Sword Focus'))).toBe('armour');
+      expect(resolvePoe2RuneCandidateKeys('Weapon 2', makeWeapon('Synthetic Sword Focus'))[0]).toBe('focus');
+      expect(classifyPoe2ItemRuneCategory('Weapon 1', makeWeapon('Synthetic Dagger Wand'))).toBe('caster');
+      expect(resolvePoe2RuneCandidateKeys('Weapon 1', makeWeapon('Synthetic Dagger Wand'))[0]).toBe('wand');
+    } finally {
+      registerBaseItems(payload);
+    }
+  });
+
+  it('displays and reverse-resolves all 13 official TW Legacy names before and after overlay registration', () => {
+    const official = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../public/data/poe2-i18n-zh-TW.json'), 'utf8')) as LocaleOverlayPack;
+    const legacy = Object.entries(official.bases).filter(([name]) => name.startsWith('Legacy of '));
+    expect(legacy).toHaveLength(13);
+    const previous = getLocaleOverlay('poe2', 'zh-TW');
+    try {
+      for (const withOverlay of [false, true]) {
+        registerLocaleOverlay('poe2', 'zh-TW', withOverlay ? official : { ...official, bases: {} });
+        for (const [en, tw] of legacy) {
+          const cn = getLocalizedPoe2RuneName(en, 'zh-CN');
+          expect(getLocalizedPoe2RuneName(cn, 'zh-TW')).toBe(tw);
+          expect(getLocalizedPoe2RuneName(tw, 'en')).toBe(en);
+          expect(getLocalizedPoe2RuneName(tw, 'zh-CN')).toBe(cn);
+          expect(getLocalizedPoe2RuneName(en, 'zh-TW')).toBe(tw);
+          for (const name of [tw, tw.replace('．', '・'), tw.replace('．', '·')]) {
+            expect(resolveCanonicalPoe2RuneName(name, poe2RunesDataset)).toBe(en);
+            expect(resolveCanonicalPoe2RuneName(name, { ...poe2RunesDataset, runes: {} })).toBe(en);
+          }
+          const targets = [
+            ['Weapon 1', makeWeapon('Claymore')],
+            ['Weapon 1', makeWeapon('Kopis')],
+            ['Weapon 1', makeWeapon('Phantom Kris')],
+            ['Weapon 1', makeWeapon('Basket Trap')],
+            ['Weapon 1', makeWeapon('One Hand Mace')],
+            ['Weapon 1', makeWeapon('Staff')],
+            ['Weapon 1', makeWeapon('Crossbow')],
+            ['Helmet', makeWeapon('Synthetic Helmet')],
+            ['Weapon 2', makeWeapon('Shield')],
+            ['Body Armour', makeWeapon('Synthetic Armour')],
+          ] as const;
+          const candidates = targets.flatMap(([slot, item]) => {
+            const candidate = resolvePoe2RuneEffectForItem(en, slot, item, poe2RunesDataset);
+            return candidate ? [candidate] : [];
+          });
+          expect(candidates.length, en).toBeGreaterThan(0);
+          for (const candidate of candidates) expect(candidate.nameZhTw).toBe(tw);
+        }
+      }
+    } finally {
+      registerLocaleOverlay('poe2', 'zh-TW', previous ?? official);
+    }
   });
 });
