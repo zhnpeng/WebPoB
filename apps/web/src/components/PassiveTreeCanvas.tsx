@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import {
   Camera,
   Check,
+  ChevronDown,
   ChevronRight,
   Copy,
   Crosshair,
@@ -12,6 +13,7 @@ import {
   ListTree,
   Loader2,
   Maximize2,
+  Minimize2,
   Plus,
   RotateCcw,
   Scan,
@@ -74,6 +76,7 @@ import {
 } from '@webpob/calc';
 import { isChineseLocale, localizeStatLine, localizeText, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { getDesktopTreeTopDrawerClass, getTreeCameraControlsRightClass, resolveActiveTreeRightDrawer } from '../utils/passiveTreeLayout';
 import { computeHeatmapInWorker, computeNodePowerInWorker } from '../workers/calcWorkerClient';
 import type { NodePowerHeatItem } from '../workers/calc.worker';
 import {
@@ -220,6 +223,9 @@ export function PassiveTreeCanvas() {
     dataLoading,
     treeRevision,
     treePaintMode,
+    treeFocusMode,
+    toggleTreeFocusMode,
+    setTreeFocusMode,
     setTreePaintMode,
     setTreeVersion,
     togglePassiveNode,
@@ -240,10 +246,6 @@ export function PassiveTreeCanvas() {
   const [tattooOpen, setTattooOpen] = useState(false);
   const closeAnoint = useCallback(() => setAnointOpen(false), []);
   const closeTattoo = useCallback(() => setTattooOpen(false), []);
-  const plannerControls = <div className="pointer-events-auto flex max-w-full flex-wrap gap-1">
-    <button type="button" data-testid="tree-open-anoint-btn" onClick={() => setAnointOpen(true)} className="rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-amber-200">{plannerText(locale, 'Anoint', '涂油', '塗油')}</button>
-    {build.game === 'poe1' && <button type="button" data-testid="open-tattoo-modal-btn" onClick={() => setTattooOpen(true)} className="rounded border border-teal-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-teal-200">{plannerText(locale, 'Tattoo / Runegraft', '纹身 / 符文嫁接', '紋身 / 符文嫁接')}</button>}
-  </div>;
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [camera, setCamera] = useState({ x: 0, y: 0, zoom: 0.08 });
@@ -302,6 +304,30 @@ export function PassiveTreeCanvas() {
   const [compareDrawerOpen, setCompareDrawerOpen] = useState(false);
   const closeSpecManager = useCallback(() => setSpecManagerOpen(false), []);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolsMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!toolsMenuOpen) return;
+    const closeOnOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !toolsMenuRef.current?.contains(event.target)) setToolsMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setToolsMenuOpen(false);
+        toolsMenuButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutside);
+    document.addEventListener('keydown', closeOnEscape, true);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutside);
+      document.removeEventListener('keydown', closeOnEscape, true);
+    };
+  }, [toolsMenuOpen]);
+  useEffect(() => { setToolsMenuOpen(false); setMobileToolsOpen(false); }, [build.game, build.id]);
   const [artManifest, setArtManifest] = useState<AscendancyArtManifest | null>(null);
   const [nodeSprites, setNodeSprites] = useState<TreeNodeSpriteManifest | null>(() =>
     getLoadedTreeNodeSprites(build.game),
@@ -3241,6 +3267,24 @@ export function PassiveTreeCanvas() {
     };
   }, []);
 
+  const activeRightDrawer = resolveActiveTreeRightDrawer({
+    heatmapEnabled, powerDrawerOpen, jumpDrawerOpen, allocatedDrawerOpen,
+    compareDrawerOpen: treeCompareEnabled && compareDrawerOpen,
+    hasCompareSpec: Boolean(effectiveCompareSpec),
+  });
+  const cameraButtonClass = 'flex h-8 w-8 items-center justify-center rounded text-zinc-300 hover:bg-[#252d42] hover:text-amber-200';
+  const toolItemClass = 'flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-[#252d42]';
+  const closeTreeTools = () => { setToolsMenuOpen(false); setMobileToolsOpen(false); };
+  const craftTools = (menu = false) => (
+    <div className="space-y-1 border-b border-[#2d3650] pb-1">
+      <div className="px-2 py-1 text-[10px] text-zinc-400">{uiText(locale, '工艺与珠宝', 'Craft & Jewels', '工藝與珠寶')}</div>
+      {build.game === 'poe2' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-poe2-jewel-workshop-btn" onClick={() => { closeTreeTools(); setWorkshopSocket(0); }} className={toolItemClass + ' text-purple-200'}>{uiText(locale, 'PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop', 'PoE 2 特殊珠寶工坊')}</button>}
+      {build.game === 'poe1' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-timeless-finder-btn" onClick={() => { closeTreeTools(); setFinderSocket(0); }} className={toolItemClass + ' text-amber-200'}>{t(locale, 'timeless.open')}</button>}
+      <button type="button" role={menu ? 'menuitem' : undefined} data-testid="tree-open-anoint-btn" onClick={() => { closeTreeTools(); setAnointOpen(true); }} className={toolItemClass + ' text-amber-200'}>{plannerText(locale, 'Anoint', '涂油', '塗油')}</button>
+      {build.game === 'poe1' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-tattoo-modal-btn" onClick={() => { closeTreeTools(); setTattooOpen(true); }} className={toolItemClass + ' text-teal-200'}>{plannerText(locale, 'Tattoo / Runegraft', '纹身 / 符文嫁接', '紋身 / 符文嫁接')}</button>}
+    </div>
+  );
+
   const canvasCursorClass = isDragging
     ? 'cursor-grabbing'
     : hoveredNodeId !== null || hoveredClusterNode !== null
@@ -3279,11 +3323,7 @@ export function PassiveTreeCanvas() {
       />
 
       {/* Mobile Compact Top Overlay (< md) */}
-      <div className="flex md:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none">
-        {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setWorkshopSocket(0)} className="pointer-events-auto max-w-full self-start rounded border border-purple-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-purple-200">{uiText(locale, 'PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop')}</button>}
-        {plannerControls}
-        {warbandControls && <div className="pointer-events-auto max-w-full">{warbandControls}</div>}
-        {build.game === 'poe1' && <button type="button" data-testid="open-timeless-finder-btn" onClick={() => setFinderSocket(0)} className="pointer-events-auto max-w-full self-start rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1 text-xs text-amber-200">{t(locale, 'timeless.open')}</button>}
+      <div data-testid="mobile-tree-top-overlay" className="flex md:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none">
         <div className="flex items-center gap-1.5 pointer-events-auto">
           <div className="relative flex-1 min-w-0">
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -3343,22 +3383,14 @@ export function PassiveTreeCanvas() {
               type="button"
               onClick={() => jumpToSearchMatch(searchIdx + 1)}
               className="p-1.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 cursor-pointer shrink-0"
-              title="Jump to next match"
+              title={uiText(locale, '跳转下一个匹配', 'Jump to next match', '跳轉下一個匹配')}
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           )}
           <button
             type="button"
-            onClick={fitAllocated}
-            title={uiText(locale, '框选已点天赋', 'Fit Allocated')}
-            className="flex items-center gap-1 px-2 py-1.5 rounded bg-cyan-500/15 border border-cyan-500/45 text-xs font-semibold text-cyan-200 cursor-pointer shrink-0 whitespace-nowrap"
-          >
-            <Scan className="w-3.5 h-3.5" />
-            <span>{uiText(locale, '框选', 'Fit')}</span>
-          </button>
-          <button
-            type="button"
+            data-testid="mobile-tree-tools-btn"
             onClick={() => setMobileToolsOpen((v) => !v)}
             className={`flex items-center gap-1 px-2 py-1.5 rounded border text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap transition ${
               mobileToolsOpen
@@ -3384,8 +3416,11 @@ export function PassiveTreeCanvas() {
           />
         )}
 
+        {warbandControls && <div className="pointer-events-auto max-w-full">{warbandControls}</div>}
         {mobileToolsOpen && (
-          <div className="pointer-events-auto rounded-lg bg-[#0e121c]/95 border border-[#2a3147] p-2.5 shadow-2xl space-y-2 text-xs">
+          <div className="pointer-events-auto rounded-lg bg-[#0e121c]/95 border border-[#2a3147] p-2.5 shadow-2xl space-y-2 text-xs max-h-[calc(100dvh-12rem)] overflow-y-auto">
+            {craftTools()}
+
             {build.game === 'poe2' && poe2Points && (
               <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-[#20263a]">
                 <span title={t(locale, 'tree.pointsShortcutHint')} className="text-[11px] text-zinc-400 shrink-0">{t(locale, 'tree.paintMode')}</span>
@@ -3400,6 +3435,9 @@ export function PassiveTreeCanvas() {
             )}
 
             <div className="grid grid-cols-3 gap-1.5">
+              <button type="button" onClick={() => { fitAllocated(); setMobileToolsOpen(false); }} className="flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-cyan-500/45 bg-cyan-500/15 text-cyan-200">
+                <Scan className="w-3.5 h-3.5" />{uiText(locale, '框选', 'Fit', '框選')}
+              </button>
               {ascendancyCenter && (
                 <button
                   type="button"
@@ -3586,13 +3624,10 @@ export function PassiveTreeCanvas() {
       </div>
 
       {/* Desktop Top Overlay Controls (md+) */}
-      <div className="hidden md:flex absolute top-3 left-3 right-3 flex-wrap items-center justify-between gap-2 pointer-events-none">
-        {plannerControls}
-        {warbandControls && <div className="pointer-events-auto max-w-full">{warbandControls}</div>}
-        {build.game === 'poe1' && <button type="button" data-testid="open-timeless-finder-btn" onClick={() => setFinderSocket(0)} className="pointer-events-auto max-w-full rounded border border-amber-500/40 bg-[#141824]/95 px-2 py-1.5 text-xs text-amber-200">{t(locale, 'timeless.open')}</button>}
+      <div data-testid="tree-top-bar" style={toolsMenuOpen ? { zIndex: 40 } : undefined} className="hidden md:flex absolute top-2.5 left-2.5 right-2.5 z-20 items-center justify-between gap-1.5 flex-nowrap pointer-events-none max-h-10">
         {/* Bilingual Search with Jump-to-Match */}
-        <div className="flex items-center gap-1.5 pointer-events-auto">
-          <div className="relative">
+        <div className="flex items-center gap-1.5 min-w-0 shrink pointer-events-auto">
+          <div className="relative shrink-0">
             <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -3617,7 +3652,7 @@ export function PassiveTreeCanvas() {
                   : searchQuery.trim()
                     ? 'pr-10'
                     : 'pr-3'
-              } py-1.5 text-xs w-64 lg:w-72 shadow-lg`}
+              } py-1.5 text-xs w-52 lg:w-56 xl:w-64 shadow-lg`}
             />
             {searchQuery.trim() && (
               <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
@@ -3650,69 +3685,31 @@ export function PassiveTreeCanvas() {
               type="button"
               onClick={() => jumpToSearchMatch(searchIdx + 1)}
               className="flex items-center gap-0.5 px-2 py-1.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs hover:bg-amber-500/30 cursor-pointer"
-              title="Jump to next match"
+              title={uiText(locale, '跳转下一个匹配', 'Jump to next match', '跳轉下一個匹配')}
+              aria-label={uiText(locale, '跳转下一个匹配', 'Jump to next match', '跳轉下一個匹配')}
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           )}
-          <span className="hidden sm:inline-flex items-center gap-1 rounded bg-[#111521]/90 border border-[#252c40] px-2 py-1 text-[10px] font-mono text-zinc-400 whitespace-nowrap">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[#111521]/90 text-[10px] font-mono text-zinc-400 whitespace-nowrap">
             {versionSelect()}
-            {dataLoading ? (
-              <span className="inline-flex items-center gap-1 text-amber-300">
-                <Loader2 className="w-3 h-3 animate-spin" /> {uiText(locale, '加载官方天赋树中...', 'Loading official tree...', '載入官方天賦樹中...')}
-              </span>
-            ) : (
-              <span>
-                {visibleNodes.length.toLocaleString()} {uiText(locale, '节点', 'nodes', '節點')}
-              </span>
-            )}
+            {dataLoading && <Loader2 className="w-3 h-3 animate-spin text-amber-300" aria-label={uiText(locale, '加载官方天赋树中...', 'Loading official tree...', '載入官方天賦樹中...')} />}
+            <span className="hidden 2xl:inline">{visibleNodes.length.toLocaleString()} {uiText(locale, '节点', 'nodes', '節點')}</span>
           </span>
         </div>
 
-        {/* PoE 2 Passive Points & Weapon Set Paint Mode */}
-        {build.game === 'poe2' && poe2Points && (
-          <Poe2PassivePointsBar
-            variant="desktop"
-            locale={locale}
-            summary={poe2Points}
-            paintMode={treePaintMode}
-            onSelectPaintMode={setTreePaintMode}
-          />
-        )}
-
-        {/* Zoom & Framing Controls */}
-        <div className="pointer-events-auto flex items-center gap-1.5 max-w-full overflow-x-auto">
-          {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setWorkshopSocket(0)}
-            className="shrink-0 rounded border border-purple-500/40 bg-purple-500/15 px-2 py-1.5 text-xs text-purple-200">{uiText(locale, 'PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop')}</button>}
-          <button
-            type="button"
-            onClick={() =>
-              setCamera((c) => ({ ...c, zoom: Math.min(isOfficialFull ? 0.75 : 2.2, c.zoom * 1.25) }))
-            }
-            title={t(locale, 'tree.zoomIn')}
-            className="p-1.5 rounded bg-[#141824]/90 border border-[#2a3147] text-zinc-300 hover:text-amber-200 cursor-pointer shrink-0"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setCamera((c) => ({ ...c, zoom: Math.max(isOfficialFull ? 0.025 : 0.3, c.zoom * 0.8) }))
-            }
-            title={t(locale, 'tree.zoomOut')}
-            className="p-1.5 rounded bg-[#141824]/90 border border-[#2a3147] text-zinc-300 hover:text-amber-200 cursor-pointer shrink-0"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={centerOnBuild}
-            title="Center on Build"
-            className="flex items-center gap-1 px-2 py-1.5 rounded bg-[#141824]/90 border border-[#2a3147] text-xs text-zinc-300 hover:text-amber-200 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Crosshair className="w-3.5 h-3.5" />
-            {uiText(locale, '定位BD', 'Focus')}
-          </button>
+        <div className="shrink-0 pointer-events-auto">
+          {build.game === 'poe2' && poe2Points && (
+            <Poe2PassivePointsBar
+              variant="desktop"
+              locale={locale}
+              summary={poe2Points}
+              paintMode={treePaintMode}
+              onSelectPaintMode={setTreePaintMode}
+            />
+          )}
+        </div>
+        <div className="flex items-center gap-1 shrink-0 pointer-events-auto">
           {ascendancyCenter && (
             <button
               type="button"
@@ -3728,11 +3725,11 @@ export function PassiveTreeCanvas() {
               {poe2Points
                 ? uiText(
                     locale,
-                    `升华 (${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget})`,
-                    `Asc (${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget})`,
-                    `昇華 (${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget})`,
+                    `升华 ${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget}`,
+                    `Asc ${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget}`,
+                    `昇華 ${poe2Points.ascendancyUsed}/${poe2Points.ascendancyBudget}`,
                   )
-                : uiText(locale, `升华 (${calc.ascendancyPoints ?? 0}/8)`, `Asc (${calc.ascendancyPoints ?? 0}/8)`)}
+                : uiText(locale, `升华 ${calc.ascendancyPoints ?? 0}/8`, `Asc ${calc.ascendancyPoints ?? 0}/8`, `昇華 ${calc.ascendancyPoints ?? 0}/8`)}
             </button>
           )}
           {secondaryAscendancyCenter && bloodlineDef && (
@@ -3764,16 +3761,18 @@ export function PassiveTreeCanvas() {
               setHeatmapEnabled((v) => {
                 const next = !v;
                 if (next) {
+                  setPowerDrawerOpen(true);
                   setJumpDrawerOpen(false);
                   setAllocatedDrawerOpen(false);
                 }
                 return next;
               });
             }}
+            aria-label={uiText(locale, '热力图', 'Power', '熱力圖')}
             title={
               uiText(locale, '后台 Web Worker 计算高收益大点热力图（橙=DPS / 蓝=EHP）', 'Background Web Worker Node Power Heatmap (Orange=DPS / Blue=EHP)')
             }
-            className={`flex items-center gap-1 px-2 py-1.5 rounded border text-xs cursor-pointer transition whitespace-nowrap shrink-0 ${
+            className={`flex h-[30px] min-w-[30px] justify-center items-center gap-1 px-1.5 2xl:px-2 rounded border text-xs cursor-pointer transition whitespace-nowrap shrink-0 ${
               heatmapEnabled
                 ? 'bg-orange-500/25 border-orange-400/60 text-orange-200'
                 : 'bg-[#141824]/90 border-[#2a3147] text-zinc-300 hover:text-orange-200'
@@ -3784,7 +3783,7 @@ export function PassiveTreeCanvas() {
             ) : (
               <Flame className="w-3.5 h-3.5" />
             )}
-            {uiText(locale, '热力图', 'Power')}
+            <span className="hidden 2xl:inline">{uiText(locale, '热力图', 'Power', '熱力圖')}</span>
           </button>
           <button
             type="button"
@@ -3798,17 +3797,18 @@ export function PassiveTreeCanvas() {
                 return next;
               });
             }}
+            aria-label={uiText(locale, '基石/插槽', 'Keystones', '基石/插槽')}
             title={
               uiText(locale, '快速跳转基石、珠宝插槽与已点大点', 'Quick-jump to Keystones, Jewel Sockets & allocated Notables')
             }
-            className={`flex items-center gap-1 px-2 py-1.5 rounded border text-xs cursor-pointer transition whitespace-nowrap shrink-0 ${
+            className={`flex h-[30px] min-w-[30px] justify-center items-center gap-1 px-1.5 2xl:px-2 rounded border text-xs cursor-pointer transition whitespace-nowrap shrink-0 ${
               jumpDrawerOpen
                 ? 'bg-cyan-500/25 border-cyan-400/60 text-cyan-200'
                 : 'bg-[#141824]/90 border-[#2a3147] text-zinc-300 hover:text-cyan-200'
             }`}
           >
             <Gem className="w-3.5 h-3.5" />
-            {uiText(locale, '基石/插槽', 'Keystones')}
+            <span className="hidden 2xl:inline">{uiText(locale, '基石/插槽', 'Keystones', '基石/插槽')}</span>
           </button>
           <button
             type="button"
@@ -3822,56 +3822,65 @@ export function PassiveTreeCanvas() {
                 return next;
               });
             }}
+            aria-label={uiText(locale, '已点总览', 'Allocated', '已點總覽')}
             title={
               uiText(locale, '查看已点天赋与聚合词缀总览', 'Allocated passives and aggregated modifiers overview')
             }
-            className={`flex items-center gap-1 px-2 py-1.5 rounded border text-xs cursor-pointer transition whitespace-nowrap shrink-0 ${
+            className={`flex h-[30px] min-w-[30px] justify-center items-center gap-1 px-1.5 2xl:px-2 rounded border text-xs cursor-pointer transition whitespace-nowrap shrink-0 ${
               allocatedDrawerOpen
                 ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
                 : 'bg-[#141824]/90 border-[#2a3147] text-zinc-300 hover:text-emerald-200'
             }`}
           >
             <ListTree className="w-3.5 h-3.5" />
-            {uiText(locale, '已点总览', 'Allocated')}
+            <span className="hidden 2xl:inline">{uiText(locale, '已点总览', 'Allocated', '已點總覽')}</span>
           </button>
-          <button
-            type="button"
-            onClick={fitAllocated}
-            title={
-              uiText(locale, '自动缩放并框选当前已点天赋（含 PoE 2 武器组）', 'Auto-center and zoom to frame all allocated passives (incl. PoE 2 weapon sets)')
-            }
-            className="flex items-center gap-1 px-2 py-1.5 rounded bg-cyan-500/15 border border-cyan-500/45 text-xs text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Scan className="w-3.5 h-3.5" />
-            {uiText(locale, '框选已点', 'Fit Allocated')}
-          </button>
-          <button
-            type="button"
-            onClick={fitWholeTree}
-            title={t(locale, 'tree.resetView')}
-            className="flex items-center gap-1 px-2 py-1.5 rounded bg-[#141824]/90 border border-[#2a3147] text-xs text-zinc-300 hover:text-amber-200 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-            {uiText(locale, '全景', 'Fit All')}
-          </button>
-          <button
-            type="button"
-            onClick={exportTreePng}
-            title={uiText(locale, '将当前天赋树画布导出为高清 PNG 图片', 'Export current Passive Tree canvas as PNG')}
-            className="flex items-center gap-1 px-2 py-1.5 rounded bg-[#141824]/90 border border-sky-500/35 text-xs text-sky-300 hover:bg-sky-950/40 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Camera className="w-3.5 h-3.5" />
-            {uiText(locale, '导出树图', 'PNG')}
-          </button>
-          <button
-            type="button"
-            onClick={resetPassiveTree}
-            className="flex items-center gap-1 px-2 py-1.5 rounded bg-[#141824]/90 border border-rose-500/30 text-xs text-rose-300 hover:bg-rose-950/40 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            {t(locale, 'tree.resetTree')}
-          </button>
+          <div ref={toolsMenuRef} className="relative">
+            <button
+              ref={toolsMenuButtonRef}
+              type="button"
+              data-testid="tree-tools-menu-btn"
+              aria-expanded={toolsMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setToolsMenuOpen(open => !open)}
+              className="flex h-[30px] items-center gap-1 rounded border border-[#2a3147] bg-[#141824]/95 px-2 text-xs text-zinc-200 whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              {uiText(locale, '工具', 'Tools', '工具')}
+              <ChevronDown className="w-3 h-3" />
+            </button>
+            <div hidden={!toolsMenuOpen} data-testid="tree-tools-popover" role="menu" aria-label={uiText(locale, '工具', 'Tools', '工具')} className="absolute right-0 top-full mt-1.5 w-60 z-30 rounded-lg bg-[#0e121c]/98 border border-[#2d3650] shadow-2xl p-1.5 space-y-1 text-xs">
+                {craftTools(true)}
+                <div className="border-t border-[#2d3650] pt-1 space-y-1">
+                  <button type="button" role="menuitem" onClick={() => { exportTreePng(); setToolsMenuOpen(false); }} className={toolItemClass}>
+                    <Camera className="w-3.5 h-3.5" />{uiText(locale, '导出树图', 'Export PNG', '匯出樹圖')}
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => { resetPassiveTree(); setToolsMenuOpen(false); }} className={toolItemClass + ' text-rose-300'}>
+                    <RotateCcw className="w-3.5 h-3.5" />{t(locale, 'tree.resetTree')}
+                  </button>
+                </div>
+            </div>
+          </div>
+          {treeFocusMode ? (
+            <button type="button" data-testid="tree-exit-focus-btn" onClick={() => setTreeFocusMode(false)} title={uiText(locale, '退出专注 (F)', 'Exit Focus (F)', '退出專注 (F)')} aria-label={uiText(locale, '退出专注 (F)', 'Exit Focus (F)', '退出專注 (F)')} className="flex h-[30px] items-center gap-1 whitespace-nowrap rounded border border-amber-400/60 bg-amber-500/20 px-2 text-xs text-amber-200">
+              <Minimize2 className="w-3.5 h-3.5" />{uiText(locale, '退出专注 (F)', 'Exit Focus (F)', '退出專注 (F)')}
+            </button>
+          ) : (
+            <button type="button" data-testid="tree-focus-mode-btn" onClick={toggleTreeFocusMode} title={uiText(locale, '专注画布 (F)', 'Focus Canvas (F)', '專注畫布 (F)')} aria-label={uiText(locale, '专注画布 (F)', 'Focus Canvas (F)', '專注畫布 (F)')} className="flex h-[30px] w-[30px] items-center justify-center rounded border border-[#2a3147] bg-[#141824]/95 text-zinc-200 hover:text-amber-200">
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
+      </div>
+      {warbandControls && <div className="hidden md:block absolute top-14 left-2.5 z-20 pointer-events-auto max-w-[calc(100%-1.25rem)]">{warbandControls}</div>}
+
+      <div data-testid="tree-camera-controls" className={`hidden md:flex flex-col gap-1 absolute bottom-14 z-10 pointer-events-auto transition-[right] duration-150 rounded-lg bg-[#0e121c]/90 border border-[#2a3147] p-1 shadow-xl ${getTreeCameraControlsRightClass(activeRightDrawer)}`}>
+        <button type="button" onClick={() => { cancelCameraAnimation(); setCamera(c => ({ ...c, zoom: Math.min(isOfficialFull ? 0.75 : 2.2, c.zoom * 1.25) })); }} title={t(locale, 'tree.zoomIn')} aria-label={t(locale, 'tree.zoomIn')} className={cameraButtonClass}><ZoomIn className="w-4 h-4" /></button>
+        <button type="button" onClick={() => { cancelCameraAnimation(); setCamera(c => ({ ...c, zoom: Math.max(isOfficialFull ? 0.025 : 0.3, c.zoom * 0.8) })); }} title={t(locale, 'tree.zoomOut')} aria-label={t(locale, 'tree.zoomOut')} className={cameraButtonClass}><ZoomOut className="w-4 h-4" /></button>
+        <div className="border-t border-[#2a3147]" />
+        <button type="button" onClick={centerOnBuild} title={uiText(locale, '定位BD', 'Center on Build', '定位BD')} aria-label={uiText(locale, '定位BD', 'Center on Build', '定位BD')} className={cameraButtonClass}><Crosshair className="w-4 h-4" /></button>
+        <button type="button" onClick={fitAllocated} title={uiText(locale, '框选已点', 'Fit Allocated', '框選已點')} aria-label={uiText(locale, '框选已点', 'Fit Allocated', '框選已點')} className={cameraButtonClass}><Scan className="w-4 h-4" /></button>
+        <button type="button" onClick={fitWholeTree} title={t(locale, 'tree.resetView')} aria-label={t(locale, 'tree.resetView')} className={cameraButtonClass}><Maximize2 className="w-4 h-4" /></button>
       </div>
 
       {/* Bottom Hint Bar */}
@@ -3974,7 +3983,7 @@ export function PassiveTreeCanvas() {
 
       {/* Floating Top Power Nodes Efficiency Drawer (when Heatmap is active) */}
       {heatmapEnabled && !jumpDrawerOpen && !allocatedDrawerOpen && (
-        <div className="absolute top-14 md:top-16 right-2 md:right-3 z-20 w-[calc(100%-1rem)] sm:w-72 max-h-[calc(100%-5.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-orange-500/40 shadow-2xl overflow-hidden pointer-events-auto">
+        <div className={`absolute ${getDesktopTreeTopDrawerClass()} z-20 w-[calc(100%-1rem)] sm:w-72 max-h-[calc(100%-5.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-orange-500/40 shadow-2xl overflow-hidden pointer-events-auto md:max-h-[calc(100%-7.5rem)]`}>
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-orange-300">
               <Flame className="w-3.5 h-3.5" />
@@ -4093,7 +4102,7 @@ export function PassiveTreeCanvas() {
 
       {/* Floating Keystone / Jewel Socket / Allocated Notable Quick-Jump Drawer */}
       {jumpDrawerOpen && (
-        <div className="absolute top-14 md:top-16 right-2 md:right-3 z-20 w-[calc(100%-1rem)] sm:w-80 max-h-[calc(100%-5.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-cyan-500/40 shadow-2xl overflow-hidden pointer-events-auto">
+        <div className={`absolute ${getDesktopTreeTopDrawerClass()} z-20 w-[calc(100%-1rem)] sm:w-80 max-h-[calc(100%-5.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-cyan-500/40 shadow-2xl overflow-hidden pointer-events-auto md:max-h-[calc(100%-7.5rem)]`}>
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
               <Gem className="w-3.5 h-3.5" />
@@ -4222,7 +4231,7 @@ export function PassiveTreeCanvas() {
 
       {/* Floating Allocated Passives Summary Drawer */}
       {allocatedDrawerOpen && (
-        <div className="absolute top-14 md:top-16 right-2 md:right-3 z-20 w-[calc(100%-1rem)] sm:w-80 max-h-[calc(100%-5.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-emerald-500/40 shadow-2xl overflow-hidden pointer-events-auto">
+        <div className={`absolute ${getDesktopTreeTopDrawerClass()} z-20 w-[calc(100%-1rem)] sm:w-80 max-h-[calc(100%-5.5rem)] flex flex-col rounded-lg bg-[#0e121c]/95 border border-emerald-500/40 shadow-2xl overflow-hidden pointer-events-auto md:max-h-[calc(100%-7.5rem)]`}>
           <div className="flex items-center justify-between px-3 py-2 border-b border-[#252b3d] bg-[#131826]/90">
             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
               <ListTree className="w-3.5 h-3.5" />
