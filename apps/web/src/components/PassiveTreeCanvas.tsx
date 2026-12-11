@@ -3381,6 +3381,7 @@ export function PassiveTreeCanvas() {
           {matchedSearchList.length > 0 && (
             <button
               type="button"
+              data-testid="tree-search-next-btn"
               onClick={() => jumpToSearchMatch(searchIdx + 1)}
               className="p-1.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 cursor-pointer shrink-0"
               title={uiText(locale, '跳转下一个匹配', 'Jump to next match', '跳轉下一個匹配')}
@@ -3683,6 +3684,7 @@ export function PassiveTreeCanvas() {
           {matchedSearchList.length > 0 && (
             <button
               type="button"
+              data-testid="tree-search-next-btn"
               onClick={() => jumpToSearchMatch(searchIdx + 1)}
               className="flex items-center gap-0.5 px-2 py-1.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs hover:bg-amber-500/30 cursor-pointer"
               title={uiText(locale, '跳转下一个匹配', 'Jump to next match', '跳轉下一個匹配')}
@@ -3849,7 +3851,8 @@ export function PassiveTreeCanvas() {
               {uiText(locale, '工具', 'Tools', '工具')}
               <ChevronDown className="w-3 h-3" />
             </button>
-            <div hidden={!toolsMenuOpen} data-testid="tree-tools-popover" role="menu" aria-label={uiText(locale, '工具', 'Tools', '工具')} className="absolute right-0 top-full mt-1.5 w-60 z-30 rounded-lg bg-[#0e121c]/98 border border-[#2d3650] shadow-2xl p-1.5 space-y-1 text-xs">
+            {toolsMenuOpen && (
+              <div data-testid="tree-tools-popover" role="menu" aria-label={uiText(locale, '工具', 'Tools', '工具')} className="absolute right-0 top-full mt-1.5 w-60 z-30 rounded-lg bg-[#0e121c]/98 border border-[#2d3650] shadow-2xl p-1.5 space-y-1 text-xs">
                 {craftTools(true)}
                 <div className="border-t border-[#2d3650] pt-1 space-y-1">
                   <button type="button" role="menuitem" onClick={() => { exportTreePng(); setToolsMenuOpen(false); }} className={toolItemClass}>
@@ -3859,7 +3862,8 @@ export function PassiveTreeCanvas() {
                     <RotateCcw className="w-3.5 h-3.5" />{t(locale, 'tree.resetTree')}
                   </button>
                 </div>
-            </div>
+              </div>
+            )}
           </div>
           {treeFocusMode ? (
             <button type="button" data-testid="tree-exit-focus-btn" onClick={() => setTreeFocusMode(false)} title={uiText(locale, '退出专注 (F)', 'Exit Focus (F)', '退出專注 (F)')} aria-label={uiText(locale, '退出专注 (F)', 'Exit Focus (F)', '退出專注 (F)')} className="flex h-[30px] items-center gap-1 whitespace-nowrap rounded border border-amber-400/60 bg-amber-500/20 px-2 text-xs text-amber-200">
@@ -3907,7 +3911,7 @@ export function PassiveTreeCanvas() {
 
       </> : <>
       {/* Bottom-Right Multi-Spec Tree Switcher & Visual Diff Bar */}
-      <div className="absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 rounded-md bg-[#0e121c]/92 border border-[#2a3147] px-2 md:px-2.5 py-1.5 shadow-xl text-xs">
+      <div data-testid="tree-spec-bar" className="absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 rounded-md bg-[#0e121c]/92 border border-[#2a3147] px-2 md:px-2.5 py-1.5 shadow-xl text-xs">
         <span className="hidden sm:inline text-[10px] uppercase tracking-wider text-zinc-400 font-semibold shrink-0">
           {uiText(locale, '天赋方案', 'Spec')}
         </span>

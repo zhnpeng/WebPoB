@@ -190,7 +190,7 @@ export function App() {
         return;
       }
       if (focusShortcut === 'exit' && treeFocusMode && !e.defaultPrevented &&
-          !document.querySelector('[data-testid="tree-tools-popover"], [role="dialog"], [role="menu"], [role="listbox"]')) {
+          !document.querySelector('[data-testid="tree-tools-popover"]:not([hidden]), [role="dialog"]:not([hidden]), [role="menu"]:not([hidden]), [role="listbox"]:not([hidden])')) {
         e.preventDefault();
         setTreeFocusMode(false);
         return;
@@ -428,6 +428,16 @@ export function App() {
           <nav className={`h-10 md:h-9 shrink-0 border-b border-[#232838] bg-[#10131c] px-2 md:px-3 ${isTreeFocusActive ? 'hidden' : 'flex'} items-center gap-1 overflow-x-auto select-none`}>
             <button
               type="button"
+              onClick={() => setMobileStatsOpen(true)}
+              data-testid="mobile-stats"
+              className="md:hidden flex items-center gap-1 px-2 py-1 mr-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs font-semibold shrink-0 cursor-pointer whitespace-nowrap"
+            >
+              <Activity className="w-3.5 h-3.5 shrink-0" />
+              <span>{uiText(locale, '面板', 'Stats')}</span>
+              <span className="font-mono text-[11px] text-amber-300/90">· {ready ? compactMobileDps : '—'}</span>
+            </button>
+            <button
+              type="button"
               onClick={toggleDesktopStats}
               data-testid="desktop-stats-toggle"
               aria-expanded={!desktopStatsCollapsed}
@@ -439,16 +449,6 @@ export function App() {
               {desktopStatsCollapsed
                 ? <span data-testid="desktop-stats-collapsed-dps" className="font-mono text-[11px]">{uiText(locale, `面板 · ${ready ? compactDps : '—'}`, `Stats · ${ready ? compactDps : '—'}`, `面板 · ${ready ? compactDps : '—'}`)}</span>
                 : <span>{uiText(locale, '面板', 'Stats', '面板')}</span>}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileStatsOpen(true)}
-              data-testid="mobile-stats"
-              className="md:hidden flex items-center gap-1 px-2 py-1 mr-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs font-semibold shrink-0 cursor-pointer whitespace-nowrap"
-            >
-              <Activity className="w-3.5 h-3.5 shrink-0" />
-              <span>{uiText(locale, '面板', 'Stats')}</span>
-              <span className="font-mono text-[11px] text-amber-300/90">· {ready ? compactMobileDps : '—'}</span>
             </button>
             {([{ id: 'overview' as const, icon: LayoutDashboard, label: uiText(locale, '总览', 'Overview', '總覽') }, { id: 'compare' as const, icon: GitCompare, label: uiText(locale, '对比', 'Compare', '對比') }]).map(({ id, icon: Icon, label }) => <button type="button" key={id} data-testid={`nav-${id}`} aria-current={activeTab === id ? 'page' : undefined} onClick={() => setActiveTab(id)} className={`shrink-0 rounded px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 ${activeTab === id ? 'text-amber-200 bg-[#171c29] border-b-2 border-amber-400' : 'text-zinc-400'}`}><Icon size={14} />{label}</button>)}
             {NAV_TABS.map(({ id, labelKey, icon: Icon }) => {
